@@ -23,7 +23,9 @@
 #include <ctype.h>
 #include "NanoMenu.h"
 #include "NanoScraper.h"
+#include "NanoScrapePlan.h"   // which games a scrape leaves out
 #include "NanoJson.h"
+#include "NanoSdAdopt.h"   // a damaged index set aside
 #include "NanoI18n.h"    // trDyn() runtime translation of hardcoded UI strings
 #include "stb_image.h"   // stbi_load (impl in NanoMenuPS3Icons.cpp); AImageDecoder fails on the scrape art
 
@@ -55,6 +57,24 @@ static std::string scrapeErrorText(const std::string& e) {
     const char* t = trDyn(e.c_str());
     if (t != e.c_str() || e.compare(0, sizeof(kSs) - 1, kSs) != 0) return t;
     return std::string(trDyn(kSs)) + e.substr(sizeof(kSs) - 1);
+}
+
+// Up to size bytes of an open file into *content: what was read. The card through /storage (FUSE)
+// may give a big file in parts, and one read() would cut it short. *readError (when given): the read
+// stopped on an error (EIO from a card going out), not at the file's end.
+static size_t scrapeReadAll(int fd, std::string* content, size_t size, bool* readError = nullptr) {
+    content->resize(size);
+    size_t got = 0;
+    if (readError) *readError = false;
+    while (got < size) {
+        const ssize_t rd = read(fd, &(*content)[got], size - got);
+        if (rd < 0 && errno == EINTR) continue;
+        if (rd < 0 && readError) *readError = true;
+        if (rd <= 0) break;
+        got += (size_t)rd;
+    }
+    content->resize(got);
+    return got;
 }
 
 // Title overrides stay on internal storage whatever the boxart folder is: they are tiny, they
@@ -94,7 +114,7 @@ void NanoMenu::scraperEnsureLoaded() {
     loadScrapeIndex();
 }
 
-void NanoMenu::loadScrapeIndex() {
+void NanoMenu::loadScrapeIndex(bool again) {
     mScrapeIndex.clear();
     // Whether an Android game's icon shows depends on its cover here: resolve those again.
     for (auto it = mEsdeMediaPath.begin(); it != mEsdeMediaPath.end();) {
@@ -112,32 +132,71 @@ void NanoMenu::loadScrapeIndex() {
         ALOGI("scraper: boxart folder %s not available yet; waiting for the volume", mScrapeCacheDir.c_str());
         return;
     }
-    int fd = open(scrapeIndexPath().c_str(), O_RDONLY);
+    const std::string indexPath = scrapeIndexPath();
+    int fd = open(indexPath.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0 && errno != ENOENT) {
+        // There but not opened (the card failing, no access): kept, and nothing saved over it.
+        const int err = errno;
+        mScrapeIndexLoadErr = true;
+        ALOGW("scraper: index.json cannot be opened (%s); refusing to overwrite (no data loss)", strerror(err));
+        return;
+    }
     if (fd < 0) { scraperJournalAtEnd(); return; }   // absent: clean start, safe to save
     std::string content;
-    struct stat st;
+    struct stat st = {};
+    bool whole = true;
+    bool readError = false;   // a read that failed (not one that ended early): the file is kept as it is
     if (fstat(fd, &st) == 0 && st.st_size > 0) {
         // 128MB ceiling. The read allocates the ACTUAL file size (lazy), not 128MB, so this reserves
         // no extra memory; it only lets a genuinely huge scraped library (thousands of games with
         // synopses) load instead of being discarded.
         if (st.st_size < 128 * 1024 * 1024) {
-            content.resize(st.st_size);
-            ssize_t rd = read(fd, &content[0], st.st_size);
-            if (rd > 0) content.resize(rd); else { content.clear(); mScrapeIndexLoadErr = true; }
+            bool err1 = false, err2 = false;
+            whole = scrapeReadAll(fd, &content, st.st_size, &err1) == (size_t)st.st_size;
+            if (!whole) {   // read short (the card through FUSE): once more from the start
+                const bool rewound = lseek(fd, 0, SEEK_SET) == 0;
+                whole = rewound && scrapeReadAll(fd, &content, st.st_size, &err2) == (size_t)st.st_size;
+                readError = !whole && (!rewound || err1 || err2);
+            }
         } else {
             mScrapeIndexLoadErr = true;          // present but over the ceiling: never let a save clobber it
         }
     }
     close(fd);
     if (mScrapeIndexLoadErr) {
-        ALOGW("scraper: index.json present but unreadable; refusing to overwrite (no data loss)");
+        ALOGW("scraper: index.json present but too big; refusing to overwrite (no data loss)");
         return;
     }
-    if (content.empty()) return;
+    if (whole && content.empty()) return;
     njson::Value root;
-    if (!njson::parse(content, &root) || !root.isObject()) {
+    const bool parsed = whole && njson::parse(content, &root) && root.isObject();
+    if (!parsed) {
+        // Damaged (a write the card lost, a bad block): set aside beside it, never written over, and
+        // a new index started that fills again as games are scraped. Only unread (the card going
+        // out): kept, and nothing saved over it.
+        std::string aside;
+        if (readError)
+            ALOGW("scraper: index.json read failed part way (%zu of %lld bytes); kept as it is",
+                  content.size(), (long long)st.st_size);
+        if (sdadopt::indexVerdict(whole, parsed, scraperDirAvailable(), readError) == sdadopt::Index::Damaged) {
+            if (sdadopt::setAsideIfSame(indexPath, st, time(nullptr), &aside)) {
+                ALOGW("scraper: index.json cannot be read (%zu of %lld bytes); set aside as %s, a new one started",
+                      content.size(), (long long)st.st_size, aside.c_str());
+                scraperJournalAtEnd();
+                saveScrapeIndex();
+                return;
+            }
+            // Not the file read any more: the other Nano process set it aside first. Its new one is read.
+            struct stat now;
+            if (!again && (lstat(indexPath.c_str(), &now) != 0 || !sdadopt::sameFile(now, st))) {
+                ALOGI("scraper: index.json was set aside meanwhile; read again");
+                loadScrapeIndex(true);
+                return;
+            }
+        }
         mScrapeIndexLoadErr = true;              // corrupt/partial: keep the file, do not clobber
-        ALOGW("scraper: index.json parse failed; refusing to overwrite (no data loss)");
+        ALOGW("scraper: index.json parse failed (%zu of %lld bytes read); refusing to overwrite (no data loss)",
+              content.size(), (long long)st.st_size);
         return;
     }
     // How much of the scrape service's results this manifest already holds.
@@ -180,6 +239,11 @@ void NanoMenu::loadScrapeIndex() {
         e.publisher   = it.getString("pub");
         e.extrasMissing   = it.getInt("xmiss", 0);
         e.extrasCheckedAt = (long long)it.getInt("xwhen", 0);
+        e.notFound.at = (long long)it.getInt("nfwhen", 0);
+        e.notFound.ask.by = it.getString("nfby");
+        e.notFound.ask.query = it.getString("nfq");
+        e.notFound.ask.plat = it.getInt("nfplat", 0);
+        e.notFound.ask.file = it.getString("nffile");
         e.artKept = it.getInt("kept", 0);
         mScrapeIndex[rom] = std::move(e);
     }
@@ -228,6 +292,14 @@ std::string NanoMenu::scrapeIndexText(const std::unordered_map<std::string, Scra
         if (kv.second.extrasMissing) {
             o.set("xmiss") = njson::Value::makeNumber((double)kv.second.extrasMissing);
             o.set("xwhen") = njson::Value::makeNumber((double)kv.second.extrasCheckedAt);
+        }
+        if (kv.second.notFound.at) {
+            const nanoscraper::LookupAsk& a = kv.second.notFound.ask;
+            o.set("nfwhen") = njson::Value::makeNumber((double)kv.second.notFound.at);
+            o.set("nfby") = njson::Value::makeString(a.by);
+            if (!a.query.empty()) o.set("nfq") = njson::Value::makeString(a.query);
+            if (a.plat) o.set("nfplat") = njson::Value::makeNumber((double)a.plat);
+            if (!a.file.empty()) o.set("nffile") = njson::Value::makeString(a.file);
         }
         items.arr.push_back(std::move(o));
     }
@@ -380,9 +452,7 @@ void NanoMenu::loadRomNameOverrides() {
     bool tooBig = false;
     if (fstat(fd, &st) == 0 && st.st_size > 0) {
         if (st.st_size < 64 * 1024 * 1024) {     // 64MB, not 8MB: a large scraped library (thousands of games with synopses) exceeds 8MB and the whole manifest would silently fail to load
-            content.resize(st.st_size);
-            ssize_t rd = read(fd, &content[0], st.st_size);
-            if (rd > 0) content.resize(rd); else { content.clear(); mRomNamesLoadErr = true; }
+            if (scrapeReadAll(fd, &content, st.st_size) == 0) mRomNamesLoadErr = true;
         } else {
             tooBig = true;                       // present but over the ceiling: never let a save clobber it
         }
@@ -1289,6 +1359,14 @@ void NanoMenu::scrapeSystemsAsync(const std::vector<int>& sysIdxs) {
     bool anyConfigured = false;     // at least one system had a usable engine + creds
     bool needSsDev = false;         // a ScreenScraper system was skipped for no developer credentials
     bool needTgdb = false;          // a TheGamesDB system was skipped for no API key
+    // Overwrite off: every system's ES-DE gamelist is queued first, so they are read side by side on
+    // the gamelist worker (again only once one changes); each system below waits for its own.
+    if (!overwrite)
+        for (int sysIdx : sysIdxs) {
+            if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size() || !mXmbSystems[sysIdx].enabled) continue;
+            esdeEnsureGamelistLoaded(sysIdx, kGlNow);
+            mRenderHeartbeat.fetch_add(1, std::memory_order_relaxed);   // a large library takes a while
+        }
     for (int sysIdx : sysIdxs) {
         if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) continue;
         const XmbSystem& s = mXmbSystems[sysIdx];
@@ -1304,17 +1382,49 @@ void NanoMenu::scrapeSystemsAsync(const std::vector<int>& sysIdxs) {
         anyConfigured = true;
         nanoscraper::PlatformIds plat =
             nanoscraper::platformForSystem(s.romDir, s.shortname, s.name, s.scrapePlatform);
+        const std::string engName = eng == nanoscraper::ENGINE_THEGAMESDB ? "thegamesdb" : "screenscraper";
+        const int engPlat = eng == nanoscraper::ENGINE_THEGAMESDB ? plat.tgdb : plat.ss;
+        const long long now = (long long)time(nullptr);
+        // Overwrite off: the system's ES-DE gamelist is read first, so a game ES-DE already described
+        // is not looked up for its metadata. The render thread waits for it: the watchdog is told
+        // between systems.
+        if (!overwrite) {
+            esdeEnsureGamelistLoaded(sysIdx, kGlWait);
+            mRenderHeartbeat.fetch_add(1, std::memory_order_relaxed);
+        }
+        auto hasMeta = [](const ScrapeEntry& e) {
+            return nanoscraper::hasMetadata(e.synopsis, e.genre, e.players, e.rating, e.releaseDate, e.developer,
+                                            e.publisher);
+        };
         for (size_t i = 0; i < s.roms.size(); i++) {
             const std::string& rom = s.roms[i];
+            // A game this service did not know, asked the same way (search name, platform, file),
+            // waits 24 hours (Overwrite and Scrape This Game ask again).
+            const std::string* ov = romNameOverrideFor(rom);
+            auto it = mScrapeIndex.find(rom);
+            if (it != mScrapeIndex.end() && it->second.notFound.at > 0) {
+                nanoscraper::LookupAsk ask;
+                ask.by = engName;
+                if (ov) ask.query = *ov;
+                ask.plat = engPlat;
+                ask.file = nanoscraper::romStamp(rom);
+                if (nanoscraper::notFoundWaits(overwrite, false, it->second.notFound, ask, now)) continue;
+            }
             ScrapeJob j;
             j.romPath = rom;
             j.engine = (int)eng;
             scrapeJobAddExtras(sysIdx, j, extraTypes, overwrite, false);
+            // The game's metadata wherever it is: Nano's index entry, or its ES-DE gamelist entry
+            // (scrape44-9). Missing, the service looks it up even with all its art there.
+            const ScrapeEntry* se = it != mScrapeIndex.end() ? &it->second : nullptr;
+            auto gl = mEsdeGamelistMeta.find(rom);
+            j.needMeta = nanoscraper::metadataMissing(overwrite, wantBox || wantFan || !j.extras.empty(),
+                                                      se && nanoscraper::lookedUp(se->scraper), se && hasMeta(*se),
+                                                      gl != mEsdeGamelistMeta.end() && hasMeta(gl->second));
             if (!overwrite) {
-                auto it = mScrapeIndex.find(rom);
-                if (it != mScrapeIndex.end() && (!it->second.box.empty() || !it->second.fan.empty())) {
-                    if (j.extras.empty()) continue;   // already have art
-                    j.wantBox = j.wantFan = false;     // the worker fetches only the missing extra media
+                if (se && (!se->box.empty() || !se->fan.empty())) {
+                    if (j.extras.empty() && !j.needMeta) continue;   // already have art and metadata
+                    j.wantBox = j.wantFan = false;     // the worker fetches only the missing extra media and metadata
                 }
             }
             esdeArtDest(rom, sysIdx, &j.art);
@@ -1323,7 +1433,7 @@ void NanoMenu::scrapeSystemsAsync(const std::vector<int>& sysIdxs) {
             j.sysName = s.name;
             // A user title override drives the scraper search query so a corrected
             // title can match; empty = query by filename as before.
-            if (const std::string* ov = romNameOverrideFor(rom)) j.queryName = *ov;
+            if (ov) j.queryName = *ov;
             j.engine = (int)eng;
             j.ssUser = s.scrapeUser; j.ssPass = s.scrapePass; j.tgdbKey = s.scrapeKey;
             j.plat = plat;
@@ -1368,7 +1478,8 @@ std::vector<int> NanoMenu::scrapeEnabledExtras() const {
 
 // The extra media of types the job's service offers, each with the folders a copy may already be in
 // (checked by the worker, so no file access here). Overwrite fetches them again. Media the service
-// did not have last time is not asked for again for a while, unless recheck (one game, on request).
+// did not have last time is not asked for again for 24 hours, unless recheck (one game, on request)
+// or Overwrite (extrasMissingWaits).
 void NanoMenu::scrapeJobAddExtras(int sysIdx, ScrapeJob& j, const std::vector<int>& types, bool overwrite,
                                   bool recheck) {
     if (types.empty()) return;
@@ -1377,11 +1488,12 @@ void NanoMenu::scrapeJobAddExtras(int sysIdx, ScrapeJob& j, const std::vector<in
     if (overwrite) j.haveDirs.clear();
     auto it = mScrapeIndex.find(j.romPath);
     const ScrapeEntry* se = it == mScrapeIndex.end() ? nullptr : &it->second;
-    const bool recent = se && (long long)time(nullptr) - se->extrasCheckedAt < 30LL * 24 * 3600;
+    const bool waits = se && nanoscraper::extrasMissingWaits(overwrite, recheck, se->extrasCheckedAt,
+                                                             (long long)time(nullptr));
     for (int t : types) {
         const nanoscraper::ExtraMediaType& mt = nanoscraper::kExtraMedia[t];
         if (j.engine == (int)nanoscraper::ENGINE_THEGAMESDB && !mt.tgdbType) continue;
-        if (!overwrite && !recheck && recent && (se->extrasMissing & (1 << t))) continue;
+        if (waits && (se->extrasMissing & (1 << t))) continue;
         nanoscraper::ExtraMediaJob x;
         x.type = t;
         x.stem = writeDir + mt.subdir + "/" + j.haveNames[0];
@@ -1488,6 +1600,7 @@ void NanoMenu::scraperDrainResults() {
     biosStartupTick();
     esdeGamelistTick();
     emuSdTick();
+    emuMoveWaitTick();   // after it: a move it just started is watched at once
     scraperBgPoll(false);
     std::vector<std::pair<std::string, ScrapeEntry>> pending;
     bool done = false, noRoom = false;
@@ -1546,15 +1659,32 @@ void NanoMenu::scraperDrainResults() {
             }
             e.extrasWritten.clear();
             auto it = mScrapeIndex.find(p.first);
-            if (e.extrasOnly && it != mScrapeIndex.end()) {
-                ScrapeEntry& o = it->second;
+            // What a lookup said beside the art: the extra media the service did not have, and
+            // whether it knew the game (one it did not know waits 24 hours: notFoundWaits).
+            auto note = [&e](ScrapeEntry& o) {
                 o.extrasMissing = (o.extrasMissing & ~e.extrasTried) | e.extrasMissing;
                 if (e.extrasTried) o.extrasCheckedAt = e.when;
+                nanoscraper::noteLookup(&o.notFound, e.notFound, e.matched);
+            };
+            if (e.artOnly) {
+                // No lookup (only the art already at its ES-DE names, kept and never deleted by Nano),
+                // or a "not found": that joins the entry, which keeps everything else it holds.
+                const bool fresh = it == mScrapeIndex.end();
+                ScrapeEntry& o = mScrapeIndex[p.first];
+                if (fresh) o.when = e.when;
+                nanoscraper::mergeKeptArt(&o.box, &o.fan, &o.artKept, e.box, e.fan, e.artKept);
+                note(o);
+                continue;
+            }
+            if (e.extrasOnly && it != mScrapeIndex.end()) {
+                note(it->second);
                 continue;
             }
             e.extrasOnly = false;
             e.extrasCheckedAt = e.extrasTried ? e.when : 0;
             if (it != mScrapeIndex.end()) {   // a cover or fan art that failed this time keeps the old one
+                e.scraper = nanoscraper::resultScraper(it->second.scraper, !it->second.box.empty(), !e.box.empty(),
+                                                       e.scraper);
                 if (e.box.empty()) { e.box = it->second.box; e.artKept |= it->second.artKept & 1; }
                 if (e.fan.empty()) { e.fan = it->second.fan; e.artKept |= it->second.artKept & 2; }
             }
@@ -2006,6 +2136,15 @@ void NanoMenu::scraperApplyResults() {
             e.extrasWritten = std::move(r.extrasWritten);
             e.artKept = r.kept;
             e.metaForce = r.force;
+            e.artOnly = r.artOnly;
+            e.matched = r.matched;
+            if (r.notFound) {
+                e.notFound.at = r.when > 0 ? r.when : 1;
+                e.notFound.ask.by = r.scraper;
+                e.notFound.ask.query = r.query;
+                e.notFound.ask.plat = r.plat;
+                e.notFound.ask.file = r.file;
+            }
             got.emplace_back(r.rom, std::move(e));
         }
         pos = nl + 1;
@@ -2026,11 +2165,13 @@ void NanoMenu::renderScrapeProgress() {
     float sf = fminf(W / 1080.0f, H / 720.0f); if (sf < 0.5f) sf = 0.5f;
 
     int done, total, hits, fail, skip; bool running; std::string status, err, what; double bps;
+    uint64_t bytesDone, bytesTotal;
     {
         std::lock_guard<std::mutex> lk(mScrapeMutex);
         done = mScrapeDone; total = mScrapeTotal; hits = mScrapeHits; fail = mScrapeFail; skip = mScrapeSkip;
         running = mScrapeRunning; status = mScrapeStatus; err = mScrapeError;
         what = mScrapeWhat; bps = mScrapeBps;
+        bytesDone = mScrapeBytesDone; bytesTotal = mScrapeBytesTotal;
     }
 
     // Theme the modal chrome to match the active home instead of always showing the XMB-style
@@ -2129,6 +2270,8 @@ void NanoMenu::renderScrapeProgress() {
         const float barX = cx - barW * 0.5f, barY = py + ph * 0.56f;
         drawRoundedRect(barX, barY, barW, barH, barH * 0.5f, t2R, t2G, t2B, 0.28f);
         float frac = (total > 0) ? (float)done / (float)total : 0.0f;
+        // A copy's bar by bytes: a big file (an emulator's hard disk) moves it too.
+        if (copying && bytesTotal > 0) frac = (float)((double)std::min(bytesDone, bytesTotal) / (double)bytesTotal);
         if (frac > 0.0f) drawRoundedRect(barX, barY, barW * frac, barH, barH * 0.5f, accR, accG, accB, 1.0f);
         // current game (clipped), and under it the art downloading and its speed
         std::string s = status;
@@ -2148,6 +2291,12 @@ void NanoMenu::renderScrapeProgress() {
         if (mScrapeBusyNote)
             centered(trDyn("Clearing boxart has to wait until this scrape finishes."),
                      py + ph * 0.29f, 0.85f * sf, t2R, t2G, t2B, 1.0f);
+        // The look after a game's move, shown because a launch waits on it or it is slow
+        // (emuMoveWaitShow, emuMoveWaitTick): what starts after it, and the slow card.
+        if (copying && !mEmuWaitNote.empty())
+            centered(mEmuWaitNote.c_str(), py + ph * 0.79f, 0.85f * sf, t1R, t1G, t1B, 1.0f);
+        if (copying && !mEmuSlowNote.empty())
+            centered(mEmuSlowNote.c_str(), py + ph * 0.29f, 0.85f * sf, accR, accG, accB, 1.0f);
         const char* hint = mBgScrapeRun.empty() ? trDyn("Press Circle to cancel")
                                                 : trDyn("Circle: keep scraping in the background   Square: cancel");
         centered(themeButtonText(hint).c_str(), py + ph * 0.91f, 0.9f * sf, t2R, t2G, t2B, 0.9f);

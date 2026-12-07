@@ -136,6 +136,9 @@ static const Ps3DataItem kSystemSettingsCh[] = {
   // than not offering it. Only the reset below is real (it drives the same factory-reset path as
   // the settings tree), alongside the live System Information page.
   {"Android Settings",22,"Opens Android's own Settings app.",nullptr,1,nullptr,0},
+  // The CPU fallback Quick Menu (nano-rescue, thimsy-os PLAN.md section 5): on, every Quick Menu
+  // summon shows it, for testing the menu a game that locks up the graphics gets.
+  {"CPU Quick Menu",22,"Opens the simple Quick Menu, drawn without the graphics chip, every time. For testing the menu used when a game locks up the graphics.","Off",1,nullptr,0},
   {"Storage",22,"Shows how much space is used and free on this system.",nullptr,1,nullptr,0},
   {"Restore Default Settings",22,"Resets this system to its default settings. All apps, saves and settings on internal storage are erased.",nullptr,1,nullptr,0},
   {"System Information",22,nullptr,nullptr,1,nullptr,0},

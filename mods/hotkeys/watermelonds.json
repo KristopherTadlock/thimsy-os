@@ -21,6 +21,15 @@
         "REWIND": "137",
         "EXIT_GAME": "138"
       }
+    },
+    {
+      "file": "/data/data/me.magnum.melondualds/shared_prefs/me.magnum.melondualds_preferences.xml",
+      "format": "xml_prefs",
+      "type": "string",
+      "mode": "ifUnset",
+      "values": {
+        "dual_screen_preset": "internal_top_external_bottom"
+      }
     }
   ]
 }

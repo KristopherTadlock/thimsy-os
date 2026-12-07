@@ -16,6 +16,8 @@
 
 #include "NanoDisplayTarget.h"
 
+#include <cstring>
+
 namespace android {
 namespace nanodisplay {
 
@@ -52,6 +54,15 @@ Choice choose(const std::vector<Display>& displays, int primaryPort, bool dualMo
     c.target = atPort >= 0 ? atPort : (display0 >= 0 ? display0 : 0);
     c.monitor = !displays[c.target].internal;
     if (c.monitor) return c;
+    if (dualMode) {
+        for (size_t i = 0; i < displays.size(); i++) {
+            const Display& d = displays[i];
+            if (!d.internal && d.hasLayerStack && d.layerStack != 0 && d.layerStack != kBlankLayerStack) {
+                c.secondMonitor = (int)i;
+                break;
+            }
+        }
+    }
     for (size_t i = 0; i < displays.size(); i++)
         if ((int)i != c.target && displays[i].internal) { c.second = (int)i; break; }
     return c;
@@ -65,6 +76,19 @@ bool uiOnPanel(const UiState& s) {
     if (s.overGame) return true;
     if (s.media) return false;
     return s.menu || s.settingsOpen;
+}
+
+bool panelForNotice(bool noticeUp, bool homeInFront, bool dockedMode, bool panelsOff, bool asked) {
+    return noticeUp && homeInFront && dockedMode && (panelsOff || asked);
+}
+
+bool arrangedAsAsked(const char* mode, bool panelAsked, const char* arranged) {
+    if (arranged == nullptr || arranged[0] == '\0') return true;   // no monitor
+    const char* want = "docked";
+    if (mode != nullptr && strcmp(mode, "dual") == 0) want = "dual";
+    else if (mode != nullptr && strcmp(mode, "mirror") == 0) want = "mirror";
+    else if (panelAsked) want = "mirror";
+    return strcmp(arranged, want) == 0;
 }
 
 }  // namespace nanodisplay

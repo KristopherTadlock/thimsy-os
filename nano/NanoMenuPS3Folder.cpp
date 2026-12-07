@@ -471,11 +471,13 @@ static bool isStorageRoot(const std::string& p) {
     return false;
 }
 
-// A folder as the browser names it: a storage root as in the roots list, else its own name.
-static std::string folderBrowserName(const std::string& p) {
+// A folder as the browser names it: a storage root as in the roots list, else its own name. card:
+// the microSD slot's card (NanoMenu::emuSdSlotCard; a USB drive is not one).
+static std::string folderBrowserName(const std::string& p, const std::string& card) {
     if (p.empty()) return trDyn("Storage");
     if (p == "/storage/emulated/0") return trDyn("Internal storage");
     if (isStorageRoot(p)) {
+        if (p == card) return trDyn("microSD card");   // not its long volume id
         const size_t sl = p.find_last_of('/');
         const char* fmt = p.compare(0, 12, "/mnt/shares/") == 0 ? trDyn("Share: %s")
                           : p.compare(0, 14, "/mnt/media_rw/") == 0 ? trDyn("Removable: %s") : trDyn("SD: %s");
@@ -514,12 +516,14 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
         auto isShare = [&](const char* n) {
             return std::find(shareNames.begin(), shareNames.end(), std::string(n)) != shareNames.end();
         };
+        const std::string card = emuSdSlotCard();   // named as such, not by its long volume id
         DIR* d = opendir("/storage");
         if (d) { struct dirent* e; while ((e = readdir(d)) != nullptr) {
             if (e->d_name[0] == '.') continue;
             if (!strcmp(e->d_name, "emulated") || !strcmp(e->d_name, "self")) continue;
             if (isShare(e->d_name)) continue;
-            addDir(folderFmt(trDyn("SD: %s"), e->d_name), std::string("/storage/") + e->d_name);
+            const std::string p = std::string("/storage/") + e->d_name;
+            addDir(p == card ? std::string(trDyn("microSD card")) : folderFmt(trDyn("SD: %s"), e->d_name), p);
         } closedir(d); }
         d = opendir("/mnt/media_rw");
         if (d) { struct dirent* e; while ((e = readdir(d)) != nullptr) {
@@ -538,7 +542,7 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
     // "Select This Folder", then the subfolders.
     std::string parent;
     if (!isStorageRoot(path)) { size_t sl = path.rfind('/'); parent = sl == std::string::npos ? "" : path.substr(0, sl); }
-    addDir(".. " + folderBrowserName(parent), parent);
+    addDir(".. " + folderBrowserName(parent, isStorageRoot(parent) ? emuSdSlotCard() : std::string()), parent);
     // Icon-import picker (target 9) also lists selectable image files, so the user can browse to
     // their own PNG; it selects a file, so it has no "Select This Folder". It used to share target
     // 6 with the Syncthing folder picker, which therefore had no such row: a Syncthing folder could
@@ -845,6 +849,7 @@ bool NanoMenu::fileCopyStart(int kind, const char* title, std::vector<FileCopyPa
     mScrapeStatus = trDyn("Counting files...");
     mScrapeDone = 0; mScrapeHits = 0; mScrapeFail = 0; mScrapeSkip = 0;
     mScrapeTotal = 0;
+    mScrapeBytesDone = mScrapeBytesTotal = 0;
     mScrapeRunning = true;
     std::thread(&NanoMenu::fileCopyThreadFunc, this, std::move(pairs)).detach();
     mDisplayDirty = true;
@@ -860,6 +865,7 @@ void NanoMenu::fileCopyThreadFunc(std::vector<FileCopyPair> pairs) {
     h.progress = [this](const nanofilejob::Counters& c) {
         std::lock_guard<std::mutex> lk(mScrapeMutex);
         mScrapeTotal = c.total; mScrapeDone = c.done; mScrapeHits = c.hits; mScrapeSkip = c.skip; mScrapeFail = c.fail;
+        mScrapeBytesTotal = c.bytesTotal; mScrapeBytesDone = c.bytesDone;
         mScrapeError = c.error;
         if (!c.status.empty()) mScrapeStatus = c.status;
     };
@@ -888,13 +894,17 @@ void NanoMenu::fileCopyThreadFunc(std::vector<FileCopyPair> pairs) {
         system(("restorecon " + nanolaunch::shellQuote(path) + " >/dev/null 2>&1").c_str());
     };
     h.rawPath = [](const std::string& p) { return rawStoragePath(p); };
+    h.groupsApart = mFileJobKind == 4;   // Move Emulator Files: one emulator that cannot move stops no other
     nanofilejob::Result r = nanofilejob::run(std::move(pairs), h);
     std::lock_guard<std::mutex> lk(mScrapeMutex);
     const nanofilejob::Counters& c = r.counters;
     mScrapeTotal = c.total; mScrapeDone = c.done; mScrapeHits = c.hits; mScrapeSkip = c.skip; mScrapeFail = c.fail;
+    mScrapeBytesTotal = c.bytesTotal; mScrapeBytesDone = c.bytesDone;
     mScrapeError = c.error;
     mFileJobConflicts = std::move(r.conflicts);
     mFileJobFailedGroups = std::move(r.failedGroups);
+    mFileJobProblems = std::move(r.problems);
+    mFileJobAllOut = r.allGroupsOut;
     mFileJobIncomplete = r.incomplete;
     mScrapeRunning = false;
     mScrapeDoneFlag = true;

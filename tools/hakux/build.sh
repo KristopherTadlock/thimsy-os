@@ -37,7 +37,7 @@ set -euo pipefail
 HAKUX_REPO=https://github.com/rfandango/hakuX.git
 HAKUX_COMMIT=a7cdb5a975e31730d488c47f6f10440b16c1e6f4
 # Bump when the patch set changes, so each build has its own file name.
-THIMSY_BUILD=1
+THIMSY_BUILD=2
 # path in NC_DEPS, repository, commit (the tag or revision hakuX names), as
 # the mirrored APK's -build-manifest.json has them: nv2a_vsh_cpu is
 # xemu's 1115255, as hakuX's 561fe80 is in no published repository.

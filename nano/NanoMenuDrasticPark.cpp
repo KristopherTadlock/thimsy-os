@@ -269,7 +269,7 @@ bool NanoMenu::drasticParkSession() {
     mDisplayDirty = true;   // the panel is back: draw it
     mSettledMs = 0;
     mWaitForRelease = false;
-    mSsHeld[0] = mSsHeld[1] = false;   // their releases were among the dropped events
+    pairHeldReset();   // their releases were among the dropped events
     mBackHeld = false;
     navRelease(NavDir::None);
     mAnbernicArmed = mAnbernicHeld = false;

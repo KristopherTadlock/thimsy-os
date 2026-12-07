@@ -3,12 +3,14 @@
 
 #include <gtest/gtest.h>
 
+#include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <stdlib.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <string>
 
 #include "NanoBiosUtil.h"
@@ -240,4 +242,70 @@ TEST_F(AppFiles, OwnerIsTheAppFolders) {
   ASSERT_EQ(0, stat((root + "/data/data/com.armsx2").c_str(), &st));
   EXPECT_EQ((int)st.st_uid, appOwnerUid(prefs, root));
   EXPECT_EQ(-1, appOwnerUid(root + "/data/media/0/RetroArch/retroarch.cfg", root));
+}
+
+// Move Emulator Files to microSD makes Dolphin's files/GC a link to /storage/<card>/emulator_config/
+// dolphin/GC: installs go to the card's raw folder, never through /storage.
+TEST(BiosUtil, CardMoveFolder) {
+  EXPECT_TRUE(isCardMoveFolder("/storage/1234-ABCD/emulator_config/dolphin/GC"));
+  EXPECT_TRUE(isCardMoveFolder("/storage/00000000-0000-0000-0000-000000000001/emulator_config/dolphin"));
+  EXPECT_TRUE(isCardMoveFolder("/mnt/media_rw/1234-ABCD/emulator_config/dolphin/GC"));
+  EXPECT_FALSE(isCardMoveFolder("/storage/emulated/emulator_config/dolphin"));
+  EXPECT_FALSE(isCardMoveFolder("/storage/self/emulator_config/dolphin"));
+  EXPECT_FALSE(isCardMoveFolder("/storage/1234-ABCD/emulator_config"));
+  EXPECT_FALSE(isCardMoveFolder("/storage/1234-ABCD/other/dolphin/GC"));
+  EXPECT_FALSE(isCardMoveFolder("/storage/1234-ABCD/emulator_config/../../data"));
+  EXPECT_FALSE(isCardMoveFolder("/data/data/org.dolphinemu.dolphinemu/files/GC"));
+  EXPECT_FALSE(isCardMoveFolder("storage/1234-ABCD/emulator_config/dolphin"));
+}
+
+TEST(BiosUtil, ThroughMoveLinks) {
+  TempDir t("biosutil");
+  const std::string root = realDir(t);
+  const std::string files = root + "/data/media/0/Android/data/org.dolphinemu.dolphinemu/files";
+  const std::string card = root + "/mnt/media_rw/1234-ABCD/emulator_config/dolphin/GC";
+  mkdirs(files);
+  mkdirs(card);
+  // Not a link: as it is.
+  mkdirs(files + "/Config");
+  EXPECT_EQ(files + "/Config", throughMoveLinks(files + "/Config", root));
+  EXPECT_EQ(files + "/Wii", throughMoveLinks(files + "/Wii", root));   // not there: as it is
+  // The move's link (as NanoSdMove makes it, to /storage/<card>): the card's raw folder.
+  ASSERT_EQ(0, symlink("/storage/1234-ABCD/emulator_config/dolphin/GC", (files + "/GC").c_str()));
+  EXPECT_EQ(card, throughMoveLinks(files + "/GC", root));
+  EXPECT_EQ(card + "/USA", throughMoveLinks(files + "/GC/USA", root));
+  // The same link in its direct form (NanoSdMove's sdLinkTarget, to the card's own mount): the same folder.
+  ASSERT_EQ(0, unlink((files + "/GC").c_str()));
+  ASSERT_EQ(0, symlink("/mnt/media_rw/1234-ABCD/emulator_config/dolphin/GC", (files + "/GC").c_str()));
+  EXPECT_EQ(card, throughMoveLinks(files + "/GC", root));
+  EXPECT_EQ(card + "/USA", throughMoveLinks(files + "/GC/USA", root));
+  // A link the move did not make: left for canonical() and the caller's checks.
+  ASSERT_EQ(0, symlink((root + "/data/system").c_str(), (files + "/GBA").c_str()));
+  EXPECT_EQ(files + "/GBA", throughMoveLinks(files + "/GBA", root));
+  ASSERT_EQ(0, symlink("/storage/1234-ABCD/somewhere", (files + "/Load").c_str()));
+  EXPECT_EQ(files + "/Load", throughMoveLinks(files + "/Load", root));
+  // A whole moved app folder (a link higher up), to the raw spelling.
+  const std::string moved = root + "/data/media/0/Android/data/com.example.moved";
+  ASSERT_EQ(0, symlink("/mnt/media_rw/1234-ABCD/emulator_config/example", moved.c_str()));
+  EXPECT_EQ(root + "/mnt/media_rw/1234-ABCD/emulator_config/example/files", throughMoveLinks(moved + "/files", root));
+}
+
+TEST(BiosUtil, WriteNewNeverReplaces) {
+  TempDir t("biosutil");
+  const std::string root = realDir(t);
+  const std::string dir = root + "/mnt/media_rw/1234-ABCD/emulator_config/hakux";
+  mkdirs(dir);
+  Packages pk;
+  std::string top;
+  EXPECT_EQ(0, writeNew("dashboard", dir + "/C/xboxdash.xbe", "", pk, nullptr, &top, root));
+  EXPECT_EQ("dashboard", get(dir + "/C/xboxdash.xbe"));
+  EXPECT_EQ(dir + "/C", top);
+  EXPECT_EQ(EEXIST, writeNew("other", dir + "/C/xboxdash.xbe", "", pk, nullptr, &top, root));
+  EXPECT_EQ("dashboard", get(dir + "/C/xboxdash.xbe"));
+  std::atomic<bool> cancel{true};
+  EXPECT_EQ(ECANCELED, writeNew(std::string(3 << 20, 'x'), dir + "/C/big.bin", "", pk, &cancel, &top, root));
+  EXPECT_EQ("<none>", get(dir + "/C/big.bin"));
+  EXPECT_EQ("<none>", get(dir + "/C/.nanobios-big.bin.tmp"));
+  // Another app's folder: refused.
+  EXPECT_EQ(EPERM, writeNew("x", root + "/data/data/com.other/files/a", "com.rfandango.haku_x", pk, nullptr, &top, root));
 }

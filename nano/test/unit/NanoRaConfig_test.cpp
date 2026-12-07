@@ -715,6 +715,17 @@ TEST(RaConfig, HotkeysWriteThroughOnlyTheMovesLinks) {
   EXPECT_FALSE(isCardEmulatorFolder("/storage/1234-ABCD/emulator_config/../../data/system"));
   EXPECT_FALSE(isCardEmulatorFolder("/storage/1234-ABCD/emulator_config"));
   EXPECT_FALSE(isCardEmulatorFolder("/data/system/emulator_config/x"));
+  // The direct form sdcard-speed writes (review44 round 1): the card's own mount.
+  EXPECT_TRUE(isCardEmulatorFolder("/mnt/media_rw/1234-ABCD/emulator_config/dolphin/Config"));
+  EXPECT_TRUE(isCardEmulatorFolder("/mnt/media_rw/1234-ABCD/emulator_config/hakux/native"));
+  EXPECT_FALSE(isCardEmulatorFolder("/mnt/media_rw/1234-ABCD/emulator_config"));
+  EXPECT_FALSE(isCardEmulatorFolder("/mnt/media_rw/1234-ABCD"));
+  EXPECT_FALSE(isCardEmulatorFolder("/mnt/media_rw/1234-ABCD/emulator_config/../../../data/system"));
+  EXPECT_FALSE(isCardEmulatorFolder("/mnt/media_rw/1234-ABCD/emulator_config/./x"));
+  EXPECT_FALSE(isCardEmulatorFolder("/mnt/media_rw/1234-ABCD/Android/data/x"));
+  EXPECT_FALSE(isCardEmulatorFolder("/mnt/media_rw/emulated/emulator_config/x"));
+  EXPECT_FALSE(isCardEmulatorFolder("/mnt/media_rw//emulator_config/x"));
+  EXPECT_FALSE(isCardEmulatorFolder("/mnt/other/1234-ABCD/emulator_config/x"));
 
   TempDir t("racfg");
   const std::string card = t / "card";

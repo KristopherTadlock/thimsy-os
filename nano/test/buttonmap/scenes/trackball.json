@@ -1,0 +1,36 @@
+{
+  "title": "Arcade",
+  "subtitle": "RetroArch MAME · RG Cube",
+  "badge": "From your RetroArch settings · MAME button profile",
+  "notes": [
+    "Insert a coin with Select, then press Start"
+  ],
+  "drawing": "trackball",
+  "rows": [
+    {
+      "anchor": "trackball",
+      "console": "Trackball",
+      "keys": "D-pad / Left stick"
+    },
+    {
+      "anchor": "btn-1",
+      "console": "Fire",
+      "keys": "B"
+    },
+    {
+      "anchor": "btn-coin",
+      "console": "Coin",
+      "keys": "Select"
+    },
+    {
+      "anchor": "btn-start",
+      "console": "Start",
+      "keys": "Start"
+    }
+  ],
+  "footer": [
+    "B Close",
+    "Y Table"
+  ],
+  "pageHint": "L1/R1 Page"
+}

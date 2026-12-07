@@ -142,7 +142,8 @@ void NanoMenu::startSetupWizard() {
     // Keep the display forced on for the whole wizard. On a framework-owned home (the RG DS
     // never grabs input) PowerManager idles the panel off on the normal timeout, and the
     // "waiting for Android services" step takes no user input, so the device would sleep
-    // mid-setup. PowerManagerService.isNanoDisplayForcedOn honours this prop.
+    // mid-setup. PowerManagerService.isNanoDisplayForcedOn honours this prop
+    // (GammaosNanoScreenPin; the menu itself follows the normal timeout since test 44).
     property_set("sys.gammaos.nano.setup_active", "1");
     // Run the whole first-boot setup at the Max performance mode: the wizard shares the
     // SoC with system_server coming up, setup.sh extracting and installing the app
@@ -625,6 +626,9 @@ void NanoMenu::advanceSetupStep() {
     // The BIOS step installs from the card's folder by default: not when the card has gone.
     if (next == SETUP_BIOS && sdCardRoot().empty()) next = SETUP_FINISH;
     if (next >= SETUP_STEP_COUNT) return;
+    // Keep ES-DE on the microSD card: this setup's choice, done later for a card it could not use.
+    if (mSetupStep == SETUP_INSTALLING) esdeSdWant(std::string());
+    else if (mSetupStep == SETUP_SDCARD) esdeSdWant(mSetupSdEsde ? sdCardRoot() : std::string());
     if (next != SETUP_TIMEZONE) mSetupTzFromDt = false;
     setupGoTo((SetupWizardStep)next);
 }

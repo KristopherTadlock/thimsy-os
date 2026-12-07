@@ -1,0 +1,353 @@
+// The USB link to a computer kept steady under a file transfer, and a dock (NanoUsbGuard.cpp has why).
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace android {
+namespace usbguard {
+
+constexpr int64_t kPlugMs = 1000;        // the cable flag up this long is a plug-in
+constexpr int64_t kUnplugMs = 2000;      // down this long, with no computer on the link, is an unplug
+constexpr int64_t kUnplugMaxMs = 10000;  // down this long is an unplug, whatever the link says
+constexpr int64_t kGapMs = 1500;         // samples further apart than this start the count again
+
+// The cable flag (power_supply usb online), debounced. A blip of it (the charger manager typing the
+// charger again, a charge step) is not a plug change, so it never resets the gadget under a copy.
+class Cable {
+public:
+    void reset(bool on, int64_t nowMs);   // the first look: the state as it is
+    // One sample of the flag, and whether a computer is on the link (the gadget configured or
+    // suspended; only asked while the flag is down). Returns the debounced state.
+    bool update(bool raw, bool hostLink, int64_t nowMs);
+    bool on() const { return on_; }
+    bool settling() const { return pending_; }   // a sample disagrees with the state: an edge may come
+
+private:
+    bool on_ = false;
+    bool pending_ = false;
+    int64_t pendingMs_ = 0, lastMs_ = 0;
+};
+
+constexpr int kMissChecks = 2;   // watchdog checks in a row that see MTP gone before it is set up again
+
+// The MTP watchdog's checks, a few seconds apart. One check that misses the host process or the
+// function link is not enough: Android restarts the host within a second, and the link is briefly
+// missing while Android sets its own USB functions again.
+enum class Watch { Ok, Wait, Apply };
+class Watchdog {
+public:
+    // hostAlive: an MTP host process runs (pickMtpHost found one); linked: the MTP function is in
+    // the gadget's configuration; active: files are moving (Activity), which proves MTP works.
+    Watch check(bool hostAlive, bool linked, bool active);
+    void reset() { missing_ = unlinked_ = 0; }
+
+private:
+    int missing_ = 0, unlinked_ = 0;
+};
+
+// The process that runs MTP's server (the MTP host). On the RG Cube (Android 14) it is the MTP app,
+// com.android.mtp, which runs in android.process.media with the Downloads provider. Older builds and
+// other devices ran it in the MediaProvider module. The host is the process that has the MTP
+// function's data endpoints open (isMtpEndpoint); before MtpServer opens them, the process names
+// below stand in, android.process.media first.
+constexpr const char* kMtpAppProcess = "android.process.media";
+constexpr const char* kMediaModuleProcess = "com.android.providers.media.module";
+
+// A link of a process's open file (/proc/<pid>/fd/*) is one of the MTP function's data endpoints:
+// FunctionFS's bulk and interrupt endpoints (/dev/usb-ffs/mtp/ep1 and up), or the kernel MTP
+// function's device (/dev/mtp_usb). Not ep0: system_server keeps FunctionFS's control endpoint open
+// itself (it writes the descriptors) and hands MtpServer a copy.
+bool isMtpEndpoint(const char* link);
+
+// A process that may host MTP: its pid, its name (the first string of /proc/<pid>/cmdline) and
+// whether it has the MTP function's endpoints open.
+struct HostCandidate {
+    int pid = 0;
+    std::string name;
+    bool endpoints = false;
+};
+
+// The MTP host among the candidates: the process with the endpoints open (a named one first), else
+// android.process.media, else the MediaProvider module. 0 when none of them.
+int pickMtpHost(const std::vector<HostCandidate>& candidates);
+
+constexpr int64_t kHostFindMs = 5000;    // the MTP host is looked for at most this often
+constexpr int64_t kHostScanMs = 30000;   // every process's open files are read at most this often
+
+// When mtpActivityTick looks for the MTP host. A host found by its endpoints is kept while it is
+// the same process. One found only by its name (MtpServer has not opened the endpoints yet) is
+// kept too, but looked for again every kHostFindMs, so the measure moves to the process that opens
+// them. A look reads the named processes' open files; every process's only when none of those has
+// the endpoints, and at most every kHostScanMs.
+class HostSearch {
+public:
+    // known: a host is kept (the same process as found); byEndpoints: it was found by its endpoints.
+    bool due(bool known, bool byEndpoints, int64_t nowMs) const;
+    bool scanDue(int64_t nowMs) const;              // that look may read every process's open files
+    void looked(bool scanned, int64_t nowMs);       // a look was made (scanned: every process's)
+    void reset() { findMs_ = scanMs_ = 0; }
+
+private:
+    int64_t findMs_ = 0, scanMs_ = 0;
+};
+
+// The MTP host's process also runs other work: the Downloads provider in android.process.media,
+// the FUSE daemon (every app's reads and writes of shared storage) in the MediaProvider module. So
+// the process's own byte counts are not MTP's. MTP's data moves on two threads there: MtpServer
+// (MtpServer.java's thread, and the event threads it starts, which keep its name) and the
+// "AsyncIO work" thread it starts for each file (PosixAsyncIO.cpp), which reads and writes the file.
+// The USB side goes through kernel AIO, which no count shows. Only these threads count.
+bool isMtpThread(const char* comm);
+
+// One look at a thread of the MTP host: its id, name (/proc/<pid>/task/<tid>/comm) and counts
+// (rchar and wchar of its io file).
+struct ThreadIo {
+    int tid = 0;
+    std::string comm;
+    int64_t rchar = 0, wchar = 0;
+};
+
+// MTP's own byte counts, from its threads (isMtpThread; others are left out). A thread's counts go
+// with it (the AsyncIO worker ends with each file), so each look adds what each thread moved since
+// the look before, and the totals only grow. A new host, or a look that could not read the threads,
+// starts them again.
+class MtpCount {
+public:
+    // pid: the MTP host (0 not found); read: its threads were read; threads: what they showed.
+    void update(int pid, bool read, const std::vector<ThreadIo>& threads);
+    int64_t moved() const { return moved_; }       // reads and writes (rchar + wchar), -1 unknown
+    int64_t written() const { return written_; }   // writes (wchar), -1 unknown
+
+private:
+    int pid_ = 0;
+    std::vector<ThreadIo> last_;
+    int64_t moved_ = -1, written_ = -1;
+};
+
+constexpr int64_t kActiveBytesPerSec = 256 * 1024;   // the MTP host moving this much: a transfer
+constexpr int64_t kActiveHoldMs = 20000;             // in use this long after the last transfer
+constexpr int64_t kActiveMaxGapMs = 10000;           // looks further apart than this measure nothing
+
+// MTP in use: a computer is moving files. Looked at about once a second with MTP's byte count
+// (MtpCount::moved: the AsyncIO worker writes what the computer sends to a file, and reads what it
+// fetches from one).
+class Activity {
+public:
+    // up: File Transfer is up with a computer (the gadget configured, the MTP function linked);
+    // pid: the MTP host process (0 not found); bytes: MTP's count (-1 unreadable).
+    // Returns whether MTP is in use.
+    bool update(bool up, int pid, int64_t bytes, int64_t nowMs);
+    bool active() const { return active_; }
+
+private:
+    int pid_ = 0;
+    int64_t bytes_ = -1, lastMs_ = 0, movedMs_ = 0;
+    bool active_ = false;
+};
+
+// The CPU governor for a screen that is off: powersave, unless MTP is in use (a copy slows to a
+// crawl at the lowest clocks, and the computer gives up on it).
+inline const char* screenOffClock(bool mtpActive, const char* userMode) {
+    return mtpActive ? userMode : "powersave";
+}
+
+constexpr int64_t kStallMs = 25000;                // a file received with no progress this long, the computer quiet: stuck
+constexpr int64_t kStallQuietBytes = 64 * 1024;    // the host moving less than this in a look is quiet (a computer's polls)
+constexpr int64_t kStallFreshMs = 15000;           // a file being received was written this recently when the flow stopped
+constexpr int64_t kStallRetryMs = 120000;          // at most one reset in this long
+constexpr int64_t kPendingKb = 4096;               // the kernel still writing back this much: the card is busy
+
+// A regular file on storage that the MTP host has open for writing. key: its device and inode.
+struct OpenFile {
+    uint64_t key = 0;
+    int64_t size = 0;
+    int64_t ageMs = 0;   // since it was last written
+};
+
+// One look (about once a second) for the stuck-transfer watchdog.
+struct StallLook {
+    bool up = false;               // File Transfer up with a computer, the host found
+    int64_t bytes = -1;            // MTP's count (MtpCount::moved, -1 unreadable)
+    bool detail = false;           // pendingIo and files were read (Stall::needsDetail asked for them)
+    bool pendingIo = false;        // an MTP thread waits on storage (state D), or the kernel still writes back
+    std::vector<OpenFile> files;   // the storage files the host has open for writing (the other work's
+                                   // in its process too: only the ones open when MTP's flow stopped are watched)
+};
+
+// A transfer to the Cube that stopped and never ends. On the RG Cube the MTP host sometimes stops
+// halfway through a file: its MtpServer thread waits for the computer, the computer waits for the
+// Cube, and the file stays open at the same size. The computer then shows the copy failed and the
+// Cube gone until a replug. Setting the USB functions again (none, then MTP) starts a new MtpServer.
+//
+// Stuck means all of these, for kStallMs: a transfer moved files, then the host went quiet; a file
+// that was being written when it stopped is still open and keeps its size; no host thread waits on
+// storage and the kernel has little left to write (a slow card that is still taking the data is
+// progress). Any byte of progress starts the count again. Then one reset, and none until files move
+// again (and at most one per kStallRetryMs).
+class Stall {
+public:
+    // This look needs pendingIo and files: a transfer moved and the host is quiet now.
+    bool needsDetail(int64_t bytes) const;
+    // Returns true when the USB functions should be set up again now.
+    bool update(const StallLook& look, int64_t nowMs);
+    bool armed() const { return armed_; }
+    bool watching() const { return !watch_.empty(); }   // a file is being received, and stopped
+
+private:
+    void disarm();
+    bool armed_ = false;
+    int64_t bytes_ = -1, lastMs_ = 0, quietMs_ = 0, resetMs_ = 0;
+    std::vector<OpenFile> watch_;   // the files being received when the flow stopped
+};
+
+// MTP in use, for the nano_mtp wakelock, sys.gammaos.nano.mtp_active (the screen timeout) and the
+// clocks: files moving (Activity), or a transfer that stopped with a file half received, watched for
+// a stall (Stall::watching). Activity lapses kActiveHoldMs after the flow stops, before kStallMs:
+// without the watch the Cube could suspend before the stuck transfer is reset, and after a suspend
+// the watchdog starts over and never resets it.
+inline bool mtpInUse(bool active, bool stallWatching) {
+    return active || stallWatching;
+}
+
+constexpr int64_t kLinkGraceMs = 10000;   // MTP's threads are still read this long after the link went
+
+// Whether mtpActivityTick reads the MTP host's threads (/proc/<pid>/task/*) this look: while File
+// Transfer is up with a computer, and for kLinkGraceMs after (a link that is back at once is measured
+// over the whole time). Not once the link has been gone longer: about 60 files a second for nothing,
+// on battery too. lastUpMs: the last look that saw the link up (0 never).
+inline bool readMtpThreads(bool up, int64_t lastUpMs, int64_t nowMs) {
+    return up || (lastUpMs > 0 && nowMs >= lastUpMs && nowMs - lastUpMs < kLinkGraceMs);
+}
+
+constexpr int64_t kWriteHoldMs = 30000;   // card scans wait this long after MTP's last write
+
+// MTP writing to storage: a computer copies files to the Cube. Nano's card scans wait meanwhile (they
+// read the same card) and for kWriteHoldMs after. Measured on MTP's writes (MtpCount::written), so a
+// copy from the Cube to the computer, and an app's own storage writes, do not count. A stalled
+// receive (Stall::watching) still counts.
+class Writing {
+public:
+    bool update(bool up, int pid, int64_t writeBytes, bool receiving, int64_t nowMs);
+    bool writing() const { return writing_; }
+
+private:
+    int pid_ = 0;
+    int64_t bytes_ = -1, lastMs_ = 0, wroteMs_ = 0;
+    bool writing_ = false;
+};
+
+// Parsers for the watchdog's /proc reads. The state letter of a /proc/<pid>/task/<tid>/stat line
+// (0 when garbled); what /proc/meminfo says is still to be written to storage (Dirty + Writeback,
+// in kB, -1 when not there); and whether a path is on storage that MTP writes (the card, or the
+// internal shared storage). The path is a link of the MTP host's open files, as its own mount
+// namespace names them, so /storage/emulated/0 and /storage/<card> count. The FUSE mount by its
+// other names (/mnt/user, /mnt/androidwritable) never does.
+char statState(const char* stat);
+int64_t meminfoPendingKb(const char* meminfo);
+bool isStoragePath(const char* path);
+
+// Where Nano looks at a storage file the MTP host has open (link: its fd link). In the MTP app's
+// process (android.process.media) /storage is the FUSE mount, and a stat through FUSE could wait on a
+// stuck FUSE daemon for good. So a /storage path is looked at below FUSE, by its path there:
+// /storage/emulated/<user>/... in /data/media/<user>/..., /storage/<volume>/... in
+// /mnt/media_rw/<volume>/... (the same file in the MediaProvider module, whose /storage is already
+// below FUSE). A path that is below FUSE already (/mnt/media_rw, /data/media, /mnt/pass_through)
+// is looked at through the fd link itself: lower is set empty. False when the link is not a file
+// on storage (isStoragePath) or a /storage path names no file below a volume.
+bool storageLookPath(const char* link, std::string& lower);
+
+// The cgroup v2 path of a process, from its /proc/<pid>/cgroup ("0::/uid_10029/pid_2172"); empty
+// when there is none. Its cgroup.freeze says whether Android's app freezer froze the process.
+std::string cgroupV2Path(const char* cgroupFile);
+
+constexpr int64_t kDeviceSteadyMs = 3000;   // the port a USB device this long: File Transfer may be set up
+
+// Whether Nano may set the USB gadget's functions. Not while the Cube is the USB host (docked, a
+// USB-C hub or dongle): there is no gadget then, and setting functions fails ("write UDC: No such
+// device"), makes adbd retry every second and spins the USB helper. Not during a data role swap
+// either: a dock attaches as a device, then swaps. Only once the port has been a device, with the
+// gadget controller there, for kDeviceSteadyMs.
+class DeviceRole {
+public:
+    // udc: the gadget controller is registered; host: a USB-C port with a partner is the USB host.
+    bool update(bool udc, bool host, int64_t nowMs);
+    bool ready() const { return ready_; }
+    // A plug-in: the count starts again (a dock swaps roles a moment after it attaches as a device).
+    void plugged() { ready_ = counting_ = false; }
+    // True once after the port was a host (or had no gadget) and is a device again: the functions
+    // are set up again.
+    bool takeBackFromHost();
+
+private:
+    bool ready_ = false, wasHost_ = false, counting_ = false, seen_ = false;
+    int64_t deviceMs_ = 0, lastMs_ = 0;
+};
+
+constexpr int64_t kAdbPauseMs = 2000;   // the port without a gadget this long: adbd's USB side waits
+
+// adbd's USB side while the port has no gadget (the Cube the USB host: docked, a hub or an OTG
+// adapter). adbd opens its USB function and waits a second for the gadget to bind it. With no gadget
+// that never happens, so adbd opens it again. Each open sets sys.usb.ffs.ready, and init then sets the
+// whole gadget up again (the vendor's init.<board>.usb.rc). That ran every second for as long as the
+// Cube was docked. AOSP's sys.usb.adb.disabled makes adbd wait at its next open until it is 0 again;
+// adb over the network runs on. Setting the functions to none would stop adbd instead
+// (init.usb.configfs.rc), and adb over Wi-Fi with it.
+// It waits once the port has had no gadget for kAdbPauseMs (a dock attaches as a device and swaps
+// roles a moment later). It goes on at once when the port is a device with its gadget again, so a
+// computer finds adb as before.
+class AdbUsbPause {
+public:
+    // The first look: waiting at once when there is no gadget (it was not just plugged in).
+    void reset(bool noGadget, int64_t nowMs);
+    // noGadget: a USB-C port with a partner is the USB host, or the gadget controller is gone.
+    // Returns whether adbd's USB side waits.
+    bool update(bool noGadget, int64_t nowMs);
+    bool paused() const { return paused_; }
+
+private:
+    bool paused_ = false, counting_ = false;
+    int64_t sinceMs_ = 0;
+};
+
+// A monitor or dock on the USB-C port (a DisplayPort connector up, a partner with a DisplayPort
+// alternate mode, or a partner that made the Cube the USB host).
+inline bool docked(bool dpConnected, bool dpAltMode, bool hostPartner) {
+    return dpConnected || dpAltMode || hostPartner;
+}
+
+// Nano asleep (the screen off) while docked: the SoC stays up on outside power, so a controller on
+// the dock can wake it. On battery alone it sleeps as before.
+inline bool holdDockAwake(bool isDocked, bool asleep, bool powered) {
+    return isDocked && asleep && powered;
+}
+
+// Whether gammapad wakes the Cube on a pad's button (sys.gammaos.nano.dockwake): Nano holds the
+// nano_dock wakelock (holdDockAwake) and this process is not in its home's own sleep loop, which
+// reads the buttons itself. Under an app Android does not wake on a gamepad button.
+inline bool dockPadWake(bool dockHeld, bool inOwnSleep) {
+    return dockHeld && !inOwnSleep;
+}
+
+// A monitor or dock connected while asleep wakes the Cube. sleep() at the start of the sleep, then
+// update() at each look; true once for each connection.
+class DockWake {
+public:
+    void sleep(bool isDocked) { docked_ = isDocked; }
+    bool update(bool isDocked) {
+        const bool wake = isDocked && !docked_;
+        docked_ = isDocked;
+        return wake;
+    }
+
+private:
+    bool docked_ = false;
+};
+
+// An input event that wakes a docked Cube: a key or button press (not a touch or a pen), or a d-pad
+// hat pushed. Sticks never do (they drift). Undocked, only the power button and the lid wake it.
+bool dockWakeInput(int type, int code, int value, bool isDocked);
+
+}  // namespace usbguard
+}  // namespace android

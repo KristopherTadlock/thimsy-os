@@ -545,6 +545,10 @@ void NanoMenu::buildSettingsTree() {
         // store 0/1 (a "true"/"false" string parses to 0 = Off). Default "0".
         b.toggle("gp_abxy_swap", "ABXY Swap",
                  SettingSource::kProp, "persist.gammaos.gamepad.abxy_swap", "0");
+        // The arcade cores' Neo Geo layout (D2), through Thimsy's per-game remaps (NanoArcadeRemap.h).
+        b.list("gp_neogeo_layout", "Neo Geo Layout",
+               SettingSource::kProp, "persist.gammaos.nano.neogeo_layout", "mini",
+               "mini:NEOGEO mini,classic:Classic");
         b.toggle("gp_invert_left", "Invert Left Stick",
                  SettingSource::kProp, "persist.gammaos.gamepad.invert_left", "0");
         b.toggle("gp_invert_right", "Invert Right Stick",
@@ -713,6 +717,10 @@ void NanoMenu::buildSettingsTree() {
         b.toggle("time_24hr", "Use 24-Hour Format",
                  SettingSource::kSystem, "time_12_24", "12");
       b.endCategory();
+
+      // The CPU fallback Quick Menu, always (nano-rescue, PLAN.md section 5).
+      b.toggle("rescue_always", "CPU Quick Menu",
+               SettingSource::kProp, "persist.gammaos.nano.rescue.always", "0");
 
       b.beginCategory("sys_dev_options", "Developer Options");
         b.toggle("stay_awake", "Stay Awake While Charging",

@@ -21,13 +21,15 @@
     {
       "id": "modeonly",
       "match": {"ro.gammaos.device": ["dsa", "dsb"]},
-      "function": [{"label": "Mode", "linux": 316, "android": "BUTTON_MODE"}]
+      "function": [{"label": "Mode", "linux": 316, "android": "BUTTON_MODE"}],
+      "stick_clicks": false
     },
     {
       "id": "backonly",
       "match": [{"ro.board.platform": "ums512", "ro.product.vendor.manufacturer": "Anbernic"}],
       "function": [],
-      "fallback": "back"
+      "fallback": "back",
+      "stick_clicks": "no"
     },
     {
       "id": "prefix",

@@ -94,6 +94,35 @@ File Transfer (MTP) is the default USB mode (Developer options → Default USB
 configuration), so a computer sees the device's storage as soon as it's
 plugged in (`mods/25-usb-mtp.sh`).
 
+MTP reads and writes the microSD card (and a USB drive mounted the same way)
+on the card's own mount, `/mnt/media_rw/<card>`, not through Android's FUSE
+layer (`/storage/<card>`). Through FUSE a new file could wait seconds while the
+card wrote, and Windows then stopped the copy for good. The MTP process already
+has the card's group `sdcard_rw`; when the card is not mounted that way (or
+access is refused), MTP uses `/storage/<card>` as before. Internal storage
+stays on FUSE. MediaStore still gets every file MTP adds, renames, moves or
+deletes, under its `/storage` path, and apps reading the card through
+`/storage` see those changes at once; a file MTP replaces while an app still
+has the old one open reaches the next reader as the new file, since review44
+round 1 (MediaProvider's FUSE daemon makes a new node for a card file whose
+inode changed). `adb shell setprop persist.gammaos.mtp.direct
+false` and a replug go back to FUSE for the card. Files of 4 GiB or more copied
+to the device arrive at their exact size (the stock code appended up to 3 MiB
+of stale data to them). mtp_transfer_findings.md has the details.
+
+In Nano mode, Android's "Allow wireless debugging on this network?" and
+"Allow USB debugging?" questions are shown by Nano, over its home, its menus
+or an app. Focus starts on Deny and the "Always" box is unticked. Allow works
+only once the pop-up has been up for a moment, with a new press and release.
+B, Back, or 60 seconds without an answer deny. "Always allow on this network"
+trusts one access point: another router or Wi-Fi band asks again. SystemUI
+and Seedvault are never started in Nano mode, so there Display > Brightness
+level, "Play media to", lock screen shortcuts and SystemUI's other dialogs do
+nothing, an app asking for a USB device is told no, and Android backup runs in
+Android mode only. Android mode is unchanged. `setprop
+persist.gammaos.prompt.enable 0` turns the pop-ups off; every request is then
+denied.
+
 The built-in controller reports its face buttons by position, like an Xbox
 controller (`mods/27-controller-layout.sh`): the bottom button (printed B)
 is A, the right one (printed A) is B, the left one (printed Y) is X and the
@@ -111,6 +140,32 @@ controller. Nano swaps the buttons back as it reads them, so each
 controller's printed A confirms in its menus (as in the DS player for
 DraStic, if DraStic is installed). gammapad tells Nano which layout each face
 button came from with an `EV_MSC`/`MSC_SERIAL` event before it.
+
+In short: with ABXY Swap off, every controller reaches apps and emulators by
+position. The bottom button is A, as on an Xbox controller, whatever letter is
+printed on it. So the same spot gives the same action on every pad, and on the
+Cube's own pad the printed letters differ from an Xbox pad's. With ABXY Swap
+on, A and B, and X and Y, trade places on every controller, in every app and
+emulator (hakuX too). There is no per-emulator exception.
+
+gammapad merges the controllers into one virtual controller that calls itself
+"Xbox Wireless Controller", vendor and product ID `045e:0b13` (Gamepad
+Settings > Controllers > Virtual Device Name). Apps see that name and ID, not
+the real pad's. An app that keeps a
+profile per controller model (RetroArch's autoconfig, hakuX's controller
+profiles) uses the same profile for it and for a real Xbox Wireless
+Controller. Android itself has no key layout for that ID on the Cube and
+reads the pad with its generic one (`Generic.kl`).
+
+Rumble goes to the controller in use: the one whose button was pressed last
+(Gamepad Settings > Vibration > Vibration Device on Auto-detect, the default).
+The Cube's own pad rumbles the Cube's motor. An external controller that can
+rumble gets the rumble itself. An external controller that cannot rumble gets
+none, and the Cube's motor stays off too. A Vibration Device chosen in that
+menu gets every rumble instead. Some controllers can't rumble on this kernel:
+a pad on USB that the kernel drives as a plain HID device (the EasySMX X05 in
+USB mode is one) has no rumble. The same EasySMX paired over Bluetooth in its
+Xbox mode can.
 
 ### Added emulators
 
@@ -131,21 +186,44 @@ linked below.
 
 The [MaliSX2](https://github.com/bmdhacks/malisx2/tree/v0.6.1) 0.6.1 Vulkan
 driver (MIT) comes pre-installed and selected in ARMSX2, with the Vulkan
-renderer, and a copy is in `/sdcard/GPU Drivers/`. hakuX can use it too: import
-the ZIP in hakuX's Settings > Graphics > GPU driver. Dolphin only loads custom
-drivers on Adreno GPUs, so it can't use it on the RG Cube's Mali-G57.
+renderer, and a copy is in `/sdcard/GPU Drivers/`. hakuX and Dolphin can use
+it too: import the ZIP in hakuX's Settings > Graphics > GPU driver, or in
+Dolphin's graphics settings under GPU Driver. Dolphin keeps the Mali driver
+until you pick one.
+
+Dolphin loads custom drivers on Mali GPUs since upstream commit
+[`a8fc326a6`](https://github.com/dolphin-emu/dolphin/commit/a8fc326a6b0e9945919b174aed09a9639b5b10a0)
+("Vulkan: Allow custom drivers on Mali devices", 2026-10-28). The 2609-197
+build Thimsy ships has it, so Dolphin can load MaliSX2 from
+`/sdcard/GPU Drivers/` on the RG Cube, and Thimsy's PanVK build from there
+too (see below). The stable
+2609a and 2609b releases don't have it: they load custom drivers on Adreno
+GPUs only.
 
 [PanVK](https://github.com/zenithblue-oss/panvk-kbase-android/tree/panvk-kbase-v26.3.1)
 26.3.1 (Mesa 26.3.0-devel, git 795ca7ff3e), Mesa's open Vulkan 1.4 driver for
-Mali GPUs (MIT; license texts in `/system/etc/Mesa-PanVK-licenses`), is, on the
+Mali GPUs (MIT; license texts in `/system/etc/Mesa-PanVK-licenses`), with
+[Thimsy's fixes for the RG Cube](https://github.com/KristopherTadlock/panvk-kbase-android/tree/panvk-kbase-v26.3.1-thimsy8)
+(test build 8; [PANVK.md](PANVK.md) explains them), is, on the
 1.4.4 base, an alternate Vulkan driver for any app, through Android's updatable
 graphics driver. Apps
 keep the Mali driver until you switch them: enable Developer options, then in
 Settings > System > Developer options > Graphics Driver Preferences pick the
 app and choose **Game Driver** (or **Enable for all apps**). Apps built into
 the system image always keep the Mali driver. A copy of its driver package is
-in `/sdcard/GPU Drivers/` for hakuX and other emulators that import one. It
-runs on the RG Cube's own kernel driver. A game can run better or worse than
+in `/sdcard/GPU Drivers/` for hakuX, Dolphin and other emulators that import
+one. The stock 26.3.1 release build shows no picture on the RG Cube (sound
+over a black screen): its Android swapchain needs a gralloc mapper the Cube
+does not have (only a HIDL one) and a sync_file export the Cube's Mali (JM
+kbase) kernel driver lacks. Thimsy's build 8 (`Mesa-PanVK-26.3.1-thimsy8.zip`)
+works around both, and it is the build Thimsy ships, in `/sdcard/GPU Drivers/`
+and as the Game Driver: hakuX runs games with it at their 30 or 60 fps, and
+Dolphin loads it. Setup copies the zip to `/sdcard/GPU Drivers/` only on a
+fresh setup, so an install updated from an earlier build may have only the
+stock zip there: copy `/system/etc/Mesa-PanVK-26.3.1-thimsy8.zip` there and
+import that one.
+Treat PanVK as experimental: longer play and the Game Driver slot are not
+checked yet. A game can run better or worse than
 on the Mali driver; switch the app back to **Default** the same way.
 
 hakuX is built from its source at commit `a7cdb5a` (newer than its 1.3.0
@@ -160,6 +238,12 @@ release), which adds custom Vulkan drivers on Mali GPUs, with four fixes
   ([rfandango/hakuX#47](https://github.com/rfandango/hakuX/pull/47));
 - contiguous allocations no longer leak pages (SvC Chaos's gray screen)
   ([faux123/hakuX `7464936`](https://github.com/faux123/hakuX/commit/7464936119370dfa79f8b220d2b937ece811e7d1)).
+
+`tools/hakux/patches` also has a fix of Thimsy's own, for the next hakuX
+build (`thimsy2`, not built or mirrored yet): a game is no longer closed when
+the display changes under it. A monitor has its own density (284 dpi at
+1440p), and a new density made hakuX's game screen again, which ended the
+game (a game moved to a monitor, or a monitor's new mode).
 
 It is the release variant, built by `tools/hakux` (see "hakuX from source"),
 signed with this project's key and mirrored in this repo's `app-mirror-1`
@@ -209,6 +293,19 @@ fast forward, and Install Your Own BIOS Files gives it the DS BIOS and a
 256 KB firmware from your own dumps. GammaOS's DraStic, a closed app, and
 drastic-nano, its built-in DS player that runs DraStic's library, are not
 included.
+
+Both DS emulators get display settings that suit Thimsy (with Universal
+Hotkeys on, as for the hotkey binds). WatermelonDS gets the Dual screen
+preset "Internal: Top, External: Bottom", unless you chose a preset: in Dual
+Screen the top screen is on the monitor and the touch screen on the Cube.
+SeedlessDS gets Screen layout Landscape x:1 (a big top screen, which never
+asks for a portrait window; a monitor would letterbox one), Second layout
+Vertical (stacked, for the Cube's screen), Keep DS ratio on, Same screen size
+off and no internal screen delay. SeedlessDS saves all its settings at once,
+so these only reach a SeedlessDS whose settings were never saved. They come
+after its first game start, so that first game uses SeedlessDS's own layout
+(Landscape 1:1). `ds_layouts_plan.md` says how to make layouts for the Cube's
+screen and for each monitor resolution.
 
 ### ES-DE
 
@@ -261,6 +358,15 @@ fixes GammaOS Nano bugs:
   take away a favourite imported from ES-DE's game lists;
 - Nano's File Transfer (MTP) only worked while a full-screen "MTP Active"
   screen stayed open;
+- File Transfer (MTP) stopped answering about an hour after a computer
+  connected, and adb over USB went offline with it: Android's app freezer
+  froze the process that serves MTP (com.android.mtp's MtpService, in
+  `android.process.media`), whose started service counts for only 30 minutes
+  and which Nano's minimal boot no longer runs as persistent. Android's USB
+  service now keeps MtpService bound while a computer has MTP or PTP set up,
+  and lets it go when the cable comes out or the mode changes (no wakelock).
+  With USB debugging off, charging only is still MTP to Android (with the
+  files locked), so there it stays bound until the cable comes out;
 - on the first boot, games could not be started from ES-DE's game lists until
   another app had been opened or the console restarted: ES-DE's launch did not
   clear a leftover search, as the XMB's launches do, so it looked for the game
@@ -288,12 +394,27 @@ It also changes Nano:
   373a8f8"), Controller (Controller Bindings, ABXY Swap, DPAD/Analog
   Swap, Global Sensitivity and stick inversion) and Kiosk Mode. Kiosk Mode is
   the last row while it is off, and the first, as **Kiosk Mode (ON)**, while it
-  is on. Over a running app, Close Current App comes just after Power (after
-  Resume Audio Player while music plays), and Display also has Screen
-  Orientation. Wi-Fi offers On, Off and Scan, and the row under it
+  is on. While a game or app has focus (one Nano started, or one opened any
+  other way), **Close Game** or **Close App** is the first row; the cursor
+  lands on the row under it, and it asks first (*Close Game?*, with **No**
+  selected), so a stray press never closes anything. Over a running app
+  Display also has Screen Orientation. The Quick Menu, the Applications view
+  and the button map freeze the game or app under them (Android's cached-app
+  freezer, through system_server's `thimsy_app_control`), so it stops using
+  the CPU and GPU while the menu is up and carries on where it was when the
+  menu closes. Wi-Fi offers On, Off and Scan, and the row under it
   shows the network you are connected to, with its signal bars. Android's own
   Settings app is in **Settings → System Settings → Android Settings**, and
   GammaRGB and GammaEQ are named RGB and EQ.
+- <a id="cpu-quick-menu"></a>**CPU Quick Menu:** when a game holds the GPU so
+  the overlay can't draw, `nano-rescue` (a small process with no GPU code)
+  shows a plain Quick Menu drawn by the CPU instead, freezes the game, and
+  offers Close Game / Close App, Resume, Restart and Power Off (each but
+  Resume asks first). It closes the game through system_server, or directly
+  when that is stuck too. **Settings → System Settings → CPU Quick Menu**
+  turns it on for every Quick Menu press, for testing; the GPU Lock Test app
+  (`tools/gpu-lock-test`, not in the image) locks up the GPU on purpose.
+  Keys, and the blind A, Right, A close: [HOTKEYS.md](HOTKEYS.md#when-a-game-locks-up-the-graphics-the-cpu-quick-menu).
 - **Quick Resume** (Game Settings, and Device in the Quick Menu) is On by
   default (`persist.gammaos.nano.quick_resume`): a game still running when the
   console is shut down or restarted starts again at the next boot.
@@ -316,13 +437,40 @@ It also changes Nano:
   and Nano: held 12 seconds with no shutdown started, it asks init for one, and
   a shutdown still running a minute later is ended by powering off from the
   kernel. Only the power chip's own long-press cut-off covers a frozen kernel.
+- **Screen timeout:** Nano's menus follow Settings > Display > Screen timeout
+  (4 minutes on the Cube by default): left alone, the screen dims about 7
+  seconds before the timeout and then sleeps, and a press while it is dimmed
+  brightens it again. Navigating never dims it, holding a direction to scroll
+  a long list included. Nano's home (the cold-boot home included) runs this
+  timer itself, since it reads every button, d-pad, stick and touch itself and
+  Android sees none of its d-pad, stick or touch; Android's own timeout waits
+  for it (`sys.gammaos.nano.own_timeout`). The resident overlay leaves the
+  timeout to Android: the pad input Nano reads counts as activity for Android
+  even while its menu hides it from the game behind (InputDispatcher reports
+  it, at most once a second; `GammaosDroppedActivity.h`; a stick or trigger
+  counts when it moves, so a pad whose triggers rest at -1 does not keep the
+  screen on), and Nano holds the screen on while a direction is held to
+  scroll (Android sees only its first press). The screen stays on, whatever
+  the timeout, in a
+  game or app Nano started, a DS game, a video in Nano's player, the setup
+  wizard, and while Nano is busy with a file copy over USB (MTP), a scrape, a
+  folder copy, a move of emulator files to the card or a system update; the
+  timeout counts again from the moment they end
+  (`GammaosNanoScreenPin` in PowerManagerService). Music lets the screen
+  sleep. A slide close and a Power press still sleep at once. Docked and in
+  Dual Screen every screen sleeps together, on the same timeout
+  (`NanoIdlePolicy.h`), but only the Cube's own screen dims first: a monitor
+  has no backlight Nano can lower, so it goes from its full picture straight
+  to black at the timeout (a known gap). Before test 44 the menu never slept.
 - **Setup's time zone step:** with an internet connection, the clock is set
   from the internet and the time zone is looked up from the connection's IP
   address (ipapi.co, or ip-api.com if that fails) and selected on the globe,
   to confirm or change. A US time zone defaults to MM/DD/YYYY dates and the
   12-hour clock; elsewhere the defaults stay DD/MM/YYYY and 24-hour.
 - **USB:** File Transfer (MTP) is applied each time a computer is connected,
-  from boot onwards, and kept up while it stays connected.
+  from boot onwards, and kept up while it stays connected. Android keeps the
+  process that serves it from being frozen for as long as the computer has it
+  set up.
 - **ES-DE theme:**
   - **Settings Theme** (Theme Settings) gives the settings screens the Minima
     theme's look while the game menus keep ES-DE's.
@@ -441,23 +589,51 @@ It also changes Nano:
   media first. Requests reuse their connections. A ScreenScraper account that
   allows several requests at once (its `maxthreads`) gets that many, up to 4;
   without a user account, or when the limit cannot be read, and for
-  TheGamesDB, the scraper makes one request at a time.
+  TheGamesDB, the scraper makes one request at a time. With Overwrite off, a
+  game that already has its cover, fan art and every extra medium the scrape
+  wants in the ES-DE media folder, and its description or other metadata in
+  Nano's index or the ES-DE gamelist, is not looked up, so it uses none of the
+  account's daily requests. A game whose metadata is missing is looked up for
+  it and keeps the art it has; a cover picked by hand stays its cover. A game
+  the service does not know waits 24 hours
+  before it is looked up again; Overwrite, another service, a new title, a new
+  platform for its system, another file at its name or Scrape This Game looks
+  it up at once.
+  Extra media the service did not have also waits 24 hours. Both waits
+  were 30 days before. The screen timeout does not turn the screen off
+  during a scrape (Nano holds it on). A scrape keeps the Cube awake until it
+  ends, so it goes on when the power button or the lid turns the screen off.
 - **4:3 Cropped** is a new global shader (Nano's Global Shaders, the video
   player's shader choice and the ShaderControl app). It works on the picture a
   standalone emulator draws, not on the whole screen, whatever it shows: turn
-  the shader off for a game it doesn't suit. The game area is the emulator's
-  picture when that is within 5% of 4:3, or else the centred 4:3 area of it
-  (where an emulator such as Dolphin letterboxes a 4:3 game). On
-  the panel the game area fills an 800 × 600 projection: 40 pixels are cut
-  from each side and the remaining 720 × 600 is shown with 60 pixels of black
-  above and below. On a 1080p display it fills 1600 × 1200: 60 pixels are cut
-  from the top and bottom, with black at the sides. Scaling is sharp
-  bilinear, and every 4:3 picture is scaled, whatever its size. Only the game
-  is filtered, with no extra frame copy; menus,
-  overlays and touch controls drawn as their own layers, and the emulator's
-  own launcher, settings and pause screens, stay as they are. The filter
-  follows the emulator's game view (an Android SurfaceView); an emulator that
-  draws its game straight into its window is left alone unless
+  the shader off for a game it doesn't suit. The emulator's picture, where
+  Android places it, is scaled from 720 × 720 to 800 × 800 about the centre and
+  cropped back to the screen: a 4:3 picture becomes 800 × 600, with 40 pixels
+  cut from each side and 60 pixels of black above and below. On a 1080p
+  display a 4:3 picture becomes 1600 × 1200, with 60 pixels cut from the top
+  and bottom and black at the sides. Every picture is scaled the same way.
+  By default the picture is scaled with plain bilinear. Emulators usually scale
+  their native frame (for example 320 × 240) to the screen with bilinear
+  filtering, which scaling again blurs twice, so Global Shaders > Sharpen
+  Pixels (`persist.gammaos.shader.crop.reconstruct=on`) has the shader find
+  the original pixel grid on each axis and rebuild the native pixels, then
+  scale them with sharp bilinear: each pixel stays sharp, with a one-pixel
+  blend at its edges. It recognises bilinear, nearest and sharp bilinear
+  scaling from 1.5 to 8 screen pixels per native pixel, steps a little softer
+  than one pixel included, follows resolution changes within a few frames, and
+  counts a repeated frame once, so 30 and 20 fps games lock as reliably as 60
+  fps ones. On an axis where it can't find the grid (a downsampled or high
+  resolution 3D picture, a 640-wide picture, interlaced video, a menu) it uses
+  plain bilinear, as an emulator does. A small native picture that Android
+  itself enlarges is sharpened on its own pixels. With Sharpen Pixels off
+  (`off`, the default) no detection runs at all, and
+  `persist.gammaos.shader.crop.debug=1` logs what it locks to in
+  `sys.gammaos.shader.crop.state` (for example `x=320/2.250/bilinear
+  y=240/2.250/bilinear`, or `x=off y=off` while the filter isn't applied). Only the game is filtered, with no extra frame copy;
+  menus, overlays and touch controls drawn as their own layers, and the
+  emulator's own launcher, settings and pause screens, stay as they are. The
+  filter follows the emulator's game view (an Android SurfaceView); an
+  emulator that draws its game straight into its window is left alone unless
   `persist.gammaos.shader.4x3.window.<package>` is set to `1`. To leave an
   app alone, add it to `persist.gammaos.shader.4x3.exclude`
   (comma-separated). RetroArch is filtered too: it draws its game into its
@@ -472,25 +648,52 @@ It also changes Nano:
   screen, often with pixels that aren't square. Its projection is sized from
   RetroArch's output rather than in fixed pixels: 10/9 of the output's largest
   4:3 area, which is 800 × 600 on the panel and 1600 × 1200 at 1080p, so it
-  crops the same whatever resolution RetroArch renders at.
+  crops the same whatever resolution RetroArch renders at. It gets the core's
+  native frame, so it needs no grid detection.
 - **8:7 Cropped** is 4:3 Cropped stretched vertically, for games drawn with
-  8:7 pixels such as the SNES's: the 4:3 game area (or a raw 8:7 frame, such
-  as a core's 256 × 224) fills 800 × 720 on the panel, with the same 40 pixels
-  cut from each side as 4:3 Cropped and no black bars, or 1200 × 1080 at
-  1080p.
+  8:7 pixels such as the SNES's: the picture is scaled from 720 × 720 to
+  800 × 960 about the centre, so a 4:3 picture becomes 800 × 720, with the
+  same 40 pixels cut from each side as 4:3 Cropped and its black bars cut off
+  the top and bottom. A 240-line game shown at 720 × 540 is then 2.5 screen
+  pixels per native pixel across and 3 down. At 1080p it becomes 1200 × 1080.
+  The grid reconstruction,
   `persist.gammaos.shader.4x3.window.<package>` and
   `persist.gammaos.shader.4x3.exclude` are shared with 4:3 Cropped.
   RetroArch's copy is `rg_cube_8_7_cropped.slangp`, also used with Aspect
   Ratio set to Full; it stretches every frame to 800 × 720 (as tall as the
   output's shorter side and 10/9 as wide).
-- **Start + Select:** in Nano's menus Start and Select act when released, and
-  both pressed together open or close the Quick Menu. In a game, Start +
-  Select works like the Anbernic button for hotkeys (Start + Select + R1
-  saves), but never opens the Quick Menu, and the game still sees both
-  buttons. **Start + Select Hotkeys** (Gamepad Settings → Hotkeys) turns it
-  off. See [HOTKEYS.md](HOTKEYS.md).
-- **Hold to quit:** holding the Anbernic button, or Start + Select, on its own
-  for 3 seconds closes the game; any other button pressed during the hold
+- **Custom shaders on the game's own pixels.** A custom global shader (a
+  RetroArch `.slangp`, or a `.glslp` for Custom (GLSL)) now draws on the
+  launched game by default, not over the whole screen. The shader finds the
+  game's pixel grid, as Sharpen Pixels does, and the preset runs on the
+  game's native pixels (for example 320 × 224 for a Genesis game), the way it
+  would inside RetroArch, so CRT and LCD presets line up with the game's own
+  rows; its output fills the picture's place on the screen. On an axis where
+  the grid isn't found it gets the emulator's pixels. Global Shaders > Apply
+  To chooses Just Games (`persist.gammaos.shader.custom.target=surface`),
+  Whole Screen (`composition`, over everything, as before, where Resolution
+  Scale and Scanline Density apply) or the preset's own choice (empty, the
+  default): a preset can say where it draws with the key `thimsy_target =
+  "composition"`, or a `#pragma thimsy_target composition` line in a pass's
+  source. A new preset starts at its own choice, and Reset to Defaults
+  returns to it. On the game, Shape (`persist.gammaos.shader.custom.crop`)
+  keeps the picture as shown or crops it as 4:3 Cropped or 8:7 Cropped do.
+  SurfaceFlinger publishes the target it resolved in
+  `sys.gammaos.shader.custom.target_now`.
+- **Hotkey Combo** (Gamepad Settings → Hotkeys): Start + Select (default),
+  L3 + R3, or Off. In a game the combo works like the Anbernic button for
+  hotkeys (Start + Select + R1 saves), but never opens the Quick Menu, and the
+  game still sees both buttons. Both must come from one controller. L3 + R3 is
+  offered only where the built-in controller has stick clicks, and makes a
+  chord only when both go down within 200 ms. With L3 + R3, RetroArch's own
+  menu moves from L3 + R3 to holding Start, and Start + Select is the game's
+  again. A game that needs the combo's buttons gets them with another combo,
+  Off, or Controller Bindings off (Quick Menu). In Nano's menus Start and
+  Select act when released, and both pressed together open or close the
+  Quick Menu, whatever the setting; the chosen combo does too. See
+  [HOTKEYS.md](HOTKEYS.md).
+- **Hold to quit:** holding the Anbernic button, or the hotkey combo, on its
+  own for 3 seconds closes the game; any other button pressed during the hold
   cancels it. The optional Quit Game Button is off by default, and Start and
   Select cannot be it (Anbernic + Start opens Applications).
 - **Brightness:** hold the Anbernic button and press Volume Up / Down, in
@@ -513,7 +716,7 @@ It also changes Nano:
   it, and a drag scrolls, flinging when let go. The XMB and DSi themes, and
   ES-DE with the XMB Settings Theme, keep their lists.
 - **Back to the ES-DE home:** when a game or app exits (holding Back or the
-  Anbernic button, Close Current App, or the app closing), the
+  Anbernic button, Close Game / Close App, or the app closing), the
   ES-DE theme returns to its home screen, with any Quick Menu, settings
   screen, Applications or ES-DE menu left open before the launch closed.
 - **Browser controls:** with Brave, or [Fulguris](https://github.com/Slion/Fulguris)
@@ -535,7 +738,7 @@ It also changes Nano:
   | Left stick | Scroll |
   | Right stick | Mouse cursor |
   | D-pad | Arrow keys |
-  | L3 / R3 | Close tab / new tab |
+  | L3 / R3 | Close tab / new tab (on the release while L3 + R3 is the hotkey combo) |
   | Start | Address bar |
   | Select | Bookmarks |
 
@@ -543,7 +746,7 @@ It also changes Nano:
   open tabs, Select + D-pad scrolls, and Select + A turns cursor mode on or
   off. In cursor mode the D-pad moves the cursor (faster the longer it is
   held), A clicks (hold to drag) and X right-clicks. The Anbernic button (with
-  its hotkeys), the Back key and Start + Select (held together) still work as
+  its hotkeys), the Back key and the hotkey combo (held together) still work as
   everywhere else, and the
   controls step aside while Nano's overlay or keyboard is up, and mouse mode
   turns off while they run.
@@ -597,15 +800,37 @@ It also changes Nano:
   if you install it (its whole system folder), M64Plus FZ (its game data,
   which it copies in and out around each game), ARMSX2 (its data folder,
   without the BIOS, caches, resources and logs), ScummVM (its saves), Vita3K (its whole memory card and
-  system, installed games included) and Azahar (its folder, without caches,
-  logs and shader caches). They reach the card by plain folder
+  system, installed games included) and Azahar (its own folders: `config`,
+  `sdmc`, `nand`, `sysdata`, `cheats`, `states`, `load`, `dump` and the like,
+  not its caches, logs and shader caches, and not games kept in its folder).
+  They reach the card by plain folder
   paths, which GammaOS's MediaProvider allows every app. Azahar only takes a
   folder picked in Android's folder picker, so Nano gives it the card's folder
   that way, through system_server. Dolphin (`Config`, `GameSettings`,
   `StateSaves`, `GC`, `Wii`, `Load`, `ResourcePacks`, `ScreenShots`, `GBA`) and hakuX (its `native` folder: hard disk, save
   states, caches) have no setting for these folders, so each moved folder is
   replaced by a link to the card; apps reach `Android/data` and their own
-  folder directly here, not through FUSE, so they follow it. GammaOS's
+  folder directly here, not through FUSE, so they follow it. The links name
+  the card's own mount (`/mnt/media_rw/<card>`), not `/storage/<card>`:
+  Thimsy mounts a card's files with group `sdcard_rw`, and ProcessList gives
+  that group only to the emulators Thimsy ships and installs, and only while
+  the installed app is signed like the APK Thimsy ships for it. An app
+  installed under one of their names with another key (such as a hakuX kept
+  from an earlier build, above) gets neither group, so Nano's links for that
+  app name `/storage/<card>` instead and it goes through FUSE: Nano checks
+  this before every emulator start and rewrites the links when the app
+  changes. Other processes hold it
+  too: the MTP process, MediaProvider, the external storage provider and, as
+  on stock Android, apps allowed to write `Android` folders;
+  `sdcard_speed_findings.md` lists them. Through Android's FUSE layer a new file can wait
+  seconds while the card writes, and hakuX's game hangs. On the card's own
+  mount it takes a few milliseconds. MediaProvider looks again at the
+  emulators' folder (`emulator_config`) on a card each time (its names and
+  sizes at every look, a file's contents at every open; Dolphin's and hakuX's
+  folders read straight from the card), so Files and other apps reading it
+  through `/storage` see what the emulators wrote there, and the emulators
+  that read through `/storage` keep the page cache while a file is open. A card that is not FAT, exFAT or NTFS,
+  or a device that enforces SELinux, keeps links to `/storage/<card>`. GammaOS's
   RetroArch config keeps saves, save states and screenshots next to the ROMs
   (`savefiles_in_content_dir` and the like; anything already in RetroArch's own
   `saves` or `states` folder moves with that folder), and WatermelonDS keeps
@@ -614,18 +839,40 @@ It also changes Nano:
   saves and states in its app folder or a folder of their own, they move to
   `emulator_config/seedlessds`, given to it like Azahar's folder. An emulator
   that keeps its files on the card needs the card in to start.
+- The move never copies games: Azahar's 3DS games, PSP disc images in
+  PPSSPP's `PSP` folder, ARMSX2's disc images and DS games found among an
+  emulator's files stay where they are. An emulator whose folder is on the
+  card already (its 3DS games folder, say) keeps using it there. An emulator
+  that cannot move (no room for it on the card, a folder that cannot be read,
+  a file that does not copy) is left as it was, and the others still move; the
+  move says which one and why. The room check counts only what is copied.
 - **Keep Emulator Files on microSD** (Game Settings; turned on by a move or by
   setup) keeps the settings no folder setting reaches on the card too, in
   `emulator_config/<emulator>/app`: each emulator's Android preferences (most
   keep their button maps there), M64Plus FZ's profiles, ScummVM's
-  `scummvm.ini`, Vita3K's `config.yml`, WatermelonDS's and hakuX's controller
-  files, SeedlessDS's `user` folder, and the RetroArch controller profiles you
+  `scummvm.ini`, Vita3K's `config.yml`, WatermelonDS's controller file and
+  layouts, hakuX's controller file, SeedlessDS's
+  `user` folder, and the RetroArch controller profiles you
   made (not the hundreds it unpacks itself). Nano keeps both copies in step
   when a card is adopted, every 10 seconds at the home screen, and for an
   emulator just before it starts, never writing into one that is running.
   What changed on one side goes to the other, deletions included; changed on
   both, the card's copy wins, so editing a file on the card changes the
-  emulator. A reinstalled emulator or Thimsy gets the card's settings back,
+  emulator. When the card's WatermelonDS layouts win over ones changed in
+  WatermelonDS too (or a card it never synced with), the layouts only
+  WatermelonDS has are kept. Where the card's version of a layout goes over
+  WatermelonDS's, WatermelonDS's copy as it was is saved beside the card's,
+  as `layouts.json.bak` (an older `.bak` is never written over: a later copy
+  gets a dated name beside it, `layouts.json.bak-<date>`). A card copy WatermelonDS can't read (empty, cut
+  short) never goes over its layouts: WatermelonDS's copy goes to the card,
+  and the card's is kept as the `.bak`. Layout backgrounds are not kept: an
+  image you picked can only be opened by the WatermelonDS that picked it. After
+  a reinstall, or on another device, add each background again and pick it in
+  its layout. Dolphin's note of which version unpacked its Sys folder (its
+  own GameCube fonts) never comes back from the card: a fresh Dolphin unpacks
+  Sys again, one that has its Sys folder keeps its own note through a sync (so
+  it does not unpack Sys again), and one left without it by an earlier build
+  gets the note dropped before it next starts. A reinstalled emulator or Thimsy gets the card's settings back,
   and an emptied folder on either side is filled again from the other rather
   than emptied on both.
 - A card new to this device that comes in at the home screen is adopted: its
@@ -634,9 +881,16 @@ It also changes Nano:
   setup, with the move's progress on screen; games wait until it is done. The
   card adopted before is only kept in step. After each game, an emulator that
   ran for the first time and made its files on internal storage has them
-  moved to the card and is pointed there too, without a notice; a file that
+  moved to the card and is pointed there too, without a notice, up to 64 MB in
+  all; an emulator with more new files is named in a notice once a boot, and
+  Move Emulator Files to microSD moves them. A file that
   clashes with the card's keeps its backup, and what fails is not tried again
-  until the next boot, nor is a card whose adoption failed. A new, empty card
+  until the next boot, nor is a card whose adoption failed. While that move
+  runs, only what it touches waits: Android Settings, browsers and other apps
+  start from the menu over a game, and an emulator whose files move, or a
+  game, shows the move's progress and starts when it ends (Circle stops the
+  move). A card slower than it should be is named on that screen. A launch
+  right after a boot waits up to 15 s for the card to mount. A new, empty card
   gets this device's files. A card with emulator files that this device never
   synced, while it keeps its own with another card or its emulators already
   have settings, asks first: use the card's, keep this device's and copy them
@@ -711,7 +965,23 @@ It also changes Nano:
   the card, with its settings from the card first when it has them (a
   reinstall gets them back); ES-DE moves only when it has files. With nothing in the internal
   ES-DE folder and an `ES-DE` folder already on the card, Thimsy uses that
-  one. Without a card, setup skips these steps and the BIOS step.
+  one. It uses the card's `ES-DE` folder also when the ES-DE move does not go
+  through (no room, say), whatever the emulator move does; what setup put in
+  the internal ES-DE folder stays there. With no `ES-DE` folder on the card,
+  the move is tried again at the home screen each time the card comes in.
+  If that move fails once the card has an `ES-DE` folder, Thimsy uses the
+  folder as it is. If you cancel it, nothing changes and it is not tried
+  again; Move ES-DE to microSD in the menu still does it.
+  A device set up with an older build, with emulator files kept on the card,
+  uses the card's `ES-DE` folder as it is when Nano kept its data there
+  (`ES-DE/nano/systems.json`); nothing is moved. Without a card, setup skips
+  these steps and the BIOS step.
+- **A damaged file on the card is set aside, never written over.** A file the
+  ES-DE move reads but cannot use (a gamelist, a file in `ES-DE/nano`) is
+  renamed `<name>.damaged-<date>` beside itself, and the move goes on. A file
+  it cannot read at all is kept as it is, and the move stops. A scrape index
+  that is damaged is set aside the same way when Nano loads it, and a new one
+  is started; it fills again as games are scraped.
 - **BIOS dialog** (the last setup step with a card in, and **Install Your Own
   BIOS Files** in Game Settings at any time): Thimsy includes no BIOS files,
   and the dialog says so first; it copies files you have dumped from your own
@@ -730,7 +1000,14 @@ It also changes Nano:
   there, not recognised; a folder with nothing recognised says so and that you
   need to provide your own). **Skip** looks at nothing. Controller (d-pad or
   stick to move, A, B, L1/R1 to page) and touch (tap, drag, fling) both work.
-  BIOS files installed before follow a later Move Emulator Files to microSD.
+  BIOS files installed before follow a later Move Emulator Files to microSD,
+  and after it Dolphin's files go to its folder on the card. A GameCube
+  `IPL.bin` Redump never verified is taken by its header (and called
+  unverified), a file with a known name but unknown contents is named in the
+  report, and hakuX gets your own Xbox dashboard (a zip or folder holding
+  `xboxdash.xbe` and its `xboxdashdata` folder, or those loose in the BIOS
+  folder; from a folder only the dashboard's own parts) on its C: drive when
+  it has none.
 - [BIOS.md](BIOS.md) lists every supported BIOS and firmware file, where each
   one is installed, and how it is matched.
 - **Storage access:** every emulator GammaOS ships is granted its storage
@@ -747,11 +1024,13 @@ It also changes Nano:
   everything queued. The service runs at low CPU and disk priority, gives way to
   a game when memory runs short, and uses one connection on devices with about
   1 GB of RAM.
-- **Controller Bindings** (Quick Menu) set to Off sends the controller to apps
-  as a plain gamepad, for browser games: no browser controls, no Start + Select
-  hotkeys or hold to quit (DS games included), and mouse mode turns off with
-  its combo. The Anbernic button, its hotkeys and Back still work. It is On
-  again after a restart (`sys.gammaos.bindings.enabled`).
+- **Controller Bindings** (Quick Menu) set to Off gives games the hotkey
+  combo's buttons until a restart: the combo's hotkeys and hold to quit (DS
+  games included), the browser controls and mouse mode with its combo stop.
+  The Anbernic button still opens the Quick Menu, and its hotkeys, its hold to
+  quit and Back still work. Turning it off shows "Games get" and the combo
+  ("Games get Start + Select"); with Hotkey Combo Off its text names no combo.
+  It is On again after a restart (`sys.gammaos.bindings.enabled`).
 - **Setup:** Wi-Fi comes before the time zone. With an internet connection,
   setup sets the clock from the internet, finds the time zone from the
   connection and picks the date and time formats that go with it, then shows
@@ -867,7 +1146,8 @@ then the hotkeys (the universal chords and the emulator's own).
   ES-DE and Minima). In the menus it is the focused system's emulator, a
   game's own emulator (Game Options → Emulator) or a Recently Played entry's
   (nothing at the DSi or Minima category list, or with a dialog or a settings
-  screen up); Start + Select + the Button Map Button opens it there too. With
+  screen up); Start + Select, or the hotkey combo, + the Button Map Button
+  opens it there too. With
   the Quick Menu up over a game it shows that game's map, and closing it goes
   back to the Quick Menu. Over a game it is the emulator in front: the
   RetroArch core Nano launched, or the one RetroArch's own history names when
@@ -903,6 +1183,105 @@ then the hotkeys (the universal chords and the emulator's own).
 - **Setting:** **Button Map Button** (Gamepad Settings → Hotkeys) picks the
   button (by position) or turns the chord off. It never shares a button with a
   universal hotkey: picking a hotkey's button swaps the two.
+- **Arcade games (build 44):** over FinalBurn Neo, MAME (`mamearcade`) and
+  MAME 2003-Plus the map shows each game's own buttons where they are and
+  what they are called, from per-game tables made at build time from the
+  shipped cores' sources and MAME's game list (`mods/buttonmap-arcade`,
+  `tools/arcade-inputs`): Street Fighter's punches and kicks, FinalBurn Neo's
+  "3x Punch" and Neo Geo AB / CD / ABC / BCD buttons, the Neo Geo row on the
+  Neo Geo drawing, OutRun's gas, brake and gear, Robotron's fire on the right
+  stick, a game with no buttons. Under FinalBurn Neo the map follows the
+  port's Device Type (Classic, Modern, 6-Button Panel). The badge says where
+  the layout comes from ("FinalBurn Neo's layout for this game", "MAME button
+  profile", "Button profiles off (core option)", or "Generic (game not in
+  Thimsy's list)" for a zip the list does not know), and "Made for an earlier
+  version of this core" when a core updated in RetroArch no longer matches
+  the table. Frequent button names are translated; the rest stay in English.
+  FinalBurn Neo's data ships under FinalBurn Neo's licence
+  (`LICENSE.fbneo.txt` beside it, and in NOTICE).
+- **MAME's per-game button profiles are on (build 44).** A new install's
+  `RetroArch/config/MAME/MAME.opt` turns on the MAME core's "Buttons
+  profiles" option: Street Fighter and 46 other fighting games get punches on
+  Y X L1 and kicks on B A R1 (as in FinalBurn Neo), Neo Geo games the NEOGEO
+  mini layout (A Y, B B, C X, D A), Mortal Kombat and Tekken their own. On an
+  install updated from an earlier build, where RetroArch already wrote
+  "disabled" into `MAME.opt`, Nano changes that to "enabled" **once**
+  (also in the copy on the microSD card), never while RetroArch runs and
+  never in a per-game or folder `.opt`; it records that in
+  `/data/system/nano_pads_owned.json`, so turning the option off again in
+  RetroArch (Quick Menu → Core Options) stays off.
+- **Arcade panels (build 44).** The map draws each arcade game on its own
+  panel: a stick with one to six buttons, the Neo Geo row, twin sticks, a
+  spinner, a trackball, a light gun, a wheel with pedals and a gear lever, or a
+  flight stick with its throttle; mahjong and gambling games get the table.
+  Under the badge it says what the game needs ("4-way stick", "Spinner: left
+  stick", "Aim: right stick", "Needs a keyboard"), how to insert a coin
+  ("Insert a coin with Select, then press Start", with the pad's own button
+  names), and, with a second pad connected, that each pad is its own player.
+  Over FinalBurn Neo the hotkeys show its service menu (its Diagnostic Input
+  option, Hold Start by default). MAME's own input settings (changed in MAME's
+  menu, `saves/MAME/mame/cfg/<game>.cfg`) are read and shown ("MAME input
+  settings: sf2.cfg"); MAME 2003-Plus's own settings file is not.
+- **Thimsy's arcade remaps (build 44).** Just before it starts RetroArch with
+  an arcade core, Nano writes a small remap file for the games the cores lay
+  out differently, so a game plays the same under both: FinalBurn Neo's Neo
+  Geo games get the NEOGEO mini pad (A Y, B B, C X, D A), MAME's Samurai
+  Shodown and Last Blade sets the same, MAME 2003-Plus's fighters its 6-Button
+  layout and its Neo Geo games MAME's layout (its Mortal Kombat games already
+  play like MAME's). It runs before every RetroArch launch from Nano: the
+  menu, the recent list, the in-game menu (once the game it was opened over
+  has closed) and Quick Resume at boot. It never writes over a remap of
+  yours (game, folder or core), removes its own file once you save a folder
+  or core remap, never touches a file you changed, and writes nothing while
+  RetroArch runs. A device type you set yourself (in RetroArch's settings or
+  a core, folder or game override) wins over Thimsy's FinalBurn Neo and MAME
+  2003-Plus device types; Fight pad, which you pick in Nano, is still written.
+  RetroArch saves the remap in use again whenever a game closes; that copy,
+  with nothing of yours changed, is still Thimsy's, also after Move Emulator
+  Files takes RetroArch's folder to the microSD card and back. The map says "Thimsy's
+  layout for this game" or "From your remap file". **Gamepad Settings →
+  Buttons → Neo Geo Layout** (NEOGEO mini or Classic) picks the Neo Geo
+  layout; **Game Options → Arcade Layout** picks it per game: Auto, Core
+  default, or Fight pad under FinalBurn Neo and MAME 2003-Plus (libretro MAME
+  has no fight pad device, so it offers Auto and Core default). There is no
+  setting that removes all of Thimsy's remaps at once; Core default removes
+  one game's.
+- **Descriptive arcade button names (build 44).** The arcade tables give the
+  same action the same name: under MAME, MAME's Street Fighter names (Jab,
+  Strong, Fierce Punch; Short, Forward, Roundhouse Kick) now read Weak,
+  Medium, Strong Punch and Kick, the words FinalBurn Neo's map already uses,
+  so "Strong Punch" is the same button under either core, and spellings of
+  the same button (Gas, Accel, Gas Switch: Accelerator; Shifter: Gear Shift;
+  Turbo Button: Turbo) are merged. MAME 2003-Plus keeps Jab / Strong / Fierce,
+  because RetroArch shows that core's own names, which use them; the analog
+  pedals keep their own names (Accelerate, Gas Pedal, Brake Pedal), all
+  translated. Placeholder names ("All Attacks (Fake)") and board tags
+  ("mainpcb:") are gone. 154 frequent names (gears, pedals, High / Low Punch
+  and Kick, Turbo, Thrust, Hyperspace, Smart Bomb ...) are translated, up
+  from 54.
+- **More games named on the Button Map (build 44).** Capcom's CPS-1 and
+  CPS-2 games under MAME (Super Street Fighter II Turbo, the Street Fighter
+  Alphas, the Marvel and Darkstalkers games, Final Fight, Cadillacs and
+  Dinosaurs, The Punisher, 1944 ...) now show FinalBurn Neo's button names,
+  and under MAME 2003-Plus the beat-em-ups and shoot-em-ups among them; only
+  where both emulators read each button from the same input, checked game by
+  game. About 100 popular games no emulator names get names written by
+  Thimsy: every King of Fighters, Garou, Samurai Shodown, Last Blade, Fatal
+  Fury 2, Art of Fighting and Metal Slug (Shoot, Jump, Grenade), the Konami
+  beat-em-ups (Attack, Jump), Double Dragon II, Golden Axe, Gauntlet, Bubble
+  Bobble, Snow Bros, 1942, 1943, R-Type, Raiden, DonPachi, Donkey Kong,
+  Galaga and more, in each core's own button order. A line under the badge
+  says "Button names from FinalBurn Neo" or "Button names written by
+  Thimsy". Of the 65 popular games with buttons on the list these names
+  were written for, MAME now names 62 (13 before), FinalBurn Neo 59 (32),
+  MAME 2003-Plus 45 (12).
+- **RetroArch's Controls menu (build 44).** RetroArch's Quick Menu → Controls
+  shows each button's name as the running core reports it: FinalBurn Neo's
+  and MAME 2003-Plus's own names (MAME 2003-Plus's can differ from the map's;
+  for the Street Fighter names the two agree), and for MAME "A", "B", "X" for
+  every game. The game's names are on the Button Map. A Thimsy-built wrapper
+  core that would give RetroArch the map's names for MAME is kept in
+  `tools/arcade-core-wrap` as an option; the image does not ship it.
 
 ### Pack-in games
 
@@ -951,9 +1330,55 @@ system partition, and writes `out/RG_Cube_Thimsy_OS_v1.0.pac`
   slots (`DTBO` and `DTBO_B`); `DOCK_FIX=1` is the default, and `DOCK_FIX=0`
   keeps the stock dtbo. The patched image must be, byte for byte, the one
   approved for the RG Cube (`tested_sha256` in `scripts/patch_dtbo.py`), or
-  the build stops. For test 40 that image was approved without being run on
-  a Cube first. The step also needs `fdtoverlay` on `PATH` (the Docker image
-  has it).
+  the build stops. That image is TH2 (`c87ece8c...`), which runs on an RG
+  Cube in test 42: the dock fix of DK1 (`1b727faa...`, with fix A) and the
+  charge temperature steps (Charging, below). Test 40 and 41 shipped an
+  earlier image, `94c0f3d4...`, without fix A, which booted on a Cube but
+  with a powered dock gave neither USB host nor picture. The step also needs
+  `fdtoverlay` on `PATH` (the Docker image has it).
+- The build puts the charging fix (Charging, below) in the charger manager in
+  `vendor_dlkm`; `CHARGE_FIX=1` is the default with `SYSTEM_IMG`, and
+  `CHARGE_FIX=0` keeps the stock module (the default without `SYSTEM_IMG`:
+  CM12 has run only with the 1.4.4 system). The stock module's sha256 is checked, and the patched module
+  must be, byte for byte, the one tested on the RG Cube in test 42
+  (`TESTED_SHA256` in `scripts/sprd_cm.py`), or the build stops.
+- The build puts the composer fix (The vendor composer, under External
+  monitors, below) in `vendor_a`; `COMPOSER_FIX=1` is the default with
+  `SYSTEM_IMG` (SLEEP and CT4K), `COMPOSER_FIX=ct4k` applies CT4K alone, and
+  `COMPOSER_FIX=0` keeps the stock composer (the default without
+  `SYSTEM_IMG`: the composer fix has run only with the 1.4.4 system). The stock composer's sha256 is checked, and the patched
+  one must be, byte for byte, a composer that ran on the RG Cube in test 42
+  (`SLEEP_CT4K_SHA256` or `CT4K_SHA256` in `scripts/patch_vendor.py`), or the
+  build stops.
+- `REFRESH_MODES=1` (with `SYSTEM_IMG` only) puts a test copy of the
+  DisplayPort driver in `vendor_dlkm`: the release's module plus 1080p50 and
+  1080p100, each offered only to a monitor whose EDID lists it
+  (`REFRESH` and `REFRESH_SHA256` in `scripts/sprd_drm.py`). It has not run on
+  an RG Cube yet: it is for the device test in refresh_matching_plan.md
+  (phase 2). Such a build is named `..._v1.0a_REFRESH.pac`, and Nano's Quick
+  Menu > Device shows "REFRESH" after the release. `REFRESH_MODES=0` keeps the
+  release's module. Unset, the default, follows `REFRESH` (off). Nothing switches to these modes by itself yet; `cmd display
+  gammaos-monitor-mode try 1920 1080 50` tries one.
+- `EDID_1440=0` (with `SYSTEM_IMG`) gives the DisplayPort driver's 2560x1440
+  the mode table's own timing again (59.93 Hz, 297 MHz: build 43's module,
+  `TABLE1440_SHA256` in `scripts/sprd_drm.py`, `47ad1bd2...`). Unset, the
+  default, follows `EDID1440`, which is on by default in build 44
+  (`807b35cb...`): a 2560x1440 at 59 to 61 Hz that the monitor's EDID lists is
+  used instead, when the Cube can drive it. It has not run on an RG Cube yet
+  (TODO.md, 1440p from the EDID (build 44 test)). It is the default, so the
+  build keeps the release's name, with or without `EDID_1440=0`.
+  With `REFRESH_MODES=1` the pins are `REFRESH_SHA256` and
+  `REFRESH_TABLE1440_SHA256`. The build log names the module it must write.
+- `PR_SWAP=1` (with `SYSTEM_IMG` and `DOCK_FIX=1` only) adds the
+  power-role swap to the dock fix in dtbo (`--pr-swap` in
+  `scripts/patch_dtbo.py`, stage 1c of usb_c_dock_plan.md), and Nano then
+  asks a dock the Cube powers to power the Cube instead, once per plug-in
+  (USB-C docks, under External monitors). It has not run on an RG Cube
+  yet. The dtbo must be byte for byte the image `prswap_sha256` pins
+  (`5fd10900...`). The build is named
+  `..._v1.0a_PRSWAP.pac`, so it never replaces the release's, and Nano's
+  Quick Menu > Device shows "PRSWAP" after the release. `PR_SWAP=0`, the
+  default, leaves it out.
 - `sudo` asks for its password once, at the start, and the build keeps it
   valid until it ends (it refreshes it every minute in the background). A
   build left unattended past a password prompt it can't answer, for example
@@ -972,6 +1397,15 @@ system partition, and writes `out/RG_Cube_Thimsy_OS_v1.0.pac`
   those cached files fails once a core is rebuilt there, until the lock is
   refreshed. `ALLOW_BUNDLED_CORES=1` lets a core that can't be downloaded as
   pinned keep the base image's copy instead of failing.
+- The Button Map's arcade tables (`mods/buttonmap-arcade`) are checked
+  against the arcade cores the build ships (`scripts/check_arcade_tables.py`
+  from `mods/10-update-emulators.sh`, on the 1.4.4 base, which installs
+  them): a table made for another core zip than the lock pins, or for
+  another `.so` size, fails the build. After `REFRESH_CORES=1` (or
+  `scripts/refresh_cores.sh`, which lists them) regenerate the tables that
+  changed with `tools/arcade-inputs`, or build with `ALLOW_STALE=1`, which
+  ships them with a warning. An arcade core kept from the base under
+  `ALLOW_BUNDLED_CORES=1` is never the lock's build: its size only warns.
 - The Android Games helper is signed with `work/cache/nano/android-games.keystore`.
   When it is missing the build stops; `NEW_KEYSTORE=1` creates a new key,
   which devices with the old one won't take as an update.
@@ -997,15 +1431,53 @@ The tools it uses:
   with the AOSP test key it was signed with. The same two scripts change the
   order the kernel modules load in (Boot time, below). With `SYSTEM_IMG`,
   `build.sh` sets `THIMSY_DP_ALL_MODES=1`, and the `vendor_dlkm` copy also
-  offers every mode the monitor and the link can carry (External monitors,
-  below); recovery's copy never does.
+  offers a fixed table of modes (TV 720p60, 1080p60 and 1080p120, one
+  2560x1440 at about 60 Hz, TV 4K at 30 Hz and TV 4K at 60 Hz as YCbCr
+  4:2:0, each only when the monitor lists it, with 1080p60 the only
+  preferred mode) and sets the display clock again on a mode change
+  (External monitors, below); recovery's copy never does. Both copies get
+  the rest: the interrupt guard, the hot-plug fix, fix E and fix F. Each copy
+  must be, byte for byte, the module `RELEASE_SHA256` in
+  `scripts/sprd_drm.py` pins (MOD-Y1-E with fix F and EDID1440,
+  `807b35cb...`, for `vendor_dlkm` with `SYSTEM_IMG`; the plain module,
+  `ffa6102f...`, for recovery and for `vendor_dlkm` without it), or the build
+  stops. `EDID_1440=0` gives `vendor_dlkm` build 43's module instead
+  (`47ad1bd2...`, `TABLE1440_SHA256`: 2560x1440 always at the table's 59.93
+  Hz timing).
+- `scripts/sprd_cm.py` is the patch to the vendor charger manager
+  (`sprd-charger-manager.ko`, Charging, below). `scripts/patch_vendor_dlkm.py`
+  applies it (CM12: PDHUB and PD10W) to the `vendor_dlkm` copy, which boot
+  and off-mode charging load, and checks that the image's `sprd_tcpm.ko` is
+  the one whose port fields PD10W reads; `--stock-charger` (`CHARGE_FIX=0`)
+  skips both. Recovery's copy in `vendor_boot` stays stock. The vendor
+  modules carry no signature, and the patch changes code words only, so the
+  module's size, `vermagic` and symbol versions stay as they were, and the
+  module lists load it after `sprd_tcpm.ko` and `sprd_battery_info.ko` as
+  before.
+- `scripts/sprd_hwc.py` is the patch to the vendor composer
+  (`/vendor/lib64/hw/hwcomposer.unisoc.so`, The vendor composer, below).
+  `scripts/patch_vendor.py` applies it to `vendor_a`, an ext4 image. The
+  patch changes code words only, so the library keeps its size, and
+  `scripts/ext4_image.py` writes the changed 4 KiB blocks over the file's
+  own blocks in the image: its inode, owner, mode, times and SELinux label
+  (`vendor_file`) and every other byte of `vendor_a` stay as they were. It
+  refuses an image with shared (deduplicated) blocks, a file with holes or
+  unwritten extents where it changes, or an image `e2fsck -fn` doesn't pass,
+  before or after, and it reads the file back and compares the whole image
+  with the original afterwards. The 32-bit copy in `/vendor/lib/hw` isn't
+  used by the 64-bit composer service and stays stock.
 - `scripts/patch_dtbo.py` makes the dock fix in the RG Cube's board overlay,
   entry 2 of the `dtbo` image (`patch`), and checks a patched image (`check`):
   every change is there and nothing asks for more than 5 V or offers more
-  than 5 V 1 A. Given `vendor_boot` too, and with `fdtoverlay` on `PATH`, it
-  applies the overlay to the base device tree as the bootloader does and
-  checks the result; `DOCK_FIX=1` builds do that with the build's own
-  `vendor_boot`, and the Docker image has `fdtoverlay`. The patch itself
+  than 5 V 1 A. `patch --tested` (the build's) also adds the charge
+  temperature steps (`thermal2`, Charging, below) and requires the approved
+  image; `patch` alone leaves the stock steps (DK1, for testing), and
+  `--jeita thermal2` adds them to a test image. `check` says whether the
+  steps are the approved ones. Given `vendor_boot` too, and with
+  `fdtoverlay` on `PATH`, it applies the overlay to the base device tree as
+  the bootloader does and checks the result; `DOCK_FIX=1` builds do that
+  with the build's own `vendor_boot`, and the Docker image has
+  `fdtoverlay`. The patch itself
   works on the image, in Python: no `dtc`. It finds the nodes by what they
   are, checks each value before changing it, and refuses an image it doesn't
   know, or one changed only in part.
@@ -1055,9 +1527,11 @@ docker compose run --rm build bash                 # a shell in the build enviro
   stay in the Docker volume `thimsy-os-nano-work`, and
   `docker volume rm thimsy-os-nano-work` frees that space; the next build
   downloads everything again.
-- Docker builds Thimsy 1.0, on the 1.2 base: the Nano home, the Android Games
-  helper and PanVK as the system's alternate driver come only with
-  `SYSTEM_IMG` (1.4.4), so it signs no apps and needs no keystore. PanVK's
+- `docker compose run --rm build` builds Thimsy 1.0, on the 1.2 base: the
+  Nano home, the Android Games helper and PanVK as the system's alternate
+  driver come only with `SYSTEM_IMG` (1.4.4), so it signs no apps and needs
+  no keystore (`scripts/build_144.sh` does; Building on the 1.4.4 base,
+  below). PanVK's
   driver package is still copied to `/sdcard/GPU Drivers/`. A monitor's
   Output Resolution (External monitors, below) and Nano's build rows (the
   `THIMSY_RELEASE` name and the commit) also come only with 1.4.4; a Docker
@@ -1070,8 +1544,10 @@ docker compose run --rm build bash                 # a shell in the build enviro
   Docker. Files made from VS Code's Dev Container are root's too.
 - `ESDE_APK` must name a file inside the checkout (for example
   `-e ESDE_APK=out/ES-DE.apk`): it is the only host folder the container sees.
-- `SYSTEM_IMG` builds don't work in Docker: they need `nano-bootlogo` and the
-  boot logo's files from an AOSP tree, which the image doesn't have.
+- Docker can't compile the 1.4.4 system, so `docker compose run --rm build`
+  alone keeps the 1.2 release's system. `scripts/build_144.sh` compiles it
+  outside Docker and then runs the Docker build with it (Building on the
+  1.4.4 base, below).
 - A Windows checkout made before the scripts' line endings were fixed (or one
   that switched here from a branch without `.gitattributes`) keeps its CRLF
   scripts, which fail in Linux (`/usr/bin/env: 'bash\r': No such file or
@@ -1080,6 +1556,89 @@ docker compose run --rm build bash                 # a shell in the build enviro
   out again with LF.
 - In VS Code, **Dev Containers: Reopen in Container** opens the checkout in
   the same environment (`.devcontainer/`), sharing the same `work/` volume.
+
+### Building on the 1.4.4 base
+
+The Nano home, Thimsy's boot picture and boot animation, and a system
+without Google's apps come only with a GammaOS Next 1.4.4 system compiled
+from GammaOS's source with `patches/thimsy/0001-thimsy.patch` (1.4.4 base
+and the Nano home, above). A Docker build on its own keeps the 1.2
+release's system instead: GammaOS's home, logos and animation, and Google's
+apps. `scripts/build_144.sh` makes a 1.4.4 build in one command:
+
+```sh
+THIMSY_RELEASE="test 41" scripts/build_144.sh
+```
+
+1. `scripts/aosp/system.sh` fetches GammaOS's source at the 1.4.4 base
+   commit (`0bc531e2d`, BACKPORTS.md) if it isn't there yet, resets it there,
+   applies the patch and builds `lineage_arm64_bgN` the way GammaOS builds a
+   release (`buildbot_unified.sh treble 64GN nosync`, uncompressed APEXes).
+   Every run makes the tree's files exactly the base with the patch, so an
+   edit made in the tree by hand and not yet in the patch is undone rather
+   than built; it rewrites only the files that differ, so a build after a
+   small patch change is incremental. It
+   then exports the system image, the `nano-bootlogo` host tool (with its
+   libraries) and the logo's SVG and font, with a `manifest.txt` of the base
+   commit and the patch's and image's sha256s.
+2. The export is copied to `out/aosp/`.
+3. `scripts/build.sh` runs in Docker with `SYSTEM_IMG` and those files, as
+   any Docker build does, and writes `out/RG_Cube_Thimsy_OS_v1.0a.pac`. It
+   refuses an `out/aosp/` built from another version of the patch.
+   `THIMSY_RELEASE`, `THIMSY_COMMIT`, `DOCK_FIX`, `CHARGE_FIX`,
+   `COMPOSER_FIX`, `REFRESH_MODES`, `EDID_1440`, `PR_SWAP`, `SKIP_TESTS`,
+   `NEW_KEYSTORE`, `REFRESH_CORES`, `ALLOW_BUNDLED_CORES` and `ALLOW_STALE`
+   pass through
+   (`ESDE_APK` is for the 1.2 base only).
+
+`--system-only` stops after step 2 and `--pac-only` starts at step 3. The
+first compile downloads about 20 GB, checks out about 120 GB, writes about
+150 GB more and takes hours; later ones rebuild only what the patch changed.
+`THIMSY_AOSP_JOBS` lowers the compile's parallel jobs (one per physical core
+by default): it needs about 2 GB of memory per job, and builds in 16 GB of
+RAM only with plenty of swap. `THIMSY_AOSP_NINJA_ONLY=1` resumes a compile
+that stopped (a crash, or stopped by hand) without Soong's and Kati's
+analysis, which takes about two hours and more memory than any other step on
+a 16 GB host: it runs `ninja` on the last build's plan. It works only when
+that plan's analysis finished on the tree as it is now: the script refuses
+when the patch or the tree changed after it, or when the last build stopped
+before its analysis finished.
+
+Step 3 signs the Android Games helper and PanVK's driver package, so the
+Docker volume needs their keystores, `work/cache/nano/android-games.keystore`
+and `work/cache/panvk/panvk-driver.keystore` (Building, above); without them
+it stops. Copy them in once from a folder in the checkout, for example with
+both files in `keys/` (git ignores it):
+
+```sh
+docker compose run --rm build bash -c 'install -D -m 600 keys/android-games.keystore work/cache/nano/android-games.keystore && install -D -m 600 keys/panvk-driver.keystore work/cache/panvk/panvk-driver.keystore'
+```
+
+`NEW_KEYSTORE=1` makes new keys instead, which devices with the old ones
+won't take as an update.
+
+The tree must be on a case-sensitive Linux filesystem. On Linux, set
+`AOSP_DIR` to its folder; run `sudo scripts/aosp/setup_host.sh` once on an
+Ubuntu 22.04 host for the packages and a user to build as. On Windows,
+`build_144.sh` (from Git Bash) compiles in a WSL distro kept for it,
+`thimsy-aosp`, in `/aosp/gammaos` as user `builder`
+(`THIMSY_AOSP_DISTRO`, `AOSP_DIR` and `THIMSY_AOSP_USER` change them). Set
+it up once from PowerShell in the checkout, with the distro's disk on a drive
+with about 400 GB free (here `D:`):
+
+```powershell
+docker pull ubuntu:22.04
+docker create --name thimsy-rootfs ubuntu:22.04
+docker export thimsy-rootfs -o $env:TEMP\ubuntu-22.04.tar
+docker rm thimsy-rootfs
+wsl --import thimsy-aosp D:\WSL\thimsy-aosp $env:TEMP\ubuntu-22.04.tar --version 2
+wsl -d thimsy-aosp -u root -- bash scripts/aosp/setup_host.sh
+```
+
+WSL's memory is set in `%USERPROFILE%\.wslconfig` (`[wsl2]`, then `memory=`
+and `swap=`), shared with Docker Desktop; `wsl --shutdown` applies a change.
+With 16 GB of RAM, `memory=13GB` and `swap=40GB` are enough; with 32 GB or
+more, give WSL most of it.
 
 ### hakuX from source
 
@@ -1161,8 +1720,9 @@ the images they use. The ext4 tests need `mke2fs`, `debugfs`, `dumpe2fs` and
 need user namespaces. Nano's host unit tests for the USB-C port and the
 monitor's modes are built from the patch with `g++`
 (`tests/unit/test_nano_units.py`, with a small stand-in for GoogleTest), and
-the display arrangement's Java check from the patch with `javac`. Tests skip
-when what they need is missing.
+the display arrangement's Java check from the patch with `javac`. The menu's
+screen timeout (`tests/unit/test_screen_timeout.py`) builds its two host gtests
+and its Java check the same way. Tests skip when what they need is missing.
 
 ### Boot time
 
@@ -1287,6 +1847,72 @@ when what they need is missing.
   system_server's USB service is up, with a cable in. Before that its helper,
   a Java process, could only fail and retry while the system was starting.
 
+### Charging
+
+The vendor charger manager picks its charge current from the USB charger type
+the port detects (BC1.2) alone, whatever USB PD has agreed with the source.
+Behind a USB-C dock the Cube saw the dock's hub as a computer port and charged
+at 0.5 A (about 0.2 A into the battery), and a 5 V 3 A USB PD charger counted
+as an unknown charger, 1.05 A (about 0.95 A into the battery). The charging fix
+(`scripts/sprd_cm.py`, `CHARGE_FIX=1`, Building above) changes two things:
+
+- behind a USB PD hub or video adapter (one that says so over USB PD) a
+  computer-port type charges at the unknown-charger 1.05 A;
+- an unknown charger type with a USB PD contract of exactly 5 V 3 A (the most
+  the Cube asks for) charges at the wall-charger 2.0 A.
+
+Test 42 ships the module exactly as it ran on an RG Cube: with a 5 V 3 A PD
+charger about 1.7 A went into the battery (about 6.6 W; an estimated 8.8 W at
+the port, as the Cube can't measure its input current), and unplugging and
+replugging that charger kept it; through a powered dock about 0.6-0.75 A
+(about 0.6 A in the runs with test 42's display driver; an estimated 4.6 W
+at the port at 0.75 A). Replugging the dock's charger is a known issue
+(External monitors, below). Never more than 5 V. Known limits, accepted for
+test 42:
+
+- a hub or video adapter offering less than 1 A at 5 V is still asked for
+  about 1 A;
+- a 3 A charger that lowers its offer while plugged in (a multi-port charger
+  when a second device is plugged in, a power bank) is still asked for about
+  2 A until the Cube is unplugged;
+- both also apply to charging while off, and nothing in Nano lowers them;
+- recovery keeps the stock charger manager.
+
+Please report a computer's USB port (it should still charge at 0.5 A), a
+multi-port charger shared with another device, and a hub or adapter rated
+below 1 A, with `cat /sys/class/power_supply/battery/current_now` and
+`dmesg | grep -iE 'chg_lmt|target current|chgr type'` while charging.
+
+#### Charge temperature steps
+
+New in test 42, in the dtbo (`DOCK_FIX=1`, Building above): the battery
+charges more slowly as it warms. Stock, it charged at the full rate up to
+52 C, then dropped straight to 0.7 A. Now it steps down earlier, by the
+battery's own temperature sensor:
+
+- below 45 C: the full rate (2.0 A on a wall charger or a 5 V 3 A charger,
+  1.5 A on a computer's charging port);
+- 45 to 49 C: at most 1.5 A;
+- 49 to 52 C: at most 1.0 A;
+- 52 to 60 C: 0.7 A, and it stops at 4.1 V (as stock);
+- 60 C and above: charging stops (as stock), and below 0 C it stops too.
+
+On the way down it steps back up a little lower: to 1.0 A below 49 C, to
+1.5 A below 46 C, and to the full rate below 42 C. A dock (an unknown
+charger type) keeps its own 1.05 A up to 49 C and asks for 1.0 A from
+49 C. The chip sets both as 0.99 A, so a dock charges the same up to
+52 C. The cold side is stock: 0.7 A from 0 C until the battery reaches
+18 C. The sensor is read every 15 s and a step takes two readings in a
+row, so a step comes 15 to 30 s after the temperature. A computer's USB
+2.0 port is not changed. `DOCK_FIX=0` keeps the stock steps. The Cube's
+charger chip sets 1.5 A as 1.49 A, and 1.05 A and 1.0 A as 0.99 A.
+
+Please report a warm charge on a 5 V 3 A charger: from 45 C the kernel log
+should show `target current = 1500000`, from 49 C `1000000`, and from 52 C
+`700000` with `4100000`. Check with
+`dmesg | grep -iE 'jeita|target current'` (it shows `jeita_size:6`) and
+`cat /sys/class/power_supply/battery/temp` (in tenths of a degree).
+
 ### External monitors
 
 Plugging a monitor into the 1.2 vendor kernel crashed the console, and it kept
@@ -1300,14 +1926,24 @@ Cube trains over USB-C. The driver also discarded the monitor's preferred mode
 The patched driver (`scripts/sprd_drm.py`):
 
 - offers only modes up to the bandwidth of 4K at 30 Hz (a 297 MHz pixel
-  clock): 4K at 30 Hz, 1440p at 60 Hz, 1080p at 120 Hz and everything below;
+  clock): on the 1.2 base whatever the monitor lists up to that (1440p at
+  60 Hz, 1080p at 120 Hz and everything below), on the 1.4.4 base only the
+  mode table below, 4K at 30 Hz included; the one mode above it is 4K at
+  60 Hz (594 MHz, 1.4.4 base), which it sends as YCbCr 4:2:0 (below) at half
+  the link load of RGB;
 - offers only modes the DisplayPort link it trained can carry. Two lanes at
   HBR2, what the Cube's hubs and dongles have trained so far, carry all of
   the above; a hub or adapter that trains only HBR carries up to about
   180 MHz (1080p at 60 Hz, not 1440p). Before, such a mode was set anyway
   and gave no picture;
-- offers nothing wider than 3840: TVs list the cinema size 4096x2160, which
-  is squashed on a 16:9 screen;
+- offers 3840x2160 only on the 1.4.4 base, and only as TV 4K at 30 Hz and
+  TV 4K at 60 Hz in 4:2:0, each when the monitor lists it (4K60 also only
+  when the monitor takes 4:2:0 for it); nothing else 3840 or more wide, and
+  nothing that wide on the 1.2 base. At 3840x2160 the display controller
+  runs in its bypass mode, two pixels per clock, as it does for 1440p (before
+  test 42 that mode had a history of crashes, and the 1.4.4 test 41 started a
+  monitor without TV 1080p60 in it); TVs also list the cinema size 4096x2160,
+  which is squashed on a 16:9 screen and never offered;
 - keeps TV 1080p60 the only preferred mode, as the vendor driver does, so the
   composer sets 1080p at 60 Hz as soon as a monitor connects. The vendor
   composer lists only the modes the driver marks preferred or user-defined.
@@ -1317,10 +1953,114 @@ The patched driver (`scripts/sprd_drm.py`):
   dropped (the list is then the monitor's own mode, 1080p60 and 640x480): the
   stock framework would switch between more modes on its own, and every
   switch blanks the monitor;
+- on the 1.4.4 base, offers a fixed table of modes, whatever timings the
+  monitor lists, each only when the monitor lists something like it: TV
+  720p60 (always), TV 1080p60 (when it lists 1080p or more at any rate, or
+  has no EDID), TV 1080p120, one 2560x1440 at about 60 Hz, TV 4K at 30 Hz
+  and TV 4K at 60 Hz as YCbCr 4:2:0. Every table timing runs the pixel clock
+  at the one rate that has given a picture (a 2560x1440 from the EDID may
+  not, below), and a monitor's
+  own timings (its reduced-blanking 1080p at 138.5 MHz, say) are dropped.
+  The 2560x1440 (EDID1440, the build 44 test): when the monitor lists a
+  2560x1440 at 59 to 61 Hz that the Cube can drive (at most 297 MHz), that
+  timing is the one 2560x1440 mode, so the monitor gets the timing it asked
+  for; else the table's own 2560x1440 at 59.93 Hz (297 MHz), as before. The
+  KTC H27S17 showed a picture at the table's timing and a Dell AW3423DW
+  didn't; both list 2560x1440 at 59.95 Hz (241.5 MHz), whose pixel PLL
+  rate has never given a picture on a Cube (display_modes_plan.md section
+  10).
+  `EDID_1440=0` at build time keeps the table's timing. So a monitor that
+  lists 1080p or more starts at TV 1080p60, the mode Auto holds it at, and
+  nothing changes its mode while it connects. This replaces test 41's start
+  at the monitor's own 1080p at 60 Hz, which on real monitors picked rates
+  the pixel PLL can't make;
+- on the 1.4.4 base, sets the display clock, size and timing again on every
+  mode change. The vendor driver set them only for the mode a monitor
+  connected in, so after a switch (Auto's 1080p, a mode chosen in Output
+  Resolution) the monitor had no signal, went to sleep and dropped the
+  connection, and the composer connected it again, about every 35 s;
+- on the 1.4.4 base, scans 2560x1440 out of the one layer the display
+  controller's bypass mode shows, and sets the DisplayPort controller to two
+  pixels per clock in bypass, so 1440p at 60 Hz shows a correct, stable
+  picture (test 42 MOD-Q; before, it gave a locked signal and a black
+  screen);
+- ignores DisplayPort's interrupt while DisplayPort is off, in the handler
+  and in its thread (which then reports the monitor unplugged without
+  touching the controller), and masks its Type-C interrupt before it turns
+  off. After an unplug the driver reached the switched-off controller and the
+  kernel panicked: in the handler when the USB 3 port's shutdown raised that
+  interrupt, and in the thread when a dock was unplugged with the Cube's
+  screen asleep;
+- masks DisplayPort's interrupt while its picture is off with the monitor
+  still attached (a sleep, with the composer's SLEEP below) and unmasks it at
+  wake, once the picture is back (fix E); an unplug or plug meanwhile is
+  taken then. Before, such a sleep made the interrupt fire endlessly (`irq
+  76: nobody cared`), and hot-plug was dead until a reboot;
+- waits for DisplayPort's interrupt thread before it turns DisplayPort off
+  at an unplug (fix F, build 43). A dock pulled about a second after it was
+  plugged in, while the thread was still setting up the link, switched the
+  controller off under it, and the kernel panicked;
 - powers DisplayPort up when a dock's first hot-plug signal also carries an
   interrupt (IRQ_HPD). It took only a plain hot-plug signal before, so a
   dongle or dock that sent the two together never showed a picture;
 - treats a missing buffer as RGB instead of crashing.
+
+The build ships test 42's driver, MOD-Y1-E (`6eefac58...`), with fix F
+(`47ad1bd2...`) and, for the build 44 test, EDID1440 (`807b35cb...`; the
+build switch `EDID_1440=0` leaves it out). On an RG Cube the same driver without fix E (MOD-Y1) showed
+4K at 60 Hz 4:2:0 with correct colours (T3, below), and with fix E a sleep
+and wake with a monitor attached at 1080p60 (eleven times), an unplug and a
+replug while asleep all came back right, with no interrupt storm. 4K at 30
+Hz, 4K at 60 Hz, 1080p at 120 Hz and 1440p haven't been run again with fix
+E yet. Fix F hasn't run on an RG Cube yet (TODO.md, Build 43 owner bug
+fixes); `IRQ_LOCK = False` in `scripts/sprd_drm.py` (with `EDID_1440=0`)
+builds MOD-Y1-E again. EDID1440 hasn't run on an RG Cube yet either (TODO.md,
+1440p from the EDID (build 44 test)).
+Recovery gets its own copy without the extra modes (`ffa6102f...`: the
+interrupt guard, the hot-plug fix, fix E and fix F). It replaces test 41's
+recovery copy (`4c2b7eb7...`, before the guard and fix E) and hasn't run on
+an RG Cube yet.
+
+**The vendor composer.** The composer fix (`scripts/sprd_hwc.py`,
+`COMPOSER_FIX=1`, Building above) patches the vendor's composer,
+`/vendor/lib64/hw/hwcomposer.unisoc.so`, which the composer service
+(`vendor.hwcomposer-2-4`) loads:
+
+- **SLEEP:** Android's sleep now turns a monitor off and its wake turns it
+  back on. The vendor composer took the external display's power mode and
+  did nothing, so a docked Cube went to sleep with the monitor still lit.
+- **CT4K:** at a mode exactly 3840 wide the vendor composer keeps only
+  layers 3840 wide, and it judged the screen SurfaceFlinger composes (the
+  client target) by a crop it never gets, so it dropped it and every frame
+  failed. That screen is now kept when it is 3840 wide; every other layer
+  is judged as before. The 4K at 60 Hz 4:2:0 output needs it.
+
+Both ran on an RG Cube in test 42, the build ships exactly those bytes:
+SLEEP and CT4K together turned a TV off at sleep and on again at wake, and
+CT4K alone showed 4K at 60 Hz 4:2:0 with correct colours (T3). With SLEEP,
+a sleep with a monitor attached first made the DisplayPort interrupt fire
+endlessly (`irq 76: nobody cared`); the driver's fix E (above) stops that. `COMPOSER_FIX=ct4k` builds the T3 composer, without SLEEP.
+
+`vendor_a` changes in two 4 KiB blocks (one with `ct4k`), nothing else in
+it. Verified boot doesn't stop that: `vbmeta_vendor` lists a dm-verity
+hash tree for vendor, but the Cube's first-stage `fstab` (in `vendor_boot`)
+mounts every partition in `super` without `avb=`, so none of them is
+verified at boot (this build already replaces `system`, `vendor_dlkm` and
+`odm` the same way), and the stock `vendor_a` doesn't match that hash tree
+either (it describes a 681 MB image; the filesystem is 983 MB and fills the
+partition). The bootloader checks only `boot`, `vendor_boot` and `dtbo`
+and the vbmeta signatures, none of which this touches. SELinux is
+unchanged: the file keeps its `vendor_file` label.
+
+To check it on a Cube, from `adb shell` as root:
+`sha256sum /vendor/lib64/hw/hwcomposer.unisoc.so` (`86ea7072...` for the
+default, `dce32571...` for `ct4k`, `f3e18910...` stock), `ls -Z` on it
+(`u:object_r:vendor_file:s0`), and `cat /proc/$(pidof
+android.hardware.graphics.composer@2.4-service)/maps | grep hwcomposer`,
+which should name that path. With SLEEP, a docked sleep should turn the
+monitor off and a wake turn it on, `grep dw_dptx /proc/interrupts` should
+not keep climbing while the Cube sleeps, and `dmesg | grep -i 'nobody
+cared'` should print nothing.
 
 Each screen is independent and draws at its own resolution and refresh rate;
 nothing is mirrored or scaled. In Docked mode, the default (Settings > Display
@@ -1328,7 +2068,9 @@ Settings > External Display), only one screen is on at a time: with a monitor
 plugged in, the monitor is Android's main display and drives everything (apps,
 games, Nano, the keyboard) and the Cube's screen is switched off; unplugged, the
 Cube's screen is the main display again and turns back on. A monitor connected
-at boot is the screen from the start. Nothing is chosen or saved, so a monitor
+at boot is meant to be the screen from the start. Booting with one attached
+made the system restart over and over in test 42 (fixed in build 43, not yet
+tried on a Cube; see known issues, below). Nothing is chosen or saved, so a monitor
 unplugged without warning (or a flat battery) can't leave the Cube's screen at
 the monitor's size, as the old External as Primary mode could. A build before
 this one that left the screen resized is put right at the next boot without a
@@ -1337,12 +2079,53 @@ does nothing while it is the screen. Nothing above the display assumes 1080p:
 Nano and the system size everything from the monitor's mode, and Android's
 density is 213 dpi at 1080 lines, scaled by the mode's shorter side.
 
-**Output Resolution** and **Refresh Rate** (External Display, and the Quick
-Menu's Display copy) show while a monitor is connected. Auto, the default,
-runs it at 1920 x 1080 at 60 Hz when it has that, otherwise at its largest
-mode at 50 to 61 Hz, otherwise at the mode it came up in. Output Resolution
-lists Auto and each size the monitor offers, largest first; Refresh Rate
-lists Auto and the rates at the current size. A new choice shows at once and
+**Output Resolution** (External Display, and the Quick Menu's Display copy)
+shows while a monitor is connected. It is one list, each entry a resolution
+at one refresh rate, with no separate refresh rate setting: Auto, then those
+of **4K60 (4:2:0)**, **4K30**, **2560 x 1440**, **1080p 120Hz**,
+**1920 x 1080** and **1280 x 720** that the monitor and the driver offer, in
+that order (2560 x 1440, 1920 x 1080 and 1280 x 720 at 60 Hz; a rate within
+1 Hz counts, so 59.94 Hz is 60). The driver offers only one 2560 x 1440: the
+monitor's own timing when its EDID lists one the Cube can drive (59.95 Hz on
+the KTC H27S17 and the Dell AW3423DW), else the driver's 59.93 Hz; Android
+sees both as 60 Hz, so Auto and a kept choice are the same either way. Each
+mode is listed once: Auto's row names what Auto runs, and that entry is not
+listed again, so a 1440p monitor shows "Auto (2560 x 1440)" and no other
+2560 x 1440 row. In Dual Screen 4K30 isn't listed (below). Auto, the default, runs the
+monitor at its own resolution: the size of the first detailed timing in its
+EDID (read from `/sys/class/drm/card0-DP-1/edid` when it connects, and used
+only when the EDID's maker and product code are the monitor's), at the rate
+nearest 60 Hz that the Cube offers at that size, 50 Hz or more. Auto's row
+names what Auto picks. When Auto does not run the monitor's own size (a 4K
+TV, below), the entry at that size says "(native)". A kept mode that is
+Auto's shows as Auto; choosing Auto there forgets it and keeps the picture. A native
+4K monitor or TV (3840 or 4096 x 2160) gets 1920 x 1080 at 60 Hz instead: it
+scales evenly into 4K and games keep their speed; 4K60 (4:2:0) and 4K30 stay
+in the list. A panel wider than 16:9 counts as 16:9 at its own height:
+3440 x 1440 and 5120 x 1440 run at 2560 x 1440, 2560 x 1080 at 1920 x 1080,
+and 5120 x 2160 (4K once cropped) at 1920 x 1080. Most ultrawides then show
+black bars at the sides, or stretch the picture, as their own aspect setting
+says. When the Cube has no mode at that size (a 1366 x 768 or 1920 x 1200
+panel) or the EDID can't be read, Auto runs the
+monitor at the mode nearest 1080p at 60 Hz, in this order: 1080p at 60 Hz
+(the rate nearest 60 within 5 Hz), else 1080p at 50 Hz, else 1080p at
+120 Hz, else 1080p at another rate of 50 Hz or more (75 Hz, say), else the
+next lower resolution at 60 Hz (720p), else the next higher at 60 or 50 Hz,
+nearest first (1440p at 60, 1440p at 50, then 4K60), else any other mode at
+50 Hz or more (lower resolutions before higher), and only then a mode under
+50 Hz: 1080p, then lower, then higher, so 4K30 comes last. Auto applies at a
+monitor's first connect and whenever its kept mode is no longer offered; a
+kept mode the monitor still offers wins. A mode kept with the Refresh Rate
+setting of earlier builds is kept like any other: 1080p at 120 Hz shows as
+1080p 120Hz, and a kept mode that is none of the entries (1080p at 50 Hz,
+say) still runs, shows as "1920 x 1080 at 50 Hz" and is listed in its place
+(the cursor starts on it, so pressing X there changes nothing) until another
+is chosen. Keep This Resolution? names modes the same way. On the 1.4.4 base the patched driver offers 720p at 60 Hz always,
+1080p at 60 Hz whenever the monitor lists 1080p or more at any rate, and
+1080p at 120 Hz, 1440p and the 4K modes only when the monitor lists them
+(`scripts/sprd_drm.py`), so on an RG Cube Auto's fallback is 1080p at 60 Hz for any
+monitor or TV that lists 1080p or more, and 720p for one that doesn't.
+A new choice shows at once and
 **Keep This Resolution?** counts down from about 15 s (what is left of the
 system's 15 s once the monitor has switched, less a second, so it closes just
 before the system reverts), with the cursor on Revert; for its first moment
@@ -1353,14 +2136,33 @@ monitor isn't at the new mode within 3 s), so a monitor that shows nothing
 comes back without the Cube's screen, even if Nano stops. Android holds the
 mode, so neither an app nor a game's frame rate can switch the monitor to
 another one.
+- **Modes wider than 1920** (2560 x 1440, 4K30 and 4K60 (4:2:0)) run the
+  Cube's second display controller in bypass, where it shows one layer only.
+  So on such a monitor the GPU draws every window into one picture, in
+  Mirror, Docked and Dual Screen, for every app, from the frame the mode
+  starts. In test 42 a game with a second layer (hakuX's game over its own
+  window) hung the Cube at 1440p until it rebooted. 1920 x 1080 and lower
+  keep the display controller's own composition.
 - **Kept modes** are remembered per monitor model (the maker, product, year
   and name it reports; two monitors of the same model share one), and come
   back at the next connect unless the link no longer carries them (another
   hub, say), when that connection uses Auto. A monitor that reports none of
-  that keeps its mode until it is unplugged. If the system restarts before a
-  kept mode set at connect has been on for 20 s, the next connect uses Auto
-  and forgets that mode, so a mode that crashes the Cube doesn't come back at
-  every docked boot. Unplugging the monitor in that time keeps the mode.
+  that keeps its mode until it is unplugged. If the system crashes or hangs
+  before a kept mode set at connect has been on for 20 s, the next start uses
+  Auto and forgets that mode, so a mode that crashes the Cube doesn't come
+  back at every docked boot. Unplugging the monitor in that time keeps the
+  mode, and so does a normal restart or power off (from Android, Nano or adb).
+  A crash of the audio service (test 42's crash at a docked boot) doesn't
+  count either: the Cube logs it and keeps the mode. Another crash of the
+  system outside the display code is let off twice in a row; a third in a
+  row drops the mode as above.
+  Holding the power button to switch it off in that time drops the mode at
+  once, as a hang does, unless the system had just crashed outside the
+  display code: then that crash's rule applies.
+  The same holds for Auto at a monitor's own resolution: if the system
+  crashes before that mode has been on for 20 s, that monitor's Auto uses
+  the mode nearest 1080p at 60 Hz from then on (Forget Monitor Resolutions
+  keeps this; choose its own resolution by hand to have it again).
 - **Forget Monitor Resolutions** puts every monitor back at Auto. For a
   monitor that shows no picture at its kept mode: unplug it, choose this on
   the Cube's screen, and plug it in again.
@@ -1369,46 +2171,174 @@ another one.
   blanks the monitor for a second or more.
 - **In Dual Screen** the monitor paces both screens, so modes below 50 Hz are
   not offered there, and a kept one is not used (Auto instead; it still
-  applies in Docked and Mirror).
-- **Not offered:** 3840x2160, since at that size the composer drops every
-  layer that is not 3840 wide (the menus over a game, the keyboard, the Keep
-  dialog itself) until Thimsy composes them into one; nothing wider than 3840
-  or smaller than 640x480.
-- Modes other than 1080p at 60 Hz have not been tried on an RG Cube yet.
-  1440p at 60 Hz (and a monitor's own, reduced-blanking 1080p at 120 Hz) set
-  the display clock to rates it hasn't been seen to run at; a mode that shows
-  nothing reverts as above. Higher modes take more power and heat, and a rate
-  above 60 Hz may make some emulators run fast or judder.
+  applies in Docked and Mirror). With the Cube's screen as main screen the
+  Cube's screen paces instead.
+- **Not offered:** anything 3840 or more wide but TV 4K at 30 Hz and 4K at
+  60 Hz 4:2:0 (the driver drops it: cinema 4096x2160, say); nothing smaller
+  than 640x480.
+- In test 42 every mode the driver offers showed a picture on an RG Cube
+  with the driver before fix E: on a 1440p monitor 720p, 1080p at 60 and
+  120 Hz and 1440p at 60 Hz, with Auto, Dual Screen and Mirror (B7), and on
+  a 4K TV through an HDMI-only adapter 4K at 30 Hz (K1) and 4K at 60 Hz
+  4:2:0 (T3). With fix E (the shipped driver) only 1080p at 60 Hz has run so
+  far. A mode that shows nothing reverts as above. Higher modes take more
+  power and heat, and a rate above 60 Hz may make some emulators run fast or
+  judder.
+- **Booting with a monitor attached** made the system restart over and over
+  in test 42 (system_server, an AudioService crash) on 1.4.4 builds. Build 43
+  fixes that crash, but the fix hasn't been tried on a Cube yet. If a docked
+  boot still restarts over and over, unplug the monitor at the monitor end
+  before booting or rebooting, and plug it in once the home screen is up.
+- **Known issues (test 42):** at 4K 30 Hz, pop-ups, the on-screen keyboard and some game overlays may not
+  show (Nano's own menus and the Keep dialog do); 4K at 60 Hz doesn't have
+  this problem.
 - `cmd display gammaos-monitor-mode list|try W H HZ|keep|revert|auto|forget`
   (as root or from `adb shell`) does the same from a shell; `list` shows the
   mode held and why, and the modes offered.
 
-On the 1.2 base (a build without `SYSTEM_IMG`) a monitor comes up at 1080p
-at 60 Hz as before, and there is no Output Resolution: Android's own
-framework has only the up to three modes the composer lists. Of all this,
-only the driver's changes above apply there (the link check, the width limit
-and the hot-plug fix).
+**4K at 60 Hz** (1.4.4 base) runs as YCbCr 4:2:0: full-colour RGB 4K60
+needs more than the two DisplayPort lanes the Cube trains over USB-C, and
+its display controller has no RGB-to-YUV converter. At a 3840x2160 monitor
+mode of 48 Hz or more, SurfaceFlinger composes every layer (the UI, the
+game, the keyboard, the Keep dialog) into one NV12 frame on the GPU, BT.709
+limited range, and hands the composer that frame as its client target
+(`ThimsyYuv420` in CompositionEngine and `gammaYuv420Mode` in
+`SurfaceFlinger.cpp`, from the patch); the DisplayPort driver sends it as
+4:2:0. Two build.prop defaults turn it on (`mods/52-monitor-4k.sh`):
+`ro.gammaos.display.uhd` lists a monitor's 3840-wide modes in Output
+Resolution, and `ro.gammaos.display.y420` enables the NV12 frame. Nothing
+changes for a monitor or TV without 3840x2160, or while the driver offers no
+such mode: every other mode, the Cube's own screen, and a converter that
+can't start keep the ordinary RGB composition, and a 4K mode that shows
+nothing reverts as above. It needs the driver's 3840x2160 modes
+(`scripts/sprd_drm.py`, UHD and Y420) and a composer that passes a 3840-wide
+client target (`scripts/sprd_hwc.py`, CT4K), so the build sets the two
+properties only when the driver it patches has Y420 and `COMPOSER_FIX` is not
+`0` (`THIMSY_MONITOR_4K` in `scripts/build.sh`). The driver the build ships
+has both (MOD-Y1-E), so a 1.4.4 build with the default `COMPOSER_FIX=1` turns
+4K on. On an RG Cube (test 42, T3, a
+Hisense TV through an HDMI-only adapter) Nano, the Quick Menu and RetroArch
+ran smoothly at 3840x2160 60 Hz with correct colours; a long session and
+switching to and from 4K60 in the menu weren't tried yet.
+`persist.gammaos.y420.present=off` turns the NV12 frame off, for diagnosis
+only (4K60 then shows no correct picture), `persist.gammaos.y420.fastpath=false`
+always composes rather than converting a lone full-screen layer straight to
+NV12, and `dumpsys SurfaceFlinger` shows `thimsyYuv420=ClientTarget` for the
+monitor while it is on.
 
-In Dual Screen mode both screens stay on. Games run on the monitor, and
-Nano's menus show on the Cube's screen.
+**Audio Output** (External Display) is for a monitor without speakers:
+Monitor, the default, plays the sound on the monitor or TV as before; Built-in
+Speakers keeps it on the Cube (its speakers, or headphones or Bluetooth when
+connected). It is kept (`persist.gammaos.display.audio`), so it holds through
+reboots and every later connect, and a change while a monitor is connected
+moves the sound within a second. The system never registers the monitor's
+audio device while it is Built-in Speakers (`monitor_audio_option.md`).
+
+On the 1.2 base (a build without `SYSTEM_IMG`) a monitor comes up at 1080p
+at 60 Hz as before, and there is no Output Resolution or Audio Output: Android's own
+framework has only the up to three modes the composer lists. Of all this,
+only the driver's changes above apply there (the link check, the width limit,
+the interrupt guard, the hot-plug fix, fix E and fix F, the plain module
+`ffa6102f...`, which hasn't run on an RG Cube with the 1.2 system). The
+composer fix (SLEEP; CT4K has no effect there) and the charging fix are left
+out by default; `COMPOSER_FIX=1` or `CHARGE_FIX=1` puts them in, a
+combination never run on an RG Cube.
+
+In Dual Screen mode both screens stay on. With the monitor as main screen
+(the default), games run on the monitor and Nano's menus show on the Cube's
+screen. Main Screen and Controller Focus (below) change that.
 - **Where apps open:** on the monitor, or on the Cube's screen while a game
   runs on the monitor. An app's options in Applications offer **Open on
   Monitor** and **Open on Built-in Screen**, and Nano remembers the choice for
   that app (Search opens it there too). The Quick Menu moves a running app to
   the other screen when nothing is open there, without restarting it (from
   the home Nano starts at boot, an app moving to the monitor starts again).
-- **Who gets the controller:** the Cube's screen has its own focus, so its app
-  works by touch, and its keyboard shows there, while the controller stays with
-  the monitor. **Controller Screen** (External Display) chooses where the
-  controller goes: Monitor (the default), Built-in Screen (to an app opened or
-  touched there) or Last Touched (to the Cube's app when it is touched). Anbernic + the **Switch Screen Button** (Hotkeys, the
-  top button by default) moves it at any time. The screen that takes it glows
-  at its edges for a moment.
+- **Who gets the controller:** the main screen (the monitor by default). The
+  other screen is for touch: its app has its own focus and its keyboard shows
+  there, so you can use a browser there while the game keeps every button
+  press. To use that app with the controller, move it to the main screen
+  (Quick Menu > Second Screen App > Move to Main Screen), or use Controller
+  Focus (below). Anbernic + the **Switch Screen Button** (Hotkeys, the top
+  button by default) is kept for Swap Screens: for now the main screen only
+  glows at its edges, and Nano's menus say "Swap Screens comes later". Main
+  Screen (below) swaps the screens from the menu.
+- **Keyboard:** one screen at a time has the keyboard. It is the screen you
+  last touched (or clicked with a mouse), the screen where an app last came
+  to the front, or the screen Controller Focus last moved to. Tap a text
+  field in the Cube's app and the keyboard opens there, while the game on
+  the monitor keeps the controller. A game or app that comes to the front on
+  the other screen takes the keyboard; tap the field again to get it back.
+  (In test 43 the apps on both screens took the keyboard from each other
+  without end. Both slowed down, the game's input came up to a minute late,
+  and the Cube's app froze.)
+- **Main Screen** (Settings > Display Settings > External Display, and the
+  Quick Menu's copy; shown only in Dual Screen with a monitor in): **Monitor**
+  (the default) or **Built-in Screen**. The main screen is Android's display 0:
+  games, Nano's home and the controller are there. Built-in Screen swaps the
+  screens: the game moves to the Cube's screen without restarting, and the
+  app on the Cube's screen moves to the monitor. It runs as a trial: Keep This
+  Main Screen? shows on the Cube's screen, and after 15 s the monitor is the
+  main screen again unless you choose Keep. Monitor swaps back at once.
+  - With the Cube's screen main, Nano works there as on a handheld, with
+    touch. The monitor is the second screen: it shows only the app moved
+    there (black with none), has no touch and no mouse pointer, and Nano
+    draws nothing on it. Controller Focus > Top Screen drives its app with
+    the controller, and Quick Menu > Second Screen App (Back, Close, Move to
+    Main Screen) works for it. Apps open on the Cube's screen then; Open on
+    Monitor and Open on Built-in Screen apply while the monitor is main.
+  - A swap is refused while a game Nano started would restart on the new
+    screen (an app in Android Games whose manifest doesn't say it is a
+    game), while the DS player runs, while an emulator shows its second
+    screen (Azahar, WatermelonDS), during Keep This Resolution?, and for 3 s
+    after a swap, a plug-in or a switch to Dual Screen.
+    Output Resolution is refused until the monitor is main again.
+  - The choice is kept across reboots and plug-ins: with Built-in Screen
+    kept, a monitor plugged in becomes the second screen, nothing moves, and
+    Nano says "The built-in screen is the main screen". Leaving Dual Screen
+    or unplugging puts the game on display 0 as before (on the monitor in
+    Docked); the app on the monitor closes.
+- **Controller Focus** (same place, same rule): **Main Screen** (the
+  default, the rule above), **Top Screen** or **Bottom Screen**. Top is the
+  monitor and Bottom the Cube's screen, as in the DSi home's top and bottom
+  screens, whichever of them is main. While a game or app Nano started is in
+  front, the controller (pads, the built-in controls, keyboards) goes to the
+  app on the chosen screen. With no app there it goes to the main screen; an
+  emulator's second screen alone is no app. Nano's home and menus always
+  take the controller. Back (a pad's B or the Cube's Back button) goes to the
+  app that has the controller. Home and Recents stay with the main screen,
+  and touch always goes to the screen you touch. A button or stick held while the
+  controller moves, or when Dual Screen ends, is let go in the app it was
+  pressed in.
 - **Keys:** the Anbernic button always opens the menu over the game, and Back
-  goes to the screen with the controller.
-- **Unplugging:** the monitor's game or app comes back to the Cube's screen
-  with the controller. An app on the Cube's screen closes, so it doesn't land
-  over the game.
+  goes to the game (with Controller Focus, to the app that has the
+  controller). Quick Menu > Second Screen App > Back goes back in the
+  Cube's app; Close closes it.
+- **Switching over a game:** a switch to Dual Screen (from Docked, Mirror or
+  the Cube's screen alone) and a monitor plugged in during Dual Screen no
+  longer close the game. From Docked it keeps running on the monitor with its
+  controller. A game that moves to the other screen gets that screen's size;
+  one that can't change size starts again, as before. The Cube's screen comes
+  on with Nano's menus. It takes about 0.7 s to come on, and the monitor's picture
+  holds for that time. Switching back to Docked holds it for about 0.4 s. If
+  a game closes while the Quick Menu is open, Back stays on Nano's home
+  instead of showing the game's last frame. At 120 Hz the monitor still
+  paces both screens; whether 120 Hz or 60 Hz is smoother in Dual Screen is
+  not known yet (TODO.md, Dual Screen switch over a game, step 10).
+- **A monitor with nothing on it** turns black after 2 s. Before, it kept its
+  last frame: with the Cube's screen main and no app on the monitor, or when
+  a game closed while Nano's menu was on the Cube's screen. A game's start
+  still keeps the last frame for its first second.
+- **A monitor that shows nothing at all** (the composer refuses its frames,
+  or its frames never reach the screen) is switched off and on, as a sleep
+  and a wake do. This happens at most twice, 10 s apart, and
+  not in the first seconds after a mode change, a plug-in or a power-on.
+  Test 43 once left the monitor black after Dual Screen to Docked until the
+  dock was plugged in again. The log says "GammaOS: monitor ... shows
+  nothing".
+- **Unplugging:** with the monitor as main screen, the monitor's game or app
+  comes back to the Cube's screen with the controller. An app on the Cube's
+  screen closes, so it doesn't land over the game. With the Cube's screen
+  main, nothing moves and the monitor's app closes (Main Screen above).
 
 Over USB-C, whichever side supplies power is the USB host, and only the host
 can start DisplayPort. A monitor's port is dual role like the Cube's: the first
@@ -1445,6 +2375,9 @@ dtbo:
 
 - the port takes either USB role, so the Cube accepts the dock's request to
   be the host while it takes power;
+- the USB3 controller's VBUS extcon is the Type-C port's (`pmic_typec`)
+  instead of the GPIO one (fix A, test 42 DK1), so the USB3 controller
+  follows the dock's data-role swap and starts as host;
 - the PD-hub mode is on in the Type-C, USB2 and USB3 drivers, so the USB
   controller follows the role, and in that mode the USB-C power driver is
   given the Cube's 5 V boost, so it powers what the Cube supplies (the USB
@@ -1458,38 +2391,66 @@ power in, picture and USB at once (USB3 and USB2 hubs and what is behind
 them); HDMI dongles, hubs without a charger and USB adapters keep working
 with the Cube as the source. A charger added after the Cube doesn't make it
 charge: the dock keeps taking power from the Cube, so plug the dock's
-charger in first. Charging is as fast as from the same charger without the
-fix (about 5 W through a hub whose 5 V offer is 1 A), never above 5 V.
+charger in first. With the charging fix (Charging, above) a powered dock
+charged at about 0.6-0.75 A into the battery in test 42, never above 5 V. Known
+issues from test 42: a dock without its charger gives no picture (it needs
+about 3 A, more than the Cube supplies); and pulling the dock's charger and
+plugging it in again leaves the Cube as the source with no picture until the
+dock itself is unplugged and plugged in again.
 
-Test 40 ships the fix (`DOCK_FIX=1`, Building above) **without it having run
-on an RG Cube**. The hardware can do this: with the role settings edited by
-hand and the USB controller switched by hand, a Cube showed 1080p and used
-the hub's USB3 while charging. But the patched dtbo itself has only been
-checked offline, against the Cube's base device tree. Back up your data and
-be ready for a Full install: if the Cube does not boot, or its USB-C port no
+Since build 43 Nano says what to do. When the Cube powers a dock that sets up
+DisplayPort but gives no picture within 15 s, Nano shows "The dock needs its
+own charger" (plug the charger into the dock first, then the dock into the
+Cube). When a dock the Cube powered loses its power contract while it stays
+plugged in, as after its charger is plugged in later, Nano shows "Plug the
+dock in again". Each shows once per plug-in. Since build 44 a notice stays on
+the Cube's own screen until you close it with Cross, Circle, Back or a tap, or
+until it is no longer true: the dock is out for 5 s, the dock powers the Cube,
+the picture comes (the first notice) or the power contract is back (the
+second). In Docked mode with a monitor the Cube's screen turns on for it, as in
+Mirror mode, and goes off again when it closes; a game started just after
+waits a moment (at most 3 s) for the screens to be arranged again, so it opens
+on the monitor. The notice holds no screen (owner decision): the screen
+timeout and Power turn the screen off as usual, and the notice is still there
+after the wake. A press while the screen is off, the press that wakes it
+included, never closes it: only one at least 0.6 s after it is seen again.
+
+A test build made with `PR_SWAP=1` (Building above) tries to fix the charger
+added later. Its dtbo turns on the swap of power roles that Unisoc's USB-C
+driver has, and Nano asks a dock the Cube powers to power the Cube instead:
+once per plug-in, about 10 s after the dock is up, and not while a computer
+or adb over Wi-Fi is connected or the screen is off. A dock without its
+charger says no and nothing changes. Plugging the dock's charger in first is
+still the surest order. If the charger went in later and the Cube doesn't
+charge, unplug the dock from the Cube for 5 s and plug it in again (the
+charger still in). If the dock drops out after the request,
+Nano asks no more until the next restart. A picture already on the monitor
+may go off when the roles swap; unplug HDMI at the monitor end and plug it in
+again. This build has not run on a Cube. An Update with a build made without
+it writes the release's dtbo back to both slots, and Nano's part then stays
+off.
+
+Test 42 ships TH2 (`c87ece8c...`) exactly as it runs on an RG Cube: the
+dock fix of DK1 (`1b727faa...`, with fix A) and the charge temperature steps
+(Charging, above), nothing else changed. With DK1 and the dock's charger
+plugged in first, the dock gave a picture, USB 3.0 at 5 Gbit/s and
+charging. Tests 40 and 41 shipped an earlier image (`94c0f3d4...`,
+without fix A), which booted but gave neither USB host nor picture with
+the dock. Back up your data and be ready for a
+Full install all the same: if the Cube does not boot, or its USB-C port no
 longer charges, a Full install of an earlier Thimsy build or of stock
 GammaOS Next puts the stock dtbo back (download mode always works, as it is
 in ROM), and it erases user data. The ThimsyInstaller's Update writes the
 build's dtbo to both slots, so the other slot is no escape, and an Update
 with a build made with `DOCK_FIX=0` takes the fix off again.
 
-Please report, with test 40:
-
-- whether the Cube boots, and whether it charges from a plain USB-C charger;
-- a dock with its charger plugged in first, then the Cube: does it charge,
-  does HDMI show a picture, do the dock's USB ports (USB3 and USB2) work;
-- an HDMI dongle or a hub without a charger: picture and USB, as before;
-- a self-powered USB-C monitor (one with its own power, no USB PD): does it
-  light up and stay lit (with the fix, its 5 V comes from a different driver,
-  which has never been seen to work). Test 40 is built on the 1.2 base, which
-  has no Nano, so nothing makes the Cube the source when such a monitor is
-  plugged in again (the 1.4.4 base's Nano does that): report the first
-  plug-in after a boot, and a later plug-in separately, as one that stays
-  dark there is the base's old behaviour, not the fix;
-- for anything that fails, the output of these, run over adb right after:
-  `dmesg | grep -iE 'tcpm|typec|pd'`, `ls /sys/class/typec` and
-  `cat /sys/class/typec/*/data_role /sys/class/typec/*/power_role` (on a
-  1.4.4 build, also `getprop sys.gammaos.nano.typec_port`).
+Please report the dock items in the test 42 release notes (a dock with its
+charger plugged in first, then the Cube: picture, USB3 and USB2 ports,
+charging; an HDMI dongle or a hub without a charger, as before), and for
+anything USB-C that fails, the output of these, run over adb right after:
+`dmesg | grep -iE 'tcpm|typec|pd'`, `ls /sys/class/typec` and
+`cat /sys/class/typec/*/data_role /sys/class/typec/*/power_role` (on a
+1.4.4 build, also `getprop sys.gammaos.nano.typec_port`).
 
 The build also grows the system partition by about 431 MB, into the
 unallocated space at the end of the `super` image (`scripts/lptool.py grow`);

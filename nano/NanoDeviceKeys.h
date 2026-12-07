@@ -8,6 +8,8 @@
 #include <string>
 #include <vector>
 
+#include "NanoHotkeyCombo.h"
+
 namespace android {
 namespace devkeys {
 
@@ -29,6 +31,9 @@ struct Map {
     // The Back button doubles as the function button (a device with no function button): pressed
     // with another button it is a chord, tapped on its own it is still Back.
     bool sharedBack = false;
+    // The built-in controller has L3 and R3 (stick clicks): "stick_clicks": false says it has not,
+    // and the L3 + R3 hotkey combo is then not offered.
+    bool stickClicks = true;
 
     bool isFunction(int linuxCode) const;
     bool isBack(int linuxCode) const;
@@ -95,6 +100,12 @@ inline bool isFunctionCode(int code) { return current().isFunction(code); }
 inline bool isModifierCode(int code) { return current().isModifier(code); }
 inline bool isHomeFunctionCode(int code) { return current().isHomeFunction(code); }
 inline std::string functionPrompt() { return current().functionPrompt(); }
+
+// The hotkey combo in effect now (NanoHotkeyCombo.h): persist.gammaos.hotkeys.combo, read on each
+// call, with the old Start + Select Hotkeys switch while it is unset, and this device's stick clicks.
+hkcombo::Combo hotkeyCombo();
+// The combo's name in texts ("Start + Select"), "" when it is off.
+inline std::string comboPrompt() { return hotkeyCombo().label(); }
 
 }  // namespace devkeys
 }  // namespace android

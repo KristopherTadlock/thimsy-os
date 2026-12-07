@@ -1,0 +1,130 @@
+/*
+ * Copyright (C) 2026 The Thimsy OS Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// Nano's side of thimsy_app_control (PLAN.md section 1): the overlay and nano-rescue suspend, resume
+// and close the app with focus through system_server (com.android.server.am.ThimsyAppControlService),
+// which freezes it the way Android's cached-app freezer does (binder, then cgroup v2). A drastic-nano
+// session has no package: it is frozen here directly, through its cgroup v2 freezer.
+//
+// Calls are bounded: a binder call runs on a helper thread and the caller waits at most timeoutMs, so
+// a stuck system_server never stalls the overlay's render thread or nano-rescue. The overlay sends its
+// requests through Client, one worker in order (NanoSuspendPlan.h's RequestQueue), so a resume never
+// lands before the suspend it follows.
+//
+// A call the caller stopped waiting for is not cancelled (binder cannot): it may still run when
+// system_server gets to it. So every suspend, resume and close carries when it was made
+// (requestClockNs, CLOCK_BOOTTIME, the clock of SystemClock.elapsedRealtimeNanos), and the service
+// carries out only the latest of them for a package: a suspend that lands after a later resume, from
+// this process or another, is dropped as kSuperseded instead of freezing the app again.
+#pragma once
+
+#include <binder/IBinder.h>
+
+#include <condition_variable>
+#include <mutex>
+#include <string>
+#include <thread>
+
+#include "NanoSuspendPlan.h"
+
+namespace android {
+namespace nanoappctl {
+
+constexpr const char* kService = "thimsy_app_control";
+constexpr const char* kDescriptor = "org.thimsy.IAppControl";
+
+// Transaction codes (ThimsyAppControlService).
+constexpr uint32_t kSuspend = android::IBinder::FIRST_CALL_TRANSACTION;
+constexpr uint32_t kResume = android::IBinder::FIRST_CALL_TRANSACTION + 1;
+constexpr uint32_t kTerminate = android::IBinder::FIRST_CALL_TRANSACTION + 2;
+constexpr uint32_t kState = android::IBinder::FIRST_CALL_TRANSACTION + 3;
+constexpr uint32_t kPing = android::IBinder::FIRST_CALL_TRANSACTION + 4;
+
+// The service's statuses (NanoAppSuspendPolicy), and the client's own (negative).
+constexpr int kOk = 0;
+constexpr int kPartial = 1;
+constexpr int kUnsupported = 2;
+constexpr int kRefused = 3;
+constexpr int kNotRunning = 4;
+constexpr int kDenied = 5;
+constexpr int kSuperseded = 6;   // a later resume, suspend or close for the package was carried out
+constexpr int kNoService = -1;   // not registered (Android mode, system_server restarting)
+constexpr int kTimedOut = -2;    // no answer in time (system_server stuck)
+constexpr int kTransport = -3;   // the binder call failed
+
+const char* statusName(int status);
+
+// When a request is made: CLOCK_BOOTTIME in ns, the clock the service compares requests on.
+int64_t requestClockNs();
+
+// One call, waiting at most timeoutMs. requestNs is when the request was made (0: now).
+int call(uint32_t code, const std::string& pkg, int timeoutMs, int64_t requestNs = 0);
+// Whether system_server answers within timeoutMs (nano-rescue's check before a hold takes over).
+bool ping(int timeoutMs);
+
+// Whether a close may fall back to killing the app another way after status: only when the service
+// gave no answer (stuck, restarting, the call failed, or it failed inside). An explicit answer - it
+// refused, the caller may not ask, nothing runs, or a later request won - is final.
+bool closeFallbackAllowed(int status);
+
+// Undoes the binder freeze of pid (as system_server's thaw does first), for nano-rescue's thaw when
+// system_server does not answer. false: the kernel refused or pid has no binder.
+bool unfreezeBinder(int pid);
+
+// After a thaw done without system_server: sends pkg's resume (made at requestNs, when the thaw was)
+// on a background thread, again every second while system_server does not answer, for up to
+// timeoutMs, so its freezer state (CachedAppOptimizer's frozen flag, the stickiness, the registry)
+// catches up with the thaw. A suspend made after requestNs wins over it, so it never thaws a newer
+// freeze.
+void resumeWhenAnswering(const std::string& pkg, int64_t requestNs, int timeoutMs = 120000);
+
+// A native process (drastic-nano): its cgroup v2 freezer (/sys/fs/cgroup/<path>/cgroup.freeze from
+// /proc/<pid>/cgroup), else SIGSTOP / SIGCONT. drastic-nano is a binder client only, so freezing it
+// cannot block anyone calling into it.
+bool freezeNative(int pid, bool freeze);
+// The cgroup v2 path of pid ("/uid_0/pid_123"), empty when it has none. procRoot and the cgroup root
+// are parameters for the host tests.
+std::string cgroupPathOf(int pid, const std::string& procRoot = "/proc");
+
+// The overlay's ordered sender.
+class Client {
+public:
+    static Client& get();
+
+    void suspend(const nanosuspend::Target& t);
+    void resume(const nanosuspend::Target& t);
+    void terminate(const nanosuspend::Target& t);
+    // Resume and wait (at most timeoutMs) until it was sent: before an action the app must run for.
+    bool resumeAndWait(const nanosuspend::Target& t, int timeoutMs);
+    bool suspended(const nanosuspend::Target& t);
+    // t is being closed outside the queue (nanosuspend::RequestQueue::forget).
+    void forget(const nanosuspend::Target& t);
+    // Everything this process suspended (for a resume on the way out).
+    void resumeAll();
+
+private:
+    Client() = default;
+    void push(nanosuspend::Op op, const nanosuspend::Target& t);
+    void worker();
+
+    std::mutex mMutex;
+    std::condition_variable mCv;
+    nanosuspend::RequestQueue mQueue;
+    bool mWorker = false;
+};
+
+}  // namespace nanoappctl
+}  // namespace android

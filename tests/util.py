@@ -9,6 +9,7 @@ import hashlib
 import importlib.util
 import os
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -89,14 +90,98 @@ def load_script(name):
     return module
 
 
+# How long run() waits for a program it killed at its timeout to go.
+KILL_WAIT = 30
+
+
+class RunTimeout(subprocess.TimeoutExpired):
+    """run()'s timeout: a subprocess.TimeoutExpired whose message also says what the kill found
+    (NOTE). TimeoutExpired's own message names only the command and the timeout."""
+
+    def __init__(self, cmd, timeout, note, output=None, stderr=None):
+        super().__init__(cmd, timeout, output=output, stderr=stderr)
+        self.note = note
+
+    def __str__(self):
+        return f"{super().__str__()}: {self.note}"
+
+
+def _group_states(pgid):
+    """{pid: state letter} of the processes in process group PGID (Linux /proc; {} elsewhere)."""
+    states = {}
+    try:
+        names = os.listdir("/proc")
+    except OSError:
+        return states
+    for name in names:
+        if not name.isdigit():
+            continue
+        try:
+            with open(f"/proc/{name}/stat", encoding="utf-8", errors="replace") as f:
+                stat_line = f.read()
+            # pid (comm) state ppid pgrp ...: comm can hold spaces and parentheses.
+            fields = stat_line[stat_line.rindex(")") + 2:].split()
+            if int(fields[2]) == pgid:
+                states[int(name)] = fields[0]
+        except (OSError, ValueError, IndexError):
+            continue
+    return states
+
+
+def _kill_group(proc):
+    """Kills PROC and every process it started that kept its process group (run() starts it in a
+    session of its own), so no helper is left running with the output pipes open."""
+    if hasattr(os, "killpg"):
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+            return
+        except OSError:   # the group is gone already (or was never made)
+            pass
+    try:
+        proc.kill()
+    except OSError:
+        pass
+
+
 def run(cmd, env=None, cwd=None, input=None, timeout=120, path_prepend=()):
-    """Runs CMD; returns the CompletedProcess with text stdout and stderr."""
+    """Runs CMD; returns the CompletedProcess with text stdout and stderr. Past TIMEOUT it is killed,
+    with every process it started (its own session and process group), and RunTimeout (a
+    subprocess.TimeoutExpired) raised, as subprocess.run does; but the wait for it to go is bounded
+    (KILL_WAIT), so a program the kill can't end (stuck in the kernel, D state, as in a global sync()
+    on a drive that never answers) fails its test instead of blocking the run. The message says
+    which processes of it were in D state then, if any."""
     full_env = dict(os.environ)
     full_env.update(env or {})
     if path_prepend:
         full_env["PATH"] = os.pathsep.join(list(path_prepend) + [full_env.get("PATH", "")])
-    return subprocess.run(cmd, env=full_env, cwd=cwd, input=input, timeout=timeout,
-                          capture_output=True, text=True, errors="replace")
+    proc = subprocess.Popen(cmd, env=full_env, cwd=cwd, stdin=subprocess.PIPE if input is not None else None,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace",
+                            start_new_session=True)
+    try:
+        out, err = proc.communicate(input, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill_group(proc)
+        try:
+            out, err = proc.communicate(timeout=KILL_WAIT)
+        except subprocess.TimeoutExpired:
+            states = _group_states(proc.pid)
+            stuck = sorted(pid for pid, state in states.items() if state == "D")
+            if stuck:
+                note = (f"still running {KILL_WAIT} s after it was killed (pid {proc.pid}): pid "
+                        f"{', '.join(map(str, stuck))} in D state (stuck in the kernel); look before "
+                        f"running more tests")
+            else:
+                left = ", ".join(f"{pid} ({state})" for pid, state in sorted(states.items())) or "none"
+                note = (f"its output still open {KILL_WAIT} s after it (pid {proc.pid}) and its process "
+                        f"group were killed, by a process outside the group (left in the group: {left}; "
+                        f"none in D state)")
+            raise RunTimeout(cmd, timeout, note) from None
+        raise RunTimeout(cmd, timeout, f"killed with its process group (pid {proc.pid})",
+                         output=out, stderr=err) from None
+    except BaseException:   # interrupted: the program goes too, as with subprocess.run
+        _kill_group(proc)
+        raise
+    return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
 
 
 def run_script(name, *args, **kw):

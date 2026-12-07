@@ -16,6 +16,8 @@
 
 #include "NanoRaConfig.h"
 
+#include "NanoOwnedFiles.h"
+
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -345,6 +347,74 @@ int raEditFile(const std::string& path, const std::function<bool(std::string*)>&
     return err;
 }
 
+int raReplaceFile(const std::string& path, const std::string& text,
+                  const std::function<bool(bool exists, const std::string& current)>& may) {
+    std::string name, cur;
+    const int dfd = openParent(path, &name);
+    if (dfd < 0) return errno;
+    struct stat st;
+    int err = readAt(dfd, name, &cur, &st);
+    if (err && err != ENOENT) {
+        close(dfd);
+        return err;
+    }
+    if (!may(err == 0, err == 0 ? cur : std::string())) {
+        close(dfd);
+        return ECANCELED;
+    }
+    err = editAt(dfd, name, [&](std::string* t) {
+        if (*t == text) return false;
+        *t = text;
+        return true;
+    }, true);
+    close(dfd);
+    return err;
+}
+
+int raRemoveFileIf(const std::string& path, const std::function<bool(const std::string& current)>& may) {
+    std::string name, cur;
+    const int dfd = openParent(path, &name);
+    if (dfd < 0) return errno;
+    struct stat st;
+    int err = readAt(dfd, name, &cur, &st);
+    if (!err && !may(cur)) err = ECANCELED;
+    if (!err && unlinkat(dfd, name.c_str(), 0) != 0) err = errno;
+    close(dfd);
+    return err;
+}
+
+int raMakeDirLike(const std::string& path) {
+    std::string name;
+    const int pfd = openParent(path, &name);
+    if (pfd < 0) return errno;
+    struct stat parent, now;
+    int err = 0;
+    if (fstat(pfd, &parent) != 0) {
+        err = errno;
+    } else if (fstatat(pfd, name.c_str(), &now, AT_SYMLINK_NOFOLLOW) == 0) {
+        err = S_ISDIR(now.st_mode) ? 0 : ENOTDIR;
+    } else if (mkdirat(pfd, name.c_str(), parent.st_mode & 0777) != 0) {
+        err = errno == EEXIST ? 0 : errno;
+    } else {
+        const int fd = openat(pfd, name.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        if (fd < 0) {
+            err = errno;
+        } else {
+            // Root's new folder would lock RetroArch out of it: the parent's owner and mode, as for files.
+            struct stat st;
+            if (fstat(fd, &st) == 0) {
+                if ((st.st_uid != parent.st_uid || st.st_gid != parent.st_gid) && fchown(fd, parent.st_uid, parent.st_gid) != 0)
+                    err = errno;
+                if (!err && (st.st_mode & 0777) != (parent.st_mode & 0777) && fchmod(fd, parent.st_mode & 0777) != 0)
+                    err = errno;
+            }
+            close(fd);
+        }
+    }
+    close(pfd);
+    return err;
+}
+
 int raRewriteFileEx(const std::string& path, const PathMap& map, const PathMap* forceKeys, bool create) {
     RaConfigLock lock;
     std::string name;
@@ -490,6 +560,97 @@ std::string raLaunchConfigNow(const std::string& dir, std::string* verifiedDir) 
                        && access((raRawPath(dir) + "/retroarch.cfg").c_str(), R_OK) == 0;
     if (verifiedDir) *verifiedDir = there ? dir : std::string();
     return raLaunchConfig(dir, mounted, there);
+}
+
+bool mameProfilesOn(std::string* text) {
+    auto trim = [](const std::string& s) {
+        const size_t a = s.find_first_not_of(" \t");
+        if (a == std::string::npos) return std::string();
+        return s.substr(a, s.find_last_not_of(" \t") - a + 1);
+    };
+    bool changed = false;
+    std::string out;
+    out.reserve(text->size() + 8);
+    for (size_t pos = 0; pos < text->size();) {
+        size_t eol = text->find('\n', pos);
+        const bool hasEnd = eol != std::string::npos;
+        if (!hasEnd) eol = text->size();
+        const std::string line = text->substr(pos, eol - pos);
+        pos = hasEnd ? eol + 1 : eol;
+        const bool cr = !line.empty() && line.back() == '\r';
+        std::string body = cr ? line.substr(0, line.size() - 1) : line;
+        const size_t eq = body.find('=');
+        if (eq != std::string::npos) {
+            const std::string key = trim(body.substr(0, eq));
+            std::string value = trim(body.substr(eq + 1));
+            if (value.size() >= 2 && value.front() == '"' && value.back() == '"') value = value.substr(1, value.size() - 2);
+            if (key == kMameProfilesKey && value == "disabled") {
+                body = std::string(kMameProfilesKey) + " = \"enabled\"";
+                changed = true;
+            }
+        }
+        out += body;
+        if (cr) out += '\r';
+        if (hasEnd) out += '\n';
+    }
+    if (changed) *text = out;
+    return changed;
+}
+
+std::string mameOptFor(const std::string& cfgText, const std::string& defaultDir) {
+    std::string dir;
+    for (size_t pos = 0; pos < cfgText.size();) {
+        size_t eol = cfgText.find('\n', pos);
+        if (eol == std::string::npos) eol = cfgText.size();
+        std::string l = cfgText.substr(pos, eol - pos);
+        pos = eol + 1;
+        while (!l.empty() && l.back() == '\r') l.pop_back();
+        std::string key;
+        size_t q1 = 0, q2 = 0;
+        if (cfgLine(l, &key, &q1, &q2) && key == "rgui_config_directory") dir = l.substr(q1 + 1, q2 - q1 - 1);
+    }
+    if (dir.empty() || dir == "default") dir = defaultDir;
+    while (dir.size() > 1 && dir.back() == '/') dir.pop_back();
+    return raRawPath(dir) + "/MAME/MAME.opt";
+}
+
+MameMigrated migrateMameProfiles(const MameMigration& m, std::vector<std::string>* changed) {
+    if (nanoowned::migrationDone(m.sidecar, nanoowned::kMameProfilesD1)) return MameMigrated::kAlreadyDone;
+    if (m.retroarchRunning) return MameMigrated::kRetroArchRuns;
+    std::vector<std::string> opts;
+    for (const std::string& cfg : {m.defaultCfg, m.launchCfg}) {
+        if (cfg.empty()) continue;
+        std::string name, text;
+        struct stat st;
+        const int dfd = openParent(cfg, &name);
+        if (dfd < 0) continue;
+        const int err = readAt(dfd, name, &text, &st);
+        close(dfd);
+        if (err) continue;   // no config yet: RetroArch's own folder settings are its defaults
+        const std::string opt = mameOptFor(text, m.defaultDir);
+        if (std::find(opts.begin(), opts.end(), opt) == opts.end()) opts.push_back(opt);
+    }
+    bool any = false, failed = false;
+    std::vector<std::string> written;
+    for (const auto& opt : opts) {
+        bool did = false;
+        const int err = raEditFile(opt, [&](std::string* t) {
+            did = mameProfilesOn(t);
+            return did;
+        });
+        if (err == ENOENT) continue;
+        if (err) {
+            failed = true;
+            continue;
+        }
+        any = true;
+        if (did) written.push_back(opt);
+    }
+    if (changed) *changed = written;
+    if (failed) return MameMigrated::kFailed;
+    if (!any) return MameMigrated::kNoFile;
+    if (!nanoowned::recordMigration(m.sidecar, nanoowned::kMameProfilesD1, written)) return MameMigrated::kFailed;
+    return MameMigrated::kDone;
 }
 
 }  // namespace nanora

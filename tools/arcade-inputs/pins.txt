@@ -1,0 +1,15 @@
+# The upstream commit each shipped arcade core was built from, and its unzipped .so's size, for the
+# headers of mods/buttonmap-arcade/*.tsv (merge.py). The .so.zip's hash is read from
+# mods/retroarch-cores.lock. Update this file and rerun the generators with every lock refresh
+# (scripts/refresh_cores.sh): 51-buttonmap-arcade.sh fails the build when a table's #lockSha256
+# is not the lock's.
+#
+# core          repository                       commit                                    soSize
+# mamearcade: build_version "0.289 (cbcc8281)" in the 2026-12-05 nightly.
+mamearcade      libretro/mame                    cbcc82810e126c0fdb6fbae4ecef66bf71ff3dde  256938552
+# mame2003_plus: master before the 2026-12-05 nightly (its .so records no commit). src/controls.c and
+# metadata/mame2003-plus.xml are the same as at 2026-11-27's 8ea5991; src/mame2003/mame2003.c and the
+# drivers metlfrzr.c and suna8.c changed (the tables were regenerated).
+mame2003_plus   libretro/mame2003-plus-libretro  a4df20aee7e101304ee094c75a6fdf0c19782f65  44307104
+# fbneo: library_version "... GIT20b5525" in the 2026-12-05 nightly (libretro/FBNeo).
+fbneo           libretro/FBNeo                   20b552525a5f7993d5257f36d55e55f3f09a5dde  76736280

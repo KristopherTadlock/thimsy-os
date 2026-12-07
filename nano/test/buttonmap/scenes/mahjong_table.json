@@ -1,0 +1,65 @@
+{
+  "title": "Arcade",
+  "subtitle": "RetroArch MAME · RG Cube",
+  "badge": "From your RetroArch settings · MAME button profile",
+  "notes": [
+    "Needs a keyboard"
+  ],
+  "drawing": "",
+  "rows": [
+    {
+      "anchor": "",
+      "console": "Button 1",
+      "keys": "B"
+    },
+    {
+      "anchor": "",
+      "console": "Button 2",
+      "keys": "A"
+    },
+    {
+      "anchor": "",
+      "console": "Button 3",
+      "keys": "Y"
+    },
+    {
+      "anchor": "",
+      "console": "Button 4",
+      "keys": "X"
+    },
+    {
+      "anchor": "",
+      "console": "Button 5",
+      "keys": "L1"
+    },
+    {
+      "anchor": "",
+      "console": "Button 6",
+      "keys": "R1"
+    },
+    {
+      "anchor": "",
+      "console": "Button 7",
+      "keys": "L3"
+    },
+    {
+      "anchor": "",
+      "console": "Button 8",
+      "keys": "R3"
+    },
+    {
+      "anchor": "",
+      "console": "Coin",
+      "keys": "Select"
+    },
+    {
+      "anchor": "",
+      "console": "Start",
+      "keys": "Start"
+    }
+  ],
+  "footer": [
+    "B Close"
+  ],
+  "pageHint": "L1/R1 Page"
+}

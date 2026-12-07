@@ -95,7 +95,8 @@ std::vector<std::pair<std::string, Scene>> scenes() {
 
 struct Size { int w, h; };
 const Size kSizes[] = {{640, 480}, {720, 720}, {800, 480}, {854, 480}, {960, 544}, {1024, 768},
-                       {1280, 720}, {1280, 800}, {1920, 1080}, {1080, 1920}, {720, 1280}};
+                       {1280, 720}, {1280, 800}, {1920, 1080}, {1080, 1920}, {720, 1280},
+                       {2560, 1440}};   // a 1440p monitor (External Only, Mirror): the panel centred
 
 std::string dump(const Layout& L) {
     std::ostringstream o;
@@ -559,4 +560,88 @@ TEST(ButtonMapScene, BadgeHeaderAndHintFromTheResult) {
     d.notes = {"Game remap: Super Metroid (USA).rmp"};
     s = sceneFor(d, pad);
     EXPECT_EQ("From your RetroArch settings \xC2\xB7 Game remap: Super Metroid (USA).rmp", s.badge);
+}
+
+// Arcade games' own button names (arcade_controls_plan.md phase 3) are longer than a console's
+// letters: the arcade scene with every name at the longest the arcade layer passes on
+// (bmap::arcade::kMaxLabel, 32 bytes) still lays out at every size, each row once, inside the panel,
+// nothing cut narrower than its words and nothing overlapping.
+TEST(ButtonMapLayout, LongArcadeLabels) {
+    Scene base;
+    bool found = false;
+    for (const auto& sc : scenes())
+        if (sc.first == "arcade") { base = sc.second; found = true; }
+    ASSERT_TRUE(found) << "test/buttonmap/scenes/arcade.json";
+    static const char* const kNames[] = {"High Attack - Medium", "Low Attack - Fierce", "Fierce Punch", "Roundhouse Kick",
+                                         "Left/Right (Right Stick)", "Up/Down (Right Stick)", "Brake Pedal", "Gear Shift"};
+    size_t i = 0;
+    for (auto& row : base.rows) {
+        if (row.anchor == "btn-coin" || row.anchor == "btn-start" || row.anchor.compare(0, 5, "stick") == 0) continue;
+        std::string name = kNames[i++ % (sizeof(kNames) / sizeof(kNames[0]))];
+        while (name.size() < 32) name += name.size() == 31 ? "!" : " X";
+        row.console = name.substr(0, 32);
+    }
+    base.rows.push_back({"", "3x Punch (all three punches)  XY", "L2", false});
+    base.badge = "From your RetroArch settings \xC2\xB7 FinalBurn Neo's layout for this game";
+    for (const Size sz : kSizes) {
+        SCOPED_TRACE(std::to_string(sz.w) + "x" + std::to_string(sz.h));
+        Layout L;
+        ASSERT_TRUE(layout(base, assets(), sz.w, sz.h, &L));
+        const std::string d = dump(L);
+        EXPECT_EQ((int)base.rows.size(), L.rowsPlaced) << d;
+        for (const auto& t : L.fixed) {
+            EXPECT_TRUE(t.r.inside(L.panel)) << t.text << "\n" << d;
+            EXPECT_GE(t.r.w, t.textW) << t.text;
+        }
+        for (const auto& it : L.items) {
+            const Rect band{L.body.x, it.y, L.body.w, it.h};
+            std::vector<Rect> boxes;
+            for (const auto& t : it.texts) {
+                EXPECT_TRUE(t.r.inside(band)) << t.text << "\n" << d;
+                EXPECT_GE(t.r.w, t.textW) << t.text << "\n" << d;
+                if (t.role != Role::kChip) boxes.push_back(t.r);
+            }
+            for (const auto& c : it.chips) boxes.push_back(c);
+            for (size_t a = 0; a < boxes.size(); a++)
+                for (size_t b = a + 1; b < boxes.size(); b++) EXPECT_FALSE(boxes[a].intersects(boxes[b])) << a << " " << b << "\n" << d;
+        }
+        EXPECT_GE(L.bodyPx, 14);
+    }
+}
+
+// The arcade header's notes (phase 4): under the badge, one line, inside the panel at every size; the
+// scene takes them from the result and the golden scenes from their JSON.
+TEST(ButtonMapScene, ArcadeHeaderNotes) {
+    DeviceId xbox;
+    xbox.vendor = 0x045e;
+    const PadModel pad = padModel(standardPadSpec(xbox), GamepadState());
+    MapResult r;
+    r.ctx.kind = Context::kGame;
+    r.consoleName = "Arcade";
+    r.emulatorName = "RetroArch MAME";
+    r.source = Source::kConfig;
+    r.drawing = "arcade1";
+    r.headerNotes = {"4-way stick", "Insert a coin with Select, then press Start",
+                     "Each pad is its own player; its Select and Start are that player's Coin and Start"};
+    Scene s = sceneFor(r, pad);
+    EXPECT_EQ(r.headerNotes, s.notes);
+    r.source = Source::kNotMapped;
+    EXPECT_TRUE(sceneFor(r, pad).notes.empty());
+    Scene fromJson;
+    ASSERT_TRUE(sceneFromJson("{\"title\": \"Arcade\", \"notes\": [\"4-way stick\", \"\"]}", &fromJson));
+    EXPECT_EQ(std::vector<std::string>{"4-way stick"}, fromJson.notes);
+    s.rows.push_back({"stick-l", "Stick", "D-pad / Left stick", false});
+    s.rows.push_back({"btn-1", "1", "B", false});
+    for (const Size sz : kSizes) {
+        SCOPED_TRACE(std::to_string(sz.w) + "x" + std::to_string(sz.h));
+        Layout L;
+        ASSERT_TRUE(layout(s, assets(), sz.w, sz.h, &L));
+        bool found = false;
+        for (const auto& t : L.fixed) {
+            EXPECT_TRUE(t.r.inside(L.panel)) << t.text;
+            if (t.text.find("4-way stick") == 0) found = true;
+        }
+        EXPECT_TRUE(found) << dump(L);
+        EXPECT_EQ(2, L.rowsPlaced);
+    }
 }

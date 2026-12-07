@@ -17,10 +17,13 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <functional>
 #include <map>
 #include <set>
 #include <string>
+#include <vector>
 
+#include "NanoAppFiles.h"
 #include "NanoFileJob.h"
 #include "nano_test_fs.h"
 
@@ -28,6 +31,16 @@ using namespace android::nanofilejob;
 using nanotest::TempDir;
 
 namespace {
+
+// Hooks for every run() here: a move's flush of every drive (Hooks::syncAll) is only counted. A
+// global sync() on a build host can wait for good on a drive that never answers (a VM's 9P or FUSE
+// mounts), and a process stuck in it cannot be killed.
+int gSyncAlls = 0;
+Hooks testHooks() {
+  Hooks h;
+  h.syncAll = [] { gSyncAlls++; };
+  return h;
+}
 
 std::string realDir(const TempDir& t) {
   char buf[PATH_MAX];
@@ -106,7 +119,9 @@ protected:
 
 TEST_F(FileJob, CopyNeverOverwrites) {
   put(card + "/a.sav", "card's");
-  const Result r = run({Pair{src, card}}, Hooks());
+  const int syncs = gSyncAlls;
+  const Result r = run({Pair{src, card}}, testHooks());
+  EXPECT_EQ(syncs, gSyncAlls);   // a copy needs no flush of every drive
   EXPECT_EQ("card's", get(card + "/a.sav"));
   EXPECT_EQ(std::string(10000, 'b'), get(card + "/sub/b.sav"));
   EXPECT_EQ("c=1\n", get(card + "/sub/deeper/c.cfg"));
@@ -121,12 +136,14 @@ TEST_F(FileJob, CopyNeverOverwrites) {
 TEST_F(FileJob, MoveKeepsTheCardsCopyAndBacksUpTheOriginal) {
   put(card + "/a.sav", "card's");
   int relocated = 0;
-  Hooks h;
+  Hooks h = testHooks();
   h.relocate = [&](int group) { EXPECT_EQ(7, group); relocated++; return true; };
+  const int syncs = gSyncAlls;
   const Result r = run({movePair()}, h);
   EXPECT_TRUE(r.committed);
   EXPECT_FALSE(r.incomplete);
   EXPECT_EQ(1, relocated);
+  EXPECT_EQ(syncs + 1, gSyncAlls);   // the move flushed the drives once, through the hook
   EXPECT_EQ("card's", get(card + "/a.sav"));
   EXPECT_EQ("AAAA", get(backup + "/a.sav"));
   ASSERT_EQ(1u, r.conflicts.size());
@@ -138,20 +155,64 @@ TEST_F(FileJob, MoveKeepsTheCardsCopyAndBacksUpTheOriginal) {
   EXPECT_FALSE(exists(src));   // emptied and pruned
 }
 
+// The bytes the modal shows (Move Emulator Files' bar, and the slow card's notice): every file the
+// job takes counts, the ones already there whole, and the count ends at the total.
+TEST_F(FileJob, MoveCountsItsBytes) {
+  put(card + "/a.sav", "card's");
+  uint64_t last = 0;
+  bool backwards = false;
+  Hooks h = testHooks();
+  h.relocate = [](int) { return true; };
+  h.progress = [&](const Counters& c) {
+    if (c.bytesDone < last) backwards = true;
+    last = c.bytesDone;
+    EXPECT_LE(c.bytesDone, c.bytesTotal);
+  };
+  const Result r = run({movePair()}, h);
+  EXPECT_TRUE(r.committed);
+  EXPECT_EQ(4u + 10000u + 4u, r.counters.bytesTotal);   // a.sav (on the card already), b.sav, c.cfg
+  EXPECT_EQ(r.counters.bytesTotal, r.counters.bytesDone);
+  EXPECT_FALSE(backwards);
+}
+
+// A big file moves the count while it copies: a slow card is seen before its one file ends.
+TEST_F(FileJob, ABigFilesBytesCountAsTheyAreWritten) {
+  const size_t big = 4u << 20;   // 16 writes of 256 KB
+  put(src + "/hdd.img", std::string(big, 'h'));
+  const uint64_t total = 4u + 10000u + 4u + big;
+  std::atomic<int> writes{0};
+  bool partWay = false;
+  Hooks h = testHooks();
+  h.relocate = [](int) { return true; };
+  h.io.write = [&](int fd, const void* b, size_t n) {
+    if (n >= (256u << 10)) { writes++; usleep(40000); }   // a slow card: about 0.6 s for the big file
+    return ::write(fd, b, n);
+  };
+  h.progress = [&](const Counters& c) {
+    if (c.bytesTotal == total && c.bytesDone > 10008u && c.bytesDone < total) partWay = true;
+  };
+  const Result r = run({movePair()}, h);
+  EXPECT_TRUE(r.committed);
+  EXPECT_GE(writes.load(), 16);
+  EXPECT_EQ(total, r.counters.bytesTotal);
+  EXPECT_EQ(total, r.counters.bytesDone);
+  EXPECT_TRUE(partWay);
+}
+
 TEST_F(FileJob, ReplaceOlderOnlyReplacesWithANewerFile) {
   put(card + "/a.sav", "old");
   struct timespec ts[2] = {{1000, 0}, {1000, 0}};
   utimensat(AT_FDCWD, (card + "/a.sav").c_str(), ts, 0);
   Pair p{src, card};
   p.replaceOlder = true;
-  run({p}, Hooks());
+  run({p}, testHooks());
   EXPECT_EQ("AAAA", get(card + "/a.sav"));
 }
 
 // ---- rolls back ----
 
 TEST_F(FileJob, FailedMoveRollsBackWhatItCreated) {
-  Hooks h;
+  Hooks h = testHooks();
   std::atomic<int> writes{0};   // io's functions run on the copy threads
   h.io.write = [&](int fd, const void* b, size_t n) -> ssize_t {
     if (++writes == 2) { errno = EIO; return -1; }
@@ -169,7 +230,7 @@ TEST_F(FileJob, FailedMoveRollsBackWhatItCreated) {
 
 TEST_F(FileJob, CancelledMoveRollsBack) {
   put(card + "/keep.txt", "the card had this");
-  Hooks h;
+  Hooks h = testHooks();
   int files = 0;
   h.progress = [&](const Counters& c) { files = c.done; };
   h.cancelled = [&]() { return files >= 1; };
@@ -185,7 +246,7 @@ TEST_F(FileJob, CancelledMoveRollsBack) {
 
 TEST_F(FileJob, LinkInsideTheSourceFailsTheMove) {
   ASSERT_EQ(0, symlink((outside + "/secret.conf").c_str(), (src + "/sub/evil.conf").c_str()));
-  const Result r = run({movePair()}, Hooks());
+  const Result r = run({movePair()}, testHooks());
   EXPECT_FALSE(r.committed);
   EXPECT_GE(r.counters.fail, 1);
   EXPECT_EQ("psk=hunter2\n", get(outside + "/secret.conf"));
@@ -196,7 +257,7 @@ TEST_F(FileJob, LinkInsideTheSourceFailsTheMove) {
 
 TEST_F(FileJob, LinkInsideACopyIsSkipped) {
   ASSERT_EQ(0, symlink((outside + "/secret.conf").c_str(), (src + "/evil.conf").c_str()));
-  const Result r = run({Pair{src, card}}, Hooks());
+  const Result r = run({Pair{src, card}}, testHooks());
   EXPECT_EQ(0, r.counters.fail);
   EXPECT_FALSE(exists(card + "/evil.conf"));
   EXPECT_EQ("AAAA", get(card + "/a.sav"));
@@ -207,7 +268,7 @@ TEST_F(FileJob, SourceThatIsALinkIsNeverMoved) {
   ASSERT_EQ(0, symlink(outside.c_str(), link.c_str()));
   Pair p = movePair();
   p.src = link;
-  const Result r = run({p}, Hooks());
+  const Result r = run({p}, testHooks());
   EXPECT_FALSE(r.committed);
   EXPECT_GE(r.counters.fail, 1);
   EXPECT_EQ("psk=hunter2\n", get(outside + "/secret.conf"));
@@ -222,7 +283,7 @@ TEST_F(FileJob, FolderSwappedForALinkBeforeDeletingDeletesNothingOutside) {
   const std::string sys2 = root + "/system2";
   put(sys2 + "/b.sav", std::string(10000, 'z'));
   put(sys2 + "/deeper/c.cfg", "z=1\n");
-  Hooks h;
+  Hooks h = testHooks();
   h.relocate = [&](int) {
     rename((src + "/sub").c_str(), (root + "/internal/sub.aside").c_str());
     return symlink(sys2.c_str(), (src + "/sub").c_str()) == 0;
@@ -239,12 +300,12 @@ TEST_F(FileJob, FolderSwappedForALinkBeforeDeletingDeletesNothingOutside) {
 TEST_F(FileJob, SourceOutsideItsRootIsRefused) {
   Pair p = movePair();
   p.srcRoot = root + "/card";   // the emulator's allowed folder, which src is not in
-  const Result r = run({p}, Hooks());
+  const Result r = run({p}, testHooks());
   EXPECT_FALSE(r.committed);
   EXPECT_GE(r.counters.fail, 1);
   EXPECT_EQ(3, countFiles(src));
   p.srcRoot = root + "/internal";
-  const Result ok = run({p}, Hooks());
+  const Result ok = run({p}, testHooks());
   EXPECT_TRUE(ok.committed);
   EXPECT_FALSE(exists(src + "/a.sav"));
 }
@@ -252,7 +313,7 @@ TEST_F(FileJob, SourceOutsideItsRootIsRefused) {
 // ---- deleting only what is on the card ----
 
 TEST_F(FileJob, MissingDestinationAtDeleteKeepsTheSource) {
-  Hooks h;
+  Hooks h = testHooks();
   h.relocate = [&](int) { return unlink((card + "/sub/b.sav").c_str()) == 0; };
   const Result r = run({movePair()}, h);
   EXPECT_TRUE(r.committed);
@@ -263,7 +324,7 @@ TEST_F(FileJob, MissingDestinationAtDeleteKeepsTheSource) {
 }
 
 TEST_F(FileJob, TruncatedDestinationAtDeleteKeepsTheSource) {
-  Hooks h;
+  Hooks h = testHooks();
   h.relocate = [&](int) { return truncate((card + "/sub/b.sav").c_str(), 100) == 0; };
   const Result r = run({movePair()}, h);
   EXPECT_TRUE(r.incomplete);
@@ -271,7 +332,7 @@ TEST_F(FileJob, TruncatedDestinationAtDeleteKeepsTheSource) {
 }
 
 TEST_F(FileJob, FailedRelocationKeepsEverythingAndRemovesTheCopies) {
-  Hooks h;
+  Hooks h = testHooks();
   h.relocate = [&](int) { return false; };
   const Result r = run({movePair()}, h);
   ASSERT_EQ(1u, r.failedGroups.size());
@@ -282,7 +343,7 @@ TEST_F(FileJob, FailedRelocationKeepsEverythingAndRemovesTheCopies) {
 // ---- room ----
 
 TEST_F(FileJob, SpaceCheckStopsBeforeAnythingIsCopied) {
-  Hooks h;
+  Hooks h = testHooks();
   bool stopped = false;
   h.statvfs = [](const char*, struct statvfs* v) {
     memset(v, 0, sizeof(*v));
@@ -301,7 +362,7 @@ TEST_F(FileJob, SpaceCheckStopsBeforeAnythingIsCopied) {
 }
 
 TEST_F(FileJob, SpaceCheckPassesWithRoom) {
-  Hooks h;
+  Hooks h = testHooks();
   h.statvfs = [](const char*, struct statvfs* v) {
     memset(v, 0, sizeof(*v));
     v->f_bsize = v->f_frsize = 4096;
@@ -316,7 +377,7 @@ TEST_F(FileJob, SpaceCheckPassesWithRoom) {
 // ---- H5: a short copy never deletes the source ----
 
 TEST_F(FileJob, ErrorAtFlushKeepsTheSource) {
-  Hooks h;
+  Hooks h = testHooks();
   int syncs = 0;
   h.io.syncfs = [&](int) { syncs++; errno = EIO; return -1; };   // the write error a card reports only on flush
   int relocated = 0;
@@ -331,7 +392,7 @@ TEST_F(FileJob, ErrorAtFlushKeepsTheSource) {
 }
 
 TEST_F(FileJob, FullDestinationStopsTheMove) {
-  Hooks h;
+  Hooks h = testHooks();
   h.io.write = [](int fd, const void* b, size_t n) -> ssize_t {
     if (n > 1000) {   // half of it, then the card is full
       const ssize_t w = write(fd, b, n / 2);
@@ -350,7 +411,7 @@ TEST_F(FileJob, FullDestinationStopsTheMove) {
 }
 
 TEST_F(FileJob, SilentShortWriteIsCaughtBySize) {
-  Hooks h;
+  Hooks h = testHooks();
   h.io.write = [](int fd, const void* b, size_t n) -> ssize_t {
     const ssize_t w = write(fd, b, n > 100 ? 100 : n);   // claims all of it
     return w < 0 ? w : (ssize_t)n;
@@ -366,7 +427,7 @@ TEST_F(FileJob, SilentShortWriteIsCaughtBySize) {
 TEST_F(FileJob, MoveKeepsEmptyFolders) {
   mkdirs(src + "/states/empty");
   mkdirs(src + "/cheats");
-  const Result r = run({movePair()}, Hooks());
+  const Result r = run({movePair()}, testHooks());
   EXPECT_TRUE(r.committed);
   EXPECT_TRUE(isDir(card + "/states/empty"));
   EXPECT_TRUE(isDir(card + "/cheats"));
@@ -378,7 +439,7 @@ TEST_F(FileJob, SkipDirsAndMergedStay) {
   Pair p = movePair();
   p.skipDirs = {"bios"};
   p.merged = {"sub/deeper/c.cfg"};
-  const Result r = run({p}, Hooks());
+  const Result r = run({p}, testHooks());
   EXPECT_TRUE(r.committed);
   EXPECT_FALSE(exists(card + "/bios"));
   EXPECT_EQ("bios", get(src + "/bios/scph.bin"));
@@ -409,7 +470,7 @@ TEST_F(FileJob, ExplorerMoveKeepsTheSourceWhenTheFlushFails) {
 // Many small files: no flush per file (each one flushes a card's cache), one per drive before the deletes.
 TEST_F(FileJob, ManyFilesAreFlushedOncePerDrive) {
   for (int i = 0; i < 300; i++) put(src + "/media/" + std::to_string(i) + ".png", "img" + std::to_string(i));
-  Hooks h;
+  Hooks h = testHooks();
   std::atomic<int> fsyncs{0};
   int syncs = 0;
   h.io.fsync = [&](int fd) { fsyncs++; return fsync(fd); };
@@ -440,7 +501,7 @@ TEST_F(FileJob, BackupToAnotherDriveIsFlushedBeforeTheOriginalGoes) {
   ASSERT_NE(nullptr, mkdtemp(tmpl));
   const std::string bak = tmpl;
   put(card + "/a.sav", "card's");
-  Hooks h;
+  Hooks h = testHooks();
   int fsyncs = 0;
   h.io.fsync = [&](int) { fsyncs++; errno = EIO; return -1; };
   Pair p = movePair();
@@ -571,7 +632,7 @@ TEST_F(FileJob, ManySmallAndAFewBigFilesMoveWhole) {
   putMany(src, 1200);
   const auto before = listFiles(src);
   ASSERT_EQ(1206u, before.size());
-  Hooks h;
+  Hooks h = testHooks();
   h.copyThreads = 4;
   int lastDone = 0, total = -1;
   bool monotonic = true;
@@ -604,7 +665,7 @@ TEST_F(FileJob, LeftoverTempFilesInTheSourceAreJunk) {
   for (int threads : {1, 4, 8}) {
     TempDir t{"filejob_junk"};
     const std::string c = realDir(t) + "/card";
-    Hooks h;
+    Hooks h = testHooks();
     h.copyThreads = threads;
     const Result rc = run({Pair{src, c}}, h);
     EXPECT_EQ(27, rc.counters.total) << threads;
@@ -622,7 +683,7 @@ TEST_F(FileJob, LeftoverTempFilesInTheSourceAreJunk) {
     Pair p{s, c};
     p.move = true;
     p.backup = realDir(t) + "/backup";
-    Hooks h;
+    Hooks h = testHooks();
     h.copyThreads = threads;
     const Result r = run({p}, h);
     EXPECT_TRUE(r.committed) << threads;
@@ -641,13 +702,13 @@ TEST_F(FileJob, LeftoverTempFilesInTheSourceAreJunk) {
 TEST_F(FileJob, TempNamesAreJunkOnlyWhenTheMoveGoesThrough) {
   put(src + "/a.sav.nanocopy", "partial");
   {
-    Hooks h;
+    Hooks h = testHooks();
     h.relocate = [](int) { return false; };
     run({movePair()}, h);
     EXPECT_EQ("partial", get(src + "/a.sav.nanocopy"));
   }
   {
-    Hooks h;
+    Hooks h = testHooks();
     h.io.write = [](int fd, const void* b, size_t n) -> ssize_t {
       if (endsWith(fdPath(fd), "/c.cfg.nanocopy")) { errno = EIO; return -1; }
       return write(fd, b, n);
@@ -665,7 +726,7 @@ TEST_F(FileJob, TempNamesAreJunkOnlyWhenTheMoveGoesThrough) {
     Pair p{s, realDir(t) + "/card"};
     p.move = true;
     p.backup = realDir(t) + "/backup";
-    const Result r = run({p}, Hooks());
+    const Result r = run({p}, testHooks());
     EXPECT_FALSE(r.committed);
     EXPECT_EQ("partial", get(s + "/a.sav.nanocopy"));
     EXPECT_EQ("psk=hunter2\n", get(outside + "/secret.conf"));
@@ -678,7 +739,7 @@ TEST_F(FileJob, TempNamesAreJunkOnlyWhenTheMoveGoesThrough) {
   put(src + "/x.nanocopy.bak", "3");
   put(src + "/x.NANOCOPY", "4");
   put(card + "/sub/b.sav.nanocopy", "the card's stale temporary file");
-  const Result r = run({movePair()}, Hooks());
+  const Result r = run({movePair()}, testHooks());
   EXPECT_TRUE(r.committed);
   EXPECT_FALSE(r.incomplete);
   EXPECT_EQ(0, r.counters.fail) << r.counters.error;
@@ -697,7 +758,7 @@ TEST_F(FileJob, CancelledPartWayMoveGivesEverythingBack) {
   putMany(src, 600);
   put(card + "/keep.txt", "the card had this");
   const auto before = listFiles(src);
-  Hooks h;
+  Hooks h = testHooks();
   h.copyThreads = 4;
   int done = 0;
   h.progress = [&](const Counters& c) { done = c.done; };
@@ -715,7 +776,7 @@ TEST_F(FileJob, CancelledPartWayMoveGivesEverythingBack) {
 TEST_F(FileJob, CancelledPartWayCopyLeavesOnlyWholeFiles) {
   putMany(src, 600);
   const auto before = listFiles(src);
-  Hooks h;
+  Hooks h = testHooks();
   h.copyThreads = 8;
   int done = 0;
   h.progress = [&](const Counters& c) { done = c.done; };
@@ -736,7 +797,7 @@ TEST_F(FileJob, OneFailingFileKeepsEveryOriginal) {
   put(src + "/shaders/set7/bad.slang", "unlucky");
   const auto before = listFiles(src);
   for (int threads : {1, 4, 8}) {
-    Hooks h;
+    Hooks h = testHooks();
     h.copyThreads = threads;
     h.io.write = [](int fd, const void* b, size_t n) -> ssize_t {
       if (endsWith(fdPath(fd), "/bad.slang.nanocopy")) { errno = EIO; return -1; }
@@ -762,7 +823,7 @@ TEST_F(FileJob, FullDestinationStopsAtTheSameFileAtAnyThreadCount) {
   const auto before = listFiles(src);
   Counters first;
   for (int threads : {1, 2, 4, 8, 8, 8}) {
-    Hooks h;
+    Hooks h = testHooks();
     h.copyThreads = threads;
     h.io.write = [](int fd, const void* b, size_t n) -> ssize_t {
       if (endsWith(fdPath(fd), "/s250.slang.nanocopy")) { errno = ENOSPC; return -1; }
@@ -801,7 +862,7 @@ TEST(FileJobThreads, ResultsAreTheSameAtAnyThreadCount) {
     Pair a{src, card};
     a.merged = {shader(2)};
     Pair b{other, card};
-    Hooks h;
+    Hooks h = testHooks();
     h.copyThreads = threads;
     h.io.write = [](int fd, const void* buf, size_t n) -> ssize_t {
       if (endsWith(fdPath(fd), "/bad.slang.nanocopy")) { errno = EIO; return -1; }
@@ -852,7 +913,7 @@ TEST(FileJobThreads, TwoMovesIntoOneFolderAtAnyThreadCount) {
       p.group = 13;
       pairs.push_back(p);
     }
-    Hooks h;
+    Hooks h = testHooks();
     h.copyThreads = threads;
     const Result r = run(pairs, h);
     EXPECT_TRUE(r.committed) << threads;
@@ -873,4 +934,411 @@ TEST(FileJobThreads, TwoMovesIntoOneFolderAtAnyThreadCount) {
     EXPECT_FALSE(exists(a)) << threads;
     EXPECT_FALSE(exists(b)) << threads;
   }
+}
+
+// ---- Move Emulator Files: one emulator that cannot move leaves the others to move (groupsApart) ----
+
+namespace {
+
+// A file of `size` bytes that takes no room (a hole): a game too big to copy, were it copied.
+void putSparse(const std::string& p, off_t size) {
+  mkdirs(p.substr(0, p.find_last_of('/')));
+  const int fd = open(p.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+  ASSERT_GE(fd, 0) << p;
+  ASSERT_EQ(0, ftruncate(fd, size));
+  close(fd);
+}
+
+// A drive with `freeBytes` free, in 4 KB clusters.
+std::function<int(const char*, struct statvfs*)> freeSpace(uint64_t freeBytes) {
+  return [freeBytes](const char*, struct statvfs* v) {
+    memset(v, 0, sizeof(*v));
+    v->f_bsize = v->f_frsize = 4096;
+    v->f_bavail = freeBytes / 4096;
+    return 0;
+  };
+}
+
+// Every file under dir: its size and time.
+std::map<std::string, std::pair<off_t, time_t>> treeOf(const std::string& dir) {
+  std::map<std::string, std::pair<off_t, time_t>> out;
+  if (DIR* d = opendir(dir.c_str())) {
+    while (dirent* e = readdir(d)) {
+      if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+      const std::string p = dir + "/" + e->d_name;
+      struct stat st;
+      if (lstat(p.c_str(), &st) != 0) continue;
+      if (S_ISDIR(st.st_mode)) {
+        for (const auto& kv : treeOf(p)) out[kv.first] = kv.second;
+      } else {
+        out[p] = {st.st_size, st.st_mtime};
+      }
+    }
+    closedir(d);
+  }
+  return out;
+}
+
+class EmuMove : public FileJob {
+protected:
+  void SetUp() override {
+    FileJob::SetUp();
+    big = root + "/internal/big";
+    small = root + "/internal/small";
+    put(big + "/state.sav", std::string(4 << 20, 's'));   // 4 MB
+    put(small + "/a.sav", "AAAA");
+    put(small + "/sub/b.cfg", "b=1\n");
+  }
+  Pair emuPair(const std::string& from, const std::string& name, int group) const {
+    Pair p{from, root + "/card/emulator_config/" + name};
+    p.move = true;
+    p.backup = root + "/internal/Nano Backup/emulator_config/" + name;
+    p.group = group;
+    return p;
+  }
+  std::string big, small;
+};
+
+}  // namespace
+
+TEST_F(EmuMove, NoRoomForOneEmulatorMovesTheOthers) {
+  // 8 MB kept free and 1 MB more: the 4 MB emulator does not fit, the small one does.
+  Hooks h = testHooks();
+  h.groupsApart = true;
+  h.statvfs = freeSpace(9ull << 20);
+  std::vector<int> relocated;
+  h.relocate = [&](int g) { relocated.push_back(g); return true; };
+  const Result r = run({emuPair(big, "big", 1), emuPair(small, "small", 2)}, h);
+  EXPECT_TRUE(r.committed);
+  EXPECT_EQ(std::vector<int>{2}, relocated);   // only the one that moved is pointed at the card
+  EXPECT_EQ("AAAA", get(root + "/card/emulator_config/small/a.sav"));
+  EXPECT_EQ("b=1\n", get(root + "/card/emulator_config/small/sub/b.cfg"));
+  EXPECT_FALSE(exists(small));
+  EXPECT_EQ(std::string(4 << 20, 's'), get(big + "/state.sav"));   // left as it was
+  EXPECT_FALSE(exists(root + "/card/emulator_config/big"));
+  EXPECT_EQ(std::vector<int>{1}, r.failedGroups);
+  ASSERT_EQ(1u, r.problems.size());
+  EXPECT_EQ(1, r.problems[0].group);
+  EXPECT_EQ(kGroupNoRoom, r.problems[0].why);
+  EXPECT_GE(r.problems[0].need, 4ull << 20);   // what it needs, and what is left of the 9 MB
+  EXPECT_LT(r.problems[0].need, 5ull << 20);
+  EXPECT_EQ(1ull << 20, r.problems[0].avail);
+  EXPECT_TRUE(r.conflicts.empty());
+  EXPECT_FALSE(r.allGroupsOut);
+}
+
+TEST_F(EmuMove, TheNextEmulatorStillGetsTheRoomOneLeft) {
+  // In the job's order: the first fits, the second does not, the third fits in what is left.
+  put(big + "2/state.sav", std::string(4 << 20, 't'));
+  put(root + "/internal/third/x.sav", std::string(512 << 10, 'x'));
+  Hooks h = testHooks();
+  h.groupsApart = true;
+  h.statvfs = freeSpace(13ull << 20);   // 8 MB kept, 5 MB for the files
+  const Result r = run({emuPair(big, "big", 1), emuPair(big + "2", "big2", 2), emuPair(small, "small", 3),
+                        emuPair(root + "/internal/third", "third", 4)},
+                       h);
+  EXPECT_TRUE(r.committed);
+  EXPECT_EQ(std::vector<int>{2}, r.failedGroups);
+  EXPECT_EQ(std::string(4 << 20, 's'), get(root + "/card/emulator_config/big/state.sav"));
+  EXPECT_EQ(std::string(4 << 20, 't'), get(big + "2/state.sav"));
+  EXPECT_EQ("AAAA", get(root + "/card/emulator_config/small/a.sav"));
+  EXPECT_EQ(std::string(512 << 10, 'x'), get(root + "/card/emulator_config/third/x.sav"));
+}
+
+TEST_F(EmuMove, WithoutGroupsApartNoRoomStillStopsEverything) {
+  Hooks h = testHooks();
+  h.statvfs = freeSpace(9ull << 20);
+  const Result r = run({emuPair(big, "big", 1), emuPair(small, "small", 2)}, h);
+  EXPECT_FALSE(r.committed);
+  EXPECT_NE(std::string::npos, r.counters.error.find("Not enough space")) << r.counters.error;
+  EXPECT_TRUE(r.problems.empty());
+  EXPECT_EQ("AAAA", get(small + "/a.sav"));
+  EXPECT_EQ(0, countFiles(root + "/card"));
+}
+
+TEST_F(EmuMove, NoRoomForAnyLeavesEverythingAsItWas) {
+  Hooks h = testHooks();
+  h.groupsApart = true;
+  h.statvfs = freeSpace(100 * 4096);   // less than the 8 MB kept free
+  bool stopped = false;
+  h.stopPrograms = [&]() { stopped = true; return true; };
+  const Result r = run({emuPair(big, "big", 1), emuPair(small, "small", 2)}, h);
+  EXPECT_FALSE(r.committed);
+  EXPECT_FALSE(stopped);
+  EXPECT_EQ(2u, r.problems.size());
+  EXPECT_EQ((std::vector<int>{1, 2}), r.failedGroups);
+  EXPECT_TRUE(r.allGroupsOut);   // the summary says none could move
+  EXPECT_GE(r.counters.fail, 2);
+  EXPECT_EQ(0, countFiles(root + "/card"));
+  EXPECT_EQ(3, countFiles(root + "/internal/small") + countFiles(big));
+}
+
+TEST_F(EmuMove, AnUnreadableEmulatorFolderLeavesTheOthersToMove) {
+  ASSERT_EQ(0, symlink((outside + "/secret.conf").c_str(), (big + "/link").c_str()));   // a move takes nothing through one
+  Hooks h = testHooks();
+  h.groupsApart = true;
+  const Result r = run({emuPair(big, "big", 1), emuPair(small, "small", 2)}, h);
+  EXPECT_TRUE(r.committed);
+  ASSERT_EQ(1u, r.problems.size());
+  EXPECT_EQ(kGroupUnreadable, r.problems[0].why);
+  EXPECT_EQ(1, r.problems[0].group);
+  EXPECT_TRUE(exists(big + "/state.sav"));
+  EXPECT_TRUE(exists(big + "/link"));
+  EXPECT_FALSE(exists(root + "/card/emulator_config/big"));
+  EXPECT_EQ("AAAA", get(root + "/card/emulator_config/small/a.sav"));
+  EXPECT_FALSE(exists(small));
+}
+
+TEST_F(EmuMove, AFileThatDoesNotCopyLeavesOnlyItsEmulator) {
+  // The card has a file where the emulator's folder would go: nothing of it can be copied there.
+  put(root + "/card/emulator_config/big", "not a folder");
+  Hooks h = testHooks();
+  h.groupsApart = true;
+  std::vector<int> relocated;
+  h.relocate = [&](int g) { relocated.push_back(g); return true; };
+  const Result r = run({emuPair(big, "big", 1), emuPair(small, "small", 2)}, h);
+  EXPECT_TRUE(r.committed);
+  EXPECT_EQ(std::vector<int>{2}, relocated);
+  ASSERT_EQ(1u, r.problems.size());
+  EXPECT_EQ(kGroupCopyFailed, r.problems[0].why);
+  EXPECT_EQ(std::string(4 << 20, 's'), get(big + "/state.sav"));
+  EXPECT_EQ("not a folder", get(root + "/card/emulator_config/big"));
+  EXPECT_EQ("AAAA", get(root + "/card/emulator_config/small/a.sav"));
+  EXPECT_FALSE(exists(small));
+  EXPECT_EQ("", r.counters.error);   // the problem names it; no other error
+}
+
+TEST_F(EmuMove, AnEmulatorThatCannotBePointedAtTheCardKeepsItsFiles) {
+  Hooks h = testHooks();
+  h.groupsApart = true;
+  h.relocate = [&](int g) { return g != 1; };
+  const Result r = run({emuPair(big, "big", 1), emuPair(small, "small", 2)}, h);
+  EXPECT_TRUE(r.committed);
+  ASSERT_EQ(1u, r.problems.size());
+  EXPECT_EQ(kGroupNotSet, r.problems[0].why);
+  EXPECT_TRUE(exists(big + "/state.sav"));
+  EXPECT_FALSE(exists(root + "/card/emulator_config/big/state.sav"));   // its copy goes
+  EXPECT_FALSE(exists(root + "/card/emulator_config/big"));
+  EXPECT_FALSE(exists(small));
+}
+
+TEST_F(EmuMove, GamesAreLeftOutAndNotCounted) {
+  // Games beside an emulator's files: left where they are, and the room check counts only the rest.
+  putSparse(small + "/Game (USA).cci", 2ll << 30);
+  putSparse(small + "/sub/Other.3DS", 1ll << 30);
+  Hooks h = testHooks();
+  h.groupsApart = true;
+  h.statvfs = freeSpace(9ull << 20);
+  Pair p = emuPair(small, "small", 2);
+  p.skipExts = {"cci", "3ds"};
+  const Result r = run({p}, h);
+  EXPECT_TRUE(r.committed);
+  EXPECT_TRUE(r.problems.empty());
+  EXPECT_EQ(2, r.counters.total);
+  EXPECT_EQ("AAAA", get(root + "/card/emulator_config/small/a.sav"));
+  EXPECT_FALSE(exists(root + "/card/emulator_config/small/Game (USA).cci"));
+  EXPECT_TRUE(exists(small + "/Game (USA).cci"));   // the games stay, so do their folders
+  EXPECT_TRUE(exists(small + "/sub/Other.3DS"));
+  EXPECT_FALSE(exists(small + "/a.sav"));
+}
+
+// The owner's card (test 42): Azahar's user folder is the card's 3DS games folder, 134 GB of games,
+// on a card with 68 GB free. Nothing of it is copied: it is on the card already. Azahar on internal
+// storage with its games in its folder: only its own folders move, and only they are counted.
+TEST_F(EmuMove, AzaharsFolderOnTheCardIsLeftThere) {
+  const std::string cube = "00000000-0000-0000-0000-000000000001";
+  std::string uri;
+  const std::string prefs = "<map><string name=\"CITRA_DIRECTORY\">content://com.android.externalstorage.documents/tree/" +
+                            cube + "%3ARoms%2FNintendo%203DS</string></map>";
+  const std::string from = android::azaharDir(prefs, &uri);
+  EXPECT_EQ("/storage/" + cube + "/Roms/Nintendo 3DS", from);
+  EXPECT_EQ(android::kSdLeftOnCard, android::sdCardPlace(from, "/storage/" + cube));
+  EXPECT_EQ(android::kSdLeftOnCard, android::sdCardPlace(uri, "/mnt/media_rw/" + cube));
+  // The same card in a fake root: 5 GB of games beside Azahar's own folders, 68 GB free.
+  const std::string sd = root + "/mnt/media_rw/" + cube, games = sd + "/Roms/Nintendo 3DS";
+  putSparse(games + "/Pokemon X.cci", 3ll << 30);
+  putSparse(games + "/Zelda.3ds", 2ll << 30);
+  put(games + "/config/config.ini", "[Core]\n");
+  put(games + "/sdmc/Nintendo 3DS/save.bin", "SAVE");
+  const auto before = treeOf(games);
+  ASSERT_EQ(4u, before.size());
+  // What emuMoveStart makes of it: Azahar has no pair (sdCardPlace), the other emulators move.
+  std::vector<Pair> pairs;
+  if (android::sdCardPlace(games, sd, root) == android::kSdElsewhere)
+    for (const auto& part : android::azaharMoveParts(games, sd + "/emulator_config/azahar")) {
+      Pair p{part.first, part.second};
+      p.move = true;
+      p.group = 11;
+      pairs.push_back(p);
+    }
+  EXPECT_TRUE(pairs.empty());
+  Pair other{small, sd + "/emulator_config/small"};
+  other.move = true;
+  other.group = 2;
+  pairs.push_back(other);
+  Hooks h = testHooks();
+  h.groupsApart = true;
+  h.statvfs = freeSpace(73037512704ull);
+  std::vector<int> relocated;
+  h.relocate = [&](int g) { relocated.push_back(g); return true; };
+  const Result r = run(pairs, h);
+  EXPECT_TRUE(r.committed);
+  EXPECT_TRUE(r.problems.empty());
+  EXPECT_EQ(2, r.counters.total);   // only the other emulator's files
+  EXPECT_EQ(std::vector<int>{2}, relocated);
+  EXPECT_EQ("AAAA", get(sd + "/emulator_config/small/a.sav"));
+  EXPECT_FALSE(exists(sd + "/emulator_config/azahar"));
+  EXPECT_EQ(before, treeOf(games));   // the games and Azahar's files, as they were
+}
+
+TEST_F(EmuMove, AzaharMovesOnlyItsOwnFolders) {
+  const std::string from = root + "/internal/3DS";
+  putSparse(from + "/Zelda.3ds", 2ll << 30);            // games at the top
+  putSparse(from + "/Games/Mario.cia", 1ll << 30);      // and in a folder of their own
+  put(from + "/Config/config.ini", "[Core]\n");         // any case: a card is FAT
+  put(from + "/sdmc/Nintendo 3DS/save.bin", "SAVE");
+  put(from + "/sdmc/3ds/Homebrew.3dsx", "3DSX");       // homebrew: moves with sdmc
+  put(from + "/nand/data/sys.bin", "NAND");
+  put(from + "/states/Zelda.cst", "STATE");
+  put(from + "/cache/shader.bin", "CACHE");              // made again: stays
+  put(from + "/log/azahar_log.txt", "LOG");
+  const std::string to = root + "/card/emulator_config/azahar";
+  std::vector<Pair> pairs;
+  for (const auto& part : android::azaharMoveParts(from, to)) {
+    Pair p{part.first, part.second};
+    p.move = true;
+    p.backup = root + "/internal/Nano Backup/emulator_config/azahar" + part.second.substr(part.second.find_last_of('/'));
+    p.group = 11;
+    p.skipExts = android::sdGameExts("azahar");
+    pairs.push_back(p);
+  }
+  Hooks h = testHooks();
+  h.groupsApart = true;
+  h.statvfs = freeSpace(9ull << 20);   // far less than the games
+  int relocated = 0;
+  h.relocate = [&](int) { relocated++; return true; };
+  const Result r = run(pairs, h);
+  EXPECT_TRUE(r.committed);
+  EXPECT_TRUE(r.problems.empty());
+  EXPECT_EQ(1, relocated);
+  EXPECT_EQ(5, r.counters.total);
+  EXPECT_EQ("[Core]\n", get(to + "/config/config.ini"));
+  EXPECT_EQ("SAVE", get(to + "/sdmc/Nintendo 3DS/save.bin"));
+  EXPECT_EQ("3DSX", get(to + "/sdmc/3ds/Homebrew.3dsx"));
+  EXPECT_EQ("NAND", get(to + "/nand/data/sys.bin"));
+  EXPECT_EQ("STATE", get(to + "/states/Zelda.cst"));
+  EXPECT_FALSE(exists(to + "/Zelda.3ds"));
+  EXPECT_FALSE(exists(to + "/Games"));
+  EXPECT_FALSE(exists(to + "/cache"));
+  EXPECT_TRUE(exists(from + "/Zelda.3ds"));
+  EXPECT_TRUE(exists(from + "/Games/Mario.cia"));
+  EXPECT_TRUE(exists(from + "/cache/shader.bin"));
+  EXPECT_FALSE(exists(from + "/Config"));
+  EXPECT_FALSE(exists(from + "/sdmc"));
+}
+
+TEST_F(EmuMove, TheCardFillingUpPartWayKeepsWhatDidNotCopy) {
+  // One file at a time: the first emulator copies, the second's write finds the card full, the third
+  // never starts. The first moves; the other two keep every file where it was.
+  put(root + "/internal/third/t.sav", "TTTT");
+  Hooks h = testHooks();
+  h.groupsApart = true;
+  h.copyThreads = 1;
+  h.io.write = [](int fd, const void* b, size_t n) -> ssize_t {
+    char link[64], path[PATH_MAX] = {};
+    snprintf(link, sizeof(link), "/proc/self/fd/%d", fd);
+    if (readlink(link, path, sizeof(path) - 1) > 0 && strstr(path, "/emulator_config/big/")) {
+      errno = ENOSPC;
+      return -1;
+    }
+    return ::write(fd, b, n);
+  };
+  std::vector<int> relocated;
+  h.relocate = [&](int g) { relocated.push_back(g); return true; };
+  const Result r = run({emuPair(small, "small", 1), emuPair(big, "big", 2), emuPair(root + "/internal/third", "third", 3)},
+                       h);
+  EXPECT_TRUE(r.committed);
+  EXPECT_FALSE(r.allGroupsOut);
+  EXPECT_EQ(std::vector<int>{1}, relocated);
+  EXPECT_EQ((std::vector<int>{2, 3}), r.failedGroups);
+  // Both were left because the card filled up (one hit ENOSPC, one never started), not for a bad file.
+  ASSERT_EQ(2u, r.problems.size());
+  for (const auto& p : r.problems) EXPECT_EQ(kGroupCardFull, p.why) << p.group;
+  EXPECT_EQ("AAAA", get(root + "/card/emulator_config/small/a.sav"));
+  EXPECT_FALSE(exists(small));
+  EXPECT_EQ(std::string(4 << 20, 's'), get(big + "/state.sav"));
+  EXPECT_EQ("TTTT", get(root + "/internal/third/t.sav"));
+  EXPECT_FALSE(exists(root + "/card/emulator_config/big/state.sav"));
+  EXPECT_FALSE(exists(root + "/card/emulator_config/third"));
+}
+
+TEST_F(EmuMove, AFileThatFailsIsNotTakenForAFullCard) {
+  // One file at a time: the first emulator's file fails with an I/O error (the copy goes on), the
+  // second's finds the card full and the third never starts. Only the second and third were left
+  // because the card filled up.
+  put(root + "/internal/third/t.sav", "TTTT");
+  Hooks h = testHooks();
+  h.groupsApart = true;
+  h.copyThreads = 1;
+  h.io.write = [](int fd, const void* b, size_t n) -> ssize_t {
+    char link[64], path[PATH_MAX] = {};
+    snprintf(link, sizeof(link), "/proc/self/fd/%d", fd);
+    if (readlink(link, path, sizeof(path) - 1) > 0) {
+      if (strstr(path, "/emulator_config/small/")) { errno = EIO; return -1; }
+      if (strstr(path, "/emulator_config/big/")) { errno = ENOSPC; return -1; }
+    }
+    return ::write(fd, b, n);
+  };
+  const Result r = run({emuPair(small, "small", 1), emuPair(big, "big", 2), emuPair(root + "/internal/third", "third", 3)},
+                       h);
+  EXPECT_FALSE(r.committed);
+  EXPECT_TRUE(r.allGroupsOut);
+  ASSERT_EQ(3u, r.problems.size());
+  std::map<int, int> why;
+  for (const auto& p : r.problems) why[p.group] = p.why;
+  EXPECT_EQ(kGroupCopyFailed, why[1]);
+  EXPECT_EQ(kGroupCardFull, why[2]);
+  EXPECT_EQ(kGroupCardFull, why[3]);
+  EXPECT_EQ("AAAA", get(small + "/a.sav"));
+  EXPECT_EQ(std::string(4 << 20, 's'), get(big + "/state.sav"));
+  EXPECT_EQ("TTTT", get(root + "/internal/third/t.sav"));
+}
+
+TEST_F(EmuMove, NoEmulatorThatCopiesLeavesEverythingAsItWas) {
+  put(root + "/card/emulator_config/big", "not a folder");
+  put(root + "/card/emulator_config/small", "not a folder");
+  Hooks h = testHooks();
+  h.groupsApart = true;
+  const Result r = run({emuPair(big, "big", 1), emuPair(small, "small", 2)}, h);
+  EXPECT_FALSE(r.committed);
+  EXPECT_TRUE(r.allGroupsOut);
+  EXPECT_EQ(2u, r.problems.size());
+  EXPECT_EQ(std::string(4 << 20, 's'), get(big + "/state.sav"));
+  EXPECT_EQ("AAAA", get(small + "/a.sav"));
+}
+
+TEST_F(EmuMove, AMissingFolderIsNamedAsMissing) {
+  // A chosen folder that is not there (its drive is out): that emulator is left, the others move.
+  Hooks h = testHooks();
+  h.groupsApart = true;
+  Pair gone = emuPair(root + "/usb/RetroArch", "retroarch", 0);
+  gone.required = true;
+  const Result r = run({gone, emuPair(small, "small", 2)}, h);
+  EXPECT_TRUE(r.committed);
+  ASSERT_EQ(1u, r.problems.size());
+  EXPECT_EQ(0, r.problems[0].group);
+  EXPECT_EQ(kGroupMissing, r.problems[0].why);
+  EXPECT_EQ("AAAA", get(root + "/card/emulator_config/small/a.sav"));
+  EXPECT_FALSE(exists(root + "/card/emulator_config/retroarch"));
+}
+
+TEST_F(EmuMove, AnEmulatorLeftOutMakesNoFoldersOnTheCard) {
+  mkdirs(big + "/empty");
+  Hooks h = testHooks();
+  h.groupsApart = true;
+  h.statvfs = freeSpace(9ull << 20);   // no room for the 4 MB one
+  const Result r = run({emuPair(big, "big", 1), emuPair(small, "small", 2)}, h);
+  EXPECT_TRUE(r.committed);
+  EXPECT_FALSE(exists(root + "/card/emulator_config/big"));
+  EXPECT_TRUE(isDir(big + "/empty"));
 }

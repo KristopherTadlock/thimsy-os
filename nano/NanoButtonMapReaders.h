@@ -38,6 +38,7 @@ struct EmuBind {
 struct EmuHotkey {
     std::string action;        // English
     std::vector<Input> chord;  // all held, the last one pressed
+    bool hold = false;         // the chord is held a while (RetroArch's Hold Start menu combo)
 };
 struct ReadResult {
     std::string console;       // system id of the console drawn ("" = keep the context's)
@@ -48,6 +49,9 @@ struct ReadResult {
     Source source = Source::kUnknown;
     std::string notMappedWhere;
     std::vector<std::string> notes;
+    std::vector<std::string> headerNotes;   // MapResult.headerNotes, before build() adds its own
+    bool arcade = false;                    // a perGame core: build() adds the coin hint and players' note
+    bool tableOnly = false;                 // no drawing (an arcade mahjong, keypad or gambling game)
 };
 
 ReadResult readRetroArch(const ReaderEnv& env, const Context& ctx, const Catalog& cat);

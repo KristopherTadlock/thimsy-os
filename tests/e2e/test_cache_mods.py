@@ -250,7 +250,7 @@ class CacheMods(ModCase):
             for info in libs.values():
                 self.assertEqual(info.compress_type, zipfile.ZIP_STORED, info.filename)
             self.assertEqual(hashlib.sha256(z.read("lib/arm64-v8a/vulkan.ums9620.so")).hexdigest(),
-                             "62c2b3f98ca987d5ab50b6f01e2d2c1c5b3ee995fe93666aa5da9415f65c3348")
+                             "2139e04f1a0a05403de2aa8b8d98571b1ed9a31f0fff1ba42b8931a91589690f")
         # The driver loads from the APK, so it starts on a page.
         subprocess.run([util.which("zipalign"), "-c", "-p", "4", apk], check=True)
         # The framework only loads a driver package it can read, labelled as system files.

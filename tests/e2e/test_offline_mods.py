@@ -10,7 +10,7 @@ from tests import util
 from tests.e2e.modrun import ModCase
 from tests.fixtures import setup_sandbox, systree
 
-OFFLINE = ("05", "12", "25", "27", "37", "45", "47", "55", "58")
+OFFLINE = ("05", "12", "25", "27", "37", "45", "47", "51", "55", "58")
 
 
 class OfflineMods(ModCase):
@@ -85,6 +85,11 @@ class OfflineMods(ModCase):
             self.assertEqual(util.slurp(kl), util.slurp(f"{util.MODS}/keylayout/Vendor_484b_Product_1101.kl"))
             self.assertEqual(os.stat(kl).st_mode & 0o777, 0o644)
             self.assertIn(f"setfattr -n security.selinux -v u:object_r:system_file:s0 {kl}", self.shim_calls("setfattr"))
+            # The keys carry no display: in dual screen mode they reach the main screen's game.
+            idc = f"{self.system}/product/usr/idc/Vendor_484b_Product_1101.idc"
+            self.assertEqual(util.slurp(idc), util.slurp(f"{util.MODS}/idc/Vendor_484b_Product_1101.idc"))
+            self.assertEqual(os.stat(idc).st_mode & 0o777, 0o644)
+            self.assertIn(f"setfattr -n security.selinux -v u:object_r:system_file:s0 {idc}", self.shim_calls("setfattr"))
             pack = f"{self.system}/etc/" + ("ppsspp.tar.zst" if nano else "ppsspp.tar.xz")
             files = systree.read_payload(pack)
             controls = files["sdcard/PSP/SYSTEM/controls.ini"].decode()
@@ -104,7 +109,8 @@ class OfflineMods(ModCase):
         self.assertFails(self.run_mod("27"), "controls.ini: unexpected face-button binds")
         after = util.manifest(self.system)
         self.assertEqual(after.pop("product/usr/keylayout/Vendor_484b_Product_1101.kl")[0], "file")
-        for rel in ("product/usr", "product/usr/keylayout"):
+        self.assertEqual(after.pop("product/usr/idc/Vendor_484b_Product_1101.idc")[0], "file")
+        for rel in ("product/usr", "product/usr/keylayout", "product/usr/idc"):
             after.pop(rel)
         self.assertEqual(after, before)
 
@@ -181,6 +187,48 @@ class OfflineMods(ModCase):
             files.update({self.BASS: None, f"{self.BASS}/sky.dsk": b"dsk", f"{self.BASS}/sky.dnr": b"dnr",
                           f"{self.BASS}.scummvm": b"sky\n"})
         systree.payload(f"{self.system}/etc/roms.tar.zst", files)
+
+    def test_51_buttonmap_arcade(self):
+        """The arcade tables go into nano_xmb/buttonmap/arcade on Nano's base, labelled like /system; a
+        table made for another core build than the lock's fails the build unless ALLOW_STALE=1; the 1.2
+        base has no Nano and is left alone."""
+        self.build(True)
+        proc = self.assertOk(self.run_mod("51"))
+        self.assertIn("installed 3 arcade tables and 1 licence", proc.stdout)
+        dest = f"{self.system}/etc/nano_xmb/buttonmap/arcade"
+        self.assertEqual(sorted(os.listdir(dest)), ["LICENSE.fbneo.txt", "fbneo.tsv", "mame.tsv", "mame2003_plus.tsv"])
+        for name in os.listdir(dest):
+            self.assertEqual(util.slurp(f"{dest}/{name}"), util.slurp(f"{util.MODS}/buttonmap-arcade/{name}"))
+            self.assertIn(f"setfattr -n security.selinux -v u:object_r:system_file:s0 {dest}/{name}",
+                          self.shim_calls("setfattr"))
+        # Another lock for MAME: refused, nothing installed.
+        self.build(True)
+        mods = self.path("mods")
+        os.makedirs(f"{mods}/buttonmap-arcade")
+        os.makedirs(self.path("scripts"))
+        for rel in ("mods/51-buttonmap-arcade.sh", "mods/buttonmap-arcade/mame.tsv", "mods/buttonmap-arcade/mame2003_plus.tsv",
+                    "mods/buttonmap-arcade/fbneo.tsv", "mods/buttonmap-arcade/LICENSE.fbneo.txt", "scripts/modlib.sh"):
+            self.write(rel, util.slurp(os.path.join(util.ROOT, rel)))
+        text = util.slurp(f"{util.MODS}/retroarch-cores.lock", text=True)
+        pinned = re.search(r"^mamearcade_libretro_android\.so\.zip  ([0-9a-f]{64}) ", text, re.M).group(1)
+        text = text.replace(pinned, "0" * 64, 1)
+        self.write("mods/retroarch-cores.lock", text)
+        cmd = ["bash", f"{mods}/51-buttonmap-arcade.sh", self.system, self.cache]
+        env = {"PATH": self.shims + os.pathsep + os.environ["PATH"], "SHIM_LOG": self.log}
+        proc = util.run(["unshare", "-Ur"] + cmd, env=env)
+        self.assertFails(proc, "mame.tsv was made for mamearcade", "rerun tools/arcade-inputs")
+        self.assertFalse(os.path.exists(f"{self.system}/etc/nano_xmb/buttonmap/arcade"))
+        proc = util.run(["unshare", "-Ur"] + cmd, env=dict(env, ALLOW_STALE="1"))
+        self.assertOk(proc)
+        self.assertIn("installed anyway (ALLOW_STALE=1)", proc.stderr)
+        # FinalBurn Neo's table without its licence beside it (D4): refused.
+        os.remove(f"{mods}/buttonmap-arcade/LICENSE.fbneo.txt")
+        self.assertFails(util.run(["unshare", "-Ur"] + cmd, env=dict(env, ALLOW_STALE="1")),
+                         "fbneo.tsv without LICENSE.fbneo.txt")
+        self.build(False)
+        before = util.manifest(self.system)
+        self.assertIn("skipping", self.assertOk(self.run_mod("51")).stdout)
+        self.assertEqual(util.manifest(self.system), before)
 
     def test_46_scummvm_nano(self):
         """ScummVM's entry points at the ROM pack's copy, which RetroArch's core reads too."""
@@ -376,6 +424,43 @@ class OfflineMods(ModCase):
                 else:
                     self.assertIsNone(got)   # Nano gives the folder and writes them later
                     self.assertIn("warning: hakuX was not given ROMs/xbox", result.log)
+
+    def test_52_monitor_4k(self):
+        """4K monitor modes and 4K60 as YCbCr 4:2:0, only with a SurfaceFlinger that has the NV12 output."""
+        self.build(True)
+        on = {"THIMSY_MONITOR_4K": "1"}   # build.sh: the driver has Y420 and the composer CT4K
+        sf = f"{self.system}/bin/surfaceflinger"
+        # A system compiled from an older patch: refused, and nothing is written.
+        with open(sf, "wb") as f:
+            f.write(b"\x7fELF\0persist.gammaos.display.audio\0")
+        before = util.manifest(self.system)
+        self.assertFails(self.run_mod("52", env=on), "has no 4:2:0 output (ro.gammaos.display.y420)")
+        self.assertEqual(util.manifest(self.system), before)
+        # The patch's SurfaceFlinger reads ro.gammaos.display.y420 (gammaYuv420Mode).
+        with open(sf, "wb") as f:
+            f.write(b"\x7fELF\0ro.gammaos.display.y420\0persist.gammaos.y420.present\0")
+        with open(f"{self.system}/build.prop", "a") as f:
+            f.write("ro.gammaos.display.uhd=false\n")   # set before: replaced, not doubled
+        # A build whose driver or composer has no 4K60 4:2:0: nothing changes.
+        before = util.manifest(self.system)
+        for env in ({}, {"THIMSY_MONITOR_4K": "0"}):
+            self.assertIn("has no 4K60 4:2:0 (THIMSY_MONITOR_4K", self.assertOk(self.run_mod("52", env=env)).stdout)
+            self.assertEqual(util.manifest(self.system), before)
+        self.assertOk(self.run_mod("52", env=on))
+        prop = util.slurp(f"{self.system}/build.prop", text=True)
+        self.assertTrue(prop.endswith("\nro.gammaos.display.uhd=true\nro.gammaos.display.y420=true\n"), prop)
+        self.assertEqual(re.findall(r"(?m)^ro\.gammaos\.display\.(?:uhd|y420)=.*$", prop),
+                         ["ro.gammaos.display.uhd=true", "ro.gammaos.display.y420=true"])
+        self.assertIn("ro.product.system.model=RG Cube\n", prop)
+        # A second run changes nothing.
+        first = util.manifest(self.system)
+        self.assertOk(self.run_mod("52", env=on))
+        self.assertEqual(util.manifest(self.system), first)
+        # The 1.2 base has neither the framework's 4K modes nor the 4:2:0 output.
+        self.build(False)
+        before = util.manifest(self.system)
+        self.assertIn("only with the 1.4.4 base; skipping", self.assertOk(self.run_mod("52", env=on)).stdout)
+        self.assertEqual(util.manifest(self.system), before)
 
     def test_55_hotkeys(self):
         self.build(True)

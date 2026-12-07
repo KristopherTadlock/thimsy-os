@@ -105,6 +105,66 @@ std::string sdSourceRoot(const std::string& src, const std::string& pkg, const s
     return std::string();
 }
 
+static std::string storageTreeDir(const std::string& uri);
+
+std::string sdVolumeOf(const std::string& path, const std::string& root) {
+    std::string p = path;
+    if (p.compare(0, strlen(appdef::kExternalStorageTree), appdef::kExternalStorageTree) == 0) p = storageTreeDir(p);
+    if (p.empty() || p[0] != '/') return std::string();
+    std::string c = sdCanon(p);
+    if (!root.empty()) {
+        const std::string r = sdCanon(root);
+        if (sdUnder(c, r)) c = c.size() == r.size() ? std::string("/") : c.substr(r.size());
+    }
+    if (sdUnder(c, "/data/media/0")) return "primary";
+    static const char kCard[] = "/mnt/media_rw/";
+    if (c.compare(0, sizeof(kCard) - 1, kCard) != 0) return std::string();
+    const std::string rest = c.substr(sizeof(kCard) - 1);
+    return rest.substr(0, rest.find('/'));
+}
+
+bool sdSameVolume(const std::string& a, const std::string& b, const std::string& root) {
+    const std::string va = sdVolumeOf(a, root), vb = sdVolumeOf(b, root);
+    return !va.empty() && strcasecmp(va.c_str(), vb.c_str()) == 0;
+}
+
+SdPlace sdCardPlace(const std::string& from, const std::string& sd, const std::string& root) {
+    if (from.empty() || !sdSameVolume(from, sd, root)) return kSdElsewhere;
+    std::string p = from;
+    if (p.compare(0, strlen(appdef::kExternalStorageTree), appdef::kExternalStorageTree) == 0) p = storageTreeDir(p);
+    std::string a = sdCanon(p), b = sdCanon(sd + "/emulator_config");
+    for (auto& ch : a) ch = (char)tolower((unsigned char)ch);   // a card is FAT
+    for (auto& ch : b) ch = (char)tolower((unsigned char)ch);
+    return sdUnder(a, b) ? kSdMovedBefore : kSdLeftOnCard;
+}
+
+std::vector<std::pair<std::string, std::string>> azaharMoveParts(const std::string& from, const std::string& to) {
+    // common_paths.h's CONFIG_DIR, SDMC_DIR, NAND_DIR, SYSDATA_DIR, CHEATS_DIR, DLL_DIR, DUMP_DIR,
+    // LOAD_DIR, STATES_DIR and ICONS_DIR; gpu_drivers is the Android app's (GpuDriverHelper).
+    static const char* const kOwn[] = {"config", "sdmc", "nand", "sysdata", "cheats", "external_dlls", "dump",
+                                       "load", "states", "icons", "gpu_drivers"};
+    std::vector<std::string> names;   // what the folder holds (a card is FAT: any case)
+    if (DIR* d = opendir(from.c_str())) {
+        while (const dirent* e = readdir(d)) names.push_back(e->d_name);
+        closedir(d);
+    }
+    std::vector<std::pair<std::string, std::string>> parts;
+    for (const char* own : kOwn) {
+        std::string name = own;
+        for (const auto& n : names) if (strcasecmp(n.c_str(), own) == 0) { name = n; break; }
+        parts.emplace_back(from + "/" + name, to + "/" + own);
+    }
+    return parts;
+}
+
+std::vector<std::string> sdGameExts(const std::string& emulator) {
+    if (emulator == "azahar") return {"3ds", "cci", "cia", "cxi", "zcci", "zcia", "zcxi"};
+    if (emulator == "ppsspp") return {"iso", "cso", "chd", "zso"};
+    if (emulator == "armsx2") return {"iso", "chd", "cso", "zso"};
+    if (emulator == "drastic") return {"nds", "dsi", "srl", "zip", "7z", "rar"};
+    return {};
+}
+
 std::string sdPrefsGet(const std::string& prefs, const std::string& name) {
     const std::string key = "<string name=\"" + name + "\">";
     const size_t a = prefs.find(key);

@@ -28,6 +28,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -68,15 +69,6 @@ void makeDirs(const std::string& dir, std::vector<std::string>* made) {
         if ((i != dir.size() && dir[i] != '/') || nanoscraper::isVolumeRoot(dir.substr(0, i))) continue;
         if (::mkdir(dir.substr(0, i).c_str(), 0775) == 0 && made) made->push_back(dir.substr(0, i));
     }
-}
-
-std::string sizeText(uint64_t bytes) {
-    char buf[32];
-    const double b = (double)bytes;
-    if (b >= 1024.0 * 1024.0 * 1024.0) snprintf(buf, sizeof(buf), "%.2f GB", b / (1024.0 * 1024.0 * 1024.0));
-    else if (b >= 1024.0 * 1024.0) snprintf(buf, sizeof(buf), "%.1f MB", b / (1024.0 * 1024.0));
-    else snprintf(buf, sizeof(buf), "%.0f KB", b / 1024.0);
-    return buf;
 }
 
 // A regular file, opened without following a link anywhere on its path (O_NONBLOCK while opening,
@@ -229,6 +221,15 @@ bool treeCopyRec(const std::string& src, const std::string& dst, const std::stri
 
 }  // namespace
 
+std::string sizeText(uint64_t bytes) {
+    char buf[32];
+    const double b = (double)bytes;
+    if (b >= 1024.0 * 1024.0 * 1024.0) snprintf(buf, sizeof(buf), "%.2f GB", b / (1024.0 * 1024.0 * 1024.0));
+    else if (b >= 1024.0 * 1024.0) snprintf(buf, sizeof(buf), "%.1f MB", b / (1024.0 * 1024.0));
+    else snprintf(buf, sizeof(buf), "%.0f KB", b / 1024.0);
+    return buf;
+}
+
 int openNoFollow(const std::string& path, int flags) {
     if (path.empty() || path[0] != '/') { errno = EINVAL; return -1; }
     if (path == "/") return open("/", flags | O_CLOEXEC);
@@ -331,6 +332,7 @@ bool copyFd(int in, const std::string& dst, int flags, const CopyIo* io) {
         }
         off += rd;
         total += (uint64_t)rd;
+        if (io && io->copied) io->copied->fetch_add((uint64_t)rd, std::memory_order_relaxed);
     }
     // A full card or a write error often shows only when the data is flushed. Each file flushed alone
     // would flush a card's cache once per file: the caller flushes the whole filesystem once instead
@@ -417,21 +419,32 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
     // to an incomplete copy; an optional source that does not exist (an unused default folder) is
     // simply skipped. Each source is walked by descriptor from its real folder, links never followed.
     // result: 0 copied, 1 already there (a different file), 2 failed, 3 merged, 4 already there (the same)
-    struct Item { size_t pair; std::string rel; int result = -1; int err = 0; bool created = false; };
+    struct Item { size_t pair; std::string rel; int result = -1; int err = 0; bool created = false; uint64_t size = 0; };
     std::vector<Item> items;
     std::vector<std::pair<size_t, std::string>> emptyDirs;   // recreated at the destination
     std::vector<std::pair<size_t, std::string>> junk;        // a move's leftover temporary files
     std::vector<std::string> srcReal(pairs.size());
     int unreadable = 0, missingRequired = 0;
+    std::vector<int> pairBad(pairs.size());   // each pair's part of unreadable and missingRequired
+    std::vector<int> pairMissing(pairs.size());   // and of missingRequired alone
+    auto bad = [&](size_t pi) { unreadable++; pairBad[pi]++; };
+    // A file left out by its extension (an emulator's games).
+    auto skipExt = [&](size_t pi, const char* name) {
+        const char* dot = strrchr(name, '.');
+        if (!dot || dot == name) return false;
+        for (const auto& x : pairs[pi].skipExts)
+            if (strcasecmp(dot + 1, x.c_str()) == 0) return true;
+        return false;
+    };
     std::function<void(size_t, int, const std::string&)> walk = [&](size_t pi, int fd, const std::string& rel) {
         const int dfd = dup(fd);
         DIR* d = dfd >= 0 ? fdopendir(dfd) : nullptr;
-        if (!d) { if (dfd >= 0) close(dfd); unreadable++; return; }
+        if (!d) { if (dfd >= 0) close(dfd); bad(pi); return; }
         bool any = false;
         for (;;) {
             errno = 0;
             dirent* e = readdir(d);
-            if (!e) { if (errno != 0) unreadable++; break; }
+            if (!e) { if (errno != 0) bad(pi); break; }
             if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
             const std::string r = rel.empty() ? std::string(e->d_name) : rel + "/" + e->d_name;
             struct stat st;
@@ -443,18 +456,18 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
                 continue;
             }
             any = true;
-            if (!there) { if (errno != ENOENT) unreadable++; continue; }
+            if (!there) { if (errno != ENOENT) bad(pi); continue; }
             const auto& skip = pairs[pi].skipDirs;
             if (S_ISDIR(st.st_mode)) {
                 if (std::find(skip.begin(), skip.end(), r) != skip.end()) continue;
                 const int child = openat(fd, e->d_name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-                if (child < 0) { if (errno != ENOENT) unreadable++; continue; }
+                if (child < 0) { if (errno != ENOENT) bad(pi); continue; }
                 walk(pi, child, r);
                 close(child);
             } else if (S_ISREG(st.st_mode)) {
-                items.push_back({pi, r});
+                if (!skipExt(pi, e->d_name)) items.push_back({pi, r, -1, 0, false, (uint64_t)st.st_size});
             } else if (S_ISLNK(st.st_mode) && pairs[pi].move) {
-                unreadable++;   // would be lost: nothing moves
+                bad(pi);   // would be lost: nothing moves
             }
         }
         closedir(d);
@@ -465,41 +478,44 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
         emptyDirs.clear();
         junk.clear();
         unreadable = 0; missingRequired = 0;
+        std::fill(pairBad.begin(), pairBad.end(), 0);
+        std::fill(pairMissing.begin(), pairMissing.end(), 0);
         for (size_t i = 0; i < pairs.size(); i++) {
             const Pair& pr = pairs[i];
             srcReal[i].clear();
             if (pr.src == pr.dst) continue;
             struct stat st;
             if (lstat(pr.src.c_str(), &st) != 0) {
-                if (errno != ENOENT) unreadable++;
-                else if (pr.required) missingRequired++;
+                if (errno != ENOENT) bad(i);
+                else if (pr.required) { missingRequired++; pairBad[i]++; pairMissing[i]++; }
                 continue;
             }
             std::string real = realParent(pr.src);
-            if (lstat(real.c_str(), &st) != 0) { unreadable++; continue; }
+            if (lstat(real.c_str(), &st) != 0) { bad(i); continue; }
             if (S_ISLNK(st.st_mode)) {
                 char buf[PATH_MAX];
                 // A move's source that is a link: what it points at is not the program's to give away.
                 if (pr.move || !realpath(real.c_str(), buf) || stat(buf, &st) != 0) {
                     ALOGW("ps3menu: copy: %s is a link; not %s", pr.src.c_str(), pr.move ? "moved" : "copied");
-                    unreadable++;
+                    bad(i);
                     continue;
                 }
                 real = buf;
             }
             if (!pr.srcRoot.empty() && !under(sdCanon(real), pr.srcRoot)) {
                 ALOGW("ps3menu: move: %s is not inside %s", real.c_str(), pr.srcRoot.c_str());
-                unreadable++;
+                bad(i);
                 continue;
             }
             srcReal[i] = real;
             if (S_ISDIR(st.st_mode)) {
                 const int fd = openNoFollow(real, O_RDONLY | O_DIRECTORY);
-                if (fd < 0) { unreadable++; continue; }
+                if (fd < 0) { bad(i); continue; }
                 walk(i, fd, std::string());
                 close(fd);
             } else if (S_ISREG(st.st_mode)) {
-                items.push_back({i, std::string()});   // a single file
+                if (!skipExt(i, nameOf(real).c_str()))   // a single file
+                    items.push_back({i, std::string(), -1, 0, false, (uint64_t)st.st_size});
             }
         }
     };
@@ -507,102 +523,207 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
     std::vector<std::string> canonDst(pairs.size());
     for (size_t i = 0; i < pairs.size(); i++) canonDst[i] = sdCanon(pairs[i].dst);
 
+    // groupsApart: the groups left as they were, before anything is copied. Their pairs leave the
+    // job (whatever they would have copied is not counted or copied).
+    std::vector<int> failedGroups;
+    auto dropGroups = [&](const std::vector<GroupProblem>& gone) {
+        if (gone.empty()) return;
+        auto isGone = [&](int g) {
+            return std::any_of(gone.begin(), gone.end(), [&](const GroupProblem& p) { return p.group == g; });
+        };
+        std::vector<Pair> keep;
+        for (auto& p : pairs) if (!isGone(p.group)) keep.push_back(std::move(p));
+        pairs = std::move(keep);
+        for (const auto& p : gone) {
+            ALOGW("ps3menu: move: group %d left as it is (%d)", p.group, p.why);
+            failedGroups.push_back(p.group);
+            res.problems.push_back(p);
+        }
+        srcReal.assign(pairs.size(), std::string());
+        pairBad.assign(pairs.size(), 0);
+        pairMissing.assign(pairs.size(), 0);
+        collect();
+        canonDst.assign(pairs.size(), std::string());
+        for (size_t i = 0; i < pairs.size(); i++) canonDst[i] = sdCanon(pairs[i].dst);
+    };
+    // The groups with a source that cannot be read, or a required one that is missing (only that:
+    // kGroupMissing).
+    auto unreadableGroups = [&]() {
+        std::vector<GroupProblem> gone;
+        for (size_t i = 0; i < pairs.size(); i++) {
+            if (!pairBad[i]) continue;
+            const int g = pairs[i].group;
+            const int why = pairMissing[i] == pairBad[i] ? kGroupMissing : kGroupUnreadable;
+            auto it = std::find_if(gone.begin(), gone.end(), [&](const GroupProblem& p) { return p.group == g; });
+            if (it == gone.end()) gone.push_back({g, why});
+            else if (why == kGroupUnreadable) it->why = why;
+        }
+        return gone;
+    };
+    if (h.groupsApart) dropGroups(unreadableGroups());
+
     // Room for what will be copied, on each destination drive, before anything is closed or copied:
-    // every file the job writes (not the ones it leaves because one is there), rounded up to the
-    // drive's cluster, a cluster per new folder, and 8 MB to spare.
+    // every file the job writes (not the ones it leaves because one is there or it is left out),
+    // rounded up to the drive's cluster, a cluster per new folder, and 8 MB to spare. groupsApart:
+    // each group in the job's order, while there is room for it; one there is no room for is left
+    // as it is (dropGroups), and the next one may still fit.
     {
+        struct Drive { std::string path; uint64_t avail = 0, cluster = 4096; bool known = false; };
         // An overwrite needs only what it adds, but its copy sits beside the old file until the rename.
-        struct Need { std::string path; uint64_t want = 0, avail = 0, cluster = 4096, peak = 0; bool known = false; };
-        std::map<dev_t, Need> need;
+        struct Need { uint64_t want = 0, peak = 0; };
+        std::map<dev_t, Drive> drives;
+        std::map<dev_t, Need> total;   // what the groups kept need
         std::set<std::string> newDirs, counted;
-        std::map<std::string, std::pair<dev_t, std::string>> parentOf;   // a folder: its drive and nearest existing folder
-        auto drive = [&](dev_t dev, const std::string& path) -> Need& {
-            Need& n = need[dev];
-            if (n.path.empty()) {
-                n.path = path;
+        // A folder: its drive, nearest existing folder, and the missing folders up to it.
+        struct Place { dev_t dev = 0; std::string parent; std::vector<std::string> made; };
+        std::map<std::string, Place> parentOf;
+        auto drive = [&](dev_t dev, const std::string& path) -> Drive& {
+            Drive& d = drives[dev];
+            if (d.path.empty()) {
+                d.path = path;
                 struct statvfs vfs;
                 if ((h.statvfs ? h.statvfs(path.c_str(), &vfs) : ::statvfs(path.c_str(), &vfs)) == 0) {
-                    n.known = true;
-                    if (vfs.f_bsize) n.cluster = (uint64_t)vfs.f_bsize;
-                    n.avail = (uint64_t)vfs.f_bavail * (uint64_t)vfs.f_frsize;
-                    n.want = 8ull * 1024 * 1024;
+                    d.known = true;
+                    if (vfs.f_bsize) d.cluster = (uint64_t)vfs.f_bsize;
+                    d.avail = (uint64_t)vfs.f_bavail * (uint64_t)vfs.f_frsize;
                 }
             }
-            return n;
+            return d;
         };
-        // The drive a new folder lands on, its missing parents counted a cluster each.
-        auto place = [&](const std::string& dirPath) -> std::map<std::string, std::pair<dev_t, std::string>>::iterator {
+        auto placeOf = [&](const std::string& dirPath) -> const Place& {
             auto pit = parentOf.find(dirPath);
-            if (pit != parentOf.end()) return pit;
+            if (pit != parentOf.end()) return pit->second;
+            Place pl;
             std::string dir = dirPath;
-            std::vector<std::string> made;
             struct stat dirSt{};
             while (dir.size() > 1 && stat(dir.c_str(), &dirSt) != 0) {
-                made.push_back(dir);
+                pl.made.push_back(dir);
                 dir = dirOf(dir);
             }
-            pit = parentOf.emplace(dirPath, std::make_pair(dirSt.st_dev, dir)).first;
-            if (dir.size() > 1) {
-                Need& n = drive(dirSt.st_dev, dir);
-                for (const auto& m : made) if (newDirs.insert(m).second) n.want += n.cluster;
-            }
-            return pit;
+            pl.dev = dirSt.st_dev;
+            pl.parent = dir;
+            return parentOf.emplace(dirPath, std::move(pl)).first->second;
         };
-        size_t seen = 0;
-        for (const auto& it : items) {
-            if ((++seen & 255) == 0 && cancelled()) break;
-            const Pair& pr = pairs[it.pair];
-            if (!pr.merged.empty() && std::find(pr.merged.begin(), pr.merged.end(), it.rel) != pr.merged.end()) continue;
-            const std::string src = join(srcReal[it.pair], it.rel);
-            const std::string dst = join(canonDst[it.pair], it.rel);
-            if (!counted.insert(dst).second) continue;   // another pair of the job writes it already
-            struct stat sst, dstSt;
-            if (lstat(src.c_str(), &sst) != 0) continue;
-            const bool exists = lstat(dst.c_str(), &dstSt) == 0;
-            if (exists && !pr.overwrite && (pr.move || !pr.replaceOlder || sst.st_mtime <= dstSt.st_mtime)) continue;
-            auto pit = place(dirOf(dst));
-            if (pit->second.second.size() <= 1) continue;
-            Need& n = drive(pit->second.first, pit->second.second);
-            if (!n.known) continue;
-            const uint64_t size = ((uint64_t)sst.st_size + n.cluster - 1) / n.cluster * n.cluster;
-            if (exists && S_ISREG(dstSt.st_mode)) {
-                const uint64_t old = ((uint64_t)dstSt.st_size + n.cluster - 1) / n.cluster * n.cluster;
-                if (size > old) n.want += size - old;
-                n.peak = std::max(n.peak, size);
-            } else {
-                n.want += size;
-            }
-        }
-        for (const auto& ed : emptyDirs) place(join(canonDst[ed.first], ed.second));
-        for (auto& kv : need) kv.second.want += kv.second.peak;
+        // Each part of the job: the whole job, or each group in order (groupsApart).
+        std::vector<int> parts;
+        std::map<int, std::vector<size_t>> partItems, partDirs;
+        auto partOf = [&](size_t pi) { return h.groupsApart ? pairs[pi].group : 0; };
+        for (size_t i = 0; i < pairs.size(); i++)
+            if (std::find(parts.begin(), parts.end(), partOf(i)) == parts.end()) parts.push_back(partOf(i));
+        for (size_t i = 0; i < items.size(); i++) partItems[partOf(items[i].pair)].push_back(i);
+        for (size_t i = 0; i < emptyDirs.size(); i++) partDirs[partOf(emptyDirs[i].first)].push_back(i);
         std::string problem;
-        for (const auto& kv : need) {
-            const Need& n = kv.second;
-            if (!n.known) continue;
-            ALOGI("ps3menu: copy: %s needs %llu bytes, %llu free", n.path.c_str(),
-                  (unsigned long long)n.want, (unsigned long long)n.avail);
-            if (n.want > n.avail) {
+        std::vector<GroupProblem> noRoom;
+        size_t seen = 0;
+        for (int part : parts) {
+            std::map<dev_t, Need> need;
+            std::set<std::string> dirs, files;   // this part's new folders, and the files it writes
+            // The drive a new folder lands on, its missing parents counted a cluster each.
+            auto place = [&](const std::string& dirPath) -> const Place& {
+                const Place& pl = placeOf(dirPath);
+                if (pl.parent.size() > 1) {
+                    const Drive& d = drive(pl.dev, pl.parent);
+                    Need& n = need[pl.dev];
+                    for (const auto& m : pl.made)
+                        if (!newDirs.count(m) && dirs.insert(m).second) n.want += d.cluster;
+                }
+                return pl;
+            };
+            for (size_t ii : partItems[part]) {
+                if ((++seen & 255) == 0 && cancelled()) break;
+                const Item& it = items[ii];
+                const Pair& pr = pairs[it.pair];
+                if (!pr.merged.empty() && std::find(pr.merged.begin(), pr.merged.end(), it.rel) != pr.merged.end()) continue;
+                const std::string src = join(srcReal[it.pair], it.rel);
+                const std::string dst = join(canonDst[it.pair], it.rel);
+                if (counted.count(dst) || !files.insert(dst).second) continue;   // another pair of the job writes it already
+                struct stat sst, dstSt;
+                if (lstat(src.c_str(), &sst) != 0) continue;
+                const bool exists = lstat(dst.c_str(), &dstSt) == 0;
+                if (exists && !pr.overwrite && (pr.move || !pr.replaceOlder || sst.st_mtime <= dstSt.st_mtime)) continue;
+                const Place& pl = place(dirOf(dst));
+                if (pl.parent.size() <= 1) continue;
+                const Drive& d = drive(pl.dev, pl.parent);
+                if (!d.known) continue;
+                Need& n = need[pl.dev];
+                const uint64_t size = ((uint64_t)sst.st_size + d.cluster - 1) / d.cluster * d.cluster;
+                if (exists && S_ISREG(dstSt.st_mode)) {
+                    const uint64_t old = ((uint64_t)dstSt.st_size + d.cluster - 1) / d.cluster * d.cluster;
+                    if (size > old) n.want += size - old;
+                    n.peak = std::max(n.peak, size);
+                } else {
+                    n.want += size;
+                }
+            }
+            for (size_t di : partDirs[part]) place(join(canonDst[emptyDirs[di].first], emptyDirs[di].second));
+            // With what the parts kept so far need on each drive.
+            GroupProblem lack;
+            for (const auto& kv : need) {
+                const Drive& d = drives[kv.first];
+                if (!d.known) continue;
+                const Need& t = total[kv.first];
+                const uint64_t want = 8ull * 1024 * 1024 + t.want + kv.second.want + std::max(t.peak, kv.second.peak);
+                if (want > d.avail) {
+                    // What it needs, and what the parts kept so far leave of the drive.
+                    const uint64_t kept = 8ull * 1024 * 1024 + t.want + t.peak;
+                    lack = {part, kGroupNoRoom, h.groupsApart ? kv.second.want + kv.second.peak : want,
+                            h.groupsApart ? d.avail - std::min(d.avail, kept) : d.avail};
+                    if (h.groupsApart)
+                        ALOGI("ps3menu: copy: group %d: %s needs %llu bytes, %llu free", part, d.path.c_str(),
+                              (unsigned long long)want, (unsigned long long)d.avail);
+                    break;
+                }
+            }
+            if (lack.why && h.groupsApart) {
+                noRoom.push_back(lack);
+                continue;
+            }
+            if (lack.why) {
                 char buf[256];
                 snprintf(buf, sizeof(buf), trDyn("Not enough space: %s needed, %s free. Nothing was copied."),
-                         sizeText(n.want).c_str(), sizeText(n.avail).c_str());
+                         sizeText(lack.need).c_str(), sizeText(lack.avail).c_str());
                 problem = buf;
-                break;
             }
+            for (const auto& kv : need) {
+                total[kv.first].want += kv.second.want;
+                total[kv.first].peak = std::max(total[kv.first].peak, kv.second.peak);
+            }
+            newDirs.insert(dirs.begin(), dirs.end());
+            counted.insert(files.begin(), files.end());
         }
-        if (!problem.empty() || cancelled()) {   // nothing stopped or copied yet
+        for (const auto& kv : total) {
+            const Drive& d = drives[kv.first];
+            if (!d.known) continue;
+            ALOGI("ps3menu: copy: %s needs %llu bytes, %llu free", d.path.c_str(),
+                  (unsigned long long)(8ull * 1024 * 1024 + kv.second.want + kv.second.peak), (unsigned long long)d.avail);
+        }
+        if (!cancelled()) dropGroups(noRoom);
+        const bool noneLeft = h.groupsApart && pairs.empty() && !failedGroups.empty();
+        if (!problem.empty() || cancelled() || noneLeft) {   // nothing stopped or copied yet
             c.total = (int)items.size();
             if (!problem.empty()) {
                 c.fail++;
                 c.error = problem;
             }
+            if (noneLeft) {
+                c.fail += (int)failedGroups.size();
+                c.error = trDyn("Some files could not be copied.");
+                res.allGroupsOut = true;
+            }
+            res.failedGroups = failedGroups;
             report();
             return res;
         }
     }
 
     // The programs whose files move are closed first (they write their settings when they close).
-    if (h.stopPrograms && h.stopPrograms()) collect();
+    if (h.stopPrograms && h.stopPrograms()) {
+        collect();
+        if (h.groupsApart) dropGroups(unreadableGroups());
+    }
     c.total = (int)items.size();
+    c.bytesTotal = 0;
+    for (const auto& it : items) c.bytesTotal += it.size;
     if (missingRequired > 0) {
         c.fail += missingRequired;
         c.error = trDyn("The current folder is missing. Is the SD card in?");
@@ -611,6 +732,7 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
         c.error = trDyn("Some folders could not be read.");
     }
     report();
+    const std::string errorBefore = c.error;   // groupsApart: a group's failed copies are its problem below
     std::vector<std::string> madeDirs;   // folders this job made, for a move given back
     bool stopped = false;
     auto isMerged = [&](const Item& it) {
@@ -665,6 +787,13 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
         it.result = result;
         it.err = err;
     };
+    // The bytes done: what the copy threads wrote (their io's copied), and the files not copied
+    // (already there, merged or failed) whole once they are counted. Never past bytesTotal.
+    std::atomic<uint64_t> copiedBytes{0};
+    uint64_t passedBytes = 0;
+    auto bytesNow = [&]() {
+        return std::min<uint64_t>(c.bytesTotal, copiedBytes.load(std::memory_order_relaxed) + passedBytes);
+    };
     // Counted on this thread in the job's order, whatever order the copies end in, so the counts and
     // the error are the same at any thread count. true: the destination is full (the copy stops).
     auto count = [&](const Item& it) {
@@ -674,6 +803,8 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
         else if (it.result == 1) c.skip++;
         else if (it.result == 2) { c.fail++; if (c.error.empty()) c.error = trDyn("Some files could not be copied."); }
         if (full) c.error = trDyn("The destination is full. The copy stopped.");
+        if (it.result != 0) passedBytes += it.size;
+        c.bytesDone = bytesNow();
         report();
         return full;
     };
@@ -697,6 +828,7 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
         if (h.io.write) w.write = [&h](int fd, const void* b, size_t len) { return h.io.write(fd, b, len); };
         if (h.io.fsync) w.fsync = [&h](int fd) { return h.io.fsync(fd); };
         if (h.io.syncfs) w.syncfs = [&h](int fd) { return h.io.syncfs(fd); };
+        w.copied = &copiedBytes;
     }
     std::atomic<size_t> next{0};
     std::atomic<bool> halt{false};   // cancelled or a full destination: no new file is started
@@ -738,6 +870,8 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
             for (; counted < ready && !stopped; counted++) stopped = count(items[counted]);
             if (stopped || counted == n) break;
             if (cancelled()) { stopped = true; break; }
+            // A big file's bytes as it copies (looked at about every 100 ms).
+            if (const uint64_t b = bytesNow(); b != c.bytesDone) { c.bytesDone = b; report(); }
             const Item& cur = items[counted];   // the file being copied that the count waits on
             if (!isMerged(cur)) {
                 const std::string name = cur.rel.empty() ? nameOf(join(srcReal[cur.pair], cur.rel)) : cur.rel;
@@ -754,19 +888,53 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
         for (const auto& w : ios)
             if (w.noReplaceUnsupported) io->noReplaceUnsupported = true;
     }
+    // groupsApart: a group with a file that did not copy (or was not copied: the destination filled
+    // up) is left as it is; the others go on.
+    std::set<int> copyFailed;
+    auto groupOut = [&](int g) {
+        return copyFailed.count(g) > 0 || std::find(failedGroups.begin(), failedGroups.end(), g) != failedGroups.end();
+    };
+    // Of those, the ones that failed only because the destination filled up (a file that hit ENOSPC,
+    // or one never started after the copy halted on it): kGroupCardFull, so the summary says the card is full.
+    std::set<int> otherFailure;
+    const bool filledUp = std::any_of(items.begin(), items.end(), [](const Item& it) { return it.result == 2 && it.err == ENOSPC; });
+    if (h.groupsApart && !cancelled())
+        for (const auto& it : items)
+            if (it.result != 0 && it.result != 1 && it.result != 3 && it.result != 4) {
+                copyFailed.insert(pairs[it.pair].group);
+                const bool fullOnly = filledUp && (it.result == -1 || (it.result == 2 && it.err == ENOSPC));
+                if (!fullOnly) otherFailure.insert(pairs[it.pair].group);
+            }
     // Empty folders too: a program may count on one being there.
     for (const auto& ed : emptyDirs) {
-        if (stopped || cancelled()) break;
+        if (h.groupsApart ? cancelled() || groupOut(pairs[ed.first].group) : stopped || cancelled()) {
+            if (h.groupsApart) continue;
+            break;
+        }
         const std::string dst = join(pairs[ed.first].dst, ed.second);
         struct stat st;
         makeDirs(dst, &madeDirs);
         if (stat(dst.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) {
             c.fail++;
             if (c.error.empty()) c.error = trDyn("Some files could not be copied.");
+            if (h.groupsApart) {
+                copyFailed.insert(pairs[ed.first].group);
+                otherFailure.insert(pairs[ed.first].group);
+            }
             report();
         }
     }
-    bool clean = !cancelled() && c.fail == 0;
+    for (int g : copyFailed) {
+        const bool full = !otherFailure.count(g);
+        ALOGW("ps3menu: move: group %d did not copy%s; left as it is", g, full ? " (the destination filled up)" : "");
+        failedGroups.push_back(g);
+        res.problems.push_back({g, full ? kGroupCardFull : kGroupCopyFailed});
+    }
+    if (!copyFailed.empty()) c.error = errorBefore;
+    // groupsApart: clean while any group copied (the others are left as they were below).
+    const bool anyGroupLeft = std::any_of(pairs.begin(), pairs.end(), [&](const Pair& p) { return !groupOut(p.group); });
+    bool clean = !cancelled() && (h.groupsApart ? anyGroupLeft : c.fail == 0);
+    if (h.groupsApart && !cancelled() && !anyGroupLeft) res.allGroupsOut = true;
     const bool anyMove = std::any_of(pairs.begin(), pairs.end(), [](const Pair& p) { return p.move; });
     if (clean && anyMove) {
         // Everything copied on its drive before any original goes: one flush per destination drive,
@@ -790,7 +958,6 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
     // group whose program could not be pointed at it stay where they were). Once that starts the
     // job can no longer be cancelled.
     std::vector<Conflict> conflicts;
-    std::vector<int> failedGroups;
     bool backupFailed = false, dstMissing = false;
     if (anyMove && !clean) {
         // Cancelled or failed: the card gets back what it had (the files and folders this job made there).
@@ -809,9 +976,14 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
             srcReal[i] = realParent(pairs[i].src);
         };
         for (int g : groups) {
+            if (groupOut(g)) continue;   // groupsApart: left as it is
             c.status = trDyn("Updating settings...");
             report();
-            if (h.relocate && !h.relocate(g)) { failedGroups.push_back(g); continue; }
+            if (h.relocate && !h.relocate(g)) {
+                failedGroups.push_back(g);
+                res.problems.push_back({g, kGroupNotSet});
+                continue;
+            }
             // A folder its program has no setting for: set aside (emptied below like any original) and
             // replaced by a link to its copy. Any of the group's links failing puts them all back.
             std::vector<std::pair<size_t, std::string>> linked;   // pair, its original's own path
@@ -830,6 +1002,7 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
                     relink(l.first);
                 }
                 failedGroups.push_back(g);
+                res.problems.push_back({g, kGroupNotSet});
             }
         }
         auto failed = [&](int group) { return std::find(failedGroups.begin(), failedGroups.end(), group) != failedGroups.end(); };
@@ -837,9 +1010,18 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
         // would keep it over newer originals.
         for (const auto& it : items)
             if (it.created && failed(pairs[it.pair].group)) unlink(join(pairs[it.pair].dst, it.rel).c_str());
+        if (h.groupsApart) {   // and the folders it made for it, once empty (never a folder a group kept uses)
+            auto inGroups = [&](const std::string& d, bool out) {
+                return std::any_of(pairs.begin(), pairs.end(), [&](const Pair& p) {
+                    return failed(p.group) == out && (d == p.dst || under(d, p.dst) || under(p.dst, d));
+                });
+            };
+            for (auto d = madeDirs.rbegin(); d != madeDirs.rend(); ++d)
+                if (inGroups(*d, true) && !inGroups(*d, false)) rmdir(d->c_str());
+        }
         c.status = trDyn("Removing moved files...");
         report();
-        sync();   // the settings and links just changed (the copies were flushed above)
+        if (h.syncAll) h.syncAll(); else sync();   // the settings and links just changed (the copies were flushed above)
         auto skipped = [&](const Pair& pr) { return !pr.move || failed(pr.group); };
         std::set<std::string> written;   // what this job put on the card
         for (const auto& it : items)
@@ -924,7 +1106,8 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
     }
     if (!failedGroups.empty()) {
         c.fail += (int)failedGroups.size();
-        if (c.error.empty()) c.error = trDyn("Some programs could not be set to use the microSD card.");
+        // groupsApart: problems says which, and why.
+        if (c.error.empty() && !h.groupsApart) c.error = trDyn("Some programs could not be set to use the microSD card.");
     }
     if (backupFailed || dstMissing) {
         c.fail++;

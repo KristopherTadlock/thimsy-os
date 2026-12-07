@@ -26,7 +26,9 @@
 //
 // A shutdown is under way once PhoneWindowManager or Nano starts one (sys.gammaos.shutdown_started,
 // set before the game is saved and closed, which can take a while), or init has been asked for one.
-// The 60 s count from then, so a slow but working shutdown is left to finish.
+// The 60 s count from then, so a slow but working shutdown is left to finish. Every hold's shutdown
+// (theirs and this one's) sets sys.gammaos.power_hold=1 first, so the display service's crash guard
+// does not take it for a clean end (init.rc, GammaosScreenArrangement.CLEAN_END_FILE).
 //
 // It reads the key's state from the kernel (EVIOCGKEY) rather than its events, so it still sees the
 // key while Nano grabs the device. It keeps running through the shutdown (init's "shutdown
@@ -217,6 +219,8 @@ int main() {
                 continue;
             }
             ALOGE("power held 12 s and no shutdown under way: asking init");
+            // Not a clean end for the display service's crash guard (init.rc, CLEAN_END_FILE).
+            android::base::SetProperty("sys.gammaos.power_hold", "1");
             android::base::SetProperty("sys.powerctl", "shutdown,powerkey");
             underwaySince = now;
         }

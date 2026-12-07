@@ -54,6 +54,9 @@ struct QueueJob {
     std::string ssUser, ssPass, tgdbKey;
     PlatformIds plat;
     bool wantBox = true, wantFan = true;   // false: the game has art; fetch only missing extras
+    // Overwrite off and no metadata for the game in Nano's index or its ES-DE gamelist
+    // (metadataMissing): it is looked up even when its art and extra media are all there.
+    bool needMeta = false;
     std::vector<ExtraMediaJob> extras;     // type and stem
     // A copy of an extra already counts under haveDirs[i] + <subdir>/ + haveNames[k] (none: overwrite).
     std::vector<std::string> haveDirs, haveNames;
@@ -123,6 +126,9 @@ bool writeProgress(const Progress& p);
 bool readProgress(Progress* p);
 
 // One finished game. extrasOnly: the job fetched only extra media, keeping the entry's art.
+// artOnly: no lookup (the game had what the scrape wants: only the art already at its ES-DE names,
+// kept), or a lookup the service answered "not found" (notFound). A home adds that to the game's
+// entry and keeps the rest of it.
 struct Result {
     std::string rom;
     std::string box, fan, title, scraper;
@@ -133,6 +139,14 @@ struct Result {
     std::vector<std::string> extrasWritten;
     int kept = 0;          // ScrapeOutcome::kept
     bool force = false;    // the job replaced what was there (Overwrite, or one game on request)
+    bool artOnly = false;
+    bool matched = false;    // the service knew the game (ScrapeOutcome::matched), title or not
+    bool notFound = false;   // the service (scraper) said it does not know the game (rememberNotFound)
+    // With notFound, what the lookup was asked with (LookupAsk): the search name ("" = the file
+    // name), the platform id, and the ROM file's romStamp.
+    std::string query;
+    int plat = 0;
+    std::string file;
 };
 
 std::string resultLine(const Result& r);   // no newline
@@ -147,6 +161,10 @@ bool extraMediaPresent(const QueueJob& j, int type);
 
 // tools/android-games marks its icons, which are not scraped media.
 bool isAndroidGamesIcon(const std::string& path);
+
+// A ROM file's size and change time ("<bytes>-<mtime>"; "" = not readable): another file at the
+// same name asks a service again about a game it did not know (LookupAsk::file).
+std::string romStamp(const std::string& path);
 
 // 1 on a device with about 1 GB of RAM or less, else kMaxScrapeThreads.
 int scrapeThreadCap();

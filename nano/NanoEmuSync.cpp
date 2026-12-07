@@ -10,6 +10,14 @@
 // other side (a file deleted on one side is deleted on the other); changed on both, or never synced
 // on this card (a reinstall, another card), the card's copy wins. So the card is the master: a file
 // edited on it is what the emulator gets, and a reinstalled Thimsy gets its settings back from it.
+// ScummVM's scummvm.ini holds your games too: when the card's copy wins over a ScummVM copy that
+// changed as well (or was never synced on this card, and is not another card's), the games only
+// ScummVM's copy has are kept. WatermelonDS's layouts likewise keep the ones only its copy has;
+// where the card's version of one goes over WatermelonDS's, its copy as it was goes beside the
+// card's as a .bak (an old card copy of a layout would otherwise undo what was made since). A card
+// copy that is not a JSON list never goes over WatermelonDS's: its copy goes to the card instead,
+// and the card's is kept as the .bak. A .bak holding something else is never written over: the
+// next copy gets a dated name beside it (.bak-<YYYYMMDD-HHMMSS>, sdadopt::keepName).
 // What looks like a mass deletion (an emulator installed again, a card folder deleted or unreadable)
 // is taken as never synced, so what is left is copied back rather than deleted; an app copy another
 // card's sync wrote, unchanged since, gives way to this card's.
@@ -26,6 +34,7 @@
 #include <cctype>
 #include <cstdlib>
 #include <cstring>
+#include <set>
 
 namespace android {
 namespace emusync {
@@ -39,12 +48,17 @@ const std::vector<Item>& items() {
         {"dolphin", "org.dolphinemu.dolphinemu", false, "shared_prefs", {}},
         {"armsx2", "com.armsx2", false, "shared_prefs", {}},
         {"scummvm", "org.scummvm.scummvm", false, "shared_prefs", {}},
-        {"scummvm", "org.scummvm.scummvm", false, "files/scummvm.ini", {}},   // settings, games, key maps
+        {"scummvm", "org.scummvm.scummvm", false, "files/scummvm.ini", {}, false, true},   // settings, games, key maps
         {"vita3k", "org.vita3k.emulator", false, "shared_prefs", {}},
         {"vita3k", "org.vita3k.emulator", true, "config.yml", {}},
         {"azahar", "org.azahar_emu.azahar", false, "shared_prefs", {}},   // its Android settings and button maps
         {"watermelonds", "me.magnum.melondualds", false, "shared_prefs", {}},
         {"watermelonds", "me.magnum.melondualds", false, "files/controller_config.json", {}},
+        // Its layouts (a copy for each screen size). Not files/backgrounds.json: each background's
+        // image is a document only this install may read, so after a reinstall or on another device
+        // WatermelonDS would fail to open it (with Vulkan, at a game's start). Without the list, a
+        // layout's background id finds none, and it shows no background.
+        {"watermelonds", "me.magnum.melondualds", false, "files/layouts.json", {}, false, false, true},
         {"seedlessds", "com.seedlessds.app", false, "shared_prefs", {}},   // settings, keymap.xml
         // Its saves and states move with the move when kept here (emulator_config/seedlessds).
         {"seedlessds", "com.seedlessds.app", false, "files/SeedlessDS/user", {"backup", "savestates"}},
@@ -75,6 +89,99 @@ bool skipFile(const std::string& n) {
         || starts("WebViewChromiumPrefs"))
         return true;
     return n.empty() || n[0] == '.' || ends(".bak") || ends(".nanotmp") || ends(".tmp") || ends("~");
+}
+
+const std::vector<LocalKey>& localKeys() {
+    static const std::vector<LocalKey> kKeys = {
+        {"org.dolphinemu.dolphinemu", "shared_prefs/org.dolphinemu.dolphinemu_preferences.xml", "sysDirectoryVersion",
+         "files/Sys/GC/font_western.bin"},
+    };
+    return kKeys;
+}
+
+bool hasLocalKeys(const std::string& pkg, const std::string& rel) {
+    for (const auto& k : localKeys()) if (pkg == k.pkg && rel == k.rel) return true;
+    return false;
+}
+
+namespace {
+
+// Where the entry named key is in SharedPreferences text, its line included when it is alone on it:
+// [from, to), or npos. <string name="key">..</string>, <int name="key" value=".." />, any element.
+std::pair<size_t, size_t> prefsEntry(const std::string& t, const std::string& key) {
+    const size_t npos = std::string::npos;
+    const std::string attr = "name=\"" + key + "\"";
+    for (size_t at = t.find(attr); at != npos; at = t.find(attr, at + 1)) {
+        const size_t open = t.rfind('<', at);
+        if (open == npos || t.find('>', open) < at || t.compare(open, 2, "</") == 0) continue;
+        if (t[at - 1] != ' ' && t[at - 1] != '\t') continue;   // another attribute's tail ("xname=")
+        const size_t gt = t.find('>', at);
+        if (gt == npos) return {npos, npos};
+        size_t end = gt + 1;
+        if (t[gt - 1] != '/') {   // <tag ...>value</tag>
+            size_t sp = open + 1;
+            while (sp < t.size() && (isalnum((unsigned char)t[sp]) || t[sp] == '-')) sp++;
+            const std::string close = "</" + t.substr(open + 1, sp - open - 1) + ">";
+            const size_t c = t.find(close, gt);
+            if (c == npos) return {npos, npos};
+            end = c + close.size();
+        }
+        size_t from = open;
+        while (from > 0 && (t[from - 1] == ' ' || t[from - 1] == '\t')) from--;
+        size_t to = end;
+        while (to < t.size() && (t[to] == ' ' || t[to] == '\t' || t[to] == '\r')) to++;
+        if ((from == 0 || t[from - 1] == '\n') && (to == t.size() || t[to] == '\n'))   // alone on its line
+            return {from, to < t.size() ? to + 1 : to};
+        return {open, end};
+    }
+    return {npos, npos};
+}
+
+}  // namespace
+
+std::string dropLocalKeys(const std::string& pkg, const std::string& rel, const std::string& text) {
+    std::string t = text;
+    for (const auto& k : localKeys()) {
+        if (pkg != k.pkg || rel != k.rel) continue;
+        for (int guard = 0; guard < 16; guard++) {
+            const auto e = prefsEntry(t, k.key);
+            if (e.first == std::string::npos) break;
+            t.erase(e.first, e.second - e.first);
+        }
+    }
+    return t;
+}
+
+std::string keepLocalKeys(const std::string& pkg, const std::string& rel, const std::string& text, const std::string& appText) {
+    std::string t = dropLocalKeys(pkg, rel, text);
+    for (const auto& k : localKeys()) {
+        if (pkg != k.pkg || rel != k.rel) continue;
+        const auto e = prefsEntry(appText, k.key);
+        const size_t close = t.rfind("</map>");
+        if (e.first == std::string::npos || close == std::string::npos) continue;
+        std::string entry = appText.substr(e.first, e.second - e.first);
+        // Its own line, indented as SharedPreferences writes it, before </map>.
+        size_t ls = close;
+        while (ls > 0 && (t[ls - 1] == ' ' || t[ls - 1] == '\t')) ls--;
+        if (ls == 0 || t[ls - 1] != '\n') {   // </map> after other text on its line: kept as found
+            t.insert(close, entry);
+            continue;
+        }
+        if (entry.empty() || entry.back() != '\n') {
+            const size_t s = entry.find_first_not_of(" \t");
+            entry = "    " + entry.substr(s == std::string::npos ? 0 : s) + (ls >= 2 && t[ls - 2] == '\r' ? "\r\n" : "\n");
+        }
+        t.insert(ls, entry);
+    }
+    return t;
+}
+
+bool staleLocalKey(const std::string& pkg, const std::string& rel, const std::string& text,
+                   const std::function<bool(const std::string&)>& exists) {
+    for (const auto& k : localKeys())
+        if (pkg == k.pkg && rel == k.rel && prefsEntry(text, k.key).first != std::string::npos && !exists(k.needs))
+            return true;
+    return false;
 }
 
 Act decide(bool haveBase, int64_t baseApp, int64_t baseCard, int64_t app, int64_t card, bool preferApp) {
@@ -129,14 +236,56 @@ uint64_t hash(const std::string& data) {   // FNV-1a
 static bool isHex(char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'); }
 
 bool isVolumeId(const std::string& s) {
-    if (s.size() == 9) {
-        for (size_t i = 0; i < 9; i++)
-            if (i == 4 ? s[i] != '-' : !isHex(s[i])) return false;
-        return true;
-    }
-    if (s.size() != 32) return false;
-    for (char c : s) if (!isHex(c)) return false;
+    // Where each '-' goes: XXXX-XXXX, or a UUID's 8-4-4-4-12 (the Cube's card); 32 hex digits have none.
+    static const char kShort[] = "xxxx-xxxx", kUuid[] = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx";
+    const char* form = s.size() == 9 ? kShort : s.size() == 36 ? kUuid : nullptr;
+    if (!form && s.size() != 32) return false;
+    for (size_t i = 0; i < s.size(); i++)
+        if ((form && form[i] == '-') ? s[i] != '-' : !isHex(s[i])) return false;
     return true;
+}
+
+// The card's id and the rest of path when path starts with prefix and a volume id.
+static bool cardSplit(const std::string& path, const std::string& prefix, std::string* id, std::string* rest) {
+    if (path.compare(0, prefix.size(), prefix) != 0) return false;
+    const size_t end = path.find('/', prefix.size());
+    const std::string vol = path.substr(prefix.size(), end == std::string::npos ? std::string::npos : end - prefix.size());
+    if (!isVolumeId(vol)) return false;
+    *id = vol;
+    *rest = end == std::string::npos ? std::string() : path.substr(end);
+    return true;
+}
+
+static const char kStorageDir[] = "/storage/", kMediaRwDir[] = "/mnt/media_rw/";
+
+std::string cardVolume(const std::string& path) {
+    std::string id, rest;
+    return cardSplit(path, kStorageDir, &id, &rest) || cardSplit(path, kMediaRwDir, &id, &rest) ? id : std::string();
+}
+
+std::string storageForm(const std::string& path) {
+    std::string id, rest;
+    return cardSplit(path, kMediaRwDir, &id, &rest) ? kStorageDir + id + rest : path;
+}
+
+std::string linkForm(const std::string& path, bool direct) {
+    const std::string s = storageForm(path);
+    std::string id, rest;
+    if (!direct || !cardSplit(s, kStorageDir, &id, &rest)) return s;
+    return kMediaRwDir + id + rest;
+}
+
+int cardGroupsFrom(const std::string& value) {
+    if (value == "1") return 1;
+    if (value == "0") return 0;
+    return -1;
+}
+
+std::string linkFormFor(const std::string& path, bool cardDirect, int groups, const std::string& current) {
+    bool direct = cardDirect && groups == 1;
+    if (groups < 0 && !current.empty())
+        direct = cardDirect && current.compare(0, sizeof kMediaRwDir - 1, kMediaRwDir) == 0;
+    return linkForm(path, direct);
 }
 
 std::string repoint(const std::string& text, const std::string& id, const std::function<bool(const std::string&)>& absent) {
@@ -148,7 +297,7 @@ std::string repoint(const std::string& text, const std::string& id, const std::f
                            (at >= 3 && text[at - 3] == '%' && text[at - 2] == '2' && (text[at - 1] == 'F' || text[at - 1] == 'f'));
         if (!slash || !isHex(text[at])) continue;
         size_t end = at;
-        while (end < text.size() && (isHex(text[end]) || text[end] == '-') && end - at < 32) end++;
+        while (end < text.size() && (isHex(text[end]) || text[end] == '-') && end - at < 36) end++;
         const std::string vol = text.substr(at, end - at);
         if (!isVolumeId(vol) || vol == id) continue;
         bool follows = false;
@@ -194,6 +343,204 @@ std::vector<std::pair<std::string, std::string>> treeUris(const std::string& tex
         }
     }
     return out;
+}
+
+namespace {
+
+// A section of an ini file: its name and where it is, from the comments above its [name] line to
+// the next one's.
+struct IniSection {
+    std::string name;
+    size_t begin, end;
+};
+
+// The sections as ScummVM reads them: a line that starts with '[' (after a BOM, on the first line)
+// names one, up to the first ']'. The comment lines (#, ; or //) since the last setting are the
+// section's own, as ScummVM keeps them: they go with it.
+std::vector<IniSection> iniSections(const std::string& t) {
+    std::vector<IniSection> out;
+    size_t comments = std::string::npos;   // where the comments above the next line start
+    for (size_t p = 0; p < t.size();) {
+        const size_t nl = t.find('\n', p), next = nl == std::string::npos ? t.size() : nl + 1;
+        const size_t s = p == 0 && t.compare(0, 3, "\xEF\xBB\xBF") == 0 ? 3 : p;
+        const size_t close = s < next && t[s] == '[' ? t.find(']', s) : std::string::npos;
+        size_t c = s;
+        while (c < next && (t[c] == ' ' || t[c] == '\t' || t[c] == '\r' || t[c] == '\n')) c++;
+        if (close != std::string::npos && close < next) {
+            const size_t begin = comments == std::string::npos ? s : comments;
+            if (!out.empty()) out.back().end = begin;
+            out.push_back({t.substr(s + 1, close - s - 1), begin, t.size()});
+            comments = std::string::npos;
+        } else if (c < next && (t[c] == '#' || t[c] == ';' || t.compare(c, 2, "//") == 0)) {
+            if (comments == std::string::npos) comments = s;
+        } else if (c < next) {
+            comments = std::string::npos;   // a setting: the comments above it are its own
+        }
+        p = next;
+    }
+    return out;
+}
+
+std::string lowerAscii(std::string s) {
+    for (char& c : s) c = (char)tolower((unsigned char)c);
+    return s;
+}
+
+// JSON, read only as far as a merge by id needs: where each value ends.
+size_t jsonSkipSpace(const std::string& t, size_t p) {
+    while (p < t.size() && (t[p] == ' ' || t[p] == '\t' || t[p] == '\r' || t[p] == '\n')) p++;
+    return p;
+}
+
+// The end of the value at p (a string, an object or list with its brackets matched, a number or a
+// word), or npos when there is none.
+size_t jsonValueEnd(const std::string& t, size_t p) {
+    if (p >= t.size()) return std::string::npos;
+    if (t[p] == '"') {
+        for (size_t i = p + 1; i < t.size(); i++) {
+            if (t[i] == '\\') i++;
+            else if (t[i] == '"') return i + 1;
+        }
+        return std::string::npos;
+    }
+    if (t[p] == '{' || t[p] == '[') {
+        std::string open;   // the brackets not closed yet
+        for (size_t i = p; i < t.size(); i++) {
+            const char c = t[i];
+            if (c == '"') {
+                const size_t e = jsonValueEnd(t, i);
+                if (e == std::string::npos) return e;
+                i = e - 1;
+            } else if (c == '{' || c == '[') {
+                open += c;
+            } else if (c == '}' || c == ']') {
+                if (open.empty() || open.back() != (c == '}' ? '{' : '[')) return std::string::npos;
+                open.pop_back();
+                if (open.empty()) return i + 1;
+            }
+        }
+        return std::string::npos;
+    }
+    size_t e = p;
+    while (e < t.size() && !strchr(",]}: \t\r\n", t[e])) e++;
+    return e > p ? e : std::string::npos;
+}
+
+// The entries of the JSON list t is (spaces and a BOM around it aside): where each starts and ends,
+// and where the list's ']' is. false when t is not one list.
+bool jsonList(const std::string& t, std::vector<std::pair<size_t, size_t>>* items, size_t* close) {
+    size_t p = jsonSkipSpace(t, t.compare(0, 3, "\xEF\xBB\xBF") == 0 ? 3 : 0);
+    if (p >= t.size() || t[p] != '[') return false;
+    p = jsonSkipSpace(t, p + 1);
+    while (p < t.size() && t[p] != ']') {
+        const size_t e = jsonValueEnd(t, p);
+        if (e == std::string::npos) return false;
+        items->push_back({p, e});
+        p = jsonSkipSpace(t, e);
+        if (p < t.size() && t[p] == ',') {
+            p = jsonSkipSpace(t, p + 1);
+            if (p < t.size() && t[p] == ']') return false;   // a ',' with nothing after it
+        } else if (p < t.size() && t[p] != ']') {
+            return false;
+        }
+    }
+    if (p >= t.size()) return false;
+    *close = p;
+    return jsonSkipSpace(t, p + 1) == t.size();
+}
+
+// The "id" of the object t has at [b, e) (a string member at its top level), in lower case; "" when
+// it has none.
+std::string jsonId(const std::string& t, size_t b, size_t e) {
+    if (t[b] != '{') return std::string();
+    size_t p = jsonSkipSpace(t, b + 1);
+    while (p < e && t[p] == '"') {
+        const size_t keyEnd = jsonValueEnd(t, p);
+        if (keyEnd == std::string::npos || keyEnd > e) break;
+        const std::string key = t.substr(p + 1, keyEnd - p - 2);
+        p = jsonSkipSpace(t, keyEnd);
+        if (p >= e || t[p] != ':') break;
+        p = jsonSkipSpace(t, p + 1);
+        const size_t valueEnd = jsonValueEnd(t, p);
+        if (valueEnd == std::string::npos || valueEnd > e) break;
+        if (key == "id" && t[p] == '"') return lowerAscii(t.substr(p + 1, valueEnd - p - 2));
+        p = jsonSkipSpace(t, valueEnd);
+        if (p < e && t[p] == ',') p = jsonSkipSpace(t, p + 1);
+    }
+    return std::string();
+}
+
+}  // namespace
+
+std::string mergeGames(const std::string& card, const std::string& app) {
+    // ScummVM's own sections (its settings, key maps, cloud saves; __ ones are never saved): not games.
+    static const char* const kOwn[] = {"scummvm", "keymapper", "cloud"};
+    std::set<std::string> have;
+    for (const auto& s : iniSections(card)) have.insert(lowerAscii(s.name));
+    std::string out = card;
+    const char* eol = card.find("\r\n") != std::string::npos ? "\r\n" : "\n";
+    for (const auto& s : iniSections(app)) {
+        const std::string n = lowerAscii(s.name);
+        if (n.empty() || n.compare(0, 2, "__") == 0
+            || std::any_of(std::begin(kOwn), std::end(kOwn), [&](const char* o) { return n == o; })
+            || !have.insert(n).second)
+            continue;
+        if (!out.empty() && out.back() != '\n') out += eol;
+        out.append(app, s.begin, s.end - s.begin);
+    }
+    return out;
+}
+
+bool keepsAppGames(const Item& it, bool haveBase, int64_t baseApp, int64_t app, bool fromOtherCard) {
+    return it.games && app >= 0 && !fromOtherCard && (!haveBase || app != baseApp);
+}
+
+std::string mergeById(const std::string& card, const std::string& app, bool* replaced) {
+    if (replaced) *replaced = false;
+    std::vector<std::pair<size_t, size_t>> cardItems, appItems;
+    size_t cardClose = 0, appClose = 0;
+    if (!jsonList(card, &cardItems, &cardClose) || !jsonList(app, &appItems, &appClose)) {
+        if (replaced) *replaced = app != card;
+        return card;
+    }
+    std::map<std::string, std::string> byId;   // id -> the entry as written, the card's first
+    std::set<std::string> texts;                // every entry as written
+    for (const auto& c : cardItems) {
+        const std::string id = jsonId(card, c.first, c.second), text = card.substr(c.first, c.second - c.first);
+        if (!id.empty()) byId.emplace(id, text);
+        texts.insert(text);
+    }
+    std::string add;
+    for (const auto& a : appItems) {
+        const std::string id = jsonId(app, a.first, a.second), text = app.substr(a.first, a.second - a.first);
+        if (id.empty()) {
+            if (!texts.insert(text).second) continue;   // the same entry is there
+        } else {
+            auto have = byId.find(id);
+            if (have != byId.end()) {   // the card's (or an earlier one) is kept
+                if (have->second != text && replaced) *replaced = true;
+                continue;
+            }
+            byId.emplace(id, text);
+        }
+        if (!cardItems.empty() || !add.empty()) add += ",";
+        add += text;
+    }
+    return add.empty() ? card : card.substr(0, cardClose) + add + card.substr(cardClose);
+}
+
+bool keepsAppEntries(const Item& it, bool haveBase, int64_t baseApp, int64_t app, bool fromOtherCard) {
+    return it.byId && app >= 0 && !fromOtherCard && (!haveBase || app != baseApp);
+}
+
+bool isJsonList(const std::string& t) {
+    std::vector<std::pair<size_t, size_t>> items;
+    size_t close = 0;
+    return jsonList(t, &items, &close);
+}
+
+bool cardListBroken(const Item& it, const std::string& card, const std::string& app) {
+    return it.byId && !isJsonList(card) && isJsonList(app);
 }
 
 std::vector<size_t> unpackedTogether(const std::vector<int64_t>& mtimes, size_t minCount) {

@@ -106,6 +106,26 @@ TEST(DisplayTarget, DualScreenPanelBesideTheMonitor) {
     EXPECT_EQ(-1, e.second);
 }
 
+// The panel as dual screen mode's main screen: it is display 0 and Nano's target, with its touch;
+// the monitor beside it is the second screen, where Nano draws nothing.
+TEST(DisplayTarget, DualScreenPanelAsTheMainScreen) {
+    const Choice c = choose({panel(1, 0, 0), monitor(2, 1, 3)}, 0, true);
+    EXPECT_EQ(0, c.target);
+    EXPECT_FALSE(c.monitor);
+    EXPECT_EQ(-1, c.second);
+    EXPECT_EQ(1, c.secondMonitor);
+    // The monitor as the main screen: no second monitor.
+    EXPECT_EQ(-1, choose({panel(1, 0, 3), monitor(2, 1, 0)}, 0, true).secondMonitor);
+    // A monitor blanked or not yet reported is no second screen.
+    Display blanked = monitor(2, 1, 0);
+    blanked.layerStack = kBlankLayerStack;
+    EXPECT_EQ(-1, choose({panel(1, 0, 0), blanked}, 0, true).secondMonitor);
+    EXPECT_EQ(-1, choose({panel(1, 0, 0), monitor(2, 1, -1)}, 0, true).secondMonitor);
+    // Docked and mirror mode never have one: the monitor mirrors layer stack 0 or is switched off.
+    EXPECT_EQ(-1, choose({panel(1, 0, 0), monitor(2, 1, 3)}, 0).secondMonitor);
+    EXPECT_EQ(-1, choose({panel(1, 0, 0), monitor(2, 1, 0)}, 0, true).secondMonitor);
+}
+
 TEST(DisplayTarget, DualScreenWaitsForThePanel) {
     // Docked to dual: the monitor has layer stack 0 and the panel is still blanked.
     Display blanked = panel(1, 0, 0);
@@ -180,4 +200,41 @@ TEST(DisplayTarget, WhatIsAMonitor) {
     // Two panels: the second panel the composer calls external has no EDID.
     EXPECT_FALSE(isMonitor(true, true, false, true));
     EXPECT_TRUE(isMonitor(true, true, true, true));
+}
+
+TEST(DisplayTarget, PanelForADockNotice) {
+    // Docked, Nano's home on a monitor with the panel off: a notice asks for the panel.
+    EXPECT_TRUE(panelForNotice(true, true, true, true, false));
+    // Asked: the panel is the target now (panelsOff false). Nano keeps asking while the notice is up.
+    EXPECT_TRUE(panelForNotice(true, true, true, false, true));
+    // The notice closed or no longer true, a game or an app in front: no more.
+    EXPECT_FALSE(panelForNotice(false, true, true, false, true));
+    EXPECT_FALSE(panelForNotice(true, false, true, false, true));
+    EXPECT_FALSE(panelForNotice(true, false, true, true, false));
+    // The panel is on already (no monitor, Dual Screen, mirror mode): nothing to ask.
+    EXPECT_FALSE(panelForNotice(true, true, true, false, false));
+    EXPECT_FALSE(panelForNotice(true, true, false, true, false));
+    EXPECT_FALSE(panelForNotice(true, true, false, false, true));
+}
+
+TEST(DisplayTarget, ALaunchWaitsForTheArrangement) {
+    // review44 round 1: system_server arranges the screens up to a second after the ask changes.
+    // No monitor: nothing to wait for.
+    EXPECT_TRUE(arrangedAsAsked("docked", false, ""));
+    EXPECT_TRUE(arrangedAsAsked("docked", true, ""));
+    // Docked, a notice on the panel: mirror until the ask goes.
+    EXPECT_TRUE(arrangedAsAsked("docked", true, "mirror"));
+    EXPECT_FALSE(arrangedAsAsked("docked", true, "docked"));      // asked, not arranged yet
+    // The notice closed (or a launch gave the panel back): docked again, a second later.
+    EXPECT_FALSE(arrangedAsAsked("docked", false, "mirror"));
+    EXPECT_TRUE(arrangedAsAsked("docked", false, "docked"));
+    // An unknown or unset mode is docked, as system_server reads it.
+    EXPECT_TRUE(arrangedAsAsked("", false, "docked"));
+    EXPECT_TRUE(arrangedAsAsked("bogus", true, "mirror"));
+    // Dual Screen and mirror mode ignore the ask; a switch is waited for too.
+    EXPECT_TRUE(arrangedAsAsked("dual", true, "dual"));
+    EXPECT_TRUE(arrangedAsAsked("mirror", false, "mirror"));
+    EXPECT_FALSE(arrangedAsAsked("dual", false, "docked"));
+    EXPECT_FALSE(arrangedAsAsked("docked", false, "dual"));
+    EXPECT_GE(kArrangeWaitMs, 2000);   // longer than the mode watch's second
 }

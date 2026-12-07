@@ -65,6 +65,7 @@ static inline void nanoThreadNormalPriority() {
 #include "NanoAviDemux.h"
 #include "NanoScraper.h"
 #include "NanoScrapeQueue.h"
+#include "NanoScrapePlan.h"  // a game's "not found" note (ScrapeEntry::notFound)
 #include "NanoJson.h"
 #include "NanoEsdeTheme.h"
 #include "NanoSystemsHeal.h"
@@ -73,7 +74,15 @@ static inline void nanoThreadNormalPriority() {
 #include "NanoArchive.h"     // File Explorer archive browse / extract / compress
 #include "NanoBiosWorker.h"  // BIOS installer worker state
 #include "NanoFileJob.h"     // copy engine (folder copies, microSD moves)
+#include "NanoMoveGate.h"    // what waits while emulator files move
 #include "NanoMonitorMode.h" // a monitor's output modes (External Display > Output Resolution)
+#include "NanoConfirm.h"     // the No / Yes behind Close Game / Close App
+#include "NanoFocus.h"       // who has focus when the overlay is raised
+#include "NanoRescueShm.h"   // the heartbeat nano-rescue watches
+#include "NanoSuspendPlan.h" // what the overlay suspends
+#include "NanoPrompt.h"      // Nano mode's pop-ups: the request, the press rule, the layout
+#include "NanoHotkeyCombo.h" // the hotkey combo (Start + Select by default)
+#include "NanoUsbGuard.h"    // the USB link to a computer kept steady under a file transfer
 
 #include <ft2build.h>
 #include FT_FREETYPE_H
@@ -100,6 +109,7 @@ class SurfaceControl;
 class GraphicBuffer;
 struct NanoBmapUi;   // NanoMenuButtonMap.cpp
 namespace bmap { struct MenuFocus; }
+namespace typec { struct View; }   // NanoTypec.h
 
 // FrameFlag (the "something to draw" flag that wakes the render loop) is in NanoFrameFlag.h.
 
@@ -386,6 +396,7 @@ private:
     // re-apply the user's persisted performance mode on wake (NanoMenu.cpp).
     void nanoApplyPerfClock(const char* mode);   // run /vendor/bin/setclock_<mode>.sh (validated)
     void nanoRestorePerfClock();                 // re-apply persist.gammaos.performance_mode
+    void nanoScreenOffClock();                   // screen off: powersave, the user's mode while MTP is in use
     void handleUp();
     void handleDown();
     void handleLeft();
@@ -960,6 +971,7 @@ private:
     bool mOverlayPagesLocked = true;  // overlay RSS pinned by the startup mlockall; released by
                                       // munlockall once parked behind an app, then left reclaimable
                                       // (demand-faults from zram on raise; NOT re-locked - see overlayShow)
+    bool mOverlayGpuKept = false;     // the park kept the GPU working set (a roomy device): the raise rebuilds nothing
     bool mOverlayGpuParked = false;   // XMB GPU assets dropped while parked behind an app (overlayGpuPark);
                                       // rebuilt by overlayGpuUnpark on the next raise
     GLuint mParkedCatTex[7] = {};     // category icon handles at park time, so overlayGpuUnpark can point
@@ -1013,6 +1025,7 @@ private:
     void overlayHide();               // hide layer + drop_input=0
     bool mupenDirectIntent(const std::string& pkg, const std::string& romPath,
                            const std::string& contentUri, bool tabbed, std::string& out);
+    static bool overlayRoomy();       // 3 GB or more: the park keeps the XMB GPU working set
     void overlayGpuPark();            // drop the XMB GPU working set while an app is in front
     void overlayGpuUnpark();          // rebuild it (lazily where possible) before the overlay draws
     // A raise for the button map alone (qs_summon=3) leaves the XMB unread and unbuilt: on the T820
@@ -1102,6 +1115,7 @@ private:
     // panel's); otherwise the panel shows the theme's second screen.
     bool mDualPanel = false;
     uint64_t mDualPanelId = 0;     // its physical display id
+    bool mMonitorSecond = false;   // dual screen with the panel as main screen: the monitor is the second (followDisplay0)
     bool mUiOnPanel = false;
     bool panelsOff() const { return mTargetMonitor && !mDualPanel; }   // the panels are off for a monitor
     // The overlay is drawn over a running app, which shows through (not on the panel beside it).
@@ -1125,11 +1139,9 @@ private:
     int64_t mPanelStackCheckMs = 0;
     void renderPanelBackdrop();
     // An app on the panel in dual screen mode (Applications, Android Settings), beside the home or a
-    // game on the monitor. While it has the controller (focused) Nano reads only the Anbernic button,
-    // which hands the controller back and opens the Quick Menu over it.
+    // game on the monitor. It is for touch: the controller always stays on the main screen
+    // (dual_screen_43_plan.md 4.1).
     std::string mPanelApp;
-    bool mPanelAppFocused = false;
-    bool mPanelFnDown = false;
     int64_t mPanelAppWatchMs = 0;
     std::atomic<uint32_t> mPanelAppGoneGen{~0u};   // the launch (mPanelAppGen) whose app has gone
     std::atomic<int> mPanelAppGoneStreak{0};
@@ -1137,27 +1149,23 @@ private:
     std::atomic<bool> mPanelPollBusy{false};
     // always: on the built-in screen whatever the app's screen and the defaults say.
     bool panelLaunch(const std::string& pkg, bool settings = false, bool always = false);
-    // notice: a glow on the screen that takes the controller (sys.gammaos.nano.focus.notice).
-    void panelAppFocus(bool focused, bool notice = false);
     void panelAppClose();
+    void panelAppBack();                 // Second Screen App > Back
     void panelAppTick();
-    bool panelAppInputGate();
-    // Controller Screen, the screen chosen for each app and moving apps between the screens.
+    // The screen chosen for each app and moving apps between the screens.
     bool panelOpenWanted(const std::string& pkg);
     bool gameOnMonitor() const;
     void panelAppToMonitor();
     bool monitorAppToPanel();
     void openAppOnScreen(const std::string& pkg, bool panel);
     void screenSwap();                   // the Switch Screen hotkey
-    bool panelPinAllowed() const;
     void panelAppForget();
-    void screenSwapPoll();               // ... sent by PhoneWindowManager; a touch on the panel's app
+    void screenSwapPoll();               // ... sent by PhoneWindowManager
     void panelTouchSync();               // sys.gammaos.nano.touch_display
     // A property another process sets each time something happens (a new value each time).
     struct PropEdge { const char* name; const prop_info* pi = nullptr; uint32_t serial = 0; bool inited = false; };
     static bool propEdge(PropEdge& e);   // true once per change after the first read
     PropEdge mScreenSwapEdge{"sys.gammaos.nano.screen_swap"};
-    PropEdge mPanelTouchEdge{"sys.gammaos.nano.panel_touch"};
     bool screenPanelHas(const std::string& pkg);
     bool screenMonitorHas(const std::string& pkg);
     void screenChoiceSet(const std::string& pkg, int which);   // 0 default, 1 built-in screen, 2 monitor
@@ -1169,12 +1177,37 @@ private:
     std::map<std::string,std::string> mAppOrient; // package -> orientation override
     bool mAppOrientLoaded = false;
     int64_t mAppOrientStamp = -1;                 // nano_app_orient.json mtime (cross-process reload)
-    // Freeze/thaw the foreground app while the overlay is up (SIGSTOP/SIGCONT of
-    // its process group), so gameplay + audio pause and its GPU/CPU is freed -
-    // the real PS3 in-game XMB pauses the title. Gated by
-    // persist.gammaos.nano.overlay.pause (default on); the frozen window keeps
-    // its last frame for SurfaceFlinger to blur.
+    // Suspend / resume the app with focus while the overlay is up (PLAN.md section 1): Android's own
+    // freeze (binder, then cgroup v2) through system_server's thimsy_app_control, a drastic-nano
+    // session through its cgroup. Gameplay and audio pause and its GPU work leaves the queue. Gated by
+    // persist.gammaos.nano.overlay.pause (default on).
     void overlayPauseApp(bool pause);
+    nanosuspend::Target overlaySuspendTarget() const;
+    void overlayForgetSuspend();
+    // Thaw the app before an action it must run for (its ESC save and quit, an orientation, a move).
+    bool overlayEnsureAppRunning(int timeoutMs);
+    // Who has focus for this raise (NanoFocus.h); launcherRaise: the overlay rises as the home.
+    nanofocus::Focus overlayResolveFocus(bool launcherRaise, int* nativePid);
+    bool romLaunchActive() const;
+    nanofocus::Focus mRaiseFocus;     // this raise's focus (the Close row, the suspend, Close)
+    int mRaiseNativePid = 0;          // the drastic-nano pid while it has focus
+    bool mRaiseSuspended = false;     // this raise suspended mRaiseFocus
+    bool mPspLifecyclePaused = false; // the PSP clock's NanoPauseActivity pause was sent
+    // Close Game / Close App (PLAN.md section 2): the confirmation (No first), its answer, and Yes.
+    static constexpr int kDlgCloseApp = 73;   // its dialog theme key
+    nanoconfirm::Confirm mCloseConfirm;
+    void overlayOpenCloseConfirm();
+    void overlayCloseConfirmAnswered(int sel);
+    void overlayCloseFocusedApp();
+    std::string overlayLaunchedRomPath() const;
+    std::string overlayGameListName(const std::string& rom) const;
+    // The shared heartbeat (NanoRescueShm.h) and the raise's timing (PLAN.md sections 3.2, 4.2).
+    nanorescue::OverlayHeartbeat* mHb = nullptr;
+    int64_t mRaiseStartMs = 0;
+    bool mRaiseFirstFrameLogged = false;
+    void overlaySetUclampMin(int value);
+    void overlayInjectGpuStall();
+    void overlayHeartbeatInit();
     // Freeze App Under Clock: SIGSTOP (freeze=true) / SIGCONT (freeze=false) the over-app game in
     // place while the slide clock is open, via the crash-safe overlaySignalPackage. Async.
     void pspClockFreezeApp(bool freeze);
@@ -1196,7 +1229,14 @@ private:
     // detects the new app's exit and raises the overlay launcher again. Runs the
     // exit+launch on a detached thread so the overlay keeps animating; overlayPoll
     // dismisses onto the new app once it resumes.
-    void overlayLaunchCommand(const std::string& pkg, const std::string& amCmd);
+    // game: a game, which waits for any move of emulator files (overlayLaunchWaits).
+    // arcadeCore, arcadeRom: a RetroArch game's core (.so) and ROM, for Thimsy's arcade remap
+    // (nanohotkeys::arcadeRemap), which the worker runs once the app under the overlay is closed and
+    // before the am start: never while RetroArch still runs, or a switch from one RetroArch game to
+    // an arcade game would always find it running and skip.
+    void overlayLaunchCommand(const std::string& pkg, const std::string& amCmd, bool game = false,
+                              const std::string& arcadeCore = std::string(),
+                              const std::string& arcadeRom = std::string());
     void overlayCloseRunningApp(const std::string& old, const std::string& next = "");   // ESC + wait / force-stop the app under the overlay
     // Launch the currently selected XMB game/ROM from the overlay (resolves the
     // emulator package for the selected system/recent entry, then reuses
@@ -1228,6 +1268,7 @@ private:
     // overlay layer up (occluding the dying old app / blank) until the new app is
     // resumed, so the user never sees the old frame or black between the two.
     bool mOverlayLaunchPending = false;
+    bool mOverlayCloseKilling = false;   // Close set sys.gammaos.nano.killing (overlayCloseFocusedApp)
     std::string mOverlayLaunchTarget;
     int64_t mOverlayLaunchStartMs = 0;
     int64_t mOverlayLaunchLastCheckMs = 0;
@@ -2033,12 +2074,25 @@ private:
     int64_t mAnbernicHomeDownMs = 0;
     void functionHomeTick();
     void functionHomeHeld();
-    // Start and Select act when they are let go, so both pressed together can open the Quick Menu.
-    bool mSsHeld[2] = {false, false};   // Start, Select: down, with the press held back
-    int mSsFd[2] = {-1, -1};            // the input device each was pressed on
+    // Start and Select, and the hotkey combo's buttons, act when they are let go, so a pair pressed
+    // together can open the Quick Menu: Start + Select always, and the hotkey combo too when it is
+    // another pair (hotkey_combo_plan.md 6.3). Buttons by hkcombo::kButtons index.
+    bool mPairHeld[hkcombo::kButtonCount] = {};      // down, with the press held back
+    int mPairFd[hkcombo::kButtonCount] = {-1, -1, -1, -1};   // the input device each was pressed on
     std::set<int> mInputResync;         // devices whose queue overflowed: skipping to the next SYN_REPORT
-    bool mSsChord = false;              // both were down together
-    bool mSsUsed = false;               // another key went down while one was held: neither acts
+    struct ButtonPair {
+        int a = -1, b = -1;             // its buttons; -1: no such pair now
+        bool chord = false;             // both were down together
+        bool used = false;              // another key went down while one was held: neither acts
+        bool has(int i) const { return a >= 0 && (a == i || b == i); }
+        int partner(int i) const { return a == i ? b : a; }
+    };
+    ButtonPair mPairs[2];               // Start + Select, and the hotkey combo when it is another pair
+    void pairsRefresh();
+    bool pairLive(int i) const { return mPairs[0].has(i) || mPairs[1].has(i); }
+    bool pairAnyHeld() const;
+    void pairMarkUsed(int except);      // another key went down: every pair with a held button (but one with button `except`)
+    void pairHeldReset() { for (bool& h : mPairHeld) h = false; }
     // Back acts when it is let go, so a Back that becomes a chord or a hold never also goes back.
     bool mBackHeld = false;             // down, with the press held back
     bool mBackUsed = false;             // another key went down while it was held
@@ -2057,7 +2111,7 @@ private:
     std::deque<ReplayKey> mKeyReplay;   // held-back key events to handle now
     bool mKeyReplaying = false;
     bool mKeyReplayTouch = false;   // the event being handled is a tapped prompt's button
-    bool startSelectKey(uint16_t code, int32_t value);
+    bool pairButtonKey(uint16_t code, int32_t value);
     bool backKey(int32_t value);
     void ssReleaseTaken(const ::input_event& ev);
     void inputEventsLost(int fd);
@@ -2765,14 +2819,24 @@ private:
     // watchdog must skip its stall check or it would abort the whole process (which
     // also kills background music) on every power-button sleep.
     std::atomic<bool> mInDrmSleep{false};
-    // Idle sleep after the Android Screen Timeout (Settings.System screen_off_timeout).
-    // PowerManager pins the panel on while the nano menu is visible (menu_active: the
-    // framework never sees nano's pad input), so nano times the idle itself, the boot
-    // intro and its disclaimer included. Cached value in ms, -1 = Never, -2 = not read yet.
+    // The Android Screen Timeout (Settings.System screen_off_timeout) on the menu
+    // (NanoIdlePolicy.h). PowerManagerService runs it for the resident overlay, with the
+    // framework's dim; Nano only tells it when it is busy (sys.gammaos.nano.screen_hold /
+    // .overlay.screen_hold). Nano times it itself, with the same dim, for a home, through
+    // SurfaceFlinger or DRM (sys.gammaos.nano.own_timeout: PowerManagerService pins the panel
+    // there, since it sees none of the home's d-pad, stick or touch motion), the boot intro and
+    // its disclaimer included. Cached value in ms, -1 = Never, -2 = not read yet.
     std::atomic<int64_t> mIdleSleepTimeoutMs{-2};
     std::atomic<bool>    mIdleSleepReading{false};
     int64_t              mIdleSleepReadMs = 0;      // uptime of the last cache refresh
+    bool                 mIdleDimmed = false;       // Nano's own timer dimmed the backlight
+    int8_t               mScreenHoldPublished = -1; // screen_hold as last set (-1: not yet)
+    int8_t               mOwnTimeoutPublished = -1; // own_timeout as last set (-1: not yet; the home only)
     void idleSleepTick();                           // NanoMenuInput.cpp; render thread, after pollInput()
+    void idleDim();                                 // the dim before Nano's own sleep
+    void idleUndim();                               // the user's level again (no-op if not dimmed)
+    void publishScreenHold(bool hold);              // this instance's screen_hold, on a change
+    void publishOwnTimeout(bool own);               // the home's own_timeout, on a change
     // True while opening a video on the render thread. NanoVideo::open() (and track
     // Async video open (no UI freeze on warmup). The blocking open work (extractor build,
     // codec create/configure/start, NanoHls network) runs on mVidOpenThread OFF the render
@@ -3123,7 +3187,7 @@ private:
     float mPs3AnimItem = 0.0f;
     float mPs3ItemAnimFrom = 0.0f;     // animated position when the step started
     float mPs3ItemAnimStart = -1.0f;   // mEffectTime at the step start (<0 = snap)
-    int   mPs3DescLinesTarget = 3;     // active item's wrapped subtitle line count (1..4), set by drawDesc; drives the dynamic active pad
+    int   mPs3DescLinesTarget = 3;     // active item's wrapped subtitle line count (1..6, textwrap::descLineCap), set by drawDesc; drives the dynamic active pad
     float mPs3ActivePad = 118.0f;      // eased active-item pad (virtual px) -> ps3::gActivePad, grows to fit the subtitle's actual line count
     float mPs3SubAnim = 0.0f;        // 0 = top level, 1 = in submenu (collapse factor)
     int   mPs3SubDir = 0;            // +1 entering, -1 exiting
@@ -3316,6 +3380,7 @@ private:
     // Quick Menu (nano legacy global actions): the Power submenu builder, the
     // performance-mode side-panel chooser, and the kill-apps backend.
     void buildQuickPowerSubmenu(Ps3Level& out);
+    void buildSecondScreenSubmenu(Ps3Level& out);   // Quick Menu > Second Screen App
     void buildQuickMenuItems(std::vector<Ps3Item>& out);
     void buildQuickDisplaySubmenu(Ps3Level& out);
     void buildQuickDeviceSubmenu(Ps3Level& out);
@@ -3324,6 +3389,8 @@ private:
     void quickLeafItem(std::vector<Ps3Item>& out, const char* label, const char* bindLabel, int icon,
                        const char* spec, const char* desc = nullptr);
     bool quickAppBehind() const;
+    bool quickCloseRowShown() const;   // Close Game / Close App shows (PLAN.md section 2.1)
+    int quickMenuLandingRow() const;   // the row a Quick Menu raise lands on (D11)
     void quickMenuRefresh();   // Kiosk Mode moved its row
     void openQuickPowerMenu();   // power-hold (menu visible) -> Quick Menu Power submenu, all themes
     void toggleQuickMenu();   // the Anbernic button -> Quick Menu, all themes
@@ -3403,6 +3470,38 @@ private:
     bool bmapKey(int fd, int type, int code, int value);   // while open: every key; true = taken
     int padModelCode(int fd, int code) const;
     void bmapTouchFrame();
+    // Nano mode's pop-ups (NanoMenuPrompt.cpp, nano_systemui_plan.md 5.2): system_server asks for a
+    // debugging confirmation, Nano shows it over whatever is in front and replies which button was
+    // pressed. One at a time; every key but power and volume goes to it while it is up.
+    nanoprompt::Dialog mPromptDlg;
+    nanoprompt::Dialog mPromptLast;          // the last one answered: its answer again for a new seq
+    nanoprompt::Layout mPromptLayout;        // as last drawn on the main panel, for touch
+    bool mPromptLayoutValid = false;
+    bool mPromptUp = false;
+    bool mPromptRaise = false;               // overlayShow raises the layer for the pop-up alone
+    bool mPromptStandalone = false;          // the layer is up for the pop-up alone (no XMB behind)
+    bool mPromptOwner = false;               // this Nano is the one sys.gammaos.prompt.ready names
+    bool mPromptHandedOff = false;           // the home handed pop-ups to the overlay (it is exiting)
+    int mPromptFrames = 0;                   // frames drawn with the pop-up on a visible layer
+    bool mPromptOtherScreen = false;         // the other panel shows the card: touch doesn't answer
+    uint32_t mPromptReqSerial = 0xffffffffu;
+    int64_t mPromptReadyCheckMs = 0;
+    int64_t mPromptBusyId = 0;
+    std::set<int> mPromptSwallowUp;          // keys it took the press of: their release is dropped
+    void promptPoll();
+    void promptShow(int64_t id, int64_t seq);
+    void promptOpen(const nanoprompt::Request& req, int64_t seq);
+    void promptClose();
+    void promptFinish();
+    void promptReply(const std::string& v);
+    const char* promptBusyReason();
+    void promptOnOverlayHidden();
+    void promptHandoff();
+    void promptPark();
+    bool promptKey(int type, int code, int value);   // true = taken
+    void promptTouchFrame();
+    void renderPrompt();
+    void renderPromptOtherScreen();
     void bmapTick();
     void renderButtonMap();
     void bmapMigrateSetting();                       // Button Map and Switch Screen Buttons off a hotkey's button, at start
@@ -3533,19 +3632,19 @@ private:
     std::string externalDisplayMode();               // docked / dual / mirror
     long mExtDisplayCheckMs = 0;
     std::string mExtDisplaySig;                      // what the open External Display list was built from
-    // External Display > Output Resolution, Refresh Rate and Forget Monitor Resolutions
-    // (NanoMenuMonitorMode.cpp). One `cmd display gammaos-monitor-mode` call at a time runs on a
-    // thread of its own; monitorModeTick takes its result on the render thread. Theme keys: 68 the
-    // Output Resolution chooser, 69 the Refresh Rate chooser, 70 the Keep This Resolution? dialog.
-    enum MonModeCall { MMC_NONE, MMC_LIST_SIZES, MMC_LIST_RATES, MMC_TRY, MMC_KEEP, MMC_REVERT, MMC_AUTO, MMC_FORGET };
-    void monitorModeRows(Ps3Level& out, int qa, bool forget);   // forget: Forget Monitor Resolutions, else the two mode rows (a monitor listed)
+    // External Display > Output Resolution and Forget Monitor Resolutions (NanoMenuMonitorMode.cpp).
+    // One `cmd display gammaos-monitor-mode` call at a time runs on a thread of its own;
+    // monitorModeTick takes its result on the render thread. Theme keys: 68 the Output Resolution
+    // chooser, 70 the Keep This Resolution? dialog.
+    enum MonModeCall { MMC_NONE, MMC_LIST, MMC_TRY, MMC_KEEP, MMC_REVERT, MMC_AUTO, MMC_FORGET };
+    void monitorModeRows(Ps3Level& out, int qa, bool forget);   // forget: Forget Monitor Resolutions, else Output Resolution (a monitor listed)
     std::string monitorModeSig();                    // what those rows show: the held mode, and whether a game runs
     bool monitorModeLocked() const;                  // a game runs: the mode is not changed under it
-    void monitorModeOpen(int row);                   // a row chosen: 0 Output Resolution, 1 Refresh Rate, 2 Forget
+    void monitorModeOpen(int row);                   // a row chosen: 0 Output Resolution, 1 Forget
     bool monitorModeCall(int call, const std::string& args);   // false while another call runs
     void monitorModeTick();                          // per-frame: a call's result, the dialog's countdown
     void monitorModeResult(int call, bool ok, const std::string& out);
-    void monitorModeChooser(int call, const monmode::List& list);   // the side panel (theme key 68 or 69)
+    void monitorModeChooser(const monmode::List& list);   // the side panel (theme key 68)
     void monitorModeChosen(int themeKey, int sel);   // a chooser's pick: Auto, or a mode to try
     void monitorModeAsk(const monmode::Trial& trial);   // Keep This Resolution? (theme key 70)
     void monitorModeAnswer(bool keep);               // its answer; B, a close and the timeout revert
@@ -3565,6 +3664,35 @@ private:
     bool mMonTrialOpen = false;                      // the Keep This Resolution? dialog is up
     long mMonTrialShownMs = 0, mMonTrialEndMs = 0;
     std::string mMonTrialNow, mMonTrialBack;         // its two modes, as the dialog says them
+    // External Display > Main Screen and Controller Focus, shown in Dual Screen with a monitor
+    // (NanoMenuMonitorMode.cpp). One `cmd display gammaos-main` call at a time, on a thread of its
+    // own; system_server holds the trial of the built-in screen as main screen. Theme keys: 71 the
+    // Main Screen chooser, 72 Keep This Main Screen?.
+    enum MainScreenCall { MSC_NONE, MSC_TRY, MSC_KEEP, MSC_REVERT };
+    bool mainScreenRowsShown();                      // Dual Screen with a monitor in (nanoscreen::dualScreenRowsShown)
+    void mainScreenRows(Ps3Level& out, int qa);      // Main Screen (action qa), then Controller Focus
+    std::string mainScreenSig();                     // what those rows depend on: the second screen and the main one
+    std::string mainScreenNow();                     // sys.gammaos.display.main_now: monitor, panel or ""
+    void mainScreenOpen();                           // the Main Screen row: its chooser (theme key 71)
+    void mainScreenChosen(int sel);                  // 0 Monitor, 1 Built-in Screen (a trial)
+    bool mainScreenCall(int call, const std::string& args);   // false while another call runs
+    void mainScreenTick();                           // per-frame: a call's result, the dialog's countdown, the plug-in notice
+    void mainScreenResult(int call, bool ok, const std::string& out, long doneMs);
+    void mainScreenAsk(long endMs);                  // Keep This Main Screen? (theme key 72), until endMs
+    void mainScreenBody(long nowMs);
+    void mainScreenAnswer(bool keep);                // its answer; B, a close and the timeout revert
+    void mainScreenRevert();
+    bool mainScreenDlgGuard();                       // its first moments: input ignored, the cursor on Revert
+    std::mutex mMainMutex;
+    int mMainCall = MSC_NONE;                        // the call running (render thread only)
+    bool mMainDone = false;                          // its result is in (under mMainMutex)
+    bool mMainOk = false;                            // it exited 0 (under mMainMutex)
+    std::string mMainOut;                            // what it printed (under mMainMutex)
+    long mMainDoneMs = 0;                            // when it returned, uptime (under mMainMutex)
+    bool mMainRevertDue = false;                     // a revert asked for while another call ran
+    bool mMainTrialOpen = false;                     // the Keep This Main Screen? dialog is up
+    long mMainTrialShownMs = 0, mMainTrialEndMs = 0, mMainCheckMs = 0;
+    std::string mMainNowSeen;                        // main_now at the last check (the plug-in notice)
     void buildShaderParamsSubmenu(Ps3Level& out);    // the active shader's parameter rows
     void buildShaderBrowser(const std::string& path, Ps3Level& out);  // custom-preset file browser
     void shaderOpenBrowserDefault();                  // open the browser at the RetroArch subfolder for the active type (still traversable up)
@@ -3749,7 +3877,9 @@ private:
     using FileConflict = nanofilejob::Conflict;
     std::vector<FileConflict> mFileJobConflicts;           // the last move's (render thread once it ended)
     std::string mFileJobBackupRoot;                        // where they are
-    std::vector<int> mFileJobFailedGroups;                 // groups whose relocation failed (kept as they were)
+    std::vector<int> mFileJobFailedGroups;                 // groups kept as they were (relocation failed, or a problem)
+    std::vector<nanofilejob::GroupProblem> mFileJobProblems;   // why, for a move of emulator files (groupsApart)
+    bool mFileJobAllOut = false;                           // and every one of them was left as it was
     std::vector<std::string> mFileJobStopPkgs;             // closed before the job's files are copied
     bool mFileJobCommitted = false;                        // a move past its copy: no cancelling it now (under mScrapeMutex)
     bool mFileJobIncomplete = false;   // a move whose backup or deletion stopped part way (under mScrapeMutex)
@@ -3769,6 +3899,7 @@ private:
     std::string mSdMoveRoot, mSdMoveCard, mSdMoveOldScrapeDir;
     std::vector<std::string> mSdMoveUnmapped;              // data of games in no system folder
     std::map<std::string, std::string> mSdMoveEmuDirs;     // emulator -> its new folder
+    std::vector<int> mSdMoveLeftOnCard;                    // emulators whose folder is on the card already (left there)
     int mSdMoveConflictKind = 0;
     bool mSdMoveOverwriteEsde = false, mSdMoveOverwriteRa = false, mSdMoveRaIncluded = false;
     int  mFileJobKind = 0;
@@ -4076,9 +4207,14 @@ private:
         // Extra media (kExtraMedia bits) the service did not have when last asked, and when.
         int extrasMissing = 0;
         long long extrasCheckedAt = 0;
+        // When the service said it does not know the game, and how it was asked (at 0 = not so): it
+        // waits 24 hours unless asked another way (notFoundWaits).
+        nanoscraper::NotFoundNote notFound;
         // Scrape results only, not saved: the job fetched only extra media, and the extras it asked for.
         int artKept = 0;     // 1 cover, 2 fan art: a picture the ES-DE folder had, used and never deleted by Nano
         bool extrasOnly = false;
+        bool artOnly = false;     // no lookup, or "not found": only the kept art, or notFound (Result::artOnly)
+        bool matched = false;     // the service knew the game (Result::matched)
         bool metaForce = false;   // a scrape result replacing the ES-DE folder's metadata
         int extrasTried = 0;
         std::vector<std::string> extrasWritten;   // files saved, so stale cached textures of them go
@@ -4088,7 +4224,7 @@ private:
     std::string mScrapeReloadToken;        // last sys.gammaos.nano.scrape_reload token handled
     void scraperEnsureLoaded();            // lazy-load index.json
     void scraperPollReload();              // per-frame: live-reload index/names on an external token bump
-    void loadScrapeIndex();
+    void loadScrapeIndex(bool again = false);   // again: once more, the other process set it aside
     std::string scrapeIndexText(const std::unordered_map<std::string, ScrapeEntry>& index);
     void saveScrapeIndex();
     const ScrapeEntry* scrapeEntryFor(const std::string& romPath);
@@ -4380,6 +4516,37 @@ private:
     void usbModeTick();
     void typecStart();   // the USB-C port's power role for a monitor (NanoTypec.cpp), on its own thread
     void typecTick();
+    // The power-role swap for a dock with its own charger (NanoTypec.cpp swapStep), only with the dock
+    // device tree's stage 1c (use-pdhub-c2c on the PD controller, build.sh PR_SWAP=1).
+    void swapTick(const typec::View& v, const std::string& typecState, int64_t now);
+    bool mSwapOn = false;           // the device tree turns the swap on (looked for with the port)
+    int64_t mSwapContractMs = 0;    // since when the Cube has powered the partner under a PD contract (0 not)
+    // The dock notices (NanoTypec.cpp noticeStep): a dock that needs its own charger, or a replug.
+    void noticeTick(const typec::View& v, const std::string& typecState, int64_t now);
+    // The notice on screen (build 44): kept until it is closed or no longer true, on the Cube's own
+    // screen (render thread; typec::kNoticeUpProp, nanodisplay::kPanelNoticeProp).
+    void dockNoticeTick();
+    bool dockNoticeHome() const;       // Nano's home is in front: the notice can show
+    void renderDockNotice();
+    bool dockNoticeKey(int type, int code, int value);   // it takes the keys while it is up
+    void dockNoticeTouchFrame();       // and the touch: a tap closes it
+    void closeDockNotice();
+    // Up at the home: it takes the keys and the touch, drawn yet or not. Before its first frame, and
+    // with the screen off (its frame is then seen again only after the wake), nothing closes it: the
+    // press that wakes the Cube would close it unseen (review44 round 1).
+    bool dockNoticeShowing() const { return mDockNoticeUp != 0 && mDockNoticeAtHome; }
+    bool dockNoticeArmed();            // drawn, the screen on, at least kDockNoticeArmMs ago: a press closes it
+    // A launch waits while system_server arranges the screens again (NanoMenuMtp.cpp).
+    bool dockArrangeWaiting() const;
+    mutable int64_t mArrangeWaitSinceMs = 0;   // since when that wait (0 none, -1 given up until they agree)
+    int mDockNoticeUp = 0;             // the notice on screen (typec::kNoticeCharger, kNoticeReplug), 0 none
+    bool mDockNoticeAtHome = false;    // dockNoticeHome at the last tick
+    int64_t mDockNoticeShownMs = 0;    // its first frame drawn at the home since it came up or the screen came on (0 not yet)
+    bool mDockNoticeTapArmed = false;  // the touch went down after it was shown long enough
+    std::set<int> mDockNoticeSwallowUp;   // keys it took the press of: their release is dropped
+    int64_t mNoticeDpMs = 0;           // since when DisplayPort is configured with no hot-plug, the Cube the source (0 not)
+    int64_t mNoticeContractMs = 0;     // since when the Cube powers the partner without a PD contract (0 not)
+    int64_t mTypecBootMs = 0;       // when Nano saw the boot complete
     int mTypecLockFd = -1;
     int64_t mTypecLockTryMs = 0, mTypecUnpluggedMs = 0, mTypecPortMs = 0, mTypecPartnerMs = 0;
     bool mTypecBootDone = false, mTypecDp = false, mTypecDpAtFlip = false, mTypecThreadStarted = false;
@@ -4388,13 +4555,45 @@ private:
     void usbApplyAsync(const std::string& mode);
     std::atomic<bool> mUsbApplying{false};    // apply worker running
     std::atomic<bool> mUsbOnline{false};      // cable present (power_supply usb online)
-    std::atomic<int>  mMtpMediaPid{0};        // pinned MediaProvider module pid (0 = none)
+    std::atomic<int>  mMtpMediaPid{0};        // the pinned MTP host's pid (0 = none)
+    std::atomic<int>  mMtpMediaAdj{-700};     // its oom_score_adj before the pin, given back when it stops being the host
+    void mtpPinHost(int pid);                 // pin the MTP host (0 none), hand the one before back
     std::atomic<int64_t> mUsbLastApplyMs{0};  // last apply attempt, 0 = apply at the next tick
     std::atomic<int>  mUsbPlugGen{0};         // bumps on every plug change
     bool mUsbSeen = false;                 // the first tick has read the cable state
     bool mUsbBootDone = false;             // the USB service is up (or boot completed): the USB helper can run
     int64_t mUsbLastPollMs = 0, mUsbLastWatchMs = 0;   // wall-clock pacing of usbModeTick
-    int  mMtpMissCount = 0;                // consecutive watchdog checks with no host process
+    usbguard::Cable mUsbCable;             // the cable flag, debounced
+    usbguard::Watchdog mUsbWatch;          // the MTP watchdog's checks in a row
+    void mtpActivityTick();                // MTP in use: wakelock, screen timeout, clocks (on the USB-C thread)
+    usbguard::MtpCount mMtpCount;          // MTP's own threads' bytes (not the other work's in the same process)
+    usbguard::Activity mMtpActivity;
+    int64_t mMtpLookMs = 0;                // pacing of mtpActivityTick
+    usbguard::HostSearch mMtpHostSearch;   // when it looks for the MTP host in /proc
+    int mMtpLookPid = 0;                   // the MTP host it measures (0 none)
+    std::string mMtpLookName;              // that host's process name when it was found
+    bool mMtpLookByEndpoints = false;      // that host has the MTP function's endpoints open
+    int64_t mMtpLookUpMs = 0;              // the last look that saw File Transfer up (0 never)
+    int mMtpActiveShown = -1;              // what sys.gammaos.nano.mtp_active says (-1 not set by this process)
+    usbguard::Stall mMtpStall;             // a transfer to the Cube that stopped for good: the functions set up again
+    usbguard::Writing mMtpWriting;         // a computer writing to storage: card scans wait
+    int mMtpWritingShown = -1;             // what sys.gammaos.nano.mtp_writing says (-1 not set by this process)
+    bool mtpWritingNow() const;            // sys.gammaos.nano.mtp_writing: any Nano process's card scans wait
+    usbguard::DeviceRole mUsbRole;         // the gadget only on a steady USB device port (never docked)
+    std::atomic<bool> mUsbRoleOk{false};   // what it said last (the apply worker stops when it turns false)
+    bool mUsbNoGadget = false;             // the port is the USB host or has no gadget (logged once)
+    void adbUsbTick();                     // adbd's USB side waits while the port has no gadget (on the USB-C thread)
+    usbguard::AdbUsbPause mAdbUsbPause;
+    int mAdbUsbShown = -1;                 // what sys.gammaos.nano.adb_usb_pause says (-1 not set by this process)
+    // Docks (NanoMenuMtp.cpp): a monitor or dock plugged in while asleep wakes the Cube, and asleep on
+    // a dock the nano_dock wakelock lets a controller wake it.
+    bool dockedNow() const;
+    bool externalPowerNow() const;         // a charger or a dock powers the Cube
+    void dockTick();                       // on the USB-C thread
+    usbguard::DockWake mDockWake;
+    int64_t mDockLookMs = 0;
+    bool mDockHeld = false, mDockSeen = false;
+    int mDockPadWake = -1;                 // what sys.gammaos.nano.dockwake says (-1 not set by this process)
     // scrape worker state
     std::mutex mScrapeMutex;
     bool mScrapeRunning = false;           // worker alive
@@ -4402,6 +4601,7 @@ private:
     bool mScrapeProgActive = false;        // modal shown
     bool mScrapeDoneFlag = false;          // worker finished -> show summary
     int  mScrapeDone = 0, mScrapeTotal = 0, mScrapeHits = 0, mScrapeFail = 0;
+    uint64_t mScrapeBytesDone = 0, mScrapeBytesTotal = 0;   // a folder copy's or move's bytes (under mutex)
     std::string mScrapeStatus;             // "System / Game" current line (under mutex)
     std::string mScrapeWhat;               // the art downloading now ("Manual"), "" between files
     double mScrapeBps = 0.0;               // download speed of all worker threads, bytes per second
@@ -6583,6 +6783,15 @@ private:
     std::string mSdMoveAutoNote;            // what the moves said, for the setup page
     void sdMoveNotice(const std::string& msg);   // a banner, or (setup) a line for its page
     bool esdeMoveAuto();                    // true when a move job started
+    // Keep ES-DE on the microSD card whatever happens to the moves (NanoSdMove.cpp, NanoSdAdopt.h).
+    void esdeUseCard(const std::string& esdeDir);   // the card's ES-DE folder as the store, as it is
+    void esdeSdWant(const std::string& card);       // setup's choice: that card ("" none)
+    void esdeSetupAfterMove();                      // setup: the card's folder when its move failed
+    bool esdeSdTick();                              // the home: the choice done once it can be
+    void esdeHomeMoveEnd(bool cancelled);           // the home: its move did not go through
+    bool mEsdeSdRetry = false;      // the ES-DE move esdeSdTick started
+    int mEsdeSdLockFd = -1;         // held while esdeSdTick adopts (one Nano process does)
+    int64_t mEsdeSdCheckMs = 0;
     bool emuMoveAuto();
     // Emulator files kept on the card (NanoSdMove.cpp, NanoEmuSync.cpp).
     bool emuSdMode();
@@ -6622,6 +6831,22 @@ private:
     bool mEmuSdAdoptStalled = false;   // the adoption waits on a scrape, a BIOS install or setup
     std::string mEmuSdAdoptingId;      // the card the adoption's move is for (kEmuSdCardProp once done)
     int mEmuSdLockFd = -1;
+    // What waits while emulator files move (NanoMoveGate.h; NanoSdMove.cpp). An overlay launch waits
+    // only for a move that touches it, a game for any; after a game's move (or for the card to
+    // mount) it is queued and starts by itself once nothing holds it.
+    std::vector<std::string> mEmuMovingPkgs;   // the packages whose files this Nano's move moves (until it ends)
+    struct QueuedLaunch { std::string pkg, cmd; bool game = false; std::string arcadeCore, arcadeRom; };
+    QueuedLaunch mLaunchQueued;                // the overlay launch waiting (emuMoveWaitTick starts it)
+    bool mEmuWaitShown = false;                // the look after a game's move shows its progress (a launch waited, or slow)
+    std::string mEmuWaitNote, mEmuSlowNote;    // that modal's lines: what starts after it, and the slow card
+    nanomovegate::MoveWatch mEmuMoveWatch;
+    mutable nanomovegate::CardWait mEmuCardWait;
+    mutable bool mEmuCardWaitLogged = false;
+    bool emuQuietMoveRunning() const { return mFileJobKind == 4 && mSdMoveQuietJob; }   // the look after a game's move
+    bool overlayLaunchWaits(const std::string& pkg, bool game);
+    bool emuCardWaiting() const;               // the card emulator files are kept on is still mounting
+    void emuMoveWaitShow();                    // a launch hit the look after a game's move: its progress shows
+    void emuMoveWaitTick();                    // every frame: the slow card, the modal closed, the queued launch
 };
 
 } // namespace android

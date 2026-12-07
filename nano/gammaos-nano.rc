@@ -252,6 +252,23 @@ service joypad_uevent_fixup /system/bin/joypad_uevent_fixup.sh
 on property:init.svc.gammaos-nano=running
     start joypad_uevent_fixup
 
+# Thimsy: a Nano instance that stops (an exit, a crash, the watchdog) leaves no screen hold
+# behind: PowerManagerService keeps the panel lit while sys.gammaos.nano.screen_hold (the home)
+# or sys.gammaos.nano.overlay.screen_hold (the resident overlay) is 1 (GammaosNanoScreenPin;
+# NanoIdlePolicy.h holdScreen). Each instance also clears its own when it starts. The same for the
+# home's sys.gammaos.nano.own_timeout, set while it runs the screen timeout itself, and for
+# sys.gammaos.nano.adb_usb_pause (adbd's USB side waits while it is 1), which only the instance
+# holding the USB-C lock sets: either may hold it, and the other one's stop clearing it is said again
+# by the holder within a tick (NanoMenuMtp.cpp adbUsbTick).
+on property:init.svc.gammaos-nano=stopped
+    setprop sys.gammaos.nano.screen_hold 0
+    setprop sys.gammaos.nano.own_timeout 0
+    setprop sys.gammaos.nano.adb_usb_pause 0
+
+on property:init.svc.gammaos-nano-overlay=stopped
+    setprop sys.gammaos.nano.overlay.screen_hold 0
+    setprop sys.gammaos.nano.adb_usb_pause 0
+
 on property:apexd.status=ready
     start joypad_uevent_fixup
 
@@ -259,6 +276,29 @@ on property:sys.boot_completed=1
     start nano-seedrng-save
     start joypad_uevent_fixup
     start thimsy-dexopt
+
+# The CPU Quick Menu (nano-rescue, thimsy-os PLAN.md section 4): it watches the overlay's heartbeat
+# in /dev/nano and, when the overlay's GPU work is stuck (a game holding the GPU), the overlay is dead
+# or System Settings > CPU Quick Menu is on, shows the Quick Menu drawn by the CPU and gets past the
+# stuck app. Resident from boot in Nano mode, restarted if it dies (not oneshot). The default mount
+# namespace (not Nano's), so /proc lists every process for the direct close; SCHED_FIFO with locked
+# memory, so a stalled system cannot starve it.
+on early-init
+    mkdir /dev/nano 0755 root graphics
+
+on property:sys.boot_completed=1 && property:sys.gammaos.minimal_boot=1 && property:persist.gammaos.nano.overlay=1
+    start nano-rescue
+
+service nano-rescue /system/bin/nano-rescue
+    user root
+    group root graphics input readproc package_info system
+    capabilities SYS_NICE IPC_LOCK KILL
+    ioprio rt 0
+    rlimit rtprio 99 99
+    rlimit memlock 134217728 134217728
+    task_profiles MaxPerformance
+    disabled
+    seclabel u:r:su:s0
 
 # Puts the USB-C port back to dual role if Nano's monitor fix leaves it one-role (nano-typec-guard.sh).
 # Nano restarts it (ctl.restart) with each try; outside Nano's process group, a Nano crash leaves it running.
@@ -344,12 +384,13 @@ on property:sys.gammaos.nano.park_restart=1
 # sys.gammaos.nano.scrape_run to a new token. It is its own process so a scrape outlives the home,
 # which exits when it starts a game. Low CPU and I/O priority on the little cores, so it does not
 # slow a game down. Its file label puts it in the homes' domain, whose network and storage access
-# it needs.
+# it needs. BLOCK_SUSPEND lets it hold the nano_scrape wakelock (/sys/power/wake_lock) while it
+# runs, so a scrape goes on with the screen off; without it the write fails with EPERM.
 service gammaos-nano-scrape /system/bin/gammaos-nano-scrape
     class core
     user root
     group root inet media_rw sdcard_rw everybody external_storage
-    capabilities DAC_OVERRIDE DAC_READ_SEARCH
+    capabilities DAC_OVERRIDE DAC_READ_SEARCH BLOCK_SUSPEND
     disabled
     oneshot
     priority 10
@@ -410,3 +451,13 @@ on shutdown
     # The hardware clock as the restart begins: the next boot logs how long it was from here to its
     # kernel starting (nano-seedrng load).
     exec u:r:su:s0 root root -- /system/bin/nano-seedrng shutdown
+
+# adbd's USB side waits while the USB-C port has no gadget (docked: the Cube is the USB host). Nano
+# sets sys.gammaos.nano.adb_usb_pause (NanoMenuMtp.cpp, adbUsbTick). adbd waits at its next open of
+# its USB function while sys.usb.adb.disabled is 1, and its network side runs on. Without it, adbd
+# opened the function every second while docked, and init set the whole gadget up again each time.
+on property:sys.gammaos.nano.adb_usb_pause=1
+    setprop sys.usb.adb.disabled 1
+
+on property:sys.gammaos.nano.adb_usb_pause=0
+    setprop sys.usb.adb.disabled 0

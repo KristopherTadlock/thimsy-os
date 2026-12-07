@@ -7494,6 +7494,1342 @@
     }
    ]
   },
+  "arcade1": {
+   "file": "svg/arcade1.svg",
+   "title": "Arcade panel: stick and one button",
+   "viewBox": [
+    0,
+    0,
+    1000,
+    525
+   ],
+   "aspect": 1.9048,
+   "body": [
+    11.4,
+    11.4,
+    988.6,
+    513.3
+   ],
+   "labelMode": "fixed",
+   "labelBounds": [
+    -202.6,
+    -76.6,
+    1202.6,
+    601.3
+   ],
+   "aspectWithLabels": 2.0729,
+   "anchors": [
+    {
+     "id": "stick-l",
+     "name": "Stick",
+     "kind": "stick",
+     "x": 233.8,
+     "y": 281.4,
+     "r": 68.4,
+     "side": "w",
+     "label": [
+      -32.6,
+      281.4
+     ]
+    },
+    {
+     "id": "dpad-up",
+     "name": "Stick Up",
+     "kind": "dpad-dir",
+     "x": 233.8,
+     "y": 206.1,
+     "r": 38.8,
+     "side": "w",
+     "label": [
+      -32.6,
+      206.1
+     ]
+    },
+    {
+     "id": "dpad-down",
+     "name": "Stick Down",
+     "kind": "dpad-dir",
+     "x": 233.8,
+     "y": 356.7,
+     "r": 38.8,
+     "side": "w",
+     "label": [
+      -32.6,
+      356.7
+     ]
+    },
+    {
+     "id": "dpad-left",
+     "name": "Stick Left",
+     "kind": "dpad-dir",
+     "x": 158.6,
+     "y": 281.4,
+     "r": 38.8,
+     "side": "w",
+     "label": [
+      -32.6,
+      281.4
+     ]
+    },
+    {
+     "id": "dpad-right",
+     "name": "Stick Right",
+     "kind": "dpad-dir",
+     "x": 309.1,
+     "y": 281.4,
+     "r": 38.8,
+     "side": "w",
+     "label": [
+      -32.6,
+      281.4
+     ]
+    },
+    {
+     "id": "btn-1",
+     "name": "1",
+     "kind": "button",
+     "x": 595.1,
+     "y": 300.4,
+     "r": 45.6,
+     "side": "s",
+     "label": [
+      595.1,
+      557.3
+     ]
+    },
+    {
+     "id": "btn-coin",
+     "name": "Coin",
+     "kind": "button",
+     "x": 785.2,
+     "y": 91.3,
+     "r": 33.3,
+     "side": "n",
+     "label": [
+      785.2,
+      -32.6
+     ]
+    },
+    {
+     "id": "btn-start",
+     "name": "Start",
+     "kind": "button",
+     "x": 889.7,
+     "y": 96.0,
+     "r": 24.7,
+     "side": "e",
+     "label": [
+      1032.6,
+      96.0
+     ]
+    }
+   ]
+  },
+  "arcade2": {
+   "file": "svg/arcade2.svg",
+   "title": "Arcade panel: stick and two buttons",
+   "viewBox": [
+    0,
+    0,
+    1000,
+    525
+   ],
+   "aspect": 1.9048,
+   "body": [
+    11.4,
+    11.4,
+    988.6,
+    513.3
+   ],
+   "labelMode": "fixed",
+   "labelBounds": [
+    -202.6,
+    -76.6,
+    1202.6,
+    601.3
+   ],
+   "aspectWithLabels": 2.0729,
+   "anchors": [
+    {
+     "id": "stick-l",
+     "name": "Stick",
+     "kind": "stick",
+     "x": 233.8,
+     "y": 281.4,
+     "r": 68.4,
+     "side": "w",
+     "label": [
+      -32.6,
+      281.4
+     ]
+    },
+    {
+     "id": "dpad-up",
+     "name": "Stick Up",
+     "kind": "dpad-dir",
+     "x": 233.8,
+     "y": 206.1,
+     "r": 38.8,
+     "side": "w",
+     "label": [
+      -32.6,
+      206.1
+     ]
+    },
+    {
+     "id": "dpad-down",
+     "name": "Stick Down",
+     "kind": "dpad-dir",
+     "x": 233.8,
+     "y": 356.7,
+     "r": 38.8,
+     "side": "w",
+     "label": [
+      -32.6,
+      356.7
+     ]
+    },
+    {
+     "id": "dpad-left",
+     "name": "Stick Left",
+     "kind": "dpad-dir",
+     "x": 158.6,
+     "y": 281.4,
+     "r": 38.8,
+     "side": "w",
+     "label": [
+      -32.6,
+      281.4
+     ]
+    },
+    {
+     "id": "dpad-right",
+     "name": "Stick Right",
+     "kind": "dpad-dir",
+     "x": 309.1,
+     "y": 281.4,
+     "r": 38.8,
+     "side": "w",
+     "label": [
+      -32.6,
+      281.4
+     ]
+    },
+    {
+     "id": "btn-1",
+     "name": "1",
+     "kind": "button",
+     "x": 557.0,
+     "y": 309.9,
+     "r": 45.6,
+     "side": "s",
+     "label": [
+      528.8,
+      557.3
+     ]
+    },
+    {
+     "id": "btn-2",
+     "name": "2",
+     "kind": "button",
+     "x": 680.6,
+     "y": 281.4,
+     "r": 45.6,
+     "side": "s",
+     "label": [
+      708.8,
+      557.3
+     ]
+    },
+    {
+     "id": "btn-coin",
+     "name": "Coin",
+     "kind": "button",
+     "x": 785.2,
+     "y": 91.3,
+     "r": 33.3,
+     "side": "n",
+     "label": [
+      785.2,
+      -32.6
+     ]
+    },
+    {
+     "id": "btn-start",
+     "name": "Start",
+     "kind": "button",
+     "x": 889.7,
+     "y": 96.0,
+     "r": 24.7,
+     "side": "e",
+     "label": [
+      1032.6,
+      96.0
+     ]
+    }
+   ]
+  },
+  "arcade3": {
+   "file": "svg/arcade3.svg",
+   "title": "Arcade panel: stick and three buttons",
+   "viewBox": [
+    0,
+    0,
+    1000,
+    525
+   ],
+   "aspect": 1.9048,
+   "body": [
+    11.4,
+    11.4,
+    988.6,
+    513.3
+   ],
+   "labelMode": "fixed",
+   "labelBounds": [
+    -202.6,
+    -76.6,
+    1202.6,
+    601.3
+   ],
+   "aspectWithLabels": 2.0729,
+   "anchors": [
+    {
+     "id": "stick-l",
+     "name": "Stick",
+     "kind": "stick",
+     "x": 233.8,
+     "y": 281.4,
+     "r": 68.4,
+     "side": "w",
+     "label": [
+      -32.6,
+      281.4
+     ]
+    },
+    {
+     "id": "dpad-up",
+     "name": "Stick Up",
+     "kind": "dpad-dir",
+     "x": 233.8,
+     "y": 206.1,
+     "r": 38.8,
+     "side": "w",
+     "label": [
+      -32.6,
+      206.1
+     ]
+    },
+    {
+     "id": "dpad-down",
+     "name": "Stick Down",
+     "kind": "dpad-dir",
+     "x": 233.8,
+     "y": 356.7,
+     "r": 38.8,
+     "side": "w",
+     "label": [
+      -32.6,
+      356.7
+     ]
+    },
+    {
+     "id": "dpad-left",
+     "name": "Stick Left",
+     "kind": "dpad-dir",
+     "x": 158.6,
+     "y": 281.4,
+     "r": 38.8,
+     "side": "w",
+     "label": [
+      -32.6,
+      281.4
+     ]
+    },
+    {
+     "id": "dpad-right",
+     "name": "Stick Right",
+     "kind": "dpad-dir",
+     "x": 309.1,
+     "y": 281.4,
+     "r": 38.8,
+     "side": "w",
+     "label": [
+      -32.6,
+      281.4
+     ]
+    },
+    {
+     "id": "btn-1",
+     "name": "1",
+     "kind": "button",
+     "x": 519.0,
+     "y": 309.9,
+     "r": 45.6,
+     "side": "s",
+     "label": [
+      462.6,
+      557.3
+     ]
+    },
+    {
+     "id": "btn-2",
+     "name": "2",
+     "kind": "button",
+     "x": 642.6,
+     "y": 281.4,
+     "r": 45.6,
+     "side": "s",
+     "label": [
+      642.6,
+      557.3
+     ]
+    },
+    {
+     "id": "btn-3",
+     "name": "3",
+     "kind": "button",
+     "x": 766.2,
+     "y": 281.4,
+     "r": 45.6,
+     "side": "s",
+     "label": [
+      822.6,
+      557.3
+     ]
+    },
+    {
+     "id": "btn-coin",
+     "name": "Coin",
+     "kind": "button",
+     "x": 785.2,
+     "y": 91.3,
+     "r": 33.3,
+     "side": "n",
+     "label": [
+      785.2,
+      -32.6
+     ]
+    },
+    {
+     "id": "btn-start",
+     "name": "Start",
+     "kind": "button",
+     "x": 889.7,
+     "y": 96.0,
+     "r": 24.7,
+     "side": "e",
+     "label": [
+      1032.6,
+      96.0
+     ]
+    }
+   ]
+  },
+  "arcade4": {
+   "file": "svg/arcade4.svg",
+   "title": "Arcade panel: stick and four buttons",
+   "viewBox": [
+    0,
+    0,
+    1000,
+    525
+   ],
+   "aspect": 1.9048,
+   "body": [
+    11.4,
+    11.4,
+    988.6,
+    513.3
+   ],
+   "labelMode": "fixed",
+   "labelBounds": [
+    -202.6,
+    -76.6,
+    1202.6,
+    601.3
+   ],
+   "aspectWithLabels": 2.0729,
+   "anchors": [
+    {
+     "id": "stick-l",
+     "name": "Stick",
+     "kind": "stick",
+     "x": 233.8,
+     "y": 281.4,
+     "r": 68.4,
+     "side": "w",
+     "label": [
+      -32.6,
+      281.4
+     ]
+    },
+    {
+     "id": "dpad-up",
+     "name": "Stick Up",
+     "kind": "dpad-dir",
+     "x": 233.8,
+     "y": 206.1,
+     "r": 38.8,
+     "side": "w",
+     "label": [
+      -32.6,
+      206.1
+     ]
+    },
+    {
+     "id": "dpad-down",
+     "name": "Stick Down",
+     "kind": "dpad-dir",
+     "x": 233.8,
+     "y": 356.7,
+     "r": 38.8,
+     "side": "w",
+     "label": [
+      -32.6,
+      356.7
+     ]
+    },
+    {
+     "id": "dpad-left",
+     "name": "Stick Left",
+     "kind": "dpad-dir",
+     "x": 158.6,
+     "y": 281.4,
+     "r": 38.8,
+     "side": "w",
+     "label": [
+      -32.6,
+      281.4
+     ]
+    },
+    {
+     "id": "dpad-right",
+     "name": "Stick Right",
+     "kind": "dpad-dir",
+     "x": 309.1,
+     "y": 281.4,
+     "r": 38.8,
+     "side": "w",
+     "label": [
+      -32.6,
+      281.4
+     ]
+    },
+    {
+     "id": "btn-1",
+     "name": "1",
+     "kind": "button",
+     "x": 557.0,
+     "y": 243.3,
+     "r": 45.6,
+     "side": "n",
+     "label": [
+      494.3,
+      -32.6
+     ]
+    },
+    {
+     "id": "btn-2",
+     "name": "2",
+     "kind": "button",
+     "x": 680.6,
+     "y": 214.8,
+     "r": 45.6,
+     "side": "n",
+     "label": [
+      674.3,
+      -32.6
+     ]
+    },
+    {
+     "id": "btn-3",
+     "name": "3",
+     "kind": "button",
+     "x": 557.0,
+     "y": 366.9,
+     "r": 45.6,
+     "side": "s",
+     "label": [
+      528.8,
+      557.3
+     ]
+    },
+    {
+     "id": "btn-4",
+     "name": "4",
+     "kind": "button",
+     "x": 680.6,
+     "y": 338.4,
+     "r": 45.6,
+     "side": "s",
+     "label": [
+      708.8,
+      557.3
+     ]
+    },
+    {
+     "id": "btn-coin",
+     "name": "Coin",
+     "kind": "button",
+     "x": 785.2,
+     "y": 91.3,
+     "r": 33.3,
+     "side": "n",
+     "label": [
+      854.3,
+      -32.6
+     ]
+    },
+    {
+     "id": "btn-start",
+     "name": "Start",
+     "kind": "button",
+     "x": 889.7,
+     "y": 96.0,
+     "r": 24.7,
+     "side": "e",
+     "label": [
+      1032.6,
+      96.0
+     ]
+    }
+   ]
+  },
+  "twinstick": {
+   "file": "svg/twinstick.svg",
+   "title": "Arcade panel: twin sticks",
+   "viewBox": [
+    0,
+    0,
+    1000,
+    525
+   ],
+   "aspect": 1.9048,
+   "body": [
+    11.4,
+    11.4,
+    988.6,
+    513.3
+   ],
+   "labelMode": "fixed",
+   "labelBounds": [
+    -202.6,
+    -76.6,
+    1202.6,
+    601.3
+   ],
+   "aspectWithLabels": 2.0729,
+   "anchors": [
+    {
+     "id": "stick-l",
+     "name": "Stick",
+     "kind": "stick",
+     "x": 214.8,
+     "y": 300.4,
+     "r": 68.4,
+     "side": "w",
+     "label": [
+      -32.6,
+      300.4
+     ]
+    },
+    {
+     "id": "dpad-up",
+     "name": "Stick Up",
+     "kind": "dpad-dir",
+     "x": 214.8,
+     "y": 225.1,
+     "r": 38.8,
+     "side": "w",
+     "label": [
+      -32.6,
+      225.1
+     ]
+    },
+    {
+     "id": "dpad-down",
+     "name": "Stick Down",
+     "kind": "dpad-dir",
+     "x": 214.8,
+     "y": 375.7,
+     "r": 38.8,
+     "side": "w",
+     "label": [
+      -32.6,
+      375.7
+     ]
+    },
+    {
+     "id": "dpad-left",
+     "name": "Stick Left",
+     "kind": "dpad-dir",
+     "x": 139.5,
+     "y": 300.4,
+     "r": 38.8,
+     "side": "w",
+     "label": [
+      -32.6,
+      300.4
+     ]
+    },
+    {
+     "id": "dpad-right",
+     "name": "Stick Right",
+     "kind": "dpad-dir",
+     "x": 290.1,
+     "y": 300.4,
+     "r": 38.8,
+     "side": "w",
+     "label": [
+      -32.6,
+      300.4
+     ]
+    },
+    {
+     "id": "stick-r",
+     "name": "Right stick",
+     "kind": "stick",
+     "x": 785.2,
+     "y": 300.4,
+     "r": 68.4,
+     "side": "e",
+     "label": [
+      1032.6,
+      300.4
+     ]
+    },
+    {
+     "id": "btn-1",
+     "name": "1",
+     "kind": "button",
+     "x": 443.0,
+     "y": 395.4,
+     "r": 38.0,
+     "side": "s",
+     "label": [
+      410.0,
+      557.3
+     ]
+    },
+    {
+     "id": "btn-2",
+     "name": "2",
+     "kind": "button",
+     "x": 557.0,
+     "y": 395.4,
+     "r": 38.0,
+     "side": "s",
+     "label": [
+      590.0,
+      557.3
+     ]
+    },
+    {
+     "id": "btn-coin",
+     "name": "Coin",
+     "kind": "button",
+     "x": 443.0,
+     "y": 100.8,
+     "r": 33.3,
+     "side": "n",
+     "label": [
+      410.0,
+      -32.6
+     ]
+    },
+    {
+     "id": "btn-start",
+     "name": "Start",
+     "kind": "button",
+     "x": 557.0,
+     "y": 100.8,
+     "r": 24.7,
+     "side": "n",
+     "label": [
+      590.0,
+      -32.6
+     ]
+    }
+   ]
+  },
+  "dial": {
+   "file": "svg/dial.svg",
+   "title": "Arcade panel: spinner and two buttons",
+   "viewBox": [
+    0,
+    0,
+    1000,
+    525
+   ],
+   "aspect": 1.9048,
+   "body": [
+    11.4,
+    11.4,
+    988.6,
+    513.3
+   ],
+   "labelMode": "fixed",
+   "labelBounds": [
+    -202.6,
+    -76.6,
+    1202.6,
+    601.3
+   ],
+   "aspectWithLabels": 2.0729,
+   "anchors": [
+    {
+     "id": "dial",
+     "name": "Spinner",
+     "kind": "dial",
+     "x": 252.9,
+     "y": 290.9,
+     "r": 80.8,
+     "side": "w",
+     "label": [
+      -32.6,
+      290.9
+     ]
+    },
+    {
+     "id": "btn-1",
+     "name": "1",
+     "kind": "button",
+     "x": 566.5,
+     "y": 309.9,
+     "r": 45.6,
+     "side": "s",
+     "label": [
+      538.3,
+      557.3
+     ]
+    },
+    {
+     "id": "btn-2",
+     "name": "2",
+     "kind": "button",
+     "x": 690.1,
+     "y": 281.4,
+     "r": 45.6,
+     "side": "s",
+     "label": [
+      718.3,
+      557.3
+     ]
+    },
+    {
+     "id": "btn-coin",
+     "name": "Coin",
+     "kind": "button",
+     "x": 785.2,
+     "y": 91.3,
+     "r": 33.3,
+     "side": "n",
+     "label": [
+      785.2,
+      -32.6
+     ]
+    },
+    {
+     "id": "btn-start",
+     "name": "Start",
+     "kind": "button",
+     "x": 889.7,
+     "y": 96.0,
+     "r": 24.7,
+     "side": "e",
+     "label": [
+      1032.6,
+      96.0
+     ]
+    }
+   ]
+  },
+  "trackball": {
+   "file": "svg/trackball.svg",
+   "title": "Arcade panel: trackball and three buttons",
+   "viewBox": [
+    0,
+    0,
+    1000,
+    525
+   ],
+   "aspect": 1.9048,
+   "body": [
+    11.4,
+    11.4,
+    988.6,
+    513.3
+   ],
+   "labelMode": "fixed",
+   "labelBounds": [
+    -202.6,
+    -76.6,
+    1202.6,
+    601.3
+   ],
+   "aspectWithLabels": 2.0729,
+   "anchors": [
+    {
+     "id": "trackball",
+     "name": "Trackball",
+     "kind": "trackball",
+     "x": 262.4,
+     "y": 290.9,
+     "r": 102.7,
+     "side": "w",
+     "label": [
+      -32.6,
+      290.9
+     ]
+    },
+    {
+     "id": "btn-1",
+     "name": "1",
+     "kind": "button",
+     "x": 557.0,
+     "y": 319.4,
+     "r": 45.6,
+     "side": "s",
+     "label": [
+      500.6,
+      557.3
+     ]
+    },
+    {
+     "id": "btn-2",
+     "name": "2",
+     "kind": "button",
+     "x": 680.6,
+     "y": 290.9,
+     "r": 45.6,
+     "side": "s",
+     "label": [
+      680.6,
+      557.3
+     ]
+    },
+    {
+     "id": "btn-3",
+     "name": "3",
+     "kind": "button",
+     "x": 804.2,
+     "y": 290.9,
+     "r": 45.6,
+     "side": "s",
+     "label": [
+      860.6,
+      557.3
+     ]
+    },
+    {
+     "id": "btn-coin",
+     "name": "Coin",
+     "kind": "button",
+     "x": 785.2,
+     "y": 91.3,
+     "r": 33.3,
+     "side": "n",
+     "label": [
+      785.2,
+      -32.6
+     ]
+    },
+    {
+     "id": "btn-start",
+     "name": "Start",
+     "kind": "button",
+     "x": 889.7,
+     "y": 96.0,
+     "r": 24.7,
+     "side": "e",
+     "label": [
+      1032.6,
+      96.0
+     ]
+    }
+   ]
+  },
+  "lightgun": {
+   "file": "svg/lightgun.svg",
+   "title": "Arcade light gun and two buttons",
+   "viewBox": [
+    0,
+    0,
+    1000,
+    525
+   ],
+   "aspect": 1.9048,
+   "body": [
+    11.4,
+    11.4,
+    988.6,
+    513.3
+   ],
+   "labelMode": "fixed",
+   "labelBounds": [
+    -202.6,
+    -76.6,
+    1202.6,
+    601.3
+   ],
+   "aspectWithLabels": 2.0729,
+   "anchors": [
+    {
+     "id": "gun",
+     "name": "Light gun",
+     "kind": "gun",
+     "x": 362.2,
+     "y": 214.8,
+     "r": 95.1,
+     "side": "w",
+     "label": [
+      -32.6,
+      214.8
+     ]
+    },
+    {
+     "id": "btn-1",
+     "name": "Trigger",
+     "kind": "button",
+     "x": 330.8,
+     "y": 298.5,
+     "r": 24.7,
+     "side": "s",
+     "label": [
+      430.0,
+      557.3
+     ]
+    },
+    {
+     "id": "btn-2",
+     "name": "2",
+     "kind": "button",
+     "x": 709.1,
+     "y": 338.4,
+     "r": 45.6,
+     "side": "s",
+     "label": [
+      610.0,
+      557.3
+     ]
+    },
+    {
+     "id": "btn-coin",
+     "name": "Coin",
+     "kind": "button",
+     "x": 785.2,
+     "y": 91.3,
+     "r": 33.3,
+     "side": "n",
+     "label": [
+      785.2,
+      -32.6
+     ]
+    },
+    {
+     "id": "btn-start",
+     "name": "Start",
+     "kind": "button",
+     "x": 889.7,
+     "y": 96.0,
+     "r": 24.7,
+     "side": "e",
+     "label": [
+      1032.6,
+      96.0
+     ]
+    }
+   ]
+  },
+  "driving": {
+   "file": "svg/driving.svg",
+   "title": "Arcade driving panel: wheel, pedals and gear lever",
+   "viewBox": [
+    0,
+    0,
+    1000,
+    525
+   ],
+   "aspect": 1.9048,
+   "body": [
+    11.4,
+    11.4,
+    988.6,
+    513.3
+   ],
+   "labelMode": "fixed",
+   "labelBounds": [
+    -202.6,
+    -76.6,
+    1202.6,
+    601.3
+   ],
+   "aspectWithLabels": 2.0729,
+   "anchors": [
+    {
+     "id": "wheel",
+     "name": "Steering wheel",
+     "kind": "wheel",
+     "x": 271.9,
+     "y": 281.4,
+     "r": 147.3,
+     "side": "w",
+     "label": [
+      -32.6,
+      281.4
+     ]
+    },
+    {
+     "id": "btn-gear",
+     "name": "Gear Shift",
+     "kind": "lever",
+     "x": 547.5,
+     "y": 176.8,
+     "r": 38.0,
+     "side": "n",
+     "label": [
+      576.4,
+      -32.6
+     ]
+    },
+    {
+     "id": "pedal-brake",
+     "name": "Brake Pedal",
+     "kind": "pedal",
+     "x": 704.4,
+     "y": 352.7,
+     "r": 52.3,
+     "side": "s",
+     "label": [
+      676.6,
+      557.3
+     ]
+    },
+    {
+     "id": "pedal-gas",
+     "name": "Gas Pedal",
+     "kind": "pedal",
+     "x": 828.9,
+     "y": 333.7,
+     "r": 57.0,
+     "side": "s",
+     "label": [
+      856.6,
+      557.3
+     ]
+    },
+    {
+     "id": "btn-coin",
+     "name": "Coin",
+     "kind": "button",
+     "x": 785.2,
+     "y": 91.3,
+     "r": 33.3,
+     "side": "n",
+     "label": [
+      756.4,
+      -32.6
+     ]
+    },
+    {
+     "id": "btn-start",
+     "name": "Start",
+     "kind": "button",
+     "x": 889.7,
+     "y": 96.0,
+     "r": 24.7,
+     "side": "e",
+     "label": [
+      1032.6,
+      96.0
+     ]
+    }
+   ]
+  },
+  "flight": {
+   "file": "svg/flight.svg",
+   "title": "Arcade flight panel: stick, throttle and four buttons",
+   "viewBox": [
+    0,
+    0,
+    1000,
+    525
+   ],
+   "aspect": 1.9048,
+   "body": [
+    11.4,
+    11.4,
+    988.6,
+    513.3
+   ],
+   "labelMode": "fixed",
+   "labelBounds": [
+    -202.6,
+    -76.6,
+    1202.6,
+    601.3
+   ],
+   "aspectWithLabels": 2.0729,
+   "anchors": [
+    {
+     "id": "stick-l",
+     "name": "Stick",
+     "kind": "stick",
+     "x": 214.8,
+     "y": 281.4,
+     "r": 68.4,
+     "side": "w",
+     "label": [
+      -32.6,
+      281.4
+     ]
+    },
+    {
+     "id": "dpad-up",
+     "name": "Stick Up",
+     "kind": "dpad-dir",
+     "x": 214.8,
+     "y": 206.1,
+     "r": 38.8,
+     "side": "w",
+     "label": [
+      -32.6,
+      206.1
+     ]
+    },
+    {
+     "id": "dpad-down",
+     "name": "Stick Down",
+     "kind": "dpad-dir",
+     "x": 214.8,
+     "y": 356.7,
+     "r": 38.8,
+     "side": "w",
+     "label": [
+      -32.6,
+      356.7
+     ]
+    },
+    {
+     "id": "dpad-left",
+     "name": "Stick Left",
+     "kind": "dpad-dir",
+     "x": 139.5,
+     "y": 281.4,
+     "r": 38.8,
+     "side": "w",
+     "label": [
+      -32.6,
+      281.4
+     ]
+    },
+    {
+     "id": "dpad-right",
+     "name": "Stick Right",
+     "kind": "dpad-dir",
+     "x": 290.1,
+     "y": 281.4,
+     "r": 38.8,
+     "side": "w",
+     "label": [
+      -32.6,
+      281.4
+     ]
+    },
+    {
+     "id": "throttle",
+     "name": "Throttle",
+     "kind": "lever",
+     "x": 443.0,
+     "y": 274.7,
+     "r": 42.8,
+     "side": "s",
+     "label": [
+      424.6,
+      557.3
+     ]
+    },
+    {
+     "id": "btn-1",
+     "name": "1",
+     "kind": "button",
+     "x": 623.6,
+     "y": 243.3,
+     "r": 45.6,
+     "side": "n",
+     "label": [
+      538.6,
+      -32.6
+     ]
+    },
+    {
+     "id": "btn-2",
+     "name": "2",
+     "kind": "button",
+     "x": 747.1,
+     "y": 214.8,
+     "r": 45.6,
+     "side": "n",
+     "label": [
+      718.6,
+      -32.6
+     ]
+    },
+    {
+     "id": "btn-3",
+     "name": "3",
+     "kind": "button",
+     "x": 623.6,
+     "y": 366.9,
+     "r": 45.6,
+     "side": "s",
+     "label": [
+      604.6,
+      557.3
+     ]
+    },
+    {
+     "id": "btn-4",
+     "name": "4",
+     "kind": "button",
+     "x": 747.1,
+     "y": 338.4,
+     "r": 45.6,
+     "side": "s",
+     "label": [
+      784.6,
+      557.3
+     ]
+    },
+    {
+     "id": "btn-coin",
+     "name": "Coin",
+     "kind": "button",
+     "x": 785.2,
+     "y": 91.3,
+     "r": 33.3,
+     "side": "n",
+     "label": [
+      898.6,
+      -32.6
+     ]
+    },
+    {
+     "id": "btn-start",
+     "name": "Start",
+     "kind": "button",
+     "x": 889.7,
+     "y": 96.0,
+     "r": 24.7,
+     "side": "e",
+     "label": [
+      1032.6,
+      96.0
+     ]
+    }
+   ]
+  },
   "vectrex": {
    "file": "svg/vectrex.svg",
    "title": "Vectrex style stick and four buttons",

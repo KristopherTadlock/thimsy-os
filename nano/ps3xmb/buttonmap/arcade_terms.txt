@@ -1,0 +1,162 @@
+# The arcade labels Nano translates (arcade_controls_plan.md §7.8): tools/arcade-inputs/merge.py
+# terms writes the labels used by 15 or more games of game classes in the arcade tables (no gambling,
+# mahjong or keypad sets), a fixed vocabulary, and Thimsy's own names (tools/arcade-inputs/thimsy_names.tsv).
+# Each must be in NanoButtonMap.cpp uiStrings() and in every ps3xmb/i18n file (ButtonMapStrings test).
+1st Gear
+2nd Gear
+3rd Gear
+3x Kick
+3x Punch
+4th Gear
+Accelerate
+Accelerator
+Aim Down
+Aim Up
+Aim X
+Aim Y
+Attack
+Attack Left
+Attack Right
+Bet
+Block
+Block 2
+Blue
+Bomb
+Boost
+Brake
+Brake Pedal
+Cancel
+Coin
+Collect
+Deal
+Deflect
+Dial
+Enter
+Face Left
+Face Right
+Fierce Punch
+Fire
+Flap
+Foot Pedal
+Force
+Forward Kick
+Game Select
+Gas Pedal
+Gear
+Gear Shift
+Green
+Green Button
+Grenade
+Guard
+Gun Trigger
+Gun X
+Gun Y
+Heavy Kick
+Heavy Punch
+Heavy Slash
+High Kick
+High Punch
+Hold
+Hook Left
+Hook Right
+Horn
+Hyperspace
+Jab
+Jab Punch
+Jump
+Kick
+Lasers
+Left
+Left Stick Down
+Left Stick Fire
+Left Stick Thumb
+Left Stick Up
+Left/Right
+Left/Right (Right Stick)
+Light Kick
+Light Punch
+Light Slash
+Loop
+Low Kick
+Low Punch
+Machine Gun
+Magic
+Medium Attack
+Medium Kick
+Medium Punch
+Medium Slash
+Missile
+Nitro
+Paddle
+Pass
+Pedal
+Pepper
+Pick
+Play
+Power-Up
+Punch
+Red
+Red Button
+Reload
+Reverse
+Right
+Right Stick Fire
+Right Stick Thumb
+Rotate (digital)
+Rotate Left
+Rotate Right
+Roundhouse Kick
+Run
+Select
+Service
+Shift Down
+Shift Up
+Shoot
+Short Kick
+Shot
+Smart Bomb
+Smoke
+Special
+Special Weapon
+Spinner
+Stand
+Start
+Steering
+Steering wheel
+Stick
+Stick X
+Stick Y
+Strong Attack
+Strong Kick
+Strong Punch
+Swing
+Taunt
+Test
+Throttle
+Throw
+Thrust
+Trackball
+Trackball X
+Trackball Y
+Trigger
+Turbo
+Twist Left
+Twist Right
+Up/Down
+Up/Down (Right Stick)
+Use
+View 1
+View 2
+View 3
+View Change
+VR1 (Red)
+VR2 (Blue)
+VR3 (Yellow)
+VR4 (Green)
+Vulcan
+Wailing
+Weak Attack
+Weak Kick
+Weak Punch
+Weapon
+Wheel
