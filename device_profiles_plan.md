@@ -47,7 +47,7 @@ A package is resolved from these layers, lowest priority first:
 |---|---|---|---|---|
 | 1 | Base | always | Everything generic: Nano, hotkeys, boot animation, version, MTP, pack-in games | today's generic mods |
 | 2 | Profile | the user's choice (preselected: recommended) | Which emulators, cores and apps ship; default emulator per platform; Nano home defaults; baseline emulator settings | `profiles/large` |
-| 3 | GPU family | `gpu.family` | Driver packs, renderer choices, emulator settings that depend on the GPU | `gpus/mali-valhall`: MaliSX2 for ARMSX2 and hakuX, PanVK |
+| 3 | GPU family | `gpu.family` | Driver packs, renderer choices, emulator settings that depend on the GPU | `gpus/mali-valhall`: MaliSX2 preselected in ARMSX2 and Dolphin, PanVK preselected in hakuX (MaliSX2 in its list) |
 | 4 | Chipset | `soc` | Recommended profile, CPU-related tuning, chipset workarounds | `socs/unisoc-t820` |
 | 5 | Display | `display` geometry | Shaders and aspect settings for a panel shape, shared by every device with that panel | `displays/720x720`: "4:3 Cropped", "8:7 Cropped" |
 | 6 | Device | `device` id | Controls, keylayouts, Quick Settings tiles, hardware blocks (fan, RGB, slide, DP), device-keys entry | `devices/anbernic-rg-cube` |
@@ -95,8 +95,9 @@ here.
 | RG Cube Quick Settings tiles (no HDMI tiles) | `50-nano.sh:265-279` | device |
 | `persist.gammaos.performance_mode`, `gammargb.control` defaults | `50-nano.sh` | chipset (performance mode), device (RGB) |
 | No display-cutout overlays | `12-trim-overlays.sh` | device (keep the trim generic; the cutout list per device) |
-| MaliSX2 preinstalled in ARMSX2, offered to hakuX | `45-armsx2-malisx2.sh`, `47-hakux-folder.sh` | GPU family `mali-valhall` |
+| MaliSX2 preinstalled and selected in ARMSX2 and Dolphin (Dolphin: setup checks `/dev/mali0`), offered to hakuX | `45-armsx2-malisx2.sh`, `45-dolphin-malisx2.sh`, `47-hakux-folder.sh` | GPU family `mali-valhall` |
 | PanVK alternate Vulkan driver | `48-panvk.sh` | GPU families `mali-bifrost`, `mali-valhall` |
+| PanVK pre-installed and selected in hakuX, MaliSX2 in its list (setup checks only `/dev/mali0`) | `47-hakux-folder.sh` | device or chipset (`socs/unisoc-t820`) while the only PanVK build is the Cube's (thimsy8, `PLATFORM=ums9620`); GPU families `mali-bifrost`, `mali-valhall` once each platform has its own build |
 | Function and Back keys per handheld | `mods/device-keys.json` (already per device, matched at runtime) | stays as it is: one file, entries matched by properties at runtime |
 | `sprd-drm.ko` DP fix, vendor_boot module order, odm SELinux | `scripts/sprd_drm.py`, `patch_vendor_*.py`, `odm_sepolicy.py` | device pack (`universal_installer.md` 3.2), not this plan |
 | SurfaceFlinger MTK workarounds, HWC rotation path | framework patch, gated by `debug.sf.disable_hwc_overlays` | already gated at runtime by a property. The chipset layer sets the property where needed |
@@ -231,8 +232,8 @@ core for a platform):
 
 | Pack | When | Consumers |
 |---|---|---|
-| MaliSX2 0.6.1 | `mali-valhall` | ARMSX2; hakuX and Dolphin import it (today's behaviour) |
-| Mesa PanVK | `mali-bifrost`, `mali-valhall` | Android's updatable driver slot, `/sdcard/GPU Drivers` (today's behaviour) |
+| MaliSX2 0.6.1 | `mali-valhall` | ARMSX2 and Dolphin preselect it; hakuX lists it (today's behaviour, owner 2026-12-06) |
+| Mesa PanVK | `mali-bifrost`, `mali-valhall` | Android's updatable driver slot, `/sdcard/GPU Drivers`, hakuX preselects it (today's behaviour). Today's thimsy8 library is a Cube build (`PLATFORM=ums9620`): each other platform needs its own build before it is a default there |
 | Turnip | `adreno-6xx`, `adreno-7xx` | Dolphin, ARMSX2, Eden, Winlator, hakuX |
 
 **Nano home and settings:**

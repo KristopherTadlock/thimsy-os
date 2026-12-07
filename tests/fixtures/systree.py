@@ -1,6 +1,7 @@
 """Fake /system trees for the mods: the 1.2 base (setup.sh lists every step) and the 1.4.4 Nano base
 (apps.list and post-install hooks). Only what the offline mods touch is there."""
 import io
+import json
 import os
 import subprocess
 import tarfile
@@ -25,6 +26,7 @@ echo "Installing Aurora Store." && \\
 pm install /system/etc/AuroraStore_4.6.2.apk
 
 echo "Installing added apps."
+pm install /system/etc/dolphin-master-2609-197.apk
 pm install /system/etc/ARMSX2-2.9.2.apk
 pm install /system/etc/scummvm-2026.3.0.apk
 
@@ -58,6 +60,7 @@ step "All settings have been applied successfully."
 APPS_LIST = """# display name | package | source | condition | post-install hook
 RetroArch|com.retroarch.aarch64|/system/etc/RetroArch_aarch64.apk||post_retroarch
 PPSSPP|org.ppsspp.ppsspp|/system/etc/ppsspp_1.20.3.apk||post_ppsspp
+Dolphin GameCube and Wii emulator|org.dolphinemu.dolphinemu|/system/etc/dolphin-master-2609-197.apk||
 ARMSX2 PS2 emulator|com.armsx2|/system/etc/ARMSX2-2.9.2.apk||
 """
 
@@ -102,9 +105,15 @@ def read_payload(path):
         return {m.name: (t.extractfile(m).read() if m.isfile() else None) for m in t}
 
 
-def malisx2_zip(path):
+# An adrenotools driver pack's meta.json, in the form Dolphin reads (schema 1).
+MALISX2_META = {"schemaVersion": 1, "name": "malisx2", "author": "bmdhacks", "packageVersion": "0.6.1",
+                "vendor": "ARM", "driverVersion": "0.6.1", "minApi": 29, "description": "Vulkan for Mali GPUs",
+                "libraryName": "libvulkan_malisx2.so"}
+
+
+def malisx2_zip(path, meta=None):
     with zipfile.ZipFile(path, "w") as z:
-        z.writestr("meta.json", '{"name": "MaliSX2", "version": "0.6.1"}')
+        z.writestr("meta.json", json.dumps(MALISX2_META if meta is None else meta))
         z.writestr("libvulkan_malisx2.so", b"\x7fELF fake driver")
         z.writestr("README.md", "not extracted")
 
@@ -128,6 +137,7 @@ ro.product.system.model=RG Cube
     os.symlink("bootanimation.zip", f"{media}/bootanimation-dark.zip")
     write(f"{system}/etc/RetroArch_aarch64.apk", "ra")
     write(f"{system}/etc/ARMSX2-2.9.2.apk", "armsx2")
+    write(f"{system}/etc/dolphin-master-2609-197.apk", "dolphin")
     malisx2_zip(f"{system}/etc/malisx2-0.6.1.zip")
     ppsspp = {"sdcard/PSP": None, "sdcard/PSP/SYSTEM": None,
               "sdcard/PSP/SYSTEM/controls.ini": CONTROLS_INI.encode(),

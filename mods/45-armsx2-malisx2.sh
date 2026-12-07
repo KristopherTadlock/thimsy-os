@@ -2,9 +2,16 @@
 # Pre-installs the MaliSX2 driver in ARMSX2 and selects it with the Vulkan
 # renderer, so it's active on first launch. Runs after 40-added-apps.sh.
 #
-# hakuX and Dolphin import it from /sdcard/GPU Drivers. Dolphin 2609-197 loads
-# custom drivers when /dev/kgsl-3d0 (Adreno) or /dev/mali0 (Mali) exists
-# (upstream a8fc326a6); the stable 2609a and 2609b releases need Adreno.
+# ARMSX2 2.9.2 takes the plain "customDriverId" and "renderer" preferences
+# into its settings once, at its first start (ConfigStore.loadGlobal), and
+# lists a driver from files/drivers/<id> with a meta.json. All its settings
+# are in the same ARMSX2.xml, so setup writes it only when ARMSX2 has none:
+# a re-run or an install updated from an earlier build keeps them.
+#
+# 45-dolphin-malisx2.sh does the same for Dolphin, and 47-hakux-folder.sh
+# lists it in hakuX's GPU driver screen. Dolphin 2609-197 loads custom
+# drivers when /dev/kgsl-3d0 (Adreno) or /dev/mali0 (Mali) exists (upstream
+# a8fc326a6); the stable 2609a and 2609b releases need Adreno.
 #
 # Usage: 45-armsx2-malisx2.sh SYSTEM_DIR CACHE_DIR
 set -euo pipefail
@@ -38,6 +45,8 @@ if is_nano_base "$SYSTEM"; then
   setup_lines="$work/hook.sh"
   cat >"$setup_lines" <<EOF
 post_armsx2() {
+    # Only when ARMSX2 has no settings yet: they are all in ARMSX2.xml, so a re-run keeps them.
+    [ -e /$app/shared_prefs/ARMSX2.xml ] && return 0
     step "Setting up the MaliSX2 driver in ARMSX2."
     tar -xzf /system/etc/$PACK -C / && own_app_data com.armsx2 && \\
         restorecon -R /$app/files /$app/shared_prefs
@@ -46,12 +55,14 @@ EOF
 else
   setup_lines="$work/setup-steps.sh"
   cat >"$setup_lines" <<EOF
+if [ ! -e /$app/shared_prefs/ARMSX2.xml ]; then
 echo "Setting up the MaliSX2 driver in ARMSX2."
 launcheruser=\$(stat -c "%U" /$app) && \\
 launchergroup=\$(stat -c "%G" /$app) && \\
 tar -xzf /system/etc/$PACK -C / && \\
 chown -R \$launcheruser:\$launchergroup /$app/files /$app/shared_prefs && \\
 restorecon -R /$app/files /$app/shared_prefs
+fi
 
 EOF
 fi

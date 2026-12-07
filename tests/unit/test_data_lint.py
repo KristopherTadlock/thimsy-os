@@ -110,9 +110,26 @@ class Lists(util.TestCase):
         self.assertEqual(driver_id, re.sub(r"[^A-Za-z0-9._-]", "_", f"armsx2libmali-{tag}-{asset}").lower())
         self.assertEqual(entry["source"], f"https://github.com/bmdhacks/malisx2/tree/{tag}")
 
+    def test_dolphin_malisx2_mod(self):
+        """45-dolphin-malisx2.sh selects the MaliSX2 zip 45-armsx2-malisx2.sh does, finds Dolphin by the file
+        added-apps.txt installs, and writes the setting names of the Dolphin checked for them (DriverLibName in
+        GFX.ini [Settings], GFXBackend in Dolphin.ini [Core], the driver in files/GPUDrivers/Extracted)."""
+        mod = util.slurp(f"{M}/45-dolphin-malisx2.sh", text=True)
+        armsx2 = util.slurp(f"{M}/45-armsx2-malisx2.sh", text=True)
+        zip_of = lambda text: re.search(r'^DRIVER_ZIP="([^"]+)"$', text, re.M).group(1)
+        self.assertEqual(zip_of(mod), zip_of(armsx2))
+        (entry,) = [(file, f) for _, kind, file, f in added_apps() if f.get("package") == "org.dolphinemu.dolphinemu"]
+        self.assertRegex(entry[0], r"^dolphin-.*\.apk$")
+        self.assertIn(entry[1]["source"].rsplit("/", 1)[1], self.DOLPHIN_MALI_DRIVERS)
+        for text in ('drv="/$app/files/GPUDrivers/Extracted"', "dolphin_ini_add $cfg/GFX.ini Settings DriverLibName $lib",
+                     "dolphin_ini_add $cfg/Dolphin.ini Core GFXBackend Vulkan",
+                     'cfg="/sdcard/Android/data/$PKG/files/Config"'):
+            self.assertIn(text, mod)
+
     # Dolphin builds checked to contain upstream a8fc326a6 ("Vulkan: Allow custom drivers on Mali
     # devices", 2026-10-28): SupportsCustomDriver() is true with /dev/mali0 as well as kgsl.
-    # 2609-197 is 69 commits after it. The stable 2609a and 2609b releases don't have it.
+    # 2609-197 is 69 commits after it. The stable 2609a and 2609b releases don't have it. Each build here
+    # is also checked for the driver folder and settings 45-dolphin-malisx2.sh writes.
     DOLPHIN_MALI_DRIVERS = {"41799046d68b2e5ea7cfde91f122320a472b7a61": "2609-197"}
 
     def test_dolphin_loads_custom_drivers_on_mali(self):
