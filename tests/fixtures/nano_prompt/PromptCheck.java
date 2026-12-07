@@ -460,6 +460,15 @@ public final class PromptCheck {
             expect("brightness".equals(ThimsyPromptPolicy.refusedAction("activity",
                     "com.android.systemui/com.android.systemui.settings.brightness.BrightnessDialog",
                     "com.android.intent.action.SHOW_BRIGHTNESS_DIALOG", true, false, false)), "brightness");
+            expect(ThimsyPromptPolicy.refusedAction("activity",
+                    "com.android.systemui/com.android.systemui.settings.brightness.BrightnessDialog",
+                    "com.android.intent.action.SHOW_BRIGHTNESS_DIALOG", false, false, false) == null,
+                    "the brightness bar only from the system uid (an app could raise it over a game)");
+            expect(ThimsyPromptPolicy.refusedNoticeDue(false, null, 1000)
+                    && !ThimsyPromptPolicy.refusedNoticeDue(false, 1000L, 59_999)
+                    && ThimsyPromptPolicy.refusedNoticeDue(false, 1000L, 61_000)
+                    && ThimsyPromptPolicy.refusedNoticeDue(true, 1000L, 1001),
+                    "an app's refused start gives its notice once a minute; the system's every time");
             expect("notice:screen_capture".equals(ThimsyPromptPolicy.refusedAction("activity",
                     "com.android.systemui/com.android.systemui.mediaprojection.permission.MediaProjectionPermissionActivity",
                     null, false, false, false)), "screen capture (D15)");
@@ -500,6 +509,11 @@ public final class PromptCheck {
             c.update(15, false, 20, 10);
             c.update(25, false, 20, 10);   // above the low level again (a charger that came and went)
             expect(c.update(20, false, 20, 10) == 20, "warns again after climbing back above 20 %");
+            final ThimsyPromptPolicy.BatteryWarner j = new ThimsyPromptPolicy.BatteryWarner();
+            expect(j.update(20, false, 20, 10) == 20, "20 % warns");
+            expect(j.update(21, false, 20, 10) == 0 && j.update(20, false, 20, 10) == 0
+                    && j.update(24, false, 20, 10) == 0 && j.update(20, false, 20, 10) == 0,
+                    "a level jittering at the threshold warns once");
         });
 
         run("banners", () -> {
@@ -507,6 +521,8 @@ public final class PromptCheck {
             for (char ch : t.toCharArray()) expect(ch >= 0x20 && ch < 0x7f, "ASCII only");
             expect(t.equals("{\"v\":1,\"gen\":77,\"kind\":\"toast\",\"text\":\"Hi there %s\",\"pkg\":\"com.example\","
                     + "\"duration_ms\":2000}"), t);
+            expect(ThimsyPromptCodec.toastJson(1, "toast", "Saved to\n/sdcard/x.png\r\n\tDone\u2028Slot 1  ", "p", "", 2000)
+                    .contains("\"text\":\"Saved to /sdcard/x.png Done Slot 1\""), "line breaks are spaces");
             final String n = ThimsyPromptCodec.toastJson(78, "notice", "battery_low", "", "15", 4000);
             expect(n.equals("{\"v\":1,\"gen\":78,\"kind\":\"notice\",\"key\":\"battery_low\",\"arg\":\"15\","
                     + "\"duration_ms\":4000}"), n);

@@ -35,6 +35,7 @@ TESTS = ("MtpEp0.OnlyTheMtpClassRequestsAreAnswered", "MtpEp0.TheStatusIsFourByt
          "MtpEp0.ACancelIsTakenOnce", "MtpEp0.GetDeviceStatusIsAnsweredAtOnce",
          "MtpEp0.ACancelIsBusyUntilTheMtpThreadTakesIt", "MtpEp0.ADeviceResetCancelsToo",
          "MtpEp0.EverythingElseIsStalledAndCancelsNothing", "MtpEp0.ADisabledFunctionEndsTheSession",
+         "MtpEp0.AControlEndpointThatClosesEndsTheSession",
          "MtpEp0.StopEndsTheThreadAtOnce", "MtpEp0.AStuckDataStageIsLeftBehind",
          "MtpReadAhead.ACommandContainerIsKnown", "MtpReadAhead.OnDemandReadsAreTheHandlesOwnSizes",
          "MtpReadAhead.AShortPacketEndsARead", "MtpReadAhead.AZeroLengthPacketIsReadAsNothing",

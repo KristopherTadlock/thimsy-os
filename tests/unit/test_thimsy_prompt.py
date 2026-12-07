@@ -487,6 +487,8 @@ class Patch(util.TestCase):
         (it waits, busy) and the Anbernic button still reaches it; in Dual Screen a pop-up alone stays on
         the main screen."""
         prompt = self.added(f"{NANO}/NanoMenuPrompt.cpp")
+        # A pop-up's raise is no launcher raise: over an app Nano didn't start, it goes over that app.
+        self.assertIn("(!launched && summon == 0 && (!mPromptRaise || coldBootHome))", self.added(f"{NANO}/NanoMenuOverlay.cpp"))
         # The Anbernic button: a lone press and release opens the Quick Menu (over a pop-up raised alone,
         # here); a chord or a hold does nothing through a pop-up.
         f10 = prompt[prompt.index("if (type == EV_KEY && code == KEY_F10) {"):]
@@ -496,11 +498,15 @@ class Patch(util.TestCase):
         self.assertLess(f10.index('promptYield("Quick Menu");'), f10.index("if (!quickMenuOpen()) toggleQuickMenu();"))
         self.assertIn("if (mAnbernicArmed && ((type == EV_KEY && value == 1) ||", prompt)
         self.assertIn("if (mPromptUp) mAnbernicHomeDownMs = 0;", self.added(f"{NANO}/NanoMenuInput.cpp"))
-        # The Quick Menu counts only when it is on screen: a parked overlay keeps its place from the last
-        # raise, and a layer raised for a pop-up alone has not set it up.
-        self.assertIn("return !mOverlayMode || (mOverlayShown && !mPromptStandalone && !mOverlayXmbDeferred);", prompt)
+        # The Quick Menu counts only when it is on screen over an app: a parked overlay keeps its place
+        # from the last raise, a layer raised for a pop-up alone has not set it up, and at the home it
+        # is the XMB's first column, where pop-ups don't wait.
+        self.assertIn("return mOverlayMode && mOverlayShown && !mOverlayWallpaper && !mPromptStandalone && "
+                      "!mOverlayXmbDeferred;", prompt)
         self.assertIn('if (mPromptUp && quickMenuShowing()) promptYield("Quick Menu");', prompt)
         self.assertIn('if (quickMenuShowing()) return "Quick Menu";', prompt)
+        # Nor under the CPU Quick Menu, which takes the raise and the controller.
+        self.assertIn('if (property_get_bool("sys.gammaos.nano.rescue_active", false)) return "CPU Quick Menu";', prompt)
         self.assertNotIn('if (quickMenuOpen()) return "Quick Menu";', prompt)
         self.assertIn('promptReply(nanoprompt::replyState(d.req.id, d.seq, "busy", 0));', prompt)
         render = prompt[prompt.index("void NanoMenu::renderBanner()"):prompt.index("nanoprompt::Rect NanoMenu::drawBanner()")]

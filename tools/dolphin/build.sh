@@ -39,7 +39,9 @@
 # git. The passwords reach apksigner through its environment, never a file.
 #
 # Sources, Gradle's cache and the native build stay in work/dolphin (a Docker
-# volume), so a second build downloads nothing. THIMSY_JOBS (12) and
+# volume), so a second build fetches no Dolphin source or Gradle dependencies
+# again; cubeb and the native build are in the cleaned tree, so cubeb is cloned
+# again and the native code rebuilt on every run. THIMSY_JOBS (12) and
 # THIMSY_LINK_JOBS (2) cap the native build's compile and link jobs.
 set -euo pipefail
 

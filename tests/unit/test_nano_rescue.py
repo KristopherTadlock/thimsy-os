@@ -240,6 +240,14 @@ class QuickMenuScreen(dual.Sections):
         self.assertIn("if (mDockSettle.look(isDocked, dpLink, dpAltMode)) {", mtp)
         self.assertIn("displaySettle(usbguard::kDockSettleMs);", mtp)
         self.assertIn("displaySettleTick();", self.added(NANO + "/NanoMenu.cpp"))
+        # From the dock's thread too, at once and at each look while it lasts: the render thread may
+        # already be waiting on the display.
+        self.assertIn("    displaySettleMark();\n}", overlay)
+        self.assertIn("nanorescue::OverlayHeartbeat* hb = sOverlayHb.load(std::memory_order_relaxed);", overlay)
+        self.assertIn("displaySettleMark();   // again at each look while the change lasts", mtp)
+        # A monitor mode change retrains the link too.
+        self.assertIn("if (call != MMC_LIST && call != MMC_KEEP) displaySettle(15000);",
+                      self.added(NANO + "/NanoMenuMonitorMode.cpp"))
         # The Quick Menu on the panel beside a game (dual screen) is at the overlay's Z.
         self.assertIn("t.setLayer(sc, (mDualPanel && mOverlayMode) ? 0x7FFFFFF0 : 0x40000001);",
                       self.added(NANO + "/NanoMenuRender.cpp"))

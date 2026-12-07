@@ -436,8 +436,9 @@ final class GpuRenderer implements GLSurfaceView.Renderer {
      * PROBE: one draw per frame into a PROBE_SIZE square offscreen target cleared to transparent
      * black, its loop bound doubling from PROBE_FIRST to 2^31 - 1. Each draw is waited on (a fence)
      * and read back: how long it took, and how many pixels it wrote (the shader writes alpha 1).
-     * The smaller draws give the GPU's rate; a draw that writes fewer pixels, or ends far sooner
-     * than that rate predicts, was cut short by the driver, and the log says at what length. A
+     * The smaller draws give the GPU's rate; a draw that writes fewer pixels, or a context reset,
+     * means the driver cut it short, and the log says at what length (a complete draw that ends
+     * sooner than the rate predicts is only logged as quicker). A
      * draw still running after PROBE_LOCK_MS is a real lock: the GL thread keeps waiting on it.
      */
     private void probe() {
