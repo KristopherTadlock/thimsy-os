@@ -46,6 +46,7 @@ Compiled 2026-11-30 on `step/w28-android-pause` (`e31f97f`); the pause rows (PA-
 | PA-12 | The overlay on the TV in HDMI docked mode (OA-69 Q10) | In v1, the ARC's Docked mode | Docked mode puts Nano and the game on the TV, and the overlay instance follows the display change (`external_display_modes_plan.md`: both instances retarget through `nanoRetargetDisplay()`) | **Matches** | None; the Docked checklist covers it | none |
 | PA-13 | No Save State or Load State rows in the Quick Menu yet (OA-69 Q1); no per-game "Overlay off" (Q9) | As decided | Has neither | **Matches** | None | none |
 | PA-14 | The Quick Menu and the button map are not shaded by a global shader | Not shaded: they sit on their own plane (`global-shaders.md` 3.5, divergence 1) | Shaded with everything (the composition post-process) | **Open** (`global-shaders.md` Q1, recommended: unshaded on Linux) | If Linux stays unshaded, Android's menus become sharp too: the surface-target work already in `TODO.md`'s Global shaders entry ("so the menus and overlays stay sharp") | Global shaders (existing) |
+| PA-79 | A Quick Menu drawn with the CPU when the game wedges the GPU: Close Game / Close App (No / Yes, then at once, OA-80), Resume, Restart, Power Off; System Settings > CPU Quick Menu sends every summon to it (`DECISIONS.md` W37-docs-7) | Designed, not built: `thimsy-rescue` runs the shared `NanoRescueCore`, `NanoRescueMenu` and `NanoCpuRaster`, and draws through the plane hook's dumb buffers (`overlay.md` 8.1, check Z12); the settings row is hidden until then | nano-144's `nano-rescue`, on its own SurfaceFlinger layer | **Linux change** (with O6) | FEATURE-GAPS Q-22; Android unchanged (the shared files are used as they are) | nano-144 merge follow-ups: CPU Quick Menu |
 
 ### 1.2 Hotkeys and controls (OA-69 Q2, Q3, Q14; `controls.md`)
 
@@ -118,7 +119,7 @@ Compiled 2026-11-30 on `step/w28-android-pause` (`e31f97f`); the pause rows (PA-
 
 ## 2. Android has, Linux does not yet
 
-[`FEATURE-GAPS.md`](FEATURE-GAPS.md) is that list: 130 rows on `linux-next`, 61 in v1, 18 later, 13 not planned, 38 unknown. Under OA-72 an "Unknown" row there leans towards Android's behaviour unless Linux cannot do it; each still needs the owner's answer to its question. The rows this sweep was asked about are in section 1: hotkey + Start opening Applications (PA-22), the 3 s quit hold (PA-21), the controls (PA-20 to PA-35), the shader chord (PA-26). Others that Android has and Linux has decided to follow, not yet built: the Quick Menu and button map over a game (Q-1, Q-9), ES-DE parity (A78, area 2), global shaders (Q-15, under OA-70), hardware decoding (E-5), MTP (N-2).
+[`FEATURE-GAPS.md`](FEATURE-GAPS.md) is that list: 137 rows on `linux-next`, 62 in v1, 20 later, 17 not planned, 38 unknown (W37-docs added Q-22 to Q-24, D-8, D-9, N-10 and Y-11). Under OA-72 an "Unknown" row there leans towards Android's behaviour unless Linux cannot do it; each still needs the owner's answer to its question. The rows this sweep was asked about are in section 1: hotkey + Start opening Applications (PA-22), the 3 s quit hold (PA-21), the controls (PA-20 to PA-35), the shader chord (PA-26). Others that Android has and Linux has decided to follow, not yet built: the Quick Menu and button map over a game (Q-1, Q-9), ES-DE parity (A78, area 2), global shaders (Q-15, under OA-70), hardware decoding (E-5), MTP (N-2).
 
 ## 3. Exceptions: one build keeps a different behaviour
 
@@ -127,13 +128,14 @@ Compiled 2026-11-30 on `step/w28-android-pause` (`e31f97f`); the pause rows (PA-
 | A pause the player made in RetroArch is lost when the PSP clock's Freeze App Under Clock lets it go *(until `overlay.md` Q17 is answered)* | Android | The clock pauses through `lifecycle` (nano-144: never the freezer), and regaining focus clears RetroArch's own pause; under the menus `appctl`'s freeze keeps it since W35-1, and Linux's stage keeps it everywhere (`GET_STATUS`). A yes to Q17 ends the exception | [PA-5](#11-the-overlay-over-a-running-game); FEATURE-GAPS Q-1; HOTKEYS.md; `overlay.md` 2A.8 |
 | Games the plane hook cannot reach get the emulator's own menu, not Nano's | Linux | No hook, no Nano menu (static binaries, fbdev apps, a bundled libdrm) | `overlay.md` 4.5 and 5.1 divergence 1; FEATURE-GAPS Q-1 |
 | An SDL game that deadlocks under the pause gate keeps running under both overlays | Linux | The gate is its only pause; the cgroup freezer would stop the hook too | `overlay.md` 2A.5, 5.1 divergence 2 |
+| External Display > Audio Output changed while a game runs reaches that game at its next launch, not at once *(once the session reads the key, FEATURE-GAPS D-8)* | Linux | ALSA picks the game's device when the game opens it; Android's AudioDeviceBroker re-routes every second. Nano itself follows at once. A routing PCM would remove it (later) | `DECISIONS.md` W37-docs-3 |
 | A long Back press does not close the game | Linux | No Linux v1 device has a Back button; the 3 s hold does the job | `overlay.md` 9.1; `controls.md` Q8 |
 | The built-in pad's identity (`Thimsy Gamepad` 5448:0001 against Android's `Xbox Wireless Controller` 045e:0b13) | Both | I13 chose not to claim another vendor's id, and OA-76 kept it | `controls.md` Q12 (answered: I13's identity kept, OA-76) |
 | SSH (a switch, a password, LAN only) | Linux only | OA-3 says "no Android change"; it predates OA-72 | FEATURE-GAPS area 10; question 6 below |
 | PortMaster ports | Linux only | Linux ports do not run on Android; Android leaves the files alone and keeps the Ports system disabled (OA-55 Q22) | FEATURE-GAPS area 10 |
 | A card is checked before mounting only when it is dirty (OA-13) | Linux only | On Android vold owns mounting and its own checks | none needed |
 | A bootable card refuses to boot on another model (OA-55's boot card match) | Linux only | Android does not boot from the card | none needed |
-| Android apps, Android settings, Recovery, Safe Mode, Boot Android and the other SurfaceFlinger or framework features without a Linux form | Android only | No Android framework on Linux | FEATURE-GAPS "Not planned" rows |
+| Android apps, Android settings, Recovery, Safe Mode, Boot Android, Nano mode pop-ups (system_server's requests: ADB, USB permission, app toasts; W37-docs-2) and the other SurfaceFlinger or framework features without a Linux form | Android only | No Android framework on Linux | FEATURE-GAPS "Not planned" rows |
 
 ## 4. Parity questions still open
 
