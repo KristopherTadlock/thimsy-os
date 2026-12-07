@@ -385,7 +385,7 @@ class FirmwareGamePause : public nanoplat::GamePause, private overlaypause::Driv
                     cv_.wait(lk, [this] { return !queue_.empty(); });
                 }
             }
-            const PauseQueue::Next next = queue_.take(core_.held());
+            const PauseQueue::Next next = queue_.take(core_.remembers());
             lk.unlock();
             if (next.run) report(core_.handle(next.request));
             lk.lock();
@@ -617,7 +617,7 @@ class FirmwareGamePause : public nanoplat::GamePause, private overlaypause::Driv
     std::condition_variable cv_;
     PauseQueue queue_;            // guarded by mu_
     bool started_ = false;        // guarded by mu_: the worker thread runs
-    // The worker thread's alone (it reads core_.held() under mu_ for queue_.take).
+    // The worker thread's alone (it reads core_.remembers() under mu_ for queue_.take).
     PauseWorker core_;
     bool toggled_ = false;        // retroarch_cmd: Nano sent PAUSE_TOGGLE
     std::set<int> stopped_;       // sigstop: the pids it stopped

@@ -1072,8 +1072,9 @@ private:
     void overlayApplyPresentMode();
     // Resolve the current foreground (resumed) package via ActivityManager, with
     // a "real 3rd-party app" validation. Empty if none. Populated on every
-    // overlayShow() so quit/launch always have a target, and the pause one.
-    std::string overlayResolveForegroundPkg();
+    // overlayShow() so quit/launch always have a target, and the pause one. pauseActivity, when
+    // given, is set when it is empty because ShaderControl's pause activity is in front.
+    std::string overlayResolveForegroundPkg(bool* pauseActivity = nullptr);
     // GammaOS Nano orientation control. orientationTick() runs on the ~0.5s
     // cadence in both the home and overlay processes; it computes a single
     // foreground-aware orientation token (nano's own setting when the menu or

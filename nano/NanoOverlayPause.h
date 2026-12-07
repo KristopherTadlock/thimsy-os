@@ -512,7 +512,8 @@ class PauseQueue {
     //   - A pause with its resume right behind it while the worker holds nothing (the menu opened and
     //     closed before the pause reached the game) is taken with that resume, and neither runs.
     //     While a game is held the pair is not skipped: the pause does nothing then, and the resume
-    //     must still undo the hold.
+    //     must still undo the hold. `held` is PauseWorker::remembers(), which counts a menu hold let
+    //     run too: its resume must still forget it.
     Next take(bool held) {
         Next n;
         n.request = std::move(mQueue.front());
@@ -591,7 +592,10 @@ struct Outcome {
 //     failure leaves the game running, and the driver's fallback is tried;
 //   - a resume that failed or had no answer leaves it held: the next hide tries again;
 //   - Close Game closes the game as it is, never resumed first, and the menu's freeze ends with it;
-//   - a raise over another app lets the earlier hold go before it holds the new one.
+//   - a raise over another app lets the earlier hold go before it holds the new one;
+//   - a menu hold let run (letRun) is not taken again until a new raise: a change of the clock's
+//     reason while the menu is up leaves the app running (nano-144's overlayEnsureAppRunning forgot
+//     the suspend), so the clock alone starts or finishes its activity.
 class PauseWorker {
  public:
     explicit PauseWorker(Drivers& drivers) : mDrivers(drivers) {}
@@ -601,11 +605,13 @@ class PauseWorker {
         case Kind::kPause:
             return hold(r);
         case Kind::kResume: {
+            mLetRun = Target();
             const Outcome m = letGo(mMenu, r.madeNs, Outcome::kResumed);
             const Outcome c = letGo(mClock, r.madeNs, Outcome::kResumed);
             return m.what != Outcome::kNothing ? m : c;
         }
         case Kind::kAbandon: {
+            mLetRun = Target();
             const Outcome m = leave(mMenu, r);
             const Outcome c = leave(mClock, r);
             return m.what != Outcome::kNothing ? m : c;
@@ -614,8 +620,9 @@ class PauseWorker {
             // Only a frozen app cannot do its part (its Esc save, a Quick Resume save, laying itself
             // out again). The other drivers' pauses leave it able to: their exits go through abandon.
             if (mMenu.driver != Driver::kAppCtl) return Outcome();
-            return letGo(mMenu, r.madeNs, Outcome::kLetRun);
+            return letRun(r.madeNs);
         case Kind::kClose: {
+            mLetRun = Target();
             mDrivers.close(r.target, r.madeNs);
             Outcome o;
             o.what = Outcome::kClosed;
@@ -636,6 +643,9 @@ class PauseWorker {
     }
 
     bool held() const { return mMenu.held() || mClock.held(); }
+    // What PauseQueue::take asks: the worker holds the game, or remembers a menu hold it let run.
+    // Either way a pause with its resume behind it is not skipped: the resume must forget it.
+    bool remembers() const { return held() || mLetRun.valid(); }
     // The driver that holds the game: the menu's, else the clock's.
     Driver driver() const { return mMenu.held() ? mMenu.driver : mClock.driver; }
     Driver menuDriver() const { return mMenu.driver; }
@@ -662,17 +672,30 @@ class PauseWorker {
         return mDrivers.choiceFor(t.pkg);
     }
 
+    // The menu's freeze thawed so the app can act: forgotten as a resume forgets it, and remembered
+    // as let run, so the hold's later changes do not freeze it again.
+    Outcome letRun(int64_t madeNs) {
+        const Target t = mMenu.target;
+        const Outcome o = letGo(mMenu, madeNs, Outcome::kLetRun);
+        if (!mMenu.held()) mLetRun = t;
+        return o;
+    }
+
     Outcome hold(const Request& r) {
         Outcome o;
         const bool menu = (r.reasons & kReasonMenu) != 0;
         const bool clock = (r.reasons & kReasonClock) != 0;
+        // The menu's reason still there for the app it let run: the same raise, so not taken again.
+        // Its reason gone, or a raise over another app, ends it.
+        const bool wasLetRun = menu && mLetRun.valid() && mLetRun == r.target;
+        if (!wasLetRun) mLetRun = Target();
         if (menu && mMenu.held() && mMenu.target != r.target) {
             // A raise over another app: the earlier one's hold goes first (its resume is retried once).
             undoLayer(mMenu, r.madeNs);
             drop(mMenu);
         }
         if (menu && !mMenu.held()) {
-            if (r.target.valid()) o = take(mMenu, r.target, menuChoice(r.target), r.madeNs);
+            if (r.target.valid() && !wasLetRun) o = take(mMenu, r.target, menuChoice(r.target), r.madeNs);
         } else if (!menu && mMenu.held()) {
             o = letGo(mMenu, r.madeNs, Outcome::kResumed);
         }
@@ -770,6 +793,7 @@ class PauseWorker {
     Drivers& mDrivers;
     Layer mMenu;    // kReasonMenu's hold
     Layer mClock;   // kReasonClock's hold
+    Target mLetRun; // the app the menu's hold let run (letRun), until the hold ends or a new raise
 };
 
 }  // namespace overlaypause

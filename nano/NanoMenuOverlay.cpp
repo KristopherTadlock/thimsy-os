@@ -347,7 +347,8 @@ static void overlayTermHandler(int) {
     _exit(0);
 }
 
-std::string NanoMenu::overlayResolveForegroundPkg() {
+std::string NanoMenu::overlayResolveForegroundPkg(bool* pauseActivity) {
+    if (pauseActivity) *pauseActivity = false;
     // Resolve the top resumed package via ActivityManager (binder, works from
     // nano's restricted namespace). Returns a validated real 3rd-party-looking
     // package, or empty if there is nothing we should act on.
@@ -368,7 +369,10 @@ std::string NanoMenu::overlayResolveForegroundPkg() {
     // front while the game is paused, and still for a moment after a close while the platform's worker
     // finishes it, so a raise in that moment would otherwise pause, close or keep ShaderControl in the
     // game's place. As no app, overlayShow falls back to the launch's package.
-    if (overlaypause::isPauseActivity(comp)) return std::string();
+    if (overlaypause::isPauseActivity(comp)) {
+        if (pauseActivity) *pauseActivity = true;
+        return std::string();
+    }
     char pkg[256] = {};
     {
         const char* slash = strchr(comp, '/');
@@ -426,6 +430,8 @@ void NanoMenu::overlayGameHold(unsigned reasons, bool on) {
     case overlaypause::Op::kChange:
         // The same game, another set of reasons: Android pauses the menu's and the clock's differently
         // (the menu on the clock's layer freezes the app too; the clock's close finishes its activity).
+        // After letRun the menu's reason stays in the set, but the firmware's worker does not freeze the
+        // app again for it until a new raise (overlaypause::PauseWorker), as nano-144 forgot its suspend.
         ALOGI("overlay: the hold's reasons are now %#x", mGameHold.reasons());
         if (mGameHold.holds(overlaypause::kReasonMenu) && !mGameLetRun) overlayNativeHeld(mGameHoldPid);
         nanoplat::get().pause->pause(mGameHoldPkg, mGameHoldPid, mGameHold.reasons());
@@ -1698,10 +1704,16 @@ static std::string overlayShellCapture(const char* cmd) {
 // keeps going. Runs on a detached thread because the sweep shells out per
 // package and must not stall the render loop.
 void NanoMenu::quickKillApps(bool includeForeground, overlaypause::Release release) {
-    // Over a game the app under the overlay is the one to keep: while the game is paused, the app in
-    // front is ShaderControl's pause activity (skipped below as gammaos), not the game.
-    std::string fg = includeForeground ? std::string()
-                   : (!mOverlayPausedPkg.empty() ? mOverlayPausedPkg : overlayResolveForegroundPkg());
+    // Kill Background keeps the app in front, as nano-144 does. While the game is paused through its
+    // lifecycle, the app in front is ShaderControl's pause activity (skipped below as gammaos), not the
+    // game: then the app under the overlay is the one to keep. On Linux the shell gate refuses both
+    // dumpsys and pm, so nothing is listed and nothing is stopped.
+    std::string fg;
+    if (!includeForeground) {
+        bool pauseActivity = false;
+        fg = overlayResolveForegroundPkg(&pauseActivity);
+        if (fg.empty() && pauseActivity) fg = mOverlayPausedPkg;
+    }
     std::thread([includeForeground, fg, release]() {
         overlayPauseStopping(release);   // Kill All: the gated game reads its stop (Linux)
         std::string list = overlayShellCapture("pm list packages -3 2>/dev/null");

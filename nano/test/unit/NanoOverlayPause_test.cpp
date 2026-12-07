@@ -479,7 +479,7 @@ class FakeDrivers : public Drivers {
 // The firmware's run loop without its thread: what GamePause.cpp's run() does under its mutex.
 void drain(PauseQueue& q, PauseWorker& w) {
     while (!q.empty()) {
-        const PauseQueue::Next n = q.take(w.held());
+        const PauseQueue::Next n = q.take(w.remembers());
         if (n.run) w.handle(n.request);
         q.finish(n);
     }
@@ -917,4 +917,104 @@ TEST(OverlayPauseWorker, TwoHoldsWithOneDriverShareOneEngagement) {
     EXPECT_EQ(d.calls, (std::vector<std::string>{"choice g", "engage lifecycle g", "choice g", "undo lifecycle g",
                                                  "front g", "forget lifecycle"}));
     EXPECT_FALSE(w.held());
+}
+
+// ---- a menu hold let run ----
+
+TEST(OverlayPauseWorker, AMenuHoldLetRunIsNotFrozenAgainWhenTheClockGoes) {
+    // nano-144: overlayEnsureAppRunning forgot the suspend, so the clock's later close only finished
+    // its own activity. The clock first (its activity), the menu on its layer (the freeze), letRun
+    // (the thaw), the clock goes: its activity is finished, and the app is not frozen again.
+    FakeDrivers d;
+    PauseWorker w(d);
+    w.handle(pauseReq(pkg("g"), kReasonClock));
+    w.handle(pauseReq(pkg("g"), kReasonMenu | kReasonClock));
+    w.handle(req(Kind::kLetRun));
+    d.calls.clear();
+    w.handle(pauseReq(pkg("g"), kReasonMenu));
+    EXPECT_EQ(d.calls, (std::vector<std::string>{"undo lifecycle g", "forget lifecycle"}));
+    EXPECT_FALSE(w.held());
+    // The menu first, the clock standing aside: after letRun nothing is engaged when the clock goes.
+    FakeDrivers m;
+    PauseWorker wm(m);
+    wm.handle(pauseReq(pkg("g"), kReasonMenu));
+    wm.handle(pauseReq(pkg("g"), kReasonMenu | kReasonClock));
+    wm.handle(req(Kind::kLetRun));
+    m.calls.clear();
+    EXPECT_EQ(Outcome::kNothing, wm.handle(pauseReq(pkg("g"), kReasonMenu)).what);
+    EXPECT_TRUE(m.calls.empty());
+    EXPECT_FALSE(wm.held());
+}
+
+TEST(OverlayPauseWorker, TheClockAfterALetRunStartsItsActivityAndNeverAFreeze) {
+    // nano-144: once overlayEnsureAppRunning had thawed the app, pspClockFreezeApp started the pause
+    // activity. The menu's freeze, letRun, then the clock: the activity, not appctl.
+    FakeDrivers d;
+    PauseWorker w(d);
+    w.handle(pauseReq(pkg("g"), kReasonMenu));
+    w.handle(req(Kind::kLetRun));
+    d.calls.clear();
+    EXPECT_EQ(Outcome::kPaused, w.handle(pauseReq(pkg("g"), kReasonMenu | kReasonClock)).what);
+    EXPECT_EQ(d.calls, (std::vector<std::string>{"choice g", "engage lifecycle g"}));
+    EXPECT_EQ(Driver::kNone, w.menuDriver());
+    EXPECT_EQ(Driver::kLifecycle, w.clockDriver());
+    // The menu's close finishes the activity, and the next raise freezes the app again.
+    d.calls.clear();
+    w.handle(req(Kind::kResume));
+    w.handle(pauseReq(pkg("g"), kReasonMenu));
+    EXPECT_EQ(d.calls, (std::vector<std::string>{"undo lifecycle g", "forget lifecycle", "choice g", "engage appctl g"}));
+}
+
+TEST(OverlayPauseWorker, ANativeSessionLetRunIsNotFrozenAgain) {
+    // drastic-nano: the clock has no package to pause, and the menu's freeze is not taken again, so no
+    // frozen marker is written while the heartbeat says nothing is frozen.
+    FakeDrivers d;
+    PauseWorker w(d);
+    w.handle(pauseReq(pid(42), kReasonMenu));
+    w.handle(req(Kind::kLetRun));
+    d.calls.clear();
+    w.handle(pauseReq(pid(42), kReasonMenu | kReasonClock));
+    w.handle(pauseReq(pid(42), kReasonMenu));
+    EXPECT_TRUE(d.calls.empty());
+    EXPECT_FALSE(w.held());
+}
+
+TEST(OverlayPauseWorker, ANewRaiseAfterALetRunFreezesAgain) {
+    // The let-run ends with the hold (its resume, abandon or close), when the menu's reason goes, or
+    // with a raise over another app.
+    FakeDrivers d;
+    PauseWorker w(d);
+    w.handle(pauseReq(pkg("g"), kReasonMenu));
+    w.handle(req(Kind::kLetRun));
+    w.handle(pauseReq(pkg("g"), kReasonClock));               // the menu's reason goes, the clock stays
+    w.handle(pauseReq(pkg("g"), kReasonClock | kReasonMenu)); // the menu raised again on its layer
+    EXPECT_EQ(Driver::kAppCtl, w.menuDriver());
+    w.handle(req(Kind::kAbandon, true));
+    d.calls.clear();
+    w.handle(pauseReq(pkg("h"), kReasonMenu));
+    w.handle(req(Kind::kLetRun));
+    w.handle(pauseReq(pkg("g"), kReasonMenu));               // a raise over another app
+    EXPECT_EQ(d.calls, (std::vector<std::string>{"choice h", "engage appctl h", "undo appctl h", "forget appctl",
+                                                 "choice g", "engage appctl g"}));
+}
+
+TEST(OverlayPauseQueue, ALetRunHoldsPairIsNotSkipped) {
+    // The clock's change and the menu's close queued together after a letRun: both run, so the resume
+    // forgets the let-run and the next raise freezes the app again.
+    FakeDrivers d;
+    PauseQueue q;
+    PauseWorker w(d);
+    q.post(pauseReq(pkg("g")));
+    q.post(req(Kind::kLetRun));
+    drain(q, w);
+    EXPECT_FALSE(w.held());
+    EXPECT_TRUE(w.remembers());
+    q.post(pauseReq(pkg("g"), kReasonMenu | kReasonClock));
+    q.post(req(Kind::kResume));
+    drain(q, w);
+    EXPECT_FALSE(w.remembers());
+    d.calls.clear();
+    q.post(pauseReq(pkg("g")));
+    drain(q, w);
+    EXPECT_EQ(d.calls, (std::vector<std::string>{"choice g", "engage appctl g"}));
 }
