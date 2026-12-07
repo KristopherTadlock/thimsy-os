@@ -75,8 +75,9 @@ class Java(util.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.error = None
-        if not (shutil.which("javac") and shutil.which("java")):
-            cls.error = "javac isn't on PATH"
+        cls.javac, cls.java_bin = util.java_tools()
+        if not (cls.javac and cls.java_bin):
+            cls.error = "no javac on PATH, in JAVA_HOME or in the AOSP tree's prebuilts"
             return
         patch = util.slurp(PATCH, text=True)
         cls.work = tempfile.mkdtemp(prefix="thimsy-prompt-")
@@ -89,7 +90,7 @@ class Java(util.TestCase):
             srcs.append(os.path.join(cls.work, name))
             with open(srcs[-1], "w", encoding="utf-8") as f:
                 f.write(text)
-        proc = util.run(["javac", "-nowarn", "-encoding", "UTF-8", "-d", cls.classes] + srcs, timeout=300)
+        proc = util.run([cls.javac, "-nowarn", "-encoding", "UTF-8", "-d", cls.classes] + srcs, timeout=300)
         if proc.returncode:
             raise AssertionError("javac failed:\n" + proc.stdout + proc.stderr)
 
@@ -104,7 +105,7 @@ class Java(util.TestCase):
             self.skipTest(self.error)
 
     def java(self, *args, input=None):
-        return self.assertOk(util.run(["java", "-Dfile.encoding=UTF-8", "-cp", self.classes,
+        return self.assertOk(util.run([self.java_bin, "-Dfile.encoding=UTF-8", "-cp", self.classes,
                                        "com.android.server.gammaos.PromptCheck"] + list(args), input=input))
 
     def test_checks_pass(self):

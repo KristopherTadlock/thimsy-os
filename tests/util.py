@@ -207,6 +207,25 @@ def need(testcase, *tools):
     return dirs
 
 
+def java_tools():
+    """(javac, java): the PATH's, JAVA_HOME's, or the AOSP tree's prebuilt JDK (AOSP, or
+    /aosp/gammaos in the thimsy-aosp distro), so a Java check runs where no JDK is installed;
+    (None, None) when none has both."""
+    if shutil.which("javac") and shutil.which("java"):
+        return shutil.which("javac"), shutil.which("java")
+    dirs = []
+    if os.environ.get("JAVA_HOME"):
+        dirs.append(os.path.join(os.environ["JAVA_HOME"], "bin"))
+    for top in (AOSP, "/aosp/gammaos"):
+        for jdk in ("jdk17", "jdk21"):
+            dirs.append(os.path.join(top, "prebuilts", "jdk", jdk, "linux-x86", "bin"))
+    for d in dirs:
+        javac, java = os.path.join(d, "javac"), os.path.join(d, "java")
+        if os.path.isfile(javac) and os.path.isfile(java):
+            return javac, java
+    return None, None
+
+
 _userns = None
 
 

@@ -2,7 +2,7 @@
 
 Date: 2026-11-24
 Status: plan only, nothing implemented. Reviewed 2026-11-24 against the GammaOS repositories (release lists, release notes, wiki, OTA server) and both Thimsy repositories. Research done 2026-11-24 (GammaOS release pages, wikis, the GammaOSOTA server, GammaOSCoreVendor, AOSP compatibility rules, spec sites, and an audit of this repository and of `thimsy-os-installer`).
-Builds on: `device_profiles_plan.md` (layers and profiles), `universal_installer.md` in the installer repo (device recipes, device packs, backends). This plan says what has to change so those plans can cover every device, and in what order.
+Builds on: `device_profiles_plan.md` (layers and profiles), `universal_installer.md` (device recipes, device packs, backends; the installer is in nano-144 under `installer/` since merge 9666278). This plan says what has to change so those plans can cover every device, and in what order.
 
 Claims come from the research inputs listed in section 14. Anything not confirmed by a source is marked *(guess)* or *(unverified)*.
 
@@ -256,7 +256,7 @@ New build-side work per family, beyond the table:
 13. **KeyMint mitigation (Helio G99).** A per-family way to report Android 13 to the TEE, modelled on the GSI KeyMint Patcher *(source not reviewed)*.
 14. **SurfaceFlinger DP workarounds.** The vsync watchdog and `mGammaUnisocDisplayListener` are harmless elsewhere *(unverified)*; gate by a per-SoC property if they misfire on MediaTek or Qualcomm DP.
 
-## 7. Installer changes (thimsy-os-installer)
+## 7. Installer changes (`installer/`, in nano-144)
 
 The installer must take any supported device from "pick your handheld" to a running Thimsy, on every desktop the device's flashing route allows, with every profile the device allows. Today every build and flash path assumes a PAC and `spd_dump`. The catalog already lists 30 devices (29 as `candidate`, only the Cube buildable), but `flash.rs` refuses any method other than `spd` and `pack.rs` only diffs PACs. `universal_installer.md` already designs most of what follows; the code does not have it yet.
 

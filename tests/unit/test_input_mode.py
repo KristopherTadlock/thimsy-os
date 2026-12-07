@@ -56,24 +56,6 @@ DISPATCHER_TESTS = (
 )
 
 
-def java_tools():
-    """(javac, java): the PATH's, JAVA_HOME's, or the AOSP tree's prebuilt JDK (util.AOSP, or
-    /aosp/gammaos in the thimsy-aosp distro), so the check runs where no JDK is installed."""
-    dirs = []
-    if shutil.which("javac") and shutil.which("java"):
-        return shutil.which("javac"), shutil.which("java")
-    if os.environ.get("JAVA_HOME"):
-        dirs.append(os.path.join(os.environ["JAVA_HOME"], "bin"))
-    for top in (util.AOSP, "/aosp/gammaos"):
-        for jdk in ("jdk17", "jdk21"):
-            dirs.append(os.path.join(top, "prebuilts", "jdk", jdk, "linux-x86", "bin"))
-    for d in dirs:
-        javac, java = os.path.join(d, "javac"), os.path.join(d, "java")
-        if os.path.isfile(javac) and os.path.isfile(java):
-            return javac, java
-    return None, None
-
-
 class Sections(dual.Sections):
     @classmethod
     def setUpClass(cls):
@@ -91,7 +73,7 @@ class Decisions(Sections):
         """GammaosInputMode's decisions, and a model of Android's focus paths asking them: in dual
         screen mode taps, app starts and keys naming the second screen leave the controller with
         the game; regular mode follows the last touch (stock)."""
-        javac, java = java_tools()
+        javac, java = util.java_tools()
         if not (javac and java):
             self.skipTest("no javac on PATH, in JAVA_HOME or in the AOSP tree's prebuilts")
         work = tempfile.mkdtemp(prefix="thimsy-inputmode-")

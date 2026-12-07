@@ -9,7 +9,6 @@ is in (a tree synced to an older patch would otherwise test the old code and pas
 import hashlib
 import os
 import re
-import shutil
 import tempfile
 
 from tests import util
@@ -77,8 +76,9 @@ def shipped_text(patch, rel):
 
 class ScreenArrangement(util.TestCase):
     def test_check_passes(self):
-        if not (shutil.which("javac") and shutil.which("java")):
-            self.skipTest("javac isn't on PATH")
+        javac, java = util.java_tools()
+        if not (javac and java):
+            self.skipTest("no javac on PATH, in JAVA_HOME or in the AOSP tree's prebuilts")
         work = tempfile.mkdtemp(prefix="thimsy-screens-")
         try:
             patch = util.slurp(PATCH, text=True)
@@ -90,9 +90,9 @@ class ScreenArrangement(util.TestCase):
                 with open(sources[-1], "w", encoding="utf-8") as f:
                     f.write(text)
             classes = os.path.join(work, "classes")
-            self.assertOk(util.run(["javac", "-nowarn", "-encoding", "UTF-8", "-d", classes]
+            self.assertOk(util.run([javac, "-nowarn", "-encoding", "UTF-8", "-d", classes]
                                    + sources, timeout=300))
-            proc = self.assertOk(util.run(["java", "-cp", classes,
+            proc = self.assertOk(util.run([java, "-cp", classes,
                                            "com.android.server.display.GammaosScreenArrangementCheck"]))
             self.assertIn("all passed", proc.stdout)
         finally:

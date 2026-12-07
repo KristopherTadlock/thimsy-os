@@ -150,6 +150,11 @@ Request: "Each event should know if it is in dual screen or regular mode. The ga
 - Kept on purpose (owner design point 5: follow the existing wait semantics): in Dual Screen a controller event waiting for the main screen's focused window (the game starting, the Quick Menu's suspend) is never dropped for a touch on the other screen (`touchMayPruneQueue`). The dispatcher has one inbound queue, so the other screen's touches wait behind it until the window appears or the dispatch timeout (about 5 s) drops the press.
 - To change: in Dual Screen, drop only the waiting controller event when a touch lands on the other screen after a short grace period (`shouldPruneInboundQueueLocked`).
 
+### inputmode-8: Linux parity
+- The Linux build (Thimsy Base) has no Dual Screen mode today (moveapp-7 says the same), so nothing changes there. The rule here lives in Android's framework (`GammaosInputMode` in WindowManager and InputDispatcher), not in Nano's shared code, so Linux gets no code from this change.
+- If Dual Screen comes to Linux, the same rule applies: the main screen's game holds the controller, and no event handler (a touch, an app or window on the other screen) asks for it. Only a change of the main screen or Controller Focus moves it. Linux would apply it where its input goes to apps (`thimsy-padd`, linux_handheld_plan.md decision 23), with Nano's shared code naming the main screen as it does on Android (Android/Linux parity: a decision for one build updates the other).
+- To change: nothing on Linux now. When Linux gets Dual Screen, its plan names the place, and this entry is updated.
+
 ### Review of the first round (applied, 2026-12-06)
 - Applied: the ProtoLog line (Slog now; the patch adds no ProtoLog call and tests/unit/test_input_mode.py fails if one comes without services.core.protolog.json); the second screen (inputmode-6); PhoneWindowManager's key handler and key display (inputmode-3); the tap-outside on another screen's focused target (inputmode-3); Controller Focus pushed at once (inputmode-4; the poll also pushes on its first look); the docs' root cause (inputmode-1); the Java check now finds the AOSP tree's prebuilt JDK, so it runs in the thimsy-aosp distro.
 - Not applied: keyboards following the touch (inputmode-5, for the owner); dropping a waiting pad press for a touch (inputmode-7, kept on purpose).
@@ -159,6 +164,73 @@ Request: "Each event should know if it is in dual screen or regular mode. The ga
 - Every changed Java file parsed with JDK 17's javac parser (syntax only: the framework can't be compiled on the host). Patch-text checks: the second screen read from DisplayManager's property, LogicalDisplayMapper's push, PhoneWindowManager's gate, the tap-outside gate, and no ProtoLog call without its viewer config.
 - GammaosInputMode.h's gtest, 13 cases, built with g++ `-Wall -Wextra -Werror -Wshadow` and the repo's gtest shim. Six new inputflinger_tests cases (`InputMode_*`) for the AOSP build: a key, a stick and Back stay on the main screen with the second screen top focused, a top focus change keeps the game's held button, regular mode is stock, and the pushed mode is the gate.
 - Not run: an AOSP build (none was allowed), inputflinger_tests, WmTests, anything on a Cube. To check on the Cube: Dual Screen, a game on the monitor, Brave on the Cube's screen; tap and scroll the browser, open a second app there, while pressing A, B and the sticks; `dumpsys input | grep ThimsyInputMode` shows `DUAL_SCREEN main=0 second=<id>`, and the log says "GammaOS: input mode" at each change.
+
+## lockfix: the lock-up when the last app exits, and the CPU Quick Menu on the screen that shows (test 47; TODO.md, "The lock-up when the last app exits, the CPU Quick Menu, and the Dual Screen controller (build 45)")
+
+Test 47 on the RG Cube: RetroArch exited in Nano mode, and an hour later InputDispatcher still had it as display 0's focused app and `fg_pkg` still named it, so the pad did nothing. The CPU Quick Menu also opened for a monitor connecting at the wake (no real stall), on the Cube's screen, which went off half a second later. Design: PLAN.md section 2.0 ("When the last app exits"), 4.2, 4.3 and 4.4. The same merge has inputmode above. Nothing here ran on a Cube, and nothing was built.
+
+### lockup-1: no focused app clears the dispatcher's focused app too
+- Chosen: when WindowManager clears its focused app (`setFocusedApp(null)`: the focused activity went and nothing took its place), the input JNI passes the null on to the dispatcher. Before, it returned early, so the dispatcher kept the removed activity as display 0's focused app for good. With the overlay down, every key and stick event then waited 5 s "for it to add a window" and was dropped. Stock Android always starts a home activity after an exit, so the early return did no harm there; Nano's home is a SurfaceFlinger layer, not an activity.
+- To change: `NativeInputManager::setFocusedApplication` in com_android_server_input_InputManagerService.cpp.
+
+### lockup-2: fg_pkg is cleared to empty when no app is left, and the overlay is never lowered onto nothing
+- Chosen: `sys.gammaos.gamepad.fg_pkg` is written empty when no task is left (or only a finishing activity in the top one). Before, it only ever wrote a package, so it kept naming the app that exited; gammapad now drops that app's profile with it. Every update runs on the main thread, in order, so a poll can't publish "no app" after the task listener published a new app. Nano and nano-rescue take the app Nano launched as the app in front only while `fg_pkg` has never been published; once it has, empty means no app. Hiding the overlay goes back only to an app or game that is still there; with nothing to go back to, the overlay stays up as the home.
+- To change: `GammapadVibrationBridge.updateForegroundPackage`; `nanofocus::frontPkg` and `nanofocus::appToReturnTo` (NanoFocus.h).
+
+### lockup-3: the framework raises the overlay as the home when nothing is left
+- Chosen: a home pass in Nano mode with `launch_app` empty, nothing running on the target display, the overlay down and `sys.gammaos.nano.overlay_ran=1` raises the overlay as the home instead of starting nothing. It logs "nothing running and the overlay home is down (...), raised it". This is a net under lockup-1 and lockup-2: an exit that leaves the screen black with no window to take a key gets the home back.
+- To change: the `nanoAppRaw.isEmpty()` branch of `RootWindowContainer.startHomeOnTaskDisplayArea` (it calls `nanoRaiseOverlay`).
+
+### lockup-4: the CPU Quick Menu is on top, on the screen that shows
+- Chosen: the CPU Quick Menu's layer (`GammaOSNanoRescue`) is at Z `0x7FFFFFFF`, the top: above Nano's overlay (`0x7FFFFFF0`), every app, the system UI and Nano's other layers. It goes on the main screen (the monitor while it has display 0, docked or Dual Screen; the Cube's screen otherwise; in Mirror the Cube's screen, which the monitor shows too), never on a blanked layer stack. It follows the screens once a second while hidden and four times a second while shown, so it moves within a quarter of a second when the screens change. In Dual Screen with the monitor as main, while Nano's own Quick Menu is up on the Cube's screen (the heartbeat's `UiOnPanel`), it goes on the Cube's screen too, over it. Nano's own Quick Menu on that panel now has the overlay's Z too (it had the home's `0x40000001`).
+- To change: the Z in `configure` in rescue/nano_rescue.cpp; the screen in `nanodisplay::rescuePlace` (NanoDisplayTarget.cpp); the panel layer's Z in NanoMenuRender.cpp (`mDualPanel && mOverlayMode`).
+
+### lockup-5: a display change is a pause, not a stall
+- Chosen: a GPU section, or a summon's wait for a frame, that began within 2 s after a display-change mark, or saw one during it, may take 5 s before the CPU Quick Menu takes over, instead of 750 ms (a stuck GPU call) or 800 ms (a summon with no frame). The 5 s count from the section's or the summon's own start, so marks never stretch it: a GPU locked during a monitor connect is still caught 5 s after the frame began. The marks: the overlay's (`displayChangeNs` in the heartbeat; 15 s after the dock, its DisplayPort mode or its link changes, `kDockSettleMs`, and 3 s after the overlay moves to another display or rebuilds its surface), the displays nano-rescue's own layer saw change, and the screen coming on. The rescue logs "nano-rescue: the display is changing" once per change.
+- Test 47's numbers: the DisplayPort link trained 7 s after the dock's USB came up and held the panel's frames for 1.5 s.
+- To change: `kDisplayChangeWindowMs` (2000) and `kDisplayChangeCapMs` (5000) in NanoGpuStall.h (`displayChanging`); `kDockSettleMs` (15000) in NanoUsbGuard.h; the 3 s in `NanoMenu::displayMoved`.
+
+### Checks done here
+- tests/unit/test_nano_rescue.py builds and runs Nano's host tests: NanoGpuStall_test (a 1.5 s wait on a monitor connecting is no stall, a lock during one is caught at 5 s, an old mark gives no grace), NanoFocus_test (`frontPkg`, `appToReturnTo`), NanoRescueShm_test, and the rescue's end-to-end test with PLAN.md 7.1 variants 10 and 11 (the menu follows a monitor taking the screen). It also checks the patch text of the JNI null, the `fg_pkg` clear, the overlay's home and display-change marks, and the Z. The home net (lockup-3) has no host check of its own.
+- Not run: an AOSP build, anything on a Cube.
+
+## m3u: multi-disc games (owner, 2026-12-06)
+
+Request: a disc picker for multi-disc games and a hotkey to change discs. The owner's answers: swap on Anbernic + left, next disc with no wrap, the picker on every launch, the chosen disc's own file for apps that can't open `.m3u`. Design and use: README "Multi-disc games", HOTKEYS.md "Disc swap". TODO.md: "Multi-disc games: disc picker and Disc Swap (build 45)". Nothing here ran on a Cube, and nothing was built.
+
+### m3u-1: the swap is Anbernic + the left face button, by position
+- Chosen: the Disc Swap Button is `FACE_WEST` (the left button, printed Y on the RG Cube), stored by position like the Button Map Button, so ABXY Swap never moves it. It is a hotkey: Anbernic (or the hotkey combo) + it runs the app's `disc_next` action, and it does nothing with Universal Hotkeys off. Anbernic + top stays Switch Screen in Dual Screen, and Anbernic + bottom the button map. The plan had Anbernic + left for Move App; Move App has no chord now (moveapp-5).
+- To change: Gamepad Settings > Hotkeys > Disc Swap Button (`persist.gammaos.hotkeys.disc`, Off is `NONE`). The default `FACE_WEST` is in `nanoIsDiscButton` (PhoneWindowManager.java), the Disc Swap Button row (NanoMenuPS3Menu.cpp), the start-up move off other hotkeys' buttons (NanoMenuButtonMap.cpp) and NanoButtonMap.cpp.
+
+### m3u-2: next disc only, with no wrap and no previous-disc hotkey
+- Chosen: the hotkey goes to the next disc. On the last disc it stays there: RetroArch's Disc Next stops at the last disc and shows the disc number. There is no previous-disc hotkey, and Disc Previous is left as RetroArch has it.
+- To change: the `disc_next` action in mods/hotkeys/retroarch.json (`key_sequence` of `PAGE_UP`, `PAGE_DOWN`, `PAGE_UP`, `gap_ms` 150; the driver is `ThimsyHotkeyController`). A previous-disc hotkey would be a new action and a new button setting, with RetroArch's `input_disk_prev` bound the same way (m3u-6). A wrap would need the hotkey to know the disc in use: not designed.
+
+### m3u-3: the picker on every launch, but not from Quick Resume or Recently Played
+- Chosen: starting an `.m3u` or `.m3u8` that names two or more discs asks which disc to start, in every theme, with the disc played last selected, so A goes straight on. A playlist with one disc or none starts as before. Quick Resume and the Recently Played text list start the game without asking (the playlist as it is; RetroArch starts on the disc it last ran). A DSi button press never launches, so it never asks; a touch opens the picker.
+- To change: `NanoMenu::discGate` in NanoMenuXmb.cpp (who asks), `NanoMenu::discChosen` (the answer).
+
+### m3u-4: RetroArch keeps the `.m3u` and starts on the chosen disc through its `.ldci`
+- Chosen: for a RetroArch core that opens `.m3u`, Nano keeps the playlist as the content and, before the launch, writes RetroArch's disc index file `<save folder>/<m3u name>.ldci` (`{"image_index": <0-based disc>, "image_path": "<disc's path>"}`). With the shipped config the save folder is the playlist's own folder, and Change to Last Used Disc (`initial_disk_change_enable`) is on, so the core starts on that disc where it supports a starting disc. The game can then still change discs. The picker preselects the newer of RetroArch's `.ldci` and Nano's own record (m3u-5). From the overlay over a game, the file is written again once that game has closed, since RetroArch writes its own there as it closes.
+- To change: `NanoMenu::discWriteIndex` and `NanoMenu::discLdciPath` (NanoMenuXmb.cpp); `nanodiscs::ldciText`, `nanodiscs::saveFolder` and `nanodiscs::preselect` (NanoDiscs.cpp).
+
+### m3u-5: apps that can't open `.m3u` get the chosen disc's own file, and Nano remembers it
+- Chosen: standalone emulators (Flycast, ARMSX2, Dolphin and every other app) and RetroArch cores whose file types leave `.m3u` out (YabaSanshiro, Opera) are handed the chosen disc's own file. Nano records the disc of every launch from the picker in `/data/system/nano_discs.json` (with the time, at most 500 playlists), and the next picker preselects it. Their Next disc is Not available under Emulator Support: none has a disc swap a key can reach.
+- To change: `NanoMenu::discLaunchFile` and `NanoMenu::raCoreTakesM3u` (NanoMenuXmb.cpp); `kDiscRecordFile` and `nanodiscs::writeRecord` / `nanodiscs::kMaxRecords` (NanoDiscs.cpp, NanoDiscs.h); each emulator's `disc_next` in mods/hotkeys/*.json (`{"driver": "none"}`).
+
+### m3u-6: Page Up and Page Down are bound only where RetroArch has no disc key
+- Chosen: Nano sets `input_disk_eject_toggle = "pageup"` and `input_disk_next = "pagedown"` in `retroarch.cfg` only where the key is missing or unbound (`"nul"`, as RetroArch ships them). A disc key the user set stays theirs. Page Up and Page Down are used by nothing else: not by the shipped `retroarch.cfg`, any hotkey profile or any device's key table. NanoHotkeys reads RetroArch's `"nul"` as unbound (before, it took it for a bound key and left it).
+- To change: the `provision` rule (`mode: add`) in mods/hotkeys/retroarch.json; `wantValue` and the `"nul"` read in `provisionFile` (NanoHotkeys.cpp).
+
+### m3u-7: Linux parity
+- The picker and `nanodiscs` (NanoDiscs.cpp) are shared Nano code and go to the Linux build as they are. On Linux RetroArch has network commands, so `thimsy-session` sends `DISK_EJECT_TOGGLE`, `DISK_NEXT`, `DISK_EJECT_TOGGLE` instead of the Android profile's Page Up and Page Down keys. It is a follow-up for the Linux build: linux_handheld_plan.md, the "Multi-disc games" row.
+- To change: nothing on Android; the Linux plan's row.
+
+### Checks done here
+- tests/unit/test_disc_hotkey.py: RetroArch's profile opens the tray around Disc Next, binds the keys it sends and clashes with no other key; the keys are free in the shipped `retroarch.cfg`; only RetroArch has a `disc_next`; and Nano's own provisioning (`ra_disc_test.cpp`, built with g++) turns `"nul"` disc keys into Page Up and Page Down and keeps a user's key.
+- HotkeyControllerCheck.java cases (tests/unit/test_hotkey_controller.py): `disc_next` is the controller's action; the `key_sequence` driver taps each key in turn, keeps the 150 ms gap or the profile's, wraps each key in its modifiers, makes a second press wait for the first sequence, holds the rest while the Quick Menu or sleep is up and sends it when the app is back, sends it at once on a second press, drops it for another app or launch, and sends nothing for an unknown key.
+- NanoDiscs_test.cpp (tests/unit/test_nano_units.py `test_discs`): playlists, the `.ldci` path and text, Nano's record and the preselection.
+- Not run: an AOSP build, anything on a Cube.
 
 ## dolfix: a game on the card that Dolphin refused when Nano started it (owner report, 2026-12-07; TODO.md, "Games started from Nano refused by Android's storage provider (build 45)")
 

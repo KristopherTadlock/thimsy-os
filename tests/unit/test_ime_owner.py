@@ -11,7 +11,6 @@ old rule and settles with the new one. The rest reads the patch's sections.
 """
 import os
 import re
-import shutil
 import tempfile
 
 from tests import util
@@ -242,8 +241,9 @@ def method(text, signature):
 
 class Decisions(util.TestCase):
     def test_owner_decisions_and_the_model(self):
-        if not (shutil.which("javac") and shutil.which("java")):
-            self.skipTest("javac isn't on PATH")
+        javac, java = util.java_tools()
+        if not (javac and java):
+            self.skipTest("no javac on PATH, in JAVA_HOME or in the AOSP tree's prebuilts")
         owner = arrangement.new_file(util.slurp(arrangement.PATCH, text=True), REL_OWNER)
         self.assertIsNotNone(owner, f"the patch doesn't create {REL_OWNER}")
         work = tempfile.mkdtemp(prefix="thimsy-imeowner-")
@@ -254,9 +254,9 @@ class Decisions(util.TestCase):
                 with open(sources[-1], "w", encoding="utf-8") as f:
                     f.write(text)
             classes = os.path.join(work, "classes")
-            self.assertOk(util.run(["javac", "-nowarn", "-encoding", "UTF-8", "-d", classes] + sources,
+            self.assertOk(util.run([javac, "-nowarn", "-encoding", "UTF-8", "-d", classes] + sources,
                                    timeout=300))
-            proc = self.assertOk(util.run(["java", "-cp", classes, "com.android.server.wm.ImeOwnerCheck"]))
+            proc = self.assertOk(util.run([java, "-cp", classes, "com.android.server.wm.ImeOwnerCheck"]))
             self.assertIn("all passed", proc.stdout)
         finally:
             util.rmtree(work)

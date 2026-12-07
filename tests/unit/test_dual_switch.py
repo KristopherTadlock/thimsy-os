@@ -8,7 +8,6 @@ RootWindowContainer; the rest reads the patch's sections.
 """
 import os
 import re
-import shutil
 import tempfile
 
 from tests import util
@@ -143,8 +142,9 @@ class Sections(dual.Sections):
 
 class HomeStarts(Sections):
     def test_decisions(self):
-        if not (shutil.which("javac") and shutil.which("java")):
-            self.skipTest("javac isn't on PATH")
+        javac, java = util.java_tools()
+        if not (javac and java):
+            self.skipTest("no javac on PATH, in JAVA_HOME or in the AOSP tree's prebuilts")
         rwc = self.rwc()
         methods = "\n".join(method(rwc, sig) for sig in (
             "    static boolean gammaosRedirectsHomeStart(",
@@ -155,9 +155,9 @@ class HomeStarts(Sections):
             with open(src, "w", encoding="utf-8") as f:
                 f.write(HARNESS % {"methods": methods})
             classes = os.path.join(work, "classes")
-            self.assertOk(util.run(["javac", "-nowarn", "-encoding", "UTF-8", "-d", classes, src],
+            self.assertOk(util.run([javac, "-nowarn", "-encoding", "UTF-8", "-d", classes, src],
                                    timeout=300))
-            proc = self.assertOk(util.run(["java", "-cp", classes, "DualSwitchCheck"]))
+            proc = self.assertOk(util.run([java, "-cp", classes, "DualSwitchCheck"]))
             self.assertIn("all passed", proc.stdout)
         finally:
             util.rmtree(work)

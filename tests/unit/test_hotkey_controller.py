@@ -6,7 +6,6 @@ sent together can land in one poll and never register).
 """
 import json
 import os
-import shutil
 import tempfile
 
 from tests import util
@@ -48,8 +47,9 @@ class KeyDrivers(util.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.build_error = None
-        if not (shutil.which("javac") and shutil.which("java")):
-            cls.build_error = "javac isn't on PATH"
+        cls.javac, cls.java = util.java_tools()
+        if not (cls.javac and cls.java):
+            cls.build_error = "no javac on PATH, in JAVA_HOME or in the AOSP tree's prebuilts"
             return
         if not (os.path.isfile(os.path.join(POLICY, "ThimsyHotkeyController.java")) and os.path.isdir(ORG_JSON)):
             cls.build_error = f"no AOSP tree at {util.AOSP}"
@@ -68,7 +68,7 @@ class KeyDrivers(util.TestCase):
                     os.path.join(FIXTURES, "HotkeyControllerCheck.java")]
         cls.classes = os.path.join(cls.work, "classes")
         os.makedirs(cls.classes)
-        proc = util.run(["javac", "-nowarn", "-encoding", "UTF-8", "-d", cls.classes, *sources], timeout=300)
+        proc = util.run([cls.javac, "-nowarn", "-encoding", "UTF-8", "-d", cls.classes, *sources], timeout=300)
         if proc.returncode:
             raise AssertionError("javac failed:\n" + proc.stdout + proc.stderr)
 
@@ -83,7 +83,7 @@ class KeyDrivers(util.TestCase):
             self.skipTest(self.build_error)
 
     def drive(self, steps, until):
-        proc = self.assertOk(util.run(["java", "-cp", self.classes, "com.android.server.policy.HotkeyControllerCheck"],
+        proc = self.assertOk(util.run([self.java, "-cp", self.classes, "com.android.server.policy.HotkeyControllerCheck"],
                                       input=json.dumps({"steps": steps, "until": until})))
         return json.loads(proc.stdout)
 

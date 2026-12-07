@@ -8,7 +8,6 @@ Nano writes, named by a token in the command. The sources are the ones the patch
 """
 import os
 import re
-import shutil
 import tempfile
 
 from tests import util
@@ -26,8 +25,9 @@ class UriGrantArgs(util.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.build_error = None
-        if not (shutil.which("javac") and shutil.which("java")):
-            cls.build_error = "javac isn't on PATH"
+        cls.javac, cls.java = util.java_tools()
+        if not (cls.javac and cls.java):
+            cls.build_error = "no javac on PATH, in JAVA_HOME or in the AOSP tree's prebuilts"
             return
         text = arrangement.new_file(util.slurp(arrangement.PATCH, text=True), f"{GAMMAOS}/NanoUriGrant.java")
         assert text is not None, "the patch doesn't create NanoUriGrant.java"
@@ -37,7 +37,7 @@ class UriGrantArgs(util.TestCase):
         source = os.path.join(cls.work, "NanoUriGrant.java")
         with open(source, "w", encoding="utf-8") as f:
             f.write(text)
-        proc = util.run(["javac", "-nowarn", "-encoding", "UTF-8", "-d", cls.classes, source,
+        proc = util.run([cls.javac, "-nowarn", "-encoding", "UTF-8", "-d", cls.classes, source,
                          os.path.join(FIXTURES, "UriGrantCheck.java")], timeout=300)
         if proc.returncode:
             raise AssertionError("javac failed:\n" + proc.stdout + proc.stderr)
@@ -53,13 +53,13 @@ class UriGrantArgs(util.TestCase):
             self.skipTest(self.build_error)
 
     def parse(self, *args):
-        proc = self.assertOk(util.run(["java", "-cp", self.classes, "com.android.server.gammaos.UriGrantCheck"],
+        proc = self.assertOk(util.run([self.java, "-cp", self.classes, "com.android.server.gammaos.UriGrantCheck"],
                                       input="".join(a + "\n" for a in args)))
         return [None if line == "-" else tuple(line.split("\t")) for line in proc.stdout.splitlines()]
 
     def resolve(self, *pairs):
         """(argFile, resolve) for each (command argument, file text or None), None for null."""
-        proc = self.assertOk(util.run(["java", "-cp", self.classes, "com.android.server.gammaos.UriGrantCheck",
+        proc = self.assertOk(util.run([self.java, "-cp", self.classes, "com.android.server.gammaos.UriGrantCheck",
                                        "resolve"],
                                       input="".join(f"{a}\t{'-' if t is None else t}\n" for a, t in pairs)))
         return [tuple(None if v == "-" else v for v in line.split("\t")) for line in proc.stdout.splitlines()]

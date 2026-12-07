@@ -1876,7 +1876,13 @@ To build a Dolphin to ship instead:
    to be uninstalled first, which deletes its data.
 3. Mirror the APK with its `-source.tar.xz` and `-build-manifest.json`, and
    update Dolphin's line in `mods/added-apps.txt` and
-   `tests/unit/test_dolphin.py`.
+   `tests/unit/test_dolphin.py`. Check the new build first: it must have
+   upstream `a8fc326a6` (custom drivers on Mali), the driver folder
+   `files/GPUDrivers/Extracted`, and the `Config/GFX.ini` `[Settings]
+   DriverLibName` and `Config/Dolphin.ini` `[Core] GFXBackend` settings that
+   `mods/45-dolphin-malisx2.sh` writes. Then add its commit to
+   `DOLPHIN_MALI_DRIVERS` in `tests/unit/test_data_lint.py`; the lint fails
+   for a Dolphin commit not listed there.
 
 The source tarball does not build again by itself yet: Dolphin takes its
 version from git, and the tarball has no `.git`. It carries

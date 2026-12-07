@@ -539,8 +539,7 @@ class MoveApp(Sections):
         moves them: the app keeps its task, the swap partner comes back (or stays, reported), the home
         never moves nor swaps, a game stays on the main screen with the controller and may come to
         it, and a game kept under Nano's home is not covered."""
-        from tests.unit import test_input_mode
-        javac, java = test_input_mode.java_tools()
+        javac, java = util.java_tools()
         if not (javac and java):
             self.skipTest("no javac on PATH, in JAVA_HOME or in the AOSP tree's prebuilts")
         patch = util.slurp(PATCH, text=True)
