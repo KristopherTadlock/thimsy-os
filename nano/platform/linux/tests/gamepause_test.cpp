@@ -145,7 +145,7 @@ TEST_F(GamePauseTest, PauseClosesTheGateAndResumeOpensItFirst) {
 }
 
 TEST_F(GamePauseTest, CloseGameOpensTheGateAndSendsNoResume) {
-    // abandon, with the exit key (a launch over the game and the overlay-home Close Game, where the
+    // abandon, with the exit key (a launch over the game and the overlay-home quit, where the
     // overlay stays up; the microSD move's RetroArch stop) or without (a force-stop): the gate opens so
     // the game reads its exit key, QUIT or SIGTERM, and RetroArch gets no PAUSE_TOGGLE back.
     for (bool exitKey : {true, false}) {
@@ -179,22 +179,37 @@ TEST_F(GamePauseTest, AStopWithoutAnExitKeyOpensTheGateBeforeTheClose) {
     EXPECT_EQ(wire.events(), (std::vector<std::string>{"stage pause", "pause on", "pause off"}));
 }
 
-TEST_F(GamePauseTest, CloseGameIsTheStagesLadderAfterTheGateOpens) {
-    // Close Game / Close App on Linux: no confirm, then stopping (the gate opens), the stage's `close`
-    // (QUIT or Esc so the game saves, SIGTERM, SIGKILL), and abandon(false), which finds nothing left.
-    // No `resume`: RetroArch gets no PAUSE_TOGGLE back.
+TEST_F(GamePauseTest, CloseGameAsksFirstThenTheStageKillsAtOnce) {
+    // Close Game / Close App on Linux closes at once (DECISIONS.md OA-80, as nano-144): the shared
+    // No / Yes first, then stopping (the gate opens), the stage's `close now` (cgroup.kill at once:
+    // no QUIT, Esc or SIGTERM, so no save; never the ladder's `close`), and abandon(false), which
+    // finds nothing left. No `resume`: RetroArch gets no PAUSE_TOGGLE back.
     Stage stage(stagePath);
     ASSERT_TRUE(stage.ok());
     Wire wire(stage);
     std::unique_ptr<LinuxGamePause> p = make(wire.gate());
-    EXPECT_FALSE(p->closeAsksFirst());
+    EXPECT_TRUE(p->closeAsksFirst());
     p->pause("retroarch", 0, kMenu);
     p->stopping();
     p->closeGame("retroarch", 0);
     p->abandon(false);
     EXPECT_FALSE(p->paused());
     EXPECT_EQ(wire.events(),
-              (std::vector<std::string>{"stage pause", "pause on", "pause off", "stage close"}));
+              (std::vector<std::string>{"stage pause", "pause on", "pause off", "stage close now"}));
+}
+
+TEST_F(GamePauseTest, CloseGameOverAnAppNotHeldIsTheKillAlone) {
+    // Close App over an app the overlay does not hold (the pause setting off): no gate verb, only the
+    // stage's `close now`.
+    Stage stage(stagePath);
+    ASSERT_TRUE(stage.ok());
+    Wire wire(stage);
+    std::unique_ptr<LinuxGamePause> p = make(wire.gate());
+    p->stopping();
+    p->closeGame("ppsspp", 0);
+    p->abandon(false);
+    EXPECT_FALSE(p->paused());
+    EXPECT_EQ(wire.events(), (std::vector<std::string>{"stage close now"}));
 }
 
 TEST_F(GamePauseTest, LetRunSendsNothingAndKeepsTheHold) {

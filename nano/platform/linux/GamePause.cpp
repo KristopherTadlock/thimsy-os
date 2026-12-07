@@ -119,13 +119,14 @@ void LinuxGamePause::abandon(bool) {
 }
 
 void LinuxGamePause::closeGame(const std::string& package, int /*pid*/) {
-    // The stage closes the game it runs: its ladder, QUIT or Esc first so the game saves. The gate is
-    // already open (stopping came first), and the stage's `close` drops reason `menu` with the game.
-    if (!send("close")) {
-        ALOGW("game pause: `close` of %s not sent to the stage", package.c_str());
+    // Close Game / Close App closes at once (OA-80): the stage's `close now` kills the game's cgroup
+    // with no QUIT, Esc or SIGTERM, so it does not save, as nano-144's terminate does. Not the ladder
+    // (`close`), which the other exits keep. The stage drops reason `menu` with the game.
+    if (!send("close now")) {
+        ALOGW("game pause: `close now` of %s not sent to the stage", package.c_str());
         return;
     }
-    ALOGI("game pause: the stage closes %s (its ladder)", package.c_str());
+    ALOGI("game pause: the stage kills %s at once (close now)", package.c_str());
 }
 
 bool LinuxGamePause::paused() const {

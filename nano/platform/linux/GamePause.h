@@ -35,7 +35,7 @@
 // the hook acts on it before the game's next swap returns, and a key sent meanwhile waits in the
 // game's input queue. abandon(false), after such a stop, finds nothing left (stopping opened the
 // gate) and sends nothing. This matters where shared code lets go with the overlay still up (a
-// launch over the game, the overlay-home Close Game, Kill All, the microSD move's RetroArch stop);
+// launch over the game, the overlay-home quit, Kill All, the microSD move's RetroArch stop);
 // the hook's own lift at `hide` (2A.6) covers only the exits that hide first. The stage's `close`
 // later drops reason `menu` with the game. recover sends nothing: when an overlay dies, the stage's
 // heartbeat watchdog removes reason `menu` and the hook lifts its gate (overlay.md section 8, guard 2).
@@ -43,10 +43,11 @@
 // One pause for any set of reasons: a pause while one is outstanding (the clock's reason joining the
 // menu's, kChange) sends nothing. letRun sends nothing and returns true: the gate holds the game only
 // until an exit lifts it (abandon, stopping), which is always before the game is sent anything. Close
-// Game / Close App: no confirm (closeAsksFirst false, as overlay.md 9.1 plans Close Current App), and
-// closeGame sends the stage's `close`, its graceful ladder (QUIT or Esc so the game saves, SIGTERM,
-// SIGKILL), after stopping has lifted the gate. Whether Close asks first and saves first is an open
-// owner question (DECISIONS.md W35-3).
+// Game / Close App closes at once, as nano-144 does (DECISIONS.md OA-80, "Close at once"): the shared
+// No / Yes confirm first (closeAsksFirst true), then closeGame sends the stage's `close now`, not its
+// ladder. The stage writes cgroup.kill at once: SIGKILL to the game's whole cgroup, with no QUIT, Esc
+// or SIGTERM, so the game does not save (a SIGTERM step would let RetroArch and SDL games save as they
+// quit). Android's terminate is a hard kill too. The other exits keep the stage's `close`, its ladder.
 //
 // Every verb goes out without waiting, from the caller's thread (the render thread), so a busy stage
 // never stalls a frame: a stage connect or send that would wait (its backlog is full) drops the
@@ -86,7 +87,7 @@ class LinuxGamePause : public nanoplat::GamePause {
     void stopping() override { abandon(false); }   // the same `pause off`, before the stop rather than after
     void resumeKept() override { resume(); }
     bool letRun(int) override { return true; }
-    bool closeAsksFirst() const override { return false; }
+    bool closeAsksFirst() const override { return true; }   // nano-144's No / Yes (OA-80)
     void closeGame(const std::string& package, int pid) override;
     void recover() override {}
 
