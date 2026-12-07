@@ -44,6 +44,7 @@ PROGRAMS = {
     "displaytarget": ("NanoDisplayTarget.h", "NanoDisplayTarget.cpp", "test/unit/NanoDisplayTarget_test.cpp"),
     "scrapeplan": ("NanoScrapePlan.h", None, "test/unit/NanoScrapePlan_test.cpp"),
     "movegate": ("NanoMoveGate.h", None, "test/unit/NanoMoveGate_test.cpp"),
+    "moveapp": ("NanoMoveApp.h", None, "test/unit/NanoMoveApp_test.cpp"),
 }
 # Programs of several sources: the helpers (as Soong builds Nano, -Wextra on top) and the test.
 # NanoBiosUtil needs the BIOS catalogue, which needs OpenSSL and zlib (the host's OpenSSL 3 calls
@@ -550,6 +551,20 @@ class HostTests(util.TestCase):
                      "ScreenChoice.DualScreenRowsNeedDualScreenAndAMonitor",
                      "ScreenChoice.MainScreenAsksSystemServer", "ScreenChoice.RefusalsHaveTheirOwnWords",
                      "ScreenChoice.ControllerFocusValues"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_move_app(self):
+        """Move to Other Screen (dual_screen_43_plan.md section 6): what Nano asks system_server
+        (`cmd window gammaos-move-task`, packages checked so nothing reaches the shell), how it reads
+        the answer, what it says for each refusal, the restart kept for an app in the home task only
+        when it closes nothing a swap was to keep, when the Quick Menu offers the rows (the two apps
+        swap), and what Nano's records do after a move (the hand-over)."""
+        proc = self.build_and_run("moveapp")
+        for name in ("MoveApp.PackageNames", "MoveApp.AsksSystemServer", "MoveApp.ReadsTheAnswer",
+                     "MoveApp.RefusalsHaveTheirOwnWords", "MoveApp.RestartsOnlyWhenNothingIsLost",
+                     "MoveApp.RowsAreForAppsNotTheHome", "MoveApp.TheOtherAppSwaps",
+                     "MoveApp.HandOverToTheMainScreen", "MoveApp.HandOverToTheSecondScreen",
+                     "MoveApp.HandOverAfterTheRecordsChanged"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_display_target(self):

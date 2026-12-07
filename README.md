@@ -2376,9 +2376,32 @@ screen. Main Screen and Controller Focus (below) change that.
 - **Where apps open:** on the monitor, or on the Cube's screen while a game
   runs on the monitor. An app's options in Applications offer **Open on
   Monitor** and **Open on Built-in Screen**, and Nano remembers the choice for
-  that app (Search opens it there too). The Quick Menu moves a running app to
-  the other screen when nothing is open there, without restarting it (from
-  the home Nano starts at boot, an app moving to the monitor starts again).
+  that app (Search opens it there too).
+- **Moving an app to the other screen:** Quick Menu > **Move to Other
+  Screen** moves the app in front on the main screen to the other screen, and
+  Quick Menu > Second Screen App > **Move to Main Screen** moves the other
+  screen's app to the main screen. Android moves the app as it is: it keeps
+  running, with its page, its place and its sign-ins. The new screen's size
+  is a change like a rotation: an app that doesn't handle it is recreated
+  with its saved state, as after a rotation.
+  If the screen it goes to has an app, the two swap. The app on the main
+  screen gets the controller; the app on the other screen is for touch. It
+  works with either screen as main screen. Games stay on the main screen:
+  over a game both rows say "Games stay on the main screen" (Main Screen,
+  below, moves a game with its screen). A game on the Cube's screen can
+  still come to the main screen. There is no button chord for it (Anbernic
+  + left is the Disc Swap Button). If Android refuses a move, Nano says why:
+  "Games stay on the main screen", "Nothing to move", "This app can't change
+  screens", "Close the game's second screen first" (an emulator's second
+  screen is there), or "Wait a moment, then try again" (the screens are
+  being arranged, or Keep This Main Screen? or Keep This Resolution? is
+  open).
+  The first app you open after a restart (from the home Nano starts at
+  boot) can't be moved as it is: with the other screen free it starts again
+  there, and with an app on the other screen Nano says "Close the other
+  screen's app first". From that boot home itself (rather than the menu over
+  an app), Move to Main Screen still starts the app again on the main
+  screen, as before.
 - **Who gets the controller:** the main screen (the monitor by default). The
   game on the main screen holds the controller for as long as it runs:
   nothing done on the other screen takes it, not even for a moment. A touch
@@ -2390,9 +2413,10 @@ screen. Main Screen and Controller Focus (below) change that.
   alone, Mirror, Docked) Android's own rules apply, unchanged. The
   other screen is for touch: its app has its own focus and its keyboard shows
   there, so you can use a browser there while the game keeps every button
-  press. To use that app with the controller, move it to the main screen
-  (Quick Menu > Second Screen App > Move to Main Screen), or use Controller
-  Focus (below). A USB or Bluetooth keyboard counts as the controller for
+  press. To use that app with the controller while the game runs, use
+  Controller Focus (below): Move to Main Screen is for the home or an app
+  on the main screen, not a game (Quick Menu > Second Screen App > Move to
+  Main Screen; the two apps swap). A USB or Bluetooth keyboard counts as the controller for
   now: its keys go to the main screen's game too, so type into the other
   screen's app with the on-screen keyboard. A button pressed while the main
   screen's game is starting waits for it, and touches on the other screen
