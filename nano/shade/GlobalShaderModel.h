@@ -325,6 +325,55 @@ static inline const gs_option* gs_custom_crop_options(int* count) {
     return k;
 }
 
+/* How the three keys are read, as Android's SurfaceFlinger reads them (ThimsySurfaceScaler.cpp,
+ * ThimsySurfaceFilter.h and ThimsyShaderTarget.h in patches/thimsy/0001-thimsy.patch). Linux's
+ * libthimsy-shade reads them through these (W37-shade); nothing on Android calls them yet. */
+
+/* crop.reconstruct: "on", and the old default "auto", turn Sharpen Pixels on; anything else, unset
+ * included, is off. */
+static inline int gs_reconstruct_parse(const char* text) {
+    return text != NULL && (strcmp(text, "on") == 0 || strcmp(text, "auto") == 0);
+}
+
+/* custom.target: Apply To. "surface" and "composition" in any case, with or without quotes
+ * (Android's parseTarget); anything else, unset included, is the preset's own choice. */
+typedef enum { GS_TARGET_PRESET = 0, GS_TARGET_SURFACE, GS_TARGET_COMPOSITION } gs_target_choice;
+
+static inline int gs_word_is_(const char* text, size_t n, const char* word) {
+    size_t i;
+    if (strlen(word) != n) return 0;
+    for (i = 0; i < n; i++) {
+        char c = text[i];
+        if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+        if (c != word[i]) return 0;
+    }
+    return 1;
+}
+
+static inline gs_target_choice gs_custom_target_parse(const char* text) {
+    size_t n;
+    if (text == NULL) return GS_TARGET_PRESET;
+    while (*text == ' ' || *text == '\t') text++;
+    n = strlen(text);
+    while (n > 0 && (text[n - 1] == ' ' || text[n - 1] == '\t')) n--;
+    if (n >= 2 && (text[0] == '"' || text[0] == '\'') && text[n - 1] == text[0]) {
+        text++;
+        n -= 2;
+    }
+    if (gs_word_is_(text, n, "surface")) return GS_TARGET_SURFACE;
+    if (gs_word_is_(text, n, "composition")) return GS_TARGET_COMPOSITION;
+    return GS_TARGET_PRESET;
+}
+
+/* custom.crop: Shape. "4x3" and "8x7" exactly; anything else, unset included, is none (As Shown). */
+typedef enum { GS_SHAPE_NONE = 0, GS_SHAPE_4X3, GS_SHAPE_8X7 } gs_shape;
+
+static inline gs_shape gs_custom_crop_parse(const char* text) {
+    if (text != NULL && strcmp(text, "4x3") == 0) return GS_SHAPE_4X3;
+    if (text != NULL && strcmp(text, "8x7") == 0) return GS_SHAPE_8X7;
+    return GS_SHAPE_NONE;
+}
+
 typedef enum { GS_ORIENT_AUTO = 0, GS_ORIENT_VERTICAL = 1, GS_ORIENT_HORIZONTAL = 2 } gs_orientation;
 
 /* GammaBlurFill.cpp: vertical, pillar and v force the left and right bands (pillarbox); horizontal,
