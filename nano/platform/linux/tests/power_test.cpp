@@ -281,18 +281,27 @@ TEST_F(PowerTest, ScreenHoldsWriteNothing) {
     }
 }
 
-TEST_F(PowerTest, FileTransferIsTheSessionsUsbState) {
+// OA-81: the screen is held only while files move, as on Android, not for the whole connection.
+TEST_F(PowerTest, FileTransferIsTheSessionsTransferWhileConnected) {
     std::unique_ptr<nanoplat::Power> p = nanolinux::power::create();
     EXPECT_FALSE(p->fileTransferActive());  // nothing written yet
     ASSERT_EQ(property_set("sys.gammaos.nano.mtp_active", "1"), 0);
     EXPECT_FALSE(p->fileTransferActive());  // Android's key is not Linux's
+    ASSERT_EQ(property_set(nanolinux::power::kUsbStateKey, "connected"), 0);
+    EXPECT_FALSE(p->fileTransferActive());  // connected, nothing said about a transfer
+    ASSERT_EQ(property_set(nanolinux::power::kUsbTransferKey, "0"), 0);
+    EXPECT_FALSE(p->fileTransferActive());  // connected and idle: no hold
+    ASSERT_EQ(property_set(nanolinux::power::kUsbTransferKey, "1"), 0);
+    EXPECT_TRUE(p->fileTransferActive());   // files moving
     for (const char* state : {"waiting", "off", "unplugged", "charger", "connecting", "failed:bind"}) {
         ASSERT_EQ(property_set(nanolinux::power::kUsbStateKey, state), 0);
-        EXPECT_FALSE(p->fileTransferActive()) << state;
+        EXPECT_FALSE(p->fileTransferActive()) << state;  // a "1" left behind holds nothing
     }
-    ASSERT_EQ(property_set(nanolinux::power::kUsbStateKey, "connected"), 0);
-    EXPECT_TRUE(p->fileTransferActive());
     EXPECT_STREQ(nanolinux::power::kUsbStateKey, "sys.thimsy.usb.state");
-    EXPECT_TRUE(nanolinux::power::transferHoldsScreen("connected\n"));
-    EXPECT_FALSE(nanolinux::power::transferHoldsScreen(""));
+    EXPECT_STREQ(nanolinux::power::kUsbTransferKey, "sys.thimsy.usb.transfer");
+    EXPECT_TRUE(nanolinux::power::transferHoldsScreen("connected\n", "1\n"));
+    EXPECT_FALSE(nanolinux::power::transferHoldsScreen("connected", "0"));
+    EXPECT_FALSE(nanolinux::power::transferHoldsScreen("connected", ""));
+    EXPECT_FALSE(nanolinux::power::transferHoldsScreen("unplugged", "1"));
+    EXPECT_FALSE(nanolinux::power::transferHoldsScreen("", ""));
 }

@@ -367,7 +367,8 @@ class Power {                          // G7-power
   virtual void powerAction(const char* action) = 0; // prepareShutdown()'s last step: "reboot",
                                                     // "shutdown" (firmware also recovery, safemode, android)
   // idleSleepTick (W37-screen). Firmware: screen_hold / overlay.screen_hold, own_timeout, mtp_active;
-  // Linux: the holds do nothing, the transfer is the session's sys.thimsy.usb.state "connected"
+  // Linux: the holds do nothing, the transfer is the session's sys.thimsy.usb.transfer "1" while
+  // sys.thimsy.usb.state reads "connected" (files moving, as on Android: OA-81)
   virtual void setScreenHold(bool overlay, bool hold) = 0;
   virtual void setOwnTimeout(bool own) = 0;
   virtual bool fileTransferActive() = 0;

@@ -161,9 +161,11 @@ class LinuxPower : public nanoplat::Power {
     void setOwnTimeout(bool /*own*/) override {}
 
     bool fileTransferActive() override {
-        char v[PROPERTY_VALUE_MAX] = {};
-        property_get(kUsbStateKey, v, "");
-        return transferHoldsScreen(v);
+        char state[PROPERTY_VALUE_MAX] = {};
+        char transfer[PROPERTY_VALUE_MAX] = {};
+        property_get(kUsbStateKey, state, "");
+        property_get(kUsbTransferKey, transfer, "");
+        return transferHoldsScreen(state, transfer);
     }
 
  private:
@@ -174,7 +176,13 @@ class LinuxPower : public nanoplat::Power {
 
 const char kUsbStateKey[] = "sys.thimsy.usb.state";
 
-bool transferHoldsScreen(const std::string& usbState) { return trimmed(usbState) == "connected"; }
+const char kUsbTransferKey[] = "sys.thimsy.usb.transfer";
+
+// Both keys, so a "1" left behind by a session that stopped mid-copy holds nothing once the state
+// says the computer is gone.
+bool transferHoldsScreen(const std::string& usbState, const std::string& transfer) {
+    return trimmed(usbState) == "connected" && trimmed(transfer) == "1";
+}
 
 BatteryReading readBattery(const std::string& root) {
     BatteryReading r;

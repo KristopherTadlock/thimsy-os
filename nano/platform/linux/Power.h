@@ -42,9 +42,10 @@
 //   about Nano's own screen timeout; on Linux Nano's home is the only timer and reads the same holds
 //   itself (idleSleepTick's MenuState), and over a game the screen never times out (DECISIONS.md
 //   W37-screen-1), so there is no one to tell.
-// - fileTransferActive: thimsy-session's sys.thimsy.usb.state is "connected" (kUsbStateKey;
-//   mtp_plan.md 4.2): a computer is connected for file transfer, and Nano's idle sleep is held off
-//   (mtp_plan.md 4.6, OA-60 Q7). False while nothing writes it.
+// - fileTransferActive: thimsy-session's sys.thimsy.usb.transfer is "1" (kUsbTransferKey: files
+//   moving) while its sys.thimsy.usb.state is "connected" (kUsbStateKey; mtp_plan.md 4.2). Nano's
+//   idle sleep is held off only while files move, as on Android (mtp_plan.md 4.6, DECISIONS.md
+//   OA-81, which replaces OA-60 Q7's hold for the whole connection). False while nothing writes them.
 #pragma once
 
 #include <functional>
@@ -88,10 +89,13 @@ std::string sessionVerbFor(const std::string& action);
 // persist.gammaos.nano.brightness's text as a level: 1-255, else -1.
 int parseLevel(const std::string& text);
 
-// The session's USB state key (mtp_plan.md 4.2), and whether a state holds the screen on: only
-// "connected" (the UDC configured by a computer).
+// The session's USB state and transfer keys (mtp_plan.md 4.2), and whether they hold the screen on:
+// a computer is connected (the state reads "connected", the UDC configured) and files are moving
+// (the transfer key reads "1"). A connected computer with nothing moving holds nothing, as on
+// Android (OA-81).
 extern const char kUsbStateKey[];
-bool transferHoldsScreen(const std::string& usbState);
+extern const char kUsbTransferKey[];
+bool transferHoldsScreen(const std::string& usbState, const std::string& transfer);
 
 struct Options {
     std::string root;  // prefix for /sys ("" on the device)
