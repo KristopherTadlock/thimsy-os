@@ -152,9 +152,10 @@ Since build 45 Nano also shows, in Nano mode:
 - **Volume changes made by apps** (or Bluetooth headphones) show Nano's
   volume bar. An app opening the Internet panel gets Settings' Wi-Fi page.
 
-The Quick Menu stays above every pop-up and banner: the Anbernic button still
-opens it (pressed on its own), and a pop-up waits until it is closed (its time
-keeps running). In Dual Screen a pop-up or a banner over a game shows on the
+Over an app the Quick Menu stays above every pop-up and banner: the Anbernic
+button still opens it (pressed on its own), and a pop-up waits until it is
+closed (its time keeps running). At the home, where the Quick Menu is the XMB's
+first column, pop-ups and banners don't wait for it. In Dual Screen a pop-up or a banner over a game shows on the
 main screen, beside the game that holds the controller. Lock screen shortcuts, Wallpaper & style and the
 Volume-down + Power screenshot still do nothing in Nano mode. `setprop
 persist.gammaos.prompt.enable 0` turns the pop-ups off; every request is then

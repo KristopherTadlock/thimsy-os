@@ -487,6 +487,8 @@ class Patch(util.TestCase):
         (it waits, busy) and the Anbernic button still reaches it; in Dual Screen a pop-up alone stays on
         the main screen."""
         prompt = self.added(f"{NANO}/NanoMenuPrompt.cpp")
+        # A pop-up's raise is no launcher raise: over an app Nano didn't start, it goes over that app.
+        self.assertIn("(!launched && summon == 0 && (!mPromptRaise || coldBootHome))", self.added(f"{NANO}/NanoMenuOverlay.cpp"))
         # The Anbernic button: a lone press and release opens the Quick Menu (over a pop-up raised alone,
         # here); a chord or a hold does nothing through a pop-up.
         f10 = prompt[prompt.index("if (type == EV_KEY && code == KEY_F10) {"):]
@@ -503,6 +505,8 @@ class Patch(util.TestCase):
                       "!mOverlayXmbDeferred;", prompt)
         self.assertIn('if (mPromptUp && quickMenuShowing()) promptYield("Quick Menu");', prompt)
         self.assertIn('if (quickMenuShowing()) return "Quick Menu";', prompt)
+        # Nor under the CPU Quick Menu, which takes the raise and the controller.
+        self.assertIn('if (property_get_bool("sys.gammaos.nano.rescue_active", false)) return "CPU Quick Menu";', prompt)
         self.assertNotIn('if (quickMenuOpen()) return "Quick Menu";', prompt)
         self.assertIn('promptReply(nanoprompt::replyState(d.req.id, d.seq, "busy", 0));', prompt)
         render = prompt[prompt.index("void NanoMenu::renderBanner()"):prompt.index("nanoprompt::Rect NanoMenu::drawBanner()")]
