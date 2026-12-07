@@ -10,7 +10,7 @@ from tests import util
 APP = os.path.join(util.ROOT, "tools", "gpu-lock-test")
 SCRIPT = os.path.join(util.SCRIPTS, "build_gpu_lock_test.sh")
 ANDROID = "{http://schemas.android.com/apk/res/android}"
-MODES = ("hog", "hang", "stall", "ui-freeze")
+MODES = ("hog", "hang", "stall", "ui-freeze", "probe")
 TOOLS = ("javac", "keytool", "aapt2", "d8", "zipalign", "apksigner", "zip")
 
 
