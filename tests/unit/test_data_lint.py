@@ -13,6 +13,9 @@ ns = util.load_script("nano_systems")
 M = util.MODS
 SHA = re.compile(r"[0-9a-f]{64}")
 CATALOG = os.path.join(util.AOSP, "frameworks/base/cmds/gammaos-nano/ps3xmb/daijishou")
+HOTKEY_ACTIONS = {"save_state", "load_state", "fast_forward", "rewind", "quit", "disc_next"}
+HOTKEY_DRIVERS = {"key", "key_toggle", "key_hold", "key_sequence", "retroarch_cmd", "intent", "exit", "force_stop",
+                  "none"}
 
 
 def added_apps():
@@ -247,6 +250,22 @@ class Assets(util.TestCase):
             self.assertIn("id", profile, path)
             self.assertNotIn(profile["id"], ids, path)
             ids.add(profile["id"])
+            # Every action ThimsyHotkeyController runs, each with a driver it knows (HOTKEYS.md, Drivers).
+            actions = profile.get("actions", {})
+            self.assertEqual(set(actions), HOTKEY_ACTIONS, path)
+            for name, spec in actions.items():
+                where = f"{path} {name}"
+                self.assertIn(spec.get("driver"), HOTKEY_DRIVERS, where)
+                if spec["driver"] in ("key", "key_toggle", "key_hold"):
+                    self.assertRegex(spec.get("key", ""), r"^[A-Z0-9_]+$", where)
+                if spec["driver"] == "key_sequence":
+                    keys = spec.get("keys")
+                    self.assertTrue(isinstance(keys, list) and keys, where)
+                    for key in keys:
+                        self.assertRegex(key, r"^[A-Z0-9_]+$", where)
+                    self.assertIsInstance(spec.get("gap_ms", 150), int, where)
+                if "then" in spec:
+                    self.assertIn(spec["then"], HOTKEY_DRIVERS, where)
 
     def test_button_map_emulators_have_profiles(self):
         """The button map finds the emulator in front by these profiles' packages (NanoButtonMap.cpp

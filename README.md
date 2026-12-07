@@ -460,8 +460,9 @@ It also changes Nano:
   button as it is printed there, such as Mode, Home or Menu, or Back where Back
   doubles as it ([HOTKEYS.md, Devices](HOTKEYS.md#devices)).
 - **Universal hotkeys:** in a game, hold the Anbernic button and press R1 to
-  save, L1 to load, R2 for fast forward, L2 for rewind, or hold it on its own
-  for 3 seconds to quit, in every emulator that can (**Gamepad Settings → Hotkeys** changes the buttons
+  save, L1 to load, R2 for fast forward, L2 for rewind, the left face button
+  for the next disc of a multi-disc game ([Multi-disc games](#multi-disc-games)),
+  or hold it on its own for 3 seconds to quit, in every emulator that can (**Gamepad Settings → Hotkeys** changes the buttons
   and lists what each emulator supports). [HOTKEYS.md](HOTKEYS.md) describes
   it; `mods/55-hotkeys.sh` installs the emulator profiles from `mods/hotkeys`.
 - **Power button:** held for 7 seconds, it shuts the console down, on every
@@ -1314,6 +1315,35 @@ then the hotkeys (the universal chords and the emulator's own).
   every game. The game's names are on the Button Map. A Thimsy-built wrapper
   core that would give RetroArch the map's names for MAME is kept in
   `tools/arcade-core-wrap` as an option; the image does not ship it.
+
+### Multi-disc games
+
+A game on several discs is listed once, as its `.m3u` playlist: **Group
+Multi-Disc (.m3u)** (on by default) hides the disc files the playlist names.
+
+- **Which disc:** starting an `.m3u` (or `.m3u8`) whose playlist names two or
+  more discs asks which disc to start, in every theme, with the disc played
+  last selected, so A goes straight on. A playlist that names one disc, or
+  none, starts as before. Quick Resume and the Recently Played
+  text list start the game without asking.
+- **RetroArch** (a core that opens `.m3u`, such as Beetle PSX HW, PCSX
+  ReARMed or Beetle Saturn) still gets the `.m3u`, so the game can change
+  disc. Nano writes RetroArch's disc index file beside it before the launch
+  (`<playlist name>.ldci`, with the chosen disc), and RetroArch's Change to
+  Last Used Disc, on as shipped, starts the core on that disc.
+- **Emulators that can't open `.m3u`** (Flycast, ARMSX2, the YabaSanshiro and
+  Opera cores, any emulator whose file types leave `.m3u` out) and every
+  standalone emulator get the chosen disc's own file. Nano remembers the
+  choice for the next launch.
+- **Next disc in a game:** Anbernic + the left face button (printed Y on the
+  RG Cube, by position, so ABXY Swap doesn't move it) changes to the next
+  disc; on the last disc it stays there. In RetroArch it opens the virtual
+  disc tray, picks the next disc and closes the tray (the Page Up and Page
+  Down keys Nano binds in `retroarch.cfg`). **Disc Swap Button** (Gamepad
+  Settings → Hotkeys) moves it to another face button or turns it off.
+  Standalone emulators show it as Not available under Emulator Support:
+  change discs from their own menus.
+  [HOTKEYS.md, Disc swap](HOTKEYS.md#disc-swap) has the details.
 
 ### Pack-in games
 

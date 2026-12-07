@@ -8,6 +8,7 @@
     "load_state": {"driver": "none"},
     "fast_forward": {"driver": "none"},
     "rewind": {"driver": "none"},
-    "quit": {"driver": "exit"}
+    "quit": {"driver": "exit"},
+    "disc_next": {"driver": "none"}
   }
 }
