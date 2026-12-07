@@ -15,6 +15,7 @@ are phase O2's and are not here yet.
 | Interposers | `src/shell/interpose.c` | `drmModePageFlip`, `drmModeSetCrtc`, `drmModeAtomicCommit` (with `drmModeAtomicAddProperty` and `drmModeAtomicFree` to find the primary plane's `FB_ID`), `eglSwapBuffers`; record-only `gbm_create_device`, `drmModeAddFB`, `drmModeAddFB2`, `drmModeAddFB2WithModifiers`, `drmModeRmFB`, `drmModeCloseFB` |
 | The shader pass | `src/shell/shade_pass.c` | the hook's surfaceless GLES context on the game's display, framebuffer import by dma-buf, three scanout buffers on the game's GBM device (or dumb buffers), path S1 at the flip, path S2 at the swap with the game's GL state saved and restored |
 | The hook's thread | `src/shell/hook.c` | inotify on the store, compiles in a shared context, the re-shade while paused, freeing |
+| The pixel grid's worker | `src/shell/grid_worker.c` | a second thread at normal priority that runs the shared tracker on the profiles path S1 reads back, and hands the locks back; the flip never waits for it |
 | overlay.sock | `src/shell/overlay_link.c` | the `shader <status> <reason>` message only, until O2 |
 
 With the shader off every interposer is a pass-through: a call, a flag check and the real function.

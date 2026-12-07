@@ -22,6 +22,7 @@
 
 #include "thimsy/shade_core.h"
 #include "thimsy/shade_gl.h"
+#include "thimsy/shade_grid.h"
 #include "core/fbtable.h"
 #include "core/shadestate.h"
 
@@ -126,6 +127,13 @@ typedef struct {
     char wanted_dir[512];    /* the bundle the frame path asked for; "" for none */
     tp_scanout ring[TP_RING];
     int ring_count, ring_next;
+
+    /* The pixel grid (slang-global-shaders.md 7.3.2): its GPU passes in the frame context, and the
+     * picture its detector is tracking. */
+    ts_grid* grid;
+    int grid_unavailable;    /* ts_grid_create failed in this context: not retried until a new one */
+    uint32_t grid_gen;       /* bumped when the analysed picture changes (grid_worker.c) */
+    int grid_w, grid_h, grid_rotation, grid_mode;
     uint32_t ring_w, ring_h, ring_format;
     uint64_t ring_modifier;
 
@@ -189,6 +197,20 @@ void tp_shade_drop_import_locked(const tp_fb* fb);
 
 /* The watch thread compiles bundle dir in the compile context and publishes it as pending. */
 void tp_shade_compile_on_thread(const char* dir);
+
+/* ---- The pixel grid's worker (grid_worker.c) ---------------------------------------------------- */
+
+/* With tp_g.lock held, on the frame path. Never waits: 1 with the worker's input profiles and its
+ * lock held (fill them, then call tp_grid_input_end), 0 when the worker cannot start or is taking the
+ * previous profiles right now (this readback is then skipped). */
+int tp_grid_input_begin(pg_profile** x, pg_profile** y);
+
+/* Releases the input. posted 1 hands the filled profiles to the worker, made for generation gen, at
+ * now_ns, with the buffer turned a quarter or not; debug logs each lock change (crop.debug). */
+void tp_grid_input_end(int posted, uint32_t gen, int turned, int64_t now_ns, int debug);
+
+/* The latest locks the worker found for generation gen, or unlocked locks. Never waits. */
+void tp_grid_locks(uint32_t gen, pg_axis_lock* x, pg_axis_lock* y);
 
 /* ---- overlay.sock (overlay_link.c) ------------------------------------------------------------ */
 

@@ -85,6 +85,12 @@ typedef struct {
     char bundle[TS_STORE_VALUE_MAX]; /* sys.thimsy.shader.bundle: a custom preset's compiled bundle */
     int crop_skipped;             /* a crop type, and no app launched, or 4x3.exclude or
                                    * 4x3.window.<package> says skip */
+    /* nano-144's three keys (W34-2, OA-78, OA-79), read by the shared model's rules
+     * (gs_reconstruct_parse, gs_custom_target_parse, gs_custom_crop_parse). */
+    int crop_reconstruct;         /* crop.reconstruct: Sharpen Pixels for 4:3 and 8:7 Cropped */
+    gs_target_choice custom_target; /* custom.target: Apply To (GS_TARGET_PRESET when unset) */
+    gs_shape custom_crop;         /* custom.crop: Shape, for a custom preset on the native pixels */
+    int crop_debug;               /* crop.debug: log each lock change */
 } ts_settings;
 
 /* Reads every shader key from st. Never fails: what is missing takes its default. */

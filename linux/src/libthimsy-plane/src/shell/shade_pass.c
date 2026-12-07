@@ -662,13 +662,98 @@ static void fill_frame(ts_frame* f, unsigned int tex, int sw, int sh, int advanc
     f->budget_px = gs_type_is_custom(tp_g.settings.type) ? budget_px() : 0;
 }
 
+/* ---- The pixel grid on path S1 (slang-global-shaders.md 7.3.2) --------------------------------- */
+
+/* Draws the frame through the pixel grid when the settings ask for it (ts_grid_mode_of): Sharpen
+ * Pixels' resampling for 4:3 and 8:7 Cropped, or a custom preset on the game's native pixels with
+ * its output in the picture's place. Frame context current. Returns 1 with *rr set when it drew into
+ * out; 0 to draw as without the grid (no GLES 3, no float colour buffers, or nothing to plan). A
+ * re-shade (advance 0) runs no Pass A: it uses the locks the detector holds. */
+static int grid_s1_locked(const tp_fb* fb, GLuint tex, const tp_scanout* out, int advance, ts_run_result* rr) {
+    const ts_grid_mode mode = ts_grid_mode_of(&tp_g.settings);
+    const int w = (int)fb->width, h = (int)fb->height;
+    int rotation = ts_shader_rotation(tp_g.panel_rotation, tp_g.plane_rotation);
+    pg_axis_lock lx, ly;
+    ts_grid_plan plan;
+    if (mode == TS_GRID_OFF) return 0;
+    if (rotation < 0) rotation = 0;
+    if (tp_g.grid == NULL) {
+        char err[256];
+        if (tp_g.grid_unavailable) return 0;
+        tp_g.grid = ts_grid_create(&tp_g.caps, err, sizeof(err));
+        if (tp_g.grid == NULL) {
+            tp_g.grid_unavailable = 1;
+            tp_log("pixel grid: %s; drawn without it", err);
+            return 0;
+        }
+        tp_g.grid_gen++;
+        if (!ts_grid_detects(tp_g.grid)) tp_log("pixel grid: no float colour buffers, nothing is detected on this GPU");
+    }
+    /* Without detection the grid adds nothing: 4:3 and 8:7 Cropped keep their own bundle, and a custom
+     * preset runs on the game's frame as before (SL-9). */
+    if (!ts_grid_detects(tp_g.grid)) return 0;
+    /* The detector's state is per picture: it starts over when the frame's size, the rotation or the
+     * mode changes (a new generation for the worker). */
+    if (w != tp_g.grid_w || h != tp_g.grid_h || rotation != tp_g.grid_rotation || (int)mode != tp_g.grid_mode) {
+        tp_g.grid_gen++;
+        tp_g.grid_w = w;
+        tp_g.grid_h = h;
+        tp_g.grid_rotation = rotation;
+        tp_g.grid_mode = (int)mode;
+    }
+    if (advance) ts_grid_profile(tp_g.grid, tex, w, h, tp_g.grid_gen);
+    {
+        pg_profile* px;
+        pg_profile* py;
+        if (tp_grid_input_begin(&px, &py)) {
+            uint32_t tag = 0, got_tag = 0;
+            int got = 0;
+            while (ts_grid_collect(tp_g.grid, px, py, &tag)) {
+                got = 1;
+                got_tag = tag;
+            }
+            tp_grid_input_end(got && got_tag == tp_g.grid_gen, got_tag, ts_grid_turned(rotation), tp_now_ns(),
+                              tp_g.settings.crop_debug);
+        }
+    }
+    tp_grid_locks(tp_g.grid_gen, &lx, &ly);
+    if (!ts_grid_plan_make(mode, &tp_g.settings, rotation, w, h, &lx, &ly, &plan)) return 0;
+    if (mode == TS_GRID_SHARPEN) {
+        GLuint recon = 0;
+        if (plan.plan.reconstruct) {
+            recon = ts_grid_reconstruct(tp_g.grid, tex, &plan, 0);
+            if (recon == 0) return 0;
+        }
+        *rr = ts_grid_resample(tp_g.grid, tex, recon, &plan, out->fbo) ? TS_RUN_OK : TS_RUN_GL_ERROR;
+        return 1;
+    }
+    {
+        ts_frame f;
+        GLuint native, out_tex = 0, out_fbo = 0;
+        native = ts_grid_reconstruct(tp_g.grid, tex, &plan, 1);
+        if (native) out_fbo = ts_grid_output(tp_g.grid, plan.view.out_w, plan.view.out_h, &out_tex);
+        if (out_fbo == 0) return 0;
+        /* The chain runs on the native image, upright, into an output the picture's display size; Pass
+         * C then puts that output in the picture's place, turned to the panel. */
+        fill_frame(&f, native, plan.view.upright_w, plan.view.upright_h, advance);
+        f.rotation = 0;
+        f.crop = -1;
+        f.target_fbo = out_fbo;
+        f.target_w = plan.view.out_w;
+        f.target_h = plan.view.out_h;
+        *rr = ts_chain_run(tp_g.chain, &f);
+        if (*rr == TS_RUN_OK && !ts_grid_place(tp_g.grid, tex, out_tex, &plan, out->fbo)) *rr = TS_RUN_GL_ERROR;
+        return 1;
+    }
+}
+
 uint32_t tp_shade_s1_locked(int fd, uint32_t fb_id, int advance) {
     egl_saved sv;
     tp_fb* fb;
     GLuint tex;
     tp_scanout* out;
     ts_frame f;
-    ts_run_result rr;
+    ts_run_result rr = TS_RUN_GL_ERROR;
     if (!ensure_context()) return 0;
     fb = tp_fbtable_find(&tp_g.fbs, fb_id);
     if (fb == NULL) fb = lookup_fb(fd, fb_id);
@@ -699,11 +784,13 @@ uint32_t tp_shade_s1_locked(int fd, uint32_t fb_id, int advance) {
     }
     out = &tp_g.ring[tp_g.ring_next];
     tp_g.ring_next = (tp_g.ring_next + 1) % tp_g.ring_count;
-    fill_frame(&f, tex, (int)fb->width, (int)fb->height, advance);
-    f.target_fbo = out->fbo;
-    f.target_w = (int)tp_g.ring_w;
-    f.target_h = (int)tp_g.ring_h;
-    rr = ts_chain_run(tp_g.chain, &f);
+    if (!grid_s1_locked(fb, tex, out, advance, &rr)) {
+        fill_frame(&f, tex, (int)fb->width, (int)fb->height, advance);
+        f.target_fbo = out->fbo;
+        f.target_w = (int)tp_g.ring_w;
+        f.target_h = (int)tp_g.ring_h;
+        rr = ts_chain_run(tp_g.chain, &f);
+    }
     glFlush();
     restore_current(&sv);
     switch (rr) {
@@ -1027,7 +1114,9 @@ void tp_shade_free_locked(void) {
         bury_chain(tp_g.chain);
         bury_chain(tp_g.pending_chain);
         free_dead_locked();
+        ts_grid_destroy(tp_g.grid);
     } else {
+        ts_grid_forget(tp_g.grid);
         /* The context cannot be made current: its GL objects go when it is destroyed below, so
          * only the memory and the objects that are not GL's (images, framebuffers, buffers) are
          * freed here, and a ring is never left behind for ensure_ring to reuse. */
@@ -1052,6 +1141,9 @@ void tp_shade_free_locked(void) {
     free_ring(0);
     if (gl) restore_current(&sv);
     tp_g.chain = tp_g.pending_chain = NULL;
+    tp_g.grid = NULL;
+    tp_g.grid_unavailable = 0;
+    tp_g.grid_gen++; /* the old context's readbacks are gone: the detector starts over */
     tp_g.chain_dir[0] = tp_g.pending_dir[0] = tp_g.wanted_dir[0] = '\0';
     eglDestroyContext(tp_g.dpy, tp_g.compile_ctx);
     eglDestroyContext(tp_g.dpy, tp_g.ctx);
