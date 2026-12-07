@@ -126,7 +126,7 @@ A new `nano/NanoAppSuspendClient.{h,cpp}`: one worker thread that sends the requ
 | Raise for the OSK, a pop-up, a toast, or the Control Center | Nothing (D8). |
 | Overlay hidden (Back, Resume, function button) | RESUME. |
 | Close Game / Close App, Kill All Apps | TERMINATE (no resume first). |
-| Anything that needs the app to run: launching another game or app from the overlay (its ESC save-and-quit in `overlayCloseRunningApp`), Power Off/Restart while Quick Resume is on (the game saves first), Screen Orientation, Move Current App to Built-in Screen, Second Screen moves | `ensureRunning()`: RESUME first and wait for its reply, then act. |
+| Anything that needs the app to run: launching another game or app from the overlay (its ESC save-and-quit in `overlayCloseRunningApp`), Power Off/Restart while Quick Resume is on (the game saves first), Screen Orientation, Move to Other Screen, Second Screen moves | `ensureRunning()`: RESUME first and wait for its reply, then act. |
 | Screen off with the overlay up | Stay suspended (it saves battery). The resume happens when the overlay closes. |
 | Overlay or rescue process dies | system_server resumes the app (linkToDeath). |
 
