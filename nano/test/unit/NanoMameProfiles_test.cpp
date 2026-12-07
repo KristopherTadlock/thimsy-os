@@ -69,6 +69,13 @@ TEST(MameProfiles, OptFileFromTheConfigFolder) {
               nanora::mameOptFor("rgui_config_directory = \"/storage/emulated/0/RetroArch/config\"\n", "/d"));
     EXPECT_EQ("/mnt/media_rw/1234-ABCD/RetroArch/config/MAME/MAME.opt",
               nanora::mameOptFor("rgui_config_directory = \"/storage/1234-ABCD/RetroArch/config\"\n", "/d"));
+    // A platform's own mapping (W37-arcade): Linux leads RetroArch's "~/" to the game's HOME, and
+    // leaves /storage paths as they are (no FUSE there).
+    const auto home = [](const std::string& p) { return p.compare(0, 2, "~/") == 0 ? "/storage" + p.substr(1) : p; };
+    EXPECT_EQ("/storage/.config/retroarch/config/MAME/MAME.opt",
+              nanora::mameOptFor("rgui_config_directory = \"~/.config/retroarch/config\"\n", "/d", home));
+    EXPECT_EQ("/storage/1234-ABCD/RetroArch/config/MAME/MAME.opt",
+              nanora::mameOptFor("rgui_config_directory = \"/storage/1234-ABCD/RetroArch/config\"\n", "/d", home));
 }
 
 TEST(MameProfiles, NoFileWritesNothing) {

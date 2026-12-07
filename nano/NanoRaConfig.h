@@ -133,14 +133,20 @@ inline constexpr const char* kMameProfilesKey = "mame_buttons_profiles";
 // "enabled"; every other line, its order and its line ends kept. True when it changed.
 bool mameProfilesOn(std::string* text);
 // The core options file libretro MAME reads (MAME/MAME.opt) in the config folder a retroarch.cfg's
-// text names (rgui_config_directory; defaultDir for "default" or none), as root reaches it.
+// text names (rgui_config_directory; defaultDir for "default" or none), as root reaches it: through
+// raw (a path as RetroArch names it -> where Nano reaches it; the platform's, W37-arcade), else
+// raRawPath.
 std::string mameOptFor(const std::string& cfgText, const std::string& defaultDir);
+std::string mameOptFor(const std::string& cfgText, const std::string& defaultDir,
+                       const std::function<std::string(const std::string&)>& raw);
 struct MameMigration {
     std::string defaultCfg;       // RetroArch's default retroarch.cfg, as root reaches it
     std::string launchCfg;        // the one its launches pass (raLaunchConfigNow), "" = the default
     std::string defaultDir = std::string(kRaDefSd) + "/config";   // a config folder set to "default"
     std::string sidecar;          // the ownership sidecar (NanoOwnedFiles.h kOwnedFile)
     bool retroarchRunning = false;   // it writes its options back when it closes
+    // The config folder a config names -> as root reaches it (mameOptFor); unset: raRawPath.
+    std::function<std::string(const std::string&)> raw;
 };
 enum class MameMigrated : uint8_t {
     kDone,          // ran now: every MAME.opt there is enabled (changed lists the ones written)

@@ -273,6 +273,7 @@ archive thimsy-nano nano nano
 # export-assets takes its output directory as a positional argument.
 step archive "nano_tree.py export-assets, filtered by package/thimsy-data/assets.list -> dl/thimsy-src/nano-assets-$SHA.tar.gz (package thimsy-data)"
 step theme "scripts/colorful_theme.sh prepare (HEAD's, downloads in dl/colorful-theme) into the export before the filter, Slate removed, and mods/nano-theme.props as .thimsy-defaults/ (OA-1)"
+step arcade "mods/buttonmap-arcade's tables and FinalBurn Neo's licence (HEAD's) into the export's nano_xmb/buttonmap/arcade/ before the filter (W37-arcade)"
 if [ "$dry" = 0 ]; then
   [ -f "$REPO/tools/nano-tree/nano_tree.py" ] ||
     die 1 "tools/nano-tree/nano_tree.py is missing (step G0); cannot export the assets"
@@ -292,6 +293,21 @@ if [ "$dry" = 0 ]; then
   mkdir -p "$themes"
   THIMSY_PYTHON="$PY" bash "$theme_sh" prepare "$DL/colorful-theme" "$themes/$(bash "$theme_sh" name)" ||
     die 1 "the Colorful theme could not be prepared (scripts/colorful_theme.sh)"
+  # The arcade cores' per-game tables (arcade_controls_plan.md 7.1 and its
+  # Android / Linux parity line; W37-arcade), at HEAD: mods/buttonmap-arcade's
+  # tables and FinalBurn Neo's licence beside its table (D4), where Android's
+  # mods/51-buttonmap-arcade.sh installs them, nano_xmb/buttonmap/arcade/
+  # (/system/etc links there). The button map and the arcade remap read them.
+  arcade="$assets/export/nano_xmb/buttonmap/arcade"
+  mkdir -p "$arcade"
+  for f in $(git -C "$REPO" ls-tree --name-only HEAD mods/buttonmap-arcade/); do
+    case "${f##*/}" in
+      *.tsv | LICENSE.*.txt) git -C "$REPO" show "HEAD:$f" >"$arcade/${f##*/}" || die 1 "$f could not be read at HEAD" ;;
+    esac
+  done
+  if [ -s "$arcade/fbneo.tsv" ] && [ ! -s "$arcade/LICENSE.fbneo.txt" ]; then
+    die 1 "fbneo.tsv without LICENSE.fbneo.txt: FinalBurn Neo's data needs its licence beside it"
+  fi
   # The licence texts legal-info saves with the package (thimsy-data.mk's
   # LICENSE_FILES), at HEAD like the rest: ATTRIBUTION.md and NOTICE.
   mkdir -p "$assets/licences"

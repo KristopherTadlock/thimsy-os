@@ -20,11 +20,13 @@
 // the group, a failed execve, the handshake cleared at a launch's end; and the whole path from a
 // commit through the control keys to a started child, with a ROM path too long for a property; the
 // game's pid for the session (sys.thimsy.game.pid) and the exit path that leaves the game running
-// (startAndLeave, leaveQueued).
+// (startAndLeave, leaveQueued). W37-arcade: the emulators that run (runningEmulators: the game that
+// sys.thimsy.game.pid names, by its executable) and RetroArch's files (retroarchFiles).
 
 #include "Launcher.h"
 
 #include <errno.h>
+#include <limits.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -37,6 +39,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -88,6 +91,8 @@ class ForwardingLauncher : public LinuxLauncher {
     bool childRunning() const override { return to->childRunning(); }
     std::optional<nanoplat::ChildExit> pollChild() override { return to->pollChild(); }
     void requestChildQuit() override { to->requestChildQuit(); }
+    std::set<std::string> runningEmulators() const override { return to->runningEmulators(); }
+    nanoplat::RetroArchFiles retroarchFiles() const override { return to->retroarchFiles(); }
     LaunchRequest requestFor(const nanolinux::controlkeys::LaunchRequest& h) const override { return to->requestFor(h); }
     bool inCommit() const override { return to->inCommit(); }
     bool queued() const override { return to->queued(); }
@@ -704,6 +709,103 @@ TEST_F(LauncherTest, ARefusedLaunchDoesNotHoldTheExitPath) {
     int pid = 0;
     EXPECT_EQ(nanolinux::launcher::leaveQueued(&pid), Leave::NotStarted);
     EXPECT_EQ(pid, -1);
+}
+
+// W37-arcade: Nano's id for a game's executable, through the launcher's table (RetroArch only).
+TEST(LauncherEmulators, IdFromTheExecutable) {
+    using nanolinux::launcher::emulatorIdFor;
+    Options o;  // /usr/bin/retroarch
+    EXPECT_EQ(emulatorIdFor("/usr/bin/retroarch", o), "com.retroarch.aarch64");
+    EXPECT_EQ(emulatorIdFor("/usr/bin/retroarch (deleted)", o), "com.retroarch.aarch64");  // replaced by an update
+    EXPECT_EQ(emulatorIdFor("retroarch", o), "com.retroarch.aarch64");  // a first argument
+    EXPECT_EQ(emulatorIdFor("/usr/bin/ppsspp", o), "");
+    EXPECT_EQ(emulatorIdFor("", o), "");
+    o.retroarch = "";
+    EXPECT_EQ(emulatorIdFor("/usr/bin/retroarch", o), "");
+}
+
+void putFile(const std::string& path, const std::string& bytes) {
+    FILE* f = fopen(path.c_str(), "wb");
+    ASSERT_TRUE(f != nullptr) << path;
+    fwrite(bytes.data(), 1, bytes.size(), f);
+    fclose(f);
+}
+
+// The game sys.thimsy.game.pid names while /proc has it: by its exe link, else its first argument.
+// Nothing for a process that has gone, a zombie (neither is there), a key that is no pid, or a
+// program the table does not know.
+TEST(LauncherEmulators, RunningFromTheGamePid) {
+    compat_test::ScratchDir proc;
+    ASSERT_FALSE(proc.path().empty());
+    Options o;
+    auto running = [&](const std::string& pid) {
+        return nanolinux::launcher::runningEmulatorsAt(proc.path(), pid, o);
+    };
+    const std::set<std::string> ra = {"com.retroarch.aarch64"};
+    ASSERT_EQ(mkdir((proc / "100").c_str(), 0755), 0);
+    ASSERT_EQ(symlink("/usr/bin/retroarch", (proc / "100/exe").c_str()), 0);
+    EXPECT_EQ(running("100"), ra);
+    ASSERT_EQ(mkdir((proc / "101").c_str(), 0755), 0);  // its exe can't be read: its first argument
+    const char cmdline[] = "/usr/bin/retroarch\0-L\0/usr/lib/libretro/fbneo_libretro.so";
+    putFile(proc / "101/cmdline", std::string(cmdline, sizeof cmdline));  // NUL-separated, NUL-ended
+    EXPECT_EQ(running("101"), ra);
+    ASSERT_EQ(mkdir((proc / "102").c_str(), 0755), 0);  // a zombie: no exe, an empty cmdline
+    putFile(proc / "102/cmdline", "");
+    EXPECT_TRUE(running("102").empty());
+    ASSERT_EQ(mkdir((proc / "103").c_str(), 0755), 0);
+    ASSERT_EQ(symlink("/usr/bin/ppsspp", (proc / "103/exe").c_str()), 0);
+    EXPECT_TRUE(running("103").empty());
+    EXPECT_TRUE(running("104").empty());  // gone
+    for (const char* bad : {"", "0", "00", "10x", "-100", "../100", "12345678901"})
+        EXPECT_TRUE(running(bad).empty()) << bad;
+}
+
+// The platform's launcher reads the session's key, not its own child: this test's process stands in
+// for RetroArch (options.retroarch is its executable).
+TEST_F(LauncherTest, RunningEmulatorsReadTheSessionsGame) {
+    char self[PATH_MAX] = {};
+    ASSERT_GT(readlink("/proc/self/exe", self, sizeof self - 1), 0);
+    options.retroarch = self;
+    std::unique_ptr<LinuxLauncher> l = make();
+    EXPECT_TRUE(l->runningEmulators().empty());  // no game
+    property_set(nanolinux::launcher::kGamePidKey, std::to_string(getpid()).c_str());
+    EXPECT_EQ(l->runningEmulators(), (std::set<std::string>{"com.retroarch.aarch64"}));
+    property_set(nanolinux::launcher::kGamePidKey, "");
+    EXPECT_TRUE(l->runningEmulators().empty());
+}
+
+// RetroArch's files: the config every launch passes, its folder's config/ for "default", ready
+// while that folder is there; "~/" (how RetroArch on Linux saves a path under its HOME) is the
+// game's HOME, and every other path is as it is (no FUSE).
+TEST(LauncherEmulators, RetroArchFiles) {
+    compat_test::ScratchDir d;
+    ASSERT_FALSE(d.path().empty());
+    Options o;
+    o.retroarchConfig = d / "ra/retroarch.cfg";
+    o.home = d.path() + "/";
+    nanoplat::RetroArchFiles f = nanolinux::launcher::retroarchFilesFor(o);
+    EXPECT_FALSE(f.ready);  // no folder yet
+    EXPECT_EQ(f.defaultConfig, d / "ra/retroarch.cfg");
+    EXPECT_EQ(f.launchConfig, f.defaultConfig);
+    EXPECT_EQ(f.defaultConfigDir, d / "ra/config");
+    ASSERT_EQ(mkdir((d / "ra").c_str(), 0755), 0);
+    f = nanolinux::launcher::retroarchFilesFor(o);
+    EXPECT_TRUE(f.ready);
+    ASSERT_TRUE(static_cast<bool>(f.raw));
+    EXPECT_EQ(f.raw("~/.config/retroarch/config"), d / ".config/retroarch/config");
+    EXPECT_EQ(f.raw("~"), d.path());
+    EXPECT_EQ(f.raw("~user/x"), "~user/x");
+    EXPECT_EQ(f.raw("/storage/emulated/0/RetroArch"), "/storage/emulated/0/RetroArch");
+
+    // No HOME at all: the folder that holds the config's .config.
+    const char* env = getenv("HOME");
+    const std::string saved = env ? env : "";
+    unsetenv("HOME");
+    const nanoplat::RetroArchFiles image = nanolinux::launcher::retroarchFilesFor(Options());
+    if (env) setenv("HOME", saved.c_str(), 1);
+    EXPECT_EQ(image.defaultConfig, "/storage/.config/retroarch/retroarch.cfg");
+    EXPECT_EQ(image.defaultConfigDir, "/storage/.config/retroarch/config");
+    EXPECT_EQ(image.raw("~/.config/retroarch/config/remaps"), "/storage/.config/retroarch/config/remaps");
 }
 
 }  // namespace

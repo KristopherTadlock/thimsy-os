@@ -496,6 +496,12 @@
     "nano:NanoJson.h"
    ]
   },
+  "NanoHotkeysRun.cpp": {
+   "includes": [
+    "nano:NanoHotkeys.h",
+    "nano:NanoPlatform.h"
+   ]
+  },
   "NanoI18n.cpp": {
    "includes": [
     "nano:NanoI18n.h",
@@ -2046,6 +2052,7 @@
     "nano:NanoLaunchCommit.h",
     "nano:NanoMenuUtils.h",
     "nano:NanoPlatform.h",
+    "nano:NanoRaConfig.h",
     "nano:platform/firmware/Launcher.h",
     "shim:compat/include/cutils/properties.h"
    ]
@@ -4506,6 +4513,12 @@
    "modules": [
     "gammaos-nano",
     "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "NanoHotkeysRun.cpp": {
+   "modules": [
+    "gammaos-nano"
    ],
    "needs": {}
   },
@@ -7178,6 +7191,7 @@
    "NanoLaunch.cpp": "",
    "NanoSystemsHeal.cpp": "",
    "NanoHotkeys.cpp": "",
+   "NanoHotkeysRun.cpp": "",
    "NanoDeviceKeys.cpp": "",
    "NanoButtonMap.cpp": "",
    "NanoButtonMapReaders.cpp": "",

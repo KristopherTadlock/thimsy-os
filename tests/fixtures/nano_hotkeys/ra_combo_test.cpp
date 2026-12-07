@@ -1,6 +1,9 @@
 // RetroArch's menu combo following the hotkey combo (NanoHotkeys.cpp raComboSync, hotkey_combo_plan.md
 // D6), run on the host over real files, for tests/unit/test_ra_menu_combo.py. THIMSY_WORK names a
-// folder for RetroArch's configs and the lock.
+// folder for RetroArch's configs and the lock. provision and raComboSync are NanoHotkeys.cpp's
+// provisionWith and raComboSyncWith with the firmware's Host, as NanoHotkeysRun.cpp builds it from
+// nanoplat (platform/firmware/Launcher.cpp's retroarchFiles; W37-arcade), here over the stubs; no
+// emulator runs (a test names the app that runs as provision's skipPkg).
 
 #include <gtest/gtest.h>
 
@@ -9,6 +12,7 @@
 #include <sys/stat.h>
 
 #include <fstream>
+#include <set>
 #include <sstream>
 #include <string>
 
@@ -19,6 +23,34 @@
 #include "NanoRaConfig.h"
 
 using namespace android;
+
+namespace android {
+namespace nanohotkeys {
+namespace {
+
+Host firmwareHost() {
+    Host h = nanoHost();
+    h.running = [] { return std::set<std::string>(); };
+    h.files = [] {
+        RaFiles f;
+        f.defaultCfg = std::string(nanora::kRaDefCfgDir) + "/retroarch.cfg";
+        f.defaultCfgDir = std::string(nanora::kRaDefSd) + "/config";
+        char raDir[PROPERTY_VALUE_MAX] = {};
+        property_get(nanora::kRaDirProp, raDir, "");
+        f.launchCfg = nanora::raLaunchConfigNow(raDir, nullptr);
+        f.raw = [](const std::string& p) { return nanora::raRawPath(p); };
+        return f;
+    };
+    return h;
+}
+
+}  // namespace
+
+void provision(const std::string& skipPkg) { provisionWith(firmwareHost(), skipPkg); }
+void raComboSync() { raComboSyncWith(firmwareHost()); }
+
+}  // namespace nanohotkeys
+}  // namespace android
 
 namespace {
 

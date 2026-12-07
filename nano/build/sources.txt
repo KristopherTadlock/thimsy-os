@@ -130,6 +130,7 @@ NanoJson.cpp
 NanoLaunch.cpp
 NanoSystemsHeal.cpp
 NanoHotkeys.cpp
+NanoHotkeysRun.cpp
 NanoDeviceKeys.cpp
 NanoButtonMap.cpp
 NanoButtonMapReaders.cpp

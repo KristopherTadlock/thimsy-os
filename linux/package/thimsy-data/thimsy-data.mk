@@ -41,7 +41,10 @@ THIMSY_DATA_VERSION = $(THIMSY_GIT_SHA)
 THIMSY_DATA_SITE = $(or $(THIMSY_SRC_DIR),$(DL_DIR)/thimsy-src)
 THIMSY_DATA_SITE_METHOD = file
 THIMSY_DATA_SOURCE = nano-assets-$(THIMSY_DATA_VERSION).tar.gz
-THIMSY_DATA_LICENSE = CC-BY-4.0 (RetroArch icons), CC-BY-NC-4.0 (controller drawings), OFL-1.1 (fonts, Barlow Semi Condensed in place of Akrobat, Urbanist in place of Gilroy), MIT (ES-DE icons), Apache-2.0, Public Domain (NASA maps), Pixabay Content License (preview.wav), CC-BY-NC-SA-2.0 (the Colorful (Simplified) theme), CC-BY-SA or CC-BY-NC-4.0 (Thimsy's console pictures, per picture)
+THIMSY_DATA_LICENSE = CC-BY-4.0 (RetroArch icons), CC-BY-NC-4.0 (controller drawings), OFL-1.1 (fonts, Barlow Semi Condensed in place of Akrobat, Urbanist in place of Gilroy), MIT (ES-DE icons), Apache-2.0, Public Domain (NASA maps), Pixabay Content License (preview.wav), CC-BY-NC-SA-2.0 (the Colorful (Simplified) theme), CC-BY-SA or CC-BY-NC-4.0 (Thimsy's console pictures, per picture), FBNeo licence (the FinalBurn Neo arcade table, non-commercial)
+# The arcade cores' tables (nano_xmb/buttonmap/arcade/, which build.sh adds to
+# the export from mods/buttonmap-arcade, W37-arcade) carry FinalBurn Neo's
+# licence beside fbneo.tsv, as on Android (decision D4).
 # The export carries no licence texts except the controllers' LICENSE, so
 # build.sh adds the repository's ATTRIBUTION.md and NOTICE (at HEAD) to the
 # tarball under .thimsy-licences/ ("assets_allowlist.py filter --licence"),
@@ -50,7 +53,8 @@ THIMSY_DATA_LICENSE_FILES = nano_xmb/controllers/LICENSE .thimsy-barlow/OFL.txt 
 	.thimsy-licences/ATTRIBUTION.md .thimsy-licences/NOTICE \
 	nano_esde_themes/colorful-simplified-es-de/README.md \
 	nano_esde_themes/colorful-simplified-es-de/_inc/fonts/Urbanist-OFL.txt \
-	nano_esde_themes/colorful-simplified-es-de/_inc/systems/THIMSY-PICTURES-LICENSE.txt
+	nano_esde_themes/colorful-simplified-es-de/_inc/systems/THIMSY-PICTURES-LICENSE.txt \
+	nano_xmb/buttonmap/arcade/LICENSE.fbneo.txt
 THIMSY_DATA_DEPENDENCIES = host-python3
 
 THIMSY_DATA_BARLOW_COMMIT = 697600fcece1685b0ba409eb82868546def9a84e

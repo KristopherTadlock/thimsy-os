@@ -6,6 +6,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -28,6 +29,7 @@ inline std::string raRawPath(const std::string& p) { return p; }
 struct MameMigration {
     std::string defaultCfg, launchCfg, defaultDir, sidecar;
     bool retroarchRunning = false;
+    std::function<std::string(const std::string&)> raw;
 };
 enum class MameMigrated : uint8_t { kDone, kAlreadyDone, kRetroArchRuns, kNoFile, kFailed };
 inline MameMigrated migrateMameProfiles(const MameMigration&, std::vector<std::string>*) { return MameMigrated::kNoFile; }

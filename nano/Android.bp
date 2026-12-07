@@ -170,6 +170,7 @@ cc_binary {
         "NanoLaunch.cpp",   // launch intents, shell quoting, recents format (host-tested)
         "NanoSystemsHeal.cpp",   // fallback game systems, repair of a config saved with them (host-tested)
         "NanoHotkeys.cpp",
+        "NanoHotkeysRun.cpp",   // NanoHotkeys' provision, arcade remap and combo sync with the platform's emulators and RetroArch files
         "NanoDeviceKeys.cpp",   // the device's function and Back buttons (host-tested)
         "NanoAppSuspendClient.cpp",   // thimsy_app_control: suspend, resume and close the app with focus
         "NanoButtonMap.cpp",          // button map: pad model, context, art catalogue (host-tested)

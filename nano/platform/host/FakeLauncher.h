@@ -31,9 +31,14 @@
 // - The "child" ends by itself after a scripted delay (pollChild), or on requestChildQuit (SIGTERM).
 //   When pollChild reports its end, launch_app, launch_intent, launch_core and launch_rom are
 //   cleared, as Android's framework and the Linux launcher do at a launch's end.
+// - runningEmulators: the fake child's emulator while it runs (a core launch is RetroArch,
+//   com.retroarch.aarch64; a package launch its package, "" being RetroArch), as Linux maps the
+//   game's executable. retroarchFiles: Linux's layout (FakeLauncherOptions::retroarchConfig, its
+//   folder's config/, paths as they are), ready while that folder is there (W37-arcade).
 #pragma once
 
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "NanoPlatform.h"
@@ -44,6 +49,7 @@ struct FakeLauncherOptions {
     bool exitsOnLaunch = false;   // nanoExitsOnLaunch(): as Linux's
     int childExitAfterMs = 0;     // pollChild reports the child's end this long after the launch
     int childExitStatus = 0;
+    std::string retroarchConfig = "/storage/.config/retroarch/retroarch.cfg";  // as Linux's launcher
 };
 
 std::unique_ptr<nanoplat::Launcher> createFakeLauncher(const FakeLauncherOptions& options = FakeLauncherOptions());
