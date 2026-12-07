@@ -30,6 +30,13 @@
 // - powerAction: a thimsy-session request (linux/docs/session.md): "reboot" -> reboot, "shutdown"
 //   -> poweroff, through controlkeys::sessionRequest, the sequence every request of Nano's shares.
 //   "recovery", "safemode" and "android" have no Linux meaning: logged and ignored.
+// - setScreenHold, setOwnTimeout: nothing (W37-screen). They tell Android's PowerManagerService
+//   about Nano's own screen timeout; on Linux Nano's home is the only timer and reads the same holds
+//   itself (idleSleepTick's MenuState), and over a game the screen never times out (DECISIONS.md
+//   W37-screen-1), so there is no one to tell.
+// - fileTransferActive: thimsy-session's sys.thimsy.usb.state is "connected" (kUsbStateKey;
+//   mtp_plan.md 4.2): a computer is connected for file transfer, and Nano's idle sleep is held off
+//   (mtp_plan.md 4.6, OA-60 Q7). False while nothing writes it.
 #pragma once
 
 #include <functional>
@@ -56,6 +63,11 @@ std::string sessionVerbFor(const std::string& action);
 
 // persist.gammaos.nano.brightness's text as a level: 1-255, else -1.
 int parseLevel(const std::string& text);
+
+// The session's USB state key (mtp_plan.md 4.2), and whether a state holds the screen on: only
+// "connected" (the UDC configured by a computer).
+extern const char kUsbStateKey[];
+bool transferHoldsScreen(const std::string& usbState);
 
 struct Options {
     std::string root;  // prefix for /sys ("" on the device)

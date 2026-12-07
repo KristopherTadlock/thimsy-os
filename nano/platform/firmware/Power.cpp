@@ -20,7 +20,9 @@
 // functions (pollBattery's mBatteryPercent and mBatteryCharging, by reference; setBrightnessViaHal's
 // brightness; syncBrightnessToAndroid's mBrightness; prepareShutdown's action), so the lines are the
 // same. The three health readers stay file-static, as they were; the brightness mirror's three
-// counters stay function-local statics of the method that uses them.
+// counters stay function-local statics of the method that uses them. The screen timeout's property
+// writes and its MTP read came later from NanoMenuInput.cpp's idleSleepTick (W37-screen), also
+// verbatim.
 
 #define LOG_TAG "GammaOSNano"
 
@@ -264,6 +266,22 @@ class FirmwarePower : public nanoplat::Power {
     void powerAction(const char* action) override {
         // Proceed with the requested action
         property_set("service.bootanim.nano_action", action);
+    }
+
+    // NanoMenuInput.cpp's publishScreenHold and publishOwnTimeout (W37-screen): their property
+    // writes, moved verbatim; the change checks stay there. `mOverlayMode` is the caller's member.
+    void setScreenHold(bool mOverlayMode, bool hold) override {
+        property_set(mOverlayMode ? "sys.gammaos.nano.overlay.screen_hold" : "sys.gammaos.nano.screen_hold",
+                     hold ? "1" : "0");
+    }
+
+    void setOwnTimeout(bool own) override {
+        property_set("sys.gammaos.nano.own_timeout", own ? "1" : "0");
+    }
+
+    // idleSleepTick's MTP read, moved verbatim: mtpActivityTick sets it while files move.
+    bool fileTransferActive() override {
+        return property_get_bool("sys.gammaos.nano.mtp_active", false);
     }
 };
 

@@ -42,6 +42,7 @@
 #include "NanoDisplayTarget.h"   // the panel for a dock notice (panelForNotice)
 #include "NanoI18n.h"    // trDyn() runtime translation of the messages
 #include "NanoMenuShaders.h"     // FONT_CHAR_H
+#include "NanoPlatform.h"        // nanoplat::get().display: the panel asked for a dock notice
 #include "NanoTypec.h"
 #include "NanoUsbGuard.h"
 
@@ -855,9 +856,11 @@ bool dockNoticeScreenOff() {
 // (nanodisplay::panelForNotice): the screens are then arranged as in mirror mode, the panel is Nano's
 // target and shows the notice, and the monitor shows it too if it can. The ask is read back from its
 // property, so the home and the overlay acting as it give the same answer and never undo each other;
-// one left over from a Nano that stopped is cleared here too.
+// one left over from a Nano that stopped is cleared here too. The platform keeps and carries out the
+// ask (NanoPlatform.h Display::panelAskedForNotice and askPanelForNotice: the firmware's property;
+// Linux's Nano drives only the panel today, so the notice is already there).
 void NanoMenu::dockNoticeTick() {
-    char up[PROPERTY_VALUE_MAX] = {}, mode[PROPERTY_VALUE_MAX] = {}, asked[PROPERTY_VALUE_MAX] = {};
+    char up[PROPERTY_VALUE_MAX] = {}, mode[PROPERTY_VALUE_MAX] = {};
     property_get(typec::kNoticeUpProp, up, "");
     const int n = atoi(up);
     const int notice = n == typec::kNoticeCharger || n == typec::kNoticeReplug ? n : 0;
@@ -880,12 +883,12 @@ void NanoMenu::dockNoticeTick() {
         mDisplayDirty = true;
     }
     property_get("persist.gammaos.display.mode", mode, "docked");
-    property_get(nanodisplay::kPanelNoticeProp, asked, "");
+    nanoplat::Display& disp = *nanoplat::get().display;   // keeps the ask (NanoPlatform.h)
     const bool docked = strcmp(mode, "dual") != 0 && strcmp(mode, "mirror") != 0;
-    const bool isAsked = strcmp(asked, "1") == 0;
+    const bool isAsked = disp.panelAskedForNotice();
     const bool want = nanodisplay::panelForNotice(notice != 0, home, docked, panelsOff(), isAsked);
     if (want != isAsked) {
-        property_set(nanodisplay::kPanelNoticeProp, want ? "1" : "");
+        disp.askPanelForNotice(want);
         ALOGI("docknotice: %s the Cube's screen for the notice", want ? "asking for" : "giving back");
     }
 }
@@ -989,13 +992,14 @@ void NanoMenu::closeDockNotice() {
 // to a second later, and a game started in between would open on display 0 while it is still the
 // Cube's 720x720 panel, then change size and density as display 0 becomes the monitor (review44
 // round 1). A mode switch is waited for the same way. At most nanodisplay::kArrangeWaitMs each time;
-// nothing to wait for with no monitor (sys.gammaos.display.arranged empty).
+// nothing to wait for with no monitor (sys.gammaos.display.arranged empty). On Linux nothing writes
+// it: Nano's own KMS display arranges the screens when it acts, so a launch never waits there.
 bool NanoMenu::dockArrangeWaiting() const {
-    char mode[PROPERTY_VALUE_MAX] = {}, asked[PROPERTY_VALUE_MAX] = {}, arranged[PROPERTY_VALUE_MAX] = {};
+    char mode[PROPERTY_VALUE_MAX] = {}, arranged[PROPERTY_VALUE_MAX] = {};
     property_get("persist.gammaos.display.mode", mode, "docked");
-    property_get(nanodisplay::kPanelNoticeProp, asked, "");
+    const bool asked = nanoplat::get().display->panelAskedForNotice();
     property_get(nanodisplay::kArrangedProp, arranged, "");
-    if (nanodisplay::arrangedAsAsked(mode, strcmp(asked, "1") == 0, arranged)) {
+    if (nanodisplay::arrangedAsAsked(mode, asked, arranged)) {
         mArrangeWaitSinceMs = 0;
         return false;
     }
@@ -1003,7 +1007,7 @@ bool NanoMenu::dockArrangeWaiting() const {
     if (mArrangeWaitSinceMs == 0) {
         mArrangeWaitSinceMs = now;
         ALOGI("docknotice: a launch waits for the screens (mode %s, panel %s, arranged %s)", mode,
-              asked[0] ? "asked" : "not asked", arranged);
+              asked ? "asked" : "not asked", arranged);
         return true;
     }
     if (now - mArrangeWaitSinceMs < nanodisplay::kArrangeWaitMs) return true;

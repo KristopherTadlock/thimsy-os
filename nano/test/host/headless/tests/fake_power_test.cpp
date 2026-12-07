@@ -75,6 +75,33 @@ TEST(FakePower, RecordsBrightnessAndActions) {
     ASSERT_TRUE(openEvents(""));
 }
 
+// The screen timeout's calls (W37-screen): recorded in order, each an event; the file transfer is
+// what the test set.
+TEST(FakePower, RecordsTheScreenHolds) {
+    headless_test::TmpDir dir;
+    const std::string events = dir / "events.jsonl";
+    ASSERT_TRUE(openEvents(events));
+    setFakeFileTransfer(false);
+    std::unique_ptr<nanoplat::Power> p = createFakePower();
+    p->setScreenHold(false, true);
+    p->setScreenHold(true, true);
+    p->setScreenHold(false, false);
+    p->setOwnTimeout(true);
+    p->setOwnTimeout(false);
+    EXPECT_FALSE(p->fileTransferActive());
+    setFakeFileTransfer(true);
+    EXPECT_TRUE(p->fileTransferActive());
+    setFakeFileTransfer(false);
+    PowerRecord r = powerRecord();
+    EXPECT_EQ(r.screenHolds, (std::vector<std::string>{"home 1", "overlay 1", "home 0"}));
+    EXPECT_EQ(r.ownTimeouts, (std::vector<std::string>{"1", "0"}));
+    EXPECT_EQ(r.transferReads, 2);
+    const std::string text = headless_test::readFile(events);
+    EXPECT_NE(text.find("\"op\":\"screen_hold\",\"overlay\":true,\"hold\":true"), std::string::npos);
+    EXPECT_NE(text.find("\"op\":\"own_timeout\",\"own\":false"), std::string::npos);
+    ASSERT_TRUE(openEvents(""));
+}
+
 TEST(FakeActions, RecordsEachCall) {
     headless_test::TmpDir dir;
     const std::string events = dir / "events.jsonl";

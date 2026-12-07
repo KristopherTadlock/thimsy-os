@@ -18,13 +18,15 @@
 // behaviour (the panel is always Nano's; the hand-off drops and retakes it) over DrmHost.cpp, which
 // stands in for NanoMenuDrm.cpp. It records what it was asked and the display size it was given,
 // and tells the runner with a {"ev":"display"} event per call: "op" is "start" (with "w", "h" and
-// "rotation"), "release" or "reacquire" (with "ok").
+// "rotation"), "release" or "reacquire" (with "ok"), or "panel_notice" (with "want") for each ask
+// for the panel for a dock notice (W37-screen), which it keeps and reads back, as Linux's does.
 //
 // The calls into DrmHost.cpp go through HostDrm, bound in FakeDisplayDrm.cpp, so this file and the
 // host platform's small programs (check-headless-0) build without the EGL and libdrm headers.
 #pragma once
 
 #include <memory>
+#include <vector>
 
 #include "NanoPlatform.h"
 
@@ -52,6 +54,7 @@ std::unique_ptr<HostDrm> createHostDrm();
 struct DisplayRecord {
     int starts = 0, releases = 0, reacquires = 0;
     int width = 0, height = 0;  // the size the last start was given
+    std::vector<bool> panelAsks;  // askPanelForNotice's values, in order
 };
 
 std::unique_ptr<nanoplat::Display> createFakeDisplay(std::unique_ptr<HostDrm> drm);

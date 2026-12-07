@@ -195,3 +195,35 @@ TEST_F(PowerTest, DefaultRequestSharesTheControlKeysSequence) {
     nanolinux::controlkeys::uninstall();
     EXPECT_EQ(seen, (std::vector<std::string>{"reboot", "sleep"}));
 }
+
+// The screen timeout's calls (W37-screen): the holds go nowhere (no PowerManagerService, and Nano's
+// home is the only timer), and no Android key is written; a computer connected for file transfer
+// holds the screen once thimsy-session says so.
+TEST_F(PowerTest, ScreenHoldsWriteNothing) {
+    std::unique_ptr<nanoplat::Power> p = nanolinux::power::create();
+    p->setScreenHold(false, true);
+    p->setScreenHold(true, true);
+    p->setOwnTimeout(true);
+    for (const char* key : {"sys.gammaos.nano.screen_hold", "sys.gammaos.nano.overlay.screen_hold",
+                            "sys.gammaos.nano.own_timeout"}) {
+        char v[PROPERTY_VALUE_MAX] = {};
+        property_get(key, v, "unset");
+        EXPECT_STREQ(v, "unset") << key;
+    }
+}
+
+TEST_F(PowerTest, FileTransferIsTheSessionsUsbState) {
+    std::unique_ptr<nanoplat::Power> p = nanolinux::power::create();
+    EXPECT_FALSE(p->fileTransferActive());  // nothing written yet
+    ASSERT_EQ(property_set("sys.gammaos.nano.mtp_active", "1"), 0);
+    EXPECT_FALSE(p->fileTransferActive());  // Android's key is not Linux's
+    for (const char* state : {"waiting", "off", "unplugged", "charger", "connecting", "failed:bind"}) {
+        ASSERT_EQ(property_set(nanolinux::power::kUsbStateKey, state), 0);
+        EXPECT_FALSE(p->fileTransferActive()) << state;
+    }
+    ASSERT_EQ(property_set(nanolinux::power::kUsbStateKey, "connected"), 0);
+    EXPECT_TRUE(p->fileTransferActive());
+    EXPECT_STREQ(nanolinux::power::kUsbStateKey, "sys.thimsy.usb.state");
+    EXPECT_TRUE(nanolinux::power::transferHoldsScreen("connected\n"));
+    EXPECT_FALSE(nanolinux::power::transferHoldsScreen(""));
+}

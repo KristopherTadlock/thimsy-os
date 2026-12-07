@@ -22,7 +22,10 @@
 // savedBrightness returns -1 (nothing recorded: Nano boots on persist.gammaos.nano.brightness).
 // Each mirrorBrightness and powerAction is also a {"ev":"power"} event: "op" is "mirror" (with
 // "level") or "action" (with "action"), so a scenario can assert that a menu's Power Off asked for
-// "shutdown".
+// "shutdown". The screen timeout's calls (W37-screen) are recorded too: each setScreenHold as
+// "home 1", "overlay 0" and so on, each setOwnTimeout as "1" or "0", and each is a {"ev":"power"}
+// event, "op" "screen_hold" (with "overlay" and "hold") or "own_timeout" (with "own").
+// fileTransferActive reports what setFakeFileTransfer set (false by default).
 //
 // FakeActions: each call is one line of actionsRecord() and one {"ev":"action","call":...} event:
 // "wifi on", "wifi off", "forget <id>", "bt on", "bt off", "bt connect <mac>", "time 12h",
@@ -43,10 +46,16 @@ struct PowerRecord {
     int mirrors = 0, mirrorLevel = -1;   // mirrorBrightness: calls and the last level
     int savedReads = 0;
     std::vector<std::string> actions;    // powerAction's actions, in order
+    std::vector<std::string> screenHolds;  // setScreenHold: "home 1", "overlay 0", ..., in order
+    std::vector<std::string> ownTimeouts;  // setOwnTimeout: "1" or "0", in order
+    int transferReads = 0;               // fileTransferActive calls
 };
 
 // The battery the fake power reports from now on; percent < 0: none.
 void setFakeBattery(int percent, bool charging);
+
+// What fileTransferActive reports from now on (a computer using USB file transfer).
+void setFakeFileTransfer(bool active);
 
 std::unique_ptr<nanoplat::Power> createFakePower();
 std::unique_ptr<nanoplat::SystemActions> createFakeActions();

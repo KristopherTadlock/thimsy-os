@@ -32,6 +32,7 @@ std::mutex gMu;
 PowerRecord gRecord;          // guarded by gMu
 int gBatteryPercent = -1;     // guarded by gMu
 bool gBatteryCharging = false;
+bool gFileTransfer = false;   // guarded by gMu
 
 class FakePower : public nanoplat::Power {
  public:
@@ -78,6 +79,29 @@ class FakePower : public nanoplat::Power {
         }
         event("power", "\"op\":\"action\",\"action\":" + jsonQuote(a));
     }
+
+    void setScreenHold(bool overlay, bool hold) override {
+        {
+            std::lock_guard<std::mutex> lock(gMu);
+            gRecord.screenHolds.push_back(std::string(overlay ? "overlay " : "home ") + (hold ? "1" : "0"));
+        }
+        event("power", std::string("\"op\":\"screen_hold\",\"overlay\":") + (overlay ? "true" : "false") +
+                           ",\"hold\":" + (hold ? "true" : "false"));
+    }
+
+    void setOwnTimeout(bool own) override {
+        {
+            std::lock_guard<std::mutex> lock(gMu);
+            gRecord.ownTimeouts.push_back(own ? "1" : "0");
+        }
+        event("power", std::string("\"op\":\"own_timeout\",\"own\":") + (own ? "true" : "false"));
+    }
+
+    bool fileTransferActive() override {
+        std::lock_guard<std::mutex> lock(gMu);
+        gRecord.transferReads++;
+        return gFileTransfer;
+    }
 };
 
 }  // namespace
@@ -86,6 +110,11 @@ void setFakeBattery(int percent, bool charging) {
     std::lock_guard<std::mutex> lock(gMu);
     gBatteryPercent = percent < 0 ? -1 : (percent > 100 ? 100 : percent);
     gBatteryCharging = charging;
+}
+
+void setFakeFileTransfer(bool active) {
+    std::lock_guard<std::mutex> lock(gMu);
+    gFileTransfer = active;
 }
 
 std::unique_ptr<nanoplat::Power> createFakePower() {

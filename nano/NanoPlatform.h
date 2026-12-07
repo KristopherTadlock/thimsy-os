@@ -75,6 +75,22 @@ class Display {
     // modesets and rebuilds the ring; false when the panel could not be taken back.
     virtual bool releaseForChild() = 0;
     virtual bool reacquire() = 0;
+
+    // The dock notices (W37-screen): docked with a monitor as Nano's screen, the built-in panel is
+    // off, so Nano asks for it while a notice shows ("The dock needs its own charger", "Plug the dock
+    // in again") and gives it back when the notice closes. When to ask is shared
+    // (nanodisplay::panelForNotice in NanoDisplayTarget.h, from dockNoticeTick); the platform keeps
+    // the ask and carries it out. Render thread; neither blocks. panelAskedForNotice: whether the
+    // panel is asked for now. askPanelForNotice: asks for it (true) or gives it back (false).
+    // The firmware's is the system property nanodisplay::kPanelNoticeProp, which system_server's
+    // screen arrangement applies; the home and the overlay acting as the home read the same property
+    // back, so neither undoes the other's ask, and an ask left by a Nano that stopped is seen and
+    // cleared. Linux's keeps the ask in the process: Nano's KMS display drives only the built-in panel
+    // today (no monitor output until Linux docking is designed), so the panel already shows the
+    // notice and nothing else changes; once Nano drives a monitor, its ask lights the panel's
+    // connector beside it. The host's keeps the ask and records each one.
+    virtual bool panelAskedForNotice() = 0;
+    virtual void askPanelForNotice(bool want) = 0;
 };
 // --- end Display ---------------------------------------------------------------------------------
 
@@ -195,8 +211,9 @@ class Volumes {
 };
 
 // --- Power (G7-power) ----------------------------------------------------------------------------
-// The battery, the platform's half of the brightness, and the power actions: what NanoMenuSystem.cpp
-// asked Android's health and lights HALs, Settings and init for. The firmware's is that code, moved
+// The battery, the platform's half of the brightness, the power actions, and the screen timeout's
+// holds: what NanoMenuSystem.cpp asked Android's health and lights HALs, Settings and init for, and
+// what NanoMenuInput.cpp's idleSleepTick told PowerManagerService. The firmware's is that code, moved
 // (platform/firmware/Power.cpp); Linux reads /sys/class/power_supply and asks thimsy-session to
 // reboot or power off (platform/linux/Power.cpp); the host's records (platform/host/FakePower.cpp).
 // The backlight nodes themselves are not here: NanoBacklight.h (shared with drastic-nano) drives
@@ -228,6 +245,28 @@ class Power {
     // is "reboot" or "shutdown" (also "recovery", "safemode" and "android", which only the firmware
     // has). Returns at once; the platform carries it out.
     virtual void powerAction(const char* action) = 0;
+
+    // The menu's screen timeout (idleSleepTick; NanoIdlePolicy.h says who runs it), W37-screen.
+    // Render thread; none blocks. The callers keep the last value and call only on a change.
+    // setScreenHold: this Nano instance is busy with something the user waits for, or a direction
+    // is held to scroll (nanoidle::holdScreen); `overlay` is the --overlay instance, which has a hold
+    // of its own, so one never clears the other's. setOwnTimeout: the home runs the timeout itself
+    // (nanoidle::pinsForOwnTimer); the overlay never calls it. The firmware's set the properties
+    // PowerManagerService reads (GammaosNanoScreenPin): sys.gammaos.nano.screen_hold, or
+    // sys.gammaos.nano.overlay.screen_hold, and sys.gammaos.nano.own_timeout. Linux's do nothing:
+    // Nano's home is the only timer there and reads the same holds itself, and over a game the
+    // screen never times out, as on Android, where a launched app pins it (OWNER_DECISIONS_44
+    // fix-sto-3; DECISIONS.md W37-screen-1). The host's record each call.
+    virtual void setScreenHold(bool overlay, bool hold) = 0;
+    virtual void setOwnTimeout(bool own) = 0;
+
+    // idleSleepTick, every menu frame: a computer is using USB file transfer (MTP), so the screen
+    // stays on and the timeout counts again from its end (fix-sto-4). The firmware's is
+    // sys.gammaos.nano.mtp_active, which mtpActivityTick sets while files move. Linux's is
+    // thimsy-session's sys.thimsy.usb.state reading "connected" (mtp_plan.md 4.2 and 4.6, OA-60 Q7:
+    // idle sleep is held off while a computer is connected). The host's is what the test set. Any
+    // thread; reads one key.
+    virtual bool fileTransferActive() = 0;
 };
 // --- end Power -----------------------------------------------------------------------------------
 

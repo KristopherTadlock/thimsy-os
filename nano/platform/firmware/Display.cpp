@@ -20,6 +20,7 @@
 // firmware's log is unchanged. startScanout's parameters carry the names of what the moved lines
 // read in readyToRun (its local earlyDrmFd, the member mOverlayMode and NanoMenu.cpp's static
 // nanoForceSfPath(), which readyToRun's SurfaceFlinger set-up still calls), so the lines are the same.
+// The dock notice's ask for the panel came later from NanoMenuMtp.cpp (W37-screen), also verbatim.
 
 #define LOG_TAG "GammaOSNano"
 
@@ -35,6 +36,7 @@
 #include <utils/Log.h>
 
 #include "Display.h"
+#include "NanoDisplayTarget.h"   // kPanelNoticeProp (W37-screen)
 #include "NanoMenuDrm.h"
 #include "NanoPlatform.h"
 
@@ -84,6 +86,18 @@ class FirmwareDisplay : public nanoplat::Display {
     // home (NanoMenuDrasticPark.cpp) calls NanoMenuDrm.h itself, so nothing hands the panel over here.
     bool releaseForChild() override { return false; }
     bool reacquire() override { return false; }
+
+    // NanoMenuMtp.cpp's dockNoticeTick and dockArrangeWaiting (W37-screen): the read of the ask and
+    // its write, moved verbatim. system_server's screen arrangement (LogicalDisplayMapper) applies it.
+    bool panelAskedForNotice() override {
+        char asked[PROPERTY_VALUE_MAX] = {};
+        property_get(nanodisplay::kPanelNoticeProp, asked, "");
+        return strcmp(asked, "1") == 0;
+    }
+
+    void askPanelForNotice(bool want) override {
+        property_set(nanodisplay::kPanelNoticeProp, want ? "1" : "");
+    }
 };
 
 }  // namespace

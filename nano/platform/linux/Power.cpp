@@ -14,7 +14,8 @@
  * limitations under the License.
  */
 
-// The Linux power (Power.h): the battery from sysfs, power actions as thimsy-session requests.
+// The Linux power (Power.h): the battery from sysfs, power actions as thimsy-session requests, and
+// the session's USB state for the screen timeout.
 
 #define LOG_TAG "ThimsyPower"
 
@@ -149,11 +150,25 @@ class LinuxPower : public nanoplat::Power {
         options_.sessionRequest(verb);
     }
 
+    // No other timer to tell (Power.h).
+    void setScreenHold(bool /*overlay*/, bool /*hold*/) override {}
+    void setOwnTimeout(bool /*own*/) override {}
+
+    bool fileTransferActive() override {
+        char v[PROPERTY_VALUE_MAX] = {};
+        property_get(kUsbStateKey, v, "");
+        return transferHoldsScreen(v);
+    }
+
  private:
     Options options_;
 };
 
 }  // namespace
+
+const char kUsbStateKey[] = "sys.thimsy.usb.state";
+
+bool transferHoldsScreen(const std::string& usbState) { return trimmed(usbState) == "connected"; }
 
 BatteryReading readBattery(const std::string& root) {
     BatteryReading r;

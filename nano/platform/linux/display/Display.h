@@ -30,6 +30,11 @@
 //   (retrying while the child's file is still being closed), runs drmEarlySplash's full modeset,
 //   rebuilds the ring on the same EGL context and puts the matrix back; then the rotation again,
 //   since the re-splash re-read it.
+// - panelAskedForNotice, askPanelForNotice (the dock notices, W37-screen): the ask is kept and
+//   read back; nothing else changes. Nano's KMS display drives only the built-in panel today (no
+//   monitor output until Linux docking is designed; docs/linux/FEATURE-GAPS.md), so the panel
+//   already shows the notice. Once Nano drives a monitor, an ask lights the panel's connector
+//   beside it, and giving it back turns that off again.
 //
 // The rotation contract (plan 5.3). device.json's panel.rotation_source
 // (ro.thimsy.device.panel.rotation_source, flattened by thimsy-prop with panel.rotation) says

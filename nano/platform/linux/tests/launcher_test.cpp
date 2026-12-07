@@ -68,6 +68,8 @@ class RecordingDisplay : public nanoplat::Display {
         calls.push_back("reacquire");
         return true;
     }
+    bool panelAskedForNotice() override { return false; }
+    void askPanelForNotice(bool) override {}
     std::string joined() const {
         std::string s;
         for (const std::string& c : calls) s += (s.empty() ? "" : " ") + c;

@@ -65,7 +65,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoMenuShaders.h"
 #include "NanoMenuUtils.h"
 #include "NanoLaunchCommit.h"   // commitLaunch: the launch handshake's writes
-#include "NanoPlatform.h"       // nanoplat::get().input: the devices' grab (G7-input)
+#include "NanoPlatform.h"       // nanoplat::get().input: the devices' grab (G7-input); .power: the screen holds
 #include "NanoMenuStrings.h"   // LOCALE_COUNT (DSi language picker touch)
 #include "NanoAbxy.h"
 #include "NanoI18n.h"
@@ -1005,7 +1005,7 @@ void NanoMenu::idleSleepTick() {
     st.scrapeRunning = mScrapeRunning;   // a scrape or a folder copy: sleeping would stall it
     st.otaInProgress = otaInProgress();  // an update being checked, downloaded or prepared
     st.otaCopying = otaCopying();        // or its package being copied
-    st.mtpActive = property_get_bool("sys.gammaos.nano.mtp_active", false);   // a computer copying (MTP)
+    st.mtpActive = nanoplat::get().power->fileTransferActive();   // a computer copying (MTP)
     st.videoPlaying = mVidActive && mVidPlaying && !mVidStopped;               // in-process video
     // A direction held to scroll, once tickNavRepeat has started stepping it (each step stamps
     // mLastInputMs). The dispatcher reported only its first press: no repeat or new event follows
@@ -1116,24 +1116,27 @@ void NanoMenu::idleUndim() {
 // This instance's screen hold for PowerManagerService (GammaosNanoScreenPin), set only when it
 // changes. The home and the resident overlay each have their own, so one never clears the
 // other's; init clears a stopped instance's (gammaos-nano.rc) and each clears its own at start.
+// The platform sets it (NanoPlatform.h Power::setScreenHold: the firmware's property; Linux has no
+// other timer, so nothing).
 void NanoMenu::publishScreenHold(bool hold) {
     const int8_t want = hold ? 1 : 0;
     if (mScreenHoldPublished == want) return;
     mScreenHoldPublished = want;
-    property_set(mOverlayMode ? "sys.gammaos.nano.overlay.screen_hold" : "sys.gammaos.nano.screen_hold",
-                 hold ? "1" : "0");
+    nanoplat::get().power->setScreenHold(mOverlayMode, hold);
 }
 
 // The home's sys.gammaos.nano.own_timeout for PowerManagerService (GammaosNanoScreenPin): 1 while it
 // runs the screen timeout itself, so the framework, which sees none of its d-pad, stick or touch
 // motion, does not sleep it too. Set only when it changes; the resident overlay never sets it. init
-// clears it when the home stops (gammaos-nano.rc) and the home clears it at start.
+// clears it when the home stops (gammaos-nano.rc) and the home clears it at start. The platform sets
+// it (NanoPlatform.h Power::setOwnTimeout: the firmware's property; Linux's home is the only timer,
+// so nothing).
 void NanoMenu::publishOwnTimeout(bool own) {
     if (mOverlayMode) return;
     const int8_t want = own ? 1 : 0;
     if (mOwnTimeoutPublished == want) return;
     mOwnTimeoutPublished = want;
-    property_set("sys.gammaos.nano.own_timeout", own ? "1" : "0");
+    nanoplat::get().power->setOwnTimeout(own);
 }
 
 bool NanoMenu::enterDrmSleep() {
