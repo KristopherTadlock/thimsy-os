@@ -1880,9 +1880,12 @@ To build a Dolphin to ship instead:
    upstream `a8fc326a6` (custom drivers on Mali), the driver folder
    `files/GPUDrivers/Extracted`, and the `Config/GFX.ini` `[Settings]
    DriverLibName` and `Config/Dolphin.ini` `[Core] GFXBackend` settings that
-   `mods/45-dolphin-malisx2.sh` writes. Then add its commit to
-   `DOLPHIN_MALI_DRIVERS` in `tests/unit/test_data_lint.py`; the lint fails
-   for a Dolphin commit not listed there.
+   `mods/45-dolphin-malisx2.sh` writes. Then add `"<full commit>":
+   "<version>"` to `DOLPHIN_MALI_DRIVERS` in `tests/unit/test_data_lint.py`,
+   and change the version in Dolphin's Emulators table row
+   (`| <version> (development build) |`) and in the sentence "The <version>
+   build Thimsy ships has it" in this README. The lint fails for a Dolphin
+   commit not listed there, and checks both README strings.
 
 The source tarball does not build again by itself yet: Dolphin takes its
 version from git, and the tarball has no `.git`. It carries

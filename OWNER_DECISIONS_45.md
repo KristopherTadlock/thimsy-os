@@ -215,12 +215,12 @@ Request: a disc picker for multi-disc games and a hotkey to change discs. The ow
 - To change: `NanoMenu::discWriteIndex` and `NanoMenu::discLdciPath` (NanoMenuXmb.cpp); `nanodiscs::ldciText`, `nanodiscs::saveFolder` and `nanodiscs::preselect` (NanoDiscs.cpp).
 
 ### m3u-5: apps that can't open `.m3u` get the chosen disc's own file, and Nano remembers it
-- Chosen: standalone emulators (Flycast, ARMSX2, Dolphin and every other app) and RetroArch cores whose file types leave `.m3u` out (YabaSanshiro, Opera) are handed the chosen disc's own file. Nano records the disc of every launch from the picker in `/data/system/nano_discs.json` (with the time, at most 500 playlists), and the next picker preselects it. Their Next disc is Not available under Emulator Support: none has a disc swap a key can reach.
-- To change: `NanoMenu::discLaunchFile` and `NanoMenu::raCoreTakesM3u` (NanoMenuXmb.cpp); `kDiscRecordFile` and `nanodiscs::writeRecord` / `nanodiscs::kMaxRecords` (NanoDiscs.cpp, NanoDiscs.h); each emulator's `disc_next` in mods/hotkeys/*.json (`{"driver": "none"}`).
+- Chosen: standalone emulators (Flycast, ARMSX2, Dolphin and every other app) and RetroArch cores whose file types leave `.m3u` out (YabaSanshiro, Opera) are handed the chosen disc's own file. Nano records the disc of every launch from the picker in `/data/system/nano_discs.json` (with the time, at most 500 playlists), and the next picker preselects it. Under Emulator Support their Disc Swap shows as Not available: none has a disc swap a key can reach.
+- To change: `NanoMenu::discLaunchFile`, `NanoMenu::raCoreTakesM3u` and `kDiscRecordFile` (NanoMenuXmb.cpp); `nanodiscs::writeRecord` / `nanodiscs::kMaxRecords` (NanoDiscs.cpp, NanoDiscs.h); each emulator's `disc_next` in mods/hotkeys/*.json (`{"driver": "none"}`).
 
 ### m3u-6: Page Up and Page Down are bound only where RetroArch has no disc key
 - Chosen: Nano sets `input_disk_eject_toggle = "pageup"` and `input_disk_next = "pagedown"` in `retroarch.cfg` only where the key is missing or unbound (`"nul"`, as RetroArch ships them). A disc key the user set stays theirs. Page Up and Page Down are used by nothing else: not by the shipped `retroarch.cfg`, any hotkey profile or any device's key table. NanoHotkeys reads RetroArch's `"nul"` as unbound (before, it took it for a bound key and left it).
-- To change: the `provision` rule (`mode: add`) in mods/hotkeys/retroarch.json; `wantValue` and the `"nul"` read in `provisionFile` (NanoHotkeys.cpp).
+- To change: the `provision` rule (`mode: add`) in mods/hotkeys/retroarch.json; `wantValue` and the `"nul"` read in `applyLines` (called by `provisionFile`, NanoHotkeys.cpp).
 
 ### m3u-7: Linux parity
 - The picker and `nanodiscs` (NanoDiscs.cpp) are shared Nano code and go to the Linux build as they are. On Linux RetroArch has network commands, so `thimsy-session` sends `DISK_EJECT_TOGGLE`, `DISK_NEXT`, `DISK_EJECT_TOGGLE` instead of the Android profile's Page Up and Page Down keys. It is a follow-up for the Linux build: linux_handheld_plan.md, the "Multi-disc games" row.

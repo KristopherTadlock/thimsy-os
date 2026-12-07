@@ -7,7 +7,6 @@ ships, never a stale AOSP tree's copy), and checks that Nano's row, system_serve
 import json
 import os
 import re
-import shutil
 import tempfile
 
 from tests import util
@@ -21,18 +20,11 @@ REL_MENU = "frameworks/base/cmds/gammaos-nano/NanoMenuPS3Menu.cpp"
 REL_I18N = "frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/"
 # The strings the row shows, each translated in every language.
 STRINGS = ("Audio Output", "Built-in Speakers")
-# AOSP's own JDK, for a host without one on PATH.
-PREBUILT_JDK = os.path.join(util.AOSP, "prebuilts", "jdk", "jdk17", "linux-x86", "bin")
-
-
 def java_tools():
-    """javac and java: from PATH, else AOSP's prebuilt JDK; None when neither has them."""
-    for tool_dir in (None, PREBUILT_JDK):
-        javac = shutil.which("javac", path=tool_dir)
-        java = shutil.which("java", path=tool_dir)
-        if javac and java:
-            return javac, java
-    return None
+    """javac and java from util.java_tools() (PATH, JAVA_HOME, or the AOSP tree's prebuilt JDK);
+    None when none has both."""
+    javac, java = util.java_tools()
+    return (javac, java) if javac else None
 
 
 def sections(patch):

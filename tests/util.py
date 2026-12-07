@@ -207,13 +207,30 @@ def need(testcase, *tools):
     return dirs
 
 
+def _javac_major(javac):
+    """javac's major version (8 for "javac 1.8.0_x", 17 for "javac 17.0.x"); 0 when unknown."""
+    try:
+        proc = subprocess.run([javac, "-version"], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return 0
+    words = (proc.stdout + proc.stderr).split()
+    if "javac" not in words or words.index("javac") + 1 >= len(words):
+        return 0
+    parts = words[words.index("javac") + 1].split(".")
+    try:
+        major = int(parts[0])
+        return int(parts[1]) if major == 1 and len(parts) > 1 else major
+    except ValueError:
+        return 0
+
+
 def java_tools():
-    """(javac, java): the PATH's, JAVA_HOME's, or the AOSP tree's prebuilt JDK (AOSP, or
-    /aosp/gammaos in the thimsy-aosp distro), so a Java check runs where no JDK is installed;
-    (None, None) when none has both."""
-    if shutil.which("javac") and shutil.which("java"):
-        return shutil.which("javac"), shutil.which("java")
+    """(javac, java) for Java 11 or later: the PATH's, JAVA_HOME's, or the AOSP tree's prebuilt
+    JDK (AOSP, or /aosp/gammaos in the thimsy-aosp distro), so a Java check runs where no JDK is
+    installed; an older JDK is passed over; (None, None) when none has both."""
     dirs = []
+    if shutil.which("javac") and shutil.which("java"):
+        dirs.append(os.path.dirname(shutil.which("javac")))
     if os.environ.get("JAVA_HOME"):
         dirs.append(os.path.join(os.environ["JAVA_HOME"], "bin"))
     for top in (AOSP, "/aosp/gammaos"):
@@ -221,7 +238,7 @@ def java_tools():
             dirs.append(os.path.join(top, "prebuilts", "jdk", jdk, "linux-x86", "bin"))
     for d in dirs:
         javac, java = os.path.join(d, "javac"), os.path.join(d, "java")
-        if os.path.isfile(javac) and os.path.isfile(java):
+        if os.path.isfile(javac) and os.path.isfile(java) and _javac_major(javac) >= 11:
             return javac, java
     return None, None
 
