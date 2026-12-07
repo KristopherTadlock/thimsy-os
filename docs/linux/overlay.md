@@ -208,7 +208,7 @@ Nano renders nothing while the menu is hidden: it stays parked, as before.
 - **Who commits.** Only the game's thread (its flips, converted or not) and the hook's thread (menu-only commits), serialised in the process. `thimsy-stage` and `nano --overlay` never open the card's primary node.
 - **Never stall the game.** No unsignalled fence is ever attached, and a buffer is published only after Nano's fence has signalled.
 - **Fail-safe.** If the overlay socket closes, or the heartbeat stops for 2 s while the menu is shown, the hook disables the plane (on the next flip, or by a solo commit), lifts the gate and returns to pure pass-through.
-- **Small.** The hook keeps no state that a game frame depends on. Its core (the path picker, the demotion counter, the release bookkeeping, the gate and the solo-commit timer) is plain C with an injected clock, tested on the host (section 11).
+- **Small.** The hook keeps no state that a game frame depends on. Its core (the path picker, the demotion counter, the release bookkeeping, the gate and the solo-commit timer) is plain C with an injected clock, tested on the host (section 11). The exception is the global shader's own state, which exists only while a shader is on: a chain's history and feedback, and the pixel grid's locks, worker and buffers while a surface preset or Sharpen Pixels is on (2A.7).
 
 ### 2A.7 Global shaders (OA-70)
 
@@ -221,6 +221,7 @@ The design is [`global-shaders.md`](global-shaders.md). In short, as it touches 
 - **The menu stays unshaded** on every path: above the shaded primary on (a) and (b); drawn after the shader's last pass on (c); and on (d), Nano gets the last shaded frame as its frozen picture.
 - **While the pause gate holds,** a settings change re-runs the shader on the game's last frame from the hook's thread and shows it with a solo commit, so the Quick Menu's shader rows act live.
 - **The hook reads the shader keys from the store's files itself** (`global-shaders.md` 6.2), so a shader keeps running, and keeps toggling, while `nano --overlay` is down. It writes no key: it reports `shader <status> <reason>` on this socket (2A.3).
+- **The pixel grid** (`slang-global-shaders.md` 7.3.2; written 2026-12-07, W37-shade, uncompiled). For 4:3 and 8:7 Cropped with Sharpen Pixels on, and for a custom preset on Just Games, path S1 profiles each new game frame (Pass A) and reads the profile back through a pixel pack buffer and a fence it never waits on. A second thread of the hook, at normal priority, runs the shared tracker (`nano/shade/PixelGrid.h`) on it and hands the locks back; the flip only ever trylocks. The tracker starts over when the frame's size, the rotation or the mode changes. While the pause gate holds, the re-shade runs no Pass A: it uses the locks the tracker holds, so a preset switched to Just Games during the pause runs on the emulator's own pixels until play resumes.
 
 ### 2A.8 The pause on Android, and the code both builds share (OA-72)
 

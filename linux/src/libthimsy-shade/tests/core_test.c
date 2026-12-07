@@ -15,6 +15,7 @@
 
 #include "thimsy/shade_core.h"
 #include "thimsy/shade_gl.h"
+#include "thimsy/shade_grid.h"
 #include "core/text.h"
 #include "io/bundle_internal.h"
 
@@ -309,6 +310,134 @@ static void test_settings_rules(void) {
           "list matching");
 }
 
+/* nano-144's three keys (W34-2) by the shared model's rules, which detection they ask for, and the
+ * plans the hook draws from (slang-global-shaders.md 7.3.2; W37-shade). The detector itself is held
+ * to Android's by pixel_grid_parity. */
+static void test_pixel_grid(void) {
+    ts_store st;
+    ts_settings s;
+    pg_axis_lock none, x, y;
+    ts_grid_plan plan;
+    float sx = 0.f, sy = 0.f;
+    static const float kReadback[] = {
+        /* row 0: column E, F, spread */ 0.5f, 0.25f, 1.0f, 1.0f, -1.0f, NAN, 0.125f, 1.0f, 2.0f, 0.0f, 0.0f, 1.0f,
+        /* row 1: column maxima */ 0.1f, 0.2f, 0.3f, 1.0f, 0.4f, 0.5f, 0.6f, 1.0f, 0.7f, 0.8f, 0.9f, 1.0f,
+        /* row 2: row E, F, spread */ 3.0f, 4.0f, 5.0f, 1.0f, INFINITY, 1.0f, 1.0f, 1.0f, 9.0f, 9.0f, 9.0f, 9.0f,
+        /* row 3: row maxima */ 0.0f, 1.0f, 0.5f, 1.0f, 1.0f, 0.0f, 0.5f, 1.0f, 9.0f, 9.0f, 9.0f, 9.0f,
+    };
+    static pg_profile px, py;
+
+    ts_store_clear(&st);
+    ts_settings_read(&st, &s);
+    CHECK(!s.crop_reconstruct && s.custom_target == GS_TARGET_PRESET && s.custom_crop == GS_SHAPE_NONE && !s.crop_debug,
+          "unset: Sharpen Pixels off, Preset's Choice, As Shown, no debug (OA-78's defaults)");
+    ts_store_set(&st, "persist.gammaos.shader.crop.reconstruct", "auto");
+    ts_store_set(&st, "persist.gammaos.shader.custom.target", "Surface");
+    ts_store_set(&st, "persist.gammaos.shader.custom.crop", "8x7");
+    ts_store_set(&st, "persist.gammaos.shader.crop.debug", "true");
+    ts_settings_read(&st, &s);
+    CHECK(s.crop_reconstruct && s.custom_target == GS_TARGET_SURFACE && s.custom_crop == GS_SHAPE_8X7 && s.crop_debug,
+          "the old default auto is on; the target in any case; 8x7");
+    ts_store_set(&st, "persist.gammaos.shader.crop.reconstruct", "yes");
+    ts_store_set(&st, "persist.gammaos.shader.custom.target", "'composition'");
+    ts_store_set(&st, "persist.gammaos.shader.custom.crop", "4X3");
+    ts_settings_read(&st, &s);
+    CHECK(!s.crop_reconstruct && s.custom_target == GS_TARGET_COMPOSITION && s.custom_crop == GS_SHAPE_NONE,
+          "only on and auto turn Sharpen Pixels on; a quoted target; the shape is matched exactly");
+    ts_store_set(&st, "persist.gammaos.shader.custom.target", "both");
+    ts_settings_read(&st, &s);
+    CHECK(s.custom_target == GS_TARGET_PRESET, "an unknown target is the preset's own");
+
+    /* Which detection: only when needed. */
+    ts_store_clear(&st);
+    ts_store_set(&st, "persist.gammaos.shader.enable", "true");
+    ts_store_set(&st, "persist.gammaos.shader.type", "4x3-cropped");
+    ts_store_set(&st, "sys.gammaos.nano.app_launched", "1");
+    ts_settings_read(&st, &s);
+    CHECK(ts_grid_mode_of(&s) == TS_GRID_OFF, "4:3 Cropped with Sharpen Pixels off: no detection");
+    ts_store_set(&st, "persist.gammaos.shader.crop.reconstruct", "on");
+    ts_settings_read(&st, &s);
+    CHECK(ts_grid_mode_of(&s) == TS_GRID_SHARPEN, "Sharpen Pixels on");
+    ts_store_set(&st, "sys.gammaos.nano.app_launched", "0");
+    ts_settings_read(&st, &s);
+    CHECK(ts_grid_mode_of(&s) == TS_GRID_OFF, "a skipped crop detects nothing");
+    ts_store_set(&st, "persist.gammaos.shader.type", "custom-gl");
+    ts_settings_read(&st, &s);
+    CHECK(ts_grid_mode_of(&s) == TS_GRID_NATIVE, "a custom preset on Preset's Choice: surface, native pixels (Q17)");
+    ts_store_set(&st, "persist.gammaos.shader.custom.target", "composition");
+    ts_settings_read(&st, &s);
+    CHECK(ts_grid_mode_of(&s) == TS_GRID_OFF, "Whole Screen never detects");
+    ts_store_set(&st, "persist.gammaos.shader.custom.target", "surface");
+    ts_store_set(&st, "persist.gammaos.shader.crop.reconstruct", "off");
+    ts_settings_read(&st, &s);
+    CHECK(ts_grid_mode_of(&s) == TS_GRID_NATIVE, "Just Games detects whatever Sharpen Pixels says");
+    ts_store_set(&st, "persist.gammaos.shader.type", "crt-simple");
+    ts_settings_read(&st, &s);
+    CHECK(ts_grid_mode_of(&s) == TS_GRID_OFF, "a built-in that is not a crop never detects");
+    ts_store_set(&st, "persist.gammaos.shader.type", "custom-vk");
+    ts_store_set(&st, "persist.gammaos.shader.enable", "false");
+    ts_settings_read(&st, &s);
+    CHECK(ts_grid_mode_of(&s) == TS_GRID_OFF, "shaders off");
+    CHECK(ts_grid_turned(90) && ts_grid_turned(270) && !ts_grid_turned(0) && !ts_grid_turned(180), "quarter turns");
+
+    /* Android's crop geometry (gammaCropScale's own examples). */
+    CHECK(pg_crop_scale(PG_CROP_4X3, 720, 720, &sx, &sy) && near(sx, 10.f / 9.f) && near(sy, 10.f / 9.f), "4:3 on the panel");
+    CHECK(pg_crop_scale(PG_CROP_8X7, 720, 720, &sx, &sy) && near(sx, 10.f / 9.f) && near(sy, 4.f / 3.f), "8:7 on the panel");
+    CHECK(pg_crop_scale(PG_CROP_8X7, 1920, 1080, &sx, &sy) && near(sx, 5.f / 6.f) && near(sy, 1.f), "8:7 at 1080p");
+    CHECK(pg_crop_scale(PG_CROP_NONE, 640, 480, &sx, &sy) && sx == 1.f && sy == 1.f, "As Shown");
+    CHECK(!pg_crop_scale(PG_CROP_4X3, 0, 480, &sx, &sy), "no display");
+
+    /* Sharpen Pixels on the 720x720 panel: Sonic 2's 240 rows locked at 2.25 texels from row 90, the
+     * columns not locked. 4:3 Cropped scales by 10/9, so 0.9 texels per display pixel. */
+    ts_store_clear(&st);
+    ts_store_set(&st, "persist.gammaos.shader.type", "4x3-cropped");
+    ts_settings_read(&st, &s);
+    pg_axis_lock_init(&none);
+    pg_axis_lock_init(&y);
+    y.locked = 1;
+    y.grid.s = 2.25;
+    y.grid.origin = 90;
+    y.grid.n = 240;
+    y.grid.type = PG_BILINEAR;
+    CHECK(ts_grid_plan_make(TS_GRID_SHARPEN, &s, 0, 720, 720, &none, &y, &plan), "sharpen plan");
+    CHECK(plan.shape == PG_CROP_4X3 && plan.plan.reconstruct && plan.plan.y.locked && !plan.plan.x.locked,
+          "the rows are rebuilt, the columns sampled");
+    CHECK(fabs(plan.plan.per_px_x - 0.9) < 1e-5 && fabs(plan.plan.y.sharp_k - 2.5) < 1e-5, "0.9 texels per pixel, 2.5 pixels per row");
+    CHECK(plan.plan.dst.left == 0 && plan.plan.dst.top == 0 && plan.plan.dst.right == 720 && plan.plan.dst.bottom == 720,
+          "the cropped picture fills the panel");
+    CHECK(plan.plan.recon_y.size == 240 && plan.plan.recon_x.size == 720 && plan.plan.recon_x.mode == 0,
+          "Pass B: 240 native rows, the 720 texel columns");
+    CHECK(!ts_grid_plan_make(TS_GRID_OFF, &s, 0, 720, 720, &none, &y, &plan), "nothing to plan when off");
+
+    /* A custom preset on the ARC-D: a 480x640 portrait panel turned 90 degrees, so the 640x480 picture's
+     * rows run along texel x. 240 rows and 320 columns locked at 2 texels each, As Shown. */
+    ts_store_set(&st, "persist.gammaos.shader.type", "custom-gl");
+    ts_settings_read(&st, &s);
+    pg_axis_lock_init(&x);
+    x.locked = 1;
+    x.grid.s = 2.0;
+    x.grid.origin = 0;
+    x.grid.n = 240;
+    x.grid.type = PG_PLATEAU;
+    y.grid.s = 2.0;
+    y.grid.origin = 0;
+    y.grid.n = 320;
+    y.grid.type = PG_PLATEAU;
+    CHECK(ts_grid_plan_make(TS_GRID_NATIVE, &s, 90, 480, 640, &x, &y, &plan), "native plan on a turned panel");
+    CHECK(plan.logical_w == 640 && plan.logical_h == 480 && plan.shape == PG_CROP_NONE, "the picture is 640x480, As Shown");
+    CHECK(plan.view.upright.swap && plan.view.native_w == 240 && plan.view.native_h == 320, "Pass B's texel axes");
+    CHECK(plan.view.upright_w == 320 && plan.view.upright_h == 240, "the preset sees 320x240, upright");
+    CHECK(plan.view.out_w == 640 && plan.view.out_h == 480, "and draws the picture's 640x480");
+
+    /* Pass A's readback as 32-bit floats: 3 columns, 2 rows; negatives and non-finite values read as 0. */
+    CHECK(ts_grid_unpack_f32(kReadback, 12, 3, 2, &px, &py), "unpack");
+    CHECK(px.n == 3 && py.n == 2, "the profiles' lengths");
+    CHECK(px.e[0] == 0.5f && px.f[0] == 0.25f && px.range[0] == 1.0f && px.e[1] == 0.0f && px.f[1] == 0.0f, "columns");
+    CHECK(px.max_r[2] == 0.7f && px.max_g[2] == 0.8f && px.max_b[2] == 0.9f, "column maxima");
+    CHECK(py.e[0] == 3.0f && py.e[1] == 0.0f && py.max_g[0] == 1.0f && py.max_r[1] == 1.0f, "rows");
+    CHECK(!ts_grid_unpack_f32(kReadback, 8, 3, 2, &px, &py), "a row too short for its width");
+}
+
 static void test_text(void) {
     float f = 0;
     long l = 0;
@@ -564,6 +693,7 @@ int main(void) {
     test_builtin_binding();
     test_blur_fill_sizes();
     test_status();
+    test_pixel_grid();
     printf("%d tests, %d failed\n", s_tests, s_failed);
     return s_failed ? 1 : 0;
 }

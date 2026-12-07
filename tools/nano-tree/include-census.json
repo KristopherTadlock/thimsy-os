@@ -3256,6 +3256,11 @@
     "nano:shade/GlobalShaderParams.inc"
    ]
   },
+  "shade/PixelGrid.c": {
+   "includes": [
+    "nano:shade/PixelGrid.h"
+   ]
+  },
   "stb_image.h": {
    "includes": [
     "nano:stb_image.h"

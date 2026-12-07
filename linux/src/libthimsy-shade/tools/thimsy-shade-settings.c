@@ -11,8 +11,9 @@
  *
  * Without them, the store's roots are THIMSY_PERSIST_FILE and THIMSY_RUN_DIR, else the device's.
  * Output: enabled=0|1, type=off|unknown|<name>, param.<suffix>=<value> for every built-in parameter,
- * switch.<suffix>=0|1, orientation=auto|vertical|horizontal, crop_skipped=0|1. Exit 1 when the
- * persist file exists but cannot be read.
+ * switch.<suffix>=0|1, orientation=auto|vertical|horizontal, crop_skipped=0|1, reconstruct=0|1,
+ * custom_target=preset|surface|composition, custom_crop=none|4x3|8x7, crop_debug=0|1. Exit 1 when
+ * the persist file exists but cannot be read.
  */
 #include <stdio.h>
 #include <string.h>
@@ -22,6 +23,8 @@
 
 int main(int argc, char** argv) {
     static const char* const kOrient[] = {"auto", "vertical", "horizontal"};
+    static const char* const kTarget[] = {"preset", "surface", "composition"};
+    static const char* const kShape[] = {"none", "4x3", "8x7"};
     const char* persist = NULL;
     const char* run = NULL;
     static ts_store st;
@@ -53,5 +56,9 @@ int main(int argc, char** argv) {
     for (i = 0; i < GS_SWITCH_COUNT; i++) printf("switch.%s=%d\n", gs_switch_rows()[i].suffix, s.switches[i] ? 1 : 0);
     printf("orientation=%s\n", kOrient[s.blur_orientation]);
     printf("crop_skipped=%d\n", s.crop_skipped ? 1 : 0);
+    printf("reconstruct=%d\n", s.crop_reconstruct ? 1 : 0);
+    printf("custom_target=%s\n", kTarget[s.custom_target]);
+    printf("custom_crop=%s\n", kShape[s.custom_crop]);
+    printf("crop_debug=%d\n", s.crop_debug ? 1 : 0);
     return 0;
 }

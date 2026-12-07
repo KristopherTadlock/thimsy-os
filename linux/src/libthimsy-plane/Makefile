@@ -24,16 +24,19 @@ PKG_CONFIG ?= pkg-config
 
 STD := -std=c11
 WARN := -Wall -Wextra -Werror -Wshadow
-# nano/shade: the global shaders' model shared with Nano (GlobalShaderModel.h, through shade_core.h).
-INC := -I$(SRC)/include -I$(SRC)/src -I$(SHADE)/include -I$(SHADE)/src -I$(SRC)/../../../nano/shade
+# nano/shade: the global shaders' model shared with Nano (GlobalShaderModel.h, through shade_core.h)
+# and the shared pixel-grid detector (PixelGrid.h and PixelGrid.c, through shade_grid.h).
+NANO_SHADE := $(abspath $(SRC)/../../../nano/shade)
+INC := -I$(SRC)/include -I$(SRC)/src -I$(SHADE)/include -I$(SHADE)/src -I$(NANO_SHADE)
 REL_FLAGS := -O2 -g -fPIC -fvisibility=hidden
 ASAN_FLAGS := -O0 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined
 SYS_CFLAGS = $(shell $(PKG_CONFIG) --cflags libdrm gbm egl glesv2)
 SYS_LIBS = $(shell $(PKG_CONFIG) --libs libdrm gbm egl glesv2) -ldl -lpthread -lm
 
 CORE_NAMES := core/fbtable core/shadestate
-SHELL_NAMES := shell/real shell/hook shell/interpose shell/shade_pass shell/overlay_link
-SHADE_NAMES := core/text core/settings core/store core/geometry core/manifest io/bundle_io io/store_io gl/runner
+SHELL_NAMES := shell/real shell/hook shell/interpose shell/shade_pass shell/overlay_link shell/grid_worker
+SHADE_NAMES := core/text core/settings core/store core/geometry core/manifest core/grid io/bundle_io io/store_io gl/runner gl/grid_gl
+NANO_NAMES := PixelGrid
 SHADE_CORE := core/text core/settings core/store core/geometry core/manifest
 
 RUN = sh -c 'echo 1000 > /proc/self/oom_score_adj 2>/dev/null; exec "$$@"' run
@@ -59,7 +62,11 @@ $(O)/rel/%.o: $(SRC)/src/%.c | guard
 
 $(O)/rel/shade/%.o: $(SHADE)/src/%.c | guard
 	@mkdir -p $(@D)
-	$(CC_RUN) $(CC) $(STD) $(WARN) $(REL_FLAGS) -I$(SHADE)/include -I$(SHADE)/src $(SYS_CFLAGS) -MMD -MP -c $< -o $@
+	$(CC_RUN) $(CC) $(STD) $(WARN) $(REL_FLAGS) -I$(SHADE)/include -I$(SHADE)/src -I$(NANO_SHADE) $(SYS_CFLAGS) -MMD -MP -c $< -o $@
+
+$(O)/rel/nano/%.o: $(NANO_SHADE)/%.c | guard
+	@mkdir -p $(@D)
+	$(CC_RUN) $(CC) $(STD) $(WARN) $(REL_FLAGS) -I$(NANO_SHADE) -MMD -MP -c $< -o $@
 
 $(O)/asan/%.o: $(SRC)/src/%.c | guard
 	@mkdir -p $(@D)
@@ -67,9 +74,10 @@ $(O)/asan/%.o: $(SRC)/src/%.c | guard
 
 $(O)/asan/shade/%.o: $(SHADE)/src/%.c | guard
 	@mkdir -p $(@D)
-	$(CC_RUN) $(CC) $(STD) $(WARN) $(ASAN_FLAGS) -I$(SHADE)/include -I$(SHADE)/src -MMD -MP -c $< -o $@
+	$(CC_RUN) $(CC) $(STD) $(WARN) $(ASAN_FLAGS) -I$(SHADE)/include -I$(SHADE)/src -I$(NANO_SHADE) -MMD -MP -c $< -o $@
 
-$(O)/rel/libthimsy-plane.so: $(CORE_NAMES:%=$(O)/rel/%.o) $(SHELL_NAMES:%=$(O)/rel/%.o) $(SHADE_NAMES:%=$(O)/rel/shade/%.o) | guard
+$(O)/rel/libthimsy-plane.so: $(CORE_NAMES:%=$(O)/rel/%.o) $(SHELL_NAMES:%=$(O)/rel/%.o) $(SHADE_NAMES:%=$(O)/rel/shade/%.o) \
+		$(NANO_NAMES:%=$(O)/rel/nano/%.o) | guard
 	$(CC_RUN) $(CC) -shared -Wl,-soname,libthimsy-plane.so -Wl,-z,defs $^ $(SYS_LIBS) -o $@
 
 $(O)/test/core_test: $(SRC)/tests/core_test.c $(CORE_NAMES:%=$(O)/asan/%.o) $(SHADE_CORE:%=$(O)/asan/shade/%.o) | guard
