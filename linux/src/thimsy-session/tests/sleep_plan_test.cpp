@@ -134,3 +134,48 @@ TEST(SleepPlan, LidClosingDuringAGame) {
     e.value = 0;
     EXPECT_TRUE(km.onEvent(e, ctx).empty());
 }
+
+// The doze (W37-screen): a sleep while the scraper runs turns the screen off and stops the game, but
+// keeps Wi-Fi up and does not suspend; Power undoes exactly that.
+TEST(SleepPlan, DozeKeepsWifiAndDoesNotSuspend) {
+    DozePlan d = planDoze(full());
+    std::vector<std::string> doze = {
+        "set sys.thimsy.power.state=sleeping",
+        "signal group 1234 STOP",
+        "backlight off",
+    };
+    EXPECT_EQ(lines(d.doze), doze);
+    std::vector<std::string> wake = {
+        "backlight restore",
+        "signal group 1234 CONT",
+        "set sys.thimsy.power.state=awake",
+    };
+    EXPECT_EQ(lines(d.wake), wake);
+}
+
+TEST(SleepPlan, DozeWithNothingRunning) {
+    SleepContext c;
+    DozePlan d = planDoze(c);
+    EXPECT_EQ(lines(d.doze), std::vector<std::string>{"set sys.thimsy.power.state=sleeping"});
+    EXPECT_EQ(lines(d.wake), std::vector<std::string>{"set sys.thimsy.power.state=awake"});
+}
+
+// The scraper ended while dozing: the rest of the sleep, then the full wake.
+TEST(SleepPlan, AfterTheDozeTheRestOfTheSleep) {
+    SleepPlan p = planSleepAfterDoze(full());
+    std::vector<std::string> want = {
+        "script D30net stop",
+        "sync",
+        "hook sleep-pre",
+        "write /sys/power/mem_sleep deep",
+        "suspend /sys/power/state mem",
+    };
+    EXPECT_EQ(lines(p.sleep), want);
+    EXPECT_EQ(lines(p.wake), lines(planSleep(full()).wake));
+    // Together, the doze and the rest are the whole sleep, in its order.
+    std::vector<std::string> whole = lines(planDoze(full()).doze);
+    whole.insert(whole.begin() + 2, "script D30net stop");  // Wi-Fi stops after the game, before the backlight
+    std::vector<std::string> rest = lines(p.sleep);
+    whole.insert(whole.end(), rest.begin() + 1, rest.end());
+    EXPECT_EQ(whole, lines(planSleep(full()).sleep));
+}

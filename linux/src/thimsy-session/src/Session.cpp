@@ -161,6 +161,10 @@ class Session {
     void gameEnded(Ms now);
     void clearAppState(const char* why);
     void doSleep();
+    SleepContext sleepContext();
+    void runSleep(const SleepPlan& plan);
+    void wakeFromDoze();
+    void finishDoze();
     void execStep(const Step& s);
     void stepVolume(int dir);
     std::string setBrightness(int percent);
@@ -208,6 +212,11 @@ class Session {
     std::string savedBrightness_;
     bool quit_ = false;
     bool sleeping_ = false;
+    // A sleep asked for while the scraper runs (W37-screen, SleepPlan.h's doze): the screen is off
+    // and the game stopped, and the device suspends once the scraper exits, or the power key wakes it.
+    bool dozing_ = false;
+    Ms dozeAt_ = 0;                 // when the doze began
+    std::vector<Step> dozeWake_;    // the doze's wake, for the power key
 };
 
 Session::~Session() {
@@ -880,7 +889,15 @@ void Session::onKeyActions(const std::vector<KeyAction>& acts) {
     for (KeyAction a : acts) {
         log(std::string("key: ") + toString(a));
         switch (a) {
-            case KeyAction::Sleep: doSleep(); break;
+            case KeyAction::Sleep:
+                // While dozing, Power wakes. Not the press that began the doze (Nano's own sleep
+                // request for it can come first), and not with the lid closed.
+                if (dozing_ && !keys_.lidClosed() && monoNow() - dozeAt_ >= keyConfig_.resumeIgnoreMs) {
+                    wakeFromDoze();
+                } else {
+                    doSleep();
+                }
+                break;
             case KeyAction::PowerOff: power(Verb::PowerOff); break;
             case KeyAction::PowerLongPress:
                 store_->set(kKeyPowerLong, std::to_string(++powerLongCount_));
@@ -954,6 +971,9 @@ void Session::execStep(const Step& s) {
             std::string bl = sysfs_.backlight();
             savedBrightness_.clear();
             if (!bl.empty() && sysfs_.readLine(bl + "/brightness", &savedBrightness_)) sysfs_.write(bl + "/brightness", "0");
+            // Already off (Nano blanked the panel before it asked for the sleep): nothing to give
+            // back, and writing 0 at the wake could undo Nano's own relight.
+            if (savedBrightness_ == "0") savedBrightness_.clear();
             break;
         }
         case StepKind::BacklightRestore: {
@@ -971,9 +991,7 @@ void Session::execStep(const Step& s) {
     }
 }
 
-void Session::doSleep() {
-    if (sleeping_) return;
-    sleeping_ = true;
+SleepContext Session::sleepContext() {
     SleepContext ctx;
     ctx.gamePgid = gamePgid();
     pid_t wpa = readPidFile(P("/run/wpa_supplicant.pid"));
@@ -983,7 +1001,53 @@ void Session::doSleep() {
     sysfs_.readLine("/sys/power/mem_sleep", &ctx.memSleepOffered);
     sysfs_.readLine("/sys/power/state", &ctx.stateOffered);
     ctx.preferredMemSleep = memSleepPref_;
-    SleepPlan plan = planSleep(ctx);
+    return ctx;
+}
+
+// A sleep (the power key, the lid, Nano's "sleep" request). While the scraper runs it dozes instead
+// (SleepPlan.h): the screen goes off and the device stays up until the scraper exits (finishDoze) or
+// Power wakes it (wakeFromDoze). A sleep asked for while dozing changes nothing.
+void Session::doSleep() {
+    if (sleeping_ || dozing_) return;
+    SleepContext ctx = sleepContext();
+    if (sup_.scrapeRunning()) {
+        DozePlan d = planDoze(ctx);
+        dozing_ = true;
+        dozeAt_ = monoNow();
+        dozeWake_ = d.wake;
+        kmsg("doze");
+        log("doze: the scraper runs; the screen is off and the device sleeps when it ends");
+        for (const Step& s : d.doze) {
+            log("doze: " + describe(s));
+            execStep(s);
+        }
+        return;
+    }
+    runSleep(planSleep(ctx));
+}
+
+void Session::wakeFromDoze() {
+    if (!dozing_) return;
+    dozing_ = false;
+    for (const Step& s : dozeWake_) {
+        log("wake: " + describe(s));
+        execStep(s);
+    }
+    dozeWake_.clear();
+    kmsg("awake");
+}
+
+// The scraper ended while dozing: the rest of the sleep.
+void Session::finishDoze() {
+    if (!dozing_) return;
+    dozing_ = false;
+    dozeWake_.clear();
+    log("doze: the scraper ended; sleeping");
+    runSleep(planSleepAfterDoze(sleepContext()));
+}
+
+void Session::runSleep(const SleepPlan& plan) {
+    sleeping_ = true;
     bool suspends = false;
     kmsg("sleep");
     for (const Step& s : plan.sleep) {
@@ -1129,6 +1193,7 @@ void Session::reap() {
             case Role::Scrape:
                 log("scraper exited (" + how + ")");
                 sup_.scrapeExited();
+                finishDoze();   // a sleep was waiting for it (SleepPlan.h's doze)
                 break;
             case Role::Fsck: {
                 auto f = fsckPids_.find(c.job);

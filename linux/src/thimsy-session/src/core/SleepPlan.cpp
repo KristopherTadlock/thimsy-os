@@ -80,6 +80,41 @@ SleepPlan planSleep(const SleepContext& ctx) {
     return p;
 }
 
+DozePlan planDoze(const SleepContext& ctx) {
+    DozePlan d;
+    d.doze.push_back(prop("sys.thimsy.power.state", "sleeping"));
+    if (ctx.gamePgid > 0) {
+        Step s(StepKind::SignalGroup);
+        s.pgid = ctx.gamePgid;
+        s.signal = SIGSTOP;
+        d.doze.push_back(s);
+    }
+    if (ctx.hasBacklight) d.doze.push_back(Step(StepKind::BacklightOff));
+
+    if (ctx.hasBacklight) d.wake.push_back(Step(StepKind::BacklightRestore));
+    if (ctx.gamePgid > 0) {
+        Step s(StepKind::SignalGroup);
+        s.pgid = ctx.gamePgid;
+        s.signal = SIGCONT;
+        d.wake.push_back(s);
+    }
+    d.wake.push_back(prop("sys.thimsy.power.state", "awake"));
+    return d;
+}
+
+SleepPlan planSleepAfterDoze(const SleepContext& ctx) {
+    SleepPlan p = planSleep(ctx);
+    std::vector<Step> rest;
+    for (const Step& s : p.sleep) {
+        const bool done = (s.kind == StepKind::SetProp && s.target == "sys.thimsy.power.state") ||
+                          (s.kind == StepKind::SignalGroup && s.signal == SIGSTOP) ||
+                          s.kind == StepKind::BacklightOff;
+        if (!done) rest.push_back(s);
+    }
+    p.sleep = rest;
+    return p;
+}
+
 std::string describe(const Step& s) {
     switch (s.kind) {
         case StepKind::SetProp: return "set " + s.target + "=" + s.value;

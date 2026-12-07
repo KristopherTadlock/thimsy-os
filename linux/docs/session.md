@@ -85,7 +85,7 @@ the verb instead (`quit-game:error:no game`). Values follow the store's limit of
 
 | Verb | Does | Answer |
 |---|---|---|
-| `sleep` | Sleep now (below). | `ok`, written before the device sleeps |
+| `sleep` | Sleep now (below), or doze while the scraper runs. | `ok`, written before the device sleeps |
 | `poweroff`, `reboot` | Stops restarting anything and runs BusyBox `poweroff` or `reboot` (init then runs `rcK`). | `ok`, written first |
 | `quit-game` | The running game's process group (`sys.thimsy.game.pid`): SIGCONT and SIGTERM, then SIGKILL after 3 s. | `error:no game` when none runs |
 | `eject:<id>` | Unmounts a mounted drive fully (`umount`, never a remount: plan 7.3); `state` becomes `ejected`. | `error:...` when there is no such mounted drive or it is busy |
@@ -207,7 +207,19 @@ backlight to 0; `sync`; the family hook's `sleep-pre`; `/sys/power/mem_sleep` (`
 `power.mem_sleep`, default `deep`, if the kernel offers it, else `s2idle`); `mem` (else `freeze`)
 into `/sys/power/state`, which returns when the device wakes. Then the reverse: the hook's
 `sleep-post`; the backlight back; SIGCONT to the game; `D30net start`; `sys.thimsy.power.state=awake`.
-The family hook is run as `sh /usr/share/thimsy/family/<family>/hook sleep-pre`.
+The family hook is run as `sh /usr/share/thimsy/family/<family>/hook sleep-pre`. A backlight that
+reads 0 when the sleep starts (Nano blanked the panel before it asked) is not written back at the
+wake, so it cannot undo Nano's own relight.
+
+**The doze (W37-screen).** A sleep asked for while `thimsy-nano-scrape` runs does not suspend, as on
+Android, where the scraper's `nano_scrape` wakelock keeps the device up with the screen off. The
+session runs the sleep's first steps (`sys.thimsy.power.state=sleeping`, SIGSTOP to the game's
+group, the backlight to 0) and leaves Wi-Fi up. When the scraper exits, the rest of the sleep runs
+(`D30net stop`, `sync`, the hook, `mem_sleep`, `state`) and the full wake follows it. Power, released
+1 s or more after the doze began and with the lid open, wakes it instead: the backlight back, SIGCONT
+to the game, `sys.thimsy.power.state=awake`. Another sleep asked for while dozing (the lid, Nano's
+`sleep` request) changes nothing. The session knows the scraper runs because it started it, so the
+scraper's own wakelock writes are not read; Thimsy Base has no logind (DECISIONS.md W37-screen-3).
 
 ### Drives
 
@@ -292,7 +304,7 @@ being checked stops the check and is never mounted; one pulled while mounted is 
 | `/run/thimsy/session/deferred-started` | written when it starts `rcD`: a respawned session does not start it again |
 | `/run/thimsy/session/stage` | a private bind of itself, made before Nano starts; ext2/3/4 drives are mounted at `stage/<dev>` before they move to `/storage/<id>` (Drives) |
 | `/run/thimsy/log/session.log` | its own log; `nano.log`, `padd.log`, `scrape.log`, `fsck.log`, `deferred.log`, `session-tools.log` for the programs it starts |
-| `/dev/kmsg` | markers: `thimsy-session: started`, `nano started`, `nano exited`, `deferred services starting`, `sleep`, `awake`, `poweroff requested` |
+| `/dev/kmsg` | markers: `thimsy-session: started`, `nano started`, `nano exited`, `deferred services starting`, `doze`, `sleep`, `awake`, `poweroff requested` |
 
 ## Testing
 
@@ -305,7 +317,7 @@ as libthimsy's Makefile, and runs:
 
 - the core and I/O tests (`tests/*_test.cpp`, the GoogleTest stand-in, ASan and UBSan): the key
   machine with a fake clock (2.9 s and 3.1 s presses, the wake press, the quit combo), the sleep plan
-  (a lid closing during a game), the volume policy (a card removed mid-check, the root disk's
+  (a lid closing during a game; the doze, its wake and the rest of the sleep after it), the volume policy (a card removed mid-check, the root disk's
   partitions with and without the games name, a second card with a `data` partition, the eMMC, two
   cards with one serial, an ext4 drive's ownership, the `take-ownership` and `keep-read-only`
   requests, mountinfo's superblock options), the supervisor's
