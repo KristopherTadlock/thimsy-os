@@ -1146,8 +1146,13 @@ void NanoMenu::setupSdMoveTick() {
     case 0:
         mSdMoveAuto = true;
         mSetupMovePhase = (mSetupSdEsde && esdeMoveAuto()) ? 1 : 2;
+        if (mSetupMovePhase == 2) esdeSetupAfterMove();   // the card's ES-DE folder even if it did not move
         break;
-    case 1: if (idle) mSetupMovePhase = 2; break;
+    case 1:
+        if (!idle) break;
+        esdeSetupAfterMove();
+        mSetupMovePhase = 2;
+        break;
     case 2:   // the card's emulator settings first (a reinstall gets its own back), then the move
         if (!idle) break;
         if (!mSetupSdEmu) { property_set("persist.gammaos.nano.emu_sd", "0"); mSetupMovePhase = 4; break; }

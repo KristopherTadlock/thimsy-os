@@ -592,6 +592,9 @@
         "start": "btn-start",
         "select": "btn-coin"
       },
+      "optionKeys": [
+        "fbneo-diagnostic-input"
+      ],
       "variants": [
         {
           "system": [
@@ -603,10 +606,10 @@
             "a": "btn-b",
             "y": "btn-c",
             "x": "btn-d",
-            "l": "",
-            "r": "",
-            "l2": "",
-            "r2": "",
+            "l": "CD",
+            "r": "AB",
+            "l2": "BCD",
+            "r2": "ABC",
             "l3": "",
             "r3": "",
             "select": "btn-select"
@@ -641,6 +644,9 @@
         "select": "btn-coin",
         "lstick": "stick-l"
       },
+      "optionKeys": [
+        "mame_buttons_profiles"
+      ],
       "variants": [
         {
           "system": [

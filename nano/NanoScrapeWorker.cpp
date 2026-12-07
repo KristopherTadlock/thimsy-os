@@ -14,10 +14,12 @@
 
 // gammaos-nano-scrape: the background scrape service (see NanoScrapeQueue.h). init starts it when a
 // home sets sys.gammaos.nano.scrape_run; it scrapes the queued requests and exits. It links only the
-// scraper, not the rest of Nano, so it costs little memory next to a running game.
+// scraper, not the rest of Nano, so it costs little memory next to a running game. It keeps the
+// device awake while it runs (kScrapeWakeLock), so a scrape goes on with the screen off.
 
 #define LOG_TAG "GammaOSNanoScrape"
 
+#include "NanoScrapePlan.h"
 #include "NanoScrapeQueue.h"
 #include "NanoScraper.h"
 
@@ -44,6 +46,36 @@ using namespace android::nanoscraper;
 
 namespace {
 
+// The kernel wakelock (kScrapeWakeLock): armed with a timeout, so it lapses on its own if the
+// service dies, and let go at the end. init gives the service BLOCK_SUSPEND for it. A failure is
+// logged once, not at every re-arm.
+void writeWakeNode(const char* node, const std::string& line) {
+    static std::atomic<bool> warned{false};
+    const int fd = open(node, O_WRONLY | O_CLOEXEC);
+    const bool ok = fd >= 0 && write(fd, line.data(), line.size()) == (ssize_t)line.size();
+    if (!ok && !warned.exchange(true)) ALOGW("%s: %s", node, strerror(errno));
+    if (fd >= 0) close(fd);
+}
+
+long long monoMs() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+// Called at the start and by the reporter a few times a second: arms the lock again when it is due.
+void stayAwake(long long* lastMs) {
+    const long long now = monoMs();
+    if (!scrapeWakeRearm(*lastMs, now)) return;
+    if (*lastMs <= 0) ALOGI("staying awake while the scrape runs (%s)", kScrapeWakeLock);
+    *lastMs = now;
+    writeWakeNode("/sys/power/wake_lock", scrapeWakeLockLine());
+}
+
+void sleepAllowed() {
+    writeWakeNode("/sys/power/wake_unlock", kScrapeWakeLock);
+    ALOGI("scrape over: sleep allowed again");
+}
+
 struct Run {
     std::string token;                // the run: the first request's
     Queue q;                          // the request scraping now
@@ -60,6 +92,7 @@ struct Run {
     std::atomic<bool> cancel{false};
     std::condition_variable wake;
     bool finished = false;
+    long long awakeMs = 0;            // when the wakelock was last armed (stayAwake: by main, then the reporter)
 
     void append(const Result& r) {   // under m
         const std::string line = resultLine(r) + "\n";
@@ -109,12 +142,13 @@ struct Run {
     }
 
     // Writes the progress when it changed, and notices a cancel and requests added, a few times a
-    // second.
+    // second. It keeps the wakelock armed while the run goes on.
     void reporter() {
         std::unique_lock<std::mutex> lk(m);
         while (!finished) {
             wake.wait_for(lk, std::chrono::milliseconds(250));
             if (finished) break;
+            stayAwake(&awakeMs);
             char c[PROPERTY_VALUE_MAX] = {};
             property_get(kCancelProp, c, "");
             if (token == c) cancel = true;
@@ -189,6 +223,15 @@ void Run::go() {
         e.extrasOnly = w.extrasOnly; e.extrasTried = w.tried; e.extrasMissing = w.missing;
         e.kept = w.r.kept;
         e.force = !jobs[i].art.keep;
+        e.matched = w.r.matched;
+        // A game the service did not know waits before it is asked about again, until it would be
+        // asked another way (notFoundWaits, LookupAsk).
+        e.notFound = rememberNotFound(w.r.notFound, w.r.networkFail, cancelled());
+        if (e.notFound) {
+            e.query = jobs[i].queryName;
+            e.plat = jobs[i].engine == (int)ENGINE_THEGAMESDB ? jobs[i].plat.tgdb : jobs[i].plat.ss;
+            e.file = romStamp(jobs[i].romPath);
+        }
         return e;
     };
 
@@ -239,8 +282,27 @@ void Run::go() {
             Result e = resultFor(i, w);
             e.extrasWritten = std::move(written);
             append(e);
-        } else if (!stopped) {
-            p.fail++;
+        } else {
+            if (!stopped) p.fail++;
+            // A service that did not know the game is remembered: every home notes it in the game's
+            // entry. The art kept above joins it only when no cover or fan art was left to fetch
+            // (keptArtAfterFailure), as it would with no lookup.
+            const Result e = resultFor(i, w);
+            const int kept = keptArtAfterFailure(w.box, w.fan, r.kept);
+            if (e.notFound || kept) {
+                Result a;
+                a.rom = e.rom; a.when = e.when;
+                if (e.notFound) {
+                    a.scraper = e.scraper; a.notFound = true;
+                    a.query = e.query; a.plat = e.plat; a.file = e.file;
+                    a.extrasTried = e.extrasTried; a.extrasMissing = e.extrasMissing;
+                }
+                if (kept & 1) a.box = r.boxFile;
+                if (kept & 2) a.fan = r.fanFile;
+                a.kept = kept;
+                a.artOnly = true;
+                append(a);
+            }
         }
         if (!ok && r.networkFail && !stopped && p.error.empty()) p.error = r.error;
         if (p.fail != failedBefore) {   // queued again, it is tried again
@@ -259,16 +321,39 @@ void Run::go() {
         setStatus(j);
         for (const auto& x : j.extras)
             if (!extraMediaPresent(j, x.type)) w.extras.push_back(x);
-        w.box = wantBox && j.wantBox; w.fan = wantFan && j.wantFan;
-        w.extrasOnly = !w.box && !w.fan && !j.extras.empty();
-        if (w.extrasOnly && w.extras.empty()) {   // has its art and every extra already
+        const bool box = wantBox && j.wantBox, fan = wantFan && j.wantFan;
+        // A game without metadata (needMeta) gets the title and metadata too: not an extras-only result.
+        w.extrasOnly = !box && !fan && !j.extras.empty() && !j.needMeta;
+        // With Overwrite off, a cover or fan art already at its ES-DE name (ES-DE's own, or one the
+        // index does not list) is the game's: checked before the lookup, as scrapeRom would after it.
+        const std::string haveBox = box ? existingArt(j.art.box, j.art.keep) : std::string();
+        const std::string haveFan = fan ? existingArt(j.art.fan, j.art.keep) : std::string();
+        const ScrapePlan plan = planScrape(j.art.keep, box, !haveBox.empty(), fan, !haveFan.empty(),
+                                           !j.extras.empty(), w.extras.size(), j.needMeta);
+        w.box = plan.box; w.fan = plan.fan;
+        if (!plan.lookup) {   // it has its art, extra media and metadata: no request
             std::lock_guard<std::mutex> lk(m);
             p.done++; p.skip++;
             changed = true;
+            // Every home adds the art it found to its index, so the game is left out next time.
+            if (!haveBox.empty() || !haveFan.empty()) {
+                Result e;
+                e.rom = j.romPath;
+                e.box = haveBox; e.fan = haveFan;
+                e.kept = (haveBox.empty() ? 0 : 1) | (haveFan.empty() ? 0 : 2);
+                e.when = (long long)time(nullptr);
+                e.artOnly = true;
+                append(e);
+            }
             return;
         }
         w.r = scrapeRom((Engine)j.engine, creds[i], j.romPath, j.displayName, j.plat, w.box, w.fan,
-                        q.cacheDir, std::to_string(i), j.queryName, &w.extras, cancelled, j.art);
+                        q.cacheDir, std::to_string(i), j.queryName, &w.extras, cancelled, j.art, plan.meta);
+        // The pictures found above count as scrapeRom counts one it finds there (ScrapeOutcome::kept).
+        if (!haveBox.empty()) { w.r.boxFile = haveBox; w.r.kept |= 1; }
+        if (!haveFan.empty()) { w.r.fanFile = haveFan; w.r.kept |= 2; }
+        // A lookup for the metadata alone is done once the service knew the game.
+        if (w.r.matched) w.r.ok = !w.r.boxFile.empty() || !w.r.fanFile.empty() || plan.meta;
         // What the service did not have, to not ask again for a while (a quota or server error
         // page tells nothing, nor does a cancelled lookup).
         if ((w.r.matched || w.r.notFound) && !w.r.networkFail && !cancelled())
@@ -348,6 +433,7 @@ static bool cancelRequested(Run& run) {
 
 int main() {
     Run run;
+    stayAwake(&run.awakeMs);   // before anything else: the screen may go off at any time
     char token[PROPERTY_VALUE_MAX] = {};
     property_get(kRunProp, token, "");
     run.token = token[0] && validRunToken(token) ? token : "none";
@@ -374,6 +460,7 @@ int main() {
                 run.p.running = false;
                 run.p.error = "The scrape could not be started.";
                 writeProgress(run.p);
+                sleepAllowed();
                 return 1;
             }
         }
@@ -436,5 +523,6 @@ int main() {
         }
     }
     ALOGI("run %s done (%d/%d hits, %d fail)", run.token.c_str(), run.p.hits, run.p.total, run.p.fail);
+    sleepAllowed();   // after the last progress: the home has seen the run end
     return 0;
 }

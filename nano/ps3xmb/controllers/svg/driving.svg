@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 525" width="1000" height="525">
+<g transform="scale(0.95057) translate(26 26)">
+<rect x="0" y="0" width="1000" height="500" rx="36" ry="36" fill="#EDEDED" stroke="#EDEDED" stroke-width="28" stroke-linejoin="round"/>
+<rect id="body" x="0" y="0" width="1000" height="500" rx="36" ry="36" fill="#2E2E2E"/>
+<path id="wheel" fill-rule="evenodd" d="M105,270 a155,155 0 1,0 310,0 a155,155 0 1,0 -310,0 Z M138,270 a122,122 0 1,0 244,0 a122,122 0 1,0 -244,0 Z" fill="#EDEDED"/>
+<rect x="138" y="259" width="244" height="22" fill="#EDEDED"/>
+<rect x="249" y="270" width="22" height="122" fill="#EDEDED"/>
+<circle cx="260" cy="270" r="40" fill="#EDEDED"/>
+<rect x="535" y="150" width="30" height="190" rx="15" ry="15" fill="none" stroke="#EDEDED" stroke-width="8"/>
+<rect x="543" y="170" width="14" height="120" fill="#EDEDED"/>
+<circle id="btn-gear" cx="550" cy="160" r="40" fill="#EDEDED"/>
+<rect id="pedal-brake" x="665" y="290" width="100" height="110" rx="14" ry="14" fill="#EDEDED"/>
+<rect id="pedal-gas" x="810" y="250" width="72" height="150" rx="14" ry="14" fill="#EDEDED"/>
+<rect id="btn-coin" x="765" y="53" width="70" height="34" rx="10" ry="10" fill="#EDEDED"/>
+<circle id="btn-start" cx="910" cy="75" r="26" fill="#EDEDED"/>
+</g></svg>

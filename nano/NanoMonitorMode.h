@@ -17,7 +17,7 @@
 // A monitor's output mode as the framework reports it (DisplayManagerService.gammaos*MonitorMode):
 // sys.gammaos.display.monitor_mode ("WxH@HZ;auto|user|trial", empty with no monitor) and the
 // output of `cmd display gammaos-monitor-mode list` and `try`. What Settings > Display Settings >
-// External Display offers under Output Resolution and Refresh Rate (NanoMenuMonitorMode.cpp).
+// External Display offers under Output Resolution (NanoMenuMonitorMode.cpp).
 // Pure, so host tests can use it.
 #pragma once
 
@@ -60,6 +60,8 @@ struct List {
     std::string why;            // auto, user or trial
     Mode active;                // invalid when the framework has none
     Mode autoMode;              // what Auto runs the monitor at
+    int nativeWidth = 0;        // the monitor's native size from its EDID, cropped to 16:9 as Auto
+    int nativeHeight = 0;       // uses it ("native WxH"); 0 when unknown ("native none")
     Mode stored;                // invalid when none is stored
     std::vector<Mode> modes;    // the modes offered, largest first, then higher rate
 };
@@ -77,17 +79,37 @@ bool parseTrial(const std::string& text, Trial* out);
 // The modes a chooser may offer: all of them, except those below kDualMinHz in Dual Screen.
 std::vector<Mode> offered(const std::vector<Mode>& modes, bool dualScreen);
 
-// Output Resolution's choices: one mode per size, in list order (largest first). Each has the
-// current mode's rate where its size has that rate, else the rate nearest 60 Hz (the higher one
-// of two as near).
-std::vector<Mode> sizeChoices(const std::vector<Mode>& modes, const Mode& current);
+// Output Resolution's entries, each a size at one rate, highest first: 4K60 (4:2:0), 4K30, 1440p
+// (60 Hz), 1080p 120Hz, 1080p (60 Hz) and 720p (60 Hz). A mode is an entry's when it has the entry's size
+// and a rate within kEntryHz of the entry's (59.94 is 60, 29.97 is 30).
+constexpr float kEntryHz = 1.0f;
 
-// Refresh Rate's choices: the modes at the current mode's size, in list order (higher rate first).
-std::vector<Mode> rateChoices(const std::vector<Mode>& modes, const Mode& current);
+// The label of the entry m is ("4K60 (4:2:0)", "4K30", "2560 x 1440", "1080p 120Hz", "1920 x 1080",
+// "1280 x 720"), "" for a mode that is none of them.
+std::string entryLabel(const Mode& m);
+
+// Output Resolution's choices, highest first (by lines, then width, then rate): for each entry, in
+// the entries' order, the mode of modes that is its, the rate nearest the entry's (the first in
+// modes of two as near); an entry without one is left out. current (invalid for none) is the mode
+// the user kept: when modes has it, it is its entry's choice, or, when it is no entry's (1080p at
+// 50 Hz, kept with an earlier build's Refresh Rate), a choice of its own in its place, so the
+// cursor can start on it. No other mode that is no entry's is a choice.
+std::vector<Mode> entryChoices(const std::vector<Mode>& modes, const Mode& current);
 
 // The index in choices of the mode matching current (sameMode, or with sizesOnly sameSize), -1 when
 // none does.
 int indexOf(const std::vector<Mode>& choices, const Mode& current, bool sizesOnly);
+
+// The choice Output Resolution marks "(native)": the one of width x height (List's native size)
+// with the rate nearest 60 Hz, the first of two as near; -1 when none has that size or the size is
+// unknown (0). One mark only, so a 4K TV marks 4K60 (4:2:0), not 4K30 as well.
+int nativeIndex(const std::vector<Mode>& choices, int width, int height);
+
+// Output Resolution's choices below Auto: choices without those at Auto's mode (sameMode as
+// autoMode; autoMode invalid keeps them all). Auto's row names that mode ("Auto (2560 x 1440)"), so
+// no size is listed twice. native is nativeIndex's mark in choices; *nativeOut gets its index in the
+// result, -1 when that choice was Auto's (the mark then goes nowhere: Auto runs the native size).
+std::vector<Mode> withoutAuto(const std::vector<Mode>& choices, const Mode& autoMode, int native, int* nativeOut);
 
 std::string sizeText(const Mode& m);   // "2560 x 1440"
 

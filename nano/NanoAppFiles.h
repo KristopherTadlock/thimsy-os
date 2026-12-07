@@ -62,6 +62,29 @@ bool sdTooBroad(const std::string& src, bool esdeItself);
 // (/data/data/<pkg>). The root the source is confined to (the engine checks it again when it runs),
 // or "" when it is none of them. root: as in NanoBiosUtil.h.
 std::string sdSourceRoot(const std::string& src, const std::string& pkg, const std::string& root = std::string());
+// The volume a folder is on: "primary" (internal storage) or a card's or drive's id, "" for anything
+// else. Any spelling: /storage/<id>, /mnt/media_rw/<id>, /sdcard, links, or a folder picked through
+// Android (a content:// tree address). root: as in NanoBiosUtil.h.
+std::string sdVolumeOf(const std::string& path, const std::string& root = std::string());
+// a is on b's volume (a card's id in any case: it is a FAT serial).
+bool sdSameVolume(const std::string& a, const std::string& b, const std::string& root = std::string());
+// Move Emulator Files: where an emulator's folder is, as to the card sd it moves to. On another drive
+// it moves. In the card's emulator_config it was moved before. Elsewhere on the card it is left
+// there and never copied (it may hold more than the emulator's files: games). Any spelling, as
+// sdVolumeOf, and any case.
+enum SdPlace { kSdElsewhere = 0, kSdMovedBefore, kSdLeftOnCard };
+SdPlace sdCardPlace(const std::string& from, const std::string& sd, const std::string& root = std::string());
+
+// ---- Move Emulator Files to microSD ----
+// Azahar's own folders in its user folder (CITRA_DIRECTORY), as Azahar names them, each a pair
+// (from/<name>, to/<name>); a name is matched in any case. Its games and any other folder stay where
+// they are: the user folder may be the games' folder. Not cache, log and shaders, which Azahar makes
+// again.
+std::vector<std::pair<std::string, std::string>> azaharMoveParts(const std::string& from, const std::string& to);
+// The game files a move leaves out of an emulator's folders, by extension: "azahar", "ppsspp",
+// "armsx2" and "drastic" (both DS emulators). None for another. Not Azahar's homebrew (.3dsx): it
+// is kept in sdmc/3ds, which moves.
+std::vector<std::string> sdGameExts(const std::string& emulator);
 
 // ---- settings text ----
 std::string sdPrefsGet(const std::string& prefs, const std::string& name);   // a <string>, "" = not set

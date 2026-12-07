@@ -32,6 +32,7 @@
 #include <sys/xattr.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <vector>
 
 namespace android {
@@ -260,8 +261,12 @@ void removeAt(const std::string& path, int flags) {
     close(fd);
 }
 
-int copyNew(const std::string& src, const std::string& dst, const std::string& pkg, const Packages& pk,
-            const std::atomic<bool>* cancel, std::string* top, const std::string& root) {
+namespace {
+
+// dst's contents written by fill(out fd) through a temp file in dst's folder, fsync, owner, then a
+// rename that never replaces a file.
+int writeNewWith(const std::function<int(int)>& fill, const std::string& dst, const std::string& pkg, const Packages& pk,
+                 std::string* top, const std::string& root) {
     const Owner o = ownerFor(dst, pkg, root);
     if (o.kind == OWN_REFUSED) return EPERM;
     int dfd;
@@ -269,27 +274,12 @@ int copyNew(const std::string& src, const std::string& dst, const std::string& p
     if (err) return err;
     const std::string name = baseName(dst), tmp = ".nanobios-" + name + ".tmp";
     unlinkat(dfd, tmp.c_str(), 0);
-    const int in = openRegular(src, true);
-    if (in < 0) { err = errno ? errno : EIO; close(dfd); return err; }
     const int out = openat(dfd, tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
-    if (out < 0) { err = errno ? errno : EIO; close(in); close(dfd); return err; }
-    std::vector<char> buf(1 << 16);
-    for (;;) {
-        if (cancel && cancel->load()) { err = ECANCELED; break; }
-        const ssize_t n = read(in, buf.data(), buf.size());
-        if (n < 0) { err = errno; break; }
-        if (n == 0) break;
-        for (ssize_t w = 0; w < n;) {
-            const ssize_t k = write(out, buf.data() + w, (size_t)(n - w));
-            if (k <= 0) { err = k < 0 ? errno : EIO; break; }
-            w += k;
-        }
-        if (err) break;
-    }
+    if (out < 0) { err = errno ? errno : EIO; close(dfd); return err; }
+    err = fill(out);
     if (!err && fsync(out) != 0) err = errno;
     if (!err && !applyOwnerFd(out, false, o, pk, dfd, root)) err = EPERM;
     if (close(out) != 0 && !err) err = errno;
-    close(in);
     if (!err) {
         int r = -1;
         errno = ENOSYS;
@@ -307,6 +297,91 @@ int copyNew(const std::string& src, const std::string& dst, const std::string& p
     if (err) unlinkat(dfd, tmp.c_str(), 0);
     close(dfd);
     return err;
+}
+
+int writeAll(int out, const char* data, size_t n) {
+    for (size_t w = 0; w < n;) {
+        const ssize_t k = write(out, data + w, n - w);
+        if (k < 0 && errno == EINTR) continue;
+        if (k <= 0) return k < 0 ? errno : EIO;
+        w += (size_t)k;
+    }
+    return 0;
+}
+
+}  // namespace
+
+int copyNew(const std::string& src, const std::string& dst, const std::string& pkg, const Packages& pk,
+            const std::atomic<bool>* cancel, std::string* top, const std::string& root) {
+    if (ownerFor(dst, pkg, root).kind == OWN_REFUSED) return EPERM;
+    const int in = openRegular(src, true);
+    if (in < 0) return errno ? errno : EIO;
+    const int err = writeNewWith([&](int out) {
+        std::vector<char> buf(1 << 16);
+        for (;;) {
+            if (cancel && cancel->load()) return ECANCELED;
+            const ssize_t n = read(in, buf.data(), buf.size());
+            if (n < 0) return errno ? errno : EIO;
+            if (n == 0) return 0;
+            if (const int e = writeAll(out, buf.data(), (size_t)n)) return e;
+        }
+    }, dst, pkg, pk, top, root);
+    close(in);
+    return err;
+}
+
+int writeNew(const std::string& data, const std::string& dst, const std::string& pkg, const Packages& pk,
+             const std::atomic<bool>* cancel, std::string* top, const std::string& root) {
+    return writeNewWith([&](int out) {
+        for (size_t at = 0; at < data.size(); at += 1 << 20) {
+            if (cancel && cancel->load()) return ECANCELED;
+            if (const int e = writeAll(out, data.data() + at, std::min<size_t>(1 << 20, data.size() - at))) return e;
+        }
+        return 0;
+    }, dst, pkg, pk, top, root);
+}
+
+bool isCardMoveFolder(const std::string& p) {
+    if (!safePath(p)) return false;
+    std::vector<std::string> parts;
+    for (size_t a = 1; a <= p.size();) {
+        size_t b = p.find('/', a);
+        if (b == std::string::npos) b = p.size();
+        parts.push_back(p.substr(a, b - a));
+        a = b + 1;
+    }
+    for (const auto& part : parts) if (part.empty()) return false;
+    if (parts.size() >= 4 && parts[0] == "storage" && parts[1] != "emulated" && parts[1] != "self" && parts[2] == "emulator_config")
+        return true;
+    return parts.size() >= 5 && parts[0] == "mnt" && parts[1] == "media_rw" && parts[3] == "emulator_config";
+}
+
+std::string throughMoveLinks(const std::string& path, const std::string& root) {
+    std::string p = path;
+    for (int hops = 0; hops < 4; hops++) {
+        if (!safePath(p) || (!root.empty() && !under(p, root))) return p;
+        bool linked = false;
+        // Each folder on the way below root, from the top, the path itself last.
+        for (size_t at = root.size(); at < p.size();) {
+            at = p.find('/', at + 1);
+            if (at == std::string::npos) at = p.size();
+            const std::string dir = p.substr(0, at);
+            struct stat st;
+            if (lstat(dir.c_str(), &st) != 0) return p;   // not there: the caller's checks decide
+            if (!S_ISLNK(st.st_mode)) continue;
+            char buf[PATH_MAX];
+            const ssize_t n = readlink(dir.c_str(), buf, sizeof(buf) - 1);
+            if (n <= 0) return p;
+            std::string target(buf, (size_t)n);
+            while (target.size() > 1 && target.back() == '/') target.pop_back();
+            if (!isCardMoveFolder(target)) return p;   // any other link: canonical() and the caller's checks
+            p = root + rawView(target) + p.substr(at);
+            linked = true;
+            break;
+        }
+        if (!linked) return p;
+    }
+    return p;
 }
 
 bool prefsSetBool(std::string* prefs, const std::string& name, bool v) {

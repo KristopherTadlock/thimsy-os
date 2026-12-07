@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 525" width="1000" height="525">
+<g transform="scale(0.95057) translate(26 26)">
+<rect x="0" y="0" width="1000" height="500" rx="36" ry="36" fill="#EDEDED" stroke="#EDEDED" stroke-width="28" stroke-linejoin="round"/>
+<rect id="body" x="0" y="0" width="1000" height="500" rx="36" ry="36" fill="#2E2E2E"/>
+<rect x="555" y="132" width="22" height="22" fill="#EDEDED"/>
+<path id="gun" d="M110,150 H580 Q600,150 600,170 V230 Q600,250 580,250 H290 L250,415 Q246,432 228,432 H130 Q110,432 114,412 L150,250 Q110,250 110,230 Z" fill="#EDEDED"/>
+<circle cx="330" cy="296" r="46" fill="none" stroke="#EDEDED" stroke-width="8"/>
+<circle id="btn-1" cx="322" cy="288" r="26" fill="#EDEDED"/>
+<circle id="btn-2" cx="720" cy="330" r="48" fill="#EDEDED"/>
+<rect id="btn-coin" x="765" y="53" width="70" height="34" rx="10" ry="10" fill="#EDEDED"/>
+<circle id="btn-start" cx="910" cy="75" r="26" fill="#EDEDED"/>
+</g></svg>

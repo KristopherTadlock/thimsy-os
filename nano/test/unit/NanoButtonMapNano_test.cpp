@@ -337,7 +337,7 @@ TEST(ButtonMapMenuFocus, NothingToMap) {
     EXPECT_EQ(Context::kNone, menus(MenuFocus()).kind);
     // Start + Select + bottom opens it in the menus as Anbernic + bottom does.
     f.atCategories = false;
-    EXPECT_EQ(Context::kGame, menus(f, Trigger::kStartSelectSouth).kind);
+    EXPECT_EQ(Context::kGame, menus(f, Trigger::kComboSouth).kind);
 }
 
 // ---- the context over an app ----

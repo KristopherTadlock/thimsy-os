@@ -152,7 +152,8 @@ std::vector<NanoMenu::BiosAllGroup> NanoMenu::biosAllFiles() const {
             BiosAllFile bf;
             bf.name = f.name + (f.desc.empty() ? std::string() : " (" + std::string(trDyn(f.desc.c_str())) + ")");
             bf.size = trDyn(f.size.c_str());
-            if (f.file->match == nanobios::MATCH_NAME || f.file->match == nanobios::MATCH_SHA1 || f.file->match == nanobios::MATCH_MD5)
+            if (f.file->match == nanobios::MATCH_NAME || f.file->match == nanobios::MATCH_SHA1 || f.file->match == nanobios::MATCH_MD5
+                || f.file->match == nanobios::MATCH_GCIPL)
                 bf.size = f.size;   // a number and unit
             bf.check = f.file->match == nanobios::MATCH_SHA1 ? f.check
                      : f.file->match == nanobios::MATCH_MD5 ? f.check : std::string(trDyn(f.check.c_str()));

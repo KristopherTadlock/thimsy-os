@@ -2,9 +2,9 @@
 # Pre-installs the MaliSX2 driver in ARMSX2 and selects it with the Vulkan
 # renderer, so it's active on first launch. Runs after 40-added-apps.sh.
 #
-# Dolphin only loads custom drivers when /dev/kgsl-3d0 (an Adreno GPU) exists,
-# so it can't use MaliSX2 on this device; hakuX imports it from
-# /sdcard/GPU Drivers.
+# hakuX and Dolphin import it from /sdcard/GPU Drivers. Dolphin 2609-197 loads
+# custom drivers when /dev/kgsl-3d0 (Adreno) or /dev/mali0 (Mali) exists
+# (upstream a8fc326a6); the stable 2609a and 2609b releases need Adreno.
 #
 # Usage: 45-armsx2-malisx2.sh SYSTEM_DIR CACHE_DIR
 set -euo pipefail

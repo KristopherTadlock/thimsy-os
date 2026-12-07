@@ -21,6 +21,28 @@
         "s_2": "132",
         "s_3": "134"
       }
+    },
+    {
+      "file": "/data/data/com.seedlessds.app/shared_prefs/seedless_config.xml",
+      "format": "xml_prefs",
+      "type": "boolean",
+      "mode": "ifUnset",
+      "template": "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n</map>\n",
+      "values": {
+        "_DsKeepRatio": "true",
+        "_DsSameSize": "false"
+      }
+    },
+    {
+      "file": "/data/data/com.seedlessds.app/shared_prefs/seedless_config.xml",
+      "format": "xml_prefs",
+      "type": "int",
+      "mode": "ifUnset",
+      "values": {
+        "_DefaultLayout": "1",
+        "_ScreenLayout2": "2",
+        "_ExtDisplayDelay": "0"
+      }
     }
   ]
 }

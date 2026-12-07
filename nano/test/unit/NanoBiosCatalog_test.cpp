@@ -6,6 +6,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <map>
 #include <set>
 
@@ -478,4 +479,170 @@ TEST(BiosMatchers, IsVitaPup) {
   ASSERT_TRUE(nanotest::writeFile(d / "bad.pup", h));
   EXPECT_FALSE(isVitaPup(d / "bad.pup", &fw));
   EXPECT_FALSE(isVitaPup(d.path(), &fw));
+}
+
+// ---- GameCube IPL and Xbox dashboard
+
+namespace {
+
+const char kIplNtsc[] = "(C) 1999-2001 Nintendo.  All rights reserved.(C) 1999 ArtX Inc.  All rights reserved.";
+
+// A 2 MiB IPL of nobody's: the header (plain text, NUL-padded to 0x100), scrambled-looking bytes, and
+// something at the two font offsets.
+std::vector<uint8_t> makeIpl(const std::string& header, bool fonts = true, size_t size = kGcIplSize) {
+  std::vector<uint8_t> rom(size, 0);
+  memcpy(rom.data(), header.data(), std::min<size_t>(header.size(), 0x100));
+  for (size_t i = 0x100; i < 0x1aff00 && i < size; i++) rom[i] = (uint8_t)(i * 13 + (i >> 9));
+  if (fonts && size == kGcIplSize) {
+    memcpy(&rom[0x1aff00], "Yay0", 4);
+    memcpy(&rom[0x1fcf00], "Yay0", 4);
+  }
+  return rom;
+}
+
+}  // namespace
+
+TEST(BiosMatchers, GcIplHeader) {
+  bool pal = true;
+  std::vector<uint8_t> h(0x100, 0);
+  memcpy(h.data(), kIplNtsc, strlen(kIplNtsc));
+  EXPECT_TRUE(gcIplHeaderOk(h.data(), h.size(), &pal));
+  EXPECT_FALSE(pal);
+  const std::string palHeader = std::string(kIplNtsc) + "PAL  Revision 1.2  ";
+  memcpy(h.data(), palHeader.data(), palHeader.size());
+  EXPECT_TRUE(gcIplHeaderOk(h.data(), h.size(), &pal));
+  EXPECT_TRUE(pal);
+  // Brazil's "MPAL Revision 1.1" (MAME's gcbr) is an NTSC one to Dolphin (Boot.cpp); "NTSC Revision 1.2" too.
+  for (const char* rev : {"MPAL Revision 1.1  ", "NTSC Revision 1.2  "}) {
+    std::vector<uint8_t> r(0x100, 0);
+    const std::string t = std::string(kIplNtsc) + rev;
+    memcpy(r.data(), t.data(), t.size());
+    pal = true;
+    EXPECT_TRUE(gcIplHeaderOk(r.data(), r.size(), &pal)) << rev;
+    EXPECT_FALSE(pal) << rev;
+  }
+  EXPECT_FALSE(gcIplHeaderOk(h.data(), 0xff, &pal));   // shorter than the header
+  std::vector<uint8_t> other(0x100, 0);
+  memcpy(other.data(), "(C) 1999 Someone Else.", 22);
+  EXPECT_FALSE(gcIplHeaderOk(other.data(), other.size(), &pal));
+  std::vector<uint8_t> scrambled(0x100, 0x9c);   // no plain text at all
+  EXPECT_FALSE(gcIplHeaderOk(scrambled.data(), scrambled.size(), &pal));
+  std::vector<uint8_t> bin(h);
+  bin[strlen(kIplNtsc) + 2] = 0x07;               // a control byte inside the text
+  EXPECT_FALSE(gcIplHeaderOk(bin.data(), bin.size(), &pal));
+}
+
+TEST(BiosMatchers, GcIplCheck) {
+  TempDir d("bios");
+  bool pal = true;
+  ASSERT_TRUE(nanotest::writeFile(d / "IPL.bin", makeIpl(kIplNtsc)));
+  EXPECT_TRUE(gcIplCheck(d / "IPL.bin", &pal));
+  EXPECT_FALSE(pal);
+  ASSERT_TRUE(nanotest::writeFile(d / "pal.bin", makeIpl(std::string(kIplNtsc) + "PAL  Revision 1.0  ")));
+  EXPECT_TRUE(gcIplCheck(d / "pal.bin", &pal));
+  EXPECT_TRUE(pal);
+  ASSERT_TRUE(nanotest::writeFile(d / "nofonts.bin", makeIpl(kIplNtsc, false)));
+  EXPECT_FALSE(gcIplCheck(d / "nofonts.bin", &pal));   // cut short or padded: no fonts for Dolphin
+  ASSERT_TRUE(nanotest::writeFile(d / "short.bin", makeIpl(kIplNtsc, true, kGcIplSize - 1)));
+  EXPECT_FALSE(gcIplCheck(d / "short.bin", &pal));
+  ASSERT_TRUE(nanotest::writeFile(d / "dc_boot.bin", makeIpl("SEGA ENTERPRISES")));
+  EXPECT_FALSE(gcIplCheck(d / "dc_boot.bin", &pal));   // another 2 MiB BIOS
+  EXPECT_FALSE(gcIplCheck(d / "missing.bin", &pal));
+  ASSERT_EQ(0, symlink((d / "IPL.bin").c_str(), (d / "link.bin").c_str()));
+  EXPECT_FALSE(gcIplCheck(d / "link.bin", &pal));      // the scan resolved links
+}
+
+// Brazil's MPAL IPL (CRC32 667D0B64) is an NTSC one to Dolphin (Boot.cpp): never in EUR/.
+TEST(BiosCatalog, GameCubeIplsGoWhereDolphinTakesThem) {
+  int gcipl = 0;
+  bool mpal = false;
+  for (const auto& f : files()) {
+    if (strcmp(f.row, "gc")) continue;
+    SCOPED_TRACE(f.desc);
+    EXPECT_STREQ("IPL.bin", f.name);
+    EXPECT_EQ(kGcIplSize, f.size);
+    if (!strcmp(f.md5, "339848a0b7c2124cf155276c1e79cbd0")) {
+      mpal = true;
+      EXPECT_STREQ("Brazil (MPAL) v1.1", f.desc);
+      ASSERT_EQ(2u, f.slots.size());
+      EXPECT_STREQ("USA/IPL.bin", f.slots[0].path);
+      EXPECT_STREQ("JAP/IPL.bin", f.slots[1].path);
+    }
+    if (f.match == MATCH_GCIPL) {
+      gcipl++;
+      ASSERT_EQ(3u, f.slots.size());
+      for (const auto& s : f.slots) {
+        EXPECT_EQ(SLOT_DOLPHIN_GC, s.kind);
+        EXPECT_EQ(std::string(s.path) == "EUR/IPL.bin", (s.flags & SLOTF_PAL) != 0) << s.path;
+        EXPECT_EQ(std::string(s.path) != "EUR/IPL.bin", (s.flags & SLOTF_NTSC) != 0) << s.path;
+      }
+    } else {
+      EXPECT_EQ(MATCH_SHA1, f.match);
+      EXPECT_EQ(0, gcipl) << "the content match comes after every hashed IPL";
+    }
+  }
+  EXPECT_TRUE(mpal);
+  EXPECT_EQ(1, gcipl);
+}
+
+TEST(BiosCatalog, XboxDashboardGoesToHakuXsCDrive) {
+  int n = 0;
+  for (const auto& f : files()) {
+    if (f.match != MATCH_XBOXDASH) continue;
+    n++;
+    EXPECT_STREQ("xbox", f.row);
+    ASSERT_EQ(1u, f.slots.size());
+    EXPECT_EQ(SLOT_HAKUX_C, f.slots[0].kind);
+    EXPECT_STREQ("com.rfandango.haku_x", slotPackage(SLOT_HAKUX_C));
+    EXPECT_STREQ("", f.slots[0].path);
+  }
+  EXPECT_EQ(1, n);
+}
+
+TEST(BiosMatchers, ZipDashboard) {
+  auto entries = [](std::vector<std::string> names) {
+    std::vector<ZipEntry> out;
+    for (auto& n : names) { ZipEntry e; e.name = n; out.push_back(e); }
+    return out;
+  };
+  std::string prefix = "unset";
+  EXPECT_TRUE(zipDashboard(entries({"xboxdash.xbe", "xboxdashdata.185ead00/default.xip", "xodash/xonlinedash.xbe"}), &prefix));
+  EXPECT_EQ("", prefix);
+  // The shallowest xboxdash.xbe wins; Windows' backslashes and any case are fine.
+  EXPECT_TRUE(zipDashboard(entries({"5960/C/backup/xboxdash.xbe", "5960\\C\\XBOXDASH.XBE", "5960\\C\\XboxDashData.185ead00\\a.xip"}), &prefix));
+  EXPECT_EQ("5960/C/", prefix);
+  bool xbeOnly = true;
+  EXPECT_TRUE(zipDashboard(entries({"xboxdash.xbe", "xboxdashdata.1/a.xip"}), &prefix, &xbeOnly));
+  EXPECT_FALSE(xbeOnly);
+  EXPECT_FALSE(zipDashboard(entries({"C/xboxdash.xbe", "C/xodash/xonlinedash.xbe"}), &prefix, &xbeOnly));   // no data folder
+  EXPECT_TRUE(xbeOnly);   // said in the report, not dropped quietly
+  EXPECT_FALSE(zipDashboard(entries({"C/xboxdash.xbe", "D/xboxdashdata.1/a.xip"}), &prefix, &xbeOnly));      // not beside it
+  EXPECT_TRUE(xbeOnly);
+  EXPECT_FALSE(zipDashboard(entries({"neo-epo1.zip", "sp-s2.sp1"}), &prefix, &xbeOnly));
+  EXPECT_FALSE(xbeOnly);
+  EXPECT_TRUE(isDashDataName("xboxdashdata.185ead00"));
+  EXPECT_TRUE(isDashDataName("XBOXDASHDATA.1"));
+  EXPECT_FALSE(isDashDataName("xboxdashdata"));
+  EXPECT_FALSE(isDashDataName("xboxdashdata."));
+  EXPECT_FALSE(isDashDataName("xboxdashdatax1"));
+}
+
+TEST(BiosMatchers, ZipMemberRead) {
+  TempDir d("bios");
+  std::vector<uint8_t> big(100000);
+  for (size_t i = 0; i < big.size(); i++) big[i] = (uint8_t)(i * 7);
+  nanotest::ZipMember stored{"a/stored.bin", bytes("plain"), 0};
+  nanotest::ZipMember deflated{"a/deflated.bin", big, 8};
+  nanotest::ZipMember badCrc{"a/bad.bin", bytes("lies"), 0, true, 0x12345678};
+  ASSERT_TRUE(nanotest::writeFile(d / "t.zip", nanotest::makeZip({stored, deflated, badCrc})));
+  std::vector<ZipEntry> dir;
+  ASSERT_TRUE(zipDirectory(d / "t.zip", &dir));
+  ASSERT_EQ(3u, dir.size());
+  std::string out;
+  EXPECT_TRUE(zipMemberRead(d / "t.zip", dir[0], &out));
+  EXPECT_EQ("plain", out);
+  EXPECT_TRUE(zipMemberRead(d / "t.zip", dir[1], &out));
+  EXPECT_EQ(std::string(big.begin(), big.end()), out);
+  EXPECT_FALSE(zipMemberRead(d / "t.zip", dir[2], &out));   // its contents are not what the directory says
+  EXPECT_EQ("", out);
 }

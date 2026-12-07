@@ -1,0 +1,43 @@
+{
+  "title": "Arcade",
+  "subtitle": "RetroArch MAME · RG Cube",
+  "badge": "From your RetroArch settings · MAME input settings: 1942.cfg",
+  "notes": [
+    "2-way stick",
+    "Insert a coin with Select, then press Start",
+    "Each pad is its own player; its Select and Start are that player's Coin and Start"
+  ],
+  "drawing": "arcade2",
+  "rows": [
+    {
+      "anchor": "stick-l",
+      "console": "Stick",
+      "keys": "D-pad / Left stick"
+    },
+    {
+      "anchor": "btn-1",
+      "console": "Fire",
+      "keys": "B"
+    },
+    {
+      "anchor": "btn-2",
+      "console": "Loop",
+      "keys": "A"
+    },
+    {
+      "anchor": "btn-coin",
+      "console": "Coin",
+      "keys": "Select"
+    },
+    {
+      "anchor": "btn-start",
+      "console": "Start",
+      "keys": "Start"
+    }
+  ],
+  "footer": [
+    "B Close",
+    "Y Table"
+  ],
+  "pageHint": "L1/R1 Page"
+}

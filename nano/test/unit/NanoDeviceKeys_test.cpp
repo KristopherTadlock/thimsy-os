@@ -29,6 +29,7 @@ std::string slurp(const std::string& path) {
 
 TEST(DeviceKeys, BuiltinIsTheRgCubes) {
     const devkeys::Map m = devkeys::builtin();
+    EXPECT_TRUE(m.stickClicks);
     EXPECT_EQ(m.id, "builtin");
     EXPECT_TRUE(m.isFunction(68));    // KEY_F10, the Cube's Anbernic button
     EXPECT_TRUE(m.isFunction(316));   // BTN_MODE
@@ -105,6 +106,7 @@ TEST(DeviceKeys, SharedCases) {
         EXPECT_EQ(homeLinux, ints(c, "home_linux")) << name;
         ASSERT_TRUE(c.find("function_prompt")) << name;
         EXPECT_EQ(m.functionPrompt(), c.getString("function_prompt")) << name;
+        EXPECT_EQ(m.stickClicks, c.getBool("stick_clicks", true)) << name;   // a device without L3 and R3
     }
 }
 

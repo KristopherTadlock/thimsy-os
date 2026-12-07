@@ -7,6 +7,7 @@
 *.zip binary
 # Third-party license texts stay byte for byte as published.
 mods/rom-licenses/** -text
+mods/buttonmap-arcade/LICENSE.fbneo.txt -text
 # Nano's source (docs/linux/IMPLEMENTATION.md A.2): bytes kept exactly as the patch has them, so
 # the patch's Nano block regenerates byte for byte. Diff still treats text as text.
 /nano/** -text

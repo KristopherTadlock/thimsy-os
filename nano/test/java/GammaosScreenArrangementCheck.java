@@ -24,8 +24,10 @@ import java.util.Map;
 
 /**
  * The screens with a monitor (GammaosScreenArrangement.java): which display is display 0, which are
- * switched off or on beside it, or show it (docked, dual screen or mirror), a monitor's mode (Auto,
- * stored, trial, what "try" refuses, the store), and the one-time cleanup of the old external
+ * switched off or on beside it, or show it (docked, dual screen or mirror), dual screen mode's main
+ * screen, where its controller goes and when a swap is refused, a monitor's mode (Auto,
+ * Auto from the native size in its EDID (GammaosEdid.java), stored, trial, what "try" refuses, the
+ * store and the crashes that count against a mode), and the one-time cleanup of the old external
  * display modes (test/README.md has the command). Exits 1 on a failure.
  */
 public final class GammaosScreenArrangementCheck {
@@ -42,9 +44,28 @@ public final class GammaosScreenArrangementCheck {
         return Arrays.asList(items);
     }
 
+    /** E with a stack of these methods ("package.Class.method"), the innermost first. */
+    private static Throwable crash(Throwable e, String... methods) {
+        final StackTraceElement[] frames = new StackTraceElement[methods.length];
+        for (int i = 0; i < methods.length; i++) {
+            final int dot = methods[i].lastIndexOf('.');
+            frames[i] = new StackTraceElement(methods[i].substring(0, dot),
+                    methods[i].substring(dot + 1), null, -1);
+        }
+        e.setStackTrace(frames);
+        return e;
+    }
+
     private static final GammaosScreenArrangement.Mode DOCKED = GammaosScreenArrangement.Mode.DOCKED;
     private static final GammaosScreenArrangement.Mode DUAL = GammaosScreenArrangement.Mode.DUAL;
     private static final GammaosScreenArrangement.Mode MIRROR = GammaosScreenArrangement.Mode.MIRROR;
+    private static final long NEVER = Long.MAX_VALUE;   // no swap yet
+
+    private static String tryReply(boolean trial, String mainNow, boolean pending, boolean panel,
+            boolean resolutionTrial, boolean presentation, boolean gameRestarts, long sinceLastMs) {
+        return GammaosScreenArrangement.tryMainReply(trial, mainNow, pending, panel,
+                resolutionTrial, presentation, gameRestarts, sinceLastMs);
+    }
 
     private static String plan(String current, List<String> panels, List<String> monitors,
             String panel) {
@@ -53,8 +74,15 @@ public final class GammaosScreenArrangementCheck {
 
     private static String plan(String current, List<String> panels, List<String> monitors,
             String panel, GammaosScreenArrangement.Mode mode) {
-        final GammaosScreenArrangement.Plan<String> p =
-                GammaosScreenArrangement.plan(current, panels, monitors, panel, mode);
+        return describe(GammaosScreenArrangement.plan(current, panels, monitors, panel, mode));
+    }
+
+    private static String mainPanel(String current, List<String> panels, List<String> monitors,
+            String panel, GammaosScreenArrangement.Mode mode) {
+        return describe(GammaosScreenArrangement.plan(current, panels, monitors, panel, mode, true));
+    }
+
+    private static String describe(GammaosScreenArrangement.Plan<String> p) {
         if (p == null) return "leave";
         return p.display0 + " off=" + p.off + (p.on.isEmpty() ? "" : " on=" + p.on) + " panel=" + p.panel
                 + (p.mirrored.isEmpty() ? "" : " mirrored=" + p.mirrored);
@@ -127,6 +155,122 @@ public final class GammaosScreenArrangementCheck {
         check("dual: unplugged", "panel off=[] panel=null",
                 plan("tv", list("panel"), none, "panel", DUAL));
         check("dual: no monitor, nothing to do", "leave", plan("panel", list("panel"), none, null, DUAL));
+
+        // Dual screen with the panel as the main screen: the panel is display 0, the monitor first
+        // in on (it takes the second screen's id), the panel still the one to give display 0 back to.
+        check("main panel: swap from the monitor", "panel off=[] on=[tv] panel=panel",
+                mainPanel("tv", list("panel"), list("tv"), "panel", DUAL));
+        check("main panel: monitor plugged in", "panel off=[] on=[tv] panel=panel",
+                mainPanel("panel", list("panel"), list("tv"), null, DUAL));
+        check("main panel: second monitor off", "panel off=[tv2] on=[tv] panel=panel",
+                mainPanel("tv", list("panel"), list("tv", "tv2"), "panel", DUAL));
+        check("main panel: other panels after the monitor", "top off=[] on=[tv, bottom] panel=top",
+                mainPanel("tv", list("top", "bottom"), list("tv"), "top", DUAL));
+        check("main panel: unplugged", "panel off=[] panel=null",
+                mainPanel("panel", list("panel"), none, "panel", DUAL));
+        check("main panel: no monitor, nothing to do", "leave",
+                mainPanel("panel", list("panel"), none, null, DUAL));
+        check("main panel: no panel, the monitor stays display 0", "tv off=[] panel=null",
+                mainPanel("tv", none, list("tv"), null, DUAL));
+        check("main panel: docked ignores it", "tv off=[panel] panel=panel",
+                mainPanel("panel", list("panel"), list("tv"), "panel", DOCKED));
+        check("main panel: mirror ignores it", "panel off=[tv] panel=panel mirrored=[tv]",
+                mainPanel("panel", list("panel"), list("tv"), "panel", MIRROR));
+        check("main panel: back to the monitor", "tv off=[] on=[panel] panel=panel",
+                plan("panel", list("panel"), list("tv"), "panel", DUAL));
+        final GammaosScreenArrangement.Plan<String> swapped = GammaosScreenArrangement.plan(
+                "tv", list("panel"), list("tv"), "panel", DUAL, true);
+        check("main panel: the monitor's layout is not swapped", false,
+                GammaosScreenArrangement.arranged(swapped, "tv", 2, a -> Boolean.TRUE));
+        check("main panel: swapped arranged", true,
+                GammaosScreenArrangement.arranged(swapped, "panel", 2, a -> Boolean.TRUE));
+        check("main: kept", true, GammaosScreenArrangement.wantMainPanel("panel", null));
+        check("main: default", false, GammaosScreenArrangement.wantMainPanel("", null));
+        check("main: a trial wins", false, GammaosScreenArrangement.wantMainPanel("panel", "monitor"));
+        check("main: a trial of the panel", true, GammaosScreenArrangement.wantMainPanel("monitor", "panel"));
+        check("main: other values are the monitor", false, GammaosScreenArrangement.mainIsPanel("Panel"));
+
+        // Controller Focus: main is display 0; top is the monitor, bottom the built-in screen.
+        check("focus main", -1, GammaosScreenArrangement.controllerDisplay("main", 3, false));
+        check("focus unset", -1, GammaosScreenArrangement.controllerDisplay("", 3, false));
+        check("focus top, monitor main", -1, GammaosScreenArrangement.controllerDisplay("top", 3, false));
+        check("focus bottom, monitor main", 3, GammaosScreenArrangement.controllerDisplay("bottom", 3, false));
+        check("focus top, panel main", 3, GammaosScreenArrangement.controllerDisplay("top", 3, true));
+        check("focus bottom, panel main", -1, GammaosScreenArrangement.controllerDisplay("bottom", 3, true));
+        check("focus bottom, no second screen", -1,
+                GammaosScreenArrangement.controllerDisplay("bottom", -1, false));
+        check("focus unknown value", -1, GammaosScreenArrangement.controllerDisplay("left", 3, false));
+
+        // A swap of the main screen is refused while it would break something.
+        check("swap: allowed", null, GammaosScreenArrangement.swapRefusal(true, false, false, false,
+                Long.MAX_VALUE));
+        check("swap: not dual", "not-dual", GammaosScreenArrangement.swapRefusal(false, false, false,
+                false, Long.MAX_VALUE));
+        check("swap: resolution trial", "resolution-trial", GammaosScreenArrangement.swapRefusal(
+                true, true, false, false, Long.MAX_VALUE));
+        check("swap: presentation", "presentation", GammaosScreenArrangement.swapRefusal(true, false,
+                true, false, Long.MAX_VALUE));
+        check("swap: a game that restarts", "game", GammaosScreenArrangement.swapRefusal(true, false,
+                false, true, Long.MAX_VALUE));
+        check("swap: too soon", "busy", GammaosScreenArrangement.swapRefusal(true, false, false, false,
+                GammaosScreenArrangement.SWAP_GAP_MS - 1));
+        check("swap: soon enough", null, GammaosScreenArrangement.swapRefusal(true, false, false,
+                false, GammaosScreenArrangement.SWAP_GAP_MS));
+
+        // A try of the main screen ("cmd display gammaos-main try"), before anything changes.
+        final long gap = GammaosScreenArrangement.SWAP_GAP_MS;
+        check("try: the panel", null,
+                tryReply(false, "monitor", false, true, false, false, false, NEVER));
+        check("try: the monitor", null,
+                tryReply(false, "panel", false, false, false, false, false, NEVER));
+        check("try: during a trial", "error: trial",
+                tryReply(true, "panel", false, false, false, false, false, NEVER));
+        check("try: a trial outside dual screen", "error: trial",
+                tryReply(true, "", false, true, false, false, false, NEVER));
+        check("try: a revert still to come", "error: busy",
+                tryReply(false, "panel", true, true, false, false, false, NEVER));
+        check("try: the panel, main already", "main panel",
+                tryReply(false, "panel", false, true, false, false, false, NEVER));
+        check("try: the monitor, main already", "main monitor",
+                tryReply(false, "monitor", false, false, false, false, false, 0));
+        check("try: not dual", "error: not-dual",
+                tryReply(false, "", false, true, false, false, false, NEVER));
+        check("try: not dual, nothing published", "error: not-dual",
+                tryReply(false, null, true, false, false, false, false, NEVER));
+        check("try: a resolution trial", "error: resolution-trial",
+                tryReply(false, "monitor", false, true, true, false, false, NEVER));
+        check("try: a presentation", "error: presentation",
+                tryReply(false, "monitor", false, true, false, true, false, NEVER));
+        check("try: a game that restarts", "error: game",
+                tryReply(false, "monitor", false, true, false, false, true, NEVER));
+        check("try: back, a game that restarts", "error: game",
+                tryReply(false, "panel", false, false, false, false, true, NEVER));
+        check("try: too soon", "error: busy",
+                tryReply(false, "monitor", false, true, false, false, false, gap - 1));
+        check("try: soon enough", null,
+                tryReply(false, "monitor", false, true, false, false, false, gap));
+        check("settled: never", true, GammaosScreenArrangement.swapSettled(NEVER));
+        check("settled: too soon", false, GammaosScreenArrangement.swapSettled(gap - 1));
+        // The trial: its seconds after the swap, its timeout, its end, and keep.
+        check("trial seconds: all", 15L, GammaosScreenArrangement.trialSecondsLeft(115000, 100000));
+        check("trial seconds: rounded down", 14L,
+                GammaosScreenArrangement.trialSecondsLeft(115000, 100400));
+        check("trial seconds: over", 0L, GammaosScreenArrangement.trialSecondsLeft(115000, 115500));
+        check("trial timeout: its trial", true,
+                GammaosScreenArrangement.trialTimeoutApplies(3, 3, true));
+        check("trial timeout: a later trial", false,
+                GammaosScreenArrangement.trialTimeoutApplies(3, 4, true));
+        check("trial timeout: kept or reverted", false,
+                GammaosScreenArrangement.trialTimeoutApplies(3, 3, false));
+        check("trial end: back at once", true, GammaosScreenArrangement.swapBackNow(true, NEVER));
+        check("trial end: back after the gap", false,
+                GammaosScreenArrangement.swapBackNow(true, gap - 1));
+        check("trial end: nothing to swap", false,
+                GammaosScreenArrangement.swapBackNow(false, NEVER));
+        check("keep: no trial", "no trial", GammaosScreenArrangement.keepRefusal(null, "panel"));
+        check("keep: not arranged", "not arranged",
+                GammaosScreenArrangement.keepRefusal("panel", "monitor"));
+        check("keep: kept", null, GammaosScreenArrangement.keepRefusal("panel", "panel"));
         // Switching while the monitor is in: the layout no longer matches, so it is rebuilt.
         final GammaosScreenArrangement.Plan<String> docked =
                 GammaosScreenArrangement.plan("tv", list("panel"), list("tv"), "panel", DOCKED);
@@ -165,6 +309,31 @@ public final class GammaosScreenArrangementCheck {
         check("mode default", DOCKED, GammaosScreenArrangement.mode("docked"));
         check("mode unset", DOCKED, GammaosScreenArrangement.mode(""));
         check("mode unknown", DOCKED, GammaosScreenArrangement.mode("other"));
+        // A dock notice on the Cube's own screen (build 44): docked is arranged as mirror while Nano
+        // asks for the panel, and goes back to docked once it stops asking.
+        check("notice: docked as mirror", "mirror", GammaosScreenArrangement.arrangedMode("docked", "1"));
+        check("notice: unset mode as mirror", "mirror", GammaosScreenArrangement.arrangedMode("", "1"));
+        check("notice: none", "docked", GammaosScreenArrangement.arrangedMode("docked", ""));
+        // What LogicalDisplayMapper publishes as applied (ARRANGED_PROP), review44 round 1.
+        check("arranged: notice", "mirror", GammaosScreenArrangement.arrangedName(
+                GammaosScreenArrangement.arrangedMode("docked", "1"), true));
+        check("arranged: docked", "docked", GammaosScreenArrangement.arrangedName("docked", true));
+        check("arranged: unset", "docked", GammaosScreenArrangement.arrangedName("", true));
+        check("arranged: null", "docked", GammaosScreenArrangement.arrangedName(null, true));
+        check("arranged: dual", "dual", GammaosScreenArrangement.arrangedName("dual", true));
+        check("arranged: mirror", "mirror", GammaosScreenArrangement.arrangedName("mirror", true));
+        check("arranged: no monitor", "", GammaosScreenArrangement.arrangedName("mirror", false));
+        check("arranged prop", "sys.gammaos.display.arranged", GammaosScreenArrangement.ARRANGED_PROP);
+        check("notice: not 1", "docked", GammaosScreenArrangement.arrangedMode("docked", "0"));
+        check("notice: unset", "docked", GammaosScreenArrangement.arrangedMode("docked", null));
+        check("notice: dual stays", "dual", GammaosScreenArrangement.arrangedMode("dual", "1"));
+        check("notice: mirror stays", "mirror", GammaosScreenArrangement.arrangedMode("mirror", "1"));
+        check("notice: the plan is mirror's", "panel off=[tv] panel=panel mirrored=[tv]",
+                plan("tv", list("panel"), list("tv"), "panel",
+                        GammaosScreenArrangement.mode(GammaosScreenArrangement.arrangedMode("docked", "1"))));
+        check("notice: then docked again", "tv off=[panel] panel=panel",
+                plan("panel", list("panel"), list("tv"), "panel",
+                        GammaosScreenArrangement.mode(GammaosScreenArrangement.arrangedMode("docked", ""))));
 
         // What counts as a monitor.
         check("EDID", true, GammaosScreenArrangement.externalIsMonitor(true, true));
@@ -180,30 +349,268 @@ public final class GammaosScreenArrangementCheck {
                 new int[] {1920, 1920}, new int[] {1080, 1080}, new float[] {59.94f, 50f}, -1));
         check("closest to 60", 1, autoMode(
                 new int[] {1920, 1920}, new int[] {1080, 1080}, new float[] {59.5f, 60.0f}, -1));
-        // Without it, the largest mode at 50-61 Hz, never a filtered one.
-        check("no 1080p60: largest at 50-61 Hz", 1, autoMode(
+        // The Y420 driver's modes, with UHD: 1080p60 whatever else the monitor has.
+        check("Y420 driver: 1080p60", 4, GammaosScreenArrangement.autoMode(
+                new int[] {3840, 3840, 2560, 1920, 1920, 1280},
+                new int[] {2160, 2160, 1440, 1080, 1080, 720},
+                new float[] {60f, 30f, 59.93f, 120f, 60f, 60f}, 0, false, true));
+        check("1080p near 60 before 1080p50", 0, autoMode(
+                new int[] {1920, 1920}, new int[] {1080, 1080}, new float[] {56f, 50f}, -1));
+        // Without 1080p60: 1080p at 50 Hz, then at 120 Hz, before any other size.
+        check("no 1080p60: 1080p50", 0, autoMode(
                 new int[] {1920, 2560, 1280, 3840}, new int[] {1080, 1440, 720, 2160},
                 new float[] {50f, 60f, 60f, 30f}, 3));
-        check("no 1080p60: nearer 60 on a tie", 1, autoMode(
+        check("no 1080p60: 1080p50 before 720p60", 1, autoMode(
+                new int[] {1280, 1920}, new int[] {720, 1080}, new float[] {60f, 50f}, -1));
+        check("TV with 1080p50: not 1080p24, 720p or 4K30", 1, GammaosScreenArrangement.autoMode(
+                new int[] {3840, 1920, 1920, 1280, 1280}, new int[] {2160, 1080, 1080, 720, 720},
+                new float[] {30f, 50f, 24f, 60f, 50f}, 0, false, true));
+        // Within each of those steps, the rate nearest 50 or 120 Hz, in either list order.
+        check("1080p50 before 1080p49.5", 1, autoMode(
+                new int[] {1920, 1920}, new int[] {1080, 1080}, new float[] {49.5f, 50f}, -1));
+        check("1080p50 before 1080p49.5, other order", 0, autoMode(
+                new int[] {1920, 1920}, new int[] {1080, 1080}, new float[] {50f, 49.5f}, -1));
+        check("1080p120 before 1080p119.88", 1, autoMode(
+                new int[] {1920, 1920}, new int[] {1080, 1080}, new float[] {119.88f, 120f}, -1));
+        check("1080p120 before 1080p119.88, other order", 0, autoMode(
+                new int[] {1920, 1920}, new int[] {1080, 1080}, new float[] {120f, 119.88f}, -1));
+        check("1080p50 and 120: the steps stay apart", 1, autoMode(
+                new int[] {1920, 1920}, new int[] {1080, 1080}, new float[] {120f, 49.5f}, -1));
+        check("no 1080p60 or 50: 1080p120 before 720p60", 1, autoMode(
+                new int[] {1280, 1920}, new int[] {720, 1080}, new float[] {60f, 120f}, -1));
+        // Then 1080p at another rate of 50 Hz or more, the nearest 60 Hz.
+        check("1080p120 before 1080p75", 1, autoMode(
+                new int[] {1920, 1920}, new int[] {1080, 1080}, new float[] {75f, 120f}, -1));
+        check("1080p75 before 1080p100 and 720p60", 2, autoMode(
+                new int[] {1920, 1280, 1920}, new int[] {1080, 720, 1080},
+                new float[] {100f, 60f, 75f}, -1));
+        // No 1080p at 50 Hz or more: the next lower resolution at 60 Hz, the largest.
+        check("720p-only TV", 1, autoMode(
+                new int[] {1280, 1280, 640}, new int[] {720, 720, 480},
+                new float[] {50f, 60f, 60f}, -1));
+        check("lower: the one nearest 1080p", 1, autoMode(
+                new int[] {1280, 1680, 1920}, new int[] {720, 1050, 1080},
+                new float[] {60f, 60f, 30f}, -1));
+        check("lower: at one size the rate nearest 60 Hz", 1, autoMode(
+                new int[] {1280, 1280}, new int[] {720, 720}, new float[] {56f, 60f}, -1));
+        check("lower: 59.94 before 56", 1, autoMode(
+                new int[] {1280, 1280}, new int[] {720, 720}, new float[] {56f, 59.94f}, -1));
+        check("lower at 60 before higher", 1, autoMode(
+                new int[] {2560, 1280}, new int[] {1440, 720}, new float[] {60f, 60f}, 0));
+        // Nothing lower at 60 Hz: the next higher resolution at 60 or 50 Hz, the nearest first.
+        check("1440p-only monitor", 0, autoMode(
+                new int[] {2560}, new int[] {1440}, new float[] {59.93f}, -1));
+        check("higher: 1440p before 4K60", 1, GammaosScreenArrangement.autoMode(
+                new int[] {3840, 2560}, new int[] {2160, 1440}, new float[] {60f, 60f}, 0,
+                false, true));
+        check("higher: at 60 before 50", 1, autoMode(
                 new int[] {1920, 1920}, new int[] {1200, 1200}, new float[] {50f, 60f}, -1));
+        check("higher: at one size the rate nearest 60 Hz", 1, autoMode(
+                new int[] {2560, 2560}, new int[] {1440, 1440}, new float[] {56f, 60f}, -1));
+        check("higher: 60 before 56 before 50", 2, autoMode(
+                new int[] {2560, 2560, 2560}, new int[] {1440, 1440, 1440},
+                new float[] {50f, 56f, 60f}, -1));
+        check("higher: 1440p50 before 4K60", 1, GammaosScreenArrangement.autoMode(
+                new int[] {3840, 2560}, new int[] {2160, 1440}, new float[] {60f, 50f}, 0,
+                false, true));
+        check("higher at 60 before 1080p30", 1, autoMode(
+                new int[] {1920, 2560}, new int[] {1080, 1440}, new float[] {30f, 60f}, -1));
+        check("4K TV: 4K60 before 4K30", 1, GammaosScreenArrangement.autoMode(
+                new int[] {3840, 3840}, new int[] {2160, 2160}, new float[] {30f, 60f}, 0,
+                false, true));
         check("no 1080p60: DCI 4096 never", 1, autoMode(
                 new int[] {4096, 1280}, new int[] {2160, 720}, new float[] {60f, 60f}, 0));
-        check("no 1080p60: 1080p50", 1, autoMode(
-                new int[] {1280, 1920}, new int[] {720, 1080}, new float[] {60f, 50f}, -1));
-        // Nothing at 50-61 Hz: the mode at connect if offered, else the first offered mode.
-        check("only 30 Hz: the one at connect", 1, autoMode(
-                new int[] {1920, 2560}, new int[] {1080, 1440}, new float[] {30f, 30f}, 1));
-        check("only 30 Hz, at connect filtered", 1, GammaosScreenArrangement.autoMode(
-                new int[] {3840, 2560}, new int[] {2160, 1440}, new float[] {30f, 30f}, 0,
-                false, false));
-        check("at connect, 3840 with UHD", 0, GammaosScreenArrangement.autoMode(
+        // Then any other mode at 50 Hz or more, lower before higher; then one under 50 Hz, 1080p
+        // first, then lower, then higher (4K30 last).
+        check("720p50 before 1440p120", 1, autoMode(
+                new int[] {2560, 1280}, new int[] {1440, 720}, new float[] {120f, 50f}, -1));
+        check("720p50 before 4K30", 1, GammaosScreenArrangement.autoMode(
+                new int[] {3840, 1280}, new int[] {2160, 720}, new float[] {30f, 50f}, 0,
+                false, true));
+        check("1440p120 before 1080p30", 0, autoMode(
+                new int[] {2560, 1920}, new int[] {1440, 1080}, new float[] {120f, 30f}, -1));
+        check("1080p30 before 4K30", 1, GammaosScreenArrangement.autoMode(
+                new int[] {3840, 1920}, new int[] {2160, 1080}, new float[] {30f, 30f}, 0,
+                false, true));
+        check("1080p24 before 4K30", 1, GammaosScreenArrangement.autoMode(
+                new int[] {3840, 1920}, new int[] {2160, 1080}, new float[] {30f, 24f}, 0,
+                false, true));
+        check("1080p30 before 1440p30", 1, autoMode(
+                new int[] {2560, 1920}, new int[] {1440, 1080}, new float[] {30f, 30f}, 0));
+        check("under 50 Hz: lower before higher", 1, autoMode(
+                new int[] {2560, 1280}, new int[] {1440, 720}, new float[] {30f, 30f}, 0));
+        check("only 30 Hz, higher: 1440p30 before 4K30", 1, GammaosScreenArrangement.autoMode(
                 new int[] {3840, 2560}, new int[] {2160, 1440}, new float[] {30f, 30f}, 0,
                 false, true));
+        check("only 30 Hz, 4K filtered", 1, GammaosScreenArrangement.autoMode(
+                new int[] {3840, 2560}, new int[] {2160, 1440}, new float[] {30f, 30f}, 0,
+                false, false));
+        check("4K30 in dual screen: 720p", 1, GammaosScreenArrangement.autoMode(
+                new int[] {3840, 1280}, new int[] {2160, 720}, new float[] {30f, 60f}, 0,
+                true, true));
+        check("720p50 before 1080p30", 1, autoMode(
+                new int[] {1920, 1280}, new int[] {1080, 720}, new float[] {30f, 50f}, 0));
+        check("only 1080p30 and 24: 30, whatever was at connect", 0, autoMode(
+                new int[] {1920, 1920}, new int[] {1080, 1080}, new float[] {30f, 24f}, 1));
+        check("only 1080p24 and 25: 25", 1, autoMode(
+                new int[] {1920, 1920}, new int[] {1080, 1080}, new float[] {24f, 25f}, -1));
+        // Nothing offered: the mode at connect, else the first.
         check("nothing offered: the one at connect", 0, autoMode(
                 new int[] {4096}, new int[] {2160}, new float[] {30f}, 0));
         check("nothing offered, at connect unknown", 0, autoMode(
                 new int[] {4096}, new int[] {2160}, new float[] {30f}, -1));
         check("no modes", -1, autoMode(new int[0], new int[0], new float[0], -1));
+
+        // Auto from the monitor's native size (auto_native_resolution_plan.md): the EDID's
+        // preferred mode at the rate nearest 60 Hz; native 4K gets 1080p60; wider than 16:9 is
+        // cropped to 16:9 at its own height. The plan's examples:
+        check("KTC H27S17 (1440p)", "2560x1440@60", nativeAuto(2560, 1440, false, false,
+                "2560x1440@60", "1920x1080@120", "1920x1080@60", "1280x720@60"));
+        check("Hisense 6Series65 (4K TV)", "1920x1080@60", nativeAuto(3840, 2160, false, true,
+                "3840x2160@60", "3840x2160@30", "1920x1080@60", "1920x1080@50", "1280x720@60"));
+        check("4K TV, a build without UHD", "1920x1080@60", nativeAuto(3840, 2160, false, false,
+                "3840x2160@60", "3840x2160@30", "1920x1080@60", "1280x720@60"));
+        check("1080p monitor", "1920x1080@60", nativeAuto(1920, 1080, false, false,
+                "1920x1080@60", "1280x720@60"));
+        check("144 Hz 1080p monitor: nearest 60", "1920x1080@60", nativeAuto(1920, 1080, false,
+                false, "1920x1080@144", "1920x1080@120", "1920x1080@60", "1280x720@60"));
+        check("3440 x 1440 ultrawide: cropped", "2560x1440@60", nativeAuto(3440, 1440, false,
+                false, "3440x1440@60", "2560x1440@60", "1920x1080@60", "1280x720@60"));
+        check("2560 x 1080 ultrawide: cropped", "1920x1080@60", nativeAuto(2560, 1080, false,
+                false, "2560x1080@60", "1920x1080@60", "1280x720@60"));
+        check("5120 x 1440 super-ultrawide: cropped", "2560x1440@60", nativeAuto(5120, 1440,
+                false, false, "2560x1440@60", "1920x1080@60", "1280x720@60"));
+        check("5120 x 2160: cropped to 4K, then 1080p60", "1920x1080@60", nativeAuto(5120, 2160,
+                false, true, "3840x2160@60", "3840x2160@30", "2560x1440@60", "1920x1080@60"));
+        check("DCI 4096 x 2160: 1080p60", "1920x1080@60", nativeAuto(4096, 2160, false, true,
+                "3840x2160@60", "2560x1440@60", "1920x1080@60"));
+        check("ultrawide, cropped size not listed: 1080p60, never the uncropped",
+                "1920x1080@60", nativeAuto(3440, 1440, false, false, "3440x1440@60",
+                        "1920x1080@60", "1280x720@60"));
+        // At the native size, the rate nearest 60 Hz (the higher of two as near), 50 Hz or more.
+        check("native: 59.94 before 75 and 50", "2560x1440@59.94", nativeAuto(2560, 1440, false,
+                false, "2560x1440@75", "2560x1440@50", "2560x1440@59.94", "1920x1080@60"));
+        check("native: 60 before 59.94", "2560x1440@60", nativeAuto(2560, 1440, false, false,
+                "2560x1440@59.94", "2560x1440@60"));
+        check("native: 65 before 55", "2560x1440@65", nativeAuto(2560, 1440, false, false,
+                "2560x1440@55", "2560x1440@65"));
+        check("native: 50 before 120", "2560x1440@50", nativeAuto(2560, 1440, false, false,
+                "2560x1440@120", "2560x1440@50", "1920x1080@60"));
+        check("native only at 30 Hz: 1080p60", "1920x1080@60", nativeAuto(2560, 1440, false,
+                false, "2560x1440@30", "1920x1080@60"));
+        check("native listed though not 16:9", "1920x1200@60", nativeAuto(1920, 1200, false,
+                false, "1920x1200@60", "1920x1080@60"));
+        // Fallback: 1080p60 when the native size isn't offered, then test 42's order.
+        check("1366 x 768 panel: 1080p60", "1920x1080@60", nativeAuto(1366, 768, false, false,
+                "1920x1080@60", "1280x720@60"));
+        check("1920 x 1200 panel: 1080p60", "1920x1080@60", nativeAuto(1920, 1200, false, false,
+                "1280x720@60", "1920x1080@60"));
+        check("no native, no 1080p60: test 42's 1080p50", "1920x1080@50", nativeAuto(1920, 1200,
+                false, false, "1920x1080@50", "1280x720@60"));
+        check("4K TV without 1080p at 50 Hz or more: test 42's 720p60", "1280x720@60",
+                nativeAuto(3840, 2160, false, true, "3840x2160@60", "1920x1080@30",
+                        "1280x720@60"));
+        check("unknown native: test 42's 1080p60", "1920x1080@60", nativeAuto(0, 0, false,
+                false, "2560x1440@60", "1920x1080@60"));
+        check("unknown native, no modes", "none", nativeAuto(0, 0, false, false));
+        check("native, no modes", "none", nativeAuto(2560, 1440, false, false));
+        // Dual Screen keeps its rule: nothing under 50 Hz.
+        check("dual: native 1440p", "2560x1440@60", nativeAuto(2560, 1440, true, false,
+                "2560x1440@60", "1920x1080@60"));
+        check("dual: native 1080p only at 30 Hz: 720p", "1280x720@60", nativeAuto(1920, 1080,
+                true, false, "1920x1080@30", "1280x720@60"));
+        check("dual: 4K TV", "1920x1080@60", nativeAuto(3840, 2160, true, true, "3840x2160@30",
+                "1920x1080@60"));
+        // A saved choice still wins; a trial wins over both.
+        final int[] kw = {2560, 1920, 1280};
+        final int[] kh = {1440, 1080, 720};
+        final float[] kr = {60f, 60f, 60f};
+        check("native: auto", "0 auto", held(kw, kh, kr, null, null, false, 2560, 1440));
+        check("native: the saved 1080p60 wins", "1 user",
+                held(kw, kh, kr, null, mode("1920x1080@60"), false, 2560, 1440));
+        check("native: a saved mode no longer offered", "0 auto",
+                held(kw, kh, kr, null, mode("3840x2160@30"), false, 2560, 1440));
+        check("native: a trial wins", "2 trial",
+                held(kw, kh, kr, mode("1280x720@60"), mode("1920x1080@60"), false, 2560, 1440));
+        check("native: unknown, auto as test 42", "1 auto",
+                held(kw, kh, kr, null, null, false, 0, 0));
+        check("native, dual: a saved 30 Hz mode is not offered", "0 auto",
+                held(new int[] {2560, 1920}, new int[] {1440, 1080}, new float[] {60f, 30f}, null,
+                        mode("1920x1080@30"), true, 2560, 1440));
+
+        // The native size Auto uses, and what Output Resolution marks.
+        check("size 3440x1440", "2560x1440", size(GammaosScreenArrangement.nativeSize(3440, 1440)));
+        check("size 2560x1080", "1920x1080", size(GammaosScreenArrangement.nativeSize(2560, 1080)));
+        check("size 5120x1440", "2560x1440", size(GammaosScreenArrangement.nativeSize(5120, 1440)));
+        check("size 5120x2160", "3840x2160", size(GammaosScreenArrangement.nativeSize(5120, 2160)));
+        check("size 4096x2160", "3840x2160", size(GammaosScreenArrangement.nativeSize(4096, 2160)));
+        check("size 3840x2160", "3840x2160", size(GammaosScreenArrangement.nativeSize(3840, 2160)));
+        check("size 1920x1200", "1920x1200", size(GammaosScreenArrangement.nativeSize(1920, 1200)));
+        check("size 1280x1024", "1280x1024", size(GammaosScreenArrangement.nativeSize(1280, 1024)));
+        check("size 1366x768, a hair wider", "1365x768",
+                size(GammaosScreenArrangement.nativeSize(1366, 768)));
+        check("size unknown", "null", size(GammaosScreenArrangement.nativeSize(0, 0)));
+        check("auto size 4K", "1920x1080", size(GammaosScreenArrangement.autoSize(
+                GammaosScreenArrangement.nativeSize(3840, 2160))));
+        check("auto size 5120x2160", "1920x1080", size(GammaosScreenArrangement.autoSize(
+                GammaosScreenArrangement.nativeSize(5120, 2160))));
+        check("auto size 1440p", "2560x1440", size(GammaosScreenArrangement.autoSize(
+                GammaosScreenArrangement.nativeSize(2560, 1440))));
+        check("auto size unknown", "null", size(GammaosScreenArrangement.autoSize(null)));
+
+        // The EDID: the base blocks of the owner's monitors (the TV's serial number zeroed).
+        final byte[] ktc = hex(
+                "00ffffffffffff004d674827010000000e230103803c2178af2b85ac5343a226",
+                "0a5054a5cb0081c081fc9500a9c0b300d1c0d1fca9fc565e00a0a0a029503020",
+                "350055502100001a000000ff0030303030303030303030303030000000fd0030",
+                "901ef03c000a202020202020000000fc004832375331370a202020202020017a");
+        final byte[] tv = hex(
+                "00ffffffffffff0020a300000000000025210103808f50780a3041a5554d9c27",
+                "105054adcf00714f8140818081009500b300d1c081c004740030f2705a80b058",
+                "8a0020c23100001e023a801871382d40582c450020c23100001e000000fc0036",
+                "53657269657336350a202020000000fd00174c0f5122000a20202020202001a6");
+        check("EDID KTC H27S17", "SKG 10056 2560x1440@59.95", parsed(ktc));
+        check("EDID Hisense 6Series65", "HEC 0 3840x2160@30.0", parsed(tv));
+        check("EDID KTC is the H27S17", true, GammaosEdid.parse(ktc).sameMonitor("SKG", "10056"));
+        check("EDID KTC, product code in hex", false,
+                GammaosEdid.parse(ktc).sameMonitor("SKG", "2748"));
+        check("EDID KTC, another maker", false, GammaosEdid.parse(ktc).sameMonitor("HEC", "10056"));
+        check("EDID KTC, no product info", false, GammaosEdid.parse(ktc).sameMonitor(null, null));
+        check("EDID Hisense is the TV", true, GammaosEdid.parse(tv).sameMonitor("HEC", "0"));
+        final GammaosEdid tvEdid = GammaosEdid.parse(tv);
+        check("Hisense end to end: 1080p60", "1920x1080@60", nativeAuto(tvEdid.width,
+                tvEdid.height, false, true, "3840x2160@60", "3840x2160@30", "1920x1080@60",
+                "1280x720@60"));
+        final GammaosEdid ktcEdid = GammaosEdid.parse(ktc);
+        check("KTC end to end: 1440p60", "2560x1440@60", nativeAuto(ktcEdid.width,
+                ktcEdid.height, false, false, "2560x1440@60", "1920x1080@120", "1920x1080@60",
+                "1280x720@60"));
+        final byte[] ktc256 = Arrays.copyOf(ktc, 256);
+        check("EDID with an extension block", "SKG 10056 2560x1440@59.95", parsed(ktc256));
+        // Made-up EDIDs: maker AAA (0x0421), product 1.
+        final byte[] fhd = dtd(14850, 1920, 280, 1080, 45, false);
+        check("EDID 1080p60", "AAA 1 1920x1080@60.0", parsed(edid(0x0421, 1, fhd)));
+        check("EDID name first, timing second", "AAA 1 1920x1080@60.0",
+                parsed(edid(0x0421, 1, nameDescriptor(), fhd)));
+        check("EDID 1080i: both fields' lines", "AAA 1 1920x1080@30.03",
+                parsed(edid(0x0421, 1, dtd(7425, 1920, 280, 540, 22, true))));
+        check("EDID 3440x1440", "AAA 1 3440x1440@59.97",
+                parsed(edid(0x0421, 1, dtd(31975, 3440, 160, 1440, 41, false))));
+        check("EDID no timing", "null", parsed(edid(0x0421, 1, nameDescriptor())));
+        check("EDID no descriptors", "null", parsed(edid(0x0421, 1)));
+        check("EDID zero width", "null",
+                parsed(edid(0x0421, 1, dtd(14850, 0, 280, 1080, 45, false))));
+        check("EDID maker not letters", "null", parsed(edid(0, 1, fhd)));
+        final byte[] badSum = edid(0x0421, 1, fhd);
+        badSum[20] ^= 1;
+        check("EDID bad checksum", "null", parsed(badSum));
+        final byte[] badHeader = edid(0x0421, 1, fhd);
+        badHeader[3] = 0;
+        badHeader[127] = (byte) (badHeader[127] + 0xff);
+        check("EDID bad header", "null", parsed(badHeader));
+        check("EDID short", "null", parsed(Arrays.copyOf(ktc, 127)));
+        check("EDID empty", "null", parsed(new byte[0]));
+        check("EDID null", "null", parsed(null));
 
         // The held mode: a trial, else the stored mode if still listed, else Auto.
         final int[] w = {1920, 2560, 1920, 3840, 1920, 1280};
@@ -225,9 +632,17 @@ public final class GammaosScreenArrangementCheck {
         check("stored 4K30 without UHD", "0 auto",
                 held(w, h, r, null, mode("3840x2160@30"), false));
         final GammaosScreenArrangement.Choice uhd = GammaosScreenArrangement.monitorMode(w, h, r,
-                -1, null, mode("3840x2160@30"), false, true);
+                -1, null, mode("3840x2160@30"), false, true, 0, 0);
         check("stored 4K30 with UHD", "3 user", uhd.index + " " + uhd.why);
         check("dual screen, 120 Hz", "2 user", held(w, h, r, null, fhd120, true));
+        // A rate kept with the old Refresh Rate chooser is a stored mode like any other: kept
+        // while the monitor has it, else Auto.
+        check("stored 1080p120, monitor without it: auto", "1 auto",
+                held(new int[] {1280, 1920}, new int[] {720, 1080}, new float[] {60f, 60f},
+                        null, fhd120, false));
+        check("stored 1080p50, still offered", "1 user",
+                held(new int[] {1920, 1920}, new int[] {1080, 1080}, new float[] {60f, 50f},
+                        null, mode("1920x1080@50"), false));
 
         // What "try" refuses.
         check("try 1440p", null, refusal(w, h, r, "2560x1440@60", false, false));
@@ -321,7 +736,28 @@ public final class GammaosScreenArrangementCheck {
         check("connect, no marker", false, store.dropIfApplying("00ff"));
         check("connect, no key", false, store.dropIfApplying(null));
         check("connect, marker left", true, store.dropIfApplying("0a0b"));
-        check("marker and mode dropped", "mode 00ff 2560x1440@60\n", store.format());
+        check("marker and mode dropped, Auto skips the native step",
+                "mode 00ff 2560x1440@60\nnonative 0a0b\n", store.format());
+
+        // A marker left by an Auto mode the native step picked (no stored mode): from then on the
+        // monitor's Auto skips the native step (as with an unknown native size). That keeps
+        // through a reread and a forget (which clears the modes and markers only).
+        final GammaosScreenArrangement.MonitorModes nativeLeft =
+                GammaosScreenArrangement.MonitorModes.parse("applying 0c0d\nnonative 0e0f\n"
+                        + "nonative\nnonative BAD\n");
+        check("native store", "applying 0c0d\nnonative 0e0f\n", nativeLeft.format());
+        check("native, connect, marker left", true, nativeLeft.dropIfApplying("0c0d"));
+        check("native, connect again", false, nativeLeft.dropIfApplying("0c0d"));
+        final GammaosScreenArrangement.MonitorModes nativeReread =
+                GammaosScreenArrangement.MonitorModes.parse(nativeLeft.format());
+        check("native, reread", "nonative 0c0d\nnonative 0e0f\n", nativeReread.format());
+        check("native, skips", true, nativeReread.noNative.contains("0c0d"));
+        nativeReread.modes.clear();
+        nativeReread.applying.clear();
+        check("native, forget keeps it", "nonative 0c0d\nnonative 0e0f\n",
+                nativeReread.format());
+        check("native, skipped: test 42's 1080p60", "1920x1080@60", nativeAuto(0, 0, false,
+                false, "2560x1440@60", "1920x1080@120", "1920x1080@60", "1280x720@60"));
 
         // Connect at the stored mode, unplug within APPLYING_MS, connect again: the mode stays.
         final GammaosScreenArrangement.MonitorModes replug =
@@ -329,12 +765,203 @@ public final class GammaosScreenArrangementCheck {
         check("replug, connect", false, replug.dropIfApplying("00ff"));
         replug.applying.add("00ff");
         check("replug, unplugged", true, replug.unplugged("00ff"));
+        check("replug, unplugged: Auto keeps the native step", 0, replug.noNative.size());
         check("replug, unplugged again", false, replug.unplugged("00ff"));
         check("replug, no key", false, replug.unplugged(null));
         final GammaosScreenArrangement.MonitorModes reread =
                 GammaosScreenArrangement.MonitorModes.parse(replug.format());
         check("replug, connect again", false, reread.dropIfApplying("00ff"));
         check("replug, mode kept", "mode 00ff 2560x1440@60\n", reread.format());
+
+        // When system_server starts: the markers the boot before left. After a clean end (a
+        // reboot or power off within APPLYING_MS of a connect) they only go, and the stored mode
+        // and the native step stay; after any other end each counts as a mode that didn't get
+        // through.
+        final GammaosScreenArrangement.MonitorModes cleanBoot =
+                GammaosScreenArrangement.MonitorModes.parse("mode 00ff 2560x1440@60\n"
+                        + "applying 00ff\napplying 0c0d\nnonative 0e0f\n");
+        check("clean end, nothing dropped", "[]", cleanBoot.settle(true, false).toString());
+        check("clean end, markers cleared", "mode 00ff 2560x1440@60\nnonative 0e0f\n",
+                cleanBoot.format());
+        check("clean end, then a connect", false, cleanBoot.dropIfApplying("0c0d"));
+        final GammaosScreenArrangement.MonitorModes crashBoot =
+                GammaosScreenArrangement.MonitorModes.parse("mode 00ff 2560x1440@60\n"
+                        + "mode 0a0b 1920x1080@120\napplying 00ff\napplying 0c0d\n");
+        check("other end, both dropped", "[00ff, 0c0d]",
+                crashBoot.settle(false, false).toString());
+        check("other end, modes and native step dropped",
+                "mode 0a0b 1920x1080@120\nnonative 00ff\nnonative 0c0d\n", crashBoot.format());
+        check("other end, settled once", "[]", crashBoot.settle(false, false).toString());
+        check("no markers", "[]", GammaosScreenArrangement.MonitorModes.parse(
+                "mode 00ff 2560x1440@60\n").settle(false, false).toString());
+
+        // system_server dying of a Java exception known to be outside any mode counts as a clean
+        // end: test 42's docked boot crash loop (AudioService, 158 restarts) must not drop the
+        // stored mode or the native step. The two crashes of that loop, as logged.
+        check("framework crash file", "gammaos_framework_crash",
+                GammaosScreenArrangement.FRAMEWORK_CRASH_FILE);
+        final Throwable brokerCrash = crash(new NullPointerException("Attempt to invoke virtual"
+                + " method 'android.os.Message android.os.Handler.obtainMessage(int, int, int,"
+                + " java.lang.Object)' on a null object reference"),
+                "com.android.server.audio.AudioService.sendMsg",
+                "com.android.server.audio.AudioService.postAccessoryPlugMediaUnmute",
+                "com.android.server.audio.AudioDeviceBroker.postAccessoryPlugMediaUnmute",
+                "com.android.server.audio.AudioDeviceInventory.handleDeviceConnection",
+                "com.android.server.audio.AudioDeviceBroker.handleDeviceConnection",
+                "com.android.server.audio.AudioDeviceBroker$BrokerHandler.handleMessage",
+                "android.os.Handler.dispatchMessage", "android.os.Looper.loopOnce",
+                "android.os.Looper.loop",
+                "com.android.server.audio.AudioDeviceBroker$BrokerThread.run");
+        final Throwable zenCrash = crash(new NullPointerException(),
+                "com.android.server.audio.AudioService.onAccessoryPlugMediaUnmute",
+                "com.android.server.audio.AudioService$AudioHandler.handleMessage",
+                "android.os.Handler.dispatchMessage", "android.os.Looper.loop",
+                "com.android.server.audio.AudioService$AudioSystemThread.run");
+        check("audio broker crash: not the display", false,
+                GammaosScreenArrangement.displayCrash(brokerCrash));
+        check("audio handler crash: not the display", false,
+                GammaosScreenArrangement.displayCrash(zenCrash));
+        check("display service crash", true, GammaosScreenArrangement.displayCrash(crash(
+                new IllegalStateException(), "java.util.ArrayList.get",
+                "com.android.server.display.LocalDisplayAdapter$LocalDisplayDevice.applyMode",
+                "android.os.Handler.dispatchMessage")));
+        check("window manager's display", true, GammaosScreenArrangement.displayCrash(crash(
+                new RuntimeException(),
+                "com.android.server.wm.DisplayContent.updateBaseDisplayMetrics",
+                "com.android.server.wm.WindowManagerService.onDisplayChanged")));
+        check("a display listener", true, GammaosScreenArrangement.displayCrash(crash(
+                new RuntimeException(), "com.example.Listener.onDisplayChanged",
+                "android.hardware.display.DisplayManagerGlobal$DisplayListenerDelegate"
+                        + ".handleMessage")));
+        check("SurfaceControl", true, GammaosScreenArrangement.displayCrash(crash(
+                new RuntimeException(), "android.view.SurfaceControl.setDisplayMode")));
+        check("the display code only as a cause", true, GammaosScreenArrangement.displayCrash(
+                crash(new RuntimeException("wrapped", crash(new IllegalArgumentException(),
+                        "com.android.server.display.DisplayManagerService.setUserPreferredMode")),
+                        "com.android.server.SystemServer.run")));
+        check("windows, not displays", false, GammaosScreenArrangement.displayCrash(crash(
+                new RuntimeException(), "com.android.server.wm.WindowState.relayout",
+                "com.android.server.wm.ActivityRecord.onDisplayed")));
+        check("no stack", false, GammaosScreenArrangement.displayCrash(crash(new Error())));
+        final Throwable loop = crash(new RuntimeException("loop"), "a.B.c");
+        final Throwable loopBack = crash(new RuntimeException("back"), "a.B.d");
+        loop.initCause(loopBack);
+        loopBack.initCause(loop);
+        check("a cause loop ends", false, GammaosScreenArrangement.displayCrash(loop));
+        check("crash line", "AudioDeviceBroker: java.lang.NullPointerException: a b",
+                GammaosScreenArrangement.crashLine("AudioDeviceBroker",
+                        new NullPointerException("a\nb")));
+        check("crash line, at most 200", 200, GammaosScreenArrangement.crashLine("t",
+                new RuntimeException(String.join("", Collections.nCopies(300, "x")))).length());
+        // The audio crashes are known to be outside any mode (knownCrash); the file says so.
+        check("audio broker crash: known", true, GammaosScreenArrangement.knownCrash(brokerCrash));
+        check("audio handler crash: known", true, GammaosScreenArrangement.knownCrash(zenCrash));
+        check("audio crash file line", true, GammaosScreenArrangement.crashFileLine(
+                "AudioDeviceBroker", brokerCrash).startsWith(
+                GammaosScreenArrangement.KNOWN_CRASH_TAG + "AudioDeviceBroker: "));
+        final Throwable layoutCrash = crash(new IllegalStateException(),
+                "com.android.server.wm.WindowState.relayout",
+                "com.android.server.wm.WindowManagerService.relayoutWindow");
+        check("a window crash: not known", false,
+                GammaosScreenArrangement.knownCrash(layoutCrash));
+        check("a window crash file line", "android.ui: java.lang.IllegalStateException",
+                GammaosScreenArrangement.crashFileLine("android.ui", layoutCrash));
+        check("an audio crash in the display code: not known", false,
+                GammaosScreenArrangement.knownCrash(crash(new RuntimeException(),
+                        "com.android.server.audio.AudioService.onDisplayChanged",
+                        "com.android.server.display.DisplayManagerService.deliverDisplayEvent")));
+        check("a display crash writes no file", null, GammaosScreenArrangement.crashFileLine(
+                "t", crash(new RuntimeException(), "android.view.SurfaceControl.setDisplayMode")));
+        // The loop: each start settles the marker the last one left after an audio crash, and
+        // the connect marks the monitor again. The stored mode and the native step stay, however
+        // long it loops.
+        final GammaosScreenArrangement.MonitorModes audioLoop =
+                GammaosScreenArrangement.MonitorModes.parse("mode 00ff 2560x1440@60\n");
+        for (int restart = 0; restart < 5; restart++) {
+            audioLoop.applying.add("00ff");
+            audioLoop.applying.add("0c0d");
+            check("audio crash loop, start " + restart + ", nothing dropped", "[]", audioLoop
+                    .settle(GammaosScreenArrangement.knownCrash(brokerCrash), true).toString());
+        }
+        check("audio crash loop, mode and native step kept", "mode 00ff 2560x1440@60\n",
+                audioLoop.format());
+        // A display crash in the same place drops them, as before.
+        audioLoop.applying.add("00ff");
+        final Throwable voteCrash = crash(new RuntimeException(),
+                "com.android.server.display.DisplayModeDirector.vote");
+        check("display crash at connect, dropped", "[00ff]", audioLoop.settle(
+                GammaosScreenArrangement.knownCrash(voteCrash),
+                GammaosScreenArrangement.crashFileLine("t", voteCrash) != null).toString());
+        // Another crash outside the display code (a window's layout): the marker is kept at most
+        // CRASH_KEEPS starts in a row, then the mode is dropped as after a panic, so a mode that
+        // crashes system_server with no display frame does not loop for ever.
+        check("crash keeps", 2, GammaosScreenArrangement.CRASH_KEEPS);
+        final GammaosScreenArrangement.MonitorModes otherLoop =
+                GammaosScreenArrangement.MonitorModes.parse("mode 00ff 2560x1440@60\n");
+        for (int restart = 1; restart <= GammaosScreenArrangement.CRASH_KEEPS; restart++) {
+            otherLoop.applying.add("00ff");
+            check("other crash, start " + restart + ", kept", "[]", otherLoop.settle(
+                    GammaosScreenArrangement.knownCrash(layoutCrash), true).toString());
+            check("other crash, start " + restart + ", counted",
+                    "mode 00ff 2560x1440@60\ncrashkeep 00ff " + restart + "\n",
+                    GammaosScreenArrangement.MonitorModes.parse(otherLoop.format()).format());
+        }
+        otherLoop.applying.add("00ff");
+        check("other crash, one more, dropped", "[00ff]", otherLoop.settle(false, true)
+                .toString());
+        check("other crash, dropped and not counted", "nonative 00ff\n", otherLoop.format());
+        // In a row only: a start whose boot left no marker (the mode got through), or a clean
+        // end, starts the count again.
+        final GammaosScreenArrangement.MonitorModes reset =
+                GammaosScreenArrangement.MonitorModes.parse("mode 00ff 2560x1440@60\n"
+                        + "crashkeep 00ff 2\ncrashkeep 0c0d 1\ncrashkeep 0e0f x\n"
+                        + "crashkeep 0e0f 0\n");
+        check("crash counts read", "mode 00ff 2560x1440@60\ncrashkeep 00ff 2\n"
+                + "crashkeep 0c0d 1\n", reset.format());
+        reset.applying.add("0c0d");
+        check("no marker for 00ff: its count goes", "[]", reset.settle(false, true).toString());
+        check("0c0d counted on", "mode 00ff 2560x1440@60\ncrashkeep 0c0d 2\n",
+                reset.format());
+        reset.applying.add("0c0d");
+        check("clean end: counts go", "[]", reset.settle(true, false).toString());
+        check("clean end: nothing counted", "mode 00ff 2560x1440@60\n", reset.format());
+
+        // How the boot before ended (CLEAN_END_FILE, init's shutdown trigger): clean only when no
+        // power-button hold started the shutdown. The hold out of a stuck console or a monitor
+        // with no picture ("power_hold=1") drops the marked modes like a crash.
+        check("end: clean", true, GammaosScreenArrangement.isCleanEnd("power_hold=0"));
+        check("end: clean, newline", true, GammaosScreenArrangement.isCleanEnd("power_hold=0\n"));
+        check("end: power held", false, GammaosScreenArrangement.isCleanEnd("power_hold=1"));
+        check("end: no file", false, GammaosScreenArrangement.isCleanEnd(null));
+        check("end: empty file", false, GammaosScreenArrangement.isCleanEnd(""));
+        check("end: round 1's mark", false, GammaosScreenArrangement.isCleanEnd("1"));
+        final GammaosScreenArrangement.MonitorModes heldBoot =
+                GammaosScreenArrangement.MonitorModes.parse("mode 00ff 2560x1440@60\n"
+                        + "applying 00ff\n");
+        // No framework crash file either: the hold is not a crash outside the display code.
+        check("power held, dropped", "[00ff]", heldBoot.settle(
+                GammaosScreenArrangement.isCleanEnd("power_hold=1"), false).toString());
+        check("power held, mode and native step dropped", "nonative 00ff\n", heldBoot.format());
+        // A hold while system_server was down after a crash outside the display code, before its
+        // next start took FRAMEWORK_CRASH_FILE: that crash's rule applies, as
+        // DisplayManagerService's settle(cleanEnd || knownCrash, crash != null) gives it. The
+        // audio crash keeps the mode; another counts as one of the CRASH_KEEPS.
+        final GammaosScreenArrangement.MonitorModes heldAudio =
+                GammaosScreenArrangement.MonitorModes.parse("mode 00ff 2560x1440@60\n"
+                        + "applying 00ff\n");
+        check("power held after the audio crash, kept", "[]", heldAudio.settle(
+                GammaosScreenArrangement.isCleanEnd("power_hold=1")
+                        || GammaosScreenArrangement.knownCrash(brokerCrash), true).toString());
+        check("power held after the audio crash, nothing counted", "mode 00ff 2560x1440@60\n",
+                heldAudio.format());
+        final GammaosScreenArrangement.MonitorModes heldOther =
+                GammaosScreenArrangement.MonitorModes.parse("mode 00ff 2560x1440@60\n"
+                        + "applying 00ff\n");
+        check("power held after another crash, kept", "[]", heldOther.settle(
+                GammaosScreenArrangement.isCleanEnd("power_hold=1")
+                        || GammaosScreenArrangement.knownCrash(layoutCrash), true).toString());
+        check("power held after another crash, counted",
+                "mode 00ff 2560x1440@60\ncrashkeep 00ff 1\n", heldOther.format());
 
         // The marker goes APPLYING_MS after the stored mode is first active with no trial.
         final long ms = GammaosScreenArrangement.APPLYING_MS;
@@ -400,9 +1027,96 @@ public final class GammaosScreenArrangementCheck {
     private static String held(int[] widths, int[] heights, float[] rates,
             GammaosScreenArrangement.MonitorMode trial, GammaosScreenArrangement.MonitorMode stored,
             boolean dual) {
+        return held(widths, heights, rates, trial, stored, dual, 0, 0);
+    }
+
+    private static String held(int[] widths, int[] heights, float[] rates,
+            GammaosScreenArrangement.MonitorMode trial, GammaosScreenArrangement.MonitorMode stored,
+            boolean dual, int nativeWidth, int nativeHeight) {
         final GammaosScreenArrangement.Choice c = GammaosScreenArrangement.monitorMode(widths,
-                heights, rates, -1, trial, stored, dual, false);
+                heights, rates, -1, trial, stored, dual, false, nativeWidth, nativeHeight);
         return c.index + " " + c.why;
+    }
+
+    /**
+     * Auto on a monitor of native size nw x nh (0 for unknown), the modes given as WxH@HZ: the
+     * mode it picks, as given, or "none".
+     */
+    private static String nativeAuto(int nw, int nh, boolean dual, boolean uhd, String... modes) {
+        final int[] widths = new int[modes.length];
+        final int[] heights = new int[modes.length];
+        final float[] rates = new float[modes.length];
+        for (int i = 0; i < modes.length; i++) {
+            final GammaosScreenArrangement.MonitorMode m = mode(modes[i]);
+            widths[i] = m.width;
+            heights[i] = m.height;
+            rates[i] = m.hz;
+        }
+        final int i = GammaosScreenArrangement.autoMode(widths, heights, rates, -1, dual, uhd, nw,
+                nh);
+        return i < 0 ? "none" : modes[i];
+    }
+
+    private static String size(int[] s) {
+        return s == null ? "null" : s[0] + "x" + s[1];
+    }
+
+    private static byte[] hex(String... parts) {
+        final String s = String.join("", parts);
+        final byte[] out = new byte[s.length() / 2];
+        for (int i = 0; i < out.length; i++) {
+            out[i] = (byte) Integer.parseInt(s.substring(2 * i, 2 * i + 2), 16);
+        }
+        return out;
+    }
+
+    /** A detailed timing descriptor: the pixel clock in 10 kHz, active and blanking sizes. */
+    private static byte[] dtd(int clock, int ha, int hb, int va, int vb, boolean interlaced) {
+        final byte[] d = new byte[18];
+        d[0] = (byte) clock;
+        d[1] = (byte) (clock >> 8);
+        d[2] = (byte) ha;
+        d[3] = (byte) hb;
+        d[4] = (byte) ((ha >> 8) << 4 | (hb >> 8));
+        d[5] = (byte) va;
+        d[6] = (byte) vb;
+        d[7] = (byte) ((va >> 8) << 4 | (vb >> 8));
+        d[17] = (byte) (interlaced ? 0x98 : 0x18);
+        return d;
+    }
+
+    /** A display descriptor (a monitor name): no timing. */
+    private static byte[] nameDescriptor() {
+        final byte[] d = new byte[18];
+        d[3] = (byte) 0xfc;
+        for (int i = 5; i < 18; i++) d[i] = ' ';
+        return d;
+    }
+
+    /** A base EDID block from maker bytes 8 and 9, a product code and up to four descriptors. */
+    private static byte[] edid(int maker, int product, byte[]... descriptors) {
+        final byte[] e = new byte[128];
+        for (int i = 1; i < 7; i++) e[i] = (byte) 0xff;
+        e[8] = (byte) (maker >> 8);
+        e[9] = (byte) maker;
+        e[10] = (byte) product;
+        e[11] = (byte) (product >> 8);
+        e[18] = 1;
+        e[19] = 4;
+        for (int i = 0; i < descriptors.length; i++) {
+            System.arraycopy(descriptors[i], 0, e, 54 + 18 * i, 18);
+        }
+        int sum = 0;
+        for (int i = 0; i < 127; i++) sum += e[i] & 0xff;
+        e[127] = (byte) (-sum);
+        return e;
+    }
+
+    private static String parsed(byte[] data) {
+        final GammaosEdid e = GammaosEdid.parse(data);
+        if (e == null) return "null";
+        return e.pnpId + " " + e.productId + " " + e.width + "x" + e.height + "@"
+                + Math.round(e.hz * 100f) / 100f;
     }
 
     private static String refusal(int[] widths, int[] heights, float[] rates, String m,

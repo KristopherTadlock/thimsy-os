@@ -158,6 +158,7 @@ Map resolve(const std::string& json, const std::function<std::string(const std::
         if (const njson::Value* f = def->find("function")) m.function = parseKeys(*f);
         if (const njson::Value* b = def->find("back")) m.back = parseKeys(*b);
         m.sharedBack = def->getString("fallback") == "back";
+        m.stickClicks = def->getBool("stick_clicks", true);
     }
     if (const njson::Value* devices = root.find("devices"); devices && devices->isArray()) {
         for (const auto& entry : devices->arr) {
@@ -167,6 +168,7 @@ Map resolve(const std::string& json, const std::function<std::string(const std::
             if (const njson::Value* f = entry.find("function")) m.function = parseKeys(*f);
             if (const njson::Value* b = entry.find("back")) m.back = parseKeys(*b);
             m.sharedBack = entry.getString("fallback") == "back";
+            m.stickClicks = entry.getBool("stick_clicks", m.stickClicks);
             break;
         }
     }
@@ -184,11 +186,17 @@ const Map& current() {
         Map m = resolve(json, [](const std::string& name) { return base::GetProperty(name, ""); });
         std::string fn;
         for (int c : m.modifierCodes()) fn += (fn.empty() ? "" : ",") + std::to_string(c);
-        ALOGI("devkeys: %s, function/chord keys %s%s", m.id.c_str(), fn.c_str(),
-              m.sharedBack ? " (Back doubles as the function button)" : "");
+        ALOGI("devkeys: %s, function/chord keys %s%s%s", m.id.c_str(), fn.c_str(),
+              m.sharedBack ? " (Back doubles as the function button)" : "",
+              m.stickClicks ? "" : ", no stick clicks");
         return m;
     }();
     return map;
+}
+
+hkcombo::Combo hotkeyCombo() {
+    return hkcombo::resolve(base::GetProperty(hkcombo::kProp, ""), base::GetProperty(hkcombo::kLegacyProp, ""),
+                            current().stickClicks);
 }
 
 }  // namespace devkeys

@@ -27,6 +27,7 @@
 #include <set>
 
 #include "NanoButtonMapReaders.h"
+#include "NanoHotkeyCombo.h"
 #include "NanoJson.h"
 #include "NanoSystemsHeal.h"
 
@@ -480,7 +481,7 @@ std::string migrateButtonMap(const std::string& current, const std::vector<std::
 bool triggerOpens(Trigger t, Where w) {
     switch (t) {
         case Trigger::kFunctionSouth: return true;
-        case Trigger::kStartSelectSouth: return w == Where::kNanoMenus;
+        case Trigger::kComboSouth: return w == Where::kNanoMenus;
     }
     return false;
 }
@@ -1019,6 +1020,11 @@ MapResult build(const ReaderEnv& env, const Context& ctx, const PadModel& pad, c
             if (!b.cursorAction.empty()) row.note = "Cursor mode: " + b.cursorAction;
             // "BTN_SELECT+BTN_TL": a chord; the row's buttons are its parts, in order.
             std::string rest = b.control;
+            if (rest == "HOTKEY_COMBO") {   // the hotkey combo's buttons; no row when it is off
+                const hkcombo::Combo combo = hkcombo::resolve(env.prop_(hkcombo::kProp), env.prop_(hkcombo::kLegacyProp), true);
+                if (!combo.enabled) continue;
+                rest = std::string(hkcombo::kButtons[combo.button[0]].evdev) + "+" + hkcombo::kButtons[combo.button[1]].evdev;
+            }
             bool ok = true;
             std::vector<std::string> keys;
             while (!rest.empty()) {
@@ -1045,7 +1051,7 @@ MapResult build(const ReaderEnv& env, const Context& ctx, const PadModel& pad, c
     auto sit = cat.systems.find(r.console);
     const SystemArt* sa = sit == cat.systems.end() ? nullptr : &sit->second;
     r.consoleName = sa && !sa->name.empty() ? sa->name : r.console;
-    r.drawing = !rr.drawing.empty() ? rr.drawing : sa ? sa->drawing : std::string();
+    r.drawing = rr.tableOnly ? std::string() : !rr.drawing.empty() ? rr.drawing : sa ? sa->drawing : std::string();
     const Drawing* dr = cat.drawing(r.drawing);
     if (!dr) r.drawing.clear();
     r.emulatorName = clipText(rr.emulatorName);
@@ -1062,7 +1068,9 @@ MapResult build(const ReaderEnv& env, const Context& ctx, const PadModel& pad, c
         } else {
             const size_t colon = b.id.find(':');
             if (colon == std::string::npos) {
-                row.consoleName = anchorName(b.id, dr, sa, b.name);
+                // A reader's own name for an anchor wins over the drawing's: the arcade layer's
+                // game names ("Weak Punch" on btn-1). No other reader names an anchor.
+                row.consoleName = b.name.empty() ? anchorName(b.id, dr, sa, b.id) : b.name;
             } else {
                 const std::string base = b.id.substr(0, colon), dir = b.id.substr(colon + 1);
                 std::string dn = dir;
@@ -1116,6 +1124,28 @@ MapResult build(const ReaderEnv& env, const Context& ctx, const PadModel& pad, c
     };
     std::stable_sort(r.rows.begin(), r.rows.end(), [&](const Row& a, const Row& b) { return order(a) < order(b); });
 
+    // The header's lines (arcade_controls_plan.md §7.4, §7.6): the reader's, then for an arcade core
+    // how to insert a coin and start (Select is the coin in all three cores), through the pad's own
+    // labels, and, with more than one pad playing, that each pad is its own player.
+    for (const auto& n : rr.headerNotes) r.headerNotes.push_back(clipText(n));
+    if (rr.arcade) {
+        const Row* coin = nullptr;
+        const Row* start = nullptr;
+        for (const char* id : {"btn-coin", "", "btn-select"})
+            for (const auto& row : r.rows)
+                if (!coin && row.consoleId == id && (*id || row.consoleName == "Coin")) coin = &row;
+        for (const auto& row : r.rows)
+            if (!start && (row.consoleId == "btn-start" || (row.consoleId.empty() && row.consoleName == "Start"))) start = &row;
+        if (coin && start && !coin->phys.empty() && !start->phys.empty()) {
+            char buf[256];
+            snprintf(buf, sizeof(buf), "Insert a coin with %s, then press %s", physLabel(coin->phys, pad).c_str(),
+                     physLabel(start->phys, pad).c_str());
+            r.headerNotes.push_back(buf);
+        }
+        if (env.players >= 2)
+            r.headerNotes.push_back("Each pad is its own player; its Select and Start are that player's Coin and Start");
+    }
+
     for (const auto& h : rr.hotkeys) {
         std::string keys;
         bool ok = !h.chord.empty();
@@ -1125,6 +1155,11 @@ MapResult build(const ReaderEnv& env, const Context& ctx, const PadModel& pad, c
             keys += (keys.empty() ? "" : " + ") + pad.labelOf(ps[0]);
         }
         if (!ok) continue;
+        if (h.hold) {
+            char buf[160];
+            snprintf(buf, sizeof(buf), "Hold %s", keys.c_str());
+            keys = buf;
+        }
         // Another input for the same action shares its row, as alternatives do in the controls.
         auto same = std::find_if(r.hotkeys.begin(), r.hotkeys.end(), [&](const HotkeyRow& x) { return x.action == h.action; });
         if (same == r.hotkeys.end()) r.hotkeys.push_back({keys, h.action});
@@ -1176,8 +1211,15 @@ std::vector<HotkeyRow> chordRows(const std::map<std::string, std::string>& actio
             rows.push_back({buf, "Quit game"});
             any = true;
         }
-        if (any && prop("persist.gammaos.hotkeys.startselect", "1") != "0")
-            rows.push_back({"Start + Select", "Works in place of the function button for these"});
+        // The hotkey combo, named from the pad in hand. No row when it is off, the pad lacks one of
+        // its buttons, or Controller Bindings is off (the combo does nothing then).
+        const hkcombo::Combo combo = hkcombo::resolve(env.prop_(hkcombo::kProp), env.prop_(hkcombo::kLegacyProp), true);
+        if (any && combo.enabled && prop("sys.gammaos.bindings.enabled", "1") != "0") {
+            const Phys a = settingButton(hkcombo::kButtons[combo.button[0]].android, pad);
+            const Phys b = settingButton(hkcombo::kButtons[combo.button[1]].android, pad);
+            if (a != Phys::kCount && b != Phys::kCount)
+                rows.push_back({pad.labelOf(a) + " + " + pad.labelOf(b), "Works in place of the function button for these"});
+        }
     }
     if (tapIsBack) {
         char buf[160];
@@ -1391,6 +1433,15 @@ ContextInputs overAppContextInputs(const OverAppState& s) {
     return in;
 }
 
+int playersFrom(const std::vector<DeviceId>& gamepads, const GamepadState& gp) {
+    if (gamepads.empty()) return 0;
+    if (gp.running && gp.merge) return 1;
+    int n = 0;
+    for (const auto& d : gamepads)
+        if (!(gp.running && d.vendor == gp.vid && d.product == gp.pid)) n++;
+    return n;
+}
+
 // ---- translation ----
 
 namespace {
@@ -1410,29 +1461,53 @@ std::string trKey(const std::string& english, const Translator& tr) {
     return t && *t ? std::string(t) : english;
 }
 
-// english matches a "...%s..." key: the key's translation with the argument (itself translated).
+// english matches a "...%s..." key (one or two %s): the key's translation with the arguments (each
+// translated too). A translation may number its slots ("%2$s ... %1$s") to put them in its own order.
 bool trFormat(const std::string& english, const Translator& tr, std::string* out) {
     size_t bestFixed = 0;
     std::string best;
+    std::vector<std::string> bestArgs;
     for (const char* u : uiStrings()) {
         const std::string key = u;
         const size_t at = key.find("%s");
-        if (at == std::string::npos || key.find('%', at + 2) != std::string::npos) continue;
-        const std::string pre = key.substr(0, at), post = key.substr(at + 2);
-        if (english.size() <= pre.size() + post.size()) continue;
+        if (at == std::string::npos) continue;
+        const size_t at2 = key.find("%s", at + 2);
+        if (key.find('%', (at2 == std::string::npos ? at : at2) + 2) != std::string::npos) continue;
+        if (at2 != std::string::npos && key.find('%', at + 2) != at2) continue;
+        const std::string pre = key.substr(0, at);
+        const std::string post = key.substr((at2 == std::string::npos ? at : at2) + 2);
+        const std::string mid = at2 == std::string::npos ? std::string() : key.substr(at + 2, at2 - at - 2);
+        const size_t fixed = pre.size() + mid.size() + post.size();
+        if (english.size() <= fixed + (at2 == std::string::npos ? 0 : 1)) continue;
         if (english.compare(0, pre.size(), pre) || english.compare(english.size() - post.size(), post.size(), post)) continue;
-        if (pre.size() + post.size() < bestFixed || (best.size() && pre.size() + post.size() == bestFixed)) continue;
-        bestFixed = pre.size() + post.size();
+        std::vector<std::string> args;
+        const size_t a0 = pre.size(), aEnd = english.size() - post.size();
+        if (at2 == std::string::npos) {
+            args.push_back(english.substr(a0, aEnd - a0));
+        } else {
+            const size_t m = mid.empty() ? std::string::npos : english.find(mid, a0 + 1);
+            if (m == std::string::npos || m + mid.size() >= aEnd) continue;
+            args.push_back(english.substr(a0, m - a0));
+            args.push_back(english.substr(m + mid.size(), aEnd - m - mid.size()));
+        }
+        if (fixed < bestFixed || (best.size() && fixed == bestFixed)) continue;
+        bestFixed = fixed;
         best = key;
+        bestArgs = args;
     }
     if (best.empty()) return false;
-    const size_t at = best.find("%s");
-    const std::string arg = english.substr(at, english.size() - (best.size() - 2));
     const char* t = tr ? tr(best.c_str()) : nullptr;
     std::string fmt = t && *t ? std::string(t) : best;
-    const size_t slot = fmt.find("%s");
-    if (slot == std::string::npos) return false;
-    *out = fmt.substr(0, slot) + translate(arg, tr) + fmt.substr(slot + 2);
+    for (size_t i = 0; i < bestArgs.size(); i++) {
+        const std::string arg = translate(bestArgs[i], tr);
+        const std::string numbered = "%" + std::to_string(i + 1) + "$s";
+        size_t slot = fmt.find(numbered);
+        size_t len = numbered.size();
+        if (slot == std::string::npos) { slot = fmt.find("%s"); len = 2; }
+        if (slot == std::string::npos) return false;
+        fmt = fmt.substr(0, slot) + arg + fmt.substr(slot + len);
+    }
+    *out = fmt;
     return true;
 }
 
@@ -1480,7 +1555,7 @@ const std::vector<const char*>& uiStrings() {
         "Move the cursor", "Address bar", "Bookmarks", "Cursor mode on/off",
         "Passes through to the system (hotkeys, hold to quit)",
         // hotkeys
-        "Save state", "Load state", "Fast forward", "Rewind", "Quit game", "Hold %s for 3 s", "Hold %s for 1 s",
+        "Save state", "Load state", "Fast forward", "Rewind", "Quit game", "Hold %s for 3 s", "Hold %s for 1 s", "Hold %s",
         "Works in place of the function button for these", "Quick Menu", "Applications", "Shader on/off",
         "Brightness", "Button map",
         // the badge's notes, from the readers
@@ -1507,6 +1582,47 @@ const std::vector<const char*>& uiStrings() {
         "Mode 2/6 switch", "Trigger", "Booster", "Left difficulty", "Right difficulty", "Left difficulty A",
         "Right difficulty A", "Left difficulty B", "Right difficulty B", "Color", "Black and white", "Keypad", "Mouse",
         "Rotate", "Turbo %s", "Solar sensor %s", "%s (hold R2)", "Fire %s", "Button %s",
+        // the arcade layer (NanoButtonMapArcade): the badge's sources and the classes' words
+        "MAME button profile", "Button profiles off (core option)", "Generic (game not in Thimsy's list)",
+        "Light gun", "Steering wheel", "Spinner", "Trackball", "Twin stick", "Analog stick", "Needs a keyboard",
+        "Not supported on a controller", "FinalBurn Neo's layout for this game",
+        "Made for an earlier version of this core",
+        // arcade: the games' frequent button names (ps3xmb/buttonmap/arcade_terms.txt, written by the
+        // build repo's tools/arcade-inputs/merge.py terms; "Select", "Start", "Spinner", "Steering
+        // wheel", "Trackball" and "Trigger" are listed above). Other names stay in English.
+        "3x Kick", "3x Punch", "Accelerate", "Accelerator", "Attack", "Block", "Bomb", "Brake", "Brake Pedal",
+        "Coin", "Fierce Punch", "Fire", "Forward Kick", "Gas Pedal", "Gear", "Gear Shift", "Guard", "Gun X", "Gun Y",
+        "Jab", "Jab Punch", "Jump", "Kick", "Left/Right (Right Stick)", "Medium Kick", "Medium Punch", "Pedal",
+        "Punch", "Reload", "Rotate Left", "Rotate Right", "Roundhouse Kick", "Run", "Service", "Short Kick", "Shot",
+        "Special", "Stand", "Steering", "Stick", "Strong Kick", "Strong Punch", "Test", "Trackball X",
+        "Trackball Y", "Up/Down (Right Stick)", "Weak Kick", "Weak Punch",
+        // arcade phases 4 and 5: the panel's header notes, the drawings' new controls, the service
+        // row, the badge's remap and MAME input sources
+        "4-way stick", "2-way stick", "Spinner: left stick", "Aim: right stick",
+        "Insert a coin with %s, then press %s",
+        "Each pad is its own player; its Select and Start are that player's Coin and Start", "Throttle",
+        "Service menu", "Thimsy's layout for this game", "From your remap file", "MAME input settings: %s",
+        // build 44: the arcade terms used by 15 or more games of game classes (arcade_terms.txt, the
+        // build repo's merge.py terms), after its CANON names
+        "1st Gear", "2nd Gear", "3rd Gear", "4th Gear", "Aim Down", "Aim Up", "Aim X", "Aim Y", "Bet", "Block 2",
+        "Blue", "Cancel", "Collect", "Deal", "Dial", "Face Left", "Face Right", "Foot Pedal", "Game Select",
+        "Gear Down", "Gear Up", "Green", "Green Button", "Gun Trigger", "High Kick", "High Punch", "Hold",
+        "Hook Left", "Hook Right", "Horn", "Hyperspace", "Lasers", "Left Stick Down", "Left Stick Fire",
+        "Left Stick Thumb", "Left Stick Up", "Left/Right", "Low Kick", "Low Punch", "Machine Gun", "Magic",
+        "Medium Attack", "Missile", "Nitro", "Paddle", "Pass", "Pick", "Play", "Red", "Red Button", "Reverse",
+        "Right Stick Fire", "Right Stick Thumb", "Rotate (digital)", "Shift Down", "Shift Up", "Shoot",
+        "Smart Bomb", "Special Weapon", "Stick X", "Stick Y", "Strong Attack", "Swing", "Throw", "Thrust", "Turbo",
+        "Twist Left", "Twist Right", "Up/Down", "Use", "View 1", "View 2", "View 3", "View Change", "Vulcan",
+        "Wailing", "Weak Attack", "Wheel",
+        // build 44, plan §15.6: where the names come from (a header note), and the names of Thimsy's
+        // own table (the build repo's tools/arcade-inputs/thimsy_names.tsv) not listed above
+        "Button names from FinalBurn Neo", "Button names written by Thimsy",
+        "Attack Left", "Attack Right", "Deflect", "Flap", "Force", "Grenade", "Heavy Kick", "Heavy Punch",
+        "Heavy Slash", "Light Kick", "Light Punch", "Light Slash", "Loop", "Medium Slash", "Pepper", "Power-Up",
+        "Smoke", "Taunt",
+        // build 45: the arcade terms that reached 15 games with the cores of 2026-12-05
+        // (arcade_terms.txt)
+        "Boost", "VR1 (Red)", "VR2 (Blue)", "VR3 (Yellow)", "VR4 (Green)", "Weapon",
     };
     return k;
 }

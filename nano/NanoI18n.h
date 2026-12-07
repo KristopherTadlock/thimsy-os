@@ -31,7 +31,8 @@ void i18nLoadFromText(const char* localeCode, const std::string& jsonText);
 const char* trDyn(const char* english) __attribute__((format_arg(1)));
 
 // Whether a translation may replace an English key that is used as a printf format: both have
-// the same conversions in the same order. Translations that fail this are not loaded.
+// the same conversions in the same order, or in any order when every one is numbered ("%2$s ...
+// %1$s"). Translations that fail this are not loaded.
 bool i18nFormatSafe(const std::string& key, const std::string& value);
 
 } // namespace android

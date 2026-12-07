@@ -31,10 +31,13 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <initializer_list>
+#include <iterator>
 #include <map>
 #include <set>
 
 #include "NanoAppFiles.h"
+#include "NanoButtonMapArcade.h"
 #include "NanoBiosUtil.h"
 #include "NanoJson.h"
 
@@ -306,12 +309,15 @@ bool readAppFile(const ReaderEnv& env, const std::string& devicePath, std::strin
 
 namespace {
 
-// Where Move Emulator Files to microSD puts an emulator's folders: /storage/<card>/emulator_config/...
+// Where Move Emulator Files to microSD puts an emulator's folders: /storage/<card>/emulator_config/...,
+// or the same on the card's own mount, /mnt/media_rw/<card>/emulator_config/... (GAMMAOS (Thimsy):
+// Nano's links name that when the emulators can write there, sdcard_speed_findings.md).
 bool cardEmulatorFolder(const std::string& p) {
     if (p.empty() || p[0] != '/' || !nanobios::safePath(p) || rawPath(p).empty()) return false;
     const std::vector<std::string> parts = split(p.substr(1), '/', 64);
     if (parts.size() < 4) return false;
-    for (const auto& part : parts) if (part.empty()) return false;
+    for (const auto& part : parts) if (part.empty() || part == "." || part == "..") return false;
+    if (parts[0] == "mnt" && parts[1] == "media_rw") return cardEmulatorFolder("/storage" + p.substr(13));
     return parts[0] == "storage" && parts[1] != "emulated" && parts[1] != "self" && parts[2] == "emulator_config";
 }
 
@@ -554,6 +560,245 @@ Cfg raAutoconfig(const ReaderEnv& env, const std::string& dir, std::string* pick
     return best;
 }
 
+// Where RetroArch keeps the cores it runs (the app's own folder; Nano may not be able to see it).
+constexpr const char* kRaCores = "/data/user/0/com.retroarch.aarch64/cores";
+// RetroArch's default save folder (savefile_directory "default" on the Cube) [I].
+constexpr const char* kRaSaves = "/storage/emulated/0/RetroArch/saves";
+
+// What the arcade layer found, beyond the map: the badge's source, the class's words, the game's
+// own names for the drawing's anchors, whether the table was made for another build of the core,
+// the header's notes and the MAME input settings that moved buttons.
+struct ArcadeFound {
+    std::string badge = "Per-game layout";
+    std::string words;                              // "Spinner", "Light gun"; "" for a stick
+    std::map<std::string, std::string> anchorNames; // "btn-1" -> "Weak Punch"
+    bool otherCore = false;
+    bool found = false;                             // the game's line was read
+    bool tableOnly = false;                         // mahjong, keypad, gambling: no drawing
+    std::vector<std::string> headerNotes;           // "4-way stick", "Needs a keyboard" ...
+    std::string cfgNote;                            // "MAME input settings: sf2.cfg"
+};
+
+bool cfgOn(const Cfg& cfg, const char* key, bool def) {
+    const std::string v = get(cfg, key, def ? "true" : "false");
+    return v == "true";
+}
+
+// libretro MAME's own input settings over the layout (arcade_controls_plan.md §7.5): default.cfg,
+// then the game's cfg/<set>.cfg, in the save folder RetroArch gives the core. MAME writes a cfg once
+// the player changes an input in its own menu; each P1_BUTTONk set to JOYCODE_1_BUTTONj moves game
+// button k to the RetroPad button the active layout reads for joystick button j; only for the game's
+// own buttons (1..buttons: default.cfg holds the changes for every game).
+void mameCfgLayer(const ReaderEnv& env, const Context& ctx, const Cfg& cfg, const std::string& lib, const std::string& key,
+                  int buttons, arcade::ArcadeLayout* lay, ArcadeFound* out) {
+    arcade::SaveDirInputs in;
+    in.savefileDirectory = cfg.count("savefile_directory") ? get(cfg, "savefile_directory") : std::string("default");
+    in.defaultDir = kRaSaves;
+    in.sortByCore = cfgOn(cfg, "sort_savefiles_enable", true);
+    in.sortByContent = cfgOn(cfg, "sort_savefiles_by_content_enable", false);
+    in.inContentDir = cfgOn(cfg, "savefiles_in_content_dir", false);
+    in.romPath = ctx.romPath;
+    in.library = lib;
+    const std::string folder = arcade::mameCfgFolder(in);
+    if (folder.empty()) return;
+    std::string changedBy;
+    for (const std::pair<std::string, std::string>& f : {std::make_pair(std::string("default"), std::string("default.cfg")),
+                                                          std::make_pair(key, key + ".cfg")}) {
+        std::string text;
+        arcade::MameCfgButtons set;
+        if (!safeName(f.second) || !readAppFile(env, folder + "/" + f.second, &text, arcade::kMaxMameCfg)) continue;
+        if (!arcade::parseMameCfg(text, f.first, &set)) continue;   // not a MAME cfg: nothing changes
+        if (arcade::applyMameCfg(set, lay, buttons)) changedBy = f.second;
+    }
+    if (!changedBy.empty()) out->cfgNote = "MAME input settings: " + changedBy;
+}
+
+bool hasWord(const std::string& label, std::initializer_list<const char*> words) {
+    std::string l = label;
+    for (char& c : l) c = (char)tolower((unsigned char)c);
+    for (const char* w : words)
+        if (l.find(w) != std::string::npos) return true;
+    return false;
+}
+
+// The per-game arcade layer over a perGame core's generic map: the game's line in the core's table
+// (NanoButtonMapArcade.h) gives which RetroPad button presses which game button, for the core's
+// device type (.rmp; 1, RetroArch's plain RetroPad, when there is none: FinalBurn Neo's Classic) or
+// button profile setting (the effective .opt), and MAME's own input settings over it. The game's
+// panel class picks the drawing (§7.4): each RetroPad face and shoulder button is then the game's
+// button k on the drawing's btn-k (btn-a..btn-d on the Neo Geo panel; the pedals and gear lever of
+// the driving panel by the button's name) with the game's name for it, else the game's name, else
+// "Button k"; FinalBurn Neo's macros ("3x Punch", "AB") and its buttons with no number are text rows;
+// the stick and d-pad go to the class's own control (the spinner, the trackball, the gun, the wheel)
+// and a twin stick's right stick to the panel's. For a FinalBurn Neo game in the table this replaces
+// retropad.json's neogeo variant, which stays for a game the table lacks. A game whose button
+// positions are not known (a count only) keeps the generic buttons on its class's drawing.
+void arcadeLayer(const ReaderEnv& env, const Context& ctx, const Catalog& cat, const Cfg& cfg, const std::string& lib,
+                 int device, bool profilesOn, std::map<std::string, std::string>* map, std::string* drawing,
+                 ArcadeFound* out) {
+    const std::string table = arcade::tableFor(ctx.core);
+    const std::string key = arcade::arcadeKey(ctx.romPath);
+    if (table.empty() || env.arcadeDir.empty() || ctx.romPath.empty()) return;   // "Per-game layout"
+    arcade::ArcadeHeader hdr;
+    arcade::ArcadeGame game;
+    const std::string path = env.arcadeDir + "/" + table;
+    const arcade::Lookup found = arcade::lookupArcadeGame(path, key, &game, &hdr);   // a "" key: kNotFound
+    if (found == arcade::Lookup::kNoTable || found == arcade::Lookup::kBadTable) return;
+    if (found == arcade::Lookup::kNotFound) {
+        out->badge = "Generic (game not in Thimsy's list)";
+        return;
+    }
+    // Names beyond the core's own (arcade_controls_plan.md §15.6): FinalBurn Neo's for a reviewed Capcom
+    // set under MAME or MAME 2003-Plus, read from fbneo.tsv beside the table (the core's table holds
+    // only the mark), or Thimsy's own in the line. Without fbneo.tsv's names, the generic ones.
+    std::string fbSet;
+    arcade::NamesFrom names = arcade::namesFrom(game, &fbSet);
+    if (names == arcade::NamesFrom::kFbneo) {
+        arcade::ArcadeGame fb;
+        if (ctx.core == "fbneo" ||
+            arcade::lookupArcadeGame(env.arcadeDir + "/fbneo.tsv", fbSet, &fb) != arcade::Lookup::kFound ||
+            !arcade::borrowFbneoNames(fb, &game))
+            names = arcade::NamesFrom::kCore;
+    }
+    arcade::ArcadeLayout lay = arcade::layoutFor(game, hdr, ctx.core, device, profilesOn);
+    if (!lay.ok) return;
+    out->found = true;
+    if (ctx.core == "mamearcade") {
+        out->badge = profilesOn ? "MAME button profile" : "Button profiles off (core option)";
+        if (game.buttonsKnown) mameCfgLayer(env, ctx, cfg, lib, key, game.buttons, &lay, out);
+    } else if (ctx.core == "fbneo") {
+        out->badge = "FinalBurn Neo's layout for this game";
+    }
+    out->headerNotes = arcade::headerNotes(game, lay);
+    const std::string namesNote = arcade::namesNote(names, game);   // "Button names written by Thimsy" ...
+    if (!namesNote.empty()) out->headerNotes.push_back(namesNote);
+    // The header says what a mahjong, keypad or gambling game needs; the badge names other classes.
+    if (game.cls != "mahjong" && game.cls != "keypad" && game.cls != "gambling") out->words = arcade::classWords(game.cls);
+    // The installed core's size against the table's (stat only; nothing when Nano can't see it).
+    // Through Thimsy's names wrapper to the core it loads (cores/thimsy-real/), when it is installed.
+    if (safeName(ctx.core))
+        out->otherCore = arcade::madeForAnotherCore(arcade::installedArcadeCore(fullPath(env, kRaCores), ctx.core),
+                                                    hdr.soSize);
+    const std::string cls = arcade::drawingFor(game);
+    if (cls.empty()) {
+        out->tableOnly = true;
+    } else if (cat.drawing(cls)) {
+        *drawing = cls;
+    }
+    // A table-only game has no drawing: every control is named in words.
+    const Drawing* dr = out->tableOnly ? nullptr : cat.drawing(*drawing);
+    const bool neo = !out->tableOnly && *drawing == "neogeo";
+    auto has = [&](const std::string& a) { return dr && dr->find(a); };
+    static const char* const kPads[] = {"b", "a", "y", "x", "l", "r", "l2", "r2", "l3", "r3"};
+    auto isPad = [](const std::string& p) { return std::find(std::begin(kPads), std::end(kPads), p) != std::end(kPads); };
+    std::set<std::string> used;   // the driving panel's named controls, each once
+    // The driving panel's pedal or lever for a name ("Accelerator", "Brake", "Gear Shift"), "" none.
+    auto drivingAnchor = [&](const std::string& label) -> std::string {
+        if (*drawing != "driving") return std::string();
+        std::string a;
+        if (hasWord(label, {"accel", "gas"})) a = "pedal-gas";
+        else if (hasWord(label, {"brake"})) a = "pedal-brake";
+        else if (hasWord(label, {"gear", "shift"})) a = "btn-gear";
+        if (a.empty() || used.count(a) || !has(a)) return std::string();
+        used.insert(a);
+        return a;
+    };
+    // What each RetroPad button does (arcade::retroPadNames): a row without an anchor says it.
+    const std::map<std::string, std::string> padNames = arcade::retroPadNames(game, lay);
+    if (game.buttonsKnown) {
+        for (const char* p : kPads) (*map)[p] = std::string();
+        for (const auto& kv : lay.button) {
+            if (!isPad(kv.first)) continue;
+            const int k = kv.second;
+            const std::string label = arcade::gameLabel(game, k);
+            std::string anchor;
+            if (neo && k >= 1 && k <= 4) anchor = std::string("btn-") + (char)('a' + k - 1);
+            else if (*drawing == "driving") anchor = drivingAnchor(label);
+            else if (!neo) anchor = "btn-" + std::to_string(k);
+            if (!anchor.empty() && has(anchor)) {
+                (*map)[kv.first] = anchor;
+                if (!label.empty()) out->anchorNames[anchor] = label;
+            } else {
+                auto n = padNames.find(kv.first);
+                (*map)[kv.first] = n != padNames.end() ? n->second : "Button " + std::to_string(k);
+            }
+        }
+        (*map)["select"] = neo ? "btn-select" : "btn-coin";
+        (*map)["start"] = "btn-start";
+        for (const auto& kv : lay.macro) {
+            if (!isPad(kv.first)) continue;
+            // The Neo Geo's own Select button (FinalBurn Neo puts it on L3): the panel's Select, and
+            // RetroArch's Select is then the coin.
+            if (neo && kv.second == "Select" && has("btn-select")) {
+                (*map)[kv.first] = "btn-select";
+                (*map)["select"] = "Coin";
+                continue;
+            }
+            const std::string a = drivingAnchor(kv.second);
+            if (!a.empty()) {
+                (*map)[kv.first] = a;
+                out->anchorNames[a] = kv.second;
+                continue;
+            }
+            (*map)[kv.first] = kv.second;
+        }
+    }
+    for (const auto& kv : lay.extra) {
+        if (isPad(kv.first)) {
+            // MAME's pedals (R2 gas, L2 brake) on the driving panel's pedals.
+            const std::string a = (*map)[kv.first].empty() ? drivingAnchor(kv.second) : std::string();
+            if (!a.empty()) {
+                (*map)[kv.first] = a;
+                out->anchorNames[a] = kv.second;
+            } else if ((*map)[kv.first].empty()) {
+                (*map)[kv.first] = kv.second;
+            }
+        } else if (kv.first == "l_x" || kv.first == "l_y" || kv.first == "r_x" || kv.first == "r_y") {
+            std::string to = kv.second;
+            if (*drawing == "flight" && hasWord(kv.second, {"throttle"}) && has("throttle")) to = "throttle";
+            (*map)[kv.first + "+"] = to;
+            (*map)[kv.first + "-"] = to;
+        }
+    }
+    // The stick and d-pad on the class's own control.
+    auto aim = [&](const std::string& anchor, bool horizontal, bool vertical) {
+        for (const char* d : {"left", "right"}) (*map)[d] = horizontal ? anchor : std::string();
+        for (const char* d : {"up", "down"}) (*map)[d] = vertical ? anchor : std::string();
+        for (const char* a : {"l_x+", "l_x-"}) (*map)[a] = horizontal ? anchor : std::string();
+        for (const char* a : {"l_y+", "l_y-"}) (*map)[a] = vertical ? anchor : std::string();
+        (*map)["dpad"] = std::string();
+        (*map)["lstick"] = std::string();
+    };
+    if (*drawing == "dial" && has("dial")) aim("dial", true, false);
+    else if (*drawing == "trackball" && has("trackball")) aim("trackball", true, true);
+    else if (*drawing == "lightgun" && has("gun")) aim("gun", true, true);
+    else if (*drawing == "driving" && has("wheel")) aim("wheel", true, false);
+    if (out->tableOnly) {
+        static const char* const kDirWords[][2] = {{"up", "Up"}, {"down", "Down"}, {"left", "Left"}, {"right", "Right"}};
+        for (const auto& d : kDirWords) (*map)[d[0]] = d[1];
+        for (const char* a : {"l_x+", "l_x-", "l_y+", "l_y-"}) (*map)[a] = std::string();
+        (*map)["dpad"] = std::string();
+        (*map)["lstick"] = std::string();
+    }
+    if (*drawing == "twinstick" && has("stick-r")) {
+        for (const char* a : {"r_x+", "r_x-", "r_y+", "r_y-"}) map->erase(a);
+        (*map)["rstick"] = "stick-r";
+    }
+    // Anything the drawing lacks becomes words: a game button by its number, the coin by name.
+    for (auto& kv : *map) {
+        const std::string base = kv.second.substr(0, kv.second.find(':'));
+        if (base.empty() || has(base)) continue;
+        if (base.compare(0, 4, "btn-") == 0 && base.size() > 4 && isdigit((unsigned char)base[4]))
+            kv.second = "Button " + base.substr(4);
+        else if (base.size() == 5 && base.compare(0, 4, "btn-") == 0 && base[4] >= 'a' && base[4] <= 'd')
+            kv.second = std::string("Button ") + (char)toupper((unsigned char)base[4]);   // the Neo Geo's A-D
+        else if (base == "btn-coin" || base == "btn-select")   // RetroArch's Select inserts a coin
+            kv.second = "Coin";
+        else if (base == "btn-start")
+            kv.second = "Start";
+    }
+}
+
 }  // namespace
 
 ReadResult readRetroArch(const ReaderEnv& env, const Context& ctx, const Catalog& cat) {
@@ -570,14 +815,20 @@ ReadResult readRetroArch(const ReaderEnv& env, const Context& ctx, const Catalog
     const std::string romBase = ctx.romPath.empty() ? std::string() : stemOf(ctx.romPath);
     const std::string contentDir = ctx.romPath.empty() ? std::string() : baseOf(dirOf(ctx.romPath));
 
-    // Overrides: core, then content folder, then game; later keys win.
+    // Overrides: core, then content folder, then game; later keys win. deviceNote: the one that set
+    // the device type (input_libretro_device_p1), for an arcade game's badge.
+    std::string deviceNote;
     if (get(cfg, "auto_overrides_enable", "true") == "true" && safeName(lib)) {
         const std::string base = cfgDir + "/" + lib + "/";
-        if (overlay(env, base + lib + ".cfg", &cfg)) res.notes.push_back("Core override: " + lib + ".cfg");
-        if (safeName(contentDir) && overlay(env, base + contentDir + ".cfg", &cfg))
-            res.notes.push_back("Folder override: " + contentDir + ".cfg");
-        if (safeName(romBase) && overlay(env, base + romBase + ".cfg", &cfg))
-            res.notes.push_back("Game override: " + romBase + ".cfg");
+        auto layer = [&](const std::string& file, const std::string& note) {
+            const std::string before = get(cfg, "input_libretro_device_p1");
+            if (!overlay(env, base + file, &cfg)) return;
+            res.notes.push_back(note);
+            if (get(cfg, "input_libretro_device_p1") != before) deviceNote = note;
+        };
+        layer(lib + ".cfg", "Core override: " + lib + ".cfg");
+        if (safeName(contentDir)) layer(contentDir + ".cfg", "Folder override: " + contentDir + ".cfg");
+        if (safeName(romBase)) layer(romBase + ".cfg", "Game override: " + romBase + ".cfg");
     }
 
     std::string acDir = get(cfg, "joypad_autoconfig_dir");
@@ -600,11 +851,14 @@ ReadResult readRetroArch(const ReaderEnv& env, const Context& ctx, const Catalog
     // Remaps: the first of game, content folder, core; they don't stack.
     int remap[24];
     for (int s = 0; s < 24; s++) remap[s] = s;
+    // The device type in force: retroarch.cfg's, an override's, then a remap's.
     int device = 1;
+    parseInt(get(cfg, "input_libretro_device_p1", "1"), &device);
     int dpadMode = 0;
     parseInt(get(cfg, "input_player1_analog_dpad_mode", "0"), &dpadMode);
     std::string remapDir = get(cfg, "input_remapping_directory");
     if (remapDir.empty() || remapDir == "default") remapDir = cfgDir + "/remaps";
+    std::string remapPath, remapText;   // the effective remap file, "" none
     if (get(cfg, "auto_remaps_enable", "true") == "true" && safeName(lib)) {
         std::vector<std::pair<std::string, std::string>> tries;
         if (safeName(romBase)) tries.emplace_back(romBase, "Game remap: ");
@@ -622,6 +876,8 @@ ReadResult readRetroArch(const ReaderEnv& env, const Context& ctx, const Catalog
             parseInt(get(rmp, "input_libretro_device_p1"), &device);
             parseInt(get(rmp, "input_player1_analog_dpad_mode", std::to_string(dpadMode)), &dpadMode);
             res.notes.push_back(t.second + t.first + ".rmp");
+            remapPath = remapDir + "/" + lib + "/" + t.first + ".rmp";
+            remapText = text;
             break;
         }
     }
@@ -629,6 +885,7 @@ ReadResult readRetroArch(const ReaderEnv& env, const Context& ctx, const Catalog
     // The console: the core's table, its variants for this device, system and options.
     std::map<std::string, std::string> map;
     std::map<std::string, std::string> notes;
+    ArcadeFound arcadeFound;
     res.console = ctx.systemId;
     if (cm) {
         const std::string own = coreSystem(*cm, res.console);
@@ -655,7 +912,64 @@ ReadResult readRetroArch(const ReaderEnv& env, const Context& ctx, const Catalog
             if (!v.drawing.empty()) res.drawing = v.drawing;
             if (!v.note.empty()) res.notes.push_back(v.note);
         }
-        if (cm->perGame) res.notes.push_back("Per-game layout");
+        if (cm->perGame) {
+            // The game's own layer (arcade_controls_plan.md §7.2), then the badge's source first: the
+            // badge shows only the first note, which an override or remap note took before. MAME's
+            // own input settings, when they moved a button, then the remap file in effect: Thimsy's
+            // own (§6.2, its ownership record still matches) or the player's, then the table's.
+            arcadeLayer(env, ctx, cat, cfg, lib, device, get(opts, "mame_buttons_profiles") == "enabled", &map,
+                        &res.drawing, &arcadeFound);
+            std::vector<std::string> first;
+            if (!arcadeFound.cfgNote.empty()) first.push_back(arcadeFound.cfgNote);
+            if (!remapPath.empty())
+                first.push_back(env.ownedRemap && env.ownedRemap(remapPath, remapText, cfg) ? "Thimsy's layout for this game"
+                                                                                         : "From your remap file");
+            // No remap file, and the player's own device type from an override (Thimsy's Auto layout
+            // gives way to it, NanoArcadeRemap.h): that override first. From retroarch.cfg itself the
+            // badge's "From your RetroArch settings" already says it.
+            else if (device != 1 && !deviceNote.empty()) {
+                res.notes.erase(std::remove(res.notes.begin(), res.notes.end(), deviceNote), res.notes.end());
+                first.push_back(deviceNote);
+            }
+            first.push_back(arcadeFound.badge);
+            if (!arcadeFound.words.empty()) first.push_back(arcadeFound.words);
+            if (arcadeFound.otherCore) first.push_back("Made for an earlier version of this core");
+            res.notes.insert(res.notes.begin(), first.begin(), first.end());
+            res.headerNotes = arcadeFound.headerNotes;
+            res.arcade = true;
+            if (arcadeFound.tableOnly) res.tableOnly = true;
+            // FinalBurn Neo's service menu (§7.6): its Diagnostic Input option, default Hold Start
+            // (retro_common.cpp at 85c8923). MAME's Service and Test are keyboard keys (F2 is
+            // RetroArch's save state on the Cube): not shown (open question 7).
+            if (ctx.core == "fbneo" && arcadeFound.found) {
+                const std::string diag = get(opts, "fbneo-diagnostic-input", "Hold Start");
+                EmuHotkey hk;
+                hk.action = "Service menu";
+                std::string rest = diag;
+                if (rest.compare(0, 5, "Hold ") == 0) {
+                    hk.hold = true;
+                    rest = rest.substr(5);
+                }
+                static const std::pair<const char*, int> kIds[] = {{"Start", 3}, {"Select", 2}, {"A", 8}, {"B", 0},
+                                                                   {"L", 10}, {"R", 11}};
+                bool ok = diag != "None" && !diag.empty();
+                while (ok && !rest.empty()) {
+                    const size_t plus = rest.find(" + ");
+                    const std::string part = rest.substr(0, plus);
+                    rest = plus == std::string::npos ? std::string() : rest.substr(plus + 3);
+                    int id = -1;
+                    for (const auto& k : kIds)
+                        if (part == k.first) id = k.second;
+                    // The pad's button that sends this RetroPad button to the core, through the remap.
+                    Input in;
+                    for (int s = 0; s < 24 && id >= 0 && in.none(); s++)
+                        if (remap[s] == id && !phys[s].empty()) in = phys[s][0];
+                    if (in.none()) ok = false;
+                    else hk.chord.push_back(in);
+                }
+                if (ok && !hk.chord.empty()) res.hotkeys.push_back(hk);
+            }
+        }
     } else {
         // An unknown core: the RetroPad itself, drawn as the generic pad.
         res.drawing = "modern";
@@ -691,7 +1005,10 @@ ReadResult readRetroArch(const ReaderEnv& env, const Context& ctx, const Catalog
     }
 
     auto anchorLike = [](const std::string& v) {
-        static const char* const kPre[] = {"btn-", "dpad", "stick-", "c-", "key-", "rpad", "touch"};
+        // The arcade panels' controls (arcade_controls_plan.md §7.4) too: dial, trackball, gun, wheel,
+        // pedal-gas / pedal-brake, throttle.
+        static const char* const kPre[] = {"btn-", "dpad", "stick-", "c-", "key-", "rpad", "touch", "dial",
+                                           "trackball", "gun", "wheel", "pedal", "throttle"};
         for (const char* p : kPre) if (v.compare(0, strlen(p), p) == 0) return true;
         return false;
     };
@@ -710,6 +1027,12 @@ ReadResult readRetroArch(const ReaderEnv& env, const Context& ctx, const Catalog
         if (kv.second.empty() || kv.first == "dpad" || kv.first == "lstick" || kv.first == "rstick") continue;
         if (anchorLike(kv.second)) bindFor(&res.binds, kv.second);
         else bindFor(&res.binds, "", kv.second);
+    }
+    // An arcade game's own names for the drawing's buttons ("Weak Punch" on btn-1), set once every
+    // bind exists (bindFor tells binds apart by name too).
+    for (auto& b : res.binds) {
+        auto it = arcadeFound.anchorNames.find(b.id);
+        if (it != arcadeFound.anchorNames.end() && b.name.empty()) b.name = it->second;
     }
 
     // RetroArch's own hotkeys, with the hotkey-enable button held first.
@@ -743,6 +1066,13 @@ ReadResult readRetroArch(const ReaderEnv& env, const Context& ctx, const Catalog
                 hk.chord.push_back(phys[s][0]);
             }
             if (!hk.chord.empty()) res.hotkeys.push_back(hk);
+        } else if (combo == 7 && !phys[3].empty()) {
+            // Hold Start: what Nano sets while the hotkey combo is L3 + R3 (NanoHotkeys raComboSync).
+            EmuHotkey hk;
+            hk.action = "RetroArch menu";
+            hk.chord.push_back(phys[3][0]);
+            hk.hold = true;
+            res.hotkeys.push_back(hk);
         }
     }
     if (!acName.empty() && haveCfg) res.notes.push_back("Pad profile: " + acName);

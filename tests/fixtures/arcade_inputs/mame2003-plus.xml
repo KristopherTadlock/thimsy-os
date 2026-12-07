@@ -1,0 +1,27 @@
+<?xml version="1.0"?>
+<mame build="0.78">
+	<game name="sf2" sourcefile="cps1.c">
+		<description>Street Fighter II</description>
+		<input players="2" control="joy8way" buttons="6" coins="2"/>
+	</game>
+	<game name="sf2ua" sourcefile="cps1.c" cloneof="sf2" romof="sf2">
+		<description>Street Fighter II (clone)</description>
+		<input players="2" control="joy8way" buttons="6" coins="2"/>
+	</game>
+	<game name="kof98" sourcefile="neogeo.c" romof="neogeo">
+		<description>King of Fighters 98</description>
+		<input players="2" control="joy8way" buttons="4" coins="2"/>
+	</game>
+	<game name="1942" sourcefile="1942.c">
+		<description>1942</description>
+		<input players="2" control="joy8way" buttons="2" coins="2"/>
+	</game>
+	<game name="arkanoid" sourcefile="arkanoid.c">
+		<description>Arkanoid</description>
+		<input players="2" control="dial" buttons="1" coins="2"/>
+	</game>
+	<game name="nocoin" sourcefile="x.c">
+		<description>No coins</description>
+		<input players="1" control="joy8way" buttons="1"/>
+	</game>
+</mame>

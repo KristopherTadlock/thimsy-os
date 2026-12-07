@@ -111,19 +111,16 @@ TEST(HakuxSetup, FolderOf) {
     EXPECT_FALSE(folderOf(p, &f)) << p;
 }
 
-TEST(HakuxSetup, FolderTooLongToGrantIsLeftOut) {
+TEST(HakuxSetup, LongFolderNamesAndTheCubesCardAreGiven) {
+  // A grant too long for the command property goes in a file (sdUriCommand): none is left out.
   Folder f;
-  const std::string n32(32, 'a'), n33(33, 'a'), n30(30, 'b'), n31(31, 'b');
-  EXPECT_TRUE(folderOf("/data/media/0/ROMs/" + n32, &f));
-  EXPECT_FALSE(folderOf("/data/media/0/ROMs/" + n33, &f));
-  EXPECT_TRUE(folderOf("/storage/1A2B-3C4D/ROMs/" + n30, &f));
-  EXPECT_FALSE(folderOf("/storage/1A2B-3C4D/ROMs/" + n31, &f));
-  // Only that folder: the others are still given.
-  Drives d;
-  Settings s;
-  s.candidates = {"/data/media/0/ROMs/Microsoft_Xbox_Original_Games_Collection", "/data/media/0/ROMs/xbox"};
-  d.dirs = {s.candidates[0], s.candidates[1]};
-  EXPECT_EQ(std::vector<std::string>{kInternal}, uris(resolveFolders(s, {}, d.mounted(), d.exists())));
+  const std::string cube = "00000000-0000-0000-0000-000000000001", n64(64, 'a');
+  ASSERT_TRUE(folderOf("/storage/" + cube + "/ROMs/xbox", &f));
+  EXPECT_EQ((Folder{cube, "ROMs/xbox"}), f);
+  ASSERT_TRUE(folderOf("/mnt/media_rw/" + cube + "/roms/" + n64, &f));
+  EXPECT_EQ((Folder{cube, "ROMs/" + n64}), f);
+  ASSERT_TRUE(folderOf("/data/media/0/ROMs/Microsoft_Xbox_Original_Games_Collection", &f));
+  EXPECT_EQ((Folder{"primary", "ROMs/Microsoft_Xbox_Original_Games_Collection"}), f);
 }
 
 TEST(HakuxSetup, Uris) {

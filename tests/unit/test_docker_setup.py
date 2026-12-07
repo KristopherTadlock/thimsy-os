@@ -32,12 +32,16 @@ class DockerSetup(util.TestCase):
 
     def test_services(self):
         text = compose()
-        self.assertEqual(re.findall(r"^    build: (\S+)$", text, re.M), [".devcontainer", "tools/hakux"])
-        self.assertEqual(text.count('entrypoint: ["bash", ".devcontainer/as-owner.sh"]'), 2)
+        # arcadewrap (tools/arcade-core-wrap) builds in the hakuX image.
+        self.assertEqual(re.findall(r"^    build: (\S+)$", text, re.M), [".devcontainer", "tools/hakux", "tools/hakux"])
+        self.assertEqual(text.count('entrypoint: ["bash", ".devcontainer/as-owner.sh"]'), 3)
         self.assertEqual(devcontainer()["build"]["dockerfile"], "Dockerfile")
         self.assertIn("--privileged", devcontainer()["runArgs"])
         # The build loop-mounts images; hakux, unprivileged, needs SELinux labels off to read the checkout.
         build, hakux = text.split("\n  hakux:\n")
+        hakux, arcadewrap = hakux.split("\n  arcadewrap:\n")
+        self.assertIn('\n    security_opt: ["label=disable"]\n', arcadewrap)
+        self.assertIn("    image: thimsy-os-nano-hakux\n", arcadewrap)
         self.assertIn("\n    privileged: true\n", build)
         self.assertIn('\n    security_opt: ["label=disable"]\n', hakux)
         # docker stop gives the build time to clean up.

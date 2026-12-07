@@ -103,6 +103,7 @@ Scene sceneFor(const MapResult& r, const PadModel& pad) {
     }
     if (!r.notes.empty() && r.source != bmap::Source::kNotMapped)
         s.badge += (s.badge.empty() ? "" : " \xC2\xB7 ") + r.notes[0];
+    if (r.source != bmap::Source::kNotMapped) s.notes = r.headerNotes;
     if (r.ctx.kind == bmap::Context::kBrowser) s.consoleHeader = "Action";
     if (r.browserGreyed) {
         s.greyed = true;
@@ -130,6 +131,7 @@ void translateScene(Scene* s, const bmap::Translator& tr) {
     for (std::string* x : {&s->title, &s->subtitle, &s->badge, &s->hint, &s->controlsTitle, &s->hotkeysTitle,
                            &s->consoleHeader, &s->padHeader})
         t(*x);
+    for (auto& n : s->notes) t(n);
     for (auto& r : s->rows) { t(r.console); t(r.keys); }
     for (auto& h : s->hotkeys) { t(h.keys); t(h.action); }
     auto hint = [&](std::string& x) {
@@ -164,6 +166,8 @@ bool sceneFromJson(const std::string& json, Scene* out) {
     s.subtitle = v.getString("subtitle");
     s.badge = v.getString("badge");
     s.hint = v.getString("hint");
+    if (const njson::Value* n = v.find("notes"); n && n->isArray())
+        for (const auto& x : n->arr) if (x.isString() && !x.str.empty()) s.notes.push_back(x.str);
     s.drawing = v.getString("drawing");
     s.table = v.getBool("table");
     s.greyed = v.getBool("greyed");
@@ -669,6 +673,11 @@ bool doLayout(Font& f, const Scene& sc, const Assets& as, int w, int h, int px, 
     hy += addWrapped(f, &head, sc.title, m.title, Role::kTitle, m.pad, hy, iw - pageW, sc.rtl ? 2 : 0, false, nullptr);
     if (!sc.subtitle.empty()) hy += addWrapped(f, &head, sc.subtitle, m.small, Role::kSubtitle, m.pad, hy, iw, sc.rtl ? 2 : 0, false, nullptr);
     if (!sc.badge.empty()) hy += addWrapped(f, &head, sc.badge, m.small, Role::kBadge, m.pad, hy, iw, sc.rtl ? 2 : 0, false, nullptr);
+    if (!sc.notes.empty()) {
+        std::string line;
+        for (const auto& n : sc.notes) line += (line.empty() ? "" : " \xC2\xB7 ") + n;
+        hy += addWrapped(f, &head, line, m.small, Role::kHint, m.pad, hy, iw, sc.rtl ? 2 : 0, false, nullptr);
+    }
     if (!sc.hint.empty()) hy += addWrapped(f, &head, sc.hint, m.small, Role::kHint, m.pad, hy, iw, sc.rtl ? 2 : 0, false, nullptr);
     const int headerH = hy + m.pad / 2;
     std::string footText, footPaged;

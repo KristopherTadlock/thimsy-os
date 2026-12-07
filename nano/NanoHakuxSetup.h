@@ -45,9 +45,7 @@ struct Folder {
 };
 
 // A ROM folder path as the scanner lists it (/data/media/0, /sdcard, /storage/emulated/0,
-// /storage/<uuid> or /mnt/media_rw/<uuid>, then ROMs in any case and one folder). False for any other,
-// and for one whose grant is too long for the property it goes to system_server in (sdUriCommand), so
-// a long folder name leaves only that folder out.
+// /storage/<uuid> or /mnt/media_rw/<uuid>, then ROMs in any case and one folder). False for any other.
 bool folderOf(const std::string& path, Folder* out);
 // As Uri.toString() writes DocumentsContract.buildTreeDocumentUri's: the string hakuX compares with
 // its persisted grants. uriFolder reads one back (false: not one of Thimsy's kind).

@@ -25,6 +25,7 @@ const char* kList =
     "held 2560x1440@60 user\n"
     "active 2560x1440@60\n"
     "auto 1920x1080@60\n"
+    "native 3840x2160\n"
     "stored 2560x1440@60\n"
     "revert 2560x1440@60\n"
     "trial none\n"
@@ -90,15 +91,26 @@ TEST(MonitorMode, ReadsTheList) {
     EXPECT_EQ(l.active.text(), "2560x1440@60");
     EXPECT_EQ(l.autoMode.text(), "1920x1080@60");
     EXPECT_EQ(l.stored.text(), "2560x1440@60");
+    EXPECT_EQ(l.nativeWidth, 3840);
+    EXPECT_EQ(l.nativeHeight, 2160);
     ASSERT_EQ(l.modes.size(), 8u);
     EXPECT_EQ(l.modes.front().text(), "3840x2160@30");
     EXPECT_EQ(l.modes.back().text(), "1280x720@60");
 
-    ASSERT_TRUE(monmode::parseList("held 1920x1080@60 auto\nactive none\nauto 1920x1080@60\nstored none\n"
-                                   "trial none\nmode 1920x1080@60\n", &l));
+    ASSERT_TRUE(monmode::parseList("held 1920x1080@60 auto\nactive none\nauto 1920x1080@60\nnative none\n"
+                                   "stored none\ntrial none\nmode 1920x1080@60\n", &l));
     EXPECT_FALSE(l.active.valid());
     EXPECT_FALSE(l.stored.valid());
+    EXPECT_EQ(l.nativeWidth, 0);
+    EXPECT_EQ(l.nativeHeight, 0);
     EXPECT_EQ(l.modes.size(), 1u);
+    // A framework without the native line, or a garbled one: no native size.
+    for (const char* line : {"", "native 2560\n", "native 2560x\n", "native x1440\n", "native 2560x1440@60\n",
+                             "native 0x1440\n", "native -2560x1440\n"}) {
+        ASSERT_TRUE(monmode::parseList(std::string("held 1920x1080@60 auto\n") + line, &l)) << line;
+        EXPECT_EQ(l.nativeWidth, 0) << line;
+        EXPECT_EQ(l.nativeHeight, 0) << line;
+    }
 
     monmode::List keep = l;
     EXPECT_FALSE(monmode::parseList("", &l));
@@ -127,33 +139,162 @@ TEST(MonitorMode, HidesSlowModesInDualScreen) {
                                               "1920x1080@50", "1280x720@60"}));
 }
 
-TEST(MonitorMode, OffersEachSizeOnce) {
+TEST(MonitorMode, OffersOneListOfModes) {
     monmode::List l;
     ASSERT_TRUE(monmode::parseList(kList, &l));
-    // At 60 Hz: every size at 60 Hz, 4K at the only rate it has.
-    EXPECT_EQ(texts(monmode::sizeChoices(l.modes, mode("1920x1080@60"))),
-              (std::vector<std::string>{"3840x2160@30", "2560x1440@60", "1920x1080@60", "1280x720@60"}));
-    // At 120 Hz: 1080p keeps 120; the other sizes don't have it and take the rate nearest 60.
-    EXPECT_EQ(texts(monmode::sizeChoices(l.modes, mode("1920x1080@120"))),
-              (std::vector<std::string>{"3840x2160@30", "2560x1440@60", "1920x1080@120", "1280x720@60"}));
-    // No current mode: the rate nearest 60 Hz (60 rather than 59.94).
-    EXPECT_EQ(texts(monmode::sizeChoices(l.modes, monmode::Mode())),
-              (std::vector<std::string>{"3840x2160@30", "2560x1440@60", "1920x1080@60", "1280x720@60"}));
-    // Two rates as near to 60: the higher.
-    const std::vector<monmode::Mode> tie = {mode("1920x1080@50"), mode("1920x1080@70")};
-    EXPECT_EQ(texts(monmode::sizeChoices(tie, monmode::Mode())), (std::vector<std::string>{"1920x1080@70"}));
-    EXPECT_TRUE(monmode::sizeChoices({}, mode("1920x1080@60")).empty());
+    const monmode::Mode none;
+    // Each entry the monitor has, highest first; 1080p at 60 rather than 59.94; never 1080p at 50 or 24.
+    EXPECT_EQ(texts(monmode::entryChoices(l.modes, none)),
+              (std::vector<std::string>{"3840x2160@30", "2560x1440@60", "1920x1080@120", "1920x1080@60",
+                                        "1280x720@60"}));
+    // The Y420 driver's modes, in list order (largest first, then the higher rate).
+    const std::vector<monmode::Mode> y420 = {mode("3840x2160@60"), mode("3840x2160@30"), mode("2560x1440@59.93"),
+                                             mode("1920x1080@120"), mode("1920x1080@60"), mode("1280x720@60")};
+    const auto all = monmode::entryChoices(y420, none);
+    EXPECT_EQ(texts(all), (std::vector<std::string>{"3840x2160@60", "3840x2160@30", "2560x1440@59.93",
+                                                    "1920x1080@120", "1920x1080@60", "1280x720@60"}));
+    std::vector<std::string> labels;
+    for (const auto& m : all) labels.push_back(monmode::entryLabel(m));
+    EXPECT_EQ(labels, (std::vector<std::string>{"4K60 (4:2:0)", "4K30", "2560 x 1440", "1080p 120Hz", "1920 x 1080",
+                                                "1280 x 720"}));
+    // In the entries' order whatever the list's.
+    EXPECT_EQ(texts(monmode::entryChoices({mode("1280x720@60"), mode("1920x1080@60"), mode("3840x2160@60")}, none)),
+              (std::vector<std::string>{"3840x2160@60", "1920x1080@60", "1280x720@60"}));
+    // Rates within 1 Hz: 29.97, 59.94 and 119.88 count; the nearest of two.
+    EXPECT_EQ(texts(monmode::entryChoices({mode("3840x2160@29.97"), mode("1920x1080@119.88"),
+                                           mode("1920x1080@59.94"), mode("1280x720@59.5"), mode("1280x720@60.2")},
+                                          none)),
+              (std::vector<std::string>{"3840x2160@29.97", "1920x1080@119.88", "1920x1080@59.94", "1280x720@60.2"}));
+    // Modes that are no entry's: none offered.
+    const std::vector<monmode::Mode> others = {mode("1920x1080@50"), mode("1920x1080@24"), mode("1920x1200@60"),
+                                               mode("4096x2160@60"), mode("3840x2160@50"), mode("1280x720@50"),
+                                               mode("2560x1440@75"), mode("640x480@60")};
+    EXPECT_TRUE(monmode::entryChoices(others, none).empty());
+    EXPECT_TRUE(monmode::entryChoices({}, none).empty());
+    EXPECT_TRUE(monmode::entryChoices({}, mode("1920x1080@50")).empty());   // kept, but not offered
 }
 
-TEST(MonitorMode, OffersTheRatesOfTheCurrentSize) {
+TEST(MonitorMode, OffersTheKeptMode) {
     monmode::List l;
     ASSERT_TRUE(monmode::parseList(kList, &l));
-    const auto rates = monmode::rateChoices(l.modes, mode("1920x1080@60"));
-    EXPECT_EQ(texts(rates), (std::vector<std::string>{"1920x1080@120", "1920x1080@60", "1920x1080@59.94",
-                                                      "1920x1080@50", "1920x1080@24"}));
-    EXPECT_EQ(monmode::indexOf(rates, mode("1920x1080@60"), false), 1);
-    EXPECT_EQ(monmode::indexOf(rates, mode("1920x1080@24"), false), 4);
-    EXPECT_EQ(monmode::indexOf(rates, mode("1920x1080@100"), false), -1);
-    EXPECT_EQ(monmode::indexOf(monmode::sizeChoices(l.modes, mode("1920x1080@60")), mode("1920x1080@24"), true), 2);
-    EXPECT_TRUE(monmode::rateChoices(l.modes, monmode::Mode()).empty());
+    // A kept mode that is no entry's (1080p at 50 Hz from an earlier build's Refresh Rate) is a choice
+    // of its own, in its place: after 1080p at 60 Hz, before 720p.
+    EXPECT_EQ(texts(monmode::entryChoices(l.modes, mode("1920x1080@50"))),
+              (std::vector<std::string>{"3840x2160@30", "2560x1440@60", "1920x1080@120", "1920x1080@60",
+                                        "1920x1080@50", "1280x720@60"}));
+    EXPECT_EQ(texts(monmode::entryChoices(l.modes, mode("1920x1080@24"))),
+              (std::vector<std::string>{"3840x2160@30", "2560x1440@60", "1920x1080@120", "1920x1080@60",
+                                        "1920x1080@24", "1280x720@60"}));
+    // Wider at 1080 lines comes before 1920 x 1080; the largest first.
+    EXPECT_EQ(texts(monmode::entryChoices({mode("2560x1080@60"), mode("1920x1080@60")}, mode("2560x1080@60"))),
+              (std::vector<std::string>{"2560x1080@60", "1920x1080@60"}));
+    EXPECT_EQ(texts(monmode::entryChoices({mode("1920x1080@60"), mode("3840x2160@50")}, mode("3840x2160@50"))),
+              (std::vector<std::string>{"3840x2160@50", "1920x1080@60"}));
+    EXPECT_EQ(texts(monmode::entryChoices({mode("640x480@60")}, mode("640x480@60"))),
+              (std::vector<std::string>{"640x480@60"}));
+    // A kept mode that is an entry's is that entry's choice, though another rate is nearer the entry's.
+    EXPECT_EQ(texts(monmode::entryChoices({mode("1920x1080@60"), mode("1920x1080@59.4")}, mode("1920x1080@59.4"))),
+              (std::vector<std::string>{"1920x1080@59.4"}));
+    EXPECT_EQ(texts(monmode::entryChoices(l.modes, mode("1920x1080@59.94"))),
+              (std::vector<std::string>{"3840x2160@30", "2560x1440@60", "1920x1080@120", "1920x1080@59.94",
+                                        "1280x720@60"}));
+    // An entry kept: the list as without one.
+    EXPECT_EQ(texts(monmode::entryChoices(l.modes, mode("2560x1440@60"))),
+              texts(monmode::entryChoices(l.modes, monmode::Mode())));
+}
+
+TEST(MonitorMode, LabelsTheEntries) {
+    EXPECT_EQ(monmode::entryLabel(mode("3840x2160@60")), "4K60 (4:2:0)");
+    EXPECT_EQ(monmode::entryLabel(mode("3840x2160@59.94")), "4K60 (4:2:0)");
+    EXPECT_EQ(monmode::entryLabel(mode("3840x2160@30")), "4K30");
+    EXPECT_EQ(monmode::entryLabel(mode("2560x1440@59.93")), "2560 x 1440");
+    EXPECT_EQ(monmode::entryLabel(mode("1920x1080@120")), "1080p 120Hz");
+    EXPECT_EQ(monmode::entryLabel(mode("1920x1080@60")), "1920 x 1080");
+    EXPECT_EQ(monmode::entryLabel(mode("1280x720@60")), "1280 x 720");
+    for (const char* none : {"1920x1080@50", "1920x1080@24", "1920x1080@100", "3840x2160@50", "2560x1440@30",
+                             "2560x1080@60", "1280x720@50"})
+        EXPECT_EQ(monmode::entryLabel(mode(none)), "") << none;
+    EXPECT_EQ(monmode::entryLabel(monmode::Mode()), "");
+}
+
+TEST(MonitorMode, FindsTheChoiceTheMonitorRunsAt) {
+    monmode::List l;
+    ASSERT_TRUE(monmode::parseList(kList, &l));
+    const auto choices = monmode::entryChoices(l.modes, monmode::Mode());
+    EXPECT_EQ(monmode::indexOf(choices, mode("2560x1440@60"), false), 1);
+    EXPECT_EQ(monmode::indexOf(choices, mode("1920x1080@120"), false), 2);
+    EXPECT_EQ(monmode::indexOf(choices, mode("1920x1080@59.94"), false), 3);   // as 60, within 0.5 Hz
+    EXPECT_EQ(monmode::indexOf(choices, mode("1920x1080@50"), false), -1);     // no entry, and not kept
+    EXPECT_EQ(monmode::indexOf(choices, mode("1920x1080@24"), true), 2);
+    EXPECT_EQ(monmode::indexOf(choices, monmode::Mode(), false), -1);
+    // Kept, so the cursor starts on it (and X there changes nothing): 1080p at 50 Hz, or 59.4 next to 60.
+    EXPECT_EQ(monmode::indexOf(monmode::entryChoices(l.modes, mode("1920x1080@50")), mode("1920x1080@50"), false), 4);
+    const monmode::Mode odd = mode("1920x1080@59.4");
+    EXPECT_EQ(monmode::indexOf(monmode::entryChoices({mode("1920x1080@60"), odd}, odd), odd, false), 0);
+}
+
+TEST(MonitorMode, MarksTheNativeChoice) {
+    monmode::List l;
+    ASSERT_TRUE(monmode::parseList(kList, &l));
+    const auto choices = monmode::entryChoices(l.modes, monmode::Mode());   // 4K30, 1440p, 1080p120, 1080p, 720p
+    EXPECT_EQ(monmode::nativeIndex(choices, 3840, 2160), 0);
+    EXPECT_EQ(monmode::nativeIndex(choices, 2560, 1440), 1);
+    EXPECT_EQ(monmode::nativeIndex(choices, 1920, 1080), 3);   // 60 Hz, not 120 Hz: one mark only
+    EXPECT_EQ(monmode::nativeIndex(choices, 1280, 720), 4);
+    EXPECT_EQ(monmode::nativeIndex(choices, 1920, 1200), -1);  // no entry at that size
+    EXPECT_EQ(monmode::nativeIndex(choices, 0, 0), -1);        // unknown
+    // A 4K TV with both 4K entries: 4K60 (4:2:0), the one nearest 60 Hz.
+    const auto tv = monmode::entryChoices({mode("3840x2160@60"), mode("3840x2160@30"), mode("1920x1080@60")},
+                                          monmode::Mode());
+    EXPECT_EQ(monmode::nativeIndex(tv, 3840, 2160), 0);
+    EXPECT_EQ(monmode::nativeIndex({mode("3840x2160@30"), mode("3840x2160@60")}, 3840, 2160), 1);
+    EXPECT_EQ(monmode::nativeIndex({mode("1920x1080@60"), mode("1920x1080@59.94")}, 1920, 1080), 0);   // the first
+    EXPECT_EQ(monmode::nativeIndex({}, 1920, 1080), -1);
+}
+
+// res1440row (build 44): Auto's row names the mode Auto runs at, so that entry is not listed again.
+TEST(MonitorMode, ListsAutosModeOnce) {
+    const monmode::Mode none;
+    int native = 99;
+    // A 1440p monitor: "Auto (2560 x 1440)", then 1920 x 1080 and 1280 x 720; the native entry was
+    // Auto's, so no row says "(native)".
+    const auto qhd = monmode::entryChoices({mode("2560x1440@60"), mode("1920x1080@60"), mode("1280x720@60")}, none);
+    ASSERT_EQ(monmode::nativeIndex(qhd, 2560, 1440), 0);
+    EXPECT_EQ(texts(monmode::withoutAuto(qhd, mode("2560x1440@60"), 0, &native)),
+              (std::vector<std::string>{"1920x1080@60", "1280x720@60"}));
+    EXPECT_EQ(native, -1);
+    // Auto within half a hertz of the entry is the same mode.
+    EXPECT_EQ(texts(monmode::withoutAuto(qhd, mode("2560x1440@59.95"), 0, &native)),
+              (std::vector<std::string>{"1920x1080@60", "1280x720@60"}));
+    // A 4K TV: Auto runs 1080p60, so 1920 x 1080 goes; 4K30 keeps "(native)" (this list has no 4K60).
+    monmode::List l;
+    ASSERT_TRUE(monmode::parseList(kList, &l));
+    const auto tv = monmode::entryChoices(l.modes, none);   // 4K30, 1440p, 1080p120, 1080p, 720p
+    EXPECT_EQ(texts(monmode::withoutAuto(tv, l.autoMode, 0, &native)),
+              (std::vector<std::string>{"3840x2160@30", "2560x1440@60", "1920x1080@120", "1280x720@60"}));
+    EXPECT_EQ(native, 0);
+    // A mark after Auto's entry moves up one.
+    monmode::withoutAuto(tv, mode("2560x1440@60"), 4, &native);
+    EXPECT_EQ(native, 3);
+    // A 1080p 120 Hz monitor: Auto runs 1080p60; the mark does not move to 1080p 120Hz.
+    const auto fast = monmode::entryChoices({mode("1920x1080@120"), mode("1920x1080@60")}, none);
+    ASSERT_EQ(monmode::nativeIndex(fast, 1920, 1080), 1);
+    EXPECT_EQ(texts(monmode::withoutAuto(fast, mode("1920x1080@60"), 1, &native)),
+              (std::vector<std::string>{"1920x1080@120"}));
+    EXPECT_EQ(native, -1);
+    // No Auto mode (an older framework), or one not offered (below 50 Hz in Dual Screen): all stay.
+    EXPECT_EQ(texts(monmode::withoutAuto(tv, none, 2, &native)), texts(tv));
+    EXPECT_EQ(native, 2);
+    EXPECT_EQ(texts(monmode::withoutAuto(tv, mode("1920x1080@24"), -1, &native)), texts(tv));
+    EXPECT_EQ(native, -1);
+    // A kept mode that is Auto's is left out too: the cursor starts on Auto (indexOf finds none).
+    const auto kept = monmode::entryChoices(l.modes, l.held);   // held 2560x1440@60 user
+    const auto rows = monmode::withoutAuto(kept, mode("2560x1440@60"), -1, &native);
+    EXPECT_EQ(monmode::indexOf(rows, l.held, false), -1);
+    // A kept mode that is no entry's and is Auto's (1080p at 50 Hz): listed once, as Auto.
+    const auto odd = monmode::entryChoices(l.modes, mode("1920x1080@50"));
+    EXPECT_EQ(monmode::indexOf(odd, mode("1920x1080@50"), false), 4);
+    EXPECT_EQ(monmode::indexOf(monmode::withoutAuto(odd, mode("1920x1080@50"), -1, &native), mode("1920x1080@50"), false),
+              -1);
+    EXPECT_TRUE(monmode::withoutAuto({}, mode("1920x1080@60"), -1, &native).empty());
 }

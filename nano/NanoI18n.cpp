@@ -5,6 +5,7 @@
 #include <cctype>
 #include <cstdio>
 #include <cstring>
+#include <algorithm>
 #include <atomic>
 #include <map>
 #include <memory>
@@ -58,12 +59,33 @@ static std::string conversions(const std::string& s, bool spaceFlag) {
     return out;
 }
 
+// conversions() of a format whose every conversion is numbered ("%2$s"), in sorted order, so a
+// translation may give them in its own order; any other list as it is.
+static std::string orderFree(const std::string& conv) {
+    std::vector<std::string> parts;
+    for (size_t i = 0; i < conv.size();) {
+        const size_t sp = conv.find(' ', i);
+        parts.push_back(conv.substr(i, sp - i));
+        i = sp == std::string::npos ? conv.size() : sp + 1;
+    }
+    for (const auto& p : parts) {
+        size_t j = 1;
+        while (j < p.size() && isdigit((unsigned char)p[j])) j++;
+        if (j == 1 || j >= p.size() || p[j] != '$') return conv;
+    }
+    std::sort(parts.begin(), parts.end());
+    std::string out;
+    for (const auto& p : parts) out += p + ' ';
+    return out;
+}
+
 // A translation of a format (a key with conversions) must have exactly its conversions, the
-// space-flag kind ("% d") counted too; a key without any is plain text, where "50 % de" is literal.
+// space-flag kind ("% d") counted too, in the same order unless every one is numbered; a key
+// without any is plain text, where "50 % de" is literal.
 bool i18nFormatSafe(const std::string& key, const std::string& value) {
-    const std::string k = conversions(key, false);
-    if (k != conversions(value, false)) return false;
-    return k.empty() || conversions(key, true) == conversions(value, true);
+    const std::string k = orderFree(conversions(key, false));
+    if (k != orderFree(conversions(value, false))) return false;
+    return k.empty() || orderFree(conversions(key, true)) == orderFree(conversions(value, true));
 }
 
 static std::unique_ptr<const I18nMap> buildMap(const std::string& text) {

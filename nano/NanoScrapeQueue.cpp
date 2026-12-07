@@ -308,6 +308,7 @@ static std::string serializeQueue(const Queue& q) {
         o.set("tgdb") = njson::Value::makeNumber(j.plat.tgdb);
         o.set("box") = njson::Value::makeBool(j.wantBox);
         o.set("fan") = njson::Value::makeBool(j.wantFan);
+        if (j.needMeta) o.set("needMeta") = njson::Value::makeBool(true);
         njson::Value extras = njson::Value::makeArray();
         for (const auto& x : j.extras) {
             njson::Value e = njson::Value::makeObject();
@@ -353,6 +354,7 @@ static bool parseQueue(const std::string& text, Queue* q) {
         j.plat.tgdb = o.getInt("tgdb", -1);
         j.wantBox = o.getBool("box", true);
         j.wantFan = o.getBool("fan", true);
+        j.needMeta = o.getBool("needMeta", false);
         if (const njson::Value* extras = o.find("extras"); extras && extras->isArray()) {
             for (const auto& e : extras->arr) {
                 const int type = e.getInt("type", -1);
@@ -447,6 +449,14 @@ std::string resultLine(const Result& r) {
     if (r.force) o.set("force") = njson::Value::makeBool(true);
     if (r.extrasMissing) o.set("xmiss") = njson::Value::makeNumber(r.extrasMissing);
     if (!r.extrasWritten.empty()) o.set("xwritten") = stringArray(r.extrasWritten);
+    if (r.artOnly) o.set("artonly") = njson::Value::makeBool(true);
+    if (r.matched) o.set("matched") = njson::Value::makeBool(true);
+    if (r.notFound) {
+        o.set("nf") = njson::Value::makeBool(true);
+        put("nfq", r.query);
+        if (r.plat) o.set("nfplat") = njson::Value::makeNumber(r.plat);
+        put("nffile", r.file);
+    }
     return njson::serialize(o, false);
 }
 
@@ -473,6 +483,12 @@ bool parseResultLine(const std::string& line, Result* r) {
     r->force = o.getBool("force");
     r->extrasMissing = o.getInt("xmiss");
     r->extrasWritten = readStringArray(o, "xwritten");
+    r->artOnly = o.getBool("artonly");
+    r->matched = o.getBool("matched");
+    r->notFound = o.getBool("nf");
+    r->query = o.getString("nfq");
+    r->plat = o.getInt("nfplat");
+    r->file = o.getString("nffile");
     return !r->rom.empty();
 }
 
@@ -534,6 +550,12 @@ bool isAndroidGamesIcon(const std::string& path) {
     const ssize_t n = pread(fd, head, at + len, 0);
     close(fd);
     return n == (ssize_t)(at + len) && memcmp(head + at, kMark, len) == 0;
+}
+
+std::string romStamp(const std::string& path) {
+    struct stat st;
+    if (path.empty() || stat(path.c_str(), &st) != 0) return std::string();
+    return std::to_string((long long)st.st_size) + "-" + std::to_string((long long)st.st_mtime);
 }
 
 int scrapeThreadCap() {

@@ -41,6 +41,7 @@
 #include <cstring>
 #include <thread>
 
+#include "NanoArcadeRemap.h"
 #include "NanoButtonMap.h"
 #include "NanoButtonMapArt.h"
 #include "NanoButtonMapNav.h"
@@ -50,6 +51,7 @@
 #include "NanoI18n.h"
 #include "NanoMenuStrings.h"
 #include "NanoMenuUtils.h"
+#include "NanoOwnedFiles.h"
 
 namespace android {
 
@@ -80,6 +82,24 @@ bmap::DeviceId deviceOfFd(int fd) {
 }
 
 
+// The pads connected now (evdev devices with gamepad buttons, not touch panels), for the arcade
+// panel's players' note.
+std::vector<bmap::DeviceId> connectedGamepads() {
+    std::vector<bmap::DeviceId> out;
+    for (int i = 0; i < 64; i++) {
+        const std::string path = "/dev/input/event" + std::to_string(i);
+        const int fd = open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+        if (fd < 0) continue;
+        constexpr size_t kBits = 8 * sizeof(unsigned long);
+        unsigned long keys[(KEY_MAX + kBits) / kBits] = {};
+        auto has = [&](int b) { return ((keys[b / kBits] >> (b % kBits)) & 1UL) != 0; };
+        if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(keys)), keys) >= 0 && has(BTN_SOUTH) && !has(BTN_TOUCH))
+            out.push_back(deviceOfFd(fd));
+        close(fd);
+    }
+    return out;
+}
+
 const std::vector<bmap::PadSpec>& padSpecs() {
     static const std::vector<bmap::PadSpec> specs =
         bmap::loadPadSpecsFrom(firstDir({"/data/system/nano_xmb/buttonmap", "/system/etc/nano_xmb/buttonmap"}, "pads.json"));
@@ -104,6 +124,7 @@ struct NanoBmapUi {
     bool overApp = false;            // raised over an app for the map alone: closing resumes the app
     bool catLoaded = false;
     bmap::Catalog cat;
+    std::string arcadeDir;           // the arcade cores' per-game tables (ReaderEnv::arcadeDir)
     bmap::PadModel pad;              // the pad in hand, as the emulator sees it (the labels)
     bmap::MapResult result;
     bmart::Scene scene;
@@ -149,7 +170,14 @@ static bool bmapBuild(NanoBmapUi* ui, const bmap::Context& ctx, const bmap::Devi
     env.dev = dev;
     env.prop = [](const std::string& k) { return prop(k); };
     env.raConfig = raCfg;
+    env.arcadeDir = ui->arcadeDir;
+    // Thimsy's own arcade remaps (NanoArcadeRemap.h) by their records in the ownership sidecar, also
+    // as RetroArch saved them again on exit.
+    env.ownedRemap = [](const std::string& path, const std::string& text, const std::map<std::string, std::string>& settings) {
+        return nanoarcade::ownsRemap(nanoowned::kOwnedFile, path, text, settings);
+    };
     ui->gp = gamepadState();
+    env.players = bmap::playersFrom(connectedGamepads(), ui->gp);
     ui->pad = padFor(dev, ui->gp);
     ui->result = bmap::build(env, ctx, ui->pad, ui->cat);
     if (ctx.kind == bmap::Context::kBrowser) {
@@ -215,6 +243,7 @@ static void bmapLoadAssets(NanoBmapUi* ui) {
     const std::string art = firstDir({"/data/system/nano_xmb/controllers", "/system/etc/nano_xmb/controllers"}, "controllers.json");
     const std::string data = firstDir({"/data/system/nano_xmb/buttonmap", "/system/etc/nano_xmb/buttonmap"}, "retropad.json");
     if (!bmap::loadCatalogFrom(art, data, &ui->cat)) ALOGW("buttonmap: no controller catalogue in %s", art.c_str());
+    ui->arcadeDir = firstDir({"/data/system/nano_xmb/buttonmap/arcade", "/system/etc/nano_xmb/buttonmap/arcade"}, "mame.tsv");
     ui->assets.artDir = art;
     ui->assets.catalog = &ui->cat;
     // Nano's own face chain (openFontFaces): the theme font, PS3 Rodin, then the script fallbacks.
@@ -405,8 +434,8 @@ bool NanoMenu::bmapChordKey(int fd, int code, int value) {
         return true;
     }
     const bool overGame = mOverlayMode && mOverlayShown && !mOverlayWallpaper;
-    const bool startSelect = !(mAnbernicHeld && anbernicPhysicallyDown());
-    if (startSelect && overGame) return false;   // Start + Select + bottom is the game's over a game
+    const bool notAnbernic = !(mAnbernicHeld && anbernicPhysicallyDown());   // a pair's chord, not Anbernic's
+    if (notAnbernic && overGame) return false;   // the hotkey combo + bottom is the game's over a game
     if (!mBmap) mBmap = std::make_shared<NanoBmapUi>();
     NanoBmapUi* ui = mBmap.get();
     bmapLoadAssets(ui);
@@ -418,7 +447,7 @@ bool NanoMenu::bmapChordKey(int fd, int code, int value) {
         in = overAppInputs(mOverlayPausedPkg, raCfg, &NanoMenu::rawStoragePath);
     } else {
         in = bmap::menuContextInputs(bmapMenuFocus(),
-                                     startSelect ? bmap::Trigger::kStartSelectSouth : bmap::Trigger::kFunctionSouth);
+                                     notAnbernic ? bmap::Trigger::kComboSouth : bmap::Trigger::kFunctionSouth);
     }
     in.browserPkgs = prop("persist.gammaos.gamepad.browser_pkgs");
     in.profiles = profileRefs(profiles);
@@ -495,9 +524,9 @@ bool NanoMenu::bmapKey(int fd, int type, int code, int value) {
     if (isTouchCode(type, code)) return false;
     if (type == EV_KEY && value == 0) {
         ui->swallowUp.erase(code);   // released while open: nothing left to drop
-        // Start + Select + the bottom button opened it, or Back was held for a chord: their releases
-        // end here, so the held state they set must not outlive the map.
-        if (code == BTN_START || code == BTN_SELECT) mSsHeld[code == BTN_START ? 0 : 1] = false;
+        // Start + Select or the hotkey combo + the bottom button opened it, or Back was held for a
+        // chord: their releases end here, so the held state they set must not outlive the map.
+        if (hkcombo::indexOfLinux(code) >= 0) mPairHeld[hkcombo::indexOfLinux(code)] = false;
         else if (code == KEY_BACK) mBackHeld = false;
     }
     if (type == EV_KEY && (code == KEY_POWER || code == KEY_VOLUMEUP || code == KEY_VOLUMEDOWN)) return false;

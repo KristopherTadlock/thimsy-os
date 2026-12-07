@@ -61,6 +61,73 @@ TEST(EmuSync, Paths) {
     }
 }
 
+// GAMMAOS (Thimsy): Nano's links to a card name its own mount when the emulators can write there.
+TEST(EmuSync, CardPathForms) {
+    const std::string id = "00000000-0000-0000-0000-000000000001";   // the Cube's card
+    EXPECT_EQ(id, emusync::cardVolume("/storage/" + id + "/emulator_config/hakux/native"));
+    EXPECT_EQ(id, emusync::cardVolume("/mnt/media_rw/" + id + "/emulator_config/hakux/native"));
+    EXPECT_EQ("1A2B-3C4D", emusync::cardVolume("/storage/1A2B-3C4D"));
+    EXPECT_EQ("", emusync::cardVolume("/storage/emulated/0/emulator_config"));
+    EXPECT_EQ("", emusync::cardVolume("/storage/self/primary"));
+    EXPECT_EQ("", emusync::cardVolume("/mnt/media_rw/odd_vol/emulator_config"));
+    EXPECT_EQ("", emusync::cardVolume("/data/media/0/emulator_config"));
+    EXPECT_EQ("", emusync::cardVolume("/storage/1A2B-3C4Dx/emulator_config"));
+
+    EXPECT_EQ("/storage/1A2B-3C4D/emulator_config/dolphin/GC",
+              emusync::storageForm("/mnt/media_rw/1A2B-3C4D/emulator_config/dolphin/GC"));
+    EXPECT_EQ("/storage/1A2B-3C4D", emusync::storageForm("/mnt/media_rw/1A2B-3C4D"));
+    EXPECT_EQ("/storage/1A2B-3C4D/x", emusync::storageForm("/storage/1A2B-3C4D/x"));
+    EXPECT_EQ("/mnt/media_rw/odd_vol/x", emusync::storageForm("/mnt/media_rw/odd_vol/x"));
+    EXPECT_EQ("/data/media/0/x", emusync::storageForm("/data/media/0/x"));
+
+    EXPECT_EQ("/mnt/media_rw/1A2B-3C4D/emulator_config/hakux/native",
+              emusync::linkForm("/storage/1A2B-3C4D/emulator_config/hakux/native", true));
+    EXPECT_EQ("/mnt/media_rw/1A2B-3C4D/emulator_config/hakux/native",
+              emusync::linkForm("/mnt/media_rw/1A2B-3C4D/emulator_config/hakux/native", true));
+    EXPECT_EQ("/storage/1A2B-3C4D/emulator_config/hakux/native",
+              emusync::linkForm("/mnt/media_rw/1A2B-3C4D/emulator_config/hakux/native", false));
+    EXPECT_EQ("/storage/1A2B-3C4D/emulator_config/hakux/native",
+              emusync::linkForm("/storage/1A2B-3C4D/emulator_config/hakux/native", false));
+    EXPECT_EQ("/storage/emulated/0/x", emusync::linkForm("/storage/emulated/0/x", true));   // internal storage: as it is
+    EXPECT_EQ("/data/data/a/x", emusync::linkForm("/data/data/a/x", true));
+}
+
+// Per package (review44 round 2): a hakuX or Dolphin system_server gives no card groups (an update
+// signed with another key, owner decision rr1-16) would get EACCES at the card's own mount, with no
+// fallback to FUSE, so its links name /storage/<id>, on a card that allows the direct form too.
+TEST(EmuSync, LinkFormPerPackage) {
+    const std::string st = "/storage/1A2B-3C4D/emulator_config/hakux/native";
+    const std::string rw = "/mnt/media_rw/1A2B-3C4D/emulator_config/hakux/native";
+    EXPECT_EQ(1, emusync::cardGroupsFrom("1"));
+    EXPECT_EQ(0, emusync::cardGroupsFrom("0"));
+    EXPECT_EQ(-1, emusync::cardGroupsFrom(""));
+    EXPECT_EQ(-1, emusync::cardGroupsFrom("yes"));
+    EXPECT_EQ(std::string("sys.gammaos.card_groups."), emusync::kCardGroupsProp);
+    // The shipped, signature-matched app on a card that allows it: the card's own mount.
+    EXPECT_EQ(rw, emusync::linkFormFor(st, true, 1));
+    EXPECT_EQ(rw, emusync::linkFormFor(rw, true, 1, st));
+    // Without the groups: /storage, a link there already rewritten.
+    EXPECT_EQ(st, emusync::linkFormFor(st, true, 0));
+    EXPECT_EQ(st, emusync::linkFormFor(rw, true, 0, rw));
+    // A card that does not allow it: /storage whatever the package.
+    EXPECT_EQ(st, emusync::linkFormFor(rw, false, 1, rw));
+    // Not published yet (before the sweep after boot): a link there keeps its form, a new one /storage.
+    EXPECT_EQ(rw, emusync::linkFormFor(st, true, -1, rw));
+    EXPECT_EQ(st, emusync::linkFormFor(rw, true, -1, st));
+    EXPECT_EQ(st, emusync::linkFormFor(rw, true, -1));
+    EXPECT_EQ(st, emusync::linkFormFor(rw, false, -1, rw));   // the card no longer allows it
+    EXPECT_EQ("/data/data/a/x", emusync::linkFormFor("/data/data/a/x", true, 1));
+}
+
+// A link to the card's own mount of a card that is out names this card's own mount.
+TEST(EmuSync, ALinkToACardThatIsOutInEitherForm) {
+    auto absent = [](const std::string& v) { return v == "AAAA-1111"; };
+    EXPECT_EQ("/mnt/media_rw/BBBB-2222/emulator_config/hakux/native",
+              emusync::repoint("/mnt/media_rw/AAAA-1111/emulator_config/hakux/native", "BBBB-2222", absent));
+    EXPECT_EQ("/storage/BBBB-2222/emulator_config/hakux/native",
+              emusync::repoint("/storage/AAAA-1111/emulator_config/hakux/native", "BBBB-2222", absent));
+}
+
 TEST(EmuSync, EveryShippedEmulatorKeepsItsAppSettings) {
     std::set<std::string> emus;
     for (const auto& it : emusync::items()) emus.insert(it.emu);
@@ -89,6 +156,260 @@ TEST(EmuSync, VolumeIds) {
     EXPECT_FALSE(emusync::isVolumeId("primary"));
     EXPECT_FALSE(emusync::isVolumeId("1A2B3C4D"));
     EXPECT_FALSE(emusync::isVolumeId("1A2B-3C4G"));
+    // A UUID's 8-4-4-4-12, as the Cube names its card.
+    EXPECT_TRUE(emusync::isVolumeId("00000000-0000-0000-0000-000000000001"));
+    EXPECT_TRUE(emusync::isVolumeId("0a1B2c3D-4e5F-6789-abcd-EF0123456789"));
+    EXPECT_FALSE(emusync::isVolumeId("00000000-0000-0000-0000-00000000000g"));
+    EXPECT_FALSE(emusync::isVolumeId("000000000-000-0000-0000-000000000001"));   // a '-' out of place
+    EXPECT_FALSE(emusync::isVolumeId("00000000-0000-0000-0000-0000000000011"));  // 37 characters
+    EXPECT_FALSE(emusync::isVolumeId("00000000-0000-0000-0000-00000000001"));    // 35
+    EXPECT_FALSE(emusync::isVolumeId("000000000000000000000000000000000001"));   // 36 with no '-'
+    EXPECT_FALSE(emusync::isVolumeId("00000000-0000-0000-0000-0000000000-1"));
+}
+
+TEST(EmuSync, TheCubesCardIdIsRepointed) {
+    const std::string cube = "00000000-0000-0000-0000-000000000001", other = "00000000-0000-0000-0000-000000000002";
+    auto out = [&](const std::string& v) { return v != other; };   // the other one is in
+    // Settings from the Cube's card at index 1, now at index 3 (a USB drive came first).
+    EXPECT_EQ(emusync::repoint("<string name=\"dir\">/storage/" + cube + "/emulator_config/m64plus</string>",
+                               "00000000-0000-0000-0000-000000000003", out),
+              "<string name=\"dir\">/storage/00000000-0000-0000-0000-000000000003/emulator_config/m64plus</string>");
+    EXPECT_EQ(emusync::repoint("savepath=/mnt/media_rw/" + cube + "/emulator_config/scummvm/saves\n", "AAAA-BBBB", out),
+              "savepath=/mnt/media_rw/AAAA-BBBB/emulator_config/scummvm/saves\n");
+    EXPECT_EQ(emusync::repoint("content://com.android.externalstorage.documents/tree/" + cube + "%3Aemulator_config%2Fazahar",
+                               "AAAA-BBBB", out),
+              "content://com.android.externalstorage.documents/tree/AAAA-BBBB%3Aemulator_config%2Fazahar");
+    EXPECT_EQ(emusync::repoint("tree%2F" + cube + "%253Aemulator_config", "AAAA-BBBB", out),
+              "tree%2FAAAA-BBBB%253Aemulator_config");
+    EXPECT_EQ(emusync::repoint("/storage/1111-2222/emulator_config/x", cube, out), "/storage/" + cube + "/emulator_config/x");
+    // Left as they are: the card that is in, this card, other folders.
+    EXPECT_EQ(emusync::repoint("/storage/" + other + "/emulator_config/x", cube, out), "/storage/" + other + "/emulator_config/x");
+    EXPECT_EQ(emusync::repoint("/storage/" + cube + "/emulator_config/x", cube, out), "/storage/" + cube + "/emulator_config/x");
+    EXPECT_EQ(emusync::repoint("/storage/" + cube + "/ROMs/psx", "AAAA-BBBB", out), "/storage/" + cube + "/ROMs/psx");
+    EXPECT_EQ(emusync::repoint("/storage/" + cube + "0/emulator_config/x", "AAAA-BBBB", out),
+              "/storage/" + cube + "0/emulator_config/x");   // 37 characters: not a volume id
+}
+
+TEST(EmuSync, OnlyScummvmIniMergesGames) {
+    size_t games = 0;
+    for (const auto& it : emusync::items()) {
+        if (!it.games) continue;
+        games++;
+        EXPECT_EQ(std::string(it.emu) + "/" + it.rel, "scummvm/files/scummvm.ini");
+    }
+    EXPECT_EQ(games, 1u);
+}
+
+TEST(EmuSync, ACardWinKeepsTheGamesOnlyScummvmHas) {
+    const std::string card =
+        "[scummvm]\nversioninfo=2026.3.0\ngfx_mode=opengl\n\n"
+        "[keymapper]\nkeymap_global_MENU=JOY_START\n\n"
+        "[sky]\ndescription=Beneath a Steel Sky (CD/DOS/English)\ngameid=sky\n"
+        "path=/storage/emulated/0/ROMs/scummvm/Beneath a Steel Sky\n\n";
+    const std::string app =
+        "[scummvm]\nversioninfo=2026.3.0\ngfx_mode=surfacesdl\nlastselectedgame=tentacle\n\n"
+        "[keymapper]\nkeymap_global_MENU=JOY_BACK\n\n"
+        "[cloud]\nstorage_current=1\n\n"
+        "[tentacle]\ndescription=Day of the Tentacle (CD/DOS/English)\nengineid=scumm\ngameid=tentacle\n"
+        "path=/storage/00000000-0000-0000-0000-000000000001/Roms/scummvm/Day Of The Tentacle (DOS CD)\n\n"
+        "[SKY]\ndescription=Beneath a Steel Sky, ScummVM's copy\ngameid=sky\n\n"
+        "[monkey1]\ngameid=monkey1\npath=/storage/emulated/0/ROMs/scummvm/Monkey Island";
+    // The card's file as it is (its settings, key maps and shared games), then the games only
+    // ScummVM's copy has, as that copy has them; [SKY] is the card's [sky] (names ignore case).
+    EXPECT_EQ(emusync::mergeGames(card, app),
+              card +
+                  "[tentacle]\ndescription=Day of the Tentacle (CD/DOS/English)\nengineid=scumm\ngameid=tentacle\n"
+                  "path=/storage/00000000-0000-0000-0000-000000000001/Roms/scummvm/Day Of The Tentacle (DOS CD)\n\n"
+                  "[monkey1]\ngameid=monkey1\npath=/storage/emulated/0/ROMs/scummvm/Monkey Island");
+    // Nothing only ScummVM has: the card's file, byte for byte.
+    EXPECT_EQ(emusync::mergeGames(card, card), card);
+    EXPECT_EQ(emusync::mergeGames(card, ""), card);
+    EXPECT_EQ(emusync::mergeGames(card, "[scummvm]\nx=1\n[__TRANSIENT]\ny=2\n[Cloud]\nz=3\n"), card);
+}
+
+TEST(EmuSync, MergedGamesKeepTheCardsLineEnds) {
+    // A card file edited on a PC: CRLF, a BOM and no last line end; ScummVM's game goes after a CRLF.
+    const std::string card = "\xEF\xBB\xBF[scummvm]\r\nversioninfo=2026.3.0\r\n\r\n[sky]\r\ngameid=sky";
+    const std::string app = "[sky]\ngameid=sky\n\n[dig]\ngameid=dig\n\n";
+    EXPECT_EQ(emusync::mergeGames(card, app), card + "\r\n[dig]\ngameid=dig\n\n");
+    // A BOM on ScummVM's copy is not carried over; the card's [scummvm] behind a BOM is still seen.
+    EXPECT_EQ(emusync::mergeGames("[sky]\n", "\xEF\xBB\xBF[dig]\ngameid=dig\n"), "[sky]\n[dig]\ngameid=dig\n");
+    EXPECT_EQ(emusync::mergeGames(card, "[scummvm]\nx=1\n"), card);
+    // An empty card file (none on the card yet, or no sections) takes ScummVM's games alone.
+    EXPECT_EQ(emusync::mergeGames("", "[scummvm]\nx=1\n\n[dig]\ngameid=dig\n"), "[dig]\ngameid=dig\n");
+    // Not a section: a line that only has a '[' later on, or a '[' with no ']'.
+    EXPECT_EQ(emusync::mergeGames("[sky]\n", " [dig]\nkey=[a]\n[broken\n"), "[sky]\n");
+}
+
+TEST(EmuSync, CommentsGoWithTheSectionBelowThem) {
+    // ScummVM keeps a comment with the section (or setting) under it: an app-only game takes its
+    // own comments along, and a shared section's comments stay out.
+    const std::string card = "[scummvm]\na=1\n\n[sky]\ngameid=sky\n";
+    const std::string app =
+        "[scummvm]\na=1\n\n# my note\n; and more\n\n[dig]\ngameid=dig\n# about sky\n[sky]\ngameid=sky\n"
+        "[monkey1]\n# about the path\npath=/x\n// last\n";
+    EXPECT_EQ(emusync::mergeGames(card, app),
+              card + "# my note\n; and more\n\n[dig]\ngameid=dig\n[monkey1]\n# about the path\npath=/x\n// last\n");
+    // Comments at the top of ScummVM's copy, behind a BOM, go with its first section.
+    EXPECT_EQ(emusync::mergeGames("[sky]\n", "\xEF\xBB\xBF# top\n[dig]\ngameid=dig\n"), "[sky]\n# top\n[dig]\ngameid=dig\n");
+}
+
+TEST(EmuSync, OnlyThisDevicesScummvmCopyKeepsItsGames) {
+    const emusync::Item* ini = nullptr;
+    const emusync::Item* prefs = nullptr;
+    for (const auto& it : emusync::items()) {
+        if (it.games) ini = &it;
+        else if (std::string(it.emu) == "scummvm") prefs = &it;
+    }
+    ASSERT_TRUE(ini && prefs);
+    EXPECT_TRUE(emusync::keepsAppGames(*ini, true, 100, 150, false));    // changed in ScummVM too
+    EXPECT_TRUE(emusync::keepsAppGames(*ini, false, -1, 150, false));    // never synced on this card
+    EXPECT_FALSE(emusync::keepsAppGames(*ini, true, 100, 100, false));   // ScummVM's copy as synced
+    EXPECT_FALSE(emusync::keepsAppGames(*ini, false, -1, -1, false));    // none in ScummVM
+    EXPECT_FALSE(emusync::keepsAppGames(*prefs, false, -1, 150, false)); // not scummvm.ini
+    // Another card's sync wrote ScummVM's copy, unchanged since: its games are that card's (their
+    // folders are on it), so this card's copy goes in whole.
+    EXPECT_FALSE(emusync::keepsAppGames(*ini, false, -1, 150, true));
+}
+
+TEST(EmuSync, MergedGamesTheCardMissedGoThereNextTime) {
+    // The merge went into ScummVM (its copy now 160) but not to the card (still 200). Kept as the app
+    // copy before it (150): ScummVM's copy reads as changed, so it goes to the card next time ...
+    EXPECT_EQ(emusync::decide(true, 150, 200, 160, 200), Act::ToCard);
+    // ... or, the card edited meanwhile, the card wins over a changed ScummVM copy: merged again.
+    EXPECT_EQ(emusync::decide(true, 150, 200, 160, 300), Act::ToApp);
+    const emusync::Item* ini = nullptr;
+    for (const auto& it : emusync::items())
+        if (it.games) ini = &it;
+    ASSERT_TRUE(ini);
+    EXPECT_TRUE(emusync::keepsAppGames(*ini, true, 150, 160, false));
+}
+
+TEST(EmuSync, WatermelonDsLayoutsAreKept) {
+    std::set<std::string> byId;
+    for (const auto& it : emusync::items()) {
+        if (!it.byId) continue;
+        EXPECT_FALSE(it.games);
+        EXPECT_FALSE(it.many);
+        byId.insert(std::string(it.emu) + "/" + it.rel);
+        if (std::string(it.rel) == "files/layouts.json") {
+            EXPECT_EQ(emusync::appPath(it), "/data/data/me.magnum.melondualds/files/layouts.json");
+            EXPECT_EQ(emusync::cardPath("/storage/1234-ABCD", it),
+                      "/storage/1234-ABCD/emulator_config/watermelonds/app/files/layouts.json");
+        }
+    }
+    EXPECT_EQ(byId, (std::set<std::string>{"watermelonds/files/layouts.json"}));
+    // Not its backgrounds: their images are documents only the install that picked them may read.
+    for (const auto& it : emusync::items()) EXPECT_NE(std::string(it.rel), "files/backgrounds.json");
+    // The .bak kept beside a card copy is never synced itself.
+    EXPECT_TRUE(emusync::skipFile("layouts.json.bak"));
+}
+
+// Two WatermelonDS layouts as Gson writes them: one variant each, a screen with a nested object.
+static std::string layout(const std::string& id, const std::string& name, int width) {
+    return "{\"id\":\"" + id + "\",\"name\":\"" + name + "\",\"type\":\"CUSTOM\",\"orientation\":\"FOLLOW_SYSTEM\","
+           "\"useCustomOpacity\":false,\"opacity\":50,\"layoutVariants\":[{\"variant\":{\"uiSize\":{\"x\":720,\"y\":720},"
+           "\"insets\":{\"left\":0,\"top\":0,\"right\":0,\"bottom\":0},\"orientation\":\"LANDSCAPE\",\"folds\":[],"
+           "\"displays\":{\"mainScreenDisplay\":{\"id\":0,\"type\":\"EXTERNAL\",\"width\":720,\"height\":720}}},"
+           "\"layout\":{\"mainScreenLayoutDto\":{\"backgroundMode\":\"FIT_CENTER\",\"components\":[{\"rect\":{\"x\":120,"
+           "\"y\":0,\"width\":" + std::to_string(width) + ",\"height\":360},\"component\":\"TOP_SCREEN\",\"alpha\":1.0,"
+           "\"onTop\":false}]}}}]}";
+}
+
+TEST(EmuSync, ACardOlderThanTheAppKeepsTheAppsLayouts) {
+    const std::string a = "0b3f7c1e-6c1a-4a39-9d55-2f5a8e7c4d10", b = "d4c3b2a1-0000-4000-8000-123456789abc";
+    // The card's copy is from before: layout A as it was then. WatermelonDS's copy has A edited since
+    // and a new layout B. The card's list wins (A as the card has it), B is kept.
+    const std::string card = "[" + layout(a, "Thimsy", 480) + "]";
+    const std::string app = "[" + layout(a, "Thimsy", 500) + "," + layout(b, "Monitor", 960) + "]";
+    bool replaced = false;
+    const std::string merged = emusync::mergeById(card, app, &replaced);
+    EXPECT_EQ(merged, "[" + layout(a, "Thimsy", 480) + "," + layout(b, "Monitor", 960) + "]");
+    // So A as WatermelonDS had it is only in its copy: the .bak keeps that copy.
+    EXPECT_TRUE(replaced);
+    // Nothing only the app has: the card's file, byte for byte; nothing replaced but A.
+    EXPECT_EQ(emusync::mergeById(card, card, &replaced), card);
+    EXPECT_FALSE(replaced);
+    EXPECT_EQ(emusync::mergeById(card, "[" + layout(a, "Thimsy", 500) + "]", &replaced), card);
+    EXPECT_TRUE(replaced);
+    EXPECT_EQ(emusync::mergeById(card, "[]", &replaced), card);
+    EXPECT_FALSE(replaced);
+    // B only added, A as the card has it: no .bak needed.
+    EXPECT_EQ(emusync::mergeById(card, "[" + layout(b, "Monitor", 960) + "," + layout(a, "Thimsy", 480) + "]", &replaced),
+              "[" + layout(a, "Thimsy", 480) + "," + layout(b, "Monitor", 960) + "]");
+    EXPECT_FALSE(replaced);
+    // No layouts on the card yet (or none left): WatermelonDS's all go in.
+    EXPECT_EQ(emusync::mergeById("[]", app, &replaced), app);
+    EXPECT_FALSE(replaced);
+    EXPECT_EQ(emusync::mergeById(" [ ]\n", app), " [ " + layout(a, "Thimsy", 500) + "," + layout(b, "Monitor", 960) + "]\n");
+}
+
+TEST(EmuSync, MergeByIdReadsTheListAsJson) {
+    // Ids ignore case (UUID.fromString does); a nested "id" (a display's) is not the entry's.
+    EXPECT_EQ(emusync::mergeById("[{\"id\":\"AB-CD\",\"n\":1}]", "[{\"id\":\"ab-cd\",\"n\":2}]"), "[{\"id\":\"AB-CD\",\"n\":1}]");
+    EXPECT_EQ(emusync::mergeById("[{\"d\":{\"id\":0},\"id\":\"x\"}]", "[{\"d\":{\"id\":\"x\"}},{\"id\":\"y\"}]"),
+              "[{\"d\":{\"id\":0},\"id\":\"x\"},{\"d\":{\"id\":\"x\"}},{\"id\":\"y\"}]");
+    // An entry with no id goes along unless the card has the same one.
+    EXPECT_EQ(emusync::mergeById("[{\"n\":1}]", "[{\"n\":1},{\"n\":2}]"), "[{\"n\":1},{\"n\":2}]");
+    // Brackets, braces and quotes inside strings are text, not structure.
+    const std::string tricky = "[{\"id\":\"q\",\"name\":\"a ] } \\\" [ {\"}]";
+    EXPECT_EQ(emusync::mergeById(tricky, "[{\"id\":\"r\"}]"), "[{\"id\":\"q\",\"name\":\"a ] } \\\" [ {\"},{\"id\":\"r\"}]");
+    // A card copy edited on a PC: a BOM, spaces and line ends kept; the entries go before its ']'.
+    EXPECT_EQ(emusync::mergeById("\xEF\xBB\xBF[\r\n  {\"id\": \"q\"}\r\n]\r\n", "[{\"id\":\"r\"}]"),
+              "\xEF\xBB\xBF[\r\n  {\"id\": \"q\"}\r\n,{\"id\":\"r\"}]\r\n");
+    // Either side not one JSON list: the card's copy as it is, all of the app's replaced.
+    for (const char* bad : {"", "null", "{\"id\":\"r\"}", "[{\"id\":\"r\"}", "[{\"id\":\"r\"},]", "[{\"id\":\"r\"}] x",
+                            "[{\"id\":\"r\"} {\"id\":\"s\"}]", "[{\"id\":\"r\"]}"}) {
+        bool replaced = false;
+        EXPECT_EQ(emusync::mergeById("[{\"id\":\"q\"}]", bad, &replaced), "[{\"id\":\"q\"}]") << bad;
+        EXPECT_TRUE(replaced) << bad;
+        EXPECT_EQ(emusync::mergeById(bad, "[{\"id\":\"q\"}]", &replaced), bad) << bad;
+        EXPECT_TRUE(replaced) << bad;
+        EXPECT_EQ(emusync::mergeById(bad, bad, &replaced), bad) << bad;
+        EXPECT_FALSE(replaced) << bad;
+    }
+}
+
+TEST(EmuSync, OnlyThisDevicesLayoutsAreKept) {
+    const emusync::Item* layouts = nullptr;
+    const emusync::Item* controls = nullptr;
+    for (const auto& it : emusync::items()) {
+        if (std::string(it.emu) != "watermelonds") continue;
+        if (std::string(it.rel) == "files/layouts.json") layouts = &it;
+        if (std::string(it.rel) == "files/controller_config.json") controls = &it;
+    }
+    ASSERT_TRUE(layouts && controls);
+    EXPECT_TRUE(emusync::keepsAppEntries(*layouts, true, 100, 150, false));     // changed in WatermelonDS too
+    EXPECT_TRUE(emusync::keepsAppEntries(*layouts, false, -1, 150, false));     // never synced on this card
+    EXPECT_FALSE(emusync::keepsAppEntries(*layouts, true, 100, 100, false));    // its copy as synced
+    EXPECT_FALSE(emusync::keepsAppEntries(*layouts, false, -1, -1, false));     // none in WatermelonDS
+    EXPECT_FALSE(emusync::keepsAppEntries(*layouts, false, -1, 150, true));     // another card's, unchanged
+    EXPECT_FALSE(emusync::keepsAppEntries(*controls, false, -1, 150, false));   // not merged by id
+    EXPECT_FALSE(emusync::keepsAppGames(*layouts, false, -1, 150, false));      // nor as scummvm.ini
+}
+
+TEST(EmuSync, ABrokenCardCopyNeverEmptiesTheAppsLayouts) {
+    const emusync::Item* layouts = nullptr;
+    const emusync::Item* ini = nullptr;
+    for (const auto& it : emusync::items()) {
+        if (std::string(it.rel) == "files/layouts.json") layouts = &it;
+        if (it.games) ini = &it;
+    }
+    ASSERT_TRUE(layouts && ini);
+    const std::string app = "[" + layout("0b3f7c1e-6c1a-4a39-9d55-2f5a8e7c4d10", "Thimsy", 480) + "]";
+    // Empty (written as the card was pulled out), cut short, or broken on a PC: WatermelonDS would
+    // read it as no layouts, so its own copy goes to the card instead.
+    for (const char* bad : {"", "  \r\n", "null", "{}", "[{\"id\":\"q\"}", "[{\"id\":\"q\"},]", "\xEF\xBB\xBF"}) {
+        EXPECT_FALSE(emusync::isJsonList(bad)) << bad;
+        EXPECT_TRUE(emusync::cardListBroken(*layouts, bad, app)) << bad;
+        EXPECT_FALSE(emusync::cardListBroken(*layouts, bad, bad)) << bad;   // nothing to keep: the card's goes in
+        EXPECT_FALSE(emusync::cardListBroken(*ini, bad, app)) << bad;       // not merged by id
+    }
+    for (const std::string& good : {std::string("[]"), std::string("\xEF\xBB\xBF [ ]\r\n"), app}) {
+        EXPECT_TRUE(emusync::isJsonList(good)) << good;
+        EXPECT_FALSE(emusync::cardListBroken(*layouts, good, app)) << good;   // merged as usual
+        EXPECT_FALSE(emusync::cardListBroken(*layouts, good, "")) << good;    // a broken app copy: the card's goes in
+    }
 }
 
 TEST(EmuSync, SettingsNamingACardThatIsOutNameThisOne) {
@@ -143,4 +464,85 @@ TEST(EmuSync, ProfilesAnAppUnpackedAreLeftOut) {
 TEST(EmuSync, HashIsNeverUnknown) {
     EXPECT_NE(emusync::hash(""), 0u);
     EXPECT_NE(emusync::hash("a"), emusync::hash("b"));
+}
+
+// Test 43: a card copy of Dolphin's preferences carried sysDirectoryVersion into a fresh Dolphin,
+// which then never unpacked its Sys folder (no GameCube fonts). The setting never comes in from
+// the card, and one that stands for a Sys folder that is not there is dropped.
+namespace {
+const char kDolphinPrefs[] = "shared_prefs/org.dolphinemu.dolphinemu_preferences.xml";
+const char kDolphinPkg[] = "org.dolphinemu.dolphinemu";
+}  // namespace
+
+TEST(EmuSync, DolphinsSysVersionNeverComesFromTheCard) {
+    const std::string card =
+        "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n"
+        "    <boolean name=\"FirstRun\" value=\"false\" />\n"
+        "    <string name=\"sysDirectoryVersion\">41799046d68b2e5ea7cfde91f122320a472b7a61</string>\n"
+        "    <string name=\"lastPlatformTab\">0</string>\n"
+        "</map>\n";
+    const std::string want =
+        "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n"
+        "    <boolean name=\"FirstRun\" value=\"false\" />\n"
+        "    <string name=\"lastPlatformTab\">0</string>\n"
+        "</map>\n";
+    EXPECT_TRUE(emusync::hasLocalKeys(kDolphinPkg, kDolphinPrefs));
+    EXPECT_EQ(want, emusync::dropLocalKeys(kDolphinPkg, kDolphinPrefs, card));
+    EXPECT_EQ(want, emusync::dropLocalKeys(kDolphinPkg, kDolphinPrefs, want));   // nothing to drop
+    // Only Dolphin's own preferences file; any other file or app keeps it as it is.
+    EXPECT_FALSE(emusync::hasLocalKeys(kDolphinPkg, "shared_prefs/other.xml"));
+    EXPECT_EQ(card, emusync::dropLocalKeys(kDolphinPkg, "shared_prefs/other.xml", card));
+    EXPECT_EQ(card, emusync::dropLocalKeys("org.ppsspp.ppsspp", kDolphinPrefs, card));
+    // A name that only ends the same, and CRLF line ends.
+    const std::string other = "<map>\r\n    <string name=\"oldsysDirectoryVersion\">x</string>\r\n"
+                              "    <string name=\"sysDirectoryVersion\">y</string>\r\n</map>\r\n";
+    EXPECT_EQ("<map>\r\n    <string name=\"oldsysDirectoryVersion\">x</string>\r\n</map>\r\n",
+              emusync::dropLocalKeys(kDolphinPkg, kDolphinPrefs, other));
+    // A self-closing entry, and one sharing its line with another.
+    EXPECT_EQ("<map>\n</map>\n",
+              emusync::dropLocalKeys(kDolphinPkg, kDolphinPrefs, "<map>\n  <string name=\"sysDirectoryVersion\" />\n</map>\n"));
+    EXPECT_EQ("<map><int name=\"a\" value=\"1\" /></map>",
+              emusync::dropLocalKeys(kDolphinPkg, kDolphinPrefs,
+                                     "<map><string name=\"sysDirectoryVersion\">y</string><int name=\"a\" value=\"1\" /></map>"));
+}
+
+// A card copy going into a Dolphin that has its Sys folder keeps that Dolphin's own sysDirectoryVersion
+// (else Dolphin would wipe and unpack Sys again after every sync); none when Dolphin has none.
+TEST(EmuSync, DolphinKeepsItsOwnSysVersionThroughASync) {
+    const std::string card =
+        "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n"
+        "    <string name=\"sysDirectoryVersion\">cardsrevision</string>\n"
+        "    <string name=\"lastPlatformTab\">2</string>\n"
+        "</map>\n";
+    const std::string app =
+        "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n"
+        "    <string name=\"lastPlatformTab\">0</string>\n"
+        "    <string name=\"sysDirectoryVersion\">appsrevision</string>\n"
+        "</map>\n";
+    EXPECT_EQ("<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n"
+              "    <string name=\"lastPlatformTab\">2</string>\n"
+              "    <string name=\"sysDirectoryVersion\">appsrevision</string>\n"
+              "</map>\n",
+              emusync::keepLocalKeys(kDolphinPkg, kDolphinPrefs, card, app));
+    // Dolphin with none (fresh, or dropped as stale): the card's copy without it.
+    EXPECT_EQ(emusync::dropLocalKeys(kDolphinPkg, kDolphinPrefs, card),
+              emusync::keepLocalKeys(kDolphinPkg, kDolphinPrefs, card, "<map>\n</map>\n"));
+    // An entry sharing its line in the app's copy goes on a line of its own, with the card copy's line ends.
+    EXPECT_EQ("<map>\r\n    <int name=\"a\" value=\"1\" />\r\n    <string name=\"sysDirectoryVersion\">x</string>\r\n</map>\r\n",
+              emusync::keepLocalKeys(kDolphinPkg, kDolphinPrefs, "<map>\r\n    <int name=\"a\" value=\"1\" />\r\n</map>\r\n",
+                                     "<map><string name=\"sysDirectoryVersion\">x</string></map>"));
+    // Any other file or app: dropLocalKeys' result, nothing added.
+    EXPECT_EQ(card, emusync::keepLocalKeys("org.ppsspp.ppsspp", kDolphinPrefs, card, app));
+}
+
+TEST(EmuSync, ASysVersionWithNoSysFolderIsStale) {
+    const std::string prefs = "<map>\n    <string name=\"sysDirectoryVersion\">abc</string>\n</map>\n";
+    std::string asked;
+    auto none = [&](const std::string& p) { asked = p; return false; };
+    auto there = [](const std::string&) { return true; };
+    EXPECT_TRUE(emusync::staleLocalKey(kDolphinPkg, kDolphinPrefs, prefs, none));
+    EXPECT_EQ("files/Sys/GC/font_western.bin", asked);
+    EXPECT_FALSE(emusync::staleLocalKey(kDolphinPkg, kDolphinPrefs, prefs, there));   // Dolphin unpacked it
+    EXPECT_FALSE(emusync::staleLocalKey(kDolphinPkg, kDolphinPrefs, "<map />\n", none));   // will unpack it
+    EXPECT_FALSE(emusync::staleLocalKey("org.ppsspp.ppsspp", kDolphinPrefs, prefs, none));
 }

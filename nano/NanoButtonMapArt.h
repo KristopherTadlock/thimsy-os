@@ -62,6 +62,9 @@ struct SceneHotkey { std::string keys, action; };
 // Everything the panel shows, already in the user's language.
 struct Scene {
     std::string title, subtitle, badge;
+    // Under the badge, one wrapped line joined with " · " (MapResult.headerNotes: an arcade game's
+    // stick and panel notes, the coin hint, the other players' note).
+    std::vector<std::string> notes;
     std::string hint;                  // the greyed browser's reason, or where to map
     std::string drawing;               // drawing id; "" = table only
     bool table = false;                // the table even when there is a drawing

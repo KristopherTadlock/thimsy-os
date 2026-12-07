@@ -43,6 +43,7 @@
 
 #include "NanoMenuDrm.h"
 #include "NanoMenuUtils.h"
+#include "NanoHotkeys.h"   // nanohotkeys::arcadeRemap before a RetroArch launch
 #include "NanoMenu.h"
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
 #include "NanoMenuShaders.h"
@@ -3945,7 +3946,9 @@ void NanoMenu::launchXmbGame() {
             commitLaunch(LaunchTuple()
                     .romPath(re.romPath)
                     .game(recentSystemIndex(re) >= 0 ? mXmbSystems[recentSystemIndex(re)].romDir : re.romDir, re.romPath,
-                          corePath)
+                          corePath));
+            nanohotkeys::arcadeRemap(corePath, re.romPath);
+            commitLaunch(LaunchTuple()
                     .core(corePath)
                     .app("com.retroarch.aarch64")
                     .intent(""));
@@ -4143,7 +4146,9 @@ void NanoMenu::launchXmbGame() {
         ALOGI("NanoMenu XMB: launching %s core=%s", romPath.c_str(), corePath.c_str());
         commitLaunch(LaunchTuple()
                 .romPath(romPath)
-                .game(sys.romDir, romPath, corePath)
+                .game(sys.romDir, romPath, corePath));
+        nanohotkeys::arcadeRemap(corePath, romPath);   // Thimsy's arcade remap, before RetroArch starts
+        commitLaunch(LaunchTuple()
                 .core(corePath)
                 .app("com.retroarch.aarch64")
                 .intent(""));

@@ -7,11 +7,15 @@
    The core's frame is stretched to a projection as tall as the output's shorter side and 10/9 as
    wide (800 x 720 on the 720 x 720 panel, 1200 x 1080 on a 1920 x 1080 output, whatever
    resolution RetroArch renders at), centred and cropped to the output, with black around it. Every frame is projected, whatever its size.
+   On the panel that is the OS shader's geometry: the 720 x 720 frame scaled to 800 x 960 about
+   its centre and cropped, so a 240-line frame is 2.5 output pixels per pixel across and 3 down.
 
    Set Aspect Ratio to Full so the viewport is the whole screen.
 
    Sampling is sharp bilinear: each texel is held flat and blended with its neighbour only
-   across the output pixel on their shared edge.
+   across the output pixel on their shared edge. Here the texels are the core's native pixels,
+   so this needs none of the pixel-grid detection the OS shader runs on an emulator's already
+   scaled picture.
 */
 
 layout(push_constant) uniform Push

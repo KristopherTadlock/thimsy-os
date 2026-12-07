@@ -208,7 +208,7 @@ void NanoMenu::nanoPublishMediaState() {
     // GammaOS Nano: pin the display on while the in-process video / stream player is
     // actively playing. The player has no framework window and gets no input during a
     // clip, so without this the home would idle off mid-video (PowerManagerService
-    // .isNanoDisplayForcedOn reads this flag). Music is audio-only and is deliberately
+    // .isNanoDisplayForcedOn reads this flag, GammaosNanoScreenPin). Music is audio-only and is deliberately
     // allowed to keep playing with the screen off, so it does NOT set the flag.
     bool videoPlaying = mVidActive && mVideoTest && mVidPlaying && !mVidStopped;
     setPropIfChanged(mMediaLastPlaying, "sys.gammaos.nano.media_playing",

@@ -62,7 +62,7 @@ const std::vector<Row> kRows = {
     // Optional
     {"psx", SEC_OPTIONAL, true, "PlayStation", "Beetle PSX HW, SwanStation, PCSX ReARMed", "", "Much better compatibility; recommended."},
     {"dc", SEC_OPTIONAL, true, "Dreamcast", "Flycast", "", "A few games need it."},
-    {"gc", SEC_OPTIONAL, false, "GameCube", "Dolphin", "", "Plays the console's start-up animation."},
+    {"gc", SEC_OPTIONAL, false, "GameCube", "Dolphin", "", "Plays the console's start-up animation; Dolphin also takes the console's own fonts from it."},
     {"nds", SEC_OPTIONAL, false, "Nintendo DS", "SeedlessDS, DraStic", "", ""},
     {"gba", SEC_OPTIONAL, false, "Game Boy Advance", "mGBA, gpSP", "", ""},
     {"gb", SEC_OPTIONAL, false, "Game Boy / Game Boy Color", "SameBoy, mGBA", "", "Shows the console's start-up screen."},
@@ -83,7 +83,7 @@ const std::vector<Row> kRows = {
     {"pspfont", SEC_OPTIONAL, false, "PSP", "PPSSPP", "", "Fonts from a PSP's flash0 (PPSSPP has its own)."},
     {"mt32", SEC_OPTIONAL, false, "ScummVM", "ScummVM", "", "Roland MT-32 / CM-32L sound."},
     {"3ds", SEC_OPTIONAL, false, "Nintendo 3DS", "Azahar", "", "From your own 3DS. Not needed for decrypted games: Azahar has its own fonts and system data. The real shared font fixes Chinese, Korean and Taiwanese text."},
-    {"xbox", SEC_OPTIONAL, false, "Xbox", "hakuX", "", "Not needed to play: hakuX runs games without them. Only used to bring saves from your own Xbox or from xemu into hakuX."},
+    {"xbox", SEC_OPTIONAL, false, "Xbox", "hakuX", "", "Not needed to play: hakuX runs games without them. The BIOS, MCPX and EEPROM only bring saves from your own Xbox or from xemu into hakuX; your own dashboard (5960) only makes Xbox Live accounts."},
     {"atari800", SEC_OPTIONAL, false, "Atari 8-bit", "Atari800", "", "The core has a free OS built in; the real one runs more games."},
     {"amiga", SEC_REQUIRED, false, "Amiga", "PUAE", "", ""},
     {"amigacd", SEC_REQUIRED, false, "Amiga CD32 / CDTV", "PUAE", "", ""},
@@ -189,9 +189,11 @@ const std::vector<File> kFiles = {
 
     F("dc", "dc_boot.bin", "", 2097152, "8951d1bb219ab2ff8583033d2119c899cc81f18c", "e10c53c2f8b90bab96ead2d368858623", REC_ALL, S(SLOT_FLYCAST, ""), RA("dc/dc_boot.bin")),
 
-    // GameCube: one IPL.bin per region folder, the newest version found (best first here)
+    // GameCube: one IPL.bin per region folder, the newest version found (best first here). Dolphin
+    // reads the fonts from the first of USA/, EUR/, JAP/ that holds one, any dump; it boots the
+    // GameCube menu from the game's region folder, and checks the CRC32 only then (Boot.cpp Load_BS2):
+    // Brazil's MPAL IPL (CRC32 667D0B64, libretro's gc-pal-11.bin) is an NTSC one to it.
     F("gc", "IPL.bin", "Europe v1.2", 2097152, "80b8744ff5e43585392f55546bd03a673d11ef5f", "db92574caab77a7ec99d4605fd6f2450", REC_EUR, S(SLOT_DOLPHIN_GC, "EUR/IPL.bin")),
-    F("gc", "IPL.bin", "Europe v1.1", 2097152, "f3cd0c7c61cbcefa85e7de3aff4cfa50bc508714", "339848a0b7c2124cf155276c1e79cbd0", 0, S(SLOT_DOLPHIN_GC, "EUR/IPL.bin")),
     F("gc", "IPL.bin", "Europe v1.0", 2097152, "f27c63e5394e2fd1606f70df004c4fc2d6027700", "0cdda509e2da83c85bfe423dd87346cc", 0, S(SLOT_DOLPHIN_GC, "EUR/IPL.bin")),
     F("gc", "IPL.bin", "NTSC v1.2 (USA, Japan)", 2097152, "ef9194ab4804aa0aa8540d846caf291b28331165", "b17148254a5799684c7d783206504926", REC_USA | REC_JPN,
       S(SLOT_DOLPHIN_GC, "USA/IPL.bin"), S(SLOT_DOLPHIN_GC, "JAP/IPL.bin")),
@@ -199,6 +201,14 @@ const std::vector<File> kFiles = {
       S(SLOT_DOLPHIN_GC, "USA/IPL.bin"), S(SLOT_DOLPHIN_GC, "JAP/IPL.bin")),
     F("gc", "IPL.bin", "NTSC v1.0 (USA, Japan)", 2097152, "a1837968288253ed541f2b11440b68f5a9b33875", "fc924a7c879b661abc37cec4f018fdf3", 0,
       S(SLOT_DOLPHIN_GC, "USA/IPL.bin"), S(SLOT_DOLPHIN_GC, "JAP/IPL.bin")),
+    F("gc", "IPL.bin", "Brazil (MPAL) v1.1", 2097152, "f3cd0c7c61cbcefa85e7de3aff4cfa50bc508714", "339848a0b7c2124cf155276c1e79cbd0", 0,
+      S(SLOT_DOLPHIN_GC, "USA/IPL.bin"), S(SLOT_DOLPHIN_GC, "JAP/IPL.bin")),
+    // Any other dump with an IPL's header (gcIplCheck): one Redump never verified, which Dolphin
+    // still uses (its fonts always; the menu after a "not a known good dump" alert). Last, so a
+    // known dump found too takes the folders.
+    File{"gc", "IPL.bin", "Any other GameCube IPL (checked by its header)", MATCH_GCIPL, kGcIplSize, 0, "", "", 0,
+         {S(SLOT_DOLPHIN_GC, "EUR/IPL.bin", SLOTF_PAL), S(SLOT_DOLPHIN_GC, "USA/IPL.bin", SLOTF_NTSC),
+          S(SLOT_DOLPHIN_GC, "JAP/IPL.bin", SLOTF_NTSC)}},
 
     F("nds", "bios7.bin", "ARM7 BIOS", 16384, "24f67bdea115a2c847c8813a262502ee1607b7df", "df692a80a5b1bc90728bc3dfc76cd948", REC_ALL,
       S(SLOT_DRASTIC, "nds_bios_arm7.bin"), S(SLOT_SEEDLESSDS, "nds_bios_arm7.bin")),
@@ -325,6 +335,10 @@ const std::vector<File> kFiles = {
     FN("xbox", "flash.bin", "BIOS (256 KB flash)", 262144, 0, S(SLOT_HAKUX, "bios.bin", SLOTF_IF_ABSENT)),
     FN("xbox", "flash.bin", "BIOS (1 MB flash)", 1048576, 0, S(SLOT_HAKUX, "bios.bin", SLOTF_IF_ABSENT)),
     FN("xbox", "eeprom.bin", "EEPROM", 256, 0, S(SLOT_HAKUX, "eeprom.bin", SLOTF_IF_ABSENT)),
+    // The dashboard (the user's own; hakuX has none) on the emulated C: drive, as hakuX's own install
+    // from a zip puts it (Dashboard.kt): only when C: has no xboxdash.xbe, names merged in any case.
+    File{"xbox", "xboxdash.xbe", "Dashboard (a zip or folder of its files)", MATCH_XBOXDASH, 0, 0, "", "", REC_ALL,
+         {S(SLOT_HAKUX_C, "", SLOTF_IF_ABSENT)}},
 
     // Names, sizes and hashes from libretro-database dat/System.dat.
     F("atari800", "ATARIXL.ROM", "XL/XE OS", 16384, "ae4f523ba08b6fd59f3cae515a2b2410bbd98f55", "06daac977823773a3eea3422fd26a703", REC_ALL, RA("")),
@@ -791,6 +805,11 @@ std::vector<AllGroup> allGroups() {
                     a.how = strcmp(f.name, "PSVUPDAT.PUP") == 0 ? "The PSVUPDAT.PUP file; Vita3K installs it, which takes about a minute"
                                                                 : "The PSP2UPDAT.PUP file; Vita3K installs it, which takes about a minute";
                     break;
+                case MATCH_GCIPL: a.name = "IPL.bin"; a.check = "recognised by its contents"; break;
+                case MATCH_XBOXDASH:
+                    a.check = "matched by name";
+                    a.how = "A zip or folder holding xboxdash.xbe and its xboxdashdata folder; installed only when hakuX has no dashboard";
+                    break;
                 case MATCH_FOLDERSET:   // one entry for the two folders
                     if (setDone) continue;
                     setDone = true;
@@ -850,6 +869,7 @@ const char* slotPackage(int kind) {
         case SLOT_VITA3K: return "org.vita3k.emulator";
         case SLOT_SEEDLESSDS: return "com.seedlessds.app";
         case SLOT_MAME4DROID: return "com.seleuco.mame4d2024";
+        case SLOT_HAKUX_C: return "com.rfandango.haku_x";
         default: return "";
     }
 }
@@ -870,6 +890,7 @@ const char* slotAppName(int kind) {
         case SLOT_VITA3K: return "Vita3K";
         case SLOT_SEEDLESSDS: return "SeedlessDS";
         case SLOT_MAME4DROID: return "MAME4droid 2024";
+        case SLOT_HAKUX_C: return "hakuX";
         default: return "";
     }
 }
@@ -891,6 +912,7 @@ const char* slotWhere(int kind) {
         case SLOT_VITA3K: return "installed by Vita3K itself into its memory card folder (pref-path)";
         case SLOT_SEEDLESSDS: return "SeedlessDS's app folder, files/SeedlessDS/system";
         case SLOT_MAME4DROID: return "Internal storage/Android/data/com.seleuco.mame4d2024/files/roms";
+        case SLOT_HAKUX_C: return "hakuX's app folder, files/native/hdd/Partition2 (the emulated C: drive)";
         default: return "";
     }
 }
@@ -911,6 +933,7 @@ const char* slotWhereMoved(int kind) {
         case SLOT_VITA3K: return "microSD card/emulator_config/vita3k (moves with Vita3K's memory card)";
         case SLOT_SEEDLESSDS: return "unchanged";
         case SLOT_MAME4DROID: return "unchanged";
+        case SLOT_HAKUX_C: return "microSD card/emulator_config/hakux/native/hdd/Partition2";
         default: return "";
     }
 }
@@ -1011,11 +1034,12 @@ bool zipDirectory(const std::string& path, std::vector<ZipEntry>* out) {
     return ok;
 }
 
-std::string zipMemberSha1(const std::string& path, const ZipEntry& e) {
-    if (e.usize > 64u * 1024 * 1024 || e.csize > 64u * 1024 * 1024 || (e.method != 0 && e.method != 8)) return std::string();
+bool zipMemberRead(const std::string& path, const ZipEntry& e, std::string* out) {
+    out->clear();
+    if (e.usize > 64u * 1024 * 1024 || e.csize > 64u * 1024 * 1024 || (e.method != 0 && e.method != 8)) return false;
     const int fd = openRegular(path, true);   // the scan resolved links
-    if (fd < 0) return std::string();
-    std::string result;
+    if (fd < 0) return false;
+    bool ok = false;
     unsigned char lh[30];
     struct stat st;
     if (fstat(fd, &st) == 0 && preadAll(fd, lh, sizeof(lh), e.localOffset) && le32(lh) == 0x04034b50
@@ -1024,25 +1048,32 @@ std::string zipMemberSha1(const std::string& path, const ZipEntry& e) {
         std::vector<unsigned char> comp(e.csize);
         if (e.csize == 0 || preadAll(fd, comp.data(), comp.size(), data)) {
             if (e.method == 0) {
-                if (e.csize == e.usize) result = sha1Hex(comp.data(), comp.size());
+                if (e.csize == e.usize) { out->assign((const char*)comp.data(), comp.size()); ok = true; }
             } else {
-                std::vector<unsigned char> raw(e.usize ? e.usize : 1);
+                out->resize(e.usize);
+                std::vector<unsigned char> one(1);
                 z_stream zs = {};
                 if (inflateInit2(&zs, -MAX_WBITS) == Z_OK) {
                     zs.next_in = comp.data();
                     zs.avail_in = (uInt)comp.size();
-                    zs.next_out = raw.data();
+                    zs.next_out = e.usize ? (Bytef*)&(*out)[0] : one.data();
                     zs.avail_out = (uInt)e.usize;
                     const int rc = inflate(&zs, Z_FINISH);
-                    if ((rc == Z_STREAM_END || (rc == Z_BUF_ERROR && zs.avail_out == 0)) && zs.total_out == e.usize)
-                        result = sha1Hex(raw.data(), e.usize);
+                    ok = (rc == Z_STREAM_END || (rc == Z_BUF_ERROR && zs.avail_out == 0)) && zs.total_out == e.usize;
                     inflateEnd(&zs);
                 }
             }
         }
     }
     close(fd);
-    return result;
+    if (ok && e.crc != (uint32_t)crc32(0L, (const Bytef*)out->data(), (uInt)out->size())) ok = false;
+    if (!ok) out->clear();
+    return ok;
+}
+
+std::string zipMemberSha1(const std::string& path, const ZipEntry& e) {
+    std::string data;
+    return zipMemberRead(path, e, &data) ? sha1Hex(data.data(), data.size()) : std::string();
 }
 
 const ZipSet* zipMatchSet(const std::string& path, std::vector<std::string>* found) {
@@ -1138,6 +1169,76 @@ bool isVitaPup(const std::string& path, uint32_t* fwVersion) {
     close(fd);
     if (ok && fwVersion) *fwVersion = le32(h + 0x10);
     return ok;
+}
+
+bool gcIplHeaderOk(const unsigned char* head, size_t n, bool* pal) {
+    if (pal) *pal = false;
+    if (n < 0x100) return false;
+    const std::string h((const char*)head, strnlen((const char*)head, 0x100));
+    if (h.compare(0, 8, "(C) 1999") != 0 || h.find("Nintendo") == std::string::npos || h.find("ArtX") == std::string::npos)
+        return false;
+    for (unsigned char c : h) if (c < 0x20 || c > 0x7e) return false;   // plain text up to its end
+    // "PAL  Revision 1.x" (MAME's gceu); Brazil's "MPAL Revision 1.1" (gcbr) is an NTSC one to Dolphin
+    // (Boot.cpp: MPAL_v1_1 is a known IPL, not a PAL one), so PAL only as a word of its own.
+    if (pal)
+        for (size_t at = h.find("PAL"); at != std::string::npos && !*pal; at = h.find("PAL", at + 1))
+            *pal = (at == 0 || !isalpha((unsigned char)h[at - 1])) && (at + 3 == h.size() || !isalpha((unsigned char)h[at + 3]));
+    return true;
+}
+
+bool gcIplCheck(const std::string& path, bool* pal) {
+    if (pal) *pal = false;
+    const int fd = openRegular(path, true);   // the scan resolved links
+    if (fd < 0) return false;
+    struct stat st;
+    unsigned char head[0x100], sjis[64], ansi[64];
+    bool ok = fstat(fd, &st) == 0 && (uint64_t)st.st_size == kGcIplSize && preadAll(fd, head, sizeof(head), 0)
+              && preadAll(fd, sjis, sizeof(sjis), 0x1aff00) && preadAll(fd, ansi, sizeof(ansi), 0x1fcf00);
+    close(fd);
+    if (!ok || !gcIplHeaderOk(head, sizeof(head), pal)) return false;
+    // A font area of nothing but 00 or FF: a dump cut short or padded, with no fonts for Dolphin.
+    auto blank = [](const unsigned char* p, size_t n) {
+        bool zero = true, ff = true;
+        for (size_t i = 0; i < n; i++) { zero = zero && !p[i]; ff = ff && p[i] == 0xff; }
+        return zero || ff;
+    };
+    return !blank(sjis, sizeof(sjis)) && !blank(ansi, sizeof(ansi));
+}
+
+std::string zipSlashes(std::string name) {
+    for (auto& c : name) if (c == '\\') c = '/';
+    return name;
+}
+
+bool isDashDataName(const std::string& name) {
+    return name.size() > 13 && strncasecmp(name.c_str(), "xboxdashdata", 12) == 0 && name[12] == '.';
+}
+
+bool zipDashboard(const std::vector<ZipEntry>& dir, std::string* prefix, bool* xbeOnly) {
+    if (xbeOnly) *xbeOnly = false;
+    bool found = false;
+    std::string best;
+    for (const auto& e : dir) {
+        const std::string n = zipSlashes(e.name);
+        const size_t sl = n.find_last_of('/');
+        const std::string base = sl == std::string::npos ? n : n.substr(sl + 1);
+        if (strcasecmp(base.c_str(), "xboxdash.xbe") != 0) continue;
+        const std::string p = n.substr(0, n.size() - base.size());
+        if (!found || p.size() < best.size()) { best = p; found = true; }
+    }
+    if (!found) return false;
+    for (const auto& e : dir) {   // its data folder beside it
+        const std::string n = zipSlashes(e.name);
+        if (n.size() <= best.size() || strncasecmp(n.c_str(), best.c_str(), best.size()) != 0) continue;
+        const std::string rest = n.substr(best.size());
+        const size_t sl = rest.find('/');
+        if (sl != std::string::npos && isDashDataName(rest.substr(0, sl))) {
+            if (prefix) *prefix = best;
+            return true;
+        }
+    }
+    if (xbeOnly) *xbeOnly = true;
+    return false;
 }
 
 }  // namespace nanobios

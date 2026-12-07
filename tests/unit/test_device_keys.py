@@ -1,7 +1,10 @@
 """mods/device-keys.json, and PhoneWindowManager's resolver for it (ThimsyDeviceKeys.java).
 
 Nano's resolver (NanoDeviceKeys.cpp) is tested in AOSP (gammaos_nano_unit_tests) on the same
-fixture cases the Java one runs here, so the two pick the same keys.
+fixture cases the Java one runs here, so the two pick the same keys. So is the hotkey combo
+(hotkey_combo_plan.md): what persist.gammaos.hotkeys.combo resolves to and the chord over a game
+(NanoHotkeyCombo.h, also run on the host by test_nano_units). ThimsyDeviceKeys.java and Nano's
+cases are the ones patches/thimsy/0001-thimsy.patch ships.
 """
 import json
 import os
@@ -10,11 +13,12 @@ import shutil
 import tempfile
 
 from tests import util
+from tests.unit import test_screen_arrangement as arrangement
 
 TABLE = os.path.join(util.MODS, "device-keys.json")
-POLICY = os.path.join(util.AOSP, "frameworks/base/services/core/java/com/android/server/policy")
+POLICY_REL = "frameworks/base/services/core/java/com/android/server/policy/ThimsyDeviceKeys.java"
+NANO_FIXTURES_REL = "frameworks/base/cmds/gammaos-nano/test/fixtures/devkeys/"
 ORG_JSON = os.path.join(util.AOSP, "libcore/json/src/main/java/org/json")
-NANO_CASES = os.path.join(util.AOSP, "frameworks/base/cmds/gammaos-nano/test/fixtures/devkeys/cases.json")
 PADS = os.path.join(util.AOSP, "frameworks/base/cmds/gammaos-nano/ps3xmb/buttonmap/pads.json")
 CASES = os.path.join(util.TESTS, "fixtures/device_keys/cases.json")
 CHECK = os.path.join(util.TESTS, "fixtures/device_keys/DeviceKeysCheck.java")
@@ -101,6 +105,7 @@ class Table(util.TestCase):
                 for key in entry.get(field, []):
                     check_key(self, key, f"{where} {field}")
             self.assertIn(entry.get("fallback", "none"), ("none", "back"), where)
+            self.assertIn(entry.get("stick_clicks", True), (True, False), where)   # L3 and R3: the combo
             if entry.get("fallback") == "back":
                 self.assertNotEqual(entry.get("back", doc["default"]["back"]), [], where)
 
@@ -169,18 +174,32 @@ class JavaResolver(util.TestCase):
         if not (shutil.which("javac") and shutil.which("java")):
             cls.build_error = "javac isn't on PATH"
             return
-        if not (os.path.isfile(os.path.join(POLICY, "ThimsyDeviceKeys.java")) and os.path.isdir(ORG_JSON)):
+        patch = util.slurp(arrangement.PATCH, text=True)
+        resolver = arrangement.shipped_text(patch, POLICY_REL)
+        if not (resolver and os.path.isdir(ORG_JSON)):
             cls.build_error = f"no AOSP tree at {util.AOSP}"
             return
         cls.work = tempfile.mkdtemp(prefix="thimsy-devkeys-")
         src = os.path.join(cls.work, "src")
-        for rel, text in STUBS.items():
-            os.makedirs(os.path.dirname(os.path.join(src, rel)), exist_ok=True)
-            with open(os.path.join(src, rel), "w") as f:
+        # The release's resolver, and Nano's cases with their table (the patch's, not a tree's copy).
+        files = dict(STUBS)
+        files["com/android/server/policy/ThimsyDeviceKeys.java"] = resolver
+        cls.nano_cases = os.path.join(cls.work, "nano", "cases.json")
+        for name in ("cases.json", "table.json"):
+            text = arrangement.shipped_text(patch, NANO_FIXTURES_REL + name)
+            if text is None:
+                cls.nano_cases = None
+                break
+            os.makedirs(os.path.join(cls.work, "nano"), exist_ok=True)
+            with open(os.path.join(cls.work, "nano", name), "w", encoding="utf-8") as f:
                 f.write(text)
-        sources = [os.path.join(src, rel) for rel in STUBS]
+        for rel, text in files.items():
+            os.makedirs(os.path.dirname(os.path.join(src, rel)), exist_ok=True)
+            with open(os.path.join(src, rel), "w", encoding="utf-8") as f:
+                f.write(text)
+        sources = [os.path.join(src, rel) for rel in files]
         sources += [os.path.join(ORG_JSON, n) for n in sorted(os.listdir(ORG_JSON)) if n.endswith(".java")]
-        sources += [os.path.join(POLICY, "ThimsyDeviceKeys.java"), CHECK]
+        sources += [CHECK]
         cls.classes = os.path.join(cls.work, "classes")
         os.makedirs(cls.classes)
         proc = util.run(["javac", "-nowarn", "-encoding", "UTF-8", "-d", cls.classes, *sources], timeout=300)
@@ -208,48 +227,94 @@ class JavaResolver(util.TestCase):
         got = self.resolve(cases_path)
         self.assertEqual(len(got), len(cases))
         for case, result in zip(cases, got):
-            for field in FIELDS + tuple(f for f in ("back_android", "home_function", "function_prompt") if f in case):
+            for field in FIELDS + tuple(f for f in ("back_android", "home_function", "function_prompt", "stick_clicks")
+                                        if f in case):
                 self.assertEqual(result[field], case[field], f"{case['name']}: {field}")
 
     def test_same_cases_as_nano(self):
-        if not os.path.isfile(NANO_CASES):
-            self.skipTest(f"no {NANO_CASES}")
-        self.check_cases(NANO_CASES)
+        if not self.nano_cases:
+            self.skipTest("the patch has no Nano devkeys cases")
+        self.check_cases(self.nano_cases)
 
     def test_back_release_same_as_nano(self):
         """Back acts on release: the decision PhoneWindowManager makes, on Nano's cases."""
-        if not os.path.isfile(NANO_CASES):
-            self.skipTest(f"no {NANO_CASES}")
-        with open(NANO_CASES) as f:
+        if not self.nano_cases:
+            self.skipTest("the patch has no Nano devkeys cases")
+        with open(self.nano_cases) as f:
             cases = json.load(f)["back_release"]
         proc = self.assertOk(util.run(["java", "-cp", self.classes,
-                                       "com.android.server.policy.DeviceKeysCheck", NANO_CASES]))
+                                       "com.android.server.policy.DeviceKeysCheck", self.nano_cases]))
         got = json.loads(proc.stdout)["back_release"]
         self.assertEqual(got, [c["want"] for c in cases])
 
     def test_function_release_and_hold_same_as_nano(self):
         """The function button let go, and held 3 s (Home where it is HOME), on Nano's cases."""
-        if not os.path.isfile(NANO_CASES):
-            self.skipTest(f"no {NANO_CASES}")
-        with open(NANO_CASES) as f:
+        if not self.nano_cases:
+            self.skipTest("the patch has no Nano devkeys cases")
+        with open(self.nano_cases) as f:
             doc = json.load(f)
         proc = self.assertOk(util.run(["java", "-cp", self.classes,
-                                       "com.android.server.policy.DeviceKeysCheck", NANO_CASES]))
+                                       "com.android.server.policy.DeviceKeysCheck", self.nano_cases]))
         got = json.loads(proc.stdout)
         self.assertEqual(got["function_release"], [c["want"] for c in doc["function_release"]])
         self.assertEqual(got["function_hold"], [c["want"] for c in doc["function_hold"]])
 
     def test_button_map_button_same_as_nano(self):
         """The keycode the Button Map Button arrives as, per device and gammapad state (NanoButtonMap.cpp)."""
-        if not os.path.isfile(NANO_CASES):
-            self.skipTest(f"no {NANO_CASES}")
-        with open(NANO_CASES) as f:
+        if not self.nano_cases:
+            self.skipTest("the patch has no Nano devkeys cases")
+        with open(self.nano_cases) as f:
             cases = json.load(f)["button_map"]
         self.assertTrue(cases)
         proc = self.assertOk(util.run(["java", "-cp", self.classes,
-                                       "com.android.server.policy.DeviceKeysCheck", NANO_CASES]))
+                                       "com.android.server.policy.DeviceKeysCheck", self.nano_cases]))
         got = json.loads(proc.stdout)["button_map"]
         self.assertEqual(got, [c["want"] for c in cases], [c["name"] for c in cases])
+
+    def test_hotkey_combo_same_as_nano(self):
+        """What persist.gammaos.hotkeys.combo, the old Start + Select Hotkeys switch and the device's stick
+        clicks give, on Nano's cases (NanoHotkeyCombo.h resolve)."""
+        if not self.nano_cases:
+            self.skipTest("the patch has no Nano devkeys cases")
+        with open(self.nano_cases, encoding="utf-8") as f:
+            cases = json.load(f)["hotkey_combo"]
+        self.assertGreaterEqual(len(cases), 10)
+        got = json.loads(self.assertOk(util.run(["java", "-cp", self.classes, "com.android.server.policy.DeviceKeysCheck",
+                                                 self.nano_cases])).stdout)["hotkey_combo"]
+        self.assertEqual(len(got), len(cases))
+        for case, r in zip(cases, got):
+            self.assertEqual((r["value"], r["window"], r["label"]), (case["want"], case["window"], case["label"]),
+                             case["name"])
+
+    def test_combo_chord_same_as_nano(self):
+        """The hotkey combo's chord over a game, PhoneWindowManager's (ThimsyDeviceKeys.comboStep), on
+        Nano's cases: the second press arms, both from one controller, L3 + R3 within 200 ms, a hotkey
+        button runs its hotkey, another key or a lost key-up ends it, a combo that changed drops it."""
+        if not self.nano_cases:
+            self.skipTest("the patch has no Nano devkeys cases")
+        with open(self.nano_cases, encoding="utf-8") as f:
+            seqs = json.load(f)["combo_step"]
+        self.assertGreaterEqual(len(seqs), 10)
+        got = json.loads(self.assertOk(util.run(["java", "-cp", self.classes, "com.android.server.policy.DeviceKeysCheck",
+                                                 self.nano_cases])).stdout)["combo_step"]
+        self.assertEqual(len(got), len(seqs))
+        for seq, steps in zip(seqs, got):
+            self.assertEqual(len(steps), len(seq["steps"]), seq["name"])
+            for n, (want, r) in enumerate(zip(seq["steps"], steps)):
+                self.assertEqual((r["act"], r["armed"]), (want["want"], want["armed"]), f"{seq['name']}, step {n}")
+
+    def test_combo_other_buttons(self):
+        """A pad button held keeps the combo from chording: every one but the combo's own two, Start and
+        Select too when the combo is L3 + R3."""
+        if not self.nano_cases:
+            self.skipTest("the patch has no Nano devkeys cases")
+        with open(self.nano_cases, encoding="utf-8") as f:
+            cases = json.load(f)["combo_other_buttons"]
+        got = json.loads(self.assertOk(util.run(["java", "-cp", self.classes, "com.android.server.policy.DeviceKeysCheck",
+                                                 self.nano_cases])).stdout)["combo_other_buttons"]
+        for case, keys in zip(cases, got):
+            self.assertEqual(set(keys), set(case["has"]), case["combo"])
+            self.assertFalse(set(keys) & set(case["lacks"]), case["combo"])
 
     def test_the_table(self):
         self.check_cases(CASES)

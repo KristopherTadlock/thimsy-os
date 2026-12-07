@@ -89,10 +89,8 @@ bool folderOf(const std::string& path, Folder* out) {
     if (sl == std::string::npos || strcasecmp(rest.substr(0, sl).c_str(), "roms") != 0) return false;
     const std::string name = rest.substr(sl + 1);
     if (!isFolderName(name)) return false;
-    const Folder f{volume, "ROMs/" + name};
-    // "<sequence>|uri_revoke|<package>|<volume>|<rel>" in a PROPERTY_VALUE_MAX (92) property.
-    if (strlen(kPkg) + f.volume.size() + f.rel.size() + 2 + 25 >= 92) return false;
-    *out = f;
+    // Any length: a grant too long for the command property goes in a file (sdUriCommand).
+    *out = Folder{volume, "ROMs/" + name};
     return true;
 }
 
