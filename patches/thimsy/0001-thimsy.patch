@@ -48641,10 +48641,10 @@ index 38089f122b6..6624ca35a6f 100644
  
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuMonitorMode.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuMonitorMode.cpp
 new file mode 100644
-index 00000000000..2e59fb0c5d9
+index 00000000000..24e35c233ed
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuMonitorMode.cpp
-@@ -0,0 +1,664 @@
+@@ -0,0 +1,666 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -49096,9 +49096,11 @@ index 00000000000..2e59fb0c5d9
 +    it.kind = PS3_QUICK; it.a = qa;
 +    it.iconTex = iconTexForIcon(kIcon); it.nmapTex = nmapForIcon(kIcon); it.iconR = it.iconG = it.iconB = 1.0f;
 +    out.items.push_back(it);
-+    gpLeaf(out, "Controller Focus", nullptr, kIcon);
-+    out.items.back().desc = "Where the controller goes in Dual Screen. Top Screen is the monitor, Bottom Screen the "
-+                            "built-in screen. Touch goes to the screen you touch.";
++    // Hidden where the platform does not support the setting (W6-caps; Linux, FEATURE-GAPS D-9): then
++    // the last row is Main Screen, whose description stays its own.
++    if (gpLeaf(out, "Controller Focus", nullptr, kIcon))
++        out.items.back().desc = "Where the controller goes in Dual Screen. Top Screen is the monitor, Bottom Screen the "
++                                "built-in screen. Touch goes to the screen you touch.";
 +}
 +
 +// Main Screen (theme key 71): Monitor or Built-in Screen, the cursor on the one that is main now.

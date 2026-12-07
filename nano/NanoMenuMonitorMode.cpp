@@ -449,9 +449,11 @@ void NanoMenu::mainScreenRows(Ps3Level& out, int qa) {
     it.kind = PS3_QUICK; it.a = qa;
     it.iconTex = iconTexForIcon(kIcon); it.nmapTex = nmapForIcon(kIcon); it.iconR = it.iconG = it.iconB = 1.0f;
     out.items.push_back(it);
-    gpLeaf(out, "Controller Focus", nullptr, kIcon);
-    out.items.back().desc = "Where the controller goes in Dual Screen. Top Screen is the monitor, Bottom Screen the "
-                            "built-in screen. Touch goes to the screen you touch.";
+    // Hidden where the platform does not support the setting (W6-caps; Linux, FEATURE-GAPS D-9): then
+    // the last row is Main Screen, whose description stays its own.
+    if (gpLeaf(out, "Controller Focus", nullptr, kIcon))
+        out.items.back().desc = "Where the controller goes in Dual Screen. Top Screen is the monitor, Bottom Screen the "
+                                "built-in screen. Touch goes to the screen you touch.";
 }
 
 // Main Screen (theme key 71): Monitor or Built-in Screen, the cursor on the one that is main now.
