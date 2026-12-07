@@ -1763,6 +1763,67 @@ keeps `keys/`, `key.properties` and keystores out of git. To ship a build:
    in `tests/e2e/test_offline_mods.py`. Bump `THIMSY_BUILD` in
    `tools/hakux/build.sh` before the next patch set.
 
+### Dolphin from source
+
+`tools/dolphin` builds Dolphin's Android app in Docker, for arm64-v8a only.
+It is a test build: Thimsy still ships upstream's prebuilt Dolphin
+(`mods/added-apps.txt`).
+
+```sh
+docker compose run --rm dolphin
+```
+
+It checks out [Dolphin](https://github.com/dolphin-emu/dolphin) at the
+commit `tools/dolphin/build.sh` names (`c241bf33a`, master on 2026-12-01,
+135 commits after the shipped 2609-197), with its submodules but the
+Windows-only ones, and applies the patches in `tools/dolphin/patches`.
+Custom Vulkan drivers on Mali GPUs (`a8fc326a6`) are in both builds. The
+only patch is a build fix: Dolphin's CMake dropped a compile option when
+the source path starts with `/w`, as `/workspaces` does. The app's code is
+upstream's. The patch is applied without a commit, so the app's
+versionName stays `2609-332`, but the emulator's own version (About, logs)
+reads `2609-332-dirty`. The script copies Dolphin's `Data/Sys` into the
+app's assets before Gradle runs (Dolphin's CMake does it only while it
+configures, after Gradle has merged the assets on a clean checkout, so the
+first build, `thimsy1`, had no Sys folder and its GameCube games no fonts),
+and its check fails an APK without `assets/Sys`. Each run deletes the last
+run's files in `out/dolphin/` and writes:
+
+- `dolphin-<version>-<commit>-thimsy<N>-debug.apk`: Dolphin's own debug build
+  type. It installs as `org.dolphinemu.dolphinemu.debug` ("Dolphin Debug"),
+  beside the installed Dolphin, with its own data, so the two can be
+  compared. Its native code (the emulator) is optimised as the release's
+  is; Android runs a debug app's Java code less optimised, so its menus can
+  be a little slower. Gradle signs
+  it with its debug key, which stays in the work volume, never in git;
+- `...-source.tar.xz`: the source it was built from;
+- `...-build-manifest.json`: every source revision, the APK's package,
+  versions and signer, the tool versions and the output sha256s.
+
+Sources, Gradle's cache and the native build stay in `work/dolphin` (the
+`thimsy-os-nano-work` volume). `THIMSY_JOBS` (12) and `THIMSY_LINK_JOBS` (2)
+cap the native build's jobs.
+
+To build a Dolphin to ship instead:
+
+1. Put the fixes in `tools/dolphin/patches` and list them in `series`, as for
+   hakuX (each one upstream commit, or `thimsy:` for Thimsy's own). Bump
+   `THIMSY_BUILD` in `tools/dolphin/build.sh` with each new patch set.
+2. Build the release variant (`org.dolphinemu.dolphinemu`):
+   `docker compose run --rm -e VARIANT=release dolphin`. It writes an
+   unsigned APK and a copy signed with a throwaway key. With
+   `-e KEY_PROPERTIES=keys/<file>` it signs with that key instead (keep it
+   outside `tools/dolphin`). The installed Dolphin is signed with Dolphin's
+   own key, so an APK with Thimsy's key does not update it in place: it has
+   to be uninstalled first, which deletes its data.
+3. Mirror the APK with its `-source.tar.xz` and `-build-manifest.json`, and
+   update Dolphin's line in `mods/added-apps.txt` and
+   `tests/unit/test_dolphin.py`.
+
+The source tarball does not build again by itself yet: Dolphin takes its
+version from git, and the tarball has no `.git`. It carries
+`DOLPHIN_VERSION` (what git said) for the patch that will read it.
+
 ### Tests
 
 ```sh

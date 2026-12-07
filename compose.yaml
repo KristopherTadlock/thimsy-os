@@ -52,6 +52,19 @@ services:
     volumes:
       - .:/workspaces/thimsy-os
     command: ["tools/arcade-core-wrap/build.sh", "android"]
+  # Dolphin from source (tools/dolphin/build.sh): docker compose run --rm dolphin
+  dolphin:
+    build: tools/dolphin
+    image: thimsy-os-nano-dolphin
+    security_opt: ["label=disable"]
+    stop_grace_period: 1m
+    working_dir: /workspaces/thimsy-os
+    entrypoint: ["bash", ".devcontainer/as-owner.sh"]
+    volumes:
+      - .:/workspaces/thimsy-os
+      # Its sources, Gradle's cache and the native build go in work/dolphin.
+      - work:/workspaces/thimsy-os/work
+    command: ["tools/dolphin/build.sh"]
 volumes:
   work:
     name: thimsy-os-nano-work
