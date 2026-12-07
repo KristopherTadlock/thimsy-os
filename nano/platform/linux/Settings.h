@@ -22,7 +22,9 @@
 //   property store (persist.props), read and written as is. So is a key of the controls settings
 //   thimsy-padd acts on (Settings.cpp's kPaddSettings: ABXY Swap, Devices to Capture, the hotkeys,
 //   Controller Bindings; docs/linux/controls.md), which gammapad and PhoneWindowManager read on
-//   Android. So are the global shader settings (persist.gammaos.shader.*, the shared model's
+//   Android. So is a key thimsy-session acts on (Settings.cpp's kSessionSettings: External Display >
+//   Audio Output, the sound card the session gives Nano; FEATURE-GAPS D-8), which system_server reads
+//   on Android. So are the global shader settings (persist.gammaos.shader.*, the shared model's
 //   GS_KEY_PREFIX; docs/linux/global-shaders.md 6), which SurfaceFlinger reads on Android and the
 //   shader runner in libthimsy-plane on Linux, once the image ships it (caps::globalShadersShipped,
 //   read when create() makes the settings; W26-shaders). Every other property is unsupported:
@@ -70,6 +72,10 @@ std::vector<std::string> nanoPreferences();
 bool isPaddSetting(const std::string& key);
 // Those settings, in the table's (strcmp) order.
 std::vector<std::string> paddSettings();
+// Whether the property `key` is a setting thimsy-session acts on.
+bool isSessionSetting(const std::string& key);
+// Those settings, in the table's (strcmp) order.
+std::vector<std::string> sessionSettings();
 // Whether (source, key) is read-only system state Linux provides (read, never written).
 bool isReadOnlySetting(nanoplat::SettingSource source, const std::string& key);
 // The property a system setting Linux implements is kept in, or "" when Linux does not implement it

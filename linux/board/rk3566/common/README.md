@@ -53,7 +53,11 @@ refused and `s2idle` stays. Nothing is needed after resume yet (`sleep-post`).
   there is not `rk817ext` or when `rk817ext` has another index. **Phase 0
   check:** `cat /proc/asound/cards` on each unit (expected: `0 [hdmisound]`,
   `1 [rk817ext]`); if the order differs, fix `audio.card_index` (the session's
-  `ALSA_CARD`, `/etc/asound.conf` and `D20sound` all follow it). Mainline names
+  `ALSA_CARD`, `/etc/asound.conf` and `D20sound` all follow it). The HDMI card
+  is `audio.hdmi_card_index` 0 in both files: External Display > Audio Output
+  gives Nano that card while HDMI is connected (`thimsy-session`, W38-audio).
+  `audio.hdmi_card` (its id) is left out until the same Phase 0 check reads
+  it; set it then, and the session also checks the id. Mainline names
   the output selector `Playback Path` with values including `OFF`, `SPK`,
   `HP`, `HP_NO_MIC`, `SPK_HP` *(from ROCKNIX's RK3566 quirks and the driver;
   check on the unit)*.

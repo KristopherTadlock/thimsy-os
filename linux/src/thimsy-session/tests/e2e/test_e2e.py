@@ -744,5 +744,70 @@ class ALaunchLoopBacksOff(SessionCase):
         self.assertGreaterEqual(gaps[4], 1950, gaps)           # and 2 s
 
 
+class AudioOutput(SessionCase):
+    """External Display > Audio Output (FEATURE-GAPS D-8, DECISIONS.md W38-audio): at each start the
+    session gives Nano the HDMI card when persist.gammaos.display.audio is not "speakers", an HDMI
+    connector reads connected and device.json's HDMI card is there; else the built-in card. The
+    volume keys keep the built-in card's mixer."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        dj = json.loads(json.dumps(DEVICE_JSON))
+        dj["audio"]["hdmi_card_index"] = 0   # as the ARCs' device.json files
+        r.write("/usr/share/thimsy/device.json", json.dumps(dj))
+        r.write("/proc/asound/card0/id", "hdmisound\n")
+        r.write("/proc/asound/card1/id", "rk817ext\n")
+        r.write("/sys/class/drm/card0/dev", "226:0\n")
+        r.write("/sys/class/drm/card0-DSI-1/status", "connected\n")   # the panel is no monitor
+        r.write("/sys/class/drm/card0-HDMI-A-1/status", "connected\n")
+
+    def set_persist(self, key: str, value: str) -> None:
+        # As libthimsy's store writes it: sorted key=value lines, replaced atomically.
+        d = self.r.p("/storage/.config/thimsy")
+        tmp = os.path.join(d, ".persist.props.test")
+        with open(tmp, "w") as f:
+            f.write("%s=%s\n" % (key, value))
+        os.chmod(tmp, 0o600)
+        os.rename(tmp, os.path.join(d, "persist.props"))
+
+    def nano_card(self, seq: int) -> str:
+        """Starts Nano again (restart-nano) and returns the ALSA_CARD it got."""
+        n = len(self.ran("nano-env"))
+        self.set_prop("sys.thimsy.session.request", "%d:restart-nano" % seq)
+        wait_for(lambda: self.prop("sys.thimsy.session.done") == "%d:ok" % seq, what="restart-nano done")
+        wait_for(lambda: len(self.ran("nano-env")) == n + 1, what="Nano started again")
+        return self.ran("nano-env")[-1].split("ALSA_CARD=")[1]
+
+    def test_the_card_follows_the_key_and_the_connector(self):
+        # Unset is Monitor: HDMI is connected and card 0 is there.
+        wait_for(lambda: self.ran("nano-env"), what="Nano's environment")
+        self.assertEqual(self.ran("nano-env")[0].split("ALSA_CARD=")[1], "0")
+        self.assertIn("sound for Nano: card 0 (Audio Output is Monitor and HDMI is connected)", self.log())
+        self.set_persist("persist.gammaos.display.audio", "speakers")
+        self.assertEqual(self.nano_card(1), "1")
+        self.assertIn("sound for Nano: card 1 (Audio Output is Built-in Speakers)", self.log())
+        self.set_persist("persist.gammaos.display.audio", "monitor")
+        self.assertEqual(self.nano_card(2), "0")
+        self.set_persist("persist.gammaos.display.audio", "something-else")   # counts as Monitor
+        self.assertEqual(self.nano_card(3), "0")
+        # The monitor unplugged: the built-in card, whatever the key says.
+        self.r.write("/sys/class/drm/card0-HDMI-A-1/status", "disconnected\n")
+        self.set_persist("persist.gammaos.display.audio", "monitor")
+        self.assertEqual(self.nano_card(4), "1")
+        self.assertIn("sound for Nano: card 1 (no HDMI connector is connected)", self.log())
+        # Plugged in again, but the HDMI card has not registered: the built-in card.
+        self.r.write("/sys/class/drm/card0-HDMI-A-1/status", "connected\n")
+        os.remove(self.r.p("/proc/asound/card0/id"))
+        os.rmdir(self.r.p("/proc/asound/card0"))
+        self.assertEqual(self.nano_card(5), "1")
+        self.assertIn("sound for Nano: card 1 (HDMI sound card 0 is not there)", self.log())
+        # The volume keys stay on the built-in card's mixer while Nano plays on HDMI.
+        self.r.write("/proc/asound/card0/id", "hdmisound\n")
+        self.assertEqual(self.nano_card(6), "0")
+        self.keys("event1", "KEY_VOLUMEUP 1\nKEY_VOLUMEUP 0\n")
+        wait_for(lambda: self.ran("amixer"), what="amixer")
+        self.assertEqual(self.ran("amixer"), ["amixer -q -c 1 sset Master 65%"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
