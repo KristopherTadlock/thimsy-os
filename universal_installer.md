@@ -13,7 +13,9 @@ Android, that:
    **Light**, **Medium** or **Heavy** profile, on the user's machine;
 4. walks the user through unlocking the bootloader (what the request calls
    "jailbreaking") and putting the device into its flashing mode;
-5. flashes it over USB, or writes a microSD card, and checks the first boot.
+5. flashes it over USB, or writes a microSD card, and checks the first boot;
+6. prepares the handheld's storage, microSD game cards and USB drives, for
+   Android and Linux devices (section 7.3).
 
 The installer lives in this repository, next to the build scripts it replaces.
 The device catalog, the profile definitions, the Android patch export and the
@@ -42,6 +44,7 @@ installer are all versioned and released together.
 | First device | **RG Cube** (Thimsy already builds for it), flashed by bundled `spd_dump` on Windows and Linux |
 | One app | **The whole process stays inside the installer.** Flashing tools run hidden in the background: bundled `fastboot`, `qdl` and `spd_dump` on every desktop, and SP Flash Tool's console mode (fetched on first use) for MediaTek. No vendor GUI tools, no protocol reimplementation, no Wine. The few exceptions are listed in section 8.6 |
 | Two journeys | **First-time** users unlock, then do a fresh install (erases the device). **Returning** users (already unlocked) skip unlocking and choose *Update* (keeps data, only Thimsy's partitions) or *Reinstall* |
+| Storage | **Prepare storage** is a first-class job beside the firmware install (owner, 2026-11-25), for Android and Linux devices. Same flow: pick the device, pick the card or USB drive under the same disk-safety rules, pick the contents, write, verify. It formats and lays out a card, adds the profile's pack-ins, copies the user's ROMs and BIOS from the PC, or updates an existing card without formatting (section 7.3) |
 | Languages | The app and every engine message in English plus Thimsy's 21 languages (ar da de el es fi fr he it ja ko nb nl pl pt ru sv th tr zh-cn zh-tw), right-to-left for Arabic and Hebrew |
 | Disk space | Checked before anything is downloaded (`space`), with a prompt when it doesn't fit; the system image streams into the firmware without being unpacked to disk; scratch files are deleted as soon as they're used; optional delete-downloads-after-use; a clean-up step at the end |
 | First fully automated family | **fastboot devices** (MediaTek: Retroid Pocket 4 Pro, AYANEO Pocket Micro, KT-R1, ZPG A1). Their unlock is vendor-standard `fastboot flashing unlock` with an on-device confirmation |
@@ -405,6 +408,18 @@ action the installed app version doesn't know (the schema carries a
 | `adb:` | `wait`, `getprop`, `reboot`, `push`, `install`, `pull` (backup) |
 | `sdcard:` | `select_card`, `write_image`, `verify` |
 
+`linux_handheld_plan.md` (on the `nano-144` branch) §8.3 extends the `sdcard:`
+actions for disk-image packages rather than replacing them: `disk_image`
+(`write_image` with a bmap), `require_card` (with `select_card`), and new
+`fat_write`, `fat_template` and `fat_copy` actions that edit the card's boot
+FAT. Their final names are settled with this design.
+
+Prepare storage (section 7.3) adds more `sdcard:` actions, all **proposed**,
+on the same closed-set rule: `format`, `layout`, `copy_packins`,
+`import_roms`, `import_bios` and `repair`. It shares `select_card`,
+`require_card` and `verify` with the image writer. Section 7.3 lists what
+each one does.
+
 ### 4.3 Support levels
 
 Support is recorded per (device, accepted firmware hash, host OS). A
@@ -502,6 +517,14 @@ docs/installer/
   catalog-ci.yml           schema check, URL and hash liveness, check_vintf per device
   release.yml              packaging, manifest signing (manual approval)
 ```
+
+The `sdcard/` crate may be built first by `linux_handheld_plan.md` Phase 4
+(its §8.5), ahead of `multi_device_plan.md` Phase 5, which owns the SdCard
+backend. Whichever comes first builds the one writer for both, in this crate;
+the order is that plan's decision 7 (its §4.5). The actions it adds are listed
+under 4.2. The Prepare storage job (section 7.3) uses the same crate: its
+drive list, drive rules, elevation and capacity probe, plus a formatter and a
+copier *(proposed)*.
 
 `scripts/build.sh` stays as the reference until the engine's output matches
 it byte for byte on the RG Cube (or differs only in documented ways). After
@@ -711,6 +734,119 @@ image (the NV backup is kept unless the user insists).
 A **Recovery** entry is always on the start screen. It detects the device's
 current mode, shows the device's restore procedure and finds the kept source
 firmware.
+
+### 7.3 Prepare storage
+
+Owner requirement, 2026-11-25: the installer writes storage devices (microSD
+game cards and USB drives) as a **first-class job**, not an extra step of the
+firmware install. It works for Android and Linux devices. It has its own entry
+on the start screen, next to the install and **Recovery**, and the Done screen
+of a firmware install offers it too *(proposed)*.
+
+It uses the same flow as a firmware install:
+
+```
+┌ Thimsy Installer: Prepare storage ────────────────────────────┐
+│ 1 Device  2 Drive  3 Contents  4 Write  5 Verify              │
+└───────────────────────────────────────────────────────────────┘
+```
+
+1. **Device.** The same grid as the install's step 1, Android and Linux
+   devices alike. The device and the package profile chosen here decide the
+   system folders and the pack-ins.
+2. **Drive.** A live list of cards and USB drives, under the same disk-safety
+   rules as the raw image writer (below). The user confirms model, size and
+   current volume labels.
+3. **Contents.** Any of the four parts below. Parts 1 and 4 exclude each
+   other: a new card is formatted, an existing one is updated.
+4. **Write.** One review screen (drive, what is erased or kept, what is
+   copied, the space needed and free), then the job runs. There is no unlock
+   and no flashing mode.
+5. **Verify.** Everything written is read back and checked (below). Then
+   the drive is ejected.
+
+**Sources of truth.** The installer does not define the card. It writes what
+these say:
+
+| What | Where |
+|---|---|
+| The card contract: layout, identity, filesystem | `linux_handheld_plan.md` §7 (in `thimsy-os-nano`, on the `nano-144` branch): layout §7.2, identity and `emulator_config/card.json` §7.7, filesystem §7.8 |
+| Systems: ROMs folder names, extensions | `thimsy-os-nano/mods/nano-systems.txt` and `esde-emulators.txt` |
+| Pack-ins: games, licenses, art, gamelists | `thimsy-os-nano/mods/bundled-roms.txt`, `rom-licenses/`, `pack-in-media.txt`, `pack-in-art/` |
+| BIOS: names, sizes, hashes, recognition rules | `thimsy-os-nano/BIOS.md`. The hash table itself is Nano's `NanoBiosCatalog.cpp` (in `patches/thimsy/0001-thimsy.patch`), not a `mods/` list yet |
+
+The catalog carries these as generated data (`tools/gen-profiles`, section
+5.1), never as code *(proposed)*.
+
+**What it can write.**
+
+1. **Format and lay out.** For a new or blank drive:
+   - GPT, with one data partition typed **Microsoft basic data**
+     (`EBD0A0A2-B9E5-4433-87C0-68B6B72699C7`). Android's vold mounts that type
+     and Linux does too (`linux_handheld_plan.md` §8.2).
+   - **exFAT**, with a **non-zero serial**. The volume id is the card's
+     identity (§7.7), so the serial is random and never zero.
+   - The card contract's folders: `ES-DE/`, `ROMs/<system>/` for each system,
+     `emulator_config/` and `bios/`. Which systems get a folder is open
+     decision 12.
+   - The drive is checked with the image writer's capacity probe before it
+     is formatted (`linux_handheld_plan.md` §8.5, write order step 2), so a
+     counterfeit card fails with `drive_fake_capacity` before anything is
+     copied.
+2. **Pack-ins.** The chosen package profile's pack-in games, each with its
+   license file beside it, their art in `ES-DE/downloaded_media/<system>/`
+   and their gamelists in `ES-DE/gamelists/<system>/gamelist.xml`. Section
+   3.3 lists them per profile.
+3. **The user's ROMs and BIOS.** The user picks folders on the PC.
+   - ROMs are sorted into `ROMs/<system>/` by the systems list's folder names
+     and extensions. Files it can't place are reported, not guessed (open
+     decision 15).
+   - BIOS files are checked by hash, as `BIOS.md` describes (size, then SHA-1
+     or MD5; arcade and MAME zips by their members). Only recognised files are
+     copied; the report says installed, already there, different file kept,
+     not recognised. Nothing is overwritten. Where they go is open decision
+     16.
+   - Thimsy never ships or downloads BIOS files; this copies the user's own.
+   - Works on a new card (after part 1) and on an existing one (with part 4).
+4. **Update an existing card.** Non-destructive: it **never formats**. It
+   repairs the layout (creates missing contract folders, never deletes or
+   moves anything) and adds or refreshes the profile's pack-ins. A pack-in
+   file the user changed is kept. How the installer tells its own files from
+   the user's is open decision 14.
+
+**Drive rules.** The same as the raw image writer, in the same `sdcard/`
+crate (`linux_handheld_plan.md` §8.5 "Which drives are offered"): system disks
+are never offered; USB fixed disks, large disks and disks holding NTFS, APFS,
+HFS+, ext4 or BitLocker need a typed confirmation; read-only drives are shown
+disabled; the approval is bound to the drive's fingerprint, and the process
+holding the handle re-checks it before the first write (`drive_changed`).
+Formatting runs through the same elevated broker (one UAC, authorization or
+polkit prompt). An update writes through the mounted filesystem and needs no
+elevation *(guess)*. An update refuses an exFAT volume marked dirty and says
+to check it first *(guess: the rule `linux_handheld_plan.md` §7.3 sets for the
+handheld)*.
+
+**Verify.** After a format: the partition table, the partition type, the
+exFAT boot sector and serial, and the folder tree are read back uncached.
+After a copy: every file written is read back and compared by size and
+sha256. Writes go to a temporary name, `fsync`, rename, `fsync` the directory
+(§7.8). Verification is on by default, as for images.
+
+**In the engine** *(proposed, names settled with section 4.2)*:
+
+| Piece | What |
+|---|---|
+| Job | A storage job in the same journal as a build (`jobs/`, `job.json`), resumable after a cut-short copy |
+| `sdcard:format` | `{ table: gpt, type: basic_data, fs: exfat, serial: random }` |
+| `sdcard:layout` | Create the contract's folders for the device's systems; never delete |
+| `sdcard:copy_packins` | `{ profile }`: games, license files, art, gamelists |
+| `sdcard:import_roms`, `sdcard:import_bios` | `{ from }`: the user's folders, sorted and hash-checked |
+| `sdcard:repair` | Layout and pack-ins on an existing card; never formats |
+| Protocol | `storage --drive PATH --fingerprint FP --mode new\|update`; stages `check`, `unmount`, `elevate`, `probe`, `format`, `layout`, `copy`, `verify`, `eject`; errors as the image writer's (`drive_changed`, `drive_protected`, `drive_too_small`, `drive_busy`, `drive_fake_capacity`, `elevation_declined`, `write_failed`, `verify_failed`) |
+| Catalog | Each profile file gains `pack_ins:` (ids from `bundled-roms.txt`); the catalog gains a generated `systems:` list (folder, extensions) and a generated `bios:` list (size, hash, file name) |
+| Package | Pack-ins reach the installer as a package; new `pack.json` operations for it (section 10.1). Open decision 13 |
+
+The game card step in `linux_handheld_plan.md` §8.4 is this job.
 
 ---
 
@@ -1060,6 +1196,16 @@ doesn't:
   like the catalog) can be added later as a new manifest field without
   changing the format.
 
+**Storage content packages** *(proposed)*. Prepare storage (section 7.3)
+needs the pack-ins as a package too. It has no official base and no image,
+so it fits `pack.json` format 2 (`multi_device_plan.md` §7.4), not format 1:
+no `system` and no `source_sha256`, a `profile`, and members for each game,
+license file, art file and gamelist. New operations, same closed-set rule:
+`card_layout` (the contract's folders), `card_file { member, path, sha256 }`
+(copy one member to a path on the card) and `card_gamelist { system, member }`
+(merge entries into `ES-DE/gamelists/<system>/gamelist.xml`). Whether this is
+a separate package or part of the firmware package is open decision 13.
+
 ---
 
 ## 11. First boot and later updates
@@ -1097,6 +1243,11 @@ doesn't:
   UUID, feature flags).
 - Interruption at every checkpoint.
 - Disk-full and revoked-manifest handling.
+- Prepare storage *(proposed)*, on a regular file as a disk under
+  `test-hooks`: the partition type, a non-zero serial and the contract's
+  folders after a format; an update that never formats and never changes a
+  file it didn't write; BIOS matched by hash, never by name; a cut-short copy
+  resumed.
 
 **Platform**
 - Windows: WinUSB helper on clean 10 and 11, with no effect on other devices.
@@ -1209,6 +1360,46 @@ firmware's vendor is compatible with Thimsy's system.
     need the unlock at all to accept a Thimsy flash, and whether a
     vendor-sanctioned method exists. This decides whether the RG Cube install
     is fully in-app.
+11. **Prepare storage: who formats.** The OS's own formatter, which the
+    earlier game card step in `linux_handheld_plan.md` §8.4 used (Windows,
+    `diskutil`, UDisks2 or `mkfs.exfat`), or the engine writing GPT and exFAT itself through the
+    image writer's exclusive handle. Recommended *(guess)*: the engine, so the
+    partition type, serial and layout are the same on every host and can be
+    verified.
+12. **Prepare storage: which system folders.** Every system in the systems
+    list, or only those the chosen device and profile can run. A card moves
+    between devices (§7.9 of `linux_handheld_plan.md`), which argues for all.
+13. **Prepare storage: where pack-ins come from.** A separate storage content
+    package (section 10.1, proposed) or members of the firmware package. And
+    on Android devices, which already seed the pack-ins on internal storage at
+    first boot: are they also put on the card, and does Nano then show them
+    twice?
+14. **Prepare storage: telling the installer's files from the user's.** An
+    update must refresh pack-ins without touching the user's files. Options: a
+    record of what was written, with hashes, on the card (a new file, which
+    extends the card contract, so `linux_handheld_plan.md` §7 must agree), or
+    matching against the pack-in list's hashes only. Also how pack-in entries
+    are merged into a gamelist the user or a scraper has changed.
+15. **Prepare storage: ROM sorting.** Extensions shared by several systems
+    (`.zip`, `.bin`, `.iso`, `.chd`, `.cue`): ask, use the source folder's
+    name, or leave out and report. And whether files it can't place are left
+    out or copied to an unsorted folder.
+16. **Prepare storage: where BIOS files go.** The `bios/` drop folder, which
+    the handheld's BIOS installer offers first and installs from, or straight
+    into each emulator's folder under `emulator_config/`, as the card contract
+    allows. Also whether the BIOS hash table moves from Nano's source into a
+    `mods/` list both read.
+17. **Prepare storage on an Android host.** v1's Android app builds and
+    exports only. Formatting needs raw access to a USB reader over OTG (as
+    EtchDroid does); an update could copy through SAF. Desktop first, Android
+    later *(guess)*.
+18. **Prepare storage: which phase.** It needs the image writer's drive rules,
+    elevation and capacity probe (`sdcard/`, section 5.1). Whether it ships
+    with that writer or before it (format and copy only).
+19. **Prepare storage and `emulator_config/card.json`.** §7.7 of
+    `linux_handheld_plan.md` lists only handhelds as writers. Does a card the
+    installer prepared get an entry (and with which `device` and `platform`),
+    or none until the handheld first uses it?
 
 ---
 
@@ -1218,6 +1409,7 @@ firmware's vendor is compatible with Thimsy's system.
 - `scripts/fetch.sh`, `scripts/build.sh`, `scripts/pactool.py`, `scripts/lptool.py`, `scripts/patch_vendor_boot.py`, `scripts/patch_vendor_dlkm.py`, `scripts/sprd_drm.py`, `scripts/odm_sepolicy.py`, `scripts/erofs_image.py`
 - `mods/` (`added-apps.txt`, `retroarch-cores.txt`, `nano-systems.txt`, `esde-emulators.txt`, `hotkeys/`, `retroarch-shaders/`, `27-controller-layout.sh`, `50-nano.sh`)
 - `README.md` (Building, 1.4.4 base, Flashing), `HOTKEYS.md`, `ASSETS.md`, `plan_remove_unlicensed_files.md`, `global_shader_extension_plan.md`, `first_boot_game_launch_plan.md`
+- For Prepare storage (section 7.3), in `thimsy-os-nano`: `linux_handheld_plan.md` §7 (the card contract) and §8.5 (the raw disk writer), `mods/nano-systems.txt`, `mods/esde-emulators.txt`, `mods/bundled-roms.txt`, `mods/pack-in-media.txt`, `BIOS.md`
 
 **Devices and firmware**
 - GammaOS Next device list: https://github.com/TheGammaSqueeze/GammaOSNext
