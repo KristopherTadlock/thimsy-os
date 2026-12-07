@@ -31,7 +31,8 @@
 // - The "child" ends by itself after a scripted delay (pollChild), or on requestChildQuit (SIGTERM).
 //   When pollChild reports its end, launch_app, launch_intent, launch_core and launch_rom are
 //   cleared, as Android's framework and the Linux launcher do at a launch's end.
-// - runningEmulators: the fake child's emulator while it runs (a core launch is RetroArch,
+// - runningEmulators: the fake child's emulator while it runs, and after requestChildQuit until
+//   pollChild reports its end (a game still closing; a core launch is RetroArch,
 //   com.retroarch.aarch64; a package launch its package, "" being RetroArch), as Linux maps the
 //   game's executable. retroarchFiles: Linux's layout (FakeLauncherOptions::retroarchConfig, its
 //   folder's config/, paths as they are), ready while that folder is there (W37-arcade).

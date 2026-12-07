@@ -57,8 +57,11 @@
 //
 // - runningEmulators (W37-arcade): the game sys.thimsy.game.pid names while /proc has its process,
 //   by its executable (/proc/<pid>/exe, else its first argument) mapped through the launcher's table
-//   (emulatorIdFor: Options::retroarch is RetroArch, kRetroarchPackage). The session, and later the
-//   stage, writes the key for every game, so the overlay, another process, reads the same answer.
+//   (emulatorIdFor: Options::retroarch is RetroArch, kRetroarchPackage). Today this launcher writes
+//   the key (setGamePid) and the session only reads it and clears it when the game ends, so a game
+//   started outside Nano's launcher is not seen. With overlay.md 4.4 the session (or the stage)
+//   writes it for every game. The overlay, another process, reads the same key, so it gets the same
+//   answer.
 // - retroarchFiles (W37-arcade): Options::retroarchConfig, the config every launch passes, as both the
 //   default and the launch config, its folder's config/ for "default", paths as they are (no FUSE),
 //   ready while the config's folder is there (retroarchFilesFor).

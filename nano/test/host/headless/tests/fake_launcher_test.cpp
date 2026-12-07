@@ -22,6 +22,7 @@
 #include <unistd.h>
 
 #include <memory>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -181,6 +182,33 @@ TEST_F(FakeLauncherTest, TheScriptedChild) {
     EXPECT_EQ(r.requests.size(), 2u);
     EXPECT_EQ(r.quits, 1);
     EXPECT_NE(headless_test::readFile(events).find("{\"ev\":\"launch_quit\""), std::string::npos);
+}
+
+// runningEmulators: the child's emulator from its launch until pollChild reports its end. A child
+// asked to quit is still closing (RetroArch writes its settings back then), so it stays listed, as
+// launch() still counts it.
+TEST_F(FakeLauncherTest, AQuittingChildStillRuns) {
+    FakeLauncherOptions o;
+    o.childExitAfterMs = 60 * 1000;
+    std::unique_ptr<nanoplat::Launcher> l = createFakeLauncher(o);
+    EXPECT_TRUE(l->runningEmulators().empty());
+    LaunchRequest q;
+    q.kind = LaunchRequest::Kind::Core;
+    q.core = "snes9x";
+    std::string err;
+    ASSERT_TRUE(l->launch(q, &err));
+    EXPECT_EQ(l->runningEmulators(), std::set<std::string>{"com.retroarch.aarch64"});
+    l->requestChildQuit();
+    EXPECT_EQ(l->runningEmulators(), std::set<std::string>{"com.retroarch.aarch64"});
+    EXPECT_FALSE(l->launch(q, &err));  // launch() counts it too
+    ASSERT_TRUE(l->pollChild().has_value());
+    EXPECT_TRUE(l->runningEmulators().empty());
+
+    // A child past its scripted end has ended, reported or not.
+    o.childExitAfterMs = 0;
+    l = createFakeLauncher(o);
+    ASSERT_TRUE(l->launch(q, &err));
+    EXPECT_TRUE(l->runningEmulators().empty());
 }
 
 // A ROM on a long card path (over a property's 91 bytes) after a launch on a short one: the request

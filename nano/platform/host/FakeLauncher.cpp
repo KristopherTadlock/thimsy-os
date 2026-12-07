@@ -196,8 +196,10 @@ class FakeLauncher : public nanoplat::Launcher {
 
     std::set<std::string> runningEmulators() const override {
         std::lock_guard<std::mutex> lock(mu_);
-        // As launch() counts it: a child past its scripted end has ended, reported or not.
-        if (!running_ || quit_ || monotonicMs() - startedMs_ >= options_.childExitAfterMs) return {};
+        // As launch() counts it: a child asked to quit is still closing (it may write its settings
+        // back) until pollChild() reports its end; a child past its scripted end has ended, reported
+        // or not.
+        if (!running_ || (!quit_ && monotonicMs() - startedMs_ >= options_.childExitAfterMs)) return {};
         return {runningId_};
     }
 

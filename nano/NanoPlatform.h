@@ -167,9 +167,11 @@ class Launcher {
     // never blocks. The firmware's is the scan of /proc's command lines that NanoHotkeys.cpp made
     // (runningPackages), moved: each process's name, "com.app:service" counted as com.app. Linux's
     // is the game sys.thimsy.game.pid names while its process is there, its executable mapped to an
-    // id through the launcher's table (RetroArch only today); childRunning() cannot serve, as Nano
-    // exits at every launch and the overlay is another process (REV4-1). The host's is the fake
-    // child's while it runs.
+    // id through the launcher's table (RetroArch only today). Nano's Linux launcher writes that key
+    // today, so only games it started are seen; the session or the stage writes it for every game
+    // with overlay.md 4.4. childRunning() cannot serve, as Nano exits at every launch and the overlay
+    // is another process (REV4-1). The host's is the fake child's from its launch until pollChild()
+    // reports its end, a child asked to quit included.
     virtual std::set<std::string> runningEmulators() const = 0;
     // RetroArch's settings files as this platform's launches use them. The firmware's are Android's,
     // as NanoHotkeys.cpp read them (NanoRaConfig.h: kRaDefCfgDir's retroarch.cfg, kRaDefSd's config
