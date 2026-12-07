@@ -36276,10 +36276,10 @@ index fb225e75288..0cc7ed3bbec 100644
  } // namespace njson
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoLaunch.cpp b/frameworks/base/cmds/gammaos-nano/NanoLaunch.cpp
 new file mode 100644
-index 00000000000..0b1a6421821
+index 00000000000..f08b0b9bc21
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoLaunch.cpp
-@@ -0,0 +1,497 @@
+@@ -0,0 +1,555 @@
 +/*
 + * Copyright (C) 2026 GammaOS
 + *
@@ -36300,7 +36300,9 @@ index 00000000000..0b1a6421821
 +
 +#include <cerrno>
 +#include <cstring>
++#include <dirent.h>
 +#include <fcntl.h>
++#include <strings.h>
 +#include <sys/stat.h>
 +#include <unistd.h>
 +
@@ -36430,6 +36432,62 @@ index 00000000000..0b1a6421821
 +    safTree(fullRomPath, fallbackRomDir, treeRoot, file);
 +    return "content://com.android.externalstorage.documents/tree/" + treeRoot + "/document/" +
 +           treeRoot + "%2F" + file;
++}
++
++size_t volumePrefixLength(const std::string& path) {
++    for (const char* p : {"/data/media/0/", "/sdcard/", "/storage/emulated/0/"})
++        if (startsWith(path, p)) return strlen(p);
++    for (const char* p : {"/storage/", "/mnt/media_rw/"}) {
++        if (!startsWith(path, p)) continue;
++        const size_t vol = strlen(p), sl = path.find('/', vol);
++        if (sl == std::string::npos || sl == vol) return 0;
++        const std::string name = path.substr(vol, sl - vol);
++        // Internal storage without its user, and /storage/self's link to it: no volume of their own.
++        if (name == "emulated" || name == "self") return 0;
++        return sl + 1;
++    }
++    return 0;
++}
++
++// The entry of folder dir called name, as dir lists it: name itself when there is one, else the
++// first that matches it but for ASCII letter case; "" when none does or dir can't be read.
++static std::string listedName(const std::string& dir, const std::string& name) {
++    DIR* d = opendir(dir.c_str());
++    if (!d) return "";
++    std::string match;
++    while (const struct dirent* e = readdir(d)) {
++        if (name == e->d_name) {
++            match = name;
++            break;
++        }
++        if (match.empty() && strcasecmp(name.c_str(), e->d_name) == 0) match = e->d_name;
++    }
++    closedir(d);
++    return match;
++}
++
++std::string diskSpelling(const std::string& path, size_t keep) {
++    if (keep == 0 || keep > path.size() || path[keep - 1] != '/') return path;
++    std::string out = path.substr(0, keep);
++    bool listing = true;
++    size_t pos = keep;
++    for (size_t sl; (sl = path.find('/', pos)) != std::string::npos; pos = sl + 1) {
++        const std::string seg = path.substr(pos, sl - pos);
++        std::string name = seg;
++        if (listing && !seg.empty() && seg != "." && seg != "..") {
++            const std::string listed = listedName(out, seg);
++            if (listed.empty()) listing = false;
++            else name = listed;
++        } else {
++            listing = false;
++        }
++        out += name + "/";
++    }
++    return out + path.substr(pos);   // the file's own name, as given
++}
++
++std::string diskSpelling(const std::string& path) {
++    return diskSpelling(path, volumePrefixLength(path));
 +}
 +
 +bool tokenSafe(const std::string& v) {
@@ -36779,10 +36837,10 @@ index 00000000000..0b1a6421821
 +}  // namespace nanolaunch
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoLaunch.h b/frameworks/base/cmds/gammaos-nano/NanoLaunch.h
 new file mode 100644
-index 00000000000..c5771f81017
+index 00000000000..9e36e6df942
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoLaunch.h
-@@ -0,0 +1,149 @@
+@@ -0,0 +1,164 @@
 +/*
 + * Copyright (C) 2026 GammaOS
 + *
@@ -36837,6 +36895,21 @@ index 00000000000..c5771f81017
 +
 +// content://com.android.externalstorage.documents/tree/<root>/document/<root>%2F<file>
 +std::string safContentUri(const std::string& fullRomPath, const std::string& fallbackRomDir);
++
++// The length of path's storage volume part ("/data/media/0/", "/sdcard/", "/storage/emulated/0/",
++// "/storage/<vol>/", "/mnt/media_rw/<vol>/"), or 0 when it is on none.
++size_t volumePrefixLength(const std::string& path);
++
++// path with each folder after its first `keep` bytes spelled as its parent folder lists it: the
++// name itself when the folder has one, else the one that matches it but for ASCII letter case. The
++// volumes are case-insensitive, so a scan folder typed "ROMs/gamecube" finds the card's
++// "Roms/GameCube"; a game URI must spell the folders as the card does, or the storage provider can
++// refuse the game as "not a descendant" of its own folder. The file name, and every folder from the
++// first that can't be listed or found, stay as given. Reads only the folders above the file's own.
++std::string diskSpelling(const std::string& path, size_t keep);
++
++// diskSpelling(path, volumePrefixLength(path)); a path on no volume is returned as it is.
++std::string diskSpelling(const std::string& path);
 +
 +// A value can travel as one token of the tab separated intent file (RootWindowContainer
 +// parseAmIntent) and one line of a line-based file: no tab, CR, LF or NUL.
@@ -51922,7 +51995,7 @@ index 3f568ae08a5..376253abcc6 100644
      // Set the trigger LAST (after the theme/package/autoinstall props above are set): an init rule
      // (on property:sys.gammaos.ota.prestage=1) starts gammaos-ota while nano is still alive. The
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp
-index afbd4bb49c5..353d3acd827 100644
+index afbd4bb49c5..2b7da279009 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp
 @@ -39,11 +39,26 @@
@@ -53808,7 +53881,7 @@ index afbd4bb49c5..353d3acd827 100644
 -        size_t pos = intent.find("{file.uri}");
 -        if (pos != std::string::npos) intent.replace(pos, 10, overlayShq(uri));
 +        nanolaunch::LaunchVars lv;
-+        lv.fileUri = nanolaunch::safContentUri(gameFile, romDir);
++        lv.fileUri = nanolaunch::safContentUri(nanolaunch::diskSpelling(gameFile), romDir);
 +        lv.filePath = nanolaunch::appVisiblePath(gameFile);
 +        if (!launchFileIdFor(launchIntent, launchArgs, gameFile, romName, lv.fileContent)) return;
          std::string direct;
@@ -74517,7 +74590,7 @@ index 0fa4e98c671..d3fa5769b5a 100644
  
  }  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
-index a0824b29e6e..c990c0ef103 100644
+index a0824b29e6e..b4a287f3402 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
 @@ -27,6 +27,7 @@
@@ -77409,7 +77482,7 @@ index a0824b29e6e..c990c0ef103 100644
 +                    extraArgs = mXmbSystems[si].launchArgs;
 +            }
 +            nanolaunch::LaunchVars lv;
-+            lv.fileUri = nanolaunch::safContentUri(gameFile, "");
++            lv.fileUri = nanolaunch::safContentUri(nanolaunch::diskSpelling(gameFile), "");
 +            lv.filePath = nanolaunch::appVisiblePath(gameFile);
 +            if (!launchFileIdFor(re.launchIntent, extraArgs, gameFile, re.displayName, lv.fileContent))
 +                return;
@@ -77527,7 +77600,7 @@ index a0824b29e6e..c990c0ef103 100644
  
      std::string romPath = sys.roms[gameIdx];
      if (romPath.find("/data/media/0/") == 0) {
-@@ -2826,46 +4239,41 @@ void NanoMenu::launchXmbGame() {
+@@ -2826,46 +4239,43 @@ void NanoMenu::launchXmbGame() {
          showEmuMissingMsg(sys.name, false); return;
      }
  
@@ -77572,7 +77645,9 @@ index a0824b29e6e..c990c0ef103 100644
 -        }
 +        // raw path, {file.mime} generic mime, {file.content} the game ID in the file).
 +        nanolaunch::LaunchVars lv;
-+        lv.fileUri = nanolaunch::safContentUri(fullRomPath, "");
++        // The folders as the volume spells them (a scan folder may differ in case): the storage
++        // provider can refuse a game whose URI spells them otherwise.
++        lv.fileUri = nanolaunch::safContentUri(nanolaunch::diskSpelling(fullRomPath), "");
 +        lv.filePath = discFile.empty() ? romPath : discFile;
 +        if (!launchFileIdFor(sys.launchIntent, sys.launchArgs, fullRomPath,
 +                             gameIdx < (int)sys.displayNames.size() ? sys.displayNames[gameIdx] : filename,
@@ -77601,7 +77676,7 @@ index a0824b29e6e..c990c0ef103 100644
          }
          ALOGI("NanoMenu XMB: standalone launch %s uri=%s",
                sys.launchPkg.c_str(), contentUri.c_str());
-@@ -2884,9 +4292,10 @@ void NanoMenu::launchXmbGame() {
+@@ -2884,9 +4294,10 @@ void NanoMenu::launchXmbGame() {
              }
          }
          setLaunchRomPath("");
@@ -77613,7 +77688,7 @@ index a0824b29e6e..c990c0ef103 100644
              if (mQuickResumeEnabled) {
                  setQrRomPath(romPath);
                  android::base::SetProperty(
-@@ -2943,22 +4352,26 @@ void NanoMenu::launchXmbGame() {
+@@ -2943,22 +4354,26 @@ void NanoMenu::launchXmbGame() {
      } else {
          // RetroArch core
          std::string corePath = "/data/data/com.retroarch.aarch64/cores/" + sys.coreSo;
@@ -77645,7 +77720,7 @@ index a0824b29e6e..c990c0ef103 100644
              size_t dotPos = gameName.rfind('.');
              if (dotPos != std::string::npos) gameName.erase(dotPos);
              android::base::SetProperty(
-@@ -3110,8 +4523,8 @@ void NanoMenu::renderXmb() {
+@@ -3110,8 +4525,8 @@ void NanoMenu::renderXmb() {
          float cb = isSel ? iconB : dimIconB;
          drawIcon(iconId, ix, iy, sz, cr, cg, cb, alpha);
          if (isSel) {
@@ -77656,7 +77731,7 @@ index a0824b29e6e..c990c0ef103 100644
                               : (idx >= 0 && idx < numSys) ? mXmbSystems[idx].name.c_str()
                               : "";
              float nameY = iy + sz + 6.0f * sf;
-@@ -3244,10 +4657,10 @@ void NanoMenu::renderXmb() {
+@@ -3244,10 +4659,10 @@ void NanoMenu::renderXmb() {
          }
          glDisable(GL_SCISSOR_TEST);
      } else if (!mSearchActive) {
@@ -77669,7 +77744,7 @@ index a0824b29e6e..c990c0ef103 100644
          float msgW = measureText(msg, textScale);
          drawText(msg, (mWidth - msgW) / 2.0f, iconBarY + 40.0f * sf,
                   textScale, 0.5f, 0.5f, 0.5f, 0.7f);
-@@ -3257,16 +4670,16 @@ void NanoMenu::renderXmb() {
+@@ -3257,16 +4672,16 @@ void NanoMenu::renderXmb() {
      float footH = FONT_CHAR_H * footScale;
      float footY = mHeight - footH - 8.0f * sf;
      const char* footer = mSearchActive
@@ -202074,6 +202149,98 @@ index 00000000000..f45c6c86d8c
 +    o.set("b") = Value::makeString("x");
 +    EXPECT_EQ(serialize(o, false), "{\"b\":\"x\",\"a\":2}");
 +}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoLaunchDisk_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLaunchDisk_test.cpp
+new file mode 100644
+index 00000000000..24d1e4060bf
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLaunchDisk_test.cpp
+@@ -0,0 +1,86 @@
++/*
++ * Copyright (C) 2026 GammaOS
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// nanolaunch::volumePrefixLength and diskSpelling (item dolfix): a game's content URI spells its
++// folders as the volume lists them. Apart from NanoLaunch_test, which needs the launch templates
++// and NanoJson, so the repo's host tests can run these without an AOSP tree.
++
++#include "NanoLaunch.h"
++#include "nano_test_fs.h"
++
++#include <sys/stat.h>
++
++#include <cstring>
++#include <fstream>
++#include <string>
++
++#include <gtest/gtest.h>
++
++using namespace nanolaunch;
++
++TEST(NanoLaunchUri, VolumePrefixLength) {
++    EXPECT_EQ(volumePrefixLength("/data/media/0/ROMs/gc/G.rvz"), strlen("/data/media/0/"));
++    EXPECT_EQ(volumePrefixLength("/sdcard/ROMs/gc/G.rvz"), strlen("/sdcard/"));
++    EXPECT_EQ(volumePrefixLength("/storage/emulated/0/ROMs/gc/G.rvz"), strlen("/storage/emulated/0/"));
++    EXPECT_EQ(volumePrefixLength("/storage/1A2B-3C4D/Roms/G.rvz"), strlen("/storage/1A2B-3C4D/"));
++    const std::string cube = "00000000-0000-0000-0000-000000000001";
++    EXPECT_EQ(volumePrefixLength("/mnt/media_rw/" + cube + "/Roms/GameCube/G.rvz"),
++              strlen("/mnt/media_rw/") + cube.size() + 1);
++    for (const char* none : {"/storage/emulated/ROMs/G.rvz", "/storage/self/primary/ROMs/G.rvz", "/storage/",
++                             "/storage//ROMs/G.rvz", "/storage/1A2B-3C4D", "/mnt/smb/x/G.rvz", "G.rvz", ""}) {
++        EXPECT_EQ(volumePrefixLength(none), 0u) << none;
++        EXPECT_EQ(diskSpelling(none), none) << none;
++    }
++}
++
++// The owner's card in test 44: the GameCube scan folder spelled "ROMs/gamecube", the card's own
++// folders "Roms/GameCube". The game's URI must spell them as the card does.
++TEST(NanoLaunchUri, DiskSpellingFollowsTheFolders) {
++    nanotest::TempDir tmp{"diskspelling"};
++    const std::string root = tmp.path() + "/";
++    ASSERT_EQ(0, mkdir((tmp / "Roms").c_str(), 0755));
++    ASSERT_EQ(0, mkdir((tmp / "Roms/GameCube").c_str(), 0755));
++    ASSERT_EQ(0, mkdir((tmp / "Roms/GameCube/Twin Snakes").c_str(), 0755));
++    { std::ofstream o(tmp / "Roms/GameCube/F-Zero GX (USA).rvz"); }
++    EXPECT_EQ(diskSpelling(root + "ROMs/gamecube/F-Zero GX (USA).rvz", root.size()),
++              root + "Roms/GameCube/F-Zero GX (USA).rvz");
++    EXPECT_EQ(diskSpelling(root + "roms/GAMECUBE/twin snakes/Disc 1.rvz", root.size()),
++              root + "Roms/GameCube/Twin Snakes/Disc 1.rvz");
++    // Spelled right already: unchanged. The file name stays as given.
++    EXPECT_EQ(diskSpelling(root + "Roms/GameCube/f-zero gx (usa).rvz", root.size()),
++              root + "Roms/GameCube/f-zero gx (usa).rvz");
++    // From the first folder that is not there, the rest as given.
++    EXPECT_EQ(diskSpelling(root + "ROMS/Wii/sub/G.rvz", root.size()), root + "Roms/Wii/sub/G.rvz");
++    EXPECT_EQ(diskSpelling(root + "Other/gamecube/G.rvz", root.size()), root + "Other/gamecube/G.rvz");
++    // "." and ".." are kept, and so is everything after them.
++    EXPECT_EQ(diskSpelling(root + "roms/../roms/G.rvz", root.size()), root + "Roms/../roms/G.rvz");
++    // Nothing before `keep` is touched, and a `keep` that does not end a folder changes nothing.
++    EXPECT_EQ(diskSpelling(root + "ROMs/gamecube/G.rvz", root.size() - 1), root + "ROMs/gamecube/G.rvz");
++    EXPECT_EQ(diskSpelling(root + "ROMs/G.rvz", 0), root + "ROMs/G.rvz");
++    EXPECT_EQ(diskSpelling("ROMs/G.rvz", 100), "ROMs/G.rvz");
++}
++
++// On a volume that tells case apart (a host's, an ext4 drive), the exact name wins over a
++// look-alike listed before it.
++TEST(NanoLaunchUri, DiskSpellingPrefersTheExactName) {
++    nanotest::TempDir tmp{"diskexact"};
++    const std::string root = tmp.path() + "/";
++    for (const char* d : {"ROMs", "roms", "Roms", "ROMs/gc", "roms/GC"})
++        ASSERT_EQ(0, mkdir((tmp / d).c_str(), 0755)) << d;
++    EXPECT_EQ(diskSpelling(root + "ROMs/gc/G.rvz", root.size()), root + "ROMs/gc/G.rvz");
++    EXPECT_EQ(diskSpelling(root + "roms/GC/G.rvz", root.size()), root + "roms/GC/G.rvz");
++    EXPECT_EQ(diskSpelling(root + "Roms/G.rvz", root.size()), root + "Roms/G.rvz");
++}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoLaunch_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLaunch_test.cpp
 new file mode 100644
 index 00000000000..07499bdf363
@@ -211856,7 +212023,7 @@ index 0bbdf7aae9a..95030571992 100644
  
      platform_apis: true,
 diff --git a/frameworks/base/packages/ExternalStorageProvider/src/com/android/externalstorage/ExternalStorageProvider.java b/frameworks/base/packages/ExternalStorageProvider/src/com/android/externalstorage/ExternalStorageProvider.java
-index defbc1142ad..529199a71b7 100644
+index defbc1142ad..7ed17dd1b12 100644
 --- a/frameworks/base/packages/ExternalStorageProvider/src/com/android/externalstorage/ExternalStorageProvider.java
 +++ b/frameworks/base/packages/ExternalStorageProvider/src/com/android/externalstorage/ExternalStorageProvider.java
 @@ -18,10 +18,14 @@ package com.android.externalstorage;
@@ -211932,7 +212099,7 @@ index defbc1142ad..529199a71b7 100644
          return super.enforceReadPermissionInner(uri, attributionSource);
      }
  
-@@ -169,9 +184,547 @@ public class ExternalStorageProvider extends FileSystemProvider {
+@@ -169,9 +184,568 @@ public class ExternalStorageProvider extends FileSystemProvider {
      protected int enforceWritePermissionInner(Uri uri,
              @NonNull AttributionSource attributionSource) throws SecurityException {
          enforceShellRestrictions();
@@ -212000,7 +212167,8 @@ index defbc1142ad..529199a71b7 100644
 +
 +    /**
 +     * GAMMAOS (Thimsy): whether {@code docId} is the document of tree URI {@code uri}'s tree or
-+     * in it, by canonical path; true for other URIs. False if either can't be resolved.
++     * in it, by canonical path, or by file identity when the spellings differ (ThimsyTreeCheck);
++     * true for other URIs. False if either can't be resolved.
 +     */
 +    private boolean isThimsyInTree(Uri uri, String docId) {
 +        if (!DocumentsContract.isTreeUri(uri)) {
@@ -212010,7 +212178,8 @@ index defbc1142ad..529199a71b7 100644
 +            final File tree = getFileForDocId(DocumentsContract.getTreeDocumentId(uri), false,
 +                    false);
 +            final File doc = getFileForDocId(docId, false, false);
-+            return tree != null && doc != null && FileUtils.contains(tree, doc);
++            // As isChildDocument: the folders compared as files when the spellings differ.
++            return ThimsyTreeCheck.contains(tree, doc, THIMSY_TREE_LOG);
 +        } catch (FileNotFoundException | RuntimeException e) {
 +            return false;
 +        }
@@ -212250,14 +212419,33 @@ index defbc1142ad..529199a71b7 100644
 +    @Override
 +    public boolean isChildDocument(String parentDocId, String docId) {
 +        // GAMMAOS (Thimsy): by the files the ids resolve to; false when either can't be resolved.
++        // The volumes are case-insensitive, so the ids may spell a folder otherwise than the card
++        // does ("ROMs/gamecube" for "Roms/GameCube"), and the canonical paths then may not agree
++        // as text: ThimsyTreeCheck compares the folders as files when they don't (a launcher's
++        // game in such a folder was refused as "not a descendant" of it).
 +        try {
 +            final File parent = getFileForDocId(parentDocId, false, false);
 +            final File doc = getFileForDocId(docId, false, false);
-+            return parent != null && doc != null && FileUtils.contains(parent, doc);
++            return ThimsyTreeCheck.contains(parent, doc, THIMSY_TREE_LOG);
 +        } catch (FileNotFoundException | RuntimeException e) {
++            // The other way this check says no (DocumentsProvider then logs only "is not a
++            // descendant", without the reason): rare, never on a frame's path.
++            Log.w(TAG, "Thimsy tree check: " + docId + " in " + parentDocId
++                    + " could not be resolved: " + e);
 +            return false;
 +        }
 +    }
++
++    /**
++     * GAMMAOS (Thimsy): logs each tree check whose canonical paths differ as text (the case
++     * ThimsyTreeCheck exists for), with the answer, so a device log shows which way it went. Never
++     * called when the text matches, so ordinary document access logs nothing.
++     */
++    private static final ThimsyTreeCheck.Report THIMSY_TREE_LOG =
++            (dirPath, filePath, dirKeyRead, contained) -> Log.w(TAG, "Thimsy tree check: "
++                    + filePath + (contained ? " is in " : " is not in ") + dirPath
++                    + " by file identity (the paths differ as text"
++                    + (dirKeyRead ? ")" : "; the folder's identity could not be read)"));
 +
 +    @Override
 +    public String[] getStreamTypes(Uri uri, String mimeTypeFilter) {
@@ -212480,7 +212668,7 @@ index defbc1142ad..529199a71b7 100644
      public void updateVolumes() {
          synchronized (mRootsLock) {
              updateVolumesLocked();
-@@ -302,6 +855,13 @@ public class ExternalStorageProvider extends FileSystemProvider {
+@@ -302,6 +876,13 @@ public class ExternalStorageProvider extends FileSystemProvider {
       */
      @Override
      protected boolean shouldHideDocument(@NonNull String documentId) {
@@ -212494,7 +212682,7 @@ index defbc1142ad..529199a71b7 100644
          // Don't need to hide anything on USB drives.
          if (isOnRemovableUsbStorage(documentId)) {
              return false;
-@@ -370,6 +930,14 @@ public class ExternalStorageProvider extends FileSystemProvider {
+@@ -370,6 +951,14 @@ public class ExternalStorageProvider extends FileSystemProvider {
      }
  
  
@@ -212509,7 +212697,7 @@ index defbc1142ad..529199a71b7 100644
      /**
       * Check that the directory is the root of storage or blocked file from tree.
       * <p>
-@@ -565,11 +1133,22 @@ public class ExternalStorageProvider extends FileSystemProvider {
+@@ -565,11 +1154,22 @@ public class ExternalStorageProvider extends FileSystemProvider {
          if (!target.exists()) {
              target.mkdirs();
          }
@@ -212533,7 +212721,7 @@ index defbc1142ad..529199a71b7 100644
  
          if (mustExist && !target.exists()) {
              throw new FileNotFoundException("Missing file for " + docId + " at " + target);
-@@ -577,6 +1156,57 @@ public class ExternalStorageProvider extends FileSystemProvider {
+@@ -577,6 +1177,57 @@ public class ExternalStorageProvider extends FileSystemProvider {
          return target;
      }
  
@@ -212591,7 +212779,7 @@ index defbc1142ad..529199a71b7 100644
      @Override
      protected Uri buildNotificationUri(String docId) {
          return DocumentsContract.buildChildDocumentsUri(AUTHORITY, docId);
-@@ -723,11 +1353,68 @@ public class ExternalStorageProvider extends FileSystemProvider {
+@@ -723,11 +1374,68 @@ public class ExternalStorageProvider extends FileSystemProvider {
                  : root.path;
          }
  
@@ -212661,7 +212849,7 @@ index defbc1142ad..529199a71b7 100644
          final long token = Binder.clearCallingIdentity();
          RootInfo root = mRoots.get(rootId);
          if (root != null) {
-@@ -771,6 +1458,26 @@ public class ExternalStorageProvider extends FileSystemProvider {
+@@ -771,6 +1479,26 @@ public class ExternalStorageProvider extends FileSystemProvider {
  
      @Override
      public Bundle call(String method, String arg, Bundle extras) {
@@ -212688,6 +212876,143 @@ index defbc1142ad..529199a71b7 100644
          Bundle bundle = super.call(method, arg, extras);
          if (bundle == null && !TextUtils.isEmpty(method)) {
              switch (method) {
+diff --git a/frameworks/base/packages/ExternalStorageProvider/src/com/android/externalstorage/ThimsyTreeCheck.java b/frameworks/base/packages/ExternalStorageProvider/src/com/android/externalstorage/ThimsyTreeCheck.java
+new file mode 100644
+index 00000000000..02eab05b287
+--- /dev/null
++++ b/frameworks/base/packages/ExternalStorageProvider/src/com/android/externalstorage/ThimsyTreeCheck.java
+@@ -0,0 +1,131 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.externalstorage;
++
++import java.io.File;
++import java.io.IOException;
++import java.nio.file.Files;
++import java.nio.file.LinkOption;
++import java.nio.file.attribute.BasicFileAttributes;
++
++/**
++ * GAMMAOS (Thimsy): whether a document is in a folder, for document trees on the storage
++ * volumes. The volumes are case-insensitive (casefolded internal storage, FAT and exFAT cards),
++ * and a canonical path may spell a folder otherwise than the document id does: a launcher's
++ * "ROMs/gamecube" for the card's "Roms/GameCube" can come back either way (inferred from the
++ * test 44 log, not seen directly). So when the paths differ as text, the folders are compared as
++ * files (device and inode). No Android types, so the host tests can run it.
++ */
++final class ThimsyTreeCheck {
++    private ThimsyTreeCheck() {}
++
++    /** A file's identity (equal for two names of one file), or null when it can't be read. */
++    interface FileKeys {
++        Object keyOf(File file);
++    }
++
++    /**
++     * Told when the two paths differ as text, so the provider can log it: both paths, whether
++     * the folder's identity could be read, and the answer. Never called when the text matches.
++     */
++    interface Report {
++        void textDiffers(String dirPath, String filePath, boolean dirKeyRead, boolean contained);
++    }
++
++    /** The identity java.nio reads: the file's device and inode on Linux. Links not followed. */
++    static final FileKeys NIO = file -> {
++        try {
++            return Files.readAttributes(file.toPath(), BasicFileAttributes.class,
++                    LinkOption.NOFOLLOW_LINKS).fileKey();
++        } catch (IOException | RuntimeException e) {
++            return null;
++        }
++    };
++
++    /** {@link #contains(File, File, FileKeys, Report)} with {@link #NIO} and no report. */
++    static boolean contains(File dir, File file) {
++        return contains(dir, file, NIO, null);
++    }
++
++    /** {@link #contains(File, File, FileKeys, Report)} with {@link #NIO}. */
++    static boolean contains(File dir, File file, Report report) {
++        return contains(dir, file, NIO, report);
++    }
++
++    /** {@link #contains(File, File, FileKeys, Report)} with no report. */
++    static boolean contains(File dir, File file, FileKeys keys) {
++        return contains(dir, file, keys, null);
++    }
++
++    /**
++     * Whether {@code file} is {@code dir} or inside it. Both must be canonical (links resolved),
++     * as for FileUtils.contains, so the folders above {@code file} are the ones it is really in.
++     * As FileUtils.contains by text first; else true only when {@code dir} is, as a file, one of
++     * the folders above {@code file} (or {@code file} itself) that are as deep as {@code dir} or
++     * deeper: another spelling of a folder has as many folders above it, so the walk never reads
++     * the folders above the volume. False when {@code dir}'s identity can't be read.
++     * {@code report}, when not null, is told about every call whose paths differ as text.
++     */
++    static boolean contains(File dir, File file, FileKeys keys, Report report) {
++        if (dir == null || file == null) {
++            return false;
++        }
++        final String dirPath = dir.getAbsolutePath();
++        final File start = file.getAbsoluteFile();
++        if (containsByText(dirPath, start.getPath())) {
++            return true;
++        }
++        final Object dirKey = keys.keyOf(dir);
++        boolean contained = false;
++        if (dirKey != null) {
++            final int dirDepth = depth(dirPath);
++            int fDepth = depth(start.getPath());
++            for (File f = start; f != null && fDepth >= dirDepth; f = f.getParentFile(), fDepth--) {
++                if (dirKey.equals(keys.keyOf(f))) {
++                    contained = true;
++                    break;
++                }
++            }
++        }
++        if (report != null) {
++            report.textDiffers(dirPath, start.getPath(), dirKey != null, contained);
++        }
++        return contained;
++    }
++
++    /** The number of names in {@code path}: 0 for "/", 2 for "/a/b". */
++    static int depth(String path) {
++        int n = 0;
++        for (int i = 0; i < path.length(); i++) {
++            if (path.charAt(i) != '/' && (i == 0 || path.charAt(i - 1) == '/')) {
++                n++;
++            }
++        }
++        return n;
++    }
++
++    /** FileUtils.contains(String, String): the same path, or a path under it. */
++    static boolean containsByText(String dirPath, String filePath) {
++        if (dirPath.equals(filePath)) {
++            return true;
++        }
++        if (!dirPath.endsWith("/")) {
++            dirPath += "/";
++        }
++        return filePath.startsWith(dirPath);
++    }
++}
 diff --git a/frameworks/base/packages/SettingsLib/src/com/android/settingslib/display/DisplayDensityUtils.java b/frameworks/base/packages/SettingsLib/src/com/android/settingslib/display/DisplayDensityUtils.java
 index ac7be53b716..f23cac5e70a 100644
 --- a/frameworks/base/packages/SettingsLib/src/com/android/settingslib/display/DisplayDensityUtils.java
