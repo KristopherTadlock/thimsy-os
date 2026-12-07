@@ -84,7 +84,8 @@ class BootMonitor(util.TestCase):
         self.assertEqual(removed, [], "AudioService's own lines stay as they are")
         hs = hunks(section)
         # The fifth: AudioManagerInternal's Thimsy pause and start around Nano's suspend (added only).
-        self.assertLessEqual(len(hs), 5)
+        # The sixth: an app's volume change shows Nano's volume bar in Nano mode (added only, popups45-6).
+        self.assertLessEqual(len(hs), 6)
         text = "\n".join(hs)
         # A field with an initializer: the broker can ask before the constructor body runs.
         self.assertIn("    private final GammaosEarlyUnmutes mGammaEarlyUnmutes = "
