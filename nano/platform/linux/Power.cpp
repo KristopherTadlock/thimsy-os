@@ -160,12 +160,15 @@ class LinuxPower : public nanoplat::Power {
     void setScreenHold(bool /*overlay*/, bool /*hold*/) override {}
     void setOwnTimeout(bool /*own*/) override {}
 
+    // Every menu frame: the transfer key is read only while a computer is connected, so an
+    // unplugged handheld reads one key, as before OA-81.
     bool fileTransferActive() override {
         char state[PROPERTY_VALUE_MAX] = {};
-        char transfer[PROPERTY_VALUE_MAX] = {};
         property_get(kUsbStateKey, state, "");
-        property_get(kUsbTransferKey, transfer, "");
-        return transferHoldsScreen(state, transfer);
+        if (trimmed(state) != "connected") return false;
+        char moving[PROPERTY_VALUE_MAX] = {};
+        property_get(kTransferActiveKey, moving, "");
+        return transferHoldsScreen(state, moving);
     }
 
  private:
@@ -176,10 +179,10 @@ class LinuxPower : public nanoplat::Power {
 
 const char kUsbStateKey[] = "sys.thimsy.usb.state";
 
-const char kUsbTransferKey[] = "sys.thimsy.usb.transfer";
+const char kTransferActiveKey[] = "sys.gammaos.nano.mtp_active";
 
-// Both keys, so a "1" left behind by a session that stopped mid-copy holds nothing once the state
-// says the computer is gone.
+// Both keys, so a "1" left behind by a Nano that stopped mid-copy holds nothing once the state says
+// the computer is gone.
 bool transferHoldsScreen(const std::string& usbState, const std::string& transfer) {
     return trimmed(usbState) == "connected" && trimmed(transfer) == "1";
 }

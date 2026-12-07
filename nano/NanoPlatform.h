@@ -335,11 +335,12 @@ class Power {
 
     // idleSleepTick, every menu frame: a computer is using USB file transfer (MTP), so the screen
     // stays on and the timeout counts again from its end (fix-sto-4). The firmware's is
-    // sys.gammaos.nano.mtp_active, which mtpActivityTick sets while files move. Linux's is
-    // thimsy-session's sys.thimsy.usb.transfer reading "1" (files moving) while its
-    // sys.thimsy.usb.state reads "connected" (mtp_plan.md 4.2 and 4.6). Both builds hold only while
-    // files move, not for the whole connection (DECISIONS.md OA-81). The host's is what the test
-    // set. Any thread; reads one key (Linux two).
+    // sys.gammaos.nano.mtp_active, which mtpActivityTick sets while files move. Linux's is the
+    // same key, set by Nano's transfer watch from umtprd's byte count with the same shared
+    // usbguard::Activity (mtp_plan.md M3), read only while thimsy-session's sys.thimsy.usb.state
+    // reads "connected" (mtp_plan.md 4.2 and 4.6). Both builds hold only while files move, not for
+    // the whole connection (DECISIONS.md OA-81). The host's is what the test set. Any thread; reads
+    // one key (Linux two while connected).
     virtual bool fileTransferActive() = 0;
 };
 // --- end Power -----------------------------------------------------------------------------------

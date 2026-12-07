@@ -42,8 +42,9 @@
 //   about Nano's own screen timeout; on Linux Nano's home is the only timer and reads the same holds
 //   itself (idleSleepTick's MenuState), and over a game the screen never times out (DECISIONS.md
 //   W37-screen-1), so there is no one to tell.
-// - fileTransferActive: thimsy-session's sys.thimsy.usb.transfer is "1" (kUsbTransferKey: files
-//   moving) while its sys.thimsy.usb.state is "connected" (kUsbStateKey; mtp_plan.md 4.2). Nano's
+// - fileTransferActive: Nano's sys.gammaos.nano.mtp_active is "1" (kTransferActiveKey: files
+//   moving, as on Android) while the session's sys.thimsy.usb.state is "connected" (kUsbStateKey;
+//   mtp_plan.md 4.2). Nano's
 //   idle sleep is held off only while files move, as on Android (mtp_plan.md 4.6, DECISIONS.md
 //   OA-81, which replaces OA-60 Q7's hold for the whole connection). False while nothing writes them.
 #pragma once
@@ -89,12 +90,14 @@ std::string sessionVerbFor(const std::string& action);
 // persist.gammaos.nano.brightness's text as a level: 1-255, else -1.
 int parseLevel(const std::string& text);
 
-// The session's USB state and transfer keys (mtp_plan.md 4.2), and whether they hold the screen on:
-// a computer is connected (the state reads "connected", the UDC configured) and files are moving
-// (the transfer key reads "1"). A connected computer with nothing moving holds nothing, as on
-// Android (OA-81).
+// The session's USB state key (mtp_plan.md 4.2) and Nano's own transfer key, the same one Android
+// uses (sys.gammaos.nano.mtp_active: files moving, set by Nano's transfer watch from umtprd's byte
+// count with the shared usbguard::Activity, mtp_plan.md M3), and whether they hold the screen on: a
+// computer is connected (the state reads "connected", the UDC configured) and files are moving (the
+// transfer key reads "1"). A connected computer with nothing moving holds nothing, as on Android
+// (OA-81).
 extern const char kUsbStateKey[];
-extern const char kUsbTransferKey[];
+extern const char kTransferActiveKey[];
 bool transferHoldsScreen(const std::string& usbState, const std::string& transfer);
 
 struct Options {
