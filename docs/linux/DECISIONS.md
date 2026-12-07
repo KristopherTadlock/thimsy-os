@@ -1514,6 +1514,10 @@ By Claude (autonomous; for owner audit). The merge of nano-144 into `linux` brou
 
 By Claude (autonomous; for owner audit). The owner approved "merge linux into linux-next and reconcile the overlay pause there". The merge is `4aa5b7ce` on `step/w35-next`; the reconcile is `557bb94a` (W35-1, W35-2, W35-3) and `37b46769` (W35-4). Nothing was compiled (OA-36).
 
+For the cherry-pick audit: commit `37b46769`'s `android-surface:` line says W35-2, but it means W35-4 (the shader keys).
+
+Review fixes after the reconcile, both back to nano-144's behaviour on Android: a menu hold thawed by `letRun` is not frozen again when the PSP clock's reason changes, until a new raise (`PauseWorker`); the clock then only starts or finishes its activity. Kill Background keeps the app in front again (nano-144's foreground resolve), and the app under the overlay only while the pause activity is in front.
+
 - **W35-1, nano-144's overlay suspend is the firmware GamePause's `appctl` driver (carries out W34-1).**
   - `NanoMenuOverlay.cpp` calls only `nanoplat::get().pause`. `overlayPauseApp`, `overlaySuspendTarget`, `overlayForgetSuspend`, `overlayEnsureAppRunning` and `mRaiseSuspended` are gone.
   - The seam grew: `pause(package, pid, reasons)` is told the hold's set when it starts or changes; `letRun(timeoutMs)` is nano-144's resume-and-wait, called where `overlayEnsureAppRunning(1500)` was (`overlayLetGameRun`: Quit, a launch over the game, the drastic hand-off, Screen Orientation, the two screen moves, Kill All, a power-off); `closeAsksFirst` and `closeGame` are Close Game's (W35-3).
