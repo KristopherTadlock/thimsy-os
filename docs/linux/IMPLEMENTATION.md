@@ -1009,7 +1009,7 @@ The design is [`overlay.md`](overlay.md) sections 4, 7, 8 and 10 (revised 2026-1
 - **Like the session and padd:** a pure core (`core/`: the close ladder, respawn back-off, the heartbeat watchdog on a monotonic clock, the game's run-state reasons, the key of the record kept when the plane hook does not reach a game; clock and I/O injected) and a thin shell.
 - **The shell:** the launch channel, a pidfd and the game's cgroup, `stage.sock`, the RetroArch stdin pipe, starting and respawning `nano --overlay`, and the connector watch for an HDMI unplug.
 - **The game is forked by the session** at the stage's `spawn` on the launch channel (fd 3), so only ports get `uinput` (OA-45). The stage supervises it through a pidfd and the launch's cgroup (`cgroup.kill`, `cgroup.freeze`), and is the only owner of its run state: the session asks it to freeze for sleep. The pause under the Quick Menu and the button map (OA-69 Q4, OA-71) is never the freezer: it is a gate in the game's hook, plus `PAUSE_TOGGLE` for RetroArch.
-- **Its control socket**, `/run/thimsy/stage.sock`, takes `close`, `pause`, `resume`, `ra <COMMAND>` (written to RetroArch's stdin), `heartbeat` and `status`.
+- **Its control socket**, `/run/thimsy/stage.sock`, takes `close` (the ladder), `close now` (Close Game / Close App: `cgroup.kill` at once, no save; DECISIONS.md OA-80), `pause`, `resume`, `ra <COMMAND>` (written to RetroArch's stdin), `heartbeat` and `status`.
 - **Host tests:** the core with a fake clock, and real fork, exec and cgroups with stand-in games.
 
 ### F.3a `libthimsy-plane` (planned)
