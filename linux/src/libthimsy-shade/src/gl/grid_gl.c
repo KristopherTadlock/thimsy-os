@@ -398,7 +398,7 @@ static void bind_texture(int unit, GLuint tex, GLint filter) {
 }
 
 /* (Re)makes a texture and framebuffer of w x h in internal format fmt. 0 when it is not complete. */
-static int target(GLuint* tex, GLuint* fbo, int* cur_w, int* cur_h, int w, int h, GLenum internal, GLenum format,
+static int make_target(GLuint* tex, GLuint* fbo, int* cur_w, int* cur_h, int w, int h, GLenum internal, GLenum format,
                   GLenum type) {
     if (*tex && *cur_w == w && *cur_h == h) return 1;
     if (*tex == 0) glGenTextures(1, tex);
@@ -449,7 +449,7 @@ int ts_grid_profile(ts_grid* g, unsigned int source_tex, int source_w, int sourc
     drain_errors();
     if (g->profile_w != len) {
         int cur_w = g->profile_w;
-        if (!target(&g->profile_tex, &g->profile_fbo, &cur_w, &unused_h, len, 4, GL_RGBA16F, GL_RGBA, GL_HALF_FLOAT)) {
+        if (!make_target(&g->profile_tex, &g->profile_fbo, &cur_w, &unused_h, len, 4, GL_RGBA16F, GL_RGBA, GL_HALF_FLOAT)) {
             g->detect = 0; /* a float target the driver will not render to: nothing is detected here */
             g->profile_w = 0;
             return 0;
@@ -541,7 +541,7 @@ unsigned int ts_grid_reconstruct(ts_grid* g, unsigned int source_tex, const ts_g
     const int h = upright ? plan->view.upright_h : ry->size;
     pg_affine to_native = pg_affine_identity();
     if (g == NULL || w <= 0 || h <= 0 || w > g->max_texture_size || h > g->max_texture_size) return 0;
-    if (!target(&g->recon_tex, &g->recon_fbo, &g->recon_w, &g->recon_h, w, h, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE))
+    if (!make_target(&g->recon_tex, &g->recon_fbo, &g->recon_w, &g->recon_h, w, h, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE))
         return 0;
     if (upright) to_native = plan->view.upright_to_native;
     draw_state(g->recon_fbo, w, h, g->prog_b);
@@ -558,7 +558,7 @@ unsigned int ts_grid_reconstruct(ts_grid* g, unsigned int source_tex, const ts_g
 
 unsigned int ts_grid_output(ts_grid* g, int w, int h, unsigned int* tex) {
     if (g == NULL || w <= 0 || h <= 0 || w > g->max_texture_size || h > g->max_texture_size) return 0;
-    if (!target(&g->out_tex, &g->out_fbo, &g->out_w, &g->out_h, w, h, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE)) return 0;
+    if (!make_target(&g->out_tex, &g->out_fbo, &g->out_w, &g->out_h, w, h, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE)) return 0;
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     *tex = g->out_tex;
     return g->out_fbo;
