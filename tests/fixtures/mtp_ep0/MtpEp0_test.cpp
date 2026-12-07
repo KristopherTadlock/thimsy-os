@@ -260,6 +260,21 @@ TEST(MtpEp0, ADisabledFunctionEndsTheSession) {
     EXPECT_TRUE(e.logged("Mtp ep0: suspend"));
 }
 
+// ep0 closing without a DISABLE or UNBIND read first (f_fs leaving FFS_ACTIVE): nothing answers it
+// any more, so the session ends and the MTP thread is woken, as for DISABLE.
+TEST(MtpEp0, AControlEndpointThatClosesEndsTheSession) {
+    Ep0 e;
+    EXPECT_EQ(e.statusCode(), 0x2001);
+    EXPECT_FALSE(e.ep0.state().shutdown.load());
+    close(e.pair.host);
+    e.pair.host = -1;
+    for (int i = 0; i < 400 && !e.ep0.state().shutdown.load(); i++) std::this_thread::sleep_for(milliseconds(5));
+    EXPECT_TRUE(e.ep0.state().shutdown.load());
+    EXPECT_EQ(e.notified.load(), 1);
+    e.ep0.stop();
+    EXPECT_TRUE(e.logged("Mtp ep0: the control endpoint closed"));
+}
+
 TEST(MtpEp0, StopEndsTheThreadAtOnce) {
     Ep0 e;
     EXPECT_EQ(e.statusCode(), 0x2001);
