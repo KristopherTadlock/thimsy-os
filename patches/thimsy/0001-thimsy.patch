@@ -10797,10 +10797,10 @@ index 00000000000..f85dd18043f
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosUi.cpp b/frameworks/base/cmds/gammaos-nano/NanoBiosUi.cpp
 new file mode 100644
-index 00000000000..149180af2c6
+index 00000000000..05805d0e492
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosUi.cpp
-@@ -0,0 +1,1255 @@
+@@ -0,0 +1,1283 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -10822,6 +10822,9 @@ index 00000000000..149180af2c6
 +//   SETUP_SDCARD   with a microSD card in: Keep ES-DE / Keep emulator files on the card (On/Off).
 +//   SETUP_SDMOVE   the moves turned on, without questions (NanoSdMove.cpp, mSdMoveAuto).
 +//   SETUP_BIOS     the BIOS dialog as setup's page.
++//
++// Setup's pages end in the setup footer (drawSetupFooter): Continue is a footer hint there, never
++// a row or a button (setupui-1 in OWNER_DECISIONS_45.md).
 +//
 +// The BIOS dialog: the files the emulators use (biosDialogRows, NanoBiosInstall.cpp) with their
 +// SHA-1, an Alternates page for a row with other versions, an All Supported Files page (biosAllFiles),
@@ -11208,7 +11211,12 @@ index 00000000000..149180af2c6
 +        mBiosSel = (int)mBiosRows.size() + 1;   // back on Select Folder
 +        break;
 +    case BIOS_REPORT:
-+        biosDlgActivate(0);
++        if (mBiosDlgSetup) {   // setup: back to the list (the footer's B), on Select Folder
++            biosDlgSetMode(BIOS_LIST);
++            mBiosSel = (int)mBiosRows.size() + 1;
++        } else {
++            biosDlgActivate(0);   // Game Settings: OK closes
++        }
 +        break;
 +    case BIOS_PROGRESS:
 +        // An install runs to its end unless Cancel is pressed. Waiting for a re-install after a
@@ -11554,7 +11562,8 @@ index 00000000000..149180af2c6
 +    biosDrawButtons(x, w, btnCy, fs, pal, a);
 +}
 +
-+// The page's buttons, centred in (x, w) on btnCy: always in view. Progress has Cancel.
++// The page's buttons, centred in (x, w) on btnCy: always in view. Progress has Cancel. Setup's
++// report has none: its Continue is the setup footer's (renderSetupBios).
 +void NanoMenu::biosDrawButtons(float x, float w, float btnCy, float fs, const float* pal, float a) {
 +    const int mode = mBiosDlgMode;
 +    const int rows = (int)mBiosRows.size();
@@ -11563,7 +11572,7 @@ index 00000000000..149180af2c6
 +    std::vector<std::string> btns;
 +    if (mode == BIOS_LIST) { btns.push_back(trDyn("Select Folder")); btns.push_back(trDyn("Skip")); }
 +    else if (mode == BIOS_ALTS || mode == BIOS_ALL || mode == BIOS_PICK) btns.push_back(trDyn("Back"));
-+    else if (mode == BIOS_REPORT) btns.push_back(trDyn(mBiosDlgSetup ? "Continue" : "OK"));
++    else if (mode == BIOS_REPORT && !mBiosDlgSetup) btns.push_back(trDyn("OK"));
 +    else if (mode == BIOS_PROGRESS && !mBiosWaitEarlier) btns.push_back(trDyn(mBiosCancelAsked ? "Cancelling..." : "Cancel"));
 +    if (btns.empty()) return;
 +    const float bfs = fs * 1.05f;
@@ -11760,6 +11769,27 @@ index 00000000000..149180af2c6
 +
 +static const float kSetupInnerTop = 199.0f, kSetupInnerBot = 880.0f;
 +
++// The setup footer: the hints on the footer line (Y 909, under the bottom divider), in the slots
++// the other setup pages use: one centred; two at the Enter / Cancel slots of the Wi-Fi wizard, the
++// language list and the globe, so A and B sit where they do on those pages. A tap on a hint presses
++// its button, as on the other footers.
++void NanoMenu::drawSetupFooter(std::initializer_list<SetupFooterHint> hints, float S, float offX, float offY,
++                               float alpha) {
++    static const float kSlots[2][2] = {{0.5f, 0.0f}, {0.401f, 0.629f}};
++    const int n = std::min((int)hints.size(), 2);
++    if (n == 0) return;
++    const bool touch = mRenderingPanel == 0 && !mSetupTransitioning;
++    const float y = S * 909.0f + offY;
++    int i = 0;
++    for (const SetupFooterHint& h : hints) {
++        if (i == n) break;
++        const float x = S * ps3::XCF(ps3::VW * kSlots[n - 1][i]) + offX;
++        const TouchRect r = ps3DlgHintG(x, h.glyph, h.label, y, S, alpha);
++        if (touch) touchButtonZone(h.glyph == 0 ? BTN_SOUTH : h.glyph == 1 ? BTN_EAST : BTN_START, r);
++        i++;
++    }
++}
++
 +void NanoMenu::renderSetupBios() {
 +    if (!mBiosDlgSetup) biosDialogOpen(true);
 +    biosDlgTick();
@@ -11797,7 +11827,10 @@ index 00000000000..149180af2c6
 +    }
 +    const float bh = std::max((float)FONT_CHAR_H * fs * 1.05f * 1.9f, biosMinTap(mWidth, mHeight));
 +    const float btnCy = fr.Y(kSetupInnerBot) - pad - bh * 0.5f;
-+    const float bottom = btnCy - bh * 0.5f - pad;
++    // The report has no buttons (its Continue and Back are the setup footer's): the page reaches
++    // the divider.
++    const bool report = mBiosDlgMode == BIOS_REPORT;
++    const float bottom = report ? fr.Y(kSetupInnerBot) - pad : btnCy - bh * 0.5f - pad;
 +    if (mBiosDlgMode == BIOS_PROGRESS) {
 +        BiosInstallProgress p = biosInstallProgress();
 +        if (mBiosWaitEarlier) p = BiosInstallProgress();   // a re-install has no progress of its own
@@ -11842,13 +11875,14 @@ index 00000000000..149180af2c6
 +                else touchHintText(hint, hx, hy, hfs, {BTN_EAST});
 +            }
 +        }
++        if (report) drawSetupFooter({{0, "Continue"}, {1, "Back"}}, fr.S, fr.offX, fr.offY, alpha);
 +    }
 +    mTextOutlineMode = savedMode;
 +    mTextOutlineRatio = savedRatio;
 +}
 +
-+// SETUP_SDCARD: two On/Off rows and Continue, laid out like the Date and Time step (rows at least a
-+// fingertip tall).
++// SETUP_SDCARD: two On/Off rows, laid out like the Date and Time step (rows at least a fingertip
++// tall), and the setup footer: A (or Start) continues; Left/Right or a tap toggles the selected row.
 +void NanoMenu::renderSetupSdCard() {
 +    const float alpha = mSetupTransitionAlpha;
 +    BIOS_SETUP_FRAME(fr);
@@ -11881,30 +11915,25 @@ index 00000000000..149180af2c6
 +    const float hlX = fr.XC(180.0f), hlW = fr.XC(VW - 180.0f) - hlX;
 +    const bool touch = mRenderingPanel == 0 && !mSetupTransitioning;
 +    y += step * 0.4f;
-+    for (int i = 0; i < 3; i++) {
-+        if (i == 2) y += step * 0.25f;
++    for (int i = 0; i < 2; i++) {
 +        const float cy = y + step * 0.5f;   // the row's middle
 +        const bool sel = i == mSetupSdSel;
 +        const TouchRect rr{hlX, y, hlW, step};
 +        if (sel) drawRoundedRect(rr.x, rr.y + step * 0.06f, rr.w, step * 0.88f, step * 0.12f, 1, 1, 1, 0.14f * alpha);
 +        const float a = alpha * (sel ? 1.0f : 0.8f);
-+        if (touch) mTouch.tap(rr, [this, i]() {   // a tap toggles (or continues)
-+            if (!mSetupWizardActive || mSetupStep != SETUP_SDCARD || mSetupTransitioning) return;
++        if (touch) mTouch.tap(rr, [this, i]() {   // a tap toggles
++            if (!mSetupWizardActive || mSetupStep != SETUP_SDCARD) return;
 +            mSetupSdSel = i;
 +            setupSdCardSelect();
 +        });
 +        const float base = cy + (float)FONT_CHAR_H * rowFs * 0.3f;    // a baseline that centres the text
-+        if (i == 2) {
-+            ps3DlgText("Continue", fr.XC(VW * 0.5f), base, rowFs, 1, 1, 1, a, 1);
-+        } else {
-+            ps3DlgText(labels[i], lx, base, rowFs, 0.78f, 0.78f, 0.82f, a, 0);
-+            std::string v = trDyn(on[i] ? "On" : "Off");
-+            if (sel) v = "< " + v + " >";
-+            ps3DlgText(v.c_str(), rx, base, rowFs, on[i] ? 0.55f : 1.0f, on[i] ? 0.85f : 1.0f, 1.0f, a, 2);
-+        }
++        ps3DlgText(labels[i], lx, base, rowFs, 0.78f, 0.78f, 0.82f, a, 0);
++        std::string v = trDyn(on[i] ? "On" : "Off");
++        if (sel) v = "< " + v + " >";
++        ps3DlgText(v.c_str(), rx, base, rowFs, on[i] ? 0.55f : 1.0f, on[i] ? 0.85f : 1.0f, 1.0f, a, 2);
 +        y += step;
 +    }
-+    if (mSetupSdSel < 2) {   // what the selected option does
++    {   // what the selected option does
 +        const char* what = mSetupSdSel == 1
 +            ? (mSetupSdHasEmu
 +                   ? "Uses the emulator settings, button maps, saves and states on the card. Emulators the card has "
@@ -11924,16 +11953,16 @@ index 00000000000..149180af2c6
 +            y += (float)FONT_CHAR_H * fs * 1.3f;
 +        }
 +    }
-+    const TouchRect h = ps3DlgHint(fr.XC(VW * 0.5f), true, mSetupSdSel == 2 ? "OK" : "Select", fr.Y(909.0f), fr.S, alpha);
-+    if (touch) touchButtonZone(BTN_SOUTH, h);
++    drawSetupFooter({{0, "Continue"}}, fr.S, fr.offX, fr.offY, alpha);   // A (or Start) goes on
 +    mTextOutlineMode = savedMode;
 +    mTextOutlineRatio = savedRatio;
 +}
 +
++// Left/Right or a tap on the selected row: On <-> Off. Not while the page fades in.
 +void NanoMenu::setupSdCardSelect() {
++    if (!setupPageSettled()) return;
 +    if (mSetupSdSel == 0) mSetupSdEsde = !mSetupSdEsde;
-+    else if (mSetupSdSel == 1) mSetupSdEmu = !mSetupSdEmu;
-+    else advanceSetupStep();
++    else mSetupSdEmu = !mSetupSdEmu;
 +    mDisplayDirty = true;
 +}
 +
@@ -12042,8 +12071,7 @@ index 00000000000..149180af2c6
 +            drawText(l.c_str(), fr.XC(VW * 0.5f) - measureText(l.c_str(), fs) * 0.5f, y, fs, 0.9f, 0.9f, 0.95f, alpha);
 +            y += (float)FONT_CHAR_H * fs * 1.35f;
 +        }
-+        const TouchRect h = ps3DlgHintG(fr.XC(VW * 0.5f), 2, "Continue", fr.Y(909.0f), fr.S, alpha);
-+        if (mRenderingPanel == 0 && !mSetupTransitioning) touchButtonZone(BTN_START, h);
++        drawSetupFooter({{0, "Continue"}}, fr.S, fr.offX, fr.offY, alpha);   // A (or Start) goes on
 +        if (mSetupMoveDoneMs > 0) {
 +            int left = (int)((10000 - (elapsedRealtime() - mSetupMoveDoneMs) + 999) / 1000);
 +            left = std::clamp(left, 0, 10);
@@ -38419,10 +38447,18 @@ index dcd7bbaf475..c71b2ca16b6 100644
 +
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenu.h b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
-index 88e7cae6699..b2c0fa15dfe 100644
+index 88e7cae6699..9e02af0253c 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
-@@ -38,6 +38,8 @@
+@@ -20,6 +20,7 @@
+ #include <math.h>
+ #include <stdint.h>
+ #include <functional>
++#include <initializer_list>
+ #include <string>
+ #include <vector>
+ #include <set>
+@@ -38,6 +39,8 @@
  #include <sys/syscall.h>
  #include <unistd.h>
  
@@ -38431,7 +38467,7 @@ index 88e7cae6699..b2c0fa15dfe 100644
  namespace android {
  // GammaOS: a std::thread started from the SCHED_FIFO 80 / nice -20 render thread
  // inherits that policy, priority and nice, and so does every process it then
-@@ -57,17 +59,36 @@ static inline void nanoThreadNormalPriority() {
+@@ -57,17 +60,36 @@ static inline void nanoThreadNormalPriority() {
  
  #include "NanoMenuSettingsTree.h"
  #include "NanoOsk.h"
@@ -38468,7 +38504,7 @@ index 88e7cae6699..b2c0fa15dfe 100644
  #include <utils/Thread.h>
  #include <binder/IBinder.h>
  
-@@ -79,6 +100,7 @@ static inline void nanoThreadNormalPriority() {
+@@ -79,6 +101,7 @@ static inline void nanoThreadNormalPriority() {
  class NanoVideo;   // global; HW video decoder (NanoVideo.h). Forward-declared to keep gui/ headers out of NanoMenu.h.
  class NanoDvbSub;  // global; DVB bitmap subtitle decoder (NanoDvbSub.h).
  typedef struct AMediaFormat AMediaFormat;   // NDK media format (kept opaque here; pointer member only).
@@ -38476,7 +38512,7 @@ index 88e7cae6699..b2c0fa15dfe 100644
  
  namespace android {
  
-@@ -86,6 +108,11 @@ class Surface;
+@@ -86,6 +109,11 @@ class Surface;
  class SurfaceComposerClient;
  class SurfaceControl;
  class GraphicBuffer;
@@ -38488,7 +38524,7 @@ index 88e7cae6699..b2c0fa15dfe 100644
  
  // Release/restore the Bluetooth bluesleep LPM wakelock around the framework-owned
  // (overlay / SurfaceFlinger) screen-off path so a held bluesleep does not block
-@@ -203,6 +230,8 @@ public:
+@@ -203,6 +231,8 @@ public:
          int type = 0;            // 0 = rawpath, 1 = safuri
          std::string value;       // raw absolute path, or content:// tree URI
          std::string rawHint;     // resolved raw mount for a safuri (optional)
@@ -38497,7 +38533,7 @@ index 88e7cae6699..b2c0fa15dfe 100644
      };
  
      // Launch routing discriminator (persisted as launchType in the config).
-@@ -241,6 +270,7 @@ public:
+@@ -241,6 +271,7 @@ public:
          bool scanned = false;
          bool pathExists = false;
          int64_t lastScanTime = 0; // elapsedRealtime() of last scan - for periodic rescan
@@ -38505,7 +38541,7 @@ index 88e7cae6699..b2c0fa15dfe 100644
          // Boxart/cover scraper per-system overrides (empty = inherit the global
          // Settings). scraperOverride: ""=default, "screenscraper", "thegamesdb",
          // "off". scrapeUser/scrapePass override the ScreenScraper account; scrapeKey
-@@ -276,6 +306,9 @@ public:
+@@ -276,6 +307,9 @@ public:
      struct XmbCollection {
          std::string name;
          std::vector<std::string> roms;   // full ROM paths
@@ -38515,7 +38551,7 @@ index 88e7cae6699..b2c0fa15dfe 100644
      };
  
      enum MenuState {
-@@ -291,9 +324,13 @@ public:
+@@ -291,9 +325,13 @@ public:
      enum SetupWizardStep {
          SETUP_WELCOME = 0,
          SETUP_LANGUAGE,
@@ -38530,7 +38566,7 @@ index 88e7cae6699..b2c0fa15dfe 100644
          SETUP_FINISH,
          SETUP_STEP_COUNT,
      };
-@@ -342,7 +379,7 @@ private:
+@@ -342,7 +380,7 @@ private:
      void openInputDevices();
      void checkInputHotplug();
      void pollInput();
@@ -38539,7 +38575,7 @@ index 88e7cae6699..b2c0fa15dfe 100644
      // DRM-direct sleep: blank panels + backlights, drive PowerManager
      // suspend, block until a wake (power press or lid open), then
      // re-commit the modeset and restore. Shared by the power short-press
-@@ -360,6 +397,7 @@ private:
+@@ -360,6 +398,7 @@ private:
      // re-apply the user's persisted performance mode on wake (NanoMenu.cpp).
      void nanoApplyPerfClock(const char* mode);   // run /vendor/bin/setclock_<mode>.sh (validated)
      void nanoRestorePerfClock();                 // re-apply persist.gammaos.performance_mode
@@ -38547,7 +38583,7 @@ index 88e7cae6699..b2c0fa15dfe 100644
      void handleUp();
      void handleDown();
      void handleLeft();
-@@ -383,7 +421,7 @@ private:
+@@ -383,7 +422,7 @@ private:
      // curated by the framework (SystemServer.writeNanoBrowserCache -> ACTION_VIEW https
      // handlers) and written to /data/system/nano_browsers.txt as "pkg|Label|component".
      // component is the flattened ACTION_VIEW activity (pkg/Activity) so launchUrl can
@@ -38556,7 +38592,7 @@ index 88e7cae6699..b2c0fa15dfe 100644
      struct BrowserEntry {
          std::string packageName;
          std::string label;
-@@ -430,13 +468,34 @@ private:
+@@ -430,13 +469,34 @@ private:
      // writes it; saveSystemsConfig serializes mXmbSystems back atomically.
      bool loadSystemsConfig();
      void seedSystemsConfig();
@@ -38592,7 +38628,7 @@ index 88e7cae6699..b2c0fa15dfe 100644
      // Home category order + visibility (/data/system/nano_categories.json, DE
      // storage). Each entry is a stable kPs3DataCats id ("settings","photo",...)
      // paired with its shown/hidden flag. buildPs3Cats iterates this instead of
-@@ -484,6 +543,15 @@ private:
+@@ -484,6 +544,15 @@ private:
      bool scanOneSystemAsync(int sysIdx);
      void renderXmb();
      void launchXmbGame();
@@ -38608,7 +38644,7 @@ index 88e7cae6699..b2c0fa15dfe 100644
      void loadXmbRecent();
      void saveXmbRecent();
      void addXmbRecent(int sysIdx, int gameIdx);
-@@ -499,6 +567,11 @@ private:
+@@ -499,6 +568,11 @@ private:
      bool romParentDirReachable(const std::string& romPath);  // true if the file's folder is stat-able
      void recentRemoveAt(int idx);     // drop one Recently Played row (a live stat proved it is gone)
      void showRomMissingMsg(const std::string& displayName);
@@ -38620,7 +38656,7 @@ index 88e7cae6699..b2c0fa15dfe 100644
      // Pre-launch emulator guard (ES-DE style, checked lazily at launch). coreSoExists stats the
      // RetroArch core .so; packageInstalled scans /data/system/packages.list for a standalone package.
      // Both fail OPEN (return true) if the check itself cannot be performed, so a transient FS state
-@@ -531,44 +604,51 @@ private:
+@@ -531,44 +605,51 @@ private:
      void oskSetLanguage(const char* code, const char* region); // layout + IME
      void oskMoveCursor(NavDir dir); // geometric nearest-in-direction focus move
      void oskActivateKey(const OskKey& key); // dispatch a grid key (A on key)
@@ -38705,7 +38741,7 @@ index 88e7cae6699..b2c0fa15dfe 100644
      void oskAPress();               // A pressed while OSK active
      void oskARelease();             // A released while OSK active
      void oskTick();                 // per-frame: long-press popup + animation clock
-@@ -585,6 +665,11 @@ private:
+@@ -585,6 +666,11 @@ private:
      void oskCaretLeft();
      void oskCaretRight();
      OskBox oskLayoutBox();          // compute the aspect-aware keyboard box
@@ -38717,7 +38753,7 @@ index 88e7cae6699..b2c0fa15dfe 100644
      const OskKeyboard* oskCurrentKb() const; // current page's keyboard table
  
      // Settings column (WiFi + Bluetooth). The Settings entry lives as an
-@@ -623,8 +708,7 @@ private:
+@@ -623,8 +709,7 @@ private:
      void wifiManageMove(int dir);        // -1 up / +1 down through the option rows
      void wifiManageActivate();           // run the selected option
      void wifiManageClose();
@@ -38727,7 +38763,7 @@ index 88e7cae6699..b2c0fa15dfe 100644
      void renderWifiManage();            // themed overlay (XMB dark panel / DSi glossy card)
      // Watch a connect attempt and surface a clear "wrong password" result instead
      // of an endless silent retry. Runs on a detached thread. On a wrong-password
-@@ -699,6 +783,7 @@ private:
+@@ -699,6 +784,7 @@ private:
      void renderSetupWelcome();
      void renderSetupWifiStep();
      void renderSetupTimezone();
@@ -38735,7 +38771,7 @@ index 88e7cae6699..b2c0fa15dfe 100644
      void renderSetupInstalling();
      void renderSetupFinish();
      void renderSetupProgressDots();
-@@ -709,6 +794,12 @@ private:
+@@ -709,6 +795,11 @@ private:
      void handleSetupStart();
      void advanceSetupStep();
      void goBackSetupStep();
@@ -38743,7 +38779,6 @@ index 88e7cae6699..b2c0fa15dfe 100644
 +    bool setupOnline();
 +    bool setupWifiOn();
 +    void setupDateTimeTick();
-+    void setupDateTimeSelect();
 +    void setupDateTimeCycle(int dir);
      void updateSetupTransition();
      void buildTimezoneList();
@@ -41088,17 +41123,17 @@ index 88e7cae6699..b2c0fa15dfe 100644
 +    void setupApplyTimezone(const std::string& tz);
 +    void applySetupClockFormats(const std::string& tz);   // US zone: MM/DD/YYYY + 12-hour
 +    void setSetupClockFormats(int dateIdx, int timeIdx);
-+    // Setup's Date and Time screen: the selected row (0 Time Zone, 1 Date Format, 2 Time Format,
-+    // 3 Continue), whether the found zone has been applied, and whether the time zone step was
-+    // opened from it (it then returns there).
-+    int mSetupDtSel = 3;
++    // Setup's Date and Time screen: the selected row (0 Time Zone, 1 Date Format, 2 Time Format;
++    // Left/Right change it, A and Start continue), whether the found zone has been applied, and whether the
++    // time zone step was opened from it (it then returns there).
++    int mSetupDtSel = 0;
 +    bool mSetupDtApplied = false;
 +    bool mSetupTzFromDt = false;
 +    bool mSetupTransitionBack = false;   // the running transition slides as going back
      GLuint mPs3TzHeaderTex = 0;   // cached xmb_icon_022 colour texture (header glyph)
      // System Language picker (Settings -> System Settings -> System Language).
      bool mPs3LangActive = false;  // gates the XMB fullscreen language picker
-@@ -5425,6 +6739,154 @@ private:
+@@ -5425,6 +6739,164 @@ private:
      std::thread mSetupLogThread;
      std::mutex mSetupLogMutex;
      bool mSetupLogExitRequested;
@@ -41162,13 +41197,23 @@ index 88e7cae6699..b2c0fa15dfe 100644
 +                                                      // when the card has an ES-DE folder)
 +    bool mSetupSdHasEsde = false;           // the card has an ES-DE folder
 +    bool mSetupSdHasEmu = false;            // the card has emulator_config (emulator files On)
-+    int  mSetupSdSel = 0;                   // 0 ES-DE, 1 emulator files, 2 Continue
++    int  mSetupSdSel = 0;                   // 0 ES-DE, 1 emulator files (A and Start continue)
 +    int  mSetupMovePhase = 0;               // 0 ES-DE, 1 its job, 2 emulators, 3 their job, 4 done
 +    int64_t mSetupMoveDoneMs = 0;
 +    void renderSetupSdCard();
 +    void renderSetupSdMove();
++    // The setup pages' footer (NanoBiosUi.cpp): one or two button hints on the footer line, in
++    // the slots the other setup pages use, each a touch zone pressing its button. Glyph 0 is
++    // Confirm (A), 1 Cancel (B), 2 Start, drawn by ps3DlgHintG (Button Prompts theme, OK/Cancel
++    // swap). S, offX and offY are the page's PS3 dialog frame (XC(vx) = S * XCF(vx) + offX).
++    struct SetupFooterHint { int glyph; const char* label; };
++    void drawSetupFooter(std::initializer_list<SetupFooterHint> hints, float S, float offX, float offY,
++                         float alpha);
 +    void setupSdCardSelect();
 +    void setupSdMoveTick();
++    // The setup page has slid and faded in: the pages with options take no press before it, so a
++    // second press meant for the page before cannot skip or change a choice unseen.
++    bool setupPageSettled() const { return !mSetupTransitioning && mSetupTransitionAlpha >= 1.0f; }
 +    // The moves without questions (setup): only what has files, card copies kept, internal ones deleted.
 +    bool mSdMoveAuto = false;
 +    bool mSdMoveAdopt = false;   // a card adopted at the home screen (emuSdTick): auto, but said in banners
@@ -71903,7 +71948,7 @@ index 6ea6d3295dd..e349c4c79df 100644
          break;
      case SettingNodeType::kInfo:
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuSetupWizard.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuSetupWizard.cpp
-index b44ae98de35..ff6cc1ba367 100644
+index b44ae98de35..d31572657b6 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuSetupWizard.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuSetupWizard.cpp
 @@ -18,6 +18,8 @@
@@ -72178,7 +72223,7 @@ index b44ae98de35..ff6cc1ba367 100644
  // ---------------------------------------------------------------------------
  // Setup script
  // ---------------------------------------------------------------------------
-@@ -428,46 +612,100 @@ void NanoMenu::setupLogTailThreadFunc() {
+@@ -428,46 +612,95 @@ void NanoMenu::setupLogTailThreadFunc() {
  // Transitions
  // ---------------------------------------------------------------------------
  
@@ -72272,20 +72317,15 @@ index b44ae98de35..ff6cc1ba367 100644
 +    mDisplayDirty = true;
 +}
 +
-+void NanoMenu::setupDateTimeSelect() {
-+    if (!mSetupDtApplied) return;   // still looking
++// Left/Right, or a tap, on a row: the zone opens the globe, a format takes its next (previous)
++// value. A and Start continue (the footer's A Continue), as on every setup page: no Continue row.
++void NanoMenu::setupDateTimeCycle(int dir) {
++    if (!mSetupDtApplied || !setupPageSettled()) return;   // still looking, or fading in
 +    if (mSetupDtSel == 0) {
 +        mSetupTzFromDt = true;
 +        setupGoTo(SETUP_TIMEZONE);
-+    } else if (mSetupDtSel == 1 || mSetupDtSel == 2) {
-+        setupDateTimeCycle(1);
-+    } else {
-+        advanceSetupStep();
++        return;
 +    }
-+}
-+
-+void NanoMenu::setupDateTimeCycle(int dir) {
-+    if (!mSetupDtApplied) return;
 +    if (mSetupDtSel == 1) setSetupClockFormats((mPs3DateFormatIdx + 3 + dir) % 3, mPs3TimeFormatIdx);
 +    else if (mSetupDtSel == 2) setSetupClockFormats(mPs3DateFormatIdx, 1 - mPs3TimeFormatIdx);
 +    mDisplayDirty = true;
@@ -72299,7 +72339,7 @@ index b44ae98de35..ff6cc1ba367 100644
      float speed = 0.08f;
  
      mSetupTransitionAlpha -= speed;
-@@ -477,6 +715,7 @@ void NanoMenu::updateSetupTransition() {
+@@ -477,6 +710,7 @@ void NanoMenu::updateSetupTransition() {
      if (mSetupTransitionAlpha <= 0.0f) {
          // Switch step at midpoint, then fade in
          mSetupStep = mSetupTransitionTarget;
@@ -72307,7 +72347,7 @@ index b44ae98de35..ff6cc1ba367 100644
  
          // Trigger step-specific actions
          if (mSetupStep == SETUP_WIFI) {
-@@ -499,6 +738,37 @@ void NanoMenu::updateSetupTransition() {
+@@ -499,6 +733,37 @@ void NanoMenu::updateSetupTransition() {
              mMenuState = MENU_SETUP_WIZARD;
              buildTimezoneList();
              beginTzGlobeFade();
@@ -72319,7 +72359,7 @@ index b44ae98de35..ff6cc1ba367 100644
 +            tzAutoDetectAsync();
 +        } else if (mSetupStep == SETUP_DATETIME) {
 +            mMenuState = MENU_SETUP_WIZARD;
-+            mSetupDtSel = 3;
++            mSetupDtSel = 0;
 +            tzAutoDetectAsync();
 +        } else if (mSetupStep == SETUP_SDCARD) {
 +            mMenuState = MENU_SETUP_WIZARD;
@@ -72345,12 +72385,14 @@ index b44ae98de35..ff6cc1ba367 100644
          } else {
              mMenuState = MENU_SETUP_WIZARD;
          }
-@@ -530,20 +800,26 @@ void NanoMenu::handleSetupSelect() {
+@@ -530,19 +795,30 @@ void NanoMenu::handleSetupSelect() {
          // A in WiFi mode is handled by the WiFi screen
          handleWifiScreenSelect();
          break;
 +    case SETUP_DATETIME:
-+        setupDateTimeSelect();
++        // A continues (the footer's A Continue); while still looking it does nothing. Not while the
++        // page fades in: a second press meant for the page before would skip this one.
++        if (mSetupDtApplied && setupPageSettled()) advanceSetupStep();
 +        break;
      case SETUP_TIMEZONE:
          // A selects the highlighted timezone and advances
@@ -72365,20 +72407,23 @@ index b44ae98de35..ff6cc1ba367 100644
          advanceSetupStep();
          break;
      case SETUP_INSTALLING:
-         // Can't skip, wait for completion
-         break;
+-        // Can't skip, wait for completion
++        // Can't skip, wait for completion; once done, A continues (the footer's Continue).
++        if (mSetupScriptDone) advanceSetupStep();
++        break;
 +    case SETUP_SDCARD:
-+        setupSdCardSelect();
++        // A continues with the options as they are (Left/Right or a tap change them). Not while the
++        // page fades in: a second press meant for the installing step's end would skip the choice.
++        if (setupPageSettled()) advanceSetupStep();
 +        break;
 +    case SETUP_SDMOVE:
 +        if (mSetupMovePhase == 4) advanceSetupStep();
 +        break;
 +    case SETUP_BIOS:
 +        biosDlgSelect();
-+        break;
+         break;
      case SETUP_FINISH:
          finishSetupWizard();
-         break;
 @@ -573,12 +849,16 @@ void NanoMenu::handleSetupBack() {
          }
          goBackSetupStep();
@@ -72424,7 +72469,7 @@ index b44ae98de35..ff6cc1ba367 100644
          handleWifiScreenDown();
          break;
 +    case SETUP_DATETIME:
-+        if (mSetupDtSel < 3) mSetupDtSel++;
++        if (mSetupDtSel < 2) mSetupDtSel++;
 +        break;
      case SETUP_TIMEZONE:
          tzGlobeNav(+1);   // move selection (wraps) + ease the globe to the new city
@@ -72434,7 +72479,7 @@ index b44ae98de35..ff6cc1ba367 100644
          break;
      }
 +    case SETUP_SDCARD:
-+        if (mSetupSdSel < 2) mSetupSdSel++;
++        if (mSetupSdSel < 1) mSetupSdSel++;
 +        break;
 +    case SETUP_BIOS:
 +        biosDlgNav(1);
@@ -72442,12 +72487,13 @@ index b44ae98de35..ff6cc1ba367 100644
      default:
          break;
      }
-@@ -658,19 +956,28 @@ void NanoMenu::handleSetupStart() {
+@@ -658,19 +956,29 @@ void NanoMenu::handleSetupStart() {
              advanceSetupStep();
          }
          break;
 +    case SETUP_DATETIME:
-+        // Confirms what was found; while still looking, skips to the globe.
++        // Confirms what was found; while still looking, skips to the globe. Not while fading in.
++        if (!setupPageSettled()) break;
 +        if (mSetupDtApplied) advanceSetupStep();
 +        else setupGoTo(SETUP_TIMEZONE);
 +        break;
@@ -72466,7 +72512,7 @@ index b44ae98de35..ff6cc1ba367 100644
          if (mSetupScriptDone) advanceSetupStep();
          break;
 +    case SETUP_SDCARD:
-+        advanceSetupStep();   // with the options as they are
++        if (setupPageSettled()) advanceSetupStep();   // with the options as they are
 +        break;
 +    case SETUP_SDMOVE:
 +        if (mSetupMovePhase == 4) advanceSetupStep();
@@ -72477,7 +72523,7 @@ index b44ae98de35..ff6cc1ba367 100644
      case SETUP_FINISH:
          finishSetupWizard();
          break;
-@@ -756,23 +1063,7 @@ void NanoMenu::renderSetupWizard() {
+@@ -756,23 +1064,7 @@ void NanoMenu::renderSetupWizard() {
      // steps early-return through renderNetWizard() below, so this must run before them.
      if (mNdsTheme) renderSetupNdsBackdrop();
  
@@ -72502,7 +72548,15 @@ index b44ae98de35..ff6cc1ba367 100644
  
      // Anti-alias the wizard text on every step AFTER the Hello/Welcome screen
      // (language, timezone, the Wi-Fi/Bluetooth net wizard, installing, finish).
-@@ -836,7 +1127,7 @@ void NanoMenu::renderSetupWizard() {
+@@ -830,13 +1122,13 @@ void NanoMenu::renderSetupWizard() {
+ 
+     // Auto-advance: once setup.sh has finished, move on to the finish screen by itself after
+     // 10 s. The "Continue" footer hint with its Start glyph left people unsure what to press
+-    // (reported 2026-09-27), and there is nothing left to decide on this screen. Pressing
+-    // Start still continues at once.
++    // (reported 2026-09-27), and there is nothing left to decide on this screen. The hint is
++    // A now, as on the other setup pages; A or Start still continues at once.
+     if (mSetupStep == SETUP_INSTALLING && mSetupScriptDone && !mSetupTransitioning) {
          const int64_t now = elapsedRealtime();
          if (mSetupScriptDoneMs == 0) mSetupScriptDoneMs = now;
          else if (now - mSetupScriptDoneMs >= 10000) {
@@ -72511,7 +72565,7 @@ index b44ae98de35..ff6cc1ba367 100644
              mSetupScriptDoneMs = 0;
              advanceSetupStep();
          }
-@@ -863,8 +1154,12 @@ void NanoMenu::renderSetupWizard() {
+@@ -863,8 +1155,12 @@ void NanoMenu::renderSetupWizard() {
      case SETUP_LANGUAGE:   renderSetupLanguage();      break;
      case SETUP_WELCOME:    renderSetupWelcome();       break;
      case SETUP_WIFI:       renderSetupWifiStep();      break;
@@ -72524,7 +72578,7 @@ index b44ae98de35..ff6cc1ba367 100644
      case SETUP_FINISH:     renderSetupFinish();        break;
      default: break;
      }
-@@ -933,6 +1228,20 @@ void NanoMenu::renderSetupWelcome() {
+@@ -933,6 +1229,20 @@ void NanoMenu::renderSetupWelcome() {
           "T\xC3\xBCrk\xC3\xA7""e"},
          {"Cze\xC5\x9B\xC4\x87",
           "Polski"},
@@ -72545,7 +72599,7 @@ index b44ae98de35..ff6cc1ba367 100644
      };
      static const int kNumGreetings = sizeof(kGreetings) / sizeof(kGreetings[0]);
  
-@@ -1040,7 +1349,8 @@ void NanoMenu::renderSetupWelcome() {
+@@ -1040,7 +1350,8 @@ void NanoMenu::renderSetupWelcome() {
      // Pulsing "Press A to begin" at the bottom
      float promptScale = 1.8f * sf;
      float pulse = 0.5f + 0.5f * sinf((float)elapsedRealtime() * 0.003f);
@@ -72555,7 +72609,7 @@ index b44ae98de35..ff6cc1ba367 100644
      float promptW = measureText(prompt, promptScale);
      float promptX = ((float)mWidth - promptW) / 2.0f;
      float promptY = (float)mHeight - 80.0f * sf;
-@@ -1103,6 +1413,107 @@ void NanoMenu::renderSetupTimezone() {
+@@ -1103,11 +1414,113 @@ void NanoMenu::renderSetupTimezone() {
      renderTimezoneGlobe();
  }
  
@@ -72595,7 +72649,7 @@ index b44ae98de35..ff6cc1ba367 100644
 +        std::string msg = std::string(trDyn("Getting the date and time from the internet")) +
 +                          kDots[(elapsedRealtime() / 400) % 4];
 +        ps3DlgText(msg.c_str(), XC(VW * 0.5f), Y(540.0f), FS(22.0f), 0.9f, 0.9f, 0.95f, alpha, 1);
-+        ps3DlgHintG(XC(VW * 0.5f), 2, "Skip", Y(909.0f), S, alpha);
++        drawSetupFooter({{2, "Skip"}}, S, offX, offY, alpha);
 +        mDisplayDirty = true;
 +        mTextOutlineMode = savedMode;
 +        mTextOutlineRatio = savedRatio;
@@ -72636,25 +72690,26 @@ index b44ae98de35..ff6cc1ba367 100644
 +    };
 +    const float rowFs = FS(22.0f), rowTop = innerTop + 280.0f, rowStep = 72.0f;
 +    const float lx = XC(220.0f), rx = XC(VW - 220.0f);
-+    for (int i = 0; i < 4; i++) {
-+        const float by = rowTop + i * rowStep + (i == 3 ? 24.0f : 0.0f);
++    const bool touch = mRenderingPanel == 0 && !mSetupTransitioning;
++    for (int i = 0; i < 3; i++) {
++        const float by = rowTop + i * rowStep;
 +        const bool sel = i == mSetupDtSel;
 +        if (sel) drawQuad(XC(180.0f), Y(by - 42.0f), XC(VW - 180.0f) - XC(180.0f), DS(60.0f), 1, 1, 1, 0.14f * alpha);
++        if (touch) mTouch.tap(TouchRect{XC(180.0f), Y(by - 48.0f), XC(VW - 180.0f) - XC(180.0f), DS(rowStep)},
++                              [this, i]() {   // a tap picks the row and changes it, as Right does
++            if (!mSetupWizardActive || mSetupStep != SETUP_DATETIME) return;
++            mSetupDtSel = i;
++            setupDateTimeCycle(1);
++        });
 +        const float a = alpha * (sel ? 1.0f : 0.8f);
-+        if (i == 3) {
-+            ps3DlgText("Continue", XC(VW * 0.5f), Y(by), rowFs, 1, 1, 1, a, 1);
-+            continue;
-+        }
 +        ps3DlgText(rows[i].label, lx, Y(by), rowFs, 0.78f, 0.78f, 0.82f, a, 0);
 +        std::string v = rows[i].value;
-+        if (sel && i > 0) v = "< " + v + " >";
++        if (sel) v = "< " + v + " >";   // Left/Right change it (the zone: the globe)
 +        ps3DlgText(v.c_str(), rx, Y(by), rowFs, 1, 1, 1, a, 2);
 +    }
 +
-+    const float hintY = Y(909.0f);
-+    ps3DlgHint(XC(VW * 0.38f), true, mSetupDtSel == 0 ? "Change" : mSetupDtSel == 3 ? "OK" : "Select",
-+               hintY, S, alpha);
-+    ps3DlgHint(XC(VW * 0.62f), false, "Back", hintY, S, alpha);
++    // The setup footer: A continues, B goes back (no Continue row: setupui-1, setupui-2).
++    drawSetupFooter({{0, "Continue"}, {1, "Back"}}, S, offX, offY, alpha);
 +
 +    mTextOutlineMode = savedMode;
 +    mTextOutlineRatio = savedRatio;
@@ -72663,6 +72718,28 @@ index b44ae98de35..ff6cc1ba367 100644
  void NanoMenu::renderSetupInstalling() {
      float alpha = mSetupTransitionAlpha;
      // PS3 fullscreen-dialog layout (1:1 with the Wireless / Bluetooth wizard):
+     // a left title with top/bottom dividers, the configuration log in the body,
+-    // and a Start-Continue footer hint once the script finishes.
++    // and the setup footer's A Continue once the script finishes.
+     { ps3::LayoutParams lp; lp.panelW = mWidth; lp.panelH = mHeight;
+       lp.uiScale = mPs3UiScale; ps3::layoutCompute(lp); }
+     float ui = mPs3UiScale; if (ui < 0.5f) ui = 0.5f; if (ui > 2.0f) ui = 2.0f;
+@@ -1204,13 +1617,12 @@ void NanoMenu::renderSetupInstalling() {
+                    lfs, r, g, b, alpha * 0.92f, 0);
+     }
+ 
+-    // Footer: Start-Continue once done, otherwise a centred "Please wait..." with a
++    // Footer: A Continue once done (the setup footer), otherwise a centred "Please wait..." with a
+     // marching indeterminate progress bar underneath it (Windows-XP / Android-boot
+     // style: a small group of blocks that slides left -> right and loops), so the
+     // user can see setup is alive and not stalled.
+-    float hintY = Y(909.0f);
+     if (mSetupScriptDone) {
+-        ps3DlgHintG(XC(VW * 0.5f), 2, "Continue", hintY, S, alpha);
++        drawSetupFooter({{0, "Continue"}}, S, offX, offY, alpha);
+         // Countdown to the automatic continue (see renderSetupWizard), so the screen says what
+         // happens next instead of waiting on a glyph the user may not recognise.
+         if (mSetupScriptDoneMs > 0) {
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuShaders.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuShaders.cpp
 index 16b7b371a8b..028d2a8305b 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuShaders.cpp
@@ -74590,7 +74667,7 @@ index 0fa4e98c671..d3fa5769b5a 100644
  
  }  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
-index a0824b29e6e..b4a287f3402 100644
+index a0824b29e6e..383981fca5f 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
 @@ -27,6 +27,7 @@
@@ -76975,7 +77052,7 @@ index a0824b29e6e..b4a287f3402 100644
 +        setupDateTimeCycle(-1); return;
 +    }
 +    if (mSetupWizardActive && mMenuState == MENU_SETUP_WIZARD && !mPs3WizActive
-+        && mSetupStep == SETUP_SDCARD && mSetupSdSel < 2 && !mSetupTransitioning) {
++        && mSetupStep == SETUP_SDCARD && !mSetupTransitioning) {
 +        setupSdCardSelect(); return;   // On <-> Off
 +    }
      if (mOskActive) {
@@ -77007,7 +77084,7 @@ index a0824b29e6e..b4a287f3402 100644
 +        setupDateTimeCycle(1); return;
 +    }
 +    if (mSetupWizardActive && mMenuState == MENU_SETUP_WIZARD && !mPs3WizActive
-+        && mSetupStep == SETUP_SDCARD && mSetupSdSel < 2 && !mSetupTransitioning) {
++        && mSetupStep == SETUP_SDCARD && !mSetupTransitioning) {
 +        setupSdCardSelect(); return;   // On <-> Off
 +    }
      if (mOskActive) {

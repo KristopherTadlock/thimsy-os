@@ -1082,6 +1082,17 @@ It also changes Nano:
   globe (returning to that screen) and either format changed there. A Wi-Fi
   connection still coming up gets up to 5 seconds before setup gives up on it.
   With Wi-Fi off, setup goes to the globe as before.
+- **Setup's Continue:** the microSD card step, Date and Time, the end of the
+  installing step, the end of the moves to the microSD card and the BIOS
+  step's report show Continue in the footer at the bottom, where the Wi-Fi
+  and globe pages show their buttons, with the Cube's A and B (or the
+  PlayStation glyphs, following Button Prompts); a tap on a hint presses that
+  button. A continues on each of them, and Start does too. There is no
+  Continue row: on the microSD card step and Date and Time, Left/Right or a
+  tap change the selected option, and on Date and Time's Time Zone they open
+  the globe. On the BIOS step's report B goes back to the BIOS list, to
+  install from another folder. The BIOS list itself keeps its Select Folder
+  and Skip buttons.
 - **Quick Menu Bluetooth:** choosing On keeps the chooser open on Pair Device,
   and the connected devices appear as the radio comes up; Off closes it.
 - **Kiosk Mode:** Start opens and closes Applications instead of the ES-DE
