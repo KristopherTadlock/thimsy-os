@@ -190,18 +190,29 @@ linked below.
 | ScummVM | Adventure games | 2026.3.0 | GPL-3.0+ | https://github.com/scummvm/scummvm/tree/v2026.3.0 |
 
 The [MaliSX2](https://github.com/bmdhacks/malisx2/tree/v0.6.1) 0.6.1 Vulkan
-driver (MIT) comes pre-installed and selected in ARMSX2, with the Vulkan
-renderer, and a copy is in `/sdcard/GPU Drivers/`. hakuX and Dolphin can use
-it too: import the ZIP in hakuX's Settings > Graphics > GPU driver, or in
-Dolphin's graphics settings under GPU Driver. Dolphin keeps the Mali driver
-until you pick one.
+driver (MIT) is the default Vulkan driver in ARMSX2 and Dolphin (owner's
+choice, 2026-12-06): first-boot setup pre-installs and selects it, with
+ARMSX2's Vulkan renderer and Dolphin's Vulkan video backend, so both start
+on it. A copy is in `/sdcard/GPU Drivers/`. To switch back, pick the system
+driver in ARMSX2's GPU driver settings, or in Dolphin's graphics settings
+under GPU Driver (and OpenGL under Video Backend if you want it). Setup
+changes only an app's untouched defaults: an ARMSX2 that already has
+settings is left as it is, and in Dolphin a driver you installed or picked
+(the system driver too) or a video backend you picked stays, in an install
+updated from an earlier build and when setup runs again (a switch between
+Nano and Android mode). A Dolphin still on its defaults gets MaliSX2 and
+Vulkan then. Dolphin gets them only on a Mali GPU (`/dev/mali0`), and not
+while its `Config` folder is moved to a microSD card. hakuX starts with
+PanVK instead (see below); pick MaliSX2 or import the ZIP in hakuX's
+Settings > Graphics > GPU driver.
 
 Dolphin loads custom drivers on Mali GPUs since upstream commit
 [`a8fc326a6`](https://github.com/dolphin-emu/dolphin/commit/a8fc326a6b0e9945919b174aed09a9639b5b10a0)
 ("Vulkan: Allow custom drivers on Mali devices", 2026-10-28). The 2609-197
-build Thimsy ships has it, so Dolphin can load MaliSX2 from
-`/sdcard/GPU Drivers/` on the RG Cube, and Thimsy's PanVK build from there
-too (see below). The stable
+build Thimsy ships has it, so Dolphin can load MaliSX2 on the RG Cube, and
+Thimsy's PanVK build from `/sdcard/GPU Drivers/` too (see below). Dolphin
+keeps one custom driver: importing PanVK there replaces MaliSX2 (import
+`malisx2-0.6.1.zip` from the same folder to get it back). The stable
 2609a and 2609b releases don't have it: they load custom drivers on Adreno
 GPUs only.
 
@@ -230,6 +241,18 @@ import that one.
 Treat PanVK as experimental: longer play and the Game Driver slot are not
 checked yet. A game can run better or worse than
 on the Mali driver; switch the app back to **Default** the same way.
+
+hakuX starts with PanVK (thimsy8) on a Mali GPU, such as the RG Cube's
+(owner's choice, 2026-12-06), on both bases. hakuX has no driver setting to
+write: first-boot setup unpacks the zip where hakuX's Settings > Graphics >
+GPU driver puts the driver in use, and puts PanVK's and MaliSX2's zips in
+that screen's list, so MaliSX2 or the System driver is one tap away there.
+Setup does this only while hakuX has no driver and no driver package of its
+own, and only once: an install updated from an earlier build keeps a driver
+you added, and the System driver stays once you pick it. A hakuX still on
+its untouched System driver gets PanVK the next time setup runs (a switch
+between Nano and Android mode). A device without `/dev/mali0` keeps the
+system driver.
 
 hakuX is built from its source at commit `a7cdb5a` (newer than its 1.3.0
 release), which adds custom Vulkan drivers on Mali GPUs, with four fixes
