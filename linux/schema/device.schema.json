@@ -240,6 +240,8 @@
       "properties": {
         "card": {"type": "string", "description": "ALSA card id (/proc/asound/cards)."},
         "card_index": {"type": "integer", "minimum": 0},
+        "hdmi_card": {"type": "string", "description": "ALSA card id of the HDMI output's sound card (/proc/asound/cards). When given, thimsy-session uses hdmi_card_index only if that card has this id."},
+        "hdmi_card_index": {"type": "integer", "minimum": 0, "description": "The HDMI output's sound card: External Display > Audio Output plays on it (thimsy-session's ALSA_CARD for Nano) while an HDMI connector is connected. Absent: the built-in card always."},
         "playback": {
           "type": "object", "additionalProperties": false,
           "properties": {

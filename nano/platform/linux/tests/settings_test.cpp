@@ -227,8 +227,6 @@ TEST_F(LinuxSettingsTest, KeysAnotherAndroidProcessActsOnAreUnsupported) {
         "persist.gammaos.rgb.effect",                // the RGB light service
         "persist.gammaos.nano.rescue.always",        // nano-rescue's CPU Quick Menu, an Android binary:
                                                      // hidden until Linux's (overlay.md 8.1) is built
-        "persist.gammaos.display.audio",             // External Display's Audio Output (system_server;
-                                                     // the session's reader is FEATURE-GAPS D-8)
         "persist.gammaos.display.ctrl_focus",        // Controller Focus (LogicalDisplayMapper)
         "ro.build.version.release",                  // read-only, and Android's version
     };
@@ -292,6 +290,35 @@ TEST_F(LinuxSettingsTest, DeviceNameIsReadNotWritten) {
         EXPECT_FALSE(nanolinux::settings::isReadOnlySetting(SettingSource::kProp, key)) << key;
         EXPECT_FALSE(settings->supports(SettingSource::kProp, key)) << key;
         EXPECT_EQ(settings->read(SettingSource::kProp, key, "def"), "def") << key;
+    }
+}
+
+// External Display > Audio Output (FEATURE-GAPS D-8, DECISIONS.md W38-audio): thimsy-session reads
+// the key when it starts Nano and gives Nano the HDMI or the built-in card, so the row shows and
+// keeps its value in the store, as system_server's on Android.
+TEST_F(LinuxSettingsTest, AudioOutputIsTheSessions) {
+    const char* key = "persist.gammaos.display.audio";
+    EXPECT_TRUE(nanolinux::settings::isSessionSetting(key));
+    EXPECT_TRUE(settings->supports(SettingSource::kProp, key));
+    EXPECT_EQ(settings->read(SettingSource::kProp, key, "monitor"), "monitor");   // the row's default
+    EXPECT_TRUE(settings->write(SettingSource::kProp, key, "speakers"));
+    EXPECT_EQ(prop(key), "speakers");   // in the store, where the session reads it
+    EXPECT_EQ(settings->read(SettingSource::kProp, key, "monitor"), "speakers");
+    // Only as a property, and Controller Focus, its neighbour, stays hidden (D-9).
+    EXPECT_FALSE(settings->supports(SettingSource::kSystem, key));
+    EXPECT_FALSE(settings->supports(SettingSource::kProp, "persist.gammaos.display.ctrl_focus"));
+}
+
+TEST(LinuxSettingsTable, SessionsTableIsSortedAndApart) {
+    const std::vector<std::string> keys = nanolinux::settings::sessionSettings();
+    ASSERT_FALSE(keys.empty());
+    for (size_t i = 0; i < keys.size(); ++i) {
+        EXPECT_TRUE(nanolinux::settings::isSessionSetting(keys[i])) << keys[i];
+        EXPECT_FALSE(nanolinux::settings::isNanoPreference(keys[i])) << keys[i];
+        EXPECT_FALSE(nanolinux::settings::isPaddSetting(keys[i])) << keys[i];
+        if (i > 0) {
+            EXPECT_LT(strcmp(keys[i - 1].c_str(), keys[i].c_str()), 0) << keys[i];
+        }
     }
 }
 

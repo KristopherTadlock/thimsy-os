@@ -129,6 +129,15 @@ constexpr const char* kNanoPreferences[] = {
 // one Nano can write and the other way round.
 constexpr const auto& kPaddSettings = thimsy::padd::kPaddSettings;
 
+// The settings thimsy-session acts on (linux/docs/session.md): on Android system_server reads them.
+// Kept in the property store, read and written as is; the session reads each when it next starts
+// Nano. External Display > Audio Output picks the sound card the session gives Nano and its games
+// (FEATURE-GAPS D-8, docs/linux/DECISIONS.md W38-audio). Sorted by strcmp, for the binary search
+// (settings_test checks it).
+constexpr const char* kSessionSettings[] = {
+    "persist.gammaos.display.audio",
+};
+
 // The global shader settings (docs/linux/global-shaders.md 6): every key under the shared model's
 // GS_KEY_PREFIX, persist.gammaos.shader.*. On Android SurfaceFlinger reads them; on Linux the shader
 // runner inside libthimsy-plane does, so they are supported once the image ships it (the answer
@@ -223,8 +232,8 @@ const char* sourceName(SettingSource source) {
 std::string storeKeyFor(SettingSource source, const std::string& key, bool shaders) {
     if (key.empty()) return "";
     if (source == SettingSource::kProp)
-        return (isNanoPreference(key) || isPaddSetting(key) || isReadOnlySetting(source, key) ||
-                (shaders && isGlobalShaderKey(key)))
+        return (isNanoPreference(key) || isPaddSetting(key) || isSessionSetting(key) ||
+                isReadOnlySetting(source, key) || (shaders && isGlobalShaderKey(key)))
                        ? key
                        : std::string();
     return nativeStoreKey(source, key);
@@ -328,6 +337,14 @@ bool isPaddSetting(const std::string& key) {
 
 std::vector<std::string> paddSettings() {
     return std::vector<std::string>(std::begin(kPaddSettings), std::end(kPaddSettings));
+}
+
+bool isSessionSetting(const std::string& key) {
+    return std::binary_search(std::begin(kSessionSettings), std::end(kSessionSettings), key.c_str(), lessCStr);
+}
+
+std::vector<std::string> sessionSettings() {
+    return std::vector<std::string>(std::begin(kSessionSettings), std::end(kSessionSettings));
 }
 
 bool isReadOnlySetting(nanoplat::SettingSource source, const std::string& key) {

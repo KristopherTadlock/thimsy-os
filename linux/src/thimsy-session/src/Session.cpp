@@ -22,6 +22,7 @@
 #include <set>
 #include <vector>
 
+#include "core/AudioRoute.h"
 #include "core/GpuEnv.h"
 #include "core/KeyMachine.h"
 #include "core/NanoJail.h"
@@ -137,6 +138,7 @@ class Session {
 
     void loadDeviceFacts();
     void loadGpuEnv();
+    std::string chooseAudioCard();
     void loadBootDisk();
     std::vector<std::string> jailPlan() const;
     void killOrphanNano();
@@ -208,7 +210,9 @@ class Session {
     std::string family_;
     std::string memSleepPref_;
     std::vector<std::string> gpuEnv_;   // gpu.json's "env", for Nano (and so its games)
-    std::string audioCard_ = "0";
+    // device.json's sound cards: the built-in one (the volume keys' mixer) and the HDMI one, which
+    // External Display > Audio Output may give Nano instead (core/AudioRoute.h).
+    AudioCards audioCards_;
     KeyConfig keyConfig_;
     int volumeLevel_ = 60;
     Ms persistVolumeAt_ = kNever;
@@ -297,8 +301,12 @@ void Session::loadDeviceFacts() {
         if (b.isString() && inputCodeByName(b.asString(), &c)) keyConfig_.quitCombo.push_back(c);
     }
     if (dj["audio"]["card_index"].isInt()) {
-        audioCard_ = std::to_string(dj["audio"]["card_index"].asInt());
+        audioCards_.builtin = std::to_string(dj["audio"]["card_index"].asInt());
     }
+    if (dj["audio"]["hdmi_card_index"].isInt() && dj["audio"]["hdmi_card_index"].asInt() >= 0) {
+        audioCards_.hdmi = std::to_string(dj["audio"]["hdmi_card_index"].asInt());
+    }
+    audioCards_.hdmiName = dj["audio"]["hdmi_card"].asString("");
     // The family: S01props' file, else ro.thimsy.family, else the only family on the root.
     std::string f;
     if (sysfs_.readLine("/run/thimsy/family", &f) && !f.empty()) {
@@ -311,6 +319,31 @@ void Session::loadDeviceFacts() {
     }
     int64_t v = 0;
     if (parseInt64(store_->get(kKeyAudioVolume), &v) && v >= 0 && v <= 100) volumeLevel_ = static_cast<int>(v);
+}
+
+// External Display > Audio Output (core/AudioRoute.h): the card for the Nano about to start, and so
+// for the games it starts. Read at each start, so a change of the key or of the HDMI connector
+// reaches Nano's next start. The connect-time re-read comes with D-2's hotplug watch: the session
+// has no HDMI connect watch yet (FEATURE-GAPS D-2, D-8).
+std::string Session::chooseAudioCard() {
+    AudioFacts f;
+    f.value = store_->get(kKeyDisplayAudio);
+    for (const std::string& n : sysfs_.list("/sys/class/drm")) {
+        std::string status;
+        if (isHdmiConnector(n) && sysfs_.readLine("/sys/class/drm/" + n + "/status", &status) &&
+            connectorConnected(status)) {
+            f.hdmiConnected = true;
+            break;
+        }
+    }
+    if (!audioCards_.hdmi.empty()) {
+        const std::string dir = "/proc/asound/card" + audioCards_.hdmi;
+        f.hdmiCardFound = sysfs_.exists(dir);
+        if (f.hdmiCardFound) sysfs_.readLine(dir + "/id", &f.hdmiCardId);
+    }
+    AudioRoute r = chooseAudioRoute(audioCards_, f);
+    log("sound for Nano: card " + r.card + " (" + r.why + ")");
+    return r.card;
 }
 
 // The GPU pack's environment (core/GpuEnv.h): read once, as the root is read-only.
@@ -585,8 +618,9 @@ void Session::runSup(const std::vector<SupAction>& acts) {
                 SpawnSpec s;
                 s.argv = {tool(opts_.nanoPath)};
                 s.env = gpuEnv_;   // the games Nano starts inherit it
-                // The card /etc/asound.conf's "default" mixes on, for Nano and its games.
-                s.env.push_back("ALSA_CARD=" + audioCard_);
+                // The card /etc/asound.conf's "default" mixes on, for Nano and its games: the
+                // built-in card, or the HDMI card by External Display > Audio Output.
+                s.env.push_back("ALSA_CARD=" + chooseAudioCard());
                 s.logFile = P(std::string(kLogDir) + "/nano.log");
                 std::vector<std::string> plan = jailPlan();
                 // A namespace of its own even with no eMMC, so /sys/class/typec is hidden
@@ -927,7 +961,9 @@ void Session::stepVolume(int dir) {
     store_->set(kKeyHudVolume, std::to_string(volumeLevel_));
     SpawnSpec s;
     std::string control = store_->get("ro.thimsy.audio.volume_control", "Master");
-    s.argv = {tool("amixer"), "-q", "-c", audioCard_, "sset", control, std::to_string(volumeLevel_) + "%"};
+    // Always the built-in card's mixer, also while Nano plays on HDMI: an HDMI card has no volume
+    // control, and the TV's own volume applies there (DECISIONS.md W38-audio-3).
+    s.argv = {tool("amixer"), "-q", "-c", audioCards_.builtin, "sset", control, std::to_string(volumeLevel_) + "%"};
     s.logFile = P(std::string(kLogDir) + "/session-tools.log");
     s.newSession = false;
     spawnChild(s, Role::Tool);

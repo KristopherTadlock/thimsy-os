@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: MIT
 """The image's ALSA "default" (review finding linux-host-impls-3): /etc/asound.conf in the common
 overlay makes "default" plug over a dmix on the card ALSA_CARD names, which thimsy-session puts in
-Nano's environment, so Nano's streams and the game's share the card. Parsed with a small reader
+Nano's environment, so Nano's streams and the game's share the card (the built-in card, or the HDMI
+card by External Display > Audio Output). Parsed with a small reader
 of alsa-lib's configuration syntax (no alsa-lib here)."""
 
 import re
@@ -79,7 +80,8 @@ class TestAsoundConf(unittest.TestCase):
 
     def test_the_session_gives_nano_the_card_and_nano_opens_default(self) -> None:
         session = (LINUX / "src/thimsy-session/src/Session.cpp").read_text(encoding="utf-8")
-        self.assertIn('"ALSA_CARD=" + audioCard_', session)
+        # The built-in card, or the HDMI card by External Display > Audio Output (core/AudioRoute.h).
+        self.assertIn('"ALSA_CARD=" + chooseAudioCard()', session)
         alsa = (NANO / "platform/linux/AudioAlsa.cpp").read_text(encoding="utf-8")
         self.assertIn('kDevice = "default"', alsa)
 
