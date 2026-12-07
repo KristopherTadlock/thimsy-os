@@ -114,6 +114,7 @@ A malformed numbered request is answered `<seq>:error:<why>`; a malformed unnumb
 | `sys.thimsy.key.power_long` | session | A counter, bumped on each long power-key press while Nano runs: Nano shows its power menu. |
 | `sys.thimsy.power.state` | session | `sleeping` just before the device sleeps, `awake` after it wakes. |
 | `persist.thimsy.audio.volume` | session | The volume level, saved 1.5 s after the last volume key. |
+| `persist.gammaos.display.audio` | Nano (External Display > Audio Output) | `monitor` (the default) or `speakers`: read at each Nano start to choose Nano's sound card (Sound card, above). |
 | `ro.thimsy.audio.volume_control` | `device.json` props | The ALSA control the volume keys set (default `Master`). |
 
 The control table of Nano's Linux platform (G9's `ControlKeys.cpp`) turns Android's own triggers into
@@ -127,14 +128,14 @@ Nano's own Reboot and Power Off (the last step of its shutdown, `Power::powerAct
 ### At start
 
 1. Opens the store, reads `device.json` (`power.mem_sleep`, `pad.hotkey.quit_combo`,
-   `audio.card_index`), the family (`/run/thimsy/family`, else `ro.thimsy.family`, else the only
+   `audio.card_index`, `audio.hdmi_card_index`, `audio.hdmi_card`), the family (`/run/thimsy/family`, else `ro.thimsy.family`, else the only
    family directory) and the boot disk from `/run/thimsy/bootdisk`, which `S00base` wrote. Reads the
    GPU pack's `/usr/share/thimsy/gpu.json` (`thimsy-gpu-pack`): its `"env"` object (for the swrast
    pack `GALLIUM_DRIVER=softpipe`) is added to Nano's environment, and so to every game Nano starts.
    Entries whose name is not a shell variable name or whose value is not a string are left out and
    logged; no file, or a bad one, means no GPU environment. Nano's environment also gets
-   `ALSA_CARD=<audio.card_index>` (0 without one): the card `/etc/asound.conf`'s `default` (plug over
-   a dmix) and its control use, so Nano's streams and its games' share the card.
+   `ALSA_CARD`: the card `/etc/asound.conf`'s `default` (plug over a dmix) and its control use, so
+   Nano's streams and its games' share the card. It is chosen at each Nano start (Sound card, below).
 2. Makes `/` a shared mount (so drives mounted later reach Nano's namespace), stops a Nano left over
    by an earlier session (`/run/thimsy/nano.pid`), makes the private staging point for ext2/3/4
    drives (Drives, below; only once Nano runs as `nano`), and **starts Nano at once**
@@ -179,6 +180,25 @@ no eMMC to mask starts Nano in the session's own namespace with `/sys/class/type
 than leave Nano blind to SD cards and USB drives inserted later. The `nano started` kmsg line counts
 the directories actually hidden (those that exist).
 
+### Sound card
+
+External Display > Audio Output (FEATURE-GAPS D-8, `DECISIONS.md` W38-audio; written, uncompiled).
+Each time the session starts Nano it chooses Nano's `ALSA_CARD` (`core/AudioRoute.h`) and logs it
+(`sound for Nano: card N (why)`):
+
+- `persist.gammaos.display.audio` is `speakers`: the built-in card, `device.json`'s
+  `audio.card_index` (0 without one).
+- Otherwise (`monitor`, the default, unset, or any other value, as on Android): the HDMI card,
+  `audio.hdmi_card_index`, when a `/sys/class/drm/card*-HDMI-*/status` reads `connected` and
+  `/proc/asound/card<N>` exists (with the id `audio.hdmi_card` names, when it names one). Else the
+  built-in card. A device.json without `audio.hdmi_card_index` always gets the built-in card.
+
+The games Nano starts inherit Nano's environment, so they play on the same card. A change of the key
+or of the connector therefore applies from Nano's next start: Nano starts again after every game, so
+the game after the next one gets the new card, and the menu too (W38-audio-4). The session does not
+watch HDMI connects yet; the re-read at each connect comes with Docked's hotplug watch (FEATURE-GAPS
+D-2). The volume keys always set the built-in card's mixer (Keys, below; W38-audio-3).
+
 ### Deferred services
 
 `/etc/init.d/rcD start` runs once per boot, in the background, when `sys.thimsy.nano.first_frame`
@@ -196,7 +216,7 @@ quit hotkey. Nodes appearing later (padd's pad, a USB keyboard) are picked up fr
 | Power, released before 3 s | Sleep. |
 | Power, held 3 s | Nano running: `sys.thimsy.key.power_long`. Nano not running: power off (FlipBase's pwrkeyd idea). It fires at 3 s, while the key is still held. |
 | Power, within 1 s of waking | Ignored (the press that woke the device). |
-| Volume up or down (and autorepeat) | The level moves by 5 (0 to 100): `amixer -q -c <audio.card_index> sset <control> <level>%`, `sys.thimsy.hud.volume`, and later `persist.thimsy.audio.volume`. |
+| Volume up or down (and autorepeat) | The level moves by 5 (0 to 100): `amixer -q -c <audio.card_index> sset <control> <level>%`, `sys.thimsy.hud.volume`, and later `persist.thimsy.audio.volume`. Always the built-in card, also while Nano plays on HDMI: an HDMI card has no volume control, and the TV's own volume applies. |
 | Lid closed (`SW_LID` 1) | Sleep. Opened (`SW_LID` 0): after a suspend the kernel has already woken the device; during a doze the session wakes it (below). |
 | Quit combo on the Thimsy Gamepad (`BTN_MODE` + `BTN_START` by default) while a game runs | Quit the game, as the `quit-game` request. Once per hold. |
 
