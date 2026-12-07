@@ -22,11 +22,13 @@
 
 #include <signal.h>
 #include <stdint.h>
+#include <sys/stat.h>
 
 #include <functional>
 #include <map>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 
 #include <cutils/properties.h>
@@ -42,6 +44,7 @@ namespace {
 
 constexpr int64_t kSameLaunchMs = 3000;   // as the control keys' debounce on Linux
 constexpr int kFakePid = 4242;
+constexpr const char kRetroarchPackage[] = "com.retroarch.aarch64";   // Nano's id for RetroArch
 
 std::mutex gRecordMu;
 LaunchRecord gRecord;  // guarded by gRecordMu
@@ -130,6 +133,9 @@ class FakeLauncher : public nanoplat::Launcher {
             running_ = true;
             quit_ = false;
             startedMs_ = monotonicMs();
+            runningId_ = request.kind == nanoplat::LaunchRequest::Kind::Core || request.package.empty()
+                                 ? std::string(kRetroarchPackage)
+                                 : request.package;
         }
         {
             std::lock_guard<std::mutex> lock(gRecordMu);
@@ -188,6 +194,27 @@ class FakeLauncher : public nanoplat::Launcher {
         event("launch_quit");
     }
 
+    std::set<std::string> runningEmulators() const override {
+        std::lock_guard<std::mutex> lock(mu_);
+        // As launch() counts it: a child past its scripted end has ended, reported or not.
+        if (!running_ || quit_ || monotonicMs() - startedMs_ >= options_.childExitAfterMs) return {};
+        return {runningId_};
+    }
+
+    nanoplat::RetroArchFiles retroarchFiles() const override {
+        nanoplat::RetroArchFiles f;
+        const std::string& cfg = options_.retroarchConfig;
+        const size_t slash = cfg.rfind('/');
+        const std::string dir = slash == std::string::npos ? std::string(".") : cfg.substr(0, slash);
+        f.defaultConfig = cfg;
+        f.launchConfig = cfg;
+        f.defaultConfigDir = dir + "/config";
+        struct stat st;
+        f.ready = !cfg.empty() && stat(dir.empty() ? "/" : dir.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+        f.raw = [](const std::string& p) { return p; };
+        return f;
+    }
+
  private:
     // A trigger was written: one launch, unless the last one was this request moments ago (Nano
     // often writes do_launch and then nano_retroarch for one launch).
@@ -235,6 +262,7 @@ class FakeLauncher : public nanoplat::Launcher {
     bool running_ = false;
     bool quit_ = false;
     int64_t startedMs_ = 0;
+    std::string runningId_;   // the child's emulator (runningEmulators)
     std::optional<nanoplat::LaunchRequest> last_;
     int64_t lastMs_ = 0;
 };

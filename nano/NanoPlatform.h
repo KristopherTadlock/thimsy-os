@@ -41,6 +41,7 @@
 #include <cstdint>     // Audio (G7-audio)
 #include <functional>  // Audio (G7-audio)
 #include <vector>      // Volumes (G7-volumes)
+#include <set>         // Launcher::runningEmulators (W37-arcade)
 
 namespace android {
 struct LaunchTuple;  // NanoLaunchCommit.h (G7-launch-b)
@@ -105,6 +106,18 @@ struct ChildExit {
     bool signaled = false;
 };
 
+// RetroArch's settings files as this platform's launches use them (Launcher::retroarchFiles), for
+// Nano's writers to them: the arcade remap, the hotkey and menu-combo provisioning and D1's MAME
+// profiles (NanoHotkeys.h, through NanoHotkeysRun.cpp; W37-arcade).
+struct RetroArchFiles {
+    bool ready = true;             // RetroArch's settings folder is there; false: nothing is written
+    std::string defaultConfig;     // RetroArch's default retroarch.cfg, as its settings name paths
+    std::string defaultConfigDir;  // the config folder that rgui_config_directory "default" names
+    std::string launchConfig;      // the retroarch.cfg the next launch passes; "" for defaultConfig
+    // A path as RetroArch's settings name it -> where Nano reads and writes it; unset: as it is.
+    std::function<std::string(const std::string&)> raw;
+};
+
 class Launcher {
  public:
     virtual ~Launcher() = default;
@@ -130,6 +143,25 @@ class Launcher {
     virtual std::optional<ChildExit> pollChild() = 0;
     // Asks the child to quit: SIGTERM to its process group.
     virtual void requestChildQuit() = 0;
+
+    // The emulators with a process now (a game still closing too), by Nano's id for each: the
+    // Android package the launch fields and the hotkey profiles name it by, on every platform
+    // ("com.retroarch.aarch64" for RetroArch). Nano's writers to an emulator's settings stand down
+    // while it runs, as it writes them back when it closes. Any thread; reads /proc or the store and
+    // never blocks. The firmware's is the scan of /proc's command lines that NanoHotkeys.cpp made
+    // (runningPackages), moved: each process's name, "com.app:service" counted as com.app. Linux's
+    // is the game sys.thimsy.game.pid names while its process is there, its executable mapped to an
+    // id through the launcher's table (RetroArch only today); childRunning() cannot serve, as Nano
+    // exits at every launch and the overlay is another process (REV4-1). The host's is the fake
+    // child's while it runs.
+    virtual std::set<std::string> runningEmulators() const = 0;
+    // RetroArch's settings files as this platform's launches use them. The firmware's are Android's,
+    // as NanoHotkeys.cpp read them (NanoRaConfig.h: kRaDefCfgDir's retroarch.cfg, kRaDefSd's config
+    // folder, raLaunchConfigNow for the folder persist.gammaos.retroarch.dir names, raRawPath: past
+    // FUSE), always ready. Linux's: the retroarch.cfg its launches pass (plan 6.2) as the default and
+    // the launch config, the config folder beside it, paths as they are, and ready only while the
+    // config's folder is there. Any thread; may stat a file.
+    virtual RetroArchFiles retroarchFiles() const = 0;
 };
 // --- end Launcher --------------------------------------------------------------------------------
 

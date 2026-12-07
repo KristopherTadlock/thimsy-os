@@ -21,11 +21,18 @@
 // "GammaOSNano" (NanoMenu.cpp's) for NanoMenuUtils.h's inline helpers; commit itself logs nothing.
 // Android's framework starts the activity from the handshake as Nano exits, so this launcher never
 // starts a child: launch() refuses, and there is never a child to poll or to quit.
+// runningEmulators is NanoHotkeys.cpp's runningPackages, moved verbatim with the readFile it used
+// (W37-arcade); retroarchFiles holds the RetroArch paths NanoHotkeys.cpp read itself (provision,
+// arcadeRemap, raComboSync), the same values, read at the same point (under the config lock).
 
 #define LOG_TAG "GammaOSNano"
 
+#include <dirent.h>
+#include <stdio.h>
+
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 
 #include <cutils/properties.h>
@@ -34,9 +41,38 @@
 #include "NanoLaunchCommit.h"
 #include "NanoMenuUtils.h"   // setLaunchRomPath, setLaunchGame
 #include "NanoPlatform.h"
+#include "NanoRaConfig.h"    // RetroArch's paths (retroarchFiles)
 
 namespace android {
 namespace {
+
+// Nano's own files (/proc).
+bool readFile(const std::string& path, std::string* out) {
+    FILE* f = fopen(path.c_str(), "re");
+    if (!f) return false;
+    out->clear();
+    char buf[4096];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof(buf), f)) > 0) out->append(buf, n);
+    fclose(f);
+    return true;
+}
+
+// The packages with a running process (an emulator still open, or still closing).
+std::set<std::string> runningPackages() {
+    std::set<std::string> out;
+    DIR* d = opendir("/proc");
+    if (!d) return out;
+    while (dirent* e = readdir(d)) {
+        if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
+        std::string cmd;
+        if (!readFile(std::string("/proc/") + e->d_name + "/cmdline", &cmd) || cmd.empty()) continue;
+        cmd = cmd.c_str();                        // the first argument: the process name
+        out.insert(cmd.substr(0, cmd.find(':')));  // "com.app:service" belongs to com.app
+    }
+    closedir(d);
+    return out;
+}
 
 class FirmwareLauncher : public nanoplat::Launcher {
  public:
@@ -65,6 +101,19 @@ class FirmwareLauncher : public nanoplat::Launcher {
     bool childRunning() const override { return false; }
     std::optional<nanoplat::ChildExit> pollChild() override { return std::nullopt; }
     void requestChildQuit() override {}
+
+    std::set<std::string> runningEmulators() const override { return runningPackages(); }
+
+    nanoplat::RetroArchFiles retroarchFiles() const override {
+        nanoplat::RetroArchFiles f;
+        f.defaultConfig = std::string(nanora::kRaDefCfgDir) + "/retroarch.cfg";
+        f.defaultConfigDir = std::string(nanora::kRaDefSd) + "/config";
+        char raDir[PROPERTY_VALUE_MAX] = {};
+        property_get(nanora::kRaDirProp, raDir, "");
+        f.launchConfig = nanora::raLaunchConfigNow(raDir, nullptr);
+        f.raw = [](const std::string& p) { return nanora::raRawPath(p); };
+        return f;
+    }
 };
 
 }  // namespace

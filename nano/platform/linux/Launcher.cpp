@@ -22,9 +22,13 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -32,6 +36,7 @@
 #include <functional>
 #include <map>
 #include <mutex>
+#include <set>
 #include <utility>
 
 #include <cutils/properties.h>
@@ -70,6 +75,29 @@ bool fail(std::string* error, const std::string& why) {
 bool endsWith(const std::string& s, const char* suffix) {
     const size_t n = strlen(suffix);
     return s.size() >= n && s.compare(s.size() - n, n, suffix) == 0;
+}
+
+std::string baseName(const std::string& p) {
+    const size_t slash = p.rfind('/');
+    return slash == std::string::npos ? p : p.substr(slash + 1);
+}
+
+// The link's target, "" when path is not a link or can't be read.
+std::string readLink(const std::string& path) {
+    char buf[PATH_MAX];
+    const ssize_t n = readlink(path.c_str(), buf, sizeof buf - 1);
+    return n > 0 ? std::string(buf, (size_t)n) : std::string();
+}
+
+// A small file's first 4 KiB; false when it can't be opened.
+bool readHead(const std::string& path, std::string* out) {
+    FILE* f = fopen(path.c_str(), "re");
+    if (!f) return false;
+    char buf[4096];
+    const size_t n = fread(buf, 1, sizeof buf, f);
+    fclose(f);
+    out->assign(buf, n);
+    return true;
 }
 
 std::string key(const controlkeys::LaunchRequest& h, const char* name) {
@@ -301,6 +329,14 @@ class LinuxLauncherImpl : public LinuxLauncher {
         ALOGI("SIGTERM to process group %d", (int)pid_);
     }
 
+    // The session's view of the game (sys.thimsy.game.pid), not pid_: Nano exits at every launch
+    // and the overlay is another process (REV4-1).
+    std::set<std::string> runningEmulators() const override {
+        return runningEmulatorsAt("/proc", getProp(kGamePidKey), options_);
+    }
+
+    nanoplat::RetroArchFiles retroarchFiles() const override { return retroarchFilesFor(options_); }
+
  private:
     struct Queued {
         nanoplat::LaunchRequest request;
@@ -439,6 +475,64 @@ bool argvFor(const nanoplat::LaunchRequest& request, const Options& options, std
     }
     // TODO(plan 6.4): the emulator definitions' Linux block names the emulator for a package.
     return fail(error, "no Linux emulator for package \"" + request.package + "\"");
+}
+
+std::string emulatorIdFor(const std::string& exePath, const Options& options) {
+    std::string exe = exePath;
+    if (endsWith(exe, " (deleted)")) exe.resize(exe.size() - strlen(" (deleted)"));
+    if (exe.empty() || options.retroarch.empty()) return "";
+    if (exe == options.retroarch) return kRetroarchPackage;
+    char resolved[PATH_MAX];
+    if (realpath(options.retroarch.c_str(), resolved) && exe == resolved) return kRetroarchPackage;
+    if (baseName(exe) == baseName(options.retroarch)) return kRetroarchPackage;
+    return "";
+}
+
+std::set<std::string> runningEmulatorsAt(const std::string& procRoot, const std::string& gamePid,
+                                         const Options& options) {
+    std::set<std::string> out;
+    if (gamePid.empty() || gamePid.size() > 10 || gamePid.find_first_not_of("0123456789") != std::string::npos ||
+        gamePid.find_first_not_of('0') == std::string::npos)
+        return out;
+    const std::string dir = procRoot + "/" + gamePid;
+    std::string exe = readLink(dir + "/exe");
+    if (exe.empty()) {
+        // An executable Nano may not read (another user's game): its first argument. A zombie has
+        // neither, and has stopped writing its settings.
+        std::string cmd;
+        if (!readHead(dir + "/cmdline", &cmd) || cmd.empty()) return out;
+        exe = cmd.c_str();
+    }
+    const std::string id = emulatorIdFor(exe, options);
+    if (!id.empty()) out.insert(id);
+    return out;
+}
+
+nanoplat::RetroArchFiles retroarchFilesFor(const Options& options) {
+    nanoplat::RetroArchFiles f;
+    const std::string& cfg = options.retroarchConfig;
+    const size_t slash = cfg.rfind('/');
+    const std::string dir = slash == std::string::npos ? std::string(".") : cfg.substr(0, slash);
+    f.defaultConfig = cfg;
+    f.launchConfig = cfg;   // every launch passes it (argvFor)
+    f.defaultConfigDir = dir + "/config";
+    struct stat st;
+    f.ready = !cfg.empty() && stat(dir.empty() ? "/" : dir.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+    std::string home = options.home;
+    if (home.empty()) {
+        const char* env = getenv("HOME");
+        if (env && *env) home = env;
+    }
+    if (home.empty()) {
+        const size_t at = cfg.find("/.config/");
+        if (at != std::string::npos) home = cfg.substr(0, at);
+    }
+    while (home.size() > 1 && home.back() == '/') home.pop_back();
+    f.raw = [home](const std::string& p) {
+        if (home.empty() || p.empty() || p[0] != '~' || (p.size() > 1 && p[1] != '/')) return p;
+        return home + p.substr(1);
+    };
+    return f;
 }
 
 nanoplat::LaunchRequest requestFromHandshake(const controlkeys::LaunchRequest& handshake) {

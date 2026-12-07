@@ -2733,7 +2733,7 @@ index 2ff1dad7970..89bb33a9256 100644
                      } else { close(fd); unlink(tmp.c_str()); }
                  }
 diff --git a/frameworks/base/cmds/gammaos-nano/Android.bp b/frameworks/base/cmds/gammaos-nano/Android.bp
-index 0f747c9a45c..14835611687 100644
+index 0f747c9a45c..b4a9e28dad6 100644
 --- a/frameworks/base/cmds/gammaos-nano/Android.bp
 +++ b/frameworks/base/cmds/gammaos-nano/Android.bp
 @@ -45,8 +45,27 @@ cc_binary {
@@ -2798,7 +2798,7 @@ index 0f747c9a45c..14835611687 100644
          "NanoMenuSetupWizard.cpp",
          "NanoMenuStrings.cpp",
          "NanoBtStable.cpp",
-@@ -111,13 +139,49 @@ cc_binary {
+@@ -111,13 +139,50 @@ cc_binary {
          "NanoAacDec.cpp",
          "NanoCea608.cpp",
          "NanoScraper.cpp",
@@ -2833,6 +2833,7 @@ index 0f747c9a45c..14835611687 100644
 +        "NanoLaunch.cpp",   // launch intents, shell quoting, recents format (host-tested)
 +        "NanoSystemsHeal.cpp",   // fallback game systems, repair of a config saved with them (host-tested)
 +        "NanoHotkeys.cpp",
++        "NanoHotkeysRun.cpp",   // NanoHotkeys' provision, arcade remap and combo sync with the platform's emulators and RetroArch files
 +        "NanoDeviceKeys.cpp",   // the device's function and Back buttons (host-tested)
 +        "NanoAppSuspendClient.cpp",   // thimsy_app_control: suspend, resume and close the app with focus
 +        "NanoButtonMap.cpp",          // button map: pad model, context, art catalogue (host-tested)
@@ -2848,7 +2849,7 @@ index 0f747c9a45c..14835611687 100644
          "LibretroRunner.cpp",
          "FakeJNI.cpp",
          "DrasticRunner.cpp",
-@@ -133,6 +197,7 @@ cc_binary {
+@@ -133,6 +198,7 @@ cc_binary {
          "liba52_nano",   // AC-3 decoder (no AC-3 codec on the device)
          "libtinyxml2",   // XML DOM parser for the ES-DE theme engine (NanoEsdeTheme)
          "libnanosvg_nano",   // SVG rasterizer for ES-DE theme logos (NanoThemeEngine)
@@ -2856,7 +2857,7 @@ index 0f747c9a45c..14835611687 100644
          // Share storage + credential encoding, shared with the gammaos-sharefs daemon so a share
          // added in the menu is written exactly as the daemon expects to read it.
          "libgammaos_sharecfg",
-@@ -143,14 +208,13 @@ cc_binary {
+@@ -143,14 +209,13 @@ cc_binary {
          "jni_headers",
          "native_headers",   // <android/imagedecoder.h> + <android/bitmap.h> (photo viewer decode)
          "libgammargb_process_headers",   // shared GammaRGB colour pipeline (parity with SF sampler)
@@ -2872,7 +2873,7 @@ index 0f747c9a45c..14835611687 100644
          "libbinder_ndk",
          "libcutils",
          "liblog",
-@@ -172,21 +236,29 @@ cc_binary {
+@@ -172,21 +237,29 @@ cc_binary {
          "libandroid",   // APerformanceHint (ADPF render-thread hint session)
          "libaaudio",    // GammaEQ audio preview + music player output (AAudio)
          "libmediandk",  // music player decode: AMediaExtractor + AMediaCodec -> PCM
@@ -2906,7 +2907,7 @@ index 0f747c9a45c..14835611687 100644
          "nano_xmb_icons",
          "nano_xmb_normalmaps",
          "nano_xmb_glass",
-@@ -204,13 +276,64 @@ cc_binary {
+@@ -204,13 +277,64 @@ cc_binary {
          "nano_xmb_photoviewer",
          "nano_xmb_backgrounds",
          "nano_xmb_systemstatus",
@@ -2972,7 +2973,7 @@ index 0f747c9a45c..14835611687 100644
  // Vendored liba52 (a52dec 0.7.4, GPL-2) - AC-3 decoder. The device has no hardware
  // or software AC-3 codec, so NanoAc3 uses this to decode AC-3 audio in .ts / MKV / VOB.
  // Pure-C generic path (no SIMD / djbfft / memalign); -w because the 2002-era source
-@@ -249,6 +372,7 @@ cc_library_static {
+@@ -249,6 +373,7 @@ cc_library_static {
  // source is not clean under Soong's warning set (same treatment as liba52_nano).
  cc_library_static {
      name: "libnanosvg_nano",
@@ -2980,7 +2981,7 @@ index 0f747c9a45c..14835611687 100644
      srcs: ["nanosvg/nanosvg_impl.c"],
      local_include_dirs: ["nanosvg"],
      export_include_dirs: ["nanosvg"],
-@@ -323,14 +447,75 @@ sh_binary {
+@@ -323,14 +448,75 @@ sh_binary {
      src: "nano-pmdown.sh",
  }
  
@@ -3057,7 +3058,7 @@ index 0f747c9a45c..14835611687 100644
  // /system/etc/nano_xmb/<sub_dir>/; the renderer also checks
  // /data/system/nano_xmb/ first so assets can be pushed during development
  // without rebuilding the system image.
-@@ -340,18 +525,6 @@ prebuilt_etc {
+@@ -340,18 +526,6 @@ prebuilt_etc {
      sub_dir: "nano_xmb/fonts",
  }
  
@@ -3076,7 +3077,7 @@ index 0f747c9a45c..14835611687 100644
  // ES-DE built-in asset SVGs the theme engine falls back to when a theme does not
  // ship its own: the helpsystem button glyphs (the legend icons at the bottom of
  // every view), the per-controller badge icons, and the metadata badge icons.
-@@ -388,12 +561,6 @@ prebuilt_etc {
+@@ -388,12 +562,6 @@ prebuilt_etc {
      sub_dir: "nano_xmb/gradients",
  }
  
@@ -3089,7 +3090,7 @@ index 0f747c9a45c..14835611687 100644
  prebuilt_etc {
      name: "nano_xmb_icons",
      srcs: ["ps3xmb/icons/*.png"],
-@@ -423,7 +590,27 @@ prebuilt_etc {
+@@ -423,7 +591,27 @@ prebuilt_etc {
  // /data/system/nano_xmb/audio/ first (dev override), else this install path.
  prebuilt_etc {
      name: "nano_xmb_audio",
@@ -3118,7 +3119,7 @@ index 0f747c9a45c..14835611687 100644
      sub_dir: "nano_xmb/audio",
  }
  
-@@ -510,6 +697,13 @@ prebuilt_etc {
+@@ -510,6 +698,13 @@ prebuilt_etc {
          "ps3xmb/i18n/ar.json",
          "ps3xmb/i18n/tr.json",
          "ps3xmb/i18n/pl.json",
@@ -3132,7 +3133,7 @@ index 0f747c9a45c..14835611687 100644
      ],
      sub_dir: "gammaos-nano/i18n",
  }
-@@ -543,7 +737,12 @@ prebuilt_etc {
+@@ -543,7 +738,12 @@ prebuilt_etc {
  // first, this is the bundled fallback).
  prebuilt_etc {
      name: "nano_xmb_nds",
@@ -3146,7 +3147,7 @@ index 0f747c9a45c..14835611687 100644
      sub_dir: "nano_xmb/nds",
  }
  
-@@ -558,6 +757,32 @@ prebuilt_etc {
+@@ -558,6 +758,32 @@ prebuilt_etc {
      sub_dir: "nano_xmb/daijishou",
  }
  
@@ -3179,7 +3180,7 @@ index 0f747c9a45c..14835611687 100644
  // Source files shared with the drastic-nano binary. drastic-nano
  // reuses the DRM rendering stack, DrasticRunner lifecycle, and
  // FakeJNI shim from gammaos-nano; wrapping them in a filegroup lets
-@@ -567,11 +792,414 @@ filegroup {
+@@ -567,11 +793,414 @@ filegroup {
      name: "drastic_nano_shared_srcs",
      srcs: [
          "NanoMenuDrm.cpp",
@@ -33169,10 +33170,10 @@ index 00000000000..739b3d0d14b
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
 new file mode 100644
-index 00000000000..dadaabe3eb6
+index 00000000000..040b402e29e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
-@@ -0,0 +1,767 @@
+@@ -0,0 +1,789 @@
 +#include "NanoHotkeys.h"
 +#include "NanoArcadeRemap.h"
 +#include "NanoButtonMapArcade.h"
@@ -33209,7 +33210,7 @@ index 00000000000..dadaabe3eb6
 +const char* const kDirs[] = {"/system/etc/gammaos/hotkeys", "/data/system/gammaos/hotkeys"};
 +const char* const kBom = "\xEF\xBB\xBF";
 +
-+// Nano's own files (profiles, /proc).
++// Nano's own files (the profiles).
 +bool readFile(const std::string& path, std::string* out) {
 +    FILE* f = fopen(path.c_str(), "re");
 +    if (!f) return false;
@@ -33404,20 +33405,19 @@ index 00000000000..dadaabe3eb6
 +    return true;
 +}
 +
-+// The packages with a running process (an emulator still open, or still closing).
-+std::set<std::string> runningPackages() {
-+    std::set<std::string> out;
-+    DIR* d = opendir("/proc");
-+    if (!d) return out;
-+    while (dirent* e = readdir(d)) {
-+        if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
-+        std::string cmd;
-+        if (!readFile(std::string("/proc/") + e->d_name + "/cmdline", &cmd) || cmd.empty()) continue;
-+        cmd = cmd.c_str();                        // the first argument: the process name
-+        out.insert(cmd.substr(0, cmd.find(':')));  // "com.app:service" belongs to com.app
-+    }
-+    closedir(d);
-+    return out;
++// The emulators that run (Host::running; the platform's runningEmulators, which on the firmware is
++// the /proc scan that was here as runningPackages, W37-arcade): none when unset.
++std::set<std::string> runningOf(const Host& host) {
++    return host.running ? host.running() : std::set<std::string>();
++}
++
++// RetroArch's files (Host::files), with raw set: not ready when unset.
++RaFiles filesOf(const Host& host) {
++    RaFiles f;
++    if (host.files) f = host.files();
++    else f.ready = false;
++    if (!f.raw) f.raw = [](const std::string& p) { return p; };
++    return f;
 +}
 +
 +std::vector<std::string> toLines(const std::string& text) {
@@ -33643,9 +33643,8 @@ index 00000000000..dadaabe3eb6
 +    return {"com.retroarch.aarch64", "com.retroarch", "com.retroarch.ra32"};
 +}
 +
-+// raComboSync with provision's lock held. running: the packages with a process.
-+void raComboSyncLocked(const std::set<std::string>& running, const std::string& raConfig,
-+                       const std::vector<Profile>& profiles) {
++// raComboSync with provision's lock held. running: the emulators with a process.
++void raComboSyncLocked(const std::set<std::string>& running, const RaFiles& ra, const std::vector<Profile>& profiles) {
 +    for (const auto& pkg : retroarchPackages(profiles)) {
 +        if (running.count(pkg)) return;
 +    }
@@ -33659,7 +33658,7 @@ index 00000000000..dadaabe3eb6
 +                                               property_get_bool("persist.gammaos.hotkeys.enable", true));
 +    const bool marked = atoi(mark) != 0;
 +    // Every file is read before any is written: the marker is one for all of them.
-+    const std::vector<std::string> files = ruleFiles(std::string(nanora::kRaDefCfgDir) + "/retroarch.cfg", raConfig);
++    const std::vector<std::string> files = ruleFiles(ra.defaultCfg, ra.launchCfg, ra.defaultCfg);
 +    std::vector<Target> targets(files.size());
 +    std::vector<std::vector<std::string>> lines(files.size());
 +    std::vector<size_t> at(files.size());
@@ -33704,11 +33703,13 @@ index 00000000000..dadaabe3eb6
 +// MAME/MAME.opt of the default config's and the launch config's folders. Not while RetroArch runs
 +// (it writes its options back when it closes); recorded in the ownership sidecar, so it never runs
 +// again and a player who turns profiles off afterwards keeps that. The lock is held.
-+void mameProfilesOnce(const std::set<std::string>& skip, const std::string& raConfig) {
++void mameProfilesOnce(const std::set<std::string>& skip, const RaFiles& ra, const std::string& sidecar) {
 +    nanora::MameMigration m;
-+    m.defaultCfg = nanora::kRaDefCfgRaw;
-+    m.launchCfg = nanora::raRawPath(raConfig);
-+    m.sidecar = nanoowned::kOwnedFile;
++    m.defaultCfg = ra.raw(ra.defaultCfg);   // Android: nanora::kRaDefCfgRaw
++    m.launchCfg = ra.raw(ra.launchCfg);
++    m.defaultDir = ra.defaultCfgDir;
++    m.raw = ra.raw;
++    m.sidecar = sidecar;
 +    m.retroarchRunning = skip.count("com.retroarch.aarch64") > 0;
 +    std::vector<std::string> changed;
 +    const nanora::MameMigrated r = nanora::migrateMameProfiles(m, &changed);
@@ -33752,25 +33753,35 @@ index 00000000000..dadaabe3eb6
 +    return out;
 +}
 +
-+void provision(const std::string& skipPkg) {
++Host nanoHost() {
++    Host h;
++    h.lock = nanora::kRaConfigLock;
++    h.arcadeDirs = {"/data/system/nano_xmb/buttonmap/arcade", "/system/etc/nano_xmb/buttonmap/arcade"};
++    h.choicesFile = nanoarcade::kChoicesFile;
++    h.sidecar = nanoowned::kOwnedFile;
++    return h;
++}
++
++void provisionWith(const Host& host, const std::string& skipPkg) {
 +    // One run at a time, across the home and overlay processes; a later one waits (runs are cheap
 +    // and change nothing the second time), as an emulator may have closed since the first began.
 +    // At most one waits in each process: a run that hangs does not pile up threads.
 +    static std::atomic<bool> sWaiting{false};
 +    if (sWaiting.exchange(true)) return;
-+    const int lock = open(nanora::kRaConfigLock, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
++    const int lock = open(host.lock.c_str(), O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
 +    const bool locked = lock >= 0 && flock(lock, LOCK_EX) == 0;
 +    sWaiting = false;
 +    if (!locked) { if (lock >= 0) close(lock); return; }
 +    // Not an emulator that is open (or still closing): it writes its settings when it closes.
-+    std::set<std::string> skip = runningPackages();
++    std::set<std::string> skip = runningOf(host);
 +    if (!skipPkg.empty()) skip.insert(skipPkg);
-+    char raDir[PROPERTY_VALUE_MAX] = {};
-+    property_get(nanora::kRaDirProp, raDir, "");
-+    const std::string raConfig = nanora::raLaunchConfigNow(raDir, nullptr);
++    const RaFiles ra = filesOf(host);
++    const std::string& raConfig = ra.launchCfg;
 +    const std::vector<Profile> profiles = loadProfiles();
-+    raComboSyncLocked(skip, raConfig, profiles);   // also with hotkeys off: that puts RetroArch's back
-+    mameProfilesOnce(skip, raConfig);              // not a hotkey: with hotkeys off too
++    if (ra.ready) {
++        raComboSyncLocked(skip, ra, profiles);     // also with hotkeys off: that puts RetroArch's back
++        mameProfilesOnce(skip, ra, host.sidecar);  // not a hotkey: with hotkeys off too
++    }
 +    if (!property_get_bool("persist.gammaos.hotkeys.enable", true)) {
 +        close(lock);
 +        return;
@@ -33782,7 +33793,8 @@ index 00000000000..dadaabe3eb6
 +        const njson::Value* rules = p.json.find("provision");
 +        if (!rules || !rules->isArray()) continue;
 +        for (const auto& rule : rules->arr)
-+            for (const auto& path : ruleFiles(relocatedFile(expandPath(rule.getString("file")), moved), raConfig)) {
++            for (const auto& path :
++                 ruleFiles(relocatedFile(expandPath(rule.getString("file")), moved), raConfig, ra.defaultCfg)) {
 +                // Dolphin's moved folders are links to the card: written there, by the card's own path.
 +                const std::string real = throughMoveLinks(path, isCardEmulatorFolder);
 +                if (!real.empty()) provisionFile(real, rule);
@@ -33791,12 +33803,12 @@ index 00000000000..dadaabe3eb6
 +    close(lock);   // releases the lock
 +}
 +
-+void arcadeRemap(const std::string& corePath, const std::string& romPath) {
++void arcadeRemapWith(const Host& host, const std::string& corePath, const std::string& romPath) {
 +    std::string core = corePath.substr(corePath.find_last_of('/') + 1);
 +    const size_t suffix = core.find("_libretro");
 +    if (suffix != std::string::npos) core = core.substr(0, suffix);
 +    if (nanoarcade::libraryFor(core).empty() || romPath.empty()) return;
-+    const int lock = open(nanora::kRaConfigLock, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
++    const int lock = open(host.lock.c_str(), O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
 +    if (lock < 0) return;
 +    // The launch must not wait on a provisioning run: the next launch writes what this one skipped.
 +    if (flock(lock, LOCK_EX | LOCK_NB) != 0) {
@@ -33804,25 +33816,34 @@ index 00000000000..dadaabe3eb6
 +        close(lock);
 +        return;
 +    }
++    const RaFiles ra = filesOf(host);
++    if (!ra.ready) {
++        ALOGI("arcade remap: RetroArch's settings folder is not there (%s); %s left alone", ra.defaultCfg.c_str(),
++              romPath.c_str());
++        close(lock);
++        return;
++    }
 +    nanoarcade::Launch l;
 +    l.core = core;
 +    l.romPath = romPath;
 +    const std::string table = bmap::arcade::tableFor(core);
-+    l.arcadeDir = "/system/etc/nano_xmb/buttonmap/arcade";
-+    if (access(("/data/system/nano_xmb/buttonmap/arcade/" + table).c_str(), R_OK) == 0)
-+        l.arcadeDir = "/data/system/nano_xmb/buttonmap/arcade";
-+    char raDir[PROPERTY_VALUE_MAX] = {};
-+    property_get(nanora::kRaDirProp, raDir, "");
-+    l.raConfig = nanora::raLaunchConfigNow(raDir, nullptr);
-+    l.defaultCfg = std::string(nanora::kRaDefCfgDir) + "/retroarch.cfg";
-+    l.defaultCfgDir = std::string(nanora::kRaDefSd) + "/config";
++    if (!host.arcadeDirs.empty()) l.arcadeDir = host.arcadeDirs.back();
++    for (const std::string& dir : host.arcadeDirs) {
++        if (access((dir + "/" + table).c_str(), R_OK) == 0) {
++            l.arcadeDir = dir;
++            break;
++        }
++    }
++    l.raConfig = ra.launchCfg;
++    l.defaultCfg = ra.defaultCfg;
++    l.defaultCfgDir = ra.defaultCfgDir;
 +    char neo[PROPERTY_VALUE_MAX] = {};
 +    property_get(nanoarcade::kNeoLayoutProp, neo, "mini");
 +    l.neo = nanoarcade::neoLayoutFrom(neo);
-+    l.choice = nanoarcade::choiceFor(nanoarcade::kChoicesFile, bmap::arcade::arcadeKey(romPath));
-+    l.retroarchRunning = runningPackages().count("com.retroarch.aarch64") > 0;
-+    l.sidecar = nanoowned::kOwnedFile;
-+    l.raw = [](const std::string& p) { return nanora::raRawPath(p); };
++    l.choice = nanoarcade::choiceFor(host.choicesFile, bmap::arcade::arcadeKey(romPath));
++    l.retroarchRunning = runningOf(host).count("com.retroarch.aarch64") > 0;
++    l.sidecar = host.sidecar;
++    l.raw = ra.raw;
 +    std::string why;
 +    const nanoarcade::Ran r = nanoarcade::beforeLaunch(l, &why);
 +    if (r == nanoarcade::Ran::kFailed) ALOGW("arcade remap: %s", why.c_str());
@@ -33830,14 +33851,13 @@ index 00000000000..dadaabe3eb6
 +    close(lock);
 +}
 +
-+void raComboSync() {
++void raComboSyncWith(const Host& host) {
 +    // provision's lock: a run of either at a time, across the home and overlay processes.
-+    const int lock = open(nanora::kRaConfigLock, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
++    const int lock = open(host.lock.c_str(), O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
 +    if (lock < 0) return;
 +    if (flock(lock, LOCK_EX) != 0) { close(lock); return; }
-+    char raDir[PROPERTY_VALUE_MAX] = {};
-+    property_get(nanora::kRaDirProp, raDir, "");
-+    raComboSyncLocked(runningPackages(), nanora::raLaunchConfigNow(raDir, nullptr), loadProfiles());
++    const RaFiles ra = filesOf(host);
++    if (ra.ready) raComboSyncLocked(runningOf(host), ra, loadProfiles());
 +    close(lock);
 +}
 +
@@ -33914,8 +33934,11 @@ index 00000000000..dadaabe3eb6
 +}
 +
 +std::vector<std::string> ruleFiles(const std::string& path, const std::string& raConfig) {
++    return ruleFiles(path, raConfig, std::string(nanora::kRaDefCfgDir) + "/retroarch.cfg");
++}
++
++std::vector<std::string> ruleFiles(const std::string& path, const std::string& raConfig, const std::string& def) {
 +    std::vector<std::string> out{path};
-+    const std::string def = std::string(nanora::kRaDefCfgDir) + "/retroarch.cfg";
 +    if (path == def && !raConfig.empty() && raConfig != def) out.push_back(raConfig);
 +    return out;
 +}
@@ -33942,16 +33965,17 @@ index 00000000000..dadaabe3eb6
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h
 new file mode 100644
-index 00000000000..d3dfaff7d6a
+index 00000000000..5e2516ed1d0
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h
-@@ -0,0 +1,66 @@
+@@ -0,0 +1,108 @@
 +// Universal hotkeys (HOTKEYS.md in the project): the emulator profiles PhoneWindowManager's
 +// ThimsyHotkeyController reads. Nano lists them in Settings and applies their "provision" rules, which
 +// bind the keys a profile sends in the emulator's own settings files.
 +#pragma once
 +
 +#include <functional>
++#include <set>
 +#include <string>
 +#include <vector>
 +
@@ -33970,25 +33994,66 @@ index 00000000000..d3dfaff7d6a
 +// The built-in profiles, with a user file of the same id replacing a built-in one.
 +std::vector<Profile> loadProfiles();
 +
++// RetroArch's settings files as this platform's launches use them (nanoplat::RetroArchFiles).
++struct RaFiles {
++    bool ready = true;            // RetroArch's settings folder is there; false: none of RetroArch's
++                                  // files is written (the arcade remap, the menu combo, D1)
++    std::string defaultCfg;       // RetroArch's default retroarch.cfg, as its settings name paths
++    std::string defaultCfgDir;    // the config folder that rgui_config_directory "default" names
++    std::string launchCfg;        // the retroarch.cfg a launch passes now ("" for defaultCfg)
++    // A path as RetroArch's settings name it -> where Nano reads and writes it (Android: past FUSE,
++    // nanora::raRawPath; Linux: "~/" is the game's HOME). Unset: as it is.
++    std::function<std::string(const std::string&)> raw;
++};
++
++// What provision, arcadeRemap and raComboSync act on (W37-arcade). This file is built into the unit
++// tests, which have no platform (docs/linux/IMPLEMENTATION.md B.6), so the platform's part comes in
++// as a parameter: NanoHotkeysRun.cpp's provision, arcadeRemap and raComboSync fill it from
++// nanoplat::Launcher (runningEmulators, retroarchFiles). The rest is Nano's own files (nanoHost()).
++struct Host {
++    // The emulators with a process (one still closing too), by Nano's id: an Android package
++    // ("com.retroarch.aarch64" for RetroArch on every platform). Unset: none.
++    std::function<std::set<std::string>()> running;
++    // RetroArch's files, read with the RetroArch config lock held. Unset: not ready.
++    std::function<RaFiles()> files;
++    std::string lock;                     // the RetroArch config lock (nanora::kRaConfigLock)
++    std::vector<std::string> arcadeDirs;  // the arcade tables: the first that has the core's table, else the last
++    std::string choicesFile;              // Game Options > Arcade Layout (nanoarcade::kChoicesFile)
++    std::string sidecar;                  // the ownership sidecar (nanoowned::kOwnedFile)
++};
++// A Host with Nano's own files: the lock, the arcade tables in /data/system/nano_xmb (to try a table
++// on a device) then /system/etc/nano_xmb, the choices file and the sidecar. running and files unset.
++Host nanoHost();
++
 +// Applies every profile's provision rules, except for the profiles of skipPkg (the app running now,
-+// which may write its settings back when it exits). Only edits files that already exist. Runs
-+// raComboSync first, with Universal Hotkeys on or off.
++// which may write its settings back when it exits) and of the emulators that run. Only edits files
++// that already exist. Runs raComboSync first, with Universal Hotkeys on or off, and D1's MAME
++// profiles, while RetroArch's settings folder is there. provision() is provisionWith the platform's
++// Host (NanoHotkeysRun.cpp).
 +void provision(const std::string& skipPkg);
++void provisionWith(const Host& host, const std::string& skipPkg);
 +
 +// Thimsy's per-game arcade remap (NanoArcadeRemap.h, arcade_controls_plan.md §6.2), just before Nano
-+// launches RetroArch with corePath (".../fbneo_libretro_android.so") and romPath: under the RetroArch
-+// config lock (not waited for: a busy lock leaves it to the next launch), never while RetroArch runs,
-+// never over the player's own remap files. Any other core does nothing.
++// launches RetroArch with corePath (".../fbneo_libretro_android.so"; only its file name counts) and
++// romPath: under the RetroArch config lock (not waited for: a busy lock leaves it to the next
++// launch), never while RetroArch runs, never over the player's own remap files, and nothing while
++// RetroArch's settings folder is not there. Any other core does nothing. arcadeRemap() is
++// arcadeRemapWith the platform's Host (NanoHotkeysRun.cpp).
 +void arcadeRemap(const std::string& corePath, const std::string& romPath);
++void arcadeRemapWith(const Host& host, const std::string& corePath, const std::string& romPath);
 +
 +// RetroArch's own menu combo follows the hotkey combo (NanoHotkeyCombo.h raComboPass: Hold Start
 +// while the hotkey combo is L3 + R3), in its default config and the one its launches pass. Not while
 +// RetroArch runs: it writes its settings when it closes, and the next run moves them again.
++// raComboSync() is raComboSyncWith the platform's Host (NanoHotkeysRun.cpp).
 +void raComboSync();
++void raComboSyncWith(const Host& host);
 +
-+// The files a provision rule naming `path` edits: path, and for RetroArch's default config also
-+// raConfig, the one its launches pass (on the card when its folder is there), when that is another.
++// The files a provision rule naming `path` edits: path, and for RetroArch's default config
++// (defaultCfg) also raConfig, the one its launches pass (on the card when its folder is there), when
++// that is another. Without defaultCfg: Android's (nanora::kRaDefCfgDir's retroarch.cfg).
 +std::vector<std::string> ruleFiles(const std::string& path, const std::string& raConfig);
++std::vector<std::string> ruleFiles(const std::string& path, const std::string& raConfig, const std::string& defaultCfg);
 +
 +// Where Move Emulator Files to microSD put the folders the rules name by their default place:
 +// PPSSPP's memory stick and Flycast's home folder. "" = not known (left at the default).
@@ -34009,6 +34074,71 @@ index 00000000000..d3dfaff7d6a
 +
 +// One provision rule on the settings file at `path`.
 +void provisionFile(const std::string& path, const njson::Value& rule);
++
++}  // namespace nanohotkeys
++}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeysRun.cpp b/frameworks/base/cmds/gammaos-nano/NanoHotkeysRun.cpp
+new file mode 100644
+index 00000000000..3d7ddf2a006
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeysRun.cpp
+@@ -0,0 +1,59 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// provision, arcadeRemap and raComboSync (NanoHotkeys.h) with the platform's part of their Host: the
++// emulators that run and RetroArch's files (nanoplat::Launcher::runningEmulators and retroarchFiles,
++// W37-arcade). NanoHotkeys.cpp is built into the unit tests, which have no platform and may not name
++// nanoplat (docs/linux/IMPLEMENTATION.md B.6), so it takes them as a parameter; this file is built
++// only into Nano's own binaries, which install the platform before any of these runs. On the
++// firmware the values are the ones NanoHotkeys.cpp read itself before (the /proc scan, Android's
++// RetroArch paths), so Android behaves as it did.
++
++#include "NanoHotkeys.h"
++#include "NanoPlatform.h"
++
++namespace android {
++namespace nanohotkeys {
++namespace {
++
++Host platformHost() {
++    Host h = nanoHost();
++    h.running = [] { return nanoplat::get().launcher->runningEmulators(); };
++    h.files = [] {
++        const nanoplat::RetroArchFiles p = nanoplat::get().launcher->retroarchFiles();
++        RaFiles f;
++        f.ready = p.ready;
++        f.defaultCfg = p.defaultConfig;
++        f.defaultCfgDir = p.defaultConfigDir;
++        f.launchCfg = p.launchConfig;
++        f.raw = p.raw;
++        return f;
++    };
++    return h;
++}
++
++}  // namespace
++
++void provision(const std::string& skipPkg) { provisionWith(platformHost(), skipPkg); }
++
++void arcadeRemap(const std::string& corePath, const std::string& romPath) {
++    arcadeRemapWith(platformHost(), corePath, romPath);
++}
++
++void raComboSync() { raComboSyncWith(platformHost()); }
 +
 +}  // namespace nanohotkeys
 +}  // namespace android
@@ -85397,10 +85527,10 @@ index 00000000000..1dca69e253c
 +}  // namespace nanoplat
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPlatform.h b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
 new file mode 100644
-index 00000000000..89b0ebf9aee
+index 00000000000..897879d1d5e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
-@@ -0,0 +1,753 @@
+@@ -0,0 +1,785 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -85444,6 +85574,7 @@ index 00000000000..89b0ebf9aee
 +#include <cstdint>     // Audio (G7-audio)
 +#include <functional>  // Audio (G7-audio)
 +#include <vector>      // Volumes (G7-volumes)
++#include <set>         // Launcher::runningEmulators (W37-arcade)
 +
 +namespace android {
 +struct LaunchTuple;  // NanoLaunchCommit.h (G7-launch-b)
@@ -85508,6 +85639,18 @@ index 00000000000..89b0ebf9aee
 +    bool signaled = false;
 +};
 +
++// RetroArch's settings files as this platform's launches use them (Launcher::retroarchFiles), for
++// Nano's writers to them: the arcade remap, the hotkey and menu-combo provisioning and D1's MAME
++// profiles (NanoHotkeys.h, through NanoHotkeysRun.cpp; W37-arcade).
++struct RetroArchFiles {
++    bool ready = true;             // RetroArch's settings folder is there; false: nothing is written
++    std::string defaultConfig;     // RetroArch's default retroarch.cfg, as its settings name paths
++    std::string defaultConfigDir;  // the config folder that rgui_config_directory "default" names
++    std::string launchConfig;      // the retroarch.cfg the next launch passes; "" for defaultConfig
++    // A path as RetroArch's settings name it -> where Nano reads and writes it; unset: as it is.
++    std::function<std::string(const std::string&)> raw;
++};
++
 +class Launcher {
 + public:
 +    virtual ~Launcher() = default;
@@ -85533,6 +85676,25 @@ index 00000000000..89b0ebf9aee
 +    virtual std::optional<ChildExit> pollChild() = 0;
 +    // Asks the child to quit: SIGTERM to its process group.
 +    virtual void requestChildQuit() = 0;
++
++    // The emulators with a process now (a game still closing too), by Nano's id for each: the
++    // Android package the launch fields and the hotkey profiles name it by, on every platform
++    // ("com.retroarch.aarch64" for RetroArch). Nano's writers to an emulator's settings stand down
++    // while it runs, as it writes them back when it closes. Any thread; reads /proc or the store and
++    // never blocks. The firmware's is the scan of /proc's command lines that NanoHotkeys.cpp made
++    // (runningPackages), moved: each process's name, "com.app:service" counted as com.app. Linux's
++    // is the game sys.thimsy.game.pid names while its process is there, its executable mapped to an
++    // id through the launcher's table (RetroArch only today); childRunning() cannot serve, as Nano
++    // exits at every launch and the overlay is another process (REV4-1). The host's is the fake
++    // child's while it runs.
++    virtual std::set<std::string> runningEmulators() const = 0;
++    // RetroArch's settings files as this platform's launches use them. The firmware's are Android's,
++    // as NanoHotkeys.cpp read them (NanoRaConfig.h: kRaDefCfgDir's retroarch.cfg, kRaDefSd's config
++    // folder, raLaunchConfigNow for the folder persist.gammaos.retroarch.dir names, raRawPath: past
++    // FUSE), always ready. Linux's: the retroarch.cfg its launches pass (plan 6.2) as the default and
++    // the launch config, the config folder beside it, paths as they are, and ready only while the
++    // config's folder is there. Any thread; may stat a file.
++    virtual RetroArchFiles retroarchFiles() const = 0;
 +};
 +// --- end Launcher --------------------------------------------------------------------------------
 +
@@ -86770,10 +86932,10 @@ index 00000000000..30f24ec9a2c
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRaConfig.cpp b/frameworks/base/cmds/gammaos-nano/NanoRaConfig.cpp
 new file mode 100644
-index 00000000000..54473618295
+index 00000000000..a845e2237ee
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRaConfig.cpp
-@@ -0,0 +1,657 @@
+@@ -0,0 +1,662 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -87374,6 +87536,11 @@ index 00000000000..54473618295
 +}
 +
 +std::string mameOptFor(const std::string& cfgText, const std::string& defaultDir) {
++    return mameOptFor(cfgText, defaultDir, nullptr);
++}
++
++std::string mameOptFor(const std::string& cfgText, const std::string& defaultDir,
++                       const std::function<std::string(const std::string&)>& raw) {
 +    std::string dir;
 +    for (size_t pos = 0; pos < cfgText.size();) {
 +        size_t eol = cfgText.find('\n', pos);
@@ -87387,7 +87554,7 @@ index 00000000000..54473618295
 +    }
 +    if (dir.empty() || dir == "default") dir = defaultDir;
 +    while (dir.size() > 1 && dir.back() == '/') dir.pop_back();
-+    return raRawPath(dir) + "/MAME/MAME.opt";
++    return (raw ? raw(dir) : raRawPath(dir)) + "/MAME/MAME.opt";
 +}
 +
 +MameMigrated migrateMameProfiles(const MameMigration& m, std::vector<std::string>* changed) {
@@ -87403,7 +87570,7 @@ index 00000000000..54473618295
 +        const int err = readAt(dfd, name, &text, &st);
 +        close(dfd);
 +        if (err) continue;   // no config yet: RetroArch's own folder settings are its defaults
-+        const std::string opt = mameOptFor(text, m.defaultDir);
++        const std::string opt = mameOptFor(text, m.defaultDir, m.raw);
 +        if (std::find(opts.begin(), opts.end(), opt) == opts.end()) opts.push_back(opt);
 +    }
 +    bool any = false, failed = false;
@@ -87433,10 +87600,10 @@ index 00000000000..54473618295
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRaConfig.h b/frameworks/base/cmds/gammaos-nano/NanoRaConfig.h
 new file mode 100644
-index 00000000000..b2af2a60470
+index 00000000000..75a1ec39d5d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRaConfig.h
-@@ -0,0 +1,159 @@
+@@ -0,0 +1,165 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -87572,14 +87739,20 @@ index 00000000000..b2af2a60470
 +// "enabled"; every other line, its order and its line ends kept. True when it changed.
 +bool mameProfilesOn(std::string* text);
 +// The core options file libretro MAME reads (MAME/MAME.opt) in the config folder a retroarch.cfg's
-+// text names (rgui_config_directory; defaultDir for "default" or none), as root reaches it.
++// text names (rgui_config_directory; defaultDir for "default" or none), as root reaches it: through
++// raw (a path as RetroArch names it -> where Nano reaches it; the platform's, W37-arcade), else
++// raRawPath.
 +std::string mameOptFor(const std::string& cfgText, const std::string& defaultDir);
++std::string mameOptFor(const std::string& cfgText, const std::string& defaultDir,
++                       const std::function<std::string(const std::string&)>& raw);
 +struct MameMigration {
 +    std::string defaultCfg;       // RetroArch's default retroarch.cfg, as root reaches it
 +    std::string launchCfg;        // the one its launches pass (raLaunchConfigNow), "" = the default
 +    std::string defaultDir = std::string(kRaDefSd) + "/config";   // a config folder set to "default"
 +    std::string sidecar;          // the ownership sidecar (NanoOwnedFiles.h kOwnedFile)
 +    bool retroarchRunning = false;   // it writes its options back when it closes
++    // The config folder a config names -> as root reaches it (mameOptFor); unset: raRawPath.
++    std::function<std::string(const std::string&)> raw;
 +};
 +enum class MameMigrated : uint8_t {
 +    kDone,          // ran now: every MAME.opt there is enabled (changed lists the ones written)
@@ -111190,10 +111363,10 @@ index 00000000000..048fd8fe11a
 +}  // namespace nanofirmware
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Launcher.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Launcher.cpp
 new file mode 100644
-index 00000000000..a1938d53013
+index 00000000000..9f2b068e40a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Launcher.cpp
-@@ -0,0 +1,79 @@
+@@ -0,0 +1,128 @@
 +/*
 + * Copyright (C) 2026 GammaOS
 + * Copyright (C) 2026 The Thimsy OS Project
@@ -111217,11 +111390,18 @@ index 00000000000..a1938d53013
 +// "GammaOSNano" (NanoMenu.cpp's) for NanoMenuUtils.h's inline helpers; commit itself logs nothing.
 +// Android's framework starts the activity from the handshake as Nano exits, so this launcher never
 +// starts a child: launch() refuses, and there is never a child to poll or to quit.
++// runningEmulators is NanoHotkeys.cpp's runningPackages, moved verbatim with the readFile it used
++// (W37-arcade); retroarchFiles holds the RetroArch paths NanoHotkeys.cpp read itself (provision,
++// arcadeRemap, raComboSync), the same values, read at the same point (under the config lock).
 +
 +#define LOG_TAG "GammaOSNano"
 +
++#include <dirent.h>
++#include <stdio.h>
++
 +#include <memory>
 +#include <optional>
++#include <set>
 +#include <string>
 +
 +#include <cutils/properties.h>
@@ -111230,9 +111410,38 @@ index 00000000000..a1938d53013
 +#include "NanoLaunchCommit.h"
 +#include "NanoMenuUtils.h"   // setLaunchRomPath, setLaunchGame
 +#include "NanoPlatform.h"
++#include "NanoRaConfig.h"    // RetroArch's paths (retroarchFiles)
 +
 +namespace android {
 +namespace {
++
++// Nano's own files (/proc).
++bool readFile(const std::string& path, std::string* out) {
++    FILE* f = fopen(path.c_str(), "re");
++    if (!f) return false;
++    out->clear();
++    char buf[4096];
++    size_t n;
++    while ((n = fread(buf, 1, sizeof(buf), f)) > 0) out->append(buf, n);
++    fclose(f);
++    return true;
++}
++
++// The packages with a running process (an emulator still open, or still closing).
++std::set<std::string> runningPackages() {
++    std::set<std::string> out;
++    DIR* d = opendir("/proc");
++    if (!d) return out;
++    while (dirent* e = readdir(d)) {
++        if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
++        std::string cmd;
++        if (!readFile(std::string("/proc/") + e->d_name + "/cmdline", &cmd) || cmd.empty()) continue;
++        cmd = cmd.c_str();                        // the first argument: the process name
++        out.insert(cmd.substr(0, cmd.find(':')));  // "com.app:service" belongs to com.app
++    }
++    closedir(d);
++    return out;
++}
 +
 +class FirmwareLauncher : public nanoplat::Launcher {
 + public:
@@ -111261,6 +111470,19 @@ index 00000000000..a1938d53013
 +    bool childRunning() const override { return false; }
 +    std::optional<nanoplat::ChildExit> pollChild() override { return std::nullopt; }
 +    void requestChildQuit() override {}
++
++    std::set<std::string> runningEmulators() const override { return runningPackages(); }
++
++    nanoplat::RetroArchFiles retroarchFiles() const override {
++        nanoplat::RetroArchFiles f;
++        f.defaultConfig = std::string(nanora::kRaDefCfgDir) + "/retroarch.cfg";
++        f.defaultConfigDir = std::string(nanora::kRaDefSd) + "/config";
++        char raDir[PROPERTY_VALUE_MAX] = {};
++        property_get(nanora::kRaDirProp, raDir, "");
++        f.launchConfig = nanora::raLaunchConfigNow(raDir, nullptr);
++        f.raw = [](const std::string& p) { return nanora::raRawPath(p); };
++        return f;
++    }
 +};
 +
 +}  // namespace
@@ -219484,10 +219706,10 @@ index 00000000000..07499bdf363
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoMameProfiles_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoMameProfiles_test.cpp
 new file mode 100644
-index 00000000000..402414414e3
+index 00000000000..19aa9038f02
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoMameProfiles_test.cpp
-@@ -0,0 +1,177 @@
+@@ -0,0 +1,184 @@
 +// D1 (arcade_controls_plan.md §6.3): libretro MAME's per-game button profiles turned on once in
 +// MAME/MAME.opt (NanoRaConfig migrateMameProfiles), recorded in the ownership sidecar
 +// (NanoOwnedFiles), so a player who turns them off afterwards keeps that.
@@ -219559,6 +219781,13 @@ index 00000000000..402414414e3
 +              nanora::mameOptFor("rgui_config_directory = \"/storage/emulated/0/RetroArch/config\"\n", "/d"));
 +    EXPECT_EQ("/mnt/media_rw/1234-ABCD/RetroArch/config/MAME/MAME.opt",
 +              nanora::mameOptFor("rgui_config_directory = \"/storage/1234-ABCD/RetroArch/config\"\n", "/d"));
++    // A platform's own mapping (W37-arcade): Linux leads RetroArch's "~/" to the game's HOME, and
++    // leaves /storage paths as they are (no FUSE there).
++    const auto home = [](const std::string& p) { return p.compare(0, 2, "~/") == 0 ? "/storage" + p.substr(1) : p; };
++    EXPECT_EQ("/storage/.config/retroarch/config/MAME/MAME.opt",
++              nanora::mameOptFor("rgui_config_directory = \"~/.config/retroarch/config\"\n", "/d", home));
++    EXPECT_EQ("/storage/1234-ABCD/RetroArch/config/MAME/MAME.opt",
++              nanora::mameOptFor("rgui_config_directory = \"/storage/1234-ABCD/RetroArch/config\"\n", "/d", home));
 +}
 +
 +TEST(MameProfiles, NoFileWritesNothing) {
@@ -222823,10 +223052,10 @@ index 00000000000..2dd452cb043
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoRaConfig_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRaConfig_test.cpp
 new file mode 100644
-index 00000000000..a67367f6b5e
+index 00000000000..9a2235a054d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRaConfig_test.cpp
-@@ -0,0 +1,743 @@
+@@ -0,0 +1,835 @@
 +// RetroArch's config rewrite when its folder moves to the microSD card (Move Emulator Files), and the
 +// file it leaves: RetroArch must still be able to read and save it.
 +
@@ -222844,6 +223073,7 @@ index 00000000000..a67367f6b5e
 +#include <algorithm>
 +#include <fstream>
 +#include <map>
++#include <set>
 +#include <sstream>
 +#include <string>
 +#include <vector>
@@ -223569,6 +223799,97 @@ index 00000000000..a67367f6b5e
 +  // A link somewhere the move never points: nothing is written.
 +  ASSERT_EQ(0, symlink(t.path().c_str(), (files + "/Elsewhere").c_str()));
 +  EXPECT_EQ("", throughMoveLinks(files + "/Elsewhere/Hotkeys.ini", onCard));
++}
++
++// W37-arcade: provision and the arcade remap with a platform's Host (NanoHotkeys.h), here Linux's
++// layout in a scratch HOME: RetroArch's config at ~/.config/retroarch/retroarch.cfg naming its
++// folders with "~/", as RetroArch on Linux saves them, which the Host's raw leads to the HOME.
++namespace {
++
++struct LinuxHost {
++  TempDir t{"rahost"};
++  bool retroarchRuns = false;
++  bool ready = true;
++  std::string ra() const { return t / ".config/retroarch"; }
++  LinuxHost() {
++    for (const char* d : {".config", ".config/retroarch", ".config/retroarch/config",
++                          ".config/retroarch/config/remaps", ".config/retroarch/config/MAME"})
++      mkdir((t / d).c_str(), 0755);
++    writeFile(ra() + "/retroarch.cfg", "rgui_config_directory = \"~/.config/retroarch/config\"\n"
++                                       "input_remapping_directory = \"~/.config/retroarch/config/remaps\"\n");
++  }
++  android::nanohotkeys::Host host() {
++    android::nanohotkeys::Host h;
++    h.running = [this] {
++      return retroarchRuns ? std::set<std::string>{"com.retroarch.aarch64"} : std::set<std::string>();
++    };
++    const std::string home = t.path();
++    h.files = [this, home] {
++      android::nanohotkeys::RaFiles f;
++      f.ready = ready;
++      f.defaultCfg = home + "/.config/retroarch/retroarch.cfg";
++      f.launchCfg = f.defaultCfg;
++      f.defaultCfgDir = home + "/.config/retroarch/config";
++      f.raw = [home](const std::string& p) { return p.compare(0, 2, "~/") == 0 ? home + p.substr(1) : p; };
++      return f;
++    };
++    h.lock = t / "hotkeys.lock";
++    h.arcadeDirs = {t / "no-tables-here", nanotest::fixture("buttonmap/arcade")};
++    h.choicesFile = t / "arcade_layouts.json";
++    h.sidecar = t / "owned.json";
++    return h;
++  }
++};
++
++const char* const kLinuxFbneo = "/usr/lib/libretro/fbneo_libretro.so";
++const char* const kLinuxKof = "/storage/roms/neogeo/kof98.zip";
++
++}  // namespace
++
++// Nothing while RetroArch runs or while its settings folder is not there; then the game's remap is
++// written where retroarch.cfg's "~/" folder leads, with a Linux core path (only its name counts).
++TEST(RaConfig, ArcadeRemapWithTheLinuxHost) {
++  LinuxHost l;
++  const std::string game = l.ra() + "/config/remaps/FinalBurn Neo/kof98.rmp";
++  l.retroarchRuns = true;
++  android::nanohotkeys::arcadeRemapWith(l.host(), kLinuxFbneo, kLinuxKof);
++  EXPECT_NE(0, access(game.c_str(), F_OK));
++  l.retroarchRuns = false;
++  l.ready = false;
++  android::nanohotkeys::arcadeRemapWith(l.host(), kLinuxFbneo, kLinuxKof);
++  EXPECT_NE(0, access(game.c_str(), F_OK));
++  l.ready = true;
++  android::nanohotkeys::arcadeRemapWith(l.host(), kLinuxFbneo, kLinuxKof);
++  EXPECT_NE(std::string::npos, readFile(game).find("input_libretro_device_p1 = \"517\"")) << game;
++  EXPECT_NE(std::string::npos, readFile(l.t / "owned.json").find("kof98.rmp"));
++}
++
++// D1 (MAME's button profiles, once) in the config folder retroarch.cfg names with "~/", through the
++// Host's raw; not while RetroArch runs, and nothing of RetroArch's while its folder is not there.
++TEST(RaConfig, ProvisionTurnsMameProfilesOnThroughTheHostsPaths) {
++  LinuxHost l;
++  const std::string opt = l.ra() + "/config/MAME/MAME.opt";
++  writeFile(opt, "mame_buttons_profiles = \"disabled\"\n");
++  l.retroarchRuns = true;
++  android::nanohotkeys::provisionWith(l.host(), "");
++  EXPECT_EQ("mame_buttons_profiles = \"disabled\"\n", readFile(opt));
++  l.retroarchRuns = false;
++  l.ready = false;
++  android::nanohotkeys::provisionWith(l.host(), "");
++  EXPECT_EQ("mame_buttons_profiles = \"disabled\"\n", readFile(opt));
++  l.ready = true;
++  android::nanohotkeys::provisionWith(l.host(), "");
++  EXPECT_EQ("mame_buttons_profiles = \"enabled\"\n", readFile(opt));
++}
++
++// Without a defaultCfg, ruleFiles names Android's; with one, that config is RetroArch's default.
++TEST(RaConfig, RuleFilesWithAPlatformsDefaultConfig) {
++  using android::nanohotkeys::ruleFiles;
++  const std::string linuxCfg = "/storage/.config/retroarch/retroarch.cfg";
++  const std::string card = kCard + "/retroarch.cfg";
++  EXPECT_EQ((std::vector<std::string>{linuxCfg, card}), ruleFiles(linuxCfg, card, linuxCfg));
++  EXPECT_EQ(std::vector<std::string>{linuxCfg}, ruleFiles(linuxCfg, linuxCfg, linuxCfg));
++  EXPECT_EQ(std::vector<std::string>{linuxCfg}, ruleFiles(linuxCfg, card));   // not Android's default
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueInput_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueInput_test.cpp
 new file mode 100644

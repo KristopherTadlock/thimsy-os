@@ -598,6 +598,11 @@ bool mameProfilesOn(std::string* text) {
 }
 
 std::string mameOptFor(const std::string& cfgText, const std::string& defaultDir) {
+    return mameOptFor(cfgText, defaultDir, nullptr);
+}
+
+std::string mameOptFor(const std::string& cfgText, const std::string& defaultDir,
+                       const std::function<std::string(const std::string&)>& raw) {
     std::string dir;
     for (size_t pos = 0; pos < cfgText.size();) {
         size_t eol = cfgText.find('\n', pos);
@@ -611,7 +616,7 @@ std::string mameOptFor(const std::string& cfgText, const std::string& defaultDir
     }
     if (dir.empty() || dir == "default") dir = defaultDir;
     while (dir.size() > 1 && dir.back() == '/') dir.pop_back();
-    return raRawPath(dir) + "/MAME/MAME.opt";
+    return (raw ? raw(dir) : raRawPath(dir)) + "/MAME/MAME.opt";
 }
 
 MameMigrated migrateMameProfiles(const MameMigration& m, std::vector<std::string>* changed) {
@@ -627,7 +632,7 @@ MameMigrated migrateMameProfiles(const MameMigration& m, std::vector<std::string
         const int err = readAt(dfd, name, &text, &st);
         close(dfd);
         if (err) continue;   // no config yet: RetroArch's own folder settings are its defaults
-        const std::string opt = mameOptFor(text, m.defaultDir);
+        const std::string opt = mameOptFor(text, m.defaultDir, m.raw);
         if (std::find(opts.begin(), opts.end(), opt) == opts.end()) opts.push_back(opt);
     }
     bool any = false, failed = false;

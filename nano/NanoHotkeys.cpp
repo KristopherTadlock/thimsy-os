@@ -34,7 +34,7 @@ namespace {
 const char* const kDirs[] = {"/system/etc/gammaos/hotkeys", "/data/system/gammaos/hotkeys"};
 const char* const kBom = "\xEF\xBB\xBF";
 
-// Nano's own files (profiles, /proc).
+// Nano's own files (the profiles).
 bool readFile(const std::string& path, std::string* out) {
     FILE* f = fopen(path.c_str(), "re");
     if (!f) return false;
@@ -229,20 +229,19 @@ bool writeLines(Target& t, const std::vector<std::string>& lines, bool fresh = f
     return true;
 }
 
-// The packages with a running process (an emulator still open, or still closing).
-std::set<std::string> runningPackages() {
-    std::set<std::string> out;
-    DIR* d = opendir("/proc");
-    if (!d) return out;
-    while (dirent* e = readdir(d)) {
-        if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
-        std::string cmd;
-        if (!readFile(std::string("/proc/") + e->d_name + "/cmdline", &cmd) || cmd.empty()) continue;
-        cmd = cmd.c_str();                        // the first argument: the process name
-        out.insert(cmd.substr(0, cmd.find(':')));  // "com.app:service" belongs to com.app
-    }
-    closedir(d);
-    return out;
+// The emulators that run (Host::running; the platform's runningEmulators, which on the firmware is
+// the /proc scan that was here as runningPackages, W37-arcade): none when unset.
+std::set<std::string> runningOf(const Host& host) {
+    return host.running ? host.running() : std::set<std::string>();
+}
+
+// RetroArch's files (Host::files), with raw set: not ready when unset.
+RaFiles filesOf(const Host& host) {
+    RaFiles f;
+    if (host.files) f = host.files();
+    else f.ready = false;
+    if (!f.raw) f.raw = [](const std::string& p) { return p; };
+    return f;
 }
 
 std::vector<std::string> toLines(const std::string& text) {
@@ -468,9 +467,8 @@ std::vector<std::string> retroarchPackages(const std::vector<Profile>& profiles)
     return {"com.retroarch.aarch64", "com.retroarch", "com.retroarch.ra32"};
 }
 
-// raComboSync with provision's lock held. running: the packages with a process.
-void raComboSyncLocked(const std::set<std::string>& running, const std::string& raConfig,
-                       const std::vector<Profile>& profiles) {
+// raComboSync with provision's lock held. running: the emulators with a process.
+void raComboSyncLocked(const std::set<std::string>& running, const RaFiles& ra, const std::vector<Profile>& profiles) {
     for (const auto& pkg : retroarchPackages(profiles)) {
         if (running.count(pkg)) return;
     }
@@ -484,7 +482,7 @@ void raComboSyncLocked(const std::set<std::string>& running, const std::string& 
                                                property_get_bool("persist.gammaos.hotkeys.enable", true));
     const bool marked = atoi(mark) != 0;
     // Every file is read before any is written: the marker is one for all of them.
-    const std::vector<std::string> files = ruleFiles(std::string(nanora::kRaDefCfgDir) + "/retroarch.cfg", raConfig);
+    const std::vector<std::string> files = ruleFiles(ra.defaultCfg, ra.launchCfg, ra.defaultCfg);
     std::vector<Target> targets(files.size());
     std::vector<std::vector<std::string>> lines(files.size());
     std::vector<size_t> at(files.size());
@@ -529,11 +527,13 @@ void raComboSyncLocked(const std::set<std::string>& running, const std::string& 
 // MAME/MAME.opt of the default config's and the launch config's folders. Not while RetroArch runs
 // (it writes its options back when it closes); recorded in the ownership sidecar, so it never runs
 // again and a player who turns profiles off afterwards keeps that. The lock is held.
-void mameProfilesOnce(const std::set<std::string>& skip, const std::string& raConfig) {
+void mameProfilesOnce(const std::set<std::string>& skip, const RaFiles& ra, const std::string& sidecar) {
     nanora::MameMigration m;
-    m.defaultCfg = nanora::kRaDefCfgRaw;
-    m.launchCfg = nanora::raRawPath(raConfig);
-    m.sidecar = nanoowned::kOwnedFile;
+    m.defaultCfg = ra.raw(ra.defaultCfg);   // Android: nanora::kRaDefCfgRaw
+    m.launchCfg = ra.raw(ra.launchCfg);
+    m.defaultDir = ra.defaultCfgDir;
+    m.raw = ra.raw;
+    m.sidecar = sidecar;
     m.retroarchRunning = skip.count("com.retroarch.aarch64") > 0;
     std::vector<std::string> changed;
     const nanora::MameMigrated r = nanora::migrateMameProfiles(m, &changed);
@@ -577,25 +577,35 @@ std::vector<Profile> loadProfiles() {
     return out;
 }
 
-void provision(const std::string& skipPkg) {
+Host nanoHost() {
+    Host h;
+    h.lock = nanora::kRaConfigLock;
+    h.arcadeDirs = {"/data/system/nano_xmb/buttonmap/arcade", "/system/etc/nano_xmb/buttonmap/arcade"};
+    h.choicesFile = nanoarcade::kChoicesFile;
+    h.sidecar = nanoowned::kOwnedFile;
+    return h;
+}
+
+void provisionWith(const Host& host, const std::string& skipPkg) {
     // One run at a time, across the home and overlay processes; a later one waits (runs are cheap
     // and change nothing the second time), as an emulator may have closed since the first began.
     // At most one waits in each process: a run that hangs does not pile up threads.
     static std::atomic<bool> sWaiting{false};
     if (sWaiting.exchange(true)) return;
-    const int lock = open(nanora::kRaConfigLock, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+    const int lock = open(host.lock.c_str(), O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
     const bool locked = lock >= 0 && flock(lock, LOCK_EX) == 0;
     sWaiting = false;
     if (!locked) { if (lock >= 0) close(lock); return; }
     // Not an emulator that is open (or still closing): it writes its settings when it closes.
-    std::set<std::string> skip = runningPackages();
+    std::set<std::string> skip = runningOf(host);
     if (!skipPkg.empty()) skip.insert(skipPkg);
-    char raDir[PROPERTY_VALUE_MAX] = {};
-    property_get(nanora::kRaDirProp, raDir, "");
-    const std::string raConfig = nanora::raLaunchConfigNow(raDir, nullptr);
+    const RaFiles ra = filesOf(host);
+    const std::string& raConfig = ra.launchCfg;
     const std::vector<Profile> profiles = loadProfiles();
-    raComboSyncLocked(skip, raConfig, profiles);   // also with hotkeys off: that puts RetroArch's back
-    mameProfilesOnce(skip, raConfig);              // not a hotkey: with hotkeys off too
+    if (ra.ready) {
+        raComboSyncLocked(skip, ra, profiles);     // also with hotkeys off: that puts RetroArch's back
+        mameProfilesOnce(skip, ra, host.sidecar);  // not a hotkey: with hotkeys off too
+    }
     if (!property_get_bool("persist.gammaos.hotkeys.enable", true)) {
         close(lock);
         return;
@@ -607,7 +617,8 @@ void provision(const std::string& skipPkg) {
         const njson::Value* rules = p.json.find("provision");
         if (!rules || !rules->isArray()) continue;
         for (const auto& rule : rules->arr)
-            for (const auto& path : ruleFiles(relocatedFile(expandPath(rule.getString("file")), moved), raConfig)) {
+            for (const auto& path :
+                 ruleFiles(relocatedFile(expandPath(rule.getString("file")), moved), raConfig, ra.defaultCfg)) {
                 // Dolphin's moved folders are links to the card: written there, by the card's own path.
                 const std::string real = throughMoveLinks(path, isCardEmulatorFolder);
                 if (!real.empty()) provisionFile(real, rule);
@@ -616,12 +627,12 @@ void provision(const std::string& skipPkg) {
     close(lock);   // releases the lock
 }
 
-void arcadeRemap(const std::string& corePath, const std::string& romPath) {
+void arcadeRemapWith(const Host& host, const std::string& corePath, const std::string& romPath) {
     std::string core = corePath.substr(corePath.find_last_of('/') + 1);
     const size_t suffix = core.find("_libretro");
     if (suffix != std::string::npos) core = core.substr(0, suffix);
     if (nanoarcade::libraryFor(core).empty() || romPath.empty()) return;
-    const int lock = open(nanora::kRaConfigLock, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+    const int lock = open(host.lock.c_str(), O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (lock < 0) return;
     // The launch must not wait on a provisioning run: the next launch writes what this one skipped.
     if (flock(lock, LOCK_EX | LOCK_NB) != 0) {
@@ -629,25 +640,34 @@ void arcadeRemap(const std::string& corePath, const std::string& romPath) {
         close(lock);
         return;
     }
+    const RaFiles ra = filesOf(host);
+    if (!ra.ready) {
+        ALOGI("arcade remap: RetroArch's settings folder is not there (%s); %s left alone", ra.defaultCfg.c_str(),
+              romPath.c_str());
+        close(lock);
+        return;
+    }
     nanoarcade::Launch l;
     l.core = core;
     l.romPath = romPath;
     const std::string table = bmap::arcade::tableFor(core);
-    l.arcadeDir = "/system/etc/nano_xmb/buttonmap/arcade";
-    if (access(("/data/system/nano_xmb/buttonmap/arcade/" + table).c_str(), R_OK) == 0)
-        l.arcadeDir = "/data/system/nano_xmb/buttonmap/arcade";
-    char raDir[PROPERTY_VALUE_MAX] = {};
-    property_get(nanora::kRaDirProp, raDir, "");
-    l.raConfig = nanora::raLaunchConfigNow(raDir, nullptr);
-    l.defaultCfg = std::string(nanora::kRaDefCfgDir) + "/retroarch.cfg";
-    l.defaultCfgDir = std::string(nanora::kRaDefSd) + "/config";
+    if (!host.arcadeDirs.empty()) l.arcadeDir = host.arcadeDirs.back();
+    for (const std::string& dir : host.arcadeDirs) {
+        if (access((dir + "/" + table).c_str(), R_OK) == 0) {
+            l.arcadeDir = dir;
+            break;
+        }
+    }
+    l.raConfig = ra.launchCfg;
+    l.defaultCfg = ra.defaultCfg;
+    l.defaultCfgDir = ra.defaultCfgDir;
     char neo[PROPERTY_VALUE_MAX] = {};
     property_get(nanoarcade::kNeoLayoutProp, neo, "mini");
     l.neo = nanoarcade::neoLayoutFrom(neo);
-    l.choice = nanoarcade::choiceFor(nanoarcade::kChoicesFile, bmap::arcade::arcadeKey(romPath));
-    l.retroarchRunning = runningPackages().count("com.retroarch.aarch64") > 0;
-    l.sidecar = nanoowned::kOwnedFile;
-    l.raw = [](const std::string& p) { return nanora::raRawPath(p); };
+    l.choice = nanoarcade::choiceFor(host.choicesFile, bmap::arcade::arcadeKey(romPath));
+    l.retroarchRunning = runningOf(host).count("com.retroarch.aarch64") > 0;
+    l.sidecar = host.sidecar;
+    l.raw = ra.raw;
     std::string why;
     const nanoarcade::Ran r = nanoarcade::beforeLaunch(l, &why);
     if (r == nanoarcade::Ran::kFailed) ALOGW("arcade remap: %s", why.c_str());
@@ -655,14 +675,13 @@ void arcadeRemap(const std::string& corePath, const std::string& romPath) {
     close(lock);
 }
 
-void raComboSync() {
+void raComboSyncWith(const Host& host) {
     // provision's lock: a run of either at a time, across the home and overlay processes.
-    const int lock = open(nanora::kRaConfigLock, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+    const int lock = open(host.lock.c_str(), O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (lock < 0) return;
     if (flock(lock, LOCK_EX) != 0) { close(lock); return; }
-    char raDir[PROPERTY_VALUE_MAX] = {};
-    property_get(nanora::kRaDirProp, raDir, "");
-    raComboSyncLocked(runningPackages(), nanora::raLaunchConfigNow(raDir, nullptr), loadProfiles());
+    const RaFiles ra = filesOf(host);
+    if (ra.ready) raComboSyncLocked(runningOf(host), ra, loadProfiles());
     close(lock);
 }
 
@@ -739,8 +758,11 @@ std::string throughMoveLinks(const std::string& path, const std::function<bool(c
 }
 
 std::vector<std::string> ruleFiles(const std::string& path, const std::string& raConfig) {
+    return ruleFiles(path, raConfig, std::string(nanora::kRaDefCfgDir) + "/retroarch.cfg");
+}
+
+std::vector<std::string> ruleFiles(const std::string& path, const std::string& raConfig, const std::string& def) {
     std::vector<std::string> out{path};
-    const std::string def = std::string(nanora::kRaDefCfgDir) + "/retroarch.cfg";
     if (path == def && !raConfig.empty() && raConfig != def) out.push_back(raConfig);
     return out;
 }

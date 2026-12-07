@@ -55,6 +55,14 @@
 //   Nano at once, so the handshake is cleared then (the next Nano never reads a stale core or ROM),
 //   and Nano exits 0 (kExitLaunchOver) after a launch, started or not, else kExitNoLaunch.
 //
+// - runningEmulators (W37-arcade): the game sys.thimsy.game.pid names while /proc has its process,
+//   by its executable (/proc/<pid>/exe, else its first argument) mapped through the launcher's table
+//   (emulatorIdFor: Options::retroarch is RetroArch, kRetroarchPackage). The session, and later the
+//   stage, writes the key for every game, so the overlay, another process, reads the same answer.
+// - retroarchFiles (W37-arcade): Options::retroarchConfig, the config every launch passes, as both the
+//   default and the launch config, its folder's config/ for "default", paths as they are (no FUSE),
+//   ready while the config's folder is there (retroarchFilesFor).
+//
 // nanoExitsOnLaunch() is false: the intended Linux contract (a resident Nano that hands the panel
 // over and polls the child: startQueued(), pollChild(), waitForChild()). Until threadLoop does that,
 // the exit above stands in for it; the panel goes back to Nano by the session's restart of Nano, not
@@ -63,6 +71,7 @@
 
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -81,6 +90,9 @@ struct Options {
     std::string retroarch = "/usr/bin/retroarch";
     std::string coreDir = "/usr/lib/libretro";                                 // <name>_libretro.so
     std::string retroarchConfig = "/storage/.config/retroarch/retroarch.cfg";  // plan 6.2's main config
+    // The game's HOME, where RetroArch's "~/" paths lead (retroarchFilesFor); "": Nano's own, which
+    // the game inherits (gameEnvironment).
+    std::string home;
 };
 
 // RetroArch's Android package: a package launch of it, or of no package (launch_app "", which Nano
@@ -125,6 +137,25 @@ std::vector<std::string> gameEnvironment(char* const* base,
 // no core. Pure: launch() checks that the program and the core are there.
 bool argvFor(const nanoplat::LaunchRequest& request, const Options& options, std::vector<std::string>* argv,
              std::string* error);
+
+// Nano's id for the emulator a game's executable is (NanoPlatform.h Launcher::runningEmulators): its
+// Android package. exe: /proc/<pid>/exe's target, or the process's first argument; a " (deleted)"
+// the kernel adds after the file was replaced is ignored. The table is the launcher's: Options::retroarch
+// (the path, the file it resolves to, or a program of the same name) is RetroArch, kRetroarchPackage.
+// TODO(plan 6.4): the emulator definitions' Linux block names the others. "" for any other program.
+std::string emulatorIdFor(const std::string& exe, const Options& options);
+
+// runningEmulators() over the /proc at procRoot: gamePid is sys.thimsy.game.pid's value. Empty
+// when it names no process there ("", not a number, the process gone or a zombie with no
+// executable left) or one the table does not know.
+std::set<std::string> runningEmulatorsAt(const std::string& procRoot, const std::string& gamePid,
+                                         const Options& options);
+
+// retroarchFiles() for options (Launcher.h above). ready: the config's folder is a directory now.
+// raw: RetroArch on Linux saves a path under its HOME as "~/..." (fill_pathname_abbreviate_special),
+// so a leading "~" is the game's HOME (Options::home, else $HOME, else the folder that holds the
+// config's .config); any other path is returned as it is.
+nanoplat::RetroArchFiles retroarchFilesFor(const Options& options);
 
 // The request in the handshake's keys, as the control keys read them when the trigger fired.
 nanoplat::LaunchRequest requestFromHandshake(const controlkeys::LaunchRequest& handshake);

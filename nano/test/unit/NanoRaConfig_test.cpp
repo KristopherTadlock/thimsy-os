@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <fstream>
 #include <map>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -740,4 +741,95 @@ TEST(RaConfig, HotkeysWriteThroughOnlyTheMovesLinks) {
   // A link somewhere the move never points: nothing is written.
   ASSERT_EQ(0, symlink(t.path().c_str(), (files + "/Elsewhere").c_str()));
   EXPECT_EQ("", throughMoveLinks(files + "/Elsewhere/Hotkeys.ini", onCard));
+}
+
+// W37-arcade: provision and the arcade remap with a platform's Host (NanoHotkeys.h), here Linux's
+// layout in a scratch HOME: RetroArch's config at ~/.config/retroarch/retroarch.cfg naming its
+// folders with "~/", as RetroArch on Linux saves them, which the Host's raw leads to the HOME.
+namespace {
+
+struct LinuxHost {
+  TempDir t{"rahost"};
+  bool retroarchRuns = false;
+  bool ready = true;
+  std::string ra() const { return t / ".config/retroarch"; }
+  LinuxHost() {
+    for (const char* d : {".config", ".config/retroarch", ".config/retroarch/config",
+                          ".config/retroarch/config/remaps", ".config/retroarch/config/MAME"})
+      mkdir((t / d).c_str(), 0755);
+    writeFile(ra() + "/retroarch.cfg", "rgui_config_directory = \"~/.config/retroarch/config\"\n"
+                                       "input_remapping_directory = \"~/.config/retroarch/config/remaps\"\n");
+  }
+  android::nanohotkeys::Host host() {
+    android::nanohotkeys::Host h;
+    h.running = [this] {
+      return retroarchRuns ? std::set<std::string>{"com.retroarch.aarch64"} : std::set<std::string>();
+    };
+    const std::string home = t.path();
+    h.files = [this, home] {
+      android::nanohotkeys::RaFiles f;
+      f.ready = ready;
+      f.defaultCfg = home + "/.config/retroarch/retroarch.cfg";
+      f.launchCfg = f.defaultCfg;
+      f.defaultCfgDir = home + "/.config/retroarch/config";
+      f.raw = [home](const std::string& p) { return p.compare(0, 2, "~/") == 0 ? home + p.substr(1) : p; };
+      return f;
+    };
+    h.lock = t / "hotkeys.lock";
+    h.arcadeDirs = {t / "no-tables-here", nanotest::fixture("buttonmap/arcade")};
+    h.choicesFile = t / "arcade_layouts.json";
+    h.sidecar = t / "owned.json";
+    return h;
+  }
+};
+
+const char* const kLinuxFbneo = "/usr/lib/libretro/fbneo_libretro.so";
+const char* const kLinuxKof = "/storage/roms/neogeo/kof98.zip";
+
+}  // namespace
+
+// Nothing while RetroArch runs or while its settings folder is not there; then the game's remap is
+// written where retroarch.cfg's "~/" folder leads, with a Linux core path (only its name counts).
+TEST(RaConfig, ArcadeRemapWithTheLinuxHost) {
+  LinuxHost l;
+  const std::string game = l.ra() + "/config/remaps/FinalBurn Neo/kof98.rmp";
+  l.retroarchRuns = true;
+  android::nanohotkeys::arcadeRemapWith(l.host(), kLinuxFbneo, kLinuxKof);
+  EXPECT_NE(0, access(game.c_str(), F_OK));
+  l.retroarchRuns = false;
+  l.ready = false;
+  android::nanohotkeys::arcadeRemapWith(l.host(), kLinuxFbneo, kLinuxKof);
+  EXPECT_NE(0, access(game.c_str(), F_OK));
+  l.ready = true;
+  android::nanohotkeys::arcadeRemapWith(l.host(), kLinuxFbneo, kLinuxKof);
+  EXPECT_NE(std::string::npos, readFile(game).find("input_libretro_device_p1 = \"517\"")) << game;
+  EXPECT_NE(std::string::npos, readFile(l.t / "owned.json").find("kof98.rmp"));
+}
+
+// D1 (MAME's button profiles, once) in the config folder retroarch.cfg names with "~/", through the
+// Host's raw; not while RetroArch runs, and nothing of RetroArch's while its folder is not there.
+TEST(RaConfig, ProvisionTurnsMameProfilesOnThroughTheHostsPaths) {
+  LinuxHost l;
+  const std::string opt = l.ra() + "/config/MAME/MAME.opt";
+  writeFile(opt, "mame_buttons_profiles = \"disabled\"\n");
+  l.retroarchRuns = true;
+  android::nanohotkeys::provisionWith(l.host(), "");
+  EXPECT_EQ("mame_buttons_profiles = \"disabled\"\n", readFile(opt));
+  l.retroarchRuns = false;
+  l.ready = false;
+  android::nanohotkeys::provisionWith(l.host(), "");
+  EXPECT_EQ("mame_buttons_profiles = \"disabled\"\n", readFile(opt));
+  l.ready = true;
+  android::nanohotkeys::provisionWith(l.host(), "");
+  EXPECT_EQ("mame_buttons_profiles = \"enabled\"\n", readFile(opt));
+}
+
+// Without a defaultCfg, ruleFiles names Android's; with one, that config is RetroArch's default.
+TEST(RaConfig, RuleFilesWithAPlatformsDefaultConfig) {
+  using android::nanohotkeys::ruleFiles;
+  const std::string linuxCfg = "/storage/.config/retroarch/retroarch.cfg";
+  const std::string card = kCard + "/retroarch.cfg";
+  EXPECT_EQ((std::vector<std::string>{linuxCfg, card}), ruleFiles(linuxCfg, card, linuxCfg));
+  EXPECT_EQ(std::vector<std::string>{linuxCfg}, ruleFiles(linuxCfg, linuxCfg, linuxCfg));
+  EXPECT_EQ(std::vector<std::string>{linuxCfg}, ruleFiles(linuxCfg, card));   // not Android's default
 }
