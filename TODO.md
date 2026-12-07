@@ -308,6 +308,11 @@ Built 2026-11-21 from the plan docs in this folder, each checked against the REA
 - [ ] **Media streaming app support, on Android and Linux.** Video and music from a home server or service, for example Jellyfin, Plex and Kodi. Decide which apps, how they show in Nano, controller navigation, and hardware decode. Linux depends on the media apps that come after v1 (OA-66 A75).
 - Both follow OA-72 and OA-73: the same behaviour and Nano front end on both builds, with only the app layer per platform; a gap on one build gets a FEATURE-GAPS.md row.
 
+## Controller file browser (owner, 2026-12-06): not started, no analysis yet
+
+- [ ] **A file picker and browser app made for controller input, on Android and Linux.** Browse the device's storage, cards and drives with the D-pad, sticks and face buttons, with no touch or mouse needed, and act as the file picker when an app or emulator asks for a file or folder. Same behaviour on both builds (OA-72), shared code where possible (OA-73).
+- To work out later: what it replaces or works beside (Android's file picker, Nano's own pickers), which actions it offers, and how it fits the storage and drive model (OA-56, OA-60).
+
 ## Security audit (owner, 2026-12-02)
 
 A comprehensive audit comes later; these are the owner's priorities and a broad outline. It covers both builds (OA-72): the same threat model and, where possible, the same protections on Android and Linux.
