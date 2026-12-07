@@ -7,5 +7,6 @@
 # Raised once, 446 to 457, by the nano-144 merge (W34): binder/Binder.h (BBinder), binder/Parcel.h
 # (Parcel and six calls), IBinder::FIRST_CALL_TRANSACTION and transact, IPCThreadState::freeze, for
 # NanoAppSuspendClient.cpp (thimsy_app_control), which nano-144's overlay compiles into [core]. They
-# come out again when the overlay's suspend moves behind a nanoplat seam (TODO.md, Linux parity).
+# come out again when the merge into linux-next moves the overlay's suspend behind nanoplat::GamePause
+# and NanoAppSuspendClient.cpp to [firmware] (DECISIONS.md W34-1).
 457
