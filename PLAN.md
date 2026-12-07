@@ -436,7 +436,7 @@ The overlay watchdog stays exempt while `app_launched=1` (an external GPU wedge 
 
 `tools/gpu-lock-test/` (package `org.thimsy.gpulocktest`), built by `scripts/build_gpu_lock_test.sh` the way `scripts/build_android_games.sh` builds Android Games (javac, d8, aapt2, zipalign, apksigner; Java with `GLSurfaceView` and GLES 3.0, no NDK). It is **not** shipped in the image. It is installed with `adb install -r out/gpu-lock-test.apk`.
 
-A full-screen activity with four buttons, also selectable by intent (`adb shell am start -n org.thimsy.gpulocktest/.Main --es mode hog`). The activity is exported (it is the launcher's), so any app could send a mode: an intent's mode only starts after **Start** on the device, with Cancel focused. The buttons and the keys 1 to 4 start at once.
+A full-screen activity with five buttons (the fifth, `probe`, measures how long the driver lets a draw run), also selectable by intent (`adb shell am start -n org.thimsy.gpulocktest/.Main --es mode hog`). The activity is exported (it is the launcher's), so any app could send a mode: an intent's mode only starts after **Start** on the device, with Cancel focused. The buttons and the keys 1 to 5 start at once.
 
 | Mode | What it does | What it shows |
 |---|---|---|

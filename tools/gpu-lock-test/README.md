@@ -13,6 +13,16 @@ test unit.
 | `hang` | Every frame draws with a loop bound of 2^31 - 1 and a data-dependent exit the compiler can't remove, so the job runs until the driver hard-stops or resets the GPU. On a lost context it makes a new one, rebuilds the program and does it again. |
 | `stall` | One `hang` draw, then the GL thread waits on its fence with `glClientWaitSync(…, GL_TIMEOUT_IGNORED)`, and the UI thread waits on the GL thread (`queueEvent` and a latch, no timeout). The app never answers. |
 | `ui-freeze` | The UI thread sleeps forever. No GPU work. The baseline unresponsive app. |
+| `probe` | Measures what the driver does with long draws, instead of assuming it. Offscreen (64x64), one draw per frame with a loop bound that doubles from 1024 to 2^31 - 1. Each draw is waited on and read back: how long it took and how many of its pixels it wrote. The smaller draws give the GPU's rate; a draw that writes fewer of its pixels, or the context reports a reset, was cut short: the probe ends there and says so (`probe: the draw of N=… stopped after … ms with … of … pixels written`). A complete draw that is only quicker than predicted is noted, not taken as a stop (the GPU clock may have risen). A draw still running after 30 s is a real lock (`probe: … still running: a real lock`); the GL thread keeps waiting on it. |
+
+`hang` also puts a fence after every draw and logs, about every second, how soon the last draw
+was seen finished and how many are pending; the status line shows the age of the oldest pending
+draw. A fence signals when its job ends for any reason, so an "endless" draw seen finished within
+milliseconds had its job ended early (by the driver, or a fault), not run to its end. `stall` logs,
+when its fence wait returns, whether its draw wrote the centre pixel. Every draw writes its own tag
+in blue, so a pixel an earlier draw left is never counted as this draw's. On the RG Cube (test 47)
+`hang` and `stall` draws ended within milliseconds and the Quick Menu opened normally over them;
+run `probe` to see where a draw stops.
 
 While it can still draw it shows the mode, the frame counter, the last per-draw time, N, and the
 context count and losses. It logs under the tag `GpuLockTest` (the mode, the tuned N, the per-draw
@@ -36,10 +46,10 @@ adb shell am start -n org.thimsy.gpulocktest/.Main --es mode hog
 adb logcat -s GpuLockTest
 ```
 
-`--es mode` takes `hog`, `hang`, `stall` or `ui-freeze`. The app then asks on the device first:
+`--es mode` takes `hog`, `hang`, `stall`, `ui-freeze` or `probe`. The app then asks on the device first:
 choose Start (Cancel has the focus; in touch mode the first pad key only puts it there). The activity is exported, as the launcher's must be, so any app
 could send a mode; a lock-up only starts when someone at the device says yes. Without `--es mode`
-the app opens on its buttons: pick one with the D-pad and A, by touch, or with the keys 1 to 4
+the app opens on its buttons: pick one with the D-pad and A, by touch, or with the keys 1 to 5
 (these start at once).
 
 Each build is signed with a throwaway key unless you pass a keystore as the second argument
