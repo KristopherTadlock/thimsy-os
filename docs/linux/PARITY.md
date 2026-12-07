@@ -104,6 +104,7 @@ Compiled 2026-11-30 on `step/w28-android-pause` (`e31f97f`); the pause rows (PA-
 | PA-65 | Comic-archive manuals: `.cbz` and `.cb7` on both, `.cbr` on Linux only (OA-42) | Shared `NanoManual` and `NanoMenuPdf.cpp` on `linux-next` (W8-COMIC) | PDF only today | **Written** | Compile, cherry-pick; check a comic manual on the Cube | New: "Comic manuals on Android at the build window" |
 | PA-66 | Move ES-DE to microSD and Move Emulator Files copy as always, device-only systems included (OA-60, OA-64 A9) | Shared code on `linux-next` (W14) | The reference | **Matches** | None | none |
 | PA-67 | A Linux boot card works in an Android device as a game card, and may be its emulator-files card (OA-55 Q10, OA-56, OA-2, OA-33) | By the card layout | vold mounts the card's games partition | **Matches** by design; checked in Phase 0 | None | Phase 7 host scenarios (existing) |
+| PA-79 | A launch over a game or an emulator waits for the card emulator files are kept on, 15 s at most and once, only while a microSD card is on its way; links to the card name its own mount only where that skips a FUSE layer (nano-144 review44, sdcard-speed) | Shared `emuCardWaiting` and `sdLinkTarget`; the probes behind `nanoplat::Volumes` (W37-storage): from `volumes.json`, a drive in use, an `sd` drive being checked, and no direct mount (`/storage/<id>` is the drive's own mount); uncompiled | The reference: the same code, its probes moved verbatim into `platform/firmware/Volumes.cpp` | **Matches** | None | Seams: `NanoSdMove.cpp` card probes (done) |
 
 ### 1.5 USB, system and the rest
 
@@ -118,7 +119,7 @@ Compiled 2026-11-30 on `step/w28-android-pause` (`e31f97f`); the pause rows (PA-
 
 ## 2. Android has, Linux does not yet
 
-[`FEATURE-GAPS.md`](FEATURE-GAPS.md) is that list: 130 rows on `linux-next`, 61 in v1, 18 later, 13 not planned, 38 unknown. Under OA-72 an "Unknown" row there leans towards Android's behaviour unless Linux cannot do it; each still needs the owner's answer to its question. The rows this sweep was asked about are in section 1: hotkey + Start opening Applications (PA-22), the 3 s quit hold (PA-21), the controls (PA-20 to PA-35), the shader chord (PA-26). Others that Android has and Linux has decided to follow, not yet built: the Quick Menu and button map over a game (Q-1, Q-9), ES-DE parity (A78, area 2), global shaders (Q-15, under OA-70), hardware decoding (E-5), MTP (N-2).
+[`FEATURE-GAPS.md`](FEATURE-GAPS.md) is that list: 131 rows on `linux-next`, 61 in v1, 18 later, 14 not planned, 38 unknown. Under OA-72 an "Unknown" row there leans towards Android's behaviour unless Linux cannot do it; each still needs the owner's answer to its question. The rows this sweep was asked about are in section 1: hotkey + Start opening Applications (PA-22), the 3 s quit hold (PA-21), the controls (PA-20 to PA-35), the shader chord (PA-26). Others that Android has and Linux has decided to follow, not yet built: the Quick Menu and button map over a game (Q-1, Q-9), ES-DE parity (A78, area 2), global shaders (Q-15, under OA-70), hardware decoding (E-5), MTP (N-2).
 
 ## 3. Exceptions: one build keeps a different behaviour
 
@@ -131,6 +132,7 @@ Compiled 2026-11-30 on `step/w28-android-pause` (`e31f97f`); the pause rows (PA-
 | The built-in pad's identity (`Thimsy Gamepad` 5448:0001 against Android's `Xbox Wireless Controller` 045e:0b13) | Both | I13 chose not to claim another vendor's id, and OA-76 kept it | `controls.md` Q12 (answered: I13's identity kept, OA-76) |
 | SSH (a switch, a password, LAN only) | Linux only | OA-3 says "no Android change"; it predates OA-72 | FEATURE-GAPS area 10; question 6 below |
 | PortMaster ports | Linux only | Linux ports do not run on Android; Android leaves the files alone and keeps the Ports system disabled (OA-55 Q22) | FEATURE-GAPS area 10 |
+| The CPU clocks follow an MTP copy with the screen off (`nanoScreenOffClock`) | Android only | Linux has no screen-off-awake state: its sleep suspends the device, and a connection ends before it (OA-60 Q7) | FEATURE-GAPS Y-11; DECISIONS.md W37-storage-3 |
 | A card is checked before mounting only when it is dirty (OA-13) | Linux only | On Android vold owns mounting and its own checks | none needed |
 | A bootable card refuses to boot on another model (OA-55's boot card match) | Linux only | Android does not boot from the card | none needed |
 | Android apps, Android settings, Recovery, Safe Mode, Boot Android and the other SurfaceFlinger or framework features without a Linux form | Android only | No Android framework on Linux | FEATURE-GAPS "Not planned" rows |

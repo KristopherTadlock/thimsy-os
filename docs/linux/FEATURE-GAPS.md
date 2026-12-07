@@ -32,8 +32,8 @@ The Linux build compiles almost all of Nano's menus (the `[core]` set), so most 
 | 6. Display | 7 | 2 | 2 | 0 | 3 |
 | 7. Media apps | 5 | 0 | 4 | 0 | 1 |
 | 8. Network, storage and sharing | 9 | 4 | 3 | 0 | 2 |
-| 9. System, power and updates | 10 | 6 | 0 | 0 | 4 |
-| **Total** | **130** | **61** | **18** | **13** | **38** |
+| 9. System, power and updates | 11 | 6 | 0 | 1 | 4 |
+| **Total** | **131** | **61** | **18** | **14** | **38** |
 
 Area 10 (Linux-only additions, not gaps) is listed for completeness and not counted.
 
@@ -323,6 +323,7 @@ These are recorded here only; `DECISIONS.md` is not edited by this list.
 | Y-8 | The trial monitor mode's command (`timeout -s KILL ... cmd display gammaos-monitor-mode`) | Runs on Android. | The gate misparses `timeout` and lets the command through on Linux: a hazard, not a feature. | **Unknown** (question 36) | AUD step 1 | Fix the timeout skipper before anything runs on a device. | AUD:43-46; `nano/NanoMenuMonitorMode.cpp`:1-12 |
 | Y-9 | Secrets at rest (scraper account, share passwords) | Kept on encrypted userdata. | A mode-0600 plain file on a removable card; tools redact them; a removed card exposes them. | **Unknown** (I46 accepts it for now; whether v1 needs better is not decided) | I46 | none | PLAN:460; IMPL:1117 (I46), 1202 (R15) |
 | Y-10 | Charging while off (a charge screen with the battery level when a charger is plugged into a switched-off device) | Android's charger mode; Thimsy fixed its "?" level on the RG Cube (the charger waits for the battery driver and keeps looking for it). | Not designed. PLAN 9.2 only notes that a cable makes U-Boot check the charger; nothing says what the screen shows or whether the device boots. | **Unknown** (question 40) | none | none | README.md:784-792; PLAN:472, 1211 |
+| Y-11 | The CPU clocks with the screen off while a computer copies files over MTP (`nanoScreenOffClock`, `usbguard::screenOffClock`, the `setclock_*.sh` scripts) | The screen goes off but the device stays awake (the `nano_mtp` wakelock): powersave, or the user's Performance Mode while files move, so a copy does not crawl. | No such state. The session's sleep suspends the device (`linux/docs/session.md`, Sleep); idle sleep waits while a computer is connected, and power-key sleep ends the connection first (`mtp_plan.md` 4.6, OA-60 Q7), so files never move with the screen off. The shell gate refuses `/vendor/bin/setclock_*.sh`, and there is no CPU clock profile yet (S-4). | **Not planned** (n/a: no screen-off-awake state) | W37-storage-3; OA-60 Q7 | Reopen if Linux keeps a connection across a screen-off: then the shared `usbguard::screenOffClock` picks the mode and S-4's `perf:` verb sets it. | `nano/NanoMenu.cpp` (`nanoScreenOffClock`); `nano/NanoMenuMtp.cpp` (`mtpActivityTick`); `mtp_plan.md` 4.6 |
 
 ## 10. Linux-only additions (not gaps; not counted)
 
