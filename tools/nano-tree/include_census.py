@@ -107,6 +107,9 @@ SPLIT_DECISIONS: "OrderedDict[str, Tuple[str, str]]" = OrderedDict([
     ("LibretroRunner.cpp", ("firmware", "the in-process libretro runner, until plan Phase 5")),
     ("DrasticGpu3d.cpp", ("firmware", "drastic-nano's GPU renderer (the DS player, not on Linux v1)")),
     ("DrasticSettings.cpp", ("firmware", "drastic-nano's settings (the DS player, not on Linux v1)")),
+    ("NanoAppSuspendClient.cpp", ("firmware", "thimsy_app_control's binder client: the firmware GamePause's "
+                                              "appctl driver and nano-rescue call it; Linux pauses through "
+                                              "the stage and the hook's gate (W34-1)")),
 ])
 # The same by folder, {prefix: (section, reason)}, for every gammaos-nano src under the prefix (G7-main).
 # The firmware platform's files are Android's side of the seam (B.6): each G7 step adds its own

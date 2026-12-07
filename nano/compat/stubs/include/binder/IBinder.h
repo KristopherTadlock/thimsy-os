@@ -17,31 +17,16 @@
 // Inert stub (layer 2, see nanostubs/stub.h) of libbinder's <binder/IBinder.h>. NanoMenu derives
 // from IBinder::DeathRecipient and holds sp<IBinder> display tokens; there is no binder on Linux or
 // the host, so no IBinder object is ever made (every token Nano gets is null) and no death is ever
-// reported. NanoAppSuspendClient (nano-144's overlay suspend, W34) also names the transaction codes and
-// transact(), which it reaches only through a service the stub service manager never finds.
+// reported.
 #pragma once
 
-#include <stdint.h>
-
-#include <nanostubs/stub.h>
-#include <utils/Errors.h>
 #include <utils/RefBase.h>
 #include <utils/StrongPointer.h>
 
 namespace android {
 
-class Parcel;
-
 class IBinder : public virtual RefBase {
  public:
-    enum { FIRST_CALL_TRANSACTION = 0x00000001 };
-
-    virtual status_t transact(uint32_t /*code*/, const Parcel& /*data*/, Parcel* /*reply*/,
-                              uint32_t /*flags*/ = 0) {
-        NANOSTUB_ONCE();
-        return UNKNOWN_TRANSACTION;
-    }
-
     class DeathRecipient : public virtual RefBase {
      public:
         virtual void binderDied(const wp<IBinder>& who) = 0;

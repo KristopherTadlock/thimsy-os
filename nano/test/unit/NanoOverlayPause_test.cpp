@@ -1,8 +1,11 @@
 // The game's pause under the overlays (NanoOverlayPause.h): when Nano pauses and resumes it, which
-// raises hold it, which call each exit makes, and Android's drivers: the profile lookup, the respawn
-// record, and the worker's queue and state that platform/firmware/GamePause.cpp runs (OA-73: this
-// is the part of the firmware's pause that needs no device). RetroArch's command-port rules are
-// tested with their one copy, NanoRetroArchCmd_test.cpp.
+// raises hold it, what each overlay action needs first, which call each exit makes, and Android's
+// drivers: the profile lookup, the respawn record, and the worker's queue and state that
+// platform/firmware/GamePause.cpp runs (OA-73: this is the part of the firmware's pause that needs no
+// device). nano-144's suspend plan and its request queue (NanoSuspendPlan.h) were folded in at W34-1:
+// their tests are here, as OverlayPauseRaise, OverlayPauseAction and the OverlayPauseQueue and
+// OverlayPauseWorker tests marked "nano-144". RetroArch's command-port rules are tested with their
+// one copy, NanoRetroArchCmd_test.cpp.
 
 #include <gtest/gtest.h>
 
@@ -42,10 +45,13 @@ TEST(OverlayPause, TheClockAndTheMenuShareOnePause) {
     // the Anbernic button opens the Quick Menu on its layer during the retract (overlayPoll's summon
     // while the layer is up), and the clock's close lets its reason go. The game stays paused under
     // the menu, and resumes once, when the overlay goes down.
+    // Each change of the set while held is told to the platform (kChange): Android freezes the app for
+    // the menu on top of the clock's pause activity, and finishes the activity at the clock's close.
     Hold h;
     EXPECT_EQ(Op::kPause, h.add(kReasonClock));
-    EXPECT_EQ(Op::kNone, h.add(kReasonMenu));
-    EXPECT_EQ(Op::kNone, h.remove(kReasonClock));
+    EXPECT_EQ(Op::kChange, h.add(kReasonMenu));
+    EXPECT_EQ(Op::kNone, h.add(kReasonMenu));     // no change: nothing to tell
+    EXPECT_EQ(Op::kChange, h.remove(kReasonClock));
     EXPECT_TRUE(h.paused());
     EXPECT_TRUE(h.holds(kReasonMenu));
     EXPECT_FALSE(h.holds(kReasonClock));
@@ -77,41 +83,99 @@ TEST(OverlayPause, AHoldAfterACloseStartsAgain) {
     EXPECT_EQ(Op::kPause, h.add(kReasonMenu));   // the next game, under the next raise
 }
 
+using android::nanofocus::FocusKind;
+
 TEST(OverlayPause, WhichRaisesHold) {
-    EXPECT_TRUE(raiseHolds(true, false, true, false));     // over a game, the setting on (default)
-    EXPECT_FALSE(raiseHolds(false, false, true, false));   // the setting off: the game runs, as before
-    EXPECT_FALSE(raiseHolds(true, true, true, false));     // the launcher's wallpaper: no game behind
-    EXPECT_FALSE(raiseHolds(true, false, false, false));   // no package known: nothing to pause
-    EXPECT_FALSE(raiseHolds(true, false, true, true));     // the PSP clock's raise: its own setting
+    EXPECT_TRUE(raiseHolds(true, false, RaiseKind::QuickMenu, FocusKind::Game));   // the setting on (default)
+    EXPECT_FALSE(raiseHolds(false, false, RaiseKind::QuickMenu, FocusKind::Game)); // the setting off: it runs
+    EXPECT_FALSE(raiseHolds(true, true, RaiseKind::QuickMenu, FocusKind::Game));   // the launcher's wallpaper
+    EXPECT_FALSE(raiseHolds(true, false, RaiseKind::QuickMenu, FocusKind::None));  // Nano's own menus
+    EXPECT_FALSE(raiseHolds(true, false, RaiseKind::Clock, FocusKind::Game));      // the PSP clock: its own setting
     static_assert(kSettingDefault, "OA-69 Q4: the game pauses by default");
+}
+
+// nano-144 (NanoSuspendPlan_test.cpp's SuspendPlan tests, W34-1).
+TEST(OverlayPauseRaise, OnlySummonedRaisesOverAnAppHold) {
+    for (RaiseKind k : {RaiseKind::QuickMenu, RaiseKind::Applications, RaiseKind::ButtonMap, RaiseKind::PowerHold}) {
+        EXPECT_TRUE(raiseHolds(true, false, k, FocusKind::App));
+        EXPECT_TRUE(raiseHolds(true, false, k, FocusKind::Game));
+        EXPECT_TRUE(raiseHolds(true, false, k, FocusKind::NativeGame));
+        EXPECT_FALSE(raiseHolds(true, false, k, FocusKind::None));   // Nano's own menus: nothing to pause
+    }
+}
+
+TEST(OverlayPauseRaise, TheKeyboardPopUpsToastsAndControlCenterNeverHold) {
+    // The app must keep running under them: the keyboard types into it.
+    for (RaiseKind k : {RaiseKind::Keyboard, RaiseKind::Prompt, RaiseKind::Toast, RaiseKind::ControlCenter,
+                        RaiseKind::Clock}) {
+        EXPECT_FALSE(raiseKindHolds(k));
+        EXPECT_FALSE(raiseHolds(true, false, k, FocusKind::App));
+        EXPECT_FALSE(raiseHolds(true, false, k, FocusKind::Game));
+    }
+}
+
+TEST(OverlayPauseRaise, SummonCodes) {
+    EXPECT_TRUE(raiseKindForSummon(1) == RaiseKind::QuickMenu);
+    EXPECT_TRUE(raiseKindForSummon(2) == RaiseKind::Applications);
+    EXPECT_TRUE(raiseKindForSummon(3) == RaiseKind::ButtonMap);
+    EXPECT_TRUE(raiseKindForSummon(0) == RaiseKind::PowerHold);   // show_overlay=1 without a code
+}
+
+TEST(OverlayPauseAction, WhatEachActionNeedsFirst) {
+    EXPECT_TRUE(needFor(Action::Hide) == Need::Resume);
+    // Closing closes it as it is: no resume first.
+    EXPECT_TRUE(needFor(Action::Close) == Need::Close);
+    EXPECT_TRUE(needFor(Action::KillAll) == Need::Close);
+    // It has to run to do its part: save and quit on Esc, save for Quick Resume, lay itself out again.
+    EXPECT_TRUE(needFor(Action::LaunchOther) == Need::LetRun);
+    EXPECT_TRUE(needFor(Action::PowerWithQuickResume) == Need::LetRun);
+    EXPECT_TRUE(needFor(Action::Orientation) == Need::LetRun);
+    EXPECT_TRUE(needFor(Action::MoveScreen) == Need::LetRun);
+    // Stays held.
+    EXPECT_TRUE(needFor(Action::ScreenOff) == Need::Nothing);
+    EXPECT_TRUE(needFor(Action::MenuOnly) == Need::Nothing);
+    EXPECT_TRUE(needFor(Action::PowerPlain) == Need::Nothing);
 }
 
 // ---- Android's drivers ----
 
 TEST(OverlayPauseDriver, NamesRoundTrip) {
-    for (Driver d : {Driver::kLifecycle, Driver::kRetroArchCmd, Driver::kSigStop, Driver::kNone})
+    for (Driver d : {Driver::kAppCtl, Driver::kLifecycle, Driver::kRetroArchCmd, Driver::kSigStop, Driver::kNone})
         EXPECT_EQ(d, driverFromName(driverName(d), Driver::kNone)) << driverName(d);
     EXPECT_EQ(Driver::kLifecycle, driverFromName("", Driver::kLifecycle));
     EXPECT_EQ(Driver::kNone, driverFromName("freeze", Driver::kNone));   // an unknown name
     EXPECT_EQ(Driver::kNone, driverFromName("Lifecycle", Driver::kNone)); // names are exact
 }
 
-TEST(OverlayPauseDriver, AProfileWithoutPauseIsLifecycleThenNone) {
+TEST(OverlayPauseDriver, AProfileWithoutPauseIsAppCtlThenNone) {
+    // W34-1: nano-144's freeze through thimsy_app_control is the firmware's default.
     const Choice c = choiceFrom("", "");
-    EXPECT_EQ(Driver::kLifecycle, c.first);
+    EXPECT_EQ(Driver::kAppCtl, c.first);
     EXPECT_EQ(Driver::kNone, c.fallback);
 }
 
-TEST(OverlayPauseDriver, RetroArchFallsBackToLifecycle) {
-    const Choice c = choiceFrom("retroarch_cmd", "lifecycle");
+TEST(OverlayPauseDriver, RetroArchCmdFallsBackToItsFallback) {
+    const Choice c = choiceFrom("retroarch_cmd", "appctl");
     EXPECT_EQ(Driver::kRetroArchCmd, c.first);
-    EXPECT_EQ(Driver::kLifecycle, c.fallback);
+    EXPECT_EQ(Driver::kAppCtl, c.fallback);
+}
+
+TEST(OverlayPauseDriver, TheClockNeverFreezes) {
+    // Freeze App Under Clock pauses through the game's own lifecycle, as nano-144 does: appctl becomes
+    // lifecycle, for the driver and for the fallback; a profile's other drivers stay.
+    EXPECT_EQ(Driver::kLifecycle, clockChoice(choiceFrom("appctl", "none")).first);
+    EXPECT_EQ(Driver::kNone, clockChoice(choiceFrom("appctl", "none")).fallback);
+    const Choice ra = clockChoice(choiceFrom("retroarch_cmd", "appctl"));
+    EXPECT_EQ(Driver::kRetroArchCmd, ra.first);
+    EXPECT_EQ(Driver::kLifecycle, ra.fallback);
+    EXPECT_EQ(Driver::kNone, clockChoice(choiceFrom("appctl", "lifecycle")).fallback);   // the same twice
+    EXPECT_EQ(Driver::kSigStop, clockChoice(choiceFrom("sigstop", "")).first);
 }
 
 TEST(OverlayPauseDriver, ASameOrUnknownFallbackIsNone) {
     EXPECT_EQ(Driver::kNone, choiceFrom("lifecycle", "lifecycle").fallback);
     EXPECT_EQ(Driver::kNone, choiceFrom("sigstop", "bogus").fallback);
-    EXPECT_EQ(Driver::kLifecycle, choiceFrom("bogus", "").first);   // an unknown driver: the default
+    EXPECT_EQ(Driver::kAppCtl, choiceFrom("bogus", "").first);      // an unknown driver: the default
     EXPECT_EQ(Driver::kNone, choiceFrom("none", "").first);         // an app that misbehaves
 }
 
@@ -127,6 +191,10 @@ TEST(OverlayPauseDriver, CloseGameUndoesOnlyWhatBlocksTheExit) {
     EXPECT_EQ(Undo::kNothing, abandonUndo(Driver::kRetroArchCmd, true, false));
     EXPECT_EQ(Undo::kNothing, abandonUndo(Driver::kRetroArchCmd, false, false));
     EXPECT_EQ(Undo::kNothing, abandonUndo(Driver::kNone, true, false));
+    // appctl (nano-144): a frozen app reads no key, so it is thawed and its answer waited for before
+    // the key; closed without a key, it is thawed once it has gone (a no-op for a gone app).
+    EXPECT_EQ(Undo::kBeforeExitKey, abandonUndo(Driver::kAppCtl, true, false));
+    EXPECT_EQ(Undo::kAfterGameGone, abandonUndo(Driver::kAppCtl, false, false));
 }
 
 TEST(OverlayPauseDriver, AGameKeptRunningIsResumedNotAbandoned) {
@@ -137,6 +205,7 @@ TEST(OverlayPauseDriver, AGameKeptRunningIsResumedNotAbandoned) {
     EXPECT_EQ(Undo::kResume, abandonUndo(Driver::kRetroArchCmd, false, true));
     EXPECT_EQ(Undo::kResume, abandonUndo(Driver::kLifecycle, false, true));
     EXPECT_EQ(Undo::kResume, abandonUndo(Driver::kSigStop, false, true));
+    EXPECT_EQ(Undo::kResume, abandonUndo(Driver::kAppCtl, false, true));
     EXPECT_EQ(Undo::kNothing, abandonUndo(Driver::kNone, false, true));
     // Kept running wins over an exit key: none is sent to a game that stays.
     EXPECT_EQ(Undo::kResume, abandonUndo(Driver::kRetroArchCmd, true, true));
@@ -218,13 +287,14 @@ ProfilePause profile(std::vector<std::string> packages, const char* driver, cons
     return p;
 }
 
-// mods/hotkeys' shape: RetroArch's profile, a prefix entry, a profile with no "pause", fallback.json.
+// mods/hotkeys' shape: a RetroArch profile with its command port on (the shipped one is appctl then
+// none), a prefix entry, a profile with no "pause", fallback.json (appctl then none).
 std::vector<ProfilePause> shippedProfiles() {
     return {
-        profile({"com.retroarch", "com.retroarch.aarch64"}, "retroarch_cmd", "lifecycle"),
+        profile({"com.retroarch", "com.retroarch.aarch64"}, "retroarch_cmd", "appctl"),
         profile({"org.ppsspp.*"}, "sigstop", ""),
         profile({"com.dsemu.drastic"}, "", ""),
-        profile({"*"}, "lifecycle", "none"),
+        profile({"*"}, "appctl", "none"),
     };
 }
 
@@ -233,15 +303,15 @@ std::vector<ProfilePause> shippedProfiles() {
 TEST(OverlayPauseProfiles, AnExactEntryPicksItsProfile) {
     const Choice c = choiceForPackage(shippedProfiles(), "com.retroarch.aarch64");
     EXPECT_EQ(Driver::kRetroArchCmd, c.first);
-    EXPECT_EQ(Driver::kLifecycle, c.fallback);
+    EXPECT_EQ(Driver::kAppCtl, c.fallback);
 }
 
 TEST(OverlayPauseProfiles, APrefixEntryMatchesWhatStartsWithIt) {
     EXPECT_EQ(Driver::kSigStop, choiceForPackage(shippedProfiles(), "org.ppsspp.ppssppgold").first);
     // Not a prefix of the entry's own text: the "*" profile.
-    EXPECT_EQ(Driver::kLifecycle, choiceForPackage(shippedProfiles(), "org.ppssp").first);
+    EXPECT_EQ(Driver::kAppCtl, choiceForPackage(shippedProfiles(), "org.ppssp").first);
     // An exact entry is not a prefix: com.retroarch does not cover com.retroarch.ra32.
-    EXPECT_EQ(Driver::kLifecycle, choiceForPackage(shippedProfiles(), "com.retroarch.ra32").first);
+    EXPECT_EQ(Driver::kAppCtl, choiceForPackage(shippedProfiles(), "com.retroarch.ra32").first);
 }
 
 TEST(OverlayPauseProfiles, TheStarProfileIsTheLastResort) {
@@ -257,17 +327,17 @@ TEST(OverlayPauseProfiles, AProfileWithoutPauseOrNoProfileIsTheDefault) {
     std::vector<ProfilePause> ps = shippedProfiles();
     ps.back().driver = "sigstop";   // a "*" profile that differs from the default
     const Choice drastic = choiceForPackage(ps, "com.dsemu.drastic");
-    EXPECT_EQ(Driver::kLifecycle, drastic.first);   // its own profile wins over "*", with the default
+    EXPECT_EQ(Driver::kAppCtl, drastic.first);   // its own profile wins over "*", with the default
     EXPECT_EQ(Driver::kNone, drastic.fallback);
     const Choice none = choiceForPackage({}, "com.example.game");
-    EXPECT_EQ(Driver::kLifecycle, none.first);
+    EXPECT_EQ(Driver::kAppCtl, none.first);
     EXPECT_EQ(Driver::kNone, none.fallback);
 }
 
 // ---- Android: the respawn record ----
 
 TEST(OverlayPauseRecord, RoundTrips) {
-    for (Driver d : {Driver::kLifecycle, Driver::kRetroArchCmd, Driver::kSigStop, Driver::kNone}) {
+    for (Driver d : {Driver::kAppCtl, Driver::kLifecycle, Driver::kRetroArchCmd, Driver::kSigStop, Driver::kNone}) {
         for (bool toggled : {false, true}) {
             PauseRecord in;
             in.driver = d;
@@ -326,8 +396,10 @@ TEST(OverlayPauseRecord, RecoveryUndoesOnlyWhatIsStillThere) {
     EXPECT_EQ(before, raAsked);   // not toggled by Nano: the player's pause, and no question asked
     EXPECT_EQ(2, activityAsked);
 
-    // sigstop (the frozen marker's) and none: nothing here.
+    // sigstop (the frozen marker's), appctl (system_server's death token, the frozen marker) and none:
+    // nothing here.
     EXPECT_EQ(Recovery::kNothing, recoverAction(rec(Driver::kSigStop, false), running, status));
+    EXPECT_EQ(Recovery::kNothing, recoverAction(rec(Driver::kAppCtl, false), running, status));
     EXPECT_EQ(Recovery::kNothing, recoverAction(rec(Driver::kNone, false), running, status));
 }
 
@@ -335,35 +407,72 @@ TEST(OverlayPauseRecord, RecoveryUndoesOnlyWhatIsStillThere) {
 
 namespace {
 
-Request req(Kind kind, const std::string& pkg = std::string(), bool exitKey = false, bool kept = false) {
+Target pkg(const std::string& p) {
+    Target t;
+    t.pkg = p;
+    return t;
+}
+
+Target pid(int n) {
+    Target t;
+    t.pid = n;
+    return t;
+}
+
+// A pause for the menu (the default) or the set given, as GamePause::pause posts it.
+Request pauseReq(const Target& t, unsigned reasons = kReasonMenu) {
+    Request r;
+    r.kind = Kind::kPause;
+    r.target = t;
+    r.reasons = reasons;
+    return r;
+}
+
+Request req(Kind kind, bool exitKey = false, bool kept = false) {
     Request r;
     r.kind = kind;
-    r.package = pkg;
     r.exitKey = exitKey;
     r.keptRunning = kept;
     return r;
 }
 
-// The firmware's drivers, recorded: each call as a line, and engage's answer per driver.
+Request closeReq(const Target& t) {
+    Request r;
+    r.kind = Kind::kClose;
+    r.target = t;
+    return r;
+}
+
+std::string who(const Target& t) { return t.native() ? "pid" + std::to_string(t.pid) : t.pkg; }
+
+// The firmware's drivers, recorded: each call as a line, and engage's and undo's answer per driver.
 class FakeDrivers : public Drivers {
  public:
     Choice choice;
-    std::map<Driver, bool> engages;   // a driver not listed takes hold
+    std::map<Driver, Sent> engages;   // a driver not listed takes hold
+    std::map<Driver, Sent> undos;     // a driver not listed is undone
     std::vector<std::string> calls;
 
-    Choice choiceFor(const std::string& pkg) override {
-        calls.push_back("choice " + pkg);
+    Choice choiceFor(const std::string& p) override {
+        calls.push_back("choice " + p);
         return choice;
     }
-    bool engage(Driver d, const std::string& pkg) override {
-        calls.push_back(std::string("engage ") + driverName(d) + " " + pkg);
+    Sent engage(Driver d, const Target& t, int64_t madeNs) override {
+        calls.push_back(std::string("engage ") + driverName(d) + " " + who(t) +
+                        (madeNs ? " @" + std::to_string(madeNs) : std::string()));
         auto it = engages.find(d);
-        return it == engages.end() || it->second;
+        return it == engages.end() ? Sent::kOk : it->second;
     }
-    void undo(Driver d) override { calls.push_back(std::string("undo ") + driverName(d)); }
-    void waitInFront(const std::string& pkg) override { calls.push_back("front " + pkg); }
-    void waitGone(const std::string& pkg) override { calls.push_back("gone " + pkg); }
-    void forget() override { calls.push_back("forget"); }
+    Sent undo(Driver d, const Target& t, int64_t madeNs) override {
+        calls.push_back(std::string("undo ") + driverName(d) + " " + who(t) +
+                        (madeNs ? " @" + std::to_string(madeNs) : std::string()));
+        auto it = undos.find(d);
+        return it == undos.end() ? Sent::kOk : it->second;
+    }
+    void waitInFront(const std::string& p) override { calls.push_back("front " + p); }
+    void waitGone(const Target& t) override { calls.push_back("gone " + who(t)); }
+    void close(const Target& t, int64_t) override { calls.push_back("close " + who(t)); }
+    void forget(Driver d) override { calls.push_back(std::string("forget ") + driverName(d)); }
     void recoverRecord() override { calls.push_back("recover"); }
 };
 
@@ -379,11 +488,12 @@ void drain(PauseQueue& q, PauseWorker& w) {
 }  // namespace
 
 TEST(OverlayPauseQueue, APauseWithItsResumeBehindItRunsNeither) {
-    // The menu opened and closed before the worker reached the pause.
+    // The menu opened and closed before the worker reached the pause (nano-144: a quick hide cancels a
+    // waiting suspend; nothing goes out at all).
     FakeDrivers d;
     PauseWorker w(d);
     PauseQueue q;
-    q.post(req(Kind::kPause, "com.game"));
+    q.post(pauseReq(pkg("com.game")));
     const uint64_t resumeTicket = q.post(req(Kind::kResume));
     EXPECT_FALSE(q.done(resumeTicket));
     drain(q, w);
@@ -396,28 +506,48 @@ TEST(OverlayPauseQueue, PauseResumePauseRunsOnePause) {
     FakeDrivers d;
     PauseWorker w(d);
     PauseQueue q;
-    q.post(req(Kind::kPause, "com.game"));
+    q.post(pauseReq(pkg("com.game")));
     q.post(req(Kind::kResume));
-    q.post(req(Kind::kPause, "com.game"));
+    q.post(pauseReq(pkg("com.game")));
     drain(q, w);
-    EXPECT_EQ(d.calls, (std::vector<std::string>{"choice com.game", "engage lifecycle com.game"}));
+    EXPECT_EQ(d.calls, (std::vector<std::string>{"choice com.game", "engage appctl com.game"}));
     EXPECT_TRUE(w.held());
+    EXPECT_EQ(Driver::kAppCtl, w.menuDriver());
 }
 
 TEST(OverlayPauseQueue, WhileHeldAPairIsNotSkipped) {
-    // The clock's pause holds the game; a second raise's pause-then-resume reaches the worker. The
-    // pause does nothing (already held) and the resume undoes the hold, as the Hold asked.
+    // The game is held; a second raise's pause-then-resume reaches the worker. The pause does nothing
+    // (already held: never a second suspend) and the resume undoes the hold, as the Hold asked.
     FakeDrivers d;
     PauseWorker w(d);
     PauseQueue q;
-    q.post(req(Kind::kPause, "com.game"));
+    q.post(pauseReq(pkg("g")));
     drain(q, w);
     d.calls.clear();
-    q.post(req(Kind::kPause, "com.game"));
+    q.post(pauseReq(pkg("g")));
     q.post(req(Kind::kResume));
     drain(q, w);
-    EXPECT_EQ(d.calls, (std::vector<std::string>{"undo lifecycle", "forget"}));
+    EXPECT_EQ(d.calls, (std::vector<std::string>{"undo appctl g", "forget appctl"}));
     EXPECT_FALSE(w.held());
+}
+
+TEST(OverlayPauseQueue, AResumeCanNeverOvertakeItsPause) {
+    // nano-144: the pause is on its way (taken by the worker) when the overlay hides; the resume
+    // posted meanwhile comes out after it, and carries the later request time.
+    FakeDrivers d;
+    PauseWorker w(d);
+    PauseQueue q;
+    Request p = pauseReq(pkg("g"));
+    p.madeNs = 10;
+    q.post(p);
+    PauseQueue::Next first = q.take(w.held());   // on the wire
+    Request r = req(Kind::kResume);
+    r.madeNs = 20;
+    q.post(r);
+    w.handle(first.request);
+    q.finish(first);
+    drain(q, w);
+    EXPECT_EQ(d.calls, (std::vector<std::string>{"choice g", "engage appctl g @10", "undo appctl g @20", "forget appctl"}));
 }
 
 TEST(OverlayPauseQueue, AnAbandonTicketIsDoneOnlyOnceItRan) {
@@ -426,9 +556,9 @@ TEST(OverlayPauseQueue, AnAbandonTicketIsDoneOnlyOnceItRan) {
     FakeDrivers d;
     PauseWorker w(d);
     PauseQueue q;
-    q.post(req(Kind::kPause, "com.game"));
+    q.post(pauseReq(pkg("com.game")));
     q.post(req(Kind::kResume));
-    const uint64_t abandon = q.post(req(Kind::kAbandon, "", true));
+    const uint64_t abandon = q.post(req(Kind::kAbandon, true));
     PauseQueue::Next n = q.take(w.held());
     EXPECT_FALSE(n.run);
     EXPECT_EQ(2u, n.count);
@@ -443,13 +573,33 @@ TEST(OverlayPauseQueue, AnAbandonTicketIsDoneOnlyOnceItRan) {
     EXPECT_TRUE(q.empty());
 }
 
+TEST(OverlayPauseQueue, ACloseGoesAheadOfWhatWaits) {
+    // nano-144: a close drops whatever else waits and is always sent. The game is closed as it is,
+    // frozen, never thawed first; its ticket is reached once the close ran.
+    FakeDrivers d;
+    PauseWorker w(d);
+    PauseQueue q;
+    q.post(pauseReq(pkg("g")));
+    drain(q, w);
+    d.calls.clear();
+    q.post(req(Kind::kResume));       // an earlier hide, still waiting
+    q.post(pauseReq(pkg("g")));       // the next raise's
+    q.post(req(Kind::kLetRun));
+    const uint64_t close = q.post(closeReq(pkg("g")));
+    drain(q, w);
+    EXPECT_TRUE(q.done(close));
+    EXPECT_EQ(d.calls, (std::vector<std::string>{"close g", "forget appctl"}));   // no "undo appctl g" first
+    EXPECT_FALSE(w.held());
+}
+
 TEST(OverlayPauseWorker, TheFallbackTakesOverWhenTheDriverCannotHold) {
-    // RetroArch's port is off as shipped: retroarch_cmd does not answer, lifecycle holds it.
+    // A profile with RetroArch's port named first: the port is off as shipped, so it does not answer,
+    // and the fallback holds it.
     FakeDrivers d;
     d.choice = choiceFrom("retroarch_cmd", "lifecycle");
-    d.engages[Driver::kRetroArchCmd] = false;
+    d.engages[Driver::kRetroArchCmd] = Sent::kFailed;
     PauseWorker w(d);
-    const Outcome o = w.handle(req(Kind::kPause, "com.retroarch"));
+    const Outcome o = w.handle(pauseReq(pkg("com.retroarch")));
     EXPECT_EQ(Outcome::kPaused, o.what);
     EXPECT_TRUE(o.fellBack);
     EXPECT_EQ(Driver::kRetroArchCmd, o.tried);
@@ -463,17 +613,17 @@ TEST(OverlayPauseWorker, TheFallbackTakesOverWhenTheDriverCannotHold) {
 TEST(OverlayPauseWorker, NeitherHoldingLeavesTheGameRunningAndNothingHeld) {
     FakeDrivers d;
     d.choice = choiceFrom("retroarch_cmd", "lifecycle");
-    d.engages[Driver::kRetroArchCmd] = false;
-    d.engages[Driver::kLifecycle] = false;
+    d.engages[Driver::kRetroArchCmd] = Sent::kFailed;
+    d.engages[Driver::kLifecycle] = Sent::kFailed;
     PauseWorker w(d);
-    EXPECT_EQ(Outcome::kLeftRunning, w.handle(req(Kind::kPause, "com.retroarch")).what);
+    EXPECT_EQ(Outcome::kLeftRunning, w.handle(pauseReq(pkg("com.retroarch"))).what);
     EXPECT_FALSE(w.held());
     EXPECT_FALSE(w.rearmDue());
-    EXPECT_EQ("", w.package());
+    EXPECT_EQ("", w.target().pkg);
     d.calls.clear();
     // The menu's close and a Close Game then find nothing to undo.
     EXPECT_EQ(Outcome::kNothing, w.handle(req(Kind::kResume)).what);
-    EXPECT_EQ(Outcome::kNothing, w.handle(req(Kind::kAbandon, "", true)).what);
+    EXPECT_EQ(Outcome::kNothing, w.handle(req(Kind::kAbandon, true)).what);
     EXPECT_TRUE(d.calls.empty());
 }
 
@@ -482,21 +632,26 @@ TEST(OverlayPauseWorker, ADriverOfNoneIsNeverEngaged) {
     FakeDrivers d;
     d.choice = choiceFrom("none", "");
     PauseWorker w(d);
-    EXPECT_EQ(Outcome::kLeftRunning, w.handle(req(Kind::kPause, "com.app")).what);
+    EXPECT_EQ(Outcome::kLeftRunning, w.handle(pauseReq(pkg("com.app"))).what);
     EXPECT_EQ(d.calls, (std::vector<std::string>{"choice com.app"}));
     d.choice = choiceFrom("sigstop", "");
-    d.engages[Driver::kSigStop] = false;   // no process
-    EXPECT_EQ(Outcome::kLeftRunning, w.handle(req(Kind::kPause, "com.app")).what);
+    d.engages[Driver::kSigStop] = Sent::kFailed;   // no process
+    EXPECT_EQ(Outcome::kLeftRunning, w.handle(pauseReq(pkg("com.app"))).what);
     EXPECT_FALSE(w.held());
 }
 
-TEST(OverlayPauseWorker, RetroArchCmdIsNotReArmed) {
+TEST(OverlayPauseWorker, RetroArchCmdAndAppCtlAreNotReArmed) {
     FakeDrivers d;
     d.choice = choiceFrom("retroarch_cmd", "lifecycle");
     PauseWorker w(d);
-    w.handle(req(Kind::kPause, "com.retroarch"));
+    w.handle(pauseReq(pkg("com.retroarch")));
     EXPECT_TRUE(w.held());
     EXPECT_FALSE(w.rearmDue());
+    FakeDrivers d2;
+    PauseWorker w2(d2);
+    w2.handle(pauseReq(pkg("com.game")));
+    EXPECT_EQ(Driver::kAppCtl, w2.driver());
+    EXPECT_FALSE(w2.rearmDue());
 }
 
 TEST(OverlayPauseWorker, AbandonUndoesInTheOrderTheExitNeeds) {
@@ -509,29 +664,34 @@ TEST(OverlayPauseWorker, AbandonUndoesInTheOrderTheExitNeeds) {
     };
     const Row rows[] = {
         // The exit key reaches only the focused window: the activity goes, the game is in front.
-        {"lifecycle, exit key", "lifecycle", true, false, {"undo lifecycle", "front g", "forget"}, Outcome::kLeftForClose},
+        {"lifecycle, exit key", "lifecycle", true, false, {"undo lifecycle g", "front g", "forget lifecycle"}, Outcome::kLeftForClose},
         // Force-stopped paused: the activity is cleared once the game has gone.
-        {"lifecycle, force-stop", "lifecycle", false, false, {"gone g", "undo lifecycle", "forget"}, Outcome::kLeftForClose},
+        {"lifecycle, force-stop", "lifecycle", false, false, {"gone g", "undo lifecycle g", "forget lifecycle"}, Outcome::kLeftForClose},
         // A stopped process reads no key: continued first; after a force-stop, continued after.
-        {"sigstop, exit key", "sigstop", true, false, {"undo sigstop", "forget"}, Outcome::kLeftForClose},
-        {"sigstop, force-stop", "sigstop", false, false, {"gone g", "undo sigstop", "forget"}, Outcome::kLeftForClose},
+        {"sigstop, exit key", "sigstop", true, false, {"undo sigstop g", "forget sigstop"}, Outcome::kLeftForClose},
+        {"sigstop, force-stop", "sigstop", false, false, {"gone g", "undo sigstop g", "forget sigstop"}, Outcome::kLeftForClose},
+        // A frozen app reads no key either: thawed, and the answer waited for, before the key
+        // (nano-144's resume-and-wait); after a force-stop, thawed once it has gone.
+        {"appctl, exit key", "appctl", true, false, {"undo appctl g", "forget appctl"}, Outcome::kLeftForClose},
+        {"appctl, force-stop", "appctl", false, false, {"gone g", "undo appctl g", "forget appctl"}, Outcome::kLeftForClose},
         // RetroArch quits paused: never toggled back.
-        {"retroarch_cmd, exit key", "retroarch_cmd", true, false, {"forget"}, Outcome::kLeftForClose},
+        {"retroarch_cmd, exit key", "retroarch_cmd", true, false, {"forget retroarch_cmd"}, Outcome::kLeftForClose},
         // Kept running under the next app: undone as a menu close does, and in front before it starts.
-        {"lifecycle, kept", "lifecycle", false, true, {"undo lifecycle", "front g", "forget"}, Outcome::kResumedKept},
-        {"retroarch_cmd, kept", "retroarch_cmd", false, true, {"undo retroarch_cmd", "forget"}, Outcome::kResumedKept},
+        {"lifecycle, kept", "lifecycle", false, true, {"undo lifecycle g", "front g", "forget lifecycle"}, Outcome::kResumedKept},
+        {"retroarch_cmd, kept", "retroarch_cmd", false, true, {"undo retroarch_cmd g", "forget retroarch_cmd"}, Outcome::kResumedKept},
+        {"appctl, kept", "appctl", false, true, {"undo appctl g", "forget appctl"}, Outcome::kResumedKept},
     };
     for (const Row& r : rows) {
         FakeDrivers d;
         d.choice = choiceFrom(r.driver, "");
         PauseWorker w(d);
-        w.handle(req(Kind::kPause, "g"));
+        w.handle(pauseReq(pkg("g")));
         ASSERT_TRUE(w.held()) << r.name;
         d.calls.clear();
-        const Outcome o = w.handle(req(Kind::kAbandon, "", r.exitKey, r.kept));
+        const Outcome o = w.handle(req(Kind::kAbandon, r.exitKey, r.kept));
         EXPECT_EQ(r.calls, d.calls) << r.name;
         EXPECT_EQ(r.what, o.what) << r.name;
-        EXPECT_EQ("g", o.package) << r.name;
+        EXPECT_EQ("g", o.target.pkg) << r.name;
         EXPECT_FALSE(w.held()) << r.name;
     }
 }
@@ -540,12 +700,12 @@ TEST(OverlayPauseWorker, ResumeUndoesAndForgets) {
     FakeDrivers d;
     d.choice = choiceFrom("lifecycle", "");
     PauseWorker w(d);
-    w.handle(req(Kind::kPause, "g"));
+    w.handle(pauseReq(pkg("g")));
     d.calls.clear();
     const Outcome o = w.handle(req(Kind::kResume));
     EXPECT_EQ(Outcome::kResumed, o.what);
     EXPECT_EQ(Driver::kLifecycle, o.driver);
-    EXPECT_EQ(d.calls, (std::vector<std::string>{"undo lifecycle", "forget"}));   // no wait: nothing starts over it
+    EXPECT_EQ(d.calls, (std::vector<std::string>{"undo lifecycle g", "forget lifecycle"}));   // no wait: nothing starts over it
     EXPECT_FALSE(w.rearmDue());
 }
 
@@ -554,4 +714,207 @@ TEST(OverlayPauseWorker, RecoverReadsTheRecord) {
     PauseWorker w(d);
     EXPECT_EQ(Outcome::kRecovered, w.handle(req(Kind::kRecover)).what);
     EXPECT_EQ(d.calls, (std::vector<std::string>{"recover"}));
+}
+
+// ---- nano-144's request rules (its RequestQueue's tests, W34-1) ----
+
+TEST(OverlayPauseWorker, RepeatedRaisesDoNotDoubleSuspend) {
+    FakeDrivers d;
+    PauseWorker w(d);
+    w.handle(pauseReq(pkg("a.b")));
+    d.calls.clear();
+    EXPECT_EQ(Outcome::kNothing, w.handle(pauseReq(pkg("a.b"))).what);   // already held
+    EXPECT_TRUE(d.calls.empty());
+}
+
+TEST(OverlayPauseWorker, AResumeOfARunningAppSendsNothing) {
+    FakeDrivers d;
+    PauseWorker w(d);
+    EXPECT_EQ(Outcome::kNothing, w.handle(req(Kind::kResume)).what);
+    EXPECT_TRUE(d.calls.empty());
+}
+
+TEST(OverlayPauseWorker, ASuspendWithNoAnswerStillGetsItsResume) {
+    // system_server did not answer the suspend in time: the call may still land, so the app counts as
+    // held and the resume that dismissing the menu makes is sent, not dropped.
+    FakeDrivers d;
+    d.engages[Driver::kAppCtl] = Sent::kUnknown;
+    PauseWorker w(d);
+    EXPECT_EQ(Outcome::kPaused, w.handle(pauseReq(pkg("a.b"))).what);
+    EXPECT_TRUE(w.held());
+    d.calls.clear();
+    // A resume with no answer leaves it counted as frozen: the next hide tries again.
+    d.undos[Driver::kAppCtl] = Sent::kUnknown;
+    EXPECT_EQ(Outcome::kStillPaused, w.handle(req(Kind::kResume)).what);
+    EXPECT_TRUE(w.held());
+    EXPECT_EQ(Outcome::kNothing, w.handle(pauseReq(pkg("a.b"))).what);   // the next raise: no second suspend
+    d.undos[Driver::kAppCtl] = Sent::kOk;
+    EXPECT_EQ(Outcome::kResumed, w.handle(req(Kind::kResume)).what);
+    EXPECT_FALSE(w.held());
+    EXPECT_EQ(d.calls, (std::vector<std::string>{"undo appctl a.b", "undo appctl a.b", "forget appctl"}));
+}
+
+TEST(OverlayPauseWorker, AFailedSuspendLeavesItRunningAndAFailedResumeLeavesItFrozen) {
+    FakeDrivers d;
+    d.engages[Driver::kAppCtl] = Sent::kFailed;   // a definite refusal: the fallback (none) holds nothing
+    PauseWorker w(d);
+    EXPECT_EQ(Outcome::kLeftRunning, w.handle(pauseReq(pkg("a.b"))).what);
+    EXPECT_FALSE(w.held());
+    d.calls.clear();
+    EXPECT_EQ(Outcome::kNothing, w.handle(req(Kind::kResume)).what);   // no resume follows
+    EXPECT_TRUE(d.calls.empty());
+    d.engages[Driver::kAppCtl] = Sent::kOk;   // the next raise tries again
+    EXPECT_EQ(Outcome::kPaused, w.handle(pauseReq(pkg("a.b"))).what);
+    d.undos[Driver::kAppCtl] = Sent::kFailed;
+    EXPECT_EQ(Outcome::kStillPaused, w.handle(req(Kind::kResume)).what);
+    EXPECT_TRUE(w.held());                    // and the next hide tries again
+}
+
+TEST(OverlayPauseWorker, CloseKillsFrozenWithoutAThawFirst) {
+    FakeDrivers d;
+    PauseWorker w(d);
+    w.handle(pauseReq(pkg("a.b")));
+    d.calls.clear();
+    EXPECT_EQ(Outcome::kClosed, w.handle(closeReq(pkg("a.b"))).what);
+    EXPECT_EQ(d.calls, (std::vector<std::string>{"close a.b", "forget appctl"}));
+    EXPECT_FALSE(w.held());
+    // The abandon(false) after the close finds nothing to thaw, and the hide nothing to resume.
+    d.calls.clear();
+    EXPECT_EQ(Outcome::kNothing, w.handle(req(Kind::kAbandon)).what);
+    EXPECT_EQ(Outcome::kNothing, w.handle(req(Kind::kResume)).what);
+    EXPECT_TRUE(d.calls.empty());
+    // A new run of the same app is suspended again under the next raise.
+    EXPECT_EQ(Outcome::kPaused, w.handle(pauseReq(pkg("a.b"))).what);
+}
+
+TEST(OverlayPauseWorker, ASuspendWithNoAnswerBeforeACloseDoesNotCount) {
+    // nano-144: a suspend still on the wire when the app is closed does not count once it returns:
+    // the close ends it, and the next run's suspend is sent as usual.
+    FakeDrivers d;
+    d.engages[Driver::kAppCtl] = Sent::kUnknown;
+    PauseWorker w(d);
+    w.handle(pauseReq(pkg("a.b")));
+    w.handle(closeReq(pkg("a.b")));
+    EXPECT_FALSE(w.held());
+    d.engages[Driver::kAppCtl] = Sent::kOk;
+    EXPECT_EQ(Outcome::kPaused, w.handle(pauseReq(pkg("a.b"))).what);
+}
+
+TEST(OverlayPauseWorker, ANativeSessionIsFrozenByPidWhateverTheProfile) {
+    // drastic-nano has no package: only appctl (its cgroup) can hold it, and no profile is looked up.
+    FakeDrivers d;
+    d.choice = choiceFrom("lifecycle", "");
+    PauseWorker w(d);
+    EXPECT_TRUE(pid(1234).native());
+    EXPECT_FALSE(pkg("a.b").native());
+    EXPECT_FALSE(Target().valid());
+    EXPECT_EQ(Outcome::kNothing, w.handle(pauseReq(Target())).what);   // nothing to pause
+    EXPECT_EQ(Outcome::kPaused, w.handle(pauseReq(pid(1234))).what);
+    EXPECT_EQ(Driver::kAppCtl, w.menuDriver());
+    EXPECT_EQ(1234, w.target().pid);
+    w.handle(closeReq(pid(1234)));
+    EXPECT_EQ(d.calls, (std::vector<std::string>{"engage appctl pid1234", "close pid1234", "forget appctl"}));
+}
+
+TEST(OverlayPauseWorker, ARaiseOverAnotherAppLetsTheEarlierHoldGo) {
+    // A resume with no answer left a.b held; the next raise is over c.d: a.b's resume is tried once
+    // more and forgotten, and c.d is suspended.
+    FakeDrivers d;
+    PauseWorker w(d);
+    w.handle(pauseReq(pkg("a.b")));
+    d.undos[Driver::kAppCtl] = Sent::kUnknown;
+    w.handle(req(Kind::kResume));
+    d.calls.clear();
+    d.undos.clear();
+    EXPECT_EQ(Outcome::kPaused, w.handle(pauseReq(pkg("c.d"))).what);
+    EXPECT_EQ(d.calls, (std::vector<std::string>{"undo appctl a.b", "forget appctl", "choice c.d", "engage appctl c.d"}));
+    EXPECT_EQ("c.d", w.target().pkg);
+}
+
+TEST(OverlayPauseWorker, LetRunThawsOnlyAFreeze) {
+    // Before an action the app must run for: an appctl freeze is thawed and forgotten, so the hide
+    // that follows sends nothing (nano-144's overlayEnsureAppRunning).
+    FakeDrivers d;
+    PauseWorker w(d);
+    w.handle(pauseReq(pkg("g")));
+    d.calls.clear();
+    EXPECT_EQ(Outcome::kLetRun, w.handle(req(Kind::kLetRun)).what);
+    EXPECT_EQ(d.calls, (std::vector<std::string>{"undo appctl g", "forget appctl"}));
+    EXPECT_FALSE(w.held());
+    d.calls.clear();
+    EXPECT_EQ(Outcome::kNothing, w.handle(req(Kind::kResume)).what);
+    EXPECT_TRUE(d.calls.empty());
+    // The other drivers leave the app able to act: nothing is undone, and the hold stays.
+    FakeDrivers l;
+    l.choice = choiceFrom("lifecycle", "");
+    PauseWorker wl(l);
+    wl.handle(pauseReq(pkg("g")));
+    l.calls.clear();
+    EXPECT_EQ(Outcome::kNothing, wl.handle(req(Kind::kLetRun)).what);
+    EXPECT_TRUE(l.calls.empty());
+    EXPECT_TRUE(wl.held());
+}
+
+// ---- the menu's hold and the clock's ----
+
+TEST(OverlayPauseWorker, TheClockPausesThroughTheActivityNeverAFreeze) {
+    // Freeze App Under Clock alone (nano-144's pspClockFreezeApp): the pause activity, not appctl.
+    FakeDrivers d;
+    d.choice = choiceFrom("appctl", "none");
+    PauseWorker w(d);
+    EXPECT_EQ(Outcome::kPaused, w.handle(pauseReq(pkg("g"), kReasonClock)).what);
+    EXPECT_EQ(Driver::kLifecycle, w.clockDriver());
+    EXPECT_EQ(Driver::kNone, w.menuDriver());
+    EXPECT_TRUE(w.rearmDue());
+    w.handle(req(Kind::kResume));
+    EXPECT_EQ(d.calls, (std::vector<std::string>{"choice g", "engage lifecycle g", "undo lifecycle g", "forget lifecycle"}));
+}
+
+TEST(OverlayPauseWorker, TheClockStandsAsideWhileTheMenuFreezesTheGame) {
+    // The clock opened from the Quick Menu with Freeze App Under Clock: the app is frozen already and
+    // cannot run onPause, so the activity is not started; the clock's close then undoes nothing.
+    FakeDrivers d;
+    PauseWorker w(d);
+    w.handle(pauseReq(pkg("g"), kReasonMenu));
+    d.calls.clear();
+    EXPECT_EQ(Outcome::kNothing, w.handle(pauseReq(pkg("g"), kReasonMenu | kReasonClock)).what);
+    EXPECT_EQ(Outcome::kNothing, w.handle(pauseReq(pkg("g"), kReasonMenu)).what);   // the clock goes
+    EXPECT_TRUE(d.calls.empty());
+    EXPECT_EQ(Driver::kAppCtl, w.menuDriver());
+    EXPECT_EQ(Driver::kNone, w.clockDriver());
+}
+
+TEST(OverlayPauseWorker, TheMenuOnTheClocksLayerFreezesTooAndTheClocksCloseFinishesItsActivity) {
+    // nano-144: the standalone clock holds the game through the activity; the Quick Menu opened on its
+    // layer during the retract freezes the app as well; the clock's close finishes the activity while
+    // the app stays frozen; the menu's close thaws it.
+    FakeDrivers d;
+    PauseWorker w(d);
+    w.handle(pauseReq(pkg("g"), kReasonClock));
+    w.handle(pauseReq(pkg("g"), kReasonClock | kReasonMenu));
+    EXPECT_EQ(Driver::kLifecycle, w.clockDriver());
+    EXPECT_EQ(Driver::kAppCtl, w.menuDriver());
+    w.handle(pauseReq(pkg("g"), kReasonMenu));
+    EXPECT_EQ(Driver::kNone, w.clockDriver());
+    EXPECT_TRUE(w.held());
+    w.handle(req(Kind::kResume));
+    EXPECT_FALSE(w.held());
+    EXPECT_EQ(d.calls, (std::vector<std::string>{"choice g", "engage lifecycle g", "choice g", "engage appctl g",
+                                                 "undo lifecycle g", "forget lifecycle", "undo appctl g", "forget appctl"}));
+}
+
+TEST(OverlayPauseWorker, TwoHoldsWithOneDriverShareOneEngagement) {
+    // A profile that pauses the menu through the activity too: the clock's hold already started it,
+    // so the menu's does not start it again, and it is finished only when the last hold goes.
+    FakeDrivers d;
+    d.choice = choiceFrom("lifecycle", "");
+    PauseWorker w(d);
+    w.handle(pauseReq(pkg("g"), kReasonClock));
+    w.handle(pauseReq(pkg("g"), kReasonClock | kReasonMenu));
+    w.handle(pauseReq(pkg("g"), kReasonMenu));   // the clock goes: the menu still holds the activity
+    EXPECT_EQ(Driver::kLifecycle, w.menuDriver());
+    w.handle(req(Kind::kAbandon, true));
+    EXPECT_EQ(d.calls, (std::vector<std::string>{"choice g", "engage lifecycle g", "choice g", "undo lifecycle g",
+                                                 "front g", "forget lifecycle"}));
+    EXPECT_FALSE(w.held());
 }

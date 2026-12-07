@@ -14,36 +14,47 @@
  * limitations under the License.
  */
 
-// The firmware's nanoplat::GamePause (NanoPlatform.h; W28-android-pause, OA-69 Q4, OA-71, OA-72):
-// the game pauses while the Quick Menu or the button map is over it. The driver comes from the
-// game's hotkey profile, {"pause": {"driver": ..., "fallback": ...}} (HOTKEYS.md), and its rules are
-// NanoOverlayPause.h's:
+// The firmware's nanoplat::GamePause (NanoPlatform.h; W28-android-pause, W34-1, OA-69 Q4, OA-71,
+// OA-72): the game pauses while an overlay the user summoned is over it (the Quick Menu, Applications,
+// the button map, the power-hold menu), and under the PSP clock's Freeze App Under Clock; Close Game
+// closes it. The driver comes from the game's hotkey profile, {"pause": {"driver": ..., "fallback":
+// ...}} (HOTKEYS.md), and its rules are NanoOverlayPause.h's:
+//   appctl         the default (nano-144's suspend, d3cdd2ab): system_server's thimsy_app_control
+//                  (NanoAppSuspendClient) freezes the app as Android's cached-app freezer does, binder
+//                  first so calls into it fail fast rather than block their callers, then the cgroup v2
+//                  freezer; it pauses the app's playing audio players just before and starts them
+//                  again after the thaw (2b25591a). The drastic-nano session, which has no package,
+//                  is frozen here by its cgroup (else SIGSTOP), recorded first in the frozen marker so
+//                  the overlay's start-up pass and its SIGTERM handler thaw it. A suspend with no
+//                  answer counts as held, so its resume still goes out; every request carries when it
+//                  was made, and the service carries out only the latest per package.
 //   lifecycle      ShaderControl's transparent NanoPauseActivity (singleInstance, its own task) is
 //                  started in front of the game, which gets onPause and loses focus and pauses itself,
 //                  audio included; the game's process stays responsive to binder. Undone by starting
 //                  it again with the "finish" extra. Its own watchdog finishes it 60 s after the last
-//                  start, so the worker starts it again every 30 s while it holds the game. This is
-//                  the path pspClockFreezeApp used, now shared by the clock and the menu.
+//                  start, so the worker starts it again every 30 s while it holds the game. The PSP
+//                  clock's pause: its hold never freezes (overlaypause::clockChoice).
 //   retroarch_cmd  GET_STATUS on RetroArch's command port (127.0.0.1:55355, network_cmd_enable), and
 //                  PAUSE_TOGGLE only when it answers PLAYING; toggled back only if Nano toggled it and
-//                  it is still PAUSED (NanoRetroArchCmd.h). RetroArch keeps its focus, and a game the
-//                  player paused stays paused. No answer (the port is off, as Thimsy ships it): the
-//                  fallback.
+//                  it is still PAUSED (NanoRetroArchCmd.h). No answer (the port is off, as Thimsy ships
+//                  it): the fallback.
 //   sigstop        SIGSTOP of the package's processes, recorded first in NanoMenuOverlay.cpp's frozen
 //                  marker so its SIGTERM handler and its start-up pass continue them. Opt-in only.
 //   none           nothing: the game runs under the menu.
 //
 // Everything that needs no device is shared and host-tested (NanoOverlayPause.h,
-// test/unit/NanoOverlayPause_test.cpp): the queue (PauseQueue: the skipped pause-then-resume, the
-// tickets abandon and resumeKept wait on), the worker's state (PauseWorker: the driver then its
-// fallback, what abandon undoes, when the 30 s re-arm runs), the profile lookup (choiceForPackage)
-// and the respawn record (formatRecord, parseRecord, recoverAction). This file is the Drivers they
-// call (am start, the UDP socket, /proc, kill and file I/O), plus the thread and its mutex.
+// test/unit/NanoOverlayPause_test.cpp): the queue (PauseQueue: the skipped pause-then-resume, a close
+// that goes ahead of what waits, the tickets the blocking calls wait on), the worker's state
+// (PauseWorker: the menu's and the clock's holds, the driver then its fallback, a pause with no answer
+// counted as held, what abandon undoes, when the 30 s re-arm runs), the profile lookup
+// (choiceForPackage) and the respawn record (formatRecord, parseRecord, recoverAction). This file is
+// the Drivers they call (the binder calls, am start, the UDP socket, /proc, kill and file I/O), plus
+// the thread and its mutex.
 //
-// Requests run in order on one worker thread, so the render thread never waits on `am`, and a pause
-// still being sent can never land after the resume that followed it. The PauseWorker and the driver
-// fields below are touched by the worker alone. The platform is never destroyed (NanoPlatform.h), so
-// the detached worker may keep `this`.
+// Requests run in order on one worker thread, so the render thread never waits on binder or `am`, and
+// a pause still being sent can never land after the resume that followed it. The PauseWorker and the
+// driver fields below are touched by the worker alone. The platform is never destroyed
+// (NanoPlatform.h), so the detached worker may keep `this`.
 
 #define LOG_TAG "GammaOSNano"
 
@@ -75,8 +86,10 @@
 #include <utils/SystemClock.h>
 
 #include "GamePause.h"
+#include "NanoAppSuspendClient.h"
 #include "NanoHotkeys.h"
 #include "NanoJson.h"
+#include "NanoLaunch.h"
 #include "NanoOverlayPause.h"
 #include "NanoPlatform.h"
 #include "NanoThreadPriority.h"
@@ -94,6 +107,8 @@ using overlaypause::PauseWorker;
 using overlaypause::RaStatus;
 using overlaypause::Recovery;
 using overlaypause::Request;
+using overlaypause::Sent;
+using overlaypause::Target;
 using overlaypause::kPauseActivity;   // shared, so the overlay's foreground resolve never takes it for the game
 // The respawn record (overlaypause::PauseRecord), written before the worker acts, so a later overlay
 // process undoes it (recover()) if this one dies while it holds the game.
@@ -107,6 +122,8 @@ constexpr int kRearmMs = 30000;      // half of NanoPauseActivity's 60 s watchdo
 constexpr int kFrontWaitMs = 1500;   // the game back in front after the finish, before its exit key
 constexpr int kGoneWaitMs = 3000;    // the closing game's processes ending, before the finish
 constexpr int kAbandonWaitMs = kGoneWaitMs + 3000;   // and the am calls around it
+constexpr int kAppCtlCallMs = 1500;  // one thimsy_app_control call (nano-144's client worker)
+constexpr int kCloseWaitMs = kAppCtlCallMs + 3000;   // a terminate, then a force-stop when it had no answer
 
 // The hotkey profiles' "pause" objects, for overlaypause::choiceForPackage.
 std::vector<overlaypause::ProfilePause> pauseProfiles() {
@@ -245,34 +262,99 @@ std::string readFile(const char* path) {
     return out;
 }
 
+// How thimsy_app_control's status ends a request (nano-144's client): no answer (stuck, or the call
+// failed on the way) is kUnknown, since the call may still land. A resume that found nothing frozen,
+// or lost to a later request, ended this process's suspension all the same.
+Sent appctlSent(uint32_t code, int status) {
+    if (status == nanoappctl::kTimedOut || status == nanoappctl::kTransport) return Sent::kUnknown;
+    if (code == nanoappctl::kSuspend)
+        return status == nanoappctl::kOk || status == nanoappctl::kPartial ? Sent::kOk : Sent::kFailed;
+    if (code == nanoappctl::kResume)
+        return status == nanoappctl::kOk || status == nanoappctl::kNotRunning || status == nanoappctl::kSuperseded
+                       ? Sent::kOk
+                       : Sent::kFailed;
+    return status == nanoappctl::kOk || status == nanoappctl::kNotRunning ? Sent::kOk : Sent::kFailed;
+}
+
+const char* appctlWhat(uint32_t code) {
+    return code == nanoappctl::kSuspend ? "suspend" : code == nanoappctl::kResume ? "resume" : "terminate";
+}
+
+// One thimsy_app_control call for a package, logged as nano-144's client logged it.
+Sent appctlCall(uint32_t code, const std::string& pkg, int64_t madeNs) {
+    const int64_t t0 = uptimeMillis();
+    const int status = nanoappctl::call(code, pkg, kAppCtlCallMs, madeNs);
+    ALOGI("appctl: %s %s: %s (%lld ms)", appctlWhat(code), pkg.c_str(), nanoappctl::statusName(status),
+          (long long)(uptimeMillis() - t0));
+    return appctlSent(code, status);
+}
+
+// A native session's freeze goes in the frozen marker first ("<pid> <its cgroup.freeze>"), so a crash
+// still thaws it (NanoMenuOverlay.cpp's start-up pass and SIGTERM handler).
+void writeNativeMarker(int pid) {
+    const std::string cg = nanoappctl::cgroupPathOf(pid);
+    writeFile(kFrozenMarker, std::to_string(pid) +
+                                 (cg.empty() ? std::string() : " /sys/fs/cgroup" + cg + "/cgroup.freeze") + "\n");
+}
+
 class FirmwareGamePause : public nanoplat::GamePause, private overlaypause::Drivers {
  public:
     FirmwareGamePause() : core_(*this) {}
 
-    void pause(const std::string& package) override { post(request(Kind::kPause, package, false, false)); }
-    void resume() override { post(request(Kind::kResume, std::string(), false, false)); }
-    void abandon(bool exitKey) override { postAndWait(request(Kind::kAbandon, std::string(), exitKey, false)); }
-    // A force-stop is a hard kill: nothing to let through first; abandon(false) after it clears the pause.
+    void pause(const std::string& package, int pid, unsigned reasons) override {
+        Request r = request(Kind::kPause);
+        r.target = target(package, pid);
+        r.reasons = reasons;
+        post(std::move(r));
+    }
+    void resume() override { post(request(Kind::kResume)); }
+    void abandon(bool exitKey) override {
+        Request r = request(Kind::kAbandon);
+        r.exitKey = exitKey;
+        postAndWait(std::move(r), kAbandonWaitMs, "abandon");
+    }
+    // A force-stop and a terminate are hard kills, of a frozen app too: nothing to let through first;
+    // abandon(false) after it clears the pause.
     void stopping() override {}
-    void resumeKept() override { postAndWait(request(Kind::kAbandon, std::string(), false, true)); }
-    void recover() override { post(request(Kind::kRecover, std::string(), false, false)); }
+    void resumeKept() override {
+        Request r = request(Kind::kAbandon);
+        r.keptRunning = true;
+        postAndWait(std::move(r), kAbandonWaitMs, "resumeKept");
+    }
+    bool letRun(int timeoutMs) override { return postAndWait(request(Kind::kLetRun), timeoutMs, "letRun"); }
+    // nano-144: Close Game / Close App asks No / Yes first (D12), opening on No.
+    bool closeAsksFirst() const override { return true; }
+    void closeGame(const std::string& package, int pid) override {
+        Request r = request(Kind::kClose);
+        r.target = target(package, pid);
+        if (!r.target.valid()) return;
+        postAndWait(std::move(r), kCloseWaitMs, "closeGame");
+    }
+    void recover() override { post(request(Kind::kRecover)); }
 
  private:
-    static Request request(Kind kind, const std::string& package, bool exitKey, bool keptRunning) {
+    // Made now: thimsy_app_control orders a package's requests by when they were made.
+    static Request request(Kind kind) {
         Request r;
         r.kind = kind;
-        r.package = package;
-        r.exitKey = exitKey;
-        r.keptRunning = keptRunning;
+        r.madeNs = nanoappctl::requestClockNs();
         return r;
     }
+    static Target target(const std::string& package, int pid) {
+        Target t;
+        t.pkg = package;
+        if (package.empty()) t.pid = pid;
+        return t;
+    }
 
-    // abandon and resumeKept: block until the worker has carried the request out (bounded).
-    void postAndWait(Request r) {
+    // The blocking calls: wait until the worker has carried the request out (bounded); false when it
+    // had not in time.
+    bool postAndWait(Request r, int timeoutMs, const char* what) {
         const uint64_t ticket = post(std::move(r));
         std::unique_lock<std::mutex> lk(mu_);
-        if (!cv_.wait_for(lk, std::chrono::milliseconds(kAbandonWaitMs), [&] { return queue_.done(ticket); }))
-            ALOGW("pause: abandon still running after %d ms", kAbandonWaitMs);
+        if (cv_.wait_for(lk, std::chrono::milliseconds(timeoutMs), [&] { return queue_.done(ticket); })) return true;
+        ALOGW("pause: %s still running after %d ms", what, timeoutMs);
+        return false;
     }
 
     uint64_t post(Request r) {
@@ -312,28 +394,43 @@ class FirmwareGamePause : public nanoplat::GamePause, private overlaypause::Driv
         }
     }
 
+    static std::string name(const Target& t) {
+        return t.native() ? "drastic-nano (pid " + std::to_string(t.pid) + ")" : t.pkg;
+    }
+
     static void report(const Outcome& o) {
         const char* d = overlaypause::driverName(o.driver);
+        const char* hold = o.clock ? "clock" : "menu";
+        const std::string who = name(o.target);
         if (o.fellBack)
-            ALOGW("pause: %s could not hold %s; %s instead", overlaypause::driverName(o.tried), o.package.c_str(), d);
+            ALOGW("pause: %s could not hold %s; %s instead", overlaypause::driverName(o.tried), who.c_str(), d);
         switch (o.what) {
         case Outcome::kNothing:
         case Outcome::kRecovered:
             break;
         case Outcome::kPaused:
-            ALOGI("pause: %s paused (%s)", o.package.c_str(), d);
+            ALOGI("pause: %s paused for the %s (%s)", who.c_str(), hold, d);
             break;
         case Outcome::kLeftRunning:
-            ALOGI("pause: %s left running (%s)", o.package.c_str(), d);
+            ALOGI("pause: %s left running for the %s (%s)", who.c_str(), hold, d);
             break;
         case Outcome::kResumed:
-            ALOGI("pause: %s resumed (%s)", o.package.c_str(), d);
+            ALOGI("pause: %s resumed (%s)", who.c_str(), d);
+            break;
+        case Outcome::kStillPaused:
+            ALOGW("pause: %s not resumed (%s); the next hide tries again", who.c_str(), d);
             break;
         case Outcome::kLeftForClose:
-            ALOGI("pause: %s left paused for its close (%s, exit key %d)", o.package.c_str(), d, o.exitKey ? 1 : 0);
+            ALOGI("pause: %s left paused for its close (%s, exit key %d)", who.c_str(), d, o.exitKey ? 1 : 0);
             break;
         case Outcome::kResumedKept:
-            ALOGI("pause: %s resumed, kept running under the next app (%s)", o.package.c_str(), d);
+            ALOGI("pause: %s resumed, kept running under the next app (%s)", who.c_str(), d);
+            break;
+        case Outcome::kLetRun:
+            ALOGI("pause: %s resumed before acting on it (%s)", who.c_str(), d);
+            break;
+        case Outcome::kClosed:
+            ALOGI("pause: %s closed", who.c_str());
             break;
         }
     }
@@ -342,44 +439,60 @@ class FirmwareGamePause : public nanoplat::GamePause, private overlaypause::Driv
 
     Choice choiceFor(const std::string& pkg) override { return overlaypause::choiceForPackage(pauseProfiles(), pkg); }
 
-    bool engage(Driver d, const std::string& pkg) override {
+    Sent engage(Driver d, const Target& t, int64_t madeNs) override {
         switch (d) {
+        case Driver::kAppCtl:
+            if (t.native()) {
+                writeNativeMarker(t.pid);   // before the freeze: a crash right after it still thaws it
+                const bool ok = nanoappctl::freezeNative(t.pid, true);
+                ALOGI("appctl: suspend native pid %d: %s", t.pid, ok ? "ok" : "failed");
+                if (!ok) unlink(kFrozenMarker);
+                return ok ? Sent::kOk : Sent::kFailed;
+            }
+            return appctlCall(nanoappctl::kSuspend, t.pkg, madeNs);
         case Driver::kLifecycle:
-            record(d, false, pkg);   // before the start: a crash right after it is still undone
-            if (startPauseActivity(false)) return true;
+            record(d, false, t.pkg);   // before the start: a crash right after it is still undone
+            if (startPauseActivity(false)) return Sent::kOk;
             unlink(kPausedMarker);
-            return false;
+            return Sent::kFailed;
         case Driver::kRetroArchCmd: {
             const RaStatus s = retroArchStatus();
-            if (s == RaStatus::kNoAnswer) return false;
+            if (s == RaStatus::kNoAnswer) return Sent::kFailed;
             toggled_ = false;
             if (overlaypause::raToggleAtPause(s)) {
-                record(d, true, pkg);
+                record(d, true, t.pkg);
                 toggled_ = retroArchSend("PAUSE_TOGGLE");
                 if (!toggled_) unlink(kPausedMarker);
             } else {
                 ALOGI("pause: RetroArch was not playing (%s); left as it is",
                       s == RaStatus::kPaused ? "paused" : "no content");
             }
-            return true;
+            return Sent::kOk;
         }
         case Driver::kSigStop: {
-            stopped_ = pidsOf(pkg);
-            if (stopped_.empty()) return false;
+            stopped_ = pidsOf(t.pkg);
+            if (stopped_.empty()) return Sent::kFailed;
             std::string pids;
             for (int pid : stopped_) pids += std::to_string(pid) + "\n";
             writeFile(kFrozenMarker, pids);   // before the signals, as overlaySignalPackage does
             for (int pid : stopped_) kill(pid, SIGSTOP);
-            return true;
+            return Sent::kOk;
         }
         case Driver::kNone:
-            return true;
+            return Sent::kOk;
         }
-        return false;
+        return Sent::kFailed;
     }
 
-    void undo(Driver d) override {
+    Sent undo(Driver d, const Target& t, int64_t madeNs) override {
         switch (d) {
+        case Driver::kAppCtl:
+            if (t.native()) {
+                const bool ok = nanoappctl::freezeNative(t.pid, false);
+                ALOGI("appctl: resume native pid %d: %s", t.pid, ok ? "ok" : "failed");
+                return ok ? Sent::kOk : Sent::kFailed;
+            }
+            return appctlCall(nanoappctl::kResume, t.pkg, madeNs);
         case Driver::kLifecycle:
             startPauseActivity(true);
             break;
@@ -393,6 +506,7 @@ class FirmwareGamePause : public nanoplat::GamePause, private overlaypause::Driv
         case Driver::kNone:
             break;
         }
+        return Sent::kOk;
     }
 
     // Until ActivityManager reports the package's activity resumed again (it has focus, so an exit
@@ -411,19 +525,67 @@ class FirmwareGamePause : public nanoplat::GamePause, private overlaypause::Driv
         }
     }
 
-    void waitGone(const std::string& pkg) override {
+    void waitGone(const Target& t) override {
         const int64_t until = uptimeMillis() + kGoneWaitMs;
-        while (!pidsOf(pkg).empty() && uptimeMillis() < until) usleep(50000);
+        if (t.native()) {
+            while (kill(t.pid, 0) == 0 && uptimeMillis() < until) usleep(50000);
+            return;
+        }
+        while (!pidsOf(t.pkg).empty() && uptimeMillis() < until) usleep(50000);
     }
 
-    void forget() override {
-        toggled_ = false;
-        stopped_.clear();
-        unlink(kPausedMarker);
+    // Close Game / Close App (nano-144, PLAN.md 2.3): terminated while still frozen; a frozen or hung
+    // app dies the same. Only when the service gave no answer does `am force-stop` follow: an explicit
+    // refusal is final.
+    void close(const Target& t, int64_t madeNs) override {
+        if (t.native()) {
+            // drastic-nano's own exit path tidies its session up when the process ends.
+            nanoappctl::freezeNative(t.pid, false);
+            const bool ok = kill(t.pid, SIGKILL) == 0;
+            unlink(kFrozenMarker);
+            ALOGI("appctl: terminate native pid %d: %s", t.pid, ok ? "ok" : "failed");
+            return;
+        }
+        if (t.pkg.empty()) return;
+        const int64_t t0 = uptimeMillis();
+        const int st = nanoappctl::call(nanoappctl::kTerminate, t.pkg, kAppCtlCallMs, madeNs);
+        ALOGI("appctl: terminate %s: %s (%lld ms)", t.pkg.c_str(), nanoappctl::statusName(st),
+              (long long)(uptimeMillis() - t0));
+        if (nanoappctl::closeFallbackAllowed(st)) {
+            ALOGW("overlay: thimsy_app_control close of %s: %s, force-stopping", t.pkg.c_str(),
+                  nanoappctl::statusName(st));
+            const std::string cmd = "am force-stop " + nanolaunch::shellQuote(t.pkg) + " 2>/dev/null";
+            system(cmd.c_str());
+        } else if (st != nanoappctl::kOk) {
+            ALOGW("overlay: thimsy_app_control close of %s: %s: not closed", t.pkg.c_str(),
+                  nanoappctl::statusName(st));
+        }
+    }
+
+    void forget(Driver d) override {
+        switch (d) {
+        case Driver::kAppCtl:
+            unlink(kFrozenMarker);   // a native session's; the service keeps a package's own state
+            break;
+        case Driver::kLifecycle:
+            unlink(kPausedMarker);
+            break;
+        case Driver::kRetroArchCmd:
+            toggled_ = false;
+            unlink(kPausedMarker);
+            break;
+        case Driver::kSigStop:
+            stopped_.clear();
+            break;
+        case Driver::kNone:
+            break;
+        }
     }
 
     // A pause an earlier overlay process left: the activity still in front, or RetroArch still
-    // toggled (overlaypause::recoverAction).
+    // toggled (overlaypause::recoverAction). A frozen native session is the frozen marker's, thawed by
+    // the overlay's start-up pass before this runs; a package's freeze is resumed by system_server when
+    // the process that asked for it dies.
     void recoverRecord() override {
         const std::string text = readFile(kPausedMarker);
         unlink(kPausedMarker);

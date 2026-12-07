@@ -62,7 +62,6 @@ NanoScreenChoice_test	-	-
 NanoScummvmList_test	NanoScummvmList.cpp	-
 NanoSdAdopt_test	NanoJson.cpp NanoSdAdopt.cpp	-
 NanoStorageUse_test	-	-
-NanoSuspendPlan_test	-	-
 NanoSystemsHeal_test	NanoJson.cpp NanoEsdeSystemName.cpp NanoSystemsHeal.cpp	-
 NanoTextWrap_test	NanoTextWrap.cpp	-
 NanoTouch_test	NanoTouch.cpp	-

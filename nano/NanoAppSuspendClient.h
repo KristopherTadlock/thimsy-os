@@ -17,12 +17,14 @@
 // Nano's side of thimsy_app_control (PLAN.md section 1): the overlay and nano-rescue suspend, resume
 // and close the app with focus through system_server (com.android.server.am.ThimsyAppControlService),
 // which freezes it the way Android's cached-app freezer does (binder, then cgroup v2). A drastic-nano
-// session has no package: it is frozen here directly, through its cgroup v2 freezer.
+// session has no package: it is frozen here directly, through its cgroup v2 freezer. Android only:
+// the firmware's GamePause (platform/firmware/GamePause.cpp, its `appctl` driver) and nano-rescue
+// call it; the Linux and host builds never compile it (nano/build/sources.txt [firmware], W34-1).
 //
 // Calls are bounded: a binder call runs on a helper thread and the caller waits at most timeoutMs, so
-// a stuck system_server never stalls the overlay's render thread or nano-rescue. The overlay sends its
-// requests through Client, one worker in order (NanoSuspendPlan.h's RequestQueue), so a resume never
-// lands before the suspend it follows.
+// a stuck system_server never stalls the overlay's pause worker or nano-rescue. The overlay sends its
+// requests from one worker in order (the firmware GamePause's, NanoOverlayPause.h's PauseQueue), so a
+// resume never lands before the suspend it follows.
 //
 // A call the caller stopped waiting for is not cancelled (binder cannot): it may still run when
 // system_server gets to it. So every suspend, resume and close carries when it was made
@@ -32,13 +34,10 @@
 #pragma once
 
 #include <binder/IBinder.h>
+#include <stdint.h>
+#include <sys/types.h>
 
-#include <condition_variable>
-#include <mutex>
 #include <string>
-#include <thread>
-
-#include "NanoSuspendPlan.h"
 
 namespace android {
 namespace nanoappctl {
@@ -98,33 +97,6 @@ bool freezeNative(int pid, bool freeze);
 // The cgroup v2 path of pid ("/uid_0/pid_123"), empty when it has none. procRoot and the cgroup root
 // are parameters for the host tests.
 std::string cgroupPathOf(int pid, const std::string& procRoot = "/proc");
-
-// The overlay's ordered sender.
-class Client {
-public:
-    static Client& get();
-
-    void suspend(const nanosuspend::Target& t);
-    void resume(const nanosuspend::Target& t);
-    void terminate(const nanosuspend::Target& t);
-    // Resume and wait (at most timeoutMs) until it was sent: before an action the app must run for.
-    bool resumeAndWait(const nanosuspend::Target& t, int timeoutMs);
-    bool suspended(const nanosuspend::Target& t);
-    // t is being closed outside the queue (nanosuspend::RequestQueue::forget).
-    void forget(const nanosuspend::Target& t);
-    // Everything this process suspended (for a resume on the way out).
-    void resumeAll();
-
-private:
-    Client() = default;
-    void push(nanosuspend::Op op, const nanosuspend::Target& t);
-    void worker();
-
-    std::mutex mMutex;
-    std::condition_variable mCv;
-    nanosuspend::RequestQueue mQueue;
-    bool mWorker = false;
-};
 
 }  // namespace nanoappctl
 }  // namespace android

@@ -119,18 +119,17 @@
   },
   "NanoAppSuspendClient.cpp": {
    "includes": [
+    "android:binder/Binder.h",
+    "android:binder/Parcel.h",
     "nano:NanoAppSuspendClient.h",
     "shim:compat/include/utils/Log.h",
-    "stub:compat/stubs/include/binder/Binder.h",
     "stub:compat/stubs/include/binder/IPCThreadState.h",
     "stub:compat/stubs/include/binder/IServiceManager.h",
-    "stub:compat/stubs/include/binder/Parcel.h",
     "stub:compat/stubs/include/utils/String16.h"
    ]
   },
   "NanoAppSuspendClient.h": {
    "includes": [
-    "nano:NanoSuspendPlan.h",
     "stub:compat/stubs/include/binder/IBinder.h"
    ]
   },
@@ -618,7 +617,6 @@
     "nano:NanoScrapePlan.h",
     "nano:NanoScrapeQueue.h",
     "nano:NanoScraper.h",
-    "nano:NanoSuspendPlan.h",
     "nano:NanoSyncthing.h",
     "nano:NanoSystemsHeal.h",
     "nano:NanoThreadPriority.h",
@@ -939,7 +937,6 @@
   "NanoMenuOverlay.cpp": {
    "includes": [
     "nano:NanoAbxy.h",
-    "nano:NanoAppSuspendClient.h",
     "nano:NanoCloseLabel.h",
     "nano:NanoDeviceKeys.h",
     "nano:NanoDisplayTargetSf.h",
@@ -959,7 +956,6 @@
     "nano:NanoRescueShm.h",
     "nano:NanoScreenChoice.h",
     "nano:NanoSdMove.h",
-    "nano:NanoSuspendPlan.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/sys/system_properties.h",
     "shim:compat/include/utils/Log.h",
@@ -1522,6 +1518,7 @@
   },
   "NanoOverlayPause.h": {
    "includes": [
+    "nano:NanoFocus.h",
     "nano:NanoPackageMatch.h",
     "nano:NanoRetroArchCmd.h"
    ]
@@ -1678,11 +1675,6 @@
   "NanoSdMove.h": {
    "includes": [
     "nano:NanoAppFiles.h"
-   ]
-  },
-  "NanoSuspendPlan.h": {
-   "includes": [
-    "nano:NanoFocus.h"
    ]
   },
   "NanoSyncthing.cpp": {
@@ -2019,8 +2011,10 @@
   },
   "platform/firmware/GamePause.cpp": {
    "includes": [
+    "nano:NanoAppSuspendClient.h",
     "nano:NanoHotkeys.h",
     "nano:NanoJson.h",
+    "nano:NanoLaunch.h",
     "nano:NanoOverlayPause.h",
     "nano:NanoPlatform.h",
     "nano:NanoThreadPriority.h",
@@ -3926,12 +3920,6 @@
     "nano:NanoStorageUse.h"
    ]
   },
-  "test/unit/NanoSuspendPlan_test.cpp": {
-   "includes": [
-    "gtest:gtest/gtest.h",
-    "nano:NanoSuspendPlan.h"
-   ]
-  },
   "test/unit/NanoSystemsHeal_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -4114,12 +4102,14 @@
     "nano-rescue"
    ],
    "needs": {
-    "stub": [
+    "android": [
      "binder/Binder.h",
+     "binder/Parcel.h"
+    ],
+    "stub": [
      "binder/IBinder.h",
      "binder/IPCThreadState.h",
      "binder/IServiceManager.h",
-     "binder/Parcel.h",
      "utils/String16.h"
     ]
    }
@@ -6307,7 +6297,11 @@
    "modules": [
     "gammaos-nano"
    ],
-   "needs": {}
+   "needs": {
+    "stub": [
+     "binder/IBinder.h"
+    ]
+   }
   },
   "platform/firmware/InputPolicy.cpp": {
    "modules": [
@@ -7036,12 +7030,6 @@
    ],
    "needs": {}
   },
-  "test/unit/NanoSuspendPlan_test.cpp": {
-   "modules": [
-    "gammaos_nano_unit_tests"
-   ],
-   "needs": {}
-  },
   "test/unit/NanoSystemsHeal_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
@@ -7191,7 +7179,6 @@
    "NanoSystemsHeal.cpp": "",
    "NanoHotkeys.cpp": "",
    "NanoDeviceKeys.cpp": "",
-   "NanoAppSuspendClient.cpp": "",
    "NanoButtonMap.cpp": "",
    "NanoButtonMapReaders.cpp": "",
    "NanoButtonMapArcade.cpp": "",
@@ -7229,6 +7216,7 @@
    "NanoBootChime.cpp": "the boot chime plays through tinyalsa on the Android audio HAL's card; Linux boot sound is not v1's",
    "NanoMenuDrasticPark.cpp": "parks drastic-nano, the DS player (not on Linux v1)",
    "NanoBtStable.cpp": "a workaround for Android's Bluetooth stack (its services and settings)",
+   "NanoAppSuspendClient.cpp": "thimsy_app_control's binder client: the firmware GamePause's appctl driver and nano-rescue call it; Linux pauses through the stage and the hook's gate (W34-1)",
    "LibretroRunner.cpp": "the in-process libretro runner, until plan Phase 5",
    "FakeJNI.cpp": "reaches jni.h (not stubbed: the JNI shim of drastic-nano's runner (the DS player, not on Linux v1) and main.cpp's)",
    "DrasticRunner.cpp": "reaches jni.h (not stubbed: the JNI shim of drastic-nano's runner (the DS player, not on Linux v1) and main.cpp's)",

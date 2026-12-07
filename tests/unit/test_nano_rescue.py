@@ -20,14 +20,17 @@ from tests.unit import test_screen_arrangement as arrangement
 NANO = units.NANO
 PATCH = units.PATCH
 # Every header of the rescue modules: each program gets them all (they include one another).
-HEADERS = ("NanoFocus.h", "NanoCloseLabel.h", "NanoConfirm.h", "NanoSuspendPlan.h", "NanoRescueShm.h",
-           "NanoGpuStall.h", "NanoRescueMenu.h", "NanoRescueInput.h", "NanoCpuRaster.h", "NanoBitmapFont.h",
-           "NanoRescueCore.h", "NanoRescueAsyncSurface.h", "NanoRescueProcs.h")
+# NanoOverlayPause.h holds nano-144's suspend plan and request rules since W34-1 (NanoSuspendPlan.h, folded
+# into the shared pause: the firmware GamePause's appctl driver).
+HEADERS = ("NanoFocus.h", "NanoCloseLabel.h", "NanoConfirm.h", "NanoOverlayPause.h", "NanoPackageMatch.h",
+           "NanoRetroArchCmd.h", "NanoRescueShm.h", "NanoGpuStall.h", "NanoRescueMenu.h", "NanoRescueInput.h",
+           "NanoCpuRaster.h", "NanoBitmapFont.h", "NanoRescueCore.h", "NanoRescueAsyncSurface.h",
+           "NanoRescueProcs.h")
 PROGRAMS = {
     "focus": ((), "test/unit/NanoFocus_test.cpp"),
     "closelabel": ((), "test/unit/NanoCloseLabel_test.cpp"),
     "confirm": ((), "test/unit/NanoConfirm_test.cpp"),
-    "suspendplan": ((), "test/unit/NanoSuspendPlan_test.cpp"),
+    "overlaypause": ((), "test/unit/NanoOverlayPause_test.cpp"),
     "rescueshm": ((), "test/unit/NanoRescueShm_test.cpp"),
     "gpustall": ((), "test/unit/NanoGpuStall_test.cpp"),
     "rescuemenu": ((), "test/unit/NanoRescueMenu_test.cpp"),
@@ -79,11 +82,13 @@ class Programs(util.TestCase):
         self.run_program("confirm")
 
     def test_suspend_plan(self):
-        """Which raises suspend, and the requests' order (a resume never overtakes its suspend)."""
-        self.expect_passed(self.run_program("suspendplan"), "SuspendPlan.OnlySummonedRaisesOverAnAppSuspend",
-                           "SuspendPlan.AResumeCanNeverOvertakeItsSuspend",
-                           "SuspendPlan.CloseKillsFrozenWithoutAThawFirst",
-                           "SuspendPlan.ASuspendWithNoAnswerStillGetsItsResume")
+        """Which raises suspend, and the requests' order (a resume never overtakes its suspend): nano-144's
+        suspend plan, folded into the shared pause (NanoOverlayPause.h) at W34-1."""
+        self.expect_passed(self.run_program("overlaypause"), "OverlayPauseRaise.OnlySummonedRaisesOverAnAppHold",
+                           "OverlayPauseQueue.AResumeCanNeverOvertakeItsPause",
+                           "OverlayPauseQueue.ACloseGoesAheadOfWhatWaits",
+                           "OverlayPauseWorker.CloseKillsFrozenWithoutAThawFirst",
+                           "OverlayPauseWorker.ASuspendWithNoAnswerStillGetsItsResume")
 
     def test_heartbeat(self):
         self.run_program("rescueshm")
@@ -189,8 +194,9 @@ class Wiring(util.TestCase):
         thaw = thaw[:thaw.index("\n    }\n")]
         self.assertLess(thaw.index("unfreezeBinder(pid)"), thaw.index("freezeNative(pid, false)"))
         self.assertIn("resumeWhenAnswering(f.pkg, at)", thaw)
-        overlay = self.shipped(OVERLAY)
-        self.assertIn("if (nanoappctl::closeFallbackAllowed(st)) {", overlay)
+        # The overlay's Close goes through the firmware GamePause since W34-1 (its appctl driver).
+        pause = self.shipped(NANO + "/platform/firmware/GamePause.cpp")
+        self.assertIn("if (nanoappctl::closeFallbackAllowed(st)) {", pause)
 
     def test_the_unit_tests_build_the_rescue_sources(self):
         bp = self.shipped(BP)
@@ -235,9 +241,16 @@ class Wiring(util.TestCase):
 
     def test_the_close_row_comes_first_and_asks(self):
         menu = self.shipped(NANO + "/NanoMenuPS3Menu.cpp")
-        self.assertIn("overlayOpenCloseConfirm", menu)
+        self.assertIn("case QA_CLOSE_APP:    overlayCloseChosen(); return;", menu)
         self.assertIn("case kDlgCloseApp:", menu)
         overlay = self.shipped(OVERLAY)
+        # The row asks first where the platform says so: the firmware does (W35-3, an open owner
+        # question; Linux closes through the stage's ladder).
+        chosen = overlay[overlay.index("void NanoMenu::overlayCloseChosen()"):]
+        chosen = chosen[:chosen.index("\n}\n")]
+        self.assertIn("if (nanoplat::get().pause->closeAsksFirst()) overlayOpenCloseConfirm();", chosen)
+        pause = self.shipped(NANO + "/platform/firmware/GamePause.cpp")
+        self.assertIn("bool closeAsksFirst() const override { return true; }", pause)
         i = overlay.index("void NanoMenu::overlayOpenCloseConfirm()")
         body = overlay[i:overlay.index("\n}\n", i)]
         # No first, Yes second: the dialog opens on No.

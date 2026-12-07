@@ -93,9 +93,9 @@ void LinuxGamePause::setGate(Gate gate) {
     gate_ = std::move(gate);
 }
 
-void LinuxGamePause::pause(const std::string& package) {
+void LinuxGamePause::pause(const std::string& package, int /*pid*/, unsigned /*reasons*/) {
     std::lock_guard<std::mutex> lock(mu_);
-    if (paused_) return;
+    if (paused_) return;   // one pause for any set of reasons
     paused_ = send("pause");
     if (!paused_) return;
     gate(true);
@@ -116,6 +116,16 @@ void LinuxGamePause::abandon(bool) {
     gate(false);       // the exit key, QUIT or SIGTERM must reach the game; no `resume` (GamePause.h)
     paused_ = false;   // the stage drops reason `menu` with the game's `close`; an abandon(false) after
                        // stopping finds nothing left
+}
+
+void LinuxGamePause::closeGame(const std::string& package, int /*pid*/) {
+    // The stage closes the game it runs: its ladder, QUIT or Esc first so the game saves. The gate is
+    // already open (stopping came first), and the stage's `close` drops reason `menu` with the game.
+    if (!send("close")) {
+        ALOGW("game pause: `close` of %s not sent to the stage", package.c_str());
+        return;
+    }
+    ALOGI("game pause: the stage closes %s (its ladder)", package.c_str());
 }
 
 bool LinuxGamePause::paused() const {

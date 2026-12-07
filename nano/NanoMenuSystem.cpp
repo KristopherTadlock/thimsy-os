@@ -746,8 +746,8 @@ void NanoMenu::prepareShutdown(const char* action) {
     // the app) gives the game focus so the graceful-exit ESC below actually lands.
     // Only after that do we send the exit commands, wait for the save+quit, and
     // finally fire the power action.
-    // The game was suspended for the menu (PLAN.md 1.4): it must run to save and quit on ESC.
-    if (mOverlayMode) overlayEnsureAppRunning(1500);
+    // The game was held for the menu (PLAN.md 1.4; Android: frozen): it must run to save and quit on ESC.
+    if (mOverlayMode) overlayLetGameRun(1500);
     if (mOverlayMode && mOverlayShown) {
         ALOGI("NanoMenu: dismissing overlay before graceful shutdown so the game receives ESC");
         // The game is closing, not resumed (OA-69 Q4): its pause lets the ESC through first and

@@ -7644,7 +7644,8 @@ if (sRingPrimedCount >= 2) {
         if (mOverlayMode && mOverlayShown && !mRaiseFirstFrameLogged && mRaiseStartMs > 0) {
             mRaiseFirstFrameLogged = true;
             ALOGI("overlay: first frame %lld ms after the raise began (suspended=%d)",
-                  (long long)(uptimeMillis() - mRaiseStartMs), mRaiseSuspended ? 1 : 0);
+                  (long long)(uptimeMillis() - mRaiseStartMs),
+                  mGameHold.holds(overlaypause::kReasonMenu) ? 1 : 0);
         }
         // A2: deferred overlay show. overlayShow() does NOT t.show() the layer;
         // it sets mOverlayPendingShow so the FIRST composited frame is already the

@@ -22,14 +22,18 @@
 
 #include <fcntl.h>
 #include <signal.h>
+#include <string.h>
 #include <time.h>
 #include <unistd.h>
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <fstream>
 #include <future>
 #include <memory>
+#include <mutex>
+#include <thread>
 
 #include <binder/Binder.h>
 #include <binder/IPCThreadState.h>
@@ -200,118 +204,6 @@ bool freezeNative(int pid, bool freeze) {
     const bool ok = kill(pid, freeze ? SIGSTOP : SIGCONT) == 0;
     ALOGI("appctl: %s native pid %d by signal (%s)", freeze ? "stopped" : "continued", pid, ok ? "ok" : "failed");
     return ok;
-}
-
-// ---- Client --------------------------------------------------------------------------------------
-
-// How the service's status ends a request of the queue. No answer (stuck, or the call failed on the
-// way) is Unknown: a suspend may still land, so a resume must follow it. A resume that found nothing
-// frozen, or lost to a later request, ended this process's suspension all the same.
-static nanosuspend::Sent sentOutcome(nanosuspend::Op op, int status) {
-    if (status == kTimedOut || status == kTransport) return nanosuspend::Sent::Unknown;
-    switch (op) {
-        case nanosuspend::Op::Suspend:
-            return status == kOk || status == kPartial ? nanosuspend::Sent::Ok : nanosuspend::Sent::Failed;
-        case nanosuspend::Op::Resume:
-            return status == kOk || status == kNotRunning || status == kSuperseded ? nanosuspend::Sent::Ok
-                                                                                   : nanosuspend::Sent::Failed;
-        case nanosuspend::Op::Terminate:
-            return status == kOk || status == kNotRunning ? nanosuspend::Sent::Ok : nanosuspend::Sent::Failed;
-    }
-    return nanosuspend::Sent::Failed;
-}
-
-constexpr int kCallTimeoutMs = 1500;
-
-Client& Client::get() {
-    static Client* sClient = new Client();
-    return *sClient;
-}
-
-void Client::push(nanosuspend::Op op, const nanosuspend::Target& t) {
-    std::lock_guard<std::mutex> lk(mMutex);
-    if (!mQueue.push(op, t, requestClockNs())) return;
-    mCv.notify_all();
-    if (mWorker) return;
-    mWorker = true;
-    std::thread([this] { worker(); }).detach();
-}
-
-void Client::suspend(const nanosuspend::Target& t) { push(nanosuspend::Op::Suspend, t); }
-void Client::resume(const nanosuspend::Target& t) { push(nanosuspend::Op::Resume, t); }
-void Client::terminate(const nanosuspend::Target& t) { push(nanosuspend::Op::Terminate, t); }
-
-bool Client::suspended(const nanosuspend::Target& t) {
-    std::lock_guard<std::mutex> lk(mMutex);
-    return mQueue.effective(t);
-}
-
-void Client::forget(const nanosuspend::Target& t) {
-    std::lock_guard<std::mutex> lk(mMutex);
-    mQueue.forget(t);
-    mCv.notify_all();
-}
-
-bool Client::resumeAndWait(const nanosuspend::Target& t, int timeoutMs) {
-    std::unique_lock<std::mutex> lk(mMutex);
-    const bool queued = mQueue.push(nanosuspend::Op::Resume, t, requestClockNs());
-    if (!queued && !mQueue.inFlight() && mQueue.empty()) return true;   // nothing frozen
-    mCv.notify_all();
-    if (!mWorker) {
-        mWorker = true;
-        std::thread([this] { worker(); }).detach();
-    }
-    // Until nothing for t is waiting or in flight and it is not suspended.
-    return mCv.wait_for(lk, std::chrono::milliseconds(timeoutMs),
-                        [&] { return !mQueue.inFlight() && mQueue.empty() && !mQueue.suspended(t); });
-}
-
-void Client::resumeAll() {
-    std::set<nanosuspend::Target> all;
-    {
-        std::lock_guard<std::mutex> lk(mMutex);
-        all = mQueue.suspendedTargets();
-    }
-    for (const auto& t : all) resume(t);
-}
-
-void Client::worker() {
-    std::unique_lock<std::mutex> lk(mMutex);
-    for (;;) {
-        nanosuspend::Request r;
-        if (!mQueue.pop(&r)) {
-            mCv.wait(lk, [&] { return !mQueue.empty(); });
-            continue;
-        }
-        lk.unlock();
-        nanosuspend::Sent how;
-        const char* what = r.op == nanosuspend::Op::Suspend ? "suspend"
-                           : r.op == nanosuspend::Op::Resume ? "resume" : "terminate";
-        if (r.target.native()) {
-            bool ok;
-            if (r.op == nanosuspend::Op::Terminate) {
-                freezeNative(r.target.pid, false);
-                ok = kill(r.target.pid, SIGKILL) == 0;
-            } else {
-                ok = freezeNative(r.target.pid, r.op == nanosuspend::Op::Suspend);
-            }
-            how = ok ? nanosuspend::Sent::Ok : nanosuspend::Sent::Failed;
-            ALOGI("appctl: %s native pid %d: %s", what, r.target.pid, ok ? "ok" : "failed");
-        } else {
-            const uint32_t code = r.op == nanosuspend::Op::Suspend ? kSuspend
-                                  : r.op == nanosuspend::Op::Resume ? kResume : kTerminate;
-            const int64_t t0 = std::chrono::duration_cast<std::chrono::milliseconds>(
-                    std::chrono::steady_clock::now().time_since_epoch()).count();
-            const int status = call(code, r.target.pkg, kCallTimeoutMs, r.requestNs);
-            const int64_t ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                    std::chrono::steady_clock::now().time_since_epoch()).count() - t0;
-            how = sentOutcome(r.op, status);
-            ALOGI("appctl: %s %s: %s (%lld ms)", what, r.target.pkg.c_str(), statusName(status), (long long)ms);
-        }
-        lk.lock();
-        mQueue.sent(r, how);
-        mCv.notify_all();
-    }
 }
 
 }  // namespace nanoappctl

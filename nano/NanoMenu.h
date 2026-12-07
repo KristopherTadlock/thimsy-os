@@ -65,7 +65,6 @@
 #include "NanoConfirm.h"     // the No / Yes behind Close Game / Close App
 #include "NanoFocus.h"       // who has focus when the overlay is raised
 #include "NanoRescueShm.h"   // the heartbeat nano-rescue watches
-#include "NanoSuspendPlan.h" // what the overlay suspends
 #include "NanoPrompt.h"      // Nano mode's pop-ups: the request, the press rule, the layout
 #include "NanoHotkeyCombo.h" // the hotkey combo (Start + Select by default)
 #include "NanoUsbGuard.h"    // the USB link to a computer kept steady under a file transfer
@@ -1206,49 +1205,50 @@ private:
     std::map<std::string,std::string> mAppOrient; // package -> orientation override
     bool mAppOrientLoaded = false;
     int64_t mAppOrientStamp = -1;                 // nano_app_orient.json mtime (cross-process reload)
-    // Two pauses side by side until the W34-1 reconcile (DECISIONS.md): linux-next's GamePause
-    // (overlayGameHold and the release calls) and nano-144's overlay suspend through
-    // thimsy_app_control (overlayPauseApp and its helpers). The reconcile moves the suspend behind
-    // nanoplat::GamePause as the firmware's `appctl` driver and deletes the second set.
-    // The game's pause under the overlays (OA-69 Q4, OA-71, OA-72; NanoOverlayPause.h). Render
+    // The game's pause under the overlays (OA-69 Q4, OA-71, OA-72; NanoOverlayPause.h; W34-1: on
+    // Android the firmware's `appctl` driver is nano-144's freeze through thimsy_app_control). Render
     // thread. overlayGameHold adds (on) or removes the reasons (overlaypause::kReason*, a mask) and
-    // asks the platform (nanoplat::GamePause) to pause mOverlayPausedPkg when the first arrives and to
-    // resume it when the last leaves. overlayGameRelease: the game is leaving the overlay (quit, kill,
-    // a launch over it, a power-off); every reason is dropped without a resume, and it returns true
-    // when Nano held the game, so the caller then asks the platform to abandon the pause (Close Game:
-    // not resumed first) or, for an app kept running, to resume it.
+    // tells the platform (nanoplat::GamePause) the set when the first arrives or it changes, and to
+    // resume when the last leaves. The menu's reason pauses this raise's focus (its package, or the
+    // drastic-nano session by pid); the clock's pauses mOverlayPausedPkg. overlayGameRelease: the game
+    // is leaving the overlay (quit, kill, a launch over it, a power-off); every reason is dropped
+    // without a resume, and it returns true when Nano held the game, so the caller then asks the
+    // platform to abandon the pause (Close Game: not resumed first) or, for an app kept running, to
+    // resume it.
     void overlayGameHold(unsigned reasons, bool on);
     bool overlayGameRelease();
     // Carries out overlaypause::releaseCall's answer on the platform (nanoplat::GamePause): the one
     // place every exit lets the game go. Blocks unless the answer is kNone or kResume
     // (overlaypause::releaseBlocks). Any thread.
     static void overlayPauseRelease(overlaypause::Release r);
-    // Called with the same answer just before the exit stops the game (its force-stop, the stage's
-    // `close` on Linux): GamePause::stopping when overlaypause::releaseStopsFirst, so a gated game can
-    // read the stop's QUIT or SIGTERM. Returns at once. Any thread.
+    // Called with the same answer just before the exit stops the game (its force-stop or Close Game's
+    // close, the stage's `close` on Linux): GamePause::stopping when overlaypause::releaseStopsFirst,
+    // so a gated game can read the stop's QUIT or SIGTERM. Returns at once. Any thread.
     static void overlayPauseStopping(overlaypause::Release r);
+    // Before an action the game must run for while the menu holds it (overlaypause::needFor's LetRun:
+    // its Esc save and quit, a Quick Resume save, an orientation, a screen move): GamePause::letRun,
+    // once per hold. Blocks at most timeoutMs (the firmware thaws an appctl freeze and waits for its
+    // answer; nano-144's overlayEnsureAppRunning). Render thread.
+    bool overlayLetGameRun(int timeoutMs);
+    // The native session's pid in nano-rescue's heartbeat while the menu holds it (0: none).
+    void overlayNativeHeld(int pid);
     overlaypause::Hold mGameHold;     // render thread
+    std::string mGameHoldPkg;         // render thread: who the hold pauses (set when it starts)
+    int mGameHoldPid = 0;
+    bool mGameLetRun = false;         // render thread: letRun was asked during this hold
     // Whether the game Nano holds is RetroArch: written by the render thread with mGameHold, read by
     // the microSD move's worker when it stops RetroArch, so it sees a hold that began after the job.
     std::atomic<bool> mGameHeldRetroArch{false};
-    // Suspend / resume the app with focus while the overlay is up (PLAN.md section 1): Android's own
-    // freeze (binder, then cgroup v2) through system_server's thimsy_app_control, a drastic-nano
-    // session through its cgroup. Gameplay and audio pause and its GPU work leaves the queue. Gated by
-    // persist.gammaos.nano.overlay.pause (default on).
-    void overlayPauseApp(bool pause);
-    nanosuspend::Target overlaySuspendTarget() const;
-    void overlayForgetSuspend();
-    // Thaw the app before an action it must run for (its ESC save and quit, an orientation, a move).
-    bool overlayEnsureAppRunning(int timeoutMs);
     // Who has focus for this raise (NanoFocus.h); launcherRaise: the overlay rises as the home.
     nanofocus::Focus overlayResolveFocus(bool launcherRaise, int* nativePid);
     bool romLaunchActive() const;
-    nanofocus::Focus mRaiseFocus;     // this raise's focus (the Close row, the suspend, Close)
+    nanofocus::Focus mRaiseFocus;     // this raise's focus (the Close row, the pause, Close)
     int mRaiseNativePid = 0;          // the drastic-nano pid while it has focus
-    bool mRaiseSuspended = false;     // this raise suspended mRaiseFocus
-    // Close Game / Close App (PLAN.md section 2): the confirmation (No first), its answer, and Yes.
+    // Close Game / Close App (PLAN.md section 2): the row (overlayCloseChosen), the confirmation (No
+    // first) where the platform asks first (GamePause::closeAsksFirst), its answer, and the close.
     static constexpr int kDlgCloseApp = 73;   // its dialog theme key
     nanoconfirm::Confirm mCloseConfirm;
+    void overlayCloseChosen();
     void overlayOpenCloseConfirm();
     void overlayCloseConfirmAnswered(int sel);
     void overlayCloseFocusedApp();

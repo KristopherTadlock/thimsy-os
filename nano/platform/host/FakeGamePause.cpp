@@ -31,8 +31,9 @@ namespace {
 
 class FakeGamePause : public nanoplat::GamePause {
  public:
-    void pause(const std::string& package) override {
-        event("pause", "\"op\":\"pause\",\"package\":" + jsonQuote(package));
+    void pause(const std::string& package, int pid, unsigned reasons) override {
+        event("pause", "\"op\":\"pause\",\"package\":" + jsonQuote(package) + ",\"pid\":" +
+                               std::to_string(pid) + ",\"reasons\":" + std::to_string(reasons));
     }
     void resume() override { event("pause", "\"op\":\"resume\""); }
     void abandon(bool exitKey) override {
@@ -40,6 +41,16 @@ class FakeGamePause : public nanoplat::GamePause {
     }
     void stopping() override { event("pause", "\"op\":\"stopping\""); }
     void resumeKept() override { event("pause", "\"op\":\"resume_kept\""); }
+    bool letRun(int timeoutMs) override {
+        event("pause", "\"op\":\"let_run\",\"timeout_ms\":" + std::to_string(timeoutMs));
+        return true;
+    }
+    // As the firmware (the host stands in for Android's behaviour): Close asks first.
+    bool closeAsksFirst() const override { return true; }
+    void closeGame(const std::string& package, int pid) override {
+        event("pause", "\"op\":\"close_game\",\"package\":" + jsonQuote(package) + ",\"pid\":" +
+                               std::to_string(pid));
+    }
     void recover() override { event("pause", "\"op\":\"recover\""); }
 };
 

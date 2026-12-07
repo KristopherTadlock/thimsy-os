@@ -204,8 +204,10 @@ class Overlay(Sections):
         at = o.index(guard)
         part = o[at:o.index("\n    }\n", at)]
         # The same flip Quit makes: launcher mode with its presentation state, the paused app forgotten.
-        # Whatever the raise froze is resumed first (an app Nano didn't launch never sets app_launched).
-        self.assertLess(part.index("overlayPauseApp(false);"), part.index("mOverlayPausedPkg.clear();"))
+        # Whatever the raise held is let go first (an app Nano didn't launch never sets app_launched):
+        # GamePause's abandon after the app has gone, which on Android still thaws an appctl freeze
+        # (W34-1, the firmware's appctl driver in place of nano-144's overlayPauseApp(false)).
+        self.assertLess(part.index("overlayPauseRelease(release);"), part.index("mOverlayPausedPkg.clear();"))
         for line in ("mOverlayPausedPkg.clear();", "unlink(kOverlayFrozenMarker);", "mOverlayWallpaper = true;",
                      "overlayApplyPresentMode();", "esdeReturnHome();", "return;"):
             self.assertIn(line, part)
@@ -223,7 +225,7 @@ class Overlay(Sections):
         # still counts as the app; a gone app's GamePause hold is let go without a resume.
         self.assertIn("overlaypause::releaseCall(overlayGameRelease(), false, false, false);", part)
         after = o[at + len(guard):]
-        self.assertRegex(after, r"^(?:[^\n]*\n){21}\s*\}\n\s*// Back / power at the XMB top level: dismiss the "
+        self.assertRegex(after, r"^(?:[^\n]*\n){20}\s*\}\n\s*// Back / power at the XMB top level: dismiss the "
                                 r"overlay and let the running\n\s*// app take input again\.\n"
                                 r'\s*property_set\("sys\.gammaos\.nano\.show_overlay", "0"\);')
 

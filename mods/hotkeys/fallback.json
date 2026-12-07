@@ -3,7 +3,7 @@
   "name": "Other apps",
   "packages": ["*"],
   "note": "Any app without its own profile.",
-  "pause": {"driver": "lifecycle", "fallback": "none"},
+  "pause": {"driver": "appctl", "fallback": "none"},
   "actions": {
     "save_state": {"driver": "none"},
     "load_state": {"driver": "none"},

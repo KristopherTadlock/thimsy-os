@@ -925,8 +925,8 @@ void NanoMenu::fileCopyThreadFunc(std::vector<FileCopyPair> pairs) {
         if (stopRa && isRetroArchRunning()) {
             // RetroArch rewrites its config on exit: ask it to save and quit first (as a power-off
             // does), and stop it only if it does not.
-            // Paused under the overlay, it would never see the ESC (lifecycle: it has lost its focus
-            // to the pause activity; Linux: it is blocked at the hook's gate) and would be
+            // Paused under the overlay, it would never see the ESC (appctl: it is frozen; lifecycle: it
+            // has lost its focus to the pause activity; Linux: it is blocked at the hook's gate) and would be
             // force-stopped without its save: the pause lets the ESC through first, as Close Game's
             // does, without resuming it (retroarch_cmd keeps its focus and is left as it is).
             // This runs outside the Hold, which belongs to the render thread: the overlay stays up

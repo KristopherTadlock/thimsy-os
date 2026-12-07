@@ -39,6 +39,10 @@ using namespace nanolinux::gamepause;
 
 namespace {
 
+// overlaypause::kReasonMenu and kReasonClock (NanoOverlayPause.h): the platform is told the hold's set.
+constexpr unsigned kMenu = 1u << 0;
+constexpr unsigned kClock = 1u << 1;
+
 struct sockaddr_un unixAddr(const std::string& path) {
     struct sockaddr_un addr;
     memset(&addr, 0, sizeof addr);
@@ -128,9 +132,10 @@ TEST_F(GamePauseTest, PauseClosesTheGateAndResumeOpensItFirst) {
     ASSERT_TRUE(stage.ok());
     Wire wire(stage);
     std::unique_ptr<LinuxGamePause> p = make(wire.gate());
-    p->pause("retroarch");
+    p->pause("retroarch", 0, kMenu);
     EXPECT_TRUE(p->paused());
-    p->pause("retroarch");   // the map opened from the menu: still one pause
+    p->pause("retroarch", 0, kMenu);   // the map opened from the menu: still one pause
+    p->pause("retroarch", 0, kMenu | kClock);   // the clock's reason joins (kChange): still one pause
     p->resume();
     EXPECT_FALSE(p->paused());
     p->resume();             // nothing outstanding: nothing sent
@@ -148,7 +153,7 @@ TEST_F(GamePauseTest, CloseGameOpensTheGateAndSendsNoResume) {
         ASSERT_TRUE(stage.ok());
         Wire wire(stage);
         std::unique_ptr<LinuxGamePause> p = make(wire.gate());
-        p->pause("retroarch");
+        p->pause("retroarch", 0, kMenu);
         p->abandon(exitKey);
         EXPECT_FALSE(p->paused());
         p->resume();          // the overlay's hide that follows: nothing left to resume
@@ -165,13 +170,44 @@ TEST_F(GamePauseTest, AStopWithoutAnExitKeyOpensTheGateBeforeTheClose) {
     ASSERT_TRUE(stage.ok());
     Wire wire(stage);
     std::unique_ptr<LinuxGamePause> p = make(wire.gate());
-    p->pause("retroarch");
+    p->pause("retroarch", 0, kMenu);
     p->stopping();
     EXPECT_FALSE(p->paused());
     EXPECT_EQ(wire.events(), (std::vector<std::string>{"stage pause", "pause on", "pause off"}));
     p->abandon(false);
     p->resume();
     EXPECT_EQ(wire.events(), (std::vector<std::string>{"stage pause", "pause on", "pause off"}));
+}
+
+TEST_F(GamePauseTest, CloseGameIsTheStagesLadderAfterTheGateOpens) {
+    // Close Game / Close App on Linux: no confirm, then stopping (the gate opens), the stage's `close`
+    // (QUIT or Esc so the game saves, SIGTERM, SIGKILL), and abandon(false), which finds nothing left.
+    // No `resume`: RetroArch gets no PAUSE_TOGGLE back.
+    Stage stage(stagePath);
+    ASSERT_TRUE(stage.ok());
+    Wire wire(stage);
+    std::unique_ptr<LinuxGamePause> p = make(wire.gate());
+    EXPECT_FALSE(p->closeAsksFirst());
+    p->pause("retroarch", 0, kMenu);
+    p->stopping();
+    p->closeGame("retroarch", 0);
+    p->abandon(false);
+    EXPECT_FALSE(p->paused());
+    EXPECT_EQ(wire.events(),
+              (std::vector<std::string>{"stage pause", "pause on", "pause off", "stage close"}));
+}
+
+TEST_F(GamePauseTest, LetRunSendsNothingAndKeepsTheHold) {
+    // Before an action the game must run for (its Esc save, a screen move): the gate holds it only
+    // until an exit lifts it, so letRun sends nothing and the pause stays outstanding.
+    Stage stage(stagePath);
+    ASSERT_TRUE(stage.ok());
+    Wire wire(stage);
+    std::unique_ptr<LinuxGamePause> p = make(wire.gate());
+    p->pause("retroarch", 0, kMenu);
+    EXPECT_TRUE(p->letRun(1500));
+    EXPECT_TRUE(p->paused());
+    EXPECT_EQ(wire.events(), (std::vector<std::string>{"stage pause", "pause on"}));
 }
 
 TEST_F(GamePauseTest, AGameKeptRunningIsResumed) {
@@ -181,7 +217,7 @@ TEST_F(GamePauseTest, AGameKeptRunningIsResumed) {
     ASSERT_TRUE(stage.ok());
     Wire wire(stage);
     std::unique_ptr<LinuxGamePause> p = make(wire.gate());
-    p->pause("retroarch");
+    p->pause("retroarch", 0, kMenu);
     p->resumeKept();
     EXPECT_FALSE(p->paused());
     EXPECT_EQ(wire.events(), (std::vector<std::string>{"stage pause", "pause on", "pause off", "stage resume"}));
@@ -194,7 +230,7 @@ TEST_F(GamePauseTest, AGateSetLaterIsUsed) {
     Wire wire(stage);
     std::unique_ptr<LinuxGamePause> p = make();
     p->setGate(wire.gate());
-    p->pause("ppsspp");
+    p->pause("ppsspp", 0, kMenu);
     p->abandon(true);
     EXPECT_EQ(wire.events(), (std::vector<std::string>{"stage pause", "pause on", "pause off"}));
 }
@@ -205,7 +241,7 @@ TEST_F(GamePauseTest, NoStageMeansNoPauseAndNoGate) {
         gated.push_back(on ? "on" : "off");
         return true;
     });   // nothing listens at stagePath
-    p->pause("ppsspp");
+    p->pause("ppsspp", 0, kMenu);
     EXPECT_FALSE(p->paused());
     p->resume();
     p->abandon(true);
@@ -242,7 +278,7 @@ TEST_F(GamePauseTest, ABusyStageDropsThePauseWithoutWaiting) {
         return true;
     });
     const auto start = std::chrono::steady_clock::now();
-    p->pause("retroarch");
+    p->pause("retroarch", 0, kMenu);
     const long long ms =
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
     EXPECT_LT(ms, 1000LL);
@@ -256,7 +292,7 @@ TEST_F(GamePauseTest, ATooLongPathIsRefused) {
     Options o;
     o.stagePath = std::string(200, 'x');
     std::unique_ptr<LinuxGamePause> p = create(o);
-    p->pause("ppsspp");
+    p->pause("ppsspp", 0, kMenu);
     EXPECT_FALSE(p->paused());
 }
 

@@ -595,49 +595,82 @@ class Emulators {
     virtual bool shippedLabelPicks() = 0;
 };
 // --- end Emulators -------------------------------------------------------------------------------
-// --- GamePause (W28-android-pause) ---------------------------------------------------------------
-// Pauses the game under Nano's overlays and undoes it (OA-69 Q4, OA-71, OA-72). Shared code decides
-// when (overlaypause::Hold in NanoOverlayPause.h, kept by NanoMenuOverlay.cpp); the platform decides
-// how, and which call each exit makes is overlaypause::releaseCall's. The firmware's runs the driver
-// the game's hotkey profile names: ShaderControl's NanoPauseActivity, RetroArch's command port or
-// SIGSTOP (platform/firmware/GamePause.cpp). Linux's asks the stage for reason `menu` on stage.sock
-// (RetroArch's PAUSE_TOGGLE) and closes the plane hook's gate (docs/linux/overlay.md 2A.5 and section
-// 6; platform/linux/GamePause.cpp). The host's records each call (platform/host/FakeGamePause.cpp).
-// Every call is safe when nothing is paused.
+// --- GamePause (W28-android-pause, W35) ----------------------------------------------------------
+// Pauses the game under Nano's overlays and undoes it (OA-69 Q4, OA-71, OA-72), and closes it for
+// Close Game / Close App. Shared code decides when (overlaypause::Hold and raiseHolds in
+// NanoOverlayPause.h, kept by NanoMenuOverlay.cpp); the platform decides how, and which call each exit
+// makes is overlaypause::releaseCall's. The firmware's runs the driver the game's hotkey profile names,
+// by default `appctl`, nano-144's freeze through system_server's thimsy_app_control (the drastic-nano
+// session by its cgroup), else ShaderControl's NanoPauseActivity, RetroArch's command port or SIGSTOP;
+// the PSP clock's hold never freezes (platform/firmware/GamePause.cpp, W34-1). Linux's asks the stage
+// for reason `menu` on stage.sock (RetroArch's PAUSE_TOGGLE) and closes the plane hook's gate
+// (docs/linux/overlay.md 2A.5 and section 6; platform/linux/GamePause.cpp). The host's records each
+// call (platform/host/FakeGamePause.cpp). Every call is safe when nothing is paused.
 class GamePause {
  public:
     virtual ~GamePause() = default;
 
     // Any thread; returns at once, and the platform carries the requests out in order on its own
-    // thread. pause: pause `package`, the app under the overlay. resume: undo the pause it made, as
-    // a menu close does (a game the player had paused stays paused where the driver can tell).
-    virtual void pause(const std::string& package) = 0;
+    // thread. pause: the hold's set of reasons (overlaypause::kReason*) is now `reasons`, never 0:
+    // the first reason arrived, or the set changed while held (Linux pauses once for any set; the
+    // firmware pauses the menu's and the clock's reasons differently). `package` is the app under the
+    // overlay; `pid` is a native game's (the drastic-nano session, which has no package), else 0.
+    // resume: undo the pause it made, as a menu close does (a game the player had paused stays paused
+    // where the driver can tell).
+    virtual void pause(const std::string& package, int pid, unsigned reasons) = 0;
     virtual void resume() = 0;
 
-    // The game is closing while paused (Close Current App, Kill All, a launch over it, a power-off,
-    // the microSD move's RetroArch stop). It is not resumed first: with exitKey, the platform only
-    // lets the exit key Nano sends next reach the game, and returns once it can, whether or not the
-    // overlay is still up (firmware: the pause activity finished and the game back in front; Linux:
-    // the hook's gate opened, and no `resume`, so RetroArch gets no PAUSE_TOGGLE back); without, it
-    // clears its pause after the game has gone, the exit having called stopping() before its stop
-    // (Linux: the gate is already open, so nothing is left). Blocks until that is done (a few seconds
-    // at most on the firmware), so call it off the render thread; a power-off (prepareShutdown) may
-    // call it there, since it blocks that thread for seconds anyway while the game saves.
+    // The game is closing while paused (Close Game, Kill All, a launch over it, a power-off, the
+    // microSD move's RetroArch stop). It is not resumed first: with exitKey, the platform only lets
+    // the exit key Nano sends next reach the game, and returns once it can, whether or not the
+    // overlay is still up (firmware: the app thawed, or the pause activity finished and the game back
+    // in front; Linux: the hook's gate opened, and no `resume`, so RetroArch gets no PAUSE_TOGGLE
+    // back); without, it clears its pause after the game has gone, the exit having called stopping()
+    // before its stop (Linux: the gate is already open, so nothing is left). Blocks until that is done
+    // (a few seconds at most on the firmware), so call it off the render thread; a power-off
+    // (prepareShutdown) may call it there, since it blocks that thread for seconds anyway while the
+    // game saves.
     virtual void abandon(bool exitKey) = 0;
 
     // Any thread; returns at once. The game is about to be stopped while paused, without an exit key
-    // (overlaypause::releaseStopsFirst: before the force-stop, which on Linux becomes the stage's
-    // graceful `close`), and abandon(false) follows once it has gone. Linux opens the hook's gate
-    // here, with no `resume`, so the game reads the close's QUIT or SIGTERM and saves on exit rather
-    // than being SIGKILLed at the gate. The firmware does nothing: its force-stop is a hard kill, and
-    // finishing the pause activity first would bring the game back to the front for its last moments.
+    // (overlaypause::releaseStopsFirst: before the force-stop or closeGame, which on Linux is the
+    // stage's graceful `close`), and abandon(false) follows once it has gone. Linux opens the hook's
+    // gate here, with no `resume`, so the game reads the close's QUIT or SIGTERM and saves on exit
+    // rather than being SIGKILLed at the gate. The firmware does nothing: its force-stop and its
+    // terminate are hard kills (of a frozen app too), and finishing the pause activity first would
+    // bring the game back to the front for its last moments.
     virtual void stopping() = 0;
 
     // The game is kept running while another app starts over it (Keep Running in Background, a
     // foreground service): its pause is undone as a menu close undoes it (RetroArch's PAUSE_TOGGLE
-    // is sent back), and the call blocks until it is (the pause activity gone, the game back in
-    // front), so the pause never lands on the next app. A few seconds at most; off the render thread.
+    // is sent back), and the call blocks until it is (the app thawed, the pause activity gone and the
+    // game back in front), so the pause never lands on the next app. A few seconds at most; off the
+    // render thread.
     virtual void resumeKept() = 0;
+
+    // The game must run for an action while it is held for the menu (overlaypause::needFor: its Esc
+    // save before a launch over it or a quit, a Quick Resume save before a power-off, laying itself
+    // out for an orientation or a screen move). Blocks, at most timeoutMs, until it can; true when it
+    // could in time. The firmware thaws an `appctl` freeze and waits for system_server's answer
+    // (nano-144's resume-and-wait); its other drivers' pauses leave the app able to act (their exits
+    // go through abandon), and so does Linux's gate (abandon and stopping lift it before the game is
+    // sent anything), so they return true at once. The hold itself stays: the menu's close or the
+    // exit's release still follows.
+    virtual bool letRun(int timeoutMs) = 0;
+
+    // Close Game / Close App (the Quick Menu's first row). closeAsksFirst: whether the row asks No /
+    // Yes before it closes (the firmware: nano-144's confirm, opening on No; Linux: no, as overlay.md
+    // 9.1 plans Close Current App). An open question for the owner (DECISIONS.md W35-3): save first
+    // or close at once, and with or without the confirm, on both builds.
+    virtual bool closeAsksFirst() const = 0;
+    // closeGame: close the game under the overlay now, as this build closes it, after stopping() and
+    // before abandon(false) (overlaypause::Release::kAbandonAfterGone). The firmware: thimsy_app_control's
+    // terminate while it is still frozen (no thaw and no Esc save: nano-144, PLAN.md 2.3), `am
+    // force-stop` only when the service gave no answer; the drastic-nano session (`pid`) thawed and
+    // SIGKILLed. Linux: the stage's `close`, its graceful ladder (QUIT or Esc so the game saves,
+    // SIGTERM, SIGKILL). Blocks until it is sent (the firmware: a few seconds at most), so call it off
+    // the render thread.
+    virtual void closeGame(const std::string& package, int pid) = 0;
 
     // Once, when the overlay starts: undo a pause that an earlier overlay process left behind (it
     // crashed or was stopped while it held a game).

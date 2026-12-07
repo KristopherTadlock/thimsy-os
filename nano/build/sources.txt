@@ -131,7 +131,6 @@ NanoLaunch.cpp
 NanoSystemsHeal.cpp
 NanoHotkeys.cpp
 NanoDeviceKeys.cpp
-NanoAppSuspendClient.cpp
 NanoButtonMap.cpp
 NanoButtonMapReaders.cpp
 NanoButtonMapArcade.cpp
@@ -199,6 +198,8 @@ NanoBootChime.cpp
 NanoMenuDrasticPark.cpp
 # NanoBtStable.cpp: a workaround for Android's Bluetooth stack (its services and settings)
 NanoBtStable.cpp
+# NanoAppSuspendClient.cpp: thimsy_app_control's binder client: the firmware GamePause's appctl driver and nano-rescue call it; Linux pauses through the stage and the hook's gate (W34-1)
+NanoAppSuspendClient.cpp
 # LibretroRunner.cpp: the in-process libretro runner, until plan Phase 5
 LibretroRunner.cpp
 # FakeJNI.cpp: reaches jni.h (not stubbed: the JNI shim of drastic-nano's runner (the DS player, not on Linux v1) and main.cpp's)
@@ -402,7 +403,6 @@ test/unit/NanoScreenChoice_test.cpp
 test/unit/NanoScummvmList_test.cpp
 test/unit/NanoSdAdopt_test.cpp
 test/unit/NanoStorageUse_test.cpp
-test/unit/NanoSuspendPlan_test.cpp
 test/unit/NanoSystemsHeal_test.cpp
 test/unit/NanoTextWrap_test.cpp
 test/unit/NanoTouch_test.cpp

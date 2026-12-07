@@ -7461,7 +7461,7 @@ void NanoMenu::ps3XmbSelect() {
                     // the Quick Menu with the standard submenu animation (as QA_FF_DEVICE_SET).
                     char lp[PROPERTY_VALUE_MAX] = {};
                     property_get("sys.gammaos.nano.launched_pkg", lp, "");
-                    overlayEnsureAppRunning(1500);   // it lays itself out again (PLAN.md 1.4)
+                    overlayLetGameRun(1500);   // it lays itself out again (PLAN.md 1.4)
                     if (lp[0]) appOrientSet(std::string(lp), it.payloadStr);
                     if (!mPs3Stack.empty()) {
                         mPs3SubChildItems = mPs3Stack.back().items;
@@ -7609,7 +7609,7 @@ void NanoMenu::ps3XmbSelect() {
                 }
                 case QA_BRIGHTNESS:   mPs3BrightSlider = true; mShowBrightnessBar = true; mBrightnessBarTimer = 90; return;
                 case QA_PERFORMANCE:  openPerformanceChooser(); return;
-                case QA_CLOSE_APP:    if (mOverlayMode) overlayOpenCloseConfirm(); return;  // asks first (D12)
+                case QA_CLOSE_APP:    overlayCloseChosen(); return;  // the firmware asks first (D12)
                 case QA_PANEL_APP_BACK:
                     panelAppBack();
                     return;
@@ -7621,11 +7621,11 @@ void NanoMenu::ps3XmbSelect() {
                     }
                     return;
                 case QA_PANEL_APP_TO_MONITOR:
-                    overlayEnsureAppRunning(1500);   // a frozen app cannot move screens (PLAN.md 1.4)
+                    overlayLetGameRun(1500);   // a frozen app cannot move screens (PLAN.md 1.4)
                     panelAppToMonitor();
                     return;
                 case QA_APP_TO_PANEL:
-                    overlayEnsureAppRunning(1500);
+                    overlayLetGameRun(1500);
                     monitorAppToPanel();
                     return;
                 case QA_KILL_BG:      quickKillApps(false);
@@ -7636,7 +7636,7 @@ void NanoMenu::ps3XmbSelect() {
                     // game (clearing its relaunch state so it does not respawn) and
                     // drop to the home launcher. DRM home: no foreground game, so just
                     // sweep all third-party apps.
-                    if (mOverlayMode) { overlayEnsureAppRunning(1500); overlayKillAll(); }
+                    if (mOverlayMode) { overlayLetGameRun(1500); overlayKillAll(); }
                     else              quickKillApps(true);
                     photoShowBanner(trDyn("All apps closed"));
                     return;
