@@ -124,4 +124,24 @@ TEST(FakeDisplay, NoDisplayRecordsZeroSize) {
     EXPECT_EQ(log.joined(), "");
 }
 
+// The dock notice's ask (W37-screen): kept, read back and recorded; the panel is untouched.
+TEST(FakeDisplay, KeepsAndRecordsThePanelAsk) {
+    headless_test::TmpDir dir;
+    const std::string events = dir / "events.jsonl";
+    ASSERT_TRUE(openEvents(events));
+    Log log;
+    std::unique_ptr<nanoplat::Display> d = createFakeDisplay(std::unique_ptr<HostDrm>(new RecordingDrm(&log)));
+    EXPECT_FALSE(d->panelAskedForNotice());
+    d->askPanelForNotice(true);
+    EXPECT_TRUE(d->panelAskedForNotice());
+    d->askPanelForNotice(false);
+    EXPECT_FALSE(d->panelAskedForNotice());
+    EXPECT_EQ(displayRecord().panelAsks, (std::vector<bool>{true, false}));
+    EXPECT_EQ(log.joined(), "");
+    const std::string text = headless_test::readFile(events);
+    EXPECT_NE(text.find("\"op\":\"panel_notice\",\"want\":true"), std::string::npos);
+    EXPECT_NE(text.find("\"op\":\"panel_notice\",\"want\":false"), std::string::npos);
+    ASSERT_TRUE(openEvents(""));
+}
+
 }  // namespace

@@ -325,6 +325,21 @@ TEST_F(DisplayTest, APanelTheMenuStoppedIsNotAWarning) {
     nanocompat::setLogSink(nullptr);
 }
 
+// The dock notice's ask (W37-screen): kept and read back, and nothing else happens: no Kms call, and
+// no property (the firmware's sys.gammaos.display.panel_notice is Android's screen arrangement's).
+TEST_F(DisplayTest, PanelAskForANoticeIsKept) {
+    std::unique_ptr<nanoplat::Display> d = make();
+    EXPECT_FALSE(d->panelAskedForNotice());
+    d->askPanelForNotice(true);
+    EXPECT_TRUE(d->panelAskedForNotice());
+    d->askPanelForNotice(false);
+    EXPECT_FALSE(d->panelAskedForNotice());
+    EXPECT_EQ(rec.joined(), "");
+    char v[PROPERTY_VALUE_MAX] = {};
+    property_get("sys.gammaos.display.panel_notice", v, "unset");
+    EXPECT_STREQ(v, "unset");
+}
+
 // --- readPanelOrientation over a fake connector ---------------------------------------------------
 
 struct FakeProp {

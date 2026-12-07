@@ -122,6 +122,10 @@ class LinuxDisplay : public nanoplat::Display {
         return true;
     }
 
+    // The dock notice's ask (Display.h): kept, nothing else to do while Nano drives only the panel.
+    bool panelAskedForNotice() override { return panelAsked_; }
+    void askPanelForNotice(bool want) override { panelAsked_ = want; }
+
  private:
     // The rotation contract (Display.h). Once per process: the sources don't change while it runs.
     void chooseRotation() {
@@ -186,6 +190,7 @@ class LinuxDisplay : public nanoplat::Display {
     bool scannedOut_ = false;  // startScanout found a display (so an inactive one was stopped since)
     bool chosen_ = false;
     int rotation_ = -1;  // degrees, or -1: leave what drmEarlySplash set
+    bool panelAsked_ = false;  // the panel asked for a dock notice (askPanelForNotice)
 };
 
 }  // namespace

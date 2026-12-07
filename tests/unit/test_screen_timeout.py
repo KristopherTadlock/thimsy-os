@@ -44,6 +44,8 @@ REL_MENU = f"{NANO}/NanoMenu.cpp"
 REL_MENU_H = f"{NANO}/NanoMenu.h"
 REL_OVERLAY = f"{NANO}/NanoMenuOverlay.cpp"
 REL_MTP = f"{NANO}/NanoMenuMtp.cpp"
+# The property writes and the MTP read behind nanoplat::Power (W37-screen), moved verbatim.
+REL_FW_POWER = f"{NANO}/platform/firmware/Power.cpp"
 REL_RC = f"{NANO}/gammaos-nano.rc"
 REL_README = f"{NANO}/test/README.md"
 
@@ -257,7 +259,7 @@ class ScreenTimeout(util.TestCase):
         # Every state of the old 'unfocused' list still pauses Nano's timer.
         for state in ("st.scrapeRunning = mScrapeRunning;", "st.otaInProgress = otaInProgress();",
                       "st.otaCopying = otaCopying();",
-                      'st.mtpActive = property_get_bool("sys.gammaos.nano.mtp_active", false);',
+                      "st.mtpActive = nanoplat::get().power->fileTransferActive();",
                       "st.videoPlaying = mVidActive && mVidPlaying && !mVidStopped;",
                       "st.launchInFlight = mLaunchFadeStart != 0 || mOverlayLaunchPending || mShowLaunchBusy "
                       "|| mWaitForRelease;",
@@ -274,6 +276,10 @@ class ScreenTimeout(util.TestCase):
             self.assertIn(f"st.{field} = ", tick)
             self.assertIn(f"s.{field}", arrangement.block(policy, "inline bool pauseTimer", "\n}\n")
                           + arrangement.block(policy, "inline bool holdScreen", "\n}\n"))
+        # The MTP read behind nanoplat::Power is the firmware's, verbatim (W37-screen).
+        fw = self.new(REL_FW_POWER)
+        self.assertIn('return property_get_bool("sys.gammaos.nano.mtp_active", false);',
+                      arrangement.block(fw, "bool fileTransferActive() override {", "\n    }\n"))
         # The dim, the brightening, the sleep.
         self.assertIn("case nanoidle::Phase::Dim:\n            idleDim();", tick)
         self.assertIn("case nanoidle::Phase::Awake:\n            idleUndim();", tick)
@@ -285,8 +291,13 @@ class ScreenTimeout(util.TestCase):
     def test_screen_hold_is_never_left_behind(self):
         post = self.post(REL_INPUT)
         publish = arrangement.block(post, "void NanoMenu::publishScreenHold(bool hold) {", "\n}\n")
-        self.assertIn('mOverlayMode ? "sys.gammaos.nano.overlay.screen_hold" : "sys.gammaos.nano.screen_hold"', publish)
+        self.assertIn("nanoplat::get().power->setScreenHold(mOverlayMode, hold);", publish)
         self.assertIn("if (mScreenHoldPublished == want) return;", publish)
+        # The firmware sets the properties as before (W37-screen moved the writes, verbatim).
+        fw = self.new(REL_FW_POWER)
+        hold = arrangement.block(fw, "void setScreenHold(bool mOverlayMode, bool hold) override {", "\n    }\n")
+        self.assertIn('mOverlayMode ? "sys.gammaos.nano.overlay.screen_hold" : "sys.gammaos.nano.screen_hold"', hold)
+        self.assertIn('hold ? "1" : "0"', hold)
         menu = self.added(REL_MENU)
         self.assertEqual(2, menu.count("publishScreenHold(false);"))   # readyToRun, and parked behind an app
         self.assertIn("publishScreenHold(false);", self.added(REL_OVERLAY))   # overlayHide
@@ -296,7 +307,10 @@ class ScreenTimeout(util.TestCase):
         # The home's own_timeout: set on a change, never by the overlay, cleared at start and parked.
         own = arrangement.block(post, "void NanoMenu::publishOwnTimeout(bool own) {", "\n}\n")
         self.assertIn("if (mOverlayMode) return;", own)
-        self.assertIn('property_set("sys.gammaos.nano.own_timeout", own ? "1" : "0");', own)
+        self.assertIn("if (mOwnTimeoutPublished == want) return;", own)
+        self.assertIn("nanoplat::get().power->setOwnTimeout(own);", own)
+        self.assertIn('property_set("sys.gammaos.nano.own_timeout", own ? "1" : "0");',
+                      arrangement.block(fw, "void setOwnTimeout(bool own) override {", "\n    }\n"))
         self.assertEqual(2, menu.count("publishOwnTimeout(false);"))   # readyToRun, and parked behind an app
         self.assertIn("on property:init.svc.gammaos-nano-overlay=stopped\n"
                       "    setprop sys.gammaos.nano.overlay.screen_hold 0", rc)

@@ -99,6 +99,8 @@ class Supervisor {
     Ms nextDeadline() const;
 
     bool nanoRunning() const { return nano_.pid > 0; }
+    // The scraper runs (started, not yet exited): a sleep dozes until it ends (W37-screen).
+    bool scrapeRunning() const { return scrapePid_ > 0; }
     int nanoPid() const { return nano_.pid; }
     bool deferredDone() const { return deferredDone_; }
     bool shuttingDown() const { return shutdown_; }

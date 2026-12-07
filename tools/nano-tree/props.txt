@@ -971,11 +971,9 @@ sys.gammaos.nano.osk_hint
 sys.gammaos.nano.osk_req
 sys.gammaos.nano.osk_type
 sys.gammaos.nano.ota_busy
-sys.gammaos.nano.overlay.screen_hold
 sys.gammaos.nano.overlay_esc
 sys.gammaos.nano.overlay_ran
 sys.gammaos.nano.overlay_wallpaper
-sys.gammaos.nano.own_timeout
 sys.gammaos.nano.panel_app
 sys.gammaos.nano.park_gpu
 sys.gammaos.nano.park_pageout
@@ -995,7 +993,6 @@ sys.gammaos.nano.scrape_cancel
 sys.gammaos.nano.scrape_reload
 sys.gammaos.nano.scrape_reload_ack
 sys.gammaos.nano.scrape_run
-sys.gammaos.nano.screen_hold
 sys.gammaos.nano.screen_swap
 sys.gammaos.nano.screenoff
 sys.gammaos.nano.setup_active

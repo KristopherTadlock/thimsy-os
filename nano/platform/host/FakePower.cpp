@@ -34,6 +34,7 @@ int gBatteryPercent = -1;     // guarded by gMu
 bool gBatteryCharging = false;
 bool gUsbOnline = false;      // guarded by gMu
 bool gAcOnline = false;
+bool gFileTransfer = false;   // guarded by gMu
 
 class FakePower : public nanoplat::Power {
  public:
@@ -103,6 +104,29 @@ class FakePower : public nanoplat::Power {
         gRecord.supplyReads++;
         return gUsbOnline || gAcOnline || (gBatteryPercent >= 0 && gBatteryCharging);
     }
+
+    void setScreenHold(bool overlay, bool hold) override {
+        {
+            std::lock_guard<std::mutex> lock(gMu);
+            gRecord.screenHolds.push_back(std::string(overlay ? "overlay " : "home ") + (hold ? "1" : "0"));
+        }
+        event("power", std::string("\"op\":\"screen_hold\",\"overlay\":") + (overlay ? "true" : "false") +
+                           ",\"hold\":" + (hold ? "true" : "false"));
+    }
+
+    void setOwnTimeout(bool own) override {
+        {
+            std::lock_guard<std::mutex> lock(gMu);
+            gRecord.ownTimeouts.push_back(own ? "1" : "0");
+        }
+        event("power", std::string("\"op\":\"own_timeout\",\"own\":") + (own ? "true" : "false"));
+    }
+
+    bool fileTransferActive() override {
+        std::lock_guard<std::mutex> lock(gMu);
+        gRecord.transferReads++;
+        return gFileTransfer;
+    }
 };
 
 }  // namespace
@@ -117,6 +141,11 @@ void setFakeSupplies(bool usbOnline, bool acOnline) {
     std::lock_guard<std::mutex> lock(gMu);
     gUsbOnline = usbOnline;
     gAcOnline = acOnline;
+}
+
+void setFakeFileTransfer(bool active) {
+    std::lock_guard<std::mutex> lock(gMu);
+    gFileTransfer = active;
 }
 
 std::unique_ptr<nanoplat::Power> createFakePower() {

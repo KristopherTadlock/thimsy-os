@@ -1982,6 +1982,7 @@
   "platform/firmware/Display.cpp": {
    "includes": [
     "lib:libdrm:drm.h",
+    "nano:NanoDisplayTarget.h",
     "nano:NanoMenuDrm.h",
     "nano:NanoPlatform.h",
     "nano:platform/firmware/Display.h",

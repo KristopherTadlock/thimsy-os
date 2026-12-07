@@ -87,9 +87,21 @@ class FakeDisplay : public nanoplat::Display {
         return ok;
     }
 
+    bool panelAskedForNotice() override { return panelAsked_; }
+
+    void askPanelForNotice(bool want) override {
+        panelAsked_ = want;
+        {
+            std::lock_guard<std::mutex> lock(gRecordMu);
+            gRecord.panelAsks.push_back(want);
+        }
+        event("display", std::string("\"op\":\"panel_notice\",\"want\":") + (want ? "true" : "false"));
+    }
+
  private:
     std::unique_ptr<HostDrm> drm_;
     bool released_ = false;
+    bool panelAsked_ = false;
 };
 
 }  // namespace

@@ -11,6 +11,12 @@
 // sleep-pre; mem_sleep; state.
 // Wake, the reverse: the hook's sleep-post; backlight back; SIGCONT the game; Wi-Fi again; tell
 // Nano (awake).
+//
+// The doze (W37-screen): a sleep asked for while the scraper runs. On Android the scraper holds the
+// nano_scrape wakelock, so the screen goes off, the scrape goes on, and the device suspends once it
+// ends. The doze is the sleep's start (tell Nano, SIGSTOP the game, backlight to 0) without Wi-Fi
+// stopped and without the suspend. It ends one of two ways: the scraper exits, and the rest of the
+// sleep runs (planSleepAfterDoze); or the power key wakes it (DozePlan::wake, the reverse).
 #pragma once
 
 #include <string>
@@ -58,6 +64,18 @@ struct SleepPlan {
 };
 
 SleepPlan planSleep(const SleepContext& ctx);
+
+struct DozePlan {
+    std::vector<Step> doze;
+    std::vector<Step> wake;
+};
+
+// The doze's steps, and the wake that undoes them.
+DozePlan planDoze(const SleepContext& ctx);
+// planSleep for a device that is dozing: its sleep without the steps the doze already ran (the
+// power state, the game's STOP, the backlight off), and its full wake, so the backlight level the
+// doze saved comes back.
+SleepPlan planSleepAfterDoze(const SleepContext& ctx);
 
 // The mem_sleep mode to write: the preferred one ("deep" by default) if the kernel offers it, else
 // "s2idle" if offered, else empty (leave the file alone).

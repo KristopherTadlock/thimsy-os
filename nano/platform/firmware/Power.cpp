@@ -22,7 +22,8 @@
 // same. The three health readers stay file-static, as they were; the brightness mirror's three
 // counters stay function-local statics of the method that uses them. W37-storage moved
 // NanoMenuMtp.cpp's charger reads here verbatim too (supplies, usbOnline, externalPower), with a copy
-// of its readSmallFile.
+// of its readSmallFile. The screen timeout's property writes and its MTP read came from
+// NanoMenuInput.cpp's idleSleepTick (W37-screen), also verbatim.
 
 #define LOG_TAG "GammaOSNano"
 
@@ -308,6 +309,22 @@ class FirmwarePower : public nanoplat::Power {
                 (s == "Charging" || s == "Full" || s == "Not charging")) ||
                (readSmallFile("/sys/class/power_supply/ac/online", s) && s == "1") ||
                (readSmallFile("/sys/class/power_supply/usb/online", s) && s == "1");
+    }
+
+    // NanoMenuInput.cpp's publishScreenHold and publishOwnTimeout (W37-screen): their property
+    // writes, moved verbatim; the change checks stay there. `mOverlayMode` is the caller's member.
+    void setScreenHold(bool mOverlayMode, bool hold) override {
+        property_set(mOverlayMode ? "sys.gammaos.nano.overlay.screen_hold" : "sys.gammaos.nano.screen_hold",
+                     hold ? "1" : "0");
+    }
+
+    void setOwnTimeout(bool own) override {
+        property_set("sys.gammaos.nano.own_timeout", own ? "1" : "0");
+    }
+
+    // idleSleepTick's MTP read, moved verbatim: mtpActivityTick sets it while files move.
+    bool fileTransferActive() override {
+        return property_get_bool("sys.gammaos.nano.mtp_active", false);
     }
 };
 
