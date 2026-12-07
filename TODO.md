@@ -811,6 +811,18 @@ Every setup page's Continue is now a hint in one footer (A and B as printed on t
 - [ ] 5. BIOS step: Select Folder, pick a folder with a BIOS file or two, Select This Folder. The report shows no button, the report's text runs down to the divider, and the footer shows A Continue and B Back. B goes back to the BIOS list with Select Folder framed; install again and press A: setup goes on to the last page. Start on the report goes on too.
 - [ ] 6. Game Settings > Install Your Own BIOS Files, install from a folder: the report still has its OK button, and B closes it (unchanged).
 
+### System Information in Quick Menu > Device (build 45; owner request 2026-11-25, item sysinfo): done, not tried on the Cube
+Owner: "in the device portion of the quick settings, put the system information option in the full menu settings. Including in the full information the commit hash for thimsy. Take out the lineage OS, thimsy, and commit hash from the device menu in quick settings". Decisions: OWNER_DECISIONS_45.md, sysinfo-1 to sysinfo-4. Host tests: `tests/unit/test_sysinfo.py`.
+- [x] Quick Menu > Device ends with System Information (Settings' own item); the release, LineageOS and commit rows are gone.
+- [x] System Information's System Software names the release, the Thimsy commit (`ro.thimsy.commit`) and the LineageOS version (NanoSysInfo.h, shared with the Linux build).
+- [ ] 1. At the home (XMB): Anbernic button, Device, System Information (last row). The page opens; System Software reads "Thimsy 1.0a test 45" (the build's release), "Commit <hash>" equal to `adb shell getprop ro.thimsy.commit`, and "LineageOS 21.0" if `getprop ro.lineage.build.version` is set. Up/Down scroll the page; B closes it back onto Device with System Information still selected. Device has no release, LineageOS or commit row.
+- [ ] 2. Over a running game (RetroArch): the same from the Quick Menu. The page draws over the game above everything, B returns to Device, a second B to the Quick Menu, and Anbernic resumes the game.
+- [ ] 3. Settings > System Settings > System Information shows the same System Software lines.
+- [ ] 4. DSi, Minima and ES-DE themes: step 1 in each (DSi and Minima page the text with L/R).
+- [ ] 5. Dual Screen with a monitor, a game on the monitor: step 2; the page is on the screen the Quick Menu is on.
+- [ ] 6. Language set to Japanese: the commit line reads "コミット <hash>" and no line of the page is cut off; if a monitor can take 640x480, repeat there.
+- [ ] Linux fork (thimsy-os-linux): at its next sync with nano-144, take NanoSysInfo.h, `buildQuickDeviceSubmenu` (no `QA_INFO_ROW`, `thimsyReleaseName()` or `lineageVersionName()` rows; System Information last) and `buildSysInfoBody`'s System Software part; reword FEATURE-GAPS.md row S-7 and open question 13 (the commit shows only if the image sets `ro.thimsy.commit`); update the Quick Menu > Device comment in its `mods/05-version.sh`. Until then the Linux build still has the three rows (OWNER_DECISIONS_45.md sysinfo-4).
+
 ## Small items from this session
 
 - **Game list folders:** removing a default ROMs folder (e.g. ROMs/snes) removes it on every drive at once. **(decide)** Remove only the chosen location instead?

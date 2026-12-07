@@ -41,7 +41,7 @@
 # 1080p50 and 1080p100 (sprd_drm.py's REFRESH_SHA256, 2c721449;
 # refresh_matching_plan.md phase 2), not run on a Cube yet. That build is named
 # ..._v1.0a_REFRESH.pac, with that version in Settings and REFRESH after the
-# release in Nano's Quick Menu > Device and System Information ("Thimsy 1.0a
+# release in Nano's System Information ("Thimsy 1.0a
 # test 43 REFRESH"), so it never replaces the release's. REFRESH_MODES=0 keeps
 # the release's; unset, the default, follows sprd_drm.py's REFRESH, which is off.
 #
@@ -147,8 +147,8 @@ VARIANT=""
 [[ -n "${ESDE_APK:-}" ]] && VARIANT="_ES-DE"
 export THIMSY_BUILD_VERSION="Thimsy_OS_v$VERSION$VARIANT"
 export THIMSY_VERSION="$VERSION"
-# The commit the build is made from, with -dirty when tracked files differ from it, for Nano's Quick
-# Menu > Device (ro.thimsy.commit, 05-version.sh). Set THIMSY_COMMIT to override it; a checkout
+# The commit the build is made from, with -dirty when tracked files differ from it, for Nano's System
+# Information (ro.thimsy.commit, 05-version.sh). Set THIMSY_COMMIT to override it; a checkout
 # without git leaves it out. safe.directory: in Docker the checkout isn't root's.
 if [[ -z "${THIMSY_COMMIT+set}" ]]; then
   THIMSY_COMMIT="$(git -c safe.directory="$ROOT" -C "$ROOT" rev-parse --short=7 HEAD 2>/dev/null || true)"
@@ -195,7 +195,7 @@ esac
 # Firmware with the test module gets its own name and version, so it never replaces the release's
 # .pac in out/: "_REFRESH" after the version in the .pac's name, the PAC's product version and
 # Settings (THIMSY_BUILD_VERSION, ro.lineage.version), and "REFRESH" after the release name Nano's
-# Quick Menu > Device and System Information show (THIMSY_RELEASE, ro.thimsy.release: "Thimsy 1.0a
+# System Information shows (THIMSY_RELEASE, ro.thimsy.release: "Thimsy 1.0a
 # test 43 REFRESH"). Unset REFRESH_MODES follows sprd_drm.py's REFRESH.
 if [[ -n "${SYSTEM_IMG:-}" ]] && python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import sprd_drm
 r = sys.argv[2]; sys.exit(0 if r == "1" or (r == "" and sprd_drm.REFRESH) else 1)' "$ROOT/scripts" "$REFRESH_MODES"; then
@@ -221,7 +221,7 @@ case "$DOCK_FIX" in
 esac
 # PR_SWAP=1: the power-role swap dtbo (patch_dtbo.py --pr-swap), never run on a Cube. Its own name,
 # as REFRESH_MODES=1's, so it never replaces the release's .pac, and "PRSWAP" after the release
-# name in Nano's Quick Menu (OWNER_DECISIONS_43.md merge43-1).
+# name in Nano's System Information (OWNER_DECISIONS_43.md merge43-1).
 PR_SWAP="${PR_SWAP:-0}"
 case "$PR_SWAP" in
   0) ;;

@@ -236,3 +236,31 @@ The owner: continuing after the move of the emulator and ES-DE folders to the mi
 ### Checks done here
 - tests/unit/test_setup_footer.py (5 tests, on the patch's text): the footer's slots, line, glyphs and touch zones match the other setup pages, with at most two hints and Start never beside A and B; every Continue in the setup pages is a footer hint (no row, no button); each page's footer; the d-pad limits, A, Start, Left/Right and B as described above, and the fade-in guard; the labels are translated in every language (BASE's i18n files, from the AOSP tree; skipped without one). The patch was edited with a temporary git index and still applies to BASE 0bc531e2 byte for byte.
 - Not run: an AOSP build or any compile of the Nano sources (none was allowed), anything on a Cube, and pictures of the pages (the repo has no host renderer for Nano's screens).
+
+## sysinfo: System Information in Quick Menu > Device, with the Thimsy commit (owner request, 2026-11-25)
+
+The request: "in the device portion of the quick settings, put the system information option in the full menu settings. Including in the full information the commit hash for thimsy. Take out the lineage OS, thimsy, and commit hash from the device menu in quick settings". Read as: Quick Menu > Device gets System Information, the page Settings > System Settings > System Information opens; that page names the Thimsy commit too; the three build rows leave Quick Menu > Device. Nothing here was compiled in an AOSP build or tried on a Cube.
+
+### sysinfo-1: the Quick Menu row is Settings' own System Information item
+- Chosen: the last row of Quick Menu > Device is the `System Information` item of `kSystemSettingsCh` (NanoMenuPS3Data.h), built with `makeDataItem` as Quick Menu > Display builds External Display. A opens it through the same path as in Settings (`openPs3Dialog`, `buildSysInfoBody`), over a game and at the home, in every theme; the page is a dialog over the Device level, so B (or A on OK) closes it back onto Device. The three rows (`thimsyReleaseName()`, `lineageVersionName()`, "Commit %s") and their action code `QA_INFO_ROW` are gone.
+- No new string: "System Information", "System Software" and "Commit %s" were already in all 21 languages.
+- The row has no description line under the list, as in Settings and as Quick Menu > Display's External Display; the other Device rows have one. A description would be a new string in the 21 languages, which fitting 640x480 needs checked, for a cosmetic gain, so it was left out. Taken as the safest option (owner may change).
+- To change: `NanoMenu::buildQuickDeviceSubmenu` in NanoMenuPS3Menu.cpp; for a description, set the pushed item's `desc` and add the string to every i18n file.
+
+### sysinfo-2: the commit and the LineageOS version go under System Software
+- Chosen: System Software lists, one per line, the release ("Thimsy 1.0a test 45"), the commit ("Commit 4bf96ed", with "-dirty" when the build had uncommitted changes) and the LineageOS version ("LineageOS 21.0"); a line with no value is left out. A system without `ro.thimsy.version` still shows the GammaOS version and variant, as before. The lines are made by `nanosysinfo::systemSoftwareLines` (NanoSysInfo.h, no Android code), so the Android and Linux builds share them.
+- The request did not say where the LineageOS version should go. No plan gave a recommendation, so the safest option was taken: it moved to the page rather than being dropped, so no information is lost. Taken as the safest option (owner may change).
+- To change: the order or the lines in `systemSoftwareLines` (NanoSysInfo.h); to drop the LineageOS line, take `lineageName(p)` out of its list. A heading of its own for the commit would need a new string in the 21 languages.
+
+### sysinfo-3: the page reads the properties once, when it opens
+- Chosen: as before, `buildSysInfoBody` reads the properties (and runs `cmd wifi status` for the IP address) when the page opens, not per frame. Opening it from the Quick Menu over a game costs that once; nothing is added to the frame.
+- To change: `NanoMenu::buildSysInfoBody` in NanoMenuSettings.cpp.
+
+### sysinfo-4: Linux parity
+- The change is in shared Nano code (NanoMenuPS3Menu.cpp, NanoMenuSettings.cpp, the new NanoSysInfo.h). The Linux fork (thimsy-os-linux, `nano/`) gets it when it next takes nano-144's Nano files: its `buildSysInfoBody` differs only in the Wi-Fi MAC and IP seam (`nanoplat::...wifiMacAndIp()`), so the System Software part merges as is. Its FEATURE-GAPS.md row S-7 ("Device version rows") then describes System Information's System Software lines, not Quick Menu rows; the commit shows on Linux only if the image puts `ro.thimsy.commit` in Nano's property store (S-7's open question 13). Not edited from this branch.
+- To change: nothing here; the fork's sync does it. The follow-up is a TODO.md item in "System Information in Quick Menu > Device".
+
+### Checks done here
+- `tests/unit/test_sysinfo.py`: NanoSysInfo.h's gtest (5 cases: the order, a translated commit line, "-dirty" kept, lines left out, the GammaOS fallback, the LineageOS parse) built with g++ `-Wall -Werror` and the repo's gtest shim; patch-text checks that Quick Menu > Device ends with Settings' System Information item and has no build rows, that the page reads `ro.thimsy.commit` and shows the lines under System Software, that 05-version.sh writes the property, that A on the row reaches the page (no settings binding or label branch of the data-leaf dispatch named System Information, and `openPs3Dialog` sends it to `buildSysInfoBody`; needs the whole file, so skipped without an AOSP tree), and that the 21 languages translate the three strings (skipped without an AOSP tree; run here against the extracted tree).
+- `test/i18n_check.py` on the extracted tree: no new failure. It fails on one string that was already untranslated before this change ("panel", NanoMenuMonitorMode.cpp:448, not touched here).
+- Not run: an AOSP build, anything on a Cube. The device steps are in TODO.md, "System Information in Quick Menu > Device".

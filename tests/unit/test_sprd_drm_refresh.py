@@ -491,7 +491,7 @@ class Refresh(util.TestCase):
         # The test module's build has a name and version of its own (never the release's .pac).
         named = text.index('  VARIANT+="_REFRESH"\n  export THIMSY_BUILD_VERSION="Thimsy_OS_v$VERSION$VARIANT"\n'
                            '  export THIMSY_RELEASE="${THIMSY_RELEASE:+$THIMSY_RELEASE }REFRESH"\n')
-        # Nano's Quick Menu > Device and System Information show ro.thimsy.release (05-version.sh),
+        # Nano's System Information shows ro.thimsy.release (05-version.sh),
         # not THIMSY_BUILD_VERSION: the release name is what tells the test module's build apart.
         version_mod = util.slurp(util.MODS + "/05-version.sh", text=True)
         self.assertIn('RELEASE="${THIMSY_RELEASE:-}"\n', version_mod)
