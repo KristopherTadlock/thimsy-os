@@ -1,0 +1,28 @@
+id: anbernic-rg-vita
+name: Anbernic RG Vita
+maker: Anbernic
+soc: Unisoc T618
+display: "1280×720"
+status: candidate
+hardware: { android_api: 34, armv82: true, vulkan: true, ram_gb: 3, gpu: "Mali-G52" }
+support:
+  build: candidate
+  boot: candidate
+  install: { windows: untested, linux: untested, macos: untested, android: none }
+identify:
+  usb:
+    - { vid: 0x1782, pid: 0x4d00, mode: download, label: "Unisoc download mode" }
+notes:
+  - "Planned: same flashing route as the RG Cube. Not buildable yet."
+guides:
+  unlock:
+    route: none
+    steps: []
+  download_mode:
+    - title: "Hold Back and the Anbernic button, then plug in"
+      body: "Turn the {device} off and unplug it. Hold the Back button and the Anbernic button next to it and, still holding both, connect the USB cable to this computer. Keep holding until installation starts."
+  first_boot:
+    - title: "Unplug the cable when it restarts"
+      body: "When installation finishes, the {device} restarts by itself and sets up its storage. Unplug the cable then."
+    - title: "Wait for the first boot"
+      body: "The first start takes a few minutes while Thimsy sets up your emulators. Don't turn it off."

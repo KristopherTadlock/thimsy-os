@@ -1,7 +1,10 @@
-# Builds Thimsy OS in Docker, on any OS (README "Building with Docker"):
+# Builds Thimsy OS and its installer in Docker, on any OS (README "Building
+# with Docker"):
 #
-#   docker compose run --rm build                      # scripts/build.sh
-#   docker compose run --rm build tests/run.sh all     # any other command
+#   docker compose run --rm build                              # scripts/build.sh
+#   docker compose run --rm build tests/run.sh all             # any other command
+#   docker compose run --rm build installer/tests/run-all.sh   # the installer's tests
+#   docker compose run --rm build bash                         # a shell
 #
 # The image is .devcontainer/Dockerfile, the same one VS Code's Dev Containers
 # use, and work/ is the same Docker volume, so downloads are shared.
@@ -23,6 +26,9 @@ services:
       # they stay on a Linux filesystem (fast, and loop mounts work) and out of
       # the checkout. out/ stays in the checkout, so the .pac shows up there.
       - work:/workspaces/thimsy-os/work
+      # Rust crates and Dart packages, kept between runs.
+      - cargo:/opt/cargo/registry
+      - pub:/root/.pub-cache
     command: ["scripts/build.sh"]
   # hakuX from source (tools/hakux/build.sh): docker compose run --rm hakux
   hakux:
@@ -68,3 +74,5 @@ services:
 volumes:
   work:
     name: thimsy-os-nano-work
+  cargo:
+  pub:

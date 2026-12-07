@@ -1585,8 +1585,12 @@ disk (Docker Desktop: Settings, Resources). Settings go with `-e`, before
 ```sh
 docker compose run --rm -e REFRESH_CORES=1 build
 docker compose run --rm build tests/run.sh all
-docker compose run --rm build bash                 # a shell in the build environment
+docker compose run --rm build installer/tests/run-all.sh   # the installer's tests
+docker compose run --rm build bash                         # a shell in the build environment
 ```
+
+- The image also has the installer's tools (Rust, Flutter and their Linux
+  libraries); [`installer/README.md`](installer/README.md) has its commands.
 
 - The `.pac` is written to `out/` in the checkout. Downloads and disk images
   stay in the Docker volume `thimsy-os-nano-work`, and
