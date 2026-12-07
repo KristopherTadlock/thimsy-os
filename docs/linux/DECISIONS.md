@@ -1502,7 +1502,7 @@ Made by the implementing agents, verified adversarially, merged into `linux` by 
 
 - **OA-81, idle sleep with a computer connected: held only while files move, on both builds (2026-12-07).** Asked "While a computer is connected, which sleep rule should both builds use?" (FEATURE-GAPS question 41, `linux-next` DECISIONS W37-screen-2, PARITY.md PA-72), the owner: "Only during a copy". This replaces OA-60 Q7's hold for the whole connection; Q7's "power-key sleep allowed" stands.
   - *Android:* unchanged; nano-144 already holds only while files move (`sys.gammaos.nano.mtp_active`, fix-sto-4).
-  - *Linux:* written on `linux-next` (uncompiled): Nano holds while the session's new `sys.thimsy.usb.transfer` reads `1` with `sys.thimsy.usb.state` `connected`; the session writes it from `umtprd`'s byte count with the shared `usbguard::Activity` at `mtp_plan.md` M4.
+  - *Linux:* written on `linux-next` (uncompiled): Nano holds while its own `sys.gammaos.nano.mtp_active` (Android's key) reads `1` with the session's `sys.thimsy.usb.state` `connected`; Nano's transfer watch sets it from `umtprd`'s byte count with the same shared `usbguard::Activity` (`mtp_plan.md` M3), since the MIT session may not take Nano's code (I5).
   - *Platform difference:* after the timeout Linux's idle sleep suspends and ends an idle computer's connection, where Android's screen-off keeps it. The full entry is on `linux-next`.
 
 ## nano-144 merge to 112f3fd (W34-nano144, 2026-12-06): what the merge into linux-next does
