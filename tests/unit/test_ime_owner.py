@@ -305,7 +305,7 @@ class Wiring(dual.Sections):
         self.assertIn("if (touchable.contains((int) x, (int) y)) return;", touch)
         self.assertLess(touch.index("if (touchable.contains"), touch.index("gammaosImeUserAction(displayId"))
         self.assertRegex(wms, r'final String cv = SystemProperties\.get\("sys\.gammaos\.display\.controller", ""\);\n'
-                              r"\s*if \(!cv\.equals\(mLastGammaosController\)\) \{\n(?:\s*[^\n]*\n){3}"
+                              r"\s*if \(!cv\.equals\(mLastGammaosController\)\) \{\n(?:\s*[^\n]*\n){3,8}"
                               r"\s*gammaosImeUserAction\(GammaosImeOwner\.controllerDisplay\(cv,\n"
                               r'\s*mGammaosImeSecondId\), "controller focus"\);')
 

@@ -439,7 +439,11 @@ It also changes Nano:
   shows a plain Quick Menu drawn by the CPU instead, freezes the game, and
   offers Close Game / Close App, Resume, Restart and Power Off (each but
   Resume asks first). It closes the game through system_server, or directly
-  when that is stuck too. **Settings → System Settings → CPU Quick Menu**
+  when that is stuck too. It draws above everything on the screen that shows
+  (the monitor while it is the main screen; in Dual Screen, the Cube's screen
+  while Nano's own Quick Menu is there) and moves with it; a monitor or
+  dock connecting, which can hold the screen's frames for a second or two, is
+  not taken for a lock-up. **Settings → System Settings → CPU Quick Menu**
   turns it on for every Quick Menu press, for testing; the GPU Lock Test app
   (`tools/gpu-lock-test`, not in the image) locks up the GPU on purpose.
   Keys, and the blind A, Right, A close: [HOTKEYS.md](HOTKEYS.md#when-a-game-locks-up-the-graphics-the-cpu-quick-menu).
@@ -2282,11 +2286,23 @@ screen. Main Screen and Controller Focus (below) change that.
   the other screen when nothing is open there, without restarting it (from
   the home Nano starts at boot, an app moving to the monitor starts again).
 - **Who gets the controller:** the main screen (the monitor by default). The
+  game on the main screen holds the controller for as long as it runs:
+  nothing done on the other screen takes it, not even for a moment. A touch
+  there, an app opening or closing there, or a popup there only changes that
+  screen's own focus; the controller's buttons and sticks (Back included) go
+  to the main screen's game whichever screen you touched last. Only a new
+  app on the main screen, a change of the main screen (Main Screen, below)
+  or Controller Focus moves it. Outside Dual Screen (the Cube's screen
+  alone, Mirror, Docked) Android's own rules apply, unchanged. The
   other screen is for touch: its app has its own focus and its keyboard shows
   there, so you can use a browser there while the game keeps every button
   press. To use that app with the controller, move it to the main screen
   (Quick Menu > Second Screen App > Move to Main Screen), or use Controller
-  Focus (below). Anbernic + the **Switch Screen Button** (Hotkeys, the top
+  Focus (below). A USB or Bluetooth keyboard counts as the controller for
+  now: its keys go to the main screen's game too, so type into the other
+  screen's app with the on-screen keyboard. A button pressed while the main
+  screen's game is starting waits for it, and touches on the other screen
+  wait behind that press (at most about 5 seconds). Anbernic + the **Switch Screen Button** (Hotkeys, the top
   button by default) is kept for Swap Screens: for now the main screen only
   glows at its edges, and Nano's menus say "Swap Screens comes later". Main
   Screen (below) swaps the screens from the menu.
