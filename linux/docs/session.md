@@ -197,7 +197,7 @@ quit hotkey. Nodes appearing later (padd's pad, a USB keyboard) are picked up fr
 | Power, held 3 s | Nano running: `sys.thimsy.key.power_long`. Nano not running: power off (FlipBase's pwrkeyd idea). It fires at 3 s, while the key is still held. |
 | Power, within 1 s of waking | Ignored (the press that woke the device). |
 | Volume up or down (and autorepeat) | The level moves by 5 (0 to 100): `amixer -q -c <audio.card_index> sset <control> <level>%`, `sys.thimsy.hud.volume`, and later `persist.thimsy.audio.volume`. |
-| Lid closed (`SW_LID` 1) | Sleep. Opening it does nothing: the kernel wakes the device. |
+| Lid closed (`SW_LID` 1) | Sleep. Opened (`SW_LID` 0): after a suspend the kernel has already woken the device; during a doze the session wakes it (below). |
 | Quit combo on the Thimsy Gamepad (`BTN_MODE` + `BTN_START` by default) while a game runs | Quit the game, as the `quit-game` request. Once per hold. |
 
 ### Sleep
@@ -218,9 +218,12 @@ session runs the sleep's first steps (`sys.thimsy.power.state=sleeping`, SIGSTOP
 group, the backlight to 0) and leaves Wi-Fi up. When the scraper exits, the rest of the sleep runs
 (`D30net stop`, `sync`, the hook, `mem_sleep`, `state`) and the full wake follows it. Power, released
 1 s or more after the doze began and with the lid open, wakes it instead: the backlight back, SIGCONT
-to the game, `sys.thimsy.power.state=awake`. Another sleep asked for while dozing (the lid, Nano's
-`sleep` request) changes nothing. The session knows the scraper runs because it started it, so the
-scraper's own wakelock writes are not read; Thimsy Base has no logind (DECISIONS.md W37-screen-3).
+to the game, `sys.thimsy.power.state=awake`. Opening the lid wakes it the same way, as on Android,
+on a clamshell such as the RG35XXSP: the doze keeps the device up, so the kernel's lid wake never
+comes, and without this the screen would stay dark and the game stopped until the scrape ends.
+Another sleep asked for while dozing (the lid, Nano's `sleep` request) changes nothing. The session
+knows the scraper runs because it started it, so the scraper's own wakelock writes are not read;
+Thimsy Base has no logind (DECISIONS.md W37-screen-3).
 
 ### Drives
 
@@ -317,7 +320,8 @@ builds in `~/.cache/thimsy/thimsy-session` (with libthimsy's sources), behind th
 as libthimsy's Makefile, and runs:
 
 - the core and I/O tests (`tests/*_test.cpp`, the GoogleTest stand-in, ASan and UBSan): the key
-  machine with a fake clock (2.9 s and 3.1 s presses, the wake press, the quit combo), the sleep plan
+  machine with a fake clock (2.9 s and 3.1 s presses, the wake press, the quit combo, the lid closing
+  and opening), the sleep plan
   (a lid closing during a game; the doze, its wake and the rest of the sleep after it), the volume policy (a card removed mid-check, the root disk's
   partitions with and without the games name, a second card with a `data` partition, the eMMC, two
   cards with one serial, an ext4 drive's ownership, the `take-ownership` and `keep-read-only`

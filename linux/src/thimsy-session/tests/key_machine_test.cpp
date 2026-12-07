@@ -162,9 +162,20 @@ TEST(KeyMachine, ClosingTheLidSleepsOncePerClose) {
     EXPECT_EQ(a[0], KeyAction::Sleep);
     EXPECT_TRUE(km.lidClosed());
     EXPECT_TRUE(km.onEvent(lid(1, 10), c).empty());
-    EXPECT_TRUE(km.onEvent(lid(0, 20), c).empty());
+    a = km.onEvent(lid(0, 20), c);
+    ASSERT_EQ(a.size(), 1u);
+    EXPECT_EQ(a[0], KeyAction::LidOpen);  // the session wakes a doze on it
     EXPECT_FALSE(km.lidClosed());
-    EXPECT_EQ(km.onEvent(lid(1, 30), c).size(), 1u);
+    EXPECT_TRUE(km.onEvent(lid(0, 25), c).empty());  // already open: nothing
+    a = km.onEvent(lid(1, 30), c);
+    ASSERT_EQ(a.size(), 1u);
+    EXPECT_EQ(a[0], KeyAction::Sleep);
+}
+
+TEST(KeyMachine, OpeningALidNeverSeenClosedDoesNothing) {
+    KeyMachine km;
+    EXPECT_TRUE(km.onEvent(lid(0, 0), ctx(true, false)).empty());
+    EXPECT_STREQ(toString(KeyAction::LidOpen), "lid-open");
 }
 
 TEST(KeyMachine, QuitComboQuitsOnlyARunningGameAndOncePerHold) {

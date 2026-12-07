@@ -13,7 +13,9 @@
 //          release whose press was not seen is ignored: the press that woke the device must not
 //          put it back to sleep.
 //   volume a press or autorepeat of KEY_VOLUMEUP/DOWN is one step.
-//   lid    SW_LID closing is a sleep; opening does nothing (the kernel wakes the device).
+//   lid    SW_LID closing is a sleep. Opening is LidOpen: after a suspend the kernel has already
+//          woken the device, so the session acts on it only while it dozes (the scraper keeps the
+//          device up, so nothing else would light the screen).
 //   quit   every button of the combo (device.json pad.hotkey.quit_combo, default BTN_MODE +
 //          BTN_START) held on the Thimsy Gamepad while a game runs: quit the game. It fires once
 //          until one of the combo's buttons is released.
@@ -44,6 +46,7 @@ enum class KeyAction {
     VolumeUp,
     VolumeDown,
     QuitGame,
+    LidOpen,  // SW_LID went from closed to open
 };
 
 const char* toString(KeyAction a);

@@ -912,6 +912,12 @@ void Session::onKeyActions(const std::vector<KeyAction>& acts) {
             case KeyAction::VolumeUp: stepVolume(+1); break;
             case KeyAction::VolumeDown: stepVolume(-1); break;
             case KeyAction::QuitGame: runSup(sup_.quitGame(monoNow(), gamePgid())); break;
+            case KeyAction::LidOpen:
+                // Opening the lid wakes the screen, as on Android. After a suspend the kernel has
+                // already woken the device; a doze keeps it up, so the session wakes it here, or the
+                // screen would stay dark and the game stopped until the scrape ends.
+                if (dozing_) wakeFromDoze();
+                break;
         }
     }
 }

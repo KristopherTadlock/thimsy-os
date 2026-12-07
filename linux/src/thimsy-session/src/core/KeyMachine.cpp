@@ -15,6 +15,7 @@ const char* toString(KeyAction a) {
         case KeyAction::VolumeUp: return "volume-up";
         case KeyAction::VolumeDown: return "volume-down";
         case KeyAction::QuitGame: return "quit-game";
+        case KeyAction::LidOpen: return "lid-open";
     }
     return "?";
 }
@@ -59,6 +60,7 @@ std::vector<KeyAction> KeyMachine::onEvent(const KeyEvent& ev, const KeyContext&
     if (ev.type == EV_SW && ev.code == SW_LID) {
         bool closed = ev.value != 0;
         if (closed && !lidClosed_) out.push_back(KeyAction::Sleep);
+        if (!closed && lidClosed_) out.push_back(KeyAction::LidOpen);
         lidClosed_ = closed;
         return out;
     }
