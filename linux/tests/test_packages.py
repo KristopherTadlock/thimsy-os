@@ -593,6 +593,25 @@ class AssetAllowlist(unittest.TestCase):
         self.assertLess(export, filt)
         self.assertLess(filt, pack)
 
+    def test_build_sh_adds_the_arcade_tables(self):
+        """W37-arcade: the Linux image ships Android's arcade tables (arcade_controls_plan.md's
+        parity line): build.sh copies mods/buttonmap-arcade's tables and FinalBurn Neo's licence
+        into the export's nano_xmb/buttonmap/arcade/ (where /system/etc links) before the filter,
+        and refuses fbneo.tsv without its licence (D4)."""
+        build = (LINUX / "build.sh").read_text(encoding="utf-8")
+        export = build.index("export-assets \"$assets/export\"")
+        copy = build.index('arcade="$assets/export/nano_xmb/buttonmap/arcade"')
+        filt = build.index("assets_allowlist.py\" filter")
+        self.assertLess(export, copy)
+        self.assertLess(copy, filt)
+        self.assertIn("ls-tree --name-only HEAD mods/buttonmap-arcade/", build)
+        self.assertIn("*.tsv | LICENSE.*.txt)", build)
+        self.assertIn("fbneo.tsv without LICENSE.fbneo.txt", build)
+        tables = sorted(p.name for p in (REPO / "mods/buttonmap-arcade").iterdir())
+        self.assertIn("fbneo.tsv", tables)
+        self.assertIn("LICENSE.fbneo.txt", tables)
+        self.assertTrue(self.allow.decide("nano_xmb/buttonmap/arcade/fbneo.tsv")[0])
+
     def test_source_tarball_carries_the_licence_texts(self):
         """gfix2: thimsy-data's source tarball, which legal-info saves, carries the repository's
         ATTRIBUTION.md and NOTICE (at HEAD), and LICENSE_FILES names them there."""
@@ -614,8 +633,10 @@ class AssetAllowlist(unittest.TestCase):
         self.addCleanup(shutil.rmtree, str(tmp), True)
         theme = [f for f in files if f.startswith("nano_esde_themes/")]   # the prepared theme's (OA-1)
         self.assertTrue(theme)
+        arcade = [f for f in files if f.startswith("nano_xmb/buttonmap/arcade/")]   # build.sh's (W37-arcade)
+        self.assertEqual(arcade, ["nano_xmb/buttonmap/arcade/LICENSE.fbneo.txt"])
         src = self.fake_export(tmp, ["nano_xmb/controllers/LICENSE",
-                                     "nano_xmb/fonts/fontawesome-webfont.ttf"] + theme)
+                                     "nano_xmb/fonts/fontawesome-webfont.ttf"] + theme + arcade)
         lic = tmp / "licences"
         lic.mkdir()
         for f in ("ATTRIBUTION.md", "NOTICE"):
