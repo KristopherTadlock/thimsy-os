@@ -49440,10 +49440,10 @@ index 00000000000..2e59fb0c5d9
 +
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuMtp.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuMtp.cpp
-index 8c9eff8851b..647e9f5ecbe 100644
+index 8c9eff8851b..a8ce30b4905 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuMtp.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuMtp.cpp
-@@ -1,30 +1,71 @@
+@@ -1,30 +1,73 @@
 -// GammaOS Nano: the "MTP active" screen.
 +// GammaOS Nano: the USB mode, kept up in the background. Thimsy always uses File Transfer (MTP); the
 +// mode setters stay for the other modes the code supports (usbModeProp picks the mode).
@@ -49461,7 +49461,9 @@ index 8c9eff8851b..647e9f5ecbe 100644
 +// Whichever nano process is running (the home, or the resident overlay while an app
 +// is up) applies it every time a computer is connected and keeps it up while the cable stays in;
 +// Android resets the gadget on every unplug, so each plug-in applies it again.
-+//
+ //
+-// USB presence is read from /sys/class/power_supply/usb/online; sys.usb.state is empty on this
+-// device so it is never used for that.
 +// The mode applied since the cable went in is kept in sys.gammaos.nano.usb_applied, so the overlay
 +// that takes over from the home when a game starts does not apply it again (re-enumerating USB under
 +// a transfer in progress).
@@ -49476,10 +49478,10 @@ index 8c9eff8851b..647e9f5ecbe 100644
 +// it while MTP is on (lmkd picks its victims from the adj ActivityManager registered, 100 while the
 +// MTP host is bound, not from this file: the binding is what keeps lmkd off it), and a watchdog
 +// re-rejigs if the process or the function disappears anyway.
- //
- // USB presence is read from /sys/class/power_supply/usb/online; sys.usb.state is empty on this
--// device so it is never used for that.
-+// device so it is never used for that. The flag blips (the charger manager typing the charger again,
++//
++// USB presence is read from /sys/class/power_supply/usb/online (nanoplat::Power::usbOnline and
++// supplies, W37-storage: the firmware reads that node, Linux its mainline supplies by type);
++// sys.usb.state is empty on this device so it is never used for that. The flag blips (the charger manager typing the charger again,
 +// a charge step), so a plug change counts only once it holds (NanoUsbGuard.h).
 +//
 +// A copy keeps the Cube up: while a computer moves files over MTP, the screen timeout waits, the
@@ -49501,6 +49503,7 @@ index 8c9eff8851b..647e9f5ecbe 100644
 +#include "NanoDisplayTarget.h"   // the panel for a dock notice (panelForNotice)
 +#include "NanoI18n.h"    // trDyn() runtime translation of the messages
 +#include "NanoMenuShaders.h"     // FONT_CHAR_H
++#include "NanoPlatform.h"        // the charger reads (nanoplat::Power, W37-storage)
 +#include "NanoTypec.h"
 +#include "NanoUsbGuard.h"
  
@@ -49528,7 +49531,7 @@ index 8c9eff8851b..647e9f5ecbe 100644
  
  namespace android {
  
-@@ -52,29 +93,38 @@ bool writeSmallFile(const char* path, const char* val) {
+@@ -52,29 +95,37 @@ bool writeSmallFile(const char* path, const char* val) {
      return n == (ssize_t)strlen(val);
  }
  
@@ -49560,8 +49563,7 @@ index 8c9eff8851b..647e9f5ecbe 100644
 +// (the charger manager sets it for a computer's port; a wall charger sets ac instead). It blips, so
 +// usbModeTick debounces it (usbguard::Cable).
 +bool mtpUsbOnline() {
-+    std::string s;
-+    if (readSmallFile("/sys/class/power_supply/usb/online", s) && s == "1") return true;
++    if (nanoplat::get().power->usbOnline()) return true;
 +    // Fall back to the gadget controller's own state when the supply node is missing.
 +    return udcStateIs({"configured"});
 +}
@@ -49577,7 +49579,7 @@ index 8c9eff8851b..647e9f5ecbe 100644
          std::string p = std::string("/config/usb_gadget/g1/configs/b.1/") + e->d_name;
          char tgt[256]; ssize_t n = readlink(p.c_str(), tgt, sizeof(tgt) - 1);
          if (n > 0) { tgt[n] = 0; if (strstr(tgt, "ffs.mtp")) { linked = true; break; } }
-@@ -83,24 +133,233 @@ bool mtpFunctionLinked() {
+@@ -83,24 +134,233 @@ bool mtpFunctionLinked() {
      return linked;
  }
  
@@ -49823,7 +49825,7 @@ index 8c9eff8851b..647e9f5ecbe 100644
      if (pid <= 0) return;
      char p[64], v[16];
      snprintf(p, sizeof p, "/proc/%d/oom_score_adj", pid);
-@@ -108,183 +367,948 @@ void mtpSetMediaModuleAdj(int pid, int adj) {
+@@ -108,183 +368,947 @@ void mtpSetMediaModuleAdj(int pid, int adj) {
      writeSmallFile(p, v);
  }
  
@@ -50209,7 +50211,9 @@ index 8c9eff8851b..647e9f5ecbe 100644
 +    // A computer gets time to enumerate the Cube, and a USB-A port is known by its current and type.
 +    v.partnerForMs = mTypecPartnerMs == 0 ? 0 : now - mTypecPartnerMs;
 +    if (v.partner && readSmallFile((port + "/power_operation_mode").c_str(), s)) v.opMode = s;
-+    v.usbOnline = readSmallFile("/sys/class/power_supply/usb/online", s) && s == "1";
++    // The chargers through the platform (nanoplat::Power::supplies; W37-storage).
++    const nanoplat::Power::Supplies supply = nanoplat::get().power->supplies();
++    v.usbOnline = supply.usbOnline;
 +    // MTP being set up takes the gadget down for seconds, and until it is first set up for this cable
 +    // there is no gadget at all (a computer then looks absent): wait for it, from the cable typed a
 +    // computer's port until a few seconds after the mode is applied, but not past 15 s from the
@@ -50218,11 +50222,11 @@ index 8c9eff8851b..647e9f5ecbe 100644
 +    const int64_t lastApply = mUsbLastApplyMs;
 +    v.hold = typec::usbHold(mUsbApplying, lastApply != 0 ? now - lastApply : -1,
 +                            v.usbOnline && usbModeProp() != usbAppliedProp(), v.partnerForMs);
-+    if (readSmallFile("/sys/class/power_supply/battery/capacity", s)) {
-+        v.batteryLow = atoi(s.c_str()) < 10;
-+        v.batteryFull = atoi(s.c_str()) >= typec::kFullPercent;
++    if (supply.capacityKnown) {
++        v.batteryLow = supply.capacity < 10;
++        v.batteryFull = supply.capacity >= typec::kFullPercent;
 +    }
-+    v.acOnline = readSmallFile("/sys/class/power_supply/ac/online", s) && s == "1";
++    v.acOnline = supply.acOnline;
 +    // Asleep: Nano blanked the screen (its own sleep, or Android's under the overlay), or Android did.
 +    // Android lighting the panel for a plug-in does not wake Nano, so Nano's flag counts first.
 +    char off[PROPERTY_VALUE_MAX] = {}, screen[PROPERTY_VALUE_MAX] = {};
@@ -50246,7 +50250,7 @@ index 8c9eff8851b..647e9f5ecbe 100644
 +        if (!writeSmallFile((port + "/port_type").c_str(), r.write)) {
 +            ALOGW("typec: port_type dual not written; trying again");
 +            return;
-+        }
+         }
 +        writeSmallFile("/sys/power/wake_unlock", "nano_typec");
 +    }
 +    if (r.log) ALOGI("typec: %s (%s)", r.log, mTypecPort.c_str());
@@ -50299,7 +50303,7 @@ index 8c9eff8851b..647e9f5ecbe 100644
 +        } else {
 +            if (write(fd, "sink", 4) != 4) err = errno;
 +            close(fd);
-         }
++        }
 +        if (err) ALOGW("prswap: power_role sink: %s", strerror(err));
 +        else ALOGI("prswap: power_role sink written");
      }).detach();
@@ -50846,13 +50850,10 @@ index 8c9eff8851b..647e9f5ecbe 100644
 +    return usbguard::docked(dpConnected(), altMode, typecHostPartner());
 +}
 +
-+// Outside power: a charger or a dock's (the battery charging, full, or held at a charge limit).
++// Outside power: a charger or a dock's (the battery charging, full, or held at a charge limit). The
++// supplies are the platform's (nanoplat::Power::externalPower; W37-storage).
 +bool NanoMenu::externalPowerNow() const {
-+    std::string s;
-+    return (readSmallFile("/sys/class/power_supply/battery/status", s) &&
-+            (s == "Charging" || s == "Full" || s == "Not charging")) ||
-+           (readSmallFile("/sys/class/power_supply/ac/online", s) && s == "1") ||
-+           (readSmallFile("/sys/class/power_supply/usb/online", s) && s == "1");
++    return nanoplat::get().power->externalPower();
 +}
 +
 +// Docked and asleep (usbguard::holdDockAwake): the nano_dock wakelock keeps the SoC up on the dock's
@@ -85527,10 +85528,10 @@ index 00000000000..1dca69e253c
 +}  // namespace nanoplat
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPlatform.h b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
 new file mode 100644
-index 00000000000..897879d1d5e
+index 00000000000..d219eb1df51
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
-@@ -0,0 +1,785 @@
+@@ -0,0 +1,824 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -85738,7 +85739,7 @@ index 00000000000..897879d1d5e
 +// --- Volumes (G7-volumes) -------------------------------------------------------------------------
 +// The removable volumes, a microSD card or a USB drive, as apps see them: /storage/<id>. What
 +// NanoSdMove.cpp's and NanoEsdeStore.cpp's /storage and /mnt/media_rw scans asked the filesystem,
-+// moved behind one interface. Any thread. Every call may touch the filesystem (on Linux it also
++// and NanoSdMove.cpp's card probes (W37-storage), moved behind one interface. Any thread. Every call may touch the filesystem (on Linux it also
 +// reads /run/thimsy/volumes.json when the session has changed it), so none is for a frame's hot path.
 +class Volumes {
 + public:
@@ -85757,11 +85758,32 @@ index 00000000000..897879d1d5e
 +    // /storage/<id><rel> for each removable volume but `vol` where that is a folder Nano can write
 +    // to, in no set order (NanoMenu::esdeStoreFollowCard: the ES-DE folder on another card).
 +    virtual std::vector<std::string> writableFolders(const std::string& vol, const std::string& rel) = 0;
++
++    // The card emulator files are kept on (NanoSdMove.cpp's sdDirectOk, sdRawMounted,
++    // sdSlotVolumeThere and emuCardWaiting; W37-storage). `id` is a volume id the caller checked
++    // (no '/', not "." or ".."). None of these opens a block device (decision I40).
++    //
++    // The folder volume `id` itself is mounted on, under what apps see at /storage/<id>: the
++    // firmware's /mnt/media_rw/<id> (MediaProvider's FUSE view sits on top of it); on Linux
++    // /storage/<id>, the drive's own mount (/mnt/media_rw/<id> only links there).
++    virtual std::string rawRoot(const std::string& id) = 0;
++    // Volume `id` is mounted on rawRoot(id): not just its folder, made ready before the check.
++    virtual bool rawMounted(const std::string& id) = 0;
++    // A microSD card is in the slot and its volume is on the way, so a launch that needs a card
++    // not mounted yet is worth a wait. The firmware: vold's public node of an MMC disk is there.
++    // Linux: a drive of kind "sd" is being checked, or is listed mounted before its mount shows.
++    virtual bool slotVolumePresent() = 0;
++    // Links to volume `id`'s folders may name rawRoot(id) instead of /storage/<id> for the shipped
++    // emulators. The firmware: the card's own mount is group sdcard_rw with group rwx and SELinux
++    // is not enforcing, so the emulators skip the slow FUSE layer. Linux: false; /storage/<id> is
++    // the drive's own mount already, with no FUSE layer.
++    virtual bool directMountOk(const std::string& id) = 0;
 +};
 +
 +// --- Power (G7-power) ----------------------------------------------------------------------------
 +// The battery, the platform's half of the brightness, and the power actions: what NanoMenuSystem.cpp
-+// asked Android's health and lights HALs, Settings and init for. The firmware's is that code, moved
++// asked Android's health and lights HALs, Settings and init for, and NanoMenuMtp.cpp's charger reads
++// (W37-storage). The firmware's is that code, moved
 +// (platform/firmware/Power.cpp); Linux reads /sys/class/power_supply and asks thimsy-session to
 +// reboot or power off (platform/linux/Power.cpp); the host's records (platform/host/FakePower.cpp).
 +// The backlight nodes themselves are not here: NanoBacklight.h (shared with drastic-nano) drives
@@ -85793,6 +85815,24 @@ index 00000000000..897879d1d5e
 +    // is "reboot" or "shutdown" (also "recovery", "safemode" and "android", which only the firmware
 +    // has). Returns at once; the platform carries it out.
 +    virtual void powerAction(const char* action) = 0;
++
++    // The chargers, as NanoMenuMtp.cpp reads them (W37-storage). Small sysfs reads: any thread, no
++    // wait; the USB-C and dock looks call them about once a second.
++    struct Supplies {
++        bool usbOnline = false;      // a computer's USB port powers the device
++        bool acOnline = false;       // a wall charger does
++        bool capacityKnown = false;  // the battery's charge was read
++        int capacity = 0;            // that charge, in percent
++    };
++    // The USB-C view's reads (typecTick): the firmware's power_supply usb/online, ac/online and
++    // battery/capacity; Linux's mainline supplies by type (platform/linux/Power.h).
++    virtual Supplies supplies() = 0;
++    // A computer's USB port powers the device: mtpUsbOnline's first look (its fallback, the gadget
++    // controller's state, stays in NanoMenuMtp.cpp).
++    virtual bool usbOnline() = 0;
++    // Outside power, a charger's or a dock's (externalPowerNow): the battery is charging, full or
++    // held at a charge limit, or a charger is online.
++    virtual bool externalPower() = 0;
 +};
 +// --- end Power -----------------------------------------------------------------------------------
 +
@@ -92696,10 +92736,10 @@ index 00000000000..a57e0a10a3d
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp b/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp
 new file mode 100644
-index 00000000000..03730e5a768
+index 00000000000..94019348557
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp
-@@ -0,0 +1,3412 @@
+@@ -0,0 +1,3389 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -93184,21 +93224,11 @@ index 00000000000..03730e5a768
 +// only to the emulators Thimsy ships, signed like the APK it ships (owner decision rr1-16); an app
 +// without them (a hakuX kept from an earlier build signed with another key) would get EACCES there,
 +// with no fallback to FUSE, so its links name /storage/<id> (sdLinkTarget, emusync::linkFormFor).
-+// See sdcard_speed_findings.md.
-+static constexpr gid_t kSdcardRwGid = 1015;   // AID_SDCARD_RW
-+static bool sdSelinuxEnforcing() {
-+    char c = '1';   // unreadable: taken as enforcing
-+    const int fd = open("/sys/fs/selinux/enforce", O_RDONLY | O_CLOEXEC);
-+    if (fd >= 0) {
-+        if (read(fd, &c, 1) != 1) c = '1';
-+        close(fd);
-+    }
-+    return c != '0';
-+}
++// See sdcard_speed_findings.md. The mount's group, mode and SELinux checks are the platform's
++// (nanoplat::Volumes::directMountOk; W37-storage): on Linux /storage/<id> is the card's own mount, with
++// no FUSE layer, so the answer there is no.
 +static bool sdDirectOk(const std::string& id) {
-+    struct stat st;
-+    return emusync::isVolumeId(id) && stat(("/mnt/media_rw/" + id).c_str(), &st) == 0 && S_ISDIR(st.st_mode)
-+           && st.st_gid == kSdcardRwGid && (st.st_mode & 0070) == 0070 && !sdSelinuxEnforcing();
++    return emusync::isVolumeId(id) && nanoplat::get().volumes->directMountOk(id);
 +}
 +
 +// What system_server says of pkg's card groups (NanoPermGrantBridge's decision, emusync::kCardGroupsProp):
@@ -95169,32 +95199,18 @@ index 00000000000..03730e5a768
 +    return dockArrangeWaiting();
 +}
 +
-+// A microSD card's removable volume is there (vold made it when the card went in, before it mounts):
-+// a public:<major>,<minor> node whose disk sits under an MMC host, as sdIsSlot tells the slot's card
-+// from a USB drive. A USB drive on the dock, with the card out, is no reason to wait (review44 round 1:
-+// every launch waited the full 15 s).
++// A microSD card's removable volume is there, before it mounts; a USB drive on the dock, with the card
++// out, is no reason to wait (review44 round 1: every launch waited the full 15 s). The firmware reads
++// vold's public:<major>,<minor> nodes, Linux the session's volumes.json (nanoplat::Volumes::
++// slotVolumePresent; W37-storage).
 +static bool sdSlotVolumeThere() {
-+    DIR* d = opendir("/dev/block/vold");
-+    if (!d) return false;
-+    bool any = false;
-+    while (dirent* e = readdir(d)) {
-+        unsigned maj = 0, min = 0;
-+        if (sscanf(e->d_name, "public:%u,%u", &maj, &min) != 2) continue;
-+        char sys[64], real[PATH_MAX];
-+        snprintf(sys, sizeof sys, "/sys/dev/block/%u:%u", maj, min);
-+        if (realpath(sys, real) != nullptr && strstr(real, "/mmc") != nullptr) { any = true; break; }
-+    }
-+    closedir(d);
-+    return any;
++    return nanoplat::get().volumes->slotVolumePresent();
 +}
 +
-+// /mnt/media_rw/<card> is the card's mount, not the empty directory vold prepares before its check
-+// (fs_prepare_dir runs before exfat/vfat/ntfs::Check and Mount in PublicVolume::doMount): it is on a
-+// device of its own.
++// The card's own mount (the firmware's /mnt/media_rw/<card>, Linux's /storage/<card>) is a mount, not
++// the empty directory made ready before the check (nanoplat::Volumes::rawMounted; W37-storage).
 +static bool sdRawMounted(const std::string& card) {
-+    struct stat dir, parent;
-+    return stat(("/mnt/media_rw/" + card).c_str(), &dir) == 0 && S_ISDIR(dir.st_mode)
-+           && stat("/mnt/media_rw", &parent) == 0 && dir.st_dev != parent.st_dev;
++    return nanoplat::get().volumes->rawMounted(card);
 +}
 +
 +// The card emulator files are kept on is still mounting: a launch waits for it, 15 s at most, once
@@ -95215,7 +95231,8 @@ index 00000000000..03730e5a768
 +        // there counts (review44 round 1: the links were dangling when the launch went ahead).
 +        const bool raw = sdRawMounted(card);
 +        ready = raw && (isDir("/storage/" + card + "/emulator_config")
-+                        || (isDir("/storage/" + card) && !isDir("/mnt/media_rw/" + card + "/emulator_config")));
++                        || (isDir("/storage/" + card)
++                            && !isDir(nanoplat::get().volumes->rawRoot(card) + "/emulator_config")));
 +        if (!ready) expected = sdSlotVolumeThere();   // no microSD card in: nothing to wait for
 +    }
 +    const bool waits = mEmuCardWait.waits(expected, ready, (int64_t)uptimeMillis());
@@ -112542,10 +112559,10 @@ index 00000000000..ab4b912037c
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Power.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Power.cpp
 new file mode 100644
-index 00000000000..ebff725e0d5
+index 00000000000..7cb98180666
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Power.cpp
-@@ -0,0 +1,275 @@
+@@ -0,0 +1,319 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -112568,13 +112585,17 @@ index 00000000000..ebff725e0d5
 +// functions (pollBattery's mBatteryPercent and mBatteryCharging, by reference; setBrightnessViaHal's
 +// brightness; syncBrightnessToAndroid's mBrightness; prepareShutdown's action), so the lines are the
 +// same. The three health readers stay file-static, as they were; the brightness mirror's three
-+// counters stay function-local statics of the method that uses them.
++// counters stay function-local statics of the method that uses them. W37-storage moved
++// NanoMenuMtp.cpp's charger reads here verbatim too (supplies, usbOnline, externalPower), with a copy
++// of its readSmallFile.
 +
 +#define LOG_TAG "GammaOSNano"
 +
 +#include <cstdio>
 +#include <cstdlib>
 +#include <cstring>
++#include <fcntl.h>
++#include <unistd.h>
 +#include <atomic>
 +#include <memory>
 +#include <thread>
@@ -112713,6 +112734,17 @@ index 00000000000..ebff725e0d5
 +
 +namespace {
 +
++// NanoMenuMtp.cpp's reader, copied for the charger reads below.
++bool readSmallFile(const char* path, std::string& out) {
++    int fd = open(path, O_RDONLY | O_CLOEXEC);
++    if (fd < 0) return false;
++    char buf[256]; ssize_t n = read(fd, buf, sizeof(buf) - 1); close(fd);
++    if (n <= 0) return false;
++    buf[n] = 0; out.assign(buf);
++    while (!out.empty() && (out.back() == '\n' || out.back() == ' ')) out.pop_back();
++    return true;
++}
++
 +class FirmwarePower : public nanoplat::Power {
 + public:
 +    void readBattery(int& mBatteryPercent, bool& mBatteryCharging) override {
@@ -112812,6 +112844,35 @@ index 00000000000..ebff725e0d5
 +    void powerAction(const char* action) override {
 +        // Proceed with the requested action
 +        property_set("service.bootanim.nano_action", action);
++    }
++
++    // typecTick's reads for its typec::View (usbOnline, batteryLow and batteryFull from the
++    // capacity, acOnline).
++    Supplies supplies() override {
++        Supplies v;
++        std::string s;
++        v.usbOnline = readSmallFile("/sys/class/power_supply/usb/online", s) && s == "1";
++        if (readSmallFile("/sys/class/power_supply/battery/capacity", s)) {
++            v.capacityKnown = true;
++            v.capacity = atoi(s.c_str());
++        }
++        v.acOnline = readSmallFile("/sys/class/power_supply/ac/online", s) && s == "1";
++        return v;
++    }
++
++    // mtpUsbOnline's first look.
++    bool usbOnline() override {
++        std::string s;
++        return readSmallFile("/sys/class/power_supply/usb/online", s) && s == "1";
++    }
++
++    // externalPowerNow.
++    bool externalPower() override {
++        std::string s;
++        return (readSmallFile("/sys/class/power_supply/battery/status", s) &&
++                (s == "Charging" || s == "Full" || s == "Not charging")) ||
++               (readSmallFile("/sys/class/power_supply/ac/online", s) && s == "1") ||
++               (readSmallFile("/sys/class/power_supply/usb/online", s) && s == "1");
 +    }
 +};
 +
@@ -113216,10 +113277,10 @@ index 00000000000..0904111ffe9
 +}  // namespace nanofirmware
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Volumes.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Volumes.cpp
 new file mode 100644
-index 00000000000..a4ad8a7fad8
+index 00000000000..f3ca4fc2156
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Volumes.cpp
-@@ -0,0 +1,119 @@
+@@ -0,0 +1,180 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -113240,10 +113301,14 @@ index 00000000000..a4ad8a7fad8
 +// /mnt/media_rw scans of NanoSdMove.cpp (sdCardRoot, sdIsSlot, sdVolumeAbsent) and NanoEsdeStore.cpp
 +// (esdeStoreFollowCard's), moved here verbatim. Android's vold makes /storage/<id> and
 +// /mnt/media_rw/<id> while a volume is mounted, so the folders themselves say what is in.
++// W37-storage moved NanoSdMove.cpp's card probes here verbatim too: sdDirectOk's mount checks
++// (with sdSelinuxEnforcing and kSdcardRwGid), sdRawMounted, sdSlotVolumeThere, and emuCardWaiting's
++// /mnt/media_rw/<card> (rawRoot). The volume-id check before sdDirectOk's stays in NanoSdMove.cpp.
 +
 +#include "Volumes.h"
 +
 +#include <dirent.h>
++#include <fcntl.h>
 +#include <limits.h>
 +#include <stdio.h>
 +#include <stdlib.h>
@@ -113273,6 +113338,51 @@ index 00000000000..a4ad8a7fad8
 +    return realpath(sys, real) != nullptr && strstr(real, "/mmc") != nullptr;
 +}
 +
++// The card's own mount (/mnt/media_rw/<id>) is open to the shipped emulators: vold gives a card's
++// files group sdcard_rw (exFAT, FAT, NTFS; mode 0770), and ProcessList gives the emulators that group
++// and external_storage (which opens /mnt/media_rw). A card that is not (ext4, f2fs: files of their own
++// owners; a build before this) keeps links to /storage/<id>. SELinux has no rule letting apps into
++// the card's own mount: a device that enforces it (the Cube boots permissive) keeps links to
++// /storage/<id> too. See NanoSdMove.cpp's sdDirectOk and sdcard_speed_findings.md.
++static constexpr gid_t kSdcardRwGid = 1015;   // AID_SDCARD_RW
++static bool sdSelinuxEnforcing() {
++    char c = '1';   // unreadable: taken as enforcing
++    const int fd = open("/sys/fs/selinux/enforce", O_RDONLY | O_CLOEXEC);
++    if (fd >= 0) {
++        if (read(fd, &c, 1) != 1) c = '1';
++        close(fd);
++    }
++    return c != '0';
++}
++
++// A microSD card's removable volume is there (vold made it when the card went in, before it mounts):
++// a public:<major>,<minor> node whose disk sits under an MMC host, as sdIsSlot tells the slot's card
++// from a USB drive. A USB drive on the dock, with the card out, is no reason to wait (review44 round 1:
++// every launch waited the full 15 s). Only the names in /dev/block/vold are read; no node is opened.
++static bool sdSlotVolumeThere() {
++    DIR* d = opendir("/dev/block/vold");
++    if (!d) return false;
++    bool any = false;
++    while (dirent* e = readdir(d)) {
++        unsigned maj = 0, min = 0;
++        if (sscanf(e->d_name, "public:%u,%u", &maj, &min) != 2) continue;
++        char sys[64], real[PATH_MAX];
++        snprintf(sys, sizeof sys, "/sys/dev/block/%u:%u", maj, min);
++        if (realpath(sys, real) != nullptr && strstr(real, "/mmc") != nullptr) { any = true; break; }
++    }
++    closedir(d);
++    return any;
++}
++
++// /mnt/media_rw/<card> is the card's mount, not the empty directory vold prepares before its check
++// (fs_prepare_dir runs before exfat/vfat/ntfs::Check and Mount in PublicVolume::doMount): it is on a
++// device of its own.
++static bool sdRawMounted(const std::string& card) {
++    struct stat dir, parent;
++    return stat(("/mnt/media_rw/" + card).c_str(), &dir) == 0 && S_ISDIR(dir.st_mode)
++           && stat("/mnt/media_rw", &parent) == 0 && dir.st_dev != parent.st_dev;
++}
++
 +class FirmwareVolumes : public Volumes {
 + public:
 +    std::string cardRoot() override;
@@ -113280,6 +113390,10 @@ index 00000000000..a4ad8a7fad8
 +    bool present(const std::string& vol) override;
 +    bool absent(const std::string& id) override;
 +    std::vector<std::string> writableFolders(const std::string& vol, const std::string& rel) override;
++    std::string rawRoot(const std::string& id) override { return "/mnt/media_rw/" + id; }
++    bool rawMounted(const std::string& id) override { return sdRawMounted(id); }
++    bool slotVolumePresent() override { return sdSlotVolumeThere(); }
++    bool directMountOk(const std::string& id) override;
 +};
 +
 +// The microSD card: the first removable volume Nano can write to, as apps see it (/storage/XXXX-XXXX),
@@ -113312,6 +113426,14 @@ index 00000000000..a4ad8a7fad8
 +bool FirmwareVolumes::absent(const std::string& id) {
 +    struct stat st;
 +    return stat(("/mnt/media_rw/" + id).c_str(), &st) != 0 && stat(("/storage/" + id).c_str(), &st) != 0;
++}
++
++// sdDirectOk's checks after its volume-id check: the card's own mount is there, a folder of group
++// sdcard_rw that the group may read, write and enter, and SELinux does not enforce.
++bool FirmwareVolumes::directMountOk(const std::string& id) {
++    struct stat st;
++    return stat(("/mnt/media_rw/" + id).c_str(), &st) == 0 && S_ISDIR(st.st_mode)
++           && st.st_gid == kSdcardRwGid && (st.st_mode & 0070) == 0070 && !sdSelinuxEnforcing();
 +}
 +
 +std::vector<std::string> FirmwareVolumes::writableFolders(const std::string& vol, const std::string& rel) {

@@ -149,6 +149,12 @@ class LinuxPower : public nanoplat::Power {
         options_.sessionRequest(verb);
     }
 
+    Supplies supplies() override { return readSupplies(options_.root).supplies; }
+
+    bool usbOnline() override { return readSupplies(options_.root).supplies.usbOnline; }
+
+    bool externalPower() override { return readSupplies(options_.root).externalPower; }
+
  private:
     Options options_;
 };
@@ -183,6 +189,63 @@ BatteryReading readBattery(const std::string& root) {
         if (hasStatus) r.charging = status == "Charging" || status == "Full";
     }
     if (r.found && !hasStatus) r.charging = externalOnline;
+    return r;
+}
+
+namespace {
+
+// The value the kernel chose in a list attribute ("Unknown [SDP] DCP" gives "SDP"); the whole text
+// when nothing is in brackets.
+std::string chosen(const std::string& text) {
+    const size_t lb = text.find('[');
+    if (lb == std::string::npos) return text;
+    const size_t rb = text.find(']', lb + 1);
+    if (rb == std::string::npos) return text;
+    return text.substr(lb + 1, rb - lb - 1);
+}
+
+}  // namespace
+
+ChargerKind chargerKind(const std::string& type, const std::string& usbType) {
+    if (type == "Mains") return ChargerKind::Wall;
+    // Old kernels typed the port in the supply's type itself.
+    if (type == "USB_DCP" || type == "USB_C" || type == "USB_PD" || type == "USB_PD_DRP" || type == "BrickID")
+        return ChargerKind::Wall;
+    if (type == "USB_CDP" || type == "USB_ACA") return ChargerKind::Computer;
+    if (type != "USB") return ChargerKind::None;
+    const std::string u = chosen(usbType);
+    if (u == "DCP" || u == "C" || u == "PD" || u == "PD_DRP" || u == "PD_PPS" || u == "BrickID")
+        return ChargerKind::Wall;
+    return ChargerKind::Computer;  // SDP, CDP, ACA, or not typed (yet): it may be a computer
+}
+
+SupplyReading readSupplies(const std::string& root) {
+    SupplyReading r;
+    const std::string dir = root + kSupplyDir;
+    for (const std::string& n : supplies(dir)) {
+        const std::string base = dir + "/" + n;
+        std::string type;
+        if (!readAttr(base + "/type", &type) || type == "Battery") continue;
+        long long online = 0;
+        if (!readLong(base + "/online", &online) || online <= 0) continue;
+        r.externalPower = true;
+        std::string usbType;  // stays "" without the attribute
+        readAttr(base + "/usb_type", &usbType);
+        switch (chargerKind(type, usbType)) {
+            case ChargerKind::Computer: r.supplies.usbOnline = true; break;
+            case ChargerKind::Wall: r.supplies.acOnline = true; break;
+            case ChargerKind::None: break;
+        }
+    }
+    const BatteryReading b = readBattery(root);
+    if (b.found) {
+        r.supplies.capacityKnown = true;
+        r.supplies.capacity = b.percent;
+        std::string status;
+        if (readAttr(dir + "/" + b.supply + "/status", &status) &&
+            (status == "Charging" || status == "Full" || status == "Not charging"))
+            r.externalPower = true;
+    }
     return r;
 }
 

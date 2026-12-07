@@ -85,6 +85,22 @@ TEST(FakeVolumes, TheScriptedListDecides) {
     EXPECT_EQ(none->cardRoot(), "");
 }
 
+// The card probes (W37-storage), answered as Linux answers them.
+TEST(FakeVolumes, TheCardProbes) {
+    auto v = makeFakeVolumes({vol("AAAA-0001", "sd"), vol("BBBB-0002", "sd", "checking"),
+                              vol("0000-0003", "usb", "checking", "/x/0000-0003")});
+    EXPECT_EQ(v->rawRoot("AAAA-0001"), "/storage/AAAA-0001");
+    EXPECT_EQ(v->rawRoot("0000-0003"), "/x/0000-0003");
+    EXPECT_EQ(v->rawRoot("CCCC-0004"), "/storage/CCCC-0004");
+    EXPECT_TRUE(v->rawMounted("AAAA-0001"));
+    EXPECT_FALSE(v->rawMounted("BBBB-0002"));
+    EXPECT_FALSE(v->rawMounted("CCCC-0004"));
+    EXPECT_TRUE(v->slotVolumePresent());   // BBBB-0002 is being checked
+    EXPECT_FALSE(v->directMountOk("AAAA-0001"));
+    auto w = makeFakeVolumes({vol("AAAA-0001", "sd"), vol("0000-0003", "usb", "checking")});
+    EXPECT_FALSE(w->slotVolumePresent());  // a USB drive on its way is no reason to wait
+}
+
 TEST(FakeVolumes, CardRootOrder) {
     FakeVolume boot = vol("BBBB-0002", "sd");
     boot.bootDisk = true;

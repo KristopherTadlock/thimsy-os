@@ -48,6 +48,32 @@ TEST(FakePower, BatteryIsScripted) {
     EXPECT_EQ(powerRecord().batteryReads, 3);
 }
 
+// The charger reads (W37-storage): the scripted chargers and the battery.
+TEST(FakePower, ChargersAreScripted) {
+    setFakeBattery(-1, false);
+    setFakeSupplies(false, false);
+    std::unique_ptr<nanoplat::Power> p = createFakePower();
+    nanoplat::Power::Supplies s = p->supplies();
+    EXPECT_FALSE(s.usbOnline);
+    EXPECT_FALSE(s.acOnline);
+    EXPECT_FALSE(s.capacityKnown);
+    EXPECT_FALSE(p->usbOnline());
+    EXPECT_FALSE(p->externalPower());
+    setFakeBattery(97, false);
+    setFakeSupplies(true, false);
+    s = p->supplies();
+    EXPECT_TRUE(s.usbOnline);
+    EXPECT_TRUE(s.capacityKnown);
+    EXPECT_EQ(s.capacity, 97);
+    EXPECT_TRUE(p->usbOnline());
+    EXPECT_TRUE(p->externalPower());
+    setFakeSupplies(false, false);
+    setFakeBattery(50, true);
+    EXPECT_TRUE(p->externalPower());   // a charging battery is outside power
+    EXPECT_EQ(powerRecord().supplyReads, 7);
+    setFakeBattery(-1, false);
+}
+
 TEST(FakePower, RecordsBrightnessAndActions) {
     headless_test::TmpDir dir;
     const std::string events = dir / "events.jsonl";

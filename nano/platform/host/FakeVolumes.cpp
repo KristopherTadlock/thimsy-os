@@ -77,6 +77,24 @@ class FakeVolumes : public nanoplat::Volumes {
         return found;
     }
 
+    std::string rawRoot(const std::string& id) override {
+        const FakeVolume* v = find(id);
+        return v ? v->path : "/storage/" + id;
+    }
+
+    bool rawMounted(const std::string& id) override {
+        const FakeVolume* v = find(id);
+        return v && in(*v);
+    }
+
+    bool slotVolumePresent() override {
+        for (const FakeVolume& v : list_)
+            if (v.kind == "sd" && v.state == "checking") return true;
+        return false;
+    }
+
+    bool directMountOk(const std::string& /*id*/) override { return false; }
+
  private:
     static bool in(const FakeVolume& v) { return v.state == "mounted"; }
 

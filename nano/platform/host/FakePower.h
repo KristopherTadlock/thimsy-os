@@ -22,7 +22,10 @@
 // savedBrightness returns -1 (nothing recorded: Nano boots on persist.gammaos.nano.brightness).
 // Each mirrorBrightness and powerAction is also a {"ev":"power"} event: "op" is "mirror" (with
 // "level") or "action" (with "action"), so a scenario can assert that a menu's Power Off asked for
-// "shutdown".
+// "shutdown". The charger reads (supplies, usbOnline, externalPower; W37-storage) report the chargers
+// set with setFakeSupplies (none by default) and the battery's charge; outside power is a charger
+// online or a charging battery. They are counted, not sent as events (the USB-C and dock looks ask
+// once a second).
 //
 // FakeActions: each call is one line of actionsRecord() and one {"ev":"action","call":...} event:
 // "wifi on", "wifi off", "forget <id>", "bt on", "bt off", "bt connect <mac>", "time 12h",
@@ -42,11 +45,15 @@ struct PowerRecord {
     int halCalls = 0, halLevel = -1;     // setBrightnessViaHal: calls and the last level
     int mirrors = 0, mirrorLevel = -1;   // mirrorBrightness: calls and the last level
     int savedReads = 0;
+    int supplyReads = 0;                 // supplies, usbOnline and externalPower: calls
     std::vector<std::string> actions;    // powerAction's actions, in order
 };
 
 // The battery the fake power reports from now on; percent < 0: none.
 void setFakeBattery(int percent, bool charging);
+
+// The chargers the fake power reports from now on: a computer's port, a wall charger.
+void setFakeSupplies(bool usbOnline, bool acOnline);
 
 std::unique_ptr<nanoplat::Power> createFakePower();
 std::unique_ptr<nanoplat::SystemActions> createFakeActions();

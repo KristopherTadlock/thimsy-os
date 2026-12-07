@@ -141,6 +141,75 @@ TEST_F(PowerTest, NoStatusUsesTheExternalSupply) {
     EXPECT_TRUE(nanolinux::power::readBattery(root()).charging);
 }
 
+// NanoMenuMtp.cpp's charger reads (W37-storage): the supplies by type, not by name.
+TEST_F(PowerTest, ChargerKinds) {
+    using nanolinux::power::ChargerKind;
+    using nanolinux::power::chargerKind;
+    EXPECT_EQ(chargerKind("Mains", ""), ChargerKind::Wall);
+    EXPECT_EQ(chargerKind("USB", "Unknown [SDP] DCP CDP"), ChargerKind::Computer);
+    EXPECT_EQ(chargerKind("USB", "SDP [CDP] DCP"), ChargerKind::Computer);
+    EXPECT_EQ(chargerKind("USB", "SDP CDP [DCP]"), ChargerKind::Wall);
+    EXPECT_EQ(chargerKind("USB", "C [PD] PD_PPS"), ChargerKind::Wall);
+    EXPECT_EQ(chargerKind("USB", "[Unknown] SDP DCP"), ChargerKind::Computer);  // not typed yet
+    EXPECT_EQ(chargerKind("USB", ""), ChargerKind::Computer);  // a charger that types nothing
+    EXPECT_EQ(chargerKind("USB_DCP", ""), ChargerKind::Wall);
+    EXPECT_EQ(chargerKind("USB_CDP", ""), ChargerKind::Computer);
+    EXPECT_EQ(chargerKind("Battery", ""), ChargerKind::None);
+    EXPECT_EQ(chargerKind("Wireless", ""), ChargerKind::None);
+}
+
+TEST_F(PowerTest, SuppliesAndOutsidePower) {
+    nanolinux::power::Options o;
+    o.root = root();
+    std::unique_ptr<nanoplat::Power> p = nanolinux::power::create(o);
+    nanoplat::Power::Supplies s = p->supplies();
+    EXPECT_FALSE(s.usbOnline);
+    EXPECT_FALSE(s.acOnline);
+    EXPECT_FALSE(s.capacityKnown);
+    EXPECT_FALSE(p->usbOnline());
+    EXPECT_FALSE(p->externalPower());
+
+    put(supply("rk817-battery/type"), "Battery\n");
+    put(supply("rk817-battery/capacity"), "96\n");
+    put(supply("rk817-battery/status"), "Discharging\n");
+    put(supply("rk817-charger/type"), "USB\n");
+    put(supply("rk817-charger/online"), "0\n");
+    s = p->supplies();
+    EXPECT_TRUE(s.capacityKnown);
+    EXPECT_EQ(s.capacity, 96);
+    EXPECT_FALSE(s.usbOnline);
+    EXPECT_FALSE(p->externalPower());
+
+    put(supply("rk817-charger/online"), "1\n");   // no usb_type: it may be a computer
+    s = p->supplies();
+    EXPECT_TRUE(s.usbOnline);
+    EXPECT_FALSE(s.acOnline);
+    EXPECT_TRUE(p->usbOnline());
+    EXPECT_TRUE(p->externalPower());
+
+    put(supply("rk817-charger/usb_type"), "Unknown SDP [DCP] CDP\n");
+    s = p->supplies();
+    EXPECT_FALSE(s.usbOnline);
+    EXPECT_TRUE(s.acOnline);
+    EXPECT_FALSE(p->usbOnline());
+
+    // A full battery held at a charge limit counts as outside power with no charger online.
+    put(supply("rk817-charger/online"), "0\n");
+    put(supply("rk817-battery/status"), "Not charging\n");
+    EXPECT_TRUE(p->externalPower());
+    put(supply("rk817-battery/status"), "Full\n");
+    EXPECT_TRUE(p->externalPower());
+    put(supply("rk817-battery/status"), "Discharging\n");
+    EXPECT_FALSE(p->externalPower());
+
+    put(supply("ac/type"), "Mains\n");
+    put(supply("ac/online"), "1\n");
+    s = p->supplies();
+    EXPECT_TRUE(s.acOnline);
+    EXPECT_FALSE(s.usbOnline);
+    EXPECT_TRUE(p->externalPower());
+}
+
 TEST_F(PowerTest, BrightnessIsTheStoresLevel) {
     std::unique_ptr<nanoplat::Power> p = nanolinux::power::create();
     EXPECT_FALSE(p->setBrightnessViaHal(128));

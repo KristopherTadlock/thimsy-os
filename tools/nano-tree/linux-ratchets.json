@@ -9,7 +9,8 @@
     "(lower the ceiling: py -3.12 tools/nano-tree/tests/test_linux_ratchets.py --lower, which never raises one).",
     "Raised once at the W35 merge of linux (nano-144 to 112f3fd) into linux-next: nano-144's own new code (NanoAppSuspendClient's binder includes, the SD adopt, USB guard, arcade remap and prompt paths, the Close App force-stop) added spawners[system] 70 to 72, android_tool_literals[total] 137 to 139, android_includes[total] 106 to 112, android_paths[/data] 312 to 328, android_paths[/storage] 141 to 149, android_paths[/mnt] 59 to 68, android_paths[/system] 95 to 97, android_paths[/config] 6 to 8. Nothing the fork wrote raised them; they shrink again as that code moves behind nanoplat (W34-1, OA-4).",
     "Lowered by the W34-1 reconcile (W35-1): NanoAppSuspendClient.cpp moved to [firmware] and Close App's force-stop moved into the firmware GamePause, so spawners[system] 72 to 71, android_tool_literals[total] 139 to 138 and android_includes[total] 112 to 107.",
-    "Lowered by W37-arcade: the arcade remap's RetroArch paths come from nanoplat::Launcher::retroarchFiles and its table folders from one list (NanoHotkeys.cpp), so android_paths[/config] 8 to 7 and android_paths[/data] 328 to 327."
+    "Lowered by W37-arcade: the arcade remap's RetroArch paths come from nanoplat::Launcher::retroarchFiles and its table folders from one list (NanoHotkeys.cpp), so android_paths[/config] 8 to 7 and android_paths[/data] 328 to 327.",
+    "Lowered by W37-storage: NanoSdMove.cpp's card probes moved behind nanoplat::Volumes (rawRoot, rawMounted, slotVolumePresent, directMountOk), so android_paths[/mnt] 68 to 64."
   ],
   "spawners": {
     "execv": 2,
@@ -26,7 +27,7 @@
   "android_paths": {
     "/config": 7,
     "/data": 327,
-    "/mnt": 68,
+    "/mnt": 64,
     "/sdcard": 32,
     "/storage": 149,
     "/system": 97,

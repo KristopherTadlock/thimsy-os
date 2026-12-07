@@ -20,8 +20,9 @@
 // MTP host is bound, not from this file: the binding is what keeps lmkd off it), and a watchdog
 // re-rejigs if the process or the function disappears anyway.
 //
-// USB presence is read from /sys/class/power_supply/usb/online; sys.usb.state is empty on this
-// device so it is never used for that. The flag blips (the charger manager typing the charger again,
+// USB presence is read from /sys/class/power_supply/usb/online (nanoplat::Power::usbOnline and
+// supplies, W37-storage: the firmware reads that node, Linux its mainline supplies by type);
+// sys.usb.state is empty on this device so it is never used for that. The flag blips (the charger manager typing the charger again,
 // a charge step), so a plug change counts only once it holds (NanoUsbGuard.h).
 //
 // A copy keeps the Cube up: while a computer moves files over MTP, the screen timeout waits, the
@@ -42,6 +43,7 @@
 #include "NanoDisplayTarget.h"   // the panel for a dock notice (panelForNotice)
 #include "NanoI18n.h"    // trDyn() runtime translation of the messages
 #include "NanoMenuShaders.h"     // FONT_CHAR_H
+#include "NanoPlatform.h"        // the charger reads (nanoplat::Power, W37-storage)
 #include "NanoTypec.h"
 #include "NanoUsbGuard.h"
 
@@ -112,8 +114,7 @@ bool udcStateIs(std::initializer_list<const char*> states) {
 // (the charger manager sets it for a computer's port; a wall charger sets ac instead). It blips, so
 // usbModeTick debounces it (usbguard::Cable).
 bool mtpUsbOnline() {
-    std::string s;
-    if (readSmallFile("/sys/class/power_supply/usb/online", s) && s == "1") return true;
+    if (nanoplat::get().power->usbOnline()) return true;
     // Fall back to the gadget controller's own state when the supply node is missing.
     return udcStateIs({"configured"});
 }
@@ -692,7 +693,9 @@ void NanoMenu::typecTick() {
     // A computer gets time to enumerate the Cube, and a USB-A port is known by its current and type.
     v.partnerForMs = mTypecPartnerMs == 0 ? 0 : now - mTypecPartnerMs;
     if (v.partner && readSmallFile((port + "/power_operation_mode").c_str(), s)) v.opMode = s;
-    v.usbOnline = readSmallFile("/sys/class/power_supply/usb/online", s) && s == "1";
+    // The chargers through the platform (nanoplat::Power::supplies; W37-storage).
+    const nanoplat::Power::Supplies supply = nanoplat::get().power->supplies();
+    v.usbOnline = supply.usbOnline;
     // MTP being set up takes the gadget down for seconds, and until it is first set up for this cable
     // there is no gadget at all (a computer then looks absent): wait for it, from the cable typed a
     // computer's port until a few seconds after the mode is applied, but not past 15 s from the
@@ -701,11 +704,11 @@ void NanoMenu::typecTick() {
     const int64_t lastApply = mUsbLastApplyMs;
     v.hold = typec::usbHold(mUsbApplying, lastApply != 0 ? now - lastApply : -1,
                             v.usbOnline && usbModeProp() != usbAppliedProp(), v.partnerForMs);
-    if (readSmallFile("/sys/class/power_supply/battery/capacity", s)) {
-        v.batteryLow = atoi(s.c_str()) < 10;
-        v.batteryFull = atoi(s.c_str()) >= typec::kFullPercent;
+    if (supply.capacityKnown) {
+        v.batteryLow = supply.capacity < 10;
+        v.batteryFull = supply.capacity >= typec::kFullPercent;
     }
-    v.acOnline = readSmallFile("/sys/class/power_supply/ac/online", s) && s == "1";
+    v.acOnline = supply.acOnline;
     // Asleep: Nano blanked the screen (its own sleep, or Android's under the overlay), or Android did.
     // Android lighting the panel for a plug-in does not wake Nano, so Nano's flag counts first.
     char off[PROPERTY_VALUE_MAX] = {}, screen[PROPERTY_VALUE_MAX] = {};
@@ -1229,13 +1232,10 @@ bool NanoMenu::dockedNow() const {
     return usbguard::docked(dpConnected(), altMode, typecHostPartner());
 }
 
-// Outside power: a charger or a dock's (the battery charging, full, or held at a charge limit).
+// Outside power: a charger or a dock's (the battery charging, full, or held at a charge limit). The
+// supplies are the platform's (nanoplat::Power::externalPower; W37-storage).
 bool NanoMenu::externalPowerNow() const {
-    std::string s;
-    return (readSmallFile("/sys/class/power_supply/battery/status", s) &&
-            (s == "Charging" || s == "Full" || s == "Not charging")) ||
-           (readSmallFile("/sys/class/power_supply/ac/online", s) && s == "1") ||
-           (readSmallFile("/sys/class/power_supply/usb/online", s) && s == "1");
+    return nanoplat::get().power->externalPower();
 }
 
 // Docked and asleep (usbguard::holdDockAwake): the nano_dock wakelock keeps the SoC up on the dock's

@@ -4,4 +4,3 @@
 # reviewed against that rule before the list is updated:
 #   py -3.12 tools/nano-tree/tests/test_nano_stubs.py --update-block
 NanoScreenCal.cpp
-NanoSdMove.cpp

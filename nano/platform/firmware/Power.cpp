@@ -20,13 +20,17 @@
 // functions (pollBattery's mBatteryPercent and mBatteryCharging, by reference; setBrightnessViaHal's
 // brightness; syncBrightnessToAndroid's mBrightness; prepareShutdown's action), so the lines are the
 // same. The three health readers stay file-static, as they were; the brightness mirror's three
-// counters stay function-local statics of the method that uses them.
+// counters stay function-local statics of the method that uses them. W37-storage moved
+// NanoMenuMtp.cpp's charger reads here verbatim too (supplies, usbOnline, externalPower), with a copy
+// of its readSmallFile.
 
 #define LOG_TAG "GammaOSNano"
 
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fcntl.h>
+#include <unistd.h>
 #include <atomic>
 #include <memory>
 #include <thread>
@@ -165,6 +169,17 @@ static bool queryHealthSysfs(int* outPercent, bool* outCharging) {
 
 namespace {
 
+// NanoMenuMtp.cpp's reader, copied for the charger reads below.
+bool readSmallFile(const char* path, std::string& out) {
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return false;
+    char buf[256]; ssize_t n = read(fd, buf, sizeof(buf) - 1); close(fd);
+    if (n <= 0) return false;
+    buf[n] = 0; out.assign(buf);
+    while (!out.empty() && (out.back() == '\n' || out.back() == ' ')) out.pop_back();
+    return true;
+}
+
 class FirmwarePower : public nanoplat::Power {
  public:
     void readBattery(int& mBatteryPercent, bool& mBatteryCharging) override {
@@ -264,6 +279,35 @@ class FirmwarePower : public nanoplat::Power {
     void powerAction(const char* action) override {
         // Proceed with the requested action
         property_set("service.bootanim.nano_action", action);
+    }
+
+    // typecTick's reads for its typec::View (usbOnline, batteryLow and batteryFull from the
+    // capacity, acOnline).
+    Supplies supplies() override {
+        Supplies v;
+        std::string s;
+        v.usbOnline = readSmallFile("/sys/class/power_supply/usb/online", s) && s == "1";
+        if (readSmallFile("/sys/class/power_supply/battery/capacity", s)) {
+            v.capacityKnown = true;
+            v.capacity = atoi(s.c_str());
+        }
+        v.acOnline = readSmallFile("/sys/class/power_supply/ac/online", s) && s == "1";
+        return v;
+    }
+
+    // mtpUsbOnline's first look.
+    bool usbOnline() override {
+        std::string s;
+        return readSmallFile("/sys/class/power_supply/usb/online", s) && s == "1";
+    }
+
+    // externalPowerNow.
+    bool externalPower() override {
+        std::string s;
+        return (readSmallFile("/sys/class/power_supply/battery/status", s) &&
+                (s == "Charging" || s == "Full" || s == "Not charging")) ||
+               (readSmallFile("/sys/class/power_supply/ac/online", s) && s == "1") ||
+               (readSmallFile("/sys/class/power_supply/usb/online", s) && s == "1");
     }
 };
 

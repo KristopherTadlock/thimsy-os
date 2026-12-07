@@ -20,7 +20,9 @@
 // state is "mounted"; one being "checking" is not absent; cardRoot() is the first writable drive,
 // the microSD slot's first, then the boot card's, then by path. Whether a drive is in comes only
 // from the list. writableFolders() also asks the jail's filesystem whether <path><rel> is a folder
-// Nano can write to, as the ES-DE store's card-follow needs a real folder there.
+// Nano can write to, as the ES-DE store's card-follow needs a real folder there. The card probes
+// (W37-storage), as Linux's: rawRoot(id) is the drive's path, rawMounted(id) is "mounted",
+// slotVolumePresent() is an "sd" drive "checking", directMountOk() is false.
 #pragma once
 
 #include <memory>
