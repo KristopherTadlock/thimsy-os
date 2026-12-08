@@ -276,10 +276,36 @@ TEST(ShaderPreload, SafeModePreloadsNothing) {
     EXPECT_FALSE(p.rotation);
     p = plan(game("port32", "port", "armhf", "preload"), true, both);
     EXPECT_EQ(p.preload, "");
-    // The linked hook is part of the program and stays.
+    // The linked hook is part of the program and stays, told to stay unused (THIMSY_HOOK=none).
     p = plan(game("retroarch", "retroarch", "aarch64", "linked"), true, both);
     EXPECT_EQ(p.preload, "");
     EXPECT_TRUE(p.rotation);
+    EXPECT_TRUE(p.hookOff);
+}
+
+// THIMSY_HOOK=none for "hook: none" and safe mode, so a program that links the hook (Thimsy's SDL)
+// leaves it unused (CU-SDL-PATCH-13); never otherwise.
+TEST(ShaderPreload, HookOffForLinkedCopies) {
+    EXPECT_FALSE(plan(game("ppsspp", "standalone", "aarch64", "preload"), false, both).hookOff);
+    EXPECT_FALSE(plan(game("retroarch", "retroarch", "aarch64", "linked"), false, both).hookOff);
+    EXPECT_TRUE(plan(game("static-port", "port", "aarch64", "none"), false, both).hookOff);
+    EXPECT_TRUE(plan(game("ppsspp", "standalone", "aarch64", "preload"), true, both).hookOff);
+    GameInfo w = game("dolphin", "standalone", "aarch64", "preload");
+    w.display = "wayland";
+    EXPECT_FALSE(plan(w, true, both).hookOff);
+
+    Env on;
+    GameInfo g = game("ppsspp", "standalone", "aarch64", "preload");
+    contribute(g, plan(g, false, both), &on);
+    EXPECT_FALSE(on.has(kHookVar));
+    Env safe;
+    contribute(g, plan(g, true, both), &safe);
+    EXPECT_EQ(safe.get(kHookVar), "none");
+    EXPECT_FALSE(safe.has("LD_PRELOAD"));
+    Env none;
+    GameInfo n = game("static-port", "port", "aarch64", "none");
+    contribute(n, plan(n, false, both), &none);
+    EXPECT_EQ(none.get("THIMSY_HOOK"), "none");
 }
 
 TEST(ShaderPreload, RotationOnlyFromTheLaunch) {
@@ -346,6 +372,7 @@ TEST_F(ShaderPreloadModuleTest, SafeModeKeepsTheHookOut) {
     EXPECT_FALSE(env.has("LD_PRELOAD"));
     EXPECT_EQ(env.get("SDL_VIDEODRIVER"), "kmsdrm");
     EXPECT_TRUE(services.logged("ppsspp (aarch64): no hook preload: safe mode"));
+    EXPECT_EQ(env.get("THIMSY_HOOK"), "none");   // Thimsy's SDL leaves its linked copy unused
 
     // Thimsy's SDL2 stays; only the hook goes.
     GameInfo g = game("port32", "port", "armhf", "preload");
@@ -357,6 +384,7 @@ TEST_F(ShaderPreloadModuleTest, SafeModeKeepsTheHookOut) {
     ASSERT_TRUE(services.store().set(kKeySafeMode, ""));
     env = services.gameEnvironment(game("ppsspp", "standalone", "aarch64", "preload"));
     EXPECT_EQ(env.get("LD_PRELOAD"), kHookLib);
+    EXPECT_FALSE(env.has("THIMSY_HOOK"));
     ASSERT_TRUE(services.store().set(kKeySafeMode, "0"));
     env = services.gameEnvironment(game("ppsspp", "standalone", "aarch64", "preload"));
     EXPECT_EQ(env.get("LD_PRELOAD"), kHookLib);

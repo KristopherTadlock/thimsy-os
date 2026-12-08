@@ -15,8 +15,6 @@
 
 #include "shell/hook.h"
 
-#define TP_EXPORT __attribute__((visibility("default")))
-
 /* ---- Recording the game's framebuffers -------------------------------------------------------- */
 
 static void record_fb(const tp_fb* fb) {

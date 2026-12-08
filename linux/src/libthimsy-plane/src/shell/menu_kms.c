@@ -51,38 +51,73 @@ void tp_menu_gate_wait(void) {
     pthread_mutex_unlock(&s_gate_lock);
 }
 
-/* Thimsy's SDL's listener (thimsy_plane_gate_listener, plane.h): told each change of the gate. */
+static void wake_thread(void) {
+    uint64_t one = 1;
+    if (tp_g.wake_fd >= 0 && write(tp_g.wake_fd, &one, sizeof(one)) < 0) {
+    }
+}
+
+/* Thimsy's SDL's listener (thimsy_plane_gate_listener, plane.h), under s_gate_lock: told each change
+ * of the gate, by the hook's thread after it released tp_g.lock (tp_menu_gate_notify). s_gate_told
+ * is the state it was last told; a new listener starts from "lifted". */
 static void (*s_gate_fn)(int held, void* user);
 static void* s_gate_user;
+static int s_gate_told;
+static int s_gate_in_call; /* the hook's thread is in the listener */
+static int s_gate_listening; /* atomic: a listener is set (the hook thread's check per wake-up) */
 
+/* tp_g.lock held (tp_menu_drain_locked), on the hook's thread or on the game's render thread. */
 static void gate_set(int on) {
-    void (*fn)(int, void*);
-    void* user;
     int was;
     pthread_mutex_lock(&s_gate_lock);
     was = __atomic_load_n(&s_gate, __ATOMIC_ACQUIRE);
     __atomic_store_n(&s_gate, on ? 1 : 0, __ATOMIC_RELEASE);
     if (!on) pthread_cond_broadcast(&s_gate_cond);
-    fn = s_gate_fn;
-    user = s_gate_user;
     pthread_mutex_unlock(&s_gate_lock);
     tp_log("pause gate %s", on ? "closed" : "lifted");
-    /* Outside the lock: the listener pauses or resumes the game's SDL audio devices (check Z11's
-     * fix, SDL-PATCH), which takes SDL's own locks. Only on a change. */
-    if (fn && was != (on ? 1 : 0)) fn(on ? 1 : 0, user);
+    /* The listener is not called here: it takes SDL's audio locks, and this thread holds tp_g.lock,
+     * which the game's render thread waits for in its swap (a lock-order cycle through the game's
+     * own mutexes). The hook's thread tells it once tp_g.lock is released; wake it for a change made
+     * on the game's thread. */
+    if (was != (on ? 1 : 0)) wake_thread();
 }
 
-__attribute__((visibility("default"))) void thimsy_plane_gate_listener(void (*fn)(int held, void* user), void* user) {
+void tp_menu_gate_notify(void) {
+    void (*fn)(int, void*);
+    void* user;
+    int held;
+    if (!__atomic_load_n(&s_gate_listening, __ATOMIC_ACQUIRE)) return; /* no listener: one load */
     pthread_mutex_lock(&s_gate_lock);
-    s_gate_fn = fn;
-    s_gate_user = user;
+    fn = s_gate_fn;
+    user = s_gate_user;
+    held = __atomic_load_n(&s_gate, __ATOMIC_ACQUIRE);
+    if (fn == NULL || held == s_gate_told) {
+        pthread_mutex_unlock(&s_gate_lock);
+        return;
+    }
+    s_gate_told = held;
+    s_gate_in_call = 1;
+    pthread_mutex_unlock(&s_gate_lock);
+    /* Outside every hook lock; only the hook's thread calls this, so the calls keep their order. */
+    fn(held, user);
+    pthread_mutex_lock(&s_gate_lock);
+    s_gate_in_call = 0;
+    pthread_cond_broadcast(&s_gate_cond); /* a removal waiting below; gated threads re-check s_gate */
     pthread_mutex_unlock(&s_gate_lock);
 }
 
-static void wake_thread(void) {
-    uint64_t one = 1;
-    if (tp_g.wake_fd >= 0 && write(tp_g.wake_fd, &one, sizeof(one)) < 0) {
-    }
+TP_EXPORT void thimsy_plane_gate_listener(void (*fn)(int held, void* user), void* user) {
+    const int on_hook_thread = tp_g.thread_started && pthread_equal(pthread_self(), tp_g.thread);
+    pthread_mutex_lock(&s_gate_lock);
+    /* A listener being replaced or removed is not running when this returns (SDL frees what it
+     * reaches next), unless the listener itself is the caller. */
+    while (s_gate_in_call && !on_hook_thread) pthread_cond_wait(&s_gate_cond, &s_gate_lock);
+    s_gate_fn = fn;
+    s_gate_user = user;
+    s_gate_told = 0;
+    __atomic_store_n(&s_gate_listening, fn != NULL, __ATOMIC_RELEASE);
+    pthread_mutex_unlock(&s_gate_lock);
+    if (fn != NULL && __atomic_load_n(&s_gate, __ATOMIC_ACQUIRE)) wake_thread(); /* held already: tell it */
 }
 
 /* ---- Buffers ---------------------------------------------------------------------------------- */

@@ -1168,7 +1168,7 @@ diff --git a/src/video/kmsdrm/SDL_kmsdrm_thimsy_plane.c b/src/video/kmsdrm/SDL_k
 new file mode 100644
 --- /dev/null
 +++ b/src/video/kmsdrm/SDL_kmsdrm_thimsy_plane.c
-@@ -0,0 +1,362 @@
+@@ -0,0 +1,363 @@
 +/*
 +  Thimsy OS changes to Simple DirectMedia Layer
 +  Copyright (C) 2026 Thimsy OS contributors
@@ -1365,7 +1365,8 @@ new file mode 100644
 +                    }
 +                }
 +            } else if (strcmp(pr->name, "zpos") == 0) {
-+                pd->zpos = (int)props->prop_values[k];
++                /* The range's minimum (values[0]): the current value can change at run time (VOP2). */
++                pd->zpos = pr->count_values >= 1 ? (int)pr->values[0] : (int)props->prop_values[k];
 +            } else if (strcmp(pr->name, "IN_FORMATS") == 0) {
 +                uint64_t all[THIMSY_PLANE_MAX_MODIFIERS];
 +                int got = in_formats_modifiers(d, fd, (uint32_t)props->prop_values[k], format, all,
@@ -1630,7 +1631,7 @@ diff --git a/src/video/kmsdrm/SDL_kmsdrm_thimsy.c b/src/video/kmsdrm/SDL_kmsdrm_
 new file mode 100644
 --- /dev/null
 +++ b/src/video/kmsdrm/SDL_kmsdrm_thimsy.c
-@@ -0,0 +1,776 @@
+@@ -0,0 +1,804 @@
 +/*
 +  Thimsy OS changes to Simple DirectMedia Layer
 +  Copyright (C) 2026 Thimsy OS contributors
@@ -1760,13 +1761,26 @@ new file mode 100644
 +/* ---- The plane hook's entry points, looked up at run time (overlay.md 2A.2) ------------------ */
 +
 +/* The hook as Thimsy's recipe links it (DT_NEEDED, rpath /usr/lib/thimsy), or as the session
-+   preloads it: the same file, so one object either way. NULL without it. */
++   preloads it: the same file, so one object either way. NULL without it, and NULL when its
++   thimsy_plane_ready() is 0 (it cannot forward, or the session set THIMSY_HOOK=none), as
++   SDL_LoadFunction decides (the series' 0002). */
 +static void *hook_handle(void)
 +{
 +    static int looked;
 +    static void *handle;
 +    if (!looked) {
 +        handle = dlopen("libthimsy-plane.so", RTLD_NOW | RTLD_NOLOAD);
++        if (handle) {
++            void *p = dlsym(handle, "thimsy_plane_ready");
++            int (*ready)(void) = NULL;
++            if (p) {
++                SDL_memcpy(&ready, &p, sizeof(p));
++            }
++            if (!ready || !ready()) {
++                dlclose(handle);
++                handle = NULL;
++            }
++        }
 +        looked = 1;
 +    }
 +    return handle;
@@ -2020,6 +2034,26 @@ new file mode 100644
 +                                     flags);
 +}
 +
++/* Copy (i)'s blit context, and the shading it took over from the hook: the window left copy (i)
++   (made again as a renderer window, or at rotation 0) or is going. The surfaces go with
++   KMSDRM_DestroySurfaces. */
++static void thimsy_copy_release(THIMSY_Window *tw)
++{
++    if (tw->blit) {
++        THIMSY_BlitDestroy(tw->blit);
++        tw->blit = NULL;
++    }
++    if (tw->shade_owned) {
++        void *owned = hook_symbol("thimsy_plane_shade_owned");
++        if (owned) {
++            void (*own)(int);
++            SDL_memcpy(&own, &owned, sizeof(owned));
++            own(0);
++        }
++        tw->shade_owned = 0;
++    }
++}
++
 +struct gbm_surface *KMSDRM_Thimsy_CreateGbmSurface(SDL_VideoDevice *_this, SDL_Window *window,
 +                                                   const drmModeModeInfo *mode, uint32_t format, uint32_t flags)
 +{
@@ -2033,6 +2067,7 @@ new file mode 100644
 +        tw = thimsy_of(window, 0);
 +        if (tw) {
 +            tw->mode = THIMSY_MODE_NONE;
++            thimsy_copy_release(tw);
 +        }
 +        return KMSDRM_gbm_surface_create(viddata->gbm_dev, mode->hdisplay, mode->vdisplay, format, flags);
 +    }
@@ -2053,6 +2088,11 @@ new file mode 100644
 +        tw->mode = THIMSY_MODE_PLANE;
 +    } else {
 +        tw->mode = THIMSY_MODE_COPY;
++    }
++    if (tw->mode != THIMSY_MODE_COPY) {
++        /* Made as copy (i) before (every GL window starts raw), now a renderer or plane window: an
++           unused GLES context otherwise, and the hook told to leave the shading to SDL. */
++        thimsy_copy_release(tw);
 +    }
 +
 +    if (tw->mode == THIMSY_MODE_PLANE) {
@@ -2390,18 +2430,7 @@ new file mode 100644
 +        return;
 +    }
 +    tw = windata->thimsy;
-+    if (tw->blit) {
-+        THIMSY_BlitDestroy(tw->blit);
-+        tw->blit = NULL;
-+    }
-+    if (tw->shade_owned) {
-+        void *owned = hook_symbol("thimsy_plane_shade_owned");
-+        if (owned) {
-+            void (*own)(int);
-+            SDL_memcpy(&own, &owned, sizeof(owned));
-+            own(0);
-+        }
-+    }
++    thimsy_copy_release(tw);
 +    SDL_free(tw);
 +    windata->thimsy = NULL;
 +}

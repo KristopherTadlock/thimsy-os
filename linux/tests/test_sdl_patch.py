@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Thimsy's SDL2 and SDL3 (SDL-PATCH, DECISIONS.md CU-SDL-PATCH-1 to CU-SDL-PATCH-10).
+"""Thimsy's SDL2 and SDL3 (SDL-PATCH, DECISIONS.md CU-SDL-PATCH-1 to CU-SDL-PATCH-14).
 
 - the patch series in gpl/patches/sdl2/<version>/ and sdl3/<version>/ are well formed (an SPDX
   line, a provenance line, every hunk's line counts right) and sit in the folder of the version
@@ -172,17 +172,50 @@ class GlueTest(unittest.TestCase):
         route = parse_patch(series_files("sdl3")[1])
         loadso = "\n".join(b for f in route.values() for h in f["hunks"] for b in h[4])
         looked_up |= set(re.findall(r'"(thimsy_plane_\w+)"', loadso))
+        looked_up |= set(re.findall(r'"(thimsy_plane_\w+)"', self.glue()))
         header = (PLANE / "include" / "thimsy" / "plane.h").read_text(encoding="utf-8")
         exported = set()
         for src in (PLANE / "src" / "shell").glob("*.c"):
             text = src.read_text(encoding="utf-8")
-            exported |= set(re.findall(r"^(?:TP_EXPORT|__attribute__\(\(visibility\(\"default\"\)\)\)) [\w* ]*?"
-                                       r"\b(thimsy_plane_\w+)\(", text, flags=re.M))
+            # Every export carries hook.h's TP_EXPORT, never the attribute spelled out.
+            self.assertNotIn('visibility("default")', text, src.name)
+            exported |= set(re.findall(r"^TP_EXPORT [\w* ]*?\b(thimsy_plane_\w+)\(", text, flags=re.M))
         for n in looked_up:
             self.assertIn(n, header, n)
         self.assertEqual(looked_up - exported, {"thimsy_plane_shade_blit"},
                          "only the fused shader blit is reserved, not yet written (CU-SDL-PATCH-6)")
         self.assertIn("thimsy_plane_gate_listener", exported)
+        self.assertIn("thimsy_plane_ready", exported)
+
+    def test_only_a_ready_hook_is_used(self):
+        # SDL_LoadFunction (0002) and the glue use the hook only when thimsy_plane_ready() says it can
+        # forward (a linked hook that found no real function, or THIMSY_HOOK=none; CU-SDL-PATCH-3, 13).
+        for name in SERIES:
+            route = parse_patch(series_files(name)[1])
+            loadso = "\n".join(b for f in route.values() for h in f["hunks"] for b in h[4])
+            self.assertIn('dlsym(thimsy_hook, "thimsy_plane_ready")', loadso, name)
+            self.assertIn("if (ready && ready() && dladdr(probe, &info)", loadso, name)
+            glue = self.glue(name)
+            self.assertIn('dlsym(handle, "thimsy_plane_ready")', glue, name)
+            self.assertIn("if (!ready || !ready())", glue, name)
+        real = (PLANE / "src" / "shell" / "real.c").read_text(encoding="utf-8")
+        self.assertIn('dlopen("libc.so.6", RTLD_NOW | RTLD_NOLOAD)', real)
+        self.assertIn('strcmp(off, "none") == 0', real)
+
+    def test_copy_state_released_when_the_window_leaves_copy(self):
+        # A raw-GL window made again as a renderer or plane window drops copy (i)'s blit context and
+        # gives the shading back to the hook (CU-SDL-PATCH-6).
+        glue = self.glue()
+        create = glue[glue.index("struct gbm_surface *KMSDRM_Thimsy_CreateGbmSurface("):]
+        create = create[:create.index("\n}\n")]
+        self.assertIn("if (tw->mode != THIMSY_MODE_COPY) {", create)
+        self.assertEqual(create.count("thimsy_copy_release(tw);"), 2)
+        gone = glue[glue.index("void KMSDRM_Thimsy_WindowGone("):]
+        self.assertIn("thimsy_copy_release(tw);", gone[:gone.index("\n}\n")])
+
+    def test_plane_zpos_is_the_ranges_minimum(self):
+        plane = new_file("sdl3", KMS + "SDL_kmsdrm_thimsy_plane.c")
+        self.assertIn("pd->zpos = pr->count_values >= 1 ? (int)pr->values[0] : (int)props->prop_values[k];", plane)
 
     def test_plane_rotation_reads_back_as_the_panels(self):
         """SDL's rotating plane holds a picture-oriented buffer, so the hook's

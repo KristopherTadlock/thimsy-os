@@ -11,6 +11,14 @@
 extern "C" {
 #endif
 
+/* 1 when the hook can forward every call it interposes to the library behind it, and the session
+ * has not turned it off for this launch (THIMSY_HOOK=none: the definition's "hook: none", or safe
+ * mode). A program that links the hook (Thimsy's SDL hands out the interposers from
+ * SDL_LoadFunction) uses it only then; at 0 it uses the libraries directly, as without the hook. A
+ * linked hook finds the real functions by handle where RTLD_NEXT cannot reach them (libc and the
+ * libraries come before it in the search order). Any thread. */
+int thimsy_plane_ready(void);
+
 /* Thimsy's SDL under copy (i) (docs/linux/global-shaders.md 3.4): SDL runs the global shader as its
  * own rotation blit, so the hook must leave its flips alone. 1 to take the shading over, 0 to give
  * it back. Any thread. */
@@ -22,8 +30,10 @@ unsigned thimsy_plane_settings_generation(void);
 
 /* Thimsy's SDL, with THIMSY_SDL_GATE_AUDIO set (check Z11's fix, docs/linux/overlay.md 2A.5): fn
  * is called with 1 when the pause gate closes and 0 when it lifts, on the hook's thread, outside the
- * hook's locks, once per change. One listener; NULL removes it. Any thread. SDL looks it up with
- * dlsym, so an older hook without it only leaves the audio running. */
+ * hook's locks (after the hook's thread released them; never on the game's render thread), once per
+ * change; a listener set while the gate holds is told 1. One listener; NULL removes it, and a
+ * replaced or removed listener is not running when this returns (unless it is the caller). Any
+ * thread. SDL looks it up with dlsym, so an older hook without it only leaves the audio running. */
 void thimsy_plane_gate_listener(void (*fn)(int held, void* user), void* user);
 
 /* Reserved for the fused copy (i) and shader pass (docs/linux/global-shaders.md 3.4; not written

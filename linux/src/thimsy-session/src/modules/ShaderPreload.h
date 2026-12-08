@@ -24,7 +24,10 @@
 //
 // Safe mode (S-26b): while sys.thimsy.safe_mode is "1" (REG-SESSION's shared key; SESSION-SYS's
 // SafeMode writes it for one boot) no game gets the hook through LD_PRELOAD, and a copy another
-// module added is taken out. The linked copies stay: they are part of those programs.
+// module added is taken out. The linked copies stay in those programs, but THIMSY_HOOK=none tells
+// a program that honours it (Thimsy's SDL, through the hook's thimsy_plane_ready) to leave its
+// copy unused. The definition's "hook: none" sets it too (SDL-PATCH, DECISIONS.md CU-SDL-PATCH-13).
+// RetroArch's linked drm_ctx is RA-PATCH's to match.
 //
 // It also passes THIMSY_PANEL_ROTATION, the launch's rotation in degrees (overlay.md 4.4's
 // --rotation, global-shaders.md 4.2), to every game with the hook, linked or preloaded, when the
@@ -64,6 +67,9 @@ constexpr const char* kHookLib32 = "/usr/lib32/thimsy/libthimsy-plane.so";
 constexpr const char* kKeySafeMode = "sys.thimsy.safe_mode";
 constexpr const char* kPreloadVar = "LD_PRELOAD";
 constexpr const char* kRotationVar = "THIMSY_PANEL_ROTATION";
+// "none" for a launch whose hook is off ("hook: none") or in safe mode: a program that links the
+// hook leaves it unused (libthimsy-plane's thimsy_plane_ready).
+constexpr const char* kHookVar = "THIMSY_HOOK";
 
 enum class HookMode { Linked, Preload, None };
 const char* toString(HookMode m);
@@ -86,6 +92,7 @@ struct Plan {
     std::string preload;   // the hook copy that belongs in LD_PRELOAD; "" for none
     std::string why;       // for the log: "preload", "linked", "hook off", "safe mode", ...
     bool rotation = false; // whether the hook is in the game (pass THIMSY_PANEL_ROTATION)
+    bool hookOff = false;  // THIMSY_HOOK=none: "hook: none" or safe mode (linked copies unused)
 };
 
 // The decision for a launch. exists(path) says whether a file is installed (the session's root
@@ -102,8 +109,8 @@ std::string withHook(const std::string& ldPreload, const std::string& keep);
 std::string rotationOf(const GameInfo& game);
 
 // Puts the plan into a game's environment: LD_PRELOAD rewritten by withHook (removed when that
-// leaves it empty), and THIMSY_PANEL_ROTATION when the hook is in the game and the launch names a
-// rotation.
+// leaves it empty), THIMSY_PANEL_ROTATION when the hook is in the game and the launch names a
+// rotation, and THIMSY_HOOK=none when the plan turns the hook off.
 void contribute(const GameInfo& game, const Plan& p, Env* env);
 
 }  // namespace shaderpreload

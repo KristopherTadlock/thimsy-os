@@ -272,6 +272,7 @@ static void* thread_main(void* arg) {
         }
         menu_next = tp_menu_thread_locked(tp_now_ns());
         pthread_mutex_unlock(&tp_g.lock);
+        tp_menu_gate_notify(); /* the gate listener, outside the lock (SDL-PATCH, CU-SDL-PATCH-9) */
         tp_menu_thread_unlocked(); /* path (b)'s vblank, without the lock */
     }
     if (ifd >= 0) close(ifd);

@@ -55,9 +55,12 @@ Plan plan(const GameInfo& game, bool safeMode, const std::function<bool(const st
         p.why = "wayland launch";
         return p;
     }
+    // Safe mode and "hook: none" also turn off a copy the program links (CU-SDL-PATCH-13).
+    p.hookOff = safeMode;
     switch (hookMode(game)) {
         case HookMode::None:
             p.why = "hook off";
+            p.hookOff = true;
             return p;
         case HookMode::Linked:
             p.why = "hook linked into the program";
@@ -128,6 +131,7 @@ void contribute(const GameInfo& game, const Plan& p, Env* env) {
         const std::string r = rotationOf(game);
         if (!r.empty()) env->set(kRotationVar, r);
     }
+    if (p.hookOff) env->set(kHookVar, "none");
 }
 
 }  // namespace shaderpreload
