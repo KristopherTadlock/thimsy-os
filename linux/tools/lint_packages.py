@@ -11,7 +11,8 @@ For every package directory under package/ and gpl/package/ that has a Config.in
   gpl/package/Config.in) and defines BR2_PACKAGE_<NAME>;
 - <pkg>.mk exists, starts with Buildroot's header block naming the package, sets
   only variables of its own prefix (<NAME>_...) apart from a few shared ones,
-  sets _VERSION, _SITE, _LICENSE and _LICENSE_FILES, and ends with one
+  sets _VERSION, _SITE, _LICENSE and _LICENSE_FILES (a package with _REDISTRIBUTE = NO
+  may leave _LICENSE_FILES out until its archive is read: pending), and ends with one
   $(eval $(<infrastructure>)) line of a known infrastructure;
 - <pkg>.hash exists, except for a local site and for the tarballs linux/build.sh
   writes (sites under $(THIMSY_SRC_DIR), whose hash files build.sh writes too),
@@ -261,6 +262,13 @@ def lint(linux: Path = LINUX, repo: Optional[Path] = REPO, rep: Optional[Report]
                 rep.error("%s: the $(eval ...) line must be the last one" % rel_mk)
         for field in ("VERSION", "SITE", "LICENSE", "LICENSE_FILES"):
             if not recipe.vars.get("%s_%s" % (prefix, field)):
+                if field == "LICENSE_FILES" and recipe.vars.get(prefix + "_REDISTRIBUTE") == "NO":
+                    # A closed binary legal-info does not redistribute (drastic, CU-EMU-DEFS): its
+                    # licence file is named once its archive has been looked at. A name for a
+                    # file the archive lacks would stop --publish's legal-info, so until then the
+                    # variable is left out and the package is pending, not wrong.
+                    rep.wait("%s: %s_LICENSE_FILES is not set yet (_REDISTRIBUTE = NO)" % (rel_mk, prefix))
+                    continue
                 rep.error("%s: %s_%s is not set" % (rel_mk, prefix, field))
 
         version = recipe.vars.get(prefix + "_VERSION", "")

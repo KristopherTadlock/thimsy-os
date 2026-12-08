@@ -19,3 +19,12 @@ CONFIG_FW_LOADER=y
 # CONFIG_JOYSTICK_XPAD is not set
 # thimsy-session's launch cgroups (kernel-critical.d/cgroup.conf, RK3566)
 CONFIG_CGROUPS=y
+# thimsy-session's network shares (kernel-critical.d/shares.conf, RK3566)
+CONFIG_CIFS=y
+CONFIG_CRYPTO_CMAC=y
+CONFIG_CRYPTO_GCM=y
+CONFIG_CRYPTO_CCM=y
+CONFIG_NFS_FS=y
+CONFIG_NFS_V3=y
+CONFIG_NFS_V4=y
+CONFIG_NFS_V4_1=y
