@@ -1,0 +1,21 @@
+config BR2_PACKAGE_THIMSY_PDF_RENDER
+	bool "thimsy-pdf-render"
+	depends on BR2_INSTALL_LIBSTDCPP
+	depends on BR2_TOOLCHAIN_HAS_THREADS
+	depends on BR2_TOOLCHAIN_GCC_AT_LEAST_10 # poppler (C++20)
+	select BR2_PACKAGE_POPPLER
+	select BR2_PACKAGE_JPEG # scanned manuals: DCT images
+	select BR2_PACKAGE_OPENJPEG # scanned manuals: JPEG 2000 images
+	help
+	  Draws PDF game manuals for Nano's manual viewer: Nano starts
+	  /usr/libexec/thimsy/thimsy-pdf-render per open manual and
+	  asks it for pages over a socket (linux/docs/manuals.md;
+	  docs/linux/DECISIONS.md CU-PDF). Links Poppler's C++
+	  frontend, which Buildroot's poppler package builds.
+
+	  The source is MIT; the installed binary links Poppler and
+	  is a GPL combined work (NOTICE; OA-43).
+
+comment "thimsy-pdf-render needs a toolchain w/ C++, threads, gcc >= 10"
+	depends on !BR2_INSTALL_LIBSTDCPP || !BR2_TOOLCHAIN_HAS_THREADS || \
+		!BR2_TOOLCHAIN_GCC_AT_LEAST_10

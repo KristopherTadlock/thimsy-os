@@ -1207,12 +1207,12 @@
   "NanoMenuPdf.cpp": {
    "includes": [
     "lib:gles:GLES2/gl2.h",
-    "lib:pdfium:fpdfview.h",
     "nano:NanoArchive.h",
     "nano:NanoI18n.h",
     "nano:NanoManual.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuShaders.h",
+    "nano:platform/seams/Pdf.h",
     "shim:compat/include/android/bitmap.h",
     "shim:compat/include/android/imagedecoder.h",
     "shim:compat/include/utils/SystemClock.h"
@@ -2257,6 +2257,12 @@
     "stub:compat/stubs/include/utils/String8.h"
    ]
   },
+  "platform/firmware/Pdf.cpp": {
+   "includes": [
+    "lib:pdfium:fpdfview.h",
+    "nano:platform/seams/Pdf.h"
+   ]
+  },
   "platform/firmware/PerfMode.cpp": {
    "includes": [
     "nano:platform/seams/PerfMode.h"
@@ -2655,6 +2661,11 @@
     "nano:platform/seams/Http.h"
    ]
   },
+  "platform/host/Pdf.cpp": {
+   "includes": [
+    "nano:platform/seams/Pdf.h"
+   ]
+  },
   "platform/host/ShareSecrets.cpp": {
    "includes": [
     "nano:platform/seams/ShareSecrets.h"
@@ -2677,6 +2688,14 @@
   "platform/host/Updater.cpp": {
    "includes": [
     "nano:platform/seams/Updater.h"
+   ]
+  },
+  "platform/linux/ArchiveRar.cpp": {
+   "conditional": [
+    "nano:NanoArchive.h",
+    "shim:compat/include/log/log.h",
+    "unknown:archive.h",
+    "unknown:archive_entry.h"
    ]
   },
   "platform/linux/AudioAlsa.cpp": {
@@ -2932,6 +2951,17 @@
     "nano:platform/seams/OverlayLayer.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
+   ]
+  },
+  "platform/linux/Pdf.cpp": {
+   "includes": [
+    "nano:platform/linux/PdfLinux.h",
+    "shim:compat/include/log/log.h"
+   ]
+  },
+  "platform/linux/PdfLinux.h": {
+   "includes": [
+    "nano:platform/seams/Pdf.h"
    ]
   },
   "platform/linux/PerfMode.cpp": {
@@ -3366,6 +3396,12 @@
     "shim:compat/include/cutils/properties.h"
    ]
   },
+  "platform/linux/tests/archiverar_test.cpp": {
+   "includes": [
+    "missing:compat_test_util.h",
+    "nano:NanoArchive.h"
+   ]
+  },
   "platform/linux/tests/audiopull_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -3550,6 +3586,12 @@
     "lib:egl:EGL/egl.h",
     "missing:compat_test_util.h",
     "nano:platform/seams/OverlayLayer.h"
+   ]
+  },
+  "platform/linux/tests/pdf_test.cpp": {
+   "includes": [
+    "missing:PdfLinux.h",
+    "missing:compat_test_util.h"
    ]
   },
   "platform/linux/tests/power_test.cpp": {
@@ -4459,6 +4501,12 @@
     "nano:platform/host/FakeOverlayLayer.h",
     "nano:platform/host/HostControl.h",
     "nano:test/host/headless/tests/headless_test_util.h"
+   ]
+  },
+  "test/host/headless/tests/fake_pdf_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:platform/seams/Pdf.h"
    ]
   },
   "test/host/headless/tests/fake_power_test.cpp": {
@@ -6626,9 +6674,6 @@
     "lib:gles": [
      "GLES2/gl2.h"
     ],
-    "lib:pdfium": [
-     "fpdfview.h"
-    ],
     "stub": [
      "android/looper.h",
      "android/sensor.h",
@@ -7643,6 +7688,16 @@
     ]
    }
   },
+  "platform/firmware/Pdf.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {
+    "lib:pdfium": [
+     "fpdfview.h"
+    ]
+   }
+  },
   "platform/firmware/PerfMode.cpp": {
    "modules": [
     "gammaos-nano"
@@ -8635,6 +8690,7 @@
    "platform/firmware/Launcher.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Network.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/OverlayLayerSf.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/Pdf.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/PerfMode.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Platform.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Power.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",

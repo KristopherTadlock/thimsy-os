@@ -41,7 +41,8 @@ THIMSY_NANO_DEPENDENCIES = \
 	alsa-lib
 # nano/CMakeLists.txt's options (G6; tools/nano-tree/tests/test_nano_cmake.py
 # checks that each one passed here exists). The feature switches stay OFF:
-# AC-3 (liba52, GPL-2.0), PDF (no pdfium package), zip/7z (Android's
+# AC-3 (liba52, GPL-2.0), PDF (OFF here; deps.d/pdf.mk turns it on with
+# thimsy-pdf-render and libarchive, CU-PDF), zip/7z (Android's
 # libziparchive) and a media back end (none yet); what they leave out links as
 # generated inert stubs. NANO_REQUIRE_IMAGE_LIBS makes a missing image library
 # an error, not a format the photo viewer quietly lacks. The build runs two

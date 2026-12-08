@@ -233,7 +233,7 @@ cc_binary {
         "libmediandk",  // music player decode: AMediaExtractor + AMediaCodec -> PCM
         "libtinyalsa",  // early menu audio: direct ALSA PCM write, bypasses AudioFlinger (NanoBootChime)
         "libjnigraphics",  // photo viewer: AImageDecoder scaled-on-decode (JPEG/PNG/...)
-        "libpdfium",       // game manuals (NanoMenuPdf)
+        "libpdfium",       // game manuals (the Pdf seam: platform/firmware/Pdf.cpp)
         "libziparchive",   // File Explorer: zip browse / extract / Compress to Zip (NanoArchive)
         "liblzma",         // File Explorer: 7z browse / extract (LZMA SDK decoder)
     ],

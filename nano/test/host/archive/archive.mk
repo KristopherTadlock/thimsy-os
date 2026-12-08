@@ -27,8 +27,14 @@
 #                       by fuzz_replay.cpp (g++ has no libFuzzer): the corpus, a few zips made in memory,
 #                       and ARCHIVE_FUZZ_RUNS (default 1000) seeded mutations of each input, for at most
 #                       ARCHIVE_FUZZ_SECONDS (default 200), under ASan and UBSan
+#   check-archive-rar   nano_archive_rar_test (CU-PDF-9): the same NanoArchive_test.cpp over NanoArchive.cpp
+#                       and NanoManual.cpp built with NANO_FEATURE_ARCHIVE_RAR, linked with
+#                       platform/linux/ArchiveRar.cpp on the host's libarchive, as the image's Nano is
+#                       (cmake/features.d/pdf.cmake): RAR through nanoarc's RAR Source, comic.cbr's
+#                       pages through nanomanual::comicPages, and extract()'s RAR refusal. It also needs
+#                       libarchive's development files (pkg-config libarchive; libarchive-dev).
 #
-# Both are heavy (they compile libziparchive and the SDK): they run linux/tools/build_guard.sh as
+# All three are heavy (they compile libziparchive and the SDK): they run linux/tools/build_guard.sh as
 # check-unit does, so not while an Android build may run. They need, and print
 # "SKIP <target>: missing ..." and build nothing without:
 #   - the sources, downloads that are not in this repository, at the tag the packages pin:
@@ -40,7 +46,7 @@
 #     builds uses the same compiler and one ASan runtime is linked.
 #   - zlib.h (zlib1g-dev).
 
-.PHONY: check-archive check-archive-fuzz archive-guard
+.PHONY: check-archive check-archive-fuzz check-archive-rar archive-guard
 
 ARC_O := $(O)/archive
 ARCHIVE_SRC ?= $(REPO)/work/archive-src
@@ -53,7 +59,7 @@ ARC_ZIP_PKG := $(REPO)/linux/package/thimsy-ziparchive
 ARC_LZMA_PKG := $(REPO)/linux/package/lzma-sdk
 
 # --- what is missing (probed only when an archive goal is asked for) --------------------------------
-ifneq ($(filter check-archive check-archive-fuzz,$(MAKECMDGOALS)),)
+ifneq ($(filter check-archive check-archive-fuzz check-archive-rar,$(MAKECMDGOALS)),)
 ARC_HAVE_SPAN := $(shell printf '\043include <span>\n' | $(CXX) -std=gnu++2a -E -x c++ - >/dev/null 2>&1 && echo yes)
 $(call probe_headers,zlib.h)
 endif
@@ -62,6 +68,14 @@ ARC_MISSING := $(strip \
 	$(if $(wildcard $(LZMA_SDK_SRC)/7zArcIn.c),,LZMA SDK sources (LZMA_SDK_SRC=$(LZMA_SDK_SRC))) \
 	$(if $(ARC_HAVE_SPAN),,<span> in $(CXX) (C++20: run with CXX=g++-10 or later)) \
 	$(call missing_of,zlib.h))
+# check-archive-rar also needs libarchive (probed only when that goal is asked for).
+ifneq ($(filter check-archive-rar,$(MAKECMDGOALS)),)
+ARC_HAVE_LIBARCHIVE := $(shell pkg-config --exists libarchive 2>/dev/null && echo yes)
+ARC_LIBARCHIVE_CFLAGS := $(if $(ARC_HAVE_LIBARCHIVE),$(shell pkg-config --cflags libarchive))
+ARC_LIBARCHIVE_LIBS := $(if $(ARC_HAVE_LIBARCHIVE),$(shell pkg-config --libs libarchive))
+endif
+ARC_RAR_MISSING := $(strip $(ARC_MISSING) \
+	$(if $(ARC_HAVE_LIBARCHIVE),,libarchive development files (pkg-config libarchive; libarchive-dev)))
 
 # --- the guard: these goals are as heavy as check-unit ----------------------------------------------
 archive-guard:
@@ -113,6 +127,23 @@ $(ARC_O)/bin/nano_archive_fuzz: $(ARC_FUZZ_OBJS) $(ARC_ZIP_LIB) $(ARC_LZMA_LIB) 
 	@mkdir -p $(@D)
 	$(COMPAT_CC_RUN) $(CXX) $(UNIT_FLAGS) $(filter %.o,$^) $(ARC_LIBS) $(NANOCOMPAT_ASAN_LIBS) -o $@
 
+# --- the RAR reader (CU-PDF-9) -------------------------------------------------------------------------
+# NanoArchive.cpp and the test file again, with NANO_FEATURE_ARCHIVE_RAR (so in a folder of their own),
+# and Linux's RAR reader, ArchiveRar.cpp, on the host's libarchive: the .cbr path of the image's Nano.
+ARC_RAR_CPPFLAGS = $(ARC_CPPFLAGS) -DNANO_FEATURE_ARCHIVE_RAR $(ARC_LIBARCHIVE_CFLAGS)
+ARC_RAR_OBJS := $(patsubst %.cpp,$(ARC_O)/rar-obj/%.o,test/archive/NanoArchive_test.cpp NanoArchive.cpp NanoManual.cpp \
+	platform/linux/ArchiveRar.cpp)
+
+$(ARC_O)/rar-obj/%.o: $(NANO)/%.cpp | archive-guard compat-guard
+	@mkdir -p $(@D)
+	$(COMPAT_CC_RUN) $(CXX) $(UNIT_STD) $(UNIT_WARN) $(UNIT_FLAGS) $(ARC_RAR_CPPFLAGS) -MMD -MP -c $< -o $@
+
+$(ARC_O)/bin/nano_archive_rar_test: $(ARC_RAR_OBJS) $(ARC_ZIP_LIB) $(ARC_LZMA_LIB) $(COMPAT_ASAN_LIB) \
+		$(COMPAT_LIBTHIMSY_ASAN) | archive-guard compat-guard
+	@mkdir -p $(@D)
+	$(COMPAT_CC_RUN) $(CXX) $(UNIT_FLAGS) $(filter %.o,$^) $(GTEST_LIBS) $(ARC_LIBS) $(ARC_LIBARCHIVE_LIBS) \
+		$(NANOCOMPAT_ASAN_LIBS) -o $@
+
 # --- Cap::ArchiveBrowsing with the define -------------------------------------------------------------
 # The Linux platform's capabilities and settings as nano/platform/linux/tests/platform.mk builds them
 # for capabilities_test, plus NANO_FEATURE_ARCHIVE: that test is built without the feature defines,
@@ -161,6 +192,14 @@ check-archive check-archive-fuzz:
 	@echo "SKIP $@: missing $(ARC_MISSING)"
 endif
 
+ifeq ($(ARC_RAR_MISSING),)
+check-archive-rar: archive-guard $(ARC_O)/bin/nano_archive_rar_test
+	@$(call ARC_RUN,nano_archive_rar_test,$(TEST_ARGS),check-archive-rar)
+else
+check-archive-rar:
+	@echo "SKIP $@: missing $(ARC_RAR_MISSING)"
+endif
+
 .PHONY: archive-clean
 clean: archive-clean
 archive-clean:
@@ -168,4 +207,5 @@ archive-clean:
 	rm -rf -- "$(ARC_O)"
 
 -include $(wildcard $(ARC_O)/obj/*.d $(ARC_O)/obj/*/*.d $(ARC_O)/obj/*/*/*.d $(ARC_O)/obj/*/*/*/*.d \
-	$(ARC_O)/caps-obj/*/*/*.d $(ARC_O)/caps-obj/*/*/*/*.d)
+	$(ARC_O)/caps-obj/*/*/*.d $(ARC_O)/caps-obj/*/*/*/*.d \
+	$(ARC_O)/rar-obj/*.d $(ARC_O)/rar-obj/*/*.d $(ARC_O)/rar-obj/*/*/*.d)

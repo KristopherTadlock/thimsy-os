@@ -39,7 +39,7 @@
 #   archive.cmake      NANO_WITH_ARCHIVE: zip and 7z browsing (libziparchive, the LZMA SDK)
 #   media.cmake        NANO_WITH_MEDIA: the Linux media back end on FFmpeg (ON in the image; CU-MEDIA-CORE)
 #   otacheck.cmake     NANO_WITH_OTACHECK: Android's OTA package check (never on Linux)
-#   pdf.cmake          NANO_WITH_PDF: the game manual viewer (pdfium)
+#   pdf.cmake          NANO_WITH_PDF: the manual viewer's Linux back ends (thimsy-pdf-render, libarchive's RAR; CU-PDF)
 #   reset_radios.cmake NANO_WITH_RESET_RADIOS: Reset Wi-Fi & Bluetooth (Cap::ResetRadios)
 
 set(NANO_FEATURES "")

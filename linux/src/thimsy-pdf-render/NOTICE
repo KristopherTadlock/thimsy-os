@@ -1,0 +1,24 @@
+thimsy-pdf-render
+=================
+
+The source files in this folder are Thimsy's own and are under the MIT licence (LICENSE; each file
+carries "SPDX-License-Identifier: MIT"). None of them holds code of Nano (nano/, Apache-2.0) or of
+Poppler.
+
+The installed program, /usr/libexec/thimsy/thimsy-pdf-render, links Poppler (libpoppler and
+libpoppler-cpp, https://poppler.freedesktop.org/). Poppler is under the GNU General Public License:
+its code from xpdf is under version 2 or version 3 only, and many newer files under version 2 or
+later. The installed program is therefore a combined work distributed under the GNU General Public
+License, as Poppler's terms allow (version 2 or version 3). The MIT licence of the files here allows
+that, and they stay MIT on their own.
+
+The complete source of the combined work is:
+  - this folder, published with the rest of the repository's linux/ tree at the release tag;
+  - Poppler's source and licence at the version the image pins, which Buildroot's "make legal-info"
+    saves with every release (Buildroot's poppler package).
+
+Nano (thimsy-nano) is a separate program. It starts thimsy-pdf-render and exchanges plain lines and
+page pixels with it over a socket (linux/docs/manuals.md, "The helper's protocol"); it does not link
+it or Poppler.
+
+Decision: docs/linux/DECISIONS.md OA-43, CU-PDF.

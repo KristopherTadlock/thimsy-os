@@ -10,8 +10,9 @@
 #           control keys (platform/linux/tests/platform.mk), thimsy-shaderc's check (nano/shaderc:
 #           the bundle manifest and the front end, no glslang), thimsy-padd, libthimsy-audioroute,
 #           thimsy-session, thimsy-update (its unit tests and tools/mkupdate.py's), thimsy-eq,
-#           thimsy-btagent. The stubs, headless and shaderc suites run under check-unit-0's guard
-#           class, the platform one under check-compat's, thimsy-btagent's under thimsy-padd's,
+#           thimsy-btagent, thimsy-pdf-render. The stubs, headless and shaderc suites run under
+#           check-unit-0's guard class, the platform one under check-compat's, thimsy-btagent's and
+#           thimsy-pdf-render's under thimsy-padd's,
 #           thimsy-update under thimsy-session's. On Linux directly; elsewhere in WSL (THIMSY_WSL_DISTRO,
 #           default Ubuntu), on a copy under ~/.cache/thimsy/cxx-src-<key> when the checkout is on /mnt.
 #           The whole run holds the lock, and every checkout builds under its own
@@ -109,6 +110,8 @@ case "$mode" in
     suite thimsy-session thimsy-session -C linux/src/thimsy-session check O="$out/thimsy-session"
     suite thimsy-eq thimsy-eq -C linux/src/thimsy-eq check O="$out/thimsy-eq"
     suite thimsy-btagent thimsy-padd -C linux/src/thimsy-btagent check O="$out/thimsy-btagent"
+    # thimsy-pdf-render (CU-PDF): render_test only where poppler-cpp's development files are.
+    suite thimsy-pdf-render thimsy-padd -C linux/src/thimsy-pdf-render check O="$out/thimsy-pdf-render"
     # thimsy-update (CU-UPDATER) is about thimsy-session's size and runs under its guard class.
     suite thimsy-update thimsy-session -C linux/src/thimsy-update check O="$out/thimsy-update"
     if [ -n "$failed" ]; then

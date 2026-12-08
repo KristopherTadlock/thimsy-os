@@ -34,6 +34,8 @@
 #                  launcher for launch_commit_test), linked as nano-headless links
 #   check-archive, check-archive-fuzz  NanoArchive's tests and fuzz run on libziparchive and the LZMA
 #                  SDK (heavy; SKIP without their sources: archive/README.md)
+#   check-archive-rar  NanoArchive's tests with Linux's RAR reader on libarchive (CU-PDF-9; heavy, as
+#                  check-archive, and SKIP also without libarchive's development files)
 #   list-unit      each test program, its production files, its needs and whether check-unit-0 has it
 #   clean          removes O's unit, syntax and headless trees (compat-clean removes compat's)
 #   check          check-compat, check-stubs, check-unit-0 and check-headless-0 (the default)
@@ -379,6 +381,9 @@ hl_bin = $(HL_O)/bin/$(1)
 HL_TESTS += fake_http_test
 hl_extra_fake_http_test := $(HL_O)/obj/platform/host/Http.o $(HL_O)/obj/platform/host/FileOps.o
 $(call hl_bin,fake_http_test): NANOCOMPAT_ASAN_LIBS += -lcurl
+# The fake PDF renderer (CU-PDF), linked into its own test only.
+HL_TESTS += fake_pdf_test
+hl_extra_fake_pdf_test := $(HL_O)/obj/platform/host/Pdf.o
 
 $(HL_O)/obj/%.o: $(NANO)/%.cpp | host-guard compat-guard
 	@mkdir -p $(@D)
