@@ -97,7 +97,6 @@ class GlQueue : public VideoSink {
         pending_ = frame;
     }
 
-    bool wantsMemoryFrames() const override { return memory_.load(); }
     void useMemoryFrames() override { memory_.store(true); }
 
     void discardPending() override {

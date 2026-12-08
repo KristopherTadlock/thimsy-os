@@ -3005,6 +3005,7 @@
   },
   "platform/linux/tests/media_test.cpp": {
    "includes": [
+    "android:media/Ac3Frame.h",
     "android:media/HwDecode.h",
     "android:media/MediaCsd.h",
     "missing:compat_test_util.h",

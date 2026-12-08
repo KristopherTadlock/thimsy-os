@@ -54,11 +54,9 @@ class VideoSink {
     // reference it owns from now on (av_frame_free when done). Never blocks for long.
     virtual void queueFrame(AVFrame* frame) = 0;
 
-    // True when frames must reach the sink in memory: the decoder then copies hardware frames out
-    // instead of passing dma-bufs (HwDecode.h's kHardwareCopy).
-    virtual bool wantsMemoryFrames() const = 0;
-
-    // Frames are to be copied from now on (the policy chose kHardwareCopy for this video).
+    // Hardware frames are to be copied to memory from now on (the policy chose HwDecode.h's
+    // kHardwareCopy for this video). The sink copies them itself in queueFrame; a sink that always
+    // works in memory (the image reader) ignores this.
     virtual void useMemoryFrames() = 0;
 
     // The decoder was flushed or stopped: drop a frame queued but not yet taken.
