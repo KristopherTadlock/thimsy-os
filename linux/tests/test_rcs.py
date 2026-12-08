@@ -2800,6 +2800,38 @@ class TestPostBuild(unittest.TestCase):
         self.assertIn('-e THIMSY_VERSION="$VERSION"', build)
         self.assertIn("export THIMSY_BUILD_TARGET THIMSY_GIT_SHA THIMSY_VERSION", build)
 
+    def test_build_props_with_androids_names(self) -> None:
+        """S-7 (CU-REG-BUILD): ro.thimsy.version, ro.thimsy.release and ro.thimsy.commit in
+        mods/05-version.sh's form, which NanoSysInfo.h reads on both builds."""
+        env = {"SOURCE_DATE_EPOCH": "0", "THIMSY_RELEASE": "test 48", "THIMSY_COMMIT": "4bf96ed-dirty"}
+        for version, want in (("v0.1.0-alpha1-12-gabcdef0-dirty", "0.1.0-alpha1"), ("v0.2.0", "0.2.0"),
+                              ("1.0", "1.0"), ("abcdef0", "0.0.0-dev"), ("abcdef0-dirty", "0.0.0-dev"),
+                              ("", "0.0.0-dev")):
+            with self.subTest(version=version):
+                props = self.build_props("", dict(env, THIMSY_VERSION=version))
+                self.assertEqual(props["ro.thimsy.version"], want)
+                self.assertEqual(props["ro.thimsy.release"], "test 48")
+                self.assertEqual(props["ro.thimsy.commit"], "4bf96ed-dirty")
+        props = self.build_props("", {"SOURCE_DATE_EPOCH": "0", "THIMSY_VERSION": "v0.3.0",
+                                      "THIMSY_OS_VERSION": "1.0a"})
+        self.assertEqual(props["ro.thimsy.version"], "1.0a")
+        # No release given and no commit to read: the lines are left out, as on Android.
+        self.assertNotIn("ro.thimsy.release", props)
+        self.assertNotIn("ro.thimsy.commit", props)
+        for bad_commit in ("unknown", "123", "4bf96ed-dirty-dirty"):
+            props = self.build_props("", {"SOURCE_DATE_EPOCH": "0", "THIMSY_COMMIT": bad_commit})
+            self.assertNotIn("ro.thimsy.commit", props, bad_commit)
+        # A release Android's rule refuses stops the build.
+        target = self.tmp / "target-bad"
+        target.mkdir()
+        for bad in ("two  spaces", " lead", "semi;colon", "x" * 41):
+            r = self.sh(posix(LINUX / "board/common/post-build.d/20-build-props.sh"), posix(target),
+                        env={"BR2_CONFIG": "", "BR2_EXTERNAL_THIMSY_PATH": "", "THIMSY_RELEASE": bad})
+            self.assertNotEqual(r.returncode, 0, bad)
+        build = (LINUX / "build.sh").read_text(encoding="utf-8")
+        for name in ("THIMSY_COMMIT", "THIMSY_RELEASE", "THIMSY_OS_VERSION"):
+            self.assertIn('-e %s="$' % name, build)
+
     @needs_links
     def test_permissions_and_getty(self) -> None:
         target = self.tmp / "target"

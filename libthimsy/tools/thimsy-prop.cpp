@@ -11,19 +11,27 @@
 //                                       prefix ending in '.' or '*'); --timeout exits 1 if
 //                                       nothing changed in time
 //   thimsy-prop boot [--device FILE] [--install FILE] [--build FILE] [--defaults FILE]
-//                                       write ro.* from build.props, device.json and install.json,
-//                                       then seal ro.*; then store each persist.* default of
+//                                       write ro.* from build.props, the running system (the
+//                                       kernel's release, the unit's serial), device.json and
+//                                       install.json, then seal ro.*; then store each persist.* default of
 //                                       --defaults that persist.props has no value for (S01props),
 //                                       also when ro.* can't be sealed or was already sealed.
 //                                       Exit 0, 2 when sealed with warnings, 1 when it failed or
 //                                       already ran this boot
 //
-// The store's roots come from THIMSY_PERSIST_FILE and THIMSY_RUN_DIR when set.
+// The store's roots come from THIMSY_PERSIST_FILE and THIMSY_RUN_DIR when set. boot reads the
+// unit's serial from THIMSY_SERIAL_DT (default /proc/device-tree/serial-number) and
+// THIMSY_NVMEM_DIR (default /sys/bus/nvmem/devices) when set.
+#include <dirent.h>
+#include <fcntl.h>
+#include <sys/utsname.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -275,6 +283,126 @@ Source deviceSource(const json::Value& d, const std::string& path, int* warnings
     return src;
 }
 
+// ---- the running system: ro.thimsy.kernel and ro.thimsy.serial (S-16, S-12; CU-REG-BUILD) --------
+
+// U-Boot's crc32_no_comp (lib/crc32.c): zlib's CRC-32 without the inversion before and after.
+uint32_t crc32NoComp(uint32_t crc, const uint8_t* p, size_t n) {
+    for (size_t i = 0; i < n; ++i) {
+        crc ^= p[i];
+        for (int k = 0; k < 8; ++k) crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
+    }
+    return crc;
+}
+
+// The serial U-Boot makes from a Rockchip CPU id (arch/arm/mach-rockchip/misc.c,
+// rockchip_cpuid_set(), the same mix as the vendor kernel's rockchip-cpuinfo.c): the odd bytes and
+// the even bytes of the first 16, a CRC of each, 16 lower-case hex digits. So a unit whose U-Boot
+// did not put serial-number in the device tree gets the serial a U-Boot that did would have given
+// (guess: read from memory of U-Boot's source; Phase 0 check in TODO.md, CU-REG-BUILD).
+std::string serialFromCpuid(const uint8_t* cpuid, size_t n) {
+    if (n < 16) return std::string();
+    uint8_t low[8];
+    uint8_t high[8];
+    for (int i = 0; i < 8; ++i) {
+        low[i] = cpuid[1 + (i << 1)];
+        high[i] = cpuid[i << 1];
+    }
+    uint64_t serial = crc32NoComp(0, low, sizeof low);
+    serial |= static_cast<uint64_t>(crc32NoComp(static_cast<uint32_t>(serial), high, sizeof high)) << 32;
+    char text[17];
+    snprintf(text, sizeof text, "%016llx", static_cast<unsigned long long>(serial));
+    return text;
+}
+
+// Where a Rockchip OTP or eFuse keeps the CPU id, by the nvmem device's compatible (guesses from
+// mainline's device trees: rk356x-base.dtsi's cpu-id cell at 0x0a, rk3399's and rk3588's at 0x07;
+// Phase 0 check in TODO.md, CU-REG-BUILD).
+struct CpuidCell {
+    const char* compatible;
+    off_t offset;
+    size_t length;
+};
+constexpr CpuidCell kCpuidCells[] = {
+    {"rockchip,rk3568-otp", 0x0a, 16},
+    {"rockchip,rk3588-otp", 0x07, 16},
+    {"rockchip,rk3399-efuse", 0x07, 16},
+    {"rockchip,rk3328-efuse", 0x07, 16},
+};
+
+// A serial read from the device tree, kept to [A-Za-z0-9._-] (the property is NUL-terminated and
+// may carry padding); "" when nothing printable is left.
+std::string cleanSerial(const std::string& raw) {
+    std::string out;
+    for (char c : raw) {
+        if (c == '\0') break;
+        const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' ||
+                        c == '_' || c == '-';
+        if (ok) out += c;
+    }
+    if (out.size() > thimsy::kMaxValueLength) out.resize(thimsy::kMaxValueLength);
+    return out;
+}
+
+// The unit's serial: the device tree's serial-number (U-Boot writes it on Rockchip), else the CPU id
+// in a Rockchip OTP or eFuse through nvmem, mixed as U-Boot mixes it; "" when neither is there (the
+// QEMU disk). The one serial every reader uses (DEVINFO's System Information, PCFG-A's device
+// identity).
+std::string unitSerial(const std::string& dtPath, const std::string& nvmemDir) {
+    std::string raw;
+    if (thimsy::readFile(dtPath, &raw)) {
+        const std::string s = cleanSerial(raw);
+        if (!s.empty()) return s;
+    }
+    DIR* d = opendir(nvmemDir.c_str());
+    if (!d) return std::string();
+    std::vector<std::string> names;
+    while (struct dirent* e = readdir(d)) {
+        if (e->d_name[0] != '.') names.emplace_back(e->d_name);
+    }
+    closedir(d);
+    std::sort(names.begin(), names.end());
+    for (const std::string& name : names) {
+        const std::string dev = nvmemDir + "/" + name;
+        std::string compat;
+        if (!thimsy::readFile(dev + "/of_node/compatible", &compat)) continue;
+        for (const CpuidCell& cell : kCpuidCells) {
+            // compatible is a list of NUL-terminated strings.
+            bool match = false;
+            for (size_t at = 0; at < compat.size();) {
+                size_t end = compat.find('\0', at);
+                if (end == std::string::npos) end = compat.size();
+                if (compat.compare(at, end - at, cell.compatible) == 0) match = true;
+                at = end + 1;
+            }
+            if (!match) continue;
+            uint8_t id[16];
+            if (cell.length > sizeof id) continue;
+            const int fd = open((dev + "/nvmem").c_str(), O_RDONLY | O_CLOEXEC);
+            if (fd < 0) continue;
+            const ssize_t n = pread(fd, id, cell.length, cell.offset);
+            close(fd);
+            if (n != static_cast<ssize_t>(cell.length)) continue;
+            bool blank = true;
+            for (size_t i = 0; i < cell.length; ++i) blank = blank && (id[i] == 0 || id[i] == 0xff);
+            if (blank) continue;  // an unprogrammed fuse block
+            return serialFromCpuid(id, cell.length);
+        }
+    }
+    return std::string();
+}
+
+// What boot reads from the running system, after build.props and before device.json (so a
+// device.json "props" entry cannot stand in for them): ro.thimsy.kernel, uname's release (S-16's
+// About line), and ro.thimsy.serial. A missing serial is no warning: the QEMU disk has none.
+Source runtimeSource(const std::string& dtPath, const std::string& nvmemDir) {
+    Source src;
+    src.name = "the running system";
+    struct utsname u;
+    if (uname(&u) == 0) addUnique(&src, "ro.thimsy.kernel", std::string(u.release));
+    addUnique(&src, "ro.thimsy.serial", unitSerial(dtPath, nvmemDir));
+    return src;
+}
+
 // install.json is on a user-writable card partition: it may only add ro.thimsy.install.*.
 Source installSource(const json::Value& d, const std::string& path) {
     Source src;
@@ -371,6 +499,8 @@ int cmdBoot(int argc, char** argv) {
     // --defaults (OA-35).
     std::string installPath = envOr("THIMSY_INSTALL_JSON", "/storage/thimsy/install.json");
     std::string defaultsPath;  // no defaults unless given
+    const std::string serialDt = envOr("THIMSY_SERIAL_DT", "/proc/device-tree/serial-number");
+    const std::string nvmemDir = envOr("THIMSY_NVMEM_DIR", "/sys/bus/nvmem/devices");
     for (int i = 0; i < argc; ++i) {
         if (i + 1 >= argc) return usage();
         if (strcmp(argv[i], "--device") == 0) devicePath = argv[++i];
@@ -398,6 +528,7 @@ int cmdBoot(int argc, char** argv) {
         fprintf(stderr, "thimsy-prop boot: %s: missing\n", buildPath.c_str());
         ++warnings;
     }
+    sources.push_back(runtimeSource(serialDt, nvmemDir));
     json::Value doc;
     bool missing = false;
     if (loadJson(devicePath, &doc, &missing, &warnings)) {

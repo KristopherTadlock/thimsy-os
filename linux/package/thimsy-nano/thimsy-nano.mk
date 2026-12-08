@@ -62,6 +62,14 @@ else
 THIMSY_NANO_CONF_OPTS += -DNANO_BUILD_SCRAPE=OFF
 endif
 
+# Packages add Nano's dependencies and CMake options as deps.d/<name>.mk
+# (CU-REG-BUILD), never here: "THIMSY_NANO_DEPENDENCIES += ffmpeg" and
+# "THIMSY_NANO_CONF_OPTS += -DNANO_WITH_MEDIA=ON". CMake takes the last -D of a
+# name, so a switch turned on there wins over its OFF above. The package a
+# dependency names is selected by the feature's
+# configs/fragments/features/<name>.fragment, not by thimsy-nano's Config.in.
+include $(sort $(wildcard $(BR2_EXTERNAL_THIMSY_PATH)/package/thimsy-nano/deps.d/*.mk))
+
 define THIMSY_NANO_CHECK_SOURCE
 	@test -n "$(THIMSY_GIT_SHA)" || { \
 		echo "thimsy-nano: THIMSY_GIT_SHA is not set; build through linux/build.sh," \
