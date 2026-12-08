@@ -1,0 +1,6 @@
+# EQ (docs/linux/DECISIONS.md CU-EQ): GammaEQ, the speaker EQ, as thimsy-eq's
+# alsa-lib plugin, in every tier. It costs nothing per audio period but a copy
+# while Enable EQ is off (the default), and the session's Jack module gives a
+# program "plain" (30-eq.conf skips the plugin) when its ABI has no copy.
+# /etc/alsa/conf.d/30-eq.conf itself is in the common overlay.
+BR2_PACKAGE_THIMSY_EQ=y

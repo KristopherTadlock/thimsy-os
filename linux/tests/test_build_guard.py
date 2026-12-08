@@ -206,7 +206,7 @@ class Guard(unittest.TestCase):
     def test_light_lets_only_small_targets_through_an_android_build(self):
         self.set_wsl(["thimsy-aosp"])
         for t in ("check-compat", "check-unit-0", "libthimsy", "thimsy-session", "thimsy-padd",
-                  "libthimsy-audioroute"):
+                  "libthimsy-audioroute", "thimsy-eq"):
             with self.subTest(target=t):
                 code, _, err = self.guard("--light", "--target", t)
                 self.assertEqual(code, 0, err)

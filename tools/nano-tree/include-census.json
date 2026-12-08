@@ -2682,6 +2682,7 @@
    ],
    "conditional": [
     "nano:platform/linux/settings.d/display.inc",
+    "nano:platform/linux/settings.d/eq.inc",
     "nano:platform/linux/settings.d/reg-nano.inc",
     "nano:platform/linux/settings.d/session-sys.inc",
     "nano:platform/linux/settings.d/sounds.inc",
@@ -2691,7 +2692,6 @@
     "optional:settings.d/chords.inc",
     "optional:settings.d/colour.inc",
     "optional:settings.d/doze.inc",
-    "optional:settings.d/eq.inc",
     "optional:settings.d/idle.inc",
     "optional:settings.d/mouse.inc",
     "optional:settings.d/multivolume.inc",
@@ -3037,6 +3037,14 @@
    ]
   },
   "platform/linux/tests/settings_display_test.cpp": {
+   "includes": [
+    "missing:Capabilities.h",
+    "missing:Settings.h",
+    "missing:compat_test_util.h",
+    "shim:compat/include/cutils/properties.h"
+   ]
+  },
+  "platform/linux/tests/settings_eq_test.cpp": {
    "includes": [
     "missing:Capabilities.h",
     "missing:Settings.h",

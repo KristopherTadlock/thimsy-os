@@ -45,7 +45,7 @@ DOCKER="${THIMSY_GUARD_DOCKER:-docker}"
 WSL="${THIMSY_GUARD_WSL:-wsl.exe}"
 AOSP_DISTRO="${THIMSY_GUARD_AOSP_DISTRO:-thimsy-aosp}"
 CONTAINER_GLOB="${THIMSY_GUARD_CONTAINER_GLOB:-thimsy-*build*}"
-SMALL_TARGETS="${THIMSY_GUARD_SMALL_TARGETS:-check-compat check-unit-0 libthimsy thimsy-session thimsy-padd libthimsy-audioroute}"
+SMALL_TARGETS="${THIMSY_GUARD_SMALL_TARGETS:-check-compat check-unit-0 libthimsy thimsy-session thimsy-padd libthimsy-audioroute thimsy-eq}"
 FORCE_WORDS="I-checked-no-android-build-runs"
 
 say() { printf 'build_guard: %s\n' "$*" >&2; }

@@ -1,0 +1,25 @@
+config BR2_PACKAGE_THIMSY_EQ
+	bool "thimsy-eq"
+	depends on BR2_INSTALL_LIBSTDCPP
+	depends on BR2_TOOLCHAIN_HAS_THREADS
+	depends on BR2_TOOLCHAIN_GCC_AT_LEAST_7 # C++17
+	select BR2_PACKAGE_ALSA_LIB
+	select BR2_PACKAGE_LIBTHIMSY
+	help
+	  GammaEQ, the speaker EQ (Settings > EQ): alsa-lib's
+	  "type thimsyeq" plugin, built from Nano's GammaEqDsp.h,
+	  the same stages Android's AudioFlinger and DrasticRunner's
+	  AAudio sink run. /etc/alsa/conf.d/30-eq.conf puts it in
+	  "default" for programs thimsy-session starts. Off until
+	  Enable EQ is turned on; then it follows the menu's keys
+	  in the config store (docs/linux/DECISIONS.md CU-EQ).
+	  Installs the marker that shows the EQ rows
+	  (/usr/share/thimsy/features/speaker-eq). Apache-2.0, as
+	  Nano: a separate program from the MIT daemons.
+
+	  Needs alsa-lib's extplug, empty and plug PCM plugins
+	  (BR2_PACKAGE_ALSA_LIB_PCM_PLUGINS "all", the default).
+
+comment "thimsy-eq needs a toolchain w/ C++, threads, gcc >= 7"
+	depends on !BR2_INSTALL_LIBSTDCPP || !BR2_TOOLCHAIN_HAS_THREADS || \
+		!BR2_TOOLCHAIN_GCC_AT_LEAST_7

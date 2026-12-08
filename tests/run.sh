@@ -103,6 +103,7 @@ case "$mode" in
     suite thimsy-padd thimsy-padd -C linux/src/thimsy-padd check O="$out/thimsy-padd"
     suite libthimsy-audioroute libthimsy-audioroute -C linux/src/libthimsy-audioroute check O="$out/libthimsy-audioroute"
     suite thimsy-session thimsy-session -C linux/src/thimsy-session check O="$out/thimsy-session"
+    suite thimsy-eq thimsy-eq -C linux/src/thimsy-eq check O="$out/thimsy-eq"
     if [ -n "$failed" ]; then
       echo "tests/run.sh cxx: FAILED:$failed" >&2
       exit 1
