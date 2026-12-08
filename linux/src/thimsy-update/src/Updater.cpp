@@ -479,25 +479,14 @@ Outcome commit(const Options& o) {
     if (!readRecord(disk, &r, &err)) return failed("io", err);
     report(o, "committing", 0);
 
-    // The table first: from now on the card boots the new system by its plain names. U-Boot's
-    // entry moves only where the SPL follows it; otherwise its new copy is laid over the running
-    // one below, the one step with no way back (linux/docs/update.md, check U1).
+    // U-Boot's entry moves only where the SPL follows it (linux/docs/update.md, check U1).
+    // Otherwise a changed U-Boot is copied over the running one first, before the table changes,
+    // the one step with no way back: a copy that fails leaves the trial and uboot_next in place, so
+    // the next trial boot's first frame tries it again; a power cut after the copy and before the
+    // table is saved gives another trial boot, whose commit copies the same bytes again.
     const bool newUboot = hasOurName(gpt.entry(kUbootNextEntry), 0);
     const GptEntry ubootNext = gpt.entry(kUbootNextEntry);
     const Slot& ub = slots[0];
-    for (size_t i = 1; i < 3; i++) {
-        GptEntry& active = gpt.entry(slots[i].entry);
-        const GptEntry& next = gpt.entry(kNextEntries[i]);
-        active.firstLba = next.firstLba;
-        active.lastLba = next.lastLba;
-    }
-    if (newUboot && o.splFollowsUbootEntry) {
-        GptEntry& active = gpt.entry(ub.entry);
-        active.firstLba = ubootNext.firstLba;
-        active.lastLba = ubootNext.lastLba;
-    }
-    clearNextEntries(gpt);
-    if (!gpt.save(disk, &err)) return failed("io", err, r.version);
     if (newUboot && !o.splFollowsUbootEntry) {
         say(o, "copying the new U-Boot over the running one");
         const uint64_t bytes = ub.sectors * ss;
@@ -516,6 +505,21 @@ Outcome commit(const Options& o) {
         }
         if (a != b) return failed("readback", "the copied U-Boot reads back different", r.version);
     }
+
+    // Then the table: from now on the card boots the new system by its plain names.
+    for (size_t i = 1; i < 3; i++) {
+        GptEntry& active = gpt.entry(slots[i].entry);
+        const GptEntry& next = gpt.entry(kNextEntries[i]);
+        active.firstLba = next.firstLba;
+        active.lastLba = next.lastLba;
+    }
+    if (newUboot && o.splFollowsUbootEntry) {
+        GptEntry& active = gpt.entry(ub.entry);
+        active.firstLba = ubootNext.firstLba;
+        active.lastLba = ubootNext.lastLba;
+    }
+    clearNextEntries(gpt);
+    if (!gpt.save(disk, &err)) return failed("io", err, r.version);
     Record none;
     none.version = r.version;
     if (!writeRecord(disk, none, &err)) return failed("io", err, r.version);

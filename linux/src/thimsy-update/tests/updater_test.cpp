@@ -467,6 +467,38 @@ TEST_F(UpdaterTest, CommitOnTheTrialBootMakesItTheCardsSystem) {
     EXPECT_EQ("none", commit(opt_).reason);
 }
 
+TEST_F(UpdaterTest, APowerCutAfterTheUbootCopyCommitsOnTheNextTrialBoot) {
+    // commit copies a new U-Boot before it touches the table. A power cut after the copy and before
+    // the table is saved leaves the new U-Boot in place and the trial pending: the next trial boot
+    // commits with an identical copy.
+    const Images im = newImages(42, false);
+    ASSERT_TRUE(apply(opt_, updateFile(im, true, manifest(im, true))).ok);
+    setBootId("29999999-2222-3333-4444-555555555555");
+    ASSERT_TRUE(ubootBoot());
+    {
+        // What the cut commit did before the cut: the copy only.
+        Disk d;
+        std::string err;
+        ASSERT_TRUE(d.open(disk_, true, &err)) << err;
+        ASSERT_TRUE(d.write(8 * kMiB, im.uboot.data(), im.uboot.size(), &err)) << err;
+    }
+    Gpt before = table();
+    EXPECT_TRUE(before.entry(kUbootNextEntry).used());
+    EXPECT_TRUE(before.entry(kRootNextEntry).used());
+    EXPECT_EQ(RecordState::Trial, record().state);
+    // The next boot is another trial.
+    ASSERT_TRUE(ubootBoot());
+    bootFrom(lba(14), true);
+    Outcome out = commit(opt_);
+    ASSERT_TRUE(out.ok) << out.reason << ": " << out.detail;
+    EXPECT_EQ("installed", out.reason);
+    EXPECT_EQ(sha256Hex(im.uboot.data(), im.uboot.size()), sha(8 * kMiB, im.uboot.size()));
+    Gpt g = table();
+    EXPECT_EQ(lba(14), g.entry(3).firstLba);
+    EXPECT_FALSE(g.entry(kUbootNextEntry).used());
+    EXPECT_EQ(RecordState::None, record().state);
+}
+
 TEST_F(UpdaterTest, AnSplThatFollowsTheEntryGetsTheUbootEntryFlipped) {
     opt_.splFollowsUbootEntry = true;
     const Images im = newImages(45, false);

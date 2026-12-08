@@ -74,17 +74,19 @@ three more GPT entries while it waits for its trial:
    `root=PARTUUID=` of entry 9, `thimsy.slot=next` and `panic=5`. With none left it marks the record failed and
    boots entries 2 and 3 as always.
 6. **Commit.** At Nano's first frame on a trial boot the session runs `thimsy-update commit`: the
-   running root must be `root_next`; entries 2 and 3 take the new halves' ranges (their own GUIDs
-   stay, so `root=PARTUUID=` of entry 3 now finds the new root), entries 7 to 9 go, the record is
-   cleared, and `sys.thimsy.update.result=installed:<version>`. A new U-Boot is then copied over the
-   running one (check U1 below).
+   running root must be `root_next`; a new U-Boot is first copied over the running one and read
+   back (check U1 below); then entries 2 and 3 take the new halves' ranges (their own GUIDs stay,
+   so `root=PARTUUID=` of entry 3 now finds the new root), entries 7 to 9 go, the record is
+   cleared, and `sys.thimsy.update.result=installed:<version>`. The copy comes before the table, so
+   a copy that fails leaves the trial and `uboot_next` in place and the next trial boot tries it
+   again; a power cut after the copy gives another trial boot, which copies the same bytes again.
 7. **Settle.** At Nano's first frame on any other boot the session runs `thimsy-update settle`: a
    failed trial, or one that was never booted, is cleared (entries 7 to 9 and the record) and
    `sys.thimsy.update.result=rolled-back:<version>`. A trial written in this same boot (the record
    carries the kernel's `boot_id`) is left for the reboot.
 
-A power cut at any point leaves a card that boots: before the record is written nothing points at
-the new halves; after it, U-Boot either tries them or falls back; commit changes the GPT in one
+A power cut at any point leaves a card that boots, except during the copy of a changed U-Boot at
+commit (U1, CU-UPDATER-3): before the record is written nothing points at the new halves; after it, U-Boot either tries them or falls back; commit changes the GPT in one
 write of each copy, and a firmware that finds the primary damaged reads the backup, which is the
 whole old or the whole new table.
 
