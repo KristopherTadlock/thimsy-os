@@ -690,7 +690,9 @@ Written, uncompiled (OA-36).
 - **How it ends.** Exit 0 (Power held 2 s): `sys.thimsy.charge.state=boot`, the launch ends, and the
   supervisor starts Nano at once; its first frame runs `rcD` as on any boot. Exit 3 (the charger out
   10 s): `sys.thimsy.charge.state=poweroff` and the orderly `poweroff`, Nano still held. Any other
-  exit, a death, or a start that failed: the boot goes on as for exit 0.
+  exit, a death, or a start that failed: the boot goes on as for exit 0. A start that failed ends
+  the launch from a timer at 0 ms, in the loop after the supervisor's start, never from inside
+  `onLaunchReady` (which runs before the session's mounts and its orphan-Nano kill).
 - **A session started again** in the same boot: with the state `boot` or `poweroff` the module does
   nothing; with `charging` it kills the earlier session's `thimsy-charge` (the pid file, checked by
   `/proc/<pid>/comm`) and starts its own.

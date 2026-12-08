@@ -55,8 +55,9 @@ std::vector<SupAction> Supervisor::start(Ms now, bool deferredAlreadyRan, bool p
     std::vector<SupAction> out;
     deferredDone_ = deferredAlreadyRan;
     // A module that held Nano before the start (the Charge module's charge screen,
-    // CU-CHARGE-SCREEN-3) keeps it held: Nano starts when that launch ends (launchEnded).
-    if (!launchActive_) {
+    // CU-CHARGE-SCREEN-3) keeps it held: Nano starts when that launch ends (launchEnded). A launch
+    // that already ended before the start has started Nano itself: no second one.
+    if (!launchActive_ && !nanoStarting_ && nano_.pid <= 0) {
         nanoStarting_ = true;
         out.push_back({SupKind::SpawnNano});
     }

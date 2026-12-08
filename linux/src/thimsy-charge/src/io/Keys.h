@@ -27,10 +27,11 @@ class PowerKeys {
     bool open(const std::string& root, const std::string& name, std::string* err);
     const std::vector<int>& fds() const { return fds_; }
     // Reads what fd has pending: onKey(true) for a press of KEY_POWER, onKey(false) for a release;
-    // autorepeats are dropped.
-    void read(int fd, const std::function<void(bool down)>& onKey);
-    // True while KEY_POWER is held on any device (EVIOCGKEY).
-    bool anyDown() const;
+    // autorepeats are dropped. False when the device failed (read() gave an error other than EAGAIN
+    // or EINTR, such as ENODEV once it went away): drop it.
+    bool read(int fd, const std::function<void(bool down)>& onKey);
+    // Gives fd back (ungrab, close) and forgets it, so poll() does not wake for it again.
+    void drop(int fd);
 
  private:
     std::vector<int> fds_;

@@ -63,6 +63,8 @@ if(THIMSY_BUILD_TESTS)
         get_filename_component(_t "${_src}" NAME_WE)
         add_executable(${_t} ${_src} ${_core_sources})
         target_include_directories(${_t} PRIVATE src tests)
+        target_compile_definitions(${_t} PRIVATE
+            THIMSY_PANEL_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/../libthimsy-plane/tests/fixtures/panel_rotation.txt")
         target_compile_options(${_t} PRIVATE -Wall -Wextra -Werror ${_sanitize})
         target_link_options(${_t} PRIVATE ${_sanitize})
         target_link_libraries(${_t} PRIVATE thimsy::gtest_standin thimsy::thimsy Threads::Threads)

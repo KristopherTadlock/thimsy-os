@@ -162,6 +162,11 @@ TEST(Charge, AScreenThatCannotStartBootsOn) {
     r.chargerBoot();
     r.start();
     EXPECT_EQ(r.services.holds, 1);
+    // Not inside start(): the session's supervisor has not started yet (it would spawn Nano too
+    // early, and then a second one). The launch ends from the loop's first tick.
+    EXPECT_EQ(r.services.ended, 0);
+    EXPECT_TRUE(r.services.held);
+    r.host->tick();
     EXPECT_EQ(r.services.ended, 1);
     EXPECT_FALSE(r.services.held);
     EXPECT_EQ(r.state(), "boot");

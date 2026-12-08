@@ -4,6 +4,7 @@
 // The charge screen's picture (core/Picture.h) in a buffer in memory: the panel's rotation turned
 // back so the picture reads upright, the layout inside the picture, the text, the fill.
 #include <cstdint>
+#include <cstdio>
 #include <string>
 #include <utility>
 #include <vector>
@@ -12,6 +13,11 @@
 #include "gtest/gtest.h"
 
 using namespace thimsy::charge;
+
+// The build files name it; else the path from linux/src/thimsy-charge.
+#ifndef THIMSY_PANEL_FIXTURE
+#define THIMSY_PANEL_FIXTURE "../libthimsy-plane/tests/fixtures/panel_rotation.txt"
+#endif
 
 namespace {
 
@@ -34,22 +40,22 @@ Reading level(int percent) {
 }  // namespace
 
 TEST(Canvas, RotationTurnsThePictureBackOntoTheBuffer) {
-    // The RG ARC-D: a 480x640 panel turned 90 degrees clockwise into a 640x480 picture.
+    // The RG ARC-D: a 480x640 panel, rotation 90; the buffer is the 640x480 picture turned clockwise.
     Buffer b(480, 640, 480);
     Canvas c(b.px.data(), b.width, b.height, b.stride, 90);
     EXPECT_EQ(c.viewWidth(), 640);
     EXPECT_EQ(c.viewHeight(), 480);
     int x = -1, y = -1;
-    // The picture's top-left is the buffer's bottom-left: turned clockwise, that corner goes to the top-left.
+    // The picture's top-left is the buffer's top-right (the panel's native right edge is the top).
     ASSERT_TRUE(c.toBuffer(0, 0, &x, &y));
-    EXPECT_EQ(x, 0);
-    EXPECT_EQ(y, 639);
-    ASSERT_TRUE(c.toBuffer(639, 0, &x, &y));
-    EXPECT_EQ(x, 0);
+    EXPECT_EQ(x, 479);
     EXPECT_EQ(y, 0);
-    ASSERT_TRUE(c.toBuffer(0, 479, &x, &y));
+    ASSERT_TRUE(c.toBuffer(639, 0, &x, &y));
     EXPECT_EQ(x, 479);
     EXPECT_EQ(y, 639);
+    ASSERT_TRUE(c.toBuffer(0, 479, &x, &y));
+    EXPECT_EQ(x, 0);
+    EXPECT_EQ(y, 0);
     EXPECT_FALSE(c.toBuffer(640, 0, &x, &y));
     EXPECT_FALSE(c.toBuffer(0, -1, &x, &y));
 
@@ -60,15 +66,40 @@ TEST(Canvas, RotationTurnsThePictureBackOntoTheBuffer) {
     Canvas c270(b.px.data(), b.width, b.height, b.stride, 270);
     EXPECT_EQ(c270.viewWidth(), 640);
     ASSERT_TRUE(c270.toBuffer(0, 0, &x, &y));
-    EXPECT_EQ(x, 479);
-    EXPECT_EQ(y, 0);
-    ASSERT_TRUE(c270.toBuffer(639, 479, &x, &y));
     EXPECT_EQ(x, 0);
     EXPECT_EQ(y, 639);
+    ASSERT_TRUE(c270.toBuffer(639, 479, &x, &y));
+    EXPECT_EQ(x, 479);
+    EXPECT_EQ(y, 0);
     // Any other value is no rotation.
     Canvas c45(b.px.data(), b.width, b.height, b.stride, 45);
     EXPECT_EQ(c45.rotation(), 0);
     EXPECT_EQ(c45.viewWidth(), 480);
+}
+
+// The anchor libthimsy-plane's tests share (tests/fixtures/panel_rotation.txt, docs/linux/
+// global-shaders.md 4.2): each "panel <name> <w> <h> <device-tree rotation> -> <env> <x> <y>" line
+// says where the picture's top-left corner lands in the panel buffer; device.json's panel.rotation is
+// the device tree's value. <x> <y> is a corner point, so w or h there is the last pixel's far edge.
+TEST(Canvas, ThePictureCornerIsWherePlanesFixtureSays) {
+    std::FILE* f = std::fopen(THIMSY_PANEL_FIXTURE, "r");
+    ASSERT_TRUE(f != nullptr) << THIMSY_PANEL_FIXTURE;
+    char line[256];
+    int panels = 0;
+    while (std::fgets(line, sizeof line, f)) {
+        char name[64];
+        int w = 0, h = 0, rot = 0, env = 0, cx = 0, cy = 0;
+        if (std::sscanf(line, "panel %63s %d %d %d -> %d %d %d", name, &w, &h, &rot, &env, &cx, &cy) != 7) continue;
+        ++panels;
+        Buffer b(w, h, w);
+        Canvas c(b.px.data(), b.width, b.height, b.stride, rot);
+        int x = -1, y = -1;
+        ASSERT_TRUE(c.toBuffer(0, 0, &x, &y)) << name;
+        EXPECT_EQ(x, cx == w ? w - 1 : cx) << name;
+        EXPECT_EQ(y, cy == h ? h - 1 : cy) << name;
+    }
+    std::fclose(f);
+    EXPECT_GE(panels, 2);
 }
 
 TEST(Canvas, EveryPictureCornerLandsOnTheBufferOnce) {

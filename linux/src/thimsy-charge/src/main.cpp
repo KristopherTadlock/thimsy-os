@@ -118,12 +118,25 @@ class App {
         }
         const Ms now = bootNow();
         for (const struct pollfd& p : fds) {
-            if (!(p.revents & (POLLIN | POLLERR | POLLHUP))) continue;
+            if (!(p.revents & (POLLIN | POLLERR | POLLHUP | POLLNVAL))) continue;
             if (p.fd == uevents_.fd()) {
                 if (uevents_.drainPowerSupply()) apply(core_.supply(now, readSupply(root_)));
-            } else {
-                keys_.read(p.fd, [&](bool down) { apply(core_.powerKey(now, down)); });
+                continue;
             }
+            // A key device in error or gone stays readable for poll() forever: read what it still
+            // has, then drop it, or the loop would spin.
+            const bool ok = !(p.revents & POLLNVAL) &&
+                            keys_.read(p.fd, [&](bool down) { apply(core_.powerKey(now, down)); });
+            if (!ok || (p.revents & (POLLERR | POLLHUP))) {
+                say("power key device " + std::to_string(p.fd) + " failed: dropped");
+                keys_.drop(p.fd);
+            }
+        }
+        if (keys_.fds().empty() && !failed_ && core_.exited() == Exit::None) {
+            // As with no power key at the start: nobody could start the device from here.
+            say("no power key left");
+            failed_ = true;
+            return;
         }
         apply(core_.tick(bootNow()));
     }

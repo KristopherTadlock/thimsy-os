@@ -15,7 +15,8 @@ CU-CHARGE-SCREEN). MIT, Thimsy's own code (I5). Written, uncompiled (OA-36).
 5. `thimsy-charge` shows the battery and the level, and ends:
    - Power held 2 s: exit 0. The session starts Nano, without a restart, and the boot goes on.
    - The charger out for 10 s: exit 3. The session powers the device off.
-   - No panel or no power key: exit 1. The session boots on.
+   - No panel or no power key: exit 1. The session boots on. The same when every power key device
+     fails later (one in error or gone is dropped from the poll, so the loop never spins on it).
 
 ## What it does
 

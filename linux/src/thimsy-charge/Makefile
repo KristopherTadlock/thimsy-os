@@ -25,6 +25,8 @@ PKG_CONFIG ?= pkg-config
 
 SRC := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 LIBTHIMSY ?= $(abspath $(SRC)/../../../libthimsy)
+# The rotation anchor picture_test shares with libthimsy-plane.
+PANEL_FIXTURE := $(abspath $(SRC)/../libthimsy-plane/tests/fixtures/panel_rotation.txt)
 CXX ?= g++
 
 STD := -std=c++17
@@ -94,7 +96,7 @@ $(O)/rel/thimsy-charge: $(REL_OBJS)
 $(O)/test/%: $(SRC)/tests/%.cpp $(ASAN_LIB_OBJS) | guard
 	@mkdir -p $(@D)
 	$(CC_RUN) $(CXX) $(STD) $(WARN) $(ASAN_FLAGS) $(INC) -I$(LIBTHIMSY)/testing -I$(SRC)/tests -MMD -MP \
-		$< $(ASAN_LIB_OBJS) $(LIBS) -o $@
+		-DTHIMSY_PANEL_FIXTURE='"$(PANEL_FIXTURE)"' $< $(ASAN_LIB_OBJS) $(LIBS) -o $@
 
 # Runs every test program, prints its output and a total; fails if any program fails.
 unit: guard $(TEST_BINS)

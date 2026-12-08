@@ -71,11 +71,15 @@ bool PowerKeys::open(const std::string& root, const std::string& name, std::stri
     return true;
 }
 
-void PowerKeys::read(int fd, const std::function<void(bool down)>& onKey) {
+bool PowerKeys::read(int fd, const std::function<void(bool down)>& onKey) {
     struct input_event ev[32];
     for (;;) {
         const ssize_t n = ::read(fd, ev, sizeof ev);
-        if (n <= 0) return;   // EAGAIN: all read
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            return errno == EAGAIN || errno == EWOULDBLOCK;   // EAGAIN: all read
+        }
+        if (n == 0) return false;   // evdev never gives end of file: the node is gone
         const size_t count = static_cast<size_t>(n) / sizeof ev[0];
         for (size_t i = 0; i < count; ++i) {
             if (ev[i].type != EV_KEY || ev[i].code != KEY_POWER) continue;
@@ -85,13 +89,12 @@ void PowerKeys::read(int fd, const std::function<void(bool down)>& onKey) {
     }
 }
 
-bool PowerKeys::anyDown() const {
-    for (int fd : fds_) {
-        unsigned char keys[kKeyBytes];
-        memset(keys, 0, sizeof keys);
-        if (ioctl(fd, EVIOCGKEY(sizeof keys), keys) >= 0 && testBit(keys, KEY_POWER)) return true;
-    }
-    return false;
+void PowerKeys::drop(int fd) {
+    auto it = std::find(fds_.begin(), fds_.end(), fd);
+    if (it == fds_.end()) return;
+    fds_.erase(it);
+    ioctl(fd, EVIOCGRAB, 0);
+    close(fd);
 }
 
 }  // namespace charge

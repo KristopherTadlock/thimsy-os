@@ -35,23 +35,24 @@ Canvas::Canvas(uint32_t* pixels, int width, int height, int stride, int rotation
       rotation_(rotation == 90 || rotation == 180 || rotation == 270 ? rotation : 0),
       turned_(rotation_ == 90 || rotation_ == 270) {}
 
-// The rotation turns the buffer clockwise into the picture, so a picture pixel comes from the
-// buffer turned back: for 90, buffer (x, y) shows at picture (H - 1 - y, x), with H the buffer's
-// height, so picture (u, v) is buffer (v, H - 1 - u).
+// The panel buffer is the picture turned clockwise by the rotation (the device tree's value, as
+// libthimsy-plane/tests/fixtures/panel_rotation.txt anchors it on the ARC-D and docs/linux/
+// global-shaders.md 4.2 says): for 90, picture (u, v) is buffer (W - 1 - v, u), with W the buffer's
+// width, so the picture's top-left is the buffer's top-right.
 bool Canvas::toBuffer(int u, int v, int* x, int* y) const {
     if (u < 0 || v < 0 || u >= viewWidth() || v >= viewHeight()) return false;
     switch (rotation_) {
         case 90:
-            *x = v;
-            *y = height_ - 1 - u;
+            *x = width_ - 1 - v;
+            *y = u;
             break;
         case 180:
             *x = width_ - 1 - u;
             *y = height_ - 1 - v;
             break;
         case 270:
-            *x = width_ - 1 - v;
-            *y = u;
+            *x = v;
+            *y = height_ - 1 - u;
             break;
         default:
             *x = u;

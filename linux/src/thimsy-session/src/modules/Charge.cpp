@@ -97,7 +97,10 @@ class ChargeModule : public Module {
         Context* c = &ctx;
         const pid_t pid = ctx.spawn(s, [this, c](pid_t p, int status) { exited(*c, p, status); });
         if (pid <= 0) {
-            boot(ctx, "thimsy-charge did not start");
+            // Not from here: onLaunchReady runs inside start(), before the session has started its
+            // supervisor, so ending the launch now would spawn Nano too early. The timer ends it
+            // from the session's loop, after the supervisor's start.
+            ctx.setTimerIn(kTimerBootOn, 0);
             return;
         }
         pid_ = pid;
@@ -110,7 +113,13 @@ class ChargeModule : public Module {
         ctx.kmsg("charge screen started (" + std::to_string(pid) + ")");
     }
 
+    void onTimer(Context& ctx, int id) override {
+        if (id == kTimerBootOn) boot(ctx, "thimsy-charge did not start");
+    }
+
  private:
+    static constexpr int kTimerBootOn = 1;   // thimsy-charge did not start: boot on from the loop
+
     // The program a pid names is thimsy-charge (a pid file of an earlier session may name another
     // process by now).
     static bool isChargeScreen(Context& ctx, pid_t pid) {

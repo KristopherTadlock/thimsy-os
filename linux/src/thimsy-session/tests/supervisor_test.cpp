@@ -389,3 +389,18 @@ TEST(Supervisor, AStartWithNoHeldLaunchStillStartsNano) {
     std::vector<SupAction> a = s.start(0, false, true);
     EXPECT_EQ(count(a, SupKind::SpawnNano), 1);
 }
+
+// A launch held and ended before the start (a module that ended it at once) has started Nano
+// already: start() spawns no second one.
+TEST(Supervisor, ALaunchEndedBeforeTheStartStartsOneNano) {
+    Supervisor s;
+    std::vector<SupAction> a = s.launchRequested(0);
+    ASSERT_EQ(a.size(), 1u);
+    a = s.launchEnded(0);
+    EXPECT_EQ(count(a, SupKind::SpawnNano), 1);
+    a = s.start(0, false, true);
+    EXPECT_EQ(count(a, SupKind::SpawnNano), 0);
+    s.nanoStarted(0, 100);
+    a = s.start(10, false, true);
+    EXPECT_EQ(count(a, SupKind::SpawnNano), 0);
+}

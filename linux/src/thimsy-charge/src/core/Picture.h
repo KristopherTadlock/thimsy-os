@@ -4,8 +4,9 @@
 // The charge screen's picture: a battery outline filled to the level, and the level in digits under
 // it ("57%"; "?" while the battery cannot be read), white on black, in a 5x7 bitmap font scaled up.
 // No font file, no image: drawn into the panel's buffer as it is (XRGB8888), turned by the panel's
-// rotation so it reads upright (device.json panel.rotation: the clockwise turn that makes the
-// buffer the picture the user sees; DECISIONS.md CU-CHARGE-SCREEN-4).
+// rotation so it reads upright (device.json panel.rotation, the device tree's value: the panel
+// buffer is the picture turned clockwise by it, as libthimsy-plane's panel_rotation.txt fixture
+// anchors it; DECISIONS.md CU-CHARGE-SCREEN-4).
 //
 // Android's charger shows its own battery images and percentage (the look differs; PARITY.md).
 #pragma once
