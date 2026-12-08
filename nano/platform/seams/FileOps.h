@@ -15,7 +15,7 @@
  */
 
 // FileOps: the folder work around a download (OA-4 migration step 4; CU-HTTP-SEAM,
-// docs/linux/IMPLEMENTATION.md B.10): make a folder and its parents, remove a tree, move a file or
+// docs/linux/IMPLEMENTATION.md B.11): make a folder and its parents, remove a tree, move a file or
 // folder into place, and give it the owner and label the platform's readers expect. All block; call
 // them from a worker thread. Each returns true on success.
 //

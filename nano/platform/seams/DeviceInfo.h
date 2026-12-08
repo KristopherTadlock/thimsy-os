@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-// What the device says about itself (DEVINFO; docs/linux/IMPLEMENTATION.md B.10, architecture audit
+// What the device says about itself (DEVINFO; docs/linux/IMPLEMENTATION.md B.13, architecture audit
 // step 7): System Information's lines (NanoMenuSettings.cpp buildSysInfoBody) and the Control
 // Center's readouts (NanoControlCenter.cpp pollControlCenterStats).
 //

@@ -648,7 +648,7 @@ Four seams from the catch-up's wave 2 (SEAM-SYS), each a free-function header in
 
 **Tests.** `platform/linux/tests/settings_sys_test.cpp` (the rows, the requests, the answer, the radios through a recording `SystemActions`), `controlkeys_test.cpp` (the fixedperf and performance-mode rows), and the host's `fake_sys_test.cpp` and `firmware_sys_test.cpp` (each firmware command, through the record-only shell gate).
 
-### B.10 The Http and FileOps seams (CU-HTTP-SEAM; audit step 4, written)
+### B.11 The Http and FileOps seams (CU-HTTP-SEAM; audit step 4, written)
 
 Audit step 4 (`ARCHITECTURE-AUDIT.md`, migration order) for fetches and folders: **written, uncompiled** (OA-36). `Archive` is ARCHIVE's package; "make readable by emulators" is not part of it. The seams follow `nano/platform/seams/README.md`. Nothing calls them yet: the call sites move in wave 3 (ESDE-THEMES: the theme list and install; MEDIA-APPS: `NanoHls`'s text fetch and segment pipe, `NanoIcyDemux`'s probe, the IPTV and radio lists; SETUP-PACKINS: the two time-zone lookups). The clock's Date-header fetch (`setClockFromInternet`) is SEAM-SYS's: its firmware keeps the command and Linux asks the session to sync; `headOnly` is there for a caller that wants the header itself. DECISIONS.md CU-HTTP-SEAM-1 to 11.
 
@@ -670,7 +670,7 @@ A `Request` has the URL (`urlAllowed`: `http://` or `https://`, under 4000 bytes
 
 **Tests.** `platform/linux/tests/http_test.cpp` and `fileops_test.cpp` (`tests/mk.d/http.mk`; `http_test` links the system's libcurl) run Linux's files against a loopback C++ server, `nano/test/host/fixtures/http/mini_server.h`: body and cap, error page, redirects, range, chunked, timeout, cancel, a stream's cap and callback, ICY with and without `acceptIcy`, headers and the default User-Agent, HEAD, a TLS failure (HTTPS to a plain port), the proxy key, downloads (whole, failed, capped, cancelled, a missing folder) and the loopback-only transport. `nano/test/host/headless/tests/fake_http_test.cpp` (in `check-headless-0`) checks the host's rewrite, refusal and events. For E2E runs, `nano/test/host/fixtures/http/http_fixture.py --root DIR [--tls-port 0]` serves the same routes plus files by host prefix (single ranges), and over TLS with a throwaway certificate nobody trusts; it prints its origin as JSON. `test_http_fixture.py` checks it (Python only, seconds). A scenario passes the origin as `THIMSY_HTTP_FIXTURE` to nano-headless; the runner's support for that comes with the first scenario that fetches (wave 3).
 
-### B.10 The StorePaths seam (CU-ESDE-STORE; LIBRARY-FORMAT G1 and G2, written)
+### B.12 The StorePaths seam (CU-ESDE-STORE; LIBRARY-FORMAT G1 and G2, written)
 
 Where Nano's store (the ES-DE folder, `persist.gammaos.nano.esde.dir`) goes by default, and what a path in a card's own files means here: **written, uncompiled** (OA-36). The seam follows `nano/platform/seams/README.md` (`nano/platform/seams/StorePaths.h`, `namespace nanoseam`).
 
@@ -686,7 +686,7 @@ Where Nano's store (the ES-DE folder, `persist.gammaos.nano.esde.dir`) goes by d
 
 **Tests.** `platform/linux/tests/volumes_test.cpp`: the boot card's games drive and the default store on scratch drives; the shared rules; the card.json reader; the scan's reach; the Cube's paths over `linux/tests/fixtures/card/android-cube` and `linux-written` copied to a scratch drive; an `es_settings.xml` change scanning only that file; the Linux seam file (`hasDefaultStore`, `defaultStoreDir` through `nanoplat::get().volumes`, "" without Volumes, the early returns of `canonicalStorePath` and `cardAliases`). `tests/mk.d/esde-store.mk` links `StorePaths.cpp` and `NanoPlatform.cpp` into `volumes_test`, and `StorePaths.cpp` into `linuxplatform_test`. E2E: `nano/test/host/scenarios/esde_store_cube_card.jsonl` (the Cube's card in store mode on the jail's drive: nothing rewritten at boot, the collection's Cube lines kept after a save, `names.json`'s Cube entry kept and written as the card is named here after a title edit; key sequences TODO(G10)). Sources: `nano/build/sources.d/esde-store.txt`; the firmware file by `Android.bp`'s glob.
 
-### B.10 The DeviceInfo seam (CU-DEVINFO; audit step 7, written)
+### B.13 The DeviceInfo seam (CU-DEVINFO; audit step 7, written)
 
 What the device says about itself, for Settings > System Settings > System Information (`buildSysInfoBody`, `NanoMenuSettings.cpp`) and the Control Center's gauges (`pollControlCenterStats`, `NanoControlCenter.cpp`). Header `nano/platform/seams/DeviceInfo.h`; DECISIONS.md CU-DEVINFO-1 to 10.
 

@@ -15,7 +15,7 @@
  */
 
 // Http: Nano's HTTP and HTTPS fetches (OA-4 migration step 4, docs/linux/ARCHITECTURE-AUDIT.md;
-// CU-HTTP-SEAM, docs/linux/IMPLEMENTATION.md B.10). Three ways to fetch, all blocking:
+// CU-HTTP-SEAM, docs/linux/IMPLEMENTATION.md B.11). Three ways to fetch, all blocking:
 //
 //   get       the body into memory, with a byte cap the caller must give (lists, playlists, JSON);
 //   stream    the body in chunks to a callback, with an optional cap (HLS segments, endless radio);

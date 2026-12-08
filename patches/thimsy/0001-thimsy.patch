@@ -126572,7 +126572,7 @@ index 00000000000..70237da3271
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/DeviceInfo.h b/frameworks/base/cmds/gammaos-nano/platform/seams/DeviceInfo.h
 new file mode 100644
-index 00000000000..894fa8fb874
+index 00000000000..b3ee86da1b5
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/DeviceInfo.h
 @@ -0,0 +1,92 @@
@@ -126592,7 +126592,7 @@ index 00000000000..894fa8fb874
 + * limitations under the License.
 + */
 +
-+// What the device says about itself (DEVINFO; docs/linux/IMPLEMENTATION.md B.10, architecture audit
++// What the device says about itself (DEVINFO; docs/linux/IMPLEMENTATION.md B.13, architecture audit
 +// step 7): System Information's lines (NanoMenuSettings.cpp buildSysInfoBody) and the Control
 +// Center's readouts (NanoControlCenter.cpp pollControlCenterStats).
 +//
@@ -126813,7 +126813,7 @@ index 00000000000..7fa5d13cb5d
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/FileOps.h b/frameworks/base/cmds/gammaos-nano/platform/seams/FileOps.h
 new file mode 100644
-index 00000000000..4c3a9e538a8
+index 00000000000..f50791c14cb
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/FileOps.h
 @@ -0,0 +1,86 @@
@@ -126834,7 +126834,7 @@ index 00000000000..4c3a9e538a8
 + */
 +
 +// FileOps: the folder work around a download (OA-4 migration step 4; CU-HTTP-SEAM,
-+// docs/linux/IMPLEMENTATION.md B.10): make a folder and its parents, remove a tree, move a file or
++// docs/linux/IMPLEMENTATION.md B.11): make a folder and its parents, remove a tree, move a file or
 +// folder into place, and give it the owner and label the platform's readers expect. All block; call
 +// them from a worker thread. Each returns true on success.
 +//
@@ -126905,7 +126905,7 @@ index 00000000000..4c3a9e538a8
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/Http.h b/frameworks/base/cmds/gammaos-nano/platform/seams/Http.h
 new file mode 100644
-index 00000000000..a5baa285e63
+index 00000000000..c197397ebce
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/Http.h
 @@ -0,0 +1,245 @@
@@ -126926,7 +126926,7 @@ index 00000000000..a5baa285e63
 + */
 +
 +// Http: Nano's HTTP and HTTPS fetches (OA-4 migration step 4, docs/linux/ARCHITECTURE-AUDIT.md;
-+// CU-HTTP-SEAM, docs/linux/IMPLEMENTATION.md B.10). Three ways to fetch, all blocking:
++// CU-HTTP-SEAM, docs/linux/IMPLEMENTATION.md B.11). Three ways to fetch, all blocking:
 +//
 +//   get       the body into memory, with a byte cap the caller must give (lists, playlists, JSON);
 +//   stream    the body in chunks to a callback, with an optional cap (HLS segments, endless radio);
