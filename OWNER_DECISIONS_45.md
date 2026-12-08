@@ -600,3 +600,37 @@ Request and rules (2026-12-08). R1: the Quick Menu must never be hidden or out o
 ### Checks done here
 - Host tests: `DualFocus.*` (5 cases in NanoSuspendPlan_test.cpp, through tests/unit/test_nano_rescue.py) for the decision for every raise kind and focus, with a single screen unchanged; tests/unit/test_dual_focus.py pins the wiring (overlayShow, the layer already up, the pop-up yield, the reconcile, the pad gate and its place after the chords, the panel poll, the keyboard drawing, NanoImeService's routing).
 - Not run: an AOSP build, a compile of Nano or NanoImeService for the device, anything on a Cube (TODO.md, "Dual Screen focus (build 48)").
+
+## backhold: Back held for 3 seconds always ends in Nano's menu (owner rule, 2026-12-08; TODO.md, "Back held 3 s always returns to Nano's menu"; HOTKEYS.md, "Back held for 3 seconds always ends in Nano's menu")
+
+The rule: holding Back for three seconds always returns to Nano's menu. Nano comes to the front (only its overlays and dialog windows over it), is never behind another app, and any dialog or anything over it closes. Not run on a device (TODO.md).
+
+### backhold-1: a second stage at 3 s after the long press, not a change of the long press
+- Found: on a device with a separate Back (the Cube) the long-press-Back exit fires after about 0.5 s (Android's long-press timeout, `config_globalActionsKeyTimeout`), and only if Lineage's long-press-Back action is set; the 3 s hold existed only for the function button, the hotkey combo and a shared Back. HOTKEYS.md used to say 3 s for all.
+- Chosen here: the 0.5 s exit stays as it is (Back acts on release, 1 to 3 s opens the Quick Menu where Back is also the function button, a chord cancels), and a guarantee stage runs at 3 s whatever the first stage did or could not do. Where Back is also the function button it runs 1.5 s after the profile's own 3 s hold, so the two do not race.
+- To change: `ThimsyBackHold.HOLD_MS` and `SHARED_BACK_DELAY_MS`. To make the 3 s the only exit on a separate Back, stop posting `mNanoBackLongPress` for it (the Back branch of `interceptKeyBeforeQueueing`).
+
+### backhold-2: Nano is the overlay layer: "on top" means launcher mode, nothing open, input owned
+- Chosen here: Nano is a SurfaceFlinger layer above every window, not an activity, so Nano is on top when the overlay is up as the launcher (wallpaper, `app_launched` 0, `drop_input` 1) with nothing open. The hold asks for exactly that: `sys.gammaos.nano.go_home` (a number, from PhoneWindowManager) makes Nano close its pop-ups, keyboards, dialogs, menus, Quick Menu, Applications view and button map and stay as the launcher, and `sys.gammaos.nano.home_ack` is its answer.
+- Not done: moving an activity (a CLEAR_TOP home intent, RootWindowContainer) to the front. The apps that matter are stopped, or kept behind the layer, and the layer cannot be behind a task. The RootWindowContainer change in the research (raise on a home request even with an app on top) is not needed because the hold stops the top task itself.
+- To change: `overlayGoToLauncher` / `overlayGoHomeStep` (NanoMenuOverlay.cpp) for what Nano closes; `nanoBackHoldGoHome` (PhoneWindowManager.java) for the steps.
+
+### backhold-3: Keep Running in Background means running, never in front, never frozen
+- Chosen here: a kept app is not stopped; Nano is raised over it and thaws it; it gets no input (`drop_input` stays Nano's). The 3 s hold and Home keep an app on the per-app list (Keep Running in Background) or running a foreground service (`nanoBackHoldKeeps`). The 0.5 s long press and the force-stop hotkey keep the list only, as before (`nanoKeepAppAlive`): the hotkey called force stop must stop. RetroArch and DraStic are never kept.
+- To change: `nanoBackHoldKeeps` (PhoneWindowManager.java); to keep only the list, drop the `isKeepAliveInBackground` half from it; to let the long press keep a foreground service too, use it in `nanoStopAppToHome`.
+
+### backhold-4: what is stopped, and what never is
+- Chosen here: the app Nano launched, the main screen's top task and the second screen's top task, each once. Never `android`, SystemUI, the Android launcher or ShaderControl (`ThimsyBackHold.isNever`, the same list as NanoFocus.h `isSystemPkg`). The long press used to stop whatever was on top, a system dialog included, and leave the game running unseen; it now stops the launched app when a system package is on top.
+- To change: `ThimsyBackHold.isNever` and `plan`.
+
+### backhold-5: Dual Screen
+- Chosen here: the second screen's app is stopped like the main screen's (unless kept), and the keyboard of both screens is hidden. Controller Focus on the second screen and the touch pin are left as they are: Nano reads the controller itself and sets its own touch pin. The long press still acts on the main screen's app only.
+- To change: drop `s.panelPkg` in `nanoBackHoldGoHome` to leave the panel app alone.
+
+### backhold-6: the fallback if Nano does not answer
+- Chosen here: 1.5 s after the raise, no `home_ack` means the request is sent again; 1.5 s later the input gate is opened, what is on top (not the system's, not kept) is stopped and Nano is raised again. A game still running 4 s after the ESC is not stopped (a slow save would be cut); Nano stays in front and the request is repeated. The request number is taken above any `home_ack` / `go_home` still in the properties. Another key down while Back is held cancels the 3 s stage, like the long press. The ESC goes 1.2 s after the stops (0.3 s if none), and not at all if the 0.5 s exit's ESC got through in the last 12 s. All on a thread of its own so a blocked policy handler does not stop it. Linux has no PhoneWindowManager: its Nano reads Back itself, see backhold-7.
+- To change: `ThimsyBackHold.CHECK_MS`, `ESC_GRACE_MS`, `fallbackFor`; `nanoBackHoldVerify`.
+
+### backhold-7: not done, and Linux
+- Not done: nano-rescue (a separate process reading evdev) does not watch Back; it is the only watcher that survives a stuck system_server. Needs its own design (it only holds a 2 s function-button watch today). A stuck system_server is therefore not covered by the 3 s hold.
+- Linux: no code from this branch. The decision (`ThimsyBackHold.plan`, the steps and the fallbacks) is pure and should be mirrored as a header in nanoplat for Thimsy Base's Nano, whose Back hold would stop the app it started, close Nano's own dialogs and show the launcher; there is no PhoneWindowManager, no Dual Screen and no ESC gate there. Same wording for Keep Running in Background.

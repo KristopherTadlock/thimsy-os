@@ -1,0 +1,301 @@
+"""Back held 3 s always ends with Nano's menu in front (owner rule 2026-12-08, OWNER_DECISIONS_45
+backhold-1..7).
+
+ThimsyBackHold (PhoneWindowManager's decision, plain Java) runs on the host on states for every
+case the rule names; the source pins hold the wiring no host run reaches: the arming and the
+thread, the order of the steps (the launch signals before anything is stopped, Nano's request
+before the ESC), the Back that is let go not going Back, Nano's go_home / home_ack halves, and the
+fallback after an unanswered request.
+"""
+import os
+import tempfile
+
+from tests import util
+from tests.unit import test_screen_arrangement as arrangement
+
+POLICY_REL = "frameworks/base/services/core/java/com/android/server/policy/"
+HELPER_REL = POLICY_REL + "ThimsyBackHold.java"
+PM_REL = POLICY_REL + "PhoneWindowManager.java"
+NANO_REL = "frameworks/base/cmds/gammaos-nano/"
+CHECK = os.path.join(util.TESTS, "fixtures/back_hold/BackHoldCheck.java")
+
+RA = "com.retroarch.aarch64"
+PSP = "org.ppsspp.ppsspp"
+BRAVE = "com.brave.browser"
+# ThimsyBackHold.STEP_*
+DRASTIC, CLEAR, DIALOGS, RAISE, ESC, STOP, WATCH = 1, 2, 3, 4, 5, 6, 7
+
+
+class BackHoldPlan(util.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.build_error = None
+        cls.javac, cls.java = util.java_tools()
+        if not (cls.javac and cls.java):
+            cls.build_error = "no javac on PATH, in JAVA_HOME or in the AOSP tree's prebuilts"
+            return
+        patch = util.slurp(arrangement.PATCH, text=True)
+        cls.helper = arrangement.new_file(patch, HELPER_REL)
+        if cls.helper is None:
+            raise AssertionError("the patch does not create ThimsyBackHold.java")
+        cls.work = tempfile.mkdtemp(prefix="thimsy-backhold-")
+        src = os.path.join(cls.work, "src", "com/android/server/policy")
+        os.makedirs(src)
+        with open(os.path.join(src, "ThimsyBackHold.java"), "w", encoding="utf-8") as f:
+            f.write(cls.helper)
+        cls.classes = os.path.join(cls.work, "classes")
+        os.makedirs(cls.classes)
+        proc = util.run([cls.javac, "-nowarn", "-encoding", "UTF-8", "-d", cls.classes,
+                         os.path.join(src, "ThimsyBackHold.java"), CHECK], timeout=300)
+        if proc.returncode:
+            raise AssertionError("javac failed:\n" + proc.stdout + proc.stderr)
+
+    @classmethod
+    def tearDownClass(cls):
+        if getattr(cls, "work", None):
+            util.rmtree(cls.work)
+
+    def setUp(self):
+        super().setUp()
+        if self.build_error:
+            self.skipTest(self.build_error)
+
+    def run_check(self, *args):
+        proc = self.assertOk(util.run([self.java, "-cp", self.classes,
+                                       "com.android.server.policy.BackHoldCheck", *args]))
+        return proc.stdout.strip()
+
+    def plan(self, main="-", panel="-", launched=0, launch="-", drastic=0, keep="-"):
+        out = self.run_check("plan", f"main={main}", f"panel={panel}", f"launched={launched}",
+                             f"launch={launch}", f"drastic={drastic}", f"keep={keep}")
+        fields = dict(f.split("=", 1) for f in out.split(" "))
+        steps = [int(x) for x in fields["steps"].strip("[]").split(",") if x]
+        return {"esc": fields["esc"], "stop": [x for x in fields["stop"].split(",") if x],
+                "keep": [x for x in fields["keep"].split(",") if x], "steps": steps,
+                "drastic": fields["drastic"] == "true"}
+
+    def test_retroarch_saves_and_quits_on_esc_after_nano_is_raised(self):
+        p = self.plan(main=RA, launched=1, launch=RA)
+        self.assertEqual(p["esc"], RA)
+        self.assertEqual(p["stop"], [])
+        # Nano's request comes before the ESC: it thaws the game the overlay froze, so the ESC lands.
+        self.assertEqual(p["steps"], [CLEAR, DIALOGS, RAISE, ESC, WATCH])
+
+    def test_standalone_app_is_stopped_after_the_launch_signals_clear(self):
+        p = self.plan(main=PSP, launched=1, launch=PSP)
+        self.assertEqual(p["stop"], [PSP])
+        self.assertEqual(p["esc"], "")
+        self.assertEqual(p["steps"], [CLEAR, DIALOGS, RAISE, STOP, WATCH])
+        self.assertLess(p["steps"].index(CLEAR), p["steps"].index(STOP))
+
+    def test_keep_running_stays_running_behind_nano(self):
+        p = self.plan(main=PSP, launched=1, launch=PSP, keep=PSP)
+        self.assertEqual((p["keep"], p["stop"], p["esc"]), ([PSP], [], ""))
+        self.assertEqual(p["steps"], [CLEAR, DIALOGS, RAISE, WATCH])   # Nano is raised: never behind it
+
+    def test_a_system_window_on_top_never_stops_the_system_but_the_game_goes(self):
+        for system in ("com.android.systemui", "android", "com.gammaos.shadercontrol", "com.android.launcher3"):
+            p = self.plan(main=system, launched=1, launch=PSP)
+            self.assertEqual(p["stop"], [PSP], system)
+
+    def test_another_app_on_top_of_the_game_stops_with_it(self):
+        p = self.plan(main="com.android.settings", launched=1, launch=PSP)
+        self.assertEqual(p["stop"], [PSP, "com.android.settings"])
+
+    def test_app_started_outside_nano_is_stopped_too(self):
+        p = self.plan(main=BRAVE, launched=0)
+        self.assertEqual(p["stop"], [BRAVE])
+        self.assertIn(RAISE, p["steps"])
+
+    def test_failed_query_still_raises_nano_and_stops_the_launched_app(self):
+        p = self.plan(main="-", launched=1, launch=PSP)
+        self.assertEqual(p["stop"], [PSP])
+        self.assertIn(RAISE, p["steps"])
+
+    def test_nothing_running_still_closes_dialogs_and_raises(self):
+        p = self.plan()
+        self.assertEqual(p["steps"], [CLEAR, DIALOGS, RAISE, WATCH])
+
+    def test_dual_screen_resolves_both_screens(self):
+        p = self.plan(main=RA, panel=BRAVE, launched=1, launch=RA)
+        self.assertEqual((p["esc"], p["stop"]), (RA, [BRAVE]))
+        self.assertEqual(p["steps"], [CLEAR, DIALOGS, RAISE, ESC, STOP, WATCH])
+        kept = self.plan(main=RA, panel=BRAVE, launched=1, launch=RA, keep=BRAVE)
+        self.assertEqual((kept["esc"], kept["keep"], kept["stop"]), (RA, [BRAVE], []))
+
+    def test_two_esc_apps_one_is_asked_the_other_stopped(self):
+        p = self.plan(main=RA, panel="com.dsi.drastic", launched=1, launch=RA)
+        self.assertEqual((p["esc"], p["stop"]), (RA, ["com.dsi.drastic"]))
+
+    def test_drastic_nano_session_exits_through_its_own_flag(self):
+        p = self.plan(main="-", launched=1, launch="-", drastic=1)
+        self.assertTrue(p["drastic"])
+        self.assertEqual(p["steps"], [DRASTIC, DIALOGS, WATCH])
+
+    def test_the_same_package_is_one_target(self):
+        p = self.plan(main=PSP, panel=PSP, launched=1, launch=PSP)
+        self.assertEqual(p["stop"], [PSP])
+
+    def test_never_list(self):
+        for pkg, never in (("-", True), ("garbled", True), ("android", True), ("com.android.systemui", True),
+                           (PSP, False), ("com.android.settings", False)):
+            self.assertEqual(self.run_check("never", pkg), str(never).lower(), pkg)
+
+    def test_esc_apps(self):
+        self.assertEqual(self.run_check("escapp", RA), "true")
+        self.assertEqual(self.run_check("escapp", "com.dsi.DraStic"), "true")
+        self.assertEqual(self.run_check("escapp", PSP), "false")
+
+    def test_nano_is_up_once_its_answer_reaches_the_request(self):
+        self.assertEqual(self.run_check("up", "5", "5"), "true")
+        self.assertEqual(self.run_check("up", "5", "6"), "true")
+        self.assertEqual(self.run_check("up", "5", "4"), "false")
+        self.assertEqual(self.run_check("up", "5", "-"), "false")
+        self.assertEqual(self.run_check("up", "5", "x"), "false")
+
+    def test_fallback_asks_again_then_recovers(self):
+        # ThimsyBackHold.FALLBACK_NONE, REASSERT, RECOVER after 0, 1, 2 unanswered checks
+        self.assertEqual([self.run_check("fallback", str(n)) for n in (0, 1, 2, 3)], ["0", "1", "2", "2"])
+
+    def test_timing_is_three_seconds_and_follows_the_function_hold_where_back_is_shared(self):
+        self.assertEqual(self.run_check("delay", "0"), "3000")
+        self.assertGreater(int(self.run_check("delay", "1")), 3000)
+        keys = arrangement.shipped_text(util.slurp(arrangement.PATCH, text=True), POLICY_REL + "ThimsyDeviceKeys.java")
+        self.assertIn("static final long FUNCTION_HOLD_MS = 3000;", keys)
+        self.assertIn("static final long HOLD_MS = 3000;", self.helper)
+
+
+class BackHoldWiring(util.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.patch = util.slurp(arrangement.PATCH, text=True)
+
+    def post(self, rel):
+        text = arrangement.section_post(self.patch, rel)
+        self.assertIsNotNone(text, f"the patch has no section for {rel}")
+        return text
+
+    def pm(self):
+        return self.post(PM_REL)
+
+    def go_home(self):
+        return arrangement.block(self.pm(), "    private void nanoBackHoldGoHome() {", "\n    // The check that Nano came up")
+
+    def test_back_down_arms_a_three_second_hold_on_its_own_thread(self):
+        pm = self.pm()
+        self.assertIn("nanoBackHoldKey(down, nanoKeys.sharedBack, event.getRepeatCount() == 0);", pm)
+        arm = arrangement.block(pm, "    private void nanoBackHoldKey(", "\n    private final Runnable mNanoBackHoldRunnable")
+        self.assertIn("ThimsyBackHold.guaranteeDelayMs(sharedBack)", arm)
+        self.assertIn("nanoBackHoldHandler().removeCallbacks(mNanoBackHoldRunnable)", arm)   # up disarms
+        self.assertIn('new android.os.HandlerThread("NanoBackHold"', pm)   # not the policy handler
+        # It is armed under drop_input and with the long-press setting off: beside the 10 s hold,
+        # not behind hasLongPressOnBackBehavior.
+        self.assertNotIn("hasLongPressOnBackBehavior", arm)
+
+    def test_half_second_long_press_and_release_semantics_are_unchanged(self):
+        pm = self.pm()
+        self.assertIn("mHandler.postDelayed(mNanoBackLongPress,\n                                SingleKeyGestureDetector.sDefaultLongPressTimeout);", pm)
+        self.assertIn("ThimsyDeviceKeys.backRelease(false, used,", pm)
+
+    def test_a_chord_or_a_let_go_cancels_it(self):
+        run = arrangement.block(self.pm(), "    private final Runnable mNanoBackHoldRunnable", "    private static String nanoProp")
+        self.assertIn("nanoKeyPhysicallyHeld(KeyEvent.KEYCODE_BACK)", run)
+        self.assertIn("!keys.sharedBack && nanoAnbernicPhysicallyHeld()", run)
+
+    def test_the_release_of_the_hold_is_not_a_back(self):
+        body = self.go_home()
+        at = body.index("mNanoBackUsed = true;")
+        self.assertLess(at, body.index("ThimsyBackHold.plan("))
+
+    def test_launch_signals_clear_before_anything_is_stopped(self):
+        body = self.go_home()
+        self.assertLess(body.index("case ThimsyBackHold.STEP_CLEAR_LAUNCH"), body.index("case ThimsyBackHold.STEP_STOP"))
+        self.assertLess(body.index('"sys.gammaos.nano.launch_intent", ""'), body.index("nanoStopPackage(pkg)"))
+        self.assertLess(body.index('"sys.gammaos.nano.app_launched", "0"'), body.index("nanoStopPackage(pkg)"))
+
+    def test_nano_is_raised_before_the_esc_so_the_game_is_thawed(self):
+        body = self.go_home()
+        self.assertLess(body.index("case ThimsyBackHold.STEP_RAISE_NANO"), body.index("case ThimsyBackHold.STEP_ESC"))
+        esc = arrangement.block(body, "case ThimsyBackHold.STEP_ESC", "case ThimsyBackHold.STEP_STOP")
+        # The gate opens for the ESC alone and shuts again while Nano is up.
+        self.assertLess(esc.index('"sys.gammaos.nano.drop_input", "0"'), esc.index("triggerVirtualKeypress(KeyEvent.KEYCODE_ESCAPE)"))
+        self.assertIn('"sys.gammaos.nano.drop_input", "1"', esc)
+
+    def test_other_apps_dialogs_and_keyboards_close(self):
+        body = self.go_home()
+        self.assertIn('sendCloseSystemWindows("nanobackhold")', body)
+        self.assertIn("InputMethodManagerInternal.get().hideAllInputMethods(", body)
+        self.assertIn("gim.secondDisplayId", body)   # the second screen's keyboard too
+
+    def test_dual_screen_resolves_the_panel_app(self):
+        body = self.go_home()
+        self.assertIn("gim.isDualScreen()) s.panelPkg = nanoTopPackage(gim.secondDisplayId)", body)
+
+    def test_one_keep_rule_for_every_exit(self):
+        pm = self.pm()
+        keeps = arrangement.block(pm, "    private boolean nanoBackHoldKeeps(", "\n    }\n")
+        self.assertIn("nanoKeepAppAlive(pkg)", keeps)
+        self.assertIn("isKeepAliveInBackground(pkg)", keeps)
+        stop = arrangement.block(pm, "    private void nanoStopAppToHome(String fgApp) {", "\n    private void backLongPress()")
+        self.assertIn("nanoKeepAppAlive(fgApp)", stop)   # the list only; the hold and Home also keep a foreground service
+        self.assertIn("nanoStopPackage(fgApp)", stop)
+        self.assertIn("ThimsyBackHold.isNever(fgApp)", stop)   # never the system's package
+
+    def test_unanswered_request_is_asked_again_then_recovered(self):
+        pm = self.pm()
+        verify = arrangement.block(pm, "    private void nanoBackHoldVerify(", "\n    // After the ESC")
+        self.assertIn("ThimsyBackHold.nanoUp(seq", verify)
+        self.assertLess(verify.index("FALLBACK_REASSERT"), verify.index("FALLBACK_RECOVER"))
+        recover = verify[verify.index("FALLBACK_RECOVER"):]
+        self.assertIn('"sys.gammaos.nano.drop_input", "0"', recover)
+        self.assertIn("nanoStopPackage(pkg)", recover)
+        self.assertIn("nanoBackHoldRaise()", recover)
+        # A game slow to save is never force-stopped (it would cut the save).
+        esc = arrangement.block(pm, "    private void nanoBackHoldEscCheck(", "\n    /**")
+        self.assertNotIn("nanoStopPackage(", esc)
+        # The request number starts above every number the properties still hold.
+        raise_ = arrangement.block(pm, "    private long nanoBackHoldRaise()", "\n    private void nanoBackHoldGoHome")
+        self.assertIn("sys.gammaos.nano.home_ack", raise_)
+        # Another key down while Back is held cancels the 3 s hold.
+        self.assertIn("nanoBackHoldCancel();", pm)
+
+    def test_request_and_answer_names_match_nano(self):
+        pm = self.pm()
+        overlay = self.post(NANO_REL + "NanoMenuOverlay.cpp")
+        for name in ("sys.gammaos.nano.go_home", "sys.gammaos.nano.home_ack"):
+            self.assertIn(f'"{name}"', pm + overlay, name)
+        self.assertIn('"sys.gammaos.nano.go_home"', pm)
+        self.assertIn('"sys.gammaos.nano.home_ack"', pm)
+        self.assertIn('"sys.gammaos.nano.go_home"', overlay)
+        self.assertIn('"sys.gammaos.nano.home_ack"', overlay)
+
+    def test_nano_reads_the_request_by_serial_and_ignores_one_from_before_it_started(self):
+        poll = arrangement.block(self.post(NANO_REL + "NanoMenuOverlay.cpp"), "void NanoMenu::overlayPoll() {",
+                                 "    if (mGoHomePending) overlayGoHomeStep();")
+        self.assertIn('__system_property_find("sys.gammaos.nano.go_home")', poll)
+        self.assertIn("__system_property_serial(sGhPi)", poll)
+        self.assertIn("!firstLook", poll)
+
+    def test_nano_closes_everything_then_stays_as_the_launcher(self):
+        overlay = self.post(NANO_REL + "NanoMenuOverlay.cpp")
+        go = arrangement.block(overlay, "void NanoMenu::overlayGoToLauncher() {", "\n}\n")
+        order = ["promptOnOverlayHidden()", "overlayCancelAppOsk()", "mCloseConfirm.cancel", "bmapClose(false)",
+                 "closeOsk()", "closeXmbOpt()", "closePs3Dialog(false)", "gsearchClose()", "closeWifiScreen()",
+                 "esdeOverlayCloseAll()", 'overlayStayAsLauncher("Back held")', "toggleQuickMenu()",
+                 "closeApplicationsView()", "mBackHeld = false"]
+        at = -1
+        for step in order:
+            nxt = go.index(step)
+            self.assertGreater(nxt, at, step)
+            at = nxt
+        # Answered once, after it is done, and never past 5 s without the layer.
+        step = arrangement.block(overlay, "void NanoMenu::overlayGoHomeStep() {", "\n}\n")
+        self.assertLess(step.index("overlayGoToLauncher()"), step.index('"sys.gammaos.nano.home_ack"'))
+        self.assertIn("> 5000", step)
+
+    def test_hide_and_go_home_share_the_app_keyboard_cancel(self):
+        overlay = self.post(NANO_REL + "NanoMenuOverlay.cpp")
+        hide = arrangement.block(overlay, "void NanoMenu::overlayHide() {", "    esdeBgVideoStop();")
+        self.assertIn("overlayCancelAppOsk();", hide)
+        cancel = arrangement.block(overlay, "void NanoMenu::overlayCancelAppOsk() {", "\n}\n")
+        self.assertIn('("cancel:" + id)', cancel)
