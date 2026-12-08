@@ -147,6 +147,7 @@ class Session : public Services {
     void launchEnded() override;
     bool watchFd(int fd) override;
     void unwatchFd(int fd) override;
+    void launchJail(std::vector<std::string>* mask, std::vector<std::string>* dirs) override;
 
  private:
     enum class Role { Nano, Padd, Scrape, Fsck, Deferred, Tool, Module };
@@ -400,6 +401,14 @@ bool Session::watchFd(int fd) {
 
 void Session::unwatchFd(int fd) {
     if (epfd_ >= 0 && fd >= 0) delFd(fd);
+}
+
+// A launch's stage and game get Nano's jail (NanoJail.h): before the session forked them, Nano did,
+// and they inherited its namespace. Fake hardware applies none, as for Nano.
+void Session::launchJail(std::vector<std::string>* mask, std::vector<std::string>* dirs) {
+    if (opts_.fakeHw) return;
+    *mask = jailPlan();
+    *dirs = jailDirsFor(rootShared_, !mask->empty());
 }
 
 // Before Nano starts, so their environment contributions reach the first Nano. A module's start must

@@ -195,6 +195,12 @@ void Context::launchEnded() {
     services().launchEnded();
 }
 
+void Context::launchJail(std::vector<std::string>* mask, std::vector<std::string>* dirs) {
+    mask->clear();
+    dirs->clear();
+    services().launchJail(mask, dirs);
+}
+
 // ---- ModuleHost --------------------------------------------------------------------------------
 
 ModuleHost::ModuleHost(std::vector<std::unique_ptr<Module>> modules) {

@@ -327,6 +327,13 @@ also in `uinput` (OA-45), the stage never; and `launch-<n>/game` with its `cgrou
 `cgroup.threads`, `cgroup.subtree_control`, `cgroup.kill`, `cgroup.freeze` and `cgroup.events` is
 given to `nano`. Each process joins its cgroup as root, before it drops to `nano`.
 
+**The eMMC jail.** The stage and the game get the mount namespace Nano gets (the Nano section above;
+decision I40, `core/NanoJail.h`): every eMMC node masked by `/dev/null`, `/sys/class/typec` hidden,
+`CAP_MKNOD` dropped from the bounding set. It is applied first in each child, as root, before it
+joins its cgroup (CU-SESSION-LAUNCH-14). The stage's children (the overlay's `nano --overlay`, the
+game's helpers) inherit it. The plan is made when each child starts; under `--fake-hw` none is
+applied, as for Nano. A jail that cannot be applied stops that child (fail closed).
+
 **The game environment:** `launch.json`'s `env`, then the session's, whose values win: the GPU
 pack's environment and every module's contribution (Modules, below; AUDIO-ROUTE's `ALSA_CARD`
 among them). The Launch module's own contribution is `overlay.md` 4.2's: `SDL_VIDEODRIVER=kmsdrm`
@@ -387,7 +394,9 @@ packet, a trailing newline ignored; the same format as thimsy-stage's `src/core/
 after the backlight comes back at the wake (rank 250). The first sends `freeze sleep` and waits up
 to 500 ms for the answer; with none, or `freeze-failed`, the session writes `1` to
 `launch-<n>/game/cgroup.freeze` itself. The second thaws what the session froze, sends `thaw sleep`
-and waits 500 ms; a stage that answered neither is taken as hung, and the launch is ended (step 7;
+and waits 500 ms; with none, or `thaw-failed`, the session writes `0` to the game's `cgroup.freeze`
+itself, so a stuck stage does not keep the game frozen after the wake (a later thaw by the stage is
+harmless). A stage that answered neither is taken as hung, and the launch is ended (step 7;
 `overlay.md` 8, guard 4). With no stage the session freezes and thaws the game's cgroup itself. The
 SIGSTOP and SIGCONT of the game's group stay, so a sleep's steps are the same with a stage or
 without; the doze (no suspend) runs neither step.

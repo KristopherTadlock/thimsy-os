@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <sstream>
 
+#include "core/NanoJail.h"
 #include "core/Requests.h"
 #include "core/SleepPlan.h"
 #include "io/Cgroup.h"
@@ -141,7 +142,7 @@ std::string definitionKind(const json::Value& def) {
     if (def["kind"].isString()) return def["kind"].asString();
     const json::Value& entries = def["launch"]["linux"];
     if (entries.isObject() && entries["kind"].isString()) return entries["kind"].asString();
-    if (entries.isArray() && entries.size() > 0 && entries[0]["kind"].isString()) return entries[0]["kind"].asString();
+    if (entries.isArray() && entries.size() > 0 && entries[size_t{0}]["kind"].isString()) return entries[size_t{0}]["kind"].asString();
     return "";
 }
 
@@ -329,6 +330,8 @@ struct ChildSetup {
     int errFd = -1;
     int channelFd = -1;          // dup'ed to 3 (the stage's launch channel)
     std::string cwd;
+    std::vector<std::string> jailMask;   // core/NanoJail.h: applied first, as root; both empty for none
+    std::vector<std::string> jailDirs;
     bool asNano = false;
     uid_t uid = 0;
     gid_t gid = 0;
@@ -337,6 +340,10 @@ struct ChildSetup {
 
 std::function<bool(std::string*)> childSetup(ChildSetup cs) {
     return [cs](std::string* err) -> bool {
+        // Nano's eMMC jail (decision I40), as when Nano forked the game: fail closed, as for Nano.
+        if ((!cs.jailMask.empty() || !cs.jailDirs.empty()) && !applyJail(cs.jailMask, cs.jailDirs, err)) {
+            return false;
+        }
         if (!cs.procsPath.empty() && !CgroupTree::joinSelf(cs.procsPath.c_str())) {
             *err = "cannot join the cgroup " + cs.procsPath + ": " + strerror(errno);
             return false;
@@ -738,6 +745,7 @@ bool LaunchModule::startStage(Context& ctx, std::string* err) {
     cs.rtprio = kStageRtprio;
     cs.rtprioRequired = false;
     cs.channelFd = fds[1];
+    ctx.launchJail(&cs.jailMask, &cs.jailDirs);   // the overlay's Nano and every helper inherit it
     cs.asNano = kRunAsNano && !ctx.fakeHw();
     if (cs.asNano) {
         std::string groupText;
@@ -782,6 +790,7 @@ pid_t LaunchModule::spawnGame(Context& ctx, int inFd, int outFd, int errFd, std:
     cs.outFd = outFd;
     cs.errFd = errFd;
     cs.cwd = a_.spec.cwd.empty() ? std::string() : ctx.path(a_.spec.cwd);
+    ctx.launchJail(&cs.jailMask, &cs.jailDirs);
     cs.asNano = kRunAsNano && !ctx.fakeHw();
     if (cs.asNano) {
         std::string groupText;
@@ -957,7 +966,10 @@ void LaunchModule::onSleepStep(Context& ctx, SleepPhase phase, const std::string
         }
         if (a_.channel >= 0 && sendPacket(a_.channel, "thaw sleep")) {
             const Answer r = waitSleepAnswer(ctx, ChanKind::Thawed, ChanKind::ThawFailed);
-            if (r == Answer::Failed && !game.empty() && !tree_.freeze(game, false, &err)) {
+            // Failed or unanswered in 500 ms: the session thaws the cgroup itself (harmless if the
+            // stage thaws it later), so a stuck stage does not keep the game frozen after the wake.
+            if ((r == Answer::Failed || r == Answer::None) && !game.empty() && a_.gameSpawned &&
+                !tree_.freeze(game, false, &err)) {
                 ctx.log("thawing the game's cgroup: " + err);
             }
             if (r == Answer::None && a_.stageSilentAtFreeze) {

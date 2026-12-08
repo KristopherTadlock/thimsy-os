@@ -191,6 +191,10 @@ class Services {
     // Adds fd to the session's epoll loop (readable, hang-up, error); ModuleHost::fdReady follows.
     virtual bool watchFd(int /*fd*/) { return false; }
     virtual void unwatchFd(int /*fd*/) {}
+    // The eMMC jail (core/NanoJail.h, decision I40) for a launch's stage and game, as Nano gets it:
+    // the nodes to mask and the directories to hide. Both empty for no jail (fake hardware, or no
+    // shared "/" and no eMMC: jailDirsFor).
+    virtual void launchJail(std::vector<std::string>* /*mask*/, std::vector<std::string>* /*dirs*/) {}
 };
 
 class ModuleHost;
@@ -240,6 +244,8 @@ class Context {
     std::string holdNanoForLaunch();
     void cancelLaunch();
     void launchEnded();
+    // The jail a launch's children get (Services::launchJail); both cleared first.
+    void launchJail(std::vector<std::string>* mask, std::vector<std::string>* dirs);
 
  private:
     friend class ModuleHost;

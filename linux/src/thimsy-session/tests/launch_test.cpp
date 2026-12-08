@@ -6,7 +6,8 @@
 // environment and groups, the stage's argv and the launch channel's messages; the fake cgroup tree;
 // and the Launch module driven through ModuleHost with a fake Services, a fake clock and a fake
 // cgroup root: the direct path (no stage), the stage path over a real socketpair (hello, spawn with
-// a passed stderr, spawned, exited, the freeze and thaw answers, the 500 ms fallback, a hung stage),
+// a passed stderr, spawned, exited, the freeze and thaw answers, the 500 ms fallback at the freeze
+// and at the thaw, a hung stage, the eMMC jail asked for each child),
 // refusals, Nano not exiting, leftovers at start and the session stopping.
 //
 // The fake spawn forks a real child (its own process group, parked in pause()), so the pids the
@@ -243,6 +244,13 @@ class FakeServices : public Services {
         return true;
     }
     void unwatchFd(int fd) override { watched.erase(fd); }
+    // The session's jail for a launch's children (NanoJail.h); recorded, never applied (the fake
+    // spawn does not run preExec).
+    void launchJail(std::vector<std::string>* mask, std::vector<std::string>* dirs) override {
+        ++jailCalls;
+        *mask = jailMask;
+        *dirs = jailDirs;
+    }
 
     // Ends a child the fake spawned (if still running) and runs its exit callback with status st,
     // or with what killed it.
@@ -268,7 +276,9 @@ class FakeServices : public Services {
     ModuleHost* host = nullptr;
     bool nanoUp = true;
     std::string holdRefusal;
-    int holds = 0, cancels = 0, ended = 0;
+    int holds = 0, cancels = 0, ended = 0, jailCalls = 0;
+    std::vector<std::string> jailMask{"/dev/mmcblk0", "/dev/mmcblk0p1"};
+    std::vector<std::string> jailDirs{"/sys/class/typec"};
     std::vector<SpawnSpec> spawned;
     std::vector<pid_t> spawnedPids;
     std::map<pid_t, ExitFn> exits;
@@ -712,6 +722,7 @@ TEST_F(LaunchTest, WithNoStageTheSessionForksTheGameItself) {
     EXPECT_EQ(key("sys.thimsy.stage.pid"), "");
     EXPECT_TRUE(isDir(cg("/launch-1/game")));
     EXPECT_TRUE(isDir(cg("/launch-1/stage")));
+    EXPECT_EQ(services.jailCalls, 1);   // the game gets Nano's eMMC jail (decision I40)
 
     // A sleep with no stage: the session freezes the game's cgroup itself, and thaws it.
     ASSERT_GE(step(SleepPhase::PreSuspend, "freeze"), 0);
@@ -776,6 +787,7 @@ TEST_F(LaunchTest, TheStageAsksForTheGameOverTheLaunchChannel) {
     EXPECT_EQ(stageRecv(&gotFd), "spawned " + std::to_string(game));
     EXPECT_TRUE(gotFd);   // the pidfd (Linux 5.3+)
     EXPECT_EQ(key("sys.thimsy.game.pid"), std::to_string(game));
+    EXPECT_EQ(services.jailCalls, 2);   // the stage and the game each get Nano's eMMC jail
     // One game per launch.
     ASSERT_TRUE(stageSend("spawn"));
     host->fdReady(chan);
@@ -839,6 +851,38 @@ TEST_F(LaunchTest, AStageThatAnswersNeitherFreezeNorThawIsHung) {
     services.reportKilled(stage);
     EXPECT_EQ(services.ended, 1);
     EXPECT_FALSE(isDir(cg("/launch-1")));
+}
+
+TEST_F(LaunchTest, AThawTheStageDoesNotAnswerIsDoneByTheSession) {
+    installStage();
+    startHost();
+    send("1:launch");
+    host->launchReady();
+    const pid_t stage = services.spawnedPids[0];
+    int pipeFds[2];
+    ASSERT_EQ(pipe(pipeFds), 0);
+    stageSend("spawn stderr", pipeFds[1]);
+    close(pipeFds[1]);
+    close(pipeFds[0]);
+    host->fdReady(sessionEnd());
+    ASSERT_EQ(services.spawnedPids.size(), 2u);
+    const pid_t game = services.spawnedPids[1];
+    stageRecv();
+    // The stage answers the freeze and freezes the cgroup itself (written here, as the stage would).
+    ASSERT_TRUE(stageSend("frozen sleep"));
+    host->runSleepStep(step(SleepPhase::PreSuspend, "freeze"));
+    EXPECT_EQ(stageRecv(), "freeze sleep");
+    writeAt(cg("/launch-1/game/cgroup.freeze"), "1");
+    // It does not answer the thaw within 500 ms: the session thaws the cgroup; the launch goes on.
+    host->runSleepStep(step(SleepPhase::PostWake, "thaw"));
+    EXPECT_EQ(stageRecv(), "thaw sleep");
+    EXPECT_EQ(readAt(cg("/launch-1/game/cgroup.freeze")), "0");
+    EXPECT_FALSE(services.logged("answered neither freeze nor thaw"));
+    EXPECT_EQ(key("sys.thimsy.game.pid"), std::to_string(game));
+    services.endChild(game, SIGTERM);
+    EXPECT_EQ(stageRecv(), "exited " + std::to_string(game) + " signal 15");
+    services.endChild(stage, SIGTERM);
+    EXPECT_EQ(services.ended, 1);
 }
 
 TEST_F(LaunchTest, AStageThatStartsNoGameIsEnded) {
