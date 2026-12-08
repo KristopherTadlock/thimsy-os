@@ -967,7 +967,7 @@ TEST(NetworkSettings, NumbersAsTheWizardReadsThem) {
     EXPECT_NE(text.find("\nproxy=proxy.lan:3128\nmtu=1400\n"), std::string::npos) << text;
 }
 
-// A value Linux cannot use is left out of the file and the join goes on (PARITY.md PA-174).
+// A value Linux cannot use is left out of the file and the join goes on (PARITY.md PA-192).
 TEST(NetworkSettings, WhatLinuxCannotUseIsLeftOut) {
     using nanolinux::net::settingsText;
     std::string text, why;

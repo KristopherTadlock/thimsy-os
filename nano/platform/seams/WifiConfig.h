@@ -70,7 +70,7 @@ struct IpConfig {
 // personal, 3 WPA3 personal, 4 OWE) and `key` (ignored for open and OWE) and the settings `ip`, and
 // connects to it. false when the settings were refused before anything was changed (Linux: only a
 // static address that is not an IPv4 address, which the wizard refuses too; any other value Linux
-// cannot use is left out of that network's settings and logged, PARITY.md PA-174) or nothing could be
+// cannot use is left out of that network's settings and logged, PARITY.md PA-192) or nothing could be
 // asked (no wpa_supplicant); the firmware always answers true, as its command's outcome is not read.
 bool joinWifiWithConfig(const std::string& ssid, int security, const std::string& key, const IpConfig& ip);
 

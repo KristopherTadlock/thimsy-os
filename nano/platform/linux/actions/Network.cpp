@@ -1227,7 +1227,7 @@ std::string proxyHostText(const std::string& text) {
 // The proxy as persist.thimsy.net.proxy keeps it ("host" or "host:port") from the wizard's host and
 // port fields. The wizard takes free text for the host, so: a "host:port" typed there with the port
 // field empty is split; a host Linux cannot use gives "" (no proxy for this network) and a port outside
-// 1-65535 is left out (the Http seam's 8080), each logged, and the join goes on (PARITY.md PA-174).
+// 1-65535 is left out (the Http seam's 8080), each logged, and the join goes on (PARITY.md PA-192).
 std::string proxyText(const std::string& hostField, const std::string& portField) {
     std::string host = proxyHostText(hostField);
     std::string port = trim(portField);

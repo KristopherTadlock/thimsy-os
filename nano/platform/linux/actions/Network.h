@@ -151,7 +151,7 @@ std::unique_ptr<nanoplat::Network> create(Options options = Options());
 // ("192.168.001.010" as "192.168.1.10"). Numbers are read as the wizard's sscanf "%d" checks read
 // them (blanks before, a sign). false and *why (no value of the settings) only for a static address
 // that is not four numbers of 0-255, which the wizard refuses too. Any other value Linux cannot use
-// is left out on its own and logged, and the join goes on (CU-NET-WIFI-2, PARITY.md PA-174): a
+// is left out on its own and logged, and the join goes on (CU-NET-WIFI-2, PARITY.md PA-192): a
 // subnet mask that is not a netmask gives /24; a router or DNS server that is not IPv4 is left out;
 // a proxy host with other characters than a host name's gives no proxy, except "host:port" typed in
 // the host field with the port field empty, which is split (a leading "http://" and a trailing "/"
