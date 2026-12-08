@@ -6,6 +6,8 @@ OA-16 (DECISIONS.md) puts two features into the Linux alpha: archive browsing in
 
 > **Update, 2026-12-08 (DECISIONS.md CU-ARCHIVE-1).** For zip and 7z in the File Explorer the catch-up keeps Android's libraries, AOSP libziparchive and the LZMA SDK, so `NanoArchive.cpp` and its tests are the same on both builds (the fourth row of section 4's table). libarchive stays the PDF package's choice for `.cbr` comic manuals. Section 4.2's memory concern is CU-ARCHIVE-5's Phase 0 check.
 
+> **Update, 2026-12-08 (DECISIONS.md CU-PDF).** The PDF package went straight to stage 4's persistent helper, `thimsy-pdf-render` (MIT source, GPL binary on Poppler, OA-43), behind a `nanoseam` Pdf seam (`nano/platform/seams/Pdf.h`) instead of a `nanoplat` class, with the BGRA-to-RGBA swap in the helper; `es-pdf-convert` was not used (CU-PDF-1). `.cbr` comic manuals go through libarchive's RAR reader behind nanoarc's RAR Source (CU-PDF-5), so section 6's comic path is the shared one for all three formats. `linux/docs/manuals.md` describes what was written.
+
 ## 1. Summary
 
 | Feature | Android today | Recommended for Linux | Why |
