@@ -78,13 +78,16 @@ inline bool monitorListed() {
     return false;
 }
 
-inline Choice sfChoose(const std::vector<PhysicalDisplayId>& ids) {
+// choose() with the properties, for displays already gathered (sfDisplays).
+inline Choice sfChoose(const std::vector<Display>& displays) {
     char port[PROPERTY_VALUE_MAX] = {};
     property_get("persist.gammaos.nano.primary_display", port, "0");
     char mode[PROPERTY_VALUE_MAX] = {};
     property_get("persist.gammaos.display.mode", mode, "docked");
-    return choose(sfDisplays(ids), atoi(port), strcmp(mode, "dual") == 0);
+    return choose(displays, atoi(port), strcmp(mode, "dual") == 0);
 }
+
+inline Choice sfChoose(const std::vector<PhysicalDisplayId>& ids) { return sfChoose(sfDisplays(ids)); }
 
 }  // namespace nanodisplay
 }  // namespace android

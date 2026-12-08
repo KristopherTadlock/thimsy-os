@@ -185,6 +185,10 @@ void NanoMenu::monitorModeOpen(int row) {
 bool NanoMenu::monitorModeCall(int call, const std::string& args) {
     if (mMonModeCall != MMC_NONE) return false;
     mMonModeCall = call;
+    // A new output mode retrains the monitor's DisplayPort link (about 1.5 s with no frames, test
+    // 47): nano-rescue is told the display is changing, as for a dock, so a frame waiting on it isn't
+    // taken for a GPU lock-up. The list and Keep change nothing.
+    if (call != MMC_LIST && call != MMC_KEEP) displaySettle(15000);
     {
         std::lock_guard<std::mutex> lk(mMonModeMutex);
         mMonModeDone = false;

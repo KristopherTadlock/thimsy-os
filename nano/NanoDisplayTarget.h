@@ -64,6 +64,22 @@ Choice choose(const std::vector<Display>& displays, int primaryPort, bool dualMo
 // second panel external too), only one whose EDID names it.
 bool isMonitor(bool external, bool connectorConnected, bool hasProductInfo, bool twoPanels);
 
+// Where nano-rescue's layer (the CPU Quick Menu, PLAN.md section 4.4) goes: the target's layer stack
+// (the main screen: the monitor while it has display 0, docked or dual screen; the panel otherwise; in
+// mirror mode the panel's, which the monitor shows too), never a blanked one (kBlankLayerStack), where
+// nothing would show it. While the target shows nothing (asleep, or blanked half way through a
+// switch) the layer stays on the screen it is on; a layer on none yet goes on layer stack 0, which
+// whichever display is the main screen next shows. uiOnPanel: Nano's own UI is up on the panel beside
+// the monitor (dual screen, the overlay says so): the CPU Quick Menu goes there too, over it, so both
+// Quick Menus are on the same screen.
+struct LayerPlace {
+    int display = -1;     // the display whose size the layer takes (-1: none)
+    uint32_t layerStack = 0;
+    bool keep = false;    // leave the layer where it is
+};
+LayerPlace rescuePlace(const std::vector<Display>& displays, const Choice& c, bool placed, uint32_t placedStack,
+                       bool uiOnPanel = false);
+
 // Dual screen mode: what Nano shows, for where its UI draws.
 struct UiState {
     bool overGame = false;      // the overlay is up over a running game

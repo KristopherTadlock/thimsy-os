@@ -138,7 +138,8 @@ void HostSearch::looked(bool scanned, int64_t nowMs) {
 }
 
 bool isMtpThread(const char* comm) {
-    return comm && (strcmp(comm, "MtpServer") == 0 || strcmp(comm, "AsyncIO work") == 0);
+    return comm && (strcmp(comm, "MtpServer") == 0 || strcmp(comm, "AsyncIO work") == 0 ||
+                    strcmp(comm, "MtpUsbRd") == 0);
 }
 
 void MtpCount::update(int pid, bool read, const std::vector<ThreadIo>& threads) {
@@ -245,7 +246,14 @@ bool Stall::update(const StallLook& look, int64_t nowMs) {
         // The flow just stopped. What was being received was written in the last few seconds.
         for (const OpenFile& f : look.files)
             if (f.ageMs <= kStallFreshMs) watch_.push_back(f);
-        if (watch_.empty()) {   // nothing half received: the transfer ended, or it was a read
+        if (watch_.empty()) {
+            // The card busy and no file open: a create in flight (exFAT with dirsync, MtpServer in D
+            // for seconds between two files), or the last file just closed with its data still to be
+            // written back. The file this transfer opens next is what a stall would hold, so stay
+            // armed and look again once the card has settled. Disarming here left the next file's
+            // jam unwatched (test 44: 52 of 1500 files to the card, then no reset).
+            if (look.pendingIo) return false;
+            // Nothing half received and the card idle: the transfer ended, or it was a read.
             disarm();
             return false;
         }

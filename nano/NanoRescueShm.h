@@ -24,7 +24,9 @@
 // eglSwapBuffers) and its other long GL sections with gpuBegin()/gpuEnd(): a GPU wedged by an app
 // leaves gpuOpStartNs set and old. frameSeq advances once per presented frame; progressSeq once per
 // render-loop iteration, including the ones that draw nothing (so a slow CPU-side XMB build still
-// shows progress); state says what the overlay is doing.
+// shows progress); state says what the overlay is doing. displayChangeNs marks a display change under
+// way (markDisplayChange), when the overlay's frames may wait on the display without anything being
+// stuck.
 #pragma once
 
 #include <fcntl.h>
@@ -52,6 +54,10 @@ enum class OverlayState : uint32_t {
 // Flags.
 constexpr uint32_t kFlagBuilding = 1u << 0;  // a CPU-heavy XMB build (first raise, wave scene): no frame expected yet
 constexpr uint32_t kFlagRaising = 1u << 1;   // a raise is under way, up to its first presented frame
+constexpr uint32_t kFlagLauncher = 1u << 2;  // up as Nano's home (the wallpaper): no app behind it
+// Dual screen: the overlay's UI is on the panel beside the monitor (nanodisplay::uiOnPanel, over a game
+// always). It follows the UI, raised or not; it counts only while the overlay is up (uiOnPanel below).
+constexpr uint32_t kFlagUiOnPanel = 1u << 3;
 
 struct OverlayHeartbeat {
     std::atomic<uint32_t> version;
@@ -64,6 +70,7 @@ struct OverlayHeartbeat {
     std::atomic<uint64_t> lastFrameNs;   // when the last frame was queued
     std::atomic<int32_t> nativeFrozenPid;  // a drastic-nano pid the overlay froze (0: none), for a thaw if it dies
     std::atomic<uint32_t> summonSeq;     // raises the overlay took
+    std::atomic<uint64_t> displayChangeNs;  // CLOCK_MONOTONIC of the last display-change mark, 0 when none
 };
 
 static_assert(std::atomic<uint64_t>::is_always_lock_free, "the heartbeat needs lock-free 64-bit atomics");
@@ -82,6 +89,7 @@ struct Snapshot {
     uint64_t lastFrameNs = 0;
     int32_t nativeFrozenPid = 0;
     uint32_t summonSeq = 0;
+    uint64_t displayChangeNs = 0;
 };
 
 inline Snapshot read(const OverlayHeartbeat& hb) {
@@ -98,7 +106,21 @@ inline Snapshot read(const OverlayHeartbeat& hb) {
     s.lastFrameNs = hb.lastFrameNs.load(std::memory_order_relaxed);
     s.nativeFrozenPid = hb.nativeFrozenPid.load(std::memory_order_relaxed);
     s.summonSeq = hb.summonSeq.load(std::memory_order_relaxed);
+    s.displayChangeNs = hb.displayChangeNs.load(std::memory_order_acquire);
     return s;
+}
+
+// The overlay is up as Nano's home, with no app behind it (PLAN.md section 2.0): Nano's menus have
+// focus, whatever fg_pkg says, and lowering it would show nothing. Only what the overlay last wrote:
+// the reader also checks that the overlay still runs (the heartbeat outlives it).
+inline bool shownAsHome(const Snapshot& s) {
+    return s.state != OverlayState::Hidden && (s.flags & kFlagLauncher) != 0;
+}
+
+// The overlay is up with its UI on the panel beside the monitor (dual screen): the CPU Quick Menu goes
+// on the same screen, over the overlay's own (nanodisplay::rescuePlace). Again only what it last wrote.
+inline bool uiOnPanel(const Snapshot& s) {
+    return s.state != OverlayState::Hidden && (s.flags & kFlagUiOnPanel) != 0;
 }
 
 // The writer's side (the overlay).
@@ -107,6 +129,7 @@ inline void writerInit(OverlayHeartbeat* hb, uint32_t pid) {
     hb->state.store(static_cast<uint32_t>(OverlayState::Hidden), std::memory_order_relaxed);
     hb->flags.store(0, std::memory_order_relaxed);
     hb->gpuOpStartNs.store(0, std::memory_order_relaxed);
+    hb->displayChangeNs.store(0, std::memory_order_relaxed);
     hb->version.store(kVersion, std::memory_order_release);
 }
 inline void setState(OverlayHeartbeat* hb, OverlayState s) {
@@ -115,6 +138,14 @@ inline void setState(OverlayHeartbeat* hb, OverlayState s) {
 inline void setFlag(OverlayHeartbeat* hb, uint32_t flag, bool on) {
     if (on) hb->flags.fetch_or(flag, std::memory_order_relaxed);
     else hb->flags.fetch_and(~flag, std::memory_order_relaxed);
+}
+// The overlay ends without a hide (the DRM hand-off to drastic-nano, a stop): nothing up, nothing in
+// flight. Lock-free stores only, so a signal handler may call it. A kill or a crash writes nothing,
+// which is why the reader checks the pid too.
+inline void writerGone(OverlayHeartbeat* hb) {
+    hb->flags.fetch_and(~(kFlagBuilding | kFlagRaising | kFlagLauncher | kFlagUiOnPanel), std::memory_order_relaxed);
+    hb->gpuOpStartNs.store(0, std::memory_order_relaxed);
+    hb->state.store(static_cast<uint32_t>(OverlayState::Hidden), std::memory_order_release);
 }
 inline void gpuBegin(OverlayHeartbeat* hb, uint64_t nowNs) {
     hb->gpuOpStartNs.store(nowNs ? nowNs : 1, std::memory_order_release);
@@ -176,6 +207,16 @@ private:
     OverlayHeartbeat* mHb;
     bool mOwn = false;
 };
+
+// A display change under way (PLAN.md section 4.3): a monitor or dock connecting or leaving (the
+// DisplayPort link trains, SurfaceFlinger adds or drops the monitor, layer stack 0 moves), or the
+// overlay moving to another display or rebuilding its surface. The overlay's frames can wait on the
+// display meanwhile (the panel's frames stopped for 1.5 s while a monitor's link trained, test 47):
+// a pause, not a stall. The overlay marks it before each frame while it lasts; nano-rescue gives a
+// GPU section that starts within nanostall::kDisplayChangeWindowMs of a mark kDisplayChangeCapMs.
+inline void markDisplayChange(OverlayHeartbeat* hb, uint64_t nowNs) {
+    hb->displayChangeNs.store(nowNs ? nowNs : 1, std::memory_order_release);
+}
 
 inline void progress(OverlayHeartbeat* hb) {
     hb->progressSeq.fetch_add(1, std::memory_order_relaxed);

@@ -855,6 +855,59 @@ TEST(ButtonMapBrowser, HotkeyComboRowFollowsTheSetting) {
 
 // ---- the hotkeys section ----
 
+// The Disc Swap Button's row: by position (the left button, printed Y, by default), only where the
+// emulator's profile can change discs, and only with Universal Hotkeys on.
+TEST(ButtonMapHotkeys, DiscSwapRowFollowsTheProfileAndPosition) {
+    std::map<std::string, std::string> props;
+    ReaderEnv env;
+    env.prop = [&](const std::string& k) { auto it = props.find(k); return it == props.end() ? std::string() : it->second; };
+    const std::string fn = devkeys::builtin().functionPrompt();
+    std::map<std::string, std::string> actions = {{"disc_next", "key_sequence"}};
+    std::vector<HotkeyRow> rows;
+    auto has = [&](const std::string& keys, const std::string& action) {
+        for (const auto& r : rows) if (r.keys == keys && r.action == action) return true;
+        return false;
+    };
+    auto discRows = [&] {
+        int n = 0;
+        for (const auto& r : rows) n += r.action == "Next disc";
+        return n;
+    };
+    rows = chordRows(actions, env, cube(), fn);
+    EXPECT_TRUE(has("Anbernic + Y", "Next disc"));
+    EXPECT_EQ(1, discRows());
+    // Every hotkey row's text can be translated (the panel's trKey only takes uiStrings).
+    std::set<std::string> ui(uiStrings().begin(), uiStrings().end());
+    for (const auto& r : rows) EXPECT_TRUE(ui.count(r.action)) << r.action;
+    // The hotkey combo works for it too, so its row shows with the disc row alone.
+    EXPECT_TRUE(has("Start + Select", "Works in place of the function button for these"));
+    // By position: with ABXY Swap on, still the left button, under its own print.
+    rows = chordRows(actions, env, cube(true, true), fn);
+    EXPECT_TRUE(has("Anbernic + Y", "Next disc"));
+    props["persist.gammaos.hotkeys.disc"] = "FACE_EAST";
+    rows = chordRows(actions, env, cube(), fn);
+    EXPECT_TRUE(has("Anbernic + A", "Next disc"));
+    props["persist.gammaos.hotkeys.disc"] = "BUTTON_R1";
+    rows = chordRows(actions, env, cube(), fn);
+    EXPECT_TRUE(has("Anbernic + R1", "Next disc"));
+    for (const char* off : {"NONE", "OFF"}) {
+        props["persist.gammaos.hotkeys.disc"] = off;
+        rows = chordRows(actions, env, cube(), fn);
+        EXPECT_EQ(0, discRows()) << off;
+    }
+    props.erase("persist.gammaos.hotkeys.disc");
+    // No row where the emulator can't change discs: "none", or no disc_next at all.
+    actions["disc_next"] = "none";
+    rows = chordRows(actions, env, cube(), fn);
+    EXPECT_EQ(0, discRows());
+    rows = chordRows(profileActions(slurp(nanotest::fixture("buttonmap/profiles/mupen64plus-fz.json"))), env, cube(), fn);
+    EXPECT_EQ(0, discRows());
+    actions["disc_next"] = "key_sequence";
+    props["persist.gammaos.hotkeys.enable"] = "0";
+    rows = chordRows(actions, env, cube(), fn);
+    EXPECT_EQ(0, discRows());
+}
+
 TEST(ButtonMapHotkeys, ChordRowsFollowTheProfileAndProperties) {
     std::map<std::string, std::string> props;
     ReaderEnv env;

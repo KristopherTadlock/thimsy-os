@@ -300,6 +300,7 @@ bool applyLines(Target& t, const njson::Value& rule) {
             present = true; at = i;
             cur = trim(lines[i].substr(eq + 1));
             if (quoted && cur.size() >= 2 && cur.front() == '"' && cur.back() == '"') cur = cur.substr(1, cur.size() - 2);
+            if (quoted && cur == "nul") cur.clear();   // RetroArch writes an unbound key as "nul"
             break;
         }
         std::string v;

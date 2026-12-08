@@ -18,7 +18,9 @@
 
 #include <cerrno>
 #include <cstring>
+#include <dirent.h>
 #include <fcntl.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -148,6 +150,62 @@ std::string safContentUri(const std::string& fullRomPath, const std::string& fal
     safTree(fullRomPath, fallbackRomDir, treeRoot, file);
     return "content://com.android.externalstorage.documents/tree/" + treeRoot + "/document/" +
            treeRoot + "%2F" + file;
+}
+
+size_t volumePrefixLength(const std::string& path) {
+    for (const char* p : {"/data/media/0/", "/sdcard/", "/storage/emulated/0/"})
+        if (startsWith(path, p)) return strlen(p);
+    for (const char* p : {"/storage/", "/mnt/media_rw/"}) {
+        if (!startsWith(path, p)) continue;
+        const size_t vol = strlen(p), sl = path.find('/', vol);
+        if (sl == std::string::npos || sl == vol) return 0;
+        const std::string name = path.substr(vol, sl - vol);
+        // Internal storage without its user, and /storage/self's link to it: no volume of their own.
+        if (name == "emulated" || name == "self") return 0;
+        return sl + 1;
+    }
+    return 0;
+}
+
+// The entry of folder dir called name, as dir lists it: name itself when there is one, else the
+// first that matches it but for ASCII letter case; "" when none does or dir can't be read.
+static std::string listedName(const std::string& dir, const std::string& name) {
+    DIR* d = opendir(dir.c_str());
+    if (!d) return "";
+    std::string match;
+    while (const struct dirent* e = readdir(d)) {
+        if (name == e->d_name) {
+            match = name;
+            break;
+        }
+        if (match.empty() && strcasecmp(name.c_str(), e->d_name) == 0) match = e->d_name;
+    }
+    closedir(d);
+    return match;
+}
+
+std::string diskSpelling(const std::string& path, size_t keep) {
+    if (keep == 0 || keep > path.size() || path[keep - 1] != '/') return path;
+    std::string out = path.substr(0, keep);
+    bool listing = true;
+    size_t pos = keep;
+    for (size_t sl; (sl = path.find('/', pos)) != std::string::npos; pos = sl + 1) {
+        const std::string seg = path.substr(pos, sl - pos);
+        std::string name = seg;
+        if (listing && !seg.empty() && seg != "." && seg != "..") {
+            const std::string listed = listedName(out, seg);
+            if (listed.empty()) listing = false;
+            else name = listed;
+        } else {
+            listing = false;
+        }
+        out += name + "/";
+    }
+    return out + path.substr(pos);   // the file's own name, as given
+}
+
+std::string diskSpelling(const std::string& path) {
+    return diskSpelling(path, volumePrefixLength(path));
 }
 
 bool tokenSafe(const std::string& v) {

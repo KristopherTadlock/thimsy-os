@@ -10,7 +10,9 @@
 
 #include <gtest/gtest.h>
 
+#include <signal.h>
 #include <stdlib.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <atomic>
@@ -64,10 +66,12 @@ public:
         *lw = c.lw();
         *lh = c.lh();
     }
+    uint64_t displayChanges() override { return changes; }
     nanoraster::Canvas canvas() { return nanoraster::Canvas{px.data(), w, h, w, rot}; }
 
     int w, h, rot;
     std::vector<nanoraster::Pixel> px;
+    uint64_t changes = 0;   // the displays seen changing
     int locks = 0, posts = 0;
     uint64_t presented = 0;
     bool presenting = true;   // false: SurfaceFlinger is stuck too (no present fence)
@@ -94,7 +98,7 @@ public:
     }
     void show(bool on) override { shown = on; }
     uint64_t presentedFrames() override { return presented.load(); }
-    bool idle(nanorescuecore::Geometry*) override { return false; }
+    nanorescuecore::DisplayCheck follow(bool) override { return nanorescuecore::DisplayCheck(); }
 
     // Waits (real time) until the render thread is stuck in the call.
     bool waitStuck(int ms) {
@@ -129,6 +133,63 @@ private:
     bool stuck = false, released = false;
 };
 
+// SurfaceFlinger with the screens switching under the menu (a monitor taking the main screen): the
+// render thread's next look at the displays moves the layer to the new size, as SfBackend does.
+class MovingBackend : public nanorescuecore::SurfaceBackend {
+public:
+    MovingBackend(int w, int h) : w(w), h(h), px((size_t)w * h, 0) {}
+    bool lock(nanoraster::Canvas* out) override {
+        std::lock_guard<std::mutex> lk(m);
+        *out = nanoraster::Canvas{px.data(), w, h, w, 0};
+        return true;
+    }
+    void post() override {
+        presented++;
+        posts++;
+    }
+    void show(bool on) override { shown = on; }
+    uint64_t presentedFrames() override { return presented.load(); }
+    nanorescuecore::DisplayCheck follow(bool shownNow) override {
+        nanorescuecore::DisplayCheck c;
+        std::lock_guard<std::mutex> lk(m);
+        if (pendingW > 0) {
+            w = pendingW;
+            h = pendingH;
+            pendingW = 0;
+            px.assign((size_t)w * h, 0);
+            c.changed = pendingChanged;
+            c.moved = true;
+            c.g = nanorescuecore::Geometry{w, h, 0};
+            movedWhileShown = shownNow;
+            moves++;
+        }
+        return c;
+    }
+    // The next look finds the main screen at this size. displaysChanged false: only the layer moves
+    // (it follows the overlay's UI to the panel in dual screen), no display came or went.
+    void moveTo(int nw, int nh, bool displaysChanged = true) {
+        std::lock_guard<std::mutex> lk(m);
+        pendingW = nw;
+        pendingH = nh;
+        pendingChanged = displaysChanged;
+    }
+    nanoraster::Canvas canvas() {
+        std::lock_guard<std::mutex> lk(m);
+        return nanoraster::Canvas{px.data(), w, h, w, 0};
+    }
+
+    std::atomic<uint64_t> presented{0}, posts{0};
+    std::atomic<bool> shown{false}, movedWhileShown{false};
+    std::atomic<int> moves{0};
+
+private:
+    std::mutex m;
+    int w, h;
+    int pendingW = 0, pendingH = 0;
+    bool pendingChanged = true;
+    std::vector<nanoraster::Pixel> px;
+};
+
 // Waits (real time, at most ms) for pred.
 template <typename P>
 bool eventually(P pred, int ms = 2000) {
@@ -151,6 +212,11 @@ public:
         if (thread.joinable()) thread.join();
         nanorescue::unmap(hb);
         unlink(path.c_str());
+    }
+    // The overlay up as Nano's home (the wallpaper), drawing.
+    void showAsHome() {
+        nanorescue::setState(hb, nanorescue::OverlayState::Shown);
+        nanorescue::setFlag(hb, nanorescue::kFlagLauncher, true);
     }
     // Draws n frames the healthy way.
     void drawFrames(int n) {
@@ -207,6 +273,8 @@ public:
     nanorescuecore::Inputs read() override { return in; }
     nanorescue::Snapshot heartbeat() override { return nanorescue::read(*reader); }
     bool targetAlive(const nanofocus::Focus&, int) override { return alive; }
+    // As the device: the heartbeat's pid is alive.
+    bool overlayRunning(const nanorescue::Snapshot& hb) override { return hb.pid > 1 && kill((pid_t)hb.pid, 0) == 0; }
 
     nanorescuecore::Inputs in;
     bool alive = true;
@@ -239,12 +307,16 @@ public:
     void restartOverlay() override { overlayRestarts++; }
     void setDropInput(bool on) override { dropInput = on; }
     void setRescueActive(bool on) override { rescueActive = on; }
-    void clearSummon() override { summonCleared++; }
+    void clearSummon(bool overlayToo) override {
+        summonCleared++;
+        if (overlayToo) overlayLowered++;
+    }
+    void raiseHome() override { homeRaised++; }
     void log(const std::string& line) override { logs.push_back(line); }
 
     std::vector<std::string> suspended, resumed, terminated, killedDirect, thawedDirect, logs;
     std::vector<bool> powers;
-    int overlayRestarts = 0, summonCleared = 0;
+    int overlayRestarts = 0, summonCleared = 0, overlayLowered = 0, homeRaised = 0;
     bool dropInput = false, rescueActive = false;
     CallResult terminateResult = CallResult::Ok;
     CallResult resumeResult = CallResult::Ok;
@@ -252,6 +324,15 @@ public:
     bool directKillFinds = true;   // killDirect finds a process to kill
     std::function<void()> onKill;
 };
+
+// A pid that no process has (a child that exited and was reaped).
+uint32_t deadPid() {
+    const pid_t pid = fork();
+    if (pid == 0) _exit(0);
+    int status = 0;
+    waitpid(pid, &status, 0);
+    return (uint32_t)pid;
+}
 
 std::string tempHb() {
     char tmpl[] = "/tmp/nano-rescue-e2e-XXXXXX";
@@ -537,12 +618,192 @@ TEST(RescueE2E, TheSettingShowsTheCpuMenuAtOnceAndAtTheHomeHasNoCloseRow) {
     ASSERT_EQ(rig.core.menu().rowList().size(), 3u);
     EXPECT_TRUE(rig.rowShows(0, "Resume", true));
     EXPECT_TRUE(rig.actions.suspended.empty());   // nothing to suspend
-    // B closes it: the summon is cleared and the pad given back.
+    // B closes it: the summon is cleared. The home stays up over nothing (show_overlay is left as
+    // it is), and the pads stay with it.
     rig.core.key(Key::B);
     EXPECT_FALSE(rig.core.shown());
     EXPECT_EQ(rig.actions.summonCleared, 1);
-    EXPECT_FALSE(rig.actions.dropInput);
+    EXPECT_EQ(rig.actions.overlayLowered, 0);
+    EXPECT_TRUE(rig.actions.dropInput);
     EXPECT_TRUE(rig.actions.resumed.empty());
+}
+
+TEST(RescueE2E, OverAnAppResumeLowersTheSummonAndGivesThePadBack) {
+    Rig rig;
+    rig.env.in.forced = true;
+    rig.summon();
+    ASSERT_TRUE(rig.core.shown());
+    rig.core.key(Key::B);
+    EXPECT_EQ(rig.actions.summonCleared, 1);
+    EXPECT_EQ(rig.actions.overlayLowered, 1);
+    EXPECT_FALSE(rig.actions.dropInput);
+}
+
+TEST(RescueE2E, AnAppThatIsNotRunningIsNotTheFocus) {
+    // Test 47: RetroArch exited an hour before; fg_pkg and Nano's launch state still named it. The CPU
+    // Quick Menu must not offer to close it or try to suspend it.
+    Rig rig;
+    rig.env.alive = false;
+    rig.overlay.raiseAndWedge();
+    rig.summon();
+    rig.run(850);
+    ASSERT_TRUE(rig.core.shown());
+    EXPECT_FALSE(rig.core.menu().context().focus.any());
+    ASSERT_EQ(rig.core.menu().rowList().size(), 3u);
+    EXPECT_TRUE(rig.rowShows(0, "Resume", true));
+    EXPECT_TRUE(rig.actions.suspended.empty());
+    bool logged = false;
+    for (const std::string& l : rig.actions.logs) logged |= l.find("is not running") != std::string::npos;
+    EXPECT_TRUE(logged);
+}
+
+TEST(RescueE2E, TheOverlayUpAsTheHomeMeansNanosMenusHaveFocus) {
+    // fg_pkg and the launch state still name the game that exited (stale), but the overlay's heartbeat
+    // says it is up as Nano's home: no app has focus, nothing is suspended, and Resume leaves the home
+    // up instead of lowering it onto a black screen.
+    Rig rig;
+    rig.overlay.showAsHome();
+    rig.env.in.forced = true;
+    rig.summon();
+    ASSERT_TRUE(rig.core.shown());
+    EXPECT_FALSE(rig.core.menu().context().focus.any());
+    EXPECT_TRUE(rig.actions.suspended.empty());
+    rig.core.key(Key::B);   // Resume
+    EXPECT_FALSE(rig.core.shown());
+    EXPECT_EQ(rig.actions.overlayLowered, 0);
+    EXPECT_TRUE(rig.actions.dropInput);
+    EXPECT_TRUE(rig.actions.resumed.empty());
+    // show_overlay stays up: no new summon, the menu does not come back by itself.
+    rig.env.in.forced = false;
+    rig.overlay.drawFrames(3);
+    rig.run(2000);
+    EXPECT_FALSE(rig.core.shown());
+}
+
+TEST(RescueE2E, AHomeLeftInTheHeartbeatByAnOverlayThatEndedIsNotTheHome) {
+    // The overlay was up as the home when it handed the screen to drastic-nano (the DRM path) and
+    // exited, or was stopped: the heartbeat still says Shown and Launcher. The DS game hangs and the
+    // function button is held: the menu is for the DS game, which it freezes and can close.
+    Rig rig;
+    rig.overlay.showAsHome();
+    rig.overlay.hb->pid.store(deadPid());
+    rig.env.in.focus = nanofocus::FocusInputs();
+    rig.env.in.focus.drasticSession = true;
+    rig.env.in.nativePid = 4242;
+    rig.env.in.romPath = "/sdcard/ROMs/nds/Mario Kart DS (USA).nds";
+    rig.env.in.overlayHome = true;
+    rig.env.in.systemStuck = true;
+    rig.env.in.functionHeldMs = nanostall::kHoldMs;
+    rig.core.tick();
+    ASSERT_TRUE(rig.core.shown());
+    EXPECT_TRUE(rig.core.reason() == Verdict::HoldNoSummon);
+    EXPECT_TRUE(rig.core.menu().context().focus.kind == nanofocus::FocusKind::NativeGame);
+    EXPECT_TRUE(rig.rowShows(0, "Close Game", true));
+    EXPECT_EQ(rig.actions.suspended.size(), 1u);
+    // Resume goes back to the DS game: the summon cleared, the pads given back, no home raised.
+    rig.env.in.functionHeldMs = 0;
+    rig.core.key(Key::Down);
+    rig.core.key(Key::A);
+    EXPECT_FALSE(rig.core.shown());
+    EXPECT_EQ(rig.actions.resumed.size(), 1u);
+    EXPECT_EQ(rig.actions.overlayLowered, 1);
+    EXPECT_EQ(rig.actions.homeRaised, 0);
+    EXPECT_FALSE(rig.actions.dropInput);
+}
+
+TEST(RescueE2E, AnOverlayStoppedAsTheHomeLeavesTheAppInFrontItsFocus) {
+    // A stop or a crash while up as the home: the heartbeat still says Launcher, with the dead pid.
+    // RetroArch, started since, is in front and has focus.
+    Rig rig;
+    rig.overlay.showAsHome();
+    rig.overlay.hb->pid.store(deadPid());
+    rig.env.in.forced = true;
+    rig.summon();
+    ASSERT_TRUE(rig.core.shown());
+    EXPECT_TRUE(rig.core.menu().context().focus.kind == nanofocus::FocusKind::Game);
+    EXPECT_TRUE(rig.rowShows(0, "Close Game", true));
+}
+
+TEST(RescueE2E, ALiveDsSessionIsInFrontOfTheHomeTheHeartbeatShows) {
+    // The overlay still runs and its heartbeat says Launcher, but a drastic-nano session is live: the
+    // DS game is in front.
+    Rig rig;
+    rig.overlay.showAsHome();
+    rig.env.in.focus = nanofocus::FocusInputs();
+    rig.env.in.focus.drasticSession = true;
+    rig.env.in.nativePid = 4242;
+    rig.env.in.forced = true;
+    rig.summon();
+    ASSERT_TRUE(rig.core.shown());
+    EXPECT_TRUE(rig.core.menu().context().focus.kind == nanofocus::FocusKind::NativeGame);
+    // A session that ended (no pid) is not: the home is.
+    rig.core.key(Key::B);
+    rig.env.in.nativePid = 0;
+    rig.env.in.showOverlay = false;
+    rig.core.tick();
+    rig.summon();
+    ASSERT_TRUE(rig.core.shown());
+    EXPECT_FALSE(rig.core.menu().context().focus.any());
+}
+
+TEST(RescueE2E, AnAppThatDiesUnderTheMenuLeavesNanosHomeUp) {
+    // The CPU menu is up over RetroArch when RetroArch dies (killed after a GPU fault, say). The
+    // framework raises the overlay as the home (show_overlay=1, app_launched=0), which waits while the
+    // menu is up. Resume must not lower it onto nothing: the home rises.
+    Rig rig;
+    rig.env.in.overlayHome = true;
+    rig.env.in.fgPublished = true;
+    rig.env.in.appLaunched = true;
+    rig.env.in.forced = true;
+    rig.summon();
+    ASSERT_TRUE(rig.core.shown());
+    ASSERT_EQ(rig.actions.suspended.size(), 1u);
+    rig.env.in.forced = false;
+    rig.env.alive = false;
+    rig.env.in.focus.fgPkg = "";
+    rig.env.in.appLaunched = false;
+    rig.run(100);
+    ASSERT_EQ(rig.core.menu().rowList().size(), 3u);   // the Close row went with the app
+    rig.core.key(Key::A);   // Resume
+    EXPECT_FALSE(rig.core.shown());
+    EXPECT_EQ(rig.actions.overlayLowered, 0);
+    EXPECT_EQ(rig.actions.homeRaised, 1);
+    EXPECT_TRUE(rig.actions.dropInput);   // the home takes the pads
+    EXPECT_FALSE(rig.actions.rescueActive);
+    // show_overlay up for the home is no new summon.
+    rig.overlay.drawFrames(3);
+    rig.run(2000);
+    EXPECT_FALSE(rig.core.shown());
+}
+
+TEST(RescueE2E, AStaleFgPkgForAnAppThatIsGoneStillRaisesTheHome) {
+    // Test 47: the app exited before the menu opened and fg_pkg still names it (the framework had not
+    // cleared it yet). The overlay is down; a lowered overlay would leave nothing in front.
+    Rig rig;
+    rig.env.in.overlayHome = true;
+    rig.env.in.fgPublished = true;
+    rig.env.alive = false;
+    rig.overlay.raiseAndWedge();
+    rig.summon();
+    rig.run(850);
+    ASSERT_TRUE(rig.core.shown());
+    EXPECT_FALSE(rig.core.menu().context().focus.any());
+    rig.core.key(Key::A);   // Resume
+    EXPECT_EQ(rig.actions.overlayLowered, 0);
+    EXPECT_EQ(rig.actions.homeRaised, 1);
+}
+
+TEST(RescueE2E, WithTheOverlayAsTheHomeResumeOverALiveAppStillLowers) {
+    Rig rig;
+    rig.env.in.overlayHome = true;
+    rig.env.in.fgPublished = true;
+    rig.env.in.appLaunched = true;
+    rig.env.in.forced = true;
+    rig.summon();
+    rig.core.key(Key::B);
+    EXPECT_EQ(rig.actions.overlayLowered, 1);
+    EXPECT_EQ(rig.actions.homeRaised, 0);
+    EXPECT_FALSE(rig.actions.dropInput);
 }
 
 TEST(RescueE2E, TheSettingOverAGameFreezesAndResumesIt) {
@@ -773,4 +1034,191 @@ TEST(RescueE2E, ARefusedCloseKillsNothing) {
     EXPECT_FALSE(rig.core.watchingRecovery());
     EXPECT_TRUE(rig.actions.rescueActive);
     EXPECT_TRUE(rig.rowShows(0, "Close Game", true));
+}
+
+namespace {
+// AsyncSurface over a MovingBackend: the device's arrangement with the screens switching.
+struct MovingRig {
+    MovingRig()
+        : path(tempHb()), overlay(clock, path), env(path), backend(720, 720),
+          surface(backend, nanorescuecore::Geometry{720, 720, 0}), core(clock, surface, env, actions, text, nullptr) {
+        overlay.drawFrames(5);
+        env.in.focus = romInRetroArch();
+        env.in.romPath = "/sdcard/ROMs/snes/Super Mario World (USA).sfc";
+        env.in.appLabel = "RetroArch";
+        env.in.forced = true;
+    }
+    void summon() {
+        env.in.qsSummon = 1;
+        env.in.showOverlay = true;
+        core.tick();
+    }
+    void run(int64_t ms) {
+        for (int64_t t = 0; t < ms; t += 50) {
+            clock.advance(50);
+            core.tick();
+        }
+    }
+    // The core ticks (fake time) until pred holds (real time, at most 2 s).
+    template <typename P>
+    bool tickUntil(P pred) {
+        return eventually([&] {
+            run(50);
+            return pred();
+        });
+    }
+    bool rowShows(int row, const std::string& label, bool selected) {
+        const nanoraster::Layout& l = core.layout();
+        const nanoraster::Theme th;
+        return showsText(backend.canvas(), l.rows[row], l.margin / 2, label, l.textH, selected ? th.selected : th.panel);
+    }
+
+    FakeClock clock;
+    std::string path;
+    FakeOverlay overlay;
+    FakeEnv env;
+    MovingBackend backend;
+    nanorescuecore::AsyncSurface surface;
+    FakeActions actions;
+    nanoraster::BitmapText text;
+    nanorescuecore::Core core;
+};
+
+bool logged(const FakeActions& a, const std::string& part) {
+    for (const std::string& l : a.logs)
+        if (l.find(part) != std::string::npos) return true;
+    return false;
+}
+}  // namespace
+
+TEST(RescueE2E, TheOpenMenuFollowsAMonitorTakingTheScreen) {
+    // Test 47: the CPU menu opened on the panel, then the monitor took the main screen and the panel
+    // went off. The menu moves to the monitor, laid out for it, still up.
+    MovingRig rig;
+    rig.summon();
+    ASSERT_TRUE(rig.core.shown());
+    ASSERT_TRUE(eventually([&] { return rig.backend.shown.load() && rig.backend.posts.load() >= 1; }));
+    EXPECT_EQ(rig.core.layout().screen.w, 720);
+    rig.backend.moveTo(1920, 1080);
+    ASSERT_TRUE(rig.tickUntil([&] { return rig.core.layout().screen.w == 1920; }));
+    EXPECT_TRUE(rig.backend.movedWhileShown.load());
+    EXPECT_EQ(rig.core.layout().screen.h, 1080);
+    EXPECT_TRUE(rig.core.shown());
+    ASSERT_TRUE(eventually([&] { return rig.rowShows(0, "Close Game", true); }));
+    EXPECT_TRUE(rig.backend.shown.load());
+    EXPECT_TRUE(logged(rig.actions, "the display is changing"));
+    // Still a working menu there: Resume closes it.
+    rig.core.key(Key::Down);
+    rig.core.key(Key::A);
+    EXPECT_FALSE(rig.core.shown());
+}
+
+TEST(RescueE2E, TheLayerFollowingTheOverlayUiIsNoDisplayChange) {
+    // Dual screen: the layer follows the overlay's UI to the panel at every raise and back at every
+    // hide, with no display coming or going. The open menu is laid out for its new screen, but no
+    // display change is marked: a GPU stuck at the next raise is still caught in 0.75 s, not 5 s.
+    MovingRig rig;
+    rig.summon();
+    ASSERT_TRUE(rig.core.shown());
+    ASSERT_TRUE(eventually([&] { return rig.backend.shown.load() && rig.backend.posts.load() >= 1; }));
+    rig.backend.moveTo(1280, 720, false);
+    ASSERT_TRUE(rig.tickUntil([&] { return rig.core.layout().screen.w == 1280; }));
+    EXPECT_TRUE(rig.core.shown());
+    ASSERT_TRUE(eventually([&] { return rig.rowShows(0, "Close Game", true); }));
+    EXPECT_FALSE(logged(rig.actions, "the display is changing"));
+}
+
+TEST(RescueE2E, TheMenuLooksAtTheScreensAsItShows) {
+    // The screens changed since the last look (the layer was still on the panel): the look made as
+    // the layer shows moves it, and the menu is laid out again for the monitor.
+    MovingRig rig;
+    rig.backend.moveTo(1920, 1080);
+    rig.summon();
+    ASSERT_TRUE(rig.core.shown());
+    ASSERT_TRUE(rig.tickUntil([&] { return rig.core.layout().screen.w == 1920; }));
+    EXPECT_EQ(rig.backend.moves.load(), 1);
+    ASSERT_TRUE(eventually([&] { return rig.backend.shown.load() && rig.rowShows(0, "Close Game", true); }));
+}
+
+TEST(RescueE2E, ADialogUpDuringAMoveIsPaintedOnTheNewScreen) {
+    MovingRig rig;
+    rig.summon();
+    ASSERT_TRUE(rig.core.shown());
+    rig.core.key(Key::A);
+    ASSERT_TRUE(rig.core.menu().confirmOpen());
+    rig.backend.moveTo(1280, 720);
+    ASSERT_TRUE(rig.tickUntil([&] { return rig.core.layout().screen.w == 1280; }));
+    EXPECT_TRUE(rig.core.menu().confirmOpen());
+    const nanoraster::Theme th;
+    ASSERT_TRUE(eventually([&] {
+        const nanoraster::DialogLayout& d = rig.core.dialogLayout();
+        return showsText(rig.backend.canvas(), d.title, rig.core.layout().s * 4, "Close Game?", rig.core.layout().textH,
+                         th.dialog);
+    }));
+}
+
+TEST(RescueE2E, AFrameWaitingOnAMonitorConnectIsNotAStall) {
+    // Test 47: a monitor connected at the wake; its DisplayPort link trained for 1.5 s and the
+    // overlay's frame waited on the display. The overlay had marked the dock's change: no CPU menu.
+    Rig rig;
+    nanorescue::markDisplayChange(rig.overlay.hb, rig.clock.nowNs());
+    rig.overlay.raiseAndWedge();
+    rig.summon();
+    rig.run(1500);
+    EXPECT_FALSE(rig.core.shown());
+    EXPECT_TRUE(logged(rig.actions, "the display is changing"));
+    rig.overlay.release();   // the link is up: the frame completes and the overlay draws on
+    rig.overlay.joinRecovered();
+    rig.run(6000);
+    EXPECT_FALSE(rig.core.shown());
+    EXPECT_TRUE(rig.actions.suspended.empty());
+}
+
+TEST(RescueE2E, AGpuLockedDuringAMonitorConnectIsStillCaught) {
+    Rig rig;
+    nanorescue::markDisplayChange(rig.overlay.hb, rig.clock.nowNs());
+    rig.overlay.raiseAndWedge();
+    rig.summon();
+    // The dock keeps marking the change; the stuck frame still gets kDisplayChangeCapMs, no more.
+    for (int i = 0; i < 49; i++) {
+        nanorescue::markDisplayChange(rig.overlay.hb, rig.clock.nowNs());
+        rig.run(100);
+    }
+    EXPECT_FALSE(rig.core.shown());
+    rig.run(200);
+    ASSERT_TRUE(rig.core.shown());
+    EXPECT_TRUE(rig.core.reason() == Verdict::Stall);
+}
+
+TEST(RescueE2E, TheDisplaysChangingOrTheScreenComingOnIsADisplayChange) {
+    // What nano-rescue sees itself, with no mark from the overlay: its surface saw the displays change
+    // (SurfaceFlinger added the monitor), or the screen came on (the panel powering up).
+    {
+        Rig rig;
+        rig.surface.changes++;
+        rig.core.tick();
+        rig.overlay.raiseAndWedge();
+        rig.summon();
+        rig.run(1500);
+        EXPECT_FALSE(rig.core.shown());
+    }
+    {
+        Rig rig;
+        rig.env.in.screenOn = false;
+        rig.core.tick();
+        rig.env.in.screenOn = true;
+        rig.core.tick();
+        rig.overlay.raiseAndWedge();
+        rig.summon();
+        rig.run(1500);
+        EXPECT_FALSE(rig.core.shown());
+    }
+    {
+        // Without either: the stall at 800 ms as ever.
+        Rig rig;
+        rig.overlay.raiseAndWedge();
+        rig.summon();
+        rig.run(850);
+        EXPECT_TRUE(rig.core.shown());
+    }
 }

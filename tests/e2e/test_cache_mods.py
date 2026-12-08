@@ -27,13 +27,15 @@ class CacheMods(ModCase):
             self.skipTest("set THIMSY_TEST_CACHE to the build's work/cache")
         self.system = systree.build(self.path("nano", "system"), True)
         apps = f"{self.system}/etc/gammaos/apps.list"
-        # The base as 40-added-apps.sh finds it: ARMSX2 isn't listed yet.
-        lines = [a for a in util.slurp(apps, text=True).splitlines(True) if "|com.armsx2|" not in a]
+        # The base as 40-added-apps.sh finds it: Dolphin and ARMSX2 aren't listed yet.
+        lines = [a for a in util.slurp(apps, text=True).splitlines(True)
+                 if "|com.armsx2|" not in a and "|org.dolphinemu.dolphinemu|" not in a]
         lines += ["Aurora Store|com.aurora.store|/system/etc/AuroraStore_4.6.2.apk||post_aurora\n",
                   "Firefox|org.mozilla.firefox_beta|/system/etc/fenix-148.0b9.multi.android-arm64-v8a.apk|minmem:1300000|\n"]
         with open(apps, "w") as f:
             f.writelines(lines)
-        os.remove(f"{self.system}/etc/ARMSX2-2.9.2.apk")
+        for name in ("ARMSX2-2.9.2.apk", "dolphin-master-2609-197.apk"):
+            os.remove(f"{self.system}/etc/{name}")
         for name in ("AuroraStore_4.6.2.apk", "fenix-148.0b9.multi.android-arm64-v8a.apk", "daijisho.tar.zst"):
             systree.write(f"{self.system}/etc/{name}", name)
 
@@ -95,8 +97,11 @@ class CacheMods(ModCase):
         self.assertRegex(setup, r'if \[ "\$\{FRESH_SETUP:-1\}" = 1 \]; then\n    mkdir -p "/sdcard/GPU Drivers"\n'
                                 r'    cp /system/etc/malisx2-0\.6\.1\.zip "/sdcard/GPU Drivers/"\n')
         self.assertLess(setup.index('mkdir -p "/sdcard/GPU Drivers"'), setup.index("mkdir -p /data/setupcompleted"))
-        self.assertOk(self.run_mod("45"))
+        self.assertOk(self.run_mod("45-armsx2"))
         self.assertIn("|com.armsx2|/system/etc/ARMSX2-2.9.2.apk||post_armsx2", self.apps())
+        # The real MaliSX2 zip's meta.json is one Dolphin installs.
+        self.assertOk(self.run_mod("45-dolphin"))
+        self.assertIn("|org.dolphinemu.dolphinemu|/system/etc/dolphin-master-2609-197.apk||post_dolphin", self.apps())
         bass = "sdcard/ROMs/scummvm/Beneath a Steel Sky"
         systree.payload(f"{self.system}/etc/roms.tar.zst", {bass: None, f"{bass}/sky.dsk": b"dsk",
                                                             f"{bass}.scummvm": b"sky\n"})
@@ -106,7 +111,8 @@ class CacheMods(ModCase):
         self.assertIn(b"path=/storage/emulated/0/ROMs/scummvm/Beneath a Steel Sky\n", ini)
         # A second run of 45 and 46 changes nothing; 40 refuses (its apps are listed).
         before = util.manifest(self.system)
-        self.assertOk(self.run_mod("45"))
+        self.assertOk(self.run_mod("45-armsx2"))
+        self.assertOk(self.run_mod("45-dolphin"))
         self.assertOk(self.run_mod("46"))
         self.assertEqual(util.manifest(self.system), before)
         self.assertFails(self.run_mod("40"), "is already listed")

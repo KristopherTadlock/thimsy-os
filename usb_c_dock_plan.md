@@ -511,7 +511,7 @@ In `patches/thimsy/0001-thimsy.patch` (NanoTypec.cpp/.h, NanoMenu `typecTick()`)
   APDO, footer via the avbtool shim), `test_kmod.py`, the registry run through `test_vendor_patches.py`,
   NanoTypec cases.
 
-### Installer (repo thimsy-os, branch universal-installer)
+### Installer (`installer/`, merged into nano-144 by 9666278; was branch universal-installer)
 - `installer/catalog/devices/anbernic-rg-cube.yaml`:
   - `flash.update`: add `DTBO, DTBO_B`.
   - `update_check`: remove `DTBO, DTBO_B` (`spd_plan` bails on an entry that is both written and checked,
@@ -879,7 +879,7 @@ What ships where:
   - On the 1.2 base, 1B is left out, so the stock framework sees no more modes than today (up to 3).
     Without Thimsy's hold, the HWC's per-width config groups would let SurfaceFlinger switch between
     24/30/50/60 Hz modes, each a full modeset.
-- **Installer** (repo thimsy-os, branch universal-installer, checked out as `thimsy-os-installer`; section 5):
+- **Installer** (`installer/` in nano-144 since merge 9666278; it was branch universal-installer, checked out as `thimsy-os-installer`; section 5):
   - `anbernic-rg-cube.yaml`: add `DTBO, DTBO_B` to `update` **and** remove them from `update_check`
     (`spd_plan` bails on an entry that is both written and checked, `flash.rs:271`); add `dtbo_a, dtbo_b` to
     `writes_update`.

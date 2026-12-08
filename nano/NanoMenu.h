@@ -20,6 +20,7 @@
 #include <math.h>
 #include <stdint.h>
 #include <functional>
+#include <initializer_list>
 #include <string>
 #include <vector>
 #include <set>
@@ -68,6 +69,7 @@
 #include "NanoPrompt.h"      // Nano mode's pop-ups: the request, the press rule, the layout
 #include "NanoHotkeyCombo.h" // the hotkey combo (Start + Select by default)
 #include "NanoUsbGuard.h"    // the USB link to a computer kept steady under a file transfer
+#include "NanoDiscs.h"       // multi-disc games: an .m3u's discs and the disc a launch starts on
 
 #include <ft2build.h>
 #include FT_FREETYPE_H
@@ -826,7 +828,6 @@ private:
     bool setupOnline();
     bool setupWifiOn();
     void setupDateTimeTick();
-    void setupDateTimeSelect();
     void setupDateTimeCycle(int dir);
     void updateSetupTransition();
     void buildTimezoneList();
@@ -1189,6 +1190,18 @@ private:
     void openAppOnScreen(const std::string& pkg, bool panel);
     void screenSwap();                   // the Switch Screen hotkey
     void panelAppForget();
+    // Move to Other Screen / Move to Main Screen as system_server's task move (NanoMoveApp.h): the
+    // app keeps running. The restart paths are the fallback (the boot home, a home task).
+    bool moveAppRequest(bool toMain, bool swap);
+    void moveAppTick();                  // the answer, taken from panelAppTick
+    void panelAppAdopt(const std::string& pkg);
+    bool mainScreenGame();
+    bool panelAppToMonitorRestart();
+    bool monitorAppToPanelRestart();
+    std::mutex mMoveMutex;
+    bool mMoveActive = false, mMoveToMain = false, mMoveDone = false, mMoveOk = false;
+    std::string mMovePkg, mMoveOut;
+    std::string mMovePartner, mMoveMainApp, mMoveSecondApp;   // asked for, and Nano's records then
     void screenSwapPoll();               // ... sent by PhoneWindowManager
     void panelTouchSync();               // sys.gammaos.nano.touch_display
     // A property another process sets each time something happens (a new value each time).
@@ -1232,6 +1245,9 @@ private:
     // All's force-stop): GamePause::letRun, once per hold. Blocks at most timeoutMs (the firmware thaws
     // an appctl freeze and waits for its answer; nano-144's overlayEnsureAppRunning). Render thread.
     bool overlayLetGameRun(int timeoutMs);
+    // After overlayLetGameRun, for an action that did not happen (a refused move): the menu's hold
+    // is taken again, so the game is paused again while the menu stays (nano-144's re-freeze).
+    void overlayGameHoldAgain();
     // The native session's pid in nano-rescue's heartbeat while the menu holds it (0: none).
     void overlayNativeHeld(int pid);
     overlaypause::Hold mGameHold;     // render thread
@@ -1244,6 +1260,8 @@ private:
     // Who has focus for this raise (NanoFocus.h); launcherRaise: the overlay rises as the home.
     nanofocus::Focus overlayResolveFocus(bool launcherRaise, int* nativePid);
     bool romLaunchActive() const;
+    bool overlayAppToReturnTo() const;
+    void overlayStayAsLauncher(const char* why);
     nanofocus::Focus mRaiseFocus;     // this raise's focus (the Close row, the pause, Close)
     int mRaiseNativePid = 0;          // the drastic-nano pid while it has focus
     // Close Game / Close App (PLAN.md section 2): the row (overlayCloseChosen), the confirmation (No
@@ -1263,6 +1281,15 @@ private:
     void overlaySetUclampMin(int value);
     void overlayInjectGpuStall();
     void overlayHeartbeatInit();
+    // A display change under way (NanoRescueShm.h markDisplayChange): until this (uptimeMillis) the loop
+    // marks it in the heartbeat before each frame, so nano-rescue takes a frame that waits on the
+    // display for a pause, not a stall. displaySettle raises it from any thread (the dock look's);
+    // displayMoved, on the render thread, also marks at once (a move or surface rebuild).
+    std::atomic<int64_t> mDisplaySettleUntilMs{0};
+    void displaySettle(int64_t forMs);
+    void displayMoved();
+    void displaySettleTick();
+    void displaySettleMark();
     // Freeze App Under Clock: holds the over-app game for overlaypause::kReasonClock (freeze=true)
     // while the slide clock is open, and lets it go (freeze=false). Async. Stands aside while the
     // overlay suspend has the app frozen (nano-144): a frozen app cannot run onPause.
@@ -1290,9 +1317,13 @@ private:
     // (nanohotkeys::arcadeRemap), which the worker runs once the app under the overlay is closed and
     // before the am start: never while RetroArch still runs, or a switch from one RetroArch game to
     // an arcade game would always find it running and skip.
+    // discIndex: a multi-disc game's RetroArch disc index file (discLaunchFile), written again there
+    // too: RetroArch saves its own when it closes, over the one written for this launch.
+    using DiscIndexWrite = nanodiscs::LdciWrite;
     void overlayLaunchCommand(const std::string& pkg, const std::string& amCmd, bool game = false,
                               const std::string& arcadeCore = std::string(),
-                              const std::string& arcadeRom = std::string());
+                              const std::string& arcadeRom = std::string(),
+                              const DiscIndexWrite& discIndex = DiscIndexWrite());
     // held: overlayGameRelease() said Nano had paused `old`; its pause is abandoned around the exit,
     // or, for an app kept running (Keep Running in Background, a foreground service), resumed and
     // waited for (GamePause::resumeKept) before the next app starts.
@@ -1661,6 +1692,28 @@ private:
     void gameDelete(bool withMedia);
     std::string mGameDeletePath;
     int mGameDeleteSys = -1;
+    // Multi-disc games (NanoDiscs.h): launching an .m3u of two or more discs asks which disc to start
+    // (theme key kDlgDiscChoice), the last one played chosen first; the answer runs the launch again.
+    static constexpr int kDlgDiscChoice = 80;
+    struct DiscLaunch {
+        std::string rom;               // the playlist the chooser is for ("" = none)
+        int sys = -2, game = -1;       // the selection it launches (mXmbSystemIndex, mXmbGameIndex)
+        bool search = false;           // mSearchActive
+        int searchSel = -1;            // mSearchSelectedIndex
+        int count = 0;                 // its discs
+        int chosen = -1;               // the answer, once given
+    };
+    DiscLaunch mDiscLaunch;
+    bool mNdsButtonSelect = false;     // DSi: a select from a button, which never launches
+    bool discGate(const std::string& m3u, const std::string& name, const std::string& coreSo, bool raM3u,
+                  int* disc);          // true: the chooser is up (or a DSi button press), the caller returns
+    void discChosen(int sel);
+    bool raCoreTakesM3u(const std::string& coreSo, int sysIdx, bool ownEmulator, const std::string& m3u);
+    std::string discLdciPath(const std::string& m3u, const std::string& coreSo);
+    bool discLaunchFile(const std::string& m3u, int disc, bool raM3u, const std::string& coreSo,
+                        std::string* file,    // false (said on screen) when the disc's file is missing
+                        DiscIndexWrite* again = nullptr);   // the disc index file to write after the app closes
+    static int discWriteIndex(const DiscIndexWrite& w);   // 0, or the errno
     void unhideGame(const std::string& key);           // persists, rescans so it returns
     bool dropHiddenRecents();                          // true when Recently Played lost an entry
     void refreshListsAfterHide();                      // re-filter systems + rebuild open levels
@@ -3627,9 +3680,24 @@ private:
     void promptTouchFrame();
     void renderPrompt();
     void renderPromptOtherScreen();
+    void promptYield(const char* why);       // the Quick Menu opened over a pop-up: it waits (busy)
+    // Passive banners (app toasts and notices, NanoMenuPrompt.cpp): never take the controller.
+    nanoprompt::BannerSlot mBanner;
+    uint32_t mBannerSerial = 0xffffffffu;
+    int64_t mBannerCheckMs = 0;
+    bool mBannerLayerShown = false;          // the parked layer is shown for a banner alone
+    int64_t mBannerDrawnGen = 0;             // the banner that parked layer holds
+    void bannerPoll(int64_t now);
+    std::string bannerText(const nanoprompt::Banner& b);
+    void renderBanner();                     // over Nano's screens (not over the Quick Menu)
+    nanoprompt::Rect drawBanner();           // returns the box drawn
+    void bannerParkedTick();                 // the overlay parked behind an app
+    void renderParkedBanner();               // NanoMenuRender.cpp: one frame on the parked layer
+    void bannerLayerRelease(bool hide);      // the parked layer is no longer the banner's
+    bool quickMenuShowing() const;           // the Quick Menu is on screen (not a parked category)
     void bmapTick();
     void renderButtonMap();
-    void bmapMigrateSetting();                       // Button Map and Switch Screen Buttons off a hotkey's button, at start
+    void bmapMigrateSetting();                       // Button Map, Switch Screen and Disc Swap Buttons off a hotkey's button, at start
     void gamepadTestOpen();                          // enter the live controller test screen
     void gamepadCalibOpen();                         // enter the analog calibration wizard
     void gpCaptureEvent(int fd, int type, int code, int value); // mirror a raw event -> maps
@@ -4737,10 +4805,11 @@ private:
     int mAdbUsbShown = -1;                 // what sys.gammaos.nano.adb_usb_pause says (-1 not set by this process)
     // Docks (NanoMenuMtp.cpp): a monitor or dock plugged in while asleep wakes the Cube, and asleep on
     // a dock the nano_dock wakelock lets a controller wake it.
-    bool dockedNow() const;
+    bool dockedNow(bool* dpLink = nullptr, bool* dpAltMode = nullptr) const;
     bool externalPowerNow() const;         // a charger or a dock powers the Cube
     void dockTick();                       // on the USB-C thread
     usbguard::DockWake mDockWake;
+    usbguard::DockSettle mDockSettle;      // a monitor or dock connecting or leaving: the display changes
     int64_t mDockLookMs = 0;
     bool mDockHeld = false, mDockSeen = false;
     int mDockPadWake = -1;                 // what sys.gammaos.nano.dockwake says (-1 not set by this process)
@@ -6821,10 +6890,10 @@ private:
     void setupApplyTimezone(const std::string& tz);
     void applySetupClockFormats(const std::string& tz);   // US zone: MM/DD/YYYY + 12-hour
     void setSetupClockFormats(int dateIdx, int timeIdx);
-    // Setup's Date and Time screen: the selected row (0 Time Zone, 1 Date Format, 2 Time Format,
-    // 3 Continue), whether the found zone has been applied, and whether the time zone step was
-    // opened from it (it then returns there).
-    int mSetupDtSel = 3;
+    // Setup's Date and Time screen: the selected row (0 Time Zone, 1 Date Format, 2 Time Format;
+    // Left/Right change it, A and Start continue), whether the found zone has been applied, and whether the
+    // time zone step was opened from it (it then returns there).
+    int mSetupDtSel = 0;
     bool mSetupDtApplied = false;
     bool mSetupTzFromDt = false;
     bool mSetupTransitionBack = false;   // the running transition slides as going back
@@ -6913,13 +6982,23 @@ private:
                                                       // when the card has an ES-DE folder)
     bool mSetupSdHasEsde = false;           // the card has an ES-DE folder
     bool mSetupSdHasEmu = false;            // the card has emulator_config (emulator files On)
-    int  mSetupSdSel = 0;                   // 0 ES-DE, 1 emulator files, 2 Continue
+    int  mSetupSdSel = 0;                   // 0 ES-DE, 1 emulator files (A and Start continue)
     int  mSetupMovePhase = 0;               // 0 ES-DE, 1 its job, 2 emulators, 3 their job, 4 done
     int64_t mSetupMoveDoneMs = 0;
     void renderSetupSdCard();
     void renderSetupSdMove();
+    // The setup pages' footer (NanoBiosUi.cpp): one or two button hints on the footer line, in
+    // the slots the other setup pages use, each a touch zone pressing its button. Glyph 0 is
+    // Confirm (A), 1 Cancel (B), 2 Start, drawn by ps3DlgHintG (Button Prompts theme, OK/Cancel
+    // swap). S, offX and offY are the page's PS3 dialog frame (XC(vx) = S * XCF(vx) + offX).
+    struct SetupFooterHint { int glyph; const char* label; };
+    void drawSetupFooter(std::initializer_list<SetupFooterHint> hints, float S, float offX, float offY,
+                         float alpha);
     void setupSdCardSelect();
     void setupSdMoveTick();
+    // The setup page has slid and faded in: the pages with options take no press before it, so a
+    // second press meant for the page before cannot skip or change a choice unseen.
+    bool setupPageSettled() const { return !mSetupTransitioning && mSetupTransitionAlpha >= 1.0f; }
     // The moves without questions (setup): only what has files, card copies kept, internal ones deleted.
     bool mSdMoveAuto = false;
     bool mSdMoveAdopt = false;   // a card adopted at the home screen (emuSdTick): auto, but said in banners
@@ -6987,7 +7066,9 @@ private:
     // only for a move that touches it, a game for any; after a game's move (or for the card to
     // mount) it is queued and starts by itself once nothing holds it.
     std::vector<std::string> mEmuMovingPkgs;   // the packages whose files this Nano's move moves (until it ends)
-    struct QueuedLaunch { std::string pkg, cmd; bool game = false; std::string arcadeCore, arcadeRom; };
+    struct QueuedLaunch {
+        std::string pkg, cmd; bool game = false; std::string arcadeCore, arcadeRom; DiscIndexWrite discIndex;
+    };
     QueuedLaunch mLaunchQueued;                // the overlay launch waiting (emuMoveWaitTick starts it)
     bool mEmuWaitShown = false;                // the look after a game's move shows its progress (a launch waited, or slow)
     std::string mEmuWaitNote, mEmuSlowNote;    // that modal's lines: what starts after it, and the slow card

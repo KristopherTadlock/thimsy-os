@@ -1225,14 +1225,17 @@ bool NanoMenu::mtpWritingNow() const {
 
 // A monitor or dock on the USB-C port (usbguard::docked): a DisplayPort connector up, a partner with
 // a DisplayPort alternate mode that shows a picture, or a PD partner that made the Cube the USB host.
-bool NanoMenu::dockedNow() const {
+bool NanoMenu::dockedNow(bool* dpLink, bool* dpAltMode) const {
     bool altMode = false;
     for (const auto& n : dirEntries(typec::kClass, "port")) {
         if (n.find('-') != std::string::npos) continue;
         const std::string partner = std::string(typec::kClass) + "/" + n + "-partner";
         if (access(partner.c_str(), F_OK) == 0 && hasDpAltMode(partner, n + "-partner.", true)) altMode = true;
     }
-    return usbguard::docked(dpConnected(), altMode, typecHostPartner());
+    const bool link = dpConnected();
+    if (dpLink) *dpLink = link;
+    if (dpAltMode) *dpAltMode = altMode;
+    return usbguard::docked(link, altMode, typecHostPartner());
 }
 
 // Outside power: a charger or a dock's (the battery charging, full, or held at a charge limit). The
@@ -1255,7 +1258,17 @@ void NanoMenu::dockTick() {
     const int64_t now = mtpNowMs();
     if (now - mDockLookMs < 1000) return;
     mDockLookMs = now;
-    const bool isDocked = dockedNow();
+    bool dpLink = false, dpAltMode = false;
+    const bool isDocked = dockedNow(&dpLink, &dpAltMode);
+    // The screens move in the seconds after a dock or monitor connects or leaves: nano-rescue is told
+    // the display is changing meanwhile (usbguard::DockSettle).
+    if (mDockSettle.look(isDocked, dpLink, dpAltMode)) {
+        ALOGI("dock: the dock or monitor changed (docked %d, DisplayPort link %d, alternate mode %d)", isDocked,
+              dpLink, dpAltMode);
+        displaySettle(usbguard::kDockSettleMs);
+    } else {
+        displaySettleMark();   // again at each look while the change lasts
+    }
     char off[PROPERTY_VALUE_MAX] = {}, screen[PROPERTY_VALUE_MAX] = {};
     property_get("sys.gammaos.nano.screenoff", off, "0");
     property_get("sys.screen.state", screen, "on");

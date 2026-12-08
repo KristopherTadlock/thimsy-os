@@ -53,6 +53,21 @@ void safTree(const std::string& fullRomPath, const std::string& fallbackRomDir,
 // content://com.android.externalstorage.documents/tree/<root>/document/<root>%2F<file>
 std::string safContentUri(const std::string& fullRomPath, const std::string& fallbackRomDir);
 
+// The length of path's storage volume part ("/data/media/0/", "/sdcard/", "/storage/emulated/0/",
+// "/storage/<vol>/", "/mnt/media_rw/<vol>/"), or 0 when it is on none.
+size_t volumePrefixLength(const std::string& path);
+
+// path with each folder after its first `keep` bytes spelled as its parent folder lists it: the
+// name itself when the folder has one, else the one that matches it but for ASCII letter case. The
+// volumes are case-insensitive, so a scan folder typed "ROMs/gamecube" finds the card's
+// "Roms/GameCube"; a game URI must spell the folders as the card does, or the storage provider can
+// refuse the game as "not a descendant" of its own folder. The file name, and every folder from the
+// first that can't be listed or found, stay as given. Reads only the folders above the file's own.
+std::string diskSpelling(const std::string& path, size_t keep);
+
+// diskSpelling(path, volumePrefixLength(path)); a path on no volume is returned as it is.
+std::string diskSpelling(const std::string& path);
+
 // A value can travel as one token of the tab separated intent file (RootWindowContainer
 // parseAmIntent) and one line of a line-based file: no tab, CR, LF or NUL.
 bool tokenSafe(const std::string& v);

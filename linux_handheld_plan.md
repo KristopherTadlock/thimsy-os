@@ -2,7 +2,7 @@
 
 Date: 2026-11-24; revised 2026-11-25 (base changed to a Thimsy Base, section 17.2; device layer and coverage, section 17.4; the owner's second batch of answers and the SD-only principle, section 17.5; the remaining decisions and questions settled autonomously for the owner's audit, section 17.6)
 Status: plan only, nothing implemented, nothing run on a device. Research done 2026-11-24: the ROCKNIX, Batocera, Knulli, AmberELEC, dArkOS, muOS, MinUI, NextUI, spruce, Onion, FlipBase and BaseOS repositories and wikis; ES-DE, RetroArch and emulator sources; Raspberry Pi Imager and bb-imager-rs sources; and an audit of this repository and of `thimsy-os-installer`. Reviewed 2026-11-24 by five adversarial reviewers, each checked by a second pass: 60 findings, none refuted, all folded in (section 17). Reviewed again 2026-11-25 by six reviewers with adversarial checks: 57 findings applied, 53 once duplicates are merged (section 17.1). Revised 2026-11-25 after the owner's decisions: the base is a Thimsy Base in the FlipBase mould, not a ROCKNIX downstream; the boot target is 3 s; the owner has an RG ARC-D and wants Android kept on it. Research for that revision: FlipBase and its RG353PS fork, Buildroot, the Batocera, Recalbox and Knulli package trees, ROCKNIX's device patches, the mainline kernel and U-Boot sources for the ARC, and the no-systemd backends of FlipBase and RetroStoneOS (section 17.2). That revision has not been through an adversarial review. Revised again 2026-11-25 for the owner's coverage goal: four researchers (ROCKNIX's device inventory, importing its hardware layer, display and rotation, input), a designer's options, and one adversarial critique whose corrections take precedence (section 17.4). Revised again 2026-11-25 with the owner's second batch of answers (section 17.5): the SD-only principle, open questions 11 to 14 and 20 to 26, a storage job in the installer, and corrections left over from the last verification. Revised again 2026-11-25 by an autonomous pass while the owner was away (section 17.6): open question 10 answered from verified research, and every remaining decision and every question that needs no hardware settled, each marked "by Claude (autonomous; for owner audit)" and logged in `docs/linux/DECISIONS.md`.
-Builds on: `multi_device_plan.md` (device descriptors, installer backends, package format 2), `android_launcher_plan.md` (the `NanoPlatform.h` seam and `LIBRARY-FORMAT.md`), `device_profiles_plan.md` (layers, profiles, the resolver), `user_emulators_plan.md` (emulator definitions), `usb_storage_plan.md` (the drive model), and `universal_installer.md` in the installer repo. This plan does not edit them. Where it needs something from them, or proposes a change to them, it says so.
+Builds on: `multi_device_plan.md` (device descriptors, installer backends, package format 2), `android_launcher_plan.md` (the `NanoPlatform.h` seam and `LIBRARY-FORMAT.md`), `device_profiles_plan.md` (layers, profiles, the resolver), `user_emulators_plan.md` (emulator definitions), `usb_storage_plan.md` (the drive model), and `universal_installer.md` (the installer, now in nano-144 under `installer/`, merge 9666278). This plan does not edit them. Where it needs something from them, or proposes a change to them, it says so.
 
 Claims come from the sources in section 16. Anything not confirmed by a source is marked *(guess)*. Patch references give the function name and `P:<line>` in `patches/thimsy/0001-thimsy.patch` as of this date; the lines move.
 
@@ -354,7 +354,7 @@ The sibling plans already place most of this. This plan adds the Linux column an
    compat/                        header shims so shared files compile off Android           <- this plan
  scripts/build.sh, mods/*.sh    the Android firmware build (unchanged)
  linux/ (this repository)       Buildroot tree (MIT): boards, packages, tools; gpl/ patches  <- this plan
- thimsy-os-installer            engine, app, catalog (generated from the descriptors)
+ installer/                     engine, app, catalog (generated from the descriptors); in nano-144 since merge 9666278
  LIBRARY-FORMAT.md + vectors    the card contract (android_launcher_plan.md §3; section 7 here)
 ```
 
@@ -564,6 +564,7 @@ So the device descriptor gains, per device: the number of face buttons (4 or 6),
 | Settings: Wi-Fi, Bluetooth, brightness, volume, time, language, sleep | **alpha** through system actions |
 | Volume and power keys, sleep and wake | **alpha** (`thimsy-session`) |
 | The quit hotkey; "Close Current App" by hotkey; universal hotkeys for RetroArch | **v1** (`thimsy-session`) |
+| Multi-disc games (Android build 2026-12): the disc picker on an `.m3u` launch, the `.ldci` starting disc, the chosen disc's file for emulators without `.m3u`, and Next disc (`disc_next`, Anbernic + left, `persist.gammaos.hotkeys.disc`) | **Follow-up** for parity. The picker and `nanodiscs` (`NanoDiscs.cpp`) are shared as they are; `thimsy-session` sends RetroArch's `DISK_EJECT_TOGGLE`, `DISK_NEXT`, `DISK_EJECT_TOGGLE` network commands instead of the Android profile's Page Up / Page Down keys ([HOTKEYS.md, Disc swap](HOTKEYS.md#disc-swap)) |
 | ES-DE store: **Move ES-DE to Drive**, adoption of an existing `ES-DE` folder | **v1**. On Linux the store is always on (section 7.2) |
 | **Move Emulator Files to Drive**, the Emulator Settings Drive, the foreign-card dialog *(Superseded, OA-56: one Storage Drive and the prompt; `emuSdForeignDialog` replaced by `per_device_config_plan.md` §6.1's legacy question.)* | **v1**, in its Linux form (section 7.4) |
 | Setup wizard | **v1**, reduced: language, Wi-Fi, time zone, drive adoption |
@@ -1089,7 +1090,7 @@ support: { install: { windows: automated, macos: automated, linux: automated } }
 | 3. ROMs and BIOS from the PC | the user's ROMs and BIOS files copied from the computer, sorted into system folders; each BIOS file checked by hash |
 | 4. Update or repair | a non-destructive update of an existing card: the layout and the pack-ins brought up to date, never a format |
 
-The same requirement goes into `universal_installer.md` in the installer repo (branch `universal-installer`), whose flow and `sdcard` crate it shares; its section 7.3 holds the job's design and its open decisions 11 to 19. The handheld can still format a card itself.
+The same requirement goes into `universal_installer.md` (in nano-144 since the universal-installer merge 9666278, with the code in `installer/`), whose flow and `sdcard` crate it shares; its section 7.3 holds the job's design and its open decisions 11 to 19. The handheld can still format a card itself.
 
 ### 8.5 The raw disk writer
 

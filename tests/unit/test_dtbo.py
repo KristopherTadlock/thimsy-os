@@ -1455,7 +1455,7 @@ class Build(util.TestCase):
                      '[[ "$DOCK_FIX" == 1 ]] || { echo "PR_SWAP=1 needs DOCK_FIX=1" >&2; exit 1; }',
                      'python3 -I "$ROOT/scripts/patch_dtbo.py" tested --pr-swap\n', 'VARIANT+="_PRSWAP"\n',
                      'export THIMSY_BUILD_VERSION="Thimsy_OS_v$VERSION$VARIANT"\n',
-                     # Nano's Quick Menu shows the release name, not THIMSY_BUILD_VERSION (merge43-1).
+                     # Nano's System Information shows the release name, not THIMSY_BUILD_VERSION (merge43-1).
                      'export THIMSY_RELEASE="${THIMSY_RELEASE:+$THIMSY_RELEASE }PRSWAP"\n',
                      '*) echo "PR_SWAP must be 0 or 1" >&2; exit 1 ;;'):
             self.assertIn(line, block)

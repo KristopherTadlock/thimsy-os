@@ -294,34 +294,42 @@ public:
             ALOGE("surface: no SurfaceFlinger");
             return false;
         }
-        return configure();
+        follow(false);
+        return mControl != nullptr;
     }
 
     nanorescuecore::Geometry geometry() const { return nanorescuecore::Geometry{mW, mH, mRot}; }
 
-    // Display changes (a monitor, the rotation): looked at again while hidden, every 10 s.
-    bool idle(nanorescuecore::Geometry* g) override {
-        const int64_t now = monoMs();
-        if (now - mLastCheckMs < 10000) return false;
-        mLastCheckMs = now;
+    // The screen that shows now (nanodisplay::rescuePlace): AsyncSurface looks every second while
+    // hidden, four times a second while shown, and as the layer shows. A monitor that took
+    // the main screen, or a panel switched off, moves the layer, shown at once when the menu is up.
+    // In dual screen, the panel beside the monitor while Nano's own UI is up there.
+    nanorescuecore::DisplayCheck follow(bool shown) override {
+        nanorescuecore::DisplayCheck r;
         const std::vector<PhysicalDisplayId> ids = SurfaceComposerClient::getPhysicalDisplayIds();
-        if (ids.empty()) return false;
-        const nanodisplay::Choice choice = nanodisplay::sfChoose(ids);
-        const sp<IBinder> token = SurfaceComposerClient::getPhysicalDisplayToken(ids[choice.target]);
+        const std::vector<nanodisplay::Display> displays = nanodisplay::sfDisplays(ids);
+        const std::string sig = signature(displays);
+        r.changed = !mSignature.empty() && sig != mSignature;
+        mSignature = sig;
+        const nanodisplay::Choice choice = nanodisplay::sfChoose(displays);
+        const nanodisplay::LayerPlace place =
+                nanodisplay::rescuePlace(displays, choice, mControl != nullptr, mLayerStack, overlayUiOnPanel());
+        if (place.keep || place.display < 0 || place.display >= (int)ids.size()) return r;
+        const sp<IBinder> token = SurfaceComposerClient::getPhysicalDisplayToken(ids[place.display]);
         ui::DisplayState st;
         ui::DisplayMode mode;
         if (token == nullptr || SurfaceComposerClient::getDisplayState(token, &st) != NO_ERROR ||
             SurfaceComposerClient::getActiveDisplayMode(token, &mode) != NO_ERROR)
-            return false;
-        int lw = 0, lh = 0;
-        logicalSize(st, mode, &lw, &lh);
-        if (st.layerStack.id != mLayerStack || lw != mW || lh != mH || rotation(st.orientation) != mRot) {
-            ALOGI("surface: the display changed: setting the layer up again");
-            if (!configure()) return false;
-            *g = geometry();
-            return true;
-        }
-        return false;
+            return r;
+        int w = 0, h = 0;
+        logicalSize(st, mode, &w, &h);
+        const int rot = rotation(st.orientation);
+        if (mControl != nullptr && place.layerStack == mLayerStack && w == mW && h == mH && rot == mRot) return r;
+        if (mControl != nullptr) ALOGI("surface: the display changed: setting the layer up again");
+        if (!configure(w, h, rot, place.layerStack, shown)) return r;
+        r.moved = true;
+        r.g = geometry();
+        return r;
     }
 
     // The whole buffer: the render thread copies the loop's whole frame into it.
@@ -391,56 +399,69 @@ private:
         *h = st.layerStackSpaceRect.height > 0 ? (int)st.layerStackSpaceRect.height : (int)mode.resolution.height;
     }
 
-    bool configure() {
-        const std::vector<PhysicalDisplayId> ids = SurfaceComposerClient::getPhysicalDisplayIds();
-        if (ids.empty()) {
-            ALOGE("surface: no displays");
-            return false;
+    // The overlay is up with its UI on the panel beside the monitor (its heartbeat, mapped here for
+    // this thread, and its pid alive: an overlay that died says nothing).
+    bool overlayUiOnPanel() {
+        if (mHb == nullptr) {
+            const int64_t now = monoMs();
+            if (now - mLastMapMs < 1000) return false;
+            mLastMapMs = now;
+            mHb = nanorescue::map(nanorescue::kHeartbeatPath, false);
+            if (mHb == nullptr) return false;
         }
-        const nanodisplay::Choice choice = nanodisplay::sfChoose(ids);
-        const sp<IBinder> token = SurfaceComposerClient::getPhysicalDisplayToken(ids[choice.target]);
-        ui::DisplayState st;
-        ui::DisplayMode mode;
-        if (token == nullptr || SurfaceComposerClient::getDisplayState(token, &st) != NO_ERROR ||
-            SurfaceComposerClient::getActiveDisplayMode(token, &mode) != NO_ERROR) {
-            ALOGE("surface: no display state");
-            return false;
+        const nanorescue::Snapshot s = nanorescue::read(*mHb);
+        return nanorescue::uiOnPanel(s) && s.pid > 1 && kill((pid_t)s.pid, 0) == 0;
+    }
+
+    // The displays as follow() compares them: which there are, which layer stack each shows.
+    static std::string signature(const std::vector<nanodisplay::Display>& displays) {
+        std::string s;
+        for (const nanodisplay::Display& d : displays) {
+            s += std::to_string(d.id) + ":" + (d.hasLayerStack ? std::to_string(d.layerStack) : std::string("-")) +
+                 (d.internal ? "p" : "m") + ";";
         }
-        int w = 0, h = 0;
-        logicalSize(st, mode, &w, &h);
-        if (mControl != nullptr) {
-            SurfaceComposerClient::Transaction().reparent(mControl, nullptr).apply();
-            mSurface.clear();
-            mControl.clear();
-        }
-        mControl = mClient->createSurface(String8("GammaOSNanoRescue"), w, h, PIXEL_FORMAT_RGBX_8888,
-                                          ISurfaceComposerClient::eOpaque | ISurfaceComposerClient::eHidden);
-        if (mControl == nullptr || !mControl->isValid()) {
+        return s;
+    }
+
+    // A new layer for the screen, its buffers allocated and filled dark before it takes the old one's
+    // place in one transaction: a menu that is up never leaves the screen while it moves.
+    bool configure(int w, int h, int rot, uint32_t layerStack, bool shown) {
+        sp<SurfaceControl> control = mClient->createSurface(String8("GammaOSNanoRescue"), w, h, PIXEL_FORMAT_RGBX_8888,
+                                                            ISurfaceComposerClient::eOpaque |
+                                                                    ISurfaceComposerClient::eHidden);
+        if (control == nullptr || !control->isValid()) {
             ALOGE("surface: createSurface failed");
-            mControl.clear();
             return false;
         }
-        mW = w;
-        mH = h;
-        mRot = rotation(st.orientation);
-        mLayerStack = st.layerStack.id;
-        SurfaceComposerClient::Transaction t;
-        t.setLayer(mControl, 0x7FFFFFF8);   // above the overlay
-        t.setLayerStack(mControl, st.layerStack);
-        t.hide(mControl);
-        t.apply(true);
+        {
+            SurfaceComposerClient::Transaction t;
+            // The top: above the overlay (0x7FFFFFF0), every app, the system UI and Nano's own layers.
+            t.setLayer(control, 0x7FFFFFFF);
+            t.setLayerStack(control, ui::LayerStack::fromValue(layerStack));
+            t.hide(control);
+            t.apply(true);
+        }
+        const sp<SurfaceControl> old = mControl;
+        mControl = control;
         mSurface = mControl->getSurface();
         mSurface->enableFrameTimestamps(true);
         mPosted.clear();
-        ALOGI("surface: %dx%d, layer stack %u, drawn at %d degrees", w, h, mLayerStack, mRot);
-        // Every buffer of the queue allocated now, while the system is well (dark, hidden).
+        mW = w;
+        mH = h;
+        mRot = rot;
+        mLayerStack = layerStack;
+        ALOGI("surface: %dx%d, layer stack %u, drawn at %d degrees%s", w, h, mLayerStack, mRot, shown ? ", shown" : "");
+        // Every buffer of the queue allocated now (dark).
         for (int i = 0; i < 3; i++) {
             nanoraster::Canvas c;
             if (!lock(&c)) break;
             nanoraster::fill(c, nanoraster::Rect{0, 0, c.lw(), c.lh()}, nanoraster::Theme().background);
             post();
         }
-        mLastCheckMs = monoMs();
+        SurfaceComposerClient::Transaction t;
+        if (shown) t.show(mControl);
+        if (old != nullptr) t.reparent(old, nullptr);
+        t.apply();
         return true;
     }
 
@@ -449,10 +470,12 @@ private:
     sp<android::Surface> mSurface;
     int mW = 0, mH = 0, mRot = 0;
     uint32_t mLayerStack = 0;
+    std::string mSignature;
+    nanorescue::OverlayHeartbeat* mHb = nullptr;
+    int64_t mLastMapMs = 0;
     uint64_t mPending = 0;
     std::vector<uint64_t> mPosted;
     uint64_t mPresented = 0;
-    int64_t mLastCheckMs = 0;
 };
 
 // ---- Processes ------------------------------------------------------------------------------------
@@ -527,8 +550,11 @@ public:
         in.focus.launchedPkg = GetProperty("sys.gammaos.nano.launched_pkg", "");
         in.romPath = launchedRom(&in.focus.romLaunch);
         if (in.focus.romLaunch) in.focus.romHostPkg = GetProperty("sys.gammaos.nano.launch_app", "");
-        if (in.focus.fgPkg.empty() && propBool("sys.gammaos.nano.app_launched"))
-            in.focus.fgPkg = GetProperty("sys.gammaos.nano.launch_app", "");
+        // fg_pkg not published yet: the app Nano launched. Published and empty: no app in front.
+        in.fgPublished = __system_property_find("sys.gammaos.gamepad.fg_pkg") != nullptr;
+        in.appLaunched = propBool("sys.gammaos.nano.app_launched");
+        in.focus.fgPkg = nanofocus::frontPkg(in.focus.fgPkg, in.fgPublished, in.appLaunched,
+                                             GetProperty("sys.gammaos.nano.launch_app", ""));
         if (in.focus.drasticSession) {
             in.nativePid = atoi(GetProperty("init.svc_debug_pid.drastic-nano", "0").c_str());
             if (in.nativePid <= 1 || kill(in.nativePid, 0) != 0) in.nativePid = 0;
@@ -538,6 +564,10 @@ public:
         in.setupActive = propBool("sys.gammaos.nano.setup_active");
         in.forced = propBool("persist.gammaos.nano.rescue.always");
         in.overlayAlive = overlayAlive();
+        // RootWindowContainer.nanoOverlayHomeActive, once the overlay has run (the DRM hand-off to
+        // drastic-nano clears overlay_ran).
+        in.overlayHome = (propBool("persist.gammaos.nano.overlay") || propBool("persist.gammaos.nano.overlay_home")) &&
+                         propBool("sys.gammaos.nano.overlay_ran");
         {
             std::lock_guard<std::mutex> lk(mInput.m);
             in.functionHeldMs = mInput.functionHeldMs;
@@ -575,6 +605,15 @@ public:
             mAlive = uid < 0 || !pidsOfPackage(mPackages, f.pkg).empty();
         }
         return mAlive;
+    }
+
+    // The heartbeat's writer still runs: init has the overlay service running with that pid (a new
+    // overlay process rewrites the heartbeat at start), and the pid is alive.
+    bool overlayRunning(const nanorescue::Snapshot& hb) override {
+        if (hb.pid <= 1 || GetProperty("init.svc.gammaos-nano-overlay", "") != "running") return false;
+        const int svcPid = atoi(GetProperty("init.svc_debug_pid.gammaos-nano-overlay", "0").c_str());
+        if (svcPid > 1 && (uint32_t)svcPid != hb.pid) return false;
+        return kill((pid_t)hb.pid, 0) == 0;
     }
 
 private:
@@ -714,9 +753,16 @@ public:
     void restartOverlay() override { setProp("ctl.restart", "gammaos-nano-overlay"); }
     void setDropInput(bool on) override { setProp("sys.gammaos.nano.drop_input", on ? "1" : "0"); }
     void setRescueActive(bool on) override { setProp("sys.gammaos.nano.rescue_active", on ? "1" : "0"); }
-    void clearSummon() override {
+    void clearSummon(bool overlayToo) override {
         setProp("sys.gammaos.nano.qs_summon", "0");
-        setProp("sys.gammaos.nano.show_overlay", "0");
+        if (overlayToo) setProp("sys.gammaos.nano.show_overlay", "0");
+    }
+    // As RootWindowContainer.nanoRaiseOverlay: the wallpaper hint, then the raise. The overlay leaves
+    // it pending while rescue_active is set and takes it once it clears.
+    void raiseHome() override {
+        setProp("sys.gammaos.nano.qs_summon", "0");
+        setProp("sys.gammaos.nano.overlay_wallpaper", "1");
+        setProp("sys.gammaos.nano.show_overlay", "1");
     }
     void log(const std::string& line) override { ALOGI("%s", line.c_str()); }
 

@@ -12,31 +12,48 @@ import java.lang.reflect.Method;
 /**
  * Drives ThimsyHotkeyController's drivers on a virtual clock (the stub Handler and SystemClock) and
  * prints what it injected. Reads a script on stdin, {"steps": [{"at": ms, "run": {driver spec},
- * "action": name} | {"at": ms, "reset": true}, ...], "until": ms}, and prints {"events": [{"at",
- * "key", "down", "meta"}, ...]}.
+ * "action": name} | {"at": ms, "reset": true} | {"at": ms, "front": bool, "launch": id, "pkg":
+ * name} (the host from then on: the app in front, the launch running, the foreground package), ...],
+ * "until": ms}, and prints {"events": [{"at", "key", "down", "meta"}, ...]}.
  */
 public final class HotkeyControllerCheck {
+    static final class FakeHost implements ThimsyHotkeyController.Host {
+        boolean front = true;
+        String launch = "1";
+        String pkg = "com.example.emu";
+
+        @Override
+        public String foregroundPackage() {
+            return pkg;
+        }
+
+        @Override
+        public void exitApp() {
+        }
+
+        @Override
+        public void forceStopApp(String p) {
+        }
+
+        @Override
+        public boolean appInFront() {
+            return front;
+        }
+
+        @Override
+        public String launchId() {
+            return launch;
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         java.io.ByteArrayOutputStream in = new java.io.ByteArrayOutputStream();
         byte[] buf = new byte[4096];
         for (int n; (n = System.in.read(buf)) > 0; ) in.write(buf, 0, n);
         JSONObject script = new JSONObject(new String(in.toByteArray(), "UTF-8"));
         Handler handler = new Handler();
-        ThimsyHotkeyController c = new ThimsyHotkeyController(null, handler,
-                new ThimsyHotkeyController.Host() {
-                    @Override
-                    public String foregroundPackage() {
-                        return "com.example.emu";
-                    }
-
-                    @Override
-                    public void exitApp() {
-                    }
-
-                    @Override
-                    public void forceStopApp(String pkg) {
-                    }
-                });
+        FakeHost host = new FakeHost();
+        ThimsyHotkeyController c = new ThimsyHotkeyController(null, handler, host);
         Method run = ThimsyHotkeyController.class.getDeclaredMethod("run", JSONObject.class,
                 String.class, String.class);
         run.setAccessible(true);
@@ -44,9 +61,14 @@ public final class HotkeyControllerCheck {
         for (int i = 0; i < steps.length(); i++) {
             JSONObject step = steps.getJSONObject(i);
             handler.advanceTo(step.getLong("at"));
+            if (step.has("front") || step.has("launch") || step.has("pkg")) {
+                host.front = step.optBoolean("front", host.front);
+                host.launch = step.optString("launch", host.launch);
+                host.pkg = step.optString("pkg", host.pkg);
+            }
             if (step.optBoolean("reset")) {
                 c.reset();
-            } else {
+            } else if (step.has("run")) {
                 run.invoke(c, step.getJSONObject("run"), step.optString("action", "save_state"),
                         "com.example.emu");
             }

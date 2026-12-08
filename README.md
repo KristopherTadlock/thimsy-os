@@ -108,7 +108,12 @@ round 1 (MediaProvider's FUSE daemon makes a new node for a card file whose
 inode changed). `adb shell setprop persist.gammaos.mtp.direct
 false` and a replug go back to FUSE for the card. Files of 4 GiB or more copied
 to the device arrive at their exact size (the stock code appended up to 3 MiB
-of stale data to them). mtp_transfer_findings.md has the details.
+of stale data to them). The MTP function's control requests (a computer's
+Cancel, Get Device Status, Device Reset) are answered by a thread of their own
+at once, and a file's data is read ahead while the card is busy creating it:
+before, a create that took seconds on the card left a request unanswered, and
+that stopped the whole USB connection, adb included, until the cable was
+pulled. mtp_transfer_findings.md has the details.
 
 In Nano mode, Android's "Allow wireless debugging on this network?" and
 "Allow USB debugging?" questions are shown by Nano, over its home, its menus
@@ -116,12 +121,45 @@ or an app. Focus starts on Deny and the "Always" box is unticked. Allow works
 only once the pop-up has been up for a moment, with a new press and release.
 B, Back, or 60 seconds without an answer deny. "Always allow on this network"
 trusts one access point: another router or Wi-Fi band asks again. SystemUI
-and Seedvault are never started in Nano mode, so there Display > Brightness
-level, "Play media to", lock screen shortcuts and SystemUI's other dialogs do
-nothing, an app asking for a USB device is told no, and Android backup runs in
-Android mode only. Android mode is unchanged. `setprop
+and Seedvault are never started in Nano mode, and Android backup runs in
+Android mode only. Android mode is unchanged.
+
+Since build 45 Nano also shows, in Nano mode:
+- **An app asking for a USB device** (Dolphin with a GameCube adapter, for
+  example): a pop-up with the app's name, its package and the device. Allow
+  lets that app use that device until it is unplugged; there is no "Always"
+  box, so after a replug the app asks again. Deny, B, unplugging the device or
+  30 seconds without an answer refuse it, and the app is always told.
+- **Plugging in a USB device opens no app**, even one you chose as the
+  default in Android mode. Apps are started from Nano; one that then uses the
+  device asks as above.
+- **"Turn on Battery Saver?"** the first time Battery Saver is turned on from
+  Settings' low battery tip: Turn on (pressed like Allow) or Cancel, 30
+  seconds. Settings' own Battery Saver switch turns it on without asking.
+- **"Turn on the Battery Saver schedule?"** the first time Battery Saver >
+  Set a schedule > Based on percentage is chosen: Turn on sets the schedule,
+  Cancel leaves it off.
+- **Display > Brightness level** opens Nano's brightness bar: Left and Right,
+  or a touch on the bar, change it; A or B closes it.
+- **Apps' short messages** ("toasts", such as Settings' "You are now a
+  developer!") as a banner near the foot of the screen, over Nano or over the
+  app. A banner never takes the controller, one shows at a time, and the same
+  message twice in a row shows once.
+- **Notices** for what Nano mode can't do: screen capture, "Play media to" and
+  the contrast dialog ("Not available in Nano mode"), an app reading the
+  system log, and a blocked microphone or camera. The battery warns at 20 %
+  and at 10 % while it is not charging.
+- **Volume changes made by apps** (or Bluetooth headphones) show Nano's
+  volume bar. An app opening the Internet panel gets Settings' Wi-Fi page.
+
+Over an app the Quick Menu stays above every pop-up and banner: the Anbernic
+button still opens it (pressed on its own), and a pop-up waits until it is
+closed (its time keeps running). At the home, where the Quick Menu is the XMB's
+first column, pop-ups and banners don't wait for it. In Dual Screen a pop-up or a banner over a game shows on the
+main screen, beside the game that holds the controller. Lock screen shortcuts, Wallpaper & style and the
+Volume-down + Power screenshot still do nothing in Nano mode. `setprop
 persist.gammaos.prompt.enable 0` turns the pop-ups off; every request is then
-denied.
+denied, and no banners show.
 
 The built-in controller reports its face buttons by position, like an Xbox
 controller (`mods/27-controller-layout.sh`): the bottom button (printed B)
@@ -185,18 +223,29 @@ linked below.
 | ScummVM | Adventure games | 2026.3.0 | GPL-3.0+ | https://github.com/scummvm/scummvm/tree/v2026.3.0 |
 
 The [MaliSX2](https://github.com/bmdhacks/malisx2/tree/v0.6.1) 0.6.1 Vulkan
-driver (MIT) comes pre-installed and selected in ARMSX2, with the Vulkan
-renderer, and a copy is in `/sdcard/GPU Drivers/`. hakuX and Dolphin can use
-it too: import the ZIP in hakuX's Settings > Graphics > GPU driver, or in
-Dolphin's graphics settings under GPU Driver. Dolphin keeps the Mali driver
-until you pick one.
+driver (MIT) is the default Vulkan driver in ARMSX2 and Dolphin (owner's
+choice, 2026-12-06): first-boot setup pre-installs and selects it, with
+ARMSX2's Vulkan renderer and Dolphin's Vulkan video backend, so both start
+on it. A copy is in `/sdcard/GPU Drivers/`. To switch back, pick the system
+driver in ARMSX2's GPU driver settings, or in Dolphin's graphics settings
+under GPU Driver (and OpenGL under Video Backend if you want it). Setup
+changes only an app's untouched defaults: an ARMSX2 that already has
+settings is left as it is, and in Dolphin a driver you installed or picked
+(the system driver too) or a video backend you picked stays, in an install
+updated from an earlier build and when setup runs again (a switch between
+Nano and Android mode). A Dolphin still on its defaults gets MaliSX2 and
+Vulkan then. Dolphin gets them only on a Mali GPU (`/dev/mali0`), and not
+while its `Config` folder is moved to a microSD card. hakuX starts with
+PanVK instead (see below); pick MaliSX2 or import the ZIP in hakuX's
+Settings > Graphics > GPU driver.
 
 Dolphin loads custom drivers on Mali GPUs since upstream commit
 [`a8fc326a6`](https://github.com/dolphin-emu/dolphin/commit/a8fc326a6b0e9945919b174aed09a9639b5b10a0)
 ("Vulkan: Allow custom drivers on Mali devices", 2026-10-28). The 2609-197
-build Thimsy ships has it, so Dolphin can load MaliSX2 from
-`/sdcard/GPU Drivers/` on the RG Cube, and Thimsy's PanVK build from there
-too (see below). The stable
+build Thimsy ships has it, so Dolphin can load MaliSX2 on the RG Cube, and
+Thimsy's PanVK build from `/sdcard/GPU Drivers/` too (see below). Dolphin
+keeps one custom driver: importing PanVK there replaces MaliSX2 (import
+`malisx2-0.6.1.zip` from the same folder to get it back). The stable
 2609a and 2609b releases don't have it: they load custom drivers on Adreno
 GPUs only.
 
@@ -225,6 +274,18 @@ import that one.
 Treat PanVK as experimental: longer play and the Game Driver slot are not
 checked yet. A game can run better or worse than
 on the Mali driver; switch the app back to **Default** the same way.
+
+hakuX starts with PanVK (thimsy8) on a Mali GPU, such as the RG Cube's
+(owner's choice, 2026-12-06), on both bases. hakuX has no driver setting to
+write: first-boot setup unpacks the zip where hakuX's Settings > Graphics >
+GPU driver puts the driver in use, and puts PanVK's and MaliSX2's zips in
+that screen's list, so MaliSX2 or the System driver is one tap away there.
+Setup does this only while hakuX has no driver and no driver package of its
+own, and only once: an install updated from an earlier build keeps a driver
+you added, and the System driver stays once you pick it. A hakuX still on
+its untouched System driver gets PanVK the next time setup runs (a switch
+between Nano and Android mode). A device without `/dev/mali0` keeps the
+system driver.
 
 hakuX is built from its source at commit `a7cdb5a` (newer than its 1.3.0
 release), which adds custom Vulkan drivers on Mali GPUs, with four fixes
@@ -388,10 +449,8 @@ It also changes Nano:
 - **Quick Menu:** Power, Global Shaders, Notifications, Wi-Fi, Bluetooth,
   Display (Screen Brightness and the External Display submenu, the same as in
   Display Settings), Device (Performance Mode, Fan Speed, RGB, EQ, Quick Resume,
-  Deep Sleep Mode and, last, what the device runs: the release, such as
-  "Thimsy 1.0a test 40", the LineageOS version, such as "LineageOS 21.0", and
-  the commit of this repository the build was made from, such as "Commit
-  373a8f8"), Controller (Controller Bindings, ABXY Swap, DPAD/Analog
+  Deep Sleep Mode and, last, System Information, the same page as in Settings;
+  B goes back to Device), Controller (Controller Bindings, ABXY Swap, DPAD/Analog
   Swap, Global Sensitivity and stick inversion) and Kiosk Mode. Kiosk Mode is
   the last row while it is off, and the first, as **Kiosk Mode (ON)**, while it
   is on. While a game or app has focus (one Nano started, or one opened any
@@ -411,7 +470,11 @@ It also changes Nano:
   shows a plain Quick Menu drawn by the CPU instead, freezes the game, and
   offers Close Game / Close App, Resume, Restart and Power Off (each but
   Resume asks first). It closes the game through system_server, or directly
-  when that is stuck too. **Settings → System Settings → CPU Quick Menu**
+  when that is stuck too. It draws above everything on the screen that shows
+  (the monitor while it is the main screen; in Dual Screen, the Cube's screen
+  while Nano's own Quick Menu is there) and moves with it; a monitor or
+  dock connecting, which can hold the screen's frames for a second or two, is
+  not taken for a lock-up. **Settings → System Settings → CPU Quick Menu**
   turns it on for every Quick Menu press, for testing; the GPU Lock Test app
   (`tools/gpu-lock-test`, not in the image) locks up the GPU on purpose.
   Keys, and the blind A, Right, A close: [HOTKEYS.md](HOTKEYS.md#when-a-game-locks-up-the-graphics-the-cpu-quick-menu).
@@ -420,7 +483,11 @@ It also changes Nano:
   console is shut down or restarted starts again at the next boot.
 - **Settings lists:** a setting's name too long for its row wraps onto a second
   line, and a choice too wide for the side panel is drawn smaller to fit.
-  **System Information** shows the Thimsy release (Thimsy 1.0a).
+  **System Information** (Settings → System Settings, and the last row of
+  Quick Menu → Device) shows under System Software what the device runs: the
+  release, such as "Thimsy 1.0a test 40", the commit of this repository the
+  build was made from, such as "Commit 373a8f8", and the LineageOS version,
+  such as "LineageOS 21.0".
 - **Anbernic button:** opens the Quick Menu when it is released, on the home
   screen and over a running game (pressing it again, or B, goes back to the
   game). Over a game the game is paused while the Quick Menu is up, by default
@@ -429,8 +496,9 @@ It also changes Nano:
   button as it is printed there, such as Mode, Home or Menu, or Back where Back
   doubles as it ([HOTKEYS.md, Devices](HOTKEYS.md#devices)).
 - **Universal hotkeys:** in a game, hold the Anbernic button and press R1 to
-  save, L1 to load, R2 for fast forward, L2 for rewind, or hold it on its own
-  for 3 seconds to quit, in every emulator that can (**Gamepad Settings → Hotkeys** changes the buttons
+  save, L1 to load, R2 for fast forward, L2 for rewind, the left face button
+  for the next disc of a multi-disc game ([Multi-disc games](#multi-disc-games)),
+  or hold it on its own for 3 seconds to quit, in every emulator that can (**Gamepad Settings → Hotkeys** changes the buttons
   and lists what each emulator supports). [HOTKEYS.md](HOTKEYS.md) describes
   it; `mods/55-hotkeys.sh` installs the emulator profiles from `mods/hotkeys`.
 - **Power button:** held for 7 seconds, it shuts the console down, on every
@@ -621,10 +689,13 @@ It also changes Nano:
   scale them with sharp bilinear: each pixel stays sharp, with a one-pixel
   blend at its edges. It recognises bilinear, nearest and sharp bilinear
   scaling from 1.5 to 8 screen pixels per native pixel, steps a little softer
-  than one pixel included, follows resolution changes within a few frames, and
-  counts a repeated frame once, so 30 and 20 fps games lock as reliably as 60
-  fps ones. On an axis where it can't find the grid (a downsampled or high
-  resolution 3D picture, a 640-wide picture, interlaced video, a menu) it uses
+  than one pixel included, and bilinear and nearest from 1.1 to 1.5 (PS2 and
+  GameCube at native resolution, 512 or 640 wide, and 480-line pictures), which
+  it confirms from a few rows and columns of the picture itself. It follows
+  resolution changes within a few frames, and counts a repeated frame once, so
+  30 and 20 fps games lock as reliably as 60 fps ones. On an axis where it
+  can't find the grid (a downsampled or high resolution 3D picture, a smooth
+  3D picture with nothing sharp in it, bob-deinterlaced video, a menu) it uses
   plain bilinear, as an emulator does. A small native picture that Android
   itself enlarges is sharpened on its own pixels. With Sharpen Pixels off
   (`off`, the default) no detection runs at all, and
@@ -1014,6 +1085,14 @@ It also changes Nano:
 - **Storage access:** every emulator GammaOS ships is granted its storage
   permissions at boot and when it is installed, all-files access included for
   the ones that ask for it (Azahar, ARMSX2, Vita3K), so none of them prompts.
+  A game on a microSD card whose folders are spelled with other capitals
+  than Nano's (the card's `Roms/GameCube` for `ROMs/gamecube`) starts from
+  Nano too: Nano hands the emulator the game in the card's own spelling, and
+  Android's storage provider no longer refuses a game as "not a descendant" of
+  its folder when the two are spelled differently. Before, Dolphin said the
+  game "is an invalid GCM/ISO file" until its folder was picked in Dolphin,
+  and only Dolphin's own game list worked. No folder needs to be picked in
+  Dolphin or any other emulator.
 - **Background scraping:** a box-art scrape runs in its own small service
   (`gammaos-nano-scrape`), so it carries on while you browse, start a game and
   come back, from either Nano home. Circle closes the progress window and the
@@ -1039,6 +1118,17 @@ It also changes Nano:
   globe (returning to that screen) and either format changed there. A Wi-Fi
   connection still coming up gets up to 5 seconds before setup gives up on it.
   With Wi-Fi off, setup goes to the globe as before.
+- **Setup's Continue:** the microSD card step, Date and Time, the end of the
+  installing step, the end of the moves to the microSD card and the BIOS
+  step's report show Continue in the footer at the bottom, where the Wi-Fi
+  and globe pages show their buttons, with the Cube's A and B (or the
+  PlayStation glyphs, following Button Prompts); a tap on a hint presses that
+  button. A continues on each of them, and Start does too. There is no
+  Continue row: on the microSD card step and Date and Time, Left/Right or a
+  tap change the selected option, and on Date and Time's Time Zone they open
+  the globe. On the BIOS step's report B goes back to the BIOS list, to
+  install from another folder. The BIOS list itself keeps its Select Folder
+  and Skip buttons.
 - **Quick Menu Bluetooth:** choosing On keeps the chooser open on Pair Device,
   and the connected devices appear as the radio comes up; Off closes it.
 - **Kiosk Mode:** Start opens and closes Applications instead of the ES-DE
@@ -1286,6 +1376,35 @@ then the hotkeys (the universal chords and the emulator's own).
   core that would give RetroArch the map's names for MAME is kept in
   `tools/arcade-core-wrap` as an option; the image does not ship it.
 
+### Multi-disc games
+
+A game on several discs is listed once, as its `.m3u` playlist: **Group
+Multi-Disc (.m3u)** (on by default) hides the disc files the playlist names.
+
+- **Which disc:** starting an `.m3u` (or `.m3u8`) whose playlist names two or
+  more discs asks which disc to start, in every theme, with the disc played
+  last selected, so A goes straight on. A playlist that names one disc, or
+  none, starts as before. Quick Resume and the Recently Played
+  text list start the game without asking.
+- **RetroArch** (a core that opens `.m3u`, such as Beetle PSX HW, PCSX
+  ReARMed or Beetle Saturn) still gets the `.m3u`, so the game can change
+  disc. Nano writes RetroArch's disc index file beside it before the launch
+  (`<playlist name>.ldci`, with the chosen disc), and RetroArch's Change to
+  Last Used Disc, on as shipped, starts the core on that disc.
+- **Emulators that can't open `.m3u`** (Flycast, ARMSX2, the YabaSanshiro and
+  Opera cores, any emulator whose file types leave `.m3u` out) and every
+  standalone emulator get the chosen disc's own file. Nano remembers the
+  choice for the next launch.
+- **Next disc in a game:** Anbernic + the left face button (printed Y on the
+  RG Cube, by position, so ABXY Swap doesn't move it) changes to the next
+  disc; on the last disc it stays there. In RetroArch it opens the virtual
+  disc tray, picks the next disc and closes the tray (the Page Up and Page
+  Down keys Nano binds in `retroarch.cfg`). **Disc Swap Button** (Gamepad
+  Settings → Hotkeys) moves it to another face button or turns it off.
+  Standalone emulators show it as Not available under Emulator Support:
+  change discs from their own menus.
+  [HOTKEYS.md, Disc swap](HOTKEYS.md#disc-swap) has the details.
+
 ### Pack-in games
 
 The bundled ROM pack is replaced with one game per platform, each with an
@@ -1320,14 +1439,14 @@ system partition, and writes `out/RG_Cube_Thimsy_OS_v1.0.pac`
 - `THIMSY_RELEASE` names the build within its version, for example
   `THIMSY_RELEASE="test 40"` (with Docker, `-e THIMSY_RELEASE="test 40"`). It
   is stored as `ro.thimsy.release`, and with `SYSTEM_IMG` (1.4.4) Nano shows
-  it after the version ("Thimsy 1.0a test 40") at the end of Quick Menu >
-  Device and in System Information; on the 1.2 base it is only in `build.prop`
+  it after the version ("Thimsy 1.0a test 40") in System Information
+  (Settings, or Quick Menu > Device); on the 1.2 base it is only in `build.prop`
   (`getprop ro.thimsy.release`). Up to 40 letters, digits, dots, hyphens and
   underscores, in words split by single spaces; without it the build shows
   only the version.
 - The commit the build is made from is stored as `ro.thimsy.commit` (with
-  `-dirty` when tracked files have uncommitted changes), shown in Quick Menu >
-  Device with `SYSTEM_IMG` and only in `build.prop` on the 1.2 base.
+  `-dirty` when tracked files have uncommitted changes), shown in System
+  Information with `SYSTEM_IMG` and only in `build.prop` on the 1.2 base.
   `THIMSY_COMMIT` sets it instead; a checkout without git leaves it out.
 - The build puts the dock fix (External monitors, below) in the dtbo of both
   slots (`DTBO` and `DTBO_B`); `DOCK_FIX=1` is the default, and `DOCK_FIX=0`
@@ -1358,8 +1477,9 @@ system partition, and writes `out/RG_Cube_Thimsy_OS_v1.0.pac`
   1080p100, each offered only to a monitor whose EDID lists it
   (`REFRESH` and `REFRESH_SHA256` in `scripts/sprd_drm.py`). It has not run on
   an RG Cube yet: it is for the device test in refresh_matching_plan.md
-  (phase 2). Such a build is named `..._v1.0a_REFRESH.pac`, and Nano's Quick
-  Menu > Device shows "REFRESH" after the release. `REFRESH_MODES=0` keeps the
+  (phase 2). Such a build is named `..._v1.0a_REFRESH.pac`, and Nano's System
+  Information (Settings, or Quick Menu > Device) shows "REFRESH" after the
+  release. `REFRESH_MODES=0` keeps the
   release's module. Unset, the default, follows `REFRESH` (off). Nothing switches to these modes by itself yet; `cmd display
   gammaos-monitor-mode try 1920 1080 50` tries one.
 - `EDID_1440=0` (with `SYSTEM_IMG`) gives the DisplayPort driver's 2560x1440
@@ -1380,7 +1500,7 @@ system partition, and writes `out/RG_Cube_Thimsy_OS_v1.0.pac`
   yet. The dtbo must be byte for byte the image `prswap_sha256` pins
   (`5fd10900...`). The build is named
   `..._v1.0a_PRSWAP.pac`, so it never replaces the release's, and Nano's
-  Quick Menu > Device shows "PRSWAP" after the release. `PR_SWAP=0`, the
+  System Information shows "PRSWAP" after the release. `PR_SWAP=0`, the
   default, leaves it out.
 - `sudo` asks for its password once, at the start, and the build keeps it
   valid until it ends (it refreshes it every minute in the background). A
@@ -1523,8 +1643,12 @@ disk (Docker Desktop: Settings, Resources). Settings go with `-e`, before
 ```sh
 docker compose run --rm -e REFRESH_CORES=1 build
 docker compose run --rm build tests/run.sh all
-docker compose run --rm build bash                 # a shell in the build environment
+docker compose run --rm build installer/tests/run-all.sh   # the installer's tests
+docker compose run --rm build bash                         # a shell in the build environment
 ```
+
+- The image also has the installer's tools (Rust, Flutter and their Linux
+  libraries); [`installer/README.md`](installer/README.md) has its commands.
 
 - The `.pac` is written to `out/` in the checkout. Downloads and disk images
   stay in the Docker volume `thimsy-os-nano-work`, and
@@ -1700,6 +1824,76 @@ keeps `keys/`, `key.properties` and keystores out of git. To ship a build:
 4. Update the emulator table and the hakuX paragraph above, and the APK name
    in `tests/e2e/test_offline_mods.py`. Bump `THIMSY_BUILD` in
    `tools/hakux/build.sh` before the next patch set.
+
+### Dolphin from source
+
+`tools/dolphin` builds Dolphin's Android app in Docker, for arm64-v8a only.
+It is a test build: Thimsy still ships upstream's prebuilt Dolphin
+(`mods/added-apps.txt`).
+
+```sh
+docker compose run --rm dolphin
+```
+
+It checks out [Dolphin](https://github.com/dolphin-emu/dolphin) at the
+commit `tools/dolphin/build.sh` names (`c241bf33a`, master on 2026-12-01,
+135 commits after the shipped 2609-197), with its submodules but the
+Windows-only ones, and applies the patches in `tools/dolphin/patches`.
+Custom Vulkan drivers on Mali GPUs (`a8fc326a6`) are in both builds. The
+only patch is a build fix: Dolphin's CMake dropped a compile option when
+the source path starts with `/w`, as `/workspaces` does. The app's code is
+upstream's. The patch is applied without a commit, so the app's
+versionName stays `2609-332`, but the emulator's own version (About, logs)
+reads `2609-332-dirty`. The script copies Dolphin's `Data/Sys` into the
+app's assets before Gradle runs (Dolphin's CMake does it only while it
+configures, after Gradle has merged the assets on a clean checkout, so the
+first build, `thimsy1`, had no Sys folder and its GameCube games no fonts),
+and its check fails an APK without `assets/Sys`. Each run deletes the last
+run's files in `out/dolphin/` and writes:
+
+- `dolphin-<version>-<commit>-thimsy<N>-debug.apk`: Dolphin's own debug build
+  type. It installs as `org.dolphinemu.dolphinemu.debug` ("Dolphin Debug"),
+  beside the installed Dolphin, with its own data, so the two can be
+  compared. Its native code (the emulator) is optimised as the release's
+  is; Android runs a debug app's Java code less optimised, so its menus can
+  be a little slower. Gradle signs
+  it with its debug key, which stays in the work volume, never in git;
+- `...-source.tar.xz`: the source it was built from;
+- `...-build-manifest.json`: every source revision, the APK's package,
+  versions and signer, the tool versions and the output sha256s.
+
+Sources, Gradle's cache and the native build stay in `work/dolphin` (the
+`thimsy-os-nano-work` volume). `THIMSY_JOBS` (12) and `THIMSY_LINK_JOBS` (2)
+cap the native build's jobs.
+
+To build a Dolphin to ship instead:
+
+1. Put the fixes in `tools/dolphin/patches` and list them in `series`, as for
+   hakuX (each one upstream commit, or `thimsy:` for Thimsy's own). Bump
+   `THIMSY_BUILD` in `tools/dolphin/build.sh` with each new patch set.
+2. Build the release variant (`org.dolphinemu.dolphinemu`):
+   `docker compose run --rm -e VARIANT=release dolphin`. It writes an
+   unsigned APK and a copy signed with a throwaway key. With
+   `-e KEY_PROPERTIES=keys/<file>` it signs with that key instead (keep it
+   outside `tools/dolphin`). The installed Dolphin is signed with Dolphin's
+   own key, so an APK with Thimsy's key does not update it in place: it has
+   to be uninstalled first, which deletes its data.
+3. Mirror the APK with its `-source.tar.xz` and `-build-manifest.json`, and
+   update Dolphin's line in `mods/added-apps.txt` and
+   `tests/unit/test_dolphin.py`. Check the new build first: it must have
+   upstream `a8fc326a6` (custom drivers on Mali), the driver folder
+   `files/GPUDrivers/Extracted`, and the `Config/GFX.ini` `[Settings]
+   DriverLibName` and `Config/Dolphin.ini` `[Core] GFXBackend` settings that
+   `mods/45-dolphin-malisx2.sh` writes. Then add `"<full commit>":
+   "<version>"` to `DOLPHIN_MALI_DRIVERS` in `tests/unit/test_data_lint.py`,
+   and change the version in Dolphin's Emulators table row
+   (`| <version> (development build) |`) and in the sentence "The <version>
+   build Thimsy ships has it" in this README. The lint fails for a Dolphin
+   commit not listed there, and checks both README strings.
+
+The source tarball does not build again by itself yet: Dolphin takes its
+version from git, and the tarball has no `.git`. It carries
+`DOLPHIN_VERSION` (what git said) for the patch that will read it.
 
 ### Tests
 
@@ -2253,15 +2447,51 @@ screen. Main Screen and Controller Focus (below) change that.
 - **Where apps open:** on the monitor, or on the Cube's screen while a game
   runs on the monitor. An app's options in Applications offer **Open on
   Monitor** and **Open on Built-in Screen**, and Nano remembers the choice for
-  that app (Search opens it there too). The Quick Menu moves a running app to
-  the other screen when nothing is open there, without restarting it (from
-  the home Nano starts at boot, an app moving to the monitor starts again).
+  that app (Search opens it there too).
+- **Moving an app to the other screen:** Quick Menu > **Move to Other
+  Screen** moves the app in front on the main screen to the other screen, and
+  Quick Menu > Second Screen App > **Move to Main Screen** moves the other
+  screen's app to the main screen. Android moves the app as it is: it keeps
+  running, with its page, its place and its sign-ins. The new screen's size
+  is a change like a rotation: an app that doesn't handle it is recreated
+  with its saved state, as after a rotation.
+  If the screen it goes to has an app, the two swap. The app on the main
+  screen gets the controller; the app on the other screen is for touch. It
+  works with either screen as main screen. Games stay on the main screen:
+  over a game both rows say "Games stay on the main screen" (Main Screen,
+  below, moves a game with its screen). A game on the Cube's screen can
+  still come to the main screen. There is no button chord for it (Anbernic
+  + left is the Disc Swap Button). If Android refuses a move, Nano says why:
+  "Games stay on the main screen", "Nothing to move", "This app can't change
+  screens", "Close the game's second screen first" (an emulator's second
+  screen is there), or "Wait a moment, then try again" (the screens are
+  being arranged, or Keep This Main Screen? or Keep This Resolution? is
+  open).
+  The first app you open after a restart (from the home Nano starts at
+  boot) can't be moved as it is: with the other screen free it starts again
+  there, and with an app on the other screen Nano says "Close the other
+  screen's app first". From that boot home itself (rather than the menu over
+  an app), Move to Main Screen still starts the app again on the main
+  screen, as before.
 - **Who gets the controller:** the main screen (the monitor by default). The
+  game on the main screen holds the controller for as long as it runs:
+  nothing done on the other screen takes it, not even for a moment. A touch
+  there, an app opening or closing there, or a popup there only changes that
+  screen's own focus; the controller's buttons and sticks (Back included) go
+  to the main screen's game whichever screen you touched last. Only a new
+  app on the main screen, a change of the main screen (Main Screen, below)
+  or Controller Focus moves it. Outside Dual Screen (the Cube's screen
+  alone, Mirror, Docked) Android's own rules apply, unchanged. The
   other screen is for touch: its app has its own focus and its keyboard shows
   there, so you can use a browser there while the game keeps every button
-  press. To use that app with the controller, move it to the main screen
-  (Quick Menu > Second Screen App > Move to Main Screen), or use Controller
-  Focus (below). Anbernic + the **Switch Screen Button** (Hotkeys, the top
+  press. To use that app with the controller while the game runs, use
+  Controller Focus (below): Move to Main Screen is for the home or an app
+  on the main screen, not a game (Quick Menu > Second Screen App > Move to
+  Main Screen; the two apps swap). A USB or Bluetooth keyboard counts as the controller for
+  now: its keys go to the main screen's game too, so type into the other
+  screen's app with the on-screen keyboard. A button pressed while the main
+  screen's game is starting waits for it, and touches on the other screen
+  wait behind that press (at most about 5 seconds). Anbernic + the **Switch Screen Button** (Hotkeys, the top
   button by default) is kept for Swap Screens: for now the main screen only
   glows at its edges, and Nano's menus say "Swap Screens comes later". Main
   Screen (below) swaps the screens from the menu.

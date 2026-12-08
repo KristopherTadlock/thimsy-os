@@ -495,16 +495,16 @@ follow-up, not part of the first version.
 | A single odd frame (flash, explosion, notification) | One bad distinct frame never unlocks (2 of 3 are needed). |
 | Interlaced, **bob** | Consecutive fields disagree by ½ cycle, so no lock forms. A lock held when bob starts drops under the 2-of-3 rule. The bob detector then forces vertical unlocked for 1 s after the alternation stops. Horizontal stays locked. |
 | Interlaced, **blend** | Two half-offset fields are averaged, giving events at period `s/2` (for example 540/480 = 1.125 < `s_min`). Vertical is unstable, so bilinear. If `s/2 ≥ 1.5` on a large display, it is a real 480-line grid and locks only if coherent. |
-| Interlaced, **weave** | Full-height frame. The grid period is 1.125, so vertical is bilinear. Combing is reproduced as it is. |
+| Interlaced, **weave** | Full-height frame. The grid period is 1.125: found by the exact fit of the raw lines (§16) when the frame has sharp rows. Combing is reproduced as it is. |
 | Downsampled (1280 × 960 shown at 720 × 720) | `s < 1` gives no candidate, so bilinear on both axes. |
 | Small native buffer enlarged by SurfaceFlinger (§4.1 setup C, for example 320 × 240 shown at 720 × 540) | The texel baseline (§4.2) gives sharp bilinear on the texels from the first frame. A coarser grid detected inside the buffer takes over while it is locked. |
 | SurfaceView sized to the picture (§4.1 setup B) | The span is the whole buffer. Detection works as for setup A. |
 | Dark game content at one edge of the viewport | The mirrored span (§6.3 step 1) restores the centred viewport. The span union covers the rest once the edge lights up. |
 | Solid non-black bars (a grey or coloured clear colour) | Uniform indices that match the buffer edge count as bars (§6.3 step 1). |
 | Off-centre viewport (DS screens side by side, a custom RetroArch viewport) | The mirrored span fails to lock, and the measured span is used. |
-| Higher internal resolution (PS1 at 2×, then fitted to 720 × 540) | No grid with `s ≥ 1.5`, so bilinear. The content really is high resolution. |
+| Higher internal resolution (PS1 at 2×, then fitted to 720 × 540) | No grid with `s ≥ 1.1`, so bilinear. The content really is high resolution. |
 | Large flat blocks, or a solid-colour frame | No evidence, so the current lock is held. Blocky frames keep the finer locked grid (§6.4). |
-| 1 < s < 1.5 (640 → 720, 512 → 720) | Not locked in the first version: bilinear. At these scales the grid frequency is above Nyquist, and aliasing makes it ambiguous with a coarser grid. See §13. |
+| 1.1 ≤ s < 1.5 (640 → 720, 512 → 720, 480 lines → 540) | Locked only through the exact fit of the raw lines (§16): the grid frequency is above Nyquist, so the comb finds it through its mirror and can't confirm it. Smooth content (3D with nothing sharp) fits any fine grid and stays bilinear. Under 1.1, bilinear. |
 | Mixed resolutions in one frame (SNES hi-res lines) | The finer-grid rejection (§6.3 step 8) marks the axis unstable instead of locking it coarse. |
 | RetroArch's menu, notifications, bezel overlays in the same window | Off-grid events lower coherence. A full-screen menu unlocks the axes (bilinear, as today). Small notifications may be rebuilt through the grid for their duration. Bezel art that fills the bars makes the whole window the span and usually prevents a lock. |
 | Emulator with a half-pixel offset or a fractional viewport | The origin comes from the measured phase (§6.3 step 7), not the span edge. |
@@ -636,9 +636,10 @@ This repo:
 
 ## 13. Risks and open points
 
-- **1 < s < 1.5 is not reconstructed in the first version** (for example 640 or 512 native
-  pixels shown at 720). These get bilinear, as today. They could be added later with
-  aliased-frequency detection plus an exact banded solve, if it proves reliable.
+- **1.1 ≤ s < 1.5 is found through the exact fit (§16)**, tuned on three Cube captures (PS2
+  through ARMSX2 at native resolution, PS1 480i through SwanStation, the same at 2x) and synthetic
+  frames. The margin on soft rows is thin (a PS2 frame's true 448 rows score 12 on the spacing
+  test, the fine grids its soft rows also fit 10): a frame between them stays unlocked.
 - **The thresholds need tuning on real captures.** The synthetic tests catch logic errors.
   Real emulators add their own colour processing, overlays and frame pacing.
 - **Async readback on this Skia/GPU driver.** If `asyncRescaleAndReadPixels` is slow or not
@@ -717,3 +718,86 @@ applied to knots; a prior for common native sizes would be needed.
 
 **Not yet done**: an AOSP build and a test on the Cube. Nothing was compiled for Android; the
 host tests (`ThimsyPixelGrid_test.cpp`, `tests/fixtures/pixel_grid/crop_scale_test.cpp`) pass.
+
+## 16. Grids under 1.5 texels per pixel (2026-12-06)
+
+The first device tests on build 47 showed PS2 (ARMSX2 at native resolution: 512 wide, 448 lines,
+on 720 x 540, 1.406 x 1.205) and GameCube (640 wide, 1.125) never locking, and a PS1 480i game
+(SwanStation, 368 x 480) locking only horizontally. The owner asked for the grids under 1.5 texels
+per pixel (the follow-up of §13).
+
+**Why the profiles can't do it.** Under 2 texels per pixel a bilinear knot's two texels overlap the
+next knot's, and under 1.5 every texel holds parts of two events: no texel is empty for the true
+grid, so the split check (§6.3) has nothing to test, and coherence normalised for isolated events
+reads over 1. The comb still finds the frequency, through its mirror `1 - f` (a period of 3.46
+texels for 1.406, 9 for 1.125); weaker mirror peaks (5% of the energy, against 15%) are taken too,
+as fine candidates only.
+
+**The exact fit.** Pass A can also copy 8 raw lines per axis (rows 4 to 19 of its readback),
+when the tracker asks for them (below). A candidate is fitted to their channel average exactly:
+least squares of the native values (a tridiagonal system for bilinear, cell means for nearest), its
+origin searched over a period then refined by a parabola (nearest: the middle of the range its steps
+allow, `fitEdges`, as its range can be 1/32 texel), its spacing and origin measured from the
+origins that fit best in up to 4 windows across the span (their drift is the spacing's error), and
+the worst quarter of the lines left out (overlays). It is taken with a residual under 1/255
+per degree of freedom, half a pixel off fitting 10 times worse, and a spacing a pixel off over the
+span 11 times worse. The last two refuse smooth content, which fits any fine grid. Real captures:
+PS2 512 columns and 448 rows (498 over its 600-line span) lock, the 448 rows at 0.20/255, 14 and 12
+(the fine grids its soft rows also fit 10 at most); PS1 480 lines lock; the PS1 at 2x and the soft
+fits of smooth rows are refused.
+
+Rules around it. The coarse stage is build 47's estimator, unchanged, from 1.5 texels per pixel up;
+the fine grids are tried only on a frame where it found no grid: the grids it points to (a finer
+grid through a coarse grid's events, or the grid a coarse one is the alias of when the coarse one
+has energy where it predicts none), and, when it had no coarse candidate at all, the 3 strongest
+mirror peaks. The coarsest the fit takes (in either model, as a bilinear frame's steps are coherent
+too) is the grid. A coarse grid that fails only on its deficit (a soft frame, not an alias) is never
+swapped for its fine alias (a soft 160-wide picture's 1.29 alias fits trivially, its one-texel
+cells). Each candidate is screened first on 2 lines over 96 texels (of three windows across the
+span, the one where the lines have the most detail): its residual within 3/255 and half a pixel
+off 3 times worse, which smooth content fails; 2 full fits run a frame at most. A held fine lock is
+checked on its own origin on 4 lines (smooth frames hold it, detail it can't explain drops it, a
+decisive misfit is against it); a frame that fits it only half a pixel off (bob's other field, or a
+coarse picture whose pixels line up with every other one: 240 lines after a 480-line lock) doesn't
+hold it, but gives the bob detector its phase. Refinement to a finer grid under 1.5 needs the fit
+too.
+
+**Cost.** The owner's rule: no performance given up, and it must suit an H700 (4 Cortex-A53, Mali
+G31 MP2). The fine grids are tried on 3 frames, then one in 8, then, after 10 tries that found
+none, one in 32; only a frame that has the raw lines tries, and Pass A draws and reads them only
+when the tracker asks (`wantsLines`: a fine lock, or a try due), so a coarse game reads its 4 rows
+as before. The spectrum is computed once per event kind as before, its mirror band read only when
+the coarse stage fails. Per frame on a desktop host, both axes (240-frame sequences): a coarse
+320 x 224 lock 0.11 ms (build 47 0.11 to 0.16); smooth 3D 4.0 (4.1 to 4.5); a 2x PS2 picture 0.86
+(0.94); a 512 x 448 or 640 x 480 game 0.3 once locked (build 47 spent 1.0 to 1.4 failing to find
+it). A fine acquisition takes about 4 ms per axis, once. The first version of this section cost 77
+ms a frame on smooth 3D and 67 ms on one PS2 axis: full fits on every frame, two more spectrum
+scans and a 56-fit hold check.
+
+**Pass B.** Under 2 texels per pixel a knot's segments often hold one texel centre each, so the
+two-tap extrapolation has nothing to extrapolate from (it falls back to the nearest texel). Every
+grid build 47 locked keeps its Pass B exactly (one pass, at most two taps per axis). When an axis
+is bilinear under 1.5, both axes' taps come from tables instead, in one pass: each native pixel from
+the fewest contiguous texels whose weights rebuild it exactly from a frame scaled from the grid
+(`exactTaps`: 3 from 1.25 texels per pixel, 4 at 1.2, 5 at 1.125, 6 at 1.1; of the windows that
+can, the one whose weights' sizes add up least, which bounds what 8-bit rounding becomes), the same
+count along the axis (a uniform, so neighbouring pixels never take different branches). A PS2
+frame's 512 x 448 reads 3 x 4 texels a pixel plus 4 table texels. Each axis's table is an `n x 2`
+RGBA F16 image built on the CPU when the lock changes (`axisTaps`, `packTaps`; the first texel
+split as 64 * hi + lo, as half precision is exact to 2048 only; Skia's GPU backends have no F32
+texture; an interior pixel's taps are solved once per position of its centre in its texel, so a
+table takes 0.1 to 0.3 ms on a desktop host), and the result is divided by the stored weights'
+sums. On synthetic 8-bit frames every grid is rebuilt within 3/255, and within 4/255 under 1.2 on
+both axes (the exact taps add up to 3.3 per axis there). The first version of this section used
+13 least-squares taps in two passes with an F16 intermediate image, for every grid.
+
+**Device findings on build 47 noted for later** (not changed here): a lock churns on fades
+(Sonic 2, WonderSwan Color: 84 changes in 20 s), each unlocked frame drawn plain bilinear; a coarse
+picture keeps a finer lock made on an earlier screen (Atari Lynx locked 320 x 262 at 2.25 for its
+160 x 102 at 4.5), which feeds a custom preset twice the native size; WonderSwan locked 448 at
+1.607 for its first seconds.
+
+**Not yet done**: an AOSP build, the SkSL check (`verify_sksl.py`, needs skia-python) and a test
+on the Cube. Nothing was compiled for Android; the host tests pass (`ThimsyPixelGrid_test.cpp`,
+84 tests, and `dump_reference.cpp` builds and writes all five cases: build 47's Pass B for the
+coarse ones, the tables for a fine one and a fine-by-coarse one).

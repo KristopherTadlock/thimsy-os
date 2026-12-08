@@ -1,7 +1,7 @@
 # Thimsy universal installer
 
 Date: 2026-11-12
-Status: research complete, design proposed, nothing implemented
+Status: 0.1.0 test 1 implemented for the RG Cube (see section 17)
 Home: this repository (`KristopherTadlock/thimsy-os`), under `installer/`
 
 The goal is one app, for Windows, macOS, Linux (Flatpak, plus AppImage) and
@@ -13,7 +13,9 @@ Android, that:
    **Light**, **Medium** or **Heavy** profile, on the user's machine;
 4. walks the user through unlocking the bootloader (what the request calls
    "jailbreaking") and putting the device into its flashing mode;
-5. flashes it over USB, or writes a microSD card, and checks the first boot.
+5. flashes it over USB, or writes a microSD card, and checks the first boot;
+6. prepares the handheld's storage, microSD game cards and USB drives, for
+   Android and Linux devices (section 7.3).
 
 The installer lives in this repository, next to the build scripts it replaces.
 The device catalog, the profile definitions, the Android patch export and the
@@ -36,10 +38,15 @@ installer are all versioned and released together.
 | Recipes | **Declarative YAML** device recipes in the spirit of UBports' `installer-configs`, with a fixed set of typed actions. Catalog updates can't run code |
 | Unlock | Only routes the vendor or upstream documents. Thimsy never ships or automates signature bypasses, BootROM exploits or leaked keys. A device whose only route needs one of those is **guided** (the user follows upstream's own instructions) or unsupported |
 | Update trust | **minisign**-signed release manifests with an expiry, a monotonic version and two embedded public keys. Move to TUF (`tough`) if signing ever grows past one maintainer |
+| Thimsy builds | Each build ships as a **Thimsy package**, a tar whose `pack.json` describes it. The installer accepts any well-formed package for the selected device and official firmware; nothing pins a build, and packages are unsigned (section 10.1) |
 | Linux packaging | Flatpak (`--device=usb`, USB portal when available) plus an AppImage that can install udev rules |
 | Android | Runs on a **second** phone or tablet acting as USB OTG host. Distributed on GitHub, F-Droid and Obtainium, not Play |
 | First device | **RG Cube** (Thimsy already builds for it), flashed by bundled `spd_dump` on Windows and Linux |
 | One app | **The whole process stays inside the installer.** Flashing tools run hidden in the background: bundled `fastboot`, `qdl` and `spd_dump` on every desktop, and SP Flash Tool's console mode (fetched on first use) for MediaTek. No vendor GUI tools, no protocol reimplementation, no Wine. The few exceptions are listed in section 8.6 |
+| Two journeys | **First-time** users unlock, then do a fresh install (erases the device). **Returning** users (already unlocked) skip unlocking and choose *Update* (keeps data, only Thimsy's partitions) or *Reinstall* |
+| Storage | **Prepare storage** is a first-class job beside the firmware install (owner, 2026-11-25), for Android and Linux devices. Same flow: pick the device, pick the card or USB drive under the same disk-safety rules, pick the contents, write, verify. It formats and lays out a card, adds the profile's pack-ins, copies the user's ROMs and BIOS from the PC, or updates an existing card without formatting (section 7.3) |
+| Languages | The app and every engine message in English plus Thimsy's 21 languages (ar da de el es fi fr he it ja ko nb nl pl pt ru sv th tr zh-cn zh-tw), right-to-left for Arabic and Hebrew |
+| Disk space | Checked before anything is downloaded (`space`), with a prompt when it doesn't fit; the system image streams into the firmware without being unpacked to disk; scratch files are deleted as soon as they're used; optional delete-downloads-after-use; a clean-up step at the end |
 | First fully automated family | **fastboot devices** (MediaTek: Retroid Pocket 4 Pro, AYANEO Pocket Micro, KT-R1, ZPG A1). Their unlock is vendor-standard `fastboot flashing unlock` with an on-device confirmation |
 
 ---
@@ -401,6 +408,18 @@ action the installed app version doesn't know (the schema carries a
 | `adb:` | `wait`, `getprop`, `reboot`, `push`, `install`, `pull` (backup) |
 | `sdcard:` | `select_card`, `write_image`, `verify` |
 
+`linux_handheld_plan.md` (on the `nano-144` branch) §8.3 extends the `sdcard:`
+actions for disk-image packages rather than replacing them: `disk_image`
+(`write_image` with a bmap), `require_card` (with `select_card`), and new
+`fat_write`, `fat_template` and `fat_copy` actions that edit the card's boot
+FAT. Their final names are settled with this design.
+
+Prepare storage (section 7.3) adds more `sdcard:` actions, all **proposed**,
+on the same closed-set rule: `format`, `layout`, `copy_packins`,
+`import_roms`, `import_bios` and `repair`. It shares `select_card`,
+`require_card` and `verify` with the image writer. Section 7.3 lists what
+each one does.
+
 ### 4.3 Support levels
 
 Support is recorded per (device, accepted firmware hash, host OS). A
@@ -498,6 +517,14 @@ docs/installer/
   catalog-ci.yml           schema check, URL and hash liveness, check_vintf per device
   release.yml              packaging, manifest signing (manual approval)
 ```
+
+The `sdcard/` crate may be built first by `linux_handheld_plan.md` Phase 4
+(its §8.5), ahead of `multi_device_plan.md` Phase 5, which owns the SdCard
+backend. Whichever comes first builds the one writer for both, in this crate;
+the order is that plan's decision 7 (its §4.5). The actions it adds are listed
+under 4.2. The Prepare storage job (section 7.3) uses the same crate: its
+drive list, drive rules, elevation and capacity probe, plus a formatter and a
+copier *(proposed)*.
 
 `scripts/build.sh` stays as the reference until the engine's output matches
 it byte for byte on the RG Cube (or differs only in documented ways). After
@@ -682,9 +709,144 @@ doesn't settle redistribution.
     - Save the recovery card: original firmware location, restore steps,
       device mode combos.
 
+### 7.1 First install or update
+
+Right after the profile, the app asks whether the device has had custom
+firmware before:
+
+| | First time | Already unlocked |
+|---|---|---|
+| Unlock step | Shown (the device's own route) | Skipped |
+| Install mode | Fresh install: every flashable partition, data erased, NV/calibration backed up and never written | **Update** (default): only the partitions Thimsy changes, data kept, when the device already runs a compatible GammaOS/Thimsy build; or **Reinstall** (fresh install) |
+
+### 7.2 Disk space
+
+Before the build starts, the app runs `space` and shows what's needed and
+what's free on the chosen drive; it won't start a build that doesn't fit and
+offers another folder instead. For the RG Cube the build needs about 13 GB
+(4.8 GB of downloads + the 7.7 GB working image); flashing needs about the
+image size again for the unpacked partitions, which are deleted after
+flashing. The system image is streamed straight into the firmware, never
+unpacked to disk. "Delete downloads once used" removes each download after its
+last use; the Done screen offers to delete downloads, scratch files and the
+image (the NV backup is kept unless the user insists).
+
 A **Recovery** entry is always on the start screen. It detects the device's
 current mode, shows the device's restore procedure and finds the kept source
 firmware.
+
+### 7.3 Prepare storage
+
+Owner requirement, 2026-11-25: the installer writes storage devices (microSD
+game cards and USB drives) as a **first-class job**, not an extra step of the
+firmware install. It works for Android and Linux devices. It has its own entry
+on the start screen, next to the install and **Recovery**, and the Done screen
+of a firmware install offers it too *(proposed)*.
+
+It uses the same flow as a firmware install:
+
+```
+┌ Thimsy Installer: Prepare storage ────────────────────────────┐
+│ 1 Device  2 Drive  3 Contents  4 Write  5 Verify              │
+└───────────────────────────────────────────────────────────────┘
+```
+
+1. **Device.** The same grid as the install's step 1, Android and Linux
+   devices alike. The device and the package profile chosen here decide the
+   system folders and the pack-ins.
+2. **Drive.** A live list of cards and USB drives, under the same disk-safety
+   rules as the raw image writer (below). The user confirms model, size and
+   current volume labels.
+3. **Contents.** Any of the four parts below. Parts 1 and 4 exclude each
+   other: a new card is formatted, an existing one is updated.
+4. **Write.** One review screen (drive, what is erased or kept, what is
+   copied, the space needed and free), then the job runs. There is no unlock
+   and no flashing mode.
+5. **Verify.** Everything written is read back and checked (below). Then
+   the drive is ejected.
+
+**Sources of truth.** The installer does not define the card. It writes what
+these say:
+
+| What | Where |
+|---|---|
+| The card contract: layout, identity, filesystem | `linux_handheld_plan.md` §7 (in `thimsy-os-nano`, on the `nano-144` branch): layout §7.2, identity and `emulator_config/card.json` §7.7, filesystem §7.8 |
+| Systems: ROMs folder names, extensions | `thimsy-os-nano/mods/nano-systems.txt` and `esde-emulators.txt` |
+| Pack-ins: games, licenses, art, gamelists | `thimsy-os-nano/mods/bundled-roms.txt`, `rom-licenses/`, `pack-in-media.txt`, `pack-in-art/` |
+| BIOS: names, sizes, hashes, recognition rules | `thimsy-os-nano/BIOS.md`. The hash table itself is Nano's `NanoBiosCatalog.cpp` (in `patches/thimsy/0001-thimsy.patch`), not a `mods/` list yet |
+
+The catalog carries these as generated data (`tools/gen-profiles`, section
+5.1), never as code *(proposed)*.
+
+**What it can write.**
+
+1. **Format and lay out.** For a new or blank drive:
+   - GPT, with one data partition typed **Microsoft basic data**
+     (`EBD0A0A2-B9E5-4433-87C0-68B6B72699C7`). Android's vold mounts that type
+     and Linux does too (`linux_handheld_plan.md` §8.2).
+   - **exFAT**, with a **non-zero serial**. The volume id is the card's
+     identity (§7.7), so the serial is random and never zero.
+   - The card contract's folders: `ES-DE/`, `ROMs/<system>/` for each system,
+     `emulator_config/` and `bios/`. Which systems get a folder is open
+     decision 12.
+   - The drive is checked with the image writer's capacity probe before it
+     is formatted (`linux_handheld_plan.md` §8.5, write order step 2), so a
+     counterfeit card fails with `drive_fake_capacity` before anything is
+     copied.
+2. **Pack-ins.** The chosen package profile's pack-in games, each with its
+   license file beside it, their art in `ES-DE/downloaded_media/<system>/`
+   and their gamelists in `ES-DE/gamelists/<system>/gamelist.xml`. Section
+   3.3 lists them per profile.
+3. **The user's ROMs and BIOS.** The user picks folders on the PC.
+   - ROMs are sorted into `ROMs/<system>/` by the systems list's folder names
+     and extensions. Files it can't place are reported, not guessed (open
+     decision 15).
+   - BIOS files are checked by hash, as `BIOS.md` describes (size, then SHA-1
+     or MD5; arcade and MAME zips by their members). Only recognised files are
+     copied; the report says installed, already there, different file kept,
+     not recognised. Nothing is overwritten. Where they go is open decision
+     16.
+   - Thimsy never ships or downloads BIOS files; this copies the user's own.
+   - Works on a new card (after part 1) and on an existing one (with part 4).
+4. **Update an existing card.** Non-destructive: it **never formats**. It
+   repairs the layout (creates missing contract folders, never deletes or
+   moves anything) and adds or refreshes the profile's pack-ins. A pack-in
+   file the user changed is kept. How the installer tells its own files from
+   the user's is open decision 14.
+
+**Drive rules.** The same as the raw image writer, in the same `sdcard/`
+crate (`linux_handheld_plan.md` §8.5 "Which drives are offered"): system disks
+are never offered; USB fixed disks, large disks and disks holding NTFS, APFS,
+HFS+, ext4 or BitLocker need a typed confirmation; read-only drives are shown
+disabled; the approval is bound to the drive's fingerprint, and the process
+holding the handle re-checks it before the first write (`drive_changed`).
+Formatting runs through the same elevated broker (one UAC, authorization or
+polkit prompt). An update writes through the mounted filesystem and needs no
+elevation *(guess)*. An update refuses an exFAT volume marked dirty and says
+to check it first *(guess: the rule `linux_handheld_plan.md` §7.3 sets for the
+handheld)*.
+
+**Verify.** After a format: the partition table, the partition type, the
+exFAT boot sector and serial, and the folder tree are read back uncached.
+After a copy: every file written is read back and compared by size and
+sha256. Writes go to a temporary name, `fsync`, rename, `fsync` the directory
+(§7.8). Verification is on by default, as for images.
+
+**In the engine** *(proposed, names settled with section 4.2)*:
+
+| Piece | What |
+|---|---|
+| Job | A storage job in the same journal as a build (`jobs/`, `job.json`), resumable after a cut-short copy |
+| `sdcard:format` | `{ table: gpt, type: basic_data, fs: exfat, serial: random }` |
+| `sdcard:layout` | Create the contract's folders for the device's systems; never delete |
+| `sdcard:copy_packins` | `{ profile }`: games, license files, art, gamelists |
+| `sdcard:import_roms`, `sdcard:import_bios` | `{ from }`: the user's folders, sorted and hash-checked |
+| `sdcard:repair` | Layout and pack-ins on an existing card; never formats |
+| Protocol | `storage --drive PATH --fingerprint FP --mode new\|update`; stages `check`, `unmount`, `elevate`, `probe`, `format`, `layout`, `copy`, `verify`, `eject`; errors as the image writer's (`drive_changed`, `drive_protected`, `drive_too_small`, `drive_busy`, `drive_fake_capacity`, `elevation_declined`, `write_failed`, `verify_failed`) |
+| Catalog | Each profile file gains `pack_ins:` (ids from `bundled-roms.txt`); the catalog gains a generated `systems:` list (folder, extensions) and a generated `bios:` list (size, hash, file name) |
+| Package | Pack-ins reach the installer as a package; new `pack.json` operations for it (section 10.1). Open decision 13 |
+
+The game card step in `linux_handheld_plan.md` §8.4 is this job.
 
 ---
 
@@ -946,6 +1108,104 @@ does too, except MediaTek on macOS.
   stage timings, USB events and error codes. It holds no personal files,
   account data or serial numbers unless the user includes them.
 
+### 10.1 Thimsy packages: the manifest is in the package
+
+A Thimsy build reaches the installer as a **package**: an uncompressed tar of
+`pack.json`, the shared system image (zstd) and the device's patches against
+its official firmware (bsdiff), written by `installer/tools/make-thimsy-build.sh`
+(`dev pack`, then `dev bundle`). `pack.json` is the package's manifest:
+
+| Field | Meaning |
+|---|---|
+| `format` | Manifest format, `1`. Missing means 1 (packages made before 0.1.0 test 18, such as Thimsy 1.0a test 30's) |
+| `device` | Catalog device id (`anbernic-rg-cube`). Optional |
+| `profile` | `light`, `medium` or `heavy`. Optional |
+| `release` | The Thimsy release, e.g. `Thimsy 1.0a test 30`. Optional; shown in the log and kept in `job.json` |
+| `min_installer` | The oldest installer that can use the package (format below). Optional; `dev pack` writes `0.1.0-test20` |
+| `system`, `artifacts` | Each member's `id`, `file`, `size` and `sha256` (and, for the system image, its unpacked `size` and `sha256`) |
+| `build` | The steps, from the fixed typed set: `lp_grow`, `lp_write`, `lp_delta`, `pac_delta`, `pac_set_info`, `pac_fix_crc` |
+| `source_sha256` | The official firmware container the steps start from |
+| `reference_sha256` | The firmware the steps must produce |
+
+**`min_installer` format.** `MAJOR.MINOR.PATCH`, or `MAJOR.MINOR.PATCH-testN`
+for test N of that version (`0.1.0-test18`). Ordered by number, a test
+before its release, test N before test N+1: `0.1.0-test18` < `0.1.0-test19`
+< `0.1.0` < `0.1.1-test1`. The installer compares it with its own
+`INSTALLER_VERSION` (`installer/engine/crates/thimsy-engine/src/lib.rs`),
+which every test release raises.
+
+**What the catalog keeps.** What rarely changes: devices, the official
+firmware with its download addresses and pinned hashes, profiles, flashing
+recipes, and per device and profile where the latest package is published
+(`packages:`: file name, download address, an approximate size for the free
+space check, a note). No build steps, member hashes or expected output.
+
+**Use a file I already downloaded.** The user picks the package's `.tar`,
+under any name, or its `.tar.001`, `.tar.002`, ... parts; picking one
+part is enough when the others are in the same folder (a missing part is
+named). That's all they need to pick: the official firmware is then downloaded from its
+upstream release (or taken from the cache, or from the unpacked `.pac` or
+its 7z parts if those are picked too). Every picked file that isn't the
+official firmware is taken for the package, and a package that was picked
+never comes from anywhere else: if it isn't usable, the build stops and
+says why; it never falls back to downloading.
+
+**Acceptance.** The installer opens the package (picked, found in an import
+folder or next to the app, or downloaded), and refuses it with
+`bad_package` and the reason unless:
+
+1. it is a tar with a `pack.json` that is valid JSON;
+2. its `format` is 1 (a higher one, or a `min_installer` newer than this
+   installer, says a newer installer is needed);
+3. it matches the format-1 schema exactly: unknown fields and unknown steps
+   are refused, every sha256 is 64 lowercase hex digits, every file name is
+   plain, every step names a member the package has, and every patch step
+   carries its `in_sha256` and `out_sha256`;
+4. `device` and `profile`, when present, are the selected ones;
+5. `source_sha256` is the catalog's sha256 of the selected device's official
+   firmware;
+6. every member it lists is in the tar.
+
+Then every member's size and sha256 are checked (`hash_mismatch` when one
+differs: "damaged, download it again", or for a download "damaged, try
+again", deleting it). All of this happens before the official firmware is
+downloaded. The steps then run, each patch checking the firmware bytes it is
+applied to and the bytes it produces, and the finished image must have
+`reference_sha256` before it can be prepared or flashed (`job.json` records
+it; `flash` refuses a job without it).
+
+**Trust.** Packages are **unsigned**, by decision: anyone can make one, and
+the installer takes it on its manifest. What that protects and what it
+doesn't:
+
+- A package can only describe a build. The steps are a closed set of typed
+  operations on the user's own official firmware; nothing in a package runs.
+- A damaged or incomplete package (a cut-short download, a bad disk) is
+  caught by the member hashes before anything is built.
+- A package made for other firmware or another device is refused, and a
+  patch can't be applied to bytes it wasn't made for.
+- The result is checked against the manifest's `reference_sha256`, so the
+  image flashed is exactly the one the package's maker built and tested.
+- The same flash-time protections hold for any package: the device's
+  partition table is checked before the first write, NV and calibration are
+  never written, an update needs a matching base.
+- Not protected: a package made in bad faith is internally consistent, so
+  the installer will build and flash it. Users should take packages only
+  from the Thimsy release page (where `SHA256SUMS` lists them) or the
+  catalog's download, as they would firmware. Signing packages (minisign,
+  like the catalog) can be added later as a new manifest field without
+  changing the format.
+
+**Storage content packages** *(proposed)*. Prepare storage (section 7.3)
+needs the pack-ins as a package too. It has no official base and no image,
+so it fits `pack.json` format 2 (`multi_device_plan.md` §7.4), not format 1:
+no `system` and no `source_sha256`, a `profile`, and members for each game,
+license file, art file and gamelist. New operations, same closed-set rule:
+`card_layout` (the contract's folders), `card_file { member, path, sha256 }`
+(copy one member to a path on the card) and `card_gamelist { system, member }`
+(merge entries into `ES-DE/gamelists/<system>/gamelist.xml`). Whether this is
+a separate package or part of the firmware package is open decision 13.
+
 ---
 
 ## 11. First boot and later updates
@@ -983,6 +1243,11 @@ does too, except MediaTek on macOS.
   UUID, feature flags).
 - Interruption at every checkpoint.
 - Disk-full and revoked-manifest handling.
+- Prepare storage *(proposed)*, on a regular file as a disk under
+  `test-hooks`: the partition type, a non-zero serial and the contract's
+  folders after a format; an update that never formats and never changes a
+  file it didn't write; BIOS matched by hash, never by name; a cut-short copy
+  resumed.
 
 **Platform**
 - Windows: WinUSB helper on clean 10 and 11, with no effect on other devices.
@@ -1024,7 +1289,50 @@ under `installer/tests/hardware/`.
 | **6: Android and expansion** | Android build-and-export app; later, fd patches so the open tools flash from Android; wave 6 and Nano SD devices; TUF if needed | Per-device and per-host gates |
 ---
 
-## 14. Open decisions
+## 14. Device-specific tweaks found in GammaOS
+
+A search of the local GammaOS source (`gammaos-src`) found **no per-handheld
+device trees**. It builds one GSI, and handheld specifics come from each
+device's vendor partitions. The per-device behaviour it does have is
+runtime-detected and maps onto device-pack settings:
+
+| Tweak | Where | Applies to | Device-pack form |
+|---|---|---|---|
+| Screen calibration (BCSH, 3D LUT), gated on `ro.gammaos.device` | `gammaos-nano/NanoScreenCal.cpp:535` | RG DS, RG DS Plus | `settings:` + odm `build.prop` (`ro.gammaos.device`) |
+| Panel mount rotation `persist.gsf.rot.<port>`, `persist.gsf.sec_rot` | `NanoMenuDrm.cpp:221` | Rotated panels | `settings:` |
+| Portrait-native panel `persist.gammaos.nano.natural_orientation` | `gammaos-on-boot.sh:17` | Portrait panels | `settings:` |
+| HWC overlays off on MediaTek SoCs (`ro.hardware` = mt67xx/mt87xx) | `device/gammaos/gammaos.rc:60` | MediaTek devices | Already automatic |
+| Joypad uevent fix-up | `gammaos-nano.rc:197`, `joypad_uevent_fixup.sh` | TrimUI Brick | Automatic (device-name-specific) |
+| RG Cube keylayout (positional ABXY), no-slide, LED/performance defaults, touch orientation, 720×720 crop shaders, DisplayPort driver fix | `thimsy/mods/27-*.sh`, `50-nano.sh`, `scripts/sprd_drm.py` | RG Cube | Today partly in the shared system (keylayout, props) and partly in the device pack (vendor deltas). **Next step:** move the keylayout and props from `/product` into the RG Cube odm overlay so the system image is truly device-independent |
+
+### 14.1 What the RG Cube device pack changes
+
+The base firmware is the official GammaOS release for the device, downloaded
+from its upstream GitHub release (decided: Thimsy never hosts a whole
+firmware). Compared with GammaOS 1.2, a Thimsy RG Cube PAC changes only the
+partitions below (from `scripts/build.sh`). Kernel, bootloader, `vendor_a`,
+`init_boot` and every `vbmeta` stay stock, and so does `dtbo` in a build made
+with `DOCK_FIX=0`.
+
+| Changed | What and why | Needed to boot Thimsy? | Changes with each Thimsy release? |
+|---|---|---|---|
+| `system_a` in `super` (grown, Thimsy written in) | Thimsy itself | **Yes** | Yes (the shared system image) |
+| PAC header CRCs | The flasher refuses the file otherwise | **Yes**, to flash | Yes |
+| `vendor_dlkm_a` | DisplayPort driver fix (a 4K monitor panicked the kernel), Goodix touch probed first (−1.3 s), radios last, LED driver deferred | No | No |
+| `VENDORBOOT`, `VENDORBOOT_B` | The same driver fix for recovery; LED driver out of the first stage (−1 s) | No | No |
+| `odm_a` | Precompiled SELinux policy matching the system, so init does not compile one every boot (−1 s) | No | **Yes**: its hashes must match the system |
+| `DTBO`, `DTBO_B` | USB-C dock fix in the board overlay (entry 2; `scripts/patch_dtbo.py`, `DOCK_FIX=1`, the default; stock with `DOCK_FIX=0`). Update writes both slots whether or not the build changed them, instead of reading them back | No | Only when the dock fix changes |
+| `BootLogo`, `Fastboot_Logo` | Thimsy boot picture | No | Only if the logo changes |
+| PAC version and alias | Labels in the flash tool | No | Yes |
+
+Two couplings to keep in mind: the `odm` delta is rebuilt for every system
+image, and the deferred LED driver relies on Thimsy's `init.rc` loading it, so
+the `vendor_boot`/`vendor_dlkm` patches must not ship without a Thimsy system.
+For a new device the minimum is the same as the first two rows; driver fixes
+and the policy speed-up are optional per-device extras, provided the base
+firmware's vendor is compatible with Thimsy's system.
+
+## 15. Open decisions
 
 1. **License** of `installer/`: GPL-3 with avbroot, a separate avbroot
    executable, or our own format code.
@@ -1052,15 +1360,56 @@ under `installer/tests/hardware/`.
     need the unlock at all to accept a Thimsy flash, and whether a
     vendor-sanctioned method exists. This decides whether the RG Cube install
     is fully in-app.
+11. **Prepare storage: who formats.** The OS's own formatter, which the
+    earlier game card step in `linux_handheld_plan.md` §8.4 used (Windows,
+    `diskutil`, UDisks2 or `mkfs.exfat`), or the engine writing GPT and exFAT itself through the
+    image writer's exclusive handle. Recommended *(guess)*: the engine, so the
+    partition type, serial and layout are the same on every host and can be
+    verified.
+12. **Prepare storage: which system folders.** Every system in the systems
+    list, or only those the chosen device and profile can run. A card moves
+    between devices (§7.9 of `linux_handheld_plan.md`), which argues for all.
+13. **Prepare storage: where pack-ins come from.** A separate storage content
+    package (section 10.1, proposed) or members of the firmware package. And
+    on Android devices, which already seed the pack-ins on internal storage at
+    first boot: are they also put on the card, and does Nano then show them
+    twice?
+14. **Prepare storage: telling the installer's files from the user's.** An
+    update must refresh pack-ins without touching the user's files. Options: a
+    record of what was written, with hashes, on the card (a new file, which
+    extends the card contract, so `linux_handheld_plan.md` §7 must agree), or
+    matching against the pack-in list's hashes only. Also how pack-in entries
+    are merged into a gamelist the user or a scraper has changed.
+15. **Prepare storage: ROM sorting.** Extensions shared by several systems
+    (`.zip`, `.bin`, `.iso`, `.chd`, `.cue`): ask, use the source folder's
+    name, or leave out and report. And whether files it can't place are left
+    out or copied to an unsorted folder.
+16. **Prepare storage: where BIOS files go.** The `bios/` drop folder, which
+    the handheld's BIOS installer offers first and installs from, or straight
+    into each emulator's folder under `emulator_config/`, as the card contract
+    allows. Also whether the BIOS hash table moves from Nano's source into a
+    `mods/` list both read.
+17. **Prepare storage on an Android host.** v1's Android app builds and
+    exports only. Formatting needs raw access to a USB reader over OTG (as
+    EtchDroid does); an update could copy through SAF. Desktop first, Android
+    later *(guess)*.
+18. **Prepare storage: which phase.** It needs the image writer's drive rules,
+    elevation and capacity probe (`sdcard/`, section 5.1). Whether it ships
+    with that writer or before it (format and copy only).
+19. **Prepare storage and `emulator_config/card.json`.** §7.7 of
+    `linux_handheld_plan.md` lists only handhelds as writers. Does a card the
+    installer prepared get an entry (and with which `device` and `platform`),
+    or none until the handheld first uses it?
 
 ---
 
-## 15. References
+## 16. References
 
 **Local**
 - `scripts/fetch.sh`, `scripts/build.sh`, `scripts/pactool.py`, `scripts/lptool.py`, `scripts/patch_vendor_boot.py`, `scripts/patch_vendor_dlkm.py`, `scripts/sprd_drm.py`, `scripts/odm_sepolicy.py`, `scripts/erofs_image.py`
 - `mods/` (`added-apps.txt`, `retroarch-cores.txt`, `nano-systems.txt`, `esde-emulators.txt`, `hotkeys/`, `retroarch-shaders/`, `27-controller-layout.sh`, `50-nano.sh`)
 - `README.md` (Building, 1.4.4 base, Flashing), `HOTKEYS.md`, `ASSETS.md`, `plan_remove_unlicensed_files.md`, `global_shader_extension_plan.md`, `first_boot_game_launch_plan.md`
+- For Prepare storage (section 7.3), in `thimsy-os-nano`: `linux_handheld_plan.md` §7 (the card contract) and §8.5 (the raw disk writer), `mods/nano-systems.txt`, `mods/esde-emulators.txt`, `mods/bundled-roms.txt`, `mods/pack-in-media.txt`, `BIOS.md`
 
 **Devices and firmware**
 - GammaOS Next device list: https://github.com/TheGammaSqueeze/GammaOSNext
@@ -1109,3 +1458,65 @@ match it.
 
 [gos]: https://github.com/TheGammaSqueeze/GammaOSNext
 [goswiki]: https://github.com/TheGammaSqueeze/GammaOSNext/wiki/GammaOS-Next-Installation
+
+## 17. Implementation status (0.1.0 test 1)
+
+Code lives in `installer/` (see `installer/README.md`).
+
+- **Engine (Rust):**
+  - **Catalog and planning:** catalog with plan resolution (profiles,
+    hardware exclusions, settings precedence, journeys, host messages).
+  - **Downloads:** resume, sha256 checks, import folder, cache.
+  - **Firmware handling:** encrypted multi-volume 7z extraction, PAC and
+    `super` editing (ported from `pactool.py`/`lptool.py`, with parity tests),
+    bsdiff deltas.
+  - **Builds and jobs:** journaled build jobs, space checks and cleanup.
+  - **Flashing:** USB detection, `spd_dump` runner with NV backup and
+    protected-partition checks, Windows WinUSB install via `wdi-simple`.
+  - **Translations:** 22 languages.
+- **RG Cube:** the device pack (2.2 GB shared system image + 4 deltas, about
+  400 KB) rebuilds the Thimsy 1.0a test 21 PAC from the official GammaOS 1.2
+  download **byte for byte** in about 1.5 minutes.
+- **Checked against every published RG Cube firmware:** the same process
+  rebuilds 21 of the 22 releases on this repo byte for byte (GammaOS Next
+  Improved 1.0 and 1.4.4 test 1, Nano 2.0 tests 1–6 and 9–18, Thimsy 1.0a tests
+  19–21), each matching its release's SHA256SUMS. The 1.0a test 22 draft is
+  missing volumes; the same content, built locally, also rebuilds exactly
+  (`installer/tests/verify-drafts.sh`).
+- **Thimsy build scripts:** `scripts/build.sh` is unchanged and still makes the
+  full firmware. `installer/tools/make-thimsy-build.sh` turns its output into
+  the installer's Thimsy build (system image + patches, never a whole
+  firmware) and refuses to finish unless the installer's rebuild is
+  byte-identical. For now the build ships with the installer (the engine looks
+  in `<app>/thimsy-build`, or downloads it from the installer release); later
+  it becomes a separate GitHub release.
+- **One file per package:** the system image, the device's patches and
+  `pack.json` ship as one tar archive per device and profile, read in place
+  by byte range. Level-19 zstd first kept the RG Cube's at 2.08 GB, under
+  GitHub's 2 GiB asset limit; larger packages split into 1 GB parts, as the
+  RG Cube's heavy one has since (about 2.2 GB in test 40, shipped as
+  `.tar.001` to `.tar.003`). Once
+  releases are public, the installer downloads the latest release's package
+  itself (catalog `packages:`); picking a downloaded package is the second
+  option.
+- **Any package, by its manifest (0.1.0 test 18):** the catalog no longer
+  pins a build. The installer accepts any package whose `pack.json` checks
+  out for the device (section 10.1), so a new Thimsy build needs neither a
+  new installer nor a catalog change. Thimsy 1.0a test 30's package, picked
+  with only the official firmware next to it and a catalog without its
+  hashes, rebuilds test 30's PAC byte for byte (sha256 `a2f9ee39…f8df9f`).
+- **Tests:**
+  - 137 engine unit and CLI tests and 231 app tests; `installer/tests/e2e.sh` runs 59 checks on real RG Cube firmware through a fake `spd_dump` (device check, partial writes, backups, cancel, update gate). `installer/docs/protocol-samples/` holds real engine output that both sides test against, including a full synthetic
+    device build.
+  - `installer/tests/e2e.sh` on real firmware with a fake `spd_dump`.
+  - Flutter widget tests.
+- **Three review rounds** (engine, app, scripts and CI; then end-to-end contracts and security) found and fixed about 80 issues. The installer now checks the connected device's partition table before the first write, confirms each write on demand (a cancelled installer can't write), refuses updates over a non-matching base, keeps NV backups complete and untouchable, and never flashes a stale or tampered image.
+- **Not yet:**
+  - One tester flash on an RG Cube (test 1) succeeded. Whether a device still on
+    stock Anbernic firmware passes the partition check is unconfirmed; if not, the
+    installer refuses safely (repartitioning isn't supported yet).
+  - Light and Medium system images aren't built.
+  - No code signing or notarization.
+  - Flatpak and AppImage are not packaged yet; Linux ships a tar.gz.
+  - Android flashing isn't available.
+  - Other devices are not qualified.

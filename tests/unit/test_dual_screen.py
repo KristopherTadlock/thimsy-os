@@ -1,5 +1,7 @@
 """Dual screen mode keeps the controller on the main screen, display 0 (dual_screen_43_plan.md phase
-1). LogicalDisplayMapper names the second screen in sys.gammaos.display.second; while it names one,
+1). LogicalDisplayMapper names the second screen in sys.gammaos.display.second for Nano; the
+framework asks one input mode (GammaosInputMode, tests/unit/test_input_mode.py), which WindowManager
+decides from the second screen's display flags and pushes to InputDispatcher. In dual screen mode
 WindowManager keeps display 0 the top focused display, InputDispatcher sends the controller's keys
 and sticks there, a key waits only for its own display, a touch on the second screen neither prunes
 the main screen's queue nor runs the focus path, and the gamepad bridge and PhoneWindowManager take
@@ -9,11 +11,15 @@ And item dualscreen2 (build 43, owner request of 2026-11-29): External Display's
 makes the built-in screen display 0 as a trial system_server holds, and Controller Focus, which
 holds the controller on the top (the monitor) or the bottom (the built-in) screen; both only in
 Dual Screen with a monitor in (dual_screen_43_plan.md section 5).
+And Move to Other Screen (dual_screen_43_plan.md section 6, phase 2): system_server moves a running
+app's task between the screens (`cmd window gammaos-move-task`, GammaosTaskMove.java), with its rules
+run on the host (tests/fixtures/task_move/TaskMoveCheck.java), and Nano's Quick Menu rows ask for it.
 Reads the sections of patches/thimsy/0001-thimsy.patch: these files are all in the GammaOS base.
 """
 import json
 import os
 import re
+import tempfile
 
 from tests import util
 from tests.unit import test_monitor_audio as monaudio
@@ -33,6 +39,11 @@ REL_EDP = SERVER + "display/ExternalDisplayPolicy.java"
 REL_SA = SERVER + "display/GammaosScreenArrangement.java"
 REL_DC = SERVER + "wm/DisplayContent.java"
 REL_DWS = SERVER + "wm/DisplayWindowSettings.java"
+REL_MOVE = SERVER + "wm/GammaosTaskMove.java"
+REL_MOVER = SERVER + "wm/GammaosTaskMover.java"
+REL_WMSC = SERVER + "wm/WindowManagerShellCommand.java"
+REL_INPUT_MODE = SERVER + "wm/GammaosInputMode.java"
+MOVE_FIXTURE = os.path.join(util.TESTS, "fixtures", "task_move", "TaskMoveCheck.java")
 REL_ROT = SERVER + "wm/DisplayRotation.java"
 REL_SF = "frameworks/native/services/surfaceflinger/SurfaceFlinger.cpp"
 IF = "frameworks/native/services/inputflinger/"
@@ -83,9 +94,13 @@ DUAL2_STRINGS = (
 # Quick Menu > Second Screen App's rows, and the strings the old controller hand-over had.
 NEW_STRINGS = ("Second Screen App", "Move to Main Screen")
 OLD_STRINGS = ("Controller Screen", "Last Touched", "Use Built-in Screen App",
-               "Close Built-in Screen App", "Move Built-in Screen App to Monitor")
-# The dual screen gate, as the dispatcher tests it.
-GATE = r"gammaosSecondDisplay\(\) != ADISPLAY_ID_NONE"
+               "Close Built-in Screen App", "Move Built-in Screen App to Monitor",
+               "Move Current App to Built-in Screen")
+# Move to Other Screen (phase 2): the Quick Menu row and what Nano says when a move is refused.
+MOVE_STRINGS = ("Move to Other Screen", "Games stay on the main screen", "Nothing to move",
+                "This app can't change screens", "Close the other screen's app first")
+# The dual screen gate, as the dispatcher tests it: the input mode WindowManager pushed.
+GATE = r"gammaosMode\.dual\(\)"
 
 
 def new_side(section_lines):
@@ -116,7 +131,7 @@ class Sections(util.TestCase):
 
 
 class Framework(Sections):
-    def test_everyone_reads_the_property_the_mapper_writes(self):
+    def test_everyone_asks_the_input_mode(self):
         ldm = self.added(REL_LDM)
         self.assertIn(f'static final String GAMMAOS_SECOND_PROP = "{PROP}";', ldm)
         self.assertIn("SystemProperties.set(GAMMAOS_SECOND_PROP, Integer.toString(second));", ldm)
@@ -125,16 +140,22 @@ class Framework(Sections):
         # Each pass over the logical displays publishes it, so a plug, an unplug or a mode switch does.
         self.assertRegex(self.left(REL_LDM), r"updateLogicalDisplaysLocked\(diff, /\* isSecondLoop= \*/ "
                                              r"false\);\n\s*gammaosPublishSecondLocked\(\);")
-        self.assertIn(f'"{PROP}"', self.added(REL_DISPATCHER))
-        self.assertIn(f'SystemProperties.getInt("{PROP}", -1) >= 0', self.added(REL_PWM))
-        self.assertIn(f'SECOND_PROP = "{PROP}";', self.added(REL_BRIDGE))
+        # The framework no longer reads the property for input: it asks GammaosInputMode, which
+        # WindowManager decides and pushes to InputDispatcher (test_input_mode.py).
+        for rel in (REL_DISPATCHER, REL_PWM, REL_BRIDGE):
+            self.assertNotIn(f'"{PROP}"', self.left(rel), rel)
+        self.assertIn("GammaosInputMode.current().isDualScreen()", self.added(REL_PWM))
+        self.assertIn("return GammaosInputMode.current().isDualScreen();", self.added(REL_BRIDGE))
 
     def test_display_0_keeps_the_top_focus(self):
         rwc = self.added(REL_RWC)
-        self.assertIn("if (forceDefaultFocus || dualScreen) {", rwc)
-        self.assertIn("dualScreen = true;", rwc)
+        self.assertIn("} else if (inputMode.isDualScreen()) {\n"
+                      "            forcedFocusDisplayId = inputMode.forcedTopFocusDisplay();", rwc)
+        self.assertIn("final boolean mayTakeTop = inputMode.mayTakeTopFocus(dc.getDisplayId());", rwc)
         # Nano's pin is read only outside dual screen mode (the Control Center's two panels).
-        self.assertNotIn("if (forceDefaultFocus) {", self.left(REL_RWC))
+        left = self.left(REL_RWC)
+        self.assertLess(left.index("} else if (inputMode.isDualScreen()) {"),
+                        left.index('final int nanoPin = SystemProperties.getInt("sys.gammaos.nano.focus.display", -1);'))
 
     def test_the_controller_never_names_a_display(self):
         # Every device key and non-pointer motion is given the controller's display: none (the
@@ -146,14 +167,25 @@ class Framework(Sections):
                 r"\s*if \(mFocusedApplicationHandlesByDisplay\.find\(target\) ==\n"
                 r"\s*mFocusedApplicationHandlesByDisplay\.end\(\)\) \{\n"
                 r"\s*target = ADISPLAY_ID_NONE;\n\s*\}\n\s*\}\n")
-        self.assertRegex(d, r"if \(!mGammaosRouted && !\(args\.policyFlags & POLICY_FLAG_INJECTED\) &&\n\s*"
-                            + GATE + r"\) \{\n"
-                            r"\s*int32_t target = gammaosControllerKeyDisplay\(args\.keyCode\);\n" + held)
+        self.assertIn("if (!mGammaosRouted && controllerKey && gammaosMode.dual()) {\n"
+                      "        int32_t target = gammaosControllerTarget(gammaosMode, args.keyCode);", d)
+        self.assertIn("const bool controllerKey = gammaos::isControllerKey(args.policyFlags & POLICY_FLAG_INJECTED);",
+                      d)
+        # The owner's rule (GammaosInputMode.h controllerDisplay), with Controller Focus's two facts:
+        # an app Nano started is in front, and an app is focused on its screen.
+        self.assertRegex(d, r"if \(mode\.held == ADISPLAY_ID_NONE\) return ADISPLAY_ID_NONE;\n"
+                            r"\s*bool heldHasApp;\n\s*\{\n\s*std::scoped_lock _l\(mLock\);\n"
+                            r"\s*heldHasApp = mFocusedApplicationHandlesByDisplay\.find\(mode\.held\) !=\n"
+                            r"\s*mFocusedApplicationHandlesByDisplay\.end\(\);\n\s*\}\n"
+                            r"\s*return gammaos::controllerDisplay\(mode, keyCode, gammaosNanoAppInFront\(\), "
+                            r"heldHasApp\);")
         self.assertRegex(d, r"if \(args\.displayId != target\) \{\n\s*NotifyKeyArgs mainArgs\(args\);\n"
                             r"\s*mainArgs\.displayId = target;\n\s*mGammaosRouted = true;\n"
                             r"\s*notifyKey\(mainArgs\);\n\s*mGammaosRouted = false;")
-        self.assertRegex(d, r"!isFromSource\(args\.source, AINPUT_SOURCE_CLASS_POINTER\) &&\n\s*" + GATE
-                         + r"\) \{\n\s*int32_t target = gammaosControllerDisplay\(\);\n" + held)
+        self.assertIn("if (!mGammaosRouted && controllerMotion && gammaosMode.dual()) {\n"
+                      "        const int32_t target = gammaosControllerTarget(gammaosMode, -1 /* no key */);", d)
+        self.assertIn("gammaos::isControllerMotion(args.source, args.policyFlags & POLICY_FLAG_INJECTED);", d)
+        del held
         self.assertRegex(d, r"NotifyMotionArgs mainArgs\(args\);\n\s*mainArgs\.displayId = target;\n"
                             r"\s*notifyMotion\(mainArgs\);\n\s*mGammaosRouted = false;")
         # Only over an app Nano started: Nano's home and menus read the pads themselves.
@@ -166,20 +198,21 @@ class Framework(Sections):
         self.assertIn("for (PointerCoords& coords : centre.pointerCoords) coords.clear();", d)
         # No latch outlives dual screen mode: out of it, a held key is let go where it went down
         # and a stick is centred there once; a device's reset drops its latches.
-        self.assertRegex(d, r"!mGammaosKeyTargets\.empty\(\) && gammaosSecondDisplay\(\) == ADISPLAY_ID_NONE\) \{\n"
+        self.assertRegex(d, r"!mGammaosKeyTargets\.empty\(\) && !gammaosMode\.dual\(\)\) \{\n"
                             r"\s*if \(const auto it = mGammaosKeyTargets\.find\(gammaosKeyLatch\(args\.deviceId, "
                             r"args\.keyCode\)\);\n\s*it != mGammaosKeyTargets\.end\(\)\) \{\n"
                             r"\s*const int32_t held = it->second;\n\s*mGammaosKeyTargets\.erase\(it\);\n"
                             r"\s*if \(args\.action == AKEY_EVENT_ACTION_UP && held != ADISPLAY_ID_NONE &&")
         self.assertRegex(d, r"isFromSource\(args\.source, AINPUT_SOURCE_JOYSTICK\) && "
                             r"!mGammaosStickTargets\.empty\(\) &&\n"
-                            r"\s*gammaosSecondDisplay\(\) == ADISPLAY_ID_NONE\) \{")
+                            r"\s*!gammaosMode\.dual\(\)\) \{")
         self.assertIn("if (int32_t(uint64_t(it->first) >> 32) == args.deviceId) {", d)
         self.assertIn("mGammaosStickTargets.erase(args.deviceId);", d)
         # Back keeps the display notifyKey gave it, whatever Controller Focus says by its dispatch.
-        self.assertRegex(d, r"keyEntry\.displayId == gammaosSecondDisplay\(\)\) \{\n"
+        self.assertRegex(d, r"!\(keyEntry\.policyFlags & POLICY_FLAG_INJECTED\) &&\n"
+                            r"\s*mode\.isSecond\(keyEntry\.displayId\)\) \{\n"
                             r"\s*displayId = keyEntry\.displayId;")
-        self.assertNotIn("keyEntry.displayId == gammaosControllerDisplay()", d)
+        self.assertNotIn("gammaosControllerDisplay()", self.left(REL_DISPATCHER))
         h = self.added(IF + "dispatcher/InputDispatcher.h")
         for member in ("std::unordered_map<int64_t, int32_t> mGammaosKeyTargets;",
                        "std::unordered_map<int32_t, int32_t> mGammaosStickTargets;", "bool mGammaosRouted = false;"):
@@ -192,17 +225,21 @@ class Framework(Sections):
     def test_injected_back_keeps_its_display(self):
         d = self.added(REL_DISPATCHER)
         self.assertIn("if (isNavigationKey(keyEntry.keyCode) && !injectedForDisplay) {", d)
-        self.assertRegex(d, r"const bool injectedForDisplay = "
-                            r"\(keyEntry\.policyFlags & POLICY_FLAG_INJECTED\) &&\n"
-                            r"\s*keyEntry\.displayId != ADISPLAY_ID_NONE &&\n\s*" + GATE + ";")
+        self.assertRegex(d, r"const bool injectedForDisplay =\n"
+                            r"\s*gammaos::injectedKeyKeepsDisplay\(mode,\n"
+                            r"\s*keyEntry\.policyFlags & POLICY_FLAG_INJECTED,\n"
+                            r"\s*keyEntry\.displayId\);")
 
     def test_waits_and_prunes_are_per_display(self):
         d = self.added(REL_DISPATCHER)
         self.assertIn("connectionDisplay == ADISPLAY_ID_NONE || connectionDisplay == displayId", d)
         self.assertRegex(d, r"if \(otherDisplaysOnly\) \{\n\s*mKeyIsWaitingForEventsTimeout = std::nullopt;\n"
                             r"\s*\} else if \(shouldWaitToSendKeyLocked\(")
-        self.assertRegex(d, r"if \(displayId != mAwaitedApplicationDisplayId &&\n\s*" + GATE
-                         + r"\) \{\n\s*return false;")
+        self.assertRegex(d, r"if \(!gammaos::touchMayPruneQueue\(gammaosInputMode\(\), displayId,\n"
+                            r"\s*mAwaitedApplicationDisplayId\)\) \{\n\s*return false;")
+        self.assertIn("if (gammaos::keyWaitsForItsDisplayOnly(gammaosInputMode())) {", d)
+        self.assertIn("const int32_t focusDisplay = gammaos::tapFocusDisplay(mode, mFocusedDisplayId, "
+                      "touchedDisplay);", d)
         self.assertIn("mFocusResolver.getFocusedWindowToken(focusDisplay);", d)
 
     def test_dispatcher_tests_for_the_aosp_build(self):
@@ -220,19 +257,24 @@ class Framework(Sections):
         bridge = self.added(REL_BRIDGE)
         self.assertIn("info.displayId == Display.DEFAULT_DISPLAY", bridge)
         self.assertIn("dualScreen() ? Display.DEFAULT_DISPLAY : Display.INVALID_DISPLAY", bridge)
+        self.assertIn("return GammaosInputMode.current().isDualScreen();", bridge)
         # gammapad's virtual touchscreen (ScreenMapMode) is tied to display 0's device: the port is
         # its phys (VirtualTouchscreen.cpp's kPhysId).
         self.assertIn('TOUCH_PORT = "gammapad-touch";', bridge)
         self.assertIn("im.addUniqueIdAssociation(TOUCH_PORT, want);", bridge)
         self.assertIn("im.removeUniqueIdAssociation(TOUCH_PORT);", bridge)
-        self.assertRegex(self.added(REL_PWM), r"getTasks\(1,\s*false /\* filterOnlyVisibleRecents \*/, "
-                                              r"false /\* keepIntentExtra \*/,\s*DEFAULT_DISPLAY\);")
+        pwm = self.added(REL_PWM)
+        self.assertIn("final int fgDisplay = GammaosInputMode.current().foregroundDisplay();", pwm)
+        self.assertRegex(pwm, r"getTasks\(1,\s*false /\* filterOnlyVisibleRecents \*/, "
+                              r"false /\* keepIntentExtra \*/,\s*fgDisplay\);")
 
     def test_a_tap_on_the_second_screens_focused_activity_moves_nothing(self):
         # Only its focused activity: a tap on another activity there (a split) still focuses it.
         wms = self.added(REL_WMS)
-        self.assertRegex(wms, r"dc\.isGammaosDualScreenSecondary\(\)\n\s*&& w\.mActivityRecord != null "
-                              r"&& w\.mActivityRecord == dc\.mFocusedApp\) \{\n"
+        self.assertIn("final boolean focusedApp = w.mActivityRecord == null\n"
+                      "                    || (dc != null && w.mActivityRecord == dc.mFocusedApp);", wms)
+        self.assertIn("? GammaosInputMode.current().tapAction(dc.getDisplayId(), focusedApp)", wms)
+        self.assertRegex(wms, r"case GammaosInputMode\.TAP_FOCUS_WINDOW:\n"
                               r"\s*updateFocusedWindowLocked\(")
         self.assertNotIn("task.getRootTask() == dc.getFocusedRootTask()", wms)
 
@@ -349,8 +391,7 @@ class MainScreen(Sections):
         pwm = self.added(REL_PWM)
         self.assertIn("mNanoBackDisplayId = event.getDisplayId();", pwm)
         self.assertIn("private void nanoInjectBack(int displayId) {", pwm)
-        self.assertIn("if (displayId > DEFAULT_DISPLAY\n"
-                      "                && displayId == SystemProperties.getInt(\"sys.gammaos.display.second\", -1)) {\n"
+        self.assertIn("if (GammaosInputMode.current().isSecondScreen(displayId)) {\n"
                       "            down.setDisplayId(displayId);", pwm)
         self.assertIn("mHandler.post(() -> nanoInjectBack(backDisplay));", pwm)
         self.assertNotIn("this::nanoInjectBack", self.left(REL_PWM))
@@ -375,10 +416,12 @@ class MainScreen(Sections):
 
     def test_controller_focus_in_the_dispatcher(self):
         d = self.added(REL_DISPATCHER)
-        self.assertIn('base::GetIntProperty<int32_t>("sys.gammaos.display.controller", ADISPLAY_ID_NONE);', d)
-        # Only the second screen counts, and only in dual screen mode.
-        self.assertIn("return id == second ? second : ADISPLAY_ID_NONE;", d)
-        self.assertIn("if (keyCode == AKEYCODE_HOME || keyCode == AKEYCODE_APP_SWITCH) return ADISPLAY_ID_NONE;", d)
+        # Controller Focus comes with the input mode WindowManager pushes (it reads
+        # sys.gammaos.display.controller, RootWindowContainer.gammaosUpdateInputModeLocked); only the
+        # second screen counts, and only in dual screen mode; HOME and APP_SWITCH stay on the main
+        # screen (GammaosInputMode.h, its gtest in test_input_mode.py).
+        self.assertNotIn('"sys.gammaos.display.controller"', self.left(REL_DISPATCHER))
+        self.assertIn("SystemProperties.get(GammaosInputMode.CONTROLLER_PROP, \"\")", self.added(REL_RWC))
         self.assertIn("void gammaosSetControllerDisplayForTest(std::optional<int32_t> displayId) {", d)
         self.assertIn("void gammaosSetControllerDisplayForTest(std::optional<int32_t> displayId);",
                       self.added(REL_DISPATCHER_TEST))
@@ -486,6 +529,157 @@ class Nano(Sections):
                                  (rel, key))
             for key in OLD_STRINGS:
                 self.assertNotIn(f'\n "{key}": ', "\n" + self.left(rel), (rel, key))
+
+
+class MoveApp(Sections):
+    """Move to Other Screen (dual_screen_43_plan.md 6.1-6.5): a task move, not a restart."""
+
+    def test_rules_and_a_model_of_the_two_screens(self):
+        """GammaosTaskMove's rules, and a model of two screens' task stacks moved as GammaosTaskMover
+        moves them: the app keeps its task, the swap partner comes back (or stays, reported), the home
+        never moves nor swaps, a game stays on the main screen with the controller and may come to
+        it, and a game kept under Nano's home is not covered."""
+        javac, java = util.java_tools()
+        if not (javac and java):
+            self.skipTest("no javac on PATH, in JAVA_HOME or in the AOSP tree's prebuilts")
+        patch = util.slurp(PATCH, text=True)
+        work = tempfile.mkdtemp(prefix="thimsy-taskmove-")
+        try:
+            srcs = []
+            for rel in (REL_INPUT_MODE, REL_MOVE):
+                text = arrangement.new_file(patch, rel)
+                self.assertIsNotNone(text, f"the patch doesn't create {rel}")
+                srcs.append(os.path.join(work, os.path.basename(rel)))
+                with open(srcs[-1], "w", encoding="utf-8") as f:
+                    f.write(text)
+            classes = os.path.join(work, "classes")
+            os.makedirs(classes)
+            self.assertOk(util.run([javac, "-nowarn", "-encoding", "UTF-8", "-d", classes] + srcs + [MOVE_FIXTURE],
+                                   timeout=300))
+            proc = self.assertOk(util.run([java, "-cp", classes, "com.android.server.wm.TaskMoveCheck"]))
+            self.assertRegex(proc.stdout, r"(?m)^(\d+) checks, 0 failed$")
+            self.assertGreaterEqual(int(re.search(r"(?m)^(\d+) checks", proc.stdout).group(1)), 116)
+            self.assertNotIn("FAIL", proc.stdout)
+        finally:
+            util.rmtree(work)
+
+    def test_the_rules_have_no_android_dependency(self):
+        # Pure, so the host runs them; the mover has the framework's types.
+        move = arrangement.new_file(util.slurp(PATCH, text=True), REL_MOVE)
+        self.assertEqual(re.findall(r"(?m)^import (?!java\.)", move), [])
+        self.assertIn('public static final String COMMAND = "gammaos-move-task";', move)
+
+    def test_the_shell_command_takes_the_lock_and_only_trusted_callers(self):
+        sc = self.added(REL_WMSC)
+        self.assertIn("case GammaosTaskMove.COMMAND:\n                    return runGammaosMoveTask(pw);", sc)
+        self.assertIn("if (uid != Process.ROOT_UID && uid != Process.SYSTEM_UID && uid != Process.SHELL_UID) {", sc)
+        self.assertRegex(sc, r"synchronized \(mInternal\.mGlobalLock\) \{\n\s*reply = GammaosTaskMover\.moveLocked\(mInternal, req\);")
+        self.assertIn("return GammaosTaskMove.exitCode(reply);", sc)
+
+    def test_the_mover_checks_first_and_never_throws(self):
+        mover = arrangement.new_file(util.slurp(PATCH, text=True), REL_MOVER)
+        body = mover[mover.index("static String moveLocked("):]
+        # Everything is checked before the first reparent: Task.reparent only logs a refusal.
+        first_move = body.index("moveRootTaskToTaskDisplayArea(task.mTaskId, toTda, true /* onTop */);")
+        for check in ("GammaosTaskMove.displayRefusal(mode, req.from, req.to)", "GammaosTaskMove.refusal(",
+                      "hasPresentation(toDc)", "if (why != null) return refuse(req, why);"):
+            self.assertLess(body.index(check), first_move, check)
+        for fact in ("task.isActivityTypeStandardOrUndefined()", "task.inPinnedWindowingMode()",
+                     "task.canBeLaunchedOnDisplay(toDisplayId)", "r.thimsyIsGame()"):
+            self.assertIn(fact, mover)
+        self.assertIn("if (task.getDisplayArea() != toTda) {", body)
+        self.assertIn("} catch (RuntimeException e) {", body)
+        # What really happened is reported: a task that moved before something threw counts as moved
+        # (its check follows the reparent's own catch), and a partner that stayed is "unswapped".
+        self.assertLess(body.index("Slog.w(TAG, \"moving \" + task + \" threw\", e);"),
+                        body.index("if (task.getDisplayArea() != toTda) {"))
+        self.assertIn("swapped = partner.getDisplayArea() == fromTda;", body)
+        self.assertIn("return GammaosTaskMove.reply(null, partner != null ? req.swapPkg : null, swapped);", body)
+        # Direction: a game may come to the main screen; one kept under Nano's home is not covered.
+        self.assertIn("final boolean gameCovered = toMain && !req.overHome && top != null && top != partner", body)
+        # The focus pass keeps the main screen the top focused display (GammaosInputMode).
+        self.assertIn("wms.updateFocusedWindowLocked(UPDATE_FOCUS_NORMAL, true /* updateInputWindows */);", body)
+        for rel in (REL_MOVE, REL_MOVER, REL_WMSC):
+            self.assertNotIn("ProtoLog.", self.added(rel), rel)
+
+    def test_nano_moves_the_task_and_follows_it(self):
+        overlay = self.left(NANO + "NanoMenuOverlay.cpp")
+        req = function(overlay, "bool NanoMenu::moveAppRequest(bool toMain, bool swap) {")
+        self.assertIn("if (!mOverlayMode || !(mDualPanel || mMonitorSecond)) return false;", req)
+        self.assertIn('property_get_int32("sys.gammaos.display.second", -1)', req)
+        self.assertIn('showXmbMessage(trDyn("Games stay on the main screen"));', req)
+        self.assertIn("nanomove::command(toMain ? second : 0, toMain ? 0 : second, pkg, partner,\n"
+                      "                                              toMain && !appBehind);", req)
+        # The game Nano holds runs for the move: nano-144 thaws its suspend; the fork's linux-next lets
+        # GamePause's hold run (W34-1), and takes it again on a refusal (overlayGameHoldAgain).
+        self.assertTrue("overlayEnsureAppRunning(1500);" in req or "overlayLetGameRun(1500);" in req, req)
+        # Refused during a Keep This Main Screen? or Keep This Resolution? trial (plan 6.5).
+        self.assertIn("if (mMoveActive || mMainTrialOpen || mMonTrialOpen || (second <= 0 && !partner.empty())) {", req)
+        self.assertIn('showXmbMessage(trDyn(nanomove::refusalMessage("busy")));', req)
+        # Nano's records at the request, to tell at the answer whether they changed.
+        self.assertIn("mMoveMainApp = mainApp;", req)
+        self.assertIn("mMoveSecondApp = mPanelApp;", req)
+        tick = function(overlay, "void NanoMenu::moveAppTick() {")
+        self.assertIn("const bool stale = mainNow != mMoveMainApp || mPanelApp != mMoveSecondApp;", tick)
+        # The restart only when it closes nothing a swap was to keep; else Nano says why.
+        self.assertIn("if (!stale && nanomove::restartInstead(r.reason, mMoveToMain, partnerAsked) &&\n"
+                      "            (mMoveToMain ? panelAppToMonitorRestart() : monitorAppToPanelRestart()))", tick)
+        self.assertIn("showXmbMessage(trDyn(nanomove::refusalMessage(r.reason, partnerAsked)));", tick)
+        self.assertIn("nanomove::handOver(mMoveToMain, pkg, r, mPanelApp, stale);", tick)
+        self.assertIn("overlayQuitToHome(true);", tick)
+        # The app handed over on the main screen is not the last game: its launch record is cleared
+        # before the hand-over, as overlayLaunchPackage does for an app.
+        hand = tick.index("overlayLaunchCommand(h.mainApp, nanomove::kNoStart);")
+        # The fork's linux branch writes them through its launch seam (commitLaunch, G7-launch): the
+        # same two writes in the same order.
+        seam = 'commitLaunch(LaunchTuple().romPath("").core(""));'
+        if seam in tick:
+            self.assertLess(tick.index(seam), hand)
+        else:
+            self.assertLess(tick.index('setLaunchRomPath("");'), hand)
+            self.assertLess(tick.index('property_set("sys.gammaos.nano.launch_core", "");'), hand)
+        # A hand-over that would wait (a BIOS install, emulator files) is not asked for: the usual
+        # way says why, or, for a swap, the busy toast.
+        self.assertIn("if (!toFront.empty() && (biosWorkerBusy() || overlayLaunchWaits(toFront, false))) {", req)
+        # The answer is looked at only while a move runs: no added per-frame work otherwise.
+        ptick = function(overlay, "void NanoMenu::panelAppTick() {")
+        self.assertTrue(ptick.startswith("void NanoMenu::panelAppTick() {\n    if (mMoveActive) moveAppTick();\n"))
+        # The other routes (Applications, Open on ...) try the task move first, then the restart path.
+        self.assertIn("void NanoMenu::panelAppToMonitor() {\n    if (moveAppRequest(true, false)) return;", overlay)
+        self.assertIn("bool NanoMenu::monitorAppToPanel() {\n    if (moveAppRequest(false, false)) return true;", overlay)
+
+    def test_quick_menu_rows(self):
+        menu = self.left(NANO + "NanoMenuPS3Menu.cpp")
+        items = function(menu, "void NanoMenu::buildQuickMenuItems(std::vector<Ps3Item>& out) {")
+        self.assertIn('out.push_back(quickActionItem("Move to Other Screen", QA_APP_TO_PANEL, 83));', items)
+        self.assertIn("if ((mDualPanel || mMonitorSecond) &&" + chr(10) + "        nanomove::otherScreenRowShown(true, quickAppBehind(),", items)
+        self.assertNotIn("Move Current App to Built-in Screen", menu)
+        sub = function(menu, "void NanoMenu::buildSecondScreenSubmenu(Ps3Level& out) {")
+        self.assertIn("nanomove::toMainRowShown(quickAppBehind()", sub)
+        self.assertIn("nanomove::toMainRowShown(quickAppBehind(), nanolaunch::isValidPackageName(mOverlayPausedPkg)))", sub)
+        # Over a game the rows are offered and refused with a notice (plan 4.3): no game check here.
+        self.assertNotIn("mainScreenGame()", items)
+        self.assertNotIn("mainScreenGame()", sub)
+        # Neither path possible: Nano says so instead of doing nothing.
+        self.assertIn("if (!moveAppRequest(true, true) && !panelAppToMonitorRestart())   // the two swap (D4)\n"
+                      "                        showXmbMessage(trDyn(\"This app can't change screens\"));", menu)
+        self.assertIn("if (!moveAppRequest(false, true) && !monitorAppToPanelRestart())\n"
+                      "                        showXmbMessage(trDyn(\"This app can't change screens\"));", menu)
+
+    def test_no_chord_for_it(self):
+        # Anbernic + left is the Disc Swap Button (owner, 2026-12-06): Move App has no chord.
+        self.assertNotIn("persist.gammaos.hotkeys.moveapp", self.left(REL_PWM))
+        self.assertNotIn("Move App Button", util.slurp(os.path.join(util.ROOT, "HOTKEYS.md"), text=True))
+
+    def test_every_language_has_the_move_strings(self):
+        langs = [rel for rel in self.sections if rel.startswith(REL_I18N) and rel.endswith(".json")]
+        self.assertEqual(len(langs), 21)
+        for rel in langs:
+            added = self.added(rel)
+            for key in MOVE_STRINGS:
+                m = re.search(r'(?:^|\n) "%s": ("[^"]+"),?(?:\n|$)' % re.escape(key), added)
+                self.assertIsNotNone(m, (rel, key))
+                self.assertNotEqual(json.loads(m.group(1)), key, (rel, key))
 
 
 class Idc(util.TestCase):

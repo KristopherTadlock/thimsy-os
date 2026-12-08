@@ -1,16 +1,18 @@
 """The mods that need no downloads, on both bases, each run twice: the second run must change nothing,
 or refuse loudly and leave the tree as it was."""
 import io
+import json
 import os
 import re
 import subprocess
 import tarfile
+import zipfile
 
 from tests import util
 from tests.e2e.modrun import ModCase
 from tests.fixtures import setup_sandbox, systree
 
-OFFLINE = ("05", "12", "25", "27", "37", "45", "47", "51", "55", "58")
+OFFLINE = ("05", "12", "25", "27", "37", "45-armsx2", "45-dolphin", "47", "51", "55", "58")
 
 
 class OfflineMods(ModCase):
@@ -136,7 +138,7 @@ class OfflineMods(ModCase):
 
     def test_45_malisx2_nano(self):
         self.build(True)
-        self.assertOk(self.run_mod("45"))
+        self.assertOk(self.run_mod("45-armsx2"))
         pack = f"{self.system}/etc/armsx2-malisx2.tar.gz"
         with tarfile.open(pack) as t:
             members = {m.name: m for m in t}
@@ -148,6 +150,8 @@ class OfflineMods(ModCase):
         self.assertFalse([n for n in members if n in ("data", "data/data")])
         self.assertEqual(members[f"{driver}/meta.json"].mode, 0o660)
         self.assertEqual((members[f"{driver}/meta.json"].uid, members[driver].mode), (0, 0o771))
+        # The two preferences ARMSX2 2.9.2 takes into its settings at its first start.
+        self.assertIn('<string name="customDriverId">armsx2libmali-v0.6.1-malisx2-0.6.1-9fbc7da290</string>', prefs)
         self.assertIn('<string name="renderer">vulkan</string>', prefs)
         setup = self.setup_sh()
         hook = setup.index("post_armsx2() {")
@@ -158,18 +162,268 @@ class OfflineMods(ModCase):
 
     def test_45_malisx2_12(self):
         self.build(False)
-        self.assertOk(self.run_mod("45"))
+        self.assertOk(self.run_mod("45-armsx2"))
         setup = self.setup_sh()
         self.assertRegex(setup, r"pm install /system/etc/ARMSX2-2\.9\.2\.apk\n\n# thimsy: 45-armsx2-malisx2\.sh "
-                                r"[0-9a-f]{16}\necho \"Setting up the MaliSX2 driver in ARMSX2\.\"\n")
+                                r"[0-9a-f]{16}\nif \[ ! -e /data/data/com\.armsx2/shared_prefs/ARMSX2\.xml \]; then\n"
+                                r"echo \"Setting up the MaliSX2 driver in ARMSX2\.\"\n")
         self.assertTrue(os.path.isfile(f"{self.system}/etc/armsx2-malisx2.tar.gz"))
 
     def test_45_skips_without_armsx2(self):
         self.build(True)
         os.remove(f"{self.system}/etc/malisx2-0.6.1.zip")
         before = util.manifest(self.system)
-        self.assertIn("skipping", self.assertOk(self.run_mod("45")).stdout)
+        for mod in ("45-armsx2", "45-dolphin"):
+            self.assertIn("skipping", self.assertOk(self.run_mod(mod)).stdout)
         self.assertEqual(util.manifest(self.system), before)
+
+    def hook_in_setup(self, start, function):
+        """GammaOS's real setup.sh with the lines from START to the end of FUNCTION in the image's setup.sh."""
+        setup = self.setup_sh()
+        hook = setup[setup.index(start):setup.index("\n}\n", setup.index(function + "() {")) + 3]
+        text, proc = setup_sandbox.add_setup_steps(self.path("build"), util.slurp(setup_sandbox.SETUP_SOURCE, text=True),
+                                                   hook, function="add_setup_functions")
+        self.assertOk(proc)
+        return text
+
+    def test_45_armsx2_hook_in_first_boot_setup(self):
+        """A fresh ARMSX2 gets MaliSX2 and Vulkan; a setup re-run keeps the user's ARMSX2.xml (all its settings)."""
+        if not setup_sandbox.available():
+            self.skipTest(f"no {setup_sandbox.SETUP_SOURCE}")
+        self.build(True)
+        self.assertOk(self.run_mod("45-armsx2"))
+        text = self.hook_in_setup("post_armsx2() {", "post_armsx2")
+        pack = util.slurp(f"{self.system}/etc/armsx2-malisx2.tar.gz")
+        prefs = "data/data/com.armsx2/shared_prefs/ARMSX2.xml"
+        driver = "data/data/com.armsx2/files/drivers/armsx2libmali-v0.6.1-malisx2-0.6.1-9fbc7da290/meta.json"
+        for rerun in (False, True):
+            with self.subTest(rerun=rerun):
+                box = setup_sandbox.Sandbox(self.path(f"armsx2-{rerun}"), text)
+                box.apps(["ARMSX2 PS2 emulator|com.armsx2|/system/etc/ARMSX2-2.9.2.apk||post_armsx2"])
+                with open(os.path.join(box.root, "system/etc/armsx2-malisx2.tar.gz"), "wb") as f:
+                    f.write(pack)
+                if rerun:
+                    box.completed()
+                    box.installed("com.armsx2")
+                    box._write(prefs, "<map>mine</map>\n")
+                result = box.run()
+                self.assertEqual(result.returncode, 0, result.output + result.log)
+                got = util.slurp(os.path.join(box.root, prefs), text=True)
+                if rerun:
+                    self.assertEqual(got, "<map>mine</map>\n")
+                    self.assertFalse(os.path.exists(os.path.join(box.root, driver)))
+                    self.assertNotIn("Setting up the MaliSX2 driver in ARMSX2.", result.log)
+                else:
+                    self.assertIn('<string name="customDriverId">', got)
+                    self.assertTrue(os.path.isfile(os.path.join(box.root, driver)))
+                    self.assertIn("chown -R root:root /data/data/com.armsx2", result.calls)
+
+    DOLPHIN = "data/data/org.dolphinemu.dolphinemu"
+    DOLPHIN_DRIVER = f"{DOLPHIN}/files/GPUDrivers/Extracted"
+    DOLPHIN_CONFIG = "sdcard/Android/data/org.dolphinemu.dolphinemu/files/Config"
+
+    def test_45_dolphin_nano(self):
+        """Dolphin's one custom driver, as its own import unpacks it, and a post-install hook that selects it."""
+        self.build(True)
+        proc = self.assertOk(self.run_mod("45-dolphin"))
+        self.assertIn("Dolphin will start with MaliSX2 (libvulkan_malisx2.so) and the Vulkan video backend", proc.stdout)
+        with tarfile.open(f"{self.system}/etc/dolphin-malisx2.tar.gz") as t:
+            members = {m.name: m for m in t}
+            meta = t.extractfile(f"{self.DOLPHIN_DRIVER}/meta.json").read()
+        self.assertEqual(sorted(members), [f"{self.DOLPHIN}/files", f"{self.DOLPHIN}/files/GPUDrivers",
+                                           self.DOLPHIN_DRIVER, f"{self.DOLPHIN_DRIVER}/libvulkan_malisx2.so",
+                                           f"{self.DOLPHIN_DRIVER}/meta.json"])
+        self.assertEqual(json.loads(meta), systree.MALISX2_META)
+        for name, m in members.items():
+            self.assertEqual((m.uid, m.gid, m.mode), (0, 0, 0o771 if m.isdir() else 0o660), name)
+        setup = self.setup_sh()
+        start = setup.index("# Whether Dolphin's INI file FILE sets KEY")
+        self.assertRegex(setup[:start], r"# thimsy: 45-dolphin-malisx2\.sh [0-9a-f]{16}\n$")
+        hook = setup[setup.index("post_dolphin() {"):]
+        self.assertLess(setup.index("post_dolphin() {"), setup.index('step "Starting configuration of the Thimsy system..."'))
+        self.assertIn("tar -xzf /system/etc/dolphin-malisx2.tar.gz -C / && own_app_data org.dolphinemu.dolphinemu && "
+                      "restorecon -R /data/data/org.dolphinemu.dolphinemu/files && \\\n                dolphin_ini_add "
+                      f"/{self.DOLPHIN_CONFIG}/GFX.ini Settings DriverLibName libvulkan_malisx2.so; }}; then\n", hook)
+        # A run that fails or is cut off is tried again: setup's own MaliSX2 left unpicked counts as no driver.
+        self.assertIn('grep -q "\\"libraryName\\"[[:space:]]*:[[:space:]]*\\"libvulkan_malisx2.so\\"" '
+                      f"/{self.DOLPHIN_DRIVER}/meta.json; }}; then\n", hook)
+        self.assertIn(f"dolphin_ini_add /{self.DOLPHIN_CONFIG}/Dolphin.ini Core GFXBackend Vulkan\n", hook)
+        self.assertIn("    [ -e /dev/mali0 ] || return 0\n", hook)
+        self.assertIn("Dolphin GameCube and Wii emulator|org.dolphinemu.dolphinemu|/system/etc/dolphin-master-2609-197.apk"
+                      "||post_dolphin", util.slurp(f"{self.system}/etc/gammaos/apps.list", text=True))
+
+    def test_45_dolphin_12(self):
+        self.build(False)
+        self.assertOk(self.run_mod("45-dolphin"))
+        setup = self.setup_sh()
+        self.assertRegex(setup, r"pm install /system/etc/dolphin-master-2609-197\.apk\n\n# thimsy: 45-dolphin-malisx2\.sh "
+                                r"[0-9a-f]{16}\n# Whether Dolphin's INI file FILE sets KEY")
+        body = setup[setup.index("dolphin_malisx2() {"):setup.index("pm install /system/etc/ARMSX2")]
+        self.assertIn("echo \"Setting up the MaliSX2 driver in Dolphin.\"\n", body)
+        self.assertIn("-C / && chown -R $u:$g /data/data/org.dolphinemu.dolphinemu/files && restorecon", body)
+        self.assertTrue(body.endswith("}\ndolphin_malisx2\n\n"), body)
+        self.assertTrue(os.path.isfile(f"{self.system}/etc/dolphin-malisx2.tar.gz"))
+
+    def test_45_dolphin_skips_without_dolphin(self):
+        for nano in (True, False):
+            self.build(nano)
+            if nano:
+                apps = f"{self.system}/etc/gammaos/apps.list"
+                lines = util.slurp(apps, text=True).splitlines(True)
+                with open(apps, "w") as f:
+                    f.writelines(a for a in lines if "|org.dolphinemu.dolphinemu|" not in a)
+            else:
+                setup = util.slurp(f"{self.system}/bin/setup.sh", text=True)
+                with open(f"{self.system}/bin/setup.sh", "w") as f:
+                    f.write(setup.replace("pm install /system/etc/dolphin-master-2609-197.apk\n", ""))
+            before = util.manifest(self.system)
+            self.assertIn("Dolphin or malisx2-0.6.1.zip isn't in added-apps.txt; skipping",
+                          self.assertOk(self.run_mod("45-dolphin")).stdout)
+            self.assertEqual(util.manifest(self.system), before)
+
+    def test_45_dolphin_refuses_a_driver_dolphin_would_not_take(self):
+        """Dolphin's import refuses a meta.json that is not schema 1 with exactly its fields; so does the build."""
+        bad = [{k: v for k, v in systree.MALISX2_META.items() if k != "schemaVersion"},
+               {**systree.MALISX2_META, "schemaVersion": 2},
+               {**systree.MALISX2_META, "extra": "x"},
+               {**systree.MALISX2_META, "minApi": 35},
+               {**systree.MALISX2_META, "libraryName": "../libvulkan.so"}]
+        for meta in bad:
+            with self.subTest(meta=meta):
+                self.build(True)
+                systree.malisx2_zip(f"{self.system}/etc/malisx2-0.6.1.zip", meta)
+                before = util.manifest(self.system)
+                proc = self.run_mod("45-dolphin")
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertIn("meta.json", proc.stderr)
+                self.assertEqual(util.manifest(self.system), before)
+        # A library meta.json names but the zip lacks.
+        self.build(True)
+        systree.malisx2_zip(f"{self.system}/etc/malisx2-0.6.1.zip", {**systree.MALISX2_META, "libraryName": "libx.so"})
+        before = util.manifest(self.system)
+        self.assertNotEqual(self.run_mod("45-dolphin").returncode, 0)
+        self.assertEqual(util.manifest(self.system), before)
+
+    def dolphin_box(self, name, text, pack, mali=True):
+        """A sandbox with Dolphin listed with post_dolphin, its payload, and a Mali GPU unless MALI is false."""
+        box = setup_sandbox.Sandbox(self.path(name), text)
+        box.apps(["Dolphin GameCube and Wii emulator|org.dolphinemu.dolphinemu|"
+                  "/system/etc/dolphin-master-2609-197.apk||post_dolphin"])
+        with open(os.path.join(box.root, "system/etc/dolphin-malisx2.tar.gz"), "wb") as f:
+            f.write(pack)
+        if mali:
+            box._write("state/mali0", "")
+        return box
+
+    def test_45_dolphin_hook_in_first_boot_setup(self):
+        """GammaOS's real setup.sh: a new Dolphin, or one still on its defaults, gets MaliSX2 and Vulkan; the
+        driver or backend a user picked, a driver a user installed, a Config folder on a card and a device
+        without a Mali GPU stay as they are."""
+        if not setup_sandbox.available():
+            self.skipTest(f"no {setup_sandbox.SETUP_SOURCE}")
+        self.build(True)
+        self.assertOk(self.run_mod("45-dolphin"))
+        text = self.hook_in_setup("# Whether Dolphin's INI file FILE sets KEY", "post_dolphin")
+        # The sandbox shares the build machine's /dev.
+        self.assertEqual(text.count("[ -e /dev/mali0 ] || return 0\n"), 1)
+        text = text.replace("[ -e /dev/mali0 ]", "[ -e /state/mali0 ]")
+        pack = util.slurp(f"{self.system}/etc/dolphin-malisx2.tar.gz")
+        gfx, ini = f"{self.DOLPHIN_CONFIG}/GFX.ini", f"{self.DOLPHIN_CONFIG}/Dolphin.ini"
+        meta = f"{self.DOLPHIN_DRIVER}/meta.json"
+        malisx2 = "[Settings]\nDriverLibName = libvulkan_malisx2.so\n"
+        vulkan = "[Core]\nGFXBackend = Vulkan\n"
+        cases = {
+            # name: (files before, files after; None: no such file)
+            "fresh": ({}, {gfx: malisx2, ini: vulkan}),
+            # An install updated from an earlier build, never switched: the keys go in their sections.
+            "untouched": ({gfx: "[Settings]\nShowFPS = True", ini: "[General]\nISOPaths = 1\n[Core]\nCPUCore = 4\n"},
+                          {gfx: "[Settings]\nDriverLibName = libvulkan_malisx2.so\nShowFPS = True\n",
+                           ini: "[General]\nISOPaths = 1\n[Core]\nGFXBackend = Vulkan\nCPUCore = 4\n"}),
+            "other sections": ({gfx: "[Enhancements]\nMaxAnisotropy = 2\n"},
+                               {gfx: "[Enhancements]\nMaxAnisotropy = 2\n" + malisx2, ini: vulkan}),
+            # The system driver picked (Dolphin writes the key empty) and OpenGL picked.
+            "picked": ({gfx: "[Settings]\nDriverLibName = \n", ini: "[Core]\nGFXBackend = OGL\n"},
+                       {gfx: "[Settings]\nDriverLibName = \n", ini: "[Core]\nGFXBackend = OGL\n", meta: None}),
+            # A driver the user installed: only the backend, still on its default, changes.
+            "own driver": ({meta: '{"name": "Turnip"}', gfx: "[Settings]\ndriverlibname = libvulkan_freedreno.so\n"},
+                           {meta: '{"name": "Turnip"}', gfx: "[Settings]\ndriverlibname = libvulkan_freedreno.so\n",
+                            ini: vulkan}),
+            # Another driver installed and not (yet) picked: left as it is.
+            "own driver unpicked": ({meta: '{"name": "Turnip", "libraryName": "libvulkan_freedreno.so"}'},
+                                    {meta: '{"name": "Turnip", "libraryName": "libvulkan_freedreno.so"}', gfx: None,
+                                     ini: vulkan}),
+            # Setup's own MaliSX2 that a cut-off run left unpicked: set up again.
+            "setup's unfinished": ({meta: json.dumps(systree.MALISX2_META), ini: "[Core]\nGFXBackend = OGL\n"},
+                                   {gfx: malisx2, ini: "[Core]\nGFXBackend = OGL\n"}),
+        }
+        sd = "sdcard/Android/data/org.dolphinemu.dolphinemu"
+        for name, (before, after) in cases.items():
+            with self.subTest(name):
+                box = self.dolphin_box(name.replace(" ", "-").replace("'", ""), text, pack)
+                if before:
+                    box.completed()
+                    box.installed("org.dolphinemu.dolphinemu")
+                for rel, data in before.items():
+                    box._write(rel, data)
+                result = box.run(umask=0o077)
+                self.assertEqual(result.returncode, 0, result.output + result.log)
+                for rel, want in after.items():
+                    path = os.path.join(box.root, rel)
+                    got = util.slurp(path, text=True) if os.path.exists(path) else None
+                    self.assertEqual(got, want, rel)
+                driver = os.path.join(box.root, self.DOLPHIN_DRIVER)
+                if "DriverLibName = libvulkan_malisx2.so" in (after.get(gfx) or ""):
+                    self.assertEqual(sorted(os.listdir(driver)), ["libvulkan_malisx2.so", "meta.json"])
+                    self.assertIn("Setting up the MaliSX2 driver in Dolphin.", result.log)
+                    self.assertIn("chown -R root:root /data/data/org.dolphinemu.dolphinemu", result.calls)
+                    self.assertIn("restorecon -R /data/data/org.dolphinemu.dolphinemu/files", result.calls)
+                else:
+                    self.assertNotIn("Setting up the MaliSX2 driver in Dolphin.", result.log)
+                self.assertFalse(os.path.exists(os.path.join(box.root, f"{gfx}.thimsy")))
+                self.assertIn(f"chown root:ext_data_rw /sdcard/Android/data/org.dolphinemu.dolphinemu "
+                              f"/sdcard/Android/data/org.dolphinemu.dolphinemu/files /{self.DOLPHIN_CONFIG} "
+                              f"/{self.DOLPHIN_CONFIG}/Dolphin.ini /{self.DOLPHIN_CONFIG}/GFX.ini", result.calls)
+                # Under init's umask 077, the folders and INI files get vold's mode, not 0700 and 0600.
+                for rel in (sd, f"{sd}/files", self.DOLPHIN_CONFIG):
+                    self.assertEqual(os.stat(os.path.join(box.root, rel)).st_mode & 0o7777, 0o2770, rel)
+                for rel in (gfx, ini):
+                    if os.path.exists(os.path.join(box.root, rel)):
+                        self.assertEqual(os.stat(os.path.join(box.root, rel)).st_mode & 0o777, 0o660, rel)
+        # A step that fails (here restorecon) leaves nothing Dolphin would list; the next setup run sets it up.
+        box = self.dolphin_box("failed", text, pack)
+        restorecon = util.slurp(os.path.join(box.root, "fake/restorecon"), text=True)
+        box._write("fake/restorecon", restorecon + "exit 1\n", 0o755)
+        result = box.run(umask=0o077)
+        self.assertEqual(result.returncode, 0, result.output + result.log)
+        self.assertIn("warning: MaliSX2 was not set up in Dolphin; the next setup run tries again.", result.log)
+        self.assertFalse(os.path.exists(os.path.join(box.root, f"{self.DOLPHIN}/files")))
+        self.assertFalse(os.path.exists(os.path.join(box.root, gfx)))
+        self.assertEqual(util.slurp(os.path.join(box.root, ini), text=True), vulkan)
+        box._write("fake/restorecon", restorecon, 0o755)
+        box.completed()
+        result = box.run(umask=0o077)
+        self.assertEqual(result.returncode, 0, result.output + result.log)
+        self.assertIn("Setting up the MaliSX2 driver in Dolphin.", result.log)
+        self.assertEqual(util.slurp(os.path.join(box.root, gfx), text=True), malisx2)
+        self.assertEqual(sorted(os.listdir(os.path.join(box.root, self.DOLPHIN_DRIVER))),
+                         ["libvulkan_malisx2.so", "meta.json"])
+        # No Mali GPU: Dolphin keeps its own defaults.
+        box = self.dolphin_box("no-mali", text, pack, mali=False)
+        result = box.run()
+        self.assertEqual(result.returncode, 0, result.output + result.log)
+        self.assertFalse(os.path.exists(os.path.join(box.root, "sdcard/Android/data/org.dolphinemu.dolphinemu")))
+        self.assertFalse(os.path.exists(os.path.join(box.root, f"{self.DOLPHIN}/files")))
+        # Config moved to a microSD card that is out: nothing is written, through the link or beside it.
+        box = self.dolphin_box("moved", text, pack)
+        box.completed()
+        box.installed("org.dolphinemu.dolphinemu")
+        os.makedirs(os.path.join(box.root, os.path.dirname(self.DOLPHIN_CONFIG)))
+        os.symlink("/storage/1234-ABCD/emulator_config/dolphin/Config", os.path.join(box.root, self.DOLPHIN_CONFIG))
+        result = box.run()
+        self.assertEqual(result.returncode, 0, result.output + result.log)
+        self.assertFalse(os.path.exists(os.path.join(box.root, f"{self.DOLPHIN}/files")))
+        self.assertFalse(os.path.exists(os.path.join(box.root, "storage")))
+        self.assertFalse([c for c in result.calls if "dolphin" in c and c.startswith(("chown", "restorecon"))])
 
     SCUMMVM_APP = "ScummVM|org.scummvm.scummvm|/system/etc/scummvm-2026.3.0.apk||"
     BASS = "sdcard/ROMs/scummvm/Beneath a Steel Sky"
@@ -362,8 +616,13 @@ class OfflineMods(ModCase):
         self.assertEqual(util.manifest(self.system), before)
 
     def test_47_skips(self):
-        for nano, why in ((True, "isn't in added-apps.txt"), (False, "only on the 1.4.4 base")):
-            self.build(nano)   # the 1.4.4 base without hakuX listed, or the 1.2 base
+        for nano, hakux, why in ((True, False, "isn't in added-apps.txt"), (False, False, "isn't in added-apps.txt"),
+                                 (False, True, "only on the 1.4.4 base, and PanVK only with its package")):
+            # Without hakuX on either base, or the 1.2 base with hakuX but without PanVK's package.
+            if hakux:
+                self.hakux_12(panvk=False)
+            else:
+                self.build(nano)
             before = util.manifest(self.system)
             self.assertIn(why, self.assertOk(self.run_mod("47")).stdout)
             self.assertEqual(util.manifest(self.system), before)
@@ -424,6 +683,243 @@ class OfflineMods(ModCase):
                 else:
                     self.assertIsNone(got)   # Nano gives the folder and writes them later
                     self.assertIn("warning: hakuX was not given ROMs/xbox", result.log)
+
+    PANVK_ZIP = "Mesa-PanVK-26.3.1-thimsy8.zip"
+    PANVK_FILES = {"meta.json": b'{"name": "Mesa-PanVK-26.3.1-thimsy8", "libraryName": "libvulkan_panfrost.so"}',
+                   "libvulkan_panfrost.so": b"\x7fELF fake panvk",
+                   "SHA256SUMS.txt": b"0000  libvulkan_panfrost.so\n"}
+    HAKUX_12 = "pm install /system/etc/hakuX-1.3.0-a7cdb5a-thimsy1.apk\n"
+
+    def panvk_zip(self):
+        with zipfile.ZipFile(f"{self.system}/etc/{self.PANVK_ZIP}", "w") as z:
+            for name, data in self.PANVK_FILES.items():
+                z.writestr(name, data)
+
+    def hakux_panvk(self, malisx2=True):
+        """hakux_nano with PanVK's driver package in /system/etc (40-added-apps.sh puts it there)."""
+        self.hakux_nano()
+        self.panvk_zip()
+        if not malisx2:
+            os.remove(f"{self.system}/etc/malisx2-0.6.1.zip")
+
+    def hakux_12(self, panvk=True):
+        """The 1.2 base as 47-hakux-folder.sh finds it: hakuX installed by setup.sh, with PanVK's package."""
+        self.build(False)
+        setup = util.slurp(f"{self.system}/bin/setup.sh", text=True)
+        anchor = "pm install /system/etc/ARMSX2-2.9.2.apk\n"
+        with open(f"{self.system}/bin/setup.sh", "w") as f:
+            f.write(setup.replace(anchor, anchor + self.HAKUX_12))
+        if panvk:
+            self.panvk_zip()
+
+    def check_panvk_pack(self):
+        """The driver pack: hakuX's files/gpu_driver as GpuDriverHelper.useDriver leaves it, and not setup's mark."""
+        files = "data/data/com.rfandango.haku_x/files"
+        drv = f"{files}/gpu_driver"
+        with tarfile.open(f"{self.system}/etc/hakux-panvk.tar.gz") as t:
+            members = {m.name: m for m in t}
+            data = {m.name: t.extractfile(m).read() for m in t if m.isfile()}
+        self.assertEqual(sorted(members), sorted([files, drv, f"{drv}/.hakux_package"]
+                                                 + [f"{drv}/{n}" for n in self.PANVK_FILES]))
+        for name, content in self.PANVK_FILES.items():
+            self.assertEqual(data[f"{drv}/{name}"], content)
+        # GpuDriverHelper.isInUse compares the file's whole text with the stored zip's name.
+        self.assertEqual(data[f"{drv}/.hakux_package"], self.PANVK_ZIP.encode())
+        for m in members.values():
+            self.assertEqual((m.mode, m.uid, m.gid), (0o771 if m.isdir() else 0o660, 0, 0), m.name)
+
+    def test_47_hakux_panvk(self):
+        """hakuX's driver in use is PanVK, unpacked as its GPU driver screen does; both zips are in its list."""
+        self.hakux_panvk()
+        self.assertIn("hakuX will start with PanVK", self.assertOk(self.run_mod("47")).stdout)
+        self.check_panvk_pack()
+        # The settings payload is unchanged: shared_prefs only.
+        self.assertEqual(sorted(systree.read_payload(f"{self.system}/etc/hakux.tar.zst")),
+                         ["data/data/com.rfandango.haku_x/shared_prefs",
+                          "data/data/com.rfandango.haku_x/shared_prefs/x1box_prefs.xml"])
+        setup = self.setup_sh()
+        post = setup[setup.index("post_hakux() {"):]
+        self.assertTrue(post.startswith("post_hakux() {\n    hakux_gpu_driver\n"), post[:80])
+        self.assertLess(setup.index("hakux_gpu_driver() {"), setup.index("post_hakux() {"))
+        self.assertIn("[ -e /dev/mali0 ] || return 0", setup)
+        self.assertIn("tar -xzf /system/etc/hakux-panvk.tar.gz -C / && own_app_data com.rfandango.haku_x && ", setup)
+        self.assertIn(f"cp /system/etc/{self.PANVK_ZIP} /system/etc/malisx2-0.6.1.zip $store/", setup)
+        # The mark goes in last, after every other step.
+        self.assertIn(f"echo {self.PANVK_ZIP} >$mark && chown \"$u:$g\" $mark && chmod 660 $mark && "
+                      "restorecon $mark; then\n", setup)
+        before = util.manifest(self.system)
+        self.assertIn("left as it is", self.assertOk(self.run_mod("47")).stdout)
+        self.assertEqual(util.manifest(self.system), before)
+        # Without MaliSX2's zip only PanVK's is listed; without PanVK's, no driver step at all (test_47_hakux_nano).
+        self.hakux_panvk(malisx2=False)
+        self.assertOk(self.run_mod("47"))
+        self.assertIn(f"cp /system/etc/{self.PANVK_ZIP} $store/", self.setup_sh())
+        self.assertIn(f"chmod 660 $store/{self.PANVK_ZIP} && \\\n", self.setup_sh())
+
+    def test_47_hakux_panvk_12(self):
+        """The 1.2 base: no games folder (no bridge), but the same PanVK step right after hakuX's install."""
+        self.hakux_12()
+        proc = self.assertOk(self.run_mod("47"))
+        self.assertIn("hakuX will start with PanVK", proc.stdout)
+        self.assertNotIn("games folder", proc.stdout)
+        self.check_panvk_pack()
+        self.assertFalse(os.path.exists(f"{self.system}/etc/hakux.tar.zst"))
+        setup = self.setup_sh()
+        self.assertRegex(setup, r"pm install /system/etc/hakuX-1\.3\.0-a7cdb5a-thimsy1\.apk\n\n# thimsy: 47-hakux-folder\.sh "
+                                r"[0-9a-f]{16}\n# PanVK as hakuX's Vulkan driver")
+        body = setup[setup.index("hakux_gpu_driver() {"):setup.index("pm install /system/etc/scummvm")]
+        self.assertIn('echo "Setting up the PanVK driver in hakuX."\n', body)
+        self.assertIn("-C / && chown -R $u:$g /data/data/com.rfandango.haku_x/files && restorecon", body)
+        self.assertTrue(body.endswith("}\nhakux_gpu_driver\n\n"), body)
+        self.assertNotIn("uri_grant", setup)
+        before = util.manifest(self.system)
+        self.assertIn("left as it is", self.assertOk(self.run_mod("47")).stdout)
+        self.assertEqual(util.manifest(self.system), before)
+
+    def panvk_cases(self, text, nano, etc):
+        """Runs the PanVK step in sandboxes with setup.sh TEXT (GammaOS's with the hook, or the 1.2 lines alone)."""
+        app = "data/data/com.rfandango.haku_x"
+        drv, mark = f"{app}/files/gpu_driver", f"{app}/files/.thimsy_gpu_driver"
+        sd = "sdcard/Android/data/com.rfandango.haku_x"
+        store = f"{sd}/files/gpu_drivers"
+        prefs = f"{app}/shared_prefs/x1box_prefs.xml"
+        unfinished = {f"{drv}/{n}": d.decode() for n, d in self.PANVK_FILES.items()}
+        unfinished[f"{drv}/.hakux_package"] = self.PANVK_ZIP
+
+        def box_for(name, mali, rerun):
+            box = setup_sandbox.Sandbox(self.path(f"{nano}-" + re.sub(r"[^A-Za-z0-9]+", "_", name)), text)
+            if nano:
+                box.apps([self.HAKUX_APP + "post_hakux"])
+                box._write("state/prop_sys_gammaos_nano_net_generation", "3\n")
+                box._write("fake/setprop", '#!/bin/bash\necho "setprop $*" >> /state/calls\n'
+                           'echo "$2" > /state/prop_$(echo "$1" | tr . _)\n'
+                           r'case "$1|$2" in sys.gammaos.nano.net_cmd\|*\|uri_grant\|com.rfandango.haku_x\|*)' '\n'
+                           '  echo "ok|com.rfandango.haku_x" > /state/prop_sys_gammaos_nano_uri_grant ;;\nesac\n',
+                           0o755)
+            for n, data in etc.items():
+                with open(os.path.join(box.root, "system/etc", n), "wb") as f:
+                    f.write(data)
+            if mali:
+                box._write("state/mali0", "")
+            if rerun or not nano:   # 1.2: setup.sh is only these lines, after hakuX's install
+                box.completed()
+                box.installed("com.rfandango.haku_x")
+            if rerun and nano:
+                box._write(prefs, "<map>mine</map>\n")
+            return box
+
+        def log(result):
+            return result.log if nano else result.output
+
+        def check_set_up(box, result):
+            got = sorted(os.listdir(os.path.join(box.root, drv)))
+            self.assertIn("Setting up the PanVK driver in hakuX.", log(result))
+            self.assertNotIn("PanVK was not set up", log(result))
+            self.assertEqual(got, sorted([".hakux_package"] + list(self.PANVK_FILES)))
+            self.assertEqual(util.slurp(os.path.join(box.root, drv, ".hakux_package")), self.PANVK_ZIP.encode())
+            self.assertEqual(util.slurp(os.path.join(box.root, mark), text=True), self.PANVK_ZIP + "\n")
+            self.assertEqual(sorted(os.listdir(os.path.join(box.root, store))), sorted([self.PANVK_ZIP, "malisx2-0.6.1.zip"]))
+            self.assertEqual(util.slurp(os.path.join(box.root, store, self.PANVK_ZIP)), etc[self.PANVK_ZIP])
+            self.assertIn("chown -R root:root /data/data/com.rfandango.haku_x" + ("" if nano else "/files"), result.calls)
+            self.assertIn("restorecon -R /data/data/com.rfandango.haku_x/files", result.calls)
+            self.assertIn("chown -R root:ext_data_rw /sdcard/Android/data/com.rfandango.haku_x", result.calls)
+            self.assertIn(f"chown root:root /{mark}", result.calls)
+            self.assertIn(f"restorecon /{mark}", result.calls)
+            # Under init's umask 077, vold's modes for the Android/data folders and zips, not 0700 and 0600.
+            for rel in (sd, f"{sd}/files", store):
+                self.assertEqual(os.stat(os.path.join(box.root, rel)).st_mode & 0o7777, 0o2770, rel)
+            for rel in (f"{store}/{self.PANVK_ZIP}", f"{store}/malisx2-0.6.1.zip", mark):
+                self.assertEqual(os.stat(os.path.join(box.root, rel)).st_mode & 0o777, 0o660, rel)
+            self.assertNotIn("no owner captured", log(result))
+
+        # name: (Mali GPU, setup ran before, what hakuX has, PanVK set up)
+        cases = {
+            "fresh": (True, False, {}, True),
+            "no Mali GPU": (False, False, {}, False),
+            "untouched, updated": (True, True, {f"{drv}/": ""}, True),
+            "setup's PanVK left unfinished": (True, True, unfinished, True),
+            "a driver in use": (True, True, {f"{drv}/meta.json": "{}", f"{drv}/libvulkan_x.so": "x"}, False),
+            "the system driver, a package kept": (True, True, {f"{drv}/": "", f"{store}/mine.zip": "PK"}, False),
+            "the system driver after setup's PanVK": (True, True, {f"{drv}/": "", mark: "x"}, False),
+        }
+        for name, (mali, rerun, has, panvk) in cases.items():
+            with self.subTest(name, nano=nano):
+                box = box_for(name, mali, rerun)
+                before = {}
+                for rel, content in has.items():
+                    if rel.endswith("/"):
+                        os.makedirs(os.path.join(box.root, rel), exist_ok=True)
+                    else:
+                        before[rel] = box._write(rel, content)
+                result = box.run(umask=0o077)
+                self.assertEqual(result.returncode, 0, result.output + result.log)
+                if panvk:
+                    check_set_up(box, result)
+                else:
+                    got = os.listdir(os.path.join(box.root, drv)) if os.path.isdir(os.path.join(box.root, drv)) else []
+                    listed = os.listdir(os.path.join(box.root, store)) if os.path.isdir(os.path.join(box.root, store)) else []
+                    self.assertNotIn("PanVK", log(result))
+                    self.assertFalse(os.path.exists(os.path.join(box.root, mark)) and mark not in has)
+                    self.assertNotIn(self.PANVK_ZIP, listed)
+                    self.assertNotIn(".hakux_package", got)
+                    for rel, path in before.items():
+                        self.assertEqual(util.slurp(path, text=True), has[rel], rel)
+                if nano:
+                    # The games folder is the folder step's, as before: the user's settings stay on a re-run.
+                    self.assertEqual(util.slurp(os.path.join(box.root, prefs), text=True),
+                                     "<map>mine</map>\n" if rerun else self.HAKUX_PREFS)
+        # The last step failing (the mark's restorecon) undoes the rest: no folder of root's in hakuX's data
+        # or Android/data, no zip in the list, no mark. The next setup run sets PanVK up.
+        with self.subTest("failed, then the next run", nano=nano):
+            box = box_for("failed", True, False)
+            restorecon = util.slurp(os.path.join(box.root, "fake/restorecon"), text=True)
+            box._write("fake/restorecon", restorecon + '[ "$1" = -R ]\n', 0o755)
+            result = box.run(umask=0o077)
+            self.assertEqual(result.returncode, 0, result.output + result.log)
+            self.assertIn("warning: PanVK was not set up in hakuX; the next setup run tries again.", log(result))
+            self.assertIn(f"restorecon /{mark}", result.calls)
+            self.assertFalse(os.path.exists(os.path.join(box.root, f"{app}/files")))
+            self.assertFalse(os.path.exists(os.path.join(box.root, sd)))
+            box._write("fake/restorecon", restorecon, 0o755)
+            box.completed()
+            result = box.run(umask=0o077)
+            self.assertEqual(result.returncode, 0, result.output + result.log)
+            check_set_up(box, result)
+
+    def test_47_panvk_hook_in_first_boot_setup(self):
+        """GammaOS's real setup.sh: PanVK on a fresh or untouched hakuX with a Mali GPU; any choice of the user stays."""
+        if not setup_sandbox.available():
+            self.skipTest(f"no {setup_sandbox.SETUP_SOURCE}")
+        self.hakux_panvk()
+        self.assertOk(self.run_mod("47"))
+        setup = self.setup_sh()
+        start = setup.index("# Gives hakuX a folder")
+        hook = setup[start:setup.index("\n}\n", setup.index("post_hakux() {")) + 3]
+        # The sandbox's /dev is the host's: the Mali GPU's node is a file it can make.
+        self.assertIn("[ -e /dev/mali0 ]", hook)
+        hook = hook.replace("[ -e /dev/mali0 ]", "[ -e /state/mali0 ]")
+        text, proc = setup_sandbox.add_setup_steps(self.path("build"), util.slurp(setup_sandbox.SETUP_SOURCE, text=True),
+                                                   hook, function="add_setup_functions")
+        self.assertOk(proc)
+        etc = {n: util.slurp(f"{self.system}/etc/{n}")
+               for n in ("hakux.tar.zst", "hakux-panvk.tar.gz", self.PANVK_ZIP, "malisx2-0.6.1.zip")}
+        self.panvk_cases(text, True, etc)
+
+    def test_47_panvk_steps_12(self):
+        """The 1.2 base's lines alone, run as setup.sh: the same cases as the 1.4.4 hook."""
+        if not util.have_userns():
+            self.skipTest("no user namespaces")
+        self.hakux_12()
+        self.assertOk(self.run_mod("47"))
+        setup = self.setup_sh()
+        start = setup.index("# thimsy: 47-hakux-folder.sh")
+        lines = setup[start:setup.index("hakux_gpu_driver\n\n", start) + len("hakux_gpu_driver\n\n")]
+        self.assertEqual(lines.count("[ -e /dev/mali0 ]"), 1)
+        lines = lines.replace("[ -e /dev/mali0 ]", "[ -e /state/mali0 ]")
+        etc = {n: util.slurp(f"{self.system}/etc/{n}")
+               for n in ("hakux-panvk.tar.gz", self.PANVK_ZIP, "malisx2-0.6.1.zip")}
+        # The 1.2 setup.sh goes on after them: a failed step does not end it.
+        self.panvk_cases(f"#!/system/bin/sh\n{lines}echo \"Granting permissions to applications.\"\n", False, etc)
 
     def test_52_monitor_4k(self):
         """4K monitor modes and 4K60 as YCbCr 4:2:0, only with a SurfaceFlinger that has the NV12 output."""

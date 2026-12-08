@@ -25,6 +25,11 @@
 // the loop calls waits for that thread; when it is stuck, the newest frame and the wanted visibility
 // wait for it, presentedFrames stops moving, and the core goes blind after kPresentMs as it does when
 // the present signal alone is missing.
+//
+// The same thread follows the screen (follow): every second while hidden, four times a second while
+// shown, and at once when the layer shows, so the menu is always on the screen that shows now (a
+// monitor that took the main screen, a panel that went off) and moves with it while it is up. The
+// look comes after the show, so a SurfaceFlinger slow to answer it never holds the menu back.
 #pragma once
 
 #include <stdint.h>
@@ -52,6 +57,13 @@ struct Geometry {
     bool operator!=(const Geometry& o) const { return !(*this == o); }
 };
 
+// What a look at the displays found.
+struct DisplayCheck {
+    bool changed = false;   // the displays changed since the last look (one added or gone, a layer stack moved)
+    bool moved = false;     // the layer was set up again, for g (shown at once when it is up)
+    Geometry g;
+};
+
 // The SurfaceFlinger side. Called from AsyncSurface's render thread only; any call may block.
 class SurfaceBackend {
 public:
@@ -61,17 +73,19 @@ public:
     virtual void post() = 0;
     virtual void show(bool on) = 0;
     virtual uint64_t presentedFrames() = 0;
-    // While hidden, about once a second: the display may have changed (a monitor, the rotation).
-    // true with *g: the layer was set up again for that geometry.
-    virtual bool idle(Geometry* g) = 0;
+    // The displays may have changed (a monitor, a screen switched off or on, the rotation): the layer
+    // goes on the screen that shows now (nanodisplay::rescuePlace). shown: the layer is up, so a new
+    // one shows at once.
+    virtual DisplayCheck follow(bool shown) = 0;
 };
 
 class AsyncSurface : public Surface {
 public:
-    // How often the render thread looks at the present signal while shown, and at the display while
-    // hidden.
+    // How often the render thread looks at the present signal while shown, and at the displays while
+    // hidden and while shown.
     static constexpr int64_t kShownPollMs = 50;
     static constexpr int64_t kIdlePollMs = 1000;
+    static constexpr int64_t kShownFollowMs = 250;
 
     // threadInit runs first on the render thread (the device raises its priority there).
     AsyncSurface(SurfaceBackend& backend, Geometry g, std::function<void()> threadInit = nullptr)
@@ -139,13 +153,16 @@ public:
         *lh = swap ? g.w : g.h;
     }
 
+    uint64_t displayChanges() override { return mDisplayChanges.load(); }
+    uint64_t layerMoves() override { return mLayerMoves.load(); }
+
     // Frames the render thread has handed to the backend (for tests and logs).
     uint64_t framesSent() const { return mSent.load(); }
 
 private:
     void run() {
         bool shown = false;
-        auto lastIdle = std::chrono::steady_clock::now();
+        auto lastFollow = std::chrono::steady_clock::now();
         std::vector<nanoraster::Pixel> work;
         for (;;) {
             bool frame = false, want = false;
@@ -164,21 +181,31 @@ private:
                 want = mWantShown;
             }
             if (frame) send(work, fg);
+            const bool showing = want && !shown;
             if (want != shown) {
                 mBackend.show(want);
                 shown = want;
             }
             mPresented.store(mBackend.presentedFrames());
             const auto now = std::chrono::steady_clock::now();
-            if (!shown && !want && now - lastIdle >= std::chrono::milliseconds(kIdlePollMs)) {
-                lastIdle = now;
-                Geometry g;
-                if (mBackend.idle(&g)) {
-                    std::lock_guard<std::mutex> lk(mMutex);
-                    mGeometry = g;
-                }
+            // As the layer shows, and then regularly: on the screen that shows now (the core repaints
+            // for a move).
+            if (showing || now - lastFollow >= std::chrono::milliseconds(shown ? kShownFollowMs : kIdlePollMs)) {
+                lastFollow = now;
+                follow(shown);
             }
         }
+    }
+
+    void follow(bool shown) {
+        const DisplayCheck c = mBackend.follow(shown);
+        if (!c.changed && !c.moved) return;
+        std::lock_guard<std::mutex> lk(mMutex);
+        if (c.moved) mGeometry = c.g;
+        // After the geometry: the core that sees either lays out for the new one. A move alone (the
+        // layer following the overlay's UI in dual screen) is no display change for the stall detector.
+        if (c.changed) mDisplayChanges++;
+        else mLayerMoves++;
     }
 
     void send(const std::vector<nanoraster::Pixel>& px, const Geometry& g) {
@@ -205,6 +232,8 @@ private:
     bool mWantShown = false;                  // under mMutex
     std::atomic<uint64_t> mPresented{0};
     std::atomic<uint64_t> mSent{0};
+    std::atomic<uint64_t> mDisplayChanges{0};
+    std::atomic<uint64_t> mLayerMoves{0};
     // The loop's own frame.
     std::vector<nanoraster::Pixel> mFrame;
     Geometry mFrameGeometry;

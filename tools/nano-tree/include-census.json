@@ -387,6 +387,12 @@
     "nano:NanoHotkeyCombo.h"
    ]
   },
+  "NanoDiscs.cpp": {
+   "includes": [
+    "nano:NanoDiscs.h",
+    "nano:NanoJson.h"
+   ]
+  },
   "NanoDisplayTarget.cpp": {
    "includes": [
     "nano:NanoDisplayTarget.h"
@@ -606,6 +612,7 @@
     "nano:NanoAviDemux.h",
     "nano:NanoBiosWorker.h",
     "nano:NanoConfirm.h",
+    "nano:NanoDiscs.h",
     "nano:NanoEsdeTheme.h",
     "nano:NanoFileJob.h",
     "nano:NanoFocus.h",
@@ -957,6 +964,7 @@
     "nano:NanoMenuPS3.h",
     "nano:NanoMenuPS3Bg.h",
     "nano:NanoMenuUtils.h",
+    "nano:NanoMoveApp.h",
     "nano:NanoOverlayPause.h",
     "nano:NanoOverlayRaise.h",
     "nano:NanoPlatform.h",
@@ -1135,6 +1143,7 @@
     "nano:NanoMenuShaders.h",
     "nano:NanoMenuStrings.h",
     "nano:NanoMenuUtils.h",
+    "nano:NanoMoveApp.h",
     "nano:NanoOtaCheck.h",
     "nano:NanoPadMerge.h",
     "nano:NanoPlatform.h",
@@ -1193,11 +1202,13 @@
   },
   "NanoMenuPrompt.cpp": {
    "includes": [
+    "missing:NanoSuspendPlan.h",
     "nano:NanoAbxy.h",
     "nano:NanoI18n.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuPS3.h",
     "nano:NanoMenuShaders.h",
+    "nano:NanoOverlayRaise.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h",
     "shim:compat/include/sys/system_properties.h",
@@ -1293,6 +1304,7 @@
     "nano:NanoMenu.h",
     "nano:NanoMenuShaders.h",
     "nano:NanoPlatform.h",
+    "nano:NanoSysInfo.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
    ]
@@ -1445,6 +1457,7 @@
     "lib:gles:GLES2/gl2.h",
     "lib:openssl:openssl/md5.h",
     "nano:NanoBiosUtil.h",
+    "nano:NanoDiscs.h",
     "nano:NanoHotkeys.h",
     "nano:NanoI18n.h",
     "nano:NanoJson.h",
@@ -3657,6 +3670,14 @@
     "shim:compat/include/android-base/file.h"
    ]
   },
+  "test/unit/NanoDiscs_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoDiscs.h",
+    "nano:NanoJson.h",
+    "nano:test/unit/nano_test_fs.h"
+   ]
+  },
   "test/unit/NanoDisplayTarget_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -3743,6 +3764,13 @@
     "nano:NanoJson.h"
    ]
   },
+  "test/unit/NanoLaunchDisk_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoLaunch.h",
+    "nano:test/unit/nano_test_fs.h"
+   ]
+  },
   "test/unit/NanoLaunch_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -3782,6 +3810,12 @@
     "gtest:gtest/gtest.h",
     "nano:NanoMonitor.h",
     "nano:test/unit/nano_test_fs.h"
+   ]
+  },
+  "test/unit/NanoMoveApp_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoMoveApp.h"
    ]
   },
   "test/unit/NanoMoveGate_test.cpp": {
@@ -3932,6 +3966,12 @@
    "includes": [
     "gtest:gtest/gtest.h",
     "nano:NanoStorageUse.h"
+   ]
+  },
+  "test/unit/NanoSysInfo_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoSysInfo.h"
    ]
   },
   "test/unit/NanoSystemsHeal_test.cpp": {
@@ -4421,6 +4461,13 @@
     "gammaos_nano_unit_tests",
     "nano-buttonmap",
     "nano-rescue"
+   ],
+   "needs": {}
+  },
+  "NanoDiscs.cpp": {
+   "modules": [
+    "gammaos-nano",
+    "gammaos_nano_unit_tests"
    ],
    "needs": {}
   },
@@ -5447,6 +5494,9 @@
     ],
     "lib:gles": [
      "GLES2/gl2.h"
+    ],
+    "missing": [
+     "NanoSuspendPlan.h"
     ],
     "stub": [
      "android/looper.h",
@@ -6791,6 +6841,12 @@
    ],
    "needs": {}
   },
+  "test/unit/NanoDiscs_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoDisplayTarget_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
@@ -6878,6 +6934,12 @@
    ],
    "needs": {}
   },
+  "test/unit/NanoLaunchDisk_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoLaunch_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
@@ -6909,6 +6971,12 @@
    "needs": {}
   },
   "test/unit/NanoMonitor_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoMoveApp_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],
@@ -7045,6 +7113,12 @@
    "needs": {}
   },
   "test/unit/NanoStorageUse_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoSysInfo_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],
@@ -7191,11 +7265,11 @@
    "NanoEmuSync.cpp": "",
    "NanoTextWrap.cpp": "",
    "NanoPrompt.cpp": "",
-   "NanoMenuPrompt.cpp": "",
    "NanoMenuNdsBanner.cpp": "",
    "NanoNdsBanner.cpp": "",
    "NanoJson.cpp": "",
    "NanoLaunch.cpp": "",
+   "NanoDiscs.cpp": "",
    "NanoSystemsHeal.cpp": "",
    "NanoHotkeys.cpp": "",
    "NanoHotkeysRun.cpp": "",
@@ -7237,6 +7311,7 @@
    "NanoBootChime.cpp": "the boot chime plays through tinyalsa on the Android audio HAL's card; Linux boot sound is not v1's",
    "NanoMenuDrasticPark.cpp": "parks drastic-nano, the DS player (not on Linux v1)",
    "NanoBtStable.cpp": "a workaround for Android's Bluetooth stack (its services and settings)",
+   "NanoMenuPrompt.cpp": "reaches NanoSuspendPlan.h (missing: resolves nowhere)",
    "NanoAppSuspendClient.cpp": "thimsy_app_control's binder client: the firmware GamePause's appctl driver and nano-rescue call it; Linux pauses through the stage and the hook's gate (W34-1)",
    "LibretroRunner.cpp": "the in-process libretro runner, until plan Phase 5",
    "FakeJNI.cpp": "reaches jni.h (not stubbed: the JNI shim of drastic-nano's runner (the DS player, not on Linux v1) and main.cpp's)",
@@ -7252,6 +7327,7 @@
    "NanoBootChime.cpp": "[core]/[drm] name what it defines: nanoDirectActive, nanoDirectAudioUsable, nanoDirectHoldOpen, nanoDirectPlayOneShot and 4 more",
    "NanoMenuDrasticPark.cpp": "[core]/[drm] name what it defines: android::NanoMenu::drasticParkEnabled, android::NanoMenu::drasticParkPageOutAll, android::NanoMenu::drasticParkSession",
    "NanoBtStable.cpp": "[core]/[drm] name what it defines: android::nanoStartBtStability",
+   "NanoMenuPrompt.cpp": "[core]/[drm] name what it defines: android::NanoMenu::bannerPoll, android::NanoMenu::bannerText, android::NanoMenu::drawBanner, android::NanoMenu::promptBusyReason and 16 more",
    "LibretroRunner.cpp": "[core]/[drm] name what it defines: LibretroRunner::LibretroRunner, LibretroRunner::abandon, LibretroRunner::init, LibretroRunner::initAudio and 21 more",
    "DrasticRunner.cpp": "[core]/[drm] name what it defines: android::DrasticRunner::DrasticRunner, android::DrasticRunner::addCustomCheat, android::DrasticRunner::applyCheats, android::DrasticRunner::applyCpuPlacement and 113 more",
    "DrasticGpu3d.cpp": "[core]/[drm] name what it defines: android::compile, android::texFor, gpu3dPresenterTimerBegin, gpu3dPresenterTimerEnd"

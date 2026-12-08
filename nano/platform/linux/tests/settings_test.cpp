@@ -228,6 +228,8 @@ TEST_F(LinuxSettingsTest, KeysAnotherAndroidProcessActsOnAreUnsupported) {
         "persist.gammaos.nano.rescue.always",        // nano-rescue's CPU Quick Menu, an Android binary:
                                                      // hidden until Linux's (overlay.md 8.1) is built
         "persist.gammaos.display.ctrl_focus",        // Controller Focus (LogicalDisplayMapper)
+        "persist.gammaos.hotkeys.disc",              // the Disc Swap Button (PhoneWindowManager): hidden
+                                                     // until padd's disc chord reads it (CU-SYNC144-4)
         "ro.build.version.release",                  // read-only, and Android's version
     };
     for (const char* key : others) {

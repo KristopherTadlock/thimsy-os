@@ -1213,7 +1213,11 @@ void NanoMenu::ndsNavSelect(bool allowLaunch) {
     const int64_t savedFade = mLaunchFadeStart;
     char savedPkg[PROPERTY_VALUE_MAX] = {};
     property_get("sys.gammaos.nano.launched_pkg", savedPkg, "");
+    // A multi-disc game's chooser is not opened from buttons either: its answer would launch
+    // (discGate).
+    mNdsButtonSelect = !allowLaunch;
     ps3XmbSelect();                       // drill / launch / open a chooser or dialog
+    mNdsButtonSelect = false;
     if (!allowLaunch && mLaunchFadeStart != savedFade) {
         mLaunchFadeStart = savedFade; mWaitForRelease = false; mExitRequested = false;
         mLaunchTriggerDeferred = false;
@@ -5780,7 +5784,9 @@ void NanoMenu::setupSecondaryEglSurfaces() {
         if (!mDualPanel && !property_get_bool("sys.gammaos.dualstack.active", false)) {
             t.setDisplayProjection(token, ui::ROTATION_0, bounds, bounds);
         }
-        t.setLayer(sc, 0x40000001);
+        // Dual screen, the overlay: the Quick Menu over a game draws here (uiOnPanel), at the overlay's
+        // own Z, above anything else on the panel (only the CPU Quick Menu goes higher).
+        t.setLayer(sc, (mDualPanel && mOverlayMode) ? 0x7FFFFFF0 : 0x40000001);
         t.setLayerStack(sc, stack);
         t.show(sc);
         t.apply();
@@ -5869,6 +5875,7 @@ void NanoMenu::renderCcPageDots() {
 // Never touched while the power-button overlay owns the layer (guarded by !mOverlayShown + the caller).
 void NanoMenu::renderTopFocusRing() {
     if (mFlingerSurfaceControl == nullptr || mSurface == EGL_NO_SURFACE) return;
+    if (mBannerLayerShown) bannerLayerRelease(false);   // a parked banner's crop goes: the ring draws the whole layer
     eglMakeCurrent(mDisplay, mSurface, mSurface, mContext);
     glViewport(0, 0, mWidth, mHeight);
     {   // upload the overlay (identity) rotation to the draw programs so the ring lands upright
@@ -5895,6 +5902,83 @@ void NanoMenu::hideTopFocusRing() {
     t.hide(mFlingerSurfaceControl);
     t.apply();
     mTopRingShown = false;
+}
+
+// A passive banner (an app's toast, a Nano notice) over an app, with the overlay parked
+// (NanoMenuPrompt.cpp, nano_systemui_plan.md 5.2.10): the layer is shown for the banner alone, with
+// no XMB, without show_overlay or drop_input, so the app keeps the controller and touch. One frame
+// per banner (it does not move), the layer shown after it is drawn, cropped to the banner, and hidden
+// when the banner ends: nothing is drawn per frame, and SurfaceFlinger blends only the banner's box
+// over the app. Not while the Quick Menu's layer is up (it owns the layer), nor while the focus ring
+// has it, a drastic-nano session or the screens off. Dual Screen: banners go on the main screen
+// (the monitor, with the game), whatever screen the menu was last on. Called from the parked loop
+// about every 250 ms.
+void NanoMenu::bannerParkedTick() {
+    if (!mOverlayMode || mOverlayShown) return;
+    const bool show = mBanner.up && mPromptOwner && mDisplayShown && mFlingerSurfaceControl != nullptr &&
+                      !property_get_bool("sys.gammaos.drastic_nano.session", false);
+    // mUiOnPanel follows only as Nano draws (dualPanelTick): parked after a menu over the game, it
+    // still says the panel. The parked layer is the monitor's: the UI's surface goes back to it (the
+    // next raise puts the UI where it belongs again).
+    if (show && mUiOnPanel) uiToPanel(false);
+    if (mTopRingShown) {
+        // The focus ring (RG DS) has the layer now, never hidden here: the banner is drawn again once
+        // the ring is done (hideTopFocusRing hides the layer).
+        if (mBannerLayerShown) bannerLayerRelease(false);
+        return;
+    }
+    if (show && !mUiOnPanel && mSurface != EGL_NO_SURFACE) {
+        if (!mBannerLayerShown || mBannerDrawnGen != mBanner.cur.gen) renderParkedBanner();
+    } else if (mBannerLayerShown) {
+        bannerLayerRelease(true);
+    }
+}
+
+// The parked layer stops being the banner's: its crop goes (the overlay and the focus ring draw the
+// whole layer), hidden too when hide is set. Nothing when the banner does not have it.
+void NanoMenu::bannerLayerRelease(bool hide) {
+    if (mBannerLayerShown && mFlingerSurfaceControl != nullptr) {
+        SurfaceComposerClient::Transaction t;
+        t.setCrop(mFlingerSurfaceControl, android::Rect());   // empty: no crop
+        if (hide) t.hide(mFlingerSurfaceControl);
+        t.apply();
+    }
+    mBannerLayerShown = false;
+    mBannerDrawnGen = 0;
+}
+
+void NanoMenu::renderParkedBanner() {
+    eglMakeCurrent(mDisplay, mSurface, mSurface, mContext);
+    glViewport(0, 0, mWidth, mHeight);
+    {   // the overlay's own rotation, as the focus ring does
+        const GLuint progs[] = {mShaderProgram, mTextProgram, mParticleProgram, mFxProgram, mXmbProgram};
+        const GLint  locs[]  = {mLocRotation, mTextLocRotation, mParticleLocRotation, mFxLocRotation, mXmbLocRotation};
+        for (int i = 0; i < 5; i++) { if (progs[i]) { glUseProgram(progs[i]); glUniformMatrix2fv(locs[i], 1, GL_FALSE, sDrmRotMat); } }
+    }
+    glClearColor(0.0f, 0.0f, 0.0f, 0.0f);   // transparent: the app shows everywhere but the banner
+    glClear(GL_COLOR_BUFFER_BIT);
+    const nanoprompt::Rect box = drawBanner();
+    eglSwapBuffers(mDisplay, mSurface);
+    // The layer cropped to the banner: SurfaceFlinger blends that box over the app, not a whole
+    // transparent screen, for the banner's 2 to 4 s. Only with the overlay drawn upright (no render
+    // rotation or flip), where the surface's pixels are the layout's; otherwise the whole layer, as
+    // the focus ring does.
+    const bool upright = sDrmRotMat[0] == 1.0f && sDrmRotMat[1] == 0.0f && sDrmRotMat[2] == 0.0f &&
+                         sDrmRotMat[3] == 1.0f;
+    SurfaceComposerClient::Transaction t;
+    if (upright) {
+        const int m = 4;   // a few pixels' margin for the edges' blending
+        const int l = std::max(0, (int)floorf(box.x) - m), tp = std::max(0, (int)floorf(box.y) - m);
+        const int r = std::min(mWidth, (int)ceilf(box.x + box.w) + m);
+        const int b = std::min(mHeight, (int)ceilf(box.y + box.h) + m);
+        t.setCrop(mFlingerSurfaceControl, r > l && b > tp ? android::Rect(l, tp, r, b) : android::Rect());
+    } else {
+        t.setCrop(mFlingerSurfaceControl, android::Rect());
+    }
+    if (!mBannerLayerShown) t.show(mFlingerSurfaceControl);   // shown after its frame is drawn, never a stale one
+    t.apply();
+    mBannerLayerShown = true;
+    mBannerDrawnGen = mBanner.cur.gen;
 }
 
 // Present one focus-ring frame on the BOTTOM secondary surface. Reused over the CC dashboard (already
@@ -7406,6 +7490,7 @@ void NanoMenu::render() {
 
     renderBootScreen();   // a cold boot: over everything until the home can draw
     renderDockNotice();   // a dock notice (NanoMenuMtp.cpp): until it is closed or no longer true
+    renderBanner();       // an app's toast or a Nano notice (NanoMenuPrompt.cpp), under a pop-up
     renderPrompt();       // a Nano pop-up (NanoMenuPrompt.cpp): over everything
     if (mPspClockOn || mPspClockReveal > 0.0f) pspClockTouchZones();   // over the modals drawn after the clock
     mTouch.endFrame();    // the zones this frame drew answer touches from now on

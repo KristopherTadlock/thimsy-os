@@ -8,7 +8,6 @@ RootWindowContainer; the rest reads the patch's sections.
 """
 import os
 import re
-import shutil
 import tempfile
 
 from tests import util
@@ -143,8 +142,9 @@ class Sections(dual.Sections):
 
 class HomeStarts(Sections):
     def test_decisions(self):
-        if not (shutil.which("javac") and shutil.which("java")):
-            self.skipTest("javac isn't on PATH")
+        javac, java = util.java_tools()
+        if not (javac and java):
+            self.skipTest("no javac on PATH, in JAVA_HOME or in the AOSP tree's prebuilts")
         rwc = self.rwc()
         methods = "\n".join(method(rwc, sig) for sig in (
             "    static boolean gammaosRedirectsHomeStart(",
@@ -155,9 +155,9 @@ class HomeStarts(Sections):
             with open(src, "w", encoding="utf-8") as f:
                 f.write(HARNESS % {"methods": methods})
             classes = os.path.join(work, "classes")
-            self.assertOk(util.run(["javac", "-nowarn", "-encoding", "UTF-8", "-d", classes, src],
+            self.assertOk(util.run([javac, "-nowarn", "-encoding", "UTF-8", "-d", classes, src],
                                    timeout=300))
-            proc = self.assertOk(util.run(["java", "-cp", classes, "DualSwitchCheck"]))
+            proc = self.assertOk(util.run([java, "-cp", classes, "DualSwitchCheck"]))
             self.assertIn("all passed", proc.stdout)
         finally:
             util.rmtree(work)
@@ -197,37 +197,45 @@ class HomeStarts(Sections):
 class Overlay(Sections):
     def test_back_over_a_gone_app_keeps_the_launcher(self):
         o = self.left(REL_OVERLAY)
-        guard = ("    if (mOverlayShown && !mOverlayWallpaper && !mPspClockStandalone &&\n"
-                 '        property_get_bool("persist.gammaos.nano.overlay_home", false) &&\n'
-                 '        !property_get_bool("sys.gammaos.nano.app_launched", false) && !otherAppStillInFront) {\n')
-        self.assertEqual(o.count(guard), 1)
-        at = o.index(guard)
-        part = o[at:o.index("\n    }\n", at)]
         # The same flip Quit makes: launcher mode with its presentation state, the paused app forgotten.
         # Whatever the raise held is let go first (an app Nano didn't launch never sets app_launched):
         # GamePause's abandon after the app has gone, which on Android still thaws an appctl freeze
         # (W34-1, the firmware's appctl driver in place of nano-144's overlayPauseApp(false)).
+        at = o.index("void NanoMenu::overlayStayAsLauncher(const char* why) {")
+        part = o[at:o.index("\n}\n", at)]
+        self.assertIn("overlaypause::releaseCall(overlayGameRelease(), false, false, false);", part)
         self.assertLess(part.index("overlayPauseRelease(release);"), part.index("mOverlayPausedPkg.clear();"))
         for line in ("mOverlayPausedPkg.clear();", "unlink(kOverlayFrozenMarker);", "mOverlayWallpaper = true;",
-                     "overlayApplyPresentMode();", "esdeReturnHome();", "return;"):
+                     "overlayApplyPresentMode();", "esdeReturnHome();",
+                     'property_set("sys.gammaos.nano.show_overlay", "1");'):
             self.assertIn(line, part)
         self.assertNotIn("overlayHide();", part)
         self.assertNotIn('"sys.gammaos.nano.show_overlay", "0"', part)
+        # Whether there is an app to return to is NanoFocus.h's rule (test 47: never onto the home, nor
+        # with no task left), from the overlay's own state and fg_pkg.
+        at = o.index("bool NanoMenu::overlayAppToReturnTo() const {")
+        rule = o[at:o.index("\n}\n", at)]
+        for line in ("in.asLauncher = mOverlayWallpaper;", "in.raisePkg = mRaiseFocus.pkg;",
+                     'in.fgPkg = android::base::GetProperty("sys.gammaos.gamepad.fg_pkg", "");',
+                     "in.fgPublished = overlayFgPublished();", "return nanofocus::appToReturnTo(in);"):
+            self.assertIn(line, rule)
         # In overlayResume: after the launcher-mode no-op, before the dismiss.
+        guard = ('    if (mOverlayShown && property_get_bool("persist.gammaos.nano.overlay_home", false) &&\n'
+                 "        !overlayAppToReturnTo()) {\n"
+                 '        overlayStayAsLauncher("resume");\n'
+                 "        return;\n"
+                 "    }\n")
+        self.assertEqual(o.count(guard), 1)
         self.assertRegex(o, r'ALOGI\("overlay: resume ignored \(launcher mode, nothing to return to\)"\);\n'
-                            r"\s*return;\n\s*\}\n(?:\s*//[^\n]*\n){9}"
-                            r'\s*const std::string fgNow = android::base::GetProperty\("sys\.gammaos\.gamepad\.fg_pkg", ""\);\n'
-                            r'\s*const bool otherAppStillInFront =\n\s*!mRaiseFocus\.pkg\.empty\(\) &&\n'
-                            r'\s*\(fgNow == mRaiseFocus\.pkg \|\|\n'
-                            r'\s*\(mGameHold\.paused\(\) && fgNow == overlaypause::kPauseActivityPackage\)\);\n'
-                            + re.escape(guard))
-        # linux-next (W35): while GamePause holds the app, ShaderControl's pause activity in front
-        # still counts as the app; a gone app's GamePause hold is let go without a resume.
-        self.assertIn("overlaypause::releaseCall(overlayGameRelease(), false, false, false);", part)
-        after = o[at + len(guard):]
-        self.assertRegex(after, r"^(?:[^\n]*\n){20}\s*\}\n\s*// Back / power at the XMB top level: dismiss the "
-                                r"overlay and let the running\n\s*// app take input again\.\n"
-                                r'\s*property_set\("sys\.gammaos\.nano\.show_overlay", "0"\);')
+                            r"\s*return;\n\s*\}\n(?:\s*//[^\n]*\n){7}" + re.escape(guard)
+                            + r"\s*// Back / power at the XMB top level: dismiss the overlay and let the running\n"
+                              r"\s*// app take input again\.\n"
+                              r'\s*property_set\("sys\.gammaos\.nano\.show_overlay", "0"\);')
+        # A cleared show_overlay never lowers the home onto nothing either: the render loop's hide.
+        self.assertRegex(o, r"\} else if \(!want && mOverlayShown && !mOverlayLaunchPending &&\n"
+                            r'\s*property_get_bool\("persist\.gammaos\.nano\.overlay_home", false\) && '
+                            r"!overlayAppToReturnTo\(\)\) \{\n(?:\s*//[^\n]*\n){3}"
+                            r'\s*overlayStayAsLauncher\("hide asked"\);\n\s*\} else if \(!want && mOverlayShown\) \{')
 
 
 class SurfaceFlinger(Sections):

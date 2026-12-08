@@ -11,7 +11,8 @@ end-to-end test (test/e2e), and where a move takes an emulator's files from (Nan
 unit test, built with tests/fixtures/nano_filejob's stand-ins for Android's log, ids, translations
 and NanoScraper.h. And a card's ES-DE folder used whatever the moves do (NanoSdAdopt), with its unit
 test and NanoJson, and Nano mode's pop-ups (NanoPrompt) with theirs, and the hotkey combo
-(NanoHotkeyCombo.h) with its test and the devkeys cases.
+(NanoHotkeyCombo.h) with its test and the devkeys cases, and multi-disc games (NanoDiscs: an .m3u's
+discs, RetroArch's disc index file, Nano's record of the last disc) with theirs.
 The sources are what the release ships (arrangement.shipped_text): on the fork's linux branch,
 nano/ first (Nano's source as files, which the patch's Nano block is generated from,
 docs/linux/IMPLEMENTATION.md A); else the files patches/thimsy/0001-thimsy.patch creates (an AOSP
@@ -36,6 +37,11 @@ PATCH = arrangement.PATCH
 GTEST_LIBTHIMSY = os.path.join(util.ROOT, "libthimsy", "testing")
 GTEST = (GTEST_LIBTHIMSY if os.path.isfile(os.path.join(GTEST_LIBTHIMSY, "gtest", "gtest.h"))
          else os.path.join(util.TESTS, "fixtures", "nano_gtest"))
+# The overlay's game launch, and the launch queued behind a move: with the arcade remap's core and ROM
+# and a multi-disc game's disc index file, run once the game under the overlay is closed.
+LAUNCH_GAME_CALL = ("    overlayLaunchCommand(pkg, cmd, true, arcade ? coreSo : std::string(), arcade ? romPath : std::string(),\n"
+                    "                         discIndex);\n")
+QUEUED_LAUNCH_CALL = "overlayLaunchCommand(q.pkg, q.cmd, q.game, q.arcadeCore, q.arcadeRom, q.discIndex);"
 # Each program: the helper's sources and its test.
 PROGRAMS = {
     "typec": ("NanoTypec.h", "NanoTypec.cpp", "test/unit/NanoTypec_test.cpp"),
@@ -47,6 +53,7 @@ PROGRAMS = {
     "displaytarget": ("NanoDisplayTarget.h", "NanoDisplayTarget.cpp", "test/unit/NanoDisplayTarget_test.cpp"),
     "scrapeplan": ("NanoScrapePlan.h", None, "test/unit/NanoScrapePlan_test.cpp"),
     "movegate": ("NanoMoveGate.h", None, "test/unit/NanoMoveGate_test.cpp"),
+    "moveapp": ("NanoMoveApp.h", None, "test/unit/NanoMoveApp_test.cpp"),
 }
 # Programs of several sources: the helpers (as Soong builds Nano, -Wextra on top) and the test.
 # NanoBiosUtil needs the BIOS catalogue, which needs OpenSSL and zlib (the host's OpenSSL 3 calls
@@ -88,6 +95,10 @@ PLAIN = {
                 ("NanoJson.cpp", "NanoSdAdopt.cpp"), "test/unit/NanoSdAdopt_test.cpp"),
     "prompt": (("NanoJson.h", "NanoTextWrap.h", "NanoPrompt.h"), ("NanoJson.cpp", "NanoTextWrap.cpp", "NanoPrompt.cpp"),
                "test/unit/NanoPrompt_test.cpp"),
+    # Multi-disc games (NanoDiscs): an .m3u's discs, RetroArch's disc index file (.ldci) and Nano's own
+    # record of the disc each playlist last started on.
+    "discs": (("NanoJson.h", "NanoDiscs.h", "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h"),
+              ("NanoJson.cpp", "NanoDiscs.cpp"), "test/unit/NanoDiscs_test.cpp"),
     # The hotkey combo (NanoHotkeyCombo.h, a header only), on the cases PhoneWindowManager's resolver
     # is held to (test/fixtures/devkeys/cases.json, written where nano_test_util.h finds it).
     "hotkeycombo": (("NanoJson.h", "NanoHotkeyCombo.h", "test/unit/nano_test_util.h",
@@ -105,6 +116,10 @@ PLAIN = {
     # The ownership sidecar's file records and its SHA-256 (NanoOwnedFiles, arcade phase 5).
     "ownedfiles": (("NanoJson.h", "NanoOwnedFiles.h", "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h"),
                    ("NanoJson.cpp", "NanoOwnedFiles.cpp"), "test/unit/NanoOwnedFiles_test.cpp"),
+    # Item dolfix: a game URI's folders spelled as the volume lists them (NanoLaunch's volumePrefixLength
+    # and diskSpelling), apart from NanoLaunch_test, which needs NanoJson and the launch templates.
+    "launchdisk": (("NanoLaunch.h", "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h"),
+                   ("NanoLaunch.cpp",), "test/unit/NanoLaunchDisk_test.cpp"),
     # Thimsy's per-game arcade remaps (NanoArcadeRemap: the pure decision and its runner over a scratch
     # RetroArch folder), with the arcade tables' excerpts.
     "arcaderemap": (("NanoJson.h", "NanoArcadeRemap.h", "NanoButtonMapArcade.h", "NanoOwnedFiles.h", "NanoRaConfig.h",
@@ -188,11 +203,12 @@ class HostTests(util.TestCase):
         headers, helpers, test = PLAIN[name]
         return self.build_and_run_sources(name, headers, helpers, test, [])
 
-    def build_and_run_sources(self, name, headers, helpers, test, libs, data=(), deprecated=()):
+    def build_and_run_sources(self, name, headers, helpers, test, libs, data=(), deprecated=(), env_extra=None):
         """The program NAME of HEADERS, HELPERS and TEST, linked with LIBS. DATA: folders of Nano's
         that the patch creates, put in place with git apply (binary files too), the test reading
-        them as its fixtures (NANO_TEST_FIXTURES). DEPRECATED: sources that call OpenSSL functions
-        OpenSSL 3 deprecates (BoringSSL keeps them), built with that warning off."""
+        them as its fixtures (NANO_TEST_FIXTURES). ENV_EXTRA: more environment variables for the
+        test. DEPRECATED: sources that call OpenSSL functions OpenSSL 3 deprecates (BoringSSL keeps
+        them), built with that warning off."""
         gxx = shutil.which("g++")
         if not gxx:
             self.skipTest("g++ isn't on PATH")
@@ -216,6 +232,8 @@ class HostTests(util.TestCase):
                 for d in data:
                     self.assertTrue(os.listdir(os.path.join(nano, d)), d)
                 env = dict(os.environ, NANO_TEST_FIXTURES=os.path.join(nano, "test", "fixtures"))
+            if env_extra:
+                env = dict(env or os.environ, **env_extra)
             objs = []
             for rel in helpers:
                 obj = os.path.join(work, os.path.basename(rel) + ".o")
@@ -358,13 +376,86 @@ class HostTests(util.TestCase):
     def test_prompt(self):
         """Nano mode's pop-ups (all of test/unit/NanoPrompt_test.cpp): the request and its checks, the
         replies, Allow only by a fresh press after arming with focus starting on Deny, B and timeouts
-        deny, and the layout at 640x480 with the longest values (nano_systemui_plan.md 5.2.5)."""
+        deny, and the layout at 640x480 with the longest values (nano_systemui_plan.md 5.2.5). Phases 2-5:
+        the USB permission request (a real package name, no box), Battery Saver's Turn on pressed as Allow,
+        the brightness bar (steps, no grant), one button and a bar in the layout, and the banners (their
+        property and file, one at a time with a 2 s gap, duplicates dropped, long toasts cut)."""
         proc = self.build_and_run_plain("prompt")
         for name in ("Prompt.RefusesABadRequest", "Prompt.UntrustedTextIsCleanedAndCut",
                      "Prompt.AllowNeedsAPressAndReleaseAfterArming", "Prompt.BAndDenyAnswerAtOnce",
                      "Prompt.TouchNeedsPressAndLiftAfterArming", "Prompt.ArmingAndExpiry",
                      "Prompt.LayoutFits640x480WithLongestValues", "Prompt.LongValuesAreCutFirst",
-                     "Prompt.RepliesFitTheProperty", "Prompt.OnlyANanoProcessOwnsThePopUps"):
+                     "Prompt.RepliesFitTheProperty", "Prompt.OnlyANanoProcessOwnsThePopUps",
+                     "Prompt.ReadsAUsbPermissionRequest", "Prompt.ReadsBatterySaverAndBrightness",
+                     "Prompt.ReadsTheBatterySaverSchedule", "Prompt.TheBrightnessBarByTouch",
+                     "Prompt.TurnOnNeedsTheSamePressAsAllow", "Prompt.TheBrightnessBarStepsAndCloses",
+                     "Prompt.OneButtonAndABar", "Prompt.UsbPermissionFits640x480WithLongestValues",
+                     "Prompt.ReadsBanners", "Prompt.OneBannerAtATime", "Prompt.BannersFitAndLongToastsAreCut"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_launch(self):
+        """Game launches (all of test/unit/NanoLaunch_test.cpp; NanoLaunch.cpp and the test as the
+        patch leaves them): every bundled launch template through the intent builders, shell and
+        intent-file quoting, the Storage Access Framework URIs, Recently Played records and launch
+        IDs. Needs an AOSP tree (AOSP=) for NanoJson, which the patch only changes, and the launch
+        templates (ps3xmb/daijishou): skipped without one. The disk spelling tests of item dolfix
+        don't need either and run in test_launch_disk_spelling."""
+        templates = os.path.join(util.AOSP, NANO, "ps3xmb", "daijishou")
+        if not os.path.isdir(templates):
+            self.skipTest(f"no AOSP tree with Nano's launch templates at {util.AOSP}")
+        proc = self.build_and_run_sources(
+            "launch", ("NanoJson.h", "NanoLaunch.h", "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h"),
+            ("NanoJson.cpp", "NanoLaunch.cpp"), "test/unit/NanoLaunch_test.cpp", [],
+            env_extra={"NANO_DAIJISHOU_DIR": templates})
+        for name in ("NanoLaunchUri.SafSubfoldersAndVolumes", "NanoLaunchEquivalence.BundledTemplatesFound",
+                     "NanoLaunchFileId.ScummvmTemplatePassesTheId"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_launch_disk_spelling(self):
+        """Item dolfix (all of test/unit/NanoLaunchDisk_test.cpp, with NanoLaunch.cpp as the patch
+        leaves it; no AOSP tree needed, so every tests/run.sh quick runs it): a game's URI spells its
+        folders as the volume lists them (the owner's card: "ROMs/gamecube" is "Roms/GameCube"), the
+        exact name first, the file name as given, and from the first folder that can't be found the
+        rest as given; the volume part of a path (internal storage, /storage/<card>/,
+        /mnt/media_rw/<card>/) is never touched."""
+        proc = self.build_and_run_plain("launchdisk")
+        for name in ("NanoLaunchUri.VolumePrefixLength", "NanoLaunchUri.DiskSpellingFollowsTheFolders",
+                     "NanoLaunchUri.DiskSpellingPrefersTheExactName"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+        self.assertRegex(proc.stdout, r"\n3 tests, 0 failed\n$")
+
+    def test_launches_spell_folders_as_the_volume(self):
+        """Item dolfix: every game launch that hands an app a content URI (the home screen's list and
+        Recently Played, and the overlay's) builds it from diskSpelling of the game's path. The whole
+        files where an AOSP tree has them as the patch leaves them, else the patch's sections of them
+        (each call is in one)."""
+        patch = util.slurp(PATCH, text=True)
+        calls = []
+        for rel in ("NanoMenuXmb.cpp", "NanoMenuOverlay.cpp", "NanoMenu.cpp", "NanoMenuPS3Menu.cpp"):
+            text = (arrangement.shipped_text(patch, f"{NANO}/{rel}")
+                    or arrangement.section_post(patch, f"{NANO}/{rel}") or "")
+            calls += [(rel, m) for m in re.findall(r"safContentUri\(([^;]*)\);", text)]
+        self.assertEqual(len(calls), 3, calls)
+        for rel, args in calls:
+            self.assertTrue(args.startswith("nanolaunch::diskSpelling("), (rel, args))
+
+    def test_discs(self):
+        """Multi-disc games (all of test/unit/NanoDiscs_test.cpp): an .m3u's discs in order, whatever
+        the playlist holds (a byte order mark, CR LF, blank and # lines, ./ and ../, Windows separators,
+        absolute lines), each with the playlist's own path prefix and as RetroArch's cores name it;
+        RetroArch's save folder and disc index file (<save folder>/<name>.ldci, its 0-based
+        image_index, a disc named as RetroArch named its folder after a game) with the shipped
+        retroarch.cfg and others; Nano's own record of the last disc, one key for every spelling of a
+        path, capped, with the time of each; the disc the chooser starts on (the newer of RetroArch's file
+        and Nano's record)."""
+        proc = self.build_and_run_plain("discs")
+        for name in ("Discs.PlaylistByExtension", "Discs.ExtensionListsAcceptTheFile", "Discs.ParsesEveryKindOfLine",
+                     "Discs.KeepsThePlaylistsPrefix", "Discs.AnEmptyOrOneDiscPlaylist", "Discs.ReadsThePlaylistFile",
+                     "Discs.SaveFolderAsRetroArchRedirectsIt", "Discs.DiscIndexFileRoundTrip",
+                     "Discs.DiscIndexPathFollowsRetroArchsSpelling",
+                     "Discs.RecordKeysAreOneForEverySpelling", "Discs.RecordKeepsEachPlaylistsDisc",
+                     "Discs.RecordIsCapped", "Discs.RecordFile", "Discs.PreselectTheNewerOfRetroArchAndNano",
+                     "Discs.RecordKeepsWhenEachDiscWasRecorded"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_bmap_arcade(self):
@@ -535,6 +626,20 @@ class HostTests(util.TestCase):
                      "ScreenChoice.DualScreenRowsNeedDualScreenAndAMonitor",
                      "ScreenChoice.MainScreenAsksSystemServer", "ScreenChoice.RefusalsHaveTheirOwnWords",
                      "ScreenChoice.ControllerFocusValues"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_move_app(self):
+        """Move to Other Screen (dual_screen_43_plan.md section 6): what Nano asks system_server
+        (`cmd window gammaos-move-task`, packages checked so nothing reaches the shell), how it reads
+        the answer, what it says for each refusal, the restart kept for an app in the home task only
+        when it closes nothing a swap was to keep, when the Quick Menu offers the rows (the two apps
+        swap), and what Nano's records do after a move (the hand-over)."""
+        proc = self.build_and_run("moveapp")
+        for name in ("MoveApp.PackageNames", "MoveApp.AsksSystemServer", "MoveApp.ReadsTheAnswer",
+                     "MoveApp.RefusalsHaveTheirOwnWords", "MoveApp.RestartsOnlyWhenNothingIsLost",
+                     "MoveApp.RowsAreForAppsNotTheHome", "MoveApp.TheOtherAppSwaps",
+                     "MoveApp.HandOverToTheMainScreen", "MoveApp.HandOverToTheSecondScreen",
+                     "MoveApp.HandOverAfterTheRecordsChanged"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_display_target(self):
@@ -1036,20 +1141,44 @@ class ArcadeRemapWiring(util.TestCase):
         self.assertEqual(added.count("nanohotkeys::arcadeRemap("), 1)
         self.assertNotIn("nanohotkeys::arcadeRemap(coreSo, romPath)", overlay)
         # linux-next passes GamePause's hold to the close (W28): held joins the capture and the call.
-        worker = overlay[overlay.index("    std::thread([this, old, pkg, amCmd, dualMonitor, held, arcadeCore, arcadeRom]() {"):]
+        worker = overlay[overlay.index("    std::thread([this, old, pkg, amCmd, dualMonitor, held, arcadeCore, arcadeRom, discIndex]() {"):]
         close = worker.index("        overlayCloseRunningApp(old, pkg, held);\n")
         remap = worker.index("        if (!arcadeCore.empty()) nanohotkeys::arcadeRemap(arcadeCore, arcadeRom);\n"
                              "        emuSettingsSyncLaunch(pkg);")
         self.assertLess(close, remap)
-        self.assertIn("    overlayLaunchCommand(pkg, cmd, true, arcade ? coreSo : std::string(), arcade ? romPath : std::string());\n",
-                      added)
+        self.assertIn(LAUNCH_GAME_CALL, added)
         self.assertIn("    const bool arcade = !standalone && !coreSo.empty();\n", added)
         # Queued behind a move of emulator files, the launch keeps its game.
-        self.assertIn("mLaunchQueued = queue ? QueuedLaunch{pkg, amCmd, game, arcadeCore, arcadeRom} : QueuedLaunch();", added)
-        self.assertIn("    overlayLaunchCommand(q.pkg, q.cmd, q.game, q.arcadeCore, q.arcadeRom);\n",
-                      SdAdoptWiring.added(patch, "NanoSdMove.cpp"))
-        self.assertIn("    struct QueuedLaunch { std::string pkg, cmd; bool game = false; std::string arcadeCore, arcadeRom; };\n",
-                      SdAdoptWiring.added(patch, "NanoMenu.h"))
+        self.assertIn("mLaunchQueued = queue ? QueuedLaunch{pkg, amCmd, game, arcadeCore, arcadeRom, discIndex} : QueuedLaunch();",
+                      added)
+        self.assertIn("    " + QUEUED_LAUNCH_CALL + "\n", SdAdoptWiring.added(patch, "NanoSdMove.cpp"))
+        self.assertIn("    struct QueuedLaunch {\n"
+                      "        std::string pkg, cmd; bool game = false; std::string arcadeCore, arcadeRom; DiscIndexWrite discIndex;\n"
+                      "    };\n", SdAdoptWiring.added(patch, "NanoMenu.h"))
+
+    def test_the_overlay_writes_the_disc_index_after_closing_the_game(self):
+        """A multi-disc game's RetroArch disc index file (.ldci) is written again in the same worker once
+        the game under the overlay is closed: RetroArch saves its own as it closes when a disc changed
+        there, over the one written before the launch."""
+        patch = util.slurp(PATCH, text=True)
+        overlay = section_new_side(patch, f"{NANO}/NanoMenuOverlay.cpp")
+        # The fork's linux-next passes GamePause's hold to the close (W28): held joins the capture and
+        # the call.
+        held = "held, " if "dualMonitor, held, arcadeCore" in overlay else ""
+        worker = overlay[overlay.index("    std::thread([this, old, pkg, amCmd, dualMonitor, %sarcadeCore, arcadeRom, discIndex]() {"
+                                       % held):]
+        close = worker.index("        overlayCloseRunningApp(old, pkg%s);\n" % (", held" if held else ""))
+        write = worker.index("        if (!discIndex.path.empty()) {\n"
+                             "            const int err = discWriteIndex(discIndex);\n")
+        start = worker.index("am start")
+        self.assertLess(close, write)
+        self.assertLess(write, start)
+        added = SdAdoptWiring.added(patch, "NanoMenuOverlay.cpp")
+        self.assertIn("    if (disc >= 0 && !discLaunchFile(romPath, disc, raM3u, coreSo, &discFile, &discIndex)) return;\n",
+                      added)
+        xmb = section_new_side(patch, f"{NANO}/NanoMenuXmb.cpp")
+        body = SdAdoptWiring.body(xmb, "int NanoMenu::discWriteIndex(const DiscIndexWrite& w)")
+        self.assertIn("    nanora::RaConfigLock lock;\n", body)
 
     def test_quick_resume_runs_it_before_both_handoffs(self):
         patch = util.slurp(PATCH, text=True)
@@ -1083,17 +1212,17 @@ class MoveGateWiring(util.TestCase):
         self.assertNotIn("if (biosWorkerBusy() || emuSdAdopting() || emuMoveRunning()) { showLaunchBusyToast(); return; }",
                          section_new_side(patch, f"{NANO}/NanoMenuOverlay.cpp"))
         self.assertIn("void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& amCmd, bool game,\n"
-                      "                                    const std::string& arcadeCore, const std::string& arcadeRom) {\n"
+                      "                                    const std::string& arcadeCore, const std::string& arcadeRom,\n"
+                      "                                    const DiscIndexWrite& discIndex) {\n"
                       "    // A BIOS install runs: emulators are being written.\n"
                       "    if (biosWorkerBusy()) { showLaunchBusyToast(); return; }\n", overlay)
         self.assertIn("    if (overlayLaunchWaits(pkg, game)) {\n"
                       "        const bool queue = emuQuietMoveRunning() || !(emuSdAdopting() || emuMoveRunning());\n"
-                      "        mLaunchQueued = queue ? QueuedLaunch{pkg, amCmd, game, arcadeCore, arcadeRom} : QueuedLaunch();\n",
+                      "        mLaunchQueued = queue ? QueuedLaunch{pkg, amCmd, game, arcadeCore, arcadeRom, discIndex} : QueuedLaunch();\n",
                       overlay)
         self.assertIn("    if (biosWorkerBusy() || ((emuSdAdopting() || emuMoveRunning()) && !emuQuietMoveRunning())) {\n",
                       overlay)
-        self.assertIn("    overlayLaunchCommand(pkg, cmd, true, arcade ? coreSo : std::string(), arcade ? romPath : std::string());\n",
-                      overlay)
+        self.assertIn(LAUNCH_GAME_CALL, overlay)
         self.assertIn('"--activity-clear-task 2>/dev/null", true);\n', overlay)
         self.assertIn("        if (emuSdAdopting() || emuMoveRunning() || emuCardWaiting() || dockArrangeWaiting()) {\n"
                       "            mLaunchQueued = QueuedLaunch();   // an older queued launch is not this one\n"
@@ -1160,7 +1289,7 @@ class MoveGateWiring(util.TestCase):
         self.assertIn('trDyn("The microSD card is slow: %s of %s moved.")', tick)
         self.assertIn("    if (mEmuWaitShown || biosWorkerBusy() || overlayLaunchWaits(mLaunchQueued.pkg, mLaunchQueued.game)) "
                       "return;\n", tick)
-        self.assertTrue(tick.endswith("\n    overlayLaunchCommand(q.pkg, q.cmd, q.game, q.arcadeCore, q.arcadeRom);"))
+        self.assertTrue(tick.endswith("\n    " + QUEUED_LAUNCH_CALL))
         self.assertIn("    emuSdTick();\n    emuMoveWaitTick();", scraper)
         self.assertIn("        if (copying && bytesTotal > 0) frac = ", scraper)
         self.assertIn("            centered(mEmuWaitNote.c_str(), py + ph * 0.79f, 0.85f * sf, t1R, t1G, t1B, 1.0f);\n", scraper)

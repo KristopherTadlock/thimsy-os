@@ -2569,7 +2569,7 @@ void NanoMenu::emuMoveWaitTick() {
     mLaunchQueued = QueuedLaunch();
     mShowLaunchBusy = false;
     ALOGI("overlay: %s starts now (it waited for emulator files)", q.pkg.c_str());
-    overlayLaunchCommand(q.pkg, q.cmd, q.game, q.arcadeCore, q.arcadeRom);
+    overlayLaunchCommand(q.pkg, q.cmd, q.game, q.arcadeCore, q.arcadeRom, q.discIndex);
 }
 
 // A move of emulator files running in this Nano or the other (it holds kEmuMoveLock).

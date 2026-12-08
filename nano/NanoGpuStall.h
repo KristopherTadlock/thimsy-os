@@ -35,6 +35,13 @@
 //     answers the same hold itself (the Quick Menu on release, Home after 3 s), so the hold alone
 //     never opens the CPU menu.
 //
+// A display change is a pause, not a stall (test 47: a monitor connected at the wake held the panel's
+// frames for 1.5 s while its DisplayPort link trained, and the CPU menu opened on a panel that went
+// off half a second later). A GPU section, or a summon's wait for its first frame, that starts within
+// kDisplayChangeWindowMs of a display-change mark (the overlay's, NanoRescueShm.h markDisplayChange, or
+// one nano-rescue saw itself: the displays changed, the screen came on) may take kDisplayChangeCapMs,
+// counted from its own start, so a GPU locked during a monitor connect is still caught.
+//
 // Never while the screen is off or the first-boot setup runs. Once taken over, the CPU menu stays
 // until the user closes it (latched): the UI is never swapped under someone using it.
 //
@@ -53,6 +60,8 @@ constexpr int64_t kGpuOpMs = 750;
 constexpr int64_t kRaiseCapMs = 3000;
 constexpr int64_t kBuildCapMs = 6000;
 constexpr int64_t kHoldMs = 2000;
+constexpr int64_t kDisplayChangeWindowMs = 2000;
+constexpr int64_t kDisplayChangeCapMs = 5000;
 
 enum class Verdict {
     None,
@@ -75,6 +84,7 @@ struct Env {
     int64_t functionHeldMs = 0;   // how long the function button has been held now (0: not held)
     bool summonDuringHold = false;  // show_overlay changed since the hold began
     bool systemStuck = false;     // system_server did not answer nano-rescue's ping during the hold
+    int64_t displayChangeMs = 0;  // the newest display-change mark (the clock's ms), 0 when none
 };
 
 // The summon codes nano-rescue answers (sys.gammaos.nano.qs_summon, NanoOverlayRaise.h).
@@ -114,10 +124,11 @@ public:
         if (!env.overlayAlive && (mSummonPending || env.showOverlay)) return latch(Verdict::OverlayDead);
         if ((mSummonPending || env.showOverlay) && hb.state == nanorescue::OverlayState::GpuUnavailable)
             return latch(Verdict::GpuUnavailable);
-        // A GPU section stuck while the overlay is meant to be up.
+        // A GPU section stuck while the overlay is meant to be up (longer around a display change).
         if (env.showOverlay && hb.gpuOpStartNs != 0) {
-            const int64_t opMs = nowMs - (int64_t)(hb.gpuOpStartNs / 1000000ull);
-            if (opMs > kGpuOpMs) return latch(Verdict::Stall);
+            const int64_t startMs = (int64_t)(hb.gpuOpStartNs / 1000000ull);
+            const int64_t cap = displayChanging(env, startMs) ? kDisplayChangeCapMs : kGpuOpMs;
+            if (nowMs - startMs > cap) return latch(Verdict::Stall);
         }
         // A summon with no frame.
         if (mSummonPending) {
@@ -132,7 +143,8 @@ public:
                 mBuildSeenMs = nowMs;
                 if (waited > kBuildCapMs) return latch(Verdict::Stall);
             } else {
-                const int64_t limit = (hb.flags & nanorescue::kFlagRaising) ? kRaiseCapMs : kSummonNoFrameMs;
+                int64_t limit = (hb.flags & nanorescue::kFlagRaising) ? kRaiseCapMs : kSummonNoFrameMs;
+                if (displayChanging(env, mSummonMs)) limit = limit > kDisplayChangeCapMs ? limit : kDisplayChangeCapMs;
                 const bool buildJustEnded = mBuildSeenMs != 0 && nowMs - mBuildSeenMs <= kSummonNoFrameMs;
                 if (waited > limit && !buildJustEnded) return latch(Verdict::Stall);
             }
@@ -157,6 +169,12 @@ public:
 
 private:
     static bool eligible(const Env& env) { return env.screenOn && !env.setupActive; }
+
+    // A wait that began at sinceMs overlaps a display change: a mark no older than the window before
+    // it (marks after it, during the wait, count too).
+    static bool displayChanging(const Env& env, int64_t sinceMs) {
+        return env.displayChangeMs != 0 && env.displayChangeMs + kDisplayChangeWindowMs >= sinceMs;
+    }
 
     Verdict latch(Verdict v) {
         if (v != Verdict::None) {

@@ -97,7 +97,7 @@ After **Move ES-DE to microSD**, Nano's library is a folder mainline ES-DE can u
 
 ### The installer has no path to a running Android
 
-- The installer (branch `universal-installer`) is a Flutter app over a Rust engine. It flashes only through Unisoc download mode (`spd_dump`); it speaks no ADB. `detect.rs` recognises a running RG Cube by its USB product string only.
+- The installer (`installer/`, in nano-144 since the universal-installer merge 9666278) is a Flutter app over a Rust engine. It flashes only through Unisoc download mode (`spd_dump`); it speaks no ADB. `detect.rs` recognises a running RG Cube by its USB product string only.
 - `pack.json` format 1 can only describe a PAC and super-image rebuild (`system`, `source_sha256` and `reference_sha256` are required; unknown fields are refused).
 - `universal_installer.md` already designs an `adb:` action namespace and an `adb/` crate (§4.2, §5.1) and an Android host (§9). None of it is built.
 - The catalog has no AYN device, and from Retroid only the RP4 Pro and RP Classic.

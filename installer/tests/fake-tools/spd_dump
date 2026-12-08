@@ -1,0 +1,202 @@
+#!/usr/bin/env python3
+"""Stand-in for spd_dump in tests: accepts the same command line, asks for
+"yes" before each write/erase like the real tool (on stdout, no newline),
+checks the files it's given, writes backups of the requested size for
+read_part, writes the device's partition table for partition_list, and logs
+every command to $FAKE_SPD_LOG. Fails if any confirmation is missing.
+
+The partition table is the one in the PAC config of the job being flashed
+(found through ../job.json from the working directory), in the real tool's
+format; FAKE_SPD_PARTS=FILE hands out FILE instead (a different device).
+FAKE_SPD_HASH=1 also logs "sha256 PARTITION HEX" for each written file.
+FAKE_SPD_WAIT=SECONDS waits that long for the "device" before connecting.
+read_part returns what a device running the job's firmware holds: the
+partition's PAC entry (zeros past its end, or zeros when it has none).
+
+Faults, like the real tool's:
+FAKE_SPD_SHORT_WRITE=PART: the device stops answering halfway through
+  writing PART; like load_partition() it logs "unexpected response" and
+  "written" < "target", then carries on and exits 0.
+FAKE_SPD_SHORT_READ=PART: reading PART stops halfway (a short packet ends
+  dump_partition() without an error line); the backup file is half size.
+FAKE_SPD_BIG_READ_FAIL=PART: FDL2 refuses the large reads FDL2's offer
+  turns on: reading PART fails ("unexpected response", which stops the run)
+  unless the command line has "blk_size 0x1000" (4 KB reads) before it.
+FAKE_SPD_NO_PROMPT=1: an old or forked spd_dump that never asks before
+  writing or erasing.
+FAKE_SPD_UPDATE_MISMATCH=PART: the device runs another base: reading PART
+  returns different bytes.
+FAKE_SPD_NO_DEVICE=1: the device never shows up: like the real tool when
+  its wait runs out, "libusb_open_device failed" and exit 1."""
+import hashlib, json, os, re, struct, sys, time
+
+def follow_launcher():
+    """Some python3 commands are launchers that run the interpreter as their
+    child. The engine makes its own child (the launcher, here) die with it;
+    pass that on so this process behaves like the single native process the
+    real spd_dump is. Only when the parent runs this same script, so a
+    missing PR_SET_PDEATHSIG in the engine is never masked."""
+    if not sys.platform.startswith("linux"):
+        return
+    try:
+        ppid = os.getppid()
+        with open(f"/proc/{ppid}/cmdline", "rb") as f:
+            parent = f.read().split(b"\0")
+        if os.fsencode(sys.argv[0]) in parent:
+            import ctypes, signal
+            ctypes.CDLL(None).prctl(1, int(signal.SIGKILL))  # PR_SET_PDEATHSIG
+            if os.getppid() != ppid:
+                os._exit(1)
+    except OSError:
+        pass
+
+follow_launcher()
+args = sys.argv[1:]
+def log_line(text):
+    # The real tool logs to stderr (DBG_LOG); only confirmations go to stdout.
+    sys.stderr.write(text + "\n"); sys.stderr.flush()
+connected = False
+slow_reads = False
+log = open(os.environ.get("FAKE_SPD_LOG", os.devnull), "a", buffering=1)
+def confirm(what):
+    if os.environ.get("FAKE_SPD_NO_PROMPT"):
+        return
+    sys.stdout.write(f'Answer "yes" to confirm the "{what}" command: ')
+    sys.stdout.flush()
+    line = sys.stdin.readline()
+    if line.strip().lower() != "yes":
+        sys.stderr.write("operation is not confirmed\n"); sys.exit(1)
+
+def pac_entries():
+    """The job's PAC: its path, [(id, file, offset, size)] and the XML config."""
+    image = json.load(open(os.path.join("..", "job.json")))["image"]
+    entries, xml = [], None
+    with open(image, "rb") as f:
+        h = f.read(2124)
+        count, start = struct.unpack_from("<II", h, 1076)
+        f.seek(start)
+        table = f.read(count * 2580)
+        for i in range(count):
+            e = table[i * 2580:(i + 1) * 2580]
+            pid = e[4:516].decode("utf-16-le").split("\0")[0]
+            name = e[516:1028].decode("utf-16-le").split("\0")[0]
+            size = struct.unpack_from("<I", e, 1540)[0] | (struct.unpack_from("<I", e, 1532)[0] << 32)
+            off = struct.unpack_from("<I", e, 1552)[0] | (struct.unpack_from("<I", e, 1536)[0] << 32)
+            entries.append((pid, name, off, size))
+            if size and name.lower().endswith(".xml"):
+                f.seek(off); xml = f.read(size).decode("utf-8", "replace")
+    return image, entries, xml
+
+def pac_partitions():
+    """The <Partitions> table of the job's PAC, as (name, size) pairs."""
+    xml = pac_entries()[2]
+    body = xml.split("<Partitions>", 1)[1].split("</Partitions>", 1)[0]
+    return re.findall(r'<Partition id="([^"]+)" size="([^"]+)"', body)
+
+def read_device(name, size, out):
+    """Writes `size` bytes of partition `name` as this firmware left it."""
+    image, entries, xml = pac_entries()
+    ids = []
+    for f in re.findall(r"<File[^>]*>(.*?)</File>", xml, re.S):
+        i, b = re.search(r"<ID>([^<]*)</ID>", f), re.search(r'<Block id="([^"]+)"', f)
+        if i and b and b.group(1).lower() == name.lower():
+            ids.append(i.group(1))
+    data = b""
+    for pid, _, off, esize in entries:
+        if esize and pid in ids:
+            with open(image, "rb") as f:
+                f.seek(off); data = f.read(min(esize, size))
+            break
+    if data and os.environ.get("FAKE_SPD_UPDATE_MISMATCH", "").lower() == name.lower():
+        data = bytes([data[0] ^ 0xFF]) + data[1:]
+    with open(out, "wb") as o:
+        o.write(data)
+        o.truncate(size)  # sparse past the image
+
+def partition_list(out):
+    if os.environ.get("FAKE_SPD_PARTS"):
+        text = open(os.environ["FAKE_SPD_PARTS"]).read()
+    else:
+        parts = pac_partitions()
+        text = "<Partitions>\n"
+        for i, (name, size) in enumerate(parts):
+            # Like partition_list(): sizes in MiB, the last one 0xffffffff.
+            shown = "0xffffffff" if i + 1 == len(parts) else str(int(size, 0))
+            text += f'    <Partition id="{name}" size="{shown}"/>\n'
+        text += "</Partitions>\n"
+    for i, (name, size) in enumerate(re.findall(r'<Partition id="([^"]+)" size="([^"]+)"', text)):
+        log_line(f"[{i}] {name}, {size}")
+    with open(out, "w") as o: o.write(text)
+
+i = 0
+while i < len(args):
+    a = args[i]
+    if a in ("--wait", "--verbose", "keep_charge", "timeout", "blk_size"):
+        if a == "blk_size": slow_reads = int(args[i+1], 0) <= 0x1000
+        log.write(f"{a} {args[i+1]}\n"); i += 2
+    elif a == "fdl":
+        f, addr = args[i+1], args[i+2]
+        if not os.path.getsize(f): sys.exit(f"empty {f}")
+        if not connected:
+            log_line("Waiting for connection (300s)")
+            time.sleep(float(os.environ.get("FAKE_SPD_WAIT", "0")))
+            if os.environ.get("FAKE_SPD_NO_DEVICE"):
+                log.write("no device\n")
+                log_line("libusb_open_device failed")
+                sys.exit(1)
+            log_line('BSL_REP_VER: "Spreadtrum Boot Block version 1.1"')
+            connected = True
+        log.write(f"fdl {f} {addr}\n"); log_line(f"FDL loaded from {f} at {addr}"); i += 3
+    elif a in ("partition_list", "partition_list_4k"):
+        partition_list(args[i+1])
+        log.write(f"{a} {args[i+1]}\n"); i += 2
+    elif a == "read_part":
+        name, off, size, out = args[i+1:i+5]
+        # Like fopen(fn, "wb"): the folder must exist.
+        if not os.path.isdir(os.path.dirname(out) or "."): sys.exit("fopen(dump) failed")
+        got = int(size, 0)
+        if os.environ.get("FAKE_SPD_SHORT_READ") == name: got //= 2
+        if os.environ.get("FAKE_SPD_BIG_READ_FAIL") == name and not slow_reads:
+            read_device(name, got // 2, out)
+            log.write(f"read_part {name} {size} {out} refused\n")
+            log_line("unexpected response (0x0084)")
+            log_line(f"dump_partition: {name}+0x0, target: {size}, read: 0x{got // 2:x}")
+            sys.exit(1)
+        read_device(name, got, out)
+        # Reads report how far they've got, like the real tool.
+        if got >= 2:
+            log_line(f"reading: {name}, 0x{got // 2:x} of {size}")
+        log_line(f"dump_partition: {name}+0x0, target: {size}, read: 0x{got:x}")
+        log.write(f"read_part {name} {size} {out}\n"); i += 5
+    elif a == "write_part":
+        name, f = args[i+1], args[i+2]
+        confirm("write partition")
+        size = os.path.getsize(f)
+        log_line(f"file size : 0x{size:x}")
+        if os.environ.get("FAKE_SPD_SHORT_WRITE") == name:
+            log.write(f"write_part {name} {f} short\n")
+            log_line("unexpected response (0x00fe)")
+            log_line(f"load_partition: {name}, target: 0x{size:x}, written: 0x{size // 2:x}")
+            i += 3
+            continue
+        # Writes report how far they've got, like the real tool.
+        if size >= 2:
+            log_line(f"writing: {name}, 0x{size // 2:x} of 0x{size:x}")
+        log_line(f"load_partition: {name}, target: 0x{size:x}, written: 0x{size:x}")
+        log.write(f"write_part {name} {f} {size}\n")
+        # Writing takes the real tool a while; without questions in between
+        # that's the only thing pacing it.
+        if os.environ.get("FAKE_SPD_NO_PROMPT"): time.sleep(0.5)
+        if os.environ.get("FAKE_SPD_HASH"):
+            h = hashlib.sha256()
+            with open(f, "rb") as src:
+                for chunk in iter(lambda: src.read(1 << 22), b""): h.update(chunk)
+            log.write(f"sha256 {name} {h.hexdigest()}\n")
+        i += 3
+    elif a == "erase_part":
+        confirm("erase partition")
+        log.write(f"erase_part {args[i+1]}\n"); i += 2
+    elif a in ("reset", "power_off", "disable_transcode"):
+        log.write(a + "\n"); i += 1
+    else:
+        sys.exit(f"fake spd_dump: unknown command {a}")
