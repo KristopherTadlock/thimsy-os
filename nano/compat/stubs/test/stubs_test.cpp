@@ -270,7 +270,6 @@ TEST(SurfaceFlinger, MirrorCaptureAndConsumers) {
     glc->getTransformMatrix(m);
     EXPECT_EQ(m[0], 1.0f);
     EXPECT_EQ(m[1], 0.0f);
-    glc->abandon();
     sp<Surface> s = new Surface(producer);
     ANativeWindow* win = s.get();
     EXPECT_TRUE(win != nullptr);

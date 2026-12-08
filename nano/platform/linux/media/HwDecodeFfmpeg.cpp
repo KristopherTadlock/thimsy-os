@@ -154,9 +154,11 @@ bool prepareHardware(AVCodecContext* ctx) {
     ctx->hw_device_ctx = dev;
     ctx->get_format = getFormat;
     ctx->thread_count = 1;
-    // The frame on screen and the one latched for the next draw stay referenced (PrimeImport.h).
-    // Kept small: testers saw the request series stall above 32 CAPTURE buffers (guess at 2).
-    ctx->extra_hw_frames = 2;
+    // Frames held outside the decoder: the media back end's two output buffers (the one Nano holds
+    // while it waits for the frame's time, and one decoded ahead), the frame queued for the next
+    // draw and the one on screen (GlConsumerLinux.cpp, PrimeImport.h). Kept small: testers saw the
+    // request series stall above 32 CAPTURE buffers (CU-MEDIA-CORE-6; check on a device, Phase 0).
+    ctx->extra_hw_frames = 4;
     return true;
 }
 

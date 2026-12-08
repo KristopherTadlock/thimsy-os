@@ -23,8 +23,9 @@
 # list is written here.
 #
 # Targets (C.2's table; a target whose sources are not in the tree yet is not defined, and says so):
-#   nano_compat          static   compat/src/*.cpp (B.2's shims); links libthimsy and the image
-#                                 libraries whose headers exist (the probe imagedecoder.cpp makes)
+#   nano_compat          static   compat/src/*.cpp (B.2's shims) but the media back end's NDK files;
+#                                 links libthimsy and the image libraries whose headers exist (the
+#                                 probe imagedecoder.cpp makes)
 #   nano_stubs           static   compat/stubs/src/*.cpp (B.4's layer-2 stubs; G4)
 #   nano_core            static   [core], minus the files a feature switch leaves out (cmake/features.cmake)
 #   nano_platform_linux  static   [linux] minus main_linux.cpp and ShellGate.cpp, plus [drm]   (G9)
@@ -56,7 +57,9 @@
 #   NANO_BUILD_TESTS    the unit test programs and CTest (OFF)
 #   NANO_WITH_AC3, NANO_WITH_PDF, NANO_WITH_ARCHIVE, NANO_WITH_MEDIA   feature switches, all OFF
 #                       (cmake/features.d/<name>.cmake says what each leaves out and links;
-#                       features.cmake reads them, CU-REG-NANO)
+#                       features.cmake reads them, CU-REG-NANO). The image turns NANO_WITH_MEDIA on
+#                       (linux/package/thimsy-nano/deps.d/media.mk, CU-MEDIA-CORE); it builds the
+#                       Linux platform only
 #   NANO_WERROR         -Werror for the device build (OFF: GCC warns differently from Clang; the
 #                       unit tests always build with -Werror)
 #   NANO_REQUIRE_IMAGE_LIBS  a missing PNG, JPEG, WebP or GIF library is an error, not a format the
@@ -86,7 +89,7 @@ option(NANO_BUILD_TESTS "Build the unit test programs (test/unit) and register t
 option(NANO_WITH_AC3 "Build the AC-3 decoder (vendored liba52, GPL-2.0)" OFF)
 option(NANO_WITH_PDF "Build the game manual viewer (needs pdfium)" OFF)
 option(NANO_WITH_ARCHIVE "Build zip/7z browsing (needs libziparchive and the LZMA SDK)" OFF)
-option(NANO_WITH_MEDIA "Use a real media back end instead of the layer-2 stubs (none exists yet)" OFF)
+option(NANO_WITH_MEDIA "Build the Linux media back end on FFmpeg instead of the layer-2 media stubs" OFF)
 option(NANO_WERROR "Treat warnings as errors in the device build" OFF)
 option(NANO_REQUIRE_IMAGE_LIBS "Fail when an image library the photo viewer uses is missing" OFF)
 option(NANO_USE_SYSTEM_GTEST "Unit tests: use an installed GoogleTest, else libthimsy's stand-in" ON)
@@ -111,6 +114,11 @@ if(NANO_PLATFORM STREQUAL "linux" OR NANO_PLATFORM STREQUAL "all")
 endif()
 if(NANO_PLATFORM STREQUAL "host" OR NANO_PLATFORM STREQUAL "all")
     set(NANO_BUILD_HOST ON)
+endif()
+# The media back end replaces libgui's and the NDK's media stubs for every program it is defined
+# for (NANO_MEDIA_FFMPEG); only the Linux platform has its GL consumer (CU-MEDIA-CORE).
+if(NANO_WITH_MEDIA AND NANO_BUILD_HOST)
+    message(FATAL_ERROR "nano: NANO_WITH_MEDIA=ON builds the Linux platform only; NANO_PLATFORM is '${NANO_PLATFORM}'")
 endif()
 
 # -std=gnu++17 and gnu11, as C.2 and the host Makefile.
@@ -238,6 +246,14 @@ nano_dep_standard(threads REQUIRED)
 
 # --- nano_compat: the shims (B.2) ------------------------------------------------------------------
 file(GLOB NANO_COMPAT_SOURCES CONFIGURE_DEPENDS "${NANO_DIR}/compat/src/*.cpp")
+# The media back end's NDK files (CU-MEDIA-CORE) call the Linux media files (platform/linux/media),
+# so they build into nano_platform_linux below, with NANO_WITH_MEDIA, not into this library, which
+# the scraper and the host also link. (The host's compat.mk compiles them empty.)
+file(GLOB NANO_COMPAT_MEDIA_SOURCES CONFIGURE_DEPENDS "${NANO_DIR}/compat/src/ndk_media_*.cpp"
+     "${NANO_DIR}/compat/src/imagereader_*.cpp")
+if(NANO_COMPAT_MEDIA_SOURCES)
+    list(REMOVE_ITEM NANO_COMPAT_SOURCES ${NANO_COMPAT_MEDIA_SOURCES})
+endif()
 add_library(nano_compat STATIC ${NANO_COMPAT_SOURCES})
 target_include_directories(nano_compat PUBLIC "${NANO_DIR}/compat/include" PRIVATE "${NANO_DIR}/compat/src")
 # Every Nano translation unit sees Bionic's extras first (NANOCOMPAT_CPPFLAGS in compat.mk).
@@ -407,6 +423,9 @@ if(NANO_BUILD_LINUX)
     set(_plat ${NANO_SRC_linux} ${NANO_SRC_drm})
     list(REMOVE_ITEM _plat "${NANO_LINUX_MAIN}" "${NANO_LINUX_SHELLGATE}")
     list(TRANSFORM _plat PREPEND "${NANO_DIR}/")
+    if(NANO_WITH_MEDIA)
+        list(APPEND _plat ${NANO_COMPAT_MEDIA_SOURCES})
+    endif()
     add_library(nano_platform_linux STATIC ${_plat})
     target_include_directories(nano_platform_linux PUBLIC "${NANO_DIR}/platform/linux")
     # main_linux.cpp, ShellGate.cpp and the [dropped-linux] stubs stay out of the library (above).

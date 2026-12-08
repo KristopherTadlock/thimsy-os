@@ -14,11 +14,13 @@
  * limitations under the License.
  */
 
-// Inert stub (layer 2, see nanostubs/stub.h) of libgui's <gui/Surface.h>: a window no producer ever
-// feeds. It derives from ANativeWindow, as Android's does, so Nano can pass one where a window is
-// wanted. The Linux and host builds compile with EGL_NO_PLATFORM_SPECIFIC_TYPES (stubs.mk), so
-// EGLNativeWindowType is void* and Nano's eglCreateWindowSurface(..., surface.get(), ...) compiles;
-// those calls are on the SurfaceFlinger path only and never run there.
+// Stub (layer 2, see nanostubs/stub.h) of libgui's <gui/Surface.h>, declared only: inert in
+// compat/stubs/src/ndk_media.cpp (a window no producer ever feeds), and with the Linux media back
+// end (NANO_MEDIA_FFMPEG) platform/linux/media/GlConsumerLinux.cpp's (the window of a decoder's
+// frames, CU-MEDIA-CORE). It derives from ANativeWindow, as Android's does, so Nano can pass one
+// where a window is wanted. The Linux and host builds compile with EGL_NO_PLATFORM_SPECIFIC_TYPES
+// (stubs.mk), so EGLNativeWindowType is void* and Nano's eglCreateWindowSurface(..., surface.get(),
+// ...) compiles; those calls are on the SurfaceFlinger path only and never run there.
 #pragma once
 
 #include <gui/IGraphicBufferProducer.h>
@@ -30,12 +32,9 @@ namespace android {
 
 class Surface : public ANativeWindow, public virtual RefBase {
  public:
-    explicit Surface(const sp<IGraphicBufferProducer>& /*producer*/, bool /*controlledByApp*/ = false) {}
+    explicit Surface(const sp<IGraphicBufferProducer>& producer, bool controlledByApp = false);
 
-    int setMaxDequeuedBufferCount(int /*count*/) {
-        NANOSTUB_ONCE();
-        return NO_INIT;
-    }
+    int setMaxDequeuedBufferCount(int count);
 };
 
 }  // namespace android

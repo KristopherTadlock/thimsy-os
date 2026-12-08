@@ -1,0 +1,12 @@
+# MEDIA-CORE (CU-MEDIA-CORE): the Linux media back end's platform files (OA-24, OA-64 A59). The
+# FFmpeg ones compile to nothing without NANO_MEDIA_FFMPEG (cmake/features.d/media.cmake); the
+# back end's NDK files in compat/src are added to nano_platform_linux by nano/CMakeLists.txt.
+[linux]
+platform/linux/media/Ac3Frame.cpp
+platform/linux/media/GlConsumerLinux.cpp
+platform/linux/media/MediaCsd.cpp
+platform/linux/media/MediaMime.cpp
+platform/linux/media/MediaSink.cpp
+platform/linux/media/NanoAc3Ffmpeg.cpp
+platform/linux/media/YuvCopy.cpp
+platform/linux/media/YuvLayout.cpp

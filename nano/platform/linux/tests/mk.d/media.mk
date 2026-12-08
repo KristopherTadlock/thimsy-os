@@ -1,0 +1,42 @@
+# Copyright (C) 2026 The Thimsy OS Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# MEDIA-CORE's platform tests (CU-MEDIA-CORE), included by ../platform.mk.
+#
+# Always built: the media back end's pure parts, which need no FFmpeg, GL or device:
+#   mediamime_test   MIME types, codec names, pcm-encoding, container types (media/MediaMime.cpp)
+#   mediacsd_test    csd <-> extradata, ADTS, key frames (media/MediaCsd.cpp)
+#   ac3frame_test    AC-3 and E-AC-3 frame headers (media/Ac3Frame.cpp)
+#   yuvlayout_test   the copy path's uploads and colour matrices (media/YuvLayout.cpp)
+#
+# Built when pkg-config finds FFmpeg 7 or later (libavcodec 61) with libswresample and libswscale on
+# the host, with NANO_MEDIA_FFMPEG defined:
+#   media_test       software decoding of H.264, AAC, FLAC, MP3, Opus and AC-3 fixtures it encodes
+#                    itself, through the NDK calls (compat/src/ndk_media_ffmpeg.cpp,
+#                    imagereader_linux.cpp) and the Linux NanoAc3
+# Without FFmpeg's development files the test is left out and said so; the image's build compiles
+# the same files against thimsy-ffmpeg. GlConsumerLinux.cpp and YuvCopy.cpp need EGL and GLES, so
+# they are not built here (G10's -fsyntax-only pass covers them, as PrimeImport.cpp).
+PLAT_TESTS += mediamime_test mediacsd_test ac3frame_test yuvlayout_test
+PLAT_SRCS_mediamime_test := media/MediaMime.cpp
+PLAT_SRCS_mediacsd_test := media/MediaCsd.cpp
+PLAT_SRCS_ac3frame_test := media/Ac3Frame.cpp
+PLAT_SRCS_yuvlayout_test := media/YuvLayout.cpp
+
+PLAT_MEDIA_PKGS := libavformat libavcodec libavutil libswresample libswscale
+PLAT_HAVE_FFMPEG := $(shell pkg-config --exists 'libavcodec >= 61' $(PLAT_MEDIA_PKGS) 2>/dev/null && echo yes)
+ifeq ($(PLAT_HAVE_FFMPEG),yes)
+PLAT_TESTS += media_test
+PLAT_SRCS_media_test := media/MediaSink.cpp media/MediaMime.cpp media/MediaCsd.cpp media/Ac3Frame.cpp \
+	media/NanoAc3Ffmpeg.cpp media/HwDecode.cpp media/HwDecodeFfmpeg.cpp media/V4l2Probe.cpp media/PrimeFrame.cpp
+PLAT_NANO_SRCS_media_test := compat/src/ndk_media_ffmpeg.cpp compat/src/imagereader_linux.cpp
+# The stub headers (media/NdkMedia*.h, system/window.h) and FFmpeg's, the back end's define, and
+# FFmpeg's libraries; target-specific, so only media_test's objects see them.
+PLAT_MEDIA_CPPFLAGS := -I$(PLAT_NANO_DIR)/compat/stubs/include -DNANO_MEDIA_FFMPEG \
+	$(shell pkg-config --cflags $(PLAT_MEDIA_PKGS))
+PLAT_MEDIA_LIBS := $(shell pkg-config --libs $(PLAT_MEDIA_PKGS))
+$(PLAT_O)/test/media_test: PLAT_CPPFLAGS += $(PLAT_MEDIA_CPPFLAGS)
+$(PLAT_O)/test/media_test: NANOCOMPAT_ASAN_LIBS += $(PLAT_MEDIA_LIBS)
+else
+$(info nano platform-linux: media_test left out (no FFmpeg 7 development files: pkg-config $(PLAT_MEDIA_PKGS)))
+endif

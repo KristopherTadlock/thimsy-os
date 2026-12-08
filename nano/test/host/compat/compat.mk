@@ -66,7 +66,9 @@ NANOCOMPAT_IMAGE_LDLIBS := $(strip \
 	$(if $(call compat_has_header,webp/demux.h),-lwebpdemux) \
 	$(if $(call compat_has_header,gif_lib.h),-lgif))
 
-COMPAT_SRCS := log properties RefBase Thread utils file imagedecoder
+# ndk_media_ffmpeg and imagereader_linux are the Linux media back end's (CU-MEDIA-CORE): empty here,
+# where NANO_MEDIA_FFMPEG is not defined (platform/linux/tests/mk.d/media.mk builds them with it).
+COMPAT_SRCS := log properties RefBase Thread utils file imagedecoder ndk_media_ffmpeg imagereader_linux
 COMPAT_ASAN_OBJS := $(COMPAT_SRCS:%=$(COMPAT_O)/asan/%.o)
 COMPAT_REL_OBJS := $(COMPAT_SRCS:%=$(COMPAT_O)/rel/%.o)
 COMPAT_ASAN_LIB := $(COMPAT_O)/asan/libnanocompat.a

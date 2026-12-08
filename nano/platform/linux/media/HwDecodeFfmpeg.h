@@ -34,9 +34,10 @@
 // through ff::primeFrameOf() (kHardwareZeroCopy), or through ff::copyToSoftware() into the YUV
 // textures (kHardwareCopy, and when primeFrameOf or bind fails: report kImport).
 //
-// Built only with NANO_MEDIA_FFMPEG, which the media back end's CMake change defines together
-// with the libavcodec, libavformat, libavutil and libswresample link (thimsy-ffmpeg); until then
-// this file and HwDecodeFfmpeg.cpp compile to nothing, so [linux] needs no FFmpeg yet.
+// Built only with NANO_MEDIA_FFMPEG, which cmake/features.d/media.cmake defines with
+// NANO_WITH_MEDIA=ON together with the libavcodec, libavformat, libavutil, libswresample and
+// libswscale link (thimsy-ffmpeg); without it this file and HwDecodeFfmpeg.cpp compile to nothing.
+// The media back end (compat/src/ndk_media_ffmpeg.cpp, CU-MEDIA-CORE) follows the sequence above.
 // Written, not compiled yet (decision OA-36).
 #pragma once
 
@@ -60,9 +61,10 @@ Codec codecOf(enum AVCodecID id);
 Stream streamOf(const AVCodecParameters* par);
 
 // Before avcodec_open2: the shared v4l2request device, a get_format that takes DRM_PRIME when it
-// is offered and a software format otherwise, one decoding thread (the VPU does the work) and two
-// extra frames for the ones Nano holds (on screen, and latched). False when FFmpeg has no
-// v4l2request device type or the device cannot be made; ctx is then as it was.
+// is offered and a software format otherwise, one decoding thread (the VPU does the work) and four
+// extra frames for the ones held outside the decoder (two output buffers, the frame queued for the
+// next draw, the one on screen). False when FFmpeg has no v4l2request device type or the device
+// cannot be made; ctx is then as it was.
 bool prepareHardware(AVCodecContext* ctx);
 
 // Before avcodec_open2 on the software path: frame and slice threads, as many as the CPU has.

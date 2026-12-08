@@ -249,3 +249,20 @@ TEST(HwDecodeTest, ImportFailureMeansCopiesForEveryCodec) {
     EXPECT_EQ(p.choose(stream(Codec::kHevc, 1280, 720)).output, Output::kSoftware);
     EXPECT_STREQ(media::outputName(Output::kHardwareCopy), "hardware (copied)");
 }
+
+TEST(HwDecodeTest, UnknownSizeDoesNotRuleHardwareOut) {
+    // A fed stream (NanoTsDemux, NanoAviDemux) may be configured before its size is known; the
+    // media back end asks with 0x0 then (CU-MEDIA-CORE).
+    HwDecodePolicy p({hantro()}, Settings());
+    EXPECT_EQ(p.choose(stream(Codec::kH264, 0, 0)).output, Output::kHardwareZeroCopy);
+    EXPECT_EQ(p.choose(stream(Codec::kMpeg2, 0, 480)).output, Output::kHardwareZeroCopy);
+    // Still software when no decoder has the codec.
+    EXPECT_EQ(p.choose(stream(Codec::kHevc, 0, 0)).output, Output::kSoftware);
+}
+
+TEST(HwDecodeTest, ImportReportsFromAnyCodecTurnEveryVideoToCopies) {
+    // GlConsumerLinux reports a refused import without the codec (Codec::kOther).
+    HwDecodePolicy p({hantro()}, Settings());
+    p.report(Codec::kOther, Failure::kImport);
+    EXPECT_EQ(p.choose(stream(Codec::kVp8, 640, 360)).output, Output::kHardwareCopy);
+}
