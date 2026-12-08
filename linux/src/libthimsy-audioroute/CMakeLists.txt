@@ -25,6 +25,11 @@ set_target_properties(asound_module_pcm_thimsy_route PROPERTIES
     OUTPUT_NAME "asound_module_pcm_thimsy_route"
     C_VISIBILITY_PRESET hidden)
 target_include_directories(asound_module_pcm_thimsy_route PRIVATE src)
+# PIC, as libtool defines it for alsa-plugins: alsa-lib's global.h then makes
+# SND_PCM_PLUGIN_SYMBOL export the version symbol snd_dlsym_verify looks for. Without it the
+# static-build branch writes snd_dlsym_start, which only a static libasound has (-fPIC defines
+# __PIC__, not PIC).
+target_compile_definitions(asound_module_pcm_thimsy_route PRIVATE PIC)
 target_compile_options(asound_module_pcm_thimsy_route PRIVATE -Wall -Wextra -Werror -Wshadow)
 target_link_libraries(asound_module_pcm_thimsy_route PRIVATE PkgConfig::ALSA)
 target_link_options(asound_module_pcm_thimsy_route PRIVATE -Wl,-z,defs)

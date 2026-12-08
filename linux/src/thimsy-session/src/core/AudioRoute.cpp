@@ -2,6 +2,9 @@
 // Copyright (c) 2026 Thimsy OS contributors
 #include "core/AudioRoute.h"
 
+#include "io/Sysfs.h"
+#include "thimsy/config.h"
+
 namespace thimsy {
 namespace session {
 namespace {
@@ -66,6 +69,26 @@ AudioCards audioCardsFromDevice(const json::Value& device) {
     }
     c.hdmiName = a["hdmi_card"].asString("");
     return c;
+}
+
+AudioFacts readAudioFacts(const ConfigStore& store, const Sysfs& fs, const AudioCards& cards) {
+    AudioFacts f;
+    f.value = store.get(kKeyDisplayAudio);
+    f.docked = store.get(kKeyDisplayDocked) == "1";
+    for (const std::string& n : fs.list("/sys/class/drm")) {
+        std::string status;
+        if (isHdmiConnector(n) && fs.readLine("/sys/class/drm/" + n + "/status", &status) &&
+            connectorConnected(status)) {
+            f.hdmiConnected = true;
+            break;
+        }
+    }
+    if (!cards.hdmi.empty()) {
+        const std::string dir = "/proc/asound/card" + cards.hdmi;
+        f.hdmiCardFound = fs.exists(dir);
+        if (f.hdmiCardFound) fs.readLine(dir + "/id", &f.hdmiCardId);
+    }
+    return f;
 }
 
 RouteMode routeModeFrom(std::string_view value) {

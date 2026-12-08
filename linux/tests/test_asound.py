@@ -248,6 +248,11 @@ class TestRouteConf(unittest.TestCase):
         self.assertIn('#define TR_DEFAULT_PREFIX "thimsy_card:CARD="', core)
         cmake = (LINUX / "src/libthimsy-audioroute/CMakeLists.txt").read_text(encoding="utf-8")
         self.assertIn("${CMAKE_INSTALL_LIBDIR}/alsa-lib", cmake)
+        # alsa-lib's global.h exports the plugin's version symbol only under PIC (review finding).
+        self.assertIn("target_compile_definitions(asound_module_pcm_thimsy_route PRIVATE PIC)", cmake)
+        make = (LINUX / "src/libthimsy-audioroute/Makefile").read_text(encoding="utf-8")
+        self.assertIn("REL_FLAGS := -O2 -g -fPIC -DPIC ", make)
+        self.assertIn("ASAN_FLAGS := -O0 -g -fPIC -DPIC ", make)
 
 
 if __name__ == "__main__":

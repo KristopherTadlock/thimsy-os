@@ -99,6 +99,7 @@ case "$mode" in
     suite nano-platform-linux check-compat -f nano/platform/linux/tests/platform.mk check COMPAT_WITH_LIBTHIMSY=0 \
       PLAT_O="$out/nano-host/platform-linux" COMPAT_O="$out/nano-host/compat"
     suite thimsy-padd thimsy-padd -C linux/src/thimsy-padd check O="$out/thimsy-padd"
+    suite libthimsy-audioroute libthimsy-audioroute -C linux/src/libthimsy-audioroute check O="$out/libthimsy-audioroute"
     suite thimsy-session thimsy-session -C linux/src/thimsy-session check O="$out/thimsy-session"
     if [ -n "$failed" ]; then
       echo "tests/run.sh cxx: FAILED:$failed" >&2

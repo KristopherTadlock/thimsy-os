@@ -68,27 +68,8 @@ class AudioCardModule : public Module {
     }
 
  private:
-    // What the rule needs, read now: the key, the dock, the HDMI connectors and the HDMI card.
-    AudioFacts facts(Context& ctx) const {
-        AudioFacts f;
-        f.value = ctx.store().get(kKeyDisplayAudio);
-        f.docked = ctx.store().get(kKeyDisplayDocked) == "1";
-        const Sysfs& fs = ctx.sysfs();
-        for (const std::string& n : fs.list("/sys/class/drm")) {
-            std::string status;
-            if (isHdmiConnector(n) && fs.readLine("/sys/class/drm/" + n + "/status", &status) &&
-                connectorConnected(status)) {
-                f.hdmiConnected = true;
-                break;
-            }
-        }
-        if (!cards_.hdmi.empty()) {
-            const std::string dir = "/proc/asound/card" + cards_.hdmi;
-            f.hdmiCardFound = fs.exists(dir);
-            if (f.hdmiCardFound) fs.readLine(dir + "/id", &f.hdmiCardId);
-        }
-        return f;
-    }
+    // What the rule needs, read now (core/AudioRoute.h's readAudioFacts, as Session.cpp reads it).
+    AudioFacts facts(Context& ctx) const { return readAudioFacts(ctx.store(), ctx.sysfs(), cards_); }
 
     // Chooses the card and writes sys.thimsy.audio.card when it differs from the key's value.
     AudioRoute publish(Context& ctx, const std::string& trigger) {

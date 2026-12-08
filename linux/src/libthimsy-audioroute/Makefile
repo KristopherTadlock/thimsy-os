@@ -26,8 +26,11 @@ PKG_CONFIG ?= pkg-config
 STD := -std=c11
 WARN := -Wall -Wextra -Werror -Wshadow
 INC := -I$(SRC)/src
-REL_FLAGS := -O2 -g -fPIC -fvisibility=hidden
-ASAN_FLAGS := -O0 -g -fPIC -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined
+# -DPIC as libtool gives alsa-plugins: alsa-lib's global.h then makes SND_PCM_PLUGIN_SYMBOL export
+# its version symbol, not the static build's constructor over snd_dlsym_start (-fPIC defines only
+# __PIC__).
+REL_FLAGS := -O2 -g -fPIC -DPIC -fvisibility=hidden
+ASAN_FLAGS := -O0 -g -fPIC -DPIC -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined
 HAVE_ALSA := $(shell $(PKG_CONFIG) --exists alsa 2>/dev/null && echo yes)
 ALSA_CFLAGS = $(shell $(PKG_CONFIG) --cflags alsa)
 ALSA_LIBS = $(shell $(PKG_CONFIG) --libs alsa)

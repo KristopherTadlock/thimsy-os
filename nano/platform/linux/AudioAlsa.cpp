@@ -94,12 +94,8 @@ void startFollowing() {
     const char* mode = getenv(kRouteEnv);
     f.launch = mode != nullptr && strcmp(mode, "launch") == 0;
     if (!f.launch) return;
-    char value[PROPERTY_VALUE_MAX];
-    property_get(kCardKey, value, "");
-    {
-        std::lock_guard<std::mutex> lk(f.mu);
-        f.card = routableCard(value);
-    }
+    // The observer first, then the current value: a write between the two is then seen by one of
+    // them (both apply it the same way), never lost.
     nanocompat::addPropertyObserver(kCardKey, [](std::string_view, std::string_view v) {
         CardFollow& ff = follow();
         const std::string card = routableCard(v);
@@ -108,6 +104,16 @@ void startFollowing() {
         ff.card = card;
         ff.generation.fetch_add(1, std::memory_order_release);
     });
+    char value[PROPERTY_VALUE_MAX];
+    property_get(kCardKey, value, "");
+    {
+        const std::string card = routableCard(value);
+        std::lock_guard<std::mutex> lk(f.mu);
+        if (card != f.card) {
+            f.card = card;
+            f.generation.fetch_add(1, std::memory_order_release);
+        }
+    }
     ALOGI("ALSA: following %s at each stream's open (%s=launch)", kCardKey, kRouteEnv);
 }
 

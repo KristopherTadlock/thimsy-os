@@ -4,8 +4,8 @@
 // External Display > Audio Output (FEATURE-GAPS D-8; DECISIONS.md W37-docs-3, W38-audio,
 // CU-AUDIO-ROUTE): the sound card the session chooses. Session.cpp gives it to Nano as ALSA_CARD at
 // each Nano start; the AudioCard module (modules/AudioCard.h) publishes it as sys.thimsy.audio.card
-// on every change and gives it to each game as ALSA_CARD. Pure: the callers read the key,
-// device.json and the connectors, and pass them in.
+// on every change and gives it to each game as ALSA_CARD. The rule is pure: readAudioFacts reads the
+// keys, the connectors and the HDMI card for both callers, so they follow one rule.
 //
 //   persist.gammaos.display.audio
 //     "speakers"                    the built-in card;
@@ -31,7 +31,12 @@
 #include "thimsy/json.h"
 
 namespace thimsy {
+
+class ConfigStore;
+
 namespace session {
+
+class Sysfs;
 
 constexpr const char kKeyDisplayAudio[] = "persist.gammaos.display.audio";
 // "1" while Nano shows its picture on the HDMI monitor (Docked, FEATURE-GAPS D-2). D-2's Docked code
@@ -80,9 +85,15 @@ bool connectorConnected(std::string_view status);
 // most 15 ("rk817_ext" is "rk817ext").
 std::string alsaCardId(std::string_view name);
 
-// device.json's audio cards (audio.card_index, audio.hdmi_card_index, audio.hdmi_card), as
-// Session.cpp reads them.
+// device.json's audio cards (audio.card_index, audio.hdmi_card_index, audio.hdmi_card). Session.cpp
+// and the AudioCard module both read them through this.
 AudioCards audioCardsFromDevice(const json::Value& device);
+
+// The facts the rule needs, read now: persist.gammaos.display.audio and sys.thimsy.display.docked
+// from the store, the HDMI connectors' status under /sys/class/drm, and /proc/asound/card<hdmi> and
+// its id (through fs, so a test reads a fake root). Session::chooseAudioCard and the AudioCard module
+// both call it.
+AudioFacts readAudioFacts(const ConfigStore& store, const Sysfs& fs, const AudioCards& cards);
 
 // ---- Following the card (AUDIO-ROUTE; DECISIONS.md CU-AUDIO-ROUTE) ------------------------------
 

@@ -81,3 +81,12 @@ of every chain and keeps next-launch routing.
 and, when alsa-lib's headers are there, `tests/ioplug_test.c`, the plugin against alsa-lib's null
 PCM: each "card" is a file PCM over `null`, and the test checks which card each written chunk
 reached as the key moves (a card that is missing, `follow false`, the key unset).
+`tests/run.sh cxx` runs the same suite (guard target `libthimsy-audioroute`, a small target in
+`linux/tools/build_guard.sh`).
+
+## Build
+
+Both builds define `PIC` (CMake's `target_compile_definitions`, the Makefile's `-DPIC`), as libtool
+does for alsa-plugins. alsa-lib's `global.h` exports the plugin's version symbol only under it; the
+static-build branch would need `snd_dlsym_start`, which a shared libasound lacks (DECISIONS.md
+CU-AUDIO-ROUTE-11).

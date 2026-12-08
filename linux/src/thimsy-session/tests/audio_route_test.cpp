@@ -371,6 +371,35 @@ class AudioCardTest : public testing::Test {
 
 }  // namespace
 
+// The facts Session::chooseAudioCard and the module both read (review: one reader, one rule).
+TEST_F(AudioCardTest, ReadAudioFactsReadsTheKeysTheConnectorsAndTheCard) {
+    const AudioCards cards = audioCardsFromDevice(services.device());
+    AudioFacts f = readAudioFacts(services.store(), services.sysfs(), cards);
+    EXPECT_EQ(f.value, std::string());
+    EXPECT_FALSE(f.docked);
+    EXPECT_FALSE(f.hdmiConnected);   // the DSI panel is connected, the HDMI connector is not
+    EXPECT_TRUE(f.hdmiCardFound);
+    EXPECT_EQ(f.hdmiCardId, std::string("hdmisound"));
+    services.store().set(kKeyDisplayAudio, "speakers");
+    services.store().set(kKeyDisplayDocked, "1");
+    services.write("/sys/class/drm/card0-HDMI-A-1/status", "connected
+");
+    services.remove("/proc/asound/card0");
+    f = readAudioFacts(services.store(), services.sysfs(), cards);
+    EXPECT_EQ(f.value, std::string("speakers"));
+    EXPECT_TRUE(f.docked);
+    EXPECT_TRUE(f.hdmiConnected);
+    EXPECT_FALSE(f.hdmiCardFound);
+    EXPECT_EQ(f.hdmiCardId, std::string());
+    // No HDMI card in device.json: its card is not looked for.
+    AudioCards none;
+    none.builtin = "1";
+    services.write("/proc/asound/card0/id", "hdmisound
+");
+    f = readAudioFacts(services.store(), services.sysfs(), none);
+    EXPECT_FALSE(f.hdmiCardFound);
+}
+
 TEST_F(AudioCardTest, PublishesTheBuiltInCardAtStart) {
     start();
     EXPECT_EQ(host->names(), (std::vector<std::string>{"AudioCard"}));
