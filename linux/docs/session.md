@@ -7,9 +7,9 @@ from `/etc/inittab` and starts it again if it dies:
 ::respawn:/usr/libexec/thimsy/session
 ```
 
-It starts and supervises Nano, owns drives and volumes, reads the power, volume and lid keys and the
-quit hotkey, puts the device to sleep, starts the deferred services after Nano's first frame, and
-carries out Nano's requests. It is C++17 in `linux/src/thimsy-session/`: pure cores under `src/core/`
+It starts and supervises Nano, starts every game (Launches, below), owns drives and volumes, reads
+the power, volume and lid keys and the quit hotkey, puts the device to sleep, starts the deferred
+services after Nano's first frame, and carries out Nano's requests. It is C++17 in `linux/src/thimsy-session/`: pure cores under `src/core/`
 (tested on the host with a fake clock) and a thin I/O layer under `src/io/`, wired by one epoll loop
 in `src/Session.cpp`. MIT.
 
@@ -88,6 +88,7 @@ the verb instead (`quit-game:error:no game`). Values follow the store's limit of
 | `sleep` | Sleep now (below), or doze while the scraper runs. | `ok`, written before the device sleeps |
 | `poweroff`, `reboot` | Stops restarting anything and runs BusyBox `poweroff` or `reboot` (init then runs `rcK`). | `ok`, written first |
 | `quit-game` | The running game's process group (`sys.thimsy.game.pid`): SIGCONT and SIGTERM, then SIGKILL after 3 s. | `error:no game` when none runs |
+| `launch` | Starts the launch `/run/thimsy/launch.json` describes, once Nano has exited (Launches, below; the Launch module's verb). | `ok` once the stage (or, with no stage, the game) runs; `error:...` when the file or its definition is refused, a launch already runs, or Nano does not exit within 5 s. Nano has exited by then; the answer is for the log and for other requesters |
 | `eject:<id>` | Unmounts a mounted drive fully (`umount`, never a remount: plan 7.3); `state` becomes `ejected`. | `error:...` when there is no such mounted drive or it is busy |
 | `scrape` | Starts `thimsy-nano-scrape` unless it runs (as `sys.gammaos.nano.scrape_run` does). | `ok` |
 | `restart-nano` | Stops Nano and starts it again at once (the Android `park_restart` trigger's job). | `ok` |
@@ -108,7 +109,9 @@ as before. An unnumbered module request is answered with its prefix (`perf:ok`).
 |---|---|---|
 | `sys.thimsy.nano.first_frame` | Nano | `1` once its first frame is on screen: the session starts the deferred services (once per boot) and notes when that Nano was first on screen (the launch-loop hold-back). The session sets it to `0` before each Nano start. |
 | `sys.boot_completed` | Nano | `1` at the same moment (its control keys, G9-11): Nano gates sleep and its idle work on it. The session never writes it. |
-| `sys.thimsy.game.pid` | Nano | The pid of the game it launched (the game is its process group leader), written when the game starts. The session stops, continues and quits that group; when Nano has exited and left the game running, the session clears the key once that game ends. |
+| `sys.thimsy.game.pid` | the session (Launches); Nano only through LAUNCH-NANO's test switch, for images whose launcher still forks | The pid of the running game (its process group leader), written when the game starts and cleared when it ends. The session stops, continues and quits that group; when Nano has exited and left a game of its own running, the session clears the key once that game ends. |
+| `sys.thimsy.stage.pid` | the session (Launches) | The pid of the launch's `thimsy-stage` while it runs; empty otherwise, and on a launch with no stage. padd's hotkey layer acts while it is set (`controls.md` 6). |
+| `sys.thimsy.game.definition` | the session (Launches) | The running launch's emulator definition id (`retroarch`, `ppsspp`, a port's definition), from Nano's launch until the launch has ended; empty otherwise. padd's per-emulator action sets read it (PADD-ACTIONS). |
 | `sys.gammaos.nano.app_launched`, `sys.gammaos.nano.app_drawn` | Nano; the session | Android's framework sets them when an app starts and clears them when it returns to the home. On Linux Nano's launcher sets `app_launched=1` when it takes a launch (so its menu's exit path does not wait for it); the session sets both back to `0` when the game Nano left running ends, and before it starts Nano with no game running (a stale `1` would read as a game in front of Nano). |
 | `sys.powerctl` | Nano (Android's key) | `shutdown[,reason]` or `reboot[,reason]`: as the `poweroff` and `reboot` requests. |
 | `sys.gammaos.nano.scrape_run` | Nano | Any new value starts the scraper (decision I25), as `gammaos-nano.rc`'s trigger does. |
@@ -259,10 +262,146 @@ Another sleep asked for while dozing (the lid, Nano's `sleep` request) changes n
 knows the scraper runs because it started it, so the scraper's own wakelock writes are not read;
 Thimsy Base has no logind (DECISIONS.md W37-screen-3).
 
+While a launch runs, its sleep's freeze and thaw go through the stage first (Launches, below).
+
 Modules can hold a doze too (a doze reason, Modules below): a sleep asked for while one does dozes
 the same way, the log names what holds it, and the rest of the sleep runs once neither the scraper
 nor any module holds it. Modules also add steps of their own to the sleep and the wake, at a rank
 between the steps above; the doze runs none of them, the sleep after a doze runs them all.
+
+### Launches
+
+Every game starts here, not in Nano (`docs/linux/overlay.md` 4.1, 4.2, 4.4; SESSION-LAUNCH, DECISIONS.md
+CU-SESSION-LAUNCH; written, uncompiled, OA-36). It is the `Launch` module (`src/modules/Launch.h`)
+with the launch cgroups (`src/io/Cgroup.h`) and the supervisor's hold of Nano (`core/Supervisor.h`).
+
+1. Home Nano writes `/run/thimsy/launch.json` (below) and the request `<seq>:launch`, then exits
+   (REV4-1). The session reads the file at once and checks it: its definition must exist
+   (`/storage/.config/thimsy/emulators/<id>.json`, then `/usr/share/thimsy/emulators/<id>.json`; the
+   user's folder is skipped while `sys.thimsy.safe_mode` is `1`); the definition's `kind` (top level,
+   else its first `launch.linux` entry's) wins over the file's, and the two must not disagree; a
+   `port` needs a definition that says `port` (OA-45), and safe mode starts no port. A refusal is
+   answered `<seq>:error:<why>` and Nano's exit is handled as any exit 0 (it comes back at once).
+2. The session holds Nano: its exit, whatever the status, does not start it again. If Nano has not
+   exited 5 s after the request, the launch is dropped (`error:Nano did not exit`).
+3. Once Nano has gone (its card is closed, so master is free), the session makes
+   `/sys/fs/cgroup/thimsy/launch-<n>/` with `stage/` and `game/` below it (cgroup v2, mounted by the
+   session when init has not; `<n>` counts up from 1) and writes `sys.thimsy.game.definition`.
+4. With `thimsy-stage` installed (the marker `/usr/share/thimsy/features/stage` and the program
+   `/usr/bin/thimsy-stage`), it starts `thimsy-stage --display <kms|wayland> --def <id>
+   [--output <connector>] --rotation <deg> --cgroup <launch-<n>/game> --launch
+   /run/thimsy/launch.json` (and `--sysfs <root>/sys` under `--root`; the paths are under the
+   root there) in `launch-<n>/stage`, in its own session, with
+   `RLIMIT_RTPRIO` 2, the launch channel as fd 3, and `THIMSY_LAUNCH_ID=<n>`,
+   `THIMSY_LAUNCH_KIND=<kind>`, `THIMSY_LAUNCH_FD=3` and `THIMSY_LAUNCH_CGROUP=/sys/fs/cgroup/thimsy/launch-<n>`
+   (empty with no cgroup) in its environment; its output goes to `/run/thimsy/log/stage.log`. It
+   writes `sys.thimsy.stage.pid` and answers the request `ok`.
+5. At the stage's `spawn` the session forks the game into `launch-<n>/game`: its own session and
+   process group (`setsid`), `RLIMIT_RTPRIO` 0, the stdio the stage passed (stdin, stdout, stderr; a
+   missing stdout is the stderr pipe, a missing stdin `/dev/null`), `cwd` when the file names one,
+   and the game environment (below). It writes `sys.thimsy.game.pid` and answers `spawned <pid>`
+   with the game's pidfd. One game per launch: a second `spawn` is answered `spawn-failed`. A stage
+   that asks for no game within 15 s is ended.
+6. When the game exits, the session (its parent) sends `exited <pid> code <n>` or `exited <pid>
+   signal <n>` and clears `sys.thimsy.game.pid`. The stage then ends the launch its way and exits.
+7. When the stage exits, the session writes `cgroup.kill` on `launch-<n>` (each process the cgroups
+   list gets SIGKILL on a kernel before 5.14), waits for the cgroup to empty (every 100 ms; the
+   game's DRM fd closes with it), removes the three cgroups, clears the keys and `app_launched`, and
+   starts Nano again, with the launch-loop hold-back (Nano, above). A launch whose processes are
+   still there after 10 s is logged to the kernel log with their pids; the session keeps waiting
+   (every second), since Nano cannot show the home while the game holds the card, and the long power
+   hold (OA-17) is the way out (`overlay.md` 8, "Game is unkillable").
+
+**With no stage installed** (the direct path, for images built without it) step 4 is skipped: the
+session forks the game itself in step 5's way, with `/dev/null` for stdin and `/run/thimsy/log/game.log`
+for its output, answers `ok`, and ends the launch (step 7) when the game exits. A `wayland`
+definition needs the stage and is refused. A Nano whose launcher still forks the game itself
+(LAUNCH-NANO's test switch) writes `sys.thimsy.game.pid` and exits; the session waits for that
+game as before.
+
+**Users.** The stage and the game run as the user Nano runs as. Today that is root: OA-27's switch
+(`kNanoRunsAsNano` in `Session.cpp`, `kRunAsNano` in `modules/Launch.h`) is off, as there is no
+`nano` user in the image and FAT drives are mounted root-owned. With the switch on, both run as
+`nano` (1000) in the groups `video`, `render`, `input` and `audio` from `/etc/group`; a port's game
+also in `uinput` (OA-45), the stage never; and `launch-<n>/game` with its `cgroup.procs`,
+`cgroup.threads`, `cgroup.subtree_control`, `cgroup.kill`, `cgroup.freeze` and `cgroup.events` is
+given to `nano`. Each process joins its cgroup as root, before it drops to `nano`.
+
+**The game environment:** `launch.json`'s `env`, then the session's, whose values win: the GPU
+pack's environment and every module's contribution (Modules, below; AUDIO-ROUTE's `ALSA_CARD`
+among them). The Launch module's own contribution is `overlay.md` 4.2's: `SDL_VIDEODRIVER=kmsdrm`
+and `SDL_JOYSTICK_HIDAPI=0`; `THIMSY_OVERLAY_SOCK=/run/thimsy/overlay.sock` while a stage runs the
+game; for `hook: preload`, `/usr/lib/thimsy/libthimsy-plane.so` in `LD_PRELOAD`; for `sdl:
+preload`, Thimsy's `/usr/lib/libSDL2-2.0.so.0` ahead of it (`/usr/lib32/...` for `abi: armhf`); each
+library only when the file is there. `LD_PRELOAD` joins: the session's libraries go ahead of the
+file's. A `wayland` game (O7) gets none of 4.2's variables.
+
+**`/run/thimsy/launch.json`** (written by Nano's launcher, LAUNCH-NANO):
+
+```json
+{
+  "version": 1,
+  "definition": "retroarch",
+  "kind": "retroarch",
+  "argv": ["/usr/bin/retroarch", "-L", "/usr/lib/libretro/snes9x_libretro.so", "/storage/9602-C755/snes/a.sfc"],
+  "env": {"LANG": "en_US.UTF-8"},
+  "output": "DSI-1",
+  "rotation": 270,
+  "hook": "linked",
+  "display": "kms",
+  "sdl": "system",
+  "abi": "aarch64",
+  "cwd": "/storage/9602-C755/ports",
+  "rom": "/storage/9602-C755/snes/a.sfc"
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `version` | `1`; optional. Another value is refused. |
+| `definition` | The emulator definition's id, `[a-z0-9][a-z0-9._-]{0,63}`. Required. |
+| `kind` | `retroarch`, `standalone`, `port` or `app`. The definition's own kind wins; one of them must give it. |
+| `argv` | The program and its arguments, run as given (never through a shell). Required, non-empty strings. |
+| `env` | Variables for the game, `NAME: value` (shell names; no newline in a value). Optional. |
+| `output`, `rotation` | The connector and the panel rotation (0, 90, 180, 270) for the stage's arguments. Optional (default connector, 0). |
+| `hook` | `linked` (the hook is in Thimsy's SDL and RetroArch), `preload` or `none`. Default: `linked` for `retroarch`, else `preload`. |
+| `display` | `kms` (default) or `wayland` (O7's Stage). |
+| `sdl` | `system` (default) or `preload` (Thimsy's SDL2 replaces a port's bundled copy). |
+| `abi` | `aarch64` or `armhf` (picks the 32-bit libraries); optional. |
+| `cwd` | The game's working directory, absolute; optional. |
+| `rom` and any other string field | Kept, and offered to the modules' game-environment contributions (`GameInfo::extra`), as is `hook`. |
+
+**The launch channel** (fd 3 of the stage; a `SOCK_SEQPACKET` socketpair, one ASCII message per
+packet, a trailing newline ignored; the same format as thimsy-stage's `src/core/Protocol.h`):
+
+| Direction | Message | Meaning |
+|---|---|---|
+| stage to session | `hello <version>` | First; the version is 1. A mismatch is logged. |
+| stage to session | `spawn [stdin] [stdout] [stderr]` | Fork the game; one `SCM_RIGHTS` descriptor per name, in that order (RetroArch's command pipe's read end, its reply pipe's write end, the log pipe's write end). |
+| stage to session | `frozen sleep`, `freeze-failed sleep <why>`, `thawed sleep`, `thaw-failed sleep <why>` | The answers to the session's `freeze sleep` and `thaw sleep`. |
+| session to stage | `spawned <pid>` (with the game's pidfd, when the kernel gives one), `spawn-failed <why>` | The answer to `spawn`. |
+| session to stage | `exited <pid> code <n>`, `exited <pid> signal <n>` | The game's wait status: the session is its parent and reaps it. |
+| session to stage | `freeze sleep`, `thaw sleep` | A sleep's freeze and the wake's thaw (Sleep, above). |
+
+**Sleep with a launch.** The Launch module adds a step before the game's SIGSTOP (rank 150) and one
+after the backlight comes back at the wake (rank 250). The first sends `freeze sleep` and waits up
+to 500 ms for the answer; with none, or `freeze-failed`, the session writes `1` to
+`launch-<n>/game/cgroup.freeze` itself. The second thaws what the session froze, sends `thaw sleep`
+and waits 500 ms; a stage that answered neither is taken as hung, and the launch is ended (step 7;
+`overlay.md` 8, guard 4). With no stage the session freezes and thaws the game's cgroup itself. The
+SIGSTOP and SIGCONT of the game's group stay, so a sleep's steps are the same with a stage or
+without; the doze (no suspend) runs neither step.
+
+**When the session stops** (SIGTERM) while a launch runs, it kills the launch, removes its cgroups
+when they have emptied within 0.5 s, and clears the keys. A session started later (init's respawn)
+kills and removes any `launch-<n>` it finds before it starts Nano, and clears a stale
+`sys.thimsy.stage.pid`, `sys.thimsy.game.definition` and a `sys.thimsy.game.pid` whose process is
+gone.
+
+**No cgroup.** If cgroup v2 cannot be mounted (`CONFIG_CGROUPS` is a critical kernel option,
+`kernel-critical.d/cgroup.conf`, so only a mismatched kernel or init gets here), the kernel log says
+so and launches run without cgroups: the stage's and the game's process groups get SIGKILL at the
+end, and helpers that left the game's group survive it.
 
 ### Drives
 
@@ -362,7 +501,11 @@ left out (logged) until the session starts again; one that throws is logged and 
 (so the same code runs on fake hardware), `device.json` and the family, `tool()` and `spawn()` (its
 child's exit comes back to it), the session's log, `request()` to run any request body unanswered
 (`sleep`, `poweroff`, `brightness:40`, another module's verb), the game's process group, whether
-Nano runs, timers, and `gameEnvironment()`.
+Nano runs, timers, and `gameEnvironment()`. Two more since SESSION-LAUNCH (CU-SESSION-LAUNCH-2):
+`watchFd()` puts a descriptor of the module's into the session's epoll loop (`onFdReady` while it is
+readable or hung up), and `holdNanoForLaunch()` holds Nano for a launch the module starts itself
+(`onLaunchReady` once Nano has gone; `cancelLaunch()` or `launchEnded()` let it come back). One
+module holds Nano at a time; the Launch module is the one that does.
 
 **At run time** a module can also:
 
@@ -387,11 +530,12 @@ so they agree. Each is written by one module only.
 |---|---|---|---|
 | `sys.thimsy.safe_mode` | SESSION-SYS's `SafeMode` module, at boot, from `persist.thimsy.safe_mode_next` (which it then clears, so safe mode lasts one boot) | SHADER-PKG's `ShaderPreload` module (adds no `LD_PRELOAD` while it is `1`); EMU-DEFS' `NanoEmuDefs` (skips user definition folders and port definitions while it is `1`) | `1` for a one-boot safe mode; unset otherwise. |
 | `sys.thimsy.dock.idle` | DOZE's `Doze` module | PADD-ACTIONS' dock wake (thimsy-padd publishes pad activity, rate-limited, only while it is `1`) | `1` while the device is docked and idle (DOZE's docked doze: docked, on outside power, a sleep turned into a doze that a pad press wakes); unset otherwise. DOZE writes the exact rule. |
+| `sys.thimsy.game.definition` | SESSION-LAUNCH's `Launch` module | PADD-ACTIONS (per-emulator action sets); the overlay | The running launch's definition id (Other keys, above). |
 | a game's `ALSA_CARD` | AUDIO-ROUTE's `AudioCard` module, as a game-environment contribution | the game (ALSA's `default`) | From SESSION-LAUNCH on (the session forks every game) this module contribution is the game's one source of `ALSA_CARD`, and Nano's launcher does not set it; the session's own code puts no `ALSA_CARD` in a game's environment. Until then a game Nano starts inherits Nano's `ALSA_CARD` (Sound card, above). Nano's own `ALSA_CARD` stays the session's choice (Sound card, above) unless `AudioCard` also contributes to Nano's environment. |
 
 The plan names the modules of each package (`linux-catchup-plan-v2.json`, the ownedPaths under
-`src/modules/`). This step adds the registry and no module: with none, the session behaves exactly
-as before.
+`src/modules/`). REG-SESSION added the registry and no module; with none, the session behaves exactly
+as before. The first module is SESSION-LAUNCH's `Launch` (Launches, above).
 
 ## Files
 
@@ -405,7 +549,12 @@ as before.
 | `/run/thimsy/session/deferred-started` | written when it starts `rcD`: a respawned session does not start it again |
 | `/run/thimsy/session/stage` | a private bind of itself, made before Nano starts; ext2/3/4 drives are mounted at `stage/<dev>` before they move to `/storage/<id>` (Drives) |
 | `/run/thimsy/log/session.log` | its own log (the modules' lines start with the module's name); `nano.log`, `padd.log`, `scrape.log`, `fsck.log`, `deferred.log`, `session-tools.log` for the programs it starts (a module's programs log to `session-tools.log` unless it names a file) |
-| `/dev/kmsg` | markers: `thimsy-session: started`, `nano started`, `nano exited`, `deferred services starting`, `doze`, `sleep`, `awake`, `poweroff requested` |
+| `/dev/kmsg` | markers: `thimsy-session: started`, `nano started`, `nano exited`, `deferred services starting`, `doze`, `sleep`, `awake`, `poweroff requested`; a launch's `Launch: launch <n>: stage <pid> ...`, `Launch: launch <n>: game <pid> ...`, `Launch: launch <n> ended` |
+| `/run/thimsy/launch.json` | read: the launch Nano asked for (Launches) |
+| `/run/thimsy/log/stage.log`, `/run/thimsy/log/game.log` | the stage's output; the game's when no stage passed it a pipe |
+| `/sys/fs/cgroup/thimsy/launch-<n>/{stage,game}` | the running launch's cgroups (cgroup v2, mounted by the session when init has not) |
+| `/usr/share/thimsy/features/stage`, `/usr/bin/thimsy-stage` | read: whether launches go through the stage |
+| `/usr/share/thimsy/emulators/`, `/storage/.config/thimsy/emulators/` | read: a launch's definition, `<id>.json` |
 
 ## Testing
 
@@ -431,12 +580,26 @@ as libthimsy's Makefile, and runs:
   module with a fake clock and a temporary store, its verb answered at once and later, a uevent of
   its subsystem, key watches on a run key and on `persist.*` keys, timers, its sleep steps in the
   plan, a doze reason, environment contributions in name order, a module whose start fails, one
-  that throws; the verb table, the uevent subsystem filter and `Env`). Every `tests/*_test.cpp` is
+  that throws; the verb table, the uevent subsystem filter and `Env`), and launches
+  (`launch_test.cpp`: the supervisor's hold of Nano and the launch-loop hold-back across launches;
+  `launch.json`, the definition's kind, OA-45's port rule and safe mode, the groups, the game
+  environment, the stage's argv and the launch channel's messages; the fake cgroup tree; the Launch
+  module through `ModuleHost` with a fake clock and a fake cgroup root: the direct path, the stage
+  path over a real socketpair with a passed stderr and the pidfd, the sleep's freeze and thaw
+  answered and unanswered, a hung stage, a stage that starts no game, the refusals, Nano not
+  exiting, leftovers at start and the session stopping). Every `tests/*_test.cpp` is
   built and run;
 - the E2E (`tests/e2e/test_e2e.py`): the real binary, sanitized, as
   `thimsy-session --root R --fake-hw --tooldir T`. `ModuleRegistry` checks the registry with the
   modules the build has: the sorted list in the log, unclaimed verbs keeping the built-in errors,
-  a uevent of a subsystem nobody declared dropped.
+  a uevent of a subsystem nobody declared dropped;
+- the launch E2E (`tests/e2e/launch_e2e.py`, after it): a Nano that writes `launch.json` and
+  `launch` and exits, a fake `thimsy-stage` in Python speaking the launch channel, and a fake game.
+  With the stage: Nano held, the cgroups and each child's join, the keys, the game's environment,
+  the spawn with the stage's stderr pipe and the pidfd, a sleep's freeze and thaw through the stage
+  in rank order, and the end (quit-game, `exited`, cgroup.kill, the cgroups removed, Nano back).
+  Without the stage: the direct path. A launch of a definition that does not exist: refused, and
+  Nano back at once.
 
 `--root R` puts every path under `R`. `--fake-hw` reads uevents from the FIFO
 `R/run/fake-hw/uevent` (and once from `R/run/fake-hw/uevent.replay`) as text records

@@ -992,7 +992,14 @@ What the merge of nano-144 (to 112f3fd, W34-nano144) leaves for the Linux build.
     - drop the session's MODE + Start quit combo when the stage lands (`controls.md` 11.3);
     - the owner's answers to `controls.md` questions Q1 to Q12;
     - the Android follow-ups of `controls.md` section 9, after the AOSP job;
-  - every launch started by `thimsy-session` (the game forked with `uinput` only for ports, OA-45), one cgroup per launch;
+  - every launch started by `thimsy-session` (the game forked with `uinput` only for ports, OA-45), one cgroup per launch; *the session half is written, uncompiled (CU-SESSION-LAUNCH, 2026-12-08; `linux/docs/session.md` "Launches"). Still to do:*
+    - compile, then `make check` with `launch_test` and `tests/e2e/launch_e2e.py`;
+    - LAUNCH-NANO's `launch.json` writer and STAGE-CORE's stage against the session's contract (session.md's field table and launch channel, which follows the stage's `Protocol.h` draft);
+    - EMU-DEFS: confirm where a definition states its `kind` (the session reads the top-level `kind`, else the first `launch.linux` entry's) and that the definition folders are `/usr/share/thimsy/emulators/` and `/storage/.config/thimsy/emulators/`;
+    - OA-27's switch turns on `kRunAsNano` (`modules/Launch.h`) with `kNanoRunsAsNano`: the `nano` user and the `video`, `render`, `input`, `audio` and `uinput` groups in `users.table` and `/etc/group`, and drives the games can write;
+    - `CONFIG_CGROUPS` in H700's and the QEMU disk's `linux.d` when they exist (then `[all]` in `kernel-critical.d/cgroup.conf`);
+    - the armhf hook and SDL2 paths in `modules/Launch.h` (`/usr/lib32/...`, guesses) once PLANE-MENU and SDL-PATCH package them;
+    - on the ARC: S5 (cgroup v2 with the freezer and `cgroup.kill`; the time from Nano's exit to the game's first frame under 200 ms) and 50 launches and returns with no leaked descriptors or cgroups (`overlay.md` 11, O1);
   - its phases O0 to O5 on the ARC, with Phase 0 checks Z0 to Z10 and S2, S5 to S8.
   - The global shaders, through the same hook (OA-70; `docs/linux/global-shaders.md`, phases SH0 to SH5).
 
