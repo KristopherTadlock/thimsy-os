@@ -73,6 +73,7 @@ set(_core_sources
     src/io/Proc.cpp
     src/io/Netlink.cpp
     src/io/Evdev.cpp
+    src/io/Cgroup.cpp
     src/modules/ModuleList.cpp
     ${_module_sources}
 )

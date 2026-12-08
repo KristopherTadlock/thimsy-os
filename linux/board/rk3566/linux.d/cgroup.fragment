@@ -1,0 +1,9 @@
+# Launch cgroups (SESSION-LAUNCH; docs/linux/overlay.md 4.4 and decision 11; DECISIONS.md
+# CU-SESSION-LAUNCH). thimsy-session gives every launch /sys/fs/cgroup/thimsy/launch-<n>/ with
+# stage/ and game/ below it, on the cgroup v2 hierarchy it mounts when init has not: cgroup.kill
+# (Linux 5.14) ends a game and every helper it started, cgroup.freeze (5.2) holds it across a
+# sleep. Both are core files of cgroup v2, with no Kconfig option of their own, so CGROUPS is the
+# only option they need; no controller is enabled. The critical copy is
+# tools/thimsy-import/kernel-critical.d/cgroup.conf.
+# SPDX-License-Identifier: MIT
+CONFIG_CGROUPS=y

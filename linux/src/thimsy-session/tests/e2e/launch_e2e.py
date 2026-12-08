@@ -1,0 +1,221 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Thimsy OS contributors
+"""thimsy-session's launches end to end, on fake hardware (SESSION-LAUNCH; linux/docs/session.md,
+"Launches"; docs/linux/overlay.md 4.4).
+
+The real binary runs as in test_e2e.py (`--root R --fake-hw --tooldir T`), with a Nano that writes
+/run/thimsy/launch.json and the request `launch`, then exits, as LAUNCH-NANO's launcher does. With a
+fake thimsy-stage (Python, speaking the launch channel on fd 3) the session holds Nano, makes the
+launch's cgroups under R/sys/fs/cgroup/thimsy (plain directories on fake hardware), starts the stage,
+forks the game at its `spawn` with the stage's stderr pipe and the game environment, writes the keys,
+routes a sleep's freeze and thaw through the stage, and after the game and the stage end runs
+cgroup.kill, removes the cgroups and starts Nano again. Without the stage it forks the game itself.
+A launch whose definition does not exist is refused, and Nano comes back at once.
+
+Run by `make e2e` after test_e2e.py (THIMSY_SESSION_BIN names the binary). Python 3.8+, standard
+library only.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import signal
+import time
+import unittest
+
+from test_e2e import NANO_SETS, TOOL, Root, SessionCase, wait_for
+
+# A Nano that launches through the session: its first run writes launch.json and the request, then
+# exits 0; later runs stay. LAUNCH_DEF names the definition (a file under the tree's definitions).
+NANO_REQUESTS = TOOL + r"""R=$THIMSY_ROOT
+""" + NANO_SETS + r"""n=$(cat "$R/nano.runs" 2>/dev/null || echo 0)
+n=$((n + 1))
+echo "$n" > "$R/nano.runs"
+if [ "$n" = 1 ]; then
+	printf '{"version": 1, "definition": "%s", "argv": ["%s/fake-game", "/storage/G/a.rom"], "env": {"LANG": "en_US.UTF-8"}, "rom": "/storage/G/a.rom"}\n' \
+		"$(cat "$R/launch.def")" "$THIMSY_TOOLDIR" > "$R/run/thimsy/.launch.json.tmp"
+	mv "$R/run/thimsy/.launch.json.tmp" "$R/run/thimsy/launch.json"
+	set_prop sys.gammaos.nano.app_launched 1
+	set_prop sys.thimsy.session.request "1:launch"
+	exit 0
+fi
+exec sleep 1000
+"""
+
+# The game: notes its environment, says something on stderr (the stage's pipe), and waits.
+FAKE_GAME = r"""#!/bin/sh
+echo "fake-game $* SDL_VIDEODRIVER=${SDL_VIDEODRIVER-unset} OVERLAY=${THIMSY_OVERLAY_SOCK-unset} GALLIUM=${GALLIUM_DRIVER-unset} LANG=${LANG-unset}" >> "$THIMSY_ROOT/commands.log"
+echo "game says hello" >&2
+exec sleep 60
+"""
+
+# The stage, as STAGE-CORE's thimsy-stage speaks the launch channel (src/core/Protocol.h): hello,
+# spawn with the write end of the game's stderr pipe, then it answers freeze and thaw, and exits 0
+# once the session reports the game's exit.
+FAKE_STAGE = r"""#!/usr/bin/env python3
+import array, os, socket, sys
+R = os.environ["THIMSY_ROOT"]
+def note(s):
+    with open(R + "/commands.log", "a") as f:
+        f.write(s + "\n")
+note("thimsy-stage " + " ".join(sys.argv[1:]))
+note("stage-env id=%s kind=%s cgroup=%s" % (os.environ.get("THIMSY_LAUNCH_ID"), os.environ.get("THIMSY_LAUNCH_KIND"),
+                                            os.environ.get("THIMSY_LAUNCH_CGROUP")))
+s = socket.socket(fileno=3)
+s.send(b"hello 1")
+r, w = os.pipe()
+s.sendmsg([b"spawn stderr"], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array("i", [w]))])
+os.close(w)
+while True:
+    msg, anc, flags, addr = s.recvmsg(256, socket.CMSG_SPACE(4 * 4))
+    fds = []
+    for level, kind, data in anc:
+        if level == socket.SOL_SOCKET and kind == socket.SCM_RIGHTS:
+            fds += list(array.array("i", data[: len(data) - len(data) % 4]))
+    for fd in fds:
+        os.close(fd)
+    if not msg:
+        note("stage-got eof")
+        break
+    text = msg.decode()
+    note("stage-got " + text + (" +fd" if fds else ""))
+    if text == "freeze sleep":
+        s.send(b"frozen sleep")
+    elif text == "thaw sleep":
+        s.send(b"thawed sleep")
+    elif text.startswith("exited "):
+        break
+os.set_blocking(r, False)
+try:
+    data = os.read(r, 4096).decode().strip()
+except BlockingIOError:
+    data = ""
+note("stage-stderr " + data)
+sys.exit(0)
+"""
+
+
+def prepare_launch(r: Root, definition: str, with_stage: bool) -> None:
+    r.tool("thimsy-nano", NANO_REQUESTS)
+    r.tool("fake-game", FAKE_GAME)
+    r.tool("thimsy-stage", FAKE_STAGE)
+    r.write("/launch.def", definition)
+    r.write("/usr/share/thimsy/emulators/fakeemu.json", json.dumps({"id": "fakeemu", "kind": "standalone"}))
+    if with_stage:
+        r.write("/usr/share/thimsy/features/stage", "")
+
+
+class LaunchCase(SessionCase):
+    def cgroup(self, rel: str) -> str:
+        return self.r.p("/sys/fs/cgroup/thimsy" + rel)
+
+    def game_line(self) -> str:
+        lines = self.ran("fake-game")
+        return lines[0] if lines else ""
+
+
+class ALaunchThroughTheStage(LaunchCase):
+    """overlay.md 4.4 with a stage: Nano held, the cgroups, the stage as fd 3's peer, the game at its
+    spawn, the keys, a sleep through the stage, and the end: cgroup.kill, the cgroups removed, Nano
+    back."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        prepare_launch(r, "fakeemu", with_stage=True)
+
+    def test_the_launch(self):
+        wait_for(lambda: [c for c in self.ran("stage-got spawned")], what="the stage's game")
+        self.assertEqual(self.prop("sys.thimsy.session.done"), "1:ok")
+        self.assertEqual(self.ran("thimsy-stage"),
+                         ["thimsy-stage --display kms --def fakeemu --rotation 0 --cgroup %s --launch %s --sysfs %s" %
+                          (self.r.p("/sys/fs/cgroup/thimsy/launch-1/game"), self.r.p("/run/thimsy/launch.json"),
+                           self.r.p("/sys"))])
+        self.assertEqual(self.ran("stage-env"),
+                         ["stage-env id=1 kind=standalone cgroup=/sys/fs/cgroup/thimsy/launch-1"])
+        stage = int(self.prop("sys.thimsy.stage.pid"))
+        game = int(self.prop("sys.thimsy.game.pid"))
+        self.assertNotEqual(stage, game)
+        self.assertEqual(self.ran("stage-got spawned"), ["stage-got spawned %d +fd" % game])  # with its pidfd
+        self.assertEqual(self.prop("sys.thimsy.game.definition"), "fakeemu")
+        # Each joined its own cgroup before exec ("0" into cgroup.procs).
+        self.assertEqual(self.r.read("/sys/fs/cgroup/thimsy/launch-1/stage/cgroup.procs"), "0")
+        self.assertEqual(self.r.read("/sys/fs/cgroup/thimsy/launch-1/game/cgroup.procs"), "0")
+        wait_for(self.game_line, what="the game's own note")
+        self.assertEqual(self.game_line(),
+                         "fake-game /storage/G/a.rom SDL_VIDEODRIVER=kmsdrm OVERLAY=/run/thimsy/overlay.sock "
+                         "GALLIUM=softpipe LANG=en_US.UTF-8")
+        time.sleep(0.3)
+        self.assertEqual(len(self.ran("thimsy-nano")), 1)   # held while the launch runs
+
+        # A sleep: the freeze goes to the stage before the game's SIGSTOP, the thaw after the wake.
+        self.keys("event0", "KEY_POWER 1 0\nKEY_POWER 0 200\n")
+        wait_for(lambda: "stage-got thaw sleep" in self.commands(), what="the thaw")
+        wait_for(lambda: self.prop("sys.thimsy.power.state") == "awake", what="awake")
+        self.assertIn("stage-got freeze sleep", self.commands())
+        log = self.log()
+        self.assertLess(log.index("sleep: module Launch freeze"), log.index("sleep: signal group %d STOP" % game))
+        self.assertLess(log.index("wake: module Launch thaw"), log.index("wake: signal group %d CONT" % game))
+        self.assertNotIn("did not answer freeze sleep", log)
+        self.assertEqual(self.r.read("/sys/fs/cgroup/thimsy/launch-1/game/cgroup.freeze").strip(), "0")
+
+        # quit-game ends the game's group; the stage hears of it and exits; the launch is cleaned up.
+        self.set_prop("sys.thimsy.session.request", "2:quit-game")
+        wait_for(lambda: self.prop("sys.thimsy.session.done") == "2:ok", what="quit-game done")
+        wait_for(lambda: len(self.ran("thimsy-nano")) == 2, what="Nano back after the launch")
+        self.assertEqual(self.ran("stage-got exited"), ["stage-got exited %d signal 15" % game])
+        self.assertEqual(self.ran("stage-stderr"), ["stage-stderr game says hello"])
+        self.assertIn("Launch: cgroup.kill on launch-1", self.log())
+        self.assertFalse(os.path.exists(self.cgroup("/launch-1")))
+        for key in ("sys.thimsy.stage.pid", "sys.thimsy.game.pid", "sys.thimsy.game.definition",
+                    "sys.gammaos.nano.app_launched"):
+            self.assertIn(self.prop(key), ("", "0"), key)
+        self.assertIn("thimsy-session: Launch: launch 1 ended", self.r.read("/dev/kmsg"))
+
+
+class ALaunchWithNoStage(LaunchCase):
+    """The direct path, for images without thimsy-stage: the session forks the game itself into the
+    launch's game cgroup, with no overlay socket, and ends the launch when the game ends."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        prepare_launch(r, "fakeemu", with_stage=False)
+
+    def test_the_launch(self):
+        wait_for(self.game_line, what="the game")
+        self.assertIn("OVERLAY=unset", self.game_line())
+        self.assertIn("SDL_VIDEODRIVER=kmsdrm", self.game_line())
+        self.assertEqual(self.ran("thimsy-stage"), [])
+        self.assertEqual(self.prop("sys.thimsy.stage.pid"), "")
+        game = int(self.prop("sys.thimsy.game.pid"))
+        self.assertEqual(self.prop("sys.thimsy.session.done"), "1:ok")
+        self.assertEqual(self.r.read("/sys/fs/cgroup/thimsy/launch-1/game/cgroup.procs"), "0")
+        time.sleep(0.3)
+        self.assertEqual(len(self.ran("thimsy-nano")), 1)
+        os.killpg(game, signal.SIGTERM)
+        wait_for(lambda: len(self.ran("thimsy-nano")) == 2, what="Nano back after the game")
+        self.assertFalse(os.path.exists(self.cgroup("/launch-1")))
+        self.assertEqual(self.prop("sys.thimsy.game.pid"), "")
+        self.assertIn("Launch: launch 1 ends: the game ended", self.log())
+
+
+class ALaunchThatIsRefused(LaunchCase):
+    """A definition that does not exist: the request is answered with the error, Nano is never held,
+    and its exit 0 brings it back at once."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        prepare_launch(r, "nosuch", with_stage=True)
+
+    def test_refused(self):
+        wait_for(lambda: self.prop("sys.thimsy.session.done").startswith("1:"), what="the answer")
+        self.assertEqual(self.prop("sys.thimsy.session.done"), "1:error:no definition nosuch")
+        wait_for(lambda: len(self.ran("thimsy-nano")) == 2, what="Nano back")
+        self.assertEqual(self.ran("thimsy-stage"), [])
+        self.assertEqual(self.ran("fake-game"), [])
+        self.assertFalse(os.path.exists(self.cgroup("/launch-1")))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

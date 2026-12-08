@@ -43,7 +43,7 @@ LIB_NAMES := atomic_file config json uevent watch
 MODULE_NAMES := $(sort $(basename $(notdir $(filter-out %/ModuleList.cpp,$(wildcard $(SRC)/src/modules/*.cpp)))))
 CORE_NAMES := core/InputCodes core/KeyMachine core/SleepPlan core/VolumePolicy core/Supervisor core/Requests \
 	core/NanoJail core/GpuEnv core/AudioRoute core/Module io/Sysfs io/Blkid io/Mounter io/Idmap io/Proc \
-	io/Netlink io/Evdev modules/ModuleList $(MODULE_NAMES:%=modules/%)
+	io/Netlink io/Evdev io/Cgroup modules/ModuleList $(MODULE_NAMES:%=modules/%)
 APP_NAMES := Session main
 TESTS := $(sort $(basename $(notdir $(wildcard $(SRC)/tests/*_test.cpp))))
 
@@ -127,9 +127,14 @@ unit: guard $(TEST_BINS)
 	echo "thimsy-session unit: $$total tests, $$failed failed"; \
 	if [ -n "$$bad" ]; then echo "thimsy-session: FAILED:$$bad" >&2; exit 1; fi
 
+# test_e2e.py, then each tests/e2e/launch*_e2e.py (SESSION-LAUNCH's launches with a fake stage).
+E2E_SCRIPTS := $(SRC)/tests/e2e/test_e2e.py $(sort $(wildcard $(SRC)/tests/e2e/launch*_e2e.py))
+
 e2e: guard $(O)/asan/thimsy-session
-	$(TEST_ENV) THIMSY_SESSION_BIN=$(O)/asan/thimsy-session $(TEST_RUN) \
-		$(PYTHON) -B $(SRC)/tests/e2e/test_e2e.py
+	@for t in $(E2E_SCRIPTS); do \
+		echo "== $$(basename $$t)"; \
+		$(TEST_ENV) THIMSY_SESSION_BIN=$(O)/asan/thimsy-session $(TEST_RUN) $(PYTHON) -B $$t || exit 1; \
+	done
 
 check: guard all unit e2e
 

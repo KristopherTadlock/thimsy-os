@@ -17,3 +17,5 @@ CONFIG_NLS_ISO8859_1=y
 CONFIG_NLS_UTF8=y
 CONFIG_FW_LOADER=y
 # CONFIG_JOYSTICK_XPAD is not set
+# thimsy-session's launch cgroups (kernel-critical.d/cgroup.conf, RK3566)
+CONFIG_CGROUPS=y
