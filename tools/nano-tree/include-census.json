@@ -2559,6 +2559,7 @@
    ],
    "conditional": [
     "nano:platform/linux/settings.d/reg-nano.inc",
+    "nano:platform/linux/settings.d/sounds.inc",
     "optional:settings.d/actions.inc",
     "optional:settings.d/bfi.inc",
     "optional:settings.d/chords.inc",
@@ -2578,7 +2579,6 @@
     "optional:settings.d/router.inc",
     "optional:settings.d/session-sys.inc",
     "optional:settings.d/shares.inc",
-    "optional:settings.d/sounds.inc",
     "optional:settings.d/sys.inc",
     "optional:settings.d/touchviz.inc",
     "optional:settings.d/usb.inc",
@@ -2889,6 +2889,14 @@
    ]
   },
   "platform/linux/tests/settings_reg_nano_test.cpp": {
+   "includes": [
+    "missing:Capabilities.h",
+    "missing:Settings.h",
+    "missing:compat_test_util.h",
+    "shim:compat/include/cutils/properties.h"
+   ]
+  },
+  "platform/linux/tests/settings_sounds_test.cpp": {
    "includes": [
     "missing:Capabilities.h",
     "missing:Settings.h",
