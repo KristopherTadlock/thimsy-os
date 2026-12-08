@@ -824,7 +824,10 @@ class ModuleRegistry(SessionCase):
     them in the log; their own E2E steps come with them."""
 
     def uevent_of(self, subsystem: str, extra: str = "") -> None:
-        msg = "change@/devices/fake/x\nACTION=change\nSUBSYSTEM=%s\n%s\n" % (subsystem, extra)
+        # A record ends at a blank line (parseTextUevents), whatever extra ends with.
+        if extra and not extra.endswith("\n"):
+            extra += "\n"
+        msg ="change@/devices/fake/x\nACTION=change\nSUBSYSTEM=%s\n%s\n" % (subsystem, extra)
         fd = os.open(self.r.p("/run/fake-hw/uevent"), os.O_WRONLY | os.O_NONBLOCK)
         os.write(fd, msg.encode())
         os.close(fd)
@@ -852,8 +855,11 @@ class ModuleRegistry(SessionCase):
         wait_for(lambda: self.prop("sys.thimsy.session.done").startswith("2:"), what="unknown verb answered")
         self.assertEqual(self.prop("sys.thimsy.session.done"), "2:error:unknown request 'no-such-module-verb'")
 
-        # Events of a subsystem nobody declared are dropped unread; the session goes on.
+        # Events of a subsystem nobody declared are dropped unread; the session goes on. A block
+        # event right after it shows the dropped record was read first.
         self.uevent_of("thimsy_test_nobody", "X=1")
+        self.uevent("remove", "mmcblk9", "disk")
+        wait_for(lambda: "removed mmcblk9" in self.log(), what="the block event after the dropped one")
         self.set_prop("sys.thimsy.session.request", "3:brightness:20")
         wait_for(lambda: self.prop("sys.thimsy.session.done") == "3:ok", what="the session still answers")
         self.assertIsNone(self.proc.poll())
