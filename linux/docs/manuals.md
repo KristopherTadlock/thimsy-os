@@ -25,7 +25,7 @@ who draws a PDF page.
 
 ## What the user sees
 
-The same on both builds (PARITY PA-65, PA-171):
+The same on both builds (PARITY PA-65, PA-188):
 
 - A PDF manual opens at the first page, fit to the screen. Left and Right (or L1 and R1) turn pages,
   L2 and R2 go to the first and last page, A cycles fit page, fit width and twice the width, Up and
@@ -44,7 +44,7 @@ The same on both builds (PARITY PA-65, PA-171):
 
 What can differ: Poppler and PDFium are different renderers, so text antialiasing, a font a manual
 does not embed (Linux falls back on fontconfig's choice from `/usr/share/fonts`, which holds
-thimsy-fonts) and the odd damaged file may look or behave a little differently. PARITY PA-171 records
+thimsy-fonts) and the odd damaged file may look or behave a little differently. PARITY PA-188 records
 it.
 
 ## The helper's protocol
