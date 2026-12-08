@@ -95,6 +95,10 @@ constexpr const char* kKeyShutdownStarted = "sys.thimsy.shutdown_started";
 constexpr const char* kKeyNanoShutdownStarted = "sys.gammaos.shutdown_started";
 // thimsy-padd's function button state (PADD-CHORDS, C-9b): "1" while held.
 constexpr const char* kKeyPaddFn = "sys.thimsy.padd.fn";
+// Written with a new value at each Volume press the session uses as brightness: padd then counts
+// the function button as used in a chord (no Quick Menu on release, no hold to quit; PADD-CHORDS'
+// chords.inc, CU-PADD-CHORDS-4). A running count, carried on from the key's last value.
+constexpr const char* kKeyPaddFnUsed = "sys.thimsy.padd.fn_used";
 // The Quick Menu raised over a game (padd mirrors it, overlay.md 4.2): Nano's menu is in front.
 constexpr const char* kKeyShowOverlay = "sys.gammaos.nano.show_overlay";
 // Nano's brightness record (1-255), which its own brightness bar reads and writes.
@@ -1249,7 +1253,10 @@ void Session::stepBrightnessKey(int dir) {
         }
     }
     if (level < 0) level = (kBrightnessMin + kBrightnessMax) / 2;
-
+    // The press is a chord press whether or not the step below works (a runtime key, not fsynced).
+    int64_t used = 0;
+    if (!parseInt64(store_->get(kKeyPaddFnUsed), &used) || used < 0) used = 0;
+    store_->set(kKeyPaddFnUsed, std::to_string(used + 1));
     const int next = session::stepBrightness(level, dir, brightnessStep_);
     const std::string result = setBrightness(brightnessPercent(next));
     if (result != "ok") {

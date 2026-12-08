@@ -1050,12 +1050,13 @@ class SessionPower(SessionCase):
             self.set_prop("sys.thimsy.game.pid", str(game.pid))
             self.set_prop("sys.thimsy.padd.fn", "1")
             amixer = len(self.ran("amixer"))
-
+            used = self.prop("sys.thimsy.padd.fn_used")
             self.keys("event1", "KEY_VOLUMEUP 1\nKEY_VOLUMEUP 0\n")
             # 100 of 255 is level 100; one step of 26 is 126, 49 %, 125 of 255.
             wait_for(lambda: self.r.read("/sys/class/backlight/backlight/brightness").strip() == "125",
                      what="the brightness step")
-
+            # The step tells padd the function button was used in a chord (CU-PADD-CHORDS-4).
+            wait_for(lambda: self.prop("sys.thimsy.padd.fn_used") not in ("", used), what="fn_used written")
             wait_for(lambda: "persist.gammaos.nano.brightness=126" in
                      self.r.read("/storage/.config/thimsy/persist.props"), what="Nano's brightness record")
             self.assertEqual(len(self.ran("amixer")), amixer)   # the volume did not move
