@@ -368,6 +368,12 @@ class CoresTest(unittest.TestCase):
         self.assertRegex(mk, r"(?m)^LIBRETRO_DOUBLECHERRYGB_CORE = DoubleCherryGB$")
         lock = (REPO / "mods" / "retroarch-cores.lock").read_text(encoding="utf-8")
         self.assertIn("DoubleCherryGB_libretro_android.so.zip", lock)   # Android's picks name it so
+        # The definition's lower-case core_file and info lookup resolve through links (CU-CORES-13).
+        entry = self.defs["doublecherrygb"]["launch"]["linux"][0]
+        self.assertEqual(entry["core_file"].replace("{core}", entry["core"]), "doublecherrygb_libretro.so")
+        self.assertRegex(mk, r"(?m)^LIBRETRO_DOUBLECHERRYGB_POST_INSTALL_TARGET_HOOKS \+= LIBRETRO_DOUBLECHERRYGB_LOWER_CASE_LINKS$")
+        self.assertRegex(mk, r"(?m)^\tln -sf DoubleCherryGB_libretro\.so \$\(TARGET_DIR\)\$\(LIBRETRO_INSTALL_DIR\)/doublecherrygb_libretro\.so$")
+        self.assertRegex(mk, r"(?m)^\tln -sf DoubleCherryGB_libretro\.info \$\(TARGET_DIR\)/usr/share/libretro/info/doublecherrygb_libretro\.info$")
 
 
 class StandalonesTest(unittest.TestCase):
@@ -441,6 +447,9 @@ class StandalonesTest(unittest.TestCase):
             self.assertRegex(frag, r"(?m)^BR2_PACKAGE_%s=y$" % sym)
             pkg = sym.lower().replace("_", "-")
             self.assertTrue((PACKAGES / pkg / "Config.in").is_file(), pkg)
+        # The SDL standalones need SDL2's KMSDRM video and OpenGL ES in every tier (CU-CORES-12).
+        for sym in ("SDL2", "SDL2_KMSDRM", "SDL2_OPENGLES"):
+            self.assertRegex(frag, r"(?m)^BR2_PACKAGE_%s=y$" % sym)
 
 
 class PackagingTest(unittest.TestCase):

@@ -178,7 +178,7 @@ class LinuxEmulators : public nanoplat::Emulators {
             defaults_ = imageDefaultsFor(defs(), facts_, root_);
             defaultsRead_ = true;
             if (defaults_.empty())
-                ALOGE("no image emulator definition names a default emulator: every system needs a pick");
+                ALOGE("no image emulator definition names a default emulator: Nano falls back to its built-in defaults");
             else
                 ALOGI("image default emulators: %zu systems", defaults_.size());
         }

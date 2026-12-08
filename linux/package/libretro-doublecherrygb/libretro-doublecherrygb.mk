@@ -25,4 +25,16 @@ LIBRETRO_DOUBLECHERRYGB_LICENSE = AGPL-3.0
 LIBRETRO_DOUBLECHERRYGB_LICENSE_FILES = LICENSE
 LIBRETRO_DOUBLECHERRYGB_CORE = DoubleCherryGB
 
+# The lower-case names its definition uses (mods/emulators/doublecherrygb.json:
+# core "doublecherrygb", core_file "{core}_libretro.so") and NanoEmuDefs'
+# info lookup (<core>_libretro.info): links to the files with the capitals, so
+# both names resolve (CU-CORES-13). retroarch.mk installs the info file; the
+# link may be made before it.
+define LIBRETRO_DOUBLECHERRYGB_LOWER_CASE_LINKS
+	ln -sf DoubleCherryGB_libretro.so $(TARGET_DIR)$(LIBRETRO_INSTALL_DIR)/doublecherrygb_libretro.so
+	mkdir -p $(TARGET_DIR)/usr/share/libretro/info
+	ln -sf DoubleCherryGB_libretro.info $(TARGET_DIR)/usr/share/libretro/info/doublecherrygb_libretro.info
+endef
+LIBRETRO_DOUBLECHERRYGB_POST_INSTALL_TARGET_HOOKS += LIBRETRO_DOUBLECHERRYGB_LOWER_CASE_LINKS
+
 $(eval $(libretro-core-package))
