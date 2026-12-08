@@ -97,6 +97,11 @@ the verb instead (`quit-game:error:no game`). Values follow the store's limit of
 
 A malformed numbered request is answered `<seq>:error:<why>`; a malformed unnumbered one only logged.
 
+Session modules add verbs of their own (Modules, below). A request the table above refuses goes to
+the module whose verb prefix matches it, so `perf:max` or `reboot:safe` reach their module while
+`sleep` and `eject:<id>` always stay the session's. A verb no module claims gets the table's error,
+as before. An unnumbered module request is answered with its prefix (`perf:ok`).
+
 ### Other keys
 
 | Key | Who writes it | Meaning |
@@ -137,15 +142,19 @@ Nano's own Reboot and Power Off (the last step of its shutdown, `Power::powerAct
    logged; no file, or a bad one, means no GPU environment. Nano's environment also gets
    `ALSA_CARD`: the card `/etc/asound.conf`'s `default` (plug over a dmix) and its control use, so
    Nano's streams and its games' share the card. It is chosen at each Nano start (Sound card, below).
-2. Makes `/` a shared mount (so drives mounted later reach Nano's namespace), stops a Nano left over
+2. Starts its modules (Modules, below), in name order, and logs them (`modules: none` when the
+   build has none). They start before Nano, so their contributions to Nano's environment reach the
+   first Nano.
+3. Makes `/` a shared mount (so drives mounted later reach Nano's namespace), stops a Nano left over
    by an earlier session (`/run/thimsy/nano.pid`), makes the private staging point for ext2/3/4
    drives (Drives, below; only once Nano runs as `nano`), and **starts Nano at once**
    (`thimsy-session: nano started` in the kernel log). Nano's output goes to
    `/run/thimsy/log/nano.log`.
-3. Starts `thimsy-padd` if `S02padd`'s one (`/run/thimsy/padd.pid`) is not running; watches it either
+4. Starts `thimsy-padd` if `S02padd`'s one (`/run/thimsy/padd.pid`) is not running; watches it either
    way (a pidfd) and starts it again if it dies.
-4. Listens for uevents and opens the input nodes; writes the first `volumes.json`.
-5. If an earlier session of this boot already ran the deferred services
+5. Listens for uevents (only `block`, `input` and the subsystems its modules declared; the rest are
+   dropped as they are read) and opens the input nodes; writes the first `volumes.json`.
+6. If an earlier session of this boot already ran the deferred services
    (`/run/thimsy/session/deferred-started`), it scans the block devices itself and adopts drives that
    are still mounted (`/proc/self/mountinfo`) instead of mounting them again.
 
@@ -250,6 +259,11 @@ Another sleep asked for while dozing (the lid, Nano's `sleep` request) changes n
 knows the scraper runs because it started it, so the scraper's own wakelock writes are not read;
 Thimsy Base has no logind (DECISIONS.md W37-screen-3).
 
+Modules can hold a doze too (a doze reason, Modules below): a sleep asked for while one does dozes
+the same way, the log names what holds it, and the rest of the sleep runs once neither the scraper
+nor any module holds it. Modules also add steps of their own to the sleep and the wake, at a rank
+between the steps above; the doze runs none of them, the sleep after a doze runs them all.
+
 ### Drives
 
 The session hears of block devices from kernel uevents. `D10cards` (a deferred service) re-sends
@@ -321,6 +335,64 @@ being checked stops the check and is never mounted; one pulled while mounted is 
 (`umount -l`). Filesystem serials and labels are read from the superblocks by the session itself
 (`src/io/Blkid.cpp`): there is no libblkid.
 
+## Modules
+
+The session features of the Linux catch-up (`linux-catchup-plan-v2`: performance profiles, the
+battery, docked output, the sound card route, shader preload, the USB gadget and the rest) are
+modules, so each adds files instead of editing `Session.cpp` (DECISIONS.md CU-REG-SESSION). Written,
+uncompiled (OA-36). The interface is `src/core/Module.h`; `src/modules/README.md` says how to add one.
+
+**What a module is.** One file pair, `src/modules/<Name>.h` and `.cpp` (MIT, I5), defining
+`make<Name>Module()`. The Makefile and CMakeLists.txt find `src/modules/*.cpp` by wildcard and write
+the sorted list into a generated `modules.inc`, which `src/modules/ModuleList.cpp` turns into
+`makeModules()`. Its tests are `tests/<name>_test.cpp`, found the same way. Modules start in name
+order before Nano and stop in reverse order when the session stops. A module whose start fails is
+left out (logged) until the session starts again; one that throws is logged and keeps running.
+
+**What a module declares**, once, before it starts:
+
+| Declaration | What the session does with it |
+|---|---|
+| Request verbs, by prefix (`perf:`, `launch`, `reboot:safe`) | A request the built-in verbs refuse goes to the module with the longest matching prefix. A prefix matches a body equal to it, a body starting with it when it ends in `:`, or a body starting with it and then `:`. Built-ins win: a built-in's bare name, or anything under a built-in that takes an argument (`eject:`), is refused at start and logged. The module answers at once (`ok`, `error:<why>`) or later, through its context. |
+| Uevent subsystems (`drm`, `power_supply`, `extcon`, `udc` ...) | Added to the uevent filter (`io/Netlink.h`); each event of the subsystem goes to the modules that declared it. Events of a subsystem nobody declared are dropped before they are parsed. |
+| Store keys to watch: a key, or a prefix ending in `.` or `*` | The module hears of a change of value (not of a write of the same value; a removed key reads empty). Keys in the run directory come through the session's existing watch. `persist.*` keys live in one file, so the session watches that file's directory too, only when some module watches a `persist.*` key, and compares the watched keys after each replace. |
+| Sleep steps: before the suspend or after the wake, at a rank | Put into the sleep plan by rank (`core/SleepPlan.h`'s `sleeprank`: 100 the power state, 200 the game stopped, 300 Wi-Fi, 400 the backlight, 500 sync, 600 the family hook, 700 `mem_sleep`, 800 the suspend; after the wake 100 the hook, 200 the backlight, 300 the game continued, 400 Wi-Fi, 900 the power state). A step runs after the built-in steps of its rank or lower; nothing runs after the suspend or after `sys.thimsy.power.state=awake`. Steps run on the session's thread and keep under a second. |
+
+**What a module gets** (`Context`): the store, the clock, `sysfs()` and `path()` under `--root`
+(so the same code runs on fake hardware), `device.json` and the family, `tool()` and `spawn()` (its
+child's exit comes back to it), the session's log, `request()` to run any request body unanswered
+(`sleep`, `poweroff`, `brightness:40`, another module's verb), the game's process group, whether
+Nano runs, timers, and `gameEnvironment()`.
+
+**At run time** a module can also:
+
+- set timers. They are deadlines the epoll loop already waits for, on `CLOCK_MONOTONIC` (which
+  stops during a suspend). A module with no timer adds no wake-up, and nothing in the session runs
+  per frame;
+- add to the environment of each Nano the session starts, after the GPU pack's environment and the
+  session's `ALSA_CARD` (Sound card, above); a module's value for a name replaces the session's;
+- add to a game's environment (`gameEnvironment(GameInfo)`: the definition id, kind, ABI, hook mode
+  and display of the launch, and launch.json's other string fields). The game's environment is the
+  GPU pack's, then every module's contribution; SESSION-LAUNCH's Launch module, which forks the
+  game, adds overlay.md 4.2's own variables. Modules contribute in name order, and a later module's
+  value replaces an earlier one's;
+- hold a doze: while its doze reason is not empty, a sleep turns the screen off and waits (Sleep,
+  above). It tells the session when the reason ends, so a doze nobody holds any more becomes the
+  sleep.
+
+**Shared runtime keys.** Keys that several catch-up packages of one wave write and read, fixed here
+so they agree. Each is written by one module only.
+
+| Key | Written by | Read by | Meaning |
+|---|---|---|---|
+| `sys.thimsy.safe_mode` | SESSION-SYS's `SafeMode` module, at boot, from `persist.thimsy.safe_mode_next` (which it then clears, so safe mode lasts one boot) | SHADER-PKG's `ShaderPreload` module (adds no `LD_PRELOAD` while it is `1`); EMU-DEFS' `NanoEmuDefs` (skips user definition folders and port definitions while it is `1`) | `1` for a one-boot safe mode; unset otherwise. |
+| `sys.thimsy.dock.idle` | DOZE's `Doze` module | PADD-ACTIONS' dock wake (thimsy-padd publishes pad activity, rate-limited, only while it is `1`) | `1` while the device is docked and idle (DOZE's docked doze: docked, on outside power, a sleep turned into a doze that a pad press wakes); unset otherwise. DOZE writes the exact rule. |
+| a game's `ALSA_CARD` | AUDIO-ROUTE's `AudioCard` module, as a game-environment contribution | the game (ALSA's `default`) | From SESSION-LAUNCH on (the session forks every game) this module contribution is the game's one source of `ALSA_CARD`, and Nano's launcher does not set it; the session's own code puts no `ALSA_CARD` in a game's environment. Until then a game Nano starts inherits Nano's `ALSA_CARD` (Sound card, above). Nano's own `ALSA_CARD` stays the session's choice (Sound card, above) unless `AudioCard` also contributes to Nano's environment. |
+
+The plan names the modules of each package (`linux-catchup-plan-v2.json`, the ownedPaths under
+`src/modules/`). This step adds the registry and no module: with none, the session behaves exactly
+as before.
+
 ## Files
 
 | Path | What |
@@ -332,7 +404,7 @@ being checked stops the check and is never mounted; one pulled while mounted is 
 | `/storage/.config/thimsy/keep-read-only` | the ext2/3/4 drives the user chose to keep read-only (`keep-read-only`), one id per line; rewritten (atomically, fsynced) when that set changes, read at start |
 | `/run/thimsy/session/deferred-started` | written when it starts `rcD`: a respawned session does not start it again |
 | `/run/thimsy/session/stage` | a private bind of itself, made before Nano starts; ext2/3/4 drives are mounted at `stage/<dev>` before they move to `/storage/<id>` (Drives) |
-| `/run/thimsy/log/session.log` | its own log; `nano.log`, `padd.log`, `scrape.log`, `fsck.log`, `deferred.log`, `session-tools.log` for the programs it starts |
+| `/run/thimsy/log/session.log` | its own log (the modules' lines start with the module's name); `nano.log`, `padd.log`, `scrape.log`, `fsck.log`, `deferred.log`, `session-tools.log` for the programs it starts (a module's programs log to `session-tools.log` unless it names a file) |
 | `/dev/kmsg` | markers: `thimsy-session: started`, `nano started`, `nano exited`, `deferred services starting`, `doze`, `sleep`, `awake`, `poweroff requested` |
 
 ## Testing
@@ -355,9 +427,16 @@ as libthimsy's Makefile, and runs:
   built in the test, and the ext2/3/4 mount sequences for Nano (`idmap_test.cpp`: staging, the owner
   check, the idmapped mount and each failure's read-only fallback, a superblock gone read-only,
   taking the top folder, `nosuid` and `nodev` on every mount, the staging point made only before
-  Nano starts) over fake system calls;
+  Nano starts) over fake system calls, and the module registry (`module_host_test.cpp`: a fake
+  module with a fake clock and a temporary store, its verb answered at once and later, a uevent of
+  its subsystem, key watches on a run key and on `persist.*` keys, timers, its sleep steps in the
+  plan, a doze reason, environment contributions in name order, a module whose start fails, one
+  that throws; the verb table, the uevent subsystem filter and `Env`). Every `tests/*_test.cpp` is
+  built and run;
 - the E2E (`tests/e2e/test_e2e.py`): the real binary, sanitized, as
-  `thimsy-session --root R --fake-hw --tooldir T`.
+  `thimsy-session --root R --fake-hw --tooldir T`. `ModuleRegistry` checks the registry with the
+  modules the build has: the sorted list in the log, unclaimed verbs keeping the built-in errors,
+  a uevent of a subsystem nobody declared dropped.
 
 `--root R` puts every path under `R`. `--fake-hw` reads uevents from the FIFO
 `R/run/fake-hw/uevent` (and once from `R/run/fake-hw/uevent.replay`) as text records

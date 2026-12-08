@@ -16,7 +16,18 @@
 // nano_scrape wakelock, so the screen goes off, the scrape goes on, and the device suspends once it
 // ends. The doze is the sleep's start (tell Nano, SIGSTOP the game, backlight to 0) without Wi-Fi
 // stopped and without the suspend. It ends one of two ways: the scraper exits, and the rest of the
-// sleep runs (planSleepAfterDoze); or the power key wakes it (DozePlan::wake, the reverse).
+// sleep runs (planSleepAfterDoze); or the power key wakes it (DozePlan::wake, the reverse). Session
+// modules can hold a doze too (a doze reason, core/Module.h); the doze then ends when the scraper
+// and every reason are gone.
+//
+// Module steps (core/Module.h): a session module adds a step before the suspend (PreSuspend) or
+// after the wake (PostWake) at a rank. Every built-in step has a rank (sleeprank below); a module
+// step runs after the built-in steps of its rank or lower and before those of a higher rank, and
+// module steps of one rank run in the order SleepContext lists them. A pre-suspend step never runs
+// after the suspend (a rank of kSuspend or more runs just before it), and a post-wake step never
+// runs after sys.thimsy.power.state=awake (a rank of kWakePowerState or more runs just before it).
+// The doze runs no module step (the device does not suspend); a doze that ends in a sleep runs them
+// all (planSleepAfterDoze). Without module steps the plans are exactly the built-in ones.
 #pragma once
 
 #include <string>
@@ -26,6 +37,36 @@
 namespace thimsy {
 namespace session {
 
+// The ranks of the built-in steps. They leave gaps: modules place their steps between them.
+namespace sleeprank {
+// Before the suspend, in this order.
+constexpr int kPowerState = 100;   // sys.thimsy.power.state=sleeping
+constexpr int kStopGame = 200;     // SIGSTOP to the game's group
+constexpr int kWifi = 300;         // D30net stop
+constexpr int kBacklight = 400;    // backlight off
+constexpr int kSync = 500;
+constexpr int kFamilyHook = 600;   // the hook's sleep-pre
+constexpr int kMemSleep = 700;     // /sys/power/mem_sleep
+constexpr int kSuspend = 800;      // /sys/power/state; always the last step
+// After the wake, in this order.
+constexpr int kWakeFamilyHook = 100;   // the hook's sleep-post
+constexpr int kWakeBacklight = 200;    // backlight restore
+constexpr int kWakeGame = 300;         // SIGCONT to the game's group
+constexpr int kWakeWifi = 400;         // D30net start
+constexpr int kWakePowerState = 900;   // sys.thimsy.power.state=awake; always the last step
+}  // namespace sleeprank
+
+enum class SleepPhase { PreSuspend, PostWake };
+
+// One module's step, as the module host lists them (core/Module.h).
+struct ModuleStep {
+    SleepPhase phase = SleepPhase::PreSuspend;
+    int rank = 0;
+    int hook = -1;        // the host's index of the step, handed back when it runs
+    std::string module;   // the module's name, for the log
+    std::string id;       // the module's name for the step, for the log
+};
+
 struct SleepContext {
     int gamePgid = 0;               // the running game's process group; 0 for none
     bool wifiRunning = false;       // /run/wpa_supplicant.pid names a live process
@@ -34,6 +75,7 @@ struct SleepContext {
     std::string memSleepOffered;    // /sys/power/mem_sleep, e.g. "s2idle [deep]"; empty if absent
     std::string stateOffered;       // /sys/power/state, e.g. "freeze mem"; empty if absent
     std::string preferredMemSleep;  // device.json power.mem_sleep; empty means "deep"
+    std::vector<ModuleStep> moduleSteps;   // the modules' steps (core/Module.h), in the host's order
 };
 
 enum class StepKind {
@@ -46,6 +88,7 @@ enum class StepKind {
     Sync,
     WriteSysfs,        // target = path under /sys, value
     Suspend,           // target = /sys/power/state, value = mem|freeze; blocks until wake
+    Module,            // target = the module, value = its step id, hook = ModuleStep::hook
 };
 
 struct Step {
@@ -56,6 +99,7 @@ struct Step {
     std::string value;
     int pgid = 0;
     int signal = 0;
+    int hook = -1;   // StepKind::Module only
 };
 
 struct SleepPlan {
@@ -83,7 +127,8 @@ std::string chooseMemSleep(const std::string& offered, const std::string& prefer
 // "mem" if /sys/power/state offers it, else "freeze", else empty (the device can't sleep).
 std::string chooseState(const std::string& offered);
 
-// One line for the log, e.g. "signal group 1234 STOP", "write /sys/power/state mem".
+// One line for the log, e.g. "signal group 1234 STOP", "write /sys/power/state mem",
+// "module Perf restore".
 std::string describe(const Step& s);
 
 }  // namespace session

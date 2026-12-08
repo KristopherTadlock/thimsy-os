@@ -817,5 +817,53 @@ class AudioOutput(SessionCase):
         self.assertEqual(self.ran("amixer"), ["amixer -q -c 1 sset Master 65%"])
 
 
+class ModuleRegistry(SessionCase):
+    """The session's module registry (core/Module.h, session.md "Modules") with the modules this
+    build has. Unclaimed verbs keep the built-in errors, uevents of subsystems nobody declared are
+    dropped, and with no module Nano's environment is the session's own. A build with modules lists
+    them in the log; their own E2E steps come with them."""
+
+    def uevent_of(self, subsystem: str, extra: str = "") -> None:
+        # A record ends at a blank line (parseTextUevents), whatever extra ends with.
+        if extra and not extra.endswith("\n"):
+            extra += "\n"
+        msg ="change@/devices/fake/x\nACTION=change\nSUBSYSTEM=%s\n%s\n" % (subsystem, extra)
+        fd = os.open(self.r.p("/run/fake-hw/uevent"), os.O_WRONLY | os.O_NONBLOCK)
+        os.write(fd, msg.encode())
+        os.close(fd)
+
+    def test_the_registry_with_this_builds_modules(self):
+        wait_for(lambda: " modules:" in self.log(), what="the module list in the log")
+        line = [x for x in self.log().splitlines() if " modules:" in x][0]
+        names = line.split("modules:", 1)[1].split()
+        self.assertTrue(names == ["none"] or names == sorted(names), line)
+        claimed = [x.split("module verb ", 1)[1] for x in self.log().splitlines() if " module verb " in x]
+
+        # Nano's environment: the GPU pack's, and with no module the session's own card as before.
+        wait_for(lambda: self.ran("nano-env"), what="Nano's environment")
+        self.assertIn("GALLIUM_DRIVER=softpipe", self.ran("nano-env")[0])
+        if names == ["none"]:
+            self.assertEqual(self.ran("nano-env")[0], "nano-env GALLIUM_DRIVER=softpipe ALSA_CARD=1")
+
+        # A verb no module claims keeps the built-in table's answer.
+        if "reboot:safe" not in claimed and "reboot:" not in claimed:
+            self.set_prop("sys.thimsy.session.request", "1:reboot:safe")
+            wait_for(lambda: self.prop("sys.thimsy.session.done").startswith("1:"), what="reboot:safe answered")
+            self.assertEqual(self.prop("sys.thimsy.session.done"), "1:error:reboot takes no argument")
+            self.assertEqual(self.ran("reboot"), [])
+        self.set_prop("sys.thimsy.session.request", "2:no-such-module-verb:x")
+        wait_for(lambda: self.prop("sys.thimsy.session.done").startswith("2:"), what="unknown verb answered")
+        self.assertEqual(self.prop("sys.thimsy.session.done"), "2:error:unknown request 'no-such-module-verb'")
+
+        # Events of a subsystem nobody declared are dropped unread; the session goes on. A block
+        # event right after it shows the dropped record was read first.
+        self.uevent_of("thimsy_test_nobody", "X=1")
+        self.uevent("remove", "mmcblk9", "disk")
+        wait_for(lambda: "removed mmcblk9" in self.log(), what="the block event after the dropped one")
+        self.set_prop("sys.thimsy.session.request", "3:brightness:20")
+        wait_for(lambda: self.prop("sys.thimsy.session.done") == "3:ok", what="the session still answers")
+        self.assertIsNone(self.proc.poll())
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

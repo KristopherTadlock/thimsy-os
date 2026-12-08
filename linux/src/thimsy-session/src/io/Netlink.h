@@ -14,11 +14,19 @@
 //
 // Both are parsed by libthimsy's parseUevent (the text form is turned into the kernel's
 // NUL-separated one first).
+//
+// The subsystem filter: the session wants block and input, and session modules (core/Module.h) add
+// the subsystems they declare (drm, power_supply, extcon, udc ...). Events of any other subsystem
+// are dropped as they are read, before libthimsy parses them (a netlink datagram's SUBSYSTEM field is
+// found without parsing the rest), so a busy subsystem nobody asked for costs one scan per event.
+// An empty filter passes everything.
 #pragma once
 
 #include <memory>
+#include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "thimsy/uevent.h"
@@ -26,12 +34,36 @@
 namespace thimsy {
 namespace session {
 
+class SubsystemFilter {
+ public:
+    SubsystemFilter() = default;
+    explicit SubsystemFilter(std::set<std::string> wanted) : wanted_(std::move(wanted)) {}
+    void add(const std::string& subsystem) { wanted_.insert(subsystem); }
+    bool empty() const { return wanted_.empty(); }
+    // True when the filter is empty or names the subsystem.
+    bool wants(std::string_view subsystem) const;
+    const std::set<std::string>& wanted() const { return wanted_; }
+
+ private:
+    std::set<std::string> wanted_;
+};
+
+// The SUBSYSTEM value of a raw kernel message ("ACTION@DEVPATH\0KEY=VALUE\0..."), without parsing
+// the rest; empty when it has none.
+std::string_view rawSubsystem(const char* buf, size_t len);
+
 class UeventSource {
  public:
     virtual ~UeventSource() = default;
     virtual int fd() const = 0;
-    // Reads what is ready (non-blocking). False on an unrecoverable error.
+    // Reads what is ready (non-blocking). False on an unrecoverable error. Events the filter does
+    // not want are not returned.
     virtual bool read(std::vector<Uevent>* out) = 0;
+    void setFilter(SubsystemFilter f) { filter_ = std::move(f); }
+    const SubsystemFilter& filter() const { return filter_; }
+
+ protected:
+    SubsystemFilter filter_;
 };
 
 std::unique_ptr<UeventSource> openNetlink(std::string* err);

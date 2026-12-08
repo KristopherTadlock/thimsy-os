@@ -4,6 +4,8 @@
 
 #include <signal.h>
 
+#include <algorithm>
+#include <climits>
 #include <sstream>
 
 namespace thimsy {
@@ -34,6 +36,32 @@ Step prop(const char* key, const char* value) {
     return s;
 }
 
+// A step and where it goes: by rank, then (module steps only) by the rank the module asked for.
+struct Ranked {
+    int rank;
+    int sub;
+    Step step;
+};
+
+// The built-in steps (ascending ranks) with the phase's module steps put in by rank (SleepPlan.h).
+// last: the rank of the step nothing may follow.
+std::vector<Step> withModules(std::vector<Ranked> list, const std::vector<ModuleStep>& mods, SleepPhase phase,
+                              int last) {
+    for (const ModuleStep& m : mods) {
+        if (m.phase != phase) continue;
+        Step s(StepKind::Module, m.module, m.id);
+        s.hook = m.hook;
+        list.push_back(Ranked{m.rank >= last ? last - 1 : m.rank, m.rank, s});
+    }
+    std::stable_sort(list.begin(), list.end(), [](const Ranked& a, const Ranked& b) {
+        return a.rank != b.rank ? a.rank < b.rank : a.sub < b.sub;
+    });
+    std::vector<Step> out;
+    out.reserve(list.size());
+    for (Ranked& r : list) out.push_back(std::move(r.step));
+    return out;
+}
+
 }  // namespace
 
 std::string chooseMemSleep(const std::string& offered, const std::string& preferred) {
@@ -50,33 +78,42 @@ std::string chooseState(const std::string& offered) {
 }
 
 SleepPlan planSleep(const SleepContext& ctx) {
-    SleepPlan p;
-    p.sleep.push_back(prop("sys.thimsy.power.state", "sleeping"));
+    using namespace sleeprank;
+    std::vector<Ranked> sleep;
+    auto add = [](std::vector<Ranked>* list, int rank, Step s) {
+        list->push_back(Ranked{rank, INT_MIN, std::move(s)});
+    };
+    add(&sleep, kPowerState, prop("sys.thimsy.power.state", "sleeping"));
     if (ctx.gamePgid > 0) {
         Step s(StepKind::SignalGroup);
         s.pgid = ctx.gamePgid;
         s.signal = SIGSTOP;
-        p.sleep.push_back(s);
+        add(&sleep, kStopGame, s);
     }
-    if (ctx.wifiRunning) p.sleep.push_back(Step(StepKind::Script, "D30net", "stop"));
-    if (ctx.hasBacklight) p.sleep.push_back(Step(StepKind::BacklightOff));
-    p.sleep.push_back(Step(StepKind::Sync));
-    if (ctx.hasFamilyHook) p.sleep.push_back(Step(StepKind::Hook, "", "sleep-pre"));
+    if (ctx.wifiRunning) add(&sleep, kWifi, Step(StepKind::Script, "D30net", "stop"));
+    if (ctx.hasBacklight) add(&sleep, kBacklight, Step(StepKind::BacklightOff));
+    add(&sleep, kSync, Step(StepKind::Sync));
+    if (ctx.hasFamilyHook) add(&sleep, kFamilyHook, Step(StepKind::Hook, "", "sleep-pre"));
     std::string mode = chooseMemSleep(ctx.memSleepOffered, ctx.preferredMemSleep);
-    if (!mode.empty()) p.sleep.push_back(Step(StepKind::WriteSysfs, "/sys/power/mem_sleep", mode));
+    if (!mode.empty()) add(&sleep, kMemSleep, Step(StepKind::WriteSysfs, "/sys/power/mem_sleep", mode));
     std::string state = chooseState(ctx.stateOffered);
-    if (!state.empty()) p.sleep.push_back(Step(StepKind::Suspend, "/sys/power/state", state));
+    if (!state.empty()) add(&sleep, kSuspend, Step(StepKind::Suspend, "/sys/power/state", state));
 
-    if (ctx.hasFamilyHook) p.wake.push_back(Step(StepKind::Hook, "", "sleep-post"));
-    if (ctx.hasBacklight) p.wake.push_back(Step(StepKind::BacklightRestore));
+    std::vector<Ranked> wake;
+    if (ctx.hasFamilyHook) add(&wake, kWakeFamilyHook, Step(StepKind::Hook, "", "sleep-post"));
+    if (ctx.hasBacklight) add(&wake, kWakeBacklight, Step(StepKind::BacklightRestore));
     if (ctx.gamePgid > 0) {
         Step s(StepKind::SignalGroup);
         s.pgid = ctx.gamePgid;
         s.signal = SIGCONT;
-        p.wake.push_back(s);
+        add(&wake, kWakeGame, s);
     }
-    if (ctx.wifiRunning) p.wake.push_back(Step(StepKind::Script, "D30net", "start"));
-    p.wake.push_back(prop("sys.thimsy.power.state", "awake"));
+    if (ctx.wifiRunning) add(&wake, kWakeWifi, Step(StepKind::Script, "D30net", "start"));
+    add(&wake, kWakePowerState, prop("sys.thimsy.power.state", "awake"));
+
+    SleepPlan p;
+    p.sleep = withModules(std::move(sleep), ctx.moduleSteps, SleepPhase::PreSuspend, kSuspend);
+    p.wake = withModules(std::move(wake), ctx.moduleSteps, SleepPhase::PostWake, kWakePowerState);
     return p;
 }
 
@@ -128,6 +165,7 @@ std::string describe(const Step& s) {
         case StepKind::Sync: return "sync";
         case StepKind::WriteSysfs: return "write " + s.target + " " + s.value;
         case StepKind::Suspend: return "suspend " + s.target + " " + s.value;
+        case StepKind::Module: return "module " + s.target + " " + s.value;
     }
     return "?";
 }

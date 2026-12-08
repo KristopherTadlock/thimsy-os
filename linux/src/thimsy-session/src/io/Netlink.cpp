@@ -30,6 +30,7 @@ class NetlinkSource : public UeventSource {
                 return false;
             }
             if (n == 0) return true;
+            if (!filter_.wants(rawSubsystem(buf, static_cast<size_t>(n)))) continue;
             Uevent ev;
             if (parseUevent(buf, static_cast<size_t>(n), &ev)) out->push_back(ev);
         }
@@ -56,7 +57,11 @@ class FifoSource : public UeventSource {
             if (n == 0) break;
             pending_.append(buf, static_cast<size_t>(n));
         }
-        parseTextUevents(&pending_, out);
+        std::vector<Uevent> all;
+        parseTextUevents(&pending_, &all);
+        for (Uevent& ev : all) {
+            if (filter_.wants(ev.subsystem)) out->push_back(std::move(ev));
+        }
         return true;
     }
 
@@ -66,6 +71,26 @@ class FifoSource : public UeventSource {
 };
 
 }  // namespace
+
+bool SubsystemFilter::wants(std::string_view subsystem) const {
+    return wanted_.empty() || wanted_.count(std::string(subsystem)) > 0;
+}
+
+std::string_view rawSubsystem(const char* buf, size_t len) {
+    static constexpr std::string_view kKey = "SUBSYSTEM=";
+    std::string_view all(buf, len);
+    // Fields start after a NUL; the first one is the "ACTION@DEVPATH" header.
+    size_t pos = all.find('\0');
+    while (pos != std::string_view::npos && pos + 1 < all.size()) {
+        const size_t start = pos + 1;
+        size_t end = all.find('\0', start);
+        if (end == std::string_view::npos) end = all.size();
+        std::string_view field = all.substr(start, end - start);
+        if (field.size() >= kKey.size() && field.compare(0, kKey.size(), kKey) == 0) return field.substr(kKey.size());
+        pos = end;
+    }
+    return {};
+}
 
 void parseTextUevents(std::string* buf, std::vector<Uevent>* out, bool flush) {
     for (;;) {
