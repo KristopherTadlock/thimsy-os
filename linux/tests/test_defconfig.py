@@ -513,6 +513,26 @@ class Scratch(unittest.TestCase):
         code, _, err = self.check()
         self.assertIn("package/thimsy-bar/Config.in is not sourced", err)
 
+    def test_libthimsy_packages_sit_in_the_thimsy_menu(self):
+        # CU-SHADER-PKG-9: libthimsy, libthimsy-* and thimsy-* under "Thimsy"; libretro-*
+        # under the cores; anything else after the cores.
+        for name in ("libthimsy", "libthimsy-plane", "thimsy-x", "libretro-y", "zz-other"):
+            self.write("package/%s/Config.in" % name,
+                       'config BR2_PACKAGE_%s\n\tbool "%s"\n' % (name.upper().replace("-", "_"), name))
+        self.build(generate=False)
+        lines = defconfig.Tree(self.dir).render_config_in().splitlines()
+
+        def at(name):
+            return lines.index('\tsource "$BR2_EXTERNAL_THIMSY_PATH/package/%s/Config.in"' % name)
+
+        first_menu = lines.index('menu "Thimsy"')
+        first_end = lines.index("endmenu")
+        for name in ("libthimsy", "libthimsy-plane", "thimsy-foo", "thimsy-x"):
+            self.assertTrue(first_menu < at(name) < first_end, name)
+        cores = lines.index('\tmenu "libretro cores"')
+        self.assertTrue(first_end < cores < at("libretro-y"), "libretro-y")
+        self.assertTrue(at("libretro-y") < at("zz-other"), "zz-other")
+
     def test_paths_missing_pending_and_stale(self):
         self.fragments["pkgs"] += 'BR2_ROOTFS_POST_BUILD_SCRIPT="$(BR2_EXTERNAL_THIMSY_PATH)/board/post-build.sh"\n'
         self.build()
