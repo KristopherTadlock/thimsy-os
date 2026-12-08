@@ -213,6 +213,8 @@ platform/firmware/Settings.cpp
 platform/firmware/ShareSecrets.cpp
 # platform/firmware/StorePaths.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/StorePaths.cpp
+# platform/firmware/SyncthingPaths.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
+platform/firmware/SyncthingPaths.cpp
 # platform/firmware/SystemActions.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/SystemActions.cpp
 # platform/firmware/Updater.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)

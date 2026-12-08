@@ -14,8 +14,10 @@
 // touches the UI or the nav stack; NanoMenuSyncthing.cpp builds the screens on top of it and
 // calls these from a worker thread so the render thread never waits on a socket.
 //
-// The daemon itself is started and stopped by init through persist.gammaos.syncthing.enabled
-// (see syncthing.rc); this client only talks to a running daemon.
+// The daemon itself is started and stopped through persist.gammaos.syncthing.enabled (Android:
+// init, syncthing.rc; Linux: thimsy-session's Syncthing module); this client only talks to a
+// running daemon. Where its config and folders live is the platform's:
+// platform/seams/SyncthingPaths.h.
 #pragma once
 
 #include "NanoJson.h"
@@ -142,7 +144,7 @@ struct Snapshot {
 
 class Client {
 public:
-    // Reads the API key from the daemon's config.xml (path fixed by syncthing.rc). False when the
+    // Reads the API key from the daemon's config.xml (SyncthingPaths.h's configXml). False when the
     // daemon has never run (no config yet) or the file is unreadable.
     bool loadApiKey();
     bool hasApiKey() const { return !mApiKey.empty(); }
@@ -202,12 +204,14 @@ const char* folderTypeLabel(const std::string& type);
 const char* folderStateLabel(const std::string& state);
 
 // ---- folder paths ------------------------------------------------------------------------
-// The daemon runs outside the app sandbox, so a synced folder must sit on a raw storage mount:
-// internal storage is /data/media/<user>/... and a removable card is /mnt/media_rw/<volume>/...
-// (what vold mounts underneath the FUSE views apps see at /storage). canonicalFolderPath maps the
-// paths a user picks or types (/storage/emulated/0, /sdcard, /storage/XXXX-XXXX) onto those raw
-// mounts and leaves anything else alone; isSupportedFolderPath then says whether the result is a
-// place the daemon may use at all (its SELinux domain covers exactly these two trees).
+// The platform's rules (platform/seams/SyncthingPaths.h). Android: the daemon runs outside the app
+// sandbox, so a synced folder must sit on a raw storage mount: internal storage is
+// /data/media/<user>/... and a removable card is /mnt/media_rw/<volume>/... (what vold mounts
+// underneath the FUSE views apps see at /storage); its SELinux domain covers exactly these two
+// trees. Linux: drives have no FUSE layer, so the /storage path is used as it is.
+// canonicalFolderPath maps the paths a user picks or types (/storage/emulated/0, /sdcard,
+// /storage/XXXX-XXXX) onto the platform's form and leaves anything else alone;
+// isSupportedFolderPath then says whether the result is a place the daemon may use at all.
 std::string canonicalFolderPath(const std::string& path);
 bool isSupportedFolderPath(const std::string& path);
 bool isRemovableFolderPath(const std::string& path);   // on a removable card (FAT: no permission bits)

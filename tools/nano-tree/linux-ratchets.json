@@ -24,15 +24,15 @@
     "total": 137
   },
   "android_includes": {
-    "total": 107
+    "total": 106
   },
   "android_paths": {
     "/config": 7,
-    "/data": 330,
-    "/mnt": 66,
-    "/sdcard": 33,
-    "/storage": 155,
-    "/system": 98,
+    "/data": 324,
+    "/mnt": 63,
+    "/sdcard": 31,
+    "/storage": 151,
+    "/system": 97,
     "/vendor": 2
   },
   "device_literals": {

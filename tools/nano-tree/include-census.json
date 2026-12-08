@@ -1415,8 +1415,8 @@
     "nano:NanoI18n.h",
     "nano:NanoMenu.h",
     "nano:NanoSyncthing.h",
+    "nano:platform/seams/SyncthingPaths.h",
     "shim:compat/include/cutils/properties.h",
-    "shim:compat/include/private/android_filesystem_config.h",
     "shim:compat/include/utils/Log.h",
     "shim:compat/include/utils/SystemClock.h"
    ]
@@ -1734,6 +1734,7 @@
   "NanoSyncthing.cpp": {
    "includes": [
     "nano:NanoSyncthing.h",
+    "nano:platform/seams/SyncthingPaths.h",
     "shim:compat/include/utils/Log.h"
    ]
   },
@@ -2305,6 +2306,12 @@
     "nano:platform/seams/StorePaths.h"
    ]
   },
+  "platform/firmware/SyncthingPaths.cpp": {
+   "includes": [
+    "nano:platform/seams/SyncthingPaths.h",
+    "shim:compat/include/private/android_filesystem_config.h"
+   ]
+  },
   "platform/firmware/SystemActions.cpp": {
    "includes": [
     "nano:NanoPlatform.h",
@@ -2644,6 +2651,13 @@
     "nano:NanoPlatform.h",
     "nano:platform/linux/StorePathsCard.h",
     "nano:platform/seams/StorePaths.h",
+    "shim:compat/include/cutils/properties.h"
+   ]
+  },
+  "platform/host/SyncthingPaths.cpp": {
+   "includes": [
+    "nano:platform/linux/SyncthingPathsRules.h",
+    "nano:platform/seams/SyncthingPaths.h",
     "shim:compat/include/cutils/properties.h"
    ]
   },
@@ -2995,6 +3009,16 @@
     "libthimsy:thimsy/json.h",
     "nano:NanoPlatform.h",
     "nano:platform/seams/StorePaths.h"
+   ]
+  },
+  "platform/linux/SyncthingPaths.cpp": {
+   "includes": [
+    "nano:NanoPlatform.h",
+    "nano:platform/linux/SyncthingPathsRules.h",
+    "nano:platform/linux/Volumes.h",
+    "nano:platform/seams/SyncthingPaths.h",
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/log/log.h"
    ]
   },
   "platform/linux/SysSeams.cpp": {
@@ -3579,6 +3603,16 @@
     "missing:ShellGate.h",
     "missing:compat_test_util.h",
     "shim:compat/include/nanocompat/nanocompat.h"
+   ]
+  },
+  "platform/linux/tests/syncthing_paths_test.cpp": {
+   "includes": [
+    "missing:SyncthingPathsRules.h",
+    "missing:Volumes.h",
+    "missing:compat_test_util.h",
+    "nano:NanoPlatform.h",
+    "nano:platform/seams/SyncthingPaths.h",
+    "shim:compat/include/cutils/properties.h"
    ]
   },
   "platform/linux/tests/updater_test.cpp": {
@@ -7558,6 +7592,12 @@
    ],
    "needs": {}
   },
+  "platform/firmware/SyncthingPaths.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {}
+  },
   "platform/firmware/SystemActions.cpp": {
    "modules": [
     "gammaos-nano"
@@ -8470,6 +8510,7 @@
    "platform/firmware/Settings.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/ShareSecrets.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/StorePaths.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/SyncthingPaths.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/SystemActions.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Updater.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Volumes.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",

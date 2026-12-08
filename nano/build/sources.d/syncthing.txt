@@ -1,0 +1,8 @@
+# SYNCTHING (CU-SYNCTHING): the Syncthing paths seam's Linux implementation and the host's (Linux's
+# folder rules, platform/linux/SyncthingPathsRules.h). The firmware's is Android.bp's
+# platform/firmware/*.cpp glob; the header is nano/platform/seams/SyncthingPaths.h.
+# NanoSyncthing.cpp and NanoMenuSyncthing.cpp are [core] already.
+[linux]
+platform/linux/SyncthingPaths.cpp
+[host]
+platform/host/SyncthingPaths.cpp

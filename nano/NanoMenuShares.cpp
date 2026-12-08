@@ -173,7 +173,8 @@ void NanoMenu::buildSharesList(Ps3Level& out) {
     // Syncthing lives here with the other ways of reaching files over the network. A plain
     // leaf: the PS3_DATA_LEAF dispatch opens the client by its English label
     // (NanoMenuPS3Menu.cpp), so the label stays untranslated like the top-level leaves. Shown only
-    // where the platform runs Syncthing (Cap::Syncthing: Android; Linux once SYNCTHING ships it).
+    // where the platform runs Syncthing (Cap::Syncthing: Android; Linux where the image carries the
+    // marker syncthing, which the syncthing package installs with the pack; CU-SYNCTHING-1).
     if (nanoplat::get().has(nanoplat::Cap::Syncthing)) {
         Ps3Item it; it.kind = PS3_DATA_LEAF; it.label = "Syncthing";
         it.desc = trDyn("Keep folders on this device in sync with your other devices and computers. Runs in the background.");
