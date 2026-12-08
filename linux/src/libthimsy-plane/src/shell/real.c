@@ -8,6 +8,7 @@
 
 #include <dlfcn.h>
 #include <pthread.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "shell/hook.h"
@@ -30,14 +31,37 @@ tp_real_fns tp_real;
 
 static pthread_once_t s_once = PTHREAD_ONCE_INIT;
 
-static void* next(const char* name) { return tp_real.dlsym(RTLD_NEXT, name); }
+/* The libraries the hook links (libdrm, GBM, EGL; its own DT_NEEDED entries, so always loaded once
+ * the hook is), opened by name without loading anything: the real functions for a linked hook. */
+static const char* const kLibs[] = {"libdrm.so.2", "libgbm.so.1", "libEGL.so.1"};
+static void* s_libs[sizeof(kLibs) / sizeof(kLibs[0])];
+
+/* The next definition after the hook; failing that, the libraries' own. glibc's RTLD_NEXT searches
+ * only the objects after the caller in the global search order (breadth first). A preloaded hook
+ * comes right after the program, so everything follows it. A hook that arrives only as a DT_NEEDED
+ * entry of Thimsy's SDL (no LD_PRELOAD: safe mode's program, Nano's own fork) comes after the
+ * program's direct dependencies, which include libc and may include libEGL (PPSSPP, ScummVM). */
+static void* next(const char* name) {
+    void* p = tp_real.dlsym(RTLD_NEXT, name);
+    size_t i;
+    for (i = 0; p == NULL && i < sizeof(s_libs) / sizeof(s_libs[0]); i++)
+        if (s_libs[i] != NULL) p = tp_real.dlsym(s_libs[i], name);
+    return p;
+}
 
 /* A function pointer from dlsym's void*, as POSIX allows (a plain cast, not a type pun). */
 #define LOAD(name) (tp_real.name = (__typeof__(tp_real.name))next(#name))
 
 static void resolve(void) {
+    size_t i;
     tp_real.dlsym = (void* (*)(void*, const char*))dlvsym(RTLD_NEXT, "dlsym", TP_DLSYM_VERSION);
-    if (tp_real.dlsym == NULL) return; /* every interposer then fails soft (ENOSYS) */
+    if (tp_real.dlsym == NULL) {
+        /* A linked hook: libc precedes it (see next). libc is always loaded; ask it by handle. */
+        void* libc = dlopen("libc.so.6", RTLD_NOW | RTLD_NOLOAD);
+        if (libc != NULL) tp_real.dlsym = (void* (*)(void*, const char*))dlvsym(libc, "dlsym", TP_DLSYM_VERSION);
+    }
+    if (tp_real.dlsym == NULL) return; /* every interposer then fails soft (ENOSYS); thimsy_plane_ready is 0 */
+    for (i = 0; i < sizeof(kLibs) / sizeof(kLibs[0]); i++) s_libs[i] = dlopen(kLibs[i], RTLD_NOW | RTLD_NOLOAD);
     LOAD(drmModePageFlip);
     LOAD(drmModeSetCrtc);
     LOAD(drmModeAtomicCommit);
@@ -55,6 +79,23 @@ static void resolve(void) {
 }
 
 void tp_real_resolve(void) { pthread_once(&s_once, resolve); }
+
+/* plane.h: whether a program that links the hook may hand its libdrm, GBM and EGL calls to the
+ * interposers. 0 when a real function the interposers forward to is missing (each would fail soft,
+ * and the program would lose its video), or when the session turned the hook off for this launch
+ * (THIMSY_HOOK=none: the definition's "hook: none", or safe mode; linux/docs/session.md). Any
+ * thread; SDL asks once. drmModeCloseFB is optional (libdrm 2.4.117 and later). */
+TP_EXPORT int thimsy_plane_ready(void) {
+    const char* off = getenv("THIMSY_HOOK");
+    tp_real_resolve();
+    if (off != NULL && strcmp(off, "none") == 0) return 0;
+    return tp_real.dlsym != NULL && tp_real.drmModePageFlip != NULL && tp_real.drmModeSetCrtc != NULL &&
+           tp_real.drmModeAtomicCommit != NULL && tp_real.drmModeAtomicAddProperty != NULL &&
+           tp_real.drmModeAtomicFree != NULL && tp_real.drmModeAddFB != NULL && tp_real.drmModeAddFB2 != NULL &&
+           tp_real.drmModeAddFB2WithModifiers != NULL && tp_real.drmModeRmFB != NULL &&
+           tp_real.gbm_create_device != NULL && tp_real.gbm_device_destroy != NULL &&
+           tp_real.eglSwapBuffers != NULL && tp_real.eglTerminate != NULL;
+}
 
 /* The interposers (interpose.c). */
 int drmModePageFlip(int, uint32_t, uint32_t, uint32_t, void*);
@@ -107,7 +148,7 @@ void* tp_interposer_for(const char* name) {
  * the lookup then starts after the hook. That is right for the names above (the hook forwards to
  * the next definition itself) and only shifts the search start for others, which no game the hook
  * targets depends on (guess; MangoHud ships the same compromise). */
-__attribute__((visibility("default"))) void* dlsym(void* handle, const char* name) {
+TP_EXPORT void* dlsym(void* handle, const char* name) {
     void* mine;
     tp_real_resolve();
     if (tp_real.dlsym == NULL) return NULL;

@@ -14,10 +14,9 @@ PPSSPP_SITE_METHOD = git
 PPSSPP_GIT_SUBMODULES = YES
 PPSSPP_LICENSE = GPL-2.0+
 PPSSPP_LICENSE_FILES = LICENSE.TXT
-# SDL is reached through its sdl2 pkg-config module, so swapping Buildroot's
-# SDL2 for sdl2-compat on SDL3 (decision I43) changes ppsspp's Config.in and
-# apps-v1.fragment, not this file.
-PPSSPP_DEPENDENCIES = host-pkgconf sdl2 libegl libgles zlib libpng
+# SDL is reached through its sdl2 pkg-config module: Thimsy's SDL2, or
+# sdl2-compat on Thimsy's SDL3 (thimsy-sdl2's choice, decision I43, SDL-PATCH).
+PPSSPP_DEPENDENCIES = host-pkgconf thimsy-sdl2 libegl libgles zlib libpng
 # GLES through EGL, no Vulkan on Mali (decision D11), the bundled FFmpeg, no
 # X11 or Wayland; option names from PPSSPP's CMakeLists.txt as remembered
 # (guess, checked at the first build).

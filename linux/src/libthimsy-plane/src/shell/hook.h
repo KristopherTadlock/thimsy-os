@@ -31,6 +31,10 @@
 #include "core/menu_proto.h"
 #include "core/shadestate.h"
 
+/* The library is built with -fvisibility=hidden: only the interposers, dlsym and the thimsy_plane_*
+ * API (thimsy/plane.h) carry this. */
+#define TP_EXPORT __attribute__((visibility("default")))
+
 /* ---- The real functions (real.c) -------------------------------------------------------------- */
 
 typedef struct {
@@ -55,8 +59,9 @@ typedef struct {
 
 extern tp_real_fns tp_real;
 
-/* Resolves every real function once (RTLD_NEXT, or the next definition after this library).
- * Safe to call from any interposer; idempotent. */
+/* Resolves every real function once (RTLD_NEXT, or the next definition after this library; for a
+ * hook that is only linked, which libc and the libraries may precede in the search order, by handle
+ * from libc, libdrm, GBM and EGL). Safe to call from any interposer; idempotent. */
 void tp_real_resolve(void);
 
 /* For the dlsym interposer: this library's replacement for name, or NULL when it has none. */
@@ -313,6 +318,13 @@ int tp_menu_live(void);
 /* At the top of the game's swap and flips, holding no lock: waits while the pause gate holds (an
  * atomic load while it does not). Never waits on the hook's own thread or after fork. */
 void tp_menu_gate_wait(void);
+
+/* The hook's thread only, right after it releases tp_g.lock: tells the gate listener (plane.h's
+ * thimsy_plane_gate_listener) the gate's state when it differs from the last state told. The gate
+ * itself changes under tp_g.lock (tp_menu_drain_locked, on the hook's thread or in an interposer on
+ * the game's render thread), which only records it and wakes the thread, so the listener, which
+ * takes SDL's audio locks, runs outside every hook lock and never on the game's thread. */
+void tp_menu_gate_notify(void);
 
 /* tp_g.lock held: the game's flip, mode set or commit showed its fd and CRTC. Wakes the thread. */
 void tp_menu_attach_locked(void);

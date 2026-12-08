@@ -20,10 +20,8 @@ BR2_PACKAGE_LIBRETRO_MUPEN64PLUS_NEXT=y
 BR2_PACKAGE_LIBRETRO_MELONDSDS=y
 BR2_PACKAGE_LIBRETRO_FLYCAST=y
 
-# Standalones on SDL's KMSDRM back end with OpenGL ES (until sdl2-compat on
-# SDL3 replaces Buildroot's SDL2, decision I43).
+# Standalones on Thimsy's SDL2 (KMSDRM, OpenGL ES, the plane hook and the
+# rotation contract), which features/sdl.fragment selects in every tier
+# (SDL-PATCH; it replaced Buildroot's SDL2 here).
 BR2_PACKAGE_PPSSPP=y
 BR2_PACKAGE_SCUMMVM=y
-BR2_PACKAGE_SDL2=y
-BR2_PACKAGE_SDL2_KMSDRM=y
-BR2_PACKAGE_SDL2_OPENGLES=y

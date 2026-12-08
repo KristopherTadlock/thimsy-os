@@ -66,7 +66,8 @@ to the game's stderr.
   every call and report misuse), with the test as the game and as the overlay on a real socket:
   hidden pass-through byte for byte, the converted flip, the gate and solo commits, the watchdog,
   the demotion, a process name starting with X, path (b), (d)'s put-back, the mode set, Cluster0's
-  AFBC set, and the video reinit with a shader on.
+  AFBC set, the video reinit with a shader on, and Thimsy's SDL's gate listener (told once per
+  change, by the hook's thread with its lock released; SDL-PATCH).
 
 Builds are paused (OA-36): the C is written, not compiled.
 

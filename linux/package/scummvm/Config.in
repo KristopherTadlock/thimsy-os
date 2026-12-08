@@ -3,7 +3,7 @@ config BR2_PACKAGE_SCUMMVM
 	depends on BR2_INSTALL_LIBSTDCPP
 	depends on BR2_TOOLCHAIN_HAS_THREADS
 	depends on BR2_PACKAGE_HAS_LIBGLES
-	select BR2_PACKAGE_SDL2 # sdl2-compat on SDL3 when Thimsy adds it
+	depends on BR2_PACKAGE_THIMSY_SDL2 # Thimsy's SDL2 or sdl2-compat (SDL-PATCH, I43)
 	select BR2_PACKAGE_ZLIB
 	select BR2_PACKAGE_LIBPNG
 	select BR2_PACKAGE_FREETYPE
@@ -18,3 +18,6 @@ comment "scummvm needs a toolchain w/ C++, threads"
 
 comment "scummvm needs OpenGL ES"
 	depends on !BR2_PACKAGE_HAS_LIBGLES
+
+comment "scummvm needs thimsy-sdl2"
+	depends on !BR2_PACKAGE_THIMSY_SDL2

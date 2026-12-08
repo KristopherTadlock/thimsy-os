@@ -1,0 +1,190 @@
+SPDX-License-Identifier: Zlib
+Thimsy-Provenance: written for Thimsy (catch-up step SDL-PATCH, 2026-12-08; docs/linux/overlay.md 2A.2, 2A.5, 3.3; docs/linux/global-shaders.md 3.4); uncompiled until builds resume (OA-36)
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH 4/5] render/opengles2: turn framebuffer 0 to the portrait panel
+
+On a KMSDRM window on a portrait panel, the GLES2 renderer turns its
+projection, viewport, scissor and read-back rectangles to the panel for
+framebuffer 0 (never for a texture target), so SDL_Renderer apps cost no
+extra pass (Thimsy check Z3).
+
+---
+diff --git a/src/render/opengles2/SDL_render_gles2.c b/src/render/opengles2/SDL_render_gles2.c
+--- a/src/render/opengles2/SDL_render_gles2.c
++++ b/src/render/opengles2/SDL_render_gles2.c
+@@ -27,6 +27,15 @@
+ #include "../SDL_sysrender.h"
+ #include "../../video/SDL_pixels_c.h"
+ #include "SDL_shaders_gles2.h"
++
++#if defined(SDL_THIMSY) && defined(SDL_VIDEO_DRIVER_KMSDRM)
++/* Thimsy OS (docs/linux/overlay.md 3.3): on a portrait panel the window is the picture's size,
++   landscape, and framebuffer 0 is the panel buffer; the renderer turns the picture into it inside
++   the pass it draws anyway, so SDL_Renderer apps cost no extra pass. */
++#define SDL_THIMSY_GLES2 1
++#include "../../video/kmsdrm/SDL_kmsdrm_thimsy_core.h"
++extern int KMSDRM_Thimsy_RendererRotation(SDL_Window *window);
++#endif
+ 
+ /* WebGL doesn't offer client-side arrays, so use Vertex Buffer Objects
+    on Emscripten, which converts GLES2 into WebGL calls.
+@@ -199,6 +208,9 @@
+ 
+     GLES2_DrawStateCache drawstate;
+     GLES2_ShaderIncludeType texcoord_precision_hint;
++#ifdef SDL_THIMSY_GLES2
++    int thimsy_rotation; // clockwise; 0 when framebuffer 0 is not turned
++#endif
+ } GLES2_RenderData;
+ 
+ #define GLES2_MAX_CACHED_PROGRAMS 8
+@@ -1016,6 +1028,98 @@
+     return true;
+ }
+ 
++#ifdef SDL_THIMSY_GLES2
++/* Thimsy: the viewport and projection for framebuffer 0 turned to the panel. SDL's three
++   assignments above leave a turned matrix's other terms in place, so it is built whole here.
++   Texture targets are never turned. Runs only when the viewport changes. */
++static void GLES2_ThimsyViewport(GLES2_RenderData *data)
++{
++    const SDL_Rect *viewport = &data->drawstate.viewport;
++    const int rotation = data->thimsy_rotation;
++    THIMSY_Rect r, p;
++    int panel_w, panel_h;
++
++    if (!rotation) {
++        return;
++    }
++    SDL_memset(data->drawstate.projection, 0, sizeof(data->drawstate.projection));
++    data->drawstate.projection[3][0] = -1.0f;
++    data->drawstate.projection[3][3] = 1.0f;
++    if (viewport->w && viewport->h) {
++        data->drawstate.projection[0][0] = 2.0f / viewport->w;
++        data->drawstate.projection[1][1] = (data->drawstate.target ? 2.0f : -2.0f) / viewport->h;
++        data->drawstate.projection[3][1] = data->drawstate.target ? -1.0f : 1.0f;
++    }
++    if (data->drawstate.target) {
++        return;
++    }
++    THIMSY_LogicalSize(rotation, data->drawstate.drawablew, data->drawstate.drawableh, &panel_w, &panel_h);
++    r.x = viewport->x;
++    r.y = viewport->y;
++    r.w = viewport->w;
++    r.h = viewport->h;
++    p = THIMSY_RectFlipY(THIMSY_RectToPanel(rotation, data->drawstate.drawablew, data->drawstate.drawableh, r),
++                         panel_h);
++    data->glViewport(p.x, p.y, p.w, p.h);
++    THIMSY_RotateProjection(rotation, data->drawstate.projection);
++}
++
++/* Thimsy: the clip rectangle, on framebuffer 0, turned to the panel. */
++static void GLES2_ThimsyScissor(GLES2_RenderData *data)
++{
++    const SDL_Rect *viewport = &data->drawstate.viewport;
++    const SDL_Rect *rect = &data->drawstate.cliprect;
++    THIMSY_Rect r, p;
++    int panel_w, panel_h;
++
++    if (!data->thimsy_rotation || data->drawstate.target) {
++        return;
++    }
++    THIMSY_LogicalSize(data->thimsy_rotation, data->drawstate.drawablew, data->drawstate.drawableh, &panel_w,
++                       &panel_h);
++    r.x = viewport->x + rect->x;
++    r.y = viewport->y + rect->y;
++    r.w = rect->w;
++    r.h = rect->h;
++    p = THIMSY_RectFlipY(THIMSY_RectToPanel(data->thimsy_rotation, data->drawstate.drawablew,
++                                            data->drawstate.drawableh, r),
++                         panel_h);
++    data->glScissor(p.x, p.y, p.w, p.h);
++}
++
++/* Thimsy: the picture's rectangle read from the turned framebuffer 0, top-down, 4 bytes a pixel.
++   w x h is the output (the picture's) size. */
++static bool GLES2_ThimsyReadPixels(SDL_Renderer *renderer, const SDL_Rect *rect, int w, int h, void *pixels,
++                                   int pitch)
++{
++    GLES2_RenderData *data = (GLES2_RenderData *)renderer->internal;
++    const int rotation = data->thimsy_rotation;
++    THIMSY_Rect r, p, g;
++    int panel_w, panel_h;
++    Uint8 *panel;
++
++    r.x = rect->x;
++    r.y = rect->y;
++    r.w = rect->w;
++    r.h = rect->h;
++    p = THIMSY_RectToPanel(rotation, w, h, r);
++    THIMSY_LogicalSize(rotation, w, h, &panel_w, &panel_h);
++    g = THIMSY_RectFlipY(p, panel_h);
++    panel = (Uint8 *)SDL_malloc((size_t)p.w * (size_t)p.h * 4);
++    if (!panel) {
++        return SDL_OutOfMemory();
++    }
++    data->glReadPixels(g.x, g.y, g.w, g.h, GL_RGBA, GL_UNSIGNED_BYTE, panel);
++    if (!GL_CheckError("glReadPixels()", renderer)) {
++        SDL_free(panel);
++        return false;
++    }
++    THIMSY_ReadbackToLogical(rotation, panel, p.w, p.h, (uint8_t *)pixels, pitch, rect->w, rect->h);
++    SDL_free(panel);
++    return true;
++}
++#endif /* SDL_THIMSY_GLES2 */
++
+ static bool SetDrawState(GLES2_RenderData *data, const SDL_RenderCommand *cmd, const GLES2_ImageSource imgsrc, void *vertices)
+ {
+     SDL_Texture *texture = cmd->data.draw.texture;
+@@ -1035,6 +1139,9 @@
+             data->drawstate.projection[1][1] = (data->drawstate.target ? 2.0f : -2.0f) / viewport->h;
+             data->drawstate.projection[3][1] = data->drawstate.target ? -1.0f : 1.0f;
+         }
++#ifdef SDL_THIMSY_GLES2
++        GLES2_ThimsyViewport(data);
++#endif
+         data->drawstate.viewport_dirty = false;
+     }
+ 
+@@ -1053,6 +1160,9 @@
+         data->glScissor(viewport->x + rect->x,
+                         data->drawstate.target ? viewport->y + rect->y : data->drawstate.drawableh - viewport->y - rect->y - rect->h,
+                         rect->w, rect->h);
++#ifdef SDL_THIMSY_GLES2
++        GLES2_ThimsyScissor(data);
++#endif
+         data->drawstate.cliprect_dirty = false;
+     }
+ 
+@@ -2244,6 +2354,18 @@
+         return NULL;
+     }
+ 
++#ifdef SDL_THIMSY_GLES2
++    if (data->thimsy_rotation && !renderer->target) {
++        int w, h;
++        SDL_GetRenderOutputSize(renderer, &w, &h);
++        if (!GLES2_ThimsyReadPixels(renderer, rect, w, h, surface->pixels, surface->pitch)) {
++            SDL_DestroySurface(surface);
++            return NULL;
++        }
++        return surface; // already top-down
++    }
++#endif
++
+     int y = rect->y;
+     if (!renderer->target) {
+         int w, h;
+@@ -2372,6 +2494,11 @@
+     renderer->SetVSync = GLES2_SetVSync;
+     renderer->name = GLES2_RenderDriver.name;
+ 
++#ifdef SDL_THIMSY_GLES2
++    // Thimsy: a portrait panel's window becomes a plain panel surface the projection turns into.
++    data->thimsy_rotation = KMSDRM_Thimsy_RendererRotation(window);
++#endif
++
+     // Create an OpenGL ES 2.0 context
+     SDL_GL_SetAttribute(SDL_GL_FRAMEBUFFER_SRGB_CAPABLE, 0);
+     data->context = SDL_GL_CreateContext(window);

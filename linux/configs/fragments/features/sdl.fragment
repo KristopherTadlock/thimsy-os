@@ -1,0 +1,16 @@
+# SDL-PATCH (linux-catchup-plan-v2; docs/linux/overlay.md 3.3, 10; DECISIONS.md
+# CU-SDL-PATCH-1 to -10): Thimsy's SDL in every tier, in place of Buildroot's
+# SDL2 (which apps-v1 and devtools selected before). Both carry the plane hook
+# and the rotation contract. libSDL2-2.0.so.0 is the patched SDL 2.32 until
+# checks Z3 and Z7 say sdl2-compat on Thimsy's SDL3 does as well (I43's swap:
+# the _COMPAT choice in place of _REAL, one line here). libSDL3.so.0 is there
+# for ports built against SDL3. DraStic, PPSSPP, ScummVM and the dev tools depend
+# on thimsy-sdl2.
+BR2_PACKAGE_THIMSY_SDL3=y
+BR2_PACKAGE_THIMSY_SDL2=y
+BR2_PACKAGE_THIMSY_SDL2_REAL=y
+# The armhf copies (/usr/lib32/libSDL2-2.0.so.0 and libSDL3.so.0, for 32-bit
+# ports' LD_PRELOAD) wait for the image's 32-bit userland, as libthimsy-plane's
+# armhf copy does (TODO.md, SDL-PATCH).
+# BR2_PACKAGE_THIMSY_SDL2_ARMHF is not set
+# BR2_PACKAGE_THIMSY_SDL3_ARMHF is not set

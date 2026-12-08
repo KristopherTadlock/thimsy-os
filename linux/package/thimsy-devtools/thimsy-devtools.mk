@@ -17,7 +17,7 @@ THIMSY_DEVTOOLS_SITE = $(BR2_EXTERNAL_THIMSY_PATH)/tools
 THIMSY_DEVTOOLS_SITE_METHOD = local
 THIMSY_DEVTOOLS_LICENSE = MIT
 THIMSY_DEVTOOLS_LICENSE_FILES = overlay-z/LICENSE gpu-lock-test/LICENSE
-THIMSY_DEVTOOLS_DEPENDENCIES = host-pkgconf libdrm libegl libgles libgbm sdl2
+THIMSY_DEVTOOLS_DEPENDENCIES = host-pkgconf libdrm libegl libgles libgbm thimsy-sdl2
 
 THIMSY_DEVTOOLS_DIRS = overlay-z gpu-lock-test
 

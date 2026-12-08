@@ -775,14 +775,16 @@ global shaders (and later Nano's menu plane) inside each game (`docs/linux/overl
 | `hook: linked` (Thimsy's SDL, RetroArch) | none: the hook is in the program |
 | `hook: none` (`GameInfo::hook` "off") | none |
 | `display: wayland` (O7) | none |
-| `sys.thimsy.safe_mode` is `1` | none (the linked copies stay) |
+| `sys.thimsy.safe_mode` is `1` | none (the linked copies stay, unused: `THIMSY_HOOK=none`) |
 
 It is the one owner of the hook's entry: modules contribute in name order and it sorts after
 `Launch`, so whatever Launch added, one copy is left (the right ABI's), or none. Other entries keep
 their order, so Thimsy's SDL2 (`sdl: preload`) stays ahead of the hook. With the hook in the game,
 linked or preloaded, it also passes the launch's rotation as `THIMSY_PANEL_ROTATION` when the launch
 names it (`GameInfo::extra["rotation"]`: 0, 90, 180 or 270; Launch's `gameInfoOf` passes it, 0
-when `launch.json` names none).
+when `launch.json` names none). For `hook: none` and in safe mode it sets `THIMSY_HOOK=none`: a
+program that links the hook (Thimsy's SDL) then leaves it unused, as the hook's
+`thimsy_plane_ready()` reports 0 (SDL-PATCH, DECISIONS.md CU-SDL-PATCH-13).
 Each launch's choice is in the log (`ShaderPreload: <definition> (<abi>): LD_PRELOAD <path>` or
 `no hook preload: <why>`), and at start which copies the image has.
 

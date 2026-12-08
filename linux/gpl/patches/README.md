@@ -8,5 +8,9 @@ own patches. A `<pkg>.hash` file here is read like the one beside the recipe.
 Each patch carries the licence of the package it patches (decision I9), stated
 on an `SPDX-License-Identifier:` line at its top, and says where it came from
 when it was not written for Thimsy. Planned: the RetroArch `drm_ctx.c` rotation
-patch (GPL-3.0), the SDL3 KMSDRM rotation patch (zlib), and DRM fixes for
-PPSSPP and RetroArch.
+patch (GPL-3.0) and DRM fixes for PPSSPP and RetroArch.
+
+Thimsy's SDL series (zlib, SDL-PATCH: docs/linux/DECISIONS.md CU-SDL-PATCH) are
+in `sdl2/<version>/` and `sdl3/<version>/`. Thimsy's own recipes
+(`package/thimsy-sdl2`, `package/thimsy-sdl3`) apply them; being in version
+folders, Buildroot's own `sdl2` and `sdl3` packages never read them.

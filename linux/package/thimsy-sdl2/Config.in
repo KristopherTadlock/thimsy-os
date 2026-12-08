@@ -1,0 +1,67 @@
+config BR2_PACKAGE_THIMSY_SDL2
+	bool "thimsy-sdl2"
+	depends on BR2_PACKAGE_HAS_LIBEGL
+	depends on BR2_PACKAGE_HAS_LIBGLES
+	depends on BR2_PACKAGE_HAS_LIBGBM
+	depends on BR2_TOOLCHAIN_HAS_THREADS
+	depends on !BR2_STATIC_LIBS # links the plane hook, a shared library
+	depends on !BR2_PACKAGE_SDL2 # Buildroot's SDL2 installs the same libSDL2
+	select BR2_PACKAGE_LIBDRM
+	select BR2_PACKAGE_LIBTHIMSY_PLANE
+	help
+	  Thimsy's libSDL2-2.0.so.0, for the standalone emulators
+	  (PPSSPP, ScummVM, DraStic), the dev images' test programs,
+	  and the ports whose bundled SDL2 a launch replaces through
+	  LD_PRELOAD ("sdl: preload", docs/linux/overlay.md 3.3). It
+	  carries the plane hook and the rotation contract, as
+	  thimsy-sdl3 does (DECISIONS.md CU-SDL-PATCH).
+
+	  https://www.libsdl.org/
+
+if BR2_PACKAGE_THIMSY_SDL2
+
+choice
+	prompt "libSDL2 implementation"
+	default BR2_PACKAGE_THIMSY_SDL2_REAL
+	help
+	  Which code answers to libSDL2-2.0.so.0 (decision I43's
+	  swap). Both carry Thimsy's changes; checks Z3 and Z7 on the
+	  device pick (CU-SDL-PATCH).
+
+config BR2_PACKAGE_THIMSY_SDL2_REAL
+	bool "SDL 2.32 with Thimsy's patches"
+	help
+	  SDL 2.32.10 with linux/gpl/patches/sdl2/2.32.10/: the same
+	  KMSDRM changes as Thimsy's SDL3, in SDL2's own code.
+
+config BR2_PACKAGE_THIMSY_SDL2_COMPAT
+	bool "sdl2-compat on Thimsy's SDL3"
+	select BR2_PACKAGE_THIMSY_SDL3
+	help
+	  sdl2-compat 2.32.74, which answers SDL2's API with Thimsy's
+	  SDL3 (decision Q28's base): one SDL, one patch series in use.
+
+endchoice
+
+config BR2_PACKAGE_THIMSY_SDL2_ARMHF
+	bool "armhf copy for 32-bit ports"
+	depends on BR2_aarch64
+	depends on BR2_PACKAGE_LIBTHIMSY_PLANE_ARMHF
+	select BR2_PACKAGE_THIMSY_SDL3_ARMHF if BR2_PACKAGE_THIMSY_SDL2_COMPAT
+	help
+	  Also builds the chosen libSDL2 for armhf, as
+	  /usr/lib32/libSDL2-2.0.so.0 (the path thimsy-session's
+	  Launch module preloads for "abi: armhf" with "sdl:
+	  preload"), linked to the armhf plane hook. It uses the armhf
+	  cross compiler and sysroot libthimsy-plane's armhf copy names.
+	  Off until the image carries a 32-bit userland (TODO.md,
+	  SDL-PATCH).
+
+endif
+
+comment "thimsy-sdl2 needs EGL, OpenGL ES, GBM and a toolchain w/ threads, dynamic library"
+	depends on !BR2_PACKAGE_HAS_LIBEGL || !BR2_PACKAGE_HAS_LIBGLES || \
+		!BR2_PACKAGE_HAS_LIBGBM || !BR2_TOOLCHAIN_HAS_THREADS || BR2_STATIC_LIBS
+
+comment "thimsy-sdl2 conflicts with Buildroot's SDL2"
+	depends on BR2_PACKAGE_SDL2

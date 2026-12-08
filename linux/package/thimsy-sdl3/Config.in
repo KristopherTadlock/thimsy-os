@@ -1,0 +1,47 @@
+config BR2_PACKAGE_THIMSY_SDL3
+	bool "thimsy-sdl3"
+	depends on BR2_PACKAGE_HAS_LIBEGL
+	depends on BR2_PACKAGE_HAS_LIBGLES
+	depends on BR2_PACKAGE_HAS_LIBGBM
+	depends on BR2_TOOLCHAIN_HAS_THREADS
+	depends on !BR2_STATIC_LIBS # links the plane hook, a shared library
+	depends on !BR2_PACKAGE_SDL3 # Buildroot's SDL3 installs the same libSDL3
+	select BR2_PACKAGE_LIBDRM
+	select BR2_PACKAGE_LIBTHIMSY_PLANE
+	help
+	  Thimsy's SDL3 (3.4.22): the KMSDRM video driver with OpenGL
+	  ES only, built with Thimsy's patch series
+	  (linux/gpl/patches/sdl3/, zlib like SDL): the plane hook
+	  linked in and reached by SDL's libdrm, GBM and EGL calls,
+	  the rotation contract for portrait panels (the GLES2
+	  renderer turns its projection; raw GL gets a rotating plane
+	  where one passes TEST_ONLY, else one rotated blit),
+	  THIMSY_OUTPUT, and the game's audio paused under the hook's
+	  pause gate when THIMSY_SDL_GATE_AUDIO is set
+	  (docs/linux/overlay.md 2A, 3.3; DECISIONS.md CU-SDL-PATCH).
+
+	  https://www.libsdl.org/
+
+if BR2_PACKAGE_THIMSY_SDL3
+
+config BR2_PACKAGE_THIMSY_SDL3_ARMHF
+	bool "armhf copy for 32-bit ports"
+	depends on BR2_aarch64
+	depends on BR2_PACKAGE_LIBTHIMSY_PLANE_ARMHF
+	help
+	  Also builds Thimsy's SDL3 for armhf, as
+	  /usr/lib32/libSDL3.so.0, linked to the armhf plane hook, for
+	  32-bit ports and for sdl2-compat's armhf copy. It uses the
+	  armhf cross compiler and sysroot libthimsy-plane's armhf
+	  copy names (that sysroot also needs libdrm, GBM, EGL and
+	  GLESv2 headers). Off until the image carries a 32-bit
+	  userland (TODO.md, SDL-PATCH).
+
+endif
+
+comment "thimsy-sdl3 needs EGL, OpenGL ES, GBM and a toolchain w/ threads, dynamic library"
+	depends on !BR2_PACKAGE_HAS_LIBEGL || !BR2_PACKAGE_HAS_LIBGLES || \
+		!BR2_PACKAGE_HAS_LIBGBM || !BR2_TOOLCHAIN_HAS_THREADS || BR2_STATIC_LIBS
+
+comment "thimsy-sdl3 conflicts with Buildroot's SDL3"
+	depends on BR2_PACKAGE_SDL3

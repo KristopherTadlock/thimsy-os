@@ -1,0 +1,106 @@
+SPDX-License-Identifier: Zlib
+Thimsy-Provenance: written for Thimsy (catch-up step SDL-PATCH, 2026-12-08; docs/linux/overlay.md 2A.2, 2A.5, 3.3; docs/linux/global-shaders.md 3.4); uncompiled until builds resume (OA-36)
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH 2/4] loadso: hand out the plane hook's interposers
+
+Thimsy's SDL links libthimsy-plane. SDL_LoadFunction hands out the hook's
+own definition of a name it interposes (libdrm's page flip, set-CRTC, atomic
+commit, framebuffer calls, GBM's device, EGL's swap and terminate), so SDL's
+dynamically loaded libdrm, GBM and EGL reach the hook as a preloaded hook's
+dlsym would make them. Only a hook that can forward each call (its
+thimsy_plane_ready() is 1; 0 also when the session set THIMSY_HOOK=none for a
+definition's "hook: none" or safe mode) is used. Nothing changes without one.
+
+---
+diff --git a/src/loadso/dlopen/SDL_sysloadso.c b/src/loadso/dlopen/SDL_sysloadso.c
+--- a/src/loadso/dlopen/SDL_sysloadso.c
++++ b/src/loadso/dlopen/SDL_sysloadso.c
+@@ -18,6 +18,9 @@
+      misrepresented as being the original software.
+   3. This notice may not be removed or altered from any source distribution.
+ */
++#if defined(SDL_THIMSY) && !defined(_GNU_SOURCE)
++#define _GNU_SOURCE 1 /* Thimsy: dladdr, RTLD_NOLOAD */
++#endif
+ #include "../../SDL_internal.h"
+ 
+ #ifdef SDL_LOADSO_DLOPEN
+@@ -29,6 +32,68 @@
+ #include <dlfcn.h>
+ 
+ #include "SDL_loadso.h"
++
++#ifdef SDL_THIMSY
++/* Thimsy OS (docs/linux/overlay.md 2A.2, 3.3): Thimsy's SDL links the plane hook, libthimsy-plane,
++   and reaches libdrm, GBM and EGL through the hook's interposers, as a game the hook is preloaded
++   into does: for a name the hook itself defines, the hook's function is handed out instead of the
++   library's. The hook forwards each call to the library and passes it through untouched while its
++   features are off; it is what shows Nano's menu, holds the pause gate and runs the global shader
++   inside SDL games. Without the hook in the process, or with one that cannot forward or that the
++   session turned off for this launch (thimsy_plane_ready() 0), nothing changes. */
++#include <pthread.h>
++
++static void *thimsy_hook;
++static void *thimsy_hook_base;
++static pthread_once_t thimsy_hook_once = PTHREAD_ONCE_INIT;
++
++static void thimsy_find_hook(void)
++{
++    Dl_info info;
++    void *probe;
++    int (*ready)(void) = NULL;
++
++    thimsy_hook = dlopen("libthimsy-plane.so", RTLD_NOW | RTLD_NOLOAD);
++    if (!thimsy_hook) {
++        return;
++    }
++    /* Its interposers forward to the real libdrm, GBM and EGL only when it found them; an older
++       hook without thimsy_plane_ready is not used either. */
++    probe = dlsym(thimsy_hook, "thimsy_plane_ready");
++    if (probe) {
++        SDL_memcpy(&ready, &probe, sizeof(probe));
++    }
++    if (ready && ready() && dladdr(probe, &info) && info.dli_fbase) {
++        thimsy_hook_base = info.dli_fbase;
++    } else {
++        dlclose(thimsy_hook);
++        thimsy_hook = NULL;
++    }
++}
++
++static void *thimsy_route(void *handle, const char *name, void *symbol)
++{
++    Dl_info info;
++    void *mine;
++
++    if (!symbol || !name) {
++        return symbol;
++    }
++    pthread_once(&thimsy_hook_once, thimsy_find_hook);
++    if (!thimsy_hook || handle == thimsy_hook) {
++        return symbol;
++    }
++    mine = dlsym(thimsy_hook, name);
++    if (!mine || mine == symbol) {
++        return symbol;
++    }
++    /* Only a definition of the hook's own, never one of the libraries it links (libdrm, EGL). */
++    if (!dladdr(mine, &info) || info.dli_fbase != thimsy_hook_base) {
++        return symbol;
++    }
++    return mine;
++}
++#endif /* SDL_THIMSY */
+ 
+ #ifdef SDL_VIDEO_DRIVER_UIKIT
+ #include "../../video/uikit/SDL_uikitvideo.h"
+@@ -71,6 +136,9 @@
+                          (const char *)dlerror());
+         }
+     }
++#ifdef SDL_THIMSY
++    symbol = thimsy_route(handle, name, symbol);
++#endif
+     return symbol;
+ }
+ 

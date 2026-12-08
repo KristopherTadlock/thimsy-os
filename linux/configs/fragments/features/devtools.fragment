@@ -2,8 +2,5 @@
 # Test programs for the Quick Menu over a game (TOOLS-OVZ, DECISIONS.md CU-TOOLS-OVZ-1): the
 # overlay's Phase 0 checks (docs/linux/overlay.md section 12) and the GPU Lock Test (8.1, Z12).
 # Dev images only: they take the display and lock up the graphics on purpose. They run on
-# Thimsy's SDL2 with KMSDRM and OpenGL ES, set here as apps-v1.fragment sets them.
-BR2_PACKAGE_SDL2=y
-BR2_PACKAGE_SDL2_KMSDRM=y
-BR2_PACKAGE_SDL2_OPENGLES=y
+# Thimsy's SDL2 (KMSDRM, OpenGL ES), which features/sdl.fragment selects in every tier.
 BR2_PACKAGE_THIMSY_DEVTOOLS=y

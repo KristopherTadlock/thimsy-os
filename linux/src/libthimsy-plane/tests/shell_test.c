@@ -28,6 +28,9 @@
  *   reinit          a global shader on, the game destroys its GBM device and terminates its EGL
  *                   display and starts again: nothing of the old device is used, and the new one is
  *                   shaded
+ *   gate_listener   Thimsy's SDL's gate listener (thimsy_plane_gate_listener, SDL-PATCH): told 1 at
+ *                   `pause on`, nothing at a second one, 0 at `pause off`, on the hook's thread with
+ *                   the hook's lock free; nothing once removed
  */
 #define _GNU_SOURCE
 
@@ -54,6 +57,7 @@
 #include <xf86drmMode.h>
 
 #include "fake/fake.h"
+#include "../include/thimsy/plane.h"
 
 static int s_tests, s_failed;
 
@@ -682,6 +686,78 @@ static void scenario_reinit(void) {
     }
 }
 
+/* What the gate listener saw. Written on the hook's thread, read by the test after a wait. */
+typedef struct {
+    int calls; /* atomic */
+    int held[8];
+    int lock_busy;    /* atomic: calls during which another thread could not take the hook's lock */
+    int on_game;      /* atomic: calls on the game's render thread */
+    pthread_t game_thread;
+} gate_seen;
+
+static int s_lock_taken; /* atomic */
+
+/* thimsy_plane_shade_owned takes the hook's lock (tp_g.lock); 0 is its state already. */
+static void* take_hook_lock(void* arg) {
+    (void)arg;
+    thimsy_plane_shade_owned(0);
+    __atomic_store_n(&s_lock_taken, 1, __ATOMIC_RELEASE);
+    return NULL;
+}
+
+static void on_gate(int held, void* user) {
+    gate_seen* s = (gate_seen*)user;
+    const int n = __atomic_load_n(&s->calls, __ATOMIC_ACQUIRE);
+    pthread_t t;
+    int i;
+    if (n < 8) s->held[n] = held;
+    if (pthread_equal(pthread_self(), s->game_thread)) __atomic_add_fetch(&s->on_game, 1, __ATOMIC_RELAXED);
+    /* The hook's lock is free during the call: another thread takes it while this one waits. It is
+     * detached, so a held lock shows as a failure here, not as a deadlock. */
+    __atomic_store_n(&s_lock_taken, 0, __ATOMIC_RELEASE);
+    if (pthread_create(&t, NULL, take_hook_lock, NULL) == 0) {
+        pthread_detach(t);
+        for (i = 0; i < 100 && !__atomic_load_n(&s_lock_taken, __ATOMIC_ACQUIRE); i++) sleep_ms(5);
+        if (!__atomic_load_n(&s_lock_taken, __ATOMIC_ACQUIRE)) __atomic_add_fetch(&s->lock_busy, 1, __ATOMIC_RELAXED);
+    }
+    __atomic_store_n(&s->calls, n + 1, __ATOMIC_RELEASE);
+}
+
+static int gate_calls(gate_seen* s) { return __atomic_load_n(&s->calls, __ATOMIC_ACQUIRE); }
+
+static void scenario_gate_listener(void) {
+    overlay o;
+    game g;
+    gate_seen seen;
+    memset(&seen, 0, sizeof(seen));
+    dev_h700();
+    CHECK(connect_game(&o, &g, 640, 480) && ov_expect(&o, "path a", 1000), "connected");
+    game_run(&g, EVENT);
+    seen.game_thread = g.thread;
+    thimsy_plane_gate_listener(on_gate, &seen);
+    sleep_ms(50);
+    CHECK(gate_calls(&seen) == 0, "no call while the gate is open");
+    ov_send(&o, "pause on");
+    sleep_ms(300);
+    CHECK(gate_calls(&seen) == 1 && seen.held[0] == 1, "pause on: told held=1 once (%d calls)", gate_calls(&seen));
+    ov_send(&o, "pause on");
+    sleep_ms(300);
+    CHECK(gate_calls(&seen) == 1, "a second pause on: no call (%d calls)", gate_calls(&seen));
+    ov_send(&o, "pause off");
+    sleep_ms(300);
+    CHECK(gate_calls(&seen) == 2 && seen.held[1] == 0, "pause off: told held=0 (%d calls)", gate_calls(&seen));
+    CHECK(__atomic_load_n(&seen.lock_busy, __ATOMIC_RELAXED) == 0, "the listener runs with the hook's lock free");
+    CHECK(__atomic_load_n(&seen.on_game, __ATOMIC_RELAXED) == 0, "never on the game's render thread");
+    thimsy_plane_gate_listener(NULL, NULL);
+    ov_send(&o, "pause on");
+    sleep_ms(300);
+    ov_send(&o, "pause off");
+    sleep_ms(300);
+    CHECK(gate_calls(&seen) == 2, "removed: no more calls (%d calls)", gate_calls(&seen));
+    game_stop(&g);
+    no_violations();
+}
+
 /* ---- Running them ----------------------------------------------------------------------------- */
 
 typedef struct {
@@ -693,7 +769,7 @@ static const scenario kScenarios[] = {
     {"hidden", scenario_hidden},   {"path_a", scenario_path_a}, {"gate_solo", scenario_gate_solo},
     {"demotion", scenario_demotion}, {"x_name", scenario_x_name}, {"path_b", scenario_path_b},
     {"path_d", scenario_path_d},   {"modeset", scenario_modeset}, {"afbc", scenario_afbc},
-    {"reinit", scenario_reinit},
+    {"reinit", scenario_reinit},   {"gate_listener", scenario_gate_listener},
 };
 
 int main(int argc, char** argv) {
