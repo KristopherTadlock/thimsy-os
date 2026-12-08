@@ -194,14 +194,28 @@ int NanoAc3::decode(const uint8_t* data, int len, std::vector<int16_t>& out, int
             continue;
         }
         if (left < h.frameBytes) break;   // a partial frame: left for the next call
-        // An E-AC-3 independent frame goes in with the dependent substreams after it.
+        // An E-AC-3 independent frame goes in with the dependent substreams after it (7.1). A group
+        // the buffer cuts short, in a dependent frame or in the header after the last whole frame,
+        // stays whole for the next call, as a partial plain frame does. A buffer that ends just
+        // after a frame ends the group (TS and Matroska carry whole groups).
         int total = h.frameBytes;
+        bool partial = false;
         for (;;) {
+            const int rest = left - total;
+            if (rest <= 0) break;
+            if (h.eac3 && rest < nanolinux::media::kAc3HeaderBytes) {
+                partial = true;   // perhaps a dependent frame's first bytes
+                break;
+            }
             nanolinux::media::Ac3Header d;
-            if (!nanolinux::media::parseAc3Header(buf + total, left - total, &d) || !d.dependent) break;
-            if (left - total < d.frameBytes) break;
+            if (!nanolinux::media::parseAc3Header(buf + total, rest, &d) || !d.dependent) break;
+            if (rest < d.frameBytes) {
+                partial = true;
+                break;
+            }
             total += d.frameBytes;
         }
+        if (partial) break;
         mRate = h.sampleRate;
         outRate = h.sampleRate;
         decodeFrames(mState, buf, total, out);

@@ -54,6 +54,7 @@ extern "C" {
 
 #include "NanoAc3.h"
 #include "compat_test_util.h"
+#include "media/Ac3Frame.h"
 #include "media/HwDecode.h"
 #include "media/MediaCsd.h"
 
@@ -475,6 +476,54 @@ TEST_F(MediaTest, NanoAc3DecodesWholeFrames) {
     ac3.reset();
     ac3.free();
     EXPECT_FALSE(ac3.ready());
+}
+
+TEST_F(MediaTest, NanoAc3KeepsEac3GroupsWhole) {
+    // An E-AC-3 independent frame and the dependent substreams after it (7.1) are one group: a
+    // buffer that cuts the group short decodes nothing and is left whole for the next call.
+    const std::string path = dir_ / "tone.eac3";
+    if (!writeTone(path, {"eac3"}, 48000, 2)) GTEST_SKIP();
+    const std::vector<uint8_t> data = readAll(path);
+    nanolinux::media::Ac3Header h;
+    ASSERT_TRUE(nanolinux::media::parseAc3Header(data.data(), (int)data.size(), &h));
+    ASSERT_TRUE(h.eac3);
+    ASSERT_FALSE(h.dependent);
+    ASSERT_GE((int)data.size(), h.frameBytes);
+    const std::vector<uint8_t> frame(data.begin(), data.begin() + h.frameBytes);
+    // A dependent frame's header (strmtyp 1, frmsiz 63: 128 bytes, 48 kHz, bsid 16) and the rest of
+    // its 128 bytes as zeros.
+    std::vector<uint8_t> dependent(128, 0);
+    dependent[0] = 0x0B;
+    dependent[1] = 0x77;
+    dependent[2] = 0x40;   // strmtyp 1, substreamid 0, frmsiz bits 10..8 = 0
+    dependent[3] = 63;
+    dependent[4] = 0x00;   // fscod 0 (48 kHz)
+    dependent[5] = 16 << 3;
+    nanolinux::media::Ac3Header d;
+    ASSERT_TRUE(nanolinux::media::parseAc3Header(dependent.data(), (int)dependent.size(), &d));
+    ASSERT_TRUE(d.dependent);
+    ASSERT_EQ(d.frameBytes, 128);
+
+    android::NanoAc3 ac3;
+    ASSERT_TRUE(ac3.init());
+    std::vector<int16_t> pcm;
+    int rate = 0;
+    // Cut in the dependent frame's header, and in its body: nothing is used.
+    std::vector<uint8_t> buf = frame;
+    buf.insert(buf.end(), dependent.begin(), dependent.begin() + 3);
+    EXPECT_EQ(ac3.decode(buf.data(), (int)buf.size(), pcm, rate), 0);
+    buf = frame;
+    buf.insert(buf.end(), dependent.begin(), dependent.begin() + 64);
+    EXPECT_EQ(ac3.decode(buf.data(), (int)buf.size(), pcm, rate), 0);
+    EXPECT_TRUE(pcm.empty());
+    // The whole group is used at once.
+    buf = frame;
+    buf.insert(buf.end(), dependent.begin(), dependent.end());
+    EXPECT_EQ(ac3.decode(buf.data(), (int)buf.size(), pcm, rate), (int)buf.size());
+    // A buffer that ends just after a frame ends its group.
+    EXPECT_EQ(ac3.decode(frame.data(), (int)frame.size(), pcm, rate), (int)frame.size());
+    EXPECT_EQ(rate, 48000);
+    ac3.free();
 }
 
 TEST_F(MediaTest, H264SamplesAreAnnexB) {
