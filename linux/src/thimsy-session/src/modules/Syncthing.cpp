@@ -408,6 +408,8 @@ std::unique_ptr<SyncthingIo> makeSyncthingIo(Context& ctx) {
 
 // ---- The module --------------------------------------------------------------------------------
 
+using namespace syncthing;
+
 SyncthingModule::SyncthingModule(std::unique_ptr<SyncthingIo> io) : io_(std::move(io)) {}
 
 void SyncthingModule::declare(Declarations& d) {
