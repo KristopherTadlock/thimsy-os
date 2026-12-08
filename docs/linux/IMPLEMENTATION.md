@@ -627,6 +627,21 @@ A derived key is written only when the block yields it; a block that is absent w
 
 **REG-NANO's own settings** (`settings.d/reg-nano.inc`): Neo Geo Layout (`persist.gammaos.nano.neogeo_layout`), the QS Blacklist and its chunks `_0` to `_4`, Use 24-Hour Format (system `time_12_24` over `persist.gammaos.nano.clock12`: reads `12` or `24`; takes `12`, `24` and the toggle's `1`/`0`), and About Device's Build Number (`ro.thimsy.build.version` and `ro.thimsy.build.commit`, "version (commit)") and Kernel Version (`ro.thimsy.kernel`), both read-only. BP Grace Frames (`persist.gammaos.shader.bp_grace_frames`) is left out of the shader keys, so its row stays hidden even with the global shaders shipped.
 
+### B.10 The StorePaths seam (CU-ESDE-STORE; LIBRARY-FORMAT G1 and G2, written)
+
+Where Nano's store (the ES-DE folder, `persist.gammaos.nano.esde.dir`) goes by default, and what a path in a card's own files means here: **written, uncompiled** (OA-36). The seam follows `nano/platform/seams/README.md` (`nano/platform/seams/StorePaths.h`, `namespace nanoseam`).
+
+- `defaultStoreDir()`: the ES-DE folder to use when none is set, made when missing; "" when the platform has none. Android: always "". Linux: `<boot card's games drive>/ES-DE` (`Volumes.cpp`'s `defaultStoreFolder`: the boot disk's drive that is mounted, in use, not read-only and writable for Nano; never slot 2, a USB drive or the data partition). The host: "".
+- `cardAliases(cardRoot)`: the other ids a mounted card has been seen under: `emulator_config/card.json`'s aliases (version 1), else the `/storage/00000000-0000-0000-0000-NNNNNNNNNNNN` prefixes in the card's ES-DE settings, collections and `nano/*.json` and in `emulator_config`'s text configs three folders down, skipping `app/` (D20(b)). Android: none.
+- `canonicalStorePath(path, foundIn)`: a `/storage/<id>/...` or `/mnt/media_rw/<id>/...` path whose id is not mounted and is an alias of the card `foundIn` is on, moved onto that card; any other path unchanged. Android: the path itself.
+- Shared rules inline in the header (no file access): `volumeIdShape`, `androidIndexId`, `sameVolumeId`, `volumeIdOf`, `androidIndexIdsIn`, `ontoCard`.
+
+**Callers.** `NanoEsdeStore.cpp`: `esdeStoreTick` asks `defaultStoreDir()` every two seconds at the home while no store is set and uses the answer as `esdeUseCard` does (its notice to the log only); the collection reader resolves absolute lines (kept verbatim for the write-back); `esdeRomDirectoryNow` re-roots an alias of the card. `NanoMenuScraper.cpp`: `loadScrapeIndex` and `loadRomNameOverrides` read keys and art through `canonicalStorePath` (the card's own spelling wins over an alias's), so `artOk` and the `names.json` prune see the card as mounted here.
+
+**Linux and the host** share `nano/platform/linux/StorePathsCard.h` (header-only, as `FileOpsPosix.h`): the card.json reader (libthimsy's JSON), the scan (links not followed; 64 MiB a file, 4096 files), and `AliasCache`, which reads a card's aliases once and again only when its mount, `card.json` or `es_settings.xml` changes (a stat each). The lookup needs no file at all for a path on the file's own card, internal storage or a share. Nothing runs per frame: the default store is asked every two seconds only while none is set, and the aliases only while a file is read.
+
+**Tests.** `platform/linux/tests/volumes_test.cpp`: the boot card's games drive and the default store on scratch drives; the shared rules; the card.json reader; the scan's reach; the Cube's paths over `linux/tests/fixtures/card/android-cube` and `linux-written` copied to a scratch drive. `tests/mk.d/esde-store.mk` links `StorePaths.cpp` into `linuxplatform_test`. Sources: `nano/build/sources.d/esde-store.txt`; the firmware file by `Android.bp`'s glob.
+
 ---
 
 ## C. The build
