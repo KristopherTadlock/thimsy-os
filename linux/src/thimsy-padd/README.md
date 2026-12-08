@@ -46,6 +46,13 @@ What it does for every pad, the built-in one and each mirror alike:
   player LEDs), and once more a second later. The merged pad shows 1. Nano's `NanoPadLights.h` has the
   patterns, the search and the writes (gammapad is to use the same on Android); a pad with none is
   left alone.
+- **The pad settings** (`docs/linux/controls.md` 11.8): Gamepad Settings' stick transforms (Invert
+  Left and Right Stick, Global Sensitivity, Analog to D-Pad, D-Pad to Analog), Button and Axis Remap,
+  Button Combo Map, Axis to Button, Button to Trigger Axis and the Passthrough Blacklist on every pad's
+  output, after ABXY Swap, by Nano's shared `NanoPadTransform.h` and `NanoPadRemap.h` (gammapad's
+  rules); the Calibrate Analog Sticks wizard's results on the built-in sticks (left out while
+  `sys.gammaos.gamepad.calibrating` is 1); PWM Enable and Intensity on the built-in motor. With every
+  setting at its default the stage is skipped.
 - **Mappings**: `/run/thimsy/input/gamecontrollerdb.txt` (SDL) and
   `/run/thimsy/input/autoconfig/udev/Thimsy Gamepad.cfg` (RetroArch), made from the pad's layout.
 
@@ -54,14 +61,16 @@ Source layout:
 - `src/core/` is pure (no I/O, no clock) and tested on the host: `PadSpec` (device.json),
   `Merger` (remaps, the hat, intercept, swap, tag, withholding), `Calibrate` (axis ranges), `Rumble`
   (force feedback to the vibrator node), `PadClass` (which nodes are external pads, the tags),
-  `Mirror` (one external pad), `Chords` (the hotkey layer, on Nano's shared rule headers), `Router`
+  `Mirror` (one external pad), `Xform` (the pad settings' output stage, which Merger and Mirror run),
+  `Chords` (the hotkey layer, on Nano's shared rule headers), `Router`
   (what the daemon does with each pad, key and setting, and its store writes), `Players`,
   `Mappings`, `Replay` (the trace runner, which drives the Router), `InputCodes` (names, generated
   by `tools/gen-input-codes.py` from `linux/input-event-codes.h`).
 - The hotkey rules are Nano's own (OA-73): `NanoHotkeyCombo.h`, `NanoDeviceKeysRules.h` and
-  `NanoPadStandard.h`, Merge Controllers' `NanoPadMerge.h` and `NanoRumbleRoute.h`, and the player
-  LEDs' `NanoPadLights.h`, from `../../../nano` (`NANO` in the Makefile, `THIMSY_NANO_DIR` in CMake),
-  header only. The names and numbers padd shares with Nano on Linux are libthimsy's
+  `NanoPadStandard.h`, Merge Controllers' `NanoPadMerge.h` and `NanoRumbleRoute.h`, the player
+  LEDs' `NanoPadLights.h`, and the pad settings' `NanoPadTransform.h` and `NanoPadRemap.h` (these two
+  dual-licensed Apache-2.0 OR MIT), from `../../../nano` (`NANO` in the Makefile, `THIMSY_NANO_DIR` in
+  CMake), header only. The names and numbers padd shares with Nano on Linux are libthimsy's
   `thimsy/padd_protocol.h`.
 - `src/io/` is the Linux side: `EvdevSource` (sysfs scan with the classifier's inputs, open,
   `EVIOCGRAB`, unlink to hide, force-feedback pass-through), `UinputSink` (`UI_DEV_SETUP`,
@@ -75,7 +84,8 @@ Host check (WSL, behind the memory guard):
 
 `tests/traces/*.trace` run through `padd-replay` must print their `.golden` file.
 `shared_cases_test` runs Nano's `nano/test/fixtures/devkeys/cases.json` (the cases Android is held
-to) through the hotkey layer, and `padclass_test` the shared `nano/test/fixtures/padclass/nodes.json`. After a
+to) through the hotkey layer, `padclass_test` the shared `nano/test/fixtures/padclass/nodes.json`, and
+`xform_cases_test` the pad settings' `nano/test/fixtures/padtransform/cases.json`. After a
 deliberate change of behaviour, `make golden` rewrites the goldens; review the diff before
 committing. The trace format is described in `src/core/Replay.h`.
 

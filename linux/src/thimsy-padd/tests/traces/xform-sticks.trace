@@ -1,0 +1,81 @@
+# The pad settings on a pad with sticks (docs/linux/controls.md 11.8, P-47 to P-49;
+# nano/NanoPadTransform.h): the RG40XX H, whose kernel node already normalises the pad (its sticks
+# -1800..1800 with a flat of 32: 916 is half travel, 16384, and 1800 full). No game runs.
+#   - Invert Left Stick: both of its axes.
+#   - The user calibration (cal_axis0, the Calibrate Analog Sticks wizard's result) rescales the left
+#     stick's X so half travel is full; while the wizard is open (sys.gammaos.gamepad.calibrating 1)
+#     the stick shows as it is, without the calibration or the transforms.
+#   - Analog to D-Pad at 50%: half travel pushes the hat, which stays pushed down to 40% and lets go
+#     below; the stick rests for games, and the d-pad itself still works.
+#   - Global Sensitivity +50%.
+#   - Axis to Button 4:311:50:40: the right stick pushed down presses R1, and its Y rests for games.
+#   - Button Remap 304:305,307:308 in gammapad's code space: the bottom button reaches games as the
+#     right one, and the left button (BTN_WEST here, gammapad's 307) as the top one (BTN_NORTH), each
+#     with the pad's face tag. With the bottom button held as the menu opens it is let go; in the menu
+#     the tap gets the remapped button too.
+device ../../../../tests/fixtures/expected/generated/h700/devices/anbernic-rg40xx-h.json
+node event1 name="H700 Gamepad" bus=0x19 vendor=0x0001 product=0x0001
+caps event1 keys BTN_SOUTH BTN_EAST BTN_NORTH BTN_WEST BTN_TL BTN_TR BTN_TL2 BTN_TR2 BTN_SELECT BTN_START BTN_MODE BTN_THUMBL BTN_THUMBR BTN_DPAD_UP BTN_DPAD_DOWN BTN_DPAD_LEFT BTN_DPAD_RIGHT
+caps event1 abs ABS_X -1800 1800 16 32
+caps event1 abs ABS_Y -1800 1800 16 32
+caps event1 abs ABS_RX -1800 1800 16 32
+caps event1 abs ABS_RY -1800 1800 16 32
+set persist.gammaos.gamepad.invert_left=1
+# Invert Left Stick
+100 event1 EV_ABS ABS_X 916
+100 event1 EV_ABS ABS_Y -1800
+100 event1 EV_SYN SYN_REPORT 0
+# The user calibration, then the wizard open and closed
+150 set persist.gammaos.gamepad.cal_axis0=0,-16384,16384,0,1.000,0
+200 set sys.gammaos.gamepad.calibrating=1
+250 set sys.gammaos.gamepad.calibrating=
+300 set persist.gammaos.gamepad.invert_left=
+310 set persist.gammaos.gamepad.cal_axis0=
+350 event1 EV_ABS ABS_X 0
+350 event1 EV_ABS ABS_Y 0
+350 event1 EV_SYN SYN_REPORT 0
+# Analog to D-Pad
+400 set persist.gammaos.gamepad.analog_to_dpad=1
+450 event1 EV_ABS ABS_X 916
+450 event1 EV_SYN SYN_REPORT 0
+500 event1 EV_ABS ABS_X 800
+500 event1 EV_SYN SYN_REPORT 0
+550 event1 EV_ABS ABS_X 700
+550 event1 EV_SYN SYN_REPORT 0
+600 event1 EV_KEY BTN_DPAD_UP 1
+600 event1 EV_SYN SYN_REPORT 0
+650 event1 EV_KEY BTN_DPAD_UP 0
+650 event1 EV_SYN SYN_REPORT 0
+# Off again: the stick shows where it is; then Global Sensitivity +50%
+700 set persist.gammaos.gamepad.analog_to_dpad=
+750 set persist.gammaos.gamepad.global_sensitivity=3
+800 event1 EV_ABS ABS_X 0
+800 event1 EV_SYN SYN_REPORT 0
+810 set persist.gammaos.gamepad.global_sensitivity=
+# Axis to Button
+850 set persist.gammaos.gamepad.axis_btn=4:311:50:40
+900 event1 EV_ABS ABS_RY 916
+900 event1 EV_SYN SYN_REPORT 0
+950 event1 EV_ABS ABS_RY 0
+950 event1 EV_SYN SYN_REPORT 0
+960 set persist.gammaos.gamepad.axis_btn=
+# Button Remap, and the menu
+1000 set persist.gammaos.gamepad.remap_btn=304:305,307:308
+1050 event1 EV_KEY BTN_SOUTH 1
+1050 event1 EV_SYN SYN_REPORT 0
+1100 event1 EV_KEY BTN_SOUTH 0
+1100 event1 EV_SYN SYN_REPORT 0
+1150 event1 EV_KEY BTN_WEST 1
+1150 event1 EV_SYN SYN_REPORT 0
+1200 event1 EV_KEY BTN_WEST 0
+1200 event1 EV_SYN SYN_REPORT 0
+1250 event1 EV_KEY BTN_SOUTH 1
+1250 event1 EV_SYN SYN_REPORT 0
+1300 intercept 1
+1350 event1 EV_KEY BTN_SOUTH 0
+1350 event1 EV_SYN SYN_REPORT 0
+1400 event1 EV_KEY BTN_SOUTH 1
+1400 event1 EV_SYN SYN_REPORT 0
+1450 event1 EV_KEY BTN_SOUTH 0
+1450 event1 EV_SYN SYN_REPORT 0
+1500 intercept 0

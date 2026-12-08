@@ -1,0 +1,4 @@
+# PADD-XFORM: the pad settings' shared rules (NanoPadRemap.h, NanoPadTransform.h; header only) and
+# their test, which runs test/fixtures/padtransform/cases.json as thimsy-padd's xform_cases_test does.
+[test-unit]
+test/unit/NanoPadTransform_test.cpp

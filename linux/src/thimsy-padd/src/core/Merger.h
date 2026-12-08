@@ -33,6 +33,17 @@
 // VirtualGamepad tags each source. Because uinput cannot add capabilities later, merge room makes
 // the pad declare the standard set from the start (computeLayout): every gamepad button, both
 // sticks, the hat and FF_RUMBLE.
+//
+// The pad settings (docs/linux/controls.md 11.8, P-47 to P-49; core/Xform.h): the user calibration
+// (cal_axis0, 1, 3 and 4) rescales the built-in sticks right after device.json's calibration, not a
+// merged pad's (P-47: external pads keep their own ranges); then, after ABXY Swap and the hotkey
+// layer's withholding, one output stage applies gammapad's transforms, remaps, combos, axis-to-button,
+// button-to-axis and blacklist to what the pad, or the tap, would show. The standard set declared for
+// merge room is every target Nano's pickers offer except the trigger axes, which go to BTN_TL2 and
+// BTN_TR2 on a pad without them (nano/NanoPadTransform.h, step 9), so nothing is declared later and
+// the layout games see does not change. While Nano's calibration wizard is open
+// (sys.gammaos.gamepad.calibrating) both are left out, so the wizard measures the sticks as they are.
+// With every setting at its default the stage is skipped: no cost per event.
 #pragma once
 
 #include <cstdint>
@@ -44,8 +55,10 @@
 #include <vector>
 
 #include "NanoPadStandard.h"
+#include "NanoPadTransform.h"
 #include "core/Calibrate.h"
 #include "core/PadSpec.h"
+#include "core/Xform.h"
 
 namespace padd {
 
@@ -196,6 +209,16 @@ class Merger {
     // The pad keys withheld now (tests; a resync keeps them out).
     const std::set<uint16_t>& withheld() const { return withheld_; }
 
+    // ---- the pad settings (core/Xform.h) ----
+
+    // The transform settings and the user calibration (core/Xform.h's xformConfigFrom). A change shows
+    // at once, in one batch: a key held then is released on its old target and pressed on its new one.
+    void setXform(const android::padxform::Config& c, std::vector<OutEvent>* out);
+    const android::padxform::Config& xform() const { return xform_.config(); }
+    // Nano's calibration wizard is open: the user calibration and the output stage are left out.
+    void setCalibrating(bool on, std::vector<OutEvent>* out);
+    bool calibrating() const { return calibrating_; }
+
     // The value the active stream last showed for an output (tests).
     int32_t shown(uint16_t type, uint16_t code) const;
 
@@ -234,6 +257,9 @@ class Merger {
     std::set<uint16_t> physicalKeys() const;
     void noteEdges();
     std::vector<int32_t> neutral() const;
+    // The output stage on a desired() state (pad slots only), the face buttons' tags following their
+    // keys through a remap or a combo.
+    void transform(std::vector<int32_t>* v, std::vector<int>* tags);
 
     PadSpec spec_;
     Layout layout_;
@@ -272,6 +298,11 @@ class Merger {
     KeyHook hook_;
     std::set<uint16_t> physical_;  // pad key targets held, suppressed or not (the hook's view)
     std::set<uint16_t> withheld_;  // pad key targets the hook keeps from the pad until released
+
+    XformStage xform_;
+    std::map<int, android::padxform::UserCal> userCal_;  // by output ABS_ code (kCalAxes)
+    bool calibrating_ = false;
+    int64_t nowNs_ = 0;  // the time of the last batch (SYN_REPORT), for the combo window
 };
 
 }  // namespace padd

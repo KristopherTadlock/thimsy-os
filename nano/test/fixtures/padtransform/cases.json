@@ -1,0 +1,159 @@
+{
+  "note": "The pad settings' strings and pipeline (nano/NanoPadRemap.h, nano/NanoPadTransform.h; docs/linux/controls.md P-47 to P-49 and 11.8). Nano's NanoPadTransform_test and thimsy-padd's xform_cases_test run every section, so both builds read each value and transform each state the same way (OA-72, OA-73). Codes are gammapad's virtual pad's (304 bottom, 305 right, 307 left, 308 top; 312 and 313 L2 and R2; 314 Select, 315 Start, 316 Mode; 0x220 to 0x223 the d-pad keys; axes 0 and 1 the left stick, 3 and 4 the right, 2 and 5 the triggers, 9 and 10 the triggers' other names, 16 and 17 the hat). remap: a remap_btn or remap_axis value, the map parseRemap reads ([source, target] in order) and what serializeRemap writes back. combos, codes, axis_btn, btn_axis: a value, what the parser keeps, what the writer writes. user_cal: a cal_axis value (null: refused) and [input, output] points through applyUserCal. config: store values and the Config configFrom makes. pipeline: store values (settings), the device's inputs (caps), and steps at t ms: the buttons held and the axes off rest going in (keys, axes), what games get (want_keys, want_axes: every axis of caps not listed is at rest, 0). Axes are normalised: a stick or the hat -32768..32767, a trigger 0..32767.",
+  "remap": [
+    {"in": "304:305, 0x133:0x134,abc:1,0:3,305:-1,310:abc", "map": [[0, 3], [304, 305], [305, -1], [307, 308], [310, 0]], "out": "0:3,304:305,307:308,310:0"},
+    {"in": "", "map": [], "out": ""},
+    {"in": "304:304,311:310,311:312", "map": [[304, 304], [311, 312]], "out": "311:312"}
+  ],
+  "combos": [
+    {"in": "314+315=316, 0x136+0x137=0x13c,1+1=2,abc,310+311,5+6=x,7=8+9", "want": [[314, 315, 316], [310, 311, 316]], "out": "314+315=316,310+311=316"},
+    {"in": "", "want": [], "out": ""}
+  ],
+  "codes": [
+    {"in": "316, 305,0,-4,abc,0x130", "want": [304, 305, 316], "out": "304,305,316"},
+    {"in": ",,", "want": [], "out": ""}
+  ],
+  "axis_btn": [
+    {"in": "2:312:80:60:h,5:313:50:40:b,1:544:-50:40,0:545,9:313:150:200:h,3:310:x:1,4:311:50:40:q",
+     "want": [[2, 312, 80, 60, "h"], [5, 313, 50, 40, "b"], [1, 544, -50, 40, "h"], [0, 545, 50, 40, "h"], [9, 313, 100, 100, "h"]],
+     "out": "2:312:80:60:h,5:313:50:40:b,1:544:-50:40:h,0:545:50:40:h,9:313:100:100:h"}
+  ],
+  "btn_axis": [
+    {"in": "312:10,313:9:16384:1,314:2:-40000,315:5:100:2,abc:1",
+     "want": [[312, 10, 32767, 0], [313, 9, 16384, 1], [314, 2, -32768, 0]],
+     "out": "312:10,313:9:16384:1,314:2:-32768"}
+  ],
+  "user_cal": [
+    {"value": "0,-25000,25000,0,1.000,0", "points": [[0, 0], [25000, 32767], [12500, 16384], [-25000, -32768], [30000, 32767]]},
+    {"value": "100,-20000,20100,2000,0.500,0", "points": [[100, 0], [2100, 0], [20100, 16383], [-20000, -16384], [11100, 8192]]},
+    {"value": "abc", "points": null},
+    {"value": "1,2", "points": null},
+    {"value": "0,100,50,0,1.0,0", "points": null}
+  ],
+  "config": [
+    {"settings": {}, "identity": true},
+    {"settings": {"persist.gammaos.gamepad.invert_left": "true", "persist.gammaos.gamepad.global_sensitivity": "9", "persist.gammaos.gamepad.dpad_threshold": "abc"},
+     "identity": false, "invert_left": false, "sensitivity": 3, "dpad_threshold": 50},
+    {"settings": {"persist.gammaos.gamepad.remap_btn": "304:304,305:0", "persist.gammaos.gamepad.remap_axis": "0:0"}, "identity": true},
+    {"settings": {"persist.gammaos.gamepad.analog_to_dpad": "1", "persist.gammaos.gamepad.dpad_threshold": "0x1e"},
+     "identity": false, "analog_to_dpad": true, "dpad_threshold": 30},
+    {"settings": {"persist.gammaos.gamepad.cal_axis0": "0,-25000,25000,0,1.000,0", "persist.gammaos.gamepad.cal_axis2": "0,-25000,25000,0,1.000,0"},
+     "identity": true, "user_cal": [0]}
+  ],
+  "pipeline": [
+    {"name": "nothing set: everything passes",
+     "settings": {},
+     "caps": {"keys": [304, 305, 307, 308], "axes": [0, 1, 16, 17]},
+     "steps": [
+       {"t": 0, "keys": [304], "axes": [[0, 1000], [16, -32768]], "want_keys": [304], "want_axes": [[0, 1000], [16, -32768]]}
+     ]},
+    {"name": "Invert Left Stick inverts both of its axes",
+     "settings": {"persist.gammaos.gamepad.invert_left": "1"},
+     "caps": {"keys": [], "axes": [0, 1, 3, 4]},
+     "steps": [
+       {"t": 0, "keys": [], "axes": [[0, 1000], [1, -32768], [3, 500]], "want_keys": [], "want_axes": [[0, -1000], [1, 32767], [3, 500]]}
+     ]},
+    {"name": "Invert Right Stick and Global Sensitivity -50%",
+     "settings": {"persist.gammaos.gamepad.invert_right": "1", "persist.gammaos.gamepad.global_sensitivity": "-3"},
+     "caps": {"keys": [], "axes": [0, 1, 3, 4]},
+     "steps": [
+       {"t": 0, "keys": [], "axes": [[0, 20000], [3, -32768], [4, 101]], "want_keys": [], "want_axes": [[0, 10000], [3, 16383], [4, -50]]}
+     ]},
+    {"name": "Global Sensitivity +50% is clamped",
+     "settings": {"persist.gammaos.gamepad.global_sensitivity": "3"},
+     "caps": {"keys": [], "axes": [0, 1]},
+     "steps": [
+       {"t": 0, "keys": [], "axes": [[0, 30000], [1, -30000]], "want_keys": [], "want_axes": [[0, 32767], [1, -32768]]}
+     ]},
+    {"name": "Analog to D-Pad at 50% with its hysteresis; the d-pad still works",
+     "settings": {"persist.gammaos.gamepad.analog_to_dpad": "1"},
+     "caps": {"keys": [], "axes": [0, 1, 16, 17]},
+     "steps": [
+       {"t": 0, "keys": [], "axes": [[0, 16384]], "want_keys": [], "want_axes": [[16, 32767]]},
+       {"t": 10, "keys": [], "axes": [[0, 13500]], "want_keys": [], "want_axes": [[16, 32767]]},
+       {"t": 20, "keys": [], "axes": [[0, 13000]], "want_keys": [], "want_axes": []},
+       {"t": 30, "keys": [], "axes": [[0, 16000]], "want_keys": [], "want_axes": []},
+       {"t": 40, "keys": [], "axes": [[1, -20000]], "want_keys": [], "want_axes": [[17, -32768]]},
+       {"t": 50, "keys": [], "axes": [[1, -20000], [16, -32768]], "want_keys": [], "want_axes": [[16, -32768], [17, -32768]]}
+     ]},
+    {"name": "D-Pad to Analog: the d-pad pushes the left stick fully and rests",
+     "settings": {"persist.gammaos.gamepad.dpad_to_analog": "1"},
+     "caps": {"keys": [], "axes": [0, 1, 16, 17]},
+     "steps": [
+       {"t": 0, "keys": [], "axes": [[16, 32767], [0, 500]], "want_keys": [], "want_axes": [[0, 32767]]},
+       {"t": 10, "keys": [], "axes": [[17, -32768]], "want_keys": [], "want_axes": [[1, -32768]]},
+       {"t": 20, "keys": [], "axes": [[0, 500]], "want_keys": [], "want_axes": [[0, 500]]}
+     ]},
+    {"name": "DPAD/Analog Swap on a pad whose d-pad is keys",
+     "settings": {"persist.gammaos.gamepad.analog_to_dpad": "1", "persist.gammaos.gamepad.dpad_to_analog": "1"},
+     "caps": {"keys": [304, 544, 545, 546, 547], "axes": [0, 1]},
+     "steps": [
+       {"t": 0, "keys": [547], "axes": [], "want_keys": [], "want_axes": [[0, 32767]]},
+       {"t": 10, "keys": [], "axes": [[0, -32768]], "want_keys": [546], "want_axes": []},
+       {"t": 20, "keys": [304], "axes": [], "want_keys": [304], "want_axes": []}
+     ]},
+    {"name": "Button Remap: two buttons onto one press",
+     "settings": {"persist.gammaos.gamepad.remap_btn": "305:304,310:311"},
+     "caps": {"keys": [304, 305, 310, 311], "axes": []},
+     "steps": [
+       {"t": 0, "keys": [305, 310], "want_keys": [304, 311], "want_axes": []},
+       {"t": 10, "keys": [304, 305], "want_keys": [304], "want_axes": []},
+       {"t": 20, "keys": [311], "want_keys": [311], "want_axes": []}
+     ]},
+    {"name": "Axis Remap: the left stick onto the right one; the first off rest wins",
+     "settings": {"persist.gammaos.gamepad.remap_axis": "0:3,1:4"},
+     "caps": {"keys": [], "axes": [0, 1, 3, 4]},
+     "steps": [
+       {"t": 0, "keys": [], "axes": [[0, 1000], [1, -2000], [3, 500]], "want_keys": [], "want_axes": [[3, 1000], [4, -2000]]},
+       {"t": 10, "keys": [], "axes": [[3, 500]], "want_keys": [], "want_axes": [[3, 500]]}
+     ]},
+    {"name": "Button to Trigger Axis onto a pad with trigger axes",
+     "settings": {"persist.gammaos.gamepad.btn_axis": "312:10,313:9:16384:1"},
+     "caps": {"keys": [312, 313], "axes": [0, 1, 2, 5]},
+     "steps": [
+       {"t": 0, "keys": [312, 313], "axes": [], "want_keys": [313], "want_axes": [[2, 32767], [5, 16384]]},
+       {"t": 10, "keys": [], "axes": [], "want_keys": [], "want_axes": []}
+     ]},
+    {"name": "Button to Trigger Axis onto a pad with digital triggers: the trigger's key",
+     "settings": {"persist.gammaos.gamepad.btn_axis": "312:10,313:9:16384:1"},
+     "caps": {"keys": [312, 313], "axes": [0, 1]},
+     "steps": [
+       {"t": 0, "keys": [312, 313], "axes": [], "want_keys": [312, 313], "want_axes": []},
+       {"t": 10, "keys": [313], "axes": [], "want_keys": [313], "want_axes": []}
+     ]},
+    {"name": "Axis to Button at 80%, up below 60%, the axis hidden",
+     "settings": {"persist.gammaos.gamepad.axis_btn": "5:313:80:60:h"},
+     "caps": {"keys": [313], "axes": [5]},
+     "steps": [
+       {"t": 0, "keys": [], "axes": [[5, 26214]], "want_keys": [313], "want_axes": []},
+       {"t": 10, "keys": [], "axes": [[5, 19661]], "want_keys": [313], "want_axes": []},
+       {"t": 20, "keys": [], "axes": [[5, 19660]], "want_keys": [], "want_axes": []}
+     ]},
+    {"name": "Axis to Button keeping the axis, and towards the minimum",
+     "settings": {"persist.gammaos.gamepad.axis_btn": "2:312:50:40:b,1:544:-50:40"},
+     "caps": {"keys": [312, 544], "axes": [0, 1, 2]},
+     "steps": [
+       {"t": 0, "keys": [], "axes": [[2, 20000]], "want_keys": [312], "want_axes": [[2, 20000]]},
+       {"t": 10, "keys": [], "axes": [[1, -16384]], "want_keys": [544], "want_axes": []},
+       {"t": 20, "keys": [], "axes": [[1, -13107]], "want_keys": [], "want_axes": []}
+     ]},
+    {"name": "Button Combo Map: within the window, and the button left held",
+     "settings": {"persist.gammaos.gamepad.combo_map": "314+315=316"},
+     "caps": {"keys": [314, 315, 316], "axes": []},
+     "steps": [
+       {"t": 0, "keys": [314], "want_keys": [314], "want_axes": []},
+       {"t": 150, "keys": [314, 315], "want_keys": [316], "want_axes": []},
+       {"t": 300, "keys": [315], "want_keys": [], "want_axes": []},
+       {"t": 400, "keys": [], "want_keys": [], "want_axes": []},
+       {"t": 500, "keys": [314], "want_keys": [314], "want_axes": []},
+       {"t": 800, "keys": [314, 315], "want_keys": [314, 315], "want_axes": []}
+     ]},
+    {"name": "Passthrough Blacklist comes after the remap",
+     "settings": {"persist.gammaos.gamepad.blacklist_pass": "316,305", "persist.gammaos.gamepad.remap_btn": "304:305"},
+     "caps": {"keys": [304, 305, 316, 310], "axes": []},
+     "steps": [
+       {"t": 0, "keys": [304], "want_keys": [], "want_axes": []},
+       {"t": 10, "keys": [305, 310], "want_keys": [310], "want_axes": []}
+     ]}
+  ]
+}

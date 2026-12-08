@@ -158,6 +158,7 @@ class Replayer : public RouterHost {
     PadSpec spec_;
     std::unique_ptr<Router> router_;
     Rumble rumble_;
+    bool vibOn_ = false;  // whether the last command printed left the motor running (the daemon's rumbleOn_)
     std::map<std::string, int> bound_;          // label -> source
     std::set<std::string> ignored_;
     std::vector<bool> taken_;
@@ -555,13 +556,16 @@ void Replayer::printVib(int64_t ms, const std::vector<VibCommand>& cmds) {
     if (t.kind == Router::RumbleTarget::Kind::Merged) src = "merged:" + labelOf(t.id);
     else if (t.kind == Router::RumbleTarget::Kind::Direct) src = "direct:" + t.name;
     else if (t.kind == Router::RumbleTarget::Kind::None) src = "none";
-    for (const VibCommand& c : cmds) {
+    for (const VibCommand& sent : cmds) {
+        // PWM Enable and Intensity act on the built-in motor's path only, as in the daemon.
+        const VibCommand c = t.motor() ? motorCommand(sent, router_->motorLevel()) : sent;
         if (c.on) {
             out_ << ms << " vib " << src << " on strong=" << hex(c.strong, 4) << " weak=" << hex(c.weak, 4)
                  << " for=" << c.durationMs << "\n";
         } else {
             out_ << ms << " vib " << src << " off\n";
         }
+        vibOn_ = c.on;
     }
 }
 
@@ -634,8 +638,12 @@ bool Replayer::timed(int64_t ms, const std::vector<std::string>& t, std::string*
     }
     if (t[0] == "set" && t.size() == 2 && t[1].find('=') != std::string::npos) {
         size_t eq = t[1].find('=');
+        const MotorLevel motor = router_->motorLevel();
         store_[t[1].substr(0, eq)] = t[1].substr(eq + 1);
         router_->applySettings(ms * kMs);
+        // PWM Enable or Intensity changed during a rumble: what plays now, again, as the daemon does.
+        const VibCommand now = rumble_.current(ms * kMs);
+        if (resendOnLevelChange(motor, router_->motorLevel(), now, vibOn_)) printVib(ms, {now});
         return true;
     }
     if (t[0] == "sync" && t.size() >= 2) {

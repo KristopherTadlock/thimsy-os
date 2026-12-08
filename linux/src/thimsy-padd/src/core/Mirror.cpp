@@ -7,12 +7,18 @@
 #include <algorithm>
 
 namespace padd {
+namespace {
+
+// A trigger of an external pad: ABS_GAS, ABS_BRAKE, and ABS_Z and ABS_RZ when the pad has ABS_RX.
+bool isTriggerOf(uint16_t code, const SourceCaps& caps) {
+    return code == ABS_GAS || code == ABS_BRAKE || ((code == ABS_Z || code == ABS_RZ) && caps.abs.count(ABS_RX) > 0);
+}
+
+}  // namespace
 
 int32_t restValue(uint16_t code, const AbsInfo& a, const SourceCaps& caps) {
     if (code >= ABS_HAT0X && code <= ABS_HAT3Y) return std::max(a.min, std::min(a.max, 0));
-    bool trigger = code == ABS_GAS || code == ABS_BRAKE ||
-                   ((code == ABS_Z || code == ABS_RZ) && caps.abs.count(ABS_RX) > 0);
-    if (trigger) return a.min;
+    if (isTriggerOf(code, caps)) return a.min;
     int64_t sum = static_cast<int64_t>(a.min) + a.max + 1;
     return static_cast<int32_t>(sum >= 0 ? sum / 2 : -((-sum + 1) / 2));  // floor(sum / 2)
 }
@@ -24,6 +30,19 @@ Mirror::Mirror(const SourceCaps& caps, int faceTag, android::bmap::PadCodes code
     for (size_t i = 0; i < slots_.size(); ++i) slotIndex_[{slots_[i].type, slots_[i].code}] = i;
     shownLive_ = neutral();
     shownTap_ = neutral();
+    // The output stage reads the pad by position: its keys through its code family, its axes as
+    // gammapad's space names them (core/Xform.h's positionalAxis).
+    std::map<uint16_t, XformAxis> axes;
+    for (const auto& a : caps_.abs) {
+        XformAxis x;
+        x.min = a.second.min;
+        x.max = a.second.max;
+        x.rest = restValue(a.first, a.second, caps_);
+        x.trigger = isTriggerOf(a.first, caps_);
+        x.rule = positionalAxis(a.first, caps_);
+        axes[a.first] = x;
+    }
+    xform_.setDevice(caps_.keys, axes, codes_);
 }
 
 std::vector<int32_t> Mirror::neutral() const {
@@ -118,7 +137,34 @@ void Mirror::emitTo(const std::vector<int32_t>& target, bool tap, std::vector<Ou
 
 void Mirror::flush(std::vector<OutEvent>* out) {
     noteEdges();
-    emitTo(desired(), intercept_, out);
+    std::vector<int32_t> target = desired();
+    if (xform_.active()) transform(&target);
+    emitTo(target, intercept_, out);
+}
+
+void Mirror::transform(std::vector<int32_t>* v) {
+    std::set<uint16_t> keys;
+    std::map<uint16_t, int32_t> axes;
+    for (size_t i = 0; i < slots_.size(); ++i) {
+        if (slots_[i].type == EV_KEY) {
+            if ((*v)[i] != 0) keys.insert(slots_[i].code);
+        } else {
+            axes[slots_[i].code] = (*v)[i];
+        }
+    }
+    xform_.apply(&keys, &axes, nowNs_);
+    for (size_t i = 0; i < slots_.size(); ++i) {
+        if (slots_[i].type == EV_KEY) {
+            (*v)[i] = keys.count(slots_[i].code) ? 1 : 0;
+        } else {
+            auto a = axes.find(slots_[i].code);
+            (*v)[i] = a == axes.end() ? slots_[i].neutral : a->second;
+        }
+    }
+}
+
+void Mirror::setXform(const android::padxform::Config& c, std::vector<OutEvent>* out) {
+    if (xform_.setConfig(c)) flush(out);
 }
 
 void Mirror::process(const SourceEvent& ev, std::vector<OutEvent>* out) {
@@ -137,6 +183,7 @@ void Mirror::process(const SourceEvent& ev, std::vector<OutEvent>* out) {
     if (ev.type == EV_SYN && ev.code == SYN_REPORT) {
         for (const SourceEvent& e : pending_) apply(e);
         pending_.clear();
+        if (ev.timeNs != 0) nowNs_ = ev.timeNs;
         flush(out);
         return;
     }

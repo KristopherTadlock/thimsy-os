@@ -1,0 +1,90 @@
+{
+  "comment": [
+    "PADD-XFORM's rows (CU-PADD-XFORM): they replace prefs.json's rows with the same match (prefs.d/README.md). The cal_axis prefix NanoPadTransform.h names, and the six pad-transform keys thimsy-padd now applies (docs/linux/controls.md 11.8)."
+  ],
+  "rows": [
+    {
+      "match": "persist.gammaos.gamepad.cal_axis",
+      "class": "D",
+      "note": "The cal_axis<N> keys' prefix (NanoPadTransform.h kCalAxisPrefix): the same keys as prefs.json's cal_axis%d row. Pad hardware: device only."
+    },
+    {
+      "match": "persist.gammaos.gamepad.invert_left",
+      "class": "P",
+      "ini": "input.invert_left",
+      "type": "bool",
+      "default": "0",
+      "encoding": "1/0",
+      "applies": "pad",
+      "note": "Pad transform: gammapad on Android, thimsy-padd on Linux (PADD-XFORM, controls.md 11.8)."
+    },
+    {
+      "match": "persist.gammaos.gamepad.invert_right",
+      "class": "P",
+      "ini": "input.invert_right",
+      "type": "bool",
+      "default": "0",
+      "encoding": "1/0",
+      "applies": "pad",
+      "note": "Pad transform: gammapad on Android, thimsy-padd on Linux (PADD-XFORM, controls.md 11.8)."
+    },
+    {
+      "match": "persist.gammaos.gamepad.analog_to_dpad",
+      "class": "P",
+      "ini": "input.analog_to_dpad",
+      "type": "bool",
+      "default": "0",
+      "encoding": "1/0",
+      "applies": "pad",
+      "note": "Pad transform: gammapad on Android, thimsy-padd on Linux (PADD-XFORM, controls.md 11.8)."
+    },
+    {
+      "match": "persist.gammaos.gamepad.dpad_to_analog",
+      "class": "P",
+      "ini": "input.dpad_to_analog",
+      "type": "bool",
+      "default": "0",
+      "encoding": "1/0",
+      "applies": "pad",
+      "note": "Pad transform: gammapad on Android, thimsy-padd on Linux (PADD-XFORM, controls.md 11.8)."
+    },
+    {
+      "match": "persist.gammaos.gamepad.dpad_threshold",
+      "class": "P",
+      "ini": "input.dpad_threshold",
+      "type": "enum",
+      "default": "50",
+      "values": [
+        "10",
+        "20",
+        "30",
+        "40",
+        "50",
+        "60",
+        "70",
+        "80",
+        "90"
+      ],
+      "applies": "pad",
+      "note": "Pad transform: gammapad on Android, thimsy-padd on Linux (PADD-XFORM, controls.md 11.8)."
+    },
+    {
+      "match": "persist.gammaos.gamepad.global_sensitivity",
+      "class": "P",
+      "ini": "input.sensitivity",
+      "type": "enum",
+      "default": "0",
+      "values": [
+        "-3",
+        "-2",
+        "-1",
+        "0",
+        "1",
+        "2",
+        "3"
+      ],
+      "applies": "pad",
+      "note": "Pad transform: gammapad on Android, thimsy-padd on Linux (PADD-XFORM, controls.md 11.8)."
+    }
+  ]
+}

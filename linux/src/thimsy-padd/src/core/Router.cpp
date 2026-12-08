@@ -11,6 +11,7 @@
 
 #include "NanoRumbleRoute.h"
 #include "core/PadClass.h"
+#include "core/Xform.h"
 #include "thimsy/padd_protocol.h"
 
 namespace padd {
@@ -247,6 +248,7 @@ void Router::startMirror(int id, int player) {
     std::vector<OutEvent> none;  // nothing is held yet: no output
     p.core->setSwap(storeSwap(), &none);
     p.core->setIntercept(storeIntercept(), &none);
+    p.core->setXform(xformConfigFrom([this](const std::string& k) { return host_->get(k); }), &none);
     // What the pad holds now: a button held as it came here (from Thimsy Gamepad, an old number, or
     // the row pressed on this pad) is no press on its new mirror (adopt).
     std::set<uint16_t> keys;
@@ -406,6 +408,10 @@ void Router::applySettings(int64_t nowNs) {
     now_ = nowNs;
     const bool on = storeIntercept();
     const bool swap = storeSwap();
+    const StoreGet get = [this](const std::string& k) { return host_->get(k); };
+    const android::padxform::Config xform = xformConfigFrom(get);
+    const bool calibrating = calibratingFrom(get);
+    motor_ = motorLevelFrom(get);
     chords_.setConfig(chordConfigFrom([this](const std::string& k) { return host_->get(k); }, spec_.hotkey,
                                       stickClicks()));
     chords_.setGameRunning(!host_->get(pp::kStagePidKey).empty());
@@ -418,6 +424,8 @@ void Router::applySettings(int64_t nowNs) {
         std::vector<OutEvent> out;
         merger_->setIntercept(on, &out);
         merger_->setSwap(swap, &out);
+        merger_->setCalibrating(calibrating, &out);
+        merger_->setXform(xform, &out);
         if (!out.empty()) host_->padEvents(out);
     }
     for (auto& p : pads_) {
@@ -425,6 +433,7 @@ void Router::applySettings(int64_t nowNs) {
         std::vector<OutEvent> out;
         p.second.core->setIntercept(on, &out);
         p.second.core->setSwap(swap, &out);
+        p.second.core->setXform(xform, &out);
         if (!out.empty()) host_->mirrorEvents(p.second.player, out);
     }
     // Merge Controllers (its key may have changed), then a reassignment Nano asked for: a new mirror

@@ -36,10 +36,12 @@
 // persist.gammaos.gamepad.merge_external (padmerge::mergeOn).
 //
 // Settings are read from the store on applySettings (as Control does on the device): intercept
-// (sys.thimsy.padd.intercept is "1"), ABXY Swap, whether a game's stage runs, the hotkey layer's
-// settings (chordConfigFrom), Merge Controllers and a new reassignment request. Each applies to the
-// merger, to every mirror and to the hotkey layer in that order; a change of intercept is told to the
-// host first (the daemon stops every pad's rumble while the menu is shown, controls.md P-38).
+// (sys.thimsy.padd.intercept is "1"), ABXY Swap, the pad settings (core/Xform.h: transforms, remaps,
+// combos, blacklist, the user calibration and whether Nano's calibration wizard is open), whether a
+// game's stage runs, the hotkey layer's settings (chordConfigFrom), PWM Enable and Intensity
+// (motorLevel), Merge Controllers and a new reassignment request. Each applies to the merger, to every
+// mirror and to the hotkey layer in that order; a change of intercept is told to the host first (the
+// daemon stops every pad's rumble while the menu is shown, controls.md P-38).
 //
 // The hotkey layer's actions become store writes, with Android's keys so the overlay reads them
 // unchanged (overlay.md 4.2, thimsy/padd_protocol.h): a summon writes sys.gammaos.nano.bmap_dev
@@ -73,6 +75,7 @@
 #include "core/Mirror.h"
 #include "core/PadSpec.h"
 #include "core/Players.h"
+#include "core/Rumble.h"
 
 namespace padd {
 
@@ -209,8 +212,14 @@ class Router {
         Kind kind = Kind::BuiltIn;
         int id = -1;       // Merged: the pad
         std::string name;  // Direct: the Vibration Device's name
+        // The built-in motor's path, which PWM Enable and Intensity act on (core/Rumble.h's
+        // motorCommand): the motor itself, or the device the Vibration Device names (gammapad's direct
+        // path); not a merged pad's own rumble.
+        bool motor() const { return kind == Kind::BuiltIn || kind == Kind::Direct; }
     };
     RumbleTarget rumbleTarget(const std::function<bool(const std::string&)>& found) const;
+    // PWM Enable and PWM Intensity as the last applySettings read them.
+    const MotorLevel& motorLevel() const { return motor_; }
 
     // ---- settings and time ----
 
@@ -286,6 +295,7 @@ class Router {
     int64_t now_ = 0;  // the time of the call in progress, for the key hooks
     int32_t summonSeq_ = 0;
     bool intercept_ = false;
+    MotorLevel motor_;
 };
 
 }  // namespace padd

@@ -1558,6 +1558,11 @@
     "nano:NanoButtonMap.h"
    ]
   },
+  "NanoPadTransform.h": {
+   "includes": [
+    "nano:NanoPadRemap.h"
+   ]
+  },
   "NanoPlatform.cpp": {
    "includes": [
     "nano:NanoPlatform.h",
@@ -3063,6 +3068,14 @@
     "shim:compat/include/cutils/properties.h"
    ]
   },
+  "platform/linux/tests/settings_xform_test.cpp": {
+   "includes": [
+    "missing:Capabilities.h",
+    "missing:Settings.h",
+    "missing:compat_test_util.h",
+    "shim:compat/include/cutils/properties.h"
+   ]
+  },
   "platform/linux/tests/shellgate_test.cpp": {
    "includes": [
     "missing:ShellGate.h",
@@ -4267,6 +4280,16 @@
     "gtest:gtest/gtest.h",
     "nano:NanoJson.h",
     "nano:NanoPadStandard.h",
+    "nano:test/unit/nano_test_util.h"
+   ]
+  },
+  "test/unit/NanoPadTransform_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoJson.h",
+    "nano:NanoPadRemap.h",
+    "nano:NanoPadTransform.h",
+    "nano:test/unit/nano_test_fs.h",
     "nano:test/unit/nano_test_util.h"
    ]
   },
@@ -7529,6 +7552,12 @@
    "needs": {}
   },
   "test/unit/NanoPadStandard_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoPadTransform_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

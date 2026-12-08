@@ -183,6 +183,19 @@ Merger::Merger(const PadSpec& spec, const std::vector<std::optional<SourceCaps>>
     shownTap_ = neutral();
     pressTagLive_.assign(slots_.size(), 0);
     pressTagTap_.assign(slots_.size(), 0);
+
+    // The output stage sees the pad's own keys and axes (Thimsy Gamepad's codes are gamepad.rst's and
+    // its axes already at their positions: its triggers are ABS_Z and ABS_RZ).
+    std::map<uint16_t, XformAxis> axes;
+    for (const auto& a : layout_.padAbs) {
+        XformAxis x;
+        x.min = a.second.min;
+        x.max = a.second.max;
+        x.trigger = isTriggerOut(a.first);
+        x.rest = x.trigger ? kTriggerMin : 0;
+        axes[a.first] = x;
+    }
+    xform_.setDevice(layout_.padKeys, axes, android::bmap::PadCodes::Standard);
 }
 
 void Merger::rebuildAxisRoutes() {
@@ -297,7 +310,12 @@ std::vector<int32_t> Merger::desired(std::vector<int>* tags) const {
     // drives the same output it wins while it is off its rest, and the built-in stick otherwise.
     for (const Axis& a : axes_) {
         if (!a.raw) continue;
-        const int32_t out = a.map.trigger ? scaleTrigger(a.range, *a.raw) : scaleStick(a.range, *a.raw);
+        int32_t out = a.map.trigger ? scaleTrigger(a.range, *a.raw) : scaleStick(a.range, *a.raw);
+        // The user calibration (cal_axis<N>): the built-in sticks only, and not while the wizard runs.
+        if (!userCal_.empty() && !a.map.trigger && !calibrating_ && a.map.source != mergedSource()) {
+            auto c = userCal_.find(a.map.to);
+            if (c != userCal_.end()) out = android::padxform::applyUserCal(c->second, out);
+        }
         auto it = slotIndex_.find({EV_ABS, a.map.to});
         if (it == slotIndex_.end()) continue;
         if (a.map.source == mergedSource() && out == slots_[it->second].neutral) continue;
@@ -383,8 +401,44 @@ void Merger::emitTo(const std::vector<int32_t>& target, const std::vector<int>* 
 void Merger::flush(std::vector<OutEvent>* out) {
     noteEdges();
     std::vector<int> tags;
-    const std::vector<int32_t> target = desired(&tags);
+    std::vector<int32_t> target = desired(&tags);
+    if (xform_.active() && !calibrating_) transform(&target, &tags);
     emitTo(target, &tags, intercept_, out);
+}
+
+void Merger::transform(std::vector<int32_t>* v, std::vector<int>* tags) {
+    std::set<uint16_t> keys;
+    std::map<uint16_t, int32_t> axes;
+    for (size_t i = 0; i < slots_.size(); ++i) {
+        const Slot& s = slots_[i];
+        if (s.dev != Dev::Pad) continue;
+        if (s.type == EV_KEY) {
+            if ((*v)[i] != 0) keys.insert(s.code);
+        } else if (s.type == EV_ABS) {
+            axes[s.code] = (*v)[i];
+        }
+    }
+    std::map<uint16_t, uint16_t> origin;
+    xform_.apply(&keys, &axes, nowNs_, &origin);
+    const std::vector<int> before = *tags;
+    for (size_t i = 0; i < slots_.size(); ++i) {
+        const Slot& s = slots_[i];
+        if (s.dev != Dev::Pad) continue;
+        if (s.type == EV_KEY) {
+            (*v)[i] = keys.count(s.code) ? 1 : 0;
+            // A face button carries the tag of the key it came from (0: the pad's own).
+            int tag = 0;
+            auto o = (*v)[i] && isFaceButton(s.code) ? origin.find(s.code) : origin.end();
+            if (o != origin.end()) {
+                auto from = slotIndex_.find({EV_KEY, o->second});
+                if (from != slotIndex_.end()) tag = before[from->second];
+            }
+            (*tags)[i] = tag;
+        } else if (s.type == EV_ABS) {
+            auto a = axes.find(s.code);
+            (*v)[i] = a == axes.end() ? s.neutral : a->second;
+        }
+    }
 }
 
 void Merger::suppressHeld() {
@@ -410,6 +464,7 @@ void Merger::process(const SourceEvent& ev, std::vector<OutEvent>* out) {
     if (ev.type == EV_SYN && ev.code == SYN_REPORT) {
         for (const SourceEvent& e : pending_[s]) apply(e);
         pending_[s].clear();
+        if (ev.timeNs != 0) nowNs_ = ev.timeNs;
         flush(out);
         return;
     }
@@ -563,6 +618,20 @@ void Merger::setIntercept(bool on, std::vector<OutEvent>* out) {
 void Merger::setSwap(bool on, std::vector<OutEvent>* out) {
     if (on == swap_) return;
     swap_ = on;
+    flush(out);
+}
+
+void Merger::setXform(const android::padxform::Config& c, std::vector<OutEvent>* out) {
+    const bool calChanged = !(userCal_ == c.userCal);
+    userCal_ = c.userCal;
+    const bool changed = xform_.setConfig(c);
+    if (changed || calChanged) flush(out);
+}
+
+void Merger::setCalibrating(bool on, std::vector<OutEvent>* out) {
+    if (on == calibrating_) return;
+    calibrating_ = on;
+    xform_.reset();
     flush(out);
 }
 

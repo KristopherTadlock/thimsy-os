@@ -162,6 +162,7 @@ persist.gammaos.gamepad.axis_btn
 persist.gammaos.gamepad.blacklist_pass
 persist.gammaos.gamepad.browser_pkgs
 persist.gammaos.gamepad.btn_axis
+persist.gammaos.gamepad.cal_axis
 persist.gammaos.gamepad.combo_map
 persist.gammaos.gamepad.config_version
 persist.gammaos.gamepad.device_name
@@ -881,6 +882,7 @@ sys.gammaos.drastic_nano.t3d_wait_budget_us
 sys.gammaos.drastic_nano.worker_cpus
 sys.gammaos.dualstack.active
 sys.gammaos.dualstack.enabled
+sys.gammaos.gamepad.calibrating
 sys.gammaos.gamepad.fg_pkg
 sys.gammaos.gamepad.mouse_active
 sys.gammaos.nano.activities_generation

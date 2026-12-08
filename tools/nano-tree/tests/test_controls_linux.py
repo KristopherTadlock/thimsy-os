@@ -86,12 +86,14 @@ def padd_fragments(directory=PADD_SETTINGS_D):
     return out
 
 
-def protocol(text):
+def protocol(text, frags=None):
     """The header's string constants {kName: value} and its tables {kName: [values]}, the identifiers
-    in a table resolved to their values. The packages' padd_settings.d fragments count too: their
-    named keys join the constants and their entries the two tables, as the header takes them in."""
+    in a table resolved to their values. The packages' padd_settings.d fragments count too (FRAGS, by
+    default the ones on disk): their named keys join the constants and their entries the two tables,
+    as the header takes them in."""
     consts = dict(re.findall(r'inline constexpr const char\* (k\w+) = "([^"]*)";', text))
-    frags = padd_fragments()
+    if frags is None:
+        frags = padd_fragments()
     consts.update((a, b) for kind, a, b in frags if kind == "KEY")
     tables = {}
     for name, body in re.findall(r"inline constexpr const char\* (k\w+)\[\] = \{(.*?)\};", text, re.S):
@@ -466,7 +468,7 @@ class MergeControllers(unittest.TestCase):
 class Helpers(unittest.TestCase):
     def test_protocol_constant_and_watched(self):
         consts, tables = protocol('inline constexpr const char* kA = "x.y";\n'
-                                  'inline constexpr const char* kT[] = {\n    kA, "b.",\n};\n')
+                                  'inline constexpr const char* kT[] = {\n    kA, "b.",\n};\n', frags=[])
         self.assertEqual(consts, {"kA": "x.y"})
         self.assertEqual(tables, {"kT": ["x.y", "b."]})
         self.assertEqual(constant("constexpr int kTapKeyBase = 1023;\n", "kTapKeyBase"), 1023)
