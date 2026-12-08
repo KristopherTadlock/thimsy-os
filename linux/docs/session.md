@@ -388,7 +388,7 @@ so they agree. Each is written by one module only.
 | `sys.thimsy.safe_mode` | SESSION-SYS's `SafeMode` module, at boot, from `persist.thimsy.safe_mode_next` (which it then clears, so safe mode lasts one boot) | SHADER-PKG's `ShaderPreload` module (adds no `LD_PRELOAD` while it is `1`); EMU-DEFS' `NanoEmuDefs` (skips user definition folders and port definitions while it is `1`) | `1` for a one-boot safe mode; unset otherwise. |
 | `sys.thimsy.dock.idle` | DOZE's `Doze` module | PADD-ACTIONS' dock wake (thimsy-padd publishes pad activity, rate-limited, only while it is `1`) | `1` while the device is docked and idle (DOZE's docked doze: docked, on outside power, a sleep turned into a doze that a pad press wakes); unset otherwise. DOZE writes the exact rule. |
 | `sys.thimsy.leds.follow` | RGB-FOLLOW's sampler (Nano at the home, the plane hook over a game), at Sampling FPS | RGB-LED's `Leds` module | Follow Screen's colour: `RRGGBB` for every LED, or `RRGGBB,RRGGBB` for the left and the right side (`#` allowed). Shown as it comes (the sampler applied the brightness), with a fade of one sample period. Unset: no sample yet (the LEDs stay dark in Follow Screen). |
-| `sys.thimsy.padd.startselect` | thimsy-padd (not yet: TODO.md, RGB-LED) | RGB-LED's `Leds` module | `1` while Start and Select are held together on a pad, `0` after; written on a change only. Its turning `1` flashes the LEDs when Start+Select LED is on. |
+| `sys.thimsy.padd.startselect` | thimsy-padd, only while `persist.gammaos.startselectled` is `1` (`core/StartSelect.h`, CU-RGB-LED-12) | RGB-LED's `Leds` module | `1` while Start and Select are held together on a pad, `0` after; written on a change only. Its turning `1` flashes the LEDs when Start+Select LED is on. |
 | a game's `ALSA_CARD` | AUDIO-ROUTE's `AudioCard` module, as a game-environment contribution | the game (ALSA's `default`) | From SESSION-LAUNCH on (the session forks every game) this module contribution is the game's one source of `ALSA_CARD`, and Nano's launcher does not set it; the session's own code puts no `ALSA_CARD` in a game's environment. Until then a game Nano starts inherits Nano's `ALSA_CARD` (Sound card, above). Nano's own `ALSA_CARD` stays the session's choice (Sound card, above) unless `AudioCard` also contributes to Nano's environment. |
 
 The plan names the modules of each package (`linux-catchup-plan-v2.json`, the ownedPaths under
@@ -411,8 +411,10 @@ it out).
   the stored value differs (Nano's Effect chooser offers an effect only while its flag is `1`).
 - **What the LEDs show:** Off, Follow Screen (the sampler's colour), Solid Colour or effects 1-5
   (Breathe, Rainbow, Rainbow Wave, Chase, Blink); dark while the screen is off.
-- **Timers:** one, every 40 ms, only while an effect runs, a colour fades or the Start+Select flash
-  plays. Otherwise the module wakes only on a key change.
+- **Timers:** one, every 40 ms (or 1000 / Fade FPS when that is longer, for a fade), only while an
+  effect runs, a colour fades or the Start+Select flash plays. Otherwise the module wakes only on a
+  key change. In Follow Screen with Fade on, each sample fades over one sample period, so the timer
+  runs for as long as the samples keep changing (CU-RGB-LED-6).
 - **Sleep steps:** `leds-off` before the suspend (at the backlight's rank) and `leds-on` after the
   wake (every LED written again, the controller's power node on).
 - **Verb:** `leds:flash` plays the flash now; `leds:refresh` reads the settings again and writes every

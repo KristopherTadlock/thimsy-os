@@ -18,8 +18,10 @@
 // when all are dark (the H700 devices' MCU supply, a GPIO LED in their device trees).
 //
 // Nothing runs per frame: the module writes the LEDs when a key it watches changes, and sets a timer
-// (core/LedEffects.h kTickMs) only while an effect runs, a colour fades or the Start+Select flash
-// plays. A device without an RGB block leaves the module out (start returns false).
+// (core/LedEffects.h kTickMs, or fadeStepMs for a fade) only while an effect runs, a colour fades or
+// the Start+Select flash plays. In Follow Screen with Fade on, each sample fades over one sample
+// period, so the timer runs while the samples keep changing (CU-RGB-LED-6). A device without an RGB
+// block leaves the module out (start returns false).
 //
 // The LEDs go dark while sys.thimsy.power.state is "sleeping" (the screen off: a sleep or a doze),
 // and in a sleep step before the suspend (the key's change would come too late); a step after the

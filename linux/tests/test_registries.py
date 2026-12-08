@@ -206,10 +206,10 @@ class PaddSettingsD(unittest.TestCase):
                 with self.subTest(fragment=f.name, line=n):
                     self.assertRegex(s, allowed)
 
-    def test_the_list_names_the_six_packages(self):
+    def test_the_list_names_the_packages(self):
         text = (self.D / "fragments.inc").read_text(encoding="utf-8")
         names = re.findall(r'__has_include\("thimsy/padd_settings\.d/(\w+)\.inc"\)', text)
-        self.assertEqual(names, ["xform", "chords", "router", "mouse", "actions", "display"])
+        self.assertEqual(names, ["xform", "chords", "router", "mouse", "actions", "display", "leds"])
         self.assertNotIn("#pragma once", text)
         header = (self.D.parent / "padd_protocol.h").read_text(encoding="utf-8")
         self.assertEqual(header.count('#include "padd_settings.d/fragments.inc"'), 3)
