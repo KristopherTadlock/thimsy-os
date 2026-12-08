@@ -1416,7 +1416,7 @@ The catch-up plan's wave 2 package DEEPSLEEP (DECISIONS.md CU-DEEPSLEEP-1 to 8; 
 
 ### Catch-up NET-WIFI: Wi-Fi static IP, DNS, proxy and MTU; the real Internet test; airplane mode at boot (wave 3, 2026-12-08): written, uncompiled
 
-The Internet Connection wizard's advanced settings go through the WifiConfig seam (`nano/platform/seams/WifiConfig.h`; IMPLEMENTATION.md B.14; DECISIONS.md CU-NET-WIFI-1 to 9; PARITY PA-171 to PA-173). Android runs the same `gammaos-net wifi configure` command; Linux saves the settings per SSID and wpa_cli's action script (`/usr/share/thimsy/net/wpa-action`) applies them at each connection. The Internet Connection Test sends Android's probe on Linux. D30net keeps Wi-Fi off at a boot in airplane mode the seam did not apply. FEATURE-GAPS question 34 is answered (N-6 in v1).
+The Internet Connection wizard's advanced settings go through the WifiConfig seam (`nano/platform/seams/WifiConfig.h`; IMPLEMENTATION.md B.14; DECISIONS.md CU-NET-WIFI-1 to 10; PARITY PA-171 to PA-174). Android runs the same `gammaos-net wifi configure` command; Linux saves the settings per SSID and wpa_cli's action script (`/usr/share/thimsy/net/wpa-action`) applies them at each connection. The Internet Connection Test sends Android's probe on Linux. D30net keeps Wi-Fi off at a boot in airplane mode the seam did not apply. FEATURE-GAPS question 34 is answered (N-6 in v1).
 
 - [x] The seam (header, firmware, Linux, host), `connectWithWizardSettings` on it, `actions/Network.cpp`'s settings file, `id_str`, APPLY and probe; D30net, `wpa-action`, `udhcpc.script`, `features/wpacli.fragment`. Written, uncompiled.
 - [x] Tests written: `platform/linux/tests/network_test.cpp` (settings text, netmasks, the join's file, `id_str` and APPLY, the plain join and old files, the probe against a loopback server, its cache and its stop; `mk.d/net-wifi.mk` links `WifiConfig.cpp`), `nano/test/host/headless/tests/fake_wificonfig_test.cpp` and `firmware_wificonfig_test.cpp` (the exact command; host Makefile), `linux/tests/test_net_scripts.py` (D30net, airplane at boot, `wpa-action`, `udhcpc.script`, on test_rcs.py's fake root). None run here: the scripts' tests need a POSIX shell, the C++ a compiler.
@@ -1427,6 +1427,9 @@ The Internet Connection wizard's advanced settings go through the WifiConfig sea
 - [ ] The proxy for the scraper and the games (CU-NET-WIFI-5): ES-DE's scraper and the games' environment do not read `persist.thimsy.net.proxy` yet. When thimsy-session starts ES-DE or a game, set `http_proxy` and `https_proxy` from the key (read at the launch, never per frame); for the session's launch work (SESSION-LAUNCH) or a later package. On Android only `gammaos-net` follows the proxy (PA-105).
 - [ ] Forgetting a network (`SystemActions::forgetWifiNetwork`) leaves its settings file; a plain join that adds the network anew removes it (CU-NET-WIFI-4). If MENU-A or SECRETS touches the forget path, remove `/storage/.config/thimsy/net/<hex SSID>.conf` there too.
 - [ ] SECRETS (owns D30net next): keep the `wpa_cli -a` start and the airplane guard when `wpa_supplicant.conf` moves to `secure/`.
+- [x] Review fixes (2026-12-08): wpa-action and D30net wait for the old udhcpc to end before its pidfile goes; the wizard's values Linux cannot use are left out instead of refusing the join (PA-174); the airplane guard at boot keeps Bluetooth off too (D35bluetooth finds its switch off). Written, uncompiled; `test_net_scripts.py` and `network_test` cases added.
+- [ ] Android check (PARITY PA-174): on the Cube, the wizard with subnet mask 255.255.255.1, and with proxy host `user@proxy`: does gammaos-net join? If Android refuses the whole join, decide whether Linux refuses too.
+- [ ] Non-root Nano (OA-27, OA-30; CU-NET-WIFI-10): Nano's `wpa-action IFACE APPLY ID` run needs root (`ip addr`, `ip route`, udhcpc, `/etc/resolv.conf`, `thimsy-prop set`). With the session verbs below (`wifi:`), add `wifi:apply:<iface>:<hex id>`: thimsy-session checks the two forms and runs wpa-action as root, and Nano's `LinuxNetwork::apply` sends the request instead of running the script. Keep `/storage/.config/thimsy/net/` writable by `nano`, or let the session write the file from Nano's request.
 
 ### Non-root Nano on Linux and Android (nonroot_nano_plan.md): not started (follows OA-14, 2026-11-26)
 - **Goal:** Nano runs below root on both builds, with privileged work behind the platform layer (OA-4): `thimsy-session` on Linux; init services, NanoNetBridge and a small root helper on Android.
@@ -1440,7 +1443,7 @@ The Internet Connection wizard's advanced settings go through the WifiConfig sea
   - `/run/thimsy/update` owned by `nano:nano`, mode 0700, made at boot (Nano's Linux Updater writes the prepared update's manifest and source there; Catch-up UPDATER).
   - exFAT and vfat mounted with `uid=`/`gid=`.
   - A one-time chown of `/storage`.
-  - Session verbs `wifi:`, `bt:` and `perf:`.
+  - Session verbs `wifi:`, `bt:` and `perf:` (`wifi:` includes `wifi:apply:<iface>:<hex id>` for NET-WIFI's action script, CU-NET-WIFI-10).
   - RLIMIT_RTPRIO, RLIMIT_NICE and RLIMIT_MEMLOCK in place of capabilities, then `setresuid` and `no_new_privs`.
   - The session checks that the game pid Nano names is its own.
   - A non-root mode in the headless E2E.
