@@ -42376,7 +42376,7 @@ index dcd7bbaf475..8a2b078f9e0 100644
 +
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenu.h b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
-index 88e7cae6699..683438bdec2 100644
+index 88e7cae6699..48cecd18e54 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 @@ -20,6 +20,7 @@
@@ -42560,9 +42560,12 @@ index 88e7cae6699..683438bdec2 100644
      // DRM-direct sleep: blank panels + backlights, drive PowerManager
      // suspend, block until a wake (power press or lid open), then
      // re-commit the modeset and restore. Shared by the power short-press
-@@ -360,6 +412,7 @@ private:
+@@ -358,8 +410,9 @@ private:
+     std::atomic<bool> mDrasticParked{false};
+     // CPU clock/governor while the screen is off: drop to powersave on screen-off and
      // re-apply the user's persisted performance mode on wake (NanoMenu.cpp).
-     void nanoApplyPerfClock(const char* mode);   // run /vendor/bin/setclock_<mode>.sh (validated)
+-    void nanoApplyPerfClock(const char* mode);   // run /vendor/bin/setclock_<mode>.sh (validated)
++    void nanoApplyPerfClock(const char* mode);   // apply a performance profile through platform/seams/PerfMode.h (firmware: setclock_<mode>.sh; Linux: perf:<mode>), CU-MENU-A-1
      void nanoRestorePerfClock();                 // re-apply persist.gammaos.performance_mode
 +    void nanoScreenOffClock();                   // screen off: powersave, the user's mode while MTP is in use
      void handleUp();
@@ -64138,7 +64141,7 @@ index a778ea7da0d..6a8c7d99089 100644
  // aspect bucket so the Test Controller / Calibration buttons get the identical glass
  // relight as the console icons (bevelFromRGBA), refracting the live XMB wave. round =
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Menu.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Menu.cpp
-index c6a8e9c9dc1..61158375df3 100644
+index c6a8e9c9dc1..ccc36073345 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Menu.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Menu.cpp
 @@ -25,7 +25,11 @@
@@ -66549,7 +66552,7 @@ index c6a8e9c9dc1..61158375df3 100644
  void NanoMenu::launchUrl(const std::string& url) {
      // nano owns the DRM display as home, so a launched activity is only visible once
      // nano exits (releasing DRM) - the same handshake real app launches use.
--    //
+     //
 -    // The browser is the user's choice (persist.gammaos.nano.browser_pkg, default the
 -    // shipped GammaBrowser). A stale package (browser uninstalled) silently falls back
 -    // to GammaBrowser rather than launching nothing.
@@ -66590,7 +66593,6 @@ index c6a8e9c9dc1..61158375df3 100644
 -        int ifd = open(f, O_WRONLY | O_CREAT | O_TRUNC, 0666);
 -        if (ifd >= 0) { ssize_t w = write(ifd, intent.c_str(), intent.size()); (void)w; close(ifd); chmod(f, 0644); }
 -        property_set("sys.gammaos.nano.launch_intent", ifd >= 0 ? "file" : "");
-+    //
 +    // The browser is the user's pick (persist.gammaos.nano.browser_pkg) while it is installed,
 +    // otherwise Android's default browser ("System default"): the only one installed, or with
 +    // several, the one Android opens web links with. Asking Android is a binder round-trip, so
@@ -68203,7 +68205,7 @@ index c6a8e9c9dc1..61158375df3 100644
     {nullptr,nullptr,nullptr,nullptr},0,nullptr,0},
    {"Format Utility",1,"Format Utility",
     "Formats the system storage. All data on the system storage will be deleted during formatting.\nSelect an option.",
-@@ -9965,7 +11247,7 @@ static const Ps3DlgTemplate kPs3DlgTemplates[] = {
+@@ -9965,19 +11247,19 @@ static const Ps3DlgTemplate kPs3DlgTemplates[] = {
    {"Format Hard Disk",3,"Format Hard Disk",
     "If you format, all data on the system storage will be deleted.\nThis data cannot be restored.\nAre you sure you want to continue?",
     {nullptr,nullptr,nullptr,nullptr},3,nullptr,1},
@@ -68212,7 +68214,10 @@ index c6a8e9c9dc1..61158375df3 100644
     "Formats the system storage and restores the system software to its default settings.\n\nAll data on the hard disk will be deleted, and the system software will be reinstalled.\nDo you want to continue?",
     {nullptr,nullptr,nullptr,nullptr},3,nullptr,1},
    {"Restore Default Settings",3,"Restore Default Settings",
-@@ -9975,9 +11257,9 @@ static const Ps3DlgTemplate kPs3DlgTemplates[] = {
+    "Restores the system software to its default settings.\n\nAll system settings will be restored to their default values.\nDo you want to continue?",
+-   {nullptr,nullptr,nullptr,nullptr},0,nullptr,1},
++   {"Yes","No",nullptr,nullptr},0,nullptr,1},   // two answers so Left/Right reach Yes (ps3DlgNav), CU-MENU-A-3
+   {"Backup Utility",1,"Backup Utility",
     "Backs up data saved on the system storage to storage media, or restores data that has been backed up.\nSelect an option.",
     {"Back Up","Restore","Delete Backup Data",nullptr},0,nullptr,0},
    {"Data Transfer Utility",1,"Data Transfer Utility",

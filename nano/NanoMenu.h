@@ -410,7 +410,7 @@ private:
     std::atomic<bool> mDrasticParked{false};
     // CPU clock/governor while the screen is off: drop to powersave on screen-off and
     // re-apply the user's persisted performance mode on wake (NanoMenu.cpp).
-    void nanoApplyPerfClock(const char* mode);   // run /vendor/bin/setclock_<mode>.sh (validated)
+    void nanoApplyPerfClock(const char* mode);   // apply a performance profile through platform/seams/PerfMode.h (firmware: setclock_<mode>.sh; Linux: perf:<mode>), CU-MENU-A-1
     void nanoRestorePerfClock();                 // re-apply persist.gammaos.performance_mode
     void nanoScreenOffClock();                   // screen off: powersave, the user's mode while MTP is in use
     void handleUp();

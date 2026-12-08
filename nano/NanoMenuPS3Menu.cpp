@@ -11252,7 +11252,7 @@ static const Ps3DlgTemplate kPs3DlgTemplates[] = {
    {nullptr,nullptr,nullptr,nullptr},3,nullptr,1},
   {"Restore Default Settings",3,"Restore Default Settings",
    "Restores the system software to its default settings.\n\nAll system settings will be restored to their default values.\nDo you want to continue?",
-   {nullptr,nullptr,nullptr,nullptr},0,nullptr,1},
+   {"Yes","No",nullptr,nullptr},0,nullptr,1},   // two answers so Left/Right reach Yes (ps3DlgNav), CU-MENU-A-3
   {"Backup Utility",1,"Backup Utility",
    "Backs up data saved on the system storage to storage media, or restores data that has been backed up.\nSelect an option.",
    {"Back Up","Restore","Delete Backup Data",nullptr},0,nullptr,0},
