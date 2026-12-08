@@ -187,3 +187,28 @@ Not captured:
    - The detector must not assume even or multiple-of-8 values.
 5. **Re-run the arcade part** once MAME's listxml is approved, and add every display size used by 3
    or more sets.
+
+## MAME 0.289, every machine's screens (2026-12-08)
+
+Source: `mame0289lx.zip` (SHA-256 d5d8f402...d2817, the file `tools/arcade-inputs/fetch_sources.sh` pins), read as data
+with `mame_tally.py` (raster, LCD and SVG screens of every runnable machine; vector screens are left out). Rotated
+machines are counted as shown (width and height swapped).
+
+- 42,970 runnable machines; 19,610 of them have no screen of these types (not checked what they are)
+  23,479 screens in all, of 929 distinct sizes, 350 distinct widths and 264 distinct heights.
+- Computers, handhelds and LCD games are included, so this is wider than arcade: 640x480 (2,799) tops it, then 320x240,
+  256x224, 320x224 and 384x224. The pcbjunkie tally above is the arcade-heavy subset.
+- Coverage of all screens, by size: the top 10 sizes cover 46.5%, the top 30 70.4%, the top 100 87.2%, the top 300
+  95.9%, the top 500 98.0%. 398 sizes are used by one screen only.
+- By axis (widths, heights): the top 20 cover 86% and 88%, the top 40 94% and 95%, the top 100 98% and 99%.
+  Values above 720 are 5.0% of widths and 2.9% of heights.
+- 74 widths and 81 heights are used by 10 or more screens; 105 widths and 113 heights by 5 or more.
+- The table above (102 widths, 98 heights) covers 89.4% of MAME's screens by width and 86.0% by height. What it
+  lacks and MAME uses a lot (screens, values of 720 or less): widths 504 (400), 543 (242), 416 (146), 464 (86), 97 (73),
+  455, 372, 410; heights 296 (484), 292 (305), 465 (183), 260 (141), 300 (123), 262 (97), 567 (87), 640, 483, 225,
+  312. Heights 32 and 16 (526 and 84 screens) are probably small LCD panels (128x32 is on 502 machines), not arcade video; not checked.
+- **Recommendation:** add the widths and heights used by 10 or more screens that the table lacks (25 widths and 42 heights,
+  some of them tiny LCD panels), which makes about 127 widths and 140 heights; keep the long tail out and let
+  the measured fit (the current estimator) handle it.
+
+Files: `mame0289_screens.csv` (size as shown, screens), `mame0289_widths.txt`, `mame0289_heights.txt` (value, screens).

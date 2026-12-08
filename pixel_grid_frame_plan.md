@@ -235,6 +235,20 @@ A **layout** is the frame on both axes, plus each axis's native count, scaler mo
   - integer scale and overscale; off-centre viewport (falls back);
   - crop overscan on and off, and an asymmetric crop;
   - a 4:3 → 16:9 → 4:3 switch, which must re-lock from memory within 2 frames.
+- **Crop sweep** (owner, 2026-12-08: fit with the standard crop, 8 px per side or 16 per axis, and still
+  reconstruct a larger user crop):
+  - Native counts cropped by C = 0, 8, 16, 32 and 64 lines on each axis, frame extent kept, for NES, SNES, PS1 and PS2
+    sizes with nearest, bilinear and sharp scaling.
+  - **Inside the standard crop (C up to 16):** the table-guided search must lock the exact count within a few frames.
+  - **Beyond it (C of 32 and 64):** the measured fit must lock the right count, or leave the axis unlocked. It must
+    never lock a wrong one. The frame check (extent ÷ spacing a whole number) must accept the true count and reject
+    its neighbours.
+  - **Baseline, today's measured fit (2026-12-08, host):** on clean synthetic pixel art, every one of the 60 cases
+    (6 sizes × both axes × C = 0, 8, 16, 32, 64) locks the exact count in 2 or 3 frames, with no wrong count and no
+    miss. The table-guided search has to match that and be no slower. Real captures, dark scenes and noise are
+    harder than this, so it proves the method, not the margins.
+  - The same sweep on a recorded capture with the emulator's crop switched, once one exists. The baseline test is
+    `crop_tail.cpp` in the session scratchpad, to be moved into `ThimsyPixelGrid_test.cpp` as `CropSweep`.
 - **Capture table:** every lock in §2 and the build 49 capture table must be kept, with frame-anchored origins
   matching the measured ones within 0.01 texel.
 - **Benchmarks:** as in §7, plus the acquisition frames per case.
