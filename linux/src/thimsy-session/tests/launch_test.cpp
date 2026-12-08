@@ -581,6 +581,11 @@ TEST(LaunchSpec, TheGamesEnvironment) {
     EXPECT_EQ(g.hook, "on");
     EXPECT_EQ(g.extra.at("hook"), "preload");
     EXPECT_EQ(g.extra.count("definition"), 0u);
+    EXPECT_EQ(g.extra.at("rotation"), "0");   // no rotation in launch.json reads 0
+    launch::Spec r;
+    ASSERT_TRUE(launch::parseSpec(R"({"definition": "r", "kind": "retroarch", "argv": ["/a"], "rotation": 270})", &r,
+                                  &err));
+    EXPECT_EQ(launch::gameInfoOf(r).extra.at("rotation"), "270");
     std::set<std::string> present = {launch::kHookLib32, launch::kSdlLib32};
     auto exists = [&](const std::string& p) { return present.count(p) > 0; };
     Env e;

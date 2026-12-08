@@ -657,8 +657,8 @@ It is the one owner of the hook's entry: modules contribute in name order and it
 `Launch`, so whatever Launch added, one copy is left (the right ABI's), or none. Other entries keep
 their order, so Thimsy's SDL2 (`sdl: preload`) stays ahead of the hook. With the hook in the game,
 linked or preloaded, it also passes the launch's rotation as `THIMSY_PANEL_ROTATION` when the launch
-names it (`GameInfo::extra["rotation"]`: 0, 90, 180 or 270), once Launch's `gameInfoOf` passes
-the rotation in `GameInfo::extra` (TODO.md, SHADER-PKG); until then it is unset and the hook reads 0.
+names it (`GameInfo::extra["rotation"]`: 0, 90, 180 or 270; Launch's `gameInfoOf` passes it, 0
+when `launch.json` names none).
 Each launch's choice is in the log (`ShaderPreload: <definition> (<abi>): LD_PRELOAD <path>` or
 `no hook preload: <why>`), and at start which copies the image has.
 

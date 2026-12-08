@@ -180,6 +180,8 @@ GameInfo gameInfoOf(const Spec& spec) {
     // The defaults the spec filled in, as fields (the raw hook mode and sdl choice).
     g.extra["hook"] = spec.hook;
     g.extra["sdl"] = spec.sdl;
+    // The launch's rotation, for ShaderPreload's THIMSY_PANEL_ROTATION (CU-SHADER-PKG-4).
+    g.extra["rotation"] = std::to_string(spec.rotation);
     return g;
 }
 
