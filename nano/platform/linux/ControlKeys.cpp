@@ -65,8 +65,6 @@ const Row kControlRows[] = {
     {"service.bootanim.nano_action", "", Action::Refuse, "", ""},
     {"service.bootanim.nano_action", "reboot", Action::Session, "reboot", ""},
     {"service.bootanim.nano_action", "shutdown", Action::Session, "poweroff", ""},
-    {"sys.gammaos.bt.pair_reply", "", Action::Refuse, "", ""},
-    {"sys.gammaos.bt.pair_request", "", Action::Refuse, "", ""},
     {"sys.gammaos.bt_autopair", "", Action::Refuse, "", ""},
     {"sys.gammaos.nano.qs_summon", "1", Action::Refuse, "", ""},
     {"sys.gammaos.nano.show_overlay", "1", Action::Refuse, "", ""},

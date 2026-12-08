@@ -37,9 +37,17 @@
 // (Powered), devices Paired (paired-devices before BlueZ 5.65) checked by info <mac> (Name, Class,
 // Paired, Connected), --timeout N scan on then devices for an inquiry, --agent NoInputNoOutput pair,
 // trust and connect for a pairing (after a 5 s scan when info no longer knows the device: BlueZ drops
-// an unpaired device TemporaryTimeout, 30 s, after it last saw it), remove, connect, disconnect. A
-// PIN or the "--ask" prompt has no Linux path yet: pairing goes ahead without it (logged); inbound
-// requests are not accepted (logged). setBtRadio is the whole Bluetooth switch
+// an unpaired device TemporaryTimeout, 30 s, after it last saw it), remove, connect, disconnect.
+// The wizard's pairing (btWizPair) goes through the pairing agent, thimsy-btagent (BT-AGENT,
+// linux/docs/bluetooth.md), while it runs (sys.thimsy.btagent.ready=1): Nano writes the device and
+// the mode (sys.thimsy.bt.pair_cmd: "ask" for "--ask", "pin" with the PIN, "auto" for none), the
+// agent pairs it on its own bus connection and takes each question to the wizard
+// (sys.gammaos.bt.pair_request/pair_reply, as gammaos-net does on Android), and Nano waits for its
+// result (sys.thimsy.bt.pair_result), then trusts and connects as before. An agent that does not
+// take the command within 3 s, or no agent, leaves the old pairing without questions (logged).
+// Accepting an inbound request (btConfirmInbound) is the agent's sys.thimsy.bt.inbound_reply; the
+// discoverable window and the refusal are the BtPairing seam's (btSetDiscoverable and
+// btConfirmInbound below). setBtRadio is the whole Bluetooth switch
 // (actions::switchBluetooth: the key, D35bluetooth and power on|off), as the legacy screen's
 // setBluetoothEnabled is, so the PS3 wizard starts and stops the daemons too. Bluetooth reads as off
 // without running bluetoothctl unless the daemons are meant to run: ro.thimsy.device.bluetooth is
@@ -85,6 +93,8 @@ struct Options {
     std::string busSocket = "/run/dbus/system_bus_socket";
     // Reads a property ("" when unset); empty: property_get.
     std::function<std::string(const char* key)> prop;
+    // Writes a property (0 when stored); empty: property_set.
+    std::function<int(const char* key, const char* value)> setProp;
 };
 
 // wpa_supplicant's printf-escaped text (printf_encode: \\ \" \n \r \t \e \xNN, octal) as bytes.
@@ -104,6 +114,18 @@ int securityOfKeyMgmt(const std::string& keyMgmt, bool hasWepKey);
 int barsOfRssi(int rssi);
 
 std::unique_ptr<nanoplat::Network> create(Options options = Options());
+
+// The Bluetooth pairing seam's Linux side (platform/seams/BtPairing.h, BT-AGENT). Both run on the
+// caller's thread and are bounded by a few seconds; call them off the render thread.
+//
+// btSetDiscoverable: `seconds` 1-3600 makes the controller pairable and discoverable for that long
+// (bluetoothctl pairable on, discoverable-timeout <seconds>, discoverable on); 0 ends it
+// (discoverable off). False when Bluetooth is off (no bluetoothctl is run then) or a step failed.
+bool btSetDiscoverable(int seconds, Options options = Options());
+// btConfirmInbound: the user's answer to the registration request of `mac` that the agent put in
+// sys.gammaos.bt.inbound (variant `variant`, for the log): sys.thimsy.bt.inbound_reply "<mac>
+// accept" or "<mac> reject". False when `mac` is not an address or no agent runs.
+bool btConfirmInbound(const std::string& mac, int variant, bool accept, Options options = Options());
 
 }  // namespace net
 }  // namespace nanolinux

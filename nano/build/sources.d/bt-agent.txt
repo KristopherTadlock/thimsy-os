@@ -1,0 +1,6 @@
+# The Bluetooth pairing seam (BT-AGENT; nano/platform/seams/BtPairing.h): Linux's and the host's.
+# The firmware's (platform/firmware/BtPairing.cpp) is in sources.txt's generated [firmware].
+[linux]
+platform/linux/BtPairing.cpp
+[host]
+platform/host/BtPairing.cpp

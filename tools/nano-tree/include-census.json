@@ -1982,6 +1982,12 @@
     "nano:NanoPlatform.h"
    ]
   },
+  "platform/firmware/BtPairing.cpp": {
+   "includes": [
+    "nano:NanoPlatform.h",
+    "nano:platform/seams/BtPairing.h"
+   ]
+  },
   "platform/firmware/Capabilities.cpp": {
    "includes": [
     "nano:NanoPlatform.h",
@@ -2165,6 +2171,13 @@
   "platform/firmware/Volumes.h": {
    "includes": [
     "nano:NanoPlatform.h"
+   ]
+  },
+  "platform/host/BtPairing.cpp": {
+   "includes": [
+    "nano:NanoPlatform.h",
+    "nano:platform/host/HostControl.h",
+    "nano:platform/seams/BtPairing.h"
    ]
   },
   "platform/host/DrmHost.cpp": {
@@ -2419,6 +2432,13 @@
   "platform/linux/Boot.h": {
    "includes": [
     "nano:NanoPlatform.h"
+   ]
+  },
+  "platform/linux/BtPairing.cpp": {
+   "includes": [
+    "nano:NanoPlatform.h",
+    "nano:platform/linux/actions/Network.h",
+    "nano:platform/seams/BtPairing.h"
    ]
   },
   "platform/linux/Capabilities.cpp": {
@@ -6373,6 +6393,12 @@
     ]
    }
   },
+  "platform/firmware/BtPairing.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {}
+  },
   "platform/firmware/Capabilities.cpp": {
    "modules": [
     "gammaos-nano"
@@ -7343,6 +7369,7 @@
    "main.cpp": "reaches binder/ProcessState.h (not stubbed: Android's entry point (main.cpp) starts the binder thread pool; Linux has its own main); jni.h (not stubbed: the JNI shim of drastic-nano's runner (the DS player, not on Linux v1) and main.cpp's)",
    "platform/firmware/Audio.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Boot.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/BtPairing.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Capabilities.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Display.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Emulators.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",

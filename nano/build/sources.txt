@@ -162,6 +162,8 @@ main.cpp
 platform/firmware/Audio.cpp
 # platform/firmware/Boot.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/Boot.cpp
+# platform/firmware/BtPairing.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
+platform/firmware/BtPairing.cpp
 # platform/firmware/Capabilities.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/Capabilities.cpp
 # platform/firmware/Display.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)

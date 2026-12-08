@@ -548,7 +548,7 @@ TEST_F(NetworkTest, PairTrustsAndConnects) {
                                               "trust " + mac, "connect " + mac}));
     EXPECT_GE(timeouts["--agent NoInputNoOutput pair " + mac], 30000);
     runs.clear();
-    EXPECT_TRUE(n->btWizPair(mac, "--ask"));   // no prompt on Linux yet: paired without it
+    EXPECT_TRUE(n->btWizPair(mac, "--ask"));   // no pairing agent runs: paired without questions
     EXPECT_EQ(runs[1], "--agent NoInputNoOutput pair " + mac);
     runs.clear();
     bt["info " + mac] = out("\tName: Pad\n\tPaired: no\n");
@@ -572,7 +572,7 @@ TEST_F(NetworkTest, RemoveConnectDisconnectAndPower) {
     EXPECT_FALSE(n->btWizConnect(mac));
     EXPECT_TRUE(n->btWizDisconnect(mac));
     const size_t before = runs.size();
-    n->btConfirmInbound(mac, 0);   // no inbound agent on Linux: logged
+    n->btConfirmInbound(mac, 0);   // no pairing agent runs: logged
     EXPECT_EQ(runs.size(), before);
     EXPECT_FALSE(n->unpairBt("not-a-mac"));
     EXPECT_EQ(runs.size(), before);
@@ -702,4 +702,131 @@ TEST_F(NetworkTest, PairLooksAgainForADeviceBlueZDropped) {
     EXPECT_EQ(runs, (std::vector<std::string>{"info " + mac, "--timeout 5 scan on", "--agent NoInputNoOutput pair " + mac,
                                               "info " + mac, "trust " + mac, "connect " + mac}));
     EXPECT_EQ(timeouts["--timeout 5 scan on"], 10000);
+}
+
+// --- the pairing agent (BT-AGENT) -------------------------------------------------------------------
+
+namespace {
+
+// thimsy-btagent's side of sys.thimsy.bt.pair_cmd, played from the waits between Nano's looks:
+// it takes the command ("<seq> pairing") at the first look, then answers with `result` (none: never).
+class AgentNetworkTest : public NetworkTest {
+ protected:
+    void SetUp() override {
+        NetworkTest::SetUp();
+        props["sys.thimsy.btagent.ready"] = "1";
+        o.setProp = [this](const char* key, const char* value) {
+            props[key] = value;
+            sets.push_back(std::string(key) + "=" + value);
+            return 0;
+        };
+        o.sleep = [this](int ms) {
+            slept += ms;
+            const std::string cmd = props["sys.thimsy.bt.pair_cmd"];
+            if (!agentAnswers || cmd.empty()) return;
+            const std::string seq = cmd.substr(0, cmd.find('	'));
+            std::string& r = props["sys.thimsy.bt.pair_result"];
+            if (r.empty()) {   // Nano clears it before each command: a new one
+                r = seq + " pairing";
+                looks = 0;
+            } else if (r == seq + " pairing" && !result.empty() && ++looks >= 2) {
+                r = seq + " " + result;
+            }
+        };
+        bt["info " + mac] = out("	Name: Pad
+	Paired: yes
+");
+    }
+    const std::string mac = "11:22:33:44:55:66";
+    bool agentAnswers = true;
+    std::string result = "ok";
+    int looks = 0;
+    std::vector<std::string> sets;
+};
+
+}  // namespace
+
+// The wizard's "--ask" pairing goes through the agent: no NoInputNoOutput pairing of Nano's own, then
+// the trust and connect as before.
+TEST_F(AgentNetworkTest, WizardPairingGoesThroughTheAgent) {
+    auto n = make();
+    EXPECT_TRUE(n->btWizPair(mac, "--ask"));
+    EXPECT_EQ(props["sys.thimsy.bt.pair_cmd"], "1	" + mac + "	ask");
+    EXPECT_EQ(runs, (std::vector<std::string>{"info " + mac, "info " + mac, "trust " + mac, "connect " + mac}));
+    // The next command is numbered one on; a PIN goes with its command; none is "auto".
+    EXPECT_TRUE(n->btWizPair(mac, "1234"));
+    EXPECT_EQ(props["sys.thimsy.bt.pair_cmd"], "2	" + mac + "	pin	1234");
+    EXPECT_TRUE(n->btWizPair(mac, ""));
+    EXPECT_EQ(props["sys.thimsy.bt.pair_cmd"], "3	" + mac + "	auto");
+    // Not a PIN the agent could give (a blank, too long): nothing runs.
+    runs.clear();
+    EXPECT_FALSE(n->btWizPair(mac, "12 34"));
+    EXPECT_FALSE(n->btWizPair(mac, "12345678901234567"));
+    EXPECT_TRUE(runs.empty());
+    EXPECT_EQ(props["sys.thimsy.bt.pair_cmd"], "3	" + mac + "	auto");
+}
+
+TEST_F(AgentNetworkTest, AFailedPairingIsNotTrusted) {
+    result = "error:AuthenticationFailed";
+    auto n = make();
+    EXPECT_FALSE(n->btWizPair(mac, "--ask"));
+    EXPECT_EQ(runs, (std::vector<std::string>{"info " + mac}));   // the look before; no trust or connect
+}
+
+// An agent that does not take the command (it died with its key set) leaves the old pairing.
+TEST_F(AgentNetworkTest, ASilentAgentIsPairedWithout) {
+    agentAnswers = false;
+    auto n = make();
+    EXPECT_TRUE(n->btWizPair(mac, "--ask"));
+    EXPECT_GE(slept, 3000);
+    EXPECT_LT(slept, 4000);
+    EXPECT_EQ(runs[1], "--agent NoInputNoOutput pair " + mac);
+}
+
+// The user never answers: Nano stops waiting after gammaos-net's 320 s and cancels, as Back does.
+TEST_F(AgentNetworkTest, AnUnansweredPairingIsCancelled) {
+    result.clear();
+    auto n = make();
+    EXPECT_FALSE(n->btWizPair(mac, "--ask"));
+    EXPECT_EQ(slept, 320000);
+    EXPECT_EQ(props["sys.gammaos.bt.pair_reply"], "cancel");
+    // Without questions it waits 60 s.
+    slept = 0;
+    EXPECT_FALSE(n->btWizPair(mac, ""));
+    EXPECT_EQ(slept, 60000);
+}
+
+TEST_F(AgentNetworkTest, DiscoverableWindow) {
+    EXPECT_TRUE(nanolinux::net::btSetDiscoverable(120, o));
+    EXPECT_EQ(runs, (std::vector<std::string>{"pairable on", "discoverable-timeout 120", "discoverable on"}));
+    runs.clear();
+    EXPECT_TRUE(nanolinux::net::btSetDiscoverable(0, o));
+    EXPECT_EQ(runs, (std::vector<std::string>{"discoverable off"}));
+    runs.clear();
+    EXPECT_FALSE(nanolinux::net::btSetDiscoverable(-1, o));
+    EXPECT_FALSE(nanolinux::net::btSetDiscoverable(3601, o));
+    bt["pairable on"] = out("Failed to set pairable on: org.bluez.Error.Failed
+", 1);
+    EXPECT_FALSE(nanolinux::net::btSetDiscoverable(120, o));
+    EXPECT_EQ(runs, (std::vector<std::string>{"pairable on"}));
+    // Bluetooth off: no bluetoothctl (the wizard's Turn Off also ends the window: the daemons stop).
+    runs.clear();
+    props["persist.thimsy.bluetooth.enabled"] = "0";
+    EXPECT_FALSE(nanolinux::net::btSetDiscoverable(0, o));
+    EXPECT_TRUE(runs.empty());
+}
+
+TEST_F(AgentNetworkTest, InboundAnswersGoToTheAgent) {
+    const std::string phone = "AA:BB:CC:DD:EE:FF";
+    EXPECT_TRUE(nanolinux::net::btConfirmInbound(phone, 2, false, o));
+    EXPECT_EQ(props["sys.thimsy.bt.inbound_reply"], phone + " reject");
+    auto n = make();
+    n->btConfirmInbound(phone, 2);   // btWizInboundAcceptAsync
+    EXPECT_EQ(props["sys.thimsy.bt.inbound_reply"], phone + " accept");
+    EXPECT_FALSE(nanolinux::net::btConfirmInbound("AA:BB:CC:DD:EE:FF; reboot", 2, true, o));
+    props["sys.thimsy.btagent.ready"] = "";
+    props["sys.thimsy.bt.inbound_reply"] = "";
+    EXPECT_FALSE(nanolinux::net::btConfirmInbound(phone, 2, true, o));
+    EXPECT_EQ(props["sys.thimsy.bt.inbound_reply"], "");
+    EXPECT_TRUE(runs.empty());
 }
