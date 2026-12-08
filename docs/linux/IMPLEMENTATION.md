@@ -627,6 +627,22 @@ A derived key is written only when the block yields it; a block that is absent w
 
 **REG-NANO's own settings** (`settings.d/reg-nano.inc`): Neo Geo Layout (`persist.gammaos.nano.neogeo_layout`), the QS Blacklist and its chunks `_0` to `_4`, Use 24-Hour Format (system `time_12_24` over `persist.gammaos.nano.clock12`: reads `12` or `24`; takes `12`, `24` and the toggle's `1`/`0`), and About Device's Build Number (`ro.thimsy.build.version` and `ro.thimsy.build.commit`, "version (commit)") and Kernel Version (`ro.thimsy.kernel`), both read-only. BP Grace Frames (`persist.gammaos.shader.bp_grace_frames`) is left out of the shader keys, so its row stays hidden even with the global shaders shipped.
 
+### B.10 The DeviceInfo seam (CU-DEVINFO; audit step 7, written)
+
+What the device says about itself, for Settings > System Settings > System Information (`buildSysInfoBody`, `NanoMenuSettings.cpp`) and the Control Center's gauges (`pollControlCenterStats`, `NanoControlCenter.cpp`). Header `nano/platform/seams/DeviceInfo.h`; DECISIONS.md CU-DEVINFO-1 to 10.
+
+| Function | Firmware (moved unchanged) | Linux | Host |
+|---|---|---|---|
+| `systemLines` | "Android Version": `Android <ro.build.version.release>  (<incremental>)`; `ro.build.version.security_patch`; `ro.build.date`; `ro.serialno`, else `ro.boot.serialno` | "Version": `Thimsy Base <ro.thimsy.build.version>, Linux <ro.thimsy.kernel>`; no patch line; `ro.thimsy.build.date`; `ro.thimsy.serial` | fixed |
+| `storagePlaces` | System Storage `/data` | System Storage `/storage`; Games, `Volumes::cardRoot()`, while it is a mount of its own | `.` |
+| `readGpu` | `/sys/class/devfreq/fde60000.gpu`: `cur_freq`, the ceiling from `available_frequencies` else `max_freq` (900 MHz default), `load` | the node `device.json`'s `gpu.devfreq` names, else the first devfreq device ending in `.gpu` (else naming the GPU or Mali); `load` there, or `gpu.load`'s file | not read |
+| `socTempC`, `gpuTempC` | the zones typed `soc-thermal`, `gpu-thermal` (scanned at each read) | `gpu.soc_thermal_zone`, `gpu.thermal_zone`, else the first of the default type lists; found once | 0 |
+| `readBattery` | `/sys/class/power_supply/battery`: `capacity`, `voltage_now`, `current_now`, `status` | the supply `nanolinux::power::readBattery` picks, and its `voltage_now` and `current_now` | not read |
+
+A value not read keeps what the page or gauge showed (`GpuReading`'s 0 and -1, `BatteryReading`'s -1 and `statusKnown`). Nothing is read per frame: System Information reads when it opens; the Control Center polls the GPU every 500 ms and the rest every second, as before. Linux's nodes are found at the first call (`platform/linux/DeviceInfo.h`'s `readGpuBlock` and `findNodes`, which take a root so `deviceinfo_test.cpp` runs them over a fake sysfs tree) and kept. The `gpu` block's schema is `linux/schema/device.d/gpu.schema.json` (every field optional; paths under `/sys/`).
+
+Beside the seam, the Control Center's Wi-Fi tile reads and writes `global:wifi_on` through `readSettingValue`/`writeSettingValue` (Linux: the radio switch; Android: the setting, then `svc wifi`, on a worker thread), and its Performance tile shows only with `Cap::CpuProfiles`.
+
 ---
 
 ## C. The build

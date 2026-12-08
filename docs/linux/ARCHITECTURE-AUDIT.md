@@ -62,9 +62,9 @@ Already clean:
    - The RetroArch config Nano edits is not the one Linux RetroArch reads.
    - "RetroArch running" scans for an Android package name.
    - Every Linux device gets the RG Cube's key map.
-   - The GPU and thermal gauges read Rockchip node names.
+   - The GPU and thermal gauges read Rockchip node names. *Fixed (DEVINFO, written, uncompiled): the Control Center reads them through `nano/platform/seams/DeviceInfo.h`; Linux takes the nodes from `device.json`'s `gpu` block or finds them by name (DECISIONS.md CU-DEVINFO-4, 10).*
    - The XMB time-zone picker writes a property nothing on Linux reads; the wizard's path does work.
-   - The battery gauge bypasses `Power::readBattery`.
+   - The battery gauge bypasses `Power::readBattery`. *Fixed (DEVINFO, written, uncompiled): on Linux the Control Center's battery is the supply Power's `readBattery` picks (CU-DEVINFO-6).*
 7. **Enforcement gaps:**
    - `test_shell_sites.py` sets a floor on `system`/`popen` sites, not a ceiling (contradicting H.4).
    - The ratchets count `platform/firmware` as shared code.
@@ -108,7 +108,7 @@ Legend: **AS** = edits Android-compiled code (an `android-surface:` commit, cher
 | 4 | `Http`, `FileOps`, `Archive` and "make readable by emulators" as interfaces: firmware keeps the shell verbatim, Linux uses libcurl, std::filesystem and libzip; then the gate goes deny-all | AS | about 9 files, about 40 sites |
 | 5 | `Session` (sleep, wake, restart, first frame, boot completed, power actions, boot animation hand-off) replaces the control keys; ControlKeys deleted | AS | about 96 keys in about 9 files |
 | 6 | Area interfaces, one per landing: Apps (about 43 sites), SystemSettings (about 35), display extras, audio volume, perf, network leftovers, USB/Type-C, notifications, OTA | AS | 1-5 files each |
-| 7 | DeviceInfo from device profiles (nodes, key map, SoC quirks) | AS | about 30 sites |
+| 7 | DeviceInfo from device profiles (nodes, key map, SoC quirks) | AS | about 30 sites; the seam and its first sites (System Information, the Control Center's gauges) written by DEVINFO (CU-DEVINFO) |
 | 8 | `Prefs` facade and `Paths` (state root, assets, fonts, temp, app data); then delete the path links | AS | large, mechanical |
 | 9 | Android APIs into firmware: SurfaceFlinger, binder, HALs, sensors, AAudio and AHardwareBuffer (OA-11 allows the `NanoMenu.h` edits), plus a media decoder interface; stubs to 0, EglWraps deleted | AS | large |
 | 10 | Delete ShellGate and the wraps; `nm` check | LO | small |
