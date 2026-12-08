@@ -236,7 +236,9 @@ uncompiled). The `DisplayRoute` module (`src/modules/DisplayRoute.{h,cpp}`, the 
 
 It publishes `sys.thimsy.display.hdmi` and `.external` at start and at each change, and `.docked`
 and `.output` when the route changes, except while a game runs: the game keeps the screen it opened,
-and the route is published when it ends (the Nano started after the game reads it). It reads the
+and the route is published when it ends. The module also decides as the session builds each Nano's
+environment (`nanoEnvironment`), before the spawn and before the session picks the sound card, so the
+Nano started after the game reads the new output and gets the matching card (CU-DISP-OUT-6). It reads the
 connectors after a drm uevent (`HOTPLUG=1`, a connector added or removed) has settled for 1 s
 (`outputs.settle_ms`), and when the mode key or Nano's ask changes; it polls only when
 `outputs.poll_ms` is given (a device whose HDMI sends no uevent). Nothing runs per frame.
@@ -247,7 +249,10 @@ rows), unturned, and lays the home out at its size; it writes `sys.thimsy.displa
 `sys.gammaos.display.arranged`. When what Nano shows differs from `.output` while Nano runs at its
 home (no game, awake, its display up: `sys.gammaos.nano.drm_active` `1`), the module asks for
 `restart-nano`, once per output: a Nano that cannot light the monitor shows the panel and is not
-started again for it (CU-DISP-OUT-3).
+started again for it (CU-DISP-OUT-3). It waits while Nano is busy with the first-run setup or an OTA
+(`sys.gammaos.nano.setup_active` or `.ota_busy` `1`) and asks when both clear (CU-DISP-OUT-12). After
+Nano gives the panel back from a dock notice it waits 4 s first, then asks only if Nano's display is
+still up and shows elsewhere: a launch that gave the panel back goes on (CU-DISP-OUT-11).
 
 ### Deferred services
 
