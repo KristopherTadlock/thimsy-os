@@ -74,7 +74,7 @@ Where a fix, a request or a plan left a decision open, build 44 uses the option 
 
 ### edid1440-3: on by default in build 44
 - Request: "this becomes the default behaviour for the release driver only if it is safe; for this TEST build it may be the default."
-- Chosen: `EDID1440 = True` in build 44, so the test build has it without a switch. vendor_dlkm's module is `807b35cb...` (`RELEASE_SHA256`). It has not run on a Cube, so it is not known to be safe yet.
+- Chosen: `EDID1440 = True` in build 44, so the test build has it without a switch. vendor_dlkm's module is `a26a8f82...` (`RELEASE_SHA256`). It has not run on a Cube, so it is not known to be safe yet.
 - Owner (2026-12-01, build 44 approval): EDID1440 is on by default in build 44, and the build is not named `_EDID1440`. So build.sh adds no `_EDID1440` to the .pac's name and version and no "EDID1440" after the release name. An `EDID_1440=0` build: merge-1.
 - To change: build with `EDID_1440=0` (build.sh, passed through by build_144.sh) for build 43's module (`47ad1bd2...`, `TABLE1440_SHA256`), or set `EDID1440 = False` in scripts/sprd_drm.py to make that the default. Decide before the release, after TODO.md "1440p from the EDID (build 44 test)".
 
@@ -84,7 +84,8 @@ Where a fix, a request or a plan left a decision open, build 44 uses the option 
 - To change: if the H27S17 fails and the Dell works, or both fail, choose between `EDID1440 = False` (the H27S17 works, the Dell has no 1440p) and a pixel PLL retune (dp_modes_feasibility.md E3) before another try.
 
 ### edid1440-5: how the driver marks the EDID's mode
-- Chosen: get_modes sets bit 0 of the mode's type (`DRM_MODE_TYPE_BUILTIN`, which nothing in kernel 5.4 sets), and mode_valid keeps a mode with that bit when it is 2560x1440 at 297 MHz or less, as type 0x60 (driver and user-defined, never preferred, the bit gone). DRM's merge of equal modes keeps the bit. No new driver state, and no field outside the mode.
+- Chosen (corrected 2026-12-08): get_modes sets bit 5 of the mode's type (`DRM_MODE_TYPE_USERDEF`, 0x20), and mode_valid keeps a mode with that bit when it is 2560x1440 at 297 MHz or less, as type 0x60 (driver and user-defined, never preferred). DRM's merge of equal modes keeps the bit. No new driver state, and no field outside the mode.
+- Correction: the first version marked with bit 0 (`DRM_MODE_TYPE_BUILTIN`) on the belief that nothing in kernel 5.4 sets it, and so that nothing else would carry it. That missed the core's own check: `drm_helper_probe_single_connector_modes` calls `drm_mode_validate_driver`, whose `drm_mode_validate_basic` returns MODE_BAD for any mode with a type bit outside `DRM_MODE_TYPE_ALL` (PREFERRED, USERDEF, DRIVER = 0x68). The marked mode was pruned before mode_valid, so the Dell listed no 2560x1440 at all (its dmesg shows mode_valid only for 1080p and 720p). The marker is a bit inside TYPE_ALL now. Caveat: modes inferred from the EDID's range descriptor can carry USERDEF without the driver bit (dp_dock_findings.md M-03), so a second 2560x1440 at 297 MHz or less and 59 to 61 Hz that is not in the table could pass the mark too; judged tolerable. A field the core does not check (`private_flags`) would avoid it, but its offset is not verified. Not run on a device. Also: a listed mode is not a picture; 241.5 MHz (pixel PLL 2173.5 MHz) has never given one, and the 15 s trial reverts if it does not.
 - To change: `EDID1440_PICK` and `EDID1440_MARK` in scripts/sprd_drm.py.
 
 ### edid1440-6: nothing changes in Android, the composer or Nano
@@ -868,7 +869,7 @@ Fifteen confirmed findings on test44 (HEAD 94adda4). The patch was edited with a
 - rr3-12: sdcard_speed_findings.md's item 3 has the per-package card groups (rr2-2), its Notes the rr2-5 cache (no entries or attributes, pages dropped at each open, direct I/O only for `dolphin/` and `hakux/`), and MTP's host is `android.process.media`; arcade44-1's FUSE line the same.
 - rr3-13: TODO has rr2-4's owner question as a (decide) item under Arcade and MAME layouts.
 - rr3-14: scrape44-10 and scrapewait-3 have Linux lines (the index fields and queue logic carried with NanoScrapePlan.h; a logind sleep inhibitor or `/sys/power/wake_lock` behind a nanoplat seam), and TODO an item.
-- rr3-15: TODO's refresh Phase 2 gives REFRESH_SHA256 as `2c721449...` (with EDID1440, build 44) and `f9a237f2...` as REFRESH_TABLE1440_SHA256 (EDID_1440=0).
+- rr3-15: TODO's refresh Phase 2 gives REFRESH_SHA256 as `6e1f349f...` (with EDID1440, build 44) and `f9a237f2...` as REFRESH_TABLE1440_SHA256 (EDID_1440=0).
 
 ### rr3-checks: what was checked here
 - `git apply --cached` of the edited patch on BASE gives exactly the edited tree (980 sections, 15 replaced).

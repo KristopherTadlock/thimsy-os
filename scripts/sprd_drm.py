@@ -145,7 +145,7 @@ TABLE1440_SHA256; RELEASE_SHA256[False] ffa6102f... without all_modes; neither
 has run on a Cube yet). Every other variant takes explicit arguments.
 EDID1440 (on in the build 44 test; THIMSY_DP_EDID1440=0, build.sh EDID_1440=0,
 turns it off) keeps the EDID's own 2560x1440 instead of the table's
-(RELEASE_SHA256[True] 807b35cb...; off, TABLE1440_SHA256 47ad1bd2..., build
+(RELEASE_SHA256[True] a26a8f82...; off, TABLE1440_SHA256 47ad1bd2..., build
 43's). It has not run on a Cube.
 REFRESH (off by default; THIMSY_DP_REFRESH=1, build.sh REFRESH_MODES=1) adds CEA
 1080p50 and 1080p100 for a monitor whose EDID lists them: a test module
@@ -162,8 +162,10 @@ MODULE_SHA256 = "4d60c3c021bdd779cd55502b73fbe849eb2e773f7b9671dbd843444d8ce5f93
 # 2560x1440), vendor_dlkm's with SYSTEM_IMG. False: the plain module (HPD, the IRQ guard, fix E and
 # fix F), recovery's (vendor_boot) and vendor_dlkm's without SYSTEM_IMG. Neither has run on a Cube
 # yet: fix F changes 15 words of each, EDID1440 64 more words of the first.
+# The first's pin changed on 2026-12-08 (was 807b35cb...): EDID1440's mark moved from type bit 0 to
+# bit 5, because the core pruned every mode with bit 0 (see EDID1440 below). REFRESH_SHA256 too.
 RELEASE_SHA256 = {
-    True: "807b35cb96f1264de0e036aaf24f5a7423cc9442027121f5abfa8465282ecf4e",
+    True: "a26a8f8229cbcd793eb754946ab34176a5a35e5c7dd874c4d28384ea67e62d9e",
     False: "ffa6102f671fc91bd6391e6752ab687a8ce2fc0b964ac7f214b348295f34730c",
 }
 # The release's all_modes module with EDID1440 off (build.sh EDID_1440=0): build 43's module, the
@@ -181,7 +183,7 @@ RELEASE_NOLOCK_SHA256 = {
 # REFRESH (1080p50 and 1080p100, refresh_matching_plan.md phase 2), fix F and EDID1440 included
 # (f9a237f2, REFRESH_TABLE1440_SHA256, with EDID_1440=0; 8d85f3fc without fix F either). It has not
 # run on a Cube.
-REFRESH_SHA256 = "2c72144952620437b621d250e7258ff83bd4edfc66706ab19d6b8468b413f83c"
+REFRESH_SHA256 = "6e1f349f4e55e5cdfa220eefd99007fa88abcc831ce2974ad59e491632934ec2"
 REFRESH_TABLE1440_SHA256 = "f9a237f27c6371f3d37b22282a9938f6224fa564586b2732e9b92f19639c00b0"
 TEXT_OFFSET = 0x30000   # .text in the module file
 NOP = 0xd503201f
@@ -1193,14 +1195,27 @@ REFRESH_WORDS = [
 #
 # - GET_MODES's "add it" (0x20364, every record whose gate opens) goes to EDID1440_PICK first. For
 #   the 2560x1440 record (x21 = 0x22890) with an EDID it walks the connector's list for that mode;
-#   if it finds one, it sets bit 0 of its type (DRM_MODE_TYPE_BUILTIN, which nothing in kernel 5.4
-#   sets) and its vrefresh, and skips the record. Anything else is added as before. DRM's merge of
-#   equal probed modes (drm_connector_list_update) keeps the bit: it copies the mode into a stale
-#   one, or ORs the types, or ORs them before it copies a preferred one.
+#   if it finds one, it sets bit 5 of its type (DRM_MODE_TYPE_USERDEF, 0x20) and its vrefresh, and
+#   skips the record. Anything else is added as before. DRM's merge of equal probed modes
+#   (drm_connector_list_update) keeps the bit: it copies the mode into a stale one, or ORs the
+#   types, or ORs them before it copies a preferred one.
 # - MODE_FILTER's "not in the table" (0x249dc, b 0x8dd8) goes to EDID1440_MARK: a mode with that
 #   bit, 2560x1440 and at most 297 MHz again, gets type 0x60 (driver and user-defined, as the
-#   table's 1440p; the bit is gone) and goes on to the link and width checks; any other is
-#   MODE_CLOCK_HIGH as before.
+#   table's 1440p) and goes on to the link and width checks; any other is MODE_CLOCK_HIGH as
+#   before.
+#
+# The mark must be a bit of DRM_MODE_TYPE_ALL (PREFERRED 0x8, USERDEF 0x20, DRIVER 0x40). The
+# first version marked with bit 0 (DRM_MODE_TYPE_BUILTIN), thinking nothing in kernel 5.4 sets it,
+# but the core never reaches mode_valid with it: drm_helper_probe_single_connector_modes ->
+# drm_mode_validate_driver -> drm_mode_validate_basic returns MODE_BAD for any mode whose type has
+# a bit outside TYPE_ALL (0x68), so the marked mode was pruned and the Dell had no 2560x1440 at
+# all (Dell logs, 2026-12-08; the host model had no such check). USERDEF is inside TYPE_ALL and is
+# a bit the final type 0x60 already has, so the mark needs no clearing. Caveat: a mode inferred
+# from the EDID's range descriptor (dp_dock_findings.md M-03) can carry USERDEF too; such a
+# 2560x1440 at 297 MHz or less and 59 to 61 Hz that is not in the table would also pass the mark.
+# That is tolerable: it is a 2560x1440 the Cube may drive, and the pick marks only the first mode
+# it finds. A field the core does not check (private_flags) would be cleaner, but its struct
+# offset is not verified, so USERDEF it is. Not run on a device yet.
 #
 # Caves: dpu_flip.1514 (0x20c60-0x20d1b, around its relocation at 0x20cb4, which stays and is
 # jumped over) and dpu_dpi_init.1513 (0x20b74-0x20bb3, between its readl alternative at 0x20b70 and
@@ -1257,7 +1272,7 @@ EDID1440_PICK = [
                0x710009ff,              # cmp  w15, #2
                0x540000c8,              # b.hi 0x20d0c             (not 59 to 61 Hz: next)
                0xb940358f,              # ldr  w15, [x12, #52]     (type)
-               0x320001ef,              # orr  w15, w15, #0x1      (the EDID's 1440p: BUILTIN)
+               0x321b01ef,              # orr  w15, w15, #0x20     (the EDID's 1440p: USERDEF, the mark)
                0xb900358f,              # str  w15, [x12, #52]
                0xb900b58d,              # str  w13, [x12, #180]    (vrefresh)
                0x17fffdba,              # b    0x203f0             (the next record; this one not added)
@@ -1271,7 +1286,7 @@ EDID1440_MARK = (0x20b74,
                   0x2a092108, 0x9107d149, 0x2a0b5108, 0xb9000128, 0x294a2269, 0xb9404e6a, 0xf940026b,
                   0x2a092108, 0x2a0a5108],
                  [0xb940366d,           # ldr  w13, [x19, #52]     (type)
-                  0x360001cd,           # tbz  w13, #0, 0x20bb0    (not GET_MODES's pick: drop it)
+                  0x362801cd,           # tbz  w13, #5, 0x20bb0    (not GET_MODES's pick: drop it)
                   0xb9403e6d,           # ldr  w13, [x19, #60]     (hdisplay)
                   0x712801bf,           # cmp  w13, #0xa00
                   0x54000161,           # b.ne 0x20bb0
@@ -1282,7 +1297,7 @@ EDID1440_MARK = (0x20b74,
                   0x72a0008d,           # movk w13, #0x4, lsl #16  (297000)
                   0x6b0d015f,           # cmp  w10, w13            (w10: the clock, kHz)
                   0x54000088,           # b.hi 0x20bb0
-                  0x52800c0d,           # mov  w13, #0x60          (driver and user-defined; BUILTIN gone)
+                  0x52800c0d,           # mov  w13, #0x60          (driver and user-defined, as the mark leaves it)
                   0xb900366d,           # str  w13, [x19, #52]
                   0x17ffa083,           # b    0x8db8              (the link and width checks)
                   0x17ffa08a])          # 0x20bb0: b 0x8dd8        (MODE_CLOCK_HIGH)

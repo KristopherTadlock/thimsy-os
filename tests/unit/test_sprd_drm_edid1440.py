@@ -20,6 +20,8 @@ from tests.unit import test_vendor_patches as vp
 sprd_drm = vp.sprd_drm
 HOOK, NOT_IN_TABLE = 0x20364, 0x249dc          # GET_MODES's "add it", MODE_FILTER's last word
 PICK, MARK = 0x20c60, 0x20b74
+MARK_BIT = 0x20                                 # DRM_MODE_TYPE_USERDEF, the pick's mark
+TYPE_ALL = 0x68                                 # DRM_MODE_TYPE_PREFERRED | USERDEF | DRIVER
 CAVES = [(0x20c60, 0x20cb4), (0x20cb8, 0x20d1c), (0x20b74, 0x20bb4)]
 RECORD_1440 = 0x22890                           # the table's fourth record
 LINK, CLOCK_HIGH, Y420_RECHECK = 0x8db8, 0x8dd8, 0x1f2c0
@@ -52,9 +54,9 @@ DISASSEMBLY = {
               "movk w15, #0x4, lsl #16", "cmp w13, w15", "b.hi 0x20d0c", "ldr w15, [x12, #92]",
               "mul w14, w14, w15", "mov w15, #0x3e8", "mul w13, w13, w15", "add w13, w13, w14, lsr #1",
               "udiv w13, w13, w14", "sub w15, w13, #0x3b", "cmp w15, #0x2", "b.hi 0x20d0c",
-              "ldr w15, [x12, #52]", "orr w15, w15, #0x1", "str w15, [x12, #52]", "str w13, [x12, #180]",
+              "ldr w15, [x12, #52]", "orr w15, w15, #0x20", "str w15, [x12, #52]", "str w13, [x12, #180]",
               "b 0x203f0", "ldr x12, [x12]", "b 0x20c78", "ldr x0, [x19]", "b 0x20368"],
-    0x20b74: ["ldr w13, [x19, #52]", "tbz w13, #0, 0x20bb0", "ldr w13, [x19, #60]", "cmp w13, #0xa00",
+    0x20b74: ["ldr w13, [x19, #52]", "tbz w13, #5, 0x20bb0", "ldr w13, [x19, #60]", "cmp w13, #0xa00",
               "b.ne 0x20bb0", "ldr w13, [x19, #80]", "cmp w13, #0x5a0", "b.ne 0x20bb0", "mov w13, #0x8828",
               "movk w13, #0x4, lsl #16", "cmp w10, w13", "b.hi 0x20bb0", "mov w13, #0x60",
               "str w13, [x19, #52]", "b 0x8db8", "b 0x8dd8"],
@@ -97,7 +99,7 @@ def listed(edid):
     return dtds + [[c, hd, hd + 8, hd + 16, ht, 0, vd, vd + 1, vd + 2, vt, 0, 0x5] for hd, vd, c, ht, vt in rest]
 
 
-def get_modes(out, modes, y420=True):
+def get_modes(out, modes, y420=True, bit=MARK_BIT):
     """GET_MODES of OUT from its hook on a connector whose EDID gave MODES (full timings; None: no EDID).
     Gives the records it added (hdisplay, vdisplay, vrefresh), the EDID's modes it marked (their timing
     and vrefresh), and the machine."""
@@ -118,9 +120,9 @@ def get_modes(out, modes, y420=True):
     assert {r: regs[r] for r in saved} == saved and regs["sp"] == rt.SP
     added = m.listed()[len(before):]
     assert regs["x19"] & 0xffffffff == len(before) + len(added)
-    for a in before:                                   # only the type's bit 0 and vrefresh change
-        assert m.load(a + 52, 4) & ~1 == 0x40
-    marked = [(m.timing(a), m.load(a + 180, 4)) for a in before if m.load(a + 52, 4) & 1]
+    for a in before:                                   # only the mark bit of the type and vrefresh change
+        assert m.load(a + 52, 4) & ~bit == 0x40
+    marked = [(m.timing(a), m.load(a + 180, 4)) for a in before if m.load(a + 52, 4) & bit]
     return [(m.load(a + 60, 4), m.load(a + 80, 4), m.load(a + 180, 4)) for a in added], marked, m
 
 
@@ -133,17 +135,27 @@ def mode_valid(out, m, a):
     return pc, m.load(a + 52, 4), m.load(a + 180, 4)
 
 
-def kept(out, modes, y420=True):
-    """The probe as DRM runs it: GET_MODES, then mode_valid's filter on every mode on the list
-    (equal modes are merged before it, which keeps the type's bit 0 either way). Gives the modes
-    MODE_FILTER keeps: (hdisplay, vdisplay, clock, htotal, type, vrefresh)."""
-    _, _, m = get_modes(out, modes, y420)
+def core_prunes(type_):
+    """drm_mode_validate_basic (kernel 5.4, reached from drm_helper_probe_single_connector_modes through
+    drm_mode_validate_driver before the driver's mode_valid): MODE_BAD for a type with a bit outside
+    DRM_MODE_TYPE_ALL, so the mode is pruned and mode_valid never sees it."""
+    return bool(type_ & ~TYPE_ALL)
+
+
+def kept(out, modes, y420=True, bit=MARK_BIT, core=True):
+    """The probe as DRM runs it: GET_MODES, the core's basic check (core=False leaves it out, as the
+    model did before 2026-12-08), then mode_valid's filter on every mode left on the list (equal modes
+    are merged before it, which keeps the type's mark either way). Gives the modes MODE_FILTER keeps:
+    (hdisplay, vdisplay, clock, htotal, type, vrefresh)."""
+    _, _, m = get_modes(out, modes, y420, bit)
     seen, got = [], []
     for a in m.listed():
         t = m.timing(a)
         if t in seen:
             continue
         seen.append(t)
+        if core and core_prunes(m.load(a + 52, 4)):
+            continue
         pc, type_, hz = mode_valid(out, m, a)
         if pc != CLOCK_HIGH:
             got.append((t[1], t[6], t[0], t[4], type_, hz))
@@ -298,22 +310,126 @@ class Edid1440(util.TestCase):
         _, marked, _ = get_modes(on, [fhd, CVT_RB_1440], y420=False)
         self.assertEqual([t for t, _ in marked], [CVT_RB_1440])
 
+    def legacy(self):
+        """The module with EDID1440's first version: the pick and the mark on type bit 0
+        (DRM_MODE_TYPE_BUILTIN, words 0x320001ef and 0x360001cd), which shipped as the module
+        807b35cb... and which the core's basic check prunes."""
+        out = bytearray(patched())
+        for addr, index, old in ((0x20cb8, 17, 0x320001ef), (0x20b74, 1, 0x360001cd)):
+            struct.pack_into("<I", out, sprd_drm.TEXT_OFFSET + addr + 4 * index, old)
+        return bytes(out)
+
+    def test_marker_words(self):
+        """The mark is USERDEF (0x20), a bit of DRM_MODE_TYPE_ALL, in both the pick and the mark check,
+        and the words are the ones an independent encoder gives (orr of one bit, tbz of one bit)."""
+        orr = 0x32000000 | ((32 - 5) % 32) << 16 | 15 << 5 | 15
+        tbz = 0x36000000 | (5 << 19) | (((0x20bb0 - 0x20b78) >> 2) << 5) | 13
+        self.assertEqual((orr, tbz), (0x321b01ef, 0x362801cd))
+        self.assertEqual(sprd_drm.EDID1440_PICK[1][2][17], orr)
+        self.assertEqual(sprd_drm.EDID1440_MARK[2][1], tbz)
+        self.assertTrue(MARK_BIT & TYPE_ALL == MARK_BIT)
+        self.assertEqual(a64.disassemble(0x20cd0, orr), "orr w15, w15, #0x20")
+        self.assertEqual(a64.disassemble(0x20b78, tbz), "tbz w13, #5, 0x20bb0")
+        # No word of the new code or the swaps sets or tests the bit 0 of a type.
+        self.assertNotIn(0x320001ef, [w for _, _, n in sprd_drm.EDID1440_PATCHES for w in n])
+        self.assertNotIn(0x360001cd, [w for _, _, n in sprd_drm.EDID1440_PATCHES for w in n])
+
+    def test_core_check_regression(self):
+        """The bug of 2026-12-08: with the mark on type bit 0 the core's drm_mode_validate_basic prunes
+        the picked mode, so the Dell and the H27S17 had no 2560x1440 at all (dmesg: mode_valid only for
+        1080p and 720p). Without the core step in the model the old words looked fine; with it they fail,
+        and the fixed words keep exactly one 2560x1440."""
+        old, new = self.legacy(), patched()
+        self.assertNotEqual(old, new)
+        self.assertTrue(core_prunes(0x41))
+        self.assertFalse(core_prunes(0x60))
+        self.assertFalse(core_prunes(0x68))
+        for edid in (listed(DELL), listed(rt.H27S17)):
+            only = lambda k: [x for x in k if x[:2] == (2560, 1440)]   # noqa: E731
+            self.assertEqual(only(kept(old, edid, bit=1, core=False)), [(2560, 1440, 241500, 2720, 0x60, 60)])
+            self.assertEqual(only(kept(old, edid, bit=1)), [])
+            self.assertEqual(only(kept(new, edid)), [(2560, 1440, 241500, 2720, 0x60, 60)])
+            # the 1080p and 720p modes are untouched either way
+            self.assertEqual([k for k in kept(old, edid, bit=1) if k[:2] != (2560, 1440)],
+                             [k for k in kept(new, edid) if k[:2] != (2560, 1440)])
+
+    def test_dell_shape(self):
+        """The Dell's EDID: two 2560x1440 detailed timings in the CTA block (241.5 MHz 59.95 Hz and
+        497.75 MHz 120 Hz) and three 3440x1440. Through the pick, the mark and the core's check the
+        probe keeps the 241.5 MHz mode only, and no 3440x1440, and nothing above 297 MHz."""
+        dtds = detailed(DELL)
+        self.assertEqual([t[0] for t in dtds if t[1] == 2560 and t[6] == 1440], [241500, 497750])
+        self.assertEqual(len([t for t in dtds if t[1] == 3440]), 3)
+        on = patched()
+        _, marked, _ = get_modes(on, listed(DELL))
+        self.assertEqual(marked, [(CVT_RB_1440, 60)])
+        got = kept(on, listed(DELL))
+        self.assertEqual([k for k in got if k[:2] == (2560, 1440)], [(2560, 1440, 241500, 2720, 0x60, 60)])
+        self.assertFalse([k for k in got if k[0] == 3440])
+        self.assertFalse([k for k in got if k[2] > 299008 and k[0] != 3840])
+        # the H27S17 (no 3440x1440 in its list) is the same for the 1440p
+        self.assertEqual([k for k in kept(on, listed(rt.H27S17)) if k[:2] == (2560, 1440)],
+                         [(2560, 1440, 241500, 2720, 0x60, 60)])
+
+    def test_inferred_mode(self):
+        """A mode from the EDID's range descriptor with USERDEF (type 0x60 on the list, as the caveat in
+        sprd_drm.py says) passes the core and the mark when it is a 2560x1440 at 297 MHz or less; the
+        pick still marks the first 2560x1440 it finds, and a 3440x1440 or 297+ MHz one is still dropped."""
+        on = patched()
+        fhd = [148500, 1920, 2008, 2052, 2200, 0, 1080, 1084, 1089, 1125, 0, 0x5]
+        for timing, want in ((CVT_RB_1440, LINK), ([297000] + CVT_RB_1440[1:], LINK),
+                             ([312250] + CVT_RB_1440[1:], CLOCK_HIGH),
+                             ([319750, 3440, 3488, 3520, 3600, 0, 1440, 1443, 1448, 1481, 0, 0x9], CLOCK_HIGH)):
+            m = rt.Machine(on)
+            a = m.new_mode()
+            for off, value in zip(range(56, 104, 4), timing):
+                m.store(a + off, 4, value)
+            m.store(a + 52, 4, 0x60)
+            m.store(a + 180, 4, 60)
+            self.assertFalse(core_prunes(0x60))
+            self.assertEqual(mode_valid(on, m, a)[0], want)
+        # The pick still marks the first 2560x1440 on the list.
+        _, marked, _ = get_modes(on, [fhd, CVT_RB_1440])
+        self.assertEqual([t for t, _ in marked], [CVT_RB_1440])
+
+    def test_table_fallback(self):
+        """An EDID with no 2560x1440 listing within reach: the table's 297 MHz record (type 0x60,
+        inside the core's TYPE_ALL) is added and kept when its gate opens, exactly one; with none
+        listed at all, none."""
+        on = patched()
+        fhd = [148500, 1920, 2008, 2052, 2200, 0, 1080, 1084, 1089, 1125, 0, 0x5]
+        cvt = [312250, 2560, 2752, 3024, 3504, 0, 1440, 1443, 1448, 1493, 0, 0x6]   # CVT 59.96 Hz, 312 MHz
+        got = [k for k in kept(on, [fhd, cvt]) if k[:2] == (2560, 1440)]
+        self.assertEqual(got, [(2560, 1440, 297000, 3346, 0x60, 60)])
+        self.assertEqual([k for k in kept(on, listed(rt.HISENSE)) if k[0] == 2560], [])
+        self.assertEqual([k for k in kept(on, None) if k[0] == 2560], [])
+        # the table's own timing with the marker off (EDID1440 = False) is the same record
+        off = patched(edid1440=False)
+        self.assertEqual([k for k in kept(off, [fhd, cvt]) if k[:2] == (2560, 1440)], got)
+
     def test_mode_valid(self):
-        """MODE_FILTER's new end: a mode with bit 0 of its type, 2560x1440 and at most 297 MHz goes on to
-        the link and width checks with type 0x60 (bit 0 gone, never preferred); without bit 0, or
+        """MODE_FILTER's new end: a mode with bit 5 (USERDEF) of its type, 2560x1440 and at most 297 MHz
+        goes on to the link and width checks with type 0x60 (never preferred); without that bit, or
         another size, or above 297 MHz, MODE_CLOCK_HIGH as before. Table modes are matched first."""
         on = patched()
         cases = [                                      # (timing, type in, where, type out)
-            (CVT_RB_1440, 0x41, LINK, 0x60),
-            (CVT_RB_1440, 0x49, LINK, 0x60),           # preferred too: no longer
+            (CVT_RB_1440, 0x60, LINK, 0x60),
+            (CVT_RB_1440, 0x68, LINK, 0x60),           # preferred too: no longer
             (CVT_RB_1440, 0x40, CLOCK_HIGH, 0x40),
-            (CVT_RB_1440[:1] + [2562] + CVT_RB_1440[2:], 0x41, CLOCK_HIGH, 0x41),
-            (CVT_RB_1440[:6] + [1442] + CVT_RB_1440[7:], 0x41, CLOCK_HIGH, 0x41),
-            ([297001] + CVT_RB_1440[1:], 0x41, CLOCK_HIGH, 0x41),
-            ([297000] + CVT_RB_1440[1:], 0x41, LINK, 0x60),
-            (TABLE_1440, 0x41, Y420_RECHECK, 0x60),    # the table's record matches first
+            (CVT_RB_1440, 0x41, CLOCK_HIGH, 0x41),     # the old bit 0 is no mark
+            (CVT_RB_1440[:1] + [2562] + CVT_RB_1440[2:], 0x60, CLOCK_HIGH, 0x60),
+            (CVT_RB_1440[:6] + [1442] + CVT_RB_1440[7:], 0x60, CLOCK_HIGH, 0x60),
+            ([297001] + CVT_RB_1440[1:], 0x60, CLOCK_HIGH, 0x60),
+            ([297000] + CVT_RB_1440[1:], 0x60, LINK, 0x60),
+            ([319750, 3440, 3488, 3520, 3600, 0, 1440, 1443, 1448, 1481, 0, 0x9], 0x60, CLOCK_HIGH, 0x60),
+            ([297000, 3840, 4016, 4104, 4500, 0, 2160, 2168, 2178, 2250, 0, 0x5], 0x60, CLOCK_HIGH, 0x60),
+            ([497750] + CVT_RB_1440[1:], 0x60, CLOCK_HIGH, 0x60),
+            (TABLE_1440, 0x60, Y420_RECHECK, 0x60),    # the table's record matches first
             (TABLE_1440, 0x40, Y420_RECHECK, 0x60),
         ]
+        # A mode DRM infers from the EDID's range descriptor can carry USERDEF too (dp_dock_findings.md
+        # M-03); a 2560x1440 of it at 297 MHz or less is let through like the pick's, the caveat the
+        # code comment names. Its type was 0x60 already; the mark changes nothing.
         for timing, type_in, where, type_out in cases:
             with self.subTest(timing=timing, type_in=type_in):
                 m = rt.Machine(on)
@@ -330,7 +446,7 @@ class Edid1440(util.TestCase):
         a = m.new_mode()
         for o, value in zip(range(56, 104, 4), CVT_RB_1440):
             m.store(a + o, 4, value)
-        m.store(a + 52, 4, 0x41)
+        m.store(a + 52, 4, 0x60)
         self.assertEqual(mode_valid(off, m, a)[0], CLOCK_HIGH)
 
     def test_release_and_build_switch(self):
@@ -425,7 +541,7 @@ class Edid1440(util.TestCase):
         self.assertEqual(hashlib.sha256(ko).hexdigest(), sprd_drm.MODULE_SHA256)
         h = lambda **kw: hashlib.sha256(sprd_drm.patch_module(ko, **kw)).hexdigest()   # noqa: E731
         self.assertEqual(h(all_modes=True), sprd_drm.RELEASE_SHA256[True])
-        self.assertEqual(sprd_drm.RELEASE_SHA256[True], "807b35cb96f1264de0e036aaf24f5a7423cc9442027121f5abfa8465282ecf4e")
+        self.assertEqual(sprd_drm.RELEASE_SHA256[True], "a26a8f8229cbcd793eb754946ab34176a5a35e5c7dd874c4d28384ea67e62d9e")
         self.assertEqual(h(all_modes=True, edid1440=False), sprd_drm.TABLE1440_SHA256)
         self.assertEqual(sprd_drm.TABLE1440_SHA256, "47ad1bd2a3b43483278be1da1edb7075824f5470976b734b797eb51494efc20e")
         self.assertEqual(h(all_modes=True, refresh=True), sprd_drm.REFRESH_SHA256)
