@@ -264,6 +264,16 @@ the same way, the log names what holds it, and the rest of the sleep runs once n
 nor any module holds it. Modules also add steps of their own to the sleep and the wake, at a rank
 between the steps above; the doze runs none of them, the sleep after a doze runs them all.
 
+**Bluetooth (the `BtSleep` module, BT-AGENT; written, uncompiled).** When Bluetooth runs (device.json
+has it, `persist.thimsy.bluetooth.enabled` is `1` and `/run/bluetoothd.pid` names a live
+`bluetoothd`), the controller is powered off before the suspend, right after Wi-Fi stops (rank 350:
+`bluetoothctl power off`, waited for at most 900 ms), as Android's stack turns it off for a suspend.
+After the wake, right after Wi-Fi (rank 450), and only when it was powered off: with the pairing
+agent running (`sys.thimsy.btagent.ready=1`) the session writes `sys.thimsy.bt.resume`, and the agent
+powers the controller on and connects the paired, trusted input devices again (bounded; `bluetooth.md`);
+without the agent it starts `bluetoothctl power on` and does not wait. With Bluetooth off the module
+starts nothing. The doze runs no module step, so Bluetooth stays on through a scrape.
+
 ### Drives
 
 The session hears of block devices from kernel uevents. `D10cards` (a deferred service) re-sends
@@ -387,11 +397,13 @@ so they agree. Each is written by one module only.
 |---|---|---|---|
 | `sys.thimsy.safe_mode` | SESSION-SYS's `SafeMode` module, at boot, from `persist.thimsy.safe_mode_next` (which it then clears, so safe mode lasts one boot) | SHADER-PKG's `ShaderPreload` module (adds no `LD_PRELOAD` while it is `1`); EMU-DEFS' `NanoEmuDefs` (skips user definition folders and port definitions while it is `1`) | `1` for a one-boot safe mode; unset otherwise. |
 | `sys.thimsy.dock.idle` | DOZE's `Doze` module | PADD-ACTIONS' dock wake (thimsy-padd publishes pad activity, rate-limited, only while it is `1`) | `1` while the device is docked and idle (DOZE's docked doze: docked, on outside power, a sleep turned into a doze that a pad press wakes); unset otherwise. DOZE writes the exact rule. |
+| `sys.thimsy.bt.resume` | BT-AGENT's `BtSleep` module, after a wake that follows a sleep it powered Bluetooth off for | `thimsy-btagent` (`bluetooth.md`) | A number that changes at each such wake (the session's clock in ms): power the controller on and reconnect the trusted input devices. |
+| `sys.thimsy.btagent.ready` | `thimsy-btagent` (not a module) | `BtSleep`; Nano's Linux Network | `1` while the pairing agent is BlueZ's default agent. |
 | a game's `ALSA_CARD` | AUDIO-ROUTE's `AudioCard` module, as a game-environment contribution | the game (ALSA's `default`) | From SESSION-LAUNCH on (the session forks every game) this module contribution is the game's one source of `ALSA_CARD`, and Nano's launcher does not set it; the session's own code puts no `ALSA_CARD` in a game's environment. Until then a game Nano starts inherits Nano's `ALSA_CARD` (Sound card, above). Nano's own `ALSA_CARD` stays the session's choice (Sound card, above) unless `AudioCard` also contributes to Nano's environment. |
 
 The plan names the modules of each package (`linux-catchup-plan-v2.json`, the ownedPaths under
-`src/modules/`). This step adds the registry and no module: with none, the session behaves exactly
-as before.
+`src/modules/`). REG-SESSION added the registry and no module: with none, the session behaves exactly
+as before. Modules so far: `BtSleep` (BT-AGENT; Sleep, above).
 
 ## Files
 
