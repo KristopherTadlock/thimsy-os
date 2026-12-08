@@ -1,0 +1,37 @@
+# Network shares (SHARES, FEATURE-GAPS N-1; DECISIONS.md CU-SHARES): the kernel's
+# SMB and NFS clients, which thimsy-session's Shares module mounts at
+# /mnt/shares/<name> (linux/docs/session.md, "Network shares"). Built in, so
+# no module has to be found and loaded before a share mounts; the critical ones
+# are kernel-critical.d/shares.conf.
+# SPDX-License-Identifier: MIT
+CONFIG_NETWORK_FILESYSTEMS=y
+
+# SMB 3 and 2.1 (cifs). SMB 1 and the insecure 2.0 dialect stay out: the
+# module asks for 3, then 2.1.
+CONFIG_CIFS=y
+# CONFIG_CIFS_ALLOW_INSECURE_LEGACY is not set
+# The SMB client's signing and encryption: SMB 3's AES-CMAC signing, AES-GCM
+# and AES-CCM sealing, SHA-512 for 3.1.1's preauthentication, and the NTLM
+# hashes (HMAC-MD5). CIFS selects these; stated so a change on ROCKNIX's side
+# cannot turn one into a module the image does not load.
+CONFIG_CRYPTO_AES=y
+CONFIG_CRYPTO_CMAC=y
+CONFIG_CRYPTO_GCM=y
+CONFIG_CRYPTO_CCM=y
+CONFIG_CRYPTO_ECB=y
+CONFIG_CRYPTO_HMAC=y
+CONFIG_CRYPTO_MD5=y
+CONFIG_CRYPTO_SHA256=y
+CONFIG_CRYPTO_SHA512=y
+# The Cortex-A55's crypto extensions for AES and GHASH (speed only; not
+# critical).
+CONFIG_CRYPTO_AES_ARM64_CE=y
+CONFIG_CRYPTO_AES_ARM64_CE_CCM=y
+CONFIG_CRYPTO_GHASH_ARM64_CE=y
+
+# NFS 3 (as Android's libnfs) and 4.1. No rpc.statd on the image: the module
+# mounts version 3 with nolock.
+CONFIG_NFS_FS=y
+CONFIG_NFS_V3=y
+CONFIG_NFS_V4=y
+CONFIG_NFS_V4_1=y

@@ -865,5 +865,82 @@ class ModuleRegistry(SessionCase):
         self.assertIsNone(self.proc.poll())
 
 
+# --- network shares (SHARES) ------------------------------------------------------------------------
+
+SHARE_PASS_HEX = "70772c31"   # "pw,1": Linux keeps a share's password as hex (ShareSecrets.cpp)
+SMB_OPTS = ("vers=3,ip=192.168.1.10,port=445,uid=1000,forceuid,gid=1000,forcegid,file_mode=0664,"
+            "dir_mode=0775,iocharset=utf8,username=kris,password=<redacted>")
+
+
+def share_persist(enabled: str) -> str:
+    """A persist file holding share 1, sorted as libthimsy's store writes it."""
+    keys = {
+        "persist.gammaos.share.1.enabled": enabled,
+        "persist.gammaos.share.1.host": "192.168.1.10",
+        "persist.gammaos.share.1.name": "NAS",
+        "persist.gammaos.share.1.pass": SHARE_PASS_HEX,
+        "persist.gammaos.share.1.path": "media",
+        "persist.gammaos.share.1.type": "smb",
+        "persist.gammaos.share.1.user": "kris",
+    }
+    return "".join("%s=%s\n" % (k, keys[k]) for k in sorted(keys))
+
+
+class NetworkShares(SessionCase):
+    """System Settings > Network Shares (FEATURE-GAPS N-1, DECISIONS.md CU-SHARES): the Shares module
+    mounts an enabled SMB share with the fake hardware's mount (the password redacted; on a device,
+    mount(2) from a child), under the root's /mnt/shares, and takes it down when Nano switches it off.
+    No error is published while it works."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.write("/storage/.config/thimsy/persist.props", share_persist("1"), 0o600)
+
+    def set_persist_text(self, text: str) -> None:
+        d = self.r.p("/storage/.config/thimsy")
+        tmp = os.path.join(d, ".persist.props.test")
+        with open(tmp, "w") as f:
+            f.write(text)
+        os.chmod(tmp, 0o600)
+        os.rename(tmp, os.path.join(d, "persist.props"))
+
+    def test_a_share_is_mounted_and_taken_down(self):
+        target = self.r.p("/mnt/shares/NAS")
+        want = "mount -t cifs -o %s //192.168.1.10/media %s" % (SMB_OPTS, target)
+        wait_for(lambda: want in self.commands(), what="the share's mount")
+        self.assertNotIn("pw,1", self.r.read("/commands.log"))
+        self.assertNotIn("pw,,1", self.r.read("/commands.log"))
+        self.assertTrue(os.path.isdir(target))
+        wait_for(lambda: "share 1 mounted" in self.log(), what="the module's log")
+        self.assertEqual(self.prop("sys.gammaos.share.1.error"), "")
+        self.assertIn("SMB 3 //192.168.1.10/media mounted at /mnt/shares/NAS",
+                      self.r.read("/run/thimsy/log/shares.log"))
+
+        self.set_persist_text(share_persist("0"))
+        wait_for(lambda: "umount -l " + target in self.commands(), what="the share taken down")
+        self.assertFalse(os.path.exists(target))
+        self.assertEqual(self.prop("sys.gammaos.share.1.error"), "")
+        self.assertIsNone(self.proc.poll())
+
+
+class NetworkShareRefused(SessionCase):
+    """A server that refuses the sign-in (the fake mount exits with EACCES, 13): Nano's list reads
+    "signin" from sys.gammaos.share.1.error, and SMB 2.1 is not tried (only a protocol answer moves
+    on to it)."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.write("/storage/.config/thimsy/persist.props", share_persist("1"), 0o600)
+        r.tool("mount", TOOL + 'case "$*" in *"-t cifs"*) exit 13 ;; esac\n')
+
+    def test_the_error_is_published(self):
+        wait_for(lambda: self.prop("sys.gammaos.share.1.error") == "signin", what="the sign-in error")
+        cifs = [c for c in self.commands() if c.startswith("mount -t cifs")]
+        self.assertEqual(len(cifs), 1)
+        self.assertTrue(cifs[0].startswith("mount -t cifs -o vers=3,"), cifs[0])
+        self.assertFalse(os.path.exists(self.r.p("/mnt/shares/NAS")))
+        self.assertIn("not mounted: signin", self.log())
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
