@@ -7,7 +7,9 @@ config BR2_PACKAGE_THIMSY_SESSION
 	help
 	  Starts and supervises Nano; drives, hotplug, power and
 	  volume keys, sleep, the quit hotkey and the deferred start
-	  of services (IMPLEMENTATION.md F.1). MIT.
+	  of services (IMPLEMENTATION.md F.1). Session features are
+	  modules built in from src/modules/ (session.md, Modules).
+	  MIT.
 
 	  SSH has no option here: D50ssh (board/common/rootfs-overlay)
 	  decides by ro.thimsy.build.type. Dev images start dropbear

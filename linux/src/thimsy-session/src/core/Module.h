@@ -1,0 +1,350 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Thimsy OS contributors
+//
+// Session modules: how a session feature joins thimsy-session without editing Session.cpp
+// (linux/docs/session.md, "Modules"; DECISIONS.md CU-REG-SESSION). A module is one file pair,
+// src/modules/<Name>.h and .cpp, that defines
+//
+//     std::unique_ptr<Module> make<Name>Module();
+//
+// in namespace thimsy::session. The build finds src/modules/*.cpp by wildcard (the Makefile and
+// CMakeLists.txt write the list into modules.inc; src/modules/ModuleList.cpp turns it into
+// makeModules()), so adding a module adds files and edits nothing else. Its tests are
+// tests/<name>_test.cpp, found the same way.
+//
+// A module declares what it wants (Declarations) once, before it starts:
+//   - request verbs, by prefix ("perf:", "launch", "reboot:safe"): requests the built-in verbs refuse
+//     go to the module whose prefix matches (core/Requests.h, VerbTable);
+//   - uevent subsystems ("drm", "power_supply", "extcon", "udc" ...): the netlink filter lets them
+//     through (io/Netlink.h) and the host hands them to the modules that asked;
+//   - store keys to watch: a key, or a prefix ending in '.' or '*'. persist.* keys are seen through
+//     an inotify watch on the persist file's directory, which the session adds only when a module
+//     watches one; other keys through the run directory the session watches anyway. A module hears
+//     of a value change (not of a write of the same value); a removed key reads "";
+//   - sleep steps, before the suspend or after the wake, at a rank (core/SleepPlan.h).
+// At run time a module can also set timers (deadlines the session's epoll loop waits for: nothing
+// runs per frame, and a module without a timer adds no wake-up), contribute to Nano's environment
+// and to a game's environment, and hold a doze (a sleep then turns the screen off and waits, as for
+// the scraper: W37-screen-3 generalised).
+//
+// Every call into a module happens on the session's one thread, from the epoll loop, so a module
+// must not block: a step that waits (a sleep step, a tool it runs) keeps it under a second and says
+// so. A module that throws is logged and keeps running; a module whose start() fails or throws is
+// left out until the session starts again. Modules run in name order (the generated list is sorted),
+// which is also the order of their environment contributions: a later module's value for a name
+// replaces an earlier one's.
+//
+// Pure (the host only calls the Services interface), so tests/module_host_test.cpp drives a fake
+// module with a fake clock and a temporary store.
+#pragma once
+
+#include <sys/types.h>
+
+#include <functional>
+#include <map>
+#include <memory>
+#include <set>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "core/Requests.h"
+#include "core/SleepPlan.h"
+#include "core/Types.h"
+#include "io/Proc.h"
+#include "io/Sysfs.h"
+#include "thimsy/config.h"
+#include "thimsy/json.h"
+#include "thimsy/uevent.h"
+
+namespace thimsy {
+namespace session {
+
+// ---- Environment -------------------------------------------------------------------------------
+
+// A shell variable name: [A-Za-z_][A-Za-z0-9_]*.
+bool isEnvName(std::string_view name);
+
+// NAME=VALUE entries for a program's environment, in the order names were first set.
+class Env {
+ public:
+    // False (nothing changes) for a bad name or a value with a NUL or a newline. Replaces an
+    // existing value in place.
+    bool set(const std::string& name, const std::string& value);
+    // For list variables (LD_PRELOAD, PATH): value after the current one, joined by sep, or the
+    // value alone when the variable is unset or empty.
+    bool append(const std::string& name, const std::string& value, char sep = ':');
+    // value before the current one, joined by sep.
+    bool prepend(const std::string& name, const std::string& value, char sep = ':');
+    void unset(const std::string& name);
+    bool has(const std::string& name) const;
+    std::string get(const std::string& name) const;   // "" when unset
+    // A "NAME=VALUE" string (gpu.json's form, GpuEnv.h); false when malformed.
+    bool setEntry(const std::string& entry);
+    std::vector<std::string> entries() const;
+    size_t size() const { return vars_.size(); }
+
+ private:
+    std::vector<std::pair<std::string, std::string>> vars_;
+};
+
+// The game a launch starts, for game-environment contributions. SESSION-LAUNCH's Launch module
+// fills it from /run/thimsy/launch.json (overlay.md 4.2).
+struct GameInfo {
+    std::string definition;   // the emulator definition's id (NanoEmuDefs), e.g. "retroarch"
+    std::string kind;         // retroarch, standalone, port or app
+    std::string abi;          // the game program's ABI: "aarch64" or "armhf"; "" when unknown
+    std::string hook;         // the definition's hook mode: "on" (also when it names none) or "off"
+    std::string display;      // "kms" (v1) or "wayland"
+    std::map<std::string, std::string> extra;   // launch.json's other string fields, by name
+};
+
+// ---- What a module declares ----------------------------------------------------------------------
+
+struct Declarations {
+    struct SleepHook {
+        SleepPhase phase;
+        int rank;
+        std::string id;
+    };
+
+    Declarations& verb(std::string prefix) {
+        verbs.push_back(std::move(prefix));
+        return *this;
+    }
+    Declarations& uevents(std::string subsystem) {
+        subsystems.push_back(std::move(subsystem));
+        return *this;
+    }
+    // A key, or a prefix ending in '.' or '*' (the '*' is dropped).
+    Declarations& watch(std::string keyOrPrefix) {
+        keys.push_back(std::move(keyOrPrefix));
+        return *this;
+    }
+    // id names the step in the log and in onSleepStep.
+    Declarations& sleepStep(SleepPhase phase, int rank, std::string id) {
+        sleepSteps.push_back(SleepHook{phase, rank, std::move(id)});
+        return *this;
+    }
+
+    std::vector<std::string> verbs;
+    std::vector<std::string> subsystems;
+    std::vector<std::string> keys;
+    std::vector<SleepHook> sleepSteps;
+};
+
+// True when a watch pattern (a key, or a prefix ending in '.' or '*') covers key.
+bool keyPatternMatches(std::string_view pattern, std::string_view key);
+
+// ---- What the session gives the modules --------------------------------------------------------
+
+// The session's side, implemented by Session.cpp (and by a fake in the tests).
+class Services {
+ public:
+    using ExitFn = std::function<void(pid_t pid, int waitStatus)>;
+    virtual ~Services() = default;
+
+    virtual ConfigStore& store() = 0;
+    // CLOCK_MONOTONIC in ms (Types.h); the tests' fake clock.
+    virtual Ms now() const = 0;
+    // Reads under the session's root (--root with --fake-hw): sysfs().path("/sys/...").
+    virtual const Sysfs& sysfs() const = 0;
+    virtual bool fakeHw() const = 0;
+    // /usr/share/thimsy/device.json, parsed once at start (a null Value when missing).
+    virtual const json::Value& device() const = 0;
+    // The family (/run/thimsy/family, ro.thimsy.family); "" when unknown.
+    virtual const std::string& family() const = 0;
+    // A program's path: --tooldir's copy when there is one, else under the root.
+    virtual std::string tool(const std::string& nameOrPath) const = 0;
+    // Starts a program (io/Proc.h) with THIMSY_ROOT and THIMSY_TOOLDIR added as for every child;
+    // onExit runs on the loop when the session reaps it. -1 when it could not start.
+    virtual pid_t spawn(SpawnSpec spec, ExitFn onExit) = 0;
+    virtual void log(const std::string& msg) = 0;
+    virtual void kmsg(const std::string& msg) = 0;
+    // Runs a request body as if Nano had sent it ("sleep", "poweroff", "brightness:40", a module
+    // verb), unanswered. Bad bodies are logged.
+    virtual void request(const std::string& body) = 0;
+    // Answers a request a module took with "" (deferred): result is "ok" or "error:<why>".
+    virtual void answer(const Request& r, const std::string& result) = 0;
+    // The running game's process group (sys.thimsy.game.pid), 0 for none.
+    virtual int gamePgid() const = 0;
+    virtual bool nanoRunning() const = 0;
+    // A module's doze reason ended (or began): the session ends a doze no one holds any more.
+    virtual void dozeReasonsChanged() = 0;
+    // The environment a game gets from the session: the GPU pack's environment, then every
+    // module's gameEnvironment contribution. SESSION-LAUNCH adds overlay.md 4.2's own variables.
+    virtual Env gameEnvironment(const GameInfo& game) = 0;
+};
+
+class ModuleHost;
+
+// One module's handle on the session. The host makes one per module; it stays valid while the
+// session runs.
+class Context {
+ public:
+    const std::string& module() const { return name_; }
+
+    ConfigStore& store();
+    Ms now() const;
+    const Sysfs& sysfs() const;
+    // root + abs, for files the module opens itself.
+    std::string path(const std::string& abs) const { return sysfs().path(abs); }
+    bool fakeHw() const;
+    const json::Value& device() const;
+    const std::string& family() const;
+    std::string tool(const std::string& nameOrPath) const;
+    pid_t spawn(SpawnSpec spec, Services::ExitFn onExit = nullptr);
+    // The session's log, as "<Module>: msg".
+    void log(const std::string& msg);
+    void kmsg(const std::string& msg);
+    void request(const std::string& body);
+    void answer(const Request& r, const std::string& result);
+    int gamePgid() const;
+    bool nanoRunning() const;
+    Env gameEnvironment(const GameInfo& game);
+
+    // Timers: onTimer(id) once the clock reaches at. Setting an id again moves it.
+    void setTimer(int id, Ms at);
+    void setTimerIn(int id, Ms delay) { setTimer(id, now() + delay); }
+    void cancelTimer(int id);
+    bool timerSet(int id) const;
+
+    // Call when dozeReason() changes, so the session can end a doze nobody holds.
+    void dozeReasonChanged();
+
+ private:
+    friend class ModuleHost;
+    Context(ModuleHost* host, size_t index, std::string name)
+        : host_(host), index_(index), name_(std::move(name)) {}
+    Services& services() const;
+
+    ModuleHost* host_;
+    size_t index_;
+    std::string name_;
+};
+
+// ---- A module ----------------------------------------------------------------------------------
+
+class Module {
+ public:
+    virtual ~Module() = default;
+
+    // Its name: the file pair's name ("Perf" for src/modules/Perf.cpp). Unique.
+    virtual const char* name() const = 0;
+
+    // What it wants (above). Called once, before start.
+    virtual void declare(Declarations&) {}
+    // Reads its state, starts what it runs. False: the module is left out (logged).
+    virtual bool start(Context&) { return true; }
+    // The session is stopping (SIGTERM): stop what it started. Called in reverse name order.
+    virtual void stop(Context&) {}
+
+    // A request for one of its verbs (Request::name, Request::arg). Returns "ok", "error:<why>",
+    // or "" to answer later with Context::answer.
+    virtual std::string onRequest(Context&, const Request&) { return "error:not handled"; }
+    // A uevent of a subsystem it declared.
+    virtual void onUevent(Context&, const Uevent&) {}
+    // A watched key's value changed ("" when removed).
+    virtual void onKeyChanged(Context&, const std::string& /*key*/, const std::string& /*value*/) {}
+    // A timer it set came due.
+    virtual void onTimer(Context&, int /*id*/) {}
+
+    // Adds to the environment of each Nano the session starts (after the GPU pack's environment
+    // and the session's ALSA_CARD, which a contribution of the same name replaces).
+    virtual void nanoEnvironment(Context&, Env&) {}
+    // Adds to the environment of a game (Services::gameEnvironment).
+    virtual void gameEnvironment(Context&, const GameInfo&, Env&) {}
+
+    // One of its declared sleep steps runs. Keep it short: the device waits.
+    virtual void onSleepStep(Context&, SleepPhase, const std::string& /*id*/) {}
+    // Non-empty while a sleep should be a doze instead (the screen off, the device up), e.g. "an MTP
+    // copy runs". Read when a sleep is asked for and while dozing (after dozeReasonChanged).
+    virtual std::string dozeReason(Context&) { return {}; }
+};
+
+// Every module the build found (src/modules/*.cpp through the generated modules.inc), by name.
+std::vector<std::unique_ptr<Module>> makeModules();
+
+// ---- The host ----------------------------------------------------------------------------------
+
+// Holds the modules and routes the session's events to them. Session.cpp owns one.
+class ModuleHost {
+ public:
+    ModuleHost() = default;
+    explicit ModuleHost(std::vector<std::unique_ptr<Module>> modules);
+    ~ModuleHost();
+    ModuleHost(const ModuleHost&) = delete;
+    ModuleHost& operator=(const ModuleHost&) = delete;
+
+    // Sorts the modules by name (a second module of one name is left out), reads their
+    // declarations, claims their verbs (a refused verb is logged; the module still runs), notes the
+    // current value of every watched key, then starts each.
+    void start(Services& services);
+    // Stops the running modules, in reverse order. Their timers go.
+    void stop();
+
+    // The modules that run, by name.
+    std::vector<std::string> names() const;
+    const VerbTable& verbs() const { return verbs_; }
+    // Every subsystem a running module declared.
+    std::set<std::string> subsystems() const;
+    // True when a running module watches a persist.* key or prefix.
+    bool watchesPersistKeys() const;
+
+    // A Verb::Module request: the owner's answer, "" when it answers later.
+    std::string request(const Request& r);
+    void uevent(const Uevent& ev);
+    // A key's file in the run directory changed (any key; unwatched ones cost a lookup).
+    void keyChanged(const std::string& key);
+    // The persist file changed: every watched persist.* key is compared with its last value.
+    void persistChanged();
+    // Runs the timers that are due at services.now().
+    void tick();
+    // The earliest timer, or kNever.
+    Ms nextDeadline() const;
+
+    void nanoEnvironment(Env& env);
+    void gameEnvironment(const GameInfo& game, Env& env);
+
+    // The running modules' sleep steps (SleepContext::moduleSteps).
+    std::vector<ModuleStep> sleepSteps() const;
+    // StepKind::Module: runs ModuleStep::hook.
+    void runSleepStep(int hook);
+    // "<Module>: <reason>" for the first module holding a doze, or "".
+    std::string dozeReason();
+
+ private:
+    friend class Context;
+    struct Entry {
+        std::unique_ptr<Module> module;
+        std::string name;
+        Declarations decl;
+        bool running = false;
+        std::unique_ptr<Context> ctx;
+    };
+    struct Hook {
+        size_t entry;
+        SleepPhase phase;
+        int rank;
+        std::string id;
+    };
+
+    // Runs f() for a running module, logging what it throws. False when it is not running or threw.
+    template <class F>
+    bool call(size_t i, const char* what, F&& f);
+    // Compares a watched key's value with the last one seen, and tells the modules that watch it.
+    void check(const std::string& key, const std::string& value);
+    bool watched(const std::string& key) const;
+
+    Services* services_ = nullptr;
+    std::vector<Entry> entries_;
+    std::vector<Hook> hooks_;
+    VerbTable verbs_;                                // owner: the index in entries_
+    std::map<std::pair<size_t, int>, Ms> timers_;    // (entry, id) -> when
+    std::map<std::string, std::string> seen_;        // watched key -> its last value
+    bool stopped_ = false;
+};
+
+}  // namespace session
+}  // namespace thimsy

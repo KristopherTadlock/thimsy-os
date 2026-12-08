@@ -25,6 +25,7 @@
 #include "core/AudioRoute.h"
 #include "core/GpuEnv.h"
 #include "core/KeyMachine.h"
+#include "core/Module.h"
 #include "core/NanoJail.h"
 #include "core/Requests.h"
 #include "core/SleepPlan.h"
@@ -109,32 +110,48 @@ Ownership ownershipFor(NanoAccess a) {
     return Ownership::NeedsDecision;
 }
 
-class Session {
+// The session is also what its modules see of it (core/Module.h, Services).
+class Session : public Services {
  public:
     explicit Session(const Options& o)
-        : opts_(o), sysfs_(o.root), evdev_(sysfs_, o.fakeHw) {
+        : opts_(o), sysfs_(o.root), evdev_(sysfs_, o.fakeHw), modules_(makeModules()) {
         PolicyConfig pc;
         pc.mediaRwDir = "/mnt/media_rw";
         pc.nanoRunsAsNano = kNanoRunsAsNano;
         vols_ = VolumeManager(pc);
     }
-    ~Session();
+    ~Session() override;
 
     bool init();
     int loop();
 
+    // Services, for the modules.
+    ConfigStore& store() override { return *store_; }
+    Ms now() const override { return monoNow(); }
+    const Sysfs& sysfs() const override { return sysfs_; }
+    bool fakeHw() const override { return opts_.fakeHw; }
+    const json::Value& device() const override { return device_; }
+    const std::string& family() const override { return family_; }
+    std::string tool(const std::string& nameOrPath) const override;
+    pid_t spawn(SpawnSpec spec, ExitFn onExit) override;
+    void log(const std::string& msg) override;
+    void kmsg(const std::string& msg) override;
+    void request(const std::string& body) override;
+    void answer(const Request& r, const std::string& result) override;
+    int gamePgid() const override;
+    bool nanoRunning() const override { return sup_.nanoRunning(); }
+    void dozeReasonsChanged() override;
+    Env gameEnvironment(const GameInfo& game) override;
+
  private:
-    enum class Role { Nano, Padd, Scrape, Fsck, Deferred, Tool };
+    enum class Role { Nano, Padd, Scrape, Fsck, Deferred, Tool, Module };
     struct Child {
         Role role;
         int job;
     };
 
     std::string P(const std::string& abs) const { return opts_.root + abs; }
-    std::string tool(const std::string& nameOrPath) const;
     std::vector<std::string> childEnv() const;
-    void log(const std::string& msg);
-    void kmsg(const std::string& msg);
 
     void loadDeviceFacts();
     void loadGpuEnv();
@@ -158,20 +175,24 @@ class Session {
     void handleUevent(const Uevent& ev);
     void handleBlock(const std::string& name, const Uevent* ev);
     void onPropChanged(const std::string& key);
-    void handleRequest(const Request& r, bool answer);
+    void handleRequest(const Request& r, bool wantsAnswer);
     void reap();
     void onSignal();
     void tick();
 
     int gamePid() const;
-    int gamePgid() const;
     void gameEnded(Ms now);
     void clearAppState(const char* why);
+    std::vector<std::string> nanoEnvironment();
+    void startModules();
+    void watchPersistFile();
     void doSleep();
+    std::string dozeHeldBy();
     SleepContext sleepContext();
     void runSleep(const SleepPlan& plan);
     void wakeFromDoze();
     void finishDoze();
+    void finishDozeIfFree();
     void execStep(const Step& s);
     void stepVolume(int dir);
     std::string setBrightness(int percent);
@@ -226,6 +247,13 @@ class Session {
     bool dozing_ = false;
     Ms dozeAt_ = 0;                 // when the doze began
     std::vector<Step> dozeWake_;    // the doze's wake, for the power key
+
+    // Session modules (core/Module.h; src/modules/). Declared last: built after evdev_, destroyed
+    // first.
+    json::Value device_;                    // device.json, for the modules
+    int persistWd_ = -1;                    // the persist file's directory, watched only for modules
+    std::map<pid_t, ExitFn> moduleExits_;   // the modules' children
+    ModuleHost modules_;
 };
 
 Session::~Session() {
@@ -279,13 +307,84 @@ pid_t Session::spawnChild(SpawnSpec spec, Role role, int job) {
     std::vector<std::string> env = childEnv();
     spec.env.insert(spec.env.end(), env.begin(), env.end());
     std::string err;
-    pid_t pid = spawn(spec, &err);
+    // The free function (io/Proc.h); Session::spawn is the modules' (Services).
+    pid_t pid = session::spawn(spec, &err);
     if (pid > 0) {
         children_[pid] = Child{role, job};
     } else {
-        log("cannot start " + spec.argv[0] + ": " + err);
+        log("cannot start " + (spec.argv.empty() ? std::string("(nothing)") : spec.argv[0]) + ": " + err);
     }
     return pid;
+}
+
+pid_t Session::spawn(SpawnSpec spec, ExitFn onExit) {
+    if (spec.argv.empty()) {
+        log("a module asked to start nothing");
+        return -1;
+    }
+    if (spec.logFile.empty()) spec.logFile = P(std::string(kLogDir) + "/session-tools.log");
+    pid_t pid = spawnChild(std::move(spec), Role::Module);
+    if (pid > 0 && onExit) moduleExits_[pid] = std::move(onExit);
+    return pid;
+}
+
+void Session::request(const std::string& body) {
+    Request r;
+    std::string err;
+    if (!parseRequest(body, &r, &err, &modules_.verbs())) {
+        log("a module's request '" + body + "' refused: " + err);
+        return;
+    }
+    handleRequest(r, false);
+}
+
+void Session::answer(const Request& r, const std::string& result) {
+    if (r.wantsAnswer) store_->set(kKeyDone, doneValue(r, result));
+}
+
+// The GPU pack's environment, then the modules' contributions. SESSION-LAUNCH's Launch module adds
+// overlay.md 4.2's variables; ALSA_CARD comes only from a module (AUDIO-ROUTE's AudioCard).
+Env Session::gameEnvironment(const GameInfo& game) {
+    Env env;
+    for (const std::string& kv : gpuEnv_) env.setEntry(kv);
+    modules_.gameEnvironment(game, env);
+    return env;
+}
+
+// Nano's environment: the GPU pack's, the session's ALSA_CARD (Sound card, session.md), then the
+// modules' contributions, which replace a variable of the same name.
+std::vector<std::string> Session::nanoEnvironment() {
+    Env env;
+    for (const std::string& kv : gpuEnv_) env.setEntry(kv);
+    const std::string card = chooseAudioCard();
+    env.set("ALSA_CARD", card);
+    modules_.nanoEnvironment(env);
+    if (env.get("ALSA_CARD") != card) log("a module set Nano's ALSA_CARD to '" + env.get("ALSA_CARD") + "'");
+    return env.entries();
+}
+
+void Session::dozeReasonsChanged() { finishDozeIfFree(); }
+
+// Before Nano starts, so their environment contributions reach the first Nano. A module's start must
+// be quick (core/Module.h).
+void Session::startModules() {
+    modules_.start(*this);
+    std::string list;
+    for (const std::string& n : modules_.names()) list += " " + n;
+    log("modules:" + (list.empty() ? std::string(" none") : list));
+    for (const std::string& v : modules_.verbs().prefixes()) log("module verb " + v);
+    watchPersistFile();
+}
+
+// persist.* keys live in one file, not in the run directory the session watches. Only a module
+// watching one makes the session watch that file's directory too (IN_MOVED_TO: the store replaces
+// the file atomically).
+void Session::watchPersistFile() {
+    if (!modules_.watchesPersistKeys() || inofd_ < 0) return;
+    std::string dir = P(kPersistFile);
+    dir = dir.substr(0, dir.rfind('/'));
+    persistWd_ = inotify_add_watch(inofd_, dir.c_str(), IN_MOVED_TO | IN_CLOSE_WRITE);
+    if (persistWd_ < 0) log("cannot watch " + dir + " for the modules' persist keys: " + strerror(errno));
 }
 
 void Session::loadDeviceFacts() {
@@ -295,6 +394,7 @@ void Session::loadDeviceFacts() {
         std::string err;
         if (!json::parse(text, &dj, &err)) log("device.json: " + err);
     }
+    device_ = dj;
     memSleepPref_ = dj["power"]["mem_sleep"].asString("");
     for (const json::Value& b : dj["pad"]["hotkey"]["quit_combo"].elements()) {
         InputCode c;
@@ -531,6 +631,7 @@ bool Session::init() {
         return false;
     }
     addFd(inofd_, kTagInotify);
+    startModules();
 
     if (!opts_.fakeHw) {
         // Mounts made later must reach Nano's namespace, a slave of this one.
@@ -573,6 +674,11 @@ bool Session::init() {
         uevents_ = openNetlink(&uerr);
     }
     if (uevents_) {
+        // The session's own subsystems and the modules' (io/Netlink.h): the rest are dropped unread.
+        SubsystemFilter filter(modules_.subsystems());
+        filter.add("block");
+        filter.add("input");
+        uevents_->setFilter(filter);
         addFd(uevents_->fd(), kTagUevent);
     } else {
         log("no uevents: " + uerr);
@@ -619,10 +725,10 @@ void Session::runSup(const std::vector<SupAction>& acts) {
                 store_->set(kKeyFirstFrame, "0");
                 SpawnSpec s;
                 s.argv = {tool(opts_.nanoPath)};
-                s.env = gpuEnv_;   // the games Nano starts inherit it
-                // The card /etc/asound.conf's "default" mixes on, for Nano and its games: the
-                // built-in card, or the HDMI card by External Display > Audio Output.
-                s.env.push_back("ALSA_CARD=" + chooseAudioCard());
+                // The GPU pack's environment (the games Nano starts inherit it), the card
+                // /etc/asound.conf's "default" mixes on (the built-in card, or the HDMI card by
+                // External Display > Audio Output), and the modules' contributions.
+                s.env = nanoEnvironment();
                 s.logFile = P(std::string(kLogDir) + "/nano.log");
                 std::vector<std::string> plan = jailPlan();
                 // A namespace of its own even with no eMMC, so /sys/class/typec is hidden
@@ -889,6 +995,7 @@ void Session::handleUevent(const Uevent& ev) {
     } else if (ev.subsystem == "input") {
         registerEvdev();
     }
+    modules_.uevent(ev);   // the modules that declared its subsystem
 }
 
 int Session::gamePid() const {
@@ -1033,6 +1140,7 @@ void Session::execStep(const Step& s) {
             break;
         }
         case StepKind::Sync: sync(); break;
+        case StepKind::Module: modules_.runSleepStep(s.hook); break;
         case StepKind::WriteSysfs:
         case StepKind::Suspend: {
             std::string err;
@@ -1052,22 +1160,32 @@ SleepContext Session::sleepContext() {
     sysfs_.readLine("/sys/power/mem_sleep", &ctx.memSleepOffered);
     sysfs_.readLine("/sys/power/state", &ctx.stateOffered);
     ctx.preferredMemSleep = memSleepPref_;
+    ctx.moduleSteps = modules_.sleepSteps();
     return ctx;
 }
 
-// A sleep (the power key, the lid, Nano's "sleep" request). While the scraper runs it dozes instead
-// (SleepPlan.h): the screen goes off and the device stays up until the scraper exits (finishDoze) or
-// Power wakes it (wakeFromDoze). A sleep asked for while dozing changes nothing.
+// What keeps the device up with the screen off: the scraper, or a module's doze reason
+// (core/Module.h). Empty when nothing does.
+std::string Session::dozeHeldBy() {
+    if (sup_.scrapeRunning()) return "the scraper runs";
+    return modules_.dozeReason();
+}
+
+// A sleep (the power key, the lid, Nano's "sleep" request). While the scraper runs, or a module holds
+// a doze, it dozes instead (SleepPlan.h): the screen goes off and the device stays up until nothing
+// holds it (finishDoze) or Power wakes it (wakeFromDoze). A sleep asked for while dozing changes
+// nothing.
 void Session::doSleep() {
     if (sleeping_ || dozing_) return;
     SleepContext ctx = sleepContext();
-    if (sup_.scrapeRunning()) {
+    const std::string held = dozeHeldBy();
+    if (!held.empty()) {
         DozePlan d = planDoze(ctx);
         dozing_ = true;
         dozeAt_ = monoNow();
         dozeWake_ = d.wake;
         kmsg("doze");
-        log("doze: the scraper runs; the screen is off and the device sleeps when it ends");
+        log("doze: " + held + "; the screen is off and the device sleeps when nothing holds it up");
         for (const Step& s : d.doze) {
             log("doze: " + describe(s));
             execStep(s);
@@ -1088,13 +1206,25 @@ void Session::wakeFromDoze() {
     kmsg("awake");
 }
 
-// The scraper ended while dozing: the rest of the sleep.
+// Nothing holds the doze any more (the scraper ended, a module's reason ended): the rest of the
+// sleep.
 void Session::finishDoze() {
     if (!dozing_) return;
     dozing_ = false;
     dozeWake_.clear();
-    log("doze: the scraper ended; sleeping");
+    log("doze: nothing holds the device up any more; sleeping");
     runSleep(planSleepAfterDoze(sleepContext()));
+}
+
+// The scraper exited, or a module's doze reason changed: finish the doze when nothing else holds it.
+void Session::finishDozeIfFree() {
+    if (!dozing_) return;
+    const std::string held = dozeHeldBy();
+    if (!held.empty()) {
+        log("doze: still held (" + held + ")");
+        return;
+    }
+    finishDoze();
 }
 
 void Session::runSleep(const SleepPlan& plan) {
@@ -1116,11 +1246,20 @@ void Session::runSleep(const SleepPlan& plan) {
     sleeping_ = false;
 }
 
-void Session::handleRequest(const Request& r, bool answer) {
+void Session::handleRequest(const Request& req, bool wantsAnswer) {
+    Request r = req;
+    r.wantsAnswer = wantsAnswer;
+    const bool answer = wantsAnswer;
     std::string result = "ok";
-    log(std::string("request: ") + toString(r.verb) + (r.arg.empty() ? "" : " " + r.arg) +
-        (r.seq.empty() ? "" : " (#" + r.seq + ")"));
+    log(std::string("request: ") + (r.verb == Verb::Module ? r.name : std::string(toString(r.verb))) +
+        (r.arg.empty() ? "" : " " + r.arg) + (r.seq.empty() ? "" : " (#" + r.seq + ")"));
     switch (r.verb) {
+        case Verb::Module:
+            // A module's verb (core/Module.h): its answer, or "" when it answers later
+            // (Context::answer, which writes the done key only for a request Nano is waiting on).
+            result = modules_.request(r);
+            if (result.empty()) return;
+            break;
         case Verb::Sleep:
             if (answer) store_->set(kKeyDone, doneValue(r, "ok"));  // answered before the device sleeps
             doSleep();
@@ -1194,7 +1333,7 @@ void Session::onPropChanged(const std::string& key) {
         if (v.empty()) return;
         Request r;
         std::string err;
-        if (!parseRequest(v, &r, &err)) {
+        if (!parseRequest(v, &r, &err, &modules_.verbs())) {
             log("bad request '" + v + "': " + err);
             Request bad;
             size_t colon = v.find(':');
@@ -1212,6 +1351,9 @@ void Session::onPropChanged(const std::string& key) {
     } else if (key == kKeyScrapeRun) {
         if (!store_->get(key).empty()) runSup(sup_.scrapeRequested(monoNow()));
     }
+    // The modules watching it (a value change only; core/Module.h). The request and done keys are
+    // the session's own and are not offered.
+    if (key != kKeyRequest && key != kKeyDone) modules_.keyChanged(key);
 }
 
 void Session::reap() {
@@ -1245,7 +1387,7 @@ void Session::reap() {
                 log("scraper exited (" + how + ")");
                 store_->set(kKeyScrapeSvc, "stopped");
                 sup_.scrapeExited();
-                finishDoze();   // a sleep was waiting for it (SleepPlan.h's doze)
+                finishDozeIfFree();   // a sleep was waiting for it (SleepPlan.h's doze)
                 break;
             case Role::Fsck: {
                 auto f = fsckPids_.find(c.job);
@@ -1266,6 +1408,14 @@ void Session::reap() {
                 break;
             case Role::Tool:
                 break;
+            case Role::Module: {
+                auto f = moduleExits_.find(pid);
+                if (f == moduleExits_.end()) break;
+                ExitFn fn = std::move(f->second);
+                moduleExits_.erase(f);
+                fn(pid, st);   // the host's wrapper logs what a module throws
+                break;
+            }
         }
     }
 }
@@ -1304,6 +1454,7 @@ void Session::tick() {
             gameEnded(now);
         }
     }
+    modules_.tick();   // the modules' timers that are due
 }
 
 int Session::loop() {
@@ -1312,6 +1463,7 @@ int Session::loop() {
         Ms now = monoNow();
         Ms deadline = earliest(earliest(keys_.nextDeadline(), sup_.nextDeadline()),
                                earliest(persistVolumeAt_, gamePollAt_));
+        deadline = earliest(deadline, modules_.nextDeadline());
         int timeout = deadline == kNever ? 60000 : static_cast<int>(std::max<Ms>(0, std::min<Ms>(deadline - now, 60000)));
         struct epoll_event evs[16];
         int n = epoll_wait(epfd_, evs, 16, timeout);
@@ -1328,15 +1480,21 @@ int Session::loop() {
                 case kTagInotify: {
                     alignas(struct inotify_event) char buf[4096];
                     std::set<std::string> keys;
+                    bool persist = false;   // the persist file was replaced (watched for modules only)
                     ssize_t len;
                     while ((len = read(inofd_, buf, sizeof buf)) > 0) {
                         for (char* p = buf; p < buf + len;) {
                             struct inotify_event* e = reinterpret_cast<struct inotify_event*>(p);
-                            if (e->len && e->name[0] != '.') keys.insert(e->name);
+                            if (persistWd_ >= 0 && e->wd == persistWd_) {
+                                if (e->len && baseName(kPersistFile) == e->name) persist = true;
+                            } else if (e->len && e->name[0] != '.') {
+                                keys.insert(e->name);
+                            }
                             p += sizeof(struct inotify_event) + e->len;
                         }
                     }
                     for (const std::string& k : keys) onPropChanged(k);
+                    if (persist) modules_.persistChanged();
                     break;
                 }
                 case kTagUevent: {
@@ -1378,7 +1536,8 @@ int Session::loop() {
             }
         }
     }
-    // Stopping: Nano and the scraper get SIGTERM; Nano has 2 s.
+    // Stopping: the modules stop what they started; Nano and the scraper get SIGTERM; Nano has 2 s.
+    modules_.stop();
     sup_.shutdown();
     pid_t nano = sup_.nanoPid();
     for (const auto& kv : children_) {

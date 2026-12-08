@@ -14,6 +14,11 @@
 # The version is the commit (build.sh passes THIMSY_GIT_SHA), so every commit
 # gets its own build directory and the sources are synced again: Buildroot
 # rsyncs a local site only once per build directory (build-integration-3).
+#
+# Session modules (src/modules/<Name>.cpp, linux/docs/session.md "Modules") are
+# found by CMakeLists.txt's glob, so a package that adds a module edits nothing
+# here. A module that needs another Buildroot package selects it from its own
+# feature fragment (linux/configs/fragments/features/), not from this recipe.
 THIMSY_SESSION_VERSION = $(or $(THIMSY_GIT_SHA),dev)
 THIMSY_SESSION_SITE = $(BR2_EXTERNAL_THIMSY_PATH)/src/thimsy-session
 THIMSY_SESSION_SITE_METHOD = local

@@ -17,35 +17,79 @@
 //
 // sys.powerctl, which Nano writes on Android ("shutdown[,reason]", "reboot[,reason]"), is read too:
 // it becomes poweroff or reboot.
+//
+// Session modules (core/Module.h) add verbs without editing this table: each claims a prefix in a
+// VerbTable, and a request the built-in table refuses goes to the module whose prefix matches it
+// (Verb::Module). Built-ins always win, so a module cannot take over "sleep" or "eject".
 #pragma once
 
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace thimsy {
 namespace session {
 
 enum class Verb {
-    Sleep, PowerOff, Reboot, QuitGame, Eject, Scrape, RestartNano, Brightness, TakeOwnership, KeepReadOnly
+    Sleep, PowerOff, Reboot, QuitGame, Eject, Scrape, RestartNano, Brightness, TakeOwnership, KeepReadOnly,
+    Module,   // a verb a session module claimed (Request::name, Request::module)
 };
 
+// The verb's name; "module" for Verb::Module (Request::name has the module's verb).
 const char* toString(Verb v);
 
 struct Request {
     std::string seq;  // empty when the request had none
     Verb verb = Verb::Sleep;
     std::string arg;
+    // Verb::Module only: the prefix the module claimed (e.g. "perf:"), the owner's index in the
+    // VerbTable, and arg is the text after the prefix (and after its ':' when the prefix has none).
+    std::string name;
+    int module = -1;
+    // False for a request nobody waits on: sys.powerctl, or one a module made (Context::request).
+    // The session writes sys.thimsy.session.done only when it is true.
+    bool wantsAnswer = true;
+};
+
+// The verbs modules claim. A prefix is printable ASCII without spaces. It matches a request body
+// (the text after "<seq>:") that equals it, or that starts with it when it ends in ':', or that
+// starts with it followed by ':'. So "perf:" matches "perf:max", "launch" matches "launch" and
+// "launch:x", and "reboot:safe" matches "reboot:safe" but not "reboot:safely". The longest matching
+// prefix wins.
+class VerbTable {
+ public:
+    // False (with *err) for an empty or malformed prefix (a space or control byte, a leading ':', a
+    // first word of digits only, which would read as a <seq>), one already claimed, or one a
+    // built-in verb takes first: a built-in's bare name ("sleep"), or anything starting with the
+    // name of a built-in that takes an argument ("eject:x"). "reboot:safe" and "reboot:" are
+    // allowed: the built-in reboot takes no argument, so it refuses those bodies.
+    bool add(std::string_view prefix, int owner, std::string* err = nullptr);
+    // The owner of the longest prefix that matches body, or -1; *name gets the prefix and *arg the
+    // rest.
+    int match(std::string_view body, std::string* name, std::string* arg) const;
+    bool empty() const { return entries_.empty(); }
+    std::vector<std::string> prefixes() const;
+
+ private:
+    struct Entry {
+        std::string prefix;
+        int owner;
+    };
+    std::vector<Entry> entries_;
 };
 
 // Parses a request value. False (with *err) for an unknown verb, a missing or unexpected argument,
-// or a bad brightness.
-bool parseRequest(std::string_view value, Request* out, std::string* err = nullptr);
+// or a bad brightness. With modules given, a body the built-in table refuses is a Verb::Module
+// request when a module's prefix matches it (printable ASCII only; else the built-in's error).
+bool parseRequest(std::string_view value, Request* out, std::string* err = nullptr,
+                  const VerbTable* modules = nullptr);
 
 // sys.powerctl: "shutdown", "shutdown,<reason>", "reboot", "reboot,<reason>".
 bool parsePowerctl(std::string_view value, Request* out);
 
 // The sys.thimsy.session.done value for a request and its result ("ok" or "error:<why>"), cut to
-// the store's 91-byte limit.
+// the store's 91-byte limit. An unnumbered module request answers with its prefix, without a
+// trailing ':' ("perf:ok").
 std::string doneValue(const Request& r, std::string_view result);
 
 // Drops a numbered request that repeats the last one handled.

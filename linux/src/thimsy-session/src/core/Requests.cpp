@@ -48,16 +48,104 @@ bool fail(std::string* err, const std::string& why) {
     return false;
 }
 
+bool printable(std::string_view s, bool spaceOk) {
+    for (char c : s) {
+        const unsigned char u = static_cast<unsigned char>(c);
+        if (u > 0x7e || u < 0x20 || (u == 0x20 && !spaceOk)) return false;
+    }
+    return true;
+}
+
+const VerbName* builtin(std::string_view word) {
+    for (const VerbName& n : kVerbs) {
+        if (word == n.name) return &n;
+    }
+    return nullptr;
+}
+
+// The built-in table alone (today's verbs).
+bool parseBuiltin(std::string_view s, Request* r, std::string* err) {
+    std::string_view verb = s;
+    std::string_view arg;
+    bool hasArg = false;
+    size_t colon = s.find(':');
+    if (colon != std::string_view::npos) {
+        verb = s.substr(0, colon);
+        arg = s.substr(colon + 1);
+        hasArg = true;
+    }
+    const VerbName* found = builtin(verb);
+    if (!found) return fail(err, "unknown request '" + std::string(verb) + "'");
+    if (found->needsArg && (!hasArg || arg.empty())) return fail(err, std::string(found->name) + " needs an argument");
+    if (!found->needsArg && hasArg) return fail(err, std::string(found->name) + " takes no argument");
+    r->verb = found->verb;
+    r->arg = std::string(arg);
+    if (r->verb == Verb::Brightness) {
+        if (!allDigits(r->arg) || r->arg.size() > 3 || std::stoi(r->arg) > 100) {
+            return fail(err, "brightness must be 0 to 100");
+        }
+    }
+    if (r->verb == Verb::Eject || r->verb == Verb::TakeOwnership || r->verb == Verb::KeepReadOnly) {
+        for (char c : r->arg) {
+            bool ok = (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '-';
+            if (!ok) return fail(err, "bad volume id");
+        }
+    }
+    return true;
+}
+
 }  // namespace
 
 const char* toString(Verb v) {
+    if (v == Verb::Module) return "module";
     for (const VerbName& n : kVerbs) {
         if (n.verb == v) return n.name;
     }
     return "?";
 }
 
-bool parseRequest(std::string_view value, Request* out, std::string* err) {
+bool VerbTable::add(std::string_view prefix, int owner, std::string* err) {
+    const std::string p(prefix);
+    if (p.empty()) return fail(err, "empty verb");
+    if (!printable(p, false)) return fail(err, "verb '" + p + "' has a space or a control byte");
+    if (p.front() == ':') return fail(err, "verb '" + p + "' starts with ':'");
+    const std::string_view word = std::string_view(p).substr(0, p.find(':'));
+    if (allDigits(word)) return fail(err, "verb '" + p + "' would read as a sequence number");
+    if (const VerbName* b = builtin(word)) {
+        if (b->needsArg) return fail(err, "verb '" + p + "' belongs to the built-in " + b->name);
+        if (word.size() == p.size()) return fail(err, "verb '" + p + "' is a built-in");
+    }
+    for (const Entry& e : entries_) {
+        if (e.prefix == p) return fail(err, "verb '" + p + "' is claimed already");
+    }
+    entries_.push_back(Entry{p, owner});
+    return true;
+}
+
+int VerbTable::match(std::string_view body, std::string* name, std::string* arg) const {
+    const Entry* best = nullptr;
+    for (const Entry& e : entries_) {
+        const std::string& p = e.prefix;
+        if (body.size() < p.size() || body.compare(0, p.size(), p) != 0) continue;
+        const bool fits = body.size() == p.size() || p.back() == ':' || body[p.size()] == ':';
+        if (!fits) continue;
+        if (!best || p.size() > best->prefix.size()) best = &e;
+    }
+    if (!best) return -1;
+    std::string_view rest = body.substr(best->prefix.size());
+    if (best->prefix.back() != ':' && !rest.empty() && rest.front() == ':') rest.remove_prefix(1);
+    if (name) *name = best->prefix;
+    if (arg) *arg = std::string(rest);
+    return best->owner;
+}
+
+std::vector<std::string> VerbTable::prefixes() const {
+    std::vector<std::string> out;
+    for (const Entry& e : entries_) out.push_back(e.prefix);
+    return out;
+}
+
+bool parseRequest(std::string_view value, Request* out, std::string* err, const VerbTable* modules) {
     std::string_view s = trim(value);
     Request r;
     size_t colon = s.find(':');
@@ -65,37 +153,21 @@ bool parseRequest(std::string_view value, Request* out, std::string* err) {
         r.seq = std::string(s.substr(0, colon));
         s.remove_prefix(colon + 1);
     }
-    std::string_view verb = s;
-    std::string_view arg;
-    bool hasArg = false;
-    colon = s.find(':');
-    if (colon != std::string_view::npos) {
-        verb = s.substr(0, colon);
-        arg = s.substr(colon + 1);
-        hasArg = true;
+    std::string why;
+    if (parseBuiltin(s, &r, &why)) {
+        *out = r;
+        return true;
     }
-    const VerbName* found = nullptr;
-    for (const VerbName& n : kVerbs) {
-        if (verb == n.name) found = &n;
-    }
-    if (!found) return fail(err, "unknown request '" + std::string(verb) + "'");
-    if (found->needsArg && (!hasArg || arg.empty())) return fail(err, std::string(found->name) + " needs an argument");
-    if (!found->needsArg && hasArg) return fail(err, std::string(found->name) + " takes no argument");
-    r.verb = found->verb;
-    r.arg = std::string(arg);
-    if (r.verb == Verb::Brightness) {
-        if (!allDigits(r.arg) || r.arg.size() > 3 || std::stoi(r.arg) > 100) {
-            return fail(err, "brightness must be 0 to 100");
+    if (modules && !s.empty() && printable(s, true)) {
+        const int owner = modules->match(s, &r.name, &r.arg);
+        if (owner >= 0) {
+            r.verb = Verb::Module;
+            r.module = owner;
+            *out = r;
+            return true;
         }
     }
-    if (r.verb == Verb::Eject || r.verb == Verb::TakeOwnership || r.verb == Verb::KeepReadOnly) {
-        for (char c : r.arg) {
-            bool ok = (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '-';
-            if (!ok) return fail(err, "bad volume id");
-        }
-    }
-    *out = r;
-    return true;
+    return fail(err, why);
 }
 
 bool parsePowerctl(std::string_view value, Request* out) {
@@ -114,7 +186,14 @@ bool parsePowerctl(std::string_view value, Request* out) {
 }
 
 std::string doneValue(const Request& r, std::string_view result) {
-    std::string v = (r.seq.empty() ? std::string(toString(r.verb)) : r.seq) + ":" + std::string(result);
+    std::string head = r.seq;
+    if (head.empty() && r.verb == Verb::Module) {
+        head = r.name;
+        while (!head.empty() && head.back() == ':') head.pop_back();
+    } else if (head.empty()) {
+        head = toString(r.verb);
+    }
+    std::string v = head + ":" + std::string(result);
     if (v.size() > 91) v.resize(91);
     return v;
 }
