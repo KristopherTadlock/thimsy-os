@@ -85,8 +85,15 @@ class LinuxDisplay : public nanoplat::Display {
     LinuxDisplay(std::unique_ptr<Kms> kms, Options options) : kms_(std::move(kms)), options_(std::move(options)) {}
 
     int startScanout(int earlyDrmFd, bool overlayMode, bool (*)()) override {
-        // No SurfaceFlinger: the screen is always Nano's (main_linux.cpp refuses --overlay).
-        if (overlayMode) ALOGW("startScanout: overlay mode has no meaning on Linux; taking the screen");
+        // `nano --overlay` (OVERLAY-NANO, CU-OVERLAY-NANO-2): the game is DRM master and the overlay
+        // never opens the card (overlay.md 2A.6); its menu reaches the screen through the plane hook.
+        // No splash, no output keys: those are the home's.
+        if (overlayMode) {
+            if (earlyDrmFd >= 0) ::close(earlyDrmFd);
+            ALOGI("startScanout: the overlay process leaves the card to the game");
+            return -1;
+        }
+        // No SurfaceFlinger: the home's screen is always Nano's.
         // What an earlier Nano showed is no longer shown: the session waits for this one's.
         setProp(kShownKey, "");
         // An ask an earlier Nano left (it stopped with a dock notice up): still asked (Display.h).

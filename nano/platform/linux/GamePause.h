@@ -23,8 +23,9 @@
 //   - the plane hook's gate in the game: `pause on` and `pause off` on the overlay's own connection
 //     to the hook (overlay.sock, 2A.3), through the Gate the overlay layer gives (setGate;
 //     nanoplat::OverlayLayer's plane-hook implementation, overlay.md section 10, O2 and O5).
-// Neither the stage nor the overlay layer is written yet, so today the stage verbs find no socket and
-// are logged, and with no Gate set the gate's verbs are logged too.
+// Both are written (the stage: CU-STAGE-CORE; the overlay layer's link to the hook: CU-OVERLAY-NANO),
+// uncompiled. With no stage the stage verbs find no socket and are logged; with no Gate set (no hook
+// connection, or a process that is not the overlay) the gate's verbs are logged too.
 //
 // pause: the stage's `pause`, then `pause on` (RetroArch stops its audio cleanly before its loop is
 // gated). resume, and resumeKept (the game kept running under the next app): `pause off` first, then
@@ -68,6 +69,17 @@ namespace gamepause {
 constexpr const char* kDefaultStagePath = "/run/thimsy/stage.sock";
 constexpr const char* kStageEnv = "THIMSY_STAGE_SOCK";
 
+// The stage's socket: Options::stagePath when set, else $THIMSY_STAGE_SOCK, else kDefaultStagePath.
+std::string stagePath(const std::string& configured = std::string());
+
+// Sends one verb to the stage on a fresh non-blocking connection (one packet, then close; the stage
+// answers every verb and loses nothing when the client has gone, CU-STAGE-CORE-9). false when the
+// stage is absent or would make the caller wait (its backlog or its queue is full), which is logged
+// unless logFailure is false (the heartbeat, every 500 ms, logs its own first failure only). Takes no
+// lock, so any thread may call it: the overlay layer's link thread sends `heartbeat`, `heartbeat off`
+// and `path` this way (OVERLAY-NANO, CU-OVERLAY-NANO-6).
+bool sendStageVerb(const std::string& path, const char* verb, bool logFailure = true);
+
 // Sends `pause on` (true) or `pause off` (false) to the hook in the game; false when it could not.
 // Called with the class's lock held, so it must not wait and must not call back into the class.
 using Gate = std::function<bool(bool on)>;
@@ -98,8 +110,7 @@ class LinuxGamePause : public nanoplat::GamePause {
     bool paused() const;
 
  private:
-    bool send(const char* verb);   // one packet on a fresh non-blocking connection; false when the
-                                   // stage is absent or would make the caller wait
+    bool send(const char* verb) { return sendStageVerb(stagePath_, verb); }
     void gate(bool on);            // mu_ held
 
     const std::string stagePath_;

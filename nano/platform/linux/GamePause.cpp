@@ -36,28 +36,24 @@
 namespace nanolinux {
 namespace gamepause {
 
-namespace {
-
-std::string stagePathFor(const Options& options) {
-    if (!options.stagePath.empty()) return options.stagePath;
+std::string stagePath(const std::string& configured) {
+    if (!configured.empty()) return configured;
     const char* env = getenv(kStageEnv);
     return (env && *env) ? std::string(env) : std::string(kDefaultStagePath);
 }
 
-}  // namespace
-
 LinuxGamePause::LinuxGamePause(Options options)
-    : stagePath_(stagePathFor(options)), gate_(std::move(options.gate)) {}
+    : stagePath_(stagePath(options.stagePath)), gate_(std::move(options.gate)) {}
 
-bool LinuxGamePause::send(const char* verb) {
+bool sendStageVerb(const std::string& path, const char* verb, bool logFailure) {
     struct sockaddr_un addr;
     memset(&addr, 0, sizeof addr);
     addr.sun_family = AF_UNIX;
-    if (stagePath_.empty() || stagePath_.size() >= sizeof addr.sun_path) {
-        ALOGW("game pause: stage socket path too long: %s", stagePath_.c_str());
+    if (verb == nullptr || path.empty() || path.size() >= sizeof addr.sun_path) {
+        ALOGW("game pause: stage socket path too long or empty: %s", path.c_str());
         return false;
     }
-    memcpy(addr.sun_path, stagePath_.data(), stagePath_.size());
+    memcpy(addr.sun_path, path.data(), path.size());
     // Non-blocking (NanoPlatform.h: the calls return at once): a local AF_UNIX connect either
     // completes at once or fails with EAGAIN when the stage's backlog is full, and a send with no
     // room fails with EAGAIN too. Either drops the request rather than stall the render thread.
@@ -70,11 +66,11 @@ bool LinuxGamePause::send(const char* verb) {
     }
     const int e = errno;
     close(fd);
-    if (!ok) {
+    if (!ok && logFailure) {
         if (e == EAGAIN || e == EWOULDBLOCK)
-            ALOGW("game pause: the stage at %s is busy; `%s` dropped, the game keeps running", stagePath_.c_str(), verb);
+            ALOGW("game pause: the stage at %s is busy; `%s` dropped, the game keeps running", path.c_str(), verb);
         else
-            ALOGI("game pause: `%s` not sent to %s (%s); the game keeps running", verb, stagePath_.c_str(), strerror(e));
+            ALOGI("game pause: `%s` not sent to %s (%s); the game keeps running", verb, path.c_str(), strerror(e));
     }
     return ok;
 }

@@ -100,7 +100,7 @@ constexpr Condition shaders() { return Condition{Source::Shaders, "", false}; }
 // change, B.9 "Device keys"), and until that lands they are unset and the caps false.
 constexpr Rule kRules[] = {
     // Android's own apps, services and boot modes: Linux has no counterpart to offer.
-    {Cap::OverlayApps, never(), kNone, "no Android apps run beside Nano"},
+    {Cap::OverlayApps, runtimeKey("sys.thimsy.overlay.process"), kNone, "OVERLAY-NANO: the overlay process (main_linux --overlay writes it)"},
     {Cap::DualStack, deviceCount("panels"), kNone, "DUAL-PANEL: device.json's panels.count of 2"},
     {Cap::SystemSettingsApp, never(), kNone, "Nano's menus are the only settings"},
     {Cap::FactoryReset, marker("factory-reset"), kNone, "SESSION-SYS: the FactoryReset module and S00base's wipe"},

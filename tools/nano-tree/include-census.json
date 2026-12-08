@@ -2735,8 +2735,8 @@
    ],
    "conditional": [
     "nano:platform/linux/controlkeys.d/ota.inc",
+    "nano:platform/linux/controlkeys.d/overlay.inc",
     "nano:platform/linux/controlkeys.d/sys.inc",
-    "optional:controlkeys.d/overlay.inc",
     "optional:controlkeys.d/powerlong.inc",
     "optional:controlkeys.d/setup.inc"
    ]
@@ -2895,7 +2895,10 @@
     "lib:egl:EGL/egl.h",
     "nano:NanoPlatform.h",
     "nano:platform/linux/GamePause.h",
+    "nano:platform/linux/display/Display.h",
+    "nano:platform/linux/display/DisplayOverlayPlane.h",
     "nano:platform/seams/OverlayLayer.h",
+    "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
    ]
   },
@@ -3100,6 +3103,15 @@
     "shim:compat/include/log/log.h"
    ]
   },
+  "platform/linux/display/DisplayOverlayPlane.cpp": {
+   "includes": [
+    "nano:platform/linux/GamePause.h",
+    "nano:platform/linux/display/Display.h",
+    "nano:platform/linux/display/DisplayOverlayPlane.h",
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/log/log.h"
+   ]
+  },
   "platform/linux/display/DrmBuffersGbm.cpp": {
    "includes": [
     "lib:egl:EGL/egl.h",
@@ -3119,6 +3131,19 @@
    "includes": [
     "lib:egl:EGL/egl.h",
     "lib:egl:EGL/eglext.h",
+    "nano:platform/linux/display/DisplayOverlayPlane.h",
+    "shim:compat/include/log/log.h"
+   ]
+  },
+  "platform/linux/display/OverlayPlaneEgl.cpp": {
+   "includes": [
+    "lib:egl:EGL/egl.h",
+    "lib:egl:EGL/eglext.h",
+    "lib:gbm:gbm.h",
+    "lib:gles:GLES2/gl2.h",
+    "lib:gles:GLES2/gl2ext.h",
+    "lib:libdrm:drm_fourcc.h",
+    "nano:platform/linux/display/DisplayOverlayPlane.h",
     "shim:compat/include/log/log.h"
    ]
   },
@@ -3135,7 +3160,10 @@
     "nano:NanoMenu.h",
     "nano:NanoPlatform.h",
     "nano:platform/linux/ControlKeys.h",
+    "nano:platform/linux/GamePause.h",
     "nano:platform/linux/Launcher.h",
+    "nano:platform/linux/display/DisplayOverlayPlane.h",
+    "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h",
     "shim:compat/include/nanocompat/nanocompat.h",
     "shim:compat/include/utils/StrongPointer.h",
@@ -3464,6 +3492,17 @@
     "missing:actions/Network.h",
     "missing:actions/Run.h",
     "missing:compat_test_util.h",
+    "shim:compat/include/cutils/properties.h"
+   ]
+  },
+  "platform/linux/tests/overlay_plane_test.cpp": {
+   "includes": [
+    "lib:egl:EGL/egl.h",
+    "missing:GamePause.h",
+    "missing:compat_test_util.h",
+    "missing:display/DisplayOverlayPlane.h",
+    "nano:NanoPlatform.h",
+    "nano:platform/seams/OverlayLayer.h",
     "shim:compat/include/cutils/properties.h"
    ]
   },

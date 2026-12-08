@@ -564,7 +564,7 @@ A derived key is written only when the block yields it; a block that is absent w
 
 | Cap | Linux rule | Turned on by |
 |---|---|---|
-| `OverlayApps` | never | no Android apps run beside Nano |
+| `OverlayApps` | runtime key `sys.thimsy.overlay.process` | OVERLAY-NANO: `main_linux --overlay` writes `1`, the home `0` (CU-OVERLAY-NANO-9) |
 | `DualStack` | `ro.thimsy.device.panels` at least 2 | DUAL-PANEL: device.json's `panels.count` of 2 |
 | `SystemSettingsApp` | never | Nano's menus are the only settings |
 | `FactoryReset` | marker `factory-reset` | SESSION-SYS: the FactoryReset module and S00base's wipe |

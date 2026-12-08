@@ -14,22 +14,27 @@
  * limitations under the License.
  */
 
-// The Linux overlay layer (platform/seams/OverlayLayer.h): not available yet (CU-OVERLAY-SEAM-4).
+// The Linux overlay layer (platform/seams/OverlayLayer.h): the plane hook's menu plane
+// (OVERLAY-NANO; docs/linux/overlay.md 2A.3, 2A.4, 4.4, section 10; DECISIONS.md CU-OVERLAY-NANO).
 //
-// The layer is the plane hook's (docs/linux/overlay.md 2A.3, 2A.4, 4.4, section 10): Nano renders with
-// EGL on the render node into the hook's dumb buffers (or, on VOP2, its own AFBC buffers) imported as
-// EGLImage render targets, waits for each frame's fence before `frame <idx>`, and sends `show` and
-// `hide` on its connection to /run/thimsy/overlay.sock; the hook inside the game puts the buffer on a
-// spare display plane in the game's own flip. That is OVERLAY-NANO's
-// (nano/platform/linux/display/DisplayOverlayPlane.cpp), together with `main_linux --overlay`. Until
-// then available() is false, create() refuses, and the other calls do nothing; main_linux refuses
-// --overlay (G9-17), so no shared code reaches them on Linux today.
+// Available only in `nano --overlay` started by thimsy-stage (main_linux.cpp: THIMSY_STAGE_SOCK and
+// THIMSY_OVERLAY_SOCK set), whose plane (display/DisplayOverlayPlane.h) serves overlay.sock from the
+// process's start. Everywhere else (the home, the platform tests) available() is false, create()
+// refuses, and the other calls do nothing (CU-OVERLAY-SEAM-4).
 //
-// What is written now, and stays: the layer's state (Book, the seam's rules) under one lock, and the
-// gate's hand-over to the game pause. create() gives LinuxGamePause the layer's gate
-// (LinuxGamePause::setGate, overlay.md 2A.8), destroy() opens the gate and takes it back. The hand-over
-// runs outside this file's lock, because the gate is called with the game pause's lock held and takes
-// this one (one lock order: the pause's, then the layer's).
+// The layer's state is the seam's Book under one lock; each change is passed to the plane:
+//   - create: the plane's canvas at the hook's buffers' size when they came already, else the size
+//     predicted from the output (DisplayOverlayPlane.h predictSize; Q-1-docked: the TV's mode when
+//     docked). There is no window: Nano draws into the canvas, which stays bound over its pbuffer.
+//     The game pause gets the layer's gate (LinuxGamePause::setGate, overlay.md 2A.8);
+//   - show, hide (and setCrop's visibility), the gate: `show`, `hide`, `pause on`, `pause off`, in
+//     order with the frames; the heartbeat runs while the menu is shown or the gate holds;
+//   - present: the canvas into a free menu buffer, fenced, then `frame <idx>` (the plane);
+//   - setOpaque: the opaque form (the overlay as the launcher);
+//   - destroy: the gate opened, the plane's GL objects dropped, the gate taken back.
+// The gate's hand-over runs outside this file's lock, because the gate is called with the game
+// pause's lock held and takes this one (one lock order: the pause's, then the layer's, then the
+// plane's). Each render-thread call first lets the plane do its GL work (pump), outside the lock.
 
 #define LOG_TAG "ThimsyOverlay"
 
@@ -37,29 +42,39 @@
 
 #include <EGL/egl.h>
 
+#include <memory>
 #include <mutex>
+#include <string>
 #include <utility>
 
+#include <cutils/properties.h>
 #include <log/log.h>
 
 #include "GamePause.h"
 #include "NanoPlatform.h"
+#include "display/Display.h"
+#include "display/DisplayOverlayPlane.h"
 
 namespace nanoseam {
 namespace overlaylayer {
 
 namespace {
 
+namespace plane = nanolinux::overlayplane;
+
+constexpr const char* kDrmSysfs = "/sys/class/drm";
+
 std::mutex gMu;
-Book gBook;  // guarded by gMu
+Book gBook;                   // guarded by gMu
+bool gLoggedNoHook = false;   // guarded by gMu: a refused verb is logged once per layer
 
-// Sends one verb to the hook on the overlay's connection; false when it could not be sent.
-// TODO(OVERLAY-NANO): DisplayOverlayPlane's overlay.sock connection (non-blocking, as the game
-// pause's stage verbs are). There is none yet, so every verb is refused. The refusal is logged once
-// per layer (create clears it), never per frame: present() sends `frame` on every overlay frame.
-bool gLoggedNoHook = false;  // guarded by gMu
+// The plane while this process is the overlay, else null.
+plane::PlaneLayer* planeIfAny() { return plane::overlayProcess() ? plane::processPlane() : nullptr; }
 
+// Sends one verb to the hook; false when it could not be sent. gMu held.
 bool sendToHook(const char* verb) {
+    plane::PlaneLayer* p = planeIfAny();
+    if (p != nullptr && p->sendVerb(verb)) return true;
     if (!gLoggedNoHook) {
         gLoggedNoHook = true;
         ALOGI("overlay layer: no hook connection; `%s` not sent (and no later verb is logged)", verb);
@@ -67,13 +82,26 @@ bool sendToHook(const char* verb) {
     return false;
 }
 
+// The Book's visibility and gate, for the plane's heartbeat. gMu held.
+void tellActivity() {
+    if (plane::PlaneLayer* p = planeIfAny()) p->setActivity(gBook.shown(), gBook.gateClosed());
+}
+
+// The render thread's GL work for the plane (OverlayLayer.h: every call but the gate is made there).
+void pumpPlane() {
+    if (plane::PlaneLayer* p = planeIfAny()) p->pump();
+}
+
 // The gate's verbs: `pause on` and `pause off` (overlay.md 2A.5). Called with LinuxGamePause's lock
-// held (GamePause.h), so it never waits and never calls back into the pause.
+// held (GamePause.h), on any thread, so it never waits and never calls back into the pause.
 bool gateTo(bool on) {
     std::lock_guard<std::mutex> lock(gMu);
     if (!gBook.created()) return false;           // no layer, no connection to send it on
     if (!gBook.gate(on)) return true;             // already so
-    if (sendToHook(on ? "pause on" : "pause off")) return true;
+    if (sendToHook(on ? "pause on" : "pause off")) {
+        tellActivity();
+        return true;
+    }
     gBook.gate(!on);                              // not sent: the hook's gate is as it was
     return false;
 }
@@ -90,70 +118,109 @@ void handGateToGamePause(Gate gate) {
     linuxPause->setGate(std::move(gate));
 }
 
+std::string storeValue(const char* key) {
+    char v[PROPERTY_VALUE_MAX] = {};
+    property_get(key, v, "");
+    return v;
+}
+
 }  // namespace
 
-// TODO(OVERLAY-NANO): true when the stage started this process with the hook's socket
-// (THIMSY_STAGE_SOCK and THIMSY_OVERLAY_SOCK set, overlay.md 4.4) and EGL on the render node is up.
-bool available() { return false; }
+// Only in `nano --overlay` with its plane serving overlay.sock (main_linux.cpp, overlay.md 4.4).
+bool available() { return planeIfAny() != nullptr; }
 
-bool create(const Spec& /*spec*/, Created* out) {
+bool create(const Spec& spec, Created* out) {
     if (out == nullptr) return false;
     *out = Created();
-    if (!available()) {
-        ALOGI("overlay layer: not available on Linux yet (OVERLAY-NANO)");
+    plane::PlaneLayer* p = planeIfAny();
+    if (p == nullptr) {
+        ALOGI("overlay layer: not available (only `nano --overlay` started by thimsy-stage has one)");
         return false;
     }
     {
         std::lock_guard<std::mutex> lock(gMu);
         if (!gBook.create()) return false;   // one layer per process
         gLoggedNoHook = false;
-        // TODO(OVERLAY-NANO): connect to the hook, take its `buffers` (2A.3), import them into
-        // spec.eglDisplay and spec.eglContext as EGLImage render targets, make the first current and
-        // fill out->width and out->height from the game's CRTC. out->window stays null.
     }
+    // The size: the hook's buffers (the game's CRTC mode) when they came already, else the mode of the
+    // output the game runs on (CU-OVERLAY-NANO-3). A later difference lays the overlay out again.
+    plane::Size size = p->bufferSize();
+    if (size.w <= 0 || size.h <= 0)
+        size = plane::predictSize(kDrmSysfs, storeValue(nanolinux::display::kOutputKey));
+    plane::GpuFactory factory = plane::processGpuFactory();
+    std::unique_ptr<plane::Gpu> gpu = factory ? factory(spec.eglDisplay, spec.eglContext) : nullptr;
+    if (!gpu || !p->attach(std::move(gpu), size.w, size.h)) {
+        ALOGE("overlay layer: no render target at %dx%d", size.w, size.h);
+        std::lock_guard<std::mutex> lock(gMu);
+        gBook.destroy();
+        return false;
+    }
+    out->width = size.w;
+    out->height = size.h;
+    ALOGI("overlay layer: made, %dx%d, drawn into the plane's canvas", size.w, size.h);
     handGateToGamePause(gamePauseGate());
     return true;
 }
 
 bool ready() {
+    pumpPlane();   // overlayShow asks before it draws a raise's first frame: the buffers are in by then
     std::lock_guard<std::mutex> lock(gMu);
     return gBook.created();
 }
 
 void show() {
+    pumpPlane();
     std::lock_guard<std::mutex> lock(gMu);
-    if (gBook.show()) sendToHook("show");
+    if (gBook.show()) {
+        sendToHook("show");
+        tellActivity();
+    }
 }
 
 void hide(void* const* /*also*/, size_t /*alsoCount*/) {
+    pumpPlane();
     std::lock_guard<std::mutex> lock(gMu);
-    if (gBook.hide()) sendToHook("hide");   // the hook lifts its gate on `hide` too (2A.6)
+    if (gBook.hide()) {
+        sendToHook("hide");   // the hook lifts its gate on `hide` too (2A.6)
+        tellActivity();
+    }
 }
 
 // The crop is not the hook's: its plane shows the whole menu buffer, transparent around a banner
 // (TODO(OVERLAY-QM): banners over a game on Linux). The visibility goes as show() and hide().
 void setCrop(int /*left*/, int /*top*/, int /*right*/, int /*bottom*/, Visibility vis) {
+    pumpPlane();
     std::lock_guard<std::mutex> lock(gMu);
-    if (vis == Visibility::Show && gBook.show()) sendToHook("show");
-    else if (vis == Visibility::Hide && gBook.hide()) sendToHook("hide");
+    if (vis == Visibility::Show && gBook.show()) {
+        sendToHook("show");
+        tellActivity();
+    } else if (vis == Visibility::Hide && gBook.hide()) {
+        sendToHook("hide");
+        tellActivity();
+    }
 }
 
 void setOpaque(bool opaque) {
+    pumpPlane();
     std::lock_guard<std::mutex> lock(gMu);
-    // TODO(OVERLAY-NANO): the menu buffer's alpha form (2A.3 `buffers`): opaque lets the hook use a
-    // plane format without alpha where the plane has one.
-    gBook.setOpaque(opaque);
+    if (gBook.setOpaque(opaque)) {
+        // The overlay as the launcher draws the whole screen: the buffers go out opaque, on every path.
+        if (plane::PlaneLayer* p = planeIfAny()) p->setOpaque(opaque);
+    }
 }
 
 bool present(void* eglDisplay, void* eglSurface) {
+    plane::PlaneLayer* p = nullptr;
     {
         std::lock_guard<std::mutex> lock(gMu);
         if (gBook.created()) {
             gBook.present();
-            // TODO(OVERLAY-NANO): fence, `frame <idx>`, the next render target current.
-            return sendToHook("frame");
+            p = planeIfAny();
         }
     }
+    // Outside gMu: present() may wait (kFreeWaitMs) for the hook to give a buffer back, and the gate
+    // must not wait behind it.
+    if (p != nullptr) return p->present();
     // No layer: the caller drew on its own window surface (OverlayLayer.h).
     return eglSwapBuffers(static_cast<EGLDisplay>(eglDisplay), static_cast<EGLSurface>(eglSurface)) == EGL_TRUE;
 }
@@ -173,8 +240,11 @@ void destroy() {
         had = gBook.created();
         if (had && gBook.gateClosed()) sendToHook("pause off");   // the game is never left gated
         gBook.destroy();
+        if (had) tellActivity();
     }
-    if (had) handGateToGamePause(Gate());
+    if (!had) return;
+    if (plane::PlaneLayer* p = planeIfAny()) p->detach();
+    handGateToGamePause(Gate());
 }
 
 }  // namespace overlaylayer

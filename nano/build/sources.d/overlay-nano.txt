@@ -1,0 +1,5 @@
+# OVERLAY-NANO (CU-OVERLAY-NANO): nano --overlay's plane (overlay.sock, the menu buffers, the mirrors)
+# and its EGL and GLES side (the canvas, the imports, the finish pass, the fences).
+[linux]
+platform/linux/display/DisplayOverlayPlane.cpp
+platform/linux/display/OverlayPlaneEgl.cpp

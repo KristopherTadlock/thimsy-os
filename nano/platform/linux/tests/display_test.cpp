@@ -155,8 +155,20 @@ TEST_F(DisplayTest, StartScanoutAlwaysTakesThePanel) {
 TEST_F(DisplayTest, StartScanoutPassesTheEarlyFd) {
     std::unique_ptr<nanoplat::Display> d = make();
     rec.orientation = "Normal";
-    EXPECT_EQ(d->startScanout(7, true, nullptr), -1);  // drmEarlySplash owns the fd
+    EXPECT_EQ(d->startScanout(7, false, nullptr), -1);  // drmEarlySplash owns the fd
     EXPECT_EQ(rec.calls.at(0), "splash(7)");
+}
+
+TEST_F(DisplayTest, TheOverlayProcessNeverTakesTheCard) {
+    // `nano --overlay` (OVERLAY-NANO): the game is DRM master; no splash, no output key written.
+    std::unique_ptr<nanoplat::Display> d = make();
+    property_set("sys.thimsy.display.shown", "HDMI-A-1");
+    EXPECT_EQ(d->startScanout(-1, true, nullptr), -1);
+    EXPECT_TRUE(rec.calls.empty());
+    char v[PROPERTY_VALUE_MAX] = {};
+    property_get("sys.thimsy.display.shown", v, "");
+    EXPECT_STREQ(v, "HDMI-A-1");   // the home's, left alone
+    EXPECT_FALSE(d->releaseForChild());
 }
 
 TEST_F(DisplayTest, NoDisplayNoRotation) {
