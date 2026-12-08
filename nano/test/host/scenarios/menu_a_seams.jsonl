@@ -1,0 +1,13 @@
+# MENU-A (docs/linux/DECISIONS.md CU-MENU-A): the menus reach the system seams, not a shell. At start
+# Nano puts back the global performance mode a per-game override parked (drasticPerfRestoreCheck,
+# then nanoApplyPerfClock), now through platform/seams/PerfMode.h: the host's fake records "perf max"
+# (nano/platform/host/FakeSys.h) and no setclock script runs. A calibrating key left at 1 by a Nano
+# that ended with the Calibrate Analog Sticks wizard open is cleared at start (C-5a, CU-MENU-A-6).
+# No key presses: nothing here depends on the XMB's layout.
+{"boot": {"props": {"persist.gammaos.nano.theme": "xmb", "persist.gammaos.nano.grab_input": "1", "persist.gammaos.drastic.perf_restore": "max", "sys.gammaos.gamepad.calibrating": "1"}}}
+{"expect": {"event": {"ev": "sys", "call": "perf max"}}, "within_ms": 30000, "note": "the parked mode applied through the PerfMode seam"}
+{"expect_persist": {"key": "persist.gammaos.performance_mode", "equals": "max"}, "within_ms": 5000}
+{"expect_prop": {"key": "sys.gammaos.gamepad.calibrating", "equals": "0"}, "note": "the stale key cleared"}
+{"expect": {"present_count_at_least": 3}}
+{"expect_no_shell": ["/vendor/bin/setclock"], "note": "no vendor script: the seam's host side records the call"}
+{"quit": true, "within_ms": 10000}

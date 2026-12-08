@@ -235,7 +235,7 @@ NanoAppSuspendClient.cpp
 LibretroRunner.cpp
 # FakeJNI.cpp: reaches jni.h (not stubbed: the JNI shim of drastic-nano's runner (the DS player, not on Linux v1) and main.cpp's)
 FakeJNI.cpp
-# DrasticRunner.cpp: reaches jni.h (not stubbed: the JNI shim of drastic-nano's runner (the DS player, not on Linux v1) and main.cpp's)
+# DrasticRunner.cpp: reaches aaudio/AAudio.h (not stubbed: Android's audio output, in the firmware's nanoplat::Audio (platform/firmware/Audio.cpp) and drastic-nano's runner; shared code plays through nanoplat::Audio (G7-audio; the GammaEQ preview since MENU-A, CU-MENU-A-7)); jni.h (not stubbed: the JNI shim of drastic-nano's runner (the DS player, not on Linux v1) and main.cpp's)
 DrasticRunner.cpp
 # DrasticGpu3d.cpp: drastic-nano's GPU renderer (the DS player, not on Linux v1)
 DrasticGpu3d.cpp

@@ -29,6 +29,7 @@
   },
   "DrasticRunner.cpp": {
    "includes": [
+    "android:aaudio/AAudio.h",
     "android:jni.h",
     "lib:egl:EGL/egl.h",
     "lib:egl:EGL/eglext.h",
@@ -41,8 +42,7 @@
     "nano:NanoMenuDrm.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/Log.h",
-    "shim:compat/include/utils/SystemClock.h",
-    "stub:compat/stubs/include/aaudio/AAudio.h"
+    "shim:compat/include/utils/SystemClock.h"
    ]
   },
   "DrasticRunner.h": {
@@ -582,11 +582,14 @@
     "nano:NanoMenuPS3Bg.h",
     "nano:NanoMenuShaders.h",
     "nano:NanoMenuStrings.h",
+    "nano:NanoMenuSysRules.h",
     "nano:NanoMenuUtils.h",
+    "nano:NanoPadTransform.h",
     "nano:NanoPlatform.h",
     "nano:NanoScreenCal.h",
     "nano:NanoScreenChoice.h",
     "nano:platform/seams/OverlayLayer.h",
+    "nano:platform/seams/PerfMode.h",
     "nano:platform/seams/Updater.h",
     "shim:compat/include/android-base/properties.h",
     "shim:compat/include/cutils/properties.h",
@@ -1158,22 +1161,27 @@
     "nano:NanoMenuPS3Globe.h",
     "nano:NanoMenuShaders.h",
     "nano:NanoMenuStrings.h",
+    "nano:NanoMenuSysRules.h",
     "nano:NanoMenuUtils.h",
     "nano:NanoMoveApp.h",
     "nano:NanoOtaCheck.h",
     "nano:NanoPadMerge.h",
+    "nano:NanoPadRemap.h",
     "nano:NanoPlatform.h",
     "nano:NanoScraper.h",
     "nano:NanoScreenCal.h",
     "nano:NanoTextWrap.h",
     "nano:NanoVideo.h",
+    "nano:platform/seams/BtPairing.h",
+    "nano:platform/seams/Clock.h",
+    "nano:platform/seams/FactoryReset.h",
+    "nano:platform/seams/Radios.h",
     "nano:shade/GlobalShaderModel.h",
     "nano:stb_image.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/sys/system_properties.h",
     "shim:compat/include/utils/Log.h",
-    "shim:compat/include/utils/SystemClock.h",
-    "stub:compat/stubs/include/aaudio/AAudio.h"
+    "shim:compat/include/utils/SystemClock.h"
    ]
   },
   "NanoMenuPS3Particles.cpp": {
@@ -1346,6 +1354,8 @@
     "nano:NanoMenuStrings.h",
     "nano:NanoPadMerge.h",
     "nano:NanoPlatform.h",
+    "nano:platform/seams/FactoryReset.h",
+    "nano:platform/seams/Radios.h",
     "shim:compat/include/android-base/properties.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
@@ -2034,9 +2044,9 @@
   },
   "platform/firmware/Audio.cpp": {
    "includes": [
+    "android:aaudio/AAudio.h",
     "nano:NanoPlatform.h",
-    "shim:compat/include/log/log.h",
-    "stub:compat/stubs/include/aaudio/AAudio.h"
+    "shim:compat/include/log/log.h"
    ]
   },
   "platform/firmware/Boot.cpp": {
@@ -4975,6 +4985,26 @@
     "nano:platform/seams/OverlayLayer.h"
    ]
   },
+  "test/unit/menu_a_clock_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoMenuSysRules.h"
+   ]
+  },
+  "test/unit/menu_a_remap_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoPadRemap.h"
+   ]
+  },
+  "test/unit/menu_a_sys_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoMenuSysRules.h",
+    "nano:NanoPadTransform.h",
+    "nano:platform/seams/PerfMode.h"
+   ]
+  },
   "test/unit/nano_test_fs.h": {
    "includes": [
     "nano:test/unit/nano_test_util.h"
@@ -5089,6 +5119,7 @@
    ],
    "needs": {
     "android": [
+     "aaudio/AAudio.h",
      "jni.h"
     ],
     "lib:egl": [
@@ -5104,7 +5135,6 @@
      "drm_mode.h"
     ],
     "stub": [
-     "aaudio/AAudio.h",
      "android/hardware_buffer.h"
     ]
    }
@@ -6432,7 +6462,6 @@
      "png.h"
     ],
     "stub": [
-     "aaudio/AAudio.h",
      "android/hardware_buffer.h",
      "android/looper.h",
      "android/sensor.h",
@@ -7333,7 +7362,7 @@
     "gammaos-nano"
    ],
    "needs": {
-    "stub": [
+    "android": [
      "aaudio/AAudio.h"
     ]
    }
@@ -8310,6 +8339,24 @@
    ],
    "needs": {}
   },
+  "test/unit/menu_a_clock_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/menu_a_remap_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/menu_a_sys_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "tools/nano_buttonmap.cpp": {
    "modules": [
     "nano-buttonmap"
@@ -8481,7 +8528,7 @@
    "NanoAppSuspendClient.cpp": "thimsy_app_control's binder client: the firmware GamePause's appctl driver and nano-rescue call it; Linux pauses through the stage and the hook's gate (W34-1)",
    "LibretroRunner.cpp": "the in-process libretro runner, until plan Phase 5",
    "FakeJNI.cpp": "reaches jni.h (not stubbed: the JNI shim of drastic-nano's runner (the DS player, not on Linux v1) and main.cpp's)",
-   "DrasticRunner.cpp": "reaches jni.h (not stubbed: the JNI shim of drastic-nano's runner (the DS player, not on Linux v1) and main.cpp's)",
+   "DrasticRunner.cpp": "reaches aaudio/AAudio.h (not stubbed: Android's audio output, in the firmware's nanoplat::Audio (platform/firmware/Audio.cpp) and drastic-nano's runner; shared code plays through nanoplat::Audio (G7-audio; the GammaEQ preview since MENU-A, CU-MENU-A-7)); jni.h (not stubbed: the JNI shim of drastic-nano's runner (the DS player, not on Linux v1) and main.cpp's)",
    "DrasticGpu3d.cpp": "drastic-nano's GPU renderer (the DS player, not on Linux v1)",
    "DrasticSettings.cpp": "drastic-nano's settings (the DS player, not on Linux v1)"
   },
@@ -8498,6 +8545,7 @@
   }
  },
  "not_stubbed": {
+  "aaudio/AAudio.h": "Android's audio output, in the firmware's nanoplat::Audio (platform/firmware/Audio.cpp) and drastic-nano's runner; shared code plays through nanoplat::Audio (G7-audio; the GammaEQ preview since MENU-A, CU-MENU-A-7)",
   "binder/ProcessState.h": "Android's entry point (main.cpp) starts the binder thread pool; Linux has its own main",
   "jni.h": "the JNI shim of drastic-nano's runner (the DS player, not on Linux v1) and main.cpp's"
  }

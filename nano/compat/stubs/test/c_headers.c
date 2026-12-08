@@ -17,7 +17,6 @@
 /* The layer-2 stubs whose Android originals are C headers (the NDK's) compile as C too, all in one
  * translation unit, as a C file of Nano's would include them. */
 #define _LARGEFILE64_SOURCE 1   /* off64_t, which Bionic always has */
-#include <aaudio/AAudio.h>
 #include <android/binder_ibinder.h>
 #include <android/binder_manager.h>
 #include <android/hardware_buffer.h>

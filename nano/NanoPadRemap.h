@@ -88,7 +88,7 @@ inline long leadingNumber(const char* text) {
 // its leadingNumber; a source below 0 is skipped, and a source of 0 counts only when the entry
 // starts with the digit 0 (ABS_X is axis 0, while "abc" also reads 0); the target is kept as read,
 // negative ones too; a later entry for a source replaces an earlier one. These are the results Nano's
-// editor gives too (NanoMenuPS3Menu.cpp's gpParseRemap, which MENU-A moves to this function), and
+// editor gave too (NanoMenuPS3Menu.cpp's gpParseRemap, which MENU-A replaced with this function), and
 // cases.json's "remap" cases hold them (I5: DECISIONS.md CU-PADD-XFORM-11).
 inline std::map<int, int> parseRemap(const std::string& s) {
     std::map<int, int> rules;
