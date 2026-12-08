@@ -178,7 +178,7 @@ adb shell wm logging enable-text WM_DEBUG_FOCUS_LIGHT WM_DEBUG_FOCUS
 - In Dual Screen, Android's top focused display is always display 0, the main screen. Nothing (touch, Nano, an app) can move it.
 - The second screen keeps its own focused app and window (per-display focus), its own touch mode and its own on-screen keyboard. Both screens have a resumed app.
 - Every controller event goes to display 0's focused window: built-in controls, Bluetooth and USB pads, gammapad's virtual devices.
-- Nano's own menus are the one exception, as today: Nano reads the controller straight from evdev, and `drop_input` keeps Android from also delivering it while a Nano menu is open [C, `panelAppInputGate` and pollInput, NanoMenuOverlay.cpp:2839-2862].
+- Nano's own menus are the one exception, as today: Nano reads the controller straight from evdev, and `drop_input` keeps Android from also delivering it while a Nano menu is open [C, `panelAppInputGate` and pollInput, NanoMenuOverlay.cpp:2839-2862]. **Changed in build 48 (dualfocus, OWNER_DECISIONS_45.md):** in Dual Screen over a game on the main screen the Quick Menu and Applications are touch-only on the second screen and never hold the controller: no `drop_input`, no freeze, Nano does not read the pad for them. The button chord still opens the Quick Menu (Home on a hold), and Nano takes the pad back by itself when the second screen cannot show the menu. Controller-driven menus stay for single screen and for no game on the main screen.
 
 This is a framework rule, not a Nano policy, so nothing that forgets it can break it.
 
@@ -231,7 +231,7 @@ This is a framework rule, not a Nano policy, so nothing that forgets it can brea
 - Remove every `panelAppFocus(true)` caller: `panelLaunch` on launch, `screenSwap`, `screenSwapPoll`, the Control Center in Dual, Quick Menu "Use Built-in Screen App" (P:42718). Nano never writes `sys.gammaos.nano.focus.display` in Dual.
 - Keep `panelTouchSync` / `sys.gammaos.nano.touch_display` (NanoMenuOverlay.cpp:2624-2633).
 - `panelAppInputGate` (swallowing everything but the Anbernic button while a panel app "has the controller") goes away; a panel app never has it.
-- `drop_input` is set only while Nano's own UI owns the controller.
+- `drop_input` is set only while Nano's own UI owns the controller. (Build 48: over a game on the main screen in Dual Screen the Quick Menu and Applications never own it; they are touch-only on the second screen.)
 - The Switch Screen chord becomes Swap Screens (section 5.4).
 
 **Until the swap and the task move ship (if Phase 1 ships alone):**
@@ -242,9 +242,9 @@ This is a framework rule, not a Nano policy, so nothing that forgets it can brea
 
 ### 4.4 Edge cases
 
-- **Quick Menu.** The Anbernic button opens it over the game, as today. It draws on the Cube's screen (decision D2) and Nano reads the controller itself. It acts on the main screen's app by default ("Close Current App", Game Options); a "Second Screen App" submenu holds Move to Main Screen and Close. The game gets no input while it is open (`drop_input`), and gets it back on close.
+- **Quick Menu.** The Anbernic button opens it over the game, as today. It draws on the Cube's screen (decision D2) and Nano reads the controller itself. It acts on the main screen's app by default ("Close Current App", Game Options); a "Second Screen App" submenu holds Move to Main Screen and Close. The game gets no input while it is open (`drop_input`), and gets it back on close. (Build 48, dualfocus: in Dual Screen the game keeps running and keeps the controller; the Quick Menu is touch-only on the Cube's screen, and the button chord still opens it.)
 - **Overlays.** The button map overlay is about the game on main; it draws where the Quick Menu draws (D2). Notices and the focus glow: the glow now marks the new main screen after a swap.
-- **Nano's menus on the second screen.** When the monitor is main, Nano's menus draw on the Cube's screen (today's `uiOnPanel`), which is the second screen. They still take the controller because Nano reads evdev, not Android focus. Touch works there too (`touch_display`). The app on the second screen is hidden under the menu while it is open.
+- **Nano's menus on the second screen.** When the monitor is main, Nano's menus draw on the Cube's screen (today's `uiOnPanel`), which is the second screen. They took the controller because Nano reads evdev, not Android focus; since build 48 the Quick Menu and Applications over a game do not (touch-only, dualfocus-1 and -2 in OWNER_DECISIONS_45.md); the controller view, the keyboard for a game's own field and pop-ups still do. Touch works there too (`touch_display`). The app on the second screen is hidden under the menu while it is open.
 - **Built-in controls.** Through gammapad: external, no display id, goes to main [C]. Without gammapad: 4.2.2 step 1 and the idc send them to main. The Anbernic button, Volume and Power stay with PhoneWindowManager and Nano.
 - **Bluetooth or USB controller.** External, no display id: goes to main today and after [C]. gammapad's clone of it is BUS_BLUETOOTH too [C].
 - **Bluetooth or USB keyboard.** External, so it types into the main screen [C]. Text on the second screen comes from the on-screen keyboard there. Decision D9 if a keyboard should ever type into the second screen (it would need a port association; not proposed).

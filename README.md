@@ -2490,7 +2490,15 @@ screen. Main Screen and Controller Focus (below) change that.
   alone, Mirror, Docked) Android's own rules apply, unchanged. The
   other screen is for touch: its app has its own focus and its keyboard shows
   there, so you can use a browser there while the game keeps every button
-  press. To use that app with the controller while the game runs, use
+  press. The Quick Menu and Applications are touch-only on the second screen
+  while a game runs on the main screen: the game keeps running and keeps the
+  controller (it isn't paused or frozen), and Nano doesn't read the buttons
+  for the menu. The Anbernic button still opens the Quick Menu (a hold goes
+  Home, and Anbernic + Start opens Applications); close the game from the
+  menu, or hold the button, to get Nano's own controller menus back. A text
+  field in an app on the second screen (the browser's address bar) opens
+  Android's own touch keyboard there, not Nano's keyboard. To use that app
+  with the controller while the game runs, use
   Controller Focus (below): Move to Main Screen is for the home or an app
   on the main screen, not a game (Quick Menu > Second Screen App > Move to
   Main Screen; the two apps swap). A USB or Bluetooth keyboard counts as the controller for
