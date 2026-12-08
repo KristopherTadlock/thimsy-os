@@ -62,14 +62,45 @@ def read(path):
         return fh.read()
 
 
+PADD_SETTINGS_D = os.path.join(os.path.dirname(PROTOCOL_H), "padd_settings.d")
+FRAGMENT_TABLES = {"SETTING": "kPaddSettings", "WATCH": "kWatchedKeys"}
+
+
+def padd_fragments(directory=PADD_SETTINGS_D):
+    """The lines of the packages' padd_settings.d/*.inc (CU-REG-BUILD), in name order, comments left
+    out: ("KEY", name, value), ("SETTING", key, None) and ("WATCH", key, None), a key being a
+    constant's name or a string literal."""
+    out = []
+    if not os.path.isdir(directory):
+        return out
+    for f in sorted(os.listdir(directory)):
+        if not f.endswith(".inc") or f == "fragments.inc":
+            continue
+        text = re.sub(r"//[^\n]*", "", read(os.path.join(directory, f)))
+        for m in re.finditer(r'THIMSY_PADD_KEY\(\s*(k\w+)\s*,\s*"([^"]*)"\s*\)'
+                             r'|THIMSY_PADD_(SETTING|WATCH)\(\s*(k\w+|"[^"]*")\s*\)', text):
+            if m.group(1):
+                out.append(("KEY", m.group(1), m.group(2)))
+            else:
+                out.append((m.group(3), m.group(4), None))
+    return out
+
+
 def protocol(text):
     """The header's string constants {kName: value} and its tables {kName: [values]}, the identifiers
-    in a table resolved to their values."""
+    in a table resolved to their values. The packages' padd_settings.d fragments count too: their
+    named keys join the constants and their entries the two tables, as the header takes them in."""
     consts = dict(re.findall(r'inline constexpr const char\* (k\w+) = "([^"]*)";', text))
+    frags = padd_fragments()
+    consts.update((a, b) for kind, a, b in frags if kind == "KEY")
     tables = {}
     for name, body in re.findall(r"inline constexpr const char\* (k\w+)\[\] = \{(.*?)\};", text, re.S):
+        body = "\n".join(l for l in body.splitlines() if not l.strip().startswith("#"))
         items = [t.strip() for t in body.split(",") if t.strip()]
         tables[name] = [consts[t] if t in consts else t.strip('"') for t in items]
+    for kind, a, _b in frags:
+        if kind in FRAGMENT_TABLES:
+            tables.setdefault(FRAGMENT_TABLES[kind], []).append(consts[a] if a in consts else a.strip('"'))
     return consts, tables
 
 
@@ -104,6 +135,34 @@ def literals(text):
     """The string literals of C++ TEXT, comments left out."""
     from nanotree.ratchets import lex
     return [s for _line, s in lex(text)[1]]
+
+
+class PaddFragments(unittest.TestCase):
+    """CU-REG-BUILD: the packages' padd_settings.d lines, read as padd_protocol.h takes them in."""
+
+    def test_fragment_lines(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "xform.inc"), "w", encoding="utf-8") as fh:
+                fh.write('// SPDX-License-Identifier: MIT\n'
+                         '// THIMSY_PADD_SETTING(kNotThis) in a comment counts for nothing\n'
+                         'THIMSY_PADD_KEY(kInvertLeftXKey, "persist.gammaos.gamepad.invert_lx")\n'
+                         'THIMSY_PADD_SETTING(kInvertLeftXKey)\n'
+                         'THIMSY_PADD_WATCH("sys.thimsy.dock.")\n')
+            with open(os.path.join(d, "fragments.inc"), "w", encoding="utf-8") as fh:
+                fh.write('#include "thimsy/padd_settings.d/xform.inc"\n')
+            self.assertEqual(padd_fragments(d), [
+                ("KEY", "kInvertLeftXKey", "persist.gammaos.gamepad.invert_lx"),
+                ("SETTING", "kInvertLeftXKey", None),
+                ("WATCH", '"sys.thimsy.dock."', None)])
+
+    @unittest.skipUnless(os.path.isfile(PROTOCOL_H), "no padd_protocol.h here")
+    def test_the_header_takes_the_fragments_in_three_times(self):
+        text = read(PROTOCOL_H)
+        self.assertEqual(text.count('#include "padd_settings.d/fragments.inc"'), 3)
+        for name in ("xform", "chords", "router", "mouse", "actions", "display"):
+            self.assertIn('__has_include("thimsy/padd_settings.d/%s.inc")' % name,
+                          read(os.path.join(PADD_SETTINGS_D, "fragments.inc")))
 
 
 ALL = (PROTOCOL_H, SETTINGS_CPP, ABXY_H, os.path.join(PADD, "core", "Chords.cpp"))

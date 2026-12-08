@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
-"""The image's ALSA "default" (review finding linux-host-impls-3): /etc/asound.conf in the common
-overlay makes "default" plug over a dmix on the card ALSA_CARD names, which thimsy-session puts in
+"""The image's ALSA "default" (review finding linux-host-impls-3): /etc/alsa/conf.d/10-thimsy-default.conf
+in the common overlay (CU-REG-BUILD; /etc/asound.conf until then) makes "default" plug over a dmix
+on the card ALSA_CARD names, which thimsy-session puts in
 Nano's environment, so Nano's streams and the game's share the card (the built-in card, or the HDMI
 card by External Display > Audio Output). Parsed with a small reader
 of alsa-lib's configuration syntax (no alsa-lib here)."""
@@ -11,7 +12,10 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 LINUX = Path(__file__).resolve().parents[1]
-ASOUND = LINUX / "board/common/rootfs-overlay/etc/asound.conf"
+ETC = LINUX / "board/common/rootfs-overlay/etc"
+ASOUND = ETC / "asound.conf"
+CONF_D = ETC / "alsa/conf.d"
+DEFAULT = CONF_D / "10-thimsy-default.conf"
 NANO = LINUX.parent / "nano"
 
 
@@ -52,9 +56,30 @@ def value(toks: List[str], i: int) -> Any:
     return toks[i], i + 1
 
 
+def merged_conf_d() -> Dict[str, Any]:
+    """The conf.d files in alsa-lib's order (name order; versionsort and plain sorting agree for
+    two-digit prefixes), a later file's '!' key replacing the same key without it."""
+    merged: Dict[str, Any] = {}
+
+    def merge(into: Dict[str, Any], new: Dict[str, Any]) -> None:
+        for k, v in new.items():
+            plain = k.lstrip("!")
+            if k.startswith("!"):
+                into.pop(plain, None)
+                into[k] = v
+            elif isinstance(v, dict) and isinstance(into.get(plain), dict):
+                merge(into[plain], v)
+            else:
+                into[plain] = v
+
+    for f in sorted(CONF_D.glob("*.conf")):
+        merge(merged, parse(tokens(f.read_text(encoding="utf-8")))[0])
+    return merged
+
+
 class TestAsoundConf(unittest.TestCase):
     def setUp(self) -> None:
-        self.conf, _ = parse(tokens(ASOUND.read_text(encoding="utf-8")))
+        self.conf, _ = parse(tokens(DEFAULT.read_text(encoding="utf-8")))
 
     def test_default_is_plug_over_a_dmix(self) -> None:
         pcm = self.conf["pcm"]
@@ -77,6 +102,25 @@ class TestAsoundConf(unittest.TestCase):
     def test_only_the_common_overlay_ships_one(self) -> None:
         found = sorted(str(p.relative_to(LINUX)) for p in LINUX.glob("board/**/asound.conf"))
         self.assertEqual(found, [str(ASOUND.relative_to(LINUX))])
+
+    def test_asound_conf_defines_nothing(self) -> None:
+        # alsa-lib's alsa.conf loads /etc/alsa/conf.d before /etc/asound.conf, so a definition in
+        # asound.conf would win over every package's conf.d file (CU-REG-BUILD).
+        self.assertEqual(tokens(ASOUND.read_text(encoding="utf-8")), [])
+
+    def test_conf_d_files_are_named_for_their_order(self) -> None:
+        names = sorted(p.name for p in CONF_D.iterdir() if p.is_file() and p.name != "README.md")
+        self.assertIn(DEFAULT.name, names)
+        for n in names:
+            self.assertRegex(n, r"^[0-9][0-9]-[a-z0-9-]+\.conf$")
+        # The image's own default is the first file: a package's later file overrides it.
+        self.assertEqual(names[0], DEFAULT.name)
+
+    def test_a_later_file_overrides_with_bang(self) -> None:
+        merged = merged_conf_d()
+        self.assertIn("!default", merged["pcm"])
+        later = parse(tokens('pcm.!default { type plug slave.pcm "thimsy_route" }'))[0]
+        self.assertEqual(later["pcm"]["!default"]["slave"]["pcm"], "thimsy_route")
 
     def test_the_session_gives_nano_the_card_and_nano_opens_default(self) -> None:
         session = (LINUX / "src/thimsy-session/src/Session.cpp").read_text(encoding="utf-8")

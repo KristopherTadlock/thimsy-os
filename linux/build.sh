@@ -43,13 +43,27 @@
 # THIMSY_BUILD_DIR (default <work>/build): Buildroot, the output trees, ccache
 #   and the unpacked SDK. ext4 only: never under /mnt/<drive> (plan section 10).
 # THIMSY_PYTHON (default python3) runs tools/defconfig.py.
+# THIMSY_RELEASE (for example "test 48") names the build within its version, as
+#   Android's scripts/build.sh does: ro.thimsy.release, which Nano's System
+#   Information shows after the version ("Thimsy 0.1.0 test 48"). Up to 40
+#   letters, digits, dots, hyphens and underscores in words split by single
+#   spaces; empty leaves it out.
+# THIMSY_OS_VERSION overrides ro.thimsy.version (default: the newest Linux
+#   release tag, v and a digit, git describe reaches, without its v; with no
+#   such tag, 0.0.0-dev; 20-build-props.sh).
 # THIMSY_SS_CREDS names the ScreenScraper developer credentials file (default
 #   <repo>/keys/screenscraper_dev.local.txt, gitignored; an ext4 clone has no
 #   keys/, so name the Windows checkout's file): when it exists, Nano gets the
 #   obfuscated credentials (OA-59, tools/ss_creds.py); without it, none.
 # The container exports THIMSY_BUILD_TARGET=<target>, THIMSY_GIT_SHA,
-# THIMSY_VERSION (the tag with --publish, else git describe) and, for card,
-# THIMSY_DEVICES to the post-build and post-image scripts.
+# THIMSY_VERSION (the tag with --publish, else git describe), THIMSY_COMMIT
+# (Android's form: 7 hex digits, "-dirty" with uncommitted changes to tracked
+# files), THIMSY_RELEASE, THIMSY_OS_VERSION and, for card, THIMSY_DEVICES to the
+# post-build and post-image scripts.
+# Buildroot gets the build-time defconfig, tools/defconfig.py --build TARGET
+# (the committed configs/<target>_defconfig plus configs/fragments/features/
+# and each board/<family>/linux.d expanded; CU-REG-BUILD), written to
+# THIMSY_BUILD_DIR/thimsy-defconfig-<target>.
 #
 # Exit status: 0 built (or dry run), 1 the build failed, 2 usage or an unknown
 # target, 3 refused by the guard, 4 refused by the target's checks.
@@ -176,6 +190,38 @@ fi
 # ro.thimsy.build.version (post-build.d/20-build-props.sh: the container has
 # linux/ only, not the repository's .git).
 VERSION="${TAG:-$(git -C "$REPO" describe --tags --always --dirty 2>/dev/null || echo 0.0.0-dev)}"
+# ro.thimsy.release and ro.thimsy.commit, as Android's scripts/build.sh and
+# mods/05-version.sh make them (S-7): the release name the builder gives, and
+# the commit with -dirty when tracked files differ from it.
+RELEASE="${THIMSY_RELEASE:-}"
+if [ -n "$RELEASE" ]; then
+  case "$RELEASE" in
+    " "* | *" " | *"  "* | *[!A-Za-z0-9._\ -]*)
+      die 2 "THIMSY_RELEASE must be up to 40 letters, digits, dots, hyphens and underscores, in words split by single spaces: \"$RELEASE\"" ;;
+  esac
+  [ "${#RELEASE}" -le 40 ] || die 2 "THIMSY_RELEASE is longer than 40 characters: \"$RELEASE\""
+fi
+COMMIT="${THIMSY_COMMIT-$(git -C "$REPO" rev-parse --short=7 HEAD 2>/dev/null || true)}"
+if [ -z "${THIMSY_COMMIT+set}" ] && [ -n "$COMMIT" ] &&
+  ! git -C "$REPO" diff --quiet HEAD -- 2>/dev/null; then
+  COMMIT="$COMMIT-dirty"
+fi
+# Android's rule (05-version.sh): 7 to 40 hex digits, optionally -dirty.
+hex="${COMMIT%-dirty}"
+case "$hex" in
+  "") [ -z "$COMMIT" ] || die 2 "THIMSY_COMMIT must be a git commit hash, optionally with -dirty: \"$COMMIT\"" ;;
+  *[!0-9a-f]*) die 2 "THIMSY_COMMIT must be a git commit hash, optionally with -dirty: \"$COMMIT\"" ;;
+  *) { [ "${#hex}" -ge 7 ] && [ "${#hex}" -le 40 ]; } ||
+       die 2 "THIMSY_COMMIT must be 7 to 40 hex digits, optionally with -dirty: \"$COMMIT\"" ;;
+esac
+OS_VERSION="${THIMSY_OS_VERSION:-}"
+# Default: the newest Linux release tag (v and a digit) git describe reaches,
+# without its v. The stock firmware's tag v.1.0.0-ANBERNICRGCUBE never matches.
+# With no such tag OS_VERSION stays empty and 20-build-props.sh writes
+# 0.0.0-dev (CU-REG-BUILD-10).
+if [ -z "$OS_VERSION" ]; then
+  OS_VERSION="$(git -C "$REPO" describe --tags --match 'v[0-9]*' --abbrev=0 2>/dev/null | sed 's/^v//')"
+fi
 # A hardware pack's cards carry its tier's root (card.sh: output-<sdk_from>/
 # images). The tier writes images/thimsy-build.stamp when it is built; a public
 # hardware pack needs a public tier build of this very commit
@@ -350,6 +396,16 @@ if [ "$dry" = 0 ]; then
 fi
 fi
 
+# -- The build-time defconfig (CU-REG-BUILD). --------------------------------
+# The committed defconfig plus the features fragments, with each linux.d
+# directory expanded; the container gives it to Buildroot.
+DEFCONFIG_NAME="thimsy-defconfig-$TARGET"
+step defconfig "tools/defconfig.py --build $TARGET -> \$THIMSY_BUILD_DIR/$DEFCONFIG_NAME (features: $(field features | sed 's/^$/none/'))"
+if [ "$dry" = 0 ]; then
+  "$PY" "$HERE/tools/defconfig.py" --build "$TARGET" --out "$BUILD_DIR/$DEFCONFIG_NAME" ||
+    die 1 "the build-time defconfig of $TARGET could not be written (tools/defconfig.py --build)"
+fi
+
 # -- Buildroot in Docker. -----------------------------------------------------
 envtxt=""
 [ -z "$DEVICES" ] || envtxt=" THIMSY_DEVICES=\"$DEVICES\""
@@ -361,6 +417,8 @@ docker run --rm --platform "$PLATFORM" \
   -e SDK_NAME="$SDK_NAME" -e MAKE_TARGETS="$MAKE_TARGETS" -e CLEAN="$clean" \
   -e THIMSY_GIT_SHA="$SHA" -e THIMSY_BUILD_TARGET="$TARGET" -e THIMSY_DEVICES="$DEVICES" \
   -e THIMSY_VERSION="$VERSION" -e THIMSY_DIRTY="$DIRTY" -e PUBLISH="$publish" -e STAMP_NAME="$STAMP_NAME" \
+  -e THIMSY_COMMIT="$COMMIT" -e THIMSY_RELEASE="$RELEASE" -e THIMSY_OS_VERSION="$OS_VERSION" \
+  -e DEFCONFIG_NAME="$DEFCONFIG_NAME" \
   -e SS_CREDS_H="$SS_CREDS_H" -e SS_HEADER="$SS_HEADER" \
   "$DOCKER_IMAGE" sh -euc '
   export DEBIAN_FRONTEND=noninteractive FORCE_UNSAFE_CONFIGURE=1
@@ -373,7 +431,7 @@ docker run --rm --platform "$PLATFORM" \
   O="/build/output-$TARGET"
   [ "$CLEAN" = 0 ] || rm -rf "$O"
   # Seen by the post-build and post-image scripts (20-build-props.sh, card.sh).
-  export THIMSY_BUILD_TARGET THIMSY_GIT_SHA THIMSY_VERSION
+  export THIMSY_BUILD_TARGET THIMSY_GIT_SHA THIMSY_VERSION THIMSY_COMMIT THIMSY_RELEASE THIMSY_OS_VERSION
   if [ -n "$THIMSY_DEVICES" ]; then
     export THIMSY_DEVICES
     [ -f "$O/.config" ] || { echo "card: $O is not built: run linux/build.sh $TARGET first" >&2; exit 1; }
@@ -387,7 +445,8 @@ docker run --rm --platform "$PLATFORM" \
     rm -rf /build/sdk && mkdir -p /build/sdk && tar -xzf "$sdk" -C /build/sdk
     "/build/sdk/$SDK_NAME/relocate-sdk.sh"
   fi
-  cp "/thimsy/configs/${TARGET}_defconfig" /tmp/defconfig
+  # The build-time defconfig build.sh wrote (tools/defconfig.py --build).
+  cp "/build/$DEFCONFIG_NAME" /tmp/defconfig
   gpd="$(sed -n "s/^BR2_GLOBAL_PATCH_DIR=\"\(.*\)\"\$/\1/p" /tmp/defconfig)"
   printf "BR2_GLOBAL_PATCH_DIR=\"%s /dl/thimsy-src/hash\"\n" "$gpd" >>/tmp/defconfig
   make -C "$B" O="$O" BR2_EXTERNAL=/thimsy BR2_DEFCONFIG=/tmp/defconfig defconfig >/dev/null

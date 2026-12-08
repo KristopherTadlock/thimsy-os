@@ -255,6 +255,23 @@ non-zero exit it logs as "failed" with the code. The seeding is C++
 `ro.thimsy.build.{version,commit,target,type,date,date.utc,arch}`. `type` is
 `release` when the defconfig has no root login and no serial getty (the
 release fragment, I37), else `dev`. The date is `SOURCE_DATE_EPOCH`'s.
+It also writes Android's three version properties, which Nano's System
+Information reads on both builds (S-7, CU-REG-BUILD-10): `ro.thimsy.version`
+(`THIMSY_OS_VERSION`, else the tag's version without its `v`, else
+`0.0.0-dev`), `ro.thimsy.release` (`THIMSY_RELEASE`, such as `test 48`,
+only when given, Android's rule) and `ro.thimsy.commit` (7 hex digits,
+`-dirty` with uncommitted changes, as `mods/05-version.sh`).
+
+`thimsy-prop boot` also writes two facts of the running system, after
+`build.props` and before `device.json`, so `device.json`'s `props` cannot
+stand in for them (CU-REG-BUILD-11): `ro.thimsy.kernel`, the kernel's release
+(`uname -r`), and `ro.thimsy.serial`, the unit's serial: the device tree's
+`serial-number` (U-Boot writes it on Rockchip), else the CPU id in a Rockchip
+OTP or eFuse read through `/sys/bus/nvmem/devices/*/nvmem`, mixed as U-Boot
+mixes it (16 hex digits). The cell offsets and the mix are guesses until
+Phase 0 reads an ARC (TODO.md). A unit with neither (the QEMU disk) gets no
+serial, and that is no warning. `THIMSY_SERIAL_DT` and `THIMSY_NVMEM_DIR`
+point the tests elsewhere.
 
 ### Family hooks
 

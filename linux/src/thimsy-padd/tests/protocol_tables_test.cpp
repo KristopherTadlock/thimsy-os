@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Thimsy OS contributors
+//
+// thimsy/padd_protocol.h's two tables, kPaddSettings and kWatchedKeys: the header's base lists
+// followed by the packages' padd_settings.d fragments (CU-REG-BUILD). Their order means nothing, so
+// the lookups padd and Nano use must not depend on it; the header's static_asserts already hold the
+// tables free of duplicates and every setting heard.
+#include <cstring>
+#include <string>
+
+#include "gtest/gtest.h"
+#include "thimsy/padd_protocol.h"
+
+namespace tp = thimsy::padd;
+
+TEST(ProtocolTables, EverySettingIsFoundWhateverItsPlace) {
+    for (const char* k : tp::kPaddSettings) {
+        EXPECT_TRUE(tp::isPaddSetting(k)) << k;
+        EXPECT_TRUE(tp::isWatched(k)) << k;  // padd hears every setting change
+    }
+    // The base list's first and last, and the merge key in the middle.
+    EXPECT_TRUE(tp::isPaddSetting(tp::kSwapKey));
+    EXPECT_TRUE(tp::isPaddSetting(tp::kBindingsKey));
+    EXPECT_TRUE(tp::isPaddSetting(tp::kMergeKey));
+}
+
+TEST(ProtocolTables, KeysOutsideTheTableAreNotSettings) {
+    EXPECT_FALSE(tp::isPaddSetting(""));
+    EXPECT_FALSE(tp::isPaddSetting("persist.gammaos.hotkeys.enabled"));  // Universal Hotkeys is ".enable"
+    EXPECT_FALSE(tp::isPaddSetting(tp::kInterceptKey));                  // watched, not a setting
+    EXPECT_FALSE(tp::isPaddSetting(std::string(tp::kSwapKey) + "x"));
+}
+
+TEST(ProtocolTables, WatchedKeysAndPrefixes) {
+    EXPECT_TRUE(tp::isWatched(tp::kInterceptKey));
+    EXPECT_TRUE(tp::isWatched(tp::kAssignKey));
+    EXPECT_TRUE(tp::isWatched(tp::kStagePidKey));                   // under "sys.thimsy.stage."
+    EXPECT_TRUE(tp::isWatched("persist.gammaos.gamepad.anything"));  // a prefix ending in '.'
+    EXPECT_FALSE(tp::isWatched("persist.gammaos.gamepad"));          // the prefix without its '.'
+    EXPECT_FALSE(tp::isWatched(tp::kPadsKey));                       // padd writes it itself
+    EXPECT_FALSE(tp::isWatched(tp::kMergedKey));
+}
+
+TEST(ProtocolTables, TheCompileTimeChecksAgreeWithTheRuntimeOnes) {
+    static_assert(tp::detail::heardThrough("persist.gammaos.gamepad.x", "persist.gammaos.gamepad."), "");
+    static_assert(!tp::detail::heardThrough("persist.gammaos.gamepad", "persist.gammaos.gamepad."), "");
+    static_assert(tp::detail::heardThrough("sys.a", "sys.a"), "");
+    static_assert(!tp::detail::heardThrough("sys.ab", "sys.a"), "");
+    constexpr const char* dup[] = {"a", "b", "a"};
+    constexpr const char* distinct[] = {"a", "b", "ab"};
+    static_assert(!tp::detail::allDistinct(dup), "");
+    static_assert(tp::detail::allDistinct(distinct), "");
+    constexpr const char* watch[] = {"p.", "q"};
+    constexpr const char* heard[] = {"p.x", "q"};
+    constexpr const char* unheard[] = {"p.x", "qq"};
+    static_assert(tp::detail::allHeard(heard, watch), "");
+    static_assert(!tp::detail::allHeard(unheard, watch), "");
+    for (const char* k : tp::kPaddSettings) {
+        bool viaTable = false;
+        for (const char* w : tp::kWatchedKeys) viaTable = viaTable || tp::detail::heardThrough(k, w);
+        EXPECT_EQ(viaTable, tp::isWatched(k)) << k;
+    }
+}

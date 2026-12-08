@@ -1,0 +1,6 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$comment": "A block of device.json (device.schema.json's fan). devicejson.load_schema() inlines it: its definitions join device.schema.json's, and a local $ref in it resolves against the assembled schema. CU-REG-BUILD: the package that owns the block edits this file only.",
+  "description": "The fan control block: hwmon PWM path, range, thermal zone, a curve per performance mode. Stub (CU-REG-BUILD): any object is accepted until SESSION-SYS fills this block.",
+  "type": "object"
+}

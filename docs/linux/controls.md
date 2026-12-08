@@ -539,7 +539,7 @@ The rules:
   - `persist.gammaos.gamepad.abxy_swap`;
   - `sys.gammaos.bindings.enabled`.
 
-  Defaults are as `NanoMenuPS3Menu.cpp`:9832-9842. The key names are libthimsy's `thimsy/padd_protocol.h`, whose `kPaddSettings` table is also the list Nano's Linux Settings accepts, so padd reads no key a Settings row cannot write.
+  Defaults are as `NanoMenuPS3Menu.cpp`:9832-9842. The key names are libthimsy's `thimsy/padd_protocol.h`, whose `kPaddSettings` table is also the list Nano's Linux Settings accepts, so padd reads no key a Settings row cannot write. A package adds its keys in its own `libthimsy/include/thimsy/padd_settings.d/<name>.inc` (`THIMSY_PADD_KEY`, `THIMSY_PADD_SETTING`, `THIMSY_PADD_WATCH` lines), never in the header: the header takes the six fragments in by `__has_include`, so `kPaddSettings` and `kWatchedKeys` are the base lists plus the packages' entries in no particular order, looked up with `isPaddSetting()` and `isWatched()`, and its `static_assert`s refuse a key listed twice or a setting padd would not hear change (CU-REG-BUILD-6).
 
 ### 6.2 What it withholds from the game
 
@@ -594,7 +594,7 @@ Drop `KeyMachine`'s quit combo and the Thimsy Gamepad reader once Chords quits. 
   - `gamecontrollerdb.txt` with the Thimsy Gamepad line;
   - RetroArch's autoconfig for Thimsy Gamepad;
   - the udev autoconfig profiles for common pads (F.2's directory, not created yet).
-- Kernel options for common pads: xpad, hid-playstation, hid-nintendo, hid-microsoft, `uhid`/`hidp` for Bluetooth, and `INPUT_FF_MEMLESS`; for the player LEDs (4.12), `LEDS_CLASS`, `LEDS_CLASS_MULTICOLOR`, `JOYSTICK_XPAD_LEDS` and hid-sony. Only `CONFIG_INPUT_UINPUT` is set by Thimsy today (`linux/board/rk3566/linux.fragment`:19); the rest come from ROCKNIX's base config *(to list per family)*.
+- Kernel options for common pads: xpad, hid-playstation, hid-nintendo, hid-microsoft, `uhid`/`hidp` for Bluetooth, and `INPUT_FF_MEMLESS`; for the player LEDs (4.12), `LEDS_CLASS`, `LEDS_CLASS_MULTICOLOR`, `JOYSTICK_XPAD_LEDS` and hid-sony. Only `CONFIG_INPUT_UINPUT` is set by Thimsy today (`linux/board/rk3566/linux.d/00-base.fragment`:22); the rest come from ROCKNIX's base config *(to list per family)*.
 
 ---
 
@@ -813,8 +813,8 @@ Written 2026-12-06 on `step/w31-external-controllers`, not compiled (OA-36); sec
   - `linux/src/thimsy-session/src/core/KeyMachine.h` (17-19, 54);
   - `linux/src/thimsy-session/src/Session.cpp` (509-517, 610-617);
   - `linux/board/rk3566/devices/anbernic-rg-arc-d.json` (pad section);
-  - `linux/board/rk3566/linux.fragment`:19;
-  - `linux/schema/device.schema.json`:206, 220-225;
+  - `linux/board/rk3566/linux.d/00-base.fragment`:22;
+  - `linux/schema/device.d/pad.schema.json` (the pad block, CU-REG-BUILD-5);
   - `nano/NanoAbxy.h` (1-117);
   - `nano/NanoMenuInput.cpp` (76-88, 1421, 3107-3130, 3695-3696, 4048-4104);
   - `nano/platform/linux/InputPolicy.h` (15-38);

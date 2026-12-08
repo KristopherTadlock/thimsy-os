@@ -726,8 +726,9 @@ void Session::runSup(const std::vector<SupAction>& acts) {
                 SpawnSpec s;
                 s.argv = {tool(opts_.nanoPath)};
                 // The GPU pack's environment (the games Nano starts inherit it), the card
-                // /etc/asound.conf's "default" mixes on (the built-in card, or the HDMI card by
-                // External Display > Audio Output), and the modules' contributions.
+                // /etc/alsa/conf.d/10-thimsy-default.conf's "default" mixes on (the built-in
+                // card, or the HDMI card by External Display > Audio Output), and the modules'
+                // contributions.
                 s.env = nanoEnvironment();
                 s.logFile = P(std::string(kLogDir) + "/nano.log");
                 std::vector<std::string> plan = jailPlan();

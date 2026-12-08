@@ -1,0 +1,316 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$comment": "A block of device.json (device.schema.json's pad). devicejson.load_schema() inlines it: its definitions join device.schema.json's, and a local $ref in it resolves against the assembled schema. CU-REG-BUILD: the package that owns the block edits this file only.",
+  "description": "The pad: what padd merges into Thimsy Gamepad. Owned by the controls packages (PADD-CHORDS, STAGE-2 in later waves).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "producer",
+    "sources",
+    "buttons"
+  ],
+  "properties": {
+    "producer": {
+      "enum": [
+        "padd",
+        "kernel-joypad"
+      ],
+      "description": "padd merges the listed sources into the Thimsy Gamepad; kernel-joypad: one kernel node (rocknix-joypad) that padd re-exposes under the same identity."
+    },
+    "sources": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/source"
+      }
+    },
+    "buttons": {
+      "type": "array",
+      "description": "Source code -> normalised code. With producer padd a source code not listed is dropped; with producer kernel-joypad an empty list passes the node's codes through unchanged.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "source",
+          "code",
+          "to"
+        ],
+        "properties": {
+          "source": {
+            "$ref": "#/definitions/source_id"
+          },
+          "code": {
+            "$ref": "#/definitions/input_code"
+          },
+          "to": {
+            "$ref": "#/definitions/pad_button"
+          },
+          "label": {
+            "type": "string",
+            "description": "The printed label on the button."
+          }
+        }
+      }
+    },
+    "face_buttons": {
+      "enum": [
+        4,
+        6
+      ]
+    },
+    "face_layout": {
+      "enum": [
+        "xbox",
+        "nintendo",
+        "saturn"
+      ],
+      "description": "Label convention (controller_layout_plan.md); saturn: the ARC's A B C / X Y Z print."
+    },
+    "labels": {
+      "type": "object",
+      "description": "Printed label of each normalised button.",
+      "propertyNames": {
+        "pattern": "^(BTN|KEY)_[A-Z0-9_]+$"
+      },
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "sticks": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/stick"
+      },
+      "maxItems": 2
+    },
+    "triggers": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/trigger"
+      },
+      "maxItems": 2
+    },
+    "rumble": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source"
+      ],
+      "properties": {
+        "source": {
+          "$ref": "#/definitions/source_id"
+        }
+      }
+    },
+    "hotkey": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "button"
+      ],
+      "properties": {
+        "button": {
+          "$ref": "#/definitions/pad_button",
+          "description": "The hotkey button Nano and RetroArch use."
+        },
+        "quit_combo": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/pad_button"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      }
+    }
+  },
+  "definitions": {
+    "source_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]*$"
+    },
+    "abs_code": {
+      "type": "string",
+      "pattern": "^ABS_[A-Z0-9_]+$"
+    },
+    "pad_button": {
+      "description": "The normalised layout padd emits (kernel Documentation/input/gamepad.rst). BTN_DPAD_* name the d-pad directions; padd emits them as ABS_HAT0X/ABS_HAT0Y. A KEY_* target is passed through on padd's keyboard side.",
+      "anyOf": [
+        {
+          "enum": [
+            "BTN_SOUTH",
+            "BTN_EAST",
+            "BTN_NORTH",
+            "BTN_WEST",
+            "BTN_TL",
+            "BTN_TR",
+            "BTN_TL2",
+            "BTN_TR2",
+            "BTN_SELECT",
+            "BTN_START",
+            "BTN_MODE",
+            "BTN_THUMBL",
+            "BTN_THUMBR",
+            "BTN_DPAD_UP",
+            "BTN_DPAD_DOWN",
+            "BTN_DPAD_LEFT",
+            "BTN_DPAD_RIGHT"
+          ]
+        },
+        {
+          "type": "string",
+          "pattern": "^KEY_[A-Z0-9_]+$"
+        }
+      ]
+    },
+    "calibration": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Raw range of one axis; padd rescales it to the output range. Omitted values come from EVIOCGABS.",
+      "properties": {
+        "min": {
+          "type": "integer"
+        },
+        "max": {
+          "type": "integer"
+        },
+        "center": {
+          "type": "integer"
+        },
+        "deadzone": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "fuzz": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "flat": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "axis": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "to"
+      ],
+      "properties": {
+        "code": {
+          "$ref": "#/definitions/abs_code"
+        },
+        "to": {
+          "enum": [
+            "ABS_X",
+            "ABS_Y",
+            "ABS_RX",
+            "ABS_RY"
+          ]
+        },
+        "invert": {
+          "type": "boolean"
+        },
+        "calibration": {
+          "$ref": "#/definitions/calibration"
+        }
+      }
+    },
+    "stick": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "source",
+        "x",
+        "y"
+      ],
+      "properties": {
+        "name": {
+          "enum": [
+            "left",
+            "right"
+          ]
+        },
+        "source": {
+          "$ref": "#/definitions/source_id"
+        },
+        "x": {
+          "$ref": "#/definitions/axis"
+        },
+        "y": {
+          "$ref": "#/definitions/axis"
+        }
+      }
+    },
+    "trigger": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "code",
+        "to"
+      ],
+      "description": "An analog trigger; a digital one is a button mapped to BTN_TL2/BTN_TR2.",
+      "properties": {
+        "source": {
+          "$ref": "#/definitions/source_id"
+        },
+        "code": {
+          "$ref": "#/definitions/abs_code"
+        },
+        "to": {
+          "enum": [
+            "ABS_Z",
+            "ABS_RZ"
+          ]
+        },
+        "invert": {
+          "type": "boolean"
+        },
+        "calibration": {
+          "$ref": "#/definitions/calibration"
+        }
+      }
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "role",
+        "match"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/source_id"
+        },
+        "role": {
+          "enum": [
+            "buttons",
+            "sticks",
+            "buttons+sticks",
+            "rumble"
+          ]
+        },
+        "match": {
+          "$ref": "#/definitions/match"
+        },
+        "required": {
+          "type": "boolean",
+          "description": "padd waits for this node before presenting the pad (default true)."
+        },
+        "grab": {
+          "type": "boolean",
+          "description": "EVIOCGRAB the node (default true for input roles)."
+        },
+        "hide": {
+          "type": "boolean",
+          "description": "Unlink the node from devtmpfs after opening it (default true)."
+        }
+      }
+    }
+  }
+}

@@ -456,7 +456,7 @@ Platform& get();                                                // after install
 |---|---|---|---|
 | Display | `readyToRun`'s DRM splash decision in `NanoMenu.cpp` (`Display.cpp`; G7D-1). Not moved: the headless pbuffer EGL set-up, the SurfaceFlinger window surface and `NanoMenuRender.cpp`'s present (G7D-2, G7D-3: `NanoMenu.h` is frozen), and `NanoMenuDrm.cpp`, which is in `drastic_nano_shared_srcs` and is handled at layer 3 (B.5) | `platform/linux/display/`: the hand-off (`releaseForChild`, `reacquire`) and the rotation contract (`PanelOrientation.cpp`, G7D-11), on `NanoMenuDrm.cpp`'s KMS code with the GBM back end | `DrmHost.cpp` (B.5) plus `FakeDisplay`, which records what it did |
 | Launch | the handshake writes. G7-launch-a, a behaviour-neutral commit, gathered them from `NanoMenu.cpp`'s `threadLoop`, `NanoMenuXmb.cpp`, `NanoMenuPS3Menu.cpp`, `NanoMenuOverlay.cpp`, `NanoControlCenter.cpp`, `NanoMenuInput.cpp`, `NanoMenuSearch.cpp` and `NanoMenuState.cpp` into `commitLaunch(const LaunchTuple&)` in a new `NanoLaunchCommit.cpp` (69 calls; every other property write stays in place between two commits). G7-launch-b moved `commitLaunch`'s writes into `Launcher::commit` (`Launcher.cpp`); the firmware's `launch()` refuses, and it never has a child. Nano's exit after a launch is unchanged on every platform | `platform/linux/Launcher.cpp`: `commit` writes the keys; the control keys' trigger queues the request (B.2). After the menu thread ends, `main_linux.cpp`'s `leaveQueued()` runs `Display::releaseForChild`, `fork`, `setsid`, signals reset, descriptors above 2 closed, `execve` (RetroArch on the matching Linux core until plan 6.4's emulator definitions exist). It writes `sys.thimsy.game.pid`, clears the handshake and exits, leaving the game to `thimsy-session` (REV4-1, REV4-3). The resident path (`pollChild`, `requestChildQuit`, `reacquire`) is kept for later | `FakeLauncher`: writes the keys, records each trigger as a `launch` event; `pollChild` reports an exit after a scripted delay |
-| Audio | `NanoAudio.cpp`'s AAudio output from `NanoAudioPlayer` and `NanoSfxPlayer` (one builder, callback mode, start, pause, stop, close; `Audio.cpp`). Not moved: the player's gain, the system volume (G7-audio-2) and `NanoBootChime.cpp` | `AudioPull.cpp` (the testable pull core) and `AudioAlsa.cpp` (the ALSA `default` PCM, a plug over dmix per `/etc/asound.conf`; not compiled here: needs alsa-lib headers) | `FakeAudio`: pulls and counts frames |
+| Audio | `NanoAudio.cpp`'s AAudio output from `NanoAudioPlayer` and `NanoSfxPlayer` (one builder, callback mode, start, pause, stop, close; `Audio.cpp`). Not moved: the player's gain, the system volume (G7-audio-2) and `NanoBootChime.cpp` | `AudioPull.cpp` (the testable pull core) and `AudioAlsa.cpp` (the ALSA `default` PCM, a plug over dmix per `/etc/alsa/conf.d/10-thimsy-default.conf`, `/etc/asound.conf` until CU-REG-BUILD; not compiled here: needs alsa-lib headers) | `FakeAudio`: pulls and counts frames |
 | Volumes | the `/storage` and `/mnt/media_rw` scans of `NanoSdMove.cpp` (`sdCardRoot`, `sdIsSlot`, `sdVolumeAbsent`) and `NanoEsdeStore.cpp` (`esdeStoreFollowCard`'s; `Volumes.cpp`). `NanoSdMove.cpp` keeps one-line forwarders (G7V-1). W37-storage added the card probes of `NanoSdMove.cpp` (`sdDirectOk`'s mount checks, `sdRawMounted`, `sdSlotVolumeThere`, `emuCardWaiting`'s `/mnt/media_rw/<card>`) as `directMountOk`, `rawMounted`, `slotVolumePresent` and `rawRoot`; the volume-id check stays shared | `platform/linux/Volumes.cpp`: reads `/run/thimsy/volumes.json`, written by `thimsy-session`, when its serial changed. The card probes answer from it: `rawRoot` is the drive's path, `rawMounted` a drive in use, `slotVolumePresent` an `sd` drive being checked or not yet a mount, `directMountOk` false (no FUSE layer); no block device is opened (I40) | `FakeVolumes`: a scripted list from the host config; the probes as Linux's |
 | Power | `NanoMenuSystem.cpp`'s battery read, lights-HAL brightness, Settings brightness mirror and read, and `prepareShutdown`'s `nano_action` write (`Power.cpp`); W37-storage added `NanoMenuMtp.cpp`'s charger reads (`externalPowerNow`, `mtpUsbOnline`'s first look, the USB-C view's usb, ac and capacity reads), and W37-screen `idleSleepTick`'s PowerManagerService properties and its `mtp_active` read. Not moved: `NanoControlCenter.cpp` (already sysfs) and sleep (already a session request through `dosleep`) (G7-power-3 to -6) | `platform/linux/Power.cpp`: `/sys/class/power_supply`; no HAL (`NanoBacklight.h` writes the backlight on every platform); `powerAction` is a `reboot` or `poweroff` session request (G7-power-8, -9). The charger reads (`supplies`, `usbOnline`, `externalPower`; W37-storage) take the supplies by type and `usb_type` (`chargerKind`); the screen holds do nothing and the file transfer is the session's USB state (W37-screen) | `FakePower`: records; the chargers from `setFakeSupplies`, the file transfer from `setFakeFileTransfer` |
 | System actions | the Wi-Fi radio, forget, Bluetooth radio and connect, time-format and time-zone commands of `NanoMenuSettings.cpp` and `NanoMenuSetupWizard.cpp`, as six typed methods (`SystemActions.cpp`; G7-power-1). `runCmd` got external linkage (G7-power-2) | `platform/linux/actions/SystemActions.cpp`: Wi-Fi on and off through `persist.thimsy.wifi.enabled` and `D30net`, forget through the `WpaCtrl` client (`actions/WpaCtrl.cpp`, Thimsy's own MIT control-socket client, not hostap's vendored `wpa_ctrl`; G7-power-10), Bluetooth through `persist.thimsy.bluetooth.enabled`, `D35bluetooth` and `bluetoothctl`, and the time zone link (G7-power-11 to -13). Programs run through `actions/Run.cpp` (fork, `setsid`, no inherited descriptors) | `FakeActions`: records calls |
@@ -813,6 +813,7 @@ linux/
   build.sh                 entry point (E.8)
   configs/
     fragments/*.fragment   E.4
+    fragments/features/    one *.fragment per feature package, merged at build time (CU-REG-BUILD)
     targets.json           which fragments make which defconfig
     thimsy_v8_0_defconfig  thimsy_v8_2_defconfig  thimsy_rk3566_hw_defconfig
     thimsy_qemu_aarch64_hw_defconfig                 generated by tools/defconfig.py, committed
@@ -830,18 +831,19 @@ linux/
     rk3566/
       common/              per-family rcS hooks (governors, ALSA UCM, sleep), overlay
       uboot/               boot.cmd, uboot.fragment (FlipBase's options, the rgxx3 board)
-      linux.fragment       Thimsy's kernel fragment (plan 3.2)
+      linux.d/             Thimsy's kernel fragments (plan 3.2): 00-base.fragment, then one per
+                           package, merged in name order (CU-REG-BUILD)
       genimage.cfg         E.6
       devices/             anbernic-rg-arc-d.json, anbernic-rg-arc-s.json: device.json overrides
     qemu-aarch64-virt/
-      linux.fragment  genimage.cfg  run-qemu.sh  devices/qemu-virt.json
+      linux.d/  genimage.cfg  run-qemu.sh  devices/qemu-virt.json
   thimsy/<family>/overrides/     Thimsy's own data on generated data
   generated/<family>/            written by thimsy-import (by hand for RK3566 in Phase 2a): defconfig
                                  fragment, DTB list, firmware list, product catalog, device.json facts,
                                  ROCKNIX commit, hash guards
   package/
-    Config.in
-    libthimsy/  thimsy-nano/  thimsy-data/  thimsy-session/  thimsy-padd/  thimsy-fonts/
+    Config.in               generated by tools/defconfig.py from the package directories (CU-REG-BUILD)
+    libthimsy/  thimsy-nano/ (deps.d/: a package's dependencies and CMake options)  thimsy-data/  thimsy-session/  thimsy-padd/  thimsy-fonts/
     thimsy-gpu-pack/        packs Mesa's driver files from a tier tree into a GPU-pack EROFS (decision 25)
     retroarch/  libretro/libretro.mk (the shared macro)  libretro-<core>/ (one per core, E.5)
     ppsspp/  scummvm/  sdl3/ and sdl2-compat/ (only if the pinned Buildroot lacks them)
@@ -869,8 +871,8 @@ linux/
 
 ### E.2 Boards
 
-- **RK3566** (`board/rk3566/`), wave 0: the ARC-D (by the SD-only route Phase 0 proves) and the ARC-S. One hardware pack; per-device `device.json` overrides. U-Boot: mainline `anbernic-rgxx3-rk3566_defconfig` plus FlipBase's series and the two RG353PS fixes (plan 3.2), built from rkbin's DDR blob as TPL; the BL31 per decision 18. Kernel: ROCKNIX's RK3566 version at the tag chosen at Phase 2a's start (Q30's rule), the hand import under `gpl/generated/rk3566/`, FlipBase's generic patches under `gpl/board/rk3566/linux/patches/`, `board/rk3566/linux.fragment` on top.
-- **QEMU aarch64 virt** (`board/qemu-aarch64-virt/`), test only (decision I8): the v8.0 tier root unchanged, a hardware pack with a mainline `defconfig` plus `linux.fragment` (virtio block, GPU, input, net built in; EROFS), no U-Boot (QEMU's `-kernel`), and a `mesa-swrast` GPU pack (softpipe, no LLVM) so Nano draws on `virtio-gpu` without virgl. It replaces AMD64 as the first QEMU target: it boots the same aarch64 tier root the devices run, where an AMD64 target would need a third userland. AMD64 stays in the plan for later.
+- **RK3566** (`board/rk3566/`), wave 0: the ARC-D (by the SD-only route Phase 0 proves) and the ARC-S. One hardware pack; per-device `device.json` overrides. U-Boot: mainline `anbernic-rgxx3-rk3566_defconfig` plus FlipBase's series and the two RG353PS fixes (plan 3.2), built from rkbin's DDR blob as TPL; the BL31 per decision 18. Kernel: ROCKNIX's RK3566 version at the tag chosen at Phase 2a's start (Q30's rule), the hand import under `gpl/generated/rk3566/`, FlipBase's generic patches under `gpl/board/rk3566/linux/patches/`, `board/rk3566/linux.d/*.fragment` on top.
+- **QEMU aarch64 virt** (`board/qemu-aarch64-virt/`), test only (decision I8): the v8.0 tier root unchanged, a hardware pack with a mainline `defconfig` plus `linux.d/*.fragment` (virtio block, GPU, input, net built in; EROFS), no U-Boot (QEMU's `-kernel`), and a `mesa-swrast` GPU pack (softpipe, no LLVM) so Nano draws on `virtio-gpu` without virgl. It replaces AMD64 as the first QEMU target: it boots the same aarch64 tier root the devices run, where an AMD64 target would need a third userland. AMD64 stays in the plan for later.
 
 ### E.3 Packages
 
@@ -908,6 +910,8 @@ Buildroot reads one defconfig per tree. Thimsy keeps fragments as the source and
 
 `targets.json`: `thimsy_v8_0` = common + tier-v8_0 + userland + bluetooth + gpu-panfrost + gpu-swrast + apps-alpha + dev; `thimsy_v8_2` = common + tier-v8_2 + userland + gpu-panfrost + apps-alpha + dev (no bluetooth while no card is built from it); `thimsy_v8_0_release` and `thimsy_v8_2_release` = the same with `release` instead of `dev`, marked `"publish": true`; `thimsy_rk3566_hw` = common + hw-common + hw-rk3566 + `generated/rk3566/defconfig.fragment`; `thimsy_qemu_aarch64_hw` = common + hw-common + hw-qemu-aarch64. `build.sh --publish` refuses a target that is not marked for publishing, and decision 16's public alpha is built from the release targets only. `defconfig.py` merges them with Buildroot's `merge_config.sh` semantics (later wins; `# override:` marks an intended change) and writes the defconfigs.
 
+**Package-owned fragments (CU-REG-BUILD, 2026-12-07).** A package adds a file, never edits a shared one. Buildroot selects for a feature go in `configs/fragments/features/<feature>.fragment`; `defconfig.py --build TARGET` writes the build-time defconfig `build.sh` gives Buildroot: the committed defconfig plus every features fragment, in name order, after a tier target's own fragments (a `# tiers:` line limits one to tiers, targets or a flavour; hardware packs take none), with each `board/<family>/linux.d` named in `BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES` expanded to its fragments. The committed defconfigs do not change when a package adds a fragment; `--check` lints every build-time merge, the release policy included. Only two other fragments are edited by later packages, one package per wave each: `hw-<family>.fragment` for hardware-pack settings (DEEPSLEEP's BL31) and `bluetooth.fragment`, the Bluetooth pack's (OA-15), which alone may select D-Bus, BlueZ and bluez-alsa. `package/Config.in` is generated from the package directories. A release may carry adbd only from `features/adbd.fragment`, the USB Debugging switch (the catch-up plan's OQ-ADB (decided, critic 27: USB Debugging only, off by default; MTP-B)). DECISIONS.md CU-REG-BUILD-1 to 4.
+
 ### E.5 Init and the 3 s boot
 
 FlipBase's `/init` mounts `proc`, `sys` and `devtmpfs` and execs BusyBox `init`.
@@ -925,7 +929,7 @@ FlipBase's `/init` mounts `proc`, `sys` and `devtmpfs` and execs BusyBox `init`.
 | Script | Does |
 |---|---|
 | `S00base` | `/run` and `/tmp` as tmpfs; the boot disk's `info` FAT read-only at `/run/thimsy/info` with `firmware_class.path` set to its firmware pack (E.7.1); the boot disk resolved first (the disk holding `root=PARTUUID=` from `/proc/cmdline`, else the disk of the mounted root), then the data partition found by GPT name (`PARTNAME=data` in `/sys/class/block/*/uevent`) **on that disk only**, never on an `mmcblk*` whose `device/type` is `MMC`, and mounted at `/storage` (ext4, `noatime`); `/run/thimsy/{props,log}`; on first boot the config tree, the `/data` tree of B.5 (`/storage/.config/thimsy/data/...`) and `/storage/emulated/0`, `/storage/self/primary` |
-| `S01props` | `thimsy-prop boot`: `ro.*` from `device.json`, `install.json` and `build.props`, then `--defaults`: the image's default settings into `persist.props` (B.3, OA-35) |
+| `S01props` | `thimsy-prop boot`: `ro.*` from `build.props`, the running system (`ro.thimsy.kernel`, `ro.thimsy.serial`; CU-REG-BUILD), `device.json` and `install.json`, then `--defaults`: the image's default settings into `persist.props` (B.3, OA-35) |
 | `S02padd` | `thimsy-padd &` (background; Nano opens the pad when it appears) |
 | `S03modules` | the family's out-of-tree modules from `device.json` (none on RK3566) |
 | `S04board` | the board check: the card's `board-id` (SARADC value, eMMC presence) against the hardware; `/run/thimsy/wrong-board` on a mismatch (E.7.1) |
@@ -981,7 +985,8 @@ thimsy_import/
                    (firmware.json format 2; the owner's decision of 2026-11-29 replaces decision 24)
   quirks.py        quirk files' KEY="value" facts into device.json rows; no script text copied
   inputplumber.py  capability YAML read for pad facts (a small reader for the YAML subset used)
-  devicejson.py    device.json writer and its schema check (schema/device.schema.json)
+  devicejson.py    device.json writer and its schema check (schema/device.schema.json, with the block
+                   files of schema/device.d/ inlined by load_schema; CU-REG-BUILD)
   guards.py        hash guards per family case block (generated/<family>/guards.json)
   emit.py          deterministic writes to generated/<family>/ and gpl/generated/<family>/
 ```

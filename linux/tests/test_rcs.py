@@ -1866,9 +1866,9 @@ class TestSshPasswd(WorldCase):
 
 class TestD20Sound(WorldCase):
     """D20sound waits for device.json's audio.card_index (ro.thimsy.device.audio.card_index), the
-    card the session's ALSA_CARD and asound.conf use, and warns when device.json's audio.card is
-    not that card or sits at another index (the ARCs: card 1 behind HDMI's card 0, a Phase 0
-    check)."""
+    card the session's ALSA_CARD and /etc/alsa/conf.d/10-thimsy-default.conf use, and warns when
+    device.json's audio.card is not that card or sits at another index (the ARCs: card 1 behind
+    HDMI's card 0, a Phase 0 check)."""
 
     D20 = INITD + "/deferred/D20sound"
 
@@ -2799,6 +2799,42 @@ class TestPostBuild(unittest.TestCase):
         build = (LINUX / "build.sh").read_text(encoding="utf-8")
         self.assertIn('-e THIMSY_VERSION="$VERSION"', build)
         self.assertIn("export THIMSY_BUILD_TARGET THIMSY_GIT_SHA THIMSY_VERSION", build)
+
+    def test_build_props_with_androids_names(self) -> None:
+        """S-7 (CU-REG-BUILD): ro.thimsy.version, ro.thimsy.release and ro.thimsy.commit in
+        mods/05-version.sh's form, which NanoSysInfo.h reads on both builds."""
+        env = {"SOURCE_DATE_EPOCH": "0", "THIMSY_RELEASE": "test 48", "THIMSY_COMMIT": "4bf96ed-dirty"}
+        for version, want in (("v0.1.0-alpha1-12-gabcdef0-dirty", "0.1.0-alpha1"), ("v0.2.0", "0.2.0"),
+                              ("1.0", "1.0"), ("abcdef0", "0.0.0-dev"), ("abcdef0-dirty", "0.0.0-dev"),
+                              ("", "0.0.0-dev"), ("v.1.0.0-ANBERNICRGCUBE-1188-gb038aa14", "0.0.0-dev"),
+                              ("v.1.0.0-ANBERNICRGCUBE", "0.0.0-dev"), ("0123abc", "0.0.0-dev")):
+            with self.subTest(version=version):
+                props = self.build_props("", dict(env, THIMSY_VERSION=version))
+                self.assertEqual(props["ro.thimsy.version"], want)
+                self.assertEqual(props["ro.thimsy.release"], "test 48")
+                self.assertEqual(props["ro.thimsy.commit"], "4bf96ed-dirty")
+        props = self.build_props("", {"SOURCE_DATE_EPOCH": "0", "THIMSY_VERSION": "v0.3.0",
+                                      "THIMSY_OS_VERSION": "1.0a"})
+        self.assertEqual(props["ro.thimsy.version"], "1.0a")
+        # No release given and no commit to read: the lines are left out, as on Android.
+        self.assertNotIn("ro.thimsy.release", props)
+        self.assertNotIn("ro.thimsy.commit", props)
+        for bad_commit in ("unknown", "123", "4bf96ed-dirty-dirty"):
+            props = self.build_props("", {"SOURCE_DATE_EPOCH": "0", "THIMSY_COMMIT": bad_commit})
+            self.assertNotIn("ro.thimsy.commit", props, bad_commit)
+        # A release Android's rule refuses stops the build.
+        target = self.tmp / "target-bad"
+        target.mkdir()
+        for bad in ("two  spaces", " lead", "semi;colon", "x" * 41):
+            r = self.sh(posix(LINUX / "board/common/post-build.d/20-build-props.sh"), posix(target),
+                        env={"BR2_CONFIG": "", "BR2_EXTERNAL_THIMSY_PATH": "", "THIMSY_RELEASE": bad})
+            self.assertNotEqual(r.returncode, 0, bad)
+        build = (LINUX / "build.sh").read_text(encoding="utf-8")
+        for name in ("THIMSY_COMMIT", "THIMSY_RELEASE", "THIMSY_OS_VERSION"):
+            self.assertIn('-e %s="$' % name, build)
+        # build.sh's default version comes only from a Linux release tag (v and a digit), never
+        # from the stock firmware's v.1.0.0-ANBERNICRGCUBE.
+        self.assertIn("describe --tags --match 'v[0-9]*' --abbrev=0", build)
 
     @needs_links
     def test_permissions_and_getty(self) -> None:

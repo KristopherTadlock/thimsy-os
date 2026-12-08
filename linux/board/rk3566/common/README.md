@@ -53,7 +53,7 @@ refused and `s2idle` stays. Nothing is needed after resume yet (`sleep-post`).
   there is not `rk817ext` or when `rk817ext` has another index. **Phase 0
   check:** `cat /proc/asound/cards` on each unit (expected: `0 [hdmisound]`,
   `1 [rk817ext]`); if the order differs, fix `audio.card_index` (the session's
-  `ALSA_CARD`, `/etc/asound.conf` and `D20sound` all follow it). The HDMI card
+  `ALSA_CARD`, `/etc/alsa/conf.d/10-thimsy-default.conf` and `D20sound` all follow it). The HDMI card
   is `audio.hdmi_card_index` 0 in both files: External Display > Audio Output
   gives Nano that card while HDMI is connected (`thimsy-session`, W38-audio).
   `audio.hdmi_card` (its id) is left out until the same Phase 0 check reads
@@ -63,7 +63,8 @@ refused and `s2idle` stays. Nothing is needed after resume yet (`sleep-post`).
   check on the unit)*.
 - No ALSA UCM profile is shipped for the alpha: Nano and RetroArch open
   `default` and the path is set once. `default` is the common overlay's
-  `/etc/asound.conf`: plug over a dmix on card `ALSA_CARD` (the session sets
+  `/etc/alsa/conf.d/10-thimsy-default.conf` (`/etc/asound.conf` until
+  CU-REG-BUILD): plug over a dmix on card `ALSA_CARD` (the session sets
   it from device.json's `audio.card_index`), so Nano's streams and the game's
   mix; its rate (48 kHz), period (512) and buffer (2048) are unchecked on a
   unit. ROCKNIX's UCM files are GPL-2.0 and
@@ -89,12 +90,12 @@ refused and `s2idle` stays. Nothing is needed after resume yet (`sleep-post`).
   without them.
 - ROCKNIX's RK3566 `linux.aarch64.conf` (branch `next`, 7.3.5, read
   2026-11-27) has `CONFIG_NAMESPACES=y` and `# CONFIG_USER_NS is not set`.
-  So `board/rk3566/linux.fragment` sets `CONFIG_USER_NS=y`.
+  So `board/rk3566/linux.d/00-base.fragment` sets `CONFIG_USER_NS=y`.
 
 ## Video decoding
 
 - Hardware video decoding (decision OA-64, A59; `docs/linux/video-decode.md`):
-  `board/rk3566/linux.fragment` builds in the Hantro VDPU2 (`hantro_vpu`:
+  `board/rk3566/linux.d/00-base.fragment` builds in the Hantro VDPU2 (`hantro_vpu`:
   H.264 and MPEG-2 to 1920x1088, VP8 to 3840x2160) and `rkvdec`, which binds
   only once the kernel has the VDPU346 (HEVC, VP9). Built in, not modules:
   ROCKNIX has `CONFIG_VIDEO_HANTRO=m`, and nothing loads it here.

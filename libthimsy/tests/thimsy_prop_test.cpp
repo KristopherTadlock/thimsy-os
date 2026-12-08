@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 #include <signal.h>
 #include <sys/stat.h>
+#include <sys/utsname.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -14,6 +15,7 @@
 #include <vector>
 
 #include "test_util.h"
+#include "thimsy/atomic_file.h"
 #include "thimsy/config.h"
 
 using thimsy::ConfigStore;
@@ -31,7 +33,8 @@ class PropTool : public ::testing::Test {
         roots.runDir = dir / "run/thimsy/props";
         env = {"THIMSY_PERSIST_FILE=" + roots.persistFile, "THIMSY_RUN_DIR=" + roots.runDir,
                "THIMSY_DEVICE_JSON=" + (dir / "device.json"), "THIMSY_BUILD_PROPS=" + (dir / "build.props"),
-               "THIMSY_INSTALL_JSON=" + (dir / "install.json")};
+               "THIMSY_INSTALL_JSON=" + (dir / "install.json"), "THIMSY_SERIAL_DT=" + (dir / "dt-serial-number"),
+               "THIMSY_NVMEM_DIR=" + (dir / "nvmem")};
     }
     thimsy_test::ToolResult run(std::vector<std::string> args) {
         args.insert(args.begin(), tool);
@@ -138,6 +141,77 @@ TEST_F(PropTool, BootWritesReadOnlyKeysAndSeals) {
     EXPECT_NE(again.err.find("already sealed"), std::string::npos);
     EXPECT_EQ(run({"set", "ro.thimsy.late", "1"}).code(), 1);
     EXPECT_EQ(run({"get", "ro.product.model"}).out, "RG ARC-D\n");
+}
+
+// S-16 and S-12 (CU-REG-BUILD): the kernel's release and the unit's serial, from the running
+// system. The device tree's serial-number comes first (NUL-terminated, as the kernel shows it).
+TEST_F(PropTool, BootWritesTheKernelAndTheDeviceTreeSerial) {
+    writeBootFiles();
+    thimsy_test::spit(dir / "dt-serial-number", std::string("c3d9b8674f4b94f6\0", 17));
+    const auto r = run({"boot"});
+    EXPECT_EQ(r.code(), 0) << r.err;
+    EXPECT_EQ(r.err, "");
+    auto s = store();
+    ASSERT_TRUE(s != nullptr);
+    struct utsname u;
+    ASSERT_EQ(uname(&u), 0);
+    EXPECT_EQ(s->get("ro.thimsy.kernel"), u.release);
+    EXPECT_EQ(s->get("ro.thimsy.serial"), "c3d9b8674f4b94f6");
+}
+
+// Without serial-number, the CPU id in a Rockchip OTP through nvmem, mixed as U-Boot mixes it: the
+// odd bytes and the even bytes, a CRC-32 (no inversion) of each, 16 hex digits.
+TEST_F(PropTool, BootSerialFromTheRockchipOtp) {
+    writeBootFiles();
+    const std::string dev = dir / "nvmem/rockchip-otp0";
+    ASSERT_TRUE(thimsy::makeDirs(dev + "/of_node"));
+    thimsy_test::spit(dev + "/of_node/compatible", std::string("rockchip,rk3568-otp\0", 20));
+    std::string otp(0x40, '\0');
+    for (int i = 0; i < 16; ++i) otp[0x0a + i] = static_cast<char>(0x10 + i);
+    thimsy_test::spit(dev + "/nvmem", otp);
+    // An unprogrammed block of another kind, listed first, is passed over.
+    ASSERT_TRUE(thimsy::makeDirs(dir / "nvmem/a-blank/of_node"));
+    thimsy_test::spit(dir / "nvmem/a-blank/of_node/compatible", std::string("rockchip,rk3399-efuse\0", 22));
+    thimsy_test::spit(dir / "nvmem/a-blank/nvmem", std::string(0x40, '\xff'));
+    const auto r = run({"boot"});
+    EXPECT_EQ(r.code(), 0) << r.err;
+    auto s = store();
+    ASSERT_TRUE(s != nullptr);
+    EXPECT_EQ(s->get("ro.thimsy.serial"), "e8031c2b28fa5a31");
+}
+
+// The QEMU disk has neither: no serial, and no warning for it.
+TEST_F(PropTool, BootWithoutASerialIsNoWarning) {
+    writeBootFiles();
+    const auto r = run({"boot"});
+    EXPECT_EQ(r.code(), 0) << r.err;
+    EXPECT_EQ(r.err, "");
+    auto s = store();
+    ASSERT_TRUE(s != nullptr);
+    EXPECT_EQ(s->get("ro.thimsy.serial"), "");
+    EXPECT_NE(s->get("ro.thimsy.kernel"), "");
+}
+
+// S-7: Android's version properties pass through build.props unchanged (20-build-props.sh writes
+// them; NanoSysInfo.h reads them), and device.json cannot stand in for the running system's.
+TEST_F(PropTool, BootKeepsAndroidsVersionProperties) {
+    thimsy_test::spit(dir / "build.props",
+                      "ro.thimsy.version=0.1.0\nro.thimsy.release=test 48\nro.thimsy.commit=4bf96ed-dirty\n"
+                      "ro.thimsy.build.date=2026-12-07T00:00:00Z\n");
+    thimsy_test::spit(dir / "device.json", R"({"id": "dev", "family": "rk3566", "model": "M",
+                                               "props": {"ro.thimsy.serial": "fake", "ro.thimsy.kernel": "fake"}})");
+    thimsy_test::spit(dir / "dt-serial-number", std::string("0123456789abcdef\0", 17));
+    const auto r = run({"boot"});
+    EXPECT_EQ(r.code(), 2) << r.err;  // device.json's two entries are ignored, with warnings
+    EXPECT_NE(r.err.find("ro.thimsy.serial from"), std::string::npos) << r.err;
+    auto s = store();
+    ASSERT_TRUE(s != nullptr);
+    EXPECT_EQ(s->get("ro.thimsy.version"), "0.1.0");
+    EXPECT_EQ(s->get("ro.thimsy.release"), "test 48");
+    EXPECT_EQ(s->get("ro.thimsy.commit"), "4bf96ed-dirty");
+    EXPECT_EQ(s->get("ro.thimsy.build.date"), "2026-12-07T00:00:00Z");
+    EXPECT_EQ(s->get("ro.thimsy.serial"), "0123456789abcdef");
+    EXPECT_NE(s->get("ro.thimsy.kernel"), "fake");
 }
 
 TEST_F(PropTool, BootPrecedenceAndFallbacks) {

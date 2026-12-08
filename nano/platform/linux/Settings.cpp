@@ -122,11 +122,12 @@ constexpr const char* kNanoPreferences[] = {
 // The controls settings thimsy-padd acts on (docs/linux/controls.md): on Android gammapad and
 // PhoneWindowManager read them; on Linux thimsy-padd does, for every pad (ABXY Swap, Devices to
 // Capture, the hotkey layer: linux/src/thimsy-padd/src/core/Chords.h and io/Control.h). Kept in the
-// property store, read and written as is; padd watches them and applies a change at once. Sorted by
-// strcmp, for the binary search (settings_test checks it). The pad transforms (invert, sensitivity,
-// d-pad and analog swaps, mouse mode) stay out until padd applies them (FEATURE-GAPS C-2, C-6).
-// The table is thimsy/padd_protocol.h's, which padd reads its settings by, so a key padd reads is
-// one Nano can write and the other way round.
+// property store, read and written as is; padd watches them and applies a change at once. The pad
+// transforms (invert, sensitivity, d-pad and analog swaps, mouse mode) stay out until padd applies
+// them (FEATURE-GAPS C-2, C-6); the packages that make padd apply them add their keys in
+// libthimsy's padd_settings.d (CU-REG-BUILD), and they join this table there. The table is
+// thimsy/padd_protocol.h's, which padd reads its settings by, so a key padd reads is one Nano can
+// write and the other way round. Its order means nothing (isPaddSetting).
 constexpr const auto& kPaddSettings = thimsy::padd::kPaddSettings;
 
 // The settings thimsy-session acts on (linux/docs/session.md): on Android system_server reads them.
@@ -662,12 +663,17 @@ std::vector<std::string> nanoPreferences() {
     return std::vector<std::string>(std::begin(kNanoPreferences), std::end(kNanoPreferences));
 }
 
+// The table is the header's sorted base list followed by the packages' padd_settings.d entries
+// (CU-REG-BUILD), so its order means nothing: the header's own lookup, which does not depend on it.
 bool isPaddSetting(const std::string& key) {
-    return std::binary_search(std::begin(kPaddSettings), std::end(kPaddSettings), key.c_str(), lessCStr);
+    return thimsy::padd::isPaddSetting(key);
 }
 
+// Sorted (strcmp), whatever order the fragments add their keys in.
 std::vector<std::string> paddSettings() {
-    return std::vector<std::string>(std::begin(kPaddSettings), std::end(kPaddSettings));
+    std::vector<std::string> keys(std::begin(kPaddSettings), std::end(kPaddSettings));
+    std::sort(keys.begin(), keys.end());
+    return keys;
 }
 
 bool isSessionSetting(const std::string& key) {

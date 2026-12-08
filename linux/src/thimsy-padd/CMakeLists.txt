@@ -54,23 +54,13 @@ endif()
 
 set(_warn -Wall -Wextra -Werror)
 
-add_library(padd_core STATIC
-    src/core/InputCodes.cpp
-    src/core/PadSpec.cpp
-    src/core/Calibrate.cpp
-    src/core/Merger.cpp
-    src/core/Rumble.cpp
-    src/core/Replay.cpp
-    src/core/PadClass.cpp
-    src/core/Players.cpp
-    src/core/Mirror.cpp
-    src/core/Chords.cpp
-    src/core/Mappings.cpp
-    src/core/Router.cpp
-    src/io/EvdevSource.cpp
-    src/io/UinputSink.cpp
-    src/io/Control.cpp
-)
+# Found by glob (CU-REG-BUILD), as the Makefile's wildcards: a package adds src/core/<Name>.cpp,
+# src/io/<Name>.cpp or tests/<name>_test.cpp and edits no list here. CONFIGURE_DEPENDS re-runs the
+# glob when a file is added.
+file(GLOB _padd_core_sources CONFIGURE_DEPENDS
+     "${CMAKE_CURRENT_SOURCE_DIR}/src/core/*.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/src/io/*.cpp")
+list(SORT _padd_core_sources)
+add_library(padd_core STATIC ${_padd_core_sources})
 target_include_directories(padd_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src ${THIMSY_NANO_DIR})
 target_compile_options(padd_core PRIVATE ${_warn})
 target_link_libraries(padd_core PUBLIC thimsy::thimsy Threads::Threads)
@@ -93,8 +83,13 @@ endif()
 if(THIMSY_BUILD_TESTS)
     enable_testing()
     set(_sanitize -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
-    set(_tests input_codes_test calibrate_test padspec_test merger_test rumble_test replay_test io_test
-               padclass_test mirror_test chords_test mappings_test shared_cases_test)
+    file(GLOB _test_sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/*_test.cpp")
+    list(SORT _test_sources)
+    set(_tests "")
+    foreach(_src ${_test_sources})
+        get_filename_component(_name "${_src}" NAME_WE)
+        list(APPEND _tests ${_name})
+    endforeach()
     foreach(_t ${_tests})
         add_executable(${_t} tests/${_t}.cpp)
         target_include_directories(${_t} PRIVATE tests)

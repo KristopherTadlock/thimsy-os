@@ -1,6 +1,7 @@
-# Thimsy's kernel fragment for the QEMU aarch64 virt test disk, on top of
-# mainline's arm64 defconfig (hw-qemu-aarch64.fragment; IMPLEMENTATION E.2,
-# decision I8). Everything the boot needs is built in: nothing loads modules
+# Thimsy's base kernel fragment for the QEMU aarch64 virt test disk, on top
+# of mainline's arm64 defconfig (hw-qemu-aarch64.fragment; IMPLEMENTATION E.2,
+# decision I8). linux.d/*.fragment are merged in name order after this one; a
+# package adds its options as its own file there (CU-REG-BUILD). Everything the boot needs is built in: nothing loads modules
 # before Nano (plan 9.3), and the disk carries no initramfs.
 # SPDX-License-Identifier: MIT
 #

@@ -1,14 +1,17 @@
-# Thimsy's kernel fragment for RK3566, on top of ROCKNIX's RK3566 config
+# Thimsy's base kernel fragment for RK3566, on top of ROCKNIX's RK3566 config
 # (hw-rk3566.fragment: gpl/generated/rk3566/linux/config, 7.3.5 on branch
-# next). thimsy-import's conformance check reads ROCKNIX's config merged with
-# this file and fails when an option of tools/thimsy-import/kernel-critical.conf
+# next). The family's fragments are linux.d/*.fragment, merged in name order
+# after this one; a package adds its options as its own file there
+# (CU-REG-BUILD), never here. thimsy-import's conformance check reads
+# ROCKNIX's config merged with every linux.d fragment and fails when an option
+# of tools/thimsy-import/kernel-critical.conf or kernel-critical.d/*.conf
 # ([all] and [RK3566]) does not come out with its value.
 # SPDX-License-Identifier: MIT
 #
-# Phase 2a (the RK3566 hand import) adds the rest of Thimsy's options here.
-# Every option of kernel-critical.conf is stated, even where ROCKNIX's config
-# already has it, so a change on ROCKNIX's side cannot drop one
-# (test_defconfig.py checks this file against kernel-critical.conf).
+# Phase 2a (the RK3566 hand import) adds the rest of Thimsy's base options
+# here. Every option of kernel-critical.conf is stated, even where ROCKNIX's
+# config already has it, so a change on ROCKNIX's side cannot drop one
+# (test_defconfig.py checks linux.d against the critical options).
 
 # No initramfs: the kernel mounts the EROFS root itself. ROCKNIX's config has
 # "@INITRAMFS_SOURCE@" for its own build and no EROFS.
