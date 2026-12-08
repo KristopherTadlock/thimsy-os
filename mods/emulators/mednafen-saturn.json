@@ -1,0 +1,62 @@
+{
+  "schema": 1,
+  "id": "mednafen-saturn",
+  "name": "Beetle Saturn",
+  "kind": "retroarch",
+  "systems": [
+    "saturn"
+  ],
+  "extensions": "core_info",
+  "cores": {
+    "dir": "/usr/lib/libretro",
+    "info_dir": "/usr/share/libretro/info"
+  },
+  "config": {
+    "home": "/storage/.config/retroarch",
+    "main": "/storage/.config/retroarch/retroarch.cfg"
+  },
+  "devices": {
+    "families": [
+      "rk3588",
+      "sm8250",
+      "sm8550",
+      "sm8650",
+      "sm8750"
+    ]
+  },
+  "launch": {
+    "linux": [
+      {
+        "id": "mednafen-saturn",
+        "argv": [
+          "/usr/bin/retroarch",
+          "-L",
+          "{core.path}",
+          "--config",
+          "{config}",
+          "--appendconfig",
+          "{append}",
+          "{file.path}"
+        ],
+        "core": "mednafen_saturn",
+        "core_file": "{core}_libretro.so",
+        "hook": "linked",
+        "display": "kms",
+        "sdl": false,
+        "rotation": {
+          "mode": "hook"
+        },
+        "first_frame_timeout_s": 20,
+        "close": {
+          "step": "retroarch_quit",
+          "grace_ms": 5000
+        },
+        "exit_key": "hotkey+start"
+      }
+    ]
+  },
+  "notes": [
+    "A core of RetroArch's (CU-CORES-5): RetroArch (retroarch.json) starts it like any core; this file names its systems and the devices that show it. On a device its devices block leaves out, Linux's Emulators::coreInstalled answers false for the core, so neither a system default nor a pick runs it there.",
+    "Beetle Saturn needs a fast CPU (Android: 'heavy for the T820'). Shown only on the strong families: RK3588 and the Snapdragon 865 class and newer (OA-22; CU-CORES-6). A family not listed, a new one included, never shows it until it is measured and added. An unknown family hides nothing (NanoEmuDefs' rule)."
+  ]
+}

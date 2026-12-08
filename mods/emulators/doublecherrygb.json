@@ -1,0 +1,56 @@
+{
+  "schema": 1,
+  "id": "doublecherrygb",
+  "name": "DoubleCherryGB",
+  "kind": "retroarch",
+  "systems": [
+    "gb",
+    "gbc"
+  ],
+  "extensions": "core_info",
+  "cores": {
+    "dir": "/usr/lib/libretro",
+    "info_dir": "/usr/share/libretro/info"
+  },
+  "config": {
+    "home": "/storage/.config/retroarch",
+    "main": "/storage/.config/retroarch/retroarch.cfg"
+  },
+  "launch": {
+    "linux": [
+      {
+        "id": "doublecherrygb",
+        "argv": [
+          "/usr/bin/retroarch",
+          "-L",
+          "{core.path}",
+          "--config",
+          "{config}",
+          "--appendconfig",
+          "{append}",
+          "{file.path}"
+        ],
+        "core": "doublecherrygb",
+        "core_file": "{core}_libretro.so",
+        "hook": "linked",
+        "display": "kms",
+        "sdl": false,
+        "rotation": {
+          "mode": "hook"
+        },
+        "first_frame_timeout_s": 20,
+        "close": {
+          "step": "retroarch_quit",
+          "grace_ms": 5000
+        },
+        "exit_key": "hotkey+start"
+      }
+    ]
+  },
+  "notes": [
+    "A core of RetroArch's (CU-CORES-5): RetroArch (retroarch.json) starts it like any core; this file names its systems and the devices that show it. On a device its devices block leaves out, Linux's Emulators::coreInstalled answers false for the core, so neither a system default nor a pick runs it there.",
+    "Game Boy and Game Boy Color with link cable play over RetroArch netplay, up to 16 players (Android: mods/retroarch-cores.txt).",
+    "Its library keeps the buildbot's capitals, DoubleCherryGB_libretro.so (linux/package/libretro-doublecherrygb), so Android's picks name it. 'core' here is the lower-case name the schema allows; Linux's coreInstalled compares core names case-blind (CU-CORES-5).",
+    "Light on CPU: shown on every device."
+  ]
+}

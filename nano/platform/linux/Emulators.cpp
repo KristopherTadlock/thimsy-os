@@ -20,9 +20,11 @@
 
 #include "Emulators.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
 
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -34,20 +36,104 @@
 
 #include "Launcher.h"
 #include "NanoEmuDefs.h"
+#include "NanoJson.h"
 #include "NanoPlatform.h"
 
 namespace nanolinux {
 
 namespace {
 
-nanoplat::SystemEmulator core(const char* system, const char* name) {
-    nanoplat::SystemEmulator e;
-    e.system = system;
-    e.coreSo = std::string(name) + "_libretro_android.so";
-    return e;
+namespace emudefs = android::nanoemudefs;
+namespace njson = android::njson;
+
+std::string lower(std::string s) {
+    for (auto& c : s) if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
+    return s;
 }
 
-namespace emudefs = android::nanoemudefs;
+bool fail(std::string* error, const std::string& why) {
+    if (error) *error = why;
+    return false;
+}
+
+// [a-z0-9_.-]{1,64}: an ES-DE folder name (NanoEmuDefs' validSystem).
+bool goodSystem(const std::string& s) {
+    if (s.empty() || s.size() > 64) return false;
+    for (char c : s)
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.')) return false;
+    return true;
+}
+
+// [a-z0-9_]{1,64}: a core's name as a definition writes it.
+bool goodCore(const std::string& s) {
+    if (s.empty() || s.size() > 64) return false;
+    for (char c : s)
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_')) return false;
+    return true;
+}
+
+// A definition's file, whole, up to NanoEmuDefs' size limit.
+bool readDefinitionFile(const std::string& path, std::string* out) {
+    FILE* f = fopen(path.c_str(), "rbe");
+    if (!f) return false;
+    out->clear();
+    char buf[8192];
+    size_t n;
+    bool ok = true;
+    while ((n = fread(buf, 1, sizeof(buf), f)) > 0) {
+        out->append(buf, n);
+        if (out->size() > emudefs::kMaxFileBytes) {
+            ok = false;
+            break;
+        }
+    }
+    if (ferror(f)) ok = false;
+    fclose(f);
+    return ok;
+}
+
+// A devices block, as NanoEmuDefs reads the definition's own (families lower case).
+bool parseDevices(const njson::Value& v, emudefs::Devices* out, std::string* why) {
+    if (!v.isObject()) return fail(why, "devices is not an object");
+    for (const auto& kv : v.obj) {
+        if (kv.first == "families" || kv.first == "not_families") {
+            std::vector<std::string>* list = kv.first == "families" ? &out->families : &out->notFamilies;
+            if (!kv.second.isArray() || kv.second.arr.size() > 64)
+                return fail(why, "devices." + kv.first + " is not a list of at most 64 families");
+            for (const njson::Value& f : kv.second.arr) {
+                if (!f.isString() || f.str.empty()) return fail(why, "devices." + kv.first + " holds a non-family");
+                list->push_back(lower(f.str));
+            }
+        } else if (kv.first == "min_ram_mb") {
+            const int mb = kv.second.asInt(-1);
+            if (!kv.second.isNumber() || mb < 0 || mb > 1 << 20)
+                return fail(why, "devices.min_ram_mb is not a size in MiB");
+            out->minRamMb = mb;
+        } else {
+            return fail(why, "devices: unknown key '" + kv.first + "'");
+        }
+    }
+    return true;
+}
+
+// A default's devices block names this device. Stricter than visibleOn, where an unknown fact hides
+// nothing: a device-specific default applies only where the facts it names are known and match, so
+// a device whose family or memory is not known gets the plain default.
+bool defaultApplies(const emudefs::Devices& devices, const emudefs::DeviceFacts& facts) {
+    const std::string family = lower(facts.family);
+    if (!devices.families.empty()) {
+        bool listed = false;
+        for (const std::string& f : devices.families) listed = listed || f == family;
+        if (family.empty() || !listed) return false;
+    }
+    if (!devices.notFamilies.empty()) {
+        if (family.empty()) return false;
+        for (const std::string& f : devices.notFamilies)
+            if (f == family) return false;
+    }
+    if (devices.minRamMb > 0 && (facts.ramMb <= 0 || facts.ramMb < devices.minRamMb)) return false;
+    return true;
+}
 
 std::string prop(const char* key) {
     char v[PROPERTY_VALUE_MAX] = {};
@@ -76,7 +162,9 @@ class LinuxEmulators : public nanoplat::Emulators {
         if (name.empty()) return false;
         struct stat st;
         const std::string path = options_.coreDir + "/" + name + "_libretro.so";
-        return stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0;
+        if (stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0) return false;
+        // OA-22: a core whose definition does not show this device is not there (CU-CORES-5).
+        return !coreHiddenOn(defs(), coreSo, facts_);
     }
 
     bool appInstalled(const std::string& package) override {
@@ -84,7 +172,18 @@ class LinuxEmulators : public nanoplat::Emulators {
         return runnableDefinition(defs(), package, facts_, root_) != nullptr;
     }
 
-    std::vector<nanoplat::SystemEmulator> imageDefaults() override { return defaultEmulators(); }
+    std::vector<nanoplat::SystemEmulator> imageDefaults() override {
+        std::lock_guard<std::mutex> lock(defaultsMu_);
+        if (!defaultsRead_) {
+            defaults_ = imageDefaultsFor(defs(), facts_, root_);
+            defaultsRead_ = true;
+            if (defaults_.empty())
+                ALOGE("no image emulator definition names a default emulator: every system needs a pick");
+            else
+                ALOGI("image default emulators: %zu systems", defaults_.size());
+        }
+        return defaults_;
+    }
 
     bool shippedLabelPicks() override { return false; }   // no Linux build has shipped (OA-55 Q5)
 
@@ -97,51 +196,111 @@ class LinuxEmulators : public nanoplat::Emulators {
     emudefs::DeviceFacts facts_;
     emudefs::LoadResult own_;   // the options' own definitions (tests), else the process's
     std::string root_;
+    std::mutex defaultsMu_;
+    bool defaultsRead_ = false;   // imageDefaults reads the definitions' files once
+    std::vector<nanoplat::SystemEmulator> defaults_;
 };
 
 }  // namespace
 
-const std::vector<nanoplat::SystemEmulator>& defaultEmulators() {
-    // Keyed by the ES-DE folder names Nano's systems use; Nano's built-in systems first, in
-    // kXmbSystemDefs' order (PSP has no entry: PPSSPP is a standalone, whose launch LAUNCH-NANO writes;
-    // CORES moves this table into the definitions, CU-EMU-DEFS-4).
-    static const std::vector<nanoplat::SystemEmulator> kTable = {
-        core("nes", "mesen"),
-        core("snes", "snes9x"),
-        core("gb", "sameboy"),
-        core("gbc", "sameboy"),
-        core("gba", "mgba"),
-        core("n64", "mupen64plus_next"),
-        core("nds", "melondsds"),
-        core("genesis", "genesis_plus_gx"),
-        core("mastersystem", "genesis_plus_gx"),
-        core("gamegear", "genesis_plus_gx"),
-        core("psx", "pcsx_rearmed"),
-        core("dreamcast", "flycast"),
-        core("ngpc", "mednafen_ngp"),
-        core("pico8", "fake08"),
-        // Other systems a card's systems.json can name, with a core the image ships.
-        core("megadrive", "genesis_plus_gx"),
-        core("segacd", "genesis_plus_gx"),
-        core("sega32x", "picodrive"),
-        core("ngp", "mednafen_ngp"),
-        core("pcengine", "mednafen_pce_fast"),
-        core("atari2600", "stella"),
-        core("atari5200", "a5200"),
-        core("atari7800", "prosystem"),
-        core("atarilynx", "mednafen_lynx"),
-        core("colecovision", "gearcoleco"),
-        core("msx", "bluemsx"),
-        core("virtualboy", "mednafen_vb"),
-        core("wonderswan", "mednafen_wswan"),
-        core("wonderswancolor", "mednafen_wswan"),
-        core("3do", "opera"),
-        core("saturn", "yabasanshiro"),
-        core("fbneo", "fbneo"),
-        core("arcade", "mamearcade"),
-        core("mame", "mame2003_plus"),
+bool parseImageDefaults(const std::string& text, emudefs::Kind kind, std::vector<ImageDefault>* out,
+                        std::string* error) {
+    out->clear();
+    njson::Value root;
+    if (!njson::parse(text, &root) || !root.isObject()) return fail(error, "not a JSON object");
+    const njson::Value* list = root.find("defaults");
+    if (!list) return true;
+    if (!list->isArray() || list->arr.size() > kMaxImageDefaults)
+        return fail(error, "defaults is not a list of at most " + std::to_string(kMaxImageDefaults) + " entries");
+    for (const njson::Value& e : list->arr) {
+        if (!e.isObject()) return fail(error, "a defaults entry is not an object");
+        ImageDefault d;
+        for (const auto& kv : e.obj) {
+            if (kv.first == "system" || kv.first == "core") {
+                if (!kv.second.isString()) return fail(error, "defaults: '" + kv.first + "' is not a string");
+                (kv.first == "system" ? d.system : d.core) = kv.second.str;
+            } else if (kv.first == "devices") {
+                std::string why;
+                if (!parseDevices(kv.second, &d.devices, &why)) return fail(error, "defaults: " + why);
+                d.hasDevices = true;
+            } else {
+                return fail(error, "defaults: unknown key '" + kv.first + "'");
+            }
+        }
+        d.system = lower(d.system);
+        if (!goodSystem(d.system))
+            return fail(error, "defaults: system \"" + d.system + "\" is not an ES-DE folder name");
+        if (kind == emudefs::Kind::RetroArch) {
+            if (!goodCore(d.core))
+                return fail(error, "defaults: " + d.system + "'s core \"" + d.core + "\" is not a core's name");
+        } else if (!d.core.empty()) {
+            return fail(error, "defaults: only a RetroArch definition's default names a core (" + d.system + ")");
+        }
+        out->push_back(std::move(d));
+    }
+    return true;
+}
+
+std::vector<nanoplat::SystemEmulator> imageDefaultsFor(const std::vector<emudefs::Definition>& defs,
+                                                       const emudefs::DeviceFacts& facts, const std::string& root) {
+    struct Pick {
+        nanoplat::SystemEmulator emulator;
+        bool specific = false;   // its default had a devices block
     };
-    return kTable;
+    std::vector<std::string> order;
+    std::map<std::string, Pick> picks;
+    for (const emudefs::Definition& def : defs) {
+        if (def.origin != emudefs::Origin::Image || !emudefs::visibleOn(def, facts)) continue;
+        std::string text, error;
+        if (!readDefinitionFile(root + def.file, &text)) {
+            ALOGW("%s: cannot be read again for its defaults", def.file.c_str());
+            continue;
+        }
+        std::vector<ImageDefault> list;
+        if (!parseImageDefaults(text, def.kind, &list, &error)) {
+            ALOGW("%s: defaults refused: %s", def.file.c_str(), error.c_str());
+            continue;
+        }
+        for (const ImageDefault& d : list) {
+            if (d.hasDevices && !defaultApplies(d.devices, facts)) continue;
+            Pick p;
+            p.emulator.system = d.system;
+            p.specific = d.hasDevices;
+            if (!d.core.empty()) {
+                p.emulator.coreSo = d.core + "_libretro_android.so";
+                if (coreHiddenOn(defs, p.emulator.coreSo, facts)) continue;
+            } else {
+                p.emulator.package = def.packages.empty() ? "emu:" + def.id : def.packages[0];
+            }
+            auto it = picks.find(d.system);
+            if (it == picks.end()) {
+                order.push_back(d.system);
+                picks.emplace(d.system, std::move(p));
+            } else if (p.specific && !it->second.specific) {
+                it->second = std::move(p);
+            }
+        }
+    }
+    std::vector<nanoplat::SystemEmulator> out;
+    out.reserve(order.size());
+    for (const std::string& s : order) out.push_back(picks[s].emulator);
+    return out;
+}
+
+bool coreHiddenOn(const std::vector<emudefs::Definition>& defs, const std::string& coreSo,
+                  const emudefs::DeviceFacts& facts) {
+    const std::string name = lower(launcher::coreName(coreSo));
+    if (name.empty()) return false;
+    bool named = false;
+    for (const emudefs::Definition& def : defs) {
+        if (def.origin != emudefs::Origin::Image) continue;
+        for (const emudefs::LinuxLaunch& e : def.launch) {
+            if (e.core.empty() || lower(e.core) != name) continue;
+            if (emudefs::visibleOn(def, facts)) return false;
+            named = true;
+        }
+    }
+    return named;
 }
 
 const char kUserDefinitionsDir[] = "/storage/.config/thimsy/emulators";

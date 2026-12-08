@@ -14,9 +14,10 @@
  * limitations under the License.
  */
 
-// The Linux Emulators (Emulators.h, W8-EMU, CU-EMU-DEFS): cores answered from a scratch core folder,
-// apps from the emulator definitions in a scratch root (installed, shown on the device, the user's
-// set aside in safe mode), the image defaults (Linux's whole table, each entry a core), and the
+// The Linux Emulators (Emulators.h, W8-EMU, CU-EMU-DEFS, CU-CORES): cores answered from a scratch core
+// folder and hidden where their definition does not show the device, apps from the emulator
+// definitions in a scratch root (installed, shown on the device, the user's set aside in safe mode),
+// the image defaults from the image definitions' "defaults" lists for the device, and the
 // EmulatorPaths seam's BIOS layout from the definitions (the BIOS path fixtures).
 
 #include "Emulators.h"
@@ -24,6 +25,7 @@
 #include <stdio.h>
 #include <sys/stat.h>
 
+#include <map>
 #include <memory>
 #include <set>
 #include <string>
@@ -244,37 +246,200 @@ TEST_F(EmulatorsTest, NoShippedLabelPicks) {
     EXPECT_FALSE(emus->shippedLabelPicks());   // OA-55 Q5: nothing to import on Linux
 }
 
-TEST_F(EmulatorsTest, ImageDefaultsAreLinuxsTable) {
-    // Whole, shipped or not: a launch asks coreInstalled before it uses one.
-    const std::vector<nanoplat::SystemEmulator> d = emus->imageDefaults();
-    ASSERT_EQ(d.size(), nanolinux::defaultEmulators().size());
-    for (size_t i = 0; i < d.size(); i++) {
-        EXPECT_EQ(d[i].system, nanolinux::defaultEmulators()[i].system);
-        EXPECT_EQ(d[i].coreSo, nanolinux::defaultEmulators()[i].coreSo);
-        EXPECT_TRUE(d[i].intent.empty()) << d[i].system;
+TEST_F(EmulatorsTest, NoDefinitionsNoDefaults) {
+    // The image's defaults come from its definitions (CU-CORES-1); with none, there are none, and Nano
+    // seeds no store from this platform.
+    EXPECT_TRUE(emus->imageDefaults().empty());
+}
+
+// The definitions' "defaults" lists (CU-CORES-1) and the cores they hide (CU-CORES-5), in a scratch root.
+const char kRetroarchDefaults[] = R"({"schema": 1, "id": "retroarch", "name": "RetroArch", "kind": "retroarch",
+  "packages": ["com.retroarch.aarch64"], "systems": ["nes", "gba", "psx", "arcade"], "extensions": "core_info",
+  "cores": {"dir": "/usr/lib/libretro", "info_dir": "/usr/share/libretro/info"},
+  "defaults": [
+    {"system": "nes", "core": "fceumm"},
+    {"system": "gba", "core": "mgba"},
+    {"system": "gba", "core": "gpsp", "devices": {"families": ["rk3326"]}},
+    {"system": "arcade", "core": "mame2003_plus"},
+    {"system": "arcade", "core": "mamearcade", "devices": {"min_ram_mb": 2048}},
+    {"system": "saturn", "core": "mednafen_saturn"},
+    {"system": "PSX", "core": "pcsx_rearmed"}
+  ],
+  "launch": {"linux": [{"id": "retroarch", "argv": ["/usr/bin/retroarch", "-L", "{core.path}", "{file.path}"],
+                        "core_file": "{core}_libretro.so", "frontend": "libretro", "hook": "linked"}]}})";
+const char kSaturnDef[] = R"({"schema": 1, "id": "mednafen-saturn", "name": "Beetle Saturn", "kind": "retroarch",
+  "systems": ["saturn"], "extensions": "core_info",
+  "cores": {"dir": "/usr/lib/libretro", "info_dir": "/usr/share/libretro/info"},
+  "devices": {"families": ["rk3588", "sm8250"]},
+  "launch": {"linux": [{"id": "mednafen-saturn", "argv": ["/usr/bin/retroarch", "-L", "{core.path}", "{file.path}"],
+                        "core": "mednafen_saturn", "core_file": "{core}_libretro.so", "hook": "linked"}]}})";
+const char kDoubleCherryDef[] = R"({"schema": 1, "id": "doublecherrygb", "name": "DoubleCherryGB", "kind": "retroarch",
+  "systems": ["gb", "gbc"], "extensions": "core_info",
+  "cores": {"dir": "/usr/lib/libretro", "info_dir": "/usr/share/libretro/info"},
+  "devices": {"not_families": ["tst"]},
+  "launch": {"linux": [{"id": "doublecherrygb", "argv": ["/usr/bin/retroarch", "-L", "{core.path}", "{file.path}"],
+                        "core": "doublecherrygb", "core_file": "{core}_libretro.so", "hook": "linked"}]}})";
+const char kPpssppDefaults[] = R"({"schema": 1, "id": "ppsspp", "name": "PPSSPP", "kind": "standalone",
+  "packages": ["org.ppsspp.ppsspp"], "systems": ["psp"], "extensions": [".iso"],
+  "defaults": [{"system": "psp"}], "devices": {"not_families": ["rk3326"]},
+  "launch": {"linux": [{"id": "ppsspp", "argv": ["/usr/bin/ppsspp", "{file.path}"], "sdl": true}]}})";
+const char kPortsDefaults[] = R"({"schema": 1, "id": "portmaster", "name": "Ports", "kind": "port",
+  "systems": ["ports"], "extensions": [".sh"], "defaults": [{"system": "ports"}],
+  "launch": {"linux": [{"id": "port", "argv": ["/bin/bash", "{file.path}"]}]}})";
+
+std::map<std::string, nanoplat::SystemEmulator> bySystem(const std::vector<nanoplat::SystemEmulator>& list) {
+    std::map<std::string, nanoplat::SystemEmulator> out;
+    for (const nanoplat::SystemEmulator& e : list) {
+        EXPECT_TRUE(out.emplace(e.system, e).second) << "two defaults for " << e.system;
     }
-    ship("pcsx_rearmed");
-    for (const nanoplat::SystemEmulator& e : d) {
-        if (e.system == "psx") {
-            EXPECT_TRUE(emus->coreInstalled(e.coreSo));
-        }
+    return out;
+}
+
+TEST_F(DefinitionsTest, ImageDefaultsComeFromTheDefinitions) {
+    define(emudefs::kImageDir, "retroarch", kRetroarchDefaults);
+    define(emudefs::kImageDir, "mednafen-saturn", kSaturnDef);
+    define(emudefs::kImageDir, "ppsspp", kPpssppDefaults);
+    define(emudefs::kImageDir, "portmaster", kPortsDefaults);
+
+    // An RK3566 with 1 GB: the plain defaults; the standalones by their package, or emu:<id> with none.
+    auto d = bySystem(make({"rk3566", 1024})->imageDefaults());
+    EXPECT_EQ(d["nes"].coreSo, "fceumm_libretro_android.so");
+    EXPECT_TRUE(d["nes"].package.empty());
+    EXPECT_TRUE(d["nes"].intent.empty());
+    EXPECT_EQ(d["gba"].coreSo, "mgba_libretro_android.so");
+    EXPECT_EQ(d["arcade"].coreSo, "mame2003_plus_libretro_android.so");
+    EXPECT_EQ(d["psx"].coreSo, "pcsx_rearmed_libretro_android.so");   // a system's name read case-blind
+    EXPECT_EQ(d["psp"].package, "org.ppsspp.ppsspp");
+    EXPECT_TRUE(d["psp"].coreSo.empty());
+    EXPECT_EQ(d["ports"].package, "emu:portmaster");
+    // Beetle Saturn's definition does not show an RK3566: no default that would run it there.
+    EXPECT_EQ(d.count("saturn"), 0u);
+
+    // A default with a devices block wins on a device it allows, wherever it is in the list.
+    d = bySystem(make({"rk3326", 2048})->imageDefaults());
+    EXPECT_EQ(d["gba"].coreSo, "gpsp_libretro_android.so");
+    EXPECT_EQ(d["arcade"].coreSo, "mamearcade_libretro_android.so");
+    // A definition the device may not show gives no default there (OA-55 Q15: PSP needs a pick).
+    EXPECT_EQ(d.count("psp"), 0u);
+
+    d = bySystem(make({"rk3588", 8192})->imageDefaults());
+    EXPECT_EQ(d["saturn"].coreSo, "mednafen_saturn_libretro_android.so");
+    EXPECT_EQ(d["gba"].coreSo, "mgba_libretro_android.so");
+
+    // An unknown device: no definition hides anything from it (NanoEmuDefs' rule), so Beetle Saturn's
+    // default is there, but no device-specific default applies to it: the plain ones.
+    d = bySystem(make({"", 0})->imageDefaults());
+    EXPECT_EQ(d["saturn"].coreSo, "mednafen_saturn_libretro_android.so");
+    EXPECT_EQ(d["arcade"].coreSo, "mame2003_plus_libretro_android.so");
+    EXPECT_EQ(d["gba"].coreSo, "mgba_libretro_android.so");
+    // Known family, unknown memory: the RAM rule does not apply.
+    d = bySystem(make({"rk3326", 0})->imageDefaults());
+    EXPECT_EQ(d["gba"].coreSo, "gpsp_libretro_android.so");
+    EXPECT_EQ(d["arcade"].coreSo, "mame2003_plus_libretro_android.so");
+}
+
+TEST_F(DefinitionsTest, AUserDefinitionsDefaultsAreNotRead) {
+    define(emudefs::kImageDir, "retroarch", kRetroarchDefaults);
+    define(nanolinux::kUserDefinitionsDir, "ppsspp", kPpssppDefaults);
+    auto d = bySystem(make({"rk3566", 1024})->imageDefaults());
+    EXPECT_EQ(d.count("psp"), 0u);
+    EXPECT_EQ(d.count("nes"), 1u);
+}
+
+TEST_F(DefinitionsTest, ImageDefaultsAreReadOnce) {
+    define(emudefs::kImageDir, "retroarch", kRetroarchDefaults);
+    auto emus = make({"rk3566", 1024});
+    const size_t n = emus->imageDefaults().size();
+    EXPECT_GT(n, 0u);
+    ASSERT_EQ(remove((root + emudefs::kImageDir + "/retroarch.json").c_str()), 0);
+    EXPECT_EQ(emus->imageDefaults().size(), n);   // the first answer stays: no file read again
+}
+
+TEST(ImageDefaults, TheListsShape) {
+    std::vector<nanolinux::ImageDefault> out;
+    std::string error;
+    EXPECT_TRUE(nanolinux::parseImageDefaults(R"({"id": "x"})", emudefs::Kind::RetroArch, &out, &error));
+    EXPECT_TRUE(out.empty());   // no list: none
+    ASSERT_TRUE(nanolinux::parseImageDefaults(
+        R"({"defaults": [{"system": "GBA", "core": "gpsp", "devices": {"families": ["RK3326"], "min_ram_mb": 512}}]})",
+        emudefs::Kind::RetroArch, &out, &error))
+        << error;
+    ASSERT_EQ(out.size(), 1u);
+    EXPECT_EQ(out[0].system, "gba");
+    EXPECT_EQ(out[0].core, "gpsp");
+    EXPECT_TRUE(out[0].hasDevices);
+    ASSERT_EQ(out[0].devices.families.size(), 1u);
+    EXPECT_EQ(out[0].devices.families[0], "rk3326");
+    EXPECT_EQ(out[0].devices.minRamMb, 512);
+
+    const struct {
+        const char* text;
+        emudefs::Kind kind;
+    } bad[] = {
+        {R"({"defaults": [{"system": "nes"}]})", emudefs::Kind::RetroArch},   // a core default needs its core
+        {R"({"defaults": [{"system": "psp", "core": "ppsspp"}]})", emudefs::Kind::Standalone},   // RetroArch's only
+        {R"({"defaults": [{"system": "nes", "core": "Fceumm"}]})", emudefs::Kind::RetroArch},   // not a core's name
+        {R"({"defaults": [{"system": "n e s", "core": "fceumm"}]})", emudefs::Kind::RetroArch},
+        {R"({"defaults": [{"core": "fceumm"}]})", emudefs::Kind::RetroArch},              // no system
+        {R"({"defaults": [{"system": "nes", "core": "fceumm", "rank": 1}]})", emudefs::Kind::RetroArch},
+        {R"({"defaults": [{"system": "nes", "core": "fceumm", "devices": {"gpu": "mali"}}]})",
+         emudefs::Kind::RetroArch},
+        {R"({"defaults": [{"system": "nes", "core": "fceumm", "devices": {"min_ram_mb": -1}}]})",
+         emudefs::Kind::RetroArch},
+        {R"({"defaults": {"system": "nes"}})", emudefs::Kind::RetroArch},
+        {R"({"defaults": ["nes"]})", emudefs::Kind::RetroArch},
+        {"not json", emudefs::Kind::RetroArch},
+    };
+    for (const auto& b : bad) {
+        error.clear();
+        EXPECT_FALSE(nanolinux::parseImageDefaults(b.text, b.kind, &out, &error)) << b.text;
+        EXPECT_FALSE(error.empty()) << b.text;
     }
 }
 
-TEST(EmulatorsTable, EveryEntryIsACoreInNanosNames) {
-    std::set<std::string> seen;
-    for (const nanoplat::SystemEmulator& e : nanolinux::defaultEmulators()) {
-        EXPECT_TRUE(seen.insert(e.system).second) << "two entries for " << e.system;
-        const std::string suffix = "_libretro_android.so";
-        ASSERT_GT(e.coreSo.size(), suffix.size()) << e.system;
-        EXPECT_EQ(e.coreSo.compare(e.coreSo.size() - suffix.size(), suffix.size(), suffix), 0) << e.coreSo;
-        EXPECT_TRUE(e.package.empty()) << e.system;
-    }
-    // Nano's built-in systems but PSP (an app) have a Linux default.
-    for (const char* s : {"nes", "snes", "gb", "gbc", "gba", "n64", "nds", "genesis", "mastersystem", "gamegear",
-                          "psx", "dreamcast", "ngpc", "pico8"})
-        EXPECT_TRUE(seen.count(s)) << s;
-    EXPECT_FALSE(seen.count("psp"));
+TEST_F(DefinitionsTest, ACoreItsDefinitionHidesIsNotInstalledThere) {
+    define(emudefs::kImageDir, "mednafen-saturn", kSaturnDef);
+    define(emudefs::kImageDir, "doublecherrygb", kDoubleCherryDef);
+    mkdirs(root + "/usr/lib/libretro");
+    for (const char* core : {"mednafen_saturn", "DoubleCherryGB", "yabasanshiro"})
+        writeText(root + "/usr/lib/libretro/" + core + "_libretro.so", "\x7f" "ELF");
+    // OA-22: shown on the strong families, hidden on the others; an unknown family hides nothing.
+    EXPECT_TRUE(make({"rk3588", 8192})->coreInstalled("mednafen_saturn_libretro_android.so"));
+    EXPECT_FALSE(make({"h700", 1024})->coreInstalled("mednafen_saturn_libretro_android.so"));
+    EXPECT_FALSE(make({"rk3566", 2048})->coreInstalled("/data/data/com.retroarch.aarch64/cores/"
+                                                       "mednafen_saturn_libretro_android.so"));
+    EXPECT_TRUE(make({"", 0})->coreInstalled("mednafen_saturn_libretro_android.so"));
+    // A core no definition names is never hidden.
+    EXPECT_TRUE(make({"h700", 1024})->coreInstalled("yabasanshiro_libretro_android.so"));
+    // The buildbot's capitals: Android's pick names DoubleCherryGB; its definition names it in lower case.
+    EXPECT_TRUE(make({"h700", 1024})->coreInstalled("DoubleCherryGB_libretro_android.so"));
+    EXPECT_FALSE(make({"tst", 1024})->coreInstalled("DoubleCherryGB_libretro_android.so"));
+}
+
+TEST_F(DefinitionsTest, AUserDefinitionHidesNoCore) {
+    define(nanolinux::kUserDefinitionsDir, "mednafen-saturn", kSaturnDef);
+    mkdirs(root + "/usr/lib/libretro");
+    writeText(root + "/usr/lib/libretro/mednafen_saturn_libretro.so", "\x7f" "ELF");
+    EXPECT_TRUE(make({"h700", 1024})->coreInstalled("mednafen_saturn_libretro_android.so"));
+}
+
+TEST(CoreHidden, NamedByAnyShownDefinition) {
+    emudefs::Definition shown, hidden;
+    shown.id = "a";
+    hidden.id = "b";
+    hidden.devices.families = {"rk3588"};
+    emudefs::LinuxLaunch e;
+    e.id = "x";
+    e.core = "bsnes";
+    shown.launch = {e};
+    hidden.launch = {e};
+    const emudefs::DeviceFacts h700{"h700", 1024};
+    EXPECT_TRUE(nanolinux::coreHiddenOn({hidden}, "bsnes_libretro_android.so", h700));
+    EXPECT_FALSE(nanolinux::coreHiddenOn({hidden, shown}, "bsnes_libretro_android.so", h700));   // one shows it
+    EXPECT_FALSE(nanolinux::coreHiddenOn({hidden}, "snes9x_libretro_android.so", h700));          // not named
+    EXPECT_FALSE(nanolinux::coreHiddenOn({hidden}, "", h700));
+    hidden.origin = emudefs::Origin::User;
+    EXPECT_FALSE(nanolinux::coreHiddenOn({hidden}, "bsnes_libretro_android.so", h700));          // the image's only
 }
 
 }  // namespace

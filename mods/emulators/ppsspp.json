@@ -5,6 +5,7 @@
   "kind": "standalone",
   "packages": ["org.ppsspp.ppsspp", "org.ppsspp.ppssppgold"],
   "systems": ["psp"],
+  "defaults": [{"system": "psp"}],
   "extensions": [".iso", ".cso", ".chd", ".pbp", ".elf", ".prx"],
   "config": {"home": "/storage/.config/ppsspp", "main": "/storage/.config/ppsspp/PSP/SYSTEM/ppsspp.ini"},
   "bios": [

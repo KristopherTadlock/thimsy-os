@@ -1,0 +1,54 @@
+{
+  "schema": 1,
+  "id": "gpsp",
+  "name": "gpSP",
+  "kind": "retroarch",
+  "systems": [
+    "gba"
+  ],
+  "extensions": "core_info",
+  "cores": {
+    "dir": "/usr/lib/libretro",
+    "info_dir": "/usr/share/libretro/info"
+  },
+  "config": {
+    "home": "/storage/.config/retroarch",
+    "main": "/storage/.config/retroarch/retroarch.cfg"
+  },
+  "launch": {
+    "linux": [
+      {
+        "id": "gpsp",
+        "argv": [
+          "/usr/bin/retroarch",
+          "-L",
+          "{core.path}",
+          "--config",
+          "{config}",
+          "--appendconfig",
+          "{append}",
+          "{file.path}"
+        ],
+        "core": "gpsp",
+        "core_file": "{core}_libretro.so",
+        "hook": "linked",
+        "display": "kms",
+        "sdl": false,
+        "rotation": {
+          "mode": "hook"
+        },
+        "first_frame_timeout_s": 20,
+        "close": {
+          "step": "retroarch_quit",
+          "grace_ms": 5000
+        },
+        "exit_key": "hotkey+start"
+      }
+    ]
+  },
+  "notes": [
+    "A core of RetroArch's (CU-CORES-5): RetroArch (retroarch.json) starts it like any core; this file names its systems and the devices that show it. On a device its devices block leaves out, Linux's Emulators::coreInstalled answers false for the core, so neither a system default nor a pick runs it there.",
+    "Game Boy Advance with link cable and wireless adapter play over RetroArch netplay; built with gpsp's arm64 dynarec (platform=arm64).",
+    "Shown on every device. Phase 0 measures mgba on rk3326; if mgba is short of full speed there, retroarch.json gains a gba default of gpsp for rk3326 (OA-67, CU-CORES-3)."
+  ]
+}

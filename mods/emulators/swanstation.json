@@ -1,0 +1,53 @@
+{
+  "schema": 1,
+  "id": "swanstation",
+  "name": "SwanStation",
+  "kind": "retroarch",
+  "systems": [
+    "psx"
+  ],
+  "extensions": "core_info",
+  "cores": {
+    "dir": "/usr/lib/libretro",
+    "info_dir": "/usr/share/libretro/info"
+  },
+  "config": {
+    "home": "/storage/.config/retroarch",
+    "main": "/storage/.config/retroarch/retroarch.cfg"
+  },
+  "launch": {
+    "linux": [
+      {
+        "id": "swanstation",
+        "argv": [
+          "/usr/bin/retroarch",
+          "-L",
+          "{core.path}",
+          "--config",
+          "{config}",
+          "--appendconfig",
+          "{append}",
+          "{file.path}"
+        ],
+        "core": "swanstation",
+        "core_file": "{core}_libretro.so",
+        "hook": "linked",
+        "display": "kms",
+        "sdl": false,
+        "rotation": {
+          "mode": "hook"
+        },
+        "first_frame_timeout_s": 20,
+        "close": {
+          "step": "retroarch_quit",
+          "grace_ms": 5000
+        },
+        "exit_key": "hotkey+start"
+      }
+    ]
+  },
+  "notes": [
+    "A core of RetroArch's (CU-CORES-5): RetroArch (retroarch.json) starts it like any core; this file names its systems and the devices that show it. On a device its devices block leaves out, Linux's Emulators::coreInstalled answers false for the core, so neither a system default nor a pick runs it there.",
+    "PlayStation (DuckStation's libretro fork). Shown on every device: its software renderer and recompiler run on the A53 class; PCSX ReARMed stays the default (OA-67)."
+  ]
+}

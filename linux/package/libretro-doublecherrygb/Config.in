@@ -1,0 +1,16 @@
+config BR2_PACKAGE_LIBRETRO_DOUBLECHERRYGB
+	bool "libretro-doublecherrygb"
+	depends on BR2_PACKAGE_RETROARCH
+	depends on BR2_INSTALL_LIBSTDCPP
+	depends on BR2_TOOLCHAIN_HAS_THREADS
+	help
+	  The DoubleCherryGB core for RetroArch: Game Boy and Game Boy Color with link
+	  cable play over RetroArch netplay (DoubleCherryGB)
+
+	  Set: CU-CORES (Q-20, features/cores-extra.fragment). Licence: AGPL-3.0.
+
+	  https://github.com/TimOelrichs/doublecherryGB-libretro
+
+comment "libretro-doublecherrygb needs a toolchain w/ C++, threads"
+	depends on BR2_PACKAGE_RETROARCH
+	depends on !BR2_INSTALL_LIBSTDCPP || !BR2_TOOLCHAIN_HAS_THREADS

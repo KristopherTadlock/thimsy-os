@@ -1,0 +1,15 @@
+# TODO(G10): the hashes are filled in at the first download, which is not
+# allowed now. With BR2_DOWNLOAD_FORCE_CHECK_HASHES the build refuses these
+# files until then, and linux/tools/lint_packages.py reports the package as
+# pending. GLideN64's file name follows MUPEN64PLUS_GLIDEN64_VERSION, the
+# commit chosen at the first build. One line per file:
+# sha256  <hash>  mupen64plus-2.6.0.tar.gz
+# sha256  <hash>  mupen64plus-ui-console-2.6.0.tar.gz
+# sha256  <hash>  mupen64plus-input-sdl-2.6.0.tar.gz
+# sha256  <hash>  mupen64plus-audio-sdl-2.6.0.tar.gz
+# sha256  <hash>  mupen64plus-rsp-hle-2.6.0.tar.gz
+# sha256  <hash>  mupen64plus-video-rice-2.6.0.tar.gz
+# sha256  <hash>  GLideN64-<commit>.tar.gz
+# sha256  <hash>  LICENSES
+# sha256  <hash>  ui-console/COPYING
+# sha256  <hash>  GLideN64/LICENSE

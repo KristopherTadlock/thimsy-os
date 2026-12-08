@@ -68,7 +68,7 @@ class CommittedRecipes(unittest.TestCase):
             self.assertIn(name, dirs)
         for d in lp.package_dirs(LINUX):
             self.assertTrue((d / (d.name + ".mk")).is_file(), d.name)
-        self.assertEqual(len([d for d in dirs if d.startswith("libretro-")]), 27)
+        self.assertEqual(len([d for d in dirs if d.startswith("libretro-")]), 33)
 
     def test_cores_are_reported_pending_not_passing(self):
         # Decision I10: until mods/retroarch-cores.src.lock exists, every core is pending.
@@ -76,7 +76,7 @@ class CommittedRecipes(unittest.TestCase):
             self.skipTest("the source lock exists; the cores are checked against it")
         joined = "\n".join(self.report.pending)
         self.assertIn("retroarch-cores.src.lock does not exist yet", joined)
-        self.assertIn("27 cores", joined)
+        self.assertIn("33 cores", joined)
         code, _, _ = quiet(lp.main, ["-q", "--strict"])
         self.assertEqual(code, 1)
         code, _, _ = quiet(lp.main, ["-q"])
@@ -129,6 +129,20 @@ class CommittedRecipes(unittest.TestCase):
         self.assertEqual(y["LIBRETRO_YABASANSHIRO_PLATFORM"], "arm64_cortex_a53_gles3")
         m = lp.Recipe(LINUX / "package/libretro-mupen64plus-next/libretro-mupen64plus-next.mk").vars
         self.assertIn("GLES3=1", m["LIBRETRO_MUPEN64PLUS_NEXT_MAKE_OPTS"])
+
+    def test_cores_extra_build_options(self):
+        # CU-CORES: gpSP's arm64 dynarec, Beetle PSX HW's name and GLES renderer without Vulkan,
+        # DoubleCherryGB's library name with the buildbot's capitals, bsnes' nall platform.
+        g = lp.Recipe(LINUX / "package/libretro-gpsp/libretro-gpsp.mk").vars
+        self.assertEqual(g["LIBRETRO_GPSP_PLATFORM"], "arm64")
+        p = lp.Recipe(LINUX / "package/libretro-mednafen-psx-hw/libretro-mednafen-psx-hw.mk").vars
+        for opt in ("HAVE_HW=1", "HAVE_VULKAN=0", "GLES3=1"):
+            self.assertIn(opt, p["LIBRETRO_MEDNAFEN_PSX_HW_MAKE_OPTS"])
+        d = LINUX / "package/libretro-doublecherrygb/libretro-doublecherrygb.mk"
+        self.assertEqual(lp.core_name("libretro-doublecherrygb", lp.Recipe(d)), "DoubleCherryGB")
+        b = lp.Recipe(LINUX / "package/libretro-bsnes/libretro-bsnes.mk").vars
+        self.assertEqual(b["LIBRETRO_BSNES_PLATFORM"], "linux")
+        self.assertIn("target=libretro", b["LIBRETRO_BSNES_MAKE_OPTS"])
 
     def test_repository_tarball_packages(self):
         # E.1 and I41: libthimsy, Nano and the assets come from build.sh's tarballs with a

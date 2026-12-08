@@ -8,7 +8,7 @@
     "nes", "snes", "gb", "gbc", "gba", "n64", "nds", "genesis", "megadrive", "mastersystem", "gamegear",
     "segacd", "sega32x", "psx", "dreamcast", "ngp", "ngpc", "pico8", "pcengine", "atari2600", "atari5200",
     "atari7800", "atarilynx", "colecovision", "msx", "virtualboy", "wonderswan", "wonderswancolor", "3do",
-    "saturn", "fbneo", "arcade", "mame"
+    "saturn", "fbneo", "arcade", "mame", "naomi", "atomiswave"
   ],
   "extensions": "core_info",
   "cores": {"dir": "/usr/lib/libretro", "info_dir": "/usr/share/libretro/info"},
@@ -33,8 +33,45 @@
       }
     ]
   },
+  "defaults": [
+    {"system": "nes", "core": "fceumm"},
+    {"system": "snes", "core": "snes9x"},
+    {"system": "gb", "core": "sameboy"},
+    {"system": "gbc", "core": "sameboy"},
+    {"system": "gba", "core": "mgba"},
+    {"system": "n64", "core": "mupen64plus_next"},
+    {"system": "genesis", "core": "genesis_plus_gx"},
+    {"system": "megadrive", "core": "genesis_plus_gx"},
+    {"system": "mastersystem", "core": "genesis_plus_gx"},
+    {"system": "gamegear", "core": "genesis_plus_gx"},
+    {"system": "segacd", "core": "genesis_plus_gx"},
+    {"system": "sega32x", "core": "picodrive"},
+    {"system": "psx", "core": "pcsx_rearmed"},
+    {"system": "dreamcast", "core": "flycast"},
+    {"system": "naomi", "core": "flycast"},
+    {"system": "atomiswave", "core": "flycast"},
+    {"system": "arcade", "core": "mame2003_plus"},
+    {"system": "mame", "core": "mame2003_plus"},
+    {"system": "fbneo", "core": "fbneo"},
+    {"system": "ngp", "core": "mednafen_ngp"},
+    {"system": "ngpc", "core": "mednafen_ngp"},
+    {"system": "pcengine", "core": "mednafen_pce_fast"},
+    {"system": "atari2600", "core": "stella"},
+    {"system": "atari5200", "core": "a5200"},
+    {"system": "atari7800", "core": "prosystem"},
+    {"system": "atarilynx", "core": "mednafen_lynx"},
+    {"system": "colecovision", "core": "gearcoleco"},
+    {"system": "msx", "core": "bluemsx"},
+    {"system": "virtualboy", "core": "mednafen_vb"},
+    {"system": "wonderswan", "core": "mednafen_wswan"},
+    {"system": "wonderswancolor", "core": "mednafen_wswan"},
+    {"system": "pico8", "core": "fake08"},
+    {"system": "3do", "core": "opera"},
+    {"system": "saturn", "core": "yabasanshiro"}
+  ],
   "notes": [
-    "The systems are Linux's default table's (nano/platform/linux/Emulators.cpp defaultEmulators); CORES moves the defaults here.",
+    "defaults are OA-67's light defaults (CU-CORES-2), the image's default per system on every Linux device; nds is DraStic's (drastic.json), psp PPSSPP's, scummvm ScummVM's and ports PortMaster's. The systems list every system a shipped core opens, defaults or not.",
+    "Phase 0 measurements may add a device-specific default here (CU-CORES-3): gpsp for gba on rk3326 if mgba is short of full speed there.",
     "{append} is the per-launch append config LAUNCH-NANO writes in /run/thimsy (LIBRARY-FORMAT.md 4.17); it sets system_directory to the bios target.",
     "The hook is linked into RetroArch's drm_ctx (docs/linux/overlay.md); the rotation is the hook's final pass."
   ]

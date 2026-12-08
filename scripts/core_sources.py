@@ -79,6 +79,15 @@ LINUX_CORES: Dict[str, Tuple[str, Optional[str]]] = {
                          "mupen64plus_next_gles3_libretro_android.so.zip"),
     "melondsds": ("https://github.com/JesseTG/melonds-ds", None),
     "flycast": ("https://github.com/flyinghead/flycast", "flycast_libretro_android.so.zip"),
+    # Android's other cores (CU-CORES, Q-20); DoubleCherryGB keeps the buildbot's capitals.
+    "DoubleCherryGB": ("https://github.com/TimOelrichs/doublecherryGB-libretro",
+                       "DoubleCherryGB_libretro_android.so.zip"),
+    "gpsp": ("https://github.com/libretro/gpsp", "gpsp_libretro_android.so.zip"),
+    "bsnes": ("https://github.com/libretro/bsnes", "bsnes_libretro_android.so.zip"),
+    "mednafen_saturn": ("https://github.com/libretro/beetle-saturn-libretro",
+                        "mednafen_saturn_libretro_android.so.zip"),
+    "swanstation": ("https://github.com/libretro/swanstation", "swanstation_libretro_android.so.zip"),
+    "mednafen_psx_hw": ("https://github.com/libretro/beetle-psx-libretro", "mednafen_psx_hw_libretro_android.so.zip"),
 }
 
 HEADER = """\
