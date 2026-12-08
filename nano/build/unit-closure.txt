@@ -73,5 +73,6 @@ NanoTypec_test	NanoTypec.cpp	-
 NanoUsbGuard_test	NanoUsbGuard.cpp	-
 NanoUtf8Case_test	NanoUtf8Case.cpp	-
 NanoEmuDefs_test	NanoJson.cpp NanoDiscs.cpp NanoEmuDefs.cpp	-
+esde_theme_download_test	NanoJson.cpp NanoLaunch.cpp	-
 OverlayLayer_test	-	-
 NanoPadTransform_test	NanoJson.cpp	-

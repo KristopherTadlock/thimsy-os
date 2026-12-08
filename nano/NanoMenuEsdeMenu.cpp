@@ -19,6 +19,10 @@
 #include "NanoLaunch.h"        // isValidRepoName
 #include "NanoManual.h"        // nanomanual::kindOf: the manuals the reader opens
 #include "NanoPlatform.h"      // Cap::Applications: the APPLICATIONS row (CU-REG-NANO)
+#include "NanoEsdeThemeDownload.h"   // nanoesdedl: the theme list and install steps (CU-ESDE-THEMES)
+#include "NanoArchive.h"       // nanoarc::extract: a theme zip
+#include "platform/seams/FileOps.h"  // the installer's folders (CU-HTTP-SEAM)
+#include "platform/seams/Http.h"     // the list and zip downloads (CU-HTTP-SEAM)
 
 #include <cutils/properties.h>
 #include <utils/SystemClock.h>
@@ -35,6 +39,7 @@
 #include <GLES2/gl2.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
@@ -206,7 +211,7 @@ int NanoMenu::esdeMenuOptionCtx(int row, std::string& label, std::string& prop,
 // after an install, never per frame.
 void NanoMenu::esdeMenuEnumerateInstalled() {
     mEsdeInstalled.clear();
-    const std::string roots[] = {"/data/system/nano_esde_themes", "/system/etc/nano_esde_themes", esdeDataDir() + "/themes"};
+    const std::string roots[] = {nanoesdedl::kThemeRoot, nanoesdedl::kSystemThemeRoot, esdeDataDir() + "/themes"};
     for (const std::string& root : roots) {
         DIR* d = opendir(root.c_str());
         if (!d) continue;
@@ -837,65 +842,80 @@ void NanoMenu::esdeMenuBuildHelpPrompts(std::vector<std::pair<std::string, std::
 
 // ------------------------------------------------------------------ downloader
 
-// fork/exec a process, no shell (avoids injection); returns the exit code, -1 on spawn failure.
-// netns=true runs it in init's mount namespace (nano's home service lives in the bootstrap ns;
-// network/apex-dependent tools need init's default ns, the same trick gammaos-net uses). The
-// child's stdout/stderr go to a log file so a failing curl/unzip leaves a diagnosable trail.
-static int esdeRunProc(const std::vector<std::string>& argvIn, bool netns = false) {
-    std::vector<std::string> argv;
-    if (netns) { argv = {"/system/bin/nsenter", "-t", "1", "-m", "--"}; }
-    for (const auto& a : argvIn) argv.push_back(a);
-    std::vector<char*> cargv;
-    for (auto& s : argv) cargv.push_back(const_cast<char*>(s.c_str()));
-    cargv.push_back(nullptr);
-    pid_t pid = fork();
-    if (pid < 0) { ALOGE("esde-dl: fork failed: %s", strerror(errno)); return -1; }
-    if (pid == 0) {
-        int fd = open("/data/local/tmp/esde_dl.log", O_WRONLY | O_CREAT | O_APPEND, 0644);
-        if (fd >= 0) { dup2(fd, STDOUT_FILENO); dup2(fd, STDERR_FILENO); if (fd > 2) close(fd); }
-        execv(cargv[0], cargv.data());
-        _exit(127);
-    }
-    int status = 0;
-    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
-    int rc = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
-    if (rc != 0)   // only surface failures; a normal download is silent
-        ALOGW("esde-dl: '%s' exited rc=%d", argvIn.empty() ? "?" : argvIn[0].c_str(), rc);
-    return rc;
+// The theme list and the install run their steps in NanoEsdeThemeDownload.h (the same on every
+// build) over the platform seams (catch-up ESDE-THEMES, docs/linux/DECISIONS.md CU-ESDE-THEMES):
+// nanoseam::http::download with systemNetwork (Android: gammaos-net download, as the menu ran it
+// before the seams; Linux: libcurl), nanoarc::extract (libziparchive, the library Android's unzip
+// is built on) and nanoseam::fileops (Android: mkdir -p, rm -rf, mv, chown -R system:system and
+// restorecon -R; Linux: system calls). The helpers' output and each failed step go to
+// nanoesdedl::kDiagLog.
+
+// One line in the downloader's log (the helpers append theirs there too).
+static void esdeDlDiag(const char* what, const std::string& path, const char* detail) {
+    FILE* f = fopen(nanoesdedl::kDiagLog, "ae");
+    if (!f) return;
+    fprintf(f, "esde-dl: %s %s: %s\n", what, path.c_str(), detail);
+    fclose(f);
 }
 
-// Candidate zip-archive URLs for a theme's git repo (nano has no git; GitHub/GitLab serve repo
-// zips). master then main since the default branch varies.
-static std::vector<std::string> esdeZipUrls(const std::string& git) {
-    std::string u = git;
-    if (u.size() > 4 && u.compare(u.size() - 4, 4, ".git") == 0) u = u.substr(0, u.size() - 4);
-    size_t slash = u.find_last_of('/');
-    std::string repo = (slash == std::string::npos) ? u : u.substr(slash + 1);
-    std::vector<std::string> out;
-    if (u.find("gitlab.com") != std::string::npos) {
-        out.push_back(u + "/-/archive/master/" + repo + "-master.zip");
-        out.push_back(u + "/-/archive/main/" + repo + "-main.zip");
-    } else {                                             // github and github-compatible hosts
-        out.push_back(u + "/archive/refs/heads/master.zip");
-        out.push_back(u + "/archive/refs/heads/main.zip");
-    }
-    return out;
+// The seams behind the steps. progress may be null (the list).
+static nanoesdedl::Ops esdeDlOps(std::atomic<int>* progress) {
+    nanoseam::fileops::Options fo;
+    fo.diagLog = nanoesdedl::kDiagLog;
+    nanoesdedl::Ops o;
+    o.download = [](const std::string& url, const std::string& path) {
+        nanoseam::http::Request req;
+        req.url = url;
+        // Android: the framework helper (an app_process with a validated network and the Wi-Fi
+        // proxy); Nano itself has no default network. Linux: libcurl with the image's CA bundle.
+        req.systemNetwork = true;
+        // No limit, as the helper had none: a theme zip can be hundreds of MB on a slow link.
+        req.timeoutSec = 0;
+        req.diagLog = nanoesdedl::kDiagLog;
+        const nanoseam::http::Response r = nanoseam::http::download(req, path);
+        if (!r.ok())
+            ALOGW("esde-dl: download %s (rc %d, http %d)", nanoseam::http::statusName(r.status),
+                  r.transportCode, r.httpCode);
+        return r.transportCode;
+    };
+    o.extract = [](const std::string& zip, const std::string& dir) {
+        // A Linux build without NANO_WITH_ARCHIVE has only the generated stand-ins for nanoarc
+        // (every image tier selects it, CU-ARCHIVE-6): say so instead of unpacking nothing.
+        if (!nanoplat::get().has(nanoplat::Cap::ArchiveBrowsing)) {
+            esdeDlDiag("extract", zip, "this build has no zip support (NANO_WITH_ARCHIVE off)");
+            return false;
+        }
+        nanoarc::Progress prog;
+        const nanoarc::ExtractResult res = nanoarc::extract(zip, std::string(), dir, false, prog);
+        if (res.err != nanoarc::Err::None) {
+            char detail[160];
+            snprintf(detail, sizeof(detail), "archive error %d%s%s", static_cast<int>(res.err),
+                     res.detail.empty() ? "" : ", ", res.detail.c_str());
+            esdeDlDiag("extract", zip, detail);
+            ALOGW("esde-dl: extract failed: %s", detail);
+            return false;
+        }
+        return true;
+    };
+    o.makeDirs = [fo](const std::string& d) { return nanoseam::fileops::makeDirs(d, fo); };
+    o.removeTree = [fo](const std::string& p) { return nanoseam::fileops::removeTree(p, fo); };
+    o.moveTo = [fo](const std::string& a, const std::string& b) { return nanoseam::fileops::moveTo(a, b, fo); };
+    // The bundled sets' owner and label (system:system, system_data_file on Android), so a
+    // downloaded set is read like them whatever the reader's uid. Linux: nothing to change.
+    o.fixOwnership = [fo](const std::string& p) {
+        return nanoseam::fileops::fixOwnership(p, nanoseam::fileops::Owner::System, true, fo);
+    };
+    o.removeFile = nanoesdedl::removeFileIfThere;
+    o.fileSize = nanoesdedl::fileSizeOf;
+    o.readFile = nanoesdedl::readWhole;
+    o.findThemeDir = nanoesdedl::findThemeDir;
+    if (progress) o.progress = [progress](int p) { progress->store(p); };
+    return o;
 }
 
-// The directory inside `base` that holds a theme (has capabilities.xml), directly or one level
-// down (repo zips wrap everything in a <repo>-<branch>/ dir). "" if none.
-static std::string esdeFindThemeDir(const std::string& base) {
-    if (access((base + "/capabilities.xml").c_str(), F_OK) == 0) return base;
-    DIR* d = opendir(base.c_str());
-    if (!d) return "";
-    std::string found;
-    for (dirent* e = readdir(d); e; e = readdir(d)) {
-        if (e->d_name[0] == '.') continue;
-        std::string sub = base + "/" + e->d_name;
-        if (access((sub + "/capabilities.xml").c_str(), F_OK) == 0) { found = sub; break; }
-    }
-    closedir(d);
-    return found;
+// The roots a set counts as installed in: downloaded, bundled, and the ES-DE store's own themes.
+static bool esdeDlInstalled(const std::string& reponame, const std::string& userThemes) {
+    return nanoesdedl::installedIn(reponame, {nanoesdedl::kThemeRoot, nanoesdedl::kSystemThemeRoot, userThemes});
 }
 
 void NanoMenu::esdeDlStartFetch() {
@@ -904,57 +924,27 @@ void NanoMenu::esdeDlStartFetch() {
     if (mEsdeDlThread.joinable()) mEsdeDlThread.join();
     mEsdeDlThread = std::thread([this] {
         char urlbuf[PROPERTY_VALUE_MAX] = {0};
-        property_get("persist.gammaos.nano.esde.themes_url", urlbuf,
-                     "https://gitlab.com/es-de/themes/themes-list/-/raw/master/themes.json");
-        const std::string tmp = "/data/system/nano_esde_themes/.themes.json";
-        // Ensure the theme root exists first. On a fresh install nothing has
-        // created /data/system/nano_esde_themes yet, so gammaos-net's
-        // FileOutputStream(dest.part) failed with ENOENT (rc 5) and the theme
-        // list came back empty -- surfacing as "themes list not working" even
-        // with Wi-Fi connected. Create the directory before the fetch.
-        esdeRunProc({"/system/bin/mkdir", "-p", "/data/system/nano_esde_themes"});
-        unlink(tmp.c_str());
-        // Download through the framework helper: nano itself has no default network, so it routes
-        // the fetch through gammaos-net (an app_process with the framework + a validated network).
-        int rc = esdeRunProc({"/system/bin/gammaos-net", "download", urlbuf, tmp});
-        // Trust the downloaded file if it parses, so an unreliable exit code under nano's process
-        // context does not mask a good fetch.
+        property_get(nanoesdedl::kListUrlProp, urlbuf, nanoesdedl::kDefaultListUrl);
+        const nanoesdedl::ListFetch got = nanoesdedl::fetchList(urlbuf, nanoesdedl::kThemeRoot, esdeDlOps(nullptr));
+        const std::string userThemes = esdeDataDir() + "/themes";
         std::vector<EsdeDlEntry> list;
+        list.reserve(got.themes.size());
+        for (const nanoesdedl::ListTheme& t : got.themes) {
+            EsdeDlEntry e;
+            e.name = t.name; e.reponame = t.reponame; e.url = t.url; e.author = t.author;
+            e.variants = t.variants; e.colorSchemes = t.colorSchemes;
+            e.aspectRatios = t.aspectRatios; e.fontSizes = t.fontSizes;
+            e.installed = esdeDlInstalled(e.reponame, userThemes);
+            list.push_back(std::move(e));
+        }
         std::string err;
-        std::string text;
-        if (FILE* f = fopen(tmp.c_str(), "rb")) {
-            char b[8192]; size_t n;
-            while ((n = fread(b, 1, sizeof(b), f)) > 0) text.append(b, n);
-            fclose(f);
-        }
-        njson::Value root;
-        if (njson::parse(text, &root) && root.isObject()) {
-            const njson::Value* th = root.find("themes");
-            if (th && th->isArray()) {
-                for (const njson::Value& t : th->arr) {
-                    if (!t.isObject()) continue;
-                    EsdeDlEntry e;
-                    auto s = [&](const char* k) { const njson::Value* v = t.find(k); return v ? v->asString() : std::string(); };
-                    auto cnt = [&](const char* k) { const njson::Value* v = t.find(k); return (v && v->isArray()) ? (int)v->arr.size() : 0; };
-                    e.name = s("name"); e.reponame = s("reponame"); e.url = s("url"); e.author = s("author");
-                    e.variants = cnt("variants"); e.colorSchemes = cnt("colorSchemes");
-                    e.aspectRatios = cnt("aspectRatios"); e.fontSizes = cnt("fontSizes");
-                    // reponame becomes a directory root runs rm -rf / mv / chown -R on.
-                    if (e.name.empty() || !nanolaunch::isValidRepoName(e.reponame)) continue;
-                    e.installed = access(("/data/system/nano_esde_themes/" + e.reponame + "/capabilities.xml").c_str(), F_OK) == 0
-                               || access(("/system/etc/nano_esde_themes/" + e.reponame + "/capabilities.xml").c_str(), F_OK) == 0
-                               || access((esdeDataDir() + "/themes/" + e.reponame + "/capabilities.xml").c_str(), F_OK) == 0;
-                    list.push_back(std::move(e));
-                }
-            }
-        }
         if (list.empty()) {
             char eb[192];
             snprintf(eb, sizeof(eb), trDyn("theme list fetch failed (net rc %d, %ld bytes) - check Wi-Fi"),
-                     rc, (long)text.size());
+                     got.transportCode, (long)got.bytes);
             err = eb;
         }
-        ALOGI("esde-dl: fetch rc=%d bytes=%zu parsed=%zu", rc, text.size(), list.size());
+        ALOGI("esde-dl: fetch rc=%d bytes=%zu parsed=%zu", got.transportCode, got.bytes, list.size());
         {
             std::lock_guard<std::mutex> lk(mEsdeDlMutex);
             mEsdeDlList.swap(list);
@@ -966,44 +956,15 @@ void NanoMenu::esdeDlStartFetch() {
 }
 
 std::string NanoMenu::esdeDlDoInstall(const EsdeDlEntry& e) {
-    if (!nanolaunch::isValidRepoName(e.reponame)) return trDyn("download failed");
-    const std::string root = "/data/system/nano_esde_themes";
-    const std::string staging = root + "/.dl_stage";
-    esdeRunProc({"/system/bin/rm", "-rf", staging});
-    esdeRunProc({"/system/bin/mkdir", "-p", staging});
-    const std::string zip = staging + "/theme.zip";
-    mEsdeDlProgress.store(5);
-    int rc = -1;
-    for (const std::string& url : esdeZipUrls(e.url)) {
-        esdeRunProc({"/system/bin/gammaos-net", "download", url, zip});
-        struct stat st;
-        if (stat(zip.c_str(), &st) == 0 && st.st_size > 1000) { rc = 0; break; }
-        rc = -1;
+    switch (nanoesdedl::install(e.reponame, e.url, nanoesdedl::kThemeRoot, esdeDlOps(&mEsdeDlProgress))) {
+        case nanoesdedl::Failure::None:     return "";
+        case nanoesdedl::Failure::BadName:
+        case nanoesdedl::Failure::Download: return trDyn("download failed");
+        case nanoesdedl::Failure::Extract:  return trDyn("unzip failed");
+        case nanoesdedl::Failure::NoTheme:  return trDyn("no theme in archive");
+        case nanoesdedl::Failure::Move:     return trDyn("install move failed");
     }
-    if (rc != 0) { esdeRunProc({"/system/bin/rm", "-rf", staging}); return trDyn("download failed"); }
-    mEsdeDlProgress.store(50);
-    if (esdeRunProc({"/system/bin/unzip", "-o", "-q", zip, "-d", staging}) != 0) {
-        esdeRunProc({"/system/bin/rm", "-rf", staging});
-        return trDyn("unzip failed");
-    }
-    mEsdeDlProgress.store(80);
-    std::string themeDir = esdeFindThemeDir(staging);
-    if (themeDir.empty()) { esdeRunProc({"/system/bin/rm", "-rf", staging}); return trDyn("no theme in archive"); }
-    const std::string target = root + "/" + e.reponame;
-    esdeRunProc({"/system/bin/rm", "-rf", target});
-    if (esdeRunProc({"/system/bin/mv", themeDir, target}) != 0) {
-        esdeRunProc({"/system/bin/rm", "-rf", staging});
-        return trDyn("install move failed");
-    }
-    esdeRunProc({"/system/bin/rm", "-rf", staging});
-    // Match the manual-install convention (system:system + the system_data_file context) so a
-    // downloaded set is owned and labelled like the bundled ones rather than left root:root from
-    // unzip. nano runs as root so it reads either way, but this keeps ownership consistent and the
-    // set readable regardless of the process uid.
-    esdeRunProc({"/system/bin/chown", "-R", "system:system", target});
-    esdeRunProc({"/system/bin/restorecon", "-R", target});
-    mEsdeDlProgress.store(100);
-    return "";
+    return trDyn("download failed");
 }
 
 void NanoMenu::esdeDlStartInstall(const EsdeDlEntry& e) {
@@ -1021,16 +982,15 @@ void NanoMenu::esdeDlStartInstall(const EsdeDlEntry& e) {
     });
 }
 
-// Per-frame while the menu is open: join a finished worker and refresh installed state.
+// Per-frame while the menu is open: join a finished worker and refresh installed state. Nothing is
+// read unless a worker finished (mEsdeDlDone), so an idle menu costs one atomic exchange.
 void NanoMenu::esdeDlTick() {
     if (!mEsdeDlDone.exchange(false)) return;
     if (mEsdeDlThread.joinable()) mEsdeDlThread.join();
     esdeMenuEnumerateInstalled();
+    const std::string userThemes = esdeDataDir() + "/themes";
     std::lock_guard<std::mutex> lk(mEsdeDlMutex);
-    for (auto& e : mEsdeDlList)
-        e.installed = access(("/data/system/nano_esde_themes/" + e.reponame + "/capabilities.xml").c_str(), F_OK) == 0
-                   || access(("/system/etc/nano_esde_themes/" + e.reponame + "/capabilities.xml").c_str(), F_OK) == 0
-                   || access((esdeDataDir() + "/themes/" + e.reponame + "/capabilities.xml").c_str(), F_OK) == 0;
+    for (auto& e : mEsdeDlList) e.installed = esdeDlInstalled(e.reponame, userThemes);
     mDisplayDirty = true;
 }
 

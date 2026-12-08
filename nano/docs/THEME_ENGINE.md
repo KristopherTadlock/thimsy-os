@@ -355,9 +355,13 @@ Opened with the Start button on the ES-DE home (`NanoMenuEsdeMenu.cpp`, gated on
   screen fractions (ES-DE MenuComponent) so it scales to any panel.
 - **Theme downloader** fetches the ES-DE themes list (`themes.json`) and installs a chosen theme
   by downloading its repo zip archive, unzipping it and placing it under the data theme root
-  (then it appears in the THEME picker). The native home has no network of its own, so the fetch
-  and install downloads are routed through the `gammaos-net` framework helper (a `download` verb
-  that `requestNetwork()`s an internet network and fetches over `Network.openConnection()`).
+  (then it appears in the THEME picker). The steps are shared (`NanoEsdeThemeDownload.h`) and run
+  on the platform seams: `nanoseam::http::download`, `nanoarc::extract` and `nanoseam::fileops`
+  (catch-up ESDE-THEMES). On Android the native home has no network of its own, so the firmware
+  Http routes the downloads through the `gammaos-net` framework helper (a `download` verb that
+  `requestNetwork()`s an internet network and fetches over `Network.openConnection()`), and the
+  firmware FileOps runs `mkdir`, `rm`, `mv`, `chown` and `restorecon`; on Linux they are libcurl
+  and system calls.
 - **Applications** (`kEsdeRowApps`) opens a scrollable launcher listing the installed apps
   (`mAppEntries`, the same list the XMB Applications submenu uses; lazily populated by
   `loadInstalledApps`). A launches the highlighted app through `overlayLaunchPackage` (resolve
