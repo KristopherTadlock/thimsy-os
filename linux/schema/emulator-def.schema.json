@@ -1,0 +1,129 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://thimsy.invalid/linux/schema/emulator-def.schema.json",
+  "title": "Thimsy emulator definition (schema 1)",
+  "description": "One emulator's definition (user_emulators_plan.md 1 and 1a, per_device_config_plan.md phase 0b, LIBRARY-FORMAT.md 4.27; docs/linux/DECISIONS.md CU-EMU-DEFS). The shipped ones are mods/emulators/*.json, installed in /usr/share/thimsy/emulators/; a user's are imported into /storage/.config/thimsy/emulators/. nano/NanoEmuDefs.cpp reads them and applies the rules a schema cannot say: absolute paths with no '.' or '..' part, the placeholders a template may use ({file.path}, {file.dir}, {file.name}, {file.stem}, {file.content}, {core.path}, {home}, {config}, {append}, {card}), argv[0] with no placeholder, a user definition's program in the image (/usr, /opt) or under its own folder and never LD_PRELOAD, LD_LIBRARY_PATH or LD_AUDIT, one libretro frontend and only in an image definition, and that a definition Linux runs names the systems it opens. Top-level keys this schema does not list are left for the other plans' fields (files, storage, actions, provision, players, launch.android) and ignored by Linux's reader. Only the draft-07 keywords devicejson.py validates are used.",
+  "type": "object",
+  "required": ["schema", "id", "name", "kind"],
+  "properties": {
+    "schema": {"const": 1},
+    "id": {"$ref": "#/definitions/id"},
+    "name": {"type": "string", "minLength": 1, "description": "Shown where a choice is offered (at most 64 bytes)."},
+    "kind": {"enum": ["retroarch", "standalone", "port", "app"], "description": "retroarch: the libretro frontend, its cores named per launch; standalone: one emulator program; port: a PortMaster port (set aside in safe mode, S-26b); app: a program that opens no game."},
+    "packages": {"type": "array", "maxItems": 16, "uniqueItems": true, "items": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,128}$"}, "description": "The Android packages this definition stands for: what systems.json's launchPkg and the BIOS installer's slots name (org.ppsspp.ppsspp). Its id and emu:<id> also find it."},
+    "systems": {"type": "array", "items": {"$ref": "#/definitions/system"}, "description": "The ES-DE folder names of the systems it opens."},
+    "extensions": {
+      "anyOf": [
+        {"type": "array", "items": {"type": "string", "pattern": "^\\.?[A-Za-z0-9_-]{1,16}$"}},
+        {"const": "core_info"}
+      ],
+      "description": "The file types it opens, read case-blind with or without the dot (C-7d/m3u: the multi-disc rule hands a playlist only to an emulator that opens .m3u). \"core_info\": a RetroArch definition's, from each core's info file's supported_extensions."
+    },
+    "cores": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "dir": {"$ref": "#/definitions/path", "description": "The cores' folder ({core.path} is this joined with the entry's core_file)."},
+        "info_dir": {"$ref": "#/definitions/path", "description": "Their info files (<core>_libretro.info)."}
+      },
+      "description": "A RetroArch definition's cores (required for kind retroarch)."
+    },
+    "config": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "home": {"$ref": "#/definitions/path", "description": "The emulator's own folder: {home}."},
+        "main": {"$ref": "#/definitions/path", "description": "Its main settings file: {config}."}
+      }
+    },
+    "game_list": {"const": "scummvm_ini", "description": "Its games are the list in its settings file (config.main), not a folder scan: ScummVM's (NanoScummvmList.h, E-24)."},
+    "folders": {
+      "type": "object",
+      "propertyNames": {"$ref": "#/definitions/id"},
+      "additionalProperties": {"$ref": "#/definitions/template_path"},
+      "description": "Named folders and their defaults: DraStic's data and cheats (the DraStic Data Folder and DraStic Cheats Folder rows, S-1/drastic)."
+    },
+    "bios": {
+      "type": "array",
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "required": ["slot", "dir"],
+        "additionalProperties": false,
+        "properties": {
+          "slot": {"enum": ["retroarch", "ppsspp_font", "drastic", "scummvm", "flycast"], "description": "The BIOS installer's slot (NanoBiosCatalog.h) this folder replaces on Linux; scummvm is the extrapath used while ScummVM's settings set none."},
+          "dir": {"$ref": "#/definitions/template_path", "description": "Where its files go; {card} is the card in use."},
+          "no_card_dir": {"$ref": "#/definitions/template_path", "description": "Where they go with no card in use (dir when absent; a dir with {card} then has no folder)."}
+        }
+      },
+      "description": "The BIOS installer's targets on Linux (S-29)."
+    },
+    "devices": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "families": {"type": "array", "items": {"$ref": "#/definitions/slug"}, "description": "Shown only on these hardware families (ro.thimsy.family); empty or absent: on every one."},
+        "not_families": {"type": "array", "items": {"$ref": "#/definitions/slug"}, "description": "Never on these."},
+        "min_ram_mb": {"type": "integer", "minimum": 0, "description": "Shown only with this much memory (ro.thimsy.device.ram_mb)."}
+      },
+      "description": "OA-22's per-device visibility: a system whose only emulators a device may not show is hidden there."
+    },
+    "launch": {
+      "type": "object",
+      "properties": {
+        "linux": {"type": "array", "minItems": 1, "maxItems": 16, "items": {"$ref": "#/definitions/linux_entry"}}
+      },
+      "description": "Launch entries per platform. Linux reads linux only; android is user_emulators_plan.md's players list."
+    },
+    "notes": {"type": "array", "items": {"type": "string"}, "description": "Free text for readers: guesses to check, sources. Ignored by Nano."}
+  },
+  "definitions": {
+    "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"},
+    "slug": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$"},
+    "system": {"type": "string", "pattern": "^[a-z0-9_.-]{1,64}$"},
+    "path": {"type": "string", "pattern": "^/[^\\u0000-\\u001f{}]*$"},
+    "template_path": {"type": "string", "pattern": "^(/|\\{(card|home)\\}/?)[^\\u0000-\\u001f]*$"},
+    "token": {"type": "string", "minLength": 1, "pattern": "^[^\\u0000-\\u001f]*$"},
+    "linux_entry": {
+      "type": "object",
+      "required": ["id", "argv"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/definitions/id"},
+        "name": {"type": "string"},
+        "systems": {"type": "array", "items": {"$ref": "#/definitions/system"}, "description": "The systems of this entry (absent: the definition's)."},
+        "argv": {"type": "array", "minItems": 1, "maxItems": 64, "items": {"$ref": "#/definitions/token"}, "description": "The program and its arguments, never through a shell. argv[0] is an absolute path with no placeholder; the rest may hold placeholders, also inside a token (--config={config})."},
+        "env": {"type": "object", "propertyNames": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"}, "additionalProperties": {"type": "string"}, "description": "Set for the game, over the session's game environment."},
+        "cwd": {"type": "string", "pattern": "^(/|\\{[a-z.]+\\})[^\\u0000-\\u001f]*$", "description": "The game's working folder: an absolute path, or one starting with a placeholder ({file.dir}, {home})."},
+        "core": {"type": "string", "pattern": "^[a-z0-9_]{1,64}$", "description": "A RetroArch entry's core (absent: whichever core the launch names)."},
+        "core_file": {"type": "string", "pattern": "^[^/{}]*\\{core\\}[^/{}]*\\.so$", "description": "The core's file name with {core}: RetroArch's {core}_libretro.so."},
+        "frontend": {"const": "libretro", "description": "This entry takes systems.json's libretro-core launches (image definitions only, one in all)."},
+        "extensions": {"type": "array", "items": {"type": "string", "pattern": "^\\.?[A-Za-z0-9_-]{1,16}$"}},
+        "hook": {"enum": ["preload", "linked", "none"], "description": "How the overlay's plane hook reaches the game (docs/linux/overlay.md 4): preloaded (the default), linked in, or none (the emulator's own menu only)."},
+        "display": {"enum": ["kms", "wayland"], "description": "Bare KMS (the default, v1) or a Wayland compositor (O7)."},
+        "sdl": {"type": "boolean", "description": "An SDL program: it gets Thimsy's SDL mappings, rotation contract and hook."},
+        "rotation": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "mode": {"enum": ["none", "sdl", "hook", "config"]},
+            "keys": {"type": "array", "maxItems": 32, "items": {"type": "string", "minLength": 1}, "description": "With mode config: the settings keys a portrait panel's rotation is written to."}
+          },
+          "description": "How a portrait panel is turned for this game."
+        },
+        "first_frame_timeout_s": {"type": "integer", "minimum": 1, "maximum": 300, "description": "The stage's wait for the game's first frame (default 20)."},
+        "close": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "step": {"enum": ["sigterm", "retroarch_quit", "key"]},
+            "key": {"type": "string", "pattern": "^KEY_[A-Z0-9_]+$"},
+            "grace_ms": {"type": "integer", "minimum": 0, "maximum": 60000}
+          },
+          "description": "The first step of Close Game; the session's SIGKILL after grace_ms (default 3000) is always the last."
+        },
+        "exit_key": {"type": "string", "description": "The pad chord the emulator quits on in-game (hotkey+start), shown in the button map; empty for none."}
+      }
+    }
+  }
+}

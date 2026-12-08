@@ -1,0 +1,34 @@
+{
+  "schema": 1,
+  "id": "drastic",
+  "name": "DraStic",
+  "kind": "standalone",
+  "packages": ["com.dsemu.drastic"],
+  "systems": ["nds"],
+  "extensions": [".nds", ".zip"],
+  "config": {"home": "/storage/.config/drastic", "main": "/storage/.config/drastic/config/drastic.cfg"},
+  "folders": {"data": "/storage/.config/drastic", "cheats": "/storage/.config/drastic/cheats"},
+  "bios": [
+    {"slot": "drastic", "dir": "{home}/system"}
+  ],
+  "launch": {
+    "linux": [
+      {
+        "id": "drastic",
+        "argv": ["/usr/share/drastic/drastic-run", "{file.path}"],
+        "env": {"HOME": "/storage", "SDL_TOUCH_MOUSE_EVENTS": "0"},
+        "hook": "preload",
+        "display": "kms",
+        "sdl": true,
+        "rotation": {"mode": "sdl"},
+        "first_frame_timeout_s": 20,
+        "close": {"step": "sigterm", "grace_ms": 3000},
+        "exit_key": "hotkey+start"
+      }
+    ]
+  },
+  "notes": [
+    "DraStic's Linux aarch64 build (OA-67), packaged by linux/package/drastic. drastic-run seeds /storage/.config/drastic from /usr/share/drastic/defaults, applies Thimsy's drastic.cfg once, points backup/, savestates/ and usrcheat.dat at the DraStic Data and Cheats Folder rows' choices, and runs a copy of the program from that folder, as ROCKNIX does.",
+    "Whether DraStic reads config/, system/ and backup/ from its working folder or from beside its program is a Phase 0 check (TODO.md, EMU-DEFS); the copy works either way."
+  ]
+}

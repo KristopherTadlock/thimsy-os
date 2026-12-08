@@ -1,0 +1,116 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Starts DraStic for Thimsy (CU-EMU-DEFS; mods/emulators/drastic.json's argv[0]).
+#
+# DraStic runs from its own folder, as ROCKNIX runs it: /storage/.config/drastic
+# holds a copy of the program, its config/, system/ (BIOS), backup/ (saves),
+# savestates/ and usrcheat.dat. This script:
+#   1. copies the image's defaults in where the folder lacks them (never over a
+#      file that is there), and the program when it differs from the image's;
+#   2. at the first start, applies Thimsy's settings (thimsy-drastic.cfg) to
+#      config/drastic.cfg, key by key;
+#   3. points backup/ and savestates/ at the DraStic Data Folder row's choice
+#      (persist.gammaos.drastic.data_dir), and usrcheat.dat at the DraStic
+#      Cheats Folder row's (persist.gammaos.drastic.cheats_dir), with links on
+#      /storage (ext4); a real folder that holds files is left as it is
+#      ("Existing files are not moved");
+#   4. execs DraStic on the game.
+# Whether DraStic reads those folders from its working folder or from beside
+# its program is a Phase 0 check (TODO.md, EMU-DEFS); running a copy from the
+# folder works either way.
+set -u
+
+HOME_DIR=/storage/.config/drastic
+SHARE=/usr/share/drastic
+DEFAULTS=$SHARE/defaults
+
+mkdir -p "$HOME_DIR" || exit 1
+
+first=0
+[ -f "$HOME_DIR/config/drastic.cfg" ] || first=1
+
+if [ -d "$DEFAULTS" ]; then
+	(cd "$DEFAULTS" && find . -type d) | while IFS= read -r d; do
+		mkdir -p "$HOME_DIR/$d"
+	done
+	(cd "$DEFAULTS" && find . -type f) | while IFS= read -r f; do
+		[ -e "$HOME_DIR/$f" ] || cp -p "$DEFAULTS/$f" "$HOME_DIR/$f"
+	done
+fi
+
+if ! cmp -s "$SHARE/drastic" "$HOME_DIR/drastic"; then
+	cp "$SHARE/drastic" "$HOME_DIR/drastic.new" && chmod 0755 "$HOME_DIR/drastic.new" &&
+		mv -f "$HOME_DIR/drastic.new" "$HOME_DIR/drastic" || exit 1
+fi
+
+# Thimsy's settings, once: each "key = value" line replaces the key's line, or
+# is added when the file lacks it.
+if [ "$first" = 1 ] && [ -f "$SHARE/thimsy-drastic.cfg" ]; then
+	mkdir -p "$HOME_DIR/config"
+	cfg=$HOME_DIR/config/drastic.cfg
+	[ -f "$cfg" ] || : >"$cfg"
+	while IFS= read -r line; do
+		key=${line%% =*}
+		[ -n "$key" ] && [ "$key" != "$line" ] || continue
+		if grep -q "^$key = " "$cfg"; then
+			awk -v k="$key" -v l="$line" 'index($0, k " = ") == 1 { print l; next } { print }' "$cfg" >"$cfg.thimsy" &&
+				mv -f "$cfg.thimsy" "$cfg"
+		else
+			printf '%s\n' "$line" >>"$cfg"
+		fi
+	done <"$SHARE/thimsy-drastic.cfg"
+fi
+
+# One of DraStic's folders, pointed at the data folder's: a link is moved, an
+# empty folder replaced by a link; a folder with files stays (its files are not
+# moved). With no choice ("" for `to`), a link becomes a real folder again.
+point() {
+	at=$HOME_DIR/$1
+	to=$2
+	if [ -z "$to" ]; then
+		if [ -L "$at" ]; then
+			unlink "$at"
+		fi
+		mkdir -p "$at"
+		return 0
+	fi
+	mkdir -p "$to" || return 0
+	if [ -L "$at" ]; then
+		ln -sfn "$to" "$at"
+	elif [ -d "$at" ] && [ -z "$(ls -A "$at" 2>/dev/null)" ]; then
+		rmdir "$at" && ln -s "$to" "$at"
+	elif [ ! -e "$at" ]; then
+		ln -s "$to" "$at"
+	else
+		echo "drastic-run: $at holds files; the data folder $to is not used for it" >&2
+	fi
+}
+
+data=$(thimsy-prop get persist.gammaos.drastic.data_dir "" 2>/dev/null)
+case "$data" in
+/*)
+	point backup "$data/backup"
+	point savestates "$data/savestates"
+	;;
+*)
+	data=""
+	point backup ""
+	point savestates ""
+	;;
+esac
+
+cheats=$(thimsy-prop get persist.gammaos.drastic.cheats_dir "" 2>/dev/null)
+case "$cheats" in
+/*) ;;
+*) cheats=${data:+$data/cheats} ;;
+esac
+if [ -n "$cheats" ] && [ -f "$cheats/usrcheat.dat" ]; then
+	if [ -L "$HOME_DIR/usrcheat.dat" ] || [ ! -e "$HOME_DIR/usrcheat.dat" ]; then
+		ln -sfn "$cheats/usrcheat.dat" "$HOME_DIR/usrcheat.dat"
+	fi
+elif [ -L "$HOME_DIR/usrcheat.dat" ]; then
+	unlink "$HOME_DIR/usrcheat.dat"
+fi
+
+cd "$HOME_DIR" || exit 1
+exec ./drastic "$@"
