@@ -196,6 +196,36 @@ class HakuxThimsyPatches(util.TestCase):
                       "    super.onConfigurationChanged(newConfig)\n", added)
 
 
+class HakuxGpuDriver(util.TestCase):
+    """mods/47-hakux-folder.sh makes PanVK hakuX's driver by writing what hakuX's GpuDriverHelper.kt (at the
+    pinned commit) reads: files/gpu_driver and its .hakux_package, the list in files/gpu_drivers."""
+
+    def mod(self):
+        return util.slurp(f"{util.MODS}/47-hakux-folder.sh", text=True)
+
+    def var(self, text, name):
+        return re.search(rf'^{name}="([^"$]+)"$', text, re.M).group(1)
+
+    def test_driver_zips_are_the_shipped_ones(self):
+        """The zips the mod unpacks and lists are added-apps.txt's GPU Drivers files: PanVK's is 48-panvk.sh's, MaliSX2's 45's."""
+        text = self.mod()
+        panvk, malisx2 = self.var(text, "PANVK_ZIP"), self.var(text, "MALISX2_ZIP")
+        added = util.slurp(f"{util.MODS}/added-apps.txt", text=True)
+        for name in (panvk, malisx2):
+            self.assertRegex(added, rf"(?m)^file  {re.escape(name)}  dest=GPU Drivers  ")
+        url = re.search(r"^ZIP_URL=(\S+)$", util.slurp(f"{util.MODS}/48-panvk.sh", text=True), re.M).group(1)
+        self.assertEqual(url.rsplit("/", 1)[1], panvk)
+        self.assertEqual(self.var(util.slurp(f"{util.MODS}/45-armsx2-malisx2.sh", text=True), "DRIVER_ZIP"), malisx2)
+
+    def test_layout_checked_against_the_pinned_commit(self):
+        """A new hakuX commit, or a patch to its driver code, means checking the layout the mod writes again."""
+        commit, _ = build_pins()
+        self.assertIn(f"(GpuDriverHelper.kt\n# at {commit[:7]})", self.mod())
+        for name, _source in series():
+            text = util.slurp(os.path.join(PATCHES, name), text=True)
+            self.assertNotRegex(text, r"(?m)^diff --git .*/GpuDriverHelper\.kt ", name)
+
+
 class HakuxKeyProperties(util.TestCase):
     def test_relative_store_file_is_next_to_the_properties(self):
         rewrite = load("keyprops").rewrite

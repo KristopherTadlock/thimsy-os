@@ -138,7 +138,8 @@ TEST(Prompt, RepliesFitTheProperty) {
     EXPECT_FALSE(handoff);
     EXPECT_EQ(readyPid(readyValue(77, "handoff"), &handoff), 77);
     EXPECT_TRUE(handoff);
-    EXPECT_EQ(readyValue(77, "home"), "77|1|adb_wifi,adb_usb|home");
+    EXPECT_EQ(readyValue(77, "home"), "77|1|adb_wifi,adb_usb,usb_permission,battery_saver,brightness|home");
+    EXPECT_LE(readyValue(4194304, "handoff").size(), 91u);
     EXPECT_EQ(readyPid("", &handoff), 0);
 }
 
@@ -335,4 +336,271 @@ TEST(Prompt, TooMuchTextShrinksThenClips) {
     int titles = 0;
     for (const auto& ln : L.lines) titles += ln.role == kTitle;
     EXPECT_EQ(titles, 2);
+}
+
+// ---- Phases 2-5 (nano_systemui_plan.md): USB permission, Battery Saver, the brightness bar, banners ----
+
+namespace {
+
+std::string usbPermJson(int64_t id, const std::string& pkg, const std::string& extra = "") {
+    return "{\"v\":1,\"id\":" + std::to_string(id) +
+           ",\"nonce\":\"0123456789abcdef\",\"type\":\"usb_permission\",\"timeout_ms\":30000,\"display\":0,"
+           "\"args\":{\"app_label\":\"Dolphin\\u000a\\u202eEmu\",\"app_pkg\":\"" + pkg +
+           "\",\"kind\":\"device\",\"device\":\"WUP-028\",\"audio_warning\":\"1\"},\"requester\":null" + extra +
+           ",\"options\":[\"deny\",\"allow\"],\"default\":\"deny\"}";
+}
+
+std::string plainJson(int64_t id, const char* type) {
+    return "{\"v\":1,\"id\":" + std::to_string(id) + ",\"nonce\":\"0123456789abcdef\",\"type\":\"" + type +
+           "\",\"timeout_ms\":30000,\"display\":0,\"args\":{},\"requester\":null,"
+           "\"options\":[\"deny\",\"allow\"],\"default\":\"deny\"}";
+}
+
+Dialog shownOf(Type type) {
+    Dialog d = shown(false);
+    d.req.type = type;
+    return d;
+}
+
+}  // namespace
+
+TEST(Prompt, ReadsAUsbPermissionRequest) {
+    Request r;
+    ASSERT_EQ(parseRequest(usbPermJson(50, "org.dolphinemu.dolphinemu"), 50, &r), ParseResult::Ok);
+    EXPECT_EQ(r.type, Type::UsbPermission);
+    EXPECT_EQ(r.appLabel, "DolphinEmu");   // the line break and the bidi override are gone
+    EXPECT_EQ(r.appPkg, "org.dolphinemu.dolphinemu");
+    EXPECT_EQ(r.device, "WUP-028");
+    EXPECT_FALSE(r.accessory);
+    EXPECT_TRUE(r.audioWarning);
+    EXPECT_FALSE(r.checkbox);
+    EXPECT_EQ(r.timeoutMs, 30000);
+    // The package is shown whole under the label: it must be a package name.
+    EXPECT_EQ(parseRequest(usbPermJson(51, "org.evil app"), 51, &r), ParseResult::BadFields);
+    EXPECT_EQ(parseRequest(usbPermJson(52, ""), 52, &r), ParseResult::BadFields);
+    EXPECT_EQ(parseRequest(usbPermJson(53, std::string(300, 'a')), 53, &r), ParseResult::BadFields);
+    // No "Always" box for USB permission in Nano mode (D21).
+    EXPECT_EQ(parseRequest(usbPermJson(54, "a.b", ",\"checkbox\":{\"id\":\"always\",\"checked\":false}"), 54, &r),
+              ParseResult::BadFields);
+    std::string acc = usbPermJson(55, "a.b");
+    acc.replace(acc.find("\"device\",\"device\""), 17, "\"accessory\",\"device\"");
+    ASSERT_EQ(parseRequest(acc, 55, &r), ParseResult::Ok);
+    EXPECT_TRUE(r.accessory);
+    std::string kind = usbPermJson(56, "a.b");
+    kind.replace(kind.find("\"device\",\"device\""), 17, "\"printer\",\"device\"");
+    EXPECT_EQ(parseRequest(kind, 56, &r), ParseResult::BadFields);
+    EXPECT_TRUE(validPackage("com.android.settings"));
+    EXPECT_FALSE(validPackage(".x"));
+    EXPECT_FALSE(validPackage("a/b"));
+}
+
+TEST(Prompt, ReadsBatterySaverAndBrightness) {
+    Request r;
+    ASSERT_EQ(parseRequest(plainJson(60, "battery_saver"), 60, &r), ParseResult::Ok);
+    EXPECT_EQ(r.type, Type::BatterySaver);
+    EXPECT_EQ(r.saverLevel, 0);   // turn on now
+    ASSERT_EQ(parseRequest(plainJson(61, "brightness"), 61, &r), ParseResult::Ok);
+    EXPECT_EQ(r.type, Type::Brightness);
+}
+
+TEST(Prompt, ReadsTheBatterySaverSchedule) {
+    // Settings' "Based on percentage", the first time: the level it sets, 10 to 75 %.
+    auto schedule = [](int64_t id, const std::string& level) {
+        std::string j = plainJson(id, "battery_saver");
+        j.replace(j.find("\"args\":{}"), 9, "\"args\":{\"level\":" + level + "}");
+        return j;
+    };
+    Request r;
+    ASSERT_EQ(parseRequest(schedule(62, "\"20\""), 62, &r), ParseResult::Ok);
+    EXPECT_EQ(r.type, Type::BatterySaver);
+    EXPECT_EQ(r.saverLevel, 20);
+    for (const char* bad : {"\"5\"", "\"80\"", "\"020\"", "\"2x\"", "\"\"", "20"})
+        EXPECT_EQ(parseRequest(schedule(63, bad), 63, &r), ParseResult::BadFields);
+}
+
+TEST(Prompt, TheBrightnessBarByTouch) {
+    Rect bar;
+    bar.x = 100; bar.y = 200; bar.w = 200; bar.h = 10;
+    EXPECT_EQ(barLevel(bar, 100), 1);      // the left end: the lowest level, never off
+    EXPECT_EQ(barLevel(bar, 300), 255);    // the right end
+    EXPECT_EQ(barLevel(bar, 50), 1);       // past the ends: the end
+    EXPECT_EQ(barLevel(bar, 400), 255);
+    EXPECT_EQ(barLevel(bar, 200), 128);    // the middle
+    EXPECT_EQ(barLevel(bar, 201), 128);    // 5 % steps: a small move changes nothing
+    EXPECT_EQ(barLevel(bar, 210), 1 + 11 * 254 / 20);
+    EXPECT_TRUE(barHit(bar, 150, 205));
+    EXPECT_TRUE(barHit(bar, 150, 192));    // its own height above and below
+    EXPECT_TRUE(barHit(bar, 150, 219));
+    EXPECT_FALSE(barHit(bar, 150, 221));
+    EXPECT_FALSE(barHit(bar, 99, 205));
+    EXPECT_FALSE(barHit(Rect(), 0, 0));    // no bar
+    Dialog d = shownOf(Type::Brightness);
+    d.barDrag = true;
+    d.open(d.req, 2);
+    EXPECT_FALSE(d.barDrag);               // a new pop-up starts without a drag
+}
+
+TEST(Prompt, TurnOnNeedsTheSamePressAsAllow) {
+    // Battery Saver's "Turn on" is the Allow button: arming, a press and its release, focus first.
+    Dialog d = shownOf(Type::BatterySaver);
+    EXPECT_TRUE(d.key(Key::Confirm, A, 1, 1700));   // focus on Cancel: answered, not allowed
+    EXPECT_FALSE(d.allowed);
+    Dialog e = shownOf(Type::BatterySaver);
+    e.key(Key::Right, 0, 1, 1100);
+    EXPECT_FALSE(e.key(Key::Confirm, A, 1, 1500));   // before arming
+    EXPECT_FALSE(e.key(Key::Confirm, A, 0, 1550));
+    EXPECT_FALSE(e.answered);
+    e.key(Key::Confirm, A, 1, 1700);
+    EXPECT_TRUE(e.key(Key::Confirm, A, 0, 1750));
+    EXPECT_TRUE(e.allowed);
+}
+
+TEST(Prompt, TheBrightnessBarStepsAndCloses) {
+    Dialog d = shownOf(Type::Brightness);
+    EXPECT_FALSE(d.key(Key::Left, 0, 1, 1010));      // no arming: it grants nothing
+    EXPECT_FALSE(d.key(Key::Left, 0, 2, 1100));      // held: repeats step too
+    EXPECT_FALSE(d.key(Key::Right, 0, 1, 1200));
+    EXPECT_EQ(d.adjust, -1);
+    EXPECT_FALSE(d.key(Key::Left, 0, 0, 1300));      // a release is no step
+    EXPECT_EQ(d.adjust, -1);
+    EXPECT_FALSE(d.key(Key::Up, 0, 1, 1400));
+    EXPECT_FALSE(d.answered);
+    EXPECT_TRUE(d.key(Key::Cancel, B, 1, 1500));
+    EXPECT_FALSE(d.allowed);
+    Dialog e = shownOf(Type::Brightness);
+    EXPECT_TRUE(e.key(Key::Confirm, A, 1, 1010));    // A on Done
+    EXPECT_FALSE(e.allowed);
+    Dialog f = shownOf(Type::Brightness);
+    f.shownMs = 0;
+    EXPECT_FALSE(f.key(Key::Left, 0, 1, 1000));      // not before its first frame
+    EXPECT_EQ(f.adjust, 0);
+}
+
+TEST(Prompt, OneButtonAndABar) {
+    Texts t;
+    t.title = "Brightness";
+    t.bar = 0.5f;
+    t.deny = "Done";
+    t.footer = "Left and Right change it";
+    for (auto wh : {std::make_pair(640.0f, 480.0f), std::make_pair(480.0f, 640.0f), std::make_pair(1920.0f, 1080.0f)}) {
+        const Layout L = layout(t, wh.first, wh.second, measure);
+        EXPECT_TRUE(L.fits);
+        EXPECT_GT(L.bar.w, 0.0f);
+        EXPECT_GE(L.bar.x, L.panel.x);
+        EXPECT_LE(L.bar.x + L.bar.w, L.panel.x + L.panel.w);
+        EXPECT_LE(L.bar.y + L.bar.h, L.deny.y);
+        EXPECT_EQ(L.allow.w, 0.0f);                  // no Allow to tap
+        EXPECT_NEAR(L.deny.x + L.deny.w * 0.5f, L.panel.x + L.panel.w * 0.5f, 1.0f);   // centred
+        EXPECT_FALSE(L.allow.contains(L.allow.x, L.allow.y));
+    }
+}
+
+TEST(Prompt, UsbPermissionFits640x480WithLongestValues) {
+    Texts t;
+    t.title = "Allow an app to use a USB device?";
+    t.rows = {{"App", false}, {std::string(64, 'W'), true}, {"org.example." + std::string(60, 'w'), true},
+              {"USB device", false}, {std::string(64, 'W'), true}, {"It could record audio through this device.", false}};
+    t.deny = "Deny";
+    t.allow = "Allow";
+    t.footer = "30 s left";
+    const Layout L = layout(t, 640, 480, measure);
+    EXPECT_TRUE(L.fits);
+    EXPECT_LE(L.panel.y + L.panel.h, 480.0f);
+}
+
+TEST(Prompt, ReadsBanners) {
+    int64_t gen = 0;
+    bool hide = false;
+    EXPECT_TRUE(parseToastProp("77", &gen, &hide));
+    EXPECT_EQ(gen, 77);
+    EXPECT_FALSE(hide);
+    EXPECT_TRUE(parseToastProp("77|hide", &gen, &hide));
+    EXPECT_TRUE(hide);
+    for (const char* bad : {"", "0", "77|", "77|show", "x", "1234567890123"}) EXPECT_FALSE(parseToastProp(bad, &gen, &hide));
+    Banner b;
+    ASSERT_EQ(parseToast("{\"v\":1,\"gen\":77,\"kind\":\"toast\",\"text\":\"Hi\\u000a\\u202ethere\",\"pkg\":\"com.x\","
+                         "\"duration_ms\":2000}", 77, &b), ParseResult::Ok);
+    EXPECT_FALSE(b.notice);
+    EXPECT_EQ(b.text, "Hithere");
+    EXPECT_EQ(b.durationMs, 2000);
+    EXPECT_EQ(parseToast("{\"v\":1,\"gen\":77,\"kind\":\"toast\",\"text\":\"a\",\"duration_ms\":2000}", 78, &b),
+              ParseResult::WrongId);
+    EXPECT_EQ(parseToast("{\"v\":1,\"gen\":77,\"kind\":\"toast\",\"text\":\"\",\"duration_ms\":2000}", 77, &b),
+              ParseResult::BadFields);
+    EXPECT_EQ(parseToast("{\"v\":1,\"gen\":77,\"kind\":\"toast\",\"text\":\"a\",\"duration_ms\":60000}", 77, &b),
+              ParseResult::BadFields);
+    EXPECT_EQ(parseToast("{\"v\":1,\"gen\":77,\"kind\":\"modal\",\"text\":\"a\",\"duration_ms\":2000}", 77, &b),
+              ParseResult::Unsupported);
+    ASSERT_EQ(parseToast("{\"v\":1,\"gen\":78,\"kind\":\"notice\",\"key\":\"battery_low\",\"arg\":\"15\","
+                         "\"duration_ms\":4000}", 78, &b), ParseResult::Ok);
+    EXPECT_TRUE(b.notice);
+    EXPECT_EQ(b.key, "battery_low");
+    EXPECT_EQ(b.arg, "15");
+    EXPECT_EQ(parseToast("{\"v\":1,\"gen\":78,\"kind\":\"notice\",\"key\":\"%s\",\"duration_ms\":4000}", 78, &b),
+              ParseResult::BadFields);   // a key, never a format
+    std::string longText = "{\"v\":1,\"gen\":79,\"kind\":\"toast\",\"text\":\"" + std::string(500, 'x') +
+                           "\",\"duration_ms\":2000}";
+    ASSERT_EQ(parseToast(longText, 79, &b), ParseResult::Ok);
+    EXPECT_EQ(b.text.size(), kMaxToast);
+}
+
+TEST(Prompt, OneBannerAtATime) {
+    BannerSlot s;
+    Banner a;
+    a.gen = 1;
+    a.text = "first";
+    a.durationMs = 2000;
+    EXPECT_TRUE(s.offer(a, 1000));
+    EXPECT_TRUE(s.up);
+    Banner dup = a;
+    dup.gen = 2;
+    EXPECT_FALSE(s.offer(dup, 1100));                // the same text again: dropped
+    EXPECT_FALSE(s.hasPending);
+    Banner b = a;
+    b.gen = 3;
+    b.text = "second";
+    EXPECT_FALSE(s.offer(b, 1500));                  // waits for the 2 s gap
+    EXPECT_TRUE(s.hasPending);
+    Banner c = b;
+    c.gen = 4;
+    c.text = "third";
+    s.offer(c, 1600);                                // the newest waiting one wins
+    EXPECT_EQ(s.pending.gen, 4);
+    EXPECT_FALSE(s.tick(2999));
+    EXPECT_TRUE(s.tick(3000));                       // 2 s after the first started
+    EXPECT_EQ(s.cur.text, "third");
+    EXPECT_EQ(s.untilMs, 5000);
+    EXPECT_FALSE(s.hide(1, 3100));                   // an old one's hide changes nothing
+    EXPECT_TRUE(s.up);
+    EXPECT_TRUE(s.hide(4, 3200));                    // the app cancelled it
+    EXPECT_FALSE(s.up);
+    Banner d = a;
+    d.gen = 5;
+    d.text = "fourth";
+    d.durationMs = 500;
+    EXPECT_FALSE(s.offer(d, 3300));                  // still within 2 s of the last start
+    EXPECT_TRUE(s.tick(5000));
+    EXPECT_TRUE(s.up);
+    EXPECT_TRUE(s.tick(5500));                       // its time is up
+    EXPECT_FALSE(s.up);
+}
+
+TEST(Prompt, BannersFitAndLongToastsAreCut) {
+    for (auto wh : {std::make_pair(640.0f, 480.0f), std::make_pair(480.0f, 640.0f), std::make_pair(720.0f, 720.0f),
+                    std::make_pair(1920.0f, 1080.0f)}) {
+        const BannerLayout B = bannerLayout("Screen capture isn't available in Nano mode", wh.first, wh.second, measure);
+        EXPECT_TRUE(B.fits);
+        EXPECT_GE(B.box.x, 0.0f);
+        EXPECT_LE(B.box.x + B.box.w, wh.first);
+        EXPECT_LE(B.box.y + B.box.h, wh.second);
+        for (const auto& ln : B.lines) {
+            EXPECT_GE(ln.x, B.box.x);
+            EXPECT_LE(ln.x + ln.w, B.box.x + B.box.w + 0.5f);
+        }
+    }
+    const BannerLayout L = bannerLayout(std::string(150, 'x') + " " + std::string(150, 'y'), 640, 480, measure);
+    EXPECT_FALSE(L.fits);
+    ASSERT_EQ(L.lines.size(), (size_t)kBannerLines);
+    EXPECT_NE(L.lines.back().text.find("..."), std::string::npos);
+    EXPECT_TRUE(bannerLayout("", 640, 480, measure).lines.empty());
 }

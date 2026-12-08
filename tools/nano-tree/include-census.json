@@ -384,6 +384,12 @@
     "nano:NanoHotkeyCombo.h"
    ]
   },
+  "NanoDiscs.cpp": {
+   "includes": [
+    "nano:NanoDiscs.h",
+    "nano:NanoJson.h"
+   ]
+  },
   "NanoDisplayTarget.cpp": {
    "includes": [
     "nano:NanoDisplayTarget.h"
@@ -585,6 +591,7 @@
     "nano:NanoAviDemux.h",
     "nano:NanoBiosWorker.h",
     "nano:NanoConfirm.h",
+    "nano:NanoDiscs.h",
     "nano:NanoEsdeTheme.h",
     "nano:NanoFileJob.h",
     "nano:NanoFocus.h",
@@ -934,6 +941,7 @@
     "nano:NanoMenuPS3.h",
     "nano:NanoMenuPS3Bg.h",
     "nano:NanoMenuUtils.h",
+    "nano:NanoMoveApp.h",
     "nano:NanoOverlayRaise.h",
     "nano:NanoRescueShm.h",
     "nano:NanoScreenChoice.h",
@@ -1108,6 +1116,7 @@
     "nano:NanoMenuShaders.h",
     "nano:NanoMenuStrings.h",
     "nano:NanoMenuUtils.h",
+    "nano:NanoMoveApp.h",
     "nano:NanoOtaCheck.h",
     "nano:NanoScraper.h",
     "nano:NanoScreenCal.h",
@@ -1164,6 +1173,8 @@
     "nano:NanoMenu.h",
     "nano:NanoMenuPS3.h",
     "nano:NanoMenuShaders.h",
+    "nano:NanoOverlayRaise.h",
+    "nano:NanoSuspendPlan.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h",
     "shim:compat/include/sys/system_properties.h",
@@ -1258,6 +1269,7 @@
     "nano:NanoMenu.h",
     "nano:NanoMenuShaders.h",
     "nano:NanoPlatform.h",
+    "nano:NanoSysInfo.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
    ]
@@ -1409,6 +1421,7 @@
     "lib:gles:GLES2/gl2.h",
     "lib:openssl:openssl/md5.h",
     "nano:NanoBiosUtil.h",
+    "nano:NanoDiscs.h",
     "nano:NanoHotkeys.h",
     "nano:NanoI18n.h",
     "nano:NanoJson.h",
@@ -3268,6 +3281,14 @@
     "shim:compat/include/android-base/file.h"
    ]
   },
+  "test/unit/NanoDiscs_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoDiscs.h",
+    "nano:NanoJson.h",
+    "nano:test/unit/nano_test_fs.h"
+   ]
+  },
   "test/unit/NanoDisplayTarget_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -3348,6 +3369,13 @@
     "nano:NanoJson.h"
    ]
   },
+  "test/unit/NanoLaunchDisk_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoLaunch.h",
+    "nano:test/unit/nano_test_fs.h"
+   ]
+  },
   "test/unit/NanoLaunch_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -3374,6 +3402,12 @@
    "includes": [
     "gtest:gtest/gtest.h",
     "nano:NanoMonitorMode.h"
+   ]
+  },
+  "test/unit/NanoMoveApp_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoMoveApp.h"
    ]
   },
   "test/unit/NanoMoveGate_test.cpp": {
@@ -3480,6 +3514,12 @@
    "includes": [
     "gtest:gtest/gtest.h",
     "nano:NanoSuspendPlan.h"
+   ]
+  },
+  "test/unit/NanoSysInfo_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoSysInfo.h"
    ]
   },
   "test/unit/NanoSystemsHeal_test.cpp": {
@@ -3966,6 +4006,13 @@
     "gammaos_nano_unit_tests",
     "nano-buttonmap",
     "nano-rescue"
+   ],
+   "needs": {}
+  },
+  "NanoDiscs.cpp": {
+   "modules": [
+    "gammaos-nano",
+    "gammaos_nano_unit_tests"
    ],
    "needs": {}
   },
@@ -6268,6 +6315,12 @@
    ],
    "needs": {}
   },
+  "test/unit/NanoDiscs_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoDisplayTarget_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
@@ -6349,6 +6402,12 @@
    ],
    "needs": {}
   },
+  "test/unit/NanoLaunchDisk_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoLaunch_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
@@ -6368,6 +6427,12 @@
    "needs": {}
   },
   "test/unit/NanoMonitorMode_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoMoveApp_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],
@@ -6468,6 +6533,12 @@
    "needs": {}
   },
   "test/unit/NanoSuspendPlan_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoSysInfo_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],
@@ -6618,6 +6689,7 @@
    "NanoNdsBanner.cpp": "",
    "NanoJson.cpp": "",
    "NanoLaunch.cpp": "",
+   "NanoDiscs.cpp": "",
    "NanoSystemsHeal.cpp": "",
    "NanoHotkeys.cpp": "",
    "NanoDeviceKeys.cpp": "",

@@ -3,8 +3,9 @@
 // usage: fit layout CASES_FILE. The file (UTF-8): a line "<n>", n lines "<code point> <advance> <units
 // per em>" (the glyph's advance in font units, of the first face that has it), then cases: a line
 // "CASE <w> <h> <label>", lines "TITLE\t..", "ROW\t<0 or 1>\t..", "CHECK\t..", "DENY\t..", "ALLOW\t..",
-// "FOOT\t..", and "END". Prints one line a case: "<label> <fits 0 or 1> <scale>". Text is measured as
-// Nano's measureText does: each advance rounded to whole pixels at the raster size.
+// "FOOT\t..", "BAR\t<0 to 1>", and "END". Prints one line a case: "<label> <fits 0 or 1> <scale>". A case
+// with a "BANNER\t.." line is a banner (bannerLayout) instead: "<label> <fits and inside 0 or 1> <lines>".
+// Text is measured as Nano's measureText does: each advance rounded to whole pixels at the raster size.
 //
 // usage: fit parse ID < JSON. Prints the request NanoPrompt reads from the JSON for request ID:
 // "<result> <type> <ssid>|<bssid>|<fingerprint>|<checkbox>|<timeout_ms>".
@@ -65,7 +66,7 @@ static int layoutMode(const char* path) {
     }
     nanoprompt::Texts t;
     float w = 0, h = 0;
-    std::string label;
+    std::string label, banner;
     while (std::getline(in, line)) {
         const size_t tab = line.find('\t');
         const std::string tag = line.substr(0, tab), rest = tab == std::string::npos ? "" : line.substr(tab + 1);
@@ -85,11 +86,43 @@ static int layoutMode(const char* path) {
             t.allow = rest;
         } else if (tag == "FOOT") {
             t.footer = rest;
+        } else if (tag == "BAR") {
+            t.bar = (float)atof(rest.c_str());
+        } else if (tag == "BANNER") {
+            banner = rest;
         } else if (tag == "END") {
+            if (!banner.empty()) {
+                const nanoprompt::BannerLayout B = nanoprompt::bannerLayout(banner, w, h, measure);
+                const bool inside = B.box.x >= 0 && B.box.y >= 0 && B.box.x + B.box.w <= w && B.box.y + B.box.h <= h;
+                std::cout << label << ' ' << (B.fits && inside ? 1 : 0) << ' ' << B.lines.size() << '\n';
+                banner.clear();
+                continue;
+            }
             const nanoprompt::Layout L = nanoprompt::layout(t, w, h, measure);
             std::cout << label << ' ' << (L.fits ? 1 : 0) << ' ' << L.scale << '\n';
         }
     }
+    return 0;
+}
+
+// usage: fit parse_usb ID < JSON: "<result> <type> <label>|<pkg>|<device>|<accessory>|<audio>|<box>|<timeout>".
+static int parseUsbMode(const char* id) {
+    const std::string json((std::istreambuf_iterator<char>(std::cin)), std::istreambuf_iterator<char>());
+    nanoprompt::Request r;
+    const nanoprompt::ParseResult pr = nanoprompt::parseRequest(json, atoll(id), &r);
+    std::cout << (int)pr << ' ' << (int)r.type << ' ' << r.appLabel << '|' << r.appPkg << '|' << r.device << '|'
+              << (r.accessory ? 1 : 0) << '|' << (r.audioWarning ? 1 : 0) << '|' << (r.checkbox ? 1 : 0) << '|'
+              << r.timeoutMs << '\n';
+    return 0;
+}
+
+// usage: fit toast GEN < JSON: "<result> <notice> <text>|<pkg>|<key>|<arg>|<duration_ms>".
+static int toastMode(const char* gen) {
+    const std::string json((std::istreambuf_iterator<char>(std::cin)), std::istreambuf_iterator<char>());
+    nanoprompt::Banner b;
+    const nanoprompt::ParseResult pr = nanoprompt::parseToast(json, atoll(gen), &b);
+    std::cout << (int)pr << ' ' << (b.notice ? 1 : 0) << ' ' << b.text << '|' << b.pkg << '|' << b.key << '|' << b.arg
+              << '|' << b.durationMs << '\n';
     return 0;
 }
 
@@ -105,6 +138,8 @@ static int parseMode(const char* id) {
 int main(int argc, char** argv) {
     if (argc == 3 && std::string(argv[1]) == "layout") return layoutMode(argv[2]);
     if (argc == 3 && std::string(argv[1]) == "parse") return parseMode(argv[2]);
-    fprintf(stderr, "usage: fit layout CASES_FILE | fit parse ID < JSON\n");
+    if (argc == 3 && std::string(argv[1]) == "parse_usb") return parseUsbMode(argv[2]);
+    if (argc == 3 && std::string(argv[1]) == "toast") return toastMode(argv[2]);
+    fprintf(stderr, "usage: fit layout CASES_FILE | fit parse ID < JSON | fit parse_usb ID < JSON | fit toast GEN < JSON\n");
     return 1;
 }

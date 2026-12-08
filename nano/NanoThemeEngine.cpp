@@ -2625,12 +2625,15 @@ void NanoMenu::renderEsde() {
     const int esdePrevOutline = mTextOutlineMode;
     mTextOutlineMode = 2;
 
-    // Per-system theme data (slate's info panel from systeminfo.xml, per-system band colours) is
-    // resolved at load time, so re-parse it for the focused system once the carousel settles on a
-    // new one. This is a cheap XML re-parse; the GL texture caches and the carousel animation state
-    // are left untouched, so there is no flicker or reset.
+    // Per-system theme data (slate's info panel from systeminfo.xml, per-system band colours, the
+    // game list's ${system.fullName} header) is resolved at load time, so re-parse it for the focused
+    // system once the carousel settles on a new one. This is a cheap XML re-parse; the GL texture
+    // caches and the carousel animation state are left untouched, so there is no flicker or reset.
+    // Only the system view's carousel advances (and ends) its slide, so in a game list the slide is
+    // not waited for: a list entered while the carousel was still sliding would otherwise keep the
+    // system it was entered from, and every system flipped to from it would show that one's name.
     if (!mEsdeSysList.empty() && mEsdeSysSel >= 0 && mEsdeSysSel < (int)mEsdeSysList.size() &&
-        mEsdeCamAnimDur <= 0.0f) {
+        (mEsdeCamAnimDur <= 0.0f || mEsdeInGamelist)) {
         int foc = mEsdeSysList[mEsdeSysSel];
         if (foc != mEsdeLoadedSysIdx) esdeReloadForSystem(foc);
     }
@@ -5443,10 +5446,23 @@ void NanoMenu::esdeDrawPlate(const nanoesde::Element* e, float cx, float cy, flo
                     rv * mWidth, bg[0], bg[1], bg[2], bg[3]);
 }
 
+// The face button a help prompt id is drawn as. ES-DE's x and y prompts name Xbox letters, but Nano's
+// menus read the face buttons by their print on every pad (NanoAbxy.h), and its ES-DE home gives
+// VIEW MEDIA (ES-DE's x) to the button printed Y (BTN_WEST) and FAVORITES (ES-DE's y) to the one
+// printed X (BTN_NORTH). So x is drawn as Y and y as X: the letters on the buttons that do them, on
+// the Cube's pad (Y left, X top, where ES-DE has them) and on an Xbox-layout pad (Y top, X left).
+static std::string esdeHelpPrintedId(const std::string& id) {
+    if (id == "x") return "y";
+    if (id == "y") return "x";
+    return id;
+}
+
 // Map a help prompt id to the ES-DE customButtonIcon "button" key for the active (XBOX) controller
 // set, so a theme's <customButtonIcon button="..."> can override the built-in glyph (Analogue OS
-// Menu ships its own minimalist help icons). Empty if the id has no override key.
-static std::string esdeHelpCustomKey(const std::string& id) {
+// Menu ships its own minimalist help icons). Empty if the id has no override key. x and y take the
+// key of the button printed with the letter they are drawn as (esdeHelpPrintedId).
+static std::string esdeHelpCustomKey(const std::string& prompt) {
+    const std::string id = esdeHelpPrintedId(prompt);
     static const std::map<std::string, std::string> m = {
         {"a", "button_a_XBOX"}, {"b", "button_b_XBOX"}, {"x", "button_x_XBOX"},
         {"y", "button_y_XBOX"}, {"start", "button_start_XBOX"}, {"back", "button_back_XBOX"},
@@ -5460,8 +5476,10 @@ static std::string esdeHelpCustomKey(const std::string& id) {
 }
 
 // Absolute path to the ES-DE built-in help button graphic for a prompt id (XBOX/generic set,
-// bundled under nano's shared ES-DE assets). Empty if the id has no icon.
-std::string NanoMenu::esdeHelpIconPath(const std::string& id) {
+// bundled under nano's shared ES-DE assets), x and y drawn as their printed buttons
+// (esdeHelpPrintedId). Empty if the id has no icon.
+std::string NanoMenu::esdeHelpIconPath(const std::string& prompt) {
+    const std::string id = esdeHelpPrintedId(prompt);
     static const std::map<std::string, std::string> m = {
         {"a", "button_a_XBOX.svg"}, {"b", "button_b_XBOX.svg"},
         {"x", "button_x_XBOX.svg"}, {"y", "button_y_XBOX.svg"},

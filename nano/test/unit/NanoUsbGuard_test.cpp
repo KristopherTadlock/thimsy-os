@@ -229,6 +229,40 @@ TEST(UsbGuard, AStuckReceiveIsResetOnce) {
         EXPECT_FALSE(look(s, t, bytes + 12, {file(7, 40 * kMiB, t - 5000)})) << t;
 }
 
+TEST(UsbGuard, AJamAfterASlowCreateIsStillWatched) {
+    // Test 44, small files to the card: the flow stops while MtpServer waits in D for a create (no file
+    // open, the card busy). It is no ended transfer: the next file is opened, 16 KiB of it written, and
+    // the host jams. That file is the one watched, and the stall is reset.
+    usbguard::Stall s;
+    int64_t bytes = 0;
+    EXPECT_FALSE(look(s, 0, bytes, {}));
+    for (int64_t t = 1000; t <= 5000; t += 1000) EXPECT_FALSE(look(s, t, bytes += 8 * kMiB, {}));
+    EXPECT_TRUE(s.armed());
+    int64_t t = 6000;
+    for (; t < 16000; t += 1000) {   // ten seconds of waiting for the card, nothing open
+        EXPECT_FALSE(look(s, t, bytes, {file(9, 4096, 600000)}, true)) << t;
+        EXPECT_TRUE(s.armed()) << t;
+        EXPECT_FALSE(s.watching());
+    }
+    const int64_t quiet = t;   // the first look with the new file: the watch starts here
+    bytes += 49 * 1024;   // the new file's first packet, below the rate that counts as moving
+    EXPECT_FALSE(look(s, t, bytes, {file(21, 16372, 500), file(9, 4096, 600000)}));
+    EXPECT_FALSE(look(s, t += 1000, bytes, {file(21, 16372, 1500), file(9, 4096, 600000)}));
+    EXPECT_TRUE(s.watching());
+    for (t += 1000; t < quiet + usbguard::kStallMs; t += 1000)
+        EXPECT_FALSE(look(s, t, bytes, {file(21, 16372, t - quiet + 500)})) << t;
+    EXPECT_TRUE(look(s, t, bytes, {file(21, 16372, 30000)}));
+    // The card busy with the last file closed, then settling: the copy ended, nothing is watched.
+    usbguard::Stall e;
+    int64_t b = 0;
+    look(e, 0, b, {});
+    for (int64_t u = 1000; u <= 5000; u += 1000) look(e, u, b += 8 * kMiB, {});
+    for (int64_t u = 6000; u < 12000; u += 1000) EXPECT_FALSE(look(e, u, b, {file(9, 4096, 600000)}, true)) << u;
+    EXPECT_FALSE(look(e, 12000, b, {file(9, 4096, 600000)}, false));
+    EXPECT_FALSE(e.armed());
+    for (int64_t u = 13000; u < 120000; u += 1000) EXPECT_FALSE(look(e, u, b, {file(9, 4096, 600000)})) << u;
+}
+
 TEST(UsbGuard, ASlowCardIsNoStall) {
     usbguard::Stall s;
     int64_t bytes = copyThenStop(s);
@@ -399,6 +433,8 @@ usbguard::ThreadIo threadIo(int tid, const char* comm, int64_t rchar, int64_t wc
 TEST(UsbGuard, OnlyMtpsThreadsCount) {
     EXPECT_TRUE(usbguard::isMtpThread("MtpServer"));
     EXPECT_TRUE(usbguard::isMtpThread("AsyncIO work"));
+    EXPECT_TRUE(usbguard::isMtpThread("MtpUsbRd"));   // the compat handle's USB reads (build 45)
+    EXPECT_FALSE(usbguard::isMtpThread("MtpEp0"));   // the control endpoint: a few bytes, no data
     EXPECT_FALSE(usbguard::isMtpThread("FuseDaemonThrea"));   // the FUSE daemon (its name cut at 15)
     EXPECT_FALSE(usbguard::isMtpThread("binder:1234_2"));
     EXPECT_FALSE(usbguard::isMtpThread(""));
@@ -721,6 +757,22 @@ TEST(UsbGuard, ADockWakesTheCube) {
     usbguard::DockWake d;
     d.sleep(true);
     EXPECT_FALSE(d.update(true));
+}
+
+TEST(UsbGuard, ADockOrMonitorChangeIsADisplayChange) {
+    usbguard::DockSettle s;
+    EXPECT_FALSE(s.look(true, true, true));    // the first look: what was there before
+    EXPECT_FALSE(s.look(true, true, true));
+    usbguard::DockSettle t;
+    EXPECT_FALSE(t.look(false, false, false));
+    // Test 47: the dock's USB first (docked), the alternate mode, then the monitor's link, each later.
+    EXPECT_TRUE(t.look(true, false, false));
+    EXPECT_FALSE(t.look(true, false, false));
+    EXPECT_TRUE(t.look(true, false, true));
+    EXPECT_TRUE(t.look(true, true, true));
+    EXPECT_FALSE(t.look(true, true, true));
+    // Unplugged: a change too (the monitor goes, the panel comes back).
+    EXPECT_TRUE(t.look(false, false, false));
 }
 
 TEST(UsbGuard, AControllerWakesADockedCube) {

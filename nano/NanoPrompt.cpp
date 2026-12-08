@@ -171,6 +171,9 @@ ParseResult parseRequest(const std::string& json, int64_t expectId, Request* out
     if (!type || !type->isString()) return ParseResult::BadFields;
     if (type->str == "adb_wifi") r.type = Type::AdbWifi;
     else if (type->str == "adb_usb") r.type = Type::AdbUsb;
+    else if (type->str == "usb_permission") r.type = Type::UsbPermission;
+    else if (type->str == "battery_saver") r.type = Type::BatterySaver;
+    else if (type->str == "brightness") r.type = Type::Brightness;
     else return ParseResult::Unsupported;
     r.nonce = v.getString("nonce");
     if (!hexLower(r.nonce, 16)) return ParseResult::BadFields;
@@ -187,15 +190,43 @@ ParseResult parseRequest(const std::string& json, int64_t expectId, Request* out
         r.ssid = cleanText(ssid->str, kMaxText);
         if (!validBssid(bssid->str)) return ParseResult::BadFields;
         r.bssid = bssid->str;
-    } else {
+    } else if (r.type == Type::AdbUsb) {
         const njson::Value* fp = args->find("fingerprint");
         if (!fp || !fp->isString() || !validFingerprint(fp->str)) return ParseResult::BadFields;
         r.fingerprint = fp->str;
         for (char& c : r.fingerprint)
             if (c >= 'a' && c <= 'f') c = (char)(c - 'a' + 'A');
+    } else if (r.type == Type::UsbPermission) {
+        const njson::Value* label = args->find("app_label");
+        const njson::Value* pkg = args->find("app_pkg");
+        const njson::Value* dev = args->find("device");
+        const njson::Value* kind = args->find("kind");
+        if (!label || !label->isString() || !pkg || !pkg->isString() || !dev || !dev->isString() ||
+            !kind || !kind->isString())
+            return ParseResult::BadFields;
+        // The package is shown under the label, so a renamed app can't pass as another: it must be
+        // a real package name.
+        if (!validPackage(pkg->str)) return ParseResult::BadFields;
+        if (kind->str != "device" && kind->str != "accessory") return ParseResult::BadFields;
+        r.appPkg = pkg->str;
+        r.appLabel = cleanText(label->str, kMaxText);
+        if (r.appLabel.empty()) r.appLabel = r.appPkg;
+        r.device = cleanText(dev->str, kMaxText);
+        r.accessory = kind->str == "accessory";
+        r.audioWarning = args->getString("audio_warning") == "1";
+    } else if (r.type == Type::BatterySaver) {
+        // Settings' schedule ("Based on percentage") asks for its first confirmation with its level.
+        const njson::Value* lv = args->find("level");
+        if (lv) {
+            int64_t n = 0;
+            if (!lv->isString() || !number(lv->str, 2, &n) || n < 10 || n > 75) return ParseResult::BadFields;
+            r.saverLevel = (int)n;
+        }
     }
     const njson::Value* cb = v.find("checkbox");
     if (cb && !cb->isNull()) {
+        // Only the debugging pop-ups have a box: USB permission's "Always" is left out (D21).
+        if (r.type != Type::AdbWifi && r.type != Type::AdbUsb) return ParseResult::BadFields;
         if (!cb->isObject() || cb->getString("id") != "always") return ParseResult::BadFields;
         r.checkbox = true;   // never ticked at first, whatever the request says
     }
@@ -206,6 +237,102 @@ ParseResult parseRequest(const std::string& json, int64_t expectId, Request* out
     if (v.getString("default") != "deny") return ParseResult::BadFields;
     *out = r;
     return ParseResult::Ok;
+}
+
+bool validPackage(const std::string& s) {
+    if (s.empty() || s.size() > 255 || s[0] == '.') return false;
+    for (char c : s)
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.'))
+            return false;
+    return true;
+}
+
+bool parseToastProp(const std::string& v, int64_t* gen, bool* hide) {
+    std::string body = v;
+    *hide = false;
+    const size_t bar = v.find('|');
+    if (bar != std::string::npos) {
+        if (v.compare(bar, std::string::npos, "|hide") != 0) return false;
+        body = v.substr(0, bar);
+        *hide = true;
+    }
+    return number(body, 12, gen);
+}
+
+ParseResult parseToast(const std::string& json, int64_t expectGen, Banner* out) {
+    if (json.size() > 8192) return ParseResult::BadJson;
+    njson::Value v;
+    if (!njson::parse(json, &v) || !v.isObject()) return ParseResult::BadJson;
+    const njson::Value* ver = v.find("v");
+    if (!ver || !ver->isNumber() || ver->num != (double)kSchema) return ParseResult::BadVersion;
+    const njson::Value* gen = v.find("gen");
+    if (!gen || !gen->isNumber() || gen->num != (double)expectGen) return ParseResult::WrongId;
+    Banner b;
+    b.gen = expectGen;
+    const njson::Value* dur = v.find("duration_ms");
+    if (!dur || !dur->isNumber() || dur->num < 500 || dur->num > 10000) return ParseResult::BadFields;
+    b.durationMs = (int64_t)dur->num;
+    const std::string kind = v.getString("kind");
+    if (kind == "toast") {
+        const njson::Value* text = v.find("text");
+        if (!text || !text->isString()) return ParseResult::BadFields;
+        b.text = cleanText(text->str, kMaxToast);
+        if (b.text.empty()) return ParseResult::BadFields;
+        b.pkg = cleanText(v.getString("pkg"), kMaxText);
+    } else if (kind == "notice") {
+        b.notice = true;
+        b.key = v.getString("key");
+        if (b.key.empty() || b.key.size() > 32) return ParseResult::BadFields;
+        for (char c : b.key)
+            if (!((c >= 'a' && c <= 'z') || c == '_')) return ParseResult::BadFields;
+        b.arg = cleanText(v.getString("arg"), kMaxText);
+    } else {
+        return ParseResult::Unsupported;
+    }
+    *out = b;
+    return ParseResult::Ok;
+}
+
+bool BannerSlot::offer(const Banner& b, int64_t now) {
+    if (b.text.empty()) return false;
+    // The same text again while it shows (an app toasting in a loop): dropped.
+    if (up && b.text == cur.text) return false;
+    if (hasPending && b.text == pending.text) return false;
+    pending = b;
+    hasPending = true;
+    return tick(now);
+}
+
+bool BannerSlot::hide(int64_t gen, int64_t now) {
+    if (hasPending && pending.gen == gen) {
+        hasPending = false;
+        return false;
+    }
+    if (up && cur.gen == gen) {
+        up = false;
+        tick(now);
+        return true;
+    }
+    return false;
+}
+
+bool BannerSlot::tick(int64_t now) {
+    bool changed = false;
+    if (up && now >= untilMs) {
+        up = false;
+        changed = true;
+    }
+    // The next one starts kBannerGapMs after the one before at the earliest, over it if it still
+    // shows.
+    if (hasPending && now - lastStartMs >= kBannerGapMs) {
+        cur = pending;
+        hasPending = false;
+        up = true;
+        startMs = lastStartMs = now;
+        untilMs = now + cur.durationMs;
+        changed = true;
+    }
+    return changed;
 }
 
 std::string replyState(int64_t id, int64_t seq, const char* state, int64_t shownMs) {
@@ -249,6 +376,18 @@ bool nanoCmdline(const std::string& cmdline) {
     return arg0.size() >= kName.size() && arg0.compare(arg0.size() - kName.size(), kName.size(), kName) == 0;
 }
 
+bool barHit(const Rect& bar, float px, float py) {
+    if (bar.w <= 0.0f || bar.h <= 0.0f) return false;
+    return px >= bar.x && px < bar.x + bar.w && py >= bar.y - bar.h && py < bar.y + 2.0f * bar.h;
+}
+
+int barLevel(const Rect& bar, float px) {
+    if (bar.w <= 0.0f) return 1;
+    const float f = std::min(1.0f, std::max(0.0f, (px - bar.x) / bar.w));
+    const int step = (int)std::lround(f * 20.0f);   // 0 to 20: 5 % each
+    return 1 + step * 254 / 20;
+}
+
 void Dialog::open(const Request& r, int64_t s) {
     *this = Dialog();
     req = r;
@@ -274,6 +413,20 @@ void Dialog::answer(bool allow, int64_t now) {
 }
 
 bool Dialog::key(Key k, int code, int value, int64_t now) {
+    if (req.type == Type::Brightness) {
+        // The brightness bar grants nothing: Left and Right (held too) step the level, A, B or
+        // Back closes it. No arming.
+        if (answered || shownMs <= 0) return false;
+        if ((k == Key::Left || k == Key::Right) && value != 0) {
+            adjust += k == Key::Left ? -1 : 1;
+            return false;
+        }
+        if ((k == Key::Confirm || k == Key::Cancel) && value == 1) {
+            answer(false, now);
+            return true;
+        }
+        return false;
+    }
     if (answered || shownMs <= 0 || value == 2) return false;
     if (k == Key::Cancel) {
         if (value == 1) answer(false, now);
@@ -378,6 +531,11 @@ Layout layout(const Texts& t, float screenW, float screenH, const MeasureAt& mea
             }
         }
         y += gap;
+        // A level bar (the brightness bar), the width of the panel.
+        if (t.bar >= 0.0f) {
+            L.bar = {0.0f, y, innerW, bodyEm * 0.9f};
+            y += bodyEm * 0.9f + gap;
+        }
         // The box and its label: at most 2 lines beside the box.
         const float box = bodyEm * 1.1f;
         if (!t.check.empty()) {
@@ -404,14 +562,21 @@ Layout layout(const Texts& t, float screenW, float screenH, const MeasureAt& mea
             }
             y += rowH + gap;
         }
-        // The buttons, side by side.
+        // The buttons, side by side; one alone (no allow text) in the middle.
         const float bh = btnEm * 1.9f;
         const float bw = std::max(measure(t.deny, btnEm), measure(t.allow, btnEm)) + 2.0f * pad * 1.5f;
-        if (2.0f * bw + gap > innerW) fits = false;
-        const float bwUsed = std::min(bw, (innerW - gap) * 0.5f);
-        const float bx = (innerW - (2.0f * bwUsed + gap)) * 0.5f;
-        L.deny = {bx, y, bwUsed, bh};
-        L.allow = {bx + bwUsed + gap, y, bwUsed, bh};
+        if (t.allow.empty()) {
+            if (bw > innerW) fits = false;
+            const float bwUsed = std::min(bw, innerW);
+            L.deny = {(innerW - bwUsed) * 0.5f, y, bwUsed, bh};
+            L.allow = {0.0f, y, 0.0f, 0.0f};
+        } else {
+            if (2.0f * bw + gap > innerW) fits = false;
+            const float bwUsed = std::min(bw, (innerW - gap) * 0.5f);
+            const float bx = (innerW - (2.0f * bwUsed + gap)) * 0.5f;
+            L.deny = {bx, y, bwUsed, bh};
+            L.allow = {bx + bwUsed + gap, y, bwUsed, bh};
+        }
         y += bh + gap * 0.6f;
         if (!t.footer.empty()) {
             add(t.footer, footEm, kFooter, true);
@@ -425,12 +590,43 @@ Layout layout(const Texts& t, float screenW, float screenH, const MeasureAt& mea
             L.panel = {px, py, panelW, panelH};
             const float ox = px + pad, oy = py + pad;
             for (auto& ln : lines) { ln.x += ox; ln.y += oy; }
-            for (Rect* r : {&L.box, &L.deny, &L.allow, &L.checkRow}) { r->x += ox; r->y += oy; }
+            for (Rect* r : {&L.box, &L.deny, &L.allow, &L.checkRow, &L.bar}) { r->x += ox; r->y += oy; }
             L.lines = std::move(lines);
             L.fits = fits;
             return L;
         }
     }
+}
+
+BannerLayout bannerLayout(const std::string& text, float screenW, float screenH, const MeasureAt& measure) {
+    const float sc = std::min(screenW / 640.0f, screenH / 480.0f);
+    const float em = 18.0f * sc, pad = 12.0f * sc, margin = 24.0f * sc, lineH = em * 1.25f;
+    const float maxW = std::min(screenW * 0.9f, 600.0f * sc);
+    const float innerMax = maxW - 2.0f * pad;
+    const textwrap::Measure at = [&measure, em](const std::string& s) { return measure(s, em); };
+    std::vector<std::string> ls = textwrap::wrap(text, innerMax, at);
+    BannerLayout B;
+    B.fits = !ls.empty() && ls.size() <= (size_t)kBannerLines;
+    if (ls.size() > (size_t)kBannerLines) ls = textwrap::clip(ls, kBannerLines, innerMax, at);
+    float w = 0.0f;
+    for (const auto& s : ls) w = std::max(w, measure(s, em));
+    if (w > innerMax + 0.5f) B.fits = false;
+    const float boxW = std::min(maxW, w + 2.0f * pad);
+    const float boxH = (float)ls.size() * lineH + 2.0f * pad;
+    B.box = {(screenW - boxW) * 0.5f, screenH - margin - boxH, boxW, boxH};
+    float y = B.box.y + pad;
+    for (const auto& s : ls) {
+        Line ln;
+        ln.text = s;
+        ln.em = em;
+        ln.w = measure(s, em);
+        ln.role = kLabel;
+        ln.x = B.box.x + (boxW - ln.w) * 0.5f;
+        ln.y = y + (lineH - em) * 0.5f;
+        B.lines.push_back(ln);
+        y += lineH;
+    }
+    return B;
 }
 
 }  // namespace nanoprompt

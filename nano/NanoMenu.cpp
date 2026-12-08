@@ -892,7 +892,7 @@ status_t NanoMenu::readyToRun() {
                 || (!strncmp(v, "DPAD_", 5) && !drasticNanoAvailable()))
                 property_set(key.c_str(), "NONE");
         }
-        bmapMigrateSetting();   // Button Map Button off a button a hotkey already had
+        bmapMigrateSetting();   // Button Map, Switch Screen and Disc Swap Buttons off a button another row had
         // The hotkey combo (build 43) takes over Start + Select Hotkeys: Off stays Off. A pair with a
         // stick click is Start + Select where the built-in controller has none, and a pair is stored
         // in the order the menu lists it. Other values are left (the readers go by the old switch).
@@ -4079,6 +4079,7 @@ if (sRingPrimedCount >= 2) {
         // the screen-off park at ~3455 used to skip render() and freeze the heartbeat.)
         mRenderHeartbeat.fetch_add(1, std::memory_order_relaxed);
         if (mHb) nanorescue::progress(mHb);   // nano-rescue: the loop runs (NanoRescueShm.h)
+        displaySettleTick();   // nano-rescue: a display change under way is no stall
         if (!mWatchdogStarted) { mWatchdogStarted = true; startRenderWatchdog(); }
         usbModeTick();   // USB Settings: keep the chosen mode up while a computer is connected
         typecStart();    // a monitor that offered power: the Cube offers it instead, so its picture comes up
@@ -4180,6 +4181,7 @@ if (sRingPrimedCount >= 2) {
                 // cannot swap, and that alone turned a 2.5 s RetroArch launch into 13 s of
                 // thrash. overlayGpuUnpark rebuilds it before the next raise.
                 if (!mOverlayGpuParked) overlayGpuPark();
+                bannerParkedTick();   // an app's toast or a notice over the app, layer only (NanoMenuRender.cpp)
                 // KEY_ALL_APPLICATIONS: toggle the Control Center visible over ANY running app. Drained here
                 // (before the controlCenterActive() gate) so it works from every park sub-case, including a
                 // dual-stack app where the CC is otherwise inactive - toggling it on flips controlCenterActive()
@@ -4971,12 +4973,17 @@ if (sRingPrimedCount >= 2) {
             mLaunchPending = false;
             mShowLaunchBusy = false;
             mLaunchBusyTimer = 0;
-            handleSelect();
+            // A multi-disc game's chooser was answered: that launch, on the chosen disc (not the
+            // chooser again, and on DSi not a button select, which never launches).
+            if (mDiscLaunch.chosen >= 0) discChosen(mDiscLaunch.chosen);
+            else handleSelect();
             // The A release came long ago, so stamp the launch effect here, unless A is still held
             // (its release then starts it, as for a normal press).
             if (mWaitForRelease && !mOverlayMode && mLaunchFadeStart == 0
                 && !keyHeld(BTN_SOUTH) && !keyHeld(KEY_ENTER))
                 mLaunchFadeStart = uptimeMillis();
+        } else if (!mLaunchPending && mDiscLaunch.chosen >= 0) {
+            mDiscLaunch = DiscLaunch();   // the chooser's waiting launch was cancelled (a move, Back, a message)
         }
 
         // Adaptive framerate:

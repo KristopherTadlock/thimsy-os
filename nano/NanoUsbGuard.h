@@ -98,7 +98,9 @@ private:
 // the process's own byte counts are not MTP's. MTP's data moves on two threads there: MtpServer
 // (MtpServer.java's thread, and the event threads it starts, which keep its name) and the
 // "AsyncIO work" thread it starts for each file (PosixAsyncIO.cpp), which reads and writes the file.
-// The USB side goes through kernel AIO, which no count shows. Only these threads count.
+// The compat handle reads the USB bulk-out endpoint on its own "MtpUsbRd" thread (MtpUsbReadAhead.h,
+// ahead of the file writes), which counts too; "MtpEp0" (the control endpoint) does not. The USB side
+// of the AIO handle goes through kernel AIO, which no count shows. Only these threads count.
 bool isMtpThread(const char* comm);
 
 // One look at a thread of the MTP host: its id, name (/proc/<pid>/task/<tid>/comm) and counts
@@ -184,7 +186,9 @@ struct StallLook {
 // Stuck means all of these, for kStallMs: a transfer moved files, then the host went quiet; a file
 // that was being written when it stopped is still open and keeps its size; no host thread waits on
 // storage and the kernel has little left to write (a slow card that is still taking the data is
-// progress). Any byte of progress starts the count again. Then one reset, and none until files move
+// progress). A quiet host with no file open while the card is busy (a create waiting behind its
+// writeback) is no ended transfer: the watchdog stays armed for the next file. Any byte of progress
+// starts the count again. Then one reset, and none until files move
 // again (and at most one per kStallRetryMs).
 class Stall {
 public:
@@ -343,6 +347,27 @@ public:
 
 private:
     bool docked_ = false;
+};
+
+// A monitor or dock connecting or leaving moves the screens seconds later: the dock's USB comes up,
+// the DisplayPort alternate mode is entered, the link trains (the panel's frames wait meanwhile: 1.5 s
+// in test 47), SurfaceFlinger adds the monitor and layer stack 0 moves to it. look() at each dock look
+// says whether any of the three changed; the overlay then tells nano-rescue for kDockSettleMs that the
+// display is changing (NanoRescueShm.h markDisplayChange), so the wait is not taken for a stall. The
+// first look is no change.
+constexpr int64_t kDockSettleMs = 15000;
+
+class DockSettle {
+public:
+    bool look(bool isDocked, bool dpLink, bool dpAltMode) {
+        const int s = (isDocked ? 1 : 0) | (dpLink ? 2 : 0) | (dpAltMode ? 4 : 0);
+        const bool change = state_ >= 0 && s != state_;
+        state_ = s;
+        return change;
+    }
+
+private:
+    int state_ = -1;
 };
 
 // An input event that wakes a docked Cube: a key or button press (not a touch or a pen), or a d-pad

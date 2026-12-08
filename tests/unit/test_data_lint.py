@@ -13,6 +13,9 @@ ns = util.load_script("nano_systems")
 M = util.MODS
 SHA = re.compile(r"[0-9a-f]{64}")
 CATALOG = os.path.join(util.AOSP, "frameworks/base/cmds/gammaos-nano/ps3xmb/daijishou")
+HOTKEY_ACTIONS = {"save_state", "load_state", "fast_forward", "rewind", "quit", "disc_next"}
+HOTKEY_DRIVERS = {"key", "key_toggle", "key_hold", "key_sequence", "retroarch_cmd", "intent", "exit", "force_stop",
+                  "none"}
 
 
 def added_apps():
@@ -110,9 +113,26 @@ class Lists(util.TestCase):
         self.assertEqual(driver_id, re.sub(r"[^A-Za-z0-9._-]", "_", f"armsx2libmali-{tag}-{asset}").lower())
         self.assertEqual(entry["source"], f"https://github.com/bmdhacks/malisx2/tree/{tag}")
 
+    def test_dolphin_malisx2_mod(self):
+        """45-dolphin-malisx2.sh selects the MaliSX2 zip 45-armsx2-malisx2.sh does, finds Dolphin by the file
+        added-apps.txt installs, and writes the setting names of the Dolphin checked for them (DriverLibName in
+        GFX.ini [Settings], GFXBackend in Dolphin.ini [Core], the driver in files/GPUDrivers/Extracted)."""
+        mod = util.slurp(f"{M}/45-dolphin-malisx2.sh", text=True)
+        armsx2 = util.slurp(f"{M}/45-armsx2-malisx2.sh", text=True)
+        zip_of = lambda text: re.search(r'^DRIVER_ZIP="([^"]+)"$', text, re.M).group(1)
+        self.assertEqual(zip_of(mod), zip_of(armsx2))
+        (entry,) = [(file, f) for _, kind, file, f in added_apps() if f.get("package") == "org.dolphinemu.dolphinemu"]
+        self.assertRegex(entry[0], r"^dolphin-.*\.apk$")
+        self.assertIn(entry[1]["source"].rsplit("/", 1)[1], self.DOLPHIN_MALI_DRIVERS)
+        for text in ('drv="/$app/files/GPUDrivers/Extracted"', "dolphin_ini_add $cfg/GFX.ini Settings DriverLibName $lib",
+                     "dolphin_ini_add $cfg/Dolphin.ini Core GFXBackend Vulkan",
+                     'cfg="/sdcard/Android/data/$PKG/files/Config"'):
+            self.assertIn(text, mod)
+
     # Dolphin builds checked to contain upstream a8fc326a6 ("Vulkan: Allow custom drivers on Mali
     # devices", 2026-10-28): SupportsCustomDriver() is true with /dev/mali0 as well as kgsl.
-    # 2609-197 is 69 commits after it. The stable 2609a and 2609b releases don't have it.
+    # 2609-197 is 69 commits after it. The stable 2609a and 2609b releases don't have it. Each build here
+    # is also checked for the driver folder and settings 45-dolphin-malisx2.sh writes.
     DOLPHIN_MALI_DRIVERS = {"41799046d68b2e5ea7cfde91f122320a472b7a61": "2609-197"}
 
     def test_dolphin_loads_custom_drivers_on_mali(self):
@@ -230,6 +250,22 @@ class Assets(util.TestCase):
             self.assertIn("id", profile, path)
             self.assertNotIn(profile["id"], ids, path)
             ids.add(profile["id"])
+            # Every action ThimsyHotkeyController runs, each with a driver it knows (HOTKEYS.md, Drivers).
+            actions = profile.get("actions", {})
+            self.assertEqual(set(actions), HOTKEY_ACTIONS, path)
+            for name, spec in actions.items():
+                where = f"{path} {name}"
+                self.assertIn(spec.get("driver"), HOTKEY_DRIVERS, where)
+                if spec["driver"] in ("key", "key_toggle", "key_hold"):
+                    self.assertRegex(spec.get("key", ""), r"^[A-Z0-9_]+$", where)
+                if spec["driver"] == "key_sequence":
+                    keys = spec.get("keys")
+                    self.assertTrue(isinstance(keys, list) and keys, where)
+                    for key in keys:
+                        self.assertRegex(key, r"^[A-Z0-9_]+$", where)
+                    self.assertIsInstance(spec.get("gap_ms", 150), int, where)
+                if "then" in spec:
+                    self.assertIn(spec["then"], HOTKEY_DRIVERS, where)
 
     def test_button_map_emulators_have_profiles(self):
         """The button map finds the emulator in front by these profiles' packages (NanoButtonMap.cpp

@@ -1,0 +1,404 @@
+{
+  "@@locale": "en",
+  "appTitle": "Thimsy Installer",
+  "stepDevice": "Device",
+  "stepProfile": "Profile",
+  "stepJourney": "Your device",
+  "stepBuild": "Download & build",
+  "stepBackup": "Back up",
+  "stepUnlock": "Unlock",
+  "stepConnect": "Connect",
+  "stepReview": "Review",
+  "stepInstall": "Install",
+  "stepFirstBoot": "First boot",
+  "stepDone": "Done",
+  "back": "Back",
+  "next": "Next",
+  "ok": "OK",
+  "cancel": "Cancel",
+  "open": "Open",
+  "details": "Details",
+  "tryAgain": "Try again",
+  "catalogVersion": "Catalog {version}",
+  "@catalogVersion": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "language": "Language",
+  "languageSystem": "System default",
+  "androidTitle": "Building and flashing from Android comes in a later version",
+  "androidBody": "For now, run Thimsy Installer on a Windows, Linux or macOS computer.",
+  "needsWindowsTitle": "Use a Windows PC",
+  "needsWindowsDefault": "This device can only be installed from a Windows PC. Run Thimsy Installer on Windows to continue.",
+  "buildExportAnyway": "Build and export anyway",
+  "spaceTitle": "Not enough free space",
+  "spaceBody": "Not enough free space: needs {need}, {free} available on {drive}. Choose another folder or free up space.",
+  "@spaceBody": {
+    "placeholders": {
+      "need": {
+        "type": "String"
+      },
+      "free": {
+        "type": "String"
+      },
+      "drive": {
+        "type": "String"
+      }
+    }
+  },
+  "spaceFlashBody": "{message}\n\nFree up space on that drive, then check again.",
+  "@spaceFlashBody": {
+    "placeholders": {
+      "message": {
+        "type": "String"
+      }
+    }
+  },
+  "chooseAnotherFolder": "Choose another folder",
+  "checkAgain": "Check again",
+  "deviceTitle": "Choose your device",
+  "runningOn": "Running on {host}.",
+  "@runningOn": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "deviceListError": "The device list could not be loaded",
+  "onlyInstallable": "Only devices this computer can install",
+  "deviceSearchHint": "Search by name, maker or chip",
+  "deviceSearchClear": "Clear search",
+  "devicePickerLabel": "Device",
+  "deviceMakerOther": "Other",
+  "deviceNoMatchTitle": "No devices match “{query}”",
+  "@deviceNoMatchTitle": {
+    "placeholders": {
+      "query": {
+        "type": "String"
+      }
+    }
+  },
+  "deviceNoMatchBody": "Check the spelling, or try the maker or chip name.",
+  "deviceNoneHereTitle": "This computer can't install any of these devices",
+  "deviceNoneHereBody": "Turn off the filter to see every device.",
+  "deviceShowAll": "Show all devices",
+  "badgeNeedsWindows": "Needs Windows",
+  "badgeAutomated": "Installs on {host}",
+  "@badgeAutomated": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "badgeGuided": "Guided on {host}",
+  "@badgeGuided": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "badgeUntested": "Untested on {host}",
+  "@badgeUntested": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "statusTesting": "testing",
+  "statusCandidate": "not yet supported",
+  "profileTitle": "Choose an experience",
+  "profileSubtitle": "Profiles decide which emulators and apps are installed and how Nano and the emulators start out. You can change settings on the device later.",
+  "planError": "Could not plan this device",
+  "notPublished": "Not published yet",
+  "profileSizes": "Download {download} · needs {disk} free",
+  "@profileSizes": {
+    "placeholders": {
+      "download": {
+        "type": "String"
+      },
+      "disk": {
+        "type": "String"
+      }
+    }
+  },
+  "emulators": "Emulators",
+  "apps": "Apps",
+  "notIncluded": "Not included on this device",
+  "journeyTitle": "Have you installed custom firmware on this device before?",
+  "journeySubtitle": "This decides whether the device needs unlocking and how Thimsy is written.",
+  "journeyIncludesUnlock": "Includes unlocking the bootloader.",
+  "journeySkipsUnlock": "Skips unlocking.",
+  "journeyFirstTitle": "First time installing custom firmware",
+  "journeyFirstBody": "The device still runs its original firmware. It needs unlocking first, and installing erases it.",
+  "journeyReturningTitle": "Already unlocked / installing an update",
+  "journeyReturningBody": "The device is already unlocked and runs custom firmware.",
+  "journeyUpdateNote": "Keeps your data. Only when the device already runs GammaOS Next 1.2-based firmware or Thimsy.",
+  "buildTitle": "Download and build",
+  "buildSubtitle": "Nothing is written to the device in this step.",
+  "exportOnlyTitle": "Build and export only",
+  "exportOnlyBody": "This computer can build the image but not install it. The last step explains how to finish on a Windows PC.",
+  "workspaceLabel": "Workspace folder",
+  "workspaceHelp": "A folder on a local drive with enough space (not FAT32).",
+  "changeFolder": "Change folder…",
+  "imageSourceTitle": "Where to get Thimsy",
+  "imageSourceDownload": "Download automatically",
+  "imageSourceFiles": "Use a file I already downloaded…",
+  "imageSourceFilesHelp": "A Thimsy package for this device: one .tar file, or all of its numbered parts (.tar.001, .tar.002, …). The official firmware it builds on is downloaded automatically.",
+  "chooseOtherFiles": "Choose other files…",
+  "packFileType": "Thimsy package",
+  "allFiles": "All files",
+  "startBuild": "Start build",
+  "buildAgain": "Build again",
+  "buildComplete": "Build complete",
+  "spaceSummary": "Needs {need} · {free} free on {drive}",
+  "@spaceSummary": {
+    "placeholders": {
+      "need": {
+        "type": "String"
+      },
+      "free": {
+        "type": "String"
+      },
+      "drive": {
+        "type": "String"
+      }
+    }
+  },
+  "spaceChecking": "Checking free space…",
+  "deleteDownloads": "Delete downloaded files once they're used (saves about {size}, but you'll download again for another build)",
+  "@deleteDownloads": {
+    "placeholders": {
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "backupTitle": "Back up your device",
+  "backupSubtitle": "A fresh install erases everything on the device's internal storage.",
+  "backedUp": "I have backed up",
+  "unlockTitle": "Unlock the bootloader",
+  "unlockExplainTitle": "What unlocking means",
+  "unlockExplainBody": "Unlocking the bootloader lets the device accept Thimsy. It erases the device and some devices show an \"unlocked\" warning at start-up. You can restore stock firmware later.",
+  "unlockButton": "Unlock bootloader",
+  "unlocked": "Unlocked",
+  "alreadyUnlocked": "My device is already unlocked",
+  "unlockGuidedSubtitle": "This device's unlock uses its maker's or GammaOS's own procedure. Follow these steps, then come back.",
+  "deviceUnlocked": "My device is unlocked",
+  "noUnlockNeeded": "This device doesn't need unlocking.",
+  "connectTitle": "Connect your device",
+  "connectSubtitle": "Use a data USB cable plugged straight into this computer.",
+  "driverNeeded": "A USB driver is needed",
+  "installDriver": "Install driver",
+  "connected": "Connected: {label}",
+  "@connected": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      }
+    }
+  },
+  "waitingDevice": "Waiting for the device…",
+  "nothingConnected": "Nothing connected yet.",
+  "seenOther": "Seen: {devices}. That isn't the selected device in the right mode yet.",
+  "@seenOther": {
+    "placeholders": {
+      "devices": {
+        "type": "String"
+      }
+    }
+  },
+  "continueDryRun": "Continue without a device (dry run)",
+  "reviewTitle": "Review",
+  "rowDevice": "Device",
+  "rowConnectedAs": "Connected as",
+  "rowProfile": "Profile",
+  "rowImage": "Image",
+  "rowPartitions": "Partitions",
+  "dryRunValue": "dry run",
+  "howToInstall": "How to install",
+  "modeUpdate": "Update (keep my data)",
+  "modeUpdateFallback": "Only changed partitions are written.",
+  "modeReinstall": "Reinstall (erase everything)",
+  "modeFresh": "Fresh install (erases everything)",
+  "eraseWarning": "All data on the device will be erased",
+  "advanced": "Advanced",
+  "dryRun": "Dry run",
+  "dryRunHelp": "Show the commands without writing to the device.",
+  "installButton": "Install",
+  "startDryRun": "Start dry run",
+  "confirmDryRunTitle": "Start dry run?",
+  "confirmInstallTitle": "Install Thimsy now?",
+  "confirmDryRunBody": "Nothing is written to the device; the commands are shown in the log.",
+  "confirmFullBody": "This erases everything on {device}. Don't unplug the cable until the installer says it's done.",
+  "@confirmFullBody": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "confirmUpdateBody": "Only changed partitions are written. Your games and saves stay. Don't unplug the cable until it's done.",
+  "installingTitle": "Installing",
+  "keepConnected": "Don't unplug the cable or let this computer sleep.",
+  "ready": "Ready.",
+  "dryRunComplete": "Dry run complete",
+  "dryRunCompleteBody": "Nothing was written. To install for real, go back to Review, turn off Dry run and confirm.",
+  "backToReview": "Back to review",
+  "installWritten": "Thimsy is written",
+  "installWrittenBody": "The device is restarting into Thimsy.",
+  "runAgain": "Run again",
+  "stop": "Stop",
+  "stopInstallTitle": "Stop installing?",
+  "stopInstallBody": "Thimsy is being written to the device. If you stop now, it may not start until you install again. It can still be recovered from download mode.",
+  "keepInstalling": "Keep installing",
+  "firstBootTitle": "First boot",
+  "firstBootSubtitle": "The first start takes a few minutes while apps install. Check these on the device.",
+  "doneInstalledTitle": "Thimsy is installed",
+  "imageReadyTitle": "Image ready",
+  "finishOnWindows": "Finish on Windows",
+  "finishOnWindowsBody": "On the Windows PC, open Thimsy Installer, choose the same device and profile, and build there. To skip downloading again, copy the files in this workspace's cache folder to that PC and pick them with “Use a file I already downloaded…”.",
+  "allDone": "All done",
+  "allDoneBody": "Enjoy Thimsy. Keep the job folder: it holds the backup of your device's calibration data and the image, in case you need to restore.",
+  "openJobFolder": "Open job folder",
+  "freeUpTitle": "Free up space",
+  "cleanDownloads": "Downloaded files",
+  "cleanImage": "Built image",
+  "cleanBackup": "Calibration backup",
+  "cleanBackupWarning": "Holds the backup of your device's calibration data. Keep it unless you have another copy.",
+  "cleanScratch": "Temporary files",
+  "freeUpButton": "Free up {size}",
+  "@freeUpButton": {
+    "placeholders": {
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "freed": "Freed {size}.",
+  "@freed": {
+    "placeholders": {
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "nothingToClean": "Nothing left to remove.",
+  "errEngineCrashed": "The installer engine stopped unexpectedly (exit code {code}).",
+  "@errEngineCrashed": {
+    "placeholders": {
+      "code": {
+        "type": "String"
+      }
+    }
+  },
+  "errEngineCrashedHint": "Press Copy details and include the copied text when you report the problem.",
+  "errEngineMissing": "The installer engine could not be started.",
+  "errEngineMissingHint": "Reinstall Thimsy Installer. Expected the engine at {path}.",
+  "@errEngineMissingHint": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "errNoAnswer": "The installer engine didn't answer.",
+  "errCancelled": "Cancelled.",
+  "detectStopped": "Stopped looking for the device.",
+  "@detectStopped": {
+    "description": "Connect and Review: the device watch (detect --watch) ended by itself; a Try again button follows."
+  },
+  "errTitleDeviceNotFound": "The device wasn't found",
+  "errTitleWrongDevice": "This firmware doesn't match the connected device",
+  "errTitleDownloadFailed": "A download failed",
+  "errTitleHashMismatch": "A file didn't pass its integrity check",
+  "errTitleToolMissing": "A tool the installer needs is missing",
+  "errTitleToolFailed": "The flashing tool reported a problem",
+  "errTitleProfileUnavailable": "This profile isn't available for this device",
+  "errTitleUnlockGuided": "This device is unlocked by following the steps",
+  "errTitleBadInput": "The installer can't use what was chosen",
+  "errTitleBadPackage": "This isn't a Thimsy package the installer can use",
+  "errTitleInternal": "The installer ran into a problem",
+  "errTitleBusy": "Another Thimsy Installer is using this workspace",
+  "errTitleFullInstallNeeded": "This device needs a full install",
+  "errTitleUnknown": "Something went wrong",
+  "copyDetails": "Copy details",
+  "detailsCopied": "Copied",
+  "errorLogLine": "Log: {path}",
+  "@errorLogLine": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "openLogFolder": "Open log folder",
+  "fullInstallNeededBody": "Nothing was written. A full install works whatever the device runs now, but erases everything on it. Switching takes you back to Review to confirm.",
+  "switchToFull": "Switch to full install",
+  "updateCheckBody": "Before writing, the installer checks that the device runs matching firmware. If it doesn't, nothing is written and you can switch to a full install.",
+  "downloadModeAgain": "Put the device in download mode again, then press Run again.",
+  "driverNeededLinux": "Allow access to the device",
+  "driverLinuxBody": "Linux needs a device rule before Thimsy Installer can use the device over USB. Installing it asks for your password.",
+  "spaceFat32": "This drive uses FAT32, which can't hold files larger than 4 GB. Choose a folder on another drive.",
+  "spaceProbeFailed": "The free space on this drive couldn't be checked. Choose another folder.",
+  "freeUpSpaceButton": "Free up space…",
+  "freeUpSpaceHelp": "Removes files the installer can make or download again. Backups are kept.",
+  "cleanOtherImages": "Images built for other devices or profiles",
+  "deleteBackupsButton": "Delete backups…",
+  "deleteBackupsTitle": "Delete backups?",
+  "deleteBackupsBody": "Each folder holds a backup of your device's calibration data (Wi-Fi, Bluetooth, sensors). If you delete it and the calibration is ever damaged, it can't be restored. Only choose backups you have another copy of.",
+  "deleteSelected": "Delete selected",
+  "partitionsErases": "Erases: {names}",
+  "cleanFailed": "The files couldn't be removed",
+  "@partitionsErases": {
+    "placeholders": {
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "connectAfterInstall": "After you press Install",
+  "installThenConnect": "After you press Install, the installer gets ready, then asks you to plug in your {device}. Nothing is written until it's connected.",
+  "@installThenConnect": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "preparingImage": "Getting the image ready to install…",
+  "imageReady": "The image is ready to install.",
+  "gettingReadyTitle": "Getting ready",
+  "gettingReadyBody": "Checking the image and unpacking the partitions. Don't plug in your device yet: you'll be asked.",
+  "connectNowTitle": "Connect your {device} now",
+  "@connectNowTitle": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "waitingForDevice": "The installer is waiting for your {device}, up to 5 minutes. Nothing has been written yet.",
+  "@waitingForDevice": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "macAccessoryTitle": "On a Mac, allow the accessory straight away",
+  "macAccessoryBody": "The first time your {device} connects, macOS may ask “Allow accessory to connect?”. Download mode only lasts a few seconds, so click Allow at once. Or set it up beforehand: in System Settings, Privacy & Security, set Allow accessories to connect to “Automatically when unlocked”.",
+  "@macAccessoryBody": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  }
+}

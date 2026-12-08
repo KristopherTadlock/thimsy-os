@@ -2,7 +2,7 @@
 
 Date: 2026-11-24
 Status: plan only, nothing implemented. Reviewed 2026-11-24 against the GammaOS repositories (release lists, release notes, wiki, OTA server) and both Thimsy repositories. Research done 2026-11-24 (GammaOS release pages, wikis, the GammaOSOTA server, GammaOSCoreVendor, AOSP compatibility rules, spec sites, and an audit of this repository and of `thimsy-os-installer`).
-Builds on: `device_profiles_plan.md` (layers and profiles), `universal_installer.md` in the installer repo (device recipes, device packs, backends). This plan says what has to change so those plans can cover every device, and in what order.
+Builds on: `device_profiles_plan.md` (layers and profiles), `universal_installer.md` (device recipes, device packs, backends; the installer is in nano-144 under `installer/` since merge 9666278). This plan says what has to change so those plans can cover every device, and in what order.
 
 Claims come from the research inputs listed in section 14. Anything not confirmed by a source is marked *(guess)* or *(unverified)*.
 
@@ -218,7 +218,8 @@ From the build audit. File by file:
 | `scripts/check_buttonmap_assets.py` | Checks the `rg_cube` pad | Also check the target device's pad entry and drawing. |
 | `scripts/build_panvk_driver.sh` | `PLATFORM=ums9620` | One `vulkan.<platform>.so` per Mali platform, or per-platform APKs. |
 | `mods/48-panvk.sh` | `ro.gfx.driver.0` in the shared system build.prop | GPU-family layer; property only on Mali devices (device pack or runtime gate); `requires=gpu:mali` in `added-apps.txt`. |
-| `mods/45-armsx2-malisx2.sh` | MaliSX2 for every device | Mali only; Turnip defaults on Adreno; nothing on PowerVR. |
+| `mods/45-armsx2-malisx2.sh`, `mods/45-dolphin-malisx2.sh` | MaliSX2 for every device (Dolphin: setup skips it without `/dev/mali0`) | Mali only; Turnip defaults on Adreno; nothing on PowerVR. |
+| `mods/47-hakux-folder.sh` (PanVK part) | PanVK thimsy8 made hakuX's driver on any device with `/dev/mali0`, but thimsy8 is a Cube build (`scripts/build_panvk_driver.sh` `PLATFORM=ums9620`, fork branch `thimsy/g57-arm-gralloc`) | Gate it on the Cube's platform (device or chipset layer), not on Mali in general; on another Mali device only with that platform's own PanVK build. A Mali-G52 or MediaTek device would otherwise start hakuX on a driver that may show no picture there, as the stock 26.3.1 did on the Cube. |
 | `mods/27-controller-layout.sh`, `mods/keylayout/Vendor_484b_Product_1101.kl` | Cube keylayout in `/product` for every device | Per-device keylayouts in the device pack; face-bind swaps applied by face layout at first boot. Check each Anbernic model's vendor `.kl` before sharing one file. |
 | `mods/10-update-emulators.sh` | RetroArch bind swap for the Cube pad; installs `rg_cube_*` shaders | Swap by face layout; shaders from the display layer. |
 | `mods/retroarch-shaders/rg_cube_*` | Named for the Cube | Rename (for example `thimsy_4_3_cropped`) with the old names kept as aliases; their maths is already size-generic. `device_profiles_plan.md` §3 renames them `720x720_*` instead (decision 20). |
@@ -255,7 +256,7 @@ New build-side work per family, beyond the table:
 13. **KeyMint mitigation (Helio G99).** A per-family way to report Android 13 to the TEE, modelled on the GSI KeyMint Patcher *(source not reviewed)*.
 14. **SurfaceFlinger DP workarounds.** The vsync watchdog and `mGammaUnisocDisplayListener` are harmless elsewhere *(unverified)*; gate by a per-SoC property if they misfire on MediaTek or Qualcomm DP.
 
-## 7. Installer changes (thimsy-os-installer)
+## 7. Installer changes (`installer/`, in nano-144)
 
 The installer must take any supported device from "pick your handheld" to a running Thimsy, on every desktop the device's flashing route allows, with every profile the device allows. Today every build and flash path assumes a PAC and `spd_dump`. The catalog already lists 30 devices (29 as `candidate`, only the Cube buildable), but `flash.rs` refuses any method other than `spd` and `pack.rs` only diffs PACs. `universal_installer.md` already designs most of what follows; the code does not have it yet.
 

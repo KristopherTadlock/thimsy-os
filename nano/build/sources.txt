@@ -127,6 +127,7 @@ NanoMenuNdsBanner.cpp
 NanoNdsBanner.cpp
 NanoJson.cpp
 NanoLaunch.cpp
+NanoDiscs.cpp
 NanoSystemsHeal.cpp
 NanoHotkeys.cpp
 NanoDeviceKeys.cpp
@@ -297,6 +298,7 @@ NanoBiosCatalog.cpp
 NanoEsdeTheme.cpp
 NanoEsdeSystemName.cpp
 NanoLaunch.cpp
+NanoDiscs.cpp
 NanoAppFiles.cpp
 NanoBiosUtil.cpp
 NanoDeviceKeys.cpp
@@ -334,6 +336,7 @@ test/unit/NanoCloseLabel_test.cpp
 test/unit/NanoConfirm_test.cpp
 test/unit/NanoCpuRaster_test.cpp
 test/unit/NanoDeviceKeys_test.cpp
+test/unit/NanoDiscs_test.cpp
 test/unit/NanoDisplayTarget_test.cpp
 test/unit/NanoEmuSync_test.cpp
 test/unit/NanoEsdeSystemName_test.cpp
@@ -346,10 +349,12 @@ test/unit/NanoHotkeyCombo_test.cpp
 test/unit/NanoI18n_test.cpp
 test/unit/NanoIdlePolicy_test.cpp
 test/unit/NanoJson_test.cpp
+test/unit/NanoLaunchDisk_test.cpp
 test/unit/NanoLaunch_test.cpp
 test/unit/NanoMameProfiles_test.cpp
 test/unit/NanoMenuUtils_test.cpp
 test/unit/NanoMonitorMode_test.cpp
+test/unit/NanoMoveApp_test.cpp
 test/unit/NanoMoveGate_test.cpp
 test/unit/NanoNdsBanner_test.cpp
 test/unit/NanoOtaVersion_test.cpp
@@ -366,6 +371,7 @@ test/unit/NanoScreenChoice_test.cpp
 test/unit/NanoScummvmList_test.cpp
 test/unit/NanoSdAdopt_test.cpp
 test/unit/NanoSuspendPlan_test.cpp
+test/unit/NanoSysInfo_test.cpp
 test/unit/NanoSystemsHeal_test.cpp
 test/unit/NanoTextWrap_test.cpp
 test/unit/NanoTouch_test.cpp

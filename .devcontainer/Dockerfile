@@ -1,8 +1,9 @@
 # Build and development environment for Thimsy OS: the firmware build
-# (README "Building", scripts/build.sh, tests/run.sh). Used by VS Code's Dev
-# Containers (devcontainer.json) and by docker compose (compose.yaml).
-# Google's Android build tools are x86-64 only, so the image is too; Docker
-# runs it under emulation on Arm hosts (Apple silicon).
+# (README "Building", scripts/build.sh, tests/run.sh) and the universal
+# installer (installer/: Rust engine, spd_dump, Flutter app). Used by VS Code's
+# Dev Containers (devcontainer.json) and by docker compose (compose.yaml).
+# Google's Android build tools (and the Flutter Linux SDK) are x86-64 only, so
+# the image is too; Docker runs it under emulation on Arm hosts (Apple silicon).
 FROM --platform=linux/amd64 ubuntu:24.04
 
 ARG DEBIAN_FRONTEND=noninteractive
@@ -14,8 +15,9 @@ ENV PYTHONDONTWRITEBYTECODE=1
 
 # Firmware build tools. e2fsprogs provides e2fsck, resize2fs and debugfs;
 # attr provides setfattr; util-linux (in the base image) provides flock,
-# losetup and unshare; procps provides pgrep and pkill; device-tree-compiler
-# provides fdtoverlay, for patch_dtbo.py's merge check (DOCK_FIX=1, tests).
+# losetup and unshare; procps provides pgrep and pkill (installer/tests/e2e.sh);
+# device-tree-compiler provides fdtoverlay, for patch_dtbo.py's merge check
+# (DOCK_FIX=1, tests).
 RUN apt-get update && apt-get install -y --no-install-recommends \
       7zip \
       attr \
@@ -80,6 +82,35 @@ RUN mkdir -p /opt/aosp-mkbootimg/gki \
     && mkbootimg --help > /dev/null && unpack_bootimg --help > /dev/null
 ENV MKBOOTIMG=/opt/aosp-mkbootimg/mkbootimg.py
 ENV AVB_KEY=/opt/aosp-avb/testkey_rsa4096.pem
+
+# Installer: Rust (engine), libusb (spd_dump) and the Flutter Linux desktop
+# dependencies, as .github/workflows/installer.yml installs them.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      clang \
+      cmake \
+      libgtk-3-dev \
+      liblzma-dev \
+      libusb-1.0-0-dev \
+      ninja-build \
+      pkg-config \
+    && rm -rf /var/lib/apt/lists/*
+
+ENV RUSTUP_HOME=/opt/rustup
+ENV CARGO_HOME=/opt/cargo
+RUN curl -fsSL https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal \
+      --default-toolchain stable --component clippy,rustfmt
+ENV PATH=$CARGO_HOME/bin:$PATH
+RUN cargo --version && cargo clippy --version && cargo fmt --version
+
+# The Flutter version installer.yml pins.
+ARG FLUTTER_VERSION=3.50.0
+RUN curl -fsSL "https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_${FLUTTER_VERSION}-stable.tar.xz" \
+      | tar -xJ -C /opt \
+    && git config --system --add safe.directory /opt/flutter
+ENV PATH=/opt/flutter/bin:$PATH
+RUN flutter config --no-analytics --no-cli-animations \
+    && flutter precache --linux \
+    && flutter --version
 
 # The checkout is bind-mounted from the host, where its files can have another
 # owner; without this git refuses to work in it.

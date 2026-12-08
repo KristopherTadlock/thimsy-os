@@ -38,6 +38,7 @@
 #include "NanoMenuPS3Data.h"
 #include "NanoJson.h"      // NanoJson reader/writer for nano_categories.json (home category order)
 #include "NanoLaunch.h"    // nanolaunch::urlEncode for the search URL
+#include "NanoMoveApp.h"   // Move to Other Screen's rows
 #include "NanoMenuShaders.h" // kEffectNames/kActiveEffects/sActiveEffectIdx for the Wallpaper picker
 #include "NanoMenuDrm.h"   // sDrmGlRotation / sDrmRotationDeg for ticker scissor
 #include "NanoMenuUtils.h" // setLaunchRomPath for the Applications launch
@@ -1334,14 +1335,13 @@ enum {
     QA_GP_HOTKEY_SUPPORT,// Hotkeys > Emulator Support: what each emulator profile can do
     QA_GP_HOTKEY_INFO,   // an Emulator Support row (information only)
     QA_DISPLAY_MENU,     // Quick Menu > Display: brightness, the app's orientation, the external display
-    QA_DEVICE_MENU,      // Quick Menu > Device: performance, fan, RGB, EQ, Quick Resume, Deep Sleep
+    QA_DEVICE_MENU,      // Quick Menu > Device: performance, fan, RGB, EQ, Quick Resume, Deep Sleep, System Information
     QA_CONTROLLER_MENU,  // Quick Menu > Controller: bindings, swaps, sensitivity, stick inversion
     QA_PANEL_APP_MENU,   // dual screen: open the Second Screen App submenu (the built-in screen's app)
     QA_PANEL_APP_CLOSE,  // dual screen: close the built-in screen's app
     QA_PANEL_APP_TO_MONITOR, // dual screen: move the built-in screen's app to the monitor
-    QA_APP_TO_PANEL,     // dual screen: move the app under the overlay to the built-in screen
+    QA_APP_TO_PANEL,     // dual screen: Move to Other Screen, the app under the overlay to the second screen
     QA_EXT_DISPLAY_PICK, // an External Display row: use mode it.payloadStr (docked / dual / mirror)
-    QA_INFO_ROW,         // a row that only shows something (Quick Menu > Device's build rows)
     QA_MONITOR_MODE,     // External Display: it.b = 0 Output Resolution, 1 Forget Monitor Resolutions
     QA_PANEL_APP_BACK,   // dual screen: a Back press for the built-in screen's app
     QA_MAIN_SCREEN,      // External Display, Dual Screen with a monitor: Main Screen's chooser
@@ -1923,9 +1923,12 @@ void NanoMenu::buildQuickMenuItems(std::vector<Ps3Item>& out) {
     // Dual screen: the app on the built-in screen, the second screen. It is for touch; the controller
     // stays on the main screen (buildSecondScreenSubmenu).
     if (!mPanelApp.empty()) out.push_back(quickActionItem("Second Screen App", QA_PANEL_APP_MENU, 83));
-    // A move never closes what is on the other screen: offered only where that screen is free.
-    if (mDualPanel && mPanelApp.empty() && quickAppBehind() && !mOverlayPausedPkg.empty() && !gameOnMonitor())
-        out.push_back(quickActionItem("Move Current App to Built-in Screen", QA_APP_TO_PANEL, 83));
+    // Move to Other Screen: the main screen's app to the second screen, still running (a task move,
+    // NanoMoveApp.h); the second screen's app comes back to the main screen. Over a game it says
+    // "Games stay on the main screen" (plan 4.3).
+    if ((mDualPanel || mMonitorSecond) &&
+        nanomove::otherScreenRowShown(true, quickAppBehind(), nanolaunch::isValidPackageName(mOverlayPausedPkg)))
+        out.push_back(quickActionItem("Move to Other Screen", QA_APP_TO_PANEL, 83));
     if (!qsTileHidden("gammashader")) out.push_back(quickActionItem("Global Shaders", QA_SHADER_MENU, 16));
     out.push_back(quickActionItem("Notifications", QA_NOTIFICATIONS, 71));
     quickLeafItem(out, "Wi-Fi",     nullptr, 85, "internet");
@@ -1979,33 +1982,6 @@ void NanoMenu::buildQuickDisplaySubmenu(Ps3Level& out) {
         if (!strcmp(d.name, "External Display")) out.items.push_back(makeDataItem(&d, "settings/Display Settings/"));
 }
 
-// The release this device runs: "Thimsy " + ro.thimsy.version, then ro.thimsy.release when the build
-// was given one ("test 39"); both are set by the build's version mod (mods/05-version.sh). Empty
-// on a system that isn't Thimsy.
-static std::string thimsyReleaseName() {
-    char ver[PROPERTY_VALUE_MAX], rel[PROPERTY_VALUE_MAX];
-    property_get("ro.thimsy.version", ver, "");
-    if (!ver[0]) return std::string();
-    property_get("ro.thimsy.release", rel, "");
-    std::string name = std::string("Thimsy ") + ver;
-    if (rel[0]) name += std::string(" ") + rel;
-    return name;
-}
-
-// The LineageOS version the system is built on ("LineageOS 21.0"): ro.lineage.build.version, else
-// the leading version of a stock ro.lineage.version ("21.0-20261002-UNOFFICIAL-arm64_bgN"); GammaOS
-// and Thimsy rename ro.lineage.version, so that one counts only when it starts with a digit.
-static std::string lineageVersionName() {
-    char v[PROPERTY_VALUE_MAX];
-    property_get("ro.lineage.build.version", v, "");
-    std::string ver = v;
-    if (ver.empty()) {
-        property_get("ro.lineage.version", v, "");
-        if (isdigit((unsigned char)v[0])) { ver = v; ver = ver.substr(0, ver.find('-')); }
-    }
-    return ver.empty() ? std::string() : "LineageOS " + ver;
-}
-
 // Quick Menu > Device.
 void NanoMenu::buildQuickDeviceSubmenu(Ps3Level& out) {
     out.items.clear(); out.sel = 0; out.title = "Device";
@@ -2018,15 +1994,10 @@ void NanoMenu::buildQuickDeviceSubmenu(Ps3Level& out) {
     qr.desc = "Saves your game when you power off or restart, and resumes it automatically on the next boot.";
     out.items.push_back(qr);
     quickLeafItem(out.items, "Deep Sleep Mode", "Ultra Low Power Saving", 89, "deepsleepmode");
-    // Last, what this device runs, so a report can name the build: the release ("Thimsy 1.0a test 39"),
-    // the LineageOS version under it and the Thimsy commit it was built from (ro.thimsy.commit).
-    const std::string release = thimsyReleaseName();
-    if (!release.empty()) out.items.push_back(quickActionItem(release.c_str(), QA_INFO_ROW, 22));
-    const std::string lineage = lineageVersionName();
-    if (!lineage.empty()) out.items.push_back(quickActionItem(lineage.c_str(), QA_INFO_ROW, 22));
-    char commit[PROPERTY_VALUE_MAX];
-    property_get("ro.thimsy.commit", commit, "");
-    if (commit[0]) out.items.push_back(quickActionItem(ps3Fmt(trDyn("Commit %s"), commit).c_str(), QA_INFO_ROW, 22));
+    // Last, System Information: the page Settings > System Settings opens, which names the build (the
+    // release, the Thimsy commit and the LineageOS version, NanoSysInfo.h). B closes it back to here.
+    for (const Ps3DataItem& d : kSystemSettingsCh)
+        if (!strcmp(d.name, "System Information")) out.items.push_back(makeDataItem(&d, "settings/System Settings/"));
 }
 
 static const char* const kAbxySwapDesc =
@@ -2099,8 +2070,8 @@ void NanoMenu::buildQuickPowerSubmenu(Ps3Level& out) {
 
 // Quick Menu -> Second Screen App: the app on the built-in screen beside the monitor in dual screen
 // mode. The controller stays on the main screen, so its Back is here (the screen has no navigation
-// bar). Move to Main Screen starts it again on the monitor (today's path, until Move App), offered
-// only while nothing runs there.
+// bar). Move to Main Screen moves it there still running (a task move, NanoMoveApp.h); an app on the
+// main screen comes back here in its place. Over a game it says why it can't.
 void NanoMenu::buildSecondScreenSubmenu(Ps3Level& out) {
     out.items.clear(); out.sel = 0; out.title = "Second Screen App";
     auto q = [&](const char* label, int action, int icon) {
@@ -2108,7 +2079,8 @@ void NanoMenu::buildSecondScreenSubmenu(Ps3Level& out) {
         it.iconTex = iconTexForIcon(icon); it.nmapTex = nmapForIcon(icon); it.iconR = it.iconG = it.iconB = 1.0f;
         out.items.push_back(it);
     };
-    if (!quickAppBehind()) q("Move to Main Screen", QA_PANEL_APP_TO_MONITOR, 83);
+    if (nanomove::toMainRowShown(quickAppBehind(), nanolaunch::isValidPackageName(mOverlayPausedPkg)))
+        q("Move to Main Screen", QA_PANEL_APP_TO_MONITOR, 83);
     q("Back",  QA_PANEL_APP_BACK,  83);
     q("Close", QA_PANEL_APP_CLOSE, 83);
 }
@@ -2909,6 +2881,8 @@ void NanoMenu::buildGpHotkeys(Ps3Level& out) {
     out.items.back().desc = fnText("%1$s + this button closes the game and returns to the menu, as holding the %1$s button for 3 seconds does. The emulator saves first where it can. Off by default.");
     gpLeaf(out, "Hold to Quit", nullptr, 5);
     out.items.back().desc = "On: the quit button must be held for a second, so a slip cannot close the game.";
+    gpLeaf(out, "Disc Swap Button", nullptr, 5);
+    out.items.back().desc = fnText("%s + this button changes to the game's next disc (on the last disc it stays). Works in multi-disc games where the emulator can change discs (see Emulator Support).");
     gpLeaf(out, "Button Map Button", nullptr, 5);
     out.items.back().desc = fnText("%s + this button shows how the controller maps to the game's controller. Works in games and in the menus, with Universal Hotkeys on or off.");
     gpLeaf(out, "Switch Screen Button", nullptr, 5);
@@ -2921,7 +2895,7 @@ void NanoMenu::buildGpHotkeySupport(Ps3Level& out) {
     out.items.clear(); out.sel = 0; out.title = "Emulator Support"; out.screenKind = 0;
     static const struct { const char* key; const char* label; } kActions[] = {
         {"save_state", "Save"}, {"load_state", "Load"}, {"fast_forward", "Fast Forward"},
-        {"rewind", "Rewind"}, {"quit", "Quit"},
+        {"rewind", "Rewind"}, {"quit", "Quit"}, {"disc_next", "Disc Swap"},
     };
     for (const auto& p : nanohotkeys::loadProfiles()) {
         const njson::Value* acts = p.json.find("actions");
@@ -2947,14 +2921,15 @@ void NanoMenu::buildGpHotkeySupport(Ps3Level& out) {
 void NanoMenu::hotkeyTakeButton(const Ps3SettingBinding* b, const std::string& v) {
     static const char* const kRows[] = {"Save State Button", "Load State Button", "Fast Forward Button",
                                         "Rewind Button", "Quit Game Button", "Button Map Button",
-                                        "Switch Screen Button"};
+                                        "Switch Screen Button", "Disc Swap Button"};
     const auto at = std::find_if(std::begin(kRows), std::end(kRows), [&](const char* r) { return !strcmp(r, b->label); });
     if (at == std::end(kRows) || v == "NONE") return;
     std::vector<bmap::ButtonRow> rows;
     for (const char* r : kRows) {
         const Ps3SettingBinding* o = ps3BindingFor(r);
         rows.push_back({o ? readSettingValue(o->source, o->key, o->def) : std::string("NONE"),
-                        !strcmp(r, "Button Map Button") || !strcmp(r, "Switch Screen Button")});
+                        !strcmp(r, "Button Map Button") || !strcmp(r, "Switch Screen Button")
+                            || !strcmp(r, "Disc Swap Button")});
     }
     for (const auto& take : nanoBmapTakeButton(rows, (int)(at - std::begin(kRows)), v)) {
         const Ps3SettingBinding* o = ps3BindingFor(kRows[take.first]);
@@ -6916,7 +6891,6 @@ void NanoMenu::ps3XmbSelect() {
                 case QA_GP_HOTKEYS:     { Ps3Level lvl; buildGpHotkeys(lvl);     mPs3Stack.push_back(lvl); break; }
                 case QA_GP_HOTKEY_SUPPORT: { Ps3Level lvl; buildGpHotkeySupport(lvl); mPs3Stack.push_back(lvl); break; }
                 case QA_GP_HOTKEY_INFO: return;
-                case QA_INFO_ROW:       return;
                 case QA_GP_TEST:        gamepadTestOpen(); break;
                 case QA_GP_CALIBRATE:   gamepadCalibOpen(); break;
                 case QA_REMAP_BTN_MENU: { mRemapAxis = false; mRemapKey = "persist.gammaos.gamepad.remap_btn";
@@ -7325,12 +7299,14 @@ void NanoMenu::ps3XmbSelect() {
                     }
                     return;
                 case QA_PANEL_APP_TO_MONITOR:
-                    overlayEnsureAppRunning(1500);   // a frozen app cannot move screens (PLAN.md 1.4)
-                    panelAppToMonitor();
+                    // moveAppRequest resumes a frozen app only once the move goes ahead (PLAN.md 1.4),
+                    // and the restarts through their launch or quit: a refusal leaves it frozen.
+                    if (!moveAppRequest(true, true) && !panelAppToMonitorRestart())   // the two swap (D4)
+                        showXmbMessage(trDyn("This app can't change screens"));
                     return;
                 case QA_APP_TO_PANEL:
-                    overlayEnsureAppRunning(1500);
-                    monitorAppToPanel();
+                    if (!moveAppRequest(false, true) && !monitorAppToPanelRestart())
+                        showXmbMessage(trDyn("This app can't change screens"));
                     return;
                 case QA_KILL_BG:      quickKillApps(false);
                                       photoShowBanner(trDyn("Background apps closed"));
@@ -9949,6 +9925,9 @@ static const Ps3SettingBinding kPs3Bindings[] = {
     {"Hold to Quit", SettingSource::kProp, "persist.gammaos.hotkeys.quithold", "1", "0:Off,1:On"},
     {"Button Map Button", SettingSource::kProp, "persist.gammaos.hotkeys.buttonmap", "FACE_SOUTH", kButtonMapButtons},
     {"Switch Screen Button", SettingSource::kProp, "persist.gammaos.hotkeys.screen", "FACE_NORTH", kButtonMapButtons},
+    // The next disc of a multi-disc game (ThimsyHotkeyController.DISC_NEXT): a hotkey, but by position
+    // like the Button Map Button, the left button by default.
+    {"Disc Swap Button", SettingSource::kProp, "persist.gammaos.hotkeys.disc", "FACE_WEST", kButtonMapButtons},
     // External Display: the monitor's sound, or the built-in speakers for a monitor without any
     // (system_server's AudioDeviceBroker, GammaosMonitorAudio.PROP; read each second while a
     // monitor is connected, and at each connect).
@@ -12473,6 +12452,7 @@ void NanoMenu::applyThemeSetting(int themeKey, int sel) {
         case 64: if (sel == 1) emuMoveStart(); break;         // Move Emulator Files to microSD
         case 65: sdMoveConflictChoice(sel); break;            // what the clashing internal copies become
         case 66: if (sel == 1 || sel == 2) gameDelete(sel == 2); break;   // Delete Game (2: and its media)
+        case kDlgDiscChoice: discChosen(sel); break;          // which disc a multi-disc game starts on
         case 67: emuSdForeignChoice(sel); break;              // whose emulator files a card new here takes
         case 68: monitorModeChosen(themeKey, sel); break;     // Output Resolution
         case 70: monitorModeAnswer(sel == 0); break;          // Keep This Resolution?: 0 Keep, 1 Revert
@@ -13111,6 +13091,7 @@ void NanoMenu::closePs3Dialog(bool apply) {
                 case 68: case 70:                            // a monitor mode: its own messages
                 case 71: case 72:                            // the main screen: its own messages
                 case kDlgCloseApp:                           // Close Game / Close App
+                case kDlgDiscChoice:                         // a multi-disc game's disc: a launch
                     break;                                   // confirm/action, not a setting
                 default:
                     photoShowBanner(trDyn("Setting changed"));
@@ -13123,6 +13104,7 @@ void NanoMenu::closePs3Dialog(bool apply) {
             if (mPs3DlgThemeKey == 67) emuSdForeignChoice(0);     // Back: not now
             if (mPs3DlgThemeKey == 70) monitorModeAnswer(false);  // Back or a close: Revert
             if (mPs3DlgThemeKey == 72) mainScreenAnswer(false);   // the same for the main screen
+            if (mPs3DlgThemeKey == kDlgDiscChoice) mDiscLaunch = DiscLaunch();   // Back: no launch
         }
     }
     if (mPs3NetTestLive) { stopNetTest(); mPs3NetTestLive = false; }

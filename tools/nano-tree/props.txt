@@ -193,6 +193,7 @@ persist.gammaos.gesture_wake_ignore
 persist.gammaos.hotkeys.
 persist.gammaos.hotkeys.buttonmap
 persist.gammaos.hotkeys.combo
+persist.gammaos.hotkeys.disc
 persist.gammaos.hotkeys.enable
 persist.gammaos.hotkeys.fastforward
 persist.gammaos.hotkeys.load
@@ -1022,6 +1023,7 @@ sys.gammaos.power_hold
 sys.gammaos.prompt.ready
 sys.gammaos.prompt.reply
 sys.gammaos.prompt.req
+sys.gammaos.prompt.toast
 sys.gammaos.retroarch.cfg_dir
 sys.gammaos.retroarch.healed
 sys.gammaos.rotate.state

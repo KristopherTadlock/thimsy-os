@@ -3,11 +3,12 @@
 Builds ThimsyPixelGrid's host tests (frameworks/native/libs/renderengine/skia/filters/
 ThimsyPixelGrid_test.cpp, as patches/thimsy/0001-thimsy.patch ships them) with g++ against the
 GoogleTest stand-in (tests/fixtures/nano_gtest): the estimator on synthetic frames scaled the way
-emulators scale (bilinear, nearest, sharp bilinear, at 1.5 to 4.5 texels per pixel, bars, offsets,
-interlacing, overlays, 30 and 20 fps repeats), the tracker's locking rules, the native pixel
-reconstruction and the layer draw's geometry. Builds the geometry of ThimsySurfaceFilter.h
-(gammaCropScale) against the android-base stand-in of tests/fixtures/gammapad. Reads the patch's
-sections for the wiring: the passes run before the frame's first draw, SurfaceFlinger marks the
+emulators scale (bilinear, nearest, sharp bilinear, at 1.1 to 4.5 texels per pixel, bars, offsets,
+interlacing, overlays, 30 and 20 fps repeats; under 1.5 through the exact fit of the raw lines), the
+tracker's locking rules and its requests for the raw lines, the native pixel reconstruction (the
+exact taps under 1.5 texels per pixel, through Pass B's packed F16 tables) and the layer draw's
+geometry. Builds the geometry of ThimsySurfaceFilter.h (gammaCropScale) against the android-base
+stand-in of tests/fixtures/gammapad. Reads the patch's sections for the wiring: the passes run before the frame's first draw, SurfaceFlinger marks the
 game layer whatever it shows, with its layer id and frame number, and the properties are the ones
 the READMEs name.
 
@@ -108,9 +109,10 @@ class HostTests(util.TestCase):
         self.assertOk(util.run([exe], cwd=work, timeout=600))
         proc = self.assertOk(util.run([python, "-I", os.path.join(FIXTURES, "verify_sksl.py"),
                                        os.path.join(work, "ThimsySurfaceScaler.cpp"),
-                                       "case_bilinear", "case_nearest", "case_vonly"],
+                                       "case_bilinear", "case_nearest", "case_fine",
+                                       "case_mixed", "case_vonly"],
                                       cwd=work, timeout=600))
-        self.assertIn("all four SkSL effects compile", proc.stdout)
+        self.assertIn("all SkSL effects compile", proc.stdout)
         self.assertTrue(proc.stdout.rstrip().endswith("OK"), proc.stdout)
 
 

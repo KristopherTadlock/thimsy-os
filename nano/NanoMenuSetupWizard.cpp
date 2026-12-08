@@ -681,20 +681,15 @@ void NanoMenu::setupDateTimeTick() {
     mDisplayDirty = true;
 }
 
-void NanoMenu::setupDateTimeSelect() {
-    if (!mSetupDtApplied) return;   // still looking
+// Left/Right, or a tap, on a row: the zone opens the globe, a format takes its next (previous)
+// value. A and Start continue (the footer's A Continue), as on every setup page: no Continue row.
+void NanoMenu::setupDateTimeCycle(int dir) {
+    if (!mSetupDtApplied || !setupPageSettled()) return;   // still looking, or fading in
     if (mSetupDtSel == 0) {
         mSetupTzFromDt = true;
         setupGoTo(SETUP_TIMEZONE);
-    } else if (mSetupDtSel == 1 || mSetupDtSel == 2) {
-        setupDateTimeCycle(1);
-    } else {
-        advanceSetupStep();
+        return;
     }
-}
-
-void NanoMenu::setupDateTimeCycle(int dir) {
-    if (!mSetupDtApplied) return;
     if (mSetupDtSel == 1) setSetupClockFormats((mPs3DateFormatIdx + 3 + dir) % 3, mPs3TimeFormatIdx);
     else if (mSetupDtSel == 2) setSetupClockFormats(mPs3DateFormatIdx, 1 - mPs3TimeFormatIdx);
     mDisplayDirty = true;
@@ -744,7 +739,7 @@ void NanoMenu::updateSetupTransition() {
             tzAutoDetectAsync();
         } else if (mSetupStep == SETUP_DATETIME) {
             mMenuState = MENU_SETUP_WIZARD;
-            mSetupDtSel = 3;
+            mSetupDtSel = 0;
             tzAutoDetectAsync();
         } else if (mSetupStep == SETUP_SDCARD) {
             mMenuState = MENU_SETUP_WIZARD;
@@ -799,7 +794,9 @@ void NanoMenu::handleSetupSelect() {
         handleWifiScreenSelect();
         break;
     case SETUP_DATETIME:
-        setupDateTimeSelect();
+        // A continues (the footer's A Continue); while still looking it does nothing. Not while the
+        // page fades in: a second press meant for the page before would skip this one.
+        if (mSetupDtApplied && setupPageSettled()) advanceSetupStep();
         break;
     case SETUP_TIMEZONE:
         // A selects the highlighted timezone and advances
@@ -807,10 +804,13 @@ void NanoMenu::handleSetupSelect() {
         advanceSetupStep();
         break;
     case SETUP_INSTALLING:
-        // Can't skip, wait for completion
+        // Can't skip, wait for completion; once done, A continues (the footer's Continue).
+        if (mSetupScriptDone) advanceSetupStep();
         break;
     case SETUP_SDCARD:
-        setupSdCardSelect();
+        // A continues with the options as they are (Left/Right or a tap change them). Not while the
+        // page fades in: a second press meant for the installing step's end would skip the choice.
+        if (setupPageSettled()) advanceSetupStep();
         break;
     case SETUP_SDMOVE:
         if (mSetupMovePhase == 4) advanceSetupStep();
@@ -904,7 +904,7 @@ void NanoMenu::handleSetupDown() {
         handleWifiScreenDown();
         break;
     case SETUP_DATETIME:
-        if (mSetupDtSel < 3) mSetupDtSel++;
+        if (mSetupDtSel < 2) mSetupDtSel++;
         break;
     case SETUP_TIMEZONE:
         tzGlobeNav(+1);   // move selection (wraps) + ease the globe to the new city
@@ -917,7 +917,7 @@ void NanoMenu::handleSetupDown() {
         break;
     }
     case SETUP_SDCARD:
-        if (mSetupSdSel < 2) mSetupSdSel++;
+        if (mSetupSdSel < 1) mSetupSdSel++;
         break;
     case SETUP_BIOS:
         biosDlgNav(1);
@@ -955,7 +955,8 @@ void NanoMenu::handleSetupStart() {
         }
         break;
     case SETUP_DATETIME:
-        // Confirms what was found; while still looking, skips to the globe.
+        // Confirms what was found; while still looking, skips to the globe. Not while fading in.
+        if (!setupPageSettled()) break;
         if (mSetupDtApplied) advanceSetupStep();
         else setupGoTo(SETUP_TIMEZONE);
         break;
@@ -968,7 +969,7 @@ void NanoMenu::handleSetupStart() {
         if (mSetupScriptDone) advanceSetupStep();
         break;
     case SETUP_SDCARD:
-        advanceSetupStep();   // with the options as they are
+        if (setupPageSettled()) advanceSetupStep();   // with the options as they are
         break;
     case SETUP_SDMOVE:
         if (mSetupMovePhase == 4) advanceSetupStep();
@@ -1119,8 +1120,8 @@ void NanoMenu::renderSetupWizard() {
 
     // Auto-advance: once setup.sh has finished, move on to the finish screen by itself after
     // 10 s. The "Continue" footer hint with its Start glyph left people unsure what to press
-    // (reported 2026-09-27), and there is nothing left to decide on this screen. Pressing
-    // Start still continues at once.
+    // (reported 2026-09-27), and there is nothing left to decide on this screen. The hint is
+    // A now, as on the other setup pages; A or Start still continues at once.
     if (mSetupStep == SETUP_INSTALLING && mSetupScriptDone && !mSetupTransitioning) {
         const int64_t now = elapsedRealtime();
         if (mSetupScriptDoneMs == 0) mSetupScriptDoneMs = now;
@@ -1447,7 +1448,7 @@ void NanoMenu::renderSetupDateTime() {
         std::string msg = std::string(trDyn("Getting the date and time from the internet")) +
                           kDots[(elapsedRealtime() / 400) % 4];
         ps3DlgText(msg.c_str(), XC(VW * 0.5f), Y(540.0f), FS(22.0f), 0.9f, 0.9f, 0.95f, alpha, 1);
-        ps3DlgHintG(XC(VW * 0.5f), 2, "Skip", Y(909.0f), S, alpha);
+        drawSetupFooter({{2, "Skip"}}, S, offX, offY, alpha);
         mDisplayDirty = true;
         mTextOutlineMode = savedMode;
         mTextOutlineRatio = savedRatio;
@@ -1488,25 +1489,26 @@ void NanoMenu::renderSetupDateTime() {
     };
     const float rowFs = FS(22.0f), rowTop = innerTop + 280.0f, rowStep = 72.0f;
     const float lx = XC(220.0f), rx = XC(VW - 220.0f);
-    for (int i = 0; i < 4; i++) {
-        const float by = rowTop + i * rowStep + (i == 3 ? 24.0f : 0.0f);
+    const bool touch = mRenderingPanel == 0 && !mSetupTransitioning;
+    for (int i = 0; i < 3; i++) {
+        const float by = rowTop + i * rowStep;
         const bool sel = i == mSetupDtSel;
         if (sel) drawQuad(XC(180.0f), Y(by - 42.0f), XC(VW - 180.0f) - XC(180.0f), DS(60.0f), 1, 1, 1, 0.14f * alpha);
+        if (touch) mTouch.tap(TouchRect{XC(180.0f), Y(by - 48.0f), XC(VW - 180.0f) - XC(180.0f), DS(rowStep)},
+                              [this, i]() {   // a tap picks the row and changes it, as Right does
+            if (!mSetupWizardActive || mSetupStep != SETUP_DATETIME) return;
+            mSetupDtSel = i;
+            setupDateTimeCycle(1);
+        });
         const float a = alpha * (sel ? 1.0f : 0.8f);
-        if (i == 3) {
-            ps3DlgText("Continue", XC(VW * 0.5f), Y(by), rowFs, 1, 1, 1, a, 1);
-            continue;
-        }
         ps3DlgText(rows[i].label, lx, Y(by), rowFs, 0.78f, 0.78f, 0.82f, a, 0);
         std::string v = rows[i].value;
-        if (sel && i > 0) v = "< " + v + " >";
+        if (sel) v = "< " + v + " >";   // Left/Right change it (the zone: the globe)
         ps3DlgText(v.c_str(), rx, Y(by), rowFs, 1, 1, 1, a, 2);
     }
 
-    const float hintY = Y(909.0f);
-    ps3DlgHint(XC(VW * 0.38f), true, mSetupDtSel == 0 ? "Change" : mSetupDtSel == 3 ? "OK" : "Select",
-               hintY, S, alpha);
-    ps3DlgHint(XC(VW * 0.62f), false, "Back", hintY, S, alpha);
+    // The setup footer: A continues, B goes back (no Continue row: setupui-1, setupui-2).
+    drawSetupFooter({{0, "Continue"}, {1, "Back"}}, S, offX, offY, alpha);
 
     mTextOutlineMode = savedMode;
     mTextOutlineRatio = savedRatio;
@@ -1516,7 +1518,7 @@ void NanoMenu::renderSetupInstalling() {
     float alpha = mSetupTransitionAlpha;
     // PS3 fullscreen-dialog layout (1:1 with the Wireless / Bluetooth wizard):
     // a left title with top/bottom dividers, the configuration log in the body,
-    // and a Start-Continue footer hint once the script finishes.
+    // and the setup footer's A Continue once the script finishes.
     { ps3::LayoutParams lp; lp.panelW = mWidth; lp.panelH = mHeight;
       lp.uiScale = mPs3UiScale; ps3::layoutCompute(lp); }
     float ui = mPs3UiScale; if (ui < 0.5f) ui = 0.5f; if (ui > 2.0f) ui = 2.0f;
@@ -1613,13 +1615,12 @@ void NanoMenu::renderSetupInstalling() {
                    lfs, r, g, b, alpha * 0.92f, 0);
     }
 
-    // Footer: Start-Continue once done, otherwise a centred "Please wait..." with a
+    // Footer: A Continue once done (the setup footer), otherwise a centred "Please wait..." with a
     // marching indeterminate progress bar underneath it (Windows-XP / Android-boot
     // style: a small group of blocks that slides left -> right and loops), so the
     // user can see setup is alive and not stalled.
-    float hintY = Y(909.0f);
     if (mSetupScriptDone) {
-        ps3DlgHintG(XC(VW * 0.5f), 2, "Continue", hintY, S, alpha);
+        drawSetupFooter({{0, "Continue"}}, S, offX, offY, alpha);
         // Countdown to the automatic continue (see renderSetupWizard), so the screen says what
         // happens next instead of waiting on a glyph the user may not recognise.
         if (mSetupScriptDoneMs > 0) {

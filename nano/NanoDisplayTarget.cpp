@@ -68,6 +68,39 @@ Choice choose(const std::vector<Display>& displays, int primaryPort, bool dualMo
     return c;
 }
 
+LayerPlace rescuePlace(const std::vector<Display>& displays, const Choice& c, bool placed, uint32_t placedStack,
+                       bool uiOnPanel) {
+    LayerPlace p;
+    const bool onScreen = placed && placedStack != kBlankLayerStack;
+    if (c.target < 0 || c.target >= (int)displays.size()) {
+        p.keep = onScreen;
+        return p;
+    }
+    // Dual screen with the monitor as the main screen: the panel beside it, while Nano's UI is there
+    // and the panel shows (choose() gives it as the second only then).
+    if (uiOnPanel && c.monitor && c.second >= 0 && c.second < (int)displays.size()) {
+        const Display& s = displays[c.second];
+        if (s.hasLayerStack && s.layerStack != kBlankLayerStack) {
+            p.display = c.second;
+            p.layerStack = s.layerStack;
+            return p;
+        }
+    }
+    const Display& t = displays[c.target];
+    if (t.hasLayerStack && t.layerStack != kBlankLayerStack) {
+        p.display = c.target;
+        p.layerStack = t.layerStack;
+        return p;
+    }
+    if (onScreen) {
+        p.keep = true;
+        return p;
+    }
+    p.display = c.target;
+    p.layerStack = 0;
+    return p;
+}
+
 bool isMonitor(bool external, bool connectorConnected, bool hasProductInfo, bool twoPanels) {
     return external && connectorConnected && (hasProductInfo || !twoPanels);
 }

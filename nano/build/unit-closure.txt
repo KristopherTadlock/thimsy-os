@@ -20,6 +20,7 @@ NanoCloseLabel_test	-	-
 NanoConfirm_test	-	-
 NanoCpuRaster_test	NanoCpuRaster.cpp	-
 NanoDeviceKeys_test	NanoJson.cpp NanoDeviceKeys.cpp	-
+NanoDiscs_test	NanoJson.cpp NanoDiscs.cpp	-
 NanoDisplayTarget_test	NanoDisplayTarget.cpp	-
 NanoEmuSync_test	NanoEmuSync.cpp	-
 NanoEsdeSystemName_test	NanoJson.cpp NanoEsdeSystemName.cpp	@nano_esde_themes @ps3xmb ziparchive/zip_archive.h
@@ -32,10 +33,12 @@ NanoHotkeyCombo_test	NanoJson.cpp	-
 NanoI18n_test	NanoJson.cpp NanoI18n.cpp	-
 NanoIdlePolicy_test	-	-
 NanoJson_test	NanoJson.cpp	-
+NanoLaunchDisk_test	NanoLaunch.cpp	-
 NanoLaunch_test	NanoJson.cpp NanoLaunch.cpp	@ps3xmb
 NanoMameProfiles_test	NanoJson.cpp NanoRaConfig.cpp NanoOwnedFiles.cpp	-
 NanoMenuUtils_test	NanoJson.cpp NanoRaConfig.cpp NanoOwnedFiles.cpp	-
 NanoMonitorMode_test	NanoMonitorMode.cpp	-
+NanoMoveApp_test	-	-
 NanoMoveGate_test	-	-
 NanoNdsBanner_test	NanoNdsBanner.cpp	zlib.h
 NanoOtaVersion_test	-	-
@@ -52,6 +55,7 @@ NanoScreenChoice_test	-	-
 NanoScummvmList_test	NanoScummvmList.cpp	-
 NanoSdAdopt_test	NanoJson.cpp NanoSdAdopt.cpp	-
 NanoSuspendPlan_test	-	-
+NanoSysInfo_test	-	-
 NanoSystemsHeal_test	NanoEsdeSystemName.cpp NanoSystemsHeal.cpp	-
 NanoTextWrap_test	NanoTextWrap.cpp	-
 NanoTouch_test	NanoTouch.cpp	-

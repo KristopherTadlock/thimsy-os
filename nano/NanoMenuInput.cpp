@@ -2058,6 +2058,9 @@ void NanoMenu::quickMenuButtonReleased() {
 
 // The HOME function key held on its own for the hold (devkeys::functionHold): Home.
 void NanoMenu::functionHomeTick() {
+    // A pop-up is up: the HOME function key's hold never closes the app behind it (its release
+    // still opens the Quick Menu, which the pop-up yields to; NanoMenuPrompt.cpp promptKey).
+    if (mPromptUp) mAnbernicHomeDownMs = 0;
     if (!mAnbernicArmed || mAnbernicHomeDownMs == 0
         || android::uptimeMillis() - mAnbernicHomeDownMs < devkeys::kFunctionHoldMs) return;
     mAnbernicArmed = false;

@@ -740,9 +740,19 @@ void NanoMenu::bmapMigrateSetting() {
     const std::string screen = android::base::GetProperty(kScreenProp, "FACE_NORTH");
     hotkeys.push_back(next);
     const std::string screenNext = bmap::migrateButtonMap(screen, hotkeys, pad, &log);
-    if (screenNext == screen) return;
-    ALOGI("NanoMenu: Switch Screen Button: %s", log.c_str());
-    std::thread([screenNext] { property_set(kScreenProp, screenNext.c_str()); }).detach();
+    if (screenNext != screen) {
+        ALOGI("NanoMenu: Switch Screen Button: %s", log.c_str());
+        std::thread([screenNext] { property_set(kScreenProp, screenNext.c_str()); }).detach();
+    }
+    // The Disc Swap Button, the newest row, last: off every other row's button, so the rows a player
+    // already set keep theirs.
+    static const char* const kDiscProp = "persist.gammaos.hotkeys.disc";
+    const std::string disc = android::base::GetProperty(kDiscProp, "FACE_WEST");
+    hotkeys.push_back(screenNext);
+    const std::string discNext = bmap::migrateButtonMap(disc, hotkeys, pad, &log);
+    if (discNext == disc) return;
+    ALOGI("NanoMenu: Disc Swap Button: %s", log.c_str());
+    std::thread([discNext] { property_set(kDiscProp, discNext.c_str()); }).detach();
 }
 
 // The Button Map row among the hotkey rows, for hotkeyTakeButton: the built-in pad as it is now.

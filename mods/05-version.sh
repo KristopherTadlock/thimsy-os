@@ -4,9 +4,9 @@
 # machine's user and host names, which a source build records.
 # THIMSY_RELEASE (for example "test 40") names the build within that version, as
 # ro.thimsy.release: Nano shows it after the version, as "Thimsy 1.0a test 40",
-# at the end of Quick Menu > Device and in System Information.
+# in System Information (Settings, and the last row of Quick Menu > Device).
 # THIMSY_COMMIT (scripts/build.sh sets it from git: "373a8f8", or "373a8f8-dirty"
-# with uncommitted changes) is recorded as ro.thimsy.commit for Quick Menu > Device.
+# with uncommitted changes) is recorded as ro.thimsy.commit for System Information.
 #
 # Usage: 05-version.sh SYSTEM_DIR CACHE_DIR
 set -euo pipefail

@@ -238,3 +238,107 @@ TEST(DisplayTarget, ALaunchWaitsForTheArrangement) {
     EXPECT_FALSE(arrangedAsAsked("docked", false, "dual"));
     EXPECT_GE(kArrangeWaitMs, 2000);   // longer than the mode watch's second
 }
+
+// nano-rescue's layer (the CPU Quick Menu): the screen that shows now, never a blanked one.
+TEST(DisplayTarget, TheCpuMenuGoesOnTheScreenThatShows) {
+    // The panel alone: its layer stack.
+    {
+        const std::vector<Display> ds{panel(1, 0, 0)};
+        const LayerPlace p = rescuePlace(ds, choose(ds, 0), false, 0);
+        EXPECT_FALSE(p.keep);
+        EXPECT_EQ(0, p.display);
+        EXPECT_EQ(0u, p.layerStack);
+    }
+    // Docked: the monitor took layer stack 0, the panel is blanked. Moved to the monitor, at its size.
+    {
+        std::vector<Display> ds{panel(1, 0, 0), monitor(2, 1, 0)};
+        ds[0].layerStack = kBlankLayerStack;
+        const LayerPlace p = rescuePlace(ds, choose(ds, 0), true, 0);
+        EXPECT_FALSE(p.keep);
+        EXPECT_EQ(1, p.display);
+        EXPECT_EQ(0u, p.layerStack);
+    }
+    // Half way through the switch (test 47): the monitor has layer stack 0, the panel a stack of its
+    // own before it goes off. The monitor.
+    {
+        const std::vector<Display> ds{panel(1, 0, 3), monitor(2, 1, 0)};
+        const LayerPlace p = rescuePlace(ds, choose(ds, 0), true, 0);
+        EXPECT_EQ(1, p.display);
+        EXPECT_EQ(0u, p.layerStack);
+    }
+    // Dual screen with the monitor as the main screen, Nano's UI not on the panel: the monitor.
+    {
+        const std::vector<Display> ds{panel(1, 0, 2), monitor(2, 1, 0)};
+        const LayerPlace p = rescuePlace(ds, choose(ds, 0, true), true, 0);
+        EXPECT_EQ(1, p.display);
+        EXPECT_EQ(0u, p.layerStack);
+    }
+    // Dual screen with the panel as the main screen: the panel.
+    {
+        const std::vector<Display> ds{panel(1, 0, 0), monitor(2, 1, 2)};
+        const LayerPlace p = rescuePlace(ds, choose(ds, 0, true), true, 0);
+        EXPECT_EQ(0, p.display);
+        EXPECT_EQ(0u, p.layerStack);
+    }
+    // Mirror: the panel's layer stack, which the monitor shows too.
+    {
+        const std::vector<Display> ds{panel(1, 0, 0), monitor(2, 1, 0)};
+        const LayerPlace p = rescuePlace(ds, choose(ds, 0), true, 0);
+        EXPECT_EQ(0, p.display);
+        EXPECT_EQ(0u, p.layerStack);
+    }
+}
+
+TEST(DisplayTarget, TheCpuMenuGoesWhereNanosQuickMenuIs) {
+    // Dual screen, the monitor as the main screen, the overlay's Quick Menu up on the panel beside the
+    // game: the CPU Quick Menu goes on the panel too, over the overlay's frozen frame.
+    const std::vector<Display> dual{panel(1, 0, 2), monitor(2, 1, 0)};
+    LayerPlace p = rescuePlace(dual, choose(dual, 0, true), true, 0, true);
+    EXPECT_FALSE(p.keep);
+    EXPECT_EQ(0, p.display);
+    EXPECT_EQ(2u, p.layerStack);
+    // The panel blanked (half way through a switch, asleep): the monitor, which shows.
+    std::vector<Display> blanked{panel(1, 0, 2), monitor(2, 1, 0)};
+    blanked[0].layerStack = kBlankLayerStack;
+    p = rescuePlace(blanked, choose(blanked, 0, true), true, 0, true);
+    EXPECT_EQ(1, p.display);
+    EXPECT_EQ(0u, p.layerStack);
+    // Docked, mirror and the panel alone have no UI beside the main screen: the main screen.
+    std::vector<Display> docked{panel(1, 0, 0), monitor(2, 1, 0)};
+    docked[0].layerStack = kBlankLayerStack;
+    p = rescuePlace(docked, choose(docked, 0), true, 0, true);
+    EXPECT_EQ(1, p.display);
+    const std::vector<Display> mirror{panel(1, 0, 0), monitor(2, 1, 0)};
+    p = rescuePlace(mirror, choose(mirror, 0), true, 0, true);
+    EXPECT_EQ(0, p.display);
+    EXPECT_EQ(0u, p.layerStack);
+    // Dual screen with the panel as the main screen: the panel, the main screen.
+    const std::vector<Display> panelMain{panel(1, 0, 0), monitor(2, 1, 2)};
+    p = rescuePlace(panelMain, choose(panelMain, 0, true), true, 0, true);
+    EXPECT_EQ(0, p.display);
+    EXPECT_EQ(0u, p.layerStack);
+}
+
+TEST(DisplayTarget, TheCpuMenuIsNeverPutOnABlankedScreen) {
+    std::vector<Display> asleep{panel(1, 0, 0)};
+    asleep[0].layerStack = kBlankLayerStack;
+    // Asleep (test 47: the layer went on layer stack 4294967295 and nothing showed it for 8 s after
+    // the wake): a layer on a screen stays there.
+    LayerPlace p = rescuePlace(asleep, choose(asleep, 0), true, 0);
+    EXPECT_TRUE(p.keep);
+    // One on no screen yet (or on a blanked stack) goes on layer stack 0, the main screen's next.
+    p = rescuePlace(asleep, choose(asleep, 0), false, 0);
+    EXPECT_FALSE(p.keep);
+    EXPECT_EQ(0, p.display);
+    EXPECT_EQ(0u, p.layerStack);
+    p = rescuePlace(asleep, choose(asleep, 0), true, kBlankLayerStack);
+    EXPECT_FALSE(p.keep);
+    EXPECT_EQ(0u, p.layerStack);
+    // No displays at all: nothing to do.
+    p = rescuePlace({}, choose({}, 0), true, 0);
+    EXPECT_TRUE(p.keep);
+    EXPECT_EQ(-1, p.display);
+    p = rescuePlace({}, choose({}, 0), false, 0);
+    EXPECT_FALSE(p.keep);
+    EXPECT_EQ(-1, p.display);
+}

@@ -122,6 +122,94 @@ TEST(Focus, StandaloneEmulatorRomsAreGames) {
     EXPECT_TRUE(resolve(in).kind == FocusKind::Game);
 }
 
+TEST(Focus, FrontPkgFallsBackToTheLaunchOnlyBeforeFgPkgIsPublished) {
+    // system_server not up yet: the app Nano launched stands in.
+    EXPECT_EQ(frontPkg("", false, true, kRetroArch), kRetroArch);
+    // Published and empty (the last app exited): no app, whatever app_launched still says (test 47).
+    EXPECT_EQ(frontPkg("", true, true, kRetroArch), "");
+    // Nothing launched: nothing.
+    EXPECT_EQ(frontPkg("", false, false, kRetroArch), "");
+    // A published package wins.
+    EXPECT_EQ(frontPkg(kBrave, true, true, kRetroArch), kBrave);
+    // And nothing has focus when no app is in front.
+    FocusInputs in = romInRetroArch();
+    in.fgPkg = frontPkg("", true, true, kRetroArch);
+    EXPECT_FALSE(resolve(in).any());
+}
+
+namespace {
+// The overlay up over a RetroArch game Nano launched, the game in front.
+ReturnInputs overTheGame() {
+    ReturnInputs in;
+    in.appLaunched = true;
+    in.raisePkg = kRetroArch;
+    in.fgPkg = kRetroArch;
+    in.fgPublished = true;
+    return in;
+}
+}  // namespace
+
+TEST(Focus, TheOverlayLowersOntoAGameStillThere) {
+    EXPECT_TRUE(appToReturnTo(overTheGame()));
+    // Before fg_pkg is published, Nano's launch flag decides.
+    ReturnInputs early = overTheGame();
+    early.fgPkg.clear();
+    early.fgPublished = false;
+    EXPECT_TRUE(appToReturnTo(early));
+}
+
+TEST(Focus, TheHomeIsNeverLoweredOntoNothing) {
+    // Test 47: up as Nano's home after RetroArch exited, with fg_pkg still naming it.
+    ReturnInputs in = overTheGame();
+    in.asLauncher = true;
+    in.appLaunched = false;
+    EXPECT_FALSE(appToReturnTo(in));
+    // Even with Nano's launch flag or a stale package left behind.
+    in.appLaunched = true;
+    EXPECT_FALSE(appToReturnTo(in));
+}
+
+TEST(Focus, NoTaskLeftMeansNothingToReturnTo) {
+    ReturnInputs in = overTheGame();
+    in.fgPkg.clear();   // system_server cleared fg_pkg: no task left
+    EXPECT_FALSE(appToReturnTo(in));
+    in.appLaunched = false;
+    EXPECT_FALSE(appToReturnTo(in));
+}
+
+TEST(Focus, AnAppThatLeftWhileTheMenuWasUpIsNotReturnedTo) {
+    // An app Nano did not launch (D13), gone from the front: the launcher's own menus took its place.
+    ReturnInputs in;
+    in.raisePkg = "org.ppsspp.ppsspp";
+    in.fgPkg = "com.android.systemui";
+    in.fgPublished = true;
+    EXPECT_FALSE(appToReturnTo(in));
+    // Still in front: back to it.
+    in.fgPkg = "org.ppsspp.ppsspp";
+    EXPECT_TRUE(appToReturnTo(in));
+    // Another app came up under the menu: lowering shows it.
+    in.fgPkg = kBrave;
+    EXPECT_TRUE(appToReturnTo(in));
+    // Nano's own pause activity over the game (the PSP clock): the game is beneath it.
+    in.fgPkg = kNanoPausePkg;
+    EXPECT_TRUE(appToReturnTo(in));
+    in.raisePkg.clear();
+    EXPECT_FALSE(appToReturnTo(in));
+}
+
+TEST(Focus, DrasticNanoAndThePspClockKeepTheirOwnLowering) {
+    ReturnInputs in;
+    in.fgPublished = true;   // no task: drastic-nano draws on its own layer
+    in.drasticSession = true;
+    EXPECT_TRUE(appToReturnTo(in));
+    in.drasticSession = false;
+    in.pspClockStandalone = true;
+    EXPECT_TRUE(appToReturnTo(in));
+    // But never the home.
+    in.asLauncher = true;
+    EXPECT_FALSE(appToReturnTo(in));
+}
+
 TEST(Focus, FocusCompares) {
     EXPECT_TRUE(resolve(romInRetroArch()) == resolve(romInRetroArch()));
     FocusInputs other = romInRetroArch();

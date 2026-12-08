@@ -22,7 +22,8 @@
 // Nano's launch flag (sys.gammaos.nano.app_launched + launched_pkg) only knows the apps Nano itself
 // started. The app really in front is sys.gammaos.gamepad.fg_pkg, which system_server publishes on
 // every task change (GammapadVibrationBridge): a browser a game opened, or an app that came up from
-// outside Nano's launcher (a USB-attach intent, a notification action, adb), counts too.
+// outside Nano's launcher (a USB-attach intent, a notification action, adb), counts too. With no task
+// left (the last app exited: Nano's home is a layer, not an activity) it is empty.
 //
 // No Android code here: the overlay, nano-rescue and the host tests share it.
 #pragma once
@@ -90,6 +91,42 @@ inline Focus resolve(const FocusInputs& in) {
     f.kind = (in.romLaunch && !in.romHostPkg.empty() && in.fgPkg == in.romHostPkg) ? FocusKind::Game
                                                                                   : FocusKind::App;
     return f;
+}
+
+// The package fg_pkg stands for. Before system_server first publishes it (fgPublished: the property
+// exists) the app Nano launched stands in; once published, empty means no app is in front, whatever
+// Nano's launch flag still says.
+inline std::string frontPkg(const std::string& fgPkg, bool fgPublished, bool appLaunched,
+                            const std::string& launchApp) {
+    if (fgPkg.empty() && !fgPublished && appLaunched) return launchApp;
+    return fgPkg;
+}
+
+// Whether lowering the overlay shows an app or game (PLAN.md section 2.0). Nano never hides itself to
+// return to an app that is not there: up as Nano's home there is none, and over an app that has gone
+// (no task left, or Nano's launch over and the app no longer in front) the overlay stays up as the
+// home instead.
+struct ReturnInputs {
+    bool asLauncher = false;          // the overlay is up as Nano's home (the wallpaper), not over an app
+    bool appLaunched = false;         // sys.gammaos.nano.app_launched
+    bool drasticSession = false;      // sys.gammaos.drastic_nano.session: drastic-nano's own layer
+    bool pspClockStandalone = false;  // the PSP clock summoned by itself, which may have no app under it
+    std::string raisePkg;             // the app the overlay was raised over (its Focus), or empty
+    std::string fgPkg;                // sys.gammaos.gamepad.fg_pkg
+    bool fgPublished = false;         // the property exists (system_server has published it)
+};
+
+// ShaderControl's NanoPauseActivity, which Nano puts in front of the game under the PSP clock: the game
+// is still there beneath it.
+constexpr const char* kNanoPausePkg = "com.gammaos.shadercontrol";
+
+inline bool appToReturnTo(const ReturnInputs& in) {
+    if (in.asLauncher) return false;
+    if (in.drasticSession || in.pspClockStandalone) return true;
+    if (in.fgPublished && in.fgPkg.empty()) return false;   // no task left at all
+    if (in.appLaunched) return true;
+    if (!in.raisePkg.empty() && (in.fgPkg == in.raisePkg || in.fgPkg == kNanoPausePkg)) return true;
+    return !isSystemPkg(in.fgPkg);   // another app came up under the menu
 }
 
 }  // namespace nanofocus

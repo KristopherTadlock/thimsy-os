@@ -8,7 +8,8 @@ box. The toast "Games get <the combo>" fits the XMB clock bar without scrolling.
 And the dock notices (item docknotice, NanoMenuMtp.cpp's renderDockNotice) fit the centred message box
 on one line each, in every language, with the line that says how to close them (item docknotice2). So do External Display's Main Screen and Controller Focus
 (item dualscreen2): their descriptions in 4 lines, their choices in the side panel, and what Nano says
-about the main screen in the message box.
+about the main screen in the message box. So do Move to Other Screen's messages (dual_screen_43_plan.md
+section 6), one line each in the message box.
 
 Uses Nano's own wrap (NanoTextWrap.cpp as patches/thimsy/0001-thimsy.patch creates it, built with
 g++ beside tests/fixtures/nano_textwrap/fit.cpp) and the device's fonts from the AOSP tree, measured
@@ -117,6 +118,12 @@ MAIN_REFUSALS = ("Close the game's second screen first", "Close the game to chan
                  "Wait a moment, then try again", "The main screen could not be changed")
 MAIN_KEEP = ("Keep This Main Screen?",
              "The built-in screen is now the main screen. The monitor is main again in %d s.")
+# Move to Other Screen (NanoMoveApp.h's refusalMessage, NanoMenuOverlay.cpp's moveAppRequest): the new
+# messages, shown like the Main Screen refusals; it also says two of those.
+REL_MOVEAPP = NANO + "/NanoMoveApp.h"
+MOVE_MESSAGES = ("Games stay on the main screen", "Nothing to move", "This app can't change screens",
+                 "Close the other screen's app first")
+MOVE_ROW = "Move to Other Screen"
 # The arcade settings (arcade_controls_plan.md 6.4, phase 5): Game Options > Arcade Layout and Gamepad
 # Settings > Buttons > Neo Geo Layout, their choices in the side panel (Arcade Layout cycles; its
 # choice shows as the row's value and in the message), and the message naming the choice.
@@ -584,6 +591,47 @@ def shipped_translations(sections, key):
         with open(path, encoding="utf-8") as f:
             out[lang] = json.load(f).get(key)
     return out
+
+
+class MoveApp(util.TestCase):
+    """Move to Other Screen: Nano uses the strings, every language translates them, and the
+    messages fit the message box on one line."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.sections = monaudio.sections(util.slurp(PATCH, text=True))
+        paths = [os.path.join(util.AOSP, rel) for rel in FONTS]
+        cls.chain = [Font(p) for p in paths] if all(map(os.path.isfile, paths)) else None
+
+    def test_nano_uses_them(self):
+        header = literals(arrangement.new_file(util.slurp(PATCH, text=True), REL_MOVEAPP))
+        for key in MOVE_MESSAGES:
+            self.assertIn(key, header)
+        self.assertIn(MOVE_ROW, literals(monaudio.added(self.sections[REL_MENU])))
+
+    def test_every_language_translates_them(self):
+        for key in MOVE_MESSAGES + (MOVE_ROW,):
+            found = translations(self.sections, key)
+            self.assertEqual(len(found), 21, key)
+            for lang, text in found.items():
+                self.assertTrue(text and text.strip(), f"{lang}: {key!r} is not translated")
+                self.assertNotEqual(text, key, f"{lang}: {key!r} is English")
+                self.assertNotIn("%", text, (lang, key))
+
+    def test_messages_fit(self):
+        """Each message fits the message box on one line at 640x480, 720x720, 1280x720 and 480x640."""
+        if self.chain is None:
+            self.skipTest("the device fonts aren't in the AOSP tree ($AOSP)")
+        bad = []
+        for w, h in SCREENS + (PORTRAIT,):
+            g = message_geometry(w, h)
+            for key in MOVE_MESSAGES:
+                found = translations(self.sections, key)
+                for lang, text in [("en", key)] + sorted((l, t) for l, t in found.items() if t):
+                    px = width(self.chain, text, g["em1"])
+                    if px > g["room"]:
+                        bad.append(f"{lang} {w}x{h} {text!r}: {px} px of {g['room']:.0f}")
+        self.assertEqual(bad, [])
 
 
 class ArcadeSettings(util.TestCase):
