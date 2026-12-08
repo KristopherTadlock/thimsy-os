@@ -1,0 +1,22 @@
+config BR2_PACKAGE_THIMSY_DEVTOOLS
+	bool "thimsy-devtools"
+	depends on BR2_TOOLCHAIN_HAS_THREADS
+	depends on BR2_PACKAGE_HAS_LIBEGL
+	depends on BR2_PACKAGE_HAS_LIBGLES
+	depends on BR2_PACKAGE_HAS_LIBGBM
+	depends on BR2_PACKAGE_SDL2_KMSDRM
+	depends on BR2_PACKAGE_SDL2_OPENGLES
+	select BR2_PACKAGE_LIBDRM
+	help
+	  Test programs for the Quick Menu over a game, dev images
+	  only (configs/fragments/features/devtools.fragment, "# tiers:
+	  dev"): the overlay's Phase 0 checks (ovz-game, ovz-plane,
+	  ovz-sdl, ovz-sample, ovz-run; docs/linux/overlay.md section
+	  12) and the GPU Lock Test (gpu-lock-test, overlay.md 8.1,
+	  check Z12). They lock up the graphics or take the display
+	  on purpose, so no release image carries them. MIT.
+
+comment "thimsy-devtools needs threads, EGL, GLES, GBM and SDL2 with KMSDRM and OpenGL ES"
+	depends on !BR2_TOOLCHAIN_HAS_THREADS || !BR2_PACKAGE_HAS_LIBEGL || \
+		!BR2_PACKAGE_HAS_LIBGLES || !BR2_PACKAGE_HAS_LIBGBM || \
+		!BR2_PACKAGE_SDL2_KMSDRM || !BR2_PACKAGE_SDL2_OPENGLES
