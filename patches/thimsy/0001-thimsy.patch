@@ -26415,10 +26415,24 @@ index 00000000000..35546df00b7
 +}  // namespace nanoconfirm
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoControlCenter.cpp b/frameworks/base/cmds/gammaos-nano/NanoControlCenter.cpp
-index 4e5b500403f..f7e5c5b6f87 100644
+index 4e5b500403f..6a4da95f5de 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoControlCenter.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoControlCenter.cpp
-@@ -16,6 +16,11 @@
+@@ -8,14 +8,23 @@
+ //
+ // The enabler lives in NanoMenu.cpp threadLoop (the overlay park branch) + the EGL
+ // plumbing in NanoMenuRender.cpp (renderControlCenterFrame). This file owns the data
+-// poll (sysfs, root) and the GLES2 dashboard draw. Design space is 640x480, scaled
+-// uniformly to the panel so it adapts to any secondary size. The visual style is kept
+-// deliberately flat (solid cards, single-pass numerals, single-pass ring gauges, no glow)
+-// so the bottom panel costs as little GPU as possible while a game runs on the top panel.
++// poll (sysfs, root; the GPU, temperature and battery readouts through the platform's
++// DeviceInfo, platform/seams/DeviceInfo.h, CU-DEVINFO) and the GLES2 dashboard draw. Design
++// space is 640x480, scaled uniformly to the panel so it adapts to any secondary size. The
++// visual style is kept deliberately flat (solid cards, single-pass numerals, single-pass ring
++// gauges, no glow) so the bottom panel costs as little GPU as possible while a game runs on
++// the top panel.
+ 
  #define LOG_TAG "GammaOSNano"
  #include "NanoMenu.h"
  #include "NanoMenuShaders.h"   // FONT_CHAR_H
@@ -26427,10 +26441,12 @@ index 4e5b500403f..f7e5c5b6f87 100644
 +#include "NanoMenuStrings.h"   // nanoGetLocale (the cache rebakes per language)
 +#include "NanoMenuUtils.h"     // setLaunchRomPath
 +#include "NanoLaunchCommit.h"  // commitLaunch: the launch handshake's writes
++#include "NanoPlatform.h"      // Cap::CpuProfiles gates the Performance tile
++#include "platform/seams/DeviceInfo.h"   // the GPU, temperature and battery readouts
  #include <cutils/properties.h>
  #include <sys/system_properties.h>
  #include <GLES2/gl2.h>
-@@ -26,6 +31,7 @@
+@@ -26,6 +35,7 @@
  #include <unistd.h>
  #include <time.h>
  #include <linux/input.h>
@@ -26438,7 +26454,7 @@ index 4e5b500403f..f7e5c5b6f87 100644
  #include <map>
  #include <thread>
  #include <atomic>
-@@ -74,6 +80,37 @@ struct CcStat {
+@@ -74,6 +84,37 @@ struct CcStat {
  };
  CcStat sCc;
  
@@ -26476,7 +26492,139 @@ index 4e5b500403f..f7e5c5b6f87 100644
  int64_t nowMs() {
      struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
      return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
-@@ -360,6 +397,14 @@ void NanoMenu::pollControlCenterStats() {
+@@ -88,15 +129,6 @@ int readIntFile(const char* path, int def) {
+     return v;
+ }
+ 
+-long long readLLFile(const char* path, long long def) {
+-    FILE* f = fopen(path, "r");
+-    if (!f) return def;
+-    long long v = def;
+-    if (fscanf(f, "%lld", &v) != 1) v = def;
+-    fclose(f);
+-    return v;
+-}
+-
+ // Backlight node paths. The CC renders on the BOTTOM panel; on the RG DS that panel is driven by
+ // the "backlight" node and the TOP (game) panel by "backlight1" (the sysfs naming does NOT match
+ // the SF primary/secondary ordering). Flip via persist.gammaos.nano.cc.bl_bottom / bl_top if wrong.
+@@ -160,46 +192,14 @@ void ccReadCpu() {
+     }
+ }
+ 
++// The GPU's clock against its hardware ceiling, and its load (DeviceInfo: the firmware's RK3566
++// devfreq node, Linux's from device.json's gpu block). A value the platform could not read leaves
++// the gauge as it was.
+ void ccReadGpu() {
+-    long long cur = readLLFile("/sys/class/devfreq/fde60000.gpu/cur_freq", 0);
+-    // The gauge is clock against the HARDWARE ceiling (the highest OPP), not max_freq: that is
+-    // the governor cap the performance mode sets (400 MHz under Stock on the Plus), so a GPU
+-    // pinned at its cap would read as a full ring in Stock and a half ring in Max. The OPP table
+-    // is fixed, so read it once.
+-    static long long sHwMax = 0;
+-    if (sHwMax <= 0) {
+-        if (FILE* f = fopen("/sys/class/devfreq/fde60000.gpu/available_frequencies", "r")) {
+-            long long v;
+-            while (fscanf(f, "%lld", &v) == 1) if (v > sHwMax) sHwMax = v;
+-            fclose(f);
+-        }
+-        if (sHwMax <= 0) sHwMax = readLLFile("/sys/class/devfreq/fde60000.gpu/max_freq", 900000000);
+-    }
+-    if (cur > 0) sCc.gpuMhz = (int)(cur / 1000000);
+-    if (sHwMax > 0) sCc.gpuMaxMhz = (int)(sHwMax / 1000000);
+-    FILE* f = fopen("/sys/class/devfreq/fde60000.gpu/load", "r");
+-    if (f) {
+-        int pct = 0;
+-        if (fscanf(f, "%d", &pct) == 1) sCc.gpuPct = pct < 0 ? 0 : (pct > 100 ? 100 : pct);
+-        fclose(f);
+-    }
+-}
+-
+-int ccThermal(const char* wantType) {
+-    for (int z = 0; z < 12; z++) {
+-        char tp[96], vp[96];
+-        snprintf(tp, sizeof(tp), "/sys/class/thermal/thermal_zone%d/type", z);
+-        FILE* f = fopen(tp, "r");
+-        if (!f) continue;
+-        char type[64] = {};
+-        if (fgets(type, sizeof(type), f)) { char* nl = strchr(type, '\n'); if (nl) *nl = 0; }
+-        fclose(f);
+-        if (strcmp(type, wantType) == 0) {
+-            snprintf(vp, sizeof(vp), "/sys/class/thermal/thermal_zone%d/temp", z);
+-            return readIntFile(vp, 0) / 1000;
+-        }
+-    }
+-    return 0;
++    const nanoseam::deviceinfo::GpuReading g = nanoseam::deviceinfo::readGpu();
++    if (g.curHz > 0) sCc.gpuMhz = (int)(g.curHz / 1000000);
++    if (g.hwMaxHz > 0) sCc.gpuMaxMhz = (int)(g.hwMaxHz / 1000000);
++    if (g.loadPct >= 0) sCc.gpuPct = g.loadPct > 100 ? 100 : g.loadPct;
+ }
+ 
+ void ccReadRam() {
+@@ -216,17 +216,14 @@ void ccReadRam() {
+     if (total > 0) { sCc.ramTotalMb = (int)(total / 1024); sCc.ramUsedMb = (int)((total - avail) / 1024); }
+ }
+ 
++// The battery's charge, watts and charging state (DeviceInfo: the firmware's battery node, Linux's
++// battery supply as its Power reads it). A charge or status the platform could not read is kept.
+ void ccReadBattery() {
+-    sCc.battPct = readIntFile("/sys/class/power_supply/battery/capacity", sCc.battPct);
+-    long long uv = readLLFile("/sys/class/power_supply/battery/voltage_now", 0);
+-    long long ua = readLLFile("/sys/class/power_supply/battery/current_now", 0);
++    const nanoseam::deviceinfo::BatteryReading b = nanoseam::deviceinfo::readBattery();
++    if (b.percent >= 0) sCc.battPct = b.percent;
++    const long long uv = b.microvolts, ua = b.microamps;
+     sCc.watts = (float)(((double)uv / 1e6) * ((double)(ua < 0 ? -ua : ua) / 1e6));
+-    FILE* f = fopen("/sys/class/power_supply/battery/status", "r");
+-    if (f) {
+-        char s[32] = {};
+-        if (fgets(s, sizeof(s), f)) sCc.charging = (strncmp(s, "Charging", 8) == 0 || strncmp(s, "Full", 4) == 0);
+-        fclose(f);
+-    }
++    if (b.statusKnown) sCc.charging = b.charging;
+ }
+ 
+ void ccReadBrightness() {
+@@ -292,13 +289,12 @@ void ccReadClock() {
+     if (localtime_r(&t, &lt)) { sCc.hh = lt.tm_hour; sCc.mm = lt.tm_min; }
+ }
+ 
+-// Wi-Fi enabled state (settings global). Runs on the detached worker thread; writes only staging.
++// Wi-Fi enabled state: the platform's global wifi_on (the firmware's `settings get global wifi_on`;
++// Linux's Wi-Fi switch, persist.thimsy.wifi.enabled, S-3/cc). Runs on the detached worker thread;
++// writes only staging. Nothing read (no value) keeps the last state.
+ void ccReadWifi() {
+-    FILE* f = popen("settings get global wifi_on 2>/dev/null", "r");
+-    if (!f) return;
+-    char s[16] = {};
+-    if (fgets(s, sizeof(s), f)) sCc.sWifiOn = (atoi(s) != 0);
+-    pclose(f);
++    const std::string v = readSettingValue(SettingSource::kGlobal, "wifi_on", "");
++    if (!v.empty()) sCc.sWifiOn = (atoi(v.c_str()) != 0);
+ }
+ 
+ } // namespace
+@@ -311,12 +307,13 @@ void NanoMenu::pollControlCenterStats() {
+     ccReadGpu();          // gpu% + freq (fast-moving) - kept at 500ms
+     ccReadClock();        // trivial
+     // Slow-moving values shown as integers / one decimal (temps, battery, watts, RAM, brightness):
+-    // a 1s cadence is pixel-identical to 500ms and halves the sysfs I/O (the thermal type-scan alone
+-    // fopens ~24 files per read). Brightness slider fills still track a live drag because ccApplySlider
+-    // writes sCc.briTop/briBot directly; this 1s re-read only catches an externally-changed backlight.
++    // a 1s cadence is pixel-identical to 500ms and halves the sysfs I/O (the firmware's thermal
++    // type-scan alone fopens ~24 files per read; Linux finds its zones once). Brightness slider fills
++    // still track a live drag because ccApplySlider writes sCc.briTop/briBot directly; this 1s re-read
++    // only catches an externally-changed backlight.
+     if (!sCc.primed || t - sCc.lastSlowMs >= 1000) {
+-        sCc.socTempC = ccThermal("soc-thermal");
+-        sCc.gpuTempC = ccThermal("gpu-thermal");
++        sCc.socTempC = nanoseam::deviceinfo::socTempC();
++        sCc.gpuTempC = nanoseam::deviceinfo::gpuTempC();
+         ccReadRam();
+         ccReadBattery();
+         ccReadBrightness();
+@@ -360,6 +357,14 @@ void NanoMenu::pollControlCenterStats() {
  // BOTH the render and the touch hit-test so a tap always matches what is drawn.
  // ---------------------------------------------------------------------------
  namespace {
@@ -26491,7 +26639,7 @@ index 4e5b500403f..f7e5c5b6f87 100644
  constexpr float CC_TX0 = 180, CC_TY0 = 58, CC_TW = 106, CC_TH = 70, CC_GX = 114, CC_GY = 82;
  inline void ccTileXY(int i, float& x, float& y) { x = CC_TX0 + (i % 4) * CC_GX; y = CC_TY0 + (i / 4) * CC_GY; }
  enum { A_SLEEP, A_PERF, A_SPLITBRI, A_SHADER, A_EQ, A_MOUSE, A_SHOT, A_WIFI };
-@@ -380,7 +425,7 @@ int ccActState(int act, bool sleeping) {
+@@ -380,13 +385,21 @@ int ccActState(int act, bool sleeping) {
                           if (!strcmp(v, "max"))       return 2;
                           return 0;
          case A_SPLITBRI: return property_get_int32("persist.gammaos.multidisplay.split_brightness", 0) ? 1 : 0;
@@ -26500,7 +26648,21 @@ index 4e5b500403f..f7e5c5b6f87 100644
          case A_EQ:       return property_get_int32("persist.sys.gammaeq.enable", 0) ? 1 : 0;
          case A_MOUSE:    return property_get_int32("sys.gammaos.gamepad.mouse_active", 0) ? 1 : 0;
          case A_WIFI:     return sCc.wifiOn ? 1 : 0;
-@@ -440,14 +485,7 @@ void NanoMenu::renderCcPass(int pass) {
+         default:         return 0;
+     }
+ }
++// Whether a tile is shown. The Performance tile picks the CPU and GPU profile, so it shows only where
++// the platform has the profiles (Cap::CpuProfiles, S-4; CU-DEVINFO): always on the firmware, on Linux
++// once the family hook offers perf-max. A hidden tile leaves its slot empty and takes no tap. The
++// answer is two atomic loads (no file or key is read), and the capability does not change while the
++// Control Center runs, so the static cache needs no stamp for it.
++bool ccTileShown(int act) {
++    return act != A_PERF || nanoplat::get().has(nanoplat::Cap::CpuProfiles);
++}
+ } // namespace
+ 
+ // ---------------------------------------------------------------------------
+@@ -440,14 +453,7 @@ void NanoMenu::renderCcPass(int pass) {
          drawText(s, X(x), Y(topY), TS(px), 0.95f, 0.97f, 1.0f, 1.0f);
      };
      // section header: tiny dim letter-spaced caps
@@ -26516,7 +26678,7 @@ index 4e5b500403f..f7e5c5b6f87 100644
  
      // ---- card: single flat rounded body. The thin top-edge highlight pass was dropped to halve
      // ---- the rounded-rect (SDF) draws per card and keep GPU load minimal. ----
-@@ -609,7 +647,7 @@ void NanoMenu::renderCcPass(int pass) {
+@@ -609,7 +615,7 @@ void NanoMenu::renderCcPass(int pass) {
      if (dy) {
          snprintf(buf, sizeof(buf), "%02d:%02d", sCc.hh, sCc.mm);
          textR(buf, 632, 6, 15.0f, 0.92f, 0.94f, 1.0f, 1.0f);
@@ -26525,7 +26687,7 @@ index 4e5b500403f..f7e5c5b6f87 100644
          textR(buf, 570, 8, 12.0f, 0.6f, 0.66f, 0.8f, 1.0f);
      }
  
-@@ -636,8 +674,8 @@ void NanoMenu::renderCcPass(int pass) {
+@@ -636,8 +642,8 @@ void NanoMenu::renderCcPass(int pass) {
          if (st) {
              icoSun(px[0], 200, 8, 0.7f, 0.75f, 0.85f, 1.0f);
              icoSun(px[1], 200, 6.5f, 0.55f, 0.6f, 0.72f, 1.0f);
@@ -26536,7 +26698,15 @@ index 4e5b500403f..f7e5c5b6f87 100644
          }
      }
  
-@@ -676,7 +714,7 @@ void NanoMenu::renderCcPass(int pass) {
+@@ -651,6 +657,7 @@ void NanoMenu::renderCcPass(int pass) {
+         bool closeTile = !mCcBottomApp.empty();
+         for (int i = 0; i < 8; i++) {
+             const CcTileDef& t = CC_TILE[i];
++            if (!ccTileShown(t.act)) continue;
+             int st = ccActState(t.act, mCcSleeping);   // 0 off, 1 on / perf=powersave, 2 perf=max
+             bool isClose = (t.act == A_SHOT && closeTile);
+             bool on = st > 0 || isClose;
+@@ -676,7 +683,7 @@ void NanoMenu::renderCcPass(int pass) {
              const char* lbl = t.label;
              if (t.act == A_PERF)   lbl = (st == 2) ? "Max" : (st == 1) ? "Powersave" : "Stock";
              else if (isClose)      lbl = "Close App";
@@ -26545,7 +26715,7 @@ index 4e5b500403f..f7e5c5b6f87 100644
          }
      }
  
-@@ -709,9 +747,9 @@ void NanoMenu::renderCcPass(int pass) {
+@@ -709,9 +716,9 @@ void NanoMenu::renderCcPass(int pass) {
              icoSpeaker(px[0], 392, 9,   0.7f, 0.75f, 0.85f, 1.0f);
              icoSpeaker(px[1], 392, 7.5f, 0.7f, 0.75f, 0.85f, 1.0f);
              icoSpeaker(px[2], 392, 7.5f, 0.7f, 0.75f, 0.85f, 1.0f);
@@ -26558,7 +26728,7 @@ index 4e5b500403f..f7e5c5b6f87 100644
          }
      }
  
-@@ -763,7 +801,7 @@ void NanoMenu::renderCcPass(int pass) {
+@@ -763,7 +770,7 @@ void NanoMenu::renderCcPass(int pass) {
              // The label sits on the bottom of the ring. In the arc's own colour it vanished once
              // the arc passed the half-way mark (reported), and baked into the static layer it was
              // painted over by the dynamic arc, so it is white and drawn after the arc every frame.
@@ -26567,7 +26737,7 @@ index 4e5b500403f..f7e5c5b6f87 100644
          }
      }
  
-@@ -792,12 +830,30 @@ NanoMenu::CcStaticSig NanoMenu::ccStaticSignature() const {
+@@ -792,12 +799,30 @@ NanoMenu::CcStaticSig NanoMenu::ccStaticSignature() const {
      time_t t = time(nullptr);
      struct tm lt;
      if (localtime_r(&t, &lt)) { s.wday = lt.tm_wday % 7; s.mday = lt.tm_mday; }
@@ -26598,7 +26768,7 @@ index 4e5b500403f..f7e5c5b6f87 100644
  void NanoMenu::ccEnsureStaticCache() {
      CcStaticSig sig = ccStaticSignature();
      if (mCcStaticValid && mCcStaticFbo && mCcStaticTex && mCcStaticSig == sig) return;
-@@ -881,9 +937,7 @@ void NanoMenu::renderCcApps(bool /*st*/, bool /*dy*/) {
+@@ -881,9 +906,7 @@ void NanoMenu::renderCcApps(bool /*st*/, bool /*dy*/) {
      drawQuad(X(0), Y(0), S(DW), S(DH), 0.015f, 0.017f, 0.028f, 1.0f);   // page background (opaque during slide)
  
      // header (tiny dim letter-spaced caps, matching the dashboard)
@@ -26609,7 +26779,7 @@ index 4e5b500403f..f7e5c5b6f87 100644
  
      ccEnsureAppList();
      const int   cols = 5, visRows = 4;
-@@ -963,9 +1017,7 @@ void NanoMenu::renderCcSettings() {
+@@ -963,9 +986,7 @@ void NanoMenu::renderCcSettings() {
      drawQuad(X(0), Y(0), S(DW), S(DH), 0.015f, 0.017f, 0.028f, 1.0f);   // page background (opaque during slide)
  
      // header (tiny dim letter-spaced caps, matching the dashboard and app grid)
@@ -26620,7 +26790,7 @@ index 4e5b500403f..f7e5c5b6f87 100644
  
      const bool dtw = property_get_bool("persist.gammaos.nano.cc.doubletapwake", false);
      const int  tms = property_get_int32("persist.gammaos.nano.cc.sleeptimeout", 30000);
-@@ -976,14 +1028,14 @@ void NanoMenu::renderCcSettings() {
+@@ -976,14 +997,14 @@ void NanoMenu::renderCcSettings() {
  
          const char* label; const char* desc; std::string valTxt; bool on;
          if (i == 0) {
@@ -26642,7 +26812,7 @@ index 4e5b500403f..f7e5c5b6f87 100644
              on = (tms > 0);
          }
  
-@@ -1001,7 +1053,7 @@ void NanoMenu::renderCcSettings() {
+@@ -1001,7 +1022,7 @@ void NanoMenu::renderCcSettings() {
      }
  
      // footer hint
@@ -26651,7 +26821,7 @@ index 4e5b500403f..f7e5c5b6f87 100644
        drawText(h, X(320) - measureText(h, sc) * 0.5f, Y(DH - 34.0f), sc, 0.44f, 0.49f, 0.60f, 1.0f); }
  }
  
-@@ -1026,6 +1078,14 @@ void NanoMenu::ccOnSettingsTap(float px, float py) {
+@@ -1026,6 +1047,14 @@ void NanoMenu::ccOnSettingsTap(float px, float py) {
      }
  }
  
@@ -26666,7 +26836,7 @@ index 4e5b500403f..f7e5c5b6f87 100644
  // Launch a chosen app on the BOTTOM panel (its own display), hiding the CC so the app owns the screen.
  // A dual-stack app instead takes the full-screen both-panels path (Stage 3). Launching another bottom app
  // closes the current one first. All the shell work runs off the render thread.
-@@ -1043,8 +1103,9 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
+@@ -1043,8 +1072,9 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
          property_set("sys.gammaos.dualstack.enabled", "true");  // ensure dual-stack is on (default already is)
          char topApp[PROPERTY_VALUE_MAX] = {};
          property_get("sys.gammaos.nano.launch_app", topApp, "");
@@ -26678,7 +26848,7 @@ index 4e5b500403f..f7e5c5b6f87 100644
          property_set("sys.gammaos.nano.app_launched", "1");
          ccSetFocusDisplay(-1);
          mCcPage = 0;
-@@ -1055,8 +1116,8 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
+@@ -1055,8 +1085,8 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
              // the home in the gap before the dual-stack app registers. Cleared once it is foreground.
              property_set("sys.gammaos.nano.killing", "1");
              std::string c;
@@ -26689,7 +26859,7 @@ index 4e5b500403f..f7e5c5b6f87 100644
              (void)system(c.c_str());
              for (int i = 0; i < 60; i++) { usleep(100000); if (self->overlayResolveForegroundPkg() == pkg) break; }
              property_set("sys.gammaos.nano.killing", "0");
-@@ -1086,13 +1147,15 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
+@@ -1086,13 +1116,15 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
      {
          char curTop[PROPERTY_VALUE_MAX] = {};
          property_get("sys.gammaos.nano.launch_app", curTop, "");
@@ -26708,7 +26878,7 @@ index 4e5b500403f..f7e5c5b6f87 100644
              property_set("sys.gammaos.nano.app_launched", "1");
              property_set("sys.gammaos.nano.cc.bottomapp", "");
              property_set("sys.gammaos.nano.drop_input", "0");   // let touch reach the new top app + the CC's bottom digitizer
-@@ -1106,9 +1169,9 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
+@@ -1106,9 +1138,9 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
                  // dual-stack app cannot make the framework raise home in the gap before the new app
                  // registers. Cleared once the new app is the resolved foreground.
                  property_set("sys.gammaos.nano.killing", "1");
@@ -26720,7 +26890,7 @@ index 4e5b500403f..f7e5c5b6f87 100644
                  char amc[160];
                  snprintf(amc, sizeof(amc), "case \"$ACT\" in */*) am start --display %d -n \"$ACT\" 2>/dev/null;; esac", td);
                  c += amc;
-@@ -1137,9 +1200,9 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
+@@ -1137,9 +1169,9 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
      mCcPage = 0;   // when the CC returns it shows the dashboard, not the app grid
  
      std::string c;
@@ -26732,7 +26902,7 @@ index 4e5b500403f..f7e5c5b6f87 100644
      char amc[160];
      snprintf(amc, sizeof(amc), "case \"$ACT\" in */*) am start --display %d -n \"$ACT\" 2>/dev/null;; esac", bd);
      c += amc;
-@@ -1176,8 +1239,9 @@ void NanoMenu::ccPollBottomAppExit() {
+@@ -1176,8 +1208,9 @@ void NanoMenu::ccPollBottomAppExit() {
          // One dumpsys, two greps; exit 0 == still present, non-zero == gone this poll.
          std::string cmd =
              "D=$(dumpsys activity activities 2>/dev/null); "
@@ -26744,7 +26914,7 @@ index 4e5b500403f..f7e5c5b6f87 100644
              "exit 1";
          int rc = system(cmd.c_str());
          // Drop the result if the launch instance changed while we were polling (app was torn down and/or
-@@ -1207,7 +1271,7 @@ void NanoMenu::ccEndBottomApp(bool stopApp) {
+@@ -1207,7 +1240,7 @@ void NanoMenu::ccEndBottomApp(bool stopApp) {
      }
      if (stopApp) {
          std::string bp = mCcBottomApp;
@@ -26753,7 +26923,7 @@ index 4e5b500403f..f7e5c5b6f87 100644
      }
      mCcBottomApp.clear();
      mCcBottomGen.fetch_add(1, std::memory_order_acq_rel);   // any in-flight poll for this instance is now stale
-@@ -1218,7 +1282,6 @@ void NanoMenu::ccEndBottomApp(bool stopApp) {
+@@ -1218,7 +1251,6 @@ void NanoMenu::ccEndBottomApp(bool stopApp) {
      // A finger may have been down/queued while the app owned the panel; flush any residual evdev events
      // and start the returning CC from a clean touch state so no stale edge fires a tile/slider back.
      ccDrainBottomTouch();
@@ -26761,7 +26931,7 @@ index 4e5b500403f..f7e5c5b6f87 100644
  }
  
  // Read and DISCARD everything pending on the bottom digitizer while a bottom app owns the panel. The
-@@ -1230,16 +1293,37 @@ bool NanoMenu::ccDrainBottomTouch() {
+@@ -1230,16 +1262,37 @@ bool NanoMenu::ccDrainBottomTouch() {
      property_get("persist.gammaos.nano.cc.touchdev", dev, "gt9xx-0");
      int bfd = -1;
      for (const auto& kv : mInputFdNames) if (kv.second == dev) { bfd = kv.first; break; }
@@ -26800,7 +26970,7 @@ index 4e5b500403f..f7e5c5b6f87 100644
  // Drain the TOP digitizer (gt9xx-1 by default; override persist.gammaos.nano.cc.topdev) and report a
  // touch-DOWN. Used only while a bottom app runs, to switch controller focus to the top app when the user
  // taps the top screen. nano and the framework each hold their own fd, so this peek does not steal the
-@@ -1257,6 +1341,7 @@ bool NanoMenu::ccPollTopTapDown() {
+@@ -1257,6 +1310,7 @@ bool NanoMenu::ccPollTopTapDown() {
          if ((ev.type == EV_KEY && ev.code == BTN_TOUCH && ev.value == 1) ||
              (ev.type == EV_ABS && ev.code == ABS_MT_TRACKING_ID && ev.value >= 0)) down = true;
      }
@@ -26808,7 +26978,7 @@ index 4e5b500403f..f7e5c5b6f87 100644
      return down;
  }
  
-@@ -1391,16 +1476,33 @@ void NanoMenu::ccPollTouch() {
+@@ -1391,16 +1445,33 @@ void NanoMenu::ccPollTouch() {
      }
      struct input_event ev;
      while (read(bfd, &ev, sizeof(ev)) == sizeof(ev)) {
@@ -26843,7 +27013,7 @@ index 4e5b500403f..f7e5c5b6f87 100644
          }
      }
  }
-@@ -1449,26 +1551,26 @@ void NanoMenu::ccTouchFrame() {
+@@ -1449,26 +1520,26 @@ void NanoMenu::ccTouchFrame() {
          } else {
              sWokeThisTouch = false;
              // sliders live on the dashboard (page 0) only; on the app page a press starts a swipe/tap.
@@ -26874,7 +27044,15 @@ index 4e5b500403f..f7e5c5b6f87 100644
                  && mCcPageOffset >= 0.999f * (float)mCcPage && mCcPageOffset <= (float)mCcPage + 0.001f) {
              if (mCcPage == 0) ccOnTap(mCcDownX, mCcDownY);
              else if (mCcPage == 1) {
-@@ -1550,7 +1652,8 @@ void NanoMenu::ccOnTap(float px, float py) {
+@@ -1525,6 +1596,7 @@ void NanoMenu::ccOnTap(float px, float py) {
+     for (int i = 0; i < 8; i++) {
+         float x, y; ccTileXY(i, x, y);
+         if (px >= x && px <= x + CC_TW && py >= y && py <= y + CC_TH) {
++            if (!ccTileShown(CC_TILE[i].act)) return;   // an empty slot
+             switch (CC_TILE[i].act) {
+                 case A_SLEEP: {
+                     if (!mCcSleeping && mCcSleepDir >= 0) {
+@@ -1550,7 +1622,8 @@ void NanoMenu::ccOnTap(float px, float py) {
                      break;
                  }
                  case A_SHADER: {
@@ -26884,6 +27062,30 @@ index 4e5b500403f..f7e5c5b6f87 100644
                      property_set("persist.gammaos.shader.enable", on ? "0" : "1");
                      break;
                  }
+@@ -1591,10 +1664,20 @@ void NanoMenu::ccOnTap(float px, float py) {
+                         shellCmd(cmd.c_str());
+                     }
+                     break;
+-                case A_WIFI:
+-                    shellCmd(sCc.wifiOn ? "svc wifi disable" : "svc wifi enable");
+-                    sCc.wifiOn = !sCc.wifiOn;
++                case A_WIFI: {
++                    // The platform's global wifi_on (S-3/cc; CU-DEVINFO), as the Quick Menu's Wi-Fi row:
++                    // on Linux the write turns the radio (SystemActions); on the firmware it stores the
++                    // switch and `svc wifi` turns the radio, as the tile always did (Linux's shell gate
++                    // refuses svc, which is harmless there). Both on the worker: the firmware's write and
++                    // svc each start a program, which the touch path must not wait for.
++                    const bool on = !sCc.wifiOn;
++                    std::thread([on] {
++                        writeSettingValue(SettingSource::kGlobal, "wifi_on", on ? "1" : "0");
++                        shellCmd(on ? "svc wifi enable" : "svc wifi disable");
++                    }).detach();
++                    sCc.wifiOn = on;
+                     break;
++                }
+             }
+             return;
+         }
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoCpuRaster.cpp b/frameworks/base/cmds/gammaos-nano/NanoCpuRaster.cpp
 new file mode 100644
 index 00000000000..ae7d40f48b2
@@ -76306,7 +76508,7 @@ index 6a4a89c92ff..906f7816ac5 100644
      }
      mTouchWasDown = mTouchDown;
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuSettings.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuSettings.cpp
-index f9a33380b54..4fad5c64cd2 100644
+index f9a33380b54..6b8e8d86f9c 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuSettings.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuSettings.cpp
 @@ -33,6 +33,7 @@
@@ -76317,16 +76519,17 @@ index f9a33380b54..4fad5c64cd2 100644
  #include <unistd.h>
  #include <utility>
  #include <vector>
-@@ -46,6 +47,8 @@
+@@ -46,6 +47,9 @@
  #include "NanoMenu.h"
  #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
  #include "NanoMenuShaders.h"
 +#include "NanoPlatform.h"
 +#include "NanoSysInfo.h"   // System Information's System Software lines
++#include "platform/seams/DeviceInfo.h"   // System Information's system lines and storage places
  
  namespace android {
  
-@@ -59,14 +62,25 @@ std::mutex& netHelperMutex() {
+@@ -59,14 +63,25 @@ std::mutex& netHelperMutex() {
      return m;
  }
  
@@ -76352,7 +76555,7 @@ index f9a33380b54..4fad5c64cd2 100644
      std::string result;
      result.reserve(4096);
      std::string full = cmdline;
-@@ -113,20 +127,19 @@ bool nanoNetBridgeUp() {
+@@ -113,20 +128,19 @@ bool nanoNetBridgeUp() {
  // Send a command to NanoNetBridge (system_server) via sys.gammaos.nano.net_cmd =
  // "<seq>|<verb>|<arg>". The bridge polls the prop, dedups by strictly-increasing seq, and
  // drives the live WifiManager/BluetoothAdapter; results come back through the published
@@ -76379,7 +76582,7 @@ index f9a33380b54..4fad5c64cd2 100644
  }
  
  // POSIX single-quote wrap with escape for embedded single quotes.
-@@ -143,6 +156,8 @@ std::string shellQuote(const std::string& s) {
+@@ -143,6 +157,8 @@ std::string shellQuote(const std::string& s) {
      return out;
  }
  
@@ -76388,7 +76591,7 @@ index f9a33380b54..4fad5c64cd2 100644
  int rssiToBars(int rssi) {
      if (rssi >= -55) return 4;
      if (rssi >= -66) return 3;
-@@ -151,157 +166,6 @@ int rssiToBars(int rssi) {
+@@ -151,157 +167,6 @@ int rssiToBars(int rssi) {
      return 0;
  }
  
@@ -76546,7 +76749,7 @@ index f9a33380b54..4fad5c64cd2 100644
  // Merge saved + scan results, dedup by SSID.
  //
  // `cmd wifi list-networks` emits one line per auth type a saved profile
-@@ -392,123 +256,33 @@ std::vector<NanoMenu::WifiNetEntry> mergeWifiLists(
+@@ -392,123 +257,33 @@ std::vector<NanoMenu::WifiNetEntry> mergeWifiLists(
      return scannedDedup;
  }
  
@@ -76691,7 +76894,7 @@ index f9a33380b54..4fad5c64cd2 100644
          out.push_back(std::move(d));
      }
      return out;
-@@ -649,13 +423,8 @@ void NanoMenu::refreshWifiList() {
+@@ -649,13 +424,8 @@ void NanoMenu::refreshWifiList() {
          }
      }
  
@@ -76707,7 +76910,7 @@ index f9a33380b54..4fad5c64cd2 100644
      // Cache the authoritative radio state for the net wizard's WS_APLIST empty-state
      // (which shows "Wi-Fi is off. Press <btn> to turn it on." and enables it on A/X).
      // refreshWifiList runs on the scan worker (it shells out), so this is off the render
-@@ -678,11 +447,10 @@ void NanoMenu::refreshWifiList() {
+@@ -678,11 +448,10 @@ void NanoMenu::refreshWifiList() {
          merged.push_back(std::move(toggle));
      }
      if (radioOn) {
@@ -76723,7 +76926,7 @@ index f9a33380b54..4fad5c64cd2 100644
          auto body = mergeWifiLists(std::move(saved), std::move(scanned), connSsid);
          for (auto& e : body) merged.push_back(std::move(e));
      }
-@@ -716,7 +484,7 @@ void NanoMenu::wifiScanThreadFunc() {
+@@ -716,7 +485,7 @@ void NanoMenu::wifiScanThreadFunc() {
      refreshWifiList();
      // Kick a fresh scan on the wifi radio and wait briefly for results
      // to land before re-reading the list (from the bridge when it is live).
@@ -76732,7 +76935,7 @@ index f9a33380b54..4fad5c64cd2 100644
      // 3 second sleep so the radio has time to produce a fresh scan.
      for (int i = 0; i < 30 && mWifiScanInProgress; i++) {
          usleep(100 * 1000);
-@@ -736,8 +504,7 @@ void NanoMenu::wifiScanThreadFunc() {
+@@ -736,8 +505,7 @@ void NanoMenu::wifiScanThreadFunc() {
      // just several tens of seconds in. The list populates live while the user is on the
      // AP list because it reads mWifiEntries, which each pass refreshes.
      for (int pass = 0; pass < 30 && mWifiScanInProgress && wifiRealApCount() == 0; pass++) {
@@ -76742,7 +76945,7 @@ index f9a33380b54..4fad5c64cd2 100644
          for (int i = 0; i < 30 && mWifiScanInProgress; i++) {
              usleep(100 * 1000);                                     // ~3s dwell per pass
          }
-@@ -779,15 +546,7 @@ void NanoMenu::connectToSavedWifi(int savedNetId) {
+@@ -779,15 +547,7 @@ void NanoMenu::connectToSavedWifi(int savedNetId) {
              std::chrono::steady_clock::now().time_since_epoch()).count() + 35000;
      mDisplayDirty = true;
      std::thread([this, savedNetId]() {
@@ -76759,7 +76962,7 @@ index f9a33380b54..4fad5c64cd2 100644
          // Stop showing "Connecting..." the moment the helper returns.
          // Without this the HUD ran out the full 35s budget regardless
          // of how fast the real switch landed, so the UI looked frozen
-@@ -805,70 +564,14 @@ void NanoMenu::connectToSavedWifi(int savedNetId) {
+@@ -805,70 +565,14 @@ void NanoMenu::connectToSavedWifi(int savedNetId) {
      }).detach();
  }
  
@@ -76832,7 +77035,7 @@ index f9a33380b54..4fad5c64cd2 100644
          refreshWifiList();
      }).detach();
      // Watch the outcome so a wrong password produces a clear message + re-prompt
-@@ -923,36 +626,17 @@ void NanoMenu::connectWithWizardSettings() {
+@@ -923,36 +627,17 @@ void NanoMenu::connectWithWizardSettings() {
  
  void NanoMenu::forgetWifiNetwork(int savedNetId) {
      if (savedNetId < 0) { startWifiScanAsync(); return; }
@@ -76872,7 +77075,7 @@ index f9a33380b54..4fad5c64cd2 100644
      { std::lock_guard<std::mutex> lk(mNetStateMutex); mWifiRadioOn = on; }
      mWifiStatusMsg = trDyn(on ? "Enabling Wi-Fi..." : "Disabling Wi-Fi...");
      mWifiStatusMsgUntilMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-@@ -1021,7 +705,9 @@ void NanoMenu::handleWifiScreenSelect() {
+@@ -1021,7 +706,9 @@ void NanoMenu::handleWifiScreenSelect() {
      // Secure unsaved net: prompt for password.
      mWifiPendingSsid = e.ssid;
      mWifiPendingSecurity = e.security;
@@ -76883,7 +77086,7 @@ index f9a33380b54..4fad5c64cd2 100644
      openOskForPassword(prompt,
          [this](const std::string& pw) {
              if (pw.empty()) {
-@@ -1068,29 +754,6 @@ void NanoMenu::handleWifiScreenY() {
+@@ -1068,29 +755,6 @@ void NanoMenu::handleWifiScreenY() {
  // Wi-Fi manage dialog (saved-network Connect / Change Password / Forget)
  // ---------------------------------------------------------------------------
  
@@ -76913,7 +77116,7 @@ index f9a33380b54..4fad5c64cd2 100644
  void NanoMenu::wifiConnectWatch(const std::string& ssid, int security) {
      // Only secure networks can fail on a wrong password.
      if (security == 0 || security == 4) return;
-@@ -1100,10 +763,9 @@ void NanoMenu::wifiConnectWatch(const std::string& ssid, int security) {
+@@ -1100,10 +764,9 @@ void NanoMenu::wifiConnectWatch(const std::string& ssid, int security) {
          // `dumpsys wifi` exposes the per-network disable reason.
          for (int i = 0; i < 32; i++) {
              usleep(500 * 1000);
@@ -76927,7 +77130,7 @@ index f9a33380b54..4fad5c64cd2 100644
                  int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
                          std::chrono::steady_clock::now().time_since_epoch()).count();
                  mWifiStatusMsg = std::string(trDyn("Wrong password")) + ": " + ssid;
-@@ -1183,7 +845,9 @@ void NanoMenu::wifiManageActivate() {
+@@ -1183,7 +846,9 @@ void NanoMenu::wifiManageActivate() {
      case WMA_CHANGE_PW: {
          mWifiPendingSsid     = ssid;
          mWifiPendingSecurity = security;
@@ -76938,7 +77141,7 @@ index f9a33380b54..4fad5c64cd2 100644
          openOskForPassword(prompt, [this](const std::string& pw) {
              if (pw.empty()) {
                  int64_t t = std::chrono::duration_cast<std::chrono::milliseconds>(
-@@ -1212,91 +876,16 @@ void NanoMenu::wifiManageActivate() {
+@@ -1212,91 +877,16 @@ void NanoMenu::wifiManageActivate() {
      mDisplayDirty = true;
  }
  
@@ -77038,7 +77241,7 @@ index f9a33380b54..4fad5c64cd2 100644
  }
  
  // Themed overlay drawn on top of renderWifiScreen when the manage dialog is up.
-@@ -1313,6 +902,15 @@ void NanoMenu::renderWifiManage() {
+@@ -1313,6 +903,15 @@ void NanoMenu::renderWifiManage() {
          return "";
      };
      const int n = (int)mWifiManageActions.size();
@@ -77054,7 +77257,7 @@ index f9a33380b54..4fad5c64cd2 100644
  
      if (mNdsTheme) {
          // DSi glossy card, DS-256x192 mapped (mirrors renderNdsNetWizardBody chrome).
-@@ -1343,10 +941,12 @@ void NanoMenu::renderWifiManage() {
+@@ -1343,10 +942,12 @@ void NanoMenu::renderWifiManage() {
          // glossy option list, vertically centered in the 56..164 band
          const float LB_X = 34.0f, LB_W = 186.0f, LB_H = 24.0f, pitch = 40.0f;
          float top0 = roundf(0.5f * (56.0f + 164.0f) - (float)(n - 1) * pitch * 0.5f - 12.0f);
@@ -77067,7 +77270,7 @@ index f9a33380b54..4fad5c64cd2 100644
              float ic = sel ? 1.0f : 0.157f, fs = fsFor(16.0f);
              std::string lbl = label(mWifiManageActions[i]);
              float tw = measureText(lbl.c_str(), fs), maxW = S(LB_W - 16.0f);
-@@ -1358,6 +958,10 @@ void NanoMenu::renderWifiManage() {
+@@ -1358,6 +959,10 @@ void NanoMenu::renderWifiManage() {
          drawText(trDyn("Back"), X(8.0f), Y(173.0f), fsFor(12.0f), 0.90f, 0.90f, 0.90f, 1.0f);
          { std::string ok = trDyn("OK"); float fs = fsFor(12.0f), tw = measureText(ok.c_str(), fs);
            drawText(ok.c_str(), X(248.0f) - tw, Y(173.0f), fs, 0.90f, 0.90f, 0.90f, 1.0f); }
@@ -77078,7 +77281,7 @@ index f9a33380b54..4fad5c64cd2 100644
          mTextOutlineMode = ndsPrevOutline; mNdsFontPref = ndsPrevFont;
      } else {
          // XMB dark PS3 panel, centered over the dimmed Wi-Fi list.
-@@ -1367,6 +971,11 @@ void NanoMenu::renderWifiManage() {
+@@ -1367,6 +972,11 @@ void NanoMenu::renderWifiManage() {
          float pX = ((float)mWidth - pw) * 0.5f, pY = ((float)mHeight - ph) * 0.5f;
          drawQuad(0, 0, mWidth, mHeight, 0.0f, 0.0f, 0.0f, 0.45f);
          drawRoundedRect(pX, pY, pw, ph, 14.0f * sf, 0.06f, 0.08f, 0.12f, 0.97f);
@@ -77090,7 +77293,7 @@ index f9a33380b54..4fad5c64cd2 100644
          drawRoundedRect(pX, pY, pw, 3.0f * sf, 1.5f * sf, 0.40f, 0.60f, 0.90f, 0.55f);   // top accent
          // title = SSID
          { float ts = 2.0f * sf; std::string s = mWifiManageSsid;
-@@ -1385,10 +994,12 @@ void NanoMenu::renderWifiManage() {
+@@ -1385,10 +995,12 @@ void NanoMenu::renderWifiManage() {
              float ts = 1.7f * sf, ty = ry + rowH * 0.5f - FONT_CHAR_H * ts * 0.5f;
              float c = sel ? 1.0f : 0.85f;
              drawText(lbl.c_str(), pX + 34.0f * sf, ty, ts, c, c, c, 1.0f);
@@ -77103,7 +77306,7 @@ index f9a33380b54..4fad5c64cd2 100644
      }
  }
  
-@@ -1396,71 +1007,6 @@ void NanoMenu::renderWifiManage() {
+@@ -1396,71 +1008,6 @@ void NanoMenu::renderWifiManage() {
  // Network Settings dialogs backed by the live system state
  // ---------------------------------------------------------------------------
  
@@ -77175,7 +77378,7 @@ index f9a33380b54..4fad5c64cd2 100644
  std::string NanoMenu::buildNetStatusBody() {
      std::string ssid; bool connected = false;
      {
-@@ -1468,18 +1014,7 @@ std::string NanoMenu::buildNetStatusBody() {
+@@ -1468,18 +1015,7 @@ std::string NanoMenu::buildNetStatusBody() {
          ssid = mWifiSsid;
          connected = (mWifiLevel == kWifiLevel_Connected);
      }
@@ -77195,12 +77398,55 @@ index f9a33380b54..4fad5c64cd2 100644
      auto orDash = [](const std::string& s) { return s.empty() ? std::string("-") : s; };
      std::string body;
      body += std::string(trDyn("Connection Method")) + "  " + trDyn("Wireless (Wi-Fi)") + "\n";
-@@ -1510,19 +1045,20 @@ std::string NanoMenu::buildSysInfoBody() {
-     std::string sec    = prop("ro.build.version.security_patch", "");
-     std::string serial = prop("ro.serialno", "");
-     if (serial.empty()) serial = prop("ro.boot.serialno", "");
+@@ -1494,7 +1030,10 @@ std::string NanoMenu::buildNetStatusBody() {
+ }
+ 
+ // System Settings -> System Information: the real device facts (build/version,
+-// model, serial, Wi-Fi MAC, IP, storage), replacing the old hard-coded template.
++// model, serial, Wi-Fi MAC, IP, storage), replacing the old hard-coded template. The system's own
++// lines and the storage places come from the platform (platform/seams/DeviceInfo.h, CU-DEVINFO):
++// Android's properties and /data on the firmware, Thimsy Base's and the data partition and games
++// drive on Linux.
+ std::string NanoMenu::buildSysInfoBody() {
+     char buf[PROPERTY_VALUE_MAX];
+     auto prop = [&](const char* key, const char* def) -> std::string {
+@@ -1505,49 +1044,47 @@ std::string NanoMenu::buildSysInfoBody() {
+ 
+     std::string model = prop("ro.product.model", "");
+     if (model.empty()) model = prop("ro.product.vendor.model", "");
+-    std::string rel    = prop("ro.build.version.release", "");
+-    std::string inc    = prop("ro.build.version.incremental", "");
+-    std::string sec    = prop("ro.build.version.security_patch", "");
+-    std::string serial = prop("ro.serialno", "");
+-    if (serial.empty()) serial = prop("ro.boot.serialno", "");
 -    std::string gver  = prop("ro.gammaos.build.version", "");
 -    std::string gvar  = prop("ro.gammaos.variant", "");
+-    std::string bdate = prop("ro.build.date", "");
+-
+-    // Wi-Fi MAC via sysfs; IPv4 from the framework status (binder), exactly like
+-    // buildNetStatusBody (direct ip/route do not work in nano's restricted runtime).
+-    std::string mac = netTrim(runCmd("cat /sys/class/net/wlan0/address 2>/dev/null"));
+-    std::string st  = runCmd("cmd wifi status 2>/dev/null");
+-    std::string ip;
+-    { size_t p = st.find("IP: /");
+-      if (p != std::string::npos) { p += 5; size_t e = p;
+-        while (e < st.size() && (isdigit((unsigned char)st[e]) || st[e] == '.')) e++;
+-        ip = st.substr(p, e - p); if (ip == "0.0.0.0") ip.clear(); } }
+-
+-    // System storage: the userdata (/data) partition is the meaningful free space.
+-    std::string storage;
+-    { struct statvfs vfs;
+-      if (statvfs("/data", &vfs) == 0) {
+-        double total = (double)vfs.f_blocks * (double)vfs.f_frsize;
+-        double freeb = (double)vfs.f_bavail * (double)vfs.f_frsize;
+-        char s[96];
+-        snprintf(s, sizeof(s), "%.1f GB free of %.1f GB", freeb / 1e9, total / 1e9);
+-        storage = s;
+-      } }
+-
+-    std::string sw = "Android " + orDash(rel);
+-    if (!inc.empty()) sw += "  (" + inc + ")";
++    const nanoseam::deviceinfo::SystemLines sys = nanoseam::deviceinfo::systemLines();
 +    // System Software: the Thimsy release, the Thimsy commit and the LineageOS version (NanoSysInfo.h;
 +    // the build's version mod, mods/05-version.sh, sets ro.thimsy.*).
 +    nanosysinfo::VersionProps vp;
@@ -77212,32 +77458,23 @@ index f9a33380b54..4fad5c64cd2 100644
 +    vp.lineageBuildVersion = prop("ro.lineage.build.version", "");
 +    vp.lineageVersion = prop("ro.lineage.version", "");
 +    const std::string software = nanosysinfo::systemSoftwareLines(vp, trDyn("Commit %s"));
-     std::string bdate = prop("ro.build.date", "");
- 
--    // Wi-Fi MAC via sysfs; IPv4 from the framework status (binder), exactly like
--    // buildNetStatusBody (direct ip/route do not work in nano's restricted runtime).
--    std::string mac = netTrim(runCmd("cat /sys/class/net/wlan0/address 2>/dev/null"));
--    std::string st  = runCmd("cmd wifi status 2>/dev/null");
--    std::string ip;
--    { size_t p = st.find("IP: /");
--      if (p != std::string::npos) { p += 5; size_t e = p;
--        while (e < st.size() && (isdigit((unsigned char)st[e]) || st[e] == '.')) e++;
--        ip = st.substr(p, e - p); if (ip == "0.0.0.0") ip.clear(); } }
++
 +    auto [mac, ip] = nanoplat::get().net->wifiMacAndIp();
- 
-     // System storage: the userdata (/data) partition is the meaningful free space.
-     std::string storage;
-@@ -1531,7 +1067,7 @@ std::string NanoMenu::buildSysInfoBody() {
-         double total = (double)vfs.f_blocks * (double)vfs.f_frsize;
-         double freeb = (double)vfs.f_bavail * (double)vfs.f_frsize;
-         char s[96];
--        snprintf(s, sizeof(s), "%.1f GB free of %.1f GB", freeb / 1e9, total / 1e9);
-+        snprintf(s, sizeof(s), trDyn("%.1f GB free of %.1f GB"), freeb / 1e9, total / 1e9);
-         storage = s;
-       } }
- 
-@@ -1539,15 +1075,16 @@ std::string NanoMenu::buildSysInfoBody() {
-     if (!inc.empty()) sw += "  (" + inc + ")";
++
++    // Each storage place's free space, in the platform's order (the firmware's is /data alone).
++    std::vector<std::pair<const char*, std::string>> storage;
++    for (const nanoseam::deviceinfo::StoragePlace& place : nanoseam::deviceinfo::storagePlaces()) {
++        std::string line;
++        struct statvfs vfs;
++        if (statvfs(place.path.c_str(), &vfs) == 0) {
++            double total = (double)vfs.f_blocks * (double)vfs.f_frsize;
++            double freeb = (double)vfs.f_bavail * (double)vfs.f_frsize;
++            char s[96];
++            snprintf(s, sizeof(s), trDyn("%.1f GB free of %.1f GB"), freeb / 1e9, total / 1e9);
++            line = s;
++        }
++        storage.emplace_back(place.heading, line);
++    }
  
      std::string body;
 -    if (!gver.empty()) { body += "System Software\nGammaOS " + gver; if (!gvar.empty()) body += " (" + gvar + ")"; body += "\n\n"; }
@@ -77251,14 +77488,14 @@ index f9a33380b54..4fad5c64cd2 100644
 -    body += "System Storage\n" + orDash(storage);
 +    auto head = [](const char* label) { return std::string(trDyn(label)) + "\n"; };
 +    if (!software.empty()) body += head("System Software") + software + "\n\n";
-+    body += head("Android Version") + sw + "\n\n";
++    body += head(sys.osHeading) + orDash(sys.osLine) + "\n\n";
 +    body += head("Model") + orDash(model) + "\n\n";
-+    if (!sec.empty()) body += head("Security Patch Level") + sec + "\n\n";
-+    if (!bdate.empty()) body += head("Build Date") + bdate + "\n\n";
-+    body += head("Serial Number") + orDash(serial) + "\n\n";
++    if (!sys.securityPatch.empty()) body += head("Security Patch Level") + sys.securityPatch + "\n\n";
++    if (!sys.buildDate.empty()) body += head("Build Date") + sys.buildDate + "\n\n";
++    body += head("Serial Number") + orDash(sys.serial) + "\n\n";
 +    body += head("MAC Address (Wi-Fi)") + orDash(mac) + "\n\n";
-+    body += head("IP Address") + orDash(ip) + "\n\n";
-+    body += head("System Storage") + orDash(storage);
++    body += head("IP Address") + orDash(ip);
++    for (const auto& place : storage) body += "\n\n" + head(place.first) + orDash(place.second);
      return body;
  }
  
@@ -114929,6 +115166,166 @@ index 00000000000..06ec61f3654
 +std::unique_ptr<nanoplat::Capabilities> createCapabilities();
 +
 +}  // namespace nanofirmware
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/DeviceInfo.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/DeviceInfo.cpp
+new file mode 100644
+index 00000000000..09542422f0e
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/DeviceInfo.cpp
+@@ -0,0 +1,154 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The firmware DeviceInfo (platform/seams/DeviceInfo.h; CU-DEVINFO): the properties
++// NanoMenuSettings.cpp's buildSysInfoBody read and the sysfs nodes NanoControlCenter.cpp's poll read
++// before the seam, moved here with the same paths, defaults and rules (ccReadGpu, ccThermal,
++// ccReadBattery).
++
++#include "platform/seams/DeviceInfo.h"
++
++#include <stdio.h>
++#include <string.h>
++
++#include <string>
++#include <vector>
++
++#include <cutils/properties.h>
++
++namespace nanoseam {
++namespace deviceinfo {
++namespace {
++
++std::string prop(const char* key) {
++    char buf[PROPERTY_VALUE_MAX] = {};
++    property_get(key, buf, "");
++    return std::string(buf);
++}
++
++int readIntFile(const char* path, int def) {
++    FILE* f = fopen(path, "r");
++    if (!f) return def;
++    int v = def;
++    if (fscanf(f, "%d", &v) != 1) v = def;
++    fclose(f);
++    return v;
++}
++
++long long readLLFile(const char* path, long long def) {
++    FILE* f = fopen(path, "r");
++    if (!f) return def;
++    long long v = def;
++    if (fscanf(f, "%lld", &v) != 1) v = def;
++    fclose(f);
++    return v;
++}
++
++// The thermal zone typed wantType, in whole degrees; 0 when none (the Control Center's ccThermal).
++int thermalC(const char* wantType) {
++    for (int z = 0; z < 12; z++) {
++        char tp[96], vp[96];
++        snprintf(tp, sizeof(tp), "/sys/class/thermal/thermal_zone%d/type", z);
++        FILE* f = fopen(tp, "r");
++        if (!f) continue;
++        char type[64] = {};
++        if (fgets(type, sizeof(type), f)) { char* nl = strchr(type, '\n'); if (nl) *nl = 0; }
++        fclose(f);
++        if (strcmp(type, wantType) == 0) {
++            snprintf(vp, sizeof(vp), "/sys/class/thermal/thermal_zone%d/temp", z);
++            return readIntFile(vp, 0) / 1000;
++        }
++    }
++    return 0;
++}
++
++}  // namespace
++
++SystemLines systemLines() {
++    SystemLines s;
++    s.osHeading = "Android Version";
++    const std::string rel = prop("ro.build.version.release");
++    const std::string inc = prop("ro.build.version.incremental");
++    s.osLine = "Android " + (rel.empty() ? std::string("-") : rel);
++    if (!inc.empty()) s.osLine += "  (" + inc + ")";
++    s.securityPatch = prop("ro.build.version.security_patch");
++    s.buildDate = prop("ro.build.date");
++    s.serial = prop("ro.serialno");
++    if (s.serial.empty()) s.serial = prop("ro.boot.serialno");
++    return s;
++}
++
++// The userdata (/data) partition is the meaningful free space.
++std::vector<StoragePlace> storagePlaces() {
++    StoragePlace data;
++    data.heading = "System Storage";
++    data.path = "/data";
++    return {data};
++}
++
++GpuReading readGpu() {
++    GpuReading g;
++    g.curHz = readLLFile("/sys/class/devfreq/fde60000.gpu/cur_freq", 0);
++    // The gauge is clock against the HARDWARE ceiling (the highest OPP), not max_freq: that is
++    // the governor cap the performance mode sets (400 MHz under Stock on the Plus), so a GPU
++    // pinned at its cap would read as a full ring in Stock and a half ring in Max. The OPP table
++    // is fixed, so read it once.
++    static long long sHwMax = 0;
++    if (sHwMax <= 0) {
++        if (FILE* f = fopen("/sys/class/devfreq/fde60000.gpu/available_frequencies", "r")) {
++            long long v;
++            while (fscanf(f, "%lld", &v) == 1) if (v > sHwMax) sHwMax = v;
++            fclose(f);
++        }
++        if (sHwMax <= 0) sHwMax = readLLFile("/sys/class/devfreq/fde60000.gpu/max_freq", 900000000);
++    }
++    g.hwMaxHz = sHwMax;
++    FILE* f = fopen("/sys/class/devfreq/fde60000.gpu/load", "r");
++    if (f) {
++        int pct = 0;
++        if (fscanf(f, "%d", &pct) == 1) g.loadPct = pct < 0 ? 0 : (pct > 100 ? 100 : pct);
++        fclose(f);
++    }
++    return g;
++}
++
++int socTempC() {
++    return thermalC("soc-thermal");
++}
++
++int gpuTempC() {
++    return thermalC("gpu-thermal");
++}
++
++BatteryReading readBattery() {
++    BatteryReading b;
++    b.percent = readIntFile("/sys/class/power_supply/battery/capacity", -1);
++    b.microvolts = readLLFile("/sys/class/power_supply/battery/voltage_now", 0);
++    b.microamps = readLLFile("/sys/class/power_supply/battery/current_now", 0);
++    FILE* f = fopen("/sys/class/power_supply/battery/status", "r");
++    if (f) {
++        char s[32] = {};
++        if (fgets(s, sizeof(s), f)) {
++            b.statusKnown = true;
++            b.charging = (strncmp(s, "Charging", 8) == 0 || strncmp(s, "Full", 4) == 0);
++        }
++        fclose(f);
++    }
++    return b;
++}
++
++}  // namespace deviceinfo
++}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Display.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Display.cpp
 new file mode 100644
 index 00000000000..0ed323d199c
@@ -118256,6 +118653,104 @@ index 00000000000..b912f0d818f
 +
 +}  // namespace firmware
 +}  // namespace nanoplat
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/DeviceInfo.h b/frameworks/base/cmds/gammaos-nano/platform/seams/DeviceInfo.h
+new file mode 100644
+index 00000000000..894fa8fb874
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/seams/DeviceInfo.h
+@@ -0,0 +1,92 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// What the device says about itself (DEVINFO; docs/linux/IMPLEMENTATION.md B.10, architecture audit
++// step 7): System Information's lines (NanoMenuSettings.cpp buildSysInfoBody) and the Control
++// Center's readouts (NanoControlCenter.cpp pollControlCenterStats).
++//
++//   firmware  today's properties and sysfs nodes, moved unchanged: ro.build.version.release and
++//             .incremental, ro.build.version.security_patch, ro.build.date, ro.serialno (else
++//             ro.boot.serialno), /data's free space; the RK3566 GPU's devfreq node
++//             /sys/class/devfreq/fde60000.gpu, the thermal zones typed soc-thermal and gpu-thermal,
++//             and /sys/class/power_supply/battery.
++//   linux     "Thimsy Base <ro.thimsy.build.version>, Linux <ro.thimsy.kernel>", ro.thimsy.build.date,
++//             ro.thimsy.serial (thimsy-prop boot, CU-REG-BUILD-11); the data partition (/storage) and
++//             the games drive (nanoplat::Volumes::cardRoot); the battery the platform's Power reads (the
++//             first power_supply of type Battery) with its voltage_now and current_now; the GPU's
++//             devfreq node and the thermal zones' types from device.json's gpu block, else found by
++//             name once (platform/linux/DeviceInfo.h).
++//   host      fixed values (platform/host/DeviceInfo.cpp).
++//
++// Threads and cost: any thread. Nothing here is called per frame. systemLines and storagePlaces are
++// read when System Information opens; readGpu, socTempC, gpuTempC and readBattery from the Control
++// Center's poll, which runs them every 500 ms (the GPU) or every second (the rest), as before the seam.
++// Each reads a few small sysfs files and never blocks on another process. Linux finds its nodes on the
++// first call and keeps them; the firmware keeps its GPU ceiling after the first read, as before.
++#pragma once
++
++#include <string>
++#include <vector>
++
++namespace nanoseam {
++namespace deviceinfo {
++
++// System Information's lines about the system itself. A heading is English: the caller translates it
++// (trDyn). An empty value is left out by the caller, except the OS line, which shows "-".
++struct SystemLines {
++    const char* osHeading = "";   // firmware "Android Version"; Linux "Version"
++    std::string osLine;           // firmware "Android 14  (eng.2610)"; Linux "Thimsy Base 0.1.0, Linux 6.6.30"
++    std::string securityPatch;    // firmware ro.build.version.security_patch; Linux "" (none)
++    std::string buildDate;        // firmware ro.build.date; Linux ro.thimsy.build.date
++    std::string serial;           // firmware ro.serialno, else ro.boot.serialno; Linux ro.thimsy.serial
++};
++SystemLines systemLines();
++
++// A place whose free space System Information reports: an English heading the caller translates, and
++// the folder it gives to statvfs.
++struct StoragePlace {
++    const char* heading = "";
++    std::string path;
++};
++// In the order shown. Firmware: {"System Storage", "/data"}. Linux: {"System Storage", "/storage"}, then
++// {"Games", <the games drive>} while one is mounted apart from the data partition.
++std::vector<StoragePlace> storagePlaces();
++
++// The GPU's clock and load. A field that could not be read is 0 (clocks) or -1 (load): the caller
++// keeps what it showed.
++struct GpuReading {
++    long long curHz = 0;     // devfreq cur_freq
++    long long hwMaxHz = 0;   // the highest frequency in available_frequencies, else max_freq
++    int loadPct = -1;        // devfreq load (0-100, clamped by the caller)
++};
++GpuReading readGpu();
++
++// The SoC's and the GPU's temperature in whole degrees Celsius; 0 when the zone is not found or not read.
++int socTempC();
++int gpuTempC();
++
++// The battery for the Control Center's ring and its watts.
++struct BatteryReading {
++    int percent = -1;             // -1: not read (the caller keeps what it showed)
++    long long microvolts = 0;     // voltage_now; 0 when not read
++    long long microamps = 0;      // current_now (either sign); 0 when not read
++    bool statusKnown = false;     // charging below was read
++    bool charging = false;        // charging, or full
++};
++BatteryReading readBattery();
++
++}  // namespace deviceinfo
++}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/README.md b/frameworks/base/cmds/gammaos-nano/platform/seams/README.md
 new file mode 100644
 index 00000000000..c51fd14f0c2

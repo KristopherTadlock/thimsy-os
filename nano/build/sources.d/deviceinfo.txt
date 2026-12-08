@@ -1,0 +1,6 @@
+# DEVINFO (CU-DEVINFO): Linux's and the host's DeviceInfo (platform/seams/DeviceInfo.h). The
+# firmware's twin, platform/firmware/DeviceInfo.cpp, is compiled by Android.bp's glob.
+[linux]
+platform/linux/DeviceInfo.cpp
+[host]
+platform/host/DeviceInfo.cpp

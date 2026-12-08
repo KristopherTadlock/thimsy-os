@@ -49,6 +49,7 @@
 #include "NanoMenuShaders.h"
 #include "NanoPlatform.h"
 #include "NanoSysInfo.h"   // System Information's System Software lines
+#include "platform/seams/DeviceInfo.h"   // System Information's system lines and storage places
 
 namespace android {
 
@@ -1029,7 +1030,10 @@ std::string NanoMenu::buildNetStatusBody() {
 }
 
 // System Settings -> System Information: the real device facts (build/version,
-// model, serial, Wi-Fi MAC, IP, storage), replacing the old hard-coded template.
+// model, serial, Wi-Fi MAC, IP, storage), replacing the old hard-coded template. The system's own
+// lines and the storage places come from the platform (platform/seams/DeviceInfo.h, CU-DEVINFO):
+// Android's properties and /data on the firmware, Thimsy Base's and the data partition and games
+// drive on Linux.
 std::string NanoMenu::buildSysInfoBody() {
     char buf[PROPERTY_VALUE_MAX];
     auto prop = [&](const char* key, const char* def) -> std::string {
@@ -1040,11 +1044,7 @@ std::string NanoMenu::buildSysInfoBody() {
 
     std::string model = prop("ro.product.model", "");
     if (model.empty()) model = prop("ro.product.vendor.model", "");
-    std::string rel    = prop("ro.build.version.release", "");
-    std::string inc    = prop("ro.build.version.incremental", "");
-    std::string sec    = prop("ro.build.version.security_patch", "");
-    std::string serial = prop("ro.serialno", "");
-    if (serial.empty()) serial = prop("ro.boot.serialno", "");
+    const nanoseam::deviceinfo::SystemLines sys = nanoseam::deviceinfo::systemLines();
     // System Software: the Thimsy release, the Thimsy commit and the LineageOS version (NanoSysInfo.h;
     // the build's version mod, mods/05-version.sh, sets ro.thimsy.*).
     nanosysinfo::VersionProps vp;
@@ -1056,35 +1056,35 @@ std::string NanoMenu::buildSysInfoBody() {
     vp.lineageBuildVersion = prop("ro.lineage.build.version", "");
     vp.lineageVersion = prop("ro.lineage.version", "");
     const std::string software = nanosysinfo::systemSoftwareLines(vp, trDyn("Commit %s"));
-    std::string bdate = prop("ro.build.date", "");
 
     auto [mac, ip] = nanoplat::get().net->wifiMacAndIp();
 
-    // System storage: the userdata (/data) partition is the meaningful free space.
-    std::string storage;
-    { struct statvfs vfs;
-      if (statvfs("/data", &vfs) == 0) {
-        double total = (double)vfs.f_blocks * (double)vfs.f_frsize;
-        double freeb = (double)vfs.f_bavail * (double)vfs.f_frsize;
-        char s[96];
-        snprintf(s, sizeof(s), trDyn("%.1f GB free of %.1f GB"), freeb / 1e9, total / 1e9);
-        storage = s;
-      } }
-
-    std::string sw = "Android " + orDash(rel);
-    if (!inc.empty()) sw += "  (" + inc + ")";
+    // Each storage place's free space, in the platform's order (the firmware's is /data alone).
+    std::vector<std::pair<const char*, std::string>> storage;
+    for (const nanoseam::deviceinfo::StoragePlace& place : nanoseam::deviceinfo::storagePlaces()) {
+        std::string line;
+        struct statvfs vfs;
+        if (statvfs(place.path.c_str(), &vfs) == 0) {
+            double total = (double)vfs.f_blocks * (double)vfs.f_frsize;
+            double freeb = (double)vfs.f_bavail * (double)vfs.f_frsize;
+            char s[96];
+            snprintf(s, sizeof(s), trDyn("%.1f GB free of %.1f GB"), freeb / 1e9, total / 1e9);
+            line = s;
+        }
+        storage.emplace_back(place.heading, line);
+    }
 
     std::string body;
     auto head = [](const char* label) { return std::string(trDyn(label)) + "\n"; };
     if (!software.empty()) body += head("System Software") + software + "\n\n";
-    body += head("Android Version") + sw + "\n\n";
+    body += head(sys.osHeading) + orDash(sys.osLine) + "\n\n";
     body += head("Model") + orDash(model) + "\n\n";
-    if (!sec.empty()) body += head("Security Patch Level") + sec + "\n\n";
-    if (!bdate.empty()) body += head("Build Date") + bdate + "\n\n";
-    body += head("Serial Number") + orDash(serial) + "\n\n";
+    if (!sys.securityPatch.empty()) body += head("Security Patch Level") + sys.securityPatch + "\n\n";
+    if (!sys.buildDate.empty()) body += head("Build Date") + sys.buildDate + "\n\n";
+    body += head("Serial Number") + orDash(sys.serial) + "\n\n";
     body += head("MAC Address (Wi-Fi)") + orDash(mac) + "\n\n";
-    body += head("IP Address") + orDash(ip) + "\n\n";
-    body += head("System Storage") + orDash(storage);
+    body += head("IP Address") + orDash(ip);
+    for (const auto& place : storage) body += "\n\n" + head(place.first) + orDash(place.second);
     return body;
 }
 

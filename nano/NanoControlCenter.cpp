@@ -8,10 +8,12 @@
 //
 // The enabler lives in NanoMenu.cpp threadLoop (the overlay park branch) + the EGL
 // plumbing in NanoMenuRender.cpp (renderControlCenterFrame). This file owns the data
-// poll (sysfs, root) and the GLES2 dashboard draw. Design space is 640x480, scaled
-// uniformly to the panel so it adapts to any secondary size. The visual style is kept
-// deliberately flat (solid cards, single-pass numerals, single-pass ring gauges, no glow)
-// so the bottom panel costs as little GPU as possible while a game runs on the top panel.
+// poll (sysfs, root; the GPU, temperature and battery readouts through the platform's
+// DeviceInfo, platform/seams/DeviceInfo.h, CU-DEVINFO) and the GLES2 dashboard draw. Design
+// space is 640x480, scaled uniformly to the panel so it adapts to any secondary size. The
+// visual style is kept deliberately flat (solid cards, single-pass numerals, single-pass ring
+// gauges, no glow) so the bottom panel costs as little GPU as possible while a game runs on
+// the top panel.
 
 #define LOG_TAG "GammaOSNano"
 #include "NanoMenu.h"
@@ -21,6 +23,8 @@
 #include "NanoMenuStrings.h"   // nanoGetLocale (the cache rebakes per language)
 #include "NanoMenuUtils.h"     // setLaunchRomPath
 #include "NanoLaunchCommit.h"  // commitLaunch: the launch handshake's writes
+#include "NanoPlatform.h"      // Cap::CpuProfiles gates the Performance tile
+#include "platform/seams/DeviceInfo.h"   // the GPU, temperature and battery readouts
 #include <cutils/properties.h>
 #include <sys/system_properties.h>
 #include <GLES2/gl2.h>
@@ -125,15 +129,6 @@ int readIntFile(const char* path, int def) {
     return v;
 }
 
-long long readLLFile(const char* path, long long def) {
-    FILE* f = fopen(path, "r");
-    if (!f) return def;
-    long long v = def;
-    if (fscanf(f, "%lld", &v) != 1) v = def;
-    fclose(f);
-    return v;
-}
-
 // Backlight node paths. The CC renders on the BOTTOM panel; on the RG DS that panel is driven by
 // the "backlight" node and the TOP (game) panel by "backlight1" (the sysfs naming does NOT match
 // the SF primary/secondary ordering). Flip via persist.gammaos.nano.cc.bl_bottom / bl_top if wrong.
@@ -197,46 +192,14 @@ void ccReadCpu() {
     }
 }
 
+// The GPU's clock against its hardware ceiling, and its load (DeviceInfo: the firmware's RK3566
+// devfreq node, Linux's from device.json's gpu block). A value the platform could not read leaves
+// the gauge as it was.
 void ccReadGpu() {
-    long long cur = readLLFile("/sys/class/devfreq/fde60000.gpu/cur_freq", 0);
-    // The gauge is clock against the HARDWARE ceiling (the highest OPP), not max_freq: that is
-    // the governor cap the performance mode sets (400 MHz under Stock on the Plus), so a GPU
-    // pinned at its cap would read as a full ring in Stock and a half ring in Max. The OPP table
-    // is fixed, so read it once.
-    static long long sHwMax = 0;
-    if (sHwMax <= 0) {
-        if (FILE* f = fopen("/sys/class/devfreq/fde60000.gpu/available_frequencies", "r")) {
-            long long v;
-            while (fscanf(f, "%lld", &v) == 1) if (v > sHwMax) sHwMax = v;
-            fclose(f);
-        }
-        if (sHwMax <= 0) sHwMax = readLLFile("/sys/class/devfreq/fde60000.gpu/max_freq", 900000000);
-    }
-    if (cur > 0) sCc.gpuMhz = (int)(cur / 1000000);
-    if (sHwMax > 0) sCc.gpuMaxMhz = (int)(sHwMax / 1000000);
-    FILE* f = fopen("/sys/class/devfreq/fde60000.gpu/load", "r");
-    if (f) {
-        int pct = 0;
-        if (fscanf(f, "%d", &pct) == 1) sCc.gpuPct = pct < 0 ? 0 : (pct > 100 ? 100 : pct);
-        fclose(f);
-    }
-}
-
-int ccThermal(const char* wantType) {
-    for (int z = 0; z < 12; z++) {
-        char tp[96], vp[96];
-        snprintf(tp, sizeof(tp), "/sys/class/thermal/thermal_zone%d/type", z);
-        FILE* f = fopen(tp, "r");
-        if (!f) continue;
-        char type[64] = {};
-        if (fgets(type, sizeof(type), f)) { char* nl = strchr(type, '\n'); if (nl) *nl = 0; }
-        fclose(f);
-        if (strcmp(type, wantType) == 0) {
-            snprintf(vp, sizeof(vp), "/sys/class/thermal/thermal_zone%d/temp", z);
-            return readIntFile(vp, 0) / 1000;
-        }
-    }
-    return 0;
+    const nanoseam::deviceinfo::GpuReading g = nanoseam::deviceinfo::readGpu();
+    if (g.curHz > 0) sCc.gpuMhz = (int)(g.curHz / 1000000);
+    if (g.hwMaxHz > 0) sCc.gpuMaxMhz = (int)(g.hwMaxHz / 1000000);
+    if (g.loadPct >= 0) sCc.gpuPct = g.loadPct > 100 ? 100 : g.loadPct;
 }
 
 void ccReadRam() {
@@ -253,17 +216,14 @@ void ccReadRam() {
     if (total > 0) { sCc.ramTotalMb = (int)(total / 1024); sCc.ramUsedMb = (int)((total - avail) / 1024); }
 }
 
+// The battery's charge, watts and charging state (DeviceInfo: the firmware's battery node, Linux's
+// battery supply as its Power reads it). A charge or status the platform could not read is kept.
 void ccReadBattery() {
-    sCc.battPct = readIntFile("/sys/class/power_supply/battery/capacity", sCc.battPct);
-    long long uv = readLLFile("/sys/class/power_supply/battery/voltage_now", 0);
-    long long ua = readLLFile("/sys/class/power_supply/battery/current_now", 0);
+    const nanoseam::deviceinfo::BatteryReading b = nanoseam::deviceinfo::readBattery();
+    if (b.percent >= 0) sCc.battPct = b.percent;
+    const long long uv = b.microvolts, ua = b.microamps;
     sCc.watts = (float)(((double)uv / 1e6) * ((double)(ua < 0 ? -ua : ua) / 1e6));
-    FILE* f = fopen("/sys/class/power_supply/battery/status", "r");
-    if (f) {
-        char s[32] = {};
-        if (fgets(s, sizeof(s), f)) sCc.charging = (strncmp(s, "Charging", 8) == 0 || strncmp(s, "Full", 4) == 0);
-        fclose(f);
-    }
+    if (b.statusKnown) sCc.charging = b.charging;
 }
 
 void ccReadBrightness() {
@@ -329,13 +289,12 @@ void ccReadClock() {
     if (localtime_r(&t, &lt)) { sCc.hh = lt.tm_hour; sCc.mm = lt.tm_min; }
 }
 
-// Wi-Fi enabled state (settings global). Runs on the detached worker thread; writes only staging.
+// Wi-Fi enabled state: the platform's global wifi_on (the firmware's `settings get global wifi_on`;
+// Linux's Wi-Fi switch, persist.thimsy.wifi.enabled, S-3/cc). Runs on the detached worker thread;
+// writes only staging. Nothing read (no value) keeps the last state.
 void ccReadWifi() {
-    FILE* f = popen("settings get global wifi_on 2>/dev/null", "r");
-    if (!f) return;
-    char s[16] = {};
-    if (fgets(s, sizeof(s), f)) sCc.sWifiOn = (atoi(s) != 0);
-    pclose(f);
+    const std::string v = readSettingValue(SettingSource::kGlobal, "wifi_on", "");
+    if (!v.empty()) sCc.sWifiOn = (atoi(v.c_str()) != 0);
 }
 
 } // namespace
@@ -348,12 +307,13 @@ void NanoMenu::pollControlCenterStats() {
     ccReadGpu();          // gpu% + freq (fast-moving) - kept at 500ms
     ccReadClock();        // trivial
     // Slow-moving values shown as integers / one decimal (temps, battery, watts, RAM, brightness):
-    // a 1s cadence is pixel-identical to 500ms and halves the sysfs I/O (the thermal type-scan alone
-    // fopens ~24 files per read). Brightness slider fills still track a live drag because ccApplySlider
-    // writes sCc.briTop/briBot directly; this 1s re-read only catches an externally-changed backlight.
+    // a 1s cadence is pixel-identical to 500ms and halves the sysfs I/O (the firmware's thermal
+    // type-scan alone fopens ~24 files per read; Linux finds its zones once). Brightness slider fills
+    // still track a live drag because ccApplySlider writes sCc.briTop/briBot directly; this 1s re-read
+    // only catches an externally-changed backlight.
     if (!sCc.primed || t - sCc.lastSlowMs >= 1000) {
-        sCc.socTempC = ccThermal("soc-thermal");
-        sCc.gpuTempC = ccThermal("gpu-thermal");
+        sCc.socTempC = nanoseam::deviceinfo::socTempC();
+        sCc.gpuTempC = nanoseam::deviceinfo::gpuTempC();
         ccReadRam();
         ccReadBattery();
         ccReadBrightness();
@@ -431,6 +391,14 @@ int ccActState(int act, bool sleeping) {
         case A_WIFI:     return sCc.wifiOn ? 1 : 0;
         default:         return 0;
     }
+}
+// Whether a tile is shown. The Performance tile picks the CPU and GPU profile, so it shows only where
+// the platform has the profiles (Cap::CpuProfiles, S-4; CU-DEVINFO): always on the firmware, on Linux
+// once the family hook offers perf-max. A hidden tile leaves its slot empty and takes no tap. The
+// answer is two atomic loads (no file or key is read), and the capability does not change while the
+// Control Center runs, so the static cache needs no stamp for it.
+bool ccTileShown(int act) {
+    return act != A_PERF || nanoplat::get().has(nanoplat::Cap::CpuProfiles);
 }
 } // namespace
 
@@ -689,6 +657,7 @@ void NanoMenu::renderCcPass(int pass) {
         bool closeTile = !mCcBottomApp.empty();
         for (int i = 0; i < 8; i++) {
             const CcTileDef& t = CC_TILE[i];
+            if (!ccTileShown(t.act)) continue;
             int st = ccActState(t.act, mCcSleeping);   // 0 off, 1 on / perf=powersave, 2 perf=max
             bool isClose = (t.act == A_SHOT && closeTile);
             bool on = st > 0 || isClose;
@@ -1627,6 +1596,7 @@ void NanoMenu::ccOnTap(float px, float py) {
     for (int i = 0; i < 8; i++) {
         float x, y; ccTileXY(i, x, y);
         if (px >= x && px <= x + CC_TW && py >= y && py <= y + CC_TH) {
+            if (!ccTileShown(CC_TILE[i].act)) return;   // an empty slot
             switch (CC_TILE[i].act) {
                 case A_SLEEP: {
                     if (!mCcSleeping && mCcSleepDir >= 0) {
@@ -1694,10 +1664,20 @@ void NanoMenu::ccOnTap(float px, float py) {
                         shellCmd(cmd.c_str());
                     }
                     break;
-                case A_WIFI:
-                    shellCmd(sCc.wifiOn ? "svc wifi disable" : "svc wifi enable");
-                    sCc.wifiOn = !sCc.wifiOn;
+                case A_WIFI: {
+                    // The platform's global wifi_on (S-3/cc; CU-DEVINFO), as the Quick Menu's Wi-Fi row:
+                    // on Linux the write turns the radio (SystemActions); on the firmware it stores the
+                    // switch and `svc wifi` turns the radio, as the tile always did (Linux's shell gate
+                    // refuses svc, which is harmless there). Both on the worker: the firmware's write and
+                    // svc each start a program, which the touch path must not wait for.
+                    const bool on = !sCc.wifiOn;
+                    std::thread([on] {
+                        writeSettingValue(SettingSource::kGlobal, "wifi_on", on ? "1" : "0");
+                        shellCmd(on ? "svc wifi enable" : "svc wifi disable");
+                    }).detach();
+                    sCc.wifiOn = on;
                     break;
+                }
             }
             return;
         }

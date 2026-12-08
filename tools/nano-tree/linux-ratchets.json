@@ -11,23 +11,24 @@
     "Lowered by the W34-1 reconcile (W35-1): NanoAppSuspendClient.cpp moved to [firmware] and Close App's force-stop moved into the firmware GamePause, so spawners[system] 72 to 71, android_tool_literals[total] 139 to 138 and android_includes[total] 112 to 107.",
     "Lowered by W37-arcade: the arcade remap's RetroArch paths come from nanoplat::Launcher::retroarchFiles and its table folders from one list (NanoHotkeys.cpp), so android_paths[/config] 8 to 7 and android_paths[/data] 328 to 327.",
     "Lowered by W37-storage: NanoSdMove.cpp's card probes moved behind nanoplat::Volumes (rawRoot, rawMounted, slotVolumePresent, directMountOk), so android_paths[/mnt] 68 to 64.",
-    "Raised once at the SYNC144 merge of linux (nano-144 to 20cd092f) into linux-next: nano-144's own new code (the Dual Screen task move in NanoMenuOverlay.cpp and NanoMoveApp.h, the multi-disc launch in NanoDiscs.cpp and NanoMenuXmb.cpp, the pop-ups' toast file in NanoPrompt.h, the storage-provider respelling in NanoLaunch.cpp) added spawners[popen] 24 to 25, spawners[system] 71 to 72, android_tool_literals[total] 138 to 140, android_paths[/data] 327 to 333, android_paths[/mnt] 64 to 66, android_paths[/sdcard] 32 to 35, android_paths[/storage] 149 to 155 and android_paths[/system] 97 to 98. Nothing the fork wrote raised them; they shrink again as that code moves behind nanoplat (DUAL-2, LAUNCH-NANO, OA-4; DECISIONS.md CU-SYNC144-7)."
+    "Raised once at the SYNC144 merge of linux (nano-144 to 20cd092f) into linux-next: nano-144's own new code (the Dual Screen task move in NanoMenuOverlay.cpp and NanoMoveApp.h, the multi-disc launch in NanoDiscs.cpp and NanoMenuXmb.cpp, the pop-ups' toast file in NanoPrompt.h, the storage-provider respelling in NanoLaunch.cpp) added spawners[popen] 24 to 25, spawners[system] 71 to 72, android_tool_literals[total] 138 to 140, android_paths[/data] 327 to 333, android_paths[/mnt] 64 to 66, android_paths[/sdcard] 32 to 35, android_paths[/storage] 149 to 155 and android_paths[/system] 97 to 98. Nothing the fork wrote raised them; they shrink again as that code moves behind nanoplat (DUAL-2, LAUNCH-NANO, OA-4; DECISIONS.md CU-SYNC144-7).",
+    "Lowered by DEVINFO (CU-DEVINFO): the Control Center's GPU, thermal and battery nodes and System Information's /data moved behind platform/seams/DeviceInfo.h, and the Control Center's Wi-Fi read goes through the settings dispatcher, so device_literals[fde60000] 4 to 0, [gpu-thermal] 1 to 0, [soc-thermal] 1 to 0, android_paths[/data] 333 to 332, spawners[popen] 25 to 24 and android_tool_literals[total] 140 to 139."
   ],
   "spawners": {
     "execv": 2,
     "fork": 2,
-    "popen": 25,
+    "popen": 24,
     "system": 72
   },
   "android_tool_literals": {
-    "total": 140
+    "total": 139
   },
   "android_includes": {
     "total": 107
   },
   "android_paths": {
     "/config": 7,
-    "/data": 333,
+    "/data": 332,
     "/mnt": 66,
     "/sdcard": 35,
     "/storage": 155,
@@ -36,8 +37,6 @@
   },
   "device_literals": {
     "baseparameter": 7,
-    "fde60000": 4,
-    "gpu-thermal": 1,
     "lcd-backlight": 3,
     "panel0-backlight": 1,
     "rfkill0": 1,
@@ -46,7 +45,6 @@
     "sc98": 2,
     "sc99": 2,
     "sharkl": 2,
-    "soc-thermal": 1,
     "sprd_": 1,
     "ums": 2,
     "vop@": 1

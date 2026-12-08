@@ -1,17 +1,30 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$comment": "A block of device.json (device.schema.json's gpu). devicejson.load_schema() inlines it: its definitions join device.schema.json's, and a local $ref in it resolves against the assembled schema. CU-REG-BUILD: the package that owns the block edits this file only.",
-  "description": "The GPU's load and clock and its temperature for System Information and the Control Center. Stub (CU-REG-BUILD): any object is accepted until DEVINFO fills this block.",
+  "$comment": "A block of device.json (device.schema.json's gpu). devicejson.load_schema() inlines it: its definitions join device.schema.json's, and a local $ref in it resolves against the assembled schema. CU-REG-BUILD: the package that owns the block edits this file only. Owner: DEVINFO (DECISIONS.md CU-DEVINFO-4). Nano's Linux DeviceInfo (nano/platform/linux/DeviceInfo.cpp) reads it once, at the Control Center's first poll. Every field is optional, and one left out is found by name on the device. Other keys are allowed, so a later package can add one.",
+  "description": "The GPU's load and clock and the GPU's and the SoC's temperatures, for the Control Center's gauges. Without a field, Nano takes the first devfreq device whose name ends in .gpu (else names the GPU or Mali), and the first thermal zone typed gpu-thermal (gpu_thermal, gpu0-thermal, gpu0_thermal) or soc-thermal (soc_thermal, cpu-thermal, cpu_thermal, cpu0-thermal, cpu0_thermal).",
   "type": "object",
   "properties": {
     "devfreq": {
-      "$ref": "#/definitions/syspath",
-      "description": "The GPU's devfreq node (load, cur_freq)."
+      "type": "string",
+      "pattern": "^/sys/",
+      "description": "The GPU's devfreq node (cur_freq, available_frequencies, max_freq, and load where the kernel has it), for example /sys/class/devfreq/fde60000.gpu. A path with a .. component is ignored."
+    },
+    "load": {
+      "type": "string",
+      "pattern": "^/sys/",
+      "description": "A file whose first number is the GPU's load in percent, for a kernel whose devfreq node has no load attribute (mainline devfreq has none; Rockchip's BSP kernels add one). Left out: the devfreq node's load, when it has one."
     },
     "thermal_zone": {
       "type": "string",
       "minLength": 1,
+      "pattern": "^[A-Za-z0-9_.-]+$",
       "description": "The type of the thermal zone that reads the GPU's temperature (/sys/class/thermal/thermal_zone*/type)."
+    },
+    "soc_thermal_zone": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9_.-]+$",
+      "description": "The type of the thermal zone that reads the SoC's (the CPU's) temperature, for the Control Center's SoC gauge."
     }
   }
 }

@@ -1,0 +1,284 @@
+/*
+ * Copyright (C) 2026 The Thimsy OS Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// The Linux DeviceInfo (DeviceInfo.cpp; CU-DEVINFO) over a fake sysfs tree and a scratch device.json:
+// device.json's gpu block, the GPU's and the zones' nodes found by the block or by name, the readings,
+// the battery through Power's supply choice, System Information's lines and the storage places.
+
+#include <stdio.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <string>
+#include <vector>
+
+#include <cutils/properties.h>
+
+#include "DeviceInfo.h"
+#include "compat_test_util.h"
+
+using nanolinux::deviceinfo::GpuBlock;
+using nanolinux::deviceinfo::Nodes;
+using nanoseam::deviceinfo::BatteryReading;
+using nanoseam::deviceinfo::GpuReading;
+using nanoseam::deviceinfo::StoragePlace;
+using nanoseam::deviceinfo::SystemLines;
+
+namespace {
+
+void mkdirs(const std::string& path) {
+    for (size_t i = 1; i <= path.size(); i++) {
+        if (i == path.size() || path[i] == '/') mkdir(path.substr(0, i).c_str(), 0755);
+    }
+}
+
+void put(const std::string& path, const std::string& text) {
+    mkdirs(path.substr(0, path.rfind('/')));
+    FILE* f = fopen(path.c_str(), "w");
+    ASSERT_TRUE(f != nullptr) << path;
+    fputs(text.c_str(), f);
+    fclose(f);
+}
+
+class DeviceInfoTest : public compat_test::StoreTest {
+ protected:
+    std::string root() { return dir_ / "root"; }
+    std::string devfreq(const std::string& name) { return dir_ / ("root/sys/class/devfreq/" + name); }
+    std::string zone(int n) { return dir_ / ("root/sys/class/thermal/thermal_zone" + std::to_string(n)); }
+    std::string supply(const std::string& name) { return dir_ / ("root/sys/class/power_supply/" + name); }
+    std::string deviceJson() { return dir_ / "device.json"; }
+
+    // A zone of `type` at `milli` millidegrees.
+    void addZone(int n, const std::string& type, const std::string& milli) {
+        put(zone(n) + "/type", type + "\n");
+        put(zone(n) + "/temp", milli + "\n");
+    }
+
+    // The RK3566 GPU as Rockchip's BSP kernel shows it: a load attribute "<load>@<Hz>Hz".
+    void addRk3566Gpu() {
+        put(devfreq("fde60000.gpu/cur_freq"), "400000000\n");
+        put(devfreq("fde60000.gpu/available_frequencies"), "200000000 300000000 400000000 600000000 800000000\n");
+        put(devfreq("fde60000.gpu/max_freq"), "400000000\n");   // the governor's cap, not the ceiling
+        put(devfreq("fde60000.gpu/load"), "45@400000000Hz\n");
+    }
+
+    Nodes nodesFor(const std::string& json) {
+        put(deviceJson(), json);
+        GpuBlock block;
+        nanolinux::deviceinfo::readGpuBlock(deviceJson(), &block);
+        return nanolinux::deviceinfo::findNodes(root(), block);
+    }
+};
+
+}  // namespace
+
+TEST_F(DeviceInfoTest, GpuBlockFieldsAreRead) {
+    put(deviceJson(), R"({"id": "x", "gpu": {"devfreq": "/sys/class/devfreq/fde60000.gpu",
+        "load": "/sys/kernel/debug/mali0/load", "thermal_zone": "gpu-thermal",
+        "soc_thermal_zone": "cpu-thermal"}})");
+    GpuBlock b;
+    ASSERT_TRUE(nanolinux::deviceinfo::readGpuBlock(deviceJson(), &b));
+    EXPECT_EQ(b.devfreq, "/sys/class/devfreq/fde60000.gpu");
+    EXPECT_EQ(b.load, "/sys/kernel/debug/mali0/load");
+    EXPECT_EQ(b.thermalZone, "gpu-thermal");
+    EXPECT_EQ(b.socThermalZone, "cpu-thermal");
+}
+
+TEST_F(DeviceInfoTest, GpuBlockRefusesPathsOutsideSysAndDotDot) {
+    put(deviceJson(), R"({"gpu": {"devfreq": "/proc/devfreq", "load": "/sys/class/../../etc/passwd"}})");
+    GpuBlock b;
+    ASSERT_TRUE(nanolinux::deviceinfo::readGpuBlock(deviceJson(), &b));
+    EXPECT_EQ(b.devfreq, "");
+    EXPECT_EQ(b.load, "");
+    put(deviceJson(), R"({"gpu": {"devfreq": "fde60000.gpu"}})");
+    ASSERT_TRUE(nanolinux::deviceinfo::readGpuBlock(deviceJson(), &b));
+    EXPECT_EQ(b.devfreq, "");
+}
+
+TEST_F(DeviceInfoTest, NoFileNoJsonOrNoBlockGivesAnEmptyBlock) {
+    GpuBlock b;
+    b.devfreq = "left over";
+    EXPECT_FALSE(nanolinux::deviceinfo::readGpuBlock(dir_ / "missing.json", &b));
+    EXPECT_EQ(b.devfreq, "");
+    put(deviceJson(), "{ not json");
+    EXPECT_FALSE(nanolinux::deviceinfo::readGpuBlock(deviceJson(), &b));
+    put(deviceJson(), R"({"id": "x", "gpu": "fde60000"})");
+    EXPECT_FALSE(nanolinux::deviceinfo::readGpuBlock(deviceJson(), &b));
+    put(deviceJson(), R"({"id": "x"})");
+    EXPECT_FALSE(nanolinux::deviceinfo::readGpuBlock(deviceJson(), &b));
+}
+
+TEST_F(DeviceInfoTest, TheBlocksNodesAreRead) {
+    addRk3566Gpu();
+    addZone(0, "soc-thermal", "45500");
+    addZone(1, "gpu-thermal", "51000");
+    const Nodes n = nodesFor(R"({"gpu": {"devfreq": "/sys/class/devfreq/fde60000.gpu",
+        "thermal_zone": "gpu-thermal", "soc_thermal_zone": "soc-thermal"}})");
+    EXPECT_EQ(n.devfreqDir, devfreq("fde60000.gpu"));
+    EXPECT_EQ(n.hwMaxHz, 800000000LL);   // the highest OPP, not max_freq
+    EXPECT_EQ(n.loadFile, devfreq("fde60000.gpu/load"));
+    EXPECT_EQ(n.socTemp, zone(0) + "/temp");
+    EXPECT_EQ(n.gpuTemp, zone(1) + "/temp");
+    const GpuReading g = nanolinux::deviceinfo::readGpu(n);
+    EXPECT_EQ(g.curHz, 400000000LL);
+    EXPECT_EQ(g.hwMaxHz, 800000000LL);
+    EXPECT_EQ(g.loadPct, 45);
+    EXPECT_EQ(nanolinux::deviceinfo::readTempC(n.socTemp), 45);
+    EXPECT_EQ(nanolinux::deviceinfo::readTempC(n.gpuTemp), 51);
+}
+
+TEST_F(DeviceInfoTest, NodesAreFoundByNameWithoutABlock) {
+    // H700-like: devfreq for the memory and the GPU, zones out of order, cpu-thermal for the SoC.
+    put(devfreq("dmc/cur_freq"), "792000000\n");
+    put(devfreq("1800000.gpu/cur_freq"), "432000000\n");
+    put(devfreq("1800000.gpu/max_freq"), "648000000\n");
+    addZone(10, "gpu-thermal", "48000");
+    addZone(2, "cpu-thermal", "52000");
+    addZone(1, "ddr-thermal", "40000");
+    const Nodes n = nodesFor(R"({"id": "x"})");
+    EXPECT_EQ(n.devfreqDir, devfreq("1800000.gpu"));
+    EXPECT_EQ(n.hwMaxHz, 648000000LL);   // no available_frequencies: max_freq
+    EXPECT_EQ(n.loadFile, "");           // mainline devfreq: no load attribute
+    EXPECT_EQ(n.socTemp, zone(2) + "/temp");
+    EXPECT_EQ(n.gpuTemp, zone(10) + "/temp");
+    const GpuReading g = nanolinux::deviceinfo::readGpu(n);
+    EXPECT_EQ(g.curHz, 432000000LL);
+    EXPECT_EQ(g.loadPct, -1);   // not read: the gauge keeps what it showed
+}
+
+TEST_F(DeviceInfoTest, ADevfreqNamingTheGpuIsTakenWhenNoneEndsInDotGpu) {
+    put(devfreq("dmc/cur_freq"), "1\n");
+    put(devfreq("mali0/cur_freq"), "2\n");
+    EXPECT_EQ(nodesFor("{}").devfreqDir, devfreq("mali0"));
+}
+
+TEST_F(DeviceInfoTest, SocZonesAreTriedInTheListsOrder) {
+    addZone(0, "cpu-thermal", "60000");
+    addZone(3, "soc-thermal", "50000");   // soc-thermal comes first in kSocZoneTypes
+    EXPECT_EQ(nodesFor("{}").socTemp, zone(3) + "/temp");
+}
+
+TEST_F(DeviceInfoTest, ABlockZoneTypeWinsAndAMissingOneFallsBack) {
+    addZone(0, "gpu-thermal", "40000");
+    addZone(1, "ve-thermal", "41000");
+    EXPECT_EQ(nodesFor(R"({"gpu": {"thermal_zone": "ve-thermal"}})").gpuTemp, zone(1) + "/temp");
+    EXPECT_EQ(nodesFor(R"({"gpu": {"thermal_zone": "no-such-thermal"}})").gpuTemp, zone(0) + "/temp");
+}
+
+TEST_F(DeviceInfoTest, ABlockDevfreqThatIsNotThereFallsBackToTheName) {
+    put(devfreq("fde60000.gpu/cur_freq"), "300000000\n");
+    const Nodes n = nodesFor(R"({"gpu": {"devfreq": "/sys/class/devfreq/ff9a0000.gpu"}})");
+    EXPECT_EQ(n.devfreqDir, devfreq("fde60000.gpu"));
+}
+
+TEST_F(DeviceInfoTest, TheBlocksLoadFileIsReadAndClamped) {
+    put(devfreq("fde60000.gpu/cur_freq"), "300000000\n");
+    put(root() + "/sys/kernel/gpu/gpu_busy", "130\n");
+    const Nodes n = nodesFor(R"({"gpu": {"load": "/sys/kernel/gpu/gpu_busy"}})");
+    EXPECT_EQ(n.loadFile, root() + "/sys/kernel/gpu/gpu_busy");
+    EXPECT_EQ(nanolinux::deviceinfo::readGpu(n).loadPct, 100);
+    put(root() + "/sys/kernel/gpu/gpu_busy", "-4\n");
+    EXPECT_EQ(nanolinux::deviceinfo::readGpu(n).loadPct, 0);
+}
+
+TEST_F(DeviceInfoTest, NothingThereReadsAsNotRead) {
+    const Nodes n = nodesFor("{}");
+    EXPECT_EQ(n.devfreqDir, "");
+    EXPECT_EQ(n.hwMaxHz, 0LL);
+    const GpuReading g = nanolinux::deviceinfo::readGpu(n);
+    EXPECT_EQ(g.curHz, 0LL);
+    EXPECT_EQ(g.hwMaxHz, 0LL);
+    EXPECT_EQ(g.loadPct, -1);
+    EXPECT_EQ(nanolinux::deviceinfo::readTempC(n.socTemp), 0);
+    EXPECT_EQ(nanolinux::deviceinfo::readTempC(n.gpuTemp), 0);
+    EXPECT_EQ(nanolinux::deviceinfo::readTempC(""), 0);
+}
+
+TEST_F(DeviceInfoTest, TheBatteryIsPowersSupplyWithItsVoltageAndCurrent) {
+    put(supply("ac/type"), "Mains\n");
+    put(supply("ac/online"), "0\n");
+    put(supply("rk817-battery/type"), "Battery\n");
+    put(supply("rk817-battery/capacity"), "76\n");
+    put(supply("rk817-battery/status"), "Charging\n");
+    put(supply("rk817-battery/voltage_now"), "3912000\n");
+    put(supply("rk817-battery/current_now"), "-512000\n");
+    BatteryReading b = nanolinux::deviceinfo::readBattery(root());
+    EXPECT_EQ(b.percent, 76);
+    EXPECT_TRUE(b.statusKnown);
+    EXPECT_TRUE(b.charging);
+    EXPECT_EQ(b.microvolts, 3912000LL);
+    EXPECT_EQ(b.microamps, -512000LL);
+    put(supply("rk817-battery/status"), "Discharging\n");
+    EXPECT_FALSE(nanolinux::deviceinfo::readBattery(root()).charging);
+}
+
+TEST_F(DeviceInfoTest, ABatteryWithoutStatusChargesWhenAChargerIsOnline) {
+    put(supply("usb/type"), "USB\n");
+    put(supply("usb/online"), "1\n");
+    put(supply("BAT0/type"), "Battery\n");
+    put(supply("BAT0/capacity"), "50\n");
+    const BatteryReading b = nanolinux::deviceinfo::readBattery(root());
+    EXPECT_TRUE(b.statusKnown);
+    EXPECT_TRUE(b.charging);
+    EXPECT_EQ(b.microvolts, 0LL);   // no voltage_now
+    EXPECT_EQ(b.microamps, 0LL);
+}
+
+TEST_F(DeviceInfoTest, NoBatteryReadsAsNotRead) {
+    put(supply("usb/type"), "USB\n");
+    const BatteryReading b = nanolinux::deviceinfo::readBattery(root());
+    EXPECT_EQ(b.percent, -1);
+    EXPECT_FALSE(b.statusKnown);
+}
+
+TEST_F(DeviceInfoTest, TheOsLineLeavesOutWhatIsNotKnown) {
+    EXPECT_EQ(nanolinux::deviceinfo::osLine("0.1.0", "6.6.30"), "Thimsy Base 0.1.0, Linux 6.6.30");
+    EXPECT_EQ(nanolinux::deviceinfo::osLine("", "6.6.30"), "Thimsy Base, Linux 6.6.30");
+    EXPECT_EQ(nanolinux::deviceinfo::osLine("0.1.0", ""), "Thimsy Base 0.1.0");
+    EXPECT_EQ(nanolinux::deviceinfo::osLine("", ""), "Thimsy Base");
+}
+
+TEST_F(DeviceInfoTest, SystemLinesComeFromTheImagesProperties) {
+    ASSERT_EQ(property_set("ro.thimsy.build.version", "0.1.0-alpha1"), 0);   // 20-build-props.sh
+    ASSERT_EQ(property_set("ro.thimsy.build.date", "2026-12-07T12:00:00Z"), 0);
+    ASSERT_EQ(property_set("ro.thimsy.kernel", "6.6.30-thimsy"), 0);          // thimsy-prop boot
+    ASSERT_EQ(property_set("ro.thimsy.serial", "a1b2c3d4e5f60708"), 0);
+    ASSERT_EQ(property_set("ro.serialno", "android-only"), 0);   // Android's names are not read
+    const SystemLines s = nanolinux::deviceinfo::systemLines();
+    EXPECT_STREQ(s.osHeading, "Version");
+    EXPECT_EQ(s.osLine, "Thimsy Base 0.1.0-alpha1, Linux 6.6.30-thimsy");
+    EXPECT_EQ(s.buildDate, "2026-12-07T12:00:00Z");
+    EXPECT_EQ(s.serial, "a1b2c3d4e5f60708");
+    EXPECT_EQ(s.securityPatch, "");
+}
+
+TEST_F(DeviceInfoTest, StoragePlacesAreTheDataPartitionAndAMountedGamesDrive) {
+    const std::string data = dir_ / "storage";
+    mkdirs(data + "/9602-C755");
+    std::vector<StoragePlace> p = nanolinux::deviceinfo::storagePlaces(data, "");
+    ASSERT_EQ(p.size(), 1u);
+    EXPECT_STREQ(p[0].heading, "System Storage");
+    EXPECT_EQ(p[0].path, data);
+    // A drive that is out leaves its folder on the data partition: the same filesystem, left out.
+    EXPECT_EQ(nanolinux::deviceinfo::storagePlaces(data, data + "/9602-C755").size(), 1u);
+    EXPECT_EQ(nanolinux::deviceinfo::storagePlaces(data, data).size(), 1u);
+    EXPECT_EQ(nanolinux::deviceinfo::storagePlaces(data, dir_ / "missing").size(), 1u);
+    // A mount of its own (procfs stands in for the drive: another filesystem than the scratch folder).
+    p = nanolinux::deviceinfo::storagePlaces(data, "/proc");
+    ASSERT_EQ(p.size(), 2u);
+    EXPECT_STREQ(p[1].heading, "Games");
+    EXPECT_EQ(p[1].path, "/proc");
+}

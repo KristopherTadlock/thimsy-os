@@ -361,6 +361,8 @@
     "nano:NanoMenuShaders.h",
     "nano:NanoMenuStrings.h",
     "nano:NanoMenuUtils.h",
+    "nano:NanoPlatform.h",
+    "nano:platform/seams/DeviceInfo.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/sys/system_properties.h",
     "shim:compat/include/utils/Log.h"
@@ -1306,6 +1308,7 @@
     "nano:NanoMenuShaders.h",
     "nano:NanoPlatform.h",
     "nano:NanoSysInfo.h",
+    "nano:platform/seams/DeviceInfo.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
    ]
@@ -1993,6 +1996,12 @@
     "nano:NanoPlatform.h"
    ]
   },
+  "platform/firmware/DeviceInfo.cpp": {
+   "includes": [
+    "nano:platform/seams/DeviceInfo.h",
+    "shim:compat/include/cutils/properties.h"
+   ]
+  },
   "platform/firmware/Display.cpp": {
    "includes": [
     "lib:libdrm:drm.h",
@@ -2165,6 +2174,11 @@
   "platform/firmware/Volumes.h": {
    "includes": [
     "nano:NanoPlatform.h"
+   ]
+  },
+  "platform/host/DeviceInfo.cpp": {
+   "includes": [
+    "nano:platform/seams/DeviceInfo.h"
    ]
   },
   "platform/host/DrmHost.cpp": {
@@ -2446,6 +2460,21 @@
     "optional:controlkeys.d/powerlong.inc",
     "optional:controlkeys.d/setup.inc",
     "optional:controlkeys.d/sys.inc"
+   ]
+  },
+  "platform/linux/DeviceInfo.cpp": {
+   "includes": [
+    "libthimsy:thimsy/json.h",
+    "nano:NanoPlatform.h",
+    "nano:platform/linux/DeviceInfo.h",
+    "nano:platform/linux/Power.h",
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/log/log.h"
+   ]
+  },
+  "platform/linux/DeviceInfo.h": {
+   "includes": [
+    "nano:platform/seams/DeviceInfo.h"
    ]
   },
   "platform/linux/Emulators.cpp": {
@@ -2796,6 +2825,13 @@
   "platform/linux/tests/controlkeys_test.cpp": {
    "includes": [
     "missing:ControlKeys.h",
+    "missing:compat_test_util.h",
+    "shim:compat/include/cutils/properties.h"
+   ]
+  },
+  "platform/linux/tests/deviceinfo_test.cpp": {
+   "includes": [
+    "missing:DeviceInfo.h",
     "missing:compat_test_util.h",
     "shim:compat/include/cutils/properties.h"
    ]
@@ -6379,6 +6415,12 @@
    ],
    "needs": {}
   },
+  "platform/firmware/DeviceInfo.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {}
+  },
   "platform/firmware/Display.cpp": {
    "modules": [
     "gammaos-nano"
@@ -7344,6 +7386,7 @@
    "platform/firmware/Audio.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Boot.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Capabilities.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/DeviceInfo.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Display.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Emulators.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/ExternalPads.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
