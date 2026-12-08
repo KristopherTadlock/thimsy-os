@@ -124,8 +124,11 @@ class TestAsoundConf(unittest.TestCase):
 
     def test_the_session_gives_nano_the_card_and_nano_opens_default(self) -> None:
         session = (LINUX / "src/thimsy-session/src/Session.cpp").read_text(encoding="utf-8")
-        # The built-in card, or the HDMI card by External Display > Audio Output (core/AudioRoute.h).
-        self.assertIn('"ALSA_CARD=" + chooseAudioCard()', session)
+        # The built-in card, or the HDMI card by External Display > Audio Output (core/AudioRoute.h),
+        # set in Nano's environment before the modules' contributions (CU-REG-SESSION-9).
+        self.assertIn("const std::string card = chooseAudioCard();", session)
+        self.assertIn('env.set("ALSA_CARD", card);', session)
+        self.assertIn("s.env = nanoEnvironment();", session)
         alsa = (NANO / "platform/linux/AudioAlsa.cpp").read_text(encoding="utf-8")
         self.assertIn('kDevice = "default"', alsa)
 
