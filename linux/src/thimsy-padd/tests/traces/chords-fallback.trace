@@ -1,0 +1,50 @@
+# A device with no function button, whose Menu key sends KEY_BACK (HOTKEYS.md, "Devices without a
+# function or Back button"; the test device fallback-device.json): Back doubles as the function
+# button. Tapped (under 1 s) it is Back, sent on the release; held 1 to 3 s the Quick Menu; Back + a
+# button the function button's chords (R1 save state, Select the shader, Start Applications); held
+# 3 s on its own the hold to quit. Toolbox's "%s Button Opens Quick Menu" off makes it plain Back
+# again: a tap is Back, a long press closes the game.
+device fallback-device.json
+set sys.thimsy.overlay.path=a
+node event2 name="gpio-keys" bus=0x19
+caps event2 keys BTN_SOUTH BTN_EAST BTN_TR BTN_SELECT BTN_START
+node event3 name="gpio-keys-menu" bus=0x19
+caps event3 keys KEY_BACK
+200 game 1
+300 event3 EV_KEY KEY_BACK 1
+300 event3 EV_SYN SYN_REPORT 0
+500 event3 EV_KEY KEY_BACK 0
+500 event3 EV_SYN SYN_REPORT 0
+1000 event3 EV_KEY KEY_BACK 1
+1000 event3 EV_SYN SYN_REPORT 0
+2500 event3 EV_KEY KEY_BACK 0
+2500 event3 EV_SYN SYN_REPORT 0
+3000 event3 EV_KEY KEY_BACK 1
+3000 event3 EV_SYN SYN_REPORT 0
+3100 event2 EV_KEY BTN_TR 1
+3100 event2 EV_SYN SYN_REPORT 0
+3150 event2 EV_KEY BTN_TR 0
+3150 event2 EV_SYN SYN_REPORT 0
+3200 event2 EV_KEY BTN_SELECT 1
+3200 event2 EV_SYN SYN_REPORT 0
+3250 event2 EV_KEY BTN_SELECT 0
+3250 event2 EV_SYN SYN_REPORT 0
+3300 event2 EV_KEY BTN_START 1
+3300 event2 EV_SYN SYN_REPORT 0
+3350 event2 EV_KEY BTN_START 0
+3350 event2 EV_SYN SYN_REPORT 0
+3400 event3 EV_KEY KEY_BACK 0
+3400 event3 EV_SYN SYN_REPORT 0
+4000 event3 EV_KEY KEY_BACK 1
+4000 event3 EV_SYN SYN_REPORT 0
+7100 event3 EV_KEY KEY_BACK 0
+7100 event3 EV_SYN SYN_REPORT 0
+7200 set persist.gammaos.nano.mode_quick_settings=0
+7300 event3 EV_KEY KEY_BACK 1
+7300 event3 EV_SYN SYN_REPORT 0
+7400 event3 EV_KEY KEY_BACK 0
+7400 event3 EV_SYN SYN_REPORT 0
+7500 event3 EV_KEY KEY_BACK 1
+7500 event3 EV_SYN SYN_REPORT 0
+8200 event3 EV_KEY KEY_BACK 0
+8200 event3 EV_SYN SYN_REPORT 0

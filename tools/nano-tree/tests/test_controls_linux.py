@@ -51,10 +51,15 @@ ABXY_H = os.path.join(NANO, "NanoAbxy.h")
 # each with why. None today: every controls key padd reads is a setting Linux supports.
 DELIBERATELY_UNSUPPORTED: dict = {}
 CONTROLS_PREFIXES = ("persist.gammaos.hotkeys.", "persist.gammaos.gamepad.", "sys.gammaos.bindings.")
+# Settings padd reads outside those prefixes, each with why: Toolbox's "%s Button Opens Quick Menu"
+# gives the function button to games; PhoneWindowManager reads it on Android, padd's hotkey layer on
+# Linux (PADD-CHORDS, S-9, padd_settings.d/chords.inc).
+CONTROLS_KEYS = {"persist.gammaos.nano.mode_quick_settings": "the function button's Toolbox switch (S-9)"}
 # The keys padd writes for Nano's overlay and the session are Android's (and the session's) own names,
 # which Nano's control-key table (platform/linux/ControlKeys.cpp, from tools/nano-tree/control-keys.json)
 # lists as data: they are not copies of padd's contract.
-NANOS_OWN = {"kSummonKey", "kShowOverlayKey", "kButtonMapDeviceKey", "kSessionRequestKey"}
+# kGamePidKey (padd_settings.d/chords.inc) is the session's own key, which Nano's Launcher writes.
+NANOS_OWN = {"kSummonKey", "kShowOverlayKey", "kButtonMapDeviceKey", "kSessionRequestKey", "kGamePidKey"}
 
 
 def read(path):
@@ -184,7 +189,8 @@ class ControlsContract(unittest.TestCase):
         self.assertEqual(self.consts["kSdlMappingPath"],
                          self.consts["kInputDir"] + "/" + self.consts["kSdlMappingFile"])
         self.assertGreaterEqual(len(self.tables["kPaddSettings"]), 10)
-        self.assertTrue(all(k.startswith(CONTROLS_PREFIXES) for k in self.tables["kPaddSettings"]))
+        self.assertTrue(all(k.startswith(CONTROLS_PREFIXES) or k in CONTROLS_KEYS
+                            for k in self.tables["kPaddSettings"]))
 
     def test_phys_prefix(self):
         prefix = self.consts["kPhysPrefix"]

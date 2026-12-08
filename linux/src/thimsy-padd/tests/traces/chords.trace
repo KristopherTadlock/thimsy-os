@@ -5,6 +5,9 @@
 device ../../../../board/rk3566/devices/anbernic-rg-arc-d.json
 # Merge Controllers off (it is on by default, OA-77), so the external pad keeps a mirror of its own.
 set persist.gammaos.gamepad.merge_external=0
+# Nano's menu reaches the game (sys.thimsy.overlay.path, overlay.md 4.5): the summons below open it.
+# Without it the tap asks for the game's own menu instead (chords-nostage.trace).
+set sys.thimsy.overlay.path=a
 node event2 name="gpio-keys-control" phys="gpio-keys/input0" bus=0x19
 caps event2 keys BTN_SOUTH BTN_EAST BTN_C BTN_NORTH BTN_WEST BTN_Z BTN_TL BTN_TR BTN_TL2 BTN_TR2 BTN_SELECT BTN_START BTN_DPAD_UP BTN_DPAD_DOWN BTN_DPAD_LEFT BTN_DPAD_RIGHT
 node event3 name="adc-keys-home" phys="adc-keys/input0" bus=0x19
@@ -115,6 +118,27 @@ caps event7 abs ABS_HAT0Y -1 1
 20100 event3 EV_KEY BTN_BACK 0
 20100 event3 EV_SYN SYN_REPORT 0
 20200 intercept 0
+# Function + Select: the global shader on, then off (persist.gammaos.shader.enable; the type is
+# kept), Select kept from the game; with the menu shown too, where it is the one chord padd acts
+# on (C-9a). The function button's state goes out on each change (sys.thimsy.padd.fn, C-9b).
+20210 event3 EV_KEY BTN_BACK 1
+20210 event3 EV_SYN SYN_REPORT 0
+20220 event2 EV_KEY BTN_SELECT 1
+20220 event2 EV_SYN SYN_REPORT 0
+20230 event2 EV_KEY BTN_SELECT 0
+20230 event2 EV_SYN SYN_REPORT 0
+20240 event3 EV_KEY BTN_BACK 0
+20240 event3 EV_SYN SYN_REPORT 0
+20250 intercept 1
+20260 event3 EV_KEY BTN_BACK 1
+20260 event3 EV_SYN SYN_REPORT 0
+20270 event2 EV_KEY BTN_SELECT 1
+20270 event2 EV_SYN SYN_REPORT 0
+20280 event2 EV_KEY BTN_SELECT 0
+20280 event2 EV_SYN SYN_REPORT 0
+20290 event3 EV_KEY BTN_BACK 0
+20290 event3 EV_SYN SYN_REPORT 0
+20295 intercept 0
 # Back on the home: the function button reaches Nano again.
 20300 game 0
 20400 event3 EV_KEY BTN_BACK 1

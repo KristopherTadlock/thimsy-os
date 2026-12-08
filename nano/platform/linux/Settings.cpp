@@ -48,7 +48,8 @@ using nanoplat::SettingSource;
 // reader is Nano itself (docs/linux/audit-2026-11-26/inv_props.md class 1a, checked against each
 // key's readers). Sorted by strcmp, for the binary search (settings_test checks it). Left out on
 // purpose, though named like Nano's: persist.gammaos.nano.orientation and orient_mode
-// (WindowManager), ctrl_screen (inputflinger), mode_quick_settings (PhoneWindowManager),
+// (WindowManager), ctrl_screen (inputflinger), mode_quick_settings (PhoneWindowManager on
+// Android; on Linux thimsy-padd's, so it is in kPaddSettings: PADD-CHORDS S-9),
 // display.reading and display.cal_r/g/b (LiveDisplay, through the framework bridge),
 // display.saturation (Android's colour matrix), screencal.* (the RK356x display controller,
 // baseparameter and the Rockchip composer), browser_pkg (an Android app), emu_sd (moves Android

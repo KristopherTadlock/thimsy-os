@@ -1,0 +1,22 @@
+{
+  "id": "test-fallback",
+  "comment": "A test device with no function button, whose Menu key sends KEY_BACK (TrimUI Brick-like; HOTKEYS.md, Devices without a function or Back button): Back doubles as the function button (PADD-CHORDS, chords-fallback.trace). Only the pad section is here.",
+  "pad": {
+    "producer": "padd",
+    "sources": [
+      {"id": "keys", "role": "buttons", "match": {"name": "gpio-keys"}},
+      {"id": "menu", "role": "buttons", "match": {"name": "gpio-keys-menu"}}
+    ],
+    "buttons": [
+      {"source": "keys", "code": "BTN_SOUTH", "to": "BTN_SOUTH", "label": "A"},
+      {"source": "keys", "code": "BTN_EAST", "to": "BTN_EAST", "label": "B"},
+      {"source": "keys", "code": "BTN_TR", "to": "BTN_TR", "label": "R1"},
+      {"source": "keys", "code": "BTN_SELECT", "to": "BTN_SELECT", "label": "Select"},
+      {"source": "keys", "code": "BTN_START", "to": "BTN_START", "label": "Start"},
+      {"source": "menu", "code": "KEY_BACK", "to": "KEY_BACK", "label": "Menu"}
+    ],
+    "face_buttons": 4,
+    "face_layout": "xbox",
+    "hotkey": {"back": "KEY_BACK", "fallback": "back"}
+  }
+}

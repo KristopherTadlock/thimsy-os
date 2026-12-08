@@ -16,6 +16,8 @@
 //   combo_other_buttons  the pad buttons (Android keycodes) whose being held keeps the combo from
 //                      arming: each held, then the combo pressed
 //   chords            the rules Android keeps in ThimsyHotkeyController, by position
+//   back_release      Back let go after held (devkeys::backRelease, which padd writes again as
+//                     core/Chords.h's backRelease): the rule itself, and Back through the layer
 // And Merge Controllers, player numbers and the External Controllers sub-section's reassignments:
 // nano/test/fixtures/players/cases.json through the Router;
 // and the drivers' code families (OA-76 Q10): nano/test/fixtures/padcodes/drivers.json through the
@@ -79,6 +81,10 @@ std::string fmt(const ChordAction& a) {
         case ChordAction::Kind::Hotkey: return "hotkey " + a.hotkey;
         case ChordAction::Kind::Quit: return "quit";
         case ChordAction::Kind::Emergency: return "emergency";
+        case ChordAction::Kind::Shader: return "shader";
+        case ChordAction::Kind::Back: return "back";
+        case ChordAction::Kind::Function: return "fn";
+        case ChordAction::Kind::Menu: return "menu";
     }
     return "?";
 }
@@ -367,6 +373,7 @@ TEST(SharedCases, Chords) {
         value("rewind", thimsy::padd::kHotkeyRewindKey);
         value("quit", thimsy::padd::kHotkeyQuitKey);
         value("buttonmap", thimsy::padd::kHotkeyButtonMapKey);
+        p[thimsy::padd::kOverlayPathKey] = "a";  // Android's world: Nano's menu over every game
         auto prop = [&](const std::string& k) {
             auto it = p.find(k);
             return it == p.end() ? std::string() : it->second;
@@ -386,12 +393,64 @@ TEST(SharedCases, Chords) {
             chords.keys(kPad, {{static_cast<uint16_t>(code), st["down"].asBool()}}, t * kMs, &out);
         }
         std::vector<std::string> got, want;
-        for (const ChordAction& a : out) got.push_back(fmt(a));
+        for (const ChordAction& a : out) {
+            if (a.kind != ChordAction::Kind::Function) got.push_back(fmt(a));  // padd's own output
+        }
         for (const Value& w : c["want"].elements()) want.push_back(w.asString());
         EXPECT_EQ(got, want);
         ++run;
     }
     EXPECT_GE(run, 20);
+}
+
+// Back's release: the rule padd writes again from HOTKEYS.md (core/Chords.h's backRelease, since
+// devkeys::backRelease is defined beside the device table's reader), held to every case; then Back
+// through the layer. Where Back doubles as the function button (fallback "back") it is the function
+// button with its own tap: back is a Back sent, quick_menu a summon 1. A plain Back has the
+// long-press exit at kLongBackMs, which runs first in a longer hold (PhoneWindowManager's long press
+// comes first there too): those cases are counted, not run through the layer.
+TEST(SharedCases, BackRelease) {
+    auto name = [](BackRelease r) {
+        return r == BackRelease::Back ? "back" : r == BackRelease::QuickMenu ? "quick_menu" : "nothing";
+    };
+    int rule = 0, layer = 0, longPress = 0;
+    for (const Value& c : cases()["back_release"].elements()) {
+        const bool shared = c["shared"].asBool();
+        const bool used = c["used"].asBool();
+        const int64_t held = c["held"].asInt();
+        SCOPED_TRACE("shared " + std::to_string(shared) + " used " + std::to_string(used) + " held " +
+                     std::to_string(held));
+        EXPECT_EQ(name(backRelease(shared, used, static_cast<long>(held))), c["want"].asString());
+        ++rule;
+        if (!shared && !used && held >= kLongBackMs) {
+            ++longPress;
+            continue;
+        }
+        ChordConfig cfg = withFunction();
+        cfg.back = KEY_BACK;
+        if (shared) {
+            cfg.hotkey = -1;
+            cfg.backFallback = true;
+        }
+        Chords chords(cfg);
+        chords.setGameRunning(true);
+        std::vector<ChordAction> out;
+        const int64_t t0 = 1000;
+        chords.keys(kPad, {{KEY_BACK, true}}, t0 * kMs, &out);
+        if (used) {
+            chords.keys(kPad, {{BTN_NORTH, true}}, (t0 + 1) * kMs, &out);
+            chords.keys(kPad, {{BTN_NORTH, false}}, (t0 + 2) * kMs, &out);
+        }
+        chords.keys(kPad, {{KEY_BACK, false}}, (t0 + held) * kMs, &out);
+        std::string got = "nothing";
+        if (has(out, ChordAction::Kind::Back)) got = "back";
+        else if (has(out, ChordAction::Kind::Summon, 1)) got = "quick_menu";
+        EXPECT_EQ(got, c["want"].asString());
+        ++layer;
+    }
+    EXPECT_GE(rule, 10);
+    EXPECT_GE(layer, 8);
+    EXPECT_GE(longPress, 1);
 }
 
 // ---- players and Merge Controllers: nano/test/fixtures/players/cases.json ----

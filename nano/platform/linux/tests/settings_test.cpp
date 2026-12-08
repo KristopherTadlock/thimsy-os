@@ -220,7 +220,7 @@ TEST_F(LinuxSettingsTest, KeysAnotherAndroidProcessActsOnAreUnsupported) {
         "persist.gammaos.nano.display.saturation",   // Android's colour matrix (cmd color_display)
         "persist.gammaos.nano.display.reading",      // LiveDisplay, through the framework bridge
         "persist.gammaos.nano.screencal.top.red",    // the RK356x display controller and composer
-        "persist.gammaos.nano.mode_quick_settings",  // PhoneWindowManager
+
         "persist.gammaos.shader.enable",             // SurfaceFlinger's filters (Linux's runner is not
                                                      // shipped here: GlobalShaderKeysOnceShipped)
         "persist.gammaos.rotate.enabled",            // WindowManager
@@ -336,6 +336,12 @@ TEST_F(LinuxSettingsTest, ControlsSettingsAreThimsyPadds) {
         EXPECT_EQ(prop(key), "1") << key;
         EXPECT_EQ(settings->read(SettingSource::kProp, key, "def"), "1") << key;
     }
+    // Toolbox's "%s Button Opens Quick Menu": PhoneWindowManager's on Android, padd's hotkey layer on
+    // Linux (PADD-CHORDS, S-9), so the row shows and its write reaches padd.
+    const char* fnKey = "persist.gammaos.nano.mode_quick_settings";
+    EXPECT_TRUE(settings->supports(SettingSource::kProp, fnKey));
+    EXPECT_TRUE(settings->write(SettingSource::kProp, fnKey, "0"));
+    EXPECT_EQ(prop(fnKey), "0");
     // Universal Hotkeys is persist.gammaos.hotkeys.enable (HOTKEYS.md); ".enabled" is no key at all.
     EXPECT_FALSE(settings->supports(SettingSource::kProp, "persist.gammaos.hotkeys.enabled"));
     EXPECT_FALSE(settings->supports(SettingSource::kSystem, "persist.gammaos.gamepad.abxy_swap"));
@@ -350,9 +356,11 @@ TEST(LinuxSettingsTable, PaddsTableIsSortedAndControls) {
         if (i > 0) {
             EXPECT_LT(strcmp(keys[i - 1].c_str(), keys[i].c_str()), 0) << keys[i];
         }
+        // The controls keys, and the function button's Toolbox switch (PADD-CHORDS, S-9).
         const bool controls = keys[i].rfind("persist.gammaos.gamepad.", 0) == 0 ||
                               keys[i].rfind("persist.gammaos.hotkeys.", 0) == 0 ||
-                              keys[i] == "sys.gammaos.bindings.enabled";
+                              keys[i] == "sys.gammaos.bindings.enabled" ||
+                              keys[i] == "persist.gammaos.nano.mode_quick_settings";
         EXPECT_TRUE(controls) << keys[i];
     }
 }

@@ -1,0 +1,56 @@
+# Back on a device that has one (controls.md P-31; HOTKEYS.md "Back acts when it is let go"), next to
+# its function button. No Linux v1 device has Back, so this is a test device (back-device.json): its
+# Back key rides on Thimsy Gamepad (KEY_BACK, pad.hotkey.back), so the hotkey layer hears it. Over a
+# game it is kept until it is let go: a tap reaches the game then, as a press and release; a long press
+# (500 ms) closes the game and its release sends nothing; another key, or the function button held,
+# makes it send nothing. With the menu shown it is the menu's, and held 10 s it gives the pad back.
+device back-device.json
+set sys.thimsy.overlay.path=a
+node event2 name="gpio-keys" bus=0x19
+caps event2 keys BTN_SOUTH BTN_EAST BTN_TR BTN_SELECT BTN_START KEY_BACK
+node event3 name="adc-keys-home" bus=0x19
+caps event3 keys BTN_BACK
+# On the home Back reaches Nano at once.
+100 event2 EV_KEY KEY_BACK 1
+100 event2 EV_SYN SYN_REPORT 0
+150 event2 EV_KEY KEY_BACK 0
+150 event2 EV_SYN SYN_REPORT 0
+200 game 1
+# Tapped over a game: nothing on the press; its press and release on the release.
+300 event2 EV_KEY KEY_BACK 1
+300 event2 EV_SYN SYN_REPORT 0
+400 event2 EV_KEY KEY_BACK 0
+400 event2 EV_SYN SYN_REPORT 0
+# Held to the long press: the game is closed (quit-game until the stage's close); the release sends nothing.
+1000 event2 EV_KEY KEY_BACK 1
+1000 event2 EV_SYN SYN_REPORT 0
+1800 event2 EV_KEY KEY_BACK 0
+1800 event2 EV_SYN SYN_REPORT 0
+# Another key while it is held: that key is the game's, and Back sends nothing.
+2000 event2 EV_KEY KEY_BACK 1
+2000 event2 EV_SYN SYN_REPORT 0
+2100 event2 EV_KEY BTN_SOUTH 1
+2100 event2 EV_SYN SYN_REPORT 0
+2150 event2 EV_KEY BTN_SOUTH 0
+2150 event2 EV_SYN SYN_REPORT 0
+2200 event2 EV_KEY KEY_BACK 0
+2200 event2 EV_SYN SYN_REPORT 0
+# With the function button held it is a chord: nothing, and the button's release opens nothing.
+3000 event3 EV_KEY BTN_BACK 1
+3000 event3 EV_SYN SYN_REPORT 0
+3100 event2 EV_KEY KEY_BACK 1
+3100 event2 EV_SYN SYN_REPORT 0
+3200 event2 EV_KEY KEY_BACK 0
+3200 event2 EV_SYN SYN_REPORT 0
+3300 event3 EV_KEY BTN_BACK 0
+3300 event3 EV_SYN SYN_REPORT 0
+# Menu shown: Back is the menu's (Nano acts on its release); held 10 s it gives the pad back.
+4000 intercept 1
+4100 event2 EV_KEY KEY_BACK 1
+4100 event2 EV_SYN SYN_REPORT 0
+4200 event2 EV_KEY KEY_BACK 0
+4200 event2 EV_SYN SYN_REPORT 0
+5000 event2 EV_KEY KEY_BACK 1
+5000 event2 EV_SYN SYN_REPORT 0
+15100 event2 EV_KEY KEY_BACK 0
+15100 event2 EV_SYN SYN_REPORT 0

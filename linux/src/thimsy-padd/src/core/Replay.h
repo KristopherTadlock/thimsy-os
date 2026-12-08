@@ -62,7 +62,9 @@
 //                                       the writes nano/NanoPadLights.h gives for its leds line; only
 //                                       for a node with a leds line
 //   <ms> abandon LABEL                  a pad whose mirror could not be made is let go
-//   <ms> chord summon S|hotkey NAME|quit|emergency player N   what the hotkey layer did
+//   <ms> chord summon S|hotkey NAME|quit|emergency|shader|back|menu player N
+//                                       what the hotkey layer did (the function button's state
+//                                       shows as its set line alone)
 //   [<ms>] set KEY="VALUE"              a store write: the summon keys Nano's overlay reads, the
 //                                       quit request, intercept cleared, sys.thimsy.padd.player.<N>
 //                                       (no event node in a replay: "-"); a write to a watched key

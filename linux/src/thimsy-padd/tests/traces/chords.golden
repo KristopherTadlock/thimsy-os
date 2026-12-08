@@ -28,24 +28,36 @@ set sys.thimsy.padd.pads="0:2"
 110 pad EV_KEY BTN_MODE 0
 110 pad EV_SYN SYN_REPORT 0
 200 game on
+300 set sys.thimsy.padd.fn="1"
 400 chord summon 1 player 1
 400 set sys.gammaos.nano.qs_summon="1"
 400 set sys.gammaos.nano.show_overlay="1"
 400 tap summon 1 player 1 seq 1
+400 set sys.thimsy.padd.fn="0"
+500 set sys.thimsy.padd.fn="1"
 600 chord hotkey save_state player 1
+700 set sys.thimsy.padd.fn="0"
+800 set sys.thimsy.padd.fn="1"
 900 chord summon 2 player 2
 900 set sys.gammaos.nano.qs_summon="2"
 900 set sys.gammaos.nano.show_overlay="1"
 900 tap summon 2 player 2 seq 2
+1000 set sys.thimsy.padd.fn="0"
 1100 swap on
+1200 set sys.thimsy.padd.fn="1"
 1300 chord summon 3 player 1
 1300 set sys.gammaos.nano.bmap_dev="5448:0001::Thimsy Gamepad"
 1300 set sys.gammaos.nano.qs_summon="3"
 1300 set sys.gammaos.nano.show_overlay="1"
 1300 tap summon 3 player 1 seq 3
+1400 set sys.thimsy.padd.fn="0"
 1450 swap off
+1500 set sys.thimsy.padd.fn="1"
 4500 chord quit player 2
 4500 set sys.thimsy.session.request="quit-game"
+4600 set sys.thimsy.padd.fn="0"
+5000 set sys.thimsy.padd.fn="1"
+9000 set sys.thimsy.padd.fn="0"
 9100 pad EV_KEY BTN_START 1
 9100 pad EV_SYN SYN_REPORT 0
 9150 pad EV_KEY BTN_SELECT 1
@@ -68,10 +80,12 @@ set sys.thimsy.padd.pads="0:2"
 9570 pad EV_KEY BTN_START 0
 9570 pad EV_SYN SYN_REPORT 0
 9600 intercept on
+9700 set sys.thimsy.padd.fn="1"
 9800 chord summon 1 player 1
 9800 set sys.gammaos.nano.qs_summon="1"
 9800 set sys.gammaos.nano.show_overlay="1"
 9800 tap summon 1 player 1 seq 4
+9800 set sys.thimsy.padd.fn="0"
 9810 tap EV_MSC MSC_SERIAL 1
 9810 tap EV_KEY BTN_EAST 1
 9810 tap EV_SYN SYN_REPORT 0
@@ -80,9 +94,21 @@ set sys.thimsy.padd.pads="0:2"
 9820 tap EV_SYN SYN_REPORT 0
 9900 intercept off
 9950 intercept on
+10000 set sys.thimsy.padd.fn="1"
 20000 chord emergency player 1
 20000 set sys.thimsy.padd.intercept=""
+20100 set sys.thimsy.padd.fn="0"
 20200 intercept off
+20210 set sys.thimsy.padd.fn="1"
+20220 chord shader player 1
+20220 set persist.gammaos.shader.enable="1"
+20240 set sys.thimsy.padd.fn="0"
+20250 intercept on
+20260 set sys.thimsy.padd.fn="1"
+20270 chord shader player 1
+20270 set persist.gammaos.shader.enable="0"
+20290 set sys.thimsy.padd.fn="0"
+20295 intercept off
 20300 game off
 20400 pad EV_KEY BTN_MODE 1
 20400 pad EV_SYN SYN_REPORT 0

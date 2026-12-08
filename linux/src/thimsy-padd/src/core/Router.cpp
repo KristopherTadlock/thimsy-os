@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <string_view>
 #include <utility>
 
@@ -413,7 +414,7 @@ void Router::applySettings(int64_t nowNs) {
     const bool calibrating = calibratingFrom(get);
     motor_ = motorLevelFrom(get);
     chords_.setConfig(chordConfigFrom([this](const std::string& k) { return host_->get(k); }, spec_.hotkey,
-                                      stickClicks()));
+                                      stickClicks(), spec_.back, spec_.backFallback));
     chords_.setGameRunning(!host_->get(pp::kStagePidKey).empty());
     chords_.setMenuShown(on);
     if (on != intercept_) {
@@ -464,6 +465,9 @@ std::string Router::padIdentity(int player) const {
 }
 
 void Router::runActions() {
+    // The hotkey layer's state changes no key brought (a game started or ended, the menu opened, a
+    // pad went): the function button's state among them (Chords::tick).
+    chords_.tick(now_, &actions_);
     std::vector<ChordAction> acts;
     acts.swap(actions_);
     for (const ChordAction& a : acts) {
@@ -489,6 +493,34 @@ void Router::runActions() {
                 // The 10 s hold: the pad goes back to the game whatever the menu does (overlay.md 5.3).
                 host_->set(pp::kInterceptKey, "");
                 break;
+            case ChordAction::Kind::Shader:
+                // Function + Select: the global shader's switch, off the input thread on the device
+                // (RouterHost::toggleShader).
+                host_->toggleShader();
+                break;
+            case ChordAction::Kind::Back:
+                // Back let go on its own over a game (it acts on release): its press and release now,
+                // on Thimsy Gamepad, which carries the built-in pad's Back (core/PadSpec.h).
+                if (a.key >= 0) {
+                    const uint16_t code = static_cast<uint16_t>(a.key);
+                    host_->padEvents({OutEvent{Dev::Pad, EV_KEY, code, 1}, OutEvent{Dev::Pad, EV_SYN, SYN_REPORT, 0},
+                                      OutEvent{Dev::Pad, EV_KEY, code, 0}, OutEvent{Dev::Pad, EV_SYN, SYN_REPORT, 0}});
+                }
+                break;
+            case ChordAction::Kind::Function:
+                // The function button's state, for the session's function + Volume (C-9b).
+                host_->set(pp::kFnKey, a.down ? "1" : "0");
+                break;
+            case ChordAction::Kind::Menu: {
+                // No Nano menu over this game: the request for its own menu (overlay.md 4.5), one past
+                // the last request's number.
+                const std::string last = host_->get(pp::kActionKey);
+                long seq = 0;
+                const size_t colon = last.find(':');
+                if (colon != std::string::npos) seq = std::strtol(last.substr(0, colon).c_str(), nullptr, 10);
+                host_->set(pp::kActionKey, std::to_string(seq + 1) + ":menu");
+                break;
+            }
         }
     }
     host_->deadline(chords_.nextDeadlineNs());

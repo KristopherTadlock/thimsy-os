@@ -1,0 +1,45 @@
+bind event2 -> keys
+bind event3 -> home
+setup pad name="Thimsy Gamepad" bus=0x06 vendor=0x5448 product=0x0001 version=1
+setup pad phys="thimsy-padd/p1"
+setup pad keys KEY_BACK BTN_SOUTH BTN_EAST BTN_NORTH BTN_WEST BTN_TL BTN_TR BTN_TL2 BTN_TR2 BTN_SELECT BTN_START BTN_MODE BTN_THUMBL BTN_THUMBR
+setup pad abs ABS_X -32768 32767
+setup pad abs ABS_Y -32768 32767
+setup pad abs ABS_RX -32768 32767
+setup pad abs ABS_RY -32768 32767
+setup pad abs ABS_HAT0X -1 1
+setup pad abs ABS_HAT0Y -1 1
+setup pad msc MSC_SERIAL tag=2
+setup pad ff FF_RUMBLE FF_GAIN effects=16
+set sys.thimsy.padd.player.1="- 5448:0001 Thimsy Gamepad"
+100 pad EV_KEY KEY_BACK 1
+100 pad EV_SYN SYN_REPORT 0
+150 pad EV_KEY KEY_BACK 0
+150 pad EV_SYN SYN_REPORT 0
+200 game on
+400 chord back player 1
+400 pad EV_KEY KEY_BACK 1
+400 pad EV_SYN SYN_REPORT 0
+400 pad EV_KEY KEY_BACK 0
+400 pad EV_SYN SYN_REPORT 0
+1500 chord quit player 1
+1500 set sys.thimsy.session.request="quit-game"
+2100 pad EV_MSC MSC_SERIAL 2
+2100 pad EV_KEY BTN_SOUTH 1
+2100 pad EV_SYN SYN_REPORT 0
+2150 pad EV_MSC MSC_SERIAL 2
+2150 pad EV_KEY BTN_SOUTH 0
+2150 pad EV_SYN SYN_REPORT 0
+3000 set sys.thimsy.padd.fn="1"
+3300 set sys.thimsy.padd.fn="0"
+4000 intercept on
+4100 tap EV_KEY KEY_BACK 1
+4100 tap EV_SYN SYN_REPORT 0
+4200 tap EV_KEY KEY_BACK 0
+4200 tap EV_SYN SYN_REPORT 0
+5000 tap EV_KEY KEY_BACK 1
+5000 tap EV_SYN SYN_REPORT 0
+15000 chord emergency player 1
+15000 set sys.thimsy.padd.intercept=""
+15000 tap EV_KEY KEY_BACK 0
+15000 tap EV_SYN SYN_REPORT 0

@@ -116,6 +116,12 @@ struct PadSpec {
     int faceButtons = 0;
     std::string faceLayout;
     int hotkey = -1;  // a normalised code, or -1
+    // pad.hotkey.back: the built-in pad's Back button, the code the pad sends for it (-1: none). The
+    // button mapped to it rides on Thimsy Gamepad even when it is a KEY_* code (KEY_BACK), so the
+    // hotkey layer hears it (Merger's key hook covers the pad's keys) and can send it on release.
+    int back = -1;
+    // pad.hotkey.fallback "back": the device has no function button, and Back doubles as it.
+    bool backFallback = false;
     std::vector<uint16_t> quitCombo;
 
     int sourceIndex(std::string_view id) const;
