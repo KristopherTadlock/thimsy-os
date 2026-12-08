@@ -57,7 +57,7 @@ OA-66 A75 puts it in Linux v1. OA-68 (2026-11-30) makes it, and the button map o
 - **Blockers in the code today**, each with its step in `overlay.md` section 10:
   - Linux Nano exits after every launch (REV4-1, kept: the overlay is a separate process).
   - `main_linux` refuses `--overlay` (G9-17, to revise: accepted when the stage starts it).
-  - The overlay paths poll SurfaceFlinger against stubs (the new `nanoplat::OverlayLayer` seam, with a plane-hook implementation). *OVERLAY-SEAM (2026-12-08): the seam is written, uncompiled (`nano/platform/seams/OverlayLayer.h`): the overlay layer's creation, show, hide, opacity and frames go through it, Android's SurfaceFlinger calls moved verbatim to `nano/platform/firmware/OverlayLayerSf.cpp`; the Linux implementation reports the layer not available until OVERLAY-NANO (DECISIONS.md CU-OVERLAY-SEAM-1 to 7).*
+  - The overlay paths poll SurfaceFlinger against stubs (the new `nanoplat::OverlayLayer` seam, with a plane-hook implementation). *OVERLAY-SEAM (2026-12-08): the seam is written, uncompiled (`nano/platform/seams/OverlayLayer.h`): the overlay layer's creation, show, hide, crop, opacity and frames go through it (the RG DS focus ring and the parked banner too), Android's SurfaceFlinger calls moved verbatim to `nano/platform/firmware/OverlayLayerSf.cpp`; the Linux implementation reports the layer not available until OVERLAY-NANO (DECISIONS.md CU-OVERLAY-SEAM-1 to 10).*
   - `qs_summon` and `show_overlay` are refused (accepted in the overlay process).
   - `InputPolicy::silenceGamePad` is never called, and external pads are not grabbed during intercept (row Q-5).
   - No standalone launches yet (row Q-14).
