@@ -1,0 +1,7 @@
+# TODO(G10): the hashes are filled in at the first download, which is not
+# allowed now. With BR2_DOWNLOAD_FORCE_CHECK_HASHES the build refuses this
+# file until then, and linux/tools/lint_packages.py reports the package as
+# pending. The archive is the one Buildroot's git method makes from the tag;
+# take its file name from the download folder. One line per file:
+# sha256  <hash>  lzma-sdk-android-14.0.0_r1-git4.tar.gz
+# sha256  <hash>  NOTICE

@@ -1298,6 +1298,19 @@ Audit step 4's fetches and folder work as seams (`nano/platform/seams/Http.h`, `
 - [ ] Hook `nano/test/host/fixtures/http/test_http_fixture.py` into a suite (`tests/run.sh nano` discovers only `tools/nano-tree/tests`); until then run it by hand: `py -3.12 -B -m unittest discover -s nano/test/host/fixtures/http -p "test_*.py"`.
 - [ ] Android: the Wi-Fi proxy for curl's fetches (PARITY PA-87, CU-HTTP-SEAM-5). Today only `gammaos-net` follows it; pass `-x` from the network's proxy to the firmware's curl if the owner wants both builds alike. An Android change; not in the catch-up plan.
 
+### Catch-up ARCHIVE: zip and 7z in the File Explorer on Linux (N-8, 2026-12-08): written, uncompiled
+
+Linux builds `NanoArchive.cpp` unchanged on Android's libraries: AOSP libziparchive (`linux/package/thimsy-ziparchive/`, with MIT libbase and liblog stand-ins) and the LZMA SDK (`linux/package/lzma-sdk/`, as `liblzmasdk`), both at `android-14.0.0_r1`. `configs/fragments/features/archive.fragment` selects them in every tier, `thimsy-nano/deps.d/archive.mk` turns `NANO_WITH_ARCHIVE` on, `Cap::ArchiveBrowsing` follows the define. Host targets `check-archive` and `check-archive-fuzz` (`nano/test/host/archive/`); `linux/tests/test_archive.py`. DECISIONS.md CU-ARCHIVE-1 to 7; FEATURE-GAPS N-8; PARITY PA-87. Nothing was compiled (OA-36).
+
+- [x] Written: the two packages, the stand-ins, the fragment, `deps.d/archive.mk`, `archive.cmake`'s pkg-config lookup, the host targets with the capability test and the fuzz replay, the consistency test.
+- [ ] Build check (G10): a tier image with the fragment. `thimsy-ziparchive` and `lzma-sdk` link with `--no-undefined`, so a libbase function the stand-ins lack, or a missing SDK file, fails there: add it to `shim/` (CU-ARCHIVE-2). Then Nano configures with `ziparchive.pc` and `lzma-sdk.pc` and links.
+- [ ] Hashes at the first download: `thimsy-ziparchive.hash` and `lzma-sdk.hash` (the git archives Buildroot makes, and the licence files).
+- [ ] Pin the revisions: compare `repo info` of the AOSP tree that builds nano-144 for `system/libziparchive` and `external/lzma` with the tag's commits (`f3ee062b6f56`, `91e14e92397f` on 2026-12-08); pin the tree's commits if they differ.
+- [ ] Host run: clone the two sources into `work/archive-src/` (`nano/test/host/archive/README.md`), then `nice -n 19 make -C nano/test/host -j1 O=$HOME/.cache/thimsy/nano-host-gcc10 CXX=g++-10 CC=gcc-10 check-archive check-archive-fuzz`. WSL's Ubuntu 20.04 has g++ 9.4; installing g++-10 is a download.
+- [ ] G10: `nano-headless` and `syntax-core` compile `NanoArchive.cpp` (it is `[core]`): give them `archive.mk`'s include folders, and the headless link the two libraries and `-lz`. The two unit programs that include `ziparchive/zip_archive.h` (NanoEsdeSystemName, NanoEsdeTheme) can link `archive.mk`'s `libziparchive.a` the same way.
+- [ ] On a unit: open, extract and Extract To a zip and a 7z on the card; Compress to Zip a folder; a RAR shows "RAR archives aren't supported."
+- [ ] Phase 0 (CU-ARCHIVE-5): on an RG ARC-S (1 GB), extract a 7z with one solid block of about 400 MiB while Nano runs. If Nano is killed, the owner decides a lower cap for both builds.
+
 ### Non-root Nano on Linux and Android (nonroot_nano_plan.md): not started (follows OA-14, 2026-11-26)
 - **Goal:** Nano runs below root on both builds, with privileged work behind the platform layer (OA-4): `thimsy-session` on Linux; init services, NanoNetBridge and a small root helper on Android.
 - **Today:** Nano is root on both.
