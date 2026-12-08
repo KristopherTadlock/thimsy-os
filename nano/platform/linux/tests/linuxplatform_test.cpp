@@ -47,6 +47,8 @@ class NoKms : public nanolinux::display::Kms {
     void rememberInstallMatrix() override {}
     void stop() override {}
     bool takeBack(int) override { return false; }
+    void useOutput(const std::string&) override {}
+    bool onOutput() const override { return false; }
 };
 
 }  // namespace

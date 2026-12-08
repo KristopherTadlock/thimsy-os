@@ -1,6 +1,44 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$comment": "A block of device.json (device.schema.json's outputs). devicejson.load_schema() inlines it: its definitions join device.schema.json's, and a local $ref in it resolves against the assembled schema. CU-REG-BUILD: the package that owns the block edits this file only.",
-  "description": "The display outputs beyond the panel (HDMI, DisplayPort over USB-C). Stub (CU-REG-BUILD): any object is accepted until DISP-OUT and TYPEC fills this block.",
-  "type": "object"
+  "$comment": "A block of device.json (device.schema.json's outputs). devicejson.load_schema() inlines it: its definitions join device.schema.json's, and a local $ref in it resolves against the assembled schema. CU-REG-BUILD: the package that owns the block edits this file only. DISP-OUT filled external, settle_ms and poll_ms (DECISIONS.md CU-DISP-OUT); other members stay open for TYPEC's USB-C DisplayPort facts.",
+  "description": "The display outputs beyond the panel (HDMI; DisplayPort over USB-C with TYPEC). thimsy-session's DisplayRoute module reads them (linux/docs/session.md, Docked output): Nano goes on a listed output that reads connected while External Display's mode is Docked, and Nano's External Display rows show only on a device that lists one.",
+  "type": "object",
+  "properties": {
+    "external": {
+      "type": "array",
+      "description": "The outputs Nano may show on, best first: the first that reads connected is used.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "connector"
+        ],
+        "properties": {
+          "connector": {
+            "type": "string",
+            "pattern": "^[A-Za-z][A-Za-z0-9-]*-[0-9]+$",
+            "description": "The DRM connector's name as the kernel gives it, without its card: /sys/class/drm/card0-HDMI-A-1 is HDMI-A-1."
+          },
+          "kind": {
+            "enum": [
+              "hdmi"
+            ],
+            "description": "What it is (default hdmi). TYPEC adds dp."
+          }
+        }
+      }
+    },
+    "settle_ms": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10000,
+      "description": "How long after the last drm hotplug uevent the connectors are read (default 1000). A Phase 0 measurement per device."
+    },
+    "poll_ms": {
+      "type": "integer",
+      "minimum": 1000,
+      "maximum": 60000,
+      "description": "Read the connectors at this rate as well, for a device whose HDMI sends no hotplug uevent (absent: no polling). A Phase 0 check per device."
+    }
+  }
 }

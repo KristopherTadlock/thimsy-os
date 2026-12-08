@@ -868,6 +868,87 @@ class AudioCardFollows(SessionCase):
         self.assertEqual(len(self.ran("nano-env")), starts)
 
 
+class DockedOutput(SessionCase):
+    """Docked output (FEATURE-GAPS D-2, DECISIONS.md CU-DISP-OUT, session.md "Docked output"): the
+    DisplayRoute module publishes the display keys at start, docks on a drm hotplug once it settles,
+    starts Nano again when Nano shows elsewhere, and Nano's next start gets the HDMI card (Audio
+    Output's default, D-8). The Nano stub writes no display keys, so the test writes what Nano's Linux
+    Display would (sys.gammaos.nano.drm_active, sys.thimsy.display.shown)."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        dj = json.loads(json.dumps(DEVICE_JSON))
+        dj["audio"]["hdmi_card_index"] = 0   # as the ARCs' device.json files
+        dj["outputs"] = {"external": [{"connector": "HDMI-A-1", "kind": "hdmi"}], "settle_ms": 200}
+        r.write("/usr/share/thimsy/device.json", json.dumps(dj))
+        r.write("/proc/asound/card0/id", "hdmisound\n")
+        r.write("/proc/asound/card1/id", "rk817ext\n")
+        r.write("/sys/class/drm/card0/dev", "226:0\n")
+        r.write("/sys/class/drm/card0-DSI-1/status", "connected\n")
+        r.write("/sys/class/drm/card0-HDMI-A-1/status", "disconnected\n")
+
+    def hotplug(self) -> None:
+        msg = ("change@/devices/platform/display-subsystem/drm/card0\nACTION=change\nSUBSYSTEM=drm\n"
+               "DEVNAME=dri/card0\nHOTPLUG=1\n\n")
+        fd = os.open(self.r.p("/run/fake-hw/uevent"), os.O_WRONLY | os.O_NONBLOCK)
+        os.write(fd, msg.encode())
+        os.close(fd)
+
+    def nano_shows(self, where: str) -> None:
+        """What Nano's Linux Display writes at its start (Display.h): shown cleared, its display up, shown."""
+        self.set_prop("sys.thimsy.display.shown", "")
+        self.set_prop("sys.gammaos.nano.drm_active", "1")
+        self.set_prop("sys.thimsy.display.shown", where)
+
+    def test_plug_in_and_out(self):
+        wait_for(lambda: self.prop("sys.thimsy.display.external") == "1", what="the display keys at start")
+        self.assertEqual(self.prop("sys.thimsy.display.output"), "panel")
+        self.assertEqual(self.prop("sys.thimsy.display.docked"), "0")
+        self.assertEqual(self.prop("sys.thimsy.display.hdmi"), "0")
+        wait_for(lambda: self.ran("nano-env"), what="Nano's first start")
+        self.assertEqual(self.ran("nano-env")[0].split("ALSA_CARD=")[1], "1")
+        self.nano_shows("panel")
+
+        # A TV plugged in: after the settle time the session docks and starts Nano again, which then
+        # gets the HDMI card (Audio Output is Monitor by default).
+        n = len(self.ran("nano-env"))
+        self.r.write("/sys/class/drm/card0-HDMI-A-1/status", "connected\n")
+        self.hotplug()
+        wait_for(lambda: self.prop("sys.thimsy.display.docked") == "1", what="docked")
+        self.assertEqual(self.prop("sys.thimsy.display.output"), "HDMI-A-1")
+        self.assertEqual(self.prop("sys.thimsy.display.hdmi"), "1")
+        wait_for(lambda: len(self.ran("nano-env")) == n + 1, what="Nano started again on the TV")
+        self.assertEqual(self.ran("nano-env")[-1].split("ALSA_CARD=")[1], "0")
+        self.assertIn("docked on HDMI-A-1", self.log())
+        self.assertIn("starting Nano again", self.log())
+        self.nano_shows("HDMI-A-1")
+
+        # Unplugged: the panel, Nano again, the built-in card.
+        n = len(self.ran("nano-env"))
+        self.r.write("/sys/class/drm/card0-HDMI-A-1/status", "disconnected\n")
+        self.hotplug()
+        wait_for(lambda: self.prop("sys.thimsy.display.docked") == "0", what="undocked")
+        self.assertEqual(self.prop("sys.thimsy.display.output"), "panel")
+        self.assertEqual(self.prop("sys.thimsy.display.hdmi"), "0")
+        wait_for(lambda: len(self.ran("nano-env")) == n + 1, what="Nano started again on the panel")
+        self.assertEqual(self.ran("nano-env")[-1].split("ALSA_CARD=")[1], "1")
+        self.nano_shows("panel")
+
+        # During the first-run setup a plug-in docks, but Nano is not started again until the setup
+        # ends (a restart would lose it).
+        self.set_prop("sys.gammaos.nano.setup_active", "1")
+        n = len(self.ran("nano-env"))
+        self.r.write("/sys/class/drm/card0-HDMI-A-1/status", "connected\n")
+        self.hotplug()
+        wait_for(lambda: self.prop("sys.thimsy.display.docked") == "1", what="docked during the setup")
+        time.sleep(1.0)
+        self.assertEqual(len(self.ran("nano-env")), n)
+        self.set_prop("sys.gammaos.nano.setup_active", "0")
+        wait_for(lambda: len(self.ran("nano-env")) == n + 1, what="Nano started again after the setup")
+        self.assertEqual(self.ran("nano-env")[-1].split("ALSA_CARD=")[1], "0")
+        self.assertIsNone(self.proc.poll())
+
+
 class ModuleRegistry(SessionCase):
     """The session's module registry (core/Module.h, session.md "Modules") with the modules this
     build has. Unclaimed verbs keep the built-in errors, uevents of subsystems nobody declared are

@@ -15,8 +15,10 @@
  */
 
 // The Linux display's Kms (Display.h), bound to NanoMenuDrm.cpp's KMS code (NanoMenuDrm.h), which
-// the Linux build compiles unchanged over the GBM back end (B.5). Every call is on the render
-// thread with Nano's EGL context current, as drmStop() and drmReacquireForHome() need.
+// the Linux build compiles over the GBM back end (B.5). Every call is on the render thread with
+// Nano's EGL context current, as drmStop() and drmReacquireForHome() need. The platform output
+// switch (sDrmPlatformOutput, sDrmOutputConnector, sDrmOutputModePick; DISP-OUT) is set here only:
+// the firmware never sets it, so Android's splash is as before.
 //
 // Written, not compiled here (NanoMenuDrm.h needs the EGL, GLES and libdrm headers): G10 runs
 // -fsyntax-only on it against them.
@@ -26,11 +28,14 @@
 #include "Display.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <unistd.h>
 
 #include <memory>
 #include <string>
+#include <vector>
 
 #include <log/log.h>
 
@@ -43,9 +48,60 @@ namespace {
 
 int sysIoctl(int fd, unsigned long request, void* arg) { return ::ioctl(fd, request, arg); }
 
+// sDrmOutputModePick (NanoMenuDrm.h): the platform's pick from the output connector's modes
+// (pickOutputMode, Display.h). MONITOR-MODES puts the held mode and its Auto rule here.
+int pickFromModeinfo(const struct drm_mode_modeinfo* modes, int count) {
+    std::vector<OutputMode> list;
+    for (int i = 0; i < count; i++) {
+        OutputMode m;
+        m.width = modes[i].hdisplay;
+        m.height = modes[i].vdisplay;
+        m.refreshHz = modes[i].vrefresh;
+        m.preferred = (modes[i].type & DRM_MODE_TYPE_PREFERRED) != 0;
+        m.interlaced = (modes[i].flags & (DRM_MODE_FLAG_INTERLACE | DRM_MODE_FLAG_DBLSCAN)) != 0;
+        list.push_back(m);
+    }
+    const int pick = pickOutputMode(list);
+    if (pick >= 0) {
+        ALOGI("output mode: %ux%u@%u%s of %d", list[(size_t)pick].width, list[(size_t)pick].height,
+              list[(size_t)pick].refreshHz, list[(size_t)pick].preferred ? " (preferred)" : "", count);
+    } else {
+        ALOGW("output mode: none of %d fits %ux%u; the preferred one", count, kMaxOutputWidth, kMaxOutputHeight);
+    }
+    return pick;
+}
+
 class DrmKms : public Kms {
  public:
-    void earlySplash(int fd) override { android::drmEarlySplash(fd); }
+    DrmKms() {
+        // The Linux platform names Nano's output (Display.h); the firmware never sets these.
+        android::sDrmPlatformOutput = true;
+        android::sDrmOutputModePick = pickFromModeinfo;
+    }
+
+    void earlySplash(int fd) override {
+        android::sDrmOutputConnector = 0;  // the panels, unless the named output is found below
+        if (!output_.empty()) {
+            // The connector's id is looked up on the card the splash uses, so the card is opened
+            // here (as drmEarlySplash would open it) and handed over with master taken.
+            if (fd < 0) {
+                fd = ::open("/dev/dri/card0", O_RDWR | O_CLOEXEC);
+                if (fd >= 0) ioctl(fd, DRM_IOCTL_SET_MASTER, 0);  // try, as drmEarlySplash does
+            }
+            const uint32_t id = fd >= 0 ? findConnector(fd, output_, sysIoctl) : 0;
+            if (id == 0) {
+                ALOGW("output: no connector %s on card0; the panels", output_.c_str());
+            } else {
+                ALOGI("output: %s is connector %u", output_.c_str(), id);
+            }
+            android::sDrmOutputConnector = id;
+        }
+        android::drmEarlySplash(fd);
+    }
+
+    void useOutput(const std::string& connector) override { output_ = connector; }
+
+    bool onOutput() const override { return android::drmOnPlatformOutput(); }
 
     void finishGpu() override { glFinish(); }  // GLES2/gl2.h, through NanoMenuDrm.h
 
@@ -90,8 +146,13 @@ class DrmKms : public Kms {
             ALOGE("takeBack: no current EGL display (not the render thread?)");
             return false;
         }
+        // The output found at the splash stays named (sDrmOutputConnector): connector ids do not
+        // change while the card is up.
         return android::drmReacquireForHome(dpy, timeoutMs);
     }
+
+ private:
+    std::string output_;  // useOutput's connector name; "" for the panels
 };
 
 }  // namespace

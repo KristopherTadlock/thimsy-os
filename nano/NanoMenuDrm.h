@@ -238,6 +238,19 @@ extern int sRingPrimedCount;
 extern int sDrmPrimaryIdx;
 extern int64_t sDrmRescanDeadlineNs;
 
+// The platform's output (DISP-OUT, Linux's Docked; the firmware never sets these, so external
+// connectors stay Android's and drmEarlySplash behaves as before). sDrmPlatformOutput: the platform
+// names Nano's output. Then sDrmOutputConnector is the connector Nano shows on alone, an external one
+// (HDMI) included, every other CRTC turned off once it is lit; 0 means the panels, and a CRTC an
+// external connector still drives (Nano's own docked picture from before) is turned off first.
+// sDrmOutputModePick, when set, returns the index of the output's mode in the connector's list (-1:
+// the mode the connector marks preferred, else its first).
+extern bool sDrmPlatformOutput;
+extern uint32_t sDrmOutputConnector;
+extern int (*sDrmOutputModePick)(const struct drm_mode_modeinfo* modes, int count);
+// Nano's primary display is the platform's output connector (always false for the firmware).
+bool drmOnPlatformOutput();
+
 // ---------------------------------------------------------------------------
 // DRM function declarations
 // ---------------------------------------------------------------------------

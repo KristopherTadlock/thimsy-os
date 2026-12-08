@@ -131,9 +131,16 @@ as before. An unnumbered module request is answered with its prefix (`perf:ok`).
 | `sys.gammaos.prompt.toast` | session (Battery module) | The banner generation Nano's shared banner code reads, with `toast.json` in `/storage/.config/thimsy/data/system/nano_prompt/` (Android's `/data/system/nano_prompt`): `{"v":1,"gen":N,"kind":"notice","key":"battery_low","arg":"<percent>","duration_ms":4000}`. |
 | `persist.thimsy.sound.charging`, `persist.thimsy.sound.lock` | Nano (Settings > Sound Settings, `settings.d/sounds.inc`) | Charging Sounds and Screen Lock Sounds; `0` is off, anything else (unset included) on. Read by the Sounds module when it would play (Modules). For the lock sounds, unset as on is a deviation from the plan's default 0, awaiting the owner (with the OQ-LOCKSOUNDS Cube check; DECISIONS.md CU-SESSION-POWER-8). |
 | `persist.gammaos.display.audio` | Nano (External Display > Audio Output) | `monitor` (the default) or `speakers`: read at each Nano start to choose Nano's sound card, and by the `AudioCard` module on each change (Sound card, below). |
+| `persist.gammaos.display.mode` | Nano (External Display's Docked, Dual Screen, Mirror rows) | `docked` (unset, or any value but `dual` and `mirror`), `dual` or `mirror`: the session docks Nano on a monitor only for docked (Docked output, below). |
 | `sys.thimsy.audio.card` | session (`AudioCard` module) | The card the session chose (`0` to `7`), written on every change (Sound card, below). Nano's `AudioAlsa` and the routing PCM read it. |
 | `persist.thimsy.audio.route` | the owner or a family default (no menu row) | `launch`: next-launch routing instead of the routing PCM (Sound card, below); unset or `live`: the routing PCM. Read at each Nano start and each launch. |
-| `sys.thimsy.display.docked` | Nano (Docked, FEATURE-GAPS D-2; nothing sets it yet) | `1` while Nano shows its picture on the HDMI monitor. Only then does Audio Output's `monitor` give Nano the HDMI card (Sound card, below; W38-audio-7). |
+| `sys.thimsy.display.docked` | session (`DisplayRoute`, Docked output below) | `1` while Nano's output is the monitor (also while Nano is on the panel for a dock notice), `0` otherwise; held while a game runs. Only then does Audio Output's `monitor` give Nano the HDMI card (Sound card, below; W38-audio-7). |
+| `sys.thimsy.display.output` | session (`DisplayRoute`) | The DRM connector Nano shows on, `HDMI-A-1`, or `panel`; held while a game runs. Nano reads it at each start. |
+| `sys.thimsy.display.hdmi` | session (`DisplayRoute`) | `1` while any HDMI connector reads connected, at once (also during a game: STAGE-2's unplug ladder reads it). |
+| `sys.thimsy.display.external` | session (`DisplayRoute`) | `1` when device.json lists an output: Nano's `Cap::ExternalDisplay` (the External Display rows and the mode key). |
+| `sys.thimsy.display.shown` | Nano (its Linux Display) | What Nano shows on now (a connector name or `panel`), written after each splash and cleared as its scanout begins. |
+| `sys.thimsy.display.panel_notice` | Nano (its Linux Display) | `1` while Nano asks for the built-in screen for a dock notice (FEATURE-GAPS D-10). |
+| `sys.gammaos.display.arranged` | Nano (its Linux Display) | Android's key, which Nano's `dockArrangeWaiting` reads: `docked` on the monitor, `mirror` on the panel for a dock notice while docked, else empty. |
 | `ro.thimsy.audio.volume_control` | `device.json` props | The ALSA control the volume keys set (default `Master`). |
 
 The control table of Nano's Linux platform (G9's `ControlKeys.cpp`) turns Android's own triggers into
@@ -218,8 +225,8 @@ Each time the session starts Nano it chooses Nano's `ALSA_CARD` (`core/AudioRout
   `sys.thimsy.display.docked` reads `1` (Nano's picture is on the monitor) and
   `/proc/asound/card<N>` exists (with the id `audio.hdmi_card` names, when it names one). Else the
   built-in card. A device.json without `audio.hdmi_card_index` always gets the built-in card.
-  Nothing sets `sys.thimsy.display.docked` until Docked is written (D-2), so until then a TV plugged
-  in gets no sound, as it gets no picture (W38-audio-7).
+  The `DisplayRoute` module sets `sys.thimsy.display.docked` (Docked output, below), so a TV gets
+  the sound when it gets the picture, and not before (W38-audio-7, CU-DISP-OUT-10).
 - The value is trimmed first, as Android's `value.trim()`: ` speakers` is Built-in Speakers too.
 
 The `AudioCard` module (AUDIO-ROUTE, `src/modules/AudioCard.h`, `DECISIONS.md` CU-AUDIO-ROUTE;
@@ -242,9 +249,45 @@ written, uncompiled) makes the card follow a change while the system runs:
   a family (Phase 0), and `launch` for a program whose ABI has no routing plugin on the image
   (`/usr/lib/alsa-lib/libasound_module_pcm_thimsy_route.so`; armhf games until the 32-bit copy is
   built). A running program keeps its mode.
+- A monitor plugged in or out at the home also starts Nano again (Docked output, below), so Nano's
+  picture and its card move together there.
 
 The volume keys always set the built-in card's mixer (Keys, below; W38-audio-3, CU-AUDIO-ROUTE-8):
 whether Android's keys change the TV's level over HDMI is a Cube check (TODO.md).
+
+### Docked output
+
+External Display's Docked mode on HDMI (FEATURE-GAPS D-2, D-10; `DECISIONS.md` CU-DISP-OUT; written,
+uncompiled). The `DisplayRoute` module (`src/modules/DisplayRoute.{h,cpp}`, the rule in
+`core/DisplayRoute.h`) decides where Nano shows:
+
+- **Docked** while `persist.gammaos.display.mode` is docked (unset, or any value but `dual` and
+  `mirror`) and an output `device.json` lists (`outputs.external`, best first; the ARCs list
+  `HDMI-A-1`) reads `connected` in `/sys/class/drm/card<N>-<connector>/status`. Nano then shows on
+  that output alone, with the panel off. While Nano asks for the built-in screen for a dock notice
+  (`sys.thimsy.display.panel_notice`), the output is the panel, still docked.
+- Otherwise the panel. `dual` and `mirror` leave Nano on the panel until DUAL-1 and MIRROR (their
+  choices are hidden on Linux). A device whose `device.json` lists no output never docks.
+
+It publishes `sys.thimsy.display.hdmi` and `.external` at start and at each change, and `.docked`
+and `.output` when the route changes, except while a game runs: the game keeps the screen it opened,
+and the route is published when it ends. The module also decides as the session builds each Nano's
+environment (`nanoEnvironment`), before the spawn and before the session picks the sound card, so the
+Nano started after the game reads the new output and gets the matching card (CU-DISP-OUT-6). It reads the
+connectors after a drm uevent (`HOTPLUG=1`, a connector added or removed) has settled for 1 s
+(`outputs.settle_ms`), and when the mode key or Nano's ask changes; it polls only when
+`outputs.poll_ms` is given (a device whose HDMI sends no uevent). Nothing runs per frame.
+
+Nano's Linux Display (`nano/platform/linux/display/Display.h`) reads `.output` at each start, lights
+that connector alone at its preferred mode up to 1920x1080 (MONITOR-MODES brings the resolution
+rows), unturned, and lays the home out at its size; it writes `sys.thimsy.display.shown` and
+`sys.gammaos.display.arranged`. When what Nano shows differs from `.output` while Nano runs at its
+home (no game, awake, its display up: `sys.gammaos.nano.drm_active` `1`), the module asks for
+`restart-nano`, once per output: a Nano that cannot light the monitor shows the panel and is not
+started again for it (CU-DISP-OUT-3). It waits while Nano is busy with the first-run setup or an OTA
+(`sys.gammaos.nano.setup_active` or `.ota_busy` `1`) and asks when both clear (CU-DISP-OUT-12). After
+Nano gives the panel back from a dock notice it waits 4 s first, then asks only if Nano's display is
+still up and shows elsewhere: a launch that gave the panel back goes on (CU-DISP-OUT-11).
 
 ### Deferred services
 
@@ -578,6 +621,7 @@ so they agree. Each is written by one module only.
 | Key | Written by | Read by | Meaning |
 |---|---|---|---|
 | `sys.thimsy.safe_mode` | SESSION-SYS's `SafeMode` module, at boot, from `persist.thimsy.safe_mode_next` (which it then clears, so safe mode lasts one boot) | SHADER-PKG's `ShaderPreload` module (adds no `LD_PRELOAD` while it is `1`); EMU-DEFS' `NanoEmuDefs` (skips user definition folders and port definitions while it is `1`) | `1` for a one-boot safe mode; unset otherwise. |
+| `sys.thimsy.display.docked`, `.output`, `.hdmi`, `.external` | DISP-OUT's `DisplayRoute` module | Nano (its Linux Display reads `.output`; `Cap::ExternalDisplay` reads `.external`); the session's sound card for Nano and AUDIO-ROUTE (`.docked`); STAGE-2's unplug ladder (`.hdmi` with `.docked`); LAUNCH-NANO's `THIMSY_OUTPUT` (`.output`) | Docked output, above. |
 | `sys.thimsy.dock.idle` | DOZE's `Doze` module | PADD-ACTIONS' dock wake (thimsy-padd publishes pad activity, rate-limited, only while it is `1`) | `1` while the device is docked and idle (DOZE's docked doze: docked, on outside power, a sleep turned into a doze that a pad press wakes); unset otherwise. DOZE writes the exact rule. |
 | `sys.thimsy.game.definition` | SESSION-LAUNCH's `Launch` module | PADD-ACTIONS (per-emulator action sets); the overlay | The running launch's definition id (Other keys, above). |
 | a game's `ALSA_CARD` | AUDIO-ROUTE's `AudioCard` module, as a game-environment contribution, chosen at the launch | the game (ALSA's `default`, `default`'s `CARD` argument in 20-route.conf) | From SESSION-LAUNCH on (the session forks every game) this module contribution is the game's one source of `ALSA_CARD`, and Nano's launcher does not set it; the session's own code puts no `ALSA_CARD` in a game's environment. Until then a game Nano starts inherits Nano's `ALSA_CARD` (Sound card, above). Nano's own `ALSA_CARD` stays the session's choice (Sound card, above): `AudioCard` adds only `THIMSY_AUDIO_ROUTE` to Nano's environment. |

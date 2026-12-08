@@ -15,7 +15,9 @@
  */
 
 // The Linux display (display/Display.h) over a recording Kms, on a scratch property store, and
-// readPanelOrientation (display/PanelOrientation.cpp) over a fake ioctl.
+// readPanelOrientation (display/PanelOrientation.cpp) over a fake ioctl. The output (DISP-OUT): the
+// connector the session names, what Nano publishes, the dock notice's ask, findConnector over a fake
+// card's connectors and the output's mode pick.
 
 #include "display/Display.h"
 
@@ -48,6 +50,8 @@ struct Recorder {
     int takeBackTimeout = -1;
     std::string orientation;
     int overlayPlanes = 0;
+    std::string output;       // the last useOutput
+    bool outputLights = true;  // a named output lights at the splash and the take-back
 
     std::string joined() const {
         std::string s;
@@ -62,6 +66,14 @@ class FakeKms : public Kms {
     void earlySplash(int fd) override {
         r_->calls.push_back("splash(" + std::to_string(fd) + ")");
         r_->active = r_->splashFindsDisplay;
+    }
+    void useOutput(const std::string& connector) override {
+        if (!connector.empty()) r_->calls.push_back("use(" + connector + ")");
+        r_->output = connector;
+    }
+    bool onOutput() const override {
+        r_->calls.push_back("onOutput");
+        return r_->active && !r_->output.empty() && r_->outputLights;
     }
     void finishGpu() override { r_->calls.push_back("finish"); }
     bool active() const override { return r_->active; }
@@ -325,19 +337,164 @@ TEST_F(DisplayTest, APanelTheMenuStoppedIsNotAWarning) {
     nanocompat::setLogSink(nullptr);
 }
 
-// The dock notice's ask (W37-screen): kept and read back, and nothing else happens: no Kms call, and
-// no property (the firmware's sys.gammaos.display.panel_notice is Android's screen arrangement's).
+std::string propOr(const char* key, const char* def = "<unset>") {
+    char v[PROPERTY_VALUE_MAX] = {};
+    property_get(key, v, def);
+    return v;
+}
+
+// The dock notice's ask (W37-screen, DISP-OUT): kept, read back, and handed to the session through
+// sys.thimsy.display.panel_notice; no Kms call (the session names the panel and Nano starts again
+// there), and not the firmware's sys.gammaos.display.panel_notice (Android's screen arrangement's).
 TEST_F(DisplayTest, PanelAskForANoticeIsKept) {
     std::unique_ptr<nanoplat::Display> d = make();
     EXPECT_FALSE(d->panelAskedForNotice());
     d->askPanelForNotice(true);
     EXPECT_TRUE(d->panelAskedForNotice());
+    EXPECT_EQ(propOr("sys.thimsy.display.panel_notice"), "1");
     d->askPanelForNotice(false);
     EXPECT_FALSE(d->panelAskedForNotice());
+    EXPECT_EQ(propOr("sys.thimsy.display.panel_notice", ""), "");
     EXPECT_EQ(rec.joined(), "");
-    char v[PROPERTY_VALUE_MAX] = {};
-    property_get("sys.gammaos.display.panel_notice", v, "unset");
-    EXPECT_STREQ(v, "unset");
+    EXPECT_EQ(propOr("sys.gammaos.display.panel_notice"), "<unset>");
+}
+
+// --- The output (DISP-OUT) -------------------------------------------------------------------------
+
+TEST_F(DisplayTest, NoOutputNamedShowsOnThePanel) {
+    std::unique_ptr<nanoplat::Display> d = make();
+    rec.orientation = "Right Side Up";
+    d->startScanout(-1, false, nullptr);
+    EXPECT_EQ(rec.joined(), "splash(-1) orientation rot=90");  // no output asked for, none read
+    EXPECT_EQ(propOr("sys.thimsy.display.shown"), "panel");
+    EXPECT_EQ(propOr("sys.gammaos.display.arranged", ""), "");  // no monitor in the arrangement
+}
+
+// An earlier Nano's value is cleared before the splash, so the session never takes it for this one's.
+TEST_F(DisplayTest, AnEarlierNanosShownIsCleared) {
+    property_set("sys.thimsy.display.shown", "HDMI-A-1");
+    rec.splashFindsDisplay = false;
+    make()->startScanout(-1, false, nullptr);
+    EXPECT_EQ(propOr("sys.thimsy.display.shown", ""), "");
+}
+
+TEST_F(DisplayTest, PanelNamedIsThePanels) {
+    property_set("sys.thimsy.display.output", "panel");
+    rec.orientation = "Normal";
+    make()->startScanout(-1, false, nullptr);
+    EXPECT_EQ(rec.joined(), "splash(-1) orientation rot=0");
+    EXPECT_EQ(propOr("sys.thimsy.display.shown"), "panel");
+}
+
+TEST_F(DisplayTest, NamedOutputIsShownUnturned) {
+    property_set("sys.thimsy.display.output", " HDMI-A-1\n");  // trimmed
+    property_set("sys.thimsy.display.docked", "1");
+    property_set("ro.thimsy.device.panel.rotation", "90");
+    rec.orientation = "Right Side Up";
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    // The panel's rotation is not even looked for: a monitor is never turned.
+    EXPECT_EQ(rec.joined(), "use(HDMI-A-1) splash(-1) onOutput rot=0");
+    EXPECT_EQ(propOr("sys.thimsy.display.shown"), "HDMI-A-1");
+    EXPECT_EQ(propOr("sys.gammaos.display.arranged"), "docked");
+    // The hand-off and the take-back keep the output and its rotation.
+    rec.calls.clear();
+    ASSERT_TRUE(d->releaseForChild());
+    ASSERT_TRUE(d->reacquire());
+    EXPECT_EQ(rec.joined(), "finish flips planes matrix stop takeBack onOutput rot=0");
+    EXPECT_EQ(rec.output, "HDMI-A-1");
+}
+
+TEST_F(DisplayTest, AnOutputThatDoesNotLightFallsBackToThePanel) {
+    property_set("sys.thimsy.display.output", "HDMI-A-1");
+    property_set("sys.thimsy.display.docked", "1");
+    rec.outputLights = false;
+    rec.orientation = "Left Side Up";
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    EXPECT_EQ(rec.joined(), "use(HDMI-A-1) splash(-1) onOutput orientation rot=270");
+    EXPECT_EQ(propOr("sys.thimsy.display.shown"), "panel");  // the session sees it did not light
+    EXPECT_EQ(propOr("sys.gammaos.display.arranged", ""), "");
+}
+
+TEST_F(DisplayTest, AnOutputLostAtTheTakeBackTurnsToThePanel) {
+    property_set("sys.thimsy.display.output", "HDMI-A-1");
+    rec.orientation = "Upside Down";
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    ASSERT_TRUE(d->releaseForChild());
+    rec.calls.clear();
+    rec.outputLights = false;  // unplugged while the child ran: the re-splash lit the panels
+    ASSERT_TRUE(d->reacquire());
+    EXPECT_EQ(rec.joined(), "takeBack onOutput orientation rot=180");
+    EXPECT_EQ(propOr("sys.thimsy.display.shown"), "panel");
+    EXPECT_EQ(propOr("sys.gammaos.display.arranged", ""), "");
+}
+
+// A Nano started again on the panel for a dock notice: it reads the ask an earlier Nano left, and the
+// arrangement is the one Android's docked notice has (mirror), so dockArrangeWaiting does not wait.
+TEST_F(DisplayTest, OnThePanelForADockNotice) {
+    property_set("sys.thimsy.display.panel_notice", "1");
+    property_set("sys.thimsy.display.docked", "1");
+    property_set("sys.thimsy.display.output", "panel");
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    EXPECT_TRUE(d->panelAskedForNotice());
+    EXPECT_EQ(propOr("sys.gammaos.display.arranged"), "mirror");
+    // Given back: the key clears and the session names the monitor again; this Nano's arrangement
+    // stays until the next one lights the monitor (a launch waits for it meanwhile, as on Android).
+    d->askPanelForNotice(false);
+    EXPECT_EQ(propOr("sys.thimsy.display.panel_notice", ""), "");
+    EXPECT_EQ(propOr("sys.gammaos.display.arranged"), "mirror");
+}
+
+TEST_F(DisplayTest, AnAskWithoutDockingArrangesNothing) {
+    property_set("sys.thimsy.display.panel_notice", "1");
+    make()->startScanout(-1, false, nullptr);
+    EXPECT_EQ(propOr("sys.gammaos.display.arranged", ""), "");
+}
+
+TEST(LinuxDisplayOutput, ConnectorNames) {
+    EXPECT_EQ(connectorName(DRM_MODE_CONNECTOR_HDMIA, 1), "HDMI-A-1");
+    EXPECT_EQ(connectorName(DRM_MODE_CONNECTOR_HDMIB, 2), "HDMI-B-2");
+    EXPECT_EQ(connectorName(DRM_MODE_CONNECTOR_DSI, 1), "DSI-1");
+    EXPECT_EQ(connectorName(DRM_MODE_CONNECTOR_DisplayPort, 1), "DP-1");
+    EXPECT_EQ(connectorName(DRM_MODE_CONNECTOR_eDP, 1), "eDP-1");
+    EXPECT_EQ(connectorName(DRM_MODE_CONNECTOR_DPI, 1), "DPI-1");
+    EXPECT_EQ(connectorName(DRM_MODE_CONNECTOR_9PinDIN, 1), "DIN-1");
+    EXPECT_EQ(connectorName(DRM_MODE_CONNECTOR_VIRTUAL, 1), "Virtual-1");
+    EXPECT_EQ(connectorName(DRM_MODE_CONNECTOR_Unknown, 3), "Unknown-3");
+    EXPECT_STREQ(connectorTypeName(999), "Unknown");
+}
+
+TEST(LinuxDisplayOutput, ModePick) {
+    auto mode = [](uint32_t w, uint32_t h, uint32_t hz, bool preferred = false, bool interlaced = false) {
+        OutputMode m;
+        m.width = w;
+        m.height = h;
+        m.refreshHz = hz;
+        m.preferred = preferred;
+        m.interlaced = interlaced;
+        return m;
+    };
+    // A 1080p TV: its preferred mode, wherever the list has it.
+    EXPECT_EQ(pickOutputMode({mode(1280, 720, 60), mode(1920, 1080, 60, true), mode(1920, 1080, 50)}), 1);
+    // A 4K TV: the largest that fits 1920x1080, at 60 Hz before 50 Hz and before 120 Hz.
+    EXPECT_EQ(pickOutputMode({mode(3840, 2160, 60, true), mode(1920, 1080, 50), mode(1920, 1080, 120),
+                              mode(1920, 1080, 60), mode(1280, 720, 60)}),
+              3);
+    // Interlaced modes never: 1080i is skipped for 720p.
+    EXPECT_EQ(pickOutputMode({mode(3840, 2160, 30, true), mode(1920, 1080, 60, false, true), mode(1280, 720, 60)}),
+              2);
+    // Above 60 Hz only: the lowest refresh.
+    EXPECT_EQ(pickOutputMode({mode(2560, 1440, 144, true), mode(1920, 1080, 144), mode(1920, 1080, 120)}), 2);
+    // An interlaced preferred mode is not taken either.
+    EXPECT_EQ(pickOutputMode({mode(1920, 1080, 60, true, true), mode(720, 480, 60)}), 1);
+    // A small monitor: its preferred mode, even below the cap.
+    EXPECT_EQ(pickOutputMode({mode(1024, 768, 60), mode(800, 600, 60, true)}), 1);
+    // Nothing fits: -1, so the splash takes the preferred mode.
+    EXPECT_EQ(pickOutputMode({mode(3840, 2160, 60, true), mode(2560, 1440, 60)}), -1);
+    EXPECT_EQ(pickOutputMode({}), -1);
 }
 
 // --- readPanelOrientation over a fake connector ---------------------------------------------------
@@ -437,6 +594,88 @@ TEST_F(PanelOrientationTest, Failures) {
 TEST_F(PanelOrientationTest, UnknownValue) {
     addOrientation(9);
     EXPECT_EQ(readPanelOrientation(9, 42, fakeIoctl), std::string());
+}
+
+// --- findConnector over a fake card ----------------------------------------------------------------
+
+struct FakeConnector {
+    uint32_t id, type, typeId;
+};
+
+struct FakeCard {
+    std::vector<FakeConnector> connectors;
+    bool failResources = false;
+    bool growBetweenCalls = false;  // a connector appears between the count and the list
+    int getConnectorCalls = 0;
+    bool probed = false;            // a GETCONNECTOR asked for no mode (the kernel would probe)
+};
+FakeCard* gCard = nullptr;
+
+int fakeCardIoctl(int fd, unsigned long request, void* arg) {
+    if (fd != 9) return -1;
+    if (request == DRM_IOCTL_MODE_GETRESOURCES) {
+        if (gCard->failResources) return -1;
+        auto* res = static_cast<drm_mode_card_res*>(arg);
+        uint32_t n = (uint32_t)gCard->connectors.size();
+        if (res->connector_id_ptr && gCard->growBetweenCalls) n++;
+        if (res->count_connectors >= n && res->connector_id_ptr) {
+            auto* ids = reinterpret_cast<uint32_t*>((uintptr_t)res->connector_id_ptr);
+            for (uint32_t i = 0; i < (uint32_t)gCard->connectors.size(); i++) ids[i] = gCard->connectors[i].id;
+        }
+        res->count_connectors = n;
+        return 0;
+    }
+    if (request == DRM_IOCTL_MODE_GETCONNECTOR) {
+        auto* c = static_cast<drm_mode_get_connector*>(arg);
+        gCard->getConnectorCalls++;
+        if (c->count_modes == 0) gCard->probed = true;
+        for (const FakeConnector& f : gCard->connectors) {
+            if (f.id != c->connector_id) continue;
+            c->connector_type = f.type;
+            c->connector_type_id = f.typeId;
+            return 0;
+        }
+        return -1;
+    }
+    return -1;
+}
+
+class FindConnectorTest : public ::testing::Test {
+ protected:
+    void SetUp() override {
+        gCard = &card;
+        // The ARCs' card0 (guess until Phase 0): the DSI panel, then HDMI.
+        card.connectors = {{55, DRM_MODE_CONNECTOR_DSI, 1}, {70, DRM_MODE_CONNECTOR_HDMIA, 1}};
+    }
+    void TearDown() override { gCard = nullptr; }
+    FakeCard card;
+};
+
+TEST_F(FindConnectorTest, ByTheKernelsName) {
+    EXPECT_EQ(findConnector(9, "HDMI-A-1", fakeCardIoctl), 70u);
+    EXPECT_EQ(findConnector(9, "DSI-1", fakeCardIoctl), 55u);
+    EXPECT_FALSE(card.probed);  // never an EDID read for a name
+}
+
+TEST_F(FindConnectorTest, NoSuchConnector) {
+    EXPECT_EQ(findConnector(9, "HDMI-A-2", fakeCardIoctl), 0u);
+    EXPECT_EQ(findConnector(9, "DP-1", fakeCardIoctl), 0u);
+    EXPECT_EQ(findConnector(9, "hdmi-a-1", fakeCardIoctl), 0u);
+}
+
+TEST_F(FindConnectorTest, Failures) {
+    EXPECT_EQ(findConnector(-1, "HDMI-A-1", fakeCardIoctl), 0u);
+    EXPECT_EQ(findConnector(9, "", fakeCardIoctl), 0u);
+    EXPECT_EQ(findConnector(9, "HDMI-A-1", nullptr), 0u);
+    EXPECT_EQ(findConnector(8, "HDMI-A-1", fakeCardIoctl), 0u);  // another fd
+    card.failResources = true;
+    EXPECT_EQ(findConnector(9, "HDMI-A-1", fakeCardIoctl), 0u);
+    card.failResources = false;
+    card.growBetweenCalls = true;  // the list no longer fits: not read
+    EXPECT_EQ(findConnector(9, "HDMI-A-1", fakeCardIoctl), 0u);
+    card.growBetweenCalls = false;
+    card.connectors.clear();
+    EXPECT_EQ(findConnector(9, "HDMI-A-1", fakeCardIoctl), 0u);
 }
 
 TEST_F(PanelOrientationTest, NotAnEnum) {

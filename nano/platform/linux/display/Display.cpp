@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-// The Linux display (Display.h): the hand-off and the rotation contract over Kms.
+// The Linux display (Display.h): the hand-off, the rotation contract and the output over Kms.
 
 #define LOG_TAG "ThimsyDisplay"
 
@@ -22,14 +22,21 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <stdio.h>
+#include <string.h>
 #include <unistd.h>
 
 #include <memory>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include <cutils/properties.h>
+#include <drm.h>
+#include <drm_mode.h>
 #include <log/log.h>
+
+#include "NanoDisplayTarget.h"  // nanodisplay::kArrangedProp
 
 namespace nanolinux {
 namespace display {
@@ -68,21 +75,34 @@ std::string prop(const char* key) {
     return v;
 }
 
+// Writes a key only when its value changes (each write wakes the store's observers).
+void setProp(const char* key, const std::string& value) {
+    if (prop(key) != value) property_set(key, value.c_str());
+}
+
 class LinuxDisplay : public nanoplat::Display {
  public:
     LinuxDisplay(std::unique_ptr<Kms> kms, Options options) : kms_(std::move(kms)), options_(std::move(options)) {}
 
     int startScanout(int earlyDrmFd, bool overlayMode, bool (*)()) override {
-        // No SurfaceFlinger: the panel is always Nano's (main_linux.cpp refuses --overlay).
-        if (overlayMode) ALOGW("startScanout: overlay mode has no meaning on Linux; taking the panel");
+        // No SurfaceFlinger: the screen is always Nano's (main_linux.cpp refuses --overlay).
+        if (overlayMode) ALOGW("startScanout: overlay mode has no meaning on Linux; taking the screen");
+        // What an earlier Nano showed is no longer shown: the session waits for this one's.
+        setProp(kShownKey, "");
+        // An ask an earlier Nano left (it stopped with a dock notice up): still asked (Display.h).
+        panelAsked_ = prop(kPanelNoticeKey) == "1";
+        // The output the session names (Display.h): read once; a change starts Nano again.
+        const std::string named = trimmed(prop(kOutputKey));
+        output_ = named == kPanelOutput ? std::string() : named;
+        if (!output_.empty()) ALOGI("output: the session names %s", output_.c_str());
+        kms_->useOutput(output_);
         kms_->earlySplash(earlyDrmFd);  // owns earlyDrmFd from here (main_linux.cpp's is -1)
         if (!kms_->active()) {
             ALOGE("startScanout: drmEarlySplash found no display");
             return -1;
         }
         scannedOut_ = true;
-        chooseRotation();
-        applyRotation();
+        followOutput();
         return -1;
     }
 
@@ -117,14 +137,20 @@ class LinuxDisplay : public nanoplat::Display {
             return false;  // still released: the caller may try again
         }
         released_ = false;
-        applyRotation();
-        ALOGI("took the panel back");
+        followOutput();  // the same output, or the panels when it could not be lit again
+        ALOGI("took the screen back");
         return true;
     }
 
-    // The dock notice's ask (Display.h): kept, nothing else to do while Nano drives only the panel.
+    // The dock notice's ask (Display.h): kept here and in kPanelNoticeKey, which the session's
+    // DisplayRoute reads (it names the panel while the ask stands, and Nano starts again there).
     bool panelAskedForNotice() override { return panelAsked_; }
-    void askPanelForNotice(bool want) override { panelAsked_ = want; }
+    void askPanelForNotice(bool want) override {
+        if (want == panelAsked_) return;
+        panelAsked_ = want;
+        setProp(kPanelNoticeKey, want ? "1" : "");
+        ALOGI("dock notice: %s the built-in screen", want ? "asking for" : "giving back");
+    }
 
  private:
     // The rotation contract (Display.h). Once per process: the sources don't change while it runs.
@@ -180,8 +206,37 @@ class LinuxDisplay : public nanoplat::Display {
         ALOGI("rotation: %d degrees (from %s)", deg, source);
     }
 
+    // After a splash or a take-back: which output is lit, its rotation, and what Nano publishes.
+    void followOutput() {
+        onOutput_ = !output_.empty() && kms_->onOutput();
+        if (!output_.empty() && !onOutput_)
+            ALOGW("output: %s could not be lit; Nano shows on the panel", output_.c_str());
+        if (!onOutput_) chooseRotation();  // the panel's; a monitor is never turned
+        applyRotation();
+        publish();
+    }
+
     void applyRotation() {
-        if (rotation_ >= 0) kms_->setRotationDeg(rotation_);
+        if (onOutput_) {
+            kms_->setRotationDeg(0);
+        } else if (rotation_ >= 0) {
+            kms_->setRotationDeg(rotation_);
+        }
+    }
+
+    // What Nano shows (Display.h): the session compares it with what it named; arranged is the key
+    // dockArrangeWaiting reads (nanodisplay::arrangedAsAsked).
+    void publish() {
+        setProp(kShownKey, onOutput_ ? output_ : std::string(kPanelOutput));
+        std::string arranged;
+        if (onOutput_) {
+            arranged = "docked";
+        } else if (panelAsked_ && prop(kDockedKey) == "1") {
+            arranged = "mirror";  // Android arranges a docked notice as mirror mode (kPanelNoticeProp)
+        }
+        setProp(android::nanodisplay::kArrangedProp, arranged);
+        ALOGI("output: showing on %s (arranged \"%s\")", onOutput_ ? output_.c_str() : kPanelOutput,
+              arranged.c_str());
     }
 
     std::unique_ptr<Kms> kms_;
@@ -191,6 +246,8 @@ class LinuxDisplay : public nanoplat::Display {
     bool chosen_ = false;
     int rotation_ = -1;  // degrees, or -1: leave what drmEarlySplash set
     bool panelAsked_ = false;  // the panel asked for a dock notice (askPanelForNotice)
+    std::string output_;       // the connector the session named at start; "" for the panels
+    bool onOutput_ = false;    // that connector is lit (else the panels are)
 };
 
 }  // namespace
@@ -223,6 +280,94 @@ int rotationFromDegrees(const std::string& text) {
     if (t == "180") return 180;
     if (t == "270") return 270;
     return -1;
+}
+
+const char* connectorTypeName(uint32_t type) {
+    // drm_connector.c's drm_connector_enum_list, by DRM_MODE_CONNECTOR_* value.
+    static const char* const kNames[] = {
+        "Unknown",    // 0
+        "VGA",        // DRM_MODE_CONNECTOR_VGA
+        "DVI-I",      // DVII
+        "DVI-D",      // DVID
+        "DVI-A",      // DVIA
+        "Composite",  // Composite
+        "SVIDEO",     // SVIDEO
+        "LVDS",       // LVDS
+        "Component",  // Component
+        "DIN",        // 9PinDIN
+        "DP",         // DisplayPort
+        "HDMI-A",     // HDMIA
+        "HDMI-B",     // HDMIB
+        "TV",         // TV
+        "eDP",        // eDP
+        "Virtual",    // VIRTUAL
+        "DSI",        // DSI
+        "DPI",        // DPI
+        "Writeback",  // WRITEBACK
+        "SPI",        // SPI
+        "USB",        // USB
+    };
+    return type < sizeof(kNames) / sizeof(kNames[0]) ? kNames[type] : "Unknown";
+}
+
+std::string connectorName(uint32_t type, uint32_t typeId) {
+    return std::string(connectorTypeName(type)) + "-" + std::to_string(typeId);
+}
+
+uint32_t findConnector(int drmFd, const std::string& name, IoctlFn ioctlFn) {
+    if (drmFd < 0 || name.empty() || ioctlFn == nullptr) return 0;
+    struct drm_mode_card_res res;
+    memset(&res, 0, sizeof(res));
+    if (ioctlFn(drmFd, DRM_IOCTL_MODE_GETRESOURCES, &res) != 0 || res.count_connectors == 0) return 0;
+    const uint32_t count = res.count_connectors;
+    std::vector<uint32_t> ids(count);
+    struct drm_mode_card_res res2;
+    memset(&res2, 0, sizeof(res2));
+    res2.count_connectors = count;
+    res2.connector_id_ptr = (uint64_t)(uintptr_t)ids.data();
+    if (ioctlFn(drmFd, DRM_IOCTL_MODE_GETRESOURCES, &res2) != 0 || res2.count_connectors > count) return 0;
+    for (uint32_t i = 0; i < res2.count_connectors; i++) {
+        // One mode asked for: the kernel reads the connector as it is, without probing it.
+        struct drm_mode_modeinfo mode;
+        struct drm_mode_get_connector conn;
+        memset(&conn, 0, sizeof(conn));
+        conn.connector_id = ids[i];
+        conn.count_modes = 1;
+        conn.modes_ptr = (uint64_t)(uintptr_t)&mode;
+        if (ioctlFn(drmFd, DRM_IOCTL_MODE_GETCONNECTOR, &conn) != 0) continue;
+        if (connectorName(conn.connector_type, conn.connector_type_id) == name) return ids[i];
+    }
+    return 0;
+}
+
+int pickOutputMode(const std::vector<OutputMode>& modes) {
+    auto fits = [](const OutputMode& m) {
+        return !m.interlaced && m.width > 0 && m.height > 0 && m.width <= kMaxOutputWidth &&
+               m.height <= kMaxOutputHeight;
+    };
+    for (size_t i = 0; i < modes.size(); i++) {
+        if (modes[i].preferred && fits(modes[i])) return (int)i;
+    }
+    // Refresh rank: up to 60 Hz the higher the better, above it the lower the better.
+    auto refreshBetter = [](uint32_t a, uint32_t b) {
+        const bool aOk = a <= 60, bOk = b <= 60;
+        if (aOk != bOk) return aOk;
+        return aOk ? a > b : a < b;
+    };
+    int best = -1;
+    for (size_t i = 0; i < modes.size(); i++) {
+        const OutputMode& m = modes[i];
+        if (!fits(m)) continue;
+        if (best < 0) {
+            best = (int)i;
+            continue;
+        }
+        const OutputMode& b = modes[(size_t)best];
+        const uint64_t pixels = (uint64_t)m.width * m.height, bestPixels = (uint64_t)b.width * b.height;
+        if (pixels > bestPixels || (pixels == bestPixels && refreshBetter(m.refreshHz, b.refreshHz)))
+            best = (int)i;
+    }
+    return best;
 }
 
 std::unique_ptr<nanoplat::Display> create(std::unique_ptr<Kms> kms, const Options& options) {

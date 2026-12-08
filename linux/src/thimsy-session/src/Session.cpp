@@ -418,14 +418,18 @@ Env Session::gameEnvironment(const GameInfo& game) {
     return env;
 }
 
-// Nano's environment: the GPU pack's, the session's ALSA_CARD (Sound card, session.md), then the
-// modules' contributions, which replace a variable of the same name.
+// Nano's environment: the GPU pack's, the modules' contributions, then the session's ALSA_CARD
+// (Sound card, session.md) unless a module set one, which wins. The card is chosen after the modules
+// have run: the DisplayRoute module publishes the docked keys there for this Nano (CU-DISP-OUT-6), and
+// the card reads sys.thimsy.display.docked.
 std::vector<std::string> Session::nanoEnvironment() {
     Env env;
     for (const std::string& kv : gpuEnv_) env.setEntry(kv);
-    const std::string card = chooseAudioCard();
-    env.set("ALSA_CARD", card);
+    env.unset("ALSA_CARD");   // the session's choice, not the GPU pack's
     modules_.nanoEnvironment(env);
+    const bool moduleCard = env.has("ALSA_CARD");
+    const std::string card = chooseAudioCard();
+    if (!moduleCard) env.set("ALSA_CARD", card);
     if (env.get("ALSA_CARD") != card) log("a module set Nano's ALSA_CARD to '" + env.get("ALSA_CARD") + "'");
     return env.entries();
 }
@@ -554,9 +558,10 @@ void Session::loadDeviceFacts() {
 
 // External Display > Audio Output (core/AudioRoute.h): the card for the Nano about to start. The
 // AudioCard module (modules/AudioCard.h) chooses again on each change and publishes
-// sys.thimsy.audio.card; this choice is Nano's ALSA_CARD at its start. The HDMI card only while
-// Docked shows Nano on the monitor (kKeyDisplayDocked, which D-2 sets): a TV with no picture gets no
-// sound.
+// sys.thimsy.audio.card; this choice is Nano's ALSA_CARD at its start. A plug-in or unplug at the
+// home starts Nano again (the DisplayRoute module, CU-DISP-OUT-3), so the card follows. The HDMI
+// card only while Docked shows Nano on the monitor (kKeyDisplayDocked, which the DisplayRoute
+// module sets): a TV with no picture gets no sound.
 std::string Session::chooseAudioCard() {
     AudioRoute r = chooseAudioRoute(audioCards_, readAudioFacts(*store_, sysfs_, audioCards_));
     log("sound for Nano: card " + r.card + " (" + r.why + ")");

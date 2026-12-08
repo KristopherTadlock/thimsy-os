@@ -207,6 +207,14 @@
     },
     "fake_jack_sense": false
   },
+  "outputs": {
+    "external": [
+      {
+        "connector": "HDMI-A-1",
+        "kind": "hdmi"
+      }
+    ]
+  },
   "bluetooth": true,
   "power": {
     "key": {
@@ -250,6 +258,7 @@
     "/audio": "card name from the dtsi (simple-audio-card,name); index and paths from ROCKNIX's RK3566 050-audio_path (ALSA_PRIMARY_CARD=1). Index 1, not 0: the dtsi includes rk3566-anbernic-rgxx3.dtsi, which turns on hdmi_sound, and the HDMI card usually registers first (board/rk3566/common/README.md). Phase 0 check: /proc/asound/cards on the unit (D20sound warns when card 1 is not rk817ext); unverified on mainline (plan open question 25). hdmi_card_index 0 is that HDMI card (the README's expected '0 [hdmisound]'), for External Display > Audio Output (W38-audio); hdmi_card is left out until Phase 0 reads its id, so the session checks only that card 0 exists",
     "/bluetooth": "guess, from Anbernic's specification: the ARC-D has Bluetooth (the Wi-Fi chip's UART half, an RTL8821CS guessed), so its card gets BlueZ, D-Bus and D35bluetooth (decision OA-15). Mainline's dtsi has no Bluetooth node (plan open question 25), so D35bluetooth finds no controller until Phase 0 (b) adds one or leaves Bluetooth out of the ARC-D's v1. The kernel side (BT, HCIUART with SERDEV and RTL, BT_RTL, HIDP, UHID; hci_uart in modules) is a Phase 0 (b) check too: board/rk3566/common/README.md, Bluetooth notes",
     "/power": "guess: the rk817 power key registers as 'rk805 pwrkey' (rk805-pwrkey driver); the volume keys are the dtsi's gpio-keys-vol node",
-    "/profile_default": "plan 5.4: profiles recommended small"
+    "/profile_default": "plan 5.4: profiles recommended small",
+    "/outputs": "guess, from rk3566-anbernic-rgxx3.dtsi (hdmi, hdmi_in_vp0, hdmi_sound enabled): the mini-HDMI port is the dw-hdmi connector HDMI-A-1 on card0 (Docked, DISP-OUT). Phase 0 checks (TODO.md, DISP-OUT): ls /sys/class/drm (the name); udevadm monitor -k -s drm while plugging a TV (HOTPLUG uevents on card0; if none, add poll_ms 2000); the time until status reads connected (settle_ms, default 1000); which video port drives HDMI and which the DSI panel (cat /sys/kernel/debug/dri/0/summary docked; the dtsi routes HDMI to VP0 and the panel to VP1)"
   }
 }

@@ -305,8 +305,8 @@ class Module {
     // Nano, which it held for a launch (Context::holdNanoForLaunch), has gone: the card is free.
     virtual void onLaunchReady(Context&) {}
 
-    // Adds to the environment of each Nano the session starts (after the GPU pack's environment
-    // and the session's ALSA_CARD, which a contribution of the same name replaces).
+    // Adds to the environment of each Nano the session starts (after the GPU pack's environment;
+    // the session's ALSA_CARD is set after the modules, unless a contribution set one).
     virtual void nanoEnvironment(Context&, Env&) {}
     // Adds to the environment of a game (Services::gameEnvironment).
     virtual void gameEnvironment(Context&, const GameInfo&, Env&) {}

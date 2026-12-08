@@ -1,0 +1,13 @@
+{
+  "comment": [
+    "DISP-OUT's rows (CU-DISP-OUT): they replace prefs.json's rows with the same match (prefs.d/README.md)."
+  ],
+  "rows": [
+    {
+      "match": "persist.gammaos.display.mode",
+      "class": "D",
+      "owner": "thimsy-session",
+      "note": "External Display's mode: docked (the default; also unset and any value but dual and mirror), dual or mirror. Android: LogicalDisplayMapper arranges the screens by it (GammaosScreenArrangement.MODE_PROP). Linux: thimsy-session's DisplayRoute module docks Nano on the HDMI monitor only for docked (core/DisplayRoute.h; FEATURE-GAPS D-2, DECISIONS.md CU-DISP-OUT); Nano's settings table keeps it where device.json lists an output (settings.d/display.inc, Cap::ExternalDisplay); the Dual Screen and Mirror choices hide until DUAL-1 and MIRROR. Device tuning (plan §1.4 and §1.8)."
+    }
+  ]
+}
