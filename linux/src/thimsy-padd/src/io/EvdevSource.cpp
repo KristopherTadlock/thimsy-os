@@ -259,7 +259,12 @@ int EvdevSource::releaseHeld() {
     while (left > 0) {
         ssize_t n = write(fd_, p, left);
         if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) break;
+        if (n <= 0) {
+            // A node opened read-only (EvdevSource::open's fallback) gives EBADF; a short write let
+            // only some go. Either way the game may still hold the keys: no count is claimed.
+            if (n == 0) errno = EIO;
+            return -1;
+        }
         p += n;
         left -= static_cast<size_t>(n);
     }

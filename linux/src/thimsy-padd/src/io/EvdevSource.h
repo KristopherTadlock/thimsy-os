@@ -88,7 +88,8 @@ class EvdevSource {
 
     bool grab();
     // Writes a release for every key the node holds now (EVIOCGKEY), then SYN_REPORT, into the node
-    // itself: the input core passes them to every reader. Call it before grab(). Returns how many.
+    // itself: the input core passes them to every reader. Call it before grab(). Returns how many,
+    // only when every byte was written; -1 (errno set) when the write failed or was short.
     int releaseHeld();
     // Unlinks the /dev/input node (once). True when it is gone.
     bool hide();

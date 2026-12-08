@@ -960,6 +960,9 @@ void Daemon::grabKeyboards() {
         }
         // A key held as the menu opens is let go for the game first (one batch), then the grab.
         const int released = s->releaseHeld();
+        if (released < 0) {
+            say("%s (%s): could not let go of held keys: %s", n.event.c_str(), n.name.c_str(), strerror(errno));
+        }
         if (!s->grab()) {
             say("%s (%s): keyboard grab failed: %s; it still reaches the game", n.event.c_str(), n.name.c_str(),
                 strerror(errno));
@@ -972,7 +975,8 @@ void Daemon::grabKeyboards() {
             say("%s: epoll: %s", n.event.c_str(), strerror(errno));
             continue;  // closing it ends the grab
         }
-        if (opt_.verbose) say("%s (%s): keyboard grabbed for the menu (%d keys let go)", n.event.c_str(), n.name.c_str(), released);
+        if (opt_.verbose) say("%s (%s): keyboard grabbed for the menu (%d keys let go)", n.event.c_str(), n.name.c_str(),
+                            released < 0 ? 0 : released);
         keyboards_[i].event = n.event;
         keyboards_[i].src = std::move(s);
     }
