@@ -351,3 +351,56 @@ TEST(Supervisor, ALaunchRightAfterTheFirstFrameIsQuick) {
     EXPECT_TRUE(s.nanoExited(t + 9000, 0, true).empty());
     EXPECT_EQ(s.nanoBackoff(), 4000);
 }
+
+// CHARGE-SCREEN (CU-CHARGE-SCREEN-3): a module holds Nano before the session starts it (the charge
+// screen). No Nano and no deferred services until the module ends its launch; then Nano starts at
+// once, and its first frame runs the deferred services.
+TEST(Supervisor, ALaunchHeldBeforeTheStartKeepsNanoAndTheDeferredServicesBack) {
+    Supervisor s;
+    std::vector<SupAction> a = s.launchRequested(0);
+    ASSERT_EQ(a.size(), 1u);
+    EXPECT_EQ(a[0].kind, SupKind::BeginLaunch);
+    a = s.start(0, false, false);
+    EXPECT_EQ(count(a, SupKind::SpawnNano), 0);
+    EXPECT_EQ(count(a, SupKind::SpawnPadd), 1);
+    s.paddStarted(0, 50);
+    EXPECT_TRUE(s.launchActive());
+    // Minutes of charging: nothing starts, and the deferred services' fallback never comes.
+    for (Ms t = 1000; t <= 600000; t += 1000) {
+        a = s.onTick(t);
+        EXPECT_EQ(count(a, SupKind::SpawnNano), 0);
+        EXPECT_EQ(count(a, SupKind::RunDeferred), 0);
+    }
+    EXPECT_EQ(s.nextDeadline(), kNever);
+    // A restart asked for meanwhile is ignored.
+    EXPECT_TRUE(s.restartNano(600500).empty());
+    // Power held: the module ends its launch, and Nano starts at once.
+    a = s.launchEnded(601000);
+    EXPECT_EQ(count(a, SupKind::SpawnNano), 1);
+    s.nanoStarted(601000, 100);
+    EXPECT_FALSE(s.launchActive());
+    a = s.firstFrame(602000);
+    EXPECT_EQ(count(a, SupKind::RunDeferred), 1);
+}
+
+TEST(Supervisor, AStartWithNoHeldLaunchStillStartsNano) {
+    Supervisor s;
+    s.cancelLaunch();   // nothing pending: no effect
+    std::vector<SupAction> a = s.start(0, false, true);
+    EXPECT_EQ(count(a, SupKind::SpawnNano), 1);
+}
+
+// A launch held and ended before the start (a module that ended it at once) has started Nano
+// already: start() spawns no second one.
+TEST(Supervisor, ALaunchEndedBeforeTheStartStartsOneNano) {
+    Supervisor s;
+    std::vector<SupAction> a = s.launchRequested(0);
+    ASSERT_EQ(a.size(), 1u);
+    a = s.launchEnded(0);
+    EXPECT_EQ(count(a, SupKind::SpawnNano), 1);
+    a = s.start(0, false, true);
+    EXPECT_EQ(count(a, SupKind::SpawnNano), 0);
+    s.nanoStarted(0, 100);
+    a = s.start(10, false, true);
+    EXPECT_EQ(count(a, SupKind::SpawnNano), 0);
+}

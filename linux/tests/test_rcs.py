@@ -605,6 +605,30 @@ class TestS00Base(WorldCase):
             self.assertTrue((self.w.root / d).is_dir(), d)
         self.assertTrue((self.w.root / "run/thimsy/boot/s00-done").exists())
 
+    # CHARGE-SCREEN (DECISIONS.md CU-CHARGE-SCREEN-2): boot.cmd's thimsy.boot_reason=charger becomes
+    # the run key the session's Charge module reads, with no newline (the store's own form).
+    def test_charger_boot_reason_is_recorded(self) -> None:
+        self.w.cmdline("console=ttyS2 root=PARTUUID=11111111-0000-4000-8000-000000000003 "
+                       "thimsy.boot_reason=charger")
+        self.w.mounted_root("179:19")
+        self.w.run(INITD + "/S00base", "start")
+        self.assertEqual(self.w.read("run/thimsy/props/sys.thimsy.boot.reason"), "charger")
+        self.assertIn("boot reason charger", self.w.boot_log())
+
+    def test_no_boot_reason_records_nothing(self) -> None:
+        self.w.cmdline("console=ttyS2 rootwait")
+        self.w.mounted_root("179:19")
+        self.w.run(INITD + "/S00base", "start")
+        self.assertFalse((self.w.root / "run/thimsy/props/sys.thimsy.boot.reason").exists())
+        self.assertNotIn("boot reason", self.w.boot_log())
+
+    def test_unknown_boot_reason_is_ignored(self) -> None:
+        self.w.cmdline("console=ttyS2 thimsy.boot_reason=alarm")
+        self.w.mounted_root("179:19")
+        self.w.run(INITD + "/S00base", "start")
+        self.assertFalse((self.w.root / "run/thimsy/props/sys.thimsy.boot.reason").exists())
+        self.assertIn("unknown boot reason 'alarm': ignored", self.w.boot_log())
+
     def test_already_mounted_not_remounted(self) -> None:
         self.w.mounted_root("179:19")
         self.w.write("proc/mounts", "/dev/root / erofs ro 0 0\ntmpfs /run tmpfs rw 0 0\n"

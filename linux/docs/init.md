@@ -12,8 +12,8 @@ design.
 linux/board/common/rootfs-overlay/
   etc/inittab                      BusyBox init's table
   etc/init.d/rcS                   sysinit: runs S[0-9][0-9]* in order
-  etc/init.d/S00base               mounts, the boot disk, /storage, the firmware pack, a pending
-                                   factory reset, the first-boot tree
+  etc/init.d/S00base               mounts, a charger's power-on, the boot disk, /storage, the
+                                   firmware pack, a pending factory reset, the first-boot tree
   etc/init.d/S01props              thimsy-prop boot, then the device family
   etc/init.d/S02padd               thimsy-padd in the background
   etc/init.d/S03modules            the family's modules and its boot hook
@@ -54,7 +54,8 @@ linux/tests/test_rcs.py            static and fake-root tests (rcs_fake_tool.py:
 ```
 kernel -> /init (FlipBase's: proc, sys, devtmpfs, splash) -> busybox init
   ::sysinit:   rcS -> S00base, S01props, S02padd, S03modules, S04board  (synchronous)
-  ::respawn:   /usr/libexec/thimsy/session  (thimsy-session: starts Nano at once)
+  ::respawn:   /usr/libexec/thimsy/session  (thimsy-session: starts Nano at once, or first the
+               charge screen when a charger switched the device on)
                ... Nano sets sys.thimsy.nano.first_frame=1 ...
                session runs "rcD start" in the background:
                D05family, D10cards, D20sound, D30net, D35bluetooth, D40time, D50ssh,
@@ -86,6 +87,23 @@ warnings also go to `/dev/kmsg`.
   `fsck`/`mkfs`/partitioning tools, `find`, `ldconfig`, `depmod`, `sync`,
   `wait`, `sha256sum` (the firmware pack's hashes are `D62fwcheck`'s). One exception is marked in place with `# rcs-allow:`: `e2fsck -p`
   on the data partition, run only when its mount has failed.
+
+## The charge screen (FEATURE-GAPS Y-10; DECISIONS.md CU-CHARGE-SCREEN)
+
+A charger plugged into a switched-off device switches it on. U-Boot tells that
+power-on from any other boot (`gpl/board/rk3566/uboot/patches/0900-*`: the
+boot-mode register is 0 only on the first boot since power-on, and bit 6 of
+the RK817's ON_SOURCE says a plug-in), and `boot.cmd` then adds
+`thimsy.boot_reason=charger` to the kernel command line (and takes no try of
+an update on trial). Right after its base mounts, `S00base` reads the word
+with builtins and writes the run key `sys.thimsy.boot.reason=charger`; any
+other value is logged and ignored. rcS runs in full as on any boot.
+thimsy-session's `Charge` module then holds Nano and runs `thimsy-charge`
+instead (`linux/docs/session.md`, "Charge screen"): Power held 2 s starts Nano
+in the same boot, and its first frame runs `rcD` as always; the charger out
+10 s powers the device off. Not verified: Phase 0 checks that a charger powers
+the ARC's SoC on, and Phase 2a's `uboot.fragment` must unset mainline's
+`ROCKCHIP_RK8XX_DISABLE_BOOT_ON_POWERON` (TODO.md, "Catch-up CHARGE-SCREEN").
 
 ## The boot disk (decision I40)
 

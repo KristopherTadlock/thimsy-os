@@ -72,7 +72,9 @@ three more GPT entries while it waits for its trial:
 5. **Trial boot.** `boot.cmd` finds the trial in the record. With boots left it takes one, writes the
    record back before it boots (a record it cannot write is not tried), and boots `boot_next` with
    `root=PARTUUID=` of entry 9, `thimsy.slot=next` and `panic=5`. With none left it marks the record failed and
-   boots entries 2 and 3 as always.
+   boots entries 2 and 3 as always. A boot a charger started (the charge screen, CU-CHARGE-SCREEN-7)
+   boots `boot_next` without taking a try, so charge screens never use up the three; Nano's first
+   frame after Power is held commits as usual.
 6. **Commit.** At Nano's first frame on a trial boot the session runs `thimsy-update commit`: the
    running root must be `root_next`; a new U-Boot is first copied over the running one and read
    back (check U1 below); then entries 2 and 3 take the new halves' ranges (their own GUIDs stay,

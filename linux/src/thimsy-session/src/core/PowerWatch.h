@@ -25,8 +25,9 @@
 // key's state read from the kernel (EVIOCGKEY: powerKeyState below) and whether a shutdown is under
 // way. Nothing is read between deadlines: no added wake-ups while the key is up. The physical state
 // covers a release the session missed; a node whose events the session never sees (one another
-// process grabs) is a Phase 0 check per device (TODO.md, SESSION-POWER), since nothing on the Linux
-// image grabs the power key's node today (Nano never grabs; thimsy-padd grabs only pads).
+// process grabs) is a Phase 0 check per device (TODO.md, SESSION-POWER), since only thimsy-charge
+// grabs the power key's node, while the charge screen runs (CU-CHARGE-SCREEN-3; Nano never grabs;
+// thimsy-padd grabs only pads).
 // After a resume a hold seen before the suspend is over (CLOCK_MONOTONIC stops while suspended), as
 // nano-powerwatch treats a gap in its clock, unless a shutdown was already under way.
 #pragma once

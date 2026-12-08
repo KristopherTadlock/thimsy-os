@@ -123,6 +123,8 @@ as before. An unnumbered module request is answered with its prefix (`perf:ok`).
 | `sys.thimsy.update.result` | `thimsy-update` (commit, settle) | `installed:<version>` after a trial boot reached Nano's first frame, `rolled-back:<version>` after one that never did; unset otherwise. |
 | `init.svc.gammaos-nano-scrape` | session | The scraper's state as Android init keeps it: `running` from its start, `stopped` at its exit and when the session starts. Nano reads it to follow a scrape, to notice a scraper that died, and to wait for the last scraper to exit before it starts the next (W37-docs). |
 | `sys.thimsy.volumes.serial` | session | Bumped after each write of `volumes.json`. |
+| `sys.thimsy.boot.reason` | `S00base`, from the kernel command line's `thimsy.boot_reason=` | `charger` when a charger switched the device on (U-Boot's `boot.cmd`); unset on every other boot. The `Charge` module reads it at its start (Charge screen, below). |
+| `sys.thimsy.charge.state` | the `Charge` module | `charging` while the charge screen runs, then `boot` (Power held, or the screen could not run: Nano started) or `poweroff` (the charger stayed out). A session started again in the same boot does not show the screen again once it is `boot` or `poweroff`. |
 | `sys.thimsy.session.done` | session | Answers to requests, above. |
 | `sys.thimsy.hud.volume` | session | The new volume level (0 to 100) after a volume key, for Nano's slider. |
 | `sys.thimsy.key.power_long` | session | A counter, bumped on each long power-key press while Nano runs: Nano shows its power menu. |
@@ -178,7 +180,8 @@ Nano's own Reboot and Power Off (the last step of its shutdown, `Power::powerAct
    by an earlier session (`/run/thimsy/nano.pid`), makes the private staging point for ext2/3/4
    drives (Drives, below; only once Nano runs as `nano`), and **starts Nano at once**
    (`thimsy-session: nano started` in the kernel log). Nano's output goes to
-   `/run/thimsy/log/nano.log`.
+   `/run/thimsy/log/nano.log`. Not on a boot a charger started: the `Charge` module held Nano in
+   step 2, and Nano starts when the charge screen ends (Charge screen, below).
 4. Starts `thimsy-padd` if `S02padd`'s one (`/run/thimsy/padd.pid`) is not running; watches it either
    way (a pidfd) and starts it again if it dies.
 5. Listens for uevents (only `block`, `input` and the subsystems its modules declared; the rest are
@@ -330,7 +333,8 @@ still up and shows elsewhere: a launch that gave the panel back goes on (CU-DISP
 
 `/etc/init.d/rcD start` runs once per boot, in the background, when `sys.thimsy.nano.first_frame`
 becomes `1`, or 30 s after Nano first started if no first frame came (so a broken Nano still gets SSH
-and the drives). Its output goes to `/run/thimsy/log/deferred.log`.
+and the drives). Its output goes to `/run/thimsy/log/deferred.log`. While the charge screen holds Nano, neither comes: the
+deferred services wait for the Nano that follows it.
 
 ### Keys
 
@@ -692,7 +696,7 @@ The plan names the modules of each package (`linux-catchup-plan-v2.json`, the ow
 exactly as before. The modules so far (catch-up wave 2): SESSION-LAUNCH's `Launch` (Launches, above),
 AUDIO-ROUTE's `AudioCard` (Sound card, above), DISP-OUT's `DisplayRoute` (Docked output, above),
 BT-AGENT's `BtSleep` (Sleep, above), SHADER-PKG's `ShaderPreload`, SHARES' `Shares`, UPDATER's
-`Update`, RGB-LED's `Leds`, EQ's `Jack`, SESSION-SYS's (System modules, below) and SESSION-POWER's;
+`Update`, RGB-LED's `Leds`, EQ's `Jack`, CHARGE-SCREEN's `Charge` (Charge screen, below; wave 3), SESSION-SYS's (System modules, below) and SESSION-POWER's;
 in wave 3, SYNCTHING's `Syncthing` (Syncthing, below).
 
 **SESSION-POWER's modules** (DECISIONS.md CU-SESSION-POWER; written, uncompiled):
@@ -705,6 +709,36 @@ in wave 3, SYNCTHING's `Syncthing` (Syncthing, below).
 
 Two calls on the session were added for PlugWake (`Services`, not pure virtual): `keepScreenOff` and
 `wakeScreen` (Sleep, above), with `screenKeptOff` to ask whether the panel is dark from such a wake.
+
+### Charge screen (`Charge`, CHARGE-SCREEN)
+
+`src/modules/Charge.{h,cpp}`, charging while off (FEATURE-GAPS Y-10; DECISIONS.md CU-CHARGE-SCREEN).
+Written, uncompiled (OA-36).
+
+- **When.** Only on a boot a charger started: U-Boot's `boot.cmd` adds `thimsy.boot_reason=charger`
+  (patch 0900 tells a charger's power-on from a restart), and `S00base` records
+  `sys.thimsy.boot.reason=charger`. On every other boot the module reads that one key at its start
+  and does nothing more: no timer, no uevent, no key watch.
+- **Instead of Nano.** At its start, before the supervisor's, it holds Nano for a launch of its own
+  (`holdNanoForLaunch`); `Supervisor::start` then spawns no Nano at all, and with no Nano neither the
+  first frame nor the 30 s fallback runs the deferred services. From `onLaunchReady` it runs
+  `/usr/bin/thimsy-charge` (`linux/src/thimsy-charge/README.md`) with `device.json`'s
+  `panel.rotation` (`--rotation`) and `power.key.match.name` (`--power-key`); its output goes to
+  `/run/thimsy/log/charge.log` and its pid to `/run/thimsy/charge.pid`. thimsy-charge grabs the power
+  key, so the session's own key handling (sleep, the 7 s hold) sees no press while it runs.
+- **How it ends.** Exit 0 (Power held 2 s): `sys.thimsy.charge.state=boot`, the launch ends, and the
+  supervisor starts Nano at once; its first frame runs `rcD` as on any boot. Exit 3 (the charger out
+  10 s): `sys.thimsy.charge.state=poweroff` and the orderly `poweroff`, Nano still held. Any other
+  exit, a death, or a start that failed: the boot goes on as for exit 0. A start that failed ends
+  the launch from a timer at 0 ms, in the loop after the supervisor's start, never from inside
+  `onLaunchReady` (which runs before the session's mounts and its orphan-Nano kill).
+- **A session started again** in the same boot: with the state `boot` or `poweroff` the module does
+  nothing; with `charging` it kills the earlier session's `thimsy-charge` (the pid file, checked by
+  `/proc/<pid>/comm`) and starts its own.
+
+Tests: `tests/charge_test.cpp` (the module through a `ModuleHost` with a fake `Services` that holds
+Nano as the session does), `tests/supervisor_test.cpp` (a launch held before the start), and the
+E2E's `ChargeBoot` and `ChargeUnplugged` (a stand-in `thimsy-charge`).
 
 ## System modules
 
