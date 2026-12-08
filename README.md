@@ -1492,7 +1492,7 @@ system partition, and writes `out/RG_Cube_Thimsy_OS_v1.0.pac`
   the mode table's own timing again (59.93 Hz, 297 MHz: build 43's module,
   `TABLE1440_SHA256` in `scripts/sprd_drm.py`, `47ad1bd2...`). Unset, the
   default, follows `EDID1440`, which is on by default in build 44
-  (`807b35cb...`): a 2560x1440 at 59 to 61 Hz that the monitor's EDID lists is
+  (`a26a8f82...`): a 2560x1440 at 59 to 61 Hz that the monitor's EDID lists is
   used instead, when the Cube can drive it. It has not run on an RG Cube yet
   (TODO.md, 1440p from the EDID (build 44 test)). It is the default, so the
   build keeps the release's name, with or without `EDID_1440=0`.
@@ -1568,7 +1568,7 @@ The tools it uses:
   the rest: the interrupt guard, the hot-plug fix, fix E and fix F. Each copy
   must be, byte for byte, the module `RELEASE_SHA256` in
   `scripts/sprd_drm.py` pins (MOD-Y1-E with fix F and EDID1440,
-  `807b35cb...`, for `vendor_dlkm` with `SYSTEM_IMG`; the plain module,
+  `a26a8f82...`, for `vendor_dlkm` with `SYSTEM_IMG`; the plain module,
   `ffa6102f...`, for recovery and for `vendor_dlkm` without it), or the build
   stops. `EDID_1440=0` gives `vendor_dlkm` build 43's module instead
   (`47ad1bd2...`, `TABLE1440_SHA256`: 2560x1440 always at the table's 59.93
@@ -2209,7 +2209,7 @@ The patched driver (`scripts/sprd_drm.py`):
 - treats a missing buffer as RGB instead of crashing.
 
 The build ships test 42's driver, MOD-Y1-E (`6eefac58...`), with fix F
-(`47ad1bd2...`) and, for the build 44 test, EDID1440 (`807b35cb...`; the
+(`47ad1bd2...`) and, for the build 44 test, EDID1440 (`a26a8f82...`; the
 build switch `EDID_1440=0` leaves it out). On an RG Cube the same driver without fix E (MOD-Y1) showed
 4K at 60 Hz 4:2:0 with correct colours (T3, below), and with fix E a sleep
 and wake with a monitor attached at 1080p60 (eleven times), an unplug and a
