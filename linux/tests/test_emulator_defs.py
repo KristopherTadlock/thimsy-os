@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: MIT
-"""The shipped emulator definitions (mods/emulators/*.json, CU-EMU-DEFS) against their schema
-(linux/schema/emulator-def.schema.json) and the rules nano/NanoEmuDefs.cpp adds, and the
-image's packaging of them and of DraStic.
+"""The shipped emulator definitions (mods/emulators/*.json, CU-EMU-DEFS, CU-CORES) against their
+schema (linux/schema/emulator-def.schema.json) and the rules nano/NanoEmuDefs.cpp adds, the image's
+default emulators they name per device (CU-CORES-1 to 3, OA-67), the cores they hide per device
+(CU-CORES-5, OA-22), and the image's packaging of them, of DraStic and of CORES' cores and
+standalones.
 
 The schema is checked with thimsy-import's draft-07 subset validator (devicejson.py), as the card
 contract's schemas are. The rules a schema cannot say are restated here from NanoEmuDefs.h, so a
@@ -26,9 +28,10 @@ LINUX = HERE.parent
 REPO = LINUX.parent
 DEFS = REPO / "mods" / "emulators"
 SCHEMA = LINUX / "schema" / "emulator-def.schema.json"
-EMULATORS_CPP = REPO / "nano" / "platform" / "linux" / "Emulators.cpp"
 DRASTIC = LINUX / "package" / "drastic"
+PACKAGES = LINUX / "package"
 FEATURES = LINUX / "configs" / "fragments" / "features"
+NANO_XMB = REPO / "nano" / "NanoMenuXmb.cpp"
 
 sys.path.insert(0, str(LINUX / "tools" / "thimsy-import"))
 from thimsy_import import devicejson  # noqa: E402
@@ -65,8 +68,10 @@ class SchemaTest(unittest.TestCase):
         cls.schema = load(SCHEMA)
         cls.defs = definitions()
 
-    def test_the_package_ships_its_five(self):
-        self.assertEqual(sorted(self.defs), ["drastic", "portmaster", "ppsspp", "retroarch", "scummvm"])
+    def test_the_package_ships_its_files(self):
+        self.assertEqual(sorted(self.defs), [
+            "bsnes", "doublecherrygb", "drastic", "flycast", "gpsp", "mednafen-psx-hw", "mednafen-saturn",
+            "mupen64plus", "portmaster", "ppsspp", "retroarch", "scummvm", "swanstation"])
 
     def test_each_matches_the_schema(self):
         for name, d in self.defs.items():
@@ -91,6 +96,10 @@ class SchemaTest(unittest.TestCase):
         bad(lambda d: d["launch"]["linux"][0].update(close={"step": "key", "key": "ESC"}), "a key not named KEY_")
         bad(lambda d: d["bios"].append({"slot": "dolphin", "dir": "/storage/x"}), "a slot the installer lacks")
         bad(lambda d: d.update(extensions="core_list"), "extensions neither a list nor core_info")
+        bad(lambda d: d.update(defaults=[{"core": "ppsspp"}]), "a default with no system")
+        bad(lambda d: d.update(defaults=[{"system": "psp", "rank": 1}]), "an unknown default key")
+        bad(lambda d: d.update(defaults=[{"system": "psp", "devices": {"gpu": "mali"}}]), "an unknown devices key")
+        bad(lambda d: d.update(core_options=[{"options": {"x": 1}}]), "a core option that is not a string")
 
 
 class RulesTest(unittest.TestCase):
@@ -162,14 +171,285 @@ class RulesTest(unittest.TestCase):
         self.assertEqual(set(d["folders"]), {"data", "cheats"})
         self.assertEqual([b["slot"] for b in d["bios"]], ["drastic"])
 
-    def test_retroarchs_systems_are_linuxs_default_table(self):
-        """CORES moves the default table into the definitions; until then they list the same systems."""
-        table = re.findall(r'core\("([a-z0-9]+)", "[a-z0-9_]+"\)', EMULATORS_CPP.read_text(encoding="utf-8"))
-        self.assertTrue(table)
-        self.assertEqual(sorted(self.defs["retroarch"]["systems"]), sorted(table))
-
     def test_ports_are_set_aside_in_safe_mode(self):
         self.assertEqual(self.defs["portmaster"]["kind"], "port")   # NanoEmuDefs' safe mode skips kind port
+
+
+WEAK = ("h700", "rk3326", "rk3566")
+# Every family a Linux device has (linux/catalog), with a memory size each such device has.
+FAMILIES = {"h700": 1024, "rk3326": 1024, "rk3399": 4096, "rk3566": 2048, "rk3576": 4096, "rk3588": 8192,
+            "s922x": 4096, "sdm845": 8192, "sm4450": 6144, "sm6115": 4096, "sm8250": 8192, "sm8550": 12288,
+            "sm8650": 12288, "sm8750": 12288}
+
+
+def visible(devices, family, ram):
+    """NanoEmuDefs' visibleOn: an unknown fact hides nothing."""
+    devices = devices or {}
+    if family:
+        if family in devices.get("not_families", []):
+            return False
+        if devices.get("families") and family not in devices["families"]:
+            return False
+    if devices.get("min_ram_mb", 0) > 0 and ram > 0 and ram < devices["min_ram_mb"]:
+        return False
+    return True
+
+
+def applies(devices, family, ram):
+    """Emulators.cpp's defaultApplies: a default's block needs the facts it names known."""
+    if devices.get("families") and (not family or family not in devices["families"]):
+        return False
+    if devices.get("not_families") and (not family or family in devices["not_families"]):
+        return False
+    if devices.get("min_ram_mb", 0) > 0 and (ram <= 0 or ram < devices["min_ram_mb"]):
+        return False
+    return True
+
+
+def core_hidden(defs, core, family, ram):
+    """Emulators.cpp's coreHiddenOn."""
+    named = False
+    for d in defs.values():
+        for e in d.get("launch", {}).get("linux", []):
+            if e.get("core", "").lower() == core.lower():
+                if visible(d.get("devices"), family, ram):
+                    return False
+                named = True
+    return named
+
+
+def image_defaults(defs, family, ram):
+    """Emulators.cpp's imageDefaultsFor over the shipped definitions, in their load order (file
+    name order): system -> "core:<name>" or the standalone's package."""
+    picks = {}
+    for name in sorted(defs):
+        d = defs[name]
+        if not visible(d.get("devices"), family, ram):
+            continue
+        for e in d.get("defaults", []):
+            specific = "devices" in e
+            if specific and not applies(e["devices"], family, ram):
+                continue
+            if "core" in e:
+                if core_hidden(defs, e["core"], family, ram):
+                    continue
+                value = "core:" + e["core"]
+            else:
+                value = d["packages"][0] if d.get("packages") else "emu:" + d["id"]
+            system = e["system"].lower()
+            if system not in picks or (specific and not picks[system][1]):
+                picks[system] = (value, specific)
+    return {s: v for s, (v, _) in picks.items()}
+
+
+def packaged_cores():
+    """Every core the image can build: each libretro-<core> package's library name."""
+    out = set()
+    for d in PACKAGES.glob("libretro-*"):
+        mk = d / (d.name + ".mk")
+        if not mk.is_file():
+            continue
+        m = re.search(r"(?m)^LIBRETRO_[A-Z0-9_]+_CORE = (\S+)$", mk.read_text(encoding="utf-8"))
+        out.add(m.group(1) if m else d.name[len("libretro-"):].replace("-", "_"))
+    return out
+
+
+class DefaultsTest(unittest.TestCase):
+    """The image's default emulators (CU-CORES-1 to 3): OA-67's light defaults on every device."""
+
+    # OA-67's light defaults, plus the image's other systems' cores (CU-CORES-2).
+    LIGHT = {
+        "nes": "core:fceumm", "snes": "core:snes9x", "gb": "core:sameboy", "gbc": "core:sameboy",
+        "gba": "core:mgba", "n64": "core:mupen64plus_next", "nds": "com.dsemu.drastic",
+        "genesis": "core:genesis_plus_gx", "megadrive": "core:genesis_plus_gx",
+        "mastersystem": "core:genesis_plus_gx", "gamegear": "core:genesis_plus_gx",
+        "segacd": "core:genesis_plus_gx", "sega32x": "core:picodrive", "psx": "core:pcsx_rearmed",
+        "dreamcast": "core:flycast", "naomi": "core:flycast", "atomiswave": "core:flycast",
+        "psp": "org.ppsspp.ppsspp", "arcade": "core:mame2003_plus", "mame": "core:mame2003_plus",
+        "fbneo": "core:fbneo", "scummvm": "org.scummvm.scummvm", "ports": "emu:portmaster",
+        "ngp": "core:mednafen_ngp", "ngpc": "core:mednafen_ngp", "pcengine": "core:mednafen_pce_fast",
+        "atari2600": "core:stella", "atari5200": "core:a5200", "atari7800": "core:prosystem",
+        "atarilynx": "core:mednafen_lynx", "colecovision": "core:gearcoleco", "msx": "core:bluemsx",
+        "virtualboy": "core:mednafen_vb", "wonderswan": "core:mednafen_wswan",
+        "wonderswancolor": "core:mednafen_wswan", "pico8": "core:fake08", "3do": "core:opera",
+        "saturn": "core:yabasanshiro",
+    }
+
+    @classmethod
+    def setUpClass(cls):
+        cls.defs = definitions()
+
+    def test_every_family_gets_the_light_defaults(self):
+        for family, ram in list(FAMILIES.items()) + [("", 0)]:
+            with self.subTest(family=family or "unknown"):
+                self.assertEqual(image_defaults(self.defs, family, ram), self.LIGHT)
+
+    def test_nanos_built_in_systems_all_have_one(self):
+        built_in = re.findall(r'^\s*\{"[^"]+",\s*"[^"]+",\s*"([a-z0-9]+)",', NANO_XMB.read_text(encoding="utf-8"),
+                              re.M)
+        self.assertIn("psp", built_in)
+        for s in built_in:
+            self.assertIn(s, self.LIGHT, s)
+
+    def test_one_plain_default_per_system(self):
+        """Two plain defaults for one system would make the files' name order decide."""
+        seen = {}
+        for name, d in self.defs.items():
+            for e in d.get("defaults", []):
+                if "devices" not in e:
+                    self.assertNotIn(e["system"], seen, "%s and %s" % (seen.get(e["system"]), name))
+                    seen[e["system"]] = name
+
+    def test_a_default_names_its_core_only_in_retroarchs_definitions(self):
+        for name, d in self.defs.items():
+            for e in d.get("defaults", []):
+                with self.subTest(definition=name, system=e["system"]):
+                    self.assertEqual("core" in e, d["kind"] == "retroarch")
+
+    def test_default_cores_are_packaged_and_opened_by_retroarch(self):
+        cores = packaged_cores()
+        ra_systems = set(self.defs["retroarch"]["systems"])
+        for e in self.defs["retroarch"]["defaults"]:
+            self.assertIn(e["core"], cores, e)
+            self.assertIn(e["system"], ra_systems, e)
+
+    def test_only_the_image_core_definitions_name_packaged_cores(self):
+        cores = {c.lower() for c in packaged_cores()}
+        for name, d in self.defs.items():
+            for e in d.get("launch", {}).get("linux", []):
+                if "core" in e:
+                    self.assertIn(e["core"], cores, name)
+                    self.assertNotIn("frontend", e, name)   # one frontend: retroarch.json's
+
+
+class CoresTest(unittest.TestCase):
+    """Android's other cores (Q-20): one definition each, hidden where OA-22's class rule says."""
+
+    CORES = {"doublecherrygb": "doublecherrygb", "gpsp": "gpsp", "bsnes": "bsnes",
+             "mednafen-saturn": "mednafen_saturn", "swanstation": "swanstation",
+             "mednafen-psx-hw": "mednafen_psx_hw"}
+
+    @classmethod
+    def setUpClass(cls):
+        cls.defs = definitions()
+
+    def test_each_core_has_its_definition(self):
+        for name, core in self.CORES.items():
+            d = self.defs[name]
+            self.assertEqual(d["kind"], "retroarch")
+            self.assertEqual([e["core"] for e in d["launch"]["linux"]], [core])
+            self.assertEqual(d["launch"]["linux"][0]["argv"][0], "/usr/bin/retroarch")
+            self.assertEqual(d["cores"], self.defs["retroarch"]["cores"])
+            self.assertNotIn("defaults", d)   # a pick, never the light default (OA-67)
+
+    def test_visibility_by_family(self):
+        shown = {name: {f for f, ram in FAMILIES.items() if not core_hidden(self.defs, core, f, ram)}
+                 for name, core in self.CORES.items()}
+        everywhere = set(FAMILIES)
+        self.assertEqual(shown["doublecherrygb"], everywhere)
+        self.assertEqual(shown["gpsp"], everywhere)
+        self.assertEqual(shown["swanstation"], everywhere)
+        self.assertEqual(shown["bsnes"], everywhere - set(WEAK))
+        self.assertEqual(shown["mednafen-psx-hw"], everywhere - set(WEAK))
+        self.assertEqual(shown["mednafen-saturn"], {"rk3588", "sm8250", "sm8550", "sm8650", "sm8750"})
+        for name, core in self.CORES.items():   # an unknown device hides nothing
+            self.assertFalse(core_hidden(self.defs, core, "", 0), name)
+
+    def test_psx_hw_renders_in_software_on_panfrost(self):
+        opts = self.defs["mednafen-psx-hw"]["core_options"]
+        self.assertEqual(len(opts), 1)
+        self.assertEqual(opts[0]["options"], {"beetle_psx_hw_renderer": "software"})
+        families = set(opts[0]["devices"]["families"])
+        self.assertEqual(families, {"h700", "rk3326", "rk3566", "rk3399", "rk3576", "rk3588", "s922x"})
+        self.assertFalse(families & {"sdm845", "sm4450", "sm6115", "sm8250", "sm8550", "sm8650", "sm8750"})
+
+    def test_doublecherrygb_keeps_the_buildbots_capitals(self):
+        mk = (PACKAGES / "libretro-doublecherrygb" / "libretro-doublecherrygb.mk").read_text(encoding="utf-8")
+        self.assertRegex(mk, r"(?m)^LIBRETRO_DOUBLECHERRYGB_CORE = DoubleCherryGB$")
+        lock = (REPO / "mods" / "retroarch-cores.lock").read_text(encoding="utf-8")
+        self.assertIn("DoubleCherryGB_libretro_android.so.zip", lock)   # Android's picks name it so
+        # The definition's lower-case core_file and info lookup resolve through links (CU-CORES-13).
+        entry = self.defs["doublecherrygb"]["launch"]["linux"][0]
+        self.assertEqual(entry["core_file"].replace("{core}", entry["core"]), "doublecherrygb_libretro.so")
+        self.assertRegex(mk, r"(?m)^LIBRETRO_DOUBLECHERRYGB_POST_INSTALL_TARGET_HOOKS \+= LIBRETRO_DOUBLECHERRYGB_LOWER_CASE_LINKS$")
+        self.assertRegex(mk, r"(?m)^\tln -sf DoubleCherryGB_libretro\.so \$\(TARGET_DIR\)\$\(LIBRETRO_INSTALL_DIR\)/doublecherrygb_libretro\.so$")
+        self.assertRegex(mk, r"(?m)^\tln -sf DoubleCherryGB_libretro\.info \$\(TARGET_DIR\)/usr/share/libretro/info/doublecherrygb_libretro\.info$")
+
+
+class StandalonesTest(unittest.TestCase):
+    """The Flycast and Mupen64Plus standalones (Q-14)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.defs = definitions()
+
+    def test_flycast(self):
+        d = self.defs["flycast"]
+        self.assertEqual(d["kind"], "standalone")
+        self.assertEqual(d["packages"], ["com.flycast.emulator"])   # Android's app: launchPkg and the BIOS slot
+        self.assertEqual(sorted(d["systems"]), ["atomiswave", "dreamcast", "naomi"])
+        self.assertNotIn(".m3u", d["extensions"])   # Flycast opens a disc, not a playlist (C-7d)
+        e = d["launch"]["linux"][0]
+        self.assertEqual(e["argv"][0], "/usr/bin/flycast")
+        self.assertTrue(e["sdl"])
+        self.assertEqual(e["exit_key"], "hotkey+start")
+        self.assertEqual(e["close"]["step"], "sigterm")
+        self.assertEqual([b["slot"] for b in d["bios"]], ["flycast"])
+        self.assertEqual(d["config"]["main"], d["config"]["home"] + "/emu.cfg")
+        self.assertNotIn("devices", d)   # Dreamcast is in the light package (OA-67)
+
+    def test_mupen64plus(self):
+        d = self.defs["mupen64plus"]
+        self.assertEqual(d["kind"], "standalone")
+        self.assertEqual(d["packages"], ["org.mupen64plusae.v3.fzurita"])   # M64Plus FZ's
+        self.assertEqual(d["systems"], ["n64"])
+        entries = d["launch"]["linux"]
+        self.assertEqual([e["id"] for e in entries], ["mupen64plus", "mupen64plus-rice"])
+        plugins = []
+        for e in entries:
+            argv = e["argv"]
+            self.assertEqual(argv[0], "/usr/bin/mupen64plus")
+            self.assertEqual(argv[-1], "{file.path}")
+            self.assertEqual(argv[argv.index("--configdir") + 1], "{home}")
+            for flag in ("--audio", "--input", "--rsp"):
+                self.assertIn(flag, argv)
+            plugins.append(argv[argv.index("--gfx") + 1])
+            self.assertTrue(e["sdl"])
+        self.assertEqual(plugins, ["mupen64plus-video-GLideN64", "mupen64plus-video-rice"])
+        self.assertEqual(d["config"]["main"], d["config"]["home"] + "/mupen64plus.cfg")
+
+    def test_the_packages_install_what_the_definitions_start(self):
+        fly = (PACKAGES / "flycast" / "flycast.mk").read_text(encoding="utf-8")
+        self.assertIn("FLYCAST_VERSION = v2.7", fly)   # the Android app's (mods/10-update-emulators.sh)
+        self.assertIn("-DLIBRETRO=OFF", fly)
+        self.assertIn("-DUSE_GLES=ON", fly)
+        self.assertIn("-DUSE_VULKAN=OFF", fly)
+        upd = (REPO / "mods" / "10-update-emulators.sh").read_text(encoding="utf-8")
+        self.assertRegex(upd, r'"Flycast 2\.7\|')
+        m64 = (PACKAGES / "mupen64plus" / "mupen64plus.mk").read_text(encoding="utf-8")
+        for part in ("ui-console", "input-sdl", "audio-sdl", "rsp-hle", "video-rice"):
+            self.assertRegex(m64, r"(?m)^MUPEN64PLUS_PARTS = .*\b%s\b" % re.escape(part))
+        self.assertIn("mupen64plus-video-GLideN64.so", m64)
+        self.assertIn("USE_GLES=1", m64)
+        self.assertIn("HOST_CPU=aarch64", m64)
+        for entry in self.defs["mupen64plus"]["launch"]["linux"]:
+            argv = entry["argv"]
+            self.assertEqual(argv[argv.index("--plugindir") + 1], "/usr/lib/mupen64plus")
+            self.assertEqual(argv[argv.index("--datadir") + 1], "/usr/share/mupen64plus")
+        self.assertIn("PLUGINDIR=/usr/lib/mupen64plus", m64)
+        self.assertIn("SHAREDIR=/usr/share/mupen64plus", m64)
+
+    def test_the_cores_extra_fragment(self):
+        frag = (FEATURES / "cores-extra.fragment").read_text(encoding="utf-8")
+        self.assertNotRegex(frag, r"(?m)^# tiers:")   # every tier
+        for sym in ("LIBRETRO_DOUBLECHERRYGB", "LIBRETRO_GPSP", "LIBRETRO_BSNES", "LIBRETRO_MEDNAFEN_SATURN",
+                    "LIBRETRO_SWANSTATION", "LIBRETRO_MEDNAFEN_PSX_HW", "FLYCAST", "MUPEN64PLUS"):
+            self.assertRegex(frag, r"(?m)^BR2_PACKAGE_%s=y$" % sym)
+            pkg = sym.lower().replace("_", "-")
+            self.assertTrue((PACKAGES / pkg / "Config.in").is_file(), pkg)
+        # The SDL standalones need SDL2's KMSDRM video and OpenGL ES in every tier (CU-CORES-12).
+        for sym in ("SDL2", "SDL2_KMSDRM", "SDL2_OPENGLES"):
+            self.assertRegex(frag, r"(?m)^BR2_PACKAGE_%s=y$" % sym)
 
 
 class PackagingTest(unittest.TestCase):

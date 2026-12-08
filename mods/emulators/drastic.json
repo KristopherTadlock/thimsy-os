@@ -5,6 +5,7 @@
   "kind": "standalone",
   "packages": ["com.dsemu.drastic"],
   "systems": ["nds"],
+  "defaults": [{"system": "nds"}],
   "extensions": [".nds", ".zip"],
   "config": {"home": "/storage/.config/drastic", "main": "/storage/.config/drastic/config/drastic.cfg"},
   "folders": {"data": "/storage/.config/drastic", "cheats": "/storage/.config/drastic/cheats"},

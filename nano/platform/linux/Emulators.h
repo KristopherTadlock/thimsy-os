@@ -18,18 +18,21 @@
 //
 // - coreInstalled: Nano names a core by its Android file name (<core>_libretro_android.so), as the
 //   launcher reads it (launcher::coreName); the core can run when the image ships it, a non-empty
-//   regular file <coreDir>/<core>_libretro.so, the file the launcher starts RetroArch with. Anything
-//   else, a name that names no core included, is false: Linux fails closed.
+//   regular file <coreDir>/<core>_libretro.so, the file the launcher starts RetroArch with, and the
+//   device may show it (CU-CORES-5: an image definition whose launch entry names the core, such as
+//   mods/emulators/mednafen-saturn.json, hides it on a device its devices block leaves out; OA-22).
+//   Anything else, a name that names no core included, is false: Linux fails closed.
 // - appInstalled (CU-EMU-DEFS): the emulator definitions say (NanoEmuDefs.h). A package (an Android
 //   package a definition stands for, its id, or "emu:<id>") can run when a definition names it, its
 //   first launch.linux entry's program is installed (an executable argv[0]), and the device may show
 //   it (its devices block: OA-22's per-device visibility). Anything else is false: Linux fails
 //   closed. The launcher builds a standalone's argv from the same definition (LAUNCH-NANO,
 //   CU-LAUNCH-NANO-3).
-// - imageDefaults: Linux's table of the image's default emulator per system (defaultEmulators()),
-//   whole: Nano writes it into the device's store of defaults on its first run (OA-38), and a launch
-//   uses a default only when coreInstalled says the image ships its core (an image built without
-//   some of the cores, apps-alpha's, keeps every system's entry for a later image's cores).
+// - imageDefaults (CU-CORES-1): the image's default emulator per system on this device, from the
+//   image's definitions' "defaults" lists (imageDefaultsFor), read once, at the first call: Nano
+//   writes them into the device's store of defaults on its first run (OA-38). A core default stays
+//   in the list whether or not the image ships the core (an image built without some cores keeps
+//   the system's entry for a later image's); a launch uses it only when coreInstalled says so.
 // - shippedLabelPicks: false. No Linux build has shipped, so there are no picks in ES-DE's labels to
 //   import (OA-55 Q5; per_device_config_plan.md 6.2).
 #pragma once
@@ -87,9 +90,44 @@ void biosLayoutFor(const std::string& cardRoot, const std::vector<android::nanoe
 // The manifest's folder on Linux.
 extern const char kBiosManifestDir[];
 
-// Linux's table: the default core for each system Linux has one for, every entry a core (the
-// cores of linux/configs/fragments/apps-alpha.fragment and apps-v1.fragment), in Nano's names.
-const std::vector<nanoplat::SystemEmulator>& defaultEmulators();
+// One entry of an image definition's "defaults" list (CU-CORES-1; the schema's `defaults`, a key
+// NanoEmuDefs does not read): the image's default emulator for `system`, which is the core `core`
+// in a RetroArch definition and the definition's own emulator in any other (core ""), on the
+// devices `devices` allows (OA-22's block; hasDevices false: every device).
+struct ImageDefault {
+    std::string system;   // ES-DE folder name, lower case
+    std::string core;     // a RetroArch definition's core ("fceumm"); "" for the definition's own emulator
+    android::nanoemudefs::Devices devices;
+    bool hasDevices = false;
+};
+// At most this many defaults in one definition.
+constexpr size_t kMaxImageDefaults = 64;
+
+// The "defaults" list of a definition's file text, for a definition of `kind`. False with *error for
+// a wrong shape, an unknown key, a default with no core in a RetroArch definition or with one in
+// any other; true with none when the file has no list.
+bool parseImageDefaults(const std::string& text, android::nanoemudefs::Kind kind, std::vector<ImageDefault>* out,
+                        std::string* error);
+
+// The image's default emulator for each system on this device (CU-CORES-1): the image's
+// definitions only (a user definition's defaults are never read), each shown on the device
+// (visibleOn), their files read again under `root` for the list. Per system the first default for
+// the device, in the definitions' order, except that one with a devices block wins over one
+// without. A default's devices block applies only where the facts it names are known and match
+// (unlike visibleOn, where an unknown fact hides nothing), so an unknown device gets the plain
+// defaults. A core default whose core the device hides (coreHiddenOn) is left out. In Nano's terms:
+// a core as "<core>_libretro_android.so", the definition's own emulator as its first package, else
+// "emu:<id>". Reads files: called on Nano's first run, never per frame.
+std::vector<nanoplat::SystemEmulator> imageDefaultsFor(const std::vector<android::nanoemudefs::Definition>& defs,
+                                                       const android::nanoemudefs::DeviceFacts& facts,
+                                                       const std::string& root = std::string());
+
+// The core `coreSo` (any name launcher::coreName reads) is hidden on this device (CU-CORES-5): an
+// image definition's launch.linux entry names it (case-blind, since the buildbot's DoubleCherryGB
+// keeps its capitals) and none of the definitions naming it may show the device. A core no
+// definition names is never hidden. No file is read.
+bool coreHiddenOn(const std::vector<android::nanoemudefs::Definition>& defs, const std::string& coreSo,
+                  const android::nanoemudefs::DeviceFacts& facts);
 
 std::unique_ptr<nanoplat::Emulators> makeEmulators(EmulatorsOptions options = EmulatorsOptions());
 

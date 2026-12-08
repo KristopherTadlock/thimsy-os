@@ -2852,6 +2852,7 @@
   "platform/linux/Emulators.cpp": {
    "includes": [
     "nano:NanoEmuDefs.h",
+    "nano:NanoJson.h",
     "nano:NanoPlatform.h",
     "nano:platform/linux/Emulators.h",
     "nano:platform/linux/Launcher.h",

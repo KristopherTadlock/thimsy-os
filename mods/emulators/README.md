@@ -15,5 +15,17 @@ per_device_config_plan.md phase 0b, user_emulators_plan.md 1a).
   stay in `mods/hotkeys/`; the two merge when Android reads definitions
   (user_emulators_plan.md phase 1).
 - `notes` holds guesses still to check on a device.
+- `defaults` (an image definition's only) names the image's default emulator per system
+  for Linux: a core in RetroArch's definition, the emulator itself in any other, with an
+  optional `devices` block for a device-specific default. Linux's platform reads them at
+  Nano's first start (OA-38; docs/linux/DECISIONS.md CU-CORES-1). Today they are OA-67's
+  light defaults on every device.
+- Each of Android's other RetroArch cores has a definition of its own (`bsnes.json`,
+  `doublecherrygb.json`, `gpsp.json`, `mednafen-psx-hw.json`, `mednafen-saturn.json`,
+  `swanstation.json`): its systems and the devices that show it (OA-22). A core its
+  definition hides on a device is not offered there. `core_options` holds option values
+  per device that provisioning writes where the user has not set them (CU-CORES-4).
+- `flycast.json` and `mupen64plus.json` are the Flycast and Mupen64Plus standalones,
+  standing for Android's Flycast and M64Plus FZ apps (CU-CORES-7, -8).
 
 Licence: Apache-2.0, as the rest of this repository (LICENSE, NOTICE).

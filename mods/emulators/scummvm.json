@@ -5,6 +5,7 @@
   "kind": "standalone",
   "packages": ["org.scummvm.scummvm", "org.scummvm.scummvm.debug"],
   "systems": ["scummvm"],
+  "defaults": [{"system": "scummvm"}],
   "extensions": [".scummvm", ".svm"],
   "config": {"home": "/storage/.config/scummvm", "main": "/storage/.config/scummvm/scummvm.ini"},
   "game_list": "scummvm_ini",

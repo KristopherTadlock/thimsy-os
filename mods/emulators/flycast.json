@@ -1,0 +1,66 @@
+{
+  "schema": 1,
+  "id": "flycast",
+  "name": "Flycast",
+  "kind": "standalone",
+  "packages": [
+    "com.flycast.emulator"
+  ],
+  "systems": [
+    "dreamcast",
+    "naomi",
+    "atomiswave"
+  ],
+  "extensions": [
+    ".cdi",
+    ".gdi",
+    ".chd",
+    ".cue",
+    ".zip",
+    ".7z",
+    ".elf"
+  ],
+  "config": {
+    "home": "/storage/.config/flycast",
+    "main": "/storage/.config/flycast/emu.cfg"
+  },
+  "bios": [
+    {
+      "slot": "flycast",
+      "dir": "/storage/.local/share/flycast/data"
+    }
+  ],
+  "launch": {
+    "linux": [
+      {
+        "id": "flycast",
+        "argv": [
+          "/usr/bin/flycast",
+          "{file.path}"
+        ],
+        "env": {
+          "HOME": "/storage"
+        },
+        "hook": "preload",
+        "display": "kms",
+        "sdl": true,
+        "rotation": {
+          "mode": "sdl"
+        },
+        "first_frame_timeout_s": 30,
+        "close": {
+          "step": "sigterm",
+          "grace_ms": 5000
+        },
+        "exit_key": "hotkey+start"
+      }
+    ]
+  },
+  "notes": [
+    "Flycast's SDL2 standalone (linux/package/flycast, 2.7 as the Android app), GLES 3 on Panfrost (CU-CORES-7). The flycast core (retroarch.json) stays the light default for dreamcast, naomi and atomiswave (OA-67); this is a pick, and a default on a family once Phase 0 measures it there (CU-CORES-3).",
+    "It stands for Android's Flycast app (com.flycast.emulator), so the BIOS installer's flycast slot and systems.json's launchPkg find it. Shown on every device: OA-67 puts Dreamcast in the light package.",
+    "With HOME=/storage Flycast's XDG folders are /storage/.config/flycast (emu.cfg, mappings/) and /storage/.local/share/flycast (data/ with dc_boot.bin and dc_flash.bin, the VMUs). The data/ folder is Flycast's on Android; on Linux it is a guess, checked at the first run (TODO.md CORES).",
+    "No .m3u: Flycast opens a disc image, so the multi-disc rule hands it the chosen disc (C-7d).",
+    "SIGTERM: SDL's handler turns it into SDL_QUIT, on which Flycast stops and writes its VMUs (guess, checked at the first run). emu.cfg's keys, save slots and rotation are PROVISION's (mods/hotkeys/flycast.json gains the Linux targets there)."
+  ]
+}

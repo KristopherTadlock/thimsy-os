@@ -1,0 +1,110 @@
+{
+  "schema": 1,
+  "id": "mupen64plus",
+  "name": "Mupen64Plus",
+  "kind": "standalone",
+  "packages": [
+    "org.mupen64plusae.v3.fzurita"
+  ],
+  "systems": [
+    "n64"
+  ],
+  "extensions": [
+    ".z64",
+    ".n64",
+    ".v64",
+    ".bin",
+    ".zip",
+    ".7z"
+  ],
+  "config": {
+    "home": "/storage/.config/mupen64plus",
+    "main": "/storage/.config/mupen64plus/mupen64plus.cfg"
+  },
+  "launch": {
+    "linux": [
+      {
+        "id": "mupen64plus",
+        "name": "Mupen64Plus (GLideN64)",
+        "argv": [
+          "/usr/bin/mupen64plus",
+          "--fullscreen",
+          "--configdir",
+          "{home}",
+          "--datadir",
+          "/usr/share/mupen64plus",
+          "--plugindir",
+          "/usr/lib/mupen64plus",
+          "--gfx",
+          "mupen64plus-video-GLideN64",
+          "--audio",
+          "mupen64plus-audio-sdl",
+          "--input",
+          "mupen64plus-input-sdl",
+          "--rsp",
+          "mupen64plus-rsp-hle",
+          "{file.path}"
+        ],
+        "env": {
+          "HOME": "/storage"
+        },
+        "hook": "preload",
+        "display": "kms",
+        "sdl": true,
+        "rotation": {
+          "mode": "sdl"
+        },
+        "first_frame_timeout_s": 30,
+        "close": {
+          "step": "sigterm",
+          "grace_ms": 5000
+        },
+        "exit_key": "hotkey+start"
+      },
+      {
+        "id": "mupen64plus-rice",
+        "name": "Mupen64Plus (Rice)",
+        "argv": [
+          "/usr/bin/mupen64plus",
+          "--fullscreen",
+          "--configdir",
+          "{home}",
+          "--datadir",
+          "/usr/share/mupen64plus",
+          "--plugindir",
+          "/usr/lib/mupen64plus",
+          "--gfx",
+          "mupen64plus-video-rice",
+          "--audio",
+          "mupen64plus-audio-sdl",
+          "--input",
+          "mupen64plus-input-sdl",
+          "--rsp",
+          "mupen64plus-rsp-hle",
+          "{file.path}"
+        ],
+        "env": {
+          "HOME": "/storage"
+        },
+        "hook": "preload",
+        "display": "kms",
+        "sdl": true,
+        "rotation": {
+          "mode": "sdl"
+        },
+        "first_frame_timeout_s": 30,
+        "close": {
+          "step": "sigterm",
+          "grace_ms": 5000
+        },
+        "exit_key": "hotkey+start"
+      }
+    ]
+  },
+  "notes": [
+    "Mupen64Plus' standalone (linux/package/mupen64plus: core, ui-console, input-sdl, audio-sdl, rsp-hle, GLideN64 and Rice), for OpenGL ES 3 (CU-CORES-8). The first entry uses GLideN64; the second, Rice, is the fallback for a game GLideN64 draws wrongly or too slowly. The mupen64plus_next core (retroarch.json) stays the light default for n64 (OA-67); this is a pick, and a default on a family once Phase 0 measures it there (CU-CORES-3).",
+    "It stands for Android's M64Plus FZ (org.mupen64plusae.v3.fzurita), a fork of the same emulator, so systems.json's launchPkg finds it. Shown on every device: ArkOS and ROCKNIX run it on the RK3326 class.",
+    "--configdir puts mupen64plus.cfg (and GLideN64's settings in it) in /storage/.config/mupen64plus; saves go to the core's default, /storage/.local/share/mupen64plus/save (XDG under HOME). Its input, hotkeys and save slots are PROVISION's (mupen64plus.cfg writer; mods/hotkeys/mupen64plus-fz.json gains the Linux targets there).",
+    "SIGTERM: SDL's handler turns it into SDL_QUIT, on which the core stops and writes the cartridge saves (guess, checked at the first run; else close.step becomes key with KEY_ESC, the console front end's stop key)."
+  ]
+}

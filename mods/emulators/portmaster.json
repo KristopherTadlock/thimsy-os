@@ -4,6 +4,7 @@
   "name": "Ports",
   "kind": "port",
   "systems": ["ports"],
+  "defaults": [{"system": "ports"}],
   "extensions": [".sh"],
   "launch": {
     "linux": [

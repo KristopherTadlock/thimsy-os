@@ -1,0 +1,19 @@
+# Android's other RetroArch cores and the Flycast and Mupen64Plus standalones
+# (CU-CORES; FEATURE-GAPS Q-20, Q-14). Every tier: the image is shared by the
+# families of a tier, so a core too heavy for some of them is hidden on those
+# by its definition in mods/emulators/ (OA-22), not left out of the image.
+# Sizes: docs/linux/DECISIONS.md CU-CORES-9.
+BR2_PACKAGE_LIBRETRO_DOUBLECHERRYGB=y
+BR2_PACKAGE_LIBRETRO_GPSP=y
+BR2_PACKAGE_LIBRETRO_BSNES=y
+BR2_PACKAGE_LIBRETRO_MEDNAFEN_SATURN=y
+BR2_PACKAGE_LIBRETRO_SWANSTATION=y
+BR2_PACKAGE_LIBRETRO_MEDNAFEN_PSX_HW=y
+# Flycast and Mupen64Plus run on Thimsy's SDL2 with KMSDRM and OpenGL ES, set here as
+# apps-v1.fragment sets them (their Config.in only selects SDL2, whose KMSDRM and GLES
+# options are off by default; CU-CORES-12).
+BR2_PACKAGE_SDL2=y
+BR2_PACKAGE_SDL2_KMSDRM=y
+BR2_PACKAGE_SDL2_OPENGLES=y
+BR2_PACKAGE_FLYCAST=y
+BR2_PACKAGE_MUPEN64PLUS=y

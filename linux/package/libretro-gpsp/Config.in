@@ -1,0 +1,16 @@
+config BR2_PACKAGE_LIBRETRO_GPSP
+	bool "libretro-gpsp"
+	depends on BR2_PACKAGE_RETROARCH
+	depends on BR2_INSTALL_LIBSTDCPP
+	depends on BR2_TOOLCHAIN_HAS_THREADS
+	help
+	  The gpsp core for RetroArch: Game Boy Advance with link cable and
+	  wireless adapter play over RetroArch netplay (gpSP)
+
+	  Set: CU-CORES (Q-20, features/cores-extra.fragment). Licence: GPL-2.0.
+
+	  https://github.com/libretro/gpsp
+
+comment "libretro-gpsp needs a toolchain w/ C++, threads"
+	depends on BR2_PACKAGE_RETROARCH
+	depends on !BR2_INSTALL_LIBSTDCPP || !BR2_TOOLCHAIN_HAS_THREADS

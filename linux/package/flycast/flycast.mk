@@ -1,0 +1,53 @@
+################################################################################
+#
+# flycast
+#
+################################################################################
+
+# Flycast's SDL2 standalone at the Android app's version: mods/10-update-emulators.sh
+# ships Flycast 2.7 (CU-CORES, Q-14). Android starts the Flycast app for
+# Dreamcast; Linux had only the libretro core (libretro-flycast), which stays
+# the light default (OA-67). A git site, because GitHub's release tarballs
+# leave out Flycast's submodules (glslang, libchdr, libzip and the rest).
+FLYCAST_VERSION = v2.7
+FLYCAST_SITE = https://github.com/flyinghead/flycast.git
+FLYCAST_SITE_METHOD = git
+FLYCAST_GIT_SUBMODULES = YES
+FLYCAST_LICENSE = GPL-2.0
+FLYCAST_LICENSE_FILES = LICENSE
+# SDL is found by find_package(SDL2) with USE_HOST_SDL (off by default on
+# Linux, where Flycast would build its own SDL copy).
+FLYCAST_DEPENDENCIES = host-pkgconf sdl2 libegl libgles zlib alsa-lib
+# The option names are Flycast 2.7's CMakeLists.txt (read 2026-12-08): the
+# standalone (LIBRETRO off), OpenGL ES 3 (USE_GLES), no Vulkan on Mali
+# (decision D11), the host SDL, the bundled libzip and libchdr, ALSA only (no
+# PulseAudio, libao or OSS), no OpenMP, breakpad, Lua or Discord.
+FLYCAST_CONF_OPTS = \
+	-DCMAKE_BUILD_TYPE=Release \
+	-DLIBRETRO=OFF \
+	-DUSE_GLES=ON \
+	-DUSE_GLES2=OFF \
+	-DUSE_OPENGL=ON \
+	-DUSE_VULKAN=OFF \
+	-DUSE_HOST_SDL=ON \
+	-DUSE_HOST_LIBZIP=OFF \
+	-DUSE_HOST_LIBCHDR=OFF \
+	-DUSE_HOST_GLSLANG=OFF \
+	-DUSE_OPENMP=OFF \
+	-DUSE_ALSA=ON \
+	-DUSE_PULSEAUDIO=OFF \
+	-DUSE_LIBAO=OFF \
+	-DUSE_OSS=OFF \
+	-DUSE_BREAKPAD=OFF \
+	-DUSE_LUA=OFF \
+	-DUSE_DISCORD=OFF \
+	-DUSE_LIBCDIO=OFF \
+	-DENABLE_CTEST=OFF
+
+# Flycast installs its program to CMAKE_INSTALL_BINDIR (install(TARGETS ...)):
+# /usr/bin/flycast, mods/emulators/flycast.json's argv[0]. Its settings and
+# data follow XDG under the game's HOME (/storage): emu.cfg in
+# /storage/.config/flycast, the BIOS and VMUs in /storage/.local/share/flycast
+# (guess from Flycast's Linux paths, checked at the first run; TODO.md CORES).
+
+$(eval $(cmake-package))
