@@ -1,0 +1,13 @@
+{
+  "comment": [
+    "SHARES' rows (CU-SHARES): they replace prefs.json's rows with the same match (prefs.d/README.md)."
+  ],
+  "rows": [
+    {
+      "match": "persist.gammaos.share.*",
+      "class": "D",
+      "owner": "thimsy-session",
+      "note": "A network share's slot, persist.gammaos.share.<n>.<field> for n 1 to 4: name, type, host, port, path, user, pass, domain, tls, insecure, ro, enabled (NanoShareConfig.h; the prefix is also Linux's settings row, settings.d/shares.inc, gated by Cap::NetworkShares). Device only: a share names a server on this unit's network and holds its sign-in. The pass field is a secret (libthimsy's isSecretKey; the persist file's mode 0600; SECRETS moves it to the encrypted store). Android: the gammaos-sharefs daemon reads the slot when init starts it off .enabled. Linux: thimsy-session's Shares module watches the slot and mounts SMB and NFS shares at /mnt/shares/<name> (N-1)."
+    }
+  ]
+}

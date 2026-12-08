@@ -1378,8 +1378,9 @@
    "includes": [
     "nano:NanoI18n.h",
     "nano:NanoMenu.h",
-    "shim:compat/include/utils/Log.h",
-    "sibling:share_config.h"
+    "nano:NanoPlatform.h",
+    "nano:NanoShareConfig.h",
+    "shim:compat/include/utils/Log.h"
    ]
   },
   "NanoMenuState.cpp": {
@@ -1713,6 +1714,14 @@
   "NanoSdMove.h": {
    "includes": [
     "nano:NanoAppFiles.h"
+   ]
+  },
+  "NanoShareConfig.cpp": {
+   "includes": [
+    "nano:NanoShareConfig.h",
+    "nano:platform/seams/ShareSecrets.h",
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/log/log.h"
    ]
   },
   "NanoSyncthing.cpp": {
@@ -2266,6 +2275,12 @@
     "nano:NanoPlatform.h"
    ]
   },
+  "platform/firmware/ShareSecrets.cpp": {
+   "includes": [
+    "nano:platform/seams/ShareSecrets.h",
+    "sibling:share_config.h"
+   ]
+  },
   "platform/firmware/SystemActions.cpp": {
    "includes": [
     "nano:NanoPlatform.h",
@@ -2572,6 +2587,11 @@
     "nano:platform/seams/Http.h"
    ]
   },
+  "platform/host/ShareSecrets.cpp": {
+   "includes": [
+    "nano:platform/seams/ShareSecrets.h"
+   ]
+  },
   "platform/host/ShellGateHost.cpp": {
    "includes": [
     "nano:platform/host/HostControl.h",
@@ -2836,6 +2856,7 @@
     "nano:platform/linux/settings.d/eq.inc",
     "nano:platform/linux/settings.d/reg-nano.inc",
     "nano:platform/linux/settings.d/session-sys.inc",
+    "nano:platform/linux/settings.d/shares.inc",
     "nano:platform/linux/settings.d/sounds.inc",
     "nano:platform/linux/settings.d/sys.inc",
     "optional:settings.d/actions.inc",
@@ -2853,7 +2874,6 @@
     "optional:settings.d/rescue.inc",
     "optional:settings.d/rgb.inc",
     "optional:settings.d/router.inc",
-    "optional:settings.d/shares.inc",
     "optional:settings.d/touchviz.inc",
     "optional:settings.d/usb.inc",
     "optional:settings.d/xform.inc"
@@ -2862,6 +2882,11 @@
   "platform/linux/Settings.h": {
    "includes": [
     "nano:NanoPlatform.h"
+   ]
+  },
+  "platform/linux/ShareSecrets.cpp": {
+   "includes": [
+    "nano:platform/seams/ShareSecrets.h"
    ]
   },
   "platform/linux/ShellGate.cpp": {
@@ -3402,6 +3427,15 @@
     "missing:Capabilities.h",
     "missing:Settings.h",
     "missing:compat_test_util.h",
+    "shim:compat/include/cutils/properties.h"
+   ]
+  },
+  "platform/linux/tests/shares_test.cpp": {
+   "includes": [
+    "missing:Settings.h",
+    "missing:compat_test_util.h",
+    "nano:NanoShareConfig.h",
+    "nano:platform/seams/ShareSecrets.h",
     "shim:compat/include/cutils/properties.h"
    ]
   },
@@ -6604,9 +6638,6 @@
     "lib:gles": [
      "GLES2/gl2.h"
     ],
-    "sibling": [
-     "share_config.h"
-    ],
     "stub": [
      "android/looper.h",
      "android/sensor.h",
@@ -6922,6 +6953,12 @@
      "binder/IBinder.h"
     ]
    }
+  },
+  "NanoShareConfig.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {}
   },
   "NanoSyncthing.cpp": {
    "modules": [
@@ -7343,6 +7380,16 @@
     "gammaos-nano"
    ],
    "needs": {}
+  },
+  "platform/firmware/ShareSecrets.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {
+    "sibling": [
+     "share_config.h"
+    ]
+   }
   },
   "platform/firmware/SystemActions.cpp": {
    "modules": [
@@ -8125,6 +8172,8 @@
    "NanoMenuPS3Folder.cpp": "",
    "NanoMenuFileExplorer.cpp": "",
    "NanoArchive.cpp": "",
+   "NanoMenuShares.cpp": "",
+   "NanoShareConfig.cpp": "",
    "NanoSyncthing.cpp": "",
    "NanoMenuSyncthing.cpp": "",
    "NanoMenuPS3Menu.cpp": "",
@@ -8244,11 +8293,11 @@
    "platform/firmware/Power.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Radios.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Settings.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/ShareSecrets.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/SystemActions.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Volumes.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "NanoMenuDrmBuffers.cpp": "the AHardwareBuffer render-target back end (G9a); Linux links platform/linux/display/DrmBuffersGbm.cpp instead",
    "NanoMenuRgbFollow.cpp": "reaches GammaRgbProcess.h (a header outside Nano's folder (upstream.json siblings): v1 has neither Shares nor RGB follow on Linux)",
-   "NanoMenuShares.cpp": "reaches share_config.h (a header outside Nano's folder (upstream.json siblings): v1 has neither Shares nor RGB follow on Linux)",
    "NanoBootChime.cpp": "the boot chime plays through tinyalsa on the Android audio HAL's card; Linux boot sound is not v1's",
    "NanoMenuDrasticPark.cpp": "parks drastic-nano, the DS player (not on Linux v1)",
    "NanoBtStable.cpp": "a workaround for Android's Bluetooth stack (its services and settings)",
@@ -8263,7 +8312,6 @@
    "main.cpp": "[core]/[drm] name what it defines: gEarlyDrmFd",
    "NanoMenuDrmBuffers.cpp": "[core]/[drm] name what it defines: android::drmAllocAhbTarget",
    "NanoMenuRgbFollow.cpp": "[core]/[drm] name what it defines: android::nanoRgbFollowSample",
-   "NanoMenuShares.cpp": "[core]/[drm] name what it defines: android::NanoMenu::buildShareEditor, android::NanoMenu::buildSharesList, android::NanoMenu::nsAddShare, android::NanoMenu::nsDiscardIfUnconfigured and 9 more",
    "NanoBootChime.cpp": "[core]/[drm] name what it defines: nanoDirectActive, nanoDirectAudioUsable, nanoDirectHoldOpen, nanoDirectPlayOneShot and 4 more",
    "NanoMenuDrasticPark.cpp": "[core]/[drm] name what it defines: android::NanoMenu::drasticParkEnabled, android::NanoMenu::drasticParkPageOutAll, android::NanoMenu::drasticParkSession",
    "NanoBtStable.cpp": "[core]/[drm] name what it defines: android::nanoStartBtStability",

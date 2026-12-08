@@ -46,6 +46,8 @@ CORE_NAMES := core/InputCodes core/KeyMachine core/SleepPlan core/VolumePolicy c
 	io/Netlink io/Evdev io/Cgroup modules/ModuleList $(MODULE_NAMES:%=modules/%)
 APP_NAMES := Session main
 TESTS := $(sort $(basename $(notdir $(wildcard $(SRC)/tests/*_test.cpp))))
+# SHARES: the Shares module's pure planner and its system calls (core/ShareMounts.h, io/ShareIo.h).
+CORE_NAMES += core/ShareMounts io/ShareIo
 
 REL_OBJS := $(LIB_NAMES:%=$(O)/rel/lib/%.o) $(CORE_NAMES:%=$(O)/rel/%.o) $(APP_NAMES:%=$(O)/rel/%.o)
 ASAN_LIB_OBJS := $(LIB_NAMES:%=$(O)/asan/lib/%.o) $(CORE_NAMES:%=$(O)/asan/%.o)

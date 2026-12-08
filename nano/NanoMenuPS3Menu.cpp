@@ -951,7 +951,8 @@ static bool ps3DataSubmenuEmpty(const Ps3DataItem* d, const std::string& id) {
 // settings (Cap::FactoryReset, as the Settings tree's Factory Reset); the Game category's
 // Applications lists the platform's apps (Cap::Applications, E-21). External Display, where Nano can
 // show on a monitor (Cap::ExternalDisplay), and its Dual Screen and Mirror choices where the platform
-// does them (Cap::DualScreen, Cap::MirrorMode; DISP-OUT, D-2).
+// does them (Cap::DualScreen, Cap::MirrorMode; DISP-OUT, D-2). System Settings > Network Shares
+// mounts SMB and NFS shares (Cap::NetworkShares, SHARES).
 static bool ps3FeatureRowAvailable(const char* name) {
     if (!name) return true;
     const nanoplat::Platform& platform = nanoplat::get();
@@ -961,6 +962,7 @@ static bool ps3FeatureRowAvailable(const char* name) {
     if (!strcmp(name, "External Display")) return platform.has(nanoplat::Cap::ExternalDisplay);
     if (!strcmp(name, "Dual Screen Mode")) return platform.has(nanoplat::Cap::DualScreen);
     if (!strcmp(name, "Mirror Mode")) return platform.has(nanoplat::Cap::MirrorMode);
+    if (!strcmp(name, "Network Shares")) return platform.has(nanoplat::Cap::NetworkShares);
     return true;
 }
 

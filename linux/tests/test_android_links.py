@@ -99,8 +99,13 @@ class AndroidLinksTest(unittest.TestCase):
             self.assertFalse(os.path.islink(str(self.target / d)), d)
         # The data partition covers /storage, and B.5 leaves these out.
         self.assertEqual(os.listdir(str(self.target / "storage")), [])
-        for absent in ("mnt/shares", "vendor", "dev/block"):
+        for absent in ("vendor", "dev/block"):
             self.assertFalse(os.path.lexists(str(self.target / absent)), absent)
+        # SHARES: the Shares module's mount point, an empty directory.
+        shares = self.target / "mnt/shares"
+        self.assertTrue(shares.is_dir())
+        self.assertFalse(os.path.islink(str(shares)))
+        self.assertEqual(os.listdir(str(shares)), [])
 
     def test_rerun_changes_nothing(self) -> None:
         self.assertEqual(self.run_script().returncode, 0)
@@ -137,12 +142,27 @@ class AndroidLinksTest(unittest.TestCase):
         self.assertIn("/system must be a directory", r.stdout)
 
     def test_paths_the_root_must_not_have_fail(self) -> None:
-        for p in ("dev/block", "vendor", "mnt/shares"):
+        for p in ("dev/block", "vendor"):
             (self.target / p).mkdir(parents=True)
             r = self.run_script()
             self.assertNotEqual(r.returncode, 0, p)
             self.assertIn("/%s must not exist in the root" % p, r.stdout)
             shutil.rmtree(str(self.target / p))
+        self.assertEqual(self.run_script().returncode, 0)
+
+    def test_mnt_shares_must_be_an_empty_directory(self) -> None:
+        # SHARES: a file there would be hidden by the Shares module's tmpfs, a link would move it.
+        (self.target / "mnt/shares").mkdir(parents=True)
+        (self.target / "mnt/shares/x").write_text("")
+        r = self.run_script()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("/mnt/shares must be empty in the root", r.stdout)
+        shutil.rmtree(str(self.target / "mnt/shares"))
+        os.symlink("/run/thimsy/shares", str(self.target / "mnt/shares"))
+        r = self.run_script()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("/mnt/shares must be a directory, not a link", r.stdout)
+        os.remove(str(self.target / "mnt/shares"))
         self.assertEqual(self.run_script().returncode, 0)
 
     def test_something_under_storage_fails(self) -> None:

@@ -19,10 +19,13 @@
 # when a package is left out. /storage/self/primary is not made here:
 # /storage is the data partition's mount point, so S00base makes it there
 # on first boot, and anything under the root's /storage would be hidden.
-# /mnt/shares and /vendor are not made (B.5: Shares is [firmware], and the
-# shell gate refuses a /vendor program the image does not have), and nothing
-# is made under /dev/block (NanoScreenCal's baseparameter write must find no
-# node): the script fails if a package put any of them in the root.
+# /mnt/shares is an empty directory: thimsy-session's Shares module mounts a
+# small tmpfs over it and each network share in a folder of that (SHARES,
+# CU-SHARES; the root is read-only). /vendor is not made (B.5: the shell gate
+# refuses a /vendor program the image does not have), and nothing is made
+# under /dev/block (NanoScreenCal's baseparameter write must find no node):
+# the script fails if a package put either in the root, or anything in
+# /mnt/shares.
 #
 # Re-runnable (Buildroot runs post-build again on every "make"). A path that
 # is already the right link is kept; an empty directory in its place is
@@ -67,6 +70,14 @@ done
 [ ! -L "$target/system" ] || fail "/system must be a directory, not a link"
 mkdir -p "$target/system" "$target/mnt" "$target/storage"
 
+# /mnt/shares: the Shares module's mount point, empty in the root.
+[ ! -L "$target/mnt/shares" ] || fail "/mnt/shares must be a directory, not a link"
+mkdir -p "$target/mnt/shares"
+chmod 0755 "$target/mnt/shares"
+if [ -n "$(ls -A "$target/mnt/shares")" ]; then
+	fail "/mnt/shares must be empty in the root (the Shares module mounts over it): $(ls -A "$target/mnt/shares" | tr '\n' ' ')"
+fi
+
 place data /storage/.config/thimsy/data
 place sdcard /storage/emulated/0
 place system/etc /usr/share/thimsy/system/etc
@@ -75,7 +86,7 @@ place system/bin /usr/libexec/thimsy/android-bin
 place mnt/media_rw /run/thimsy/media_rw
 
 # B.5: paths the root must not have.
-for p in dev/block vendor mnt/shares; do
+for p in dev/block vendor; do
 	if [ -e "$target/$p" ] || [ -L "$target/$p" ]; then
 		fail "/$p must not exist in the root (IMPLEMENTATION B.5)"
 	fi

@@ -1,0 +1,733 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Thimsy OS contributors
+#include "core/ShareMounts.h"
+
+#include "core/VolumePolicy.h"
+
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/mount.h>
+
+#include <algorithm>
+
+namespace thimsy {
+namespace session {
+namespace shares {
+
+// ---- Names -------------------------------------------------------------------------------------------
+
+Kind kindFromKey(const std::string& key) {
+    if (key == "smb" || key == "cifs") return Kind::Smb;
+    if (key == "nfs") return Kind::Nfs;
+    if (key == "webdav" || key == "http" || key == "https") return Kind::Webdav;
+    if (key == "ftp" || key == "ftps") return Kind::Ftp;
+    return Kind::Unknown;
+}
+
+const char* kindName(Kind kind) {
+    switch (kind) {
+        case Kind::Smb: return "SMB";
+        case Kind::Nfs: return "NFS";
+        case Kind::Webdav: return "WebDAV";
+        case Kind::Ftp: return "FTP";
+        case Kind::Unknown: break;
+    }
+    return "unknown";
+}
+
+namespace {
+
+struct ErrorName {
+    Error error;
+    const char* key;
+};
+
+// Nano's names (NanoShareConfig.cpp kErrorNames), which its menus turn into labels and hints.
+constexpr ErrorName kErrorNames[] = {
+    {Error::Unreachable, "unreachable"}, {Error::SignIn, "signin"},
+    {Error::NotFound, "notfound"},       {Error::Denied, "denied"},
+    {Error::Certificate, "certificate"}, {Error::Tls, "tls"},
+    {Error::Protocol, "protocol"},       {Error::Failed, "failed"},
+};
+
+int hexValue(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+bool hasAny(const std::string& s, const char* chars) {
+    return s.find_first_of(chars) != std::string::npos;
+}
+
+// proc(5): mountinfo writes a space, tab, newline or backslash in a path as a backslash and three
+// octal digits (\040, \011, \012, \134). Each such escape becomes its byte again; a backslash that
+// does not start one stays as it is.
+std::string decodeMountPoint(const std::string& field) {
+    std::string out;
+    out.reserve(field.size());
+    size_t at = 0;
+    for (;;) {
+        const size_t slash = field.find('\\', at);
+        if (slash == std::string::npos) {
+            out.append(field, at, std::string::npos);
+            return out;
+        }
+        out.append(field, at, slash - at);
+        const std::string octal = field.substr(slash + 1, 3);
+        const unsigned long byte = strtoul(octal.c_str(), nullptr, 8);
+        if (octal.size() == 3 && octal.find_first_not_of("01234567") == std::string::npos && byte <= 0377) {
+            out.push_back(static_cast<char>(byte));
+            at = slash + 4;
+        } else {
+            out.push_back('\\');
+            at = slash + 1;
+        }
+    }
+}
+
+// The mount point of each mountinfo line (the session's own parser, core/VolumePolicy.h), decoded.
+std::vector<std::string> mountPoints(const std::string& mountinfo) {
+    std::vector<std::string> out;
+    for (const MountInfo& m : parseMountInfo(mountinfo)) out.push_back(decodeMountPoint(m.mountPoint));
+    return out;
+}
+
+// Whitespace-separated fields of one line.
+std::vector<std::string> fields(const std::string& line) {
+    std::vector<std::string> out;
+    size_t i = 0;
+    while (i < line.size()) {
+        while (i < line.size() && (line[i] == ' ' || line[i] == '\t')) i++;
+        size_t j = i;
+        while (j < line.size() && line[j] != ' ' && line[j] != '\t') j++;
+        if (j > i) out.push_back(line.substr(i, j - i));
+        i = j;
+    }
+    return out;
+}
+
+std::vector<std::string> lines(const std::string& text) {
+    std::vector<std::string> out;
+    size_t pos = 0;
+    while (pos < text.size()) {
+        size_t eol = text.find('\n', pos);
+        if (eol == std::string::npos) eol = text.size();
+        out.push_back(text.substr(pos, eol - pos));
+        pos = eol + 1;
+    }
+    return out;
+}
+
+bool interfaceUp(const std::string& iface, const std::function<std::string(const std::string&)>& operstate) {
+    if (iface.empty() || iface == "lo") return false;
+    const std::string st = operstate ? operstate(iface) : std::string();
+    return st != "down" && st != "lowerlayerdown" && st != "notpresent";
+}
+
+// The SMB share and the folders below it, as cifs wants them after "//host/": no leading slash,
+// forward slashes.
+std::string smbSharePath(const std::string& path) {
+    std::string p = path;
+    std::replace(p.begin(), p.end(), '\\', '/');
+    size_t i = 0;
+    while (i < p.size() && p[i] == '/') i++;
+    p.erase(0, i);
+    while (!p.empty() && p.back() == '/') p.pop_back();
+    return p;
+}
+
+std::string nfsExportPath(const std::string& path) {
+    if (!path.empty() && path[0] == '/') return path;
+    return "/" + path;
+}
+
+bool isIpv6(const std::string& address) {
+    return address.find(':') != std::string::npos;
+}
+
+// cifs's monolithic option parser takes a comma in a password written twice. The password is the
+// last option, so a doubled comma at its end cannot swallow another option.
+std::string escapeSmbPassword(const std::string& p) {
+    std::string out;
+    out.reserve(p.size() + 4);
+    for (char c : p) {
+        out.push_back(c);
+        if (c == ',') out.push_back(',');
+    }
+    return out;
+}
+
+int rankOf(Error e) {
+    switch (e) {
+        case Error::SignIn: return 0;
+        case Error::Denied: return 1;
+        case Error::NotFound: return 2;
+        case Error::Certificate: return 3;
+        case Error::Tls: return 4;
+        case Error::Protocol: return 5;
+        case Error::Unreachable: return 6;
+        case Error::Failed: return 7;
+        case Error::None: return 8;
+    }
+    return 8;
+}
+
+}  // namespace
+
+const char* errorKey(Error e) {
+    for (const ErrorName& n : kErrorNames) {
+        if (n.error == e) return n.key;
+    }
+    return "";
+}
+
+Error errorFromKey(const std::string& key) {
+    if (key.empty()) return Error::None;
+    for (const ErrorName& n : kErrorNames) {
+        if (key == n.key) return n.error;
+    }
+    return Error::Failed;
+}
+
+// ---- A slot ------------------------------------------------------------------------------------------
+
+std::string Config::signature() const {
+    // Each field with its length first, so no two configs read the same.
+    std::string s;
+    auto add = [&s](const std::string& v) {
+        s += std::to_string(v.size());
+        s += ':';
+        s += v;
+    };
+    add(name);
+    add(kindName(kind));
+    add(host);
+    add(std::to_string(port));
+    add(path);
+    add(user);
+    add(password);
+    add(passwordOk ? "1" : "0");
+    add(domain);
+    add(readOnly ? "1" : "0");
+    add(useTls ? "1" : "0");
+    add(allowSelfSigned ? "1" : "0");
+    return s;
+}
+
+std::string slotKey(int slot, const char* field) {
+    char key[96];
+    snprintf(key, sizeof key, "persist.gammaos.share.%d.%s", slot, field);
+    return key;
+}
+
+std::string errorStoreKey(int slot) {
+    char key[64];
+    snprintf(key, sizeof key, "sys.gammaos.share.%d.error", slot);
+    return key;
+}
+
+int slotOfKey(const std::string& key) {
+    static const std::string kPrefix = "persist.gammaos.share.";
+    if (key.compare(0, kPrefix.size(), kPrefix) != 0) return 0;
+    size_t i = kPrefix.size();
+    int slot = 0;
+    size_t digits = 0;
+    while (i < key.size() && key[i] >= '0' && key[i] <= '9' && digits < 3) {
+        slot = slot * 10 + (key[i] - '0');
+        i++;
+        digits++;
+    }
+    if (digits == 0 || i >= key.size() || key[i] != '.' || i + 1 >= key.size()) return 0;
+    return (slot >= 1 && slot <= kMaxShares) ? slot : 0;
+}
+
+bool decodePassword(const std::string& stored, std::string* plain) {
+    plain->clear();
+    if (stored.size() % 2 != 0) return false;
+    std::string out;
+    out.reserve(stored.size() / 2);
+    for (size_t i = 0; i < stored.size(); i += 2) {
+        const int hi = hexValue(stored[i]);
+        const int lo = hexValue(stored[i + 1]);
+        if (hi < 0 || lo < 0) return false;
+        out.push_back(static_cast<char>((hi << 4) | lo));
+    }
+    *plain = out;
+    return true;
+}
+
+Config readConfig(const Getter& get, int slot) {
+    Config c;
+    c.slot = slot;
+    if (slot < 1 || slot > kMaxShares) return c;
+    c.name = get(slotKey(slot, "name"));
+    c.kind = kindFromKey(get(slotKey(slot, "type")));
+    c.host = get(slotKey(slot, "host"));
+    const long port = strtol(get(slotKey(slot, "port")).c_str(), nullptr, 10);
+    c.port = (port > 0 && port <= 65535) ? static_cast<int>(port) : 0;
+    c.path = get(slotKey(slot, "path"));
+    c.user = get(slotKey(slot, "user"));
+    c.passwordOk = decodePassword(get(slotKey(slot, "pass")), &c.password);
+    c.domain = get(slotKey(slot, "domain"));
+    c.readOnly = get(slotKey(slot, "ro")) == "1";
+    c.useTls = get(slotKey(slot, "tls")) == "1";
+    c.allowSelfSigned = get(slotKey(slot, "insecure")) == "1";
+    c.enabled = get(slotKey(slot, "enabled")) == "1";
+    return c;
+}
+
+bool validName(const std::string& name) {
+    if (name.empty() || name.size() > kMaxValue) return false;
+    if (name == "." || name == "..") return false;
+    if (name.find('/') != std::string::npos) return false;
+    if (name.find('\n') != std::string::npos || name.find('\0') != std::string::npos) return false;
+    return true;
+}
+
+std::string mountPoint(const std::string& name) {
+    return std::string(kSharesRoot) + "/" + name;
+}
+
+std::string configProblem(const Config& c) {
+    if (!c.present()) return "the slot has no share";
+    if (!validName(c.name)) return "the name cannot be a folder under /mnt/shares";
+    if (c.kind == Kind::Unknown) return "the share has no type";
+    if (c.kind == Kind::Webdav || c.kind == Kind::Ftp)
+        return std::string(kindName(c.kind)) + " shares need thimsy-sharefs, which this image does not have";
+    if (c.host.empty()) return "the share has no server address";
+    // The address goes into the mount's source (//host/share, host:/export).
+    if (hasAny(c.host, "/\\, \t\n")) return "the server address has a character the mount cannot take";
+    if (c.path.empty()) return c.kind == Kind::Smb ? "the share has no share name" : "the share has no export path";
+    if (c.path.find('\n') != std::string::npos) return "the path has a line break";
+    if (c.kind == Kind::Smb) {
+        if (smbSharePath(c.path).empty()) return "the share has no share name";
+        if (!c.passwordOk) return "the stored password is not in the store's form";
+        // cifs takes a comma in a password written twice, but not in a user name or a workgroup.
+        if (hasAny(c.user, ",\n")) return "a comma in the user name cannot be passed to the kernel's SMB client";
+        if (hasAny(c.domain, ",\n")) return "a comma in the workgroup cannot be passed to the kernel's SMB client";
+    }
+    return std::string();
+}
+
+std::vector<MountCall> mountCalls(const Config& c, const std::string& address) {
+    std::vector<MountCall> out;
+    if (!configProblem(c).empty() || address.empty()) return out;
+    // glibc's MS_* are enumerators: combined one by one, never in a ?: with a plain number.
+    unsigned long flags = MS_NOSUID;
+    flags |= MS_NODEV;
+    if (c.readOnly) flags |= MS_RDONLY;
+    if (c.kind == Kind::Smb) {
+        const std::string source = "//" + c.host + "/" + smbSharePath(c.path);
+        // Owned by nano, files 0664 and folders 0775, as Nano writes the drives; names in UTF-8.
+        std::string opts = "ip=" + address + ",port=" + std::to_string(c.port > 0 ? c.port : 445) +
+                           ",uid=" + std::to_string(kNanoUid) + ",forceuid,gid=" + std::to_string(kNanoGid) +
+                           ",forcegid,file_mode=0664,dir_mode=0775,iocharset=utf8";
+        if (!c.domain.empty()) opts += ",domain=" + c.domain;
+        // A blank user name is a guest: Samba's "map to guest" and Windows' guest account take the
+        // name "guest" with no password (Android's libsmb2 connects the same way).
+        opts += ",username=" + (c.user.empty() ? std::string("guest") : c.user);
+        opts += ",password=" + (c.user.empty() ? std::string() : escapeSmbPassword(c.password));
+        for (const char* vers : {"3", "2.1"}) {
+            MountCall m;
+            m.fsType = "cifs";
+            m.source = source;
+            m.flags = flags;
+            m.data = std::string("vers=") + vers + "," + opts;
+            m.what = std::string("SMB ") + vers;
+            out.push_back(m);
+        }
+    } else if (c.kind == Kind::Nfs) {
+        const bool v6 = isIpv6(address);
+        const std::string source = (v6 ? "[" + address + "]" : address) + ":" + nfsExportPath(c.path);
+        const std::string proto = v6 ? "tcp6" : "tcp";
+        // soft, timeo=10 s, two retransmissions: a server that has gone returns an error to the
+        // reader within about half a minute instead of hanging it, as Android's libnfs does.
+        // nolock: no rpc.statd on the image; locks stay local to the device.
+        MountCall v3;
+        v3.fsType = "nfs";
+        v3.source = source;
+        v3.flags = flags;
+        v3.data = "vers=3,proto=" + proto + ",mountproto=" + proto + ",nolock,soft,timeo=100,retrans=2,addr=" +
+                  address + ",mountaddr=" + address;
+        v3.what = "NFS 3";
+        out.push_back(v3);
+        MountCall v4;
+        v4.fsType = "nfs4";
+        v4.source = source;
+        v4.flags = flags;
+        v4.data = "vers=4.1,proto=" + proto + ",soft,timeo=100,retrans=2,addr=" + address;
+        v4.what = "NFS 4.1";
+        out.push_back(v4);
+    }
+    return out;
+}
+
+std::string redactData(const std::string& data) {
+    const std::string key = "password=";
+    size_t at = std::string::npos;
+    if (data.compare(0, key.size(), key) == 0) {
+        at = 0;
+    } else {
+        const size_t p = data.find("," + key);
+        if (p != std::string::npos) at = p + 1;
+    }
+    if (at == std::string::npos) return data;
+    // The password is the last option (mountCalls), so everything after it is the password.
+    return data.substr(0, at + key.size()) + "<redacted>";
+}
+
+Error classifyMountErrno(Kind kind, int err) {
+    switch (err) {
+        case 0:
+            return Error::None;
+        case EHOSTUNREACH:
+        case ENETUNREACH:
+        case ENETDOWN:
+        case EHOSTDOWN:
+        case ECONNREFUSED:
+        case ETIMEDOUT:
+            return Error::Unreachable;
+        case ENOENT:
+        case ENOTDIR:
+        case ENXIO:
+            return Error::NotFound;
+        case EACCES:
+            // cifs turns both a refused sign-in (STATUS_LOGON_FAILURE) and a refused share
+            // (STATUS_ACCESS_DENIED) into EACCES; a refused sign-in is the common one. NFS: the
+            // export does not allow this address.
+            return kind == Kind::Smb ? Error::SignIn : Error::Denied;
+        case EKEYEXPIRED:
+        case EKEYREJECTED:
+            return Error::SignIn;
+        case EPERM:
+            return Error::Denied;
+        case EOPNOTSUPP:
+        case EPROTO:
+        case EPROTONOSUPPORT:
+        case ECONNRESET:
+        case ECONNABORTED:
+            return Error::Protocol;
+        default:
+            return Error::Failed;
+    }
+}
+
+Error classifyResolveError(int gaiError) {
+    (void)gaiError;   // EAI_NONAME, EAI_AGAIN, EAI_FAIL, ...: the name does not lead to a server
+    return Error::Unreachable;
+}
+
+bool tryNextCall(Kind kind, Error e) {
+    if (kind == Kind::Smb) return e == Error::Protocol;
+    if (kind == Kind::Nfs) return e != Error::Denied && e != Error::SignIn;
+    return false;
+}
+
+Error moreTelling(Error a, Error b) {
+    return rankOf(b) < rankOf(a) ? b : a;
+}
+
+Ms retryDelay(int failures) {
+    switch (failures) {
+        case 0:
+        case 1: return 5000;
+        case 2: return 10000;
+        case 3: return 30000;
+        case 4: return 60000;
+        default: return 120000;
+    }
+}
+
+// ---- What the system says --------------------------------------------------------------------------
+
+bool mountInfoHas(const std::string& mountinfo, const std::string& mp) {
+    for (const std::string& p : mountPoints(mountinfo)) {
+        if (p == mp) return true;
+    }
+    return false;
+}
+
+std::vector<std::string> sharesInMountInfo(const std::string& mountinfo) {
+    const std::string prefix = std::string(kSharesRoot) + "/";
+    std::vector<std::string> out;
+    for (const std::string& p : mountPoints(mountinfo)) {
+        if (p.size() <= prefix.size() || p.compare(0, prefix.size(), prefix) != 0) continue;
+        if (p.find('/', prefix.size()) != std::string::npos) continue;   // only the shares themselves
+        if (std::find(out.begin(), out.end(), p) == out.end()) out.push_back(p);
+    }
+    return out;
+}
+
+NetState networkFrom(const std::string* route, const std::string* inet6,
+                     const std::function<std::string(const std::string& iface)>& operstate) {
+    if (route == nullptr && inet6 == nullptr) return NetState::Unknown;
+    if (route != nullptr) {
+        // Iface Destination Gateway Flags RefCnt Use Metric Mask MTU Window IRTT; a header first.
+        bool header = true;
+        for (const std::string& l : lines(*route)) {
+            if (header) {
+                header = false;
+                continue;
+            }
+            const std::vector<std::string> f = fields(l);
+            if (f.size() < 4) continue;
+            const unsigned long fl = strtoul(f[3].c_str(), nullptr, 16);
+            if ((fl & 0x1UL) == 0) continue;   // RTF_UP
+            if (interfaceUp(f[0], operstate)) return NetState::Up;
+        }
+    }
+    if (inet6 != nullptr) {
+        // address ifindex prefixlen scope flags ifname; scope 00 is global.
+        for (const std::string& l : lines(*inet6)) {
+            const std::vector<std::string> f = fields(l);
+            if (f.size() < 6) continue;
+            if (f[3] != "00") continue;
+            if (interfaceUp(f[5], operstate)) return NetState::Up;
+        }
+    }
+    return NetState::Down;
+}
+
+int exitCodeFor(bool ok, Error e) {
+    if (ok) return 0;
+    if (e == Error::None) e = Error::Failed;
+    return 20 + static_cast<int>(e);
+}
+
+void resultFromExitCode(int exitCode, bool* ok, Error* e) {
+    if (exitCode == 0) {
+        *ok = true;
+        *e = Error::None;
+        return;
+    }
+    *ok = false;
+    const int n = exitCode - 20;
+    if (n >= static_cast<int>(Error::Unreachable) && n <= static_cast<int>(Error::Failed)) {
+        *e = static_cast<Error>(n);
+    } else {
+        *e = Error::Failed;
+    }
+}
+
+// ---- The planner -----------------------------------------------------------------------------------
+
+Planner::Planner() {
+    for (int i = 0; i < kMaxShares; i++) slots_[i].config.slot = i + 1;
+}
+
+bool Planner::wanted(const Slot& s) const {
+    return s.config.enabled && s.config.present() && !s.problem && network_ && !asleep_;
+}
+
+void Planner::unmountSlot(Slot& s) {
+    if (!s.mounted) return;
+    unmounts_.push_back(s.mountedAt);
+    s.mounted = false;
+    s.mountedAt.clear();
+    s.mountedSig.clear();
+    s.mountedConfig = Config();
+}
+
+bool Planner::remountNeeded(const Config& mounted, const std::string& mountedAt, const Config& now) {
+    return mountPoint(now.name) != mountedAt || now.readOnly != mounted.readOnly;
+}
+
+void Planner::update(const Config& c, Ms now) {
+    if (c.slot < 1 || c.slot > kMaxShares) return;
+    Slot& s = slot(c.slot);
+    const bool wasOn = s.config.enabled && s.config.present();
+    const bool changed = c.signature() != s.config.signature();
+    s.config = c;
+    if (!c.enabled || !c.present()) {
+        // Switched off or removed: down, and nothing to report (init clears it on Android).
+        unmountSlot(s);
+        s.problem = false;
+        s.error = Error::None;
+        s.failures = 0;
+        s.nextTry = kNever;
+        return;
+    }
+    s.problem = !configProblem(c).empty();
+    if (s.mounted) {
+        // An edit of a share that is up waits for its next mount, as Android's daemon reads the
+        // keys when it starts. A new name is a new folder, and Read Only is a flag of the mount
+        // itself: down, and up again after the keys settle. Nano restarts a mounted share for a
+        // Read Only change by writing enabled 0 then 1, which the session can read as one
+        // unchanged value (CU-SHARES-7).
+        if (!remountNeeded(s.mountedConfig, s.mountedAt, c)) return;
+        unmountSlot(s);
+    }
+    if (s.problem) {
+        s.error = Error::Failed;
+        s.failures = 0;
+        s.nextTry = kNever;
+        return;
+    }
+    if (s.busy) return;   // mountDone sees whether the attempt's config is still this one
+    if (!wasOn || changed || s.nextTry == kNever) {
+        if (!wasOn || changed) s.error = Error::None;
+        s.failures = 0;
+        s.nextTry = now + kSettleMs;
+    }
+}
+
+void Planner::adopt(int n, const std::string& mp) {
+    if (n < 1 || n > kMaxShares) {
+        stray(mp);
+        return;
+    }
+    Slot& s = slot(n);
+    if (s.mounted || s.busy || !wanted(s) || mountPoint(s.config.name) != mp) {
+        stray(mp);
+        return;
+    }
+    s.mounted = true;
+    s.mountedAt = mp;
+    s.mountedSig = s.config.signature();
+    s.mountedConfig = s.config;
+    s.error = Error::None;
+    s.failures = 0;
+    s.nextTry = kNever;
+}
+
+void Planner::stray(const std::string& mp) {
+    if (std::find(unmounts_.begin(), unmounts_.end(), mp) == unmounts_.end()) unmounts_.push_back(mp);
+}
+
+void Planner::setNetwork(bool up, Ms now) {
+    if (up == network_) return;
+    network_ = up;
+    for (Slot& s : slots_) {
+        const bool on = s.config.enabled && s.config.present() && !s.problem;
+        if (!up) {
+            unmountSlot(s);
+            if (on) s.error = Error::Unreachable;
+            continue;
+        }
+        if (on && !s.mounted && !s.busy) {
+            s.error = Error::None;   // "Connecting..." while the attempt runs
+            s.failures = 0;
+            s.nextTry = now;
+        }
+    }
+}
+
+void Planner::sleep() {
+    asleep_ = true;
+    for (Slot& s : slots_) unmountSlot(s);
+}
+
+void Planner::wake(Ms now) {
+    asleep_ = false;
+    for (Slot& s : slots_) {
+        if (wanted(s) && !s.mounted && !s.busy) {
+            s.failures = 0;
+            s.nextTry = now;
+        }
+    }
+}
+
+void Planner::mountDone(int n, bool ok, Error error, Ms now) {
+    if (n < 1 || n > kMaxShares) return;
+    Slot& s = slot(n);
+    if (!s.busy) return;
+    s.busy = false;
+    if (ok) {
+        s.mounted = true;
+        s.mountedAt = s.attemptAt;
+        s.mountedSig = s.attemptSig;
+        s.mountedConfig = s.attemptConfig;
+        if (!wanted(s) || remountNeeded(s.mountedConfig, s.mountedAt, s.config)) {
+            // Switched off, renamed, asleep or offline while it connected, or Read Only changed.
+            unmountSlot(s);
+            if (wanted(s)) s.nextTry = now;
+            return;
+        }
+        s.error = Error::None;
+        s.failures = 0;
+        s.nextTry = kNever;
+        return;
+    }
+    if (!s.config.enabled || !s.config.present() || s.problem) return;   // update() said what to show
+    if (asleep_) return;                                                  // wake() tries again
+    if (!network_) {
+        s.error = Error::Unreachable;
+        return;
+    }
+    if (s.attemptSig != s.config.signature()) {
+        // The keys changed while it connected: try what they say now.
+        s.error = Error::None;
+        s.failures = 0;
+        s.nextTry = now + kSettleMs;
+        return;
+    }
+    s.failures++;
+    s.error = error == Error::None ? Error::Failed : error;
+    s.nextTry = now + retryDelay(s.failures);
+}
+
+std::vector<ShareStep> Planner::due(Ms now) {
+    std::vector<ShareStep> out;
+    for (const std::string& mp : unmounts_) {
+        ShareStep st;
+        st.what = ShareStep::Do::Unmount;
+        st.mountPoint = mp;
+        for (int n = 1; n <= kMaxShares; n++) {
+            if (mountPoint(slot(n).config.name) == mp) st.slot = n;
+        }
+        out.push_back(st);
+    }
+    unmounts_.clear();
+    for (int n = 1; n <= kMaxShares; n++) {
+        Slot& s = slot(n);
+        if (!wanted(s) || s.mounted || s.busy || s.nextTry > now) continue;
+        s.busy = true;
+        s.attemptAt = mountPoint(s.config.name);
+        s.attemptSig = s.config.signature();
+        s.attemptConfig = s.config;
+        s.nextTry = kNever;
+        ShareStep st;
+        st.what = ShareStep::Do::Mount;
+        st.slot = n;
+        st.mountPoint = s.attemptAt;
+        st.config = s.config;
+        out.push_back(st);
+    }
+    return out;
+}
+
+Ms Planner::nextDeadline() const {
+    if (!unmounts_.empty()) return 0;
+    Ms next = kNever;
+    for (const Slot& s : slots_) {
+        if (wanted(s) && !s.mounted && !s.busy) next = earliest(next, s.nextTry);
+    }
+    return next;
+}
+
+Error Planner::error(int n) const {
+    if (n < 1 || n > kMaxShares) return Error::None;
+    return slot(n).error;
+}
+
+bool Planner::mounted(int n) const {
+    return n >= 1 && n <= kMaxShares && slot(n).mounted;
+}
+
+bool Planner::busy(int n) const {
+    return n >= 1 && n <= kMaxShares && slot(n).busy;
+}
+
+bool Planner::anyEnabled() const {
+    for (const Slot& s : slots_) {
+        if (s.config.enabled && s.config.present()) return true;
+    }
+    return false;
+}
+
+}  // namespace shares
+}  // namespace session
+}  // namespace thimsy
