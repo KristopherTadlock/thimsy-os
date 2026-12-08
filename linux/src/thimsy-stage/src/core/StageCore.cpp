@@ -1,0 +1,398 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Thimsy OS contributors
+#include "core/StageCore.h"
+
+#include <signal.h>
+
+#include <utility>
+
+#include "core/MissRecord.h"
+
+namespace thimsy {
+namespace stage {
+
+const char* toString(ActKind k) {
+    switch (k) {
+        case ActKind::SpawnGame: return "spawn-game";
+        case ActKind::WriteRa: return "write-ra";
+        case ActKind::SignalGame: return "signal-game";
+        case ActKind::CgroupKill: return "cgroup-kill";
+        case ActKind::CgroupFreeze: return "cgroup-freeze";
+        case ActKind::StartOverlay: return "start-overlay";
+        case ActKind::SignalOverlay: return "signal-overlay";
+        case ActKind::SetKey: return "set-key";
+        case ActKind::ChannelSend: return "channel-send";
+        case ActKind::Log: return "log";
+        case ActKind::Miss: return "miss";
+        case ActKind::Exit: return "exit";
+    }
+    return "?";
+}
+
+const char* toString(StageCore::GameState s) {
+    switch (s) {
+        case StageCore::GameState::Starting: return "starting";
+        case StageCore::GameState::Running: return "running";
+        case StageCore::GameState::Ending: return "ending";
+        case StageCore::GameState::Gone: return "gone";
+    }
+    return "?";
+}
+
+StageCore::StageCore(StageConfig config, StageSetup setup)
+    : config_(config),
+      setup_(std::move(setup)),
+      ladder_(config_.ladder, setup_.launch.retroarch(), setup_.haveCgroup),
+      runState_(config_.runState, setup_.launch.retroarch()),
+      overlay_(config_.respawn),
+      watchdog_(config_.heartbeatMs),
+      unplug_(setup_.watchOutput, config_.unplugMs) {}
+
+Acts StageCore::start(Ms now) {
+    Acts out;
+    out.push_back(Act::log("launch of " + setup_.launch.definition + " (" + setup_.display +
+                           (setup_.launch.retroarch() ? ", RetroArch commands on stdin" : "") +
+                           (setup_.haveCgroup ? "" : ", no cgroup") + ")"));
+    out.push_back(Act::setKey(kKeyStageDisplay, setup_.display));
+    // overlay.md 4.4 step 4: the overlay first, parked, then the game.
+    if (setup_.overlay) append(&out, startOverlay(now));
+    out.push_back(Act::spawnGame());
+    return out;
+}
+
+Acts StageCore::startOverlay(Ms now) {
+    overlay_.starting(now);
+    return {Act::startOverlay()};
+}
+
+Acts StageCore::overlayStarted(Ms now, int pid) {
+    if (done_) return {};
+    overlay_.started(now, pid);
+    if (pid > 0 && stopping_) {   // started while the launch ended (finish waited for the fork)
+        overlayStopAt_ = now + config_.overlayStopMs;
+        exitAt_ = now + 2 * config_.overlayStopMs;
+        return {Act::log("the launch is over: SIGTERM to the overlay"), Act::signalOverlay(SIGTERM)};
+    }
+    if (pid > 0) return {Act::log("overlay started, pid " + std::to_string(pid))};
+    Acts out{Act::log("the overlay could not be started")};
+    if (overlay_.gaveUp()) {
+        out.push_back(Act::log("the overlay failed 5 times in a minute: not started again; the hotkey opens "
+                               "the emulator's own menu"));
+        out.push_back(Act::setKey(kKeyOverlayPath, "none"));
+        path_ = "none";
+    }
+    if (stopping_) append(&out, exitNow());
+    return out;
+}
+
+Acts StageCore::overlayExited(Ms now) {
+    if (done_) return {};
+    const bool deliberate = killPending_;
+    killPending_ = false;
+    if (stopping_) {
+        overlay_.exited(now, false);
+        return exitNow();
+    }
+    Acts out;
+    watchdog_.disarm();
+    // A dead overlay holds nothing: its hook lifts the gate when the socket closes, and padd drops
+    // its intercept lease with its tap connection (guard 3). The stage drops its reasons.
+    append(&out, runState_.remove(now, kHoldReasons));
+    const bool again = overlay_.exited(now, deliberate);
+    if (again) {
+        out.push_back(Act::log(std::string(deliberate ? "overlay killed for a restart" : "overlay exited") +
+                               "; started again in " + std::to_string(overlay_.restartAt() - now) + " ms"));
+    } else if (overlay_.gaveUp()) {
+        out.push_back(Act::log("the overlay exited 5 times in a minute: not started again; the hotkey opens "
+                               "the emulator's own menu"));
+        out.push_back(Act::setKey(kKeyOverlayPath, "none"));
+        path_ = "none";
+    }
+    return out;
+}
+
+Acts StageCore::resetOverlay(Ms now, const std::string& why) {
+    Acts out{Act::log(why + ": the overlay's reasons are dropped and it is started again")};
+    watchdog_.disarm();
+    append(&out, runState_.remove(now, kHoldReasons));
+    if (overlay_.running()) {
+        killPending_ = true;
+        out.push_back(Act::signalOverlay(SIGKILL));
+    }
+    return out;
+}
+
+Acts StageCore::gameSpawned(Ms now, int pid) {
+    if (done_ || state_ != GameState::Starting) return {};
+    gamePid_ = pid;
+    state_ = GameState::Running;
+    Acts out{Act::log("game running, pid " + std::to_string(pid))};
+    const Pending p = pending_;
+    pending_ = Pending::None;
+    if (p == Pending::Close) append(&out, close(now));
+    if (p == Pending::CloseNow) append(&out, closeNow(now));
+    return out;
+}
+
+Acts StageCore::spawnFailed(Ms now, const std::string& why) {
+    if (done_ || state_ != GameState::Starting) return {};
+    Acts out{Act::log("the session could not start the game: " + why)};
+    append(&out, finish(now, kExitSpawnFailed));
+    return out;
+}
+
+Acts StageCore::gameExited(Ms now) {
+    if (done_ || mainExited_ || state_ == GameState::Starting || state_ == GameState::Gone) return {};
+    mainExited_ = true;
+    if (!setup_.haveCgroup) {
+        Acts out = ladder_.mainExited(now);
+        append(&out, finish(now, exitStatus_));
+        return out;
+    }
+    state_ = GameState::Ending;
+    return ladder_.mainExited(now);
+}
+
+Acts StageCore::cgroupEmptied(Ms now) {
+    if (done_ || state_ == GameState::Starting || state_ == GameState::Gone) return {};
+    Acts out{Act::log("the game's cgroup is empty")};
+    append(&out, finish(now, exitStatus_));
+    return out;
+}
+
+Acts StageCore::close(Ms now) {
+    switch (state_) {
+        case GameState::Starting:
+            if (pending_ == Pending::None) pending_ = Pending::Close;
+            return {Act::log("close before the game started: done once it has")};
+        case GameState::Running: {
+            Acts out = runState_.dropHolds(true);
+            append(&out, ladder_.close(now));
+            return out;
+        }
+        default:
+            return {};
+    }
+}
+
+Acts StageCore::closeNow(Ms now) {
+    switch (state_) {
+        case GameState::Starting:
+            pending_ = Pending::CloseNow;
+            return {Act::log("close now before the game started: done once it has")};
+        case GameState::Running:
+        case GameState::Ending: {
+            Acts out = runState_.dropHolds(false);   // cgroup.kill kills a frozen cgroup too
+            append(&out, ladder_.closeNow(now));
+            return out;
+        }
+        default:
+            return {};
+    }
+}
+
+Acts StageCore::finish(Ms now, int status) {
+    if (stopping_ || done_) return {};
+    exitStatus_ = status;
+    state_ = GameState::Gone;
+    stopping_ = true;
+    if (status != kExitUnkillable) ladder_.finished();
+    runState_.dropHolds(false);
+    watchdog_.disarm();
+    overlay_.stop();
+    Acts out;
+    if (overlay_.running()) {
+        out.push_back(Act::log("the launch is over: SIGTERM to the overlay"));
+        out.push_back(Act::signalOverlay(SIGTERM));
+        overlayStopAt_ = now + config_.overlayStopMs;
+        exitAt_ = now + 2 * config_.overlayStopMs;
+        return out;
+    }
+    if (overlay_.isStarting()) {   // its fork result is still to come (overlayStarted)
+        exitAt_ = now + config_.overlayStopMs;
+        return out;
+    }
+    append(&out, exitNow());
+    return out;
+}
+
+Acts StageCore::exitNow() {
+    if (done_) return {};
+    done_ = true;
+    overlayStopAt_ = kNever;
+    exitAt_ = kNever;
+    return {Act::setKey(kKeyStageDisplay, ""), Act::log("stage exits, status " + std::to_string(exitStatus_)),
+            Act::exit(exitStatus_)};
+}
+
+StageCore::Answer StageCore::verb(Ms now, const Verb& v, bool fromChannel) {
+    Answer a;
+    a.reply = "ok";
+    if (done_) {
+        a.reply = "error the stage is exiting";
+        return a;
+    }
+    switch (v.kind) {
+        case VerbKind::Pause:
+            if (state_ == GameState::Gone || state_ == GameState::Ending) {
+                a.reply = "error no game";
+                break;
+            }
+            a.acts = runState_.add(now, v.reason);
+            break;
+        case VerbKind::Resume:
+            a.acts = runState_.remove(now, v.reason);
+            break;
+        case VerbKind::Close:
+            a.acts = close(now);
+            break;
+        case VerbKind::CloseNow:
+            a.acts = closeNow(now);
+            break;
+        case VerbKind::Ra:
+            if (!setup_.launch.retroarch()) {
+                a.reply = "error the game is not RetroArch";
+            } else if (state_ != GameState::Running) {
+                a.reply = "error no game";
+            } else {
+                a.acts.push_back(Act::log("ra " + v.arg));
+                a.acts.push_back(Act::writeRa(v.arg));
+            }
+            break;
+        case VerbKind::Heartbeat:
+            if (!watchdog_.armed()) a.acts.push_back(Act::log("heartbeat: the menu is shown, the watch is armed"));
+            watchdog_.beat(now);
+            break;
+        case VerbKind::HeartbeatOff:
+            if (watchdog_.armed()) a.acts.push_back(Act::log("heartbeat off: the menu is hidden"));
+            watchdog_.disarm();
+            break;
+        case VerbKind::OverlayReset:
+            a.acts = resetOverlay(now, "overlay-reset");
+            break;
+        case VerbKind::Path:
+            if (v.arg != path_) {
+                a.acts.push_back(Act::log("the menu's path: " + v.arg + (v.why.empty() ? std::string() : " (" + v.why + ")")));
+                if (v.arg == "none") {
+                    const std::string key = missKey(setup_.launch);
+                    if (!key.empty()) a.acts.push_back(Act::miss(key, v.why.empty() ? "path none" : v.why));
+                }
+            }
+            path_ = v.arg;
+            pathWhy_ = v.why;
+            break;
+        case VerbKind::Status:
+            a.reply = status();
+            break;
+        case VerbKind::FreezeSleep:
+            if (!fromChannel) {
+                a.reply = "error freeze comes from the session only";
+                break;
+            }
+            a.acts = runState_.add(now, kReasonSleep);
+            watchdog_.setAsleep(true, now);
+            a.acts.push_back(Act::channel("frozen sleep"));
+            break;
+        case VerbKind::ThawSleep:
+            if (!fromChannel) {
+                a.reply = "error thaw comes from the session only";
+                break;
+            }
+            a.acts = runState_.remove(now, kReasonSleep);
+            watchdog_.setAsleep(false, now);
+            a.acts.push_back(Act::channel("thawed sleep"));
+            break;
+        case VerbKind::Invalid:
+            a.reply = "error " + v.arg;
+            break;
+    }
+    return a;
+}
+
+Acts StageCore::raStatus(Ms now, thimsyra::RaStatus status) {
+    if (done_) return {};
+    return runState_.raStatus(now, status);
+}
+
+Acts StageCore::outputChanged(Ms now, bool connected) {
+    if (done_ || state_ == GameState::Gone) return {};
+    unplug_.changed(now, connected);
+    return {};
+}
+
+Acts StageCore::terminate(Ms now) {
+    if (done_) return {};
+    ++terminations_;
+    if (state_ == GameState::Starting) {
+        Acts out{Act::log("SIGTERM before the game started: the stage exits (the session cleans the cgroup)")};
+        append(&out, finish(now, exitStatus_));
+        return out;
+    }
+    if (terminations_ == 1) {
+        Acts out{Act::log("SIGTERM: closing the game")};
+        append(&out, close(now));
+        return out;
+    }
+    Acts out{Act::log("SIGTERM again: closing the game now")};
+    append(&out, closeNow(now));
+    return out;
+}
+
+Acts StageCore::onTick(Ms now) {
+    if (done_) return {};
+    Acts out;
+    if (stopping_) {
+        if (now >= overlayStopAt_) {
+            overlayStopAt_ = kNever;
+            if (overlay_.running()) {
+                out.push_back(Act::log("the overlay ignored SIGTERM: SIGKILL"));
+                out.push_back(Act::signalOverlay(SIGKILL));
+            }
+        }
+        if (now >= exitAt_) append(&out, exitNow());
+        return out;
+    }
+    const Ladder::Step before = ladder_.step();
+    append(&out, ladder_.onTick(now));
+    if (before != Ladder::Step::GaveUp && ladder_.step() == Ladder::Step::GaveUp) {
+        append(&out, finish(now, kExitUnkillable));
+        return out;
+    }
+    append(&out, runState_.onTick(now));
+    if (watchdog_.due(now)) append(&out, resetOverlay(now, "no heartbeat for 2 s while the menu is shown"));
+    if (overlay_.due(now)) append(&out, startOverlay(now));
+    if (unplug_.fire(now)) {
+        out.push_back(Act::log("the game's output has been disconnected for 2 s: closing the game"));
+        append(&out, close(now));
+    }
+    return out;
+}
+
+Ms StageCore::nextDeadline() const {
+    if (done_) return kNever;
+    if (stopping_) return earliest(overlayStopAt_, exitAt_);
+    Ms d = ladder_.nextDeadline();
+    d = earliest(d, runState_.nextDeadline());
+    d = earliest(d, watchdog_.nextDeadline());
+    d = earliest(d, overlay_.nextDeadline());
+    d = earliest(d, unplug_.nextDeadline());
+    return d;
+}
+
+std::string StageCore::status() const {
+    std::string s = "status state=";
+    s += toString(state_);
+    s += " game=" + std::to_string(gamePid_);
+    s += " reasons=" + reasonsText(runState_.reasons());
+    s += std::string(" ra=") + (setup_.launch.retroarch() ? "1" : "0");
+    s += std::string(" toggled=") + (runState_.raToggled() ? "1" : "0");
+    s += std::string(" ladder=") + toString(ladder_.step());
+    s += " overlay=" + std::to_string(overlay_.pid());
+    if (overlay_.gaveUp()) s += " overlay-gave-up=1";
+    s += " path=" + path_;
+    s += std::string(" heartbeat=") + (watchdog_.armed() ? "armed" : "off");
+    return s;
+}
+
+}  // namespace stage
+}  // namespace thimsy

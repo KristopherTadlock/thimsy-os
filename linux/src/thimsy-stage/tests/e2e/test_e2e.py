@@ -1,0 +1,376 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Thimsy OS contributors
+"""thimsy-stage's shell end to end, with a fake session, a fake game and a fake cgroup tree.
+
+The real binary runs with the launch channel on an inherited fd (--channel-fd), the game's cgroup
+as a directory of plain files (--cgroup), stage.sock in a temporary directory (--sock), a fake
+overlay (--overlay: a shell script that records its pid and sleeps) and the config store under a
+temporary run dir (THIMSY_RUN_DIR, THIMSY_PERSIST_FILE). This test plays the session: it reads
+"hello 1" and "spawn ...", starts the fake game with the fds it got, and answers "spawned <pid>"
+with a pidfd. A plain file does not kill anything, so when the stage writes cgroup.kill the test
+kills the fake game itself and writes "populated 0" into cgroup.events, as the kernel would.
+
+The fake game (this file, run with --game) records every signal and RetroArch command it gets in a
+log, answers GET_STATUS like RetroArch 1.22.2 on stdout, and pauses and quits on PAUSE_TOGGLE and
+QUIT. No root is needed.
+
+Run by `make e2e` (THIMSY_STAGE_BIN names the binary). Python 3.9+ (os.pidfd_open,
+socket.send_fds), standard library only, Linux only.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+BIN = os.environ.get("THIMSY_STAGE_BIN", "")
+
+
+# --- the fake game -------------------------------------------------------------------------------
+
+def fake_game(log_path: str, retroarch: bool, ignore_term: bool) -> None:
+    def note(line: str) -> None:
+        with open(log_path, "a") as f:
+            f.write(line + "\n")
+
+    def on_signal(sig, _frame):
+        note("signal %d" % sig)
+        if sig == signal.SIGTERM and not ignore_term:
+            sys.exit(0)
+
+    signal.signal(signal.SIGTERM, on_signal)
+    signal.signal(signal.SIGCONT, on_signal)
+    note("started %d" % os.getpid())
+    if not retroarch:
+        while True:
+            time.sleep(1)
+    paused = False
+    for line in sys.stdin:
+        cmd = line.strip()
+        note("cmd " + cmd)
+        if cmd == "GET_STATUS":
+            sys.stdout.write("GET_STATUS %s snes,game,crc32=0\n" % ("PAUSED" if paused else "PLAYING"))
+            sys.stdout.flush()
+        elif cmd == "PAUSE_TOGGLE":
+            paused = not paused
+        elif cmd == "QUIT":
+            sys.exit(0)
+    while True:
+        time.sleep(1)
+
+
+# --- the harness ---------------------------------------------------------------------------------
+
+def wait_for(pred, timeout=5.0, what="condition"):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        v = pred()
+        if v:
+            return v
+        time.sleep(0.02)
+    raise AssertionError("timed out waiting for " + what)
+
+
+def read_text(path: str) -> str:
+    try:
+        with open(path) as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def write_in_place(path: str, text: str) -> None:
+    # cgroupfs changes a file in place; a rename would replace the inode the stage watches.
+    with open(path, "r+") as f:
+        f.seek(0)
+        f.truncate()
+        f.write(text)
+
+
+class Stage:
+    def __init__(self, test: unittest.TestCase, retroarch=False, ignore_term=False, overlay=True):
+        self.test = test
+        self.retroarch = retroarch
+        self.ignore_term = ignore_term
+        self.tmp = tempfile.TemporaryDirectory(prefix="thimsy-stage-e2e-")
+        d = self.tmp.name
+        self.cg = os.path.join(d, "cgroup", "game")
+        os.makedirs(self.cg)
+        for name, text in (("cgroup.events", "populated 0\nfrozen 0\n"), ("cgroup.freeze", "0\n"),
+                           ("cgroup.kill", ""), ("cgroup.procs", "")):
+            with open(os.path.join(self.cg, name), "w") as f:
+                f.write(text)
+        self.run_dir = os.path.join(d, "props")
+        self.log_dir = os.path.join(d, "log")
+        self.sock = os.path.join(d, "stage.sock")
+        self.game_log = os.path.join(d, "game-events.log")
+        self.overlay_pids = os.path.join(d, "overlay.pids")
+        launch = {"definition": "retroarch" if retroarch else "ppsspp",
+                  "kind": "retroarch" if retroarch else "standalone",
+                  "rom": "/storage/roms/x/a.bin", "output": "DSI-1"}
+        self.launch = os.path.join(d, "launch.json")
+        with open(self.launch, "w") as f:
+            json.dump(launch, f)
+        overlay = os.path.join(d, "overlay.sh")
+        with open(overlay, "w") as f:
+            f.write("#!/bin/sh\necho $$ >> '%s'\nexec sleep 1000\n" % self.overlay_pids)
+        os.chmod(overlay, 0o755)
+
+        self.chan, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        env = dict(os.environ)
+        env["THIMSY_RUN_DIR"] = self.run_dir
+        env["THIMSY_PERSIST_FILE"] = os.path.join(d, "persist.props")
+        args = [BIN, "--display", "kms", "--def", launch["definition"], "--output", "DSI-1",
+                "--channel-fd", str(child.fileno()), "--cgroup", self.cg, "--launch", self.launch,
+                "--overlay", overlay if overlay else "none", "--sock", self.sock,
+                "--log-dir", self.log_dir, "--no-uevents", "--verbose"]
+        self.stderr = open(os.path.join(d, "stage.log"), "w")
+        self.proc = subprocess.Popen(args, pass_fds=(child.fileno(),), env=env, stderr=self.stderr)
+        child.close()
+        self.chan.settimeout(5)
+        self.game = None
+
+    # The session's half of the launch channel.
+    def recv(self):
+        msg, fds, _flags, _addr = socket.recv_fds(self.chan, 512, 4)
+        return msg.decode(), fds
+
+    def send(self, text: str, fds=()):
+        if fds:
+            socket.send_fds(self.chan, [text.encode()], list(fds))
+        else:
+            self.chan.send(text.encode())
+
+    def spawn(self):
+        hello, _ = self.recv()
+        self.test.assertEqual(hello, "hello 1")
+        msg, fds = self.recv()
+        names = msg.split()[1:]
+        self.test.assertEqual(msg.split()[0], "spawn")
+        self.test.assertEqual(len(names), len(fds))
+        got = dict(zip(names, fds))
+        if self.retroarch:
+            self.test.assertEqual(names, ["stdin", "stdout", "stderr"])
+        else:
+            self.test.assertEqual(names, ["stderr"])
+        stdin = got.get("stdin", subprocess.DEVNULL)
+        stdout = got.get("stdout", got["stderr"])
+        self.game = subprocess.Popen(
+            [sys.executable, "-B", os.path.abspath(__file__), "--game", self.game_log,
+             "ra" if self.retroarch else "sdl", "ignore" if self.ignore_term else "obey"],
+            stdin=stdin, stdout=stdout, stderr=got["stderr"], start_new_session=True)
+        for fd in fds:
+            os.close(fd)
+        wait_for(lambda: "started" in read_text(self.game_log), what="the fake game")
+        write_in_place(os.path.join(self.cg, "cgroup.procs"), "%d\n" % self.game.pid)
+        write_in_place(os.path.join(self.cg, "cgroup.events"), "populated 1\nfrozen 0\n")
+        pidfd = os.pidfd_open(self.game.pid)
+        self.send("spawned %d" % self.game.pid, [pidfd])
+        os.close(pidfd)
+        wait_for(lambda: "state=running" in self.verb("status"), what="state=running")
+
+    def verb(self, text: str) -> str:
+        c = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        c.settimeout(5)
+        c.connect(self.sock)
+        c.send(text.encode())
+        reply = c.recv(512).decode()
+        c.close()
+        return reply
+
+    def kill_game_as_the_kernel(self):
+        """cgroup.kill was written: what the kernel does then."""
+        if self.game and self.game.poll() is None:
+            self.game.kill()
+            self.game.wait()
+        write_in_place(os.path.join(self.cg, "cgroup.events"), "populated 0\nfrozen 0\n")
+
+    def game_events(self):
+        return read_text(self.game_log).splitlines()
+
+    def overlay_pid_list(self):
+        return [int(x) for x in read_text(self.overlay_pids).split()]
+
+    def wait_exit(self, timeout=5.0) -> int:
+        return self.proc.wait(timeout=timeout)
+
+    def close(self):
+        if self.proc.poll() is None:
+            self.proc.kill()
+            self.proc.wait()
+        if self.game and self.game.poll() is None:
+            self.game.kill()
+            self.game.wait()
+        for pid in self.overlay_pid_list():
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+        self.chan.close()
+        self.stderr.close()
+        self.tmp.cleanup()
+
+
+class StageE2E(unittest.TestCase):
+    def setUp(self):
+        if not BIN:
+            self.skipTest("THIMSY_STAGE_BIN is not set")
+        if not hasattr(os, "pidfd_open"):
+            self.skipTest("needs Python 3.9 and Linux 5.3 (pidfd)")
+        self.stages = []
+
+    def tearDown(self):
+        for s in self.stages:
+            s.close()
+
+    def start(self, **kw) -> Stage:
+        s = Stage(self, **kw)
+        self.stages.append(s)
+        return s
+
+    def test_start_writes_the_display_key_and_starts_the_overlay_first(self):
+        s = self.start()
+        wait_for(lambda: s.overlay_pid_list(), what="the overlay")
+        s.spawn()
+        self.assertEqual(read_text(os.path.join(s.run_dir, "sys.thimsy.stage.display")).strip(), "kms")
+
+    def test_close_now_kills_with_no_sigterm_and_the_stage_exits(self):
+        s = self.start()
+        s.spawn()
+        self.assertEqual(s.verb("pause"), "ok")
+        self.assertEqual(s.verb("close now"), "ok")
+        wait_for(lambda: read_text(os.path.join(s.cg, "cgroup.kill")).strip() == "1", what="cgroup.kill")
+        self.assertFalse([e for e in s.game_events() if e.startswith("signal")],
+                         "the game was signalled before the kill: %s" % s.game_events())
+        s.kill_game_as_the_kernel()
+        self.assertEqual(s.wait_exit(), 0)
+        self.assertEqual(read_text(os.path.join(s.run_dir, "sys.thimsy.stage.display")), "")
+
+    def test_close_runs_the_ladder(self):
+        s = self.start(ignore_term=True)
+        s.spawn()
+        t0 = time.monotonic()
+        self.assertEqual(s.verb("close"), "ok")
+        wait_for(lambda: "signal %d" % signal.SIGTERM in s.game_events(), what="the first SIGTERM")
+        wait_for(lambda: read_text(os.path.join(s.cg, "cgroup.kill")).strip() == "1", timeout=10,
+                 what="cgroup.kill")
+        self.assertGreaterEqual(time.monotonic() - t0, 5.5)   # 3 s, then 3 s more
+        self.assertGreaterEqual(s.game_events().count("signal %d" % signal.SIGTERM), 2)
+        s.kill_game_as_the_kernel()
+        self.assertEqual(s.wait_exit(), 0)
+
+    def test_the_game_exiting_ends_the_launch(self):
+        s = self.start()
+        s.spawn()
+        s.game.terminate()   # the game quits by itself (SIGTERM from outside the stage)
+        s.game.wait()
+        wait_for(lambda: read_text(os.path.join(s.cg, "cgroup.kill")).strip() == "1",
+                 what="cgroup.kill after the main process ended")
+        s.kill_game_as_the_kernel()
+        self.assertEqual(s.wait_exit(), 0)
+
+    def test_freeze_and_thaw_sleep_on_the_channel(self):
+        s = self.start()
+        s.spawn()
+        s.send("freeze sleep")
+        msg, _ = s.recv()
+        self.assertEqual(msg, "frozen sleep")
+        self.assertEqual(read_text(os.path.join(s.cg, "cgroup.freeze")).strip(), "1")
+        self.assertIn("reasons=sleep", s.verb("status"))
+        s.send("thaw sleep")
+        msg, _ = s.recv()
+        self.assertEqual(msg, "thawed sleep")
+        self.assertEqual(read_text(os.path.join(s.cg, "cgroup.freeze")).strip(), "0")
+
+    def test_freeze_is_refused_on_stage_sock(self):
+        s = self.start()
+        s.spawn()
+        self.assertTrue(s.verb("freeze sleep").startswith("error"))
+        self.assertEqual(read_text(os.path.join(s.cg, "cgroup.freeze")).strip(), "0")
+
+    def test_a_crashed_overlay_is_restarted(self):
+        s = self.start()
+        s.spawn()
+        first = wait_for(lambda: s.overlay_pid_list(), what="the overlay")[0]
+        os.kill(first, signal.SIGKILL)
+        pids = wait_for(lambda: len(s.overlay_pid_list()) >= 2 and s.overlay_pid_list(), timeout=3,
+                        what="the overlay's restart")
+        self.assertNotEqual(pids[1], first)
+
+    def test_a_silent_menu_is_reset_by_the_heartbeat_watchdog(self):
+        s = self.start()
+        s.spawn()
+        wait_for(lambda: s.overlay_pid_list(), what="the overlay")
+        self.assertEqual(s.verb("pause"), "ok")
+        self.assertEqual(s.verb("heartbeat"), "ok")
+        pids = wait_for(lambda: len(s.overlay_pid_list()) >= 2 and s.overlay_pid_list(), timeout=4,
+                        what="the overlay's reset")
+        self.assertEqual(len(pids), 2)
+        status = s.verb("status")
+        self.assertIn("reasons=none", status)
+        self.assertIn("heartbeat=off", status)
+        self.assertIsNone(s.game.poll())   # the game keeps running
+
+    def test_retroarch_is_paused_and_resumed_by_its_status(self):
+        s = self.start(retroarch=True)
+        s.spawn()
+        self.assertEqual(s.verb("pause"), "ok")
+        wait_for(lambda: "cmd PAUSE_TOGGLE" in s.game_events(), what="PAUSE_TOGGLE")
+        self.assertEqual(s.game_events().count("cmd GET_STATUS"), 1)
+        wait_for(lambda: "toggled=1" in s.verb("status"), what="toggled=1")
+        self.assertEqual(s.verb("resume"), "ok")
+        wait_for(lambda: s.game_events().count("cmd PAUSE_TOGGLE") == 2, what="PAUSE_TOGGLE back")
+        self.assertEqual(s.game_events().count("cmd GET_STATUS"), 2)
+
+    def test_retroarch_closes_with_quit(self):
+        s = self.start(retroarch=True)
+        s.spawn()
+        self.assertEqual(s.verb("ra SAVE_STATE"), "ok")
+        self.assertEqual(s.verb("close"), "ok")
+        wait_for(lambda: "cmd QUIT" in s.game_events(), what="QUIT")
+        self.assertIn("cmd SAVE_STATE", s.game_events())
+        s.game.wait(timeout=5)
+        wait_for(lambda: read_text(os.path.join(s.cg, "cgroup.kill")).strip() == "1", what="cgroup.kill")
+        s.kill_game_as_the_kernel()
+        self.assertEqual(s.wait_exit(), 0)
+
+    def test_sigterm_to_the_stage_closes_the_game(self):
+        s = self.start()
+        s.spawn()
+        s.proc.send_signal(signal.SIGTERM)
+        wait_for(lambda: "signal %d" % signal.SIGTERM in s.game_events(), what="the game's SIGTERM")
+        wait_for(lambda: read_text(os.path.join(s.cg, "cgroup.kill")).strip() == "1", what="cgroup.kill")
+        s.kill_game_as_the_kernel()
+        self.assertEqual(s.wait_exit(), 0)
+
+    def test_a_failed_spawn_ends_the_stage(self):
+        s = self.start(overlay=False)
+        s.recv()   # hello
+        msg, fds = s.recv()
+        for fd in fds:
+            os.close(fd)
+        s.send("spawn-failed no such definition")
+        self.assertEqual(s.wait_exit(), 1)
+
+    def test_path_none_is_logged_as_a_miss(self):
+        s = self.start()
+        s.spawn()
+        self.assertEqual(s.verb("path none static binary"), "ok")
+        self.assertIn("path=none", s.verb("status"))
+        wait_for(lambda: "hook miss: persist.thimsy.overlay.miss.ppsspp." in read_text(s.stderr.name),
+                 what="the miss line")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) >= 5 and sys.argv[1] == "--game":
+        fake_game(sys.argv[2], sys.argv[3] == "ra", sys.argv[4] == "ignore")
+        sys.exit(0)
+    unittest.main()

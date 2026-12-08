@@ -1,0 +1,21 @@
+config BR2_PACKAGE_THIMSY_STAGE
+	bool "thimsy-stage"
+	depends on BR2_INSTALL_LIBSTDCPP
+	depends on BR2_TOOLCHAIN_HAS_THREADS
+	depends on BR2_TOOLCHAIN_GCC_AT_LEAST_7 # C++17
+	select BR2_PACKAGE_LIBTHIMSY
+	help
+	  The per-launch supervisor of a running game (docs/linux/
+	  overlay.md sections 4 to 8, phase O1): the close ladder and
+	  Close Game's close now, the game's run state (the pause
+	  under the Quick Menu, RetroArch's PAUSE_TOGGLE, the sleep
+	  freezer), stage.sock, and nano --overlay started and kept
+	  alive. thimsy-session starts it for every launch. It never
+	  opens the card. The kernel needs cgroup v2 with the freezer
+	  and cgroup.kill (Linux 5.14). MIT.
+
+	  Installs the marker /usr/share/thimsy/features/stage.
+
+comment "thimsy-stage needs a toolchain w/ C++, threads, gcc >= 7"
+	depends on !BR2_INSTALL_LIBSTDCPP || !BR2_TOOLCHAIN_HAS_THREADS || \
+		!BR2_TOOLCHAIN_GCC_AT_LEAST_7
