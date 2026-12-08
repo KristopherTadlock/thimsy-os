@@ -404,7 +404,7 @@ with the launch cgroups (`src/io/Cgroup.h`) and the supervisor's hold of Nano (`
 session forks the game itself in step 5's way, with `/dev/null` for stdin and `/run/thimsy/log/game.log`
 for its output, answers `ok`, and ends the launch (step 7) when the game exits. A `wayland`
 definition needs the stage and is refused. A Nano whose launcher still forks the game itself
-(LAUNCH-NANO's test switch) writes `sys.thimsy.game.pid` and exits; the session waits for that
+(LAUNCH-NANO's test switch, `THIMSY_LAUNCH_FORK=1` in Nano's environment) writes `sys.thimsy.game.pid` and exits; the session waits for that
 game as before.
 
 **Users.** The stage and the game run as the user Nano runs as. Today that is root: OA-27's switch
@@ -431,7 +431,12 @@ preload`, Thimsy's `/usr/lib/libSDL2-2.0.so.0` ahead of it (`/usr/lib32/...` for
 library only when the file is there. `LD_PRELOAD` joins: the session's libraries go ahead of the
 file's. A `wayland` game (O7) gets none of 4.2's variables.
 
-**`/run/thimsy/launch.json`** (written by Nano's launcher, LAUNCH-NANO):
+**`/run/thimsy/launch.json`** (written by Nano's launcher, LAUNCH-NANO: `nano/platform/linux/Launcher.cpp` `launchJson`, from the
+emulator definition's `launch.linux` entry; written, uncompiled, DECISIONS.md CU-LAUNCH-NANO-1 to 7. It also
+writes the stage's `close`, `close_grace_ms` and `first_frame_timeout_s`, and the strings `system`, `core`,
+`package`, `entry`, `exit_key`, `close_key`, `rotation_mode` and `sdl_program`, which the session keeps in
+`extra`. Its `env` holds the definition's variables and Nano's: the three pad variables, `LANG`, `LANGUAGE`
+and `LC_MESSAGES` from System Language, and `THIMSY_OUTPUT` while docked; never `ALSA_CARD`):
 
 ```json
 {
