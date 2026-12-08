@@ -13,13 +13,14 @@ Add a small platform driver for a "rockchip,pm-rk3568" node that sends
 rockchip,sleep-mode-config, rockchip,wakeup-config and the optional
 rockchip,sleep-debug-en at probe, and again with pm_suspend_target_state
 from its prepare callback. A BL31 that does not know the call (upstream
-TF-A) leaves the driver idle. A refusal blocks only a suspend to "mem".
+TF-A) leaves the driver idle. A refusal is logged, and the suspend goes
+ahead with BL31's own settings.
 
 ---
  drivers/soc/rockchip/Kconfig              |  11 ++
  drivers/soc/rockchip/Makefile             |   1 +
- drivers/soc/rockchip/rockchip-pm-config.c | 192 ++++++++++++++++++++++
- 3 files changed, 204 insertions(+)
+ drivers/soc/rockchip/rockchip-pm-config.c | 194 ++++++++++++++++++++++
+ 3 files changed, 206 insertions(+)
 
 diff --git a/drivers/soc/rockchip/Kconfig b/drivers/soc/rockchip/Kconfig
 --- a/drivers/soc/rockchip/Kconfig
@@ -53,7 +54,7 @@ diff --git a/drivers/soc/rockchip/rockchip-pm-config.c b/drivers/soc/rockchip/ro
 new file mode 100644
 --- /dev/null
 +++ b/drivers/soc/rockchip/rockchip-pm-config.c
-@@ -0,0 +1,192 @@
+@@ -0,0 +1,194 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Rockchip RK3566/RK3568 BL31 suspend configuration
@@ -75,8 +76,8 @@ new file mode 100644
 + * there from zlyme's Miyoo Flip work) and Rockchip's vendor driver; this
 + * file was written for Thimsy from that behaviour, with two changes: the
 + * state sent is the one being entered (pm_suspend_target_state), and a
-+ * refusal blocks only a suspend to "mem", never s2idle, in which BL31
-+ * takes no part.
++ * refusal never blocks a suspend: it is logged, and BL31 suspends with
++ * its own settings.
 + *
 + * A BL31 without the call (upstream TF-A) answers SMCCC_RET_NOT_SUPPORTED;
 + * the driver then stays bound, says so once and sends nothing more, so
@@ -179,10 +180,13 @@ new file mode 100644
 +		pc->unsupported = true;
 +		return 0;
 +	}
-+	/* Only "mem" goes through BL31's suspend path; s2idle never does. */
-+	if (ret && state != PM_SUSPEND_MEM)
-+		return 0;
-+	return ret;
++	/*
++	 * A refusal must not fail dpm_prepare: thimsy-session does not retry
++	 * with another state, so the device would not sleep at all.
++	 */
++	if (ret)
++		dev_warn(dev, "BL31 refused the sleep settings; suspending with its own\n");
++	return 0;
 +}
 +
 +static int rk_pm_config_probe(struct platform_device *pdev)
