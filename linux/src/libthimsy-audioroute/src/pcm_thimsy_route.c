@@ -178,11 +178,12 @@ static int tr_slave_sw(tr_route* r, snd_pcm_t* slave) {
 }
 
 /* Sets a slave up as the application set the stream up: our format, rate and channels (the conf's,
- * which every slave takes), and its period and buffer as near ours as it allows. Leaves it
- * PREPARED. */
-static int tr_slave_setup(tr_route* r, snd_pcm_t* slave, snd_pcm_uframes_t* buffer_out, snd_pcm_uframes_t* period_out) {
+ * which every slave takes), and its period and buffer as near the stream's (want_period,
+ * want_buffer) as it allows. Leaves it PREPARED. */
+static int tr_slave_setup(tr_route* r, snd_pcm_t* slave, snd_pcm_uframes_t want_period, snd_pcm_uframes_t want_buffer,
+                          snd_pcm_uframes_t* buffer_out, snd_pcm_uframes_t* period_out) {
     snd_pcm_hw_params_t* hw;
-    snd_pcm_uframes_t period = r->io.period_size, buffer = r->io.buffer_size;
+    snd_pcm_uframes_t period = want_period, buffer = want_buffer;
     int err;
     snd_pcm_hw_params_alloca(&hw);
     if ((err = snd_pcm_hw_params_any(slave, hw)) < 0) return err;
@@ -213,7 +214,7 @@ static int tr_switch(tr_route* r, int card) {
     }
     if (r->configured) {
         snd_pcm_uframes_t keep_buffer = r->slave_buffer, keep_period = r->slave_period;
-        err = tr_slave_setup(r, next, &buffer, &period);
+        err = tr_slave_setup(r, next, r->io.period_size, r->io.buffer_size, &buffer, &period);
         if (err >= 0) {
             r->slave_buffer = buffer;
             r->slave_period = period;
@@ -342,7 +343,7 @@ static snd_pcm_sframes_t tr_transfer(snd_pcm_ioplug_t* io, const snd_pcm_channel
             /* Not started and full: start it rather than wait for the application's threshold. */
             if (!r->slave_running && snd_pcm_state(r->slave) == SND_PCM_STATE_PREPARED) {
                 tr_kick(r);
-                continue;
+                if (r->slave_running) continue;
             }
             if (++waits > TR_WAIT_TRIES) return -EIO;
             snd_pcm_wait(r->slave, 1000);
@@ -371,16 +372,17 @@ static int tr_close(snd_pcm_ioplug_t* io) {
 
 static int tr_hw_params(snd_pcm_ioplug_t* io, snd_pcm_hw_params_t* params) {
     tr_route* r = io->private_data;
-    snd_pcm_uframes_t buffer = 0, period = 0;
+    snd_pcm_uframes_t want_period = 0, want_buffer = 0, buffer = 0, period = 0;
     int err;
-    (void)params;  /* io's fields carry what was chosen */
-    err = tr_slave_setup(r, r->slave, &buffer, &period);
+    if ((err = snd_pcm_hw_params_get_period_size(params, &want_period, NULL)) < 0) return err;
+    if ((err = snd_pcm_hw_params_get_buffer_size(params, &want_buffer)) < 0) return err;
+    err = tr_slave_setup(r, r->slave, want_period, want_buffer, &buffer, &period);
     if (err < 0) return err;
     r->slave_buffer = buffer;
     r->slave_period = period;
     r->slave_running = 0;
     r->configured = 1;
-    r->boundary = tr_boundary(io->buffer_size);
+    r->boundary = tr_boundary(want_buffer);  /* alsa-lib's, until the sw params say */
     return tr_slave_sw(r, r->slave);
 }
 
