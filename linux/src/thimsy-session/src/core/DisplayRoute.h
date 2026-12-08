@@ -46,6 +46,12 @@ constexpr const char kDisplayPanel[] = "panel";
 // a TV: the HOTPLUG uevents' spacing, and when status first reads connected).
 constexpr int kDisplaySettleMs = 1000;
 
+// After Nano gives the panel back from a dock notice, the restart onto the monitor waits this long:
+// Nano's dockArrangeWaiting (kArrangeWaitMs, 3 s, NanoDisplayTarget.h) and a second. A launch that
+// gave the panel back waits up to 3 s for the screens, then goes on and stops Nano's display; the
+// restart is then not asked, and the Nano after the game reads the output itself (CU-DISP-OUT-11).
+constexpr int kDisplayGiveBackWaitMs = 4000;
+
 // One output device.json lists (outputs.external[]).
 struct DisplayOutputSpec {
     std::string connector;   // the DRM connector's name, without "card<N>-": "HDMI-A-1"
@@ -127,19 +133,21 @@ inline DisplayRoute chooseDisplayRoute(const DisplayFacts& f) {
 
 // Whether the session should start Nano again so it shows on the route's output: Nano runs, no game
 // runs (a plug-in during a game keeps the game's output; Nano follows when the game ends), the device
-// is awake, Nano has said what it shows (shown, "" until its first splash: it then reads the output
-// itself) and that differs, and the session has not asked already for this output (a Nano that
-// could not light it shows the panel; asking again would loop).
+// is awake, Nano is not busy with work a restart would lose (the first-run setup, an OTA), Nano has
+// said what it shows (shown, "" until its first splash: it then reads the output itself) and that
+// differs, and the session has not asked already for this output (a Nano that could not light it
+// shows the panel; asking again would loop).
 struct DisplayRestartFacts {
     bool nanoRunning = false;
     bool gameRunning = false;
     bool asleep = false;
+    bool busy = false;        // sys.gammaos.nano.setup_active or .ota_busy is "1"
     std::string shown;        // sys.thimsy.display.shown
     std::string askedFor;     // the output the last restart was asked for ("" none)
 };
 
 inline bool displayRestartWanted(const DisplayRoute& route, const DisplayRestartFacts& f) {
-    if (!f.nanoRunning || f.gameRunning || f.asleep || f.shown.empty()) return false;
+    if (!f.nanoRunning || f.gameRunning || f.asleep || f.busy || f.shown.empty()) return false;
     if (f.shown == route.output) return false;
     return f.askedFor != route.output;
 }

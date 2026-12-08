@@ -4,8 +4,10 @@
 // Docked output (core/DisplayRoute.h, modules/DisplayRoute.cpp; FEATURE-GAPS D-2, D-10; DECISIONS.md
 // CU-DISP-OUT): the pure rule, then the module through ModuleHost with a fake clock, a temporary
 // store and sysfs, and a fake Services whose game and Nano the test sets: the hotplug watch and its
-// settle time, the keys it publishes, the route held during a game, and the restart of Nano when it
-// shows elsewhere (once per output, never during a game, asleep, or while Nano's display is down).
+// settle time, the keys it publishes, the route held during a game and published as the next Nano's
+// environment is built, and the restart of Nano when it shows elsewhere (once per output, never during
+// a game, asleep, the setup or an OTA, or while Nano's display is down; after a give-back of the panel
+// only once a launch would have gone on).
 #include <dirent.h>
 #include <fcntl.h>
 #include <stdlib.h>
@@ -150,6 +152,9 @@ TEST(DisplayRouteRule, RestartOnlyWhenNanoShowsElsewhereAtItsHome) {
     f.asleep = true;
     EXPECT_FALSE(displayRestartWanted(docked, f));
     f.asleep = false;
+    f.busy = true;
+    EXPECT_FALSE(displayRestartWanted(docked, f));   // the setup or an OTA would be lost
+    f.busy = false;
     f.nanoRunning = false;
     EXPECT_FALSE(displayRestartWanted(docked, f));   // the next Nano reads the output itself
     f.nanoRunning = true;
@@ -450,7 +455,101 @@ TEST_F(DisplayRouteModuleTest, ThePanelForADockNoticeAndBack) {
     nanoShows("panel");
     set("sys.thimsy.display.panel_notice", "");    // the notice closed
     EXPECT_EQ(key("sys.thimsy.display.output"), "HDMI-A-1");
+    // The restart waits for a launch that may have given the panel back (kDisplayGiveBackWaitMs).
+    EXPECT_EQ(services.requests.size(), 1u);
+    advance(kDisplayGiveBackWaitMs - 1);
+    EXPECT_EQ(services.requests.size(), 1u);
+    advance(1);
     EXPECT_EQ(services.requests.size(), 2u);
+}
+
+TEST_F(DisplayRouteModuleTest, ALaunchThatGivesThePanelBackIsNotLost) {
+    hdmi(true);
+    start();
+    nanoShows("HDMI-A-1");
+    set("sys.thimsy.display.panel_notice", "1");
+    ASSERT_EQ(services.requests.size(), 1u);
+    nanoShows("panel");
+    // A launch: Nano gives the panel back, its launch waits up to 3 s for the screens
+    // (dockArrangeWaiting), then Nano stops its display and the game starts.
+    set("sys.thimsy.display.panel_notice", "");
+    EXPECT_EQ(key("sys.thimsy.display.output"), "HDMI-A-1");
+    advance(3000);
+    EXPECT_EQ(services.requests.size(), 1u);
+    set("sys.gammaos.nano.drm_active", "0");
+    services.nano = false;
+    services.game = 4321;
+    set("sys.thimsy.game.pid", "4321");
+    advance(kDisplayGiveBackWaitMs);
+    EXPECT_EQ(services.requests.size(), 1u);   // the launch went on
+    // The game ends; the Nano after it reads the output itself.
+    services.game = 0;
+    services.nano = true;
+    set("sys.thimsy.game.pid", "");
+    nanoShows("HDMI-A-1");
+    EXPECT_EQ(services.requests.size(), 1u);
+}
+
+TEST_F(DisplayRouteModuleTest, TheAskAgainCancelsTheWait) {
+    hdmi(true);
+    start();
+    nanoShows("HDMI-A-1");
+    set("sys.thimsy.display.panel_notice", "1");
+    nanoShows("panel");
+    set("sys.thimsy.display.panel_notice", "");
+    set("sys.thimsy.display.panel_notice", "1");   // asked again before the wait ran out
+    EXPECT_EQ(key("sys.thimsy.display.output"), "panel");
+    advance(kDisplayGiveBackWaitMs);
+    EXPECT_EQ(services.requests.size(), 1u);       // Nano is already on the panel
+}
+
+TEST_F(DisplayRouteModuleTest, NoRestartDuringTheSetupOrAnOta) {
+    for (const char* busyKey : {"sys.gammaos.nano.setup_active", "sys.gammaos.nano.ota_busy"}) {
+        services.requests.clear();
+        hdmi(false);
+        if (host) host->stop();
+        start();
+        nanoShows("panel");
+        set(busyKey, "1");
+        hdmi(true);
+        hotplug();
+        advance(kDisplaySettleMs);
+        EXPECT_EQ(key("sys.thimsy.display.output"), "HDMI-A-1") << busyKey;
+        EXPECT_TRUE(services.requests.empty()) << busyKey;   // the setup or the OTA goes on
+        set(busyKey, "0");
+        EXPECT_EQ(services.requests, std::vector<std::string>({"restart-nano"})) << busyKey;
+        set("sys.gammaos.nano.drm_active", "0");
+        nanoShows("HDMI-A-1");
+        set("sys.gammaos.nano.drm_active", "0");
+    }
+}
+
+TEST_F(DisplayRouteModuleTest, TheNanoAfterAGameGetsTheRouteInItsEnvironmentStep) {
+    start();
+    nanoShows("panel");
+    set("sys.gammaos.nano.drm_active", "0");
+    services.nano = false;
+    services.game = 4321;
+    set("sys.thimsy.game.pid", "4321");
+    hdmi(true);
+    hotplug();
+    advance(kDisplaySettleMs);
+    EXPECT_EQ(key("sys.thimsy.display.output"), "panel");   // held
+    // The game ends: the session clears the pid and builds the next Nano's environment at once,
+    // before the key's change reaches the module.
+    services.game = 0;
+    services.store().set("sys.thimsy.game.pid", "");
+    Env env;
+    host->nanoEnvironment(env);
+    EXPECT_EQ(key("sys.thimsy.display.output"), "HDMI-A-1");
+    EXPECT_EQ(key("sys.thimsy.display.docked"), "1");   // the sound card, chosen next, reads it
+    EXPECT_EQ(env.size(), 0u);                           // nothing added to the environment
+    EXPECT_TRUE(services.requests.empty());
+    // Then the spawn, the key's change, and the new Nano on the monitor: no restart.
+    services.nano = true;
+    host->keyChanged("sys.thimsy.game.pid");
+    nanoShows("HDMI-A-1");
+    EXPECT_TRUE(services.requests.empty());
 }
 
 TEST_F(DisplayRouteModuleTest, NoRestartWhileAsleep) {

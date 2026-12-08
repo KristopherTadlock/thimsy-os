@@ -18,11 +18,15 @@ namespace session {
 
 namespace {
 
-enum Timer { kTimerSettle = 1, kTimerPoll = 2 };
+enum Timer { kTimerSettle = 1, kTimerPoll = 2, kTimerGiveBack = 3 };
 
 constexpr const char* kGamePidKey = "sys.thimsy.game.pid";
 constexpr const char* kPowerStateKey = "sys.thimsy.power.state";
 constexpr const char* kDrmActiveKey = "sys.gammaos.nano.drm_active";   // Nano's display is up
+// Nano's work a restart would lose: the first-run setup and an OTA (NanoMenuSetupWizard.cpp,
+// NanoMenuOta.cpp write them). The restart waits until both are "0" or unset.
+constexpr const char* kSetupActiveKey = "sys.gammaos.nano.setup_active";
+constexpr const char* kOtaBusyKey = "sys.gammaos.nano.ota_busy";
 constexpr int kMaxSettleMs = 10000;
 constexpr int kMinPollMs = 1000;
 
@@ -47,6 +51,8 @@ class DisplayRouteModule : public Module {
         d.watch(kGamePidKey);
         d.watch(kPowerStateKey);
         d.watch(kDrmActiveKey);
+        d.watch(kSetupActiveKey);
+        d.watch(kOtaBusyKey);
     }
 
     bool start(Context& ctx) override {
@@ -91,8 +97,25 @@ class DisplayRouteModule : public Module {
         }
     }
 
+    // Each Nano the session starts: the route first, so the Nano after a game reads the output the
+    // game's end calls for (the session clears sys.thimsy.game.pid and spawns Nano at once, before
+    // the key's change reaches onKeyChanged), and the session's sound card, chosen after this, reads
+    // the new .docked (CU-DISP-OUT-6, -10). No restart is asked here: that Nano is not up yet.
+    void nanoEnvironment(Context& ctx, Env&) override { evaluate(ctx, false, /*mayRestart=*/false); }
+
     void onKeyChanged(Context& ctx, const std::string& key, const std::string& value) override {
-        if (key == kKeyDisplayMode || key == kKeyDisplayPanelNotice || key == kGamePidKey) {
+        if (key == kKeyDisplayPanelNotice) {
+            // Given back: the restart onto the monitor waits for a launch that gave it back to go on
+            // (kDisplayGiveBackWaitMs; CU-DISP-OUT-11). Asked for: Nano starts again on the panel now.
+            if (value != "1") {
+                giveBackWaiting_ = true;
+                ctx.setTimerIn(kTimerGiveBack, kDisplayGiveBackWaitMs);
+            } else if (giveBackWaiting_) {
+                giveBackWaiting_ = false;
+                ctx.cancelTimer(kTimerGiveBack);
+            }
+            evaluate(ctx, false);
+        } else if (key == kKeyDisplayMode || key == kGamePidKey) {
             evaluate(ctx, false);
         } else if (key == kPowerStateKey) {
             if (value == "awake") checkRestart(ctx);
@@ -107,6 +130,9 @@ class DisplayRouteModule : public Module {
         } else if (id == kTimerPoll) {
             evaluate(ctx, false);
             ctx.setTimerIn(kTimerPoll, pollMs_);
+        } else if (id == kTimerGiveBack) {
+            giveBackWaiting_ = false;
+            checkRestart(ctx);   // only if Nano's display is still up and shows elsewhere
         }
     }
 
@@ -128,7 +154,7 @@ class DisplayRouteModule : public Module {
         return f;
     }
 
-    void evaluate(Context& ctx, bool force) {
+    void evaluate(Context& ctx, bool force, bool mayRestart = true) {
         const DisplayRoute route = chooseDisplayRoute(read(ctx));
         // The facts at once: STAGE-2's unplug ladder reads .hdmi during a game.
         setKey(ctx, kKeyDisplayHdmi, route.hdmi ? "1" : "0", force);
@@ -146,7 +172,7 @@ class DisplayRouteModule : public Module {
             publishRoute(ctx, route, force);
             askedFor_.clear();   // a new route: one restart may be asked for it
         }
-        checkRestart(ctx);
+        if (mayRestart) checkRestart(ctx);
     }
 
     void publishRoute(Context& ctx, const DisplayRoute& route, bool force) {
@@ -162,11 +188,13 @@ class DisplayRouteModule : public Module {
         f.nanoRunning = ctx.nanoRunning();
         f.gameRunning = ctx.gamePgid() > 0;
         f.asleep = ctx.store().get(kPowerStateKey) == "sleeping";
+        f.busy = ctx.store().get(kSetupActiveKey) == "1" || ctx.store().get(kOtaBusyKey) == "1";
         // What Nano shows counts only while its display is up: it stops it before a launch, and a
         // Nano that has just started has not written its own yet.
         if (ctx.store().get(kDrmActiveKey) == "1") f.shown = ctx.store().get(kKeyDisplayShown);
         f.askedFor = askedFor_;
         if (!f.shown.empty() && f.shown == published_.output) askedFor_.clear();
+        if (giveBackWaiting_) return;   // kTimerGiveBack checks again
         if (!displayRestartWanted(published_, f)) return;
         askedFor_ = published_.output;
         ctx.log("Nano shows on " + f.shown + ", the output is " + published_.output + ": starting Nano again");
@@ -184,6 +212,7 @@ class DisplayRouteModule : public Module {
     DisplayRoute published_;   // .docked and .output as published
     bool holding_ = false;     // a route waits for the game to end
     std::string askedFor_;     // the output a restart was asked for
+    bool giveBackWaiting_ = false;   // the panel was given back; kTimerGiveBack decides
 };
 
 }  // namespace

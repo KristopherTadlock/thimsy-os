@@ -881,6 +881,20 @@ class DockedOutput(SessionCase):
         self.assertEqual(self.prop("sys.thimsy.display.hdmi"), "0")
         wait_for(lambda: len(self.ran("nano-env")) == n + 1, what="Nano started again on the panel")
         self.assertEqual(self.ran("nano-env")[-1].split("ALSA_CARD=")[1], "1")
+        self.nano_shows("panel")
+
+        # During the first-run setup a plug-in docks, but Nano is not started again until the setup
+        # ends (a restart would lose it).
+        self.set_prop("sys.gammaos.nano.setup_active", "1")
+        n = len(self.ran("nano-env"))
+        self.r.write("/sys/class/drm/card0-HDMI-A-1/status", "connected\n")
+        self.hotplug()
+        wait_for(lambda: self.prop("sys.thimsy.display.docked") == "1", what="docked during the setup")
+        time.sleep(1.0)
+        self.assertEqual(len(self.ran("nano-env")), n)
+        self.set_prop("sys.gammaos.nano.setup_active", "0")
+        wait_for(lambda: len(self.ran("nano-env")) == n + 1, what="Nano started again after the setup")
+        self.assertEqual(self.ran("nano-env")[-1].split("ALSA_CARD=")[1], "0")
         self.assertIsNone(self.proc.poll())
 
 

@@ -15,8 +15,8 @@
 // The same rule as Android's GammaosMonitorAudio.register(present, value): only "speakers" keeps the
 // sound off a monitor in the display arrangement, and the value is trimmed first (Java's trim(): every
 // char <= ' ' at either end), so " speakers" and "speakers\n" are Built-in Speakers too. A connected
-// monitor counts only while Docked shows the picture on it (D-2 sets the key; nothing sets it yet, so
-// until D-2 lands the sound stays on the built-in card; W38-audio-7). Android likewise registers the
+// monitor counts only while Docked shows the picture on it (the DisplayRoute module sets the key,
+// DISP-OUT; W38-audio-7, CU-DISP-OUT-10). Android likewise registers the
 // monitor's sound only while the monitor is in the arrangement. device.json's audio.card_index is the
 // built-in card (0 without one);
 // audio.hdmi_card_index the HDMI card (none without one: such a device always uses the built-in card),
