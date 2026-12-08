@@ -369,6 +369,21 @@ TEST(ShareSystem, MountTable) {
     EXPECT_EQ(sharesInMountInfo(mi), (std::vector<std::string>{"/mnt/shares/My Music", "/mnt/shares/NAS"}));
 }
 
+TEST(ShareSystem, MountTableEscapes) {
+    // proc(5): a backslash and three octal digits is one byte; any other backslash is itself.
+    const std::string mi =
+        "70 60 0:60 / /mnt/shares/Tab\\011and\\134slash rw - cifs //x/y rw\n"
+        "71 60 0:61 / /mnt/shares/odd\\9x rw - cifs //x/z rw\n"
+        "72 60 0:62 / /mnt/shares/big\\400 rw - cifs //x/v rw\n"
+        "73 60 0:63 / /mnt/shares/end\\04 rw - cifs //x/w rw\n"
+        "not a mountinfo line\n";
+    EXPECT_TRUE(mountInfoHas(mi, "/mnt/shares/Tab\tand\\slash"));
+    EXPECT_TRUE(mountInfoHas(mi, "/mnt/shares/odd\\9x"));
+    EXPECT_TRUE(mountInfoHas(mi, "/mnt/shares/big\\400"));
+    EXPECT_TRUE(mountInfoHas(mi, "/mnt/shares/end\\04"));
+    EXPECT_EQ(sharesInMountInfo(mi).size(), 4u);
+}
+
 TEST(ShareSystem, Network) {
     const std::string header = "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n";
     const std::string wlan = header + "wlan0\t00000000\t0101A8C0\t0003\t0\t0\t600\t00000000\t0\t0\t0\n";
@@ -590,6 +605,62 @@ TEST(SharePlanner, AnEditOfAMountedShareWaitsForItsNextMount) {
     EXPECT_EQ(steps[1].config.password, "new");
 }
 
+TEST(SharePlanner, AReadOnlyChangeMountsAgain) {
+    Planner p;
+    p.update(smb(), 0);
+    ASSERT_EQ(p.due(kSettleMs).size(), 1u);
+    p.mountDone(1, true, Error::None, kSettleMs);
+    // Nano writes ro, then enabled 0 and 1; the session can see only ro change, enabled still 1.
+    Config ro = smb();
+    ro.readOnly = true;
+    p.update(ro, 2000);
+    EXPECT_FALSE(p.mounted(1));
+    std::vector<ShareStep> steps = p.due(2000);
+    ASSERT_EQ(steps.size(), 1u);
+    EXPECT_TRUE(steps[0].what == ShareStep::Do::Unmount);
+    EXPECT_EQ(steps[0].mountPoint, "/mnt/shares/NAS");
+    EXPECT_EQ(p.nextDeadline(), 2000 + kSettleMs);
+    steps = p.due(2000 + kSettleMs);
+    ASSERT_EQ(steps.size(), 1u);
+    EXPECT_TRUE(steps[0].what == ShareStep::Do::Mount);
+    EXPECT_TRUE(steps[0].config.readOnly);
+    p.mountDone(1, true, Error::None, 3000);
+    EXPECT_TRUE(p.mounted(1));
+    // The same keys written again change nothing.
+    p.update(ro, 4000);
+    EXPECT_TRUE(p.mounted(1));
+    EXPECT_TRUE(p.due(10000).empty());
+    // Read Only changed while an attempt runs: the mount it made is taken down and made again.
+    Config rw = smb();
+    p.update(rw, 11000);
+    ASSERT_EQ(p.due(11000).size(), 1u);              // the ro mount goes
+    ASSERT_EQ(p.due(11000 + kSettleMs).size(), 1u);  // the rw attempt starts
+    p.update(ro, 11600);
+    p.mountDone(1, true, Error::None, 11700);
+    EXPECT_FALSE(p.mounted(1));
+    steps = p.due(11700);
+    ASSERT_EQ(steps.size(), 2u);
+    EXPECT_TRUE(steps[0].what == ShareStep::Do::Unmount);
+    EXPECT_TRUE(steps[1].what == ShareStep::Do::Mount);
+    EXPECT_TRUE(steps[1].config.readOnly);
+}
+
+TEST(SharePlanner, AMountedShareEditedIntoAProblemIsNotTriedAfterAWake) {
+    Planner p;
+    p.update(smb(), 0);
+    ASSERT_EQ(p.due(kSettleMs).size(), 1u);
+    p.mountDone(1, true, Error::None, kSettleMs);
+    Config noHost = smb();
+    noHost.host.clear();
+    p.update(noHost, 2000);
+    EXPECT_TRUE(p.mounted(1));   // the edit waits for the next mount
+    p.sleep();
+    ASSERT_EQ(p.due(3000).size(), 1u);   // the unmount
+    p.wake(4000);
+    EXPECT_TRUE(p.due(4000).empty());
+    EXPECT_EQ(p.nextDeadline(), kNever);
+}
+
 TEST(SharePlanner, MountsFromASessionBefore) {
     Planner p;
     p.update(smb(1), 0);
@@ -794,6 +865,28 @@ TEST_F(SharesModuleTest, MountsAnEnabledShareAndReportsItsErrors) {
     host->persistChanged();
     EXPECT_EQ(io->unmounts, (std::vector<std::string>{"/mnt/shares/NAS"}));
     EXPECT_EQ(errorOf(1), "");
+}
+
+TEST_F(SharesModuleTest, AReadOnlyRestartReadAsOneChangeMountsAgain) {
+    start();
+    enableNas();
+    host->persistChanged();
+    advance(kSettleMs);
+    ASSERT_EQ(io->starts.size(), 1u);
+    EXPECT_FALSE(io->starts[0].config.readOnly);
+    io->starts[0].done(true, Error::None);
+    // Nano's Read Only toggle on a mounted share: ro, then enabled 0 and 1, all before the session
+    // reads the persist file once.
+    setSlot(1, {{"ro", "1"}});
+    setSlot(1, {{"enabled", "0"}});
+    setSlot(1, {{"enabled", "1"}});
+    host->persistChanged();
+    EXPECT_EQ(io->unmounts, (std::vector<std::string>{"/mnt/shares/NAS"}));
+    EXPECT_EQ(io->starts.size(), 1u);
+    advance(kSettleMs);
+    ASSERT_EQ(io->starts.size(), 2u);
+    EXPECT_TRUE(io->starts[1].config.readOnly);
+    EXPECT_EQ(io->starts[1].mountPoint, "/mnt/shares/NAS");
 }
 
 TEST_F(SharesModuleTest, AnAttemptThatNeverEndsIsGivenUp) {

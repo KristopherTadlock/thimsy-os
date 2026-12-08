@@ -2,6 +2,8 @@
 // Copyright (c) 2026 Thimsy OS contributors
 #include "core/ShareMounts.h"
 
+#include "core/VolumePolicy.h"
+
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -60,39 +62,36 @@ bool hasAny(const std::string& s, const char* chars) {
     return s.find_first_of(chars) != std::string::npos;
 }
 
-// The kernel's mountinfo escaping (\040 for a space, \011, \012, \134), undone.
-std::string unescapeMountPath(const std::string& p) {
+// proc(5): mountinfo writes a space, tab, newline or backslash in a path as a backslash and three
+// octal digits (\040, \011, \012, \134). Each such escape becomes its byte again; a backslash that
+// does not start one stays as it is.
+std::string decodeMountPoint(const std::string& field) {
     std::string out;
-    out.reserve(p.size());
-    for (size_t i = 0; i < p.size(); i++) {
-        if (p[i] == '\\' && i + 3 < p.size() && p[i + 1] >= '0' && p[i + 1] <= '3' &&
-            p[i + 2] >= '0' && p[i + 2] <= '7' && p[i + 3] >= '0' && p[i + 3] <= '7') {
-            out.push_back(static_cast<char>((p[i + 1] - '0') * 64 + (p[i + 2] - '0') * 8 + (p[i + 3] - '0')));
-            i += 3;
+    out.reserve(field.size());
+    size_t at = 0;
+    for (;;) {
+        const size_t slash = field.find('\\', at);
+        if (slash == std::string::npos) {
+            out.append(field, at, std::string::npos);
+            return out;
+        }
+        out.append(field, at, slash - at);
+        const std::string octal = field.substr(slash + 1, 3);
+        const unsigned long byte = strtoul(octal.c_str(), nullptr, 8);
+        if (octal.size() == 3 && octal.find_first_not_of("01234567") == std::string::npos && byte <= 0377) {
+            out.push_back(static_cast<char>(byte));
+            at = slash + 4;
         } else {
-            out.push_back(p[i]);
+            out.push_back('\\');
+            at = slash + 1;
         }
     }
-    return out;
 }
 
-// Field 5 (the mount point) of each mountinfo line, decoded.
+// The mount point of each mountinfo line (the session's own parser, core/VolumePolicy.h), decoded.
 std::vector<std::string> mountPoints(const std::string& mountinfo) {
     std::vector<std::string> out;
-    size_t pos = 0;
-    while (pos < mountinfo.size()) {
-        size_t eol = mountinfo.find('\n', pos);
-        if (eol == std::string::npos) eol = mountinfo.size();
-        size_t f = pos;
-        for (int n = 0; n < 4 && f < eol; n++) {
-            while (f < eol && mountinfo[f] != ' ') f++;
-            while (f < eol && mountinfo[f] == ' ') f++;
-        }
-        size_t end = f;
-        while (end < eol && mountinfo[end] != ' ') end++;
-        if (end > f) out.push_back(unescapeMountPath(mountinfo.substr(f, end - f)));
-        pos = eol + 1;
-    }
+    for (const MountInfo& m : parseMountInfo(mountinfo)) out.push_back(decodeMountPoint(m.mountPoint));
     return out;
 }
 
@@ -529,6 +528,11 @@ void Planner::unmountSlot(Slot& s) {
     s.mounted = false;
     s.mountedAt.clear();
     s.mountedSig.clear();
+    s.mountedConfig = Config();
+}
+
+bool Planner::remountNeeded(const Config& mounted, const std::string& mountedAt, const Config& now) {
+    return mountPoint(now.name) != mountedAt || now.readOnly != mounted.readOnly;
 }
 
 void Planner::update(const Config& c, Ms now) {
@@ -546,13 +550,16 @@ void Planner::update(const Config& c, Ms now) {
         s.nextTry = kNever;
         return;
     }
+    s.problem = !configProblem(c).empty();
     if (s.mounted) {
         // An edit of a share that is up waits for its next mount, as Android's daemon reads the
-        // keys when it starts. A new name is a new folder: down, and up again under it.
-        if (mountPoint(c.name) == s.mountedAt) return;
+        // keys when it starts. A new name is a new folder, and Read Only is a flag of the mount
+        // itself: down, and up again after the keys settle. Nano restarts a mounted share for a
+        // Read Only change by writing enabled 0 then 1, which the session can read as one
+        // unchanged value (CU-SHARES-7).
+        if (!remountNeeded(s.mountedConfig, s.mountedAt, c)) return;
         unmountSlot(s);
     }
-    s.problem = !configProblem(c).empty();
     if (s.problem) {
         s.error = Error::Failed;
         s.failures = 0;
@@ -580,6 +587,7 @@ void Planner::adopt(int n, const std::string& mp) {
     s.mounted = true;
     s.mountedAt = mp;
     s.mountedSig = s.config.signature();
+    s.mountedConfig = s.config;
     s.error = Error::None;
     s.failures = 0;
     s.nextTry = kNever;
@@ -631,8 +639,9 @@ void Planner::mountDone(int n, bool ok, Error error, Ms now) {
         s.mounted = true;
         s.mountedAt = s.attemptAt;
         s.mountedSig = s.attemptSig;
-        if (!wanted(s) || mountPoint(s.config.name) != s.mountedAt) {
-            // Switched off, renamed, asleep or offline while it connected.
+        s.mountedConfig = s.attemptConfig;
+        if (!wanted(s) || remountNeeded(s.mountedConfig, s.mountedAt, s.config)) {
+            // Switched off, renamed, asleep or offline while it connected, or Read Only changed.
             unmountSlot(s);
             if (wanted(s)) s.nextTry = now;
             return;
@@ -678,6 +687,7 @@ std::vector<ShareStep> Planner::due(Ms now) {
         s.busy = true;
         s.attemptAt = mountPoint(s.config.name);
         s.attemptSig = s.config.signature();
+        s.attemptConfig = s.config;
         s.nextTry = kNever;
         ShareStep st;
         st.what = ShareStep::Do::Mount;

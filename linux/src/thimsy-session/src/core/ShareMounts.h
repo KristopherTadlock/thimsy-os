@@ -184,8 +184,10 @@ struct ShareStep {
 //   - the network going away unmounts every share and reports Unreachable for each enabled slot;
 //   - a sleep unmounts every share (the error stays as it was); the wake tries them again;
 //   - a mount whose config changed while it was up (other than enabled) stays as it is, as on
-//     Android, where the daemon reads the keys when it starts; a rename is the exception, since the
-//     folder is the name (Nano switches the share off first anyway);
+//     Android, where the daemon reads the keys when it starts. A rename (the folder is the name)
+//     and a Read Only change (a flag of the mount) are the exceptions: down, and up again after
+//     kSettleMs. Nano switches a share off for a rename and off and on for Read Only, but the
+//     session can read the off and on as one unchanged "enabled";
 //   - a slot switched off, removed or renamed has its error cleared.
 class Planner {
  public:
@@ -227,9 +229,11 @@ class Planner {
         bool mounted = false;
         std::string mountedAt;     // while mounted
         std::string mountedSig;    // the config's signature when it was mounted
+        Config mountedConfig;      // the config it was mounted with
         bool busy = false;         // an attempt runs
         std::string attemptAt;     // its mount point
         std::string attemptSig;    // the config's signature when it started
+        Config attemptConfig;      // the config it started with
         bool problem = false;      // configProblem was not ""
         int failures = 0;
         Ms nextTry = kNever;
@@ -238,6 +242,9 @@ class Planner {
     Slot& slot(int n) { return slots_[n - 1]; }
     const Slot& slot(int n) const { return slots_[n - 1]; }
     bool wanted(const Slot& s) const;
+    // Whether a share mounted at mountedAt with config mounted must be mounted again for now: a new
+    // name (a new folder) or a new Read Only (a flag of the mount).
+    static bool remountNeeded(const Config& mounted, const std::string& mountedAt, const Config& now);
     void unmountSlot(Slot& s);
 
     Slot slots_[kMaxShares];

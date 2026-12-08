@@ -10,6 +10,10 @@ CONFIG_NETWORK_FILESYSTEMS=y
 # module asks for 3, then 2.1.
 CONFIG_CIFS=y
 # CONFIG_CIFS_ALLOW_INSECURE_LEGACY is not set
+# The UTF-8 name table: the module mounts SMB with iocharset=utf8, and cifs
+# refuses the mount (ELIBACC) when load_nls("utf8") finds no table. CIFS
+# selects only CONFIG_NLS, so it is stated here.
+CONFIG_NLS_UTF8=y
 # The SMB client's signing and encryption: SMB 3's AES-CMAC signing, AES-GCM
 # and AES-CCM sealing, SHA-512 for 3.1.1's preauthentication, and the NTLM
 # hashes (HMAC-MD5). CIFS selects these; stated so a change on ROCKNIX's side
