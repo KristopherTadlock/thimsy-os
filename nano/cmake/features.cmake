@@ -34,11 +34,13 @@
 #
 # NANO_FEATURES_PHASE says which. A fragment does nothing outside its two phases.
 #
-#   ac3.cmake       NANO_WITH_AC3: liba52, the AC-3 decoder (GPL-2.0; OFF on Linux)
-#   archive.cmake   NANO_WITH_ARCHIVE: zip and 7z browsing (libziparchive, the LZMA SDK)
-#   media.cmake     NANO_WITH_MEDIA: a real media back end (none yet; ON is refused)
-#   otacheck.cmake  NANO_WITH_OTACHECK: Android's OTA package check (never on Linux)
-#   pdf.cmake       NANO_WITH_PDF: the game manual viewer (pdfium)
+#   ac3.cmake          NANO_WITH_AC3: liba52, the AC-3 decoder (GPL-2.0; OFF on Linux)
+#   airplane.cmake     NANO_WITH_AIRPLANE: airplane mode (the Radios seam; Cap::AirplaneMode)
+#   archive.cmake      NANO_WITH_ARCHIVE: zip and 7z browsing (libziparchive, the LZMA SDK)
+#   media.cmake        NANO_WITH_MEDIA: a real media back end (none yet; ON is refused)
+#   otacheck.cmake     NANO_WITH_OTACHECK: Android's OTA package check (never on Linux)
+#   pdf.cmake          NANO_WITH_PDF: the game manual viewer (pdfium)
+#   reset_radios.cmake NANO_WITH_RESET_RADIOS: Reset Wi-Fi & Bluetooth (Cap::ResetRadios)
 
 set(NANO_FEATURES "")
 set(NANO_FEATURE_DEFINES "")

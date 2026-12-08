@@ -629,7 +629,7 @@ A derived key is written only when the block yields it; a block that is absent w
 
 ### B.10 System seams (CU-SEAM-SYS)
 
-Four seams from the catch-up's wave 2 (SEAM-SYS), each a free-function header in `nano/platform/seams/` with `nano/platform/{firmware,linux,host}/<Name>.cpp` (B.9 "New seams"). The firmware files run the commands the menus ran before, unchanged; the Linux files send `thimsy-session` requests (`linux/docs/session.md`), because Nano is not root, or call `SystemActions`; the host files record each call (`platform/host/FakeSys.h`, `{"ev":"sys"}` events). MENU-A moves the menus onto them. Decisions: DECISIONS.md "SEAM-SYS".
+Four seams from the catch-up's wave 2 (SEAM-SYS), each a free-function header in `nano/platform/seams/` with `nano/platform/{firmware,linux,host}/<Name>.cpp` (B.9 "New seams"). The firmware files run the commands the menus ran before, unchanged; the Linux files send `thimsy-session` requests (`linux/docs/session.md`), because Nano will not be root (OA-27; today it still is), or call `SystemActions`; the host files record each call (`platform/host/FakeSys.h`, `{"ev":"sys"}` events). MENU-A moves the menus onto them. Decisions: DECISIONS.md "SEAM-SYS".
 
 | Seam | Functions | Firmware | Linux | Threads |
 |---|---|---|---|---|

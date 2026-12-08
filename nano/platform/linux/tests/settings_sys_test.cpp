@@ -344,6 +344,24 @@ TEST_F(SysTest, SetFromInternetFailsOnAnError) {
     EXPECT_EQ(prop("sys.thimsy.session.done"), "1:error:no network");
 }
 
+// Another request's answer lands right after this one's: the key holds only the latest, but the wait
+// saw this one through its observer (CU-SEAM-SYS-4).
+TEST_F(SysTest, AnAnswerOverwrittenAtOnceIsStillSeen) {
+    answerer = nanocompat::addPropertyObserver(
+        "sys.thimsy.session.request", [this](std::string_view, std::string_view value) {
+            written.push_back(std::string(value));
+            const std::string v(value);
+            const size_t colon = v.find(':');
+            if (colon == std::string::npos) return;
+            property_set("sys.thimsy.session.done", (v.substr(0, colon) + ":ok").c_str());
+            property_set("sys.thimsy.session.done", "99:error:another request");
+        });
+    EXPECT_TRUE(nanoseam::sysclock::setFromInternet());
+    EXPECT_EQ(written, (std::vector<std::string>{"1:sync-time"}));
+    EXPECT_EQ(prop("sys.thimsy.session.done"), "99:error:another request");
+    EXPECT_TRUE(slept.empty());   // found on the first look: no poll
+}
+
 // No answer: it gives up after kSyncWaitMs (the polls are the hooks' sleeps here, so no real wait).
 TEST_F(SysTest, SetFromInternetGivesUpWithoutAnAnswer) {
     answerWith("");

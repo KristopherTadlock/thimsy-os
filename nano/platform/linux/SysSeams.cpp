@@ -23,12 +23,14 @@
 #include <errno.h>
 #include <time.h>
 
+#include <cstddef>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <string_view>
 #include <thread>
 #include <utility>
+#include <vector>
 
 #include <cutils/properties.h>
 #include <log/log.h>
@@ -68,6 +70,24 @@ bool allDigits(const std::string& s) {
 struct SeenRequest {
     std::mutex mu;
     std::string value;   // guarded by mu: "<seq>:<verb>", or "" before it is written
+};
+
+// Every answer written to sys.thimsy.session.done while a request waits, seen through the store's
+// observer (on the store's watcher thread for the session's writes). The key holds only the latest
+// answer, so another request's answer landing between two polls would otherwise hide this one.
+struct SeenAnswers {
+    static constexpr std::size_t kMax = 64;   // the oldest go first; a wait sees a handful at most
+    std::mutex mu;
+    std::vector<std::string> values;   // guarded by mu
+};
+
+// Removes a property observer when the wait returns, whichever way it returns.
+struct ObserverGuard {
+    int id;
+    explicit ObserverGuard(int i) : id(i) {}
+    ~ObserverGuard() { nanocompat::removePropertyObserver(id); }
+    ObserverGuard(const ObserverGuard&) = delete;
+    ObserverGuard& operator=(const ObserverGuard&) = delete;
 };
 
 }  // namespace
@@ -117,6 +137,17 @@ Answer requestAndWait(const std::string& verb, int timeoutMs) {
         h.sessionRequest(verb);
         return Answer::Unanswered;
     }
+    // The answers are watched from before the request is written, so an answer that comes at once
+    // (even within the write) is among them.
+    auto answers = std::make_shared<SeenAnswers>();
+    const ObserverGuard answerGuard(nanocompat::addPropertyObserver(
+        kDoneKey, [answers](std::string_view, std::string_view value) {
+            if (value.empty()) return;
+            std::lock_guard<std::mutex> lock(answers->mu);
+            if (answers->values.size() >= SeenAnswers::kMax) answers->values.erase(answers->values.begin());
+            answers->values.emplace_back(value);
+        }));
+
     auto seen = std::make_shared<SeenRequest>();
     const std::thread::id me = std::this_thread::get_id();
     const std::string suffix = ":" + verb;
@@ -144,8 +175,15 @@ Answer requestAndWait(const std::string& verb, int timeoutMs) {
     }
     const std::string prefix = seq + ":";
     for (int waited = 0;; waited += kPollMs) {
-        const std::string done = getProp(kDoneKey);
-        if (done.compare(0, prefix.size(), prefix) == 0) {
+        // The answers seen so far, then the key itself (in case the store is not watching).
+        std::vector<std::string> candidates;
+        {
+            std::lock_guard<std::mutex> lock(answers->mu);
+            candidates = answers->values;
+        }
+        candidates.push_back(getProp(kDoneKey));
+        for (const std::string& done : candidates) {
+            if (done.compare(0, prefix.size(), prefix) != 0) continue;
             if (done.compare(prefix.size(), std::string::npos, "ok") == 0) return Answer::Ok;
             ALOGW("session request %s: %s", verb.c_str(), done.c_str());
             return Answer::Error;

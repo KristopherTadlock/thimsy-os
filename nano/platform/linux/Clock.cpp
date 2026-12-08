@@ -16,7 +16,8 @@
 
 // Linux's clock and time zone (platform/seams/Clock.h). Setting the clock needs root
 // (CAP_SYS_TIME, /dev/rtc0), so it is a thimsy-session request (SESSION-SYS's Clock module):
-// set-time:<epochMs> and sync-time. Network time on or off is persist.thimsy.time.ntp, which the
+// set-time:<epochMs> and sync-time. Nano will not be root (OA-27; today it still is): the privileged
+// work goes through the session now, so nothing changes when Nano drops root. Network time on or off is persist.thimsy.time.ntp, which the
 // module watches to start or stop D40time. The zone is the platform's SystemActions::setTimeZone.
 
 #define LOG_TAG "ThimsyClock"

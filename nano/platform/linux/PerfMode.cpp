@@ -16,7 +16,9 @@
 
 // Linux's performance profiles (platform/seams/PerfMode.h): the thimsy-session request
 // perf:<mode>. The session runs as root, so it, not Nano, runs the family hook's perf-<mode>
-// action (SESSION-SYS's Perf module; linux/docs/session.md). Nano is not root, and writes no sysfs.
+// action (SESSION-SYS's Perf module; linux/docs/session.md). Nano writes no sysfs. Nano will not be
+// root (OA-27; today it still is): the privileged work goes through the session now, so nothing
+// changes when Nano drops root.
 
 #define LOG_TAG "ThimsyPerfMode"
 

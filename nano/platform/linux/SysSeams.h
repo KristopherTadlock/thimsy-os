@@ -29,8 +29,9 @@ namespace nanolinux {
 namespace sysseams {
 
 // Airplane mode (Radios.cpp): the setting (settings.d/sys.inc keeps global airplane_mode_on here;
-// NET-WIFI's D30net reads it at boot), and what was on when it was turned on: "1" or "0" while
-// airplane mode holds the radios off, unset otherwise.
+// NET-WIFI's D30net will read it at boot, TODO.md SEAM-SYS; today the Wi-Fi switch, which the seam
+// sets to 0, is what keeps Wi-Fi off after a reboot), and what was on when it was turned on: "1" or
+// "0" while airplane mode holds the radios off, unset otherwise.
 constexpr const char kAirplaneKey[] = "persist.thimsy.airplane";
 constexpr const char kAirplaneWifiKey[] = "persist.thimsy.airplane.wifi";
 constexpr const char kAirplaneBluetoothKey[] = "persist.thimsy.airplane.bluetooth";
@@ -70,7 +71,9 @@ Hooks hooks();
 enum class Answer { Ok, Error, Unanswered };
 
 // Sends `verb` as a session request and waits up to `timeoutMs` for the session's answer to it in
-// sys.thimsy.session.done ("<seq>:ok" or "<seq>:error:<why>"). Unanswered when the answer did not
+// sys.thimsy.session.done ("<seq>:ok" or "<seq>:error:<why>"). Every answer written while it waits
+// is seen through a store observer, so another request's answer written just after this one's does
+// not hide it. Unanswered when the answer did not
 // come in time, or when the request's sequence number could not be seen (another request of Nano's
 // was written in between, or the hooks replace the request). Blocks: a worker thread only.
 Answer requestAndWait(const std::string& verb, int timeoutMs);
