@@ -456,6 +456,12 @@
     "shim:compat/include/log/log.h"
    ]
   },
+  "NanoEsdeThemeDownload.h": {
+   "includes": [
+    "nano:NanoJson.h",
+    "nano:NanoLaunch.h"
+   ]
+  },
   "NanoFileJob.cpp": {
    "includes": [
     "nano:NanoAppFiles.h",
@@ -780,7 +786,9 @@
   "NanoMenuEsdeMenu.cpp": {
    "includes": [
     "lib:gles:GLES2/gl2.h",
+    "nano:NanoArchive.h",
     "nano:NanoEsdeTheme.h",
+    "nano:NanoEsdeThemeDownload.h",
     "nano:NanoI18n.h",
     "nano:NanoJson.h",
     "nano:NanoLaunch.h",
@@ -790,6 +798,8 @@
     "nano:NanoPlatform.h",
     "nano:NanoUtf8Case.h",
     "nano:NanoVideo.h",
+    "nano:platform/seams/FileOps.h",
+    "nano:platform/seams/Http.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h",
     "shim:compat/include/utils/SystemClock.h"
@@ -5197,6 +5207,13 @@
     "nano:platform/seams/OverlayLayer.h"
    ]
   },
+  "test/unit/esde_theme_download_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoEsdeThemeDownload.h",
+    "nano:test/unit/nano_test_fs.h"
+   ]
+  },
   "test/unit/media_apps/hlsfetch_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -8602,6 +8619,12 @@
    "needs": {}
   },
   "test/unit/OverlayLayer_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/esde_theme_download_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

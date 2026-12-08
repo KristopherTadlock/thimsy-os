@@ -81,6 +81,16 @@ Nano process whose fields equal the given ones, e.g. `{"ev": "grab", "on": true}
   (`FakeCapabilities.h`): `{"GlobalShaders": bool, "ShaderStatusEveryCustomType": bool,
   "CustomShaders": bool}`, or `"linux"` for Linux's shader answers (true, true, false). Unset Caps
   keep the firmware's answers (the shader ones true, false, true; every other true).
+- `http`: `{"files": {"<host>/<path>": text}, "zips": {"<host>/<path>": {entry path: text}}}`, what
+  the local HTTP fixture (`nano/test/host/fixtures/http/http_fixture.py`) serves. The host's fake
+  Http (`nano/platform/host/Http.cpp`) sends every URL whose host is not a loopback address there,
+  with the host as the first path segment, so `https://github.com/o/r/archive/refs/heads/main.zip`
+  is `github.com/o/r/archive/refs/heads/main.zip`; any other path is a 404. Zips are stored (not
+  compressed), with an entry for each folder. The runner serves them from `<work>/http-root` in its
+  own process for the whole scenario and gives nano-headless the origin as `THIMSY_HTTP_FIXTURE`
+  (the jail shares the host's network). Each fetch is an `http` event (`fn`, `url`, `to`, `status`
+  as `Http.h`'s `statusName`, `code`, `bytes`), each FileOps call a `fileops` event (`fn`, `path`,
+  `ok`, and `to`, `owner`, `recursive` where they apply).
 
 Key names: `DPAD_UP`, `DPAD_DOWN`, `DPAD_LEFT`, `DPAD_RIGHT` (the arrow keys, which Nano navigates
 by), `A` (`BTN_SOUTH`), `B` (`BTN_EAST`), `X` (`BTN_WEST`), `Y` (`BTN_NORTH`), `L`, `R`, `L2`, `R2`,
@@ -109,7 +119,9 @@ The runner talks to `nano-headless` through `/run/thimsy/headless/` (`nano/platf
   (fn, cmd, rule, status), `grab` (path, on), `drm_stop`, `drm_release`, `pong`, `quit_requested`,
   `control_error`, `exit` (code), `display` (op, ...: the fake display), `launch` (kind, package,
   core, rom, system, intent, trigger: the fake launcher), `launch_quit`, `setting` (op `put` or
-  `refused`, source, key, value: the fake settings dispatcher, `nano/platform/host/FakeSettings.h`).
+  `refused`, source, key, value: the fake settings dispatcher, `nano/platform/host/FakeSettings.h`),
+  `http` (fn, url, to, status, code, bytes: `nano/platform/host/Http.cpp`), `fileops` (fn, path, ok,
+  ...: `nano/platform/host/FileOps.cpp`).
 - `ctl`, a FIFO: `barrier on|off`, `grant N`, `capture PATH`, `ping [TOKEN]`, `quit`.
 
 ## Scenarios here
@@ -123,10 +135,11 @@ The runner talks to `nano-headless` through `/run/thimsy/headless/` (`nano/platf
 | `setting_persisted.jsonl` | Font Size changed: a `setting` event for system `font_scale` from the fake settings dispatcher, `persist.gammaos.nano.fontscale` in `persist.props` (where Linux keeps it), still there after exit, and no `settings` command |
 | `global_shaders.jsonl` | Quick Menu > Global Shaders: CRT picked, Scanline Size stepped twice, Reset to Defaults; each time `persist.props` holds Nano's text and the shader runner reads the same type and value (`expect_shader`) |
 | `global_shaders_linux.jsonl` | the same menu with Linux's Caps: no custom types, the star row selected, the row after 8:7 Cropped is Parameters and picks no custom type |
+| `esde_theme_download.jsonl` | CU-ESDE-THEMES: the ES-DE menu's THEME DOWNLOADER on the seams: the list and a set's zip from the HTTP fixture (`boot.http`), the master zip a 404 so the main one is used, the zip unpacked by nanoarc, the set moved into `/data/system/nano_esde_themes` (the image's `/data` link) with the owner fix-up asked for, the staging folder gone, no Android program run |
 | `esde_store_cube_card.jsonl` | CU-ESDE-STORE: the Cube's card (its files name it `/storage/00000000-...-000000000001`) in store mode on drive 1234-ABCD: nothing rewritten at boot; after a game is added to a collection its Cube lines are kept as written; after a title edit `names.json` keeps the Cube entry, found on the card and written as the card is named here |
 | `menu_a_seams.jsonl` | CU-MENU-A: at start the performance mode a per-game override parked comes back through the PerfMode seam (a `sys` event `perf max`, `persist.gammaos.performance_mode` in `persist.props`, no setclock script), and a calibrating key left at 1 is cleared; no key presses |
 
-The key sequences of `launch_game`, `launch_recent_fallback`, `setting_persisted`, the two `global_shaders` scenarios and `esde_store_cube_card` are first guesses at the XMB's layout,
+The key sequences of `launch_game`, `launch_recent_fallback`, `setting_persisted`, the two `global_shaders` scenarios, `esde_store_cube_card` and `esde_theme_download` are first guesses at the XMB's layout,
 marked `TODO(G10)`: they are fixed from the first run's captures and events.
 
 ### Android command strings (to rewrite in OA-4 migration steps 3 and 6)

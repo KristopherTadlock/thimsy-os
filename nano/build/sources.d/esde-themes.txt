@@ -1,0 +1,5 @@
+# ESDE-THEMES (CU-ESDE-THEMES): the theme downloader's steps (NanoEsdeThemeDownload.h, header only)
+# against fake seams. Android.bp's gammaos_nano_unit_tests takes it through its test/unit/*_test.cpp
+# glob; it links NanoJson.cpp and NanoLaunch.cpp, which that target already has.
+[test-unit]
+test/unit/esde_theme_download_test.cpp

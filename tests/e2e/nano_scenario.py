@@ -13,11 +13,13 @@ Standard library only; Python 3.8 or later.
 """
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import struct
 import subprocess
 import time
+import zipfile
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from tests.e2e.nano_jail import (HEADLESS_DIR, LOG_FILE, PERSIST_FILE, RUN_DIR, Fifos, Jail, JailLayout,
@@ -58,7 +60,15 @@ STEPS = ("boot", "expect", "expect_prop", "expect_persist", "expect_file", "expe
          "press", "frames", "barrier", "capture", "wait_ms", "set_prop", "child_exit", "quit")
 MODIFIERS = ("within_ms", "hold_ms", "device", "note")
 BOOT_FIELDS = ("props", "devices", "display", "shell", "barrier", "files", "record_props", "volumes",
-               "emulators", "caps")
+               "emulators", "caps", "http")
+# boot.http: the files the local HTTP fixture serves (nano/test/host/fixtures/http/http_fixture.py),
+# by "<host>/<path>" as the host's fake Http asks for them (platform/host/Http.cpp): plain files, and
+# zips given as {entry path: text}. The runner serves them for the whole scenario and passes the
+# server's origin to nano-headless as THIMSY_HTTP_FIXTURE (CU-HTTP-SEAM-9, CU-ESDE-THEMES).
+HTTP_FIELDS = ("files", "zips")
+HTTP_FIXTURE_ENV = "THIMSY_HTTP_FIXTURE"
+HTTP_FIXTURE_PY = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+                               "nano", "test", "host", "fixtures", "http", "http_fixture.py")
 # NanoPlatform.h's Caps as a scenario sets them (HostConfig.h "caps", by their enumerator names): the
 # firmware's unless given (FakeCapabilities.h). The shader Caps (W26-shaders) are the ones a scenario
 # sets today.
@@ -223,6 +233,7 @@ def _validate(kind: str, step: Dict[str, Any], where: str, first: bool) -> None:
         if not isinstance(caps, dict) or set(caps) - set(CAP_FIELDS) or \
                 not all(isinstance(x, bool) for x in caps.values()):
             raise ScenarioError("%s: boot.caps is \"linux\" or maps %s to true or false" % (where, ", ".join(CAP_FIELDS)))
+        _check_http(v.get("http", {}), where)
     elif kind == "expect":
         if not isinstance(v, dict) or not v or set(v) - set(EXPECT_FIELDS):
             raise ScenarioError("%s: expect takes %s" % (where, ", ".join(EXPECT_FIELDS)))
@@ -273,6 +284,60 @@ def _validate(kind: str, step: Dict[str, Any], where: str, first: bool) -> None:
     elif kind == "quit":
         if v not in (True, {}):
             raise ScenarioError("%s: quit is true" % where)
+
+
+def _relative_path(p: Any) -> bool:
+    """A path relative to a folder that stays in it: no leading "/", no "..", no empty part."""
+    if not isinstance(p, str) or not p or p.startswith("/") or "\\" in p:
+        return False
+    return all(part not in ("", ".", "..") for part in p.split("/"))
+
+
+def _check_http(http: Any, where: str) -> None:
+    if not isinstance(http, dict) or set(http) - set(HTTP_FIELDS):
+        raise ScenarioError("%s: boot.http takes %s" % (where, ", ".join(HTTP_FIELDS)))
+    files = http.get("files", {})
+    if not isinstance(files, dict) or not all(_relative_path(k) and isinstance(x, str) for k, x in files.items()):
+        raise ScenarioError("%s: boot.http.files maps \"<host>/<path>\" to text" % where)
+    zips = http.get("zips", {})
+    if not isinstance(zips, dict) or not all(
+            _relative_path(k) and isinstance(x, dict) and x and
+            all(_relative_path(e) and isinstance(t, str) for e, t in x.items()) for k, x in zips.items()):
+        raise ScenarioError("%s: boot.http.zips maps \"<host>/<path>\" to {entry path: text}" % where)
+    if set(files) & set(zips):
+        raise ScenarioError("%s: boot.http names a path in both files and zips" % where)
+
+
+def write_http_root(http: Dict[str, Any], root: str) -> None:
+    """Lays boot.http out under root as the fixture serves it. A zip gets an entry for each folder
+    before its files, as GitHub's and GitLab's branch zips have, and is stored, not compressed, so
+    its size is about its texts' (the theme installer refuses a zip of 1000 bytes or less)."""
+    for rel, text in http.get("files", {}).items():
+        p = os.path.join(root, *rel.split("/"))
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+    for rel, entries in http.get("zips", {}).items():
+        p = os.path.join(root, *rel.split("/"))
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with zipfile.ZipFile(p, "w", zipfile.ZIP_STORED) as z:
+            folders = []
+            for name in sorted(entries):
+                parts = name.split("/")[:-1]
+                for i in range(1, len(parts) + 1):
+                    d = "/".join(parts[:i]) + "/"
+                    if d not in folders:
+                        folders.append(d)
+                        z.writestr(d, b"")
+                z.writestr(name, entries[name].encode("utf-8"))
+
+
+def load_http_fixture():
+    """http_fixture.py as a module (it is not a package): the server runs in the runner's process."""
+    spec = importlib.util.spec_from_file_location("thimsy_http_fixture", HTTP_FIXTURE_PY)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
 def load(path: str) -> List[Dict[str, Any]]:
@@ -397,6 +462,7 @@ class HeadlessRun:
         self.launch_from = 0
         self.launch_matched = -1
         self.start_index = 0
+        self.http_server = None   # the fixture server for boot.http, while the scenario runs
 
     # -- life cycle
     def prepare(self) -> None:
@@ -412,6 +478,26 @@ class HeadlessRun:
         with open(self.layout.path(HEADLESS_DIR + "/host.json"), "w", encoding="utf-8") as f:
             json.dump(host_config(self.boot), f, indent=1)
         self.fifos = Fifos(self.layout, control=self.layout.path(HEADLESS_DIR + "/ctl"))
+        if "http" in self.boot:
+            self.start_http()
+
+    def start_http(self) -> None:
+        """Serves boot.http from <work>/http-root on a loopback port for every Nano start of the
+        scenario (the jail shares the host's network), and names it in THIMSY_HTTP_FIXTURE."""
+        root = os.path.join(self.work, "http-root")
+        os.makedirs(root, exist_ok=True)
+        write_http_root(self.boot["http"], root)
+        fixture = load_http_fixture()
+        self.http_server = fixture.make_server(root)
+        fixture.serve_in_thread(self.http_server)
+        host, port = self.http_server.server_address[:2]
+        self.env[HTTP_FIXTURE_ENV] = "http://%s:%d" % (host, port)
+
+    def stop_http(self) -> None:
+        if self.http_server is not None:
+            self.http_server.shutdown()
+            self.http_server.server_close()
+            self.http_server = None
 
     def start(self) -> None:
         env = {"ASAN_OPTIONS": "detect_leaks=0:abort_on_error=1", "UBSAN_OPTIONS": "print_stacktrace=1",
@@ -494,6 +580,7 @@ class HeadlessRun:
             raise ScenarioFailure("%s\n%s" % (e, self.context()))
         finally:
             self.stop()
+            self.stop_http()
 
     # -- steps
     def within(self, step: Dict[str, Any]) -> float:

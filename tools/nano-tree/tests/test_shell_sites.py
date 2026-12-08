@@ -44,11 +44,9 @@ UNWRAPPED_OK = ("fork", "vfork")
 
 # Fork-and-exec sites in Linux-compiled shared code (files calling an exec function), with what the gate
 # does to them on Linux. NanoOtaCheck.cpp's are compiled out (NANO_WITH_OTACHECK, never on Linux: CU-REG-NANO-13).
+# NanoMenuEsdeMenu.cpp's esdeRunProc is gone: the theme downloader runs on Http, FileOps and nanoarc
+# (CU-ESDE-THEMES), so it starts no program on Linux.
 EXEC_SITES: Dict[str, str] = {
-    "NanoMenuEsdeMenu.cpp": "esdeRunProc: every step refused (ENOENT, the child _exit(127)s): /system/bin "
-                            "mkdir, rm, unzip, mv, chown system:system, restorecon and gammaos-net download; the "
-                            "image has no curl, so the download could not work anyway (step 4: Http, FileOps, "
-                            "Archive)",
     "NanoSdMove.cpp": "runArgv (and the BIOS RunFn callbacks): /system/bin/am, restorecon, logcat and pidof "
                       "<package> refused (ENOENT, the child _exit(127)s); every caller ignores or only logs "
                       "restorecon's result",
