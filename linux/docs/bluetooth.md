@@ -121,7 +121,7 @@ during a scrape) leaves Bluetooth on, as the screen-off wakelock does on Android
 
 ## Bluetooth audio
 
-AUDIO-BT (FEATURE-GAPS N-5; `DECISIONS.md` CU-AUDIO-BT-1 to -10; PARITY PA-171 to PA-174). Headphones
+AUDIO-BT (FEATURE-GAPS N-5; `DECISIONS.md` CU-AUDIO-BT-1 to -10; PARITY PA-193 to PA-196). Headphones
 and speakers registered in the wizard play the system's sound, Nano's and a running game's, as an
 A2DP sink does on Android.
 
