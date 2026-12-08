@@ -1147,14 +1147,14 @@ The design is [`overlay.md`](overlay.md) sections 4, 7, 8 and 10 (revised 2026-1
 - **Its control socket**, `/run/thimsy/stage.sock`, takes `close` (the ladder), `close now` (Close Game / Close App: `cgroup.kill` at once, no save; DECISIONS.md OA-80), `pause`, `resume`, `ra <COMMAND>` (written to RetroArch's stdin), `heartbeat` and `status`.
 - **Host tests:** the core with a fake clock, and real fork, exec and cgroups with stand-in games.
 
-### F.3a `libthimsy-plane` (planned)
+### F.3a `libthimsy-plane` (phase O2's hook side written 2026-12-08, uncompiled)
 
-The design is [`overlay.md`](overlay.md) section 2A. Phase O2.
+The design is [`overlay.md`](overlay.md) section 2A. Phase O2. What is written is in `overlay.md` 11.1 (PLANE-MENU; `DECISIONS.md` CU-PLANE-MENU-1 to 15); the overlay's side, `nano --overlay`, is OVERLAY-NANO's.
 - The hook that puts Nano's menu on a spare display plane inside the game's own commit, in `linux/src/libthimsy-plane/`, MIT, written in C11 (an I12 exception: it is loaded into arbitrary games, so it must not bring in libstdc++). Built for aarch64 and armhf.
 - Linked into Thimsy's SDL2 and SDL3 KMSDRM and RetroArch's `drm_ctx`; an `LD_PRELOAD` .so for other dynamically linked games. It interposes `drmModeSetCrtc`, `drmModePageFlip`, `drmModeAtomicCommit`, `eglSwapBuffers` and `dlsym`.
 - With the menu hidden it passes every call through. With it shown, it turns the game's legacy flip into an atomic commit carrying the menu plane (same `user_data` and event), commits the plane alone with no event while the game is paused or not flipping, and demotes to drawing the menu into the game's last pass after 3 `TEST_ONLY` refusals. RK3326 uses legacy `drmModeSetPlane` on its cursor plane instead.
 - A pure core (the per-family path picker, the demotion counter, the buffer-release bookkeeping, the pause gate used by both overlays, the solo-commit timer and the heartbeat watchdog; clock injected) and a thin shell (the interposers, dumb buffers and `ADDFB2`, the atomic request, the `overlay.sock` client, the GL quad for the fallback).
-- **Host tests:** the core against a fake KMS that records every call; integration against the host's `vkms` with overlay planes and a writeback connector.
+- **Host tests:** the core against a fake KMS that records every call; integration against the host's `vkms` with overlay planes and a writeback connector. *As written:* `make check` runs the core's `menu_test` on an injected clock; `make check-shell` runs the hook itself over fake libdrm, GBM, EGL and GLES (`tests/fake/`), which log every call and report a GBM buffer or an EGL object used after its device or display went. The `vkms` test is not written.
 ### F.3b Global shaders: `libthimsy-shade` and `thimsy-shaderc` (planned)
 
 The design is [`global-shaders.md`](global-shaders.md) (OA-70: every Android global shader and its features in Linux v1). Phases SH0 to SH5, after O2.
