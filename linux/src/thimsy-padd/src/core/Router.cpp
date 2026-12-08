@@ -482,6 +482,10 @@ void Router::setIntercept(bool on) {
     }
     chords_.setMenuShown(on);
     hot_.setHeld(on, asleep_, now_, &hotOut_);
+    // The menu took the pad (a summon or a lease request, the Power-hold raise among them): a
+    // key_hold key is let go, as Android lets one go whenever the Quick Menu opens (HOTKEYS.md "Held
+    // keys never get stuck"). The keys go out with the rest of hotOut_ (flushHotkeys).
+    if (on) hot_.menuOpened(now_, &hotOut_);
     host_->set(pp::kInterceptKey, on ? "1" : "0");
 }
 
@@ -603,10 +607,10 @@ void Router::runActions() {
             case ChordAction::Kind::Summon:
                 // The menu opens: every tap client (the overlay) holds a lease, so intercept is on
                 // before the summon record goes out (overlay.md 4.4, Summon 1). With no client the
-                // game keeps its pad: nothing would give it back.
+                // game keeps its pad: nothing would give it back. The holds go in setIntercept; with
+                // no client the game still has its keys, and a running sequence goes on.
                 for (int c : tapClients_) leases_.insert(c);
                 if (!leases_.empty()) setIntercept(true);
-                hot_.menuOpened(now_, &hotOut_);
                 // Android's keys, so the overlay's overlayPoll reads them unchanged (overlay.md 4.2).
                 if (a.summon == 3) host_->set(pp::kButtonMapDeviceKey, padIdentity(player).substr(0, 91));
                 host_->set(pp::kSummonKey, std::to_string(a.summon));

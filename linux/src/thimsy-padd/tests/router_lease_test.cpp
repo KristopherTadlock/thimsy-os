@@ -37,6 +37,8 @@ class LeaseHost : public RouterHost {
     bool stageUp = true;                             // the stage's socket takes a verb
     int profileLoads = 0;
     bool lastSafeMode = false;
+    HotkeyProfiles profiles;  // given to the router when haveProfiles is set
+    bool haveProfiles = false;
 
     void padEvents(const std::vector<OutEvent>& evs) override {
         padBatches.push_back(evs);
@@ -64,8 +66,9 @@ class LeaseHost : public RouterHost {
     bool hotkeyProfiles(bool safeMode, HotkeyProfiles* out) override {
         ++profileLoads;
         lastSafeMode = safeMode;
-        (void)out;
-        return false;  // the built-in fallback
+        if (!haveProfiles) return false;  // the built-in fallback
+        *out = profiles;
+        return true;
     }
 
     bool called(const std::string& c) const { return std::find(calls.begin(), calls.end(), c) != calls.end(); }
@@ -126,6 +129,24 @@ struct Arc {
         router->applySettings(ms * kMs);
     }
 };
+
+// A profile with a held key (rewind: R) and a sequence (save_state: Page Up, Page Down, Page Up),
+// run under a stage with Nano's menu over the game; the hotkeys are the function button with L2
+// (rewind) and R1 (save state), the defaults.
+void runWithProfile(Arc* a) {
+    HotkeyProfile p;
+    std::string err;
+    EXPECT_TRUE(parseHotkeyProfile(R"({"id": "x", "actions": {
+        "rewind": {"driver": "key_hold", "key": "R"},
+        "save_state": {"driver": "key_sequence", "keys": ["PAGE_UP", "PAGE_DOWN", "PAGE_UP"], "gap_ms": 150}}})",
+                                   &p, &err))
+        << err;
+    a->host.profiles.add(p);
+    a->host.haveProfiles = true;
+    a->host.store[pp::kGameDefinitionKey] = "x";
+    a->set(pp::kStagePidKey, "100", 5);
+    a->host.calls.clear();
+}
 
 }  // namespace
 
@@ -284,4 +305,44 @@ TEST(RouterLease, TheMenuWithNoNanoMenuRunsTheProfilesAction) {
     EXPECT_FALSE(a.host.called("summon 1 player 1"));
     EXPECT_EQ(a.host.store.count(pp::kActionKey), 0u);
     EXPECT_FALSE(a.router->intercept());
+}
+
+TEST(RouterLease, ALeaseRequestLetsAHeldKeyGo) {
+    // HOTKEYS.md "Held keys never get stuck": the Quick Menu opening lets a key_hold go, whatever
+    // raised it; here the overlay's own lease request (the Power-hold raise), no summon.
+    Arc a({{pp::kOverlayPathKey, "a"}});
+    runWithProfile(&a);
+    a.fn(1, 1000);
+    a.key(a.buttons, BTN_TL2, 1, 1010);  // function + L2: rewind, R held
+    a.key(a.buttons, BTN_TL2, 0, 1020);
+    a.fn(0, 1030);
+    ASSERT_TRUE(a.host.called("keys KEY_R 1"));
+    ASSERT_TRUE(a.router->hotkeys().holding("rewind"));
+    a.host.calls.clear();
+    EXPECT_TRUE(a.router->tapRequest(1, pp::kTapLeaseOn, 1100 * kMs));
+    EXPECT_TRUE(a.router->intercept());
+    EXPECT_TRUE(a.host.called("keys KEY_R 0"));
+    EXPECT_FALSE(a.router->hotkeys().holding("rewind"));
+}
+
+TEST(RouterLease, ASummonWithNoTapClientLetsASequenceGoOn) {
+    // No overlay connected: intercept stays off and the game keeps its keys, so a running sequence is
+    // not held back (nothing would let it go on again).
+    Arc a({{pp::kOverlayPathKey, "a"}});
+    runWithProfile(&a);
+    a.fn(1, 1000);
+    a.key(a.buttons, BTN_TR, 1, 1010);  // function + R1: save_state, Page Up tapped
+    a.key(a.buttons, BTN_TR, 0, 1020);
+    a.fn(0, 1030);
+    ASSERT_TRUE(a.host.called("keys KEY_PAGEUP 1"));
+    a.router->tick(1110 * kMs);
+    a.fn(1, 1120);
+    a.fn(0, 1130);  // a tap: summon 1, with no client
+    ASSERT_TRUE(a.host.called("summon 1 player 1"));
+    EXPECT_FALSE(a.router->intercept());
+    EXPECT_FALSE(a.router->hotkeys().sequenceWaiting());
+    EXPECT_EQ(a.router->nextDeadlineNs(), 1160 * kMs);
+    a.host.calls.clear();
+    a.router->tick(1160 * kMs);
+    EXPECT_TRUE(a.host.called("keys KEY_PAGEDOWN 1"));
 }

@@ -59,8 +59,9 @@
 // The hotkey layer's actions (overlay.md 4.2, 5.2 and 5.3, thimsy/padd_protocol.h): a summon gives the
 // leases, writes sys.gammaos.nano.bmap_dev (summon 3: the pad's "vid:pid::name"), qs_summon and
 // show_overlay with Android's names so the overlay reads them unchanged, and sends the tap's summon
-// record; it also lets the router's held keys go. A hotkey (save_state, load_state, fast_forward,
-// rewind), a quit (the 3 s holds, the Quit Game Button, the long Back) and the tap with no Nano menu
+// record. Whenever intercept turns on (a summon or a lease request) the router's held keys are let
+// go. A hotkey (save_state, load_state, fast_forward, rewind), a quit (the 3 s holds, the Quit Game
+// Button, the long Back) and the tap with no Nano menu
 // over the game (the profile's "menu" action, overlay.md 4.5) go to the hotkey router
 // (core/HotkeyRouter.h), whose keys reach the game on Thimsy Keys and whose exit and force_stop go to
 // the stage's "close" and "close now" (RouterHost::stage), or, with no stage or no stage socket, to

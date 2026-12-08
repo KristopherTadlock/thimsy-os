@@ -166,7 +166,8 @@ class HotkeyRouter {
     // The game cannot take keys now: the menu is shown (intercept) or the device sleeps. A sequence
     // waits; going asleep lets the holds go.
     void setHeld(bool menu, bool asleep, int64_t nowNs, std::vector<HotkeyOut>* out);
-    // A summon opened the menu: the holds are let go (a sequence already waits through setHeld).
+    // The menu took the pad (intercept turned on: a summon or a lease request): the holds are let go
+    // (a sequence already waits through setHeld).
     void menuOpened(int64_t nowNs, std::vector<HotkeyOut>* out);
     // Runs a profile action: save_state, load_state, fast_forward, rewind, quit, disc_next, menu. An
     // action the profile lacks is not available (noted).
