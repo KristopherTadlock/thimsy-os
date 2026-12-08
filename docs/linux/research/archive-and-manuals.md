@@ -4,6 +4,8 @@ Research note, 2026-11-26. Nothing here has been built or run on a device. File 
 
 OA-16 (DECISIONS.md) puts two features into the Linux alpha: archive browsing in the File Explorer (games inside .zip and .7z) and the manual viewer, for PDF and comic-archive manuals from ES-DE's downloaded media. The OTA check stays off (`Cap::OtaUpdate` false). Under OA-4 each one is a capability behind the platform layer. This note compares the libraries and recommends a staged plan.
 
+> **Update, 2026-12-08 (DECISIONS.md CU-ARCHIVE-1).** For zip and 7z in the File Explorer the catch-up keeps Android's libraries, AOSP libziparchive and the LZMA SDK, so `NanoArchive.cpp` and its tests are the same on both builds (the fourth row of section 4's table). libarchive stays the PDF package's choice for `.cbr` comic manuals. Section 4.2's memory concern is CU-ARCHIVE-5's Phase 0 check.
+
 ## 1. Summary
 
 | Feature | Android today | Recommended for Linux | Why |
