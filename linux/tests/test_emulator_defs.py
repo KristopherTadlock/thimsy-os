@@ -192,6 +192,21 @@ class PackagingTest(unittest.TestCase):
         self.assertTrue((DRASTIC / "Config.in").is_file())
         self.assertTrue((DRASTIC / "drastic.hash").is_file())
 
+    def test_drastic_runs_defaults_are_the_definitions_folders(self):
+        """drastic-run keeps its own copy of the definition's default folders (CU-EMU-DEFS-7): the data
+        folder is its HOME_DIR, and with no choice the cheats folder is the one inside the data folder."""
+        run = (DRASTIC / "drastic-run").read_text(encoding="utf-8")
+        folders = definitions()["drastic"]["folders"]
+        self.assertRegex(run, r"(?m)^HOME_DIR=" + re.escape(folders["data"]) + "$")
+        self.assertEqual(folders["cheats"], folders["data"] + "/cheats")
+        self.assertIn("cheats=${data:-$HOME_DIR}/cheats", run)
+
+    def test_drastic_names_no_missing_licence_file(self):
+        """legal-info (build.sh --publish) copies each LICENSE_FILES entry and stops on a missing one;
+        the archive's licence text is named once it has been looked at (TODO.md, Phase 0)."""
+        mk = (DRASTIC / "drastic.mk").read_text(encoding="utf-8")
+        self.assertNotRegex(mk, r"(?m)^DRASTIC_LICENSE_FILES = TODO$")
+
     def test_features_fragments(self):
         drastic = (FEATURES / "drastic.fragment").read_text(encoding="utf-8")
         self.assertIn("BR2_PACKAGE_DRASTIC=y", drastic)

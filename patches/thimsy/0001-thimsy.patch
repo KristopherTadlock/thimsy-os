@@ -13232,10 +13232,10 @@ index 00000000000..5dba79d6200
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.cpp b/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.cpp
 new file mode 100644
-index 00000000000..3cfd3c283a9
+index 00000000000..8642a7dcb9c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.cpp
-@@ -0,0 +1,1418 @@
+@@ -0,0 +1,1419 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -13530,10 +13530,11 @@ index 00000000000..3cfd3c283a9
 +    Packages pk;
 +    if (!L.packagesList.empty()) pk.load(R + L.packagesList);
 +    // Whether a slot's emulator is on this device: Android's packages.list, else the platform's answer
-+    // (Linux: the emulator definitions), none when it gives none.
++    // (Linux: the emulator definitions), none when it gives none. A slot with no package (the built-in
++    // DS player's) is Android's own and never there on a platform layout (CU-EMU-DEFS-6).
 +    auto isInstalled = [&](const std::string& pkg) {
 +        if (!L.packagesList.empty()) return pk.installed(pkg);
-+        return pkg.empty() || (L.installed && L.installed(pkg));
++        return !pkg.empty() && L.installed && L.installed(pkg);
 +    };
 +    // A folder the layout fixes for a slot, under root ("" when it fixes none).
 +    auto fixedDir = [&](const char* slot) -> std::string {
@@ -14656,10 +14657,10 @@ index 00000000000..3cfd3c283a9
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.h b/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.h
 new file mode 100644
-index 00000000000..84721cb8416
+index 00000000000..898c957ec4c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.h
-@@ -0,0 +1,98 @@
+@@ -0,0 +1,99 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -14727,7 +14728,8 @@ index 00000000000..84721cb8416
 +    std::string manifestDir = "/data/system/nano_bios";       // installed.json, reinstall_pending
 +    std::string packagesList = "/data/system/packages.list";  // "": installed decides
 +    // Whether an emulator (by its Android package, slotPackage) is on this device, when packagesList
-+    // is "" (Linux: its definition is there and installed). Unset there: none is.
++    // is "" (Linux: its definition is there and installed). Unset there: none is. Never asked for a
++    // slot with no package (the built-in DS player's): that one is never there.
 +    std::function<bool(const std::string& package)> installed;
 +    // A slot's folder where the platform fixes it, by slot name (retroarch, ppsspp_font, drastic,
 +    // flycast), used in place of what the app's own settings say. The RetroArch folder replaces
@@ -61335,7 +61337,7 @@ index d1b72700c49..3f3e5504b50 100644
 +
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Folder.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Folder.cpp
-index b3221c1d5d6..1144ed52f5b 100644
+index b3221c1d5d6..965b6a036f3 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Folder.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Folder.cpp
 @@ -14,22 +14,44 @@
@@ -61346,7 +61348,7 @@ index b3221c1d5d6..1144ed52f5b 100644
 +#include "NanoAppFiles.h"  // sdCanon, sdUnder
 +#include "NanoLaunch.h"    // shellQuote
 +#include "NanoRaConfig.h"
-+#include "NanoScummvmList.h"
++#include "platform/seams/EmulatorPaths.h"   // ScummVM's list (CU-EMU-DEFS)
 +#include "NanoSdMove.h"       // sdStopIfRunning
 +#include "NanoSystemsHeal.h"   // iconFileUsed (OA-56)
  
@@ -61539,11 +61541,13 @@ index b3221c1d5d6..1144ed52f5b 100644
  // ---- Native folder picker ----
  
  void NanoMenu::buildScanFoldersScreen(Ps3Level& out) {
-@@ -176,11 +292,23 @@ void NanoMenu::buildScanFoldersScreen(Ps3Level& out) {
+@@ -176,11 +292,25 @@ void NanoMenu::buildScanFoldersScreen(Ps3Level& out) {
        it.iconR = it.iconG = it.iconB = 1.0f; out.items.push_back(it); }
      if (mGsEditIdx < 0 || mGsEditIdx >= (int)mXmbSystems.size()) return;
      const XmbSystem& sys = mXmbSystems[mGsEditIdx];
-+    if (nanoscummvm::listsGames(sys.romDir, sys.launchPkg)) {   // its games are ScummVM's own list: no folders
++    // Its games are ScummVM's own list: no folders. The platform says which emulators those are
++    // (the EmulatorPaths seam, as NanoMenuXmb's scummvmListed).
++    if (strcasecmp(sys.romDir.c_str(), "scummvm") == 0 && nanoseam::scummvmListsGames(sys.launchPkg)) {
 +        out.items.clear();
 +        for (const char* line : {"Games come from ScummVM's game list",
 +                                 "Add them in ScummVM: Add Game, or Mass Add for a whole folder"}) {
@@ -61563,7 +61567,7 @@ index b3221c1d5d6..1144ed52f5b 100644
          it.kind = PS3_GS_SCANSRC; it.a = (int)i;
          it.iconTex = iconTexForIcon(62); it.nmapTex = nmapForIcon(62);   // folder glyph
          it.iconR = it.iconG = it.iconB = 1.0f; out.items.push_back(it);
-@@ -234,8 +362,8 @@ void NanoMenu::buildScanFoldersScreen(Ps3Level& out) {
+@@ -234,8 +364,8 @@ void NanoMenu::buildScanFoldersScreen(Ps3Level& out) {
          // disabledDefaultFolders so removing here drops that alias from every mount it maps to.
          { size_t sl = c.rfind('/'); std::string al = (sl == std::string::npos) ? c : c.substr(sl + 1);
            for (char& ch : al) ch = (char)((ch >= 'A' && ch <= 'Z') ? ch + 32 : ch); it.payloadStr = al; }
@@ -61574,7 +61578,7 @@ index b3221c1d5d6..1144ed52f5b 100644
          else         snprintf(v, sizeof(v), "%s", trDyn("Default (empty)"));
          it.value = v;
          it.iconTex = iconTexForIcon(62); it.nmapTex = nmapForIcon(62);
-@@ -260,7 +388,8 @@ void NanoMenu::buildScanFoldersScreen(Ps3Level& out) {
+@@ -260,7 +390,8 @@ void NanoMenu::buildScanFoldersScreen(Ps3Level& out) {
      // Nothing at all to scan (no user folders, and not even a default dir exists yet):
      // point the user at the default location so they know where to create it.
      if (sys.scanSources.empty() && defaultShown == 0) {
@@ -61584,7 +61588,7 @@ index b3221c1d5d6..1144ed52f5b 100644
          it.kind = PS3_GS_FIELD; it.a = -1;
          it.iconTex = 0; it.nmapTex = 0; it.iconR = it.iconG = it.iconB = 0.55f;
          out.items.push_back(it);
-@@ -286,9 +415,8 @@ void NanoMenu::gsRemoveScanSource(int srcIdx) {
+@@ -286,9 +417,8 @@ void NanoMenu::gsRemoveScanSource(int srcIdx) {
      XmbSystem& s = mXmbSystems[mGsEditIdx];
      if (srcIdx < 0 || srcIdx >= (int)s.scanSources.size()) return;
      s.scanSources.erase(s.scanSources.begin() + srcIdx);
@@ -61596,7 +61600,7 @@ index b3221c1d5d6..1144ed52f5b 100644
      saveSystemsConfig();
      gsRefreshStackLevels();
      if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == GS_FOLDER)
-@@ -299,9 +427,8 @@ void NanoMenu::gsRemoveScanSource(int srcIdx) {
+@@ -299,9 +429,8 @@ void NanoMenu::gsRemoveScanSource(int srcIdx) {
  // Re-derive + persist after a scan-folder change, then rebuild the open screen. Shared by the
  // default-folder remove/restore below (mirrors gsRemoveScanSource's refresh tail).
  void NanoMenu::gsAfterScanFolderChange(XmbSystem& s) {
@@ -61608,7 +61612,7 @@ index b3221c1d5d6..1144ed52f5b 100644
      saveSystemsConfig();
      gsRefreshStackLevels();
      if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == GS_FOLDER)
-@@ -391,6 +518,22 @@ static bool isStorageRoot(const std::string& p) {
+@@ -391,6 +520,22 @@ static bool isStorageRoot(const std::string& p) {
      return false;
  }
  
@@ -61631,7 +61635,7 @@ index b3221c1d5d6..1144ed52f5b 100644
  void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
      out.items.clear(); out.sel = 0; out.screenKind = GS_FOLDERBROWSE;
      mGsFolderPath = path;
-@@ -406,7 +549,7 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
+@@ -406,7 +551,7 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
          // #90 DraStic data-folder picker (target 5): offer a reset-to-default at the top of the roots,
          // since the roots pseudo-folder has no "Select This Folder". Selecting it clears the override.
          // Same for the Boxart Folder picker (target 7): "Use Default Folder" moves the art back to internal.
@@ -61640,7 +61644,7 @@ index b3221c1d5d6..1144ed52f5b 100644
              Ps3Item it; it.label = "Use Default Folder"; it.kind = PS3_GS_SELFOLDER; it.payloadStr = "@default";
              it.iconTex = iconTexForIcon(22); it.nmapTex = nmapForIcon(22); it.iconR = it.iconG = it.iconB = 1.0f;
              out.items.push_back(it);
-@@ -420,29 +563,45 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
+@@ -420,29 +565,45 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
          auto isShare = [&](const char* n) {
              return std::find(shareNames.begin(), shareNames.end(), std::string(n)) != shareNames.end();
          };
@@ -61692,7 +61696,7 @@ index b3221c1d5d6..1144ed52f5b 100644
  
      // Subdirectories, from the worker rather than from a blocking opendir+stat here.
      //
-@@ -451,11 +610,6 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
+@@ -451,11 +612,6 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
      // which is what let the watchdog abort nano when a folder on an FTP share was opened. The
      // listing is requested once and cached; until it arrives the screen shows "Loading..." and
      // stays fully responsive, so Back still works if the server never answers.
@@ -61704,7 +61708,7 @@ index b3221c1d5d6..1144ed52f5b 100644
      auto isImageName = [](const std::string& n) {
          size_t dot = n.rfind('.');
          if (dot == std::string::npos) return false;
-@@ -482,13 +636,6 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
+@@ -482,13 +638,6 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
          it.iconTex = 0; it.nmapTex = 0; it.iconR = it.iconG = it.iconB = 0.55f;
          out.items.push_back(it);
      }
@@ -61718,7 +61722,7 @@ index b3221c1d5d6..1144ed52f5b 100644
  }
  
  // Queue a directory listing for the folder browser. Render thread; never blocks.
-@@ -537,6 +684,7 @@ void NanoMenu::fbRequestListing(const std::string& path) {
+@@ -537,6 +686,7 @@ void NanoMenu::fbRequestListing(const std::string& path) {
                      std::lock_guard<std::mutex> lk(mFbLock);
                      mFbDone.push_back(std::move(r));
                  }
@@ -61726,7 +61730,7 @@ index b3221c1d5d6..1144ed52f5b 100644
              }
          });
      }
-@@ -587,19 +735,37 @@ void NanoMenu::fbStopWorker() {
+@@ -587,19 +737,37 @@ void NanoMenu::fbStopWorker() {
      mFbStarted = false;
  }
  
@@ -61770,7 +61774,7 @@ index b3221c1d5d6..1144ed52f5b 100644
      saveSystemsConfig();
      // Pop the browser, refresh the scan-folders screen + the Game category.
      if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == GS_FOLDERBROWSE) mPs3Stack.pop_back();
-@@ -626,10 +792,509 @@ void NanoMenu::drasticCheatsFolderSelect(const std::string& path) {
+@@ -626,10 +794,509 @@ void NanoMenu::drasticCheatsFolderSelect(const std::string& path) {
      drasticFolderSelect("persist.gammaos.drastic.cheats_dir", "DraStic cheats folder", path);
  }
  
@@ -62281,7 +62285,7 @@ index b3221c1d5d6..1144ed52f5b 100644
          ALOGI("ps3menu: %s reset to default", what);
      } else {
          std::string p = path;
-@@ -637,11 +1302,11 @@ void NanoMenu::drasticFolderSelect(const char* prop, const char* what, const std
+@@ -637,11 +1304,11 @@ void NanoMenu::drasticFolderSelect(const char* prop, const char* what, const std
          struct stat st = {};
          if (stat(p.c_str(), &st) != 0) ::mkdir(p.c_str(), 0775);
          if (stat(p.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || access(p.c_str(), W_OK) != 0) {
@@ -119505,10 +119509,10 @@ index 00000000000..b912f0d818f
 +}  // namespace nanoplat
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/EmulatorPaths.h b/frameworks/base/cmds/gammaos-nano/platform/seams/EmulatorPaths.h
 new file mode 100644
-index 00000000000..2379c84f18f
+index 00000000000..aac3ec0865b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/EmulatorPaths.h
-@@ -0,0 +1,84 @@
+@@ -0,0 +1,86 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -119566,7 +119570,9 @@ index 00000000000..2379c84f18f
 +// false here; on Linux while a DraStic definition is installed and shown on this device.
 +bool drasticFolderRows();
 +// The folders a DS launch uses: the row's choice (persist.gammaos.drastic.data_dir, .cheats_dir),
-+// else the default: the firmware's drastic-nano folders, Linux's DraStic definition's folders.
++// else the default: the firmware's drastic-nano folders, Linux's DraStic definition's folders. No
++// caller yet: they are for LAUNCH-NANO. Linux's drastic-run keeps its own copy of the same defaults
++// (CU-EMU-DEFS-7; test_emulator_defs.py checks the two agree).
 +std::string drasticDataDir();
 +std::string drasticCheatsDir();
 +// The rows' descriptions (NanoMenuPS3Data.h): the firmware's text unchanged, Linux's naming its own
@@ -207841,10 +207847,10 @@ index 00000000000..ee70e9172aa
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/e2e/NanoBiosWorker_e2e_test.cpp b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoBiosWorker_e2e_test.cpp
 new file mode 100644
-index 00000000000..1efbe19cbad
+index 00000000000..03506d76f22
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoBiosWorker_e2e_test.cpp
-@@ -0,0 +1,862 @@
+@@ -0,0 +1,938 @@
 +// The BIOS installer's worker end to end on a fixture tree (a fake /data and a card under a scratch
 +// folder, Env.root): what lands where, what is left alone, and what it runs. `m gammaos_nano_bios_e2e_tests`.
 +// Runs as any user: chown and SELinux label failures are only logged.
@@ -208706,6 +208712,82 @@ index 00000000000..1efbe19cbad
 +  put(cdrive + "/xboxdash.xbe", "there");   // hakuX has one: nothing to say
 +  p = install();
 +  EXPECT_FALSE(hasLine(p, "no dashboard found")) << allLines(p);
++}
++
++// ---- A platform layout (CU-EMU-DEFS-6): Linux's places, as the EmulatorPaths seam's biosLayout gives them
++
++// With no packages.list, the platform says which emulators are there (here RetroArch and DraStic, as
++// their definitions would); each goes to the folder the layout fixes, under /storage, and the
++// manifest to the layout's folder. Android's places get nothing: no app folder, no built-in DS
++// player's folder (its slot has no package, so it is never there on a platform layout), and no
++// Android manifest. Emulators the layout does not name are not installed, even when Android's
++// packages.list (left in the fixture) lists them.
++TEST_F(BiosE2e, PlatformLayoutUsesItsOwnFoldersAndEmulators) {
++  const std::string linuxRa = "/storage/X/emulator_config/retroarch/system";
++  const std::string linuxDrastic = "/storage/.config/drastic/system";
++  const std::string manifestDir = "/storage/.config/thimsy/nano_bios";
++  mkdirs(root + "/storage/.config/thimsy");
++  env.layout.packagesList = "";
++  env.layout.installed = [](const std::string& pkg) {
++    return pkg == "com.retroarch.aarch64" || pkg == "com.dsemu.drastic";
++  };
++  env.layout.slotDirs = {{"retroarch", linuxRa}, {"drastic", linuxDrastic}};
++  env.layout.allowedRoots = {"/storage"};
++  env.layout.manifestDir = manifestDir;
++  env.layout.scummvmIni = "/storage/.config/scummvm/scummvm.ini";
++  env.layout.scummvmExtraDefault = "/storage/.config/scummvm/extra";
++
++  // A PSX BIOS, the DS BIOS (the fixture's firmware.bin is a DS one), a GameCube IPL, and a file
++  // only the built-in DS player's slot takes.
++  const std::string psx = pattern(524288, 30), bios7 = pattern(16384, 31), bios9 = pattern(4096, 32),
++                    dsn = pattern(2048, 33);
++  const std::string shaPsx = sha1Hex(psx.data(), psx.size()), sha7 = sha1Hex(bios7.data(), bios7.size()),
++                    sha9 = sha1Hex(bios9.data(), bios9.size()), shaDsn = sha1Hex(dsn.data(), dsn.size());
++  for (auto& f : catalog) {
++    if (!strcmp(f.row, "psx") && !strcmp(f.name, "scph5501.bin")) f.sha1 = shaPsx.c_str();
++    if (!strcmp(f.row, "nds") && !strcmp(f.name, "bios7.bin")) f.sha1 = sha7.c_str();
++    if (!strcmp(f.row, "nds") && !strcmp(f.name, "bios9.bin")) f.sha1 = sha9.c_str();
++  }
++  catalog.push_back(File{"nds", "dsn-test.bin", "", MATCH_SHA1, 2048, 0, shaDsn.c_str(), "", REC_ALL,
++                         {Slot{SLOT_DRASTIC_NANO, "", 0}}});
++  put(folder + "/psx/scph5501.bin", psx);
++  put(folder + "/ds/arm7.bin", bios7);
++  put(folder + "/ds/arm9.bin", bios9);
++  put(folder + "/ds/dsn.bin", dsn);
++  put(folder + "/gc/IPL.bin", iplImage(false, 34));
++
++  const InstallProgress p = install();
++  const std::string report = allLines(p);
++  EXPECT_TRUE(p.done) << report;
++  EXPECT_EQ(psx, get(root + linuxRa + "/scph5501.bin")) << report;
++  EXPECT_EQ(lynx, get(root + linuxRa + "/lynxboot.img")) << report;
++  EXPECT_EQ(bios7, get(root + linuxDrastic + "/nds_bios_arm7.bin")) << report;
++  EXPECT_EQ(bios9, get(root + linuxDrastic + "/nds_bios_arm9.bin")) << report;
++  EXPECT_TRUE(exists(root + linuxDrastic + "/nds_firmware.bin")) << report;
++  EXPECT_EQ(0, p.conflicts) << report;
++
++  // Nothing in Android's places.
++  EXPECT_FALSE(exists(root + "/data/system/drastic-nano")) << report;
++  EXPECT_FALSE(exists(raSystem)) << report;
++  EXPECT_FALSE(exists(drastic)) << report;
++  EXPECT_FALSE(exists(armsx2Bios + "/my-ps2.bin")) << report;
++  EXPECT_FALSE(exists(root + kManifestPath)) << report;
++  std::vector<std::string> dsnCopies;
++  findNamed(root, "dsn-test.bin", &dsnCopies);
++  EXPECT_TRUE(dsnCopies.empty()) << report;
++
++  // The emulators the layout does not name.
++  EXPECT_TRUE(hasLine(p, "ARMSX2 not installed")) << report;
++  EXPECT_TRUE(hasLine(p, "Dolphin not installed")) << report;
++  EXPECT_TRUE(hasLine(p, "ScummVM not installed")) << report;
++  EXPECT_FALSE(exists(root + "/storage/.config/scummvm/extra")) << report;
++
++  // The manifest, in the layout's folder, names the Linux targets.
++  const std::string manifest = get(root + manifestDir + "/" + kManifestName);
++  njson::Value m;
++  ASSERT_TRUE(njson::parse(manifest, &m)) << manifest;
++  EXPECT_NE(std::string::npos, manifest.find(root + linuxRa + "/scph5501.bin")) << manifest;
++  EXPECT_EQ(std::string::npos, manifest.find("drastic-nano")) << manifest;
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/e2e/NanoFileJob_e2e_test.cpp b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoFileJob_e2e_test.cpp
 new file mode 100644

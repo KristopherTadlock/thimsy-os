@@ -55,7 +55,9 @@ bool scummvmGone(const std::string& package);
 // false here; on Linux while a DraStic definition is installed and shown on this device.
 bool drasticFolderRows();
 // The folders a DS launch uses: the row's choice (persist.gammaos.drastic.data_dir, .cheats_dir),
-// else the default: the firmware's drastic-nano folders, Linux's DraStic definition's folders.
+// else the default: the firmware's drastic-nano folders, Linux's DraStic definition's folders. No
+// caller yet: they are for LAUNCH-NANO. Linux's drastic-run keeps its own copy of the same defaults
+// (CU-EMU-DEFS-7; test_emulator_defs.py checks the two agree).
 std::string drasticDataDir();
 std::string drasticCheatsDir();
 // The rows' descriptions (NanoMenuPS3Data.h): the firmware's text unchanged, Linux's naming its own

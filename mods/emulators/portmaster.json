@@ -24,7 +24,7 @@
   },
   "notes": [
     "PortMaster's ports are launch scripts in Thimsy/PortMaster.img, mounted at /storage/ports (LIBRARY-FORMAT.md 4.20; OA-22 replaces Android Games with Ports).",
-    "A port is a bash script (docs/linux/research/portmaster.md); the Ports system shows once bash and PortMaster are in the image.",
+    "A port is a bash script (docs/linux/research/portmaster.md). Installed is checked by argv[0] only, so until the PortMaster package exists this definition counts as installed wherever bash is in the image, with or without PortMaster; argv[0] becomes that package's launcher then (TODO.md, EMU-DEFS).",
     "Safe mode (S-26b) sets this definition aside."
   ]
 }

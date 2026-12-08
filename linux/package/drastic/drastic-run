@@ -18,6 +18,11 @@
 # Whether DraStic reads those folders from its working folder or from beside
 # its program is a Phase 0 check (TODO.md, EMU-DEFS); running a copy from the
 # folder works either way.
+#
+# The default folders are this script's own copy of drastic.json's `folders`
+# block (data: /storage/.config/drastic, cheats: its cheats/), which the
+# EmulatorPaths seam's drasticDataDir()/drasticCheatsDir() read for LAUNCH-NANO
+# (CU-EMU-DEFS-7). Change both together.
 set -u
 
 HOME_DIR=/storage/.config/drastic
@@ -99,10 +104,12 @@ case "$data" in
 	;;
 esac
 
+# The cheats folder: the row's choice, else the cheats folder inside the data
+# folder (the chosen one, else DraStic's own: /storage/.config/drastic/cheats).
 cheats=$(thimsy-prop get persist.gammaos.drastic.cheats_dir "" 2>/dev/null)
 case "$cheats" in
 /*) ;;
-*) cheats=${data:+$data/cheats} ;;
+*) cheats=${data:-$HOME_DIR}/cheats ;;
 esac
 if [ -n "$cheats" ] && [ -f "$cheats/usrcheat.dat" ]; then
 	if [ -L "$HOME_DIR/usrcheat.dat" ] || [ ! -e "$HOME_DIR/usrcheat.dat" ]; then

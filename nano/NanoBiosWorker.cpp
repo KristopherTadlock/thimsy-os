@@ -292,10 +292,11 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
     Packages pk;
     if (!L.packagesList.empty()) pk.load(R + L.packagesList);
     // Whether a slot's emulator is on this device: Android's packages.list, else the platform's answer
-    // (Linux: the emulator definitions), none when it gives none.
+    // (Linux: the emulator definitions), none when it gives none. A slot with no package (the built-in
+    // DS player's) is Android's own and never there on a platform layout (CU-EMU-DEFS-6).
     auto isInstalled = [&](const std::string& pkg) {
         if (!L.packagesList.empty()) return pk.installed(pkg);
-        return pkg.empty() || (L.installed && L.installed(pkg));
+        return !pkg.empty() && L.installed && L.installed(pkg);
     };
     // A folder the layout fixes for a slot, under root ("" when it fixes none).
     auto fixedDir = [&](const char* slot) -> std::string {

@@ -11,12 +11,14 @@
 # legal-info. The archive's layout is ROCKNIX's install as read on
 # 2026-12-08 (guess, checked at the first build: the install below finds the
 # drastic_aarch64 folder wherever the archive puts it). Its licence text, if
-# the archive has one, is named at the first download (TODO, G10).
+# the archive has one, is named in DRASTIC_LICENSE_FILES at the first download
+# (TODO, G10). Until then the variable is left out: legal-info copies each
+# file it names from the build folder and stops --publish on a missing one;
+# left out, it records the licence files as not given.
 DRASTIC_VERSION = 1.0
 DRASTIC_SOURCE = drastic.tar.gz
 DRASTIC_SITE = https://github.com/ROCKNIX/packages/raw/main
 DRASTIC_LICENSE = Proprietary
-DRASTIC_LICENSE_FILES = TODO
 DRASTIC_REDISTRIBUTE = NO
 DRASTIC_STRIP_COMPONENTS = 0
 DRASTIC_DEPENDENCIES = sdl2 zlib

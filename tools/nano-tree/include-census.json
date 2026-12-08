@@ -1079,9 +1079,9 @@
     "nano:NanoMenu.h",
     "nano:NanoMenuPS3.h",
     "nano:NanoRaConfig.h",
-    "nano:NanoScummvmList.h",
     "nano:NanoSdMove.h",
     "nano:NanoSystemsHeal.h",
+    "nano:platform/seams/EmulatorPaths.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/Log.h"
    ]

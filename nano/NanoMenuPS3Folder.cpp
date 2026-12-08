@@ -18,7 +18,7 @@
 #include "NanoAppFiles.h"  // sdCanon, sdUnder
 #include "NanoLaunch.h"    // shellQuote
 #include "NanoRaConfig.h"
-#include "NanoScummvmList.h"
+#include "platform/seams/EmulatorPaths.h"   // ScummVM's list (CU-EMU-DEFS)
 #include "NanoSdMove.h"       // sdStopIfRunning
 #include "NanoSystemsHeal.h"   // iconFileUsed (OA-56)
 
@@ -292,7 +292,9 @@ void NanoMenu::buildScanFoldersScreen(Ps3Level& out) {
       it.iconR = it.iconG = it.iconB = 1.0f; out.items.push_back(it); }
     if (mGsEditIdx < 0 || mGsEditIdx >= (int)mXmbSystems.size()) return;
     const XmbSystem& sys = mXmbSystems[mGsEditIdx];
-    if (nanoscummvm::listsGames(sys.romDir, sys.launchPkg)) {   // its games are ScummVM's own list: no folders
+    // Its games are ScummVM's own list: no folders. The platform says which emulators those are
+    // (the EmulatorPaths seam, as NanoMenuXmb's scummvmListed).
+    if (strcasecmp(sys.romDir.c_str(), "scummvm") == 0 && nanoseam::scummvmListsGames(sys.launchPkg)) {
         out.items.clear();
         for (const char* line : {"Games come from ScummVM's game list",
                                  "Add them in ScummVM: Add Game, or Mass Add for a whole folder"}) {
