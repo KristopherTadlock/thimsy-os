@@ -100,6 +100,7 @@ case "$mode" in
       PLAT_O="$out/nano-host/platform-linux" COMPAT_O="$out/nano-host/compat"
     suite thimsy-padd thimsy-padd -C linux/src/thimsy-padd check O="$out/thimsy-padd"
     suite thimsy-session thimsy-session -C linux/src/thimsy-session check O="$out/thimsy-session"
+    suite thimsy-eq thimsy-eq -C linux/src/thimsy-eq check O="$out/thimsy-eq"
     if [ -n "$failed" ]; then
       echo "tests/run.sh cxx: FAILED:$failed" >&2
       exit 1

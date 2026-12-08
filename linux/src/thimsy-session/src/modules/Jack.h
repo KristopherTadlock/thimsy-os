@@ -57,7 +57,8 @@ constexpr const char kEqPlugin64[] = "/usr/lib/alsa-lib/libasound_module_pcm_thi
 constexpr const char kEqPlugin32[] = "/usr/lib32/alsa-lib/libasound_module_pcm_thimsyeq.so";
 
 // How often a switch node is read while a reader needs the key: the AAudio sink's gate on Android
-// reads the jack every half second.
+// reads the jack every half second. An exception to src/modules/README.md's rate of seconds, for
+// Android's gate; its idle cost on the H700 is a Phase 0 check (DECISIONS.md CU-EQ-9).
 constexpr Ms kJackPollMs = 500;
 
 enum class JackState { None, Out, In };

@@ -101,6 +101,9 @@ nice -n 19 make -C linux/src/thimsy-eq bench
 python3 -B linux/src/thimsy-eq/tests/gen_golden.py      # after a change to the chain
 ```
 
+`tests/run.sh cxx` runs `check` with the other C++ suites, behind the memory guard
+(`linux/tools/build_guard.sh`, target `thimsy-eq`).
+
 The Makefile is the host build; `CMakeLists.txt` is the image's (`linux/package/thimsy-eq`, which
 unpacks `GammaEqDsp.h` from the nano tarball and installs the marker
 `/usr/share/thimsy/features/speaker-eq`, so `Cap::SpeakerEq` shows the EQ rows). Built with

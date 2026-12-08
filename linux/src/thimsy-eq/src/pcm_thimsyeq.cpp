@@ -32,7 +32,8 @@
  *   - reads EqWatch's generation (one atomic load); when it moved, takes the new snapshot (a
  *     try-lock, never a wait) and works out the gate (EqGate.h) and, when on, loads the chain;
  *   - with the EQ off (the default: persist.sys.gammaeq.enable unset), a stage-less chain, or not
- *     a playback stream: copies the frames, as the pass-through thimsy_pre did;
+ *     a playback stream: copies the frames (thimsy_pre's `empty` made no copy; this is the
+ *     plugin's only cost while off);
  *   - else runs the chain (EqChain.h, nano/GammaEqDsp.h's stages) over them, 256 frames at a time.
  * No key or file is read on the audio thread, and nothing runs per video frame.
  *
