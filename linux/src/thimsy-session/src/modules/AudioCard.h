@@ -6,7 +6,8 @@
 // start.
 //
 //   - It chooses the card again (core/AudioRoute.h, the same rule as Session.cpp's Nano start) when
-//     persist.gammaos.display.audio or sys.thimsy.display.docked changes, and 300 ms after a drm or
+//     persist.gammaos.display.audio, sys.thimsy.display.docked or sys.thimsy.audio.a2dp (AUDIO-BT:
+//     thimsy-btaudio's "a Bluetooth sink is connected") changes, and 300 ms after a drm or
 //     sound uevent (a connector plugged in, an HDMI sound card registering), and publishes it as
 //     sys.thimsy.audio.card whenever it changes. Nano's AudioAlsa and the routing PCM read that key.
 //   - Each game gets ALSA_CARD from it, chosen again at the launch: this contribution is the game's

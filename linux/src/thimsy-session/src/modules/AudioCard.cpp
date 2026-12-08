@@ -27,6 +27,7 @@ class AudioCardModule : public Module {
         d.watch(kKeyDisplayAudio)
             .watch(kKeyDisplayDocked)
             .watch(kKeyAudioRouteMode)
+            .watch(kKeyBtAudio)   // AUDIO-BT: thimsy-btaudio's "a sink is connected"
             .uevents("drm")
             .uevents("sound");
     }

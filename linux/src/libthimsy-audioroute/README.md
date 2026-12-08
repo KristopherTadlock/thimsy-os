@@ -1,5 +1,6 @@
 # libthimsy-audioroute
 
+The routing PCM and, since AUDIO-BT, the Bluetooth output's forwarder `thimsy-btaudio` (below).
 The routing PCM: an alsa-lib ioplug plugin, `type thimsy_route`, that plays into the sound card
 thimsy-session chose and moves an open stream to another card when that choice changes. It is the
 live switch of External Display > Audio Output on Linux (AUDIO-ROUTE; `docs/linux/DECISIONS.md`
@@ -39,6 +40,43 @@ plugin is not loaded.
   card that cannot be opened leaves the stream where it is.
 - The slave's underruns are recovered in the plugin; a slave that fails (an HDMI card gone before
   the key moved) is replaced by the key's card, else the conf's.
+
+## thimsy-btaudio: the Bluetooth output (AUDIO-BT)
+
+bluez-alsa (`bluealsa`, profile `a2dp-source`) plays to Bluetooth headphones, but lets one client
+open a device's PCM at a time, and Nano and a game keep several streams open. So the Bluetooth
+output is a sound card of its own: `snd-aloop`, which `D35bluetooth` loads as card 7 with id
+`ThimsyBt` (`modprobe snd-aloop index=7 id=ThimsyBt pcm_substreams=1`). Its playback side is that
+card's dmix (`20-route.conf`'s `thimsy_card`, as for every card), so every stream mixes there, and
+this program is bluealsa's one client:
+
+    Nano, a game -> default -> ... -> thimsy_card:CARD=7 (dmix, loopback playback)
+    thimsy-btaudio: thimsy_bt_capture (loopback capture, hw:ThimsyBt,1) -> thimsy_bt (plug -> bluealsa)
+
+| Part | Files | What |
+|---|---|---|
+| Core (pure, host-tested) | `src/btaudio_core.{h,c}` | which bluez-alsa controls mean a connected sink, silence, the clock keeping, the store key it writes |
+| The program | `src/thimsy_btaudio.c` | bluez-alsa's control device and its events, the two PCMs, the copy |
+
+- It watches bluez-alsa's control device (`bluealsa`, every connected device): an `A2DP` control
+  means a sink is connected. It hears of each change through the device's events and counts again
+  then; nothing is read while nothing changes.
+- With a sink connected it opens the loopback's capture side and the sink's PCM (`thimsy_bt`,
+  `/etc/alsa/conf.d/25-bluealsa.conf`: plug over `bluealsa:DEV=00:00:00:00:00:00,PROFILE=a2dp`, the
+  sink connected last), then sets `sys.thimsy.audio.a2dp=1`. thimsy-session's AudioCard module then
+  gives every stream card 7 (the routing PCM moves the open ones); the key's removal gives them back
+  the card they had.
+- It copies each 20 ms period. After 3 s of silence (every sample 0) it closes the sink, so bluealsa
+  can suspend the link, as Android's A2DP stream suspends; the first sound opens it again. One frame
+  per period at most is dropped or repeated to keep the loopback's clock and the link's together.
+- `SIGTERM` (`D35bluetooth stop`): the key is removed and everything closed.
+
+Cost: nothing while no sink is connected (it sleeps on the control device). While one is: a read, a
+scan and a write every 20 ms, and plug's rate conversion to the codec's rate; bluealsa encodes in
+its own process. Measured on the H700 in Phase 0 (TODO.md, AUDIO-BT).
+
+It is installed into `/usr/bin` with the plugin; `tools/bt_pack.py` moves it into the Bluetooth
+pack, so only devices with Bluetooth have it.
 
 ## Configuration
 
@@ -81,6 +119,8 @@ of every chain and keeps next-launch routing.
 and, when alsa-lib's headers are there, `tests/ioplug_test.c`, the plugin against alsa-lib's null
 PCM: each "card" is a file PCM over `null`, and the test checks which card each written chunk
 reached as the key moves (a card that is missing, `follow false`, the key unset).
+`tests/btaudio_test.c` checks thimsy-btaudio's core (no alsa-lib: the controls, silence, the clock
+keeping, the key written into a temporary directory).
 `tests/run.sh cxx` runs the same suite (guard target `libthimsy-audioroute`, a small target in
 `linux/tools/build_guard.sh`).
 

@@ -34,8 +34,17 @@ target_compile_options(asound_module_pcm_thimsy_route PRIVATE -Wall -Wextra -Wer
 target_link_libraries(asound_module_pcm_thimsy_route PRIVATE PkgConfig::ALSA)
 target_link_options(asound_module_pcm_thimsy_route PRIVATE -Wl,-z,defs)
 
+# thimsy-btaudio (AUDIO-BT): the Bluetooth output's forwarder, from the loopback card to bluez-alsa.
+# Installed into /usr/bin; tools/bt_pack.py moves it into the Bluetooth pack (EXTRA), which only
+# devices with Bluetooth get, and D35bluetooth starts it after bluealsa.
+add_executable(thimsy-btaudio src/btaudio_core.c src/thimsy_btaudio.c)
+target_include_directories(thimsy-btaudio PRIVATE src)
+target_compile_options(thimsy-btaudio PRIVATE -Wall -Wextra -Werror -Wshadow)
+target_link_libraries(thimsy-btaudio PRIVATE PkgConfig::ALSA)
+
 include(GNUInstallDirs)
 install(TARGETS asound_module_pcm_thimsy_route LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}/alsa-lib)
+install(TARGETS thimsy-btaudio RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 
 if(THIMSY_BUILD_TESTS)
     enable_testing()
@@ -45,6 +54,12 @@ if(THIMSY_BUILD_TESTS)
     target_compile_options(core_test PRIVATE -Wall -Wextra -Werror ${_sanitize})
     target_link_options(core_test PRIVATE ${_sanitize})
     add_test(NAME core_test COMMAND core_test)
+
+    add_executable(btaudio_test tests/btaudio_test.c src/btaudio_core.c)
+    target_include_directories(btaudio_test PRIVATE src)
+    target_compile_options(btaudio_test PRIVATE -Wall -Wextra -Werror ${_sanitize})
+    target_link_options(btaudio_test PRIVATE ${_sanitize})
+    add_test(NAME btaudio_test COMMAND btaudio_test)
 
     add_executable(ioplug_test tests/ioplug_test.c)
     target_compile_options(ioplug_test PRIVATE -Wall -Wextra -Werror)

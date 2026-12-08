@@ -14,6 +14,8 @@
 //                                   shows its picture there (sys.thimsy.display.docked is "1") and
 //                                   the HDMI card device.json names is there; else the built-in card.
 //
+// A connected Bluetooth sink comes first (AUDIO-BT, below): its loopback card, whatever the key says.
+//
 // The same rule as Android's GammaosMonitorAudio.register(present, value): only "speakers" keeps the
 // sound off a monitor in the display arrangement, and the value is trimmed first (Java's trim(): every
 // char <= ' ' at either end), so " speakers" and "speakers\n" are Built-in Speakers too. A connected
@@ -27,6 +29,7 @@
 
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "thimsy/json.h"
 
@@ -48,6 +51,10 @@ struct AudioCards {
     std::string builtin = "0";   // audio.card_index
     std::string hdmi;            // audio.hdmi_card_index; empty when device.json names none
     std::string hdmiName;        // audio.hdmi_card (a card name); empty when not given
+    // The Bluetooth output's loopback card (AUDIO-BT, below): audio.bt_card_index, else
+    // kDefaultBtCard on a device whose device.json says "bluetooth": true; empty otherwise, or when
+    // it is the built-in or the HDMI card.
+    std::string bt;
 };
 
 // What the session saw at this start.
@@ -57,9 +64,13 @@ struct AudioFacts {
     bool docked = false;           // sys.thimsy.display.docked is "1": the monitor shows Nano
     bool hdmiCardFound = false;    // /proc/asound/card<hdmi> exists
     std::string hdmiCardId;        // its id file's first line ("" when unread)
+    // AUDIO-BT: a Bluetooth sink is connected and thimsy-btaudio forwards to it.
+    bool btSink = false;           // sys.thimsy.audio.a2dp is "1"
+    bool btForwarder = false;      // /run/thimsy-btaudio.pid names a running thimsy-btaudio
+    bool btCardFound = false;      // /proc/asound/card<bt>/id is kBtCardId
 };
 
-enum class AudioOut { Builtin, Hdmi };
+enum class AudioOut { Builtin, Hdmi, Bluetooth };
 
 struct AudioRoute {
     AudioOut out = AudioOut::Builtin;
@@ -85,14 +96,16 @@ bool connectorConnected(std::string_view status);
 // most 15 ("rk817_ext" is "rk817ext").
 std::string alsaCardId(std::string_view name);
 
-// device.json's audio cards (audio.card_index, audio.hdmi_card_index, audio.hdmi_card). Session.cpp
-// and the AudioCard module both read them through this.
+// device.json's audio cards (audio.card_index, audio.hdmi_card_index, audio.hdmi_card; with
+// "bluetooth": true, audio.bt_card_index or kDefaultBtCard). Session.cpp and the AudioCard module
+// both read them through this.
 AudioCards audioCardsFromDevice(const json::Value& device);
 
 // The facts the rule needs, read now: persist.gammaos.display.audio and sys.thimsy.display.docked
 // from the store, the HDMI connectors' status under /sys/class/drm, and /proc/asound/card<hdmi> and
-// its id (through fs, so a test reads a fake root). Session::chooseAudioCard and the AudioCard module
-// both call it.
+// its id (through fs, so a test reads a fake root); while sys.thimsy.audio.a2dp is "1", also
+// thimsy-btaudio's pidfile and /proc/<pid>/comm, and the Bluetooth card's id. Session::chooseAudioCard
+// and the AudioCard module both call it.
 AudioFacts readAudioFacts(const ConfigStore& store, const Sysfs& fs, const AudioCards& cards);
 
 // ---- Following the card (AUDIO-ROUTE; DECISIONS.md CU-AUDIO-ROUTE) ------------------------------
@@ -127,6 +140,86 @@ RouteMode effectiveRouteMode(RouteMode wanted, bool pluginPresent);
 const char* routePluginFor(std::string_view abi);
 // A card 20-route.conf serves: one digit, "0" to "7".
 bool routableCard(std::string_view card);
+
+// ---- Bluetooth audio (AUDIO-BT; FEATURE-GAPS N-5; DECISIONS.md CU-AUDIO-BT) --------------------
+//
+// bluez-alsa (bluealsa, A2DP source) plays to the headphones, but takes one client per device, and
+// Nano and a game each keep several streams open. So the Bluetooth output is a sound card of its
+// own: snd-aloop, loaded by D35bluetooth as card kDefaultBtCard with id kBtCardId. Its playback side
+// is that card's dmix (20-route.conf's thimsy_card, as every card's), so every stream mixes there;
+// thimsy-btaudio (libthimsy-audioroute) reads its capture side and writes it to bluealsa's PCM.
+// thimsy-btaudio sets sys.thimsy.audio.a2dp to "1" while a sink is connected and it forwards.
+//
+// The rule: while the key says "1", thimsy-btaudio runs and the loopback card is there, the session
+// chooses the loopback card, whatever Audio Output says and whether or not Nano is docked: Android's
+// audio policy plays media on a connected Bluetooth sink before the speaker, the headphone jack and
+// HDMI. So the routing PCM, Nano in "launch" mode, each game's ALSA_CARD and the EQ (not the
+// speaker: CU-EQ) all follow it with no change of their own.
+
+// "1" while thimsy-btaudio forwards to a connected A2DP sink; unset otherwise.
+constexpr const char kKeyBtAudio[] = "sys.thimsy.audio.a2dp";
+// thimsy-btaudio's pidfile, which D35bluetooth writes, and its name in /proc/<pid>/comm.
+constexpr const char kBtAudioPidFile[] = "/run/thimsy-btaudio.pid";
+constexpr const char kBtAudioComm[] = "thimsy-btaudio";
+// The loopback card: D35bluetooth's "modprobe snd-aloop index=7 id=ThimsyBt". Card 7 is the last
+// 20-route.conf serves; device.json's audio.bt_card_index moves it on a device that has a card 7.
+constexpr int kDefaultBtCard = 7;
+constexpr const char kBtCardId[] = "ThimsyBt";
+
+// ---- A volume per output (Multi-Volume, FEATURE-GAPS S-25e; DECISIONS.md CU-AUDIO-BT) -----------
+//
+// The volume keys step one level, 0 to 100 (Session::stepVolume). With Multi-Volume off
+// (persist.gammaos.audio.multivolume, Android's key, off by default) it is one level for every
+// output, kept in persist.thimsy.audio.volume, as before. With it on, each output keeps its own,
+// persist.thimsy.audio.volume.<output>, and a change of output brings that output's level back (one
+// not set yet starts from the shared level). Either way the level is set on the mixer of the output
+// that plays now, at each step and at each change of output:
+//   - speaker and headphones: the built-in card's control (ro.thimsy.audio.volume_control, Master);
+//   - HDMI: also the built-in card's (W38-audio-3: an HDMI card has no volume control);
+//   - Bluetooth: bluez-alsa's control of the sink connected last, "A2DP" on the control device
+//     "bluealsa:DEV=00:00:00:00:00:00" (bluealsa's soft volume, or the headphones' own volume).
+
+// Android's Multi-Volume switch (Settings > Thimsy Toolbox; nano/NanoMenuSettingsTree.cpp).
+constexpr const char kKeyMultiVolumeSwitch[] = "persist.gammaos.audio.multivolume";
+// The one level, and the levels per output.
+constexpr const char kKeySharedVolume[] = "persist.thimsy.audio.volume";
+constexpr const char kKeyVolumeSpeaker[] = "persist.thimsy.audio.volume.speaker";
+constexpr const char kKeyVolumeHeadphones[] = "persist.thimsy.audio.volume.headphones";
+constexpr const char kKeyVolumeHdmi[] = "persist.thimsy.audio.volume.hdmi";
+constexpr const char kKeyVolumeA2dp[] = "persist.thimsy.audio.volume.a2dp";
+// "1" while something is in the headphone jack (EQ's Jack module, which publishes it while
+// Multi-Volume is on: modules/Jack.h).
+constexpr const char kKeyAudioHeadphones[] = "sys.thimsy.audio.headphones";
+// bluez-alsa's control device (the sink connected last) and its control (single-device mode names
+// a control by its profile). TODO(Phase 0, Bluetooth audio): read both from `amixer -D <device>
+// scontrols` with headphones connected.
+constexpr const char kBtMixerDevice[] = "bluealsa:DEV=00:00:00:00:00:00";
+constexpr const char kBtMixerControl[] = "A2DP";
+
+enum class VolumeOutput { Speaker, Headphones, Hdmi, Bluetooth };
+
+// "speaker", "headphones", "hdmi", "a2dp": the key suffix and the log's name.
+const char* volumeOutputName(VolumeOutput out);
+// The output that plays now: the card the session published (sys.thimsy.audio.card) and the jack.
+// The Bluetooth card is Bluetooth; the HDMI card (when it is not the built-in one) HDMI; else the
+// headphones while headphones is "1", the speaker otherwise.
+VolumeOutput volumeOutputFor(std::string_view card, const AudioCards& cards, std::string_view headphones);
+// Android's property_get_bool: "1", "y", "yes", "on", "true" are true; "0", "n", "no", "off", "false"
+// false; anything else (unset included) def.
+bool androidBool(std::string_view value, bool def);
+// The key a level is kept in: the shared one, or the output's own while Multi-Volume is on.
+std::string volumeKeyFor(VolumeOutput out, bool multiVolume);
+// A level from the output's key, else the shared key, else fallback: 0 to 100, digits only.
+int volumeLevelFrom(std::string_view own, std::string_view shared, int fallback);
+
+// The mixer an output's level goes to: amixer's device arguments and the control.
+struct VolumeMixer {
+    std::vector<std::string> device;   // {"-c", "<card>"} or {"-D", "<ctl device>"}
+    std::string control;
+};
+VolumeMixer volumeMixerFor(VolumeOutput out, const AudioCards& cards, const std::string& builtinControl);
+// amixer -q <device> sset <control> <level>%
+std::vector<std::string> amixerArgv(const std::string& amixer, const VolumeMixer& mixer, int level);
 
 }  // namespace session
 }  // namespace thimsy

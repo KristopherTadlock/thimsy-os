@@ -1346,6 +1346,68 @@ class JackSense(SessionCase):
         self.assertIsNone(self.proc.poll())
 
 
+class MultiVolume(PersistKeys, SessionCase):
+    """AUDIO-BT's Multi-Volume (core/AudioRoute.h; DECISIONS.md CU-AUDIO-BT): while
+    persist.gammaos.audio.multivolume is on, the speaker and the headphones keep a level each
+    (persist.thimsy.audio.volume.<output>), and a plug puts the other output's level on the mixer at
+    once. The shared level is where an output without its own starts."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.write("/storage/.config/thimsy/persist.props",
+                "persist.gammaos.audio.multivolume=true
+persist.thimsy.audio.volume=50
+")
+        r.write("/sys/class/extcon/extcon0/state", "HEADPHONE=0
+MICROPHONE=0
+")
+
+    def plug(self, on: bool) -> None:
+        self.r.write("/sys/class/extcon/extcon0/state", "HEADPHONE=%d
+MICROPHONE=0
+" % (1 if on else 0))
+        msg = "change@/devices/fake/extcon/extcon0
+ACTION=change
+SUBSYSTEM=extcon
+NAME=jack
+
+"
+        fd = os.open(self.r.p("/run/fake-hw/uevent"), os.O_WRONLY | os.O_NONBLOCK)
+        os.write(fd, msg.encode())
+        os.close(fd)
+        wait_for(lambda: self.prop("sys.thimsy.audio.headphones") == ("1" if on else "0"), what="the jack")
+
+    def test_each_output_keeps_its_level(self):
+        # Multi-Volume on: the Jack module publishes the jack.
+        wait_for(lambda: self.prop("sys.thimsy.audio.headphones") == "0", what="the jack at start")
+        self.keys("event1", "KEY_VOLUMEUP 1
+KEY_VOLUMEUP 0
+")
+        wait_for(lambda: self.ran("amixer"), what="amixer")
+        self.assertEqual(self.ran("amixer"), ["amixer -q -c 1 sset Master 55%"])
+        wait_for(lambda: self.persist().get("persist.thimsy.audio.volume.speaker") == "55", what="the speaker's level")
+        self.assertEqual(self.persist().get("persist.thimsy.audio.volume"), "50")   # left alone
+        # Headphones in: their own level, the shared one the first time, on the mixer at once.
+        self.plug(True)
+        wait_for(lambda: len(self.ran("amixer")) == 2, what="the headphones' level")
+        self.assertEqual(self.ran("amixer")[1], "amixer -q -c 1 sset Master 50%")
+        self.assertIn("volume: output speaker -> headphones, level from persist.thimsy.audio.volume.headphones",
+                      self.log())
+        self.keys("event1", "KEY_VOLUMEDOWN 1
+KEY_VOLUMEDOWN 0
+")
+        wait_for(lambda: len(self.ran("amixer")) == 3, what="a step on the headphones")
+        self.assertEqual(self.ran("amixer")[2], "amixer -q -c 1 sset Master 45%")
+        wait_for(lambda: self.persist().get("persist.thimsy.audio.volume.headphones") == "45",
+                 what="the headphones' level kept")
+        # Headphones out: the speaker's level again.
+        self.plug(False)
+        wait_for(lambda: len(self.ran("amixer")) == 4, what="the speaker's level back")
+        self.assertEqual(self.ran("amixer")[3], "amixer -q -c 1 sset Master 55%")
+        self.assertEqual(self.persist().get("persist.thimsy.audio.volume.speaker"), "55")
+        self.assertIsNone(self.proc.poll())
+
+
 class BluetoothAcrossASleep(SessionCase):
     """BtSleep (BT-AGENT): with Bluetooth on, the controller is powered off before the suspend and
     on after the wake; with the pairing agent running, the agent is asked instead
