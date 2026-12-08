@@ -817,6 +817,78 @@ class AudioOutput(SessionCase):
         self.assertEqual(self.ran("amixer"), ["amixer -q -c 1 sset Master 65%"])
 
 
+class Leds(SessionCase):
+    """The RGB stick LEDs (RGB-LED; modules/Leds.h, DECISIONS.md CU-RGB-LED): on a device whose
+    device.json has a multicolor leds block, the Leds module marks effects 1-5 offered, shows Solid
+    Colour from the keys Nano's RGB rows write, turns the LED controller's power node on and off,
+    goes dark while the screen is off and answers its verb."""
+
+    LEDS = {"backend": "multicolor", "power": "/sys/class/leds/rgb:kbd_backlight",
+            "zones": [{"name": "left", "nodes": ["/sys/class/leds/l"]},
+                      {"name": "right", "nodes": ["/sys/class/leds/r"]}]}
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        dj = json.loads(json.dumps(DEVICE_JSON))
+        dj["leds"] = cls.LEDS
+        r.write("/usr/share/thimsy/device.json", json.dumps(dj))
+        for node in ("l", "r"):
+            r.write("/sys/class/leds/%s/max_brightness" % node, "255\n")
+            r.write("/sys/class/leds/%s/multi_index" % node, "red green blue\n")
+            r.write("/sys/class/leds/%s/multi_intensity" % node, "0 0 0\n")
+            r.write("/sys/class/leds/%s/brightness" % node, "0\n")
+        r.write("/sys/class/leds/rgb:kbd_backlight/max_brightness", "1\n")
+        r.write("/sys/class/leds/rgb:kbd_backlight/brightness", "0\n")
+
+    def set_persist(self, values: dict) -> None:
+        # As libthimsy's store writes it: sorted key=value lines, replaced atomically. Keys already
+        # there (the module's own effect flags) are kept.
+        d = self.r.p("/storage/.config/thimsy")
+        kept = {}
+        for line in self.r.read("/storage/.config/thimsy/persist.props").splitlines():
+            if "=" in line:
+                k, v = line.split("=", 1)
+                kept[k] = v
+        kept.update(values)
+        tmp = os.path.join(d, ".persist.props.test")
+        with open(tmp, "w") as f:
+            f.write("".join("%s=%s\n" % (k, kept[k]) for k in sorted(kept)))
+        os.chmod(tmp, 0o600)
+        os.rename(tmp, os.path.join(d, "persist.props"))
+
+    def node(self, rel: str) -> str:
+        return self.r.read("/sys/class/leds/" + rel).strip()
+
+    def test_solid_colour_power_and_the_screen(self):
+        wait_for(lambda: "Leds: 2 LEDs in 2 zone(s), multicolor" in self.log(), what="the Leds module")
+        wait_for(lambda: "persist.gammaos.rgb.effect5.supported=1" in
+                 self.r.read("/storage/.config/thimsy/persist.props"), what="the effect flags")
+        # Follow Screen (the unset effect) with no sampler yet: dark.
+        self.assertEqual(self.node("l/brightness"), "0")
+        # Effect > Solid Colour and LED Colour, as Nano's rows write them.
+        self.set_persist({"persist.gammaos.rgb.effect": "none", "persist.gammaos.primary.rgb_hex_custom": "#FF0000",
+                          "persist.gammaos.rgb.scale_with_brightness": "0", "persist.gammaos.rgb.fade.enable": "0"})
+        wait_for(lambda: self.node("l/multi_intensity") == "255 0 0", what="red on the left LED")
+        self.assertEqual(self.node("r/multi_intensity"), "255 0 0")
+        self.assertEqual(self.node("l/brightness"), "255")
+        self.assertEqual(self.node("rgb:kbd_backlight/brightness"), "1")
+        # The screen off (a sleep or a doze tells Nano so): dark, and the controller's power off.
+        self.set_prop("sys.thimsy.power.state", "sleeping")
+        wait_for(lambda: self.node("l/brightness") == "0", what="dark while the screen is off")
+        wait_for(lambda: self.node("rgb:kbd_backlight/brightness") == "0", what="the power node off")
+        self.set_prop("sys.thimsy.power.state", "awake")
+        wait_for(lambda: self.node("l/brightness") == "255", what="lit again")
+        # Effect > Off.
+        self.set_persist({"persist.gammargb.control": "off", "persist.gammaos.rgb.enable": "0"})
+        wait_for(lambda: self.node("r/brightness") == "0", what="Effect Off")
+        # The verb.
+        self.set_prop("sys.thimsy.session.request", "1:leds:refresh")
+        wait_for(lambda: self.prop("sys.thimsy.session.done") == "1:ok", what="leds:refresh answered")
+        self.set_prop("sys.thimsy.session.request", "2:leds:dance")
+        wait_for(lambda: self.prop("sys.thimsy.session.done").startswith("2:error:"), what="a bad leds verb")
+        self.assertIsNone(self.proc.poll())
+
+
 class ModuleRegistry(SessionCase):
     """The session's module registry (core/Module.h, session.md "Modules") with the modules this
     build has. Unclaimed verbs keep the built-in errors, uevents of subsystems nobody declared are
