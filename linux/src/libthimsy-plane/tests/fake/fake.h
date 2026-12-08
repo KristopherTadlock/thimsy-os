@@ -67,6 +67,34 @@ int fk_log_lines(void);
 int fk_handles_open(void); /* GEM handles made (dumb, prime import, GETFB2) and not yet closed */
 int fk_fbs_live(void);     /* framebuffers added and not removed */
 
+/* ---- Connectors and the CRTCs' own properties (PLANE-DISPLAY) ---------------------------------- */
+
+/* A connector (type: DRM_MODE_CONNECTOR_*), listed by drmModeGetResources in the order added. */
+void fk_add_connector(uint32_t id, uint32_t type, uint32_t type_id, int connected);
+/* A mode the connector lists: w x h at vrefresh, with CEA-like blanking; preferred marks it. */
+void fk_add_connector_mode(uint32_t id, uint32_t w, uint32_t h, uint32_t vrefresh, int preferred);
+void fk_set_connector_connected(uint32_t id, int connected);
+/* drmModeGetConnector calls (each a forced probe on a real kernel); drmModeGetConnectorCurrent
+ * is not counted. */
+int fk_connector_probes(void);
+
+/* The CRTC has CTM, GAMMA_LUT and GAMMA_LUT_SIZE (gamma_size; 0 lists no GAMMA_LUT_SIZE). Every
+ * CRTC has MODE_ID and ACTIVE for atomic clients. A GAMMA_LUT of another length than gamma_size
+ * is refused, as vop2 refuses it; a MODE_ID that changes the mode without ALLOW_MODESET too. */
+void fk_crtc_colour(uint32_t crtc_id, uint32_t gamma_size);
+int fk_crtc_ctm(uint32_t crtc_id, uint64_t m[9]);           /* 1 when a CTM is set */
+int fk_crtc_gamma(uint32_t crtc_id, uint16_t* rgb, int cap); /* entries set (r, g, b each), 0 none */
+uint32_t fk_crtc_vrefresh(uint32_t crtc_id);
+int fk_blobs_live(void); /* blobs made by drmModeCreatePropertyBlob and not destroyed */
+
+#define FK_PROP_CTM 300u
+#define FK_PROP_GAMMA_LUT 301u
+#define FK_PROP_GAMMA_LUT_SIZE 302u
+#define FK_PROP_MODE_ID 303u
+#define FK_PROP_ACTIVE 304u
+#define FK_PROP_FB_ID 1u   /* a plane's */
+#define FK_PROP_CRTC_ID 2u /* a plane's */
+
 /* ---- GBM -------------------------------------------------------------------------------------- */
 
 int fk_gbm_live_bos(void);

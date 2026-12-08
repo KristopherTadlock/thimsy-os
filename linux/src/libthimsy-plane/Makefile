@@ -6,11 +6,13 @@
 #   make            libthimsy-plane.so (needs libdrm, gbm, EGL and GLES headers and libraries)
 #   make check      the core's tests with AddressSanitizer and UBSan (no libdrm or GL needed):
 #                   core_test (framebuffers, the shader's decisions) and menu_test (overlay.sock's
-#                   lines, the plane picker, the menu's state machine on an injected clock)
+#                   lines, the plane picker with the docked ARC, the menu's state machine on an
+#                   injected clock)
 #   make check-shell  the hook itself against the fake libdrm, GBM, EGL and GLES of tests/fake/
 #                   (needs only their headers): the menu's paths, the gate, the watchdog, the video
-#                   reinit with a shader on. UBSan only: AddressSanitizer would itself call the
-#                   hook's dlsym before the process is set up
+#                   reinit with a shader on, and the display extras (the output filter, the colour,
+#                   Refresh Rate Lock, the docked menu plane, the target line). UBSan only:
+#                   AddressSanitizer would itself call the hook's dlsym before the process is set up
 #   make clean
 #
 # The hook is C11 with no libstdc++ (overlay.md 10): it is loaded into arbitrary games. It links

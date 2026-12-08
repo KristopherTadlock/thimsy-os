@@ -512,7 +512,9 @@ static void pre_probe(void) {
          * else one that takes only AFBC (VOP2's Cluster0). */
         int lin = -1, afbc = -1;
         for (i = 0; i < n; i++) {
-            if (!(info[i].possible_crtcs & (1u << MK->crtc_index)) || info[i].game_uses) continue;
+            if (!(info[i].possible_crtcs & (1u << MK->crtc_index)) || info[i].game_uses ||
+                tp_plane_busy_elsewhere(&info[i], tp_g.crtc_id))
+                continue;
             if (info[i].argb_linear && lin < 0) lin = i;
             if (!info[i].argb_linear && info[i].argb_afbc && afbc < 0) afbc = i;
         }

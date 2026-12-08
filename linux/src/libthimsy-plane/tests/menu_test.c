@@ -2,7 +2,7 @@
  * Copyright (c) 2026 Thimsy OS contributors
  *
  * libthimsy-plane's menu core tests (make check; docs/linux/overlay.md 11, phase O2): overlay.sock's
- * lines, the plane picker against each family's planes (4.3), and the menu's state machine on an
+ * lines, the plane picker against each family's planes (4.3, the docked ARC with PLANE-DISPLAY), and the menu's state machine on an
  * injected clock: the path picker and its demotion, the release bookkeeping, `shown` and `hidden`,
  * the gate, the solo-commit timer, path (d)'s put-back before the gate lifts (and its time limit),
  * the mode set, path (c), and the heartbeat watchdog. No libdrm, EGL or GL.
@@ -218,6 +218,40 @@ static void test_planes(void) {
     CHECK(k.kind == TP_PICK_NONE, "another CRTC's plane");
     tp_plane_pick_menu(pl, 2, 40, 60, NULL, &k);
     CHECK(k.kind == TP_PICK_NONE && k.menu < 0, "no CRTC");
+}
+
+/* The ARC docked (PLANE-DISPLAY, overlay.md 4.3): the game on VP0 (HDMI, index 0), whose primary
+ * is Smart0; the panel's VP1 off. Cluster0 serves VP0 then, and never while VP1 shows it. */
+static void test_planes_docked(void) {
+    tp_plane_info pl[3];
+    tp_plane_pick k;
+    pl[0] = plane(31, TP_PLANE_PRIMARY, 1u << 0); /* Smart0 */
+    zpos(&pl[0], 0, 0, 3, 0);
+    pl[0].crtc_id = 70;
+    pl[1] = plane(41, TP_PLANE_PRIMARY, 1u << 1); /* Esmart0, VP1's, off */
+    zpos(&pl[1], 0, 0, 3, 1);
+    pl[2] = plane(51, TP_PLANE_OVERLAY, 3u); /* Cluster0 */
+    zpos(&pl[2], 0, 0, 3, 3);
+    afbc_only(&pl[2]);
+    pl[2].has_blend = pl[2].blend_premult_ok = 1;
+    pl[2].blend_premult = 1;
+    tp_plane_pick_menu(pl, 3, 0, 70, "rockchip", &k);
+    CHECK(k.kind == TP_PICK_PLANE && k.menu == 2 && k.primary == 0 && k.game == 0 && k.nano_allocates,
+          "docked: Cluster0 over Smart0 on VP0 (%s)", k.reason);
+    CHECK(k.set_zpos && k.zpos == 3 && k.set_game_zpos && k.game_zpos == 0, "docked: zpos on both");
+    CHECK(!tp_plane_busy_elsewhere(&pl[2], 70), "a plane on no CRTC is free");
+
+    /* Cluster0 still on VP1 (the panel lit beside the TV): not the menu's. */
+    pl[2].crtc_id = 80;
+    pl[2].fb_id = 300;
+    CHECK(tp_plane_busy_elsewhere(&pl[2], 70) && !tp_plane_busy_elsewhere(&pl[2], 80), "busy on the other CRTC only");
+    tp_plane_pick_menu(pl, 3, 0, 70, "rockchip", &k);
+    CHECK(k.kind == TP_PICK_NONE && k.menu < 0 && k.primary == 0, "VP1's Cluster0 is never taken (%s)", k.reason);
+
+    /* The menu's own plane on the game's CRTC (a re-pick while it is up) is still a candidate. */
+    pl[2].crtc_id = 70;
+    tp_plane_pick_menu(pl, 3, 0, 70, "rockchip", &k);
+    CHECK(k.kind == TP_PICK_PLANE && k.menu == 2, "on the game's own CRTC it stays the menu's");
 }
 
 /* An IN_FORMATS blob: XR24 and AR24, linear for both, one AFBC modifier for AR24 only. */
@@ -684,6 +718,7 @@ static void test_display_gone(void) {
 int main(void) {
     test_proto();
     test_planes();
+    test_planes_docked();
     test_in_formats();
     test_pick_path();
     test_hidden_and_path_a();

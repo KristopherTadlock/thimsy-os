@@ -9,6 +9,11 @@
  * (retrying once a second while the overlay is absent), reads the overlay's lines, makes the
  * menu's solo commits and runs the heartbeat watchdog. While the menu is hidden and the overlay
  * connected it sleeps in poll() with no timeout of its own.
+ *
+ * For the display extras (PLANE-DISPLAY) it also watches the colour file Nano's Linux Display
+ * writes (/run/thimsy/colour) and has it applied again on the game's CRTC when it changes, and it
+ * sends the `target` line when a custom preset's resolved target changes. Both happen on a file
+ * change, never per frame.
  */
 #define _GNU_SOURCE
 
@@ -64,6 +69,24 @@ int tp_shade_on_fast(void) { return __atomic_load_n(&s_shade_on, __ATOMIC_ACQUIR
 
 /* ---- Settings --------------------------------------------------------------------------------- */
 
+/* `target <surface|composition>` for sys.gammaos.shader.custom.target_now (PLANE-DISPLAY): sent
+ * while a custom type is chosen, and only when it changes. Android's gammaCustomTarget() publishes
+ * the resolved target the same way: the menu's Apply To, else the preset's own. The hook does not
+ * read a bundle's own target yet (SHADE-CHAIN brings gs_target_resolve_own with the bundle's
+ * target), so until then it resolves as libthimsy-shade's grid.c draws: the menu's choice, else
+ * surface (W37-shade-1). Called on the watch thread, and once at the start before it runs. */
+static void publish_target(const ts_settings* st) {
+    static char last[16];
+    gs_target_resolved t;
+    const char* name;
+    if (!gs_type_is_custom(st->type)) return;
+    t = gs_target_resolve(st->custom_target, GS_TARGET_PRESET, GS_TARGET_PRESET);
+    name = gs_target_name(t.target);
+    if (name[0] == '\0' || strcmp(name, last) == 0) return;
+    snprintf(last, sizeof(last), "%s", name);
+    tp_overlay_send_target(name);
+}
+
 /* Reads the store and the parameter file, and publishes them if anything changed. */
 static void load_settings(const char* persist_file, const char* run_dir) {
     static ts_store fresh; /* the watch thread's only; large, so not on its stack */
@@ -95,6 +118,7 @@ static void load_settings(const char* persist_file, const char* run_dir) {
     pthread_mutex_unlock(&tp_g.settings_lock);
     ts_settings_read(&fresh, &st);
     __atomic_store_n(&s_shade_on, tp_shade_wanted(&st, &why), __ATOMIC_RELEASE);
+    publish_target(&st);
 }
 
 /* ---- The thread ------------------------------------------------------------------------------- */
@@ -115,11 +139,16 @@ static int add_watch_dir(int ifd, const char* path_of_file_or_dir, int is_file) 
 
 /* The watches and the names under them the runner reads. Every other sys.* key, the store's temp
  * files and the rest of GammaShader/ are written often and change nothing here, so their events
- * do not re-read persist.props. */
+ * do not re-read persist.props. The colour file's folder (/run/thimsy) is watched for that one
+ * name; two watches on one folder share a descriptor, so each name is checked on its own. */
 typedef struct {
-    int persist, run, shader; /* watch descriptors; -1 when not watched */
-    const char* persist_base; /* persist.props' file name */
+    int persist, run, shader, colour; /* watch descriptors; -1 when not watched */
+    const char* persist_base;         /* persist.props' file name */
+    const char* colour_base;          /* the colour file's name */
 } watches;
+
+#define W_SETTINGS 1 /* persist.props, a sys.* key the runner reads, or .shader_params */
+#define W_COLOUR 2   /* the colour file */
 
 static int sys_key_read(const char* name) {
     int i;
@@ -128,15 +157,26 @@ static int sys_key_read(const char* name) {
     return 0;
 }
 
+/* W_SETTINGS, W_COLOUR or both for one event; 0 when it names nothing the hook reads. */
 static int event_matters(const watches* w, const struct inotify_event* ev) {
-    if (ev->mask & (IN_Q_OVERFLOW | IN_IGNORED)) return 1; /* events lost, or a folder went: re-read */
-    if (ev->len == 0 || ev->name[0] == '\0') return 1;    /* the folder itself changed */
-    return (ev->wd == w->persist && strcmp(ev->name, w->persist_base) == 0) ||
-           (ev->wd == w->run && sys_key_read(ev->name)) ||
-           (ev->wd == w->shader && strcmp(ev->name, ".shader_params") == 0);
+    int what = 0;
+    /* Events lost, or a folder went: read everything again (the colour is applied again only if
+     * its text changed). */
+    if (ev->mask & (IN_Q_OVERFLOW | IN_IGNORED)) return W_SETTINGS | W_COLOUR;
+    if (ev->len == 0 || ev->name[0] == '\0') { /* the folder itself changed */
+        if (ev->wd == w->persist || ev->wd == w->run || ev->wd == w->shader) what |= W_SETTINGS;
+        if (ev->wd == w->colour) what |= W_COLOUR;
+        return what;
+    }
+    if ((ev->wd == w->persist && strcmp(ev->name, w->persist_base) == 0) ||
+        (ev->wd == w->run && sys_key_read(ev->name)) ||
+        (ev->wd == w->shader && strcmp(ev->name, ".shader_params") == 0))
+        what |= W_SETTINGS;
+    if (ev->wd == w->colour && strcmp(ev->name, w->colour_base) == 0) what |= W_COLOUR;
+    return what;
 }
 
-/* Drains the inotify queue; 1 when an event names a file the runner reads. */
+/* Drains the inotify queue; W_SETTINGS and W_COLOUR for what its events name. */
 static int drain_events(int ifd, const watches* w) {
     char buf[4096] __attribute__((aligned(__alignof__(struct inotify_event))));
     ssize_t n;
@@ -169,16 +209,21 @@ static void* thread_main(void* arg) {
     int pending_reshade = 0; /* settings not yet on screen that a re-shade may still have to show */
     int64_t menu_next = 0;   /* when the menu's watchdog or solo commit is next due; 0: never */
     watches w;
+    const char* colour_file = tp_colour_path();
     (void)arg;
     ts_store_roots(NULL, &persist_file, &run_dir);
     slash = strrchr(persist_file, '/');
     w.persist_base = slash ? slash + 1 : persist_file;
-    w.persist = w.run = w.shader = -1;
+    slash = strrchr(colour_file, '/');
+    w.colour_base = slash ? slash + 1 : colour_file;
+    w.persist = w.run = w.shader = w.colour = -1;
     ifd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
     if (ifd >= 0) {
         w.persist = add_watch_dir(ifd, persist_file, 1);
         w.run = add_watch_dir(ifd, run_dir, 0);
         w.shader = add_watch_dir(ifd, TS_SHADER_DIR, 0);
+        w.colour = add_watch_dir(ifd, colour_file, 1);
+        if (w.colour < 0) tp_log("cannot watch %s: a colour change during the game waits for its next mode set", colour_file);
     }
     for (;;) {
         struct pollfd pfd[3];
@@ -210,7 +255,15 @@ static void* thread_main(void* arg) {
         if (tp_g.attached && ofd < 0 && !tp_menu_live()) wake_by(&timeout_ms, tp_overlay_next_try(), now);
         n = poll(pfd, (nfds_t)npfd, timeout_ms);
         if (n < 0 && errno != EINTR) break;
-        if (n > 0 && (pfd[0].revents & POLLIN) && drain_events(ifd, &w)) load_settings(persist_file, run_dir);
+        if (n > 0 && (pfd[0].revents & POLLIN)) {
+            const int what = drain_events(ifd, &w);
+            if (what & W_SETTINGS) load_settings(persist_file, run_dir);
+            if (what & W_COLOUR) { /* Night Light, calibration or DC dimming changed during the game */
+                pthread_mutex_lock(&tp_g.lock);
+                tp_colour_changed_locked();
+                pthread_mutex_unlock(&tp_g.lock);
+            }
+        }
         if (ifd >= 0 && w.shader < 0) { /* GammaShader/ may be made after the game starts */
             w.shader = add_watch_dir(ifd, TS_SHADER_DIR, 0);
             if (w.shader >= 0) load_settings(persist_file, run_dir); /* its .shader_params may be there already */

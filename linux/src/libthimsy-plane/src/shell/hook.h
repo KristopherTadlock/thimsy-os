@@ -55,6 +55,10 @@ typedef struct {
     EGLBoolean (*eglSwapBuffers)(EGLDisplay, EGLSurface);
     EGLBoolean (*eglTerminate)(EGLDisplay);
     void* (*dlsym)(void*, const char*);
+    /* The output filter's queries (PLANE-DISPLAY, interpose.c). */
+    drmModeResPtr (*drmModeGetResources)(int);
+    drmModeConnectorPtr (*drmModeGetConnector)(int, uint32_t);
+    drmModeConnectorPtr (*drmModeGetConnectorCurrent)(int, uint32_t);
 } tp_real_fns;
 
 extern tp_real_fns tp_real;
@@ -324,6 +328,12 @@ void tp_overlay_send(const char* line);
  * Returns 1 when sent. */
 int tp_overlay_send_fds(const char* line, const int* fds, int n);
 
+/* `grid <state>` (the pixel grid's locks, pg_format_state's text, while crop.debug is on) and
+ * `target <surface|composition>` (a custom preset's resolved target): core/menu_proto.h's lines,
+ * kept and sent again after every connect like `shader`. Any thread; never blocks. */
+void tp_overlay_send_grid(const char* state);
+void tp_overlay_send_target(const char* target);
+
 /* THIMSY_OVERLAY_SOCK is set: this game has an overlay to connect to. */
 int tp_overlay_wanted(void);
 
@@ -396,6 +406,17 @@ void tp_menu_teardown_locked(const char* why);
 
 /* Sends the core's queued events as lines, and acts on the gate and the linear set. */
 void tp_menu_drain_locked(void);
+
+/* ---- The display extras (PLANE-DISPLAY: interpose.c; overlay.md 2A.2, DECISIONS.md CU-PLANE-DISPLAY) -- */
+
+/* The colour file Nano's Linux Display writes for the hook (THIMSY_COLOUR_FILE, else
+ * /run/thimsy/colour): the CTM and GAMMA_LUT the game's CRTC is given at its first mode set. The
+ * hook's thread watches its folder. */
+const char* tp_colour_path(void);
+
+/* The hook's thread, tp_g.lock held: the colour file changed. After the game's first mode set it
+ * is applied again on that CRTC (a blocking property set, once per change); before it, nothing. */
+void tp_colour_changed_locked(void);
 
 /* ---- Path (c) (menu_quad.c) -------------------------------------------------------------------- */
 

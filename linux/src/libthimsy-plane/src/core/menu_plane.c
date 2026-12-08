@@ -122,6 +122,7 @@ void tp_plane_pick_menu(const tp_plane_info* planes, int n, int crtc_index, uint
         int score;
         uint64_t z = 0;
         if (!(p->possible_crtcs & bit) || i == out->game || p->game_uses) continue;
+        if (tp_plane_busy_elsewhere(p, crtc_id)) continue; /* another CRTC shows it (4.3, docked) */
         if (!p->argb_linear && !p->argb_afbc) continue;
         if (p->type == TP_PLANE_CURSOR) {
             /* Path (b): only on a CRTC with a fixed order, where the cursor is on top. */
