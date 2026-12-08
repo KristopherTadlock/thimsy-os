@@ -95,28 +95,65 @@ std::unique_ptr<TapServer> TapServer::create(const std::string& path, std::strin
 
 TapServer::~TapServer() {
     for (int c : clients_) close(c);
+    for (int c : gone_) close(c);
     if (listenFd_ >= 0) {
         close(listenFd_);
         unlink(path_.c_str());
     }
 }
 
-void TapServer::acceptClients() {
+std::vector<int> TapServer::acceptClients() {
+    std::vector<int> added;
     for (;;) {
         int c = accept4(listenFd_, nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC);
         if (c < 0) {
             if (errno == EINTR) continue;
-            return;
+            return added;
         }
         clients_.push_back(c);
+        added.push_back(c);
     }
+}
+
+bool TapServer::readRequests(int client, std::vector<std::string>* out) {
+    char buf[128];
+    for (;;) {
+        // One packet per request; a longer one is cut (MSG_TRUNC) and refused by its text.
+        ssize_t n = recv(client, buf, sizeof buf, MSG_DONTWAIT);
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return true;
+        if (n <= 0) return false;  // 0: the client closed; an error: the connection failed
+        out->push_back(std::string(buf, static_cast<size_t>(n)));
+    }
+}
+
+void TapServer::dropClient(int client) {
+    for (std::vector<int>* list : {&clients_, &gone_}) {
+        for (size_t i = 0; i < list->size(); ++i) {
+            if ((*list)[i] != client) continue;
+            close(client);
+            list->erase(list->begin() + static_cast<long>(i));
+            return;
+        }
+    }
+}
+
+std::vector<int> TapServer::takeGone() {
+    // Closed only now, after the caller learns of them: an fd closed earlier could be given to a
+    // new client in the same loop turn and be taken for the one that went.
+    std::vector<int> g;
+    g.swap(gone_);
+    for (int c : g) close(c);
+    return g;
 }
 
 void TapServer::sendPacket(const std::vector<TapRecord>& batch) {
     for (size_t i = 0; i < clients_.size();) {
         ssize_t n = ::send(clients_[i], batch.data(), batch.size() * sizeof(TapRecord), MSG_DONTWAIT | MSG_NOSIGNAL);
         if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
-            close(clients_[i]);
+            // Gone: no longer sent to; takeGone tells the daemon, which gives its lease back
+            // (core/Router.h's tapGone), and closes it then.
+            gone_.push_back(clients_[i]);
             clients_.erase(clients_.begin() + static_cast<long>(i));
             continue;
         }
@@ -141,6 +178,45 @@ void TapServer::sendSummon(int player, int which, int32_t seq) {
     sendPacket({TapRecord{kTapPadRecord, static_cast<uint16_t>(player), 0},
                 TapRecord{kTapSummonRecord, static_cast<uint16_t>(which), seq},
                 TapRecord{EV_SYN, SYN_REPORT, 0}});
+}
+
+bool sendStageVerb(const std::string& path, const std::string& verb, std::string* answer, std::string* err) {
+    struct sockaddr_un addr;
+    memset(&addr, 0, sizeof addr);
+    addr.sun_family = AF_UNIX;
+    if (path.empty() || path.size() >= sizeof addr.sun_path) {
+        if (err) *err = path + ": no usable path";
+        return false;
+    }
+    memcpy(addr.sun_path, path.c_str(), path.size());
+    // Non-blocking: padd's loop never waits on the stage (a full backlog is an error here).
+    int fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    if (fd < 0) {
+        if (err) *err = std::string("socket: ") + strerror(errno);
+        return false;
+    }
+    if (connect(fd, reinterpret_cast<struct sockaddr*>(&addr), sizeof addr) != 0) {
+        if (err) *err = path + ": " + strerror(errno);
+        close(fd);
+        return false;
+    }
+    ssize_t n;
+    do {
+        n = ::send(fd, verb.data(), verb.size(), MSG_NOSIGNAL);
+    } while (n < 0 && errno == EINTR);
+    if (n != static_cast<ssize_t>(verb.size())) {
+        if (err) *err = std::string("send: ") + (n < 0 ? strerror(errno) : "short");
+        close(fd);
+        return false;
+    }
+    if (answer) {
+        // The stage answers each verb at once; what is already there is kept, nothing is waited for.
+        char buf[256];
+        n = recv(fd, buf, sizeof buf, MSG_DONTWAIT);
+        answer->assign(n > 0 ? std::string(buf, static_cast<size_t>(n)) : std::string());
+    }
+    close(fd);
+    return true;
 }
 
 }  // namespace padd

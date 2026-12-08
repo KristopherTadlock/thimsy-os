@@ -21,6 +21,9 @@
 //                                       late=1: not there at start, it comes with a plug line
 //   set KEY=VALUE                       a store value before the daemon starts (Merge Controllers
 //                                       off: set persist.gammaos.gamepad.merge_external=0)
+//   profiles DIR                        the hotkey profiles' folder (relative to the trace's
+//                                       directory), read at each launch as the daemon reads its two
+//                                       folders; none: the router's built-in fallback profile
 //   caps LABEL keys CODE...             its EV_KEY codes
 //   caps LABEL abs CODE MIN MAX [FUZZ FLAT]
 //   caps LABEL ff FF_RUMBLE
@@ -28,7 +31,11 @@
 //   leds LABEL [NAME...]                the LED class names in the leds/ directory the daemon finds
 //                                       above the node (as the kernel names them; none: an empty list)
 //   <ms> LABEL TYPE CODE VALUE          an event from a node (names or numbers)
-//   <ms> intercept 1|0                  sys.thimsy.padd.intercept "1" or "" in the store
+//   <ms> intercept 1|0                  tap client 0 asks for an intercept lease, or gives its own
+//                                       back ("intercept on", "intercept off" on its connection)
+//   <ms> tap N connect|close            tap client N connects, or its connection closes (its lease
+//                                       goes with it)
+//   <ms> tap N WORDS...                 a request on client N's connection ("key 60", "intercept on")
 //   <ms> swap 1|0                       ABXY Swap (persist.gammaos.gamepad.abxy_swap) in the store
 //   <ms> game 1|0                       a game's stage runs (sys.thimsy.stage.pid set or cleared)
 //   <ms> set KEY=VALUE                  any store key (persist.gammaos.hotkeys.*, ...); VALUE may be empty
@@ -70,10 +77,19 @@
 //                                       (no event node in a replay: "-"); a write to a watched key
 //                                       applies the settings again once the statement is done
 //   <ms> tap summon S player N seq Q    the tap's summon record
+//   <ms> stage VERB                     a stage.sock verb (close, close now, ra CMD, overlay-reset);
+//                                       taken while sys.thimsy.stage.pid is set
+//   <ms> route WHAT                     what the hotkey router did, or why it did nothing
+//   <ms> tap N WORDS...                 the trace's tap statement, echoed
 //   <ms> vib TARGET on strong=S weak=W for=MS | <ms> vib TARGET off
 //                                       TARGET: the rumble source's id (the built-in motor; "-"
 //                                       without one), merged:LABEL, direct:NAME or none
 //   <ms> intercept on|off | <ms> swap on|off | <ms> game on|off | <ms> assign LABEL -> p<N>
+//                                       (intercept's mirror key, sys.thimsy.padd.intercept, shows as
+//                                       its set line when the leases change it)
+// The replay prints Thimsy Keys' setup only for device.json's KEY_* buttons; the daemon's Thimsy Keys
+// also declares every key the router can send (io/UinputSink.h's thimsyKeysSetup), which io_test
+// checks, so the goldens stay short.
 #pragma once
 
 #include <iosfwd>

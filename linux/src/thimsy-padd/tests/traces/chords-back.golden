@@ -23,7 +23,8 @@ set sys.thimsy.padd.player.1="- 5448:0001 Thimsy Gamepad"
 400 pad EV_KEY KEY_BACK 0
 400 pad EV_SYN SYN_REPORT 0
 1500 chord quit player 1
-1500 set sys.thimsy.session.request="quit-game"
+1500 route quit fallback: exit
+1500 stage close
 2100 pad EV_MSC MSC_SERIAL 2
 2100 pad EV_KEY BTN_SOUTH 1
 2100 pad EV_SYN SYN_REPORT 0
@@ -33,6 +34,7 @@ set sys.thimsy.padd.player.1="- 5448:0001 Thimsy Gamepad"
 3000 set sys.thimsy.padd.fn="1"
 3300 set sys.thimsy.padd.fn="0"
 4000 intercept on
+4000 set sys.thimsy.padd.intercept="1"
 4100 tap EV_KEY KEY_BACK 1
 4100 tap EV_SYN SYN_REPORT 0
 4200 tap EV_KEY KEY_BACK 0
@@ -40,6 +42,7 @@ set sys.thimsy.padd.player.1="- 5448:0001 Thimsy Gamepad"
 5000 tap EV_KEY KEY_BACK 1
 5000 tap EV_SYN SYN_REPORT 0
 15000 chord emergency player 1
-15000 set sys.thimsy.padd.intercept=""
 15000 tap EV_KEY KEY_BACK 0
 15000 tap EV_SYN SYN_REPORT 0
+15000 set sys.thimsy.padd.intercept="0"
+15000 stage overlay-reset

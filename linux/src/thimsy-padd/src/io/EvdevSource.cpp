@@ -19,6 +19,8 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <vector>
 
 #include "thimsy/atomic_file.h"
 
@@ -232,6 +234,52 @@ EvdevSource::~EvdevSource() {
 }
 
 bool EvdevSource::grab() { return ioctl(fd_, EVIOCGRAB, 1) == 0; }
+
+int EvdevSource::releaseHeld() {
+    unsigned long bits[longsFor(KEY_CNT)] = {};
+    if (ioctl(fd_, EVIOCGKEY(sizeof bits), bits) < 0) return 0;
+    std::vector<struct input_event> evs;
+    for (uint16_t k : caps_.keys) {
+        if (!testBit(bits, k)) continue;
+        struct input_event e;
+        memset(&e, 0, sizeof e);
+        e.type = EV_KEY;
+        e.code = k;
+        e.value = 0;
+        evs.push_back(e);
+    }
+    if (evs.empty()) return 0;
+    struct input_event syn;
+    memset(&syn, 0, sizeof syn);
+    syn.type = EV_SYN;
+    syn.code = SYN_REPORT;
+    evs.push_back(syn);
+    const char* p = reinterpret_cast<const char*>(evs.data());
+    size_t left = evs.size() * sizeof evs[0];
+    while (left > 0) {
+        ssize_t n = write(fd_, p, left);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) {
+            // A node opened read-only (EvdevSource::open's fallback) gives EBADF; a short write let
+            // only some go. Either way the game may still hold the keys: no count is claimed.
+            if (n == 0) errno = EIO;
+            return -1;
+        }
+        p += n;
+        left -= static_cast<size_t>(n);
+    }
+    return static_cast<int>(evs.size() - 1);
+}
+
+bool isKeyboardNode(const NodeClassInput& n) {
+    if (n.isVirtual || n.bus == BUS_VIRTUAL) return false;
+    if (n.phys.compare(0, std::strlen(kPhysPrefix), kPhysPrefix) == 0) return false;
+    if (!n.ev.count(EV_KEY)) return false;
+    for (uint16_t k = KEY_ESC; k <= KEY_S; ++k) {
+        if (!n.keys.count(k)) return false;
+    }
+    return true;
+}
 
 bool EvdevSource::hide() {
     if (hidden_) return true;

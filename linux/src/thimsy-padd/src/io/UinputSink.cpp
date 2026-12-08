@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cstdint>
 
+#include "core/HotkeyRouter.h"
 #include "core/Mirror.h"
 #include "core/PadClass.h"
 #include "core/PadSpec.h"
@@ -76,6 +77,13 @@ DeviceSetup keysSetup(const Layout& l) {
     s.version = kVersion;
     s.phys = std::string(kPhysPrefix) + "keys";
     s.keys = l.keysKeys;
+    return s;
+}
+
+DeviceSetup thimsyKeysSetup(const Layout& l) {
+    DeviceSetup s = keysSetup(l);
+    const std::set<uint16_t>& router = routerKeys();
+    s.keys.insert(router.begin(), router.end());
     return s;
 }
 

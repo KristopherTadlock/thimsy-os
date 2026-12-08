@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <string_view>
 #include <utility>
 
@@ -38,8 +39,6 @@ KeyHook Router::hookFor(int controller) {
 }
 
 bool Router::storeSwap() { return android::hkcombo::boolValue(host_->get(pp::kSwapKey), false); }
-
-bool Router::storeIntercept() { return host_->get(pp::kInterceptKey) == "1"; }
 
 // The device's own pad has L3 and R3 (the Hotkey Combo's rule): its layout without the room for a
 // merged pad, which declares them on every device.
@@ -251,7 +250,7 @@ void Router::startMirror(int id, int player) {
     p.core->setKeyHook(hookFor(player));
     std::vector<OutEvent> none;  // nothing is held yet: no output
     p.core->setSwap(storeSwap(), &none);
-    p.core->setIntercept(storeIntercept(), &none);
+    p.core->setIntercept(intercept_, &none);
     p.core->setXform(xformConfigFrom([this](const std::string& k) { return host_->get(k); }), &none);
     // What the pad holds now: a button held as it came here (from Thimsy Gamepad, an old number, or
     // the row pressed on this pad) is no press on its new mirror (adopt).
@@ -411,7 +410,8 @@ Router::RumbleTarget Router::rumbleTarget(const std::function<bool(const std::st
 
 void Router::applySettings(int64_t nowNs) {
     now_ = nowNs;
-    const bool on = storeIntercept();
+    // Intercept is the leases' (setIntercept), never the store's: its key is padd's own mirror.
+    const bool on = intercept_;
     const bool swap = storeSwap();
     const StoreGet get = [this](const std::string& k) { return host_->get(k); };
     const android::padxform::Config xform = xformConfigFrom(get);
@@ -422,10 +422,7 @@ void Router::applySettings(int64_t nowNs) {
     chords_.setGameRunning(!host_->get(pp::kStagePidKey).empty());
     chords_.setMenuShown(on);
     startSelect_.setEnabled(StartSelect::enabledValue(host_->get(pp::kStartSelectLedKey)));
-    if (on != intercept_) {
-        intercept_ = on;
-        host_->interceptChanged(on);
-    }
+    followGame();
     if (merger_) {
         std::vector<OutEvent> out;
         merger_->setIntercept(on, &out);
@@ -452,7 +449,135 @@ void Router::applySettings(int64_t nowNs) {
 void Router::tick(int64_t nowNs) {
     now_ = nowNs;
     chords_.tick(nowNs, &actions_);
+    hot_.tick(nowNs, &hotOut_);
     runActions();
+}
+
+int64_t Router::nextDeadlineNs() const {
+    const int64_t a = chords_.nextDeadlineNs();
+    const int64_t b = hot_.nextDeadlineNs();
+    if (a < 0) return b;
+    if (b < 0) return a;
+    return std::min(a, b);
+}
+
+// ---- the intercept lease and the tap's requests ----
+
+void Router::setIntercept(bool on) {
+    if (on == intercept_) return;
+    intercept_ = on;
+    host_->interceptChanged(on);
+    // Every held output let go and every axis centred, in one batch per device (Q4's pass rule: held
+    // buttons released within one frame); the inputs held now are suppressed until released.
+    if (merger_) {
+        std::vector<OutEvent> out;
+        merger_->setIntercept(on, &out);
+        if (!out.empty()) host_->padEvents(out);
+    }
+    for (auto& p : pads_) {
+        if (!p.second.core) continue;
+        std::vector<OutEvent> out;
+        p.second.core->setIntercept(on, &out);
+        if (!out.empty()) host_->mirrorEvents(p.second.player, out);
+    }
+    chords_.setMenuShown(on);
+    hot_.setHeld(on, asleep_, now_, &hotOut_);
+    // The menu took the pad (a summon or a lease request, the Power-hold raise among them): a
+    // key_hold key is let go, as Android lets one go whenever the Quick Menu opens (HOTKEYS.md "Held
+    // keys never get stuck"). The keys go out with the rest of hotOut_ (flushHotkeys).
+    if (on) hot_.menuOpened(now_, &hotOut_);
+    host_->set(pp::kInterceptKey, on ? "1" : "0");
+}
+
+void Router::tapConnected(int client, int64_t nowNs) {
+    now_ = nowNs;
+    tapClients_.insert(client);
+}
+
+void Router::tapGone(int client, int64_t nowNs) {
+    now_ = nowNs;
+    tapClients_.erase(client);
+    // A client that closes (the overlay crashed, or was killed by the stage's watchdog) gives its
+    // lease back at once; the last one turns intercept off in this call.
+    if (leases_.erase(client) > 0) setIntercept(!leases_.empty());
+    runActions();
+}
+
+bool Router::tapRequest(int client, const std::string& text, int64_t nowNs) {
+    now_ = nowNs;
+    tapClients_.insert(client);
+    std::string t = text;
+    while (!t.empty() && (t.back() == '\n' || t.back() == '\r' || t.back() == ' ' || t.back() == '\0')) t.pop_back();
+    const size_t keyLen = std::strlen(pp::kTapKeyRequest);
+    bool ok = true;
+    if (t == pp::kTapLeaseOn) {
+        leases_.insert(client);
+        setIntercept(true);
+    } else if (t == pp::kTapLeaseOff) {
+        leases_.erase(client);
+        setIntercept(!leases_.empty());
+    } else if (t.size() > keyLen && t.compare(0, keyLen, pp::kTapKeyRequest) == 0) {
+        // The overlay's key for the game (overlay.md 5.5): a tap on Thimsy Keys, intercept on or off.
+        char* end = nullptr;
+        const long code = std::strtol(t.c_str() + keyLen, &end, 10);
+        ok = end && *end == 0 && code > 0 && code <= KEY_MAX && hot_.tapKey(static_cast<uint16_t>(code), now_, &hotOut_);
+        host_->route(ok ? "tap asked for key " + std::to_string(code) + ", sent on Thimsy Keys"
+                        : "key request refused: \"" + t + "\"");
+    } else {
+        ok = false;
+    }
+    runActions();
+    return ok;
+}
+
+void Router::followGame() {
+    // The launch: the stage's pid, else (no stage) the game's (C-7a); a new value is another app.
+    const std::string stagePid = host_->get(pp::kStagePidKey);
+    const std::string gamePid = host_->get(pp::kGamePidKey);
+    const std::string launch = !stagePid.empty() ? "stage " + stagePid : !gamePid.empty() ? "game " + gamePid : "";
+    const std::string definition = launch.empty() ? std::string() : host_->get(pp::kGameDefinitionKey);
+    if (launch != hot_.launch() && !launch.empty()) {
+        // The profiles are read once per launch, never per frame or per key (a user's edit counts
+        // from the next launch).
+        HotkeyProfiles profiles;
+        if (!host_->hotkeyProfiles(host_->get(pp::kSafeModeKey) == "1", &profiles)) profiles = HotkeyProfiles();
+        hot_.setProfiles(std::move(profiles));
+    }
+    hot_.setGame(definition, launch, now_, &hotOut_);
+    hot_.setStage(!stagePid.empty());
+    asleep_ = host_->get(pp::kPowerStateKey) == "sleeping";
+    hot_.setHeld(intercept_, asleep_, now_, &hotOut_);
+}
+
+void Router::flushHotkeys() {
+    std::vector<HotkeyOut> outs;
+    outs.swap(hotOut_);
+    for (const HotkeyOut& o : outs) {
+        switch (o.kind) {
+            case HotkeyOut::Kind::Keys:
+                // Thimsy Keys (Dev::Keys): the game reads it itself; never the tap, never the menu.
+                host_->padEvents(o.keys);
+                break;
+            case HotkeyOut::Kind::Stage:
+                if (host_->stage(o.text)) break;
+                if (o.text == "close" || o.text == "close now") {
+                    // The stage's pid is set but its socket took nothing: the session still closes
+                    // the game (controls.md 6.3).
+                    host_->route(o.text + ": the stage did not answer, the session's quit-game instead");
+                    host_->set(pp::kSessionRequestKey, "quit-game");
+                } else {
+                    host_->route(o.text + ": the stage did not answer, not sent");
+                }
+                break;
+            case HotkeyOut::Kind::SessionQuit:
+                // No stage (a game the session started itself, C-7a): its quit-game.
+                host_->set(pp::kSessionRequestKey, "quit-game");
+                break;
+            case HotkeyOut::Kind::Note:
+                host_->route(o.text);
+                break;
+        }
+    }
 }
 
 std::string Router::padIdentity(int player) const {
@@ -480,6 +605,12 @@ void Router::runActions() {
         host_->chord(a, player);
         switch (a.kind) {
             case ChordAction::Kind::Summon:
+                // The menu opens: every tap client (the overlay) holds a lease, so intercept is on
+                // before the summon record goes out (overlay.md 4.4, Summon 1). With no client the
+                // game keeps its pad: nothing would give it back. The holds go in setIntercept; with
+                // no client the game still has its keys, and a running sequence goes on.
+                for (int c : tapClients_) leases_.insert(c);
+                if (!leases_.empty()) setIntercept(true);
                 // Android's keys, so the overlay's overlayPoll reads them unchanged (overlay.md 4.2).
                 if (a.summon == 3) host_->set(pp::kButtonMapDeviceKey, padIdentity(player).substr(0, 91));
                 host_->set(pp::kSummonKey, std::to_string(a.summon));
@@ -487,16 +618,22 @@ void Router::runActions() {
                 host_->summonTap(player, a.summon, ++summonSeq_);
                 break;
             case ChordAction::Kind::Hotkey:
-                // The router of overlay.md 5.2 is not built yet: the chord is kept from the game and
-                // reported (the host's chord()).
+                // The profile's action for the game that runs (overlay.md 5.2).
+                hot_.run(a.hotkey, now_, &hotOut_);
                 break;
             case ChordAction::Kind::Quit:
-                // Until the stage's close exists, the session's quit-game (controls.md 6.3).
-                host_->set(pp::kSessionRequestKey, "quit-game");
+                // The profile's quit: exit (the stage's close, with the session's quit-game as the
+                // fallback without a stage) for most, the emulator's own quit key then exit for some.
+                hot_.run("quit", now_, &hotOut_);
                 break;
             case ChordAction::Kind::Emergency:
-                // The 10 s hold: the pad goes back to the game whatever the menu does (overlay.md 5.3).
-                host_->set(pp::kInterceptKey, "");
+                // The 10 s hold: every lease dropped, so the pad goes back to the game whatever the
+                // menu does, and the stage resets the overlay as its watchdog would (overlay.md 5.3).
+                leases_.clear();
+                setIntercept(false);
+                if (!host_->get(pp::kStagePidKey).empty() && !host_->stage("overlay-reset")) {
+                    host_->route("overlay-reset: the stage did not answer");
+                }
                 break;
             case ChordAction::Kind::Shader:
                 // Function + Select: the global shader's switch, off the input thread on the device
@@ -516,22 +653,18 @@ void Router::runActions() {
                 // The function button's state, for the session's function + Volume (C-9b).
                 host_->set(pp::kFnKey, a.down ? "1" : "0");
                 break;
-            case ChordAction::Kind::Menu: {
-                // No Nano menu over this game: the request for its own menu (overlay.md 4.5), one past
-                // the last request's number.
-                const std::string last = host_->get(pp::kActionKey);
-                long seq = 0;
-                const size_t colon = last.find(':');
-                if (colon != std::string::npos) seq = std::strtol(last.substr(0, colon).c_str(), nullptr, 10);
-                host_->set(pp::kActionKey, std::to_string(seq + 1) + ":menu");
+            case ChordAction::Kind::Menu:
+                // No Nano menu over this game: the profile's own "menu" action (RetroArch's
+                // MENU_TOGGLE, DraStic's menu key; overlay.md 4.5), run here, not left as a request.
+                hot_.run("menu", now_, &hotOut_);
                 break;
-            }
         }
     }
+    flushHotkeys();
     // Start+Select LED: only a change is written, and nothing while the setting is off.
     std::string startSelect;
     if (startSelect_.take(&startSelect)) host_->set(pp::kStartSelectKey, startSelect);
-    host_->deadline(chords_.nextDeadlineNs());
+    host_->deadline(nextDeadlineNs());
 }
 
 void Router::publishPlayers(bool clear) {

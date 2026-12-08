@@ -1,0 +1,246 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Thimsy OS contributors
+//
+// The hotkey router (docs/linux/overlay.md 5.2; HOTKEYS.md "ThimsyHotkeyController", "Drivers" and
+// "Profiles"): what an action of the hotkey layer (core/Chords.h) does in the game that runs. Android's
+// ThimsyHotkeyController (patch :182424-182717) ported, the same profiles and the same drivers, with
+// Linux targets. Pure: the profiles, the game, the time and the actions come in; key events for
+// Thimsy Keys, stage.sock verbs and notes for the log go out. core/Router.h drives it and turns its
+// output into the host's calls; its timer is the hotkey layer's (Router::nextDeadlineNs).
+//
+// Profiles: one JSON file per emulator, HOTKEYS.md's format (mods/hotkeys/*.json), read with
+// libthimsy's json.h. The user's folder first, then the image's (a user file with a shipped id
+// replaces it; safe mode reads the image's only). The profile is picked by the running emulator
+// definition's id (sys.thimsy.game.definition, the session's), which is the profile's "id"; with no
+// such profile, the one whose "packages" is ["*"] (fallback.json); with none at all, a built-in one
+// with fallback.json's actions (quit: exit, the rest none). An action object may carry a "linux"
+// object, which replaces it on Linux (a Linux target for a profile both builds read).
+//
+// Drivers:
+//   key, key_toggle  a tap on Thimsy Keys: down at once, up kTapNs later (TAP_HOLD_MS). "mods"
+//                    (CTRL, SHIFT, ALT, META) go down before the key and up after it. The same key
+//                    tapped again within that time is let go first. Quit, or another app, lets a
+//                    tap go at once; otherwise the release always comes after kTapNs, the menu shown
+//                    or not.
+//   key_hold         down when toggled on, up when toggled off. Another hold starting, the menu
+//                    opening (a summon), quit, another app or the game ending, and the device going
+//                    to sleep let it go.
+//   key_sequence     taps each of "keys" in turn, "gap_ms" apart (press to press, default 150). A
+//                    key name not known sends nothing at all. Another action pressed while it runs
+//                    waits for it to end (quit and the menu action never wait). The menu, quit or
+//                    sleep holds back the keys still to come; they go kThawNs after the menu closes
+//                    or the device wakes (the stage resumes the game first), and a press of the same
+//                    action before then sends them at once. Another app or launch drops them.
+//   retroarch_cmd    "command" to RetroArch through the stage, which writes it to RetroArch's stdin
+//                    (stage.sock "ra <COMMAND>"); never the UDP port, which listens on every
+//                    interface. Without a stage: not sent, noted.
+//   exit             the stage's "close" (its ladder: QUIT or SIGTERM, then the kill). Without a stage
+//                    the session's quit-game.
+//   force_stop       the stage's "close now" (the game's cgroup killed at once). Without a stage the
+//                    session's quit-game.
+//   intent, none     nothing (an intent is Android's); noted.
+//   "then": "<driver>" with "timeout_ms": that driver runs once the time is up, if the same launch
+//                    still runs (Android: the app still in front).
+//
+// Linux has no foreground app list: "the app in front" is the launch (sys.thimsy.stage.pid, else
+// sys.thimsy.game.pid) and its definition; the menu over it is intercept; the screen off is the
+// device asleep (sys.thimsy.power.state).
+#pragma once
+
+#include <cstdint>
+#include <deque>
+#include <map>
+#include <set>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "core/Merger.h"
+#include "thimsy/json.h"
+
+namespace padd {
+
+// ---- key names ----
+
+// An Android KeyEvent name without KEYCODE_ (HOTKEYS.md "Key names": F2, SPACE, R, PAGE_UP) as the
+// Linux key code of the same keyboard key; -1 when not known.
+int keyCodeOfName(std::string_view name);
+// A modifier name of "mods" (CTRL, SHIFT, ALT, META) as the left modifier's code; -1 when not known.
+int modifierCodeOfName(std::string_view name);
+// Every code keyCodeOfName and modifierCodeOfName give: the keys Thimsy Keys always declares
+// (F1-F12, Page Up and Down, Space, the letters, Ctrl and Alt among them), so a profile's key, and an
+// overlay's key request, always has somewhere to go.
+const std::set<uint16_t>& routerKeys();
+
+// ---- profiles ----
+
+struct HotkeyAction {
+    enum class Driver { None, Key, KeyToggle, KeyHold, KeySequence, RetroarchCmd, Intent, Exit, ForceStop, Unknown };
+    Driver driver = Driver::None;
+    std::string driverName;          // as the profile spells it (for the log)
+    std::vector<uint16_t> keys;      // key, key_toggle, key_hold: one; key_sequence: each in turn
+    std::vector<uint16_t> mods;      // the modifiers' codes, in the profile's order
+    int gapMs = 150;                 // key_sequence
+    std::string command;             // retroarch_cmd
+    bool badKey = false;             // a key or modifier name not known: the action sends nothing
+    bool hasThen = false;
+    Driver then = Driver::None;      // "then": exit, force_stop or none (no arguments)
+    std::string thenName;
+    int timeoutMs = 3000;            // "timeout_ms" (guess for a missing one: the shipped profiles say 3000)
+};
+
+const char* driverName(HotkeyAction::Driver d);
+HotkeyAction::Driver driverOfName(std::string_view name);
+
+struct HotkeyProfile {
+    std::string id;
+    std::string name;
+    std::vector<std::string> packages;
+    bool fallback = false;  // "packages" holds "*"
+    std::map<std::string, HotkeyAction> actions;
+    std::string file;       // where it came from ("" for the built-in one)
+};
+
+// One action object ("linux" replaces it when it is an object). False when v is not an object.
+bool parseHotkeyAction(const thimsy::json::Value& v, HotkeyAction* out);
+// One profile file. False (with *err) for bad JSON, no object, or no "id".
+bool parseHotkeyProfile(std::string_view text, HotkeyProfile* out, std::string* err);
+
+class HotkeyProfiles {
+ public:
+    // Adds a profile; one whose id is already there is left out (the folder read first wins).
+    bool add(HotkeyProfile p);
+    size_t size() const { return profiles_.size(); }
+    // By id; nullptr when none.
+    const HotkeyProfile* find(const std::string& id) const;
+    // The game's: by its definition's id, else the "*" profile, else the built-in fallback.
+    const HotkeyProfile& forDefinition(const std::string& definition) const;
+    // fallback.json's actions: quit is exit, the other five none.
+    static const HotkeyProfile& builtIn();
+
+ private:
+    std::vector<HotkeyProfile> profiles_;
+};
+
+// The folders, in the order read: the user's (left out in safe mode), then the image's. Guesses
+// beside the emulator definitions' (per_device_config_plan.md 2.8); PROVISION's HotkeyPaths seam
+// must give Nano the same ones (TODO.md, PADD-ROUTER).
+constexpr const char* kUserHotkeyDir = "/storage/.config/thimsy/hotkeys";
+constexpr const char* kShippedHotkeyDir = "/usr/share/thimsy/hotkeys";
+std::vector<std::string> hotkeyProfileDirs(bool safeMode);
+// Every *.json in each folder, in name order; a file that cannot be read or parsed is left out with
+// a warning.
+HotkeyProfiles loadHotkeyProfiles(const std::vector<std::string>& dirs, std::vector<std::string>* warnings);
+
+// ---- the router ----
+
+struct HotkeyOut {
+    enum class Kind { Keys, Stage, SessionQuit, Note };
+    Kind kind = Kind::Note;
+    std::vector<OutEvent> keys;  // Keys: Dev::Keys events, each batch ending in SYN_REPORT
+    std::string text;            // Stage: the stage.sock verb; Note: what was done, or why not
+};
+
+class HotkeyRouter {
+ public:
+    static constexpr int64_t kMs = 1000000;
+    static constexpr int64_t kTapNs = 100 * kMs;   // TAP_HOLD_MS
+    // After the menu closes or the device wakes, the keys a sequence held back wait this long, for
+    // the game to be resumed (HOTKEYS.md: "then 500 ms for the app to thaw").
+    static constexpr int64_t kThawNs = 500 * kMs;
+    // The longest wait a profile may ask for, so a bad file cannot park a timer for days.
+    static constexpr int kMaxTimeoutMs = 60000;
+
+    void setProfiles(HotkeyProfiles p) { profiles_ = std::move(p); }
+    // The running launch: its definition's id and a token that differs for each launch (the stage's
+    // pid, else the game's; "" when nothing runs). A change is another app: holds and taps are let go
+    // at once, waiting sequences, queued actions and "then" timers are dropped.
+    void setGame(const std::string& definition, const std::string& launch, int64_t nowNs, std::vector<HotkeyOut>* out);
+    const std::string& launch() const { return launch_; }
+    const std::string& definition() const { return definition_; }
+    // The game's profile (the built-in fallback when nothing runs).
+    const HotkeyProfile& profile() const { return profiles_.forDefinition(definition_); }
+    // A stage runs this launch: exit, force_stop and retroarch_cmd go to it.
+    void setStage(bool on) { stage_ = on; }
+    // The game cannot take keys now: the menu is shown (intercept) or the device sleeps. A sequence
+    // waits; going asleep lets the holds go.
+    void setHeld(bool menu, bool asleep, int64_t nowNs, std::vector<HotkeyOut>* out);
+    // The menu took the pad (intercept turned on: a summon or a lease request): the holds are let go
+    // (a sequence already waits through setHeld).
+    void menuOpened(int64_t nowNs, std::vector<HotkeyOut>* out);
+    // Runs a profile action: save_state, load_state, fast_forward, rewind, quit, disc_next, menu. An
+    // action the profile lacks is not available (noted).
+    void run(const std::string& action, int64_t nowNs, std::vector<HotkeyOut>* out);
+    // An overlay's key request (tap "key <code>"): a tap of that key; false when Thimsy Keys has no
+    // such key (routerKeys()).
+    bool tapKey(uint16_t code, int64_t nowNs, std::vector<HotkeyOut>* out);
+    void tick(int64_t nowNs, std::vector<HotkeyOut>* out);
+    int64_t nextDeadlineNs() const;
+
+    // Tests.
+    bool holding(const std::string& action) const { return holds_.count(action) > 0; }
+    bool sequenceWaiting() const { return seq_.active && seq_.deferred; }
+    size_t queued() const { return queued_.size(); }
+
+ private:
+    struct Tap {
+        uint16_t code = 0;
+        std::vector<uint16_t> mods;
+        int64_t upAt = 0;
+    };
+    struct Hold {
+        uint16_t code = 0;
+        std::vector<uint16_t> mods;
+    };
+    struct Sequence {
+        bool active = false;
+        std::string action;
+        std::vector<uint16_t> keys;
+        std::vector<uint16_t> mods;
+        int64_t gapNs = 0;
+        size_t next = 0;
+        int64_t nextAt = 0;
+        bool deferred = false;  // waiting while the game cannot take keys
+        bool heldBack = false;  // held back since its last key, the thaw wait included
+    };
+    struct Then {
+        HotkeyAction::Driver driver = HotkeyAction::Driver::None;
+        std::string action;
+        std::string launch;
+        int64_t at = 0;
+    };
+
+    bool held() const { return menu_ || asleep_ || quitting_; }
+    void runAction(const std::string& action, const HotkeyAction& a, int64_t now, std::vector<HotkeyOut>* out);
+    // A driver with no arguments (exit, force_stop, none, intent; "then"'s).
+    void runPlain(const std::string& action, HotkeyAction::Driver d, std::vector<HotkeyOut>* out);
+    void note(const std::string& text, std::vector<HotkeyOut>* out);
+    // Key edges on Thimsy Keys, counted so overlapping taps and holds never press a key twice.
+    void press(const std::vector<uint16_t>& mods, uint16_t code, std::vector<OutEvent>* ev);
+    void release(const std::vector<uint16_t>& mods, uint16_t code, std::vector<OutEvent>* ev);
+    void flush(std::vector<OutEvent>* ev, std::vector<HotkeyOut>* out);
+    void tap(uint16_t code, const std::vector<uint16_t>& mods, int64_t now, std::vector<HotkeyOut>* out);
+    void releaseTaps(int64_t upTo, bool all, std::vector<HotkeyOut>* out);
+    void releaseHolds(std::vector<HotkeyOut>* out);
+    void stepSequence(int64_t now, std::vector<HotkeyOut>* out);
+    void endSequence(int64_t now, std::vector<HotkeyOut>* out);
+    void dropAll(std::vector<HotkeyOut>* out);
+
+    HotkeyProfiles profiles_;
+    std::string definition_;
+    std::string launch_;
+    bool stage_ = false;
+    bool menu_ = false;
+    bool asleep_ = false;
+    bool quitting_ = false;  // quit ran: a sequence waits until another launch (or the same action)
+
+    std::map<uint16_t, int> down_;  // Thimsy Keys' keys the router holds down, with how many hold each
+    std::vector<Tap> taps_;
+    std::map<std::string, Hold> holds_;  // by action
+    Sequence seq_;
+    std::deque<std::string> queued_;     // actions pressed while a sequence ran
+    std::vector<Then> thens_;
+};
+
+}  // namespace padd

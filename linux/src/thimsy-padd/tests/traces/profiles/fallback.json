@@ -1,0 +1,14 @@
+{
+  "id": "fallback",
+  "name": "Other apps",
+  "packages": ["*"],
+  "note": "A test profile for router.trace: mods/hotkeys/fallback.json's actions.",
+  "actions": {
+    "save_state": {"driver": "none"},
+    "load_state": {"driver": "none"},
+    "fast_forward": {"driver": "none"},
+    "rewind": {"driver": "none"},
+    "quit": {"driver": "exit"},
+    "disc_next": {"driver": "none"}
+  }
+}

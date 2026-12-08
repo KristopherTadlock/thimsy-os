@@ -28,6 +28,7 @@ set sys.thimsy.padd.player.1="- 5448:0001 Thimsy Gamepad"
 2500 set sys.thimsy.padd.fn="0"
 3000 set sys.thimsy.padd.fn="1"
 3100 chord hotkey save_state player 1
+3100 route save_state fallback: none
 3200 chord shader player 1
 3200 set persist.gammaos.shader.enable="1"
 3300 chord summon 2 player 1
@@ -37,7 +38,8 @@ set sys.thimsy.padd.player.1="- 5448:0001 Thimsy Gamepad"
 3400 set sys.thimsy.padd.fn="0"
 4000 set sys.thimsy.padd.fn="1"
 7000 chord quit player 1
-7000 set sys.thimsy.session.request="quit-game"
+7000 route quit fallback: exit
+7000 stage close
 7100 set sys.thimsy.padd.fn="0"
 7300 set sys.thimsy.padd.fn="1"
 7400 chord back player 1
@@ -48,5 +50,6 @@ set sys.thimsy.padd.player.1="- 5448:0001 Thimsy Gamepad"
 7400 set sys.thimsy.padd.fn="0"
 7500 set sys.thimsy.padd.fn="1"
 8000 chord quit player 1
-8000 set sys.thimsy.session.request="quit-game"
+8000 route quit fallback: exit
+8000 stage close
 8200 set sys.thimsy.padd.fn="0"

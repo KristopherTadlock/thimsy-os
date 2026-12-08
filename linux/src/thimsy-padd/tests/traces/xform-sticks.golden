@@ -67,6 +67,7 @@ set sys.thimsy.padd.player.1="- 5448:0001 Thimsy Gamepad"
 1300 pad EV_MSC MSC_SERIAL 2
 1300 pad EV_KEY BTN_EAST 0
 1300 pad EV_SYN SYN_REPORT 0
+1300 set sys.thimsy.padd.intercept="1"
 1400 tap EV_MSC MSC_SERIAL 2
 1400 tap EV_KEY BTN_EAST 1
 1400 tap EV_SYN SYN_REPORT 0
@@ -74,3 +75,4 @@ set sys.thimsy.padd.player.1="- 5448:0001 Thimsy Gamepad"
 1450 tap EV_KEY BTN_EAST 0
 1450 tap EV_SYN SYN_REPORT 0
 1500 intercept off
+1500 set sys.thimsy.padd.intercept="0"

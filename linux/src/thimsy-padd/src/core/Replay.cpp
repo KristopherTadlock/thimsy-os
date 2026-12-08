@@ -16,6 +16,7 @@
 
 #include "NanoPadLights.h"
 #include "core/Chords.h"
+#include "core/HotkeyRouter.h"
 #include "core/InputCodes.h"
 #include "core/Merger.h"
 #include "core/Mirror.h"
@@ -101,6 +102,20 @@ class Replayer : public RouterHost {
         out_ << stamp() << "tap summon " << which << " player " << player << " seq " << seq << "\n";
     }
     void chord(const ChordAction& a, int player) override;
+    // A stage socket stands while the store says a stage runs.
+    bool stage(const std::string& verb) override {
+        out_ << stamp() << "stage " << verb << "\n";
+        return !get(thimsy::padd::kStagePidKey).empty();
+    }
+    void route(const std::string& what) override { out_ << stamp() << "route " << what << "\n"; }
+    bool hotkeyProfiles(bool safeMode, HotkeyProfiles* out) override {
+        (void)safeMode;  // one folder in a replay
+        if (profilesDir_.empty()) return false;
+        std::vector<std::string> warnings;
+        *out = loadHotkeyProfiles({profilesDir_}, &warnings);
+        for (const std::string& w : warnings) out_ << "# warning: " << w << "\n";
+        return true;
+    }
     bool createMirror(int id, int player, std::string* eventNode) override;
     void destroyMirror(int id, int player) override;
     void mergedChanged(int id, bool on) override;
@@ -150,6 +165,7 @@ class Replayer : public RouterHost {
     std::set<std::string> virtual_;  // labels with virtual=1, or a path= that isUinputPath
     std::set<std::string> late_;     // labels with late=1: not there until a plug line
     std::map<std::string, std::vector<std::string>> leds_;  // label -> its leds line's LED names
+    std::string profilesDir_;  // the profiles line's folder; "" for none
     int nextId_ = 0;
     long assignSeq_ = 0;  // the last request the trace's assign lines wrote
 
@@ -326,6 +342,10 @@ bool Replayer::header(const std::vector<std::string>& t, std::string* err) {
     if (t[0] == "set" && t.size() == 2 && t[1].find('=') != std::string::npos) {
         const size_t eq = t[1].find('=');
         store_[t[1].substr(0, eq)] = t[1].substr(eq + 1);
+        return true;
+    }
+    if (t[0] == "profiles" && t.size() == 2) {
+        profilesDir_ = t[1][0] == '/' ? t[1] : dir_ + "/" + t[1];
         return true;
     }
     if (t[0] == "leds" && t.size() >= 2) {
@@ -632,12 +652,32 @@ bool Replayer::timed(int64_t ms, const std::vector<std::string>& t, std::string*
         }
         return true;
     }
-    if ((t[0] == "intercept" || t[0] == "swap" || t[0] == "game") && t.size() == 2 && (t[1] == "1" || t[1] == "0")) {
+    if (t[0] == "intercept" && t.size() == 2 && (t[1] == "1" || t[1] == "0")) {
+        bool on = t[1] == "1";
+        out_ << ms << " intercept " << (on ? "on" : "off") << "\n";
+        // Intercept is a lease (core/Router.h): tap client 0, the overlay, asks or gives it back.
+        router_->tapRequest(0, on ? thimsy::padd::kTapLeaseOn : thimsy::padd::kTapLeaseOff, ms * kMs);
+        return true;
+    }
+    if (t[0] == "tap" && t.size() >= 3) {
+        int64_t client = 0;
+        if (!parseInt(t[1], &client) || client < 0) {
+            *err = "tap: '" + t[1] + "' is no client number";
+            return false;
+        }
+        std::string words;
+        for (size_t i = 2; i < t.size(); ++i) words += (i > 2 ? " " : "") + t[i];
+        out_ << ms << " tap " << client << " " << words << "\n";
+        if (words == "connect") router_->tapConnected(static_cast<int>(client), ms * kMs);
+        else if (words == "close") router_->tapGone(static_cast<int>(client), ms * kMs);
+        else router_->tapRequest(static_cast<int>(client), words, ms * kMs);
+        return true;
+    }
+    if ((t[0] == "swap" || t[0] == "game") && t.size() == 2 && (t[1] == "1" || t[1] == "0")) {
         bool on = t[1] == "1";
         out_ << ms << " " << t[0] << " " << (on ? "on" : "off") << "\n";
         // The keys the daemon's store holds them in; any change wakes it, and it applies them all.
-        if (t[0] == "intercept") store_[thimsy::padd::kInterceptKey] = on ? "1" : "";
-        else if (t[0] == "swap") store_[thimsy::padd::kSwapKey] = on ? "1" : "0";
+        if (t[0] == "swap") store_[thimsy::padd::kSwapKey] = on ? "1" : "0";
         else store_[thimsy::padd::kStagePidKey] = on ? "1" : "";
         router_->applySettings(ms * kMs);
         return true;

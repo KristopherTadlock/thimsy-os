@@ -53,9 +53,10 @@ TEST(Replay, GoldensMatch) {
     std::vector<std::string> names = traces();
     // The F.2 set: the ARC's three sources, a rocknix-joypad single source, an external pad
     // mirrored (controls.md 4), the hotkey layer (controls.md 6), a pad unplugged mid-chord, Merge
-    // Controllers (controls.md 4.11) and the drivers' code families (controls.md 5.1, OA-76 Q10).
+    // Controllers (controls.md 4.11), the drivers' code families (controls.md 5.1, OA-76 Q10) and the
+    // hotkey router with intercept as a lease (overlay.md 5.2 and section 8, PADD-ROUTER).
     for (const char* want : {"arc-d", "rocknix-joypad", "external-pad", "qemu-virt", "chords", "chords-unplug",
-                             "merge", "xbox-faces", "chords-back", "chords-fallback", "chords-nostage"}) {
+                             "merge", "xbox-faces", "chords-back", "chords-fallback", "chords-nostage", "router"}) {
         EXPECT_TRUE(std::find(names.begin(), names.end(), want) != names.end()) << want;
     }
     for (const std::string& n : names) {
@@ -114,6 +115,8 @@ TEST(Replay, Errors) {
     // Merging no longer follows a monitor (OA-77 F2): the statement is gone.
     replay(kArc + "monitor 1\n", &err);
     EXPECT_EQ(err, "line 2: unknown statement 'monitor'");
+    replay(kArc + "10 tap x connect\n", &err);
+    EXPECT_EQ(err, "line 2: tap: 'x' is no client number");
     replay(kArc + "10 assign nobody 2\n", &err);
     EXPECT_EQ(err, "line 2: assign: 'nobody' is no external pad here, or '2' no number");
     replay("device nowhere.json\n", &err);
@@ -353,9 +356,9 @@ TEST(Replay, TheVibrationDeviceWins) {
     EXPECT_NE(got.find("10 vib direct:pwm-vibrator on"), std::string::npos) << got;
 }
 
-// A store write to a key padd watches applies every setting again, as the daemon's store wakes
-// it: the emergency hold clears intercept, and the pad is the game's again at once.
-TEST(Replay, TheEmergencyHoldsWriteTurnsInterceptOff) {
+// The emergency hold drops every intercept lease (overlay.md 5.3, section 8 guard 3): the pad is the
+// game's again at once, and the mirror key says so. With no stage there is no overlay-reset to send.
+TEST(Replay, TheEmergencyHoldDropsEveryLease) {
     std::string err;
     std::string got = replay(kArc +
                                  "10 intercept 1\n"
@@ -365,9 +368,33 @@ TEST(Replay, TheEmergencyHoldsWriteTurnsInterceptOff) {
                                  "10100 gpio-keys-control EV_SYN SYN_REPORT 0\n",
                              &err);
     EXPECT_EQ(err, "");
-    EXPECT_NE(got.find("10020 chord emergency player 1\n10020 set sys.thimsy.padd.intercept=\"\"\n"),
+    EXPECT_NE(got.find("10 intercept on\n10 set sys.thimsy.padd.intercept=\"1\"\n"), std::string::npos) << got;
+    EXPECT_NE(got.find("10020 chord emergency player 1\n10020 set sys.thimsy.padd.intercept=\"0\"\n"),
               std::string::npos)
         << got;
+    EXPECT_EQ(got.find("stage overlay-reset"), std::string::npos) << got;
     // R1 after it reaches the game, not the tap.
     EXPECT_NE(got.find("10100 pad EV_KEY BTN_TR 1\n"), std::string::npos) << got;
+}
+
+// Intercept is a lease, not the store's key (PADD-ROUTER, Q-5): a write of sys.thimsy.padd.intercept
+// turns nothing on, and a tap client's close gives its lease back in the same call.
+TEST(Replay, InterceptIsALeaseNotTheKey) {
+    std::string err;
+    std::string got = replay(kArc +
+                                 "10 gpio-keys-control EV_KEY BTN_EAST 1\n"
+                                 "10 gpio-keys-control EV_SYN SYN_REPORT 0\n"
+                                 "20 set sys.thimsy.padd.intercept=1\n"
+                                 "30 tap 4 intercept on\n"
+                                 "40 tap 4 close\n",
+                             &err);
+    EXPECT_EQ(err, "");
+    // The store write: the pad still the game's (nothing released at 20).
+    EXPECT_EQ(got.find("20 pad"), std::string::npos) << got;
+    // The lease: B let go in one batch, then the mirror key.
+    EXPECT_NE(got.find("30 tap 4 intercept on\n30 pad EV_MSC MSC_SERIAL 1\n30 pad EV_KEY BTN_SOUTH 0\n"
+                       "30 pad EV_SYN SYN_REPORT 0\n30 set sys.thimsy.padd.intercept=\"1\"\n"),
+              std::string::npos)
+        << got;
+    EXPECT_NE(got.find("40 tap 4 close\n40 set sys.thimsy.padd.intercept=\"0\"\n"), std::string::npos) << got;
 }

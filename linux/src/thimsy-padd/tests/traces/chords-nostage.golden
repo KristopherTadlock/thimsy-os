@@ -14,8 +14,8 @@ setup pad ff FF_RUMBLE FF_GAIN effects=16
 set sys.thimsy.padd.player.1="- 5448:0001 Thimsy Gamepad"
 200 set sys.thimsy.padd.fn="1"
 300 chord menu player 1
-300 set sys.thimsy.padd.action="1:menu"
 300 set sys.thimsy.padd.fn="0"
+300 route menu fallback: not available
 400 set sys.thimsy.padd.fn="1"
 600 set sys.thimsy.padd.fn="0"
 800 set sys.thimsy.padd.fn="1"
@@ -26,8 +26,8 @@ set sys.thimsy.padd.player.1="- 5448:0001 Thimsy Gamepad"
 900 set sys.thimsy.padd.fn="0"
 1100 set sys.thimsy.padd.fn="1"
 1200 chord menu player 1
-1200 set sys.thimsy.padd.action="2:menu"
 1200 set sys.thimsy.padd.fn="0"
+1200 route menu fallback: not available
 1500 pad EV_KEY BTN_MODE 1
 1500 pad EV_SYN SYN_REPORT 0
 1500 set sys.thimsy.padd.fn="1"

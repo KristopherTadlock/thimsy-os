@@ -1,0 +1,348 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Thimsy OS contributors
+//
+// Intercept as a lease held by tap connections (docs/linux/overlay.md section 8, guard 3; Q-5's padd
+// half; DECISIONS.md CU-PADD-ROUTER) and the hotkey router's wiring in the daemon's Router
+// (core/Router.h), on the ARC's pad with a fake host: a summon gives the lease to the connected tap
+// clients before the summon record, a closed connection gives it back at once, the store key is only
+// a mirror and changes nothing, held buttons are let go in one batch (Q4), the emergency drops every
+// lease and resets the overlay, the overlay's key requests, and quit through the stage or the session.
+#include "core/Router.h"
+
+#include <linux/input.h>
+
+#include <algorithm>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "gtest/gtest.h"
+#include "padd_test_util.h"
+#include "thimsy/padd_protocol.h"
+
+using namespace padd;
+namespace pp = thimsy::padd;
+
+namespace {
+
+constexpr int64_t kMs = 1000000;
+
+class LeaseHost : public RouterHost {
+ public:
+    std::map<std::string, std::string> store;
+    std::vector<std::string> calls;                  // in order: what the router asked of the daemon
+    std::vector<std::vector<OutEvent>> padBatches;   // each padEvents call
+    bool stageUp = true;                             // the stage's socket takes a verb
+    int profileLoads = 0;
+    bool lastSafeMode = false;
+    HotkeyProfiles profiles;  // given to the router when haveProfiles is set
+    bool haveProfiles = false;
+
+    void padEvents(const std::vector<OutEvent>& evs) override {
+        padBatches.push_back(evs);
+        for (const OutEvent& e : evs) calls.push_back(padd_test::fmt(e));
+    }
+    void mirrorEvents(int, const std::vector<OutEvent>&) override {}
+    std::string get(const std::string& key) override {
+        auto it = store.find(key);
+        return it == store.end() ? std::string() : it->second;
+    }
+    void set(const std::string& key, const std::string& value) override {
+        store[key] = value;
+        calls.push_back("set " + key + "=" + value);
+    }
+    void summonTap(int player, int which, int32_t) override {
+        calls.push_back("summon " + std::to_string(which) + " player " + std::to_string(player));
+    }
+    bool createMirror(int, int, std::string*) override { return false; }
+    void destroyMirror(int, int) override {}
+    void interceptChanged(bool on) override { calls.push_back(on ? "intercept on" : "intercept off"); }
+    bool stage(const std::string& verb) override {
+        calls.push_back("stage " + verb);
+        return stageUp;
+    }
+    bool hotkeyProfiles(bool safeMode, HotkeyProfiles* out) override {
+        ++profileLoads;
+        lastSafeMode = safeMode;
+        if (!haveProfiles) return false;  // the built-in fallback
+        *out = profiles;
+        return true;
+    }
+
+    bool called(const std::string& c) const { return std::find(calls.begin(), calls.end(), c) != calls.end(); }
+    long at(const std::string& c) const {
+        auto it = std::find(calls.begin(), calls.end(), c);
+        return it == calls.end() ? -1 : static_cast<long>(it - calls.begin());
+    }
+};
+
+PadSpec arcSpec() {
+    PadSpec s;
+    std::string err;
+    EXPECT_TRUE(loadPadSpec(padd_test::linuxDir() + "/board/rk3566/devices/anbernic-rg-arc-d.json", &s, &err)) << err;
+    return s;
+}
+
+// The ARC's pad standing: its buttons and its function button (adc-keys-home's BTN_BACK).
+struct Arc {
+    LeaseHost host;
+    std::unique_ptr<Router> router;
+    int buttons = -1, home = -1;
+
+    explicit Arc(const std::map<std::string, std::string>& store = {}) {
+        host.store = store;
+        router.reset(new Router(arcSpec(), &host));
+        const PadSpec& spec = router->spec();
+        buttons = spec.sourceIndex("gpio-keys-control");
+        home = spec.sourceIndex("adc-keys-home");
+        std::vector<std::optional<SourceCaps>> caps(spec.sources.size());
+        SourceCaps b;
+        b.keys = {BTN_SOUTH, BTN_EAST, BTN_NORTH, BTN_WEST, BTN_TL, BTN_TR, BTN_TL2, BTN_TR2, BTN_SELECT, BTN_START};
+        caps[buttons] = b;
+        SourceCaps h;
+        h.keys = {BTN_BACK};
+        caps[home] = h;
+        router->begin(0);
+        router->attachPad(caps);
+        router->padReady("event9", 0);
+        host.calls.clear();
+        host.padBatches.clear();
+    }
+    void key(int source, uint16_t code, int value, int64_t ms) {
+        SourceEvent e;
+        e.source = source;
+        e.type = EV_KEY;
+        e.code = code;
+        e.value = value;
+        router->padEvent(e, ms * kMs);
+        SourceEvent syn;
+        syn.source = source;
+        syn.type = EV_SYN;
+        syn.code = SYN_REPORT;
+        router->padEvent(syn, ms * kMs);
+    }
+    void fn(int value, int64_t ms) { key(home, BTN_BACK, value, ms); }
+    void set(const std::string& k, const std::string& v, int64_t ms) {
+        host.store[k] = v;
+        router->applySettings(ms * kMs);
+    }
+};
+
+// A profile with a held key (rewind: R) and a sequence (save_state: Page Up, Page Down, Page Up),
+// run under a stage with Nano's menu over the game; the hotkeys are the function button with L2
+// (rewind) and R1 (save state), the defaults.
+void runWithProfile(Arc* a) {
+    HotkeyProfile p;
+    std::string err;
+    EXPECT_TRUE(parseHotkeyProfile(R"({"id": "x", "actions": {
+        "rewind": {"driver": "key_hold", "key": "R"},
+        "save_state": {"driver": "key_sequence", "keys": ["PAGE_UP", "PAGE_DOWN", "PAGE_UP"], "gap_ms": 150}}})",
+                                   &p, &err))
+        << err;
+    a->host.profiles.add(p);
+    a->host.haveProfiles = true;
+    a->host.store[pp::kGameDefinitionKey] = "x";
+    a->set(pp::kStagePidKey, "100", 5);
+    a->host.calls.clear();
+}
+
+}  // namespace
+
+TEST(RouterLease, PaddStartsWithInterceptOffAndTheKeyIsOnlyAMirror) {
+    // A "1" an earlier padd or Nano left: padd starts with intercept off (the daemon writes "0").
+    Arc a({{pp::kInterceptKey, "1"}});
+    EXPECT_FALSE(a.router->intercept());
+    // Writing the key turns nothing on.
+    a.set(pp::kInterceptKey, "1", 10);
+    EXPECT_FALSE(a.router->intercept());
+    EXPECT_FALSE(a.host.called("intercept on"));
+}
+
+TEST(RouterLease, ASummonGivesTheLeaseBeforeItsRecord) {
+    Arc a({{pp::kOverlayPathKey, "a"}, {pp::kStagePidKey, "100"}});
+    a.router->tapConnected(7, 0);
+    EXPECT_FALSE(a.router->intercept());  // connecting is not asking
+    a.fn(1, 100);
+    a.fn(0, 200);  // a tap: summon 1
+    EXPECT_TRUE(a.router->intercept());
+    EXPECT_TRUE(a.router->leased(7));
+    EXPECT_EQ(a.host.store[pp::kInterceptKey], "1");
+    // Intercept on (the host first, then the mirror key) before the summon record.
+    ASSERT_GE(a.host.at("intercept on"), 0);
+    EXPECT_LT(a.host.at("intercept on"), a.host.at("set sys.thimsy.padd.intercept=1"));
+    EXPECT_LT(a.host.at("set sys.thimsy.padd.intercept=1"), a.host.at("summon 1 player 1"));
+    // The overlay closes: it gives its lease back, intercept goes off.
+    EXPECT_TRUE(a.router->tapRequest(7, std::string(pp::kTapLeaseOff) + "\n", 300 * kMs));
+    EXPECT_FALSE(a.router->intercept());
+    EXPECT_EQ(a.host.store[pp::kInterceptKey], "0");
+}
+
+TEST(RouterLease, WithNoTapClientASummonLeavesThePadToTheGame) {
+    // No overlay connected (it crashed): nothing could give the pad back, so intercept stays off.
+    Arc a({{pp::kOverlayPathKey, "a"}, {pp::kStagePidKey, "100"}});
+    a.fn(1, 100);
+    a.fn(0, 200);
+    EXPECT_TRUE(a.host.called("summon 1 player 1"));
+    EXPECT_FALSE(a.router->intercept());
+    EXPECT_FALSE(a.host.called("intercept on"));
+}
+
+TEST(RouterLease, TheLastHoldersCloseTurnsInterceptOff) {
+    Arc a;
+    EXPECT_TRUE(a.router->tapRequest(1, pp::kTapLeaseOn, 10 * kMs));
+    EXPECT_TRUE(a.router->tapRequest(2, pp::kTapLeaseOn, 20 * kMs));
+    EXPECT_EQ(a.router->leases(), 2u);
+    a.router->tapGone(1, 30 * kMs);
+    EXPECT_TRUE(a.router->intercept());
+    a.host.calls.clear();
+    a.router->tapGone(2, 40 * kMs);
+    EXPECT_FALSE(a.router->intercept());
+    EXPECT_EQ(a.host.calls, (std::vector<std::string>{"intercept off", "set sys.thimsy.padd.intercept=0"}));
+    // A client that never held one closing changes nothing.
+    a.router->tapConnected(3, 50 * kMs);
+    a.host.calls.clear();
+    a.router->tapGone(3, 60 * kMs);
+    EXPECT_EQ(a.host.calls, std::vector<std::string>{});
+}
+
+TEST(RouterLease, HeldButtonsAreLetGoInOneBatch) {
+    // Q4's pass rule: a button held as the menu opens is released within one frame.
+    Arc a;
+    a.key(a.buttons, BTN_EAST, 1, 10);  // the ARC's B: BTN_SOUTH on Thimsy Gamepad
+    a.key(a.buttons, BTN_TR, 1, 20);
+    a.host.padBatches.clear();
+    ASSERT_TRUE(a.router->tapRequest(1, pp::kTapLeaseOn, 30 * kMs));
+    ASSERT_EQ(a.host.padBatches.size(), 1u);
+    const std::vector<std::string> batch = padd_test::fmt(a.host.padBatches[0]);
+    EXPECT_NE(std::find(batch.begin(), batch.end(), "pad BTN_SOUTH 0"), batch.end());
+    EXPECT_NE(std::find(batch.begin(), batch.end(), "pad BTN_TR 0"), batch.end());
+    EXPECT_EQ(std::count(batch.begin(), batch.end(), "pad SYN_REPORT 0"), 1);
+    EXPECT_EQ(batch.back(), "pad SYN_REPORT 0");
+}
+
+TEST(RouterLease, TheEmergencyDropsEveryLeaseAndResetsTheOverlay) {
+    Arc a({{pp::kStagePidKey, "100"}});
+    a.router->tapRequest(1, pp::kTapLeaseOn, 0);
+    a.router->tapRequest(2, pp::kTapLeaseOn, 0);
+    a.fn(1, 1000);
+    a.host.calls.clear();
+    a.router->tick(11000 * kMs);  // the function button held 10 s with the menu shown
+    EXPECT_EQ(a.router->leases(), 0u);
+    EXPECT_FALSE(a.router->intercept());
+    EXPECT_EQ(a.host.store[pp::kInterceptKey], "0");
+    EXPECT_TRUE(a.host.called("stage overlay-reset"));
+    EXPECT_LT(a.host.at("set sys.thimsy.padd.intercept=0"), a.host.at("stage overlay-reset"));
+    EXPECT_FALSE(a.host.called("stage close"));  // never a quit
+}
+
+TEST(RouterLease, TheOverlaysKeyRequestsTapThimsyKeys) {
+    Arc a;
+    // Intercept on or off: Thimsy Keys is padd's own output, never grabbed (overlay.md 5.5).
+    a.router->tapRequest(1, pp::kTapLeaseOn, 0);
+    a.host.calls.clear();
+    EXPECT_TRUE(a.router->tapRequest(1, std::string(pp::kTapKeyRequest) + std::to_string(KEY_ESC), 100 * kMs));
+    EXPECT_TRUE(a.host.called("keys KEY_ESC 1"));
+    EXPECT_EQ(a.router->nextDeadlineNs(), 200 * kMs);
+    a.router->tick(200 * kMs);
+    EXPECT_TRUE(a.host.called("keys KEY_ESC 0"));
+    // Refused: a code Thimsy Keys lacks, a bad number, anything else.
+    EXPECT_FALSE(a.router->tapRequest(1, "key 304", 300 * kMs));
+    EXPECT_FALSE(a.router->tapRequest(1, "key 1x", 300 * kMs));
+    EXPECT_FALSE(a.router->tapRequest(1, "key ", 300 * kMs));
+    EXPECT_FALSE(a.router->tapRequest(1, "frobnicate", 300 * kMs));
+    EXPECT_TRUE(a.router->intercept());  // nothing of that touched the lease
+}
+
+TEST(RouterLease, HoldToQuitClosesThroughTheStage) {
+    Arc a({{pp::kStagePidKey, "100"}});
+    a.fn(1, 1000);
+    a.router->tick(4000 * kMs);
+    EXPECT_TRUE(a.host.called("stage close"));  // the fallback profile's exit
+    EXPECT_FALSE(a.host.called("set sys.thimsy.session.request=quit-game"));
+}
+
+TEST(RouterLease, AStageThatDoesNotAnswerFallsBackToTheSession) {
+    Arc a({{pp::kStagePidKey, "100"}});
+    a.host.stageUp = false;
+    a.fn(1, 1000);
+    a.router->tick(4000 * kMs);
+    EXPECT_TRUE(a.host.called("stage close"));
+    EXPECT_EQ(a.host.store[pp::kSessionRequestKey], "quit-game");
+}
+
+TEST(RouterLease, WithoutAStageTheSessionQuits) {
+    Arc a({{pp::kGamePidKey, "4242"}});
+    a.fn(1, 1000);
+    a.router->tick(4000 * kMs);
+    EXPECT_EQ(a.host.store[pp::kSessionRequestKey], "quit-game");
+    EXPECT_FALSE(a.host.called("stage close"));
+}
+
+TEST(RouterLease, TheProfilesAreReadOncePerLaunch) {
+    Arc a;
+    EXPECT_EQ(a.host.profileLoads, 0);  // no game: nothing read
+    a.host.store[pp::kSafeModeKey] = "1";
+    a.set(pp::kStagePidKey, "100", 10);
+    EXPECT_EQ(a.host.profileLoads, 1);
+    EXPECT_TRUE(a.host.lastSafeMode);
+    a.set(pp::kGameDefinitionKey, "retroarch", 20);  // another setting: not read again
+    a.set(pp::kSwapKey, "1", 30);
+    EXPECT_EQ(a.host.profileLoads, 1);
+    a.set(pp::kStagePidKey, "200", 40);  // another launch
+    EXPECT_EQ(a.host.profileLoads, 2);
+    EXPECT_EQ(a.router->hotkeys().launch(), "stage 200");
+    EXPECT_EQ(a.router->hotkeys().definition(), "retroarch");
+}
+
+TEST(RouterLease, TheMenuWithNoNanoMenuRunsTheProfilesAction) {
+    // overlay.md 4.5: no Nano menu over the game; the tap runs the profile's menu action. The built-in
+    // fallback has none, so nothing is sent and no request is left in the store (CU-PADD-ROUTER).
+    Arc a({{pp::kStagePidKey, "100"}, {pp::kOverlayPathKey, "none"}});
+    a.fn(1, 100);
+    a.fn(0, 200);
+    EXPECT_FALSE(a.host.called("summon 1 player 1"));
+    EXPECT_EQ(a.host.store.count(pp::kActionKey), 0u);
+    EXPECT_FALSE(a.router->intercept());
+}
+
+TEST(RouterLease, ALeaseRequestLetsAHeldKeyGo) {
+    // HOTKEYS.md "Held keys never get stuck": the Quick Menu opening lets a key_hold go, whatever
+    // raised it; here the overlay's own lease request (the Power-hold raise), no summon.
+    Arc a({{pp::kOverlayPathKey, "a"}});
+    runWithProfile(&a);
+    a.fn(1, 1000);
+    a.key(a.buttons, BTN_TL2, 1, 1010);  // function + L2: rewind, R held
+    a.key(a.buttons, BTN_TL2, 0, 1020);
+    a.fn(0, 1030);
+    ASSERT_TRUE(a.host.called("keys KEY_R 1"));
+    ASSERT_TRUE(a.router->hotkeys().holding("rewind"));
+    a.host.calls.clear();
+    EXPECT_TRUE(a.router->tapRequest(1, pp::kTapLeaseOn, 1100 * kMs));
+    EXPECT_TRUE(a.router->intercept());
+    EXPECT_TRUE(a.host.called("keys KEY_R 0"));
+    EXPECT_FALSE(a.router->hotkeys().holding("rewind"));
+}
+
+TEST(RouterLease, ASummonWithNoTapClientLetsASequenceGoOn) {
+    // No overlay connected: intercept stays off and the game keeps its keys, so a running sequence is
+    // not held back (nothing would let it go on again).
+    Arc a({{pp::kOverlayPathKey, "a"}});
+    runWithProfile(&a);
+    a.fn(1, 1000);
+    a.key(a.buttons, BTN_TR, 1, 1010);  // function + R1: save_state, Page Up tapped
+    a.key(a.buttons, BTN_TR, 0, 1020);
+    a.fn(0, 1030);
+    ASSERT_TRUE(a.host.called("keys KEY_PAGEUP 1"));
+    a.router->tick(1110 * kMs);
+    a.fn(1, 1120);
+    a.fn(0, 1130);  // a tap: summon 1, with no client
+    ASSERT_TRUE(a.host.called("summon 1 player 1"));
+    EXPECT_FALSE(a.router->intercept());
+    EXPECT_FALSE(a.router->hotkeys().sequenceWaiting());
+    EXPECT_EQ(a.router->nextDeadlineNs(), 1160 * kMs);
+    a.host.calls.clear();
+    a.router->tick(1160 * kMs);
+    EXPECT_TRUE(a.host.called("keys KEY_PAGEDOWN 1"));
+}

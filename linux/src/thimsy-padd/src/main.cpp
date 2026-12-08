@@ -10,6 +10,12 @@
 // thread, which only wakes the loop, and the shader worker, which writes the global shader's switch
 // for function + Select: a persist write waits for the disk, so it never runs on the loop).
 //
+// The hotkey router (PADD-ROUTER; overlay.md 5.2): the profile actions' keys go out on Thimsy Keys,
+// which always stands, and exit, force_stop and retroarch_cmd go to the stage on stage.sock. Intercept
+// is a lease held by the tap's connections (overlay.md section 8, guard 3): padd starts with it off
+// and writes its mirror key "0", whatever the store said; while it is on every keyboard is grabbed and
+// its keys go to the tap.
+//
 //   thimsy-padd [--device FILE] [--wait-ms N] [--no-hide] [--verbose]
 //   thimsy-padd --check [--device FILE]     read device.json's pad section and exit
 //
@@ -43,6 +49,7 @@
 
 #include "NanoPadLights.h"
 #include "core/Chords.h"
+#include "core/HotkeyRouter.h"
 #include "core/Mappings.h"
 #include "core/Merger.h"
 #include "core/Mirror.h"
@@ -67,6 +74,7 @@ struct Options {
     std::string uinput = "/dev/uinput";
     std::string privateDir = "/run/thimsy/padd";
     std::string tapPath = kDefaultTapPath;
+    std::string stageSock = kDefaultStageSock;
     std::string inputDir = kInputDir;
     int waitMs = 2000;
     bool hide = true;
@@ -133,6 +141,8 @@ enum Kind : uint32_t {
     kMirrorSink,
     kRescanTimer,
     kLedTimer,
+    kTapClient,  // index: the client's fd
+    kKeyboard,   // index: Daemon::keyboards_
 };
 uint64_t tag(Kind k, uint32_t i = 0) { return (static_cast<uint64_t>(k) << 32) | i; }
 
@@ -255,13 +265,34 @@ class Daemon : public UinputSink::FfHandler, public RouterHost {
     }
     void chord(const ChordAction& a, int player) override;
     void interceptChanged(bool on) override {
-        say("intercept %s", on ? "on" : "off");
+        say("intercept %s (%zu leases)", on ? "on" : "off", router_.leases());
         // The game is paused under the menu: its rumble would run on unattended (controls.md P-38,
         // question Q3).
         if (on) stopAllRumble();
+        // Keyboards are the menu's while it is shown (overlay.md 5.4), the game's again after.
+        if (on) grabKeyboards();
+        else releaseKeyboards();
     }
     void deadline(int64_t atNs) override {
         if (chordTimer_ >= 0) armTimer(chordTimer_, atNs);
+    }
+    bool stage(const std::string& verb) override {
+        std::string answer, err;
+        if (!sendStageVerb(opt_.stageSock, verb, &answer, &err)) {
+            say("stage %s: %s", verb.c_str(), err.c_str());
+            return false;
+        }
+        say("stage %s%s%s", verb.c_str(), answer.empty() ? "" : ": ", answer.c_str());
+        return true;
+    }
+    void route(const std::string& what) override { say("router: %s", what.c_str()); }
+    // Once per launch, on the loop: a few small files (core/HotkeyRouter.h).
+    bool hotkeyProfiles(bool safeMode, HotkeyProfiles* out) override {
+        std::vector<std::string> warnings;
+        *out = loadHotkeyProfiles(hotkeyProfileDirs(safeMode), &warnings);
+        for (const std::string& w : warnings) say("hotkey profile %s", w.c_str());
+        say("%zu hotkey profiles%s", out->size(), safeMode ? " (safe mode: the image's only)" : "");
+        return true;
     }
     // Function + Select (C-9a): the flip is queued for the shader worker, as Nano and
     // PhoneWindowManager keep it off their input threads. Each queued flip reads the switch again,
@@ -310,6 +341,15 @@ class Daemon : public UinputSink::FfHandler, public RouterHost {
     // Ends the shader worker once the flips queued before it are written.
     void stopShaderWorker();
     void writeMappings(const Layout& layout);
+    // The tap's clients: new connections, their requests, their close (the lease goes with it).
+    void acceptTap();
+    void tapClient(int fd, uint32_t events);
+    void reapTap();
+    // Keyboards grabbed while intercept is on (EvdevSource's isKeyboardNode): every one not taken
+    // yet, its held keys let go for the game first; and all let go again.
+    void grabKeyboards();
+    void releaseKeyboards();
+    void keyboardEvents(size_t i);
 
     Options opt_;
     PadSpec spec_;
@@ -337,6 +377,13 @@ class Daemon : public UinputSink::FfHandler, public RouterHost {
     std::map<std::string, std::string> abandoned_;
     std::string devicesToCapture_;
 
+    // Keyboards grabbed while intercept is on; an empty slot is reused (the epoll tag's index).
+    struct Keyboard {
+        std::string event;
+        std::unique_ptr<EvdevSource> src;
+    };
+    std::vector<Keyboard> keyboards_;
+
     // The shader worker (toggleShader): started at the first flip, ended at exit.
     std::thread shaderThread_;
     std::mutex shaderMu_;
@@ -355,14 +402,14 @@ void Daemon::chord(const ChordAction& a, int player) {
             say("summon %d (player %d)", a.summon, player);
             break;
         case ChordAction::Kind::Hotkey:
-            // The router of overlay.md 5.2 is not built yet: the chord is kept from the game.
-            say("hotkey %s (player %d): no router yet", a.hotkey.c_str(), player);
+            // The router runs the profile's action (its "router:" lines say what it did).
+            say("hotkey %s (player %d)", a.hotkey.c_str(), player);
             break;
         case ChordAction::Kind::Quit:
             say("quit (player %d)", player);
             break;
         case ChordAction::Kind::Emergency:
-            say("emergency hold (player %d): intercept off", player);
+            say("emergency hold (player %d): every intercept lease dropped, overlay-reset", player);
             break;
         case ChordAction::Kind::Shader:
             say("function + Select (player %d): the global shader on or off", player);
@@ -373,7 +420,7 @@ void Daemon::chord(const ChordAction& a, int player) {
         case ChordAction::Kind::Function:
             break;  // every press of the button: its store key is the record
         case ChordAction::Kind::Menu:
-            say("hotkey tap (player %d): no Nano menu over this game, its own menu asked for", player);
+            say("hotkey tap (player %d): no Nano menu over this game, the profile's menu action", player);
             break;
     }
 }
@@ -481,6 +528,8 @@ void Daemon::scan() {
         if (ab != abandoned_.end() && ab->second == n.sysPath) continue;
         openMirror(n, paths);
     }
+    // A keyboard plugged in while the menu is shown is the menu's too.
+    if (router_.intercept()) grabKeyboards();
     // A pad left to games that went (or whose node number another device took) is forgotten.
     for (auto it = abandoned_.begin(); it != abandoned_.end();) {
         bool there = false;
@@ -734,10 +783,10 @@ void Daemon::present(bool timedOut) {
         exit(1);
     }
     add(pad_->fd(), tag(kPad));
-    if (!layout.keysKeys.empty()) {
-        keys_ = UinputSink::create(opt_.uinput, keysSetup(layout), &err);
-        if (!keys_) say("can't create the keyboard: %s", err.c_str());
-    }
+    // Thimsy Keys always stands (PADD-ROUTER): the router's keys and the overlay's key requests, with
+    // device.json's KEY_* buttons.
+    keys_ = UinputSink::create(opt_.uinput, thimsyKeysSetup(layout), &err);
+    if (!keys_) say("can't create the keyboard: %s; the hotkey router's keys go nowhere", err.c_str());
     armTimer(waitTimer_, 0);
     writeMappings(layout);
     // Intercept and ABXY Swap before the sources' state, so a button held now goes where they say.
@@ -861,6 +910,106 @@ void Daemon::writeMappings(const Layout& layout) {
     }
 }
 
+void Daemon::acceptTap() {
+    for (int fd : tap_->acceptClients()) {
+        struct epoll_event ev;
+        memset(&ev, 0, sizeof ev);
+        ev.events = EPOLLIN | EPOLLRDHUP;
+        ev.data.u64 = tag(kTapClient, static_cast<uint32_t>(fd));
+        if (epoll_ctl(ep_, EPOLL_CTL_ADD, fd, &ev) != 0) {
+            say("tap client: epoll: %s", strerror(errno));
+            tap_->dropClient(fd);
+            continue;
+        }
+        router_.tapConnected(fd, nowNs());
+    }
+}
+
+void Daemon::tapClient(int fd, uint32_t events) {
+    std::vector<std::string> requests;
+    const bool open = tap_->readRequests(fd, &requests) && !(events & (EPOLLHUP | EPOLLERR | EPOLLRDHUP));
+    for (const std::string& r : requests) {
+        if (!router_.tapRequest(fd, r, nowNs()) && opt_.verbose) say("tap client %d: refused \"%s\"", fd, r.c_str());
+    }
+    if (open) return;
+    // Closed (the overlay quit, crashed or was killed): its lease goes at once (guard 3).
+    epoll_ctl(ep_, EPOLL_CTL_DEL, fd, nullptr);
+    tap_->dropClient(fd);
+    router_.tapGone(fd, nowNs());
+}
+
+void Daemon::reapTap() {
+    if (!tap_) return;
+    for (int fd : tap_->takeGone()) router_.tapGone(fd, nowNs());  // closed by takeGone (out of epoll)
+}
+
+void Daemon::grabKeyboards() {
+    EvdevSource::Paths paths;
+    paths.devInputDir = opt_.devInputDir;
+    paths.privateDir = opt_.privateDir;
+    for (const NodeEntry& n : listNodes(opt_.sysDir)) {
+        if (openEvents_.count(n.event) || mirrorEvents_.count(n.event) || !isKeyboardNode(n.cls)) continue;
+        bool taken = false;
+        for (const Keyboard& k : keyboards_) taken = taken || (k.src && k.event == n.event);
+        if (taken) continue;
+        std::string err;
+        std::unique_ptr<EvdevSource> s = EvdevSource::open(n, paths, &err);
+        if (!s) {
+            if (opt_.verbose) say("%s: keyboard: %s", n.event.c_str(), err.c_str());
+            continue;
+        }
+        // A key held as the menu opens is let go for the game first (one batch), then the grab.
+        const int released = s->releaseHeld();
+        if (released < 0) {
+            say("%s (%s): could not let go of held keys: %s", n.event.c_str(), n.name.c_str(), strerror(errno));
+        }
+        if (!s->grab()) {
+            say("%s (%s): keyboard grab failed: %s; it still reaches the game", n.event.c_str(), n.name.c_str(),
+                strerror(errno));
+            continue;
+        }
+        size_t i = 0;
+        while (i < keyboards_.size() && keyboards_[i].src) ++i;
+        if (i == keyboards_.size()) keyboards_.emplace_back();
+        if (!add(s->fd(), tag(kKeyboard, static_cast<uint32_t>(i)))) {
+            say("%s: epoll: %s", n.event.c_str(), strerror(errno));
+            continue;  // closing it ends the grab
+        }
+        if (opt_.verbose) say("%s (%s): keyboard grabbed for the menu (%d keys let go)", n.event.c_str(), n.name.c_str(),
+                            released < 0 ? 0 : released);
+        keyboards_[i].event = n.event;
+        keyboards_[i].src = std::move(s);
+    }
+}
+
+void Daemon::releaseKeyboards() {
+    for (Keyboard& k : keyboards_) {
+        if (!k.src) continue;
+        epoll_ctl(ep_, EPOLL_CTL_DEL, k.src->fd(), nullptr);
+        k.src.reset();  // closing ends the grab: the game reads it again
+    }
+    keyboards_.clear();
+}
+
+void Daemon::keyboardEvents(size_t i) {
+    Keyboard& k = keyboards_[i];
+    std::vector<SourceEvent> in;
+    const EvdevSource::Read r = k.src->readEvents(0, &in);
+    // The menu's: keys and their reports only (no scan codes, no LEDs), on the tap with no pad.
+    std::vector<OutEvent> evs;
+    for (const SourceEvent& e : in) {
+        if (e.type == EV_KEY || (e.type == EV_SYN && e.code == SYN_REPORT)) {
+            evs.push_back(OutEvent{Dev::Tap, e.type, e.code, e.value});
+        }
+    }
+    if (tap_ && !evs.empty()) tap_->send(evs, kTapKeyboardPlayer, 0);
+    if (r != EvdevSource::Read::Ok) {
+        say("%s: keyboard %s", k.event.c_str(), r == EvdevSource::Read::Gone ? "gone" : "read failed");
+        epoll_ctl(ep_, EPOLL_CTL_DEL, k.src->fd(), nullptr);
+        k.src.reset();
+    }
+}
+
 int Daemon::run() {
     ep_ = epoll_create1(EPOLL_CLOEXEC);
     sigset_t mask;
@@ -893,12 +1042,17 @@ int Daemon::run() {
     if (control_) {
         add(control_->fd(), tag(kControl));
         devicesToCapture_ = control_->get(kDevicesKey);
+        // Intercept is a lease (overlay.md section 8, guard 3): padd starts with it off whatever an
+        // earlier padd or Nano left in the key, which is only its mirror now.
+        control_->set(kInterceptKey, "0");
         // An earlier padd may have stopped with the function button held: the session would turn
         // every Volume press into brightness (sys.thimsy.padd.fn, C-9b).
         control_->set(thimsy::padd::kFnKey, "");
     } else {
         say("no config store (%s): intercept, ABXY Swap and the hotkeys are unavailable", err.c_str());
     }
+    const char* stageEnv = getenv("THIMSY_STAGE_SOCK");
+    if (stageEnv && *stageEnv && opt_.stageSock == kDefaultStageSock) opt_.stageSock = stageEnv;
     tap_ = TapServer::create(opt_.tapPath, &err);
     if (tap_) add(tap_->listenFd(), tag(kTapListen));
     else say("no intercept tap: %s", err.c_str());
@@ -977,7 +1131,13 @@ int Daemon::run() {
                     applyControl();
                     break;
                 case kTapListen:
-                    tap_->acceptClients();
+                    acceptTap();
+                    break;
+                case kTapClient:
+                    tapClient(static_cast<int>(idx), evs[k].events);
+                    break;
+                case kKeyboard:
+                    if (idx < keyboards_.size() && keyboards_[idx].src) keyboardEvents(idx);
                     break;
                 case kPad:
                     if (!pad_->handleRequests(this)) say("uinput read: %s", strerror(errno));
@@ -1026,6 +1186,8 @@ int Daemon::run() {
                 }
             }
         }
+        // Tap clients a send found gone: their leases go too.
+        reapTap();
     }
 
     std::vector<VibCommand> c;
@@ -1033,7 +1195,10 @@ int Daemon::run() {
     vibrate(c);
     router_.clearPlayers();
     stopShaderWorker();
+    releaseKeyboards();
     if (control_) control_->set(thimsy::padd::kFnKey, "");
+    // No padd, no intercept: the mirror says so.
+    if (control_) control_->set(kInterceptKey, "0");
     // Each mirror goes (UI_DEV_DESTROY) and its grab ends; then each external pad's node is put
     // back, so games keep the pad while padd is down (controls.md 4.9). The built-in sources stay
     // hidden, as before: padd's restart re-opens them through the private node.
@@ -1055,7 +1220,7 @@ void usage() {
             "       thimsy-padd --check [--device FILE]\n"
             "  --device FILE   device.json (default $THIMSY_DEVICE_JSON or /usr/share/thimsy/device.json)\n"
             "  --wait-ms N     how long to wait for required sources before starting without them\n"
-            "  --sys DIR, --dev-input DIR, --uinput PATH, --tap PATH, --input-dir DIR   for tests\n");
+            "  --sys DIR, --dev-input DIR, --uinput PATH, --tap PATH, --stage-sock PATH, --input-dir DIR   for tests\n");
 }
 
 }  // namespace
@@ -1081,6 +1246,7 @@ int main(int argc, char** argv) {
         else if (a == "--dev-input") o.devInputDir = value();
         else if (a == "--uinput") o.uinput = value();
         else if (a == "--tap") o.tapPath = value();
+        else if (a == "--stage-sock") o.stageSock = value();
         else if (a == "--input-dir") o.inputDir = value();
         else if (a == "--no-hide") o.hide = false;
         else if (a == "--verbose" || a == "-v") o.verbose = true;

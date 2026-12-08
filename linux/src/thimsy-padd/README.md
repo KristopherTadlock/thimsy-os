@@ -21,18 +21,33 @@ What it does for every pad, the built-in one and each mirror alike:
   button, and a phys starting `thimsy-padd/`, so Nano's `NanoAbxy` reads each pad by its print.
 - **The hotkey layer** while a game runs (the stage's `sys.thimsy.stage.pid`, or with no stage the
   session's `sys.thimsy.game.pid`) or the menu is shown: the function button (`pad.hotkey.button`,
-  or `BTN_MODE` on any pad), chords across pads, the hotkey combo, the 3 s hold to quit (the
-  session's `quit-game` until the stage's close exists) and the 10 s emergency. Summons are written
-  to Android's `sys.gammaos.nano.qs_summon`, `show_overlay` and `bmap_dev` and sent on the tap; with
-  no Nano menu over the game (`sys.thimsy.overlay.path` unset or `none`) the tap writes a request for
-  the game's own menu (`sys.thimsy.padd.action`). Function + Select flips the global shader
+  or `BTN_MODE` on any pad), chords across pads, the hotkey combo, the 3 s hold to quit and the 10 s
+  emergency. Summons are written to Android's `sys.gammaos.nano.qs_summon`, `show_overlay` and
+  `bmap_dev` and sent on the tap; with no Nano menu over the game (`sys.thimsy.overlay.path` unset
+  or `none`) the tap runs the profile's `menu` action instead. Function + Select flips the global shader
   (`persist.gammaos.shader.enable`, on a worker thread). The function button's state goes to
   `sys.thimsy.padd.fn` for the session's function + Volume. Toolbox's "%s Button Opens Quick Menu"
   off gives the button to games. Back (`pad.hotkey.back`) acts on release, and doubles as the
-  function button on devices with none (`pad.hotkey.fallback`). The router (`overlay.md` 5.2) is
-  not built: hotkey actions are logged. All of this is PADD-CHORDS (`docs/linux/DECISIONS.md`).
-- **Menu blocking** (`sys.thimsy.padd.intercept`): every device releases what it holds and centres
-  its axes in one batch; the events go to the tap, each batch led by a pad record naming the player.
+  function button on devices with none (`pad.hotkey.fallback`). PADD-CHORDS
+  (`docs/linux/DECISIONS.md`).
+- **The hotkey router** (`overlay.md` 5.2, PADD-ROUTER): Android's ThimsyHotkeyController ported.
+  Save, load, fast forward, rewind, quit and the menu action run the running definition's hotkey
+  profile (`sys.thimsy.game.definition`; `mods/hotkeys/*.json`'s format, from
+  `/storage/.config/thimsy/hotkeys` then `/usr/share/thimsy/hotkeys`, read once per launch). Keys are
+  tapped for 100 ms (or held, or sent in a sequence) on Thimsy Keys, which always stands; held keys
+  are let go when the menu opens, at quit, at another launch and at sleep. `exit` is the stage's
+  `close`, `force_stop` its `close now`, `retroarch_cmd` goes to RetroArch's stdin through the stage
+  (`stage.sock`'s `ra`); without a stage the session's `quit-game`. The 3 s hold runs the profile's
+  quit.
+- **Menu blocking**, intercept as a lease (`overlay.md` section 8, guard 3): a summon gives a lease to
+  every tap client, a client asks for one or gives it back on its connection (`intercept on`,
+  `intercept off`), and its connection closing gives it back at once; intercept is on while any
+  client holds one. padd starts with it off; `sys.thimsy.padd.intercept` is only its mirror. On a
+  change every device releases what it holds and centres its axes in one batch; the events go to the
+  tap, each batch led by a pad record naming the player. Keyboards are grabbed while it is on (their
+  held keys let go for the game first) and their keys go to the tap too. The 10 s emergency drops
+  every lease and sends the stage `overlay-reset`. A tap client's `key <code>` is tapped on Thimsy
+  Keys for the game, intercept on or off.
 - **Force feedback**: the built-in pad's goes to the vibrator node; a mirror's goes, whole, to its
   own pad. Rumble stops when intercept goes on.
 - **Players**: Thimsy Gamepad is 1, each external pad the lowest free number when it comes, kept
@@ -69,7 +84,8 @@ Source layout:
   `Merger` (remaps, the hat, intercept, swap, tag, withholding), `Calibrate` (axis ranges), `Rumble`
   (force feedback to the vibrator node), `PadClass` (which nodes are external pads, the tags),
   `Mirror` (one external pad), `Xform` (the pad settings' output stage, which Merger and Mirror run),
-  `Chords` (the hotkey layer, on Nano's shared rule headers), `Router`
+  `Chords` (the hotkey layer, on Nano's shared rule headers), `HotkeyRouter` (the profiles and the
+  drivers, with a fake clock in its tests), `Router`
   (what the daemon does with each pad, key and setting, and its store writes), `Players`,
   `Mappings`, `Replay` (the trace runner, which drives the Router), `InputCodes` (names, generated
   by `tools/gen-input-codes.py` from `linux/input-event-codes.h`).
@@ -82,7 +98,8 @@ Source layout:
 - `src/io/` is the Linux side: `EvdevSource` (sysfs scan with the classifier's inputs, open,
   `EVIOCGRAB`, unlink to hide, force-feedback pass-through), `UinputSink` (`UI_DEV_SETUP`,
   `UI_ABS_SETUP`, phys, properties, FF upload and erase), `Control` (the settings the controls
-  follow, `sys.thimsy.padd.ready`, the intercept tap with its pad and summon records).
+  follow, `sys.thimsy.padd.ready`, the intercept tap with its pad and summon records and its clients'
+  requests, and `stage.sock`'s verbs).
 - `src/main.cpp`: one epoll loop around the Router: epoll, evdev, uinput, sysfs and the timers.
 
 Host check (WSL, behind the memory guard):

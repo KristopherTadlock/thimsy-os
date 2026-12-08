@@ -13,6 +13,12 @@
 // External pads (docs/linux/controls.md 4): listNodes also reads what core/PadClass.h decides on
 // from sysfs (phys, bus, capability bitmaps, properties, whether the node is uinput's), so a node padd
 // does not take is never opened. A mirror's force feedback is passed through to its pad here.
+//
+// Keyboards (PADD-ROUTER; overlay.md 5.4): while intercept is on, padd grabs every keyboard
+// (isKeyboardNode) and passes its keys to the tap, so a key typed in the menu never reaches the game.
+// The keys a keyboard holds at that moment are let go for the game first (releaseHeld writes their
+// releases into the node before the grab, so every reader of the node sees them), as Merger lets go
+// of the pad's: held keys released within one frame. Closing the node ends the grab.
 #pragma once
 
 #include <sys/types.h>
@@ -46,6 +52,13 @@ struct NodeEntry {
     std::string sysPath;
 };
 
+// Whether a node is a keyboard padd grabs while the menu is shown: real hardware (not uinput, not
+// BUS_VIRTUAL, no padd phys: Thimsy Keys and a port's gptokeyb keyboard are never taken), with EV_KEY
+// and every key from KEY_ESC to KEY_S (udev's own keyboard test: the first word of the key bitmap, bit
+// 0 aside). The power and volume keys (gpio-keys, rk805-pwrkey) are not keyboards here: the session
+// keeps reading them.
+bool isKeyboardNode(const NodeClassInput& n);
+
 // Lists <sysDir>/class/input/event*; sorted by number.
 std::vector<NodeEntry> listNodes(const std::string& sysDir);
 
@@ -74,6 +87,10 @@ class EvdevSource {
     const SourceCaps& caps() const { return caps_; }
 
     bool grab();
+    // Writes a release for every key the node holds now (EVIOCGKEY), then SYN_REPORT, into the node
+    // itself: the input core passes them to every reader. Call it before grab(). Returns how many,
+    // only when every byte was written; -1 (errno set) when the write failed or was short.
+    int releaseHeld();
     // Unlinks the /dev/input node (once). True when it is gone.
     bool hide();
 
