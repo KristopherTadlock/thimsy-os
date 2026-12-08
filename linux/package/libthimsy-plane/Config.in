@@ -1,0 +1,59 @@
+config BR2_PACKAGE_LIBTHIMSY_PLANE
+	bool "libthimsy-plane"
+	depends on BR2_PACKAGE_HAS_LIBEGL
+	depends on BR2_PACKAGE_HAS_LIBGLES
+	depends on BR2_PACKAGE_HAS_LIBGBM
+	depends on BR2_TOOLCHAIN_HAS_THREADS
+	depends on !BR2_STATIC_LIBS # a shared library, loaded with dlsym
+	select BR2_PACKAGE_LIBDRM
+	select BR2_PACKAGE_LIBTHIMSY_SHADE
+	help
+	  The plane hook that runs inside each game (docs/linux/
+	  overlay.md 2A, docs/linux/global-shaders.md 3): the global
+	  shaders now, Nano's menu plane with phase O2. C11 with no
+	  libstdc++, MIT, with libthimsy-shade compiled in. Installed
+	  as /usr/lib/thimsy/libthimsy-plane.so; thimsy-session's
+	  ShaderPreload module puts it in LD_PRELOAD for games
+	  Thimsy did not build, and Thimsy's SDL and RetroArch link
+	  it (staging has the library and thimsy/plane.h).
+
+	  With the library and thimsy-shaders' built-in bundles in
+	  the image, Nano offers the global shader rows
+	  (Cap::GlobalShaders).
+
+if BR2_PACKAGE_LIBTHIMSY_PLANE
+
+config BR2_PACKAGE_LIBTHIMSY_PLANE_ARMHF
+	bool "armhf copy for 32-bit ports"
+	depends on BR2_aarch64
+	help
+	  Also builds the hook for armhf, as
+	  /usr/lib32/thimsy/libthimsy-plane.so, for 32-bit ports
+	  (docs/linux/overlay.md 4.2, 6). It needs an armhf cross
+	  compiler and an armhf sysroot with libdrm, GBM, EGL and
+	  GLESv2 and their pkg-config files: the 32-bit userland the
+	  image does not carry yet (TODO.md, SHADER-PKG). Off until
+	  then.
+
+config BR2_PACKAGE_LIBTHIMSY_PLANE_ARMHF_CROSS
+	string "armhf cross compiler prefix"
+	default "arm-linux-gnueabihf-"
+	depends on BR2_PACKAGE_LIBTHIMSY_PLANE_ARMHF
+	help
+	  The prefix of the armhf cross compiler, on PATH or as an
+	  absolute path: <prefix>gcc and <prefix>strip are used.
+
+config BR2_PACKAGE_LIBTHIMSY_PLANE_ARMHF_SYSROOT
+	string "armhf sysroot"
+	depends on BR2_PACKAGE_LIBTHIMSY_PLANE_ARMHF
+	help
+	  An armhf sysroot holding libdrm, GBM, EGL and GLESv2 (the
+	  same Mesa as the image's 32-bit userland) and their .pc
+	  files under usr/lib/pkgconfig, usr/share/pkgconfig or
+	  usr/lib/arm-linux-gnueabihf/pkgconfig.
+
+endif
+
+comment "libthimsy-plane needs EGL, OpenGL ES, GBM and a toolchain w/ threads, dynamic library"
+	depends on !BR2_PACKAGE_HAS_LIBEGL || !BR2_PACKAGE_HAS_LIBGLES || \
+		!BR2_PACKAGE_HAS_LIBGBM || !BR2_TOOLCHAIN_HAS_THREADS || BR2_STATIC_LIBS

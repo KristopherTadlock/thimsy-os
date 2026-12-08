@@ -1,0 +1,18 @@
+config BR2_PACKAGE_LIBTHIMSY_SHADE
+	bool "libthimsy-shade"
+	depends on BR2_PACKAGE_HAS_LIBEGL
+	depends on BR2_PACKAGE_HAS_LIBGLES
+	help
+	  The global shader runner (docs/linux/global-shaders.md
+	  5.1): it runs a shader bundle (the built-ins of
+	  thimsy-shaders, or a custom preset thimsy-shaderc compiled)
+	  in GLSL ES. C11, MIT, with Nano's shared global shader model
+	  and pixel-grid detector (nano/shade, Apache-2.0 OR MIT).
+
+	  Installs a static library and its headers in staging only,
+	  for the programs that shade by themselves: Nano's home
+	  (SH4) and Thimsy's SDL (copy (i)). libthimsy-plane, the hook
+	  inside games, compiles the same sources into itself.
+
+comment "libthimsy-shade needs EGL and OpenGL ES"
+	depends on !BR2_PACKAGE_HAS_LIBEGL || !BR2_PACKAGE_HAS_LIBGLES
