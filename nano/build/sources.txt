@@ -164,12 +164,16 @@ platform/firmware/Audio.cpp
 platform/firmware/Boot.cpp
 # platform/firmware/Capabilities.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/Capabilities.cpp
+# platform/firmware/Clock.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
+platform/firmware/Clock.cpp
 # platform/firmware/Display.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/Display.cpp
 # platform/firmware/Emulators.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/Emulators.cpp
 # platform/firmware/ExternalPads.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/ExternalPads.cpp
+# platform/firmware/FactoryReset.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
+platform/firmware/FactoryReset.cpp
 # platform/firmware/GamePause.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/GamePause.cpp
 # platform/firmware/InputPolicy.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
@@ -178,10 +182,14 @@ platform/firmware/InputPolicy.cpp
 platform/firmware/Launcher.cpp
 # platform/firmware/Network.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/Network.cpp
+# platform/firmware/PerfMode.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
+platform/firmware/PerfMode.cpp
 # platform/firmware/Platform.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/Platform.cpp
 # platform/firmware/Power.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/Power.cpp
+# platform/firmware/Radios.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
+platform/firmware/Radios.cpp
 # platform/firmware/Settings.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/Settings.cpp
 # platform/firmware/SystemActions.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)

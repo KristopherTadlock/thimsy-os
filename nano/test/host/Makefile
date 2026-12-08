@@ -359,6 +359,12 @@ HL_PLATFORM_SRCS += platform/host/FakeEmulators.cpp
 HL_PLATFORM_SRCS += platform/host/FakeGamePause.cpp
 # The fake external controllers (W31-external-controllers).
 HL_PLATFORM_SRCS += platform/host/FakeExternalPads.cpp
+# The system seams (SEAM-SYS): fake_sys_test links the host's fakes and firmware_sys_test the
+# firmware's, which define the same functions, so neither set is in HL_PLATFORM_SRCS; the firmware's
+# run their commands through the record-only shell gate.
+HL_TESTS += fake_sys_test firmware_sys_test
+hl_extra_fake_sys_test := $(patsubst %,$(HL_O)/obj/platform/host/%.o,FakePerfMode FakeFactoryReset FakeRadios FakeClock)
+hl_extra_firmware_sys_test := $(patsubst %,$(HL_O)/obj/platform/firmware/%.o,PerfMode FactoryReset Radios Clock)
 HL_PLATFORM_OBJS := $(patsubst %.cpp,$(HL_O)/obj/%.o,$(HL_PLATFORM_SRCS))
 HL_CPPFLAGS := $(NANOCOMPAT_CPPFLAGS) -I$(LIBTHIMSY)/include -I$(NANO) -I$(LIBTHIMSY)/testing -I$(HL_TEST_DIR)
 HL_WARN := -Wall -Wextra -Werror

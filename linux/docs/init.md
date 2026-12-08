@@ -284,7 +284,7 @@ point the tests elsewhere.
 | `deferred` | `D05family` (sourced) | `schedutil`, `simple_ondemand` |
 | `sound-defaults` | `D20sound`, first boot only | `Playback Path` = `SPK_HP` |
 | `sleep-pre`, `sleep-post` | `thimsy-session` (run) | `deep` into `mem_sleep` |
-| `fixedperf-on`, `fixedperf-off` | Nano's control keys (run; `sys.gammaos.nano.fixedperf=1`/`0`, G9-13) | as `boot`, then as `deferred` |
+| `fixedperf-on`, `fixedperf-off` | `thimsy-session` (run; the `perf:fixed-on`/`perf:fixed-off` requests Nano's control keys send for `sys.gammaos.nano.fixedperf=1`/`0`, G9-13, CU-SEAM-SYS-5) | as `boot`, then as `deferred` |
 
 A hook must not call `exit`, and skips a governor file that is missing or
 refuses the value.

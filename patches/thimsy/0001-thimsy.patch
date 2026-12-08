@@ -114929,6 +114929,110 @@ index 00000000000..06ec61f3654
 +std::unique_ptr<nanoplat::Capabilities> createCapabilities();
 +
 +}  // namespace nanofirmware
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Clock.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Clock.cpp
+new file mode 100644
+index 00000000000..8b7920f88b6
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Clock.cpp
+@@ -0,0 +1,98 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The firmware's clock and time zone (platform/seams/Clock.h): the commands System Settings > Date
++// and Time and the setup wizard ran (NanoMenuPS3Menu.cpp's Set Manually, Daylight Saving, Set via
++// Internet, setClockFromInternet and closeTimezoneGlobe), as they were.
++
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <time.h>
++
++#include <string>
++
++#include "platform/seams/Clock.h"
++
++namespace nanoseam {
++namespace sysclock {
++
++namespace {
++
++int run(const char* cmd) {
++    return system(cmd);
++}
++
++}  // namespace
++
++// Set Manually: turn network time off so the manual instant sticks, then set the clock.
++void setTimeManually(long long epochMs) {
++    if (epochMs <= 0) return;
++    run("settings put global auto_time 0 2>/dev/null");
++    char cmd[96];
++    snprintf(cmd, sizeof(cmd), "cmd alarm set-time %lld 2>/dev/null", epochMs);   // set-time wants MILLISECONDS
++    run(cmd);
++}
++
++// Turn Android automatic time on for ongoing syncs, then ACTIVELY fetch the current UTC and set the
++// clock: the network_time_update service is not reachable on this build, so just enabling auto_time
++// does not re-sync (it stays on whatever Set Manually left). curl the Date response header (UTC,
++// second precision) and set-time from it.
++bool setFromInternet() {
++    run("settings put global auto_time 1 2>/dev/null");
++    FILE* f = popen("curl -sI --max-time 8 http://example.com 2>/dev/null | grep -i '^date:'", "r");
++    if (!f) return false;
++    char line[160] = {};
++    bool got = fgets(line, sizeof(line), f) != nullptr;
++    pclose(f);
++    const char* colon = got ? strchr(line, ':') : nullptr;   // after "Date"
++    if (!colon) return false;
++    const char* ds = colon + 1;
++    while (*ds == ' ') ds++;                                   // -> "Wed, 04 Jun 2026 13:57:10 GMT"
++    struct tm tmv;
++    memset(&tmv, 0, sizeof(tmv));
++    if (!strptime(ds, "%a, %d %b %Y %H:%M:%S", &tmv)) return false;
++    time_t epoch = timegm(&tmv);                               // header is GMT/UTC
++    if (epoch <= 0) return false;
++    char cmd[96];
++    snprintf(cmd, sizeof(cmd), "cmd alarm set-time %lld 2>/dev/null", (long long)epoch * 1000LL);
++    return run(cmd) == 0;
++}
++
++// Daylight Saving: a manual zone override, so auto_time_zone is turned off.
++void setTimeZoneManually(const std::string& tz) {
++    if (tz.empty()) return;
++    run("settings put global auto_time_zone 0 2>/dev/null");
++    std::string c = "cmd alarm set-timezone " + tz + " 2>/dev/null";
++    run(c.c_str());
++}
++
++// Set via Internet: automatic zone on, and back to the real zone Daylight Saving Off stood in for.
++void setAutoTimeZone(const std::string& olson) {
++    run("settings put global auto_time_zone 1 2>/dev/null");
++    if (!olson.empty()) run(("cmd alarm set-timezone " + olson + " 2>/dev/null").c_str());
++}
++
++// The time zone globe's apply.
++void setTimeZone(const std::string& tz) {
++    if (tz.empty()) return;
++    char cmd[256];
++    snprintf(cmd, sizeof(cmd), "setprop persist.sys.timezone %s", tz.c_str());
++    run(cmd);
++}
++
++}  // namespace sysclock
++}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Display.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Display.cpp
 new file mode 100644
 index 00000000000..0ed323d199c
@@ -115313,6 +115417,59 @@ index 00000000000..dc56b9a4c14
 +std::unique_ptr<nanoplat::ExternalPads> createExternalPads();
 +
 +}  // namespace nanofirmware
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/FactoryReset.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/FactoryReset.cpp
+new file mode 100644
+index 00000000000..b162074abf6
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/FactoryReset.cpp
+@@ -0,0 +1,47 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The firmware's factory reset (platform/seams/FactoryReset.h): the property the Settings tree's
++// Factory Reset wrote (NanoMenuSettingsTree.cpp), which Android's framework acts on.
++
++#include <cutils/properties.h>
++
++#include "platform/seams/FactoryReset.h"
++
++namespace nanoseam {
++namespace factoryreset {
++
++namespace {
++
++// OQ-RESET (answered 2026-12-07, OA-83): the XMB's Restore Default Settings confirm is wired on
++// Android too, after a Cube check of the legacy Factory Reset path (that sys.gammaos.nano.factory_reset=1
++// still wipes userdata and comes back to the setup wizard on the current build). Until then the row
++// does what it did: nothing.
++// TODO(OQ-RESET Cube check): set to true once the check passes (TODO.md, SEAM-SYS).
++constexpr bool kRestoreDefaultsWired = false;
++
++}  // namespace
++
++void request() {
++    property_set("sys.gammaos.nano.factory_reset", "1");
++}
++
++bool restoreDefaultsErases() {
++    return kRestoreDefaultsWired;
++}
++
++}  // namespace factoryreset
++}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/GamePause.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/GamePause.cpp
 new file mode 100644
 index 00000000000..261d20ce123
@@ -117233,6 +117390,66 @@ index 00000000000..8e83c66bb65
 +std::unique_ptr<nanoplat::Network> createNetwork();
 +
 +}  // namespace nanofirmware
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/PerfMode.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/PerfMode.cpp
+new file mode 100644
+index 00000000000..4486cfacba6
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/PerfMode.cpp
+@@ -0,0 +1,54 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The firmware's performance profiles (platform/seams/PerfMode.h): the vendor's setclock scripts, as
++// NanoMenu::nanoApplyPerfClock ran them in the background ("/vendor/bin/setclock_<mode>.sh &") and
++// the Quick Resume preview waited for setclock_max.sh. The mode's name comes from modeName, so the
++// value can never inject into the shell command.
++
++#include <cstdio>
++#include <cstdlib>
++
++#include "platform/seams/PerfMode.h"
++
++namespace nanoseam {
++namespace perf {
++
++namespace {
++
++void runScript(Mode mode, bool background) {
++    char cmd[96];
++    if (background) {
++        snprintf(cmd, sizeof(cmd), "/vendor/bin/setclock_%s.sh &", modeName(mode));
++    } else {
++        snprintf(cmd, sizeof(cmd), "/vendor/bin/setclock_%s.sh", modeName(mode));
++    }
++    int rc = system(cmd);
++    (void)rc;
++}
++
++}  // namespace
++
++void applyMode(Mode mode) {
++    runScript(mode, true);
++}
++
++void applyModeAndWait(Mode mode) {
++    runScript(mode, false);
++}
++
++}  // namespace perf
++}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Platform.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Platform.cpp
 new file mode 100644
 index 00000000000..ab4b912037c
@@ -117675,6 +117892,65 @@ index 00000000000..e0ed8b2fb70
 +std::unique_ptr<nanoplat::Power> createPower();
 +
 +}  // namespace nanofirmware
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Radios.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Radios.cpp
+new file mode 100644
+index 00000000000..0574622d555
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Radios.cpp
+@@ -0,0 +1,53 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The firmware's radios (platform/seams/Radios.h): the commands the Settings tree's Reset Wi-Fi &
++// Bluetooth ran (NanoMenuSettingsTree.cpp) and the Quick Menu's Airplane Mode toggle ran
++// (NanoMenuPS3Menu.cpp), as they were. gammaos-nano runs as root, so `cmd` reaches the services.
++
++#include <unistd.h>
++
++#include <cstdlib>
++
++#include "platform/seams/Radios.h"
++
++namespace nanoseam {
++namespace radios {
++
++namespace {
++
++void run(const char* cmd) {
++    int rc = system(cmd);
++    (void)rc;
++}
++
++}  // namespace
++
++void resetRadios() {
++    run("cmd wifi set-wifi-enabled disabled 2>/dev/null");
++    run("cmd bluetooth_manager disable 2>/dev/null");
++    usleep(500000);
++    run("cmd wifi set-wifi-enabled enabled 2>/dev/null");
++    run("cmd bluetooth_manager enable 2>/dev/null");
++}
++
++void setAirplaneMode(bool on) {
++    run(on ? "cmd connectivity airplane-mode enable 2>/dev/null"
++           : "cmd connectivity airplane-mode disable 2>/dev/null");
++}
++
++}  // namespace radios
++}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Settings.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Settings.cpp
 new file mode 100644
 index 00000000000..b69485098bb
@@ -118256,6 +118532,211 @@ index 00000000000..b912f0d818f
 +
 +}  // namespace firmware
 +}  // namespace nanoplat
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/Clock.h b/frameworks/base/cmds/gammaos-nano/platform/seams/Clock.h
+new file mode 100644
+index 00000000000..70237da3271
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/seams/Clock.h
+@@ -0,0 +1,66 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The system clock and time zone (SEAM-SYS; docs/linux/IMPLEMENTATION.md B.10): System Settings >
++// Date and Time's Set via Internet, Set Manually, Daylight Saving and the time zone globe, and the
++// setup wizard's network time (NanoMenuPS3Menu.cpp and NanoMenuSetupWizard.cpp). Network time on or
++// off is the settings row global auto_time (on Linux persist.thimsy.time.ntp, settings.d/sys.inc).
++//
++//   firmware  Android's commands, as the menus ran them: settings put global auto_time and
++//             auto_time_zone, cmd alarm set-time <ms> and set-timezone <zone>, setprop
++//             persist.sys.timezone, and the HTTP Date header fetched with curl.
++//   linux     setTimeManually: persist.thimsy.time.ntp=0 (the session's Clock module stops D40time),
++//             then the session request set-time:<ms> (clock_settime and the RTC, as root).
++//             setFromInternet: persist.thimsy.time.ntp=1, then the request sync-time (ntpd once, then
++//             the RTC); it waits for the session's answer. The zones: SystemActions::setTimeZone
++//             (the localtime link and persist.sys.timezone). Linux has no automatic time zone, and
++//             neither has Android here (no telephony or location provider), so setAutoTimeZone only
++//             goes back to the named zone.
++//   host      recorded (platform/host/FakeSys.h); setFromInternet answers what the test set.
++//
++// Call them from a worker thread: the firmware's commands take seconds, and setFromInternet blocks
++// for the fetch (the firmware's curl gives up after 8 s; Linux waits at most kSyncWaitMs).
++#pragma once
++
++#include <string>
++
++namespace nanoseam {
++namespace sysclock {
++
++// How long Linux's setFromInternet waits for the session's answer (ntpd's one try and the RTC).
++constexpr int kSyncWaitMs = 15000;
++
++// Set Manually: network time off, then the clock set to `epochMs` (milliseconds since the epoch,
++// UTC). Nothing for epochMs <= 0.
++void setTimeManually(long long epochMs);
++
++// Set via Internet (and the setup wizard): network time on, then the clock set from the network now.
++// True when the clock was set.
++bool setFromInternet();
++
++// Daylight Saving: the zone `tz` (an Olson id, or an Etc/GMT zone with no daylight saving) set by
++// hand, so the automatic zone is turned off where there is one.
++void setTimeZoneManually(const std::string& tz);
++
++// Set via Internet: the automatic zone on where there is one, and back to `olson` when it is not
++// empty (the zone that Daylight Saving Off stood in for).
++void setAutoTimeZone(const std::string& olson);
++
++// The time zone globe: `tz` becomes the system zone (persist.sys.timezone reads it back).
++void setTimeZone(const std::string& tz);
++
++}  // namespace sysclock
++}  // namespace nanoseam
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/FactoryReset.h b/frameworks/base/cmds/gammaos-nano/platform/seams/FactoryReset.h
+new file mode 100644
+index 00000000000..7fa5d13cb5d
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/seams/FactoryReset.h
+@@ -0,0 +1,45 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// Restore Default Settings and Factory Reset (SEAM-SYS; docs/linux/IMPLEMENTATION.md B.10): erase
++// the user's data and start again. The rows that call it are shown only where
++// Platform::has(Cap::FactoryReset).
++//
++//   firmware  sys.gammaos.nano.factory_reset=1, as the Settings tree's Factory Reset wrote it
++//             (Android's framework then wipes userdata).
++//   linux     the thimsy-session request factory-reset (SESSION-SYS's FactoryReset module: it marks
++//             /storage/.factory-reset and reboots; S00base empties the data partition's settings
++//             before any service starts; the games drive is kept, as Android keeps the microSD:
++//             OQ-RESET, answered 2026-12-07, OA-83).
++//   host      recorded (platform/host/FakeSys.h).
++//
++// Any thread; does not block. The device restarts soon after on the firmware and Linux.
++#pragma once
++
++namespace nanoseam {
++namespace factoryreset {
++
++// Erases the user's data and restarts.
++void request();
++
++// Whether the XMB's System Settings > Restore Default Settings confirm calls request(). Its row did
++// nothing on Android before (FEATURE-GAPS S-13). OQ-RESET's answer wires it on Android too, after a
++// Cube check of the legacy Factory Reset path; until that check the firmware answers false and the
++// row stays as it was. Linux and the host answer true. Does not block.
++bool restoreDefaultsErases();
++
++}  // namespace factoryreset
++}  // namespace nanoseam
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/PerfMode.h b/frameworks/base/cmds/gammaos-nano/platform/seams/PerfMode.h
+new file mode 100644
+index 00000000000..e49c945f093
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/seams/PerfMode.h
+@@ -0,0 +1,76 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The CPU and GPU performance profiles (SEAM-SYS; docs/linux/IMPLEMENTATION.md B.10): Quick Menu >
++// Device > Performance Mode, the Control Center's Performance tile, the screen-off clock and the
++// per-game restore (NanoMenu::nanoApplyPerfClock and its callers). The user's chosen mode stays in
++// persist.gammaos.performance_mode on every platform; these functions apply a mode, they do not
++// store it.
++//
++//   firmware  /vendor/bin/setclock_<mode>.sh, in the background ("&") or waited for, as
++//             nanoApplyPerfClock and the Quick Resume preview ran it.
++//   linux     the thimsy-session request perf:<mode> (linux/docs/session.md; SESSION-SYS's Perf
++//             module runs the family hook's perf-<mode> action as root and remembers the mode).
++//   host      recorded (platform/host/FakeSys.h).
++//
++// Any thread. applyMode does not block. applyModeAndWait blocks until the profile is applied: the
++// firmware's script runs to its end (it has a retry loop of up to 20 s); Linux waits for the
++// session's answer, at most kPerfWaitMs.
++//
++// The fixed-performance mode while the in-game overlay is shown is not here: Nano writes
++// sys.gammaos.nano.fixedperf as before, which Android's init turns into IPower's FIXED_PERFORMANCE
++// and Linux's control keys into the session's perf:fixed-on and perf:fixed-off (S-4b).
++#pragma once
++
++#include <cstring>
++
++namespace nanoseam {
++namespace perf {
++
++enum class Mode { Stock, Max, Powersave };
++
++// How long Linux's applyModeAndWait waits for the session's answer.
++constexpr int kPerfWaitMs = 2000;
++
++// The mode a stored value names: "max" and "powersave"; anything else (unset, unknown) is Stock, as
++// nanoApplyPerfClock validated it against the scripts that ship.
++inline Mode parseMode(const char* value) {
++    if (value != nullptr && std::strcmp(value, "max") == 0) return Mode::Max;
++    if (value != nullptr && std::strcmp(value, "powersave") == 0) return Mode::Powersave;
++    return Mode::Stock;
++}
++
++// The mode's name: the stored value, the firmware script's suffix and the session verb's argument.
++inline const char* modeName(Mode mode) {
++    switch (mode) {
++    case Mode::Max:
++        return "max";
++    case Mode::Powersave:
++        return "powersave";
++    case Mode::Stock:
++        break;
++    }
++    return "stock";
++}
++
++// Applies `mode` in the background.
++void applyMode(Mode mode);
++
++// Applies `mode` and returns once it is applied (see above for how long that can be).
++void applyModeAndWait(Mode mode);
++
++}  // namespace perf
++}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/README.md b/frameworks/base/cmds/gammaos-nano/platform/seams/README.md
 new file mode 100644
 index 00000000000..c51fd14f0c2
@@ -118294,6 +118775,62 @@ index 00000000000..c51fd14f0c2
 +  never from the render loop.
 +- Licensing (I5): the MIT Linux programs never include these headers; they read the same keys or
 +  files instead.
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/Radios.h b/frameworks/base/cmds/gammaos-nano/platform/seams/Radios.h
+new file mode 100644
+index 00000000000..f1a6ecc0b76
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/seams/Radios.h
+@@ -0,0 +1,50 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The Wi-Fi and Bluetooth radios together (SEAM-SYS; docs/linux/IMPLEMENTATION.md B.10): Reset
++// Options > Reset Wi-Fi & Bluetooth (Cap::ResetRadios) and Airplane Mode (Cap::AirplaneMode). One
++// radio on its own stays nanoplat::SystemActions' setWifiEnabled and setBluetoothEnabled.
++//
++//   firmware  resetRadios: cmd wifi set-wifi-enabled disabled, cmd bluetooth_manager disable, 500 ms,
++//             then enabled and enable, as the Settings tree ran them. setAirplaneMode: cmd
++//             connectivity airplane-mode enable or disable, as the Quick Menu's toggle ran it
++//             (Android's connectivity service turns the radios off and back).
++//   linux     through SystemActions. resetRadios turns each radio that is on off, waits 500 ms, and
++//             turns both on (Bluetooth only where ro.thimsy.device.bluetooth is true), as Android
++//             ends with both on. setAirplaneMode(true) sets persist.thimsy.airplane=1, remembers
++//             which radios were on (persist.thimsy.airplane.wifi and .bluetooth) and turns them
++//             off; setAirplaneMode(false) sets it to 0 and turns back on the radios that were on.
++//             While it is on, the Wi-Fi and Bluetooth rows read 0 (their switches are off), and a
++//             radio the user turns on meanwhile stays on. D30net and D35bluetooth leave the radios
++//             off at boot, since their switches are off.
++//   host      recorded (platform/host/FakeSys.h).
++//
++// Call them from a worker thread, never the render thread: resetRadios blocks for at least 500 ms
++// on every platform, and the firmware's commands take seconds. Linux's radio scripts run on
++// SystemActions' own worker afterwards.
++#pragma once
++
++namespace nanoseam {
++namespace radios {
++
++// Turns Wi-Fi and Bluetooth off and on again.
++void resetRadios();
++
++// Turns airplane mode on (every radio off) or off (the radios back as they were).
++void setAirplaneMode(bool on);
++
++}  // namespace radios
++}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/powerwatch/nano_powerwatch.cpp b/frameworks/base/cmds/gammaos-nano/powerwatch/nano_powerwatch.cpp
 new file mode 100644
 index 00000000000..ebe54c26db2

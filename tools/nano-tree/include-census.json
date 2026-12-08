@@ -1993,6 +1993,11 @@
     "nano:NanoPlatform.h"
    ]
   },
+  "platform/firmware/Clock.cpp": {
+   "includes": [
+    "nano:platform/seams/Clock.h"
+   ]
+  },
   "platform/firmware/Display.cpp": {
    "includes": [
     "lib:libdrm:drm.h",
@@ -2029,6 +2034,12 @@
   "platform/firmware/ExternalPads.h": {
    "includes": [
     "nano:NanoPlatform.h"
+   ]
+  },
+  "platform/firmware/FactoryReset.cpp": {
+   "includes": [
+    "nano:platform/seams/FactoryReset.h",
+    "shim:compat/include/cutils/properties.h"
    ]
   },
   "platform/firmware/GamePause.cpp": {
@@ -2091,6 +2102,11 @@
     "nano:NanoPlatform.h"
    ]
   },
+  "platform/firmware/PerfMode.cpp": {
+   "includes": [
+    "nano:platform/seams/PerfMode.h"
+   ]
+  },
   "platform/firmware/Platform.cpp": {
    "includes": [
     "nano:NanoPlatform.h",
@@ -2129,6 +2145,11 @@
   "platform/firmware/Power.h": {
    "includes": [
     "nano:NanoPlatform.h"
+   ]
+  },
+  "platform/firmware/Radios.cpp": {
+   "includes": [
+    "nano:platform/seams/Radios.h"
    ]
   },
   "platform/firmware/Settings.cpp": {
@@ -2214,6 +2235,12 @@
     "nano:NanoPlatform.h"
    ]
   },
+  "platform/host/FakeClock.cpp": {
+   "includes": [
+    "nano:platform/host/FakeSys.h",
+    "nano:platform/seams/Clock.h"
+   ]
+  },
   "platform/host/FakeDisplay.cpp": {
    "includes": [
     "nano:platform/host/FakeDisplay.h",
@@ -2257,6 +2284,12 @@
   "platform/host/FakeExternalPads.h": {
    "includes": [
     "nano:NanoPlatform.h"
+   ]
+  },
+  "platform/host/FakeFactoryReset.cpp": {
+   "includes": [
+    "nano:platform/host/FakeSys.h",
+    "nano:platform/seams/FactoryReset.h"
    ]
   },
   "platform/host/FakeGamePause.cpp": {
@@ -2309,6 +2342,13 @@
     "nano:NanoPlatform.h"
    ]
   },
+  "platform/host/FakePerfMode.cpp": {
+   "includes": [
+    "nano:platform/host/FakeSys.h",
+    "nano:platform/host/HostControl.h",
+    "nano:platform/seams/PerfMode.h"
+   ]
+  },
   "platform/host/FakePower.cpp": {
    "includes": [
     "nano:platform/host/FakePower.h",
@@ -2318,6 +2358,12 @@
   "platform/host/FakePower.h": {
    "includes": [
     "nano:NanoPlatform.h"
+   ]
+  },
+  "platform/host/FakeRadios.cpp": {
+   "includes": [
+    "nano:platform/host/FakeSys.h",
+    "nano:platform/seams/Radios.h"
    ]
   },
   "platform/host/FakeSettings.cpp": {
@@ -2433,6 +2479,14 @@
     "nano:NanoPlatform.h"
    ]
   },
+  "platform/linux/Clock.cpp": {
+   "includes": [
+    "nano:platform/linux/SysSeams.h",
+    "nano:platform/seams/Clock.h",
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/log/log.h"
+   ]
+  },
   "platform/linux/ControlKeys.cpp": {
    "includes": [
     "nano:platform/linux/ControlKeys.h",
@@ -2441,11 +2495,11 @@
     "shim:compat/include/nanocompat/nanocompat.h"
    ],
    "conditional": [
+    "nano:platform/linux/controlkeys.d/sys.inc",
     "optional:controlkeys.d/ota.inc",
     "optional:controlkeys.d/overlay.inc",
     "optional:controlkeys.d/powerlong.inc",
-    "optional:controlkeys.d/setup.inc",
-    "optional:controlkeys.d/sys.inc"
+    "optional:controlkeys.d/setup.inc"
    ]
   },
   "platform/linux/Emulators.cpp": {
@@ -2472,6 +2526,13 @@
   "platform/linux/ExternalPads.h": {
    "includes": [
     "nano:NanoPlatform.h"
+   ]
+  },
+  "platform/linux/FactoryReset.cpp": {
+   "includes": [
+    "nano:platform/linux/SysSeams.h",
+    "nano:platform/seams/FactoryReset.h",
+    "shim:compat/include/log/log.h"
    ]
   },
   "platform/linux/GamePause.cpp": {
@@ -2535,6 +2596,13 @@
     "nano:platform/linux/display/Display.h"
    ]
   },
+  "platform/linux/PerfMode.cpp": {
+   "includes": [
+    "nano:platform/linux/SysSeams.h",
+    "nano:platform/seams/PerfMode.h",
+    "shim:compat/include/log/log.h"
+   ]
+  },
   "platform/linux/Power.cpp": {
    "includes": [
     "nano:platform/linux/ControlKeys.h",
@@ -2548,6 +2616,14 @@
     "nano:NanoPlatform.h"
    ]
   },
+  "platform/linux/Radios.cpp": {
+   "includes": [
+    "nano:platform/linux/SysSeams.h",
+    "nano:platform/seams/Radios.h",
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/log/log.h"
+   ]
+  },
   "platform/linux/Settings.cpp": {
    "includes": [
     "libthimsy:thimsy/padd_protocol.h",
@@ -2559,6 +2635,7 @@
    ],
    "conditional": [
     "nano:platform/linux/settings.d/reg-nano.inc",
+    "nano:platform/linux/settings.d/sys.inc",
     "optional:settings.d/actions.inc",
     "optional:settings.d/bfi.inc",
     "optional:settings.d/chords.inc",
@@ -2579,7 +2656,6 @@
     "optional:settings.d/session-sys.inc",
     "optional:settings.d/shares.inc",
     "optional:settings.d/sounds.inc",
-    "optional:settings.d/sys.inc",
     "optional:settings.d/touchviz.inc",
     "optional:settings.d/usb.inc",
     "optional:settings.d/xform.inc"
@@ -2595,6 +2671,21 @@
     "nano:platform/linux/ShellGate.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
+   ]
+  },
+  "platform/linux/SysSeams.cpp": {
+   "includes": [
+    "nano:platform/linux/ControlKeys.h",
+    "nano:platform/linux/SysSeams.h",
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/log/log.h",
+    "shim:compat/include/nanocompat/nanocompat.h"
+   ]
+  },
+  "platform/linux/SysSeams.h": {
+   "includes": [
+    "nano:NanoPlatform.h",
+    "nano:platform/seams/PerfMode.h"
    ]
   },
   "platform/linux/Volumes.cpp": {
@@ -2893,6 +2984,19 @@
     "missing:Capabilities.h",
     "missing:Settings.h",
     "missing:compat_test_util.h",
+    "shim:compat/include/cutils/properties.h"
+   ]
+  },
+  "platform/linux/tests/settings_sys_test.cpp": {
+   "includes": [
+    "missing:Capabilities.h",
+    "missing:Settings.h",
+    "missing:SysSeams.h",
+    "missing:compat_test_util.h",
+    "nano:platform/seams/Clock.h",
+    "nano:platform/seams/FactoryReset.h",
+    "nano:platform/seams/PerfMode.h",
+    "nano:platform/seams/Radios.h",
     "shim:compat/include/cutils/properties.h"
    ]
   },
@@ -3527,12 +3631,38 @@
     "shim:compat/include/nanocompat/nanocompat.h"
    ]
   },
+  "test/host/headless/tests/fake_sys_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:platform/host/FakeSys.h",
+    "nano:platform/host/HostControl.h",
+    "nano:platform/seams/Clock.h",
+    "nano:platform/seams/FactoryReset.h",
+    "nano:platform/seams/PerfMode.h",
+    "nano:platform/seams/Radios.h",
+    "nano:test/host/headless/tests/headless_test_util.h"
+   ]
+  },
   "test/host/headless/tests/fake_volumes_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
     "nano:platform/host/FakeVolumes.h",
     "nano:platform/host/HostConfig.h",
     "nano:test/host/headless/tests/headless_test_util.h"
+   ]
+  },
+  "test/host/headless/tests/firmware_sys_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:platform/host/HostControl.h",
+    "nano:platform/host/ShellGateHost.h",
+    "nano:platform/seams/Clock.h",
+    "nano:platform/seams/FactoryReset.h",
+    "nano:platform/seams/PerfMode.h",
+    "nano:platform/seams/Radios.h",
+    "nano:test/host/headless/tests/headless_test_util.h",
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/nanocompat/nanocompat.h"
    ]
   },
   "test/host/headless/tests/glstub_test.cpp": {
@@ -6379,6 +6509,12 @@
    ],
    "needs": {}
   },
+  "platform/firmware/Clock.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {}
+  },
   "platform/firmware/Display.cpp": {
    "modules": [
     "gammaos-nano"
@@ -6413,6 +6549,12 @@
    ],
    "needs": {}
   },
+  "platform/firmware/FactoryReset.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {}
+  },
   "platform/firmware/GamePause.cpp": {
    "modules": [
     "gammaos-nano"
@@ -6436,6 +6578,12 @@
    "needs": {}
   },
   "platform/firmware/Network.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {}
+  },
+  "platform/firmware/PerfMode.cpp": {
    "modules": [
     "gammaos-nano"
    ],
@@ -6475,6 +6623,12 @@
      "binder/IBinder.h"
     ]
    }
+  },
+  "platform/firmware/Radios.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {}
   },
   "platform/firmware/Settings.cpp": {
    "modules": [
@@ -7344,15 +7498,19 @@
    "platform/firmware/Audio.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Boot.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Capabilities.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/Clock.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Display.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Emulators.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/ExternalPads.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/FactoryReset.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/GamePause.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/InputPolicy.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Launcher.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Network.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/PerfMode.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Platform.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Power.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/Radios.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Settings.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/SystemActions.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Volumes.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",

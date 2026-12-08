@@ -99,12 +99,17 @@ class Prefs(unittest.TestCase):
     def test_linux_components_outside_nano(self):
         f = self.found
         for key, owner, where in (("persist.thimsy.audio.volume", "thimsy-session", "linux/src/thimsy-session/"),
-                                  ("persist.thimsy.time.ntp", "D40time", "linux/board/"),
                                   ("persist.thimsy.ssh.enabled", "D50ssh", "linux/board/")):
             self.assertTrue(all(x.startswith(where) for x in f[key].files), key)
             self.assertIn(owner, self.row(key)["owner"])
             self.assertEqual(self.row(key)["class"], "D")
-        self.assertEqual(f["persist.thimsy.time.ntp"].defaults, {"1"})
+        # D40time keeps network time; since SEAM-SYS Nano's Automatic Date & Time row names it too
+        # (settings.d/sys.inc), so it keeps its owner but is no longer outside nano/ alone.
+        ntp = "persist.thimsy.time.ntp"
+        self.assertTrue(any(x.startswith("linux/board/") for x in f[ntp].files), ntp)
+        self.assertIn("D40time", self.row(ntp)["owner"])
+        self.assertEqual(self.row(ntp)["class"], "D")
+        self.assertIn("1", f[ntp].defaults)
         self.assertIn("linux/board/common/rootfs-overlay/etc/init.d/deferred/D30net",
                       f["persist.thimsy.wifi.enabled"].files)                     # Nano and init both
         self.assertFalse([x for u in f.values() for x in u.files if "/tests/" in x])  # tests are left out
