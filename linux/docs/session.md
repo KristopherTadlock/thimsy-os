@@ -817,10 +817,11 @@ the loop never waits: the child resolves the server (getaddrinfo), then calls `m
 **WebDAV and FTP** (CU-WEBDAV). The attempt is the client itself, `/usr/libexec/thimsy/thimsy-sharefs`,
 a child of the session that stays while the share is mounted. The session opens `/dev/fuse`, puts the
 password in a pipe (never an argument), makes the spool folder `/storage/.cache/thimsy-sharefs/<n>`
-(nano's, 0700), and starts the client as nano (uid and gid 1000, no other groups, no new privileges)
+(nano's, 0700, no link followed on the way, CU-WEBDAV-12), and starts the client as nano (uid and gid 1000, no other groups, no new privileges)
 with those as descriptors 3 to 6. The client reaches the share's folder and signs in. It then writes
 `probed` on its status pipe (the session watches it, `Context::watchFd`), and the session mounts
-`fuse.thimsy-sharefs` at `/mnt/shares/<name>` and writes `go`; or it exits with 20 + the error
+`fuse.thimsy-sharefs` at `/mnt/shares/<name>` (making that folder only now, so a share still being
+reached shows no empty folder, CU-WEBDAV-13) and writes `go`; or it exits with 20 + the error
 (`unreachable`, `signin`, `notfound`, `denied`, `certificate`, `tls`, `protocol`, `failed`) and
 nothing is mounted. A client that ends while its mount is the slot's leaves a dead mount: it is taken
 down and the share tried again after the back-off below, which grows each time the client ends again.

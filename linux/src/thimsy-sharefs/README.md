@@ -23,7 +23,8 @@ thimsy-session (`src/io/ShareIo.cpp`, `src/core/ShareMounts.cpp` `fuseClient`), 
 WebDAV or FTP slot:
 
 1. The session (root) opens `/dev/fuse`, a pipe holding the password, a status pipe and a "go" pipe,
-   and makes the spool folder `/storage/.cache/thimsy-sharefs/<slot>` (nano's, mode 0700).
+   and makes the spool folder `/storage/.cache/thimsy-sharefs/<slot>` (nano's, mode 0700; a link
+   anywhere in that path refuses the start).
 2. It starts `/usr/libexec/thimsy/thimsy-sharefs` as **nano** (uid and gid 1000, no other groups,
    `PR_SET_NO_NEW_PRIVS`), with the descriptors as 3 to 6. The program never runs as root, so no
    network answer is ever parsed with root's rights.
@@ -84,7 +85,8 @@ order (`nano/NanoShareConfig.h` `ShareError`, the names the session writes into
   requests.
 - **Writing**: a file opened for writing is kept in an unlinked file in the spool folder (the data
   partition), filled from the server first unless truncated, and sent whole on close or fsync. A
-  failed send is close's error. A new file is visible in the mount from its creation. A temporary
+  failed send is close's error. A new file is visible in the mount from its creation; opening a file
+  that another handle is still writing first sends what that handle has. A temporary
   file renamed over the old one (how ES-DE and Nano save) replaces it.
 - **Removing a folder** that is not empty is refused (ENOTEMPTY): WebDAV's DELETE would take its
   contents.
@@ -101,4 +103,4 @@ command line, error codes, URLs and hrefs, PROPFIND parsing, FTP listings, the a
 the file system over a fake server) with AddressSanitizer and UBSan, and the program too where
 libcurl's and libfuse3's headers are installed. `tests/run.sh cxx` runs it. The session's side is
 tested in `linux/src/thimsy-session/tests/share_mounts_test.cpp` and its E2E (`WebdavShare`,
-`WebdavShareRefused`, `WebdavWithoutTheClient`, with a script standing in for this program).
+`WebdavShareRefused`, `WebdavShareStillReaching`, `WebdavWithoutTheClient`, with a script standing in for this program).
