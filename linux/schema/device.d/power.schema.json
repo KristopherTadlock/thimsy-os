@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$comment": "A block of device.json (device.schema.json's power). devicejson.load_schema() inlines it: its definitions join device.schema.json's, and a local $ref in it resolves against the assembled schema. CU-REG-BUILD: the package that owns the block edits this file only.",
-  "description": "The power key, volume keys, wake sources and sleep state. SESSION-POWER adds its fields here.",
+  "description": "The power key, volume keys, wake sources and sleep state; SESSION-POWER's fields (CU-SESSION-POWER): the brightness chord's step count, the empty-battery voltage, the charger as a wakeup source, and the power chip's long-press cut-off.",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -46,6 +46,36 @@
         "shallow",
         "deep"
       ]
+    },
+    "brightness_steps": {
+      "description": "Function + Volume (C-9b): the steps from the lowest brightness to the highest; the step is 255 / this. Without it Android's step (26 of 255, about ten steps).",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 255
+    },
+    "shutdown_mv": {
+      "description": "The Battery module powers off (after a notice) when the battery reads under this many millivolts while discharging, as well as at 0 %. Without it only the level counts. A Phase 0 value per device.",
+      "type": "integer",
+      "minimum": 2500,
+      "maximum": 4500
+    },
+    "plug_wake": {
+      "description": "PlugWake (Y-1e): plugging in or pulling outside power wakes the screen, with Android's debounce. Default true; false where the charger cannot be a wakeup source or wakes the SoC wrongly (Phase 0).",
+      "type": "boolean"
+    },
+    "charger_wakeup": {
+      "description": "The power/wakeup nodes PlugWake turns on before a suspend (and puts back after it). Without it: each charger supply's device/power/wakeup, else its own power/wakeup.",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^/sys/"
+      },
+      "uniqueItems": true
+    },
+    "pmic_cutoff_ms": {
+      "description": "The power chip's own long-press power cut, in milliseconds, as measured on the device (Phase 0). The session logs a warning when it is at or under the 7 s hold, where the orderly shutdown never gets its turn.",
+      "type": "integer",
+      "minimum": 1
     }
   }
 }
