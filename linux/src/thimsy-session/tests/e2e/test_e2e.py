@@ -1459,6 +1459,104 @@ class NetworkShareRefused(SessionCase):
         self.assertIn("not mounted: signin", self.log())
 
 
+# --- WebDAV and FTP shares (WEBDAV) ----------------------------------------------------------------
+
+# A stand-in for thimsy-sharefs: logs its arguments and the password it read from descriptor 4 (only
+# whether it was the right one), says "probed" on descriptor 5, waits for the session's "go" on 6,
+# then serves until it is stopped. SHAREFS_EXIT makes it fail the way the real client does: an exit
+# code of 20 + the error (22: the sign-in was refused).
+SHAREFS = TOOL + """pw=$(cat <&4)
+[ "$pw" = "pw,1" ] && echo "thimsy-sharefs read the password" >> "$THIMSY_ROOT/commands.log"
+[ -n "$SHAREFS_EXIT" ] && exit "$SHAREFS_EXIT"
+echo probed >&5
+read go <&6 || exit 0
+echo "thimsy-sharefs got $go" >> "$THIMSY_ROOT/commands.log"
+exec sleep 1000
+"""
+
+
+def dav_persist(enabled: str) -> str:
+    """A persist file holding share 3, a WebDAV share over TLS."""
+    keys = {
+        "persist.gammaos.share.3.enabled": enabled,
+        "persist.gammaos.share.3.host": "192.168.1.10",
+        "persist.gammaos.share.3.name": "Dav",
+        "persist.gammaos.share.3.pass": SHARE_PASS_HEX,
+        "persist.gammaos.share.3.path": "dav",
+        "persist.gammaos.share.3.port": "5006",
+        "persist.gammaos.share.3.tls": "1",
+        "persist.gammaos.share.3.type": "webdav",
+        "persist.gammaos.share.3.user": "kris",
+    }
+    return "".join("%s=%s\n" % (k, keys[k]) for k in sorted(keys))
+
+
+class WebdavShare(NetworkShares):
+    """A WebDAV share (WEBDAV, DECISIONS.md CU-WEBDAV): the Shares module starts thimsy-sharefs with
+    the slot's settings and the password on a descriptor (never in its arguments), mounts its FUSE
+    file system once it said "probed" (the fake hardware's mount, with the options for descriptor 3),
+    then writes "go"; switching it off takes it down."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.write("/storage/.config/thimsy/persist.props", dav_persist("1"), 0o600)
+        r.tool("thimsy-sharefs", SHAREFS)
+
+    def test_a_share_is_mounted_and_taken_down(self):
+        target = self.r.p("/mnt/shares/Dav")
+        spool = self.r.p("/storage/.cache/thimsy-sharefs/3")
+        client = ("thimsy-sharefs --slot 3 --name Dav --type webdav --host 192.168.1.10 --port 5006 --path dav "
+                  "--user kris --fuse-fd 3 --password-fd 4 --status-fd 5 --go-fd 6 --spool-dir %s --tls" % spool)
+        wait_for(lambda: client in self.commands(), what="thimsy-sharefs started")
+        wait_for(lambda: "thimsy-sharefs read the password" in self.commands(), what="the password on fd 4")
+        self.assertNotIn("pw,1", " ".join(c for c in self.commands() if c.startswith("thimsy-sharefs --")))
+        self.assertTrue(os.path.isdir(spool))
+        want = ("mount -t fuse.thimsy-sharefs -o fd=3,rootmode=40000,user_id=1000,group_id=1000,allow_other,"
+                "default_permissions https://192.168.1.10:5006/dav %s" % target)
+        wait_for(lambda: want in self.commands(), what="the FUSE mount")
+        wait_for(lambda: "thimsy-sharefs got go" in self.commands(), what="the go line")
+        wait_for(lambda: "share 3 mounted" in self.log(), what="the module's log")
+        self.assertEqual(self.prop("sys.gammaos.share.3.error"), "")
+        self.assertIn("WebDAV over TLS https://192.168.1.10:5006/dav mounted at /mnt/shares/Dav",
+                      self.r.read("/run/thimsy/log/shares.log"))
+
+        self.set_persist_text(dav_persist("0"))
+        wait_for(lambda: "umount -l " + target in self.commands(), what="the share taken down")
+        self.assertFalse(os.path.exists(target))
+        self.assertEqual(self.prop("sys.gammaos.share.3.error"), "")
+        self.assertIsNone(self.proc.poll())
+
+
+class WebdavShareRefused(SessionCase):
+    """A WebDAV server that refuses the sign-in: thimsy-sharefs exits 22 (20 + Nano's sign-in error)
+    before it says "probed", so nothing is mounted and Nano reads "signin"."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.write("/storage/.config/thimsy/persist.props", dav_persist("1"), 0o600)
+        r.tool("thimsy-sharefs", "#!/bin/sh\nSHAREFS_EXIT=22\n" + SHAREFS[len("#!/bin/sh\n"):])
+
+    def test_the_error_is_published(self):
+        wait_for(lambda: self.prop("sys.gammaos.share.3.error") == "signin", what="the sign-in error")
+        self.assertEqual([c for c in self.commands() if c.startswith("mount -t fuse")], [])
+        self.assertFalse(os.path.exists(self.r.p("/mnt/shares/Dav")))
+        self.assertIn("not mounted: signin", self.log())
+
+
+class WebdavWithoutTheClient(SessionCase):
+    """An image without thimsy-sharefs (no such program in the tool directory or the root): a
+    switched-on WebDAV share reports "failed" and nothing is started."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.write("/storage/.config/thimsy/persist.props", dav_persist("1"), 0o600)
+
+    def test_it_fails(self):
+        wait_for(lambda: self.prop("sys.gammaos.share.3.error") == "failed", what="the failure")
+        self.assertIn("need thimsy-sharefs", self.log())
+        self.assertEqual([c for c in self.commands() if c.startswith("thimsy-sharefs")], [])
+
+
 class SystemUpdate(SessionCase):
     """The Update module (src/modules/Update.h, CU-UPDATER) with a fake thimsy-update: the update
     verb with Nano's package key, the tool run on the file under the root, its state as Nano reads

@@ -2,11 +2,13 @@
 // Copyright (c) 2026 Thimsy OS contributors
 //
 // Network shares (SHARES; core/ShareMounts.h, modules/Shares.h): the slot keys, the kernel mount
-// calls for SMB and NFS, the errno classes Nano's error names come from, the mount table and network
-// reads, the child's exit codes, the planner with a fake clock (settle, retry and back-off, the
-// network's loss and return, sleep and wake, a config changed during an attempt, a mount kept from a
-// session before), and the Shares module through ModuleHost with a fake ShareIo and a temporary
-// config store (the error keys it publishes, an attempt that never answers, the sleep steps).
+// calls for SMB and NFS, thimsy-sharefs's command line and FUSE mount for WebDAV and FTP (WEBDAV,
+// CU-WEBDAV), the errno classes Nano's error names come from, the mount table and network reads, the
+// child's exit codes, the planner with a fake clock (settle, retry and back-off, the network's loss
+// and return, sleep and wake, a config changed during an attempt, a mount kept from a session
+// before, a WebDAV client that ended), and the Shares module through ModuleHost with a fake ShareIo
+// and a temporary config store (the error keys it publishes, an attempt that never answers, the
+// sleep steps, a WebDAV share and its client's loss).
 #include <dirent.h>
 #include <errno.h>
 #include <stdlib.h>
@@ -15,9 +17,11 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <map>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "core/Module.h"
@@ -65,6 +69,22 @@ Config smb(int slot = 1) {
     c.path = "media";
     c.user = "kris";
     c.password = "pw";
+    c.enabled = true;
+    return c;
+}
+
+Config webdav(int slot = 3) {
+    Config c;
+    c.slot = slot;
+    c.name = "Dav";
+    c.kind = Kind::Webdav;
+    c.host = "nas";
+    c.port = 5006;
+    c.path = "/dav/Games";
+    c.user = "kris";
+    c.password = "p w";
+    c.useTls = true;
+    c.allowSelfSigned = true;
     c.enabled = true;
     return c;
 }
@@ -229,6 +249,52 @@ TEST(ShareKeys, NamesAndProblems) {
     EXPECT_NE(configProblem(c), "");
 }
 
+TEST(ShareKeys, WebdavAndFtpNeedTheClientAndCleanSignIns) {
+    EXPECT_TRUE(usesFuseClient(Kind::Webdav));
+    EXPECT_TRUE(usesFuseClient(Kind::Ftp));
+    EXPECT_FALSE(usesFuseClient(Kind::Smb));
+    EXPECT_FALSE(usesFuseClient(Kind::Nfs));
+    EXPECT_NE(configProblem(webdav()).find("thimsy-sharefs"), std::string::npos);   // no client
+    EXPECT_EQ(configProblem(webdav(), true), "");
+    Config c = webdav();
+    c.path.clear();   // the server's own folder
+    EXPECT_EQ(configProblem(c, true), "");
+    c = webdav();
+    c.kind = Kind::Ftp;
+    c.user.clear();   // anonymous
+    c.password.clear();
+    EXPECT_EQ(configProblem(c, true), "");
+    c = webdav();
+    c.host = "[fd00::5]";
+    EXPECT_EQ(configProblem(c, true), "");
+    for (const char* host : {"nas@evil", "nas?x", "nas#x", "nas%20", "nas/x", "nas x", ""}) {
+        c = webdav();
+        c.host = host;
+        EXPECT_NE(configProblem(c, true), "") << host;
+    }
+    c = webdav();
+    c.user = "a\r\nDELE x";
+    EXPECT_NE(configProblem(c, true), "");
+    c = webdav();
+    c.password = "a\nb";
+    EXPECT_NE(configProblem(c, true), "");
+    c = webdav();
+    c.password = std::string("a\0b", 3);
+    EXPECT_NE(configProblem(c, true), "");
+    c = webdav();
+    c.passwordOk = false;
+    EXPECT_NE(configProblem(c, true), "");
+    c = webdav();
+    c.path = "dav\r\n";
+    EXPECT_NE(configProblem(c, true), "");
+    c = webdav();
+    c.user = "a,b";   // a comma is the kernel SMB client's limit, not the URL's
+    EXPECT_EQ(configProblem(c, true), "");
+    // SMB and NFS do not depend on the client.
+    EXPECT_EQ(configProblem(smb(), true), "");
+    EXPECT_EQ(configProblem(nfs(), true), "");
+}
+
 // ---- The kernel's calls --------------------------------------------------------------------------
 
 TEST(ShareCalls, SmbThreeThenTwoPointOne) {
@@ -291,6 +357,74 @@ TEST(ShareCalls, NfsThreeThenFourPointOne) {
     c.kind = Kind::Ftp;
     EXPECT_TRUE(mountCalls(c, "fd00::5").empty());
     EXPECT_TRUE(mountCalls(nfs(), "").empty());
+}
+
+TEST(ShareFuse, TheClientsCommandLineAndMount) {
+    Config c = webdav();
+    c.readOnly = true;
+    FuseClient f = fuseClient(c);
+    EXPECT_EQ(f.args, (std::vector<std::string>{
+                          "--slot", "3", "--name", "Dav", "--type", "webdav", "--host", "nas", "--port", "5006",
+                          "--path", "/dav/Games", "--user", "kris", "--fuse-fd", "3", "--password-fd", "4",
+                          "--status-fd", "5", "--go-fd", "6", "--spool-dir", "/storage/.cache/thimsy-sharefs/3",
+                          "--tls", "--insecure", "--read-only"}));
+    for (const std::string& a : f.args) EXPECT_EQ(a.find("p w"), std::string::npos);   // never the password
+    EXPECT_EQ(f.spoolDir, "/storage/.cache/thimsy-sharefs/3");
+    EXPECT_EQ(f.source, "https://nas:5006/dav/Games");
+    EXPECT_EQ(f.flags, static_cast<unsigned long>(MS_NOSUID | MS_NODEV | MS_RDONLY));
+    EXPECT_EQ(f.what, "WebDAV over TLS");
+
+    c = webdav(2);
+    c.kind = Kind::Ftp;
+    c.useTls = false;   // Allow Self-Signed means nothing without TLS
+    c.port = 0;
+    c.host = "fd00::5";
+    c.path.clear();
+    c.user.clear();
+    f = fuseClient(c);
+    ASSERT_FALSE(f.args.empty());
+    EXPECT_EQ(f.args[5], "ftp");
+    EXPECT_EQ(f.args[9], "0");
+    EXPECT_EQ(f.args[13], "");
+    EXPECT_EQ(std::find(f.args.begin(), f.args.end(), "--insecure"), f.args.end());
+    EXPECT_EQ(std::find(f.args.begin(), f.args.end(), "--tls"), f.args.end());
+    EXPECT_EQ(f.source, "ftp://[fd00::5]/");
+    EXPECT_EQ(f.flags, static_cast<unsigned long>(MS_NOSUID | MS_NODEV));
+    EXPECT_EQ(f.what, "FTP");
+    c.host = "[fd00::5]";
+    EXPECT_EQ(fuseClient(c).source, "ftp://[fd00::5]/");
+
+    // Not for a slot with a problem, nor for SMB and NFS.
+    c = webdav();
+    c.user = "a\nb";
+    EXPECT_TRUE(fuseClient(c).args.empty());
+    EXPECT_TRUE(fuseClient(smb()).args.empty());
+    // ... and SMB's and NFS's kernel calls are not for WebDAV.
+    EXPECT_TRUE(mountCalls(webdav(), "10.0.0.2").empty());
+
+    EXPECT_EQ(fuseMountData(7), "fd=7,rootmode=40000,user_id=1000,group_id=1000,allow_other,default_permissions");
+    EXPECT_STREQ(kFuseFsType, "fuse.thimsy-sharefs");
+}
+
+TEST(ShareFuse, TheProbedLine) {
+    EXPECT_TRUE(clientProbed("probed\n"));
+    EXPECT_TRUE(clientProbed("thimsy-sharefs 1.0\nprobed\n"));
+    EXPECT_FALSE(clientProbed("probed"));   // not a whole line yet
+    EXPECT_FALSE(clientProbed("probedx\n"));
+    EXPECT_FALSE(clientProbed("not probed\n"));
+    EXPECT_FALSE(clientProbed(""));
+}
+
+TEST(ShareFuse, ItsMountsInTheTable) {
+    const std::string mi =
+        "60 22 0:50 / /mnt/shares rw - tmpfs thimsy-shares rw\n"
+        "61 60 0:51 / /mnt/shares/NAS rw - cifs //nas/media rw\n"
+        "62 60 0:52 / /mnt/shares/My\\040Dav rw,nosuid,nodev - fuse.thimsy-sharefs https://nas/dav rw,user_id=1000\n"
+        "63 62 0:53 / /mnt/shares/My\\040Dav/inner rw - fuse.thimsy-sharefs https://x/ rw\n"
+        "64 60 0:54 / /mnt/shares/Other rw - fuse.sshfs x:/ rw\n";
+    EXPECT_EQ(fuseSharesInMountInfo(mi), (std::vector<std::string>{"/mnt/shares/My Dav"}));
+    EXPECT_EQ(sharesInMountInfo(mi).size(), 3u);
+    EXPECT_TRUE(fuseSharesInMountInfo("").empty());
 }
 
 TEST(ShareCalls, ErrnoClassesAndTheNextCall) {
@@ -499,6 +633,61 @@ TEST(SharePlanner, AConfigProblemIsFailedAndNotRetried) {
     p.update(smb(), 10);
     EXPECT_EQ(p.error(1), Error::None);
     EXPECT_EQ(p.due(10 + kSettleMs).size(), 1u);
+}
+
+TEST(SharePlanner, AWebdavShareNeedsTheClient) {
+    Planner p;
+    EXPECT_FALSE(p.fuseClient());
+    p.update(webdav(), 0);
+    EXPECT_EQ(p.error(3), Error::Failed);
+    EXPECT_TRUE(p.due(60000).empty());
+    Planner q;
+    q.setFuseClient(true);
+    q.update(webdav(), 0);
+    EXPECT_EQ(q.error(3), Error::None);
+    const std::vector<ShareStep> steps = q.due(kSettleMs);
+    ASSERT_EQ(steps.size(), 1u);
+    EXPECT_EQ(steps[0].mountPoint, "/mnt/shares/Dav");
+    EXPECT_TRUE(steps[0].config.kind == Kind::Webdav);
+}
+
+TEST(SharePlanner, AClientThatEndsIsTakenDownAndTriedAgain) {
+    Planner p;
+    p.setFuseClient(true);
+    p.update(webdav(), 0);
+    ASSERT_EQ(p.due(kSettleMs).size(), 1u);
+    p.mountDone(3, true, Error::None, 1000);
+    ASSERT_TRUE(p.mounted(3));
+    // Another folder's client, or a slot that is not mounted there: nothing.
+    p.lost(3, "/mnt/shares/Old", Error::Failed, 2000);
+    p.lost(1, "/mnt/shares/Dav", Error::Failed, 2000);
+    p.lost(9, "/mnt/shares/Dav", Error::Failed, 2000);
+    EXPECT_TRUE(p.mounted(3));
+    // Its own client crashed: the dead mount comes down, the reason shows, tried again after 5 s.
+    p.lost(3, "/mnt/shares/Dav", Error::None, 2000);
+    EXPECT_FALSE(p.mounted(3));
+    EXPECT_EQ(p.error(3), Error::Failed);
+    std::vector<ShareStep> steps = p.due(2000);
+    ASSERT_EQ(steps.size(), 1u);
+    EXPECT_TRUE(steps[0].what == ShareStep::Do::Unmount);
+    EXPECT_EQ(steps[0].mountPoint, "/mnt/shares/Dav");
+    EXPECT_EQ(p.nextDeadline(), 2000 + 5000);
+    steps = p.due(7000);
+    ASSERT_EQ(steps.size(), 1u);
+    EXPECT_TRUE(steps[0].what == ShareStep::Do::Mount);
+    // A second loss right after the next mount backs off further, though that mount succeeded.
+    p.mountDone(3, true, Error::None, 7100);
+    p.lost(3, "/mnt/shares/Dav", Error::Unreachable, 7200);
+    EXPECT_EQ(p.error(3), Error::Unreachable);
+    EXPECT_EQ(p.nextDeadline(), 0);   // the unmount first
+    p.due(7200);
+    EXPECT_EQ(p.nextDeadline(), 7200 + 10000);
+    // Switched off while it waits: no retry, no error.
+    Config off = webdav();
+    off.enabled = false;
+    p.update(off, 8000);
+    EXPECT_EQ(p.error(3), Error::None);
+    EXPECT_TRUE(p.due(100000).empty());
 }
 
 TEST(SharePlanner, TheNetworkGoesAndComesBack) {
@@ -741,6 +930,7 @@ class FakeShareIo : public ShareIo {
         Config config;
         std::string mountPoint;
         DoneFn done;
+        LostFn lost;
         pid_t pid;
     };
 
@@ -750,10 +940,13 @@ class FakeShareIo : public ShareIo {
         return rootOk;
     }
     std::string mountInfo() override { return info; }
-    pid_t startMount(const Config& c, const std::string& mp, DoneFn done) override {
-        starts.push_back(Start{c, mp, done, nextPid});
+    pid_t startMount(const Config& c, const std::string& mp, DoneFn done, LostFn lost) override {
+        starts.push_back(Start{c, mp, done, lost, nextPid});
         return nextPid++;
     }
+    bool fuseClientAvailable() override { return fuse; }
+    void fdReady(int fd, int id) override { ready.push_back(std::make_pair(fd, id)); }
+    void stopClients() override { ++clientsStopped; }
     void cancel(pid_t pid) override { cancelled.push_back(pid); }
     bool unmount(const std::string& mp, std::string*) override {
         unmounts.push_back(mp);
@@ -765,6 +958,9 @@ class FakeShareIo : public ShareIo {
     }
 
     bool rootOk = true;
+    bool fuse = false;
+    int clientsStopped = 0;
+    std::vector<std::pair<int, int>> ready;
     int roots = 0;
     int netReads = 0;
     std::string info;
@@ -785,6 +981,7 @@ class SharesModuleTest : public testing::Test {
     void start() {
         auto fake = std::unique_ptr<FakeShareIo>(new FakeShareIo());
         fake->info = info;
+        fake->fuse = fuse;
         io = fake.get();
         std::vector<std::unique_ptr<Module>> mods;
         mods.emplace_back(new SharesModule(std::move(fake)));
@@ -806,8 +1003,14 @@ class SharesModuleTest : public testing::Test {
     }
     std::string errorOf(int slot) { return services.store().get(errorStoreKey(slot)); }
 
+    void enableDav() {
+        setSlot(3, {{"name", "Dav"}, {"type", "webdav"}, {"host", "nas"}, {"port", "5006"}, {"path", "dav"},
+                    {"user", "kris"}, {"pass", hex("pw")}, {"tls", "1"}, {"enabled", "1"}});
+    }
+
     FakeServices services;
     std::string info;
+    bool fuse = false;
     FakeShareIo* io = nullptr;
     SharesModule* module = nullptr;
     std::unique_ptr<ModuleHost> host;
@@ -971,4 +1174,64 @@ TEST_F(SharesModuleTest, StaleErrorsAreClearedAtStartAndAWebdavShareFails) {
     advance(60000);
     EXPECT_TRUE(io->starts.empty());
     EXPECT_TRUE(services.logged("thimsy-sharefs"));
+}
+
+TEST_F(SharesModuleTest, AWebdavShareGoesToTheClientAndALossMountsItAgain) {
+    fuse = true;
+    start();
+    EXPECT_TRUE(module->planner().fuseClient());
+    EXPECT_TRUE(services.logged("WebDAV and FTP shares: thimsy-sharefs"));
+    enableDav();
+    host->persistChanged();
+    advance(kSettleMs);
+    ASSERT_EQ(io->starts.size(), 1u);
+    EXPECT_TRUE(io->starts[0].config.kind == Kind::Webdav);
+    EXPECT_TRUE(io->starts[0].config.useTls);
+    EXPECT_EQ(io->starts[0].config.password, "pw");
+    EXPECT_EQ(io->starts[0].mountPoint, "/mnt/shares/Dav");
+    ASSERT_TRUE(static_cast<bool>(io->starts[0].lost));
+    // Its status pipe goes to the ShareIo.
+    host->fdReady(-1);   // a descriptor nobody watches: nothing
+    EXPECT_TRUE(io->ready.empty());
+    io->starts[0].done(true, Error::None);
+    EXPECT_TRUE(module->planner().mounted(3));
+    EXPECT_EQ(errorOf(3), "");
+    // The client crashed: the dead mount comes down and the share is mounted again after 5 s.
+    io->starts[0].lost("/mnt/shares/Dav", Error::None);
+    EXPECT_EQ(io->unmounts, (std::vector<std::string>{"/mnt/shares/Dav"}));
+    EXPECT_EQ(errorOf(3), "failed");
+    EXPECT_TRUE(services.logged("thimsy-sharefs serving /mnt/shares/Dav ended"));
+    advance(4999);
+    EXPECT_EQ(io->starts.size(), 1u);
+    advance(1);
+    ASSERT_EQ(io->starts.size(), 2u);
+    io->starts[1].done(true, Error::None);
+    EXPECT_EQ(errorOf(3), "");
+    // The session stops: the clients are stopped too.
+    host->stop();
+    EXPECT_EQ(io->clientsStopped, 1);
+    host.reset();
+}
+
+TEST_F(SharesModuleTest, AWebdavMountFromASessionBeforeIsMountedAgain) {
+    fuse = true;
+    info = "60 22 0:50 / /mnt/shares rw - tmpfs thimsy-shares rw\n"
+           "61 60 0:51 / /mnt/shares/Dav rw,nosuid,nodev - fuse.thimsy-sharefs https://nas:5006/dav rw\n";
+    enableDav();
+    start();
+    EXPECT_FALSE(module->planner().mounted(3));
+    EXPECT_EQ(io->unmounts, (std::vector<std::string>{"/mnt/shares/Dav"}));
+    EXPECT_TRUE(services.logged("whose thimsy-sharefs a session before started"));
+    advance(kSettleMs);
+    ASSERT_EQ(io->starts.size(), 1u);
+    EXPECT_EQ(io->starts[0].mountPoint, "/mnt/shares/Dav");
+}
+
+TEST_F(SharesModuleTest, AnFtpShareWithoutTheClientFails) {
+    setSlot(4, {{"name", "Ftp"}, {"type", "ftp"}, {"host", "nas"}, {"enabled", "1"}});
+    start();
+    EXPECT_TRUE(services.logged("not on this image"));
+    EXPECT_EQ(errorOf(4), "failed");
+    advance(60000);
+    EXPECT_TRUE(io->starts.empty());
 }
