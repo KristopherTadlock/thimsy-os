@@ -36,9 +36,90 @@ the same governors as `boot`, then as `deferred`.
 
 `thimsy-session` writes `mem_sleep` and `state` itself (IMPLEMENTATION F.1);
 the hook only prepares the family: `sleep-pre` asks for `deep`. Deep sleep on
-RK3566 needs the vendor BL31's suspend mode and FlipBase's pm-config driver
-(decision 18; Phase 0 measures it), so on a kernel without them the write is
-refused and `s2idle` stays. Nothing is needed after resume yet (`sleep-post`).
+RK3566 needs a Rockchip BL31 with PSCI system suspend, told which sleep mode
+to use (decision 18; Phase 0 measures it). When the BL31 offers no system
+suspend, the kernel lists no `deep`, the write is refused and `s2idle` stays.
+Nothing is needed after resume yet (`sleep-post`).
+
+The pieces (catch-up package DEEPSLEEP, item Y-1c; written, uncompiled, not
+yet run on a unit; docs/linux/DECISIONS.md CU-DEEPSLEEP-1 to 7):
+
+| Piece | Where | What |
+|---|---|---|
+| pm-config driver | `gpl/board/rk3566/linux/patches/0102-soc-rockchip-pm-config.patch` | `rockchip-pm-config` (`CONFIG_ROCKCHIP_PM_CONFIG`, built in by `board/rk3566/linux.d/40-deepsleep.fragment`): sends the device tree's sleep mode and wake sources to BL31 through `ROCKCHIP_SIP_SUSPEND_MODE` at probe and before every suspend, with the state being entered. Written for Thimsy from the behaviour of FlipBase's patch of the same name. A BL31 without the call (upstream TF-A) leaves it idle; a refusal blocks only a suspend to `mem` |
+| ARC sleep settings | `board/rk3566/dts/rk3566-anbernic-rg-arc-suspend.dtsi`, carried by `gpl/board/rk3566/linux/patches/0900-arm64-dts-rockchip-rg-arc-bl31-suspend.patch` | a `rockchip-suspend` node (`"rockchip,pm-rk3568"`) included from mainline's `rk3566-anbernic-rg-arc.dtsi`, so both ARCs get it: sleep mode `0x5ec` and GPIO wake `0x10`, the Miyoo Flip's stock values (a guess for the ARCs). `tests/test_deepsleep.py` fails when the patch's copy and the board file differ |
+| Rail states | mainline's `rk3566-anbernic-rgxx3.dtsi`, unchanged | they match the Flip's stock states except `vcc_3v3`, which stays on in suspend: it feeds both card slots and the ARC-D's eMMC, and the root is on the card |
+| BL31 | the card's `uboot` partition (below) | rkbin's from the build; the unit's own after the installer's swap |
+| The deep request | the hook's `sleep-pre`, then the session's `power.mem_sleep` (default `deep`) | unchanged |
+
+## BL31
+
+Decision 18 (RK3566): Thimsy runs the unit's own vendor BL31, read from the
+unit and never redistributed; rkbin's BL31 is the fallback. The path:
+
+1. **Build.** U-Boot's build (`hw-rk3566.fragment`) puts rkbin's
+   `bin/rk35/rk3568_bl31_v1.44.elf` into `u-boot.itb` as `atf-1`..`atf-N`,
+   one image per loadable ELF segment (binman). That is the only BL31 a
+   release image or the build's outputs ever carry, and a card made from the
+   image alone boots with it.
+2. **Read the unit's own.** When the installer makes a card for one unit, it
+   reads the unit's BL31 from where the unit keeps it, read-only:
+   - **RG ARC-D:** Android's eMMC `uboot` partition (a Rockchip FIT holding
+     `uboot`, `atf-1`..`atf-N`, maybe `tee` and `fdt`), read over adb as
+     root, as Phase 0 reads the eMMC loader *(guess: the partition's name
+     and that it is a FIT)*. Under SD-only route (a), the eMMC loader may
+     load our card's `uboot` partition and run whatever BL31 is in it, so
+     the card must carry the unit's own.
+   - **RG ARC-S:** no eMMC; the stock card's `uboot` partition, read by the
+     installer before it writes the card (or from the user's backup of the
+     stock card) *(guess: as the ARC-D's)*.
+   - A legacy `trust.img` ("BL3X", the miniloader's format) is not read
+     yet: `bl31_fit.py` says so, and Phase 0 says whether either unit has one.
+3. **Swap.** The installer rewrites the card's `uboot` partition with
+   `tools/bl31_fit.py swap u-boot.itb --bl31 <the unit's uboot partition>
+   --out <new>`: the BL31 images are replaced, the configuration's
+   `firmware`/`loadables` follow, hashes are recomputed, U-Boot and its DTB
+   (and any OP-TEE) are kept byte for byte, and the result is read back and
+   must fit the 8 MiB partition. `bl31_fit.py extract` writes the segments to
+   a directory (`bl31.json` plus `atf-N.bin`) for a developer making a card by
+   hand; that directory is the user's own firmware and is never committed or
+   shared. `bl31_fit.py show` lists a card's BL31 images.
+4. **No vendor BL31 to read** (a unit whose stock card is gone): the card keeps
+   rkbin's, and Phase 0 has confirmed (or not) that rkbin's also reaches deep
+   sleep with the pm-config driver.
+
+`bl31_fit.py` is the reference the installer's port follows (the installer is
+`thimsy-os-installer`, a separate repository; its port and the adb read are
+TODO items). Nothing on the device reads or writes a BL31.
+
+**Phase 0 checks** (each a guess until done on the unit; TODO.md, DEEPSLEEP):
+
+- `cat /sys/power/mem_sleep` lists `deep` with each BL31 (rkbin's, the
+  unit's own); the session log shows which one it wrote.
+- The driver probes: `dmesg | grep rockchip-pm-config` shows "BL31 sleep mode
+  0x5ec, wake sources 0x10", not "no suspend-mode call" or a refusal.
+- Sleep current at the battery over 10 minutes, `deep` against `s2idle`, with
+  each BL31: the pass is at most about 15 mA *(guess; FlipBase about 12 mA on
+  the Flip)*, 50 suspend and resume cycles with no hang, the power key wakes it
+  (open question 24).
+- After resume: the panel lights with the right picture, Wi-Fi reconnects
+  (`D30net`), the RK817 codec plays on speaker and headphones, the pad and
+  touch answer, the card's root is still mounted read-write.
+- The sleep mode word: if `0x5ec` hangs or draws more on the ARC, try the
+  unit's stock Android device tree's `rockchip,sleep-mode-config` (read from
+  its DTB) and record it.
+- Where each unit keeps its BL31 (the ARC-D's eMMC `uboot` partition, the
+  ARC-S's stock card), its format (FIT or trust image), whether it brings an
+  OP-TEE the BL31 expects (then a `/reserved-memory` node is needed, as on the
+  Flip), and that rkbin's DDR blob (our TPL on a card-only boot) works with
+  the vendor BL31 (FlipBase keeps them paired).
+- Redistribution: rkbin's BL31 under its licence in the image; the vendor
+  BL31 only on the user's own card.
+- The kernel patches apply on the imported 7.3.5 tree after ROCKNIX's series
+  (made against mainline's files; fuzz allowed), and the RK3566 import's
+  `generated/rk3566/defconfig.fragment` keeps `gpl/board/rk3566/linux/patches`
+  in `BR2_LINUX_KERNEL_PATCH` (thimsy-import writes only ROCKNIX's
+  directories there today, so the merge would either fail or drop them).
 
 ## ALSA notes
 
