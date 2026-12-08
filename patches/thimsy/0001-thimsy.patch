@@ -219215,10 +219215,10 @@ index b7a812e4485..c1823b14cd6 100644
 +liblog; `tools/esde-parsecheck` loads every theme in a folder across its full capability matrix.
 diff --git a/frameworks/base/cmds/gammaos-nano/test/archive/NanoArchive_test.cpp b/frameworks/base/cmds/gammaos-nano/test/archive/NanoArchive_test.cpp
 new file mode 100644
-index 00000000000..2deebffc43d
+index 00000000000..6b6ba9860e3
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/archive/NanoArchive_test.cpp
-@@ -0,0 +1,775 @@
+@@ -0,0 +1,780 @@
 +// Host tests for NanoArchive (zip via libziparchive, 7z via the LZMA SDK), and comic book manual pages
 +// read through it (NanoManual).
 +//
@@ -219970,6 +219970,14 @@ index 00000000000..2deebffc43d
 +    const std::string a = nanotest::fixture("archive/comic.cbr");
 +    const Format fmt = comicFormatOf(a);
 +    ASSERT_EQ(fmt, Format::Rar);
++    // RAR is never extracted, with or without a reader (the File Explorer's refusal, OA-42): the same
++    // archive named .rar, as the explorer would hand it over.
++    const std::string rarCopy = tmp + "/Game.rar";
++    writeFile(rarCopy, readFile(a));
++    Progress prog;
++    const ExtractResult x = nanoarc::extract(rarCopy, "", tmp + "/out", true, prog);
++    EXPECT_EQ(x.err, Err::Rar);
++    EXPECT_TRUE(x.dest.empty());
 +    Index idx;
 +    const nanoarc::ArchivePtr arc(nanoarc::openArchive(a, fmt, &idx));
 +    if (!nanoarc::canRead(Format::Rar)) {
@@ -219988,9 +219996,6 @@ index 00000000000..2deebffc43d
 +        ASSERT_EQ(d.err, Err::None) << pages[i];
 +        EXPECT_EQ(pngWidth(d.data), widths[i]) << pages[i];
 +    }
-+    // RAR is never extracted, with or without a reader (the File Explorer's refusal, OA-42).
-+    Progress prog;
-+    EXPECT_EQ(nanoarc::extract(a, "", tmp + "/out", true, prog).err, Err::Rar);
 +}
 +
 +}  // namespace

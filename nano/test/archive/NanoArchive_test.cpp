@@ -749,6 +749,14 @@ TEST_F(ArchiveTest, ComicFixtureCbr) {
     const std::string a = nanotest::fixture("archive/comic.cbr");
     const Format fmt = comicFormatOf(a);
     ASSERT_EQ(fmt, Format::Rar);
+    // RAR is never extracted, with or without a reader (the File Explorer's refusal, OA-42): the same
+    // archive named .rar, as the explorer would hand it over.
+    const std::string rarCopy = tmp + "/Game.rar";
+    writeFile(rarCopy, readFile(a));
+    Progress prog;
+    const ExtractResult x = nanoarc::extract(rarCopy, "", tmp + "/out", true, prog);
+    EXPECT_EQ(x.err, Err::Rar);
+    EXPECT_TRUE(x.dest.empty());
     Index idx;
     const nanoarc::ArchivePtr arc(nanoarc::openArchive(a, fmt, &idx));
     if (!nanoarc::canRead(Format::Rar)) {
@@ -767,9 +775,6 @@ TEST_F(ArchiveTest, ComicFixtureCbr) {
         ASSERT_EQ(d.err, Err::None) << pages[i];
         EXPECT_EQ(pngWidth(d.data), widths[i]) << pages[i];
     }
-    // RAR is never extracted, with or without a reader (the File Explorer's refusal, OA-42).
-    Progress prog;
-    EXPECT_EQ(nanoarc::extract(a, "", tmp + "/out", true, prog).err, Err::Rar);
 }
 
 }  // namespace
