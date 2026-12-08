@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Thimsy OS contributors
+//
+// The stage's two wire protocols (docs/linux/overlay.md 4.2), parsed and formatted here, pure.
+//
+// stage.sock (/run/thimsy/stage.sock, SOCK_SEQPACKET; peers: uid nano or root). One verb per packet,
+// ASCII, no newline needed (a trailing "\n" is ignored). Every verb is answered with one packet,
+// "ok", "error <why>" or, for status, "status ...", sent without waiting: a client that closed at
+// once (nanoplat::GamePause sends one packet on a fresh connection and closes) loses nothing.
+//   pause [menu|clock]        add a run-state reason (default menu): the game is held
+//   resume [menu|clock]       remove it
+//   close                     the close ladder (section 8): QUIT or SIGTERM, then SIGTERM, then cgroup.kill
+//   close now                 Close Game / Close App (OA-80): cgroup.kill at once, no QUIT, key or SIGTERM
+//   ra <COMMAND>              one RetroArch command on its stdin (RetroArch games only)
+//   heartbeat                 the overlay's, every 500 ms while the menu is shown (guard 2)
+//   heartbeat off             the menu is hidden: the watchdog stops
+//   overlay-reset             padd's 10 s emergency: as the watchdog firing; the game keeps running
+//   path <a|b|c|d|none> [why] how the menu reaches the screen (2A.4), as the hook told the overlay
+//   status                    one line of state, for logs and tests
+//
+// The launch channel (fd 3, a SOCK_SEQPACKET socketpair the session made; overlay.md 4.2):
+//   stage -> session  "hello 1"                     the protocol's version, first
+//                     "spawn <name>..."             fork the game; SCM_RIGHTS carries one fd per
+//                                                   name, in order: stdin (RetroArch's command
+//                                                   pipe, read end), stdout (RetroArch's reply pipe,
+//                                                   write end), stderr (the log pipe, write end).
+//                                                   Without stdin the game's stdin is /dev/null;
+//                                                   without stdout its stdout is the stderr fd
+//                     "frozen sleep" | "freeze-failed sleep <why>"   the answer to freeze sleep
+//                     "thawed sleep" | "thaw-failed sleep <why>"     the answer to thaw sleep
+//   session -> stage  "spawned <pid>"               (+ the game's pidfd, or no fd: the stage opens one)
+//                     "spawn-failed <why>"
+//                     "exited <pid> code <n>" | "exited <pid> signal <n>"
+//                     "freeze sleep" | "thaw sleep"
+//                     "close" | "close now"         the session closes the game (power, STAGE-2)
+#pragma once
+
+#include <string>
+#include <string_view>
+
+namespace thimsy {
+namespace stage {
+
+// Run-state reasons (RunState.h). A bit set.
+enum Reason : unsigned {
+    kReasonMenu = 1u << 0,   // a raise the user summoned over the game (Quick Menu, map, ...)
+    kReasonClock = 1u << 1,  // the PSP clock's Freeze App Under Clock
+    kReasonSleep = 1u << 2,  // the session's sleep: the cgroup freezer
+};
+constexpr unsigned kHoldReasons = kReasonMenu | kReasonClock;
+
+// "menu,clock", or "none".
+std::string reasonsText(unsigned reasons);
+
+enum class VerbKind {
+    Pause,
+    Resume,
+    Close,
+    CloseNow,
+    Ra,
+    Heartbeat,
+    HeartbeatOff,
+    OverlayReset,
+    Path,
+    Status,
+    FreezeSleep,  // the launch channel only
+    ThawSleep,    // the launch channel only
+    Invalid,
+};
+
+const char* toString(VerbKind k);
+
+struct Verb {
+    VerbKind kind = VerbKind::Invalid;
+    unsigned reason = 0;   // Pause, Resume
+    std::string arg;       // Ra: the command; Path: the path letter or "none"; Invalid: why
+    std::string why;       // Path: the reason the hook gave ("" when none)
+};
+
+// A stage.sock packet. Freeze and thaw are refused here (they come on the launch channel only).
+Verb parseVerb(std::string_view packet);
+
+// A RetroArch command as `ra` takes it: a name of [A-Z0-9_] and optional printable arguments, at
+// most 96 bytes, no control characters (so no second command can ride in it).
+bool validRaCommand(std::string_view cmd);
+
+// The path letters the hook reports (2A.4).
+bool validPath(std::string_view path);
+
+enum class ChanKind { Spawned, SpawnFailed, Exited, Verb, Invalid };
+
+struct ChanMsg {
+    ChanKind kind = ChanKind::Invalid;
+    int pid = 0;          // Spawned, Exited
+    bool signaled = false;  // Exited: by a signal
+    int code = 0;         // Exited: the exit code or the signal
+    std::string text;     // SpawnFailed: why; Invalid: why
+    Verb verb;            // ChanKind::Verb: close, close now, freeze sleep, thaw sleep
+};
+
+// A packet from the session.
+ChanMsg parseChannel(std::string_view packet);
+
+constexpr const char* kHello = "hello 1";
+
+// "spawn stdin stdout stderr", naming the fds that follow in order.
+std::string spawnMessage(bool stdinPipe, bool stdoutPipe, bool stderrPipe);
+
+}  // namespace stage
+}  // namespace thimsy

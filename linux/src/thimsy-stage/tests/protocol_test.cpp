@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Thimsy OS contributors
+#include "core/Protocol.h"
+#include "gtest/gtest.h"
+
+using namespace thimsy::stage;
+
+TEST(Protocol, EveryStageSockVerbParses) {
+    EXPECT_EQ(parseVerb("pause").kind, VerbKind::Pause);
+    EXPECT_EQ(parseVerb("pause").reason, static_cast<unsigned>(kReasonMenu));
+    EXPECT_EQ(parseVerb("pause menu").reason, static_cast<unsigned>(kReasonMenu));
+    EXPECT_EQ(parseVerb("pause clock").reason, static_cast<unsigned>(kReasonClock));
+    EXPECT_EQ(parseVerb("resume").kind, VerbKind::Resume);
+    EXPECT_EQ(parseVerb("resume clock").reason, static_cast<unsigned>(kReasonClock));
+    EXPECT_EQ(parseVerb("close").kind, VerbKind::Close);
+    EXPECT_EQ(parseVerb("close now").kind, VerbKind::CloseNow);
+    EXPECT_EQ(parseVerb("heartbeat").kind, VerbKind::Heartbeat);
+    EXPECT_EQ(parseVerb("heartbeat off").kind, VerbKind::HeartbeatOff);
+    EXPECT_EQ(parseVerb("overlay-reset").kind, VerbKind::OverlayReset);
+    EXPECT_EQ(parseVerb("status").kind, VerbKind::Status);
+    Verb ra = parseVerb("ra SAVE_STATE");
+    EXPECT_EQ(ra.kind, VerbKind::Ra);
+    EXPECT_EQ(ra.arg, "SAVE_STATE");
+    Verb p = parseVerb("path none static binary");
+    EXPECT_EQ(p.kind, VerbKind::Path);
+    EXPECT_EQ(p.arg, "none");
+    EXPECT_EQ(p.why, "static binary");
+    EXPECT_EQ(parseVerb("path a").why, "");
+}
+
+TEST(Protocol, GamePauseMessagesAreVerbs) {
+    // nano/platform/linux/GamePause.cpp sends exactly these.
+    for (const char* m : {"pause", "resume", "close now"}) {
+        EXPECT_NE(parseVerb(m).kind, VerbKind::Invalid) << m;
+    }
+}
+
+TEST(Protocol, TrailingNewlineAndSpacesAreIgnored) {
+    EXPECT_EQ(parseVerb("close now\n").kind, VerbKind::CloseNow);
+    EXPECT_EQ(parseVerb("  status \r\n").kind, VerbKind::Status);
+}
+
+TEST(Protocol, BadVerbsAreRefusedWithAReason) {
+    EXPECT_EQ(parseVerb("").kind, VerbKind::Invalid);
+    EXPECT_EQ(parseVerb("pause dinner").kind, VerbKind::Invalid);
+    EXPECT_EQ(parseVerb("close later").kind, VerbKind::Invalid);
+    EXPECT_EQ(parseVerb("path e").kind, VerbKind::Invalid);
+    EXPECT_EQ(parseVerb("heartbeat on").kind, VerbKind::Invalid);
+    EXPECT_EQ(parseVerb("ra quit").kind, VerbKind::Invalid);          // lower case is not a command
+    EXPECT_EQ(parseVerb("ra QUIT\nSAVE_STATE").kind, VerbKind::Invalid);   // no second command
+    EXPECT_EQ(parseVerb("launch").kind, VerbKind::Invalid);
+    EXPECT_FALSE(parseVerb("launch").arg.empty());
+}
+
+TEST(Protocol, FreezeAndThawComeOnlyFromTheChannel) {
+    EXPECT_EQ(parseVerb("freeze sleep").kind, VerbKind::Invalid);
+    EXPECT_EQ(parseVerb("thaw sleep").kind, VerbKind::Invalid);
+    ChanMsg f = parseChannel("freeze sleep");
+    ASSERT_EQ(f.kind, ChanKind::Verb);
+    EXPECT_EQ(f.verb.kind, VerbKind::FreezeSleep);
+    ChanMsg t = parseChannel("thaw sleep");
+    ASSERT_EQ(t.kind, ChanKind::Verb);
+    EXPECT_EQ(t.verb.kind, VerbKind::ThawSleep);
+}
+
+TEST(Protocol, RaCommands) {
+    EXPECT_TRUE(validRaCommand("QUIT"));
+    EXPECT_TRUE(validRaCommand("PAUSE_TOGGLE"));
+    EXPECT_TRUE(validRaCommand("SET_SHADER /storage/x.glslp"));
+    EXPECT_FALSE(validRaCommand(""));
+    EXPECT_FALSE(validRaCommand("Quit"));
+    EXPECT_FALSE(validRaCommand(std::string(97, 'A')));
+}
+
+TEST(Protocol, ChannelMessagesFromTheSession) {
+    ChanMsg s = parseChannel("spawned 1234");
+    EXPECT_EQ(s.kind, ChanKind::Spawned);
+    EXPECT_EQ(s.pid, 1234);
+    EXPECT_EQ(parseChannel("spawned 0").kind, ChanKind::Invalid);
+    EXPECT_EQ(parseChannel("spawned x").kind, ChanKind::Invalid);
+    ChanMsg f = parseChannel("spawn-failed no such definition");
+    EXPECT_EQ(f.kind, ChanKind::SpawnFailed);
+    EXPECT_EQ(f.text, "no such definition");
+    ChanMsg e = parseChannel("exited 1234 code 0");
+    EXPECT_EQ(e.kind, ChanKind::Exited);
+    EXPECT_EQ(e.pid, 1234);
+    EXPECT_FALSE(e.signaled);
+    EXPECT_EQ(e.code, 0);
+    ChanMsg k = parseChannel("exited 1234 signal 9");
+    EXPECT_TRUE(k.signaled);
+    EXPECT_EQ(k.code, 9);
+    EXPECT_EQ(parseChannel("exited 1234 stopped 9").kind, ChanKind::Invalid);
+    ChanMsg c = parseChannel("close now");
+    ASSERT_EQ(c.kind, ChanKind::Verb);
+    EXPECT_EQ(c.verb.kind, VerbKind::CloseNow);
+    EXPECT_EQ(parseChannel("pause").kind, ChanKind::Invalid);   // the session does not pause
+}
+
+TEST(Protocol, SpawnMessageNamesItsFds) {
+    EXPECT_EQ(spawnMessage(true, true, true), "spawn stdin stdout stderr");
+    EXPECT_EQ(spawnMessage(false, false, true), "spawn stderr");
+}
+
+TEST(Protocol, ReasonsText) {
+    EXPECT_EQ(reasonsText(0), "none");
+    EXPECT_EQ(reasonsText(kReasonMenu), "menu");
+    EXPECT_EQ(reasonsText(kReasonMenu | kReasonClock | kReasonSleep), "menu,clock,sleep");
+}

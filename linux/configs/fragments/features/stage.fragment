@@ -1,0 +1,5 @@
+# thimsy-stage, the per-launch supervisor of a running game (CU-STAGE-CORE;
+# docs/linux/overlay.md phase O1). Every tier: thimsy-session starts it for
+# every launch once SESSION-LAUNCH's launch verb is in, and falls back to its
+# direct game start where the binary is missing.
+BR2_PACKAGE_THIMSY_STAGE=y

@@ -61,6 +61,7 @@ CMAKE_PACKAGES = {
     "libthimsy": os.path.join(LIBTHIMSY, "CMakeLists.txt"),
     "thimsy-session": os.path.join(ROOT, "linux", "src", "thimsy-session", "CMakeLists.txt"),
     "thimsy-padd": os.path.join(ROOT, "linux", "src", "thimsy-padd", "CMakeLists.txt"),
+    "thimsy-stage": os.path.join(ROOT, "linux", "src", "thimsy-stage", "CMakeLists.txt"),
 }
 
 
@@ -969,7 +970,7 @@ class Options(Base):
         self.assertIn(nano["NANO_PLATFORM"], cmake_set(self.cmds, "NANO_PLATFORMS"))
 
     def test_local_site_packages_have_their_licence(self):
-        for pkg in ("thimsy-session", "thimsy-padd"):
+        for pkg in ("thimsy-session", "thimsy-padd", "thimsy-stage"):
             d = os.path.dirname(CMAKE_PACKAGES[pkg])
             mk = _read(os.path.join(PACKAGES, pkg, pkg + ".mk"))
             files = re.search(r"^%s_LICENSE_FILES\s*=\s*(.*)$" % pkg.upper().replace("-", "_"), mk, re.M).group(1)
@@ -985,7 +986,7 @@ class Options(Base):
             self.assertEqual(_read(os.path.join(d, "LICENSE")), _read(os.path.join(LIBTHIMSY, "LICENSE")))
 
     def test_session_and_padd(self):
-        for pkg in ("thimsy-session", "thimsy-padd"):
+        for pkg in ("thimsy-session", "thimsy-padd", "thimsy-stage"):
             text = _read(CMAKE_PACKAGES[pkg])
             cmds = cmake_commands(text)
             self.assertIn("THIMSY_BUILD_TESTS", cmake_options(cmds), pkg)

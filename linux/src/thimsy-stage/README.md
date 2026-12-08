@@ -1,0 +1,114 @@
+# thimsy-stage
+
+The supervisor of one running game (`docs/linux/overlay.md` sections 4 to 8, phase O1;
+`docs/linux/IMPLEMENTATION.md` F.3). `thimsy-session` starts one for every launch, as `nano`, in
+the launch's `stage` cgroup, with the launch channel on fd 3. In v1 it is a supervisor only: it
+never opens the card, and it has no timer and no work per frame while nothing is pending. MIT,
+C++17. Installed as `/usr/bin/thimsy-stage`, with the marker `/usr/share/thimsy/features/stage`.
+
+**Status: written 2026-12-08 (catch-up package STAGE-CORE), not compiled (OA-36).** The session's
+half of the launch (the `launch` verb, the cgroup, the game's fork) is SESSION-LAUNCH; the overlay's
+`--overlay` mode is OVERLAY-NANO; the plane hook is PLANE-MENU. Until they are in, nothing starts
+the stage on a device.
+
+What it does:
+
+- **Starts the overlay, then asks for the game.** `nano --overlay` (`--overlay`, default
+  `/usr/bin/thimsy-nano --overlay`) is forked parked, in its own process group, with
+  `THIMSY_STAGE_SOCK` and `THIMSY_OVERLAY_SOCK` set and the stage's `RLIMIT_RTPRIO` (2) for its
+  `SCHED_FIFO` 2. Then `spawn` goes to the session on the launch channel. The stage writes
+  `sys.thimsy.stage.display=kms`, and clears it when it exits.
+- **Supervises the game** through the pidfd the session sends with `spawned`, and its cgroup
+  (`/sys/fs/cgroup/thimsy/launch-<n>/game`, found as the sibling of the stage's own cgroup):
+  `cgroup.events` is watched with inotify, `cgroup.freeze` and `cgroup.kill` are written. When the
+  game's main process ends, `cgroup.kill` sweeps up its helpers (gptokeyb, scripts, anything that
+  called `setsid`). When the cgroup is empty, the overlay gets SIGTERM (SIGKILL after 1 s) and the
+  stage exits 0.
+- **Closes the game.** `close` runs the ladder: QUIT on RetroArch's stdin, or SIGTERM to the
+  game's process group; 3 s later SIGCONT and SIGTERM; 3 s later `cgroup.kill`. `close now`
+  (Close Game / Close App, OA-80) writes `cgroup.kill` at once, with no QUIT, key or SIGTERM, so
+  the game does not save. A game that will not die is given up 10 s after the kill (exit 3), and
+  the session's guard 4 takes over.
+- **Owns the game's run state.** Reasons `menu` and `clock` (from `pause` and `resume`) hold the
+  game: the hook's gate does it (the overlay drives the gate), and RetroArch also gets
+  `PAUSE_TOGGLE` when `GET_STATUS` says `PLAYING`, and gets it back at the resume only when the
+  stage toggled it and it is still `PAUSED` (`nano/NanoRetroArchCmd.h`, the rule Android's
+  `retroarch_cmd` driver uses, by include path only). RetroArch 1.22.2 writes its
+  `GET_STATUS CONTENTLESS` answer with no newline; the stage takes it as a whole answer
+  (CU-STAGE-CORE-12). Reason `sleep` (the session's
+  `freeze sleep`) is the cgroup freezer; `thaw sleep` leaves `menu` in place.
+- **Keeps the overlay alive.** A crashed overlay is started again after 1 s, 2 s, then 4 s; the
+  5th crash within a minute gives up and sets `sys.thimsy.overlay.path=none`, so padd's hotkey tap
+  opens the emulator's own menu. Any exit of the overlay drops its reasons (RetroArch gets its
+  `PAUSE_TOGGLE` back).
+- **Watches the heartbeat.** While the menu is shown the overlay sends `heartbeat` every 500 ms
+  and `heartbeat off` when it hides. 2 s without one (on `CLOCK_MONOTONIC`; never while the
+  session's sleep holds the game; restarted from zero by `thaw sleep`) drops the overlay's reasons,
+  kills the overlay and starts it again at once. padd's 10 s emergency, `overlay-reset`, does the
+  same. The game keeps running.
+- **The HDMI unplug.** For a launch on an external output (HDMI, DP, ...), the stage reads the
+  connector's sysfs `status` at each drm uevent; 2 s without it connected runs `close`. A launch on
+  the panel opens no uevent socket.
+- **The hook's miss.** `path none <why>` (the overlay passes on the hook's path) logs the record
+  `persist.thimsy.overlay.miss.<key>` would hold (`src/core/MissRecord.h`); STAGE-2 writes it.
+- **SIGTERM** to the stage runs `close`; a second one `close now`.
+
+## stage.sock
+
+`/run/thimsy/stage.sock` (`--sock`, `$THIMSY_STAGE_SOCK`), `SOCK_SEQPACKET`, mode 0660; peers must be
+root or the stage's own uid. When the session passes an already bound listening socket
+(`--sock-fd N`), the stage serves that instead. One verb per packet; each gets one answer packet
+(`ok`, `error <why>`, or the `status` line), sent without waiting, so a client that sends and closes
+(as `nanoplat::GamePause` does) loses nothing.
+
+| Verb | From | What it does |
+|---|---|---|
+| `pause [menu\|clock]` | the overlay (`GamePause`) | adds the reason (default `menu`) |
+| `resume [menu\|clock]` | the overlay | removes it |
+| `close` | the overlay, padd (hold-quit, the `exit` driver) | the ladder |
+| `close now` | the overlay (`GamePause::closeGame`), padd | `cgroup.kill` at once |
+| `ra <COMMAND>` | padd's router | one RetroArch command on its stdin (RetroArch games only) |
+| `heartbeat`, `heartbeat off` | the overlay | the watchdog |
+| `overlay-reset` | padd (the 10 s hold) | as the watchdog firing |
+| `path <a\|b\|c\|d\|none> [why]` | the overlay | the hook's path, for `status` and the miss record |
+| `status` | anyone allowed | `status state=... game=... reasons=... ra=... toggled=... ladder=... overlay=... path=... heartbeat=...` |
+
+## The launch channel
+
+A `SOCK_SEQPACKET` socketpair the session made (fd 3; `--channel-fd`). ASCII packets; fds travel as
+`SCM_RIGHTS`.
+
+| Direction | Packet | Meaning |
+|---|---|---|
+| stage to session | `hello 1` | the protocol's version, first |
+| stage to session | `spawn [stdin] [stdout] stderr` + one fd per name | fork the game. `stdin`: the read end of RetroArch's command pipe; `stdout`: the write end of its reply pipe (RetroArch answers stdin commands on stdout); `stderr`: the write end of the log pipe (copied to `/run/thimsy/log/game.log`). Without `stdin` the game's stdin is `/dev/null`; without `stdout` its stdout is the `stderr` fd |
+| session to stage | `spawned <pid>` + the game's pidfd | the game runs (no fd: the stage opens a pidfd itself) |
+| session to stage | `spawn-failed <why>` | the stage exits 1 |
+| session to stage | `exited <pid> code <n>` or `exited <pid> signal <n>` | the game's wait status (the pidfd usually told the stage first) |
+| session to stage | `freeze sleep`, `thaw sleep` | reason `sleep`; answered `frozen sleep` / `thawed sleep`, or `freeze-failed sleep <why>` / `thaw-failed sleep <why>` |
+| session to stage | `close`, `close now` | the session closes the game (power, STAGE-2) |
+
+If the channel closes (the session was restarted), the stage goes on supervising the game through
+its pidfd and cgroup.
+
+## launch.json
+
+`/run/thimsy/launch.json` (`--launch`), which Nano's launcher writes (LAUNCH-NANO): the stage reads
+`definition`, `kind`, `argv`, `rom`, `display`, `close` (`retroarch` or `sigterm`), `output` and
+`first_frame_timeout_s`; other fields are ignored. Without it the launch is `--def` alone.
+RetroArch (QUIT and the pause commands on stdin) is `close: retroarch`, else kind `retroarch`, else
+an `argv[0]` named `retroarch`.
+
+## Layout and tests
+
+- `src/core/`: pure, with an injected clock: `Protocol` (both wire formats), `Ladder`, `Respawn`,
+  `RunState` (with RetroArch's rule), `Watchdog.h`, `Output` (the unplug), `MissRecord`, `LaunchInfo`
+  and `StageCore`, which ties them together.
+- `src/io/`: `Cgroup` (also on a fake tree of plain files), `Seqpacket`, `Proc`.
+- `src/Stage.cpp`: the epoll loop; `src/main.cpp`: the options.
+- `tests/*_test.cpp`: the cores with a fake clock (ladder timings; `close now` straight to
+  `cgroup.kill`; respawn back-off; the run-state reasons; the watchdog across a sleep; the miss
+  keys) and the io on the host. `tests/e2e/test_e2e.py`: the real binary with a fake session, a
+  fake game (and a fake RetroArch on stdin and stdout), a fake overlay and a fake cgroup tree.
+- `make check` (host, g++ and make; the same guards as the session's Makefile), or CMake with
+  `-DTHIMSY_BUILD_TESTS=ON`.

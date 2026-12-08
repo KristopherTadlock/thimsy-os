@@ -1156,15 +1156,16 @@ linux/src/thimsy-padd/
 
 Tests: fake-clock chord tests and router tests in the core's style, plus `padd-replay` goldens with summon records.
 
-### F.3 `thimsy-stage` (planned)
+### F.3 `thimsy-stage` (written, uncompiled)
 
 The design is [`overlay.md`](overlay.md) sections 4, 7, 8 and 10 (revised 2026-11-30 for OA-69 Q12: the stage is no longer a compositor in v1). Phase O1.
 - A per-game supervisor in `linux/src/thimsy-stage/`, MIT, C++17 like the session and padd (I12). It never opens the card in `kms` mode, the only v1 mode. A Wayland compositor mode (wlroots, C11) comes only in O7, for apps that run only under Wayland or X11.
 - **Like the session and padd:** a pure core (`core/`: the close ladder, respawn back-off, the heartbeat watchdog on a monotonic clock, the game's run-state reasons, the key of the record kept when the plane hook does not reach a game; clock and I/O injected) and a thin shell.
 - **The shell:** the launch channel, a pidfd and the game's cgroup, `stage.sock`, the RetroArch stdin pipe, starting and respawning `nano --overlay`, and the connector watch for an HDMI unplug.
 - **The game is forked by the session** at the stage's `spawn` on the launch channel (fd 3), so only ports get `uinput` (OA-45). The stage supervises it through a pidfd and the launch's cgroup (`cgroup.kill`, `cgroup.freeze`), and is the only owner of its run state: the session asks it to freeze for sleep. The pause under the Quick Menu and the button map (OA-69 Q4, OA-71) is never the freezer: it is a gate in the game's hook, plus `PAUSE_TOGGLE` for RetroArch.
-- **Its control socket**, `/run/thimsy/stage.sock`, takes `close` (the ladder), `close now` (Close Game / Close App: `cgroup.kill` at once, no save; DECISIONS.md OA-80), `pause`, `resume`, `ra <COMMAND>` (written to RetroArch's stdin), `heartbeat` and `status`.
+- **Its control socket**, `/run/thimsy/stage.sock`, takes `close` (the ladder), `close now` (Close Game / Close App: `cgroup.kill` at once, no save; DECISIONS.md OA-80), `pause` and `resume` (reason `menu` or `clock`), `ra <COMMAND>` (written to RetroArch's stdin), `heartbeat`, `heartbeat off`, `overlay-reset`, `path` and `status`.
 - **Host tests:** the core with a fake clock, and real fork, exec and cgroups with stand-in games.
+- **Written 2026-12-08** (catch-up STAGE-CORE, `DECISIONS.md` CU-STAGE-CORE-1 to 12), not compiled (OA-36): `linux/src/thimsy-stage` (its README has the verbs, the launch channel's packets and launch.json's fields), the Buildroot package `thimsy-stage` with the marker `/usr/share/thimsy/features/stage`, and `configs/fragments/features/stage.fragment`. Its tests are the cores' with a fake clock, the io on the host, and an E2E of the real binary with a fake session, game, overlay and cgroup tree of plain files; the run against real cgroups is the session's host integration step (SESSION-LAUNCH). `make -C linux/src/thimsy-stage check` when builds resume.
 
 ### F.3a `libthimsy-plane` (planned)
 

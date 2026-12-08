@@ -1,0 +1,716 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Thimsy OS contributors
+#include "Stage.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <linux/netlink.h>
+#include <signal.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/epoll.h>
+#include <sys/signalfd.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+#include <cstdio>
+#include <deque>
+#include <map>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "NanoRetroArchCmd.h"
+#include "core/LaunchInfo.h"
+#include "core/MissRecord.h"
+#include "core/Output.h"
+#include "core/Protocol.h"
+#include "core/StageCore.h"
+#include "io/Cgroup.h"
+#include "io/Proc.h"
+#include "io/Seqpacket.h"
+#include "thimsy/atomic_file.h"
+#include "thimsy/config.h"
+#include "thimsy/uevent.h"
+
+namespace thimsy {
+namespace stage {
+namespace {
+
+constexpr size_t kMaxConnections = 16;
+constexpr size_t kMaxLine = 4096;
+
+Ms monotonicMs() {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return static_cast<Ms>(ts.tv_sec) * 1000 + ts.tv_nsec / 1000000;
+}
+
+enum class FdKind { Channel, Listen, Conn, Signal, Pidfd, Cgroup, RaOut, GameErr, Uevent };
+
+class Stage {
+ public:
+    explicit Stage(const Options& o) : opts_(o) {}
+    ~Stage();
+    int run();
+
+ private:
+    void log(const std::string& line);
+    bool setUp();
+    void addFd(int fd, FdKind kind);
+    void delFd(int fd);
+
+    // Carries out actions in order; follow-up actions from the core join the queue.
+    void execute(Acts acts);
+    void act(const Act& a, std::deque<Act>* more);
+    void spawnGame(std::deque<Act>* more);
+    void writeRa(const std::string& cmd);
+    void signalGroup(pid_t pid, int sig, const char* what);
+
+    void onChannel();
+    void onListen();
+    void onConn(int fd, uint32_t events);
+    void onSignal();
+    void onPidfd();
+    void onCgroup();
+    void onRaOut();
+    void onGameErr();
+    void onUevent();
+    void checkCgroup();
+    void closeConn(int fd);
+    void gameLog(const char* data, size_t len);
+    void handleRaLine(const std::string& line);
+    void takeContentless();
+
+    Options opts_;
+    std::unique_ptr<StageCore> core_;
+    std::unique_ptr<ConfigStore> store_;
+    std::unique_ptr<Cgroup> cgroup_;
+    LaunchInfo launch_;
+    std::string sockPath_;
+    std::string statusPath_;
+    std::map<int, FdKind> fds_;
+    int epfd_ = -1;
+    int sigfd_ = -1;
+    int channelFd_ = -1;
+    int listenFd_ = -1;
+    int pidfd_ = -1;
+    int raIn_ = -1;      // RetroArch's stdin: the stage writes commands
+    int raOut_ = -1;     // RetroArch's stdout: GET_STATUS answers (and anything else it prints)
+    int errFd_ = -1;     // the game's stderr (and stdout, for games that are not RetroArch)
+    int ueventFd_ = -1;
+    int gameLogFd_ = -1;
+    bool ownSocketFile_ = false;
+    pid_t gamePid_ = 0;
+    pid_t overlayPid_ = 0;
+    std::string raBuf_;
+    std::string freezeErr_;   // the latest cgroup.freeze write's failure (empty: it worked), for the channel's answer
+    bool exit_ = false;
+    int exitStatus_ = 0;
+};
+
+Stage::~Stage() {
+    for (auto& kv : fds_) {
+        // The channel stays open until exit (the session reads our end's close as the stage's
+        // end); the cgroup's inotify fd belongs to Cgroup.
+        if (kv.first != channelFd_ && kv.second != FdKind::Cgroup) ::close(kv.first);
+    }
+    if (raIn_ >= 0) ::close(raIn_);
+    if (gameLogFd_ >= 0) ::close(gameLogFd_);
+    if (epfd_ >= 0) ::close(epfd_);
+    if (ownSocketFile_ && !sockPath_.empty()) unlink(sockPath_.c_str());
+}
+
+void Stage::log(const std::string& line) {
+    std::string s = "thimsy-stage: " + line + "\n";
+    ssize_t n = write(2, s.data(), s.size());
+    (void)n;
+}
+
+void Stage::addFd(int fd, FdKind kind) {
+    if (fd < 0) return;
+    struct epoll_event e;
+    memset(&e, 0, sizeof e);
+    e.events = EPOLLIN | EPOLLRDHUP;
+    e.data.fd = fd;
+    if (epoll_ctl(epfd_, EPOLL_CTL_ADD, fd, &e) != 0) {
+        log("epoll add: " + std::string(strerror(errno)));
+        return;
+    }
+    fds_[fd] = kind;
+}
+
+void Stage::delFd(int fd) {
+    if (fd < 0) return;
+    epoll_ctl(epfd_, EPOLL_CTL_DEL, fd, nullptr);
+    fds_.erase(fd);
+}
+
+bool Stage::setUp() {
+    // Signals through signalfd; SIGPIPE ignored (a dead reader of RetroArch's stdin is an EPIPE).
+    sigset_t mask;
+    sigemptyset(&mask);
+    for (int s : {SIGTERM, SIGINT, SIGCHLD, SIGHUP}) sigaddset(&mask, s);
+    sigprocmask(SIG_BLOCK, &mask, nullptr);
+    signal(SIGPIPE, SIG_IGN);
+    sigfd_ = signalfd(-1, &mask, SFD_NONBLOCK | SFD_CLOEXEC);
+    epfd_ = epoll_create1(EPOLL_CLOEXEC);
+    if (sigfd_ < 0 || epfd_ < 0) {
+        log("signalfd or epoll failed: " + std::string(strerror(errno)));
+        return false;
+    }
+    addFd(sigfd_, FdKind::Signal);
+
+    if (opts_.display != "kms") {
+        // O7 (WL-1, WL-2) adds the Wayland stage; v1 runs every game on KMS.
+        log("display " + opts_.display + " is not built (O7); refusing the launch");
+        return false;
+    }
+
+    // The launch: launch.json, or --def alone when it cannot be read.
+    std::string text, err;
+    if (readFile(opts_.launchFile, &text) && parseLaunchInfo(text, &launch_, &err)) {
+        if (!opts_.def.empty() && opts_.def != launch_.definition)
+            log("--def " + opts_.def + " differs from launch.json's " + launch_.definition + "; launch.json wins");
+    } else {
+        if (err.empty()) err = opts_.launchFile + ": " + strerror(errno);
+        log("launch.json not read (" + err + "); the launch is --def " + opts_.def + " alone");
+        launch_ = LaunchInfo();
+        launch_.definition = opts_.def;
+    }
+    if (launch_.output.empty()) launch_.output = opts_.output;
+
+    // The game's cgroup.
+    std::string cgdir = opts_.cgroupDir;
+    if (cgdir.empty()) {
+        std::string self;
+        if (readFile("/proc/self/cgroup", &self)) cgdir = gameCgroupFromSelf(self);
+    }
+    cgroup_.reset(new Cgroup(cgdir));
+    const bool haveCgroup = cgroup_->present();
+    if (haveCgroup) {
+        std::string werr;
+        int w = cgroup_->watch(&werr);
+        if (w >= 0) {
+            addFd(w, FdKind::Cgroup);
+        } else {
+            log("cgroup.events not watched: " + werr + "; the game's end is seen through its pidfd only");
+        }
+    } else {
+        log("no game cgroup (" + (cgdir.empty() ? std::string("not in a launch's stage cgroup") : cgdir) +
+            "): the close kills the game's process group instead");
+    }
+
+    // The store, for sys.thimsy.stage.display and sys.thimsy.overlay.path.
+    std::string serr;
+    store_ = ConfigStore::open(ConfigStore::defaultRoots(), &serr);
+    if (!store_) log("the config store did not open: " + serr);
+
+    // stage.sock: a socket the session bound for us, else our own.
+    if (opts_.sockPath.empty()) {
+        const char* env = getenv(kStageSockEnv);
+        sockPath_ = (env && *env) ? env : kDefaultStageSock;
+    } else {
+        sockPath_ = opts_.sockPath;
+    }
+    if (opts_.sockFd >= 0) {
+        listenFd_ = opts_.sockFd;
+        fcntl(listenFd_, F_SETFD, FD_CLOEXEC);
+        fcntl(listenFd_, F_SETFL, fcntl(listenFd_, F_GETFL) | O_NONBLOCK);
+    } else {
+        std::string lerr;
+        listenFd_ = listenSeqpacket(sockPath_, &lerr);
+        if (listenFd_ < 0) {
+            // The game still runs and closes; only the overlay's and padd's verbs are lost.
+            log("stage.sock not served: " + lerr);
+        } else {
+            ownSocketFile_ = true;
+        }
+    }
+    addFd(listenFd_, FdKind::Listen);
+
+    // The launch channel.
+    channelFd_ = opts_.channelFd;
+    if (fcntl(channelFd_, F_GETFD) < 0) {
+        log("no launch channel on fd " + std::to_string(channelFd_) + ": the session must start the stage");
+        return false;
+    }
+    fcntl(channelFd_, F_SETFD, FD_CLOEXEC);
+    addFd(channelFd_, FdKind::Channel);
+    if (!sendPacket(channelFd_, kHello)) log("hello not sent: " + std::string(strerror(errno)));
+
+    makeDirs(opts_.logDir);
+    gameLogFd_ = open((opts_.logDir + "/game.log").c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+
+    // The unplug watch, only for a launch on an external output.
+    const bool external = isExternalConnector(launch_.output);
+    if (external && opts_.uevents) {
+        statusPath_ = connectorStatusPath(opts_.sysfsRoot, launch_.output);
+        ueventFd_ = socket(AF_NETLINK, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, NETLINK_KOBJECT_UEVENT);
+        struct sockaddr_nl sa;
+        memset(&sa, 0, sizeof sa);
+        sa.nl_family = AF_NETLINK;
+        sa.nl_groups = 1;   // the kernel's uevents
+        if (ueventFd_ >= 0 && bind(ueventFd_, reinterpret_cast<struct sockaddr*>(&sa), sizeof sa) == 0) {
+            addFd(ueventFd_, FdKind::Uevent);
+        } else {
+            log("drm uevents not watched (" + std::string(strerror(errno)) + "): no unplug ladder");
+            if (ueventFd_ >= 0) ::close(ueventFd_);
+            ueventFd_ = -1;
+        }
+    }
+
+    StageSetup setup;
+    setup.launch = launch_;
+    setup.haveCgroup = haveCgroup;
+    setup.overlay = opts_.overlayCmd != "none" && !opts_.overlayCmd.empty();
+    setup.watchOutput = ueventFd_ >= 0;
+    setup.display = opts_.display;
+    core_.reset(new StageCore(StageConfig(), std::move(setup)));
+    if (opts_.rotation) log("panel rotation " + std::to_string(opts_.rotation) + " (the game rotates in its last pass)");
+    return true;
+}
+
+int Stage::run() {
+    if (!setUp()) return 2;
+    const Ms t0 = monotonicMs();
+    execute(core_->start(t0));
+    if (ueventFd_ >= 0) execute(core_->outputChanged(t0, connectorConnected(statusPath_)));
+    while (!exit_) {
+        const Ms now = monotonicMs();
+        execute(core_->onTick(now));
+        if (exit_) break;
+        const Ms deadline = core_->nextDeadline();
+        int timeout = -1;
+        if (deadline != kNever) {
+            Ms wait = deadline - monotonicMs();
+            if (wait < 0) wait = 0;
+            timeout = wait > 60000 ? 60000 : static_cast<int>(wait);
+        }
+        struct epoll_event evs[16];
+        int n = epoll_wait(epfd_, evs, 16, timeout);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            log("epoll_wait: " + std::string(strerror(errno)));
+            return 2;
+        }
+        for (int i = 0; i < n && !exit_; ++i) {
+            const int fd = evs[i].data.fd;
+            auto it = fds_.find(fd);
+            if (it == fds_.end()) continue;   // closed by an earlier event of this round
+            switch (it->second) {
+                case FdKind::Channel: onChannel(); break;
+                case FdKind::Listen: onListen(); break;
+                case FdKind::Conn: onConn(fd, evs[i].events); break;
+                case FdKind::Signal: onSignal(); break;
+                case FdKind::Pidfd: onPidfd(); break;
+                case FdKind::Cgroup: onCgroup(); break;
+                case FdKind::RaOut: onRaOut(); break;
+                case FdKind::GameErr: onGameErr(); break;
+                case FdKind::Uevent: onUevent(); break;
+            }
+        }
+    }
+    return exitStatus_;
+}
+
+void Stage::execute(Acts acts) {
+    std::deque<Act> queue(std::make_move_iterator(acts.begin()), std::make_move_iterator(acts.end()));
+    while (!queue.empty()) {
+        Act a = std::move(queue.front());
+        queue.pop_front();
+        act(a, &queue);
+    }
+}
+
+void Stage::act(const Act& a, std::deque<Act>* more) {
+    auto follow = [more](Acts next) {
+        for (Act& x : next) more->push_back(std::move(x));
+    };
+    switch (a.kind) {
+        case ActKind::SpawnGame:
+            spawnGame(more);
+            break;
+        case ActKind::WriteRa:
+            writeRa(a.text);
+            break;
+        case ActKind::SignalGame:
+            signalGroup(gamePid_, a.num, "game");
+            break;
+        case ActKind::CgroupKill: {
+            std::string err;
+            if (!cgroup_->kill(&err)) {
+                log("cgroup.kill failed (" + err + "): SIGKILL to the game's process group");
+                signalGroup(gamePid_, SIGKILL, "game");
+            }
+            break;
+        }
+        case ActKind::CgroupFreeze: {
+            // freezeErr_ describes the latest write only: an old failure (say the close's thaw,
+            // which has no answer) must not turn a later write that worked into a failed answer.
+            freezeErr_.clear();
+            std::string err;
+            if (!cgroup_->freeze(a.num != 0, &err)) {
+                log(std::string(a.num ? "freeze" : "thaw") + " failed: " + err);
+                freezeErr_ = err.empty() ? std::string("cgroup.freeze not written") : err;
+            }
+            break;
+        }
+        case ActKind::StartOverlay: {
+            ChildSpec spec;
+            spec.argv = splitWords(opts_.overlayCmd);
+            spec.env = {std::string(kStageSockEnv) + "=" + sockPath_,
+                        std::string(kOverlaySockEnv) + "=" + opts_.overlaySock};
+            spec.logFile = opts_.logDir + "/overlay.log";
+            std::string err;
+            pid_t pid = spawnChild(spec, &err);
+            if (pid < 0) log("overlay: " + err);
+            overlayPid_ = pid > 0 ? pid : 0;
+            follow(core_->overlayStarted(monotonicMs(), pid));
+            break;
+        }
+        case ActKind::SignalOverlay:
+            signalGroup(overlayPid_, a.num, "overlay");
+            break;
+        case ActKind::SetKey:
+            if (!store_) {
+                log("store closed: " + a.text + " not set");
+            } else if (store_->trySet(a.text, a.value) != ConfigStore::SetResult::Ok) {
+                log("could not set " + a.text);
+            }
+            break;
+        case ActKind::ChannelSend: {
+            std::string text = a.text;
+            if (!freezeErr_.empty() && (text == "frozen sleep" || text == "thawed sleep")) {
+                text = (text == "frozen sleep" ? "freeze-failed sleep " : "thaw-failed sleep ") + freezeErr_;
+                freezeErr_.clear();
+            }
+            if (channelFd_ < 0 || !sendPacket(channelFd_, text)) log("not sent to the session: " + text);
+            break;
+        }
+        case ActKind::Log:
+            log(a.text);
+            break;
+        case ActKind::Miss:
+            // The record itself is written by STAGE-2 (MissRecord.h); the stage logs what it would be.
+            log("hook miss: " + a.text + "=" + missValue(todayDate(), a.value));
+            break;
+        case ActKind::Exit:
+            exit_ = true;
+            exitStatus_ = a.num;
+            break;
+    }
+}
+
+void Stage::spawnGame(std::deque<Act>* more) {
+    const bool ra = launch_.retroarch();
+    int inPipe[2] = {-1, -1}, outPipe[2] = {-1, -1}, errPipe[2] = {-1, -1};
+    bool ok = pipe2(errPipe, O_CLOEXEC) == 0;
+    if (ok && ra) ok = pipe2(inPipe, O_CLOEXEC) == 0 && pipe2(outPipe, O_CLOEXEC) == 0;
+    std::string why = ok ? std::string() : std::string("pipe: ") + strerror(errno);
+    std::vector<int> send;
+    if (ok) {
+        if (ra) {
+            send.push_back(inPipe[0]);
+            send.push_back(outPipe[1]);
+        }
+        send.push_back(errPipe[1]);
+        if (channelFd_ < 0 || !sendPacket(channelFd_, spawnMessage(ra, ra, true), send)) {
+            ok = false;
+            why = "the launch channel: " + std::string(channelFd_ < 0 ? "closed" : strerror(errno));
+        }
+    }
+    // The ends the session got are its now; the stage keeps the others.
+    for (int fd : {inPipe[0], outPipe[1], errPipe[1]}) {
+        if (fd >= 0) ::close(fd);
+    }
+    if (!ok) {
+        for (int fd : {inPipe[1], outPipe[0], errPipe[0]}) {
+            if (fd >= 0) ::close(fd);
+        }
+        for (Act& x : core_->spawnFailed(monotonicMs(), why)) more->push_back(std::move(x));
+        return;
+    }
+    if (ra) {
+        raIn_ = inPipe[1];
+        fcntl(raIn_, F_SETFL, fcntl(raIn_, F_GETFL) | O_NONBLOCK);
+        raOut_ = outPipe[0];
+        fcntl(raOut_, F_SETFL, fcntl(raOut_, F_GETFL) | O_NONBLOCK);
+        addFd(raOut_, FdKind::RaOut);
+    }
+    errFd_ = errPipe[0];
+    fcntl(errFd_, F_SETFL, fcntl(errFd_, F_GETFL) | O_NONBLOCK);
+    addFd(errFd_, FdKind::GameErr);
+}
+
+void Stage::writeRa(const std::string& cmd) {
+    if (raIn_ < 0) {
+        log("no RetroArch command pipe: " + cmd + " dropped");
+        return;
+    }
+    const std::string line = cmd + "\n";
+    ssize_t n = write(raIn_, line.data(), line.size());
+    if (n != static_cast<ssize_t>(line.size()))
+        log("RetroArch command " + cmd + " not written: " + (n < 0 ? strerror(errno) : "short write"));
+}
+
+void Stage::signalGroup(pid_t pid, int sig, const char* what) {
+    if (pid <= 0) {
+        log(std::string("no ") + what + " to signal");
+        return;
+    }
+    // The game and the overlay lead their own sessions and process groups (setsid).
+    if (kill(-pid, sig) != 0 && errno == ESRCH) kill(pid, sig);
+}
+
+void Stage::onChannel() {
+    for (;;) {
+        std::string text;
+        std::vector<int> fds;
+        ssize_t n = recvPacket(channelFd_, &text, &fds);
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) return;
+        if (n <= 0) {
+            // The session went (it is restarted by init): the stage goes on supervising the game
+            // through its pidfd and cgroup; sleep requests no longer reach it.
+            log("the launch channel closed: " + std::string(n < 0 ? strerror(errno) : "end of stream"));
+            delFd(channelFd_);
+            ::close(channelFd_);
+            channelFd_ = -1;
+            return;
+        }
+        const Ms now = monotonicMs();
+        ChanMsg m = parseChannel(text);
+        size_t used = 0;
+        switch (m.kind) {
+            case ChanKind::Spawned: {
+                gamePid_ = m.pid;
+                if (!fds.empty()) {
+                    pidfd_ = fds[0];
+                    used = 1;
+                } else {
+                    pidfd_ = pidfdOpen(m.pid);
+                }
+                if (pidfd_ >= 0) {
+                    addFd(pidfd_, FdKind::Pidfd);
+                } else {
+                    log("no pidfd for the game: its end is seen through its cgroup only");
+                }
+                execute(core_->gameSpawned(now, m.pid));
+                checkCgroup();   // a game that ended before this answer
+                break;
+            }
+            case ChanKind::SpawnFailed:
+                execute(core_->spawnFailed(now, m.text));
+                break;
+            case ChanKind::Exited:
+                log("the session reports the game's exit: " + std::string(m.signaled ? "signal " : "code ") +
+                    std::to_string(m.code));
+                execute(core_->gameExited(now));
+                checkCgroup();
+                break;
+            case ChanKind::Verb:
+                execute(core_->verb(now, m.verb, true).acts);
+                break;
+            case ChanKind::Invalid:
+                log("from the session, not understood: " + m.text);
+                break;
+        }
+        for (size_t i = used; i < fds.size(); ++i) ::close(fds[i]);
+        if (exit_) return;
+    }
+}
+
+void Stage::onListen() {
+    for (;;) {
+        int fd = acceptConnection(listenFd_);
+        if (fd < 0) return;
+        uid_t uid = 0;
+        pid_t pid = 0;
+        if (!peerUid(fd, &uid, &pid) || (uid != 0 && uid != getuid())) {
+            log("stage.sock: refused a peer (uid " + std::to_string(uid) + ", pid " + std::to_string(pid) + ")");
+            ::close(fd);
+            continue;
+        }
+        size_t conns = 0;
+        for (auto& kv : fds_) {
+            if (kv.second == FdKind::Conn) conns++;
+        }
+        if (conns >= kMaxConnections) {
+            log("stage.sock: too many connections; one refused");
+            ::close(fd);
+            continue;
+        }
+        addFd(fd, FdKind::Conn);
+    }
+}
+
+void Stage::closeConn(int fd) {
+    delFd(fd);
+    ::close(fd);
+}
+
+void Stage::onConn(int fd, uint32_t events) {
+    for (;;) {
+        std::string text;
+        ssize_t n = recvPacket(fd, &text, nullptr);
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) break;
+        if (n <= 0) {
+            closeConn(fd);
+            return;
+        }
+        Verb v = parseVerb(text);
+        StageCore::Answer a = core_->verb(monotonicMs(), v, false);
+        if (opts_.verbose || v.kind == VerbKind::Invalid) log("stage.sock: " + text + " -> " + a.reply);
+        sendPacket(fd, a.reply);   // the client may have gone already: nothing is lost
+        execute(std::move(a.acts));
+        if (exit_) return;
+    }
+    if (events & (EPOLLHUP | EPOLLRDHUP | EPOLLERR)) closeConn(fd);
+}
+
+void Stage::onSignal() {
+    struct signalfd_siginfo si;
+    while (read(sigfd_, &si, sizeof si) == static_cast<ssize_t>(sizeof si)) {
+        const Ms now = monotonicMs();
+        if (si.ssi_signo == SIGCHLD) {
+            for (;;) {
+                int st = 0;
+                pid_t p = waitpid(-1, &st, WNOHANG);
+                if (p <= 0) break;
+                if (p == overlayPid_) {
+                    log("overlay " + std::to_string(p) + " exited (" +
+                        (WIFSIGNALED(st) ? "signal " + std::to_string(WTERMSIG(st))
+                                         : "code " + std::to_string(WEXITSTATUS(st))) + ")");
+                    overlayPid_ = 0;
+                    execute(core_->overlayExited(now));
+                }
+            }
+        } else if (si.ssi_signo == SIGTERM || si.ssi_signo == SIGINT) {
+            execute(core_->terminate(now));
+        }
+        if (exit_) return;
+    }
+}
+
+void Stage::onPidfd() {
+    delFd(pidfd_);
+    ::close(pidfd_);
+    pidfd_ = -1;
+    execute(core_->gameExited(monotonicMs()));
+    checkCgroup();
+}
+
+void Stage::onCgroup() {
+    cgroup_->drainWatch();
+    checkCgroup();
+}
+
+void Stage::checkCgroup() {
+    if (exit_ || !cgroup_ || !cgroup_->present()) return;
+    bool populated = true, frozen = false;
+    if (!cgroup_->events(&populated, &frozen)) return;
+    if (!populated) execute(core_->cgroupEmptied(monotonicMs()));
+}
+
+void Stage::gameLog(const char* data, size_t len) {
+    if (gameLogFd_ < 0 || len == 0) return;
+    ssize_t n = write(gameLogFd_, data, len);
+    (void)n;
+}
+
+void Stage::handleRaLine(const std::string& line) {
+    if (line.compare(0, 11, "GET_STATUS ") == 0) {
+        execute(core_->raStatus(monotonicMs(), thimsyra::parseRaStatus(line)));
+        return;
+    }
+    gameLog(line.data(), line.size());
+    gameLog("\n", 1);
+}
+
+// RetroArch 1.22.2 answers GET_STATUS with no content loaded as "GET_STATUS CONTENTLESS" with no
+// '\n' (command_get_status in command.c); its PLAYING and PAUSED answers end in '\n'. A bare
+// CONTENTLESS at the head of the buffer is taken as a whole line, so it counts as an answer and the
+// next reply is not glued onto it. A '\n' right after it (a RetroArch that adds one) goes with it.
+void Stage::takeContentless() {
+    static const std::string kContentless = "GET_STATUS CONTENTLESS";
+    while (!exit_ && raBuf_.compare(0, kContentless.size(), kContentless) == 0) {
+        size_t cut = kContentless.size();
+        if (cut < raBuf_.size() && raBuf_[cut] == '\n') cut++;
+        raBuf_.erase(0, cut);
+        handleRaLine(kContentless);
+    }
+}
+
+void Stage::onRaOut() {
+    char buf[4096];
+    for (;;) {
+        ssize_t n = read(raOut_, buf, sizeof buf);
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) return;
+        if (n <= 0) {
+            if (!raBuf_.empty()) handleRaLine(raBuf_);
+            raBuf_.clear();
+            delFd(raOut_);
+            ::close(raOut_);
+            raOut_ = -1;
+            return;
+        }
+        raBuf_.append(buf, static_cast<size_t>(n));
+        takeContentless();
+        if (exit_) return;
+        size_t nl;
+        while ((nl = raBuf_.find('\n')) != std::string::npos) {
+            std::string line = raBuf_.substr(0, nl);
+            raBuf_.erase(0, nl + 1);
+            handleRaLine(line);
+            if (exit_) return;
+            takeContentless();
+            if (exit_) return;
+        }
+        if (raBuf_.size() > kMaxLine) {   // a line with no end: logged as it is
+            gameLog(raBuf_.data(), raBuf_.size());
+            raBuf_.clear();
+        }
+    }
+}
+
+void Stage::onGameErr() {
+    char buf[4096];
+    for (;;) {
+        ssize_t n = read(errFd_, buf, sizeof buf);
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) return;
+        if (n <= 0) {
+            delFd(errFd_);
+            ::close(errFd_);
+            errFd_ = -1;
+            return;
+        }
+        gameLog(buf, static_cast<size_t>(n));
+    }
+}
+
+void Stage::onUevent() {
+    char buf[8192];
+    bool drm = false;
+    for (;;) {
+        ssize_t n = recv(ueventFd_, buf, sizeof buf, MSG_DONTWAIT);
+        if (n <= 0) break;
+        Uevent ev;
+        if (parseUevent(buf, static_cast<size_t>(n), &ev) && ev.subsystem == "drm") drm = true;
+    }
+    if (!drm) return;
+    if (statusPath_.empty()) statusPath_ = connectorStatusPath(opts_.sysfsRoot, launch_.output);
+    execute(core_->outputChanged(monotonicMs(), connectorConnected(statusPath_)));
+}
+
+}  // namespace
+
+int runStage(const Options& options) {
+    Stage stage(options);
+    return stage.run();
+}
+
+}  // namespace stage
+}  // namespace thimsy
