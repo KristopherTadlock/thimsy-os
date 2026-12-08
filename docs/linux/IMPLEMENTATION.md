@@ -641,7 +641,7 @@ What the device says about itself, for Settings > System Settings > System Infor
 
 A value not read keeps what the page or gauge showed (`GpuReading`'s 0 and -1, `BatteryReading`'s -1 and `statusKnown`). Nothing is read per frame: System Information reads when it opens; the Control Center polls the GPU every 500 ms and the rest every second, as before. Linux's nodes are found at the first call (`platform/linux/DeviceInfo.h`'s `readGpuBlock` and `findNodes`, which take a root so `deviceinfo_test.cpp` runs them over a fake sysfs tree) and kept. The `gpu` block's schema is `linux/schema/device.d/gpu.schema.json` (every field optional; paths under `/sys/`).
 
-Beside the seam, the Control Center's Wi-Fi tile reads and writes `global:wifi_on` through `readSettingValue`/`writeSettingValue` (Linux: the radio switch; Android: the setting, then `svc wifi`, on a worker thread), and its Performance tile shows only with `Cap::CpuProfiles`.
+Beside the seam, the Control Center's Wi-Fi tile reads `global:wifi_on` through `readSettingValue` and turns the radio with `nanoplat::SystemActions::setWifiEnabled` on a serialised thread (Linux: the radio switch and D30net; Android: the net bridge, else `cmd wifi`), and its Performance tile shows only with `Cap::CpuProfiles`.
 
 ---
 

@@ -39,6 +39,7 @@
 #include <map>
 #include <thread>
 #include <atomic>
+#include <mutex>
 #include <utils/Log.h>
 
 namespace android {
@@ -79,6 +80,7 @@ struct CcStat {
     int   sVolTop = 0, sVolBot = 0;
     bool  sMultiVol = false;
     bool  sWifiOn = false;
+    int64_t sWifiReadMs = 0;             // when the worker's wifi_on read started (nowMs)
     std::atomic<bool> volFresh{false};   // worker: staging ready; render: consume + clear
     std::atomic<bool> volBusy{false};    // a refresh is in flight (prevents overlapping workers)
 };
@@ -293,9 +295,21 @@ void ccReadClock() {
 // Linux's Wi-Fi switch, persist.thimsy.wifi.enabled, S-3/cc). Runs on the detached worker thread;
 // writes only staging. Nothing read (no value) keeps the last state.
 void ccReadWifi() {
+    sCc.sWifiReadMs = nowMs();
     const std::string v = readSettingValue(SettingSource::kGlobal, "wifi_on", "");
     if (!v.empty()) sCc.sWifiOn = (atoi(v.c_str()) != 0);
 }
+
+// The Wi-Fi tile's taps (CU-DEVINFO-7). Each tap stores the wanted state and starts a short thread;
+// the threads take sWifiMu one at a time and each applies the LATEST wanted state, so two quick taps
+// can never leave the radio in the first tap's state. While a tap is being applied (sWifiPending > 0)
+// and for kWifiSettleMs after, the tile keeps the tapped state: only a wifi_on read that STARTED after
+// sWifiHoldUntilMs is published, so a read from before the radio turned cannot flip the tile back.
+constexpr int64_t kWifiSettleMs = 2500;
+std::mutex sWifiMu;
+std::atomic<int> sWifiWant{0};
+std::atomic<int> sWifiPending{0};
+std::atomic<int64_t> sWifiHoldUntilMs{0};
 
 } // namespace
 
@@ -339,15 +353,18 @@ void NanoMenu::pollControlCenterStats() {
         sCc.lastVolMs = t;
     }
     // Publish staging -> live on the render thread (the sole writer of the live fields). Volume only
-    // when no slider is held, so a live drag is never clobbered; Wi-Fi always (the optimistic tile
-    // toggle is idempotent with the real read). The release/acquire on volFresh orders the staging ints.
+    // when no slider is held, so a live drag is never clobbered; Wi-Fi unless a tap holds the tile (the
+    // Wi-Fi tap's hold, above). The release/acquire on volFresh orders the staging ints.
     if (sCc.volFresh.exchange(false, std::memory_order_acquire)) {
         if (mCcHeldSlider < 0) {
             sCc.volCur = sCc.sVolCur; sCc.volMin = sCc.sVolMin; sCc.volMax = sCc.sVolMax;
             sCc.volTop = sCc.sVolTop; sCc.volBot = sCc.sVolBot;
         }
         sCc.multiVol = sCc.sMultiVol;   // safe to publish anytime (only gates draw + hit-test)
-        sCc.wifiOn = sCc.sWifiOn;
+        // Wi-Fi only once no tap is being applied and the read started after the tap's hold.
+        if (sWifiPending.load(std::memory_order_acquire) == 0 &&
+            sCc.sWifiReadMs >= sWifiHoldUntilMs.load(std::memory_order_acquire))
+            sCc.wifiOn = sCc.sWifiOn;
     }
     sCc.primed = true;
 }
@@ -1665,15 +1682,23 @@ void NanoMenu::ccOnTap(float px, float py) {
                     }
                     break;
                 case A_WIFI: {
-                    // The platform's global wifi_on (S-3/cc; CU-DEVINFO), as the Quick Menu's Wi-Fi row:
-                    // on Linux the write turns the radio (SystemActions); on the firmware it stores the
-                    // switch and `svc wifi` turns the radio, as the tile always did (Linux's shell gate
-                    // refuses svc, which is harmless there). Both on the worker: the firmware's write and
-                    // svc each start a program, which the touch path must not wait for.
+                    // The platform's radio switch (S-3/cc; CU-DEVINFO-7), the action the Quick Menu's
+                    // Internet Connection row takes: SystemActions::setWifiEnabled. On Linux it sets
+                    // persist.thimsy.wifi.enabled (the key global:wifi_on reads) and runs D30net, as the
+                    // dispatcher's wifi_on write does; on the firmware the net bridge, else
+                    // `cmd wifi set-wifi-enabled`, which stores wifi_on itself. Off the touch path (the
+                    // firmware's may start a program), serialised, and only the latest tap applied.
                     const bool on = !sCc.wifiOn;
-                    std::thread([on] {
-                        writeSettingValue(SettingSource::kGlobal, "wifi_on", on ? "1" : "0");
-                        shellCmd(on ? "svc wifi enable" : "svc wifi disable");
+                    sWifiWant.store(on ? 1 : 0, std::memory_order_release);
+                    sWifiPending.fetch_add(1, std::memory_order_acq_rel);
+                    std::thread([] {
+                        {
+                            std::lock_guard<std::mutex> lk(sWifiMu);
+                            const bool want = sWifiWant.load(std::memory_order_acquire) == 1;
+                            nanoplat::get().actions->setWifiEnabled(want);
+                            sWifiHoldUntilMs.store(nowMs() + kWifiSettleMs, std::memory_order_release);
+                        }
+                        sWifiPending.fetch_sub(1, std::memory_order_acq_rel);
                     }).detach();
                     sCc.wifiOn = on;
                     break;
