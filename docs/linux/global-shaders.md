@@ -248,7 +248,7 @@ Ranges, steps and defaults of the sliders are the shared model's (`nano/shade/Gl
 | `persist.gammaos.shader.type` | the 10 types and the aliases (section 2); unset means `crt-simple` | the hook, Nano | |
 | `persist.gammaos.shader.<built-in>.*` (22 sliders, `lcd.scan_phase`, `blurfill.orientation`, three `half_res`) | the shared model's rows | the runner | each read as its filter reads it (5.2) |
 | `persist.gammaos.shader.fast` | `0` / `1` | the runner | CRT Simple without curvature, vignette, edge and blur |
-| `persist.gammaos.shader.bp_grace_frames` | a frame count, default 6 | nobody | SurfaceFlinger's GPU backpressure window after the shader is turned off (`SurfaceFlinger.cpp` about 2775-2894); no meaning without SurfaceFlinger. The Settings tree still shows it (`FEATURE-GAPS.md` Q-15) |
+| `persist.gammaos.shader.bp_grace_frames` | a frame count, default 6 | nobody | SurfaceFlinger's GPU backpressure window after the shader is turned off (`SurfaceFlinger.cpp` about 2775-2894); no meaning without SurfaceFlinger. Linux's settings dispatcher leaves it out of the shader keys, so the Settings tree's BP Grace Frames row is hidden there (CU-REG-NANO; `FEATURE-GAPS.md` Q-15) |
 | `persist.gammaos.shader.test_overlay` | `0` / `1` | not read | Android's debug overlay (a 50% grey multiply instead of the shader); not ported |
 | `persist.gammaos.shader.lcd.reset_history` | `0` / `1` | not read | empties LCD's previous-frame store, which changes nothing (5.2) |
 | `persist.gammaos.shader.orient` | `auto`, `0`, `90`, `180`, `270`, `flipv`, `fliph`, `transpose`, `antitranspose` | thimsy-shaderc (SH3) | the GL chain's override of the display orientation for custom presets |

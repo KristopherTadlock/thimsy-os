@@ -270,7 +270,14 @@ release fragment, I37), else `dev`. The date is `SOURCE_DATE_EPOCH`'s.
 | `fixedperf-on`, `fixedperf-off` | Nano's control keys (run; `sys.gammaos.nano.fixedperf=1`/`0`, G9-13) | as `boot`, then as `deferred` |
 
 A hook must not call `exit`, and skips a governor file that is missing or
-refuses the value. Each family's files sit under `family/<family>/`, so a
+refuses the value.
+
+A hook may list the optional actions it offers on one line of its header
+comment, `# thimsy-hook-actions: boot deferred ... perf-max` (CU-REG-NANO).
+Nano reads that line once at start to decide a capability: Quick Menu >
+Device > Performance Mode shows only when it lists `perf-max`
+(`Cap::CpuProfiles`, `nano/platform/linux/Capabilities.cpp`). SESSION-SYS
+adds the line with the `perf-<mode>` actions; until then the row is hidden. Each family's files sit under `family/<family>/`, so a
 tier root can carry several families. The family's overlay is in its
 hardware pack's `BR2_ROOTFS_OVERLAY` (`hw-<family>.fragment`), and reaches
 each card's root when the card is put together (`post-image.d/lib/card.sh`).
