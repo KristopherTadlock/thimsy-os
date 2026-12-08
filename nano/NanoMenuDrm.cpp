@@ -847,8 +847,11 @@ bool drmTryAddDisplay(int fd, uint32_t crtcId, uint32_t connId, const char* stag
     // drives is left alone, and an unlit one is lit from a panel connector that can drive it, never
     // a monitor's. Either uses the connector that really goes with it, not just the caller's pairing.
     // The one exception is the output a platform names (sDrmOutputConnector, DISP-OUT; never on the
-    // firmware): it is modeset afresh at its own mode, whatever the CRTC showed.
-    if (sDrmPlatformOutput && sDrmOutputConnector != 0 && connId == sDrmOutputConnector) {
+    // firmware), and only on its own call (stage "output", drmSplashOnOutput): it is modeset afresh at
+    // its own mode, whatever the CRTC showed. The panel fallback and the rescans pair CRTCs with
+    // connectors by index, so a pairing that happens to name the output takes the paths above.
+    if (sDrmPlatformOutput && sDrmOutputConnector != 0 && connId == sDrmOutputConnector &&
+        strcmp(stage, "output") == 0) {
         if (!drmOutputMode(fd, connId, &crtc.mode)) {
             ALOGW("NanoMenu DRM %s: output connector %u is not connected or has no mode", stage, connId);
             return false;

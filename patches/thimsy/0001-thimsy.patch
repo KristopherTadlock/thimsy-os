@@ -44080,7 +44080,7 @@ index 62e77314ccd..b634b113953 100644
      property_set("sys.gammaos.nano.menu_active", "1");
      property_set("sys.gammaos.nano.drop_input", "0");
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.cpp
-index cecc918f549..12b4f447982 100644
+index cecc918f549..2714a0f9cf9 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.cpp
 @@ -359,6 +359,11 @@ int sRingPrimedCount = 0;
@@ -44356,7 +44356,7 @@ index cecc918f549..12b4f447982 100644
  // Try to bring up a single DRM CRTC with the given connector. Returns true
  // if the CRTC was added to sDrmDisplays. Non-blocking: if the mode is not
  // valid (display not ready), returns false immediately -- caller can retry
-@@ -609,26 +843,36 @@ bool drmTryAddDisplay(int fd, uint32_t crtcId, uint32_t connId, const char* stag
+@@ -609,26 +843,39 @@ bool drmTryAddDisplay(int fd, uint32_t crtcId, uint32_t connId, const char* stag
      crtc.crtc_id = crtcId;
      ioctl(fd, DRM_IOCTL_MODE_GETCRTC, &crtc);
  
@@ -44384,8 +44384,11 @@ index cecc918f549..12b4f447982 100644
 +    // drives is left alone, and an unlit one is lit from a panel connector that can drive it, never
 +    // a monitor's. Either uses the connector that really goes with it, not just the caller's pairing.
 +    // The one exception is the output a platform names (sDrmOutputConnector, DISP-OUT; never on the
-+    // firmware): it is modeset afresh at its own mode, whatever the CRTC showed.
-+    if (sDrmPlatformOutput && sDrmOutputConnector != 0 && connId == sDrmOutputConnector) {
++    // firmware), and only on its own call (stage "output", drmSplashOnOutput): it is modeset afresh at
++    // its own mode, whatever the CRTC showed. The panel fallback and the rescans pair CRTCs with
++    // connectors by index, so a pairing that happens to name the output takes the paths above.
++    if (sDrmPlatformOutput && sDrmOutputConnector != 0 && connId == sDrmOutputConnector &&
++        strcmp(stage, "output") == 0) {
 +        if (!drmOutputMode(fd, connId, &crtc.mode)) {
 +            ALOGW("NanoMenu DRM %s: output connector %u is not connected or has no mode", stage, connId);
 +            return false;
@@ -44413,7 +44416,7 @@ index cecc918f549..12b4f447982 100644
          }
      }
  
-@@ -638,7 +882,7 @@ bool drmTryAddDisplay(int fd, uint32_t crtcId, uint32_t connId, const char* stag
+@@ -638,7 +885,7 @@ bool drmTryAddDisplay(int fd, uint32_t crtcId, uint32_t connId, const char* stag
      DrmBuffer buf0, buf1;
      if (!drmCreateDumbBuffer(fd, w, h, &buf0)) return false;
      if (!drmCreateDumbBuffer(fd, w, h, &buf1)) {
@@ -44422,7 +44425,7 @@ index cecc918f549..12b4f447982 100644
          return false;
      }
  
-@@ -674,8 +918,8 @@ bool drmTryAddDisplay(int fd, uint32_t crtcId, uint32_t connId, const char* stag
+@@ -674,8 +921,8 @@ bool drmTryAddDisplay(int fd, uint32_t crtcId, uint32_t connId, const char* stag
      }
  
      if (ret != 0) {
@@ -44433,7 +44436,7 @@ index cecc918f549..12b4f447982 100644
          return false;
      }
  
-@@ -690,6 +934,122 @@ bool drmTryAddDisplay(int fd, uint32_t crtcId, uint32_t connId, const char* stag
+@@ -690,6 +937,122 @@ bool drmTryAddDisplay(int fd, uint32_t crtcId, uint32_t connId, const char* stag
      return true;
  }
  
@@ -44556,7 +44559,7 @@ index cecc918f549..12b4f447982 100644
  // Re-probe DRM CRTCs that weren't ready at drmEarlySplash() time. Called
  // periodically from the main loop so a slow-to-come-up display can be
  // brought in without blocking the fast path. Bounded by sDrmRescanDeadlineNs
-@@ -807,7 +1167,18 @@ void drmEarlySplash(int existingFd) {
+@@ -807,7 +1170,18 @@ void drmEarlySplash(int existingFd) {
      // Enumerate CRTCs independently -- a slow display does NOT hold back a
      // fast one. Any CRTC that isn't ready here is retried by drmRescanDisplays().
      int attempted = 0, addedCount = 0;
@@ -44576,7 +44579,7 @@ index cecc918f549..12b4f447982 100644
          attempted++;
          uint32_t connId = (c < numConns) ? connectors[c] : 0;
          if (drmTryAddDisplay(fd, crtcs[c], connId, "splash")) addedCount++;
-@@ -830,6 +1201,8 @@ void drmEarlySplash(int existingFd) {
+@@ -830,6 +1204,8 @@ void drmEarlySplash(int existingFd) {
      // This is a bounded window: if a panel hasn't come up by then, it is
      // either broken or never going to, so we stop spending ioctls on it.
      sDrmRescanDeadlineNs = systemTime(SYSTEM_TIME_MONOTONIC) + 5000000000LL;
@@ -44585,7 +44588,7 @@ index cecc918f549..12b4f447982 100644
  
      // GammaOS: Read persist.gammaos.nano.primary_display to choose which
      // enumerated CRTC receives the XMB/menu AHB. All other displays receive
-@@ -892,202 +1265,19 @@ void drmEarlySplash(int existingFd) {
+@@ -892,202 +1268,19 @@ void drmEarlySplash(int existingFd) {
                    sDrmFlipH ? 1 : 0, sDrmFlipV ? 1 : 0);
          }
      }
