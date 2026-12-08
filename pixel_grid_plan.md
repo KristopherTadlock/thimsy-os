@@ -801,3 +801,38 @@ picture keeps a finer lock made on an earlier screen (Atari Lynx locked 320 x 26
 on the Cube. Nothing was compiled for Android; the host tests pass (`ThimsyPixelGrid_test.cpp`,
 84 tests, and `dump_reference.cpp` builds and writes all five cases: build 47's Pass B for the
 coarse ones, the tables for a fine one and a fine-by-coarse one).
+
+## 17. Fixes after testing build 48 on the Cube (2026-12-07)
+
+Found playing Tekken 3, Crash, Symphony of the Night, Dragon Ball Z Budokai 3 and PPSSPP on the Cube
+(captures kept with the work). Host-tested only: 89 tests pass, and no AOSP build or Cube run yet.
+
+- **Wide spans** (Tekken 3): the union of spans seen since the last reset only grew, so one wide frame
+  kept the fine stage from locking. The fine stage now uses the frame's own content span (`findSpan`), with
+  `mainBlock` trimming detached islands (an ARMSX2 pause icon: at most 1/8 of the rest and 16 black rows
+  apart). A coarse grid on a union wider than the frame on both sides is placed again on the measured span.
+- **Sharp bilinear** (`GridType::Sharp`, `Grid::ramp`, `Grid::smooth`): emulators set to sharp bilinear
+  (RetroArch sharp-bilinear-simple and sharp-shimmerless, PCSX2/ARMSX2 Bilinear (Sharp), PPSSPP
+  UpscaleSharpBilinear) integer-prescale and then ramp over a fraction of a screen pixel. Three ramp
+  variants are screened, but only when the plateau and bilinear screens leave more than 0.4/255
+  unexplained (smooth content never reaches them). Pass B uses mode 1 when `s - ramp >= 1`, else the exact
+  tap tables. `sameAxis` compares the model. The state string prints `n/s/sharp(ramp[,smooth])`.
+- **2x-upscaled 2D** (Symphony of the Night at 2x): the grid at twice the native spacing is checked against
+  the fine one, so the lock keeps the low apparent resolution. Fractions of a failed coarse peak (s/m) are
+  kept as hints only when the coarse grid fits at least 12 times worse, and only as bilinear.
+- **Candidate rule**: a frame with fine candidates but no exact evidence doesn't reset a lines-only
+  candidate unless the lines decisively contradict it.
+- **Cost** (host, no added cost over build 48): smooth 3D content 3.62 ms against 3.62 ms (8 alternating
+  runs pinned to one core); coarse, fine-lock and 2x PS2 frames the same; the sharp 512x448 acquisition
+  frame 7.5 ms (build 48 never locks it).
+
+**Composition fold** (also build 49): a custom preset's last output is evaluated in the composition
+(`ThimsySurfaceScaler` Pass C) instead of drawn into an output surface and copied, for the SkSL (`custom`)
+and GL (`custom-gl`) chains: `NativeShader::fold`, `GammaCustomShader::applyNativeFolded`,
+`GammaGLSLShaderChain::applyNativeFolded` and `outputSerial` (a folded GL output is good only while the
+chain's textures are the ones it sampled). `persist.gammaos.shader.custom.fold=off` keeps the copy path;
+Vulkan presets keep it. Design and reasoning: `pixel_grid_frame_plan.md` §11. Not compiled: the first
+build must confirm `SkShader::makeWithWorkingColorSpace` in this Skia.
+
+**Next (designed, not started)**: `pixel_grid_frame_plan.md`: frame-anchored grids from a table of
+known native sizes (`tools/pixel_grid/native_resolutions.csv`), durable aspect ratios.

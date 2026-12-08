@@ -1,0 +1,571 @@
+system,mode,width,height,kind,emulator,common,source
+NES/Famicom/FDS,PPU picture (NTSC and PAL),256,240,native,hardware,high,https://www.nesdev.org/wiki/Overscan
+NES/Famicom/FDS,NTSC TV visible area (lines 8-231),256,224,crop-overscan,hardware,high,https://www.nesdev.org/wiki/Overscan
+NES/Famicom/FDS,Title-safe area,224,192,crop-overscan,hardware,low,https://www.nesdev.org/wiki/Overscan
+NES/Famicom/FDS,Mesen default (no crop; Thimsy default NES core),256,240,native,mesen,high,https://github.com/libretro/Mesen/blob/master/Libretro/libretro_core_options.h
+NES/Famicom/FDS,"Mesen crop L0 R0 T8 B8 (4 px steps; H 0-16, V 0-24 per side)",256,224,emulator-crop,mesen,high,https://github.com/libretro/Mesen/blob/master/Core/DefaultVideoFilter.cpp
+NES/Famicom/FDS,"Mesen crop L8 R8 T8 B8 (4 px steps; H 0-16, V 0-24 per side)",240,224,emulator-crop,mesen,high,https://github.com/libretro/Mesen/blob/master/Core/DefaultVideoFilter.cpp
+NES/Famicom/FDS,"Mesen crop L8 R0 T8 B8 (4 px steps; H 0-16, V 0-24 per side)",248,224,emulator-crop,mesen,medium,https://github.com/libretro/Mesen/blob/master/Core/DefaultVideoFilter.cpp
+NES/Famicom/FDS,"Mesen crop L0 R0 T4 B4 (4 px steps; H 0-16, V 0-24 per side)",256,232,emulator-crop,mesen,low,https://github.com/libretro/Mesen/blob/master/Core/DefaultVideoFilter.cpp
+NES/Famicom/FDS,"Mesen crop L0 R0 T12 B12 (4 px steps; H 0-16, V 0-24 per side)",256,216,emulator-crop,mesen,low,https://github.com/libretro/Mesen/blob/master/Core/DefaultVideoFilter.cpp
+NES/Famicom/FDS,"Mesen crop L0 R0 T16 B16 (4 px steps; H 0-16, V 0-24 per side)",256,208,emulator-crop,mesen,low,https://github.com/libretro/Mesen/blob/master/Core/DefaultVideoFilter.cpp
+NES/Famicom/FDS,"Mesen crop L0 R0 T24 B24 (4 px steps; H 0-16, V 0-24 per side)",256,192,emulator-crop,mesen,low,https://github.com/libretro/Mesen/blob/master/Core/DefaultVideoFilter.cpp
+NES/Famicom/FDS,"Mesen crop L4 R4 T0 B0 (4 px steps; H 0-16, V 0-24 per side)",248,240,emulator-crop,mesen,low,https://github.com/libretro/Mesen/blob/master/Core/DefaultVideoFilter.cpp
+NES/Famicom/FDS,"Mesen crop L8 R8 T0 B0 (4 px steps; H 0-16, V 0-24 per side)",240,240,emulator-crop,mesen,low,https://github.com/libretro/Mesen/blob/master/Core/DefaultVideoFilter.cpp
+NES/Famicom/FDS,"Mesen crop L12 R12 T8 B8 (4 px steps; H 0-16, V 0-24 per side)",232,224,emulator-crop,mesen,low,https://github.com/libretro/Mesen/blob/master/Core/DefaultVideoFilter.cpp
+NES/Famicom/FDS,"Mesen crop L16 R16 T8 B8 (4 px steps; H 0-16, V 0-24 per side)",224,224,emulator-crop,mesen,low,https://github.com/libretro/Mesen/blob/master/Core/DefaultVideoFilter.cpp
+NES/Famicom/FDS,"Mesen crop L8 R8 T16 B16 (4 px steps; H 0-16, V 0-24 per side)",240,208,emulator-crop,mesen,low,https://github.com/libretro/Mesen/blob/master/Core/DefaultVideoFilter.cpp
+NES/Famicom/FDS,Mesen Blargg NTSC filter (NES_NTSC_OUT_WIDTH(256)),602,240,internal-scale,mesen,low,https://github.com/libretro/Mesen/blob/master/Libretro/libretro.cpp
+NES/Famicom/FDS,Mesen Blargg NTSC filter + T8/B8 crop,602,224,internal-scale,mesen,low,https://github.com/libretro/Mesen/blob/master/Core/NtscFilter.cpp
+NES/Famicom/FDS,Mesen Bisqwit 2x (quarter res),512,240,internal-scale,mesen,low,https://github.com/libretro/Mesen/blob/master/Core/BisqwitNtscFilter.cpp
+NES/Famicom/FDS,Mesen Bisqwit 4x (half res),1024,240,internal-scale,mesen,low,https://github.com/libretro/Mesen/blob/master/Core/BisqwitNtscFilter.cpp
+NES/Famicom/FDS,Mesen Bisqwit 8x,2048,240,internal-scale,mesen,low,https://github.com/libretro/Mesen/blob/master/Core/BisqwitNtscFilter.cpp
+NES/Famicom/FDS,FCEUmm default crop T8/B8,256,224,crop-overscan,fceumm,high,https://github.com/libretro/libretro-fceumm/blob/master/src/drivers/libretro/libretro_core_options.h
+NES/Famicom/FDS,FCEUmm no crop,256,240,native,fceumm,medium,https://github.com/libretro/libretro-fceumm/blob/master/src/drivers/libretro/libretro_core_options.h
+NES/Famicom/FDS,FCEUmm crop 8 all sides,240,224,emulator-crop,fceumm,medium,https://github.com/libretro/libretro-fceumm/blob/master/src/drivers/libretro/libretro_core_options.h
+NES/Famicom/FDS,FCEUmm crop L8 T8 B8,248,224,emulator-crop,fceumm,low,https://github.com/libretro/libretro-fceumm/blob/master/src/drivers/libretro/libretro_core_options.h
+NES/Famicom/FDS,FCEUmm crop T16/B16,256,208,emulator-crop,fceumm,low,https://github.com/libretro/libretro-fceumm/blob/master/src/drivers/libretro/libretro_core_options.h
+NES/Famicom/FDS,FCEUmm crop L16 R16 T8 B8,224,224,emulator-crop,fceumm,low,https://github.com/libretro/libretro-fceumm/blob/master/src/drivers/libretro/libretro_core_options.h
+NES/Famicom/FDS,"Nestopia default (T8/B8, Blargg composite filter on by default)",602,224,crop-overscan,nestopia,medium,https://github.com/libretro/nestopia/blob/master/libretro/libretro.cpp
+NES/Famicom/FDS,"Nestopia filter off, T8/B8 (1 px steps; H 0-16, V 0-24 per side)",256,224,crop-overscan,nestopia,medium,https://github.com/libretro/nestopia/blob/master/libretro/libretro_core_options.h
+NES/Famicom/FDS,"Nestopia filter on, crop 8 all sides (H crop x7/3 in filter px)",564,224,emulator-crop,nestopia,low,https://github.com/libretro/nestopia/blob/master/libretro/libretro.cpp
+NES/Famicom/FDS,"Nestopia filter off, crop 8 all sides",240,224,emulator-crop,nestopia,low,https://github.com/libretro/nestopia/blob/master/libretro/libretro_core_options.h
+NES/Famicom/FDS,"Nestopia no crop, filter off",256,240,native,nestopia,low,https://github.com/libretro/nestopia/blob/master/libretro/libretro_core_options.h
+NES/Famicom/FDS,"Nestopia no crop, filter on",602,240,internal-scale,nestopia,low,https://github.com/libretro/nestopia/blob/master/libretro/libretro.cpp
+SNES/Super Famicom,224-line mode,256,224,native,hardware,high,https://snes.nesdev.org/wiki/PPU_registers
+SNES/Super Famicom,239-line overscan mode (SETINI bit 2),256,239,native,hardware,medium,https://snes.nesdev.org/wiki/PPU_registers
+SNES/Super Famicom,"Hi-res / pseudo-hires / BG modes 5-6, 224 lines",512,224,hires,hardware,medium,https://snes.nesdev.org/wiki/PPU_registers
+SNES/Super Famicom,"Hi-res, 239 lines",512,239,hires,hardware,low,https://snes.nesdev.org/wiki/PPU_registers
+SNES/Super Famicom,"Hi-res + interlace, 224x2",512,448,interlaced,hardware,low,https://snes.nesdev.org/wiki/PPU_registers
+SNES/Super Famicom,"Hi-res + interlace, 239x2",512,478,interlaced,hardware,low,https://snes.nesdev.org/wiki/PPU_registers
+SNES/Super Famicom,Snes9x default crop (~8 px; 239-line games cropped to 224),256,224,crop-overscan,snes9x,high,https://github.com/libretro/snes9x/blob/master/libretro/libretro.cpp
+SNES/Super Famicom,"Snes9x default crop, hi-res",512,224,crop-overscan,snes9x,medium,https://github.com/libretro/snes9x/blob/master/libretro/libretro.cpp
+SNES/Super Famicom,"Snes9x default crop, hi-res interlaced",512,448,crop-overscan,snes9x,low,https://github.com/libretro/snes9x/blob/master/libretro/libretro.cpp
+SNES/Super Famicom,Snes9x crop 12 px,256,216,emulator-crop,snes9x,low,https://github.com/libretro/snes9x/blob/master/libretro/libretro.cpp
+SNES/Super Famicom,"Snes9x crop 12 px, hi-res interlaced",512,432,emulator-crop,snes9x,low,https://github.com/libretro/snes9x/blob/master/libretro/libretro.cpp
+SNES/Super Famicom,Snes9x crop 16 px,256,208,emulator-crop,snes9x,low,https://github.com/libretro/snes9x/blob/master/libretro/libretro.cpp
+SNES/Super Famicom,"Snes9x crop 16 px, hi-res interlaced",512,416,emulator-crop,snes9x,low,https://github.com/libretro/snes9x/blob/master/libretro/libretro.cpp
+SNES/Super Famicom,Snes9x crop disabled (224-line games padded to 239),256,239,native,snes9x,medium,https://github.com/libretro/snes9x/blob/master/libretro/libretro.cpp
+SNES/Super Famicom,"Snes9x crop disabled, hi-res interlaced",512,478,interlaced,snes9x,low,https://github.com/libretro/snes9x/blob/master/libretro/libretro.cpp
+SNES/Super Famicom,Snes9x Blargg NTSC filter (SNES_NTSC_OUT_WIDTH(256)),602,224,internal-scale,snes9x,low,https://github.com/libretro/snes9x/blob/master/libretro/libretro.cpp
+SNES/Super Famicom,Snes9x HD Mode 7 4x (1024-px rows),1024,224,internal-scale,snes9x,low,https://github.com/libretro/snes9x/blob/master/libretro/libretro.cpp
+SNES/Super Famicom,Snes9x HD Mode 7 2x (512-px rows; H+V heights unverified),512,224,internal-scale,snes9x,low,https://github.com/libretro/snes9x/blob/master/libretro/libretro_core_options.h
+SNES/Super Famicom,bsnes Show Overscan OFF (default; 16 lines cut),256,224,crop-overscan,bsnes,high,https://github.com/libretro/bsnes/blob/master/bsnes/target-libretro/program.cpp
+SNES/Super Famicom,"bsnes Show Overscan OFF, hi-res",512,224,crop-overscan,bsnes,medium,https://github.com/libretro/bsnes/blob/master/bsnes/sfc/ppu-fast/ppu.cpp
+SNES/Super Famicom,"bsnes Show Overscan OFF, interlace (256<<hires x 480-32)",512,448,crop-overscan,bsnes,low,https://github.com/libretro/bsnes/blob/master/bsnes/sfc/ppu-fast/ppu.cpp
+SNES/Super Famicom,"bsnes Show Overscan OFF, interlace without hi-res",256,448,crop-overscan,bsnes,low,https://github.com/libretro/bsnes/blob/master/bsnes/sfc/ppu-fast/ppu.cpp
+SNES/Super Famicom,bsnes Show Overscan ON,256,240,native,bsnes,low,https://github.com/libretro/bsnes/blob/master/bsnes/sfc/ppu-fast/ppu.cpp
+SNES/Super Famicom,"bsnes Show Overscan ON, hi-res",512,240,hires,bsnes,low,https://github.com/libretro/bsnes/blob/master/bsnes/sfc/ppu-fast/ppu.cpp
+SNES/Super Famicom,"bsnes Show Overscan ON, interlaced",512,480,interlaced,bsnes,low,https://github.com/libretro/bsnes/blob/master/bsnes/sfc/ppu-fast/ppu.cpp
+SNES/Super Famicom,"bsnes Show Overscan ON, interlace without hi-res",256,480,interlaced,bsnes,low,https://github.com/libretro/bsnes/blob/master/bsnes/sfc/ppu-fast/ppu.cpp
+SNES/Super Famicom,"bsnes HD Mode 7 2x, overscan OFF (256n x 224n)",512,448,internal-scale,bsnes,low,https://github.com/libretro/bsnes/blob/master/bsnes/sfc/ppu-fast/ppu.cpp
+SNES/Super Famicom,"bsnes HD Mode 7 3x, overscan OFF (256n x 224n)",768,672,internal-scale,bsnes,low,https://github.com/libretro/bsnes/blob/master/bsnes/sfc/ppu-fast/ppu.cpp
+SNES/Super Famicom,"bsnes HD Mode 7 4x, overscan OFF (256n x 224n)",1024,896,internal-scale,bsnes,low,https://github.com/libretro/bsnes/blob/master/bsnes/sfc/ppu-fast/ppu.cpp
+SNES/Super Famicom,"bsnes HD Mode 7 5x, overscan OFF (256n x 224n)",1280,1120,internal-scale,bsnes,low,https://github.com/libretro/bsnes/blob/master/bsnes/sfc/ppu-fast/ppu.cpp
+SNES/Super Famicom,"bsnes HD Mode 7 6x, overscan OFF (256n x 224n)",1536,1344,internal-scale,bsnes,low,https://github.com/libretro/bsnes/blob/master/bsnes/sfc/ppu-fast/ppu.cpp
+SNES/Super Famicom,"bsnes HD Mode 7 7x, overscan OFF (256n x 224n)",1792,1568,internal-scale,bsnes,low,https://github.com/libretro/bsnes/blob/master/bsnes/sfc/ppu-fast/ppu.cpp
+SNES/Super Famicom,"bsnes HD Mode 7 8x, overscan OFF (256n x 224n)",2048,1792,internal-scale,bsnes,low,https://github.com/libretro/bsnes/blob/master/bsnes/sfc/ppu-fast/ppu.cpp
+SNES/Super Famicom,"bsnes HD Mode 7 2x, overscan ON (256n x 240n)",512,480,internal-scale,bsnes,low,https://github.com/libretro/bsnes/blob/master/bsnes/target-libretro/libretro.cpp
+SNES/Super Famicom,"bsnes HD Mode 7 3x, overscan ON (256n x 240n)",768,720,internal-scale,bsnes,low,https://github.com/libretro/bsnes/blob/master/bsnes/target-libretro/libretro.cpp
+SNES/Super Famicom,"bsnes HD Mode 7 4x, overscan ON (256n x 240n)",1024,960,internal-scale,bsnes,low,https://github.com/libretro/bsnes/blob/master/bsnes/target-libretro/libretro.cpp
+SNES/Super Famicom,"bsnes HD Mode 7 8x, overscan ON (256n x 240n)",2048,1920,internal-scale,bsnes,low,https://github.com/libretro/bsnes/blob/master/bsnes/target-libretro/libretro.cpp
+Nintendo 64,Low-res VI 320 wide,320,240,native,hardware,high,https://n64brew.dev/wiki/Video_Interface
+Nintendo 64,High-res 480 lines (interlaced),640,480,interlaced,hardware,medium,https://n64brew.dev/wiki/Video_Interface
+Nintendo 64,Typical visible area (~237 lines),320,237,crop-overscan,hardware,medium,https://n64brew.dev/wiki/Video_Interface
+Nintendo 64,libdragon homebrew 256x240,256,240,native,hardware,low,https://github.com/DragonMinded/libdragon/blob/trunk/include/display.h
+Nintendo 64,libdragon homebrew 512x240,512,240,native,hardware,low,https://github.com/DragonMinded/libdragon/blob/trunk/include/display.h
+Nintendo 64,libdragon homebrew 640x240,640,240,native,hardware,low,https://github.com/DragonMinded/libdragon/blob/trunk/include/display.h
+Nintendo 64,libdragon homebrew 512x480,512,480,interlaced,hardware,low,https://github.com/DragonMinded/libdragon/blob/trunk/include/display.h
+Nintendo 64,PAL full-height FPAL,320,288,native,hardware,low,unverified
+Nintendo 64,M64Plus FZ display resolution 160x120 (default 640x480; 'Native' = screen size),160,120,internal-scale,M64Plus FZ,low,https://github.com/mupen64plus-ae/mupen64plus-ae/blob/master/app/src/main/res/values/arrays.xml
+Nintendo 64,M64Plus FZ display resolution 320x240 (default 640x480; 'Native' = screen size),320,240,internal-scale,M64Plus FZ,medium,https://github.com/mupen64plus-ae/mupen64plus-ae/blob/master/app/src/main/res/values/arrays.xml
+Nintendo 64,M64Plus FZ display resolution 480x360 (default 640x480; 'Native' = screen size),480,360,internal-scale,M64Plus FZ,low,https://github.com/mupen64plus-ae/mupen64plus-ae/blob/master/app/src/main/res/values/arrays.xml
+Nintendo 64,M64Plus FZ display resolution 640x480 (default 640x480; 'Native' = screen size),640,480,internal-scale,M64Plus FZ,high,https://github.com/mupen64plus-ae/mupen64plus-ae/blob/master/app/src/main/res/values/arrays.xml
+Nintendo 64,M64Plus FZ display resolution 800x600 (default 640x480; 'Native' = screen size),800,600,internal-scale,M64Plus FZ,low,https://github.com/mupen64plus-ae/mupen64plus-ae/blob/master/app/src/main/res/values/arrays.xml
+Nintendo 64,M64Plus FZ display resolution 960x720 (default 640x480; 'Native' = screen size),960,720,internal-scale,M64Plus FZ,medium,https://github.com/mupen64plus-ae/mupen64plus-ae/blob/master/app/src/main/res/values/arrays.xml
+Nintendo 64,M64Plus FZ display resolution 1440x1080 (default 640x480; 'Native' = screen size),1440,1080,internal-scale,M64Plus FZ,low,https://github.com/mupen64plus-ae/mupen64plus-ae/blob/master/app/src/main/res/values/arrays.xml
+Nintendo 64,M64Plus FZ display resolution 1920x1440 (default 640x480; 'Native' = screen size),1920,1440,internal-scale,M64Plus FZ,low,https://github.com/mupen64plus-ae/mupen64plus-ae/blob/master/app/src/main/res/values/arrays.xml
+Nintendo 64,M64Plus FZ display resolution 2160x1620 (default 640x480; 'Native' = screen size),2160,1620,internal-scale,M64Plus FZ,low,https://github.com/mupen64plus-ae/mupen64plus-ae/blob/master/app/src/main/res/values/arrays.xml
+Nintendo 64,M64Plus FZ display resolution 2880x2160 (default 640x480; 'Native' = screen size),2880,2160,internal-scale,M64Plus FZ,low,https://github.com/mupen64plus-ae/mupen64plus-ae/blob/master/app/src/main/res/values/arrays.xml
+Nintendo 64,M64Plus FZ display resolution 3840x2880 (default 640x480; 'Native' = screen size),3840,2880,internal-scale,M64Plus FZ,low,https://github.com/mupen64plus-ae/mupen64plus-ae/blob/master/app/src/main/res/values/arrays.xml
+Nintendo 64,M64Plus FZ display resolution 4320x3240 (default 640x480; 'Native' = screen size),4320,3240,internal-scale,M64Plus FZ,low,https://github.com/mupen64plus-ae/mupen64plus-ae/blob/master/app/src/main/res/values/arrays.xml
+Nintendo 64,M64Plus FZ display resolution 5120x3840 (default 640x480; 'Native' = screen size),5120,3840,internal-scale,M64Plus FZ,low,https://github.com/mupen64plus-ae/mupen64plus-ae/blob/master/app/src/main/res/values/arrays.xml
+Nintendo 64,M64Plus FZ display resolution 5760x4320 (default 640x480; 'Native' = screen size),5760,4320,internal-scale,M64Plus FZ,low,https://github.com/mupen64plus-ae/mupen64plus-ae/blob/master/app/src/main/res/values/arrays.xml
+Nintendo 64,mupen64plus_next 4:3 resolution 320x240 (default 640x480),320,240,internal-scale,mupen64plus_next,low,https://github.com/libretro/mupen64plus-libretro-nx/blob/develop/libretro/libretro_core_options.h
+Nintendo 64,mupen64plus_next 4:3 resolution 640x480 (default 640x480),640,480,internal-scale,mupen64plus_next,high,https://github.com/libretro/mupen64plus-libretro-nx/blob/develop/libretro/libretro_core_options.h
+Nintendo 64,mupen64plus_next 4:3 resolution 960x720 (default 640x480),960,720,internal-scale,mupen64plus_next,low,https://github.com/libretro/mupen64plus-libretro-nx/blob/develop/libretro/libretro_core_options.h
+Nintendo 64,mupen64plus_next 4:3 resolution 1280x960 (default 640x480),1280,960,internal-scale,mupen64plus_next,low,https://github.com/libretro/mupen64plus-libretro-nx/blob/develop/libretro/libretro_core_options.h
+Nintendo 64,mupen64plus_next 4:3 resolution 1440x1080 (default 640x480),1440,1080,internal-scale,mupen64plus_next,low,https://github.com/libretro/mupen64plus-libretro-nx/blob/develop/libretro/libretro_core_options.h
+Nintendo 64,mupen64plus_next 4:3 resolution 1600x1200 (default 640x480),1600,1200,internal-scale,mupen64plus_next,low,https://github.com/libretro/mupen64plus-libretro-nx/blob/develop/libretro/libretro_core_options.h
+Nintendo 64,mupen64plus_next 4:3 resolution 1920x1440 (default 640x480),1920,1440,internal-scale,mupen64plus_next,low,https://github.com/libretro/mupen64plus-libretro-nx/blob/develop/libretro/libretro_core_options.h
+Nintendo 64,mupen64plus_next 4:3 resolution 2240x1680 (default 640x480),2240,1680,internal-scale,mupen64plus_next,low,https://github.com/libretro/mupen64plus-libretro-nx/blob/develop/libretro/libretro_core_options.h
+Nintendo 64,mupen64plus_next 4:3 resolution 2560x1920 (default 640x480),2560,1920,internal-scale,mupen64plus_next,low,https://github.com/libretro/mupen64plus-libretro-nx/blob/develop/libretro/libretro_core_options.h
+Nintendo 64,mupen64plus_next 4:3 resolution 2880x2160 (default 640x480),2880,2160,internal-scale,mupen64plus_next,low,https://github.com/libretro/mupen64plus-libretro-nx/blob/develop/libretro/libretro_core_options.h
+Nintendo 64,mupen64plus_next 4:3 resolution 3200x2400 (default 640x480),3200,2400,internal-scale,mupen64plus_next,low,https://github.com/libretro/mupen64plus-libretro-nx/blob/develop/libretro/libretro_core_options.h
+Nintendo 64,mupen64plus_next 4:3 resolution 3520x2640 (default 640x480),3520,2640,internal-scale,mupen64plus_next,low,https://github.com/libretro/mupen64plus-libretro-nx/blob/develop/libretro/libretro_core_options.h
+Nintendo 64,mupen64plus_next 4:3 resolution 3840x2880 (default 640x480),3840,2880,internal-scale,mupen64plus_next,low,https://github.com/libretro/mupen64plus-libretro-nx/blob/develop/libretro/libretro_core_options.h
+GameCube/Wii,NTSC 480i/480p XFB,640,480,native,hardware,high,https://github.com/devkitPro/libogc/blob/master/libogc/video.c
+GameCube/Wii,NTSC 240-line double-strike,640,240,native,hardware,low,https://github.com/devkitPro/libogc/blob/master/libogc/video.c
+GameCube/Wii,PAL 528-line XFB,640,528,native,hardware,high,https://github.com/devkitPro/libogc/blob/master/libogc/video.c
+GameCube/Wii,PAL 264-line double-strike,640,264,native,hardware,low,https://github.com/devkitPro/libogc/blob/master/libogc/video.c
+GameCube/Wii,PAL 524-line AA,640,524,native,hardware,low,https://github.com/devkitPro/libogc/blob/master/libogc/video.c
+GameCube/Wii,PAL 576-line scaled XFB,640,576,native,hardware,medium,https://github.com/devkitPro/libogc/blob/master/libogc/video.c
+GameCube/Wii,640x448 XFB (e.g. Super Mario Sunshine title),640,448,native,hardware,medium,https://bugs.dolphin-emu.org/issues/12519?tab=notes
+GameCube/Wii,XFB maximum,720,576,native,hardware,low,https://github.com/dolphin-emu/dolphin/blob/master/Source/Core/VideoCommon/VideoCommon.h
+GameCube/Wii,Other XFB size 608x448,608,448,native,hardware,low,unverified
+GameCube/Wii,Other XFB size 640x456,640,456,native,hardware,low,unverified
+GameCube/Wii,Dolphin 1x Native EFB (640n x 528n; Android 1x-6x),640,528,internal-scale,Dolphin,high,https://github.com/dolphin-emu/dolphin/blob/master/Source/Core/DolphinQt/Config/Graphics/EnhancementsWidget.cpp
+GameCube/Wii,Dolphin 2x Native EFB (640n x 528n; Android 1x-6x),1280,1056,internal-scale,Dolphin,high,https://github.com/dolphin-emu/dolphin/blob/master/Source/Core/DolphinQt/Config/Graphics/EnhancementsWidget.cpp
+GameCube/Wii,Dolphin 2x of a 640x480 XFB,1280,960,internal-scale,Dolphin,high,https://github.com/dolphin-emu/dolphin/blob/master/Source/Core/DolphinQt/Config/Graphics/EnhancementsWidget.cpp
+GameCube/Wii,Dolphin 3x Native EFB (640n x 528n; Android 1x-6x),1920,1584,internal-scale,Dolphin,medium,https://github.com/dolphin-emu/dolphin/blob/master/Source/Core/DolphinQt/Config/Graphics/EnhancementsWidget.cpp
+GameCube/Wii,Dolphin 3x of a 640x480 XFB,1920,1440,internal-scale,Dolphin,medium,https://github.com/dolphin-emu/dolphin/blob/master/Source/Core/DolphinQt/Config/Graphics/EnhancementsWidget.cpp
+GameCube/Wii,Dolphin 4x Native EFB (640n x 528n; Android 1x-6x),2560,2112,internal-scale,Dolphin,low,https://github.com/dolphin-emu/dolphin/blob/master/Source/Core/DolphinQt/Config/Graphics/EnhancementsWidget.cpp
+GameCube/Wii,Dolphin 4x of a 640x480 XFB,2560,1920,internal-scale,Dolphin,low,https://github.com/dolphin-emu/dolphin/blob/master/Source/Core/DolphinQt/Config/Graphics/EnhancementsWidget.cpp
+GameCube/Wii,Dolphin 5x Native EFB (640n x 528n; Android 1x-6x),3200,2640,internal-scale,Dolphin,low,https://github.com/dolphin-emu/dolphin/blob/master/Source/Core/DolphinQt/Config/Graphics/EnhancementsWidget.cpp
+GameCube/Wii,Dolphin 5x of a 640x480 XFB,3200,2400,internal-scale,Dolphin,low,https://github.com/dolphin-emu/dolphin/blob/master/Source/Core/DolphinQt/Config/Graphics/EnhancementsWidget.cpp
+GameCube/Wii,Dolphin 6x Native EFB (640n x 528n; Android 1x-6x),3840,3168,internal-scale,Dolphin,low,https://github.com/dolphin-emu/dolphin/blob/master/Source/Android/app/src/main/res/values/strings.xml
+GameCube/Wii,Dolphin 6x of a 640x480 XFB,3840,2880,internal-scale,Dolphin,low,https://github.com/dolphin-emu/dolphin/blob/master/Source/Core/DolphinQt/Config/Graphics/EnhancementsWidget.cpp
+Game Boy/Game Boy Color,LCD,160,144,native,hardware,high,https://github.com/libretro/SameBoy/blob/aa158a889a48b538a0302873704a34577c8eb67d/Core/gb.c#L1836
+Game Boy/Game Boy Color,SameBoy DMG/CGB,160,144,native,sameboy,high,https://github.com/libretro/SameBoy/blob/aa158a889a48b538a0302873704a34577c8eb67d/Core/gb.c#L1836
+Game Boy/Game Boy Color,Super Game Boy with border (SameBoy SGB model / mGBA SGB borders on),256,224,border,sameboy,medium,https://github.com/libretro/SameBoy/blob/aa158a889a48b538a0302873704a34577c8eb67d/Core/gb.c#L1841
+Game Boy/Game Boy Color,mGBA SGB border (on by default for SGB-flag carts),256,224,border,mgba,medium,https://github.com/libretro/mgba/blob/0756cfb071bf1031b60777cfa02efa360a015c32/src/gb/core.c#L385
+Game Boy/Game Boy Color,SameBoy 2 GBs top-down,160,288,border,sameboy,low,https://github.com/libretro/SameBoy/blob/aa158a889a48b538a0302873704a34577c8eb67d/libretro/libretro.c#L1443
+Game Boy/Game Boy Color,SameBoy 2 GBs left-right,320,144,border,sameboy,low,https://github.com/libretro/SameBoy/blob/aa158a889a48b538a0302873704a34577c8eb67d/libretro/libretro.c#L1443
+Game Boy/Game Boy Color,DoubleCherryGB 2x2 grid,320,288,border,DoubleCherryGB,low,https://github.com/Data-Frog-Central/libretro-doublecherryGB/blob/fc494623fabe72ac09c97102edb04d9861284551/libretro/libretro.cpp#L38
+Game Boy/Game Boy Color,DoubleCherryGB 3x3 grid,480,432,border,DoubleCherryGB,low,https://github.com/Data-Frog-Central/libretro-doublecherryGB/blob/fc494623fabe72ac09c97102edb04d9861284551/libretro/libretro.cpp#L38
+Game Boy/Game Boy Color,DoubleCherryGB 4x4 grid,640,576,border,DoubleCherryGB,low,https://github.com/Data-Frog-Central/libretro-doublecherryGB/blob/fc494623fabe72ac09c97102edb04d9861284551/libretro/libretro.cpp#L38
+Game Boy Advance,LCD,240,160,native,hardware,high,https://github.com/libretro/gpsp/blob/5819380c2ffb0900219d700a382ee68c464ebb99/common.h#L112
+Game Boy Advance,mGBA / gpSP,240,160,native,mgba,high,https://github.com/libretro/mgba/blob/0756cfb071bf1031b60777cfa02efa360a015c32/src/platform/libretro/libretro.c#L1347
+Virtual Boy,Anaglyph (default),384,224,native,mednafen_vb,high,https://github.com/libretro/beetle-vb-libretro/blob/3d8052cfee21bf3987545edc684c37f150155d4f/mednafen/vb/vip.c#L855
+Virtual Boy,"Side-by-side, separation 0 (0-256 step 4)",768,224,hires,mednafen_vb,low,https://github.com/libretro/beetle-vb-libretro/blob/3d8052cfee21bf3987545edc684c37f150155d4f/mednafen/vb/vip.c#L875
+Virtual Boy,"Side-by-side, separation 256",1024,224,hires,mednafen_vb,low,https://github.com/libretro/beetle-vb-libretro/blob/3d8052cfee21bf3987545edc684c37f150155d4f/mednafen/vb/vip.c#L875
+Virtual Boy,CyberScope,512,384,hires,mednafen_vb,low,https://github.com/libretro/beetle-vb-libretro/blob/3d8052cfee21bf3987545edc684c37f150155d4f/mednafen/vb/vip.c#L870
+Virtual Boy,Line interleave,384,448,hires,mednafen_vb,low,https://github.com/libretro/beetle-vb-libretro/blob/3d8052cfee21bf3987545edc684c37f150155d4f/mednafen/vb/vip.c#L865
+Pokemon Mini,LCD,96,64,native,hardware,high,https://github.com/libretro/PokeMini/blob/master/libretro/libretro.c
+Pokemon Mini,PokeMini video scale 2x (default 4x; Dot Matrix LCD filter draws its own grid),192,128,internal-scale,PokeMini,low,https://github.com/libretro/PokeMini/blob/master/libretro/libretro_core_options.h
+Pokemon Mini,PokeMini video scale 3x (default 4x; Dot Matrix LCD filter draws its own grid),288,192,internal-scale,PokeMini,low,https://github.com/libretro/PokeMini/blob/master/libretro/libretro_core_options.h
+Pokemon Mini,PokeMini video scale 4x (default 4x; Dot Matrix LCD filter draws its own grid),384,256,internal-scale,PokeMini,high,https://github.com/libretro/PokeMini/blob/master/libretro/libretro_core_options.h
+Pokemon Mini,PokeMini video scale 5x (default 4x; Dot Matrix LCD filter draws its own grid),480,320,internal-scale,PokeMini,low,https://github.com/libretro/PokeMini/blob/master/libretro/libretro_core_options.h
+Pokemon Mini,PokeMini video scale 6x (default 4x; Dot Matrix LCD filter draws its own grid),576,384,internal-scale,PokeMini,low,https://github.com/libretro/PokeMini/blob/master/libretro/libretro_core_options.h
+Pokemon Mini,PokeMini video scale 7x (default 4x; Dot Matrix LCD filter draws its own grid),672,448,internal-scale,PokeMini,low,https://github.com/libretro/PokeMini/blob/master/libretro/libretro_core_options.h
+Nintendo DS,One screen,256,192,native,hardware,high,https://github.com/melonDS-emu/melonDS/blob/master/src/frontend/qt_sdl/VideoSettingsDialog.cpp
+Nintendo DS,"Vertical layout, no gap",256,384,border,melonDS,high,https://github.com/melonDS-emu/melonDS/blob/master/src/frontend/ScreenLayout.cpp
+Nintendo DS,"Horizontal layout, no gap",512,192,border,melonDS,medium,https://github.com/melonDS-emu/melonDS/blob/master/src/frontend/ScreenLayout.cpp
+Nintendo DS,Hybrid layout,768,384,border,melonDS,low,https://github.com/melonDS-emu/melonDS/blob/master/src/frontend/ScreenLayout.cpp
+Nintendo DS,"melonDS / melonDS Android 2x internal (256n x 192n, Android 1x-8x)",512,384,internal-scale,melonDS,medium,https://github.com/rafaelvcaetano/melonDS-android/blob/master/app/src/main/res/values/strings.xml
+Nintendo DS,"melonDS / melonDS Android 3x internal (256n x 192n, Android 1x-8x)",768,576,internal-scale,melonDS,low,https://github.com/rafaelvcaetano/melonDS-android/blob/master/app/src/main/res/values/strings.xml
+Nintendo DS,"melonDS / melonDS Android 4x internal (256n x 192n, Android 1x-8x)",1024,768,internal-scale,melonDS,low,https://github.com/rafaelvcaetano/melonDS-android/blob/master/app/src/main/res/values/strings.xml
+Nintendo DS,"melonDS / melonDS Android 8x internal (256n x 192n, Android 1x-8x)",2048,1536,internal-scale,melonDS,low,https://github.com/rafaelvcaetano/melonDS-android/blob/master/app/src/main/res/values/strings.xml
+Nintendo DS,DraStic High-Resolution 3D (2x per screen),512,384,internal-scale,DraStic,medium,https://gbatemp.net/threads/hi-resolution-ds-emulation.364549/post-5401472
+Nintendo 3DS,Top screen,400,240,native,hardware,high,https://github.com/azahar-emu/azahar/blob/master/src/android/app/src/main/res/values/strings.xml
+Nintendo 3DS,Bottom screen,320,240,native,hardware,high,https://github.com/azahar-emu/azahar/blob/master/src/core/frontend/framebuffer_layout.cpp
+Nintendo 3DS,Azahar 2x Native (400n x 240n; 1x-18x),800,480,internal-scale,Azahar,high,https://github.com/azahar-emu/azahar/blob/master/src/common/settings.h
+Nintendo 3DS,Azahar 2x bottom screen,640,480,internal-scale,Azahar,high,https://github.com/azahar-emu/azahar/blob/master/src/common/settings.h
+Nintendo 3DS,Azahar 3x Native (400n x 240n; 1x-18x),1200,720,internal-scale,Azahar,medium,https://github.com/azahar-emu/azahar/blob/master/src/common/settings.h
+Nintendo 3DS,Azahar 3x bottom screen,960,720,internal-scale,Azahar,medium,https://github.com/azahar-emu/azahar/blob/master/src/common/settings.h
+Nintendo 3DS,Azahar 4x Native (400n x 240n; 1x-18x),1600,960,internal-scale,Azahar,low,https://github.com/azahar-emu/azahar/blob/master/src/common/settings.h
+Nintendo 3DS,Azahar 4x bottom screen,1280,960,internal-scale,Azahar,low,https://github.com/azahar-emu/azahar/blob/master/src/common/settings.h
+Nintendo 3DS,Original layout (stacked),400,480,border,Azahar,medium,https://github.com/azahar-emu/azahar/blob/master/src/core/frontend/framebuffer_layout.cpp
+Nintendo 3DS,Large Screen layout (proportion 4),480,240,border,Azahar,high,https://github.com/azahar-emu/azahar/blob/master/src/core/frontend/framebuffer_layout.cpp
+Nintendo 3DS,Side by Side,720,240,border,Azahar,medium,https://github.com/azahar-emu/azahar/blob/master/src/core/frontend/framebuffer_layout.cpp
+Genesis/Mega Drive/Sega CD,H40 V28,320,224,native,hardware,high,https://plutiedev.com/vdp-registers
+Genesis/Mega Drive/Sega CD,H32 V28,256,224,native,hardware,medium,https://plutiedev.com/vdp-registers
+Genesis/Mega Drive/Sega CD,H40 V30 (PAL),320,240,native,hardware,medium,https://plutiedev.com/vdp-registers
+Genesis/Mega Drive/Sega CD,H32 V30 (PAL),256,240,native,hardware,low,https://plutiedev.com/vdp-registers
+Genesis/Mega Drive/Sega CD,H40 interlace mode 2 (V28 x2),320,448,interlaced,hardware,low,https://plutiedev.com/vdp-registers
+Genesis/Mega Drive/Sega CD,"H40 interlace mode 2 (V30 x2, PAL)",320,480,interlaced,hardware,low,https://plutiedev.com/vdp-registers
+Genesis/Mega Drive/Sega CD,H32 interlace mode 2,256,448,interlaced,hardware,low,https://plutiedev.com/vdp-registers
+Genesis/Mega Drive/Sega CD,GPGX borders off (default),320,224,native,genesis_plus_gx,high,https://github.com/libretro/Genesis-Plus-GX/blob/master/core/system.c
+Genesis/Mega Drive/Sega CD,"GPGX Double Field render, V28",320,448,interlaced,genesis_plus_gx,low,https://github.com/libretro/Genesis-Plus-GX/blob/master/libretro/libretro.c
+Genesis/Mega Drive/Sega CD,"GPGX Double Field render, V30",320,480,interlaced,genesis_plus_gx,low,https://github.com/libretro/Genesis-Plus-GX/blob/master/libretro/libretro.c
+Genesis/Mega Drive/Sega CD,"GPGX borders Top/Bottom, NTSC H40 V28 (+8 each)",320,240,border,genesis_plus_gx,low,https://github.com/libretro/Genesis-Plus-GX/blob/master/core/system.c
+Genesis/Mega Drive/Sega CD,"GPGX borders Top/Bottom, PAL H40 (V28 +32 / V30 +24 each)",320,288,border,genesis_plus_gx,low,https://github.com/libretro/Genesis-Plus-GX/blob/master/core/system.c
+Genesis/Mega Drive/Sega CD,GPGX borders Left/Right H40 (+14 each),348,224,border,genesis_plus_gx,low,https://github.com/libretro/Genesis-Plus-GX/blob/master/libretro/libretro.c
+Genesis/Mega Drive/Sega CD,"GPGX borders Full, NTSC H40",348,240,border,genesis_plus_gx,low,https://github.com/libretro/Genesis-Plus-GX/blob/master/libretro/libretro.c
+Genesis/Mega Drive/Sega CD,"GPGX borders Full, PAL H40",348,288,border,genesis_plus_gx,low,https://github.com/libretro/Genesis-Plus-GX/blob/master/libretro/libretro.c
+Genesis/Mega Drive/Sega CD,"GPGX borders Top/Bottom, NTSC H32 V28 (+8 each)",256,240,border,genesis_plus_gx,low,https://github.com/libretro/Genesis-Plus-GX/blob/master/core/system.c
+Genesis/Mega Drive/Sega CD,"GPGX borders Top/Bottom, PAL H32 (V28 +32 / V30 +24 each)",256,288,border,genesis_plus_gx,low,https://github.com/libretro/Genesis-Plus-GX/blob/master/core/system.c
+Genesis/Mega Drive/Sega CD,GPGX borders Left/Right H32 (+14 each),284,224,border,genesis_plus_gx,low,https://github.com/libretro/Genesis-Plus-GX/blob/master/libretro/libretro.c
+Genesis/Mega Drive/Sega CD,"GPGX borders Full, NTSC H32",284,240,border,genesis_plus_gx,low,https://github.com/libretro/Genesis-Plus-GX/blob/master/libretro/libretro.c
+Genesis/Mega Drive/Sega CD,"GPGX borders Full, PAL H32",284,288,border,genesis_plus_gx,low,https://github.com/libretro/Genesis-Plus-GX/blob/master/libretro/libretro.c
+Genesis/Mega Drive/Sega CD,PicoDrive H40 V28 (Sega CD alt),320,224,native,picodrive,high,https://github.com/libretro/picodrive/blob/1890c2932234c9d30f4cd3851d02228baae8f09e/pico/draw.c#L1742
+Genesis/Mega Drive/Sega CD,PicoDrive H32 (no border),256,224,native,picodrive,medium,https://github.com/libretro/picodrive/blob/1890c2932234c9d30f4cd3851d02228baae8f09e/pico/draw.c#L1742
+Sega 32X,32X (H40),320,224,native,picodrive,high,https://github.com/libretro/picodrive/blob/1890c2932234c9d30f4cd3851d02228baae8f09e/pico/draw.c#L1742
+Sega 32X,32X V30 (PAL),320,240,native,picodrive,medium,https://github.com/libretro/picodrive/blob/1890c2932234c9d30f4cd3851d02228baae8f09e/pico/draw.c#L1742
+Master System/SG-1000,Mode 4 192 lines,256,192,native,hardware,high,https://github.com/libretro/Genesis-Plus-GX/blob/master/core/system.c
+Master System/SG-1000,Mode 4 224 lines (SMS2),256,224,native,hardware,low,https://github.com/libretro/Genesis-Plus-GX/blob/master/core/system.c
+Master System/SG-1000,Mode 4 240 lines (SMS2),256,240,native,hardware,low,https://github.com/libretro/Genesis-Plus-GX/blob/master/core/system.c
+Master System/SG-1000,First column blanked by game (VDP reg0 bit5; PicoDrive outputs it cropped),248,192,native,picodrive,high,https://github.com/libretro/picodrive/blob/1890c2932234c9d30f4cd3851d02228baae8f09e/pico/mode4.c#L733
+Master System/SG-1000,GPGX hide left border,248,192,emulator-crop,genesis_plus_gx,low,https://github.com/libretro/Genesis-Plus-GX/blob/master/libretro/libretro.c
+Master System/SG-1000,GPGX hide left & right borders,240,192,emulator-crop,genesis_plus_gx,low,https://github.com/libretro/Genesis-Plus-GX/blob/master/libretro/libretro.c
+Master System/SG-1000,GPGX borders Top/Bottom NTSC,256,240,border,genesis_plus_gx,low,https://github.com/libretro/Genesis-Plus-GX/blob/master/core/system.c
+Master System/SG-1000,GPGX borders Top/Bottom PAL,256,288,border,genesis_plus_gx,low,https://github.com/libretro/Genesis-Plus-GX/blob/master/core/system.c
+Master System/SG-1000,GPGX borders Left/Right,284,192,border,genesis_plus_gx,low,https://github.com/libretro/Genesis-Plus-GX/blob/master/libretro/libretro.c
+Master System/SG-1000,GPGX borders Full NTSC,284,240,border,genesis_plus_gx,low,https://github.com/libretro/Genesis-Plus-GX/blob/master/libretro/libretro.c
+Master System/SG-1000,GPGX borders Full PAL,284,288,border,genesis_plus_gx,low,https://github.com/libretro/Genesis-Plus-GX/blob/master/libretro/libretro.c
+Game Gear,LCD,160,144,native,hardware,high,https://github.com/libretro/Genesis-Plus-GX/blob/master/core/vdp_ctrl.c
+Game Gear,GPGX default / PicoDrive,160,144,native,genesis_plus_gx,high,https://github.com/libretro/Genesis-Plus-GX/blob/master/core/vdp_ctrl.c
+Game Gear,GPGX Extended Screen (SMS 256x192),256,192,emulator-crop,genesis_plus_gx,low,https://github.com/libretro/Genesis-Plus-GX/blob/master/libretro/libretro_core_options.h
+Game Gear,GPGX borders Full NTSC,284,240,border,genesis_plus_gx,low,https://github.com/libretro/Genesis-Plus-GX/blob/master/core/system.c
+Game Gear,GPGX borders Full PAL,284,288,border,genesis_plus_gx,low,https://github.com/libretro/Genesis-Plus-GX/blob/master/core/system.c
+Game Gear,GPGX borders Left/Right,284,144,border,genesis_plus_gx,low,https://github.com/libretro/Genesis-Plus-GX/blob/master/libretro/libretro.c
+Game Gear,GPGX borders Top/Bottom NTSC,160,240,border,genesis_plus_gx,low,https://github.com/libretro/Genesis-Plus-GX/blob/master/core/system.c
+Saturn,HRES 320 x VRES 224 (256 = PAL),320,224,native,hardware,high,https://github.com/libretro/yabause/blob/10f50efbbfed745757ce20d34ced7c80f06c68dd/yabause/src/vidogl.c#L7887
+Saturn,HRES 320 x VRES 240 (256 = PAL),320,240,native,hardware,high,https://github.com/libretro/yabause/blob/10f50efbbfed745757ce20d34ced7c80f06c68dd/yabause/src/vidogl.c#L7887
+Saturn,HRES 320 x VRES 256 (256 = PAL),320,256,native,hardware,low,https://github.com/libretro/yabause/blob/10f50efbbfed745757ce20d34ced7c80f06c68dd/yabause/src/vidogl.c#L7887
+Saturn,HRES 320 double-density interlace 448,320,448,interlaced,hardware,low,https://github.com/libretro/yabause/blob/10f50efbbfed745757ce20d34ced7c80f06c68dd/yabause/src/vidogl.c#L7887
+Saturn,HRES 320 double-density interlace 480,320,480,interlaced,hardware,low,https://github.com/libretro/yabause/blob/10f50efbbfed745757ce20d34ced7c80f06c68dd/yabause/src/vidogl.c#L7887
+Saturn,HRES 320 double-density interlace 512,320,512,interlaced,hardware,low,https://github.com/libretro/yabause/blob/10f50efbbfed745757ce20d34ced7c80f06c68dd/yabause/src/vidogl.c#L7887
+Saturn,HRES 352 x VRES 224 (256 = PAL),352,224,native,hardware,high,https://github.com/libretro/yabause/blob/10f50efbbfed745757ce20d34ced7c80f06c68dd/yabause/src/vidogl.c#L7887
+Saturn,HRES 352 x VRES 240 (256 = PAL),352,240,native,hardware,high,https://github.com/libretro/yabause/blob/10f50efbbfed745757ce20d34ced7c80f06c68dd/yabause/src/vidogl.c#L7887
+Saturn,HRES 352 x VRES 256 (256 = PAL),352,256,native,hardware,low,https://github.com/libretro/yabause/blob/10f50efbbfed745757ce20d34ced7c80f06c68dd/yabause/src/vidogl.c#L7887
+Saturn,HRES 352 double-density interlace 448,352,448,interlaced,hardware,low,https://github.com/libretro/yabause/blob/10f50efbbfed745757ce20d34ced7c80f06c68dd/yabause/src/vidogl.c#L7887
+Saturn,HRES 352 double-density interlace 480,352,480,interlaced,hardware,low,https://github.com/libretro/yabause/blob/10f50efbbfed745757ce20d34ced7c80f06c68dd/yabause/src/vidogl.c#L7887
+Saturn,HRES 352 double-density interlace 512,352,512,interlaced,hardware,low,https://github.com/libretro/yabause/blob/10f50efbbfed745757ce20d34ced7c80f06c68dd/yabause/src/vidogl.c#L7887
+Saturn,HRES 640 x VRES 224 (256 = PAL),640,224,hires,hardware,medium,https://github.com/libretro/yabause/blob/10f50efbbfed745757ce20d34ced7c80f06c68dd/yabause/src/vidogl.c#L7887
+Saturn,HRES 640 x VRES 240 (256 = PAL),640,240,hires,hardware,medium,https://github.com/libretro/yabause/blob/10f50efbbfed745757ce20d34ced7c80f06c68dd/yabause/src/vidogl.c#L7887
+Saturn,HRES 640 x VRES 256 (256 = PAL),640,256,hires,hardware,low,https://github.com/libretro/yabause/blob/10f50efbbfed745757ce20d34ced7c80f06c68dd/yabause/src/vidogl.c#L7887
+Saturn,HRES 640 double-density interlace 448,640,448,interlaced,hardware,medium,https://github.com/libretro/yabause/blob/10f50efbbfed745757ce20d34ced7c80f06c68dd/yabause/src/vidogl.c#L7887
+Saturn,HRES 640 double-density interlace 480,640,480,interlaced,hardware,low,https://github.com/libretro/yabause/blob/10f50efbbfed745757ce20d34ced7c80f06c68dd/yabause/src/vidogl.c#L7887
+Saturn,HRES 640 double-density interlace 512,640,512,interlaced,hardware,low,https://github.com/libretro/yabause/blob/10f50efbbfed745757ce20d34ced7c80f06c68dd/yabause/src/vidogl.c#L7887
+Saturn,HRES 704 x VRES 224 (256 = PAL),704,224,hires,hardware,medium,https://github.com/libretro/yabause/blob/10f50efbbfed745757ce20d34ced7c80f06c68dd/yabause/src/vidogl.c#L7887
+Saturn,HRES 704 x VRES 240 (256 = PAL),704,240,hires,hardware,medium,https://github.com/libretro/yabause/blob/10f50efbbfed745757ce20d34ced7c80f06c68dd/yabause/src/vidogl.c#L7887
+Saturn,HRES 704 x VRES 256 (256 = PAL),704,256,hires,hardware,low,https://github.com/libretro/yabause/blob/10f50efbbfed745757ce20d34ced7c80f06c68dd/yabause/src/vidogl.c#L7887
+Saturn,HRES 704 double-density interlace 448,704,448,interlaced,hardware,medium,https://github.com/libretro/yabause/blob/10f50efbbfed745757ce20d34ced7c80f06c68dd/yabause/src/vidogl.c#L7887
+Saturn,HRES 704 double-density interlace 480,704,480,interlaced,hardware,low,https://github.com/libretro/yabause/blob/10f50efbbfed745757ce20d34ced7c80f06c68dd/yabause/src/vidogl.c#L7887
+Saturn,HRES 704 double-density interlace 512,704,512,interlaced,hardware,low,https://github.com/libretro/yabause/blob/10f50efbbfed745757ce20d34ced7c80f06c68dd/yabause/src/vidogl.c#L7887
+Saturn,YabaSanshiro resolution 2x of 320x224,640,448,internal-scale,yabasanshiro,medium,https://github.com/libretro/yabause/blob/10f50efbbfed745757ce20d34ced7c80f06c68dd/yabause/src/libretro/libretro.c#L546
+Saturn,YabaSanshiro resolution 2x of 352x224,704,448,internal-scale,yabasanshiro,medium,https://github.com/libretro/yabause/blob/10f50efbbfed745757ce20d34ced7c80f06c68dd/yabause/src/libretro/libretro.c#L546
+Saturn,YabaSanshiro resolution 2x of 320x240,640,480,internal-scale,yabasanshiro,medium,https://github.com/libretro/yabause/blob/10f50efbbfed745757ce20d34ced7c80f06c68dd/yabause/src/libretro/libretro.c#L546
+Saturn,YabaSanshiro resolution 2x of 704x448,1408,896,internal-scale,yabasanshiro,medium,https://github.com/libretro/yabause/blob/10f50efbbfed745757ce20d34ced7c80f06c68dd/yabause/src/libretro/libretro.c#L546
+Saturn,YabaSanshiro resolution 4x of 320x224,1280,896,internal-scale,yabasanshiro,low,https://github.com/libretro/yabause/blob/10f50efbbfed745757ce20d34ced7c80f06c68dd/yabause/src/libretro/libretro.c#L546
+Saturn,YabaSanshiro resolution 4x of 352x224,1408,896,internal-scale,yabasanshiro,low,https://github.com/libretro/yabause/blob/10f50efbbfed745757ce20d34ced7c80f06c68dd/yabause/src/libretro/libretro.c#L546
+Saturn,YabaSanshiro resolution 4x of 320x240,1280,960,internal-scale,yabasanshiro,low,https://github.com/libretro/yabause/blob/10f50efbbfed745757ce20d34ced7c80f06c68dd/yabause/src/libretro/libretro.c#L546
+Saturn,YabaSanshiro resolution 4x of 704x448,2816,1792,internal-scale,yabasanshiro,low,https://github.com/libretro/yabause/blob/10f50efbbfed745757ce20d34ced7c80f06c68dd/yabause/src/libretro/libretro.c#L546
+Saturn,YabaSanshiro fixed 720p mode,1280,720,internal-scale,yabasanshiro,low,https://github.com/libretro/yabause/blob/10f50efbbfed745757ce20d34ced7c80f06c68dd/yabause/src/libretro/libretro.c#L546
+Saturn,YabaSanshiro fixed 1080p mode,1920,1080,internal-scale,yabasanshiro,low,https://github.com/libretro/yabause/blob/10f50efbbfed745757ce20d34ced7c80f06c68dd/yabause/src/libretro/libretro.c#L546
+Saturn,YabaSanshiro fixed 2160p mode,3840,2160,internal-scale,yabasanshiro,low,https://github.com/libretro/yabause/blob/10f50efbbfed745757ce20d34ced7c80f06c68dd/yabause/src/libretro/libretro.c#L546
+Saturn,Beetle Saturn 320-mode (5 px bars each side),330,224,border,mednafen_saturn,high,https://github.com/libretro/beetle-saturn-libretro/blob/673f3e5bd5f410bb8a824f27fb591c904e365fcf/mednafen/ss/vdp2_render.c#L4397
+Saturn,Beetle Saturn 352-mode,352,224,native,mednafen_saturn,medium,https://github.com/libretro/beetle-saturn-libretro/blob/673f3e5bd5f410bb8a824f27fb591c904e365fcf/mednafen/ss/vdp2_render.c#L4397
+Saturn,Beetle Saturn 640-mode (10 px bars),660,224,border,mednafen_saturn,medium,https://github.com/libretro/beetle-saturn-libretro/blob/673f3e5bd5f410bb8a824f27fb591c904e365fcf/mednafen/ss/vdp2_render.c#L4397
+Saturn,Beetle Saturn 640-mode interlaced (weave),660,448,border,mednafen_saturn,medium,https://github.com/libretro/beetle-saturn-libretro/blob/673f3e5bd5f410bb8a824f27fb591c904e365fcf/libretro.c#L1597
+Saturn,Beetle Saturn 704-mode,704,224,hires,mednafen_saturn,low,https://github.com/libretro/beetle-saturn-libretro/blob/673f3e5bd5f410bb8a824f27fb591c904e365fcf/mednafen/ss/vdp2_render.c#L4397
+Saturn,Beetle Saturn 704-mode interlaced,704,448,interlaced,mednafen_saturn,low,https://github.com/libretro/beetle-saturn-libretro/blob/673f3e5bd5f410bb8a824f27fb591c904e365fcf/libretro.c#L1597
+Saturn,Beetle Saturn 320-mode PAL (scanlines 16-271),330,256,border,mednafen_saturn,medium,https://github.com/libretro/beetle-saturn-libretro/blob/673f3e5bd5f410bb8a824f27fb591c904e365fcf/libretro_core_options.h#L233
+Saturn,Beetle Saturn 352-mode PAL,352,256,native,mednafen_saturn,low,https://github.com/libretro/beetle-saturn-libretro/blob/673f3e5bd5f410bb8a824f27fb591c904e365fcf/libretro_core_options.h#L233
+Saturn,Beetle Saturn horizontal blend (lores doubled),660,224,internal-scale,mednafen_saturn,low,https://github.com/libretro/beetle-saturn-libretro/blob/673f3e5bd5f410bb8a824f27fb591c904e365fcf/mednafen/ss/vdp2_render.c#L4397
+Dreamcast,640x480 VGA / 480i,640,480,native,hardware,high,https://github.com/KallistiOS/KallistiOS/blob/master/kernel/arch/dreamcast/hardware/video.c
+Dreamcast,320x240,320,240,native,hardware,medium,https://github.com/KallistiOS/KallistiOS/blob/master/kernel/arch/dreamcast/hardware/video.c
+Dreamcast,240-line 15 kHz,640,240,native,hardware,medium,https://github.com/flyinghead/flycast/blob/master/core/rend/transform_matrix.cpp
+Dreamcast,PAL interlaced 768x576 (homebrew),768,576,hires,hardware,low,https://github.com/KallistiOS/KallistiOS/blob/master/kernel/arch/dreamcast/hardware/video.c
+Dreamcast,Flycast internal resolution Half,320,240,internal-scale,Flycast,low,https://github.com/flyinghead/flycast/blob/master/shell/libretro/libretro_core_options.h
+Dreamcast,Flycast internal resolution Native,640,480,internal-scale,Flycast,high,https://github.com/flyinghead/flycast/blob/master/shell/libretro/libretro_core_options.h
+Dreamcast,Flycast internal resolution x1.25,800,600,internal-scale,Flycast,low,https://github.com/flyinghead/flycast/blob/master/shell/libretro/libretro_core_options.h
+Dreamcast,Flycast internal resolution x1.5,960,720,internal-scale,Flycast,medium,https://github.com/flyinghead/flycast/blob/master/shell/libretro/libretro_core_options.h
+Dreamcast,Flycast internal resolution x1.6,1024,768,internal-scale,Flycast,low,https://github.com/flyinghead/flycast/blob/master/shell/libretro/libretro_core_options.h
+Dreamcast,Flycast internal resolution x2,1280,960,internal-scale,Flycast,high,https://github.com/flyinghead/flycast/blob/master/shell/libretro/libretro_core_options.h
+Dreamcast,Flycast internal resolution x2.25,1440,1080,internal-scale,Flycast,medium,https://github.com/flyinghead/flycast/blob/master/shell/libretro/libretro_core_options.h
+Dreamcast,Flycast internal resolution x2.5,1600,1200,internal-scale,Flycast,low,https://github.com/flyinghead/flycast/blob/master/shell/libretro/libretro_core_options.h
+Dreamcast,Flycast internal resolution x3,1920,1440,internal-scale,Flycast,medium,https://github.com/flyinghead/flycast/blob/master/shell/libretro/libretro_core_options.h
+Dreamcast,Flycast internal resolution x4,2560,1920,internal-scale,Flycast,low,https://github.com/flyinghead/flycast/blob/master/shell/libretro/libretro_core_options.h
+Dreamcast,Flycast internal resolution x4.5,2880,2160,internal-scale,Flycast,low,https://github.com/flyinghead/flycast/blob/master/shell/libretro/libretro_core_options.h
+Dreamcast,Flycast widescreen hack at Native,854,480,internal-scale,Flycast,low,https://github.com/flyinghead/flycast/blob/master/core/rend/transform_matrix.cpp
+PlayStation,"Dot clock width 256, 240 lines NTSC",256,240,native,hardware,high,https://psx-spx.consoledev.net/graphicsprocessingunitgpu/
+PlayStation,"Dot clock width 256, 480i NTSC",256,480,interlaced,hardware,low,https://psx-spx.consoledev.net/graphicsprocessingunitgpu/
+PlayStation,"Dot clock width 256, 288 lines PAL",256,288,native,hardware,low,https://psx-spx.consoledev.net/graphicsprocessingunitgpu/
+PlayStation,"Dot clock width 256, 576i PAL",256,576,interlaced,hardware,low,https://psx-spx.consoledev.net/graphicsprocessingunitgpu/
+PlayStation,"Dot clock width 320, 240 lines NTSC",320,240,native,hardware,high,https://psx-spx.consoledev.net/graphicsprocessingunitgpu/
+PlayStation,"Dot clock width 320, 480i NTSC",320,480,interlaced,hardware,low,https://psx-spx.consoledev.net/graphicsprocessingunitgpu/
+PlayStation,"Dot clock width 320, 288 lines PAL",320,288,native,hardware,low,https://psx-spx.consoledev.net/graphicsprocessingunitgpu/
+PlayStation,"Dot clock width 320, 576i PAL",320,576,interlaced,hardware,low,https://psx-spx.consoledev.net/graphicsprocessingunitgpu/
+PlayStation,"Dot clock width 368, 240 lines NTSC",368,240,native,hardware,medium,https://psx-spx.consoledev.net/graphicsprocessingunitgpu/
+PlayStation,"Dot clock width 368, 480i NTSC",368,480,interlaced,hardware,low,https://psx-spx.consoledev.net/graphicsprocessingunitgpu/
+PlayStation,"Dot clock width 368, 288 lines PAL",368,288,native,hardware,low,https://psx-spx.consoledev.net/graphicsprocessingunitgpu/
+PlayStation,"Dot clock width 368, 576i PAL",368,576,interlaced,hardware,low,https://psx-spx.consoledev.net/graphicsprocessingunitgpu/
+PlayStation,"Dot clock width 512, 240 lines NTSC",512,240,native,hardware,medium,https://psx-spx.consoledev.net/graphicsprocessingunitgpu/
+PlayStation,"Dot clock width 512, 480i NTSC",512,480,interlaced,hardware,medium,https://psx-spx.consoledev.net/graphicsprocessingunitgpu/
+PlayStation,"Dot clock width 512, 288 lines PAL",512,288,native,hardware,low,https://psx-spx.consoledev.net/graphicsprocessingunitgpu/
+PlayStation,"Dot clock width 512, 576i PAL",512,576,interlaced,hardware,low,https://psx-spx.consoledev.net/graphicsprocessingunitgpu/
+PlayStation,"Dot clock width 640, 240 lines NTSC",640,240,native,hardware,medium,https://psx-spx.consoledev.net/graphicsprocessingunitgpu/
+PlayStation,"Dot clock width 640, 480i NTSC",640,480,interlaced,hardware,medium,https://psx-spx.consoledev.net/graphicsprocessingunitgpu/
+PlayStation,"Dot clock width 640, 288 lines PAL",640,288,native,hardware,low,https://psx-spx.consoledev.net/graphicsprocessingunitgpu/
+PlayStation,"Dot clock width 640, 576i PAL",640,576,interlaced,hardware,low,https://psx-spx.consoledev.net/graphicsprocessingunitgpu/
+PlayStation,368 mode over full 2688-clock range,384,240,native,hardware,medium,https://psx-spx.consoledev.net/graphicsprocessingunitgpu/
+PlayStation,Common game display height 224 (NTSC),320,224,native,hardware,medium,https://psx-spx.consoledev.net/graphicsprocessingunitgpu/
+PlayStation,Common game display height 256 (PAL),320,256,native,hardware,medium,https://psx-spx.consoledev.net/graphicsprocessingunitgpu/
+PlayStation,Common game display height 256 (PAL),512,256,native,hardware,low,https://psx-spx.consoledev.net/graphicsprocessingunitgpu/
+PlayStation,"DuckStation/SwanStation 'Only Overscan Area' (2560 clocks / 10), NTSC 224 lines",256,224,crop-overscan,DuckStation,high,https://github.com/stenzek/duckstation/blob/master/src/core/gpu.cpp
+PlayStation,"DuckStation/SwanStation 'Only Overscan Area', NTSC interlaced",256,448,crop-overscan,DuckStation,low,https://github.com/stenzek/duckstation/blob/master/src/core/gpu.cpp
+PlayStation,"DuckStation/SwanStation 'Only Overscan Area', PAL 268 lines",256,268,crop-overscan,DuckStation,low,https://github.com/stenzek/duckstation/blob/master/src/core/gpu.cpp
+PlayStation,"DuckStation/SwanStation 'Only Overscan Area', PAL interlaced",256,536,crop-overscan,DuckStation,low,https://github.com/stenzek/duckstation/blob/master/src/core/gpu.cpp
+PlayStation,"DuckStation/SwanStation 'Only Overscan Area' (2560 clocks / 8), NTSC 224 lines",320,224,crop-overscan,DuckStation,high,https://github.com/stenzek/duckstation/blob/master/src/core/gpu.cpp
+PlayStation,"DuckStation/SwanStation 'Only Overscan Area', NTSC interlaced",320,448,crop-overscan,DuckStation,low,https://github.com/stenzek/duckstation/blob/master/src/core/gpu.cpp
+PlayStation,"DuckStation/SwanStation 'Only Overscan Area', PAL 268 lines",320,268,crop-overscan,DuckStation,low,https://github.com/stenzek/duckstation/blob/master/src/core/gpu.cpp
+PlayStation,"DuckStation/SwanStation 'Only Overscan Area', PAL interlaced",320,536,crop-overscan,DuckStation,low,https://github.com/stenzek/duckstation/blob/master/src/core/gpu.cpp
+PlayStation,"DuckStation/SwanStation 'Only Overscan Area' (2560 clocks / 7), NTSC 224 lines",365,224,crop-overscan,DuckStation,medium,https://github.com/stenzek/duckstation/blob/master/src/core/gpu.cpp
+PlayStation,"DuckStation/SwanStation 'Only Overscan Area', NTSC interlaced",365,448,crop-overscan,DuckStation,low,https://github.com/stenzek/duckstation/blob/master/src/core/gpu.cpp
+PlayStation,"DuckStation/SwanStation 'Only Overscan Area', PAL 268 lines",365,268,crop-overscan,DuckStation,low,https://github.com/stenzek/duckstation/blob/master/src/core/gpu.cpp
+PlayStation,"DuckStation/SwanStation 'Only Overscan Area', PAL interlaced",365,536,crop-overscan,DuckStation,low,https://github.com/stenzek/duckstation/blob/master/src/core/gpu.cpp
+PlayStation,"DuckStation/SwanStation 'Only Overscan Area' (2560 clocks / 5), NTSC 224 lines",512,224,crop-overscan,DuckStation,high,https://github.com/stenzek/duckstation/blob/master/src/core/gpu.cpp
+PlayStation,"DuckStation/SwanStation 'Only Overscan Area', NTSC interlaced",512,448,crop-overscan,DuckStation,medium,https://github.com/stenzek/duckstation/blob/master/src/core/gpu.cpp
+PlayStation,"DuckStation/SwanStation 'Only Overscan Area', PAL 268 lines",512,268,crop-overscan,DuckStation,low,https://github.com/stenzek/duckstation/blob/master/src/core/gpu.cpp
+PlayStation,"DuckStation/SwanStation 'Only Overscan Area', PAL interlaced",512,536,crop-overscan,DuckStation,low,https://github.com/stenzek/duckstation/blob/master/src/core/gpu.cpp
+PlayStation,"DuckStation/SwanStation 'Only Overscan Area' (2560 clocks / 4), NTSC 224 lines",640,224,crop-overscan,DuckStation,high,https://github.com/stenzek/duckstation/blob/master/src/core/gpu.cpp
+PlayStation,"DuckStation/SwanStation 'Only Overscan Area', NTSC interlaced",640,448,crop-overscan,DuckStation,medium,https://github.com/stenzek/duckstation/blob/master/src/core/gpu.cpp
+PlayStation,"DuckStation/SwanStation 'Only Overscan Area', PAL 268 lines",640,268,crop-overscan,DuckStation,low,https://github.com/stenzek/duckstation/blob/master/src/core/gpu.cpp
+PlayStation,"DuckStation/SwanStation 'Only Overscan Area', PAL interlaced",640,536,crop-overscan,DuckStation,low,https://github.com/stenzek/duckstation/blob/master/src/core/gpu.cpp
+PlayStation,"DuckStation/SwanStation crop None (2800 clocks / 10), NTSC",280,240,border,DuckStation,low,https://github.com/stenzek/duckstation/blob/master/src/core/gpu.cpp
+PlayStation,"DuckStation/SwanStation crop None, NTSC interlaced",280,480,border,DuckStation,low,https://github.com/stenzek/duckstation/blob/master/src/core/gpu.cpp
+PlayStation,Beetle PSX crop overscan Disabled (2800 clocks / 10),280,240,border,mednafen_psx_hw,low,https://github.com/libretro/beetle-psx-libretro/blob/master/libretro.c
+PlayStation,"DuckStation/SwanStation crop None (2800 clocks / 8), NTSC",350,240,border,DuckStation,low,https://github.com/stenzek/duckstation/blob/master/src/core/gpu.cpp
+PlayStation,"DuckStation/SwanStation crop None, NTSC interlaced",350,480,border,DuckStation,low,https://github.com/stenzek/duckstation/blob/master/src/core/gpu.cpp
+PlayStation,Beetle PSX crop overscan Disabled (2800 clocks / 8),350,240,border,mednafen_psx_hw,low,https://github.com/libretro/beetle-psx-libretro/blob/master/libretro.c
+PlayStation,"DuckStation/SwanStation crop None (2800 clocks / 7), NTSC",400,240,border,DuckStation,low,https://github.com/stenzek/duckstation/blob/master/src/core/gpu.cpp
+PlayStation,"DuckStation/SwanStation crop None, NTSC interlaced",400,480,border,DuckStation,low,https://github.com/stenzek/duckstation/blob/master/src/core/gpu.cpp
+PlayStation,Beetle PSX crop overscan Disabled (2800 clocks / 7),400,240,border,mednafen_psx_hw,low,https://github.com/libretro/beetle-psx-libretro/blob/master/libretro.c
+PlayStation,"DuckStation/SwanStation crop None (2800 clocks / 5), NTSC",560,240,border,DuckStation,low,https://github.com/stenzek/duckstation/blob/master/src/core/gpu.cpp
+PlayStation,"DuckStation/SwanStation crop None, NTSC interlaced",560,480,border,DuckStation,low,https://github.com/stenzek/duckstation/blob/master/src/core/gpu.cpp
+PlayStation,Beetle PSX crop overscan Disabled (2800 clocks / 5),560,240,border,mednafen_psx_hw,low,https://github.com/libretro/beetle-psx-libretro/blob/master/libretro.c
+PlayStation,"DuckStation/SwanStation crop None (2800 clocks / 4), NTSC",700,240,border,DuckStation,low,https://github.com/stenzek/duckstation/blob/master/src/core/gpu.cpp
+PlayStation,"DuckStation/SwanStation crop None, NTSC interlaced",700,480,border,DuckStation,low,https://github.com/stenzek/duckstation/blob/master/src/core/gpu.cpp
+PlayStation,Beetle PSX crop overscan Disabled (2800 clocks / 4),700,240,border,mednafen_psx_hw,low,https://github.com/libretro/beetle-psx-libretro/blob/master/libretro.c
+PlayStation,"DuckStation crop None, PAL (2812 clocks)",281,288,border,DuckStation,low,https://github.com/stenzek/duckstation/blob/master/src/core/gpu.cpp
+PlayStation,"DuckStation crop None, PAL (2812 clocks)",351,288,border,DuckStation,low,https://github.com/stenzek/duckstation/blob/master/src/core/gpu.cpp
+PlayStation,"DuckStation crop None, PAL (2812 clocks)",401,288,border,DuckStation,low,https://github.com/stenzek/duckstation/blob/master/src/core/gpu.cpp
+PlayStation,"DuckStation crop None, PAL (2812 clocks)",562,288,border,DuckStation,low,https://github.com/stenzek/duckstation/blob/master/src/core/gpu.cpp
+PlayStation,"DuckStation crop None, PAL (2812 clocks)",703,288,border,DuckStation,low,https://github.com/stenzek/duckstation/blob/master/src/core/gpu.cpp
+PlayStation,"SwanStation crop None, PAL (2795 clocks)",279,288,border,SwanStation,low,https://github.com/libretro/swanstation/blob/master/src/core/gpu.cpp
+PlayStation,"SwanStation crop None, PAL (2795 clocks)",349,288,border,SwanStation,low,https://github.com/libretro/swanstation/blob/master/src/core/gpu.cpp
+PlayStation,"SwanStation crop None, PAL (2795 clocks)",399,288,border,SwanStation,low,https://github.com/libretro/swanstation/blob/master/src/core/gpu.cpp
+PlayStation,"SwanStation crop None, PAL (2795 clocks)",559,288,border,SwanStation,low,https://github.com/libretro/swanstation/blob/master/src/core/gpu.cpp
+PlayStation,"SwanStation crop None, PAL (2795 clocks)",698,288,border,SwanStation,low,https://github.com/libretro/swanstation/blob/master/src/core/gpu.cpp
+PlayStation,"DuckStation crop None, PAL interlaced",703,576,border,DuckStation,low,https://github.com/stenzek/duckstation/blob/master/src/core/gpu.cpp
+PlayStation,Beetle PSX crop Horizontal/'smart' (default smart; standard 2560-clock window; follows game's window),256,240,crop-overscan,mednafen_psx_hw,high,https://github.com/libretro/beetle-psx-libretro/blob/master/libretro.c
+PlayStation,Beetle PSX crop Horizontal/'smart' (default smart; standard 2560-clock window; follows game's window),320,240,crop-overscan,mednafen_psx_hw,high,https://github.com/libretro/beetle-psx-libretro/blob/master/libretro.c
+PlayStation,Beetle PSX crop Horizontal/'smart' (default smart; standard 2560-clock window; follows game's window),366,240,crop-overscan,mednafen_psx_hw,medium,https://github.com/libretro/beetle-psx-libretro/blob/master/libretro.c
+PlayStation,Beetle PSX crop Horizontal/'smart' (default smart; standard 2560-clock window; follows game's window),512,240,crop-overscan,mednafen_psx_hw,high,https://github.com/libretro/beetle-psx-libretro/blob/master/libretro.c
+PlayStation,Beetle PSX crop Horizontal/'smart' (default smart; standard 2560-clock window; follows game's window),640,240,crop-overscan,mednafen_psx_hw,high,https://github.com/libretro/beetle-psx-libretro/blob/master/libretro.c
+PlayStation,"Beetle PSX smart crop, interlaced",640,480,crop-overscan,mednafen_psx_hw,medium,https://github.com/libretro/beetle-psx-libretro/blob/master/libretro.c
+PlayStation,"Beetle PSX smart crop, game window 224 lines",320,224,crop-overscan,mednafen_psx_hw,medium,https://github.com/libretro/beetle-psx-libretro/blob/master/libretro.c
+PlayStation,Beetle PSX smart crop BIOS logo fix (239 -> 236),320,236,crop-overscan,mednafen_psx_hw,low,https://github.com/libretro/beetle-psx-libretro/blob/master/libretro.c
+PlayStation,Beetle PSX smart crop BIOS logo fix interlaced (478 -> 472),640,472,crop-overscan,mednafen_psx_hw,low,https://github.com/libretro/beetle-psx-libretro/blob/master/libretro.c
+PlayStation,Beetle PSX PAL full height,320,288,native,mednafen_psx_hw,low,https://github.com/libretro/beetle-psx-libretro/blob/master/libretro_core_options.h
+PlayStation,PCSX ReARMed Hi-Res Downscaling (480i/512i -> 320x240),320,240,emulator-crop,pcsx_rearmed,low,https://github.com/libretro/pcsx_rearmed/blob/master/frontend/libretro_core_options.h
+PlayStation,Beetle PSX / SwanStation / DuckStation 2x internal of 320x240,640,480,internal-scale,mednafen_psx_hw,medium,https://github.com/libretro/beetle-psx-libretro/blob/master/libretro_core_options.h
+PlayStation,Beetle PSX / SwanStation / DuckStation 2x internal of 640x480,1280,960,internal-scale,mednafen_psx_hw,medium,https://github.com/libretro/beetle-psx-libretro/blob/master/libretro_core_options.h
+PlayStation,Beetle PSX / SwanStation / DuckStation 4x internal of 320x240,1280,960,internal-scale,mednafen_psx_hw,low,https://github.com/libretro/beetle-psx-libretro/blob/master/libretro_core_options.h
+PlayStation,Beetle PSX / SwanStation / DuckStation 4x internal of 640x480,2560,1920,internal-scale,mednafen_psx_hw,low,https://github.com/libretro/beetle-psx-libretro/blob/master/libretro_core_options.h
+PlayStation,Beetle PSX / SwanStation / DuckStation 8x internal of 320x240,2560,1920,internal-scale,mednafen_psx_hw,low,https://github.com/libretro/beetle-psx-libretro/blob/master/libretro_core_options.h
+PlayStation,Beetle PSX / SwanStation / DuckStation 8x internal of 640x480,5120,3840,internal-scale,mednafen_psx_hw,low,https://github.com/libretro/beetle-psx-libretro/blob/master/libretro_core_options.h
+PlayStation,SwanStation / DuckStation 3x internal of 320x240,960,720,internal-scale,SwanStation,low,https://github.com/libretro/swanstation/blob/master/src/libretro/libretro_core_options.h
+PlayStation,SwanStation / DuckStation 5x internal of 320x240,1600,1200,internal-scale,SwanStation,low,https://github.com/libretro/swanstation/blob/master/src/libretro/libretro_core_options.h
+PlayStation,SwanStation / DuckStation 6x internal of 320x240,1920,1440,internal-scale,SwanStation,low,https://github.com/libretro/swanstation/blob/master/src/libretro/libretro_core_options.h
+PlayStation,SwanStation / DuckStation 9x internal of 320x240,2880,2160,internal-scale,SwanStation,low,https://github.com/libretro/swanstation/blob/master/src/libretro/libretro_core_options.h
+PSP,LCD,480,272,native,hardware,high,https://github.com/hrydgard/ppsspp/blob/master/Core/Config.cpp
+PSP,PPSSPP rendering resolution 2x PSP (Android HW scaler offers 1x-5x),960,544,internal-scale,PPSSPP,high,https://github.com/hrydgard/ppsspp/blob/master/Core/Config.cpp
+PSP,PPSSPP rendering resolution 3x PSP (Android HW scaler offers 1x-5x),1440,816,internal-scale,PPSSPP,medium,https://github.com/hrydgard/ppsspp/blob/master/Core/Config.cpp
+PSP,PPSSPP rendering resolution 4x PSP (Android HW scaler offers 1x-5x),1920,1088,internal-scale,PPSSPP,medium,https://github.com/hrydgard/ppsspp/blob/master/Core/Config.cpp
+PSP,PPSSPP rendering resolution 5x PSP (Android HW scaler offers 1x-5x),2400,1360,internal-scale,PPSSPP,low,https://github.com/hrydgard/ppsspp/blob/master/Core/Config.cpp
+PSP,PPSSPP rendering resolution 6x PSP (Android HW scaler offers 1x-5x),2880,1632,internal-scale,PPSSPP,low,https://github.com/hrydgard/ppsspp/blob/master/Core/Config.cpp
+PSP,PPSSPP rendering resolution 7x PSP (Android HW scaler offers 1x-5x),3360,1904,internal-scale,PPSSPP,low,https://github.com/hrydgard/ppsspp/blob/master/Core/Config.cpp
+PSP,PPSSPP rendering resolution 8x PSP (Android HW scaler offers 1x-5x),3840,2176,internal-scale,PPSSPP,low,https://github.com/hrydgard/ppsspp/blob/master/Core/Config.cpp
+PSP,PPSSPP rendering resolution 9x PSP (Android HW scaler offers 1x-5x),4320,2448,internal-scale,PPSSPP,low,https://github.com/hrydgard/ppsspp/blob/master/Core/Config.cpp
+PSP,PPSSPP rendering resolution 10x PSP (Android HW scaler offers 1x-5x),4800,2720,internal-scale,PPSSPP,low,https://github.com/hrydgard/ppsspp/blob/master/Core/Config.cpp
+PlayStation 2,640x448,640,448,interlaced,hardware,high,https://github.com/ps2dev/gsKit/blob/master/ee/gs/src/gsInit.c
+PlayStation 2,640x512,640,512,interlaced,hardware,high,https://github.com/ps2dev/gsKit/blob/master/ee/gs/src/gsInit.c
+PlayStation 2,512x448,512,448,interlaced,hardware,medium,https://github.com/PCSX2/pcsx2/blob/master/pcsx2/GS/GSState.cpp
+PlayStation 2,512x512,512,512,interlaced,hardware,medium,https://github.com/PCSX2/pcsx2/blob/master/pcsx2/GS/GSState.cpp
+PlayStation 2,640x224,640,224,native,hardware,medium,https://github.com/PCSX2/pcsx2/blob/master/pcsx2/GS/GSState.cpp
+PlayStation 2,512x224,512,224,native,hardware,medium,https://github.com/PCSX2/pcsx2/blob/master/pcsx2/GS/GSState.cpp
+PlayStation 2,640x256,640,256,native,hardware,low,https://github.com/PCSX2/pcsx2/blob/master/pcsx2/GS/GSState.cpp
+PlayStation 2,512x256,512,256,native,hardware,low,https://github.com/PCSX2/pcsx2/blob/master/pcsx2/GS/GSState.cpp
+PlayStation 2,640x480,640,480,hires,hardware,medium,https://forum.beyond3d.com/goto/post?id=2348859
+PlayStation 2,720x480,720,480,hires,hardware,medium,https://github.com/ps2dev/gsKit/blob/master/ee/gs/src/gsInit.c
+PlayStation 2,1280x720,1280,720,hires,hardware,low,https://github.com/ps2dev/gsKit/blob/master/ee/gs/src/gsInit.c
+PlayStation 2,1920x1080,1920,1080,interlaced,hardware,low,https://github.com/ps2dev/gsKit/blob/master/ee/gs/src/gsInit.c
+PlayStation 2,704x480,704,480,native,hardware,low,unverified
+PlayStation 2,PCSX2/ARMSX2 Show Overscan (711 x 240/288 x2),711,480,border,PCSX2,low,https://github.com/PCSX2/pcsx2/blob/master/pcsx2/GS/GSState.cpp
+PlayStation 2,PCSX2/ARMSX2 Show Overscan (711 x 240/288 x2),711,576,border,PCSX2,low,https://github.com/PCSX2/pcsx2/blob/master/pcsx2/GS/GSState.cpp
+PlayStation 2,ARMSX2 upscale 0.5x of 640x448 (0.25x-8x incl. fractional steps),320,224,internal-scale,ARMSX2,low,https://github.com/ARMSX2/ARMSX2/blob/master/platforms/android/app/src/main/java/com/armsx2/ui/settings/RendererTab.kt
+PlayStation 2,ARMSX2 upscale 0.5x of 512x448 (0.25x-8x incl. fractional steps),256,224,internal-scale,ARMSX2,low,https://github.com/ARMSX2/ARMSX2/blob/master/platforms/android/app/src/main/java/com/armsx2/ui/settings/RendererTab.kt
+PlayStation 2,ARMSX2 upscale 0.75x of 640x448 (0.25x-8x incl. fractional steps),480,336,internal-scale,ARMSX2,low,https://github.com/ARMSX2/ARMSX2/blob/master/platforms/android/app/src/main/java/com/armsx2/ui/settings/RendererTab.kt
+PlayStation 2,ARMSX2 upscale 0.75x of 512x448 (0.25x-8x incl. fractional steps),384,336,internal-scale,ARMSX2,low,https://github.com/ARMSX2/ARMSX2/blob/master/platforms/android/app/src/main/java/com/armsx2/ui/settings/RendererTab.kt
+PlayStation 2,ARMSX2 upscale 1.25x of 640x448 (0.25x-8x incl. fractional steps),800,560,internal-scale,ARMSX2,low,https://github.com/ARMSX2/ARMSX2/blob/master/platforms/android/app/src/main/java/com/armsx2/ui/settings/RendererTab.kt
+PlayStation 2,ARMSX2 upscale 1.25x of 512x448 (0.25x-8x incl. fractional steps),640,560,internal-scale,ARMSX2,low,https://github.com/ARMSX2/ARMSX2/blob/master/platforms/android/app/src/main/java/com/armsx2/ui/settings/RendererTab.kt
+PlayStation 2,ARMSX2 upscale 1.5x of 640x448 (0.25x-8x incl. fractional steps),960,672,internal-scale,ARMSX2,medium,https://github.com/ARMSX2/ARMSX2/blob/master/platforms/android/app/src/main/java/com/armsx2/ui/settings/RendererTab.kt
+PlayStation 2,ARMSX2 upscale 1.5x of 512x448 (0.25x-8x incl. fractional steps),768,672,internal-scale,ARMSX2,medium,https://github.com/ARMSX2/ARMSX2/blob/master/platforms/android/app/src/main/java/com/armsx2/ui/settings/RendererTab.kt
+PlayStation 2,ARMSX2 upscale 2x of 640x448 (0.25x-8x incl. fractional steps),1280,896,internal-scale,ARMSX2,high,https://github.com/ARMSX2/ARMSX2/blob/master/platforms/android/app/src/main/java/com/armsx2/ui/settings/RendererTab.kt
+PlayStation 2,ARMSX2 upscale 2x of 512x448 (0.25x-8x incl. fractional steps),1024,896,internal-scale,ARMSX2,high,https://github.com/ARMSX2/ARMSX2/blob/master/platforms/android/app/src/main/java/com/armsx2/ui/settings/RendererTab.kt
+PlayStation 2,ARMSX2 upscale 2.5x of 640x448 (0.25x-8x incl. fractional steps),1600,1120,internal-scale,ARMSX2,low,https://github.com/ARMSX2/ARMSX2/blob/master/platforms/android/app/src/main/java/com/armsx2/ui/settings/RendererTab.kt
+PlayStation 2,ARMSX2 upscale 2.5x of 512x448 (0.25x-8x incl. fractional steps),1280,1120,internal-scale,ARMSX2,low,https://github.com/ARMSX2/ARMSX2/blob/master/platforms/android/app/src/main/java/com/armsx2/ui/settings/RendererTab.kt
+PlayStation 2,ARMSX2 upscale 3x of 640x448 (0.25x-8x incl. fractional steps),1920,1344,internal-scale,ARMSX2,medium,https://github.com/ARMSX2/ARMSX2/blob/master/platforms/android/app/src/main/java/com/armsx2/ui/settings/RendererTab.kt
+PlayStation 2,ARMSX2 upscale 3x of 512x448 (0.25x-8x incl. fractional steps),1536,1344,internal-scale,ARMSX2,medium,https://github.com/ARMSX2/ARMSX2/blob/master/platforms/android/app/src/main/java/com/armsx2/ui/settings/RendererTab.kt
+PlayStation 2,ARMSX2 upscale 4x of 640x448 (0.25x-8x incl. fractional steps),2560,1792,internal-scale,ARMSX2,low,https://github.com/ARMSX2/ARMSX2/blob/master/platforms/android/app/src/main/java/com/armsx2/ui/settings/RendererTab.kt
+PlayStation 2,ARMSX2 upscale 4x of 512x448 (0.25x-8x incl. fractional steps),2048,1792,internal-scale,ARMSX2,low,https://github.com/ARMSX2/ARMSX2/blob/master/platforms/android/app/src/main/java/com/armsx2/ui/settings/RendererTab.kt
+PlayStation 2,"ARMSX2 crop example 8 px all sides of 640x448 (per-side 0-128, step 1)",624,432,emulator-crop,ARMSX2,low,https://github.com/ARMSX2/ARMSX2/blob/master/platforms/android/app/src/main/java/com/armsx2/ui/settings/FixesTab.kt
+PS Vita,Native,960,544,native,hardware,high,https://github.com/vitasdk/vita-headers/blob/master/include/psp2common/display.h
+PS Vita,Lower framebuffer 720x408,720,408,native,hardware,medium,https://github.com/vitasdk/vita-headers/blob/master/include/psp2common/display.h
+PS Vita,Lower framebuffer 640x368,640,368,native,hardware,low,https://github.com/vitasdk/vita-headers/blob/master/include/psp2common/display.h
+PS Vita,Lower framebuffer 480x272,480,272,native,hardware,low,https://github.com/vitasdk/vita-headers/blob/master/include/psp2common/display.h
+PS Vita,"Vita3K resolution 0.5x (0.5x-8x, 0.25 steps)",480,272,internal-scale,Vita3K,low,https://github.com/Vita3K/Vita3K/blob/master/vita3k/gui-qt/src/settings_dialog.cpp
+PS Vita,"Vita3K resolution 0.75x (0.5x-8x, 0.25 steps)",720,408,internal-scale,Vita3K,low,https://github.com/Vita3K/Vita3K/blob/master/vita3k/gui-qt/src/settings_dialog.cpp
+PS Vita,"Vita3K resolution 1.25x (0.5x-8x, 0.25 steps)",1200,680,internal-scale,Vita3K,low,https://github.com/Vita3K/Vita3K/blob/master/vita3k/gui-qt/src/settings_dialog.cpp
+PS Vita,"Vita3K resolution 1.5x (0.5x-8x, 0.25 steps)",1440,816,internal-scale,Vita3K,low,https://github.com/Vita3K/Vita3K/blob/master/vita3k/gui-qt/src/settings_dialog.cpp
+PS Vita,"Vita3K resolution 2x (0.5x-8x, 0.25 steps)",1920,1088,internal-scale,Vita3K,medium,https://github.com/Vita3K/Vita3K/blob/master/vita3k/gui-qt/src/settings_dialog.cpp
+PS Vita,"Vita3K resolution 3x (0.5x-8x, 0.25 steps)",2880,1632,internal-scale,Vita3K,low,https://github.com/Vita3K/Vita3K/blob/master/vita3k/gui-qt/src/settings_dialog.cpp
+Xbox,640x480 SD,640,480,native,hardware,high,https://github.com/XboxDev/nxdk/blob/master/lib/hal/video.c
+Xbox,720x480 SD,720,480,native,hardware,medium,https://github.com/XboxDev/nxdk/blob/master/lib/hal/video.c
+Xbox,720p,1280,720,hires,hardware,low,https://github.com/XboxDev/nxdk/blob/master/lib/hal/video.c
+Xbox,1080i,1920,1080,interlaced,hardware,low,https://github.com/XboxDev/nxdk/blob/master/lib/hal/video.c
+Xbox,PAL 720x576,720,576,native,hardware,low,unverified
+Xbox,hakuX resolution scale 2x of 640x480 (1x-4x),1280,960,internal-scale,hakuX,medium,https://github.com/JDewitz/HakuX-Advanced/blob/main/android/app/src/main/java/com/rfandango/haku_x/data/AppPrefs.kt
+Xbox,hakuX resolution scale 3x of 640x480 (1x-4x),1920,1440,internal-scale,hakuX,low,https://github.com/JDewitz/HakuX-Advanced/blob/main/android/app/src/main/java/com/rfandango/haku_x/data/AppPrefs.kt
+Xbox,hakuX resolution scale 4x of 640x480 (1x-4x),2560,1920,internal-scale,hakuX,low,https://github.com/JDewitz/HakuX-Advanced/blob/main/android/app/src/main/java/com/rfandango/haku_x/data/AppPrefs.kt
+PC Engine/TurboGrafx-16/CD,5.37 MHz dot clock canvas,256,240,native,mednafen_pce_fast,high,https://github.com/libretro/beetle-pce-fast-libretro/blob/2e08e70fdb558ad865b738d48ffab5b03c4716e7/mednafen/pce_fast/vdc.c#L53
+PC Engine/TurboGrafx-16/CD,7.16 MHz dot clock canvas (320/336/344-wide games centred),352,240,native,mednafen_pce_fast,high,https://github.com/libretro/beetle-pce-fast-libretro/blob/2e08e70fdb558ad865b738d48ffab5b03c4716e7/mednafen/pce_fast/vdc.c#L837
+PC Engine/TurboGrafx-16/CD,10.74 MHz dot clock canvas,512,240,hires,mednafen_pce_fast,low,https://github.com/libretro/beetle-pce-fast-libretro/blob/2e08e70fdb558ad865b738d48ffab5b03c4716e7/mednafen/pce_fast/vdc.c#L53
+PC Engine/TurboGrafx-16/CD,"hoverscan 320 (300-352 step 2, symmetric, 7 MHz only)",320,240,crop-overscan,mednafen_pce_fast,low,https://github.com/libretro/beetle-pce-fast-libretro/blob/2e08e70fdb558ad865b738d48ffab5b03c4716e7/libretro_core_options.h#L140
+PC Engine/TurboGrafx-16/CD,hoverscan 300 (minimum),300,240,crop-overscan,mednafen_pce_fast,low,https://github.com/libretro/beetle-pce-fast-libretro/blob/2e08e70fdb558ad865b738d48ffab5b03c4716e7/libretro_core_options.h#L140
+PC Engine/TurboGrafx-16/CD,full scanline range 0-242,256,243,border,mednafen_pce_fast,low,https://github.com/libretro/beetle-pce-fast-libretro/blob/2e08e70fdb558ad865b738d48ffab5b03c4716e7/libretro.c#L42
+PC Engine/TurboGrafx-16/CD,"full scanline range 0-242, 7 MHz",352,243,border,mednafen_pce_fast,low,https://github.com/libretro/beetle-pce-fast-libretro/blob/2e08e70fdb558ad865b738d48ffab5b03c4716e7/libretro.c#L42
+PC Engine/TurboGrafx-16/CD,scanlines 8-231 (224 lines),256,224,emulator-crop,mednafen_pce_fast,low,https://github.com/libretro/beetle-pce-fast-libretro/blob/2e08e70fdb558ad865b738d48ffab5b03c4716e7/libretro_core_options.h#L179
+PC Engine/TurboGrafx-16/CD,"scanlines 8-231, 7 MHz",352,224,emulator-crop,mednafen_pce_fast,low,https://github.com/libretro/beetle-pce-fast-libretro/blob/2e08e70fdb558ad865b738d48ffab5b03c4716e7/libretro_core_options.h#L179
+PC Engine/TurboGrafx-16/CD,Active display 256x224 ((HDW+1)*8 wide),256,224,native,hardware,medium,unverified
+PC Engine/TurboGrafx-16/CD,Active display 320x224 ((HDW+1)*8 wide),320,224,native,hardware,medium,unverified
+PC Engine/TurboGrafx-16/CD,Active display 336x224 ((HDW+1)*8 wide),336,224,native,hardware,medium,unverified
+PC Engine/TurboGrafx-16/CD,Active display 320x240 ((HDW+1)*8 wide),320,240,native,hardware,medium,unverified
+PC Engine/TurboGrafx-16/CD,Active display 336x240 ((HDW+1)*8 wide),336,240,native,hardware,medium,unverified
+PC Engine/TurboGrafx-16/CD,Active display 344x240 ((HDW+1)*8 wide),344,240,native,hardware,medium,unverified
+PC Engine/TurboGrafx-16/CD,Active display 512x224 ((HDW+1)*8 wide),512,224,hires,hardware,medium,unverified
+Neo Geo (AES/MVS/CD),Full 320 width,320,224,native,hardware,high,https://en.wikipedia.org/wiki/List_of_common_resolutions
+Neo Geo (AES/MVS/CD),FBNeo 304-wide sets (540 of 708 Neo Geo sets),304,224,crop-overscan,fbneo,high,https://github.com/finalburnneo/FBNeo/blob/master/src/burn/drv/neogeo/d_neogeo.cpp
+Neo Geo (AES/MVS/CD),FBNeo 320-wide sets (168 sets),320,224,native,fbneo,medium,https://github.com/finalburnneo/FBNeo/blob/master/src/burn/drv/neogeo/d_neogeo.cpp
+Neo Geo Pocket/Color,LCD,160,152,native,mednafen_ngp,high,https://github.com/libretro/beetle-ngp-libretro/blob/a50d5ac288a81f2104ddf43195a4efdd15c72227/libretro.c#L342
+WonderSwan/Color,Landscape,224,144,native,mednafen_wswan,high,https://github.com/libretro/beetle-wswan-libretro/blob/4b01295838ea89e3f1355bbe4cb5cf98aa6108cd/libretro.c#L1480
+WonderSwan/Color,Portrait (software rotation or rotated output),144,224,native,mednafen_wswan,medium,https://github.com/libretro/beetle-wswan-libretro/blob/4b01295838ea89e3f1355bbe4cb5cf98aa6108cd/libretro.c#L1496
+Atari Lynx,LCD,160,102,native,mednafen_lynx,high,https://github.com/libretro/beetle-lynx-libretro/blob/fcdefcfb3c11d6d2e71be076a5d3df2e88ab73ed/libretro.cpp#L60
+Atari Lynx,Rotated (after frontend rotation),102,160,native,mednafen_lynx,medium,https://github.com/libretro/beetle-lynx-libretro/blob/fcdefcfb3c11d6d2e71be076a5d3df2e88ab73ed/libretro.cpp#L60
+Atari 2600,Stella NTSC layout,160,228,native,stella,high,https://github.com/stella-emu/stella/blob/efedbde54effe1858bb5c33f42ae26193287156f/src/emucore/tia/frame-manager/FrameManager.hxx#L44
+Atari 2600,Stella PAL layout,160,274,native,stella,medium,https://github.com/stella-emu/stella/blob/efedbde54effe1858bb5c33f42ae26193287156f/src/emucore/tia/frame-manager/FrameManager.hxx#L44
+Atari 2600,"Stella crop vertical 8 (0-24 step 1, symmetric)",160,212,crop-overscan,stella,low,https://github.com/stella-emu/stella/blob/efedbde54effe1858bb5c33f42ae26193287156f/src/os/libretro/libretro.cxx#L1872
+Atari 2600,Stella crop vertical 24 (max),160,180,crop-overscan,stella,low,https://github.com/stella-emu/stella/blob/efedbde54effe1858bb5c33f42ae26193287156f/src/os/libretro/libretro.cxx#L1872
+Atari 2600,Stella crop horizontal (left 8),152,228,crop-overscan,stella,low,https://github.com/stella-emu/stella/blob/efedbde54effe1858bb5c33f42ae26193287156f/src/os/libretro/libretro.cxx#L866
+Atari 2600,Stella NTSC filter,568,228,internal-scale,stella,low,https://github.com/stella-emu/stella/blob/efedbde54effe1858bb5c33f42ae26193287156f/src/common/tv_filters/AtariNTSC.hxx#L103
+Atari 2600,Stella NTSC filter + hcrop (left 32),536,228,crop-overscan,stella,low,https://github.com/stella-emu/stella/blob/efedbde54effe1858bb5c33f42ae26193287156f/src/os/libretro/libretro.cxx#L866
+Atari 2600,Stella2014 default Display.Height,160,210,native,stella2014,high,https://github.com/libretro/stella2014-libretro/blob/7d1361e407e63f29e52892655069e5fb4096e691/stella/src/emucore/Props.cxx#L270
+Atari 2600,Stella2014 PAL minimum height,160,250,native,stella2014,medium,https://github.com/libretro/stella2014-libretro/blob/7d1361e407e63f29e52892655069e5fb4096e691/stella/src/emucore/Console.cxx#L470
+Atari 2600,Stella2014 max height,160,256,native,stella2014,low,https://github.com/libretro/stella2014-libretro/blob/7d1361e407e63f29e52892655069e5fb4096e691/stella/src/emucore/Console.cxx#L470
+Atari 5200,a5200 fixed centre crop,320,224,emulator-crop,a5200,high,https://github.com/libretro/a5200/blob/40c6f2f1ad4a3145b328d5baaf010fae6c7e752b/libretro/libretro.c#L70
+Atari 7800,ProSystem NTSC lines 26-248,320,223,native,prosystem,high,https://github.com/libretro/prosystem-libretro/blob/8a88014287c7a01cd568067e5a557d0a2b2a051f/core/Region.c#L36
+Atari 7800,ProSystem PAL lines 26-297,320,272,native,prosystem,medium,https://github.com/libretro/prosystem-libretro/blob/8a88014287c7a01cd568067e5a557d0a2b2a051f/core/Region.c#L36
+Atari Jaguar,virtualjaguar NTSC PWIDTH 4 (incl. border),352,240,native,virtualjaguar,high,https://github.com/libretro/virtualjaguar-libretro/blob/master/src/tom/tom.h
+Atari Jaguar,virtualjaguar NTSC PWIDTH 2,704,240,hires,virtualjaguar,low,https://github.com/libretro/virtualjaguar-libretro/blob/master/src/tom/tom.h
+Atari Jaguar,virtualjaguar PAL,345,256,native,virtualjaguar,low,https://github.com/libretro/virtualjaguar-libretro/blob/master/src/tom/tom.c
+Atari Jaguar,older virtualjaguar width,326,240,native,virtualjaguar,medium,https://github.com/libretro/virtualjaguar-libretro/blob/master/src/tom/tom.h
+Atari Jaguar,virtualjaguar 2x internal,704,480,internal-scale,virtualjaguar,low,https://github.com/libretro/virtualjaguar-libretro/blob/master/libretro_core_options.h
+Atari Jaguar,Game-programmed 320x240,320,240,native,hardware,medium,unverified
+3DO,Opera NTSC (default),320,240,native,opera,high,https://github.com/libretro/opera-libretro/blob/973f5dd1b9a85b9631c837c3de91bfac976487c7/libopera/opera_region.c#L6
+3DO,Opera PAL1,320,288,native,opera,low,https://github.com/libretro/opera-libretro/blob/973f5dd1b9a85b9631c837c3de91bfac976487c7/libopera/opera_region.c#L6
+3DO,Opera PAL2,384,288,native,opera,low,https://github.com/libretro/opera-libretro/blob/973f5dd1b9a85b9631c837c3de91bfac976487c7/libopera/opera_region.c#L6
+3DO,Opera high resolution NTSC,640,480,internal-scale,opera,low,https://github.com/libretro/opera-libretro/blob/973f5dd1b9a85b9631c837c3de91bfac976487c7/opera_lr_opts.c#L653
+3DO,Opera high resolution PAL1,640,576,internal-scale,opera,low,https://github.com/libretro/opera-libretro/blob/973f5dd1b9a85b9631c837c3de91bfac976487c7/opera_lr_opts.c#L653
+3DO,Opera high resolution PAL2,768,576,internal-scale,opera,low,https://github.com/libretro/opera-libretro/blob/973f5dd1b9a85b9631c837c3de91bfac976487c7/opera_lr_opts.c#L653
+ColecoVision,TMS9918A active (gearcoleco default),256,192,native,gearcoleco,high,https://github.com/drhelius/Gearcoleco/blob/c6412a616329fbf01cc5229d7f88db0a04993bb6/src/definitions.h#L110
+ColecoVision,overscan Top+Bottom NTSC,256,240,border,gearcoleco,low,https://github.com/drhelius/Gearcoleco/blob/c6412a616329fbf01cc5229d7f88db0a04993bb6/src/GearcolecoCore.cpp#L660
+ColecoVision,overscan Top+Bottom PAL,256,288,border,gearcoleco,low,https://github.com/drhelius/Gearcoleco/blob/c6412a616329fbf01cc5229d7f88db0a04993bb6/src/GearcolecoCore.cpp#L660
+ColecoVision,overscan Full 284 NTSC,284,240,border,gearcoleco,low,https://github.com/drhelius/Gearcoleco/blob/c6412a616329fbf01cc5229d7f88db0a04993bb6/src/GearcolecoCore.cpp#L660
+ColecoVision,overscan Full 284 PAL,284,288,border,gearcoleco,low,https://github.com/drhelius/Gearcoleco/blob/c6412a616329fbf01cc5229d7f88db0a04993bb6/src/GearcolecoCore.cpp#L660
+ColecoVision,overscan Full 320 NTSC,320,240,border,gearcoleco,low,https://github.com/drhelius/Gearcoleco/blob/c6412a616329fbf01cc5229d7f88db0a04993bb6/src/GearcolecoCore.cpp#L660
+ColecoVision,overscan Full 320 PAL,320,288,border,gearcoleco,low,https://github.com/drhelius/Gearcoleco/blob/c6412a616329fbf01cc5229d7f88db0a04993bb6/src/GearcolecoCore.cpp#L660
+ColecoVision,F18A 30-row mode,256,240,hires,gearcoleco,low,https://github.com/drhelius/Gearcoleco/blob/c6412a616329fbf01cc5229d7f88db0a04993bb6/src/F18A_enhancements.cpp#L472
+ColecoVision,F18A 80-column text,480,192,hires,gearcoleco,low,https://github.com/drhelius/Gearcoleco/blob/c6412a616329fbf01cc5229d7f88db0a04993bb6/src/F18A_enhancements.cpp#L472
+ColecoVision,F18A 512 wide,512,192,hires,gearcoleco,low,https://github.com/drhelius/Gearcoleco/blob/c6412a616329fbf01cc5229d7f88db0a04993bb6/src/F18A_enhancements.cpp#L472
+Intellivision,STIC visible,159,96,native,hardware,high,https://github.com/libretro/FreeIntv/blob/master/src/stic.c
+Intellivision,FreeIntv frame incl. border (2x2 pixels),352,224,border,FreeIntv,high,https://github.com/libretro/FreeIntv/blob/master/src/libretro.c
+MSX/MSX2,MSX1 256x192,256,192,native,hardware,high,https://github.com/libretro/blueMSX-libretro/blob/75de53a3c851e1e951f09add6b59314cdf06b46b/Src/VideoChips/Common.h#L30
+MSX/MSX2,MSX2 256x212,256,212,native,hardware,medium,https://github.com/libretro/blueMSX-libretro/blob/75de53a3c851e1e951f09add6b59314cdf06b46b/Src/VideoChips/Common.h#L30
+MSX/MSX2,MSX2 512x212,512,212,hires,hardware,low,https://en.wikipedia.org/wiki/List_of_common_resolutions
+MSX/MSX2,MSX2 512x424 interlaced,512,424,interlaced,hardware,low,unverified
+MSX/MSX2,blueMSX default (border shown),272,240,border,bluemsx,high,https://github.com/libretro/blueMSX-libretro/blob/75de53a3c851e1e951f09add6b59314cdf06b46b/libretro.c#L1806
+MSX/MSX2,blueMSX 512-wide modes with border,544,240,border,bluemsx,medium,https://github.com/libretro/blueMSX-libretro/blob/75de53a3c851e1e951f09add6b59314cdf06b46b/libretro.c#L1806
+MSX/MSX2,blueMSX crop overscan (MSX1),256,192,crop-overscan,bluemsx,low,https://github.com/libretro/blueMSX-libretro/blob/75de53a3c851e1e951f09add6b59314cdf06b46b/libretro.c#L1806
+MSX/MSX2,blueMSX crop overscan MSX2,256,212,crop-overscan,bluemsx,low,https://github.com/libretro/blueMSX-libretro/blob/75de53a3c851e1e951f09add6b59314cdf06b46b/libretro.c#L1806
+MSX/MSX2,"blueMSX crop, 512-wide modes",528,212,crop-overscan,bluemsx,low,https://github.com/libretro/blueMSX-libretro/blob/75de53a3c851e1e951f09add6b59314cdf06b46b/libretro.c#L1806
+PICO-8,fake08 1x,128,128,native,fake08,high,https://github.com/jtothebell/fake-08/blob/814991a2571ad3970e386cef48f3b148aa1c27b9/platform/libretro/libretro.cpp#L471
+PICO-8,fake08 2x video scale,256,256,internal-scale,fake08,low,https://github.com/jtothebell/fake-08/blob/814991a2571ad3970e386cef48f3b148aa1c27b9/platform/libretro/libretro.cpp#L471
+PICO-8,fake08 crop 8 all sides (0-16 step 4 per side),112,112,emulator-crop,fake08,low,https://github.com/jtothebell/fake-08/blob/814991a2571ad3970e386cef48f3b148aa1c27b9/platform/libretro/libretro_core_options.h#L64
+ScummVM/DOS,SCUMM / VGA mode 13h,320,200,native,hardware,high,https://github.com/scummvm/scummvm/blob/master/engines/scumm/scumm.cpp
+ScummVM/DOS,FM-TOWNS / Mode X,320,240,native,hardware,medium,https://github.com/scummvm/scummvm/blob/master/engines/scumm/scumm.cpp
+ScummVM/DOS,COMI / HE 7.1+ / VGA 640x480,640,480,hires,hardware,medium,https://github.com/scummvm/scummvm/blob/master/engines/scumm/scumm.cpp
+ScummVM/DOS,Rebel Assault 2 / CGA-EGA render x2,640,400,hires,hardware,low,https://github.com/scummvm/scummvm/blob/master/engines/scumm/scumm.cpp
+ScummVM/DOS,NES SCUMM,256,240,native,hardware,low,https://github.com/scummvm/scummvm/blob/master/engines/scumm/scumm.cpp
+ScummVM/DOS,EGA 640x350,640,350,hires,hardware,medium,https://en.wikipedia.org/wiki/Video_Graphics_Array
+ScummVM/DOS,CGA/EGA 640x200,640,200,hires,hardware,low,https://en.wikipedia.org/wiki/Video_Graphics_Array
+ScummVM/DOS,VGA 320x400,320,400,native,hardware,low,https://en.wikipedia.org/wiki/Video_Graphics_Array
+ScummVM/DOS,VGA 360x480,360,480,native,hardware,low,https://en.wikipedia.org/wiki/Video_Graphics_Array
+ScummVM/DOS,80x25 text 9x16,720,400,native,hardware,medium,https://en.wikipedia.org/wiki/Video_Graphics_Array
+ScummVM/DOS,Hercules 720x348,720,348,hires,hardware,low,https://github.com/scummvm/scummvm/blob/master/backends/graphics/opengl/opengl-graphics.cpp
+ScummVM/DOS,Hercules 720x350,720,350,hires,hardware,low,https://github.com/scummvm/scummvm/blob/master/backends/graphics/opengl/opengl-graphics.cpp
+ScummVM/DOS,DOSBox Pure overscan border Small on 320x200,324,204,border,DOSBox Pure,low,https://github.com/libretro/dosbox-pure/blob/main/dosbox_pure_libretro.cpp
+Arcade,"Horizontal, 399 games in MAME listxml tally",256,224,arcade,MAME/FBNeo,high,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Horizontal, 391 games in MAME listxml tally",320,224,arcade,MAME/FBNeo,high,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Horizontal, 302 games in MAME listxml tally",384,224,arcade,MAME/FBNeo,high,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Horizontal, 248 games in MAME listxml tally",320,240,arcade,MAME/FBNeo,high,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Horizontal, 197 games in MAME listxml tally",256,240,arcade,MAME/FBNeo,high,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Horizontal, 186 games in MAME listxml tally",288,224,arcade,MAME/FBNeo,high,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Horizontal, 146 games in MAME listxml tally",304,224,arcade,MAME/FBNeo,high,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Horizontal, 132 games in MAME listxml tally",336,240,arcade,MAME/FBNeo,high,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Horizontal, 64 games in MAME listxml tally",384,240,arcade,MAME/FBNeo,medium,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Horizontal, 57 games in MAME listxml tally",512,240,arcade,MAME/FBNeo,medium,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Horizontal, 53 games in MAME listxml tally",320,232,arcade,MAME/FBNeo,medium,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Horizontal, 53 games in MAME listxml tally",256,480,arcade,MAME/FBNeo,medium,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Horizontal, 53 games in MAME listxml tally",256,256,arcade,MAME/FBNeo,medium,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Horizontal, 47 games in MAME listxml tally",704,480,arcade,MAME/FBNeo,medium,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Horizontal, 43 games in MAME listxml tally",384,256,arcade,MAME/FBNeo,medium,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Horizontal, 41 games in MAME listxml tally",480,480,arcade,MAME/FBNeo,medium,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Horizontal, 41 games in MAME listxml tally",240,224,arcade,MAME/FBNeo,medium,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Horizontal, 40 games in MAME listxml tally",640,240,arcade,MAME/FBNeo,medium,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Horizontal, 33 games in MAME listxml tally",512,224,arcade,MAME/FBNeo,medium,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Horizontal, 33 games in MAME listxml tally",400,254,arcade,MAME/FBNeo,medium,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Horizontal, 30 games in MAME listxml tally",512,480,arcade,MAME/FBNeo,medium,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Horizontal, 27 games in MAME listxml tally",352,240,arcade,MAME/FBNeo,low,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Horizontal, 27 games in MAME listxml tally",320,416,arcade,MAME/FBNeo,low,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Horizontal, 26 games in MAME listxml tally",256,192,arcade,MAME/FBNeo,low,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Horizontal, 25 games in MAME listxml tally",640,480,arcade,MAME/FBNeo,low,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Horizontal, 24 games in MAME listxml tally",512,384,arcade,MAME/FBNeo,low,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Horizontal, 23 games in MAME listxml tally",292,240,arcade,MAME/FBNeo,low,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Horizontal, 22 games in MAME listxml tally",512,400,arcade,MAME/FBNeo,low,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Horizontal, 20 games in MAME listxml tally",248,256,arcade,MAME/FBNeo,low,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Horizontal, 18 games in MAME listxml tally",512,288,arcade,MAME/FBNeo,low,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Horizontal, 18 games in MAME listxml tally",240,240,arcade,MAME/FBNeo,low,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Horizontal, 17 games in MAME listxml tally",638,240,arcade,MAME/FBNeo,low,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Horizontal, 16 games in MAME listxml tally",512,256,arcade,MAME/FBNeo,low,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Horizontal, 15 games in MAME listxml tally",448,224,arcade,MAME/FBNeo,low,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Horizontal, 13 games in MAME listxml tally",496,384,arcade,MAME/FBNeo,low,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Horizontal, 12 games in MAME listxml tally",432,224,arcade,MAME/FBNeo,low,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Horizontal, 12 games in MAME listxml tally",256,232,arcade,MAME/FBNeo,low,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Horizontal, 11 games in MAME listxml tally",508,384,arcade,MAME/FBNeo,low,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Horizontal, 11 games in MAME listxml tally",500,384,arcade,MAME/FBNeo,low,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Horizontal, 11 games in MAME listxml tally",240,192,arcade,MAME/FBNeo,low,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Horizontal, 10 games in MAME listxml tally",384,255,arcade,MAME/FBNeo,low,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Vertical (as listed, WxH after rotation), 540 games",224,256,arcade,MAME/FBNeo,high,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Vertical (as listed, WxH after rotation), 175 games",224,288,arcade,MAME/FBNeo,high,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Vertical (as listed, WxH after rotation), 106 games",240,256,arcade,MAME/FBNeo,high,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Vertical (as listed, WxH after rotation), 86 games",240,320,arcade,MAME/FBNeo,medium,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Vertical (as listed, WxH after rotation), 74 games",224,240,arcade,MAME/FBNeo,medium,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Vertical (as listed, WxH after rotation), 64 games",224,320,arcade,MAME/FBNeo,medium,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Vertical (as listed, WxH after rotation), 60 games",240,240,arcade,MAME/FBNeo,medium,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Vertical (as listed, WxH after rotation), 47 games",224,384,arcade,MAME/FBNeo,medium,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Vertical (as listed, WxH after rotation), 36 games",240,384,arcade,MAME/FBNeo,medium,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Vertical (as listed, WxH after rotation), 24 games",248,256,arcade,MAME/FBNeo,low,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Vertical (as listed, WxH after rotation), 19 games",192,240,arcade,MAME/FBNeo,low,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Vertical (as listed, WxH after rotation), 18 games",192,256,arcade,MAME/FBNeo,low,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Vertical (as listed, WxH after rotation), 16 games",256,256,arcade,MAME/FBNeo,low,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Vertical (as listed, WxH after rotation), 16 games",208,248,arcade,MAME/FBNeo,low,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Vertical (as listed, WxH after rotation), 15 games",384,512,arcade,MAME/FBNeo,low,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Vertical (as listed, WxH after rotation), 13 games",224,272,arcade,MAME/FBNeo,low,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Vertical (as listed, WxH after rotation), 12 games",224,280,arcade,MAME/FBNeo,low,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,"Vertical (as listed, WxH after rotation), 10 games",216,288,arcade,MAME/FBNeo,low,https://pcbjunkie.net/index.php/2021/01/22/arcade-game-resolutions/
+Arcade,Namco System 12,512,480,arcade,MAME/FBNeo,low,https://en.wikipedia.org/wiki/List_of_common_resolutions
+Arcade,Sega Model 1/2,496,384,arcade,MAME/FBNeo,low,https://en.wikipedia.org/wiki/List_of_common_resolutions
+Arcade,IGS PGM,448,224,arcade,MAME/FBNeo,low,https://en.wikipedia.org/wiki/List_of_common_resolutions
