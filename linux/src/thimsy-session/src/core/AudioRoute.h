@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Thimsy OS contributors
 //
-// External Display > Audio Output (FEATURE-GAPS D-8; DECISIONS.md W37-docs-3, W38-audio): the sound
-// card Nano gets as ALSA_CARD, and so every game Nano starts (they inherit Nano's environment).
-// Pure: the session reads the key, device.json and the connectors, and passes them in.
+// External Display > Audio Output (FEATURE-GAPS D-8; DECISIONS.md W37-docs-3, W38-audio,
+// CU-AUDIO-ROUTE): the sound card the session chooses. Session.cpp gives it to Nano as ALSA_CARD at
+// each Nano start; the AudioCard module (modules/AudioCard.h) publishes it as sys.thimsy.audio.card
+// on every change and gives it to each game as ALSA_CARD. Pure: the callers read the key,
+// device.json and the connectors, and pass them in.
 //
 //   persist.gammaos.display.audio
 //     "speakers"                    the built-in card;
@@ -25,6 +27,8 @@
 
 #include <string>
 #include <string_view>
+
+#include "thimsy/json.h"
 
 namespace thimsy {
 namespace session {
@@ -75,6 +79,43 @@ bool connectorConnected(std::string_view status);
 // The id the kernel makes of a card name, as D20sound's alsa_id: its letters and digits only, at
 // most 15 ("rk817_ext" is "rk817ext").
 std::string alsaCardId(std::string_view name);
+
+// device.json's audio cards (audio.card_index, audio.hdmi_card_index, audio.hdmi_card), as
+// Session.cpp reads them.
+AudioCards audioCardsFromDevice(const json::Value& device);
+
+// ---- Following the card (AUDIO-ROUTE; DECISIONS.md CU-AUDIO-ROUTE) ------------------------------
+
+// The card the session chose ("0" to "7"), written by the AudioCard module on every change. Nano's
+// AudioAlsa and the routing PCM (libthimsy-audioroute) read it.
+constexpr const char kKeyAudioCard[] = "sys.thimsy.audio.card";
+// How a running program follows a change of card: "live" (unset: the default) or "launch".
+constexpr const char kKeyAudioRouteMode[] = "persist.thimsy.audio.route";
+// The environment variable /etc/alsa/conf.d/20-route.conf reads to pick "default"'s end:
+// "live" (the routing PCM) or "launch" (the card's dmix, chosen when the stream opens).
+constexpr const char kEnvAudioRoute[] = "THIMSY_AUDIO_ROUTE";
+// 20-route.conf gives cards 0 to 7 a dmix ipc_key each (thimsy.dmix_ipc_key.<N>).
+constexpr int kMaxRouteCard = 7;
+// The routing PCM's alsa-lib plugin, which each alsa-lib looks for in its own plugin directory.
+// The aarch64 one is libthimsy-audioroute's install path. The armhf one is a guess until the 32-bit
+// userland builds a copy (TODO.md, AUDIO-ROUTE): an armhf game gets "launch" while it is missing.
+constexpr const char kRoutePlugin64[] = "/usr/lib/alsa-lib/libasound_module_pcm_thimsy_route.so";
+constexpr const char kRoutePlugin32[] = "/usr/lib32/alsa-lib/libasound_module_pcm_thimsy_route.so";
+
+enum class RouteMode { Live, Launch };
+
+// persist.thimsy.audio.route's value, trimmed as trimLikeJava: "launch" is Launch, anything else
+// (unset included) is Live.
+RouteMode routeModeFrom(std::string_view value);
+// "live" or "launch": the value of THIMSY_AUDIO_ROUTE.
+const char* routeModeName(RouteMode mode);
+// The mode a program gets: the one asked for, but Launch when the routing plugin for the program's
+// ABI is not on the image (20-route.conf's live end would then fail to open).
+RouteMode effectiveRouteMode(RouteMode wanted, bool pluginPresent);
+// The routing plugin's path for a game's ABI ("armhf" or anything else, which is aarch64).
+const char* routePluginFor(std::string_view abi);
+// A card 20-route.conf serves: one digit, "0" to "7".
+bool routableCard(std::string_view card);
 
 }  // namespace session
 }  // namespace thimsy

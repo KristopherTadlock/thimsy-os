@@ -57,6 +57,33 @@ bool connectorConnected(std::string_view status) {
     return status == "connected";
 }
 
+AudioCards audioCardsFromDevice(const json::Value& device) {
+    AudioCards c;
+    const json::Value& a = device["audio"];
+    if (a["card_index"].isInt()) c.builtin = std::to_string(a["card_index"].asInt());
+    if (a["hdmi_card_index"].isInt() && a["hdmi_card_index"].asInt() >= 0) {
+        c.hdmi = std::to_string(a["hdmi_card_index"].asInt());
+    }
+    c.hdmiName = a["hdmi_card"].asString("");
+    return c;
+}
+
+RouteMode routeModeFrom(std::string_view value) {
+    return trimLikeJava(value) == "launch" ? RouteMode::Launch : RouteMode::Live;
+}
+
+const char* routeModeName(RouteMode mode) { return mode == RouteMode::Launch ? "launch" : "live"; }
+
+RouteMode effectiveRouteMode(RouteMode wanted, bool pluginPresent) {
+    return pluginPresent ? wanted : RouteMode::Launch;
+}
+
+const char* routePluginFor(std::string_view abi) { return abi == "armhf" ? kRoutePlugin32 : kRoutePlugin64; }
+
+bool routableCard(std::string_view card) {
+    return card.size() == 1 && card[0] >= '0' && card[0] <= static_cast<char>('0' + kMaxRouteCard);
+}
+
 std::string alsaCardId(std::string_view name) {
     std::string id;
     for (char c : name) {
