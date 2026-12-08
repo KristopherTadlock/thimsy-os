@@ -1072,6 +1072,19 @@ The catch-up plan's wave 1 package REG-BUILD (DECISIONS.md CU-REG-BUILD-1 to 11)
 - [ ] Phase 0, `ro.thimsy.kernel`: `thimsy-prop get ro.thimsy.kernel` equals `uname -r` on each family.
 - [ ] Release builds: `linux/build.sh` with `THIMSY_RELEASE` ("test 48") and a tag; System Information then shows "Thimsy <tag version> test 48" and "Commit <7 hex>" as on Android (PARITY.md section 3).
 
+### Catch-up HTTP-SEAM: the Http and FileOps seams (2026-12-08): written, uncompiled
+
+Audit step 4's fetches and folder work as seams (`nano/platform/seams/Http.h`, `FileOps.h`; IMPLEMENTATION.md B.10; DECISIONS.md CU-HTTP-SEAM-1 to 10). Android runs the same curl and `gammaos-net` commands and the same folder programs; Linux uses libcurl and system calls; the host fakes them on loopback. Nothing calls them yet.
+
+- [x] Seam headers, firmware, Linux and host files, written, uncompiled. FEATURE-GAPS E-6, M-4, Y-4 (Y-4c) and N-6 (the proxy) have their seam halves.
+- [x] Tests written: `platform/linux/tests/http_test.cpp` and `fileops_test.cpp` (`tests/mk.d/http.mk`), `nano/test/host/headless/tests/fake_http_test.cpp`, the loopback server `nano/test/host/fixtures/http/mini_server.h`, and the E2E fixture server `http_fixture.py` with `test_http_fixture.py` (run on Windows: 8 passed, the TLS case included).
+- [ ] Build check (OA-36), once builds are allowed: `make -f nano/platform/linux/tests/platform.mk check` (new `http_test`, linked with `-lcurl` through `mk.d/http.mk`'s target variable, and `fileops_test`); `make -C nano/test/host check-headless-0` (new `fake_http_test`; two lines added to the host Makefile); the host program (`[host]` gains `Http.cpp` and `FileOps.cpp`, already linked with `-lcurl`); the Linux image (`nano_platform_linux` gains them; `nano_core` already brings libcurl). `HttpCurl.h` uses `CURLOPT_PROTOCOLS_STR` (libcurl 7.85 or later), as the scraper already does.
+- [ ] Android build window (android-surface, flagged for cherry-pick to nano-144 after the AOSP job): Soong compiles `platform/firmware/Http.cpp` and `FileOps.cpp` through `Android.bp`'s glob (17 firmware files instead of 15). Nothing calls them yet, so the image behaves as before. When wave 3 moves the callers, check on the Cube: the theme list and an install, an IPTV list and a channel, a radio list and an Icecast station, and setup's time-zone lookup, each as before; `esde_dl.log` still gets the helpers' output.
+- [ ] Phase 0 on a unit: `/etc/ssl/certs/ca-certificates.crt` is there and an HTTPS fetch verifies (the theme list from the ES-DE menu once ESDE-THEMES lands, or `http_test` run on the unit); with `persist.thimsy.net.proxy` set to a proxy on the LAN, the fetch goes through it.
+- [ ] Wave 3: ESDE-THEMES, MEDIA-APPS and SETUP-PACKINS move their call sites onto the seams; the scenario runner (`tests/e2e/nano_scenario.py`) starts `http_fixture.py` for a scenario that fetches and passes its origin to nano-headless as `THIMSY_HTTP_FIXTURE` (with the jail's files under its `--root`).
+- [ ] Hook `nano/test/host/fixtures/http/test_http_fixture.py` into a suite (`tests/run.sh nano` discovers only `tools/nano-tree/tests`); until then run it by hand: `py -3.12 -B -m unittest discover -s nano/test/host/fixtures/http -p "test_*.py"`.
+- [ ] Android: the Wi-Fi proxy for curl's fetches (PARITY PA-87, CU-HTTP-SEAM-5). Today only `gammaos-net` follows it; pass `-x` from the network's proxy to the firmware's curl if the owner wants both builds alike. An Android change; not in the catch-up plan.
+
 ### Non-root Nano on Linux and Android (nonroot_nano_plan.md): not started (follows OA-14, 2026-11-26)
 - **Goal:** Nano runs below root on both builds, with privileged work behind the platform layer (OA-4): `thimsy-session` on Linux; init services, NanoNetBridge and a small root helper on Android.
 - **Today:** Nano is root on both.
