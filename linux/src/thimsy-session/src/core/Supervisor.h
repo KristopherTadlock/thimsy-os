@@ -31,6 +31,16 @@
 //   quit      the game's group gets SIGCONT (it may be stopped) and SIGTERM, then SIGKILL after
 //             quitKillMs.
 //   shutdown  after poweroff or reboot is asked for, nothing is started again.
+//   launch    a launch the session starts itself (SESSION-LAUNCH; overlay.md 4.4; the Launch module).
+//             Nano writes /run/thimsy/launch.json and the request "launch", then exits. The request
+//             marks a launch pending (launchRequested); when Nano then exits, whatever its status,
+//             Nano is held instead of started again and BeginLaunch tells the session that the card
+//             is free, so the module starts the stage. If Nano has already gone when the request
+//             is read, BeginLaunch comes at once. Nano is started again when the module says the
+//             launch has ended (launchEnded), subject to the launch-loop hold-back as after a game
+//             Nano left running. A pending launch is dropped (cancelLaunch, or Nano leaving a game
+//             of its own, a restart-nano, a shutdown) and Nano then restarts as it would have.
+//             restart-nano while a launch runs is ignored: the launch's game holds the card.
 #pragma once
 
 #include <vector>
@@ -58,6 +68,7 @@ enum class SupKind {
     RunDeferred,
     SignalGroup,  // pgid, sig
     WatchGame,    // pid: tell gameExited() when it ends
+    BeginLaunch,  // Nano has gone and is held: the pending launch may start (launchEnded() ends it)
 };
 
 struct SupAction {
@@ -95,6 +106,17 @@ class Supervisor {
     std::vector<SupAction> restartNano(Ms now);  // Nano is stopped and started again at once
     void shutdown();
 
+    // A launch request arrived (above). Nothing happens when shutting down, or when a launch is
+    // already pending or running, or Nano left a game of its own running (the session refuses
+    // those first). BeginLaunch at once when Nano has already gone, else when it exits.
+    std::vector<SupAction> launchRequested(Ms now);
+    // The pending launch will not start (refused, timed out): Nano's exit is handled as before.
+    void cancelLaunch();
+    // The launch BeginLaunch started is over: Nano is started again, as after a game ends.
+    std::vector<SupAction> launchEnded(Ms now);
+    bool launchPending() const { return launchPending_; }
+    bool launchActive() const { return launchActive_; }
+
     std::vector<SupAction> onTick(Ms now);
     Ms nextDeadline() const;
 
@@ -121,11 +143,17 @@ class Supervisor {
     // A launch cycle of Nano's ended at `now` with no game running: the delay before Nano starts
     // again (0, or the back-off once quick cycles repeat).
     Ms launchCycleDelay(Ms now);
+    // Holds Nano for the pending launch.
+    std::vector<SupAction> beginLaunch();
+    // The game Nano waited for (its own, or the session's launch) has ended: Nano is started again.
+    std::vector<SupAction> endWait(Ms now);
 
     SupervisorConfig config_;
     Restartable nano_;
     bool nanoStarting_ = false;
     bool waitingForGame_ = false;
+    bool launchPending_ = false;   // a launch request waits for Nano's exit
+    bool launchActive_ = false;    // Nano is held for a launch the session started (BeginLaunch)
     bool restartRequested_ = false;
     int quickLaunches_ = 0;  // quick launch cycles in a row
     Ms nanoShownAt_ = kNever;  // the running Nano's first frame (kNever: none yet)

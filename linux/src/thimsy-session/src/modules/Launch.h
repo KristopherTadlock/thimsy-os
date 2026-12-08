@@ -1,0 +1,214 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Thimsy OS contributors
+//
+// The Launch module: the session's half of O1 (docs/linux/overlay.md 4.1, 4.2, 4.4, 8 and 11;
+// SESSION-LAUNCH; linux/docs/session.md, "Launches"). Every game starts here, not in Nano:
+//
+//   1. Home Nano writes /run/thimsy/launch.json and the request "<seq>:launch", then exits (REV4-1).
+//      The module reads and checks the file at once (the definition exists; a port only if its
+//      definition says so, OA-45; no port and no user definition in safe mode), and asks the
+//      session to hold Nano (core/Supervisor.h, "launch").
+//   2. Once Nano has gone (the card is closed, master is free), the module makes
+//      /sys/fs/cgroup/thimsy/launch-<n>/{stage,game} (io/Cgroup.h) and writes
+//      sys.thimsy.game.definition. With thimsy-stage installed (/usr/share/thimsy/features/stage
+//      and the program), it starts the stage in launch-<n>/stage, as the user Nano runs as, without
+//      uinput, with RLIMIT_RTPRIO 2 and the launch channel (a SOCK_SEQPACKET socketpair) as fd 3,
+//      and writes sys.thimsy.stage.pid. The request is answered "ok" here.
+//   3. The stage sends "spawn" on the channel; the module forks the game into launch-<n>/game, in
+//      its own session (setsid), with uinput only for a port, RLIMIT_RTPRIO 0, the stdio the stage
+//      passed, and the game environment (launch.json's env, then the session's: the GPU pack's and
+//      every module's contribution, this module's overlay.md 4.2 variables among them). It writes
+//      sys.thimsy.game.pid and answers "spawned <pid>" with the game's pidfd; at the game's exit it
+//      sends "exited <pid> code|signal <n>".
+//   4. A sleep asks the stage for "freeze sleep" (a sleep step before the game's SIGSTOP) and
+//      "thaw sleep" (after the wake), each with a 500 ms wait for the answer; without one the
+//      module freezes or thaws the game's cgroup itself, and a stage that answered neither is
+//      taken as hung: the launch is ended (overlay.md 8, guard 4).
+//   5. When the stage exits (or, with no stage, the game), the module writes cgroup.kill on the
+//      launch, waits for the cgroup to empty (the game's DRM fd closes with it), removes the
+//      cgroups, clears the keys and lets Nano come back.
+//
+// Without thimsy-stage the module forks the game itself (step 3 with no stage: /dev/null and the
+// game log for its stdio, no overlay socket) and freezes its cgroup itself at a sleep: the old
+// direct path, for images built without the stage. Nano's own fork (LAUNCH-NANO's test switch: it
+// writes sys.thimsy.game.pid itself) still works through the supervisor's WatchGame.
+//
+// MIT, like the rest of the session (I5): the definition's kind and the launch.json fields are read
+// as data; no Nano code is used.
+#pragma once
+
+#include <sys/types.h>
+
+#include <functional>
+#include <map>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "core/Module.h"
+#include "thimsy/json.h"
+
+namespace thimsy {
+namespace session {
+
+std::unique_ptr<Module> makeLaunchModule();
+
+namespace launch {
+
+// ---- Paths and keys ----------------------------------------------------------------------------
+
+constexpr const char* kLaunchJson = "/run/thimsy/launch.json";
+constexpr const char* kStageBin = "/usr/bin/thimsy-stage";
+// STAGE-CORE's package installs it with the program (Cap::Stage's marker).
+constexpr const char* kStageMarker = "/usr/share/thimsy/features/stage";
+// Emulator definitions (per_device_config_plan.md 2.8, proposed paths; EMU-DEFS installs them).
+// A user definition with a shipped id replaces it (user_emulators_plan.md 4), so it is read first.
+constexpr const char* kUserDefinitions = "/storage/.config/thimsy/emulators";
+constexpr const char* kShippedDefinitions = "/usr/share/thimsy/emulators";
+constexpr const char* kGroupFile = "/etc/group";
+constexpr const char* kCgroupMount = "/sys/fs/cgroup";
+constexpr const char* kOverlaySock = "/run/thimsy/overlay.sock";
+// The plane hook (libthimsy-plane) and Thimsy's SDL2, for LD_PRELOAD (overlay.md 4.2, 3.3). The
+// 32-bit copies: TODO(PLANE-MENU, SDL-PATCH) the armhf packages fix their install paths; these are
+// the expected multilib places. Each is added only when the file is there.
+constexpr const char* kHookLib = "/usr/lib/thimsy/libthimsy-plane.so";
+constexpr const char* kHookLib32 = "/usr/lib32/thimsy/libthimsy-plane.so";
+constexpr const char* kSdlLib = "/usr/lib/libSDL2-2.0.so.0";
+constexpr const char* kSdlLib32 = "/usr/lib32/libSDL2-2.0.so.0";
+constexpr const char* kStageLog = "/run/thimsy/log/stage.log";
+constexpr const char* kGameLog = "/run/thimsy/log/game.log";
+
+constexpr const char* kKeyStagePid = "sys.thimsy.stage.pid";
+constexpr const char* kKeyGamePid = "sys.thimsy.game.pid";
+// The running definition's id, for padd's per-emulator action sets (PADD-ACTIONS) and the overlay.
+constexpr const char* kKeyGameDefinition = "sys.thimsy.game.definition";
+constexpr const char* kKeySafeMode = "sys.thimsy.safe_mode";
+
+// ---- Users, limits and times -------------------------------------------------------------------
+
+// OA-27's switch: the stage and the game run as the user Nano runs as. Today that is root
+// (Session.cpp's kNanoRunsAsNano is false: there is no nano user in users.table, and FAT drives are
+// mounted root-owned, so a nano game could not write its saves). Turned on together with
+// kNanoRunsAsNano; the groups below then apply, and the launch's game cgroup is delegated to nano.
+constexpr bool kRunAsNano = false;
+constexpr uid_t kNanoUid = 1000;
+constexpr gid_t kNanoGid = 1000;
+constexpr int kStageRtprio = 2;   // the overlay's SCHED_FIFO 2 (overlay.md 4.1, decision 12)
+constexpr int kGameRtprio = 0;
+
+constexpr int kFreezeRank = 150;   // before the game's SIGSTOP (sleeprank::kStopGame, 200)
+constexpr int kThawRank = 250;     // after the backlight, before the game's SIGCONT (300)
+constexpr int kNanoExitWaitMs = 5000;    // Nano exits right after its request
+constexpr int kSpawnWaitMs = 15000;      // the stage asks for its game soon after it starts
+constexpr int kSleepAnswerMs = 500;      // overlay.md 6: the stage's answer to freeze or thaw
+constexpr int kReapPollMs = 100;         // while a launch's processes die
+constexpr int kReapSlowPollMs = 1000;    // after kReapWarnMs
+constexpr int kReapWarnMs = 10000;       // overlay.md 8: an unkillable game
+constexpr int kLeftoverWaitMs = 800;     // at start: a leftover launch's processes die (start stays < 1 s)
+
+// ---- launch.json -------------------------------------------------------------------------------
+
+// /run/thimsy/launch.json (linux/docs/session.md, "Launches", is the contract; LAUNCH-NANO writes
+// it). Fields not listed are kept in `extra` when they are strings.
+struct Spec {
+    std::string definition;   // the emulator definition's id
+    std::string kind;         // retroarch, standalone, port or app ("" until the definition says)
+    std::vector<std::string> argv;
+    std::vector<std::pair<std::string, std::string>> env;   // launch.json's "env", in file order
+    std::string display = "kms";   // kms, or wayland (O7's Stage)
+    std::string hook;              // linked, preload or none ("" until defaulted by kind)
+    std::string sdl = "system";    // system or preload
+    std::string abi;               // aarch64 or armhf; "" when unknown
+    std::string output;            // the connector, e.g. "DSI-1"; "" for the default
+    int rotation = 0;              // 0, 90, 180 or 270
+    std::string cwd;               // the game's working directory; "" leaves the session's
+    std::string rom;
+    std::map<std::string, std::string> extra;   // every top-level string field
+};
+
+// Parses launch.json. False (with *err) for bad JSON, a version other than 1, no definition, an
+// empty or non-string argv, an env that is not an object of NAME: string, a bad rotation, or a
+// display, hook or sdl value outside its set.
+bool parseSpec(std::string_view text, Spec* out, std::string* err);
+
+// [a-z0-9][a-z0-9._-]{0,63}: a file name under the definition folders.
+bool validDefinitionId(std::string_view id);
+
+// The kind a definition file states: its top-level "kind", else the first launch.linux entry's
+// (an object, or an array of objects). "" when it states none.
+std::string definitionKind(const json::Value& def);
+
+// The definition folders to search, in order: the user's then the shipped ones, or only the
+// shipped ones in safe mode (sys.thimsy.safe_mode=1; NanoEmuDefs does the same).
+std::vector<std::string> definitionDirs(bool safeMode);
+
+// Fills the spec's kind from the definition and checks it: a launch.json kind that the definition
+// contradicts is refused, a port needs a definition that says "port" (OA-45), safe mode starts no
+// port, and the kind must be known. Defaults hook by kind (retroarch: linked; others: preload).
+bool checkAgainstDefinition(Spec* spec, const std::string& defKind, bool safeMode, std::string* err);
+
+// The GameInfo the game-environment contributions see (core/Module.h).
+GameInfo gameInfoOf(const Spec& spec);
+
+// ---- The game's and the stage's start ----------------------------------------------------------
+
+// The supplementary groups a launched process gets when it runs as nano (OA-27, OA-45): video,
+// render, input and audio; plus uinput for a port's game. The stage never gets uinput.
+std::vector<std::string> groupNamesFor(const std::string& kind, bool isGame);
+// /etc/group: name -> gid.
+std::map<std::string, gid_t> parseGroupFile(std::string_view text);
+
+// overlay.md 4.2's variables for a game: SDL_VIDEODRIVER=kmsdrm and SDL_JOYSTICK_HIDAPI=0 for a kms
+// game; THIMSY_OVERLAY_SOCK while a stage runs it; the plane hook in LD_PRELOAD for hook mode
+// preload, and Thimsy's SDL2 ahead of it for sdl preload (the armhf copies for abi armhf), each
+// only when exists(path). A wayland game (O7) gets none of them.
+void overlayEnvironment(const GameInfo& game, bool withStage, const std::function<bool(const std::string&)>& exists,
+                        Env* env);
+
+// The game's environment entries: launch.json's env, then the session's (Services::gameEnvironment),
+// whose values win, except LD_PRELOAD, where the session's libraries go ahead of launch.json's.
+std::vector<std::string> mergeGameEnvironment(const Spec& spec, const Env& session);
+
+// thimsy-stage --display <d> --def <id> [--output <connector>] --rotation <deg> (overlay.md 4.4),
+// then the paths the stage would otherwise guess (thimsy-stage's main.cpp): --cgroup <the game's
+// cgroup>, --launch <launch.json>, --sysfs <sysfs>, each left out when empty. The session passes
+// the game cgroup whenever the launch has one, launch.json always, and sysfs only under --root.
+std::vector<std::string> stageArgv(const std::string& program, const Spec& spec, const std::string& gameCgroup,
+                                   const std::string& launchFile, const std::string& sysfsRoot);
+
+// ---- The launch channel ------------------------------------------------------------------------
+//
+// The same wire format as thimsy-stage's src/core/Protocol.h (STAGE-CORE): one ASCII message per
+// SOCK_SEQPACKET packet, a trailing "\n" ignored.
+//   stage -> session   hello <version> | spawn [stdin] [stdout] [stderr] (one SCM_RIGHTS fd per name,
+//                      in that order) | frozen sleep | freeze-failed sleep <why> | thawed sleep |
+//                      thaw-failed sleep <why>
+//   session -> stage   spawned <pid> (with the game's pidfd, or none) | spawn-failed <why> |
+//                      exited <pid> code <n> | exited <pid> signal <n> | freeze sleep | thaw sleep
+
+constexpr int kChannelVersion = 1;
+
+enum class ChanKind { Hello, Spawn, Frozen, FreezeFailed, Thawed, ThawFailed, Invalid };
+
+struct ChanIn {
+    ChanKind kind = ChanKind::Invalid;
+    int version = 0;   // Hello
+    // Spawn: the names in order ("stdin", "stdout", "stderr"; each at most once).
+    std::vector<std::string> names;
+    std::string why;   // FreezeFailed, ThawFailed; Invalid: what was wrong
+};
+
+ChanIn parseChannel(std::string_view packet);
+// "exited <pid> code <n>" or "exited <pid> signal <n>" from a waitpid status.
+std::string exitedMessage(pid_t pid, int waitStatus);
+
+// The launch channel's socketpair: [0] the session's end, [1] the stage's; both close-on-exec.
+// Tests replace it to keep a copy of the stage's end (nullptr restores socketpair(2)).
+using ChannelPairFn = bool (*)(int fds[2]);
+void setChannelPairForTest(ChannelPairFn fn);
+
+}  // namespace launch
+}  // namespace session
+}  // namespace thimsy

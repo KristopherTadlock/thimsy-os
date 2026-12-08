@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Thimsy OS contributors
+//
+// The launch cgroups (docs/linux/overlay.md 4.4, decision 11; SESSION-LAUNCH). Every launch gets
+//
+//     /sys/fs/cgroup/thimsy/launch-<n>/          the launch: cgroup.kill here ends all of it
+//                                       stage/   thimsy-stage and the overlay it starts
+//                                       game/    the game and every helper it starts
+//
+// on the cgroup v2 hierarchy. No controller is enabled: the files used (cgroup.procs, cgroup.kill,
+// cgroup.freeze, cgroup.events) are core files of every non-root cgroup. cgroup.kill needs Linux
+// 5.14; the v2 freezer (cgroup.freeze) 5.2. The kernel side is CONFIG_CGROUPS (the v2 freezer and
+// cgroup.kill have no option of their own): board/<family>/linux.d/cgroup.fragment.
+//
+// Delegation: when the launch runs as nano (OA-27's switch, modules/Launch.h), game/ and its
+// cgroup.procs, cgroup.threads, cgroup.subtree_control, cgroup.kill, cgroup.freeze and
+// cgroup.events are given to nano, so the stage (nano) can freeze and kill its game itself. The
+// session puts each process into its cgroup itself, as root, before it drops to nano (joinSelf in the
+// child), so nano never needs write access to an ancestor's cgroup.procs.
+//
+// Fake hardware (--fake-hw, the tests): the tree is plain directories under --root, made with the
+// interface files the kernel would provide (cgroup.events reads "populated 0"), and removed with
+// their files. Nothing is mounted. The E2E and launch_test drive it.
+//
+// Not per frame: every call here runs at a launch's start or end, at a sleep or a wake, or on the
+// cleanup timer while a launch's processes die.
+#pragma once
+
+#include <sys/types.h>
+
+#include <string>
+#include <vector>
+
+namespace thimsy {
+namespace session {
+
+// cgroup.events: "populated 1\nfrozen 0\n".
+struct CgroupEvents {
+    bool populated = false;
+    bool frozen = false;
+};
+// False when neither key is in text.
+bool parseCgroupEvents(const std::string& text, CgroupEvents* out);
+
+// "launch-<n>" -> n; 0 for any other name.
+int launchNumberOf(const std::string& dirName);
+
+class CgroupTree {
+ public:
+    // mountPoint: root + "/sys/fs/cgroup". fake: --fake-hw (plain directories).
+    CgroupTree(std::string mountPoint, bool fake);
+
+    // The hierarchy is cgroup v2 at the mount point; mounts it there when nothing is mounted (Thimsy
+    // Base's init mounts no cgroup). mountsFile: root + "/proc/self/mounts". False (with *err) when
+    // a cgroup v1 or other filesystem is there, or the mount fails. Fake: makes the directory.
+    bool ensureMounted(const std::string& mountsFile, std::string* err);
+
+    const std::string& mountPoint() const { return mount_; }
+    // <mount>/thimsy, made when missing.
+    std::string base() const { return mount_ + "/thimsy"; }
+    bool makeBase(std::string* err);
+
+    std::string launchDir(int n) const;
+    std::string stageDir(int n) const { return launchDir(n) + "/stage"; }
+    std::string gameDir(int n) const { return launchDir(n) + "/game"; }
+
+    // Makes launch-<n>/{stage,game}. With delegate, gives game/ and its interface files to
+    // uid:gid (not under fake). False (with *err) when a directory exists already or cannot be made;
+    // what was made is removed again.
+    bool makeLaunch(int n, bool delegate, uid_t uid, gid_t gid, std::string* err);
+
+    // cgroup.kill: SIGKILL to every process in dir and below (5.14+). Fake: writes "1".
+    bool kill(const std::string& dir, std::string* err) const;
+    // cgroup.freeze: 1 freezes dir and below, 0 thaws.
+    bool freeze(const std::string& dir, bool on, std::string* err) const;
+    // cgroup.events of dir; false when unreadable.
+    bool events(const std::string& dir, CgroupEvents* out) const;
+    // cgroup.procs of dir (this level only); empty when unreadable.
+    std::vector<pid_t> procs(const std::string& dir) const;
+    // Removes launch-<n> (game/, stage/, then itself). The kernel refuses while a process is in
+    // it: false (with *err), and the tree stays. Fake: removes the files too.
+    bool removeLaunch(int n, std::string* err) const;
+    // The n of every launch-<n> under base(), ascending: left by an earlier session, or still dying.
+    std::vector<int> launches() const;
+
+    // In a forked child before exec, as root: moves the calling process into the cgroup whose
+    // cgroup.procs path is given (writes "0"). Async-signal-safe (open, write, close only).
+    static bool joinSelf(const char* procsPath);
+
+ private:
+    std::string mount_;
+    bool fake_;
+};
+
+}  // namespace session
+}  // namespace thimsy
