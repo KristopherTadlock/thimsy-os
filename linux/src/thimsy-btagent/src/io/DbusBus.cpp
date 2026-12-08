@@ -766,6 +766,10 @@ size_t DbusBus::addPollFds(std::vector<struct pollfd>& fds) {
 }
 
 int DbusBus::pollTimeoutMs() const {
+    // Answers still to deliver, or messages libdbus read during a blocking call (GetManagedObjects,
+    // GetAll) and queued: the socket is drained, so poll() would not wake for them.
+    if (!later_.empty() || dbus_connection_get_dispatch_status(conn_) == DBUS_DISPATCH_DATA_REMAINS)
+        return 0;
     const Ms now = now_();
     Ms wait = -1;
     for (const Timer& x : timers_) {
@@ -815,6 +819,9 @@ void DbusBus::afterPoll(const std::vector<struct pollfd>& fds, size_t first) {
         std::vector<std::function<void()>> now_due;
         now_due.swap(later_);
         for (auto& fn : now_due) fn();
+    }
+    // What the answers' blocking calls queued; anything left after this, pollTimeoutMs returns 0 for.
+    while (dbus_connection_dispatch(conn_) == DBUS_DISPATCH_DATA_REMAINS) {
     }
 }
 

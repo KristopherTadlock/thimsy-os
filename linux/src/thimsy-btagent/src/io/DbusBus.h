@@ -63,7 +63,8 @@ class DbusBus : public Bus {
     void stop();
 
     // The main loop: the fds to poll (appended to fds; the first index is returned), how long
-    // poll() may wait for the connection's timeouts (-1: no limit), and the work after poll().
+    // poll() may wait for the connection's timeouts (-1: no limit; 0 while answers or queued
+    // messages wait), and the work after poll().
     size_t addPollFds(std::vector<struct pollfd>& fds);
     int pollTimeoutMs() const;
     // Handles the fds from `first` on (as addPollFds added them), due timeouts, then dispatches
