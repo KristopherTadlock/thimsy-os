@@ -1,0 +1,29 @@
+# Android's crop factors (gammaCropScale in ThimsySurfaceFilter.h, nano-144): the frame is scaled by
+# (sx, sy) about the display's centre and cropped to the display. Read by tests/android_crop_test.cpp
+# (make check-crop), which checks Android's own function, taken from patches/thimsy/0001-thimsy.patch,
+# and the shared nano/shade pg_crop_scale (the pixel grid's planning on Linux) against each row and
+# against each other. Each row's comment says how its numbers follow from the function's documented
+# rule, not from the code under test.
+#
+#   scale <crop> <display w> <display h> -> <sx> <sy>
+#   scale ... -> none
+#
+# crop: 4x3, 8x7 or none. 4:3 Cropped: 10/9 on both axes. 8:7 Cropped: (10/9) m / A.width across and
+# m / A.height down, m the display's shorter side and A its largest centred 4:3 area.
+
+# The RG Cube's 720x720 panel: 4:3 fills 800x600 of a centred 720x540 picture, 8:7 800x720.
+scale 4x3 720 720 -> 1.1111111 1.1111111
+scale 8x7 720 720 -> 1.1111111 1.3333333
+# 1080p: 1600x1200 and 1200x1080 (A is 1440x1080, m is 1080).
+scale 4x3 1920 1080 -> 1.1111111 1.1111111
+scale 8x7 1920 1080 -> 0.8333333 1
+# A 640x480 panel: 10/9 for 4:3 (question Q2's output rule); for 8:7, A is the whole panel and m 480.
+scale 4x3 640 480 -> 1.1111111 1.1111111
+scale 8x7 640 480 -> 0.8333333 1
+# A portrait 480x640 panel: A is 480x360 (it fits the width), m is 480.
+scale 8x7 480 640 -> 1.1111111 1.3333333
+# A custom preset's crop none: the picture as Android places it.
+scale none 720 720 -> 1 1
+# An empty display has no factors.
+scale 4x3 0 720 -> none
+scale 8x7 720 0 -> none

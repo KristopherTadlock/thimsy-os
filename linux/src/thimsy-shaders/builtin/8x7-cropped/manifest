@@ -1,4 +1,5 @@
 # 8:7 Cropped (global-shaders.md 4.4): the runner passes TS_CROP_8X7 to the same kernel. No parameters (Nano's Global Shaders submenu offers none).
-# The runner fills uDst, uDisplayToTexel, uScale and uTexClamp from ts_crop_uniforms_make.
+# The fallback only: the hook draws the crop through the pixel grid's Pass C (CU-GRID-3). The runner
+# fills uDst, uDisplayToTexel and uTexClamp from ts_crop_uniforms_make; the pass is plain bilinear.
 needs es100
 pass 0 crop.glsl scale=viewport:1 filter=linear wrap=clamp

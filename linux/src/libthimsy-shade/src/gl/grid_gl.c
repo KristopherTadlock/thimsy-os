@@ -2,13 +2,18 @@
  * Copyright (c) 2026 Thimsy OS contributors
  *
  * The pixel grid's GPU passes on Linux (shade_grid.h; slang-global-shaders.md 7.3.2): GLSL ES 3.00
- * ports of Android's SkSL in ThimsySurfaceScaler.cpp (patches/thimsy/0001-thimsy.patch), Pass A's
- * readback without waiting (a pixel pack buffer and a fence, at most three in flight, as Android),
- * Pass B and the two Pass C draws. Pass A follows PixelGrid.c's pg_compute_profiles, the reference
- * both builds' GPU passes are held to.
+ * ports of Android's SkSL in ThimsySurfaceScaler.cpp (patches/thimsy/0001-thimsy.patch, nano-144
+ * 3ba12d96), Pass A's readback without waiting (a pixel pack buffer and a fence, at most three in
+ * flight, as Android), Pass B (two taps per axis, or the tap tables for a bilinear grid under 1.5
+ * texels per pixel) and the two Pass C draws. Pass A follows PixelGrid.c's pg_compute_profiles, the
+ * reference both builds' GPU passes are held to; it draws and reads the raw lines' rows only when the
+ * tracker asks for them, so a coarse game reads its four rows as before (no added cost).
  *
- * Every pass sets the state it needs: the hook's frame context has no other user, and the runner
- * sets its own state before each of its passes.
+ * GLES 2 (a GPU without GLES 3, or a GLES 2 game on path S2): Pass C's resampling alone, as GLSL ES
+ * 1.00, with no reconstruction and no detection (CU-GRID-2).
+ *
+ * Every pass sets the state it needs: the hook's frame context has no other user, the runner sets its
+ * own state before each of its passes, and on path S2 the hook saves the game's state around them.
  */
 #define _POSIX_C_SOURCE 200809L
 
@@ -26,14 +31,24 @@ typedef struct {
     GLuint pbo;
     GLsync fence;
     int w, h; /* the profiled region */
+    int rows; /* 4, or PG_PASS_A_ROWS with the raw lines */
     uint32_t tag;
     uint64_t seq; /* 0: free */
 } readback;
 
+/* One axis's tap table (Android's tapTable): kept while the axis is the same. */
+typedef struct {
+    GLuint tex;
+    pg_recon_axis axis;
+    int valid;
+    int count; /* taps per pixel along the axis */
+} tap_table;
+
 struct ts_grid {
+    int es2;    /* GLES 2: Pass C's resampling alone */
     int detect;
     int max_texture_size;
-    GLuint prog_a, prog_b, prog_resample, prog_place;
+    GLuint prog_a, prog_b, prog_taps, prog_resample, prog_place;
     /* Pass A */
     GLint a_image, a_region;
     GLuint profile_tex, profile_fbo;
@@ -43,8 +58,14 @@ struct ts_grid {
     uint64_t next_seq;
     /* Pass B */
     GLint b_image, b_axis_x, b_axis_y, b_range, b_upright_to_native;
+    GLint t_image, t_taps_x, t_taps_y, t_count, t_image_max, t_upright_to_native;
     GLuint recon_tex, recon_fbo;
     int recon_w, recon_h;
+    /* Pass B's tap tables, and the CPU memory that makes them (allocated at the first fine lock). */
+    tap_table taps_x, taps_y;
+    pg_tap_cache* tap_cache;
+    pg_tap_run* tap_runs;     /* PG_MAX_LEN */
+    uint16_t* tap_halves;     /* PG_MAX_LEN * PG_TAP_ROWS * 4 */
     /* Pass C, Sharpen Pixels */
     GLint r_src, r_recon, r_src_size, r_recon_size, r_panel_to_display, r_dst, r_display_to_texel, r_span, r_grid,
         r_sharp_k, r_recon_offset, r_recon_clamp, r_src_clamp;
@@ -63,10 +84,12 @@ static const char* kVertex =
     "in vec2 aPosition;\n"
     "void main() { gl_Position = vec4(aPosition, 0.0, 1.0); }\n";
 
-/* Pass A: fragment (j, row) of a max(w, h) x 4 target: column j's (rows 0, 1) or row j's (rows 2, 3)
- * second- and first-difference energy past the dead zones and the largest channel spread (rows 0
- * and 2), and the largest red, green and blue (rows 1 and 3), over the sample lines. TS_LINES,
- * TS_DZ2 and TS_DZ1 come from pg_tuning_default. */
+/* Pass A: fragment (j, row) of a max(w, h) x PG_PASS_A_ROWS target: column j's (rows 0, 1) or row
+ * j's (rows 2, 3) second- and first-difference energy past the dead zones and the largest channel
+ * spread (rows 0 and 2), and the largest red, green and blue (rows 1 and 3), over the sample lines.
+ * Rows 4 on are the raw lines for the exact fit (pg_exact_line): TS_EXACT texel rows along x, then as
+ * many texel columns along y, drawn only when the tracker wants them (the viewport is then the whole
+ * target). TS_LINES, TS_EXACT, TS_DZ2 and TS_DZ1 come from pg_tuning_default and PixelGrid.h. */
 static const char* kPassA =
     "precision highp float;\n"
     "precision highp int;\n"
@@ -76,6 +99,18 @@ static const char* kPassA =
     "void main() {\n"
     "    int j = int(gl_FragCoord.x);\n"
     "    int row = int(gl_FragCoord.y);\n"
+    "    if (row >= 4) {\n"
+    "        int l = row - 4;\n"
+    "        bool columns = l >= TS_EXACT;\n"
+    "        if (columns) l -= TS_EXACT;\n"
+    "        int len = columns ? uRegion.w : uRegion.z;\n"
+    "        int across = columns ? uRegion.z : uRegion.w;\n"
+    "        if (j >= len) { oColor = vec4(0.0, 0.0, 0.0, 1.0); return; }\n"
+    "        int q = min(int(floor((float(l) + 0.5) * float(across) / float(TS_EXACT))), across - 1);\n"
+    "        ivec2 at = columns ? ivec2(q, j) : ivec2(j, q);\n"
+    "        oColor = vec4(texelFetch(uImage, uRegion.xy + at, 0).rgb, 1.0);\n"
+    "        return;\n"
+    "    }\n"
     "    bool vertical = row >= 2;\n"
     "    bool low = row == 1 || row == 3;\n"
     "    int len = vertical ? uRegion.w : uRegion.z;\n"
@@ -150,6 +185,50 @@ static const char* kPassB =
     "    oColor = vec4(clamp(v, 0.0, 1.0), 1.0);\n"
     "}\n";
 
+/* Pass B from the tap tables (Android's kReconTapsSkSL; pg_axis_taps, pg_pack_taps): pixel (k, l) of the
+ * native image, the taps along x times the taps along y, from each axis's RGBA16F table (up to six
+ * weights and the first texel, raw halves read with texelFetch). uCount taps along each axis, a
+ * uniform, so no pixel's loop differs from its neighbours'. Divided by the stored weights' sums. The
+ * image's texels are clamped to its edges, as Skia's clamp tile mode. */
+static const char* kPassBTaps =
+    "precision highp float;\n"
+    "precision highp int;\n"
+    "uniform highp sampler2D uImage;\n"
+    "uniform highp sampler2D uTapsX;\n"
+    "uniform highp sampler2D uTapsY;\n"
+    "uniform vec2 uCount;\n"
+    "uniform ivec2 uImageMax;\n" /* the image's last texel on each axis */
+    "uniform mat3 uUprightToNative;\n"
+    "out vec4 oColor;\n"
+    "float weight(vec4 a, vec4 b, int i) {\n"
+    "    return i == 0 ? a.x : i == 1 ? a.y : i == 2 ? a.z : i == 3 ? a.w : i == 4 ? b.x : b.y;\n"
+    "}\n"
+    "void main() {\n"
+    "    vec2 p = (uUprightToNative * vec3(gl_FragCoord.xy, 1.0)).xy;\n"
+    "    ivec2 k = ivec2(floor(p));\n"
+    "    vec4 x0 = texelFetch(uTapsX, ivec2(k.x, 0), 0);\n"
+    "    vec4 x1 = texelFetch(uTapsX, ivec2(k.x, 1), 0);\n"
+    "    vec4 y0 = texelFetch(uTapsY, ivec2(k.y, 0), 0);\n"
+    "    vec4 y1 = texelFetch(uTapsY, ivec2(k.y, 1), 0);\n"
+    "    ivec2 first = ivec2(floor(vec2(64.0 * x1.z + x1.w, 64.0 * y1.z + y1.w) + 0.5));\n"
+    "    vec3 v = vec3(0.0);\n"
+    "    for (int j = 0; j < 6; j++) {\n"
+    "        if (float(j) < uCount.y) {\n"
+    "            vec3 row = vec3(0.0);\n"
+    "            for (int i = 0; i < 6; i++) {\n"
+    "                if (float(i) < uCount.x) {\n"
+    "                    ivec2 at = clamp(first + ivec2(i, j), ivec2(0), uImageMax);\n"
+    "                    row += weight(x0, x1, i) * texelFetch(uImage, at, 0).rgb;\n"
+    "                }\n"
+    "            }\n"
+    "            v += weight(y0, y1, j) * row;\n"
+    "        }\n"
+    "    }\n"
+    "    float sx = x0.x + x0.y + x0.z + x0.w + x1.x + x1.y;\n"
+    "    float sy = y0.x + y0.y + y0.z + y0.w + y1.x + y1.y;\n"
+    "    oColor = vec4(clamp(v / (sx * sy), 0.0, 1.0), 1.0);\n"
+    "}\n";
+
 /* Pass C for Sharpen Pixels (pg_plan_resample's uniforms): black outside the picture; inside the span,
  * position t is resampled on its axis's grid with sharp bilinear from the reconstruction; outside the
  * span, the buffer with bilinear. Positions are in pixels; the samplers are linear. */
@@ -188,6 +267,46 @@ static const char* kResample =
     "    oColor = vec4(texture(uRecon, at / uReconSize).rgb, 1.0);\n"
     "}\n";
 
+/* The same Pass C as GLSL ES 1.00 (GLES 2): texture2D and gl_FragColor, and highp only where the GPU
+ * has it in fragment shaders. Only drawn without a reconstruction (uRecon is the buffer). */
+static const char* kResample100 =
+    "#ifdef GL_FRAGMENT_PRECISION_HIGH\n"
+    "precision highp float;\n"
+    "#else\n"
+    "precision mediump float;\n"
+    "#endif\n"
+    "uniform sampler2D uSrc;\n"
+    "uniform sampler2D uRecon;\n"
+    "uniform vec2 uSrcSize;\n"
+    "uniform vec2 uReconSize;\n"
+    "uniform mat3 uPanelToDisplay;\n"
+    "uniform vec4 uDst;\n"
+    "uniform mat3 uDisplayToTexel;\n"
+    "uniform vec4 uSpan;\n"
+    "uniform vec4 uGrid;\n"
+    "uniform vec2 uSharpK;\n"
+    "uniform vec2 uReconOffset;\n"
+    "uniform vec4 uReconClamp;\n"
+    "uniform vec4 uSrcClamp;\n"
+    "void main() {\n"
+    "    vec2 dp = (uPanelToDisplay * vec3(gl_FragCoord.xy, 1.0)).xy;\n"
+    "    if (dp.x < uDst.x || dp.y < uDst.y || dp.x > uDst.z || dp.y > uDst.w) {\n"
+    "        gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);\n"
+    "        return;\n"
+    "    }\n"
+    "    vec2 t = (uDisplayToTexel * vec3(dp, 1.0)).xy;\n"
+    "    if (t.x < uSpan.x || t.y < uSpan.y || t.x > uSpan.z || t.y > uSpan.w) {\n"
+    "        gl_FragColor = vec4(texture2D(uSrc, clamp(t, uSrcClamp.xy, uSrcClamp.zw) / uSrcSize).rgb, 1.0);\n"
+    "        return;\n"
+    "    }\n"
+    "    vec2 u = (t - uGrid.zw) / uGrid.xy;\n"
+    "    vec2 c = u - 0.5;\n"
+    "    vec2 i = floor(c);\n"
+    "    vec2 f = clamp((c - i - 0.5) * uSharpK + 0.5, 0.0, 1.0);\n"
+    "    vec2 at = clamp(i + 0.5 + f + uReconOffset, uReconClamp.xy, uReconClamp.zw);\n"
+    "    gl_FragColor = vec4(texture2D(uRecon, at / uReconSize).rgb, 1.0);\n"
+    "}\n";
+
 /* Pass C for a custom preset: black outside the picture; inside the native image's area the preset's
  * output, which covers it at one output pixel per display pixel (opaque: presets often leave alpha
  * unwritten); outside it, the buffer with bilinear. */
@@ -220,6 +339,11 @@ static const char* kPlace =
     "    oColor = vec4(texture(uPreset, clamp(o, uOutClamp.xy, uOutClamp.zw) / uOutSize).rgb, 1.0);\n"
     "}\n";
 
+static const char* kVertex100 =
+    "#version 100\n"
+    "attribute vec2 aPosition;\n"
+    "void main() { gl_Position = vec4(aPosition, 0.0, 1.0); }\n";
+
 static const GLfloat kTriangle[6] = {-1.0f, -1.0f, 3.0f, -1.0f, -1.0f, 3.0f};
 
 static GLuint compile_stage(GLenum stage, const char* head, const char* src, char* err, size_t err_len) {
@@ -245,10 +369,10 @@ static GLuint compile_stage(GLenum stage, const char* head, const char* src, cha
     return sh;
 }
 
-static GLuint link_program(const char* head, const char* fragment, char* err, size_t err_len) {
+static GLuint link_program_with(const char* vertex, const char* head, const char* fragment, char* err, size_t err_len) {
     GLuint vs, fs, prog;
     GLint ok = 0;
-    vs = compile_stage(GL_VERTEX_SHADER, "", kVertex, err, err_len);
+    vs = compile_stage(GL_VERTEX_SHADER, "", vertex, err, err_len);
     if (vs == 0) return 0;
     fs = compile_stage(GL_FRAGMENT_SHADER, head, fragment, err, err_len);
     if (fs == 0) {
@@ -273,41 +397,13 @@ static GLuint link_program(const char* head, const char* fragment, char* err, si
     return prog;
 }
 
+static GLuint link_program(const char* head, const char* fragment, char* err, size_t err_len) {
+    return link_program_with(kVertex, head, fragment, err, err_len);
+}
+
 /* ---- Lifetime --------------------------------------------------------------------------------- */
 
-ts_grid* ts_grid_create(const ts_gl_caps* caps, char* err, size_t err_len) {
-    char head_a[256];
-    pg_tuning t;
-    ts_grid* g;
-    if (caps->gles_major < 3) {
-        snprintf(err, err_len, "the pixel grid needs GLES 3");
-        return NULL;
-    }
-    g = (ts_grid*)calloc(1, sizeof(*g));
-    if (g == NULL) {
-        snprintf(err, err_len, "out of memory");
-        return NULL;
-    }
-    g->detect = caps->float_targets;
-    g->max_texture_size = caps->max_texture_size;
-    pg_tuning_default(&t);
-    snprintf(head_a, sizeof(head_a), "#version 300 es\n#define TS_LINES %d\n#define TS_DZ2 %.9f\n#define TS_DZ1 %.9f\n",
-             t.sample_lines, (double)t.dead_zone2, (double)t.dead_zone1);
-    g->prog_a = link_program(head_a, kPassA, err, err_len);
-    g->prog_b = g->prog_a ? link_program("#version 300 es\n", kPassB, err, err_len) : 0;
-    g->prog_resample = g->prog_b ? link_program("#version 300 es\n", kResample, err, err_len) : 0;
-    g->prog_place = g->prog_resample ? link_program("#version 300 es\n", kPlace, err, err_len) : 0;
-    if (g->prog_place == 0) {
-        ts_grid_destroy(g);
-        return NULL;
-    }
-    g->a_image = glGetUniformLocation(g->prog_a, "uImage");
-    g->a_region = glGetUniformLocation(g->prog_a, "uRegion");
-    g->b_image = glGetUniformLocation(g->prog_b, "uImage");
-    g->b_axis_x = glGetUniformLocation(g->prog_b, "uAxisX");
-    g->b_axis_y = glGetUniformLocation(g->prog_b, "uAxisY");
-    g->b_range = glGetUniformLocation(g->prog_b, "uRange");
-    g->b_upright_to_native = glGetUniformLocation(g->prog_b, "uUprightToNative");
+static void resample_uniforms(ts_grid* g) {
     g->r_src = glGetUniformLocation(g->prog_resample, "uSrc");
     g->r_recon = glGetUniformLocation(g->prog_resample, "uRecon");
     g->r_src_size = glGetUniformLocation(g->prog_resample, "uSrcSize");
@@ -321,6 +417,58 @@ ts_grid* ts_grid_create(const ts_gl_caps* caps, char* err, size_t err_len) {
     g->r_recon_offset = glGetUniformLocation(g->prog_resample, "uReconOffset");
     g->r_recon_clamp = glGetUniformLocation(g->prog_resample, "uReconClamp");
     g->r_src_clamp = glGetUniformLocation(g->prog_resample, "uSrcClamp");
+}
+
+ts_grid* ts_grid_create(const ts_gl_caps* caps, char* err, size_t err_len) {
+    char head_a[256];
+    pg_tuning t;
+    ts_grid* g;
+    g = (ts_grid*)calloc(1, sizeof(*g));
+    if (g == NULL) {
+        snprintf(err, err_len, "out of memory");
+        return NULL;
+    }
+    g->max_texture_size = caps->max_texture_size;
+    if (caps->gles_major < 3) {
+        /* GLES 2: Pass C's resampling alone, with no detection (CU-GRID-2). */
+        g->es2 = 1;
+        g->detect = 0;
+        g->prog_resample = link_program_with(kVertex100, "#version 100\n", kResample100, err, err_len);
+        if (g->prog_resample == 0) {
+            ts_grid_destroy(g);
+            return NULL;
+        }
+        resample_uniforms(g);
+        return g;
+    }
+    g->detect = caps->float_targets;
+    pg_tuning_default(&t);
+    snprintf(head_a, sizeof(head_a),
+             "#version 300 es\n#define TS_LINES %d\n#define TS_EXACT %d\n#define TS_DZ2 %.9f\n#define TS_DZ1 %.9f\n",
+             t.sample_lines, PG_EXACT_LINES, (double)t.dead_zone2, (double)t.dead_zone1);
+    g->prog_a = link_program(head_a, kPassA, err, err_len);
+    g->prog_b = g->prog_a ? link_program("#version 300 es\n", kPassB, err, err_len) : 0;
+    g->prog_taps = g->prog_b ? link_program("#version 300 es\n", kPassBTaps, err, err_len) : 0;
+    g->prog_resample = g->prog_taps ? link_program("#version 300 es\n", kResample, err, err_len) : 0;
+    g->prog_place = g->prog_resample ? link_program("#version 300 es\n", kPlace, err, err_len) : 0;
+    if (g->prog_place == 0) {
+        ts_grid_destroy(g);
+        return NULL;
+    }
+    g->t_image = glGetUniformLocation(g->prog_taps, "uImage");
+    g->t_taps_x = glGetUniformLocation(g->prog_taps, "uTapsX");
+    g->t_taps_y = glGetUniformLocation(g->prog_taps, "uTapsY");
+    g->t_count = glGetUniformLocation(g->prog_taps, "uCount");
+    g->t_image_max = glGetUniformLocation(g->prog_taps, "uImageMax");
+    g->t_upright_to_native = glGetUniformLocation(g->prog_taps, "uUprightToNative");
+    g->a_image = glGetUniformLocation(g->prog_a, "uImage");
+    g->a_region = glGetUniformLocation(g->prog_a, "uRegion");
+    g->b_image = glGetUniformLocation(g->prog_b, "uImage");
+    g->b_axis_x = glGetUniformLocation(g->prog_b, "uAxisX");
+    g->b_axis_y = glGetUniformLocation(g->prog_b, "uAxisY");
+    g->b_range = glGetUniformLocation(g->prog_b, "uRange");
+    g->b_upright_to_native = glGetUniformLocation(g->prog_b, "uUprightToNative");
+    resample_uniforms(g);
     g->p_src = glGetUniformLocation(g->prog_place, "uSrc");
     g->p_preset = glGetUniformLocation(g->prog_place, "uPreset");
     g->p_src_size = glGetUniformLocation(g->prog_place, "uSrcSize");
@@ -353,18 +501,27 @@ void ts_grid_destroy(ts_grid* g) {
     if (g->out_tex) glDeleteTextures(1, &g->out_tex);
     if (g->prog_a) glDeleteProgram(g->prog_a);
     if (g->prog_b) glDeleteProgram(g->prog_b);
+    if (g->prog_taps) glDeleteProgram(g->prog_taps);
     if (g->prog_resample) glDeleteProgram(g->prog_resample);
     if (g->prog_place) glDeleteProgram(g->prog_place);
-    free(g);
+    if (g->taps_x.tex) glDeleteTextures(1, &g->taps_x.tex);
+    if (g->taps_y.tex) glDeleteTextures(1, &g->taps_y.tex);
+    ts_grid_forget(g);
 }
 
-void ts_grid_forget(ts_grid* g) { free(g); }
+void ts_grid_forget(ts_grid* g) {
+    if (g == NULL) return;
+    free(g->tap_cache);
+    free(g->tap_runs);
+    free(g->tap_halves);
+    free(g);
+}
 
 int ts_grid_detects(const ts_grid* g) { return g != NULL && g->detect; }
 
 /* ---- Helpers ---------------------------------------------------------------------------------- */
 
-static void draw_state(GLuint fbo, int w, int h, GLuint prog) {
+static void draw_state(const ts_grid* g, GLuint fbo, int w, int h, GLuint prog) {
     glBindFramebuffer(GL_FRAMEBUFFER, fbo);
     glViewport(0, 0, w, h);
     glDisable(GL_BLEND);
@@ -375,7 +532,7 @@ static void draw_state(GLuint fbo, int w, int h, GLuint prog) {
     glDisable(GL_DITHER);
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
-    glBindVertexArray(0);
+    if (!g->es2) glBindVertexArray(0); /* GLES 3 only */
     glUseProgram(prog);
 }
 
@@ -436,8 +593,10 @@ static void drain_errors(void) {
 
 /* ---- Pass A and its readback ------------------------------------------------------------------ */
 
-int ts_grid_profile(ts_grid* g, unsigned int source_tex, int source_w, int source_h, uint32_t tag) {
+int ts_grid_profile(ts_grid* g, unsigned int source_tex, int source_w, int source_h, int want_lines, uint32_t tag) {
     const int len = source_w > source_h ? source_w : source_h;
+    /* The raw lines' rows only when the tracker wants them: most frames draw and read 4 rows. */
+    const int rows = want_lines ? PG_PASS_A_ROWS : 4;
     readback* r = NULL;
     int i, unused_h = 0;
     size_t bytes;
@@ -449,14 +608,16 @@ int ts_grid_profile(ts_grid* g, unsigned int source_tex, int source_w, int sourc
     drain_errors();
     if (g->profile_w != len) {
         int cur_w = g->profile_w;
-        if (!make_target(&g->profile_tex, &g->profile_fbo, &cur_w, &unused_h, len, 4, GL_RGBA16F, GL_RGBA, GL_HALF_FLOAT)) {
+        /* PG_PASS_A_ROWS high once, so asking for the lines never reallocates. */
+        if (!make_target(&g->profile_tex, &g->profile_fbo, &cur_w, &unused_h, len, PG_PASS_A_ROWS, GL_RGBA16F, GL_RGBA,
+                         GL_HALF_FLOAT)) {
             g->detect = 0; /* a float target the driver will not render to: nothing is detected here */
             g->profile_w = 0;
             return 0;
         }
         g->profile_w = len;
     }
-    draw_state(g->profile_fbo, len, 4, g->prog_a);
+    draw_state(g, g->profile_fbo, len, rows, g->prog_a);
     bind_texture(0, source_tex, GL_NEAREST);
     glUniform1i(g->a_image, 0);
     glUniform4i(g->a_region, 0, 0, source_w, source_h);
@@ -469,13 +630,16 @@ int ts_grid_profile(ts_grid* g, unsigned int source_tex, int source_w, int sourc
         glGetIntegerv(GL_IMPLEMENTATION_COLOR_READ_TYPE, &type);
         g->read_type = fmt == GL_RGBA && type == GL_HALF_FLOAT ? GL_HALF_FLOAT : GL_FLOAT;
     }
-    bytes = (size_t)len * 4 * 4 * (g->read_type == GL_HALF_FLOAT ? 2 : 4);
+    bytes = (size_t)len * 4 * (size_t)rows * (g->read_type == GL_HALF_FLOAT ? 2 : 4);
     if (r->pbo == 0) glGenBuffers(1, &r->pbo);
     glBindBuffer(GL_PIXEL_PACK_BUFFER, r->pbo);
     glBufferData(GL_PIXEL_PACK_BUFFER, (GLsizeiptr)bytes, NULL, GL_STREAM_READ);
     glPixelStorei(GL_PACK_ALIGNMENT, 4);
+    glPixelStorei(GL_PACK_ROW_LENGTH, 0);
+    glPixelStorei(GL_PACK_SKIP_ROWS, 0);
+    glPixelStorei(GL_PACK_SKIP_PIXELS, 0);
     glReadBuffer(GL_COLOR_ATTACHMENT0);
-    glReadPixels(0, 0, len, 4, GL_RGBA, g->read_type, NULL);
+    glReadPixels(0, 0, len, rows, GL_RGBA, g->read_type, NULL);
     glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     if (glGetError() != GL_NO_ERROR) {
@@ -489,6 +653,7 @@ int ts_grid_profile(ts_grid* g, unsigned int source_tex, int source_w, int sourc
     if (r->fence == 0) return 0;
     r->w = source_w;
     r->h = source_h;
+    r->rows = rows;
     r->tag = tag;
     r->seq = ++g->next_seq;
     return 1;
@@ -499,7 +664,7 @@ int ts_grid_collect(ts_grid* g, pg_profile* horizontal, pg_profile* vertical, ui
     GLenum st;
     const void* data;
     size_t row_bytes, bytes;
-    int i, ok;
+    int i, ok, raw_lines;
     if (g == NULL) return 0;
     for (i = 0; i < TS_GRID_READBACKS; i++)
         if (g->rb[i].seq != 0 && (r == NULL || g->rb[i].seq < r->seq)) r = &g->rb[i];
@@ -513,8 +678,9 @@ int ts_grid_collect(ts_grid* g, pg_profile* horizontal, pg_profile* vertical, ui
         drain_errors();
         return 0;
     }
+    raw_lines = (r->rows - 4) / 2;
     row_bytes = (size_t)(r->w > r->h ? r->w : r->h) * 4 * (g->read_type == GL_HALF_FLOAT ? 2 : 4);
-    bytes = row_bytes * 4;
+    bytes = row_bytes * (size_t)r->rows;
     glBindBuffer(GL_PIXEL_PACK_BUFFER, r->pbo);
     data = glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, (GLsizeiptr)bytes, GL_MAP_READ_BIT);
     if (data == NULL) {
@@ -523,9 +689,10 @@ int ts_grid_collect(ts_grid* g, pg_profile* horizontal, pg_profile* vertical, ui
         return 0;
     }
     if (g->read_type == GL_HALF_FLOAT)
-        ok = pg_unpack_profiles((const uint16_t*)data, row_bytes, r->w, r->h, horizontal, vertical);
+        ok = pg_unpack_profiles((const uint16_t*)data, row_bytes, r->w, r->h, horizontal, vertical, raw_lines);
     else
-        ok = ts_grid_unpack_f32((const float*)data, row_bytes / sizeof(float), r->w, r->h, horizontal, vertical);
+        ok = ts_grid_unpack_f32((const float*)data, row_bytes / sizeof(float), r->w, r->h, horizontal, vertical,
+                                raw_lines);
     glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
     glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
     *tag = r->tag;
@@ -534,30 +701,89 @@ int ts_grid_collect(ts_grid* g, pg_profile* horizontal, pg_profile* vertical, ui
 
 /* ---- Pass B ----------------------------------------------------------------------------------- */
 
+static int same_axis(const pg_recon_axis* a, const pg_recon_axis* b) {
+    return a->mode == b->mode && a->s == b->s && a->origin == b->origin && a->lo == b->lo && a->hi == b->hi &&
+           a->size == b->size;
+}
+
+/* An axis's tap table (pg_axis_taps, pg_pack_taps) as an RGBA16F texture r->size x PG_TAP_ROWS, made
+ * again only when the axis changes (Android's tapTable): the CPU work runs at a lock change, never on
+ * the frames between. 0 when it cannot be made. */
+static GLuint tap_table_of(ts_grid* g, const pg_recon_axis* r, tap_table* t) {
+    int n;
+    if (t->valid && t->tex && same_axis(r, &t->axis)) return t->tex;
+    if (r->size <= 0 || r->size > PG_MAX_LEN || r->size > g->max_texture_size) return 0;
+    if (g->tap_cache == NULL) g->tap_cache = (pg_tap_cache*)malloc(sizeof(pg_tap_cache));
+    if (g->tap_runs == NULL) g->tap_runs = (pg_tap_run*)malloc(sizeof(pg_tap_run) * PG_MAX_LEN);
+    if (g->tap_halves == NULL) g->tap_halves = (uint16_t*)malloc(sizeof(uint16_t) * PG_MAX_LEN * PG_TAP_ROWS * 4);
+    if (g->tap_cache == NULL || g->tap_runs == NULL || g->tap_halves == NULL) return 0;
+    n = pg_axis_taps(r, g->tap_runs, PG_MAX_LEN, g->tap_cache);
+    if (n <= 0) return 0;
+    t->count = pg_tap_count(g->tap_runs, n);
+    pg_pack_taps(g->tap_runs, n, g->tap_halves);
+    if (t->tex == 0) glGenTextures(1, &t->tex);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, t->tex);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 2);
+    /* Raw halves, read with texelFetch: nothing converts or filters them. */
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, n, PG_TAP_ROWS, 0, GL_RGBA, GL_HALF_FLOAT, g->tap_halves);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    t->axis = *r;
+    t->valid = 1;
+    return t->tex;
+}
+
 unsigned int ts_grid_reconstruct(ts_grid* g, unsigned int source_tex, const ts_grid_plan* plan, int upright) {
     const pg_recon_axis* rx = &plan->plan.recon_x;
     const pg_recon_axis* ry = &plan->plan.recon_y;
     const int w = upright ? plan->view.upright_w : rx->size;
     const int h = upright ? plan->view.upright_h : ry->size;
+    const int tables = rx->mode == 3 || ry->mode == 3;
     pg_affine to_native = pg_affine_identity();
-    if (g == NULL || w <= 0 || h <= 0 || w > g->max_texture_size || h > g->max_texture_size) return 0;
+    GLuint tx = 0, ty = 0;
+    if (g == NULL || g->es2 || w <= 0 || h <= 0 || w > g->max_texture_size || h > g->max_texture_size) return 0;
+    if (tables) {
+        /* An axis under 1.5 texels per pixel: both axes' taps from tables, in one pass. */
+        tx = tap_table_of(g, rx, &g->taps_x);
+        ty = tx ? tap_table_of(g, ry, &g->taps_y) : 0;
+        if (ty == 0) return 0;
+    }
     if (!make_target(&g->recon_tex, &g->recon_fbo, &g->recon_w, &g->recon_h, w, h, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE))
         return 0;
     if (upright) to_native = plan->view.upright_to_native;
-    draw_state(g->recon_fbo, w, h, g->prog_b);
-    bind_texture(0, source_tex, GL_NEAREST);
-    glUniform1i(g->b_image, 0);
-    glUniform4f(g->b_axis_x, (float)rx->mode, (float)rx->s, (float)rx->origin, 0.0f);
-    glUniform4f(g->b_axis_y, (float)ry->mode, (float)ry->s, (float)ry->origin, 0.0f);
-    glUniform4f(g->b_range, (float)rx->lo, (float)ry->lo, (float)rx->hi, (float)ry->hi);
-    set_mat3(g->b_upright_to_native, &to_native);
+    if (tables) {
+        draw_state(g, g->recon_fbo, w, h, g->prog_taps);
+        bind_texture(0, source_tex, GL_NEAREST);
+        glUniform1i(g->t_image, 0);
+        bind_texture(1, tx, GL_NEAREST);
+        glUniform1i(g->t_taps_x, 1);
+        bind_texture(2, ty, GL_NEAREST);
+        glUniform1i(g->t_taps_y, 2);
+        glUniform2f(g->t_count, (float)g->taps_x.count, (float)g->taps_y.count);
+        glUniform2i(g->t_image_max, plan->buffer_w - 1, plan->buffer_h - 1);
+        set_mat3(g->t_upright_to_native, &to_native);
+    } else {
+        draw_state(g, g->recon_fbo, w, h, g->prog_b);
+        bind_texture(0, source_tex, GL_NEAREST);
+        glUniform1i(g->b_image, 0);
+        glUniform4f(g->b_axis_x, (float)rx->mode, (float)rx->s, (float)rx->origin, 0.0f);
+        glUniform4f(g->b_axis_y, (float)ry->mode, (float)ry->s, (float)ry->origin, 0.0f);
+        glUniform4f(g->b_range, (float)rx->lo, (float)ry->lo, (float)rx->hi, (float)ry->hi);
+        set_mat3(g->b_upright_to_native, &to_native);
+    }
     draw_triangle();
+    glActiveTexture(GL_TEXTURE0);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     return g->recon_tex;
 }
 
 unsigned int ts_grid_output(ts_grid* g, int w, int h, unsigned int* tex) {
-    if (g == NULL || w <= 0 || h <= 0 || w > g->max_texture_size || h > g->max_texture_size) return 0;
+    if (g == NULL || g->es2 || w <= 0 || h <= 0 || w > g->max_texture_size || h > g->max_texture_size) return 0;
     if (!make_target(&g->out_tex, &g->out_fbo, &g->out_w, &g->out_h, w, h, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE)) return 0;
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     *tex = g->out_tex;
@@ -572,7 +798,7 @@ int ts_grid_resample(ts_grid* g, unsigned int source_tex, unsigned int recon_tex
     const int bw = plan->buffer_w, bh = plan->buffer_h;
     if (g == NULL) return 0;
     drain_errors();
-    draw_state(fbo, bw, bh, g->prog_resample);
+    draw_state(g, fbo, bw, bh, g->prog_resample);
     bind_texture(0, source_tex, GL_LINEAR);
     glUniform1i(g->r_src, 0);
     glUniform2f(g->r_src_size, (float)bw, (float)bh);
@@ -607,9 +833,9 @@ int ts_grid_place(ts_grid* g, unsigned int source_tex, unsigned int out_tex, con
     const pg_resample_plan* p = &plan->plan;
     const pg_native_view* v = &plan->view;
     const int bw = plan->buffer_w, bh = plan->buffer_h;
-    if (g == NULL || out_tex == 0) return 0;
+    if (g == NULL || g->es2 || out_tex == 0) return 0;
     drain_errors();
-    draw_state(fbo, bw, bh, g->prog_place);
+    draw_state(g, fbo, bw, bh, g->prog_place);
     bind_texture(0, source_tex, GL_LINEAR);
     glUniform1i(g->p_src, 0);
     bind_texture(1, out_tex, GL_LINEAR);

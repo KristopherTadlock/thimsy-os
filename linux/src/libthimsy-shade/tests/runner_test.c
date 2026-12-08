@@ -14,9 +14,11 @@
  * - CRT Simple's scanlines (every other panel line black on a uniform grey picture) at rotations 0
  *   and 90: they alternate along the panel's rows at 0 and along its columns at 90 (uScanAngleDeg),
  *   horizontal to the user both times.
- * - 4:3 Cropped, a 640x480 picture into 720x720: rows 0-59 and 660-719 black, the centre the
- *   source's colour there, and a 1-texel hard edge spread over at most 2 display pixels (the sharp
- *   bilinear kernel). 8:7 Cropped with 256x224 into 720x720: the full height used.
+ * - 4:3 Cropped's bundle (the fallback where the pixel grid's Pass C cannot be built, CU-GRID-3), a
+ *   640x480 picture into 720x720: rows 0-59 and 660-719 black, the centre the source's colour there,
+ *   and a 1-texel hard edge spread over at most 2 display pixels (plain bilinear at 1.25 display
+ *   pixels per texel; the sharp bilinear kernel is retired). 8:7 Cropped with 256x224 into 720x720:
+ *   the full height used. The grid's own Pass C is grid_gl_test's.
  * - Blur Fill on a letterboxed picture: the picture unchanged, the bars no longer black.
  * - A chain whose targets exceed the pixel budget is refused (TS_RUN_BUDGET, which the hook reports
  *   as passes:N).
@@ -412,8 +414,8 @@ static void test_crops(const ts_gl_caps* caps) {
     fbo_pixel(&t, 360, 360, centre); /* texel (320.4, 240.4): green */
     CHECK(same_rgb(centre, green, 4), "4x3-cropped: the centre is %d %d %d, not the source's green", centre[0],
           centre[1], centre[2]);
-    /* Texel column 200 is display x 210 (texel = 0.8 x + 32): the white-to-green edge may blend only
-     * across the display pixels it falls in. */
+    /* Texel column 200 is display x 210 (texel = 0.8 x + 32): plain bilinear blends the white-to-green
+     * edge over the display pixels whose centres fall within half a texel of it, 1.25 pixels wide. */
     for (x = 180; x < 240; x++) {
         fbo_pixel(&t, x, 360, p);
         if (p[0] > 10 && p[0] < 245) soft++;

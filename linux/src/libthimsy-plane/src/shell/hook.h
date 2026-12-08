@@ -212,6 +212,10 @@ void tp_grid_input_end(int posted, uint32_t gen, int turned, int64_t now_ns, int
 /* The latest locks the worker found for generation gen, or unlocked locks. Never waits. */
 void tp_grid_locks(uint32_t gen, pg_axis_lock* x, pg_axis_lock* y);
 
+/* Whether Pass A should read the raw lines for the next frames (pg_tracker_wants_lines, as the worker
+ * last published it; 1 until it has run). Never waits. */
+int tp_grid_wants_lines(void);
+
 /* ---- overlay.sock (overlay_link.c) ------------------------------------------------------------ */
 
 /* Sends line on overlay.sock if the overlay is there; drops it otherwise. Never blocks. */

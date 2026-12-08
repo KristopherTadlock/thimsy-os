@@ -326,6 +326,17 @@ static void test_pixel_grid(void) {
         /* row 3: row maxima */ 0.0f, 1.0f, 0.5f, 1.0f, 1.0f, 0.0f, 0.5f, 1.0f, 9.0f, 9.0f, 9.0f, 9.0f,
     };
     static pg_profile px, py;
+    static float lines_x[PG_LINES_LEN], lines_y[PG_LINES_LEN];
+    /* Pass A's readback with one raw line per axis (rows 4 and 5): 2 columns, 2 rows. */
+    static const float kReadbackLines[] = {
+        /* row 0 */ 0.5f, 0.0f, 0.0f, 1.0f, 0.5f, 0.0f, 0.0f, 1.0f,
+        /* row 1 */ 0.1f, 0.1f, 0.1f, 1.0f, 0.1f, 0.1f, 0.1f, 1.0f,
+        /* row 2 */ 0.5f, 0.0f, 0.0f, 1.0f, 0.5f, 0.0f, 0.0f, 1.0f,
+        /* row 3 */ 0.1f, 0.1f, 0.1f, 1.0f, 0.1f, 0.1f, 0.1f, 1.0f,
+        /* row 4: the horizontal axis's line, RGB per column */ 0.25f, 0.5f, 0.75f, 1.0f, -1.0f, NAN, 0.5f, 1.0f,
+        /* row 5: the vertical axis's line */ 1.0f, 0.0f, 0.125f, 1.0f, 0.375f, 0.625f, 0.875f, 1.0f,
+    };
+    double tx = 0.0, ty = 0.0;
 
     ts_store_clear(&st);
     ts_settings_read(&st, &s);
@@ -439,12 +450,44 @@ static void test_pixel_grid(void) {
     CHECK(plan.view.out_w == 640 && plan.view.out_h == 480, "and draws the picture's 640x480");
 
     /* Pass A's readback as 32-bit floats: 3 columns, 2 rows; negatives and non-finite values read as 0. */
-    CHECK(ts_grid_unpack_f32(kReadback, 12, 3, 2, &px, &py), "unpack");
+    CHECK(ts_grid_unpack_f32(kReadback, 12, 3, 2, &px, &py, 0), "unpack");
     CHECK(px.n == 3 && py.n == 2, "the profiles' lengths");
     CHECK(px.e[0] == 0.5f && px.f[0] == 0.25f && px.range[0] == 1.0f && px.e[1] == 0.0f && px.f[1] == 0.0f, "columns");
     CHECK(px.max_r[2] == 0.7f && px.max_g[2] == 0.8f && px.max_b[2] == 0.9f, "column maxima");
     CHECK(py.e[0] == 3.0f && py.e[1] == 0.0f && py.max_g[0] == 1.0f && py.max_r[1] == 1.0f, "rows");
-    CHECK(!ts_grid_unpack_f32(kReadback, 8, 3, 2, &px, &py), "a row too short for its width");
+    CHECK(!ts_grid_unpack_f32(kReadback, 8, 3, 2, &px, &py, 0), "a row too short for its width");
+
+    /* With the raw lines (nano-144 3ba12d96): line l's channel c at index j is lines[(l*3+c)*n + j]. */
+    CHECK(!ts_grid_unpack_f32(kReadbackLines, 8, 2, 2, &px, &py, 1), "no line storage: refused");
+    px.lines = lines_x;
+    py.lines = lines_y;
+    CHECK(ts_grid_unpack_f32(kReadbackLines, 8, 2, 2, &px, &py, 1), "unpack with a raw line per axis");
+    CHECK(px.line_count == 1 && py.line_count == 1, "one line each");
+    CHECK(px.lines[0] == 0.25f && px.lines[1] == 0.0f && px.lines[2] == 0.5f && px.lines[3] == 0.0f &&
+              px.lines[4] == 0.75f && px.lines[5] == 0.5f,
+          "the horizontal line by channel, negatives and NaN read as 0");
+    CHECK(py.lines[0] == 1.0f && py.lines[1] == 0.375f && py.lines[2] == 0.0f && py.lines[3] == 0.625f &&
+              py.lines[4] == 0.125f && py.lines[5] == 0.875f,
+          "the vertical line by channel");
+    CHECK(!ts_grid_unpack_f32(kReadbackLines, 8, 2, 2, &px, &py, PG_EXACT_LINES + 1), "too many lines refused");
+    CHECK(ts_grid_unpack_f32(kReadback, 12, 3, 2, &px, &py, 0) && px.line_count == 0 && py.line_count == 0,
+          "a readback without lines leaves none");
+
+    /* Path S2 (y_up): the plan carries the flip, so GL's row 0 is the picture's bottom row. */
+    ts_store_set(&st, "persist.gammaos.shader.type", "4x3-cropped");
+    ts_settings_read(&st, &s);
+    pg_axis_lock_init(&x);
+    pg_axis_lock_init(&y);
+    CHECK(ts_grid_plan_make_ex(TS_GRID_PLAIN, &s, 0, 720, 720, 1, &x, &y, &plan), "plain plan on S2");
+    CHECK(plan.y_up, "the plan says GL's rows");
+    pg_affine_map(&plan.layer_to_texel, 100.0, 10.0, &tx, &ty);
+    CHECK(fabs(tx - 100.0) < 1e-9 && fabs(ty - 710.0) < 1e-9, "the picture's row 10 is GL row 710");
+    pg_affine_map(&plan.panel_to_display, 100.0, 710.0, &tx, &ty);
+    CHECK(fabs(tx - 100.0) < 1e-9 && fabs(ty - 10.0) < 1e-9, "framebuffer 0's GL row 710 is the picture's row 10");
+    CHECK(plan.plan.dst.right == 720 && plan.plan.dst.bottom == 720 && fabs(plan.plan.per_px_x - 0.9) < 1e-5,
+          "the same 10/9 crop as on S1");
+    CHECK(ts_grid_plan_make_ex(TS_GRID_PLAIN, &s, 0, 720, 720, 0, &x, &y, &plan) && !plan.y_up,
+          "ts_grid_plan_make_ex with y_up 0 is S1's plan");
 }
 
 static void test_text(void) {

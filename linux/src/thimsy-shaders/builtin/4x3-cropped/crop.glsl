@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: MIT
-// Thimsy OS global shader: 4:3 Cropped (4x3-cropped), pass 0 of 1.
-// Android source: frameworks/native/libs/renderengine/skia/filters/ThimsySurfaceScaler.cpp (kSkSL,
-//   the sharp bilinear kernel) and include/renderengine/ThimsySurfaceFilter.h (gammaCropProjection),
-//   patches/thimsy/0001-thimsy.patch.
-// Port status: exact. The kernel is the SkSL line for line; the projection and its uniforms are
-//   computed on the CPU by ts_crop_uniforms_make (libthimsy-shade/src/core/geometry.c), the port of
-//   ThimsySurfaceScaler::make with the picture being the whole logical frame (global-shaders.md 4.3).
+// Thimsy OS global shader: 4:3 Cropped (4x3-cropped), pass 0 of 1: the fallback only.
+// Android source: include/renderengine/ThimsySurfaceFilter.h (gammaCropScale) and
+//   skia/filters/ThimsySurfaceScaler.cpp, patches/thimsy/0001-thimsy.patch.
+// Port status: exact for Android's Sharpen Pixels off (plain bilinear), and the fallback only. The
+//   hook draws 4:3 and 8:7 Cropped through the pixel grid's Pass C on every path (S1, S2 and GLES 2;
+//   libthimsy-shade's grid_gl.c, CU-GRID-1 and CU-GRID-2): plain bilinear at gammaCropScale's size
+//   with Sharpen Pixels off, as Android. This bundle runs only where that pass's program cannot be
+//   built: the old format-1 sharp bilinear kernel is retired (Android's off is plain bilinear, OA-78). Its geometry is
+//   the runner's projection (ts_crop_uniforms_make), which is gammaCropScale's on 720x720 and 1080p
+//   outputs; on a 640x480 output it zooms 1.25 times where gammaCropScale zooms 10/9 (CU-GRID-3).
 //
 // Coordinates: vLogical is the output pixel in logical display pixels (the picture's orientation);
 // uDisplayToTexel maps it to picture texels, which are logical pixels of the game's frame; the game
@@ -28,7 +31,6 @@ uniform sampler2D Original;
 uniform mat3 uOriginalFromLogical;
 uniform vec4 uDst;            // the visible projection on the display: x0, y0, x1, y1
 uniform mat3 uDisplayToTexel; // display pixels to picture texels
-uniform vec2 uScale;          // display pixels per texel, at least 1
 uniform vec4 uTexClamp;       // the game area in texels, inset by half a texel
 TS_VARY vec2 vLogical;
 
@@ -39,13 +41,8 @@ void main() {
         TS_FRAG_COLOR = vec4(0.0, 0.0, 0.0, 1.0);
         return;
     }
-    // Sharp bilinear: texel centres sit on integers in c. Each texel is held flat and neighbours
-    // are blended only across the one display pixel that straddles their shared edge. At scale 1
-    // this is plain bilinear, which is also the minification policy.
-    vec2 c = (uDisplayToTexel * vec3(p, 1.0)).xy - 0.5;
-    vec2 i = floor(c);
-    vec2 f = clamp((c - i - 0.5) * uScale + 0.5, 0.0, 1.0);
-    vec2 t = clamp(i + f + 0.5, uTexClamp.xy, uTexClamp.zw);
+    // Plain bilinear, as Android draws the crop with Sharpen Pixels off.
+    vec2 t = clamp((uDisplayToTexel * vec3(p, 1.0)).xy, uTexClamp.xy, uTexClamp.zw);
     TS_FRAG_COLOR = vec4(TS_TEX(Original, (uOriginalFromLogical * vec3(t, 1.0)).xy).rgb, 1.0);
 }
 #endif

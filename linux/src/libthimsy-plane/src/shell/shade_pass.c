@@ -13,6 +13,10 @@
  * Path S2, at the game's eglSwapBuffers, in the game's context: framebuffer 0 is copied into a
  * texture, the bundle draws back into framebuffer 0, and every piece of GL state touched is put
  * back, as MangoHud does.
+ *
+ * The pixel grid's passes (slang-global-shaders.md 7.3.2) run on both paths: on S1 in the hook's
+ * frame context, on S2 in the game's context on the copy, with the same non-blocking readback and the
+ * same worker (CU-GRID-1). On GLES 2 only Pass C's resampling runs (CU-GRID-2).
  */
 #define _GNU_SOURCE
 
@@ -63,6 +67,10 @@ static tp_scanout s_retired[TP_RING];          /* an old ring, freed after the n
 static int s_retired_count;
 static int64_t s_retired_at;
 static long s_budget_px = -1;
+/* The pixel grid on path S2: its passes in the game's context (tp_g.s2_ctx), made there. */
+static ts_grid* s_s2_grid;
+static int s_s2_grid_unavailable;
+static int s_grid_y_up = -1; /* the path the detector's state is for: 0 S1, 1 S2 */
 
 static long budget_px(void) {
     /* A custom chain's targets are capped per device (global-shaders.md 10.1): 32 MB of RGBA8 on
@@ -662,64 +670,74 @@ static void fill_frame(ts_frame* f, unsigned int tex, int sw, int sh, int advanc
     f->budget_px = gs_type_is_custom(tp_g.settings.type) ? budget_px() : 0;
 }
 
-/* ---- The pixel grid on path S1 (slang-global-shaders.md 7.3.2) --------------------------------- */
+/* ---- The pixel grid on paths S1 and S2 (slang-global-shaders.md 7.3.2) ------------------------- */
 
 /* Draws the frame through the pixel grid's passes when the settings ask for it (ts_grid_mode_of):
  * 4:3 and 8:7 Cropped's resampling (Sharpen Pixels on: sharp, from the locks; off: plain bilinear at
  * gammaCropScale's size with no detection, as Android, OA-78), or a custom preset on the game's
- * native pixels with its output in the picture's place. Frame context current. Returns 1 with *rr
- * set when it drew into out; 0 to draw as without the grid (no GLES 3, no float colour buffers for a
- * mode that detects, or nothing to plan). A re-shade (advance 0) runs no Pass A: it uses the locks
- * the detector holds. */
-static int grid_s1_locked(const tp_fb* fb, GLuint tex, const tp_scanout* out, int advance, ts_run_result* rr) {
+ * native pixels with its output in the picture's place. *gridp is the path's grid (S1: tp_g.grid in
+ * the frame context; S2: the game context's), made at its first use; chain the path's chain. tex is
+ * the frame (w x h texels; y_up: GL's rows, S2's copy), target_fbo where it is drawn (S1: a scanout
+ * buffer; S2: framebuffer 0). The right context is current. Returns 1 with *rr set when it drew; 0 to
+ * draw as without the grid (no grid program, no detection for a mode that needs it, or nothing to
+ * plan). A re-shade (advance 0) runs no Pass A: it uses the locks the detector holds. */
+static int grid_draw_locked(ts_grid** gridp, int* unavailable, const ts_gl_caps* caps, ts_chain* chain, int w, int h,
+                            int y_up, GLuint tex, GLuint target_fbo, int advance, ts_run_result* rr) {
     const ts_grid_mode mode = ts_grid_mode_of(&tp_g.settings);
-    const int w = (int)fb->width, h = (int)fb->height;
     int rotation = ts_shader_rotation(tp_g.panel_rotation, tp_g.plane_rotation);
     pg_axis_lock lx, ly;
     ts_grid_plan plan;
+    ts_grid* grid;
     if (mode == TS_GRID_OFF) return 0;
     if (rotation < 0) rotation = 0;
-    if (tp_g.grid == NULL) {
+    if (*gridp == NULL) {
         char err[256];
-        if (tp_g.grid_unavailable) return 0;
-        tp_g.grid = ts_grid_create(&tp_g.caps, err, sizeof(err));
-        if (tp_g.grid == NULL) {
-            tp_g.grid_unavailable = 1;
-            tp_log("pixel grid: %s; drawn without it", err);
+        if (*unavailable) return 0;
+        *gridp = ts_grid_create(caps, err, sizeof(err));
+        if (*gridp == NULL) {
+            *unavailable = 1;
+            tp_log("pixel grid (%s): %s; drawn without it", y_up ? "S2" : "S1", err);
             return 0;
         }
         tp_g.grid_gen++;
-        if (!ts_grid_detects(tp_g.grid)) tp_log("pixel grid: no float colour buffers, nothing is detected on this GPU");
+        if (!ts_grid_detects(*gridp))
+            tp_log("pixel grid (%s): %s, nothing is detected here", y_up ? "S2" : "S1",
+                   caps->gles_major < 3 ? "GLES 2 (Pass C alone)" : "no float colour buffers");
     }
+    grid = *gridp;
     /* Sharpen Pixels off, and Sharpen Pixels on where nothing can be detected: Pass C alone with no
      * locks, as Android draws them (off: plain bilinear; on with no readback: the texel baseline). It
-     * needs no float colour buffers. The detector's state is left as it is. */
-    if (mode == TS_GRID_PLAIN || (mode == TS_GRID_SHARPEN && !ts_grid_detects(tp_g.grid))) {
+     * needs no float colour buffers, and runs on GLES 2 too. The detector's state is left as it is. */
+    if (mode == TS_GRID_PLAIN || (mode == TS_GRID_SHARPEN && !ts_grid_detects(grid))) {
         pg_axis_lock_init(&lx);
         pg_axis_lock_init(&ly);
-        if (!ts_grid_plan_make(mode, &tp_g.settings, rotation, w, h, &lx, &ly, &plan)) return 0;
-        *rr = ts_grid_resample(tp_g.grid, tex, 0, &plan, out->fbo) ? TS_RUN_OK : TS_RUN_GL_ERROR;
+        if (!ts_grid_plan_make_ex(mode, &tp_g.settings, rotation, w, h, y_up, &lx, &ly, &plan)) return 0;
+        *rr = ts_grid_resample(grid, tex, 0, &plan, target_fbo) ? TS_RUN_OK : TS_RUN_GL_ERROR;
         return 1;
     }
     /* Without detection a custom preset runs on the game's frame as before (SL-9). */
-    if (!ts_grid_detects(tp_g.grid)) return 0;
-    /* The detector's state is per picture: it starts over when the frame's size, the rotation or the
-     * mode changes (a new generation for the worker). */
-    if (w != tp_g.grid_w || h != tp_g.grid_h || rotation != tp_g.grid_rotation || (int)mode != tp_g.grid_mode) {
+    if (!ts_grid_detects(grid)) return 0;
+    /* The detector's state is per picture: it starts over when the frame's size, the rotation, the
+     * mode or the path changes (a new generation for the worker). */
+    if (w != tp_g.grid_w || h != tp_g.grid_h || rotation != tp_g.grid_rotation || (int)mode != tp_g.grid_mode ||
+        y_up != s_grid_y_up) {
         tp_g.grid_gen++;
         tp_g.grid_w = w;
         tp_g.grid_h = h;
         tp_g.grid_rotation = rotation;
         tp_g.grid_mode = (int)mode;
+        s_grid_y_up = y_up;
     }
-    if (advance) ts_grid_profile(tp_g.grid, tex, w, h, tp_g.grid_gen);
+    /* The raw lines' rows only while the tracker wants them (a fine lock, or a fine try due): a
+     * coarse game reads its four rows as before. */
+    if (advance) ts_grid_profile(grid, tex, w, h, tp_grid_wants_lines(), tp_g.grid_gen);
     {
         pg_profile* px;
         pg_profile* py;
         if (tp_grid_input_begin(&px, &py)) {
             uint32_t tag = 0, got_tag = 0;
             int got = 0;
-            while (ts_grid_collect(tp_g.grid, px, py, &tag)) {
+            while (ts_grid_collect(grid, px, py, &tag)) {
                 got = 1;
                 got_tag = tag;
             }
@@ -728,34 +746,42 @@ static int grid_s1_locked(const tp_fb* fb, GLuint tex, const tp_scanout* out, in
         }
     }
     tp_grid_locks(tp_g.grid_gen, &lx, &ly);
-    if (!ts_grid_plan_make(mode, &tp_g.settings, rotation, w, h, &lx, &ly, &plan)) return 0;
+    if (!ts_grid_plan_make_ex(mode, &tp_g.settings, rotation, w, h, y_up, &lx, &ly, &plan)) return 0;
     if (mode == TS_GRID_SHARPEN) {
         GLuint recon = 0;
         if (plan.plan.reconstruct) {
-            recon = ts_grid_reconstruct(tp_g.grid, tex, &plan, 0);
+            recon = ts_grid_reconstruct(grid, tex, &plan, 0);
             if (recon == 0) return 0;
         }
-        *rr = ts_grid_resample(tp_g.grid, tex, recon, &plan, out->fbo) ? TS_RUN_OK : TS_RUN_GL_ERROR;
+        *rr = ts_grid_resample(grid, tex, recon, &plan, target_fbo) ? TS_RUN_OK : TS_RUN_GL_ERROR;
         return 1;
     }
     {
         ts_frame f;
         GLuint native, out_tex = 0, out_fbo = 0;
-        native = ts_grid_reconstruct(tp_g.grid, tex, &plan, 1);
-        if (native) out_fbo = ts_grid_output(tp_g.grid, plan.view.out_w, plan.view.out_h, &out_tex);
+        if (chain == NULL) return 0;
+        native = ts_grid_reconstruct(grid, tex, &plan, 1);
+        if (native) out_fbo = ts_grid_output(grid, plan.view.out_w, plan.view.out_h, &out_tex);
         if (out_fbo == 0) return 0;
-        /* The chain runs on the native image, upright, into an output the picture's display size; Pass
-         * C then puts that output in the picture's place, turned to the panel. */
+        /* The chain runs on the native image, upright (row 0 at the top on both paths: Pass B turns
+         * it), into an output the picture's display size; Pass C then puts that output in the
+         * picture's place, turned to the panel (and, on S2, to GL's rows). */
         fill_frame(&f, native, plan.view.upright_w, plan.view.upright_h, advance);
         f.rotation = 0;
         f.crop = -1;
         f.target_fbo = out_fbo;
         f.target_w = plan.view.out_w;
         f.target_h = plan.view.out_h;
-        *rr = ts_chain_run(tp_g.chain, &f);
-        if (*rr == TS_RUN_OK && !ts_grid_place(tp_g.grid, tex, out_tex, &plan, out->fbo)) *rr = TS_RUN_GL_ERROR;
+        *rr = ts_chain_run(chain, &f);
+        if (*rr == TS_RUN_OK && !ts_grid_place(grid, tex, out_tex, &plan, target_fbo)) *rr = TS_RUN_GL_ERROR;
         return 1;
     }
+}
+
+/* Path S1: the hook's frame context, the game's framebuffer as imported, a scanout buffer. */
+static int grid_s1_locked(const tp_fb* fb, GLuint tex, const tp_scanout* out, int advance, ts_run_result* rr) {
+    return grid_draw_locked(&tp_g.grid, &tp_g.grid_unavailable, &tp_g.caps, tp_g.chain, (int)fb->width,
+                            (int)fb->height, 0, tex, out->fbo, advance, rr);
 }
 
 uint32_t tp_shade_s1_locked(int fd, uint32_t fb_id, int advance) {
@@ -831,6 +857,7 @@ typedef struct {
     int es3;
     GLint draw_fb, read_fb, program, active_tex, array_buffer, vao, unpack_align;
     GLint unpack_buffer, unpack_row_length, unpack_skip_rows, unpack_skip_pixels; /* ES 3 */
+    GLint pack_buffer, pack_align, pack_row_length, pack_skip_rows, pack_skip_pixels; /* the grid's readback */
     GLboolean alpha_to_coverage, sample_coverage;
     GLint tex2d[TP_SAVED_UNITS], sampler[TP_SAVED_UNITS];
     int units;
@@ -858,6 +885,10 @@ static void gl_save(gl_saved* s, int es3) {
         glGetIntegerv(GL_UNPACK_ROW_LENGTH, &s->unpack_row_length);
         glGetIntegerv(GL_UNPACK_SKIP_ROWS, &s->unpack_skip_rows);
         glGetIntegerv(GL_UNPACK_SKIP_PIXELS, &s->unpack_skip_pixels);
+        glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &s->pack_buffer);
+        glGetIntegerv(GL_PACK_ROW_LENGTH, &s->pack_row_length);
+        glGetIntegerv(GL_PACK_SKIP_ROWS, &s->pack_skip_rows);
+        glGetIntegerv(GL_PACK_SKIP_PIXELS, &s->pack_skip_pixels);
     } else {
         glGetIntegerv(GL_FRAMEBUFFER_BINDING, &s->draw_fb);
     }
@@ -865,6 +896,7 @@ static void gl_save(gl_saved* s, int es3) {
     glGetIntegerv(GL_ACTIVE_TEXTURE, &s->active_tex);
     glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &s->array_buffer);
     glGetIntegerv(GL_UNPACK_ALIGNMENT, &s->unpack_align);
+    glGetIntegerv(GL_PACK_ALIGNMENT, &s->pack_align);
     glGetIntegerv(GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS, &max_units);
     s->units = max_units < TP_SAVED_UNITS ? max_units : TP_SAVED_UNITS;
     for (i = 0; i < s->units; i++) {
@@ -905,11 +937,13 @@ static void set_cap(GLenum cap, GLboolean on) {
 }
 
 /* After gl_save: the state the runner does not set itself but that changes what it does. A game's
- * pixel unpack buffer would turn the runner's glTexImage2D(NULL) target allocations (and a LUT's
- * upload) into reads at offsets into that buffer; rasterizer discard would drop every pass; the
- * coverage switches would mask a multisampled framebuffer 0. */
+ * pixel unpack buffer would turn the runner's glTexImage2D(NULL) target allocations (and a LUT's or a
+ * tap table's upload) into reads at offsets into that buffer; a game's pack buffer would take the
+ * grid's readback; rasterizer discard would drop every pass; the coverage switches would mask a
+ * multisampled framebuffer 0. */
 static void gl_neutral(const gl_saved* s) {
     if (s->es3) {
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
         glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
         glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
         glPixelStorei(GL_UNPACK_SKIP_ROWS, 0);
@@ -939,6 +973,10 @@ static void gl_restore(const gl_saved* s) {
         glPixelStorei(GL_UNPACK_ROW_LENGTH, s->unpack_row_length);
         glPixelStorei(GL_UNPACK_SKIP_ROWS, s->unpack_skip_rows);
         glPixelStorei(GL_UNPACK_SKIP_PIXELS, s->unpack_skip_pixels);
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, (GLuint)s->pack_buffer);
+        glPixelStorei(GL_PACK_ROW_LENGTH, s->pack_row_length);
+        glPixelStorei(GL_PACK_SKIP_ROWS, s->pack_skip_rows);
+        glPixelStorei(GL_PACK_SKIP_PIXELS, s->pack_skip_pixels);
     } else {
         glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)s->draw_fb);
     }
@@ -950,6 +988,7 @@ static void gl_restore(const gl_saved* s) {
     glActiveTexture((GLenum)s->active_tex);
     glUseProgram((GLuint)s->program);
     glPixelStorei(GL_UNPACK_ALIGNMENT, s->unpack_align);
+    glPixelStorei(GL_PACK_ALIGNMENT, s->pack_align);
     glViewport(s->viewport[0], s->viewport[1], s->viewport[2], s->viewport[3]);
     glScissor(s->scissor_box[0], s->scissor_box[1], s->scissor_box[2], s->scissor_box[3]);
     set_cap(GL_BLEND, s->blend);
@@ -1031,6 +1070,9 @@ void tp_shade_s2_locked(EGLDisplay dpy, EGLSurface surface) {
     if (tp_g.s2_ctx != game_ctx) { /* a new game context: the old one's objects went with it */
         if (tp_g.s2_chain) ts_chain_forget(tp_g.s2_chain);
         tp_g.s2_chain = NULL;
+        ts_grid_forget(s_s2_grid);
+        s_s2_grid = NULL;
+        s_s2_grid_unavailable = 0;
         tp_g.s2_dir[0] = '\0';
         tp_g.s2_copy_tex = tp_g.s2_copy_fbo = 0;
         tp_g.s2_w = tp_g.s2_h = 0;
@@ -1090,13 +1132,17 @@ void tp_shade_s2_locked(EGLDisplay dpy, EGLSurface surface) {
         glBindTexture(GL_TEXTURE_2D, tp_g.s2_copy_tex);
         glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, w, h);
     }
-    fill_frame(&f, tp_g.s2_copy_tex, w, h, 1);
-    f.source_y_up = 1;
-    f.target_fbo = 0;
-    f.target_w = w;
-    f.target_h = h;
-    f.target_y_up = 1;
-    rr = ts_chain_run(tp_g.s2_chain, &f);
+    /* The pixel grid's passes on the copy, into framebuffer 0, in GL's rows (y_up); else the chain. */
+    if (!grid_draw_locked(&s_s2_grid, &s_s2_grid_unavailable, &caps, tp_g.s2_chain, w, h, 1, tp_g.s2_copy_tex, 0, 1,
+                          &rr)) {
+        fill_frame(&f, tp_g.s2_copy_tex, w, h, 1);
+        f.source_y_up = 1;
+        f.target_fbo = 0;
+        f.target_w = w;
+        f.target_h = h;
+        f.target_y_up = 1;
+        rr = ts_chain_run(tp_g.s2_chain, &f);
+    }
     gl_restore(&saved);
     if (rr == TS_RUN_OK) {
         tp_g.shade.frame_count++;
@@ -1179,9 +1225,13 @@ void tp_shade_teardown_locked(const char* why) {
         tp_g.fb_textures[i] = 0;
     }
     memset(tp_g.req_props, 0, sizeof(tp_g.req_props));
-    /* S2's chain was built in a game context that is going too: its names mean nothing now. */
+    /* S2's chain and grid were built in a game context that is going too: their names mean nothing
+     * now. */
     ts_chain_forget(tp_g.s2_chain);
     tp_g.s2_chain = NULL;
+    ts_grid_forget(s_s2_grid);
+    s_s2_grid = NULL;
+    s_s2_grid_unavailable = 0;
     tp_g.s2_dir[0] = '\0';
     tp_g.s2_ctx = EGL_NO_CONTEXT;
     tp_g.s2_copy_tex = tp_g.s2_copy_fbo = 0;
@@ -1198,14 +1248,17 @@ void tp_shade_teardown_locked(const char* why) {
 void tp_shade_s2_free_locked(void) {
     ts_gl_caps caps;
     gl_saved saved;
-    if (tp_g.s2_chain == NULL) return;
+    if (tp_g.s2_chain == NULL && s_s2_grid == NULL) return;
     if (eglGetCurrentContext() == EGL_NO_CONTEXT || eglGetCurrentContext() != tp_g.s2_ctx)
         return; /* only in the context that owns it; another context's swap waits */
     while (glGetError() != GL_NO_ERROR) {
     }
     ts_gl_caps_query(&caps);
     gl_save(&saved, caps.gles_major >= 3);
-    ts_chain_destroy(tp_g.s2_chain);
+    if (tp_g.s2_chain) ts_chain_destroy(tp_g.s2_chain);
+    ts_grid_destroy(s_s2_grid); /* its readbacks in flight go with it */
+    s_s2_grid = NULL;
+    s_s2_grid_unavailable = 0;
     if (tp_g.s2_copy_fbo) glDeleteFramebuffers(1, &tp_g.s2_copy_fbo);
     if (tp_g.s2_copy_tex) glDeleteTextures(1, &tp_g.s2_copy_tex);
     gl_restore(&saved);
@@ -1214,5 +1267,6 @@ void tp_shade_s2_free_locked(void) {
     tp_g.s2_copy_tex = tp_g.s2_copy_fbo = 0;
     tp_g.s2_w = tp_g.s2_h = 0;
     tp_g.s2_copy_format = 0;
-    tp_log("S2: shader off for 10 s: chain and copy freed");
+    tp_g.grid_gen++; /* S2's readbacks are gone: the detector starts over */
+    tp_log("S2: shader off for 10 s: chain, grid and copy freed");
 }
