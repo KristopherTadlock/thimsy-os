@@ -75,6 +75,10 @@ class UpdateModule : public Module {
     std::string onRequest(Context& ctx, const Request& r) override {
         std::string path = r.arg;
         if (path.empty()) path = ctx.store().get(update::kPackageKey);
+        if (path.empty()) {
+            path = readSmall(ctx.path(update::kPreparedSource));
+            path = path.substr(0, path.find('\n'));
+        }
         if (!update::acceptablePath(path)) return "error:not an update file under /storage: " + path;
         struct stat st;
         if (stat(ctx.path(path).c_str(), &st) != 0 || !S_ISREG(st.st_mode)) return "error:no file " + path;

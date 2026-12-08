@@ -213,6 +213,14 @@ TEST_F(UpdateModuleTest, TheBareVerbTakesNanosPackageKey) {
     EXPECT_EQ(services.root() + file, services.spawned[0].argv[2]);
 }
 
+TEST_F(UpdateModuleTest, WithNoKeyTheBareVerbReadsNanosPreparedSource) {
+    startHost();
+    writeFile(services.root() + update::kPreparedSource, file + "\n");
+    EXPECT_EQ("ok", request("15:update"));
+    ASSERT_EQ(1u, services.spawned.size());
+    EXPECT_EQ(services.root() + file, services.spawned[0].argv[2]);
+}
+
 TEST_F(UpdateModuleTest, RefusedPathsStartNothing) {
     startHost();
     EXPECT_EQ(0u, request("8:update:/storage/THIMSY/missing.update.tar").find("error:no file"));

@@ -4,7 +4,9 @@
 // System Update (linux/docs/update.md; DECISIONS.md CU-UPDATER): the session's side of
 // thimsy-update.
 //
-//   - Verb "update:<path>", and "update" alone, which takes the path from sys.gammaos.ota.package:
+//   - Verb "update:<path>", and "update" alone, which takes the path from sys.gammaos.ota.package
+//     (or, when that is empty because the path is longer than a key holds, from the first line of
+//     /run/thimsy/update/source, which Nano's Linux Updater writes when it prepares the file):
 //     Nano's System Update writes that key and sys.gammaos.ota.prestage=1, the key Android's init
 //     starts its flasher on; Nano's Linux control-key row (controlkeys.d/ota.inc) turns that into
 //     this verb. The module runs "thimsy-update apply <path>", which writes
@@ -31,6 +33,7 @@ namespace update {
 
 constexpr const char* kVerb = "update";
 constexpr const char* kPackageKey = "sys.gammaos.ota.package";
+constexpr const char* kPreparedSource = "/run/thimsy/update/source";
 constexpr const char* kStateKey = "sys.thimsy.update.state";
 constexpr const char* kProgressKey = "sys.thimsy.update.progress";
 constexpr const char* kFirstFrameKey = "sys.thimsy.nano.first_frame";
