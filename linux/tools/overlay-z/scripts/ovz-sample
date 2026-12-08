@@ -1,0 +1,481 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Thimsy OS contributors
+#
+# ovz-sample: the samplers of docs/linux/overlay.md section 12 (BusyBox sh and awk).
+#
+#   ovz-sample engine [--pid P | --comm A[,B]] [--secs S] [--interval S] [--devfreq DIR] [--once]
+#       Z3, Z6, Z10: each process's GPU engine time from /proc/<pid>/fdinfo (drm-engine-*,
+#       counted once per drm-client-id), the GPU's devfreq clock (cur_freq, trans_stat, and load
+#       where the kernel has it) and the battery's current and power.
+#   ovz-sample mem [--pid P | --comm A[,B]] [--secs S] [--interval S] [--once]
+#       S7: VmRSS and VmSwap per process, MemAvailable, CMA free, OOM kills, against 7.4's budgets.
+#   ovz-sample maps (--pid P | --comm A)
+#       Z4, Z7: the SDL, GL and hook libraries mapped into a process; two SDLs is a fail.
+#   ovz-sample launch [--pid P]
+#       S5: cgroup v2 with freeze and kill, the realtime limit, and Nano's exit to a game's first
+#       frame from the kernel log markers.
+#   ovz-sample audio [--secs S] [--interval S] [--once]
+#       Z11, S8: each playback stream's ALSA state, delay and xruns while a game is held and after.
+#   ovz-sample kmsg (display | gpu | summon | REGEX) [--secs S] [--once]
+#       Z5, Z9, Z12: kernel log records that match, with their time and the time since the first.
+#
+# Every mode prints the check it serves and its pass rule first. Nothing is written anywhere.
+# OVZ_ROOT (tests only) is put before every path read.
+set -u
+
+R="${OVZ_ROOT:-}"
+KMSG="$R/dev/kmsg"
+
+die() {
+	echo "ovz-sample: $*" >&2
+	exit 2
+}
+
+usage() {
+	sed -n '5,25p' "$0" | sed 's/^# \{0,1\}//'
+	exit 2
+}
+
+banner() {
+	# banner ID TITLE PASS
+	echo "check $1: $2 (docs/linux/overlay.md section 12)"
+	echo "pass: $3"
+}
+
+# The pids for --pid or --comm (a comma list of process names, /proc/<pid>/comm).
+PIDS=""
+find_pids() {
+	_pid="$1"
+	_comm="$2"
+	if [ -n "$_pid" ]; then
+		PIDS="$_pid"
+		return
+	fi
+	[ -n "$_comm" ] || die "give --pid or --comm"
+	PIDS=""
+	for d in "$R"/proc/[0-9]*; do
+		[ -r "$d/comm" ] || continue
+		c=$(cat "$d/comm" 2>/dev/null) || continue
+		old_ifs="$IFS"
+		IFS=,
+		for want in $_comm; do
+			if [ "$c" = "$want" ]; then
+				PIDS="$PIDS ${d##*/}"
+			fi
+		done
+		IFS="$old_ifs"
+	done
+	PIDS="${PIDS# }"
+	[ -n "$PIDS" ] || die "no process named $_comm"
+}
+
+uptime_s() {
+	cut -d' ' -f1 "$R/proc/uptime" 2>/dev/null || echo 0
+}
+
+# "<engine> <ns>" per engine for one pid, each DRM client counted once (fds that share a
+# drm-client-id are one client).
+engine_ns() {
+	for f in "$R/proc/$1/fdinfo/"*; do
+		[ -r "$f" ] && echo "FILE $f" && cat "$f" 2>/dev/null
+	done | awk '
+		/^FILE / { client = ""; next }
+		/^drm-client-id:/ { client = $2; next }
+		/^drm-engine-[a-zA-Z0-9_-]+:/ {
+			if (client == "") next
+			name = $1; sub(/^drm-engine-/, "", name); sub(/:$/, "", name)
+			key = client SUBSEP name
+			if (!(key in seen)) { seen[key] = 1; total[name] += $2 }
+		}
+		END { for (n in total) printf "%s %.0f\n", n, total[n] }
+	' | sort
+}
+
+DEVFREQ=""
+find_devfreq() {
+	if [ -n "$DEVFREQ" ]; then
+		return
+	fi
+	# device.json's gpu.devfreq (DEVINFO fills it), else the first devfreq node named for a GPU
+	if [ -r "$R/usr/share/thimsy/device.json" ]; then
+		DEVFREQ=$(sed -n 's/.*"devfreq"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$R/usr/share/thimsy/device.json" | head -n 1)
+		[ -n "$DEVFREQ" ] && DEVFREQ="$R$DEVFREQ"
+	fi
+	if [ -z "$DEVFREQ" ] || [ ! -d "$DEVFREQ" ]; then
+		DEVFREQ=""
+		for d in "$R"/sys/class/devfreq/*; do
+			case "${d##*/}" in
+			*gpu* | *mali* | *panfrost*)
+				DEVFREQ="$d"
+				break
+				;;
+			esac
+		done
+	fi
+}
+
+# "<freq> <ms>" per frequency from trans_stat's time column
+trans_times() {
+	[ -r "$1/trans_stat" ] || return 0
+	awk '/^[ *]*[0-9]+:/ { line = $0; gsub(/[*]/, "", line); split(line, a, " "); f = a[1]; sub(/:$/, "", f); print f, $NF }' "$1/trans_stat"
+}
+
+BATTERY=""
+find_battery() {
+	for d in "$R"/sys/class/power_supply/*; do
+		if [ "$(cat "$d/type" 2>/dev/null)" = "Battery" ]; then
+			BATTERY="$d"
+			return
+		fi
+	done
+}
+
+read1() {
+	cat "$1" 2>/dev/null || echo ""
+}
+
+mode_engine() {
+	pid=""
+	comm=""
+	secs=60
+	interval=1
+	once=0
+	while [ $# -gt 0 ]; do
+		case "$1" in
+		--pid) pid="$2"; shift ;;
+		--comm) comm="$2"; shift ;;
+		--secs) secs="$2"; shift ;;
+		--interval) interval="$2"; shift ;;
+		--devfreq) DEVFREQ="$2"; shift ;;
+		--once) once=1 ;;
+		*) usage ;;
+		esac
+		shift
+	done
+	banner Z6 "the hidden overlay adds no GPU work (also Z3, Z10)" \
+		"hidden: the game's GPU engine time and the devfreq load equal bare kms and the current is within 1 %; shown: the game's engine time stops"
+	find_pids "$pid" "$comm"
+	find_devfreq
+	find_battery
+	echo "pids: $PIDS; devfreq: ${DEVFREQ:-none}; battery: ${BATTERY:-none}"
+	if [ "$once" = 1 ]; then
+		for p in $PIDS; do
+			engine_ns "$p" | while read -r name ns; do
+				echo "pid $p comm $(read1 "$R/proc/$p/comm") engine $name ns $ns"
+			done
+		done
+		if [ -n "$DEVFREQ" ]; then
+			echo "devfreq cur_freq $(read1 "$DEVFREQ/cur_freq") load $(read1 "$DEVFREQ/load")"
+		fi
+		if [ -n "$BATTERY" ]; then
+			echo "battery current_ua $(read1 "$BATTERY/current_now") voltage_uv $(read1 "$BATTERY/voltage_now")"
+		fi
+		return 0
+	fi
+	prev_t=$(uptime_s)
+	prev=$(for p in $PIDS; do engine_ns "$p" | sed "s/^/$p /"; done)
+	prev_trans=$([ -n "$DEVFREQ" ] && trans_times "$DEVFREQ")
+	end=$(awk -v t="$prev_t" -v s="$secs" 'BEGIN { printf "%.2f", t + s }')
+	echo "t_s pid engine busy_pct ... gpu_mhz gpu_avg_mhz gpu_load current_ma power_mw"
+	tmp="${TMPDIR:-/tmp}/ovz-sample.$$"
+	: >"$tmp"
+	trap 'rm -f "$tmp"' EXIT INT TERM
+	while :; do
+		sleep "$interval"
+		now=$(uptime_s)
+		cur=$(for p in $PIDS; do engine_ns "$p" | sed "s/^/$p /"; done)
+		cur_trans=$([ -n "$DEVFREQ" ] && trans_times "$DEVFREQ")
+		freq=$([ -n "$DEVFREQ" ] && read1 "$DEVFREQ/cur_freq")
+		load=$([ -n "$DEVFREQ" ] && read1 "$DEVFREQ/load")
+		cur_ua=$([ -n "$BATTERY" ] && read1 "$BATTERY/current_now")
+		volt=$([ -n "$BATTERY" ] && read1 "$BATTERY/voltage_now")
+		line=$(printf '%s\n---\n%s\n---\n%s\n---\n%s\n' "$prev" "$cur" "$prev_trans" "$cur_trans" | awk \
+			-v t0="$prev_t" -v t1="$now" -v freq="${freq:-}" -v gload="${load:-}" -v ua="${cur_ua:-}" -v uv="${volt:-}" '
+			/^---$/ { part++; next }
+			part == 0 { a[$1 " " $2] = $3; next }
+			part == 1 { b[$1 " " $2] = $3; next }
+			part == 2 { ta[$1] = $2; next }
+			part == 3 { tb[$1] = $2; next }
+			END {
+				dt = (t1 - t0) * 1e9
+				out = sprintf("%.1f", t1)
+				for (k in b) {
+					if (!(k in a) || dt <= 0) continue
+					out = out sprintf(" %s %.1f", k, (b[k] - a[k]) * 100 / dt)
+				}
+				num = 0; den = 0
+				for (f in tb) { d = tb[f] - ((f in ta) ? ta[f] : 0); if (d > 0) { num += f * d; den += d } }
+				avg = den > 0 ? num / den / 1e6 : -1
+				ma = (ua != "") ? ua / 1000 : -1
+				if (ma < 0 && ua != "") ma = -ma
+				mw = (ua != "" && uv != "") ? (ua < 0 ? -ua : ua) / 1000 * uv / 1e6 : -1
+				out = out sprintf(" gpu_mhz %s gpu_avg_mhz %.0f gpu_load %s current_ma %.1f power_mw %.1f",
+					freq != "" ? sprintf("%.0f", freq / 1e6) : "-", avg, gload != "" ? gload : "-", ma, mw)
+				print out
+			}')
+		echo "$line"
+		echo "$line" >>"$tmp"
+		prev="$cur"
+		prev_trans="$cur_trans"
+		prev_t="$now"
+		awk -v t="$now" -v e="$end" 'BEGIN { exit !(t >= e) }' && break
+	done
+	echo
+	echo "means over the run:"
+	awk '
+		{
+			n++
+			for (i = 2; i < NF; i++) {
+				if ($i == "gpu_mhz" || $i == "gpu_load") { i++; continue }
+				if ($i == "gpu_avg_mhz" || $i == "current_ma" || $i == "power_mw") {
+					if ($(i + 1) >= 0) { s[$i] += $(i + 1); c[$i]++ }
+					i++
+					continue
+				}
+				# "<pid> <engine> <busy %>"
+				if ($i ~ /^[0-9]+$/ && i + 2 <= NF) { k = $i " " $(i + 1) " busy %"; s[k] += $(i + 2); c[k]++; i += 2 }
+			}
+		}
+		END { for (k in s) printf "  %s: %.2f\n", k, s[k] / c[k] }
+	' "$tmp" | sort
+	echo "result: recorded; compare the same game bare, with the menu hidden and with it shown"
+}
+
+mode_mem() {
+	pid=""
+	comm=""
+	secs=60
+	interval=1
+	once=0
+	while [ $# -gt 0 ]; do
+		case "$1" in
+		--pid) pid="$2"; shift ;;
+		--comm) comm="$2"; shift ;;
+		--secs) secs="$2"; shift ;;
+		--interval) interval="$2"; shift ;;
+		--once) once=1 ;;
+		*) usage ;;
+		esac
+		shift
+	done
+	banner S7 "memory" "the stage and the parked overlay within 7.4's budgets (thimsy-stage 5 MB, nano --overlay parked 60 MB); no OOM kill; no CMA allocation failure"
+	find_pids "$pid" "$comm"
+	oom0=$(awk '$1 == "oom_kill" { print $2 }' "$R/proc/vmstat" 2>/dev/null)
+	t0=$(uptime_s)
+	maxfile="${TMPDIR:-/tmp}/ovz-mem.$$"
+	: >"$maxfile"
+	trap 'rm -f "$maxfile"' EXIT INT TERM
+	while :; do
+		for p in $PIDS; do
+			[ -r "$R/proc/$p/status" ] || continue
+			awk -v p="$p" -v c="$(read1 "$R/proc/$p/comm")" '
+				$1 == "VmRSS:" { rss = $2 } $1 == "VmSwap:" { swap = $2 }
+				END { printf "pid %s comm %s rss_kb %d swap_kb %d\n", p, c, rss, swap }' "$R/proc/$p/status" | tee -a "$maxfile"
+		done
+		awk '$1 == "MemAvailable:" { a = $2 } $1 == "CmaFree:" { f = $2 } $1 == "CmaTotal:" { t = $2 }
+			END { printf "mem_available_kb %d cma_free_kb %d cma_total_kb %d\n", a, f, t }' "$R/proc/meminfo"
+		[ "$once" = 1 ] && break
+		sleep "$interval"
+		awk -v t0="$t0" -v t="$(uptime_s)" -v s="$secs" 'BEGIN { exit !(t - t0 >= s) }' && break
+	done
+	oom1=$(awk '$1 == "oom_kill" { print $2 }' "$R/proc/vmstat" 2>/dev/null)
+	echo
+	awk '{ if ($6 > m[$4]) m[$4] = $6 } END { for (c in m) {
+		b = (c == "thimsy-stage") ? 5120 : (c == "nano") ? 61440 : 0
+		printf "max rss %s: %d kB%s\n", c, m[c], b ? (m[c] <= b ? " (within its budget)" : " (OVER its budget)") : ""
+	} }' "$maxfile"
+	echo "OOM kills during the run: $(( ${oom1:-0} - ${oom0:-0} ))"
+	echo "CMA failures: check dmesg for 'cma: cma_alloc: ... failed'"
+}
+
+mode_maps() {
+	pid=""
+	comm=""
+	while [ $# -gt 0 ]; do
+		case "$1" in
+		--pid) pid="$2"; shift ;;
+		--comm) comm="$2"; shift ;;
+		*) usage ;;
+		esac
+		shift
+	done
+	banner Z7 "hook and SDL coverage (also Z4)" "the hook attaches; one SDL in the process; ports it cannot reach listed with their reason"
+	find_pids "$pid" "$comm"
+	rc=0
+	for p in $PIDS; do
+		echo "pid $p ($(read1 "$R/proc/$p/comm")):"
+		libs=$(awk '{ print $6 }' "$R/proc/$p/maps" 2>/dev/null | grep -E 'libSDL[23]|libEGL|libGLES|libGL\.|libgl4es|libmali|libthimsy-plane|libdrm\.' | sort -u)
+		if [ -z "$libs" ]; then
+			echo "  no SDL, GL or DRM library mapped (static, or not started yet)"
+		else
+			echo "$libs" | sed 's/^/  /'
+		fi
+		sdl2=$(echo "$libs" | grep -c 'libSDL2')
+		sdl3=$(echo "$libs" | grep -c 'libSDL3')
+		if [ "$sdl2" -gt 1 ] || [ "$sdl3" -gt 1 ]; then
+			echo "  FAIL: more than one SDL in the process"
+			rc=1
+		else
+			echo "  one SDL at most: ok"
+		fi
+		if echo "$libs" | grep -q 'libthimsy-plane'; then
+			echo "  the hook is attached"
+		else
+			echo "  the hook is not attached: record the reason (overlay.md 4.5)"
+		fi
+	done
+	return $rc
+}
+
+mode_launch() {
+	pid=""
+	while [ $# -gt 0 ]; do
+		case "$1" in
+		--pid) pid="$2"; shift ;;
+		*) usage ;;
+		esac
+		shift
+	done
+	banner S5 "the launch path" "cgroup v2 with cgroup.freeze and cgroup.kill, delegated to nano; RLIMIT_RTPRIO 2 for the overlay; Nano's exit to the game's first frame under 200 ms"
+	cg="$R/sys/fs/cgroup"
+	if [ -r "$cg/cgroup.controllers" ]; then
+		echo "cgroup v2: yes ($(read1 "$cg/cgroup.controllers"))"
+	else
+		echo "cgroup v2: NO (no $cg/cgroup.controllers)"
+	fi
+	freeze=$(find "$cg" -mindepth 2 -maxdepth 4 -name cgroup.freeze 2>/dev/null | head -n 1)
+	kill_f=$(find "$cg" -mindepth 2 -maxdepth 4 -name cgroup.kill 2>/dev/null | head -n 1)
+	echo "cgroup.freeze: ${freeze:-not seen in a child cgroup (make one to check)}"
+	echo "cgroup.kill: ${kill_f:-not seen in a child cgroup (needs 5.14 or later)}"
+	echo "kernel: $(uname -r 2>/dev/null)"
+	if [ -n "$pid" ]; then
+		awk '/realtime priority/ { print "pid '"$pid"' RLIMIT_RTPRIO soft " $(NF-1) " hard " $NF }' "$R/proc/$pid/limits" 2>/dev/null
+		awk '{ print "pid '"$pid"' policy " $41 " rt_priority " $40 }' "$R/proc/$pid/stat" 2>/dev/null
+	fi
+	# The session marks "nano exited"; ovz-game marks its first frame (both through /dev/kmsg).
+	read_kmsg 1 | awk -F';' '
+		{
+			split($1, h, ","); t = h[3] / 1000
+			if ($2 ~ /nano exited/) { exited = t; first = -1 }
+			else if ($2 ~ /first frame/ && exited != "" && first < 0) { first = t }
+		}
+		END {
+			if (exited == "") { print "Nano exit to first frame: no \"nano exited\" marker in the kernel log"; exit }
+			if (first < 0) { print "Nano exit to first frame: no \"first frame\" marker after the last exit"; exit }
+			d = first - exited
+			printf "Nano exit to first frame: %.1f ms (%s)\n", d, d < 200 ? "under 200 ms" : "OVER 200 ms"
+		}'
+}
+
+# Prints the kernel log's records: a file whole (tests), the device for SECS seconds.
+read_kmsg() {
+	_secs="$1"
+	if [ -c "$KMSG" ]; then
+		cat "$KMSG" &
+		_cat=$!
+		sleep "$_secs"
+		kill "$_cat" 2>/dev/null
+		wait "$_cat" 2>/dev/null
+	else
+		cat "$KMSG" 2>/dev/null
+	fi
+}
+
+mode_kmsg() {
+	[ $# -ge 1 ] || usage
+	what="$1"
+	shift
+	secs=60
+	once=0
+	while [ $# -gt 0 ]; do
+		case "$1" in
+		--secs) secs="$2"; shift ;;
+		--once) once=1 ;;
+		*) usage ;;
+		esac
+		shift
+	done
+	case "$what" in
+	display)
+		banner Z5 "Cluster0 rotation through Thimsy's SDL (and Z1, Z8)" "no underflow or POST_BUF_EMPTY in the kernel log"
+		re='underflow|post_buf_empty|post buf empty|fifo underrun|underrun|flip_done timed out|vblank wait timed out'
+		;;
+	gpu)
+		banner Z12 "a game that wedges the GPU" "recorded per family: whether the menu comes and how late, the driver's timeout and reset, whether the game survives"
+		re='(panfrost|lima|mali|gpu).*(timeout|timed out|reset|fault|hang|stuck)'
+		;;
+	summon)
+		banner Z9 "summon latency" "under 50 ms for the button map, under 100 ms for the Quick Menu when warm"
+		# the hook's and padd's markers come with phases O2 and O3 (a guess at their words)
+		re='summon|presented|overlay|thimsy-plane'
+		;;
+	*)
+		echo "check: none (pattern $what)"
+		re="$what"
+		;;
+	esac
+	[ "$once" = 1 ] && secs=1
+	# On the device the existing records are read first, then new ones for SECS seconds.
+	read_kmsg "$secs" | awk -F';' -v re="$re" '
+		{
+			msg = $0; sub(/^[^;]*;/, "", msg)
+			if (tolower(msg) !~ re) next
+			split($1, h, ","); t = h[3] / 1e6
+			if (n == 0) t0 = t
+			n++
+			printf "%12.6f s  +%9.3f ms  %s\n", t, (t - t0) * 1000, msg
+		}
+		END { printf "matches: %d\n", n }'
+}
+
+mode_audio() {
+	secs=60
+	interval=0.5
+	once=0
+	while [ $# -gt 0 ]; do
+		case "$1" in
+		--secs) secs="$2"; shift ;;
+		--interval) interval="$2"; shift ;;
+		--once) once=1 ;;
+		*) usage ;;
+		esac
+		shift
+	done
+	banner Z11 "audio after a long gate hold (also S8)" "sound back within 1 s of the resume at every length; no lasting silence, crackle loop or growing delay"
+	t0=$(uptime_s)
+	last=""
+	while :; do
+		t=$(uptime_s)
+		for f in "$R"/proc/asound/card*/pcm*p/sub*/status; do
+			[ -r "$f" ] || continue
+			s=$(awk '
+				$1 == "state:" { st = $2 } $1 == "owner_pid" { pid = $3 } $1 == "delay" { d = $3 } $1 == "avail" { a = $3 }
+				END { if (st == "") st = "closed"; printf "state %s pid %s delay %s avail %s", st, pid, d, a }' "$f")
+			key="${f#"$R"/proc/asound/}"
+			echo "$t $key $s"
+		done
+		[ "$once" = 1 ] && break
+		sleep "$interval"
+		awk -v t0="$t0" -v t="$(uptime_s)" -v s="$secs" 'BEGIN { exit !(t - t0 >= s) }' && break
+	done | awk '
+		{ print; k = $2; if ($4 == "XRUN" && last[k] != "XRUN") xr[k]++; last[k] = $4; if ($8 + 0 > md[k]) md[k] = $8 + 0 }
+		END {
+			print ""
+			for (k in last) printf "%s: xruns %d, largest delay %d frames, last state %s\n", k, xr[k], md[k], last[k]
+		}'
+}
+
+[ $# -ge 1 ] || usage
+cmd="$1"
+shift
+case "$cmd" in
+engine) mode_engine "$@" ;;
+mem) mode_mem "$@" ;;
+maps) mode_maps "$@" ;;
+launch) mode_launch "$@" ;;
+kmsg) mode_kmsg "$@" ;;
+audio) mode_audio "$@" ;;
+-h | --help) usage ;;
+*) usage ;;
+esac

@@ -1,0 +1,79 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Thimsy OS contributors
+#
+# ovz-run PROGRAM [ARGS...]: runs one of the overlay's test programs with the display free, from
+# an SSH shell on a dev image (docs/linux/overlay.md section 12).
+#
+# The home (Nano) is DRM master while it runs, so a KMS test program cannot show anything. This
+# pauses thimsy-session (SIGSTOP, so it does not start Nano again at once), stops Nano and its
+# process group, runs the program, and lets the session go on (SIGCONT) when the program ends,
+# also on Ctrl-C. The session then sees that Nano exited and starts it again, as after any Nano
+# exit (a guess about the session's restart until checked on a device: if the home does not come
+# back, run `kill -CONT <session pid>` or reboot). While the session is paused the power button and
+# sleep do nothing. Refuses while a game runs.
+set -u
+
+if [ $# -lt 1 ]; then
+	echo "usage: ovz-run PROGRAM [ARGS...]" >&2
+	exit 2
+fi
+
+SESSION_BIN=/usr/libexec/thimsy/session
+NANO_PID_FILE=/run/thimsy/nano.pid
+
+session=""
+for d in /proc/[0-9]*; do
+	exe=$(tr '\000' '\n' <"$d/cmdline" 2>/dev/null | head -n 1)
+	if [ "$exe" = "$SESSION_BIN" ]; then
+		session="${d##*/}"
+		break
+	fi
+done
+
+game=$(thimsy-prop get sys.thimsy.game.pid "" 2>/dev/null || true)
+if [ -n "$game" ] && kill -0 "$game" 2>/dev/null; then
+	echo "ovz-run: a game runs (pid $game): close it first" >&2
+	exit 1
+fi
+
+restore() {
+	if [ -n "$session" ]; then
+		kill -CONT "$session" 2>/dev/null
+		echo "ovz-run: the session goes on; it starts the home again" >&2
+	fi
+}
+trap restore EXIT
+trap 'exit 130' INT TERM
+
+if [ -n "$session" ]; then
+	kill -STOP "$session"
+else
+	echo "ovz-run: no thimsy-session found: only Nano is stopped" >&2
+fi
+
+# Alive and not a zombie: Nano is the paused session's child, so it stays a zombie until the
+# session runs again; its descriptors (and DRM master) are gone already.
+running() {
+	[ -r "/proc/$1/stat" ] || return 1
+	state=$(sed 's/^.*) //' "/proc/$1/stat" | cut -d' ' -f1)
+	[ "$state" != Z ]
+}
+
+nano=$(cat "$NANO_PID_FILE" 2>/dev/null || true)
+if [ -n "$nano" ] && running "$nano"; then
+	kill -TERM -- "-$nano" 2>/dev/null
+	kill -TERM "$nano" 2>/dev/null
+	i=0
+	while running "$nano" && [ $i -lt 50 ]; do
+		sleep 0.1
+		i=$((i + 1))
+	done
+	if running "$nano"; then
+		kill -KILL -- "-$nano" 2>/dev/null
+		kill -KILL "$nano" 2>/dev/null
+	fi
+	echo "ovz-run: the home is stopped" >&2
+fi
+
+"$@"
