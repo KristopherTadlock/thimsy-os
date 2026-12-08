@@ -17,6 +17,7 @@ const char* toString(SupKind k) {
         case SupKind::RunDeferred: return "run-deferred";
         case SupKind::SignalGroup: return "signal-group";
         case SupKind::WatchGame: return "watch-game";
+        case SupKind::BeginLaunch: return "begin-launch";
     }
     return "?";
 }
@@ -96,6 +97,8 @@ std::vector<SupAction> Supervisor::nanoExited(Ms now, int gamePid, bool launchOv
     std::vector<SupAction> out;
     nano_.pid = 0;
     launchActMs_ = nanoShownAt_ == kNever ? 0 : now - nanoShownAt_;
+    const bool launch = launchPending_;
+    launchPending_ = false;
     if (shutdown_) return out;
     if (restartRequested_) {
         restartRequested_ = false;
@@ -110,6 +113,8 @@ std::vector<SupAction> Supervisor::nanoExited(Ms now, int gamePid, bool launchOv
         out.push_back(a);
         return out;
     }
+    // The session's launch: whatever the exit status, the card is free now.
+    if (launch) return beginLaunch();
     if (launchOver) {
         nano_.restartAt = now + launchCycleDelay(now);
         return out;
@@ -118,9 +123,16 @@ std::vector<SupAction> Supervisor::nanoExited(Ms now, int gamePid, bool launchOv
     return out;
 }
 
-std::vector<SupAction> Supervisor::gameExited(Ms now) {
+std::vector<SupAction> Supervisor::beginLaunch() {
+    launchPending_ = false;
+    launchActive_ = true;
+    waitingForGame_ = true;
+    nano_.restartAt = kNever;
+    return {SupAction{SupKind::BeginLaunch}};
+}
+
+std::vector<SupAction> Supervisor::endWait(Ms now) {
     std::vector<SupAction> out;
-    if (!waitingForGame_) return out;
     waitingForGame_ = false;
     if (shutdown_ || nano_.pid > 0 || nanoStarting_) return out;
     const Ms delay = launchCycleDelay(now);
@@ -132,6 +144,32 @@ std::vector<SupAction> Supervisor::gameExited(Ms now) {
     nanoStarting_ = true;
     out.push_back({SupKind::SpawnNano});
     return out;
+}
+
+std::vector<SupAction> Supervisor::gameExited(Ms now) {
+    // A game Nano left running; the session's own launch ends through launchEnded().
+    if (!waitingForGame_ || launchActive_) return {};
+    return endWait(now);
+}
+
+std::vector<SupAction> Supervisor::launchRequested(Ms now) {
+    (void)now;
+    if (shutdown_ || launchPending_ || launchActive_ || waitingForGame_) return {};
+    if (nano_.pid > 0 || nanoStarting_) {
+        launchPending_ = true;
+        return {};
+    }
+    // Nano's exit was seen before its request: it has not been started again yet, so hold it now.
+    return beginLaunch();
+}
+
+void Supervisor::cancelLaunch() { launchPending_ = false; }
+
+std::vector<SupAction> Supervisor::launchEnded(Ms now) {
+    if (!launchActive_) return {};
+    launchActive_ = false;
+    if (!waitingForGame_) return {};
+    return endWait(now);
 }
 
 std::vector<SupAction> Supervisor::paddExited(Ms now) {
@@ -175,6 +213,8 @@ std::vector<SupAction> Supervisor::quitGame(Ms now, int pgid) {
 std::vector<SupAction> Supervisor::restartNano(Ms now) {
     std::vector<SupAction> out;
     if (shutdown_) return out;
+    // The launch's game holds the card: Nano could not show anything until it ends.
+    if (launchActive_) return out;
     quickLaunches_ = 0;
     if (nano_.pid > 0) {
         restartRequested_ = true;

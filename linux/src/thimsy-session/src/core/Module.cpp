@@ -157,6 +157,44 @@ bool Context::timerSet(int id) const { return host_->timers_.count(std::make_pai
 
 void Context::dozeReasonChanged() { services().dozeReasonsChanged(); }
 
+bool Context::watchFd(int fd, int id) {
+    if (host_->stopped_ || fd < 0 || host_->fds_.count(fd)) return false;
+    if (!services().watchFd(fd)) return false;
+    host_->fds_[fd] = std::make_pair(index_, id);
+    return true;
+}
+
+void Context::unwatchFd(int fd) {
+    auto it = host_->fds_.find(fd);
+    if (it == host_->fds_.end() || it->second.first != index_) return;
+    host_->fds_.erase(it);
+    services().unwatchFd(fd);
+}
+
+std::string Context::holdNanoForLaunch() {
+    if (host_->stopped_) return "the session is stopping";
+    if (host_->launchOwner_ != ModuleHost::kNoOwner && host_->launchOwner_ != index_) {
+        return "another module holds Nano";
+    }
+    // Owner first: launchReady can come before this returns (Nano had already gone).
+    host_->launchOwner_ = index_;
+    const std::string why = services().holdNanoForLaunch();
+    if (!why.empty() && host_->launchOwner_ == index_) host_->launchOwner_ = ModuleHost::kNoOwner;
+    return why;
+}
+
+void Context::cancelLaunch() {
+    if (host_->launchOwner_ != index_) return;
+    host_->launchOwner_ = ModuleHost::kNoOwner;
+    services().cancelLaunch();
+}
+
+void Context::launchEnded() {
+    if (host_->launchOwner_ != index_) return;
+    host_->launchOwner_ = ModuleHost::kNoOwner;
+    services().launchEnded();
+}
+
 // ---- ModuleHost --------------------------------------------------------------------------------
 
 ModuleHost::ModuleHost(std::vector<std::unique_ptr<Module>> modules) {
@@ -249,6 +287,12 @@ void ModuleHost::stop() {
         e.running = false;
     }
     timers_.clear();
+    // Descriptors a module left watched: out of the loop (the module owns and closes them).
+    for (const auto& f : fds_) {
+        if (services_) services_->unwatchFd(f.first);
+    }
+    fds_.clear();
+    launchOwner_ = kNoOwner;
 }
 
 std::vector<std::string> ModuleHost::names() const {
@@ -387,6 +431,31 @@ void ModuleHost::nanoEnvironment(Env& env) {
 void ModuleHost::gameEnvironment(const GameInfo& game, Env& env) {
     for (size_t i = 0; i < entries_.size(); ++i) {
         call(i, "game environment", [&] { entries_[i].module->gameEnvironment(*entries_[i].ctx, game, env); });
+    }
+}
+
+void ModuleHost::fdReady(int fd) {
+    auto it = fds_.find(fd);
+    if (it == fds_.end()) return;   // unwatched (and maybe closed) earlier in the same batch
+    const size_t i = it->second.first;
+    const int id = it->second.second;
+    if (!entries_[i].running) return;
+    call(i, "descriptor", [&] { entries_[i].module->onFdReady(*entries_[i].ctx, fd, id); });
+}
+
+void ModuleHost::launchReady() {
+    const size_t i = launchOwner_;
+    if (i == kNoOwner || i >= entries_.size()) {
+        // Nobody holds Nano any more: let it come back.
+        if (services_) services_->launchEnded();
+        return;
+    }
+    if (!call(i, "launch", [&] { entries_[i].module->onLaunchReady(*entries_[i].ctx); })) {
+        // The module is gone or threw before it took the launch over: Nano must not stay held.
+        if (launchOwner_ == i) {
+            launchOwner_ = kNoOwner;
+            if (services_) services_->launchEnded();
+        }
     }
 }
 

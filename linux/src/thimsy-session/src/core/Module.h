@@ -25,7 +25,10 @@
 // At run time a module can also set timers (deadlines the session's epoll loop waits for: nothing
 // runs per frame, and a module without a timer adds no wake-up), contribute to Nano's environment
 // and to a game's environment, and hold a doze (a sleep then turns the screen off and waits, as for
-// the scraper: W37-screen-3 generalised).
+// the scraper: W37-screen-3 generalised). Two more, added by SESSION-LAUNCH (DECISIONS.md
+// CU-SESSION-LAUNCH-2): a module can have the session's loop watch a file descriptor of its own
+// (onFdReady), and one module at a time can hold Nano for a launch it starts itself (Nano is not
+// started again when it exits; onLaunchReady says it has gone, launchEnded lets it come back).
 //
 // Every call into a module happens on the session's one thread, from the epoll loop, so a module
 // must not block: a step that waits (a sleep step, a tool it runs) keeps it under a second and says
@@ -175,6 +178,19 @@ class Services {
     // The environment a game gets from the session: the GPU pack's environment, then every
     // module's gameEnvironment contribution. SESSION-LAUNCH adds overlay.md 4.2's own variables.
     virtual Env gameEnvironment(const GameInfo& game) = 0;
+
+    // SESSION-LAUNCH (core/Supervisor.h, "launch"). Each has a default so a Services that does not
+    // offer them (a test's fake) still builds.
+    // Holds Nano for a launch: "" when held (ModuleHost::launchReady follows, at once when Nano has
+    // already gone), else why not (a launch runs, Nano left a game running, shutting down).
+    virtual std::string holdNanoForLaunch() { return "launches are not supported here"; }
+    // The held launch will not start after all (before launchReady).
+    virtual void cancelLaunch() {}
+    // The launch launchReady started has ended (its cgroup is empty): Nano is started again.
+    virtual void launchEnded() {}
+    // Adds fd to the session's epoll loop (readable, hang-up, error); ModuleHost::fdReady follows.
+    virtual bool watchFd(int /*fd*/) { return false; }
+    virtual void unwatchFd(int /*fd*/) {}
 };
 
 class ModuleHost;
@@ -213,6 +229,18 @@ class Context {
     // Call when dozeReason() changes, so the session can end a doze nobody holds.
     void dozeReasonChanged();
 
+    // A file descriptor of the module's, watched by the session's loop: onFdReady(fd, id) while it
+    // is readable or hung up (level-triggered: read it, or unwatch it). Unwatch before closing it.
+    bool watchFd(int fd, int id);
+    void unwatchFd(int fd);
+
+    // Launches (Services::holdNanoForLaunch): this module holds Nano; onLaunchReady once Nano has
+    // gone. "" when held, else why not. Then cancelLaunch (it will not start after all) or, after
+    // onLaunchReady, launchEnded (Nano comes back). One module holds Nano at a time.
+    std::string holdNanoForLaunch();
+    void cancelLaunch();
+    void launchEnded();
+
  private:
     friend class ModuleHost;
     Context(ModuleHost* host, size_t index, std::string name)
@@ -249,6 +277,10 @@ class Module {
     virtual void onKeyChanged(Context&, const std::string& /*key*/, const std::string& /*value*/) {}
     // A timer it set came due.
     virtual void onTimer(Context&, int /*id*/) {}
+    // A descriptor it watches (Context::watchFd) is readable or hung up.
+    virtual void onFdReady(Context&, int /*fd*/, int /*id*/) {}
+    // Nano, which it held for a launch (Context::holdNanoForLaunch), has gone: the card is free.
+    virtual void onLaunchReady(Context&) {}
 
     // Adds to the environment of each Nano the session starts (after the GPU pack's environment
     // and the session's ALSA_CARD, which a contribution of the same name replaces).
@@ -307,6 +339,11 @@ class ModuleHost {
     void nanoEnvironment(Env& env);
     void gameEnvironment(const GameInfo& game, Env& env);
 
+    // A watched descriptor is ready: its module's onFdReady. An fd nobody watches is ignored.
+    void fdReady(int fd);
+    // Supervisor's BeginLaunch: the holding module's onLaunchReady.
+    void launchReady();
+
     // The running modules' sleep steps (SleepContext::moduleSteps).
     std::vector<ModuleStep> sleepSteps() const;
     // StepKind::Module: runs ModuleStep::hook.
@@ -343,6 +380,9 @@ class ModuleHost {
     VerbTable verbs_;                                // owner: the index in entries_
     std::map<std::pair<size_t, int>, Ms> timers_;    // (entry, id) -> when
     std::map<std::string, std::string> seen_;        // watched key -> its last value
+    std::map<int, std::pair<size_t, int>> fds_;      // watched fd -> (entry, id)
+    static constexpr size_t kNoOwner = static_cast<size_t>(-1);
+    size_t launchOwner_ = kNoOwner;                  // the module holding Nano for a launch
     bool stopped_ = false;
 };
 

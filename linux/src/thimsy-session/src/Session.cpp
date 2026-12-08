@@ -86,7 +86,7 @@ constexpr const char* kKeyHudVolume = "sys.thimsy.hud.volume";
 constexpr const char* kKeyPowerLong = "sys.thimsy.key.power_long";
 constexpr const char* kKeyAudioVolume = "persist.thimsy.audio.volume";
 
-enum Tag : uint64_t { kTagSignal = 1, kTagInotify, kTagUevent, kTagEvdev, kTagPaddPidfd, kTagGamePidfd };
+enum Tag : uint64_t { kTagSignal = 1, kTagInotify, kTagUevent, kTagEvdev, kTagPaddPidfd, kTagGamePidfd, kTagModuleFd };
 uint64_t tag(Tag t, int fd) { return (static_cast<uint64_t>(t) << 32) | static_cast<uint32_t>(fd); }
 
 Ms monoNow() {
@@ -142,6 +142,11 @@ class Session : public Services {
     bool nanoRunning() const override { return sup_.nanoRunning(); }
     void dozeReasonsChanged() override;
     Env gameEnvironment(const GameInfo& game) override;
+    std::string holdNanoForLaunch() override;
+    void cancelLaunch() override;
+    void launchEnded() override;
+    bool watchFd(int fd) override;
+    void unwatchFd(int fd) override;
 
  private:
     enum class Role { Nano, Padd, Scrape, Fsck, Deferred, Tool, Module };
@@ -364,6 +369,38 @@ std::vector<std::string> Session::nanoEnvironment() {
 }
 
 void Session::dozeReasonsChanged() { finishDozeIfFree(); }
+
+// SESSION-LAUNCH's Launch module (core/Supervisor.h, "launch"): Nano is held while the session's own
+// launch runs, and started again when it ends.
+std::string Session::holdNanoForLaunch() {
+    if (sup_.shuttingDown()) return "shutting down";
+    if (sup_.launchPending() || sup_.launchActive()) return "a launch is already starting or running";
+    if (sup_.waitingForGame()) return "a game Nano started is still running";
+    runSup(sup_.launchRequested(monoNow()));
+    return "";
+}
+
+void Session::cancelLaunch() { sup_.cancelLaunch(); }
+
+void Session::launchEnded() {
+    clearAppState("the launch ended");
+    runSup(sup_.launchEnded(monoNow()));
+}
+
+bool Session::watchFd(int fd) {
+    if (epfd_ < 0 || fd < 0) return false;
+    struct epoll_event e;
+    memset(&e, 0, sizeof e);
+    e.events = EPOLLIN;
+    e.data.u64 = tag(kTagModuleFd, fd);
+    if (epoll_ctl(epfd_, EPOLL_CTL_ADD, fd, &e) == 0) return true;
+    log("cannot watch a module's descriptor " + std::to_string(fd) + ": " + strerror(errno));
+    return false;
+}
+
+void Session::unwatchFd(int fd) {
+    if (epfd_ >= 0 && fd >= 0) delFd(fd);
+}
 
 // Before Nano starts, so their environment contributions reach the first Nano. A module's start must
 // be quick (core/Module.h).
@@ -824,6 +861,10 @@ void Session::runSup(const std::vector<SupAction>& acts) {
                 }
                 break;
             }
+            case SupKind::BeginLaunch:
+                log("Nano has gone: the launch starts");
+                modules_.launchReady();
+                break;
         }
     }
 }
@@ -1533,6 +1574,9 @@ int Session::loop() {
                     gamePidfd_ = -1;
                     log("the game Nano left running ended");
                     gameEnded(monoNow());
+                    break;
+                case kTagModuleFd:
+                    modules_.fdReady(fd);
                     break;
             }
         }
