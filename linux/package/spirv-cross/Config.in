@@ -1,0 +1,14 @@
+config BR2_PACKAGE_SPIRV_CROSS
+	bool "spirv-cross"
+	depends on BR2_INSTALL_LIBSTDCPP
+	depends on BR2_TOOLCHAIN_GCC_AT_LEAST_4_8 # C++11
+	help
+	  Khronos' SPIR-V reflection and GLSL back end, as static
+	  libraries for thimsy-shaderc (the custom global-shader
+	  compiler). Built with exceptions. Nothing is installed on
+	  the target.
+
+	  https://github.com/KhronosGroup/SPIRV-Cross
+
+comment "spirv-cross needs a toolchain w/ C++"
+	depends on !BR2_INSTALL_LIBSTDCPP

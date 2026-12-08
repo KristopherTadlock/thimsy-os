@@ -1,0 +1,16 @@
+config BR2_PACKAGE_THIMSY_SHADERC
+	bool "thimsy-shaderc"
+	depends on BR2_INSTALL_LIBSTDCPP
+	depends on BR2_TOOLCHAIN_HAS_THREADS
+	depends on BR2_TOOLCHAIN_GCC_AT_LEAST_7 # C++17
+	select BR2_PACKAGE_GLSLANG
+	select BR2_PACKAGE_SPIRV_CROSS
+	help
+	  Compiles a RetroArch .slangp or .glslp preset into a cached
+	  bundle of GLSL ES that the global-shader runner draws
+	  (docs/linux/slang-global-shaders.md 4). glslang and
+	  SPIRV-Cross are linked in statically. Apache-2.0 or MIT.
+
+comment "thimsy-shaderc needs a toolchain w/ C++, threads, gcc >= 7"
+	depends on !BR2_INSTALL_LIBSTDCPP || !BR2_TOOLCHAIN_HAS_THREADS || \
+		!BR2_TOOLCHAIN_GCC_AT_LEAST_7
