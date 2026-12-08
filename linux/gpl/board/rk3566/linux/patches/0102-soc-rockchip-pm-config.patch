@@ -1,0 +1,252 @@
+SPDX-License-Identifier: GPL-2.0-only
+Thimsy-Provenance: written for Thimsy (step CU-DEEPSLEEP, 2026-12-08) from the behaviour of FlipBase's board/my355/linux/hardware/0102-soc-rockchip-pm-config.patch (https://github.com/apommel/FlipBase, adapted there from zlyme's Miyoo Flip work) and Rockchip's vendor pm_config driver; same file name as FlipBase's, so its subtree merge (Phase 2a) meets this file and keeps one (docs/linux/DECISIONS.md CU-DEEPSLEEP-1)
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH] soc: rockchip: BL31 suspend configuration
+
+Rockchip's BL31 (the vendor's, and rkbin's binary) chooses its system
+suspend path from a sleep mode word, a wake source mask and the Linux
+suspend state, which the vendor kernel hands it through the
+ROCKCHIP_SIP_SUSPEND_MODE SiP call. Mainline sends none of them, so a
+suspend to "mem" stays on BL31's default path and draws more.
+
+Add a small platform driver for a "rockchip,pm-rk3568" node that sends
+rockchip,sleep-mode-config, rockchip,wakeup-config and the optional
+rockchip,sleep-debug-en at probe, and again with pm_suspend_target_state
+from its prepare callback. A BL31 that does not know the call (upstream
+TF-A) leaves the driver idle. A refusal is logged, and the suspend goes
+ahead with BL31's own settings.
+
+---
+ drivers/soc/rockchip/Kconfig              |  11 ++
+ drivers/soc/rockchip/Makefile             |   1 +
+ drivers/soc/rockchip/rockchip-pm-config.c | 194 ++++++++++++++++++++++
+ 3 files changed, 206 insertions(+)
+
+diff --git a/drivers/soc/rockchip/Kconfig b/drivers/soc/rockchip/Kconfig
+--- a/drivers/soc/rockchip/Kconfig
++++ b/drivers/soc/rockchip/Kconfig
+@@ -22,6 +22,17 @@
+ 	  necessary for the io domain setting of the SoC to match the
+ 	  voltage supplied by the regulators.
+ 
++config ROCKCHIP_PM_CONFIG
++	bool "Rockchip RK3568 BL31 suspend configuration"
++	depends on ARCH_ROCKCHIP && HAVE_ARM_SMCCC && OF && SUSPEND
++	help
++	  Sends the sleep mode and wake sources of a "rockchip,pm-rk3568"
++	  device tree node to Rockchip's BL31 (the vendor's or rkbin's)
++	  before each system suspend, so that a suspend to "mem" with
++	  mem_sleep "deep" takes BL31's low-power path. Say Y on RK3566 and
++	  RK3568 boards that boot such a BL31; with upstream TF-A the driver
++	  does nothing.
++
+ config ROCKCHIP_DTPM
+ 	tristate "Rockchip DTPM hierarchy"
+ 	depends on DTPM && m
+diff --git a/drivers/soc/rockchip/Makefile b/drivers/soc/rockchip/Makefile
+--- a/drivers/soc/rockchip/Makefile
++++ b/drivers/soc/rockchip/Makefile
+@@ -6,2 +6,3 @@
+ obj-$(CONFIG_ROCKCHIP_IODOMAIN) += io-domain.o
++obj-$(CONFIG_ROCKCHIP_PM_CONFIG) += rockchip-pm-config.o
+ obj-$(CONFIG_ROCKCHIP_DTPM) += dtpm.o
+diff --git a/drivers/soc/rockchip/rockchip-pm-config.c b/drivers/soc/rockchip/rockchip-pm-config.c
+new file mode 100644
+--- /dev/null
++++ b/drivers/soc/rockchip/rockchip-pm-config.c
+@@ -0,0 +1,194 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Rockchip RK3566/RK3568 BL31 suspend configuration
++ *
++ * Rockchip's BL31 (the vendor's, and rkbin's binary) picks its system
++ * suspend path from values the kernel hands it through the
++ * ROCKCHIP_SIP_SUSPEND_MODE SiP call: a mode word (which power domains,
++ * PLLs and oscillators go down, and whether it drives the PMIC's sleep
++ * pin), a mask of wake sources, and the Linux suspend state being entered.
++ * Rockchip's vendor kernel sends them from its pm_config driver. Mainline
++ * sends nothing, so BL31 keeps its default path (FlipBase on the Miyoo
++ * Flip: about 12 mA asleep with the values sent and its rail fixes,
++ * 26.6 mA before).
++ *
++ * This driver reads the values from a "rockchip,pm-rk3568" node, sends
++ * them at probe and again from the prepare callback of every system
++ * sleep, followed by the target state. Its behaviour follows FlipBase's
++ * board/my355/linux/hardware/0102-soc-rockchip-pm-config.patch (adapted
++ * there from zlyme's Miyoo Flip work) and Rockchip's vendor driver; this
++ * file was written for Thimsy from that behaviour, with two changes: the
++ * state sent is the one being entered (pm_suspend_target_state), and a
++ * refusal never blocks a suspend: it is logged, and BL31 suspends with
++ * its own settings.
++ *
++ * A BL31 without the call (upstream TF-A) answers SMCCC_RET_NOT_SUPPORTED;
++ * the driver then stays bound, says so once and sends nothing more, so
++ * the suspend goes on as it would without the driver.
++ */
++
++#include <linux/arm-smccc.h>
++#include <linux/device.h>
++#include <linux/errno.h>
++#include <linux/mod_devicetable.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++#include <linux/pm.h>
++#include <linux/suspend.h>
++#include <linux/types.h>
++#include <soc/rockchip/rockchip_sip.h>
++
++/* Sub-calls of ROCKCHIP_SIP_SUSPEND_MODE (Rockchip's vendor rockchip_sip.h) */
++#define RK_PM_SUSPEND_MODE_CONFIG	0x01
++#define RK_PM_WKUP_SOURCE_CONFIG	0x02
++#define RK_PM_SUSPEND_DEBUG_ENABLE	0x05
++#define RK_PM_LINUX_PM_STATE		0x09
++
++struct rk_pm_config {
++	struct device *dev;
++	u32 sleep_mode;
++	u32 wakeup;
++	u32 debug_en;
++	bool has_debug;
++	bool unsupported;
++};
++
++/*
++ * An SMC32 call: only the low 32 bits of the result are defined, read as a
++ * signed value (0 is success, SMCCC_RET_NOT_SUPPORTED an unknown call).
++ */
++static int rk_pm_config_smc(u32 call, u32 value)
++{
++	struct arm_smccc_res res;
++
++	arm_smccc_smc(ROCKCHIP_SIP_SUSPEND_MODE, call, value, 0, 0, 0, 0, 0,
++		      &res);
++	return (s32)(u32)res.a0;
++}
++
++/*
++ * Sends one value. Returns 0, -EOPNOTSUPP when BL31 has no such call, or
++ * -EIO when it refused the value.
++ */
++static int rk_pm_config_send_one(struct rk_pm_config *pc, u32 call,
++				 u32 value, const char *what)
++{
++	int ret = rk_pm_config_smc(call, value);
++
++	if (ret == 0)
++		return 0;
++	if (ret == SMCCC_RET_NOT_SUPPORTED)
++		return -EOPNOTSUPP;
++	dev_err(pc->dev, "BL31 refused %s 0x%x: %d\n", what, value, ret);
++	return -EIO;
++}
++
++static int rk_pm_config_send(struct rk_pm_config *pc)
++{
++	int ret;
++
++	ret = rk_pm_config_send_one(pc, RK_PM_SUSPEND_MODE_CONFIG,
++				    pc->sleep_mode, "sleep mode");
++	if (ret)
++		return ret;
++	ret = rk_pm_config_send_one(pc, RK_PM_WKUP_SOURCE_CONFIG,
++				    pc->wakeup, "wake sources");
++	if (ret)
++		return ret;
++	if (pc->has_debug)
++		ret = rk_pm_config_send_one(pc, RK_PM_SUSPEND_DEBUG_ENABLE,
++					    pc->debug_en, "sleep debug");
++	return ret;
++}
++
++static int rk_pm_config_prepare(struct device *dev)
++{
++	struct rk_pm_config *pc = dev_get_drvdata(dev);
++	suspend_state_t state = pm_suspend_target_state;
++	int ret;
++
++	if (!pc || pc->unsupported)
++		return 0;
++	/* Hibernation's freeze phase runs prepare too; BL31 has no part in it. */
++	if (state == PM_SUSPEND_ON)
++		return 0;
++
++	ret = rk_pm_config_send(pc);
++	if (!ret)
++		ret = rk_pm_config_send_one(pc, RK_PM_LINUX_PM_STATE,
++					    (__force u32)state, "suspend state");
++	if (ret == -EOPNOTSUPP) {
++		dev_warn(dev, "BL31 stopped answering the suspend-mode call\n");
++		pc->unsupported = true;
++		return 0;
++	}
++	/*
++	 * A refusal must not fail dpm_prepare: thimsy-session does not retry
++	 * with another state, so the device would not sleep at all.
++	 */
++	if (ret)
++		dev_warn(dev, "BL31 refused the sleep settings; suspending with its own\n");
++	return 0;
++}
++
++static int rk_pm_config_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct device_node *np = dev->of_node;
++	struct rk_pm_config *pc;
++	int ret;
++
++	pc = devm_kzalloc(dev, sizeof(*pc), GFP_KERNEL);
++	if (!pc)
++		return -ENOMEM;
++	pc->dev = dev;
++
++	if (of_property_read_u32(np, "rockchip,sleep-mode-config",
++				 &pc->sleep_mode))
++		return dev_err_probe(dev, -EINVAL,
++				     "no rockchip,sleep-mode-config\n");
++	if (of_property_read_u32(np, "rockchip,wakeup-config", &pc->wakeup))
++		return dev_err_probe(dev, -EINVAL,
++				     "no rockchip,wakeup-config\n");
++	pc->has_debug = !of_property_read_u32(np, "rockchip,sleep-debug-en",
++					      &pc->debug_en);
++
++	platform_set_drvdata(pdev, pc);
++
++	ret = rk_pm_config_send(pc);
++	if (ret == -EOPNOTSUPP) {
++		pc->unsupported = true;
++		dev_info(dev, "BL31 has no suspend-mode call; its default stays\n");
++		return 0;
++	}
++	if (ret)
++		dev_warn(dev, "BL31 refused the settings; sending them again before each sleep\n");
++	else
++		dev_info(dev, "BL31 sleep mode 0x%x, wake sources 0x%x\n",
++			 pc->sleep_mode, pc->wakeup);
++	return 0;
++}
++
++static const struct dev_pm_ops rk_pm_config_pm_ops = {
++	.prepare = rk_pm_config_prepare,
++};
++
++static const struct of_device_id rk_pm_config_of_match[] = {
++	{ .compatible = "rockchip,pm-rk3568" },
++	{ /* sentinel */ }
++};
++MODULE_DEVICE_TABLE(of, rk_pm_config_of_match);
++
++static struct platform_driver rk_pm_config_driver = {
++	.probe = rk_pm_config_probe,
++	.driver = {
++		.name = "rockchip-pm-config",
++		.of_match_table = rk_pm_config_of_match,
++		.pm = pm_sleep_ptr(&rk_pm_config_pm_ops),
++		.suppress_bind_attrs = true,
++	},
++};
++module_platform_driver(rk_pm_config_driver);
++
++MODULE_DESCRIPTION("Rockchip RK3568 BL31 suspend configuration");
++MODULE_LICENSE("GPL");

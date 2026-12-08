@@ -20,9 +20,16 @@ BR2_LINUX_KERNEL_PATCH="$(BR2_EXTERNAL_THIMSY_PATH)/gpl/generated/rk3566/linux/p
 BR2_LINUX_KERNEL_DTS_SUPPORT=y
 
 # U-Boot: mainline's rgxx3 board with FlipBase's 2026.10 series and the
-# RG353PS fork's two fixes (plan 3.2); rkbin's DDR blob as TPL. BL31: rkbin's
-# for now, the redistributable choice; decision D18 and Phase 0's sleep test
-# settle it (rkbin file names: guess).
+# RG353PS fork's two fixes (plan 3.2); rkbin's DDR blob as TPL. BL31: the
+# build can carry only a redistributable one, so u-boot.itb is built with
+# rkbin's (decision D18's fallback). The unit's own vendor BL31 (D18) is put
+# in when a card is made for one unit: the installer reads it from the unit
+# and rewrites the card's uboot partition with tools/bl31_fit.py's swap
+# (board/rk3566/common/README.md, "BL31"; CU-DEEPSLEEP-5). The deep-sleep
+# driver and the ARCs' BL31 sleep settings are kernel patches in
+# gpl/board/rk3566/linux/patches/ (0102, 0900), named in BR2_LINUX_KERNEL_PATCH
+# above. Phase 0 settles which BL31 a release recommends (open question 24;
+# rkbin file names: guess).
 BR2_TARGET_UBOOT=y
 BR2_TARGET_UBOOT_BUILD_SYSTEM_KCONFIG=y
 BR2_TARGET_UBOOT_CUSTOM_VERSION=y
