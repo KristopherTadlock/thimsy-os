@@ -183,10 +183,20 @@ TEST_F(ControlKeysTest, AndroidOnlyKeysAreRefusedOnce) {
     property_set("ctl.restart", "nano-typec-guard");
     EXPECT_EQ(refusedCount(), 2u);
     EXPECT_EQ(get("ctl.start"), std::string("bootanim"));   // still stored
-    property_set("sys.gammaos.nano.show_overlay", "0");     // a clear is not a message
+    property_set("sys.gammaos.nano.restart", "0");     // a clear is not a message
     EXPECT_EQ(refusedCount(), 2u);
-    property_set("sys.gammaos.nano.show_overlay", "1");
+    property_set("sys.gammaos.nano.restart", "1");
     EXPECT_EQ(refusedCount(), 3u);
+    EXPECT_TRUE(requests.empty() && launches.empty() && hooks.empty());
+}
+
+TEST_F(ControlKeysTest, TheSummonKeysAreAccepted) {
+    // OVERLAY-NANO (controlkeys.d/overlay.inc): padd mirrors them and nano --overlay reads them, so
+    // they are neither refused nor acted on.
+    property_set("sys.gammaos.nano.show_overlay", "1");
+    property_set("sys.gammaos.nano.qs_summon", "1");
+    EXPECT_EQ(refusedCount(), 0u);
+    EXPECT_EQ(get("sys.gammaos.nano.qs_summon"), std::string("1"));   // stored, as every write
     EXPECT_TRUE(requests.empty() && launches.empty() && hooks.empty());
 }
 

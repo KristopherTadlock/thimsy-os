@@ -969,6 +969,30 @@ status_t NanoMenu::readyToRun() {
     // Initialise Settings column items (WiFi + Bluetooth entries).
     initSettingsItems();
 
+    // An overlay layer with render targets of its own (Linux's plane-hook layer,
+    // platform/linux/OverlayLayer.cpp; CU-OVERLAY-NANO-2): no SurfaceFlinger to wait for and no window
+    // surface. The layer is made here, at the size it reports, and the overlay goes on drawing with the
+    // pbuffer above current, into the layer's target. The firmware's layer needs the composer made
+    // below: its create() refuses a Spec without one and leaves nothing behind, so Android goes on to
+    // the SurfaceFlinger path unchanged.
+    if (mOverlayMode && !sDrmActive && !mDrmBootPath && mFlingerSurface == nullptr && mSession == nullptr) {
+        nanoseam::overlaylayer::Spec spec;
+        spec.width = mWidth;
+        spec.height = mHeight;
+        spec.eglDisplay = mDisplay;
+        spec.eglContext = mContext;
+        nanoseam::overlaylayer::Created made;
+        if (nanoseam::overlaylayer::create(spec, &made)) {
+            if (made.window == nullptr && made.width > 0 && made.height > 0) {
+                mWidth = made.width;
+                mHeight = made.height;
+                ALOGD("NanoMenu: overlay layer with its own targets, %dx%d (no SurfaceFlinger)", mWidth, mHeight);
+                return NO_ERROR;
+            }
+            nanoseam::overlaylayer::destroy();   // a layer with a window is the SurfaceFlinger path's
+        }
+    }
+
     // Deferred SF surface creation: on the non-DRM path, all GL init
     // was done on a headless pbuffer while SF was starting up. Now
     // create the real SF surface and switch EGL to it.

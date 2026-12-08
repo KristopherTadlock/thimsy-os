@@ -24,7 +24,12 @@
 // main.cpp does around that sequence is firmware-only:
 //
 //   main.cpp                                          here
-//   --overlay (the in-game SurfaceFlinger overlay)    refused: exit 0 (no SurfaceFlinger)
+//   --overlay (the in-game SurfaceFlinger overlay)    accepted when thimsy-stage started it
+//                                                     (THIMSY_STAGE_SOCK and THIMSY_OVERLAY_SOCK
+//                                                     set; OVERLAY-NANO, revises G9-17), else exit 0:
+//                                                     runOverlayInstance() below. Its guards
+//                                                     (skip_nano, app_launched) are Android's: the
+//                                                     stage starts it only for a running game
 //   drastic-nano relaunch (auto_relaunch)             left out: the DS player is out of scope
 //   overlay_home stray-instance guard                 left out: no overlay, so no stray
 //   early DRM master grab on /dev/dri/card0           left out: no HWComposer to beat; readyToRun's
@@ -40,11 +45,27 @@
 //
 // tools/nano-tree/tests/test_main_linux.py fingerprints main.cpp's main() and firmwareBootSteps(),
 // so a change there is reviewed against this list.
+//
+// `nano --overlay` (docs/linux/overlay.md 4.4, 7.4; DECISIONS.md CU-OVERLAY-NANO): thimsy-stage forks
+// it parked for each launch, with THIMSY_STAGE_SOCK and THIMSY_OVERLAY_SOCK, its log on
+// /run/thimsy/log/overlay.log and RLIMIT_RTPRIO 2 (the overlay's SCHED_FIFO 2 while shown, which
+// overlayShow sets as on Android). Before any thread: the store; sys.thimsy.overlay.process=1
+// (Cap::OverlayApps; the home writes 0); EGL's default display on the surfaceless platform, so the
+// overlay never opens the card the game holds (EglWraps.cpp); and the plane, which serves
+// overlay.sock from now on so a fast game's hook finds it (display/DisplayOverlayPlane.h). Then the
+// platform, and NanoMenu in overlay mode, as main.cpp's overlay branch makes it (no drm_active write:
+// that is the home's signal). The parked overlay sleeps in the shared park (overlayGpuPark,
+// overlayPageOutSelf; the 60 MB parked target of overlay.md 7.4 is check S7). A launch request from
+// the overlay is not acted on here (the launcher's handler is the home's): a launch over a game is
+// OVERLAY-QM's and KEEPRUN's.
 
 #define LOG_TAG "ThimsyNano"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
+#include <unistd.h>
 
 #include <memory>
 #include <string>
@@ -55,11 +76,15 @@
 #include <utils/StrongPointer.h>
 #include <utils/Thread.h>
 
+#include <cutils/properties.h>
+
 #include "ControlKeys.h"
+#include "GamePause.h"
 #include "Launcher.h"
 #include "NanoBootSequence.h"
 #include "NanoMenu.h"
 #include "NanoPlatform.h"
+#include "display/DisplayOverlayPlane.h"
 
 using namespace android;
 
@@ -71,14 +96,72 @@ namespace {
 constexpr const char* kPersistFile = "/storage/.config/thimsy/persist.props";
 constexpr const char* kRunDir = "/run/thimsy/props";
 constexpr const char* kLogFile = "/run/thimsy/log/nano.log";
+constexpr const char* kOverlayLogFile = "/run/thimsy/log/overlay.log";   // thimsy-stage's file for it
+
+bool hasArg(int argc, char** argv, const char* want) {
+    for (int i = 1; i < argc; i++)
+        if (argv[i] && strcmp(argv[i], want) == 0) return true;
+    return false;
+}
+
+bool envSet(const char* name) {
+    const char* v = getenv(name);
+    return v != nullptr && *v != '\0';
+}
+
+// The overlay's realtime limit: overlayShow raises its render thread to SCHED_FIFO 2 (as Android's
+// NanoMenuOverlay.cpp does), which a non-root process may only within RLIMIT_RTPRIO.
+void logRealtimeLimit() {
+    struct rlimit rl;
+    if (getrlimit(RLIMIT_RTPRIO, &rl) != 0) return;
+    if (geteuid() != 0 && rl.rlim_cur < 2)
+        ALOGW("--overlay: RLIMIT_RTPRIO is %llu: the SCHED_FIFO 2 boost while shown will be refused",
+              static_cast<unsigned long long>(rl.rlim_cur));
+    else
+        ALOGI("--overlay: RLIMIT_RTPRIO %llu", static_cast<unsigned long long>(rl.rlim_cur));
+}
+
+// Before any thread, in the overlay process: the plane serves overlay.sock, and EGL's default display
+// is the render node's. false when overlay.sock cannot be served (the stage starts it again).
+bool prepareOverlay() {
+    nanolinux::eglwraps::setSurfacelessDefault(true);
+    nanolinux::overlayplane::Options o;   // the sockets from the environment, the timeout from launch.json
+    if (!nanolinux::overlayplane::enableOverlayProcess(o, nanolinux::overlayplane::createEglGpu)) return false;
+    logRealtimeLimit();
+    return true;
+}
+
+// The overlay's NanoMenu, as main.cpp's overlay branch makes it (overlay mode, the display priority,
+// its own thread name), then its end. Its threadLoop ends when the process is told to (the stage's
+// SIGTERM, which the shared handler turns into an exit) or when it cannot start.
+int runOverlayInstance() {
+    ALOGI("Thimsy Nano starting in overlay mode (no card: the plane hook shows the menu)");
+    setpriority(PRIO_PROCESS, 0, ANDROID_PRIORITY_DISPLAY);
+    sp<NanoMenu> overlay = new NanoMenu();
+    overlay->setOverlayMode(true);
+    overlay->run("ThimsyNanoOverlay", PRIORITY_DISPLAY);
+    overlay->join();
+    overlay.clear();
+    nanolinux::overlayplane::stopOverlayProcess();   // the socket file goes with the process
+    nanolinux::controlkeys::uninstall();
+    ALOGI("Thimsy Nano overlay: menu thread ended, exiting");
+    return 0;
+}
 
 }  // namespace
 
 int main(int argc, char** argv) {
+    // `nano --overlay` only as thimsy-stage starts it (overlay.md 4.4): both sockets in the environment.
+    const bool overlayMode = hasArg(argc, argv, "--overlay");
+    if (overlayMode && !(envSet(nanolinux::gamepause::kStageEnv) && envSet(nanolinux::overlayplane::kOverlaySockEnv))) {
+        fprintf(stderr, "--overlay: only thimsy-stage starts the overlay (THIMSY_STAGE_SOCK and "
+                        "THIMSY_OVERLAY_SOCK unset); exiting\n");
+        return 0;
+    }
     // The platform, before any thread: the log file, the property store (watching, so other
     // processes' writes reach Nano: thimsy-session's answers, volumes serial, power state), and the
     // control-key observers. The shell gate needs no set-up: it is linked in (--wrap).
-    nanocompat::setLogFile(kLogFile);
+    nanocompat::setLogFile(overlayMode ? kOverlayLogFile : kLogFile);
     std::string err;
     nanocompat::InitOptions opts;
     opts.persistFile = kPersistFile;
@@ -88,6 +171,13 @@ int main(int argc, char** argv) {
         // Nano still runs on the lazy default store (every get gives its default): a menu with
         // default settings is better than no menu.
         ALOGE("property store %s, %s: %s", kPersistFile, kRunDir, err.c_str());
+    }
+    // Cap::OverlayApps' runtime key: this process is the overlay, or the home (they never run at once:
+    // REV4-1, and the session starts the home only once the stage has gone).
+    property_set(nanolinux::overlayplane::kProcessKey, overlayMode ? "1" : "0");
+    if (overlayMode && !prepareOverlay()) {
+        ALOGE("--overlay: overlay.sock cannot be served; exiting (the stage starts the overlay again)");
+        return 3;
     }
     // The observers now; the launch handler once the platform is installed (it reaches the platform's
     // launcher), so a trigger written in between is only logged (G7-launch-b).
@@ -103,14 +193,8 @@ int main(int argc, char** argv) {
         return 2;
     }
     nanoplat::install(std::move(platform));
+    if (overlayMode) return runOverlayInstance();
     nanolinux::controlkeys::setLaunchHandler(nanolinux::launcher::launchFromHandshake);  // G7-launch-b
-
-    for (int i = 1; i < argc; i++) {
-        if (argv[i] && strcmp(argv[i], "--overlay") == 0) {
-            ALOGW("--overlay: the in-game overlay needs SurfaceFlinger, which Linux does not have; exiting");
-            return 0;
-        }
-    }
 
     ALOGI("Thimsy Nano starting (Linux)");
     sp<NanoMenu> nano = nanoBootSequence(nullptr);

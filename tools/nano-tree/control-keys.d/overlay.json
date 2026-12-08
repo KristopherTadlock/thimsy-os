@@ -1,0 +1,12 @@
+{
+  "comment": [
+    "OVERLAY-NANO's rows (CU-OVERLAY-NANO-10): they replace control-keys.json's rows with the same match (control-keys.d/README.md).",
+    "Their C++ rows are nano/platform/linux/controlkeys.d/overlay.inc."
+  ],
+  "rows": [
+    {"match": "sys.gammaos.nano.qs_summon", "value": "1", "disposition": "routed", "route": "rc-reset",
+     "note": "The Quick Menu summon: padd mirrors it and nano --overlay's overlayPoll reads it (overlay.md 4.2). Accepted with no action; thimsy-stage has started the overlay for the launch already (Android's rc starts the service on it)."},
+    {"match": "sys.gammaos.nano.show_overlay", "value": "1", "disposition": "routed", "route": "rc-reset",
+     "note": "Raises the in-game overlay: padd mirrors it and nano --overlay's parked loop waits on it (overlay.md 4.2). Accepted with no action, as qs_summon."}
+  ]
+}

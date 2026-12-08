@@ -1,0 +1,919 @@
+/*
+ * Copyright (C) 2026 The Thimsy OS Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// `nano --overlay`'s plane (display/DisplayOverlayPlane.h; OVERLAY-NANO, DECISIONS.md CU-OVERLAY-NANO)
+// and the Linux overlay layer over it (OverlayLayer.cpp):
+//   - overlay.sock's lines, read as the hook writes them (linux/src/libthimsy-plane's menu_proto.c and
+//     shadestate.c: the lines below are what tp_proto_* and tp_shade_report_line produce), and the
+//     lines Nano writes, in the hook's format;
+//   - the render form per path, the mirrors, the buffers' release rule, the predicted size, the
+//     first-frame timeout;
+//   - the plane against a fake hook on a real SOCK_SEQPACKET socket and a fake Gpu (no EGL): the
+//     buffers imported, `frame` only after the fence, `show` after the frame before it, `hide` dropping
+//     unsent frames, `release`, `alloc` answered with Nano's own buffers, path (d)'s frozen frame and
+//     form, the heartbeat to the hook and the stage, `heartbeat off`, the miss, a reconnect told the
+//     gate again, the relayout (on the link thread, never a summon's pump) and the size it carries,
+//     the stale path of an earlier launch;
+//   - the seam: available only in the overlay process, create at the hook's size with no window,
+//     show, hide and the gate as lines.
+
+#include "display/DisplayOverlayPlane.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+#include <EGL/egl.h>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#include <cutils/properties.h>
+
+#include "GamePause.h"
+#include "NanoPlatform.h"
+#include "compat_test_util.h"
+#include "platform/seams/OverlayLayer.h"
+
+using namespace nanolinux::overlayplane;
+
+// OverlayLayer.cpp's present() swaps the caller's surface when there is no layer; libEGL is not linked.
+extern "C" EGLBoolean eglSwapBuffers(EGLDisplay, EGLSurface) { return EGL_TRUE; }
+
+namespace {
+
+constexpr uint32_t kAr24 = 0x34325241;   // DRM_FORMAT_ARGB8888
+constexpr uint64_t kAfbc = 0x0800000000000001ull;
+
+std::string get(const char* key) {
+    char v[PROPERTY_VALUE_MAX] = {};
+    property_get(key, v, "");
+    return v;
+}
+
+bool parse(const std::string& line, Msg* m) { return parseLine(line.data(), line.size(), m); }
+
+// ---- The fake Gpu ----------------------------------------------------------------------------------
+
+struct GpuLog {
+    std::mutex mu;
+    std::vector<std::string> calls;
+    std::vector<std::pair<int, Alpha>> finishes;
+    std::atomic<bool> holdFences{false};
+    std::atomic<int> fencesDropped{0};
+    bool frozen = false;
+    void add(const std::string& c) {
+        std::lock_guard<std::mutex> l(mu);
+        calls.push_back(c);
+    }
+    int count(const std::string& prefix) {
+        std::lock_guard<std::mutex> l(mu);
+        int n = 0;
+        for (const std::string& c : calls)
+            if (c.compare(0, prefix.size(), prefix) == 0) n++;
+        return n;
+    }
+    std::pair<int, Alpha> lastFinish() {
+        std::lock_guard<std::mutex> l(mu);
+        return finishes.empty() ? std::make_pair(-1, Alpha::Premult) : finishes.back();
+    }
+};
+
+class FakeGpu : public Gpu {
+ public:
+    explicit FakeGpu(GpuLog* log) : log_(log) {}
+    bool begin(int w, int h) override {
+        log_->add("begin " + std::to_string(w) + "x" + std::to_string(h));
+        return true;
+    }
+    void bindCanvas() override {}
+    bool importTarget(int idx, int fd, const Layout& l) override {
+        log_->add("import " + std::to_string(idx) + " " + std::to_string(l.w) + "x" + std::to_string(l.h));
+        return fcntl(fd, F_GETFD) != -1;   // a live fd the plane still owns
+    }
+    void dropTarget(int idx) override { log_->add("drop " + std::to_string(idx)); }
+    bool allocTargets(int first, int n, uint32_t format, uint32_t w, uint32_t h, const std::vector<uint64_t>& mods,
+                      std::vector<int>* fds, Layout* out) override {
+        log_->add("alloc " + std::to_string(first) + " " + std::to_string(n));
+        for (int i = 0; i < n; i++) {
+            int p[2];
+            if (pipe2(p, O_CLOEXEC) != 0) return false;
+            close(p[1]);
+            fds->push_back(p[0]);
+        }
+        out->format = format;
+        out->modifier = mods.at(0);
+        out->w = w;
+        out->h = h;
+        out->pitch = w * 4;
+        out->offset = 0;
+        return true;
+    }
+    bool importFrozen(int fd, const Layout&) override {
+        std::lock_guard<std::mutex> l(log_->mu);
+        log_->frozen = fd >= 0;
+        return fd >= 0;
+    }
+    void dropFrozen() override {
+        std::lock_guard<std::mutex> l(log_->mu);
+        log_->frozen = false;
+    }
+    bool finish(int idx, Alpha form) override {
+        std::lock_guard<std::mutex> l(log_->mu);
+        log_->finishes.emplace_back(idx, form);
+        return true;
+    }
+    void* fence() override { return reinterpret_cast<void*>(static_cast<uintptr_t>(++next_)); }
+    int waitFence(void*, int timeoutMs) override {
+        if (!log_->holdFences.load()) return 1;
+        std::this_thread::sleep_for(std::chrono::milliseconds(std::min(timeoutMs, 5)));
+        return 0;
+    }
+    void dropFence(void*) override { log_->fencesDropped++; }
+    void end() override { log_->add("end"); }
+
+ private:
+    GpuLog* log_;
+    uintptr_t next_ = 0;
+};
+
+// ---- The fake hook ---------------------------------------------------------------------------------
+
+class FakeHook {
+ public:
+    explicit FakeHook(const std::string& path) {
+        struct sockaddr_un addr;
+        memset(&addr, 0, sizeof addr);
+        addr.sun_family = AF_UNIX;
+        if (path.size() >= sizeof addr.sun_path) return;
+        memcpy(addr.sun_path, path.c_str(), path.size());
+        fd_ = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+        if (fd_ >= 0 && connect(fd_, reinterpret_cast<struct sockaddr*>(&addr), sizeof addr) != 0) {
+            close(fd_);
+            fd_ = -1;
+        }
+    }
+    ~FakeHook() {
+        if (fd_ >= 0) close(fd_);
+    }
+    bool ok() const { return fd_ >= 0; }
+
+    // One line with nfds stand-in dma-bufs (pipe ends).
+    bool send(const std::string& line, int nfds = 0) {
+        std::vector<int> fds;
+        for (int i = 0; i < nfds; i++) {
+            int p[2];
+            if (pipe2(p, O_CLOEXEC) != 0) return false;
+            close(p[1]);
+            fds.push_back(p[0]);
+        }
+        struct msghdr msg;
+        memset(&msg, 0, sizeof msg);
+        struct iovec iov;
+        iov.iov_base = const_cast<char*>(line.data());
+        iov.iov_len = line.size();
+        msg.msg_iov = &iov;
+        msg.msg_iovlen = 1;
+        union {
+            char buf[CMSG_SPACE(sizeof(int) * 3)];
+            struct cmsghdr align;
+        } u;
+        if (!fds.empty()) {
+            memset(&u, 0, sizeof u);
+            msg.msg_control = u.buf;
+            msg.msg_controllen = CMSG_SPACE(sizeof(int) * fds.size());
+            struct cmsghdr* c = CMSG_FIRSTHDR(&msg);
+            c->cmsg_level = SOL_SOCKET;
+            c->cmsg_type = SCM_RIGHTS;
+            c->cmsg_len = CMSG_LEN(sizeof(int) * fds.size());
+            memcpy(CMSG_DATA(c), fds.data(), sizeof(int) * fds.size());
+        }
+        const bool ok = sendmsg(fd_, &msg, MSG_NOSIGNAL) == static_cast<ssize_t>(line.size());
+        for (int fd : fds) close(fd);
+        return ok;
+    }
+
+    // The next line within timeoutMs, heartbeats skipped unless asked for; "" on a timeout.
+    std::string next(int timeoutMs = 2000, bool heartbeats = false) {
+        const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+        for (;;) {
+            const int left = static_cast<int>(
+                std::chrono::duration_cast<std::chrono::milliseconds>(end - std::chrono::steady_clock::now()).count());
+            if (left < 0) return "";
+            struct pollfd p = {fd_, POLLIN, 0};
+            if (poll(&p, 1, left) <= 0) return "";
+            char buf[256];
+            union {
+                char b[CMSG_SPACE(sizeof(int) * 3)];
+                struct cmsghdr align;
+            } u;
+            struct msghdr msg;
+            memset(&msg, 0, sizeof msg);
+            struct iovec iov;
+            iov.iov_base = buf;
+            iov.iov_len = sizeof buf;
+            msg.msg_iov = &iov;
+            msg.msg_iovlen = 1;
+            msg.msg_control = u.b;
+            msg.msg_controllen = sizeof u.b;
+            const ssize_t n = recvmsg(fd_, &msg, 0);
+            if (n <= 0) return "";
+            lastFds = 0;
+            for (struct cmsghdr* c = CMSG_FIRSTHDR(&msg); c != nullptr; c = CMSG_NXTHDR(&msg, c)) {
+                if (c->cmsg_level != SOL_SOCKET || c->cmsg_type != SCM_RIGHTS) continue;
+                const size_t count = (c->cmsg_len - CMSG_LEN(0)) / sizeof(int);
+                for (size_t i = 0; i < count; i++) {
+                    int got;
+                    memcpy(&got, CMSG_DATA(c) + sizeof(int) * i, sizeof(int));
+                    close(got);
+                    lastFds++;
+                }
+            }
+            std::string line(buf, static_cast<size_t>(n));
+            if (!heartbeats && line == "heartbeat\n") continue;
+            return line;
+        }
+    }
+
+    int lastFds = 0;
+
+ private:
+    int fd_ = -1;
+};
+
+// ---- The stage, as the plane sees it -----------------------------------------------------------------
+
+struct StageLog {
+    std::mutex mu;
+    std::vector<std::string> verbs;
+    void add(const std::string& v) {
+        std::lock_guard<std::mutex> l(mu);
+        verbs.push_back(v);
+    }
+    bool has(const std::string& v) {
+        std::lock_guard<std::mutex> l(mu);
+        for (const std::string& x : verbs)
+            if (x == v) return true;
+        return false;
+    }
+    int count(const std::string& v) {
+        std::lock_guard<std::mutex> l(mu);
+        int n = 0;
+        for (const std::string& x : verbs) n += x == v;
+        return n;
+    }
+};
+
+class PlaneTest : public compat_test::StoreTest {
+ protected:
+    // A process plane a failed test left behind is stopped before the fixture it reports to goes.
+    void TearDown() override { stopOverlayProcess(); }
+    Options options(int firstFrameMs = 60000) {
+        Options o;
+        o.sockPath = sock;
+        o.stagePath = dir_ / "stage.sock";
+        o.firstFrameTimeoutMs = firstFrameMs;
+        o.stageSend = [this](const std::string& v, bool) {
+            stage.add(v);
+            return true;
+        };
+        o.relayout = [this] {
+            if (std::this_thread::get_id() == testThread) relayoutOnTestThread = true;
+            relayouts++;
+        };
+        return o;
+    }
+    std::unique_ptr<PlaneLayer> started(int firstFrameMs = 60000) {
+        std::unique_ptr<PlaneLayer> p(new PlaneLayer(options(firstFrameMs)));
+        EXPECT_TRUE(p->start());
+        return p;
+    }
+    // A hook connected with its set 0 imported into an attached layer (the render thread is the test's).
+    void connectWithBuffers(PlaneLayer* p, FakeHook* hook, const std::string& alpha = "premult", int w = 640,
+                            int h = 480) {
+        ASSERT_TRUE(hook->ok());
+        ASSERT_TRUE(hook->send("hello 1 4242\n"));
+        ASSERT_TRUE(hook->send("buffers 0 3 0x34325241 0x0 " + std::to_string(w) + " " + std::to_string(h) + " " +
+                                   std::to_string(w * 4) + " " + alpha + "\n",
+                               3));
+        ASSERT_TRUE(compat_test::eventually([&] { return p->connected() && p->bufferSize().w == w; }));
+        ASSERT_TRUE(p->attach(std::unique_ptr<Gpu>(new FakeGpu(&gpu)), w, h));
+        ASSERT_EQ(gpu.count("import "), 3);
+    }
+
+    std::string sock = dir_ / "overlay.sock";
+    GpuLog gpu;
+    StageLog stage;
+    std::atomic<int> relayouts{0};
+    const std::thread::id testThread = std::this_thread::get_id();
+    std::atomic<bool> relayoutOnTestThread{false};   // a pump (a summon's ready()) started it
+};
+
+}  // namespace
+
+// ---- overlay.sock's lines --------------------------------------------------------------------------
+
+TEST(OverlayPlaneProto, ReadsTheHooksLines) {
+    Msg m;
+    ASSERT_TRUE(parse("hello 1 4242\n", &m));
+    EXPECT_TRUE(m.kind == Kind::Hello);
+    EXPECT_EQ(m.version, 1);
+    EXPECT_EQ(m.pid, 4242);
+
+    ASSERT_TRUE(parse("buffers 0 3 0x34325241 0x0 640 480 2560 straight\n", &m));
+    EXPECT_TRUE(m.kind == Kind::Buffers);
+    EXPECT_EQ(m.first, 0);
+    EXPECT_EQ(m.n, 3);
+    EXPECT_EQ(m.format, kAr24);
+    EXPECT_EQ(m.modifier, 0u);
+    EXPECT_EQ(m.w, 640u);
+    EXPECT_EQ(m.h, 480u);
+    EXPECT_EQ(m.pitch, 2560u);
+    EXPECT_TRUE(m.alpha == Alpha::Straight);
+
+    ASSERT_TRUE(parse("buffers 3 3 0x34325241 0x0 480 640 1920 premult\n", &m));
+    EXPECT_EQ(m.first, kLinearSet);
+
+    ASSERT_TRUE(parse("alloc 0 3 0x34325241 480 640 premult 0x800000000000001,0x800000000000051\n", &m));
+    EXPECT_TRUE(m.kind == Kind::Alloc);
+    ASSERT_EQ(m.mods.size(), 2u);
+    EXPECT_EQ(m.mods[0], kAfbc);
+    EXPECT_EQ(m.mods[1], 0x800000000000051ull);
+
+    ASSERT_TRUE(parse("use 3\n", &m));
+    EXPECT_TRUE(m.kind == Kind::Use);
+    EXPECT_EQ(m.first, 3);
+    ASSERT_TRUE(parse("release 5\n", &m));
+    EXPECT_TRUE(m.kind == Kind::Release);
+    EXPECT_EQ(m.idx, 5);
+    ASSERT_TRUE(parse("shown\n", &m));
+    EXPECT_TRUE(m.kind == Kind::Shown);
+    ASSERT_TRUE(parse("hidden", &m));
+    EXPECT_TRUE(m.kind == Kind::Hidden);
+
+    ASSERT_TRUE(parse("path a overlay 45 above the game (zpos 4)\n", &m));
+    EXPECT_TRUE(m.kind == Kind::Path);
+    EXPECT_EQ(m.text, "a overlay 45 above the game (zpos 4)");
+    EXPECT_TRUE(pathOf(m.text) == Path::A);
+    ASSERT_TRUE(parse("path none -\n", &m));
+    EXPECT_TRUE(pathOf(m.text) == Path::None);
+
+    ASSERT_TRUE(parse("frozen 0x34325258 0x0 640 480 2560 0\n", &m));
+    EXPECT_TRUE(m.kind == Kind::Frozen);
+    EXPECT_EQ(m.format, 0x34325258u);
+    EXPECT_EQ(m.pitch, 2560u);
+
+    // tp_shade_report_line keeps an empty reason's space.
+    ASSERT_TRUE(parse("shader ok \n", &m));
+    EXPECT_TRUE(m.kind == Kind::Shader);
+    EXPECT_EQ(m.text, "ok");
+    ASSERT_TRUE(parse("grid x=320/2.250/bilinear y=unlocked(bob)\n", &m));
+    EXPECT_TRUE(m.kind == Kind::Grid);
+    EXPECT_EQ(m.text, "x=320/2.250/bilinear y=unlocked(bob)");
+    ASSERT_TRUE(parse("target composition\n", &m));
+    EXPECT_TRUE(m.kind == Kind::Target);
+    EXPECT_EQ(m.text, "composition");
+}
+
+TEST(OverlayPlaneProto, RefusesWhatTheHookWouldRefuse) {
+    Msg m;
+    EXPECT_FALSE(parse("", &m));
+    EXPECT_FALSE(parse("buffers 0 3 0x34325241 0x0 0 480 2560 premult\n", &m));     // no width
+    EXPECT_FALSE(parse("buffers 1 3 0x34325241 0x0 640 480 2560 premult\n", &m));   // not a set's start
+    EXPECT_FALSE(parse("buffers 0 4 0x34325241 0x0 640 480 2560 premult\n", &m));   // more than a set
+    EXPECT_FALSE(parse("buffers 0 3 0x34325241 0x0 640 480 2560 blended\n", &m));   // no such form
+    EXPECT_FALSE(parse("alloc 0 3 0x34325241 480 640 premult 0x1,\n", &m));          // a trailing comma
+    EXPECT_FALSE(parse("release 6\n", &m));
+    EXPECT_FALSE(parse("release -1\n", &m));
+    EXPECT_FALSE(parse("path e nowhere\n", &m));
+    EXPECT_FALSE(parse("target both\n", &m));
+    EXPECT_FALSE(parse("shown\nhidden\n", &m));                                      // one line only
+    EXPECT_FALSE(parse(std::string(300, 'x'), &m));
+    // Nano's own verbs and unknown ones are not read (ignored, as on the hook's side).
+    EXPECT_FALSE(parse("frame 1\n", &m));
+    EXPECT_FALSE(parse("heartbeat\n", &m));
+    EXPECT_FALSE(parse("colour 1 2 3\n", &m));
+    EXPECT_TRUE(m.kind == Kind::Unknown);
+}
+
+TEST(OverlayPlaneProto, WritesTheHooksFormat) {
+    // tp_proto_buffers' format: the fourcc as 0x%08x, the modifier as 0x%llx.
+    EXPECT_EQ(buffersLine(0, 3, kAr24, kAfbc, 480, 640, 1920, Alpha::Premult),
+              "buffers 0 3 0x34325241 0x800000000000001 480 640 1920 premult\n");
+    EXPECT_EQ(buffersLine(3, 2, kAr24, 0, 640, 480, 2560, Alpha::Straight), "buffers 3 2 0x34325241 0x0 640 480 2560 straight\n");
+    EXPECT_EQ(frameLine(4), "frame 4\n");
+    Msg m;
+    ASSERT_TRUE(parse(buffersLine(0, 3, kAr24, kAfbc, 480, 640, 1920, Alpha::Opaque), &m));
+    EXPECT_EQ(m.modifier, kAfbc);
+    EXPECT_TRUE(m.alpha == Alpha::Opaque);
+}
+
+TEST(OverlayPlaneProto, TheFormFollowsThePath) {
+    // 2A.3 "As written in O2": (a) and (b) the buffers' form, (c) premultiplied, (d) opaque.
+    EXPECT_TRUE(renderForm(Path::A, Alpha::Straight, false) == Alpha::Straight);
+    EXPECT_TRUE(renderForm(Path::B, Alpha::Premult, false) == Alpha::Premult);
+    EXPECT_TRUE(renderForm(Path::C, Alpha::Straight, false) == Alpha::Premult);
+    EXPECT_TRUE(renderForm(Path::D, Alpha::Straight, false) == Alpha::Opaque);
+    EXPECT_TRUE(renderForm(Path::Unknown, Alpha::Straight, false) == Alpha::Straight);
+    EXPECT_TRUE(renderForm(Path::A, Alpha::Premult, true) == Alpha::Opaque);   // the overlay as the launcher
+}
+
+TEST(OverlayPlaneProto, TheMirrors) {
+    Msg m;
+    ASSERT_TRUE(parse("shader compile_fail pass 2: 'texture' undeclared\n", &m));
+    std::vector<KeyWrite> w = mirrorsFor(m);
+    ASSERT_EQ(w.size(), 3u);
+    EXPECT_EQ(w[0].key, kShaderStatusKey);
+    EXPECT_EQ(w[0].value, "compile_fail");
+    EXPECT_EQ(w[1].key, kShaderReasonKey);
+    EXPECT_EQ(w[1].value, "pass 2: 'texture' undeclared");
+    EXPECT_EQ(w[2].key, kRenderEngineKey);
+    EXPECT_EQ(w[2].value, "gl");
+    ASSERT_TRUE(parse("shader passes:3 \n", &m));
+    w = mirrorsFor(m);
+    EXPECT_EQ(w[0].value, "passes:3");
+    EXPECT_EQ(w[1].value, "");
+    ASSERT_TRUE(parse("grid x=320/2.250/bilinear y=unlocked(bob)\n", &m));
+    w = mirrorsFor(m);
+    ASSERT_EQ(w.size(), 1u);
+    EXPECT_EQ(w[0].key, kCropStateKey);
+    ASSERT_TRUE(parse("target surface\n", &m));
+    w = mirrorsFor(m);
+    ASSERT_EQ(w.size(), 1u);
+    EXPECT_EQ(w[0].key, kTargetNowKey);
+    EXPECT_EQ(w[0].value, "surface");
+    ASSERT_TRUE(parse("path c 3 refusals of the menu plane\n", &m));
+    w = mirrorsFor(m);
+    ASSERT_EQ(w.size(), 1u);
+    EXPECT_EQ(w[0].key, kPathKey);
+    EXPECT_EQ(w[0].value, "c 3 refusals of the menu plane");
+    ASSERT_TRUE(parse("hidden\n", &m));
+    EXPECT_TRUE(mirrorsFor(m).empty());
+    // A store value is one line of at most 91 bytes.
+    EXPECT_EQ(keyValue(std::string(200, 'r')).size(), kKeyValueMax);
+    EXPECT_EQ(keyValue("a\nb"), "a b");
+}
+
+// ---- Nano's side of the buffers --------------------------------------------------------------------
+
+TEST(OverlayPlaneBuffers, TheReleaseRule) {
+    Buffers b;
+    EXPECT_EQ(b.take(), -1);   // no set yet
+    b.made(0, 3);
+    const int a = b.take();
+    const int c = b.take();
+    const int d = b.take();
+    EXPECT_EQ(b.take(), -1);   // all three Pending
+    EXPECT_TRUE(a >= 0 && c >= 0 && d >= 0 && a != c && c != d && a != d);
+    b.signalled(a, b.epoch(a), true);
+    EXPECT_TRUE(b.state(a) == Buffers::State::Sent);
+    b.released(a);
+    EXPECT_TRUE(b.state(a) == Buffers::State::Free);
+    b.signalled(c, b.epoch(c), false);   // dropped at a hide: free at once
+    EXPECT_TRUE(b.state(c) == Buffers::State::Free);
+    // The one free the longest goes first.
+    EXPECT_EQ(b.take(), a);
+    // A frame queued for a buffer the set replaced is never counted.
+    const uint32_t old = b.epoch(d);
+    b.made(0, 3);
+    b.signalled(d, old, true);
+    EXPECT_TRUE(b.state(d) == Buffers::State::Free);
+    b.released(d);   // not Sent: nothing
+    EXPECT_TRUE(b.state(d) == Buffers::State::Free);
+}
+
+TEST(OverlayPlaneBuffers, TheActiveSet) {
+    Buffers b;
+    b.made(0, 3);
+    b.made(kLinearSet, 3);
+    b.use(kLinearSet);
+    const int i = b.take();
+    EXPECT_GE(i, kLinearSet);
+    b.use(0);
+    EXPECT_LT(b.take(), kLinearSet);
+    b.dropAll();
+    EXPECT_FALSE(b.anyInActiveSet());
+    EXPECT_EQ(b.activeFirst(), 0);
+}
+
+// ---- Sizes and the timeout -------------------------------------------------------------------------
+
+namespace {
+void writeFile(const std::string& path, const std::string& text) {
+    if (FILE* f = fopen(path.c_str(), "w")) {
+        fputs(text.c_str(), f);
+        fclose(f);
+    }
+}
+void connector(const compat_test::ScratchDir& d, const std::string& name, const std::string& status,
+               const std::string& modes) {
+    mkdir((d / name).c_str(), 0755);
+    writeFile(d / (name + "/status"), status + "\n");
+    writeFile(d / (name + "/modes"), modes);
+}
+}  // namespace
+
+TEST(OverlayPlaneSize, ThePanelOrTheDockedOutput) {
+    compat_test::ScratchDir d;
+    connector(d, "card0-DSI-1", "connected", "480x640\n");
+    connector(d, "card0-HDMI-A-1", "connected", "3840x2160\n1920x1080i\n1920x1080\n1280x720\n");
+    mkdir((d / "renderD128").c_str(), 0755);   // not a connector
+    Size s = predictSize(d.path(), "");
+    EXPECT_EQ(s.w, 480);
+    EXPECT_EQ(s.h, 640);
+    s = predictSize(d.path(), "panel");
+    EXPECT_EQ(s.w, 480);
+    // Docked (Q-1-docked): the TV's mode as the home picks it, at most 1080p, progressive.
+    s = predictSize(d.path(), "HDMI-A-1");
+    EXPECT_EQ(s.w, 1920);
+    EXPECT_EQ(s.h, 1080);
+    // A named output that is gone: the panel.
+    s = predictSize(d.path(), "DP-1");
+    EXPECT_EQ(s.w, 480);
+    // Nothing at all.
+    compat_test::ScratchDir empty;
+    s = predictSize(empty.path(), "");
+    EXPECT_EQ(s.w, 640);
+    EXPECT_EQ(s.h, 480);
+}
+
+TEST(OverlayPlaneSize, TheCarriedSizesText) {
+    EXPECT_EQ(sizeText(Size{1280, 720}), "1280x720");
+    const Size s = parseSize("1280x720");
+    EXPECT_EQ(s.w, 1280);
+    EXPECT_EQ(s.h, 720);
+    for (const char* bad : {"", "1280", "1280x", "x720", "0x720", "1280x720i", "1280x720 ", "99999x5"}) {
+        const Size b = parseSize(bad);
+        EXPECT_EQ(b.w, 0) << bad;
+        EXPECT_EQ(b.h, 0) << bad;
+    }
+}
+
+TEST(OverlayPlaneSize, TheFirstFrameTimeout) {
+    compat_test::ScratchDir d;
+    EXPECT_EQ(firstFrameTimeoutMs(d / "missing.json"), kDefaultFirstFrameTimeoutS * 1000);
+    writeFile(d / "a.json", "{\"definition\": \"ppsspp\", \"first_frame_timeout_s\" : 4, \"argv\": []}");
+    EXPECT_EQ(firstFrameTimeoutMs(d / "a.json"), 4000);
+    writeFile(d / "b.json", "{\"first_frame_timeout_s\": 0.25}");
+    EXPECT_EQ(firstFrameTimeoutMs(d / "b.json"), 1000);
+    writeFile(d / "c.json", "{\"first_frame_timeout_s\": 900}");
+    EXPECT_EQ(firstFrameTimeoutMs(d / "c.json"), 120000);
+    writeFile(d / "d.json", "{\"definition\": \"x\"}");
+    EXPECT_EQ(firstFrameTimeoutMs(d / "d.json"), kDefaultFirstFrameTimeoutS * 1000);
+}
+
+// ---- The plane against a fake hook -----------------------------------------------------------------
+
+TEST_F(PlaneTest, TakesTheHooksBuffersAndSendsAFrame) {
+    std::unique_ptr<PlaneLayer> p = started();
+    FakeHook hook(sock);
+    connectWithBuffers(p.get(), &hook);
+    EXPECT_EQ(gpu.count("begin 640x480"), 1);
+    ASSERT_TRUE(p->present());
+    const std::string line = hook.next();
+    ASSERT_EQ(line.compare(0, 6, "frame "), 0) << line;
+    const int idx = atoi(line.c_str() + 6);
+    EXPECT_TRUE(idx >= 0 && idx < kSetSize);
+    EXPECT_EQ(gpu.lastFinish().first, idx);
+    EXPECT_TRUE(gpu.lastFinish().second == Alpha::Premult);
+    EXPECT_FALSE(p->relayoutWanted());
+}
+
+TEST_F(PlaneTest, FrameOnlyAfterTheFenceAndShowAfterIt) {
+    std::unique_ptr<PlaneLayer> p = started();
+    FakeHook hook(sock);
+    connectWithBuffers(p.get(), &hook);
+    gpu.holdFences = true;
+    ASSERT_TRUE(p->present());
+    ASSERT_TRUE(p->sendVerb("show"));
+    EXPECT_EQ(hook.next(150), "");   // nothing passes the frame that waits for its fence
+    gpu.holdFences = false;
+    EXPECT_EQ(hook.next().compare(0, 6, "frame "), 0);
+    EXPECT_EQ(hook.next(), "show\n");
+}
+
+TEST_F(PlaneTest, HideDropsFramesNotYetSent) {
+    std::unique_ptr<PlaneLayer> p = started();
+    FakeHook hook(sock);
+    connectWithBuffers(p.get(), &hook);
+    gpu.holdFences = true;
+    ASSERT_TRUE(p->present());
+    ASSERT_TRUE(p->sendVerb("hide"));
+    gpu.holdFences = false;
+    EXPECT_EQ(hook.next(), "hide\n");   // the frame drawn before the hide never reaches the hook
+    EXPECT_EQ(hook.next(150), "");
+    // Its buffer is Nano's again: three frames go out with no release.
+    for (int i = 0; i < 3; i++) {
+        ASSERT_TRUE(p->present()) << i;
+        EXPECT_EQ(hook.next().compare(0, 6, "frame "), 0);
+    }
+}
+
+TEST_F(PlaneTest, AReleaseGivesABufferBack) {
+    std::unique_ptr<PlaneLayer> p = started();
+    FakeHook hook(sock);
+    connectWithBuffers(p.get(), &hook);
+    std::vector<int> sent;
+    for (int i = 0; i < 3; i++) {
+        ASSERT_TRUE(p->present());
+        const std::string line = hook.next();
+        ASSERT_EQ(line.compare(0, 6, "frame "), 0);
+        sent.push_back(atoi(line.c_str() + 6));
+    }
+    EXPECT_FALSE(p->present());   // the hook holds all three: the frame is dropped after kFreeWaitMs
+    ASSERT_TRUE(hook.send("release " + std::to_string(sent[0]) + "\n"));
+    ASSERT_TRUE(compat_test::eventually([&] { return p->present(); }));
+    EXPECT_EQ(hook.next(), "frame " + std::to_string(sent[0]) + "\n");
+}
+
+TEST_F(PlaneTest, MirrorsTheHooksLinesAndTellsTheStageThePath) {
+    std::unique_ptr<PlaneLayer> p = started();
+    FakeHook hook(sock);
+    ASSERT_TRUE(hook.ok());
+    ASSERT_TRUE(hook.send("hello 1 4242\n"));
+    ASSERT_TRUE(hook.send("shader compile_fail pass 2 failed\n"));
+    ASSERT_TRUE(hook.send("grid x=320/2.250/bilinear y=unlocked(bob)\n"));
+    ASSERT_TRUE(hook.send("target composition\n"));
+    ASSERT_TRUE(hook.send("path a overlay 45 above the game\n"));
+    ASSERT_TRUE(compat_test::eventually([] { return get(kPathKey) == "a overlay 45 above the game"; }));
+    EXPECT_EQ(get(kShaderStatusKey), "compile_fail");
+    EXPECT_EQ(get(kShaderReasonKey), "pass 2 failed");
+    EXPECT_EQ(get(kRenderEngineKey), "gl");
+    EXPECT_EQ(get(kCropStateKey), "x=320/2.250/bilinear y=unlocked(bob)");
+    EXPECT_EQ(get(kTargetNowKey), "composition");
+    EXPECT_TRUE(p->path() == Path::A);
+    ASSERT_TRUE(compat_test::eventually([&] { return stage.has("path a overlay 45 above the game"); }));
+}
+
+TEST_F(PlaneTest, HeartbeatWhileShownOrGatedThenOff) {
+    std::unique_ptr<PlaneLayer> p = started();
+    FakeHook hook(sock);
+    connectWithBuffers(p.get(), &hook);
+    p->setActivity(true, false);
+    EXPECT_EQ(hook.next(2000, true), "heartbeat\n");
+    ASSERT_TRUE(compat_test::eventually([&] { return stage.count("heartbeat") >= 2; }, 2000));   // every 500 ms
+    p->setActivity(false, true);   // the gate alone still beats
+    const int before = stage.count("heartbeat");
+    ASSERT_TRUE(compat_test::eventually([&] { return stage.count("heartbeat") > before; }, 2000));
+    EXPECT_FALSE(stage.has("heartbeat off"));
+    p->setActivity(false, false);
+    ASSERT_TRUE(compat_test::eventually([&] { return stage.has("heartbeat off"); }));
+}
+
+TEST_F(PlaneTest, NoHeartbeatWhileAFenceIsStuck) {
+    std::unique_ptr<PlaneLayer> p = started();
+    FakeHook hook(sock);
+    connectWithBuffers(p.get(), &hook);
+    gpu.holdFences = true;
+    ASSERT_TRUE(p->present());
+    p->setActivity(true, false);
+    std::this_thread::sleep_for(std::chrono::milliseconds(kStuckMs + 700));
+    const int beats = stage.count("heartbeat");
+    std::this_thread::sleep_for(std::chrono::milliseconds(1200));
+    EXPECT_EQ(stage.count("heartbeat"), beats);   // stopped: the watchdogs see a hung overlay
+    gpu.holdFences = false;
+    ASSERT_TRUE(compat_test::eventually([&] { return stage.count("heartbeat") > beats; }, 2000));
+}
+
+TEST_F(PlaneTest, NoHookByTheFirstFrameTimeoutIsAMiss) {
+    std::unique_ptr<PlaneLayer> p = started(1000);
+    ASSERT_TRUE(compat_test::eventually([] { return get(kPathKey) == "none no hook within 1 s"; }, 4000));
+    EXPECT_TRUE(p->path() == Path::None);
+    ASSERT_TRUE(compat_test::eventually([&] { return stage.has("path none no-hook"); }));
+    // A hook that comes after all says its own path.
+    FakeHook hook(sock);
+    ASSERT_TRUE(hook.send("hello 1 7\n"));
+    ASSERT_TRUE(hook.send("path a late but here\n"));
+    ASSERT_TRUE(compat_test::eventually([] { return get(kPathKey) == "a late but here"; }));
+}
+
+TEST_F(PlaneTest, AllocIsAnsweredWithNanosOwnBuffers) {
+    std::unique_ptr<PlaneLayer> p = started();
+    FakeHook hook(sock);
+    ASSERT_TRUE(hook.send("hello 1 4242\n"));
+    ASSERT_TRUE(hook.send("alloc 0 3 0x34325241 480 640 premult 0x800000000000001\n"));
+    ASSERT_TRUE(compat_test::eventually([&] { return p->connected() && p->bufferSize().w == 480; }));
+    ASSERT_TRUE(p->attach(std::unique_ptr<Gpu>(new FakeGpu(&gpu)), 480, 640));   // pumps
+    EXPECT_EQ(gpu.count("alloc 0 3"), 1);
+    EXPECT_EQ(hook.next(), "buffers 0 3 0x34325241 0x800000000000001 480 640 1920 premult\n");
+    EXPECT_EQ(hook.lastFds, 3);
+    ASSERT_TRUE(p->present());
+    EXPECT_EQ(hook.next().compare(0, 6, "frame "), 0);
+}
+
+TEST_F(PlaneTest, PathDDrawsOpaqueOverTheFrozenFrame) {
+    std::unique_ptr<PlaneLayer> p = started();
+    FakeHook hook(sock);
+    connectWithBuffers(p.get(), &hook, "straight");
+    ASSERT_TRUE(p->present());
+    EXPECT_TRUE(gpu.lastFinish().second == Alpha::Straight);   // (a) on H700's straight plane
+    hook.next();
+    ASSERT_TRUE(hook.send("path d the plane was refused\n"));
+    ASSERT_TRUE(hook.send("frozen 0x34325258 0x0 640 480 2560 0\n", 1));
+    ASSERT_TRUE(compat_test::eventually([&] { return p->path() == Path::D; }));
+    ASSERT_TRUE(compat_test::eventually([&] {
+        p->pump();
+        std::lock_guard<std::mutex> l(gpu.mu);
+        return gpu.frozen;
+    }));
+    ASSERT_TRUE(p->present());
+    EXPECT_TRUE(gpu.lastFinish().second == Alpha::Opaque);
+    // A hide drops the frozen frame (the next pause sends a new one).
+    p->sendVerb("hide");
+    p->pump();
+    std::lock_guard<std::mutex> l(gpu.mu);
+    EXPECT_FALSE(gpu.frozen);
+}
+
+TEST_F(PlaneTest, AnOpaqueLayerIsOpaqueOnEveryPath) {
+    std::unique_ptr<PlaneLayer> p = started();
+    FakeHook hook(sock);
+    connectWithBuffers(p.get(), &hook, "straight");
+    p->setOpaque(true);
+    ASSERT_TRUE(p->present());
+    EXPECT_TRUE(gpu.lastFinish().second == Alpha::Opaque);
+}
+
+TEST_F(PlaneTest, ANewConnectionIsToldTheGateAndTheMenu) {
+    std::unique_ptr<PlaneLayer> p = started();
+    FakeHook first(sock);
+    connectWithBuffers(p.get(), &first);
+    p->setActivity(true, true);
+    FakeHook second(sock);
+    ASSERT_TRUE(second.ok());
+    EXPECT_EQ(second.next(), "pause on\n");
+    EXPECT_EQ(second.next(), "show\n");
+    // The first connection is closed (its hook lifts its gate, 2A.6), and its buffers went with it.
+    EXPECT_EQ(first.next(300), "");
+    EXPECT_FALSE(p->present());
+}
+
+TEST_F(PlaneTest, ADifferentSizeLaysOutAgainOnlyWhileHidden) {
+    std::unique_ptr<PlaneLayer> p = started();
+    EXPECT_EQ(p->carriedSize().w, 0);
+    FakeHook hook(sock);
+    connectWithBuffers(p.get(), &hook);
+    p->setActivity(true, false);
+    ASSERT_TRUE(hook.send("buffers 0 3 0x34325241 0x0 1280 720 5120 premult\n", 3));   // the game set a mode
+    ASSERT_TRUE(compat_test::eventually([&] { return p->relayoutWanted(); }));
+    p->pump();
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    EXPECT_EQ(relayouts.load(), 0);   // shown: drawn scaled, never torn down under the user
+    // The hide, in OverlayLayer.cpp's order: the render thread pumps while still shown, then the Book
+    // hides. The link thread starts the relayout; no later pump does.
+    p->pump();
+    p->setActivity(false, false);
+    ASSERT_TRUE(compat_test::eventually([&] { return relayouts.load() == 1; }));
+    EXPECT_FALSE(relayoutOnTestThread.load());
+    EXPECT_FALSE(p->relayoutWanted());
+    EXPECT_EQ(get(kLayoutKey), "1280x720");   // carried to the overlay the relayout starts
+    p->setActivity(false, false);
+    p->pump();
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    EXPECT_EQ(relayouts.load(), 1);   // once
+
+    // The overlay thimsy-stage starts again for the same launch lays out at the hook's size, even
+    // before the hook's `buffers` come (CU-OVERLAY-NANO-4).
+    p.reset();
+    std::unique_ptr<PlaneLayer> next = started();
+    EXPECT_EQ(next->bufferSize().w, 0);
+    EXPECT_EQ(next->carriedSize().w, 1280);
+    EXPECT_EQ(next->carriedSize().h, 720);
+}
+
+TEST_F(PlaneTest, ASummonsPumpNeverLaysOutAgain) {
+    std::unique_ptr<PlaneLayer> p = started();
+    FakeHook hook(sock);
+    connectWithBuffers(p.get(), &hook);
+    // The menu stays shown while the buffers change: ready() and present() pump on the render thread
+    // (a raise's first frame), and none of them restarts the overlay.
+    p->setActivity(true, false);
+    ASSERT_TRUE(hook.send("buffers 0 3 0x34325241 0x0 1280 720 5120 premult\n", 3));
+    ASSERT_TRUE(compat_test::eventually([&] { return p->relayoutWanted(); }));
+    for (int i = 0; i < 5; i++) {
+        p->pump();
+        p->bindCanvas();
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    EXPECT_EQ(relayouts.load(), 0);
+    EXPECT_TRUE(p->relayoutWanted());
+    EXPECT_FALSE(relayoutOnTestThread.load());
+    // A layout that disagrees with buffers already there (attach after `buffers`): the link thread is
+    // woken and lays out again once the layer is idle, not the attach's own pump.
+    p->detach();
+    p->setActivity(false, false);
+    ASSERT_TRUE(p->attach(std::unique_ptr<Gpu>(new FakeGpu(&gpu)), 640, 480));
+    ASSERT_TRUE(compat_test::eventually([&] { return relayouts.load() == 1; }));
+    EXPECT_FALSE(relayoutOnTestThread.load());
+}
+
+TEST_F(PlaneTest, ANewLaunchClearsTheLastLaunchsPath) {
+    property_set(kLaunchKey, "1");
+    property_set(kPathKey, "a an earlier game");
+    property_set(kLayoutKey, "1920x1080");
+    {
+        std::unique_ptr<PlaneLayer> p = started();
+        EXPECT_EQ(get(kPathKey), "");
+        EXPECT_EQ(get(kLayoutKey), "");   // an earlier launch's size is not this game's
+        EXPECT_EQ(p->carriedSize().w, 0);
+        EXPECT_EQ(get(kLaunchKey), std::to_string(static_cast<long>(getppid())));
+    }
+    // The same stage's overlay again (a respawn): the path stays.
+    property_set(kPathKey, "c 3 refusals");
+    std::unique_ptr<PlaneLayer> p = started();
+    EXPECT_EQ(get(kPathKey), "c 3 refusals");
+}
+
+TEST_F(PlaneTest, VerbsNeedAHook) {
+    std::unique_ptr<PlaneLayer> p = started();
+    EXPECT_FALSE(p->sendVerb("show"));
+    EXPECT_FALSE(p->present());   // no layer
+    ASSERT_TRUE(p->attach(std::unique_ptr<Gpu>(new FakeGpu(&gpu)), 640, 480));
+    EXPECT_FALSE(p->present());   // no hook, no buffers
+    p->detach();
+    EXPECT_EQ(gpu.count("end"), 1);
+}
+
+// ---- The seam over the plane -------------------------------------------------------------------------
+
+namespace ol = nanoseam::overlaylayer;
+
+TEST_F(PlaneTest, TheSeamInTheOverlayProcess) {
+    EXPECT_FALSE(ol::available());   // not the overlay process
+    // The platform's game pause, which the layer hands its gate (one platform per process: this test
+    // is the only one that installs it).
+    std::unique_ptr<nanoplat::Platform> platform(new nanoplat::Platform());
+    nanolinux::gamepause::Options po;
+    po.stagePath = dir_ / "no-stage.sock";
+    platform->pause = nanolinux::gamepause::create(po);
+    nanoplat::install(std::move(platform));
+
+    GpuLog* log = &gpu;
+    ASSERT_TRUE(enableOverlayProcess(options(), [log](void*, void*) { return std::unique_ptr<Gpu>(new FakeGpu(log)); }));
+    EXPECT_TRUE(ol::available());
+    PlaneLayer* p = processPlane();
+    ASSERT_NE(p, nullptr);
+    FakeHook hook(sock);
+    ASSERT_TRUE(hook.send("hello 1 4242\n"));
+    ASSERT_TRUE(hook.send("buffers 0 3 0x34325241 0x0 480 640 1920 premult\n", 3));
+    ASSERT_TRUE(compat_test::eventually([&] { return p->bufferSize().w == 480; }));
+
+    ol::Spec spec;
+    spec.width = 1920;   // readyToRun's guess: the layer's own size wins
+    spec.height = 1080;
+    ol::Created made;
+    ASSERT_TRUE(ol::create(spec, &made));
+    EXPECT_EQ(made.window, nullptr);   // Nano draws into the plane's canvas
+    EXPECT_EQ(made.width, 480);
+    EXPECT_EQ(made.height, 640);
+    EXPECT_TRUE(ol::ready());
+    EXPECT_EQ(gpu.count("import "), 3);
+
+    // A raise: the first frame, then the show; the gate as `pause on`.
+    int display = 0, surface = 0;
+    ASSERT_TRUE(ol::present(&display, &surface));
+    ol::show();
+    EXPECT_EQ(hook.next().compare(0, 6, "frame "), 0);
+    EXPECT_EQ(hook.next(), "show\n");
+    ol::Gate gate = ol::gamePauseGate();
+    ASSERT_TRUE(static_cast<bool>(gate));
+    EXPECT_TRUE(gate(true));
+    EXPECT_EQ(hook.next(), "pause on\n");
+    ASSERT_TRUE(compat_test::eventually([&] { return stage.has("heartbeat"); }));
+    ol::hide();
+    EXPECT_EQ(hook.next(), "hide\n");
+    // destroy opens the gate the hide left (the Book's rule: hide already opened it, so nothing more).
+    ol::destroy();
+    EXPECT_FALSE(ol::ready());
+    EXPECT_EQ(gpu.count("end"), 1);
+    ASSERT_TRUE(compat_test::eventually([&] { return stage.has("heartbeat off"); }));
+    stopOverlayProcess();
+    EXPECT_FALSE(ol::available());
+    struct stat st;
+    EXPECT_NE(lstat(sock.c_str(), &st), 0);   // the socket file goes with the plane
+}

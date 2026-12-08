@@ -33,9 +33,12 @@
 //     NanoMenu made before are moved there verbatim: a translucent RGBA layer at Z 0x7FFFFFF0 on the
 //     chosen display's layer stack, created hidden, with the 60 fps vote and one extra dequeueable
 //     buffer. No behaviour change.
-//   - Linux (platform/linux/OverlayLayer.cpp): not available yet. OVERLAY-NANO renders with EGL on the
-//     render node into buffers shared over /run/thimsy/overlay.sock with the plane hook inside the game
-//     (libthimsy-plane), which puts them on a spare display plane (overlay.md 2A.3, 2A.4, 4.4).
+//   - Linux (platform/linux/OverlayLayer.cpp): the plane hook's layer (OVERLAY-NANO,
+//     platform/linux/display/DisplayOverlayPlane.h), available only in `nano --overlay` started by
+//     thimsy-stage. Nano renders with EGL on the render node into a canvas, copied into buffers shared
+//     over /run/thimsy/overlay.sock with the plane hook inside the game (libthimsy-plane), which puts
+//     them on a spare display plane (overlay.md 2A.3, 2A.4, 4.4). create() reports the layer's own
+//     size and no window.
 //   - Host (platform/host/FakeOverlayLayer.cpp): a fake that records each call as an event.
 //
 // One layer per process. Every function is called from Nano's render thread (the thread that runs
@@ -83,7 +86,8 @@ struct Created {
     int height = 0;
 };
 
-// Whether this platform can make the layer at all. Android: true. Linux: false until OVERLAY-NANO.
+// Whether this platform can make the layer at all. Android: true. Linux: true only in
+// `nano --overlay` with its plane started.
 // Host: the fake's setting, true by default.
 bool available();
 
