@@ -1,0 +1,10 @@
+# Deep sleep on RK3566 (catch-up package DEEPSLEEP, item Y-1c; decision 18).
+# SPDX-License-Identifier: MIT
+#
+# The rockchip-pm-config driver (gpl/board/rk3566/linux/patches/
+# 0102-soc-rockchip-pm-config.patch) sends the ARC's "rockchip,pm-rk3568" node
+# (board/rk3566/dts/, patch 0900) to BL31 before each suspend, so "mem" with
+# mem_sleep "deep" takes BL31's low-power path. Built in: the first suspend
+# must find it bound, and nothing loads modules on hotplug.
+CONFIG_SUSPEND=y
+CONFIG_ROCKCHIP_PM_CONFIG=y

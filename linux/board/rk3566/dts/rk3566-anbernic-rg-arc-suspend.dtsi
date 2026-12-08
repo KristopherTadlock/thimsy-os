@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * Thimsy: BL31's system-suspend settings for the Anbernic RG ARC-D and
+ * RG ARC-S, read by the rockchip-pm-config driver ("rockchip,pm-rk3568",
+ * gpl/board/rk3566/linux/patches/0102-soc-rockchip-pm-config.patch).
+ *
+ * The source is linux/board/rk3566/dts/ in the Thimsy tree; the kernel gets
+ * it from gpl/board/rk3566/linux/patches/0900-*.patch, which adds this file
+ * as arch/arm64/boot/dts/rockchip/rk3566-anbernic-rg-arc-suspend.dtsi and
+ * includes it from rk3566-anbernic-rg-arc.dtsi (both ARCs).
+ * linux/tests/test_deepsleep.py fails when the two differ.
+ *
+ * The values are the Miyoo Flip's stock BL31 settings, which FlipBase
+ * measured at about 12 mA asleep on the same SoC and PMIC (RK3566, RK817).
+ * They are a guess for the ARCs until Phase 0 measures them with the unit's
+ * own BL31 (decision 18, open question 24; CU-DEEPSLEEP-3).
+ *
+ * The rail states are mainline's rk3566-anbernic-rgxx3.dtsi, left alone:
+ * they match the Flip's stock states except vcc_3v3, which stays on in
+ * suspend here because it feeds both card slots (sdmmc0 and sdmmc1 vmmc)
+ * and the ARC-D's eMMC, and the root is on the card (CU-DEEPSLEEP-4).
+ */
+
+/ {
+	rockchip-suspend {
+		compatible = "rockchip,pm-rk3568";
+		/*
+		 * 0x5ec, the bits by Rockchip's RKPM_SLP_* names: 2 CENTER_OFF,
+		 * 3 ARMOFF_LOGOFF, 5 PMIC_LP (BL31 drives the RK817's sleep pin;
+		 * mainline's rk8xx driver sets the pin's sleep function before
+		 * suspend), 6 HW_PLLS_OFF, 7 PMUALIVE_32K, 8 OSC_DIS, 10 32K_PVTM.
+		 */
+		rockchip,sleep-mode-config = <0x5ec>;
+		/*
+		 * 0x10, bit 4 GPIO_WKUP_EN: the RK817's interrupt line on GPIO0
+		 * (pmic_int_l), which carries the power key, the RTC alarm and
+		 * the charger events.
+		 */
+		rockchip,wakeup-config = <0x10>;
+	};
+};
