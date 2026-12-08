@@ -724,7 +724,7 @@ class AgentNetworkTest : public NetworkTest {
             slept += ms;
             const std::string cmd = props["sys.thimsy.bt.pair_cmd"];
             if (!agentAnswers || cmd.empty()) return;
-            const std::string seq = cmd.substr(0, cmd.find('	'));
+            const std::string seq = cmd.substr(0, cmd.find('\t'));
             std::string& r = props["sys.thimsy.bt.pair_result"];
             if (r.empty()) {   // Nano clears it before each command: a new one
                 r = seq + " pairing";
@@ -733,9 +733,7 @@ class AgentNetworkTest : public NetworkTest {
                 r = seq + " " + result;
             }
         };
-        bt["info " + mac] = out("	Name: Pad
-	Paired: yes
-");
+        bt["info " + mac] = out("\tName: Pad\n\tPaired: yes\n");
     }
     const std::string mac = "11:22:33:44:55:66";
     bool agentAnswers = true;
@@ -751,19 +749,19 @@ class AgentNetworkTest : public NetworkTest {
 TEST_F(AgentNetworkTest, WizardPairingGoesThroughTheAgent) {
     auto n = make();
     EXPECT_TRUE(n->btWizPair(mac, "--ask"));
-    EXPECT_EQ(props["sys.thimsy.bt.pair_cmd"], "1	" + mac + "	ask");
+    EXPECT_EQ(props["sys.thimsy.bt.pair_cmd"], "1\t" + mac + "\task");
     EXPECT_EQ(runs, (std::vector<std::string>{"info " + mac, "info " + mac, "trust " + mac, "connect " + mac}));
     // The next command is numbered one on; a PIN goes with its command; none is "auto".
     EXPECT_TRUE(n->btWizPair(mac, "1234"));
-    EXPECT_EQ(props["sys.thimsy.bt.pair_cmd"], "2	" + mac + "	pin	1234");
+    EXPECT_EQ(props["sys.thimsy.bt.pair_cmd"], "2\t" + mac + "\tpin\t1234");
     EXPECT_TRUE(n->btWizPair(mac, ""));
-    EXPECT_EQ(props["sys.thimsy.bt.pair_cmd"], "3	" + mac + "	auto");
+    EXPECT_EQ(props["sys.thimsy.bt.pair_cmd"], "3\t" + mac + "\tauto");
     // Not a PIN the agent could give (a blank, too long): nothing runs.
     runs.clear();
     EXPECT_FALSE(n->btWizPair(mac, "12 34"));
     EXPECT_FALSE(n->btWizPair(mac, "12345678901234567"));
     EXPECT_TRUE(runs.empty());
-    EXPECT_EQ(props["sys.thimsy.bt.pair_cmd"], "3	" + mac + "	auto");
+    EXPECT_EQ(props["sys.thimsy.bt.pair_cmd"], "3\t" + mac + "\tauto");
 }
 
 TEST_F(AgentNetworkTest, AFailedPairingIsNotTrusted) {
@@ -805,8 +803,7 @@ TEST_F(AgentNetworkTest, DiscoverableWindow) {
     runs.clear();
     EXPECT_FALSE(nanolinux::net::btSetDiscoverable(-1, o));
     EXPECT_FALSE(nanolinux::net::btSetDiscoverable(3601, o));
-    bt["pairable on"] = out("Failed to set pairable on: org.bluez.Error.Failed
-", 1);
+    bt["pairable on"] = out("Failed to set pairable on: org.bluez.Error.Failed\n", 1);
     EXPECT_FALSE(nanolinux::net::btSetDiscoverable(120, o));
     EXPECT_EQ(runs, (std::vector<std::string>{"pairable on"}));
     // Bluetooth off: no bluetoothctl (the wizard's Turn Off also ends the window: the daemons stop).

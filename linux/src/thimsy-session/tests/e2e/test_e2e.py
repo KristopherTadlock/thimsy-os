@@ -873,18 +873,13 @@ class BluetoothAcrossASleep(SessionCase):
     @classmethod
     def prepare(cls, r: Root) -> None:
         r.write("/run/thimsy/props/ro/ro.thimsy.device.bluetooth", "true")
-        r.write("/storage/.config/thimsy/persist.props", "persist.thimsy.bluetooth.enabled=1
-")
-        r.write("/run/bluetoothd.pid", "4242
-")
-        r.write("/proc/4242/comm", "bluetoothd
-")
+        r.write("/storage/.config/thimsy/persist.props", "persist.thimsy.bluetooth.enabled=1\n")
+        r.write("/run/bluetoothd.pid", "4242\n")
+        r.write("/proc/4242/comm", "bluetoothd\n")
         r.tool("bluetoothctl")
 
     def sleep_once(self, n: int) -> None:
-        self.keys("event0", "KEY_POWER 1 0
-KEY_POWER 0 200
-")
+        self.keys("event0", "KEY_POWER 1 0\nKEY_POWER 0 200\n")
         wait_for(lambda: self.log().count("sleep: suspend") >= n, what="sleep %d" % n)
         wait_for(lambda: self.prop("sys.thimsy.power.state") == "awake", what="awake %d" % n)
 
