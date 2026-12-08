@@ -41,6 +41,19 @@ def _derived():
     return derive(NANO, patch, Upstream.load(ROOT).prefix, load_props(PROPS))
 
 
+def _linux_platform_keys():
+    """Quoted property literals in nano/platform/linux/*.cpp, *.h and controlkeys.d/*.inc."""
+    keys = set()
+    plat = os.path.join(NANO, "platform", "linux")
+    paths = [os.path.join(plat, n) for n in os.listdir(plat) if n.endswith((".cpp", ".h"))]
+    if os.path.isdir(CPP_FRAGMENTS):
+        paths += [os.path.join(CPP_FRAGMENTS, n) for n in os.listdir(CPP_FRAGMENTS) if n.endswith(".inc")]
+    for path in paths:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            keys.update(re.findall(r'"((?:sys|persist|ro)\.[a-z0-9_.]+)"', f.read()))
+    return keys
+
+
 @unittest.skipUnless(os.path.isfile(RC) and os.path.isfile(TABLE), "no nano/ or control-keys.json here")
 class ControlKeys(unittest.TestCase):
     @classmethod
@@ -112,7 +125,9 @@ class ControlKeys(unittest.TestCase):
         self.assertNotIn('"sys.boot_completed"', cpp)
 
     def test_routed_triggers_name_nanos_keys(self):
-        props = load_props(PROPS)
+        # props.txt is generated from Nano's shared files. A key only Nano's Linux half names (for
+        # example sys.gammaos.ota.prestage, which moved behind the Updater seam) counts too.
+        props = set(load_props(PROPS)) | _linux_platform_keys()
         for r in self.table["rows"]:
             if r["disposition"] != "routed":
                 continue
