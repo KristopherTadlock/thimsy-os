@@ -1543,6 +1543,22 @@ class WebdavShareRefused(SessionCase):
         self.assertIn("not mounted: signin", self.log())
 
 
+class WebdavShareStillReaching(SessionCase):
+    """A WebDAV server that has not answered yet: while thimsy-sharefs is still reaching it, there is
+    no folder at /mnt/shares/Dav and nothing is mounted (CU-WEBDAV-13), so the File Explorer and the
+    media libraries never show it as an empty share."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.write("/storage/.config/thimsy/persist.props", dav_persist("1"), 0o600)
+        r.tool("thimsy-sharefs", SHAREFS.replace("echo probed >&5\n", "exec sleep 1000\n"))
+
+    def test_no_folder_before_the_server_answers(self):
+        wait_for(lambda: "thimsy-sharefs read the password" in self.commands(), what="thimsy-sharefs started")
+        self.assertFalse(os.path.exists(self.r.p("/mnt/shares/Dav")))
+        self.assertEqual([c for c in self.commands() if c.startswith("mount -t fuse")], [])
+
+
 class WebdavWithoutTheClient(SessionCase):
     """An image without thimsy-sharefs (no such program in the tool directory or the root): a
     switched-on WebDAV share reports "failed" and nothing is started."""

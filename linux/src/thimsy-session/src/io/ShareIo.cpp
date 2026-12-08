@@ -73,6 +73,56 @@ bool makeDirs(const std::string& path) {
     return true;
 }
 
+// mkdir -p for a folder that root makes and then gives to nano, never following a link on the
+// way (CU-WEBDAV-12): the data partition can be edited on a PC, and a link anywhere in the path
+// would have root hand the link's target to nano. Each part is made, then opened relative to the
+// one before with O_NOFOLLOW. The last part's descriptor, or -1 with *err.
+int openDirsNoFollow(const std::string& path, std::string* err) {
+    if (path.empty() || path[0] != '/') {
+        *err = path + " is not an absolute path";
+        return -1;
+    }
+    int fd = open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0) {
+        const int e = errno;
+        *err = std::string("cannot open /: ") + strerror(e);
+        return -1;
+    }
+    size_t i = 1;
+    while (i < path.size()) {
+        size_t j = path.find('/', i);
+        if (j == std::string::npos) j = path.size();
+        const std::string name = path.substr(i, j - i);
+        const std::string sofar = path.substr(0, j);
+        i = j + 1;
+        if (name.empty() || name == ".") continue;
+        if (name == "..") {
+            close(fd);
+            *err = path + " has a .. in it";
+            return -1;
+        }
+        if (mkdirat(fd, name.c_str(), 0755) != 0 && errno != EEXIST) {
+            const int e = errno;
+            close(fd);
+            *err = "cannot make " + sofar + ": " + strerror(e);
+            return -1;
+        }
+        const int next = openat(fd, name.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        const int e = errno;
+        close(fd);
+        if (next < 0) {
+            if (e == ELOOP || e == ENOTDIR) {
+                *err = sofar + " is a link or not a folder";
+            } else {
+                *err = "cannot open " + sofar + ": " + strerror(e);
+            }
+            return -1;
+        }
+        fd = next;
+    }
+    return fd;
+}
+
 // The server's numeric address: a literal as it is; else getaddrinfo's first IPv4 answer, or its
 // first answer. *gaiError: getaddrinfo's code when it failed.
 bool resolveHost(const std::string& host, std::string* address, int* gaiError) {
@@ -317,7 +367,13 @@ class SystemShareIo : public ShareIo {
     }
 
     void cancel(pid_t pid) override {
-        if (pid > 0) kill(-pid, SIGKILL);
+        if (pid <= 0) return;
+        // A client given up on is never mounted for, even when its "probed" is read before its
+        // exit is reaped (CU-WEBDAV-14). Its done still runs at the exit.
+        for (auto& e : clients_) {
+            if (e.second.pid == pid && e.second.phase == Phase::Probing) e.second.cancelled = true;
+        }
+        kill(-pid, SIGKILL);
     }
 
     bool unmount(const std::string& mountPoint, std::string* err) override {
@@ -375,7 +431,7 @@ class SystemShareIo : public ShareIo {
                 ctx_.unwatchFd(cl.statusFd);
                 closeFd(&cl.statusFd);
             }
-            if (cl.phase == Phase::Probing && clientProbed(cl.status)) mountClient(cl);
+            if (cl.phase == Phase::Probing && !cl.cancelled && clientProbed(cl.status)) mountClient(cl);
             return;
         }
     }
@@ -419,6 +475,7 @@ class SystemShareIo : public ShareIo {
         int goFd = -1;            // the session's "go" pipe (write end)
         std::string status;
         Phase phase = Phase::Probing;
+        bool cancelled = false;   // cancel ran while it was Probing: killed, never mounted for
         DoneFn done;
         LostFn lost;
     };
@@ -439,13 +496,14 @@ class SystemShareIo : public ShareIo {
         const std::string target = ctx_.path(mountPoint);
         // A mount left at the folder (a client before this one that died, a session before): down
         // first, lazily, so a dead FUSE mount cannot hide the new one.
+        // The folder itself is made only once the client reached the server (mountClient), so a
+        // share that cannot connect never shows as an empty folder (CU-WEBDAV-13); an empty one
+        // left by a session before goes now (rmdir takes nothing else).
         if (mountInfoHas(mountInfo(), mountPoint)) {
             std::string err;
             unmount(mountPoint, &err);
-        }
-        if (mkdir(target.c_str(), 0755) != 0 && errno != EEXIST) {
-            ctx_.log(tag + ": cannot make " + mountPoint + ": " + strerror(errno));
-            return -1;
+        } else {
+            rmdir(target.c_str());
         }
         Client cl;
         cl.slot = c.slot;
@@ -464,7 +522,6 @@ class SystemShareIo : public ShareIo {
             for (int fd : {cl.fuseFd, pw[0], pw[1], st[0], st[1], go[0], go[1]}) {
                 if (fd >= 0) close(fd);
             }
-            rmdir(target.c_str());
             return -1;
         }
         // The password (at most 45 bytes, Nano's limit) fits the pipe's buffer: written whole now,
@@ -495,14 +552,24 @@ class SystemShareIo : public ShareIo {
         const bool fake = fake_;
         s.preExec = [fuseFd, pwRead, stWrite, goRead, fake, spool](std::string* err) -> bool {
             // The spool folder: where the client keeps a file being written until it is sent.
-            // Leftovers of a client before are its own to clear.
-            if (!makeDirs(spool)) {
-                *err = "cannot make " + spool + ": " + strerror(errno);
-                return false;
-            }
-            if (!fake && (chown(spool.c_str(), kNanoUid, kNanoGid) != 0 || chmod(spool.c_str(), 0700) != 0)) {
-                *err = "cannot give " + spool + " to nano: " + strerror(errno);
-                return false;
+            // Leftovers of a client before are its own to clear. On a device this runs as root:
+            // no link is followed, and the owner and mode are set on the folder's descriptor.
+            if (fake) {
+                if (!makeDirs(spool)) {
+                    const int e = errno;
+                    *err = "cannot make " + spool + ": " + strerror(e);
+                    return false;
+                }
+            } else {
+                const int dfd = openDirsNoFollow(spool, err);
+                if (dfd < 0) return false;
+                if (fchown(dfd, kNanoUid, kNanoGid) != 0 || fchmod(dfd, 0700) != 0) {
+                    const int e = errno;
+                    close(dfd);
+                    *err = "cannot give " + spool + " to nano: " + strerror(e);
+                    return false;
+                }
+                close(dfd);
             }
             if (!placeFds({{fuseFd, kFuseFd}, {pwRead, kPasswordFd}, {stWrite, kStatusFd}, {goRead, kGoFd}}, err))
                 return false;
@@ -518,7 +585,6 @@ class SystemShareIo : public ShareIo {
         if (cl.pid < 0) {
             ctx_.log(tag + ": cannot start thimsy-sharefs");
             closeAll(cl);
-            rmdir(target.c_str());
             return -1;
         }
         if (!ctx_.watchFd(cl.statusFd, kStatusFdIdBase + c.slot)) {
@@ -528,7 +594,6 @@ class SystemShareIo : public ShareIo {
             cl.phase = Phase::Done;
             closeAll(cl);
             clients_[id] = std::move(cl);   // until its exit is reaped
-            rmdir(target.c_str());
             return -1;
         }
         appendLog(ctx_.path(kLogFile), tag + ": thimsy-sharefs (pid " + std::to_string(cl.pid) + ") reaching " +
@@ -542,7 +607,9 @@ class SystemShareIo : public ShareIo {
     void mountClient(Client& cl) {
         const std::string tag = "share " + std::to_string(cl.slot);
         int err = 0;
-        if (fake_) {
+        if (mkdir(cl.target.c_str(), 0755) != 0 && errno != EEXIST) {
+            err = errno;
+        } else if (fake_) {
             SpawnSpec s;
             std::string opts = fuseMountData(kFuseFd);
             if ((cl.plan.flags & MS_RDONLY) != 0) opts += ",ro";
@@ -594,7 +661,7 @@ class SystemShareIo : public ShareIo {
                 if (ok) e = Error::Failed;
                 appendLog(ctx_.path(kLogFile), tag + ": thimsy-sharefs ended before " + cl.mountPoint +
                                                    " was mounted (" + errorKey(e) + ")");
-                rmdir(cl.target.c_str());
+                // No folder to remove: it is made only at the mount (mountClient).
                 if (cl.done) cl.done(false, e);
                 break;
             case Phase::Mounted:
