@@ -68,7 +68,8 @@ const char kLaunchVerb[] = "launch";
 const char kLaunchJsonFile[] = "launch.json";
 const char kAppendFile[] = "ra-append.cfg";
 const char kAutoconfigDir[] = "ra-autoconfig";
-const char kGameDefinitionKey[] = "sys.thimsy.game.definition";
+// padd reads the same key (PADD-ROUTER, padd_settings.d/router.inc): one spelling (wave 3 merge).
+const char* const kGameDefinitionKey = ::thimsy::padd::kGameDefinitionKey;
 
 namespace {
 

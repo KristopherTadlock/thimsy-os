@@ -117,7 +117,7 @@ extern const char kAutoconfigDir[];
 // Options without linking the launcher (ButtonMapPaths.cpp and its test) must still link.
 inline constexpr char kShippedAutoconfigDir[] = "/usr/share/retroarch/autoconfig/udev";
 // The session's key for the running definition's id (linux/docs/session.md, Launches step 3).
-extern const char kGameDefinitionKey[];
+extern const char* const kGameDefinitionKey;  // thimsy::padd::kGameDefinitionKey
 // The players thimsy-padd publishes for RetroArch's ports (thimsy/padd_protocol.h).
 constexpr int kPlayers = thimsy::padd::kMaxPublishedPlayers;
 
