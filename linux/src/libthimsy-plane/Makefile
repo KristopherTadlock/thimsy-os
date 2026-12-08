@@ -4,7 +4,13 @@
 # libthimsy-plane's host build (cc and make only).
 #
 #   make            libthimsy-plane.so (needs libdrm, gbm, EGL and GLES headers and libraries)
-#   make check      the core's tests with AddressSanitizer and UBSan (no libdrm or GL needed)
+#   make check      the core's tests with AddressSanitizer and UBSan (no libdrm or GL needed):
+#                   core_test (framebuffers, the shader's decisions) and menu_test (overlay.sock's
+#                   lines, the plane picker, the menu's state machine on an injected clock)
+#   make check-shell  the hook itself against the fake libdrm, GBM, EGL and GLES of tests/fake/
+#                   (needs only their headers): the menu's paths, the gate, the watchdog, the video
+#                   reinit with a shader on. UBSan only: AddressSanitizer would itself call the
+#                   hook's dlsym before the process is set up
 #   make clean
 #
 # The hook is C11 with no libstdc++ (overlay.md 10): it is loaded into arbitrary games. It links
@@ -33,8 +39,10 @@ ASAN_FLAGS := -O0 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-s
 SYS_CFLAGS = $(shell $(PKG_CONFIG) --cflags libdrm gbm egl glesv2)
 SYS_LIBS = $(shell $(PKG_CONFIG) --libs libdrm gbm egl glesv2) -ldl -lpthread -lm
 
-CORE_NAMES := core/fbtable core/shadestate
-SHELL_NAMES := shell/real shell/hook shell/interpose shell/shade_pass shell/overlay_link shell/grid_worker
+CORE_NAMES := core/fbtable core/shadestate core/menu core/menu_proto core/menu_plane
+SHELL_NAMES := shell/real shell/hook shell/interpose shell/shade_pass shell/overlay_link shell/grid_worker 	shell/menu_kms shell/menu_quad
+MENU_CORE := core/menu core/menu_proto core/menu_plane
+FAKE_NAMES := fake_kms fake_gbm fake_egl fake_gl
 SHADE_NAMES := core/text core/settings core/store core/geometry core/manifest core/grid io/bundle_io io/store_io gl/runner gl/grid_gl
 NANO_NAMES := PixelGrid
 SHADE_CORE := core/text core/settings core/store core/geometry core/manifest
@@ -43,7 +51,7 @@ RUN = sh -c 'echo 1000 > /proc/self/oom_score_adj 2>/dev/null; exec "$$@"' run
 CC_RUN = $(RUN) prlimit --as=$(LIMIT_AS) -- nice -n 19
 TEST_RUN = $(RUN) timeout $(TEST_TIMEOUT)
 
-.PHONY: all check clean guard
+.PHONY: all check check-shell clean guard
 .SUFFIXES:
 .SECONDARY:
 
@@ -84,8 +92,48 @@ $(O)/test/core_test: $(SRC)/tests/core_test.c $(CORE_NAMES:%=$(O)/asan/%.o) $(SH
 	@mkdir -p $(@D)
 	$(CC_RUN) $(CC) $(STD) $(WARN) $(ASAN_FLAGS) $(INC) $^ -lm -o $@
 
-check: guard $(O)/test/core_test
+$(O)/test/menu_test: $(SRC)/tests/menu_test.c $(MENU_CORE:%=$(O)/asan/%.o) | guard
+	@mkdir -p $(@D)
+	$(CC_RUN) $(CC) $(STD) $(WARN) $(ASAN_FLAGS) $(INC) $^ -o $@
+
+check: guard $(O)/test/core_test $(O)/test/menu_test
 	THIMSY_PLANE_FIXTURES=$(SRC)/tests/fixtures $(TEST_RUN) $(O)/test/core_test
+	$(TEST_RUN) $(O)/test/menu_test
+
+# ---- check-shell: the hook as a shared library, loaded before the fakes ------------------------------
+# The hook links no libdrm, GBM, EGL or GLES here (no -z defs): every such call resolves to
+# libtp-fakes.so, which comes after it in the load order, so RTLD_NEXT finds the fakes as it finds the
+# real libraries in a game. The hook keeps -fvisibility=hidden, so the test sees its real exports.
+SHELL_TEST_FLAGS := -O0 -g -fPIC -fsanitize=undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer
+SHELL_DIR := $(O)/shelltest
+
+$(SHELL_DIR)/hook/%.o: $(SRC)/src/%.c | guard
+	@mkdir -p $(@D)
+	$(CC_RUN) $(CC) $(STD) $(WARN) $(SHELL_TEST_FLAGS) -fvisibility=hidden $(INC) $(SYS_CFLAGS) -MMD -MP -c $< -o $@
+
+$(SHELL_DIR)/hook/shade/%.o: $(SHADE)/src/%.c | guard
+	@mkdir -p $(@D)
+	$(CC_RUN) $(CC) $(STD) $(WARN) $(SHELL_TEST_FLAGS) -fvisibility=hidden -I$(SHADE)/include -I$(SHADE)/src -I$(NANO_SHADE) 		$(SYS_CFLAGS) -MMD -MP -c $< -o $@
+
+$(SHELL_DIR)/hook/nano/%.o: $(NANO_SHADE)/%.c | guard
+	@mkdir -p $(@D)
+	$(CC_RUN) $(CC) $(STD) $(WARN) $(SHELL_TEST_FLAGS) -fvisibility=hidden -I$(NANO_SHADE) -MMD -MP -c $< -o $@
+
+$(SHELL_DIR)/fake/%.o: $(SRC)/tests/fake/%.c | guard
+	@mkdir -p $(@D)
+	$(CC_RUN) $(CC) $(STD) $(WARN) $(SHELL_TEST_FLAGS) -I$(SRC)/tests $(SYS_CFLAGS) -MMD -MP -c $< -o $@
+
+$(SHELL_DIR)/libthimsy-plane-test.so: $(CORE_NAMES:%=$(SHELL_DIR)/hook/%.o) $(SHELL_NAMES:%=$(SHELL_DIR)/hook/%.o) 		$(SHADE_NAMES:%=$(SHELL_DIR)/hook/shade/%.o) $(NANO_NAMES:%=$(SHELL_DIR)/hook/nano/%.o) | guard
+	$(CC_RUN) $(CC) -shared -fsanitize=undefined -Wl,-soname,libthimsy-plane-test.so $^ -ldl -lpthread -lm -o $@
+
+$(SHELL_DIR)/libtp-fakes.so: $(FAKE_NAMES:%=$(SHELL_DIR)/fake/%.o) | guard
+	$(CC_RUN) $(CC) -shared -fsanitize=undefined -Wl,-soname,libtp-fakes.so $^ -lpthread -o $@
+
+$(SHELL_DIR)/shell_test: $(SRC)/tests/shell_test.c $(SHELL_DIR)/libthimsy-plane-test.so $(SHELL_DIR)/libtp-fakes.so | guard
+	$(CC_RUN) $(CC) $(STD) $(WARN) $(SHELL_TEST_FLAGS) -I$(SRC)/tests $(SYS_CFLAGS) $< -L$(SHELL_DIR) 		-Wl,--no-as-needed -lthimsy-plane-test -ltp-fakes -Wl,--as-needed -Wl,-rpath,$(SHELL_DIR) -lpthread -o $@
+
+check-shell: guard $(SHELL_DIR)/shell_test
+	THIMSY_SHADERS_DIR=$(abspath $(SRC)/../thimsy-shaders/builtin) $(TEST_RUN) $(SHELL_DIR)/shell_test
 
 clean:
 	rm -rf $(O)

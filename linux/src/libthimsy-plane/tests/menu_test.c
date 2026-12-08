@@ -1,0 +1,652 @@
+/* SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Thimsy OS contributors
+ *
+ * libthimsy-plane's menu core tests (make check; docs/linux/overlay.md 11, phase O2): overlay.sock's
+ * lines, the plane picker against each family's planes (4.3), and the menu's state machine on an
+ * injected clock: the path picker and its TEST_ONLY demotion, the release bookkeeping, `shown` and
+ * `hidden`, the gate, the solo-commit timer, path (d)'s put-back before the gate lifts, the mode
+ * set, path (c), and the heartbeat watchdog. No libdrm, EGL or GL.
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "core/menu.h"
+#include "core/menu_plane.h"
+#include "core/menu_proto.h"
+
+static int s_tests, s_failed;
+
+#define CHECK(cond, ...)                                         \
+    do {                                                         \
+        s_tests++;                                               \
+        if (!(cond)) {                                           \
+            s_failed++;                                          \
+            fprintf(stderr, "FAIL %s:%d: ", __FILE__, __LINE__); \
+            fprintf(stderr, __VA_ARGS__);                        \
+            fputc('\n', stderr);                                 \
+        }                                                        \
+    } while (0)
+
+static const int64_t MS = 1000000;
+
+/* ---- overlay.sock's lines --------------------------------------------------------------------- */
+
+static int parse(const char* s, tp_msg* m) { return tp_proto_parse(s, strlen(s), m); }
+
+static void test_proto(void) {
+    tp_msg m;
+    char line[TP_PROTO_LINE_MAX];
+    uint64_t mods[2] = {0x0800000000000071ull, 0x0800000000000051ull};
+
+    CHECK(parse("frame 2\n", &m) && m.kind == TP_MSG_FRAME && m.idx == 2, "frame");
+    CHECK(parse("frame 5", &m) && m.idx == 5, "frame in the linear set");
+    CHECK(!parse("frame 6", &m) && m.kind == TP_MSG_UNKNOWN, "frame index out of range");
+    CHECK(!parse("frame -1", &m), "negative index");
+    CHECK(!parse("frame", &m) && !parse("frame 1 2", &m), "frame's word count");
+    CHECK(parse("show", &m) && m.kind == TP_MSG_SHOW && parse("hide\n", &m) && m.kind == TP_MSG_HIDE, "show, hide");
+    CHECK(parse("pause on", &m) && m.kind == TP_MSG_PAUSE_ON && parse("pause off", &m) && m.kind == TP_MSG_PAUSE_OFF,
+          "pause");
+    CHECK(!parse("pause maybe", &m) && !parse("pause", &m), "pause needs on or off");
+    CHECK(parse("heartbeat", &m) && m.kind == TP_MSG_HEARTBEAT, "heartbeat");
+    CHECK(!parse("show me", &m), "show takes no words");
+    CHECK(!parse("", &m) && !parse("\n", &m), "empty");
+    CHECK(!parse("frobnicate 1", &m), "an unknown verb is ignored");
+    CHECK(tp_proto_parse("frame 1\nframe 2", 15, &m) == 0, "one line per message");
+
+    tp_proto_buffers(line, sizeof(line), 0, 3, TP_FMT_ARGB8888, 0, 640, 480, 2560, TP_ALPHA_STRAIGHT);
+    CHECK(strcmp(line, "buffers 0 3 0x34325241 0x0 640 480 2560 straight\n") == 0, "buffers line: '%s'", line);
+    CHECK(parse(line, &m) && m.kind == TP_MSG_BUFFERS && m.first == 0 && m.n == 3 && m.format == TP_FMT_ARGB8888 &&
+              m.modifier == 0 && m.w == 640 && m.h == 480 && m.pitch == 2560 && m.alpha == TP_ALPHA_STRAIGHT,
+          "buffers round trip");
+    CHECK(!parse("buffers 1 3 0x34325241 0x0 640 480 2560 premult", &m), "a set starts at 0 or 3");
+    CHECK(!parse("buffers 3 4 0x34325241 0x0 640 480 2560 premult", &m), "at most three per set");
+    CHECK(!parse("buffers 0 3 0x34325241 0x0 0 480 2560 premult", &m), "a zero size");
+    CHECK(!parse("buffers 0 3 0x34325241 0x0 640 480 0 premult", &m), "a zero pitch");
+    CHECK(!parse("buffers 0 3 0x34325241 0x0 640 480 2560 sideways", &m), "an unknown alpha form");
+    CHECK(!parse("buffers 0 3 0x34325241 0x0 640 480 premult", &m), "the pitch is required");
+
+    tp_proto_alloc(line, sizeof(line), 0, 3, TP_FMT_ARGB8888, 480, 640, TP_ALPHA_PREMULT, mods, 2);
+    CHECK(strcmp(line, "alloc 0 3 0x34325241 480 640 premult 0x800000000000071,0x800000000000051\n") == 0,
+          "alloc line: '%s'", line);
+    CHECK(parse(line, &m) && m.kind == TP_MSG_ALLOC && m.mod_count == 2 && m.mods[0] == mods[0] && m.mods[1] == mods[1] &&
+              m.w == 480 && m.h == 640,
+          "alloc round trip");
+    CHECK(!parse("alloc 0 3 0x34325241 480 640 premult 0x1,", &m), "a trailing comma");
+
+    tp_proto_use(line, sizeof(line), 3);
+    CHECK(parse(line, &m) && m.kind == TP_MSG_USE && m.first == 3, "use");
+    tp_proto_release(line, sizeof(line), 4);
+    CHECK(parse(line, &m) && m.kind == TP_MSG_RELEASE && m.idx == 4, "release");
+    tp_proto_hello(line, sizeof(line), 1234);
+    CHECK(parse(line, &m) && m.kind == TP_MSG_HELLO && m.version == TP_PROTO_VERSION && m.pid == 1234, "hello");
+    tp_proto_path(line, sizeof(line), "d", "replace on the primary\n(no plane)");
+    CHECK(strcmp(line, "path d replace on the primary (no plane)\n") == 0, "path line: '%s'", line);
+    CHECK(parse(line, &m) && m.kind == TP_MSG_PATH && strcmp(m.text, "d replace on the primary (no plane)") == 0,
+          "path's text: '%s'", m.text);
+    CHECK(!parse("path e because", &m), "an unknown path");
+    tp_proto_frozen(line, sizeof(line), TP_FMT_XRGB8888, 0x0800000000000071ull, 640, 480, 2560, 0);
+    CHECK(parse(line, &m) && m.kind == TP_MSG_FROZEN && m.pitch == 2560 && m.modifier == 0x0800000000000071ull &&
+              m.format == TP_FMT_XRGB8888,
+          "frozen round trip: '%s'", line);
+    tp_proto_grid(line, sizeof(line), "x=320/2.250/bilinear y=unlocked(bob)");
+    CHECK(strcmp(line, "grid x=320/2.250/bilinear y=unlocked(bob)\n") == 0, "grid line: '%s'", line);
+    CHECK(parse(line, &m) && m.kind == TP_MSG_GRID && strcmp(m.text, "x=320/2.250/bilinear y=unlocked(bob)") == 0,
+          "grid round trip");
+    tp_proto_grid(line, sizeof(line), NULL);
+    CHECK(strcmp(line, "grid x=off y=off\n") == 0, "grid with nothing to say: '%s'", line);
+    tp_proto_target(line, sizeof(line), "composition");
+    CHECK(strcmp(line, "target composition\n") == 0 && parse(line, &m) && m.kind == TP_MSG_TARGET, "target");
+    tp_proto_target(line, sizeof(line), "weird");
+    CHECK(strcmp(line, "target surface\n") == 0, "target's default");
+    CHECK(!parse("target sideways", &m), "an unknown target");
+    CHECK(parse("shader ok ", &m) && m.kind == TP_MSG_SHADER && strcmp(m.text, "ok") == 0, "shader: '%s'", m.text);
+    tp_proto_verb("shader passes:12 too big\n", line, sizeof(line));
+    CHECK(strcmp(line, "shader") == 0, "verb");
+}
+
+/* ---- The plane picker -------------------------------------------------------------------------- */
+
+static tp_plane_info plane(uint32_t id, int type, uint32_t crtcs) {
+    tp_plane_info p;
+    memset(&p, 0, sizeof(p));
+    p.id = id;
+    p.type = type;
+    p.possible_crtcs = crtcs;
+    p.argb_linear = p.xrgb_linear = 1;
+    return p;
+}
+
+static void zpos(tp_plane_info* p, int immutable, uint64_t lo, uint64_t hi, uint64_t value) {
+    p->has_zpos = 1;
+    p->zpos_immutable = immutable;
+    p->zpos_min = lo;
+    p->zpos_max = hi;
+    p->zpos_value = value;
+}
+
+static void afbc_only(tp_plane_info* p) {
+    p->argb_linear = 0;
+    p->xrgb_linear = 0;
+    p->argb_afbc = 1;
+    p->afbc_count = 1;
+    p->afbc_mods[0] = 0x0800000000000071ull;
+}
+
+static void test_planes(void) {
+    tp_plane_info pl[6];
+    tp_plane_pick k;
+
+    /* The ARC on mainline: the DSI CRTC (index 1) has Esmart0 (primary) and Cluster0 (AFBC only).
+     * Smart0 is VP0's primary and never the menu's on VP1. */
+    pl[0] = plane(31, TP_PLANE_PRIMARY, 1u << 0); /* Smart0 */
+    zpos(&pl[0], 0, 0, 3, 0);
+    pl[1] = plane(41, TP_PLANE_PRIMARY, 1u << 1); /* Esmart0 */
+    zpos(&pl[1], 0, 0, 3, 1);
+    pl[1].crtc_id = 80;
+    pl[2] = plane(51, TP_PLANE_OVERLAY, 3u); /* Cluster0 */
+    zpos(&pl[2], 0, 0, 3, 3);
+    afbc_only(&pl[2]);
+    pl[2].has_blend = pl[2].blend_premult_ok = 1;
+    pl[2].blend_premult = 1;
+    tp_plane_pick_menu(pl, 3, 1, 80, "rockchip", &k);
+    CHECK(k.kind == TP_PICK_PLANE && k.menu == 2 && k.primary == 1 && k.game == 1, "ARC: Cluster0 over Esmart0 (%s)",
+          k.reason);
+    CHECK(k.nano_allocates && k.alpha == TP_ALPHA_PREMULT && k.set_blend && k.blend == 1, "ARC: AFBC from Nano, premultiplied");
+    CHECK(k.set_zpos && k.zpos == 3 && k.set_game_zpos && k.game_zpos == 0, "ARC: zpos set explicitly on both planes");
+
+    /* ROCKNIX's reorder puts the primary's default above Cluster0: the explicit zpos still lifts it. */
+    pl[1].zpos_value = 3;
+    pl[2].zpos_value = 1;
+    tp_plane_pick_menu(pl, 3, 1, 80, "rockchip", &k);
+    CHECK(k.kind == TP_PICK_PLANE && k.menu == 2 && k.zpos == 3 && k.game_zpos == 0, "ARC (reorder): still above");
+
+    /* A game Thimsy's SDL put on Cluster0 (Z5): the menu goes on the free primary Esmart0, linear. */
+    pl[2].game_uses = 1;
+    pl[2].zpos_value = 3;
+    tp_plane_pick_menu(pl, 3, 1, 80, "rockchip", &k);
+    CHECK(k.kind == TP_PICK_PLANE && k.menu == 1 && k.menu_on_primary && k.game == 2 && !k.nano_allocates,
+          "Z5: menu on Esmart0 (%s)", k.reason);
+    pl[2].game_uses = 0;
+
+    /* Immutable zpos below the game's: no plane. */
+    pl[2].zpos_immutable = 1;
+    pl[2].zpos_value = 0;
+    pl[1].zpos_immutable = 1;
+    pl[1].zpos_value = 2;
+    tp_plane_pick_menu(pl, 3, 1, 80, "rockchip", &k);
+    CHECK(k.kind == TP_PICK_NONE && k.menu < 0, "a plane fixed below the game's is never the menu's");
+
+    /* RK3326 (px30 vopb): no zpos anywhere; win2 the cursor is preferred (path b), win1 the backup. */
+    pl[0] = plane(30, TP_PLANE_PRIMARY, 1u);
+    pl[0].crtc_id = 60;
+    pl[1] = plane(35, TP_PLANE_OVERLAY, 1u);
+    pl[2] = plane(40, TP_PLANE_CURSOR, 1u);
+    tp_plane_pick_menu(pl, 3, 0, 60, "rockchip", &k);
+    CHECK(k.kind == TP_PICK_CURSOR && k.menu == 2 && !k.set_zpos && k.alpha == TP_ALPHA_PREMULT, "RK3326: win2 (%s)",
+          k.reason);
+    tp_plane_pick_menu(pl, 2, 0, 60, "rockchip", &k);
+    CHECK(k.kind == TP_PICK_PLANE && k.menu == 1, "RK3326 without its cursor: win1");
+
+    /* H700 (sun4i-drm): UI0 primary, UI1 an overlay, no pixel blend mode: straight alpha. */
+    pl[0] = plane(30, TP_PLANE_PRIMARY, 1u);
+    zpos(&pl[0], 0, 0, 3, 1);
+    pl[0].crtc_id = 60;
+    pl[1] = plane(36, TP_PLANE_OVERLAY, 1u);
+    zpos(&pl[1], 0, 0, 3, 2);
+    pl[1].has_alpha = 1;
+    pl[1].alpha_max = 0xffff;
+    tp_plane_pick_menu(pl, 2, 0, 60, "sun4i-drm", &k);
+    CHECK(k.kind == TP_PICK_PLANE && k.menu == 1 && k.alpha == TP_ALPHA_STRAIGHT && !k.set_blend, "H700: straight on UI1");
+    CHECK(k.set_alpha && k.alpha_value == 0xffff, "H700: plane alpha opaque");
+
+    /* S922X: OSD1 is the only RGB plane, VD1 takes no ARGB: no menu plane, paths (c) and (d). */
+    pl[0] = plane(30, TP_PLANE_PRIMARY, 1u);
+    zpos(&pl[0], 1, 1, 1, 1);
+    pl[0].crtc_id = 60;
+    pl[1] = plane(33, TP_PLANE_OVERLAY, 1u);
+    zpos(&pl[1], 1, 0, 0, 0);
+    pl[1].argb_linear = pl[1].xrgb_linear = 0;
+    tp_plane_pick_menu(pl, 2, 0, 60, "meson", &k);
+    CHECK(k.kind == TP_PICK_NONE && k.primary == 0, "S922X: no menu plane (%s)", k.reason);
+
+    /* A plane of another CRTC is never picked. */
+    pl[1] = plane(33, TP_PLANE_OVERLAY, 2u);
+    zpos(&pl[1], 0, 0, 3, 3);
+    pl[0].zpos_immutable = 0;
+    tp_plane_pick_menu(pl, 2, 0, 60, "meson", &k);
+    CHECK(k.kind == TP_PICK_NONE, "another CRTC's plane");
+    tp_plane_pick_menu(pl, 2, 40, 60, NULL, &k);
+    CHECK(k.kind == TP_PICK_NONE && k.menu < 0, "no CRTC");
+}
+
+/* An IN_FORMATS blob: XR24 and AR24, linear for both, one AFBC modifier for AR24 only. */
+static void test_in_formats(void) {
+    unsigned char blob[24 + 8 + 2 * 24];
+    uint32_t head[6] = {1, 0, 2, 24, 2, 32};
+    uint32_t formats[2] = {TP_FMT_XRGB8888, TP_FMT_ARGB8888};
+    struct {
+        uint64_t formats;
+        uint32_t offset, pad;
+        uint64_t modifier;
+    } mods[2] = {{3, 0, 0, 0}, {2, 0, 0, 0x0800000000000071ull}};
+    tp_plane_info p;
+    memset(blob, 0, sizeof(blob));
+    memcpy(blob, head, sizeof(head));
+    memcpy(blob + 24, formats, sizeof(formats));
+    memcpy(blob + 32, mods, sizeof(mods));
+    memset(&p, 0, sizeof(p));
+    CHECK(tp_plane_read_in_formats(blob, sizeof(blob), TP_FMT_ARGB8888, &p) && p.argb_linear && p.argb_afbc &&
+              p.afbc_count == 1 && p.afbc_mods[0] == 0x0800000000000071ull,
+          "AR24: linear and one AFBC modifier");
+    CHECK(tp_plane_read_in_formats_xrgb(blob, sizeof(blob), &p) && p.xrgb_linear, "XR24 linear");
+    memset(&p, 0, sizeof(p));
+    CHECK(tp_plane_read_in_formats(blob, sizeof(blob), 0x3231564e /* NV12 */, &p) && !p.argb_linear && !p.argb_afbc,
+          "a format not offered");
+    CHECK(!tp_plane_read_in_formats(blob, 40, TP_FMT_ARGB8888, &p), "a truncated blob");
+    CHECK(TP_MOD_IS_AFBC(0x0800000000000071ull) && !TP_MOD_IS_AFBC(0) && !TP_MOD_IS_AFBC(0x0810000000000001ull),
+          "AFBC modifiers");
+}
+
+/* ---- The path picker -------------------------------------------------------------------------- */
+
+static tp_menu_facts facts_plane(void) {
+    tp_menu_facts f;
+    memset(&f, 0, sizeof(f));
+    f.menu_plane = 1;
+    f.atomic_ok = f.universal_ok = 1;
+    f.primary_ok = 1;
+    f.have_display = 1;
+    f.set0_linear = 1;
+    snprintf(f.plane_reason, sizeof(f.plane_reason), "overlay plane 51");
+    return f;
+}
+
+static void test_pick_path(void) {
+    char why[TP_MENU_REASON_MAX];
+    tp_menu_facts f = facts_plane();
+    CHECK(tp_menu_pick_path(&f, 0, 0, why, sizeof(why)) == TP_MP_A && strcmp(why, "overlay plane 51") == 0, "(a)");
+    CHECK(tp_menu_pick_path(&f, 1, 0, why, sizeof(why)) == TP_MP_A, "(a) under the gate too (solo commits)");
+    CHECK(tp_menu_pick_path(&f, 0, 1, why, sizeof(why)) == TP_MP_C && strstr(why, "refused"), "demoted, gate off: (c)");
+    CHECK(tp_menu_pick_path(&f, 1, 1, why, sizeof(why)) == TP_MP_D, "demoted, gated: (d)");
+    f.atomic_ok = 0; /* a process name starting with X */
+    CHECK(tp_menu_pick_path(&f, 0, 0, why, sizeof(why)) == TP_MP_C && strstr(why, "atomic"), "no atomic cap: (c): %s", why);
+    CHECK(tp_menu_pick_path(&f, 1, 0, why, sizeof(why)) == TP_MP_NONE, "no atomic cap and no mode set kept: none");
+    f.legacy_solo = 1;
+    CHECK(tp_menu_pick_path(&f, 1, 0, why, sizeof(why)) == TP_MP_D, "no atomic cap, gated: (d) by the mode set");
+    f = facts_plane();
+    f.menu_plane = 0;
+    f.cursor_plane = 1;
+    CHECK(tp_menu_pick_path(&f, 0, 0, why, sizeof(why)) == TP_MP_B, "(b)");
+    f.universal_ok = 0;
+    CHECK(tp_menu_pick_path(&f, 0, 0, why, sizeof(why)) == TP_MP_C, "(b) without its cap: (c)");
+    f = facts_plane();
+    f.menu_plane = 0;
+    f.have_display = 0;
+    CHECK(tp_menu_pick_path(&f, 0, 0, why, sizeof(why)) == TP_MP_NONE, "no plane, no display: none");
+    f.forced = TP_MP_D;
+    CHECK(tp_menu_pick_path(&f, 0, 0, why, sizeof(why)) == TP_MP_D, "forced");
+    CHECK(tp_menu_forced_path("c") == TP_MP_C && tp_menu_forced_path("") == TP_MP_NONE &&
+              tp_menu_forced_path("ab") == TP_MP_NONE && tp_menu_forced_path(NULL) == TP_MP_NONE,
+          "THIMSY_MENU_PATH");
+}
+
+/* ---- The state machine ------------------------------------------------------------------------ */
+
+/* The events as a string, e.g. "path release:0 shown". */
+static const char* events(tp_menu* m) {
+    static char out[512];
+    tp_menu_ev e[TP_MENU_EV_MAX];
+    int n = tp_menu_take_events(m, e, TP_MENU_EV_MAX), i;
+    size_t len = 0;
+    out[0] = '\0';
+    for (i = 0; i < n; i++) {
+        const char* name = "?";
+        switch (e[i].kind) {
+            case TP_EV_RELEASE: name = "release"; break;
+            case TP_EV_SHOWN: name = "shown"; break;
+            case TP_EV_HIDDEN: name = "hidden"; break;
+            case TP_EV_PATH: name = "path"; break;
+            case TP_EV_FROZEN: name = "frozen"; break;
+            case TP_EV_USE: name = "use"; break;
+            case TP_EV_GATE: name = "gate"; break;
+            case TP_EV_LINEAR: name = "linear"; break;
+        }
+        if (e[i].kind == TP_EV_RELEASE || e[i].kind == TP_EV_USE || e[i].kind == TP_EV_GATE)
+            len += (size_t)snprintf(out + len, sizeof(out) - len, "%s%s:%d", len ? " " : "", name, e[i].idx);
+        else
+            len += (size_t)snprintf(out + len, sizeof(out) - len, "%s%s", len ? " " : "", name);
+        if (len >= sizeof(out)) break;
+    }
+    return out;
+}
+
+static void start(tp_menu* m, const tp_menu_facts* f, int64_t now) {
+    tp_menu_init(m);
+    tp_menu_set_facts(m, f);
+    tp_menu_connected(m, now);
+    tp_menu_set_made(m, 0, 3);
+    events(m);
+}
+
+/* A game commit, as the shell reports it: the plan, accepted, non-blocking. */
+static void game_commit(tp_menu* m, int64_t now, tp_menu_plan* p) {
+    tp_menu_plan_game(m, p);
+    tp_menu_committed(m, p, 1, 0, 1, now);
+}
+
+static void test_hidden_and_path_a(void) {
+    tp_menu m;
+    tp_menu_plan p;
+    tp_menu_facts f = facts_plane();
+    int64_t t = 1000 * MS;
+    tp_menu_init(&m);
+    tp_menu_set_facts(&m, &f);
+    CHECK(strcmp(events(&m), "path") == 0 && m.path == TP_MP_A, "the path is reported");
+    tp_menu_connected(&m, t);
+    tp_menu_set_made(&m, 0, 3);
+    CHECK(!tp_menu_busy(&m) && !tp_menu_gate(&m), "hidden: not busy, no gate");
+    tp_menu_plan_game(&m, &p);
+    CHECK(!p.touch, "hidden: the game's flip passes through");
+    tp_menu_plan_solo(&m, t, &p);
+    CHECK(!p.touch, "hidden: the hook commits nothing");
+
+    /* Summon with the gate off (a game recorded as running with it, Z8): the flips carry the menu. */
+    tp_menu_frame(&m, 0, t);
+    tp_menu_show(&m, t);
+    CHECK(tp_menu_busy(&m) && strcmp(events(&m), "") == 0, "shown is not answered before a commit");
+    tp_menu_plan_game(&m, &p);
+    CHECK(p.touch && p.mech == TP_MECH_PLANE && p.idx == 0 && p.test_first, "the first enable is tested first");
+    tp_menu_committed(&m, &p, 1, 0, 1, t);
+    CHECK(strcmp(events(&m), "") == 0, "a non-blocking commit: not known complete yet");
+    game_commit(&m, t + 16 * MS, &p);
+    CHECK(!p.touch && strcmp(events(&m), "shown") == 0, "the next commit proves it: shown");
+    tp_menu_frame(&m, 1, t + 20 * MS);
+    game_commit(&m, t + 33 * MS, &p);
+    CHECK(p.touch && p.idx == 1 && !p.test_first, "a new frame rides the next flip, no test");
+    CHECK(strcmp(events(&m), "") == 0, "buffer 0 is still being replaced");
+    game_commit(&m, t + 50 * MS, &p);
+    CHECK(strcmp(events(&m), "release:0") == 0, "released only after the replacing commit completed");
+    /* Two frames before a flip: the older goes back at once. */
+    tp_menu_frame(&m, 0, t + 55 * MS);
+    tp_menu_frame(&m, 2, t + 60 * MS);
+    CHECK(strcmp(events(&m), "release:0") == 0, "a superseded frame is released at once");
+    tp_menu_frame(&m, 1, t + 61 * MS);
+    CHECK(strcmp(events(&m), "") == 0 && m.ready == 2, "a frame into a held buffer is ignored");
+
+    /* Hide: the next flip takes it down; hidden when that commit completes. */
+    tp_menu_hide(&m, t + 70 * MS);
+    CHECK(strcmp(events(&m), "release:2") == 0, "hide gives back the frame never shown");
+    game_commit(&m, t + 83 * MS, &p);
+    CHECK(p.touch && p.idx == -1, "the flip carries the plane disabled");
+    game_commit(&m, t + 100 * MS, &p);
+    CHECK(!p.touch && strcmp(events(&m), "release:1 hidden") == 0, "hidden, and the last buffer back");
+    CHECK(!tp_menu_busy(&m), "pass-through again");
+}
+
+static void test_demotion(void) {
+    tp_menu m;
+    tp_menu_facts f = facts_plane();
+    start(&m, &f, 0);
+    tp_menu_refused(&m);
+    tp_menu_refused(&m);
+    CHECK(m.path == TP_MP_A && strcmp(events(&m), "") == 0, "two refusals keep (a)");
+    tp_menu_refused(&m);
+    CHECK(m.path == TP_MP_C && strcmp(events(&m), "path") == 0 && strstr(m.reason, "refused"), "the third demotes to (c)");
+    tp_menu_pause(&m, 1, 0);
+    CHECK(m.path == TP_MP_D && tp_menu_gate(&m), "under the gate, a demoted launch uses (d)");
+    CHECK(strcmp(events(&m), "path frozen gate:1") == 0, "the paused frame goes to Nano");
+    tp_menu_refused(&m);
+    CHECK(m.path == TP_MP_D, "never back up");
+}
+
+static void test_solo_and_gate(void) {
+    tp_menu m;
+    tp_menu_plan p;
+    tp_menu_facts f = facts_plane();
+    int64_t t = 5000 * MS, next = 0;
+    start(&m, &f, t);
+    /* The game flips at 60 Hz; the overlay pauses it and shows. */
+    game_commit(&m, t, &p);
+    tp_menu_pause(&m, 1, t);
+    CHECK(tp_menu_gate(&m) && strcmp(events(&m), "gate:1") == 0, "pause on closes the gate");
+    tp_menu_frame(&m, 0, t + 5 * MS);
+    tp_menu_show(&m, t + 5 * MS);
+    tp_menu_plan_solo(&m, t + 5 * MS, &p);
+    CHECK(p.touch && p.idx == 0 && p.test_first, "gated: the hook commits at once");
+    tp_menu_committed(&m, &p, 1, 1, 0, t + 6 * MS);
+    CHECK(strcmp(events(&m), "shown") == 0, "a blocking commit answers on return");
+    tp_menu_frame(&m, 1, t + 30 * MS);
+    tp_menu_plan_solo(&m, t + 30 * MS, &p);
+    tp_menu_committed(&m, &p, 1, 1, 0, t + 31 * MS);
+    CHECK(strcmp(events(&m), "release:0") == 0, "blocking: the old buffer back on return");
+    /* Hide: the gate lifts at once on (a), and the game's next flip takes the plane down. */
+    tp_menu_hide(&m, t + 40 * MS);
+    CHECK(!tp_menu_gate(&m) && strcmp(events(&m), "gate:0") == 0, "the gate lifts on hide");
+    game_commit(&m, t + 45 * MS, &p);
+    CHECK(p.touch && p.idx == -1, "the game flips again: its flip takes the plane down");
+    game_commit(&m, t + 62 * MS, &p);
+    CHECK(strcmp(events(&m), "release:1 hidden") == 0, "hidden");
+    /* The solo timer with the gate off: a frame waits until the game has been silent 2 periods. */
+    tp_menu_frame(&m, 2, t + 70 * MS);
+    tp_menu_show(&m, t + 70 * MS);
+    tp_menu_plan_solo(&m, t + 80 * MS, &p);
+    CHECK(!p.touch, "the game flipped 18 ms ago: its next flip carries the frame");
+    tp_menu_tick(&m, t + 80 * MS, &next);
+    CHECK(next == t + 62 * MS + 2 * 16666667LL, "the solo timer: %lld", (long long)(next - t));
+    tp_menu_plan_solo(&m, t + 96 * MS, &p);
+    CHECK(p.touch && p.idx == 2, "silent for 2 frame periods: the hook commits alone");
+    tp_menu_committed(&m, &p, 1, 1, 0, t + 97 * MS);
+    CHECK(strcmp(events(&m), "shown") == 0, "shown");
+}
+
+static void test_path_d_put_back(void) {
+    tp_menu m;
+    tp_menu_plan p;
+    tp_menu_facts f = facts_plane();
+    int64_t t = 0;
+    f.menu_plane = 0;
+    snprintf(f.plane_reason, sizeof(f.plane_reason), "no plane above the game's on this CRTC");
+    start(&m, &f, t);
+    CHECK(m.path == TP_MP_C, "S922X with the gate off: (c)");
+    tp_menu_pause(&m, 1, t);
+    CHECK(m.path == TP_MP_D && strcmp(events(&m), "path frozen gate:1") == 0, "gated: (d), the frozen frame sent");
+    tp_menu_frame(&m, 0, t);
+    tp_menu_show(&m, t);
+    tp_menu_plan_solo(&m, t, &p);
+    CHECK(p.touch && p.mech == TP_MECH_PRIMARY && p.idx == 0 && !p.put_back, "Nano's frame on the primary");
+    tp_menu_committed(&m, &p, 1, 1, 0, t);
+    CHECK(strcmp(events(&m), "shown") == 0, "shown");
+    /* A re-shade under the pause changes the frozen frame. */
+    tp_menu_frozen_changed(&m);
+    CHECK(strcmp(events(&m), "frozen") == 0, "re-shade: frozen again");
+    /* Hide: the gate stays until the game's frame is back. */
+    tp_menu_hide(&m, t + 10 * MS);
+    CHECK(tp_menu_gate(&m) && strcmp(events(&m), "") == 0, "the gate holds through the put-back");
+    tp_menu_plan_solo(&m, t + 10 * MS, &p);
+    CHECK(p.touch && p.put_back && p.idx == -1 && p.mech == TP_MECH_PRIMARY, "the put-back");
+    tp_menu_committed(&m, &p, 1, 1, 0, t + 11 * MS);
+    CHECK(strcmp(events(&m), "release:0 hidden path gate:0") == 0, "hidden first, then the gate lifts: '%s'",
+          events(&m));
+    CHECK(!tp_menu_gate(&m) && m.path == TP_MP_C, "the gate is open");
+}
+
+static void test_watchdog_and_loss(void) {
+    tp_menu m;
+    tp_menu_plan p;
+    tp_menu_facts f = facts_plane();
+    int64_t t = 100 * MS, next = 0;
+    start(&m, &f, t);
+    tp_menu_pause(&m, 1, t);
+    tp_menu_frame(&m, 0, t);
+    tp_menu_show(&m, t);
+    tp_menu_plan_solo(&m, t, &p);
+    tp_menu_committed(&m, &p, 1, 1, 0, t);
+    events(&m);
+    CHECK(!tp_menu_tick(&m, t + 1999 * MS, &next) && next == t + 2000 * MS, "the watchdog waits 2 s");
+    tp_menu_heartbeat(&m, t + 1500 * MS);
+    CHECK(!tp_menu_tick(&m, t + 3000 * MS, &next), "a heartbeat resets it");
+    CHECK(tp_menu_tick(&m, t + 3500 * MS, &next), "2 s without one: it fires");
+    CHECK(!tp_menu_gate(&m) && strstr(events(&m), "gate:0") != NULL, "the gate lifts");
+    tp_menu_plan_solo(&m, t + 3500 * MS, &p);
+    CHECK(p.touch && p.idx == -1, "the plane goes down");
+    tp_menu_committed(&m, &p, 1, 1, 0, t + 3501 * MS);
+    CHECK(!tp_menu_busy(&m), "pass-through again");
+
+    /* The socket closes while shown. */
+    tp_menu_pause(&m, 1, t + 4000 * MS);
+    tp_menu_frame(&m, 1, t + 4000 * MS);
+    tp_menu_show(&m, t + 4000 * MS);
+    tp_menu_plan_solo(&m, t + 4000 * MS, &p);
+    tp_menu_committed(&m, &p, 1, 1, 0, t + 4000 * MS);
+    events(&m);
+    tp_menu_lost(&m);
+    CHECK(!tp_menu_gate(&m) && strcmp(events(&m), "gate:0") == 0, "a loss lifts the gate");
+    tp_menu_plan_solo(&m, t + 4001 * MS, &p);
+    CHECK(p.touch && p.idx == -1, "and takes the plane down");
+    tp_menu_show(&m, t + 4002 * MS);
+    CHECK(!m.want_shown, "no show without an overlay");
+    CHECK(!tp_menu_tick(&m, t + 9000 * MS, &next), "no watchdog without an overlay");
+}
+
+static void test_modeset(void) {
+    tp_menu m;
+    tp_menu_plan p;
+    tp_menu_facts f = facts_plane();
+    start(&m, &f, 0);
+    tp_menu_frame(&m, 0, 0);
+    tp_menu_show(&m, 0);
+    game_commit(&m, 0, &p);
+    game_commit(&m, 16 * MS, &p);
+    events(&m);
+    tp_menu_plan_modeset(&m, &p);
+    CHECK(p.touch && p.idx == -1 && p.keep, "down before the game's mode set");
+    tp_menu_committed(&m, &p, 1, 1, 0, 20 * MS);
+    CHECK(strcmp(events(&m), "") == 0 && m.ready == 0, "its frame is kept, not released");
+    tp_menu_new_config(&m);
+    game_commit(&m, 40 * MS, &p);
+    CHECK(p.touch && p.idx == 0 && p.test_first, "up again after it, tested again");
+}
+
+static void test_path_c(void) {
+    tp_menu m;
+    tp_menu_facts f = facts_plane();
+    int64_t next;
+    f.menu_plane = 0;
+    start(&m, &f, 0);
+    CHECK(tp_menu_quad_idx(&m) == -1, "hidden: no quad");
+    tp_menu_frame(&m, 0, 0);
+    tp_menu_show(&m, 0);
+    CHECK(tp_menu_quad_idx(&m) == 0, "the ready frame is drawn");
+    tp_menu_quad_drawn(&m, 0);
+    CHECK(strcmp(events(&m), "shown") == 0, "shown at the first draw");
+    tp_menu_frame(&m, 1, 5 * MS);
+    tp_menu_quad_drawn(&m, tp_menu_quad_idx(&m));
+    CHECK(strcmp(events(&m), "release:0") == 0, "the old one back when a new one is drawn");
+    CHECK(tp_menu_quad_idx(&m) == 1, "redrawn each swap");
+    tp_menu_hide(&m, 10 * MS);
+    tp_menu_quad_drawn(&m, tp_menu_quad_idx(&m));
+    CHECK(strcmp(events(&m), "release:1 hidden") == 0, "hidden at the first swap without it");
+    /* No swap after a hide: settled 2 periods later. */
+    tp_menu_frame(&m, 2, 20 * MS);
+    tp_menu_show(&m, 20 * MS);
+    tp_menu_quad_drawn(&m, tp_menu_quad_idx(&m));
+    tp_menu_committed(&m, NULL, 1, 0, 1, 20 * MS); /* the game's flip after that swap */
+    tp_menu_hide(&m, 21 * MS);
+    events(&m);
+    tp_menu_tick(&m, 60 * MS, &next);
+    CHECK(strcmp(events(&m), "release:2 hidden") == 0, "settled without a swap");
+}
+
+static void test_linear_set_and_stale(void) {
+    tp_menu m;
+    tp_menu_facts f = facts_plane();
+    f.set0_linear = 0; /* Cluster0: Nano's AFBC set */
+    start(&m, &f, 0);
+    tp_menu_refused(&m);
+    tp_menu_refused(&m);
+    tp_menu_refused(&m);
+    tp_menu_pause(&m, 1, 0);
+    CHECK(m.path == TP_MP_D && strcmp(events(&m), "path path frozen linear gate:1") == 0, "(d) asks for the linear set");
+    tp_menu_frame(&m, 0, 0);
+    CHECK(strcmp(events(&m), "") == 0 && m.ready == 0, "set 0 still Nano's until the linear set is made");
+    tp_menu_set_made(&m, TP_MENU_LINEAR_SET, 3);
+    CHECK(m.active_first == TP_MENU_LINEAR_SET && strcmp(events(&m), "release:0 use:3") == 0,
+          "use the linear set; the AFBC frame goes back");
+    tp_menu_frame(&m, 1, 1 * MS);
+    CHECK(strcmp(events(&m), "release:1") == 0, "a frame drawn into the old set goes straight back");
+    tp_menu_frame(&m, 4, 1 * MS);
+    CHECK(m.ready == 4, "the linear set's frame is ready");
+}
+
+static void test_gate_needs_a_path(void) {
+    tp_menu m;
+    tp_menu_facts f = facts_plane();
+    f.menu_plane = 0;
+    f.primary_ok = 0;
+    f.legacy_solo = 0;
+    start(&m, &f, 0);
+    tp_menu_pause(&m, 1, 0);
+    CHECK(m.path == TP_MP_NONE && !tp_menu_gate(&m), "nothing can show over a paused game: it is never held");
+    CHECK(strcmp(events(&m), "path") == 0, "path none is reported");
+}
+
+static void test_inflight_settles(void) {
+    tp_menu m;
+    tp_menu_plan p;
+    tp_menu_facts f = facts_plane();
+    int64_t next;
+    start(&m, &f, 0);
+    tp_menu_frame(&m, 0, 0);
+    tp_menu_show(&m, 0);
+    game_commit(&m, 0, &p);
+    CHECK(m.inflight, "in flight");
+    tp_menu_tick(&m, 50 * MS, &next);
+    CHECK(m.inflight && next == 4 * 16666667LL, "not yet");
+    tp_menu_tick(&m, 67 * MS, &next);
+    CHECK(!m.inflight && strcmp(events(&m), "shown") == 0, "settled 4 periods after the game's last commit");
+}
+
+/* The game reinitialises its video while the menu shows (a game with the gate off). */
+static void test_display_gone(void) {
+    tp_menu m;
+    tp_menu_plan p;
+    tp_menu_facts f = facts_plane();
+    start(&m, &f, 0);
+    tp_menu_frame(&m, 0, 0);
+    tp_menu_show(&m, 0);
+    game_commit(&m, 0, &p);
+    game_commit(&m, 16 * MS, &p);
+    events(&m);
+    tp_menu_display_gone(&m);
+    CHECK(m.plane < 0 && m.buf[0] == TP_BUF_ABSENT && m.want_shown && strcmp(events(&m), "") == 0,
+          "everything of the old device is forgotten, the show kept");
+    tp_menu_frame(&m, 1, 20 * MS);
+    CHECK(m.ready < 0, "no frame into a set not made again");
+    tp_menu_set_made(&m, 0, 3);
+    tp_menu_frame(&m, 1, 30 * MS);
+    game_commit(&m, 40 * MS, &p);
+    CHECK(p.touch && p.idx == 1 && p.test_first, "the new set goes up, tested");
+    game_commit(&m, 56 * MS, &p);
+    CHECK(strcmp(events(&m), "shown") == 0, "shown again for the new device");
+}
+
+int main(void) {
+    test_proto();
+    test_planes();
+    test_in_formats();
+    test_pick_path();
+    test_hidden_and_path_a();
+    test_demotion();
+    test_solo_and_gate();
+    test_path_d_put_back();
+    test_watchdog_and_loss();
+    test_modeset();
+    test_path_c();
+    test_linear_set_and_stale();
+    test_gate_needs_a_path();
+    test_inflight_settles();
+    test_display_gone();
+    printf("%d tests, %d failed\n", s_tests, s_failed);
+    return s_failed ? 1 : 0;
+}

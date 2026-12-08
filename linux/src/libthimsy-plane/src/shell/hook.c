@@ -1,10 +1,14 @@
 /* SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Thimsy OS contributors
  *
- * The hook's state, its start, and its thread (docs/linux/global-shaders.md 3.1, 3.5, 6.2): the
- * thread watches the store's files with inotify and publishes the shader settings, compiles a
- * bundle in the compile context when the frame path asks for one, re-shades the last frame while
- * the game is not flipping, and frees the shader's resources 10 s after it went off.
+ * The hook's state, its start, and its thread (docs/linux/global-shaders.md 3.1, 3.5, 6.2;
+ * overlay.md 2A.2 to 2A.6): the thread watches the store's files with inotify and publishes the
+ * shader settings, compiles a bundle in the compile context when the frame path asks for one,
+ * re-shades the last frame while the game is not flipping, and frees the shader's resources 10 s
+ * after it went off. For the menu plane it connects to overlay.sock once the game has attached
+ * (retrying once a second while the overlay is absent), reads the overlay's lines, makes the
+ * menu's solo commits and runs the heartbeat watchdog. While the menu is hidden and the overlay
+ * connected it sleeps in poll() with no timeout of its own.
  */
 #define _GNU_SOURCE
 
@@ -29,6 +33,7 @@ tp_hook tp_g = {
     .dpy = EGL_NO_DISPLAY,
     .drm_fd = -1,
     .wake_fd = -1,
+    .mk = {.caps_atomic = -1, .caps_universal = -1, .crtc_index = -1},
 };
 
 static pthread_once_t s_start_once = PTHREAD_ONCE_INIT;
@@ -147,12 +152,22 @@ static int drain_events(int ifd, const watches* w) {
     return matters;
 }
 
+/* Shortens timeout_ms so poll() returns by at (monotonic ns); at 0 means nothing is due. */
+static void wake_by(int* timeout_ms, int64_t at, int64_t now) {
+    int64_t ms;
+    if (at == 0) return;
+    ms = at <= now ? 0 : (at - now + 999999) / 1000000;
+    if (ms > 60000) ms = 60000;
+    if (*timeout_ms < 0 || ms < *timeout_ms) *timeout_ms = (int)ms;
+}
+
 static void* thread_main(void* arg) {
     const char* persist_file;
     const char* run_dir;
     const char* slash;
     int ifd;
     int pending_reshade = 0; /* settings not yet on screen that a re-shade may still have to show */
+    int64_t menu_next = 0;   /* when the menu's watchdog or solo commit is next due; 0: never */
     watches w;
     (void)arg;
     ts_store_roots(NULL, &persist_file, &run_dir);
@@ -166,14 +181,21 @@ static void* thread_main(void* arg) {
         w.shader = add_watch_dir(ifd, TS_SHADER_DIR, 0);
     }
     for (;;) {
-        struct pollfd pfd[2];
-        int timeout_ms, n;
+        struct pollfd pfd[3];
+        int timeout_ms, n, npfd = 2, ofd;
         int64_t now;
         char want[sizeof(tp_g.wanted_dir)];
         pfd[0].fd = ifd;
         pfd[0].events = POLLIN;
         pfd[1].fd = tp_g.wake_fd;
         pfd[1].events = POLLIN;
+        ofd = tp_overlay_fd();
+        if (ofd >= 0) {
+            pfd[2].fd = ofd;
+            pfd[2].events = POLLIN;
+            pfd[2].revents = 0;
+            npfd = 3;
+        }
         /* Tick at the menu's cap while a re-shade or a free may be due. Otherwise sleep until a
          * file the runner reads changes or the frame path asks for a compile; with no inotify
          * (or GammaShader/ not made yet), once a second. */
@@ -181,7 +203,12 @@ static void* thread_main(void* arg) {
             timeout_ms = (int)(tp_g.shade.reshade_interval_ns / 1000000);
         else
             timeout_ms = (ifd >= 0 && w.shader >= 0) ? -1 : 1000;
-        n = poll(pfd, 2, timeout_ms);
+        /* The menu: its watchdog and solo commits, and the overlay's connect once the game has
+         * attached. Hidden and connected, neither sets a timeout. */
+        now = tp_now_ns();
+        wake_by(&timeout_ms, menu_next, now);
+        if (tp_g.attached && ofd < 0 && !tp_menu_live()) wake_by(&timeout_ms, tp_overlay_next_try(), now);
+        n = poll(pfd, (nfds_t)npfd, timeout_ms);
         if (n < 0 && errno != EINTR) break;
         if (n > 0 && (pfd[0].revents & POLLIN) && drain_events(ifd, &w)) load_settings(persist_file, run_dir);
         if (ifd >= 0 && w.shader < 0) { /* GammaShader/ may be made after the game starts */
@@ -193,6 +220,10 @@ static void* thread_main(void* arg) {
             if (read(tp_g.wake_fd, &v, sizeof(v)) < 0) {
             }
         }
+        now = tp_now_ns();
+        if (npfd == 3 && n > 0 && (pfd[2].revents & (POLLIN | POLLHUP | POLLERR))) tp_overlay_read(now);
+        /* A new connection only once the menu is down, so a set is never replaced on screen. */
+        if (tp_g.attached && tp_overlay_fd() < 0 && !tp_menu_live()) tp_overlay_try_connect(now);
 
         /* A compile the frame path asked for. */
         pthread_mutex_lock(&tp_g.lock);
@@ -210,31 +241,38 @@ static void* thread_main(void* arg) {
             gen = tp_g.settings_gen;
             pthread_mutex_unlock(&tp_g.settings_lock);
             tp_shade_note_settings(&tp_g.shade, now, on);
-            if (tp_shade_should_reshade(&tp_g.shade, now, gen, on) && tp_g.last_game_fb != 0 && tp_g.have_setcrtc &&
-                tp_real.drmModeSetCrtc != NULL) {
+            if (tp_shade_should_reshade(&tp_g.shade, now, gen, on) && tp_g.last_game_fb != 0 &&
+                ((tp_g.have_setcrtc && tp_real.drmModeSetCrtc != NULL) || tp_menu_can_solo_primary())) {
                 /* The game is paused or stalled: show the new settings on its last frame with a
                  * blocking, event-free commit, so the game gets no event it did not ask for (3.5).
-                 * Until phase O2 brings the atomic solo commit, that commit is the game's own mode
-                 * set repeated, which the KMS helpers apply as a plane update when the mode is the
-                 * same (guess; SH-8 checks there is no blank). */
+                 * O2's atomic solo commit of the primary where the atomic cap is set (the menu
+                 * plane, if up, stays as it is; under path (d) the frame becomes Nano's frozen
+                 * picture instead, since Nano's frame covers the primary); else the game's own
+                 * mode set repeated, which the KMS helpers apply as a plane update when the mode is
+                 * the same (guess; SH-8 checks there is no blank). */
                 uint32_t fb = 0;
                 tp_g.shade.last_reshade_ns = now;
                 if (tp_shade_refresh_locked()) fb = tp_shade_s1_locked(tp_g.drm_fd, tp_g.last_game_fb, 0);
                 if (fb == 0) fb = tp_g.last_game_fb; /* off now: the game's own frame goes back */
-                if (tp_real.drmModeSetCrtc(tp_g.drm_fd, tp_g.crtc_id, fb, 0, 0, tp_g.setcrtc_conn,
-                                           tp_g.setcrtc_conn_count, &tp_g.setcrtc_mode) == 0) {
+                if (tp_menu_reshade_locked(fb) ||
+                    (tp_g.have_setcrtc && tp_real.drmModeSetCrtc != NULL &&
+                     tp_real.drmModeSetCrtc(tp_g.drm_fd, tp_g.crtc_id, fb, 0, 0, tp_g.setcrtc_conn,
+                                            tp_g.setcrtc_conn_count, &tp_g.setcrtc_mode) == 0)) {
                     tp_g.shade.ring_on_screen = fb != tp_g.last_game_fb;
                     tp_g.shade.settings_shown = gen;
+                    tp_g.last_shown_fb = fb;
                 }
             }
             if (tp_shade_should_free(&tp_g.shade, now)) tp_shade_free_locked();
-            /* Only what the re-shade above could act on: an atomic game (no SetCrtc kept) waits for
-             * O2's solo commit, and ticking for it would wake the thread for nothing. */
+            /* Only what the re-shade above could act on: a game with neither a kept SetCrtc nor an
+             * atomic cap waits, and ticking for it would wake the thread for nothing. */
             pending_reshade = tp_g.shade.path == TP_PATH_S1 && tp_g.shade.last_flip_ns != 0 &&
                               tp_g.shade.settings_shown != gen && (on || tp_g.shade.ring_on_screen) &&
-                              tp_g.last_game_fb != 0 && tp_g.have_setcrtc;
+                              tp_g.last_game_fb != 0 && (tp_g.have_setcrtc || tp_menu_can_solo_primary());
         }
+        menu_next = tp_menu_thread_locked(tp_now_ns());
         pthread_mutex_unlock(&tp_g.lock);
+        tp_menu_thread_unlocked(); /* path (b)'s vblank, without the lock */
     }
     if (ifd >= 0) close(ifd);
     return NULL;
@@ -259,6 +297,7 @@ static void start(void) {
     tp_real_resolve();
     tp_fbtable_init(&tp_g.fbs);
     tp_shade_init(&tp_g.shade, mali_g31());
+    tp_menu_init(&tp_g.menu);
     tp_g.panel_rotation = tp_panel_rotation(getenv("THIMSY_PANEL_ROTATION"));
     pthread_atfork(NULL, NULL, atfork_child);
     /* The first frame already knows the settings. */
