@@ -1382,7 +1382,16 @@ Multi-Disc (.m3u)** (on by default) hides the disc files the playlist names.
   more discs asks which disc to start, in every theme, with the disc played
   last selected, so A goes straight on. A playlist that names one disc, or
   none, starts as before. Quick Resume and the Recently Played
-  text list start the game without asking.
+  text list start the game without asking. The list looks like the theme's
+  own lists (XMB, DSi, Minima, ES-DE), has rows a fingertip tall and apart:
+  a tap starts that disc, a drag scrolls the list.
+- **Resume points:** RetroArch's auto save state (the resume point, when
+  Auto Load State is on) remembers the disc it was made on. If you pick
+  another disc, that disc starts fresh and the old resume point is kept
+  beside it as `<name>.nano-disc<N>.state.auto` (never deleted, hidden from
+  the game list); picking its disc again puts it back and resumes it. One
+  resume point is kept for each disc. Memory card saves are not touched.
+  Quick Resume and Recently Played keep resuming what is there.
 - **RetroArch** (a core that opens `.m3u`, such as Beetle PSX HW, PCSX
   ReARMed or Beetle Saturn) still gets the `.m3u`, so the game can change
   disc. Nano writes RetroArch's disc index file beside it before the launch
