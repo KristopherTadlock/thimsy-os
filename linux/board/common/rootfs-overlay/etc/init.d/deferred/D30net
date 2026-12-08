@@ -4,16 +4,35 @@
 #
 # persist.thimsy.wifi.enabled=1 starts wpa_supplicant on the first wlan
 # interface, with its control socket in /run/wpa_supplicant for Nano
-# (wpa_ctrl), and BusyBox udhcpc in the foreground of a background job,
-# retrying every second: "udhcpc -b" returns before an address exists and
-# then waits much longer between tries (FlipBase's finding). Nano turns
-# Wi-Fi on and off later through its own system actions.
+# (wpa_ctrl), and "wpa_cli -a" with the action script
+# /usr/share/thimsy/net/wpa-action (NET-WIFI): at each connection it applies
+# the network's settings from the Internet Connection wizard (a static
+# address, manual DNS, the proxy, the MTU) or starts BusyBox udhcpc for it,
+# in the foreground of a background job, retrying every second: "udhcpc -b"
+# returns before an address exists and then waits much longer between tries
+# (FlipBase's finding). Without wpa_cli, udhcpc starts at once, as before.
+# Nano turns Wi-Fi on and off later through its own system actions.
+#
+# Airplane mode at boot (NET-WIFI, CU-NET-WIFI-7): while persist.thimsy.airplane
+# is 1 and Nano did not apply it (no persist.thimsy.airplane.wifi memory, as
+# when the key was set without the Radios seam), Wi-Fi stays off at boot and
+# airplane mode is applied the seam's way: the switch to 0, the memory to 1, so
+# turning airplane mode off gives Wi-Fi back, as on Android. With the memory
+# set, the switch is the user's own choice made in airplane mode and is
+# followed. Only the boot's start is guarded (before rcD's deferred-done):
+# Nano's switch and the session's wake always do what they ask.
 . "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"
+
+thimsy_tool WPA_CLI wpa_cli
 
 TAG=D30net
 CONF=$THIMSY_CONFIG/wpa_supplicant.conf
 WPA_PID=$R/run/wpa_supplicant.pid
+WPACLI_PID=$R/run/wpa_cli.pid
 DHCP_PID=$R/run/udhcpc.pid
+NET_RUN=$R/run/thimsy/net
+ACTION=$R/usr/share/thimsy/net/wpa-action
+DHCP_SCRIPT=$R/usr/share/thimsy/net/udhcpc.script
 
 wifi_iface() {
 	IFACE=
@@ -51,6 +70,34 @@ stop_pidfile() {
 	rm -f "$1"
 }
 
+# True when airplane mode keeps Wi-Fi off at this boot (see the header).
+airplane_keeps_wifi_off() {
+	[ -e "$R/run/thimsy/boot/deferred-done" ] && return 1
+	thimsy_persist persist.thimsy.airplane 0
+	[ "$PERSIST_OUT" = 1 ] || return 1
+	thimsy_persist persist.thimsy.airplane.wifi ''
+	[ -z "$PERSIST_OUT" ] || return 1
+	# The switch first: cut off between the two, Wi-Fi stays off.
+	"$PROP" set persist.thimsy.wifi.enabled 0 > /dev/null 2>&1 ||
+		thimsy_log $TAG "could not turn the Wi-Fi switch off"
+	"$PROP" set persist.thimsy.airplane.wifi 1 > /dev/null 2>&1 ||
+		thimsy_log $TAG "could not keep Wi-Fi for after airplane mode"
+	return 0
+}
+
+# The interface's MTU before any network's own, for wpa-action to go back to.
+save_default_mtu() {
+	[ -e "$NET_RUN/mtu.$IFACE" ] && return 0
+	m=
+	if [ -r "$R/sys/class/net/$IFACE/mtu" ]; then
+		read -r m < "$R/sys/class/net/$IFACE/mtu" || :
+	fi
+	case $m in
+	'' | *[!0-9]*) return 0 ;;
+	esac
+	printf '%s\n' "$m" > "$NET_RUN/mtu.$IFACE"
+}
+
 case ${1:-start} in
 start)
 	"$IP" link set lo up 2>/dev/null || thimsy_log $TAG "loopback not set up"
@@ -59,21 +106,35 @@ start)
 	fi
 	thimsy_persist persist.thimsy.wifi.enabled 0
 	[ "$PERSIST_OUT" = 1 ] || exit 0
+	if airplane_keeps_wifi_off; then
+		thimsy_log $TAG "airplane mode: Wi-Fi left off"
+		exit 0
+	fi
 	if ! wifi_iface; then
 		thimsy_log $TAG "Wi-Fi is on but there is no wlan interface"
 		exit 0
 	fi
 	seed_conf
+	mkdir -p "$NET_RUN"
+	save_default_mtu
 	"$WPA" -B -i "$IFACE" -c "$CONF" -P "$WPA_PID" > /dev/null 2>&1 || {
 		thimsy_warn $TAG "wpa_supplicant failed on $IFACE"
 		exit 1
 	}
-	"$UDHCPC" -i "$IFACE" -f -S -T 1 -A 2 -p "$DHCP_PID" > /dev/null 2>&1 &
-	thimsy_log $TAG "Wi-Fi on $IFACE"
+	if "$WPA_CLI" -B -i "$IFACE" -p "$R/run/wpa_supplicant" -a "$ACTION" \
+		-P "$WPACLI_PID" > /dev/null 2>&1; then
+		thimsy_log $TAG "Wi-Fi on $IFACE"
+	else
+		thimsy_warn $TAG "wpa_cli failed on $IFACE; DHCP without the network settings"
+		"$UDHCPC" -i "$IFACE" -f -S -T 1 -A 2 -O mtu -p "$DHCP_PID" \
+			-s "$DHCP_SCRIPT" > /dev/null 2>&1 &
+	fi
 	;;
 stop)
+	stop_pidfile "$WPACLI_PID"
 	stop_pidfile "$DHCP_PID"
 	stop_pidfile "$WPA_PID"
+	rm -f "$NET_RUN/active"
 	;;
 *)
 	echo "usage: $0 start|stop" >&2

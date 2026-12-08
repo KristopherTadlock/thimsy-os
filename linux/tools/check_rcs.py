@@ -5,7 +5,7 @@
     check_rcs.py [--linux DIR] [--sh "CMD ..."] [--no-git]
 
 Checks, for every script under linux/board/*/rootfs-overlay (the rc, S and
-D scripts, the library, the family hooks and the SSH helpers) and the
+D scripts, the library, the family hooks, the SSH and network helpers) and the
 post-build runners:
 
   * it parses: ``sh -n`` with every POSIX shell found (BusyBox sh, dash,
@@ -43,8 +43,9 @@ INITD = OVERLAY + "/etc/init.d"
 LIB = OVERLAY + "/usr/share/thimsy/init/lib.sh"
 CONF = OVERLAY + "/etc/thimsy/init.conf"
 INITTAB = OVERLAY + "/etc/inittab"
-# Programs the scripts run, in the overlay (D50ssh's).
-HELPERS = [OVERLAY + "/usr/libexec/thimsy/ssh-gate", OVERLAY + "/usr/sbin/thimsy-ssh-passwd"]
+# Programs the scripts run, in the overlay (D50ssh's; D30net's wpa_cli and udhcpc scripts, NET-WIFI).
+HELPERS = [OVERLAY + "/usr/libexec/thimsy/ssh-gate", OVERLAY + "/usr/sbin/thimsy-ssh-passwd",
+           OVERLAY + "/usr/share/thimsy/net/wpa-action", OVERLAY + "/usr/share/thimsy/net/udhcpc.script"]
 
 # E.5's order, refined in docs/init.md (D05family added; S04board and D62fwcheck,
 # docs/linux/DEVICE-CATALOG.md 6.2 and 7).

@@ -3,8 +3,9 @@
 # read-only root, and the serial getty of dev images.
 # SPDX-License-Identifier: MIT
 #
-# - the init scripts and D50ssh's helpers (ssh-gate, thimsy-ssh-passwd)
-#   executable (a checkout that lost its modes still works);
+# - the init scripts, D50ssh's helpers (ssh-gate, thimsy-ssh-passwd) and
+#   D30net's (wpa-action, udhcpc.script; NET-WIFI) executable (a checkout
+#   that lost its modes still works);
 # - mount points: /storage (the data partition, S00base);
 # - /etc/localtime -> /storage/.config/thimsy/localtime (Nano rewrites the
 #   target; plan 5.2, "Time");
@@ -35,7 +36,7 @@ cfg() {
 for f in "$target"/etc/init.d/rcS "$target"/etc/init.d/rcK "$target"/etc/init.d/rcD \
 	"$target"/etc/init.d/S[0-9][0-9]* "$target"/etc/init.d/deferred/D[0-9][0-9]* \
 	"$target"/usr/share/thimsy/family/*/hook \
-	"$target"/usr/libexec/thimsy/ssh-gate "$target"/usr/sbin/thimsy-ssh-passwd; do
+	"$target"/usr/libexec/thimsy/ssh-gate "$target"/usr/sbin/thimsy-ssh-passwd 	"$target"/usr/share/thimsy/net/wpa-action "$target"/usr/share/thimsy/net/udhcpc.script; do
 	[ -f "$f" ] && chmod 0755 "$f"
 done
 for f in "$target"/usr/share/thimsy/init/lib.sh "$target"/etc/thimsy/init.conf; do

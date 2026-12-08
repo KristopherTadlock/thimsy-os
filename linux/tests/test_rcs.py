@@ -1474,10 +1474,12 @@ class TestSshStatic(unittest.TestCase):
             self.assertIn(opt, bb.splitlines())
 
     def test_helpers_checked_and_made_executable(self) -> None:
+        # D30net's network helpers (NET-WIFI) are checked and made executable the same way.
+        net = ("usr/share/thimsy/net/wpa-action", "usr/share/thimsy/net/udhcpc.script")
         self.assertEqual(sorted(check_rcs.HELPERS),
-                         sorted("board/common/rootfs-overlay/" + r for r in (GATE_REL, PASSWD_REL)))
+                         sorted("board/common/rootfs-overlay/" + r for r in (GATE_REL, PASSWD_REL) + net))
         perms = (LINUX / "board/common/post-build.d/30-permissions.sh").read_text(encoding="utf-8")
-        for r in (GATE_REL, PASSWD_REL):
+        for r in (GATE_REL, PASSWD_REL) + net:
             self.assertIn('"$target"/' + r, perms)
         self.assertIn("tcpsvd", check_rcs.FORBIDDEN_SYNC)
         self.assertIn("TCPSVD", check_rcs.FORBIDDEN_SYNC_VARS)
