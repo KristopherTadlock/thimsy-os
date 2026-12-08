@@ -18,10 +18,12 @@ LIBTHIMSY_SHADE_VERSION = $(or $(THIMSY_GIT_SHA),dev)
 LIBTHIMSY_SHADE_SITE = $(BR2_EXTERNAL_THIMSY_PATH)/src/libthimsy-shade
 LIBTHIMSY_SHADE_SITE_METHOD = local
 # nano/shade's files (the shared model GlobalShaderModel.h with
-# GlobalShaderParams.inc, and the pixel-grid detector PixelGrid.h and .c) are
-# dual-licensed Apache-2.0 OR MIT, so the MIT runner may compile them (I5);
+# GlobalShaderParams.inc, the pixel-grid detector PixelGrid.h and .c, the bundle
+# reader ShadeBundle.h, the chain planner ShadeChainPlan.h and the GL runner
+# gl/ShadeGlRunner.c) are dual-licensed Apache-2.0 OR MIT, so the MIT runner may
+# compile them (I5);
 # nano/LICENSE (the Apache-2.0 text) comes with them for legal-info.
-LIBTHIMSY_SHADE_LICENSE = MIT, Apache-2.0 or MIT (nano/shade: the shared model and the pixel-grid detector)
+LIBTHIMSY_SHADE_LICENSE = MIT, Apache-2.0 or MIT (nano/shade: the shared model, the pixel-grid detector, the bundle reader, the chain planner and the GL runner)
 LIBTHIMSY_SHADE_LICENSE_FILES = LICENSE nano-shared/LICENSE
 LIBTHIMSY_SHADE_INSTALL_STAGING = YES
 LIBTHIMSY_SHADE_INSTALL_TARGET = NO
@@ -63,9 +65,10 @@ define LIBTHIMSY_SHADE_BUILD_CMDS
 	$(TARGET_MAKE_ENV) $(MAKE) -C $(@D) $(LIBTHIMSY_SHADE_MAKE_OPTS) all
 endef
 
-# The headers go into thimsy/, with nano/shade's beside them: shade_core.h and
-# shade_grid.h include "GlobalShaderModel.h" and "PixelGrid.h" by their names.
-LIBTHIMSY_SHADE_NANO_HEADERS = GlobalShaderModel.h GlobalShaderParams.inc PixelGrid.h
+# The headers go into thimsy/, with nano/shade's beside them: shade_core.h
+# includes "GlobalShaderModel.h", "ShadeBundle.h" and "ShadeChainPlan.h", and
+# shade_grid.h "PixelGrid.h", by their names (SHADE-CHAIN added the two).
+LIBTHIMSY_SHADE_NANO_HEADERS = GlobalShaderModel.h GlobalShaderParams.inc PixelGrid.h ShadeBundle.h ShadeChainPlan.h
 define LIBTHIMSY_SHADE_INSTALL_STAGING_CMDS
 	$(INSTALL) -D -m 0644 $(@D)/build/rel/libthimsy-shade.a $(STAGING_DIR)/usr/lib/libthimsy-shade.a
 	$(INSTALL) -d -m 0755 $(STAGING_DIR)/usr/include/thimsy

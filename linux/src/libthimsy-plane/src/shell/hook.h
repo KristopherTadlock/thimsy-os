@@ -66,8 +66,9 @@ void* tp_interposer_for(const char* name);
 
 #define TP_RING 3
 #define TP_GBM_MAX 4
-/* FB_ID, rotation and the eight SRC and CRTC properties of a request (SHADE-CHAIN: 7.2's rectangle). */
-#define TP_REQ_MAX 16
+/* A request's FB_ID and rotation, and the primary plane's eight SRC and CRTC properties (SHADE-CHAIN:
+ * 7.2's rectangle, recorded for primary planes only): ten for the primary, room for other planes. */
+#define TP_REQ_MAX 24
 
 typedef struct {
     struct gbm_bo* bo;     /* NULL for a dumb buffer */
@@ -165,8 +166,10 @@ typedef struct {
     uint64_t plane_rect[8];
     unsigned plane_rect_mask;
     /* What the shader pass wants on the plane instead (shade_pass.c): rect_rewrite while the scanout
-     * buffer it returned needs the rectangle rect_out; rect_on_plane while the plane holds it, so a
-     * pass-through commit puts the game's own back. */
+     * buffer it returned needs the rectangle rect_out; rect_on_plane while the plane holds it, so the
+     * next commit of a frame at the game's size (pass-through, a built-in type, the test overlay, a
+     * refused shaded commit's fallback) puts the game's own back. Set from what each successful
+     * commit carried (interpose.c). */
     int rect_rewrite;
     uint64_t rect_out[8];
     int rect_on_plane;
@@ -275,9 +278,14 @@ void tp_shade_drop_import_locked(const tp_fb* fb);
 void tp_shade_note_rect_locked(uint32_t plane, int i, uint32_t prop_id, uint64_t value);
 
 /* tp_g.lock held: adds to req the rectangle the shaded buffer needs (rect_out, when rect_rewrite) or,
- * with own 1, the game's own rectangle (a pass-through after a rewrite). Returns 0 when a property id
- * is unknown or the add failed: the caller then commits without it. */
+ * with own 1, the game's own rectangle (any frame drawn at the game's size after a rewrite). Returns
+ * 0 when a property id is unknown or the add failed: interpose.c then does not show a buffer that
+ * needs rect_out, and commits a frame that needs the game's own as the game sent it. */
 int tp_shade_rect_add_locked(drmModeAtomicReqPtr req, uint32_t plane, int own);
+
+/* tp_g.lock held: the display mode may have changed (an atomic commit that allowed a mode set, or a
+ * set-CRTC with a new mode). The mode behind the game's plane is read again at the next frame. */
+void tp_shade_mode_changed_locked(void);
 
 /* The watch thread compiles bundle dir in the compile context and publishes it as pending. */
 void tp_shade_compile_on_thread(const char* dir);

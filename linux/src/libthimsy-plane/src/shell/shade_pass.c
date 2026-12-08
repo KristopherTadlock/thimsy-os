@@ -90,6 +90,7 @@ static scp_geometry s_geom_committed;
 static uint32_t s_mode_plane;
 static uint64_t s_mode_rect[4];
 static int s_mode_w, s_mode_h;
+static int64_t s_mode_retry_ns; /* a failed read is tried again from here */
 static int s_rotated_rect_logged;
 static const char* s_cache_root;
 
@@ -750,14 +751,21 @@ int tp_shade_rect_add_locked(drmModeAtomicReqPtr req, uint32_t plane, int own) {
     return 1;
 }
 
-/* The mode behind the game's plane: its CRTC's, read only when the plane or its rectangle changes. */
+/* The mode behind the game's plane: its CRTC's, read only when the plane, its rectangle or the mode
+ * changes. Kept only when a mode was read: a plane with no CRTC yet (a game's first commit, which
+ * sets its own mode) or a failed read is tried again at a later frame, at most every 50 ms, and
+ * gives 0x0 until then (composition then shades the frame whole; surface needs no mode). */
 static void plane_mode(int fd, uint32_t plane, int* w, int* h) {
     const uint64_t* r = &tp_g.plane_rect[4];
     if (plane != s_mode_plane || memcmp(r, s_mode_rect, sizeof(s_mode_rect)) != 0) {
-        drmModePlanePtr pl = drmModeGetPlane(fd, plane);
-        s_mode_plane = plane;
-        memcpy(s_mode_rect, r, sizeof(s_mode_rect));
+        const int64_t now = tp_now_ns();
+        drmModePlanePtr pl;
         s_mode_w = s_mode_h = 0;
+        if (now < s_mode_retry_ns) {
+            *w = *h = 0;
+            return;
+        }
+        pl = drmModeGetPlane(fd, plane);
         if (pl) {
             drmModeCrtcPtr crtc = pl->crtc_id ? drmModeGetCrtc(fd, pl->crtc_id) : NULL;
             if (crtc) {
@@ -769,9 +777,23 @@ static void plane_mode(int fd, uint32_t plane, int* w, int* h) {
             }
             drmModeFreePlane(pl);
         }
+        if (s_mode_w > 0 && s_mode_h > 0) {
+            s_mode_plane = plane;
+            memcpy(s_mode_rect, r, sizeof(s_mode_rect));
+            s_mode_retry_ns = 0;
+        } else {
+            s_mode_plane = 0;
+            s_mode_w = s_mode_h = 0;
+            s_mode_retry_ns = now + 50000000LL;
+        }
     }
     *w = s_mode_w;
     *h = s_mode_h;
+}
+
+void tp_shade_mode_changed_locked(void) {
+    s_mode_plane = 0;
+    s_mode_retry_ns = 0;
 }
 
 /* What a custom preset draws for the game's plane (7.2), with the effective target: 1 with *g set
@@ -782,6 +804,7 @@ static void plane_mode(int fd, uint32_t plane, int* w, int* h) {
 static int plan_geometry_locked(int fd, const tp_fb* fb, int advance, scp_geometry* g) {
     scp_rect src, dst;
     int mode_w = 0, mode_h = 0;
+    gs_target_choice target;
     /* A re-shade (the game paused) keeps what the plane holds: the hook's re-shade commit changes only
      * the framebuffer, so a new target or type shows from the game's next frame (as the pixel grid's
      * locks do, 7.3.2). */
@@ -801,8 +824,10 @@ static int plan_geometry_locked(int fd, const tp_fb* fb, int advance, scp_geomet
     dst.w = (int)tp_g.plane_rect[6];
     dst.h = (int)tp_g.plane_rect[7];
     plane_mode(fd, tp_g.plane_rect_plane, &mode_w, &mode_h);
-    if (!scp_geometry_plan(ts_target_effective(&tp_g.settings).target, (int)fb->width, (int)fb->height, &src, &dst, mode_w,
-                           mode_h, g) || g->whole)
+    target = ts_target_effective(&tp_g.settings).target;
+    /* Composition's canvas is the mode: until it is known, the frame is shaded whole, as before. */
+    if (target == GS_TARGET_COMPOSITION && (mode_w <= 0 || mode_h <= 0)) return 0;
+    if (!scp_geometry_plan(target, (int)fb->width, (int)fb->height, &src, &dst, mode_w, mode_h, g) || g->whole)
         return 0;
     if (dst.x < 0 || dst.y < 0 || dst.x + dst.w > g->mode_w || dst.y + dst.h > g->mode_h) return 0; /* off screen */
     if (tp_g.plane_rotation != 0) {
@@ -1472,6 +1497,7 @@ void tp_shade_teardown_locked(const char* why) {
     tp_g.plane_rect_mask = 0;
     tp_g.rect_on_plane = 0;
     s_mode_plane = 0;
+    s_mode_retry_ns = 0;
     /* S2's chain and grid were built in a game context that is going too: their names mean nothing
      * now. */
     ts_chain_forget(tp_g.s2_chain);
