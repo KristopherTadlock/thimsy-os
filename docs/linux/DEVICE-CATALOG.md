@@ -75,7 +75,9 @@ library), OA-56.
   Tests: `linux/tests/thimsy_import/test_firmware.py`.
 - `generated/<family>/catalog.json` lists the family's products (id, DTB,
   images, model, model source). Device descriptors are
-  `board/<family>/devices/<id>.json` (`schema/device.schema.json`; `status`
+  `board/<family>/devices/<id>.json` (`schema/device.schema.json` with its
+  block files in `schema/device.d/`, CU-REG-BUILD-5; `catalog.py check`
+  holds each imported device's file to it; `status`
   is `imported|built|boots|works|certified`). Only the RG ARC-D and RG ARC-S
   have one. The ARC-D has Wi-Fi and Bluetooth (an RTL8821CS, a guess from
   Anbernic's specification); the ARC-S has neither.

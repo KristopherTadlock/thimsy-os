@@ -135,7 +135,7 @@ Nano's own Reboot and Power Off (the last step of its shutdown, `Power::powerAct
    pack `GALLIUM_DRIVER=softpipe`) is added to Nano's environment, and so to every game Nano starts.
    Entries whose name is not a shell variable name or whose value is not a string are left out and
    logged; no file, or a bad one, means no GPU environment. Nano's environment also gets
-   `ALSA_CARD`: the card `/etc/asound.conf`'s `default` (plug over a dmix) and its control use, so
+   `ALSA_CARD`: the card `/etc/alsa/conf.d/10-thimsy-default.conf`'s `default` (plug over a dmix) and its control use (`/etc/asound.conf` until CU-REG-BUILD), so
    Nano's streams and its games' share the card. It is chosen at each Nano start (Sound card, below).
 2. Makes `/` a shared mount (so drives mounted later reach Nano's namespace), stops a Nano left over
    by an earlier session (`/run/thimsy/nano.pid`), makes the private staging point for ext2/3/4

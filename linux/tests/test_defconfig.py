@@ -650,14 +650,31 @@ class Scratch(unittest.TestCase):
         self.assertNotIn("errors=0\n", out)
 
     def test_feature_cannot_break_the_release_policy(self):
-        self.feature("adbd", "BR2_PACKAGE_ANDROID_TOOLS_ADBD=y\n")
+        self.feature("console", "BR2_TARGET_GENERIC_GETTY=y\n")
+        self.build()
+        code, _, err = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn("a serial getty is enabled", err)
+        self.feature("console", "# tiers: dev\nBR2_TARGET_GENERIC_GETTY=y\n")
+        self.build()
+        self.assertEqual(self.check()[0], 0)
+
+    def test_adbd_only_from_the_usb_debugging_fragment(self):
+        # OA-83: USB Debugging puts adbd in every image, off by default (MTP-B's adbd.fragment);
+        # I37 still refuses adbd from anywhere else, and adb itself, in a release.
+        self.feature("tools", "BR2_PACKAGE_ANDROID_TOOLS_ADBD=y\n")
         self.build()
         code, _, err = self.check()
         self.assertEqual(code, 1)
         self.assertIn("adbd is enabled", err)
-        self.feature("adbd", "# tiers: dev\nBR2_PACKAGE_ANDROID_TOOLS_ADBD=y\n")
+        (self.dir / "configs/fragments/features/tools.fragment").unlink()
+        self.feature("adbd", "BR2_PACKAGE_ANDROID_TOOLS_ADBD=y\n")
         self.build()
         self.assertEqual(self.check()[0], 0)
+        self.feature("adbd", "BR2_PACKAGE_ANDROID_TOOLS_ADBD=y\nBR2_PACKAGE_ANDROID_TOOLS_ADB=y\n")
+        self.build()
+        code, _, err = self.check()
+        self.assertIn("adb is enabled", err)
 
     def test_bluetooth_pack_packages_stay_out_of_features(self):
         self.feature("audio", "BR2_PACKAGE_BLUEZ_ALSA=y\nBR2_PACKAGE_DBUS=y\n")

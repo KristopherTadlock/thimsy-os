@@ -25,7 +25,7 @@ So today a game's video snap (usually H.264 in mp4, at most 640x480) and most th
 
 ## The parts
 
-### Kernel: `linux/board/rk3566/linux.fragment`
+### Kernel: `linux/board/rk3566/linux.d/00-base.fragment`
 
 `CONFIG_VIDEO_HANTRO=y` and `CONFIG_VIDEO_HANTRO_ROCKCHIP=y` (ROCKNIX has Hantro as a module, and the image loads only the modules `device.json` names), `CONFIG_VIDEO_ROCKCHIP_VDEC=y` (binds once the kernel knows the VDPU346), the media core they need (`MEDIA_SUPPORT`, `MEDIA_PLATFORM_SUPPORT`, `MEDIA_CONTROLLER`, `VIDEO_DEV`, `V4L_MEM2MEM_DRIVERS`), `ROCKCHIP_IOMMU`, and the DMA-BUF system heap. There is no request-API option to set: `MEDIA_CONTROLLER_REQUEST_API` left Kconfig in 2021, and the request code is part of the media core. `kernel-critical.conf` holds the decoder options for RK3566, so `thimsy-import`'s conformance check fails an import that loses them. `test_defconfig.py` checks the fragment.
 
