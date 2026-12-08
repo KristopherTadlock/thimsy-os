@@ -1,0 +1,9 @@
+# HTTP-SEAM (CU-HTTP-SEAM): Linux's and the host's Http and FileOps (platform/seams/Http.h,
+# FileOps.h). Both share the header-only libcurl transport and system calls in platform/linux
+# (HttpCurl.h, FileOpsPosix.h); the firmware's twins are compiled by Android.bp's glob.
+[linux]
+platform/linux/FileOps.cpp
+platform/linux/Http.cpp
+[host]
+platform/host/FileOps.cpp
+platform/host/Http.cpp

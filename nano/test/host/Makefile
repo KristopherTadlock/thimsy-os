@@ -373,6 +373,10 @@ HL_PLATFORM_OBJS := $(patsubst %.cpp,$(HL_O)/obj/%.o,$(HL_PLATFORM_SRCS))
 HL_CPPFLAGS := $(NANOCOMPAT_CPPFLAGS) -I$(LIBTHIMSY)/include -I$(NANO) -I$(LIBTHIMSY)/testing -I$(HL_TEST_DIR)
 HL_WARN := -Wall -Wextra -Werror
 hl_bin = $(HL_O)/bin/$(1)
+# The fake Http and FileOps (CU-HTTP-SEAM): only fake_http_test links them, with libcurl.
+HL_TESTS += fake_http_test
+hl_extra_fake_http_test := $(HL_O)/obj/platform/host/Http.o $(HL_O)/obj/platform/host/FileOps.o
+$(call hl_bin,fake_http_test): NANOCOMPAT_ASAN_LIBS += -lcurl
 
 $(HL_O)/obj/%.o: $(NANO)/%.cpp | host-guard compat-guard
 	@mkdir -p $(@D)

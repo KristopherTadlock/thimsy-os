@@ -177,8 +177,12 @@ platform/firmware/Emulators.cpp
 platform/firmware/ExternalPads.cpp
 # platform/firmware/FactoryReset.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/FactoryReset.cpp
+# platform/firmware/FileOps.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
+platform/firmware/FileOps.cpp
 # platform/firmware/GamePause.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/GamePause.cpp
+# platform/firmware/Http.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
+platform/firmware/Http.cpp
 # platform/firmware/InputPolicy.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/InputPolicy.cpp
 # platform/firmware/Launcher.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)

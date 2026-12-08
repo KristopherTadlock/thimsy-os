@@ -2107,6 +2107,12 @@
     "shim:compat/include/cutils/properties.h"
    ]
   },
+  "platform/firmware/FileOps.cpp": {
+   "includes": [
+    "nano:platform/seams/FileOps.h",
+    "shim:compat/include/log/log.h"
+   ]
+  },
   "platform/firmware/GamePause.cpp": {
    "includes": [
     "nano:NanoAppSuspendClient.h",
@@ -2124,6 +2130,12 @@
   "platform/firmware/GamePause.h": {
    "includes": [
     "nano:NanoPlatform.h"
+   ]
+  },
+  "platform/firmware/Http.cpp": {
+   "includes": [
+    "nano:platform/seams/Http.h",
+    "shim:compat/include/log/log.h"
    ]
   },
   "platform/firmware/InputPolicy.cpp": {
@@ -2490,6 +2502,13 @@
     "nano:NanoPlatform.h"
    ]
   },
+  "platform/host/FileOps.cpp": {
+   "includes": [
+    "nano:platform/host/HostControl.h",
+    "nano:platform/linux/FileOpsPosix.h",
+    "nano:platform/seams/FileOps.h"
+   ]
+  },
   "platform/host/HostConfig.cpp": {
    "includes": [
     "libthimsy:thimsy/json.h",
@@ -2531,6 +2550,13 @@
     "nano:platform/host/HostConfig.h",
     "shim:compat/include/log/log.h",
     "shim:compat/include/nanocompat/nanocompat.h"
+   ]
+  },
+  "platform/host/Http.cpp": {
+   "includes": [
+    "nano:platform/host/HostControl.h",
+    "nano:platform/linux/HttpCurl.h",
+    "nano:platform/seams/Http.h"
    ]
   },
   "platform/host/ShellGateHost.cpp": {
@@ -2653,6 +2679,17 @@
     "shim:compat/include/log/log.h"
    ]
   },
+  "platform/linux/FileOps.cpp": {
+   "includes": [
+    "nano:platform/linux/FileOpsPosix.h",
+    "nano:platform/seams/FileOps.h"
+   ]
+  },
+  "platform/linux/FileOpsPosix.h": {
+   "includes": [
+    "nano:platform/seams/FileOps.h"
+   ]
+  },
   "platform/linux/GamePause.cpp": {
    "includes": [
     "nano:platform/linux/GamePause.h",
@@ -2662,6 +2699,20 @@
   "platform/linux/GamePause.h": {
    "includes": [
     "nano:NanoPlatform.h"
+   ]
+  },
+  "platform/linux/Http.cpp": {
+   "includes": [
+    "nano:platform/linux/HttpCurl.h",
+    "nano:platform/seams/Http.h",
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/log/log.h"
+   ]
+  },
+  "platform/linux/HttpCurl.h": {
+   "includes": [
+    "lib:libcurl:curl/curl.h",
+    "nano:platform/seams/Http.h"
    ]
   },
   "platform/linux/InputPolicy.cpp": {
@@ -3146,10 +3197,25 @@
     "shim:compat/include/cutils/properties.h"
    ]
   },
+  "platform/linux/tests/fileops_test.cpp": {
+   "includes": [
+    "missing:compat_test_util.h",
+    "nano:platform/seams/FileOps.h"
+   ]
+  },
   "platform/linux/tests/gamepause_test.cpp": {
    "includes": [
     "missing:GamePause.h",
     "missing:compat_test_util.h"
+   ]
+  },
+  "platform/linux/tests/http_test.cpp": {
+   "includes": [
+    "missing:HttpCurl.h",
+    "missing:compat_test_util.h",
+    "nano:platform/seams/Http.h",
+    "nano:test/host/fixtures/http/mini_server.h",
+    "shim:compat/include/cutils/properties.h"
    ]
   },
   "platform/linux/tests/hwdecode_test.cpp": {
@@ -4031,6 +4097,16 @@
    "includes": [
     "gtest:gtest/gtest.h",
     "nano:platform/host/FakeEvdev.h",
+    "nano:test/host/headless/tests/headless_test_util.h"
+   ]
+  },
+  "test/host/headless/tests/fake_http_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:platform/host/HostControl.h",
+    "nano:platform/seams/FileOps.h",
+    "nano:platform/seams/Http.h",
+    "nano:test/host/fixtures/http/mini_server.h",
     "nano:test/host/headless/tests/headless_test_util.h"
    ]
   },
@@ -7117,6 +7193,12 @@
    ],
    "needs": {}
   },
+  "platform/firmware/FileOps.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {}
+  },
   "platform/firmware/GamePause.cpp": {
    "modules": [
     "gammaos-nano"
@@ -7126,6 +7208,12 @@
      "binder/IBinder.h"
     ]
    }
+  },
+  "platform/firmware/Http.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {}
   },
   "platform/firmware/InputPolicy.cpp": {
    "modules": [
@@ -8106,7 +8194,9 @@
    "platform/firmware/Emulators.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/ExternalPads.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/FactoryReset.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/FileOps.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/GamePause.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/Http.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/InputPolicy.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Launcher.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Network.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
