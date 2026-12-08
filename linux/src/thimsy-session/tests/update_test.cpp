@@ -1,0 +1,267 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Thimsy OS contributors
+//
+// The Update module (src/modules/Update.h) through a real ModuleHost with a fake Services over a
+// temporary root: the update verb (with a path, and without one from sys.gammaos.ota.package), the
+// paths it refuses, one apply at a time, the doze while it writes, a child that dies without its
+// state, and the boot step at Nano's first frame (commit on a trial boot, settle otherwise, once per
+// session). thimsy-update's own work on images and a GPT is linux/src/thimsy-update's
+// tests/updater_test.cpp; here the children are recorded, not run.
+#include <dirent.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <cstdio>
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "core/Module.h"
+#include "core/Requests.h"
+#include "gtest/gtest.h"
+#include "io/Sysfs.h"
+#include "modules/Update.h"
+#include "thimsy/config.h"
+#include "thimsy/json.h"
+
+using namespace thimsy;
+using namespace thimsy::session;
+
+namespace {
+
+void removeTree(const std::string& path) {
+    struct stat st;
+    if (lstat(path.c_str(), &st) != 0) return;
+    if (S_ISDIR(st.st_mode)) {
+        if (DIR* d = opendir(path.c_str())) {
+            while (struct dirent* e = readdir(d)) {
+                if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0) continue;
+                removeTree(path + "/" + e->d_name);
+            }
+            closedir(d);
+        }
+        rmdir(path.c_str());
+    } else {
+        unlink(path.c_str());
+    }
+}
+
+void writeFile(const std::string& path, const std::string& text) {
+    for (size_t i = 1; i < path.size(); i++) {
+        if (path[i] == '/') mkdir(path.substr(0, i).c_str(), 0755);
+    }
+    FILE* f = fopen(path.c_str(), "we");
+    ASSERT_TRUE(f != nullptr) << path;
+    fwrite(text.data(), 1, text.size(), f);
+    fclose(f);
+}
+
+std::string tempDir() {
+    const char* t = getenv("TMPDIR");
+    std::string tmpl = std::string(t && *t ? t : "/tmp") + "/thimsy-update-module-test-XXXXXX";
+    std::vector<char> buf(tmpl.begin(), tmpl.end());
+    buf.push_back('\0');
+    return mkdtemp(buf.data()) ? std::string(buf.data()) : std::string();
+}
+
+int exited(int code) { return (code & 0xff) << 8; }   // a waitpid status: exit(code)
+
+class FakeServices : public Services {
+ public:
+    FakeServices() : root_(tempDir()), sysfs_(root_) {
+        ConfigStore::Roots roots;
+        roots.persistFile = root_ + "/storage/.config/thimsy/persist.props";
+        roots.runDir = root_ + "/run/thimsy/props";
+        store_ = ConfigStore::open(roots);
+    }
+    ~FakeServices() override {
+        store_.reset();
+        if (!root_.empty()) removeTree(root_);
+    }
+
+    ConfigStore& store() override { return *store_; }
+    Ms now() const override { return 1000; }
+    const Sysfs& sysfs() const override { return sysfs_; }
+    bool fakeHw() const override { return true; }
+    const json::Value& device() const override { return device_; }
+    const std::string& family() const override { return family_; }
+    std::string tool(const std::string& nameOrPath) const override { return "/tools" + nameOrPath; }
+    pid_t spawn(SpawnSpec spec, ExitFn onExit) override {
+        const pid_t pid = nextPid++;
+        spawned.push_back(spec);
+        exits[pid] = onExit;
+        return pid;
+    }
+    void log(const std::string& msg) override { logs.push_back(msg); }
+    void kmsg(const std::string&) override {}
+    void request(const std::string& body) override { requests.push_back(body); }
+    void answer(const Request&, const std::string&) override {}
+    int gamePgid() const override { return 0; }
+    bool nanoRunning() const override { return true; }
+    void dozeReasonsChanged() override { ++dozeChanges; }
+    Env gameEnvironment(const GameInfo&) override { return Env(); }
+
+    // The child pid ends with an exit code, as the session's reaper would report it.
+    void finish(pid_t pid, int code) {
+        auto it = exits.find(pid);
+        ASSERT_TRUE(it != exits.end());
+        ExitFn fn = it->second;
+        exits.erase(it);
+        if (fn) fn(pid, exited(code));
+    }
+
+    std::string root() const { return root_; }
+
+    pid_t nextPid = 700;
+    std::vector<SpawnSpec> spawned;
+    std::map<pid_t, ExitFn> exits;
+    std::vector<std::string> logs;
+    std::vector<std::string> requests;
+    int dozeChanges = 0;
+
+ private:
+    std::string root_;
+    Sysfs sysfs_;
+    std::unique_ptr<ConfigStore> store_;
+    json::Value device_;
+    std::string family_ = "rk3566";
+};
+
+class UpdateModuleTest : public testing::Test {
+ protected:
+    void SetUp() override {
+        writeFile(services.root() + "/proc/cmdline", "console=ttyS2 root=PARTUUID=abc\n");
+        writeFile(services.root() + "/storage/THIMSY/thimsy-linux-0.2.0-anbernic-rg-arc-d.update.tar", "tar");
+        services.store().set(update::kFirstFrameKey, "0");
+    }
+    void TearDown() override {
+        if (host) host->stop();
+    }
+
+    void startHost() {
+        std::vector<std::unique_ptr<Module>> mods;
+        mods.push_back(makeUpdateModule());
+        host.reset(new ModuleHost(std::move(mods)));
+        host->start(services);
+    }
+
+    std::string request(const std::string& body) {
+        Request r;
+        std::string err;
+        EXPECT_TRUE(parseRequest(body, &r, &err, &host->verbs())) << body << ": " << err;
+        return host->request(r);
+    }
+
+    void firstFrame() {
+        services.store().set(update::kFirstFrameKey, "1");
+        host->keyChanged(update::kFirstFrameKey);
+    }
+
+    FakeServices services;
+    std::unique_ptr<ModuleHost> host;
+    const std::string file = "/storage/THIMSY/thimsy-linux-0.2.0-anbernic-rg-arc-d.update.tar";
+};
+
+}  // namespace
+
+TEST(UpdatePaths, OnlyUpdateFilesUnderStorage) {
+    EXPECT_TRUE(update::acceptablePath("/storage/THIMSY/thimsy-linux-1-x.update.tar"));
+    EXPECT_TRUE(update::acceptablePath("/storage/emulated/0/Download/a.update.tar"));
+    EXPECT_FALSE(update::acceptablePath("/storage/THIMSY/a.zip"));
+    EXPECT_FALSE(update::acceptablePath("/tmp/a.update.tar"));
+    EXPECT_FALSE(update::acceptablePath("/storage/../dev/a.update.tar"));
+    EXPECT_FALSE(update::acceptablePath("/storage/THIMSY//a.update.tar"));
+    EXPECT_FALSE(update::acceptablePath("storage/a.update.tar"));
+    EXPECT_FALSE(update::acceptablePath("/storage/.update.tar"));
+    EXPECT_TRUE(update::trialBoot("console=ttyS2 thimsy.slot=next quiet"));
+    EXPECT_FALSE(update::trialBoot("thimsy.slot=nextish"));
+}
+
+TEST_F(UpdateModuleTest, TheVerbRunsOneApplyAndDozesWhileItWrites) {
+    startHost();
+    EXPECT_EQ("ok", request("5:update:" + file));
+    ASSERT_EQ(1u, services.spawned.size());
+    const std::vector<std::string> argv = services.spawned[0].argv;
+    ASSERT_EQ(3u, argv.size());
+    EXPECT_EQ("/tools/usr/libexec/thimsy/thimsy-update", argv[0]);
+    EXPECT_EQ("apply", argv[1]);
+    EXPECT_EQ(services.root() + file, argv[2]);
+    EXPECT_EQ(services.root() + update::kLog, services.spawned[0].logFile);
+    EXPECT_EQ("checking", services.store().get(update::kStateKey));
+    EXPECT_EQ("0", services.store().get(update::kProgressKey));
+    EXPECT_EQ("Update: a system update is being written", host->dozeReason());
+    // A second request while it runs is refused.
+    EXPECT_EQ(0u, request("6:update:" + file).find("error:"));
+    EXPECT_EQ(1u, services.spawned.size());
+    // thimsy-update writes "ready" itself and exits 0.
+    services.store().set(update::kStateKey, "ready");
+    services.finish(700, 0);
+    EXPECT_EQ("ready", services.store().get(update::kStateKey));
+    EXPECT_EQ("", host->dozeReason());
+    EXPECT_GE(services.dozeChanges, 2);
+}
+
+TEST_F(UpdateModuleTest, TheBareVerbTakesNanosPackageKey) {
+    startHost();
+    services.store().set(update::kPackageKey, file);
+    EXPECT_EQ("ok", request("7:update"));
+    ASSERT_EQ(1u, services.spawned.size());
+    EXPECT_EQ(services.root() + file, services.spawned[0].argv[2]);
+}
+
+TEST_F(UpdateModuleTest, RefusedPathsStartNothing) {
+    startHost();
+    EXPECT_EQ(0u, request("8:update:/storage/THIMSY/missing.update.tar").find("error:no file"));
+    EXPECT_EQ(0u, request("9:update:/etc/passwd").find("error:not an update file"));
+    EXPECT_EQ(0u, request("10:update").find("error:"));   // no package key
+    EXPECT_TRUE(services.spawned.empty());
+}
+
+TEST_F(UpdateModuleTest, AChildThatDiesWithoutItsStateLeavesFailed) {
+    startHost();
+    ASSERT_EQ("ok", request("11:update:" + file));
+    services.store().set(update::kStateKey, "writing");
+    services.finish(700, 139);
+    EXPECT_EQ("failed:crashed", services.store().get(update::kStateKey));
+    // A refusal thimsy-update wrote itself is kept.
+    ASSERT_EQ("ok", request("12:update:" + file));
+    services.store().set(update::kStateKey, "failed:device");
+    services.finish(701, 1);
+    EXPECT_EQ("failed:device", services.store().get(update::kStateKey));
+}
+
+TEST_F(UpdateModuleTest, FirstFrameSettlesOnAPlainBootOncePerSession) {
+    startHost();
+    EXPECT_TRUE(services.spawned.empty());
+    firstFrame();
+    ASSERT_EQ(1u, services.spawned.size());
+    EXPECT_EQ("settle", services.spawned[0].argv[1]);
+    // Nano started again: its first frame goes 0 then 1 once more; nothing new.
+    services.store().set(update::kFirstFrameKey, "0");
+    host->keyChanged(update::kFirstFrameKey);
+    firstFrame();
+    EXPECT_EQ(1u, services.spawned.size());
+    // While it settles, an apply waits.
+    EXPECT_EQ(0u, request("13:update:" + file).find("error:"));
+    services.finish(700, 0);
+    EXPECT_EQ("ok", request("14:update:" + file));
+}
+
+TEST_F(UpdateModuleTest, FirstFrameCommitsATrialBoot) {
+    writeFile(services.root() + "/proc/cmdline", "console=ttyS2 root=PARTUUID=abc thimsy.slot=next\n");
+    startHost();
+    firstFrame();
+    ASSERT_EQ(1u, services.spawned.size());
+    EXPECT_EQ("commit", services.spawned[0].argv[1]);
+}
+
+TEST_F(UpdateModuleTest, ASessionStartedAfterTheFirstFrameStillSettles) {
+    services.store().set(update::kFirstFrameKey, "1");
+    startHost();
+    ASSERT_EQ(1u, services.spawned.size());
+    EXPECT_EQ("settle", services.spawned[0].argv[1]);
+}

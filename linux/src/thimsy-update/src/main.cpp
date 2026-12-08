@@ -10,7 +10,8 @@
 //   thimsy-update status         the card's halves and the record, as key=value lines
 //
 // Options: --disk PATH (default /dev/<BOOT_DISK> of /run/thimsy/bootdisk), --root DIR (a prefix for
-// /run, /sys, /proc and /dev: the tests), --device ID and --family NAME (default ro.thimsy.device.id
+// /run, /sys, /proc and /dev: the tests; default THIMSY_ROOT, which thimsy-session sets for its
+// children under --root), --device ID and --family NAME (default ro.thimsy.device.id
 // and ro.thimsy.family from the config store), --no-store (write no keys).
 //
 // The keys it writes (linux/docs/session.md, "Shared runtime keys"): sys.thimsy.update.state
@@ -22,6 +23,7 @@
 // Exit status: 0 done (or nothing to do), 1 the step failed (the reason is in the state key and on
 // stderr), 2 a usage error.
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <memory>
@@ -65,6 +67,8 @@ int main(int argc, char** argv) {
         return usage();
     }
     Options o;
+    // The session's --root (THIMSY_ROOT, which it adds for every child): the fake-hardware E2E.
+    if (const char* r = getenv("THIMSY_ROOT")) o.root = r;
     bool useStore = true;
     bool deviceGiven = false, familyGiven = false;
     for (; i < argc; i++) {
