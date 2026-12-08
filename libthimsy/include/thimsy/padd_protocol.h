@@ -9,12 +9,27 @@
 //
 // Android-shared Nano code (nano/NanoAbxy.h) cannot include libthimsy, so it keeps its own copy of
 // kPhysPrefix; tools/nano-tree/tests/test_controls_linux.py checks that one.
+//
+// Packages add padd settings without editing this file (CU-REG-BUILD, docs/linux/DECISIONS.md): each
+// owns one of padd_settings.d/{xform,chords,router,mouse,actions,display}.inc, which this header
+// takes in by __has_include (padd_settings.d/fragments.inc lists them). An .inc file holds only
+// these lines, with no include guard (it is read three times):
+//   THIMSY_PADD_KEY(kInvertLeftXKey, "persist.gammaos.gamepad.invert_lx")  a named key, declared here
+//   THIMSY_PADD_SETTING(kInvertLeftXKey)   a setting padd reads and Nano's Settings row writes: it joins
+//                                          kPaddSettings
+//   THIMSY_PADD_WATCH("sys.thimsy.dock.") a key, or a prefix ending in '.', whose change wakes padd's
+//                                          loop: it joins kWatchedKeys
+// kPaddSettings and kWatchedKeys are the base lists below followed by the fragments' entries, so
+// their order means nothing: every lookup goes through isPaddSetting() and isWatched() (or a linear
+// search), never a binary search. The static_asserts at the end keep each table free of
+// duplicates and every setting heard.
 #pragma once
 
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace thimsy {
@@ -168,8 +183,22 @@ inline constexpr const char* kVibrationDeviceKey = "persist.gammaos.gamepad.ff_v
 // A game's stage runs (its pid is set): the hotkey layer acts over a game.
 inline constexpr const char* kStagePidKey = "sys.thimsy.stage.pid";
 
+// The packages' named keys (THIMSY_PADD_KEY lines of padd_settings.d/*.inc).
+#define THIMSY_PADD_KEY(name, value) inline constexpr const char* name = value;
+#define THIMSY_PADD_SETTING(key)
+#define THIMSY_PADD_WATCH(key)
+#include "padd_settings.d/fragments.inc"
+#undef THIMSY_PADD_KEY
+#undef THIMSY_PADD_SETTING
+#undef THIMSY_PADD_WATCH
+
 // Every setting padd reads from the store that a Nano Settings row writes: Nano's Settings.cpp
-// supports exactly these on Linux (its kPaddSettings), because padd applies them. Sorted (strcmp).
+// supports exactly these on Linux (its kPaddSettings), because padd applies them. The base list is
+// sorted (strcmp); the packages' entries (THIMSY_PADD_SETTING) follow it, so look keys up with
+// isPaddSetting(), which does not depend on the order.
+#define THIMSY_PADD_KEY(name, value)
+#define THIMSY_PADD_SETTING(key) key,
+#define THIMSY_PADD_WATCH(key)
 inline constexpr const char* kPaddSettings[] = {
     kSwapKey,
     kDevicesKey,
@@ -186,14 +215,91 @@ inline constexpr const char* kPaddSettings[] = {
     kHotkeySaveKey,
     kHotkeyStartSelectKey,
     kBindingsKey,
+#include "padd_settings.d/fragments.inc"
 };
+#undef THIMSY_PADD_KEY
+#undef THIMSY_PADD_SETTING
+#undef THIMSY_PADD_WATCH
 
 // The keys, and the prefixes ending in '.', whose changes wake padd's loop: every kPaddSettings key,
-// intercept, the stage and Nano's reassignment requests.
+// intercept, the stage and Nano's reassignment requests, then the packages' (THIMSY_PADD_WATCH).
+#define THIMSY_PADD_KEY(name, value)
+#define THIMSY_PADD_SETTING(key)
+#define THIMSY_PADD_WATCH(key) key,
 inline constexpr const char* kWatchedKeys[] = {
     kInterceptKey, "persist.gammaos.gamepad.", "persist.gammaos.hotkeys.", "sys.gammaos.bindings.",
     "sys.thimsy.stage.", kAssignKey,
+#include "padd_settings.d/fragments.inc"
 };
+#undef THIMSY_PADD_KEY
+#undef THIMSY_PADD_SETTING
+#undef THIMSY_PADD_WATCH
+
+namespace detail {
+
+constexpr bool sameKey(const char* a, const char* b) {
+    while (*a != 0 && *a == *b) {
+        ++a;
+        ++b;
+    }
+    return *a == *b;
+}
+
+// Whether a change to key is heard through w: w is key, or a prefix of it ending in '.'.
+constexpr bool heardThrough(const char* key, const char* w) {
+    if (sameKey(key, w)) return true;
+    std::size_t n = 0;
+    while (w[n] != 0) ++n;
+    if (n == 0 || w[n - 1] != '.') return false;
+    for (std::size_t i = 0; i < n; ++i) {
+        if (key[i] != w[i]) return false;  // key's NUL stops it too: w[i] is never 0 here
+    }
+    return true;
+}
+
+template <std::size_t N>
+constexpr bool allDistinct(const char* const (&keys)[N]) {
+    for (std::size_t i = 0; i < N; ++i) {
+        for (std::size_t j = i + 1; j < N; ++j) {
+            if (sameKey(keys[i], keys[j])) return false;
+        }
+    }
+    return true;
+}
+
+template <std::size_t N, std::size_t M>
+constexpr bool allHeard(const char* const (&keys)[N], const char* const (&watched)[M]) {
+    for (std::size_t i = 0; i < N; ++i) {
+        bool heard = false;
+        for (std::size_t j = 0; j < M && !heard; ++j) heard = heardThrough(keys[i], watched[j]);
+        if (!heard) return false;
+    }
+    return true;
+}
+
+}  // namespace detail
+
+static_assert(detail::allDistinct(kPaddSettings), "a padd setting is listed twice (padd_settings.d)");
+static_assert(detail::allDistinct(kWatchedKeys), "a watched key is listed twice (padd_settings.d)");
+static_assert(detail::allHeard(kPaddSettings, kWatchedKeys),
+              "a padd setting padd would not hear change: add a THIMSY_PADD_WATCH line for it");
+
+// Whether key is one of kPaddSettings (base or a package's), in any order.
+inline bool isPaddSetting(std::string_view key) {
+    for (const char* k : kPaddSettings) {
+        if (key == k) return true;
+    }
+    return false;
+}
+
+// Whether a change to key wakes padd's loop (kWatchedKeys: a key, or a prefix ending in '.').
+inline bool isWatched(std::string_view key) {
+    for (const char* w : kWatchedKeys) {
+        const std::string_view ws(w);
+        if (key == ws || (!ws.empty() && ws.back() == '.' && key.substr(0, ws.size()) == ws)) return true;
+    }
+    return false;
+}
 
 // ---- what padd writes for Nano's overlay (Android's keys, so overlayPoll reads them unchanged) ----
 

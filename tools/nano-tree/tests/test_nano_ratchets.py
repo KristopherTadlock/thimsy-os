@@ -421,10 +421,24 @@ class LinuxSettingsTable(unittest.TestCase):
         consts = dict(re.findall(r'inline constexpr const char\* (k\w+) = "([^"]*)";', proto))
         m = re.search(r"inline constexpr const char\* kPaddSettings\[\] = \{(.*?)\};", proto, re.S)
         self.assertIsNotNone(m)
-        keys = [consts[t.strip()] for t in m.group(1).split(",") if t.strip()]
+        # The header's base list (its own lines; the #include line takes in the packages'
+        # padd_settings.d fragments, CU-REG-BUILD) is sorted; the union is order-free and unique.
+        body = "\n".join(l for l in m.group(1).splitlines() if not l.strip().startswith("#"))
+        keys = [consts[t.strip()] for t in body.split(",") if t.strip()]
         self.assertIn("persist.gammaos.gamepad.abxy_swap", keys)
         self.assertIn("persist.gammaos.hotkeys.enable", keys)
-        self.assertEqual(keys, sorted(set(keys)), "kPaddSettings must be sorted (strcmp) and unique")
+        self.assertEqual(keys, sorted(set(keys)), "kPaddSettings' base list must be sorted (strcmp) and unique")
+        frag_dir = os.path.join(os.path.dirname(header), "padd_settings.d")
+        frag_text = ""
+        if os.path.isdir(frag_dir):
+            for f in sorted(os.listdir(frag_dir)):
+                if f.endswith(".inc") and f != "fragments.inc":
+                    with open(os.path.join(frag_dir, f), "rb") as fh:
+                        frag_text += re.sub(r"//[^\n]*", "", fh.read().decode("utf-8", "replace"))
+        consts.update(re.findall(r'THIMSY_PADD_KEY\(\s*(k\w+)\s*,\s*"([^"]*)"\s*\)', frag_text))
+        for t in re.findall(r'THIMSY_PADD_SETTING\(\s*(k\w+|"[^"]*")\s*\)', frag_text):
+            keys.append(consts[t] if t in consts else t.strip('"'))
+        self.assertEqual(len(keys), len(set(keys)), "a padd setting is listed twice (padd_settings.d)")
         self.assertEqual(set(keys) & set(linux_nano_preferences(LINUX_SETTINGS)), set())
 
     def test_read_only_state_is_read_only_and_shown_by_a_row(self):
