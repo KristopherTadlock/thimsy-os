@@ -22,15 +22,15 @@ SRC := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 CC ?= cc
 PKG_CONFIG ?= pkg-config
 
-STD := -std=c11 -D_GNU_SOURCE
+STD := -std=c11
 WARN := -Wall -Wextra -Werror -Wshadow
 REL_FLAGS := -O2 -g
 ASAN_FLAGS := -O0 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined
 # EGL_NO_X11: Mesa's eglplatform.h without X11's headers (no X11 in the image).
-KMS_CFLAGS = $(shell $(PKG_CONFIG) --cflags libdrm gbm egl glesv2) -DEGL_NO_X11
+KMS_CFLAGS = $(shell $(PKG_CONFIG) --cflags libdrm gbm egl glesv2) -DEGL_NO_X11 -DMESA_EGL_NO_X11_HEADERS
 KMS_LIBS = $(shell $(PKG_CONFIG) --libs libdrm gbm egl glesv2) -lpthread -lm
-SDL_CFLAGS = $(shell $(PKG_CONFIG) --cflags sdl2) -DEGL_NO_X11
-SDL_LIBS = $(shell $(PKG_CONFIG) --libs sdl2) -ldl -lm
+SDL_CFLAGS = $(shell $(PKG_CONFIG) --cflags sdl2 glesv2) -DEGL_NO_X11 -DMESA_EGL_NO_X11_HEADERS
+SDL_LIBS = $(shell $(PKG_CONFIG) --libs sdl2 glesv2) -ldl -lm
 
 PROGRAMS := ovz-game ovz-plane ovz-sdl
 SCRIPTS := ovz-sample ovz-run

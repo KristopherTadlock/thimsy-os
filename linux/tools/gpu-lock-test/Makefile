@@ -22,11 +22,11 @@ SRC := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 CC ?= cc
 PKG_CONFIG ?= pkg-config
 
-STD := -std=c11 -D_GNU_SOURCE
+STD := -std=c11
 WARN := -Wall -Wextra -Werror -Wshadow
 REL_FLAGS := -O2 -g
 ASAN_FLAGS := -O0 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined
-GL_CFLAGS = $(shell $(PKG_CONFIG) --cflags sdl2 glesv2) -DEGL_NO_X11
+GL_CFLAGS = $(shell $(PKG_CONFIG) --cflags sdl2 glesv2) -DEGL_NO_X11 -DMESA_EGL_NO_X11_HEADERS
 GL_LIBS = $(shell $(PKG_CONFIG) --libs sdl2 glesv2) -lpthread -lm
 
 .PHONY: all check clean install guard
