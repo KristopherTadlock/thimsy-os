@@ -1,0 +1,141 @@
+SPDX-License-Identifier: GPL-2.0+
+Thimsy-Provenance: written for Thimsy (step CU-CHARGE-SCREEN, 2026-12-08) against U-Boot master's drivers/power/pmic/rk8xx.c, include/power/rk8xx_pmic.h and arch/arm/mach-rockchip/boot_mode.c as read on 2026-12-08; check the context against 2026.10 with FlipBase's series (Phase 2a), whose patches come before this one
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH] rockchip: export the boot mode and the PMIC's power-on source
+
+Charging while off (Thimsy's charge screen) needs the boot script to tell
+a charger's power-on from every other boot. Two facts tell it:
+
+- the boot-mode register before setup_boot_mode() clears it: 0 only on
+  the first boot since the power came on, since every U-Boot run writes
+  BOOT_NORMAL there and Linux's reboot-mode writes its own value; a
+  restart with a charger in is then not a charger's power-on;
+- the RK8xx's ON_SOURCE register, which the probe already prints: bit 6
+  (RK8XX_ON_PLUG_IN) is set when a charger plug-in switched the PMIC on.
+
+setup_boot_mode() runs from board_late_init(), once the environment is
+loaded. It now sets boot_mode_raw to the register's first value, and
+asks the RK8xx driver to set pmic_on_source and pmic_off_source, which
+the probe keeps (the driver probes the PMIC then if nothing has yet).
+All three are hexadecimal without "0x", as env_set_hex() writes them.
+Nothing else changes: the driver still powers off on a plug-in when
+ROCKCHIP_RK8XX_DISABLE_BOOT_ON_POWERON is set, as mainline's rgxx3
+defconfig sets it; Thimsy's U-Boot fragment unsets it.
+
+---
+ arch/arm/mach-rockchip/boot_mode.c | 12 +++++++++
+ drivers/power/pmic/rk8xx.c         | 42 +++++++++++++++++++++++++++++++---
+ include/power/rk8xx_pmic.h         |  6 ++++++
+ 3 files changed, 56 insertions(+), 4 deletions(-)
+
+diff --git a/arch/arm/mach-rockchip/boot_mode.c b/arch/arm/mach-rockchip/boot_mode.c
+--- a/arch/arm/mach-rockchip/boot_mode.c
++++ b/arch/arm/mach-rockchip/boot_mode.c
+@@ -11,6 +11,7 @@
+ #include <asm/arch-rockchip/boot_mode.h>
+ #include <dm/device.h>
+ #include <dm/uclass.h>
++#include <power/rk8xx_pmic.h>
+ #include <linux/printk.h>
+ 
+ #if (CONFIG_ROCKCHIP_BOOT_MODE_REG == 0)
+@@ -87,6 +88,17 @@ int setup_boot_mode(void)
+ 	void *reg = (void *)CONFIG_ROCKCHIP_BOOT_MODE_REG;
+ 	int boot_mode = readl(reg);
+ 
++	/*
++	 * Thimsy: the value before anything here writes it, for the boot
++	 * script (boot_mode_raw; 0 only on the first boot since power-on),
++	 * and the PMIC's power-on source (pmic_on_source, pmic_off_source).
++	 */
++	if (!IS_ENABLED(CONFIG_XPL_BUILD)) {
++		env_set_hex("boot_mode_raw", (u32)boot_mode);
++		if (IS_ENABLED(CONFIG_PMIC_RK8XX))
++			rk8xx_export_power_source();
++	}
++
+ 	rockchip_dnl_mode_check();
+ 
+ 	boot_mode = readl(reg);
+diff --git a/drivers/power/pmic/rk8xx.c b/drivers/power/pmic/rk8xx.c
+--- a/drivers/power/pmic/rk8xx.c
++++ b/drivers/power/pmic/rk8xx.c
+@@ -14,6 +14,14 @@
+ #include <power/pmic.h>
+ #include <spi.h>
+ #include <sysreset.h>
++#include <env.h>
++
++/*
++ * Thimsy: the power-on and power-off sources as the probe read them (-1
++ * until then, or after a failed read), for rk8xx_export_power_source().
++ */
++static int rk8xx_on_seen = -1;
++static int rk8xx_off_seen = -1;
+ 
+ static int rk8xx_sysreset_request(struct udevice *dev, enum sysreset_t type)
+ {
+@@ -331,10 +339,12 @@ static int rk8xx_probe(struct udevice *dev)
+ 
+ 	if (!IS_ENABLED(CONFIG_XPL_BUILD)) {
+ 		printf("PMIC:  RK%x ", show_variant);
+-		if (on_source && off_source)
+-			printf("(on=0x%02x, off=0x%02x)",
+-			       pmic_reg_read(dev, on_source),
+-			       pmic_reg_read(dev, off_source));
++		if (on_source && off_source) {
++			rk8xx_on_seen = pmic_reg_read(dev, on_source);
++			rk8xx_off_seen = pmic_reg_read(dev, off_source);
++			printf("(on=0x%02x, off=0x%02x)",
++			       rk8xx_on_seen, rk8xx_off_seen);
++		}
+ 		printf("\n");
+ 	}
+ 
+@@ -344,6 +354,30 @@ static int rk8xx_probe(struct udevice *dev)
+ 	return 0;
+ }
+ 
++#ifndef CONFIG_XPL_BUILD
++/*
++ * Thimsy: the power-on and power-off sources as the environment variables
++ * pmic_on_source and pmic_off_source (hexadecimal, as env_set_hex() writes
++ * them), for the boot script: bit 6 of ON_SOURCE (RK8XX_ON_PLUG_IN) says a
++ * charger switched the device on. Probes the PMIC when nothing has yet,
++ * which reads them. Called from setup_boot_mode(), once the environment is
++ * loaded. A variable is left unset when its register could not be read.
++ */
++void rk8xx_export_power_source(void)
++{
++	struct udevice *dev;
++
++	if (rk8xx_on_seen < 0 &&
++	    uclass_get_device_by_driver(UCLASS_PMIC,
++					DM_DRIVER_GET(rockchip_rk805), &dev))
++		return;
++	if (rk8xx_on_seen >= 0)
++		env_set_hex("pmic_on_source", rk8xx_on_seen);
++	if (rk8xx_off_seen >= 0)
++		env_set_hex("pmic_off_source", rk8xx_off_seen);
++}
++#endif
++
+ static struct dm_pmic_ops rk8xx_ops = {
+ 	.reg_count = rk8xx_reg_count,
+ 	.read = rk8xx_read,
+diff --git a/include/power/rk8xx_pmic.h b/include/power/rk8xx_pmic.h
+--- a/include/power/rk8xx_pmic.h
++++ b/include/power/rk8xx_pmic.h
+@@ -253,6 +253,12 @@ struct rk8xx_priv {
+ 	int variant;
+ };
+ 
++/*
++ * Thimsy: sets pmic_on_source and pmic_off_source in the environment from
++ * the RK8xx's ON_SOURCE and OFF_SOURCE registers (drivers/power/pmic/rk8xx.c).
++ */
++void rk8xx_export_power_source(void);
++
+ int rk8xx_spl_configure_buck(struct udevice *pmic, int buck, int uvolt);
+ 
+ #endif

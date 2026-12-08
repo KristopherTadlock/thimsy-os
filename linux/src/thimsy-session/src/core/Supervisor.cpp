@@ -54,8 +54,12 @@ Ms Supervisor::launchCycleDelay(Ms now) {
 std::vector<SupAction> Supervisor::start(Ms now, bool deferredAlreadyRan, bool paddAlive) {
     std::vector<SupAction> out;
     deferredDone_ = deferredAlreadyRan;
-    nanoStarting_ = true;
-    out.push_back({SupKind::SpawnNano});
+    // A module that held Nano before the start (the Charge module's charge screen,
+    // CU-CHARGE-SCREEN-3) keeps it held: Nano starts when that launch ends (launchEnded).
+    if (!launchActive_) {
+        nanoStarting_ = true;
+        out.push_back({SupKind::SpawnNano});
+    }
     padd_.startedAt = now;
     if (!paddAlive) {
         paddStarting_ = true;

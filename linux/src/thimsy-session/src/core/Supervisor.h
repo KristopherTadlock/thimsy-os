@@ -41,6 +41,10 @@
 //             Nano left running. A pending launch is dropped (cancelLaunch, or Nano leaving a game
 //             of its own, a restart-nano, a shutdown) and Nano then restarts as it would have.
 //             restart-nano while a launch runs is ignored: the launch's game holds the card.
+//             A launch a module holds before start() (the Charge module's charge screen,
+//             CU-CHARGE-SCREEN-3) keeps Nano from starting at all: start() spawns no Nano, and
+//             neither the deferred services' fallback nor a first frame comes until the launch
+//             ends and Nano starts.
 #pragma once
 
 #include <vector>

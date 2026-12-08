@@ -1489,5 +1489,65 @@ class SystemUpdate(SessionCase):
         self.assertEqual(len(self.ran("thimsy-update settle")), 1)
 
 
+# CHARGE-SCREEN: a stand-in for thimsy-charge that logs its arguments and exits with the code a test
+# writes to /charge.exit (0: Power held, 3: the charger out 10 s).
+CHARGE = TOOL + ('while [ ! -e "$THIMSY_ROOT/charge.exit" ]; do sleep 0.05; done\n'
+                 'exit "$(cat "$THIMSY_ROOT/charge.exit")"\n')
+
+
+class ChargeBoot(SessionCase):
+    """The Charge module (src/modules/Charge.h, CU-CHARGE-SCREEN) on a boot a charger started
+    (S00base's sys.thimsy.boot.reason=charger): the charge screen instead of Nano and the deferred
+    services; Power held starts Nano without a restart, and its first frame runs rcD."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.write("/run/thimsy/props/sys.thimsy.boot.reason", "charger")
+        r.tool("thimsy-charge", CHARGE)
+
+    def test_01_the_charge_screen_instead_of_nano(self):
+        wait_for(lambda: self.ran("thimsy-charge"), what="thimsy-charge")
+        wait_for(lambda: self.ran("thimsy-padd"), what="padd")
+        wait_for(lambda: self.prop("sys.thimsy.charge.state") == "charging", what="charging")
+        time.sleep(0.5)
+        self.assertEqual(self.ran("thimsy-nano"), [])
+        self.assertEqual(self.ran("rcD"), [])
+        self.assertTrue(self.r.read("/run/thimsy/charge.pid").strip().isdigit())
+        # A restart asked for meanwhile does not start Nano: the charge screen holds the panel.
+        self.set_prop("sys.thimsy.session.request", "1:restart-nano")
+        time.sleep(0.3)
+        self.assertEqual(self.ran("thimsy-nano"), [])
+
+    def test_02_power_held_starts_nano_then_the_deferred_services(self):
+        self.r.write("/charge.exit", "0")
+        wait_for(lambda: self.ran("thimsy-nano"), what="Nano after the charge screen")
+        self.assertEqual(self.prop("sys.thimsy.charge.state"), "boot")
+        self.assertFalse(os.path.exists(self.r.p("/run/thimsy/charge.pid")))
+        self.assertIn("charge screen over (Power held): starting Nano", self.r.read("/dev/kmsg"))
+        self.assertEqual(self.ran("rcD"), [])
+        self.set_prop("sys.thimsy.nano.first_frame", "1")
+        wait_for(lambda: self.ran("rcD start"), what="rcD start")
+        self.assertEqual(len(self.ran("thimsy-charge")), 1)
+        self.assertEqual(self.ran("poweroff"), [])
+
+
+class ChargeUnplugged(SessionCase):
+    """The charge screen ends because the charger stayed out: the orderly power-off, no Nano."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.write("/run/thimsy/props/sys.thimsy.boot.reason", "charger")
+        r.write("/charge.exit", "3")
+        r.tool("thimsy-charge", CHARGE)
+
+    def test_the_power_off(self):
+        wait_for(lambda: self.ran("poweroff"), what="poweroff")
+        self.assertEqual(self.prop("sys.thimsy.charge.state"), "poweroff")
+        self.assertEqual(self.prop("sys.thimsy.shutdown_started"), "1")
+        time.sleep(0.3)
+        self.assertEqual(self.ran("thimsy-nano"), [])
+        self.assertEqual(self.ran("rcD"), [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

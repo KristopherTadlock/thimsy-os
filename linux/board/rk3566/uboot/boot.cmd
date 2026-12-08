@@ -20,6 +20,11 @@
 # TODO(Phase 2a): embed it there.
 #
 # Needs CMD_MMC, CMD_PART, PARTITION_UUIDS, CMD_SETEXPR, CMD_FDT, FIT.
+# Charging while off (below) also needs gpl/board/rk3566/uboot/patches/0900-*
+# and ROCKCHIP_RK8XX_DISABLE_BOOT_ON_POWERON unset: mainline's rgxx3 defconfig
+# sets it, and the PMIC then switches the device off at once on a charger's
+# power-on (TODO(Phase 2a): "# CONFIG_ROCKCHIP_RK8XX_DISABLE_BOOT_ON_POWERON is
+# not set" in uboot.fragment).
 # Guesses, to check on the ARC-D and ARC-S:
 #   - (guess) the SD slot is mmc 1 and the eMMC mmc 0 on the rgxx3 board;
 #     the script never reads mmc 0 (the SD-only principle, plan 1), and on
@@ -48,11 +53,31 @@
 #   - (guess) nothing else reads or writes sector 0x3fff, and "mmc write"
 #     works on the SD slot (CONFIG_MMC_WRITE, CMD_MEMORY's mw);
 #   - (guess) U-Boot's GPT reader sees entries 8 and 9 (it reads all 128).
+#
+# Charging while off (FEATURE-GAPS Y-10; DECISIONS.md CU-CHARGE-SCREEN;
+# linux/docs/init.md, "The charge screen"): patch 0900 sets boot_mode_raw (the
+# boot-mode register before U-Boot clears it: 0 only on the first boot since
+# the power came on) and pmic_on_source (the RK817's ON_SOURCE; bit 6, 0x40,
+# is a charger plug-in). Both together: the command line gets
+# thimsy.boot_reason=charger, S00base records it, and thimsy-session shows the
+# charge screen instead of starting Nano. A restart with a charger in is no
+# charger power-on, and neither is a variable left unset (an older U-Boot, a
+# failed read): the device boots as always. Bit 6 is taken with "/ 40" and
+# "% 2" (setexpr reads hexadecimal), not with an and. A charger's power-on
+# takes no try of an update on trial (thimsy_try 3): it boots boot_next
+# without counting, so charge screens never use up the three tries; a panic
+# there restarts with boot_mode_raw set, and that boot counts as usual.
+# Guesses, to check on the ARC-D (TODO.md, "Catch-up CHARGE-SCREEN"):
+#   - (guess) a charger plugged into a switched-off ARC powers the SoC on;
+#   - (guess) nothing before U-Boot proper writes the boot-mode register on a
+#     cold boot, and Linux's restart leaves it non-zero.
 
 setenv thimsy_dev 1
 setenv thimsy_hdr 0x0c000000
 setenv thimsy_fit 0x0a000000
 if mmc dev ${thimsy_dev}; then echo "thimsy: mmc ${thimsy_dev}"; else echo "thimsy: no SD card at mmc ${thimsy_dev}"; exit; fi
+setenv thimsy_chg 0
+if test "${boot_mode_raw}" = "0" && test -n "${pmic_on_source}"; then setexpr thimsy_x ${pmic_on_source} / 40; setexpr thimsy_x ${thimsy_x} % 2; if test "${thimsy_x}" = "1"; then setenv thimsy_chg 1; fi; fi
 setenv thimsy_rb 0x0c001000
 setenv thimsy_slot current
 setenv thimsy_try 0
@@ -72,6 +97,7 @@ setexpr thimsy_x ${thimsy_x} ^ a5a5a5a5
 if test "${thimsy_ok}${thimsy_r0}${thimsy_r1}${thimsy_st}" = "14d494854544450551" && test "${thimsy_ck}" = "${thimsy_x}"; then setenv thimsy_try 1; fi
 if test "${thimsy_try}" = "1"; then if part start mmc ${thimsy_dev} boot_next thimsy_x; then echo "thimsy: update on trial"; else setenv thimsy_try 0; fi; fi
 if test "${thimsy_try}${thimsy_tr}" = "10"; then setenv thimsy_try 2; fi
+if test "${thimsy_try}${thimsy_chg}" = "11"; then setenv thimsy_try 3; setenv thimsy_slot next; echo "thimsy: charger power-on, trial not counted"; fi
 if test "${thimsy_try}" = "1"; then setexpr thimsy_tr ${thimsy_tr} - 1; setexpr thimsy_x ${thimsy_tr} ^ a5a5a5a4; mw.l ${thimsy_a} ${thimsy_x}; setexpr thimsy_a ${thimsy_rb} + c; mw.l ${thimsy_a} ${thimsy_tr}; fi
 if test "${thimsy_try}" = "1"; then if mmc write ${thimsy_rb} 3fff 1; then setenv thimsy_slot next; fi; fi
 if test "${thimsy_try}" = "2"; then echo "thimsy: three boots of the update failed"; setexpr thimsy_a ${thimsy_rb} + 8; mw.l ${thimsy_a} 2; setexpr thimsy_a ${thimsy_rb} + 18; mw.l ${thimsy_a} a5a5a5a7; mmc write ${thimsy_rb} 3fff 1; fi
@@ -93,4 +119,5 @@ if part uuid mmc ${thimsy_dev}:3 thimsy_root; then echo "thimsy: root ${thimsy_r
 if test "${thimsy_slot}" = "next"; then if part uuid mmc ${thimsy_dev}:9 thimsy_root; then echo "thimsy: root_next ${thimsy_root}"; else echo "thimsy: no entry 9"; exit; fi; fi
 setenv bootargs "${thimsy_args} root=PARTUUID=${thimsy_root}"
 if test "${thimsy_slot}" = "next"; then setenv bootargs "${bootargs} thimsy.slot=next panic=5"; fi
+if test "${thimsy_chg}" = "1"; then echo "thimsy: charger power-on"; setenv bootargs "${bootargs} thimsy.boot_reason=charger"; fi
 bootm ${thimsy_fit}

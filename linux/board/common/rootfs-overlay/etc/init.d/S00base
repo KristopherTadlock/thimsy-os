@@ -9,7 +9,9 @@
 # partition of the same name (decision I40). The firmware pack is the info
 # partition of the same disk, mounted read-only, and the kernel's firmware
 # loader looks there first, before S03modules loads any module
-# (docs/linux/DEVICE-CATALOG.md 6.2). docs/init.md has the details.
+# (docs/linux/DEVICE-CATALOG.md 6.2). A charger's power-on (boot.cmd's
+# thimsy.boot_reason=charger) is recorded for thimsy-session's charge screen.
+# docs/init.md has the details.
 . "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"
 
 TAG=S00base
@@ -50,6 +52,40 @@ mount_base() {
 		"$MOUNT" -t tmpfs -o nosuid,nodev,mode=1777 tmpfs "$R/dev/shm"
 	is_mounted /dev/pts ||
 		"$MOUNT" -t devpts -o nosuid,noexec,gid=5,mode=0620,ptmxmode=0666 devpts "$R/dev/pts"
+}
+
+# Charging while off (FEATURE-GAPS Y-10; DECISIONS.md CU-CHARGE-SCREEN):
+# boot.cmd adds thimsy.boot_reason=charger to the command line when a
+# charger switched the device on. Recorded as the run key
+# sys.thimsy.boot.reason (the config store's file for it, the value with no
+# newline, as the store writes it), which thimsy-session's Charge module
+# reads before Nano starts: it shows the charge screen instead of starting
+# Nano and the deferred services. Any other reason is logged and ignored.
+# Builtins only (rcS's budget).
+boot_reason() {
+	_cmd=
+	if [ -r "$R/proc/cmdline" ]; then
+		read -r _cmd < "$R/proc/cmdline" || :
+	fi
+	_why=
+	set -f
+	for _w in $_cmd; do
+		case $_w in
+		thimsy.boot_reason=*) _why=${_w#thimsy.boot_reason=} ;;
+		esac
+	done
+	set +f
+	case $_why in
+	'') return 0 ;;
+	charger) ;;
+	*)
+		thimsy_warn $TAG "unknown boot reason '$_why': ignored"
+		return 0
+		;;
+	esac
+	printf '%s' "$_why" > "$R/run/thimsy/props/sys.thimsy.boot.reason" || return 1
+	thimsy_kmsg "boot reason: $_why"
+	thimsy_log $TAG "boot reason $_why: thimsy-session shows the charge screen"
 }
 
 mount_data() {
@@ -251,6 +287,7 @@ case ${1:-start} in
 start)
 	mount_base
 	thimsy_mark s00-mounts
+	boot_reason || thimsy_warn $TAG "the boot reason was not recorded"
 	mount_storage
 	mount_info
 	factory_reset
