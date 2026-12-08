@@ -288,8 +288,14 @@ def lint(linux: Path = LINUX, repo: Optional[Path] = REPO, rep: Optional[Report]
             else:
                 rep.error("%s/%s/%s.hash is missing" % (base, name, name))
         else:
+            # A "# sha256  <hash>  <file>" line is a file whose hash waits for its first download.
+            placeholders = re.findall(r"^#\s*sha256\s+<hash>\s+(\S+)",
+                                      hash_path.read_text(encoding="utf-8"), re.M)
             if check_hash_file(rep, "%s/%s/%s.hash" % (base, name, name), hash_path) == 0:
                 rep.wait("%s: %s.hash has no hash yet (needs the first download)" % (name, name))
+            elif placeholders:
+                rep.wait("%s: %s.hash has no hash yet for %s (needs the first download)"
+                         % (name, name, ", ".join(placeholders)))
         # A build.sh tarball package's other downloads (build.sh appends these lines).
         extra = d / "extra-downloads.hash"
         if extra.is_file():
