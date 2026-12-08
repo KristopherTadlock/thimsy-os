@@ -704,7 +704,7 @@ Beside the seam, the Control Center's Wi-Fi tile reads `global:wifi_on` through 
 
 ---
 
-### B.14 The SyncthingPaths seam (CU-SYNCTHING; FEATURE-GAPS N-7, written)
+### B.15 The SyncthingPaths seam (CU-SYNCTHING; FEATURE-GAPS N-7, written)
 
 Where Syncthing's daemon, config and new folders are, and how a folder the user picks becomes a path the daemon can reach: **written, uncompiled** (OA-36). The seam follows `nano/platform/seams/README.md` (`nano/platform/seams/SyncthingPaths.h`, `namespace nanoseam::syncthingpaths`). The client itself (`NanoSyncthing.cpp`, `NanoMenuSyncthing.cpp`) is shared code on both builds.
 
