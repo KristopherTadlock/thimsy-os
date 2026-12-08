@@ -55,7 +55,9 @@ CRTCs' `CTM`, `GAMMA_LUT` and `GAMMA_LUT_SIZE`, publishes `sys.thimsy.display.co
 the colour at the next present. A write of any row's key does the same: the keys' observers only
 raise a flag. The flag is checked by the frame hook (`sDrmPlatformFrameHook`), which
 `drmFlipRingSlot` calls once the last flip has landed and before the next commit, so the blocking
-property commit never meets a flip in flight. Nothing is read per frame: one atomic load. Only a
+property commit never meets a flip in flight. `drmPushFrame`, the copy path used when zero-copy
+is not set up, calls it before its flips: the last legacy flip was queued a frame earlier, and the
+blocking commit waits for it. Nothing is read per frame: one atomic load. Only a
 part that changed is set again.
 
 ## DC Dimming Emulation
@@ -104,6 +106,7 @@ game moves the backlight while the picture keeps the dim it started with.
 rate. The display reads them before each splash and take-back and hands the rate to the KMS code:
 a panel's mode of the same size at that rate when its connector lists one (`sDrmPanelModePick`;
 the connector is read only while a lock is asked for), and on a monitor the same size at that rate
-after the output's own pick. No such mode: the mode stays as it was. Automatic (rate 0) changes
+after the output's own pick. No such mode: the mode stays as it was. A panel whose driver refuses
+the locked mode is lit at the mode it had, with the same buffers. Automatic (rate 0) changes
 nothing, since Nano's KMS never leaves the panel's mode anyway. A change applies from Nano's next
 start or take-back, not at once; the hook applies the lock to a game's modeset (PLANE-DISPLAY).

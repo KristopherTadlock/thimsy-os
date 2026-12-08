@@ -104,7 +104,7 @@ int readIntFile(const std::string& path, int def) {
 }
 
 bool writeIntFile(const std::string& path, int value) {
-    int fd = ::open(path.c_str(), O_WRONLY | O_CLOEXEC);
+    int fd = ::open(path.c_str(), O_WRONLY | O_TRUNC | O_CLOEXEC);
     if (fd < 0) return false;
     char buf[32];
     const int len = snprintf(buf, sizeof(buf), "%d", value);

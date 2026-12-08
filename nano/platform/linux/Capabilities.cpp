@@ -152,7 +152,7 @@ constexpr Rule kRules[] = {
     {Cap::LockSounds, marker("lock-sounds"), kNone, "SESSION-POWER, after the Cube check"},
     {Cap::MultiVolume, marker("multi-volume"), kNone, "AUDIO-BT: a volume per output"},
     {Cap::Bfi, marker("bfi"), kNone, "BFI: the plane hook's black frames"},
-    {Cap::RefreshLock, marker("refresh-lock"), kNone, "no package yet"},
+    {Cap::RefreshLock, marker("refresh-lock"), kNone, "PLANE-DISPLAY's marker; Nano's mode pick is DISPLAY-2's (CU-DISPLAY-2-9)"},
     {Cap::UsbDebugging, marker("usb-debugging"), kNone, "MTP-B: the adbd package"},
     {Cap::UsbRoleSwitch, runtimeKey("sys.thimsy.usb.role_switch"), kNone, "MTP-B: the controller's role switch"},
     {Cap::TouchViz, deviceFlag("touch"), marker("touch-viz"), "TOUCH-VIZ, where device.json's touch.present is true"},

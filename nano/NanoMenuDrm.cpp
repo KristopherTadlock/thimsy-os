@@ -914,7 +914,9 @@ bool drmTryAddDisplay(int fd, uint32_t crtcId, uint32_t connId, const char* stag
     if (!crtc.mode_valid) return false;
 
     // The platform's refresh lock on a panel (sDrmPanelModePick; S-25b). Not on the output's own
-    // call: its pick (sDrmOutputModePick) has the lock already.
+    // call: its pick (sDrmOutputModePick) has the lock already. The mode before the pick is kept: a
+    // locked mode the driver refuses falls back to it below (same size, so the same buffers).
+    const struct drm_mode_modeinfo unlocked = crtc.mode;
     if (sDrmPlatformOutput && sDrmPanelModePick && strcmp(stage, "output") != 0)
         drmPlatformPanelMode(fd, connId, &crtc.mode, stage);
 
@@ -929,19 +931,30 @@ bool drmTryAddDisplay(int fd, uint32_t crtcId, uint32_t connId, const char* stag
     crtc.fb_id = buf0.fbId;
     crtc.set_connectors_ptr = (uint64_t)(uintptr_t)&connId;
     crtc.count_connectors = 1;
-    int ret = ioctl(fd, DRM_IOCTL_MODE_SETCRTC, &crtc);
-    int setcrtc_errno = errno;
-
-    // If SETCRTC fails with EINVAL (Qualcomm SDE cont_splash), use
-    // atomic modeset (shared helper, also used by the wake recommit).
-    if (ret != 0 && setcrtc_errno == EINVAL) {
-        ret = drmAtomicModesetFallback(fd, crtcId, connId, crtc.mode,
-                                       buf0.fbId, w, h);
+    int ret = 0;
+    int setcrtc_errno = 0;
+    // Twice at most: the second time only when the refresh lock changed the mode and the driver
+    // refused it; the panel is then lit at the mode it had (CU-DISPLAY-2-9).
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        ret = ioctl(fd, DRM_IOCTL_MODE_SETCRTC, &crtc);
         setcrtc_errno = errno;
-        if (ret == 0) {
-            ALOGW("NanoMenu DRM %s: atomic modeset OK (legacy SETCRTC was EINVAL)",
-                  stage);
+
+        // If SETCRTC fails with EINVAL (Qualcomm SDE cont_splash), use
+        // atomic modeset (shared helper, also used by the wake recommit).
+        if (ret != 0 && setcrtc_errno == EINVAL) {
+            ret = drmAtomicModesetFallback(fd, crtcId, connId, crtc.mode,
+                                           buf0.fbId, w, h);
+            setcrtc_errno = errno;
+            if (ret == 0) {
+                ALOGW("NanoMenu DRM %s: atomic modeset OK (legacy SETCRTC was EINVAL)",
+                      stage);
+            }
         }
+        if (ret == 0 || attempt != 0 || memcmp(&unlocked, &crtc.mode, sizeof(unlocked)) == 0) break;
+        ALOGW("NanoMenu DRM %s: connector %u refused the locked %ux%u@%u (%s); back to %ux%u@%u", stage,
+              connId, crtc.mode.hdisplay, crtc.mode.vdisplay, crtc.mode.vrefresh, strerror(setcrtc_errno),
+              unlocked.hdisplay, unlocked.vdisplay, unlocked.vrefresh);
+        crtc.mode = unlocked;
     }
 
     int64_t now = systemTime(SYSTEM_TIME_MONOTONIC) / 1000000LL;
@@ -3304,6 +3317,11 @@ void drmPushFrame(uint32_t glWidth, uint32_t glHeight) {
     }
 
     int64_t tCopy = verbose ? (systemTime(SYSTEM_TIME_MONOTONIC) / 1000LL) : 0;
+
+    // The platform's frame hook (sDrmPlatformFrameHook; never set by the firmware), as in
+    // drmFlipRingSlot: the last legacy flip was queued a frame ago, and a blocking property commit
+    // the hook makes waits for it.
+    if (sDrmPlatformFrameHook) sDrmPlatformFrameHook();
 
     // Page flip each display
     for (auto& d : sDrmDisplays) {

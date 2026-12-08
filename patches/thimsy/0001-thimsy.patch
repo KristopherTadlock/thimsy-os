@@ -46661,7 +46661,7 @@ index 62e77314ccd..b634b113953 100644
      property_set("sys.gammaos.nano.menu_active", "1");
      property_set("sys.gammaos.nano.drop_input", "0");
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.cpp
-index cecc918f549..c3711dd2ca9 100644
+index cecc918f549..9c4f78108b7 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.cpp
 @@ -359,6 +359,16 @@ int sRingPrimedCount = 0;
@@ -46969,7 +46969,7 @@ index cecc918f549..c3711dd2ca9 100644
  // Try to bring up a single DRM CRTC with the given connector. Returns true
  // if the CRTC was added to sDrmDisplays. Non-blocking: if the mode is not
  // valid (display not ready), returns false immediately -- caller can retry
-@@ -609,36 +875,54 @@ bool drmTryAddDisplay(int fd, uint32_t crtcId, uint32_t connId, const char* stag
+@@ -609,55 +875,86 @@ bool drmTryAddDisplay(int fd, uint32_t crtcId, uint32_t connId, const char* stag
      crtc.crtc_id = crtcId;
      ioctl(fd, DRM_IOCTL_MODE_GETCRTC, &crtc);
  
@@ -47032,7 +47032,9 @@ index cecc918f549..c3711dd2ca9 100644
      if (!crtc.mode_valid) return false;
  
 +    // The platform's refresh lock on a panel (sDrmPanelModePick; S-25b). Not on the output's own
-+    // call: its pick (sDrmOutputModePick) has the lock already.
++    // call: its pick (sDrmOutputModePick) has the lock already. The mode before the pick is kept: a
++    // locked mode the driver refuses falls back to it below (same size, so the same buffers).
++    const struct drm_mode_modeinfo unlocked = crtc.mode;
 +    if (sDrmPlatformOutput && sDrmPanelModePick && strcmp(stage, "output") != 0)
 +        drmPlatformPanelMode(fd, connId, &crtc.mode, stage);
 +
@@ -47045,7 +47047,48 @@ index cecc918f549..c3711dd2ca9 100644
          return false;
      }
  
-@@ -674,8 +958,8 @@ bool drmTryAddDisplay(int fd, uint32_t crtcId, uint32_t connId, const char* stag
+     crtc.fb_id = buf0.fbId;
+     crtc.set_connectors_ptr = (uint64_t)(uintptr_t)&connId;
+     crtc.count_connectors = 1;
+-    int ret = ioctl(fd, DRM_IOCTL_MODE_SETCRTC, &crtc);
+-    int setcrtc_errno = errno;
+-
+-    // If SETCRTC fails with EINVAL (Qualcomm SDE cont_splash), use
+-    // atomic modeset (shared helper, also used by the wake recommit).
+-    if (ret != 0 && setcrtc_errno == EINVAL) {
+-        ret = drmAtomicModesetFallback(fd, crtcId, connId, crtc.mode,
+-                                       buf0.fbId, w, h);
++    int ret = 0;
++    int setcrtc_errno = 0;
++    // Twice at most: the second time only when the refresh lock changed the mode and the driver
++    // refused it; the panel is then lit at the mode it had (CU-DISPLAY-2-9).
++    for (int attempt = 0; attempt < 2; ++attempt) {
++        ret = ioctl(fd, DRM_IOCTL_MODE_SETCRTC, &crtc);
+         setcrtc_errno = errno;
+-        if (ret == 0) {
+-            ALOGW("NanoMenu DRM %s: atomic modeset OK (legacy SETCRTC was EINVAL)",
+-                  stage);
++
++        // If SETCRTC fails with EINVAL (Qualcomm SDE cont_splash), use
++        // atomic modeset (shared helper, also used by the wake recommit).
++        if (ret != 0 && setcrtc_errno == EINVAL) {
++            ret = drmAtomicModesetFallback(fd, crtcId, connId, crtc.mode,
++                                           buf0.fbId, w, h);
++            setcrtc_errno = errno;
++            if (ret == 0) {
++                ALOGW("NanoMenu DRM %s: atomic modeset OK (legacy SETCRTC was EINVAL)",
++                      stage);
++            }
+         }
++        if (ret == 0 || attempt != 0 || memcmp(&unlocked, &crtc.mode, sizeof(unlocked)) == 0) break;
++        ALOGW("NanoMenu DRM %s: connector %u refused the locked %ux%u@%u (%s); back to %ux%u@%u", stage,
++              connId, crtc.mode.hdisplay, crtc.mode.vdisplay, crtc.mode.vrefresh, strerror(setcrtc_errno),
++              unlocked.hdisplay, unlocked.vdisplay, unlocked.vrefresh);
++        crtc.mode = unlocked;
+     }
+ 
+     int64_t now = systemTime(SYSTEM_TIME_MONOTONIC) / 1000000LL;
+@@ -674,8 +971,8 @@ bool drmTryAddDisplay(int fd, uint32_t crtcId, uint32_t connId, const char* stag
      }
  
      if (ret != 0) {
@@ -47056,7 +47099,7 @@ index cecc918f549..c3711dd2ca9 100644
          return false;
      }
  
-@@ -690,6 +974,122 @@ bool drmTryAddDisplay(int fd, uint32_t crtcId, uint32_t connId, const char* stag
+@@ -690,6 +987,122 @@ bool drmTryAddDisplay(int fd, uint32_t crtcId, uint32_t connId, const char* stag
      return true;
  }
  
@@ -47179,7 +47222,7 @@ index cecc918f549..c3711dd2ca9 100644
  // Re-probe DRM CRTCs that weren't ready at drmEarlySplash() time. Called
  // periodically from the main loop so a slow-to-come-up display can be
  // brought in without blocking the fast path. Bounded by sDrmRescanDeadlineNs
-@@ -807,7 +1207,18 @@ void drmEarlySplash(int existingFd) {
+@@ -807,7 +1220,18 @@ void drmEarlySplash(int existingFd) {
      // Enumerate CRTCs independently -- a slow display does NOT hold back a
      // fast one. Any CRTC that isn't ready here is retried by drmRescanDisplays().
      int attempted = 0, addedCount = 0;
@@ -47199,7 +47242,7 @@ index cecc918f549..c3711dd2ca9 100644
          attempted++;
          uint32_t connId = (c < numConns) ? connectors[c] : 0;
          if (drmTryAddDisplay(fd, crtcs[c], connId, "splash")) addedCount++;
-@@ -830,6 +1241,8 @@ void drmEarlySplash(int existingFd) {
+@@ -830,6 +1254,8 @@ void drmEarlySplash(int existingFd) {
      // This is a bounded window: if a panel hasn't come up by then, it is
      // either broken or never going to, so we stop spending ioctls on it.
      sDrmRescanDeadlineNs = systemTime(SYSTEM_TIME_MONOTONIC) + 5000000000LL;
@@ -47208,7 +47251,7 @@ index cecc918f549..c3711dd2ca9 100644
  
      // GammaOS: Read persist.gammaos.nano.primary_display to choose which
      // enumerated CRTC receives the XMB/menu AHB. All other displays receive
-@@ -892,202 +1305,19 @@ void drmEarlySplash(int existingFd) {
+@@ -892,202 +1318,19 @@ void drmEarlySplash(int existingFd) {
                    sDrmFlipH ? 1 : 0, sDrmFlipV ? 1 : 0);
          }
      }
@@ -47418,7 +47461,7 @@ index cecc918f549..c3711dd2ca9 100644
  // Set up fast GPU->DRM rendering via AHardwareBuffer.
  // GPU renders into an AHB-backed FBO, then we lock the AHB for CPU read
  // (fast, no driver format conversion) and memcpy to DRM dumb buffer.
-@@ -2165,6 +2395,11 @@ void drmFlipRingSlot(int idx, bool skipNonPrimary) {
+@@ -2165,6 +2408,11 @@ void drmFlipRingSlot(int idx, bool skipNonPrimary) {
          }
      }
  
@@ -47430,11 +47473,23 @@ index cecc918f549..c3711dd2ca9 100644
      // Frame-sync mode: delay the SECONDARY CRTC's flip by one refresh so
      // its logical content matches what the PRIMARY CRTC is showing at
      // the same wall-clock moment.
+@@ -3070,6 +3318,11 @@ void drmPushFrame(uint32_t glWidth, uint32_t glHeight) {
+ 
+     int64_t tCopy = verbose ? (systemTime(SYSTEM_TIME_MONOTONIC) / 1000LL) : 0;
+ 
++    // The platform's frame hook (sDrmPlatformFrameHook; never set by the firmware), as in
++    // drmFlipRingSlot: the last legacy flip was queued a frame ago, and a blocking property commit
++    // the hook makes waits for it.
++    if (sDrmPlatformFrameHook) sDrmPlatformFrameHook();
++
+     // Page flip each display
+     for (auto& d : sDrmDisplays) {
+         int idx = 1 - d.activeBuffer;
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.h b/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.h
-index 599bb83a06f..67b65e35b69 100644
+index 599bb83a06f..269554b9fcf 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.h
-@@ -238,6 +238,29 @@ extern int sRingPrimedCount;
+@@ -238,6 +238,30 @@ extern int sRingPrimedCount;
  extern int sDrmPrimaryIdx;
  extern int64_t sDrmRescanDeadlineNs;
  
@@ -47456,9 +47511,10 @@ index 599bb83a06f..67b65e35b69 100644
 +extern int (*sDrmPanelModePick)(const struct drm_mode_modeinfo* modes, int count,
 +                                const struct drm_mode_modeinfo* current);
 +// The platform's frame hook (DISPLAY-2; never set by the firmware): called on the render thread at
-+// each present, after the last flip has landed and before the next commit, so a blocking property
-+// commit it makes (the CRTC's colour) never meets a flip in flight. It must cost nothing when it has
-+// nothing to do: no key or file read (the Linux display checks one atomic flag).
++// each present (drmFlipRingSlot and drmPushFrame), after the last flip has landed or been queued a
++// frame earlier and before the next commit, so a blocking property commit it makes (the CRTC's
++// colour) waits for that flip and never races it. It must cost nothing when it has nothing to do:
++// no key or file read (the Linux display checks one atomic flag).
 +extern void (*sDrmPlatformFrameHook)();
 +
  // ---------------------------------------------------------------------------
