@@ -434,6 +434,7 @@
     "nano:NanoMenu.h",
     "nano:NanoPlatform.h",
     "nano:NanoSystemsHeal.h",
+    "nano:platform/seams/StorePaths.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h",
     "shim:compat/include/utils/SystemClock.h"
@@ -1291,6 +1292,7 @@
     "nano:NanoScrapePlan.h",
     "nano:NanoScraper.h",
     "nano:NanoSdAdopt.h",
+    "nano:platform/seams/StorePaths.h",
     "nano:stb_image.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h",
@@ -2281,6 +2283,11 @@
     "sibling:share_config.h"
    ]
   },
+  "platform/firmware/StorePaths.cpp": {
+   "includes": [
+    "nano:platform/seams/StorePaths.h"
+   ]
+  },
   "platform/firmware/SystemActions.cpp": {
    "includes": [
     "nano:NanoPlatform.h",
@@ -2598,6 +2605,14 @@
     "nano:platform/host/ShellGateHost.h"
    ]
   },
+  "platform/host/StorePaths.cpp": {
+   "includes": [
+    "nano:NanoPlatform.h",
+    "nano:platform/linux/StorePathsCard.h",
+    "nano:platform/seams/StorePaths.h",
+    "shim:compat/include/cutils/properties.h"
+   ]
+  },
   "platform/linux/AudioAlsa.cpp": {
    "includes": [
     "lib:alsa:alsa/asoundlib.h",
@@ -2894,6 +2909,22 @@
     "nano:platform/linux/ShellGate.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
+   ]
+  },
+  "platform/linux/StorePaths.cpp": {
+   "includes": [
+    "nano:NanoPlatform.h",
+    "nano:platform/linux/StorePathsCard.h",
+    "nano:platform/linux/Volumes.h",
+    "nano:platform/seams/StorePaths.h",
+    "shim:compat/include/cutils/properties.h"
+   ]
+  },
+  "platform/linux/StorePathsCard.h": {
+   "includes": [
+    "libthimsy:thimsy/json.h",
+    "nano:NanoPlatform.h",
+    "nano:platform/seams/StorePaths.h"
    ]
   },
   "platform/linux/SysSeams.cpp": {
@@ -3448,8 +3479,10 @@
   },
   "platform/linux/tests/volumes_test.cpp": {
    "includes": [
+    "missing:StorePathsCard.h",
     "missing:Volumes.h",
     "missing:compat_test_util.h",
+    "nano:platform/seams/StorePaths.h",
     "shim:compat/include/cutils/properties.h"
    ]
   },
@@ -7391,6 +7424,12 @@
     ]
    }
   },
+  "platform/firmware/StorePaths.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {}
+  },
   "platform/firmware/SystemActions.cpp": {
    "modules": [
     "gammaos-nano"
@@ -8294,6 +8333,7 @@
    "platform/firmware/Radios.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Settings.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/ShareSecrets.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/StorePaths.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/SystemActions.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Volumes.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "NanoMenuDrmBuffers.cpp": "the AHardwareBuffer render-target back end (G9a); Linux links platform/linux/display/DrmBuffersGbm.cpp instead",

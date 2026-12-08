@@ -27,6 +27,7 @@
 #include "NanoJson.h"
 #include "NanoSdAdopt.h"   // a damaged index set aside
 #include "NanoI18n.h"    // trDyn() runtime translation of hardcoded UI strings
+#include "platform/seams/StorePaths.h"   // a card's paths under its other ids (G2)
 #include "stb_image.h"   // stbi_load (impl in NanoMenuPS3Icons.cpp); AImageDecoder fails on the scrape art
 
 #include <algorithm>
@@ -211,6 +212,10 @@ void NanoMenu::loadScrapeIndex(bool again) {
     // On the card (the ES-DE folder) anything can write the index: its pictures are only the ones in
     // the media folders Nano uses (they are deleted with Clear Boxart).
     const bool onCard = esdeStoreMode();
+    // Paths written under another id of this card (the Cube's /storage/00000000-..., G2) are read as
+    // the card is mounted here, so the art checks below and the lookups by game see them; a save
+    // writes them so (LIBRARY-FORMAT 4.11, OA-64 A30). Android reads every path as it is.
+    const std::string foundIn = mScrapeCacheDir;
     auto artOk = [&](const std::string& p) {
         if (!onCard || p.empty()) return true;
         if (p.find("..") != std::string::npos) return false;
@@ -220,11 +225,13 @@ void NanoMenu::loadScrapeIndex(bool again) {
     };
     for (const auto& it : items->arr) {
         if (!it.isObject()) continue;
-        std::string rom = it.getString("rom");
-        if (rom.empty()) continue;
+        const std::string raw = it.getString("rom");
+        if (raw.empty()) continue;
+        std::string rom = nanoseam::canonicalStorePath(raw, foundIn);
+        if (rom != raw && mScrapeIndex.count(rom)) continue;   // the card's own spelling wins
         ScrapeEntry e;
-        e.box     = it.getString("box");
-        e.fan     = it.getString("fan");
+        e.box     = nanoseam::canonicalStorePath(it.getString("box"), foundIn);
+        e.fan     = nanoseam::canonicalStorePath(it.getString("fan"), foundIn);
         if (!artOk(e.box)) e.box.clear();
         if (!artOk(e.fan)) e.fan.clear();
         e.title   = it.getString("title");
@@ -472,11 +479,16 @@ void NanoMenu::loadRomNameOverrides() {
     }
     const njson::Value* items = root.find("items");
     if (!items || !items->isArray()) return;
+    // A game named under another id of this card (the Cube's, G2) is the game as the card is mounted
+    // here; the card's own spelling wins over it. Android reads every path as it is.
+    const std::string foundIn = namesPath.substr(0, namesPath.find_last_of('/'));
     for (const auto& it : items->arr) {
         if (!it.isObject()) continue;
-        std::string rom = it.getString("rom");
+        const std::string raw = it.getString("rom");
         std::string name = it.getString("name");
-        if (rom.empty() || name.empty()) continue;
+        if (raw.empty() || name.empty()) continue;
+        std::string rom = nanoseam::canonicalStorePath(raw, foundIn);
+        if (rom != raw && mRomNameOverride.count(rom)) continue;
         // A title changed elsewhere (ES-DE, another card's copy) is the gamelist's: the override goes.
         if (!mEsdeGlNames.empty()) {
             auto gi = mEsdeGlNames.find(esdeKey(rom));
@@ -496,6 +508,8 @@ void NanoMenu::saveRomNameOverrides() {
     njson::Value root = njson::Value::makeObject();
     root.set("version") = njson::Value::makeNumber(1);
     njson::Value items = njson::Value::makeArray();
+    const std::string namesFile = romNamesPath();
+    const std::string namesDir = namesFile.substr(0, namesFile.find_last_of('/'));
     for (const auto& kv : mRomNameOverride) {
         if (kv.first.empty() || kv.second.empty()) continue;
         // Prune entries whose ROM file no longer exists (skip network/content paths,
@@ -503,8 +517,9 @@ void NanoMenu::saveRomNameOverrides() {
         bool localPath = kv.first.rfind("content://", 0) != 0
                          && kv.first.rfind("/mnt/shares/", 0) != 0;
         if (localPath) {
+            // A game under another id of this card (G2) is looked for on the card as it is mounted.
             struct stat pst;
-            if (stat(kv.first.c_str(), &pst) != 0) continue;
+            if (stat(nanoseam::canonicalStorePath(kv.first, namesDir).c_str(), &pst) != 0) continue;
         }
         njson::Value o = njson::Value::makeObject();
         o.set("rom")  = njson::Value::makeString(kv.first);

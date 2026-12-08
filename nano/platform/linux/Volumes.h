@@ -41,6 +41,9 @@
 // use as above; slotVolumePresent() is an "sd" drive being checked, or listed mounted before its
 // folder is a mount, so a launch waits for a card that is on its way; directMountOk() is false, as
 // /storage/<id> has no FUSE layer to skip. Nothing here opens a block device (decision I40).
+//
+// The default store (G1, CU-ESDE-STORE): bootGamesDrive() and defaultStoreFolder() below name the
+// boot card's games drive and its ES-DE folder, which become Nano's store at the first start.
 #pragma once
 
 #include <functional>
@@ -103,6 +106,29 @@ std::string keepReadOnlyVerb(const std::string& id);
 // needing a decision again ("ownership" becomes "declined"). As requestTakeOwnership otherwise.
 bool requestKeepReadOnly(const std::string& id,
                          const std::function<void(const std::string& verb)>& sessionRequest = nullptr);
+
+// --- The default store (G1; CU-ESDE-STORE) -------------------------------------------------------
+// Nano's store (the ES-DE folder) goes on the boot card's games drive at the first start, when none
+// is set: LIBRARY-FORMAT.md section 9's default-store hook, decision I44 (the boot card's games
+// drive is the default library). StorePaths.cpp's defaultStoreDir() asks it; the shared
+// esdeStoreTick (NanoEsdeStore.cpp) then sets the store as esdeUseCard does.
+
+// Of `list`, the boot card's games drive Nano can use: on the boot disk, "mounted", in use
+// (`inUse`: its folder is a mount), not read-only, and not held read-only for Nano (OA-29). The first
+// by path when there are several; "" when there is none. Never a drive of another card or USB drive:
+// slot 2's card is the user's choice, not the default (G17, PCFG-A).
+std::string bootGamesDriveIn(const std::vector<VolumeEntry>& list,
+                             const std::function<bool(const std::string& path)>& inUse);
+
+// The boot card's games drive in `volumes` (Linux's, made by makeVolumes): its path when Nano can
+// write to it, else "" (no such drive, being checked, pulled, read-only, or `volumes` is another
+// platform's).
+std::string bootGamesDrive(nanoplat::Volumes& volumes);
+
+// <bootGamesDrive(volumes)>/ES-DE, made (mode 0775) when it is missing: the default store. "" when
+// there is no such drive, or the folder is not there and cannot be made (a file in its place). Only
+// ever under a drive that is in use, so never on the data partition (G12).
+std::string defaultStoreFolder(nanoplat::Volumes& volumes);
 
 struct VolumesOptions {
     std::string file = "/run/thimsy/volumes.json";

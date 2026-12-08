@@ -183,6 +183,12 @@ class LinuxVolumes : public nanoplat::Volumes {
     // No FUSE layer to skip: /storage/<id> is the drive's own mount, so links keep naming it.
     bool directMountOk(const std::string& /*id*/) override { return false; }
 
+    // The boot card's games drive, when Nano can write to it (G1; bootGamesDrive in Volumes.h).
+    std::string bootGamesDrive() {
+        const std::string path = bootGamesDriveIn(snapshot(), [this](const std::string& p) { return opt_.isMount(p); });
+        return !path.empty() && access(path.c_str(), W_OK) == 0 ? path : std::string();
+    }
+
  private:
     bool inUse(const VolumeEntry& v) const {
         return v.state == "mounted" && !v.id.empty() && !v.path.empty() && opt_.isMount(v.path);
@@ -339,6 +345,37 @@ bool requestTakeOwnership(const std::string& id, const std::function<void(const 
 
 bool requestKeepReadOnly(const std::string& id, const std::function<void(const std::string& verb)>& sessionRequest) {
     return sendDriveRequest(keepReadOnlyVerb(id), id, sessionRequest);
+}
+
+std::string bootGamesDriveIn(const std::vector<VolumeEntry>& list,
+                             const std::function<bool(const std::string& path)>& inUse) {
+    std::string best;
+    for (const VolumeEntry& v : list) {
+        if (!v.bootDisk || v.state != "mounted" || v.id.empty() || v.path.empty()) continue;
+        if (v.readOnly || readOnlyForNano(v) || !inUse || !inUse(v.path)) continue;
+        if (best.empty() || v.path < best) best = v.path;
+    }
+    return best;
+}
+
+std::string bootGamesDrive(nanoplat::Volumes& volumes) {
+    LinuxVolumes* lv = dynamic_cast<LinuxVolumes*>(&volumes);
+    return lv ? lv->bootGamesDrive() : std::string();
+}
+
+std::string defaultStoreFolder(nanoplat::Volumes& volumes) {
+    const std::string drive = bootGamesDrive(volumes);
+    if (drive.empty()) return std::string();
+    const std::string dir = drive + "/ES-DE";
+    struct stat st;
+    if (stat(dir.c_str(), &st) == 0) return S_ISDIR(st.st_mode) ? dir : std::string();
+    if (::mkdir(dir.c_str(), 0775) != 0 && errno != EEXIST) {
+        ALOGW("volumes: %s cannot be made: %s; no default store yet", dir.c_str(), strerror(errno));
+        return std::string();
+    }
+    if (stat(dir.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) return std::string();
+    ALOGI("volumes: %s made, the default store (the boot card's games drive)", dir.c_str());
+    return dir;
 }
 
 std::unique_ptr<nanoplat::Volumes> makeVolumes(VolumesOptions options) {

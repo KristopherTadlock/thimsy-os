@@ -10,7 +10,7 @@
     "version": {"const": 1, "description": "This file's own major version. Bumped only if a field changes meaning; adding fields never bumps it."},
     "aliases": {
       "type": "array",
-      "description": "Every id this card has been seen under. A reader treats a path under /storage/<any listed id>/ found in this card's own files as a path on this card. One entry per id.",
+      "description": "Every id this card has been seen under. A reader treats a path under /storage/<any listed id>/ found in this card's own files as a path on this card, when that id is not mounted itself. One entry per id. Linux's reader (nano/platform/linux/StorePathsCard.h, CU-ESDE-STORE) uses only each entry's id; an entry without a volume-shaped id is skipped, and a file whose version is not 1 is not read (the scan of the card's own files stands in, LIBRARY-FORMAT.md 2.2).",
       "items": {"$ref": "#/definitions/alias"}
     },
     "writers": {

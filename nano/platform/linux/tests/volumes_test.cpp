@@ -16,15 +16,22 @@
 
 // The Linux Volumes (Volumes.h): volumes.json as thimsy-session writes it (linux/docs/session.md;
 // the files in data/ are the session's own output, see data/README), and the answers given from it
-// on a scratch /storage, with the property store's serial key driving the re-reads.
+// on a scratch /storage, with the property store's serial key driving the re-reads. Since
+// CU-ESDE-STORE also the default store (G1: the boot card's games drive) and a card's aliases
+// (G2: StorePathsCard.h and the seam's shared rules), over linux/tests/fixtures/card's cards, and
+// the seam's Linux file (StorePaths.cpp) over an installed platform's Volumes.
 
 #include "Volumes.h"
+
+#include "StorePathsCard.h"
+#include "platform/seams/StorePaths.h"
 
 #include <dirent.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 #include <algorithm>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -543,4 +550,398 @@ TEST_F(VolumesTest, TheSessionsOwnFilesForTheCardWait) {
     EXPECT_EQ(v->rawRoot("9602-C755"), "/storage/9602-C755");
     load("volumes-e2e-05-pulled.json");
     EXPECT_FALSE(v->rawMounted("9602-C755"));
+}
+
+// --- The default store (G1) and a card's aliases (G2); CU-ESDE-STORE ------------------------------
+
+namespace {
+
+const std::string kCube = "00000000-0000-0000-0000-000000000001";
+
+// linux/tests/fixtures/card, from data/ (nano/platform/linux/tests/data): five folders up is the repo.
+std::string cardFixtures() { return std::string(PLAT_TEST_DATA_DIR) + "/../../../../../linux/tests/fixtures/card"; }
+
+void copyTree(const std::string& from, const std::string& to) {
+    struct stat st;
+    ASSERT_EQ(stat(from.c_str(), &st), 0) << from;
+    if (!S_ISDIR(st.st_mode)) {
+        writeText(to, compat_test::readFile(from));
+        return;
+    }
+    mkdir(to.c_str(), 0755);
+    DIR* d = opendir(from.c_str());
+    ASSERT_TRUE(d != nullptr) << from;
+    std::vector<std::string> names;
+    while (dirent* e = readdir(d)) {
+        const std::string n = e->d_name;
+        if (n != "." && n != "..") names.push_back(n);
+    }
+    closedir(d);
+    for (const std::string& n : names) copyTree(from + "/" + n, to + "/" + n);
+}
+
+void makePath(const std::string& path) {
+    for (size_t i = 1; i < path.size(); ++i)
+        if (path[i] == '/') mkdir(path.substr(0, i).c_str(), 0755);
+}
+
+bool isDir(const std::string& path) {
+    struct stat st;
+    return stat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+// Another platform's Volumes: Linux's default-store rule does not apply to it.
+class OtherVolumes : public nanoplat::Volumes {
+ public:
+    std::string cardRoot() override { return "/storage/BBBB-0003"; }
+    bool isSlot(const std::string&) override { return true; }
+    bool present(const std::string&) override { return true; }
+    bool absent(const std::string&) override { return false; }
+    std::vector<std::string> writableFolders(const std::string&, const std::string&) override { return {}; }
+    std::string rawRoot(const std::string& id) override { return "/storage/" + id; }
+    bool rawMounted(const std::string&) override { return true; }
+    bool slotVolumePresent() override { return false; }
+    bool directMountOk(const std::string&) override { return false; }
+};
+
+}  // namespace
+
+TEST(VolumesJson, TheBootCardsGamesDrive) {
+    std::vector<VolumeEntry> list(4);
+    list[0] = {"AAAA-0002", "mounted", "/storage/AAAA-0002", "", "vfat", "", "sd", false, false, ""};
+    list[1] = {"CCCC-0003", "mounted", "/storage/CCCC-0003", "", "exfat", "", "sd", true, false, ""};
+    list[2] = {"BBBB-0004", "mounted", "/storage/BBBB-0004", "", "exfat", "", "sd", true, false, ""};
+    list[3] = {"0000-0001", "mounted", "/storage/0000-0001", "", "vfat", "", "usb", false, false, ""};
+    auto all = [](const std::string&) { return true; };
+    EXPECT_EQ(nanolinux::bootGamesDriveIn(list, all), "/storage/BBBB-0004");   // boot disk only; first by path
+    list[2].readOnly = true;
+    EXPECT_EQ(nanolinux::bootGamesDriveIn(list, all), "/storage/CCCC-0003");
+    list[1].fs = "ext4";
+    list[1].ownership = "needs_decision";
+    EXPECT_EQ(nanolinux::bootGamesDriveIn(list, all), "");
+    list[1].ownership = "nano";
+    EXPECT_EQ(nanolinux::bootGamesDriveIn(list, all), "/storage/CCCC-0003");
+    EXPECT_EQ(nanolinux::bootGamesDriveIn(list, [](const std::string&) { return false; }), "");   // not a mount
+    EXPECT_EQ(nanolinux::bootGamesDriveIn(list, nullptr), "");
+    list[1].state = "checking";
+    EXPECT_EQ(nanolinux::bootGamesDriveIn(list, all), "");
+}
+
+// G1: the boot card's games drive's ES-DE folder is made and named; slot 2's card, a USB drive, a drive
+// being checked or pulled, and a read-only one are not, and nothing is made on the data partition.
+TEST_F(VolumesTest, TheDefaultStoreIsTheBootCardsGamesDrive) {
+    const std::string usb = drive("0000-0001"), slot2 = drive("AAAA-0002"), boot = drive("BBBB-0003");
+    auto v = make();
+    publish({entry("0000-0001", "mounted", usb, "usb"), entry("AAAA-0002", "mounted", slot2, "sd"),
+             entry("BBBB-0003", "mounted", boot, "sd", true)});
+    EXPECT_EQ(v->cardRoot(), boot);
+    EXPECT_EQ(nanolinux::bootGamesDrive(*v), boot);
+    EXPECT_EQ(nanolinux::defaultStoreFolder(*v), boot + "/ES-DE");
+    EXPECT_TRUE(isDir(boot + "/ES-DE"));
+    EXPECT_EQ(nanolinux::defaultStoreFolder(*v), boot + "/ES-DE");   // there already: named again
+    EXPECT_FALSE(isDir(slot2 + "/ES-DE"));
+    EXPECT_FALSE(isDir(usb + "/ES-DE"));
+
+    publish({entry("AAAA-0002", "mounted", slot2, "sd"), entry("BBBB-0003", "checking", boot, "sd", true)});
+    EXPECT_EQ(nanolinux::defaultStoreFolder(*v), "");
+    publish({entry("AAAA-0002", "mounted", slot2, "sd")});
+    EXPECT_EQ(nanolinux::defaultStoreFolder(*v), "");
+    EXPECT_FALSE(isDir(slot2 + "/ES-DE"));
+    publish({entry("BBBB-0003", "mounted", boot, "sd", true, true)});
+    EXPECT_EQ(nanolinux::bootGamesDrive(*v), "");
+
+    // Listed mounted, but its folder is the data partition's (pulled, the list not yet rewritten).
+    const std::string pulled = drive("CCCC-0004");
+    mounts.erase(pulled);
+    publish({entry("CCCC-0004", "mounted", pulled, "sd", true)});
+    EXPECT_EQ(nanolinux::defaultStoreFolder(*v), "");
+    EXPECT_FALSE(isDir(pulled + "/ES-DE"));
+
+    // A file where the folder would go: no store there.
+    const std::string blocked = drive("DDDD-0005");
+    writeText(blocked + "/ES-DE", "a file, not a folder");
+    publish({entry("DDDD-0005", "mounted", blocked, "sd", true)});
+    EXPECT_EQ(nanolinux::defaultStoreFolder(*v), "");
+
+    OtherVolumes other;
+    EXPECT_EQ(nanolinux::bootGamesDrive(other), "");
+    EXPECT_EQ(nanolinux::defaultStoreFolder(other), "");
+}
+
+TEST(StorePathsRules, VolumeIdsOfPaths) {
+    using namespace nanoseam::storepaths;
+    std::string rest;
+    EXPECT_EQ(volumeIdOf("/storage/9602-C755/ROMs/psx", "/storage", &rest), "9602-C755");
+    EXPECT_EQ(rest, "/ROMs/psx");
+    EXPECT_EQ(volumeIdOf("/storage/9602-C755", "/storage", &rest), "9602-C755");
+    EXPECT_EQ(rest, "");
+    EXPECT_EQ(volumeIdOf("/mnt/media_rw/" + kCube + "/x", "/storage", &rest), kCube);
+    EXPECT_EQ(rest, "/x");
+    EXPECT_EQ(volumeIdOf("/storage/emulated/0/ROMs", "/storage", &rest), "");
+    EXPECT_EQ(volumeIdOf("/storage/self/primary/ROMs", "/storage", &rest), "");
+    EXPECT_EQ(volumeIdOf("/data/media/0/ROMs", "/storage", &rest), "");
+    EXPECT_EQ(volumeIdOf("/mnt/shares/nas/ROMs", "/storage", &rest), "");
+    EXPECT_EQ(volumeIdOf("/storagex/9602-C755/x", "/storage", &rest), "");
+    EXPECT_EQ(volumeIdOf("/mnt/media_rw/9602-C755/x", "/tmp/s", &rest), "");   // the legacy form only on a device
+    EXPECT_EQ(volumeIdOf("/tmp/s/9602-C755/x", "/tmp/s", &rest), "9602-C755");
+    EXPECT_TRUE(androidIndexId(kCube));
+    EXPECT_TRUE(androidIndexId("00000000-0000-0000-0000-00000000000a"));
+    EXPECT_FALSE(androidIndexId("9602-C755"));
+    EXPECT_FALSE(androidIndexId("0f3c2a9e-5b1d-4c6e-8a7f-112233445566"));
+    EXPECT_FALSE(androidIndexId("00000000-0000-0000-0000-00000000000g"));
+    EXPECT_TRUE(sameVolumeId("1234-abcd", "1234-ABCD"));
+    EXPECT_FALSE(sameVolumeId("1234-ABCD", "1234-ABCE"));
+    EXPECT_TRUE(volumeIdShape("1234-abcd"));
+    EXPECT_FALSE(volumeIdShape("emulated"));
+}
+
+TEST(StorePathsRules, CubeIdsFoundInText) {
+    std::vector<std::string> ids;
+    nanoseam::storepaths::androidIndexIdsIn(
+            "<string name=\"ROMDirectory\" value=\"/storage/" + kCube + "/ROMs\" />\n"
+            "/storage/00000000-0000-0000-0000-00000000000A/Homebrew/x.nes\n"
+            "CurrentDirectory = /storage/" + kCube + "\n"
+            "/storage/00000000-0000-0000-0000-0000000000012/thirteen digits\n"
+            "/mnt/media_rw/00000000-0000-0000-0000-000000000003/x\n"
+            "/storage/9602-C755/ROMs\n"
+            "{\"rom\": \"/storage/00000000-0000-0000-0000-000000000004\"}",
+            &ids);
+    const std::vector<std::string> want = {kCube, "00000000-0000-0000-0000-00000000000A",
+                                           "00000000-0000-0000-0000-000000000004",
+                                           "00000000-0000-0000-0000-000000000003"};
+    EXPECT_EQ(ids, want);
+}
+
+TEST(StorePathsRules, PathsMoveOntoTheCard) {
+    using nanoseam::storepaths::ontoCard;
+    const std::vector<std::string> aliases = {kCube};
+    const std::string card = "/storage/9602-C755";
+    EXPECT_EQ(ontoCard("/storage/" + kCube + "/Homebrew/demo.nes", "/storage", card, aliases),
+              card + "/Homebrew/demo.nes");
+    EXPECT_EQ(ontoCard("/mnt/media_rw/" + kCube + "/ROMs", "/storage", card, aliases), card + "/ROMs");
+    EXPECT_EQ(ontoCard("/storage/" + kCube, "/storage", card, aliases), card);
+    const std::string other = "/storage/00000000-0000-0000-0000-000000000002/x";
+    EXPECT_EQ(ontoCard(other, "/storage", card, aliases), other);   // not this card's: a missing volume
+    EXPECT_EQ(ontoCard("/storage/emulated/0/x", "/storage", card, aliases), "/storage/emulated/0/x");
+    EXPECT_EQ(ontoCard("", "/storage", card, aliases), "");
+}
+
+TEST(CardAliases, CardJson) {
+    using nanolinux::storecard::aliasesFromCardJson;
+    std::vector<std::string> ids;
+    ASSERT_TRUE(aliasesFromCardJson(compat_test::readFile(cardFixtures() + "/linux-written/emulator_config/card.json"), &ids));
+    const std::vector<std::string> both = {"9602-C755", kCube};
+    EXPECT_EQ(ids, both);
+    // Unknown fields are kept out of the way, never refused; bad entries are skipped; each id once.
+    ASSERT_TRUE(aliasesFromCardJson(R"({"version": 1, "later": [1], "aliases": [
+        {"id": "00000000-0000-0000-0000-000000000001", "kind": "android-index", "new": true},
+        {"id": "../etc", "kind": "serial"}, {"kind": "serial"}, 7,
+        {"id": "00000000-0000-0000-0000-000000000001", "kind": "android-index"}]})", &ids));
+    const std::vector<std::string> one = {kCube};
+    EXPECT_EQ(ids, one);
+    for (const char* bad : {"", "[]", R"({"version": 2, "aliases": []})", R"({"aliases": []})",
+                            R"({"version": 1, "aliases": {}})", R"({"version": 1})"}) {
+        EXPECT_FALSE(aliasesFromCardJson(bad, &ids)) << bad;
+        EXPECT_TRUE(ids.empty()) << bad;
+    }
+}
+
+// The Cube's card (no card.json): its id comes from the prefixes in its own files (D20(b)). The
+// Linux-visited card: from card.json, without the card's own id.
+TEST(CardAliases, TheFixtureCards) {
+    const std::string cube = cardFixtures() + "/android-cube";
+    ASSERT_TRUE(access((cube + "/emulator_config/card.json").c_str(), F_OK) != 0);
+    const std::vector<std::string> want = {kCube};
+    EXPECT_EQ(nanolinux::storecard::scanCardPrefixes(cube, cube + "/ES-DE"), want);
+    EXPECT_EQ(nanolinux::storecard::readCardAliases(cube, "9602-C755", cube + "/ES-DE"), want);
+    const std::string visited = cardFixtures() + "/linux-written";
+    EXPECT_EQ(nanolinux::storecard::readCardAliases(visited, "9602-C755", visited + "/ES-DE"), want);
+    EXPECT_TRUE(nanolinux::storecard::readCardAliases(visited, kCube, visited + "/ES-DE").size() == 1);   // 9602-C755
+}
+
+// The scan reads the ES-DE folder's settings, collections and nano/*.json, and emulator_config's text
+// configs three folders down, skipping app/; nothing else.
+TEST(CardAliases, WhatTheScanReads) {
+    compat_test::ScratchDir dir;
+    const std::string card = dir / "card", esde = card + "/ES-DE";
+    auto put = [&](const std::string& rel, const std::string& id) {
+        makePath(card + "/" + rel);
+        writeText(card + "/" + rel, "path = /storage/00000000-0000-0000-0000-" + id + "/x\n");
+    };
+    put("ES-DE/settings/es_settings.xml", "000000000011");
+    put("ES-DE/collections/custom-a.cfg", "000000000012");
+    put("ES-DE/nano/systems.json", "000000000013");
+    put("ES-DE/gamelists/psx/gamelist.xml", "000000000014");      // not read
+    put("ES-DE/nano/sub/deep.json", "000000000015");              // not read: nano/ itself only
+    put("emulator_config/a/b/c/d.ini", "000000000016");           // three folders down
+    put("emulator_config/a/b/c/d/e.ini", "000000000017");         // four: not read
+    put("emulator_config/flycast/app/emu.cfg", "000000000018");   // Android's mirror: not read
+    put("emulator_config/a/core.bin", "000000000019");            // not a text config
+    put("emulator_config/retroarch/retroarch.CFG", "00000000001a");
+    std::vector<std::string> got = nanolinux::storecard::scanCardPrefixes(card, esde);
+    std::sort(got.begin(), got.end());
+    const std::vector<std::string> want = {"00000000-0000-0000-0000-000000000011", "00000000-0000-0000-0000-000000000012",
+                                           "00000000-0000-0000-0000-000000000013", "00000000-0000-0000-0000-000000000016",
+                                           "00000000-0000-0000-0000-00000000001a"};
+    EXPECT_EQ(got, want);
+}
+
+// G2 over the Cube's card as Linux mounts it: names.json's game is found (not pruned), index.json's
+// art is under the store's downloaded_media (artOk), the collection's absolute line and ROMDirectory
+// name the card; nothing else moves, and nothing does while the card is out.
+TEST_F(VolumesTest, TheCubesPathsResolveOnTheCard) {
+    const std::string card = drive("9602-C755");
+    copyTree(cardFixtures() + "/android-cube", card);
+    auto v = make();
+    publish({entry("9602-C755", "mounted", card, "sd", true)});
+    nanolinux::storecard::AliasCache cache;
+    const std::string esde = card + "/ES-DE", cube = storage + "/" + kCube;
+    auto canon = [&](const std::string& p, const std::string& foundIn) {
+        return nanolinux::storecard::canonicalOn(*v, cache, storage, esde, p, foundIn);
+    };
+    const std::string crash = cube + "/ROMs/psx/Crash Bandicoot (USA).chd";
+    EXPECT_EQ(canon(crash, esde + "/nano"), card + "/ROMs/psx/Crash Bandicoot (USA).chd");
+    struct stat st;
+    EXPECT_EQ(stat(canon(crash, esde + "/nano").c_str(), &st), 0);
+    const std::string media = esde + "/downloaded_media/";
+    EXPECT_EQ(canon(cube + "/ES-DE/downloaded_media/psx/covers/Crash Bandicoot (USA).png", esde + "/nano").compare(
+                      0, media.size(), media), 0);
+    EXPECT_EQ(canon(cube + "/Homebrew/demo.nes", esde), card + "/Homebrew/demo.nes");
+    EXPECT_EQ(canon(cube + "/ROMs", esde), card + "/ROMs");
+    EXPECT_EQ(canon("/mnt/media_rw/" + kCube + "/ROMs", esde), "/mnt/media_rw/" + kCube + "/ROMs");   // scratch root
+    const std::vector<std::string> want = {kCube};
+    EXPECT_EQ(nanolinux::storecard::cardAliasesOn(*v, cache, storage, esde, card), want);
+    EXPECT_EQ(nanolinux::storecard::cardAliasesOn(*v, cache, storage, esde, card + "/"), want);
+    EXPECT_TRUE(nanolinux::storecard::cardAliasesOn(*v, cache, storage, esde, esde).empty());   // not a card root
+    // Unchanged: the card's own paths, internal storage, an id that is not this card's, a file not on
+    // a card.
+    EXPECT_EQ(canon(card + "/ROMs", esde), card + "/ROMs");
+    EXPECT_EQ(canon("/data/media/0/ROMs/nes/Thimsy Pack-in.nes", esde + "/nano"), "/data/media/0/ROMs/nes/Thimsy Pack-in.nes");
+    const std::string other = storage + "/00000000-0000-0000-0000-000000000002/x";
+    EXPECT_EQ(canon(other, esde), other);
+    EXPECT_EQ(canon(crash, "/data/system/nano_scrape"), crash);
+    // A mounted volume of that id is itself.
+    const std::string real = drive(kCube);
+    publish({entry("9602-C755", "mounted", card, "sd", true), entry(kCube, "mounted", real, "usb")});
+    EXPECT_EQ(canon(crash, esde + "/nano"), crash);
+    // The card out: nothing moves.
+    publish({});
+    EXPECT_EQ(canon(crash, esde + "/nano"), crash);
+    EXPECT_TRUE(nanolinux::storecard::cardAliasesOn(*v, cache, storage, esde, card).empty());
+}
+
+// card.json is read before the scan, and read again when it changes.
+TEST_F(VolumesTest, CardJsonAliasesAndTheirChanges) {
+    const std::string card = drive("9602-C755");
+    copyTree(cardFixtures() + "/linux-written", card);
+    auto v = make();
+    publish({entry("9602-C755", "mounted", card, "sd", true)});
+    nanolinux::storecard::AliasCache cache;
+    const std::string esde = card + "/ES-DE", two = "00000000-0000-0000-0000-000000000002";
+    auto canon = [&](const std::string& p) {
+        return nanolinux::storecard::canonicalOn(*v, cache, storage, esde, p, esde);
+    };
+    EXPECT_EQ(canon(storage + "/" + kCube + "/ROMs"), card + "/ROMs");
+    EXPECT_EQ(canon(storage + "/" + two + "/ROMs"), storage + "/" + two + "/ROMs");
+    writeText(card + "/emulator_config/card.json",
+              "{\"version\": 1, \"aliases\": [{\"id\": \"" + two + "\", \"kind\": \"android-index\", \"platform\": \"android\"}]}\n");
+    EXPECT_EQ(canon(storage + "/" + two + "/ROMs"), card + "/ROMs");
+    EXPECT_EQ(canon(storage + "/" + kCube + "/ROMs"), storage + "/" + kCube + "/ROMs");   // card.json wins over the scan
+    // A card.json of another version is not read: the scan stands in (the Cube's id in es_settings.xml).
+    writeText(card + "/emulator_config/card.json", "{\"version\": 2, \"aliases\": []}\n");
+    EXPECT_EQ(canon(storage + "/" + kCube + "/ROMs"), card + "/ROMs");
+}
+
+// Nano rewrites es_settings.xml itself (a collection saved, a scraper key, ROMDirectory): only that
+// file is scanned again and its new ids are added; the ids found before stay, and the rest of the
+// card (collections, nano/*.json, emulator_config) is not read again. card.json changing reads the
+// whole card again, and with card.json's aliases an es_settings.xml change reads nothing.
+TEST(CardAliases, ASettingsChangeScansOnlyThatFile) {
+    compat_test::ScratchDir dir;
+    const std::string card = dir / "9602-C755", esde = card + "/ES-DE";
+    copyTree(cardFixtures() + "/android-cube", card);
+    nanolinux::storecard::AliasCache cache;
+    const std::string two = "00000000-0000-0000-0000-000000000002", three = "00000000-0000-0000-0000-000000000003";
+    std::vector<std::string> want = {kCube};
+    EXPECT_EQ(cache.get(card, "9602-C755", esde), want);
+    // A new id in names.json alone: not read while nothing the cache stats changed.
+    writeText(esde + "/nano/names.json",
+              "{\"version\": 1, \"items\": [{\"rom\": \"/storage/" + two + "/x.nes\", \"name\": \"X\"}]}\n");
+    EXPECT_EQ(cache.get(card, "9602-C755", esde), want);
+    // es_settings.xml rewritten without the Cube's id and with another: that id is added, the Cube's is
+    // kept, and names.json's is still not read.
+    writeText(esde + "/settings/es_settings.xml",
+              "<?xml version=\"1.0\"?>\n<string name=\"ROMDirectory\" value=\"/storage/" + three + "/ROMs\" />\n"
+              "<string name=\"CollectionSystemsCustom\" value=\"\" />\n");
+    want = {kCube, three};
+    EXPECT_EQ(cache.get(card, "9602-C755", esde), want);
+    // card.json made: the whole card is read again, and card.json's aliases are the card's.
+    writeText(card + "/emulator_config/card.json",
+              "{\"version\": 1, \"aliases\": [{\"id\": \"" + two + "\", \"kind\": \"android-index\"}]}\n");
+    want = {two};
+    EXPECT_EQ(cache.get(card, "9602-C755", esde), want);
+    writeText(esde + "/settings/es_settings.xml",
+              "<string name=\"ROMDirectory\" value=\"/storage/" + kCube + "/ROMs\" />\n");
+    EXPECT_EQ(cache.get(card, "9602-C755", esde), want);
+}
+
+namespace {
+
+// The process's platform for the seam's Linux file (StorePaths.cpp reads nanoplat::get().volumes):
+// installed once (install() takes one platform per process), its volumes set by each test.
+nanoplat::Platform& seamPlatform() {
+    static nanoplat::Platform* platform = [] {
+        std::unique_ptr<nanoplat::Platform> owned(new nanoplat::Platform());
+        nanoplat::Platform* raw = owned.get();
+        nanoplat::install(std::move(owned));
+        return raw;
+    }();
+    return *platform;
+}
+
+// Takes the test's Volumes out of the platform at the end of the test, even after a failed ASSERT:
+// they hold the test's isMount, which names the fixture.
+struct SeamVolumesReset {
+    ~SeamVolumesReset() { seamPlatform().volumes.reset(); }
+};
+
+}  // namespace
+
+// The seam's Linux file (StorePaths.cpp): Linux can name a default store, and it is the boot card's
+// games drive's ES-DE folder, made when missing; nothing without the platform's Volumes. A path on
+// the file's own card, on no card, or read from a file on no card comes back at once, and so does
+// one whose card is not mounted. (Its card lookups use the device's /storage, so the aliases
+// themselves, and the store's folder they read from persist.gammaos.nano.esde.dir, are tested
+// above through StorePathsCard.h with a scratch root.)
+TEST_F(VolumesTest, TheSeamsLinuxFile) {
+    nanoplat::Platform& platform = seamPlatform();
+    SeamVolumesReset resetAtEnd;
+    platform.volumes.reset();
+    EXPECT_TRUE(nanoseam::hasDefaultStore());
+    EXPECT_EQ(nanoseam::defaultStoreDir(), "");
+    const std::string cube = "/storage/" + kCube + "/ROMs/psx/Crash Bandicoot (USA).chd";
+    EXPECT_EQ(nanoseam::canonicalStorePath(cube, "/storage/9602-C755/ES-DE"), cube);
+    EXPECT_TRUE(nanoseam::cardAliases("/storage/9602-C755").empty());
+
+    const std::string boot = drive("BBBB-0003"), slot2 = drive("AAAA-0002");
+    platform.volumes = make();
+    publish({entry("AAAA-0002", "mounted", slot2, "sd"), entry("BBBB-0003", "mounted", boot, "sd", true)});
+    EXPECT_EQ(nanoseam::defaultStoreDir(), boot + "/ES-DE");
+    EXPECT_TRUE(isDir(boot + "/ES-DE"));
+    EXPECT_FALSE(isDir(slot2 + "/ES-DE"));
+    EXPECT_EQ(nanoseam::defaultStoreDir(), boot + "/ES-DE");   // there already: named again
+
+    const std::string own = "/storage/BBBB-0003/ROMs/psx/Crash Bandicoot (USA).chd";
+    EXPECT_EQ(nanoseam::canonicalStorePath(own, "/storage/BBBB-0003/ES-DE"), own);
+    EXPECT_EQ(nanoseam::canonicalStorePath(own, "/storage/bbbb-0003/ES-DE/nano"), own);   // ids ignore case
+    EXPECT_EQ(nanoseam::canonicalStorePath("/data/media/0/ROMs/nes/x.nes", "/storage/BBBB-0003/ES-DE"),
+              "/data/media/0/ROMs/nes/x.nes");
+    EXPECT_EQ(nanoseam::canonicalStorePath(cube, "/data/system/nano_scrape"), cube);
+    EXPECT_EQ(nanoseam::canonicalStorePath(cube, "/storage/9602-C755/ES-DE"), cube);   // that card is not in
+    EXPECT_EQ(nanoseam::canonicalStorePath("", "/storage/BBBB-0003/ES-DE"), "");
+    EXPECT_TRUE(nanoseam::cardAliases("/storage/9602-C755").empty());
+    EXPECT_TRUE(nanoseam::cardAliases("/storage/emulated/0").empty());
+
+    publish({entry("AAAA-0002", "mounted", slot2, "sd")});
+    EXPECT_EQ(nanoseam::defaultStoreDir(), "");   // the boot card's drive is out: no default
 }
