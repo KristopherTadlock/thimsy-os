@@ -359,11 +359,11 @@ class Tree:
         return bool(lines) and lines[0].startswith(GENERATED_CONFIG_IN)
 
     def render_config_in(self) -> str:
-        """package/Config.in from the package directories: libthimsy and thimsy-* under
-        "Thimsy", libretro-* under "libretro cores" inside "Emulators and programs", every
+        """package/Config.in from the package directories: libthimsy, libthimsy-* and thimsy-*
+        under "Thimsy", libretro-* under "libretro cores" inside "Emulators and programs", every
         other package in that menu after the cores. Each group in name order."""
         names = [d.name for d in self.package_dirs() if d.parent == self.linux / "package"]
-        ours = [n for n in names if n == "libthimsy" or n.startswith("thimsy-")]
+        ours = [n for n in names if n == "libthimsy" or n.startswith(("libthimsy-", "thimsy-"))]
         cores = [n for n in names if n.startswith("libretro-")]
         rest = [n for n in names if n not in ours and n not in cores]
 

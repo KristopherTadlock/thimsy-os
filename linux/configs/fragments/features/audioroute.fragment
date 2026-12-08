@@ -1,0 +1,8 @@
+# AUDIO-ROUTE (docs/linux/DECISIONS.md CU-AUDIO-ROUTE): the routing PCM, so
+# a change of External Display > Audio Output, of the dock or of the HDMI plug
+# moves open streams to the new card. Every tier: the session falls back to
+# next-launch routing (THIMSY_AUDIO_ROUTE=launch) for a program whose ABI has
+# no plugin, and persist.thimsy.audio.route=launch is the fallback a family
+# takes if the Phase 0 measurement on the H700 or the RK3566 shows a cost.
+# 20-route.conf itself is in the common overlay.
+BR2_PACKAGE_LIBTHIMSY_AUDIOROUTE=y

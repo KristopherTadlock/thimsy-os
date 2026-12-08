@@ -1,0 +1,15 @@
+{
+  "comment": [
+    "AUDIO-ROUTE's rows (CU-AUDIO-ROUTE): they replace prefs.json's rows with the same match (prefs.d/README.md)."
+  ],
+  "rows": [
+    {
+      "match": "persist.thimsy.audio.route",
+      "class": "D",
+      "owner": "thimsy-session",
+      "type": "enum",
+      "values": ["live", "launch"],
+      "note": "Linux only: how a running program follows a change of sound card (External Display > Audio Output, the dock, an HDMI plug). Unset or live: the routing PCM (libthimsy-audioroute) moves open streams at once; launch: each stream keeps the card it opened, Nano reopens its streams, a game gets the new card at its next launch. thimsy-session's AudioCard module reads it at each Nano start and each launch (THIMSY_AUDIO_ROUTE; core/AudioRoute.h, DECISIONS.md CU-AUDIO-ROUTE). The fallback a family takes if the Phase 0 measurement shows a cost; no menu row. Device state, not a pref."
+    }
+  ]
+}
