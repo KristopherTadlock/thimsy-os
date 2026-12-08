@@ -37,6 +37,7 @@ QUEUED_LAUNCH_CALL = "overlayLaunchCommand(q.pkg, q.cmd, q.game, q.arcadeCore, q
 PROGRAMS = {
     "typec": ("NanoTypec.h", "NanoTypec.cpp", "test/unit/NanoTypec_test.cpp"),
     "usbguard": ("NanoUsbGuard.h", "NanoUsbGuard.cpp", "test/unit/NanoUsbGuard_test.cpp"),
+    "writebuffer": ("NanoWriteBuffer.h", "NanoWriteBuffer.cpp", "test/unit/NanoWriteBuffer_test.cpp"),
     "monitor_mode": ("NanoMonitorMode.h", "NanoMonitorMode.cpp", "test/unit/NanoMonitorMode_test.cpp"),
     "emusync": ("NanoEmuSync.h", "NanoEmuSync.cpp", "test/unit/NanoEmuSync_test.cpp"),
     "textwrap": ("NanoTextWrap.h", "NanoTextWrap.cpp", "test/unit/NanoTextWrap_test.cpp"),
@@ -548,13 +549,23 @@ class HostTests(util.TestCase):
         process with the MTP function's endpoints open (android.process.media on the Cube), else
         that process or the media module by name; Downloads traffic there is no transfer; and the
         stall's file checks look below FUSE. And (item usbhostloop, build 44): adbd's USB side waits
-        while the port has no gadget, and goes on at once when it is a device again."""
+        while the port has no gadget, and goes on at once when it is a device again. And (test 48):
+        a copy the card throttles is never told as stopped; a real stop is told once, 5 s after the
+        card goes idle; a stop the card keeps busy is told once as busy, a minute in. And (the scaled
+        write buffer): a slow copy under a 4 MB cap, the backlog under kPendingKb but the card busy,
+        is never told as stopped nor reset; and only the copy's own storage counts as busy, however
+        old the watched file grows, so other storage's writes never hold off a stuck copy's reset."""
         proc = self.build_and_run("usbguard")
         for name in ("UsbGuard.ABlipOfTheCableFlagIsNoUnplug", "UsbGuard.AComputerStillOnTheLinkIsNoUnplug",
                      "UsbGuard.TheWatchdogWantsTwoChecks", "UsbGuard.TheWatchdogLeavesAMovingTransferAlone",
                      "UsbGuard.ATransferIsActivity", "UsbGuard.ActivityEndsAtOnceWhenTheLinkGoes",
                      "UsbGuard.TheClocksStayUpWhileMtpIsInUse", "UsbGuard.AStuckReceiveIsResetOnce",
-                     "UsbGuard.ASlowCardIsNoStall", "UsbGuard.AFinishedCopyIsNoStall",
+                     "UsbGuard.ASlowCardIsNoStall", "UsbGuard.ACardThrottledCopyIsNotToldAsStopped",
+                     "UsbGuard.AStopIsToldOnce", "UsbGuard.AStopAfterABigBacklogIsToldWhenTheCardIsDone",
+                     "UsbGuard.AStopTheCardKeepsBusyIsToldOnceAsBusy",
+                     "UsbGuard.ASlowCopyUnderASmallWriteBufferIsNoStall",
+                     "UsbGuard.AStopIsResetThoughOtherStorageIsBusy",
+                     "UsbGuard.AFinishedCopyIsNoStall",
                      "UsbGuard.AStallNeedsTheLinkAndOneHost", "UsbGuard.AResetIsNotRepeatedSoon",
                      "UsbGuard.CardScansWaitWhileAComputerWrites", "UsbGuard.OnlyMtpsThreadsCount",
                      "UsbGuard.AppsStorageTrafficIsNoTransfer", "UsbGuard.ReadsTheProcFiles",
@@ -562,6 +573,32 @@ class HostTests(util.TestCase):
                      "UsbGuard.AControllerWakesADockedCube", "UsbGuard.TheMtpHostHasTheEndpointsOpen",
                      "UsbGuard.TheMtpHostIsLookedForSparingly", "UsbGuard.TheMtpAppsProcessIsMeasured",
                      "UsbGuard.StallFilesAreLookedAtBelowFuse", "UsbGuard.AdbsUsbSideWaitsWhileDocked"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_writebuffer(self):
+        """The kernel's write buffer sized for the storage being written (owner 2026-12-07, wbuf-1 to
+        wbuf-4 in OWNER_DECISIONS_45.md): 32 MB at the first look and whenever nothing is written;
+        light looks once a second, every 100 ms only while something is written; a card starts at
+        4 MB, grows 4 MB a look while it waits for data with the buffer full and settles, shrinks at
+        once to half a second of its rate when busy; internal storage starts at 32 and stays within
+        32..64; always 4..64 MB; the sysctls written only on a change; two devices written at once
+        follow the slower (the smaller cap wanted), and the other's again once it stops; a save on the
+        card holds nothing; storage read hard while it writes a little steers nothing, and a card
+        only read after its copy stops counting as written (io_ticks and in_flight count reads; only
+        a write rate or writes in flight say written); the stall watch hears a busy card; a partition
+        whose io_ticks stay still reads its disk's."""
+        proc = self.build_and_run("writebuffer")
+        for name in ("WriteBuffer.ReadsTheStatFile", "WriteBuffer.StartsAndSteps", "WriteBuffer.TheFirstLookAsksFor32MB",
+                     "WriteBuffer.AFastCardGrowsQuicklyFromFourAndSettles",
+                     "WriteBuffer.ASlowCardShrinksStraightToHalfASecondOfItsRate", "WriteBuffer.AStarvedCardAtFourGrows",
+                     "WriteBuffer.InternalStorageStartsAt32AndStays32To64", "WriteBuffer.TheCapStaysWithin4And64",
+                     "WriteBuffer.TheSysctlsAreWrittenOnlyWhenTheCapChanges", "WriteBuffer.AllWritingEndedIs32Again",
+                     "WriteBuffer.LooksAreLightUntilSomethingIsWritten", "WriteBuffer.TwoDevicesFollowTheSlowest",
+                     "WriteBuffer.ASaveOnTheCardDoesNotHoldTheCap",
+                     "WriteBuffer.StorageReadHardWhileItWritesALittleDoesNotSteer",
+                     "WriteBuffer.ACardOnlyReadAfterItsCopyIsWrittenNoMore", "WriteBuffer.TheStallWatchHearsABusyCard",
+                     "WriteBuffer.APartitionWhoseIoTicksStayStillUsesItsDisk", "WriteBuffer.ARemovedCardIsForgotten",
+                     "WriteBuffer.LooksFarApartMeasureNothing"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_monitor_mode(self):
@@ -876,6 +913,12 @@ class UsbDockWiring(util.TestCase):
         self.assertIn("    if (mMtpStall.update(look, now)) {\n", mtp)
         self.assertIn("            usbApplyAsync(usbModeProp());\n", mtp)
         self.assertIn("        look.files = mtpHostWriteFiles(pid);\n", mtp)
+        # Test 48: "stopped" is logged once per stop, after kStallNoticeMs with no progress, not at
+        # every pause of a copy the card throttles.
+        self.assertIn("    } else if (mMtpStall.takeStopNotice()) {\n", mtp)
+        self.assertNotIn("wasWatching", mtp)
+        # A stop the card keeps busy is never told as stopped, but keeps the Cube awake: told once.
+        self.assertIn("    } else if (mMtpStall.takeBusyNotice()) {\n", mtp)
         self.assertIn('property_set("sys.gammaos.nano.mtp_writing", writing ? "1" : "0");', mtp)
         self.assertIn("    const bool roleOk = mUsbRole.update(udc, host, now);\n", mtp)
         self.assertIn("    if (!roleOk) return;\n", mtp)
@@ -906,6 +949,75 @@ class UsbDockWiring(util.TestCase):
         self.assertIn("socket(AF_NETLINK, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, NETLINK_KOBJECT_UEVENT)", inp)
         self.assertIn("usbguard::dockWakeInput(wake.type, wake.code, wake.value, sleepDocked)", inp)
         self.assertIn("            if (dockWake.update(sleepDocked)) {\n", inp)
+
+    def test_the_write_buffer_is_wired(self):
+        """Owner 2026-12-07 (wbuf-1 to wbuf-4): the kernel's write buffer is 32 MB from boot (init, before
+        Nano runs), sized by the Nano process that holds the USB-C lock on a thread of its own
+        (nano-wbuf), never on the render thread; it writes vm.dirty_bytes and half of it as
+        vm.dirty_background_bytes only when the controller asks (its first look and the end of all
+        writing ask for 32 MB); it looks every 100 ms only while something is written. The stall
+        watch counts the copy's storage as pending while it is busy."""
+        patch = util.slurp(PATCH, text=True)
+        mtp, rc, bp = (SdAdoptWiring.added(patch, rel) for rel in ("NanoMenuMtp.cpp", "gammaos-nano.rc", "Android.bp"))
+        # The boot default, before Nano runs.
+        self.assertIn("on post-fs-data\n    write /proc/sys/vm/dirty_bytes 33554432\n"
+                      "    write /proc/sys/vm/dirty_background_bytes 16777216\n", rc)
+        genfs = section_new_side(patch, "system/sepolicy/private/genfs_contexts")
+        for name in ("dirty_bytes", "dirty_background_bytes"):
+            self.assertIn(f"genfscon proc /sys/vm/{name} u:object_r:proc_dirty:s0\n", genfs)
+        self.assertIn("allow bootanim proc_dirty:file w_file_perms;\n",
+                      section_new_side(patch, "system/sepolicy/private/bootanim.te"))
+        # The sysctls, written by the lock holder's thread only when the cap changes.
+        self.assertIn('constexpr const char* kDirtyBytes = "/proc/sys/vm/dirty_bytes";\n', mtp)
+        self.assertIn('constexpr const char* kDirtyBackgroundBytes = "/proc/sys/vm/dirty_background_bytes";\n', mtp)
+        self.assertIn('    snprintf(background, sizeof background, "%lld", (long long)(cap / 2));\n', mtp)
+        self.assertIn("        mTypecLockFd = fd;   // held until the process exits\n        writeBufferStart();", mtp)
+        loop = SdAdoptWiring.body(mtp, "void NanoMenu::writeBufferLoop() {")
+        self.assertIn('pthread_setname_np(pthread_self(), "nano-wbuf");', loop)
+        self.assertIn("        const writebuf::Step step = ctl.look(looks, kb >= 0 ? kb * 1024 : -1, now);\n", loop)
+        self.assertIn("        if (step.cap >= 0) {\n            if (wbufSetCap(step.cap, written)) {\n", loop)
+        self.assertEqual(loop.count("wbufSetCap("), 1)
+        self.assertIn("        const int64_t wait = now + step.nextMs - mtpNowMs();\n", loop)
+        self.assertIn("                ctl.writeFailed();", loop)
+        self.assertIn('pollfd p = {mounts, POLLPRI, 0};', loop)
+        # Started only from the USB-C thread once it holds the lock: nowhere else in Nano.
+        texts = [SdAdoptWiring.added(patch, rel) for rel in self.nano_files(patch)]
+        self.assertIn("NanoMenuMtp.cpp", self.nano_files(patch))
+        calls = sum(t.count("writeBufferStart();") - t.count("void writeBufferStart();") for t in texts)
+        self.assertEqual(calls, 1)
+        # 100 ms only while something is written; 32 MB at the first look and whenever nothing is.
+        wb, = nano_sources(["NanoWriteBuffer.h"], patch)
+        self.assertIn("constexpr int64_t kLookMs = 100;", wb)
+        self.assertIn("constexpr int64_t kLightLookMs = 1000;", wb)
+        self.assertIn("constexpr int64_t kIdleCap = 32 * kMiB;", wb)
+        cpp, = nano_sources(["NanoWriteBuffer.cpp"], patch)
+        self.assertIn("    st.nextMs = fast_ ? kLookMs : kLightLookMs;\n", cpp)
+        self.assertIn("    int64_t want = kIdleCap;\n    if (fast_) {\n", cpp)
+        # Built into Nano and its unit tests.
+        self.assertEqual(bp.count('"NanoWriteBuffer.cpp",'), 2)
+        # The stall watch: the copy's files first, then whether their storage is busy.
+        self.assertIn("        look.files = mtpHostWriteFiles(pid);\n"
+                      "        look.pendingIo = mtpStoragePending(threadWaiting, mtpStorageBusy(look.files, now));\n", mtp)
+        self.assertIn("        f.dev = st.st_dev;\n", mtp)
+        self.assertIn("    return writebuf::storageBusy(mWbufBusy, devs, nowMs);\n", mtp)
+        # Only the copy's own storage: the watched files' devices, not those of files written lately.
+        self.assertIn("    const std::vector<uint64_t> devs = mMtpStall.copyDevs(files);\n", mtp)
+        # Writes in flight apart from reads, from each device's inflight file.
+        self.assertIn('        d.inflight = std::string(sys) + "/inflight";\n', mtp)
+        self.assertIn("            wbufReadInflight(d.inflight, l.stat);\n", loop)
+        self.assertIn("    return usbguard::storagePending(threadWaiting, kb, storageBusy);\n", mtp)
+
+    @staticmethod
+    def nano_files(patch):
+        """Nano's C++ files the patch creates or changes."""
+        prefix = f"diff --git a/{NANO}/"
+        out = []
+        for line in patch.split("\n"):
+            if line.startswith(prefix):
+                rel = line[len(prefix):].split(" b/", 1)[0]
+                if rel.endswith((".cpp", ".h")) and "/" not in rel:
+                    out.append(rel)
+        return out
 
     def test_nano_finds_the_mtp_host(self):
         """Item mtpproc (build 44): on the Cube MTP runs in android.process.media, not in the media
@@ -1322,6 +1434,142 @@ class MoveGateWiring(util.TestCase):
         self.assertIn("    if (dockArrangeWaiting()) return false;\n", system)
         self.assertIn("    return dockArrangeWaiting();", SdAdoptWiring.body(
             move, "bool NanoMenu::overlayLaunchWaits(const std::string& pkg, bool game)"))
+
+
+class GamelistWriterWiring(util.TestCase):
+    """Test 48: a computer copying to the card held one gamelist write in open() for 30 s on the render
+    thread, and the watchdog ended Nano. The writes are on a thread of their own (nano-glwrite), what
+    reads the gamelists waits for it, and a restarted Nano takes MTP over before its startup reads.
+    (The edit itself, esdeGamelistApplyFile, needs tinyxml2, which the host tests do not have.)"""
+
+    @staticmethod
+    def store(patch):
+        esde, = nano_sources(["NanoEsdeStore.cpp"], patch)
+        return esde
+
+    def test_the_render_thread_only_hands_the_edits_over(self):
+        patch = util.slurp(PATCH, text=True)
+        esde = self.store(patch)
+        body = SdAdoptWiring.body
+        flush = body(esde, "bool NanoMenu::esdeGamelistFlush(bool evenDuringMtp)")
+        for io in ("LoadFile(", "esdeWriteAtomic(", "esdeNoteWrite(", "stat("):
+            self.assertNotIn(io, flush)
+        self.assertIn("    mEsdeGlWriter->submit(std::move(b));\n", flush)
+        # While a computer writes to storage the edits wait where later ones join them (a minute at most).
+        self.assertIn("    if (!evenDuringMtp && esdeMtpHold(&mEsdeGlHeldSinceMs)) {\n", flush)
+        self.assertLess(flush.index("esdeStoreReady()"), flush.index("esdeMtpHold("))
+        # One thread, at normal priority, one batch at a time in the order handed over, never merged.
+        self.assertIn("static bool esdeGamelistApplyFile(const std::string& esdeDir, const std::string& path, "
+                      "const EsdeGlEdits& edits,", esde)
+        writer = esde[esde.index("struct NanoMenu::EsdeGlWriter {"):esde.index("bool NanoMenu::esdeGamelistBusy() const {")]
+        self.assertIn('pthread_setname_np(pthread_self(), "nano-glwrite");', writer)
+        self.assertIn("sched_setscheduler(self, SCHED_OTHER, &sp);", writer)
+        self.assertIn("setpriority(PRIO_PROCESS, (id_t)self, 0);", writer)
+        self.assertIn("st->queue.push_back(std::move(b));", writer)
+        self.assertNotIn("push_front", writer)
+        self.assertEqual(writer.count("esdeGamelistApplyFile("), 1)
+        self.assertIn("FrameFlag::wake();", writer)
+        # A card swapped meanwhile: the ES-DE folder is never made again.
+        apply = body(esde, "static bool esdeGamelistApplyFile(")
+        self.assertIn("    if (access(esdeDir.c_str(), F_OK) != 0) {\n", apply)
+        self.assertIn("printer.CStrSize() - 1 : 0), esdeDir)) {", apply)
+        # Taken back each frame, under a move too; the stamps come from the writer.
+        tick = body(esde, "void NanoMenu::esdeGamelistTick()")
+        self.assertLess(tick.index("esdeGamelistAdoptWrites();"), tick.index("if (mFileJobKind != 0) return;"))
+        self.assertIn("esdeNoteWrite(w.first, &w.second);", body(esde, "void NanoMenu::esdeGamelistAdoptWrites()"))
+
+    def test_what_reads_the_gamelists_waits_for_the_writer(self):
+        patch = util.slurp(PATCH, text=True)
+        esde = self.store(patch)
+        body = SdAdoptWiring.body
+        self.assertIn("    return !mEsdeGlPending.empty() || !mEsdeGlFlights.empty();",
+                      body(esde, "bool NanoMenu::esdeGamelistBusy() const"))
+        tick = body(esde, "void NanoMenu::esdeStoreTick()")
+        gate = tick.index("    if (esdeGamelistBusy()) return;\n")
+        self.assertLess(tick.index("esdeStorePlayedTick();"), gate)
+        for reader in ("esdeStoreReload(rescan);", "esdeStoreRefresh(kinds);", "overlayReloadFlags();", "esdeStoreSweep();"):
+            self.assertLess(gate, tick.index(reader))
+        self.assertIn("    if (esdeGamelistBusy() || mtpWritingNow() || "
+                      'property_get_bool("sys.gammaos.nano.app_launched", false)) return;\n',
+                      body(esde, "void NanoMenu::esdeStoreSweep()"))
+        self.assertNotIn("mEsdeGlDueMs != 0 ||", esde)
+        refresh = body(esde, "void NanoMenu::esdeStoreRefresh(int kinds)")
+        self.assertLess(refresh.index("        mEsdeRefreshDeferred |= kinds;\n"), refresh.index("loadFavorites();"))
+        reload = body(esde, "void NanoMenu::esdeStoreReload(bool rescan)")
+        self.assertLess(reload.index("mEsdeReloadDeferred = std::max("), reload.index("loadFavorites();"))
+        overlay = section_new_side(patch, f"{NANO}/NanoMenuOverlay.cpp")
+        self.assertIn("    if (esdeGamelistBusy()) mEsdeFlagsReloadDeferred = true;\n    else overlayReloadFlags();\n",
+                      overlay)
+        self.assertIn("    esdeGamelistFlush(true);\n", overlay)   # parked, it does not tick
+        menu = section_new_side(patch, f"{NANO}/NanoMenu.cpp")
+        self.assertIn("if (!mBgScanThreadRunning && !esdeGamelistBusy()\n", menu)   # nano_systems.json reload
+        # The home exiting after a launch, and the moves, wait for the writer for a while.
+        self.assertIn("    if (mExitRequested) esdeGamelistFlush(true);\n", menu)
+        drain_at_exit = menu.index("    if (mExitRequested) esdeGamelistDrain(10000);\n")
+        self.assertLess(menu.index("    if (mExitRequested) esdeGamelistFlush(true);\n"), drain_at_exit)
+        self.assertLess(menu.index("                touchResync(-1, true);\n                drmFrameBegin();\n"),
+                        drain_at_exit)   # after the wait for the app
+        self.assertLess(drain_at_exit, menu.index("    mEsdeBuilder.reset();\n"))
+        drain = body(esde, "bool NanoMenu::esdeGamelistDrain(int maxMs)")
+        self.assertIn("mRenderHeartbeat.fetch_add(1, std::memory_order_relaxed);", drain)
+        move, = nano_sources(["NanoSdMove.cpp"], patch)
+        start = body(move, "void NanoMenu::esdeMoveStart()")
+        self.assertLess(start.index("    if (!esdeGamelistDrain(kEsdeDrainMs)) {\n"), start.index("am force-stop"))
+        self.assertNotIn("esdeGamelistFlush();", move)
+
+    def test_the_wait_for_a_computers_copy_ends(self):
+        # mtp_writing says a computer writes to any storage, not only the ES-DE folder's, and stays up
+        # while a stopped file is watched: edits and plays wait a minute at most, each their own.
+        patch = util.slurp(PATCH, text=True)
+        esde = self.store(patch)
+        body = SdAdoptWiring.body
+        hold = body(esde, "bool NanoMenu::esdeMtpHold(int64_t* sinceMs) const")
+        self.assertLess(hold.index("    if (!mtpWritingNow()) {\n        *sinceMs = 0;\n        return false;\n"),
+                        hold.index("    if (*sinceMs == 0) *sinceMs = now;\n"))
+        self.assertIn("    return now - *sinceMs < kEsdeMtpHoldMaxMs;", hold)
+        header = section_new_side(patch, f"{NANO}/NanoMenu.h")
+        self.assertIn("    static constexpr int64_t kEsdeMtpHoldMaxMs = 60000;\n", header)
+        flush = body(esde, "bool NanoMenu::esdeGamelistFlush(bool evenDuringMtp)")
+        self.assertLess(flush.index("esdeMtpHold("), flush.index("    mEsdeGlHeldSinceMs = 0;"))
+        self.assertLess(flush.index("    mEsdeGlHeldSinceMs = 0;"), flush.index("mEsdeGlWriter->submit("))
+        self.assertIn("    mEsdeGlHeldSinceMs = 0;\n", body(esde, "void NanoMenu::esdeGamelistDropPending()"))
+        played = body(esde, "void NanoMenu::esdeStorePlayedTick()")
+        self.assertLess(played.index("esdeMtpHold(&mEsdePlayedHeldSinceMs)"),
+                        played.index("    mEsdePlayedHeldSinceMs = 0;"))
+        self.assertNotIn("if (mtpWritingNow()) return;", played)
+
+    def test_plays_are_kept_until_the_gamelists_have_them(self):
+        patch = util.slurp(PATCH, text=True)
+        esde = self.store(patch)
+        body = SdAdoptWiring.body
+        played = body(esde, "void NanoMenu::esdeStorePlayedTick()")
+        self.assertNotIn("unlink(", played)
+        self.assertIn("    if (esdeMtpHold(&mEsdePlayedHeldSinceMs)) return;\n", played)
+        self.assertIn("        claim.files.push_back(mine);\n", played)
+        self.assertLess(played.index("mEsdeGlClaims.push_back(std::move(claim));"), played.index("esdeGamelistFlush(true);"))
+        self.assertLess(played.index("esdePlayedAdoptOrphans();"), played.index("rename(file, mine.c_str())"))
+        finish = body(esde, "void NanoMenu::esdePlayedFinish(")
+        self.assertLess(finish.index("if (!esdeAppendFile(kEsdePlayedWaitFile, waiting)) return;"),
+                        finish.index("unlink(f.c_str());"))
+        self.assertIn("esdePlayedFinish(c, &d.failed);", body(esde, "void NanoMenu::esdeGamelistAdoptWrites()"))
+        self.assertIn("esdePlayedFinish(c, nullptr);", body(esde, "void NanoMenu::esdeGamelistDropPending()"))
+        orphans = body(esde, "void NanoMenu::esdePlayedAdoptOrphans()")
+        self.assertIn("if (pid == getpid() ? !mine.count(path) : !esdeNanoAlive(pid, selfExe)) orphans.push_back(path);",
+                      orphans)
+
+    def test_a_restarted_nano_takes_mtp_over_before_its_startup_reads(self):
+        patch = util.slurp(PATCH, text=True)
+        menu = section_new_side(patch, f"{NANO}/NanoMenu.cpp")
+        early = menu.index("    if (!sDrasticQrFastPath) typecStart();\n")
+        self.assertLess(menu.index("        sDrasticQrFastPath = drasticNanoAvailable()"), early)
+        self.assertLess(early, menu.index("    startupPreloadStart();\n"))
+        self.assertLess(early, menu.index("        initXmbSystems();\n"))
+        self.assertIn("        typecStart();    // a monitor that offered power", menu)   # the render loop's call stays
+        # A start that fails after it ends the process, so the USB-C lock is not kept by a Nano that shows nothing.
+        ready = SdAdoptWiring.body(menu, "status_t NanoMenu::readyToRun() {")
+        self.assertIn("    const status_t r = readyToRunSetup();\n", ready)
+        self.assertIn("    if (r != NO_ERROR && mTypecThreadStarted) {\n", ready)
+        self.assertIn("        _exit(1);\n", ready)
 
 
 def section_new_side(patch, rel):
