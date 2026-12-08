@@ -232,7 +232,7 @@ quit hotkey. Nodes appearing later (padd's pad, a USB keyboard) are picked up fr
 | Power, within 1 s of waking | Ignored (the press that woke the device). |
 | Volume up or down (and autorepeat) | The level moves by 5 (0 to 100): `amixer -q -c <audio.card_index> sset <control> <level>%`, `sys.thimsy.hud.volume`, and later `persist.thimsy.audio.volume`. Always the built-in card, also while Nano plays on HDMI: an HDMI card has no volume control, and the TV's own volume applies. |
 | Lid closed (`SW_LID` 1) | Sleep. Opened (`SW_LID` 0): after a suspend the kernel has already woken the device; during a doze the session wakes it (below). |
-| Quit combo on the Thimsy Gamepad (`BTN_MODE` + `BTN_START` by default) while a game runs | Quit the game, as the `quit-game` request. Once per hold. |
+| Quit combo on the Thimsy Gamepad (`BTN_MODE` + `BTN_START` by default) while a game runs | Quit the game, as the `quit-game` request. Once per hold. Since PADD-CHORDS padd withholds the function button from a game the session started (`sys.thimsy.game.pid`, C-7a), so this combo no longer sees `BTN_MODE`; padd's 3 s hold sends the same `quit-game`. STAGE-2 removes the combo (`docs/linux/controls.md` 6.3, 11.8). |
 
 ### Sleep
 

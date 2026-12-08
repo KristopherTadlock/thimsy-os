@@ -62,7 +62,7 @@ Built 2026-11-21 from the plan docs in this folder, each checked against the REA
   - the overlay hook inside each game shows a shaded copy of the game's frame at its own flip, only while a shader is on (no compositor, OA-69 Q12); the shader computes in the picture's orientation, so scanlines follow the game on portrait panels, which keep drawing in panel orientation;
   - one GLES runner (`libthimsy-shade`) for the built-ins and for custom `.glslp` and `.slangp` presets, which `thimsy-shaderc` compiles (Custom (Vulkan) and Custom (SkSL) included, as GLSL ES); same keys and values as Android;
   - the Quick Menu's Global Shaders rows over a game act live behind the scrim; the menu itself stays unshaded on its plane; the home is shaded by Nano itself;
-  - padd's function + Select toggle, also while the menu is shown;
+  - padd's function + Select toggle, also while the menu is shown *(written, uncompiled: PADD-CHORDS, DECISIONS.md CU-PADD-CHORDS-3)*;
   - first: copy GammaOS's base renderengine shader files into the fork (phase SH0, after the AOSP job), because the built-ins' bodies are not in any Windows-side tree;
   - **(decide)** the owner questions in its section 15: the menu unshaded, the cropped types' size on panels other than 720x720, the home shaded, the shader packs (with FEATURE-GAPS question 38), a crash guard for presets.
 
@@ -1071,6 +1071,17 @@ The catch-up plan's wave 1 package REG-BUILD (DECISIONS.md CU-REG-BUILD-1 to 11)
 - [ ] Phase 0, ALSA's load order (CU-REG-BUILD-8): on a unit, `aplay -L` lists `default` as the plug over `thimsy_dmix`, Nano and a game play at once, and the image's alsa-lib `alsa.conf` names `/etc/alsa/conf.d` before `/etc/asound.conf` (guess: every 1.2.x does).
 - [ ] Phase 0, `ro.thimsy.kernel`: `thimsy-prop get ro.thimsy.kernel` equals `uname -r` on each family.
 - [ ] Release builds: `linux/build.sh` with `THIMSY_RELEASE` ("test 48") and a tag; System Information then shows "Thimsy <tag version> test 48" and "Commit <7 hex>" as on Android (PARITY.md section 3).
+
+### Catch-up PADD-CHORDS: padd's chords (wave 2, 2026-12-08): written, uncompiled
+
+The catch-up plan's wave 2 package PADD-CHORDS (DECISIONS.md CU-PADD-CHORDS-1 to 10; `docs/linux/controls.md` 11.8): the function button given to games by Toolbox's switch (S-9), function + Select turning the global shader (C-9a, PA-26), the function button's state for the session's function + Volume (C-9b, PA-27, padd half), Back on devices that declare it and Back doubling as the function button (P-31, Q-4's long Back, EXC-BACK), and padd acting over a game the session started, with the game's own menu asked for when no Nano menu reaches it (C-7a). Nothing was compiled (OA-36).
+
+- [ ] Build check: `make -C linux/src/thimsy-padd check` (the new `chords_test`, `padspec_test`, `shared_cases_test` and `replay_test` cases); then `make golden` and review the diff of `tests/traces/*.golden` against the hand-written ones (`chords`, `chords-unplug`, `xbox-faces`, `merge`, and the new `chords-back`, `chords-fallback`, `chords-nostage`). Also `nano/platform/linux/tests/settings_test` (the Toolbox key is now a padd setting).
+- [ ] SESSION-POWER: Volume as brightness while `sys.thimsy.padd.fn` is "1", writing a new value to `sys.thimsy.padd.fn_used` each time (CU-PADD-CHORDS-4).
+- [ ] PADD-ROUTER or STAGE-2: run the request padd writes to `sys.thimsy.padd.action` (`<seq>:menu`, the profile's `menu` action) when no Nano menu reaches the game; until then the tap over such a game opens nothing (CU-PADD-CHORDS-8). PADD-ROUTER also sends the long Back's exit to the stage's `close`, as the 3 s hold.
+- [ ] OVERLAY-NANO: publish `sys.thimsy.overlay.path` for every launch. Until it does, padd treats every game as one the hook missed (CU-PADD-CHORDS-8).
+- [ ] Phase 0, before a device with a Back key ships: on a Cube, the long-press time PhoneWindowManager uses for Back (`SingleKeyGestureDetector`, AOSP's `config_globalActionsKeyTimeout`, guessed 500 ms; `adb shell dumpsys window` or a stopwatch over a long Back in RetroArch). If it differs, set `kLongBackMs` in `linux/src/thimsy-padd/src/core/Chords.h` (CU-PADD-CHORDS-6).
+- [ ] Shared code, at a later nano-144 sync (android-surface, review the Android side): move `devkeys::backRelease` and `functionToSystem` into `nano/NanoDeviceKeysRules.h` (header only), then have padd include them and drop its own copies in `core/Chords.h` (CU-PADD-CHORDS-2).
 
 ### Non-root Nano on Linux and Android (nonroot_nano_plan.md): not started (follows OA-14, 2026-11-26)
 - **Goal:** Nano runs below root on both builds, with privileged work behind the platform layer (OA-4): `thimsy-session` on Linux; init services, NanoNetBridge and a small root helper on Android.
