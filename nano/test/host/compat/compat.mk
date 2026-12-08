@@ -55,17 +55,17 @@ COMPAT_WARN := -Wall -Wextra -Werror -Wno-clobbered
 COMPAT_ASAN_FLAGS := -O0 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined
 COMPAT_REL_FLAGS := -O2 -g
 
-NANOCOMPAT_CPPFLAGS := -I$(COMPAT_NANO_DIR)/compat/include -include nanocompat/bionic.h
-COMPAT_SRC_CPPFLAGS := $(NANOCOMPAT_CPPFLAGS) -I$(COMPAT_LIBTHIMSY_DIR)/include $(COMPAT_HEIF_CPPFLAGS)
-COMPAT_TEST_CPPFLAGS := $(COMPAT_SRC_CPPFLAGS) -I$(COMPAT_LIBTHIMSY_DIR)/testing -I$(COMPAT_NANO_DIR)/compat/src \
-	-I$(COMPAT_TEST_DIR)
-
 # HEIF through FFmpeg (libavformat 61.7 is FFmpeg 7.1, the first with HEIF tile grids): its flags
-# and libraries, or nothing.
+# and libraries, or nothing. Set before the simple variables below that use them.
 COMPAT_HEIF_PKGS := libavformat libavcodec libswscale libavutil
 COMPAT_HAVE_HEIF := $(shell pkg-config --exists 'libavformat >= 61.7.100' $(COMPAT_HEIF_PKGS) 2>/dev/null && echo yes)
 COMPAT_HEIF_CPPFLAGS := $(if $(COMPAT_HAVE_HEIF),-DNANOCOMPAT_WITH_HEIF_FFMPEG $(shell pkg-config --cflags $(COMPAT_HEIF_PKGS)))
 COMPAT_HEIF_LDLIBS := $(if $(COMPAT_HAVE_HEIF),$(shell pkg-config --libs $(COMPAT_HEIF_PKGS)))
+
+NANOCOMPAT_CPPFLAGS := -I$(COMPAT_NANO_DIR)/compat/include -include nanocompat/bionic.h
+COMPAT_SRC_CPPFLAGS := $(NANOCOMPAT_CPPFLAGS) -I$(COMPAT_LIBTHIMSY_DIR)/include $(COMPAT_HEIF_CPPFLAGS)
+COMPAT_TEST_CPPFLAGS := $(COMPAT_SRC_CPPFLAGS) -I$(COMPAT_LIBTHIMSY_DIR)/testing -I$(COMPAT_NANO_DIR)/compat/src \
+	-I$(COMPAT_TEST_DIR)
 
 # The image libraries whose headers this machine has (imagedecoder.cpp uses exactly these).
 compat_has_header = $(shell printf '\043include <%s>\n' '$(1)' | $(CXX) -E -x c++ - >/dev/null 2>&1 && echo yes)

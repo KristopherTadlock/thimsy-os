@@ -429,6 +429,27 @@ TEST(IsobmffHeader, AvifSequences) {
     EXPECT_TRUE(h.format == Format::Avif);
     EXPECT_TRUE(h.animated);
     EXPECT_EQ(h.width, 64);
+    // Major brand avif with avis among the compatible brands and a track: the still image, as
+    // libavif's AUTO source picks it, oriented by its own irot.
+    Spec still = s;
+    still.major = "avif";
+    still.compatible = {"avif", "avis", "mif1", "miaf"};
+    still.props = {ispe(64, 48), av1C(), irot(1)};
+    still.items = {Item{1, "av01", {1, 2, 3}, Bytes{0}, false}};
+    h = Header();
+    ASSERT_TRUE(header(build(still), &h) == HeaderResult::Ok);
+    EXPECT_TRUE(h.format == Format::Avif);
+    EXPECT_FALSE(h.animated);
+    EXPECT_EQ(h.orientation, 8);
+    EXPECT_EQ(h.width, 48);
+    EXPECT_EQ(h.height, 64);
+    // The same with no still image: the track, whatever the major brand.
+    still.withMeta = false;
+    h = Header();
+    ASSERT_TRUE(header(build(still), &h) == HeaderResult::Ok);
+    EXPECT_TRUE(h.animated);
+    EXPECT_EQ(h.width, 64);
+    EXPECT_EQ(h.height, 48);
     // A track and no still image: the track's size.
     s.withMeta = false;
     s.afterMeta = moov(32, 24);

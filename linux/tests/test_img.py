@@ -87,6 +87,24 @@ class Nano(unittest.TestCase):
         self.assertIn("imagedecoder_isobmff_test", tests)
         self.assertTrue((COMPAT_MK.parent / "imagedecoder_isobmff_test.cpp").is_file())
 
+    def test_compat_mk_sets_variables_before_simple_ones_use_them(self):
+        # A simple (:=) variable expands its references once, where it is set: one set later is
+        # empty there (the HEIF flags were, so the HEIF tests compiled out without a word).
+        lines = read(COMPAT_MK).replace("\\\n", " ").splitlines()
+        defined_at = {}
+        for i, line in enumerate(lines):
+            m = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)\s*(?::=|\?=|=)", line)
+            if m:
+                defined_at.setdefault(m.group(1), i)
+        for i, line in enumerate(lines):
+            m = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)\s*:=(.*)$", line)
+            if not m:
+                continue
+            for ref in re.findall(r"\$\(([A-Za-z_][A-Za-z0-9_]*)[):]", m.group(2)):
+                if ref in defined_at:
+                    self.assertLess(defined_at[ref], i, "%s uses %s before it is set" % (m.group(1), ref))
+        self.assertLess(defined_at["COMPAT_HEIF_CPPFLAGS"], defined_at["COMPAT_SRC_CPPFLAGS"])
+
     def test_the_shim_has_a_switch_per_format_and_one_thread(self):
         src = read(SHIM)
         for fmt in ("PNG", "JPEG", "WEBP", "GIF", "AVIF", "HEIF"):

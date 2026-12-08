@@ -637,7 +637,7 @@ Format codedFormat(const IsoMeta& m, uint32_t id, int depth = 0) {
 }
 
 HeaderResult readIsobmff(const uint8_t* d, size_t n, Header* h) {
-    bool avis = false, haveMeta = false, moov = false;
+    bool avis = false, majorAvif = false, haveMeta = false, moov = false;
     int trackW = 0, trackH = 0;
     IsoMeta meta;
     size_t pos = 0;
@@ -655,6 +655,7 @@ HeaderResult readIsobmff(const uint8_t* d, size_t n, Header* h) {
             for (size_t p = 0; p + 4 <= b.size; p += 4) {
                 if (p == 4) continue;  // minor_version
                 if (be32(b.payload + p) == fourcc('a', 'v', 'i', 's')) avis = true;
+                if (p == 0 && be32(b.payload) == fourcc('a', 'v', 'i', 'f')) majorAvif = true;
             }
         } else if (b.type == fourcc('m', 'e', 't', 'a') && !haveMeta) {
             if (!parseMeta(b, &meta)) return HeaderResult::Invalid;
@@ -724,7 +725,9 @@ HeaderResult readIsobmff(const uint8_t* d, size_t n, Header* h) {
                 if (p->type == fourcc('a', 'u', 'x', 'C') && isAlphaAux(*p)) h->hasAlpha = true;
             }
         }
-        h->animated = avis && moov;
+        // The major brand decides between a still image and its track, as libavif's AUTO source
+        // (Android's) does: major avif is the still even with avis among the compatible brands.
+        h->animated = avis && moov && !majorAvif;
     }
     return HeaderResult::Ok;
 }
@@ -1360,7 +1363,9 @@ class AvifAnimation : public Animation {
  public:
     bool open(const uint8_t* data, size_t size) {
         int rc = ANDROID_IMAGE_DECODER_SUCCESS;
-        mDec = openAvif(data, size, AVIF_DECODER_SOURCE_AUTO, &rc);
+        // The track, by name: the header marks a file animated only when it has one (and AUTO's
+        // choice differs between libavif versions).
+        mDec = openAvif(data, size, AVIF_DECODER_SOURCE_TRACKS, &rc);
         if (!mDec || mDec->imageCount < 1 || mDec->image == nullptr) return false;
         mW = int(mDec->image->width);
         mH = int(mDec->image->height);
