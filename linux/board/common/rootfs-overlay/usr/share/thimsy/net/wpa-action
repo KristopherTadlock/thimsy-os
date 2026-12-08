@@ -1,0 +1,190 @@
+#!/bin/sh
+# wpa-action: a Wi-Fi network's own settings, at each connection (NET-WIFI).
+# SPDX-License-Identifier: MIT
+#
+# "wpa_cli -a" (D30net) runs it as "wpa-action IFACE CONNECTED|DISCONNECTED"
+# with the network's id_str in WPA_ID_STR; Nano runs "wpa-action IFACE APPLY
+# ID" after its Internet Connection wizard saved a network's settings. ID,
+# the id_str, is the SSID in hex, and the settings are
+# $THIMSY_CONFIG/net/ID.conf (docs/linux/DECISIONS.md CU-NET-WIFI-2):
+#
+#   ip=dhcp|static  address=A.B.C.D  prefix=N  gateway=A.B.C.D
+#   dns1=A.B.C.D  dns2=A.B.C.D  proxy=HOST[:PORT]  mtu=N
+#
+# A network without them (no id_str, no file) is automatic. At CONNECTED:
+#   - the MTU: the network's, else the interface's own (D30net kept it);
+#   - static: udhcpc stopped, the address set (flush, then add), the default
+#     route through the gateway, resolv.conf from dns1 and dns2;
+#   - automatic: udhcpc started again on the interface with udhcpc.script,
+#     which keeps dns1 and dns2 instead of the lease's when they are given;
+#   - persist.thimsy.net.proxy set to the network's proxy ("" for none),
+#     only when it differs (Nano's Http seam reads it at each fetch).
+# The settings applied are kept in /run/thimsy/net/active. APPLY does the
+# same unless they are already what is applied. DISCONNECTED keeps the
+# address until the next connection. One run at a time (a lock). Nothing
+# here runs unless a connection or the wizard asks.
+. "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"
+
+TAG=wpa-action
+NET_DIR=$THIMSY_CONFIG/net
+NET_RUN=$R/run/thimsy/net
+DHCP_PID=$R/run/udhcpc.pid
+DHCP_SCRIPT=$R/usr/share/thimsy/net/udhcpc.script
+RESOLV=$R/etc/resolv.conf
+
+is_num() {
+	case $1 in
+	'' | *[!0-9]*) return 1 ;;
+	esac
+	[ "${#1}" -le 5 ]
+}
+
+is_ipv4() {
+	case $1 in
+	'' | *[!0-9.]* | .* | *. | *..*) return 1 ;;
+	esac
+	return 0
+}
+
+is_proxy() {
+	case $1 in
+	'' | *[!][A-Za-z0-9._:-]*) return 1 ;;
+	esac
+	return 0
+}
+
+# conf_load ID: C_* from ID's settings. A value that is not of its kind (a
+# hand edit) is left out; a static setting without an address is automatic.
+conf_load() {
+	C_IP=dhcp C_ADDRESS= C_PREFIX=24 C_GATEWAY= C_DNS1= C_DNS2= C_PROXY= C_MTU=
+	case $1 in
+	'' | *[!0-9a-f]*) return 0 ;;
+	esac
+	[ "${#1}" -le 64 ] || return 0
+	[ -r "$NET_DIR/$1.conf" ] || return 0
+	while IFS='=' read -r _k _v; do
+		case $_k in
+		ip) [ "$_v" = static ] && C_IP=static ;;
+		address) is_ipv4 "$_v" && C_ADDRESS=$_v ;;
+		prefix) is_num "$_v" && [ "$_v" -ge 1 ] && [ "$_v" -le 32 ] && C_PREFIX=$_v ;;
+		gateway) is_ipv4 "$_v" && C_GATEWAY=$_v ;;
+		dns1) is_ipv4 "$_v" && C_DNS1=$_v ;;
+		dns2) is_ipv4 "$_v" && C_DNS2=$_v ;;
+		proxy) is_proxy "$_v" && C_PROXY=$_v ;;
+		mtu) is_num "$_v" && [ "$_v" -ge 576 ] && [ "$_v" -le 9000 ] && C_MTU=$_v ;;
+		esac
+	done < "$NET_DIR/$1.conf"
+	if [ "$C_IP" = static ] && [ -z "$C_ADDRESS" ]; then
+		thimsy_log $TAG "network $1: static without an address; automatic"
+		C_IP=dhcp
+	fi
+	return 0
+}
+
+# The settings as wpa-action applies them, one key=value line each (udhcpc.script
+# reads dns1, dns2 and mtu from the copy in $NET_RUN/active).
+conf_lines() {
+	printf 'iface=%s\nid=%s\nip=%s\naddress=%s\nprefix=%s\ngateway=%s\ndns1=%s\ndns2=%s\nproxy=%s\nmtu=%s\n' \
+		"$IFACE" "$ID" "$C_IP" "$C_ADDRESS" "$C_PREFIX" "$C_GATEWAY" "$C_DNS1" "$C_DNS2" "$C_PROXY" "$C_MTU"
+}
+
+# file_text FILE: TEXT_OUT, FILE's lines joined by ';' ("" when there is none).
+file_text() {
+	TEXT_OUT=
+	[ -r "$1" ] || return 0
+	while IFS= read -r _l; do
+		TEXT_OUT="$TEXT_OUT$_l;"
+	done < "$1"
+}
+
+stop_dhcp() {
+	[ -r "$DHCP_PID" ] || return 0
+	_pid=
+	read -r _pid < "$DHCP_PID" || :
+	case $_pid in
+	'' | *[!0-9]*) ;;
+	*) kill "$_pid" 2>/dev/null ;;
+	esac
+	rm -f "$DHCP_PID"
+}
+
+start_dhcp() {
+	"$UDHCPC" -i "$IFACE" -f -S -T 1 -A 2 -O mtu -p "$DHCP_PID" \
+		-s "$DHCP_SCRIPT" > /dev/null 2>&1 9>&- &
+}
+
+apply_mtu() {
+	_m=$C_MTU
+	if [ -z "$_m" ] && [ -r "$NET_RUN/mtu.$IFACE" ]; then
+		read -r _m < "$NET_RUN/mtu.$IFACE" || _m=
+	fi
+	is_num "$_m" || return 0
+	"$IP" link set dev "$IFACE" mtu "$_m" 2>/dev/null ||
+		thimsy_log $TAG "MTU $_m not set on $IFACE"
+}
+
+apply_static() {
+	stop_dhcp
+	"$IP" -4 addr flush dev "$IFACE" 2>/dev/null || :
+	"$IP" addr add "$C_ADDRESS/$C_PREFIX" broadcast + dev "$IFACE" 2>/dev/null ||
+		thimsy_warn $TAG "address $C_ADDRESS/$C_PREFIX not set on $IFACE"
+	if [ -n "$C_GATEWAY" ]; then
+		"$IP" route replace default via "$C_GATEWAY" dev "$IFACE" 2>/dev/null ||
+			thimsy_log $TAG "no default route through $C_GATEWAY"
+	fi
+	{
+		printf '# %s: static on %s\n' "$TAG" "$IFACE"
+		for _n in $C_DNS1 $C_DNS2; do
+			printf 'nameserver %s\n' "$_n"
+		done
+	} > "$RESOLV"
+}
+
+apply_proxy() {
+	thimsy_persist persist.thimsy.net.proxy ''
+	[ "$PERSIST_OUT" = "$C_PROXY" ] && return 0
+	"$PROP" set persist.thimsy.net.proxy "$C_PROXY" > /dev/null 2>&1 ||
+		thimsy_log $TAG "could not set the proxy"
+}
+
+IFACE=${1:-}
+EVENT=${2:-}
+ID=${3:-${WPA_ID_STR:-}}
+case $IFACE in
+'' | */* | .*)
+	echo "usage: $0 IFACE CONNECTED|DISCONNECTED|APPLY [ID]" >&2
+	exit 2
+	;;
+esac
+
+case $EVENT in
+CONNECTED | APPLY)
+	mkdir -p "$NET_RUN"
+	exec 9> "$NET_RUN/lock"
+	"$FLOCK" 9 || :
+	conf_load "$ID"
+	conf_lines > "$NET_RUN/active.new"
+	file_text "$NET_RUN/active.new"
+	_new=$TEXT_OUT
+	file_text "$NET_RUN/active"
+	if [ "$EVENT" = APPLY ] && [ "$TEXT_OUT" = "$_new" ]; then
+		rm -f "$NET_RUN/active.new"
+		thimsy_log $TAG "APPLY $IFACE: already applied"
+		exit 0
+	fi
+	mv -f "$NET_RUN/active.new" "$NET_RUN/active"
+	apply_mtu
+	if [ "$C_IP" = static ]; then
+		apply_static
+	else
+		stop_dhcp
+		start_dhcp
+	fi
+	apply_proxy
+	thimsy_log $TAG "$EVENT $IFACE: $C_IP${C_MTU:+, MTU $C_MTU}${C_PROXY:+, a proxy}"
+	;;
+DISCONNECTED)
+	thimsy_log $TAG "$IFACE disconnected"
+	;;
+esac
+exit 0

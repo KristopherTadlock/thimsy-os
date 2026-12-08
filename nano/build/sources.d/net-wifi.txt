@@ -1,0 +1,7 @@
+# NET-WIFI (CU-NET-WIFI): Linux's and the host's WifiConfig (platform/seams/WifiConfig.h), the
+# Internet Connection wizard's static IP, DNS, proxy and MTU. The firmware's twin is compiled by
+# Android.bp's platform/firmware/*.cpp glob.
+[linux]
+platform/linux/WifiConfig.cpp
+[host]
+platform/host/WifiConfig.cpp

@@ -17,9 +17,13 @@
 // The Linux Wi-Fi and Bluetooth (actions/Network.cpp, G7-net): Wi-Fi against a fake wpa_supplicant
 // control socket (a Unix datagram server answering from the test's script), Bluetooth against
 // canned bluetoothctl output through the injectable runner, the addresses from a fake /proc and
-// /etc under the test's root.
+// /etc under the test's root. NET-WIFI: the wizard's settings (the file, the id_str, the action
+// script's APPLY) and the Internet Connection Test's probe against a fake HTTP server on loopback.
 
+#include <arpa/inet.h>
+#include <netinet/in.h>
 #include <poll.h>
+#include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -27,6 +31,7 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <chrono>
 #include <functional>
 #include <map>
 #include <memory>
@@ -144,6 +149,8 @@ class NetworkTest : public compat_test::StoreTest {
         put(root_ + "/run/dbus/system_bus_socket", "");
         put(root_ + "/etc/init.d/deferred/D35bluetooth", "#!/bin/sh\n");   // run through o.run below
         o.prop = [this](const char* key) { return props[key]; };
+        // The Internet test's probe never looks a name up for real (ProbeTest gives addresses).
+        o.resolve = [](const std::string&) { return std::vector<std::string>(); };
         o.run = [this](const std::vector<std::string>& argv, int timeoutMs) {
             std::string key;
             for (size_t i = 1; i < argv.size(); i++) key += (i > 1 ? " " : "") + argv[i];
@@ -489,11 +496,9 @@ TEST_F(NetworkTest, AddressesRouteAndDns) {
     const Network::WifiMacAndIp m = n->wifiMacAndIp();
     EXPECT_EQ(m.mac, "02:aa:bb:cc:dd:ee");
     EXPECT_EQ(m.ip, "192.168.1.20");
+    // The Internet test's probe (NET-WIFI) has its own tests below; here its name is not resolved.
     Network::WifiLink l = n->wifiLink();
     EXPECT_EQ(l.ip, "192.168.1.20");
-    EXPECT_TRUE(l.validated);
-    put(root_ + "/etc/resolv.conf", "search lan\n");   // no nameserver: not validated
-    EXPECT_FALSE(n->wifiLink().validated);
 }
 
 // --- Bluetooth -------------------------------------------------------------------------------------
@@ -826,4 +831,447 @@ TEST_F(AgentNetworkTest, InboundAnswersGoToTheAgent) {
     EXPECT_FALSE(nanolinux::net::btConfirmInbound(phone, 2, true, o));
     EXPECT_EQ(props["sys.thimsy.bt.inbound_reply"], "");
     EXPECT_TRUE(runs.empty());
+}
+
+// --- NET-WIFI: the wizard's advanced settings ------------------------------------------------------
+
+namespace {
+
+std::string slurp(const std::string& path) {
+    std::string out;
+    FILE* f = fopen(path.c_str(), "r");
+    if (!f) return out;
+    char buf[1024];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof(buf), f)) > 0) out.append(buf, n);
+    fclose(f);
+    return out;
+}
+
+bool exists(const std::string& path) { return access(path.c_str(), F_OK) == 0; }
+
+nanoseam::wificonfig::IpConfig staticConfig() {
+    nanoseam::wificonfig::IpConfig ip;
+    ip.staticIp = true;
+    ip.address = "192.168.001.050";
+    ip.subnet = "255.255.255.0";
+    ip.gateway = "192.168.1.1";
+    ip.dns1 = "1.1.1.1";
+    ip.dns2 = "";
+    ip.useProxy = true;
+    ip.proxyHost = "proxy.lan";
+    ip.proxyPort = "3128";
+    ip.manualMtu = true;
+    ip.mtu = "1400";
+    return ip;
+}
+
+}  // namespace
+
+TEST(NetworkSettings, NetmaskPrefixes) {
+    using nanolinux::net::prefixOfNetmask;
+    EXPECT_EQ(prefixOfNetmask("255.255.255.0"), 24);
+    EXPECT_EQ(prefixOfNetmask("255.255.0.0"), 16);
+    EXPECT_EQ(prefixOfNetmask("255.255.255.255"), 32);
+    EXPECT_EQ(prefixOfNetmask("255.255.255.252"), 30);
+    EXPECT_EQ(prefixOfNetmask("128.0.0.0"), 1);
+    EXPECT_EQ(prefixOfNetmask(" 24 "), 24);
+    EXPECT_EQ(prefixOfNetmask("255.0.255.0"), -1);   // not contiguous
+    EXPECT_EQ(prefixOfNetmask("0.0.0.0"), -1);
+    EXPECT_EQ(prefixOfNetmask("255.255.256.0"), -1);
+    EXPECT_EQ(prefixOfNetmask("33"), -1);
+    EXPECT_EQ(prefixOfNetmask(""), -1);
+}
+
+TEST(NetworkSettings, TheFileText) {
+    using nanolinux::net::settingsText;
+    std::string text, why;
+    ASSERT_TRUE(settingsText(staticConfig(), &text, &why)) << why;
+    EXPECT_NE(text.find("\nip=static\naddress=192.168.1.50\nprefix=24\ngateway=192.168.1.1\n"
+                        "dns1=1.1.1.1\ndns2=\nproxy=proxy.lan:3128\nmtu=1400\n"), std::string::npos) << text;
+    EXPECT_EQ(text[0], '#');   // a comment line first
+
+    // Automatic address, manual DNS: as the firmware's --dns-only, only with a primary server.
+    nanoseam::wificonfig::IpConfig dhcp;
+    dhcp.manualDns = true;
+    dhcp.dns1 = "8.8.8.8";
+    dhcp.dns2 = "8.8.4.4";
+    dhcp.address = "10.0.0.1";   // ignored: the address is automatic
+    ASSERT_TRUE(settingsText(dhcp, &text, &why));
+    EXPECT_NE(text.find("\nip=dhcp\naddress=\nprefix=\ngateway=\ndns1=8.8.8.8\ndns2=8.8.4.4\nproxy=\nmtu=\n"),
+              std::string::npos) << text;
+    dhcp.dns1 = "";
+    ASSERT_TRUE(settingsText(dhcp, &text, &why));
+    EXPECT_NE(text.find("\ndns1=\ndns2=\n"), std::string::npos) << text;
+    dhcp.manualDns = false;
+    dhcp.dns1 = "8.8.8.8";
+    ASSERT_TRUE(settingsText(dhcp, &text, &why));
+    EXPECT_NE(text.find("\ndns1=\ndns2=\n"), std::string::npos) << text;
+
+    // A static address without a mask: /24; a proxy without a port; an URL-like proxy.
+    nanoseam::wificonfig::IpConfig s = staticConfig();
+    s.subnet = "";
+    s.proxyHost = "HTTP://Proxy.Example.org/";
+    s.proxyPort = "";
+    ASSERT_TRUE(settingsText(s, &text, &why)) << why;
+    EXPECT_NE(text.find("\nprefix=24\n"), std::string::npos);
+    EXPECT_NE(text.find("\nproxy=Proxy.Example.org\n"), std::string::npos) << text;
+    s.proxyHost = "[fd00::1]";
+    s.proxyPort = "8080";
+    ASSERT_TRUE(settingsText(s, &text, &why)) << why;
+    EXPECT_NE(text.find("\nproxy=[fd00::1]:8080\n"), std::string::npos) << text;
+    // The modes off: their values are not written.
+    s.useProxy = false;
+    s.manualMtu = false;
+    ASSERT_TRUE(settingsText(s, &text, &why));
+    EXPECT_NE(text.find("\nproxy=\nmtu=\n"), std::string::npos) << text;
+}
+
+TEST(NetworkSettings, WhatTheWizardWouldRefuseIsRefused) {
+    using nanolinux::net::settingsText;
+    std::string text = "unchanged", why;
+    auto refused = [&](const nanoseam::wificonfig::IpConfig& ip) {
+        why.clear();
+        const bool r = !settingsText(ip, &text, &why);
+        return r && !why.empty() && text == "unchanged";
+    };
+    nanoseam::wificonfig::IpConfig ip = staticConfig();
+    ip.address = "";
+    EXPECT_TRUE(refused(ip));
+    ip.address = "192.168.1.256";
+    EXPECT_TRUE(refused(ip));
+    ip.address = "192.168.1";
+    EXPECT_TRUE(refused(ip));
+    ip = staticConfig();
+    ip.subnet = "255.0.255.0";
+    EXPECT_TRUE(refused(ip));
+    ip = staticConfig();
+    ip.gateway = "router";
+    EXPECT_TRUE(refused(ip));
+    ip = staticConfig();
+    ip.dns2 = "1.1.1.1\nip=dhcp";   // no line of its own in the file
+    EXPECT_TRUE(refused(ip));
+    ip = staticConfig();
+    ip.proxyPort = "65536";
+    EXPECT_TRUE(refused(ip));
+    ip = staticConfig();
+    ip.proxyHost = "proxy lan";
+    EXPECT_TRUE(refused(ip));
+    ip = staticConfig();
+    ip.proxyHost = "a;reboot";
+    EXPECT_TRUE(refused(ip));
+    ip = staticConfig();
+    ip.mtu = "575";
+    EXPECT_TRUE(refused(ip));
+    ip.mtu = "9001";
+    EXPECT_TRUE(refused(ip));
+}
+
+TEST_F(NetworkTest, JoinWithSettingsSavesSetsIdStrAndApplies) {
+    FakeWpaD wpa(sock(), [&](const std::string& c) -> std::string {
+        if (c == "LIST_NETWORKS") return std::string(kListHeader) + "0\tHome\tany\t\n";
+        if (c == "STATUS") return "wpa_state=COMPLETED\nssid=Home\nid=0\n";
+        return "";
+    });
+    ASSERT_TRUE(wpa.ok());
+    EXPECT_TRUE(nanolinux::net::joinWithConfig("Home", 2, "password1", staticConfig(), o));
+    const std::string file = root_ + "/storage/.config/thimsy/net/486f6d65.conf";
+    const std::string text = slurp(file);
+    EXPECT_NE(text.find("\nip=static\naddress=192.168.1.50\n"), std::string::npos) << text;
+    EXPECT_FALSE(exists(file + ".tmp"));
+    std::vector<std::string> sets;
+    for (const std::string& c : wpa.commands())
+        if (c.compare(0, 12, "SET_NETWORK ") == 0) sets.push_back(c.substr(14));
+    EXPECT_EQ(sets, (std::vector<std::string>{"ssid 486f6d65", "key_mgmt WPA-PSK", "psk \"password1\"",
+                                               "id_str \"486f6d65\""}));
+    EXPECT_EQ(wpa.count("SAVE_CONFIG"), 1);
+    // Connected (already, or now): the action script applies the settings at once.
+    EXPECT_EQ(ran(root_ + "/usr/share/thimsy/net/wpa-action wlan0 APPLY 486f6d65"), 1);
+}
+
+TEST_F(NetworkTest, JoinWithSettingsNotConnectedLeavesItToWpaCli) {
+    FakeWpaD wpa(sock(), [&](const std::string& c) -> std::string {
+        if (c == "LIST_NETWORKS") return kListHeader;
+        if (c == "ADD_NETWORK") return "2\n";
+        if (c == "STATUS") return "wpa_state=SCANNING\n";
+        return "";
+    });
+    ASSERT_TRUE(wpa.ok());
+    nanoseam::wificonfig::IpConfig ip;
+    ip.manualMtu = true;
+    ip.mtu = "1450";
+    EXPECT_TRUE(nanolinux::net::joinWithConfig("Cafe", 0, "", ip, o));
+    EXPECT_TRUE(exists(root_ + "/storage/.config/thimsy/net/43616665.conf"));
+    EXPECT_EQ(wpa.count("SET_NETWORK 2 id_str \"43616665\""), 1);
+    for (const std::string& r : runs) EXPECT_EQ(r.find("wpa-action"), std::string::npos) << r;
+}
+
+TEST_F(NetworkTest, RefusedSettingsChangeNothing) {
+    FakeWpaD wpa(sock(), [&](const std::string&) -> std::string { return ""; });
+    ASSERT_TRUE(wpa.ok());
+    nanoseam::wificonfig::IpConfig ip = staticConfig();
+    ip.address = "999.1.1.1";
+    EXPECT_FALSE(nanolinux::net::joinWithConfig("Home", 2, "password1", ip, o));
+    EXPECT_TRUE(wpa.commands().empty());
+    EXPECT_FALSE(exists(root_ + "/storage/.config/thimsy/net/486f6d65.conf"));
+    EXPECT_FALSE(nanolinux::net::joinWithConfig("", 2, "password1", staticConfig(), o));
+}
+
+TEST_F(NetworkTest, JoinWithSettingsNeedsWpaSupplicant) {
+    EXPECT_FALSE(nanolinux::net::joinWithConfig("Home", 2, "password1", staticConfig(), o));
+    EXPECT_FALSE(exists(root_ + "/storage/.config/thimsy/net/486f6d65.conf"));
+}
+
+// A plain join of a network added anew drops settings an earlier, forgotten network of that name
+// left (a new network is automatic, as on Android); a plain join of a saved network keeps them.
+TEST_F(NetworkTest, PlainJoinAndTheSavedSettings) {
+    const std::string cafe = root_ + "/storage/.config/thimsy/net/43616665.conf";
+    const std::string home = root_ + "/storage/.config/thimsy/net/486f6d65.conf";
+    put(cafe, "ip=static\naddress=10.0.0.5\n");
+    put(home, "ip=static\naddress=10.0.0.6\n");
+    FakeWpaD wpa(sock(), [&](const std::string& c) -> std::string {
+        if (c == "LIST_NETWORKS") return std::string(kListHeader) + "0\tHome\tany\t\n";
+        if (c == "ADD_NETWORK") return "1\n";
+        if (c == "STATUS") return "wpa_state=COMPLETED\nssid=Home\nid=0\n";
+        return "";
+    });
+    ASSERT_TRUE(wpa.ok());
+    auto n = make();
+    n->joinWifi("Cafe", 0, "", false);
+    EXPECT_FALSE(exists(cafe));
+    n->joinWifi("Home", 2, "password2", true);
+    EXPECT_TRUE(exists(home));
+    for (const std::string& c : wpa.commands()) EXPECT_EQ(c.find("id_str"), std::string::npos) << c;
+}
+
+// --- NET-WIFI: the Internet Connection Test's probe ------------------------------------------------
+
+namespace {
+
+// An HTTP server on 127.0.0.1: each connection's request head is recorded and answered with `reply`
+// ("" holds the connection without answering, until the server stops or 2 s pass).
+class FakeHttpD {
+ public:
+    explicit FakeHttpD(std::string reply) : reply_(std::move(reply)) {
+        fd_ = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+        struct sockaddr_in a;
+        memset(&a, 0, sizeof(a));
+        a.sin_family = AF_INET;
+        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        a.sin_port = 0;
+        socklen_t len = sizeof(a);
+        ok_ = fd_ >= 0 && bind(fd_, (struct sockaddr*)&a, sizeof(a)) == 0 && listen(fd_, 8) == 0 &&
+              getsockname(fd_, (struct sockaddr*)&a, &len) == 0;
+        if (ok_) {
+            port_ = ntohs(a.sin_port);
+            thread_ = std::thread([this] { loop(); });
+        }
+    }
+    ~FakeHttpD() {
+        stop_ = true;
+        if (thread_.joinable()) thread_.join();
+        if (fd_ >= 0) close(fd_);
+    }
+    bool ok() const { return ok_; }
+    int port() const { return port_; }
+    void setReply(const std::string& r) {
+        std::lock_guard<std::mutex> l(mu_);
+        reply_ = r;
+    }
+    std::vector<std::string> requests() {
+        std::lock_guard<std::mutex> l(mu_);
+        return requests_;
+    }
+
+ private:
+    // A reply was set again: a held connection is let go.
+    bool answering() {
+        std::lock_guard<std::mutex> l(mu_);
+        return !reply_.empty();
+    }
+
+    void loop() {
+        while (!stop_) {
+            struct pollfd p = {fd_, POLLIN, 0};
+            if (poll(&p, 1, 20) <= 0) continue;
+            const int c = accept(fd_, nullptr, nullptr);
+            if (c < 0) continue;
+            std::string req;
+            char buf[1024];
+            for (int i = 0; i < 50 && req.find("\r\n\r\n") == std::string::npos && !stop_; i++) {
+                struct pollfd q = {c, POLLIN, 0};
+                if (poll(&q, 1, 20) <= 0) continue;
+                const ssize_t n = recv(c, buf, sizeof(buf), 0);
+                if (n <= 0) break;
+                req.append(buf, (size_t)n);
+            }
+            std::string reply;
+            {
+                std::lock_guard<std::mutex> l(mu_);
+                requests_.push_back(req);
+                reply = reply_;
+            }
+            if (!reply.empty()) {
+                (void)send(c, reply.data(), reply.size(), MSG_NOSIGNAL);
+            } else {
+                for (int i = 0; i < 100 && !stop_ && !answering(); i++) usleep(20000);
+            }
+            close(c);
+        }
+    }
+
+    int fd_ = -1;
+    int port_ = 0;
+    bool ok_ = false;
+    std::atomic<bool> stop_{false};
+    std::thread thread_;
+    std::mutex mu_;
+    std::string reply_;
+    std::vector<std::string> requests_;
+};
+
+const char k204[] = "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n";
+const char k302[] = "HTTP/1.1 302 Found\r\nLocation: http://portal.example/\r\nContent-Length: 0\r\n\r\n";
+
+class ProbeTest : public NetworkTest {
+ protected:
+    void SetUp() override {
+        NetworkTest::SetUp();
+        o.resolve = [this](const std::string& host) {
+            asked.push_back(host);
+            return addrs;
+        };
+        o.probeTimeoutMs = 2000;
+    }
+    void serve(FakeHttpD& h) { o.probePort = h.port(); }
+    // wifiLink() until validated is `want`, for up to 5 s (the probe runs on its own thread).
+    static bool becomes(Network& n, bool want) {
+        for (int i = 0; i < 250; i++) {
+            if (n.wifiLink().validated == want) return true;
+            usleep(20000);
+        }
+        return false;
+    }
+    static bool requestsReach(FakeHttpD& h, size_t count) {
+        for (int i = 0; i < 250 && h.requests().size() < count; i++) usleep(20000);
+        return h.requests().size() >= count;
+    }
+    std::vector<std::string> asked;
+    std::vector<std::string> addrs{"127.0.0.1"};
+};
+
+}  // namespace
+
+TEST(NetworkProbe, AnswersThatPass) {
+    using nanolinux::net::probeAnswerOk;
+    EXPECT_TRUE(probeAnswerOk("HTTP/1.1 204 No Content\r\n\r\n"));
+    EXPECT_TRUE(probeAnswerOk("HTTP/1.0 204 No Content\r\nDate: x\r\n\r\n"));
+    EXPECT_TRUE(probeAnswerOk("HTTP/1.1 200 OK\r\ncontent-length:  0\r\n\r\n"));
+    EXPECT_FALSE(probeAnswerOk("HTTP/1.1 200 OK\r\nContent-Length: 512\r\n\r\n"));   // a sign-in page
+    EXPECT_FALSE(probeAnswerOk("HTTP/1.1 200 OK\r\n\r\n"));                            // no length
+    EXPECT_FALSE(probeAnswerOk("HTTP/1.1 302 Found\r\nLocation: http://portal/\r\n\r\n"));
+    EXPECT_FALSE(probeAnswerOk("ICY 200 OK\r\n\r\n"));
+    EXPECT_FALSE(probeAnswerOk(""));
+}
+
+TEST_F(ProbeTest, AndroidsRequestStraightToTheServer) {
+    FakeHttpD h(k204);
+    ASSERT_TRUE(h.ok());
+    serve(h);
+    props["persist.thimsy.net.proxy"] = "127.0.0.1:1";   // never used by the probe
+    EXPECT_TRUE(nanolinux::net::probeInternet(o));
+    EXPECT_EQ(asked, (std::vector<std::string>{"connectivitycheck.gstatic.com"}));
+    ASSERT_EQ(h.requests().size(), 1u);
+    const std::string r = h.requests()[0];
+    const std::string first = "GET /generate_204 HTTP/1.1\r\n";
+    EXPECT_EQ(r.compare(0, first.size(), first), 0) << r;
+    EXPECT_NE(r.find("\r\nHost: connectivitycheck.gstatic.com:" + std::to_string(h.port()) + "\r\n"),
+              std::string::npos) << r;
+    EXPECT_NE(r.find("\r\nUser-Agent: Mozilla/5.0 "), std::string::npos) << r;
+    EXPECT_NE(r.find("\r\nConnection: close\r\n"), std::string::npos) << r;
+}
+
+TEST_F(ProbeTest, WhatFails) {
+    FakeHttpD h(k302);
+    ASSERT_TRUE(h.ok());
+    serve(h);
+    EXPECT_FALSE(nanolinux::net::probeInternet(o));   // a captive portal's redirect
+    h.setReply("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+    EXPECT_TRUE(nanolinux::net::probeInternet(o));    // AOSP counts an empty 200 as no portal
+    addrs.clear();
+    EXPECT_FALSE(nanolinux::net::probeInternet(o));   // not resolved: nothing is sent
+    EXPECT_EQ(h.requests().size(), 2u);
+    // A silent server: the probe gives up at probeTimeoutMs.
+    addrs = {"127.0.0.1"};
+    h.setReply("");
+    o.probeTimeoutMs = 300;
+    const auto t0 = std::chrono::steady_clock::now();
+    EXPECT_FALSE(nanolinux::net::probeInternet(o));
+    EXPECT_LT(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count(),
+              1500);
+    // Nothing listens on the first address: the next one is tried.
+    h.setReply(k204);
+    o.probeTimeoutMs = 2000;
+    addrs = {"::1", "127.0.0.1"};
+    EXPECT_TRUE(nanolinux::net::probeInternet(o));
+}
+
+TEST_F(ProbeTest, WifiLinkNeverWaitsAndCachesTheResult) {
+    FakeHttpD h(k204);
+    ASSERT_TRUE(h.ok());
+    serve(h);
+    FakeWpaD wpa(sock(), [&](const std::string& c) -> std::string {
+        if (c == "STATUS") return "wpa_state=COMPLETED\nssid=Home\nip_address=192.168.1.20\n";
+        return "FAIL\n";
+    });
+    ASSERT_TRUE(wpa.ok());
+    auto n = make();
+    ASSERT_TRUE(becomes(*n, true));
+    EXPECT_EQ(h.requests().size(), 1u);
+    // Within probeCacheMs the result is given again: no new probe.
+    h.setReply(k302);
+    EXPECT_TRUE(n->wifiLink().validated);
+    EXPECT_TRUE(n->wifiLink().validated);
+    EXPECT_EQ(h.requests().size(), 1u);
+    // Older: a new probe starts; the old result stands until it ends.
+    now += 6000;
+    EXPECT_TRUE(n->wifiLink().validated);
+    ASSERT_TRUE(becomes(*n, false));
+    EXPECT_EQ(h.requests().size(), 2u);
+}
+
+TEST_F(ProbeTest, NoAddressNoProbe) {
+    FakeHttpD h(k204);
+    ASSERT_TRUE(h.ok());
+    serve(h);
+    FakeWpaD wpa(sock(), [&](const std::string& c) -> std::string {
+        if (c == "STATUS") return "wpa_state=SCANNING\nip_address=192.168.1.20\n";   // not associated
+        return "FAIL\n";
+    });
+    ASSERT_TRUE(wpa.ok());
+    auto n = make();
+    for (int i = 0; i < 5; i++) EXPECT_FALSE(n->wifiLink().validated);
+    usleep(200000);
+    EXPECT_TRUE(h.requests().empty());
+    EXPECT_TRUE(asked.empty());
+}
+
+// Destroying the Network while a probe waits on a silent server stops it at once.
+TEST_F(ProbeTest, DestroyingTheNetworkStopsTheProbe) {
+    FakeHttpD h("");
+    ASSERT_TRUE(h.ok());
+    serve(h);
+    o.probeTimeoutMs = 10000;
+    FakeWpaD wpa(sock(), [&](const std::string& c) -> std::string {
+        if (c == "STATUS") return "wpa_state=COMPLETED\nssid=Home\nip_address=192.168.1.20\n";
+        return "FAIL\n";
+    });
+    ASSERT_TRUE(wpa.ok());
+    auto n = make();
+    EXPECT_FALSE(n->wifiLink().validated);
+    ASSERT_TRUE(requestsReach(h, 1));
+    const auto t0 = std::chrono::steady_clock::now();
+    n.reset();
+    EXPECT_LT(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count(),
+              1500);
 }
