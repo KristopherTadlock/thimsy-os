@@ -51,12 +51,32 @@ void tp_menu_gate_wait(void) {
     pthread_mutex_unlock(&s_gate_lock);
 }
 
+/* Thimsy's SDL's listener (thimsy_plane_gate_listener, plane.h): told each change of the gate. */
+static void (*s_gate_fn)(int held, void* user);
+static void* s_gate_user;
+
 static void gate_set(int on) {
+    void (*fn)(int, void*);
+    void* user;
+    int was;
     pthread_mutex_lock(&s_gate_lock);
+    was = __atomic_load_n(&s_gate, __ATOMIC_ACQUIRE);
     __atomic_store_n(&s_gate, on ? 1 : 0, __ATOMIC_RELEASE);
     if (!on) pthread_cond_broadcast(&s_gate_cond);
+    fn = s_gate_fn;
+    user = s_gate_user;
     pthread_mutex_unlock(&s_gate_lock);
     tp_log("pause gate %s", on ? "closed" : "lifted");
+    /* Outside the lock: the listener pauses or resumes the game's SDL audio devices (check Z11's
+     * fix, SDL-PATCH), which takes SDL's own locks. Only on a change. */
+    if (fn && was != (on ? 1 : 0)) fn(on ? 1 : 0, user);
+}
+
+__attribute__((visibility("default"))) void thimsy_plane_gate_listener(void (*fn)(int held, void* user), void* user) {
+    pthread_mutex_lock(&s_gate_lock);
+    s_gate_fn = fn;
+    s_gate_user = user;
+    pthread_mutex_unlock(&s_gate_lock);
 }
 
 static void wake_thread(void) {

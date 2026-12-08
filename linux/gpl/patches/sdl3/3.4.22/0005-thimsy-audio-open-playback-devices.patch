@@ -1,0 +1,55 @@
+SPDX-License-Identifier: Zlib
+Thimsy-Provenance: written for Thimsy (catch-up step SDL-PATCH, 2026-12-08; docs/linux/overlay.md 2A.2, 2A.5, 3.3; docs/linux/global-shaders.md 3.4); uncompiled until builds resume (OA-36)
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH 5/5] audio: list the open playback devices for Thimsy's gate
+
+SDL_Thimsy_OpenPlaybackDevices lists the open logical playback devices,
+so Thimsy's KMSDRM glue can pause them while the plane hook's pause gate
+holds (THIMSY_SDL_GATE_AUDIO, Thimsy check Z11's fix).
+
+---
+diff --git a/src/audio/SDL_audio.c b/src/audio/SDL_audio.c
+--- a/src/audio/SDL_audio.c
++++ b/src/audio/SDL_audio.c
+@@ -2695,3 +2695,41 @@
+     }
+ }
+ 
++#ifdef SDL_THIMSY
++/* Thimsy OS: the open playback devices (logical ids), for Thimsy's KMSDRM glue, which pauses them
++   while the plane hook's pause gate holds (THIMSY_SDL_GATE_AUDIO, Thimsy check Z11). */
++typedef struct ThimsyDeviceList
++{
++    SDL_AudioDeviceID *ids;
++    int max;
++    int n;
++} ThimsyDeviceList;
++
++static bool SDLCALL ThimsyCollectPlayback(void *userdata, const SDL_HashTable *table, const void *key, const void *value)
++{
++    ThimsyDeviceList *list = (ThimsyDeviceList *) userdata;
++    const SDL_AudioDeviceID devid = (SDL_AudioDeviceID) (uintptr_t) key;
++    (void) table;
++    (void) value;
++    if (SDL_IsAudioDevicePlayback(devid) && list->n < list->max) {
++        list->ids[list->n++] = devid;
++    }
++    return list->n < list->max;  // keep iterating while there is room.
++}
++
++int SDL_Thimsy_OpenPlaybackDevices(SDL_AudioDeviceID *ids, int max);
++int SDL_Thimsy_OpenPlaybackDevices(SDL_AudioDeviceID *ids, int max)
++{
++    ThimsyDeviceList list;
++    list.ids = ids;
++    list.max = max;
++    list.n = 0;
++    if (!ids || max <= 0 || !current_audio.subsystem_rwlock || !current_audio.device_hash_logical) {
++        return 0;
++    }
++    SDL_LockRWLockForReading(current_audio.subsystem_rwlock);
++    SDL_IterateHashTable(current_audio.device_hash_logical, ThimsyCollectPlayback, &list);
++    SDL_UnlockRWLock(current_audio.subsystem_rwlock);
++    return list.n;
++}
++#endif // SDL_THIMSY

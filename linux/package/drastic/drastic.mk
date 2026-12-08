@@ -21,7 +21,7 @@ DRASTIC_SITE = https://github.com/ROCKNIX/packages/raw/main
 DRASTIC_LICENSE = Proprietary
 DRASTIC_REDISTRIBUTE = NO
 DRASTIC_STRIP_COMPONENTS = 0
-DRASTIC_DEPENDENCIES = sdl2 zlib
+DRASTIC_DEPENDENCIES = thimsy-sdl2 zlib
 
 # /usr/share/drastic/drastic             the program
 # /usr/share/drastic/defaults/           the archive's data files, copied into

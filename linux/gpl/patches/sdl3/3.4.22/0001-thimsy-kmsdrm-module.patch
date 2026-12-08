@@ -1,0 +1,2409 @@
+SPDX-License-Identifier: Zlib
+Thimsy-Provenance: written for Thimsy (catch-up step SDL-PATCH, 2026-12-08; docs/linux/overlay.md 2A.2, 2A.5, 3.3; docs/linux/global-shaders.md 3.4); uncompiled until builds resume (OA-36)
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH 1/5] kmsdrm: Thimsy's rotation, output and plane-hook module
+
+Add Thimsy OS's KMSDRM module, built only with SDL_THIMSY (Thimsy's
+thimsy-sdl3 recipe passes it): the rotation contract for portrait panels
+(SDL_Renderer apps turned in the renderer's own pass; raw-GL apps on a
+rotating plane where a TEST_ONLY commit accepts it, else drawn landscape and
+turned by one blit, "copy (i)"), THIMSY_OUTPUT, the plane hook's entry points
+and the audio under the hook's pause gate. The pure parts (core, blit, plane)
+are the same files in Thimsy's SDL2 and SDL3 series.
+
+---
+diff --git a/src/video/kmsdrm/SDL_kmsdrm_thimsy_core.h b/src/video/kmsdrm/SDL_kmsdrm_thimsy_core.h
+new file mode 100644
+--- /dev/null
++++ b/src/video/kmsdrm/SDL_kmsdrm_thimsy_core.h
+@@ -0,0 +1,118 @@
++/*
++  Thimsy OS changes to Simple DirectMedia Layer
++  Copyright (C) 2026 Thimsy OS contributors
++
++  This software is provided 'as-is', without any express or implied
++  warranty.  In no event will the authors be held liable for any damages
++  arising from the use of this software.
++
++  Permission is granted to anyone to use this software for any purpose,
++  including commercial applications, and to alter it and redistribute it
++  freely, subject to the following restrictions:
++
++  1. The origin of this software must not be misrepresented; you must not
++     claim that you wrote the original software. If you use this software
++     in a product, an acknowledgment in the product documentation would be
++     appreciated but is not required.
++  2. Altered source versions must be plainly marked as such, and must not be
++     misrepresented as being the original software.
++  3. This notice may not be removed or altered from any source distribution.
++*/
++
++/* The pure part of Thimsy's KMSDRM changes (Thimsy OS docs/linux/overlay.md 3.3): rotation
++   arithmetic, connector names, the rotating plane's ranking and the modifier rule. No SDL, libdrm,
++   GBM, EGL or GL calls, so this file is the same in Thimsy's SDL2 and SDL3 patch series. Built only
++   with SDL_THIMSY defined (Thimsy's thimsy-sdl2 and thimsy-sdl3 recipes pass it). */
++
++#ifndef SDL_kmsdrm_thimsy_core_h_
++#define SDL_kmsdrm_thimsy_core_h_
++
++#include <stdint.h>
++
++/* How a window reaches a portrait panel (overlay.md 3.3). */
++typedef enum
++{
++    THIMSY_MODE_NONE = 0, /* rotation 0: SDL as upstream */
++    THIMSY_MODE_RENDERER, /* SDL_Renderer: the GLES2 renderer rotates its projection, no copy */
++    THIMSY_MODE_PLANE,    /* raw GL: a landscape surface on a plane that rotates it (Z5) */
++    THIMSY_MODE_COPY      /* raw GL: a landscape surface blitted rotated into the scanout one (copy (i)) */
++} THIMSY_Mode;
++
++typedef struct THIMSY_Rect
++{
++    int x, y, w, h;
++} THIMSY_Rect;
++
++/* A plane as the rotating-plane picker sees it. */
++typedef struct THIMSY_PlaneDesc
++{
++    uint32_t id;
++    uint32_t possible_crtcs; /* bit i: the CRTC at index i of drmModeRes.crtcs */
++    int type;                /* DRM_PLANE_TYPE_OVERLAY 0, PRIMARY 1, CURSOR 2 */
++    uint64_t rotations;      /* the "rotation" property's supported bits; 0 when it has none */
++    int format_ok;           /* the plane takes the surface's format */
++    int zpos;                /* its zpos (the range's minimum), or its index when it has none */
++} THIMSY_PlaneDesc;
++
++const char *THIMSY_ModeName(THIMSY_Mode mode);
++
++/* The panel's rotation from THIMSY_PANEL_ROTATION, the session's value (overlay.md 4.4): degrees
++   that turn the picture counter-clockwise, as RetroArch's video_rotation does. Returns the
++   clockwise turn from the picture to the panel buffer (global-shaders.md 4.2: (360 - value) mod
++   360): 0, 90, 180 or 270; 0 for NULL or an empty value; -1 for anything that is not a multiple
++   of 90. The ARC-D's session passes 270, so the panel buffer is the picture turned 90 clockwise. */
++int THIMSY_PanelRotation(const char *value);
++
++/* The picture's size for a panel buffer of panel_w x panel_h: the sizes swap at 90 and 270. */
++void THIMSY_LogicalSize(int rotation, int panel_w, int panel_h, int *logical_w, int *logical_h);
++
++/* A rectangle of the picture (y down, logical_w x logical_h) as the panel buffer holds it (y down). */
++THIMSY_Rect THIMSY_RectToPanel(int rotation, int logical_w, int logical_h, THIMSY_Rect r);
++
++/* A y-down rectangle as GL's y-up window coordinates of a buffer buffer_h rows high. */
++THIMSY_Rect THIMSY_RectFlipY(THIMSY_Rect r, int buffer_h);
++
++/* Turns a clip-space projection (column-major m[column][row], as SDL's GLES2 renderer keeps it) so
++   the picture lands turned clockwise by rotation in the panel buffer: (x, y) becomes (y, -x) at
++   90, (-x, -y) at 180, (-y, x) at 270. */
++void THIMSY_RotateProjection(int rotation, float m[4][4]);
++
++/* glReadPixels' rows (bottom-up, 4 bytes a pixel, panel_w * 4 bytes a row) for the panel rectangle
++   THIMSY_RectToPanel(rotation, ..., r), written top-down as the picture's rectangle r (r.w x r.h,
++   out_pitch bytes a row). panel_w x panel_h is that panel rectangle's size. */
++void THIMSY_ReadbackToLogical(int rotation, const uint8_t *panel, int panel_w, int panel_h, uint8_t *out,
++                              int out_pitch, int w, int h);
++
++/* Copy (i): the landscape texture's coordinate (s, t; t = 0 at the picture's top row, as a
++   dma-buf texture has it) for the panel's clip-space point (pu, pv). */
++void THIMSY_BlitTexcoord(int rotation, float pu, float pv, float *s, float *t);
++
++/* The kernel's connector names (drm_connector_enum_list): "DSI", "HDMI-A" and so on. NULL for an
++   unknown type. */
++const char *THIMSY_ConnectorTypeName(uint32_t type);
++
++/* 1 when name (THIMSY_OUTPUT, as "DSI-1" or "HDMI-A-1") names this connector. */
++int THIMSY_ConnectorNameIs(const char *name, uint32_t type, uint32_t type_id);
++
++/* The plane "rotation" property bit that shows a picture-oriented buffer on a panel turned
++   clockwise by rotation: DRM_MODE_ROTATE_<n> turns counter-clockwise (drm_mode.h), so 90 clockwise
++   is DRM_MODE_ROTATE_270. 0 for a rotation that is not 0, 90, 180 or 270. Check Z5 confirms the
++   sense on the ARC-D's Cluster0. */
++uint64_t THIMSY_DrmRotationBit(int rotation);
++
++/* The planes that could carry a rotated window on the CRTC at crtc_index, best first: not a cursor,
++   on that CRTC, taking the format and offering rotation_bit; the primary first, then by zpos, then
++   by id. Writes up to max indexes into order and returns how many. Each candidate still has to
++   pass a TEST_ONLY commit. */
++int THIMSY_RankPlanes(const THIMSY_PlaneDesc *planes, int count, int crtc_index, uint64_t rotation_bit,
++                      int *order, int max);
++
++/* 1 when a rotated plane may scan out a buffer with this modifier, width pixels wide: never
++   DRM_FORMAT_MOD_INVALID; an ARM AFBC modifier at 90 or 270 only when the width is a multiple of
++   64 pixels (rockchip_drm_vop2.c refuses the rest). */
++int THIMSY_ModifierUsable(uint64_t modifier, int rotation, int width);
++
++/* "1", "true", "yes", "on" are 1; "0", "false", "no", "off" are 0; anything else is dflt. */
++int THIMSY_ParseBool(const char *value, int dflt);
++
++#endif /* SDL_kmsdrm_thimsy_core_h_ */
+diff --git a/src/video/kmsdrm/SDL_kmsdrm_thimsy_core.c b/src/video/kmsdrm/SDL_kmsdrm_thimsy_core.c
+new file mode 100644
+--- /dev/null
++++ b/src/video/kmsdrm/SDL_kmsdrm_thimsy_core.c
+@@ -0,0 +1,364 @@
++/*
++  Thimsy OS changes to Simple DirectMedia Layer
++  Copyright (C) 2026 Thimsy OS contributors
++
++  This software is provided 'as-is', without any express or implied
++  warranty.  In no event will the authors be held liable for any damages
++  arising from the use of this software.
++
++  Permission is granted to anyone to use this software for any purpose,
++  including commercial applications, and to alter it and redistribute it
++  freely, subject to the following restrictions:
++
++  1. The origin of this software must not be misrepresented; you must not
++     claim that you wrote the original software. If you use this software
++     in a product, an acknowledgment in the product documentation would be
++     appreciated but is not required.
++  2. Altered source versions must be plainly marked as such, and must not be
++     misrepresented as being the original software.
++  3. This notice may not be removed or altered from any source distribution.
++*/
++
++/* The pure part of Thimsy's KMSDRM changes; see SDL_kmsdrm_thimsy_core.h. */
++
++#ifdef SDL_THIMSY
++
++#include "SDL_kmsdrm_thimsy_core.h"
++
++const char *THIMSY_ModeName(THIMSY_Mode mode)
++{
++    switch (mode) {
++    case THIMSY_MODE_NONE:
++        return "none";
++    case THIMSY_MODE_RENDERER:
++        return "renderer";
++    case THIMSY_MODE_PLANE:
++        return "plane";
++    case THIMSY_MODE_COPY:
++        return "copy";
++    }
++    return "?";
++}
++
++int THIMSY_PanelRotation(const char *value)
++{
++    const char *p = value;
++    long v = 0;
++    int sign = 1;
++    int digits = 0;
++
++    if (!p || !*p) {
++        return 0;
++    }
++    if (*p == '-') {
++        sign = -1;
++        p++;
++    } else if (*p == '+') {
++        p++;
++    }
++    while (*p >= '0' && *p <= '9' && digits < 6) {
++        v = v * 10 + (*p - '0');
++        p++;
++        digits++;
++    }
++    if (digits == 0 || *p != '\0') {
++        return -1;
++    }
++    v *= sign;
++    if (v % 90 != 0) {
++        return -1;
++    }
++    v %= 360;
++    if (v < 0) {
++        v += 360;
++    }
++    return (int)((360 - v) % 360);
++}
++
++void THIMSY_LogicalSize(int rotation, int panel_w, int panel_h, int *logical_w, int *logical_h)
++{
++    if (rotation == 90 || rotation == 270) {
++        *logical_w = panel_h;
++        *logical_h = panel_w;
++    } else {
++        *logical_w = panel_w;
++        *logical_h = panel_h;
++    }
++}
++
++THIMSY_Rect THIMSY_RectToPanel(int rotation, int logical_w, int logical_h, THIMSY_Rect r)
++{
++    THIMSY_Rect p;
++    switch (rotation) {
++    case 90: /* the picture's top edge becomes the panel's right edge */
++        p.x = logical_h - r.y - r.h;
++        p.y = r.x;
++        p.w = r.h;
++        p.h = r.w;
++        break;
++    case 180:
++        p.x = logical_w - r.x - r.w;
++        p.y = logical_h - r.y - r.h;
++        p.w = r.w;
++        p.h = r.h;
++        break;
++    case 270: /* the picture's top edge becomes the panel's left edge */
++        p.x = r.y;
++        p.y = logical_w - r.x - r.w;
++        p.w = r.h;
++        p.h = r.w;
++        break;
++    default:
++        p = r;
++        break;
++    }
++    return p;
++}
++
++THIMSY_Rect THIMSY_RectFlipY(THIMSY_Rect r, int buffer_h)
++{
++    THIMSY_Rect g = r;
++    g.y = buffer_h - r.y - r.h;
++    return g;
++}
++
++void THIMSY_RotateProjection(int rotation, float m[4][4])
++{
++    int c;
++    for (c = 0; c < 4; c++) {
++        const float x = m[c][0];
++        const float y = m[c][1];
++        switch (rotation) {
++        case 90:
++            m[c][0] = y;
++            m[c][1] = -x;
++            break;
++        case 180:
++            m[c][0] = -x;
++            m[c][1] = -y;
++            break;
++        case 270:
++            m[c][0] = -y;
++            m[c][1] = x;
++            break;
++        default:
++            break;
++        }
++    }
++}
++
++void THIMSY_ReadbackToLogical(int rotation, const uint8_t *panel, int panel_w, int panel_h, uint8_t *out,
++                              int out_pitch, int w, int h)
++{
++    int x, y, i;
++    for (y = 0; y < h; y++) {
++        uint8_t *dst = out + (long)y * out_pitch;
++        for (x = 0; x < w; x++) {
++            int px, py; /* y down, inside the panel rectangle */
++            const uint8_t *src;
++            switch (rotation) {
++            case 90:
++                px = h - 1 - y;
++                py = x;
++                break;
++            case 180:
++                px = w - 1 - x;
++                py = h - 1 - y;
++                break;
++            case 270:
++                px = y;
++                py = w - 1 - x;
++                break;
++            default:
++                px = x;
++                py = y;
++                break;
++            }
++            if (px < 0 || py < 0 || px >= panel_w || py >= panel_h) {
++                for (i = 0; i < 4; i++) {
++                    dst[x * 4 + i] = 0;
++                }
++                continue;
++            }
++            /* glReadPixels' rows run bottom-up */
++            src = panel + ((long)(panel_h - 1 - py) * panel_w + px) * 4;
++            for (i = 0; i < 4; i++) {
++                dst[x * 4 + i] = src[i];
++            }
++        }
++    }
++}
++
++void THIMSY_BlitTexcoord(int rotation, float pu, float pv, float *s, float *t)
++{
++    float u, v; /* the picture's clip-space point, y up */
++    switch (rotation) {
++    case 90: /* panel (pu, pv) = (v, -u) */
++        u = -pv;
++        v = pu;
++        break;
++    case 180:
++        u = -pu;
++        v = -pv;
++        break;
++    case 270: /* panel (pu, pv) = (-v, u) */
++        u = pv;
++        v = -pu;
++        break;
++    default:
++        u = pu;
++        v = pv;
++        break;
++    }
++    *s = (u + 1.0f) * 0.5f;
++    *t = (1.0f - v) * 0.5f;
++}
++
++static const char *const kConnectorTypes[] = {
++    "Unknown", "VGA", "DVI-I", "DVI-D", "DVI-A", "Composite", "SVIDEO", "LVDS", "Component",
++    "DIN", "DP", "HDMI-A", "HDMI-B", "TV", "eDP", "Virtual", "DSI", "DPI", "Writeback", "SPI", "USB"
++};
++
++const char *THIMSY_ConnectorTypeName(uint32_t type)
++{
++    if (type >= sizeof(kConnectorTypes) / sizeof(kConnectorTypes[0])) {
++        return 0;
++    }
++    return kConnectorTypes[type];
++}
++
++int THIMSY_ConnectorNameIs(const char *name, uint32_t type, uint32_t type_id)
++{
++    const char *tn = THIMSY_ConnectorTypeName(type);
++    const char *p = name;
++    uint32_t id = 0;
++    int digits = 0;
++
++    if (!name || !tn) {
++        return 0;
++    }
++    while (*tn && *p == *tn) {
++        p++;
++        tn++;
++    }
++    if (*tn != '\0' || *p != '-') {
++        return 0;
++    }
++    p++;
++    while (*p >= '0' && *p <= '9' && digits < 9) {
++        id = id * 10u + (uint32_t)(*p - '0');
++        p++;
++        digits++;
++    }
++    return digits > 0 && *p == '\0' && id == type_id;
++}
++
++uint64_t THIMSY_DrmRotationBit(int rotation)
++{
++    switch (rotation) {
++    case 0:
++        return 1u << 0; /* DRM_MODE_ROTATE_0 */
++    case 90:
++        return 1u << 3; /* DRM_MODE_ROTATE_270 */
++    case 180:
++        return 1u << 2; /* DRM_MODE_ROTATE_180 */
++    case 270:
++        return 1u << 1; /* DRM_MODE_ROTATE_90 */
++    default:
++        return 0;
++    }
++}
++
++/* 1 when plane a ranks before plane b. */
++static int plane_before(const THIMSY_PlaneDesc *a, const THIMSY_PlaneDesc *b)
++{
++    const int ap = a->type == 1;
++    const int bp = b->type == 1;
++    if (ap != bp) {
++        return ap;
++    }
++    if (a->zpos != b->zpos) {
++        return a->zpos < b->zpos;
++    }
++    return a->id < b->id;
++}
++
++int THIMSY_RankPlanes(const THIMSY_PlaneDesc *planes, int count, int crtc_index, uint64_t rotation_bit,
++                      int *order, int max)
++{
++    int n = 0;
++    int i, j;
++
++    if (crtc_index < 0 || crtc_index > 31 || rotation_bit == 0) {
++        return 0;
++    }
++    for (i = 0; i < count; i++) {
++        const THIMSY_PlaneDesc *p = &planes[i];
++        if (p->type == 2 || !p->format_ok || !(p->possible_crtcs & (1u << crtc_index)) ||
++            !(p->rotations & rotation_bit)) {
++            continue;
++        }
++        /* insertion into the ranked list */
++        for (j = n; j > 0 && plane_before(p, &planes[order[j - 1]]); j--) {
++            if (j < max) {
++                order[j] = order[j - 1];
++            }
++        }
++        if (j < max) {
++            order[j] = i;
++        }
++        if (n < max) {
++            n++;
++        }
++    }
++    return n;
++}
++
++int THIMSY_ModifierUsable(uint64_t modifier, int rotation, int width)
++{
++    const uint64_t kInvalid = 0x00ffffffffffffffULL; /* DRM_FORMAT_MOD_INVALID */
++    const int vendor_arm = (int)(modifier >> 56) == 0x08;
++    const int afbc = vendor_arm && ((modifier >> 52) & 0xfu) == 0; /* DRM_FORMAT_MOD_ARM_TYPE_AFBC */
++
++    if (modifier == kInvalid) {
++        return 0;
++    }
++    if (afbc && (rotation == 90 || rotation == 270) && (width <= 0 || width % 64 != 0)) {
++        return 0;
++    }
++    return 1;
++}
++
++int THIMSY_ParseBool(const char *value, int dflt)
++{
++    const char *const yes[] = { "1", "true", "yes", "on" };
++    const char *const no[] = { "0", "false", "no", "off" };
++    unsigned i;
++
++    if (!value) {
++        return dflt;
++    }
++    for (i = 0; i < sizeof(yes) / sizeof(yes[0]); i++) {
++        const char *a = value, *b = yes[i];
++        while (*a && (*a | 0x20) == *b) {
++            a++;
++            b++;
++        }
++        if (!*a && !*b) {
++            return 1;
++        }
++    }
++    for (i = 0; i < sizeof(no) / sizeof(no[0]); i++) {
++        const char *a = value, *b = no[i];
++        while (*a && (*a | 0x20) == *b) {
++            a++;
++            b++;
++        }
++        if (!*a && !*b) {
++            return 0;
++        }
++    }
++    return dflt;
++}
++
++#endif /* SDL_THIMSY */
+diff --git a/src/video/kmsdrm/SDL_kmsdrm_thimsy_blit.h b/src/video/kmsdrm/SDL_kmsdrm_thimsy_blit.h
+new file mode 100644
+--- /dev/null
++++ b/src/video/kmsdrm/SDL_kmsdrm_thimsy_blit.h
+@@ -0,0 +1,91 @@
++/*
++  Thimsy OS changes to Simple DirectMedia Layer
++  Copyright (C) 2026 Thimsy OS contributors
++
++  This software is provided 'as-is', without any express or implied
++  warranty.  In no event will the authors be held liable for any damages
++  arising from the use of this software.
++
++  Permission is granted to anyone to use this software for any purpose,
++  including commercial applications, and to alter it and redistribute it
++  freely, subject to the following restrictions:
++
++  1. The origin of this software must not be misrepresented; you must not
++     claim that you wrote the original software. If you use this software
++     in a product, an acknowledgment in the product documentation would be
++     appreciated but is not required.
++  2. Altered source versions must be plainly marked as such, and must not be
++     misrepresented as being the original software.
++  3. This notice may not be removed or altered from any source distribution.
++*/
++
++/* Copy (i) (Thimsy OS docs/linux/overlay.md 3.3): a raw-GL app on a portrait panel draws into a
++   landscape surface; at each swap this draws that surface's new front buffer, turned to the panel,
++   into the panel-sized scanout surface, in a GLES 2 context of its own (so the app's GL state is
++   never touched). Uses only the EGL and GLES entry points it is handed, so this file is the same in
++   Thimsy's SDL2 and SDL3 series. */
++
++#ifndef SDL_kmsdrm_thimsy_blit_h_
++#define SDL_kmsdrm_thimsy_blit_h_
++
++#include <stdint.h>
++#include <EGL/egl.h>
++
++typedef struct THIMSY_Blit THIMSY_Blit;
++
++/* The EGL entry points the blit uses (SDL's own, from its EGL library). */
++typedef struct THIMSY_BlitEGL
++{
++    EGLBoolean (*MakeCurrent)(EGLDisplay dpy, EGLSurface draw, EGLSurface read, EGLContext ctx);
++    EGLContext (*CreateContext)(EGLDisplay dpy, EGLConfig config, EGLContext share, const EGLint *attribs);
++    EGLBoolean (*DestroyContext)(EGLDisplay dpy, EGLContext ctx);
++    EGLBoolean (*BindAPI)(EGLenum api);
++    EGLenum (*QueryAPI)(void);
++    EGLContext (*GetCurrentContext)(void);
++    EGLSurface (*GetCurrentSurface)(EGLint readdraw);
++    void *(*GetProcAddress)(const char *name);
++} THIMSY_BlitEGL;
++
++/* A front buffer as a dma-buf, for the import (the descriptors stay the caller's). */
++typedef struct THIMSY_BlitSource
++{
++    int planes;
++    int fds[4];
++    uint32_t offsets[4];
++    uint32_t pitches[4];
++    uint32_t format;   /* a DRM fourcc */
++    uint64_t modifier; /* DRM_FORMAT_MOD_INVALID for none */
++    int width, height;
++} THIMSY_BlitSource;
++
++/* The hook's fused shader blit, when libthimsy-plane offers one (global-shaders.md 3.4): called
++   with the blit's context current and the scanout surface bound as framebuffer 0; returns 1 when it
++   drew the shaded, turned frame, 0 to leave the plain blit to us. */
++typedef int (*THIMSY_ShadeBlitFn)(EGLDisplay dpy, unsigned int texture, int src_w, int src_h, int dst_w,
++                                  int dst_h, int rotation);
++
++/* Makes the blit's context (GLES 2, on config) and its program. The caller's current context and
++   surfaces are put back before it returns. NULL on failure. */
++THIMSY_Blit *THIMSY_BlitCreate(const THIMSY_BlitEGL *egl, EGLDisplay dpy, EGLConfig config);
++
++/* Frees the textures, images, program and context. Leaves no context current. */
++void THIMSY_BlitDestroy(THIMSY_Blit *b);
++
++/* The fused shader blit, or NULL. */
++void THIMSY_BlitSetShader(THIMSY_Blit *b, THIMSY_ShadeBlitFn fn);
++
++/* 1 when key (the front buffer's gbm_bo) already has its texture. */
++int THIMSY_BlitHas(const THIMSY_Blit *b, const void *key);
++
++/* Forgets every imported buffer (their surface is going). */
++void THIMSY_BlitForgetAll(THIMSY_Blit *b);
++
++/* Makes the blit's context current on dst and draws key's buffer into it, turned clockwise by
++   rotation, over the whole dst_w x dst_h surface. src describes the buffer when THIMSY_BlitHas(key)
++   is 0 (else NULL). Does not swap and does not put the caller's context back: the caller swaps dst
++   (through the hook, so its gate and menu see the panel's frame) and then makes its own context
++   current again. Returns 1 when something was drawn. */
++int THIMSY_BlitDraw(THIMSY_Blit *b, EGLSurface dst, int dst_w, int dst_h, const void *key,
++                    const THIMSY_BlitSource *src, int rotation);
++
++#endif /* SDL_kmsdrm_thimsy_blit_h_ */
+diff --git a/src/video/kmsdrm/SDL_kmsdrm_thimsy_blit.c b/src/video/kmsdrm/SDL_kmsdrm_thimsy_blit.c
+new file mode 100644
+--- /dev/null
++++ b/src/video/kmsdrm/SDL_kmsdrm_thimsy_blit.c
+@@ -0,0 +1,453 @@
++/*
++  Thimsy OS changes to Simple DirectMedia Layer
++  Copyright (C) 2026 Thimsy OS contributors
++
++  This software is provided 'as-is', without any express or implied
++  warranty.  In no event will the authors be held liable for any damages
++  arising from the use of this software.
++
++  Permission is granted to anyone to use this software for any purpose,
++  including commercial applications, and to alter it and redistribute it
++  freely, subject to the following restrictions:
++
++  1. The origin of this software must not be misrepresented; you must not
++     claim that you wrote the original software. If you use this software
++     in a product, an acknowledgment in the product documentation would be
++     appreciated but is not required.
++  2. Altered source versions must be plainly marked as such, and must not be
++     misrepresented as being the original software.
++  3. This notice may not be removed or altered from any source distribution.
++*/
++
++/* Copy (i); see SDL_kmsdrm_thimsy_blit.h. The GL names are declared here with plain C types, so
++   the file needs neither the system's nor SDL's GLES headers. */
++
++#ifdef SDL_THIMSY
++
++#include <stdlib.h>
++#include <string.h>
++
++#include "SDL_kmsdrm_thimsy_blit.h"
++#include "SDL_kmsdrm_thimsy_core.h"
++
++/* GLES 2 */
++typedef unsigned int tb_GLuint;
++typedef int tb_GLint;
++typedef unsigned int tb_GLenum;
++typedef int tb_GLsizei;
++typedef float tb_GLfloat;
++typedef unsigned char tb_GLboolean;
++typedef char tb_GLchar;
++
++#define TB_GL_TEXTURE_2D 0x0DE1
++#define TB_GL_TEXTURE_MAG_FILTER 0x2800
++#define TB_GL_TEXTURE_MIN_FILTER 0x2801
++#define TB_GL_TEXTURE_WRAP_S 0x2802
++#define TB_GL_TEXTURE_WRAP_T 0x2803
++#define TB_GL_NEAREST 0x2600
++#define TB_GL_CLAMP_TO_EDGE 0x812F
++#define TB_GL_TEXTURE0 0x84C0
++#define TB_GL_FLOAT 0x1406
++#define TB_GL_TRIANGLE_STRIP 0x0005
++#define TB_GL_FRAGMENT_SHADER 0x8B30
++#define TB_GL_VERTEX_SHADER 0x8B31
++#define TB_GL_COMPILE_STATUS 0x8B81
++#define TB_GL_LINK_STATUS 0x8B82
++#define TB_GL_FRAMEBUFFER 0x8D40
++#define TB_GL_BLEND 0x0BE2
++#define TB_GL_SCISSOR_TEST 0x0C11
++#define TB_GL_DEPTH_TEST 0x0B71
++#define TB_GL_STENCIL_TEST 0x0B90
++#define TB_GL_CULL_FACE 0x0B44
++#define TB_GL_DITHER 0x0BD0
++
++/* EGL_EXT_image_dma_buf_import(_modifiers), EGL_KHR_image_base */
++#define TB_EGL_LINUX_DMA_BUF_EXT 0x3270
++#define TB_EGL_LINUX_DRM_FOURCC_EXT 0x3271
++#define TB_EGL_CONTEXT_CLIENT_VERSION 0x3098
++#define TB_DRM_FORMAT_MOD_INVALID 0x00ffffffffffffffULL
++
++static const EGLint kPlaneFd[4] = { 0x3272, 0x3275, 0x3278, 0x3440 };
++static const EGLint kPlaneOffset[4] = { 0x3273, 0x3276, 0x3279, 0x3441 };
++static const EGLint kPlanePitch[4] = { 0x3274, 0x3277, 0x327A, 0x3442 };
++static const EGLint kPlaneModLo[4] = { 0x3443, 0x3445, 0x3447, 0x3449 };
++static const EGLint kPlaneModHi[4] = { 0x3444, 0x3446, 0x3448, 0x344A };
++
++typedef void *(*tb_CreateImageFn)(EGLDisplay dpy, EGLContext ctx, EGLenum target, void *buffer,
++                                  const EGLint *attribs);
++typedef EGLBoolean (*tb_DestroyImageFn)(EGLDisplay dpy, void *image);
++
++#define TB_CACHE 4
++
++typedef struct tb_Entry
++{
++    const void *key;
++    void *image;
++    tb_GLuint texture;
++    int width, height;
++} tb_Entry;
++
++struct THIMSY_Blit
++{
++    THIMSY_BlitEGL egl;
++    EGLDisplay dpy;
++    EGLContext ctx;
++    tb_CreateImageFn CreateImage;
++    tb_DestroyImageFn DestroyImage;
++    THIMSY_ShadeBlitFn shade;
++
++    tb_GLuint (*CreateShader)(tb_GLenum type);
++    void (*ShaderSource)(tb_GLuint shader, tb_GLsizei count, const tb_GLchar *const *string, const tb_GLint *length);
++    void (*CompileShader)(tb_GLuint shader);
++    void (*GetShaderiv)(tb_GLuint shader, tb_GLenum pname, tb_GLint *params);
++    void (*DeleteShader)(tb_GLuint shader);
++    tb_GLuint (*CreateProgram)(void);
++    void (*AttachShader)(tb_GLuint program, tb_GLuint shader);
++    void (*BindAttribLocation)(tb_GLuint program, tb_GLuint index, const tb_GLchar *name);
++    void (*LinkProgram)(tb_GLuint program);
++    void (*GetProgramiv)(tb_GLuint program, tb_GLenum pname, tb_GLint *params);
++    void (*DeleteProgram)(tb_GLuint program);
++    void (*UseProgram)(tb_GLuint program);
++    tb_GLint (*GetUniformLocation)(tb_GLuint program, const tb_GLchar *name);
++    void (*Uniform1i)(tb_GLint location, tb_GLint v0);
++    void (*GenTextures)(tb_GLsizei n, tb_GLuint *textures);
++    void (*DeleteTextures)(tb_GLsizei n, const tb_GLuint *textures);
++    void (*BindTexture)(tb_GLenum target, tb_GLuint texture);
++    void (*TexParameteri)(tb_GLenum target, tb_GLenum pname, tb_GLint param);
++    void (*ActiveTexture)(tb_GLenum texture);
++    void (*EGLImageTargetTexture2DOES)(tb_GLenum target, void *image);
++    void (*Viewport)(tb_GLint x, tb_GLint y, tb_GLsizei width, tb_GLsizei height);
++    void (*Disable)(tb_GLenum cap);
++    void (*VertexAttribPointer)(tb_GLuint index, tb_GLint size, tb_GLenum type, tb_GLboolean normalized,
++                                tb_GLsizei stride, const void *pointer);
++    void (*EnableVertexAttribArray)(tb_GLuint index);
++    void (*DrawArrays)(tb_GLenum mode, tb_GLint first, tb_GLsizei count);
++    void (*BindFramebuffer)(tb_GLenum target, tb_GLuint framebuffer);
++
++    tb_GLuint program;
++    tb_Entry cache[TB_CACHE];
++    int next_slot;
++};
++
++static const char kVertex[] =
++    "attribute vec2 a_pos;\n"
++    "attribute vec2 a_tex;\n"
++    "varying vec2 v_tex;\n"
++    "void main() {\n"
++    "    v_tex = a_tex;\n"
++    "    gl_Position = vec4(a_pos, 0.0, 1.0);\n"
++    "}\n";
++
++/* The picture is opaque on the panel: alpha is forced to 1 so a game that leaves alpha below 1
++   does not show the plane beneath (the CRTC's background) through itself. */
++static const char kFragment[] =
++    "precision mediump float;\n"
++    "varying vec2 v_tex;\n"
++    "uniform sampler2D u_tex;\n"
++    "void main() {\n"
++    "    gl_FragColor = vec4(texture2D(u_tex, v_tex).rgb, 1.0);\n"
++    "}\n";
++
++#define LOAD_GL(field, name)                                       \
++    do {                                                           \
++        void *p_ = b->egl.GetProcAddress(name);                    \
++        if (!p_) {                                                 \
++            return 0;                                              \
++        }                                                          \
++        memcpy(&b->field, &p_, sizeof(p_));                        \
++    } while (0)
++
++static int load_gl(THIMSY_Blit *b)
++{
++    LOAD_GL(CreateShader, "glCreateShader");
++    LOAD_GL(ShaderSource, "glShaderSource");
++    LOAD_GL(CompileShader, "glCompileShader");
++    LOAD_GL(GetShaderiv, "glGetShaderiv");
++    LOAD_GL(DeleteShader, "glDeleteShader");
++    LOAD_GL(CreateProgram, "glCreateProgram");
++    LOAD_GL(AttachShader, "glAttachShader");
++    LOAD_GL(BindAttribLocation, "glBindAttribLocation");
++    LOAD_GL(LinkProgram, "glLinkProgram");
++    LOAD_GL(GetProgramiv, "glGetProgramiv");
++    LOAD_GL(DeleteProgram, "glDeleteProgram");
++    LOAD_GL(UseProgram, "glUseProgram");
++    LOAD_GL(GetUniformLocation, "glGetUniformLocation");
++    LOAD_GL(Uniform1i, "glUniform1i");
++    LOAD_GL(GenTextures, "glGenTextures");
++    LOAD_GL(DeleteTextures, "glDeleteTextures");
++    LOAD_GL(BindTexture, "glBindTexture");
++    LOAD_GL(TexParameteri, "glTexParameteri");
++    LOAD_GL(ActiveTexture, "glActiveTexture");
++    LOAD_GL(EGLImageTargetTexture2DOES, "glEGLImageTargetTexture2DOES");
++    LOAD_GL(Viewport, "glViewport");
++    LOAD_GL(Disable, "glDisable");
++    LOAD_GL(VertexAttribPointer, "glVertexAttribPointer");
++    LOAD_GL(EnableVertexAttribArray, "glEnableVertexAttribArray");
++    LOAD_GL(DrawArrays, "glDrawArrays");
++    LOAD_GL(BindFramebuffer, "glBindFramebuffer");
++    LOAD_GL(CreateImage, "eglCreateImageKHR");
++    LOAD_GL(DestroyImage, "eglDestroyImageKHR");
++    return 1;
++}
++
++static tb_GLuint compile(THIMSY_Blit *b, tb_GLenum type, const char *source)
++{
++    tb_GLint ok = 0;
++    const tb_GLchar *src = source;
++    tb_GLuint s = b->CreateShader(type);
++    if (!s) {
++        return 0;
++    }
++    b->ShaderSource(s, 1, &src, NULL);
++    b->CompileShader(s);
++    b->GetShaderiv(s, TB_GL_COMPILE_STATUS, &ok);
++    if (!ok) {
++        b->DeleteShader(s);
++        return 0;
++    }
++    return s;
++}
++
++static int make_program(THIMSY_Blit *b)
++{
++    tb_GLint ok = 0;
++    tb_GLuint vs = compile(b, TB_GL_VERTEX_SHADER, kVertex);
++    tb_GLuint fs = vs ? compile(b, TB_GL_FRAGMENT_SHADER, kFragment) : 0;
++    if (!vs || !fs) {
++        if (vs) {
++            b->DeleteShader(vs);
++        }
++        return 0;
++    }
++    b->program = b->CreateProgram();
++    b->AttachShader(b->program, vs);
++    b->AttachShader(b->program, fs);
++    b->BindAttribLocation(b->program, 0, "a_pos");
++    b->BindAttribLocation(b->program, 1, "a_tex");
++    b->LinkProgram(b->program);
++    b->DeleteShader(vs);
++    b->DeleteShader(fs);
++    b->GetProgramiv(b->program, TB_GL_LINK_STATUS, &ok);
++    if (!ok) {
++        b->DeleteProgram(b->program);
++        b->program = 0;
++        return 0;
++    }
++    b->UseProgram(b->program);
++    b->Uniform1i(b->GetUniformLocation(b->program, "u_tex"), 0);
++    /* The context is the blit's alone: this state is set once and never changes. */
++    b->Disable(TB_GL_BLEND);
++    b->Disable(TB_GL_SCISSOR_TEST);
++    b->Disable(TB_GL_DEPTH_TEST);
++    b->Disable(TB_GL_STENCIL_TEST);
++    b->Disable(TB_GL_CULL_FACE);
++    b->Disable(TB_GL_DITHER);
++    b->ActiveTexture(TB_GL_TEXTURE0);
++    b->EnableVertexAttribArray(0);
++    b->EnableVertexAttribArray(1);
++    return 1;
++}
++
++THIMSY_Blit *THIMSY_BlitCreate(const THIMSY_BlitEGL *egl, EGLDisplay dpy, EGLConfig config)
++{
++    static const EGLint kAttribs[] = { TB_EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE };
++    THIMSY_Blit *b;
++    EGLContext prev_ctx;
++    EGLSurface prev_draw, prev_read;
++    EGLenum prev_api;
++    int ok;
++
++    if (!egl || !egl->MakeCurrent || !egl->CreateContext || !egl->DestroyContext || !egl->BindAPI ||
++        !egl->QueryAPI || !egl->GetCurrentContext || !egl->GetCurrentSurface || !egl->GetProcAddress) {
++        return NULL;
++    }
++    b = (THIMSY_Blit *)calloc(1, sizeof(*b));
++    if (!b) {
++        return NULL;
++    }
++    b->egl = *egl;
++    b->dpy = dpy;
++    if (!load_gl(b)) {
++        free(b);
++        return NULL;
++    }
++
++    prev_api = egl->QueryAPI();
++    prev_ctx = egl->GetCurrentContext();
++    prev_draw = egl->GetCurrentSurface(EGL_DRAW);
++    prev_read = egl->GetCurrentSurface(EGL_READ);
++
++    egl->BindAPI(EGL_OPENGL_ES_API);
++    b->ctx = egl->CreateContext(dpy, config, EGL_NO_CONTEXT, kAttribs);
++    ok = b->ctx != EGL_NO_CONTEXT && egl->MakeCurrent(dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, b->ctx) &&
++         make_program(b);
++
++    egl->MakeCurrent(dpy, prev_draw, prev_read, prev_ctx);
++    egl->BindAPI(prev_api);
++    if (!ok) {
++        if (b->ctx != EGL_NO_CONTEXT) {
++            egl->DestroyContext(dpy, b->ctx);
++        }
++        free(b);
++        return NULL;
++    }
++    return b;
++}
++
++static void drop_entry(THIMSY_Blit *b, tb_Entry *e)
++{
++    if (e->texture) {
++        b->DeleteTextures(1, &e->texture);
++    }
++    if (e->image) {
++        b->DestroyImage(b->dpy, e->image);
++    }
++    memset(e, 0, sizeof(*e));
++}
++
++void THIMSY_BlitForgetAll(THIMSY_Blit *b)
++{
++    int i;
++    if (!b) {
++        return;
++    }
++    /* GL names belong to the blit's context: make it current (no surface) to delete them. */
++    b->egl.MakeCurrent(b->dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, b->ctx);
++    for (i = 0; i < TB_CACHE; i++) {
++        drop_entry(b, &b->cache[i]);
++    }
++    b->next_slot = 0;
++    b->egl.MakeCurrent(b->dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
++}
++
++void THIMSY_BlitDestroy(THIMSY_Blit *b)
++{
++    if (!b) {
++        return;
++    }
++    THIMSY_BlitForgetAll(b);
++    b->egl.MakeCurrent(b->dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, b->ctx);
++    if (b->program) {
++        b->DeleteProgram(b->program);
++    }
++    b->egl.MakeCurrent(b->dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
++    b->egl.DestroyContext(b->dpy, b->ctx);
++    free(b);
++}
++
++void THIMSY_BlitSetShader(THIMSY_Blit *b, THIMSY_ShadeBlitFn fn)
++{
++    if (b) {
++        b->shade = fn;
++    }
++}
++
++static tb_Entry *find(const THIMSY_Blit *b, const void *key)
++{
++    int i;
++    for (i = 0; i < TB_CACHE; i++) {
++        if (b->cache[i].key == key && b->cache[i].texture) {
++            return (tb_Entry *)&b->cache[i];
++        }
++    }
++    return NULL;
++}
++
++int THIMSY_BlitHas(const THIMSY_Blit *b, const void *key)
++{
++    return b && find(b, key) != NULL;
++}
++
++/* Imports src as the texture of key (the blit's context current). */
++static tb_Entry *import(THIMSY_Blit *b, const void *key, const THIMSY_BlitSource *src)
++{
++    EGLint attribs[64];
++    int n = 0, p;
++    tb_Entry *e = &b->cache[b->next_slot];
++
++    if (!src || src->planes < 1 || src->planes > 4) {
++        return NULL;
++    }
++    drop_entry(b, e);
++    b->next_slot = (b->next_slot + 1) % TB_CACHE;
++
++    attribs[n++] = EGL_WIDTH;
++    attribs[n++] = src->width;
++    attribs[n++] = EGL_HEIGHT;
++    attribs[n++] = src->height;
++    attribs[n++] = TB_EGL_LINUX_DRM_FOURCC_EXT;
++    attribs[n++] = (EGLint)src->format;
++    for (p = 0; p < src->planes; p++) {
++        attribs[n++] = kPlaneFd[p];
++        attribs[n++] = src->fds[p];
++        attribs[n++] = kPlaneOffset[p];
++        attribs[n++] = (EGLint)src->offsets[p];
++        attribs[n++] = kPlanePitch[p];
++        attribs[n++] = (EGLint)src->pitches[p];
++        if (src->modifier != TB_DRM_FORMAT_MOD_INVALID) {
++            attribs[n++] = kPlaneModLo[p];
++            attribs[n++] = (EGLint)(src->modifier & 0xffffffffu);
++            attribs[n++] = kPlaneModHi[p];
++            attribs[n++] = (EGLint)(src->modifier >> 32);
++        }
++    }
++    attribs[n++] = EGL_NONE;
++
++    e->image = b->CreateImage(b->dpy, EGL_NO_CONTEXT, TB_EGL_LINUX_DMA_BUF_EXT, NULL, attribs);
++    if (!e->image) {
++        return NULL;
++    }
++    b->GenTextures(1, &e->texture);
++    b->BindTexture(TB_GL_TEXTURE_2D, e->texture);
++    b->EGLImageTargetTexture2DOES(TB_GL_TEXTURE_2D, e->image);
++    /* One texel per pixel after the turn: nearest keeps the copy exact. */
++    b->TexParameteri(TB_GL_TEXTURE_2D, TB_GL_TEXTURE_MIN_FILTER, TB_GL_NEAREST);
++    b->TexParameteri(TB_GL_TEXTURE_2D, TB_GL_TEXTURE_MAG_FILTER, TB_GL_NEAREST);
++    b->TexParameteri(TB_GL_TEXTURE_2D, TB_GL_TEXTURE_WRAP_S, TB_GL_CLAMP_TO_EDGE);
++    b->TexParameteri(TB_GL_TEXTURE_2D, TB_GL_TEXTURE_WRAP_T, TB_GL_CLAMP_TO_EDGE);
++    e->key = key;
++    e->width = src->width;
++    e->height = src->height;
++    return e;
++}
++
++int THIMSY_BlitDraw(THIMSY_Blit *b, EGLSurface dst, int dst_w, int dst_h, const void *key,
++                    const THIMSY_BlitSource *src, int rotation)
++{
++    static const float kCorners[8] = { -1.0f, -1.0f, 1.0f, -1.0f, -1.0f, 1.0f, 1.0f, 1.0f };
++    float tex[8];
++    tb_Entry *e;
++    int i;
++
++    if (!b || !b->egl.MakeCurrent(b->dpy, dst, dst, b->ctx)) {
++        return 0;
++    }
++    e = find(b, key);
++    if (!e) {
++        e = import(b, key, src);
++        if (!e) {
++            return 0;
++        }
++    }
++    b->BindFramebuffer(TB_GL_FRAMEBUFFER, 0);
++    b->Viewport(0, 0, dst_w, dst_h);
++    if (b->shade && b->shade(b->dpy, e->texture, e->width, e->height, dst_w, dst_h, rotation)) {
++        return 1;
++    }
++    /* The hook's blit, on an earlier frame, may have left its own program, texture and arrays
++       bound: ours again, every frame (a few calls). */
++    b->UseProgram(b->program);
++    b->ActiveTexture(TB_GL_TEXTURE0);
++    b->BindTexture(TB_GL_TEXTURE_2D, e->texture);
++    b->EnableVertexAttribArray(0);
++    b->EnableVertexAttribArray(1);
++    for (i = 0; i < 4; i++) {
++        THIMSY_BlitTexcoord(rotation, kCorners[i * 2], kCorners[i * 2 + 1], &tex[i * 2], &tex[i * 2 + 1]);
++    }
++    b->VertexAttribPointer(0, 2, TB_GL_FLOAT, 0, 0, kCorners);
++    b->VertexAttribPointer(1, 2, TB_GL_FLOAT, 0, 0, tex);
++    b->DrawArrays(TB_GL_TRIANGLE_STRIP, 0, 4);
++    return 1;
++}
++
++#endif /* SDL_THIMSY */
+diff --git a/src/video/kmsdrm/SDL_kmsdrm_thimsy_plane.h b/src/video/kmsdrm/SDL_kmsdrm_thimsy_plane.h
+new file mode 100644
+--- /dev/null
++++ b/src/video/kmsdrm/SDL_kmsdrm_thimsy_plane.h
+@@ -0,0 +1,101 @@
++/*
++  Thimsy OS changes to Simple DirectMedia Layer
++  Copyright (C) 2026 Thimsy OS contributors
++
++  This software is provided 'as-is', without any express or implied
++  warranty.  In no event will the authors be held liable for any damages
++  arising from the use of this software.
++
++  Permission is granted to anyone to use this software for any purpose,
++  including commercial applications, and to alter it and redistribute it
++  freely, subject to the following restrictions:
++
++  1. The origin of this software must not be misrepresented; you must not
++     claim that you wrote the original software. If you use this software
++     in a product, an acknowledgment in the product documentation would be
++     appreciated but is not required.
++  2. Altered source versions must be plainly marked as such, and must not be
++     misrepresented as being the original software.
++  3. This notice may not be removed or altered from any source distribution.
++*/
++
++/* The rotating plane (Thimsy OS docs/linux/overlay.md 3.3, check Z5): a raw-GL app's landscape
++   buffer shown on a plane that turns it to the panel, so no GPU pass is spent on the turn. The
++   ARC's Cluster0 with AFBC, or a Snapdragon pipe, wherever a TEST_ONLY commit accepts it. Atomic
++   commits on the app's own KMS descriptor, through the libdrm entry points it is handed (SDL's,
++   which reach Thimsy's plane hook), so this file is the same in Thimsy's SDL2 and SDL3 series. */
++
++#ifndef SDL_kmsdrm_thimsy_plane_h_
++#define SDL_kmsdrm_thimsy_plane_h_
++
++#include <stddef.h>
++#include <stdint.h>
++#include <xf86drm.h>
++#include <xf86drmMode.h>
++
++#define THIMSY_PLANE_MAX_MODIFIERS 16
++
++typedef struct THIMSY_DrmFns
++{
++    int (*SetClientCap)(int fd, uint64_t capability, uint64_t value);
++    drmModeResPtr (*GetResources)(int fd);
++    void (*FreeResources)(drmModeResPtr ptr);
++    drmModePlaneResPtr (*GetPlaneResources)(int fd);
++    void (*FreePlaneResources)(drmModePlaneResPtr ptr);
++    drmModePlanePtr (*GetPlane)(int fd, uint32_t plane_id);
++    void (*FreePlane)(drmModePlanePtr ptr);
++    drmModeObjectPropertiesPtr (*ObjectGetProperties)(int fd, uint32_t object_id, uint32_t object_type);
++    void (*FreeObjectProperties)(drmModeObjectPropertiesPtr ptr);
++    drmModePropertyPtr (*GetProperty)(int fd, uint32_t property_id);
++    void (*FreeProperty)(drmModePropertyPtr ptr);
++    drmModePropertyBlobPtr (*GetPropertyBlob)(int fd, uint32_t blob_id);
++    void (*FreePropertyBlob)(drmModePropertyBlobPtr ptr);
++    int (*CreatePropertyBlob)(int fd, const void *data, size_t size, uint32_t *id);
++    int (*DestroyPropertyBlob)(int fd, uint32_t id);
++    drmModeAtomicReqPtr (*AtomicAlloc)(void);
++    void (*AtomicFree)(drmModeAtomicReqPtr req);
++    int (*AtomicAddProperty)(drmModeAtomicReqPtr req, uint32_t object_id, uint32_t property_id, uint64_t value);
++    int (*AtomicCommit)(int fd, drmModeAtomicReqPtr req, uint32_t flags, void *user_data);
++} THIMSY_DrmFns;
++
++typedef struct THIMSY_Plane
++{
++    uint32_t plane_id;
++    uint32_t primary_id; /* the CRTC's primary plane, turned off while ours shows; 0 when ours is it */
++    uint32_t crtc_id;
++    uint32_t connector_id;
++    uint64_t rotation_bit;
++    uint64_t modifiers[THIMSY_PLANE_MAX_MODIFIERS]; /* for gbm_surface_create_with_modifiers */
++    int n_modifiers;                                /* 0: the plane lists none, take GBM's choice */
++
++    /* Atomic property ids, read at the first commit (they need the atomic cap). */
++    uint32_t fb, crtc, src_x, src_y, src_w, src_h, crtc_x, crtc_y, crtc_w, crtc_h, rotation;
++    uint32_t primary_fb, primary_crtc;
++    uint32_t crtc_mode, crtc_active, conn_crtc;
++    uint32_t mode_blob;
++    int lit;    /* the first, modesetting commit went through */
++    int failed; /* refused: the window falls back to copy (i) */
++} THIMSY_Plane;
++
++/* Looks for a plane on crtc_id that takes format and offers the rotation bit for this panel
++   rotation (clockwise), with a modifier usable at width (THIMSY_ModifierUsable). Sets the
++   universal-planes cap (the primary is listed only then). 1 and *out filled when there is one. */
++int THIMSY_PlaneProbe(const THIMSY_DrmFns *d, int fd, uint32_t crtc_id, uint32_t connector_id, uint32_t format,
++                      int rotation, int width, THIMSY_Plane *out);
++
++/* The first frame: sets the atomic cap, reads the property ids, then a TEST_ONLY commit and a
++   blocking modesetting commit that light the CRTC in mode with fb_id (src_w x src_h, the picture)
++   on the plane, turned, over the whole mode, the primary off. 0 on success; on a refusal the
++   plane is marked failed and the error is returned. */
++int THIMSY_PlaneLight(const THIMSY_DrmFns *d, int fd, THIMSY_Plane *pl, const drmModeModeInfo *mode,
++                      uint32_t fb_id, int src_w, int src_h);
++
++/* Every later frame: a non-blocking commit of fb_id with a page-flip event for user_data (SDL's
++   waiting_for_flip, as its legacy flips pass). */
++int THIMSY_PlaneFlip(const THIMSY_DrmFns *d, int fd, THIMSY_Plane *pl, uint32_t fb_id, void *user_data);
++
++/* Takes the plane off the CRTC with a blocking commit and frees the mode blob, before SDL puts the
++   CRTC's old framebuffer back with its legacy set-CRTC. */
++void THIMSY_PlaneOff(const THIMSY_DrmFns *d, int fd, THIMSY_Plane *pl);
++
++#endif /* SDL_kmsdrm_thimsy_plane_h_ */
+diff --git a/src/video/kmsdrm/SDL_kmsdrm_thimsy_plane.c b/src/video/kmsdrm/SDL_kmsdrm_thimsy_plane.c
+new file mode 100644
+--- /dev/null
++++ b/src/video/kmsdrm/SDL_kmsdrm_thimsy_plane.c
+@@ -0,0 +1,362 @@
++/*
++  Thimsy OS changes to Simple DirectMedia Layer
++  Copyright (C) 2026 Thimsy OS contributors
++
++  This software is provided 'as-is', without any express or implied
++  warranty.  In no event will the authors be held liable for any damages
++  arising from the use of this software.
++
++  Permission is granted to anyone to use this software for any purpose,
++  including commercial applications, and to alter it and redistribute it
++  freely, subject to the following restrictions:
++
++  1. The origin of this software must not be misrepresented; you must not
++     claim that you wrote the original software. If you use this software
++     in a product, an acknowledgment in the product documentation would be
++     appreciated but is not required.
++  2. Altered source versions must be plainly marked as such, and must not be
++     misrepresented as being the original software.
++  3. This notice may not be removed or altered from any source distribution.
++*/
++
++/* The rotating plane; see SDL_kmsdrm_thimsy_plane.h. */
++
++#ifdef SDL_THIMSY
++
++#include <errno.h>
++#include <stdlib.h>
++#include <string.h>
++
++#include "SDL_kmsdrm_thimsy_core.h"
++#include "SDL_kmsdrm_thimsy_plane.h"
++
++#ifndef DRM_CLIENT_CAP_UNIVERSAL_PLANES
++#define DRM_CLIENT_CAP_UNIVERSAL_PLANES 2
++#endif
++#ifndef DRM_CLIENT_CAP_ATOMIC
++#define DRM_CLIENT_CAP_ATOMIC 3
++#endif
++#ifndef DRM_MODE_OBJECT_PLANE
++#define DRM_MODE_OBJECT_PLANE 0xeeeeeeee
++#endif
++#ifndef DRM_MODE_OBJECT_CRTC
++#define DRM_MODE_OBJECT_CRTC 0xcccccccc
++#endif
++#ifndef DRM_MODE_OBJECT_CONNECTOR
++#define DRM_MODE_OBJECT_CONNECTOR 0xc0c0c0c0
++#endif
++
++#define TP_MAX_PLANES 32
++
++/* A property of an object: its id and current value. 0 when it has none of that name. */
++static uint32_t find_prop(const THIMSY_DrmFns *d, int fd, uint32_t object, uint32_t type, const char *name,
++                          uint64_t *value)
++{
++    drmModeObjectPropertiesPtr props = d->ObjectGetProperties(fd, object, type);
++    uint32_t id = 0;
++    uint32_t i;
++    if (!props) {
++        return 0;
++    }
++    for (i = 0; i < props->count_props && id == 0; i++) {
++        drmModePropertyPtr p = d->GetProperty(fd, props->props[i]);
++        if (!p) {
++            continue;
++        }
++        if (strcmp(p->name, name) == 0) {
++            id = p->prop_id;
++            if (value) {
++                *value = props->prop_values[i];
++            }
++        }
++        d->FreeProperty(p);
++    }
++    d->FreeObjectProperties(props);
++    return id;
++}
++
++/* The modifiers IN_FORMATS lists for format; -1 when the plane has no IN_FORMATS. */
++static int in_formats_modifiers(const THIMSY_DrmFns *d, int fd, uint32_t blob_id, uint32_t format,
++                                uint64_t *out, int max)
++{
++    drmModePropertyBlobPtr blob = d->GetPropertyBlob(fd, blob_id);
++    const struct drm_format_modifier_blob *h;
++    const uint32_t *formats;
++    const struct drm_format_modifier *mods;
++    uint32_t fi, m;
++    int n = 0;
++
++    if (!blob) {
++        return -1;
++    }
++    if (blob->length < sizeof(*h)) {
++        d->FreePropertyBlob(blob);
++        return -1;
++    }
++    h = (const struct drm_format_modifier_blob *)blob->data;
++    if ((uint64_t)h->formats_offset + (uint64_t)h->count_formats * sizeof(uint32_t) > blob->length ||
++        (uint64_t)h->modifiers_offset + (uint64_t)h->count_modifiers * sizeof(*mods) > blob->length) {
++        d->FreePropertyBlob(blob);
++        return -1;
++    }
++    formats = (const uint32_t *)((const char *)blob->data + h->formats_offset);
++    mods = (const struct drm_format_modifier *)((const char *)blob->data + h->modifiers_offset);
++    for (fi = 0; fi < h->count_formats; fi++) {
++        if (formats[fi] != format) {
++            continue;
++        }
++        for (m = 0; m < h->count_modifiers && n < max; m++) {
++            /* Each entry covers the 64 formats from its offset. */
++            if (fi < mods[m].offset || fi >= mods[m].offset + 64) {
++                continue;
++            }
++            if (mods[m].formats & (1ULL << (fi - mods[m].offset))) {
++                out[n++] = mods[m].modifier;
++            }
++        }
++        break;
++    }
++    d->FreePropertyBlob(blob);
++    return n;
++}
++
++int THIMSY_PlaneProbe(const THIMSY_DrmFns *d, int fd, uint32_t crtc_id, uint32_t connector_id, uint32_t format,
++                      int rotation, int width, THIMSY_Plane *out)
++{
++    THIMSY_PlaneDesc desc[TP_MAX_PLANES];
++    uint64_t mods[TP_MAX_PLANES][THIMSY_PLANE_MAX_MODIFIERS];
++    int n_mods[TP_MAX_PLANES];
++    int order[TP_MAX_PLANES];
++    drmModeResPtr res;
++    drmModePlaneResPtr pres;
++    uint64_t bit = THIMSY_DrmRotationBit(rotation);
++    int crtc_index = -1;
++    int count = 0, ranked, i, c;
++    uint32_t primary = 0;
++
++    memset(out, 0, sizeof(*out));
++    if (!d || bit == 0 || rotation == 0) {
++        return 0;
++    }
++    d->SetClientCap(fd, DRM_CLIENT_CAP_UNIVERSAL_PLANES, 1);
++
++    res = d->GetResources(fd);
++    if (!res) {
++        return 0;
++    }
++    for (c = 0; c < res->count_crtcs; c++) {
++        if (res->crtcs[c] == crtc_id) {
++            crtc_index = c;
++        }
++    }
++    d->FreeResources(res);
++    if (crtc_index < 0) {
++        return 0;
++    }
++
++    pres = d->GetPlaneResources(fd);
++    if (!pres) {
++        return 0;
++    }
++    for (i = 0; i < (int)pres->count_planes && count < TP_MAX_PLANES; i++) {
++        drmModePlanePtr p = d->GetPlane(fd, pres->planes[i]);
++        drmModeObjectPropertiesPtr props;
++        THIMSY_PlaneDesc *pd = &desc[count];
++        uint32_t f, k;
++        int has_in_formats = 0;
++
++        if (!p) {
++            continue;
++        }
++        memset(pd, 0, sizeof(*pd));
++        pd->id = p->plane_id;
++        pd->possible_crtcs = p->possible_crtcs;
++        pd->zpos = i;
++        for (f = 0; f < p->count_formats; f++) {
++            if (p->formats[f] == format) {
++                pd->format_ok = 1;
++            }
++        }
++        n_mods[count] = 0;
++        props = d->ObjectGetProperties(fd, p->plane_id, DRM_MODE_OBJECT_PLANE);
++        for (k = 0; props && k < props->count_props; k++) {
++            drmModePropertyPtr pr = d->GetProperty(fd, props->props[k]);
++            if (!pr) {
++                continue;
++            }
++            if (strcmp(pr->name, "type") == 0) {
++                pd->type = (int)props->prop_values[k];
++            } else if (strcmp(pr->name, "rotation") == 0) {
++                int e;
++                for (e = 0; e < pr->count_enums; e++) {
++                    if (pr->enums[e].value < 64) {
++                        pd->rotations |= 1ULL << pr->enums[e].value;
++                    }
++                }
++            } else if (strcmp(pr->name, "zpos") == 0) {
++                pd->zpos = (int)props->prop_values[k];
++            } else if (strcmp(pr->name, "IN_FORMATS") == 0) {
++                uint64_t all[THIMSY_PLANE_MAX_MODIFIERS];
++                int got = in_formats_modifiers(d, fd, (uint32_t)props->prop_values[k], format, all,
++                                               THIMSY_PLANE_MAX_MODIFIERS);
++                int m;
++                if (got >= 0) {
++                    has_in_formats = 1;
++                    for (m = 0; m < got; m++) {
++                        if (THIMSY_ModifierUsable(all[m], rotation, width)) {
++                            mods[count][n_mods[count]++] = all[m];
++                        }
++                    }
++                }
++            }
++            d->FreeProperty(pr);
++        }
++        if (props) {
++            d->FreeObjectProperties(props);
++        }
++        /* A plane that lists modifiers but none usable at this width cannot carry the window. */
++        if (has_in_formats && n_mods[count] == 0) {
++            pd->format_ok = 0;
++        }
++        if (pd->type == 1 && (pd->possible_crtcs & (1u << crtc_index))) {
++            /* The CRTC's primary: the one already on it, else the first that may be. */
++            if (primary == 0 || p->crtc_id == crtc_id) {
++                primary = p->plane_id;
++            }
++        }
++        d->FreePlane(p);
++        count++;
++    }
++    d->FreePlaneResources(pres);
++
++    ranked = THIMSY_RankPlanes(desc, count, crtc_index, bit, order, TP_MAX_PLANES);
++    if (ranked == 0) {
++        return 0;
++    }
++    i = order[0];
++    out->plane_id = desc[i].id;
++    out->primary_id = (primary == desc[i].id) ? 0 : primary;
++    out->crtc_id = crtc_id;
++    out->connector_id = connector_id;
++    out->rotation_bit = bit;
++    out->n_modifiers = n_mods[i];
++    memcpy(out->modifiers, mods[i], sizeof(uint64_t) * (size_t)n_mods[i]);
++    return 1;
++}
++
++static int read_ids(const THIMSY_DrmFns *d, int fd, THIMSY_Plane *pl)
++{
++    const uint32_t P = DRM_MODE_OBJECT_PLANE;
++    pl->fb = find_prop(d, fd, pl->plane_id, P, "FB_ID", NULL);
++    pl->crtc = find_prop(d, fd, pl->plane_id, P, "CRTC_ID", NULL);
++    pl->src_x = find_prop(d, fd, pl->plane_id, P, "SRC_X", NULL);
++    pl->src_y = find_prop(d, fd, pl->plane_id, P, "SRC_Y", NULL);
++    pl->src_w = find_prop(d, fd, pl->plane_id, P, "SRC_W", NULL);
++    pl->src_h = find_prop(d, fd, pl->plane_id, P, "SRC_H", NULL);
++    pl->crtc_x = find_prop(d, fd, pl->plane_id, P, "CRTC_X", NULL);
++    pl->crtc_y = find_prop(d, fd, pl->plane_id, P, "CRTC_Y", NULL);
++    pl->crtc_w = find_prop(d, fd, pl->plane_id, P, "CRTC_W", NULL);
++    pl->crtc_h = find_prop(d, fd, pl->plane_id, P, "CRTC_H", NULL);
++    pl->rotation = find_prop(d, fd, pl->plane_id, P, "rotation", NULL);
++    if (pl->primary_id) {
++        pl->primary_fb = find_prop(d, fd, pl->primary_id, P, "FB_ID", NULL);
++        pl->primary_crtc = find_prop(d, fd, pl->primary_id, P, "CRTC_ID", NULL);
++    }
++    pl->crtc_mode = find_prop(d, fd, pl->crtc_id, DRM_MODE_OBJECT_CRTC, "MODE_ID", NULL);
++    pl->crtc_active = find_prop(d, fd, pl->crtc_id, DRM_MODE_OBJECT_CRTC, "ACTIVE", NULL);
++    pl->conn_crtc = find_prop(d, fd, pl->connector_id, DRM_MODE_OBJECT_CONNECTOR, "CRTC_ID", NULL);
++    return pl->fb && pl->crtc && pl->src_x && pl->src_y && pl->src_w && pl->src_h && pl->crtc_x && pl->crtc_y &&
++           pl->crtc_w && pl->crtc_h && pl->rotation && pl->crtc_mode && pl->crtc_active && pl->conn_crtc &&
++           (!pl->primary_id || (pl->primary_fb && pl->primary_crtc));
++}
++
++int THIMSY_PlaneLight(const THIMSY_DrmFns *d, int fd, THIMSY_Plane *pl, const drmModeModeInfo *mode,
++                      uint32_t fb_id, int src_w, int src_h)
++{
++    drmModeAtomicReqPtr req;
++    int r;
++
++    if (pl->failed) {
++        return -EINVAL;
++    }
++    if (d->SetClientCap(fd, DRM_CLIENT_CAP_ATOMIC, 1) != 0 || !read_ids(d, fd, pl)) {
++        pl->failed = 1;
++        return -ENOTSUP;
++    }
++    if (!pl->mode_blob && d->CreatePropertyBlob(fd, mode, sizeof(*mode), &pl->mode_blob) != 0) {
++        pl->failed = 1;
++        return -ENOMEM;
++    }
++    req = d->AtomicAlloc();
++    if (!req) {
++        pl->failed = 1;
++        return -ENOMEM;
++    }
++    d->AtomicAddProperty(req, pl->connector_id, pl->conn_crtc, pl->crtc_id);
++    d->AtomicAddProperty(req, pl->crtc_id, pl->crtc_mode, pl->mode_blob);
++    d->AtomicAddProperty(req, pl->crtc_id, pl->crtc_active, 1);
++    d->AtomicAddProperty(req, pl->plane_id, pl->fb, fb_id);
++    d->AtomicAddProperty(req, pl->plane_id, pl->crtc, pl->crtc_id);
++    d->AtomicAddProperty(req, pl->plane_id, pl->src_x, 0);
++    d->AtomicAddProperty(req, pl->plane_id, pl->src_y, 0);
++    d->AtomicAddProperty(req, pl->plane_id, pl->src_w, (uint64_t)src_w << 16);
++    d->AtomicAddProperty(req, pl->plane_id, pl->src_h, (uint64_t)src_h << 16);
++    d->AtomicAddProperty(req, pl->plane_id, pl->crtc_x, 0);
++    d->AtomicAddProperty(req, pl->plane_id, pl->crtc_y, 0);
++    d->AtomicAddProperty(req, pl->plane_id, pl->crtc_w, mode->hdisplay);
++    d->AtomicAddProperty(req, pl->plane_id, pl->crtc_h, mode->vdisplay);
++    d->AtomicAddProperty(req, pl->plane_id, pl->rotation, pl->rotation_bit);
++    if (pl->primary_id) {
++        d->AtomicAddProperty(req, pl->primary_id, pl->primary_fb, 0);
++        d->AtomicAddProperty(req, pl->primary_id, pl->primary_crtc, 0);
++    }
++    r = d->AtomicCommit(fd, req, DRM_MODE_ATOMIC_TEST_ONLY | DRM_MODE_ATOMIC_ALLOW_MODESET, NULL);
++    if (r == 0) {
++        r = d->AtomicCommit(fd, req, DRM_MODE_ATOMIC_ALLOW_MODESET, NULL);
++    }
++    d->AtomicFree(req);
++    if (r != 0) {
++        pl->failed = 1;
++        return r < 0 ? r : -EINVAL;
++    }
++    pl->lit = 1;
++    return 0;
++}
++
++int THIMSY_PlaneFlip(const THIMSY_DrmFns *d, int fd, THIMSY_Plane *pl, uint32_t fb_id, void *user_data)
++{
++    drmModeAtomicReqPtr req;
++    int r;
++
++    if (!pl->lit) {
++        return -EINVAL;
++    }
++    req = d->AtomicAlloc();
++    if (!req) {
++        return -ENOMEM;
++    }
++    d->AtomicAddProperty(req, pl->plane_id, pl->fb, fb_id);
++    r = d->AtomicCommit(fd, req, DRM_MODE_ATOMIC_NONBLOCK | DRM_MODE_PAGE_FLIP_EVENT, user_data);
++    d->AtomicFree(req);
++    return r;
++}
++
++void THIMSY_PlaneOff(const THIMSY_DrmFns *d, int fd, THIMSY_Plane *pl)
++{
++    if (pl->lit) {
++        drmModeAtomicReqPtr req = d->AtomicAlloc();
++        if (req) {
++            d->AtomicAddProperty(req, pl->plane_id, pl->fb, 0);
++            d->AtomicAddProperty(req, pl->plane_id, pl->crtc, 0);
++            d->AtomicCommit(fd, req, DRM_MODE_ATOMIC_ALLOW_MODESET, NULL);
++            d->AtomicFree(req);
++        }
++        pl->lit = 0;
++    }
++    if (pl->mode_blob) {
++        d->DestroyPropertyBlob(fd, pl->mode_blob);
++        pl->mode_blob = 0;
++    }
++}
++
++#endif /* SDL_THIMSY */
+diff --git a/src/video/kmsdrm/SDL_kmsdrm_thimsy.h b/src/video/kmsdrm/SDL_kmsdrm_thimsy.h
+new file mode 100644
+--- /dev/null
++++ b/src/video/kmsdrm/SDL_kmsdrm_thimsy.h
+@@ -0,0 +1,90 @@
++/*
++  Thimsy OS changes to Simple DirectMedia Layer
++  Copyright (C) 2026 Thimsy OS contributors
++
++  This software is provided 'as-is', without any express or implied
++  warranty.  In no event will the authors be held liable for any damages
++  arising from the use of this software.
++
++  Permission is granted to anyone to use this software for any purpose,
++  including commercial applications, and to alter it and redistribute it
++  freely, subject to the following restrictions:
++
++  1. The origin of this software must not be misrepresented; you must not
++     claim that you wrote the original software. If you use this software
++     in a product, an acknowledgment in the product documentation would be
++     appreciated but is not required.
++  2. Altered source versions must be plainly marked as such, and must not be
++     misrepresented as being the original software.
++  3. This notice may not be removed or altered from any source distribution.
++*/
++
++/* Thimsy OS's KMSDRM glue (Thimsy OS docs/linux/overlay.md 2A.2, 3.3, 2A.5; global-shaders.md
++   3.4): the rotation contract for portrait panels, THIMSY_OUTPUT, the plane hook's entry points and
++   the audio under the pause gate. Called from the patched KMSDRM files and from the GLES2 renderer.
++   Built only with SDL_THIMSY.
++
++   The environment it reads, once per process (the session puts the first two in each game's
++   environment, docs/linux/session.md):
++     THIMSY_PANEL_ROTATION  the panel's rotation, counter-clockwise degrees (video_rotation's sense)
++     THIMSY_OUTPUT          the connector the game is to use, "DSI-1", "HDMI-A-1"
++     THIMSY_SDL_ROTATE      0 turns the rotation contract off (device checks only)
++     THIMSY_SDL_PLANE       0 never tries the rotating plane: raw GL always takes copy (i) (Z5, Z6)
++     THIMSY_SDL_GATE_AUDIO  1 pauses the game's SDL audio devices while the hook's pause gate holds
++                            (check Z11's fix; off unless Z11 fails, then set per emulator) */
++
++#ifndef SDL_kmsdrm_thimsy_h_
++#define SDL_kmsdrm_thimsy_h_
++
++#ifdef SDL_THIMSY
++
++#include "SDL_kmsdrm_thimsy_core.h"
++
++struct SDL_VideoDevice;
++struct SDL_Window;
++struct THIMSY_Window;
++
++/* The panel's clockwise rotation for this process (0 with THIMSY_SDL_ROTATE=0). */
++extern int KMSDRM_Thimsy_Rotation(void);
++
++/* The size SDL reports for a mode: the picture's, landscape on a portrait panel. */
++extern void KMSDRM_Thimsy_ModeSize(const drmModeModeInfo *mode, int *w, int *h);
++
++/* The connector THIMSY_OUTPUT names among res's connected ones; 0 when it names none (every
++   connector is then offered, as upstream) or is unset. */
++extern uint32_t KMSDRM_Thimsy_OutputConnector(int fd, drmModeRes *res);
++
++/* Video init and quit: the gate listener (THIMSY_SDL_GATE_AUDIO). */
++extern void KMSDRM_Thimsy_VideoInit(struct SDL_VideoDevice *_this);
++extern void KMSDRM_Thimsy_VideoQuit(struct SDL_VideoDevice *_this);
++
++/* KMSDRM_CreateSurfaces' two creations, by the window's mode: the GBM surface that becomes
++   windata->gs (the scanout surface; landscape on the rotating plane), then the app's EGL surface
++   (on a landscape render-only surface under copy (i)). NULL and EGL_NO_SURFACE on failure. */
++extern struct gbm_surface *KMSDRM_Thimsy_CreateGbmSurface(struct SDL_VideoDevice *_this, struct SDL_Window *window,
++                                                          const drmModeModeInfo *mode, uint32_t format,
++                                                          uint32_t flags);
++extern EGLSurface KMSDRM_Thimsy_CreateEGLSurface(struct SDL_VideoDevice *_this, struct SDL_Window *window);
++
++/* KMSDRM_DestroySurfaces: Begin before SDL puts the old CRTC back (the plane off, the blit and its
++   surface freed), End after the GBM surface went (copy (i)'s landscape surface). */
++extern void KMSDRM_Thimsy_DestroySurfacesBegin(struct SDL_VideoDevice *_this, struct SDL_Window *window);
++extern void KMSDRM_Thimsy_DestroySurfacesEnd(struct SDL_VideoDevice *_this, struct SDL_Window *window);
++
++/* 1 when the window's swap is Thimsy's (any mode but none). */
++extern int KMSDRM_Thimsy_OwnsSwap(struct SDL_Window *window);
++
++/* The swap for renderer, plane and copy modes: 1 on success, 0 with SDL's error set. */
++extern int KMSDRM_Thimsy_SwapWindow(struct SDL_VideoDevice *_this, struct SDL_Window *window);
++
++/* The GLES2 renderer, before it makes its context: the window turns to renderer mode (no copy)
++   and the rotation the renderer applies to framebuffer 0 is returned; 0 when nothing is turned
++   (another video driver, rotation 0, Vulkan). */
++extern int KMSDRM_Thimsy_RendererRotation(struct SDL_Window *window);
++
++/* KMSDRM_DestroyWindow, before the window's data is freed. */
++extern void KMSDRM_Thimsy_WindowGone(struct SDL_Window *window);
++
++#endif /* SDL_THIMSY */
++
++#endif /* SDL_kmsdrm_thimsy_h_ */
+diff --git a/src/video/kmsdrm/SDL_kmsdrm_thimsy.c b/src/video/kmsdrm/SDL_kmsdrm_thimsy.c
+new file mode 100644
+--- /dev/null
++++ b/src/video/kmsdrm/SDL_kmsdrm_thimsy.c
+@@ -0,0 +1,776 @@
++/*
++  Thimsy OS changes to Simple DirectMedia Layer
++  Copyright (C) 2026 Thimsy OS contributors
++
++  This software is provided 'as-is', without any express or implied
++  warranty.  In no event will the authors be held liable for any damages
++  arising from the use of this software.
++
++  Permission is granted to anyone to use this software for any purpose,
++  including commercial applications, and to alter it and redistribute it
++  freely, subject to the following restrictions:
++
++  1. The origin of this software must not be misrepresented; you must not
++     claim that you wrote the original software. If you use this software
++     in a product, an acknowledgment in the product documentation would be
++     appreciated but is not required.
++  2. Altered source versions must be plainly marked as such, and must not be
++     misrepresented as being the original software.
++  3. This notice may not be removed or altered from any source distribution.
++*/
++
++/* Thimsy OS's KMSDRM glue for SDL3; see SDL_kmsdrm_thimsy.h. Everything below the "Common" line is
++   the same in Thimsy's SDL2 series; above it are SDL3's names for what differs. */
++
++#include "SDL_internal.h"
++
++#if defined(SDL_VIDEO_DRIVER_KMSDRM) && defined(SDL_THIMSY)
++
++#include <dlfcn.h>
++#include <errno.h>
++
++#include "../SDL_sysvideo.h"
++#include "../SDL_egl_c.h"
++#include "SDL_kmsdrmvideo.h"
++#include "SDL_kmsdrmdyn.h"
++#include "SDL_kmsdrm_thimsy.h"
++#include "SDL_kmsdrm_thimsy_blit.h"
++#include "SDL_kmsdrm_thimsy_plane.h"
++
++#define THIMSY_WINDATA(window) ((window)->internal)
++#define THIMSY_VIDDATA(_this) ((_this)->internal)
++#define THIMSY_DISPDATA(window) SDL_GetDisplayDriverDataForWindow(window)
++#define THIMSY_CRTC_ID(dd) ((dd)->crtc.crtc->crtc_id)
++#define THIMSY_CONNECTOR_ID(dd) ((dd)->connector.connector->connector_id)
++#define THIMSY_TRUE true
++#define THIMSY_LOADOBJ(name) ((void *)SDL_LoadObject(name))
++#define THIMSY_LOADFN(lib, name) ((void *)SDL_LoadFunction((SDL_SharedObject *)(lib), (name)))
++#define THIMSY_EGL_CREATE_SURFACE(_this, window, gs) SDL_EGL_CreateSurface((_this), (window), (NativeWindowType)(gs))
++
++#ifdef SDL_VIDEO_DRIVER_KMSDRM_DYNAMIC
++#define THIMSY_LIBDRM SDL_VIDEO_DRIVER_KMSDRM_DYNAMIC
++#else
++#define THIMSY_LIBDRM "libdrm.so.2"
++#endif
++#ifdef SDL_VIDEO_DRIVER_KMSDRM_DYNAMIC_GBM
++#define THIMSY_LIBGBM SDL_VIDEO_DRIVER_KMSDRM_DYNAMIC_GBM
++#else
++#define THIMSY_LIBGBM "libgbm.so.1"
++#endif
++
++/* The open playback devices, from Thimsy's addition to SDL_audio.c. */
++extern int SDL_Thimsy_OpenPlaybackDevices(SDL_AudioDeviceID *ids, int max);
++
++/* The hook's gate (thimsy_plane_gate_listener, on the hook's thread). A device the game paused
++   itself stays paused at the lift. */
++#define THIMSY_GATE_MAX 32
++static SDL_AudioDeviceID s_gate_paused[THIMSY_GATE_MAX];
++static int s_gate_npaused;
++static int s_gate_held;
++
++static void thimsy_audio_gate(int held, void *user)
++{
++    int i;
++    (void)user;
++    if (!SDL_WasInit(SDL_INIT_AUDIO)) {
++        s_gate_npaused = 0;
++        s_gate_held = 0;
++        return;
++    }
++    if (held) {
++        SDL_AudioDeviceID ids[THIMSY_GATE_MAX];
++        int n;
++        if (s_gate_held) {
++            return;
++        }
++        s_gate_held = 1;
++        n = SDL_Thimsy_OpenPlaybackDevices(ids, THIMSY_GATE_MAX);
++        for (i = 0; i < n; i++) {
++            if (!SDL_AudioDevicePaused(ids[i]) && SDL_PauseAudioDevice(ids[i])) {
++                s_gate_paused[s_gate_npaused++] = ids[i];
++            }
++        }
++    } else {
++        for (i = 0; i < s_gate_npaused; i++) {
++            if (SDL_AudioDevicePaused(s_gate_paused[i])) {
++                SDL_ResumeAudioDevice(s_gate_paused[i]);
++            }
++        }
++        s_gate_npaused = 0;
++        s_gate_held = 0;
++    }
++}
++
++/* ---- Common to Thimsy's SDL2 and SDL3 series from here on (the compatibility names above) ---- */
++
++typedef struct THIMSY_Window
++{
++    THIMSY_Mode mode;
++    int renderer_rotates;   /* the GLES2 renderer turns its projection for this window */
++    int panel_w, panel_h;   /* the mode's size (the scanout buffer's) */
++    int logical_w, logical_h;
++
++    /* copy (i) */
++    struct gbm_surface *app_gs; /* landscape, render only: the app's EGL surface is on it */
++    EGLSurface scan_surface;    /* on windata->gs, the panel-sized scanout surface */
++    THIMSY_Blit *blit;
++    int shade_owned;            /* thimsy_plane_shade_owned(1) was called */
++
++    /* the rotating plane */
++    THIMSY_Plane plane;
++    int plane_failed;           /* refused once: copy (i) for the rest of the window's life */
++} THIMSY_Window;
++
++static int s_rotation = -1;
++static int s_gate_on;
++
++/* ---- The plane hook's entry points, looked up at run time (overlay.md 2A.2) ------------------ */
++
++/* The hook as Thimsy's recipe links it (DT_NEEDED, rpath /usr/lib/thimsy), or as the session
++   preloads it: the same file, so one object either way. NULL without it. */
++static void *hook_handle(void)
++{
++    static int looked;
++    static void *handle;
++    if (!looked) {
++        handle = dlopen("libthimsy-plane.so", RTLD_NOW | RTLD_NOLOAD);
++        looked = 1;
++    }
++    return handle;
++}
++
++static void *hook_symbol(const char *name)
++{
++    void *h = hook_handle();
++    return h ? dlsym(h, name) : NULL;
++}
++
++/* libc's own dlsym, past a preloaded hook's dlsym (which hands out its interposers): the real
++   eglSwapBuffers for copy (i)'s landscape surface, which the hook must not see. */
++static void *real_dlsym(void *handle, const char *name)
++{
++    static int looked;
++    static void *(*fn)(void *, const char *);
++    if (!looked) {
++        void *libc = dlopen("libc.so.6", RTLD_NOW | RTLD_NOLOAD);
++        void *p = libc ? dlsym(libc, "dlsym") : NULL;
++        SDL_memcpy(&fn, &p, sizeof(p));
++        looked = 1;
++    }
++    return fn ? fn(handle, name) : dlsym(handle, name);
++}
++
++/* ---- Process-wide ---------------------------------------------------------------------------- */
++
++int KMSDRM_Thimsy_Rotation(void)
++{
++    if (s_rotation < 0) {
++        const char *v = SDL_getenv("THIMSY_PANEL_ROTATION");
++        int r = THIMSY_PanelRotation(v);
++        if (r < 0) {
++            SDL_LogWarn(SDL_LOG_CATEGORY_VIDEO, "Thimsy: THIMSY_PANEL_ROTATION=%s is not a multiple of 90: not turned", v);
++            r = 0;
++        }
++        if (!THIMSY_ParseBool(SDL_getenv("THIMSY_SDL_ROTATE"), 1)) {
++            r = 0;
++        }
++        s_rotation = r;
++        SDL_LogDebug(SDL_LOG_CATEGORY_VIDEO, "Thimsy: panel rotation %d (clockwise)", r);
++    }
++    return s_rotation;
++}
++
++void KMSDRM_Thimsy_ModeSize(const drmModeModeInfo *mode, int *w, int *h)
++{
++    THIMSY_LogicalSize(KMSDRM_Thimsy_Rotation(), mode->hdisplay, mode->vdisplay, w, h);
++}
++
++uint32_t KMSDRM_Thimsy_OutputConnector(int fd, drmModeRes *res)
++{
++    const char *want = SDL_getenv("THIMSY_OUTPUT");
++    uint32_t keep = 0;
++    int i;
++
++    if (!want || !*want || !res) {
++        return 0;
++    }
++    for (i = 0; i < res->count_connectors && keep == 0; i++) {
++        drmModeConnector *c = KMSDRM_drmModeGetConnector(fd, res->connectors[i]);
++        if (!c) {
++            continue;
++        }
++        if (c->connection == DRM_MODE_CONNECTED && c->count_modes &&
++            THIMSY_ConnectorNameIs(want, c->connector_type, c->connector_type_id)) {
++            keep = c->connector_id;
++        }
++        KMSDRM_drmModeFreeConnector(c);
++    }
++    if (keep == 0) {
++        SDL_LogWarn(SDL_LOG_CATEGORY_VIDEO, "Thimsy: THIMSY_OUTPUT=%s names no connected output: every output offered", want);
++    }
++    return keep;
++}
++
++/* ---- The pause gate and the game's audio (check Z11's fix) ----------------------------------- */
++
++typedef void (*thimsy_gate_fn)(int held, void *user);
++typedef void (*thimsy_gate_listener_fn)(thimsy_gate_fn fn, void *user);
++
++void KMSDRM_Thimsy_VideoInit(SDL_VideoDevice *_this)
++{
++    thimsy_gate_listener_fn listen;
++    void *p;
++    (void)_this;
++    if (s_gate_on || !THIMSY_ParseBool(SDL_getenv("THIMSY_SDL_GATE_AUDIO"), 0)) {
++        return;
++    }
++    p = hook_symbol("thimsy_plane_gate_listener");
++    if (!p) {
++        SDL_LogWarn(SDL_LOG_CATEGORY_VIDEO, "Thimsy: THIMSY_SDL_GATE_AUDIO is set but the plane hook has no gate listener");
++        return;
++    }
++    SDL_memcpy(&listen, &p, sizeof(p));
++    listen(thimsy_audio_gate, NULL);
++    s_gate_on = 1;
++}
++
++void KMSDRM_Thimsy_VideoQuit(SDL_VideoDevice *_this)
++{
++    thimsy_gate_listener_fn listen;
++    void *p;
++    (void)_this;
++    if (!s_gate_on) {
++        return;
++    }
++    p = hook_symbol("thimsy_plane_gate_listener");
++    if (p) {
++        SDL_memcpy(&listen, &p, sizeof(p));
++        listen(NULL, NULL);
++    }
++    s_gate_on = 0;
++}
++
++/* ---- Per window -------------------------------------------------------------------------------- */
++
++static THIMSY_Window *thimsy_of(SDL_Window *window, int create)
++{
++    SDL_WindowData *windata = THIMSY_WINDATA(window);
++    if (!windata) {
++        return NULL;
++    }
++    if (!windata->thimsy && create) {
++        windata->thimsy = (THIMSY_Window *)SDL_calloc(1, sizeof(THIMSY_Window));
++        if (windata->thimsy) {
++            windata->thimsy->scan_surface = EGL_NO_SURFACE;
++        }
++    }
++    return windata->thimsy;
++}
++
++/* libdrm, through SDL's loader, so the hook's interposers are reached (SDL_LoadFunction's
++   routing, SDL_sysloadso.c). */
++static THIMSY_DrmFns s_drm;
++static int s_drm_state; /* 0 not loaded, 1 loaded, -1 missing */
++
++#define LOAD_DRM(field, name)                                       \
++    do {                                                            \
++        void *p_ = THIMSY_LOADFN(lib, name);                        \
++        if (!p_) {                                                  \
++            ok = 0;                                                 \
++        }                                                           \
++        SDL_memcpy(&s_drm.field, &p_, sizeof(p_));                  \
++    } while (0)
++
++static const THIMSY_DrmFns *drm_fns(void)
++{
++    if (s_drm_state == 0) {
++        void *lib = THIMSY_LOADOBJ(THIMSY_LIBDRM);
++        int ok = lib != NULL;
++        if (lib) {
++            LOAD_DRM(SetClientCap, "drmSetClientCap");
++            LOAD_DRM(GetResources, "drmModeGetResources");
++            LOAD_DRM(FreeResources, "drmModeFreeResources");
++            LOAD_DRM(GetPlaneResources, "drmModeGetPlaneResources");
++            LOAD_DRM(FreePlaneResources, "drmModeFreePlaneResources");
++            LOAD_DRM(GetPlane, "drmModeGetPlane");
++            LOAD_DRM(FreePlane, "drmModeFreePlane");
++            LOAD_DRM(ObjectGetProperties, "drmModeObjectGetProperties");
++            LOAD_DRM(FreeObjectProperties, "drmModeFreeObjectProperties");
++            LOAD_DRM(GetProperty, "drmModeGetProperty");
++            LOAD_DRM(FreeProperty, "drmModeFreeProperty");
++            LOAD_DRM(GetPropertyBlob, "drmModeGetPropertyBlob");
++            LOAD_DRM(FreePropertyBlob, "drmModeFreePropertyBlob");
++            LOAD_DRM(CreatePropertyBlob, "drmModeCreatePropertyBlob");
++            LOAD_DRM(DestroyPropertyBlob, "drmModeDestroyPropertyBlob");
++            LOAD_DRM(AtomicAlloc, "drmModeAtomicAlloc");
++            LOAD_DRM(AtomicFree, "drmModeAtomicFree");
++            LOAD_DRM(AtomicAddProperty, "drmModeAtomicAddProperty");
++            LOAD_DRM(AtomicCommit, "drmModeAtomicCommit");
++        }
++        s_drm_state = ok ? 1 : -1;
++    }
++    return s_drm_state == 1 ? &s_drm : NULL;
++}
++
++/* GBM entry points SDL's table lacks. */
++static struct gbm_surface *(*s_gbm_surface_create_with_modifiers)(struct gbm_device *gbm, uint32_t width,
++                                                                   uint32_t height, uint32_t format,
++                                                                   const uint64_t *modifiers,
++                                                                   const unsigned int count);
++static int (*s_gbm_bo_get_fd)(struct gbm_bo *bo);
++static int (*s_gbm_bo_get_fd_for_plane)(struct gbm_bo *bo, int plane);
++static int s_gbm_state;
++
++static int gbm_extra(void)
++{
++    if (s_gbm_state == 0) {
++        void *lib = THIMSY_LOADOBJ(THIMSY_LIBGBM);
++        void *p;
++        s_gbm_state = -1;
++        if (lib) {
++            p = THIMSY_LOADFN(lib, "gbm_surface_create_with_modifiers");
++            SDL_memcpy(&s_gbm_surface_create_with_modifiers, &p, sizeof(p));
++            p = THIMSY_LOADFN(lib, "gbm_bo_get_fd");
++            SDL_memcpy(&s_gbm_bo_get_fd, &p, sizeof(p));
++            p = THIMSY_LOADFN(lib, "gbm_bo_get_fd_for_plane"); /* Mesa 21.1 and later */
++            SDL_memcpy(&s_gbm_bo_get_fd_for_plane, &p, sizeof(p));
++            if (s_gbm_bo_get_fd) {
++                s_gbm_state = 1;
++            }
++        }
++    }
++    return s_gbm_state == 1;
++}
++
++/* EGL entry points for the blit: SDL's own, plus the two current-state queries it does not load. */
++static void *(*s_egl_getproc)(const char *name);
++static EGLContext (*s_egl_current_context)(void);
++static EGLSurface (*s_egl_current_surface)(EGLint readdraw);
++static EGLBoolean (*s_egl_real_swap)(EGLDisplay dpy, EGLSurface surface);
++
++static void *thimsy_getproc(const char *name)
++{
++    return s_egl_getproc ? s_egl_getproc(name) : NULL;
++}
++
++static int egl_extra(SDL_VideoDevice *_this)
++{
++    void *lib = (void *)_this->egl_data->egl_dll_handle;
++    void *p;
++    if (!lib) {
++        return 0;
++    }
++    p = (void *)_this->egl_data->eglGetProcAddress;
++    SDL_memcpy(&s_egl_getproc, &p, sizeof(p));
++    p = real_dlsym(lib, "eglGetCurrentContext");
++    SDL_memcpy(&s_egl_current_context, &p, sizeof(p));
++    p = real_dlsym(lib, "eglGetCurrentSurface");
++    SDL_memcpy(&s_egl_current_surface, &p, sizeof(p));
++    p = real_dlsym(lib, "eglSwapBuffers");
++    SDL_memcpy(&s_egl_real_swap, &p, sizeof(p));
++    return s_egl_getproc && s_egl_current_context && s_egl_current_surface && s_egl_real_swap;
++}
++
++/* The landscape surface for the rotating plane, with the plane's usable modifiers. */
++static struct gbm_surface *plane_surface(SDL_VideoDevice *_this, THIMSY_Window *tw, uint32_t format, uint32_t flags)
++{
++    SDL_VideoData *viddata = THIMSY_VIDDATA(_this);
++    if (tw->plane.n_modifiers > 0) {
++        if (!gbm_extra() || !s_gbm_surface_create_with_modifiers) {
++            return NULL;
++        }
++        return s_gbm_surface_create_with_modifiers(viddata->gbm_dev, (uint32_t)tw->logical_w,
++                                                   (uint32_t)tw->logical_h, format, tw->plane.modifiers,
++                                                   (unsigned int)tw->plane.n_modifiers);
++    }
++    return KMSDRM_gbm_surface_create(viddata->gbm_dev, (uint32_t)tw->logical_w, (uint32_t)tw->logical_h, format,
++                                     flags);
++}
++
++struct gbm_surface *KMSDRM_Thimsy_CreateGbmSurface(SDL_VideoDevice *_this, SDL_Window *window,
++                                                   const drmModeModeInfo *mode, uint32_t format, uint32_t flags)
++{
++    SDL_VideoData *viddata = THIMSY_VIDDATA(_this);
++    SDL_DisplayData *dispdata = THIMSY_DISPDATA(window);
++    const int rotation = KMSDRM_Thimsy_Rotation();
++    THIMSY_Window *tw;
++    struct gbm_surface *gs;
++
++    if (rotation == 0 || (window->flags & SDL_WINDOW_VULKAN)) {
++        tw = thimsy_of(window, 0);
++        if (tw) {
++            tw->mode = THIMSY_MODE_NONE;
++        }
++        return KMSDRM_gbm_surface_create(viddata->gbm_dev, mode->hdisplay, mode->vdisplay, format, flags);
++    }
++    tw = thimsy_of(window, 1);
++    if (!tw) {
++        SDL_OutOfMemory();
++        return NULL;
++    }
++    tw->panel_w = mode->hdisplay;
++    tw->panel_h = mode->vdisplay;
++    THIMSY_LogicalSize(rotation, tw->panel_w, tw->panel_h, &tw->logical_w, &tw->logical_h);
++
++    if (tw->renderer_rotates) {
++        tw->mode = THIMSY_MODE_RENDERER;
++    } else if (!tw->plane_failed && THIMSY_ParseBool(SDL_getenv("THIMSY_SDL_PLANE"), 1) && drm_fns() &&
++               THIMSY_PlaneProbe(drm_fns(), viddata->drm_fd, THIMSY_CRTC_ID(dispdata), THIMSY_CONNECTOR_ID(dispdata),
++                                 format, rotation, tw->logical_w, &tw->plane)) {
++        tw->mode = THIMSY_MODE_PLANE;
++    } else {
++        tw->mode = THIMSY_MODE_COPY;
++    }
++
++    if (tw->mode == THIMSY_MODE_PLANE) {
++        gs = plane_surface(_this, tw, format, flags);
++        if (gs) {
++            SDL_LogDebug(SDL_LOG_CATEGORY_VIDEO, "Thimsy: %dx%d on plane %u, turned %d (%d modifiers)", tw->logical_w,
++                         tw->logical_h, tw->plane.plane_id, rotation, tw->plane.n_modifiers);
++            return gs;
++        }
++        SDL_LogWarn(SDL_LOG_CATEGORY_VIDEO, "Thimsy: no surface for plane %u: copy (i)", tw->plane.plane_id);
++        tw->plane_failed = 1;
++        tw->mode = THIMSY_MODE_COPY;
++    }
++
++    if (tw->mode == THIMSY_MODE_COPY) {
++        /* The app draws into a landscape surface the blit reads; scanout is the panel-sized one. */
++        tw->app_gs = KMSDRM_gbm_surface_create(viddata->gbm_dev, (uint32_t)tw->logical_w, (uint32_t)tw->logical_h,
++                                               format, GBM_BO_USE_RENDERING);
++        if (!tw->app_gs) {
++            SDL_SetError("Thimsy: could not create the %dx%d surface for copy (i)", tw->logical_w, tw->logical_h);
++            return NULL;
++        }
++    }
++    SDL_LogDebug(SDL_LOG_CATEGORY_VIDEO, "Thimsy: window %dx%d, panel %dx%d, %s", tw->logical_w, tw->logical_h,
++                 tw->panel_w, tw->panel_h, THIMSY_ModeName(tw->mode));
++    return KMSDRM_gbm_surface_create(viddata->gbm_dev, mode->hdisplay, mode->vdisplay, format, flags);
++}
++
++EGLSurface KMSDRM_Thimsy_CreateEGLSurface(SDL_VideoDevice *_this, SDL_Window *window)
++{
++    SDL_WindowData *windata = THIMSY_WINDATA(window);
++    THIMSY_Window *tw = thimsy_of(window, 0);
++    THIMSY_BlitEGL egl;
++    EGLSurface app;
++    void *owned;
++
++    if (!tw || tw->mode != THIMSY_MODE_COPY) {
++        return THIMSY_EGL_CREATE_SURFACE(_this, window, windata->gs);
++    }
++    tw->scan_surface = THIMSY_EGL_CREATE_SURFACE(_this, window, windata->gs);
++    if (tw->scan_surface == EGL_NO_SURFACE) {
++        return EGL_NO_SURFACE;
++    }
++    app = THIMSY_EGL_CREATE_SURFACE(_this, window, tw->app_gs);
++    if (app == EGL_NO_SURFACE) {
++        SDL_EGL_DestroySurface(_this, tw->scan_surface);
++        tw->scan_surface = EGL_NO_SURFACE;
++        return EGL_NO_SURFACE;
++    }
++    if (!tw->blit) {
++        if (!egl_extra(_this) || !gbm_extra()) {
++            SDL_SetError("Thimsy: copy (i) needs eglGetCurrentContext, eglGetCurrentSurface and gbm_bo_get_fd");
++            goto fail;
++        }
++        SDL_zero(egl);
++        egl.MakeCurrent = _this->egl_data->eglMakeCurrent;
++        egl.CreateContext = _this->egl_data->eglCreateContext;
++        egl.DestroyContext = _this->egl_data->eglDestroyContext;
++        egl.BindAPI = _this->egl_data->eglBindAPI;
++        egl.QueryAPI = _this->egl_data->eglQueryAPI;
++        egl.GetCurrentContext = s_egl_current_context;
++        egl.GetCurrentSurface = s_egl_current_surface;
++        egl.GetProcAddress = thimsy_getproc;
++        tw->blit = THIMSY_BlitCreate(&egl, _this->egl_data->egl_display, _this->egl_data->egl_config);
++        if (!tw->blit) {
++            SDL_SetError("Thimsy: could not set up copy (i)'s blit context");
++            goto fail;
++        }
++        /* The hook's fused shader blit, when it offers one (global-shaders.md 3.4): then the hook
++           leaves SDL's flips alone and shades in the blit, so copy (i) and a shader are one pass. */
++        {
++            void *fn = hook_symbol("thimsy_plane_shade_blit");
++            owned = hook_symbol("thimsy_plane_shade_owned");
++            if (fn && owned) {
++                THIMSY_ShadeBlitFn shade;
++                void (*own)(int);
++                SDL_memcpy(&shade, &fn, sizeof(fn));
++                SDL_memcpy(&own, &owned, sizeof(owned));
++                THIMSY_BlitSetShader(tw->blit, shade);
++                own(1);
++                tw->shade_owned = 1;
++            }
++        }
++    }
++    SDL_LogDebug(SDL_LOG_CATEGORY_VIDEO, "Thimsy: copy (i) %dx%d into %dx%d, turned %d%s", tw->logical_w, tw->logical_h,
++                 tw->panel_w, tw->panel_h, KMSDRM_Thimsy_Rotation(), tw->shade_owned ? ", fused with the shader" : "");
++    return app;
++
++fail:
++    SDL_EGL_DestroySurface(_this, app);
++    SDL_EGL_DestroySurface(_this, tw->scan_surface);
++    tw->scan_surface = EGL_NO_SURFACE;
++    return EGL_NO_SURFACE;
++}
++
++void KMSDRM_Thimsy_DestroySurfacesBegin(SDL_VideoDevice *_this, SDL_Window *window)
++{
++    SDL_VideoData *viddata = THIMSY_VIDDATA(_this);
++    SDL_WindowData *windata = THIMSY_WINDATA(window);
++    THIMSY_Window *tw = thimsy_of(window, 0);
++
++    if (!tw) {
++        return;
++    }
++    if (tw->mode == THIMSY_MODE_PLANE && drm_fns()) {
++        /* The last flip first, then the plane off before SDL's set-CRTC puts the console back. */
++        KMSDRM_WaitPageflip(_this, windata);
++        THIMSY_PlaneOff(drm_fns(), viddata->drm_fd, &tw->plane);
++    }
++    if (tw->blit) {
++        /* Its imported buffers belong to the surface about to go; the context stays for the next. */
++        THIMSY_BlitForgetAll(tw->blit);
++    }
++    if (tw->scan_surface != EGL_NO_SURFACE) {
++        SDL_EGL_DestroySurface(_this, tw->scan_surface);
++        tw->scan_surface = EGL_NO_SURFACE;
++    }
++}
++
++void KMSDRM_Thimsy_DestroySurfacesEnd(SDL_VideoDevice *_this, SDL_Window *window)
++{
++    THIMSY_Window *tw = thimsy_of(window, 0);
++    (void)_this;
++    if (tw && tw->app_gs) {
++        KMSDRM_gbm_surface_destroy(tw->app_gs);
++        tw->app_gs = NULL;
++    }
++}
++
++int KMSDRM_Thimsy_OwnsSwap(SDL_Window *window)
++{
++    THIMSY_Window *tw = thimsy_of(window, 0);
++    return tw && tw->mode != THIMSY_MODE_NONE;
++}
++
++/* Copy (i)'s frame: the app's landscape frame (real swap: the hook never sees it), turned into the
++   scanout surface by the blit, then the scanout surface's swap through the hook (its gate, its menu
++   on path (c), its shader), and the app's context and surface current again. */
++static int copy_frame(SDL_VideoDevice *_this, SDL_Window *window, THIMSY_Window *tw)
++{
++    SDL_WindowData *windata = THIMSY_WINDATA(window);
++    EGLDisplay dpy = _this->egl_data->egl_display;
++    EGLContext app_ctx = s_egl_current_context();
++    THIMSY_BlitSource src;
++    struct gbm_bo *bo;
++    int have, ok, p;
++
++    if (!s_egl_real_swap(dpy, windata->egl_surface)) {
++        SDL_SetError("eglSwapBuffers failed");
++        return 0;
++    }
++    bo = KMSDRM_gbm_surface_lock_front_buffer(tw->app_gs);
++    if (!bo) {
++        SDL_SetError("Could not lock the landscape front buffer");
++        return 0;
++    }
++    have = THIMSY_BlitHas(tw->blit, bo);
++    SDL_zero(src);
++    if (!have) {
++        src.planes = KMSDRM_gbm_bo_get_plane_count ? KMSDRM_gbm_bo_get_plane_count(bo) : 1;
++        if (src.planes < 1 || src.planes > 4) {
++            src.planes = 1;
++        }
++        for (p = 0; p < src.planes; p++) {
++            src.fds[p] = (p > 0 && s_gbm_bo_get_fd_for_plane) ? s_gbm_bo_get_fd_for_plane(bo, p)
++                         : (p == 0 ? s_gbm_bo_get_fd(bo) : -1);
++            src.offsets[p] = KMSDRM_gbm_bo_get_offset ? KMSDRM_gbm_bo_get_offset(bo, p) : 0;
++            src.pitches[p] = KMSDRM_gbm_bo_get_stride_for_plane ? KMSDRM_gbm_bo_get_stride_for_plane(bo, p)
++                                                                 : KMSDRM_gbm_bo_get_stride(bo);
++        }
++        src.format = KMSDRM_gbm_bo_get_format(bo);
++        src.modifier = KMSDRM_gbm_bo_get_modifier ? KMSDRM_gbm_bo_get_modifier(bo) : DRM_FORMAT_MOD_INVALID;
++        src.width = (int)KMSDRM_gbm_bo_get_width(bo);
++        src.height = (int)KMSDRM_gbm_bo_get_height(bo);
++    }
++    ok = THIMSY_BlitDraw(tw->blit, tw->scan_surface, tw->panel_w, tw->panel_h, bo, have ? NULL : &src,
++                         KMSDRM_Thimsy_Rotation());
++    if (!have) {
++        for (p = 0; p < src.planes; p++) {
++            if (src.fds[p] >= 0) {
++                close(src.fds[p]);
++            }
++        }
++    }
++    if (ok && !_this->egl_data->eglSwapBuffers(dpy, tw->scan_surface)) {
++        SDL_SetError("eglSwapBuffers failed on the scanout surface");
++        ok = 0;
++    } else if (!ok) {
++        SDL_SetError("Thimsy: copy (i) could not draw the frame");
++    }
++    _this->egl_data->eglMakeCurrent(dpy, windata->egl_surface, windata->egl_surface, app_ctx);
++    KMSDRM_gbm_surface_release_buffer(tw->app_gs, bo);
++    return ok;
++}
++
++int KMSDRM_Thimsy_SwapWindow(SDL_VideoDevice *_this, SDL_Window *window)
++{
++    SDL_WindowData *windata = THIMSY_WINDATA(window);
++    SDL_DisplayData *dispdata = THIMSY_DISPDATA(window);
++    SDL_VideoData *viddata = THIMSY_VIDDATA(_this);
++    THIMSY_Window *tw;
++    KMSDRM_FBInfo *fb_info;
++    uint32_t flip_flags = DRM_MODE_PAGE_FLIP_EVENT;
++    int ret;
++
++    /* Skip the swap if we've switched away to another VT */
++    if (windata->egl_surface == EGL_NO_SURFACE) {
++        SDL_Delay(10);
++        return 1;
++    }
++    /* Recreate the surfaces if the mode changed, or the rotating plane was refused */
++    if (windata->egl_surface_dirty) {
++        KMSDRM_CreateSurfaces(_this, window);
++    }
++    tw = thimsy_of(window, 0);
++    if (!tw || windata->egl_surface == EGL_NO_SURFACE) {
++        return 1;
++    }
++
++    /* Wait for the previous flip, then release the buffer it replaced */
++    if (!KMSDRM_WaitPageflip(_this, windata)) {
++        SDL_SetError("Wait for previous pageflip failed");
++        return 0;
++    }
++    if (windata->bo) {
++        KMSDRM_gbm_surface_release_buffer(windata->gs, windata->bo);
++        windata->bo = NULL;
++    }
++    windata->bo = windata->next_bo;
++    windata->next_bo = NULL;
++
++    if (tw->mode == THIMSY_MODE_COPY) {
++        if (!copy_frame(_this, window, tw)) {
++            return 0;
++        }
++    } else if (!_this->egl_data->eglSwapBuffers(_this->egl_data->egl_display, windata->egl_surface)) {
++        SDL_SetError("eglSwapBuffers failed");
++        return 0;
++    }
++    windata->next_bo = KMSDRM_gbm_surface_lock_front_buffer(windata->gs);
++    if (!windata->next_bo) {
++        SDL_SetError("Could not lock front buffer on GBM surface");
++        return 0;
++    }
++    fb_info = KMSDRM_FBFromBO(_this, windata->next_bo);
++    if (!fb_info) {
++        SDL_SetError("Could not get a framebuffer");
++        return 0;
++    }
++
++    if (tw->mode == THIMSY_MODE_PLANE) {
++        if (!tw->plane.lit) {
++            ret = THIMSY_PlaneLight(drm_fns(), viddata->drm_fd, &tw->plane, &dispdata->mode, fb_info->fb_id,
++                                    tw->logical_w, tw->logical_h);
++            if (ret != 0) {
++                /* Check Z5 failed here: copy (i) from the next frame on. */
++                SDL_LogWarn(SDL_LOG_CATEGORY_VIDEO, "Thimsy: plane %u refused the turned window (%d): copy (i)",
++                            tw->plane.plane_id, ret);
++                tw->plane_failed = 1;
++                windata->egl_surface_dirty = THIMSY_TRUE;
++            }
++        } else {
++            ret = THIMSY_PlaneFlip(drm_fns(), viddata->drm_fd, &tw->plane, fb_info->fb_id, &windata->waiting_for_flip);
++            if (ret == 0) {
++                windata->waiting_for_flip = THIMSY_TRUE;
++            } else {
++                SDL_LogError(SDL_LOG_CATEGORY_VIDEO, "Thimsy: could not queue the plane's flip: %d", ret);
++            }
++        }
++    } else if (!windata->bo) {
++        /* The first frame: set the mode with it */
++        ret = KMSDRM_drmModeSetCrtc(viddata->drm_fd, THIMSY_CRTC_ID(dispdata), fb_info->fb_id, 0, 0,
++                                    &THIMSY_CONNECTOR_ID(dispdata), 1, &dispdata->mode);
++        if (ret) {
++            SDL_SetError("Could not set videomode on CRTC.");
++            return 0;
++        }
++    } else {
++        if (_this->egl_data->egl_swapinterval == 0 && viddata->async_pageflip_support) {
++            flip_flags |= DRM_MODE_PAGE_FLIP_ASYNC;
++        }
++        ret = KMSDRM_drmModePageFlip(viddata->drm_fd, THIMSY_CRTC_ID(dispdata), fb_info->fb_id, flip_flags,
++                                     &windata->waiting_for_flip);
++        if (ret == -EINVAL && (flip_flags & DRM_MODE_PAGE_FLIP_ASYNC)) {
++            flip_flags &= ~DRM_MODE_PAGE_FLIP_ASYNC;
++            ret = KMSDRM_drmModePageFlip(viddata->drm_fd, THIMSY_CRTC_ID(dispdata), fb_info->fb_id, flip_flags,
++                                         &windata->waiting_for_flip);
++        }
++        if (ret == 0) {
++            windata->waiting_for_flip = THIMSY_TRUE;
++        } else {
++            SDL_LogError(SDL_LOG_CATEGORY_VIDEO, "Could not queue pageflip: %d", ret);
++        }
++    }
++
++    if (windata->double_buffer && windata->waiting_for_flip) {
++        if (!KMSDRM_WaitPageflip(_this, windata)) {
++            SDL_SetError("Immediate wait for previous pageflip failed");
++            return 0;
++        }
++    }
++    return 1;
++}
++
++int KMSDRM_Thimsy_RendererRotation(SDL_Window *window)
++{
++    SDL_VideoDevice *_this = SDL_GetVideoDevice();
++    THIMSY_Window *tw;
++    const int rotation = KMSDRM_Thimsy_Rotation();
++
++    if (!_this || !_this->name || SDL_strcasecmp(_this->name, "KMSDRM") != 0 || rotation == 0 ||
++        (window->flags & SDL_WINDOW_VULKAN) || !THIMSY_WINDATA(window)) {
++        return 0;
++    }
++    tw = thimsy_of(window, 1);
++    if (!tw) {
++        return 0;
++    }
++    if (!tw->renderer_rotates) {
++        tw->renderer_rotates = 1;
++        /* Created as a raw-GL window (plane or copy): made again as a plain panel surface, before
++           the renderer makes its context and draws anything. */
++        if (THIMSY_WINDATA(window)->gs && tw->mode != THIMSY_MODE_RENDERER) {
++            KMSDRM_CreateSurfaces(_this, window);
++        }
++    }
++    return tw->mode == THIMSY_MODE_RENDERER ? rotation : 0;
++}
++
++void KMSDRM_Thimsy_WindowGone(SDL_Window *window)
++{
++    SDL_WindowData *windata = THIMSY_WINDATA(window);
++    THIMSY_Window *tw;
++    if (!windata || !windata->thimsy) {
++        return;
++    }
++    tw = windata->thimsy;
++    if (tw->blit) {
++        THIMSY_BlitDestroy(tw->blit);
++        tw->blit = NULL;
++    }
++    if (tw->shade_owned) {
++        void *owned = hook_symbol("thimsy_plane_shade_owned");
++        if (owned) {
++            void (*own)(int);
++            SDL_memcpy(&own, &owned, sizeof(owned));
++            own(0);
++        }
++    }
++    SDL_free(tw);
++    windata->thimsy = NULL;
++}
++
++#endif /* SDL_VIDEO_DRIVER_KMSDRM && SDL_THIMSY */

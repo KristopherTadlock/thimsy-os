@@ -1,0 +1,314 @@
+# SPDX-License-Identifier: MIT
+"""Thimsy's SDL2 and SDL3 (SDL-PATCH, DECISIONS.md CU-SDL-PATCH-1 to CU-SDL-PATCH-10).
+
+- the patch series in gpl/patches/sdl2/<version>/ and sdl3/<version>/ are well formed (an SPDX
+  line, a provenance line, every hunk's line counts right) and sit in the folder of the version
+  each recipe builds;
+- the pure files (core, blit, plane, the glue's header) are the same in both series, and the glue
+  is the same below its "Common" line;
+- every change to an upstream file is under SDL_THIMSY, so the series is inert without it;
+- the environment the glue reads is the one its header documents; the hook entry points SDL looks
+  up are the ones libthimsy-plane exports (or documents as reserved);
+- the rotation bits SDL sets on its rotating plane are the ones the hook reads back as the panel's
+  rotation (so the shader runs unturned on that buffer), and the connector names are the kernel's;
+- the recipes build KMSDRM dynamically with OpenGL ES only, define SDL_THIMSY and link the hook;
+  thimsy-sdl2 installs where thimsy-session preloads it from;
+- features/sdl.fragment puts Thimsy's SDL in every tier, and nothing selects Buildroot's SDL2.
+
+Nothing here compiles C or reaches SDL's upstream sources: the series were checked against the
+release tags with git apply and GNU patch when written (CU-SDL-PATCH-9).
+"""
+from __future__ import annotations
+
+import re
+import sys
+import unittest
+from pathlib import Path
+
+LINUX = Path(__file__).resolve().parent.parent
+PATCHES = LINUX / "gpl" / "patches"
+PLANE = LINUX / "src" / "libthimsy-plane"
+sys.path.insert(0, str(LINUX / "tools"))
+
+import defconfig  # noqa: E402
+
+SERIES = {"sdl2": "2.32.10", "sdl3": "3.4.22"}
+KMS = "src/video/kmsdrm/"
+SHARED = ["SDL_kmsdrm_thimsy_core.h", "SDL_kmsdrm_thimsy_core.c", "SDL_kmsdrm_thimsy_blit.h",
+          "SDL_kmsdrm_thimsy_blit.c", "SDL_kmsdrm_thimsy_plane.h", "SDL_kmsdrm_thimsy_plane.c",
+          "SDL_kmsdrm_thimsy.h"]
+HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+
+
+def series_files(name: str) -> list:
+    return sorted((PATCHES / name / SERIES[name]).glob("*.patch"))
+
+
+def parse_patch(path: Path) -> dict:
+    """{file: {"new": bool, "hunks": [(old_start, old_len, new_start, new_len, lines)]}}"""
+    files = {}
+    cur = None
+    lines = path.read_text(encoding="utf-8").split("\n")
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        if line.startswith("+++ b/"):
+            cur = {"new": lines[i - 1] == "--- /dev/null", "hunks": []}
+            files[line[len("+++ b/"):]] = cur
+        elif line.startswith("@@"):
+            m = HUNK_RE.match(line)
+            assert m, (path.name, line)
+            o_len = int(m.group(2)) if m.group(2) is not None else 1
+            n_len = int(m.group(4)) if m.group(4) is not None else 1
+            body = []
+            o = n = 0
+            i += 1
+            while i < len(lines) and (o < o_len or n < n_len):
+                b = lines[i]
+                if b.startswith("\\"):
+                    i += 1
+                    continue
+                tag = b[:1]
+                if tag == " ":
+                    o += 1
+                    n += 1
+                elif tag == "-":
+                    o += 1
+                elif tag == "+":
+                    n += 1
+                else:
+                    raise AssertionError("%s: bad hunk line %r" % (path.name, b))
+                body.append(b)
+                i += 1
+            assert (o, n) == (o_len, n_len), (path.name, line, o, n)
+            cur["hunks"].append((int(m.group(1)), o_len, int(m.group(3)), n_len, body))
+            continue
+        i += 1
+    return files
+
+
+def new_file(name: str, rel: str) -> str:
+    for p in series_files(name):
+        f = parse_patch(p).get(rel)
+        if f and f["new"]:
+            assert len(f["hunks"]) == 1
+            return "\n".join(b[1:] for b in f["hunks"][0][4]) + "\n"
+    raise AssertionError("%s adds no %s" % (name, rel))
+
+
+class SeriesTest(unittest.TestCase):
+    def test_headers_and_hunks(self):
+        for name in SERIES:
+            files = series_files(name)
+            self.assertGreaterEqual(len(files), 4, name)
+            for p in files:
+                head = p.read_text(encoding="utf-8").split("\n")
+                self.assertEqual(head[0], "SPDX-License-Identifier: Zlib", p.name)
+                self.assertTrue(head[1].startswith("Thimsy-Provenance: "), p.name)
+                self.assertRegex(p.name, r"^\d{4}-thimsy-[a-z0-9-]+\.patch$")
+                parsed = parse_patch(p)
+                self.assertTrue(parsed, p.name)
+                for rel, f in parsed.items():
+                    self.assertTrue(f["hunks"], (p.name, rel))
+
+    def test_versions_match_recipes(self):
+        sdl3 = (LINUX / "package" / "thimsy-sdl3" / "thimsy-sdl3.mk").read_text(encoding="utf-8")
+        self.assertIn("THIMSY_SDL3_VERSION = %s\n" % SERIES["sdl3"], sdl3)
+        self.assertIn("gpl/patches/sdl3/$(THIMSY_SDL3_VERSION)", sdl3)
+        sdl2 = (LINUX / "package" / "thimsy-sdl2" / "thimsy-sdl2.mk").read_text(encoding="utf-8")
+        self.assertIn("THIMSY_SDL2_VERSION = %s\n" % SERIES["sdl2"], sdl2)
+        self.assertIn("gpl/patches/sdl2/$(THIMSY_SDL2_VERSION)", sdl2)
+        # Only version folders: Buildroot's own sdl2/sdl3 (BR2_GLOBAL_PATCH_DIR) never reads them.
+        for name in SERIES:
+            self.assertEqual(list((PATCHES / name).glob("*.patch")), [], name)
+
+    def test_shared_files_identical(self):
+        for f in SHARED:
+            self.assertEqual(new_file("sdl2", KMS + f), new_file("sdl3", KMS + f), f)
+        marker = "/* ---- Common to Thimsy's SDL2 and SDL3 series"
+        g2 = new_file("sdl2", KMS + "SDL_kmsdrm_thimsy.c")
+        g3 = new_file("sdl3", KMS + "SDL_kmsdrm_thimsy.c")
+        self.assertIn(marker, g2)
+        self.assertEqual(g2[g2.index(marker):], g3[g3.index(marker):])
+
+    def test_new_files_guarded(self):
+        for name in SERIES:
+            for f in SHARED + ["SDL_kmsdrm_thimsy.c"]:
+                text = new_file(name, KMS + f)
+                self.assertIn("Permission is granted to anyone to use this software", text, f)
+                if f.endswith(".c"):
+                    self.assertRegex(text, r"#(ifdef SDL_THIMSY|if defined\(SDL_VIDEO_DRIVER_KMSDRM\) && "
+                                           r"defined\(SDL_THIMSY\))", f)
+
+    def test_upstream_changes_under_sdl_thimsy(self):
+        for name in SERIES:
+            for p in series_files(name):
+                for rel, f in parse_patch(p).items():
+                    if f["new"]:
+                        continue
+                    for h in f["hunks"]:
+                        added = [b for b in h[4] if b.startswith("+")]
+                        removed = [b for b in h[4] if b.startswith("-")]
+                        self.assertTrue(added, (p.name, rel, h[0]))
+                        self.assertTrue(any("SDL_THIMSY" in b for b in added), (p.name, rel, h[0]))
+                        # Upstream lines are kept (in an #else) unless a hunk only splits one.
+                        self.assertLessEqual(len(removed), 1, (p.name, rel, h[0]))
+
+
+class GlueTest(unittest.TestCase):
+    def glue(self, name="sdl3"):
+        return new_file(name, KMS + "SDL_kmsdrm_thimsy.c")
+
+    def test_environment_documented(self):
+        header = new_file("sdl3", KMS + "SDL_kmsdrm_thimsy.h")
+        read = set(re.findall(r'SDL_getenv\("(\w+)"\)', self.glue()))
+        documented = set(re.findall(r"^\s+(THIMSY_\w+)\s{2,}", header, flags=re.M))
+        self.assertEqual(read, documented)
+        self.assertIn("THIMSY_PANEL_ROTATION", read)
+        self.assertIn("THIMSY_OUTPUT", read)
+
+    def test_hook_entry_points(self):
+        looked_up = set(re.findall(r'hook_symbol\("(\w+)"\)', self.glue()))
+        route = parse_patch(series_files("sdl3")[1])
+        loadso = "\n".join(b for f in route.values() for h in f["hunks"] for b in h[4])
+        looked_up |= set(re.findall(r'"(thimsy_plane_\w+)"', loadso))
+        header = (PLANE / "include" / "thimsy" / "plane.h").read_text(encoding="utf-8")
+        exported = set()
+        for src in (PLANE / "src" / "shell").glob("*.c"):
+            text = src.read_text(encoding="utf-8")
+            exported |= set(re.findall(r"^(?:TP_EXPORT|__attribute__\(\(visibility\(\"default\"\)\)\)) [\w* ]*?"
+                                       r"\b(thimsy_plane_\w+)\(", text, flags=re.M))
+        for n in looked_up:
+            self.assertIn(n, header, n)
+        self.assertEqual(looked_up - exported, {"thimsy_plane_shade_blit"},
+                         "only the fused shader blit is reserved, not yet written (CU-SDL-PATCH-6)")
+        self.assertIn("thimsy_plane_gate_listener", exported)
+
+    def test_plane_rotation_reads_back_as_the_panels(self):
+        """SDL's rotating plane holds a picture-oriented buffer, so the hook's
+        ts_shader_rotation(panel, plane) must be 0: the bit SDL sets for a clockwise panel rotation R
+        is the one tp_plane_rotation_cw turns back into R."""
+        core = new_file("sdl3", KMS + "SDL_kmsdrm_thimsy_core.c")
+        fn = core[core.index("uint64_t THIMSY_DrmRotationBit"):]
+        fn = fn[:fn.index("\n}\n")]
+        sdl_bits = {int(r): 1 << int(b) for r, b in re.findall(r"case (\d+):\s*return 1u << (\d+);", fn)}
+        self.assertEqual(set(sdl_bits), {0, 90, 180, 270})
+        hook = (PLANE / "src" / "core" / "shadestate.c").read_text(encoding="utf-8")
+        body = hook[hook.index("int tp_plane_rotation_cw"):]
+        body = body[:body.index("\n}\n")]
+        rules = [(int(m), int(r)) for m, r in re.findall(r"if \(drm_rotation & (\d+)u\) return (\d+);", body)]
+
+        def hook_cw(bits: int) -> int:
+            for mask, r in rules:
+                if bits & mask:
+                    return r
+            return 0
+
+        for r, bit in sdl_bits.items():
+            self.assertEqual(hook_cw(bit), r, r)
+
+    def test_panel_rotation_sense_matches_the_hook(self):
+        core = new_file("sdl3", KMS + "SDL_kmsdrm_thimsy_core.c")
+        hook = (PLANE / "src" / "core" / "shadestate.c").read_text(encoding="utf-8")
+        self.assertIn("return (int)((360 - v) % 360);", core)
+        self.assertIn("return (int)((360 - v) % 360);", hook)
+
+    def test_connector_names_are_the_kernels(self):
+        core = new_file("sdl3", KMS + "SDL_kmsdrm_thimsy_core.c")
+        table = core[core.index("kConnectorTypes[] = {"):]
+        table = table[:table.index("};")]
+        names = re.findall(r'"([^"]+)"', table)
+        # drivers/gpu/drm/drm_connector.c, drm_connector_enum_list, in DRM_MODE_CONNECTOR_* order.
+        self.assertEqual(names, ["Unknown", "VGA", "DVI-I", "DVI-D", "DVI-A", "Composite", "SVIDEO", "LVDS",
+                                 "Component", "DIN", "DP", "HDMI-A", "HDMI-B", "TV", "eDP", "Virtual", "DSI",
+                                 "DPI", "Writeback", "SPI", "USB"])
+
+    def test_gles2_turns_viewport_scissor_and_readback(self):
+        for name in SERIES:
+            p = [f for f in series_files(name) if "gles2" in f.name][0]
+            text = p.read_text(encoding="utf-8")
+            for call in ("GLES2_ThimsyViewport(data);", "GLES2_ThimsyScissor(data);", "GLES2_ThimsyReadPixels(",
+                         "KMSDRM_Thimsy_RendererRotation(window);", "THIMSY_RotateProjection("):
+                self.assertIn(call, text, (name, call))
+
+
+class RecipeTest(unittest.TestCase):
+    def read(self, pkg: str, f: str) -> str:
+        return (LINUX / "package" / pkg / f).read_text(encoding="utf-8")
+
+    def test_build_options(self):
+        for pkg, var in (("thimsy-sdl2", "THIMSY_SDL2"), ("thimsy-sdl3", "THIMSY_SDL3")):
+            mk = self.read(pkg, pkg + ".mk")
+            for opt in ("-DSDL_KMSDRM=ON", "-DSDL_KMSDRM_SHARED=ON", "-DSDL_OPENGLES=ON", "-DSDL_OPENGL=OFF",
+                        "-DSDL_VULKAN=OFF", "-DSDL_X11=OFF", "-DSDL_WAYLAND=OFF"):
+                self.assertIn(opt, mk, (pkg, opt))
+            self.assertIn("-DSDL_THIMSY=1", mk, pkg)
+            self.assertIn("--no-as-needed -lthimsy-plane", mk, pkg)
+            self.assertIn("-Wl,-rpath,/usr/lib/thimsy", mk, pkg)
+            self.assertIn("-Wl,-rpath,/usr/lib32/thimsy", mk, pkg)
+            self.assertRegex(mk, r"%s_DEPENDENCIES = [^\n]*libthimsy-plane" % var)
+            self.assertIn("$(APPLY_PATCHES) $(@D) $(%s_PATCH_DIR)" % var, mk)
+            cfg = self.read(pkg, "Config.in")
+            self.assertIn("select BR2_PACKAGE_LIBTHIMSY_PLANE", cfg)
+            self.assertIn("depends on BR2_PACKAGE_LIBTHIMSY_PLANE_ARMHF", cfg)
+            top = (LINUX / "package" / "Config.in").read_text(encoding="utf-8")
+            self.assertIn('package/%s/Config.in"' % pkg, top)
+
+    def test_sdl2_implementations(self):
+        cfg = self.read("thimsy-sdl2", "Config.in")
+        self.assertRegex(cfg, r"default BR2_PACKAGE_THIMSY_SDL2_REAL")
+        self.assertRegex(cfg, r"config BR2_PACKAGE_THIMSY_SDL2_COMPAT\n(?:\t[^\n]*\n)*\tselect BR2_PACKAGE_THIMSY_SDL3")
+        mk = self.read("thimsy-sdl2", "thimsy-sdl2.mk")
+        self.assertIn("THIMSY_SDL2_DEPENDENCIES = host-pkgconf thimsy-sdl3", mk)
+
+    def test_preload_paths_match_the_session(self):
+        launch = (LINUX / "src" / "thimsy-session" / "src" / "modules" / "Launch.h").read_text(encoding="utf-8")
+        self.assertIn('kSdlLib = "/usr/lib/libSDL2-2.0.so.0"', launch)
+        self.assertIn('kSdlLib32 = "/usr/lib32/libSDL2-2.0.so.0"', launch)
+        mk = self.read("thimsy-sdl2", "thimsy-sdl2.mk")
+        self.assertIn("$(TARGET_DIR)/usr/lib32/", mk)
+        self.assertIn("libSDL2-2.0.so*", mk)
+        # CMake installs libSDL2-2.0.so.0 in the prefix's lib folder: /usr/lib on the target.
+        self.assertNotIn("CMAKE_INSTALL_LIBDIR", mk)
+
+    def test_hashes(self):
+        for pkg, tarballs in (("thimsy-sdl2", ("SDL2-2.32.10.tar.gz", "sdl2-compat-2.32.74.tar.gz")),
+                              ("thimsy-sdl3", ("SDL3-3.4.22.tar.gz",))):
+            h = self.read(pkg, pkg + ".hash")
+            for t in tarballs:
+                self.assertRegex(h, r"(?m)^sha256  [0-9a-f]{64}  %s$" % re.escape(t))
+
+
+class FragmentTest(unittest.TestCase):
+    def test_every_tier_and_no_buildroot_sdl2(self):
+        frag = LINUX / "configs" / "fragments" / "features" / "sdl.fragment"
+        lines = frag.read_text(encoding="utf-8").splitlines()
+        self.assertFalse(any(l.startswith("# tiers:") for l in lines))
+        for s in ("BR2_PACKAGE_THIMSY_SDL3=y", "BR2_PACKAGE_THIMSY_SDL2=y", "BR2_PACKAGE_THIMSY_SDL2_REAL=y"):
+            self.assertIn(s, lines)
+        for f in sorted((LINUX / "configs").rglob("*.fragment")) + sorted((LINUX / "configs").glob("*_defconfig")):
+            text = f.read_text(encoding="utf-8")
+            self.assertNotRegex(text, r"(?m)^BR2_PACKAGE_SDL2\w*=y", f.name)
+        for cfg in (LINUX / "package").glob("*/Config.in"):
+            self.assertNotIn("select BR2_PACKAGE_SDL2\n", cfg.read_text(encoding="utf-8"), cfg.parent.name)
+        for mk in (LINUX / "package").glob("*/*.mk"):
+            for line in mk.read_text(encoding="utf-8").splitlines():
+                if "_DEPENDENCIES" in line and "=" in line:
+                    self.assertNotIn(" sdl2 ", " " + line.split("=", 1)[1] + " ", mk.name)
+
+        tree = defconfig.Tree(LINUX)
+        ref = "configs/fragments/features/sdl.fragment"
+        seen = 0
+        for name, t in tree.targets.items():
+            if t.kind != "tier":
+                continue
+            seen += 1
+            self.assertIn(ref, tree.features_for(name), name)
+            merged = tree.build_merge(name)
+            self.assertEqual(merged.errors, [], name)
+            self.assertTrue(merged.is_y("BR2_PACKAGE_THIMSY_SDL2"), name)
+        self.assertGreater(seen, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

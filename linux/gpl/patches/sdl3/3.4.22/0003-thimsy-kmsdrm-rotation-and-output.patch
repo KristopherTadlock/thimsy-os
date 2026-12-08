@@ -1,0 +1,249 @@
+SPDX-License-Identifier: Zlib
+Thimsy-Provenance: written for Thimsy (catch-up step SDL-PATCH, 2026-12-08; docs/linux/overlay.md 2A.2, 2A.5, 3.3; docs/linux/global-shaders.md 3.4); uncompiled until builds resume (OA-36)
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH 3/5] kmsdrm: portrait panels, THIMSY_OUTPUT and the turned window's swap
+
+Report modes, the desktop mode and resize events at the picture's size
+(landscape on a portrait panel); keep only THIMSY_OUTPUT's connector when it
+names a connected one; create the window's surfaces by its Thimsy mode; swap
+a turned window Thimsy's way; register the audio gate listener at video init.
+
+---
+diff --git a/src/video/kmsdrm/SDL_kmsdrmvideo.h b/src/video/kmsdrm/SDL_kmsdrmvideo.h
+--- a/src/video/kmsdrm/SDL_kmsdrmvideo.h
++++ b/src/video/kmsdrm/SDL_kmsdrmvideo.h
+@@ -176,6 +176,10 @@
+     bool egl_surface_dirty;
+ 
+     bool fullscreen;
++
++#ifdef SDL_THIMSY
++    struct THIMSY_Window *thimsy; // Thimsy's rotation state (SDL_kmsdrm_thimsy.c)
++#endif
+ 
+     /* This dictates what approach we'll use for SwapBuffers. */
+     bool (*swap_window)(SDL_VideoDevice *_this, SDL_Window *window);
+diff --git a/src/video/kmsdrm/SDL_kmsdrmvideo.c b/src/video/kmsdrm/SDL_kmsdrmvideo.c
+--- a/src/video/kmsdrm/SDL_kmsdrmvideo.c
++++ b/src/video/kmsdrm/SDL_kmsdrmvideo.c
+@@ -47,6 +47,9 @@
+ #include "SDL_kmsdrmvideo.h"
+ #include "SDL_kmsdrmopengles.h"
+ #include "SDL_kmsdrmvulkan.h"
++#ifdef SDL_THIMSY
++#include "SDL_kmsdrm_thimsy.h"
++#endif
+ #include <dirent.h>
+ #include <errno.h>
+ #include <poll.h>
+@@ -1329,8 +1332,13 @@
+     modedata->mode_index = mode_index;
+ 
+     display.internal = dispdata;
++#ifdef SDL_THIMSY
++    // Thimsy: the picture's size, landscape on a portrait panel (overlay.md 3.3).
++    KMSDRM_Thimsy_ModeSize(&dispdata->mode, &display.desktop_mode.w, &display.desktop_mode.h);
++#else
+     display.desktop_mode.w = dispdata->mode.hdisplay;
+     display.desktop_mode.h = dispdata->mode.vdisplay;
++#endif
+     CalculateRefreshRate(&dispdata->mode, &display.desktop_mode.refresh_rate_numerator, &display.desktop_mode.refresh_rate_denominator);
+     display.desktop_mode.format = SDL_PIXELFORMAT_ARGB8888;
+     display.desktop_mode.internal = modedata;
+@@ -1441,6 +1449,9 @@
+     uint64_t async_pageflip = 0;
+     int i;
+     bool result = true;
++#ifdef SDL_THIMSY
++    uint32_t thimsy_output;
++#endif
+ 
+     // Open /dev/dri/cardNN (/dev/drmN if on OpenBSD version less than 6.9)
+     (void)SDL_snprintf(viddata->devpath, sizeof(viddata->devpath), "%s%d",
+@@ -1467,6 +1478,12 @@
+         result = SDL_SetError("drmModeGetResources(%d) failed", viddata->drm_fd);
+         goto cleanup;
+     }
++
++#ifdef SDL_THIMSY
++    /* Thimsy: only the output THIMSY_OUTPUT names, when it names a connected one (the session's
++       docked or panel output, also for a game the plane hook does not reach). */
++    thimsy_output = KMSDRM_Thimsy_OutputConnector(viddata->drm_fd, resources);
++#endif
+ 
+     /* Iterate on the available connectors. For every connected connector,
+        we create an SDL_Display and add it to the list of SDL Displays. */
+@@ -1476,7 +1493,11 @@
+             continue;
+         }
+ 
+-        if (conn->connection == DRM_MODE_CONNECTED && conn->count_modes) {
++        if (conn->connection == DRM_MODE_CONNECTED && conn->count_modes
++#ifdef SDL_THIMSY
++            && (thimsy_output == 0 || conn->connector_id == thimsy_output)
++#endif
++        ) {
+             /* If it's a connected connector with available videomodes, try to add
+                an SDL Display representing it. KMSDRM_AddDisplay() is purposely void,
+                so if it fails (no encoder for connector, no valid video mode for
+@@ -1606,6 +1627,11 @@
+     SDL_WindowData *windata = window->internal;
+     SDL_DisplayData *dispdata = SDL_GetDisplayDriverDataForWindow(window);
+     int ret;
++
++#ifdef SDL_THIMSY
++    // Thimsy: the rotating plane off and copy (i)'s scanout surface gone first.
++    KMSDRM_Thimsy_DestroySurfacesBegin(_this, window);
++#endif
+ 
+     /**********************************************/
+     // Wait for last issued pageflip to complete.
+@@ -1734,6 +1760,9 @@
+         KMSDRM_gbm_surface_destroy(windata->gs);
+         windata->gs = NULL;
+     }
++#ifdef SDL_THIMSY
++    KMSDRM_Thimsy_DestroySurfacesEnd(_this, window);
++#endif
+ }
+ 
+ static void KMSDRM_GetModeToSet(SDL_Window *window, drmModeModeInfo *out_mode)
+@@ -1770,7 +1799,15 @@
+        or SetWindowFullscreen, send a fake event for now since the actual
+        recreation is deferred */
+     KMSDRM_GetModeToSet(window, &mode);
++#ifdef SDL_THIMSY
++    {
++        int w, h;
++        KMSDRM_Thimsy_ModeSize(&mode, &w, &h);
++        SDL_SendWindowEvent(window, SDL_EVENT_WINDOW_RESIZED, w, h);
++    }
++#else
+     SDL_SendWindowEvent(window, SDL_EVENT_WINDOW_RESIZED, mode.hdisplay, mode.vdisplay);
++#endif
+ }
+ 
+ /* This determines the size of the fb, which comes from the GBM surface
+@@ -1843,7 +1880,12 @@
+          */
+         KMSDRM_GetModeToSet(window, &dispdata->mode);
+ 
++#ifdef SDL_THIMSY
++        // Thimsy: by the window's mode (renderer, plane or copy (i) on a portrait panel).
++        windata->gs = KMSDRM_Thimsy_CreateGbmSurface(_this, window, &dispdata->mode, surface_fmt, surface_flags);
++#else
+         windata->gs = KMSDRM_gbm_surface_create(viddata->gbm_dev, dispdata->mode.hdisplay, dispdata->mode.vdisplay, surface_fmt, surface_flags);
++#endif
+         if (!windata->gs && errno == ENOSYS) {
+             // Try again without the scanout flags, needed on NVIDIA drivers
+             windata->gs = KMSDRM_gbm_surface_create(viddata->gbm_dev, dispdata->mode.hdisplay, dispdata->mode.vdisplay, surface_fmt, 0);
+@@ -1858,11 +1900,18 @@
+            but we need an EGL surface NOW, or GL won't be able to render into any surface
+            and we won't see the first frame. */
+         SDL_EGL_SetRequiredVisualId(_this, surface_fmt);
++#ifdef SDL_THIMSY
++        windata->egl_surface = KMSDRM_Thimsy_CreateEGLSurface(_this, window);
++#else
+         windata->egl_surface = SDL_EGL_CreateSurface(_this, window, (NativeWindowType)windata->gs);
++#endif
+         if (windata->egl_surface == EGL_NO_SURFACE) {
+             SDL_LogWarn(SDL_LOG_CATEGORY_VIDEO, "KMSDRM: SDL_EGL_CreateSurface(GBM_FORMAT_%s) failed: %s", gbm_formats[i].name, SDL_GetError());
+             KMSDRM_gbm_surface_destroy(windata->gs);
+             windata->gs = NULL;
++#ifdef SDL_THIMSY
++            KMSDRM_Thimsy_DestroySurfacesEnd(_this, window);
++#endif
+             continue;  // try the next one.
+         }
+ 
+@@ -1883,7 +1932,15 @@
+ 
+         result = true;
+ 
++#ifdef SDL_THIMSY
++        {
++            int w, h;
++            KMSDRM_Thimsy_ModeSize(&dispdata->mode, &w, &h);
++            SDL_SendWindowEvent(window, SDL_EVENT_WINDOW_RESIZED, w, h);
++        }
++#else
+         SDL_SendWindowEvent(window, SDL_EVENT_WINDOW_RESIZED, dispdata->mode.hdisplay, dispdata->mode.vdisplay);
++#endif
+ 
+         break;
+     }
+@@ -1959,6 +2016,10 @@
+ 
+     viddata->video_init = true;
+ 
++#ifdef SDL_THIMSY
++    KMSDRM_Thimsy_VideoInit(_this);
++#endif
++
+     return result;
+ }
+ 
+@@ -1967,6 +2028,10 @@
+ void KMSDRM_VideoQuit(SDL_VideoDevice *_this)
+ {
+     SDL_VideoData *viddata = _this->internal;
++
++#ifdef SDL_THIMSY
++    KMSDRM_Thimsy_VideoQuit(_this);
++#endif
+ 
+     KMSDRM_DeinitDisplays(_this);
+ 
+@@ -2001,8 +2066,12 @@
+         }
+ 
+         SDL_zero(mode);
++#ifdef SDL_THIMSY
++        KMSDRM_Thimsy_ModeSize(&conn->modes[i], &mode.w, &mode.h);
++#else
+         mode.w = conn->modes[i].hdisplay;
+         mode.h = conn->modes[i].vdisplay;
++#endif
+         CalculateRefreshRate(&conn->modes[i], &mode.refresh_rate_numerator, &mode.refresh_rate_denominator);
+         mode.format = SDL_PIXELFORMAT_ARGB8888;
+         mode.internal = modedata;
+@@ -2110,6 +2179,10 @@
+             break;
+         }
+     }
++
++#ifdef SDL_THIMSY
++    KMSDRM_Thimsy_WindowGone(window);
++#endif
+ 
+     /*********************************************************************/
+     // Free the window internal. Bye bye, surface and buffer pointers!
+diff --git a/src/video/kmsdrm/SDL_kmsdrmopengles.c b/src/video/kmsdrm/SDL_kmsdrmopengles.c
+--- a/src/video/kmsdrm/SDL_kmsdrmopengles.c
++++ b/src/video/kmsdrm/SDL_kmsdrmopengles.c
+@@ -26,6 +26,9 @@
+ #include "SDL_kmsdrmvideo.h"
+ #include "SDL_kmsdrmopengles.h"
+ #include "SDL_kmsdrmdyn.h"
++#ifdef SDL_THIMSY
++#include "SDL_kmsdrm_thimsy.h"
++#endif
+ #include <errno.h>
+ 
+ #define VOID2U64(x) ((uint64_t)(size_t)(x))
+@@ -507,6 +510,15 @@
+ {
+     SDL_WindowData *windata = (SDL_WindowData *) window->internal;
+ 
++#ifdef SDL_THIMSY
++    /* Thimsy: a window turned for a portrait panel (renderer, plane or copy (i), overlay.md 3.3)
++       swaps its own way, with legacy flips or its own atomic commits: never the fenced atomic
++       path, whose in-fence would not cover copy (i)'s blit and whose source size is the window's. */
++    if (KMSDRM_Thimsy_OwnsSwap(window)) {
++        return KMSDRM_Thimsy_SwapWindow(_this, window) ? true : false;
++    }
++#endif
++
+     if (windata->swap_window == NULL) {
+         SDL_VideoData *viddata = _this->internal;
+         if (viddata->is_atomic) {

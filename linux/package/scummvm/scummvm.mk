@@ -16,8 +16,9 @@ SCUMMVM_SOURCE = scummvm-$(SCUMMVM_VERSION).tar.xz
 SCUMMVM_SITE = https://downloads.scummvm.org/frs/scummvm/$(SCUMMVM_VERSION)
 SCUMMVM_LICENSE = GPL-3.0+
 SCUMMVM_LICENSE_FILES = COPYING
-# SDL through sdl2-config / pkg-config, as for ppsspp (decision I43).
-SCUMMVM_DEPENDENCIES = host-pkgconf sdl2 libgles zlib libpng freetype
+# SDL through sdl2-config / pkg-config, as for ppsspp: Thimsy's SDL2 or
+# sdl2-compat (thimsy-sdl2's choice, decision I43, SDL-PATCH).
+SCUMMVM_DEPENDENCIES = host-pkgconf thimsy-sdl2 libgles zlib libpng freetype
 
 # ScummVM's configure is its own, not autoconf. The SDL back end with OpenGL
 # ES 2; option names as remembered (guess, checked at the first build).
