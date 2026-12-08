@@ -99,9 +99,14 @@ typedef struct {
 } glt_hang;
 
 void glt_hang_init(glt_hang* h);
-/* Adds a draw. When more than GLT_HANG_MAX_PENDING wait, the oldest is dropped unwatched: its
- * fence goes into *DROPPED (to delete) and 1 is returned; else 0. */
+/* Adds a draw; the queue may then hold one more than GLT_HANG_MAX_PENDING until glt_hang_trim.
+ * Returns 0. Only if the shell never trimmed and the queue is full is the oldest dropped first:
+ * its fence goes into *DROPPED (to delete) and 1 is returned. */
 int glt_hang_push(glt_hang* h, uint64_t fence, uint64_t draw, double now_ms, uint64_t* dropped);
+/* After the frame's poll (Android's order: add, poll, trim): while more than GLT_HANG_MAX_PENDING
+ * wait, the oldest is dropped unwatched. Returns 1 with its fence in *DROPPED (to delete; call
+ * again until 0), else 0. */
+int glt_hang_trim(glt_hang* h, uint64_t* dropped);
 /* The oldest pending draw, or NULL. */
 const glt_pending* glt_hang_oldest(const glt_hang* h);
 /* The oldest draw was seen finished at NOW_MS: it leaves the queue (delete its fence). */

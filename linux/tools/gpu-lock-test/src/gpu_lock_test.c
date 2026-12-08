@@ -5,7 +5,8 @@
  * graphics on purpose, to see what the Quick Menu over a game does when the game wedges the GPU,
  * and later to test the CPU Quick Menu (thimsy-rescue). Dev images only.
  *
- * GLES 3 through Thimsy's SDL2 on KMSDRM, so the plane hook attaches as it does to a game. One
+ * GLES 3 through Thimsy's SDL2 on KMSDRM, so the plane hook attaches as it does to a game; the
+ * context itself comes from EGL, so it can ask to be lost on a GPU reset (make_robust_context). One
  * thread draws (the GL thread, here also the event thread); a second thread prints the status
  * every second, so a stuck draw still shows how long it has been stuck.
  *
@@ -32,6 +33,8 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <EGL/egl.h>
+#include <EGL/eglext.h>
 #include <GLES3/gl3.h>
 #include <SDL.h>
 
@@ -45,6 +48,12 @@
 #endif
 #ifndef GL_LOSE_CONTEXT_ON_RESET
 #define GL_LOSE_CONTEXT_ON_RESET 0x8252
+#endif
+#ifndef EGL_CONTEXT_OPENGL_RESET_NOTIFICATION_STRATEGY_EXT
+#define EGL_CONTEXT_OPENGL_RESET_NOTIFICATION_STRATEGY_EXT 0x3138
+#endif
+#ifndef EGL_LOSE_CONTEXT_ON_RESET_EXT
+#define EGL_LOSE_CONTEXT_ON_RESET_EXT 0x31BF
 #endif
 
 typedef GLenum(GL_APIENTRYP reset_status_fn)(void);
@@ -100,7 +109,13 @@ static struct {
 } st;
 
 static SDL_Window* win;
-static SDL_GLContext ctx;
+static SDL_GLContext sdl_ctx;               /* SDL's own context: never asks for a reset strategy */
+static EGLDisplay egl_dpy = EGL_NO_DISPLAY; /* SDL's display, surface and config, read once */
+static EGLSurface egl_surf = EGL_NO_SURFACE;
+static EGLContext sdl_egl_ctx = EGL_NO_CONTEXT;
+static EGLConfig egl_cfg;
+static int egl_cfg_ok;
+static EGLContext robust_ctx = EGL_NO_CONTEXT; /* the lose-context-on-reset one, when made */
 static int W = 1, H = 1;
 static GLuint prog;
 static GLint u_steps = -1, u_stop = -1, u_seed = -1, u_tag = -1;
@@ -122,14 +137,17 @@ static double now_ms(void) {
     return (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1e6;
 }
 
+/* One line under stdout's lock, so the status thread's line never lands inside it. */
 __attribute__((format(printf, 1, 2))) static void logf_(const char* fmt, ...) {
     va_list ap;
+    flockfile(stdout);
     printf("gpu-lock-test: ");
     va_start(ap, fmt);
     vprintf(fmt, ap);
     va_end(ap);
     putchar('\n');
     fflush(stdout);
+    funlockfile(stdout);
 }
 
 /* Appends to BUF (LEN bytes, *USED written so far); stops quietly when it is full. */
@@ -244,25 +262,84 @@ static void drain_errors(void) {
     }
 }
 
-/* An ES 3 context that asks to be lost on a GPU reset when the driver offers it, else a plain
- * one. Returns 0, or -1. */
+/* 1 when NAME is a whole word of the space-separated LIST. */
+static int has_extension(const char* list, const char* name) {
+    size_t len = strlen(name);
+    const char* p = list;
+    while (p && (p = strstr(p, name)) != NULL) {
+        if ((p == list || p[-1] == ' ') && (p[len] == ' ' || p[len] == 0)) return 1;
+        p += len;
+    }
+    return 0;
+}
+
+/* SDL2's EGL code (which KMSDRM uses) sends only EGL_CONTEXT_FLAGS_KHR to eglCreateContext, never
+ * a reset strategy, so SDL_GL_CONTEXT_RESET_NOTIFICATION does nothing here. As Android's tool does,
+ * this asks EGL itself for an ES 3 context lost on a GPU reset (EGL_EXT_create_context_robustness,
+ * the strategy only, no robust access), on SDL's config, and makes it current on SDL's surface;
+ * SDL_GL_SwapWindow still swaps that surface. Returns 1 when it is current, else 0 (logged). */
+static int make_robust_context(void) {
+    static const EGLint attrs[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_CONTEXT_OPENGL_RESET_NOTIFICATION_STRATEGY_EXT,
+                                   EGL_LOSE_CONTEXT_ON_RESET_EXT, EGL_NONE};
+    if (egl_dpy == EGL_NO_DISPLAY || egl_surf == EGL_NO_SURFACE || !egl_cfg_ok) {
+        logf_("no EGL display, surface or config from SDL: no reset notification");
+        return 0;
+    }
+    if (!has_extension(eglQueryString(egl_dpy, EGL_EXTENSIONS), "EGL_EXT_create_context_robustness")) {
+        logf_("the driver offers no EGL_EXT_create_context_robustness: no reset notification (PARITY.md)");
+        return 0;
+    }
+    eglBindAPI(EGL_OPENGL_ES_API);
+    robust_ctx = eglCreateContext(egl_dpy, egl_cfg, EGL_NO_CONTEXT, attrs);
+    if (robust_ctx == EGL_NO_CONTEXT) {
+        logf_("no robust context (EGL error 0x%x); using a plain one", (unsigned)eglGetError());
+        return 0;
+    }
+    if (!eglMakeCurrent(egl_dpy, egl_surf, egl_surf, robust_ctx)) {
+        logf_("the robust context cannot be made current (EGL error 0x%x); using a plain one",
+              (unsigned)eglGetError());
+        eglDestroyContext(egl_dpy, robust_ctx);
+        robust_ctx = EGL_NO_CONTEXT;
+        return 0;
+    }
+    return 1;
+}
+
+/* SDL's context (made once: it owns the window's EGL surface), then the lose-context-on-reset
+ * context over it when the driver offers one, else SDL's own. Returns 0, or -1. */
 static int make_context(void) {
     GLint strategy = 0;
     int n;
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_ROBUST_ACCESS_FLAG);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_RESET_NOTIFICATION, SDL_GL_CONTEXT_RESET_LOSE_CONTEXT);
-    ctx = SDL_GL_CreateContext(win);
-    if (!ctx) {
-        logf_("no robust context (%s); using a plain one", SDL_GetError());
-        SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, 0);
-        SDL_GL_SetAttribute(SDL_GL_CONTEXT_RESET_NOTIFICATION, SDL_GL_CONTEXT_RESET_NO_NOTIFICATION);
-        ctx = SDL_GL_CreateContext(win);
+    if (!sdl_ctx) {
+        EGLint id = 0, count = 0;
+        EGLConfig cfg;
+        sdl_ctx = SDL_GL_CreateContext(win);
+        if (!sdl_ctx) {
+            logf_("SDL_GL_CreateContext: %s", SDL_GetError());
+            return -1;
+        }
+        SDL_GL_SetSwapInterval(1);
+        /* SDL_GL_CreateContext left its context current: read what it made */
+        egl_dpy = eglGetCurrentDisplay();
+        egl_surf = eglGetCurrentSurface(EGL_DRAW);
+        sdl_egl_ctx = eglGetCurrentContext();
+        egl_cfg_ok = 0;
+        if (egl_dpy != EGL_NO_DISPLAY && sdl_egl_ctx != EGL_NO_CONTEXT &&
+            eglQueryContext(egl_dpy, sdl_egl_ctx, EGL_CONFIG_ID, &id)) {
+            const EGLint want[] = {EGL_CONFIG_ID, id, EGL_NONE};
+            if (eglChooseConfig(egl_dpy, want, &cfg, 1, &count) && count == 1) {
+                egl_cfg = cfg;
+                egl_cfg_ok = 1;
+            }
+        }
     }
-    if (!ctx) {
-        logf_("SDL_GL_CreateContext: %s", SDL_GetError());
+    /* SDL's bookkeeping still says its context is current, so SDL_GL_MakeCurrent would do nothing
+     * after a renewal: EGL makes it current again itself. */
+    if (!make_robust_context() && egl_dpy != EGL_NO_DISPLAY && sdl_egl_ctx != EGL_NO_CONTEXT &&
+        eglGetCurrentContext() != sdl_egl_ctx && !eglMakeCurrent(egl_dpy, egl_surf, egl_surf, sdl_egl_ctx)) {
+        logf_("SDL's context cannot be made current again (EGL error 0x%x)", (unsigned)eglGetError());
         return -1;
     }
-    SDL_GL_SetSwapInterval(1);
     SDL_GL_GetDrawableSize(win, &W, &H);
     if (W < 1) W = 1;
     if (H < 1) H = 1;
@@ -308,11 +385,21 @@ static void context_lost(const char* why) {
     logf_("context loss: %s (losses: %d); making a new context", why, losses);
 }
 
-/* A lost context answers every call at once with an error: make a new one and go on. */
+/* A lost context answers every call at once with an error: make a new one and go on. The
+ * lose-context-on-reset context is destroyed and made again; SDL's own (it holds the surface) only
+ * when it was the one drawing. Destroying a dead context may fail: that is logged. */
 static void renew_context(void) {
-    SDL_GL_MakeCurrent(win, NULL);
-    SDL_GL_DeleteContext(ctx);
-    ctx = NULL;
+    if (robust_ctx != EGL_NO_CONTEXT) {
+        eglMakeCurrent(egl_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+        if (!eglDestroyContext(egl_dpy, robust_ctx)) {
+            logf_("eglDestroyContext failed (EGL error 0x%x)", (unsigned)eglGetError());
+        }
+        robust_ctx = EGL_NO_CONTEXT;
+    } else {
+        SDL_GL_MakeCurrent(win, NULL);
+        SDL_GL_DeleteContext(sdl_ctx);
+        sdl_ctx = NULL;
+    }
     if (make_context() != 0) {
         logf_("no new context: stopping");
         exit(1);
@@ -458,11 +545,9 @@ static void watch_hang_draw(double now) {
     GLsync fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
     const glt_pending* oldest;
     char line[256];
-    if (fence) {
-        uint64_t dropped = 0;
-        if (glt_hang_push(&hang, (uint64_t)(uintptr_t)fence, frames_now(), now, &dropped)) {
-            glDeleteSync((GLsync)(uintptr_t)dropped);
-        }
+    uint64_t dropped = 0;
+    if (fence && glt_hang_push(&hang, (uint64_t)(uintptr_t)fence, frames_now(), now, &dropped)) {
+        glDeleteSync((GLsync)(uintptr_t)dropped);
     }
     while ((oldest = glt_hang_oldest(&hang)) != NULL) {
         GLenum r = glClientWaitSync((GLsync)(uintptr_t)oldest->fence, 0, 0);
@@ -470,6 +555,8 @@ static void watch_hang_draw(double now) {
         glDeleteSync((GLsync)(uintptr_t)oldest->fence);
         glt_hang_finished(&hang, now_ms());
     }
+    /* Android's order: the poll first, so a draw that finished is logged, then the trim */
+    while (glt_hang_trim(&hang, &dropped)) glDeleteSync((GLsync)(uintptr_t)dropped);
     if (glt_hang_stuck(&hang, now, line, sizeof(line))) logf_("%s", line);
     oldest = glt_hang_oldest(&hang);
     pthread_mutex_lock(&st_lock);

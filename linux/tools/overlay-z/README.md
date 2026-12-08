@@ -8,7 +8,7 @@ OA-36).*
 
 | Program | What |
 |---|---|
-| `ovz-game` | The KMS test game: legacy flips or atomic commits, vsync on or off, CPU or GLES drawing; counts flip events, missed vblanks, EBUSY and foreign events. `--inject-menu MS` adds the menu plane the way the plane hook will (Z2, Z8); `--input` and `--flash` time key presses to the flip (S2, S6); `--save` and `--baseline` compare two runs |
+| `ovz-game` | The KMS test game: legacy flips or atomic commits, vsync on or off, CPU or GLES drawing; counts flip events, missed vblanks, EBUSY and foreign events. `--inject-menu MS` adds the menu plane the way the plane hook will (Z2, Z8): in the game's flips, and alone after 2 silent frame periods while `--freeze-for` holds the game; `--input` and `--flash` time key presses to the flip (S2, S6); `--save` and `--baseline` compare two runs |
 | `ovz-plane` | `dump`: planes, connectors and CRTCs (Z0). `commit`: one atomic two-plane commit, premultiplied or straight alpha, linear, AFBC or a dumb buffer drawn by EGL on the render node, watched in the kernel log (Z1) |
 | `ovz-sdl` | An SDL2 test card through `SDL_Renderer` or raw GLES (Z3, Z5, Z7) |
 | `ovz-sample` | BusyBox sh samplers: GPU engine time, devfreq and current (Z6); memory (S7); mapped libraries (Z4, Z7); the launch path (S5); ALSA streams (Z11, S8); kernel log patterns (Z5, Z9, Z12) |

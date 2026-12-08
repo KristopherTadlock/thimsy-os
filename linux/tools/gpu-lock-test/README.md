@@ -9,6 +9,15 @@ that tool's README. Dev images only (`linux/package/thimsy-devtools`). *Written,
 
 GLES 3 through Thimsy's SDL2 on KMSDRM, so the plane hook attaches as it does to a game.
 
+The context is the Android tool's: ES 3, lost on a GPU reset (`EGL_LOSE_CONTEXT_ON_RESET_EXT`).
+SDL2's EGL code never passes a reset strategy to `eglCreateContext`, so the program makes this
+context through EGL itself, on SDL's display, config and surface, and makes it current there;
+`SDL_GL_SwapWindow` still swaps SDL's surface. A lost context is destroyed and made again. If the
+driver lacks `EGL_EXT_create_context_robustness`, the program logs `no reset notification` and draws
+on SDL's plain context, so it cannot see a reset on that driver: `hang` and `stall` go on, and
+`probe` stops only on a short draw (`docs/linux/PARITY.md` section 3). The context line in the log
+says which one it got.
+
 ## Modes
 
 | Mode | What it does |
@@ -42,7 +51,7 @@ Close it from the Quick Menu (Close Game, `close now`), or kill it from the shel
 
 ```sh
 nice -n 19 make -C linux/tools/gpu-lock-test -j1 check   # the core's tests (no SDL or GL)
-make -C linux/tools/gpu-lock-test                         # the program (SDL2, GLES 3)
+make -C linux/tools/gpu-lock-test                         # the program (SDL2, EGL, GLES 3)
 ```
 
 `src/glt_core.[ch]` is the pure core (modes, hog's tuning, probe's verdicts, the hang watch, the tag,

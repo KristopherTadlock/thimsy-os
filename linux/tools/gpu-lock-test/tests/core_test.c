@@ -150,8 +150,23 @@ static void test_hang(void) {
     for (i = 0; i < GLT_HANG_MAX_PENDING; i++) {
         CHECK(!glt_hang_push(&h, 200 + (uint64_t)i, 10 + (uint64_t)i, 100.0 + i, &dropped), "push %d", i);
     }
-    CHECK(glt_hang_push(&h, 999, 99, 500.0, &dropped) && dropped == 200, "past the limit the oldest is dropped");
-    CHECK(h.count == GLT_HANG_MAX_PENDING && glt_hang_oldest(&h)->fence == 201, "the queue keeps the newest");
+    CHECK(!glt_hang_trim(&h, &dropped), "at the limit nothing is trimmed");
+    CHECK(!glt_hang_push(&h, 999, 99, 500.0, &dropped), "the push past the limit keeps every draw for the poll");
+    CHECK(h.count == GLT_HANG_MAX_PENDING + 1 && glt_hang_oldest(&h)->fence == 200, "the oldest waits for the poll");
+    /* Android's order: the poll sees the oldest finished before the trim, so its record is kept */
+    glt_hang_finished(&h, 112.5);
+    CHECK(h.finished_draw == 10 && h.last_done_ms == 12.5, "the oldest seen finished before the trim");
+    CHECK(!glt_hang_trim(&h, &dropped) && h.count == GLT_HANG_MAX_PENDING, "the poll brought it back to the limit");
+    CHECK(!glt_hang_push(&h, 1000, 100, 501.0, &dropped), "one more past the limit");
+    dropped = 0;
+    CHECK(glt_hang_trim(&h, &dropped) && dropped == 201, "a draw still pending after the poll is trimmed");
+    CHECK(!glt_hang_trim(&h, &dropped), "trimmed once");
+    CHECK(h.count == GLT_HANG_MAX_PENDING && glt_hang_oldest(&h)->fence == 202, "the queue keeps the newest");
+    /* a shell that never trims: a push into the full queue drops the oldest itself */
+    CHECK(!glt_hang_push(&h, 1001, 101, 502.0, &dropped), "fills the spare slot");
+    dropped = 0;
+    CHECK(glt_hang_push(&h, 1002, 102, 503.0, &dropped) && dropped == 202, "a full queue drops the oldest");
+    CHECK(h.count == GLT_HANG_MAX_PENDING + 1 && glt_hang_oldest(&h)->fence == 203, "never past the capacity");
 }
 
 int main(void) {

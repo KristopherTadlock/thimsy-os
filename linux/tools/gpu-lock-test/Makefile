@@ -3,7 +3,7 @@
 #
 # The Linux GPU Lock Test (docs/linux/overlay.md 8.1, check Z12), C11.
 #
-#   make            gpu-lock-test (needs SDL2 with KMSDRM and GLES 3 headers and libraries)
+#   make            gpu-lock-test (needs SDL2 with KMSDRM, EGL and GLES 3 headers and libraries)
 #   make check      the core's tests with AddressSanitizer and UBSan (no SDL or GL needed)
 #   make install    DESTDIR=... PREFIX=/usr: the program into $(PREFIX)/bin
 #   make clean
@@ -26,8 +26,8 @@ STD := -std=c11
 WARN := -Wall -Wextra -Werror -Wshadow
 REL_FLAGS := -O2 -g
 ASAN_FLAGS := -O0 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined
-GL_CFLAGS = $(shell $(PKG_CONFIG) --cflags sdl2 glesv2) -DEGL_NO_X11 -DMESA_EGL_NO_X11_HEADERS
-GL_LIBS = $(shell $(PKG_CONFIG) --libs sdl2 glesv2) -lpthread -lm
+GL_CFLAGS = $(shell $(PKG_CONFIG) --cflags sdl2 egl glesv2) -DEGL_NO_X11 -DMESA_EGL_NO_X11_HEADERS
+GL_LIBS = $(shell $(PKG_CONFIG) --libs sdl2 egl glesv2) -lpthread -lm
 
 .PHONY: all check clean install guard
 .SUFFIXES:

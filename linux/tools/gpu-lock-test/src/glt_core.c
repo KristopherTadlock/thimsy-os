@@ -119,19 +119,29 @@ void glt_hang_init(glt_hang* h) {
 
 #define CAP (GLT_HANG_MAX_PENDING + 1)
 
+/* Drops the oldest draw: its fence goes into *DROPPED. */
+static void drop_oldest(glt_hang* h, uint64_t* dropped) {
+    if (dropped) *dropped = h->q[h->head].fence;
+    h->head = (h->head + 1) % CAP;
+    h->count--;
+}
+
 int glt_hang_push(glt_hang* h, uint64_t fence, uint64_t draw, double now_ms, uint64_t* dropped) {
-    glt_pending* e = &h->q[(h->head + h->count) % CAP];
+    glt_pending* e;
+    int full = h->count >= CAP; /* only when the shell skipped glt_hang_trim */
+    if (full) drop_oldest(h, dropped);
+    e = &h->q[(h->head + h->count) % CAP];
     e->fence = fence;
     e->draw = draw;
     e->submit_ms = now_ms;
     h->count++;
-    if (h->count > GLT_HANG_MAX_PENDING) {
-        if (dropped) *dropped = h->q[h->head].fence;
-        h->head = (h->head + 1) % CAP;
-        h->count--;
-        return 1;
-    }
-    return 0;
+    return full;
+}
+
+int glt_hang_trim(glt_hang* h, uint64_t* dropped) {
+    if (h->count <= GLT_HANG_MAX_PENDING) return 0;
+    drop_oldest(h, dropped);
+    return 1;
 }
 
 const glt_pending* glt_hang_oldest(const glt_hang* h) {

@@ -101,6 +101,7 @@ static int64_t menu_zpos = -1;
 /* menu_errors and menu_ebusy: the set-plane thread's and the take-down around a mode set; a
  * converted flip that fails counts as the game's flip (ebusy, errors) and in convert_failures. */
 static uint64_t menu_commits, menu_errors, menu_ebusy, convert_failures;
+static uint64_t menu_solo_commits; /* the hook thread's stand-in: the menu alone, the game silent */
 static pthread_mutex_t menu_lock = PTHREAD_MUTEX_INITIALIZER;
 static double start_ms;
 
@@ -458,6 +459,53 @@ static int flip(game_buf* b) {
     }
 }
 
+/* The hook's own thread when the game has not flipped for 2 frame periods (overlay.md 2A.4): the
+ * menu plane alone, by a blocking commit with no event. It shows, redraws at --menu-hz and hides
+ * the menu as the game's converted flips would. Called only while no game flip is in flight. */
+static void menu_solo(double now) {
+    drmModeAtomicReq* req;
+    ovz_plane_state ms;
+    int want = menu_wanted(now), idx = -1, rc;
+    if (opt.inject_ms <= 0 || opt.inject_setplane) return;
+    if (!want && !plane_shown) return;
+    if (ovz_kms_enable_atomic(&K) != 0) {
+        fprintf(stderr, "ovz-game: the driver refuses the atomic cap: no injected menu\n");
+        opt.inject_ms = 0;
+        return;
+    }
+    if (want) {
+        idx = menu_next(now);
+        if (idx < 0) return;
+        if (plane_shown && idx == menu_on) return; /* no new picture due */
+    }
+    req = drmModeAtomicAlloc();
+    if (!req) return;
+    menu_state(&ms, idx);
+    if (ovz_atomic_plane(req, K.fd, &menu_props, &ms, K.crtc_id) != 0) {
+        /* a half-built request is never committed */
+        drmModeAtomicFree(req);
+        fprintf(stderr, "ovz-game: plane %u lacks a property the menu needs: no injected menu\n", opt.menu_plane);
+        opt.inject_ms = 0;
+        return;
+    }
+    rc = drmModeAtomicCommit(K.fd, req, 0, NULL);
+    drmModeAtomicFree(req);
+    if (rc == 0) {
+        /* blocking: the plane shows IDX (or nothing) now, so the buffer it showed before is free */
+        menu_commits++;
+        menu_solo_commits++;
+        pthread_mutex_lock(&menu_lock);
+        menu_on = idx;
+        menu_pending = -1;
+        pthread_mutex_unlock(&menu_lock);
+        plane_shown = want;
+    } else if (errno == EBUSY) {
+        menu_ebusy++;
+    } else {
+        menu_errors++;
+    }
+}
+
 /* Z2's "a mode set while shown": the hook takes the plane down around the game's mode set. */
 static void modeset(game_buf* b) {
     int rc;
@@ -484,9 +532,20 @@ static void modeset(game_buf* b) {
     if (opt.atomic) {
         drmModeAtomicReq* req = drmModeAtomicAlloc();
         uint32_t blob = 0;
+        ovz_plane_state ps;
+        /* The primary's whole state, as drmModeSetCrtc sets it: under ovz-run the home's buffers
+         * went with it, so the kernel left the primary with no CRTC and no rectangles, and FB_ID
+         * alone would be refused (EINVAL). Later flips change only FB_ID. */
+        memset(&ps, 0, sizeof(ps));
+        ps.plane_id = primary_id;
+        ps.fb_id = b->fb_id;
+        ps.w = ps.src_w = K.mode.hdisplay;
+        ps.h = ps.src_h = K.mode.vdisplay;
+        ps.zpos = -1;
+        ps.blend = -1;
         rc = -1;
         if (req && ovz_atomic_modeset(req, &K, &K.mode, &blob) == 0 &&
-            drmModeAtomicAddProperty(req, primary_id, primary_props.fb_id, b->fb_id) >= 0) {
+            ovz_atomic_plane(req, K.fd, &primary_props, &ps, K.crtc_id) == 0) {
             rc = drmModeAtomicCommit(K.fd, req, DRM_MODE_ATOMIC_ALLOW_MODESET, NULL);
         }
         if (req) drmModeAtomicFree(req);
@@ -727,7 +786,12 @@ static void summarise(void) {
     if (opt.modeset_every > 0) {
         printf("mode sets: %llu, %llu failed\n", (unsigned long long)modesets, (unsigned long long)modeset_errors);
     }
-    if (opt.freeze_for > 0) printf("the first flip after the freeze: %s\n", after_freeze);
+    if (opt.freeze_for > 0) {
+        printf("the first flip after the freeze: %s\n", after_freeze);
+        if (opt.inject_ms > 0 && !opt.inject_setplane) {
+            printf("menu commits alone while the game was silent: %llu\n", (unsigned long long)menu_solo_commits);
+        }
+    }
     if (opt.flash) {
         printf("key to flip event of the white frame: %.0f presses, median %.2f ms\n", s.latency_count,
                s.latency_median_ms);
@@ -837,12 +901,21 @@ int main(int argc, char** argv) {
             last_print = now;
         }
         if (freeze_at >= 0 && !frozen_done && now >= freeze_at) {
-            /* Z8: the game stops flipping and sleeps in user space; the menu must still animate. */
-            double until;
+            /* Z8: the game stops flipping and sleeps in user space; the menu must still animate.
+             * With the atomic stand-in, after 2 silent frame periods the menu is committed alone
+             * (the hook's thread), so the first flip after the freeze follows solo commits. */
+            double until, silent_from;
+            int solo = opt.inject_ms > 0 && !opt.inject_setplane;
             wait_idle();
-            printf("freeze: no flips for %.1f s\n", opt.freeze_for);
-            until = ovz_now_ms() + opt.freeze_for * 1000.0;
-            while (!g_stop && ovz_now_ms() < until) usleep(20000);
+            printf("freeze: no flips for %.1f s%s\n", opt.freeze_for,
+                   solo ? "; the menu is committed alone after 2 frame periods" : "");
+            silent_from = ovz_now_ms();
+            until = silent_from + opt.freeze_for * 1000.0;
+            while (!g_stop && ovz_now_ms() < until) {
+                double t = ovz_now_ms();
+                if (solo && t - silent_from >= 2.0 * period_ms) menu_solo(t);
+                usleep(solo ? 5000 : 20000);
+            }
             frozen_done = 1;
             after_freeze_pending = 1;
             ovz_flips_break(&flips);

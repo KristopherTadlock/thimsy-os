@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""The dev-image test programs (TOOLS-OVZ, DECISIONS.md CU-TOOLS-OVZ-1 to CU-TOOLS-OVZ-6).
+"""The dev-image test programs (TOOLS-OVZ, DECISIONS.md CU-TOOLS-OVZ-1 to CU-TOOLS-OVZ-7).
 
 - package/thimsy-devtools is built into dev tiers only (features/devtools.fragment, "# tiers: dev");
 - the overlay test programs' check table (tools/overlay-z/src/ovz_core.c) has one row per check of
@@ -173,6 +173,65 @@ class AndroidParityTest(unittest.TestCase):
         core = (GLT / "src" / "glt_core.c").read_text(encoding="utf-8")
         linux_modes = re.findall(r'"([a-z-]+)"', core[core.index("kNames"):core.index("};", core.index("kNames"))])
         self.assertEqual(android_modes, linux_modes[1:], "the same modes, keys 1 to 5 in the same order")
+
+    def test_lose_context_on_reset(self):
+        """CU-TOOLS-OVZ-7: SDL2's EGL code never passes a reset strategy, so the tool asks EGL itself,
+        with the Android tool's attributes (the strategy only, no robust access)."""
+        src = (GLT / "src" / "gpu_lock_test.c").read_text(encoding="utf-8")
+        code = re.sub(r"/\*.*?\*/", "", src, flags=re.S)
+        self.assertNotIn("SDL_GL_CONTEXT_RESET_NOTIFICATION", code, "SDL2 on EGL ignores it")
+        self.assertNotIn("SDL_GL_CONTEXT_ROBUST_ACCESS_FLAG", code)
+        self.assertIn('"EGL_EXT_create_context_robustness"', code)
+        attrs = code[code.index("static const EGLint attrs[]"):]
+        attrs = attrs[:attrs.index("};")]
+        self.assertIn("EGL_CONTEXT_OPENGL_RESET_NOTIFICATION_STRATEGY_EXT", attrs)
+        self.assertIn("EGL_LOSE_CONTEXT_ON_RESET_EXT", attrs)
+        self.assertNotIn("ROBUST_ACCESS", attrs, "Android asks for the strategy only")
+        self.assertIn("eglCreateContext(egl_dpy, egl_cfg, EGL_NO_CONTEXT, attrs)", code)
+        self.assertIn("eglDestroyContext(egl_dpy, robust_ctx)", code, "a lost context is made again")
+        mk = (GLT / "Makefile").read_text(encoding="utf-8")
+        self.assertRegex(mk, r"--cflags sdl2 egl glesv2")
+        self.assertRegex(mk, r"--libs sdl2 egl glesv2")
+        if ANDROID_GLT.is_file():
+            java = ANDROID_GLT.read_text(encoding="utf-8")
+            self.assertIn("EGL_LOSE_CONTEXT_ON_RESET_EXT = 0x31BF", java)
+            self.assertIn("EGL_CONTEXT_OPENGL_RESET_NOTIFICATION_STRATEGY_EXT = 0x3138", java)
+
+    def test_hang_trims_after_the_poll(self):
+        """Android adds the fence, polls, then trims to HANG_MAX_PENDING (GpuRenderer.watchHangDraw)."""
+        src = (GLT / "src" / "gpu_lock_test.c").read_text(encoding="utf-8")
+        body = src[src.index("static void watch_hang_draw("):]
+        body = body[:body.index("\n}\n")]
+        push, poll, trim = body.index("glt_hang_push("), body.index("glt_hang_finished("), body.index("glt_hang_trim(")
+        self.assertLess(push, poll)
+        self.assertLess(poll, trim)
+
+
+class OvzGameTest(unittest.TestCase):
+    """ovz-game's KMS paths that only a device would show wrong."""
+
+    def setUp(self):
+        self.src = (OVZ / "src" / "ovz_game.c").read_text(encoding="utf-8")
+
+    def body(self, signature: str) -> str:
+        b = self.src[self.src.index(signature):]
+        return b[:b.index("\n}\n")]
+
+    def test_atomic_modeset_sets_the_whole_primary(self):
+        b = self.body("static void modeset(game_buf* b)")
+        atomic = b[b.index("if (opt.atomic) {"):b.index("} else {", b.index("if (opt.atomic) {"))]
+        self.assertIn("ovz_atomic_plane(req, K.fd, &primary_props, &ps, K.crtc_id)", atomic,
+                      "CRTC_ID and the rectangles with FB_ID: the home's planes were disabled")
+        self.assertNotIn("primary_props.fb_id", atomic)
+
+    def test_freeze_commits_the_menu_alone(self):
+        main = self.body("int main(int argc, char** argv)")
+        freeze = main[main.index("if (freeze_at >= 0"):main.index("continue;", main.index("if (freeze_at >= 0"))]
+        self.assertIn("menu_solo(", freeze, "Z8: the menu animates while the game is silent")
+        self.assertIn("2.0 * period_ms", freeze, "after 2 silent frame periods, as the hook")
+        solo = self.body("static void menu_solo(double now)")
+        self.assertIn("drmModeAtomicCommit(K.fd, req, 0, NULL)", solo, "blocking, no event")
+        self.assertIn("menu_ebusy++", solo)
 
 
 class BuildFilesTest(unittest.TestCase):
