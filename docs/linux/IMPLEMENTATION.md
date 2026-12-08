@@ -558,7 +558,7 @@ Everything but a runtime key is read once, when the object is made: what the ima
 | `ro.thimsy.device.touch` | `touch.present` is true | `1` | (the existing `touch` block) |
 | `ro.thimsy.device.accelerometer` | `sensors.accel` is present | `1` | IIO-ACCEL |
 | `ro.thimsy.device.slide` | the `slide` block is present | `1` | PADD-ACTIONS |
-| `ro.thimsy.device.panels` | `panels.count` | the count | DISPLAY-2, DUAL-PANEL |
+| `ro.thimsy.device.panels` | `panels.count` | the count | DISPLAY-2, DUAL-PANEL (DISPLAY-2 added `panels.pwm_floor`, which Nano reads from device.json itself, CU-DISPLAY-2-6) |
 
 A derived key is written only when the block yields it; a block that is absent writes nothing, which reads as false.
 
@@ -593,7 +593,7 @@ A derived key is written only when the block yields it; a block that is absent w
 | `LedFollow` | device flag `ro.thimsy.device.leds` and marker `led-follow` | RGB-FOLLOW: the plane hook's sampling |
 | `Accelerometer` | device flag `ro.thimsy.device.accelerometer` | IIO-ACCEL: device.json's `sensors.accel` |
 | `SlideSwitch` | device flag `ro.thimsy.device.slide` and marker `pad-actions` | PADD-ACTIONS: device.json's `slide` block, padd acts on it |
-| `DisplayColour` | runtime key `sys.thimsy.display.colour` | DISPLAY-2: the CRTC has the colour properties |
+| `DisplayColour` | runtime key `sys.thimsy.display.colour` | DISPLAY-2: Nano's display publishes it after each splash and take-back, `1` while the CRTC it shows on has a CTM (CU-DISPLAY-2-2) |
 | `MonitorModes` | marker `monitor-modes` | MONITOR-MODES |
 | `MirrorMode` | runtime key `sys.thimsy.display.mirror` | MIRROR: a mirror path on this device |
 | `NetworkShares` | marker `network-shares` | SHARES: SMB and NFS mounts |
@@ -610,7 +610,7 @@ A derived key is written only when the block yields it; a block that is absent w
 | `LockSounds` | marker `lock-sounds` | SESSION-POWER, after the Cube check |
 | `MultiVolume` | marker `multi-volume` | AUDIO-BT: a volume per output |
 | `Bfi` | marker `bfi` | BFI: the plane hook's black frames |
-| `RefreshLock` | marker `refresh-lock` | no package yet |
+| `RefreshLock` | marker `refresh-lock` | PLANE-DISPLAY installs it with the hook's half; Nano's half is DISPLAY-2's (CU-DISPLAY-2-9) |
 | `UsbDebugging` | marker `usb-debugging` | MTP-B: the adbd package |
 | `UsbRoleSwitch` | runtime key `sys.thimsy.usb.role_switch` | MTP-B: the controller's role switch |
 | `TouchViz` | device flag `ro.thimsy.device.touch` and marker `touch-viz` | TOUCH-VIZ, where device.json's `touch.present` is true |
