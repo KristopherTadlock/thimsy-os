@@ -20,12 +20,15 @@
 
 #include "FakeOverlayLayer.h"
 
-#include <EGL/egl.h>
-
 #include <mutex>
 #include <string>
 
 #include "HostControl.h"
+
+// eglSwapBuffers by its ABI (EGLBoolean is unsigned int, EGLDisplay and EGLSurface are pointers), as
+// the GL stub defines it (nano/test/host/glstub/README.md): no EGL header is needed, so the fake also
+// builds in check-headless-0, where those headers are not assumed (fake_overlaylayer_test).
+extern "C" unsigned int eglSwapBuffers(void* dpy, void* surface);
 
 namespace nanohost {
 
@@ -42,6 +45,15 @@ void overlayEvent(const char* op, bool applied, const std::string& more = std::s
     if (!more.empty()) fields += "," + more;
     event("overlay", fields);
 }
+
+// show() and hide() under gMu, shared with setCrop.
+void showLocked() {
+    const bool stale = gBook.created() && !gBook.shown() && gBook.framesSinceHide() == 0;
+    const bool applied = gBook.show();
+    overlayEvent("show", applied, std::string("\"stale\":") + boolText(applied && stale));
+}
+
+void hideLocked() { overlayEvent("hide", gBook.hide()); }
 
 }  // namespace
 
@@ -97,14 +109,26 @@ bool ready() {
 
 void show() {
     std::lock_guard<std::mutex> lock(gMu);
-    const bool stale = gBook.created() && !gBook.shown() && gBook.framesSinceHide() == 0;
-    const bool applied = gBook.show();
-    nanohost::overlayEvent("show", applied, std::string("\"stale\":") + nanohost::boolText(applied && stale));
+    nanohost::showLocked();
 }
 
 void hide(void* const* /*also*/, size_t /*alsoCount*/) {
     std::lock_guard<std::mutex> lock(gMu);
-    nanohost::overlayEvent("hide", gBook.hide());
+    nanohost::hideLocked();
+}
+
+// The crop is recorded ("crop": the rectangle, or "none" when it is empty), with a layer only; then
+// the visibility goes as show() and hide() go, each with its own event.
+void setCrop(int left, int top, int right, int bottom, Visibility vis) {
+    std::lock_guard<std::mutex> lock(gMu);
+    const bool cropped = right > left && bottom > top;
+    nanohost::overlayEvent(
+        "crop", gBook.created(),
+        cropped ? "\"crop\":[" + std::to_string(left) + "," + std::to_string(top) + "," +
+                      std::to_string(right) + "," + std::to_string(bottom) + "]"
+                : std::string("\"crop\":\"none\""));
+    if (vis == Visibility::Show) nanohost::showLocked();
+    else if (vis == Visibility::Hide) nanohost::hideLocked();
 }
 
 void setOpaque(bool opaque) {
@@ -119,7 +143,7 @@ bool present(void* eglDisplay, void* eglSurface) {
         if (gBook.present() && gBook.framesSinceHide() == 1)
             nanohost::overlayEvent("frame", true, "\"frames\":" + std::to_string(gBook.frames()));
     }
-    return eglSwapBuffers(static_cast<EGLDisplay>(eglDisplay), static_cast<EGLSurface>(eglSurface)) == EGL_TRUE;
+    return eglSwapBuffers(eglDisplay, eglSurface) != 0;   // EGL_TRUE
 }
 
 Gate gamePauseGate() {

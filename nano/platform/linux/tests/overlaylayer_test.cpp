@@ -66,7 +66,10 @@ TEST(LinuxOverlayLayer, CreateRefusesAndClearsItsAnswer) {
 TEST(LinuxOverlayLayer, CallsWithoutALayerDoNothing) {
     ol::show();
     ol::hide();
+    ol::setCrop(10, 10, 200, 60, ol::Visibility::Show);
+    ol::setCrop(0, 0, 0, 0, ol::Visibility::Hide);
     ol::setOpaque(true);
+    EXPECT_FALSE(ol::ready());
     ol::destroy();   // no layer: the game pause is not touched (no platform is installed)
     EXPECT_FALSE(ol::ready());
 }

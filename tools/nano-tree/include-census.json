@@ -2107,6 +2107,7 @@
     "stub:compat/stubs/include/gui/SurfaceControl.h",
     "stub:compat/stubs/include/ui/LayerStack.h",
     "stub:compat/stubs/include/ui/PixelFormat.h",
+    "stub:compat/stubs/include/ui/Rect.h",
     "stub:compat/stubs/include/utils/String8.h"
    ]
   },
@@ -2330,7 +2331,6 @@
   },
   "platform/host/FakeOverlayLayer.cpp": {
    "includes": [
-    "lib:egl:EGL/egl.h",
     "nano:platform/host/FakeOverlayLayer.h",
     "nano:platform/host/HostControl.h"
    ]
@@ -3546,6 +3546,14 @@
     "gtest:gtest/gtest.h",
     "nano:platform/host/FakeNetwork.h",
     "nano:platform/host/HostConfig.h",
+    "nano:platform/host/HostControl.h",
+    "nano:test/host/headless/tests/headless_test_util.h"
+   ]
+  },
+  "test/host/headless/tests/fake_overlaylayer_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:platform/host/FakeOverlayLayer.h",
     "nano:platform/host/HostControl.h",
     "nano:test/host/headless/tests/headless_test_util.h"
    ]
@@ -6510,6 +6518,7 @@
      "gui/SurfaceControl.h",
      "ui/LayerStack.h",
      "ui/PixelFormat.h",
+     "ui/Rect.h",
      "utils/String8.h"
     ]
    }

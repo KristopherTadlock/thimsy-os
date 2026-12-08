@@ -359,6 +359,10 @@ HL_PLATFORM_SRCS += platform/host/FakeEmulators.cpp
 HL_PLATFORM_SRCS += platform/host/FakeGamePause.cpp
 # The fake external controllers (W31-external-controllers).
 HL_PLATFORM_SRCS += platform/host/FakeExternalPads.cpp
+# The fake overlay layer (CU-OVERLAY-SEAM), linked into its own test only: it calls eglSwapBuffers,
+# which the test defines (by its ABI, no EGL header).
+HL_TESTS += fake_overlaylayer_test
+hl_extra_fake_overlaylayer_test := $(HL_O)/obj/platform/host/FakeOverlayLayer.o
 HL_PLATFORM_OBJS := $(patsubst %.cpp,$(HL_O)/obj/%.o,$(HL_PLATFORM_SRCS))
 HL_CPPFLAGS := $(NANOCOMPAT_CPPFLAGS) -I$(LIBTHIMSY)/include -I$(NANO) -I$(LIBTHIMSY)/testing -I$(HL_TEST_DIR)
 HL_WARN := -Wall -Wextra -Werror

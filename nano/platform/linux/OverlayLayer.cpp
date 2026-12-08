@@ -55,9 +55,15 @@ Book gBook;  // guarded by gMu
 
 // Sends one verb to the hook on the overlay's connection; false when it could not be sent.
 // TODO(OVERLAY-NANO): DisplayOverlayPlane's overlay.sock connection (non-blocking, as the game
-// pause's stage verbs are). There is none yet, so every verb is refused and logged.
+// pause's stage verbs are). There is none yet, so every verb is refused. The refusal is logged once
+// per layer (create clears it), never per frame: present() sends `frame` on every overlay frame.
+bool gLoggedNoHook = false;  // guarded by gMu
+
 bool sendToHook(const char* verb) {
-    ALOGI("overlay layer: no hook connection; `%s` not sent", verb);
+    if (!gLoggedNoHook) {
+        gLoggedNoHook = true;
+        ALOGI("overlay layer: no hook connection; `%s` not sent (and no later verb is logged)", verb);
+    }
     return false;
 }
 
@@ -100,6 +106,7 @@ bool create(const Spec& /*spec*/, Created* out) {
     {
         std::lock_guard<std::mutex> lock(gMu);
         if (!gBook.create()) return false;   // one layer per process
+        gLoggedNoHook = false;
         // TODO(OVERLAY-NANO): connect to the hook, take its `buffers` (2A.3), import them into
         // spec.eglDisplay and spec.eglContext as EGLImage render targets, make the first current and
         // fill out->width and out->height from the game's CRTC. out->window stays null.
@@ -121,6 +128,14 @@ void show() {
 void hide(void* const* /*also*/, size_t /*alsoCount*/) {
     std::lock_guard<std::mutex> lock(gMu);
     if (gBook.hide()) sendToHook("hide");   // the hook lifts its gate on `hide` too (2A.6)
+}
+
+// The crop is not the hook's: its plane shows the whole menu buffer, transparent around a banner
+// (TODO(OVERLAY-QM): banners over a game on Linux). The visibility goes as show() and hide().
+void setCrop(int /*left*/, int /*top*/, int /*right*/, int /*bottom*/, Visibility vis) {
+    std::lock_guard<std::mutex> lock(gMu);
+    if (vis == Visibility::Show && gBook.show()) sendToHook("show");
+    else if (vis == Visibility::Hide && gBook.hide()) sendToHook("hide");
 }
 
 void setOpaque(bool opaque) {

@@ -17,13 +17,16 @@
 // The overlay layer seam (CU-OVERLAY-SEAM; docs/linux/overlay.md 3.2 and section 10, phase O2): the
 // layer the overlay process (Android's `gammaos-nano --overlay`, Linux's `nano --overlay`) draws the
 // Quick Menu, the button map and its pop-ups on, over a running game or app. Shared code calls these
-// functions for the layer's life, its visibility, its opacity and its frames, and never the
+// functions for the layer's life, its visibility, its crop, its opacity and its frames, and never the
 // platform's compositor itself:
 //   - NanoMenu.cpp's readyToRun creates it (create) and its teardown lets it go (destroy);
 //   - NanoMenuOverlay.cpp's overlayInit, overlayShow, overlayHide, overlayApplyPresentMode and the
 //     Dual Screen monitor layer's show and hide (dualPanelTick) call ready, hide, show and setOpaque;
 //   - NanoMenuRender.cpp's render() presents each overlay frame (present) and shows the layer after
-//     the first frame of a raise is on it (show; the "A2" deferred show).
+//     the first frame of a raise is on it (show; the "A2" deferred show);
+//   - NanoMenuRender.cpp's RG DS focus ring over the top app (renderTopFocusRing, hideTopFocusRing)
+//     and the parked banner over an app (renderParkedBanner, bannerLayerRelease) present their frame
+//     and show, crop and hide the same layer (present, show, hide, setCrop).
 //
 // The implementations:
 //   - Android (platform/firmware/OverlayLayerSf.cpp): a SurfaceFlinger layer. The transactions
@@ -73,9 +76,9 @@ struct Created {
                              // the layer's android::Surface*). Null where the layer has its own render
                              // targets (Linux): present() then makes the next one current.
     void* native = nullptr;  // Android: the layer's android::SurfaceControl*, for the Android-only
-                             // calls shared code still makes on it (the parked banner's crop, the
-                             // focus ring, the layer stack and buffer size moves; CU-OVERLAY-SEAM-3).
-                             // Null elsewhere.
+                             // calls shared code still makes on it (the layer stack and buffer size
+                             // moves of the display follow, the PSP clock's mirror flags;
+                             // CU-OVERLAY-SEAM-3). Null elsewhere.
     int width = 0;           // the layer's size (Linux: the game's CRTC, the TV's when docked)
     int height = 0;
 };
@@ -100,6 +103,19 @@ void show();
 // atomically with the overlay. Linux and the host ignore them (one layer). A hide always leaves the game
 // ungated: the hook lifts its pause gate on `hide` (overlay.md 2A.6).
 void hide(void* const* also = nullptr, size_t alsoCount = 0);
+
+// What setCrop does to the layer's visibility in the same compositor update.
+enum class Visibility { Keep, Show, Hide };
+
+// Crops the layer to the rectangle [left, right) x [top, bottom) of its buffer, or lifts the crop when
+// the rectangle is empty (right <= left or bottom <= top; pass 0, 0, 0, 0), and in the same update
+// shows the layer (Show), hides it (Hide) or leaves it as it is (Keep). The parked banner over an app
+// (NanoMenuRender.cpp's renderParkedBanner and bannerLayerRelease): the compositor blends only the
+// banner's box. Android: one transaction, the crop then the show or hide, as the banner made before.
+// Linux and the host: the visibility goes as show() and hide() go (the Book's rules); Linux ignores
+// the crop (the hook's plane shows the whole buffer, transparent around a banner), the host records
+// it. A Show here, like show(), comes after the banner's frame was presented.
+void setCrop(int left, int top, int right, int bottom, Visibility vis = Visibility::Keep);
 
 // Marks the layer opaque (the overlay as the launcher, with the wave wallpaper over the whole screen)
 // or translucent (the scrim over a game). Android: the layer's eLayerOpaque flag, with no background

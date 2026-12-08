@@ -84,7 +84,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoDisplayTargetSf.h"
 #include "NanoMenuShaders.h"
 #include "NanoOverlayRaise.h"
-#include "platform/seams/OverlayLayer.h"   // the overlay's present and deferred show (CU-OVERLAY-SEAM)
+#include "platform/seams/OverlayLayer.h"   // the overlay layer: present, show, hide, crop (CU-OVERLAY-SEAM)
 #include "NanoMenuPS3.h"
 #include "NanoMenuPS3Bg.h"
 #include "NanoMenuSbIcons.h"   // embedded status-bar glyph PNGs (framework SystemUI vectors)
@@ -5887,11 +5887,9 @@ void NanoMenu::renderTopFocusRing() {
     glClearColor(0.0f, 0.0f, 0.0f, 0.0f);   // transparent: the app shows through everywhere but the ring
     glClear(GL_COLOR_BUFFER_BIT);
     drawFocusRing(ccRingT());
-    eglSwapBuffers(mDisplay, mSurface);
+    nanoseam::overlaylayer::present(mDisplay, mSurface);   // the overlay layer seam (CU-OVERLAY-SEAM)
     if (!mTopRingShown) {                    // reveal AFTER the first transparent+ring frame is composited
-        SurfaceComposerClient::Transaction t;
-        t.show(mFlingerSurfaceControl);
-        t.apply();
+        nanoseam::overlaylayer::show();
         mTopRingShown = true;
     }
 }
@@ -5899,9 +5897,7 @@ void NanoMenu::renderTopFocusRing() {
 void NanoMenu::hideTopFocusRing() {
     if (!mTopRingShown) return;
     if (mOverlayShown) { mTopRingShown = false; return; }   // never hide a layer the real overlay owns
-    SurfaceComposerClient::Transaction t;
-    t.hide(mFlingerSurfaceControl);
-    t.apply();
+    nanoseam::overlaylayer::hide();
     mTopRingShown = false;
 }
 
@@ -5939,10 +5935,9 @@ void NanoMenu::bannerParkedTick() {
 // whole layer), hidden too when hide is set. Nothing when the banner does not have it.
 void NanoMenu::bannerLayerRelease(bool hide) {
     if (mBannerLayerShown && mFlingerSurfaceControl != nullptr) {
-        SurfaceComposerClient::Transaction t;
-        t.setCrop(mFlingerSurfaceControl, android::Rect());   // empty: no crop
-        if (hide) t.hide(mFlingerSurfaceControl);
-        t.apply();
+        nanoseam::overlaylayer::setCrop(0, 0, 0, 0,   // empty: no crop
+                                        hide ? nanoseam::overlaylayer::Visibility::Hide
+                                             : nanoseam::overlaylayer::Visibility::Keep);
     }
     mBannerLayerShown = false;
     mBannerDrawnGen = 0;
@@ -5959,25 +5954,26 @@ void NanoMenu::renderParkedBanner() {
     glClearColor(0.0f, 0.0f, 0.0f, 0.0f);   // transparent: the app shows everywhere but the banner
     glClear(GL_COLOR_BUFFER_BIT);
     const nanoprompt::Rect box = drawBanner();
-    eglSwapBuffers(mDisplay, mSurface);
+    nanoseam::overlaylayer::present(mDisplay, mSurface);   // the overlay layer seam (CU-OVERLAY-SEAM)
     // The layer cropped to the banner: SurfaceFlinger blends that box over the app, not a whole
     // transparent screen, for the banner's 2 to 4 s. Only with the overlay drawn upright (no render
     // rotation or flip), where the surface's pixels are the layout's; otherwise the whole layer, as
     // the focus ring does.
     const bool upright = sDrmRotMat[0] == 1.0f && sDrmRotMat[1] == 0.0f && sDrmRotMat[2] == 0.0f &&
                          sDrmRotMat[3] == 1.0f;
-    SurfaceComposerClient::Transaction t;
+    int l = 0, tp = 0, r = 0, b = 0;   // empty: no crop
     if (upright) {
         const int m = 4;   // a few pixels' margin for the edges' blending
-        const int l = std::max(0, (int)floorf(box.x) - m), tp = std::max(0, (int)floorf(box.y) - m);
-        const int r = std::min(mWidth, (int)ceilf(box.x + box.w) + m);
-        const int b = std::min(mHeight, (int)ceilf(box.y + box.h) + m);
-        t.setCrop(mFlingerSurfaceControl, r > l && b > tp ? android::Rect(l, tp, r, b) : android::Rect());
-    } else {
-        t.setCrop(mFlingerSurfaceControl, android::Rect());
+        l = std::max(0, (int)floorf(box.x) - m);
+        tp = std::max(0, (int)floorf(box.y) - m);
+        r = std::min(mWidth, (int)ceilf(box.x + box.w) + m);
+        b = std::min(mHeight, (int)ceilf(box.y + box.h) + m);
     }
-    if (!mBannerLayerShown) t.show(mFlingerSurfaceControl);   // shown after its frame is drawn, never a stale one
-    t.apply();
+    // One transaction on Android, the crop and the show together: shown after its frame is drawn,
+    // never a stale one.
+    nanoseam::overlaylayer::setCrop(l, tp, r, b,
+                                    mBannerLayerShown ? nanoseam::overlaylayer::Visibility::Keep
+                                                      : nanoseam::overlaylayer::Visibility::Show);
     mBannerLayerShown = true;
     mBannerDrawnGen = mBanner.cur.gen;
 }

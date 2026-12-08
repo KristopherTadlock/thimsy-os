@@ -17,13 +17,14 @@
 // The firmware's overlay layer (platform/seams/OverlayLayer.h): a SurfaceFlinger layer. Every call here
 // is the transaction NanoMenu made itself before CU-OVERLAY-SEAM, moved verbatim: readyToRun's
 // overlay branch (NanoMenu.cpp), overlayInit's, overlayShow's deferred and overlayHide's show and hide
-// (NanoMenuOverlay.cpp, NanoMenuRender.cpp's render()), overlayApplyPresentMode's opacity, and the
-// overlay's eglSwapBuffers in render(). No behaviour change.
+// (NanoMenuOverlay.cpp, NanoMenuRender.cpp's render()), overlayApplyPresentMode's opacity, the
+// overlay's eglSwapBuffers in render(), and the RG DS focus ring's and the parked banner's swap, show,
+// crop and hide (NanoMenuRender.cpp). No behaviour change: each is still one transaction.
 //
 // The layer and its Surface are held here from create to destroy. NanoMenu keeps its own references
-// (mFlingerSurfaceControl, mFlingerSurface) for the calls that stay in shared code (CU-OVERLAY-SEAM-3),
-// and its teardown drops them, then calls destroy, so the last reference goes at the same point of the
-// teardown as before (after eglDestroySurface, before eglTerminate).
+// (mFlingerSurfaceControl, mFlingerSurface) for the display follow's calls that stay in shared code
+// (CU-OVERLAY-SEAM-3), and its teardown drops them, then calls destroy, so the last reference goes at
+// the same point of the teardown as before (after eglDestroySurface, before eglTerminate).
 
 #define LOG_TAG "GammaOSNano"   // NanoMenu's tag, so the moved log lines read as before
 
@@ -37,6 +38,7 @@
 #include <gui/SurfaceControl.h>
 #include <ui/LayerStack.h>
 #include <ui/PixelFormat.h>
+#include <ui/Rect.h>
 #include <utils/Log.h>
 #include <utils/String8.h>
 #include <utils/StrongPointer.h>
@@ -143,6 +145,17 @@ void hide(void* const* also, size_t alsoCount) {
         sp<SurfaceControl> sc = static_cast<SurfaceControl*>(also[i]);
         t.hide(sc);
     }
+    t.apply();
+}
+
+// The parked banner's crop with its show or hide, one transaction as renderParkedBanner and
+// bannerLayerRelease made it (NanoMenuRender.cpp). An empty rectangle is android::Rect(), no crop.
+void setCrop(int left, int top, int right, int bottom, Visibility vis) {
+    if (gLayer == nullptr) return;
+    SurfaceComposerClient::Transaction t;
+    t.setCrop(gLayer, right > left && bottom > top ? android::Rect(left, top, right, bottom) : android::Rect());
+    if (vis == Visibility::Show) t.show(gLayer);
+    else if (vis == Visibility::Hide) t.hide(gLayer);
     t.apply();
 }
 
