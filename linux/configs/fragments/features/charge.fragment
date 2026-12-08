@@ -1,0 +1,6 @@
+# CHARGE-SCREEN (docs/linux/DECISIONS.md CU-CHARGE-SCREEN): thimsy-charge, the
+# charge screen thimsy-session's Charge module runs instead of Nano when a
+# charger switched the device on (U-Boot's thimsy.boot_reason=charger). In
+# every tier: it costs nothing on any other boot (the module reads one key at
+# its start), and libdrm is in every image already (Mesa needs it).
+BR2_PACKAGE_THIMSY_CHARGE=y
