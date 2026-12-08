@@ -210,21 +210,24 @@ int FsCore::download(const std::string& path, int fd) {
 int FsCore::open(const std::string& path, int flags, uint64_t* fh) {
     const int access = flags & O_ACCMODE;
     const bool writing = access != O_RDONLY || (flags & O_TRUNC) != 0;
+    int r = 0;
+    // Another handle writing it first sends what it has, so this one starts from that, reading or
+    // writing. A new file not sent yet exists only in its writer's spool: once its attributes left
+    // the cache, the server's listing would not have it (CU-WEBDAV-15).
+    if (Handle* w = writer(path)) {
+        if (w->dirty) {
+            r = send(*w);
+            if (r != 0) return r;
+        }
+    }
     Entry e;
-    int r = lookup(path, &e);
+    r = lookup(path, &e);
     if (r != 0) return r;
     if (e.dir) return -EISDIR;   // folders are opened with opendir, which libfuse answers itself
     Handle h;
     h.path = path;
     if (writing) {
         if (o_.readOnly) return -EROFS;
-        // Another handle writing it first sends what it has, so this one starts from that.
-        if (Handle* w = writer(path)) {
-            if (w->dirty) {
-                r = send(*w);
-                if (r != 0) return r;
-            }
-        }
         r = newSpool(&h.spool);
         if (r != 0) return r;
         if ((flags & O_TRUNC) != 0) {

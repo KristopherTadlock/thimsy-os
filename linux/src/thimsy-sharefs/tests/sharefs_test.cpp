@@ -623,6 +623,34 @@ TEST_F(SharefsFs, ARenameOfAFileStillBeingWrittenSendsItFirst) {
     EXPECT_EQ(server.nodes.count("/new.txt"), 0u);
 }
 
+TEST_F(SharefsFs, OpeningAFileStillBeingWrittenSendsItFirst) {
+    // CU-WEBDAV-15: a new file not sent yet is only in its writer's spool; once its attributes
+    // left the cache, a second open still finds it, reading or writing.
+    FsCore fs = make();
+    uint64_t writer = 0;
+    ASSERT_EQ(fs.create("/new.txt", &writer), 0);
+    ASSERT_EQ(fs.write(writer, "abc", 3, 0), 3);
+    clock += 10000;   // the attribute create() put has expired
+    uint64_t reader = 0;
+    ASSERT_EQ(fs.open("/new.txt", O_RDONLY, &reader), 0);
+    EXPECT_EQ(server.uploads, 1);
+    EXPECT_EQ(server.nodes["/new.txt"].data, "abc");
+    char buf[8] = {};
+    ASSERT_EQ(fs.read(reader, buf, sizeof buf, 0), 3);
+    EXPECT_EQ(std::string(buf, 3), "abc");
+    ASSERT_EQ(fs.release(reader), 0);
+    ASSERT_EQ(fs.write(writer, "d", 1, 3), 1);
+    clock += 10000;
+    uint64_t second = 0;
+    ASSERT_EQ(fs.open("/new.txt", O_RDWR, &second), 0);   // starts from what the first one had
+    EXPECT_EQ(server.nodes["/new.txt"].data, "abcd");
+    ASSERT_EQ(fs.write(second, "X", 1, 0), 1);
+    ASSERT_EQ(fs.release(second), 0);
+    EXPECT_EQ(server.nodes["/new.txt"].data, "Xbcd");
+    ASSERT_EQ(fs.release(writer), 0);   // nothing written since its last send: not sent again
+    EXPECT_EQ(server.nodes["/new.txt"].data, "Xbcd");
+}
+
 TEST_F(SharefsFs, OpeningForWritingStartsFromTheServersFile) {
     FsCore fs = make();
     uint64_t fh = 0;
