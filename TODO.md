@@ -48,7 +48,7 @@ Built 2026-11-21 from the plan docs in this folder, each checked against the REA
     - test 12.4 proper: the corpus presets (about 20, slang design 12.4's list) through the shared runner on llvmpipe against RetroArch 1.22.2's own output on the same frames (librashader's GL runtime as the second oracle), once thimsy-shaderc builds the corpus bundles;
     - test 12.9's `gs_shader_rows()` cases, with that function (SHADER-CUSTOM, SL3);
     - a plane's rectangle (7.2) where the hook does not handle it yet (CU-SHADE-CHAIN-11): `drmModeSetPlane` games (interpose it); a plane that also rotates (device check SL-3 first); and the hook thread's re-shade after the shader is turned off on a rewritten plane (its solo commit to put the game's rectangle back);
-    - Android SA1: list `nano/shade/gl/ShadeGlRunner.c` in the bundle runner's sources and include `ShadeChainPlan.h` from `ThimsyBundleChain` (slang design 5.6); publish `unsupported` there too (PARITY.md PA-173);
+    - Android SA1: list `nano/shade/gl/ShadeGlRunner.c` in the bundle runner's sources and include `ShadeChainPlan.h` from `ThimsyBundleChain` (slang design 5.6); publish `unsupported` there too (PARITY.md PA-182);
     - device checks SL-2 (12.4's list through the debug dump, the fallback notes in the status) and SL-3 (an SDL3 game with a window smaller than the mode, surface then composition) on the ARC and an H700.
   - The design: [`docs/linux/slang-global-shaders.md`](docs/linux/slang-global-shaders.md). It covers both builds:
     - one compiler (`thimsy-shaderc`, with its own exception-enabled glslang and SPIRV-Cross on both builds) and one bundle format;
