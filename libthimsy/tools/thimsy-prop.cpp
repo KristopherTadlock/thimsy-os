@@ -212,7 +212,8 @@ bool loadJson(const std::string& path, json::Value* out, bool* missing, int* war
 
 // device.json: explicit "props" (ro.* only), then the Android match keys from "product" (I24),
 // then ro.thimsy.device.<name> for top-level scalars, ro.thimsy.device.panel.<name> and
-// ro.thimsy.device.audio.<name> (the card D20sound waits for).
+// ro.thimsy.device.audio.<name> (the card D20sound waits for), then the keys derived from the
+// fan, leds, touch, sensors, slide and panels blocks.
 Source deviceSource(const json::Value& d, const std::string& path, int* warnings) {
     Source src;
     src.name = path;
@@ -280,6 +281,17 @@ Source deviceSource(const json::Value& d, const std::string& path, int* warnings
                 addUnique(&src, std::string("ro.thimsy.device.") + section + "." + sanitizeKeyPart(m.key), v);
         }
     }
+    // The device keys Nano's capability rules read (docs/linux/IMPLEMENTATION.md B.9 "Device keys",
+    // CU-REG-NANO-16): derived from the blocks, since none of them is a top-level scalar. A block
+    // that is absent writes nothing, which reads as false.
+    if (d["fan"].isObject()) addUnique(&src, "ro.thimsy.device.fan", "1");  // not the importer's "fans"
+    if (d["leds"].size() > 0) addUnique(&src, "ro.thimsy.device.leds", "1");
+    if (d["touch"]["present"].asBool()) addUnique(&src, "ro.thimsy.device.touch", "1");
+    if (!d["sensors"]["accel"].isNull()) addUnique(&src, "ro.thimsy.device.accelerometer", "1");
+    if (d["slide"].isObject()) addUnique(&src, "ro.thimsy.device.slide", "1");
+    const json::Value& panelCount = d["panels"]["count"];
+    if (panelCount.isInt() && panelCount.asInt() >= 1)
+        addUnique(&src, "ro.thimsy.device.panels", std::to_string(panelCount.asInt()));
     return src;
 }
 

@@ -234,6 +234,42 @@ TEST_F(PropTool, BootPrecedenceAndFallbacks) {
     EXPECT_TRUE(s->readOnlySealed());
 }
 
+// The device keys Nano's capability rules read (IMPLEMENTATION.md B.9 "Device keys",
+// CU-REG-NANO-16): derived from the blocks; an absent block, or the importer's raw "fans", writes
+// nothing.
+TEST_F(PropTool, BootDerivesTheCapabilityDeviceKeys) {
+    thimsy_test::spit(dir / "build.props", "ro.thimsy.version=1\n");
+    thimsy_test::spit(dir / "device.json", R"({"id": "dev", "family": "rk3566", "model": "M",
+        "fan": {"pwm": "/sys/class/hwmon/hwmon0/pwm1"}, "leds": [{"node": "/sys/class/leds/l1"}],
+        "touch": {"present": true}, "sensors": {"accel": {"name": "mxc4005"}}, "slide": {},
+        "panels": {"count": 2}})");
+    auto r = run({"boot"});
+    EXPECT_EQ(r.code(), 0) << r.err;
+    auto s = store();
+    ASSERT_TRUE(s != nullptr);
+    EXPECT_EQ(s->get("ro.thimsy.device.fan"), "1");
+    EXPECT_EQ(s->get("ro.thimsy.device.leds"), "1");
+    EXPECT_EQ(s->get("ro.thimsy.device.touch"), "1");
+    EXPECT_EQ(s->get("ro.thimsy.device.accelerometer"), "1");
+    EXPECT_EQ(s->get("ro.thimsy.device.slide"), "1");
+    EXPECT_EQ(s->get("ro.thimsy.device.panels"), "2");
+}
+
+TEST_F(PropTool, BootDerivesNoDeviceKeyFromAbsentBlocks) {
+    thimsy_test::spit(dir / "build.props", "ro.thimsy.version=1\n");
+    thimsy_test::spit(dir / "device.json", R"({"id": "dev", "family": "rk3566", "model": "M",
+        "fans": [{"pwm": "pwm1"}], "leds": [], "touch": {"present": false}, "sensors": {}})");
+    auto r = run({"boot"});
+    EXPECT_EQ(r.code(), 0) << r.err;
+    auto s = store();
+    ASSERT_TRUE(s != nullptr);
+    for (const char* k : {"ro.thimsy.device.fan", "ro.thimsy.device.fans", "ro.thimsy.device.leds",
+                          "ro.thimsy.device.touch", "ro.thimsy.device.accelerometer",
+                          "ro.thimsy.device.slide", "ro.thimsy.device.panels"}) {
+        EXPECT_EQ(s->get(k), "") << k;
+    }
+}
+
 TEST_F(PropTool, BootRefusesBadModuleNames) {
     thimsy_test::spit(dir / "build.props", "ro.thimsy.version=1\n");
     thimsy_test::spit(dir / "device.json", R"({"id": "dev", "family": "h700", "model": "M",

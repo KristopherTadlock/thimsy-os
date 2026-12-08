@@ -547,7 +547,7 @@ Packages that own a fragment list the plan names already have their `__has_inclu
 
 Everything but a runtime key is read once, when the object is made: what the image ships does not change while Nano runs. A runtime key's slot starts unknown; the observer, registered first, always stores what is written, and the first read is stored only while the slot is still unknown, so a write that lands during set-up is never lost (CU-REG-NANO-15). `has()` is two atomic loads, so the menus may ask while they draw (no per-frame read of a key or a file).
 
-**Device keys.** The device keys the rules read are not `device.json` scalars. `thimsy-prop boot` writes `ro.thimsy.device.<name>` only for top-level scalars and the `panel` and `audio` sections, and these blocks are arrays or objects. So each key is a flag derived from its block, and nothing writes it yet. The derivation is a change to `libthimsy/tools/thimsy-prop.cpp`'s `deviceSource`, which REG-BUILD owns (its step 4, beside the `device.d` stubs). Until it lands, every one of these keys is unset and its capability false (CU-REG-NANO-16).
+**Device keys.** The device keys the rules read are not `device.json` scalars. `thimsy-prop boot` writes `ro.thimsy.device.<name>` only for top-level scalars and the `panel` and `audio` sections, and these blocks are arrays or objects. So each key is a flag derived from its block. `libthimsy/tools/thimsy-prop.cpp`'s `deviceSource` derives them, after the scalars (written at the wave 1 merge, uncompiled; CU-REG-NANO-16, CU-REG-NANO-17). Until a package fills its block in a device's `device.json`, the key is unset and its capability false.
 
 | Key | Derived from (`device.json`) | Value | Block owner |
 |---|---|---|---|
