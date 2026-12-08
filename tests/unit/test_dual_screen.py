@@ -628,8 +628,14 @@ class MoveApp(Sections):
         # The app handed over on the main screen is not the last game: its launch record is cleared
         # before the hand-over, as overlayLaunchPackage does for an app.
         hand = tick.index("overlayLaunchCommand(h.mainApp, nanomove::kNoStart);")
-        self.assertLess(tick.index('setLaunchRomPath("");'), hand)
-        self.assertLess(tick.index('property_set("sys.gammaos.nano.launch_core", "");'), hand)
+        # The fork's linux branch writes them through its launch seam (commitLaunch, G7-launch): the
+        # same two writes in the same order.
+        seam = 'commitLaunch(LaunchTuple().romPath("").core(""));'
+        if seam in tick:
+            self.assertLess(tick.index(seam), hand)
+        else:
+            self.assertLess(tick.index('setLaunchRomPath("");'), hand)
+            self.assertLess(tick.index('property_set("sys.gammaos.nano.launch_core", "");'), hand)
         # A hand-over that would wait (a BIOS install, emulator files) is not asked for: the usual
         # way says why, or, for a swap, the busy toast.
         self.assertIn("if (!toFront.empty() && (biosWorkerBusy() || overlayLaunchWaits(toFront, false))) {", req)
