@@ -23,7 +23,7 @@
 // it is specific to the streaming source). MP3 and HLS work through the extractor and are
 // NOT handled here.
 //
-// This demuxer bypasses the extractor: it fetches the stream with NanoHls (the same curl ->
+// This demuxer bypasses the extractor: it fetches the stream with NanoHls (the same Http seam ->
 // temp-file fetcher the IPTV/radio player uses, in directHint continuous mode), parses the
 // container framing itself (Ogg pages + packet reassembly, or ADTS frames), builds the codec
 // specific data (CSD) the way the AOSP extractors do, configures an AMediaCodec decoder, and

@@ -37356,23 +37356,445 @@ index 8cd1ac293cf..00000000000
 -bool nanoHalChimePlay(const std::string& wavPath, float gain);
 -}
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHls.cpp b/frameworks/base/cmds/gammaos-nano/NanoHls.cpp
-index b98dee73eef..7a4ba5b0964 100644
+index b98dee73eef..ab5b36b3ee2 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoHls.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHls.cpp
-@@ -77,8 +77,11 @@ static bool looksLikePlaylist(const std::string& s) {
-     return s.find("#EXTM3U") != std::string::npos;
- }
- static bool urlSafe(const std::string& u) {
+@@ -16,17 +16,17 @@
+ 
+ #include "NanoHls.h"
+ 
+-#include <algorithm>
+-#include <cctype>
+ #include <fcntl.h>
+ #include <linux/falloc.h>
+ #include <stdio.h>
+ #include <string.h>
+ #include <sys/stat.h>
+-#include <sys/wait.h>
+ #include <unistd.h>
+ #include <vector>
+ 
++#include "NanoMediaFetch.h"   // the requests and the HLS text rules (CU-MEDIA-APPS)
++#include "platform/seams/Http.h"
++
+ #include <android/log.h>
+ #define HLOGI(...) __android_log_print(ANDROID_LOG_INFO, "GammaOSNano", __VA_ARGS__)
+ #define HLOGW(...) __android_log_print(ANDROID_LOG_WARN, "GammaOSNano", __VA_ARGS__)
+@@ -36,7 +36,6 @@ namespace android {
+ static std::atomic<int> sHlsCounter{0};
+ static const int64_t kHlsCapBytes = 48LL * 1024 * 1024 * 1024;   // ~unlimited; /data bounded by hole-punch (~hours of live)
+ static const int64_t kRadioCapBytes = 64LL * 1024 * 1024 * 1024;  // ~effectively unlimited (disk bounded by hole-punch)
+-static const int kSegTimeoutSec = 20;
+ static const int kDirectMaxTimeSec = 6 * 60 * 60;          // one continuous radio connection (6 h)
+ static const int kFirstByteDeadlineMs = 25000;             // open fails if no bytes in 25 s
+ // Hole-punch geometry for continuous radio: never punch the first KEEP_HEAD bytes (header sniff
+@@ -49,107 +48,10 @@ static const int64_t kPunchMargin   = 4LL * 1024 * 1024;
+ static const int64_t kPunchMarginIptv = 64LL * 1024 * 1024;
+ static const int64_t kPunchStep     = 8LL * 1024 * 1024;
+ 
+-// ---- URL helpers ----------------------------------------------------------
+-static std::string urlSchemeHost(const std::string& url) {
+-    size_t s = url.find("://");
+-    if (s == std::string::npos) return std::string();
+-    size_t h = url.find('/', s + 3);
+-    return (h == std::string::npos) ? url : url.substr(0, h);
+-}
+-static std::string urlDir(const std::string& url) {
+-    size_t q = url.find('?');
+-    std::string base = (q == std::string::npos) ? url : url.substr(0, q);
+-    size_t sl = base.rfind('/');
+-    return (sl == std::string::npos) ? base : base.substr(0, sl + 1);
+-}
+-// Resolve a possibly-relative reference against the playlist URL.
+-static std::string urlResolve(const std::string& playlistUrl, const std::string& ref) {
+-    if (ref.compare(0, 7, "http://") == 0 || ref.compare(0, 8, "https://") == 0) return ref;
+-    if (ref.compare(0, 2, "//") == 0) {
+-        size_t s = playlistUrl.find("://");
+-        std::string scheme = (s == std::string::npos) ? "https" : playlistUrl.substr(0, s);
+-        return scheme + ":" + ref;
+-    }
+-    if (!ref.empty() && ref[0] == '/') return urlSchemeHost(playlistUrl) + ref;
+-    return urlDir(playlistUrl) + ref;
+-}
+-static bool looksLikePlaylist(const std::string& s) {
+-    return s.find("#EXTM3U") != std::string::npos;
+-}
+-static bool urlSafe(const std::string& u) {
 -    // Reject URLs containing a single quote (would break the shell-quoted curl command).
 -    return !u.empty() && u.find('\'') == std::string::npos && u.size() < 4000;
-+    // Reject URLs containing a single quote (would break the shell-quoted curl command), and
-+    // anything but http(s): curl runs as root, so file:// would read any file, and a playlist
-+    // entry such as "-K/sdcard/x" would reach curl as an option.
-+    if (u.empty() || u.find('\'') != std::string::npos || u.size() >= 4000) return false;
-+    return u.compare(0, 7, "http://") == 0 || u.compare(0, 8, "https://") == 0;
+-}
+-// Lowercased file extension of the URL's last path segment (no query/fragment); "" if none.
+-static std::string urlPathExt(const std::string& url) {
+-    size_t s = url.find("://");
+-    std::string p = (s == std::string::npos) ? url : url.substr(s + 3);
+-    size_t cut = p.find_first_of("?#");
+-    if (cut != std::string::npos) p = p.substr(0, cut);
+-    size_t sl = p.rfind('/');
+-    std::string seg = (sl == std::string::npos) ? p : p.substr(sl + 1);
+-    size_t dot = seg.rfind('.');
+-    if (dot == std::string::npos) return std::string();
+-    std::string e = seg.substr(dot + 1);
+-    for (char& c : e) c = (char)tolower((unsigned char)c);
+-    return e;
+-}
+-// Pull the first playable stream URL out of a .pls / .m3u / .asx station-pointer body. Returns
+-// an absolute URL (resolved against baseUrl) or "" if none is found.
+-static std::string resolveStationPointer(const std::string& body, const std::string& baseUrl) {
+-    size_t pos = 0;
+-    while (pos < body.size()) {
+-        size_t eol = body.find('\n', pos);
+-        if (eol == std::string::npos) eol = body.size();
+-        std::string line = body.substr(pos, eol - pos);
+-        pos = eol + 1;
+-        while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t')) line.pop_back();
+-        size_t b = line.find_first_not_of(" \t");
+-        if (b == std::string::npos) continue;
+-        line = line.substr(b);
+-        if (line.empty()) continue;
+-        // PLS: FileN=URL
+-        if (line.size() > 4 && (line.compare(0, 4, "File") == 0 || line.compare(0, 4, "file") == 0)) {
+-            size_t eq = line.find('=');
+-            if (eq != std::string::npos) {
+-                std::string v = line.substr(eq + 1);
+-                if (v.compare(0, 4, "http") == 0) return urlResolve(baseUrl, v);
+-            }
+-            continue;
+-        }
+-        // ASX: <ref href="URL"/>
+-        size_t href = line.find("href=");
+-        if (href == std::string::npos) href = line.find("HREF=");
+-        if (href != std::string::npos) {
+-            size_t q1 = line.find_first_of("\"'", href);
+-            if (q1 != std::string::npos) {
+-                size_t q2 = line.find_first_of("\"'", q1 + 1);
+-                if (q2 != std::string::npos) {
+-                    std::string v = line.substr(q1 + 1, q2 - q1 - 1);
+-                    if (v.compare(0, 4, "http") == 0) return urlResolve(baseUrl, v);
+-                }
+-            }
+-            continue;
+-        }
+-        // Plain M3U: a bare http(s) line (skip #EXTINF/comments).
+-        if (line[0] == '#') continue;
+-        if (line.compare(0, 4, "http") == 0) return urlResolve(baseUrl, line);
+-    }
+-    return std::string();
+-}
+-
+-// curl a URL's body into a string (text: playlists). Empty on failure.
+-static std::string curlText(const std::string& url) {
+-    if (!urlSafe(url)) return std::string();
+-    std::string cmd = "/system/bin/curl -s -L --max-time 15 -A 'gammaos-nano-iptv' '" + url + "' 2>/dev/null";
+-    FILE* f = popen(cmd.c_str(), "r");
+-    if (!f) return std::string();
+-    std::string out;
+-    char buf[4096];
+-    size_t n;
+-    while ((n = fread(buf, 1, sizeof(buf), f)) > 0) out.append(buf, n);
+-    pclose(f);
+-    return out;
++// Where the stream's bytes are kept while they play (setTempDir; /data/system by default, as before).
++static std::string& tempDir() {
++    static std::string dir = "/data/system";
++    return dir;
  }
- // Lowercased file extension of the URL's last path segment (no query/fragment); "" if none.
- static std::string urlPathExt(const std::string& url) {
+ 
+ // ---- data-source trampolines ----------------------------------------------
+@@ -160,6 +62,8 @@ static ssize_t hlsGetSize(void* u) { return static_cast<NanoHls*>(u)->getSize();
+ static void    hlsClose(void* /*u*/) {}   // fds/source freed in ~NanoHls after the extractor is gone
+ 
+ // ---------------------------------------------------------------------------
++void NanoHls::setTempDir(const std::string& dir) { tempDir() = dir; }
++
+ NanoHls::NanoHls(const std::string& url, bool directHint)
+     : mUrl(url), mDirectHint(directHint),
+       mCapBytes(directHint ? kRadioCapBytes : kHlsCapBytes) {}
+@@ -175,7 +79,7 @@ NanoHls::~NanoHls() {
+ 
+ bool NanoHls::start() {
+     int id = sHlsCounter.fetch_add(1);
+-    mTmpPath = "/data/system/nano_hls_" + std::to_string((long)getpid()) + "_" + std::to_string(id) + ".ts";
++    mTmpPath = tempDir() + "/nano_hls_" + std::to_string((long)getpid()) + "_" + std::to_string(id) + ".ts";
+     mWriteFd = open(mTmpPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+     if (mWriteFd < 0) { HLOGW("NanoHls: cannot create %s", mTmpPath.c_str()); return false; }
+     mReadFd = open(mTmpPath.c_str(), O_RDONLY);
+@@ -238,54 +142,55 @@ void NanoHls::maybePunch() {
+         mPunchedTo = target;
+ }
+ 
+-int NanoHls::appendBytesFromCurl(const std::string& url, int maxTimeSec, bool icyAudio) {
+-    if (!urlSafe(url)) return -1;
+-    // For a direct icecast/shoutcast radio stream: allow non-HTTP "ICY 200 OK" status lines
+-    // (--http0.9) and ask for no interleaved ICY metadata (clean audio bytes).
+-    std::string icy = icyAudio ? " --http0.9 -H 'Icy-MetaData: 0'" : "";
+-    std::string cmd = "/system/bin/curl -s -L --max-time " + std::to_string(maxTimeSec)
+-        + icy + " -A 'gammaos-nano-iptv' '" + url + "' 2>/dev/null";
+-    FILE* f = popen(cmd.c_str(), "r");
+-    if (!f) return -1;
+-    char buf[65536];
+-    size_t n;
+-    while (!mStop.load() && (n = fread(buf, 1, sizeof(buf), f)) > 0) {
++// A playlist or station pointer as text, stopped by a teardown (mStop).
++std::string NanoHls::fetchText(const std::string& url) {
++    return mediafetch::fetchText(url, [this]() { return mStop.load(); });
++}
++
++int NanoHls::appendBytes(const std::string& url, int maxTimeSec, bool icyAudio) {
++    if (!nanoseam::http::urlAllowed(url)) return -1;
++    nanoseam::http::Request req = mediafetch::request(url, mediafetch::kIptvUserAgent, maxTimeSec);
++    // A direct Icecast or Shoutcast radio stream: an "ICY 200 OK" status line is read as body
++    // (--http0.9), and no ICY metadata is interleaved with the audio (Icy-MetaData: 0).
++    if (icyAudio) mediafetch::askPlainIcy(&req);
++    const nanoseam::http::ChunkFn onChunk = [this](const char* data, size_t n) {
+         size_t off = 0;
+         while (off < n) {
+-            ssize_t w = write(mWriteFd, buf + off, n - off);
++            const ssize_t w = write(mWriteFd, data + off, n - off);
+             if (w <= 0) break;
+             off += (size_t)w;
+         }
+         mProduced.fetch_add((int64_t)off);
+         maybePunch();
+-        if (mProduced.load() > mCapBytes) break;   // closing the pipe (pclose) sends curl SIGPIPE
+-    }
+-    int st = pclose(f);                            // closes the read end -> curl exits on EPIPE
+-    return (st == -1 || !WIFEXITED(st)) ? -1 : WEXITSTATUS(st);
++        return mProduced.load() <= mCapBytes;   // past the cap: stop the transfer
++    };
++    const nanoseam::http::Response r =
++        nanoseam::http::stream(req, onChunk, -1, [this]() { return mStop.load(); });
++    return mediafetch::exitCodeOf(r);
+ }
+ 
+ bool NanoHls::fetchSegment(const std::string& url) {
+     int64_t before = mProduced.load();
+-    appendBytesFromCurl(url, kSegTimeoutSec, false);
++    appendBytes(url, mediafetch::kSegmentTimeoutSec, false);
+     return mProduced.load() > before;
+ }
+ 
+ void NanoHls::streamDirect(const std::string& url) {
+     // A non-playlist URL: stream the raw media straight through (progressive .ts/.mp4), one pass.
+-    appendBytesFromCurl(url, kSegTimeoutSec, false);
++    appendBytes(url, mediafetch::kSegmentTimeoutSec, false);
+     setDone();
+ }
+ 
+ void NanoHls::streamContinuous(const std::string& url) {
+     // Continuous progressive source (icecast/shoutcast radio). One long connection; reconnect on
+-    // an unexpected drop so a brief blip does not end playback. A clean EOF (curl rc 0 = finite
+-    // resource / server close) or our 6 h cap (rc 28) ends it; repeated quick failures give up.
++    // an unexpected drop so a brief blip does not end playback. A clean end (exit 0 = finite
++    // resource / server close) or our 6 h cap (exit 28) ends it; repeated quick failures give up.
+     int fails = 0;
+     while (!mStop.load() && mProduced.load() <= mCapBytes) {
+         int64_t before = mProduced.load();
+-        int rc = appendBytesFromCurl(url, kDirectMaxTimeSec, true);
++        int rc = appendBytes(url, kDirectMaxTimeSec, true);
+         if (mStop.load()) break;
+-        if (rc == 0 || rc == 28) break;                 // clean end / long-cap reached -> done
++        if (rc == mediafetch::kExitOk || rc == mediafetch::kExitTimeout) break;   // clean end / long cap
+         int64_t got = mProduced.load() - before;
+         if (got >= 64 * 1024) fails = 0;                // delivered audio then dropped -> reconnect
+         else if (++fails >= 6) break;                   // repeated quick failures -> give up
+@@ -299,57 +204,33 @@ void NanoHls::fetchThread() {
+     // continuously without the wasteful text probe, and let .m3u8 fall through to HLS below.
+     if (mDirectHint) {
+         std::string target = mUrl;
+-        std::string ext = urlPathExt(target);
++        std::string ext = mediafetch::urlPathExt(target);
+         if (ext == "pls" || ext == "asx" || ext == "m3u") {
+-            std::string body = curlText(target);
+-            std::string r = body.empty() ? std::string() : resolveStationPointer(body, target);
+-            if (!r.empty()) { target = r; ext = urlPathExt(target); }
+-            else if (looksLikePlaylist(body)) { /* an EXTM3U HLS .m3u: fall through to HLS */ ext = "m3u8"; }
++            std::string body = fetchText(target);
++            std::string r = body.empty() ? std::string() : mediafetch::resolveStationPointer(body, target);
++            if (!r.empty()) { target = r; ext = mediafetch::urlPathExt(target); }
++            else if (mediafetch::looksLikePlaylist(body)) { /* an EXTM3U HLS .m3u: fall through to HLS */ ext = "m3u8"; }
+         }
+         if (ext != "m3u8") { streamContinuous(target); return; }
+         mUrl = target;   // HLS station: continue into the HLS handler below using the resolved URL
+     }
+ 
+     std::string playlistUrl = mUrl;
+-    std::string text = curlText(playlistUrl);
++    std::string text = fetchText(playlistUrl);
+     if (text.empty()) { HLOGW("NanoHls: empty fetch for %s", mUrl.c_str()); setDone(); return; }
+ 
+-    if (!looksLikePlaylist(text)) {
++    if (!mediafetch::looksLikePlaylist(text)) {
+         if (mDirectHint) streamContinuous(mUrl); else streamDirect(mUrl);   // direct media stream
+         return;
+     }
+ 
+     // Master playlist: pick the lowest-bandwidth variant (most reliable on this device).
+-    if (text.find("#EXT-X-STREAM-INF") != std::string::npos) {
+-        std::string bestUrl; long bestBw = -1;
+-        size_t pos = 0;
+-        while (pos < text.size()) {
+-            size_t eol = text.find('\n', pos);
+-            if (eol == std::string::npos) eol = text.size();
+-            std::string line = text.substr(pos, eol - pos);
+-            pos = eol + 1;
+-            if (line.compare(0, 18, "#EXT-X-STREAM-INF:") != 0) continue;
+-            long bw = 0;
+-            size_t b = line.find("BANDWIDTH=");
+-            if (b != std::string::npos) bw = atol(line.c_str() + b + 10);
+-            // next non-blank, non-# line is the variant URL
+-            std::string vurl;
+-            while (pos < text.size()) {
+-                size_t e2 = text.find('\n', pos);
+-                if (e2 == std::string::npos) e2 = text.size();
+-                std::string l2 = text.substr(pos, e2 - pos);
+-                pos = e2 + 1;
+-                while (!l2.empty() && (l2.back() == '\r' || l2.back() == ' ')) l2.pop_back();
+-                if (l2.empty() || l2[0] == '#') continue;
+-                vurl = l2; break;
+-            }
+-            if (vurl.empty()) continue;
+-            if (bestBw < 0 || (bw > 0 && bw < bestBw)) { bestBw = bw > 0 ? bw : 1; bestUrl = vurl; }
+-        }
++    if (mediafetch::isMasterPlaylist(text)) {
++        const std::string bestUrl = mediafetch::pickLowestVariant(text);
+         if (bestUrl.empty()) { HLOGW("NanoHls: no variant in master"); setDone(); return; }
+-        playlistUrl = urlResolve(mUrl, bestUrl);
+-        text = curlText(playlistUrl);
+-        if (text.empty() || !looksLikePlaylist(text)) { setDone(); return; }
++        playlistUrl = mediafetch::urlResolve(mUrl, bestUrl);
++        text = fetchText(playlistUrl);
++        if (text.empty() || !mediafetch::looksLikePlaylist(text)) { setDone(); return; }
+     }
+ 
+     // Media playlist loop (VOD: fetch all then done; live: re-poll for new segments).
+@@ -359,67 +240,43 @@ void NanoHls::fetchThread() {
+         if (mStop.load()) break;
+         if (mProduced.load() > mCapBytes) { HLOGI("NanoHls: byte cap reached"); break; }
+ 
+-        bool encrypted = false, endList = false;
+-        int64_t mediaSeq = 0;
+-        std::vector<std::string> segs;
+-        {
+-            size_t pos = 0; int idx = 0;
+-            while (pos < text.size()) {
+-                size_t eol = text.find('\n', pos);
+-                if (eol == std::string::npos) eol = text.size();
+-                std::string line = text.substr(pos, eol - pos);
+-                pos = eol + 1;
+-                while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t')) line.pop_back();
+-                if (line.empty()) continue;
+-                if (line[0] == '#') {
+-                    if (line.compare(0, 22, "#EXT-X-MEDIA-SEQUENCE:") == 0)
+-                        mediaSeq = atoll(line.c_str() + 22);
+-                    else if (line.compare(0, 11, "#EXT-X-KEY:") == 0 && line.find("METHOD=NONE") == std::string::npos
+-                             && line.find("METHOD=") != std::string::npos)
+-                        encrypted = true;
+-                    else if (line.compare(0, 14, "#EXT-X-ENDLIST") == 0)
+-                        endList = true;
+-                    continue;
+-                }
+-                segs.push_back(line);   // a segment URI (paired by position with its #EXTINF)
+-                idx++;
+-            }
+-        }
++        const mediafetch::MediaPlaylist pl = mediafetch::parseMediaPlaylist(text);
+ 
+-        if (encrypted && lastSeq < 0) { HLOGW("NanoHls: AES-encrypted stream unsupported"); break; }
++        if (pl.encrypted && lastSeq < 0) { HLOGW("NanoHls: AES-encrypted stream unsupported"); break; }
+ 
+         // Live media-sequence reset (server failover / encoder restart re-numbers from a
+         // lower base): if the WHOLE new window sits below our watermark, none of its
+         // segments would ever be fetched and the stream silently stalls. Adopt the new
+         // frontier so playback continues. (A window that merely slid forward past us keeps
+         // maxSeq >= lastSeq and is handled normally as a gap.)
+-        if (lastSeq >= 0 && !segs.empty() && (mediaSeq + (int64_t)segs.size() - 1) < lastSeq) {
++        const int64_t resynced = mediafetch::resyncLastSeq(lastSeq, pl);
++        if (resynced != lastSeq) {
+             HLOGW("NanoHls: media-sequence reset (%lld < %lld), re-syncing",
+-                  (long long)(mediaSeq + (int64_t)segs.size() - 1), (long long)lastSeq);
+-            lastSeq = mediaSeq - 1;
++                  (long long)(pl.mediaSeq + (int64_t)pl.segments.size() - 1), (long long)lastSeq);
++            lastSeq = resynced;
+         }
+ 
+         bool fetchedAny = false;
+-        for (size_t i = 0; i < segs.size(); i++) {
++        for (size_t i = 0; i < pl.segments.size(); i++) {
+             if (mStop.load()) break;
+-            int64_t seq = mediaSeq + (int64_t)i;
++            int64_t seq = pl.mediaSeq + (int64_t)i;
+             if (seq <= lastSeq) continue;
+-            std::string segUrl = urlResolve(playlistUrl, segs[i]);
++            std::string segUrl = mediafetch::urlResolve(playlistUrl, pl.segments[i]);
+             fetchSegment(segUrl);
+             lastSeq = seq;
+             fetchedAny = true;
+             if (mProduced.load() > mCapBytes) break;
+         }
+ 
+-        if (endList) break;            // VOD complete
++        if (pl.endList) break;         // VOD complete
+         if (mStop.load()) break;
+         // Live: re-poll the media playlist for new segments.
+         if (!fetchedAny) { if (++emptyPolls > 40) break; }   // ~2 min with nothing new -> give up
+         else emptyPolls = 0;
+         // pace at ~2s (or one target-duration); short enough for live, light on the server
+         for (int s = 0; s < 4 && !mStop.load(); s++) usleep(500000);
+-        std::string nt = curlText(playlistUrl);
+-        if (!nt.empty() && looksLikePlaylist(nt)) text = nt;
++        std::string nt = fetchText(playlistUrl);
++        if (!nt.empty() && mediafetch::looksLikePlaylist(nt)) text = nt;
+     }
+     setDone();
+     // Unlink the temp file now that no more bytes will be written. The reader fd stays
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoHls.h b/frameworks/base/cmds/gammaos-nano/NanoHls.h
+index 8a9818a4280..07436eea2d0 100644
+--- a/frameworks/base/cmds/gammaos-nano/NanoHls.h
++++ b/frameworks/base/cmds/gammaos-nano/NanoHls.h
+@@ -18,7 +18,9 @@
+ //
+ // The platform NDK AMediaExtractor cannot open http(s) URLs from a native process
+ // (no Java MediaHTTPService -> setDataSource(url) returns UNSUPPORTED). NanoHls works
+-// around that: a worker thread fetches the stream with device curl and concatenates the
++// around that: a worker thread fetches the stream through the Http seam (platform/seams/Http.h:
++// the device's curl on Android, libcurl on Linux; NanoMediaFetch.h has the requests and the
++// playlist rules) and concatenates the
+ // raw transport-stream bytes into a temp file, while an AMediaDataSource (custom source)
+ // serves those bytes to AMediaExtractor with blocking reads (so the system MPEG2TS
+ // extractor + HW codecs decode the stream exactly as for a local .ts).
+@@ -72,6 +74,9 @@ public:
+     // raw-codec container probe has the full setup headers and is not racing the first byte).
+     int64_t produced() const { return mProduced.load(); }
+ 
++    // The folder of the temp files (default /data/system). For the host tests; set it before start().
++    static void setTempDir(const std::string& dir);
++
+     // Internal (public for the C data-source trampolines). Do not call from app code.
+     ssize_t readAt(off64_t offset, void* buffer, size_t size);
+     ssize_t getSize() { return -1; }   // unknown / streaming
+@@ -81,15 +86,18 @@ private:
+     // Stream a non-playlist URL straight to the temp file (direct progressive source, single
+     // pass: read until EOF/timeout, then done). Used for IPTV's rare direct sources.
+     void streamDirect(const std::string& url);
+-    // Stream a continuous progressive source (Internet Radio): one long curl connection,
++    // Stream a continuous progressive source (Internet Radio): one long connection,
+     // reconnecting on an unexpected drop (a clean EOF or our long cap ends it). Disk stays
+     // bounded by maybePunch(); the logical offset keeps growing.
+     void streamContinuous(const std::string& url);
+     // Fetch one segment URL, appending its bytes to the temp file. Returns false on failure.
+     bool fetchSegment(const std::string& url);
+-    // popen curl, write its stdout to the temp file. Returns curl's exit code (0 = clean EOF,
+-    // 28 = our --max-time reached, other = transfer error/drop), or -1 if curl could not run.
+-    int appendBytesFromCurl(const std::string& url, int maxTimeSec, bool icyAudio);
++    // Stream `url` into the temp file (Http's stream, stopped by mStop). Returns the curl exit code
++    // the fetch amounts to (0 = clean end, 28 = maxTimeSec reached, other = transfer error/drop;
++    // mediafetch::exitCodeOf), or -1 for a URL the seam refuses.
++    int appendBytes(const std::string& url, int maxTimeSec, bool icyAudio);
++    // A playlist or station pointer as text (empty on failure), stopped by mStop.
++    std::string fetchText(const std::string& url);
+     // Punch out consumed bytes behind the read frontier so a long radio session does not grow
+     // the temp file on disk without bound (no-op unless directHint; fetch-thread only).
+     void maybePunch();
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeyCombo.h b/frameworks/base/cmds/gammaos-nano/NanoHotkeyCombo.h
 new file mode 100644
 index 00000000000..739b3d0d14b
@@ -38829,19 +39251,72 @@ index 741d137671b..e4fd5ac09cf 100644
  
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoIcyDemux.cpp b/frameworks/base/cmds/gammaos-nano/NanoIcyDemux.cpp
-index 0f402a2bb13..4faa49d8959 100644
+index 0f402a2bb13..441ae5bb3ac 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoIcyDemux.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoIcyDemux.cpp
-@@ -37,7 +37,9 @@ static inline uint32_t le32(const uint8_t* p) {
+@@ -17,6 +17,8 @@
+ #include "NanoIcyDemux.h"
+ #include "NanoHls.h"
+ #include "NanoAudio.h"
++#include "NanoMediaFetch.h"   // the probe's request and sniff (CU-MEDIA-APPS)
++#include "platform/seams/Http.h"
+ 
+ #include <stdio.h>
+ #include <string.h>
+@@ -37,29 +39,18 @@ static inline uint32_t le32(const uint8_t* p) {
  
  // ---- probe -----------------------------------------------------------------
  NanoIcyDemux::Codec NanoIcyDemux::probe(const std::string& url) {
-+    // No quote (shell-quoted below) and http(s) only, so the URL can never read as a curl option.
-     if (url.empty() || url.find('\'') != std::string::npos || url.size() >= 4000) return kUnknown;
-+    if (url.compare(0, 7, "http://") != 0 && url.compare(0, 8, "https://") != 0) return kUnknown;
-     // Grab the first few KB (Range-limited; --max-time bounds servers that ignore Range).
-     std::string cmd = "/system/bin/curl -s -L --max-time 8 --http0.9 -H 'Icy-MetaData: 0' "
-                       "-r 0-8191 -A 'gammaos-nano-radio' '" + url + "' 2>/dev/null";
+-    if (url.empty() || url.find('\'') != std::string::npos || url.size() >= 4000) return kUnknown;
+-    // Grab the first few KB (Range-limited; --max-time bounds servers that ignore Range).
+-    std::string cmd = "/system/bin/curl -s -L --max-time 8 --http0.9 -H 'Icy-MetaData: 0' "
+-                      "-r 0-8191 -A 'gammaos-nano-radio' '" + url + "' 2>/dev/null";
+-    FILE* f = popen(cmd.c_str(), "r");
+-    if (!f) return kUnknown;
+-    uint8_t buf[8192];
+-    size_t n = fread(buf, 1, sizeof(buf), f);
+-    pclose(f);
+-    // Scan the buffer for an Ogg page (icecast streams from the live point, so the capture
+-    // pattern is rarely at offset 0).
+-    for (size_t i = 0; i + 4 <= n; i++)
+-        if (buf[i] == 'O' && buf[i+1] == 'g' && buf[i+2] == 'g' && buf[i+3] == 'S') return kOgg;
+-    // Scan for an ADTS frame sync (0xFF, layer bits 00 - distinguishes from MP3 whose layer != 00)
+-    // CONFIRMED by a second sync at +frame_length, so we never false-positive on stray bytes.
+-    for (size_t i = 0; i + 7 <= n; i++) {
+-        if (buf[i] != 0xFF || (buf[i+1] & 0xF6) != 0xF0) continue;
+-        int fl = ((buf[i+3] & 0x3) << 11) | ((int)buf[i+4] << 3) | (buf[i+5] >> 5);
+-        if (fl >= 7 && i + (size_t)fl + 1 < n &&
+-            buf[i+fl] == 0xFF && (buf[i+fl+1] & 0xF6) == 0xF0)
+-            return kAac;
++    // http(s) only and no quote or control character (the seam's rule), so the URL never reads
++    // as a curl option on Android.
++    if (!nanoseam::http::urlAllowed(url)) return kUnknown;
++    // Grab the first few KB (Range-limited; the cap and the 8 s timeout bound servers that ignore
++    // Range). Through the Http seam: Android's curl with the same words, Linux's libcurl.
++    std::string head;
++    nanoseam::http::get(mediafetch::probeRequest(url), &head, mediafetch::kProbeBytes);
++    switch (mediafetch::sniffIcy(reinterpret_cast<const uint8_t*>(head.data()), head.size())) {
++        case mediafetch::IcySniff::kOgg: return kOgg;
++        case mediafetch::IcySniff::kAac: return kAac;
++        default: return kUnknown;   // MP3 / HLS / unknown -> stays on the AMediaExtractor path
+     }
+-    return kUnknown;   // MP3 / HLS / unknown -> stays on the AMediaExtractor path
+ }
+ 
+ // ---------------------------------------------------------------------------
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoIcyDemux.h b/frameworks/base/cmds/gammaos-nano/NanoIcyDemux.h
+index 3e5649a1b3c..5a138353747 100644
+--- a/frameworks/base/cmds/gammaos-nano/NanoIcyDemux.h
++++ b/frameworks/base/cmds/gammaos-nano/NanoIcyDemux.h
+@@ -23,7 +23,7 @@
+ // it is specific to the streaming source). MP3 and HLS work through the extractor and are
+ // NOT handled here.
+ //
+-// This demuxer bypasses the extractor: it fetches the stream with NanoHls (the same curl ->
++// This demuxer bypasses the extractor: it fetches the stream with NanoHls (the same Http seam ->
+ // temp-file fetcher the IPTV/radio player uses, in directHint continuous mode), parses the
+ // container framing itself (Ogg pages + packet reassembly, or ADTS frames), builds the codec
+ // specific data (CSD) the way the AOSP extractors do, configures an AMediaCodec decoder, and
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoIdlePolicy.h b/frameworks/base/cmds/gammaos-nano/NanoIdlePolicy.h
 new file mode 100644
 index 00000000000..b1743cce58d
@@ -40295,6 +40770,386 @@ index 00000000000..474ad22bed0
 +void pageSize(int iw, int ih, int zoom, int boxW, int boxH, int* w, int* h);
 +
 +}  // namespace nanomanual
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoMediaFetch.h b/frameworks/base/cmds/gammaos-nano/NanoMediaFetch.h
+new file mode 100644
+index 00000000000..4e5660e3ae0
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoMediaFetch.h
+@@ -0,0 +1,374 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// NanoMediaFetch: what IPTV and Internet Radio fetch, and how they read it (CU-MEDIA-APPS).
++//
++// NanoHls (HLS playlists, segments, station pointers, endless radio), NanoIcyDemux's probe and the
++// IPTV and radio list downloads (NanoMenuIptv.cpp, NanoMenuRadio.cpp) fetch through the Http seam
++// (platform/seams/Http.h). On Android the seam runs the same /system/bin/curl words these sites ran
++// before (platform/firmware/Http.cpp); on Linux it is libcurl. The rules here are the sites' own,
++// moved out of them unchanged so both builds and the host tests share one copy (OA-73):
++//
++//   - the requests: the same User-Agent, timeouts, range and Shoutcast flags as before;
++//   - the HLS text rules: URL resolution, master playlist variant choice, media playlist parsing,
++//     the live media-sequence reset, station pointers (.pls, .m3u, .asx);
++//   - the radio probe's byte sniff (Ogg page, confirmed ADTS frame);
++//   - the list checks (an m3u-looking file of some size).
++//
++// Header-only: every function is inline and nothing here runs per frame. Only fetchText and
++// fetchList call the seam; everything else is pure and unit-tested
++// (nano/test/unit/media_apps/mediafetch_test.cpp).
++#pragma once
++
++#include <fcntl.h>
++#include <stdint.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/stat.h>
++#include <unistd.h>
++
++#include <cctype>
++#include <string>
++#include <vector>
++
++#include "platform/seams/Http.h"
++
++namespace android {
++namespace mediafetch {
++
++// The User-Agents the curl commands sent (-A).
++constexpr const char* kIptvUserAgent = "gammaos-nano-iptv";
++constexpr const char* kRadioUserAgent = "gammaos-nano-radio";
++
++// A playlist or station pointer fetched as text (NanoHls): curl --max-time 15, as before. The cap is
++// new with the seam (whose get needs one): no HLS playlist comes near it, and a direct media URL
++// read as text stops there instead of filling memory for 15 seconds.
++constexpr int kTextTimeoutSec = 15;
++constexpr int64_t kTextCapBytes = 8LL * 1024 * 1024;
++// A media segment or a direct stream (NanoHls): curl --max-time 20.
++constexpr int kSegmentTimeoutSec = 20;
++// The radio probe (NanoIcyDemux::probe): curl --max-time 8 -r 0-8191.
++constexpr int kProbeTimeoutSec = 8;
++constexpr int64_t kProbeBytes = 8192;
++// The IPTV and radio lists: curl --max-time 30 -o. The parsers refuse a file over 64 MB, so a longer
++// download is cut there (CapReached) and refused, as it was refused after the whole download before.
++constexpr int kListTimeoutSec = 30;
++constexpr int64_t kListCapBytes = 64LL * 1024 * 1024;
++// curl's exit codes the HLS loops tell apart: 0 a clean end, 28 --max-time reached.
++constexpr int kExitOk = 0;
++constexpr int kExitTimeout = 28;
++
++// ---- requests ------------------------------------------------------------------------------------
++
++// A GET as the sites' "curl -s -L --max-time <timeoutSec> -A <userAgent> URL" made it.
++inline nanoseam::http::Request request(const std::string& url, const char* userAgent, int timeoutSec) {
++    nanoseam::http::Request r;
++    r.url = url;
++    r.userAgent = userAgent ? userAgent : "";
++    r.timeoutSec = timeoutSec;
++    r.followRedirects = true;
++    return r;
++}
++
++// An Icecast or Shoutcast stream: "--http0.9 -H 'Icy-MetaData: 0'" (an ICY 200 answer is read as
++// body; no metadata interleaved with the audio).
++inline void askPlainIcy(nanoseam::http::Request* r) {
++    r->acceptIcy = true;
++    r->headers.push_back("Icy-MetaData: 0");
++}
++
++// The radio probe's request: the first kProbeBytes of the stream.
++inline nanoseam::http::Request probeRequest(const std::string& url) {
++    nanoseam::http::Request r = request(url, kRadioUserAgent, kProbeTimeoutSec);
++    askPlainIcy(&r);
++    r.rangeFirst = 0;
++    r.rangeLast = kProbeBytes - 1;
++    return r;
++}
++
++// The exit code the curl program would have given for a fetch, for the loops that tell a clean end
++// (0) and a reached --max-time (28) from a drop. An error page is a clean end, as curl without
++// --fail exits 0 after printing it (the firmware reports it as Ok, Linux as HttpError).
++inline int exitCodeOf(const nanoseam::http::Response& r) {
++    using nanoseam::http::Status;
++    switch (r.status) {
++        case Status::Ok:
++        case Status::HttpError:
++            return kExitOk;
++        case Status::Timeout:
++            return kExitTimeout;
++        default:
++            return r.transportCode != 0 ? r.transportCode : -1;
++    }
++}
++
++// ---- URLs ----------------------------------------------------------------------------------------
++
++inline std::string urlSchemeHost(const std::string& url) {
++    const size_t s = url.find("://");
++    if (s == std::string::npos) return std::string();
++    const size_t h = url.find('/', s + 3);
++    return (h == std::string::npos) ? url : url.substr(0, h);
++}
++
++inline std::string urlDir(const std::string& url) {
++    const size_t q = url.find('?');
++    const std::string base = (q == std::string::npos) ? url : url.substr(0, q);
++    const size_t sl = base.rfind('/');
++    return (sl == std::string::npos) ? base : base.substr(0, sl + 1);
++}
++
++// A possibly relative reference resolved against the playlist URL.
++inline std::string urlResolve(const std::string& playlistUrl, const std::string& ref) {
++    if (ref.compare(0, 7, "http://") == 0 || ref.compare(0, 8, "https://") == 0) return ref;
++    if (ref.compare(0, 2, "//") == 0) {
++        const size_t s = playlistUrl.find("://");
++        const std::string scheme = (s == std::string::npos) ? "https" : playlistUrl.substr(0, s);
++        return scheme + ":" + ref;
++    }
++    if (!ref.empty() && ref[0] == '/') return urlSchemeHost(playlistUrl) + ref;
++    return urlDir(playlistUrl) + ref;
++}
++
++// The lower-case extension of the URL's last path segment (no query or fragment); "" if none.
++inline std::string urlPathExt(const std::string& url) {
++    const size_t s = url.find("://");
++    std::string p = (s == std::string::npos) ? url : url.substr(s + 3);
++    const size_t cut = p.find_first_of("?#");
++    if (cut != std::string::npos) p = p.substr(0, cut);
++    const size_t sl = p.rfind('/');
++    const std::string seg = (sl == std::string::npos) ? p : p.substr(sl + 1);
++    const size_t dot = seg.rfind('.');
++    if (dot == std::string::npos) return std::string();
++    std::string e = seg.substr(dot + 1);
++    for (char& c : e) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
++    return e;
++}
++
++// ---- HLS text ------------------------------------------------------------------------------------
++
++inline bool looksLikePlaylist(const std::string& s) {
++    return s.find("#EXTM3U") != std::string::npos;
++}
++
++// The first playable stream URL of a .pls, .m3u or .asx station pointer, resolved against baseUrl;
++// "" if there is none.
++inline std::string resolveStationPointer(const std::string& body, const std::string& baseUrl) {
++    size_t pos = 0;
++    while (pos < body.size()) {
++        size_t eol = body.find('\n', pos);
++        if (eol == std::string::npos) eol = body.size();
++        std::string line = body.substr(pos, eol - pos);
++        pos = eol + 1;
++        while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t')) line.pop_back();
++        const size_t b = line.find_first_not_of(" \t");
++        if (b == std::string::npos) continue;
++        line = line.substr(b);
++        if (line.empty()) continue;
++        // PLS: FileN=URL
++        if (line.size() > 4 && (line.compare(0, 4, "File") == 0 || line.compare(0, 4, "file") == 0)) {
++            const size_t eq = line.find('=');
++            if (eq != std::string::npos) {
++                const std::string v = line.substr(eq + 1);
++                if (v.compare(0, 4, "http") == 0) return urlResolve(baseUrl, v);
++            }
++            continue;
++        }
++        // ASX: <ref href="URL"/>
++        size_t href = line.find("href=");
++        if (href == std::string::npos) href = line.find("HREF=");
++        if (href != std::string::npos) {
++            const size_t q1 = line.find_first_of("\"'", href);
++            if (q1 != std::string::npos) {
++                const size_t q2 = line.find_first_of("\"'", q1 + 1);
++                if (q2 != std::string::npos) {
++                    const std::string v = line.substr(q1 + 1, q2 - q1 - 1);
++                    if (v.compare(0, 4, "http") == 0) return urlResolve(baseUrl, v);
++                }
++            }
++            continue;
++        }
++        // Plain M3U: a bare http(s) line (#EXTINF and comments skipped).
++        if (line[0] == '#') continue;
++        if (line.compare(0, 4, "http") == 0) return urlResolve(baseUrl, line);
++    }
++    return std::string();
++}
++
++// A master playlist's lowest-bandwidth variant, as written (resolve it against the master's URL);
++// "" when the text has no variant. A variant without BANDWIDTH is taken only when it comes first
++// (it then counts as 1 bit/s and no later variant replaces it); after a variant with a bandwidth it
++// is never picked. This is how the player has always picked them (the most reliable choice on
++// these devices).
++inline std::string pickLowestVariant(const std::string& text) {
++    std::string bestUrl;
++    long bestBw = -1;
++    size_t pos = 0;
++    while (pos < text.size()) {
++        size_t eol = text.find('\n', pos);
++        if (eol == std::string::npos) eol = text.size();
++        const std::string line = text.substr(pos, eol - pos);
++        pos = eol + 1;
++        if (line.compare(0, 18, "#EXT-X-STREAM-INF:") != 0) continue;
++        long bw = 0;
++        const size_t b = line.find("BANDWIDTH=");
++        if (b != std::string::npos) bw = atol(line.c_str() + b + 10);
++        // The next line that is neither blank nor a tag is the variant's URI.
++        std::string vurl;
++        while (pos < text.size()) {
++            size_t e2 = text.find('\n', pos);
++            if (e2 == std::string::npos) e2 = text.size();
++            std::string l2 = text.substr(pos, e2 - pos);
++            pos = e2 + 1;
++            while (!l2.empty() && (l2.back() == '\r' || l2.back() == ' ')) l2.pop_back();
++            if (l2.empty() || l2[0] == '#') continue;
++            vurl = l2;
++            break;
++        }
++        if (vurl.empty()) continue;
++        if (bestBw < 0 || (bw > 0 && bw < bestBw)) {
++            bestBw = bw > 0 ? bw : 1;
++            bestUrl = vurl;
++        }
++    }
++    return bestUrl;
++}
++
++inline bool isMasterPlaylist(const std::string& text) {
++    return text.find("#EXT-X-STREAM-INF") != std::string::npos;
++}
++
++struct MediaPlaylist {
++    int64_t mediaSeq = 0;               // #EXT-X-MEDIA-SEQUENCE (0 when absent)
++    bool encrypted = false;             // an #EXT-X-KEY with a METHOD other than NONE
++    bool endList = false;               // #EXT-X-ENDLIST: a whole (VOD) list
++    std::vector<std::string> segments;  // the segment URIs, in order, as written
++};
++
++inline MediaPlaylist parseMediaPlaylist(const std::string& text) {
++    MediaPlaylist p;
++    size_t pos = 0;
++    while (pos < text.size()) {
++        size_t eol = text.find('\n', pos);
++        if (eol == std::string::npos) eol = text.size();
++        std::string line = text.substr(pos, eol - pos);
++        pos = eol + 1;
++        while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t')) line.pop_back();
++        if (line.empty()) continue;
++        if (line[0] == '#') {
++            if (line.compare(0, 22, "#EXT-X-MEDIA-SEQUENCE:") == 0) {
++                p.mediaSeq = atoll(line.c_str() + 22);
++            } else if (line.compare(0, 11, "#EXT-X-KEY:") == 0 && line.find("METHOD=NONE") == std::string::npos &&
++                       line.find("METHOD=") != std::string::npos) {
++                p.encrypted = true;
++            } else if (line.compare(0, 14, "#EXT-X-ENDLIST") == 0) {
++                p.endList = true;
++            }
++            continue;
++        }
++        p.segments.push_back(line);
++    }
++    return p;
++}
++
++// The last fetched sequence number after a live server renumbered its window (failover, encoder
++// restart): when the whole new window lies below lastSeq none of it would ever be fetched, so the
++// new window's start becomes the frontier. A window that only slid forward is left alone.
++inline int64_t resyncLastSeq(int64_t lastSeq, const MediaPlaylist& p) {
++    if (lastSeq >= 0 && !p.segments.empty() &&
++        (p.mediaSeq + static_cast<int64_t>(p.segments.size()) - 1) < lastSeq) {
++        return p.mediaSeq - 1;
++    }
++    return lastSeq;
++}
++
++// ---- the radio probe's sniff ---------------------------------------------------------------------
++
++enum class IcySniff { kUnknown, kOgg, kAac };
++
++// Ogg: an "OggS" page anywhere (a station streams from the live point, so rarely at offset 0). AAC:
++// an ADTS sync (0xFFF, layer 00, which MP3 never has) confirmed by a second one a frame length
++// later. Anything else (MP3, HLS) stays with the extractor.
++inline IcySniff sniffIcy(const uint8_t* buf, size_t n) {
++    for (size_t i = 0; i + 4 <= n; i++) {
++        if (buf[i] == 'O' && buf[i + 1] == 'g' && buf[i + 2] == 'g' && buf[i + 3] == 'S') return IcySniff::kOgg;
++    }
++    for (size_t i = 0; i + 7 <= n; i++) {
++        if (buf[i] != 0xFF || (buf[i + 1] & 0xF6) != 0xF0) continue;
++        const int fl = ((buf[i + 3] & 0x3) << 11) | (static_cast<int>(buf[i + 4]) << 3) | (buf[i + 5] >> 5);
++        if (fl >= 7 && i + static_cast<size_t>(fl) + 1 < n && buf[i + fl] == 0xFF && (buf[i + fl + 1] & 0xF6) == 0xF0) {
++            return IcySniff::kAac;
++        }
++    }
++    return IcySniff::kUnknown;
++}
++
++// ---- the lists -----------------------------------------------------------------------------------
++
++// The first bytes of a list (NUL-terminated, as read): an #EXTM3U or #EXTINF playlist, or with
++// bareUrls (the radio list) a list of http(s) URLs.
++inline bool listHeadLooksRight(const char* head, bool bareUrls) {
++    if (strstr(head, "#EXTM3U") || strstr(head, "#EXTINF")) return true;
++    return bareUrls && (strstr(head, "http://") || strstr(head, "https://"));
++}
++
++// The downloaded list at `path`: longer than moreThanBytes, and its first 511 bytes look right.
++inline bool listFileLooksRight(const std::string& path, int64_t moreThanBytes, bool bareUrls) {
++    const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
++    if (fd < 0) return false;
++    struct stat st;
++    bool ok = fstat(fd, &st) == 0 && static_cast<int64_t>(st.st_size) > moreThanBytes;
++    if (ok) {
++        char head[512] = {0};
++        const ssize_t n = read(fd, head, sizeof(head) - 1);
++        ok = n > 0 && listHeadLooksRight(head, bareUrls);
++    }
++    close(fd);
++    return ok;
++}
++
++// ---- the fetches ---------------------------------------------------------------------------------
++
++// A playlist or station pointer as text: what arrived, whatever the outcome (an empty string when
++// nothing did), as the curl pipe gave it. `cancel` stops it (the player's teardown).
++inline std::string fetchText(const std::string& url, const nanoseam::http::CancelFn& cancel) {
++    if (!nanoseam::http::urlAllowed(url)) return std::string();
++    std::string body;
++    nanoseam::http::get(request(url, kIptvUserAgent, kTextTimeoutSec), &body, kTextCapBytes, cancel);
++    return body;
++}
++
++// The IPTV or radio list from `url` into `dst` (a temporary name the caller renames into place).
++// True only when the download completed and a list that looks right arrived. `dst` is removed first,
++// so a stale file from an earlier run is never taken for this download. A download cut short (the
++// timeout, a dropped connection, the cap) or an error the build can see (Linux: an answer of 400 or
++// more) is refused and its file removed, so the caller keeps the list it had (CU-MEDIA-APPS-3).
++inline bool fetchList(const std::string& url, const std::string& dst, const char* userAgent,
++                      int64_t moreThanBytes, bool bareUrls) {
++    if (!nanoseam::http::urlAllowed(url)) return false;
++    unlink(dst.c_str());
++    const nanoseam::http::Response r =
++            nanoseam::http::download(request(url, userAgent, kListTimeoutSec), dst, nanoseam::http::ProgressFn(),
++                                     nanoseam::http::CancelFn(), kListCapBytes);
++    if (r.status != nanoseam::http::Status::Ok) {
++        unlink(dst.c_str());
++        return false;
++    }
++    return listFileLooksRight(dst, moreThanBytes, bareUrls);
++}
++
++}  // namespace mediafetch
++}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp
 index dcd7bbaf475..4d9571740db 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp
@@ -52338,10 +53193,69 @@ index 4af4ff27eea..7bae8e78111 100644
      // every frame, not only when events arrive, because held axes stop
      // emitting events once settled.
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuIptv.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuIptv.cpp
-index 7cd46bc48d1..4d312ba4a82 100644
+index 7cd46bc48d1..7fa57b3ad58 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuIptv.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuIptv.cpp
-@@ -365,7 +365,7 @@ void NanoMenu::buildIptvCategoriesScreen(Ps3Level& out) {
+@@ -17,7 +17,7 @@
+ // GammaOS Nano - IPTV live channel browser (a nano addition).
+ //
+ // Channels are parsed from the community-maintained Free-TV/IPTV playlist
+-// (https://github.com/Free-TV/IPTV). The raw m3u8 is downloaded once via device curl,
++// (https://github.com/Free-TV/IPTV). The raw m3u8 is downloaded once through the Http seam,
+ // cached under /data, and refreshed every 24h; a failed refresh keeps the existing cache
+ // so the list stays usable offline. The browser is a two-level tree: Group (the m3u
+ // group-title - a country or content group) -> alphabetical sub-bucket (only for large
+@@ -29,6 +29,7 @@
+ #include "NanoMenu.h"
+ #include "NanoMenuPS3.h"
+ #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
++#include "NanoMediaFetch.h" // the list fetch through the Http seam (CU-MEDIA-APPS)
+ 
+ #include <algorithm>
+ #include <cctype>
+@@ -84,7 +85,6 @@ static void iptvWriteMarker(const std::string& url) {
+     (void)chmod(kIptvUrlMarker, 0644);
+ }
+ static const long  kIptvMaxAgeSec = 24 * 60 * 60;   // refresh cadence
+-static const int   kIptvFetchTimeoutSec = 30;
+ static const size_t kIptvMaxChannels = 60000;       // sanity bound
+ static const int   kIptvFlatMax = 150;              // groups up to this size list channels directly
+ static const int   kIptvChunk = 110;               // larger groups split into alpha buckets of ~this size
+@@ -100,29 +100,11 @@ static bool iptvCacheExists() {
+     return stat(kIptvCache, &st) == 0 && st.st_size > 0;
+ }
+ 
+-// curl the playlist into `dst`. True only if a non-empty, m3u-looking file was produced.
++// The playlist into `dst`, through the Http seam (Android: the same "curl -s -L --max-time 30 -A
++// gammaos-nano-iptv -o DST URL"; Linux: libcurl). True only if a file of more than 64 bytes that
++// looks like an #EXTM3U/#EXTINF playlist arrived (NanoMediaFetch.h).
+ bool NanoMenu::iptvDownloadIndex(const std::string& dst) {
+-    std::string url = iptvResolveUrl();
+-    if (url.find('\'') != std::string::npos) return false;   // never let a quote break the shell command
+-    std::string cmd = "/system/bin/curl -s -L --max-time " + std::to_string(kIptvFetchTimeoutSec)
+-        + " -A 'gammaos-nano-iptv' -o '" + dst + "' '" + url + "' 2>/dev/null";
+-    FILE* f = popen(cmd.c_str(), "r");
+-    if (!f) return false;
+-    char drain[256];
+-    while (fread(drain, 1, sizeof(drain), f) > 0) { /* drain */ }
+-    pclose(f);
+-
+-    int fd = open(dst.c_str(), O_RDONLY);
+-    if (fd < 0) return false;
+-    struct stat st;
+-    bool ok = (fstat(fd, &st) == 0 && st.st_size > 64);
+-    if (ok) {
+-        char head[512] = {0};
+-        ssize_t n = read(fd, head, sizeof(head) - 1);
+-        ok = (n > 0 && (strstr(head, "#EXTM3U") || strstr(head, "#EXTINF")));
+-    }
+-    close(fd);
+-    return ok;
++    return mediafetch::fetchList(iptvResolveUrl(), dst, mediafetch::kIptvUserAgent, 64, false);
+ }
+ 
+ static std::string iptvAttr(const std::string& line, const char* attr) {
+@@ -365,7 +347,7 @@ void NanoMenu::buildIptvCategoriesScreen(Ps3Level& out) {
      for (size_t c = 0; c < mIptvCats.size(); c++) {
          Ps3Item it; it.label = mIptvCats[c].title; it.kind = PS3_IPTV_GROUP; it.a = (int)c;
          int n = mIptvCats[c].total;
@@ -52350,7 +53264,7 @@ index 7cd46bc48d1..4d312ba4a82 100644
          it.iconTex = iconTexForIcon(4); it.nmapTex = nm; it.iconR = it.iconG = it.iconB = 1.0f;
          out.items.push_back(std::move(it));
      }
-@@ -382,7 +382,7 @@ void NanoMenu::buildIptvCountrySubmenu(int catIdx, Ps3Level& out) {
+@@ -382,7 +364,7 @@ void NanoMenu::buildIptvCountrySubmenu(int catIdx, Ps3Level& out) {
          Ps3Item it; it.label = c.countries[k].name.empty() ? "All" : c.countries[k].name;
          it.kind = PS3_IPTV_COUNTRY; it.a = catIdx; it.b = (int)k;
          int n = (int)c.countries[k].channels.size();
@@ -74596,10 +75510,71 @@ index 00000000000..76d6a0b1554
 +
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuRadio.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuRadio.cpp
-index 92188cbb3b8..051f6f97dd9 100644
+index 92188cbb3b8..200a33be0ea 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuRadio.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuRadio.cpp
-@@ -392,7 +392,7 @@ void NanoMenu::buildRadioRootScreen(Ps3Level& out) {
+@@ -18,7 +18,7 @@
+ //
+ // The audio analog of the IPTV browser (see NanoMenuIptv.cpp). Stations are parsed from a
+ // community-maintained m3u (default the Pulham "Internet Radio HQ URL" list). The raw m3u is
+-// downloaded once via device curl, cached under /data, and refreshed every 24h; a failed refresh
++// downloaded once through the Http seam, cached under /data, and refreshed every 24h; a failed refresh
+ // keeps the existing cache so the list stays usable offline. The user can override the playlist
+ // URL from Settings > Music Settings. Stations are grouped by the m3u group-title; a list with no
+ // group-titles becomes a single "All Stations" group split into alphabetical buckets so the long
+@@ -30,6 +30,7 @@
+ #include "NanoMenu.h"
+ #include "NanoMenuPS3.h"
+ #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
++#include "NanoMediaFetch.h" // the list fetch through the Http seam (CU-MEDIA-APPS)
+ 
+ #include <algorithm>
+ #include <cctype>
+@@ -56,7 +57,6 @@ static const char* kRadioCacheTmp  = "/data/system/nano_radio.m3u.tmp";
+ static const char* kRadioUrlMarker = "/data/system/nano_radio.url";   // URL the cache was fetched from
+ 
+ static const long  kRadioMaxAgeSec = 24 * 60 * 60;   // refresh cadence
+-static const int   kRadioFetchTimeoutSec = 30;
+ static const size_t kRadioMaxStations = 20000;       // sanity bound
+ static const int   kRadioFlatMax = 80;               // a group up to this size lists stations directly
+ static const int   kRadioChunk = 60;                 // larger groups split into alpha buckets of ~this size
+@@ -101,31 +101,11 @@ static bool radioCacheExists() {
+     return stat(kRadioCache, &st) == 0 && st.st_size > 0;
+ }
+ 
+-// curl the playlist into `dst`. True only if a non-empty, m3u-looking file was produced.
++// The playlist into `dst`, through the Http seam (Android: the same "curl -s -L --max-time 30 -A
++// gammaos-nano-radio -o DST URL"; Linux: libcurl). True only if a file of more than 16 bytes that
++// looks like an #EXTM3U/#EXTINF playlist or a bare list of http(s) URLs arrived (NanoMediaFetch.h).
+ bool NanoMenu::radioDownloadIndex(const std::string& dst) {
+-    std::string url = radioResolveUrl();
+-    if (url.find('\'') != std::string::npos) return false;   // never let a quote break the shell command
+-    std::string cmd = "/system/bin/curl -s -L --max-time " + std::to_string(kRadioFetchTimeoutSec)
+-        + " -A 'gammaos-nano-radio' -o '" + dst + "' '" + url + "' 2>/dev/null";
+-    FILE* f = popen(cmd.c_str(), "r");
+-    if (!f) return false;
+-    char drain[256];
+-    while (fread(drain, 1, sizeof(drain), f) > 0) { /* drain */ }
+-    pclose(f);
+-
+-    int fd = open(dst.c_str(), O_RDONLY);
+-    if (fd < 0) return false;
+-    struct stat st;
+-    bool ok = (fstat(fd, &st) == 0 && st.st_size > 16);
+-    if (ok) {
+-        char head[512] = {0};
+-        ssize_t n = read(fd, head, sizeof(head) - 1);
+-        // accept either an #EXTM3U/#EXTINF playlist or a bare list of http URLs
+-        ok = (n > 0 && (strstr(head, "#EXTM3U") || strstr(head, "#EXTINF")
+-                        || strstr(head, "http://") || strstr(head, "https://")));
+-    }
+-    close(fd);
+-    return ok;
++    return mediafetch::fetchList(radioResolveUrl(), dst, mediafetch::kRadioUserAgent, 16, true);
+ }
+ 
+ static std::string radioAttr(const std::string& line, const char* attr) {
+@@ -392,7 +372,7 @@ void NanoMenu::buildRadioRootScreen(Ps3Level& out) {
                  Ps3Item it; it.label = c.buckets[k].name.empty() ? "All" : c.buckets[k].name;
                  it.kind = PS3_RADIO_BUCKET; it.a = 0; it.b = (int)k;
                  int n = (int)c.buckets[k].stations.size();
@@ -74608,7 +75583,7 @@ index 92188cbb3b8..051f6f97dd9 100644
                  it.iconTex = iconTexForIcon(3); it.nmapTex = nm; it.iconR = it.iconG = it.iconB = 1.0f;
                  out.items.push_back(std::move(it));
              }
-@@ -402,7 +402,7 @@ void NanoMenu::buildRadioRootScreen(Ps3Level& out) {
+@@ -402,7 +382,7 @@ void NanoMenu::buildRadioRootScreen(Ps3Level& out) {
      for (size_t c = 0; c < mRadioCats.size(); c++) {
          Ps3Item it; it.label = mRadioCats[c].title; it.kind = PS3_RADIO_GROUP; it.a = (int)c;
          int n = mRadioCats[c].total;
@@ -74617,7 +75592,7 @@ index 92188cbb3b8..051f6f97dd9 100644
          it.iconTex = iconTexForIcon(3); it.nmapTex = nm; it.iconR = it.iconG = it.iconB = 1.0f;
          out.items.push_back(std::move(it));
      }
-@@ -419,7 +419,7 @@ void NanoMenu::buildRadioBucketSubmenu(int catIdx, Ps3Level& out) {
+@@ -419,7 +399,7 @@ void NanoMenu::buildRadioBucketSubmenu(int catIdx, Ps3Level& out) {
          Ps3Item it; it.label = c.buckets[k].name.empty() ? "All" : c.buckets[k].name;
          it.kind = PS3_RADIO_BUCKET; it.a = catIdx; it.b = (int)k;
          int n = (int)c.buckets[k].stations.size();
@@ -118524,10 +119499,10 @@ index 00000000000..23a1df11d6b
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/compat/src/ndk_media_ffmpeg.cpp b/frameworks/base/cmds/gammaos-nano/compat/src/ndk_media_ffmpeg.cpp
 new file mode 100644
-index 00000000000..42002ab8d8a
+index 00000000000..6e996ce7445
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/compat/src/ndk_media_ffmpeg.cpp
-@@ -0,0 +1,1768 @@
+@@ -0,0 +1,1890 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -118564,9 +119539,12 @@ index 00000000000..42002ab8d8a
 +//   NanoIcyDemux, NanoAacDec) is turned into parameters from its keys and csd buffers (MediaCsd.h).
 +// - AMediaExtractor: libavformat over the file descriptor (pread, so the caller's offset is never
 +//   moved), or over an AMediaDataSource's readAt. One track per audio, video or subtitle stream
-+//   (cover art is not a track, as on Android); H.264 and HEVC samples are Annex B (the
++//   (cover art is not a track, as on Android: it is the file format's "albumart" buffer); H.264 and
++//   HEVC samples are Annex B (the
 +//   mp4toannexb filters) and ADTS headers are stripped from AAC, so samples and csd look as
-+//   Android's extractors make them. Timestamps are microseconds from the container's start.
++//   Android's extractors make them. Timestamps are microseconds from the container's start. A seek
++//   with only audio selected lands on the sample that holds the target, as Android's audio
++//   extractors do (NanoAudio's position after a seek is the target; CU-MEDIA-APPS).
 +// - AMediaCodec: a synchronous decoder over libavcodec. Input buffers are copied into packets,
 +//   decoding happens inside the dequeue and queue calls (on Nano's own decode threads; FFmpeg's
 +//   frame threads decode software video in parallel), and the first output is always
@@ -118667,6 +119645,17 @@ index 00000000000..42002ab8d8a
 +constexpr const char* kKeyStride = "stride";
 +constexpr const char* kKeySliceHeight = "slice-height";
 +constexpr const char* kKeyColorFormat = "color-format";
++// The file format's other tags, with Android's names (NdkMediaFormat.h, API 29): Nano reads none of
++// them today; an app on Android sees them, so the back end gives them too (CU-MEDIA-APPS).
++constexpr const char* kKeyAlbumArt = "albumart";
++constexpr const char* kKeyAlbumArtist = "albumartist";
++constexpr const char* kKeyComposer = "composer";
++constexpr const char* kKeyCompilation = "compilation";
++constexpr const char* kKeyDate = "date";
++constexpr const char* kKeyDiscNumber = "discnum";
++// An embedded picture larger than this is left out of the file format (it is copied on every
++// getFileFormat; covers are tens or hundreds of KB).
++constexpr int kMaxAlbumArtBytes = 16 * 1024 * 1024;
 +
 +// MediaCodecInfo.CodecCapabilities: COLOR_FormatYUV420Planar, COLOR_FormatSurface.
 +constexpr int32_t kColorYuv420Planar = 19;
@@ -118835,6 +119824,17 @@ index 00000000000..42002ab8d8a
 +    return s != nullptr;
 +}
 +
++// The NDK's getter for a buffer value (the file format's "albumart", a track's csd). Nano calls none
++// today, so the layer-2 stub header does not declare it; it has the NDK's signature, for the host
++// tests (nano/test/unit/media_apps) and any later caller. The bytes stay the format's.
++bool AMediaFormat_getBuffer(AMediaFormat* format, const char* name, void** data, size_t* size) {
++    const std::vector<uint8_t>* b = findBuffer(format, name);
++    if (!b) return false;
++    if (data) *data = const_cast<uint8_t*>(b->data());
++    if (size) *size = b->size();
++    return true;
++}
++
 +void AMediaFormat_setInt32(AMediaFormat* format, const char* name, int32_t value) {
 +    if (format && name) setInt32(format, name, value);
 +}
@@ -118912,6 +119912,9 @@ index 00000000000..42002ab8d8a
 +// The largest sample readSampleData copies is the caller's buffer; this is only the key Android
 +// sets for a codec's input buffers (NanoVideo's fed path copies up to the codec's capacity).
 +constexpr int32_t kDefaultMaxInputSize = 2 * 1024 * 1024;
++// The most samples a seek's landing drops (CU-MEDIA-APPS): about 7 minutes of AAC, more than any
++// index gap; a stream whose timestamps never reach the target is played from where the seek left it.
++constexpr int kMaxLandSkip = 20000;
 +
 +}  // namespace
 +
@@ -118935,6 +119938,17 @@ index 00000000000..42002ab8d8a
 +    int64_t startUs = 0;
 +    AMediaFormat fileFormat;
 +    bool loggedSmallBuffer = false;
++    // After a seek with only audio selected (landTrack): the samples that end before landUs (or,
++    // landAtOrAfter, that start before it) are dropped as they are read, at most kMaxLandSkip of
++    // them, so the first sample read holds the target (AV_NOPTS_VALUE: no landing). A sample with
++    // no duration that starts before landUs is held back (landHeld) until the next one shows
++    // whether it holds the target.
++    int64_t landUs = AV_NOPTS_VALUE;
++    int landTrack = -1;
++    bool landAtOrAfter = false;
++    int landSkipped = 0;
++    AVPacket* landHeld = nullptr;
++    int64_t landHeldUs = 0;
 +};
 +
 +namespace {
@@ -119050,6 +120064,11 @@ index 00000000000..42002ab8d8a
 +        {AMEDIAFORMAT_KEY_ALBUM, "album"},
 +        {AMEDIAFORMAT_KEY_GENRE, "genre"},
 +        {AMEDIAFORMAT_KEY_CDTRACKNUMBER, "track"},
++        {kKeyAlbumArtist, "album_artist"},
++        {kKeyComposer, "composer"},
++        {kKeyDiscNumber, "disc"},
++        {kKeyCompilation, "compilation"},
++        {kKeyDate, "date"},
 +    };
 +    for (const Row& r : rows) {
 +        const char* v = metadata(ex, r.ffKey);
@@ -119063,6 +120082,18 @@ index 00000000000..42002ab8d8a
 +    const char* date = metadata(ex, "date");
 +    if (!date) date = metadata(ex, "year");
 +    if (date && strlen(date) >= 4) setString(&f, AMEDIAFORMAT_KEY_YEAR, std::string(date, 4));
++    // The embedded cover (ID3 APIC, FLAC or Vorbis METADATA_BLOCK_PICTURE, MP4 covr): FFmpeg makes
++    // it an attached-picture stream, which is no track (buildTracks); Android gives its bytes, the
++    // image file as stored, as the "albumart" buffer. The first one, the front cover as a rule.
++    for (unsigned i = 0; i < ex->fmt->nb_streams; i++) {
++        const AVStream* st = ex->fmt->streams[i];
++        if (!(st->disposition & AV_DISPOSITION_ATTACHED_PIC)) continue;
++        const AVPacket& pic = st->attached_pic;
++        if (pic.data && pic.size > 0 && pic.size <= kMaxAlbumArtBytes) {
++            setBuffer(&f, kKeyAlbumArt, pic.data, (size_t)pic.size);
++            break;
++        }
++    }
 +}
 +
 +void buildTrackFormat(AMediaExtractor* ex, ExtractorTrack* t, const AVStream* st, const AVCodecParameters* par,
@@ -119230,6 +120261,55 @@ index 00000000000..42002ab8d8a
 +void clearQueue(AMediaExtractor* ex) {
 +    for (Sample& s : ex->queue) av_packet_free(&s.packet);
 +    ex->queue.clear();
++    av_packet_free(&ex->landHeld);
++    ex->landUs = AV_NOPTS_VALUE;
++}
++
++// The landing's held sample into the queue (it holds the target), and the landing over.
++void landHere(AMediaExtractor* ex, bool keepHeld) {
++    if (ex->landHeld) {
++        if (keepHeld) {
++            ex->queue.push_back({ex->landHeld, ex->landTrack, ex->landHeldUs});
++        } else {
++            av_packet_free(&ex->landHeld);
++        }
++        ex->landHeld = nullptr;
++    }
++    ex->landUs = AV_NOPTS_VALUE;
++}
++
++// A sample of the landing's track after a seek (seekTo): true when it was taken here (dropped as
++// wholly before the target, or held back), false when it goes into the queue (the landing is over).
++// Android's audio extractors start at the sample that holds the target; FFmpeg's index entry can be
++// seconds before it.
++bool landing(AMediaExtractor* ex, AVPacket* p, bool timed, int64_t us, int64_t durUs) {
++    if (!timed || ex->landSkipped >= kMaxLandSkip) {
++        landHere(ex, true);
++        return false;
++    }
++    if (ex->landAtOrAfter) {   // NEXT_SYNC: the first sample at or after the target
++        if (us < ex->landUs) {
++            ex->landSkipped++;
++            av_packet_free(&p);
++            return true;
++        }
++        landHere(ex, false);
++        return false;
++    }
++    if (durUs > 0 ? us + durUs <= ex->landUs : us < ex->landUs) {
++        ex->landSkipped++;
++        av_packet_free(&ex->landHeld);
++        if (durUs > 0) {
++            av_packet_free(&p);   // wholly before the target
++        } else {
++            ex->landHeld = p;     // may hold the target: the next sample tells
++            ex->landHeldUs = us;
++        }
++        return true;
++    }
++    // This sample holds the target, or starts after it, when a held one (no duration) holds it.
++    landHere(ex, us > ex->landUs);
++    return false;
 +}
 +
 +// One packet of a selected track into the queue, through its filter; takes pkt's reference.
@@ -119246,6 +120326,10 @@ index 00000000000..42002ab8d8a
 +        }
 +        const int64_t ts = p->pts != AV_NOPTS_VALUE ? p->pts : p->dts;
 +        if (ts != AV_NOPTS_VALUE) t.lastUs = toUs(ts, tb) - ex->startUs;
++        if (ex->landUs != AV_NOPTS_VALUE && track == ex->landTrack &&
++            landing(ex, p, ts != AV_NOPTS_VALUE, t.lastUs, p->duration > 0 ? toUs(p->duration, tb) : 0)) {
++            return;   // dropped or held back by a seek's landing
++        }
 +        ex->queue.push_back({p, track, t.lastUs});
 +    };
 +    if (t.bsf) {
@@ -119287,6 +120371,7 @@ index 00000000000..42002ab8d8a
 +        }
 +        if (r < 0) {
 +            ex->eof = true;
++            if (ex->landUs != AV_NOPTS_VALUE) landHere(ex, true);   // the held last sample holds the target
 +            break;
 +        }
 +        const int s = ex->readPacket->stream_index;
@@ -119460,6 +120545,18 @@ index 00000000000..42002ab8d8a
 +    if (r < 0) {
 +        ALOGW("extractor: seek to %lld us failed: %s", (long long)seekPosUs, errorText(r).c_str());
 +        return AMEDIA_ERROR_UNKNOWN;
++    }
++    // Only audio selected (NanoAudio's extractors): FFmpeg lands on the index entry at or before
++    // the target, which for Matroska's sparse cues or an MP3's table of contents can be seconds
++    // early, while NanoAudio counts its position from the target. Android's audio extractors land on
++    // the sample that holds the target (every audio sample is a sync sample), so the samples before
++    // it are dropped as they are read; NEXT_SYNC lands on the first sample at or after it. Video
++    // keeps FFmpeg's key frame: its decoder needs it.
++    if (st && st->codecpar->codec_type == AVMEDIA_TYPE_AUDIO) {
++        ex->landUs = seekPosUs < 0 ? 0 : seekPosUs;
++        ex->landTrack = ex->streamTrack[(size_t)si];
++        ex->landAtOrAfter = m == 1;
++        ex->landSkipped = 0;
 +    }
 +    return AMEDIA_OK;
 +}
@@ -259317,6 +260414,1688 @@ index 00000000000..0cdb64c7460
 +    const Gate none;
 +    EXPECT_FALSE(static_cast<bool>(none));   // an empty Gate: no gate (Android, or no layer)
 +}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/hlsfetch_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/hlsfetch_test.cpp
+new file mode 100644
+index 00000000000..241bbe6788e
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/hlsfetch_test.cpp
+@@ -0,0 +1,358 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// IPTV's and Internet Radio's fetches on the Http seam (CU-MEDIA-APPS), end to end on the host:
++// NanoHls (nano/NanoHls.cpp) over Linux's Http (nano/platform/linux/Http.cpp, libcurl) against a
++// loopback server whose answers each test chooses (route_server.h). A master playlist's lowest
++// variant, a VOD list's segments in order, a live list polled again with its window sliding, an
++// encrypted list refused, a direct stream, a .pls station pointer to a Shoutcast stream, a dropped
++// radio stream reconnected, a teardown that stops an endless stream at once, and the temp file
++// removed. Also the radio probe's request (NanoIcyDemux::probe makes exactly this call) and the
++// IPTV and radio list downloads (mediafetch::fetchList).
++//
++// NanoHls's AMediaDataSource is the NDK's; this program has no media back end, so the five calls
++// NanoHls makes are defined below (the bytes are read with NanoHls::readAt, as NanoTsDemux and
++// NanoIcyDemux read them). Written, not compiled yet (decision OA-36).
++
++#include "NanoHls.h"
++
++#include <dirent.h>
++#include <string.h>
++#include <sys/stat.h>
++#include <unistd.h>
++
++#include <chrono>
++#include <memory>
++#include <string>
++#include <vector>
++
++#include <gtest/gtest.h>
++
++#include "NanoMediaFetch.h"
++#include "compat_test_util.h"
++#include "platform/seams/Http.h"
++#include "route_server.h"
++
++// The NDK data source NanoHls makes, as a plain record (the back end's is media_apps_ffmpeg_test's).
++struct AMediaDataSource {
++    void* userdata = nullptr;
++};
++extern "C" {
++AMediaDataSource* AMediaDataSource_new(void) { return new AMediaDataSource(); }
++void AMediaDataSource_delete(AMediaDataSource* s) { delete s; }
++void AMediaDataSource_setUserdata(AMediaDataSource* s, void* u) { if (s) s->userdata = u; }
++void AMediaDataSource_setReadAt(AMediaDataSource*, AMediaDataSourceReadAt) {}
++void AMediaDataSource_setGetSize(AMediaDataSource*, AMediaDataSourceGetSize) {}
++void AMediaDataSource_setClose(AMediaDataSource*, AMediaDataSourceClose) {}
++}
++
++using android::NanoHls;
++using media_apps_test::Reply;
++using media_apps_test::RouteServer;
++namespace mf = android::mediafetch;
++
++namespace {
++
++std::string bytes(char c, size_t n) { return std::string(n, c); }
++
++// Reads every byte the fetcher produces, as a decoder would, until the end (readAt -1) or timeoutMs.
++std::string readAll(NanoHls& h, int timeoutMs = 20000) {
++    std::string out;
++    char buf[4096];
++    const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
++    while (std::chrono::steady_clock::now() < end) {
++        const ssize_t n = h.readAt((off64_t)out.size(), buf, sizeof buf);
++        if (n < 0) break;
++        if (n == 0) {
++            usleep(2000);
++            continue;
++        }
++        out.append(buf, (size_t)n);
++    }
++    return out;
++}
++
++int64_t msSince(std::chrono::steady_clock::time_point t0) {
++    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
++}
++
++// The temp files NanoHls left in `dir`.
++int tempFiles(const std::string& dir) {
++    int n = 0;
++    if (DIR* d = opendir(dir.c_str())) {
++        while (struct dirent* e = readdir(d)) {
++            if (strncmp(e->d_name, "nano_hls_", 9) == 0) n++;
++        }
++        closedir(d);
++    }
++    return n;
++}
++
++bool hasHeader(const std::string& head, const std::string& line) {
++    return head.find("\r\n" + line + "\r\n") != std::string::npos;
++}
++
++class HlsFetchTest : public compat_test::StoreTest {
++ protected:
++    void SetUp() override {
++        compat_test::StoreTest::SetUp();
++        tmp_ = dir_ / "hls";
++        ASSERT_EQ(mkdir(tmp_.c_str(), 0755), 0);
++        NanoHls::setTempDir(tmp_);
++    }
++    std::string tmp_;
++};
++
++}  // namespace
++
++TEST_F(HlsFetchTest, MasterPicksTheLowestVariantAndVodSegmentsComeInOrder) {
++    RouteServer s([](const std::string& path, const std::string&) {
++        Reply r;
++        if (path == "/master.m3u8") {
++            r.body = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=3000000\nhi/index.m3u8\n"
++                     "#EXT-X-STREAM-INF:BANDWIDTH=600000\nlo/index.m3u8\n";
++        } else if (path == "/lo/index.m3u8") {
++            r.body = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:7\n#EXTINF:6,\ns7.ts\n#EXTINF:6,\n/lo/s8.ts\n"
++                     "#EXTINF:6,\ns9.ts\n#EXT-X-ENDLIST\n";
++        } else if (path == "/lo/s7.ts") {
++            r.body = bytes('a', 5000);
++        } else if (path == "/lo/s8.ts") {
++            r.body = bytes('b', 7000);
++        } else if (path == "/lo/s9.ts") {
++            r.body = bytes('c', 300);
++        } else {
++            r.code = 404;
++            r.reason = "Not Found";
++        }
++        return r;
++    });
++    ASSERT_TRUE(s.ok());
++    {
++        NanoHls h(s.url("/master.m3u8"));
++        ASSERT_TRUE(h.start());
++        ASSERT_TRUE(h.dataSource() != nullptr);
++        EXPECT_EQ(readAll(h), bytes('a', 5000) + bytes('b', 7000) + bytes('c', 300));
++        EXPECT_EQ(h.produced(), 12300);
++    }
++    EXPECT_EQ(s.hits("/hi/index.m3u8"), 0);
++    EXPECT_EQ(s.hits("/lo/s8.ts"), 1);
++    // The words curl had: -A gammaos-nano-iptv, no ICY header for IPTV.
++    EXPECT_TRUE(hasHeader(s.lastHead("/lo/s7.ts"), "User-Agent: gammaos-nano-iptv"));
++    EXPECT_EQ(s.lastHead("/lo/s7.ts").find("Icy-MetaData"), std::string::npos);
++    EXPECT_EQ(tempFiles(tmp_), 0);
++}
++
++TEST_F(HlsFetchTest, LivePlaylistIsPolledAndItsWindowSlides) {
++    RouteServer s([&](const std::string& path, const std::string&) {
++        Reply r;
++        if (path == "/live.m3u8") {
++            // First poll: 0 and 1. Later polls: 1, 2 and the end.
++            r.body = s.hits("/live.m3u8") <= 1
++                    ? "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:2,\nl0.ts\n#EXTINF:2,\nl1.ts\n"
++                    : "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:1\n#EXTINF:2,\nl1.ts\n#EXTINF:2,\nl2.ts\n#EXT-X-ENDLIST\n";
++        } else if (path.compare(0, 2, "/l") == 0) {
++            r.body = path.substr(1, 2) + bytes('.', 1000);
++        }
++        return r;
++    });
++    ASSERT_TRUE(s.ok());
++    NanoHls h(s.url("/live.m3u8"));
++    ASSERT_TRUE(h.start());
++    const std::string got = readAll(h);
++    const std::string seg = bytes('.', 1000);
++    EXPECT_EQ(got, "l0" + seg + "l1" + seg + "l2" + seg);   // l1 once
++    EXPECT_EQ(s.hits("/l1.ts"), 1);
++    EXPECT_GE(s.hits("/live.m3u8"), 2);
++}
++
++TEST_F(HlsFetchTest, EncryptedListIsRefused) {
++    RouteServer s([](const std::string& path, const std::string&) {
++        Reply r;
++        if (path == "/aes.m3u8") r.body = "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"k.bin\"\n#EXTINF:6,\na.ts\n";
++        else r.body = "never fetched";
++        return r;
++    });
++    ASSERT_TRUE(s.ok());
++    NanoHls h(s.url("/aes.m3u8"));
++    ASSERT_TRUE(h.start());
++    EXPECT_EQ(readAll(h, 5000), "");
++    EXPECT_EQ(s.hits("/a.ts"), 0);
++}
++
++TEST_F(HlsFetchTest, DirectStreamPassesThrough) {
++    // A URL that is no playlist: read once as text (the probe), then streamed as it is.
++    const std::string body = std::string("\x47\x40\x00\x10", 4) + bytes('t', 20000);
++    RouteServer s([&](const std::string&, const std::string&) {
++        Reply r;
++        r.body = body;
++        return r;
++    });
++    ASSERT_TRUE(s.ok());
++    NanoHls h(s.url("/channel.ts"));
++    ASSERT_TRUE(h.start());
++    EXPECT_EQ(readAll(h), body);
++    EXPECT_EQ(s.hits("/channel.ts"), 2);
++}
++
++TEST_F(HlsFetchTest, StationPointerLeadsToAShoutcastStream) {
++    RouteServer s([](const std::string&, const std::string&) {
++        Reply r;
++        r.statusLine = "ICY 200 OK";
++        r.headers = "icy-name: Thimsy Test\r\n";
++        r.body = "OggS";
++        r.block = bytes('o', 4096);
++        r.streamBytes = 40960;   // then a clean close: the station ended
++        return r;
++    });
++    ASSERT_TRUE(s.ok());
++    // The .pls on another server; its first http entry is the stream (File1, absolute).
++    RouteServer pointer([&](const std::string&, const std::string&) {
++        Reply r;
++        r.body = "[playlist]\nNumberOfEntries=2\nFile1=" + s.url("/stream") + "\nTitle1=Thimsy Test\n";
++        return r;
++    });
++    ASSERT_TRUE(pointer.ok());
++    NanoHls h(pointer.url("/listen.pls"), /*directHint=*/true);
++    ASSERT_TRUE(h.start());
++    // The ICY head is part of the bytes on both builds: curl --http0.9 (Android) and libcurl's
++    // CURLOPT_HTTP09_ALLOWED (Linux) read an "ICY 200 OK" answer whole as body, and the demuxer
++    // finds the audio after it. route_server sends no Content-Length when streamBytes > 0.
++    EXPECT_EQ(readAll(h), std::string("ICY 200 OK\r\nConnection: close\r\nicy-name: Thimsy Test\r\n\r\n") + "OggS" +
++                                  bytes('o', 40960));
++    EXPECT_EQ(s.hits("/stream"), 1);   // a clean end is not reconnected
++    const std::string head = s.lastHead("/stream");
++    EXPECT_TRUE(hasHeader(head, "Icy-MetaData: 0"));
++    EXPECT_TRUE(hasHeader(head, "User-Agent: gammaos-nano-iptv"));
++}
++
++TEST_F(HlsFetchTest, DroppedRadioStreamReconnects) {
++    RouteServer s([&](const std::string&, const std::string&) {
++        Reply r;
++        if (s.hits("/drop") <= 1) {
++            // Promises a megabyte, sends 80 KB and closes: a drop after real audio (curl 18).
++            r.headers = "Content-Length: 1000000\r\n";
++            r.block = bytes('1', 8192);
++            r.streamBytes = 80 * 1024;
++        } else {
++            r.body = bytes('2', 3000);   // the station's clean end
++        }
++        return r;
++    });
++    ASSERT_TRUE(s.ok());
++    NanoHls h(s.url("/drop"), /*directHint=*/true);
++    ASSERT_TRUE(h.start());
++    EXPECT_EQ(readAll(h, 30000), bytes('1', 80 * 1024) + bytes('2', 3000));
++    EXPECT_EQ(s.hits("/drop"), 2);
++}
++
++TEST_F(HlsFetchTest, TeardownStopsAnEndlessStreamAtOnce) {
++    RouteServer s([](const std::string&, const std::string&) {
++        Reply r;
++        r.statusLine = "ICY 200 OK";
++        r.block = bytes('e', 4096);
++        r.streamBytes = -1;
++        r.blockDelayMs = 20;
++        return r;
++    });
++    ASSERT_TRUE(s.ok());
++    std::unique_ptr<NanoHls> h(new NanoHls(s.url("/endless"), /*directHint=*/true));
++    ASSERT_TRUE(h->start());
++    ASSERT_TRUE(compat_test::eventually([&] { return h->produced() > 16384; }, 10000));
++    const auto t0 = std::chrono::steady_clock::now();
++    h->requestStop();
++    char c;
++    EXPECT_EQ(h->readAt(0, &c, 1), -1);   // a reader is let go at once
++    h.reset();                             // joins the fetcher: the cancel ends the transfer
++    EXPECT_LT(msSince(t0), 3000);
++    EXPECT_EQ(tempFiles(tmp_), 0);
++}
++
++TEST_F(HlsFetchTest, NothingThereEndsWithNoBytes) {
++    RouteServer s([](const std::string&, const std::string&) {
++        Reply r;
++        r.code = 404;
++        r.reason = "Not Found";
++        return r;
++    });
++    ASSERT_TRUE(s.ok());
++    NanoHls h(s.url("/gone.m3u8"));
++    ASSERT_TRUE(h.start());
++    // An empty error page: an empty text fetch ends the stream (as before: curl printed nothing).
++    EXPECT_EQ(readAll(h, 5000), "");
++    EXPECT_EQ(h.produced(), 0);
++}
++
++TEST_F(HlsFetchTest, RadioProbeRequest) {
++    // NanoIcyDemux::probe: Http get with probeRequest and kProbeBytes, then sniffIcy.
++    RouteServer s([](const std::string&, const std::string&) {
++        Reply r;
++        r.statusLine = "ICY 200 OK";
++        r.body = std::string(100, 'x') + "OggS";
++        r.block = bytes('z', 4096);
++        r.streamBytes = -1;
++        return r;
++    });
++    ASSERT_TRUE(s.ok());
++    std::string head;
++    const nanoseam::http::Response r =
++            nanoseam::http::get(mf::probeRequest(s.url("/live")), &head, mf::kProbeBytes);
++    EXPECT_EQ(r.status, nanoseam::http::Status::CapReached);
++    EXPECT_EQ(head.size(), (size_t)mf::kProbeBytes);
++    EXPECT_EQ(mf::sniffIcy(reinterpret_cast<const uint8_t*>(head.data()), head.size()), mf::IcySniff::kOgg);
++    const std::string req = s.lastHead("/live");
++    EXPECT_TRUE(hasHeader(req, "Range: bytes=0-8191"));
++    EXPECT_TRUE(hasHeader(req, "Icy-MetaData: 0"));
++    EXPECT_TRUE(hasHeader(req, "User-Agent: gammaos-nano-radio"));
++}
++
++TEST_F(HlsFetchTest, ListDownloads) {
++    RouteServer s([](const std::string& path, const std::string&) {
++        Reply r;
++        if (path == "/iptv.m3u8") {
++            r.body = "#EXTM3U\n#EXTINF:-1 group-title=\"News\",Channel One\nhttps://x.example/one.m3u8\n";
++        } else if (path == "/radio.m3u") {
++            r.body = "http://a.example/live\nhttp://b.example/live\n";
++        } else if (path == "/short") {
++            r.body = "#EXTM3U\n";
++        } else if (path == "/cut") {
++            // A list whose head looks right, cut after 100 more bytes of a promised 100000 (curl 18).
++            r.headers = "Content-Length: 100000\r\n";
++            r.body = "#EXTM3U\n#EXTINF:-1 group-title=\"News\",Channel One\nhttps://x.example/one.m3u8\n";
++            r.block = bytes('#', 100);
++            r.streamBytes = 100;
++        } else {
++            r.code = 404;
++            r.reason = "Not Found";
++            r.body = "<html><body>Not Found, and long enough to pass a size check alone</body></html>";
++        }
++        return r;
++    });
++    ASSERT_TRUE(s.ok());
++    const std::string dst = dir_ / "list.tmp";
++    EXPECT_TRUE(mf::fetchList(s.url("/iptv.m3u8"), dst, mf::kIptvUserAgent, 64, false));
++    EXPECT_TRUE(hasHeader(s.lastHead("/iptv.m3u8"), "User-Agent: gammaos-nano-iptv"));
++    EXPECT_TRUE(mf::fetchList(s.url("/radio.m3u"), dst, mf::kRadioUserAgent, 16, true));
++    EXPECT_FALSE(mf::fetchList(s.url("/radio.m3u"), dst, mf::kIptvUserAgent, 64, false));   // IPTV wants #EXTM3U
++    EXPECT_FALSE(mf::fetchList(s.url("/short"), dst, mf::kIptvUserAgent, 64, false));
++    EXPECT_FALSE(mf::fetchList(s.url("/missing"), dst, mf::kRadioUserAgent, 16, true));
++    // A download cut short is refused and removed, though its head looks right (CU-MEDIA-APPS-3).
++    EXPECT_FALSE(mf::fetchList(s.url("/cut"), dst, mf::kIptvUserAgent, 64, false));
++    EXPECT_NE(access(dst.c_str(), F_OK), 0);
++    // A stale file is never taken for a failed download.
++    EXPECT_TRUE(mf::fetchList(s.url("/radio.m3u"), dst, mf::kRadioUserAgent, 16, true));
++    EXPECT_FALSE(mf::fetchList("http://127.0.0.1:1/refused", dst, mf::kRadioUserAgent, 16, true));
++    EXPECT_FALSE(mf::fetchList("http://127.0.0.1/it's", dst, mf::kRadioUserAgent, 16, true));
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/media_apps.mk b/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/media_apps.mk
+new file mode 100644
+index 00000000000..dff09df445a
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/media_apps.mk
+@@ -0,0 +1,114 @@
++# Copyright (C) 2026 The Thimsy OS Project
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#      http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++# MEDIA-APPS' host tests (CU-MEDIA-APPS): the music, video, IPTV and radio players' fetches and their
++# media back end, with g++ and make only, against Nano's compat shims and libthimsy
++# (nano/test/host/compat/compat.mk), the same memory guard, limits and sanitizers:
++#
++#   nice -n 19 make -f nano/test/unit/media_apps/media_apps.mk -j1 check
++#
++#   mediafetch_test        NanoMediaFetch.h's rules (no network, no outside library)
++#   hlsfetch_test          NanoHls over Linux's Http (libcurl) against a loopback server
++#                          (libcurl4-openssl-dev, nano/test/host/DEPS.md)
++#   media_apps_ffmpeg_test the back end's tags, cover, audio seek and streaming sources, and
++#                          NanoHls feeding it; built only when pkg-config finds FFmpeg 7 or later
++#                          (libavcodec 61) with libswresample and libswscale, as mk.d/media.mk's
++#                          media_test (NANO_MEDIA_FFMPEG defined, hardware decoding off)
++#
++# Output under MA_O. Written, not run yet (decision OA-36).
++
++MA_MK := $(abspath $(lastword $(MAKEFILE_LIST)))
++MA_DIR := $(patsubst %/,%,$(dir $(MA_MK)))
++MA_NANO := $(abspath $(MA_DIR)/../../..)
++MA_PLAT := $(MA_NANO)/platform/linux
++MA_O ?= $(HOME)/.cache/thimsy/nano-host/media-apps
++COMPAT_O ?= $(HOME)/.cache/thimsy/nano-host/compat
++
++check: check-media-apps
++.DEFAULT_GOAL := check
++
++include $(MA_NANO)/test/host/compat/compat.mk
++
++# The tests' own folder (route_server.h), Linux's platform folder (its media/ headers), nano/ for
++# quoted includes only ("NanoHls.h", "platform/seams/Http.h"), and the layer-2 stub headers for the
++# NDK media ones (media/NdkMedia*.h), after the compat layer's.
++MA_CPPFLAGS := $(COMPAT_TEST_CPPFLAGS) -iquote $(MA_DIR) -I$(MA_PLAT) -iquote $(MA_NANO) \
++	-I$(MA_NANO)/compat/stubs/include
++# Nano's own files build with the unit tests' warnings (nano/test/host/Makefile UNIT_WARN), the tests
++# and the platform's files with compat.mk's.
++MA_NANO_WARN := -Wall -Werror -Wno-class-memaccess -Wno-stringop-truncation -Wno-format-truncation \
++	-Wno-dangling-else -Wno-misleading-indentation
++
++MA_TESTS := mediafetch_test hlsfetch_test
++# MA_NANO_SRCS_<test>: files of nano/; MA_PLAT_SRCS_<test>: files of nano/platform/linux/.
++MA_NANO_SRCS_hlsfetch_test := NanoHls.cpp
++MA_PLAT_SRCS_hlsfetch_test := Http.cpp
++MA_LIBS_hlsfetch_test := -lcurl
++
++MA_MEDIA_PKGS := libavformat libavcodec libavutil libswresample libswscale
++MA_HAVE_FFMPEG := $(shell pkg-config --exists 'libavcodec >= 61' $(MA_MEDIA_PKGS) 2>/dev/null && echo yes)
++ifeq ($(MA_HAVE_FFMPEG),yes)
++MA_TESTS += media_apps_ffmpeg_test
++MA_NANO_SRCS_media_apps_ffmpeg_test := NanoHls.cpp compat/src/ndk_media_ffmpeg.cpp compat/src/imagereader_linux.cpp
++MA_PLAT_SRCS_media_apps_ffmpeg_test := Http.cpp media/MediaSink.cpp media/MediaMime.cpp media/MediaCsd.cpp \
++	media/Ac3Frame.cpp media/NanoAc3Ffmpeg.cpp media/HwDecode.cpp media/HwDecodeFfmpeg.cpp media/V4l2Probe.cpp \
++	media/PrimeFrame.cpp
++MA_DEFS_media_apps_ffmpeg_test := -DNANO_MEDIA_FFMPEG $(shell pkg-config --cflags $(MA_MEDIA_PKGS))
++MA_LIBS_media_apps_ffmpeg_test := $(shell pkg-config --libs $(MA_MEDIA_PKGS)) -lcurl
++else
++$(info nano media-apps: media_apps_ffmpeg_test left out (no FFmpeg 7 development files: pkg-config $(MA_MEDIA_PKGS)))
++endif
++
++.PHONY: check check-media-apps media-apps-clean
++
++# Each test's objects in a folder of its own, so its defines reach only its files.
++define MA_TEST_RULE
++$(MA_O)/$(1)/test.o: $(MA_DIR)/$(1).cpp | compat-guard
++	@mkdir -p $$(@D)
++	$$(COMPAT_CC_RUN) $$(CXX) $$(COMPAT_STD) $$(COMPAT_WARN) $$(COMPAT_ASAN_FLAGS) $$(MA_CPPFLAGS) $$(MA_DEFS_$(1)) \
++		-MMD -MP -c $$< -o $$@
++$(MA_O)/$(1)/nano/%.o: $(MA_NANO)/%.cpp | compat-guard
++	@mkdir -p $$(@D)
++	$$(COMPAT_CC_RUN) $$(CXX) $$(COMPAT_STD) $$(MA_NANO_WARN) $$(COMPAT_ASAN_FLAGS) $$(MA_CPPFLAGS) $$(MA_DEFS_$(1)) \
++		-MMD -MP -c $$< -o $$@
++$(MA_O)/$(1)/plat/%.o: $(MA_PLAT)/%.cpp | compat-guard
++	@mkdir -p $$(@D)
++	$$(COMPAT_CC_RUN) $$(CXX) $$(COMPAT_STD) $$(COMPAT_WARN) $$(COMPAT_ASAN_FLAGS) $$(MA_CPPFLAGS) $$(MA_DEFS_$(1)) \
++		-MMD -MP -c $$< -o $$@
++$(MA_O)/bin/$(1): $(MA_O)/$(1)/test.o $(MA_NANO_SRCS_$(1):%.cpp=$(MA_O)/$(1)/nano/%.o) \
++		$(MA_PLAT_SRCS_$(1):%.cpp=$(MA_O)/$(1)/plat/%.o) $(COMPAT_ASAN_LIB) $(COMPAT_LIBTHIMSY_ASAN) | compat-guard
++	@mkdir -p $$(@D)
++	$$(COMPAT_CC_RUN) $$(CXX) $$(COMPAT_ASAN_FLAGS) $$(filter %.o,$$^) $$(MA_LIBS_$(1)) $$(NANOCOMPAT_ASAN_LIBS) -o $$@
++endef
++$(foreach t,$(MA_TESTS),$(eval $(call MA_TEST_RULE,$(t))))
++
++check-media-apps: compat-guard $(MA_TESTS:%=$(MA_O)/bin/%)
++	@mkdir -p $(MA_O)/log $(MA_O)/tmp; total=0; failed=0; bad=""; \
++	for t in $(MA_TESTS); do \
++		echo "== $$t"; \
++		if TMPDIR=$(MA_O)/tmp $(COMPAT_TEST_ENV) $(COMPAT_TEST_RUN) $(MA_O)/bin/$$t >$(MA_O)/log/$$t.log 2>&1; then ok=1; else ok=0; fi; \
++		cat $(MA_O)/log/$$t.log; \
++		line=$$(grep -E '^[0-9]+ tests, [0-9]+ failed$$' $(MA_O)/log/$$t.log | tail -n 1); \
++		n=$$(echo "$$line" | awk '{print $$1}'); m=$$(echo "$$line" | awk '{print $$3}'); \
++		total=$$((total + $${n:-0})); failed=$$((failed + $${m:-0})); \
++		if [ $$ok = 0 ] || [ -z "$$line" ]; then bad="$$bad $$t"; fi; \
++	done; \
++	echo "nano media-apps: $$total tests, $$failed failed"; \
++	if [ -n "$$bad" ]; then echo "nano media-apps: FAILED:$$bad" >&2; exit 1; fi
++
++media-apps-clean:
++	@test -n "$(MA_O)" && test "$(MA_O)" != "/"
++	rm -rf -- "$(MA_O)"
++
++-include $(wildcard $(MA_O)/*/*.d $(MA_O)/*/*/*.d $(MA_O)/*/*/*/*.d $(MA_O)/*/*/*/*/*.d)
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/media_apps_ffmpeg_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/media_apps_ffmpeg_test.cpp
+new file mode 100644
+index 00000000000..5961d8c6702
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/media_apps_ffmpeg_test.cpp
+@@ -0,0 +1,739 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The media apps on the Linux media back end, on the host (CU-MEDIA-APPS): the NDK calls Nano's music,
++// video, IPTV and radio players make (compat/src/ndk_media_ffmpeg.cpp), on fixtures this test writes
++// with the host FFmpeg's encoders:
++//
++//   - the file format's tags as the music scanner and Android's NDK give them (title, artist, album,
++//     track, year, album artist, composer, disc, date, compilation) and the embedded cover as the
++//     "albumart" buffer;
++//   - an audio seek as NanoAudio makes it (seekTo PREVIOUS_SYNC on its cached extractor, a new
++//     codec, flush): the first sample holds the target and the sound from there is what is left;
++//   - the DSi Menu Music's WAV (16-bit PCM, "audio/raw", the raw-PCM codec) and its loop by seek(0);
++//   - a streaming custom data source as NanoHls is to the extractor (no size, short reads, reads
++//     with nothing yet): AAC in MPEG-TS (IPTV's audio), MP3 (a radio station), H.264 in MPEG-TS;
++//   - NanoHls itself (nano/NanoHls.cpp over Linux's Http) feeding the extractor: an HLS list of
++//     MPEG-TS segments, and a Shoutcast MP3 station, from a loopback server.
++//
++// A case whose encoder or muxer the host FFmpeg lacks is skipped. Hardware decoding is off.
++// Built by media_apps.mk only when pkg-config finds FFmpeg 7 or later, with NANO_MEDIA_FFMPEG.
++// Written, not compiled yet (decision OA-36).
++
++#include <fcntl.h>
++#include <math.h>
++#include <stdint.h>
++#include <string.h>
++#include <sys/stat.h>
++#include <unistd.h>
++
++#include <algorithm>
++#include <map>
++#include <string>
++#include <vector>
++
++extern "C" {
++#include <libavcodec/avcodec.h>
++#include <libavformat/avformat.h>
++#include <libavutil/channel_layout.h>
++#include <libavutil/dict.h>
++#include <libavutil/frame.h>
++#include <libavutil/samplefmt.h>
++}
++
++#include <cutils/properties.h>
++#include <gtest/gtest.h>
++#include <media/NdkMediaCodec.h>
++#include <media/NdkMediaDataSource.h>
++#include <media/NdkMediaExtractor.h>
++#include <media/NdkMediaFormat.h>
++
++#include "NanoHls.h"
++#include "compat_test_util.h"
++#include "media/HwDecode.h"
++#include "route_server.h"
++
++// The NDK's buffer getter: the back end defines it (the stub header does not declare it).
++extern "C" bool AMediaFormat_getBuffer(AMediaFormat* format, const char* name, void** data, size_t* size);
++
++using media_apps_test::Reply;
++using media_apps_test::RouteServer;
++
++namespace {
++
++// A 1x1 PNG, the cover written into the fixtures.
++const uint8_t kCover[] = {
++        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00,
++        0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x04, 0x00, 0x00, 0x00, 0xb5, 0x1c, 0x0c, 0x02, 0x00,
++        0x00, 0x00, 0x0b, 0x49, 0x44, 0x41, 0x54, 0x78, 0xda, 0x63, 0x64, 0x60, 0x00, 0x00, 0x00, 0x06, 0x00,
++        0x02, 0x30, 0x81, 0xd0, 0x2f, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82};
++
++// The extractor's seek modes: NanoAudio passes PREVIOUS_SYNC; NEXT_SYNC is the NDK's 1, which the
++// stub header does not name (Nano never passes it).
++constexpr SeekMode kPreviousSync = AMEDIAEXTRACTOR_SEEK_PREVIOUS_SYNC;
++constexpr SeekMode kNextSync = static_cast<SeekMode>(1);
++
++// --- fixtures ----------------------------------------------------------------------------------
++
++bool encodeAndWrite(AVCodecContext* enc, AVFormatContext* oc, AVStream* st, AVFrame* frame) {
++    if (avcodec_send_frame(enc, frame) < 0) return false;
++    AVPacket* pkt = av_packet_alloc();
++    bool ok = pkt != nullptr;
++    while (ok) {
++        const int r = avcodec_receive_packet(enc, pkt);
++        if (r == AVERROR(EAGAIN) || r == AVERROR_EOF) break;
++        if (r < 0) {
++            ok = false;
++            break;
++        }
++        av_packet_rescale_ts(pkt, enc->time_base, st->time_base);
++        pkt->stream_index = st->index;
++        if (av_interleaved_write_frame(oc, pkt) < 0) ok = false;
++    }
++    av_packet_free(&pkt);
++    return ok;
++}
++
++enum AVSampleFormat sampleFormatFor(const char* name) {
++    const std::string n = name;
++    if (n == "flac" || n == "mp2" || n == "pcm_s16le") return AV_SAMPLE_FMT_S16;
++    return AV_SAMPLE_FMT_FLTP;   // aac, libmp3lame
++}
++
++struct Tone {
++    std::vector<const char*> encoders;
++    const char* format = nullptr;   // the muxer, or null for the path's extension
++    int rate = 48000;
++    int channels = 2;
++    double seconds = 1.0;
++    std::map<std::string, std::string> tags;
++    bool cover = false;             // an attached PNG (ID3 APIC, FLAC PICTURE)
++};
++
++// A 440 Hz tone, with the first encoder this FFmpeg has; false when it has none, or the muxer refused.
++bool writeTone(const std::string& path, const Tone& t) {
++    const AVCodec* codec = nullptr;
++    for (const char* e : t.encoders) {
++        codec = avcodec_find_encoder_by_name(e);
++        if (codec) break;
++    }
++    if (!codec) return false;
++    AVFormatContext* oc = nullptr;
++    if (avformat_alloc_output_context2(&oc, nullptr, t.format, path.c_str()) < 0 || !oc) return false;
++    for (const auto& kv : t.tags) av_dict_set(&oc->metadata, kv.first.c_str(), kv.second.c_str(), 0);
++    AVStream* st = avformat_new_stream(oc, nullptr);
++    AVCodecContext* enc = avcodec_alloc_context3(codec);
++    AVStream* pic = nullptr;
++    if (t.cover && st) {
++        pic = avformat_new_stream(oc, nullptr);
++        if (pic) {
++            pic->disposition = AV_DISPOSITION_ATTACHED_PIC;
++            pic->codecpar->codec_type = AVMEDIA_TYPE_VIDEO;
++            pic->codecpar->codec_id = AV_CODEC_ID_PNG;
++            pic->codecpar->width = 1;
++            pic->codecpar->height = 1;
++            pic->time_base = AVRational{1, 90000};
++        }
++    }
++    AVFrame* f = av_frame_alloc();
++    bool ok = st && enc && f && (!t.cover || pic);
++    if (ok) {
++        enc->strict_std_compliance = FF_COMPLIANCE_EXPERIMENTAL;
++        if (oc->oformat->flags & AVFMT_GLOBALHEADER) enc->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
++        enc->sample_fmt = sampleFormatFor(codec->name);
++        enc->sample_rate = t.rate;
++        av_channel_layout_default(&enc->ch_layout, t.channels);
++        enc->bit_rate = 128000;
++        enc->time_base = AVRational{1, t.rate};
++        ok = avcodec_open2(enc, codec, nullptr) >= 0 && avcodec_parameters_from_context(st->codecpar, enc) >= 0;
++    }
++    if (ok) {
++        st->time_base = enc->time_base;
++        ok = avio_open(&oc->pb, path.c_str(), AVIO_FLAG_WRITE) >= 0 && avformat_write_header(oc, nullptr) >= 0;
++    }
++    if (ok && pic) {
++        // The picture first: the MP3 and FLAC muxers hold the audio until it is written.
++        AVPacket* p = av_packet_alloc();
++        ok = p && av_new_packet(p, (int)sizeof(kCover)) >= 0;
++        if (ok) {
++            memcpy(p->data, kCover, sizeof(kCover));
++            p->stream_index = pic->index;
++            p->flags |= AV_PKT_FLAG_KEY;
++            ok = av_interleaved_write_frame(oc, p) >= 0;
++        }
++        av_packet_free(&p);
++    }
++    if (ok) {
++        const int frameSize = enc->frame_size > 0 ? enc->frame_size : 1024;
++        f->nb_samples = frameSize;
++        f->format = enc->sample_fmt;
++        f->sample_rate = t.rate;
++        av_channel_layout_copy(&f->ch_layout, &enc->ch_layout);
++        ok = av_frame_get_buffer(f, 0) >= 0;
++        const int64_t total = (int64_t)(t.rate * t.seconds);
++        for (int64_t pos = 0; ok && pos < total; pos += frameSize) {
++            ok = av_frame_make_writable(f) >= 0;
++            for (int i = 0; ok && i < frameSize; i++) {
++                const float v = 0.4f * (float)sin(2.0 * M_PI * 440.0 * (double)(pos + i) / t.rate);
++                for (int c = 0; c < t.channels; c++) {
++                    if (f->format == AV_SAMPLE_FMT_S16) {
++                        reinterpret_cast<int16_t*>(f->data[0])[i * t.channels + c] = (int16_t)(v * 32767.0f);
++                    } else {
++                        reinterpret_cast<float*>(f->extended_data[c])[i] = v;
++                    }
++                }
++            }
++            f->pts = pos;
++            if (ok) ok = encodeAndWrite(enc, oc, st, f);
++        }
++        if (ok) ok = encodeAndWrite(enc, oc, st, nullptr) && av_write_trailer(oc) == 0;
++    }
++    av_frame_free(&f);
++    avcodec_free_context(&enc);
++    if (oc->pb) avio_closep(&oc->pb);
++    avformat_free_context(oc);
++    return ok;
++}
++
++// frames frames of a moving 64x48 gradient in H.264, in the path's container; false without libx264.
++bool writeVideo(const std::string& path, int frames) {
++    const AVCodec* codec = avcodec_find_encoder_by_name("libx264");
++    if (!codec) return false;
++    AVFormatContext* oc = nullptr;
++    if (avformat_alloc_output_context2(&oc, nullptr, nullptr, path.c_str()) < 0 || !oc) return false;
++    AVStream* st = avformat_new_stream(oc, nullptr);
++    AVCodecContext* enc = avcodec_alloc_context3(codec);
++    AVFrame* f = av_frame_alloc();
++    bool ok = st && enc && f;
++    if (ok) {
++        enc->width = 64;
++        enc->height = 48;
++        enc->pix_fmt = AV_PIX_FMT_YUV420P;
++        enc->time_base = AVRational{1, 25};
++        enc->framerate = AVRational{25, 1};
++        enc->gop_size = 5;
++        enc->max_b_frames = 0;
++        if (oc->oformat->flags & AVFMT_GLOBALHEADER) enc->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
++        ok = avcodec_open2(enc, codec, nullptr) >= 0 && avcodec_parameters_from_context(st->codecpar, enc) >= 0;
++    }
++    if (ok) {
++        st->time_base = enc->time_base;
++        ok = avio_open(&oc->pb, path.c_str(), AVIO_FLAG_WRITE) >= 0 && avformat_write_header(oc, nullptr) >= 0;
++    }
++    if (ok) {
++        f->format = AV_PIX_FMT_YUV420P;
++        f->width = 64;
++        f->height = 48;
++        ok = av_frame_get_buffer(f, 0) >= 0;
++    }
++    for (int n = 0; ok && n < frames; n++) {
++        ok = av_frame_make_writable(f) >= 0;
++        for (int y = 0; ok && y < 48; y++)
++            for (int x = 0; x < 64; x++) f->data[0][y * f->linesize[0] + x] = (uint8_t)(x * 3 + y + n * 4);
++        for (int y = 0; ok && y < 24; y++) {
++            for (int x = 0; x < 32; x++) {
++                f->data[1][y * f->linesize[1] + x] = 128;
++                f->data[2][y * f->linesize[2] + x] = 128;
++            }
++        }
++        f->pts = n;
++        if (ok) ok = encodeAndWrite(enc, oc, st, f);
++    }
++    if (ok) ok = encodeAndWrite(enc, oc, st, nullptr) && av_write_trailer(oc) == 0;
++    av_frame_free(&f);
++    avcodec_free_context(&enc);
++    if (oc->pb) avio_closep(&oc->pb);
++    avformat_free_context(oc);
++    return ok;
++}
++
++// --- the NDK calls, as Nano makes them ----------------------------------------------------------
++
++AMediaExtractor* openFile(const std::string& path) {
++    const int fd = open(path.c_str(), O_RDONLY);
++    if (fd < 0) return nullptr;
++    struct stat st;
++    fstat(fd, &st);
++    AMediaExtractor* ex = AMediaExtractor_new();
++    const media_status_t r = AMediaExtractor_setDataSourceFd(ex, fd, 0, st.st_size);
++    close(fd);
++    if (r != AMEDIA_OK) {
++        AMediaExtractor_delete(ex);
++        return nullptr;
++    }
++    return ex;
++}
++
++int findTrack(AMediaExtractor* ex, const char* prefix, std::string* mime) {
++    for (size_t i = 0; i < AMediaExtractor_getTrackCount(ex); i++) {
++        AMediaFormat* f = AMediaExtractor_getTrackFormat(ex, i);
++        const char* m = nullptr;
++        const bool hit = AMediaFormat_getString(f, AMEDIAFORMAT_KEY_MIME, &m) && m && strncmp(m, prefix, strlen(prefix)) == 0;
++        if (hit && mime) *mime = m;
++        AMediaFormat_delete(f);
++        if (hit) return (int)i;
++    }
++    return -1;
++}
++
++struct Decoded {
++    int rate = 0, channels = 0;
++    int64_t samples = 0;   // audio frames (per channel)
++    int pictures = 0;
++    bool eos = false;
++};
++
++// Feeds every sample of the selected track and drains the codec, as NanoAudio's decode thread does.
++Decoded runCodec(AMediaExtractor* ex, AMediaCodec* codec) {
++    Decoded d;
++    bool inputDone = false;
++    for (int guard = 0; guard < 40000 && !d.eos; guard++) {
++        if (!inputDone) {
++            const ssize_t ib = AMediaCodec_dequeueInputBuffer(codec, 2000);
++            if (ib >= 0) {
++                size_t cap = 0;
++                uint8_t* in = AMediaCodec_getInputBuffer(codec, (size_t)ib, &cap);
++                const ssize_t n = in ? AMediaExtractor_readSampleData(ex, in, cap) : -1;
++                if (n < 0) {
++                    AMediaCodec_queueInputBuffer(codec, (size_t)ib, 0, 0, 0, AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM);
++                    inputDone = true;
++                } else {
++                    const int64_t t = AMediaExtractor_getSampleTime(ex);
++                    AMediaCodec_queueInputBuffer(codec, (size_t)ib, 0, (size_t)n, t < 0 ? 0 : (uint64_t)t, 0);
++                    AMediaExtractor_advance(ex);
++                }
++            }
++        }
++        AMediaCodecBufferInfo info;
++        const ssize_t ob = AMediaCodec_dequeueOutputBuffer(codec, &info, 2000);
++        if (ob == AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED) {
++            AMediaFormat* of = AMediaCodec_getOutputFormat(codec);
++            int32_t v = 0;
++            if (AMediaFormat_getInt32(of, AMEDIAFORMAT_KEY_SAMPLE_RATE, &v)) d.rate = v;
++            if (AMediaFormat_getInt32(of, AMEDIAFORMAT_KEY_CHANNEL_COUNT, &v)) d.channels = v;
++            AMediaFormat_delete(of);
++        } else if (ob >= 0) {
++            if (info.size > 0) {
++                if (d.channels > 0) d.samples += info.size / 2 / d.channels;
++                else d.pictures++;
++            }
++            if (info.flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM) d.eos = true;
++            AMediaCodec_releaseOutputBuffer(codec, (size_t)ob, false);
++        } else if (ob != AMEDIACODEC_INFO_TRY_AGAIN_LATER) {
++            break;
++        }
++    }
++    return d;
++}
++
++// Decodes the selected track from where the extractor stands, with a new codec flushed first, as
++// NanoAudio's decode thread starts after a seek.
++Decoded decodeFromHere(AMediaExtractor* ex, int track, const std::string& mime) {
++    Decoded d;
++    AMediaFormat* f = AMediaExtractor_getTrackFormat(ex, (size_t)track);
++    AMediaCodec* c = AMediaCodec_createDecoderByType(mime.c_str());
++    if (c && AMediaCodec_configure(c, f, nullptr, nullptr, 0) == AMEDIA_OK && AMediaCodec_start(c) == AMEDIA_OK) {
++        AMediaCodec_flush(c);
++        d = runCodec(ex, c);
++    }
++    if (c) {
++        AMediaCodec_stop(c);
++        AMediaCodec_delete(c);
++    }
++    AMediaFormat_delete(f);
++    return d;
++}
++
++// A live source as NanoHls is to the extractor: no size, at most 1316 bytes a read (seven TS
++// packets), and every third read finds nothing yet.
++struct Feed {
++    std::vector<uint8_t> data;
++    int calls = 0;
++};
++
++ssize_t feedReadAt(void* user, off64_t offset, void* buffer, size_t size) {
++    Feed* f = static_cast<Feed*>(user);
++    if (offset < 0 || (size_t)offset >= f->data.size()) return -1;   // the end
++    if (++f->calls % 3 == 0) return 0;
++    const size_t n = std::min(std::min(size, (size_t)1316), f->data.size() - (size_t)offset);
++    memcpy(buffer, f->data.data() + offset, n);
++    return (ssize_t)n;
++}
++ssize_t feedSize(void*) { return -1; }
++void feedClose(void*) {}
++
++std::vector<uint8_t> readBytes(const std::string& path) {
++    const std::string s = compat_test::readFile(path);
++    return std::vector<uint8_t>(s.begin(), s.end());
++}
++
++class MediaAppsTest : public compat_test::StoreTest {
++ protected:
++    void SetUp() override {
++        compat_test::StoreTest::SetUp();
++        ASSERT_EQ(property_set(nanolinux::media::kHwdecKey, "off"), 0);
++        android::NanoHls::setTempDir(dir_.path());
++    }
++
++    // Opens `data` through a streaming custom source and returns the extractor (null on failure).
++    AMediaExtractor* openStreaming(Feed* feed) {
++        source_ = AMediaDataSource_new();
++        AMediaDataSource_setUserdata(source_, feed);
++        AMediaDataSource_setReadAt(source_, feedReadAt);
++        AMediaDataSource_setGetSize(source_, feedSize);
++        AMediaDataSource_setClose(source_, feedClose);
++        AMediaExtractor* ex = AMediaExtractor_new();
++        if (AMediaExtractor_setDataSourceCustom(ex, source_) != AMEDIA_OK) {
++            AMediaExtractor_delete(ex);
++            return nullptr;
++        }
++        return ex;
++    }
++
++    void TearDown() override {
++        if (source_) AMediaDataSource_delete(source_);
++        source_ = nullptr;
++    }
++
++    AMediaDataSource* source_ = nullptr;
++};
++
++}  // namespace
++
++TEST_F(MediaAppsTest, FileFormatTagsAndCover) {
++    const std::string path = dir_ / "tagged.mp3";
++    Tone t;
++    t.encoders = {"libmp3lame"};
++    t.rate = 44100;
++    t.cover = true;
++    t.tags = {{"title", "Thimsy Tone"}, {"artist", "Thimsy"}, {"album", "Tones"}, {"album_artist", "Various"},
++              {"composer", "Nano"}, {"disc", "2/3"}, {"track", "5/12"}, {"date", "2004-05-06"},
++              {"compilation", "1"}, {"genre", "Game"}};
++    if (!writeTone(path, t)) GTEST_SKIP();
++    AMediaExtractor* ex = openFile(path);
++    ASSERT_TRUE(ex != nullptr);
++    // The cover is no track (as on Android): one audio track only.
++    EXPECT_EQ(AMediaExtractor_getTrackCount(ex), 1u);
++    AMediaFormat* file = AMediaExtractor_getFileFormat(ex);
++    ASSERT_TRUE(file != nullptr);
++    const char* s = nullptr;
++    // What NanoAudio's readMetaFromExtractor reads.
++    EXPECT_TRUE(AMediaFormat_getString(file, AMEDIAFORMAT_KEY_TITLE, &s));
++    EXPECT_STREQ(s, "Thimsy Tone");
++    EXPECT_TRUE(AMediaFormat_getString(file, AMEDIAFORMAT_KEY_ARTIST, &s));
++    EXPECT_STREQ(s, "Thimsy");
++    EXPECT_TRUE(AMediaFormat_getString(file, AMEDIAFORMAT_KEY_ALBUM, &s));
++    EXPECT_STREQ(s, "Tones");
++    EXPECT_TRUE(AMediaFormat_getString(file, AMEDIAFORMAT_KEY_CDTRACKNUMBER, &s));
++    EXPECT_STREQ(s, "5/12");
++    EXPECT_TRUE(AMediaFormat_getString(file, AMEDIAFORMAT_KEY_YEAR, &s));
++    EXPECT_STREQ(s, "2004");
++    EXPECT_TRUE(AMediaFormat_getString(file, AMEDIAFORMAT_KEY_GENRE, &s));
++    EXPECT_STREQ(s, "Game");
++    // Android's other file keys.
++    EXPECT_TRUE(AMediaFormat_getString(file, "albumartist", &s));
++    EXPECT_STREQ(s, "Various");
++    EXPECT_TRUE(AMediaFormat_getString(file, "composer", &s));
++    EXPECT_STREQ(s, "Nano");
++    EXPECT_TRUE(AMediaFormat_getString(file, "discnum", &s));
++    EXPECT_STREQ(s, "2/3");
++    EXPECT_TRUE(AMediaFormat_getString(file, "date", &s));
++    EXPECT_STREQ(s, "2004-05-06");
++    if (AMediaFormat_getString(file, "compilation", &s)) EXPECT_STREQ(s, "1");   // TCMP: not every FFmpeg maps it
++    void* art = nullptr;
++    size_t artSize = 0;
++    ASSERT_TRUE(AMediaFormat_getBuffer(file, "albumart", &art, &artSize));
++    ASSERT_EQ(artSize, sizeof(kCover));
++    EXPECT_EQ(memcmp(art, kCover, sizeof(kCover)), 0);
++    AMediaFormat_delete(file);
++    // The track's duration (the music scanner's), about a second.
++    std::string mime;
++    const int tr = findTrack(ex, "audio/", &mime);
++    ASSERT_GE(tr, 0);
++    AMediaFormat* tf = AMediaExtractor_getTrackFormat(ex, (size_t)tr);
++    int64_t dur = 0;
++    EXPECT_TRUE(AMediaFormat_getInt64(tf, AMEDIAFORMAT_KEY_DURATION, &dur));
++    EXPECT_NEAR((double)dur, 1e6, 1e5);
++    AMediaFormat_delete(tf);
++    AMediaExtractor_delete(ex);
++}
++
++TEST_F(MediaAppsTest, NoCoverNoAlbumArt) {
++    const std::string path = dir_ / "plain.flac";
++    Tone t;
++    t.encoders = {"flac"};
++    if (!writeTone(path, t)) GTEST_SKIP();
++    AMediaExtractor* ex = openFile(path);
++    ASSERT_TRUE(ex != nullptr);
++    AMediaFormat* file = AMediaExtractor_getFileFormat(ex);
++    ASSERT_TRUE(file != nullptr);
++    EXPECT_FALSE(AMediaFormat_getBuffer(file, "albumart", nullptr, nullptr));
++    AMediaFormat_delete(file);
++    AMediaExtractor_delete(ex);
++}
++
++// NanoAudio's seek: seekTo(PREVIOUS_SYNC) on the extractor it keeps, then a new codec, flushed. The
++// first sample holds the target, so NanoAudio's position (the target plus what it played) is right.
++static void checkAudioSeek(AMediaExtractor* ex, int rate, double seconds) {
++    std::string mime;
++    const int tr = findTrack(ex, "audio/", &mime);
++    ASSERT_GE(tr, 0);
++    ASSERT_EQ(AMediaExtractor_selectTrack(ex, (size_t)tr), AMEDIA_OK);
++    const int64_t target = 2500000;
++    // At most one frame of these codecs before the target (AAC 1024, FLAC 4608 samples) and a
++    // millisecond of container rounding.
++    const int64_t frameUs = 4608LL * 1000000 / rate + 1000;
++    ASSERT_EQ(AMediaExtractor_seekTo(ex, target, kPreviousSync), AMEDIA_OK);
++    int64_t t = AMediaExtractor_getSampleTime(ex);
++    EXPECT_LE(t, target);
++    EXPECT_GT(t, target - frameUs);
++    // From there, the sound that is left: the rest of the file, give or take the frame the landing
++    // starts in, the encoder's last frame and its priming.
++    const Decoded d = decodeFromHere(ex, tr, mime);
++    EXPECT_TRUE(d.eos);
++    const double left = (seconds - 2.5) * rate;
++    EXPECT_NEAR((double)d.samples, left, 2 * 4608 + 0.05 * rate);
++    // Not the whole file, which a landing at the index entry before the target could give.
++    EXPECT_LT((double)d.samples, left + 0.5 * rate);
++    // NEXT_SYNC: the first sample at or after the target.
++    ASSERT_EQ(AMediaExtractor_seekTo(ex, target, kNextSync), AMEDIA_OK);
++    t = AMediaExtractor_getSampleTime(ex);
++    EXPECT_GE(t, target);
++    EXPECT_LT(t, target + frameUs);
++    // Back to the start (the DSi Menu Music's loop, the player's restart).
++    ASSERT_EQ(AMediaExtractor_seekTo(ex, 0, kPreviousSync), AMEDIA_OK);
++    EXPECT_LE(AMediaExtractor_getSampleTime(ex), frameUs);
++}
++
++TEST_F(MediaAppsTest, AudioSeekLandsOnTheTargetAacInMatroska) {
++    // Matroska's cues are sparse for audio (a cluster every few seconds): FFmpeg alone lands on the
++    // cluster before the target.
++    const std::string path = dir_ / "tone.mka";
++    Tone t;
++    t.encoders = {"aac"};
++    t.seconds = 4.0;
++    if (!writeTone(path, t)) GTEST_SKIP();
++    AMediaExtractor* ex = openFile(path);
++    ASSERT_TRUE(ex != nullptr);
++    checkAudioSeek(ex, 48000, 4.0);
++    AMediaExtractor_delete(ex);
++}
++
++TEST_F(MediaAppsTest, AudioSeekLandsOnTheTargetFlac) {
++    const std::string path = dir_ / "tone4.flac";
++    Tone t;
++    t.encoders = {"flac"};
++    t.seconds = 4.0;
++    if (!writeTone(path, t)) GTEST_SKIP();
++    AMediaExtractor* ex = openFile(path);
++    ASSERT_TRUE(ex != nullptr);
++    checkAudioSeek(ex, 48000, 4.0);
++    AMediaExtractor_delete(ex);
++}
++
++TEST_F(MediaAppsTest, VideoSeekKeepsTheKeyFrame) {
++    // With a video track selected (NanoVideo) nothing is dropped: its decoder needs the key frame.
++    const std::string path = dir_ / "clip.mp4";
++    if (!writeVideo(path, 50)) GTEST_SKIP();   // 2 s, a key frame every 0.2 s
++    AMediaExtractor* ex = openFile(path);
++    ASSERT_TRUE(ex != nullptr);
++    std::string mime;
++    const int tr = findTrack(ex, "video/", &mime);
++    ASSERT_GE(tr, 0);
++    ASSERT_EQ(AMediaExtractor_selectTrack(ex, (size_t)tr), AMEDIA_OK);
++    ASSERT_EQ(AMediaExtractor_seekTo(ex, 1100000, kPreviousSync), AMEDIA_OK);
++    const int64_t t = AMediaExtractor_getSampleTime(ex);   // the key frame at 1.0 s, not 1.08
++    EXPECT_GE(t, 1000000 - 1000);
++    EXPECT_LE(t, 1000000 + 1000);
++    AMediaExtractor_delete(ex);
++}
++
++TEST_F(MediaAppsTest, StreamingSourceAacInTransportStream) {
++    // IPTV's audio: AAC (ADTS) in MPEG-TS, read as NanoHls serves it.
++    const std::string path = dir_ / "tone.ts";
++    Tone t;
++    t.encoders = {"aac"};
++    if (!writeTone(path, t)) GTEST_SKIP();
++    Feed feed;
++    feed.data = readBytes(path);
++    ASSERT_FALSE(feed.data.empty());
++    AMediaExtractor* ex = openStreaming(&feed);
++    ASSERT_TRUE(ex != nullptr);
++    std::string mime;
++    const int tr = findTrack(ex, "audio/", &mime);
++    ASSERT_GE(tr, 0);
++    EXPECT_EQ(mime, "audio/mp4a-latm");
++    ASSERT_EQ(AMediaExtractor_selectTrack(ex, (size_t)tr), AMEDIA_OK);
++    const Decoded d = decodeFromHere(ex, tr, mime);
++    EXPECT_TRUE(d.eos);
++    EXPECT_EQ(d.rate, 48000);
++    EXPECT_NEAR((double)d.samples, 48000.0, 48000.0 * 0.15);
++    AMediaExtractor_delete(ex);
++}
++
++TEST_F(MediaAppsTest, StreamingSourceMp3Station) {
++    // A radio station's MP3 (NanoIcyDemux's probe sends it to the extractor).
++    const std::string path = dir_ / "station.mp3";
++    Tone t;
++    t.encoders = {"libmp3lame"};
++    t.rate = 44100;
++    if (!writeTone(path, t)) GTEST_SKIP();
++    Feed feed;
++    feed.data = readBytes(path);
++    AMediaExtractor* ex = openStreaming(&feed);
++    ASSERT_TRUE(ex != nullptr);
++    std::string mime;
++    const int tr = findTrack(ex, "audio/", &mime);
++    ASSERT_GE(tr, 0);
++    EXPECT_EQ(mime, "audio/mpeg");
++    ASSERT_EQ(AMediaExtractor_selectTrack(ex, (size_t)tr), AMEDIA_OK);
++    const Decoded d = decodeFromHere(ex, tr, mime);
++    EXPECT_TRUE(d.eos);
++    EXPECT_NEAR((double)d.samples, 44100.0, 44100.0 * 0.15);
++    AMediaExtractor_delete(ex);
++}
++
++TEST_F(MediaAppsTest, StreamingSourceH264InTransportStream) {
++    // An IPTV channel's picture: the video track and its size, from a source with no size.
++    const std::string path = dir_ / "clip.ts";
++    if (!writeVideo(path, 25)) GTEST_SKIP();
++    Feed feed;
++    feed.data = readBytes(path);
++    AMediaExtractor* ex = openStreaming(&feed);
++    ASSERT_TRUE(ex != nullptr);
++    std::string mime;
++    const int tr = findTrack(ex, "video/", &mime);
++    ASSERT_GE(tr, 0);
++    EXPECT_EQ(mime, "video/avc");
++    AMediaFormat* f = AMediaExtractor_getTrackFormat(ex, (size_t)tr);
++    int32_t w = 0, h = 0;
++    EXPECT_TRUE(AMediaFormat_getInt32(f, AMEDIAFORMAT_KEY_WIDTH, &w));
++    EXPECT_TRUE(AMediaFormat_getInt32(f, AMEDIAFORMAT_KEY_HEIGHT, &h));
++    EXPECT_EQ(w, 64);
++    EXPECT_EQ(h, 48);
++    AMediaFormat_delete(f);
++    ASSERT_EQ(AMediaExtractor_selectTrack(ex, (size_t)tr), AMEDIA_OK);
++    const Decoded d = decodeFromHere(ex, tr, mime);
++    EXPECT_TRUE(d.eos);
++    EXPECT_GE(d.pictures, 20);
++    AMediaExtractor_delete(ex);
++}
++
++TEST_F(MediaAppsTest, IptvHlsThroughNanoHls) {
++    // NanoHls fetching an HLS list of two MPEG-TS segments from a loopback server, the extractor
++    // reading its data source: the IPTV path end to end, minus the screen.
++    const std::string path = dir_ / "seg.ts";
++    Tone t;
++    t.encoders = {"aac"};
++    if (!writeTone(path, t)) GTEST_SKIP();
++    const std::string ts = compat_test::readFile(path);
++    ASSERT_GT(ts.size(), (size_t)188 * 4);
++    const size_t cut = (ts.size() / 2 / 188) * 188;   // at a packet boundary, as segmenters cut
++    RouteServer s([&](const std::string& p, const std::string&) {
++        Reply r;
++        if (p == "/ch/index.m3u8") {
++            r.body = "#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:0.5,\na.ts\n"
++                     "#EXTINF:0.5,\nb.ts\n#EXT-X-ENDLIST\n";
++        } else if (p == "/ch/a.ts") {
++            r.body = ts.substr(0, cut);
++        } else if (p == "/ch/b.ts") {
++            r.body = ts.substr(cut);
++        } else {
++            r.code = 404;
++            r.reason = "Not Found";
++        }
++        return r;
++    });
++    ASSERT_TRUE(s.ok());
++    android::NanoHls hls(s.url("/ch/index.m3u8"));
++    ASSERT_TRUE(hls.start());
++    AMediaExtractor* ex = AMediaExtractor_new();
++    ASSERT_EQ(AMediaExtractor_setDataSourceCustom(ex, hls.dataSource()), AMEDIA_OK);
++    std::string mime;
++    const int tr = findTrack(ex, "audio/", &mime);
++    ASSERT_GE(tr, 0);
++    ASSERT_EQ(AMediaExtractor_selectTrack(ex, (size_t)tr), AMEDIA_OK);
++    const Decoded d = decodeFromHere(ex, tr, mime);
++    EXPECT_TRUE(d.eos);
++    EXPECT_NEAR((double)d.samples, 48000.0, 48000.0 * 0.15);
++    AMediaExtractor_delete(ex);   // before the NanoHls whose source it reads
++    hls.requestStop();
++}
++
++TEST_F(MediaAppsTest, RadioStationThroughNanoHls) {
++    // An Icecast MP3 station (directHint): NanoHls streams it, the extractor reads it. The extractor
++    // sees the ICY head first (the status line and headers, read as body by curl --http0.9 on both
++    // builds) and finds the MP3 after it.
++    const std::string path = dir_ / "radio.mp3";
++    Tone t;
++    t.encoders = {"libmp3lame"};
++    t.rate = 44100;
++    t.seconds = 2.0;
++    if (!writeTone(path, t)) GTEST_SKIP();
++    const std::string mp3 = compat_test::readFile(path);
++    RouteServer s([&](const std::string&, const std::string&) {
++        Reply r;
++        r.statusLine = "ICY 200 OK";
++        r.headers = "icy-name: Thimsy Radio\r\ncontent-type: audio/mpeg\r\n";
++        r.body = mp3;
++        r.streamBytes = 0;   // then the station closes (a clean end)
++        return r;
++    });
++    ASSERT_TRUE(s.ok());
++    android::NanoHls hls(s.url("/live"), /*directHint=*/true);
++    ASSERT_TRUE(hls.start());
++    AMediaExtractor* ex = AMediaExtractor_new();
++    ASSERT_EQ(AMediaExtractor_setDataSourceCustom(ex, hls.dataSource()), AMEDIA_OK);
++    std::string mime;
++    const int tr = findTrack(ex, "audio/", &mime);
++    ASSERT_GE(tr, 0);
++    EXPECT_EQ(mime, "audio/mpeg");
++    ASSERT_EQ(AMediaExtractor_selectTrack(ex, (size_t)tr), AMEDIA_OK);
++    const Decoded d = decodeFromHere(ex, tr, mime);
++    EXPECT_TRUE(d.eos);
++    EXPECT_NEAR((double)d.samples, 88200.0, 44100.0 * 0.15);
++    AMediaExtractor_delete(ex);
++    hls.requestStop();
++}
++
++TEST_F(MediaAppsTest, MenuAmbianceWavLoops) {
++    // The DSi Menu Music on Linux (CU-MEDIA-APPS-8): NanoAudioPlayer::open on menu_ambiance.wav,
++    // 16-bit PCM in WAV, the back end's raw-PCM codec, looped by seek(0).
++    const std::string path = dir_ / "ambiance.wav";
++    Tone t;
++    t.encoders = {"pcm_s16le"};
++    if (!writeTone(path, t)) GTEST_SKIP();
++    AMediaExtractor* ex = openFile(path);
++    ASSERT_TRUE(ex != nullptr);
++    std::string mime;
++    const int tr = findTrack(ex, "audio/", &mime);
++    ASSERT_GE(tr, 0);
++    EXPECT_EQ(mime, "audio/raw");
++    ASSERT_EQ(AMediaExtractor_selectTrack(ex, (size_t)tr), AMEDIA_OK);
++    const Decoded d = decodeFromHere(ex, tr, mime);
++    EXPECT_TRUE(d.eos);
++    EXPECT_EQ(d.rate, 48000);
++    EXPECT_EQ(d.channels, 2);
++    // A second, rounded up to whole 1024-sample frames by the writer.
++    EXPECT_NEAR((double)d.samples, 48000.0, 48000.0 * 0.05);
++    // The loop: back to the start, and the same sound again.
++    ASSERT_EQ(AMediaExtractor_seekTo(ex, 0, kPreviousSync), AMEDIA_OK);
++    EXPECT_EQ(AMediaExtractor_getSampleTime(ex), 0);
++    const Decoded again = decodeFromHere(ex, tr, mime);
++    EXPECT_TRUE(again.eos);
++    EXPECT_EQ(again.samples, d.samples);
++    AMediaExtractor_delete(ex);
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/mediafetch_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/mediafetch_test.cpp
+new file mode 100644
+index 00000000000..63fdb95b60f
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/mediafetch_test.cpp
+@@ -0,0 +1,250 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// NanoMediaFetch.h's pure rules (CU-MEDIA-APPS): the requests IPTV and Internet Radio make (the
++// words the curl commands had), URL resolution, station pointers, the master playlist's variant,
++// media playlist parsing and the live sequence reset, the radio probe's sniff, the curl exit codes
++// the HLS loops read, and the list checks. No network, no Nano: g++ and the GoogleTest stand-in.
++// Written, not compiled yet (decision OA-36).
++
++#include "NanoMediaFetch.h"
++
++#include <fcntl.h>
++#include <stdint.h>
++#include <unistd.h>
++
++#include <string>
++#include <vector>
++
++#include <gtest/gtest.h>
++
++#include "compat_test_util.h"
++
++namespace mf = android::mediafetch;
++using nanoseam::http::Response;
++using nanoseam::http::Status;
++
++namespace {
++
++Response response(Status s, int transportCode) {
++    Response r;
++    r.status = s;
++    r.transportCode = transportCode;
++    return r;
++}
++
++void writeFile(const std::string& path, const std::string& data) {
++    const int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
++    ASSERT_GE(fd, 0);
++    ASSERT_EQ(write(fd, data.data(), data.size()), (ssize_t)data.size());
++    close(fd);
++}
++
++}  // namespace
++
++TEST(MediaFetch, RequestsAreTheCurlWords) {
++    // "curl -s -L --max-time 15 -A gammaos-nano-iptv URL" (NanoHls's text fetch).
++    const nanoseam::http::Request t = mf::request("https://a.example/x.m3u8", mf::kIptvUserAgent, mf::kTextTimeoutSec);
++    EXPECT_EQ(t.url, "https://a.example/x.m3u8");
++    EXPECT_EQ(t.userAgent, "gammaos-nano-iptv");
++    EXPECT_EQ(t.timeoutSec, 15);
++    EXPECT_TRUE(t.followRedirects);
++    EXPECT_FALSE(t.acceptIcy);
++    EXPECT_TRUE(t.headers.empty());
++    EXPECT_EQ(t.rangeFirst, -1);
++    // "--http0.9 -H 'Icy-MetaData: 0' -r 0-8191 -A gammaos-nano-radio" with --max-time 8 (the probe).
++    const nanoseam::http::Request p = mf::probeRequest("http://radio.example/live");
++    EXPECT_EQ(p.userAgent, "gammaos-nano-radio");
++    EXPECT_EQ(p.timeoutSec, 8);
++    EXPECT_TRUE(p.acceptIcy);
++    ASSERT_EQ(p.headers.size(), 1u);
++    EXPECT_EQ(p.headers[0], "Icy-MetaData: 0");
++    EXPECT_EQ(p.rangeFirst, 0);
++    EXPECT_EQ(p.rangeLast, 8191);
++    EXPECT_TRUE(nanoseam::http::requestAllowed(p));
++    // The segment and list timeouts the commands had.
++    EXPECT_EQ(mf::kSegmentTimeoutSec, 20);
++    EXPECT_EQ(mf::kListTimeoutSec, 30);
++}
++
++TEST(MediaFetch, ExitCodes) {
++    EXPECT_EQ(mf::exitCodeOf(response(Status::Ok, 0)), 0);
++    // An error page: curl without --fail exits 0 (Android reports Ok, Linux HttpError).
++    EXPECT_EQ(mf::exitCodeOf(response(Status::HttpError, 0)), 0);
++    EXPECT_EQ(mf::exitCodeOf(response(Status::Timeout, 28)), 28);
++    EXPECT_EQ(mf::exitCodeOf(response(Status::Network, 7)), 7);
++    EXPECT_EQ(mf::exitCodeOf(response(Status::Network, 18)), 18);   // a dropped stream
++    EXPECT_EQ(mf::exitCodeOf(response(Status::Cancelled, 42)), 42);
++    EXPECT_EQ(mf::exitCodeOf(response(Status::Cancelled, -1)), -1);   // Android: curl killed
++    EXPECT_EQ(mf::exitCodeOf(response(Status::Network, 0)), -1);      // never a clean end
++    EXPECT_EQ(mf::exitCodeOf(response(Status::BadRequest, -1)), -1);
++}
++
++TEST(MediaFetch, UrlResolve) {
++    const std::string pl = "https://cdn.example/live/ch1/index.m3u8?token=abc";
++    EXPECT_EQ(mf::urlResolve(pl, "http://other.example/a.ts"), "http://other.example/a.ts");
++    EXPECT_EQ(mf::urlResolve(pl, "//edge.example/a.ts"), "https://edge.example/a.ts");
++    EXPECT_EQ(mf::urlResolve(pl, "/root/a.ts"), "https://cdn.example/root/a.ts");
++    EXPECT_EQ(mf::urlResolve(pl, "seg_001.ts"), "https://cdn.example/live/ch1/seg_001.ts");
++    EXPECT_EQ(mf::urlResolve(pl, "720p/index.m3u8"), "https://cdn.example/live/ch1/720p/index.m3u8");
++    EXPECT_EQ(mf::urlResolve("http://h.example", "/x"), "http://h.example/x");
++}
++
++TEST(MediaFetch, UrlPathExt) {
++    EXPECT_EQ(mf::urlPathExt("http://radio.example/listen.PLS?sid=1"), "pls");
++    EXPECT_EQ(mf::urlPathExt("http://radio.example/a.b/stream"), "");
++    EXPECT_EQ(mf::urlPathExt("https://x.example/live.m3u8#frag"), "m3u8");
++    EXPECT_EQ(mf::urlPathExt("http://x.example/"), "");
++    EXPECT_EQ(mf::urlPathExt("http://x.example"), "example");   // the host is the last segment, as before
++}
++
++TEST(MediaFetch, StationPointers) {
++    const std::string base = "http://dir.example/stations/one.pls";
++    EXPECT_EQ(mf::resolveStationPointer("[playlist]\r\nNumberOfEntries=1\r\nFile1=http://s.example:8000/live\r\n", base),
++              "http://s.example:8000/live");
++    EXPECT_EQ(mf::resolveStationPointer("<asx version=\"3.0\"><entry><ref href=\"https://s.example/a.aac\"/></entry></asx>",
++                                        base),
++              "https://s.example/a.aac");
++    EXPECT_EQ(mf::resolveStationPointer("  <REF HREF='http://s.example/b'/>", base), "http://s.example/b");
++    EXPECT_EQ(mf::resolveStationPointer("#EXTM3U\n#EXTINF:-1,Station\n\nhttp://s.example/c.mp3\n", base),
++              "http://s.example/c.mp3");
++    // Only http(s) entries count; nothing playable gives "".
++    EXPECT_EQ(mf::resolveStationPointer("File1=mms://s.example/x\n#comment\nftp://s.example/y\n", base), "");
++    EXPECT_EQ(mf::resolveStationPointer("", base), "");
++}
++
++TEST(MediaFetch, LowestVariant) {
++    const std::string master =
++            "#EXTM3U\n"
++            "#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720\n"
++            "720p/index.m3u8\n"
++            "#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360\r\n"
++            "\r\n"
++            "360p/index.m3u8 \r\n"
++            "#EXT-X-STREAM-INF:BANDWIDTH=1200000\n"
++            "480p/index.m3u8\n";
++    EXPECT_TRUE(mf::isMasterPlaylist(master));
++    EXPECT_EQ(mf::pickLowestVariant(master), "360p/index.m3u8");
++    // A variant without BANDWIDTH counts as 1 only when it is the first variant (no later one
++    // replaces it); after a variant with a bandwidth it is never picked.
++    EXPECT_EQ(mf::pickLowestVariant("#EXT-X-STREAM-INF:X=1\nb.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=500\na.m3u8\n"
++                                    "#EXT-X-STREAM-INF:Y=2\nc.m3u8\n"),
++              "b.m3u8");
++    EXPECT_EQ(mf::pickLowestVariant("#EXT-X-STREAM-INF:BANDWIDTH=500\na.m3u8\n#EXT-X-STREAM-INF:X=1\nb.m3u8\n"),
++              "a.m3u8");
++    EXPECT_EQ(mf::pickLowestVariant("#EXT-X-STREAM-INF:BANDWIDTH=5\n#EXT-X-ENDLIST\n"), "");
++    EXPECT_FALSE(mf::isMasterPlaylist("#EXTM3U\n#EXTINF:6,\na.ts\n"));
++}
++
++TEST(MediaFetch, MediaPlaylist) {
++    const mf::MediaPlaylist p = mf::parseMediaPlaylist(
++            "#EXTM3U\r\n#EXT-X-TARGETDURATION:6\r\n#EXT-X-MEDIA-SEQUENCE:1041\r\n#EXT-X-KEY:METHOD=NONE\r\n"
++            "#EXTINF:6.0,\r\nseg1041.ts\r\n  \r\n#EXTINF:6.0,\r\nseg1042.ts \t\r\n#EXT-X-ENDLIST\r\n");
++    EXPECT_EQ(p.mediaSeq, 1041);
++    EXPECT_FALSE(p.encrypted);
++    EXPECT_TRUE(p.endList);
++    ASSERT_EQ(p.segments.size(), 2u);
++    EXPECT_EQ(p.segments[0], "seg1041.ts");
++    EXPECT_EQ(p.segments[1], "seg1042.ts");
++
++    const mf::MediaPlaylist aes =
++            mf::parseMediaPlaylist("#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"k\"\n#EXTINF:6,\na.ts\n");
++    EXPECT_TRUE(aes.encrypted);
++    EXPECT_FALSE(aes.endList);
++    EXPECT_EQ(aes.mediaSeq, 0);
++    // A key line without a METHOD is not taken for encryption (as before).
++    EXPECT_FALSE(mf::parseMediaPlaylist("#EXT-X-KEY:URI=\"k\"\na.ts\n").encrypted);
++}
++
++TEST(MediaFetch, SequenceReset) {
++    mf::MediaPlaylist p;
++    p.mediaSeq = 5;
++    p.segments = {"a", "b", "c"};   // 5..7
++    EXPECT_EQ(mf::resyncLastSeq(-1, p), -1);    // nothing fetched yet
++    EXPECT_EQ(mf::resyncLastSeq(6, p), 6);      // inside the window
++    EXPECT_EQ(mf::resyncLastSeq(7, p), 7);      // at its end
++    EXPECT_EQ(mf::resyncLastSeq(3, p), 3);      // the window slid past us (a gap)
++    EXPECT_EQ(mf::resyncLastSeq(100, p), 4);    // renumbered below us: start the new window
++    mf::MediaPlaylist empty;
++    EXPECT_EQ(mf::resyncLastSeq(100, empty), 100);
++}
++
++TEST(MediaFetch, IcySniff) {
++    std::vector<uint8_t> b(600, 0x20);
++    EXPECT_EQ(mf::sniffIcy(b.data(), b.size()), mf::IcySniff::kUnknown);
++    // An Ogg page anywhere.
++    std::vector<uint8_t> ogg = b;
++    ogg[300] = 'O'; ogg[301] = 'g'; ogg[302] = 'g'; ogg[303] = 'S';
++    EXPECT_EQ(mf::sniffIcy(ogg.data(), ogg.size()), mf::IcySniff::kOgg);
++    EXPECT_EQ(mf::sniffIcy(ogg.data(), 303), mf::IcySniff::kUnknown);   // cut inside the pattern
++    // ADTS: sync, layer 00, a frame length of 100 and the next sync 100 bytes later.
++    auto adts = [](std::vector<uint8_t>* v, size_t at, int len) {
++        (*v)[at] = 0xFF; (*v)[at + 1] = 0xF1; (*v)[at + 2] = 0x50;
++        (*v)[at + 3] = (uint8_t)(0x80 | ((len >> 11) & 0x3));
++        (*v)[at + 4] = (uint8_t)((len >> 3) & 0xFF);
++        (*v)[at + 5] = (uint8_t)(((len & 0x7) << 5) | 0x1F);
++        (*v)[at + 6] = 0xFC;
++    };
++    std::vector<uint8_t> aac = b;
++    adts(&aac, 40, 100);
++    EXPECT_EQ(mf::sniffIcy(aac.data(), aac.size()), mf::IcySniff::kUnknown);   // not confirmed
++    adts(&aac, 140, 100);
++    EXPECT_EQ(mf::sniffIcy(aac.data(), aac.size()), mf::IcySniff::kAac);
++    EXPECT_EQ(mf::sniffIcy(aac.data(), 141), mf::IcySniff::kUnknown);           // the second sync cut off
++    // An MP3 frame sync (layer bits not 00) is never AAC.
++    std::vector<uint8_t> mp3 = b;
++    mp3[10] = 0xFF; mp3[11] = 0xFB; mp3[110] = 0xFF; mp3[111] = 0xFB;
++    EXPECT_EQ(mf::sniffIcy(mp3.data(), mp3.size()), mf::IcySniff::kUnknown);
++    EXPECT_EQ(mf::sniffIcy(nullptr, 0), mf::IcySniff::kUnknown);
++}
++
++TEST(MediaFetch, ListChecks) {
++    EXPECT_TRUE(mf::listHeadLooksRight("#EXTM3U\n#EXTINF:-1,A\nhttp://a\n", false));
++    EXPECT_TRUE(mf::listHeadLooksRight("junk #EXTINF:-1,A", false));
++    EXPECT_FALSE(mf::listHeadLooksRight("http://a.example/one\nhttp://b.example/two\n", false));
++    EXPECT_TRUE(mf::listHeadLooksRight("http://a.example/one\nhttp://b.example/two\n", true));
++    EXPECT_FALSE(mf::listHeadLooksRight("<html>404 Not Found</html>", true));
++
++    compat_test::ScratchDir dir;
++    ASSERT_FALSE(dir.path().empty());
++    const std::string iptv = dir / "iptv.m3u8";
++    // IPTV: more than 64 bytes.
++    std::string m3u = "#EXTM3U\n#EXTINF:-1 group-title=\"News\",Channel\nhttps://x.example/a.m3u8\n";
++    m3u.resize(64, '\n');
++    writeFile(iptv, m3u);
++    EXPECT_FALSE(mf::listFileLooksRight(iptv, 64, false));
++    writeFile(iptv, m3u + "\n");
++    EXPECT_TRUE(mf::listFileLooksRight(iptv, 64, false));
++    // The radio list: more than 16 bytes; bare URLs are enough.
++    const std::string radio = dir / "radio.m3u";
++    writeFile(radio, "http://a.example/live\n");
++    EXPECT_TRUE(mf::listFileLooksRight(radio, 16, true));
++    EXPECT_FALSE(mf::listFileLooksRight(radio, 16, false));
++    // Only the first 511 bytes are looked at (as before).
++    writeFile(radio, std::string(600, ' ') + "#EXTM3U\n");
++    EXPECT_FALSE(mf::listFileLooksRight(radio, 16, true));
++    EXPECT_FALSE(mf::listFileLooksRight(dir / "missing", 0, true));
++}
++
++TEST(MediaFetch, RefusedUrlsAreNeverFetched) {
++    // fetchText and fetchList check urlAllowed before the seam is called, as the sites refused a
++    // quote before building the shell command (no seam is linked here: a call would not link).
++    EXPECT_FALSE(nanoseam::http::urlAllowed("http://a.example/it's"));
++    EXPECT_FALSE(nanoseam::http::urlAllowed("file:///etc/passwd"));
++    EXPECT_FALSE(nanoseam::http::urlAllowed("-K/sdcard/x"));
++    EXPECT_FALSE(nanoseam::http::urlAllowed("http://a.example/\n"));
++    EXPECT_TRUE(nanoseam::http::urlAllowed("https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8"));
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/route_server.h b/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/route_server.h
+new file mode 100644
+index 00000000000..f46c168ce7a
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/route_server.h
+@@ -0,0 +1,191 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// A loopback HTTP/1.1 server whose answers a test chooses (CU-MEDIA-APPS): HLS playlists that
++// change between polls, segments, station pointers, Shoutcast streams that drop. The fixed routes
++// of nano/test/host/fixtures/http/mini_server.h cannot say any of that. One request per
++// connection (Connection: close), each on its own thread; the destructor stops the listener, ends
++// every stream and joins every thread.
++#pragma once
++
++#include <arpa/inet.h>
++#include <errno.h>
++#include <netinet/in.h>
++#include <poll.h>
++#include <stdint.h>
++#include <string.h>
++#include <sys/socket.h>
++#include <unistd.h>
++
++#include <atomic>
++#include <functional>
++#include <map>
++#include <mutex>
++#include <string>
++#include <thread>
++#include <utility>
++#include <vector>
++
++namespace media_apps_test {
++
++struct Reply {
++    int code = 200;
++    std::string reason = "OK";
++    std::string statusLine;   // replaces "HTTP/1.1 <code> <reason>" (a Shoutcast "ICY 200 OK")
++    std::string headers;      // extra "Name: value\r\n" lines
++    std::string body;
++    // After the body, `block` again and again for streamBytes bytes (< 0: until the client goes or
++    // the server stops), with no Content-Length; 0: a plain answer with Content-Length.
++    int64_t streamBytes = 0;
++    std::string block;
++    int blockDelayMs = 1;     // between two blocks
++};
++
++// path (the request target, query included) and the request head -> the answer.
++using Handler = std::function<Reply(const std::string& path, const std::string& head)>;
++
++class RouteServer {
++ public:
++    explicit RouteServer(Handler h) : handler_(std::move(h)) {
++        fd_ = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
++        if (fd_ < 0) return;
++        const int one = 1;
++        setsockopt(fd_, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
++        sockaddr_in a;
++        memset(&a, 0, sizeof a);
++        a.sin_family = AF_INET;
++        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
++        a.sin_port = 0;
++        socklen_t len = sizeof a;
++        if (bind(fd_, reinterpret_cast<sockaddr*>(&a), sizeof a) != 0 || listen(fd_, 16) != 0 ||
++            getsockname(fd_, reinterpret_cast<sockaddr*>(&a), &len) != 0) {
++            close(fd_);
++            fd_ = -1;
++            return;
++        }
++        port_ = ntohs(a.sin_port);
++        acceptor_ = std::thread([this] { acceptLoop(); });
++    }
++
++    ~RouteServer() {
++        stop_.store(true);
++        if (fd_ >= 0) shutdown(fd_, SHUT_RDWR);
++        if (acceptor_.joinable()) acceptor_.join();
++        if (fd_ >= 0) close(fd_);
++        std::vector<std::thread> conns;
++        {
++            std::lock_guard<std::mutex> lk(mu_);
++            conns.swap(conns_);
++        }
++        for (std::thread& t : conns) t.join();
++    }
++
++    RouteServer(const RouteServer&) = delete;
++    RouteServer& operator=(const RouteServer&) = delete;
++
++    bool ok() const { return port_ > 0; }
++    std::string url(const std::string& path) const { return "http://127.0.0.1:" + std::to_string(port_) + path; }
++    // How many requests asked for `path` so far.
++    int hits(const std::string& path) const {
++        std::lock_guard<std::mutex> lk(mu_);
++        auto it = hits_.find(path);
++        return it == hits_.end() ? 0 : it->second;
++    }
++    // The last request head for `path` ("" when none).
++    std::string lastHead(const std::string& path) const {
++        std::lock_guard<std::mutex> lk(mu_);
++        auto it = heads_.find(path);
++        return it == heads_.end() ? std::string() : it->second;
++    }
++
++ private:
++    void acceptLoop() {
++        while (!stop_.load()) {
++            const int c = accept4(fd_, nullptr, nullptr, SOCK_CLOEXEC);
++            if (c < 0) {
++                if (errno == EINTR) continue;
++                return;  // shut down
++            }
++            std::lock_guard<std::mutex> lk(mu_);
++            conns_.emplace_back([this, c] {
++                serve(c);
++                close(c);
++            });
++        }
++    }
++
++    static bool sendAll(int c, const std::string& s) {
++        size_t off = 0;
++        while (off < s.size()) {
++            const ssize_t n = send(c, s.data() + off, s.size() - off, MSG_NOSIGNAL);
++            if (n < 0 && errno == EINTR) continue;
++            if (n <= 0) return false;
++            off += static_cast<size_t>(n);
++        }
++        return true;
++    }
++
++    void serve(int c) {
++        std::string req;
++        char buf[4096];
++        while (req.find("\r\n\r\n") == std::string::npos && req.size() < 65536) {
++            struct pollfd p = {c, POLLIN, 0};
++            if (poll(&p, 1, 2000) <= 0) return;
++            const ssize_t n = recv(c, buf, sizeof buf, 0);
++            if (n <= 0) return;
++            req.append(buf, static_cast<size_t>(n));
++        }
++        req = req.substr(0, req.find("\r\n\r\n") + 2);
++        const size_t sp1 = req.find(' ');
++        const size_t sp2 = sp1 == std::string::npos ? std::string::npos : req.find(' ', sp1 + 1);
++        if (sp2 == std::string::npos) return;
++        const std::string target = req.substr(sp1 + 1, sp2 - sp1 - 1);
++        {
++            std::lock_guard<std::mutex> lk(mu_);
++            hits_[target]++;
++            heads_[target] = req;
++        }
++        const Reply r = handler_(target, req);
++        std::string head = r.statusLine.empty()
++                ? "HTTP/1.1 " + std::to_string(r.code) + " " + r.reason + "\r\n"
++                : r.statusLine + "\r\n";
++        head += "Connection: close\r\n" + r.headers;
++        if (r.streamBytes == 0) head += "Content-Length: " + std::to_string(r.body.size()) + "\r\n";
++        head += "\r\n";
++        if (!sendAll(c, head + r.body) || r.streamBytes == 0 || r.block.empty()) return;
++        int64_t left = r.streamBytes;
++        while (!stop_.load() && (r.streamBytes < 0 || left > 0)) {
++            const size_t n = r.streamBytes < 0 || left >= static_cast<int64_t>(r.block.size())
++                    ? r.block.size()
++                    : static_cast<size_t>(left);
++            if (!sendAll(c, r.block.substr(0, n))) return;
++            left -= static_cast<int64_t>(n);
++            if (r.blockDelayMs > 0) usleep(static_cast<useconds_t>(r.blockDelayMs) * 1000);
++        }
++    }
++
++    Handler handler_;
++    int fd_ = -1;
++    int port_ = 0;
++    std::atomic<bool> stop_{false};
++    std::thread acceptor_;
++    mutable std::mutex mu_;
++    std::vector<std::thread> conns_;           // guarded by mu_
++    std::map<std::string, int> hits_;          // guarded by mu_
++    std::map<std::string, std::string> heads_; // guarded by mu_
++};
++
++}  // namespace media_apps_test
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/menu_a_clock_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/menu_a_clock_test.cpp
 new file mode 100644
 index 00000000000..b0a9c012c91

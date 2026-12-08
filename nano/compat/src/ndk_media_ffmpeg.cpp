@@ -34,9 +34,12 @@
 //   NanoIcyDemux, NanoAacDec) is turned into parameters from its keys and csd buffers (MediaCsd.h).
 // - AMediaExtractor: libavformat over the file descriptor (pread, so the caller's offset is never
 //   moved), or over an AMediaDataSource's readAt. One track per audio, video or subtitle stream
-//   (cover art is not a track, as on Android); H.264 and HEVC samples are Annex B (the
+//   (cover art is not a track, as on Android: it is the file format's "albumart" buffer); H.264 and
+//   HEVC samples are Annex B (the
 //   mp4toannexb filters) and ADTS headers are stripped from AAC, so samples and csd look as
-//   Android's extractors make them. Timestamps are microseconds from the container's start.
+//   Android's extractors make them. Timestamps are microseconds from the container's start. A seek
+//   with only audio selected lands on the sample that holds the target, as Android's audio
+//   extractors do (NanoAudio's position after a seek is the target; CU-MEDIA-APPS).
 // - AMediaCodec: a synchronous decoder over libavcodec. Input buffers are copied into packets,
 //   decoding happens inside the dequeue and queue calls (on Nano's own decode threads; FFmpeg's
 //   frame threads decode software video in parallel), and the first output is always
@@ -137,6 +140,17 @@ constexpr const char* kKeyMaxInputSize = "max-input-size";
 constexpr const char* kKeyStride = "stride";
 constexpr const char* kKeySliceHeight = "slice-height";
 constexpr const char* kKeyColorFormat = "color-format";
+// The file format's other tags, with Android's names (NdkMediaFormat.h, API 29): Nano reads none of
+// them today; an app on Android sees them, so the back end gives them too (CU-MEDIA-APPS).
+constexpr const char* kKeyAlbumArt = "albumart";
+constexpr const char* kKeyAlbumArtist = "albumartist";
+constexpr const char* kKeyComposer = "composer";
+constexpr const char* kKeyCompilation = "compilation";
+constexpr const char* kKeyDate = "date";
+constexpr const char* kKeyDiscNumber = "discnum";
+// An embedded picture larger than this is left out of the file format (it is copied on every
+// getFileFormat; covers are tens or hundreds of KB).
+constexpr int kMaxAlbumArtBytes = 16 * 1024 * 1024;
 
 // MediaCodecInfo.CodecCapabilities: COLOR_FormatYUV420Planar, COLOR_FormatSurface.
 constexpr int32_t kColorYuv420Planar = 19;
@@ -305,6 +319,17 @@ bool AMediaFormat_getString(AMediaFormat* format, const char* name, const char**
     return s != nullptr;
 }
 
+// The NDK's getter for a buffer value (the file format's "albumart", a track's csd). Nano calls none
+// today, so the layer-2 stub header does not declare it; it has the NDK's signature, for the host
+// tests (nano/test/unit/media_apps) and any later caller. The bytes stay the format's.
+bool AMediaFormat_getBuffer(AMediaFormat* format, const char* name, void** data, size_t* size) {
+    const std::vector<uint8_t>* b = findBuffer(format, name);
+    if (!b) return false;
+    if (data) *data = const_cast<uint8_t*>(b->data());
+    if (size) *size = b->size();
+    return true;
+}
+
 void AMediaFormat_setInt32(AMediaFormat* format, const char* name, int32_t value) {
     if (format && name) setInt32(format, name, value);
 }
@@ -382,6 +407,9 @@ constexpr int kIoBufferSize = 64 * 1024;
 // The largest sample readSampleData copies is the caller's buffer; this is only the key Android
 // sets for a codec's input buffers (NanoVideo's fed path copies up to the codec's capacity).
 constexpr int32_t kDefaultMaxInputSize = 2 * 1024 * 1024;
+// The most samples a seek's landing drops (CU-MEDIA-APPS): about 7 minutes of AAC, more than any
+// index gap; a stream whose timestamps never reach the target is played from where the seek left it.
+constexpr int kMaxLandSkip = 20000;
 
 }  // namespace
 
@@ -405,6 +433,17 @@ struct AMediaExtractor {
     int64_t startUs = 0;
     AMediaFormat fileFormat;
     bool loggedSmallBuffer = false;
+    // After a seek with only audio selected (landTrack): the samples that end before landUs (or,
+    // landAtOrAfter, that start before it) are dropped as they are read, at most kMaxLandSkip of
+    // them, so the first sample read holds the target (AV_NOPTS_VALUE: no landing). A sample with
+    // no duration that starts before landUs is held back (landHeld) until the next one shows
+    // whether it holds the target.
+    int64_t landUs = AV_NOPTS_VALUE;
+    int landTrack = -1;
+    bool landAtOrAfter = false;
+    int landSkipped = 0;
+    AVPacket* landHeld = nullptr;
+    int64_t landHeldUs = 0;
 };
 
 namespace {
@@ -520,6 +559,11 @@ void buildFileFormat(AMediaExtractor* ex) {
         {AMEDIAFORMAT_KEY_ALBUM, "album"},
         {AMEDIAFORMAT_KEY_GENRE, "genre"},
         {AMEDIAFORMAT_KEY_CDTRACKNUMBER, "track"},
+        {kKeyAlbumArtist, "album_artist"},
+        {kKeyComposer, "composer"},
+        {kKeyDiscNumber, "disc"},
+        {kKeyCompilation, "compilation"},
+        {kKeyDate, "date"},
     };
     for (const Row& r : rows) {
         const char* v = metadata(ex, r.ffKey);
@@ -533,6 +577,18 @@ void buildFileFormat(AMediaExtractor* ex) {
     const char* date = metadata(ex, "date");
     if (!date) date = metadata(ex, "year");
     if (date && strlen(date) >= 4) setString(&f, AMEDIAFORMAT_KEY_YEAR, std::string(date, 4));
+    // The embedded cover (ID3 APIC, FLAC or Vorbis METADATA_BLOCK_PICTURE, MP4 covr): FFmpeg makes
+    // it an attached-picture stream, which is no track (buildTracks); Android gives its bytes, the
+    // image file as stored, as the "albumart" buffer. The first one, the front cover as a rule.
+    for (unsigned i = 0; i < ex->fmt->nb_streams; i++) {
+        const AVStream* st = ex->fmt->streams[i];
+        if (!(st->disposition & AV_DISPOSITION_ATTACHED_PIC)) continue;
+        const AVPacket& pic = st->attached_pic;
+        if (pic.data && pic.size > 0 && pic.size <= kMaxAlbumArtBytes) {
+            setBuffer(&f, kKeyAlbumArt, pic.data, (size_t)pic.size);
+            break;
+        }
+    }
 }
 
 void buildTrackFormat(AMediaExtractor* ex, ExtractorTrack* t, const AVStream* st, const AVCodecParameters* par,
@@ -700,6 +756,55 @@ media_status_t openInput(AMediaExtractor* ex, int (*read)(void*, uint8_t*, int),
 void clearQueue(AMediaExtractor* ex) {
     for (Sample& s : ex->queue) av_packet_free(&s.packet);
     ex->queue.clear();
+    av_packet_free(&ex->landHeld);
+    ex->landUs = AV_NOPTS_VALUE;
+}
+
+// The landing's held sample into the queue (it holds the target), and the landing over.
+void landHere(AMediaExtractor* ex, bool keepHeld) {
+    if (ex->landHeld) {
+        if (keepHeld) {
+            ex->queue.push_back({ex->landHeld, ex->landTrack, ex->landHeldUs});
+        } else {
+            av_packet_free(&ex->landHeld);
+        }
+        ex->landHeld = nullptr;
+    }
+    ex->landUs = AV_NOPTS_VALUE;
+}
+
+// A sample of the landing's track after a seek (seekTo): true when it was taken here (dropped as
+// wholly before the target, or held back), false when it goes into the queue (the landing is over).
+// Android's audio extractors start at the sample that holds the target; FFmpeg's index entry can be
+// seconds before it.
+bool landing(AMediaExtractor* ex, AVPacket* p, bool timed, int64_t us, int64_t durUs) {
+    if (!timed || ex->landSkipped >= kMaxLandSkip) {
+        landHere(ex, true);
+        return false;
+    }
+    if (ex->landAtOrAfter) {   // NEXT_SYNC: the first sample at or after the target
+        if (us < ex->landUs) {
+            ex->landSkipped++;
+            av_packet_free(&p);
+            return true;
+        }
+        landHere(ex, false);
+        return false;
+    }
+    if (durUs > 0 ? us + durUs <= ex->landUs : us < ex->landUs) {
+        ex->landSkipped++;
+        av_packet_free(&ex->landHeld);
+        if (durUs > 0) {
+            av_packet_free(&p);   // wholly before the target
+        } else {
+            ex->landHeld = p;     // may hold the target: the next sample tells
+            ex->landHeldUs = us;
+        }
+        return true;
+    }
+    // This sample holds the target, or starts after it, when a held one (no duration) holds it.
+    landHere(ex, us > ex->landUs);
+    return false;
 }
 
 // One packet of a selected track into the queue, through its filter; takes pkt's reference.
@@ -716,6 +821,10 @@ void enqueue(AMediaExtractor* ex, int track, AVPacket* pkt) {
         }
         const int64_t ts = p->pts != AV_NOPTS_VALUE ? p->pts : p->dts;
         if (ts != AV_NOPTS_VALUE) t.lastUs = toUs(ts, tb) - ex->startUs;
+        if (ex->landUs != AV_NOPTS_VALUE && track == ex->landTrack &&
+            landing(ex, p, ts != AV_NOPTS_VALUE, t.lastUs, p->duration > 0 ? toUs(p->duration, tb) : 0)) {
+            return;   // dropped or held back by a seek's landing
+        }
         ex->queue.push_back({p, track, t.lastUs});
     };
     if (t.bsf) {
@@ -757,6 +866,7 @@ bool fill(AMediaExtractor* ex) {
         }
         if (r < 0) {
             ex->eof = true;
+            if (ex->landUs != AV_NOPTS_VALUE) landHere(ex, true);   // the held last sample holds the target
             break;
         }
         const int s = ex->readPacket->stream_index;
@@ -930,6 +1040,18 @@ media_status_t AMediaExtractor_seekTo(AMediaExtractor* ex, int64_t seekPosUs, Se
     if (r < 0) {
         ALOGW("extractor: seek to %lld us failed: %s", (long long)seekPosUs, errorText(r).c_str());
         return AMEDIA_ERROR_UNKNOWN;
+    }
+    // Only audio selected (NanoAudio's extractors): FFmpeg lands on the index entry at or before
+    // the target, which for Matroska's sparse cues or an MP3's table of contents can be seconds
+    // early, while NanoAudio counts its position from the target. Android's audio extractors land on
+    // the sample that holds the target (every audio sample is a sync sample), so the samples before
+    // it are dropped as they are read; NEXT_SYNC lands on the first sample at or after it. Video
+    // keeps FFmpeg's key frame: its decoder needs it.
+    if (st && st->codecpar->codec_type == AVMEDIA_TYPE_AUDIO) {
+        ex->landUs = seekPosUs < 0 ? 0 : seekPosUs;
+        ex->landTrack = ex->streamTrack[(size_t)si];
+        ex->landAtOrAfter = m == 1;
+        ex->landSkipped = 0;
     }
     return AMEDIA_OK;
 }

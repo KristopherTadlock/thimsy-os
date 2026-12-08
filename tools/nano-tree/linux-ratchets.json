@@ -18,7 +18,7 @@
   "spawners": {
     "execv": 2,
     "fork": 2,
-    "popen": 23,
+    "popen": 19,
     "system": 53
   },
   "android_tool_literals": {

@@ -101,6 +101,8 @@ case "$mode" in
     suite nano-headless-0 check-unit-0 -C nano/test/host check-headless-0 "$host"
     suite nano-platform-linux check-compat -f nano/platform/linux/tests/platform.mk check COMPAT_WITH_LIBTHIMSY=0 \
       PLAT_O="$out/nano-host/platform-linux" COMPAT_O="$out/nano-host/compat"
+    suite nano-media-apps check-compat -f nano/test/unit/media_apps/media_apps.mk check COMPAT_WITH_LIBTHIMSY=0 \
+      MA_O="$out/nano-host/media-apps" COMPAT_O="$out/nano-host/compat"
     suite thimsy-shaderc check-unit-0 -C nano/shaderc check O="$out/shaderc"
     suite thimsy-padd thimsy-padd -C linux/src/thimsy-padd check O="$out/thimsy-padd"
     suite libthimsy-audioroute libthimsy-audioroute -C linux/src/libthimsy-audioroute check O="$out/libthimsy-audioroute"

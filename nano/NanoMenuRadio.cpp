@@ -18,7 +18,7 @@
 //
 // The audio analog of the IPTV browser (see NanoMenuIptv.cpp). Stations are parsed from a
 // community-maintained m3u (default the Pulham "Internet Radio HQ URL" list). The raw m3u is
-// downloaded once via device curl, cached under /data, and refreshed every 24h; a failed refresh
+// downloaded once through the Http seam, cached under /data, and refreshed every 24h; a failed refresh
 // keeps the existing cache so the list stays usable offline. The user can override the playlist
 // URL from Settings > Music Settings. Stations are grouped by the m3u group-title; a list with no
 // group-titles becomes a single "All Stations" group split into alphabetical buckets so the long
@@ -30,6 +30,7 @@
 #include "NanoMenu.h"
 #include "NanoMenuPS3.h"
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
+#include "NanoMediaFetch.h" // the list fetch through the Http seam (CU-MEDIA-APPS)
 
 #include <algorithm>
 #include <cctype>
@@ -56,7 +57,6 @@ static const char* kRadioCacheTmp  = "/data/system/nano_radio.m3u.tmp";
 static const char* kRadioUrlMarker = "/data/system/nano_radio.url";   // URL the cache was fetched from
 
 static const long  kRadioMaxAgeSec = 24 * 60 * 60;   // refresh cadence
-static const int   kRadioFetchTimeoutSec = 30;
 static const size_t kRadioMaxStations = 20000;       // sanity bound
 static const int   kRadioFlatMax = 80;               // a group up to this size lists stations directly
 static const int   kRadioChunk = 60;                 // larger groups split into alpha buckets of ~this size
@@ -101,31 +101,11 @@ static bool radioCacheExists() {
     return stat(kRadioCache, &st) == 0 && st.st_size > 0;
 }
 
-// curl the playlist into `dst`. True only if a non-empty, m3u-looking file was produced.
+// The playlist into `dst`, through the Http seam (Android: the same "curl -s -L --max-time 30 -A
+// gammaos-nano-radio -o DST URL"; Linux: libcurl). True only if a file of more than 16 bytes that
+// looks like an #EXTM3U/#EXTINF playlist or a bare list of http(s) URLs arrived (NanoMediaFetch.h).
 bool NanoMenu::radioDownloadIndex(const std::string& dst) {
-    std::string url = radioResolveUrl();
-    if (url.find('\'') != std::string::npos) return false;   // never let a quote break the shell command
-    std::string cmd = "/system/bin/curl -s -L --max-time " + std::to_string(kRadioFetchTimeoutSec)
-        + " -A 'gammaos-nano-radio' -o '" + dst + "' '" + url + "' 2>/dev/null";
-    FILE* f = popen(cmd.c_str(), "r");
-    if (!f) return false;
-    char drain[256];
-    while (fread(drain, 1, sizeof(drain), f) > 0) { /* drain */ }
-    pclose(f);
-
-    int fd = open(dst.c_str(), O_RDONLY);
-    if (fd < 0) return false;
-    struct stat st;
-    bool ok = (fstat(fd, &st) == 0 && st.st_size > 16);
-    if (ok) {
-        char head[512] = {0};
-        ssize_t n = read(fd, head, sizeof(head) - 1);
-        // accept either an #EXTM3U/#EXTINF playlist or a bare list of http URLs
-        ok = (n > 0 && (strstr(head, "#EXTM3U") || strstr(head, "#EXTINF")
-                        || strstr(head, "http://") || strstr(head, "https://")));
-    }
-    close(fd);
-    return ok;
+    return mediafetch::fetchList(radioResolveUrl(), dst, mediafetch::kRadioUserAgent, 16, true);
 }
 
 static std::string radioAttr(const std::string& line, const char* attr) {

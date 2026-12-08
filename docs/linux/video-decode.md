@@ -71,6 +71,16 @@ These files decide and do the hardware part:
 
 The setting: `persist.thimsy.video.hwdec` is unset by default (hardware where possible). `off`, `0`, `false` or `no` makes every video decode in software, for testing or if a device misbehaves. It is read once, at the first video after Nano starts.
 
+## The media apps on the back end (CU-MEDIA-APPS)
+
+The music, video, IPTV and radio players use the same NDK calls, so they need no Linux code of their own. Three things the back end does for them:
+
+- **Tags and the cover.** The file format (`AMediaExtractor_getFileFormat`) has the title, artist, album, genre, year, track number and duration the music scanner reads, and Android's other keys (`albumartist`, `composer`, `discnum`, `compilation`, `date`) with the embedded cover's bytes as `albumart`.
+- **An audio seek lands on the target.** With only audio selected, the samples before the target are dropped after FFmpeg's seek, so the first sample holds it, as on Android. NanoAudio counts its position from the target. A video seek keeps FFmpeg's key frame.
+- **Streams.** IPTV and radio play from NanoHls's custom data source: no size, so the extractor reads it forward only. NanoHls fetches through the Http seam (libcurl on Linux; `nano/NanoMediaFetch.h`).
+
+Host tests: `nano/test/unit/media_apps/media_apps.mk` (`mediafetch_test`, `hlsfetch_test`, and `media_apps_ffmpeg_test` where the host has FFmpeg 7), run by `tests/run.sh` as the `nano-media-apps` suite. `media_apps_ffmpeg_test` also covers the DSi Menu Music's 16-bit WAV (`audio/raw`) and its loop by a seek to 0.
+
 ## Not done yet
 
 Only the checks on a device below, and the build window: compile the files (OA-36), run the host tests, build `thimsy-ffmpeg` and record the patch's and licence files' hashes. Elsewhere: the other SoC families' decoder fragments are the FAMILIES package's (Cedrus on H700, Hantro and rkvdec on RK3326 and RK3399); FFmpeg and Nano need no change for them. The non-root Nano's node group is `/etc/mdev.d/video.conf` (`root:video 0660`), applied once OA-27's node policy exists.
@@ -87,3 +97,4 @@ On a dev image on the ARC-D:
 6. Snaps and theme videos in Nano: colours right (NV12 import into Panfrost), no tearing, no stall after many videos in a row (the 32-buffer stall reported for the series), and memory flat over an hour of scrolling.
 7. `persist.thimsy.video.hwdec=off`, restart Nano: everything plays in software.
 8. Once the imported kernel has the VDPU346: HEVC and VP9 move to hardware, and 4K H.264 too.
+9. The media apps (CU-MEDIA-APPS): a seek in a long MP3 and in an `.mka` lands where the bar says; an IPTV channel and a radio station play; the DSi Menu Music and a Video Wallpaper loop.

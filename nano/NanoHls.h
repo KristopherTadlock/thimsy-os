@@ -18,7 +18,9 @@
 //
 // The platform NDK AMediaExtractor cannot open http(s) URLs from a native process
 // (no Java MediaHTTPService -> setDataSource(url) returns UNSUPPORTED). NanoHls works
-// around that: a worker thread fetches the stream with device curl and concatenates the
+// around that: a worker thread fetches the stream through the Http seam (platform/seams/Http.h:
+// the device's curl on Android, libcurl on Linux; NanoMediaFetch.h has the requests and the
+// playlist rules) and concatenates the
 // raw transport-stream bytes into a temp file, while an AMediaDataSource (custom source)
 // serves those bytes to AMediaExtractor with blocking reads (so the system MPEG2TS
 // extractor + HW codecs decode the stream exactly as for a local .ts).
@@ -72,6 +74,9 @@ public:
     // raw-codec container probe has the full setup headers and is not racing the first byte).
     int64_t produced() const { return mProduced.load(); }
 
+    // The folder of the temp files (default /data/system). For the host tests; set it before start().
+    static void setTempDir(const std::string& dir);
+
     // Internal (public for the C data-source trampolines). Do not call from app code.
     ssize_t readAt(off64_t offset, void* buffer, size_t size);
     ssize_t getSize() { return -1; }   // unknown / streaming
@@ -81,15 +86,18 @@ private:
     // Stream a non-playlist URL straight to the temp file (direct progressive source, single
     // pass: read until EOF/timeout, then done). Used for IPTV's rare direct sources.
     void streamDirect(const std::string& url);
-    // Stream a continuous progressive source (Internet Radio): one long curl connection,
+    // Stream a continuous progressive source (Internet Radio): one long connection,
     // reconnecting on an unexpected drop (a clean EOF or our long cap ends it). Disk stays
     // bounded by maybePunch(); the logical offset keeps growing.
     void streamContinuous(const std::string& url);
     // Fetch one segment URL, appending its bytes to the temp file. Returns false on failure.
     bool fetchSegment(const std::string& url);
-    // popen curl, write its stdout to the temp file. Returns curl's exit code (0 = clean EOF,
-    // 28 = our --max-time reached, other = transfer error/drop), or -1 if curl could not run.
-    int appendBytesFromCurl(const std::string& url, int maxTimeSec, bool icyAudio);
+    // Stream `url` into the temp file (Http's stream, stopped by mStop). Returns the curl exit code
+    // the fetch amounts to (0 = clean end, 28 = maxTimeSec reached, other = transfer error/drop;
+    // mediafetch::exitCodeOf), or -1 for a URL the seam refuses.
+    int appendBytes(const std::string& url, int maxTimeSec, bool icyAudio);
+    // A playlist or station pointer as text (empty on failure), stopped by mStop.
+    std::string fetchText(const std::string& url);
     // Punch out consumed bytes behind the read frontier so a long radio session does not grow
     // the temp file on disk without bound (no-op unless directHint; fetch-thread only).
     void maybePunch();
