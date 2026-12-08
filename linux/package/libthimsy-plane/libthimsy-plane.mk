@@ -68,8 +68,14 @@ define LIBTHIMSY_PLANE_INSTALL_STAGING_CMDS
 	$(INSTALL) -D -m 0644 $(@D)/include/thimsy/plane.h $(STAGING_DIR)/usr/include/thimsy/plane.h
 endef
 
+# The refresh-lock marker (nano/platform/linux/Capabilities.h: /usr/share/thimsy/features/<name>):
+# Cap::RefreshLock shows Refresh Rate Lock's rows (settings.d/colour.inc) once a game's mode set
+# follows the lock too, which is this hook's (PLANE-DISPLAY, CU-PLANE-DISPLAY-4); Nano's own mode
+# pick is DISPLAY-2's (CU-DISPLAY-2-9). Installed here at the wave 3 merge (CU-WAVE3-4).
 define LIBTHIMSY_PLANE_INSTALL_TARGET_CMDS
 	$(INSTALL) -D -m 0755 $(@D)/build/rel/libthimsy-plane.so $(TARGET_DIR)/usr/lib/thimsy/libthimsy-plane.so
+	$(INSTALL) -d -m 0755 $(TARGET_DIR)/usr/share/thimsy/features
+	touch $(TARGET_DIR)/usr/share/thimsy/features/refresh-lock
 endef
 
 # The armhf copy for 32-bit ports (overlay.md 4.2: "the armhf copy for 32-bit
