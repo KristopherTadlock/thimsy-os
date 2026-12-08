@@ -525,13 +525,7 @@ void Session::loadDeviceFacts() {
         InputCode c;
         if (b.isString() && inputCodeByName(b.asString(), &c)) keyConfig_.quitCombo.push_back(c);
     }
-    if (dj["audio"]["card_index"].isInt()) {
-        audioCards_.builtin = std::to_string(dj["audio"]["card_index"].asInt());
-    }
-    if (dj["audio"]["hdmi_card_index"].isInt() && dj["audio"]["hdmi_card_index"].asInt() >= 0) {
-        audioCards_.hdmi = std::to_string(dj["audio"]["hdmi_card_index"].asInt());
-    }
-    audioCards_.hdmiName = dj["audio"]["hdmi_card"].asString("");
+    audioCards_ = audioCardsFromDevice(dj);
     // The family: S01props' file, else ro.thimsy.family, else the only family on the root.
     std::string f;
     if (sysfs_.readLine("/run/thimsy/family", &f) && !f.empty()) {
@@ -558,29 +552,13 @@ void Session::loadDeviceFacts() {
     }
 }
 
-// External Display > Audio Output (core/AudioRoute.h): the card for the Nano about to start, and so
-// for the games it starts. Read at each start, so a change of the key or of the HDMI connector
-// reaches Nano's next start. The connect-time re-read comes with D-2's hotplug watch: the session
-// has no HDMI connect watch yet (FEATURE-GAPS D-2, D-8). The HDMI card only while Docked shows Nano on
-// the monitor (kKeyDisplayDocked, which D-2 sets): a TV with no picture gets no sound.
+// External Display > Audio Output (core/AudioRoute.h): the card for the Nano about to start. The
+// AudioCard module (modules/AudioCard.h) chooses again on each change and publishes
+// sys.thimsy.audio.card; this choice is Nano's ALSA_CARD at its start. The HDMI card only while
+// Docked shows Nano on the monitor (kKeyDisplayDocked, which D-2 sets): a TV with no picture gets no
+// sound.
 std::string Session::chooseAudioCard() {
-    AudioFacts f;
-    f.value = store_->get(kKeyDisplayAudio);
-    f.docked = store_->get(kKeyDisplayDocked) == "1";
-    for (const std::string& n : sysfs_.list("/sys/class/drm")) {
-        std::string status;
-        if (isHdmiConnector(n) && sysfs_.readLine("/sys/class/drm/" + n + "/status", &status) &&
-            connectorConnected(status)) {
-            f.hdmiConnected = true;
-            break;
-        }
-    }
-    if (!audioCards_.hdmi.empty()) {
-        const std::string dir = "/proc/asound/card" + audioCards_.hdmi;
-        f.hdmiCardFound = sysfs_.exists(dir);
-        if (f.hdmiCardFound) sysfs_.readLine(dir + "/id", &f.hdmiCardId);
-    }
-    AudioRoute r = chooseAudioRoute(audioCards_, f);
+    AudioRoute r = chooseAudioRoute(audioCards_, readAudioFacts(*store_, sysfs_, audioCards_));
     log("sound for Nano: card " + r.card + " (" + r.why + ")");
     return r.card;
 }

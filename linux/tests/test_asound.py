@@ -16,6 +16,8 @@ ETC = LINUX / "board/common/rootfs-overlay/etc"
 ASOUND = ETC / "asound.conf"
 CONF_D = ETC / "alsa/conf.d"
 DEFAULT = CONF_D / "10-thimsy-default.conf"
+ROUTE = CONF_D / "20-route.conf"
+SESSION = LINUX / "src/thimsy-session/src"
 NANO = LINUX.parent / "nano"
 
 
@@ -42,6 +44,9 @@ def parse(toks: List[str], i: int = 0, end: str = "") -> Any:
         v, i = value(toks, i + 1)
         node = d
         parts = key.split(".")
+        if parts[0] == "@args" and len(parts) > 1:
+            # "@args [ CARD ]" lists the arguments; "@args.CARD { ... }" defines one.
+            parts = ["@argdefs"] + parts[1:]
         for p in parts[:-1]:
             node = node.setdefault(p, {})
         node[parts[-1]] = v
@@ -131,6 +136,123 @@ class TestAsoundConf(unittest.TestCase):
         self.assertIn("s.env = nanoEnvironment();", session)
         alsa = (NANO / "platform/linux/AudioAlsa.cpp").read_text(encoding="utf-8")
         self.assertIn('kDevice = "default"', alsa)
+
+
+class TestRouteConf(unittest.TestCase):
+    """AUDIO-ROUTE (DECISIONS.md CU-AUDIO-ROUTE): 20-route.conf makes "default" plug -> thimsy_pre ->
+    thimsy_out, which ends in the routing PCM (THIMSY_AUDIO_ROUTE=live) or the card's own dmix
+    (launch, and when unset), each card's dmix with its own ipc_key."""
+
+    def setUp(self) -> None:
+        self.conf, _ = parse(tokens(ROUTE.read_text(encoding="utf-8")))
+        self.pcm = self.conf["pcm"]
+
+    def card_arg(self, node: Dict[str, Any]) -> None:
+        self.assertEqual(node["@args"], ["CARD"])
+        d = node["@argdefs"]["CARD"]
+        self.assertEqual(d["type"], "string")
+        self.assertEqual(d["default"]["@func"], "getenv")
+        self.assertEqual(d["default"]["vars"], ["ALSA_CARD"])
+        self.assertEqual(d["default"]["default"], "0")
+
+    def refer(self, node: Dict[str, Any]) -> List[Any]:
+        ref = node["slave"]["pcm"]
+        self.assertEqual(ref["@func"], "refer")
+        self.assertEqual(ref["name"]["@func"], "concat")
+        return ref["name"]["strings"]
+
+    def test_default_is_plug_over_thimsy_pre_on_the_card(self) -> None:
+        d = self.pcm["!default"]
+        self.assertEqual(d["type"], "plug")
+        self.card_arg(d)
+        self.assertEqual(self.refer(d), ["pcm.thimsy_pre:CARD=", "$CARD"])
+
+    def test_thimsy_pre_is_a_pass_through_eq_can_override(self) -> None:
+        pre = self.pcm["thimsy_pre"]
+        self.assertEqual(pre["type"], "empty")
+        self.card_arg(pre)
+        self.assertEqual(self.refer(pre), ["pcm.thimsy_out:CARD=", "$CARD"])
+
+    def test_thimsy_out_picks_its_end_by_the_route_mode(self) -> None:
+        out = self.pcm["thimsy_out"]
+        self.assertEqual(out["type"], "empty")
+        self.card_arg(out)
+        strings = self.refer(out)
+        self.assertEqual(strings[0], "pcm.thimsy_out_")
+        mode = strings[1]
+        self.assertEqual(mode["@func"], "getenv")
+        self.assertEqual(mode["vars"], ["THIMSY_AUDIO_ROUTE"])
+        self.assertEqual(mode["default"], "launch")   # a program the session did not start
+        self.assertEqual(strings[2:], [":CARD=", "$CARD"])
+        for m in ("live", "launch"):
+            self.assertIn("thimsy_out_" + m, self.pcm)
+
+    def test_live_is_the_routing_pcm(self) -> None:
+        live = self.pcm["thimsy_out_live"]
+        self.card_arg(live)
+        self.assertEqual(live["type"], "thimsy_route")
+        self.assertEqual(live["card"], "$CARD")
+        self.assertEqual(live["key"], "sys.thimsy.audio.card")
+        self.assertEqual(live["slave_prefix"], "thimsy_card:CARD=")
+        # What every card's dmix takes, so the plugin's stream fits each slave.
+        dmix = self.pcm["thimsy_card"]["slave"]
+        self.assertEqual((live["rate"], live["channels"], live["format"]),
+                         (dmix["rate"], dmix["channels"], dmix["format"]))
+
+    def test_launch_is_the_cards_dmix(self) -> None:
+        launch = self.pcm["thimsy_out_launch"]
+        self.assertEqual(launch["type"], "empty")
+        self.card_arg(launch)
+        self.assertEqual(self.refer(launch), ["pcm.thimsy_card:CARD=", "$CARD"])
+
+    def test_each_card_has_its_own_dmix_key(self) -> None:
+        card = self.pcm["thimsy_card"]
+        self.card_arg(card)
+        self.assertEqual(card["type"], "dmix")
+        self.assertEqual(card["ipc_perm"], "0666")
+        self.assertEqual(card["ipc_key_add_uid"], "false")
+        self.assertEqual(card["slave"]["pcm"], {"type": "hw", "card": "$CARD", "device": "0"})
+        ref = card["ipc_key"]
+        self.assertEqual(ref["@func"], "refer")
+        self.assertEqual(ref["name"]["strings"], ["thimsy.dmix_ipc_key.", "$CARD"])
+        keys = self.conf["thimsy"]["dmix_ipc_key"]
+        self.assertEqual(sorted(keys), [str(n) for n in range(8)])   # cards 0 to 7
+        values = list(keys.values())
+        self.assertEqual(len(set(values)), len(values))
+        old = parse(tokens(DEFAULT.read_text(encoding="utf-8")))[0]["pcm"]["thimsy_dmix"]["ipc_key"]
+        self.assertNotIn(old, values)
+        # The old single dmix now names the card's own, so one card never has two.
+        self.assertEqual(self.pcm["!thimsy_dmix"], {"type": "empty", "slave": {"pcm": "thimsy_card"}})
+
+    def test_the_merged_conf_d_uses_the_route(self) -> None:
+        merged = merged_conf_d()
+        self.assertEqual(merged["pcm"]["!default"]["type"], "plug")
+        self.assertEqual(self.refer(merged["pcm"]["!default"]), ["pcm.thimsy_pre:CARD=", "$CARD"])
+        # The control stays 10-thimsy-default.conf's: the volume keys keep the built-in mixer.
+        self.assertNotIn("ctl", self.conf)
+        self.assertEqual(merged["ctl"]["!default"]["type"], "hw")
+
+    def test_the_session_and_nano_name_the_same_key_and_variable(self) -> None:
+        route_h = (SESSION / "core/AudioRoute.h").read_text(encoding="utf-8")
+        self.assertIn('kKeyAudioCard[] = "sys.thimsy.audio.card"', route_h)
+        self.assertIn('kEnvAudioRoute[] = "THIMSY_AUDIO_ROUTE"', route_h)
+        self.assertIn("kMaxRouteCard = 7", route_h)
+        self.assertIn('kRoutePlugin64[] = "/usr/lib/alsa-lib/libasound_module_pcm_thimsy_route.so"', route_h)
+        alsa = (NANO / "platform/linux/AudioAlsa.cpp").read_text(encoding="utf-8")
+        self.assertIn('kCardKey = "sys.thimsy.audio.card"', alsa)
+        self.assertIn('kRouteEnv = "THIMSY_AUDIO_ROUTE"', alsa)
+        self.assertIn('std::string(kDevice) + ":CARD=" + card', alsa)
+        core = (LINUX / "src/libthimsy-audioroute/src/route_core.h").read_text(encoding="utf-8")
+        self.assertIn('#define TR_DEFAULT_KEY "sys.thimsy.audio.card"', core)
+        self.assertIn("#define TR_CARD_MAX 7", core)
+        self.assertIn('#define TR_DEFAULT_PREFIX "thimsy_card:CARD="', core)
+        cmake = (LINUX / "src/libthimsy-audioroute/CMakeLists.txt").read_text(encoding="utf-8")
+        self.assertIn("${CMAKE_INSTALL_LIBDIR}/alsa-lib", cmake)
+        # alsa-lib's global.h exports the plugin's version symbol only under PIC (review finding).
+        self.assertIn("target_compile_definitions(asound_module_pcm_thimsy_route PRIVATE PIC)", cmake)
+        make = (LINUX / "src/libthimsy-audioroute/Makefile").read_text(encoding="utf-8")
+        self.assertIn("REL_FLAGS := -O2 -g -fPIC -DPIC ", make)
+        self.assertIn("ASAN_FLAGS := -O0 -g -fPIC -DPIC ", make)
 
 
 if __name__ == "__main__":

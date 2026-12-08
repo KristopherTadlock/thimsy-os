@@ -130,7 +130,9 @@ as before. An unnumbered module request is answered with its prefix (`perf:ok`).
 | `sys.thimsy.shutdown_started` | session | `1` from the first step of every power-off or reboot the session runs (OA-17). With Nano's `sys.gammaos.shutdown_started` it tells the Power hold's watch a shutdown is under way. |
 | `sys.gammaos.prompt.toast` | session (Battery module) | The banner generation Nano's shared banner code reads, with `toast.json` in `/storage/.config/thimsy/data/system/nano_prompt/` (Android's `/data/system/nano_prompt`): `{"v":1,"gen":N,"kind":"notice","key":"battery_low","arg":"<percent>","duration_ms":4000}`. |
 | `persist.thimsy.sound.charging`, `persist.thimsy.sound.lock` | Nano (Settings > Sound Settings, `settings.d/sounds.inc`) | Charging Sounds and Screen Lock Sounds; `0` is off, anything else (unset included) on. Read by the Sounds module when it would play (Modules). For the lock sounds, unset as on is a deviation from the plan's default 0, awaiting the owner (with the OQ-LOCKSOUNDS Cube check; DECISIONS.md CU-SESSION-POWER-8). |
-| `persist.gammaos.display.audio` | Nano (External Display > Audio Output) | `monitor` (the default) or `speakers`: read at each Nano start to choose Nano's sound card (Sound card, below). |
+| `persist.gammaos.display.audio` | Nano (External Display > Audio Output) | `monitor` (the default) or `speakers`: read at each Nano start to choose Nano's sound card, and by the `AudioCard` module on each change (Sound card, below). |
+| `sys.thimsy.audio.card` | session (`AudioCard` module) | The card the session chose (`0` to `7`), written on every change (Sound card, below). Nano's `AudioAlsa` and the routing PCM read it. |
+| `persist.thimsy.audio.route` | the owner or a family default (no menu row) | `launch`: next-launch routing instead of the routing PCM (Sound card, below); unset or `live`: the routing PCM. Read at each Nano start and each launch. |
 | `sys.thimsy.display.docked` | Nano (Docked, FEATURE-GAPS D-2; nothing sets it yet) | `1` while Nano shows its picture on the HDMI monitor. Only then does Audio Output's `monitor` give Nano the HDMI card (Sound card, below; W38-audio-7). |
 | `ro.thimsy.audio.volume_control` | `device.json` props | The ALSA control the volume keys set (default `Master`). |
 
@@ -220,11 +222,29 @@ Each time the session starts Nano it chooses Nano's `ALSA_CARD` (`core/AudioRout
   in gets no sound, as it gets no picture (W38-audio-7).
 - The value is trimmed first, as Android's `value.trim()`: ` speakers` is Built-in Speakers too.
 
-The games Nano starts inherit Nano's environment, so they play on the same card. A change of the key
-or of the connector therefore applies from Nano's next start: Nano starts again after every game, so
-the game after the next one gets the new card, and the menu too (W38-audio-4). The session does not
-watch HDMI connects yet; the re-read at each connect comes with Docked's hotplug watch (FEATURE-GAPS
-D-2). The volume keys always set the built-in card's mixer (Keys, below; W38-audio-3).
+The `AudioCard` module (AUDIO-ROUTE, `src/modules/AudioCard.h`, `DECISIONS.md` CU-AUDIO-ROUTE;
+written, uncompiled) makes the card follow a change while the system runs:
+
+- It chooses the card again with the same rule when `persist.gammaos.display.audio` or
+  `sys.thimsy.display.docked` changes, 300 ms after a `drm` or `sound` uevent (an HDMI plug, an HDMI
+  sound card registering; a burst is read once), at each Nano start and at each launch, and writes
+  `sys.thimsy.audio.card` when the choice changes (`AudioCard: card N (why), after <what>` in the
+  log).
+- Each game gets `ALSA_CARD` from a choice made at its launch (its game-environment contribution,
+  the game's one source of it), so a change made in the menu reaches the next game. Until
+  SESSION-LAUNCH forks the games, a game Nano starts inherits Nano's environment.
+- Nano and each game get `THIMSY_AUDIO_ROUTE`, which `/etc/alsa/conf.d/20-route.conf` reads: `live`
+  ends `default` in the routing PCM (`linux/src/libthimsy-audioroute/`), which moves open streams,
+  Nano's and the game's, to the card the key names within about 100 ms; `launch` ends it in the
+  card's own dmix, chosen when the stream opens, and Nano's `AudioAlsa` then reopens its streams on
+  the new card (each card has its own dmix key, so two cards never share a mix buffer). `live`
+  unless `persist.thimsy.audio.route` is `launch`, the fallback in case the plugin costs too much on
+  a family (Phase 0), and `launch` for a program whose ABI has no routing plugin on the image
+  (`/usr/lib/alsa-lib/libasound_module_pcm_thimsy_route.so`; armhf games until the 32-bit copy is
+  built). A running program keeps its mode.
+
+The volume keys always set the built-in card's mixer (Keys, below; W38-audio-3, CU-AUDIO-ROUTE-8):
+whether Android's keys change the TV's level over HDMI is a Cube check (TODO.md).
 
 ### Deferred services
 
@@ -560,12 +580,13 @@ so they agree. Each is written by one module only.
 | `sys.thimsy.safe_mode` | SESSION-SYS's `SafeMode` module, at boot, from `persist.thimsy.safe_mode_next` (which it then clears, so safe mode lasts one boot) | SHADER-PKG's `ShaderPreload` module (adds no `LD_PRELOAD` while it is `1`); EMU-DEFS' `NanoEmuDefs` (skips user definition folders and port definitions while it is `1`) | `1` for a one-boot safe mode; unset otherwise. |
 | `sys.thimsy.dock.idle` | DOZE's `Doze` module | PADD-ACTIONS' dock wake (thimsy-padd publishes pad activity, rate-limited, only while it is `1`) | `1` while the device is docked and idle (DOZE's docked doze: docked, on outside power, a sleep turned into a doze that a pad press wakes); unset otherwise. DOZE writes the exact rule. |
 | `sys.thimsy.game.definition` | SESSION-LAUNCH's `Launch` module | PADD-ACTIONS (per-emulator action sets); the overlay | The running launch's definition id (Other keys, above). |
-| a game's `ALSA_CARD` | AUDIO-ROUTE's `AudioCard` module, as a game-environment contribution | the game (ALSA's `default`) | From SESSION-LAUNCH on (the session forks every game) this module contribution is the game's one source of `ALSA_CARD`, and Nano's launcher does not set it; the session's own code puts no `ALSA_CARD` in a game's environment. Until then a game Nano starts inherits Nano's `ALSA_CARD` (Sound card, above). Nano's own `ALSA_CARD` stays the session's choice (Sound card, above) unless `AudioCard` also contributes to Nano's environment. |
+| a game's `ALSA_CARD` | AUDIO-ROUTE's `AudioCard` module, as a game-environment contribution, chosen at the launch | the game (ALSA's `default`, `default`'s `CARD` argument in 20-route.conf) | From SESSION-LAUNCH on (the session forks every game) this module contribution is the game's one source of `ALSA_CARD`, and Nano's launcher does not set it; the session's own code puts no `ALSA_CARD` in a game's environment. Until then a game Nano starts inherits Nano's `ALSA_CARD` (Sound card, above). Nano's own `ALSA_CARD` stays the session's choice (Sound card, above): `AudioCard` adds only `THIMSY_AUDIO_ROUTE` to Nano's environment. |
+| `sys.thimsy.audio.card` | AUDIO-ROUTE's `AudioCard` module | Nano's `AudioAlsa` (under `launch`), the routing PCM (`type thimsy_route`, under `live`) | The card the session chose, `0` to `7`, written on every change of the choice (Sound card, above). |
 
 The plan names the modules of each package (`linux-catchup-plan-v2.json`, the ownedPaths under
 `src/modules/`). REG-SESSION added the registry and no module: with none, the session behaves
-exactly as before. The first modules are SESSION-LAUNCH's `Launch` (Launches, above), SESSION-SYS's
-(below) and SESSION-POWER's:
+exactly as before. The first modules are SESSION-LAUNCH's `Launch` (Launches, above), AUDIO-ROUTE's `AudioCard` (Sound card, above),
+SESSION-SYS's (below) and SESSION-POWER's:
 
 **SESSION-POWER's modules** (DECISIONS.md CU-SESSION-POWER; written, uncompiled):
 
@@ -755,7 +776,10 @@ as libthimsy's Makefile, and runs:
   module through `ModuleHost` with a fake clock and a fake cgroup root: the direct path, the stage
   path over a real socketpair with a passed stderr and the pidfd, the sleep's freeze and thaw
   answered and unanswered, a hung stage, a stage that starts no game, the refusals, Nano not
-  exiting, leftovers at start and the session stopping). Every `tests/*_test.cpp` is
+  exiting, leftovers at start and the session stopping), and the `AudioCard` module
+  (`audio_route_test.cpp`: the card published on a key change, a dock change and a settled hotplug,
+  each game's card chosen at its launch, the route mode by the key and by the plugins on the
+  image). Every `tests/*_test.cpp` is
   built and run;
 - the E2E (`tests/e2e/test_e2e.py`): the real binary, sanitized, as
   `thimsy-session --root R --fake-hw --tooldir T`. `ModuleRegistry` checks the registry with the
@@ -764,7 +788,9 @@ as libthimsy's Makefile, and runs:
   SESSION-SYS's verbs and keys on the real binary (a hook that logs its actions, stand-ins for
   `D40time` and `D15swap`, a fake hwmon and thermal zone, a charger's `power_supply` uevent). `SessionPower` checks the low-battery notice at
   start, the volume mirror, function + Volume over a game, and a 7 s Power hold closing the game
-  before `poweroff` (it holds the key 7 s). The
+  before `poweroff` (it holds the key 7 s). `AudioCardFollows` checks that
+  `sys.thimsy.audio.card` follows Audio Output, the dock and a drm uevent with no Nano restart, and
+  that Nano gets `THIMSY_AUDIO_ROUTE=live` while the routing plugin is on the root. The
   scripts' side (the rk3566 hook's profiles, `S00base`'s erase, `D15swap`, `D40time sync`) is
   `linux/tests/test_session_sys.py`;
 - the launch E2E (`tests/e2e/launch_e2e.py`, after it): a Nano that writes `launch.json` and

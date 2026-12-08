@@ -122,9 +122,11 @@ echo "$(basename "$0") $*" >> "$THIMSY_ROOT/commands.log"
 
 LONG_RUNNING = TOOL + "exec sleep 1000\n"
 
-# Nano also records the GPU pack's environment it was given (gpu.json's "env") and its sound card.
+# Nano also records the GPU pack's environment it was given (gpu.json's "env"), its sound card and,
+# on a line of its own, the route mode (AUDIO-ROUTE's AudioCard module).
 NANO = TOOL + 'echo "nano-env GALLIUM_DRIVER=${GALLIUM_DRIVER-unset} ALSA_CARD=${ALSA_CARD-unset}" ' + \
     '>> "$THIMSY_ROOT/commands.log"\n' + \
+    'echo "nano-route THIMSY_AUDIO_ROUTE=${THIMSY_AUDIO_ROUTE-unset}" >> "$THIMSY_ROOT/commands.log"\n' + \
     "exec sleep 1000\n"
 
 # As thimsy-gpu-pack writes it for the swrast pack.
@@ -815,6 +817,55 @@ class AudioOutput(SessionCase):
         self.keys("event1", "KEY_VOLUMEUP 1\nKEY_VOLUMEUP 0\n")
         wait_for(lambda: self.ran("amixer"), what="amixer")
         self.assertEqual(self.ran("amixer"), ["amixer -q -c 1 sset Master 65%"])
+
+
+class AudioCardFollows(SessionCase):
+    """AUDIO-ROUTE's AudioCard module (DECISIONS.md CU-AUDIO-ROUTE): the card the session chooses is
+    published as sys.thimsy.audio.card at once on each change of Audio Output, of the dock and of the
+    HDMI connector (a drm uevent, read once the burst settles), with no Nano restart. Nano gets the
+    route mode: "live" while the routing plugin is on the image."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        AudioOutput.prepare.__func__(cls, r)
+        r.write("/usr/lib/alsa-lib/libasound_module_pcm_thimsy_route.so", "")
+
+    def set_persist(self, key: str, value: str) -> None:
+        AudioOutput.set_persist(self, key, value)
+
+    def drm_uevent(self) -> None:
+        msg = "change@/devices/fake/drm/card0\nACTION=change\nSUBSYSTEM=drm\nHOTPLUG=1\n\n"
+        fd = os.open(self.r.p("/run/fake-hw/uevent"), os.O_WRONLY | os.O_NONBLOCK)
+        os.write(fd, msg.encode())
+        os.close(fd)
+
+    def card_becomes(self, card: str, what: str) -> None:
+        wait_for(lambda: self.prop("sys.thimsy.audio.card") == card, what=what)
+
+    def test_the_card_key_follows_without_a_nano_restart(self):
+        wait_for(lambda: self.ran("nano-route"), what="Nano's route mode")
+        self.assertEqual(self.ran("nano-route")[0], "nano-route THIMSY_AUDIO_ROUTE=live")
+        self.card_becomes("1", "the built-in card at start (not docked)")
+        starts = len(self.ran("nano-env"))
+        self.set_prop("sys.thimsy.display.docked", "1")
+        self.card_becomes("0", "the HDMI card once docked")
+        self.assertIn("AudioCard: card 0 (Audio Output is Monitor and Nano is docked on HDMI), after "
+                      "sys.thimsy.display.docked changed", self.log())
+        self.set_persist("persist.gammaos.display.audio", "speakers")
+        self.card_becomes("1", "the built-in card for Built-in Speakers")
+        self.set_persist("persist.gammaos.display.audio", "monitor")
+        self.card_becomes("0", "the HDMI card for Monitor")
+        # The monitor unplugged while docked (before Docked's own key follows): the drm uevent.
+        self.r.write("/sys/class/drm/card0-HDMI-A-1/status", "disconnected\n")
+        self.drm_uevent()
+        self.card_becomes("1", "the built-in card after the unplug")
+        self.assertIn("AudioCard: card 1 (no HDMI connector is connected), after a drm or sound uevent",
+                      self.log())
+        self.r.write("/sys/class/drm/card0-HDMI-A-1/status", "connected\n")
+        self.drm_uevent()
+        self.card_becomes("0", "the HDMI card after the plug-in")
+        # All of it without starting Nano again.
+        self.assertEqual(len(self.ran("nano-env")), starts)
 
 
 class ModuleRegistry(SessionCase):

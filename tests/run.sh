@@ -101,6 +101,7 @@ case "$mode" in
       PLAT_O="$out/nano-host/platform-linux" COMPAT_O="$out/nano-host/compat"
     suite thimsy-shaderc check-unit-0 -C nano/shaderc check O="$out/shaderc"
     suite thimsy-padd thimsy-padd -C linux/src/thimsy-padd check O="$out/thimsy-padd"
+    suite libthimsy-audioroute libthimsy-audioroute -C linux/src/libthimsy-audioroute check O="$out/libthimsy-audioroute"
     suite thimsy-session thimsy-session -C linux/src/thimsy-session check O="$out/thimsy-session"
     if [ -n "$failed" ]; then
       echo "tests/run.sh cxx: FAILED:$failed" >&2

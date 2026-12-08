@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Thimsy OS contributors
+//
+// The AudioCard module (AUDIO-ROUTE; FEATURE-GAPS D-8; DECISIONS.md CU-AUDIO-ROUTE): the sound card
+// follows External Display > Audio Output and the dock while the system runs, not only at Nano's
+// start.
+//
+//   - It chooses the card again (core/AudioRoute.h, the same rule as Session.cpp's Nano start) when
+//     persist.gammaos.display.audio or sys.thimsy.display.docked changes, and 300 ms after a drm or
+//     sound uevent (a connector plugged in, an HDMI sound card registering), and publishes it as
+//     sys.thimsy.audio.card whenever it changes. Nano's AudioAlsa and the routing PCM read that key.
+//   - Each game gets ALSA_CARD from it, chosen again at the launch: this contribution is the game's
+//     one source of ALSA_CARD (session.md, "Shared runtime keys"). So a change made in the menu
+//     reaches the next game.
+//   - Nano and each game get THIMSY_AUDIO_ROUTE, which /etc/alsa/conf.d/20-route.conf reads: "live"
+//     ends "default" in the routing PCM, which moves an open stream to the new card; "launch" ends
+//     it in the card's own dmix, chosen when the stream opens. persist.thimsy.audio.route picks it
+//     ("live" unless it says "launch"), and a program whose ABI has no routing plugin on the image
+//     gets "launch".
+//
+// Nothing runs per frame: the module wakes on those key changes and uevents only.
+#pragma once
+
+#include <memory>
+
+#include "core/Module.h"
+
+namespace thimsy {
+namespace session {
+
+std::unique_ptr<Module> makeAudioCardModule();
+
+}  // namespace session
+}  // namespace thimsy

@@ -2478,7 +2478,9 @@
    "includes": [
     "lib:alsa:alsa/asoundlib.h",
     "nano:platform/linux/AudioPull.h",
-    "shim:compat/include/log/log.h"
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/log/log.h",
+    "shim:compat/include/nanocompat/nanocompat.h"
    ]
   },
   "platform/linux/AudioPull.cpp": {

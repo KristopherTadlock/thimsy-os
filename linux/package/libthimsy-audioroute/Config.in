@@ -1,0 +1,20 @@
+config BR2_PACKAGE_LIBTHIMSY_AUDIOROUTE
+	bool "libthimsy-audioroute"
+	depends on BR2_TOOLCHAIN_HAS_THREADS # alsa-lib
+	select BR2_PACKAGE_ALSA_LIB
+	help
+	  The routing PCM: alsa-lib's "type thimsy_route" plugin,
+	  which plays into the sound card thimsy-session chose and
+	  moves an open stream to another card when the choice
+	  changes (External Display > Audio Output, the dock, an
+	  HDMI plug). /etc/alsa/conf.d/20-route.conf puts it at the
+	  end of "default" for programs the session starts with
+	  THIMSY_AUDIO_ROUTE=live (AUDIO-ROUTE; docs/linux/
+	  DECISIONS.md CU-AUDIO-ROUTE). C11, MIT.
+
+	  Needs alsa-lib's ioplug, dmix, plug, empty, file and null
+	  PCM plugins (BR2_PACKAGE_ALSA_LIB_PCM_PLUGINS "all", the
+	  default).
+
+comment "libthimsy-audioroute needs a toolchain w/ threads"
+	depends on !BR2_TOOLCHAIN_HAS_THREADS
