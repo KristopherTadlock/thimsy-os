@@ -921,7 +921,7 @@ linux/
     libthimsy/  thimsy-nano/ (deps.d/: a package's dependencies and CMake options)  thimsy-data/  thimsy-session/  thimsy-padd/  thimsy-fonts/
     thimsy-gpu-pack/        packs Mesa's driver files from a tier tree into a GPU-pack EROFS (decision 25)
     retroarch/  libretro/libretro.mk (the shared macro)  libretro-<core>/ (one per core, E.5)
-    ppsspp/  scummvm/  sdl3/ and sdl2-compat/ (only if the pinned Buildroot lacks them)
+    ppsspp/  scummvm/  thimsy-sdl2/ and thimsy-sdl3/ (Thimsy's SDL with gpl/patches/sdl2/, sdl3/; sdl2-compat a thimsy-sdl2 choice; CU-SDL-PATCH)
   src/                     small C tools (FlipBase's four files arrive with the merge)
     thimsy-session/  thimsy-padd/          section F
   tools/
@@ -963,7 +963,7 @@ linux/
 | `thimsy-gpu-pack` | none | packs the driver files of one Mesa build into `gpu-<driver>.erofs` | decision 25 |
 | `retroarch` | GitHub `libretro/RetroArch` at the Android build's RetroArch version *(the version to read from the Android build's APK)* | autotools: KMS, EGL, GLES 3, ALSA, `libudev` (libudev-zero), no X11, Wayland, Qt or PulseAudio | GPL-3.0; patches in `gpl/patches/retroarch/` |
 | `libretro-<core>` | GitHub, per core | the shared macro in `package/libretro/libretro.mk`: `$(eval $(libretro-core-package))` with per-core `_MAKE_OPTS` (for example YabaSanshiro's `platform=arm64_cortex_a53_gles3`, plan 6.2) | each core's own licence; non-commercial cores marked honestly for `legal-info` |
-| `ppsspp` | GitHub, 1.20.4 (the Android app's) | CMake: GLES, EGL, SDL through `sdl2-compat`, no Vulkan on Mali | GPL-2.0+ |
+| `ppsspp` | GitHub, 1.20.4 (the Android app's) | CMake: GLES, EGL, SDL through Thimsy's SDL2 (`thimsy-sdl2`: the patched SDL 2.32, or `sdl2-compat` on Thimsy's SDL3 after checks Z3 and Z7, CU-SDL-PATCH-2), no Vulkan on Mali | GPL-2.0+ |
 | `scummvm` | GitHub, the Android app's version | configure: SDL back end, GLES 2 | GPL-3.0+ |
 
 **Cores.** The alpha set (8, decision 10's "RetroArch only"): `snes9x`, `genesis_plus_gx`, `picodrive`, `mgba`, `sameboy`, `mesen`, `fceumm`, `pcsx_rearmed`. The v1 set adds plan 6.2's Linux column (a placeholder until Linux's defaults are decided, OA-64 A32, A33): `fbneo`, `mame2003_plus`, `mamearcade` (2 GB images), `stella`, `prosystem`, `a5200`, `gearcoleco`, `bluemsx`, `mednafen_vb`, `mednafen_ngp`, `mednafen_pce_fast`, `mednafen_wswan`, `mednafen_lynx`, `fake08`, `opera` (Medium), `yabasanshiro` (Medium), `mupen64plus_next` (`GLES3=1`), `melondsds`, `flycast` (Medium). That is 27 cores, not the plan's "10 to 15": the core table of open question 10 grew it.
