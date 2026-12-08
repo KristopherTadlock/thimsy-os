@@ -442,7 +442,11 @@ class HostTests(util.TestCase):
                      "Discs.DiscIndexPathFollowsRetroArchsSpelling",
                      "Discs.RecordKeysAreOneForEverySpelling", "Discs.RecordKeepsEachPlaylistsDisc",
                      "Discs.RecordIsCapped", "Discs.RecordFile", "Discs.PreselectTheNewerOfRetroArchAndNano",
-                     "Discs.RecordKeepsWhenEachDiscWasRecorded"):
+                     "Discs.RecordKeepsWhenEachDiscWasRecorded", "Discs.StateFolderAndPaths",
+                     "Discs.StashNamesKeepAutoLast", "Discs.StateDiscFromRecordAndDiscIndexFile",
+                     "Discs.StatePlanTable", "Discs.SwapStateRenamesAndNeverDeletes",
+                     "Discs.RecordKeepsTheStateDiscAcrossDiscWrites", "Discs.PickerRowsAreAFingertipTall",
+                     "Discs.PickerWindowFollowsTheSelection"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_bmap_arcade(self):
@@ -1262,7 +1266,7 @@ class ArcadeRemapWiring(util.TestCase):
         worker = overlay[overlay.index("    std::thread([this, old, pkg, amCmd, dualMonitor, arcadeCore, arcadeRom, discIndex]() {"):]
         close = worker.index("        overlayCloseRunningApp(old, pkg);\n")
         write = worker.index("        if (!discIndex.path.empty()) {\n"
-                             "            const int err = discWriteIndex(discIndex);\n")
+                             "            const int err = discSettle(discIndex, true);   // its resume point too (discSettle)\n")
         start = worker.index("am start")
         self.assertLess(close, write)
         self.assertLess(write, start)
@@ -1272,6 +1276,56 @@ class ArcadeRemapWiring(util.TestCase):
         xmb = section_new_side(patch, f"{NANO}/NanoMenuXmb.cpp")
         body = SdAdoptWiring.body(xmb, "int NanoMenu::discWriteIndex(const DiscIndexWrite& w)")
         self.assertIn("    nanora::RaConfigLock lock;\n", body)
+
+    def test_the_disc_picker_settles_the_resume_point_before_the_launch(self):
+        """A picker launch of a RetroArch playlist puts an auto save state of another disc aside (so
+        RetroArch cannot load it over the chosen disc), after the disc index file is written; the
+        overlay does it only once the game under it is closed (RetroArch saves its state as it closes);
+        Quick Resume and the text Recently Played never go through it, so they keep resuming."""
+        patch = util.slurp(PATCH, text=True)
+        xmb = section_new_side(patch, f"{NANO}/NanoMenuXmb.cpp")
+        settle = SdAdoptWiring.body(xmb, "int NanoMenu::discSettle(const DiscIndexWrite& w, bool afterClose)")
+        self.assertLess(settle.index("discWriteIndex(w)"), settle.index("nanodiscs::swapState("))
+        self.assertIn("nanodiscs::swapState(w.statePath, stateDisc, w.disc)", settle)
+        self.assertIn("t > w.writtenTime", settle)
+        launch = SdAdoptWiring.body(xmb, "bool NanoMenu::discLaunchFile(")
+        self.assertIn("nanodiscs::stateDiscOf(", launch)
+        # Read before the disc index file is rewritten, which would make its index the launch's.
+        self.assertLess(launch.index("nanodiscs::stateDiscOf("), launch.index("discSettle(w, false)"))
+        self.assertLess(launch.index("nanodiscs::stateDiscOf("), launch.index("discWriteIndex(w)"))
+        overlay = section_new_side(patch, f"{NANO}/NanoMenuOverlay.cpp")
+        worker = overlay[overlay.index("    std::thread([this, old, pkg, amCmd, dualMonitor, arcadeCore, arcadeRom, discIndex]() {"):]
+        self.assertLess(worker.index("overlayCloseRunningApp(old, pkg);"), worker.index("discSettle(discIndex, true)"))
+        menu = section_new_side(patch, f"{NANO}/NanoMenu.cpp")
+        self.assertNotIn("discSettle", menu)   # Quick Resume
+        self.assertNotIn("swapState", menu)
+        input_ = section_new_side(patch, f"{NANO}/NanoMenuInput.cpp")
+        self.assertNotIn("swapState", input_)  # the text Recently Played
+
+    def test_the_disc_picker_is_a_touch_list_in_every_theme(self):
+        """The disc chooser (kDlgDiscChoice) has rows a fingertip tall and apart in every home theme: XMB,
+        DSi, Minima and ES-DE (its own skin), a drag scrolls (the shared touch zones) and a tap picks."""
+        patch = util.slurp(PATCH, text=True)
+        ps3 = section_new_side(patch, f"{NANO}/NanoMenuPS3Menu.cpp")
+        chooser = ps3[ps3.index("        } else if (mPs3DlgType == 1) {          // chooser"):]
+        chooser = chooser[:chooser.index("        } else if (mPs3DlgType == 2) {")]
+        self.assertIn("dlgIsDiscList()", chooser)
+        self.assertIn("nanodiscs::pickerRowPitch(mWidth, mHeight)", chooser)
+        self.assertIn("xmbDlgTouchList(", chooser)   # the drag zone and the row taps, at the same pitch
+        render = section_new_side(patch, f"{NANO}/NanoMenuRender.cpp")
+        side = SdAdoptWiring.body(render, "bool NanoMenu::ndsDlgIsSidePanel() const")
+        self.assertIn("mPs3DlgThemeKey == kDlgDiscChoice) return true;", side)   # never DSi / Minima buttons
+        self.assertIn("Y(rowY - (pitch - bh) * 0.5f), S(bw), S(pitch)", render)      # no dead gap between rows
+        self.assertIn("if (esdeDiscList) renderEsdeDiscList();", render)
+        minima = section_new_side(patch, f"{NANO}/NanoMenuMinima.cpp")
+        self.assertIn("nanodiscs::pickerRowPitch((int)rw, (int)rh)", minima)
+        esde = section_new_side(patch, f"{NANO}/NanoMenuEsdeMenu.cpp")
+        skin = esde[esde.index("void NanoMenu::renderEsdeDiscList()"):]
+        skin = skin[:skin.index("\n}\n")]
+        self.assertIn("nanodiscs::pickerRowPitch(mWidth, mHeight)", skin)
+        self.assertIn("xmbDlgTouchRow(", skin)
+        self.assertIn("TouchZones::kUpDown", skin)
+        self.assertNotIn("captureGlass", skin)   # no per-frame blur capture
 
     def test_quick_resume_runs_it_before_both_handoffs(self):
         patch = util.slurp(PATCH, text=True)
