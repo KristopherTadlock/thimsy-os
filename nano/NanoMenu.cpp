@@ -95,7 +95,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoMenuShaders.h"
 #include "NanoMenuStrings.h"
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
-#include "NanoOtaCheck.h"   // otaDropStalePackage at startup
+#include "platform/seams/Updater.h"   // updateDropStale at startup (CU-UPDATER)
 #include "NanoBtStable.h"
 #include "NanoMenuPS3Bg.h"   // ps3bg::themeFading() for the adaptive idle frame-rate
 #include "NanoPlatform.h"   // nanoplat::get().display: readyToRun's splash
@@ -467,7 +467,7 @@ status_t NanoMenu::readyToRun() {
         wl = open("/sys/power/wake_unlock", O_WRONLY | O_CLOEXEC);
         if (wl >= 0) { ssize_t n = write(wl, "nano_ota", 8); (void)n; close(wl); }
         property_set("sys.gammaos.nano.ota_busy", "0");
-        nano::otaDropStalePackage();
+        nanoseam::updateDropStale();   // the platform's leftover update package (CU-UPDATER)
     }
     retroarchConfigWatchStart();
 

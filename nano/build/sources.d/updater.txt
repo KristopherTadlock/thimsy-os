@@ -1,0 +1,6 @@
+# UPDATER (CU-UPDATER): Linux's and the host's Updater (platform/seams/Updater.h). The firmware's twin
+# is compiled by Android.bp's glob; Linux's internal header is platform/linux/UpdaterLinux.h.
+[linux]
+platform/linux/Updater.cpp
+[host]
+platform/host/Updater.cpp

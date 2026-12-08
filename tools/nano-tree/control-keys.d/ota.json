@@ -1,0 +1,9 @@
+{
+  "comment": [
+    "UPDATER's rows (CU-UPDATER): they replace control-keys.json's rows with the same match (control-keys.d/README.md). The C++ rows are nano/platform/linux/controlkeys.d/ota.inc."
+  ],
+  "rows": [
+    {"match": "sys.gammaos.ota.prestage=1", "disposition": "routed", "route": "session:update", "reset": "0",
+     "note": "Nano's System Update staging a file (the Updater seam's updateStage, after sys.gammaos.ota.package): on Android init starts the gammaos-ota flasher; on Linux thimsy-session's Update module runs thimsy-update apply on the file (linux/docs/update.md)."}
+  ]
+}
