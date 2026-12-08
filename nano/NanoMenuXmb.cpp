@@ -50,6 +50,7 @@
 #include "NanoJson.h"
 #include "NanoLaunch.h"
 #include "NanoLaunchCommit.h"   // commitLaunch: the launch handshake's writes
+#include "NanoDiscs.h"       // multi-disc games: the disc chooser before an .m3u launch
 #include "NanoSystemsHeal.h"
 #include "NanoBiosUtil.h"
 #include "NanoScummvmList.h"
@@ -2037,31 +2038,14 @@ static void scanSystemDir(const std::string& dir, int depth, int maxDepth,
         scanSystemDir(s, depth + 1, maxDepth, exts, seenNames, outRoms, outM3u, cnt);
 }
 
-// Parse an .m3u/.m3u8 playlist into its referenced disc paths. Mirrors
-// NanoMenu::parseM3u (NanoMenuMusic.cpp) but WITHOUT the audio-extension gate and
-// without an on-disk existence check: it resolves relative entries against the
-// m3u's own directory, keeps absolute entries as-is, converts Windows separators,
-// and skips blank / #-comment lines. The disc need not exist on disk for grouping
-// (a subfolder disc referenced by name must still be folded away).
+// The discs an .m3u playlist lists, as NanoDiscs reads them for the launch (a UTF-8 byte order
+// mark, CR LF, blank and # lines skipped, Windows separators turned round, relative lines resolved
+// against the playlist's folder with ./ and ../ folded, absolute lines kept). No existence check: a
+// disc need not exist on disk for grouping (a subfolder disc referenced by name must still be folded
+// away).
 static void parseM3uEntries(const std::string& m3uPath,
                             std::vector<std::string>& out) {
-    FILE* f = fopen(m3uPath.c_str(), "rb");
-    if (!f) return;
-    std::string base = m3uPath.substr(0, m3uPath.rfind('/') + 1);
-    char line[4096];
-    while (fgets(line, sizeof(line), f)) {
-        std::string s(line);
-        while (!s.empty() && (s.back() == '\n' || s.back() == '\r' ||
-                              s.back() == ' '  || s.back() == '\t')) s.pop_back();
-        size_t b = s.find_first_not_of(" \t");
-        if (b == std::string::npos) continue;
-        s = s.substr(b);
-        if (s.empty() || s[0] == '#') continue;      // comment / directive
-        for (auto& c : s) if (c == '\\') c = '/';     // windows separators
-        std::string path = (s[0] == '/') ? s : (base + s);
-        out.push_back(std::move(path));
-    }
-    fclose(f);
+    for (const auto& d : nanodiscs::readPlaylist(m3uPath)) out.push_back(d.path);
 }
 
 // Fold multi-disc entries under their .m3u playlist. For every scanned .m3u, parse
@@ -3500,7 +3484,7 @@ void NanoMenu::handleLeft() {
         setupDateTimeCycle(-1); return;
     }
     if (mSetupWizardActive && mMenuState == MENU_SETUP_WIZARD && !mPs3WizActive
-        && mSetupStep == SETUP_SDCARD && mSetupSdSel < 2 && !mSetupTransitioning) {
+        && mSetupStep == SETUP_SDCARD && !mSetupTransitioning) {
         setupSdCardSelect(); return;   // On <-> Off
     }
     if (mOskActive) {
@@ -3549,7 +3533,7 @@ void NanoMenu::handleRight() {
         setupDateTimeCycle(1); return;
     }
     if (mSetupWizardActive && mMenuState == MENU_SETUP_WIZARD && !mPs3WizActive
-        && mSetupStep == SETUP_SDCARD && mSetupSdSel < 2 && !mSetupTransitioning) {
+        && mSetupStep == SETUP_SDCARD && !mSetupTransitioning) {
         setupSdCardSelect(); return;   // On <-> Off
     }
     if (mOskActive) {
@@ -3776,6 +3760,219 @@ bool NanoMenu::launchSelectedAppShortcut() {
     return true;
 }
 
+// ---------------------------------------------------------------------------
+// Multi-disc games (NanoDiscs.h): the disc an .m3u launch starts on
+// ---------------------------------------------------------------------------
+
+namespace {
+
+constexpr const char* kDiscRecordFile = "/data/system/nano_discs.json";   // Nano's last disc per playlist
+
+// A path as root reaches it without FUSE (nanora::raRawPath), /sdcard/... included.
+std::string discRawPath(const std::string& p) {
+    std::string s = nanolaunch::appVisiblePath(p);
+    if (s.compare(0, 8, "/sdcard/") == 0) s = "/storage/emulated/0/" + s.substr(8);
+    return nanora::raRawPath(s);
+}
+
+// A small text file's contents; "" when it is missing or larger than cap.
+std::string discReadText(const std::string& path, size_t cap) {
+    std::string out;
+    FILE* f = fopen(path.c_str(), "rbe");
+    if (!f) return out;
+    char buf[8192];
+    size_t n = 0;
+    while (out.size() <= cap && (n = fread(buf, 1, sizeof(buf), f)) > 0) out.append(buf, n);
+    fclose(f);
+    return out.size() > cap ? std::string() : out;
+}
+
+// A RetroArch core's library_name, the folder RetroArch sorts saves by (the button map's
+// retropad.json has it); "" when it is not known.
+std::string raCoreLibrary(const std::string& coreSo) {
+    std::string key = coreSo;
+    const size_t suffix = key.find("_libretro");
+    if (suffix != std::string::npos) key.erase(suffix);
+    for (const char* dir : {"/data/system/nano_xmb/buttonmap", "/system/etc/nano_xmb/buttonmap"}) {
+        njson::Value root;
+        if (!njson::parse(discReadText(std::string(dir) + "/retropad.json", 4u << 20), &root)) continue;
+        const njson::Value* cores = root.find("cores");
+        const njson::Value* core = cores ? cores->find(key) : nullptr;
+        return core ? core->getString("library") : std::string();
+    }
+    return std::string();
+}
+
+}  // namespace
+
+// Whether a RetroArch core opens the playlist itself (its accepted extensions have the playlist's):
+// the system's list while the game uses the system's own core, else the emulator catalog's player
+// for that core (the system's platform first). A core that does not (YabaSanshiro, Opera) is
+// handed the chosen disc's own file.
+bool NanoMenu::raCoreTakesM3u(const std::string& coreSo, int sysIdx, bool ownEmulator, const std::string& m3u) {
+    if (coreSo.empty()) return false;
+    const XmbSystem* sys = sysIdx >= 0 && sysIdx < (int)mXmbSystems.size() ? &mXmbSystems[sysIdx] : nullptr;
+    if (sys && !ownEmulator && sys->coreSo == coreSo) return nanodiscs::extsAccept(sys->acceptExts, m3u);
+    loadEmuCatalog();
+    const std::string platform = sys ? emuPlatformFor(*sys) : std::string();
+    int any = -1;
+    for (const EmuCatEntry& e : mEmuCatalog) {
+        XmbSystem launch;
+        applyEmuEntryToSystem(launch, e);
+        if (launch.coreSo != coreSo) continue;
+        const bool takes = nanodiscs::extsAccept(launch.acceptExts, m3u);
+        if (!platform.empty() && !strcasecmp(e.platformId.c_str(), platform.c_str())) return takes;
+        if (any < 0) any = takes ? 1 : 0;
+    }
+    return any > 0;
+}
+
+// RetroArch's disc index file for a playlist it is handed (as apps see it: /sdcard/...), in the save
+// folder retroarch.cfg gives it; "" when that folder is not known.
+std::string NanoMenu::discLdciPath(const std::string& m3u, const std::string& coreSo) {
+    const std::string content = nanolaunch::appVisiblePath(m3u);
+    nanodiscs::SaveDir dir;
+    dir.defaultDir = "/storage/emulated/0/RetroArch/saves";   // savefile_directory "default" on the Cube
+    nanodiscs::readSaveSettings(discReadText(nanora::raRawPath(retroarchConfigFile()), 4u << 20), &dir);
+    if (dir.sortByCore && !dir.inContentDir) dir.library = raCoreLibrary(coreSo);
+    return nanodiscs::ldciPath(nanodiscs::saveFolder(dir, content), content);
+}
+
+// An .m3u of two or more discs asks which disc to start, on every launch (the last disc played
+// chosen first), before anything of the launch is recorded. Quick Resume and the text Recently
+// Played list hand RetroArch the playlist without asking. False: launch now, *disc the disc chosen
+// for this launch (-1: the file as it is). True: the chooser is up, or nothing happens (a DSi button
+// press, which never launches); the caller returns.
+bool NanoMenu::discGate(const std::string& m3u, const std::string& name, const std::string& coreSo, bool raM3u,
+                        int* disc) {
+    *disc = -1;
+    DiscLaunch answer;
+    std::swap(answer, mDiscLaunch);   // an answer is for one launch only
+    // The answer is for the playlist the chooser asked about. The selection it relaunches is by
+    // position, and a rescan while the chooser was up can put another game there, or the playlist
+    // lose the disc chosen: nothing launches, and no chooser opens from an answer.
+    const auto listChanged = [&]() {
+        ALOGW("NanoMenu: the game list changed under the disc chooser (%s, now %s)", answer.rom.c_str(),
+              m3u.c_str());
+        showXmbMessage(trDyn("The game list changed. Select the game again."), "", 240);
+        return true;
+    };
+    if (answer.chosen >= 0 && nanodiscs::recordKey(answer.rom) != nanodiscs::recordKey(m3u)) return listChanged();
+    if (!nanodiscs::isPlaylist(m3u)) return false;
+    const std::vector<nanodiscs::Disc> discs = nanodiscs::readPlaylist(m3u);
+    if (discs.size() < 2) return false;   // no discs or one: launched as it is
+    if (answer.chosen >= 0) {
+        if (answer.chosen >= (int)discs.size()) return listChanged();
+        *disc = answer.chosen;
+        return false;
+    }
+    // DSi: a button press never launches, so it never asks either (its answer would be a launch from
+    // buttons alone). A touch opens the chooser.
+    if (mNdsButtonSelect) return true;
+    mDiscLaunch.rom = m3u;
+    mDiscLaunch.sys = mXmbSystemIndex;
+    mDiscLaunch.game = mXmbGameIndex;
+    mDiscLaunch.search = mSearchActive;
+    mDiscLaunch.searchSel = mSearchSelectedIndex;
+    mDiscLaunch.count = (int)discs.size();
+    // The newer of RetroArch's own record of the disc it last ran and Nano's, then disc 1.
+    long long ldciTime = -1;
+    const int ldci = raM3u ? nanodiscs::readLdci(discRawPath(discLdciPath(m3u, coreSo)), &ldciTime) : -1;
+    const int first = nanodiscs::preselect(ldci, ldciTime, nanodiscs::readRecordEntry(kDiscRecordFile, m3u),
+                                           discs.size());
+    mPs3DlgOptions.clear(); mPs3DlgSwatch.clear();
+    mPs3DlgSlider = false; mPs3DlgKind = 0; mPs3DlgType = 1; mPs3DlgThemeKey = kDlgDiscChoice; mPs3DlgBinding = nullptr;
+    mPs3DlgIllust = 0; mPs3DlgNotice.clear(); mPs3DlgRomInfo = false; mPs3DlgAppInfo = false;
+    // The game as the title, its discs as the options; no body, so DSi and Minima show the long disc
+    // names as a list (ndsDlgIsSidePanel) rather than squeezed into buttons.
+    mPs3DlgTitle = name.empty() ? nanodiscs::discLabel(m3u) : name;
+    mPs3DlgBody.clear();
+    for (size_t i = 0; i < discs.size(); i++) {
+        char opt[768];
+        snprintf(opt, sizeof(opt), trDyn("Disc %d - %s"), (int)i + 1, discs[i].label.c_str());
+        mPs3DlgOptions.push_back(opt); mPs3DlgSwatch.push_back(-1);
+    }
+    mPs3DlgSel = first; mPs3DlgOrigSel = first;
+    mPs3DlgIconTex = 0; mPs3DlgIconNmap = nmapForIcon(25);
+    mPs3DlgIconR = mPs3DlgIconG = mPs3DlgIconB = 1.0f;
+    mPs3DlgActive = true; mPs3DlgAnim = 0.0f; mPs3DlgClosing = false; mPs3DlgBlurValid = false;
+    ALOGI("NanoMenu: disc chooser for %s (%zu discs, disc %d first)", m3u.c_str(), discs.size(), first + 1);
+    return true;
+}
+
+// The chooser's answer (theme key kDlgDiscChoice): the same launch again, on the chosen disc. Back
+// closes it with no launch (closePs3Dialog clears mDiscLaunch). A launch that has to wait ("Your
+// game will launch shortly") keeps the answer: the main loop's re-fire runs it again from here, and
+// it goes when that launch is cancelled (NanoMenu.cpp).
+void NanoMenu::discChosen(int sel) {
+    if (mDiscLaunch.rom.empty() || sel < 0 || sel >= mDiscLaunch.count) { mDiscLaunch = DiscLaunch(); return; }
+    mDiscLaunch.chosen = sel;
+    // The selection the chooser was opened for.
+    mXmbSystemIndex = mDiscLaunch.sys;
+    mXmbGameIndex = mDiscLaunch.game;
+    mSearchActive = mDiscLaunch.search;
+    mSearchSelectedIndex = mDiscLaunch.searchSel;
+    const DiscLaunch answer = mDiscLaunch;   // discGate takes it; a launch that waits gets it back
+    const bool pendingBefore = mLaunchPending;
+    if (mOverlayMode) overlayLaunchGame();
+    else launchXmbGame();
+    if (mLaunchPending && !pendingBefore) {   // waits, answer and all
+        mDiscLaunch = answer;
+        return;
+    }
+    mDiscLaunch = DiscLaunch();   // a launch refused before its check leaves no answer behind
+}
+
+// Writes RetroArch's disc index file for w.disc (in the spelling RetroArch's own file from an earlier
+// game uses), under the RetroArch config lock. 0, or the errno.
+int NanoMenu::discWriteIndex(const DiscIndexWrite& w) {
+    if (w.path.empty() || w.disc < 0 || w.disc >= (int)w.discs.size()) return EINVAL;
+    nanora::RaConfigLock lock;
+    const std::string image = nanodiscs::ldciImagePath(discReadText(w.path, 1u << 20), w.discs, w.disc);
+    return nanora::raReplaceFile(w.path, nanodiscs::ldciText(w.disc, image),
+                                 [](bool, const std::string&) { return true; });
+}
+
+// The file the emulator is handed for disc `disc` of a playlist, in the playlist's own form, into
+// *file: "" while it keeps the playlist (a RetroArch core that opens it starts on the disc its disc
+// index file names), else the disc's own file (standalone emulators, cores without .m3u). The disc
+// is recorded for the next chooser. False, said on screen, when the disc's file is missing. *again
+// (when given): the disc index file written, for the overlay to write once more after the game under
+// it closes.
+bool NanoMenu::discLaunchFile(const std::string& m3u, int disc, bool raM3u, const std::string& coreSo,
+                              std::string* file, DiscIndexWrite* again) {
+    file->clear();
+    if (again) *again = DiscIndexWrite();
+    const std::vector<nanodiscs::Disc> discs = nanodiscs::readPlaylist(m3u);
+    if (disc < 0 || disc >= (int)discs.size()) return true;
+    if (!nanodiscs::writeRecord(kDiscRecordFile, m3u, disc)) ALOGW("NanoMenu: cannot record the disc of %s", m3u.c_str());
+    if (raM3u) {
+        // The disc as the core names it: its line joined to the folder of the path RetroArch is handed,
+        // spelt as RetroArch's own file from an earlier game spells it.
+        const std::vector<nanodiscs::Disc> asCore = nanodiscs::readPlaylist(m3u, nanolaunch::appVisiblePath(m3u));
+        const std::string ldci = discLdciPath(m3u, coreSo);
+        if (!ldci.empty() && disc < (int)asCore.size()) {
+            DiscIndexWrite w;
+            w.path = discRawPath(ldci);
+            w.discs = asCore;
+            w.disc = disc;
+            const int err = discWriteIndex(w);
+            if (err == 0) {
+                if (again) *again = std::move(w);
+                return true;
+            }
+            ALOGW("NanoMenu: cannot write %s (%s): disc %d launched on its own", ldci.c_str(), strerror(err), disc + 1);
+        }
+        // RetroArch's save folder is not known or cannot be written: the disc on its own.
+    }
+    if (!romLaunchExists(discs[disc].path)) {
+        showRomMissingMsg(discs[disc].label);
+        return false;
+    }
+    *file = discs[disc].path;
+    return true;
+}
+
 void NanoMenu::launchXmbGame() {
     // Overlay: the home exit-to-launch handshake (set launch_* props + exit so the framework starts
     // the app) does not apply to the resident overlay - running it would make the overlay
@@ -3837,6 +4034,14 @@ void NanoMenu::launchXmbGame() {
             showEmuMissingMsg(re.displayName, false); return;
         }
 
+        // A multi-disc game: which disc (NanoDiscs.h). gameFile is what the emulator is handed.
+        int disc = -1;
+        const bool raM3u = !re.standalone && raCoreTakesM3u(re.coreSo, recentSystemIndex(re), gameEmu, re.romPath);
+        if (discGate(re.romPath, re.displayName, re.coreSo, raM3u, &disc)) return;
+        std::string discFile;
+        if (disc >= 0 && !discLaunchFile(re.romPath, disc, raM3u, re.coreSo, &discFile)) return;
+        const std::string gameFile = discFile.empty() ? re.romPath : discFile;
+
         // The intent is built before anything is recorded, so a launch refused for its file name
         // leaves the play count and the Recently Played order alone.
         std::string filename = re.romPath;
@@ -3853,11 +4058,11 @@ void NanoMenu::launchXmbGame() {
                     extraArgs = mXmbSystems[si].launchArgs;
             }
             nanolaunch::LaunchVars lv;
-            lv.fileUri = nanolaunch::safContentUri(re.romPath, "");
-            lv.filePath = nanolaunch::appVisiblePath(re.romPath);
-            if (!launchFileIdFor(re.launchIntent, extraArgs, re.romPath, re.displayName, lv.fileContent))
+            lv.fileUri = nanolaunch::safContentUri(nanolaunch::diskSpelling(gameFile), "");
+            lv.filePath = nanolaunch::appVisiblePath(gameFile);
+            if (!launchFileIdFor(re.launchIntent, extraArgs, gameFile, re.displayName, lv.fileContent))
                 return;
-            if (!mupenDirectIntent(re.launchPkg, re.romPath, lv.fileUri, true, tabIntent)) {
+            if (!mupenDirectIntent(re.launchPkg, gameFile, lv.fileUri, true, tabIntent)) {
                 std::vector<std::string> toks;
                 if (!nanolaunch::buildLaunchIntent(re.launchIntent, extraArgs, lv, toks)) {
                     showUnlaunchableNameMsg(re.displayName);
@@ -3888,7 +4093,7 @@ void NanoMenu::launchXmbGame() {
               commitLaunch(LaunchTuple().intent("file")); }
             commitLaunch(LaunchTuple()
                     .romPath("")
-                    .game(recentSystemIndex(re) >= 0 ? mXmbSystems[recentSystemIndex(re)].romDir : re.romDir, re.romPath)
+                    .game(recentSystemIndex(re) >= 0 ? mXmbSystems[recentSystemIndex(re)].romDir : re.romDir, gameFile)
                     .core(""));
 
             // GammaOS: Drastic quick-resume prime (recent-played path).
@@ -3944,8 +4149,8 @@ void NanoMenu::launchXmbGame() {
         } else {
             std::string corePath = "/data/data/com.retroarch.aarch64/cores/" + re.coreSo;
             commitLaunch(LaunchTuple()
-                    .romPath(re.romPath)
-                    .game(recentSystemIndex(re) >= 0 ? mXmbSystems[recentSystemIndex(re)].romDir : re.romDir, re.romPath,
+                    .romPath(gameFile)
+                    .game(recentSystemIndex(re) >= 0 ? mXmbSystems[recentSystemIndex(re)].romDir : re.romDir, gameFile,
                           corePath));
             nanohotkeys::arcadeRemap(corePath, re.romPath);
             commitLaunch(LaunchTuple()
@@ -3956,13 +4161,13 @@ void NanoMenu::launchXmbGame() {
             property_set("sys.gammaos.nano.cache_ready", "0");
             property_set("sys.gammaos.nano.cache_op", "populate");
             if (mQuickResumeEnabled) {
-                setQrRomPath(re.romPath);
+                setQrRomPath(gameFile);   // Quick Resume runs what was launched: a chosen disc's own file too
                 android::base::SetProperty("persist.gammaos.nano.qr_core", corePath);
                 property_set("persist.gammaos.nano.qr_prepared", "1");
                 std::string gameName;
-                { size_t ls = re.romPath.rfind('/');
+                { size_t ls = gameFile.rfind('/');
                   gameName = (ls != std::string::npos)
-                          ? re.romPath.substr(ls + 1) : re.romPath; }
+                          ? gameFile.substr(ls + 1) : gameFile; }
                 size_t dotPos = gameName.rfind('.');
                 if (dotPos != std::string::npos) gameName.erase(dotPos);
                 android::base::SetProperty(
@@ -4039,8 +4244,18 @@ void NanoMenu::launchXmbGame() {
         showEmuMissingMsg(sys.name, false); return;
     }
 
+    // A multi-disc game: which disc (NanoDiscs.h). discFile is the chosen disc's own file when the
+    // emulator is handed it in place of the playlist.
+    int disc = -1;
+    const bool raM3u = !sys.isStandalone() && raCoreTakesM3u(sys.coreSo, sysIdx, sysp != &mXmbSystems[sysIdx], romPath);
+    if (discGate(romPath, gameIdx < (int)sys.displayNames.size() ? sys.displayNames[gameIdx] : std::string(),
+                 sys.coreSo, raM3u, &disc))
+        return;
+    std::string discFile;
+    if (disc >= 0 && !discLaunchFile(romPath, disc, raM3u, sys.coreSo, &discFile)) return;
+
     if (sys.isStandalone()) {
-        std::string fullRomPath = sys.roms[gameIdx];
+        std::string fullRomPath = discFile.empty() ? sys.roms[gameIdx] : discFile;
         std::string filename;
         { size_t ls = fullRomPath.rfind('/');
           filename = (ls != std::string::npos) ? fullRomPath.substr(ls + 1) : fullRomPath; }
@@ -4048,8 +4263,10 @@ void NanoMenu::launchXmbGame() {
         // Daijisho token vocabulary substituted ({file.uri} content URI, {file.path}
         // raw path, {file.mime} generic mime, {file.content} the game ID in the file).
         nanolaunch::LaunchVars lv;
-        lv.fileUri = nanolaunch::safContentUri(fullRomPath, "");
-        lv.filePath = romPath;
+        // The folders as the volume spells them (a scan folder may differ in case): the storage
+        // provider can refuse a game whose URI spells them otherwise.
+        lv.fileUri = nanolaunch::safContentUri(nanolaunch::diskSpelling(fullRomPath), "");
+        lv.filePath = discFile.empty() ? romPath : discFile;
         if (!launchFileIdFor(sys.launchIntent, sys.launchArgs, fullRomPath,
                              gameIdx < (int)sys.displayNames.size() ? sys.displayNames[gameIdx] : filename,
                              lv.fileContent))
@@ -4083,7 +4300,7 @@ void NanoMenu::launchXmbGame() {
         }
         commitLaunch(LaunchTuple()
                 .romPath("")
-                .game(sys.romDir, sys.roms[gameIdx])
+                .game(sys.romDir, fullRomPath)
                 .core(""));
 
         if (sys.launchPkg == "com.dsemu.drastic" && drasticNanoAvailable()) {
@@ -4143,10 +4360,11 @@ void NanoMenu::launchXmbGame() {
     } else {
         // RetroArch core
         std::string corePath = "/data/data/com.retroarch.aarch64/cores/" + sys.coreSo;
-        ALOGI("NanoMenu XMB: launching %s core=%s", romPath.c_str(), corePath.c_str());
+        const std::string gameFile = discFile.empty() ? romPath : discFile;   // a chosen disc's own file
+        ALOGI("NanoMenu XMB: launching %s core=%s", gameFile.c_str(), corePath.c_str());
         commitLaunch(LaunchTuple()
-                .romPath(romPath)
-                .game(sys.romDir, romPath, corePath));
+                .romPath(gameFile)
+                .game(sys.romDir, gameFile, corePath));
         nanohotkeys::arcadeRemap(corePath, romPath);   // Thimsy's arcade remap, before RetroArch starts
         commitLaunch(LaunchTuple()
                 .core(corePath)
@@ -4157,13 +4375,13 @@ void NanoMenu::launchXmbGame() {
         property_set("sys.gammaos.nano.cache_op", "populate");
 
         if (mQuickResumeEnabled) {
-            setQrRomPath(romPath);
+            setQrRomPath(gameFile);   // Quick Resume runs what was launched: a chosen disc's own file too
             android::base::SetProperty("persist.gammaos.nano.qr_core", corePath);
             property_set("persist.gammaos.nano.qr_prepared", "1");
             std::string gameName;
-            { size_t ls = romPath.rfind('/');
+            { size_t ls = gameFile.rfind('/');
               gameName = (ls != std::string::npos)
-                      ? romPath.substr(ls + 1) : romPath; }
+                      ? gameFile.substr(ls + 1) : gameFile; }
             size_t dotPos = gameName.rfind('.');
             if (dotPos != std::string::npos) gameName.erase(dotPos);
             android::base::SetProperty(

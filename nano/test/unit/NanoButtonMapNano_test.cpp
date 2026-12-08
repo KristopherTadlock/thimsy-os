@@ -267,6 +267,65 @@ TEST(ButtonMapTake, MigrationAtStart) {
     EXPECT_EQ("", log);
 }
 
+// The Disc Swap Button among the rows: a position row like Button Map and Switch Screen, listed last
+// as hotkeyTakeButton lists them (Save .. Quit, Button Map, Switch Screen, Disc Swap).
+namespace {
+
+std::vector<ButtonRow> rowsWithDisc(const std::string& disc, const std::string& save = "BUTTON_R1",
+                                    const std::string& screen = "FACE_NORTH") {
+    return {{save, false}, {"BUTTON_L1", false}, {"BUTTON_R2", false}, {"BUTTON_L2", false}, {"NONE", false},
+            {"FACE_SOUTH", true}, {screen, true}, {disc, true}};
+}
+
+}  // namespace
+
+TEST(ButtonMapTake, DiscSwapButtonSharesNoButton) {
+    const PadModel m = builtin(false);
+    // The defaults collide with nothing: bottom, top and left.
+    for (int row = 5; row <= 7; row++) {
+        const auto r = rowsWithDisc("FACE_WEST");
+        EXPECT_TRUE(takeButton(r, row, r[row].value, m).empty()) << row;
+    }
+    // Disc Swap onto Switch Screen's top button: Switch Screen takes the left one.
+    auto out = takeButton(rowsWithDisc("FACE_WEST"), 7, "FACE_NORTH", m);
+    ASSERT_EQ(1u, out.size());
+    EXPECT_EQ(6, out[0].first);
+    EXPECT_EQ("FACE_WEST", out[0].second);
+    // Save onto the left button (BUTTON_X with gammapad off): Disc Swap takes Save's R1.
+    out = takeButton(rowsWithDisc("FACE_WEST"), 0, "BUTTON_X", m);
+    ASSERT_EQ(1u, out.size());
+    EXPECT_EQ(7, out[0].first);
+    EXPECT_EQ("BUTTON_R1", out[0].second);
+    // Disc Swap onto Save's R1: Save takes the left button as the keycode it sends.
+    out = takeButton(rowsWithDisc("FACE_WEST"), 7, "BUTTON_R1", m);
+    ASSERT_EQ(1u, out.size());
+    EXPECT_EQ(0, out[0].first);
+    EXPECT_EQ("BUTTON_X", out[0].second);
+    // Off takes nothing.
+    EXPECT_TRUE(takeButton(rowsWithDisc("FACE_WEST"), 7, "NONE", m).empty());
+}
+
+TEST(ButtonMapTake, DiscSwapMigrationAtStart) {
+    // bmapMigrateSetting: the Disc Swap Button last, off the hotkeys', Button Map's and Switch Screen's.
+    std::string log;
+    const std::vector<std::string> defaults = {"BUTTON_R1", "BUTTON_L1", "BUTTON_R2", "BUTTON_L2", "NONE",
+                                               "FACE_SOUTH", "FACE_NORTH"};
+    EXPECT_EQ("FACE_WEST", migrateButtonMap("FACE_WEST", defaults, builtin(false), &log));
+    EXPECT_EQ("", log);
+    EXPECT_EQ("FACE_WEST", migrateButtonMap("FACE_WEST", defaults, builtin(true, true), &log));
+    // Switch Screen already on the left button keeps it; Disc Swap takes the first free face button.
+    std::vector<std::string> taken = defaults;
+    taken.back() = "FACE_WEST";
+    EXPECT_EQ("FACE_EAST", migrateButtonMap("FACE_WEST", taken, builtin(false), &log));
+    // A Save hotkey on the left button (BUTTON_X with gammapad off) keeps it too.
+    taken = defaults;
+    taken[0] = "BUTTON_X";
+    EXPECT_EQ("FACE_EAST", migrateButtonMap("FACE_WEST", taken, builtin(false), &log));
+    // Off stays off.
+    EXPECT_EQ("NONE", migrateButtonMap("NONE", defaults, builtin(false), &log));
+    EXPECT_EQ("OFF", migrateButtonMap("OFF", defaults, builtin(false), &log));
+}
+
 // ---- the context from Nano's menus ----
 
 TEST(ButtonMapMenuFocus, SystemGameRecentAndApps) {

@@ -312,7 +312,12 @@ only asset of release `panvk-kbase-v26.3.1-thimsy8` in the fork
 `KristopherTadlock/panvk-kbase-android`. `mods/added-apps.txt` copies it to
 `/sdcard/GPU Drivers`; `mods/48-panvk.sh` takes its `libvulkan_panfrost.so`
 (sha256 `2139e04f1a0a05403de2aa8b8d98571b1ed9a31f0fff1ba42b8931a91589690f`)
-for the Game Driver package.
+for the Game Driver package. `mods/47-hakux-folder.sh` makes the zip
+hakuX's driver in use at first boot on a Mali GPU (README), on both bases.
+The library is built for the Cube (`PLATFORM=ums9620`, the fork's
+`thimsy/g57-arm-gralloc` branch), but setup checks only for `/dev/mali0`:
+another Mali device needs its own build or no PanVK default
+(multi_device_plan.md).
 
 The tag is commit `529e2c2b` on the fork's branch `thimsy/g57-arm-gralloc`:
 the five Thimsy commits on panvk-kbase-android 26.3.1. They add

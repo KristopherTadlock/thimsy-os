@@ -20,6 +20,9 @@
 //   SETUP_SDMOVE   the moves turned on, without questions (NanoSdMove.cpp, mSdMoveAuto).
 //   SETUP_BIOS     the BIOS dialog as setup's page.
 //
+// Setup's pages end in the setup footer (drawSetupFooter): Continue is a footer hint there, never
+// a row or a button (setupui-1 in OWNER_DECISIONS_45.md).
+//
 // The BIOS dialog: the files the emulators use (biosDialogRows, NanoBiosInstall.cpp) with their
 // SHA-1, an Alternates page for a row with other versions, an All Supported Files page (biosAllFiles),
 // Select Folder (the folder browser's entries, buildFolderBrowser, listed in the dialog), the install's
@@ -405,7 +408,12 @@ void NanoMenu::biosDlgBack() {
         mBiosSel = (int)mBiosRows.size() + 1;   // back on Select Folder
         break;
     case BIOS_REPORT:
-        biosDlgActivate(0);
+        if (mBiosDlgSetup) {   // setup: back to the list (the footer's B), on Select Folder
+            biosDlgSetMode(BIOS_LIST);
+            mBiosSel = (int)mBiosRows.size() + 1;
+        } else {
+            biosDlgActivate(0);   // Game Settings: OK closes
+        }
         break;
     case BIOS_PROGRESS:
         // An install runs to its end unless Cancel is pressed. Waiting for a re-install after a
@@ -751,7 +759,8 @@ void NanoMenu::biosDrawPage(float x, float y, float w, float h, float fs, float 
     biosDrawButtons(x, w, btnCy, fs, pal, a);
 }
 
-// The page's buttons, centred in (x, w) on btnCy: always in view. Progress has Cancel.
+// The page's buttons, centred in (x, w) on btnCy: always in view. Progress has Cancel. Setup's
+// report has none: its Continue is the setup footer's (renderSetupBios).
 void NanoMenu::biosDrawButtons(float x, float w, float btnCy, float fs, const float* pal, float a) {
     const int mode = mBiosDlgMode;
     const int rows = (int)mBiosRows.size();
@@ -760,7 +769,7 @@ void NanoMenu::biosDrawButtons(float x, float w, float btnCy, float fs, const fl
     std::vector<std::string> btns;
     if (mode == BIOS_LIST) { btns.push_back(trDyn("Select Folder")); btns.push_back(trDyn("Skip")); }
     else if (mode == BIOS_ALTS || mode == BIOS_ALL || mode == BIOS_PICK) btns.push_back(trDyn("Back"));
-    else if (mode == BIOS_REPORT) btns.push_back(trDyn(mBiosDlgSetup ? "Continue" : "OK"));
+    else if (mode == BIOS_REPORT && !mBiosDlgSetup) btns.push_back(trDyn("OK"));
     else if (mode == BIOS_PROGRESS && !mBiosWaitEarlier) btns.push_back(trDyn(mBiosCancelAsked ? "Cancelling..." : "Cancel"));
     if (btns.empty()) return;
     const float bfs = fs * 1.05f;
@@ -957,6 +966,27 @@ struct SetupFrame {
 
 static const float kSetupInnerTop = 199.0f, kSetupInnerBot = 880.0f;
 
+// The setup footer: the hints on the footer line (Y 909, under the bottom divider), in the slots
+// the other setup pages use: one centred; two at the Enter / Cancel slots of the Wi-Fi wizard, the
+// language list and the globe, so A and B sit where they do on those pages. A tap on a hint presses
+// its button, as on the other footers.
+void NanoMenu::drawSetupFooter(std::initializer_list<SetupFooterHint> hints, float S, float offX, float offY,
+                               float alpha) {
+    static const float kSlots[2][2] = {{0.5f, 0.0f}, {0.401f, 0.629f}};
+    const int n = std::min((int)hints.size(), 2);
+    if (n == 0) return;
+    const bool touch = mRenderingPanel == 0 && !mSetupTransitioning;
+    const float y = S * 909.0f + offY;
+    int i = 0;
+    for (const SetupFooterHint& h : hints) {
+        if (i == n) break;
+        const float x = S * ps3::XCF(ps3::VW * kSlots[n - 1][i]) + offX;
+        const TouchRect r = ps3DlgHintG(x, h.glyph, h.label, y, S, alpha);
+        if (touch) touchButtonZone(h.glyph == 0 ? BTN_SOUTH : h.glyph == 1 ? BTN_EAST : BTN_START, r);
+        i++;
+    }
+}
+
 void NanoMenu::renderSetupBios() {
     if (!mBiosDlgSetup) biosDialogOpen(true);
     biosDlgTick();
@@ -994,7 +1024,10 @@ void NanoMenu::renderSetupBios() {
     }
     const float bh = std::max((float)FONT_CHAR_H * fs * 1.05f * 1.9f, biosMinTap(mWidth, mHeight));
     const float btnCy = fr.Y(kSetupInnerBot) - pad - bh * 0.5f;
-    const float bottom = btnCy - bh * 0.5f - pad;
+    // The report has no buttons (its Continue and Back are the setup footer's): the page reaches
+    // the divider.
+    const bool report = mBiosDlgMode == BIOS_REPORT;
+    const float bottom = report ? fr.Y(kSetupInnerBot) - pad : btnCy - bh * 0.5f - pad;
     if (mBiosDlgMode == BIOS_PROGRESS) {
         BiosInstallProgress p = biosInstallProgress();
         if (mBiosWaitEarlier) p = BiosInstallProgress();   // a re-install has no progress of its own
@@ -1039,13 +1072,14 @@ void NanoMenu::renderSetupBios() {
                 else touchHintText(hint, hx, hy, hfs, {BTN_EAST});
             }
         }
+        if (report) drawSetupFooter({{0, "Continue"}, {1, "Back"}}, fr.S, fr.offX, fr.offY, alpha);
     }
     mTextOutlineMode = savedMode;
     mTextOutlineRatio = savedRatio;
 }
 
-// SETUP_SDCARD: two On/Off rows and Continue, laid out like the Date and Time step (rows at least a
-// fingertip tall).
+// SETUP_SDCARD: two On/Off rows, laid out like the Date and Time step (rows at least a fingertip
+// tall), and the setup footer: A (or Start) continues; Left/Right or a tap toggles the selected row.
 void NanoMenu::renderSetupSdCard() {
     const float alpha = mSetupTransitionAlpha;
     BIOS_SETUP_FRAME(fr);
@@ -1078,30 +1112,25 @@ void NanoMenu::renderSetupSdCard() {
     const float hlX = fr.XC(180.0f), hlW = fr.XC(VW - 180.0f) - hlX;
     const bool touch = mRenderingPanel == 0 && !mSetupTransitioning;
     y += step * 0.4f;
-    for (int i = 0; i < 3; i++) {
-        if (i == 2) y += step * 0.25f;
+    for (int i = 0; i < 2; i++) {
         const float cy = y + step * 0.5f;   // the row's middle
         const bool sel = i == mSetupSdSel;
         const TouchRect rr{hlX, y, hlW, step};
         if (sel) drawRoundedRect(rr.x, rr.y + step * 0.06f, rr.w, step * 0.88f, step * 0.12f, 1, 1, 1, 0.14f * alpha);
         const float a = alpha * (sel ? 1.0f : 0.8f);
-        if (touch) mTouch.tap(rr, [this, i]() {   // a tap toggles (or continues)
-            if (!mSetupWizardActive || mSetupStep != SETUP_SDCARD || mSetupTransitioning) return;
+        if (touch) mTouch.tap(rr, [this, i]() {   // a tap toggles
+            if (!mSetupWizardActive || mSetupStep != SETUP_SDCARD) return;
             mSetupSdSel = i;
             setupSdCardSelect();
         });
         const float base = cy + (float)FONT_CHAR_H * rowFs * 0.3f;    // a baseline that centres the text
-        if (i == 2) {
-            ps3DlgText("Continue", fr.XC(VW * 0.5f), base, rowFs, 1, 1, 1, a, 1);
-        } else {
-            ps3DlgText(labels[i], lx, base, rowFs, 0.78f, 0.78f, 0.82f, a, 0);
-            std::string v = trDyn(on[i] ? "On" : "Off");
-            if (sel) v = "< " + v + " >";
-            ps3DlgText(v.c_str(), rx, base, rowFs, on[i] ? 0.55f : 1.0f, on[i] ? 0.85f : 1.0f, 1.0f, a, 2);
-        }
+        ps3DlgText(labels[i], lx, base, rowFs, 0.78f, 0.78f, 0.82f, a, 0);
+        std::string v = trDyn(on[i] ? "On" : "Off");
+        if (sel) v = "< " + v + " >";
+        ps3DlgText(v.c_str(), rx, base, rowFs, on[i] ? 0.55f : 1.0f, on[i] ? 0.85f : 1.0f, 1.0f, a, 2);
         y += step;
     }
-    if (mSetupSdSel < 2) {   // what the selected option does
+    {   // what the selected option does
         const char* what = mSetupSdSel == 1
             ? (mSetupSdHasEmu
                    ? "Uses the emulator settings, button maps, saves and states on the card. Emulators the card has "
@@ -1121,16 +1150,16 @@ void NanoMenu::renderSetupSdCard() {
             y += (float)FONT_CHAR_H * fs * 1.3f;
         }
     }
-    const TouchRect h = ps3DlgHint(fr.XC(VW * 0.5f), true, mSetupSdSel == 2 ? "OK" : "Select", fr.Y(909.0f), fr.S, alpha);
-    if (touch) touchButtonZone(BTN_SOUTH, h);
+    drawSetupFooter({{0, "Continue"}}, fr.S, fr.offX, fr.offY, alpha);   // A (or Start) goes on
     mTextOutlineMode = savedMode;
     mTextOutlineRatio = savedRatio;
 }
 
+// Left/Right or a tap on the selected row: On <-> Off. Not while the page fades in.
 void NanoMenu::setupSdCardSelect() {
+    if (!setupPageSettled()) return;
     if (mSetupSdSel == 0) mSetupSdEsde = !mSetupSdEsde;
-    else if (mSetupSdSel == 1) mSetupSdEmu = !mSetupSdEmu;
-    else advanceSetupStep();
+    else mSetupSdEmu = !mSetupSdEmu;
     mDisplayDirty = true;
 }
 
@@ -1239,8 +1268,7 @@ void NanoMenu::renderSetupSdMove() {
             drawText(l.c_str(), fr.XC(VW * 0.5f) - measureText(l.c_str(), fs) * 0.5f, y, fs, 0.9f, 0.9f, 0.95f, alpha);
             y += (float)FONT_CHAR_H * fs * 1.35f;
         }
-        const TouchRect h = ps3DlgHintG(fr.XC(VW * 0.5f), 2, "Continue", fr.Y(909.0f), fr.S, alpha);
-        if (mRenderingPanel == 0 && !mSetupTransitioning) touchButtonZone(BTN_START, h);
+        drawSetupFooter({{0, "Continue"}}, fr.S, fr.offX, fr.offY, alpha);   // A (or Start) goes on
         if (mSetupMoveDoneMs > 0) {
             int left = (int)((10000 - (elapsedRealtime() - mSetupMoveDoneMs) + 999) / 1000);
             left = std::clamp(left, 0, 10);

@@ -14,6 +14,9 @@ import skia
 SAMPLE_LINES = 96
 DEAD_ZONE2 = 2.5 / 255
 DEAD_ZONE1 = 1.5 / 255
+EXACT_LINES = 8
+PASS_A_ROWS = 4 + 2 * EXACT_LINES
+TAP_ROWS = 2
 
 
 def raw_string(src, marker):
@@ -55,18 +58,40 @@ def run(fx, w, h, uniforms, children, color_type=skia.kRGBA_F32_ColorType):
     return surface.makeImageSnapshot().toarray(colorType=skia.kRGBA_F32_ColorType)
 
 
+def table_shader(path, width):
+    """An axis's packed F16 tap table (packTaps) as the raw shader Pass B reads it."""
+    halves = np.fromfile(path, dtype=np.float16).astype(np.float32).reshape(TAP_ROWS, width, 4)
+    img = skia.Image.fromarray(np.ascontiguousarray(halves), colorType=skia.kRGBA_F32_ColorType,
+                               alphaType=skia.kUnpremul_AlphaType)
+    sampling = skia.SamplingOptions(skia.FilterMode.kNearest)
+    if hasattr(img, "makeRawShader"):
+        return img.makeRawShader(skia.TileMode.kClamp, skia.TileMode.kClamp, sampling)
+    return img.makeShader(skia.TileMode.kClamp, skia.TileMode.kClamp, sampling)
+
+
 def main():
     src = open(sys.argv[1]).read()
     tmpl = raw_string(src, "std::snprintf(buf, sizeof(buf),")
-    profile_sksl = tmpl % (SAMPLE_LINES, SAMPLE_LINES, DEAD_ZONE2, DEAD_ZONE1, SAMPLE_LINES,
-                           SAMPLE_LINES)
+    profile_sksl = tmpl % (EXACT_LINES, EXACT_LINES, EXACT_LINES, SAMPLE_LINES, SAMPLE_LINES,
+                           DEAD_ZONE2, DEAD_ZONE1, SAMPLE_LINES, SAMPLE_LINES)
     fx_profile = effect(profile_sksl, "profile")
     fx_recon = effect(raw_string(src, "kReconSkSL"), "reconstruct")
+    fx_taps = effect(raw_string(src, "kReconTapsSkSL"), "reconstruct taps")
+    # The custom preset's Pass B, upright: reconUprightSkSL's own replacement, read from it.
+    upright = re.search(r'sksl\.replace\(sksl\.find\(main\), main\.size\(\),\s*((?:"[^"]*"\s*)+)\);',
+                        src)
+    assert upright, "reconUprightSkSL's replacement not found"
+    replacement = "".join(re.findall(r'"([^"]*)"', upright.group(1)))
+    replacement = replacement.encode().decode("unicode_escape")
+    # skia-python can't set a float3x3 uniform; the matrix is only declared and used, so it compiles.
+    for marker in ("kReconSkSL", "kReconTapsSkSL"):
+        upright_sksl = raw_string(src, marker).replace("half4 main(float2 p) {", replacement)
+        effect(upright_sksl, f"{marker} upright")
     effect(raw_string(src, "kResampleSkSL"), "resample")
     effect(raw_string(src, "kSharpSkSL"), "sharp")
     fx_resample = effect(rows(raw_string(src, "kResampleSkSL")), "resample")
     fx_sharp = effect(rows(raw_string(src, "kSharpSkSL")), "sharp")
-    print("all four SkSL effects compile")
+    print("all SkSL effects compile")
     failed = False
     for case in sys.argv[2:]:
         plan = json.load(open(f"{case}/plan.json"))
@@ -78,7 +103,7 @@ def main():
                                 skia.SamplingOptions(skia.FilterMode.kLinear))
 
         # Pass A, through F16 as on the device.
-        out = run(fx_profile, 720, 4, {"region": [0, 0, 720, 720]}, {"image": nearest},
+        out = run(fx_profile, 720, PASS_A_ROWS, {"region": [0, 0, 720, 720]}, {"image": nearest},
                   skia.kRGBA_F16_ColorType)
         want = np.fromfile(f"{case}/profiles.bin", dtype=np.float32).reshape(2, 6, 720)
         assert np.all(out[:, :, 3] == 1.0), "Pass A alpha must stay 1"
@@ -92,14 +117,30 @@ def main():
             print(f"{case} Pass A axis {axis}: max error {err.max():.2e}, "
                   f"{bad.sum()} outside tolerance")
             failed |= bool(bad.any())
+        # The raw lines: rows 4 on, the horizontal axis's lines then the vertical's.
+        want_lines = np.fromfile(f"{case}/lines.bin", dtype=np.float32).reshape(
+            2, EXACT_LINES, 3, 720)
+        for axis in range(2):
+            got = out[4 + axis * EXACT_LINES:4 + (axis + 1) * EXACT_LINES, :, 0:3].transpose(0, 2, 1)
+            err = np.abs(got - want_lines[axis])
+            print(f"{case} Pass A lines axis {axis}: max error {err.max():.2e}")
+            failed |= bool(err.max() > 2e-3)
 
-        # Pass B, in F32 so the comparison sees the arithmetic, not 8-bit rounding.
+        # Pass B, in F32 so the comparison sees the arithmetic, not 8-bit rounding: its own taps,
+        # or, with an axis under exactBelow, both axes' tap tables.
         w, h = plan["reconW"], plan["reconH"]
-        recon = run(fx_recon, w, h, {"axisX": plan["axisX"], "axisY": plan["axisY"],
-                                     "range": plan["range"]}, {"image": nearest})
+        if plan["tables"]:
+            recon = run(fx_taps, w, h, {"count": plan["tapCount"]},
+                        {"image": nearest, "tapsX": table_shader(f"{case}/tapsX.bin", w),
+                         "tapsY": table_shader(f"{case}/tapsY.bin", h)})
+        else:
+            recon = run(fx_recon, w, h, {"axisX": plan["axisX"], "axisY": plan["axisY"],
+                                         "range": plan["range"]}, {"image": nearest})
         want_recon = np.fromfile(f"{case}/recon.bin", dtype=np.float32).reshape(h, w, 4)
         err = np.abs(recon - want_recon)
-        print(f"{case} Pass B {w}x{h}: max error {err.max():.2e}")
+        modes = [plan["axisX"][0], plan["axisY"][0]]
+        print(f"{case} Pass B {w}x{h} (modes {modes}, tables {plan['tables']}): "
+              f"max error {err.max():.2e}")
         failed |= bool(err.max() > 1e-4)
 
         # Pass C against the same arithmetic in numpy.

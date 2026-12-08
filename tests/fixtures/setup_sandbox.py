@@ -125,8 +125,11 @@ class Sandbox:
     def completed(self):
         os.makedirs(os.path.join(self.root, "data/setupcompleted"), exist_ok=True)
 
-    def run(self, timeout=60):
+    def run(self, timeout=60, umask=None):
+        """UMASK: the umask setup runs with (init gives its services 077); else the caller's."""
         mounts = " && ".join('mount --rbind %s "$1%s"' % (b, b) for b in self.binds)
+        if umask is not None:
+            mounts = "umask %03o && " % umask + mounts
         script = mounts + (' && exec chroot "$1" /usr/bin/env -i PATH=/fake:/usr/bin:/usr/sbin'
                            ' /system/bin/sh /system/bin/setup.sh')
         proc = subprocess.run(["unshare", "-Urm", "bash", "-c", script, "bash", self.root],

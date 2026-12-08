@@ -161,6 +161,7 @@ cc_binary {
         "NanoNdsBanner.cpp",
         "NanoJson.cpp",
         "NanoLaunch.cpp",   // launch intents, shell quoting, recents format (host-tested)
+        "NanoDiscs.cpp",    // multi-disc games: an .m3u's discs, RetroArch's .ldci, the last disc (host-tested)
         "NanoSystemsHeal.cpp",   // fallback game systems, repair of a config saved with them (host-tested)
         "NanoHotkeys.cpp",
         "NanoDeviceKeys.cpp",   // the device's function and Back buttons (host-tested)
@@ -846,6 +847,7 @@ cc_test_host {
         "NanoEsdeTheme.cpp",
         "NanoEsdeSystemName.cpp",
         "NanoLaunch.cpp",
+        "NanoDiscs.cpp",
         "NanoAppFiles.cpp",
         "NanoBiosUtil.cpp",
         "NanoDeviceKeys.cpp",

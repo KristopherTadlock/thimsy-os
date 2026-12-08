@@ -1,0 +1,105 @@
+id: anbernic-rg-cube
+name: Anbernic RG Cube
+maker: Anbernic
+soc: Unisoc T820
+display: "720×720"
+status: testing
+hardware: { android_api: 34, armv82: true, vulkan: true, ram_gb: 8, gpu: "Mali-G57" }
+capabilities: [fan, rgb, displayport, touch]
+support:
+  build: verified
+  boot: qualified
+  install: { windows: automated, linux: automated, macos: untested, android: none }
+identify:
+  usb:
+    - { vid: 0x1782, pid: 0x4d00, mode: download, label: "Unisoc download mode" }
+  adb_model: "RG Cube"
+notes:
+  - "Built from the official GammaOS Next 1.2 release for the RG Cube, downloaded from GammaOS's GitHub page."
+settings:
+  shader.square_crop: "available"
+  input.abxy: positional
+source:
+  id: gammaos-next-1.2-rgcube
+  name: "GammaOS Next 1.2 (Full) for the RG Cube"
+  kind: archive7z
+  # Published in the upstream release notes.
+  password: "f297133b935e68072bd77309645cca86ab24bd26847e42c8080db143157a090a"
+  contains: RG_Cube_GammaOS_Next_Full_v1.2.pac
+  container: { format: pac, size: 7722216910, sha256: "ca23e63211ab38e707294081e37bead6d1c5099fb8914bd5d30d00340d303907" }
+  parts:
+    - { id: gos12-001, file: RG_Cube_GammaOS_Next_Full_v1.2.7z.001, size: 524288000, sha256: "d7b3a4eee7c88c5129cd3070c0df605c87e19585c97a08ad6880c6e7567673a6", urls: ["https://github.com/TheGammaSqueeze/GammaOSNext/releases/download/v.1.2.0-ANBERNICRGCUBE/RG_Cube_GammaOS_Next_Full_v1.2.7z.001"] }
+    - { id: gos12-002, file: RG_Cube_GammaOS_Next_Full_v1.2.7z.002, size: 524288000, sha256: "bd51bba348030df62a22110a929468e17d83495d73a72df85ce9868b9b7c4ebf", urls: ["https://github.com/TheGammaSqueeze/GammaOSNext/releases/download/v.1.2.0-ANBERNICRGCUBE/RG_Cube_GammaOS_Next_Full_v1.2.7z.002"] }
+    - { id: gos12-003, file: RG_Cube_GammaOS_Next_Full_v1.2.7z.003, size: 524288000, sha256: "78cd87ba3308093581b53e17f512907495c3a0b96acb70f7c4d8dfc3de6e6c78", urls: ["https://github.com/TheGammaSqueeze/GammaOSNext/releases/download/v.1.2.0-ANBERNICRGCUBE/RG_Cube_GammaOS_Next_Full_v1.2.7z.003"] }
+    - { id: gos12-004, file: RG_Cube_GammaOS_Next_Full_v1.2.7z.004, size: 524288000, sha256: "eec844dab87e340f30a1e345af81cb4e35ac7036d02e534397460937462352a7", urls: ["https://github.com/TheGammaSqueeze/GammaOSNext/releases/download/v.1.2.0-ANBERNICRGCUBE/RG_Cube_GammaOS_Next_Full_v1.2.7z.004"] }
+    - { id: gos12-005, file: RG_Cube_GammaOS_Next_Full_v1.2.7z.005, size: 461088802, sha256: "71666923d21b2c6e03dab6105c73fe3f71e20abae3054566b324ee0bcb9e66bf", urls: ["https://github.com/TheGammaSqueeze/GammaOSNext/releases/download/v.1.2.0-ANBERNICRGCUBE/RG_Cube_GammaOS_Next_Full_v1.2.7z.005"] }
+# Where each profile's Thimsy package is published. Any package passes
+# whose own pack.json is well formed, names this device's official firmware
+# above and whose files match it; nothing here pins a build.
+packages:
+  heavy: { file: "Thimsy-1.0a-anbernic-rg-cube-heavy.tar", approx_size: 2072038912, note: "Download Thimsy-1.0a-anbernic-rg-cube-heavy.tar from the Thimsy release page, then choose it with Use a file I already downloaded.", urls: ["https://github.com/KristopherTadlock/thimsy-os/releases/latest/download/Thimsy-1.0a-anbernic-rg-cube-heavy.tar"] }
+flash:
+  method: spd
+  fdl: [FDL, FDL2]
+  # Update mode (already unlocked, keeps data): only what Thimsy changes.
+  # DTBO and DTBO_B are written whether or not the build changed them (the
+  # USB-C dock fix patches them), so a dtbo changed on the device is
+  # overwritten instead of asking for a full install.
+  update: [Super, VENDORBOOT, VENDORBOOT_B, DTBO, DTBO_B, BootLogo, Fastboot_Logo]
+  # What an update relies on but doesn't write: the device must already hold
+  # exactly these GammaOS Next 1.2 images (both slots). Read back and
+  # compared before the first write; any difference means a full install.
+  # An entry is written (update) or checked, never both.
+  update_check: [BOOT, BOOT_B, INITBOOT, INITBOOT_B, DTB, DTB_B,
+                 VBMETA, VBMETA_B, VBMETA_SYSTEM, VBMETA_SYSTEM_B, VBMETA_VENDOR, VBMETA_VENDOR_B,
+                 VBMETA_SYSTEM_EXT, VBMETA_SYSTEM_EXT_B, VBMETA_PRODUCT, VBMETA_PRODUCT_B,
+                 VBMETA_ODM, VBMETA_ODM_B]
+  # The partitions each mode writes, as plans show them (flashing refuses
+  # to start if the firmware would write anything else).
+  writes_full: [misc, trustos_a, trustos_b, sml_a, sml_b, uboot_a, uboot_b, logo, fbootlogo,
+                nr_modem_a, nr_modem_b, nr_deltanv_a, nr_deltanv_b, nr_phy_a, nr_phy_b,
+                l_agdsp_a, l_agdsp_b, pm_sys_a, pm_sys_b, ch_sys_a, ch_sys_b, teecfg_a, teecfg_b,
+                hypervsior_a, hypervsior_b, boot_a, boot_b, vendor_boot_a, vendor_boot_b,
+                init_boot_a, init_boot_b, dtb_a, dtb_b, dtbo_a, dtbo_b, super, cache,
+                vbmeta_a, vbmeta_b, vbmeta_system_a, vbmeta_system_b, vbmeta_vendor_a, vbmeta_vendor_b,
+                vbmeta_system_ext_a, vbmeta_system_ext_b, vbmeta_product_a, vbmeta_product_b,
+                vbmeta_odm_a, vbmeta_odm_b, avbmeta_rs_a, avbmeta_rs_b, common_rs1_a, common_rs1_b,
+                common_rs2_a, common_rs2_b, ise_a, ise_b, splloader, splloader_bak]
+  writes_update: [logo, fbootlogo, vendor_boot_a, vendor_boot_b, dtbo_a, dtbo_b, super]
+  # Fresh install: erased like the vendor tool does; Android formats them on first boot.
+  erase_full: [userdata, metadata]
+  # Device-unique or diagnostic data: never written, even on a fresh install.
+  never_write: [UserData, Persist, calinv, isedata, BLACKBOX, sysdumpdb]
+  # The boot-area loaders (SPLLoader, SPLLoader_bak) live outside the PAC's
+  # partition table, so the device's table can't confirm them; everything
+  # else written or erased must match it first.
+  unchecked_partitions: [splloader, splloader_bak]
+  # The UMS9620 reports partition sizes in 8 KiB units (prodnv: 8192 for
+  # the PAC's 64 MiB): plain partition_list says the unit size is wrong.
+  partition_list_4k: true
+  wait_seconds: 300
+update_requires: "Keeps your data. Only when the RG Cube already runs GammaOS Next 1.2 or a Thimsy build."
+guides:
+  backup:
+    - title: "Copy your games and saves"
+      body: "A fresh install erases the internal storage. Copy ROMs, saves, screenshots and anything else you want to keep to your computer or the microSD card. Games on the microSD card are not touched."
+    - title: "Charge the RG Cube"
+      body: "Charge it to at least 50% before you start, and keep the cable it came with handy."
+  unlock:
+    route: guided
+    steps:
+      - title: "Unlock with GammaOS's own steps"
+        body: "The {device} is unlocked once, on a Windows PC: the UnlockBootloader tool from GammaOS Next's installation guide (Unisoc T820, Steps 1 and 2) only runs on Windows. Install the Unisoc USB driver from the guide's UnisocTools first. Then turn the {device} off and unplug it, start UnlockBootloader.bat and, within 30 seconds, hold the Back button and, still holding it, connect the USB cable. Let go when text appears on the screen. Unlocking erases the {device}. The installer doesn't run that tool itself. Follow the guide, then come back and continue."
+        link: "https://github.com/TheGammaSqueeze/GammaOSNext/wiki/GammaOS-Next-Installation#anbernic-rg556--rg-cube--rg406h--rg406v--rg476h--rg-slide"
+      - title: "Check it's unlocked"
+        body: "When the screen shows INFO: LOCK FLAG IS: UNLOCK!!!, it's unlocked. Unplug the cable and make sure the {device} is off (if it restarts, hold Power until it turns off), then continue."
+  download_mode:
+    - title: "Hold Back and plug in the cable"
+      body: "Turn the {device} off and unplug it. Hold the Back button and, still holding it, connect the USB cable to this computer. Keep holding until installation starts."
+  first_boot:
+    - title: "Unplug the cable when it restarts"
+      body: "When installation finishes, the {device} restarts by itself and sets up its storage. Unplug the cable then."
+    - title: "Wait for the first boot"
+      body: "The first start takes a few minutes while Thimsy sets up your emulators. Don't turn it off."
+    - title: "Check the basics"
+      body: "Check the buttons, touch screen, sound and Wi-Fi, and start a game."

@@ -336,3 +336,84 @@ TEST(GpuStall, TheControllerViewSummonIsRemembered) {
     EXPECT_TRUE(d.tick(900, hb, e) == Verdict::Stall);
     EXPECT_EQ(d.summonCode(), kSummonButtonMap);
 }
+
+TEST(GpuStall, AFrameThatWaitsOnAMonitorConnectingIsNotAStall) {
+    // Test 47: the overlay up, a monitor connects; its DisplayPort link trains and the panel's frame
+    // waits 1.5 s. The overlay marked the dock's change before the frame: a pause, not a stall.
+    Detector d;
+    Snapshot hb = hidden();
+    hb.state = OverlayState::Shown;
+    Env e = shownEnv();
+    e.displayChangeMs = 44000;
+    hb.gpuOpStartNs = 44100 * kMsNs;
+    for (int64_t t = 44150; t <= 45700; t += 50) EXPECT_TRUE(d.tick(t, hb, e) == Verdict::None);
+    hb.gpuOpStartNs = 0;
+    hb.frameSeq++;
+    EXPECT_TRUE(d.tick(45750, hb, e) == Verdict::None);
+    EXPECT_TRUE(d.latched() == Verdict::None);
+}
+
+TEST(GpuStall, AGpuLockDuringAMonitorConnectIsStillCaught) {
+    // The display change gives the section kDisplayChangeCapMs from its own start, however long the
+    // marks go on.
+    Detector d;
+    Snapshot hb = hidden();
+    hb.state = OverlayState::Shown;
+    Env e = shownEnv();
+    hb.gpuOpStartNs = 10000 * kMsNs;
+    for (int64_t t = 10050; t <= 10000 + kDisplayChangeCapMs; t += 50) {
+        e.displayChangeMs = t;   // still marking
+        EXPECT_TRUE(d.tick(t, hb, e) == Verdict::None);
+    }
+    EXPECT_TRUE(d.tick(10000 + kDisplayChangeCapMs + 1, hb, e) == Verdict::Stall);
+}
+
+TEST(GpuStall, AChangeSeenDuringTheSectionCounts) {
+    // nano-rescue saw the displays change after the frame began (SurfaceFlinger added the monitor).
+    Detector d;
+    Snapshot hb = hidden();
+    hb.state = OverlayState::Shown;
+    Env e = shownEnv();
+    hb.gpuOpStartNs = 20000 * kMsNs;
+    e.displayChangeMs = 20600;
+    EXPECT_TRUE(d.tick(20800, hb, e) == Verdict::None);
+    EXPECT_TRUE(d.tick(24000, hb, e) == Verdict::None);
+}
+
+TEST(GpuStall, AnOldDisplayChangeGivesNoGrace) {
+    // A section that began past the window after the last mark is watched as usual.
+    Detector d;
+    Snapshot hb = hidden();
+    hb.state = OverlayState::Shown;
+    Env e = shownEnv();
+    e.displayChangeMs = 30000;
+    hb.gpuOpStartNs = (30000 + kDisplayChangeWindowMs + 1) * kMsNs;
+    const int64_t start = 30000 + kDisplayChangeWindowMs + 1;
+    EXPECT_TRUE(d.tick(start + kGpuOpMs, hb, e) == Verdict::None);
+    EXPECT_TRUE(d.tick(start + kGpuOpMs + 1, hb, e) == Verdict::Stall);
+}
+
+TEST(GpuStall, ASummonDuringADisplayChangeWaitsLongerForItsFrame) {
+    // Summoned as the overlay moves to the monitor and rebuilds its surface: the first frame comes
+    // on the new display 2 s later.
+    Detector d;
+    Snapshot hb = hidden();
+    Env e = shownEnv();
+    e.displayChangeMs = 1000;
+    d.onSummon(1200, kSummonQuickMenu, hb, e);
+    EXPECT_TRUE(d.tick(2100, hb, e) == Verdict::None);
+    EXPECT_TRUE(d.tick(3100, hb, e) == Verdict::None);
+    hb.frameSeq++;
+    EXPECT_TRUE(d.tick(3200, hb, e) == Verdict::None);
+    EXPECT_TRUE(d.latched() == Verdict::None);
+}
+
+TEST(GpuStall, ASummonDuringADisplayChangeWithNoFrameStillStalls) {
+    Detector d;
+    Snapshot hb = hidden();
+    Env e = shownEnv();
+    e.displayChangeMs = 1000;
+    d.onSummon(1200, kSummonQuickMenu, hb, e);
+    EXPECT_TRUE(d.tick(1200 + kDisplayChangeCapMs, hb, e) == Verdict::None);
+    EXPECT_TRUE(d.tick(1200 + kDisplayChangeCapMs + 1, hb, e) == Verdict::Stall);
+}

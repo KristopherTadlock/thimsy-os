@@ -9,7 +9,6 @@ cases are the ones patches/thimsy/0001-thimsy.patch ships.
 import json
 import os
 import re
-import shutil
 import tempfile
 
 from tests import util
@@ -171,8 +170,9 @@ class JavaResolver(util.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.build_error = None
-        if not (shutil.which("javac") and shutil.which("java")):
-            cls.build_error = "javac isn't on PATH"
+        cls.javac, cls.java = util.java_tools()
+        if not (cls.javac and cls.java):
+            cls.build_error = "no javac on PATH, in JAVA_HOME or in the AOSP tree's prebuilts"
             return
         patch = util.slurp(arrangement.PATCH, text=True)
         resolver = arrangement.shipped_text(patch, POLICY_REL)
@@ -202,7 +202,7 @@ class JavaResolver(util.TestCase):
         sources += [CHECK]
         cls.classes = os.path.join(cls.work, "classes")
         os.makedirs(cls.classes)
-        proc = util.run(["javac", "-nowarn", "-encoding", "UTF-8", "-d", cls.classes, *sources], timeout=300)
+        proc = util.run([cls.javac, "-nowarn", "-encoding", "UTF-8", "-d", cls.classes, *sources], timeout=300)
         if proc.returncode:
             raise AssertionError("javac failed:\n" + proc.stdout + proc.stderr)
 
@@ -217,7 +217,7 @@ class JavaResolver(util.TestCase):
             self.skipTest(self.build_error)
 
     def resolve(self, cases_path):
-        proc = self.assertOk(util.run(["java", "-cp", self.classes,
+        proc = self.assertOk(util.run([self.java, "-cp", self.classes,
                                        "com.android.server.policy.DeviceKeysCheck", cases_path]))
         return json.loads(proc.stdout)["resolved"]
 
@@ -242,7 +242,7 @@ class JavaResolver(util.TestCase):
             self.skipTest("the patch has no Nano devkeys cases")
         with open(self.nano_cases) as f:
             cases = json.load(f)["back_release"]
-        proc = self.assertOk(util.run(["java", "-cp", self.classes,
+        proc = self.assertOk(util.run([self.java, "-cp", self.classes,
                                        "com.android.server.policy.DeviceKeysCheck", self.nano_cases]))
         got = json.loads(proc.stdout)["back_release"]
         self.assertEqual(got, [c["want"] for c in cases])
@@ -253,7 +253,7 @@ class JavaResolver(util.TestCase):
             self.skipTest("the patch has no Nano devkeys cases")
         with open(self.nano_cases) as f:
             doc = json.load(f)
-        proc = self.assertOk(util.run(["java", "-cp", self.classes,
+        proc = self.assertOk(util.run([self.java, "-cp", self.classes,
                                        "com.android.server.policy.DeviceKeysCheck", self.nano_cases]))
         got = json.loads(proc.stdout)
         self.assertEqual(got["function_release"], [c["want"] for c in doc["function_release"]])
@@ -266,7 +266,7 @@ class JavaResolver(util.TestCase):
         with open(self.nano_cases) as f:
             cases = json.load(f)["button_map"]
         self.assertTrue(cases)
-        proc = self.assertOk(util.run(["java", "-cp", self.classes,
+        proc = self.assertOk(util.run([self.java, "-cp", self.classes,
                                        "com.android.server.policy.DeviceKeysCheck", self.nano_cases]))
         got = json.loads(proc.stdout)["button_map"]
         self.assertEqual(got, [c["want"] for c in cases], [c["name"] for c in cases])
@@ -279,7 +279,7 @@ class JavaResolver(util.TestCase):
         with open(self.nano_cases, encoding="utf-8") as f:
             cases = json.load(f)["hotkey_combo"]
         self.assertGreaterEqual(len(cases), 10)
-        got = json.loads(self.assertOk(util.run(["java", "-cp", self.classes, "com.android.server.policy.DeviceKeysCheck",
+        got = json.loads(self.assertOk(util.run([self.java, "-cp", self.classes, "com.android.server.policy.DeviceKeysCheck",
                                                  self.nano_cases])).stdout)["hotkey_combo"]
         self.assertEqual(len(got), len(cases))
         for case, r in zip(cases, got):
@@ -295,7 +295,7 @@ class JavaResolver(util.TestCase):
         with open(self.nano_cases, encoding="utf-8") as f:
             seqs = json.load(f)["combo_step"]
         self.assertGreaterEqual(len(seqs), 10)
-        got = json.loads(self.assertOk(util.run(["java", "-cp", self.classes, "com.android.server.policy.DeviceKeysCheck",
+        got = json.loads(self.assertOk(util.run([self.java, "-cp", self.classes, "com.android.server.policy.DeviceKeysCheck",
                                                  self.nano_cases])).stdout)["combo_step"]
         self.assertEqual(len(got), len(seqs))
         for seq, steps in zip(seqs, got):
@@ -310,7 +310,7 @@ class JavaResolver(util.TestCase):
             self.skipTest("the patch has no Nano devkeys cases")
         with open(self.nano_cases, encoding="utf-8") as f:
             cases = json.load(f)["combo_other_buttons"]
-        got = json.loads(self.assertOk(util.run(["java", "-cp", self.classes, "com.android.server.policy.DeviceKeysCheck",
+        got = json.loads(self.assertOk(util.run([self.java, "-cp", self.classes, "com.android.server.policy.DeviceKeysCheck",
                                                  self.nano_cases])).stdout)["combo_other_buttons"]
         for case, keys in zip(cases, got):
             self.assertEqual(set(keys), set(case["has"]), case["combo"])

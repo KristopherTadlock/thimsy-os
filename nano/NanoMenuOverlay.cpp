@@ -54,6 +54,7 @@
 #include "NanoLaunchCommit.h" // commitLaunch: the launch handshake's writes
 #include "NanoOverlayRaise.h"
 #include "NanoScreenChoice.h"
+#include "NanoMoveApp.h"      // Move to Other Screen: system_server's task move
 #include "NanoI18n.h"         // trDyn for the Switch Screen notice
 #include "NanoAppSuspendClient.h"  // thimsy_app_control: suspend, resume and close the focused app
 #include "NanoCloseLabel.h"   // Close Game / Close App and its confirmation
@@ -77,6 +78,7 @@
 #include <sched.h>
 #include <sys/ioctl.h>
 #include <sys/syscall.h>
+#include <sys/wait.h>     // WIFEXITED: the task move's answer
 #include <linux/input.h>
 
 #include <cutils/properties.h>
@@ -117,6 +119,9 @@ static bool overlayHasForegroundService(const std::string& pkg);
 
 // The monotonic clock nano-rescue's heartbeat uses (ns).
 static uint64_t overlayNowNs() { return (uint64_t)systemTime(SYSTEM_TIME_MONOTONIC); }
+// The heartbeat, for the SIGTERM handler: an overlay that ends up as the home must not leave the
+// heartbeat saying so (nano-rescue would give a later DS session's menu no focus).
+static std::atomic<nanorescue::OverlayHeartbeat*> sOverlayHb{nullptr};
 
 void NanoMenu::overlayInitLayer() {
     // Crash/kill recovery: if a previous overlay instance died while an app was
@@ -340,6 +345,7 @@ static void overlayThawFromMarker() {
 }
 
 static void overlayTermHandler(int) {
+    if (nanorescue::OverlayHeartbeat* hb = sOverlayHb.load(std::memory_order_relaxed)) nanorescue::writerGone(hb);
     overlayThawFromMarker();
     _exit(0);
 }
@@ -506,7 +512,39 @@ void NanoMenu::overlayHeartbeatInit() {
         return;
     }
     nanorescue::writerInit(mHb, (uint32_t)getpid());
+    sOverlayHb.store(mHb, std::memory_order_relaxed);
     ALOGI("overlay: heartbeat at %s", nanorescue::kHeartbeatPath);
+}
+
+// A display change under way (NanoRescueShm.h markDisplayChange): from any thread, for forMs from now.
+void NanoMenu::displaySettle(int64_t forMs) {
+    const int64_t until = uptimeMillis() + forMs;
+    int64_t cur = mDisplaySettleUntilMs.load(std::memory_order_relaxed);
+    while (cur < until && !mDisplaySettleUntilMs.compare_exchange_weak(cur, until, std::memory_order_relaxed)) {
+    }
+    displaySettleMark();
+}
+
+// The mark while a change lasts, from any thread (the dock's look, once a second): the render thread
+// may already be waiting on the display (its frame held while a monitor's link trains), and its
+// loop top would mark only after that wait, too late for nano-rescue.
+void NanoMenu::displaySettleMark() {
+    nanorescue::OverlayHeartbeat* hb = sOverlayHb.load(std::memory_order_relaxed);
+    if (hb && uptimeMillis() < mDisplaySettleUntilMs.load(std::memory_order_relaxed))
+        nanorescue::markDisplayChange(hb, (uint64_t)systemTime(SYSTEM_TIME_MONOTONIC));
+}
+
+// The render thread moved to another display or is rebuilding its surface: marked now, before the
+// next frame waits on the new display, and for a few seconds after.
+void NanoMenu::displayMoved() {
+    displaySettle(3000);
+    if (mHb) nanorescue::markDisplayChange(mHb, (uint64_t)systemTime(SYSTEM_TIME_MONOTONIC));
+}
+
+// At the render loop's top, before each frame: the mark nano-rescue reads while a change lasts.
+void NanoMenu::displaySettleTick() {
+    if (mHb && uptimeMillis() < mDisplaySettleUntilMs.load(std::memory_order_relaxed))
+        nanorescue::markDisplayChange(mHb, (uint64_t)systemTime(SYSTEM_TIME_MONOTONIC));
 }
 
 // A utilisation floor for the render thread while the overlay is up (PLAN.md section 3.3): the
@@ -555,6 +593,44 @@ static bool overlayRescueRunning() {
     return strcmp(st, "running") == 0;
 }
 
+// system_server has published sys.gammaos.gamepad.fg_pkg (it exists): empty then means no app is in
+// front, not "not known yet".
+static bool overlayFgPublished() {
+    return __system_property_find("sys.gammaos.gamepad.fg_pkg") != nullptr;
+}
+
+// Whether lowering the overlay now shows an app or game that is still there (NanoFocus.h).
+bool NanoMenu::overlayAppToReturnTo() const {
+    nanofocus::ReturnInputs in;
+    in.asLauncher = mOverlayWallpaper;
+    in.appLaunched = property_get_bool("sys.gammaos.nano.app_launched", false);
+    in.drasticSession = property_get_bool("sys.gammaos.drastic_nano.session", false);
+    in.pspClockStandalone = mPspClockStandalone;
+    in.raisePkg = mRaiseFocus.pkg;
+    in.fgPkg = android::base::GetProperty("sys.gammaos.gamepad.fg_pkg", "");
+    in.fgPublished = overlayFgPublished();
+    return nanofocus::appToReturnTo(in);
+}
+
+// Stays up as Nano's home instead of lowering onto nothing (the app behind it is gone).
+void NanoMenu::overlayStayAsLauncher(const char* why) {
+    // Whatever this raise suspended is resumed (a no-op for an app that really exited): never left
+    // frozen behind the home.
+    overlayPauseApp(false);
+    mOverlayPausedPkg.clear();
+    unlink(kOverlayFrozenMarker);
+    mRaiseFocus = nanofocus::Focus();
+    if (!mOverlayWallpaper) {
+        mOverlayWallpaper = true;
+        overlayApplyPresentMode();
+        esdeReturnHome();
+    }
+    property_set("sys.gammaos.nano.overlay_wallpaper", "0");
+    // show_overlay=1 with app_launched=0 is what keeps the framework from starting another home.
+    property_set("sys.gammaos.nano.show_overlay", "1");
+    ALOGI("overlay: %s: no app behind it, staying as the launcher", why);
+}
+
 // Whether the ROM signals of this launch are set (gameOnMonitor's, without its app_launched gate):
 // launch_game, launch_rom (a Quick Resume boot), or this launch's game file.
 bool NanoMenu::romLaunchActive() const {
@@ -577,9 +653,11 @@ nanofocus::Focus NanoMenu::overlayResolveFocus(bool launcherRaise, int* nativePi
     in.launchedPkg = android::base::GetProperty("sys.gammaos.nano.launched_pkg", "");
     in.romLaunch = romLaunchActive();
     if (in.romLaunch) in.romHostPkg = android::base::GetProperty("sys.gammaos.nano.launch_app", "");
-    // fg_pkg not published yet (system_server starting): the app Nano launched.
-    if (in.fgPkg.empty() && property_get_bool("sys.gammaos.nano.app_launched", false))
-        in.fgPkg = android::base::GetProperty("sys.gammaos.nano.launch_app", "");
+    // fg_pkg not published yet (system_server starting): the app Nano launched. Published and empty:
+    // no app is in front, whatever app_launched still says.
+    in.fgPkg = nanofocus::frontPkg(in.fgPkg, overlayFgPublished(),
+                                   property_get_bool("sys.gammaos.nano.app_launched", false),
+                                   android::base::GetProperty("sys.gammaos.nano.launch_app", ""));
     nanofocus::Focus f = nanofocus::resolve(in);
     *nativePid = 0;
     if (f.kind == nanofocus::FocusKind::NativeGame) {
@@ -631,6 +709,7 @@ void NanoMenu::overlayShow() {
     // hand ownership of mFlingerSurfaceControl to the overlay (do NOT let the ring hide it underneath).
     mCcRingDisp = -1;
     mTopRingShown = false;
+    bannerLayerRelease(false);   // a parked banner's layer (and crop) is the overlay's now (NanoMenuRender.cpp)
     // Raising the full XMB/overlay ends any KEY_ALL_APPLICATIONS force-visible CC session: dropping back to
     // the app should not silently re-show the CC over it (the override is per-summon, not sticky).
     mCcForceVisible = false;
@@ -668,7 +747,13 @@ void NanoMenu::overlayShow() {
         char wpHint[PROPERTY_VALUE_MAX] = {};
         property_get("sys.gammaos.nano.overlay_wallpaper", wpHint, "0");
         const bool launched = property_get_bool("sys.gammaos.nano.app_launched", false);
-        const bool launcherRaise = !strcmp(wpHint, "1") || (!launched && summon == 0);
+        // A pop-up's raise (summon 0 too) is not a launcher raise: with the overlay parked and nothing
+        // Nano launched, an app that came up outside Nano's launcher (a USB attach, adb) is in front,
+        // and the pop-up goes over that app, not over Nano's home. Unless the cold-boot home runs: it
+        // may be the one in front, over an app kept running in the background that fg_pkg still names.
+        const bool coldBootHome = android::base::GetProperty("init.svc.gammaos-nano", "") == "running";
+        const bool launcherRaise =
+                !strcmp(wpHint, "1") || (!launched && summon == 0 && (!mPromptRaise || coldBootHome));
         mRaiseFocus = overlayResolveFocus(launcherRaise, &mRaiseNativePid);
         mRaiseSuspended = false;
         mOverlayPausedPkg = mRaiseFocus.pkg;
@@ -1198,7 +1283,8 @@ void NanoMenu::overlayHide() {
     mCloseConfirm.cancel(nanoconfirm::Cancel::OverlayDismissed);
     if (mHb) {
         nanorescue::setState(mHb, nanorescue::OverlayState::Hidden);
-        nanorescue::setFlag(mHb, nanorescue::kFlagBuilding | nanorescue::kFlagRaising, false);
+        nanorescue::setFlag(mHb, nanorescue::kFlagBuilding | nanorescue::kFlagRaising | nanorescue::kFlagLauncher,
+                            false);
     }
     mOverlayPausedPkg.clear();
 
@@ -1276,22 +1362,9 @@ void NanoMenu::overlayResume() {
     // Quit does (overlayQuitToHome). A PSP clock summon may have no app behind it by design.
     // Thimsy: an app Nano did not launch (D13) never sets app_launched; it is gone only when it is no
     // longer the app in front (fg_pkg). Still there: dismiss as for any app, which resumes it.
-    const bool otherAppStillInFront =
-            !mRaiseFocus.pkg.empty() &&
-            android::base::GetProperty("sys.gammaos.gamepad.fg_pkg", "") == mRaiseFocus.pkg;
-    if (mOverlayShown && !mOverlayWallpaper && !mPspClockStandalone &&
-        property_get_bool("persist.gammaos.nano.overlay_home", false) &&
-        !property_get_bool("sys.gammaos.nano.app_launched", false) && !otherAppStillInFront) {
-        // Whatever this raise suspended is resumed (a no-op for an app that really exited): never
-        // left frozen behind the home.
-        overlayPauseApp(false);
-        mOverlayPausedPkg.clear();
-        unlink(kOverlayFrozenMarker);
-        mOverlayWallpaper = true;
-        overlayApplyPresentMode();
-        property_set("sys.gammaos.nano.overlay_wallpaper", "0");
-        esdeReturnHome();
-        ALOGI("overlay: resume -> the app behind is gone, staying as the launcher");
+    if (mOverlayShown && property_get_bool("persist.gammaos.nano.overlay_home", false) &&
+        !overlayAppToReturnTo()) {
+        overlayStayAsLauncher("resume");
         return;
     }
     // Back / power at the XMB top level: dismiss the overlay and let the running
@@ -1338,6 +1411,8 @@ void NanoMenu::overlayApplyPresentMode() {
     }
     if (mDisplay != EGL_NO_DISPLAY)
         eglSwapInterval(mDisplay, mOverlayWallpaper ? 1 : 0);
+    // nano-rescue reads it: up as the home, Nano's menus have focus and Resume must not lower it.
+    if (mHb) nanorescue::setFlag(mHb, nanorescue::kFlagLauncher, mOverlayWallpaper);
 
     // Universal perf hint: request IPower FIXED_PERFORMANCE while the overlay
     // is up, in BOTH modes (init turns the prop into `cmd power
@@ -1750,7 +1825,8 @@ void NanoMenu::overlayCloseRunningApp(const std::string& old, const std::string&
 }
 
 void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& amCmd, bool game,
-                                    const std::string& arcadeCore, const std::string& arcadeRom) {
+                                    const std::string& arcadeCore, const std::string& arcadeRom,
+                                    const DiscIndexWrite& discIndex) {
     // A BIOS install runs: emulators are being written.
     if (biosWorkerBusy()) { showLaunchBusyToast(); return; }
     // Emulator files move, a card is adopted, or the card they are kept on is still mounting: only
@@ -1759,7 +1835,7 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
     // starts by itself (emuMoveWaitTick); the other waits are said, as before.
     if (overlayLaunchWaits(pkg, game)) {
         const bool queue = emuQuietMoveRunning() || !(emuSdAdopting() || emuMoveRunning());
-        mLaunchQueued = queue ? QueuedLaunch{pkg, amCmd, game, arcadeCore, arcadeRom} : QueuedLaunch();
+        mLaunchQueued = queue ? QueuedLaunch{pkg, amCmd, game, arcadeCore, arcadeRom, discIndex} : QueuedLaunch();
         ALOGI("overlay: %s waits for emulator files%s", pkg.c_str(), queue ? " (queued)" : "");
         showLaunchBusyToast();
         return;
@@ -1792,7 +1868,7 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
 
     // Do the (possibly slow) clean exit + launch off the render thread so the XMB
     // keeps animating during the handoff.
-    std::thread([this, old, pkg, amCmd, dualMonitor, arcadeCore, arcadeRom]() {
+    std::thread([this, old, pkg, amCmd, dualMonitor, arcadeCore, arcadeRom, discIndex]() {
         // Guard the whole exit+launch transition: RootWindowContainer skips ALL of
         // its startHome handling while killing=1, so force-stopping the old app
         // cannot make it falsely detect the (not-yet-registered) new app as
@@ -1801,6 +1877,13 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
         property_set("sys.gammaos.nano.killing", "1");
 
         overlayCloseRunningApp(old, pkg);
+        // A multi-disc game's disc index file again, now that the game under the overlay is closed:
+        // RetroArch saves its own as it closes if a disc changed in that game, over the one
+        // overlayLaunchGame wrote.
+        if (!discIndex.path.empty()) {
+            const int err = discWriteIndex(discIndex);
+            if (err) ALOGW("overlay: cannot write %s (%s)", discIndex.path.c_str(), strerror(err));
+        }
         // Thimsy's arcade remap (NanoArcadeRemap.h) now that the game under the overlay is closed:
         // RetroArch writes its remaps when it closes, so the writer stands down while it runs. Run
         // before overlayCloseRunningApp, a switch from one RetroArch game to an arcade game always
@@ -2234,6 +2317,12 @@ void NanoMenu::overlayPoll() {
             nanosuspend::raiseSuspends(nanosuspend::raiseKindForSummon(summon), mRaiseFocus.kind)) {
             overlayPauseApp(true);
         }
+    } else if (!want && mOverlayShown && !mOverlayLaunchPending &&
+               property_get_bool("persist.gammaos.nano.overlay_home", false) && !overlayAppToReturnTo()) {
+        // Thimsy: show_overlay cleared (the CPU Quick Menu's Resume, a power hold) while the overlay is
+        // Nano's home, or over an app that has gone: lowering it would leave a black screen and the
+        // pads with nothing in front (test 47). It stays up as the home.
+        overlayStayAsLauncher("hide asked");
     } else if (!want && mOverlayShown) {
         // Do NOT lower the overlay while a standalone clock summon is still retracting:
         // let drawPspClock's teardown clear show_overlay once the clock reaches reveal 0,
@@ -2291,11 +2380,13 @@ void NanoMenu::overlayLaunchGame() {
     if (romPath.empty()) return;
     if (launchSelectedAppShortcut()) return;
     // The game's own emulator (Game Options > Emulator), over its system's or the recorded one.
+    bool ownEmu = false;
     { XmbSystem g;
       if (applyGameEmulator(romPath, g)) {
           coreSo = g.coreSo; launchPkg = g.launchPkg; launchIntent = g.launchIntent;
           launchArgs = g.launchArgs;
           standalone = g.isStandalone();
+          ownEmu = true;
       } }
     // Same check as the home launcher: a game whose file is gone (deleted, or its card is not
     // mounted) must say so instead of replacing the running app with an emulator that then dies.
@@ -2314,6 +2405,17 @@ void NanoMenu::overlayLaunchGame() {
     } else if (!coreSoExists(coreSo)) {
         showEmuMissingMsg(romName, false); return;
     }
+
+    // A multi-disc game: which disc (NanoDiscs.h), as the home asks. gameFile is what the emulator is
+    // handed: the playlist, or the chosen disc's own file.
+    int disc = -1;
+    const bool raM3u = !standalone && raCoreTakesM3u(coreSo, fromRecent ? recentSystemIndex(mXmbRecent[mXmbGameIndex])
+                                                                        : mXmbSystemIndex, ownEmu, romPath);
+    if (discGate(romPath, romName, coreSo, raM3u, &disc)) return;
+    std::string discFile;
+    DiscIndexWrite discIndex;   // written again once the app under the overlay is closed
+    if (disc >= 0 && !discLaunchFile(romPath, disc, raM3u, coreSo, &discFile, &discIndex)) return;
+    const std::string gameFile = discFile.empty() ? romPath : discFile;
 
     // GammaOS: drastic-nano intercept for the resident overlay launcher. The
     // home XMB reroutes a DS ROM to the drastic-nano binary when
@@ -2422,6 +2524,9 @@ void NanoMenu::overlayLaunchGame() {
                 ALOGW("drastic nano: overlay launch -> drastic-nano (DRM), %s closed",
                       old.empty() ? "no app" : old.c_str());
                 property_set("sys.gammaos.drastic_nano.start", "1");
+                // Not up as the home any more: drastic-nano is in front (nano-rescue checks the pid too,
+                // the render thread may write one more frame before the exit).
+                if (mHb) nanorescue::writerGone(mHb);
                 _exit(0);
             }).detach();
         }
@@ -2439,12 +2544,12 @@ void NanoMenu::overlayLaunchGame() {
     if (standalone) {
         pkg = launchPkg;
         nanolaunch::LaunchVars lv;
-        lv.fileUri = nanolaunch::safContentUri(romPath, romDir);
-        lv.filePath = nanolaunch::appVisiblePath(romPath);
-        if (!launchFileIdFor(launchIntent, launchArgs, romPath, romName, lv.fileContent)) return;
+        lv.fileUri = nanolaunch::safContentUri(nanolaunch::diskSpelling(gameFile), romDir);
+        lv.filePath = nanolaunch::appVisiblePath(gameFile);
+        if (!launchFileIdFor(launchIntent, launchArgs, gameFile, romName, lv.fileContent)) return;
         std::string direct;
         std::vector<std::string> toks;
-        if (mupenDirectIntent(pkg, romPath, lv.fileUri, false, direct)) {
+        if (mupenDirectIntent(pkg, gameFile, lv.fileUri, false, direct)) {
             cmd = "am start " + direct + " 2>/dev/null";
         } else if (nanolaunch::buildLaunchIntent(launchIntent, launchArgs, lv, toks)) {
             cmd = "am start " + nanolaunch::joinShell(toks) + " --grant-read-uri-permission 2>/dev/null";
@@ -2454,7 +2559,7 @@ void NanoMenu::overlayLaunchGame() {
         }
     } else {
         pkg = "com.retroarch.aarch64";
-        std::string rom = romPath;                   // direct FUSE path for RetroArch
+        std::string rom = gameFile;                  // direct FUSE path for RetroArch
         if (rom.find("/data/media/0/") == 0) rom = "/sdcard/" + rom.substr(14);
         else if (rom.find("/mnt/media_rw/") == 0) rom = "/storage/" + rom.substr(14);
         std::string apk = overlayShellCapture("pm path com.retroarch.aarch64 2>/dev/null");
@@ -2503,7 +2608,7 @@ void NanoMenu::overlayLaunchGame() {
     }
     // What runs now, for the button map over it (RetroArch's own content_history.lpl names its core).
     android::base::SetProperty("sys.gammaos.nano.launch_time", std::to_string((long long)time(nullptr)));
-    commitLaunch(LaunchTuple().game(romDir, romPath,
+    commitLaunch(LaunchTuple().game(romDir, gameFile,
                   standalone || coreSo.empty() ? std::string() : "/data/data/com.retroarch.aarch64/cores/" + coreSo));
     // Thimsy's arcade remap (NanoArcadeRemap.h) runs in overlayLaunchCommand's worker, once the app
     // under the overlay is closed and before RetroArch starts.
@@ -2521,10 +2626,10 @@ void NanoMenu::overlayLaunchGame() {
     if (!standalone && mQuickResumeEnabled) {
         std::string corePath =
                 "/data/data/com.retroarch.aarch64/cores/" + coreSo;
-        setQrRomPath(romPath);
+        setQrRomPath(gameFile);   // Quick Resume runs what was launched: a chosen disc's own file too
         property_set("persist.gammaos.nano.qr_core", corePath.c_str());
         property_set("persist.gammaos.nano.qr_prepared", "1");
-        std::string gameName = romPath;
+        std::string gameName = gameFile;
         size_t ls = gameName.rfind('/');
         if (ls != std::string::npos) gameName = gameName.substr(ls + 1);
         size_t dot = gameName.rfind('.');
@@ -2552,7 +2657,8 @@ void NanoMenu::overlayLaunchGame() {
 
     ALOGI("overlay: launch game pkg=%s standalone=%d rom=%s",
           pkg.c_str(), standalone ? 1 : 0, romPath.c_str());
-    overlayLaunchCommand(pkg, cmd, true, arcade ? coreSo : std::string(), arcade ? romPath : std::string());
+    overlayLaunchCommand(pkg, cmd, true, arcade ? coreSo : std::string(), arcade ? romPath : std::string(),
+                         discIndex);
 }
 
 // ===================== Orientation control =====================
@@ -2703,6 +2809,7 @@ void NanoMenu::overlayUpdateSurfaceSize() {
 // (followDisplay0).
 bool NanoMenu::resizeFlingerSurface(int lw, int lh) {
     if (mFlingerSurface == nullptr || lw <= 0 || lh <= 0) return false;
+    displayMoved();   // the first frame on the new surface may wait on the display: not a stall
     // The display's logical size changed (a rotation, e.g. nano forced portrait, or another display).
     // We must land a producer buffer of the NEW size so SurfaceFlinger composites
     // us over the whole rotated display. setBuffersDimensions alone is not enough:
@@ -2792,7 +2899,9 @@ void NanoMenu::followDisplay0() {
     mDisplayFollowMs = now;
     const std::vector<PhysicalDisplayId> ids = SurfaceComposerClient::getPhysicalDisplayIds();
     const nanodisplay::Choice c = nanodisplay::sfChoose(ids);
+    const bool shownBefore = mDisplayShown;
     mDisplayShown = c.target >= 0 && c.shown;
+    if (mDisplayShown != shownBefore) displayMoved();   // the screens went off or came back
     if (c.target < 0 || !c.shown) return;   // asleep: no display shows layer stack 0, nothing changed
     const sp<IBinder> token = SurfaceComposerClient::getPhysicalDisplayToken(ids[c.target]);
     ui::DisplayState state;
@@ -2810,6 +2919,7 @@ void NanoMenu::followDisplay0() {
         if (mMonitorSecond) ALOGI("NanoMenu: the monitor is the second screen; Nano draws nothing there");
     }
     if (c.monitor != mTargetMonitor) {
+        displayMoved();
         mTargetMonitor = c.monitor;
         // A second panel's layers (wallpaper, Control Center) hide while a monitor is the screen:
         // one of them can be on the layer stack the monitor now shows.
@@ -2837,8 +2947,10 @@ void NanoMenu::followDisplay0() {
         ALOGI("NanoMenu: drawing on display %" PRIu64 "%s", ids[c.target].value,
               c.monitor ? " (monitor)" : "");
         mDisplayToken = token;
+        displayMoved();
     }
     if (state.layerStack.id != mAppliedLayerStack) {
+        displayMoved();
         SurfaceComposerClient::Transaction t;
         t.setLayerStack(mFlingerSurfaceControl, state.layerStack);
         t.apply();
@@ -2878,6 +2990,7 @@ void NanoMenu::setDualPanel(bool on, uint64_t id) {
         // Over a game its layer was hidden for the panel: the menu is back on it.
         if (mOverlayMode && mOverlayShown && !mMonitorLayerShown) mOverlayPendingShow = true;
     }
+    displayMoved();   // the panel's surfaces are made or released on the next frame
     mDualPanel = on;
     mDualPanelId = on ? id : 0;
     if (on) mMonitorFresh = false;   // until a frame of the home is drawn on the monitor
@@ -2897,7 +3010,9 @@ bool NanoMenu::panelUiWanted() const {
 // nanodisplay::uiOnPanel for what Nano shows now.
 bool NanoMenu::panelUiRaw(bool* overGame) const {
     nanodisplay::UiState s;
-    s.overGame = mOverlayMode && mOverlayShown && !mOverlayWallpaper;
+    // A Nano pop-up alone over the game stays on the main screen, with the game that holds the
+    // controller (Dual Screen; NanoMenuPrompt.cpp).
+    s.overGame = mOverlayMode && mOverlayShown && !mOverlayWallpaper && !mPromptStandalone && !mPromptRaise;
     s.media = mVidActive || mPvActive || mPdfActive || mMpActive || mEsdeViewerActive;
     // A dock notice counts as a menu: in Dual Screen it shows on the Cube's own screen.
     s.menu = quickMenuOpen() || applicationsViewOpen() || bmapActive() || esdeMenuInContext() ||
@@ -2928,6 +3043,8 @@ void NanoMenu::swapUiSurface(bool on) {
         mHeight = mMonitorUiSize.second;
     }
     mUiOnPanel = on;
+    // nano-rescue puts the CPU Quick Menu on the same screen (NanoRescueShm.h kFlagUiOnPanel).
+    if (mHb) nanorescue::setFlag(mHb, nanorescue::kFlagUiOnPanel, on);
     eglMakeCurrent(mDisplay, mSecondaryEglSurfaces[0], mSecondaryEglSurfaces[0], mContext);
     eglSwapInterval(mDisplay, 0);   // the surface not showing the UI never blocks a frame
     eglMakeCurrent(mDisplay, mSurface, mSurface, mContext);
@@ -3071,12 +3188,7 @@ bool NanoMenu::panelLaunch(const std::string& pkg, bool settings, bool always) {
     }
     ALOGI("NanoMenu: %s on the panel (display %d)", pkg.c_str(), disp);
     std::thread([c]() { (void)system(c.c_str()); }).detach();
-    mPanelApp = pkg;
-    property_set("sys.gammaos.nano.panel_app", pkg.c_str());
-    mPanelAppGen.fetch_add(1, std::memory_order_acq_rel);
-    mPanelAppGoneStreak.store(0, std::memory_order_release);
-    mPanelAppWatchMs = uptimeMillis() + 2500;   // the first check after the app is up
-    mPs3CatsStale = true;                       // the Quick Menu's panel app rows
+    panelAppAdopt(pkg);
     if (mOverlayMode && mOverlayShown && !mOverlayWallpaper) {
         overlayHide();   // back to the game, which keeps running beside the app
     } else {
@@ -3131,23 +3243,35 @@ void NanoMenu::openAppOnScreen(const std::string& pkg, bool panel) {
 // overlay's launches name the monitor in dual screen mode). The cold-boot home only hands launches
 // to the framework, which starts apps as a home, so there it starts again on the monitor.
 void NanoMenu::panelAppToMonitor() {
+    if (moveAppRequest(true, false)) return;   // the task moves, still running
+    panelAppToMonitorRestart();
+}
+
+// The same by starting the app again (the boot home; an app in the home task). False: no app there.
+bool NanoMenu::panelAppToMonitorRestart() {
     const std::string pkg = mPanelApp;
-    if (pkg.empty()) return;
+    if (pkg.empty()) return false;
     ALOGI("NanoMenu: %s from the panel to the monitor", pkg.c_str());
     panelAppForget();
     if (quickMenuOpen()) toggleQuickMenu();
     if (applicationsViewOpen()) closeApplicationsView();
     if (mOverlayMode) {
         overlayLaunchPackage(pkg);
-        return;
+        return true;
     }
     (void)system(("am force-stop " + nanolaunch::shellQuote(pkg) + " 2>/dev/null").c_str());
     launchInstalledApp(pkg, true);
+    return true;
 }
 
 // The app on the monitor (under the overlay) to the panel, still running: the overlay becomes the
 // home there, and a start on the panel moves the app's task. Not a game.
 bool NanoMenu::monitorAppToPanel() {
+    if (moveAppRequest(false, false)) return true;   // the task moves, still running
+    return monitorAppToPanelRestart();
+}
+
+bool NanoMenu::monitorAppToPanelRestart() {
     const std::string pkg = mOverlayPausedPkg;
     if (!mOverlayMode || pkg.empty() || gameOnMonitor() || !nanolaunch::isValidPackageName(pkg)) return false;
     if (!mDualPanel || mSecondaryAppliedLayerStacks.empty() ||
@@ -3156,6 +3280,170 @@ bool NanoMenu::monitorAppToPanel() {
     ALOGI("NanoMenu: %s from the monitor to the panel", pkg.c_str());
     overlayQuitToHome(true);
     return panelLaunch(pkg, false, true);
+}
+
+// The second screen's app is PKG: Nano watches it (panelAppTick) and the Quick Menu has its rows.
+void NanoMenu::panelAppAdopt(const std::string& pkg) {
+    mPanelApp = pkg;
+    property_set("sys.gammaos.nano.panel_app", pkg.c_str());
+    mPanelAppGen.fetch_add(1, std::memory_order_acq_rel);
+    mPanelAppGoneStreak.store(0, std::memory_order_release);
+    mPanelAppWatchMs = uptimeMillis() + 2500;   // the first check after the app is up
+    mPs3CatsStale = true;                       // the Quick Menu's panel app rows
+}
+
+// The main screen's app is a game (decision D19): one Nano started from a game system or the DS
+// player (gameOnMonitor), or an app Android Games lists. system_server refuses a game by its
+// manifest as well (GammaosTaskMove).
+bool NanoMenu::mainScreenGame() {
+    if (gameOnMonitor()) return true;
+    return mOverlayMode && nanolaunch::isValidPackageName(mOverlayPausedPkg) &&
+           property_get_bool("sys.gammaos.nano.app_launched", false) &&
+           !androidGameFile(mOverlayPausedPkg, nullptr).empty();
+}
+
+// Move to Other Screen and Move to Main Screen by system_server's task move (dual_screen_43_plan.md
+// 6.1): the app keeps running. TO_MAIN: the second screen's app to the main screen, else the main
+// screen's app (under the overlay) to the second screen. SWAP (the Quick Menu's rows, D4): the app
+// on the screen it goes to comes back the other way; without it that app closes, as a launch over
+// it does. False to start the app again instead (today's path): Nano's boot home, whose launches
+// remove the app's old task first; no second screen named yet (with nothing to swap).
+bool NanoMenu::moveAppRequest(bool toMain, bool swap) {
+    if (!mOverlayMode || !(mDualPanel || mMonitorSecond)) return false;
+    const bool appBehind = !mOverlayWallpaper && !mOverlayPausedPkg.empty();
+    const std::string mainApp = appBehind ? mOverlayPausedPkg : std::string();
+    const std::string pkg = toMain ? mPanelApp : mainApp;
+    if (!nanomove::packageName(pkg)) return false;
+    std::string partner = swap ? nanomove::swapPartner(toMain, mainApp, mPanelApp) : std::string();
+    if (!nanomove::packageName(partner)) partner.clear();
+    // A move still running, or the screens being arranged: a Keep This Main Screen? or Keep This
+    // Resolution? trial (plan 6.5: refused until Keep or Revert), or no second screen named yet with
+    // an app to swap (the restart would close it).
+    const int second = property_get_int32("sys.gammaos.display.second", -1);
+    if (mMoveActive || mMainTrialOpen || mMonTrialOpen || (second <= 0 && !partner.empty())) {
+        showXmbMessage(trDyn(nanomove::refusalMessage("busy")));
+        return true;
+    }
+    if (second <= 0) return false;
+    // A game stays on the main screen (plan 6.2 and 4.3): it neither moves nor swaps, refused with a
+    // notice. Choosing the second screen's app from Applications over a game still replaces the
+    // game, the usual way.
+    if ((!toMain || !partner.empty()) && mainScreenGame()) {
+        showXmbMessage(trDyn("Games stay on the main screen"));
+        return true;
+    }
+    if (toMain && partner.empty() && appBehind && mainScreenGame()) return false;
+    // The app that ends on the main screen is handed over as a launch (overlayLaunchCommand): one
+    // that would wait goes the usual way, which says why.
+    const std::string toFront = toMain ? pkg : partner;
+    if (!toFront.empty() && (biosWorkerBusy() || overlayLaunchWaits(toFront, false))) {
+        if (!swap) return false;
+        showLaunchBusyToast();
+        return true;
+    }
+    // At the home (no app of Nano's in front on the main screen), a game kept running under it is
+    // not covered by an app coming to the main screen.
+    const std::string cmd = nanomove::command(toMain ? second : 0, toMain ? 0 : second, pkg, partner,
+                                              toMain && !appBehind);
+    if (cmd.empty()) return false;
+    overlayEnsureAppRunning(1500);   // a frozen app cannot lay itself out on the other screen (PLAN.md 1.4)
+    mMoveActive = true;
+    mMoveToMain = toMain;
+    mMovePkg = pkg;
+    mMovePartner = partner;
+    mMoveMainApp = mainApp;     // Nano's records now, to tell at the answer whether they changed
+    mMoveSecondApp = mPanelApp;
+    {
+        std::lock_guard<std::mutex> lk(mMoveMutex);
+        mMoveDone = false;
+        mMoveOut.clear();
+    }
+    ALOGI("move app: %s", cmd.c_str());
+    std::thread([this, cmd] {
+        nanoThreadNormalPriority();
+        std::string out;
+        bool ok = false;
+        if (FILE* p = popen(cmd.c_str(), "r")) {
+            char buf[256];
+            size_t n;
+            while ((n = fread(buf, 1, sizeof(buf), p)) > 0 && out.size() < 4096) out.append(buf, n);
+            const int status = pclose(p);
+            ok = status != -1 && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+        }
+        {
+            std::lock_guard<std::mutex> lk(mMoveMutex);
+            mMoveOut = out;
+            mMoveOk = ok;
+            mMoveDone = true;
+        }
+        FrameFlag::wake();   // moveAppTick takes it on the next frame
+    }).detach();
+    return true;
+}
+
+// system_server's answer. Moved: Nano's records follow the apps (nanomove::handOver). The app now
+// on the main screen is handed over as an app the overlay started (no start: it runs already); the
+// one now on the second screen is the second screen's app. Refused: the restart path only when it
+// closes nothing a swap was to keep (nanomove::restartInstead), else Nano says why.
+void NanoMenu::moveAppTick() {
+    std::string out;
+    bool ok = false;
+    {
+        std::lock_guard<std::mutex> lk(mMoveMutex);
+        if (!mMoveDone) return;
+        mMoveDone = false;
+        out.swap(mMoveOut);
+        ok = mMoveOk;
+    }
+    mMoveActive = false;
+    const nanomove::Reply r = nanomove::parseReply(ok, out);
+    const std::string pkg = mMovePkg;
+    const bool partnerAsked = !mMovePartner.empty();
+    // A launch, a Close or a quit to the home while the move ran: those records stay theirs.
+    const std::string mainNow =
+        !mOverlayWallpaper && !mOverlayPausedPkg.empty() ? mOverlayPausedPkg : std::string();
+    const bool stale = mainNow != mMoveMainApp || mPanelApp != mMoveSecondApp;
+    ALOGI("move app: %s %s: %s%s", pkg.c_str(), mMoveToMain ? "to the main screen" : "to the second screen",
+          r.moved ? (!r.swapped.empty() ? "moved, swapped" : !r.stayed.empty() ? "moved, the other app stayed" : "moved")
+                  : r.reason.c_str(),
+          stale ? " (Nano's records changed meanwhile)" : "");
+    mPs3CatsStale = true;
+    if (!r.moved) {
+        if (!stale && nanomove::restartInstead(r.reason, mMoveToMain, partnerAsked) &&
+            (mMoveToMain ? panelAppToMonitorRestart() : monitorAppToPanelRestart()))
+            return;
+        // The app was resumed to move; refused, it is frozen again while the Quick Menu stays over it.
+        if (!stale && quickMenuShowing()) overlayPauseApp(true);
+        showXmbMessage(trDyn(nanomove::refusalMessage(r.reason, partnerAsked)));
+        return;
+    }
+    const nanomove::HandOver h = nanomove::handOver(mMoveToMain, pkg, r, mPanelApp, stale);
+    if (!stale && applicationsViewOpen()) closeApplicationsView();
+    if (!h.closeSecond.empty()) {
+        const std::string c = "am force-stop " + nanolaunch::shellQuote(h.closeSecond) + " 2>/dev/null";
+        std::thread([c]() { (void)system(c.c_str()); }).detach();
+    }
+    if (h.mainHome) overlayQuitToHome(true);   // the app is kept: it moved
+    if (h.setSecond) {
+        if (h.secondApp.empty()) panelAppForget();
+        else panelAppAdopt(h.secondApp);
+    }
+    if (!h.mainApp.empty()) {
+        if (!h.closeOldMain) {
+            // The main screen's old app went to the second screen, or stays running under the new one.
+            mOverlayPausedPkg.clear();
+            unlink(kOverlayFrozenMarker);
+        }
+        // Not the last game Nano started: gameOnMonitor, the button map and Close must not take that
+        // game's record for it (as overlayLaunchPackage does for an app).
+        commitLaunch(LaunchTuple().romPath("").core(""));
+        overlayLaunchCommand(h.mainApp, nanomove::kNoStart);
+        return;
+    }
+    if (h.mainHome) {
+        if (mOverlayMode && mOverlayShown && !mOverlayWallpaper) overlayHide();
+        else if (quickMenuOpen()) toggleQuickMenu();
+    }
 }
 
 // The Switch Screen hotkey. The controller stays on the main screen (display 0), or where
@@ -3237,6 +3525,7 @@ void NanoMenu::panelAppBack() {
 // keep Nano's panel layer off it while the UI isn't there. It is the second screen's app: with the
 // panel as the main screen (mMonitorSecond) it is on the monitor, and still Nano's.
 void NanoMenu::panelAppTick() {
+    if (mMoveActive) moveAppTick();
     static bool sAdopted = false;
     if (!sAdopted && (mDualPanel || mMonitorSecond)) {
         sAdopted = true;

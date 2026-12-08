@@ -36,16 +36,24 @@ constexpr const char* kReqProp = "sys.gammaos.prompt.req";
 constexpr const char* kReplyProp = "sys.gammaos.prompt.reply";
 constexpr const char* kReadyProp = "sys.gammaos.prompt.ready";
 constexpr const char* kRequestFile = "/data/system/nano_prompt/current.json";
+// Passive banners (phase 3): an app's text toast or a Nano notice, nothing to answer.
+constexpr const char* kToastProp = "sys.gammaos.prompt.toast";
+constexpr const char* kToastFile = "/data/system/nano_prompt/toast.json";
 // The types this Nano shows, as the ready line lists them.
-constexpr const char* kTypes = "adb_wifi,adb_usb";
+constexpr const char* kTypes = "adb_wifi,adb_usb,usb_permission,battery_saver,brightness";
 constexpr int64_t kArmMs = 600;
 // Nano closes a pop-up itself, as a deny, this long after its timeout: a lost system_server never
 // leaves the layer up.
 constexpr int64_t kOwnExpiryGraceMs = 2000;
 // Untrusted text is cut to this many code points.
 constexpr size_t kMaxText = 64;
+// A toast's text, in code points.
+constexpr size_t kMaxToast = 200;
 
-enum class Type { None, AdbWifi, AdbUsb };
+// usb_permission: an app asks for a USB device or accessory (no "Always" box, D21). battery_saver:
+// the first "Turn on Battery Saver?". brightness: Settings' Brightness level, Nano's bar (Left and
+// Right change it, nothing to grant).
+enum class Type { None, AdbWifi, AdbUsb, UsbPermission, BatterySaver, Brightness };
 
 struct Request {
     int64_t id = 0;
@@ -54,7 +62,41 @@ struct Request {
     int64_t timeoutMs = 0;
     int display = 0;
     std::string ssid, bssid, fingerprint;
+    std::string appLabel, appPkg, device;   // usb_permission
+    bool accessory = false;                 // usb_permission: an accessory, not a device
+    bool audioWarning = false;              // usb_permission: it could record audio
+    int saverLevel = 0;                     // battery_saver: the schedule's level (10 to 75 %); 0: turn on now
     bool checkbox = false;
+};
+
+// A passive banner: an app's text toast, or a notice named by key (Nano owns its text; arg fills
+// it). Never answered, never takes the controller.
+struct Banner {
+    int64_t gen = 0;
+    bool notice = false;
+    std::string text;      // the toast's text, cleaned and cut
+    std::string pkg;       // the toast's app
+    std::string key, arg;  // the notice
+    int64_t durationMs = 0;
+};
+// sys.gammaos.prompt.toast: "<gen>" (show) or "<gen>|hide" (gone before its time). False if bad.
+bool parseToastProp(const std::string& v, int64_t* gen, bool* hide);
+
+// One banner on screen at a time: the same text again while it shows is dropped, and a new one
+// starts at least kBannerGapMs after the one before (the newest waiting one wins).
+constexpr int64_t kBannerGapMs = 2000;
+struct BannerSlot {
+    Banner cur;            // text: what is drawn (a notice's resolved text)
+    bool up = false;
+    int64_t startMs = 0, untilMs = 0;
+    Banner pending;
+    bool hasPending = false;
+    int64_t lastStartMs = -kBannerGapMs;
+
+    // b.text already holds what is drawn. True when what is shown changed.
+    bool offer(const Banner& b, int64_t now);
+    bool hide(int64_t gen, int64_t now);
+    bool tick(int64_t now);
 };
 
 // sys.gammaos.prompt.req: "<id>.<seq>", "<id>.<seq>|cancel", "cancel" or empty.
@@ -69,6 +111,11 @@ ReqValue parseReq(const std::string& v);
 enum class ParseResult { Ok, BadJson, BadVersion, WrongId, Unsupported, BadFields };
 // The request file's text, for the request id expectId. Every string is checked and cut.
 ParseResult parseRequest(const std::string& json, int64_t expectId, Request* out);
+// toast.json for banner expectGen. Every string is checked and cut; a notice's key is one Nano knows
+// only if its caller says so (the text is Nano's).
+ParseResult parseToast(const std::string& json, int64_t expectGen, Banner* out);
+// A package name: letters, digits, '_' and '.', at most 255 characters.
+bool validPackage(const std::string& s);
 
 // Untrusted text made safe to show: valid UTF-8 only, no controls, line breaks or bidi controls,
 // at most maxCodePoints.
@@ -107,6 +154,8 @@ struct Dialog {
     bool answered = false;
     bool allowed = false;
     int64_t pressMs = 0;
+    int adjust = 0;        // brightness: Left and Right steps not yet applied (the caller takes them)
+    bool barDrag = false;  // brightness: a touch that began on the bar sets the level while it is held
 
     void open(const Request& r, int64_t s);
     bool armed(int64_t now) const { return shownMs > 0 && now - shownMs >= kArmMs; }
@@ -128,6 +177,10 @@ struct Rect {
     float x = 0, y = 0, w = 0, h = 0;
     bool contains(float px, float py) const { return px >= x && px < x + w && py >= y && py < y + h; }
 };
+// The brightness bar by touch: a touch on the bar, or within its own height above or below it.
+bool barHit(const Rect& bar, float px, float py);
+// The level (1 to 255) for a touch at x px on the bar, in 5 % steps; past either end, the end.
+int barLevel(const Rect& bar, float px);
 struct Line {
     std::string text;
     float x = 0, y = 0;    // top left of the line
@@ -143,15 +196,16 @@ struct Texts {
     std::string title;
     std::vector<std::pair<std::string, bool>> rows;
     std::string check;     // empty: no box
-    std::string deny, allow;
+    std::string deny, allow;   // allow empty: one button (deny's place, centred)
     std::string footer;    // the countdown; its width is reserved for the widest value
+    float bar = -1.0f;     // a level bar (0 to 1) below the rows; below 0: none
 };
 
 // measure(text, em): the text's width at an em height in pixels.
 using MeasureAt = std::function<float(const std::string&, float)>;
 
 struct Layout {
-    Rect panel, box, deny, allow, checkRow;
+    Rect panel, box, deny, allow, checkRow, bar;
     std::vector<Line> lines;
     float scale = 1.0f;    // the dialog's size relative to its full size
     float buttonEm = 0;
@@ -160,6 +214,16 @@ struct Layout {
 
 constexpr float kMinScale = 0.6f;
 Layout layout(const Texts& t, float screenW, float screenH, const MeasureAt& measure);
+
+// A banner's box, near the foot of the screen: at most kBannerLines lines; Nano's own notice text
+// must fit (fits), an app's toast text is cut with "..." on the last line.
+constexpr int kBannerLines = 2;
+struct BannerLayout {
+    Rect box;
+    std::vector<Line> lines;
+    bool fits = false;
+};
+BannerLayout bannerLayout(const std::string& text, float screenW, float screenH, const MeasureAt& measure);
 
 }  // namespace nanoprompt
 }  // namespace android

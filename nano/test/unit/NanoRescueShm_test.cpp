@@ -67,6 +67,14 @@ TEST(RescueShm, WriterAndReaderShareTheBlock) {
     EXPECT_EQ(read(*r).frameSeq, framesBefore + 1);
     w->nativeFrozenPid.store(777);
     EXPECT_EQ(read(*r).nativeFrozenPid, 777);
+    // A display change under way: the newest mark wins; a zero clock still marks.
+    EXPECT_EQ(read(*r).displayChangeNs, 0u);
+    markDisplayChange(w, 9000);
+    EXPECT_EQ(read(*r).displayChangeNs, 9000u);
+    markDisplayChange(w, 0);
+    EXPECT_NE(read(*r).displayChangeNs, 0u);
+    writerInit(w, 4322);   // a new overlay process starts with none
+    EXPECT_EQ(read(*r).displayChangeNs, 0u);
     unmap(r);
     unmap(w);
     unlink(path.c_str());
@@ -142,4 +150,36 @@ TEST(RescueShm, AnUploadInsideAFrameLeavesTheFramesSectionOpen) {
         uploads.end(6000);
     }
     EXPECT_EQ(hb.gpuOpStartNs.load(), 0u);
+}
+
+TEST(RescueShm, AnOverlayThatEndsUpAsTheHomeLeavesNoHomeBehind) {
+    // The DRM hand-off to drastic-nano and a stop end the overlay without a hide.
+    OverlayHeartbeat hb{};
+    writerInit(&hb, 1234);
+    setState(&hb, OverlayState::Shown);
+    setFlag(&hb, kFlagLauncher | kFlagRaising, true);
+    gpuBegin(&hb, 1000);
+    ASSERT_TRUE(shownAsHome(read(hb)));
+    writerGone(&hb);
+    const Snapshot s = read(hb);
+    EXPECT_FALSE(shownAsHome(s));
+    EXPECT_TRUE(s.state == OverlayState::Hidden);
+    EXPECT_EQ(s.flags, 0u);
+    EXPECT_EQ(s.gpuOpStartNs, 0u);
+}
+
+TEST(RescueShm, TheUiOnThePanelCountsOnlyWhileTheOverlayIsUp) {
+    OverlayHeartbeat hb{};
+    writerInit(&hb, 1234);
+    setFlag(&hb, kFlagUiOnPanel, true);
+    EXPECT_FALSE(uiOnPanel(read(hb)));   // parked behind the game: off the panel
+    setState(&hb, OverlayState::Raising);
+    EXPECT_TRUE(uiOnPanel(read(hb)));
+    setState(&hb, OverlayState::Shown);
+    EXPECT_TRUE(uiOnPanel(read(hb)));
+    setFlag(&hb, kFlagUiOnPanel, false);
+    EXPECT_FALSE(uiOnPanel(read(hb)));
+    setFlag(&hb, kFlagUiOnPanel, true);
+    writerGone(&hb);
+    EXPECT_FALSE(uiOnPanel(read(hb)));
 }

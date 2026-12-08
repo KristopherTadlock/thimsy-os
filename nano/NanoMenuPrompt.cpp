@@ -43,8 +43,12 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include <utils/SystemClock.h>
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
+
+#include "NanoOverlayRaise.h"   // kSummonQuickMenu, for a pop-up that yields to the Quick Menu
+#include "NanoSuspendPlan.h"    // which raises suspend the app
 
 namespace android {
 
@@ -54,9 +58,9 @@ using nanoprompt::Target;
 
 namespace {
 
-// The request file, at most 8 KiB.
-bool readRequestFile(std::string* out) {
-    const int fd = open(nanoprompt::kRequestFile, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+// The request file (or the banner's), at most 8 KiB.
+bool readRequestFile(std::string* out, const char* path = nanoprompt::kRequestFile) {
+    const int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0) return false;
     out->clear();
     char buf[1024];
@@ -83,15 +87,39 @@ bool pidIsNano(int pid) {
     return n > 0 && nanoprompt::nanoCmdline(std::string(buf, (size_t)n));
 }
 
+const char* typeName(nanoprompt::Type t) {
+    switch (t) {
+        case nanoprompt::Type::AdbWifi: return "adb_wifi";
+        case nanoprompt::Type::AdbUsb: return "adb_usb";
+        case nanoprompt::Type::UsbPermission: return "usb_permission";
+        case nanoprompt::Type::BatterySaver: return "battery_saver";
+        case nanoprompt::Type::Brightness: return "brightness";
+        default: return "none";
+    }
+}
+
 }  // namespace
 
 void NanoMenu::promptReply(const std::string& v) {
     property_set(nanoprompt::kReplyProp, v.c_str());
 }
 
+// The Quick Menu as the user sees it over an app. quickMenuOpen() only reads the menu's place (its
+// category or level), which a parked overlay keeps from its last raise (every raise over an app lands
+// there), and which a layer raised for a pop-up alone has not set up yet (mOverlayXmbDeferred). At
+// the home (the cold-boot home, or the overlay as the home) the Quick Menu is the XMB's first
+// column, where the home may simply rest: pop-ups and banners don't wait for it there.
+bool NanoMenu::quickMenuShowing() const {
+    if (!quickMenuOpen()) return false;
+    return mOverlayMode && mOverlayShown && !mOverlayWallpaper && !mPromptStandalone && !mOverlayXmbDeferred;
+}
+
 // Reasons a pop-up waits: system_server asks again every second, within its timeout.
 const char* NanoMenu::promptBusyReason() {
     if (mBootScreenActive) return "boot screen";
+    // The CPU Quick Menu is up (nano-rescue, its own top layer and the controller): the overlay leaves
+    // the raise to it, so a pop-up would only flip show_overlay under it once a second.
+    if (property_get_bool("sys.gammaos.nano.rescue_active", false)) return "CPU Quick Menu";
     if (mSetupWizardActive) return "first setup";
     if (mOskActive || mOskOverApp) return "keyboard";
     if (mOtaFlowActive) return "system update";
@@ -106,7 +134,31 @@ const char* NanoMenu::promptBusyReason() {
     } else if (mExitRequested || mWaitForRelease || mLaunchFadeStart > 0) {
         return "app launching";
     }
+    // The Quick Menu stays above every pop-up: one waits while it is open (promptYield).
+    if (quickMenuShowing()) return "Quick Menu";
     return nullptr;
+}
+
+// The Quick Menu opened while a pop-up was up (the Anbernic button reaches the menus): the pop-up
+// goes, unanswered, and says busy, so system_server shows it again once the Quick Menu closes,
+// within its time. On a layer raised for the pop-up alone, the menu keeps the layer up, as a summon
+// on a layer already up does (overlayPoll).
+void NanoMenu::promptYield(const char* why) {
+    if (!mPromptUp) return;
+    const Dialog& d = mPromptDlg;
+    ALOGI("prompt: %lld waits (%s)", (long long)d.req.id, why);
+    mPromptBusyId = d.req.id;
+    promptReply(nanoprompt::replyState(d.req.id, d.seq, "busy", 0));
+    if (mPromptStandalone) {
+        mPromptStandalone = false;
+        if (mOverlayXmbDeferred) overlayPrepareXmb(0);
+        if (!mOverlayWallpaper &&
+            nanosuspend::raiseSuspends(nanosuspend::raiseKindForSummon(overlayraise::kSummonQuickMenu),
+                                       mRaiseFocus.kind)) {
+            overlayPauseApp(true);
+        }
+    }
+    promptClose();
 }
 
 void NanoMenu::promptPoll() {
@@ -136,10 +188,14 @@ void NanoMenu::promptPoll() {
         } else {
             mPromptOwner = false;
         }
-        if (mPromptOwner && !was) mPromptReqSerial = 0;   // read the request now
+        if (mPromptOwner && !was) {
+            mPromptReqSerial = 0;              // read the request now
+            mBannerSerial = 0xffffffffu;       // but a banner from before this Nano took over is old
+        }
     }
     if (!mPromptOwner) {
         if (mPromptUp) promptClose();
+        if (mBanner.up || mBanner.hasPending) mBanner = nanoprompt::BannerSlot();
         return;
     }
     const prop_info* pi = __system_property_find(nanoprompt::kReqProp);
@@ -163,12 +219,15 @@ void NanoMenu::promptPoll() {
             }
         }
     }
+    // The Quick Menu stays above every pop-up: opened over one, the pop-up waits until it closes.
+    if (mPromptUp && quickMenuShowing()) promptYield("Quick Menu");
     // Nano's own expiry: a pop-up is never left up past its time, whatever happened to system_server.
     if (mPromptUp && mPromptDlg.expired(now)) {
         ALOGI("prompt: %lld expired", (long long)mPromptDlg.req.id);
         mPromptDlg.answer(false, now);
         promptFinish();
     }
+    bannerPoll(now);
 }
 
 void NanoMenu::promptShow(int64_t id, int64_t seq) {
@@ -256,8 +315,7 @@ void NanoMenu::promptOpen(const nanoprompt::Request& req, int64_t seq) {
     else if (mMinimaTheme) minimaSfx(MIN_SFX_DRILL);
     else ps3Sfx(PS3_SFX_OPTION);
     mDisplayDirty = true;
-    ALOGI("prompt: showing %lld.%lld (%s)", (long long)req.id, (long long)seq,
-          req.type == nanoprompt::Type::AdbWifi ? "adb_wifi" : "adb_usb");
+    ALOGI("prompt: showing %lld.%lld (%s)", (long long)req.id, (long long)seq, typeName(req.type));
 }
 
 // Closes the pop-up without a reply (system_server withdrew it, or the reply was sent).
@@ -344,9 +402,35 @@ bool NanoMenu::promptKey(int type, int code, int value) {
     }
     if (type == EV_SYN || type == EV_MSC) return false;
     if (type == EV_KEY && (code == KEY_POWER || code == KEY_VOLUMEUP || code == KEY_VOLUMEDOWN)) return false;
+    // The Anbernic button still opens the Quick Menu, which over an app stays above a pop-up
+    // (promptYield): a lone press and release only. At the home the Quick Menu is the XMB's first
+    // column, and the pop-up stays above it until answered (quickMenuShowing). Its press arms it as anywhere (NanoMenuInput.cpp); its hold never goes
+    // Home here (functionHomeTick), and a key pressed with it makes a chord that opens nothing (below).
+    if (type == EV_KEY && code == KEY_F10) {
+        if (value == 0 && mAnbernicArmed) {
+            mAnbernicHomeDownMs = 0;   // the release opens the Quick Menu, never Home
+            if (mPromptStandalone) {
+                // A layer raised for the pop-up alone has no menu set up, and the parked one's
+                // place can still read as the Quick Menu: open it here. The pop-up waits (busy)
+                // and comes back once the Quick Menu closes.
+                mAnbernicArmed = false;
+                promptYield("Quick Menu");
+                if (!quickMenuOpen()) toggleQuickMenu();
+                mDisplayDirty = true;
+            }
+        }
+        return false;
+    }
     if (type == EV_KEY && code == BTN_LEFT) return false;   // the mouse: a tap at the cursor
     if (type == EV_REL) return code == REL_WHEEL;             // the pointer still moves
     if (mKeyReplaying) return true;                           // only real presses answer
+    // A key pressed with the Anbernic button held is a chord (Disc Swap, Anbernic + a direction): the
+    // pop-up takes the key, and the Anbernic button's release opens nothing.
+    if (mAnbernicArmed && ((type == EV_KEY && value == 1) ||
+                           (type == EV_ABS && (code == ABS_HAT0X || code == ABS_HAT0Y) && value != 0))) {
+        mAnbernicArmed = false;
+        mAnbernicHomeDownMs = 0;
+    }
     const int64_t now = uptimeMillis();
     Key k = Key::None;
     int v = value;
@@ -372,6 +456,15 @@ bool NanoMenu::promptKey(int type, int code, int value) {
     const nanoprompt::Focus before = mPromptDlg.focus;
     if (mPromptDlg.key(k, code, v, now)) {
         promptFinish();
+    } else if (mPromptDlg.adjust != 0) {
+        // The brightness bar: each Left or Right is one of the brightness keys' steps.
+        const int steps = mPromptDlg.adjust;
+        mPromptDlg.adjust = 0;
+        for (int i = 0; i < (steps < 0 ? -steps : steps); i++) adjustBrightness(steps < 0 ? -1 : 1);
+        mShowBrightnessBar = false;   // the pop-up's own bar shows it
+        if (mNdsTheme) ndsSfxPlay(NDS_SFX_SET_NAV);
+        else if (mMinimaTheme) minimaSfx(MIN_SFX_CURSOR);
+        else ps3Sfx(PS3_SFX_CURSOR);
     } else if (mPromptDlg.focus != before) {
         if (mNdsTheme) ndsSfxPlay(NDS_SFX_SET_NAV);
         else if (mMinimaTheme) minimaSfx(MIN_SFX_CURSOR);
@@ -389,6 +482,26 @@ void NanoMenu::promptTouchFrame() {
     if (!touchMapRaw(mTouchRawX, mTouchRawY, px, py)) { mTouchWasDown = mTouchDown; return; }
     const bool downEdge = mTouchDown && !mTouchWasDown, upEdge = !mTouchDown && mTouchWasDown;
     mTouchWasDown = mTouchDown;
+    // The brightness bar: a touch that begins on it sets the level where it is, and follows a drag
+    // until it lifts (nothing to grant, no arming). Applied only when the level changes (5 % steps).
+    if (mPromptDlg.req.type == nanoprompt::Type::Brightness && mPromptLayoutValid && mPromptDlg.shownMs > 0) {
+        if (downEdge && nanoprompt::barHit(mPromptLayout.bar, px, py)) mPromptDlg.barDrag = true;
+        if (mPromptDlg.barDrag) {
+            if (mTouchDown) {
+                const int level = nanoprompt::barLevel(mPromptLayout.bar, px);
+                if (level != mBrightness) {
+                    mBrightness = level;
+                    applyBrightness();
+                    mShowBrightnessBar = false;   // the pop-up's own bar shows it
+                    mDisplayDirty = true;
+                }
+            } else {
+                mPromptDlg.barDrag = false;
+            }
+            mLastInputMs = uptimeMillis();
+            return;
+        }
+    }
     if ((!downEdge && !upEdge) || !mPromptLayoutValid) return;
     Target t = Target::None;
     if (mPromptLayout.allow.contains(px, py)) t = Target::Allow;
@@ -421,18 +534,47 @@ void NanoMenu::renderPrompt() {
         t.rows = {{trDyn("Network name (SSID)"), false}, {r.ssid, true},
                   {trDyn("Wi-Fi address (BSSID)"), false}, {r.bssid, true}};
         t.check = trDyn("Always allow on this network");
-    } else {
+    } else if (r.type == nanoprompt::Type::AdbUsb) {
         t.title = trDyn("Allow USB debugging?");
         t.rows = {{trDyn("The computer's RSA key fingerprint is:"), false},
                   {r.fingerprint.substr(0, 23), true}, {r.fingerprint.size() > 24 ? r.fingerprint.substr(24) : "", true}};
         t.check = trDyn("Always allow from this computer");
+    } else if (r.type == nanoprompt::Type::UsbPermission) {
+        // The app's name and its package (a renamed app can't pass as another), then the device.
+        t.title = r.accessory ? trDyn("Allow an app to use a USB accessory?") : trDyn("Allow an app to use a USB device?");
+        t.rows = {{trDyn("App"), false}, {r.appLabel, true}, {r.appPkg, true},
+                  {r.accessory ? trDyn("USB accessory") : trDyn("USB device"), false}, {r.device, true}};
+        if (r.audioWarning) t.rows.push_back({trDyn("It could record audio through this device."), false});
+    } else if (r.type == nanoprompt::Type::BatterySaver) {
+        t.title = r.saverLevel > 0 ? trDyn("Turn on the Battery Saver schedule?") : trDyn("Turn on Battery Saver?");
+        t.rows = {{trDyn("Battery Saver limits background activity and some visual effects so the battery lasts longer."),
+                   false}};
+        if (r.saverLevel > 0) {   // Settings' "Based on percentage", the first time
+            char lvl[160];
+            snprintf(lvl, sizeof(lvl), trDyn("It turns on by itself when the battery is at %d%%."), r.saverLevel);
+            t.rows.push_back({lvl, false});
+        }
+    } else {
+        t.title = trDyn("Brightness");
+        t.bar = (float)mBrightness / 255.0f;
     }
     if (!r.checkbox) t.check.clear();
-    t.deny = trDyn("Deny");
-    t.allow = trDyn("Allow");
-    char foot[96];
-    snprintf(foot, sizeof(foot), trDyn("%d s left"), mPromptDlg.secondsLeft(now));
-    t.footer = foot;
+    if (r.type == nanoprompt::Type::BatterySaver) {
+        t.deny = trDyn("Cancel");
+        t.allow = trDyn("Turn on");
+    } else if (r.type == nanoprompt::Type::Brightness) {
+        t.deny = trDyn("Done");   // one button: Left and Right change the level
+    } else {
+        t.deny = trDyn("Deny");
+        t.allow = trDyn("Allow");
+    }
+    if (r.type == nanoprompt::Type::Brightness) {
+        t.footer = trDyn("Left and Right change it");
+    } else {
+        char foot[96];
+        snprintf(foot, sizeof(foot), trDyn("%d s left"), mPromptDlg.secondsLeft(now));
+        t.footer = foot;
+    }
     const float fontScale = ps3::gFontScale > 0.0f ? ps3::gFontScale : 1.0f;
     const float unit = (float)FONT_CHAR_H * fontScale;   // the pop-up keeps its size whatever Font Size is
     auto measure = [this, unit](const std::string& s, float em) { return measureText(s.c_str(), em / unit); };
@@ -480,6 +622,14 @@ void NanoMenu::renderPrompt() {
             drawRoundedRect(L.box.x + in, L.box.y + in, L.box.w - 2 * in, L.box.h - 2 * in, 2.0f * s, ar, ag, ab, 1.0f);
         }
     }
+    // The brightness bar: the level, in the theme's accent.
+    if (t.bar >= 0.0f && L.bar.w > 0.0f) {
+        const float f = fminf(1.0f, fmaxf(0.0f, t.bar));
+        const float rr = L.bar.h * 0.5f;
+        drawRoundedRect(L.bar.x, L.bar.y, L.bar.w, L.bar.h, rr, light ? 0.80f : 0.20f, light ? 0.82f : 0.22f,
+                        light ? 0.86f : 0.28f, 1.0f);
+        drawRoundedRect(L.bar.x, L.bar.y, fmaxf(L.bar.h, L.bar.w * f), L.bar.h, rr, ar, ag, ab, 1.0f);
+    }
     mTextOutlineMode = light ? 2 : prevOutline;
     for (const auto& ln : L.lines) {
         float cr = 1.0f, cg = 1.0f, cb = 1.0f, ca = 1.0f;
@@ -525,7 +675,7 @@ void NanoMenu::renderPrompt() {
         drawText(label.c_str(), b.x + (b.w - tw) * 0.5f, b.y + (b.h - em) * 0.5f, em / unit, cr, cg, cb, alpha);
     };
     button(L.deny, t.deny, mPromptDlg.focus == nanoprompt::Focus::Deny, false);
-    button(L.allow, t.allow, mPromptDlg.focus == nanoprompt::Focus::Allow, true);
+    if (!t.allow.empty()) button(L.allow, t.allow, mPromptDlg.focus == nanoprompt::Focus::Allow, true);
     mTextOutlineMode = prevOutline;
     mDisplayDirty = true;   // the countdown and the arming fill move
 }
@@ -548,6 +698,109 @@ void NanoMenu::renderPromptOtherScreen() {
     drawQuad(0.0f, 0.0f, (float)mWidth, (float)mHeight, 0.0f, 0.0f, 0.0f, 0.5f);
     drawRoundedRect(x, y, w, h, 8.0f * s, 0.06f, 0.07f, 0.10f, 0.95f);
     drawText(text, x + (w - tw) * 0.5f, y + (h - em) * 0.5f, em / unit, 1.0f, 1.0f, 1.0f, 1.0f);
+}
+
+// ---- Passive banners: app toasts and Nano notices (nano_systemui_plan.md 5.2.10, phase 3) ----
+// system_server writes toast.json and bumps sys.gammaos.prompt.toast. Nothing is answered: a banner
+// never takes the controller, never sets show_overlay or drop_input, and is drawn on Nano's own layer
+// (over an app: the parked layer shown for it alone, bannerParkedTick in NanoMenuRender.cpp).
+
+// The banner property is looked at every 100 ms at most (a serial compare); toast.json is read only
+// when it changed. Only the Nano that shows pop-ups shows banners (promptPoll calls this then).
+void NanoMenu::bannerPoll(int64_t now) {
+    if (mBannerCheckMs == 0 || now - mBannerCheckMs >= 100) {
+        mBannerCheckMs = now;
+        const prop_info* pi = __system_property_find(nanoprompt::kToastProp);
+        if (pi) {
+            const uint32_t serial = __system_property_serial(pi);
+            if (serial != mBannerSerial) {
+                // What was there when this Nano started is from before: not shown.
+                const bool first = mBannerSerial == 0xffffffffu;
+                mBannerSerial = serial;
+                char v[PROPERTY_VALUE_MAX] = {};
+                property_get(nanoprompt::kToastProp, v, "");
+                int64_t gen = 0;
+                bool hide = false;
+                if (!first && nanoprompt::parseToastProp(v, &gen, &hide)) {
+                    if (hide) {
+                        if (mBanner.hide(gen, now)) mDisplayDirty = true;
+                    } else {
+                        std::string text;
+                        nanoprompt::Banner b;
+                        if (!readRequestFile(&text, nanoprompt::kToastFile)) {
+                            ALOGW("banner: can't read %lld: %s", (long long)gen, strerror(errno));
+                        } else if (nanoprompt::parseToast(text, gen, &b) != nanoprompt::ParseResult::Ok) {
+                            ALOGW("banner: %lld refused", (long long)gen);
+                        } else {
+                            b.text = bannerText(b);
+                            if (b.text.empty()) ALOGW("banner: unknown notice %s", b.key.c_str());
+                            else if (mBanner.offer(b, now)) mDisplayDirty = true;
+                        }
+                    }
+                }
+            }
+        } else if (mBannerSerial == 0xffffffffu) {
+            mBannerSerial = 0;   // not set yet: the first one set is new
+        }
+    }
+    if (mBanner.tick(now)) mDisplayDirty = true;
+}
+
+// What a banner says: an app's toast as it came (cleaned), a notice in Nano's language.
+std::string NanoMenu::bannerText(const nanoprompt::Banner& b) {
+    if (!b.notice) return b.text;
+    if (b.key == "screen_capture") return trDyn("Screen capture isn't available in Nano mode");
+    if (b.key == "not_available") return trDyn("Not available in Nano mode");
+    if (b.key == "sensor_blocked") return trDyn("The microphone or camera is blocked. Unblock it in Android mode.");
+    if (b.key == "log_access") return trDyn("An app can't read the system log in Nano mode");
+    if (b.key == "battery_low") {
+        char buf[160];
+        snprintf(buf, sizeof(buf), trDyn("Battery low: %d%% left"), atoi(b.arg.c_str()));
+        return buf;
+    }
+    return "";
+}
+
+// Over Nano's own screens (the home, the raised overlay, a pop-up). The Quick Menu stays above: no
+// banner over it (its time runs on). Never on a hidden layer.
+void NanoMenu::renderBanner() {
+    if (!mBanner.up || quickMenuShowing()) return;
+    if (mOverlayMode && (!mOverlayShown || mOverlayPendingShow)) return;
+    (void)drawBanner();
+}
+
+// One banner near the foot of the screen, in the theme's style. Returns its box (with the border the
+// DSi theme draws around it).
+nanoprompt::Rect NanoMenu::drawBanner() {
+    const float fontScale = ps3::gFontScale > 0.0f ? ps3::gFontScale : 1.0f;
+    const float unit = (float)FONT_CHAR_H * fontScale;   // the banner keeps its size whatever Font Size is
+    auto measure = [this, unit](const std::string& s, float em) { return measureText(s.c_str(), em / unit); };
+    const nanoprompt::BannerLayout B = nanoprompt::bannerLayout(mBanner.cur.text, (float)mWidth, (float)mHeight, measure);
+    const float s = fminf((float)mWidth / 640.0f, (float)mHeight / 480.0f);
+    const nanoprompt::Rect& r = B.box;
+    const int prevOutline = mTextOutlineMode;
+    setUiBlend();
+    float tr = 1.0f, tg = 1.0f, tb = 1.0f;
+    if (mNdsTheme) {
+        drawRoundedRect(r.x - 2.0f * s, r.y - 2.0f * s, r.w + 4.0f * s, r.h + 4.0f * s, 8.0f * s, 0.55f, 0.62f, 0.72f, 1.0f);
+        drawRoundedRect(r.x, r.y, r.w, r.h, 8.0f * s, 0.97f, 0.97f, 0.98f, 1.0f);
+        tr = tg = 0.15f; tb = 0.22f;
+        mTextOutlineMode = 2;
+    } else if (mMinimaTheme) {
+        float ar = 0.35f, ag = 0.55f, ab = 0.95f;
+        minimaAccent(ar, ag, ab);
+        drawRoundedRect(r.x, r.y, r.w, r.h, r.h * 0.5f, 0.07f, 0.07f, 0.08f, 0.96f);
+        drawRoundedRect(r.x + r.h * 0.3f, r.y + r.h - fmaxf(2.0f, 3.0f * s), r.w - r.h * 0.6f, fmaxf(2.0f, 3.0f * s),
+                        1.5f * s, ar, ag, ab, 1.0f);
+    } else {
+        drawRoundedRect(r.x, r.y, r.w, r.h, 6.0f * s, 0.06f, 0.07f, 0.10f, 0.92f);
+        drawQuad(r.x, r.y, r.w, fmaxf(1.0f, 1.5f * s), 1.0f, 1.0f, 1.0f, 0.35f);
+    }
+    for (const auto& ln : B.lines) drawText(ln.text.c_str(), ln.x, ln.y, ln.em / unit, tr, tg, tb, 1.0f);
+    mTextOutlineMode = prevOutline;
+    nanoprompt::Rect drawn = r;
+    drawn.x -= 2.0f * s; drawn.y -= 2.0f * s; drawn.w += 4.0f * s; drawn.h += 4.0f * s;
+    return drawn;
 }
 
 }  // namespace android

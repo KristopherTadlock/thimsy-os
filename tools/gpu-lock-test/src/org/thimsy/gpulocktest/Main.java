@@ -25,7 +25,7 @@ import java.util.concurrent.CountDownLatch;
 /**
  * GPU Lock Test: locks up the graphics on purpose, to test Nano's overlay suspend and the CPU
  * Quick Menu fallback (PLAN.md sections 4 to 6). Pick a mode with the buttons (D-pad and A, or
- * touch), the number keys 1 to 4, or `am start -n org.thimsy.gpulocktest/.Main --es mode hog`.
+ * touch), the number keys 1 to 5, or `am start -n org.thimsy.gpulocktest/.Main --es mode hog`.
  * The activity is the launcher's, so it is exported and anyone may start it: a mode named in the
  * intent only starts after Start is chosen on the device (Cancel has the focus), never by itself.
  *
@@ -33,12 +33,13 @@ import java.util.concurrent.CountDownLatch;
  * <li>hog: full-screen draws tuned to about 300 ms each, submitted back to back;
  * <li>hang: draws whose loop never ends until the driver stops or resets the GPU, again and again;
  * <li>stall: one such draw, the GL thread waits on its fence forever, the UI thread on the GL thread;
- * <li>ui-freeze: the UI thread sleeps forever, no GPU work.
+ * <li>ui-freeze: the UI thread sleeps forever, no GPU work;
+ * <li>probe: offscreen draws of growing length, to measure how long the driver lets one run.
  * </ul>
  */
 public class Main extends Activity implements GpuRenderer.Listener {
     static final String TAG = "GpuLockTest";
-    static final String[] MODES = {"hog", "hang", "stall", "ui-freeze"};
+    static final String[] MODES = {"hog", "hang", "stall", "ui-freeze", "probe"};
     static final String WARNING =
             "Test app: locks up the graphics. Press the function button for the Quick Menu (the CPU Quick Menu when the graphics are stuck) and choose Close App.";
     private static final long REFRESH_MS = 250;
@@ -49,7 +50,7 @@ public class Main extends Activity implements GpuRenderer.Listener {
     private TextView status;
     private final Button[] buttons = new Button[MODES.length];
     private String mode = "none";
-    private String note = "Pick a mode: D-pad and A, touch, or the keys 1 to 4.";
+    private String note = "Pick a mode: D-pad and A, touch, or the keys 1 to 5.";
     /** stall or ui-freeze was picked: the UI thread is about to block for good. */
     private boolean blocking;
     /** The window has drawn once; until then afterFirstDraw waits for it. */
@@ -170,6 +171,7 @@ public class Main extends Activity implements GpuRenderer.Listener {
     protected void onResume() {
         super.onResume();
         renderer.resumes++;
+        renderer.pausing = false;
         glView.onResume();
         ui.removeCallbacks(refresh);
         ui.post(refresh);
@@ -180,7 +182,8 @@ public class Main extends Activity implements GpuRenderer.Listener {
         super.onPause();
         ui.removeCallbacks(refresh);
         // In hang mode this can block until the driver lets the GL thread go: GLSurfaceView waits
-        // for the GL thread to take the pause.
+        // for the GL thread to take the pause. A probe draw is left (and tried again on resume).
+        renderer.pausing = true;
         glView.onPause();
     }
 
@@ -241,8 +244,8 @@ public class Main extends Activity implements GpuRenderer.Listener {
         }
         int index = java.util.Arrays.asList(MODES).indexOf(name);
         if (index < 0) {
-            Log.w(TAG, "unknown mode '" + name + "' (hog, hang, stall or ui-freeze)");
-            note = "Unknown mode '" + name + "': use hog, hang, stall or ui-freeze.";
+            Log.w(TAG, "unknown mode '" + name + "' (hog, hang, stall, ui-freeze or probe)");
+            note = "Unknown mode '" + name + "': use hog, hang, stall, ui-freeze or probe.";
             showStatus();
             return;
         }
@@ -263,6 +266,11 @@ public class Main extends Activity implements GpuRenderer.Listener {
                 // The UI thread blocks in onStallSubmitted, once the GL thread is in its wait: not
                 // before, since the GL thread needs a surface and the UI thread makes it.
                 startRendering(GpuRenderer.STALL);
+                break;
+            case "probe":
+                note = "Offscreen draws that double in length until the driver stops one or one "
+                        + "holds the GPU for 30 s. The log says which.";
+                startRendering(GpuRenderer.PROBE);
                 break;
             default:   // ui-freeze
                 blocking = true;
@@ -369,9 +377,9 @@ public class Main extends Activity implements GpuRenderer.Listener {
             return true;
         }
         int pick = -1;
-        if (code >= KeyEvent.KEYCODE_1 && code <= KeyEvent.KEYCODE_4) {
+        if (code >= KeyEvent.KEYCODE_1 && code <= KeyEvent.KEYCODE_5) {
             pick = code - KeyEvent.KEYCODE_1;
-        } else if (code >= KeyEvent.KEYCODE_NUMPAD_1 && code <= KeyEvent.KEYCODE_NUMPAD_4) {
+        } else if (code >= KeyEvent.KEYCODE_NUMPAD_1 && code <= KeyEvent.KEYCODE_NUMPAD_5) {
             pick = code - KeyEvent.KEYCODE_NUMPAD_1;
         }
         if (pick >= 0) {
@@ -411,6 +419,16 @@ public class Main extends Activity implements GpuRenderer.Listener {
         if (glMode == GpuRenderer.HOG) {
             s.append(renderer.tuning ? " (tuning)" : " (tuned)");
         }
+        if (glMode == GpuRenderer.HANG) {
+            double done = renderer.lastGpuDoneMs;
+            s.append(done < 0 ? "   GPU: no draw seen finished yet"
+                    : String.format("   a draw seen finished within %.1f ms", done));
+            s.append("   pending: ").append(renderer.pendingDraws);
+            long oldest = renderer.oldestPendingNanos;
+            if (oldest != 0) {
+                s.append(String.format(" (oldest %.1f s)", (System.nanoTime() - oldest) / 1e9));
+            }
+        }
         s.append("   frames: ").append(renderer.frames);
         s.append(String.format("   last draw: %.1f ms", renderer.lastDrawMs));
         if (glMode != GpuRenderer.IDLE) {
@@ -423,6 +441,9 @@ public class Main extends Activity implements GpuRenderer.Listener {
         if (glMode != GpuRenderer.IDLE && last != 0) {
             // Grows while the GL thread is stuck in a frame (or the driver holds its swap).
             s.append(String.format("%nsince the last frame began: %.1f s", (System.nanoTime() - last) / 1e9));
+        }
+        if (glMode == GpuRenderer.PROBE) {
+            s.append(String.format("%nprobe: %s", renderer.probeResult));
         }
         s.append('\n');
         s.append(note);

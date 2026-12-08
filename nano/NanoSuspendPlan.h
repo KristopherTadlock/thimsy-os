@@ -86,7 +86,7 @@ enum class Action {
     PowerWithQuickResume,  // Power Off / Restart while Quick Resume saves the game first
     PowerPlain,            // Power Off / Restart with nothing to save
     Orientation,           // Screen Orientation (the app lays itself out again)
-    MoveScreen,            // Move Current App to Built-in Screen, Second Screen moves
+    MoveScreen,            // Move to Other Screen, Second Screen moves
     ScreenOff,             // the screen turns off with the overlay up
     MenuOnly,              // anything that changes only system state (brightness, Wi-Fi, settings)
 };

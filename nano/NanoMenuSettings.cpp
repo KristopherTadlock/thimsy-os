@@ -48,6 +48,7 @@
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
 #include "NanoMenuShaders.h"
 #include "NanoPlatform.h"
+#include "NanoSysInfo.h"   // System Information's System Software lines
 
 namespace android {
 
@@ -1044,13 +1045,17 @@ std::string NanoMenu::buildSysInfoBody() {
     std::string sec    = prop("ro.build.version.security_patch", "");
     std::string serial = prop("ro.serialno", "");
     if (serial.empty()) serial = prop("ro.boot.serialno", "");
-    // The Thimsy release (ro.thimsy.version, then ro.thimsy.release when the build was given one,
-    // both set by the build's version mod); a build without it shows the GammaOS base version and
-    // variant.
-    std::string gver  = prop("ro.thimsy.version", "");
-    std::string gvar;
-    if (gver.empty()) { gver = prop("ro.gammaos.build.version", ""); gvar = prop("ro.gammaos.variant", ""); }
-    else { const std::string grel = prop("ro.thimsy.release", ""); if (!grel.empty()) gver += " " + grel; }
+    // System Software: the Thimsy release, the Thimsy commit and the LineageOS version (NanoSysInfo.h;
+    // the build's version mod, mods/05-version.sh, sets ro.thimsy.*).
+    nanosysinfo::VersionProps vp;
+    vp.thimsyVersion = prop("ro.thimsy.version", "");
+    vp.thimsyRelease = prop("ro.thimsy.release", "");
+    vp.thimsyCommit = prop("ro.thimsy.commit", "");
+    vp.gammaosVersion = prop("ro.gammaos.build.version", "");
+    vp.gammaosVariant = prop("ro.gammaos.variant", "");
+    vp.lineageBuildVersion = prop("ro.lineage.build.version", "");
+    vp.lineageVersion = prop("ro.lineage.version", "");
+    const std::string software = nanosysinfo::systemSoftwareLines(vp, trDyn("Commit %s"));
     std::string bdate = prop("ro.build.date", "");
 
     auto [mac, ip] = nanoplat::get().net->wifiMacAndIp();
@@ -1071,7 +1076,7 @@ std::string NanoMenu::buildSysInfoBody() {
 
     std::string body;
     auto head = [](const char* label) { return std::string(trDyn(label)) + "\n"; };
-    if (!gver.empty()) { body += head("System Software") + "Thimsy " + gver; if (!gvar.empty()) body += " (" + gvar + ")"; body += "\n\n"; }
+    if (!software.empty()) body += head("System Software") + software + "\n\n";
     body += head("Android Version") + sw + "\n\n";
     body += head("Model") + orDash(model) + "\n\n";
     if (!sec.empty()) body += head("Security Patch Level") + sec + "\n\n";

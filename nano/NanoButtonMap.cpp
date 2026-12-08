@@ -1205,6 +1205,14 @@ std::vector<HotkeyRow> chordRows(const std::map<std::string, std::string>& actio
             rows.push_back({fn + " + " + pad.labelOf(p), h.text});
             any = true;
         }
+        // The Disc Swap Button, by position like the Button Map Button.
+        if (active("disc_next")) {
+            const Phys p = settingButton(prop("persist.gammaos.hotkeys.disc", "FACE_WEST"), pad);
+            if (p != Phys::kCount) {
+                rows.push_back({fn + " + " + pad.labelOf(p), "Next disc"});
+                any = true;
+            }
+        }
         if (active("quit") && prop("persist.gammaos.hotkeys.quithold", "1") != "0") {
             char buf[160];
             snprintf(buf, sizeof(buf), "Hold %s for 3 s", fn.c_str());
@@ -1555,7 +1563,7 @@ const std::vector<const char*>& uiStrings() {
         "Move the cursor", "Address bar", "Bookmarks", "Cursor mode on/off",
         "Passes through to the system (hotkeys, hold to quit)",
         // hotkeys
-        "Save state", "Load state", "Fast forward", "Rewind", "Quit game", "Hold %s for 3 s", "Hold %s for 1 s", "Hold %s",
+        "Save state", "Load state", "Fast forward", "Rewind", "Quit game", "Next disc", "Hold %s for 3 s", "Hold %s for 1 s", "Hold %s",
         "Works in place of the function button for these", "Quick Menu", "Applications", "Shader on/off",
         "Brightness", "Button map",
         // the badge's notes, from the readers

@@ -72,11 +72,45 @@ bool Core::wantsTick() const {
     return mShown || mRecoverUntilMs != 0 || mLastShow;
 }
 
+// The display changes nano-rescue knows of: the overlay's mark in the heartbeat, the displays its
+// surface saw change, the screen coming on. While the menu is up, a change lays it out and paints it
+// again: the layer may have moved to another screen (a monitor that took the main screen).
+void Core::followDisplays(int64_t now, const Inputs& in, const nanorescue::Snapshot& hb) {
+    int64_t mark = hb.displayChangeNs != 0 ? (int64_t)(hb.displayChangeNs / 1000000ull) : 0;
+    const uint64_t changes = mSurface.displayChanges();
+    const bool surfaceSaw = changes != mDisplayChangesSeen;
+    mDisplayChangesSeen = changes;
+    const uint64_t moves = mSurface.layerMoves();
+    const bool layerMoved = moves != mLayerMovesSeen;
+    mLayerMovesSeen = moves;
+    if (surfaceSaw) mark = std::max(mark, now);
+    if (mScreenKnown && in.screenOn && !mLastScreenOn) mark = std::max(mark, now);
+    mScreenKnown = true;
+    mLastScreenOn = in.screenOn;
+    if (mark > mDisplayChangeMs) {
+        // Once for each change (the overlay marks it before every frame while it lasts).
+        const bool fresh = now - mark <= nanostall::kDisplayChangeWindowMs;
+        if (fresh && (mDisplayChangeMs == 0 || mark - mDisplayChangeMs > nanostall::kDisplayChangeWindowMs))
+            mActions.log("nano-rescue: the display is changing: a frame may take up to " +
+                         std::to_string(nanostall::kDisplayChangeCapMs / 1000) + " s");
+        mDisplayChangeMs = mark;
+    }
+    if ((surfaceSaw || layerMoved) && mShown) {
+        layoutAndTexts();
+        paint(true, -1);
+        if (mMenu.confirmOpen()) paintDialog();
+    }
+}
+
 void Core::tick() {
     const int64_t now = mClock.nowMs();
-    const Inputs in = mEnv.read();
+    Inputs in = mEnv.read();
     const nanorescue::Snapshot hb = mEnv.heartbeat();
-    const nanostall::Env se = stallEnv(in);
+    // The overlay up as Nano's home: Nano's menus have focus, whatever fg_pkg still names.
+    if (upAsHome(in, hb)) in.focus.nanoShownAsHome = true;
+    followDisplays(now, in, hb);
+    nanostall::Env se = stallEnv(in);
+    se.displayChangeMs = mDisplayChangeMs;
 
     // After a Close: the overlay must come back (draw, or at least run its loop, or be a new process).
     if (mRecoverUntilMs != 0) {
@@ -104,6 +138,7 @@ void Core::tick() {
         // The app the Close dialog is for exited by itself.
         const nanofocus::Focus& f = mMenu.context().focus;
         if (f.any() && !mEnv.targetAlive(f, mNativePid)) {
+            mGone = f;   // Resume does not go back to it (close)
             mMenu.cancelConfirm(nanoconfirm::Cancel::TargetGone);
             nanorescuemenu::Context c = mMenu.context();
             c.focus = nanofocus::Focus();
@@ -131,6 +166,15 @@ void Core::tick() {
 void Core::open(Verdict why, const Inputs& in) {
     nanorescuemenu::Context c;
     c.focus = nanofocus::resolve(in.focus);
+    mGone = nanofocus::Focus();
+    // An app that is not running is not the app in front: nothing to suspend, nothing to close.
+    if (c.focus.any() && !mEnv.targetAlive(c.focus, in.nativePid)) {
+        mActions.log("nano-rescue: " + (c.focus.pkg.empty() ? std::string("drastic-nano") : c.focus.pkg) +
+                     " is not running: no app has focus");
+        mGone = c.focus;
+        c.focus = nanofocus::Focus();
+    }
+    mOverHome = in.focus.nanoShownAsHome;
     c.reason = why;
     c.mapRequested = mDetector.summonCode() == nanostall::kSummonButtonMap && why != Verdict::HoldNoSummon;
     c.targetName = nanoclose::displayName(c.focus, in.gameName, in.romPath, in.appLabel);
@@ -302,12 +346,54 @@ void Core::close(bool resumeApp) {
     mMenu.cancelConfirm(nanoconfirm::Cancel::OverlayDismissed);
     mShown = false;
     mSurface.show(false);
-    mActions.clearSummon();
-    mActions.setDropInput(false);
+    // Over Nano's home the overlay stays up (show_overlay=1 is what it is up for): Resume returns to
+    // the home, never to an app that is not there. With no app left to go back to (it exited under the
+    // menu, or before it opened) and the overlay as Nano's home, the overlay rises as the home: lowered,
+    // nothing would be in front (test 47's black screen).
+    const Inputs in = mEnv.read();
+    const bool home = mOverHome || upAsHome(in, mEnv.heartbeat());
+    const bool raise = !home && in.overlayHome && !in.focus.coldBootHome && !appToReturnTo(in);
+    if (raise) {
+        mActions.log("nano-rescue: no app to go back to: raising Nano's home");
+        mActions.raiseHome();
+    } else {
+        mActions.clearSummon(!home);
+    }
+    // The home's own drop_input stays: it reads the pads itself, and they must not reach an app.
+    if (!home && !raise) mActions.setDropInput(false);
     mActions.setRescueActive(false);
     mDetector.release();
     mPostedMs = 0;
-    mLastShow = false;
+    mLastShow = home || raise;   // a show_overlay left up is no new summon
+    mOverHome = false;
+    mGone = nanofocus::Focus();
+}
+
+// The overlay up as Nano's home (NanoRescueShm.h shownAsHome) and still running: one that ended
+// without a hide (the DRM hand-off to drastic-nano, a stop) left that state in the heartbeat. A live
+// drastic-nano session is in front of the home, whatever the heartbeat says.
+bool Core::upAsHome(const Inputs& in, const nanorescue::Snapshot& hb) {
+    if (!nanorescue::shownAsHome(hb) || !mEnv.overlayRunning(hb)) return false;
+    return !(in.focus.drasticSession && in.nativePid > 0);
+}
+
+// Whether hiding the menu shows an app or game that is still there (nanofocus::appToReturnTo, the
+// overlay's own rule): the one the menu was for, or another that came up. One found not running is
+// not in front, whatever fg_pkg still names.
+bool Core::appToReturnTo(const Inputs& in) const {
+    nanofocus::ReturnInputs r;
+    r.appLaunched = in.appLaunched;
+    r.drasticSession = in.focus.drasticSession && mGone.kind != nanofocus::FocusKind::NativeGame;
+    // Nano's pause activity is in front only with a game under it (the PSP clock).
+    r.pspClockStandalone = in.focus.fgPkg == nanofocus::kNanoPausePkg;
+    r.raisePkg = mMenu.context().focus.pkg;
+    r.fgPkg = in.focus.fgPkg;
+    r.fgPublished = in.fgPublished;
+    if (!mGone.pkg.empty() && r.fgPkg == mGone.pkg) {
+        r.fgPkg.clear();
+        r.fgPublished = true;
+    }
+    return nanofocus::appToReturnTo(r);
 }
 
 }  // namespace nanorescuecore

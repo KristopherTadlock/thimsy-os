@@ -1,0 +1,1215 @@
+diff --git a/spd_dump.c b/spd_dump.c
+index f8ba370..f139022 100644
+--- a/spd_dump.c
++++ b/spd_dump.c
+@@ -22,6 +22,7 @@
+ #include <stdint.h>
+ #include <string.h>
+ #include <ctype.h> // tolower
++#include <time.h>
+ 
+ #ifndef LIBUSB_DETACH
+ /* detach the device from crappy kernel drivers */
+@@ -37,6 +38,28 @@
+ #endif
+ #include <unistd.h>
+ 
++#if USE_LIBUSB && defined(_WIN32)
++/* Windows: the device in download mode is opened through WinUSB (libusb)
++   or, when it has Unisoc's own driver ("SPRD U2S Diag", sprdvcom), through
++   that driver's serial port: first with Unisoc's Channel9.dll when it's
++   next to spd_dump.exe (32-bit builds), then, if that didn't work, with
++   plain Windows serial I/O done the same way. Either way, what the device
++   sends is read as it arrives, as Unisoc's tools do.
++   While it waits, it logs what Windows has for any Unisoc USB device, and
++   says when the device has a driver neither can use, or its port is in
++   use, and keeps waiting. */
++#define SPD_WIN 1
++#ifndef WIN32_LEAN_AND_MEAN
++#define WIN32_LEAN_AND_MEAN
++#endif
++#include <windows.h>
++#include <setupapi.h>
++#include <cfgmgr32.h>
++#undef interface
++#else
++#define SPD_WIN 0
++#endif
++
+ #include "spd_cmd.h"
+ 
+ static void print_mem(FILE *f, uint8_t *buf, size_t len) {
+@@ -93,6 +116,15 @@ typedef struct {
+ #else
+ 	int serial;
+ #endif
++#if SPD_WIN
++	/* 0 libusb, 1 Windows serial I/O, 2 Channel9.dll */
++	int kind;
++	HANDLE com;
++	void *c9;
++	struct win_rx *rx;
++	char port[16];
++#endif
++	int pre_ver;
+ 	int flags, recv_len, recv_pos;
+ 	int raw_len, enc_len, verbose, timeout;
+ } spdio_t;
+@@ -190,6 +222,441 @@ static void init_serial(int serial) {
+ }
+ #endif
+ 
++#if SPD_WIN
++/* What Windows has for the connected Unisoc USB devices (any product
++   ID): seen gets "1782:4d00 sprdvcom Ports COM9; ..." (empty when there's
++   none). For one in download mode (1782:4d00) that WinUSB doesn't run,
++   other gets what it has and the result says what it is: 4 Unisoc's own
++   driver with its serial port (other gets the port, "COM9"), 1 another
++   driver, 3 no driver or a problem (also how a device looks for a moment
++   while Windows sets it up). 0 otherwise. */
++static int win_scan(char *seen, size_t seen_len, char *other, size_t other_len) {
++	SP_DEVINFO_DATA info;
++	DWORD idx;
++	int found = 0;
++	size_t used = 0;
++	HDEVINFO set = SetupDiGetClassDevsA(NULL, "USB", NULL,
++			DIGCF_PRESENT | DIGCF_ALLCLASSES);
++	seen[0] = 0;
++	if (set == INVALID_HANDLE_VALUE) return 0;
++	for (idx = 0; ; idx++) {
++		char ids[2048], cls[64], svc[64], port[64], pid[5], one[200], prob[24];
++		const char *p;
++		DWORD type = 0, size = 0, plen = sizeof(port) - 1, i;
++		ULONG st = 0, pr = 0;
++		HKEY key;
++		info.cbSize = sizeof(info);
++		if (!SetupDiEnumDeviceInfo(set, idx, &info)) break;
++		memset(ids, 0, sizeof(ids));
++		if (!SetupDiGetDeviceRegistryPropertyA(set, &info, SPDRP_HARDWAREID,
++				&type, (BYTE*)ids, sizeof(ids) - 2, &size)) continue;
++		if (size >= 2) ids[size - 1] = ids[size - 2] = 0;
++		for (i = 0; i < size; i++) ids[i] = toupper((unsigned char)ids[i]);
++		p = strstr(ids, "VID_1782&PID_");
++		if (!p) continue;
++		snprintf(pid, sizeof(pid), "%s", p + 13);
++		for (i = 0; i < 4; i++) pid[i] = tolower((unsigned char)pid[i]);
++		memset(cls, 0, sizeof(cls));
++		if (!SetupDiGetDeviceRegistryPropertyA(set, &info, SPDRP_CLASS,
++				NULL, (BYTE*)cls, sizeof(cls) - 1, NULL)) strcpy(cls, "no class");
++		memset(svc, 0, sizeof(svc));
++		if (!SetupDiGetDeviceRegistryPropertyA(set, &info, SPDRP_SERVICE,
++				NULL, (BYTE*)svc, sizeof(svc) - 1, NULL)) svc[0] = 0;
++		memset(port, 0, sizeof(port));
++		key = SetupDiOpenDevRegKey(set, &info, DICS_FLAG_GLOBAL, 0,
++				DIREG_DEV, KEY_READ);
++		if (key != INVALID_HANDLE_VALUE) {
++			if (RegQueryValueExA(key, "PortName", NULL, &type, (BYTE*)port,
++					&plen) != ERROR_SUCCESS || type != REG_SZ) port[0] = 0;
++			RegCloseKey(key);
++		}
++		prob[0] = 0;
++		if (CM_Get_DevNode_Status(&st, &pr, info.DevInst, 0) == CR_SUCCESS &&
++				(st & DN_HAS_PROBLEM))
++			snprintf(prob, sizeof(prob), " problem %lu", (unsigned long)pr);
++		snprintf(one, sizeof(one), "1782:%s %s %s%s%s%s",
++				pid, svc[0] ? svc : "no driver", cls,
++				port[0] ? " " : "", port, prob);
++		if (used + strlen(one) + 3 < seen_len)
++			used += snprintf(seen + used, seen_len - used, "%s%s",
++					used ? "; " : "", one);
++		if (!found && !strcmp(pid, "4d00") &&
++				(_stricmp(svc, "WinUSB") || prob[0])) {
++			snprintf(other, other_len, "%s", one + 10);
++			found = svc[0] && !prob[0] ? 1 : 3;
++			if (found == 1 && !_stricmp(svc, "sprdvcom") &&
++					!_strnicmp(port, "COM", 3) && atoi(port + 3) > 0) {
++				snprintf(other, other_len, "%s", port);
++				found = 4;
++			}
++		}
++	}
++	SetupDiDestroyDeviceInfoList(set);
++	return found;
++}
++
++/* The device through libusb (WinUSB). *err_out: why it couldn't be opened
++   (another driver), or 0 when it isn't connected. */
++static libusb_device_handle *win_usb_open(int *err_out) {
++	libusb_device **list;
++	libusb_device_handle *handle = NULL;
++	ssize_t i, n = libusb_get_device_list(NULL, &list);
++	int err = 0;
++	for (i = 0; i < n; i++) {
++		struct libusb_device_descriptor desc;
++		if (libusb_get_device_descriptor(list[i], &desc) < 0) continue;
++		if (desc.idVendor != 0x1782 || desc.idProduct != 0x4d00) continue;
++		err = libusb_open(list[i], &handle);
++		if (err >= 0) break;
++		handle = NULL;
++	}
++	if (n >= 0) libusb_free_device_list(list, 1);
++	*err_out = handle ? 0 : err;
++	return handle;
++}
++
++/* Unisoc's driver sends the control request smartphone chipsets need
++   (see "fdl" below) itself when its port is opened ("SprdVendorRequest").
++   Its serial port, opened the way Channel9.dll opens it: overlapped,
++   buffers cleared, 115200 8N1 with the driver's own DTR/RTS handling,
++   4 KB queues, 2 s (plus 1 ms a byte) for a write. Reads return as soon
++   as anything arrives, or after 100 ms (the reader thread keeps one
++   going). 0 if it couldn't be opened (*err: why). */
++static HANDLE win_com_open(const char *port, DWORD *err) {
++	char path[32];
++	HANDLE h;
++	DCB dcb;
++	COMMTIMEOUTS t;
++	snprintf(path, sizeof(path), "\\\\.\\%s", port);
++	h = CreateFileA(path, GENERIC_READ | GENERIC_WRITE, 0, NULL,
++			OPEN_EXISTING, FILE_FLAG_OVERLAPPED | FILE_ATTRIBUTE_NORMAL, NULL);
++	if (h == INVALID_HANDLE_VALUE) {
++		*err = GetLastError();
++		return NULL;
++	}
++	PurgeComm(h, PURGE_TXABORT | PURGE_RXABORT | PURGE_TXCLEAR | PURGE_RXCLEAR);
++	memset(&dcb, 0, sizeof(dcb));
++	dcb.DCBlength = sizeof(dcb);
++	if (GetCommState(h, &dcb)) {
++		dcb.BaudRate = 115200;
++		dcb.fBinary = TRUE;
++		dcb.fParity = FALSE;
++		dcb.ByteSize = 8;
++		dcb.Parity = NOPARITY;
++		dcb.StopBits = ONESTOPBIT;
++		SetCommState(h, &dcb);
++	}
++	SetupComm(h, 4096, 4096);
++	memset(&t, 0, sizeof(t));
++	t.ReadIntervalTimeout = MAXDWORD;
++	t.ReadTotalTimeoutMultiplier = MAXDWORD;
++	t.ReadTotalTimeoutConstant = 100;
++	t.WriteTotalTimeoutMultiplier = 1;
++	t.WriteTotalTimeoutConstant = 2000;
++	SetCommTimeouts(h, &t);
++	return h;
++}
++
++/* What the device sends, read as it arrives (the way Channel9.dll does
++   for Unisoc's tools): a thread keeps reading the port, so the device is
++   never left waiting to send, and the protocol takes the data from here.
++   (The bootloader won't take a command while an answer of its own is
++   still waiting to be read.) */
++struct win_rx {
++	CRITICAL_SECTION lock;
++	HANDLE event;	/* set while there's data, or after a failure */
++	HANDLE thread, ready;
++	DWORD tid;
++	uint8_t *buf;
++	size_t head, len, cap;
++	volatile LONG stop;
++	int failed;
++};
++
++static struct win_rx *rx_new(void) {
++	struct win_rx *rx = (struct win_rx*)calloc(1, sizeof(*rx));
++	if (!rx) return NULL;
++	rx->cap = 1 << 20;
++	rx->buf = (uint8_t*)malloc(rx->cap);
++	rx->event = CreateEventA(NULL, TRUE, FALSE, NULL);
++	rx->ready = CreateEventA(NULL, TRUE, FALSE, NULL);
++	if (!rx->buf || !rx->event || !rx->ready) {
++		if (rx->event) CloseHandle(rx->event);
++		if (rx->ready) CloseHandle(rx->ready);
++		free(rx->buf);
++		free(rx);
++		return NULL;
++	}
++	InitializeCriticalSection(&rx->lock);
++	return rx;
++}
++
++static void rx_put(struct win_rx *rx, const void *data, size_t n) {
++	EnterCriticalSection(&rx->lock);
++	if (rx->len + n > rx->cap && rx->head) {
++		memmove(rx->buf, rx->buf + rx->head, rx->len - rx->head);
++		rx->len -= rx->head;
++		rx->head = 0;
++	}
++	if (rx->len + n > rx->cap) {
++		size_t cap = rx->cap;
++		uint8_t *b;
++		while (cap < rx->len + n) cap *= 2;
++		b = (uint8_t*)realloc(rx->buf, cap);
++		if (!b) rx->failed = 1;
++		else {
++			rx->buf = b;
++			rx->cap = cap;
++		}
++	}
++	if (!rx->failed) {
++		memcpy(rx->buf + rx->len, data, n);
++		rx->len += n;
++	}
++	SetEvent(rx->event);
++	LeaveCriticalSection(&rx->lock);
++}
++
++static void rx_fail(struct win_rx *rx) {
++	EnterCriticalSection(&rx->lock);
++	rx->failed = 1;
++	SetEvent(rx->event);
++	LeaveCriticalSection(&rx->lock);
++}
++
++/* Up to len bytes of what arrived, waiting up to timeout ms (<= 0: no
++   limit) for some; 0 on timeout, -1 once reading failed. */
++static int rx_get(struct win_rx *rx, void *buf, int len, int timeout) {
++	DWORD start = GetTickCount();
++	for (;;) {
++		DWORD wait = INFINITE, spent;
++		EnterCriticalSection(&rx->lock);
++		if (rx->len > rx->head) {
++			size_t n = rx->len - rx->head;
++			if (n > (size_t)len) n = (size_t)len;
++			memcpy(buf, rx->buf + rx->head, n);
++			rx->head += n;
++			if (rx->head == rx->len) {
++				rx->head = rx->len = 0;
++				if (!rx->failed) ResetEvent(rx->event);
++			}
++			LeaveCriticalSection(&rx->lock);
++			return (int)n;
++		}
++		if (rx->failed) {
++			LeaveCriticalSection(&rx->lock);
++			return -1;
++		}
++		ResetEvent(rx->event);
++		LeaveCriticalSection(&rx->lock);
++		if (timeout > 0) {
++			spent = GetTickCount() - start;
++			if (spent >= (DWORD)timeout) return 0;
++			wait = (DWORD)timeout - spent;
++		}
++		if (WaitForSingleObject(rx->event, wait) != WAIT_OBJECT_0) return 0;
++	}
++}
++
++/* Forgets what arrived and wasn't read. */
++static void rx_clear(struct win_rx *rx) {
++	EnterCriticalSection(&rx->lock);
++	rx->head = rx->len = 0;
++	if (!rx->failed) ResetEvent(rx->event);
++	LeaveCriticalSection(&rx->lock);
++}
++
++static void rx_free(struct win_rx *rx) {
++	if (!rx) return;
++	if (rx->thread) CloseHandle(rx->thread);
++	CloseHandle(rx->event);
++	CloseHandle(rx->ready);
++	DeleteCriticalSection(&rx->lock);
++	free(rx->buf);
++	free(rx);
++}
++
++/* The reader thread for Windows serial I/O. */
++static DWORD WINAPI com_reader(LPVOID arg) {
++	spdio_t *io = (spdio_t*)arg;
++	struct win_rx *rx = io->rx;
++	uint8_t buf[4096];
++	OVERLAPPED ov;
++	memset(&ov, 0, sizeof(ov));
++	ov.hEvent = CreateEventA(NULL, TRUE, FALSE, NULL);
++	if (!ov.hEvent) {
++		rx_fail(rx);
++		return 1;
++	}
++	while (!rx->stop) {
++		DWORD n = 0;
++		ResetEvent(ov.hEvent);
++		if (!ReadFile(io->com, buf, sizeof(buf), &n, &ov)) {
++			if (GetLastError() != ERROR_IO_PENDING ||
++					!GetOverlappedResult(io->com, &ov, &n, TRUE)) {
++				if (!rx->stop) rx_fail(rx);
++				break;
++			}
++		}
++		if (n) rx_put(rx, buf, n);
++	}
++	CloseHandle(ov.hEvent);
++	return 0;
++}
++
++/* Channel9.dll's COM channel (its interface: a C++ object whose methods
++   are thiscall; the DLL is 32-bit). Loaded only from spd_dump.exe's own
++   folder. */
++#if defined(__i386__)
++#define C9 1
++typedef BOOL (*c9_create_t)(void **channel, int type);
++typedef void (*c9_release_t)(void *channel);
++typedef BOOL (__thiscall *c9_open_t)(void *self, void *attr);
++typedef void (__thiscall *c9_close_t)(void *self);
++typedef DWORD (__thiscall *c9_write_t)(void *self, void *data, DWORD size,
++		DWORD reserved);
++typedef BOOL (__thiscall *c9_set_receiver_t)(void *self, ULONG msg,
++		BOOL by_thread, const void *receiver);
++typedef void (__thiscall *c9_free_mem_t)(void *self, void *mem);
++enum { C9_SET_RECEIVER = 2, C9_OPEN = 4, C9_CLOSE = 5, C9_WRITE = 8,
++		C9_FREE_MEM = 9 };
++/* The message its reading thread sends ours: wParam the data (freed with
++   FreeMem), lParam its size. */
++#define C9_MSG (WM_USER + 1)
++static c9_create_t c9_create;
++static c9_release_t c9_release;
++
++static void *c9_method(void *self, int n) {
++	return (*(void***)self)[n];
++}
++
++/* Whether Channel9.dll is there and could be loaded. */
++static int c9_load(void) {
++	static int tried, ok;
++	WCHAR dir[MAX_PATH + 16];
++	DWORD n;
++	HMODULE lib;
++	if (tried) return ok;
++	tried = 1;
++	n = GetModuleFileNameW(NULL, dir, MAX_PATH);
++	if (!n || n >= MAX_PATH) return 0;
++	while (n && dir[n - 1] != L'\\') n--;
++	if (!n) return 0;
++	wcscpy(dir + n, L"Channel9.dll");
++	if (GetFileAttributesW(dir) == INVALID_FILE_ATTRIBUTES) return 0;
++	lib = LoadLibraryExW(dir, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
++	if (!lib) {
++		DBG_LOG("Channel9.dll couldn't be loaded (error %lu)\n",
++				(unsigned long)GetLastError());
++		return 0;
++	}
++	c9_create = (c9_create_t)(void*)GetProcAddress(lib, "CreateChannel");
++	c9_release = (c9_release_t)(void*)GetProcAddress(lib, "ReleaseChannel");
++	ok = c9_create && c9_release;
++	if (!ok) DBG_LOG("Channel9.dll has no CreateChannel/ReleaseChannel\n");
++	return ok;
++}
++
++/* Our thread that takes what Channel9.dll's own reading thread got. */
++static DWORD WINAPI c9_receiver(LPVOID arg) {
++	spdio_t *io = (spdio_t*)arg;
++	MSG msg;
++	/* The thread's message queue exists from here. */
++	PeekMessageA(&msg, NULL, 0, 0, PM_NOREMOVE);
++	SetEvent(io->rx->ready);
++	while (GetMessageA(&msg, NULL, 0, 0) > 0) {
++		if (msg.message != C9_MSG) continue;
++		if (msg.wParam && msg.lParam > 0)
++			rx_put(io->rx, (const void*)msg.wParam, (size_t)msg.lParam);
++		if (msg.wParam)
++			((c9_free_mem_t)c9_method(io->c9, C9_FREE_MEM))(io->c9,
++					(void*)msg.wParam);
++	}
++	return 0;
++}
++
++/* Opens the port through Channel9.dll the way Unisoc's tools do: with
++   its reading thread sending what arrives to ours ("async" mode). */
++static int c9_open(spdio_t *io, const char *port) {
++	struct { int type; DWORD port, baud, pad; } attr = { 0, 0, 115200, 0 };
++	void *ch = NULL;
++	attr.port = (DWORD)atoi(port + 3);
++	if (!c9_create(&ch, 0) || !ch) return 0;
++	io->c9 = ch;
++	io->rx->thread = CreateThread(NULL, 0, c9_receiver, io, 0, &io->rx->tid);
++	if (!io->rx->thread ||
++			WaitForSingleObject(io->rx->ready, 5000) != WAIT_OBJECT_0)
++		return 0;
++	if (!((c9_set_receiver_t)c9_method(ch, C9_SET_RECEIVER))(ch, C9_MSG,
++			TRUE, (const void*)(ULONG_PTR)io->rx->tid))
++		return 0;
++	return ((c9_open_t)c9_method(ch, C9_OPEN))(ch, &attr) ? 1 : 0;
++}
++#else
++#define C9 0
++#endif
++
++/* Writes all of buf; -1 on error. */
++static int win_ser_write(spdio_t *io, const void *buf, int len) {
++	int done = 0;
++#if C9
++	if (io->kind == 2)
++		return (int)((c9_write_t)c9_method(io->c9, C9_WRITE))(io->c9,
++				(void*)buf, (DWORD)len, 0);
++#endif
++	while (done < len) {
++		OVERLAPPED ov;
++		DWORD n = 0, e;
++		COMSTAT cs;
++		ClearCommError(io->com, &e, &cs);
++		memset(&ov, 0, sizeof(ov));
++		ov.hEvent = CreateEventA(NULL, TRUE, FALSE, NULL);
++		if (!ov.hEvent) return -1;
++		if (!WriteFile(io->com, (const char*)buf + done, len - done, &n, &ov)) {
++			if (GetLastError() != ERROR_IO_PENDING ||
++					!GetOverlappedResult(io->com, &ov, &n, TRUE)) {
++				CloseHandle(ov.hEvent);
++				return -1;
++			}
++		}
++		CloseHandle(ov.hEvent);
++		if (!n) return -1;
++		done += n;
++	}
++	return done;
++}
++
++/* Reads what arrived within timeout ms (<= 0: no limit); 0 on timeout,
++   -1 on error. */
++static int win_ser_read(spdio_t *io, void *buf, int len, int timeout) {
++	return rx_get(io->rx, buf, len, timeout);
++}
++
++static void win_ser_close(spdio_t *io) {
++	struct win_rx *rx = io->rx;
++#if C9
++	if (io->kind == 2) {
++		if (io->c9) ((c9_close_t)c9_method(io->c9, C9_CLOSE))(io->c9);
++		if (rx && rx->thread) {
++			PostThreadMessageA(rx->tid, WM_QUIT, 0, 0);
++			WaitForSingleObject(rx->thread, 5000);
++		}
++		if (io->c9) c9_release(io->c9);
++		io->c9 = NULL;
++	}
++#endif
++	if (io->kind == 1 && rx && rx->thread) {
++		/* Its read ends within 100 ms. */
++		InterlockedExchange(&rx->stop, 1);
++		WaitForSingleObject(rx->thread, 5000);
++	}
++	if (io->com != INVALID_HANDLE_VALUE) CloseHandle(io->com);
++	io->com = INVALID_HANDLE_VALUE;
++	rx_free(rx);
++	io->rx = NULL;
++}
++#endif
++
+ #if USE_LIBUSB
+ static spdio_t* spdio_init(libusb_device_handle *dev_handle, int flags) {
+ #else
+@@ -198,8 +665,9 @@ static spdio_t* spdio_init(int serial, int flags) {
+ 	uint8_t *p; spdio_t *io;
+ 
+ #if USE_LIBUSB
+-	int endpoints[4];
+-	find_endpoints(dev_handle, endpoints);
++	int endpoints[4] = { 0, 0, 0, 0 };
++	/* No handle: the serial port of Unisoc's driver (SPD_WIN). */
++	if (dev_handle) find_endpoints(dev_handle, endpoints);
+ #else
+ 	init_serial(serial);
+ 	// fcntl(serial, F_SETFL, FNDELAY);
+@@ -227,11 +695,23 @@ static spdio_t* spdio_init(int serial, int flags) {
+ 	io->enc_buf = p;
+ 	io->verbose = 0;
+ 	io->timeout = 1000;
++	io->pre_ver = 0;
++#if SPD_WIN
++	io->kind = 0;
++	io->com = INVALID_HANDLE_VALUE;
++	io->c9 = NULL;
++	io->rx = NULL;
++	io->port[0] = 0;
++#endif
+ 	return io;
+ }
+ 
+ static void spdio_free(spdio_t* io) {
+ 	if (!io) return;
++#if SPD_WIN
++	if (io->kind) win_ser_close(io);
++	else
++#endif
+ #if USE_LIBUSB
+ 	libusb_close(io->dev_handle);
+ #else
+@@ -397,6 +877,13 @@ static int send_msg(spdio_t *io) {
+ 		} else DBG_LOG("send: unknown message\n");
+ 	}
+ 
++#if SPD_WIN
++	if (io->kind) {
++		ret = win_ser_write(io, io->enc_buf, io->enc_len);
++		if (ret < 0)
++			ERR_EXIT("usb_send failed (error %lu)\n", (unsigned long)GetLastError());
++	} else
++#endif
+ #if USE_LIBUSB
+ 	{
+ 		int err = libusb_bulk_transfer(io->dev_handle,
+@@ -405,7 +892,7 @@ static int send_msg(spdio_t *io) {
+ 			ERR_EXIT("usb_send failed : %s\n", libusb_error_name(err));
+ 	}
+ 	// UMS9117 waits too long after a 512 byte block.
+-	if (io->endp_out_blk == 512 && !((unsigned)io->enc_len % 512)) {
++	if (io->dev_handle && io->endp_out_blk == 512 && !((unsigned)io->enc_len % 512)) {
+ 		int dummy;
+ 		// signal end of transfer
+ 		libusb_bulk_transfer(io->dev_handle,
+@@ -432,13 +919,22 @@ static int recv_msg1(spdio_t *io) {
+ 	pos = io->recv_pos;
+ 	for (;;) {
+ 		if (pos >= len) {
++#if SPD_WIN
++			if (io->kind) {
++				len = win_ser_read(io, io->recv_buf, RECV_BUF_LEN, io->timeout);
++				if (len < 0) ERR_EXIT("connection closed\n");
++				if (!len) break;
++			} else
++#endif
+ #if USE_LIBUSB
++			{
+ 			int err = libusb_bulk_transfer(io->dev_handle, io->endp_in, io->recv_buf, RECV_BUF_LEN, &len, io->timeout);
+ 			if (err == LIBUSB_ERROR_NO_DEVICE)
+ 				ERR_EXIT("connection closed\n");
+ 			else if (err == LIBUSB_ERROR_TIMEOUT) break;
+ 			else if (err < 0)
+ 				ERR_EXIT("usb_recv failed : %s\n", libusb_error_name(err));
++			}
+ #else
+ 			if (io->timeout >= 0) {
+ 				struct pollfd fds = { 0 };
+@@ -618,7 +1114,7 @@ static void send_file(spdio_t *io, const char *fn,
+ 	uint8_t *mem; size_t size = 0;
+ 	mem = loadfile(fn, &size, 0);
+ 	if (!mem) ERR_EXIT("loadfile(\"%s\") failed\n", fn);
+-	if (size >> 32) ERR_EXIT("file too big\n");
++	if ((uint64_t)size >> 32) ERR_EXIT("file too big\n");
+ 	if (size < src_offs)
+ 		ERR_EXIT("data outside the file\n");
+ 	size -= src_offs;
+@@ -805,11 +1301,52 @@ static void select_partition(spdio_t *io, const char *name,
+ 			sizeof(pkt.name) + (mode64 ? 16 : 4));
+ }
+ 
++/* Milliseconds on a clock that only goes forward (on Windows, wrapping
++   every 49 days: at worst one extra progress line). */
++static uint64_t now_ms(void) {
++#if SPD_WIN
++	return GetTickCount();
++#else
++	struct timespec ts;
++	clock_gettime(CLOCK_MONOTONIC, &ts);
++	return (uint64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
++#endif
++}
++
++/* How far a read or write has got, at most about once a second (the
++   caller shows it): "reading: boot_a, 0x200000 of 0x4000000". */
++static void show_progress(const char *what, const char *name,
++		uint64_t done, uint64_t len, uint64_t *shown) {
++	uint64_t t = now_ms();
++	if (done >= len || t - *shown < 1000) return;
++	*shown = t;
++	DBG_LOG("%s: %s, 0x%llx of 0x%llx\n", what, name,
++			(long long)done, (long long)len);
++}
++
++/* Bytes at a time for reads when no blk_size was given: 0xf000 (15 x
++   4 KB, so every offset stays 4 KB aligned) once FDL2 offers raw data
++   writes or says its storage is UFS (other spd_dump builds for these
++   chips read about as much at once), else 4 KB. Writes that aren't raw
++   data stay at 4 KB. */
++static unsigned fdl2_step;
++
++static unsigned read_step(void) {
++	return fdl2_step ? fdl2_step : 4096;
++}
++
++/* An answer saying FDL2 refused the command (not an ACK, a version or
++   data). */
++static int refused(int type) {
++	return (type >= BSL_REP_INVALID_CMD && type <= 0x8d) ||
++			type == BSL_REP_UNSUPPORTED_COMMAND;
++}
++
+ static uint64_t dump_partition(spdio_t *io,
+ 		const char *name, uint64_t start, uint64_t len,
+ 		const char *fn, unsigned step) {
+-	uint32_t n, nread, t32; uint64_t offset, n64;
+-	int ret, mode64 = (start + len) >> 32;
++	uint32_t n, nread, t32; uint64_t offset, n64, shown = now_ms();
++	int ret, got, less, mode64 = (start + len) >> 32;
+ 	FILE *fo;
+ 
+ 	select_partition(io, name, start + len, mode64, BSL_CMD_READ_START);
+@@ -829,18 +1366,42 @@ static uint64_t dump_partition(spdio_t *io,
+ 
+ 		encode_msg(io, BSL_CMD_READ_MIDST, data, mode64 ? 12 : 8);
+ 		send_msg(io);
+-		ret = recv_msg(io);
++		got = recv_msg(io);
+ 		if ((ret = recv_type(io)) != BSL_REP_READ_FLASH) {
++			/* FDL2 that refuses to read that much at once: 4 KB from now
++			   on. Not after a timeout (its answer may still come) or
++			   any other answer. */
++			if (got && refused(ret) && offset == start && n > 4096) {
++				DBG_LOG("FDL2 didn't read 0x%x bytes at a time (0x%04x); reading 4 KB at a time\n",
++						n, ret);
++				step = 4096;
++				fdl2_step = 0;
++				continue;
++			}
+ 			DBG_LOG("unexpected response (0x%04x)\n", ret);
+ 			break;
+ 		}
+ 		nread = READ16_BE(io->raw_buf + 2);
+ 		if (n < nread)
+ 			ERR_EXIT("unexpected length\n");
++		/* FDL2 that answers a first large read with less: the rest of
++		   this partition that much at a time, in whole 4 KB (at least
++		   4 KB), keeping only whole 4 KB of this answer so every offset
++		   asked for stays aligned (the rest is asked for again). */
++		less = nread != n && offset == start && n > 4096;
++		if (less) {
++			step = nread & ~0xfffu;
++			if (!step) step = 4096;
++			DBG_LOG("FDL2 read 0x%x of 0x%x bytes; reading 0x%x at a time\n",
++					nread, n, step);
++			nread &= ~0xfffu;
++		}
+ 		if (fwrite(io->raw_buf + 4, 1, nread, fo) != nread) 
+ 			ERR_EXIT("fwrite(dump) failed\n");
+ 		offset += nread;
++		if (less) continue;
+ 		if (n != nread) break;
++		show_progress("reading", name, offset - start, len, &shown);
+ 	}
+ 	DBG_LOG("dump_partition: %s+0x%llx, target: 0x%llx, read: 0x%llx\n",
+ 			name, (long long)start, (long long)len,
+@@ -1000,11 +1561,110 @@ static void erase_partition(spdio_t *io, const char *name) {
+ 	send_and_check(io);
+ }
+ 
++/* Raw data writes (what FDL2 offers in its answer to EXEC, as Unisoc's
++   tools use it): the bytes of each chunk sent as they are, raw_step at a
++   time, each answered with an ACK. 0: off. */
++static unsigned raw_step;
++
++/* Reads FDL2's answer to EXEC (BSL_REP_INCOMPATIBLE_PARTITION): "newt"
++   and tag/length/value fields (little-endian) saying what it supports.
++   Turns off transcoding and turns on raw data writes when it offers
++   them, as Unisoc's tools do. */
++static void fdl2_setup(spdio_t *io) {
++	const uint8_t *p = io->raw_buf + 4, *end;
++	unsigned len = READ16_BE(io->raw_buf + 2);
++	uint32_t no_hdlc = 0, raw = 0, flush_kb = 0, storage = 0;
++	if (len < 4 || memcmp(p, "newt", 4)) return;
++	end = p + len;
++	p += 4;
++	while (end - p >= 4) {
++		unsigned tag = p[0] | p[1] << 8, n = p[2] | p[3] << 8;
++		uint32_t v = 0;
++		p += 4;
++		if (n > (unsigned)(end - p)) break;
++		if (n >= 4) v = READ32_LE(p);
++		else if (n >= 1) v = p[0];
++		if (tag == 0) no_hdlc = v;
++		else if (tag == 2) raw = v & 0xff;
++		else if (tag == 3) flush_kb = v;
++		else if (tag == 6) storage = v;
++		p += n;
++	}
++	DBG_LOG("FDL2 offers: no transcoding %u, raw data %u, %u KB at a time, storage 0x%x\n",
++			(unsigned)no_hdlc, (unsigned)raw, (unsigned)flush_kb, (unsigned)storage);
++	if (raw >= 1 || storage == 0x103) {
++		fdl2_step = 0xf000;
++		DBG_LOG("reading 0x%x bytes at a time\n", fdl2_step);
++	}
++	if (no_hdlc) {
++		encode_msg(io, BSL_CMD_DISABLE_TRANSCODE, NULL, 0);
++		send_msg(io);
++		/* A late answer would be taken for the next one's. */
++		if (!recv_msg_timeout(io, 15000))
++			ERR_EXIT("FDL2 didn't answer turning transcoding off\n");
++		if (recv_type(io) == BSL_REP_ACK) {
++			io->flags &= ~FLAGS_TRANSCODE;
++			DBG_LOG("transcoding off\n");
++		} else DBG_LOG("FDL2 didn't turn transcoding off; carrying on with it\n");
++	}
++	/* Level 2 (one start, then the whole file in chunks) is what Unisoc's
++	   tools use on the RG Cube; chunks up to 16 MB. */
++	if (raw >= 2 && flush_kb >= 4 && flush_kb <= 0x4000) {
++		encode_msg(io, BSL_CMD_WRITE_RAW_DATA_ENABLE, NULL, 0);
++		send_msg(io);
++		if (!recv_msg_timeout(io, 15000))
++			ERR_EXIT("FDL2 didn't answer turning raw data writes on\n");
++		if (recv_type(io) == BSL_REP_ACK) {
++			raw_step = flush_kb << 10;
++			DBG_LOG("raw data writes on (%u KB at a time)\n", (unsigned)flush_kb);
++		} else DBG_LOG("FDL2 didn't turn raw data writes on; writing the usual way\n");
++	}
++}
++
++/* Sends n bytes as they are (raw data). */
++static void send_raw(spdio_t *io, const uint8_t *buf, unsigned n) {
++	int ret;
++#if SPD_WIN
++	if (io->kind) {
++		ret = win_ser_write(io, buf, (int)n);
++		if (ret < 0)
++			ERR_EXIT("usb_send failed (error %lu)\n", (unsigned long)GetLastError());
++	} else
++#endif
++#if USE_LIBUSB
++	{
++		int err = libusb_bulk_transfer(io->dev_handle, io->endp_out,
++				(uint8_t*)buf, (int)n, &ret, 15000);
++		if (err < 0)
++			ERR_EXIT("usb_send failed : %s\n", libusb_error_name(err));
++		if (io->endp_out_blk > 0 && !(n % (unsigned)io->endp_out_blk)) {
++			int dummy;
++			libusb_bulk_transfer(io->dev_handle,
++					io->endp_out, NULL, 0, &dummy, io->timeout);
++		}
++	}
++#else
++	{
++		unsigned done = 0;
++		while (done < n) {
++			ret = write(io->serial, buf + done, n - done);
++			if (ret <= 0) break;
++			done += ret;
++		}
++		ret = done;
++		tcdrain(io->serial);
++	}
++#endif
++	if (ret != (int)n)
++		ERR_EXIT("usb_send failed (%d / %u)\n", ret, n);
++}
++
+ static void load_partition(spdio_t *io, const char *name,
+ 		const char *fn, unsigned step) {
+-	uint64_t offset, len, n64;
++	uint64_t offset, len, n64, shown = now_ms();
+ 	unsigned mode64, n; int ret;
+ 	FILE *fi;
++	uint8_t *rawbuf = NULL;
+ 
+ 	fi = fopen(fn, "rb");
+ 	if (!fi) ERR_EXIT("fopen(load) failed\n");
+@@ -1019,19 +1679,44 @@ static void load_partition(spdio_t *io, const char *name,
+ 	select_partition(io, name, len, mode64, BSL_CMD_START_DATA);
+ 	send_and_check(io);
+ 
+-	for (offset = 0; (n64 = len - offset); offset += n) {
+-		n = n64 > step ? step : n64;
+-		if (fread(io->temp_buf, 1, n, fi) != n) 
+-			ERR_EXIT("fread(load) failed\n");
+-		encode_msg(io, BSL_CMD_MIDST_DATA, io->temp_buf, n);
++	if (raw_step) {
++		encode_msg(io, BSL_CMD_DLOAD_RAW_START2, NULL, 0);
+ 		send_msg(io);
+-		recv_msg_timeout(io, 15000);
++		/* Nothing of the partition is sent until FDL2 says how: data
++		   sent the other way would be written as it is. */
++		if (!recv_msg_timeout(io, 15000))
++			ERR_EXIT("FDL2 didn't answer the raw data write start\n");
++		ret = recv_type(io);
++		if (ret == BSL_REP_ACK) {
++			rawbuf = (uint8_t*)malloc(raw_step);
++			if (!rawbuf) ERR_EXIT("malloc failed\n");
++		} else if (refused(ret)) {
++			DBG_LOG("FDL2 didn't start a raw data write (0x%04x); writing 4 KB at a time\n", ret);
++			raw_step = 0;
++		} else ERR_EXIT("unexpected answer to the raw data write start (0x%04x)\n", ret);
++	}
++	for (offset = 0; (n64 = len - offset); offset += n) {
++		if (rawbuf) {
++			n = n64 > raw_step ? raw_step : n64;
++			if (fread(rawbuf, 1, n, fi) != n)
++				ERR_EXIT("fread(load) failed\n");
++			send_raw(io, rawbuf, n);
++		} else {
++			n = n64 > step ? step : n64;
++			if (fread(io->temp_buf, 1, n, fi) != n)
++				ERR_EXIT("fread(load) failed\n");
++			encode_msg(io, BSL_CMD_MIDST_DATA, io->temp_buf, n);
++			send_msg(io);
++		}
++		ret = recv_msg_timeout(io, 15000);
+ 		if (!ret) ERR_EXIT("timeout reached\n");
+ 		if ((ret = recv_type(io)) != BSL_REP_ACK) {
+ 			DBG_LOG("unexpected response (0x%04x)\n", ret);
+ 			break;
+ 		}
++		show_progress("writing", name, offset + n, len, &shown);
+ 	}
++	free(rawbuf);
+ 	DBG_LOG("load_partition: %s, target: 0x%llx, written: 0x%llx\n",
+ 			name, (long long)len, (long long)offset);
+ 	fclose(fi);
+@@ -1182,13 +1867,153 @@ found:
+ 
+ #define REOPEN_FREQ 2
+ 
++#if SPD_WIN
++static const char *win_how[] = { "", "Windows serial I/O", "Channel9.dll" };
++
++/* Opens port for io (its kind says how), with what the device sends read
++   as it arrives; 0 if it couldn't be (*err: why, when known). */
++static int win_ser_open(spdio_t *io, const char *port, DWORD *err) {
++	int opened = 0;
++	*err = 0;
++	snprintf(io->port, sizeof(io->port), "%s", port);
++	io->rx = rx_new();
++	if (!io->rx) return 0;
++	if (io->kind == 1) {
++		HANDLE com = win_com_open(port, err);
++		if (com) {
++			io->com = com;
++			io->rx->thread = CreateThread(NULL, 0, com_reader, io, 0,
++					&io->rx->tid);
++			opened = io->rx->thread != NULL;
++			if (!opened) *err = GetLastError();
++		}
++	}
++#if C9
++	else opened = c9_open(io, port);
++#endif
++	return opened;
++}
++
++/* Opens the port through Unisoc's driver (kind 1: Windows serial I/O, 2:
++   Channel9.dll) and asks the bootloader for its version; the connection,
++   with the answer in raw_buf, or NULL (said why). */
++static spdio_t *win_ser_connect(const char *port, int kind) {
++	const char **how = win_how;
++	spdio_t *io;
++	DWORD err = 0;
++	int i;
++	io = spdio_init(NULL, 0);
++	io->kind = kind;
++	if (!win_ser_open(io, port, &err)) {
++		if (err == ERROR_ACCESS_DENIED || err == ERROR_SHARING_VIOLATION)
++			DBG_LOG("serial port %s is in use by another program\n", port);
++		else if (err)
++			DBG_LOG("serial port %s couldn't be opened (%s, error %lu)\n",
++					port, how[kind], (unsigned long)err);
++		else
++			DBG_LOG("serial port %s couldn't be opened (%s)\n", port, how[kind]);
++		spdio_free(io);
++		return NULL;
++	}
++	io->flags |= FLAGS_TRANSCODE | FLAGS_CRC16;
++	DBG_LOG("asking the device through Unisoc's driver (%s, %s)\n", port, how[kind]);
++	/* The bootloader answers the first check it gets. */
++	for (i = 0; i < 5; i++) {
++		encode_msg(io, BSL_CMD_CHECK_BAUD, NULL, 1);
++		if (win_ser_write(io, io->enc_buf, io->enc_len) != io->enc_len) {
++			DBG_LOG("no answer through Unisoc's driver (%s, %s): writing failed (error %lu)\n",
++					port, how[kind], (unsigned long)GetLastError());
++			spdio_free(io);
++			return NULL;
++		}
++		if (recv_msg(io) && recv_type(io) == BSL_REP_VER) {
++			/* Answers to earlier checks may follow: they aren't answers
++			   to what's sent next. */
++			Sleep(200);
++			rx_clear(io->rx);
++			io->recv_len = io->recv_pos = 0;
++			DBG_LOG("connected through Unisoc's driver (%s, %s)\n", port, how[kind]);
++			io->pre_ver = 1;
++			return io;
++		}
++	}
++	DBG_LOG("no answer through Unisoc's driver (%s, %s)\n", port, how[kind]);
++	spdio_free(io);
++	return NULL;
++}
++
++/* When FDL1 started (GetTickCount), for the log. */
++static DWORD win_fdl1_t0;
++
++/* The first message to FDL1, the loader the bootloader just started: a
++   single 0x7E, as Unisoc's tools send it. FDL1 may restart the device's
++   USB connection as it starts: then the port is opened again, each way
++   in turn, once the device is back (up to 30 s). Everything is logged
++   with the time since FDL1 started. */
++static void win_fdl1_send(spdio_t *io) {
++	char seen[600], other[200], last[600] = "-";
++	DWORD err = 0, t, e;
++	int i, n, tries = 0, c9 = io->kind == 2;
++	t = GetTickCount();
++	n = win_ser_write(io, io->enc_buf, io->enc_len);
++	e = GetLastError();
++	if (n == io->enc_len) return;
++	DBG_LOG("FDL1 didn't take the message on %s (%s: wrote %d of %d, error %lu, in %lu ms, %lu ms after FDL1 started); waiting for the device to come back\n",
++			io->port, win_how[io->kind], n, io->enc_len, (unsigned long)e,
++			(unsigned long)(GetTickCount() - t),
++			(unsigned long)(GetTickCount() - win_fdl1_t0));
++	win_ser_close(io);
++	for (i = 0; i < 300; i++) {
++		int found = win_scan(seen, sizeof(seen), other, sizeof(other));
++		if (strcmp(seen, last)) {
++			DBG_LOG("Windows has: %s (%lu ms after FDL1 started)\n",
++					seen[0] ? seen : "no Unisoc USB device",
++					(unsigned long)(GetTickCount() - win_fdl1_t0));
++			strcpy(last, seen);
++		}
++		if (found == 4) {
++			/* Channel9.dll, then Windows serial I/O, and so on. */
++			io->kind = c9 && !(tries & 1) ? 2 : 1;
++			tries++;
++			if (!win_ser_open(io, other, &err)) {
++				DBG_LOG("couldn't open %s again (%s, error %lu)\n", other,
++						win_how[io->kind], (unsigned long)err);
++			} else {
++				rx_clear(io->rx);
++				io->recv_len = io->recv_pos = 0;
++				t = GetTickCount();
++				n = win_ser_write(io, io->enc_buf, io->enc_len);
++				e = GetLastError();
++				if (n == io->enc_len) {
++					DBG_LOG("reopened %s (%s) %lu ms after FDL1 started\n",
++							io->port, win_how[io->kind],
++							(unsigned long)(GetTickCount() - win_fdl1_t0));
++					return;
++				}
++				DBG_LOG("opened %s again (%s), but FDL1 didn't take the message (wrote %d, error %lu, in %lu ms, %lu ms after FDL1 started)\n",
++						io->port, win_how[io->kind], n, (unsigned long)e,
++						(unsigned long)(GetTickCount() - t),
++						(unsigned long)(GetTickCount() - win_fdl1_t0));
++			}
++			win_ser_close(io);
++		}
++		Sleep(100);
++	}
++	ERR_EXIT("the device didn't come back after FDL1 started\n");
++}
++#endif
++
+ int main(int argc, char **argv) {
+ #if USE_LIBUSB
+ 	libusb_device_handle *device;
+ #else
+ 	int serial;
+ #endif
+-	spdio_t *io; int ret, i;
++	spdio_t *io = NULL; int ret, i;
++#if SPD_WIN
++	char win_seen[600], win_last[600] = "-", win_other[200], win_said[220] = "";
++	int usb_err = 0, usb_last_err = 0, win_unset = 0, win_tried = 0;
++#endif
+ 	int wait = 300 * REOPEN_FREQ;
+ 	const char *tty = "/dev/ttyUSB0";
+ 	int verbose = 0, fdl_loaded = 0;
+@@ -1197,6 +2022,11 @@ int main(int argc, char **argv) {
+ 	int keep_charge = 0, end_data = 1, blk_size = 0;
+ 	int secure_boot = 0;
+ 
++#if SPD_WIN
++	/* msvcrt.dll buffers piped output: the caller reads it as it comes. */
++	setvbuf(stderr, NULL, _IONBF, 0);
++	setvbuf(stdout, NULL, _IONBF, 0);
++#endif
+ #if USE_LIBUSB
+ 	(void)tty;
+ 	ret = libusb_init(NULL);
+@@ -1223,7 +2053,75 @@ int main(int argc, char **argv) {
+ 	}
+ 
+ 	for (i = 0; ; i++) {
+-#if USE_LIBUSB
++#if SPD_WIN
++		device = NULL;
++		{
++			/* Windows' own list first: it never touches the device. */
++			int other = win_scan(win_seen, sizeof(win_seen),
++					win_other, sizeof(win_other));
++			/* What Windows has, whenever it changes. */
++			if (strcmp(win_seen, win_last)) {
++				DBG_LOG("Windows has: %s\n",
++						win_seen[0] ? win_seen : "no Unisoc USB device");
++				strcpy(win_last, win_seen);
++				/* The caller forgets what was said with each new state:
++				   say it again if it still holds. A new connection is
++				   tried again. */
++				win_said[0] = 0;
++				usb_last_err = 0;
++				win_tried = 0;
++			}
++			/* Unisoc's driver: once for each connection, one way and
++			   then the other. */
++			if (other == 4 && !win_tried) {
++				win_tried = 1;
++				/* Channel9.dll first: Unisoc's tools reach the device
++				   that way. */
++#if C9
++				if (c9_load()) io = win_ser_connect(win_other, 2);
++#endif
++				if (!io) io = win_ser_connect(win_other, 1);
++				if (io) break;
++				DBG_LOG("the device didn't answer through Unisoc's driver; connect it again\n");
++			}
++			if (other == 4) other = 0;
++			/* No driver or a problem: only once it lasts (10 s); Windows
++			   may still be setting the device up. */
++			win_unset = other == 3 ? win_unset + 1 : 0;
++			if (other == 3 && win_unset < 10 * REOPEN_FREQ) other = 0;
++			/* Said once per change; the caller decides what to do. */
++			if (!other) win_said[0] = 0;
++			else {
++				char said[220];
++				snprintf(said, sizeof(said),
++						"download mode uses another driver (%s), not WinUSB", win_other);
++				if (strcmp(said, win_said)) {
++					DBG_LOG("%s\n", said);
++					strcpy(win_said, said);
++				}
++			}
++		}
++		/* libusb only for a device WinUSB runs: it never touches one on
++		   Unisoc's driver (or any other). */
++		usb_err = 0;
++		if (strstr(win_seen, "1782:4d00 WinUSB ")) {
++			device = win_usb_open(&usb_err);
++			if (device) {
++				DBG_LOG("connected through libusb (WinUSB)\n");
++				break;
++			}
++		}
++		/* Still looking: say so now and then. */
++		if (i && !(i % (30 * REOPEN_FREQ)))
++			DBG_LOG("still waiting (%ds)\n", i / REOPEN_FREQ);
++		/* Connected, but libusb can't open it: say why (once). */
++		if (usb_err < 0 && usb_err != usb_last_err)
++			DBG_LOG("download mode is connected, but libusb can't open it : %s\n",
++					libusb_error_name(usb_err));
++		usb_last_err = usb_err;
++		if (i >= wait)
++			ERR_EXIT("libusb_open_device failed\n");
++#elif USE_LIBUSB
+ 		device = libusb_open_device_with_vid_pid(NULL, 0x1782, 0x4d00);
+ 		if (device) break;
+ 		if (i >= wait)
+@@ -1239,7 +2137,7 @@ int main(int argc, char **argv) {
+ 	}
+ 
+ #if USE_LIBUSB
+-	io = spdio_init(device, 0);
++	if (!io) io = spdio_init(device, 0);
+ #else
+ 	io = spdio_init(serial, 0);
+ #endif
+@@ -1258,18 +2156,25 @@ int main(int argc, char **argv) {
+ 				// Required for smartphones.
+ 				// Is there a way to do the same with usb-serial?
+ #if USE_LIBUSB
++				/* (Unisoc's driver sends it itself.) */
++				if (io->dev_handle) {
+ 				ret = libusb_control_transfer(io->dev_handle,
+ 						0x21, 34, 0x601, 0, NULL, 0, io->timeout);
+ 				if (ret < 0)
+ 					ERR_EXIT("libusb_control_transfer failed : %s\n",
+ 							libusb_error_name(ret));
++				}
+ #endif
+ 				/* Bootloader (chk = crc16) */
+ 				io->flags |= FLAGS_CRC16;
+ 
++				/* The connection may have asked already. */
++				if (!io->pre_ver) {
+ 				encode_msg(io, BSL_CMD_CHECK_BAUD, NULL, 1);
+ 				send_msg(io);
+ 				ret = recv_msg(io);
++				}
++				io->pre_ver = 0;
+ 				if (recv_type(io) != BSL_REP_VER)
+ 					ERR_EXIT("ver expected\n");
+ 
+@@ -1292,17 +2197,35 @@ int main(int argc, char **argv) {
+ 					encode_msg(io, BSL_CMD_EXEC_DATA, NULL, 0);
+ 					send_and_check(io);
+ 				}
++#if SPD_WIN
++				if (io->kind) {
++					win_fdl1_t0 = GetTickCount();
++					DBG_LOG("FDL1 started\n");
++				}
++#endif
+ 
+ 				/* FDL1 (chk = sum) */
+ 				io->flags &= ~FLAGS_CRC16;
+ 
+-				encode_msg(io, BSL_CMD_CHECK_BAUD, NULL, 4);
++				/* One byte, as Unisoc's tools send it: the RG Cube's FDL1
++				   (UMS9620) stops taking data after a longer first
++				   message. */
++				encode_msg(io, BSL_CMD_CHECK_BAUD, NULL, 1);
+ 				for (i = 0; i < 10; i++) {
+ 					if (io->verbose >= 1)
+ 						DBG_LOG("checkbaud %d\n", i + 1);
++#if SPD_WIN
++					if (io->kind) win_fdl1_send(io);
++					else
++#endif
+ 					send_msg(io);
+ 					ret = recv_msg(io);
+ 					if (ret) break;
++#if SPD_WIN
++					if (io->kind)
++						DBG_LOG("no answer from FDL1 yet (try %d, %lu ms after it started)\n",
++								i + 1, (unsigned long)(GetTickCount() - win_fdl1_t0));
++#endif
+ 				}
+ 				if (recv_type(io) != BSL_REP_VER)
+ 					ERR_EXIT("ver expected\n");
+@@ -1330,8 +2253,23 @@ int main(int argc, char **argv) {
+ 				send_and_check(io);
+ 
+ 				if (keep_charge) {
++					/* Not every FDL1 knows it (Unisoc's tools don't send
++					   it): a refusal carries on without. */
+ 					encode_msg(io, BSL_CMD_KEEP_CHARGE, NULL, 0);
+-					send_and_check(io);
++					send_msg(io);
++					ret = recv_msg(io);
++					/* No answer in time carries on too, once a late one
++					   (if any) was read, so it isn't taken for the next
++					   command's. */
++					if (!ret) {
++						int drain = 3000;
++						DBG_LOG("FDL1 didn't answer keep_charge; carrying on\n");
++						while (recv_msg_timeout(io, drain)) {
++							DBG_LOG("FDL1's late answer to keep_charge: 0x%04x\n", recv_type(io));
++							drain = 500;
++						}
++					} else if ((ret = recv_type(io)) != BSL_REP_ACK)
++						DBG_LOG("FDL1 doesn't take keep_charge (0x%04x); carrying on\n", ret);
+ 				}
+ 
+ 			} else {
+@@ -1347,9 +2285,10 @@ int main(int argc, char **argv) {
+ 				if (!ret) ERR_EXIT("timeout reached\n");
+ 				ret = recv_type(io);
+ 				// Is it always bullshit?
+-				if (ret == BSL_REP_INCOMPATIBLE_PARTITION)
++				if (ret == BSL_REP_INCOMPATIBLE_PARTITION) {
+ 					DBG_LOG("FDL2: incompatible partition\n");
+-				else if (ret != BSL_REP_ACK)
++					fdl2_setup(io);
++				} else if (ret != BSL_REP_ACK)
+ 					ERR_EXIT("unexpected response (0x%04x)\n", ret);
+ 			}
+ 
+@@ -1448,7 +2387,7 @@ int main(int argc, char **argv) {
+ 			if (offset + size < offset)
+ 				ERR_EXIT("64-bit limit reached\n");
+ 			dump_partition(io, name, offset, size, fn,
+-					blk_size ? blk_size : 4096);
++					blk_size ? (unsigned)blk_size : read_step());
+ 			argc -= 5; argv += 5;
+ 
+ 		} else if (!strcmp(argv[1], "partition_list")) {
