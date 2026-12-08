@@ -3011,6 +3011,7 @@
    "includes": [
     "nano:platform/linux/ControlKeys.h",
     "nano:platform/linux/Power.h",
+    "nano:platform/linux/display/Display.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
    ]
@@ -3038,6 +3039,7 @@
     "shim:compat/include/log/log.h"
    ],
    "conditional": [
+    "nano:platform/linux/settings.d/colour.inc",
     "nano:platform/linux/settings.d/display.inc",
     "nano:platform/linux/settings.d/eq.inc",
     "nano:platform/linux/settings.d/multivolume.inc",
@@ -3050,7 +3052,6 @@
     "optional:settings.d/actions.inc",
     "optional:settings.d/bfi.inc",
     "optional:settings.d/chords.inc",
-    "optional:settings.d/colour.inc",
     "optional:settings.d/doze.inc",
     "optional:settings.d/idle.inc",
     "optional:settings.d/mouse.inc",
@@ -3200,14 +3201,19 @@
    "includes": [
     "lib:libdrm:drm.h",
     "lib:libdrm:drm_mode.h",
+    "libthimsy:thimsy/atomic_file.h",
+    "libthimsy:thimsy/json.h",
+    "nano:NanoDisplayColour.h",
     "nano:NanoDisplayTarget.h",
     "nano:platform/linux/display/Display.h",
     "shim:compat/include/cutils/properties.h",
-    "shim:compat/include/log/log.h"
+    "shim:compat/include/log/log.h",
+    "shim:compat/include/nanocompat/nanocompat.h"
    ]
   },
   "platform/linux/display/Display.h": {
    "includes": [
+    "nano:NanoDisplayColour.h",
     "nano:NanoPlatform.h"
    ]
   },
@@ -3652,13 +3658,23 @@
     "missing:ControlKeys.h",
     "missing:Power.h",
     "missing:compat_test_util.h",
-    "shim:compat/include/cutils/properties.h"
+    "missing:display/Display.h",
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/nanocompat/nanocompat.h"
    ]
   },
   "platform/linux/tests/primeframe_test.cpp": {
    "includes": [
     "android:media/PrimeFrame.h",
     "gtest:gtest/gtest.h"
+   ]
+  },
+  "platform/linux/tests/settings_colour_test.cpp": {
+   "includes": [
+    "missing:Capabilities.h",
+    "missing:Settings.h",
+    "missing:compat_test_util.h",
+    "shim:compat/include/cutils/properties.h"
    ]
   },
   "platform/linux/tests/settings_display_test.cpp": {
@@ -4847,6 +4863,12 @@
     "nano:NanoDiscs.h",
     "nano:NanoJson.h",
     "nano:test/unit/nano_test_fs.h"
+   ]
+  },
+  "test/unit/NanoDisplayColour_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoDisplayColour.h"
    ]
   },
   "test/unit/NanoDisplayTarget_test.cpp": {
@@ -8288,6 +8310,12 @@
    "needs": {}
   },
   "test/unit/NanoDiscs_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoDisplayColour_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

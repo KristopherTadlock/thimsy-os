@@ -49,6 +49,10 @@ class NoKms : public nanolinux::display::Kms {
     bool takeBack(int) override { return false; }
     void useOutput(const std::string&) override {}
     bool onOutput() const override { return false; }
+    int fd() const override { return -1; }  // DISPLAY-2's colour, refresh lock and frame hook
+    std::vector<LitCrtc> litCrtcs() const override { return {}; }
+    void lockRefresh(uint32_t) override {}
+    void setFrameHook(void (*)()) override {}
 };
 
 }  // namespace

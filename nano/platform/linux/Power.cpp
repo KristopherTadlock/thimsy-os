@@ -37,9 +37,13 @@
 #include <log/log.h>
 
 #include "ControlKeys.h"
+#include "display/Display.h"  // display::kBacklightKey (DISPLAY-2), a constant only
 
 namespace nanolinux {
 namespace power {
+
+// The range NanoMenu passes setBrightnessViaHal levels in, under `root` (defined below).
+int backlightRangeMax(const std::string& root);
 
 namespace {
 
@@ -129,7 +133,18 @@ class LinuxPower : public nanoplat::Power {
         charging = r.charging;
     }
 
-    bool setBrightnessViaHal(int /*level*/) override { return false; }
+    // No lights HAL. The level is published for the display's DC Dimming Emulation (DISPLAY-2,
+    // S-25h; display::kBacklightKey): "<level>/<max>", max being the range NanoMenu scales the level
+    // to (backlightRangeMax). Written only when it changes, so a held key costs one write per step.
+    bool setBrightnessViaHal(int level) override {
+        if (rangeMax_ <= 0) rangeMax_ = backlightRangeMax(options_.root);
+        const int lv = level < 0 ? 0 : level;
+        const std::string value = std::to_string(lv) + "/" + std::to_string(rangeMax_);
+        char now[PROPERTY_VALUE_MAX] = {};
+        property_get(display::kBacklightKey, now, "");
+        if (value != now) property_set(display::kBacklightKey, value.c_str());
+        return false;
+    }
 
     void mirrorBrightness(int /*level*/) override {}
 
@@ -173,6 +188,7 @@ class LinuxPower : public nanoplat::Power {
 
  private:
     Options options_;
+    int rangeMax_ = 0;  // backlightRangeMax, read at the first brightness
 };
 
 }  // namespace
@@ -282,6 +298,19 @@ std::string sessionVerbFor(const std::string& action) {
     // into a one-boot safe mode (SESSION-SYS, linux/docs/session.md).
     if (action == "safemode") return "reboot:safe";
     return "";
+}
+
+int backlightRangeMax(const std::string& root) {
+    // NanoMenu's mMaxBrightness (NanoMenu.cpp, readyToRun): the first that reads a positive number.
+    static const char* const kMaxFiles[] = {
+        "/sys/class/backlight/panel0-backlight/max_brightness",
+        "/sys/class/leds/lcd-backlight/max_brightness",
+    };
+    for (const char* f : kMaxFiles) {
+        long long v = 0;
+        if (readLong(root + f, &v) && v > 0 && v <= 0x7fffffff) return (int)v;
+    }
+    return 255;
 }
 
 int parseLevel(const std::string& text) {

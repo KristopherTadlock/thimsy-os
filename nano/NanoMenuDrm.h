@@ -250,6 +250,17 @@ extern uint32_t sDrmOutputConnector;
 extern int (*sDrmOutputModePick)(const struct drm_mode_modeinfo* modes, int count);
 // Nano's primary display is the platform's output connector (always false for the firmware).
 bool drmOnPlatformOutput();
+// The platform's panel refresh pick (DISPLAY-2, S-25b; set only while sDrmPlatformOutput, never by
+// the firmware): when set, drmTryAddDisplay hands it a panel connector's modes and the mode it is
+// about to light, and lights the one whose index it returns instead (-1: the mode as it is).
+extern int (*sDrmPanelModePick)(const struct drm_mode_modeinfo* modes, int count,
+                                const struct drm_mode_modeinfo* current);
+// The platform's frame hook (DISPLAY-2; never set by the firmware): called on the render thread at
+// each present (drmFlipRingSlot and drmPushFrame), after the last flip has landed or been queued a
+// frame earlier and before the next commit, so a blocking property commit it makes (the CRTC's
+// colour) waits for that flip and never races it. It must cost nothing when it has nothing to do:
+// no key or file read (the Linux display checks one atomic flag).
+extern void (*sDrmPlatformFrameHook)();
 
 // ---------------------------------------------------------------------------
 // DRM function declarations

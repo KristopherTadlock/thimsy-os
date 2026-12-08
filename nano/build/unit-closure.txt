@@ -22,6 +22,7 @@ NanoConfirm_test	-	-
 NanoCpuRaster_test	NanoCpuRaster.cpp	-
 NanoDeviceKeys_test	NanoJson.cpp NanoDeviceKeys.cpp	-
 NanoDiscs_test	NanoJson.cpp NanoDiscs.cpp	-
+NanoDisplayColour_test	-	-
 NanoDisplayTarget_test	NanoDisplayTarget.cpp	-
 NanoEmuSync_test	NanoEmuSync.cpp	-
 NanoEsdeSystemName_test	NanoJson.cpp NanoEsdeSystemName.cpp	@nano_esde_themes @ps3xmb ziparchive/zip_archive.h

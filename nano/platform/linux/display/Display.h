@@ -52,6 +52,8 @@
 //   the process and in sys.thimsy.display.panel_notice ("1" or ""), so a Nano started again reads
 //   an ask an earlier one left. The session's DisplayRoute names the panel while the ask stands and
 //   the monitor again once it is given back; Nano follows by a restart, as for any output change.
+// - The colour and the refresh lock (DISPLAY-2): "The colour" and "The refresh lock" below. The
+//   lock is read at startScanout and reacquire and handed to Kms before the splash.
 //
 // The rotation contract (plan 5.3). device.json's panel.rotation_source
 // (ro.thimsy.device.panel.rotation_source, flattened by thimsy-prop with panel.rotation) says
@@ -77,6 +79,7 @@
 #include <string>
 #include <vector>
 
+#include "NanoDisplayColour.h"  // DISPLAY-2: the colour's composition
 #include "NanoPlatform.h"
 
 namespace nanolinux {
@@ -100,14 +103,37 @@ class Kms {
     // ("HDMI-A-1"), or "" for the panels (sDrmPlatformOutput, sDrmOutputConnector; DISP-OUT).
     virtual void useOutput(const std::string& connector) = 0;
     virtual bool onOutput() const = 0;           // drmOnPlatformOutput(): the named output is lit
+
+    // DISPLAY-2: the colour ("The colour" below), the refresh lock and the frame hook.
+    struct LitCrtc {
+        uint32_t crtcId = 0;
+        bool panel = true;  // a built-in panel, not the platform's output (a monitor)
+    };
+    virtual int fd() const = 0;                         // sDrmFd: Nano's master fd, or -1
+    virtual std::vector<LitCrtc> litCrtcs() const = 0;  // sDrmDisplays' CRTCs, the primary first
+    // S-25b: the refresh the next splash and every take-back lock the panels and the output to, in
+    // Hz (sDrmPanelModePick and the output's pick); 0: no lock, the modes as before.
+    virtual void lockRefresh(uint32_t hz) = 0;
+    virtual void setFrameHook(void (*hook)()) = 0;      // sDrmPlatformFrameHook; nullptr: none
 };
 
 // NanoMenuDrm.h's KMS code (DisplayKms.cpp).
 std::unique_ptr<Kms> createKms();
 
+// The ioctl the DRM reads and writes below go through (::ioctl in production; a fake in the tests).
+using IoctlFn = int (*)(int fd, unsigned long request, void* arg);
+
 struct Options {
     std::string fbconRotatePath = "/sys/class/graphics/fbcon/rotate";
     int reacquireTimeoutMs = 8000;  // as the parked home's drmReacquireForHome (NanoMenuDrasticPark.cpp)
+    // DISPLAY-2 (the colour and DC Dimming Emulation): the CRTC property calls (nullptr: ::ioctl),
+    // the backlight nodes as NanoBacklight.h finds them, the file the plane hook reads, and
+    // device.json ("": THIMSY_DEVICE_JSON, else /usr/share/thimsy/device.json).
+    IoctlFn ioctl = nullptr;
+    std::string backlightDir = "/sys/class/backlight";
+    std::string ledBacklightDir = "/sys/class/leds/lcd-backlight";
+    std::string colourFile = "/run/thimsy/colour";
+    std::string deviceJson;
 };
 
 std::unique_ptr<nanoplat::Display> create(std::unique_ptr<Kms> kms, const Options& options = Options());
@@ -122,7 +148,6 @@ int rotationFromDegrees(const std::string& text);                // "0", "90", "
 // PanelOrientation.cpp: the name of the value of DRM connector `connectorId`'s "panel orientation"
 // property, read on `drmFd` through `ioctlFn` (::ioctl in production); "" when the connector has
 // none or a call fails.
-using IoctlFn = int (*)(int fd, unsigned long request, void* arg);
 std::string readPanelOrientation(int drmFd, uint32_t connectorId, IoctlFn ioctlFn);
 
 // --- The output (DISP-OUT) ------------------------------------------------------------------------
@@ -163,6 +188,89 @@ constexpr uint32_t kMaxOutputHeight = 1080;
 // pixels, then the highest refresh up to 60 Hz, then the lowest above it. -1 when none fits (the
 // splash then takes the preferred mode). MONITOR-MODES replaces this with the held mode and Auto.
 int pickOutputMode(const std::vector<OutputMode>& modes);
+
+// --- The refresh lock (DISPLAY-2, S-25b) ----------------------------------------------------------
+
+// Thimsy Toolbox > Refresh Rate Lock and Refresh Rate, as Android's SurfaceFlinger reads them:
+// persist.gammaos.refresh.lock 1 (or true) locks, persist.gammaos.refresh.rate the rate (0 is
+// Automatic: the panel's own mode, which Nano's KMS never leaves anyway).
+constexpr const char kRefreshLockKey[] = "persist.gammaos.refresh.lock";
+constexpr const char kRefreshRateKey[] = "persist.gammaos.refresh.rate";
+
+// The locked rate in Hz from the two keys' text, or 0 for none.
+uint32_t lockedRefreshHz(const std::string& lock, const std::string& rate);
+
+// Of `modes`, the progressive one of `width` x `height` at `hz` (its vrefresh): the preferred one if
+// it is one of them, else the first listed. -1 when there is none (the mode stays as it was).
+int pickLockedMode(const std::vector<OutputMode>& modes, uint32_t width, uint32_t height, uint32_t hz);
+
+// --- The colour (DISPLAY-2: D-3, S-2/nightlight, S-1/kms-colour, S-25h) ---------------------------
+//
+// Night Light, LiveDisplay's Colour Calibration, Saturation and Reading Mode and DC Dimming
+// Emulation, composed by NanoDisplayColour.h as Android composes them, set on the CRTCs Nano lights
+// as their CTM and GAMMA_LUT properties (linux/docs/display-colour.md). Applied at the first present
+// after each splash and take-back, and at the first present after a change: the keys' observers only
+// raise a flag, and the frame hook (sDrmPlatformFrameHook) checks it, so nothing is read per frame.
+// Docked on a monitor the colour applies there too, without the DC dim (the panel is dark). After
+// each apply the parts are written to /run/thimsy/colour (Options::colourFile) for the plane hook
+// (PLANE-DISPLAY), which sets them on a game's CRTC at its first modeset: data, so the MIT hook takes
+// nothing of Nano's (I5).
+//
+// The rows show only where the CRTC Nano shows on has a CTM (Cap::DisplayColour, kColourCapKey;
+// DECISIONS.md CU-DISPLAY-2-2). Elsewhere Nano still clears what an earlier client left in the
+// CRTC's CTM and GAMMA_LUT, and applies nothing.
+
+// The rows' keys. Night Light is Android's secure night_display_*; Linux keeps it in these two
+// properties (settings.d/colour.inc). The others are kept under their own names.
+constexpr const char kNightKey[] = "persist.thimsy.night_display.activated";
+constexpr const char kNightTemperatureKey[] = "persist.thimsy.night_display.temperature";
+constexpr const char kCalRKey[] = "persist.gammaos.nano.display.cal_r";
+constexpr const char kCalGKey[] = "persist.gammaos.nano.display.cal_g";
+constexpr const char kCalBKey[] = "persist.gammaos.nano.display.cal_b";
+constexpr const char kSaturationKey[] = "persist.gammaos.nano.display.saturation";
+constexpr const char kReadingKey[] = "persist.gammaos.nano.display.reading";
+constexpr const char kDcDimmingKey[] = "persist.gammaos.dcdimmingemulation";
+// Nano's Power (Power.cpp) writes the backlight level it was asked for, "<level>/<max>" in the
+// range NanoMenu passes setBrightnessViaHal, each time it changes; "0/<max>" is off.
+constexpr const char kBacklightKey[] = "sys.thimsy.display.backlight";
+// Cap::DisplayColour's runtime key: "1" while the CRTC Nano shows on has a CTM, else "0".
+constexpr const char kColourCapKey[] = "sys.thimsy.display.colour";
+
+// The PWM floor used when device.json's panels block gives none, as a fraction of the backlight's
+// maximum. *(guess: a level under about a fifth is where PWM backlights of this class flicker at
+// their lowest duty; Phase 0 measures each panel, TODO.md DISPLAY-2)*
+constexpr double kPwmFloorGuess = 0.20;
+
+// device.json's panels.pwm_floor (a fraction, above 0 and at most 1) at `path`; -1 when the file,
+// the block or the field is missing or out of range.
+double readPwmFloor(const std::string& path);
+
+// A CRTC's colour properties (their ids; 0 when it has none) and its gamma LUT's size.
+struct CrtcProps {
+    uint32_t ctmProp = 0;
+    uint32_t gammaProp = 0;
+    uint32_t lutSize = 0;  // GAMMA_LUT_SIZE's value
+    android::nanocolour::CrtcColour colour() const {
+        android::nanocolour::CrtcColour c;
+        c.hasCtm = ctmProp != 0;
+        c.lutSize = gammaProp != 0 ? lutSize : 0;
+        return c;
+    }
+};
+
+// CRTC `crtcId`'s CTM, GAMMA_LUT and GAMMA_LUT_SIZE on `drmFd`, read through `ioctlFn`.
+CrtcProps readCrtcProps(int drmFd, uint32_t crtcId, IoctlFn ioctlFn);
+
+// Sets `plan` on CRTC `crtcId`: each part it touches as a new property blob (CTM, GAMMA_LUT) or
+// blob 0 for the identity; the blob is destroyed once set (the CRTC's state keeps it). False when
+// a call fails (what was set before it stays).
+bool writeCrtcColour(int drmFd, uint32_t crtcId, const CrtcProps& props, const android::nanocolour::Plan& plan,
+                     IoctlFn ioctlFn);
+
+// /run/thimsy/colour's text for the plane hook (linux/docs/display-colour.md): the format line, then the
+// cross-channel matrix, the per-channel gains and the DC dim, apart, so the hook splits them over its
+// CRTC's CTM and LUT as Nano does.
+std::string colourFileText(const android::nanocolour::Settings& s);
 
 }  // namespace display
 }  // namespace nanolinux

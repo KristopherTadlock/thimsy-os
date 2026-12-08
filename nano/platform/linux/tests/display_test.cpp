@@ -17,13 +17,18 @@
 // The Linux display (display/Display.h) over a recording Kms, on a scratch property store, and
 // readPanelOrientation (display/PanelOrientation.cpp) over a fake ioctl. The output (DISP-OUT): the
 // connector the session names, what Nano publishes, the dock notice's ask, findConnector over a fake
-// card's connectors and the output's mode pick.
+// card's connectors and the output's mode pick. DISPLAY-2: the refresh lock's keys and mode pick, and
+// the colour over a fake card's CRTC properties (the capability, what is set at the first present
+// and on a change, the plane hook's file, DC Dimming Emulation's floor on a scratch backlight).
 
 #include "display/Display.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 
+#include <map>
 #include <memory>
 #include <string>
 #include <utility>
@@ -52,6 +57,10 @@ struct Recorder {
     int overlayPlanes = 0;
     std::string output;       // the last useOutput
     bool outputLights = true;  // a named output lights at the splash and the take-back
+    // DISPLAY-2: the card's fd (-1: no colour calls at all), the lit CRTCs, the frame hook set.
+    int fd = -1;
+    std::vector<Kms::LitCrtc> crtcs;
+    void (*hook)() = nullptr;
 
     std::string joined() const {
         std::string s;
@@ -98,6 +107,12 @@ class FakeKms : public Kms {
         if (r_->takeBackOk) r_->active = true;
         return r_->takeBackOk;
     }
+    int fd() const override { return r_->fd; }
+    std::vector<LitCrtc> litCrtcs() const override { return r_->active ? r_->crtcs : std::vector<LitCrtc>(); }
+    void lockRefresh(uint32_t hz) override {
+        if (hz != 0) r_->calls.push_back("lock(" + std::to_string(hz) + ")");  // none: not a word
+    }
+    void setFrameHook(void (*hook)()) override { r_->hook = hook; }
 
  private:
     Recorder* r_;
@@ -110,6 +125,12 @@ class DisplayTest : public compat_test::StoreTest {
     std::unique_ptr<nanoplat::Display> make() {
         Options o;
         o.fbconRotatePath = fbcon;
+        // DISPLAY-2: nothing outside the scratch folder (the colour tests fill these in).
+        o.ioctl = ioctlFn;
+        o.backlightDir = dir_ / "backlight";
+        o.ledBacklightDir = dir_ / "leds-lcd-backlight";
+        o.colourFile = dir_ / "colour";
+        o.deviceJson = dir_ / "device.json";
         return create(std::unique_ptr<Kms>(new FakeKms(&rec)), o);
     }
     void writeFbcon(const char* text) {
@@ -120,6 +141,7 @@ class DisplayTest : public compat_test::StoreTest {
     }
     Recorder rec;
     std::string fbcon = dir_ / "fbcon-rotate";  // absent unless a test writes it
+    IoctlFn ioctlFn = nullptr;                  // the colour tests' fake card
 };
 
 TEST(LinuxDisplayRotation, Sources) {
@@ -693,6 +715,441 @@ TEST_F(FindConnectorTest, Failures) {
 TEST_F(PanelOrientationTest, NotAnEnum) {
     drm.props.push_back({7, "panel orientation", DRM_MODE_PROP_RANGE, 3, {}});
     EXPECT_EQ(readPanelOrientation(9, 42, fakeIoctl), std::string());
+}
+
+
+// --- The refresh lock (DISPLAY-2, S-25b) -----------------------------------------------------------
+
+TEST(LinuxDisplayRefreshLock, TheKeys) {
+    EXPECT_EQ(lockedRefreshHz("1", "60"), 60u);
+    EXPECT_EQ(lockedRefreshHz("true", "120"), 120u);
+    EXPECT_EQ(lockedRefreshHz("0", "60"), 0u);   // not locked
+    EXPECT_EQ(lockedRefreshHz("", "60"), 0u);
+    EXPECT_EQ(lockedRefreshHz("1", "0"), 0u);    // Automatic: the panel's own mode
+    EXPECT_EQ(lockedRefreshHz("1", ""), 0u);
+    EXPECT_EQ(lockedRefreshHz("1", "60Hz"), 0u);
+    EXPECT_EQ(lockedRefreshHz("1", "-60"), 0u);
+}
+
+TEST(LinuxDisplayRefreshLock, ModePick) {
+    auto mode = [](uint32_t w, uint32_t h, uint32_t hz, bool preferred = false, bool interlaced = false) {
+        OutputMode m;
+        m.width = w;
+        m.height = h;
+        m.refreshHz = hz;
+        m.preferred = preferred;
+        m.interlaced = interlaced;
+        return m;
+    };
+    // A panel listing 60 Hz (preferred) and 50 Hz at its size.
+    const std::vector<OutputMode> panel = {mode(640, 480, 60, true), mode(640, 480, 50)};
+    EXPECT_EQ(pickLockedMode(panel, 640, 480, 50), 1);
+    EXPECT_EQ(pickLockedMode(panel, 640, 480, 60), 0);
+    EXPECT_EQ(pickLockedMode(panel, 640, 480, 90), -1);  // not listed: the mode stays
+    EXPECT_EQ(pickLockedMode(panel, 640, 480, 0), -1);
+    EXPECT_EQ(pickLockedMode(panel, 480, 640, 60), -1);  // never another size
+    // A monitor: the preferred one of the matches, never an interlaced one.
+    const std::vector<OutputMode> tv = {mode(1920, 1080, 60, false, true), mode(1920, 1080, 60),
+                                        mode(1280, 720, 60), mode(1920, 1080, 60, true), mode(1920, 1080, 50)};
+    EXPECT_EQ(pickLockedMode(tv, 1920, 1080, 60), 3);
+    EXPECT_EQ(pickLockedMode(tv, 1920, 1080, 50), 4);
+    EXPECT_EQ(pickLockedMode(tv, 1280, 720, 60), 2);
+}
+
+TEST_F(DisplayTest, TheLockGoesToEverySplash) {
+    property_set("persist.gammaos.refresh.lock", "1");
+    property_set("persist.gammaos.refresh.rate", "50");
+    rec.orientation = "Normal";
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    EXPECT_EQ(rec.joined(), "lock(50) splash(-1) orientation rot=0");
+    ASSERT_TRUE(d->releaseForChild());
+    property_set("persist.gammaos.refresh.lock", "0");  // turned off while the game ran
+    rec.calls.clear();
+    ASSERT_TRUE(d->reacquire());
+    EXPECT_EQ(rec.joined(), "takeBack rot=0");  // no lock for the take-back
+}
+
+// --- The colour over a fake card (DISPLAY-2) -------------------------------------------------------
+
+struct FakeCrtcProp {
+    uint32_t id;
+    const char* name;
+    uint32_t flags;
+    uint64_t value;
+};
+
+struct FakeColourCard {
+    std::map<uint32_t, std::vector<FakeCrtcProp>> crtcs;  // CRTC id -> its properties
+    uint32_t nextBlob = 500;
+    std::map<uint32_t, std::vector<uint8_t>> blobs;       // the blobs alive
+    std::map<uint32_t, uint64_t> values;                  // property id -> what was set
+    std::map<uint32_t, std::vector<uint8_t>> setData;     // property id -> the data of the blob set
+    std::vector<std::string> sets;                        // "<crtc>:<prop>=<blob or 0>" in order
+    int destroyed = 0;
+    bool refuseSet = false;
+};
+FakeColourCard* gColour = nullptr;
+
+int fakeColourIoctl(int fd, unsigned long request, void* arg) {
+    if (fd != 9 || gColour == nullptr) return -1;
+    if (request == DRM_IOCTL_MODE_OBJ_GETPROPERTIES) {
+        auto* op = static_cast<drm_mode_obj_get_properties*>(arg);
+        auto it = gColour->crtcs.find(op->obj_id);
+        if (it == gColour->crtcs.end() || op->obj_type != DRM_MODE_OBJECT_CRTC) return -1;
+        const uint32_t n = (uint32_t)it->second.size();
+        if (op->count_props >= n && op->props_ptr && op->prop_values_ptr) {
+            auto* ids = reinterpret_cast<uint32_t*>((uintptr_t)op->props_ptr);
+            auto* vals = reinterpret_cast<uint64_t*>((uintptr_t)op->prop_values_ptr);
+            for (uint32_t i = 0; i < n; i++) {
+                ids[i] = it->second[i].id;
+                vals[i] = it->second[i].value;
+            }
+        }
+        op->count_props = n;
+        return 0;
+    }
+    if (request == DRM_IOCTL_MODE_GETPROPERTY) {
+        auto* gp = static_cast<drm_mode_get_property*>(arg);
+        for (const auto& c : gColour->crtcs) {
+            for (const FakeCrtcProp& p : c.second) {
+                if (p.id != gp->prop_id) continue;
+                snprintf(gp->name, sizeof(gp->name), "%s", p.name);
+                gp->flags = p.flags;
+                return 0;
+            }
+        }
+        return -1;
+    }
+    if (request == DRM_IOCTL_MODE_CREATEPROPBLOB) {
+        auto* cb = static_cast<drm_mode_create_blob*>(arg);
+        const uint8_t* data = reinterpret_cast<const uint8_t*>((uintptr_t)cb->data);
+        cb->blob_id = gColour->nextBlob++;
+        gColour->blobs[cb->blob_id] = std::vector<uint8_t>(data, data + cb->length);
+        return 0;
+    }
+    if (request == DRM_IOCTL_MODE_DESTROYPROPBLOB) {
+        auto* db = static_cast<drm_mode_destroy_blob*>(arg);
+        if (gColour->blobs.erase(db->blob_id) == 0) return -1;
+        gColour->destroyed++;
+        return 0;
+    }
+    if (request == DRM_IOCTL_MODE_OBJ_SETPROPERTY) {
+        auto* sp = static_cast<drm_mode_obj_set_property*>(arg);
+        if (gColour->refuseSet || sp->obj_type != DRM_MODE_OBJECT_CRTC) return -1;
+        if (sp->value != 0) {
+            auto b = gColour->blobs.find((uint32_t)sp->value);
+            if (b == gColour->blobs.end()) return -1;  // the kernel refuses an unknown blob
+            gColour->setData[sp->prop_id] = b->second;
+        } else {
+            gColour->setData.erase(sp->prop_id);
+        }
+        gColour->values[sp->prop_id] = sp->value;
+        gColour->sets.push_back(std::to_string(sp->obj_id) + ":" + std::to_string(sp->prop_id) + "=" +
+                                (sp->value ? "blob" : "0"));
+        return 0;
+    }
+    return -1;
+}
+
+// CRTC 31: a CTM (101), a GAMMA_LUT (102) of 256 entries (103). CRTC 32: a gamma LUT alone (202,
+// 1024 entries). CRTC 33: neither.
+void addCrtcs(FakeColourCard* card) {
+    card->crtcs[31] = {{100, "ACTIVE", DRM_MODE_PROP_RANGE, 1},
+                       {101, "CTM", DRM_MODE_PROP_BLOB, 0},
+                       {102, "GAMMA_LUT", DRM_MODE_PROP_BLOB, 0},
+                       {103, "GAMMA_LUT_SIZE", DRM_MODE_PROP_RANGE | DRM_MODE_PROP_IMMUTABLE, 256}};
+    card->crtcs[32] = {{202, "GAMMA_LUT", DRM_MODE_PROP_BLOB, 0},
+                       {203, "GAMMA_LUT_SIZE", DRM_MODE_PROP_RANGE | DRM_MODE_PROP_IMMUTABLE, 1024}};
+    card->crtcs[33] = {{300, "ACTIVE", DRM_MODE_PROP_RANGE, 1}};
+}
+
+// The nine S31.32 values of a CTM blob.
+std::vector<double> ctmValues(const std::vector<uint8_t>& blob) {
+    std::vector<double> out;
+    if (blob.size() != sizeof(drm_color_ctm)) return out;
+    drm_color_ctm ctm;
+    memcpy(&ctm, blob.data(), sizeof(ctm));
+    for (int i = 0; i < 9; i++) out.push_back(android::nanocolour::fromS3132(ctm.matrix[i]));
+    return out;
+}
+
+std::vector<drm_color_lut> lutEntries(const std::vector<uint8_t>& blob) {
+    std::vector<drm_color_lut> out(blob.size() / sizeof(drm_color_lut));
+    if (!out.empty()) memcpy(out.data(), blob.data(), out.size() * sizeof(drm_color_lut));
+    return out;
+}
+
+TEST(LinuxDisplayColour, ReadsTheCrtcsProperties) {
+    FakeColourCard card;
+    addCrtcs(&card);
+    gColour = &card;
+    CrtcProps p = readCrtcProps(9, 31, fakeColourIoctl);
+    EXPECT_EQ(p.ctmProp, 101u);
+    EXPECT_EQ(p.gammaProp, 102u);
+    EXPECT_EQ(p.lutSize, 256u);
+    EXPECT_TRUE(p.colour().hasCtm);
+    EXPECT_EQ(p.colour().lutSize, 256u);
+    p = readCrtcProps(9, 32, fakeColourIoctl);
+    EXPECT_EQ(p.ctmProp, 0u);
+    EXPECT_EQ(p.gammaProp, 202u);
+    EXPECT_EQ(p.lutSize, 1024u);
+    p = readCrtcProps(9, 33, fakeColourIoctl);
+    EXPECT_EQ(p.ctmProp, 0u);
+    EXPECT_EQ(p.gammaProp, 0u);
+    // Failures read as nothing.
+    EXPECT_EQ(readCrtcProps(-1, 31, fakeColourIoctl).ctmProp, 0u);
+    EXPECT_EQ(readCrtcProps(9, 0, fakeColourIoctl).ctmProp, 0u);
+    EXPECT_EQ(readCrtcProps(9, 31, nullptr).ctmProp, 0u);
+    EXPECT_EQ(readCrtcProps(9, 99, fakeColourIoctl).ctmProp, 0u);
+    // A gamma LUT of one entry is no ramp.
+    card.crtcs[32][1].value = 1;
+    EXPECT_EQ(readCrtcProps(9, 32, fakeColourIoctl).gammaProp, 0u);
+    gColour = nullptr;
+}
+
+TEST(LinuxDisplayColour, WritesBlobsAndClears) {
+    using namespace android::nanocolour;
+    FakeColourCard card;
+    addCrtcs(&card);
+    gColour = &card;
+    const CrtcProps p = readCrtcProps(9, 31, fakeColourIoctl);
+    Settings s;
+    s.nightLight = true;
+    s.saturation = 50;
+    ASSERT_TRUE(writeCrtcColour(9, 31, p, planFor(s, p.colour()), fakeColourIoctl));
+    EXPECT_EQ(card.sets, (std::vector<std::string>{"31:101=blob", "31:102=blob"}));
+    EXPECT_EQ(card.destroyed, 2);      // each blob let go once set
+    EXPECT_TRUE(card.blobs.empty());
+    const std::vector<double> ctm = ctmValues(card.setData[101]);
+    ASSERT_EQ(ctm.size(), 9u);
+    EXPECT_NEAR(ctm[0], 0.6155, 1e-6);  // the saturation alone: the gains are in the LUT
+    EXPECT_NEAR(ctm[1], 0.3575, 1e-6);
+    EXPECT_NEAR(ctm[8], 0.536, 1e-6);
+    const std::vector<drm_color_lut> lut = lutEntries(card.setData[102]);
+    ASSERT_EQ(lut.size(), 256u);
+    EXPECT_EQ(lut[255].red, 65535);
+    EXPECT_EQ(lut[255].green, (uint16_t)lround(0.748795235 * 65535));
+    EXPECT_EQ(lut[0].blue, 0);
+    // Back to the defaults: both cleared (blob 0), no new blob.
+    card.sets.clear();
+    ASSERT_TRUE(writeCrtcColour(9, 31, p, planFor(Settings(), p.colour()), fakeColourIoctl));
+    EXPECT_EQ(card.sets, (std::vector<std::string>{"31:101=0", "31:102=0"}));
+    EXPECT_EQ(card.nextBlob, 502u);
+    // A refusal is reported.
+    card.refuseSet = true;
+    EXPECT_FALSE(writeCrtcColour(9, 31, p, planFor(s, p.colour()), fakeColourIoctl));
+    EXPECT_TRUE(card.blobs.empty());  // the blobs made are still let go
+    gColour = nullptr;
+}
+
+TEST(LinuxDisplayColour, TheFileForThePlaneHook) {
+    android::nanocolour::Settings s;
+    EXPECT_EQ(colourFileText(s),
+              "thimsy-colour 1\n"
+              "matrix 1.000000000 0.000000000 0.000000000 0.000000000 1.000000000 0.000000000 0.000000000 "
+              "0.000000000 1.000000000\n"
+              "gains 1.000000000 1.000000000 1.000000000\n"
+              "dim 1.000000000\n");
+    s.nightLight = true;
+    s.calR = 50;
+    s.dim = 0.5;
+    const std::string text = colourFileText(s);
+    // The dim apart from the gains, so the hook can follow a later dim of its own.
+    EXPECT_NE(text.find("\ngains 0.500000000 0.748795235 0.509417025\n"), std::string::npos) << text;
+    EXPECT_NE(text.find("\ndim 0.500000000\n"), std::string::npos) << text;
+}
+
+TEST(LinuxDisplayColour, PwmFloorFromDeviceJson) {
+    compat_test::ScratchDir dir;
+    const std::string path = dir / "device.json";
+    EXPECT_EQ(readPwmFloor(path), -1);  // no file
+    auto write = [&](const char* text) {
+        FILE* f = fopen(path.c_str(), "w");
+        ASSERT_TRUE(f != nullptr);
+        fputs(text, f);
+        fclose(f);
+    };
+    write("{\"panels\": {\"count\": 1, \"pwm_floor\": 0.3}}");
+    EXPECT_DOUBLE_EQ(readPwmFloor(path), 0.3);
+    write("{\"panels\": {\"count\": 1}}");
+    EXPECT_EQ(readPwmFloor(path), -1);
+    write("{\"panels\": {\"pwm_floor\": 1.5}}");
+    EXPECT_EQ(readPwmFloor(path), -1);
+    write("{\"panels\": {\"pwm_floor\": 0}}");
+    EXPECT_EQ(readPwmFloor(path), -1);
+    write("not json");
+    EXPECT_EQ(readPwmFloor(path), -1);
+}
+
+class ColourDisplayTest : public DisplayTest {
+ protected:
+    void SetUp() override {
+        DisplayTest::SetUp();
+        addCrtcs(&card);
+        gColour = &card;
+        ioctlFn = fakeColourIoctl;
+        rec.fd = 9;
+        rec.orientation = "Normal";
+        rec.crtcs = {{31, true}};
+    }
+    void TearDown() override { gColour = nullptr; }
+    // A backlight node with `max`, showing `now`.
+    void backlight(int max, int now) {
+        const std::string node = dir_ / "backlight";
+        mkdir(node.c_str(), 0755);
+        mkdir((node + "/panel").c_str(), 0755);
+        put(node + "/panel/max_brightness", std::to_string(max) + "\n");
+        put(node + "/panel/brightness", std::to_string(now) + "\n");
+    }
+    std::string brightness() { return trim(compat_test::readFile(dir_ / "backlight/panel/brightness")); }
+    static std::string trim(std::string s) {
+        while (!s.empty() && (s.back() == '\n' || s.back() == ' ')) s.pop_back();
+        return s;
+    }
+    void put(const std::string& path, const std::string& text) {
+        FILE* f = fopen(path.c_str(), "w");
+        ASSERT_TRUE(f != nullptr) << path;
+        fputs(text.c_str(), f);
+        fclose(f);
+    }
+    // One present: the frame hook, as drmFlipRingSlot calls it.
+    void present() {
+        ASSERT_TRUE(rec.hook != nullptr);
+        rec.hook();
+    }
+    FakeColourCard card;
+};
+
+TEST_F(ColourDisplayTest, TheCapabilityFollowsTheCrtc) {
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    EXPECT_EQ(propOr("sys.thimsy.display.colour"), "1");  // CRTC 31 has a CTM
+    EXPECT_TRUE(rec.hook != nullptr);
+    d.reset();
+    EXPECT_TRUE(rec.hook == nullptr);  // the hook goes with the display
+    rec.crtcs = {{32, true}};          // a gamma LUT alone
+    d = make();
+    d->startScanout(-1, false, nullptr);
+    EXPECT_EQ(propOr("sys.thimsy.display.colour"), "0");
+}
+
+TEST_F(ColourDisplayTest, AppliedAtTheFirstPresentAndOnChange) {
+    property_set("persist.gammaos.nano.display.saturation", "50");
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    EXPECT_TRUE(card.sets.empty());  // nothing before a present
+    present();
+    EXPECT_EQ(card.sets, (std::vector<std::string>{"31:101=blob", "31:102=0"}));
+    EXPECT_NEAR(ctmValues(card.setData[101]).at(0), 0.6155, 1e-6);
+    // A present with nothing changed sets nothing.
+    card.sets.clear();
+    present();
+    EXPECT_TRUE(card.sets.empty());
+    // Night Light on: only the LUT changes (the CTM keeps the saturation).
+    property_set("persist.thimsy.night_display.activated", "1");
+    present();
+    EXPECT_EQ(card.sets, (std::vector<std::string>{"31:102=blob"}));
+    const std::vector<drm_color_lut> lut = lutEntries(card.setData[102]);
+    ASSERT_EQ(lut.size(), 256u);
+    EXPECT_EQ(lut[255].blue, (uint16_t)lround(0.509417025 * 65535));
+    // The file for the plane hook.
+    const std::string file = compat_test::readFile(dir_ / "colour");
+    EXPECT_EQ(file.rfind("thimsy-colour 1\nmatrix 0.615500000 ", 0), 0u) << file;
+    EXPECT_NE(file.find("\ngains 1.000000000 0.748795235 0.509417025\n"), std::string::npos) << file;
+    // Back to the defaults: both cleared.
+    card.sets.clear();
+    property_set("persist.thimsy.night_display.activated", "0");
+    property_set("persist.gammaos.nano.display.saturation", "100");
+    present();
+    EXPECT_EQ(card.sets, (std::vector<std::string>{"31:101=0", "31:102=0"}));
+}
+
+// Where the CRTC has no CTM the rows are hidden, so stored values are not applied; what an earlier
+// client left in its gamma LUT is cleared.
+TEST_F(ColourDisplayTest, NoCtmClearsAndAppliesNothing) {
+    rec.crtcs = {{32, true}};
+    property_set("persist.thimsy.night_display.activated", "1");
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    present();
+    EXPECT_EQ(card.sets, (std::vector<std::string>{"32:202=0"}));
+}
+
+TEST_F(ColourDisplayTest, NothingWhileReleased) {
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    present();
+    card.sets.clear();
+    ASSERT_TRUE(d->releaseForChild());
+    property_set("persist.gammaos.nano.display.reading", "1");
+    present();  // the child's: never touched
+    EXPECT_TRUE(card.sets.empty());
+    ASSERT_TRUE(d->reacquire());
+    present();  // after the take-back everything is set again, the change included
+    EXPECT_EQ(card.sets, (std::vector<std::string>{"31:101=blob", "31:102=0"}));
+    EXPECT_NEAR(ctmValues(card.setData[101]).at(0), 0.2126, 1e-6);
+}
+
+TEST_F(ColourDisplayTest, DcDimmingHoldsTheFloor) {
+    backlight(1000, 100);  // NanoMenu set 10 % before the first present
+    put(dir_ / "device.json", "{\"panels\": {\"count\": 1, \"pwm_floor\": 0.25}}");
+    property_set("persist.gammaos.dcdimmingemulation", "1");
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    present();
+    EXPECT_EQ(brightness(), "250");  // held at the floor
+    // ... and the rest of the dimming in the LUT: (0.1 / 0.25)^(1 / 2.2) on every channel.
+    std::vector<drm_color_lut> lut = lutEntries(card.setData[102]);
+    ASSERT_EQ(lut.size(), 256u);
+    EXPECT_EQ(lut[255].red, (uint16_t)lround(0.659353290 * 65535));
+    EXPECT_NE(compat_test::readFile(dir_ / "colour").find("\ndim 0.659353291\n"), std::string::npos);
+    // The brightness goes above the floor: NanoBacklight.h writes it, Power publishes it.
+    put(dir_ / "backlight/panel/brightness", "502\n");
+    property_set("sys.thimsy.display.backlight", "128/255");
+    present();
+    EXPECT_EQ(brightness(), "502");  // the level asked for (128 / 255 of 1000)
+    EXPECT_EQ(card.values[102], 0u);  // no dim
+    // Down again below the floor.
+    put(dir_ / "backlight/panel/brightness", "39\n");
+    property_set("sys.thimsy.display.backlight", "10/255");
+    present();
+    EXPECT_EQ(brightness(), "250");
+    lut = lutEntries(card.setData[102]);
+    ASSERT_EQ(lut.size(), 256u);
+    EXPECT_EQ(lut[255].green, (uint16_t)lround(pow((10.0 / 255.0) / 0.25, 1.0 / 2.2) * 65535));
+    // DC dimming off: the level asked for, no dim.
+    property_set("persist.gammaos.dcdimmingemulation", "0");
+    present();
+    EXPECT_EQ(brightness(), "39");
+    EXPECT_EQ(card.values[102], 0u);
+}
+
+TEST_F(ColourDisplayTest, DcDimmingWithoutAFloorUsesTheGuess) {
+    backlight(255, 10);
+    property_set("persist.gammaos.dcdimmingemulation", "1");
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    present();
+    EXPECT_EQ(brightness(), std::to_string((int)(kPwmFloorGuess * 255 + 0.5)));
+}
+
+// Docked on a monitor, the colour shows there but the panel's backlight is not touched.
+TEST_F(ColourDisplayTest, DockedNoDcDim) {
+    backlight(1000, 100);
+    put(dir_ / "device.json", "{\"panels\": {\"pwm_floor\": 0.25}}");
+    property_set("persist.gammaos.dcdimmingemulation", "1");
+    property_set("sys.thimsy.display.output", "HDMI-A-1");
+    property_set("persist.thimsy.night_display.activated", "1");
+    rec.crtcs = {{31, false}};
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    present();
+    EXPECT_EQ(brightness(), "100");
+    const std::vector<drm_color_lut> lut = lutEntries(card.setData[102]);
+    ASSERT_EQ(lut.size(), 256u);
+    EXPECT_EQ(lut[255].red, 65535);  // Night Light's red is untouched, and no dim
+    EXPECT_NE(compat_test::readFile(dir_ / "colour").find("\ndim 1.000000000\n"), std::string::npos);
 }
 
 }  // namespace
