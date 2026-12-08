@@ -1,10 +1,12 @@
 /* SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Thimsy OS contributors
  *
- * The interposers (docs/linux/overlay.md 2A.2; global-shaders.md 3.1, 3.3). With the global shader
- * off, each is the pass-through overlay.md describes: a call, a flag check, the real function.
- * The menu plane's work (paths (a) to (d), the pause gate) is phase O2's and is not here yet; this
- * file is the shader's part of the hook.
+ * The interposers (docs/linux/overlay.md 2A.2, 2A.4, 2A.5; global-shaders.md 3.1, 3.3). With the
+ * global shader off and the menu hidden, each is the pass-through overlay.md describes: a call, a
+ * few flag checks (the shader, the gate, the menu's live flag), the real function. While the menu
+ * is up, the flips hand it to shell/menu_kms.c (paths (a), (b), (d)) and the swap to
+ * shell/menu_quad.c (path (c)); while the pause gate holds, the game's render thread waits at the
+ * top of its next swap or flip.
  */
 #define _GNU_SOURCE
 
@@ -30,6 +32,8 @@ static void forget_fb(uint32_t fb_id) {
     pthread_mutex_lock(&tp_g.lock);
     if (tp_fbtable_remove(&tp_g.fbs, fb_id, &removed)) tp_shade_drop_import_locked(&removed);
     if (tp_g.last_game_fb == fb_id) tp_g.last_game_fb = 0;
+    /* Path (d) puts back, and `frozen` hands Nano, last_shown_fb first: never a removed one. */
+    if (tp_g.last_shown_fb == fb_id) tp_g.last_shown_fb = 0;
     pthread_mutex_unlock(&tp_g.lock);
 }
 
@@ -159,6 +163,8 @@ TP_EXPORT void gbm_device_destroy(struct gbm_device* gbm) {
         pthread_mutex_lock(&tp_g.lock);
         for (i = 0; i < TP_GBM_MAX; i++) {
             if (tp_g.gbms[i].gbm != gbm) continue;
+            /* The menu's buffers are on the game's fd, which may close next: freed first too. */
+            tp_menu_teardown_locked("the game destroyed its GBM device");
             tp_shade_teardown_locked("the game destroyed its GBM device");
             forget_prop_caches(); /* the next device's ids may differ */
             tp_g.gbms[i].gbm = NULL;
@@ -180,6 +186,7 @@ TP_EXPORT EGLBoolean eglTerminate(EGLDisplay dpy) {
     if (dpy != EGL_NO_DISPLAY && !tp_g.forked) {
         pthread_mutex_lock(&tp_g.lock);
         if (dpy == tp_g.dpy) {
+            tp_menu_quad_forget_locked(); /* path (c)'s imports live on this display */
             tp_shade_teardown_locked("the game terminated its EGL display");
             tp_g.dpy = EGL_NO_DISPLAY;
         }
@@ -205,25 +212,41 @@ TP_EXPORT int drmModePageFlip(int fd, uint32_t crtc_id, uint32_t fb_id, uint32_t
     if (tp_real.drmModePageFlip == NULL) return -ENOSYS;
     if (tp_g.forked) return tp_real.drmModePageFlip(fd, crtc_id, fb_id, flags, user_data);
     tp_hook_start();
+    tp_menu_gate_wait(); /* the pause gate, for a game the hook reaches only at its flip (2A.5) */
     pthread_mutex_lock(&tp_g.lock);
     tp_g.drm_fd = fd;
     tp_g.crtc_id = crtc_id;
     tp_g.last_game_fb = fb_id;
+    if (!tp_g.attached) tp_menu_attach_locked();
     out_fb = shade_for(fd, fb_id);
+    if (tp_menu_live()) {
+        int handled = 0;
+        if (out_fb != 0) tp_menu_quad_ring_locked(out_fb); /* path (c) under S1: unshaded menu */
+        tp_menu_page_flip_locked(fd, crtc_id, out_fb ? out_fb : fb_id, flags, user_data, &handled);
+        if (handled) { /* turned into an atomic commit carrying the menu (2A.4 a) */
+            tp_g.last_shown_fb = out_fb ? out_fb : fb_id;
+            tp_shade_note_flip(&tp_g.shade, tp_now_ns(), out_fb != 0);
+            pthread_mutex_unlock(&tp_g.lock);
+            return 0;
+        }
+        flags = tp_menu_flip_flags(flags); /* no ASYNC while the menu is up */
+    }
     if (out_fb != 0) {
         r = tp_real.drmModePageFlip(fd, crtc_id, out_fb, flags, user_data);
         if (r != 0) {
             /* The game's own call, unchanged: it never sees an error it would not have got. */
-            const int r2 = tp_real.drmModePageFlip(fd, crtc_id, fb_id, flags, user_data);
-            if (r2 == 0) tp_shade_demote(&tp_g.shade, TP_PATH_S2, "the shaded page flip was refused");
-            tp_shade_note_flip(&tp_g.shade, tp_now_ns(), 0);
-            pthread_mutex_unlock(&tp_g.lock);
-            return r2;
+            r = tp_real.drmModePageFlip(fd, crtc_id, fb_id, flags, user_data);
+            if (r == 0) tp_shade_demote(&tp_g.shade, TP_PATH_S2, "the shaded page flip was refused");
+            out_fb = 0;
         }
     } else {
         r = tp_real.drmModePageFlip(fd, crtc_id, fb_id, flags, user_data);
     }
-    if (r == 0) tp_shade_note_flip(&tp_g.shade, tp_now_ns(), out_fb != 0);
+    if (r == 0) {
+        tp_shade_note_flip(&tp_g.shade, tp_now_ns(), out_fb != 0);
+        tp_g.last_shown_fb = out_fb ? out_fb : fb_id;
+    }
+    if (tp_menu_live()) tp_menu_game_commit_locked(r == 0);
     pthread_mutex_unlock(&tp_g.lock);
     return r;
 }
@@ -231,39 +254,60 @@ TP_EXPORT int drmModePageFlip(int fd, uint32_t crtc_id, uint32_t fb_id, uint32_t
 TP_EXPORT int drmModeSetCrtc(int fd, uint32_t crtc_id, uint32_t buffer_id, uint32_t x, uint32_t y,
                              uint32_t* connectors, int count, drmModeModeInfoPtr mode) {
     uint32_t out_fb = 0;
-    int r;
+    int r, live, modeset;
     tp_real_resolve();
     if (tp_real.drmModeSetCrtc == NULL) return -ENOSYS;
     if (tp_g.forked) return tp_real.drmModeSetCrtc(fd, crtc_id, buffer_id, x, y, connectors, count, mode);
     tp_hook_start();
+    if (buffer_id != 0) tp_menu_gate_wait(); /* a game that shows its frames by set-CRTC */
     pthread_mutex_lock(&tp_g.lock);
     tp_g.drm_fd = fd;
     tp_g.crtc_id = crtc_id;
+    /* A new mode while the menu is up: the plane goes down first, and up again at the new size
+     * (2A.4 a). The same mode repeated changes nothing for the menu plane. Compared only while the
+     * menu is up, so a game that shows its frames by set-CRTC pays nothing more while it is hidden
+     * (Z6); a mode changed while it was hidden is found at the next summon (summon_prepare). */
+    live = tp_menu_live();
+    modeset = live && buffer_id != 0 && mode != NULL &&
+              (!tp_g.have_setcrtc || memcmp(mode, &tp_g.setcrtc_mode, sizeof(*mode)) != 0);
+    if (modeset) tp_menu_before_modeset_locked();
     if (buffer_id != 0 && mode != NULL && connectors != NULL && count > 0 && count <= 8) {
-        /* Kept for a re-shade while the game is not flipping (shade_pass.c). */
+        /* Kept for a re-shade while the game is not flipping (shade_pass.c), and for path (d)
+         * without the atomic cap. */
         memcpy(tp_g.setcrtc_conn, connectors, (size_t)count * sizeof(uint32_t));
         tp_g.setcrtc_conn_count = count;
         tp_g.setcrtc_mode = *mode;
         tp_g.have_setcrtc = 1;
-        if (mode->vrefresh > 0) tp_g.shade.frame_period_ns = 1000000000LL / mode->vrefresh;
+        if (mode->vrefresh > 0) {
+            tp_g.shade.frame_period_ns = 1000000000LL / mode->vrefresh;
+            tp_g.menu.frame_period_ns = tp_g.shade.frame_period_ns;
+        }
     }
     if (buffer_id != 0) {
         tp_g.last_game_fb = buffer_id;
+        if (!tp_g.attached) tp_menu_attach_locked();
         out_fb = shade_for(fd, buffer_id);
     }
     if (out_fb != 0) {
         r = tp_real.drmModeSetCrtc(fd, crtc_id, out_fb, x, y, connectors, count, mode);
         if (r != 0) {
-            const int r2 = tp_real.drmModeSetCrtc(fd, crtc_id, buffer_id, x, y, connectors, count, mode);
-            if (r2 == 0) tp_shade_demote(&tp_g.shade, TP_PATH_S2, "the shaded mode set was refused");
-            tp_shade_note_flip(&tp_g.shade, tp_now_ns(), 0);
-            pthread_mutex_unlock(&tp_g.lock);
-            return r2;
+            r = tp_real.drmModeSetCrtc(fd, crtc_id, buffer_id, x, y, connectors, count, mode);
+            if (r == 0) tp_shade_demote(&tp_g.shade, TP_PATH_S2, "the shaded mode set was refused");
+            out_fb = 0;
         }
     } else {
         r = tp_real.drmModeSetCrtc(fd, crtc_id, buffer_id, x, y, connectors, count, mode);
     }
-    if (r == 0 && buffer_id != 0) tp_shade_note_flip(&tp_g.shade, tp_now_ns(), out_fb != 0);
+    if (r == 0 && buffer_id != 0) {
+        tp_shade_note_flip(&tp_g.shade, tp_now_ns(), out_fb != 0);
+        tp_g.last_shown_fb = out_fb ? out_fb : buffer_id;
+    }
+    if (live) {
+        if (modeset && r == 0)
+            tp_menu_after_modeset_locked();
+        else
+            tp_menu_game_commit_locked(r == 0);
+    }
     pthread_mutex_unlock(&tp_g.lock);
     return r;
 }
@@ -392,12 +436,14 @@ TP_EXPORT void drmModeAtomicFree(drmModeAtomicReqPtr req) {
 
 TP_EXPORT int drmModeAtomicCommit(int fd, drmModeAtomicReqPtr req, uint32_t flags, void* user_data) {
     uint32_t plane = 0, fb_prop = 0, game_fb = 0, out_fb = 0;
-    int i, r;
+    int i, r, live;
+    const int modeset = (flags & DRM_MODE_ATOMIC_ALLOW_MODESET) != 0;
     tp_real_resolve();
     if (tp_real.drmModeAtomicCommit == NULL) return -ENOSYS;
     /* A test commit is the game's question about its own buffers: answer it as asked, shade nothing. */
     if (tp_g.forked || (flags & DRM_MODE_ATOMIC_TEST_ONLY)) return tp_real.drmModeAtomicCommit(fd, req, flags, user_data);
     tp_hook_start();
+    tp_menu_gate_wait(); /* the pause gate, for an atomic game's next commit (2A.5) */
     pthread_mutex_lock(&tp_g.lock);
     tp_g.drm_fd = fd;
     for (i = 0; i < TP_REQ_MAX; i++) {
@@ -413,7 +459,24 @@ TP_EXPORT int drmModeAtomicCommit(int fd, drmModeAtomicReqPtr req, uint32_t flag
     }
     if (game_fb != 0) {
         tp_g.last_game_fb = game_fb;
+        if (!tp_g.attached) tp_menu_attach_locked();
         out_fb = shade_for(fd, game_fb);
+    }
+    live = tp_menu_live();
+    if (live && modeset) tp_menu_before_modeset_locked();
+    if (live && !modeset) {
+        int handled = 0;
+        if (out_fb != 0) tp_menu_quad_ring_locked(out_fb); /* path (c) under S1: unshaded menu */
+        tp_menu_atomic_locked(fd, req, flags, user_data, plane, fb_prop, out_fb, &handled);
+        if (handled) { /* the menu plane's properties added to the game's own commit (2A.4 a) */
+            tp_g.mk.game_atomic = 1;
+            if (game_fb != 0) {
+                tp_g.last_shown_fb = out_fb ? out_fb : game_fb;
+                tp_shade_note_flip(&tp_g.shade, tp_now_ns(), out_fb != 0);
+            }
+            pthread_mutex_unlock(&tp_g.lock);
+            return 0;
+        }
     }
     if (out_fb != 0) {
         /* libdrm sorts a request's items by object and property, and of two values set for the
@@ -428,16 +491,26 @@ TP_EXPORT int drmModeAtomicCommit(int fd, drmModeAtomicReqPtr req, uint32_t flag
             tp_real.drmModeAtomicFree(dup);
         }
         if (r != 0) {
-            const int r2 = tp_real.drmModeAtomicCommit(fd, req, flags, user_data);
-            if (r2 == 0) tp_shade_demote(&tp_g.shade, TP_PATH_S2, "the shaded atomic commit was refused");
-            tp_shade_note_flip(&tp_g.shade, tp_now_ns(), 0);
-            pthread_mutex_unlock(&tp_g.lock);
-            return r2;
+            r = tp_real.drmModeAtomicCommit(fd, req, flags, user_data);
+            if (r == 0) tp_shade_demote(&tp_g.shade, TP_PATH_S2, "the shaded atomic commit was refused");
+            out_fb = 0;
         }
     } else {
         r = tp_real.drmModeAtomicCommit(fd, req, flags, user_data);
     }
-    if (r == 0 && game_fb != 0) tp_shade_note_flip(&tp_g.shade, tp_now_ns(), out_fb != 0);
+    if (r == 0) {
+        tp_g.mk.game_atomic = 1; /* the atomic cap is the game's own */
+        if (game_fb != 0) {
+            tp_shade_note_flip(&tp_g.shade, tp_now_ns(), out_fb != 0);
+            tp_g.last_shown_fb = out_fb ? out_fb : game_fb;
+        }
+    }
+    if (tp_menu_live()) {
+        if (modeset && r == 0)
+            tp_menu_after_modeset_locked();
+        else
+            tp_menu_game_commit_locked(r == 0);
+    }
     pthread_mutex_unlock(&tp_g.lock);
     return r;
 }
@@ -449,6 +522,7 @@ TP_EXPORT EGLBoolean eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
     if (tp_real.eglSwapBuffers == NULL) return EGL_FALSE;
     if (!tp_g.forked) {
         tp_hook_start();
+        tp_menu_gate_wait(); /* the pause gate: the render thread waits before its real swap (2A.5) */
         pthread_mutex_lock(&tp_g.lock);
         if (tp_g.dpy == EGL_NO_DISPLAY) tp_g.dpy = dpy; /* the game's display: the hook's context's (3.1 step 2) */
         if ((tp_shade_on_fast() || tp_g.s2_chain) && tp_shade_refresh_locked() &&
@@ -456,6 +530,10 @@ TP_EXPORT EGLBoolean eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
             tp_shade_s2_locked(dpy, surface);
         else if (tp_g.s2_chain && tp_shade_should_free_s2(&tp_g.shade, tp_now_ns(), tp_shade_on_fast()))
             tp_shade_s2_free_locked(); /* only here: it lives in the game's context */
+        /* Path (c): the menu over the game's last pass, after S2's shader, so it stays unshaded;
+         * left to the flip when S1 shades there. */
+        if (tp_menu_live() && tp_g.menu.path == TP_MP_C && !tp_menu_quad_leaves_to_flip())
+            tp_menu_quad_swap_locked(dpy, surface);
         pthread_mutex_unlock(&tp_g.lock);
     }
     return tp_real.eglSwapBuffers(dpy, surface);

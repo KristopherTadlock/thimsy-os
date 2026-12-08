@@ -1,0 +1,90 @@
+/* SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Thimsy OS contributors
+ *
+ * The fake libdrm, GBM, EGL and GLES that libthimsy-plane's shell tests link instead of the real
+ * ones (tests/shell_test.c; `make check-shell`). They are one shared library loaded after the hook,
+ * so the hook's RTLD_NEXT lookups find them exactly as they find the real libraries in a game.
+ *
+ * The fake KMS device has CRTCs and planes the test describes, keeps each plane's state, answers
+ * the property and IN_FORMATS queries the hook makes, honours the client caps (the atomic
+ * properties are listed only after DRM_CLIENT_CAP_ATOMIC; primary and cursor planes only after the
+ * universal-planes cap; the atomic cap refused to a thread whose name starts with X, as the kernel
+ * does), and logs every call that changes something, one line each, in order, from every thread.
+ * The fake GBM and EGL record misuse: a buffer object left alive when its device is destroyed, or
+ * used after; an EGL context or image of a display used after eglTerminate. GLES calls succeed and
+ * do nothing. Each test runs in its own process, so the state is process-wide.
+ */
+#ifndef THIMSY_PLANE_FAKE_H
+#define THIMSY_PLANE_FAKE_H
+
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* ---- KMS -------------------------------------------------------------------------------------- */
+
+typedef struct {
+    uint32_t id;
+    int type;                /* 0 overlay, 1 primary, 2 cursor */
+    uint32_t possible_crtcs; /* bit i: the CRTC added i-th */
+    int argb_linear;         /* IN_FORMATS: ARGB8888 with the linear modifier */
+    int argb_afbc;           /* IN_FORMATS: ARGB8888 with an AFBC modifier */
+    int xrgb_linear;         /* IN_FORMATS: XRGB8888 linear */
+    int zpos;                /* 0 no zpos property, 1 a mutable range, 2 immutable */
+    uint64_t zpos_min, zpos_max, zpos_value;
+    int alpha, blend;        /* has the "alpha" / "pixel blend mode" properties */
+    uint32_t crtc_id;        /* the plane's state at the start */
+} fk_plane;
+
+#define FK_AFBC_MOD 0x0800000000000071ull /* an AFBC modifier the fake offers */
+
+void fk_reset(const char* driver);
+void fk_add_crtc(uint32_t id, uint32_t w, uint32_t h, uint32_t vrefresh);
+void fk_add_plane(const fk_plane* p);
+/* Commits (TEST_ONLY or real) that put a framebuffer on this plane fail with EINVAL. */
+void fk_refuse_plane(uint32_t plane_id, int refuse);
+/* Sets a plane's framebuffer as if an earlier commit had (a game's start state). */
+void fk_set_plane_fb(uint32_t plane_id, uint32_t crtc_id, uint32_t fb_id);
+
+int fk_cap_atomic(void);
+int fk_cap_universal(void);
+uint32_t fk_plane_fb(uint32_t plane_id);
+uint32_t fk_plane_crtc(uint32_t plane_id);
+uint64_t fk_plane_prop(uint32_t plane_id, const char* name); /* the value an atomic commit set */
+
+/* The log since the last clear: one line per call, "op args...\n". */
+const char* fk_log(void);
+void fk_log_clear(void);
+int fk_log_count(const char* op);         /* lines starting with op and a space */
+int fk_log_index(const char* op, int from); /* the first such line at or after line from, or -1 */
+const char* fk_log_line(int i);           /* line i, or "" */
+int fk_log_lines(void);
+
+int fk_handles_open(void); /* GEM handles made (dumb, prime import, GETFB2) and not yet closed */
+int fk_fbs_live(void);     /* framebuffers added and not removed */
+
+/* ---- GBM -------------------------------------------------------------------------------------- */
+
+int fk_gbm_live_bos(void);
+
+/* ---- EGL -------------------------------------------------------------------------------------- */
+
+void* fk_egl_display(void);
+/* A GLES 3 context and a 640x480 window surface, current on the calling thread (a game's). */
+void fk_egl_make_game_current(void);
+void* fk_egl_game_surface(void);
+
+/* ---- Misuse ----------------------------------------------------------------------------------- */
+
+int fk_violations(void);
+const char* fk_violation_text(void);
+void fk_violation(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
+void fk_logf(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* THIMSY_PLANE_FAKE_H */

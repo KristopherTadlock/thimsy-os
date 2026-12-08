@@ -5,8 +5,10 @@
  *
  * Locking. hook.lock is overlay.md 2A.4's commit mutex: every interposed flip, set-CRTC and atomic
  * commit holds it while it decides and while the shader pass runs, and so does the hook's thread
- * for a re-shade. The hook's EGL context is current only while the lock is held, on the thread
- * holding it. hook.settings_lock guards only the settings the watch thread publishes.
+ * for a re-shade and for the menu's solo commits and messages. The hook's EGL context is current
+ * only while the lock is held, on the thread holding it. hook.settings_lock guards only the
+ * settings the watch thread publishes. The pause gate has its own mutex and condition (menu_kms.c):
+ * a gated game thread waits there holding no other lock.
  */
 #ifndef THIMSY_PLANE_HOOK_H
 #define THIMSY_PLANE_HOOK_H
@@ -24,6 +26,9 @@
 #include "thimsy/shade_gl.h"
 #include "thimsy/shade_grid.h"
 #include "core/fbtable.h"
+#include "core/menu.h"
+#include "core/menu_plane.h"
+#include "core/menu_proto.h"
 #include "core/shadestate.h"
 
 /* ---- The real functions (real.c) -------------------------------------------------------------- */
@@ -70,6 +75,55 @@ typedef struct {
     EGLImageKHR image;
     unsigned int renderbuffer, fbo; /* GLuint, in the hook's frame context */
 } tp_scanout;
+
+/* ---- The menu plane's shell state (menu_kms.c, menu_quad.c) -------------------------------------- */
+
+typedef struct {
+    uint32_t handle;    /* GEM handle on the game's fd: a dumb buffer, or Nano's buffer imported */
+    uint32_t fb_id;     /* the menu's framebuffer: ARGB8888 linear, or Nano's format and modifier */
+    uint32_t fb_opaque; /* XRGB8888 on the same handle, for path (d); made when first needed */
+    int dumb;           /* the hook made it: DESTROY_DUMB, else GEM_CLOSE */
+    uint32_t w, h, pitch, format;
+    uint64_t modifier;
+    uint32_t gen;       /* bumped each time the slot is made: path (c)'s textures follow it */
+    EGLImageKHR image;  /* path (c)'s import on the game's display; EGL_NO_IMAGE_KHR for none */
+} tp_menu_buf;
+
+/* A plane's property ids (0 where the plane lacks one, or before the atomic cap shows them). */
+typedef struct {
+    uint32_t fb_id, crtc_id, src_x, src_y, src_w, src_h, crtc_x, crtc_y, crtc_w, crtc_h, zpos, alpha, blend;
+} tp_plane_props;
+
+typedef struct {
+    int probed;            /* the planes read with the caps set, at the first summon */
+    int caps_atomic;       /* -1 not tried, 0 refused, 1 set (by the hook, or by an atomic game) */
+    int caps_universal;
+    int game_atomic;       /* the game's own atomic commits succeed: the cap is its own */
+    char driver[32];
+    int crtc_index;
+    uint32_t mode_w, mode_h;
+    tp_plane_pick pick;
+    uint32_t menu_plane, primary, game_plane; /* object ids; 0 for none */
+    tp_plane_props menu_props, primary_props;
+    uint32_t game_zpos_prop;
+    int primary_ok;        /* the primary takes a linear XRGB8888 frame (path d) */
+    uint64_t afbc_mods[TP_PLANE_MODS]; /* the menu plane's AFBC modifiers, for `alloc` */
+    int afbc_count;
+    int x_name;            /* the process name starts with X: the kernel refuses the atomic cap */
+    uint32_t on_plane;     /* the plane the menu was last put on, with its ids: a take-down after a re-pick */
+    tp_plane_props on_props;
+    uint64_t primary_rect[8]; /* the primary's SRC_X..CRTC_H before (d) took it over */
+    int primary_rect_saved;
+    tp_menu_buf bufs[TP_MENU_BUFS];
+    tp_alpha_form alpha;   /* the form set 0 was announced in */
+    int set0_nano;         /* set 0 is Nano's (Cluster0's AFBC), asked for with `alloc` */
+    int drop_nano_set;     /* the overlay went away: drop Nano's set once the menu is down */
+    int set0_sent;         /* set 0 (or the `alloc`) went to this connection */
+    int vblank_pending;    /* path (b): the hook's thread waits one vblank, then reports */
+    tp_menu_plan vblank_plan;
+    int64_t solo_retry_ns; /* a refused solo commit is not retried before this */
+    tp_menu_path forced;   /* THIMSY_MENU_PATH, read once */
+} tp_menu_kms;
 
 /* An FB_ID (or rotation) a game set in an atomic request, waiting for its commit. */
 typedef struct {
@@ -148,7 +202,13 @@ typedef struct {
     /* The watch thread. */
     pthread_t thread;
     int thread_started;
-    int wake_fd; /* eventfd: wakes the thread for a compile request */
+    int wake_fd; /* eventfd: wakes the thread for a compile request, an attach or a summon */
+
+    /* The menu plane (overlay.md 2A.3 to 2A.6). */
+    int attached;           /* the game showed its fd and CRTC: the thread connects to the overlay */
+    uint32_t last_shown_fb; /* what the game's last commit put on its plane (a shaded copy or its own) */
+    tp_menu menu;           /* the core's state */
+    tp_menu_kms mk;         /* the shell's */
 } tp_hook;
 
 extern tp_hook tp_g;
@@ -218,7 +278,98 @@ int tp_grid_wants_lines(void);
 
 /* ---- overlay.sock (overlay_link.c) ------------------------------------------------------------ */
 
-/* Sends line on overlay.sock if the overlay is there; drops it otherwise. Never blocks. */
+/* Sends line on overlay.sock if the overlay is there; drops it otherwise. Never blocks, never
+ * connects (the hook's thread does). The last `shader`, `grid`, `target` and `path` lines are kept
+ * and sent again after every connect. Any thread. */
 void tp_overlay_send(const char* line);
+
+/* As tp_overlay_send, with n dma-buf fds (SCM_RIGHTS); the caller keeps and closes its fds.
+ * Returns 1 when sent. */
+int tp_overlay_send_fds(const char* line, const int* fds, int n);
+
+/* THIMSY_OVERLAY_SOCK is set: this game has an overlay to connect to. */
+int tp_overlay_wanted(void);
+
+/* The socket's fd for the hook thread's poll, or -1 while not connected. */
+int tp_overlay_fd(void);
+
+/* The hook's thread: tries to connect (at most once a second); on success sends `hello` and the
+ * kept lines and calls tp_menu_on_connect_locked under tp_g.lock. Returns 1 when connected. */
+int tp_overlay_try_connect(int64_t now);
+
+/* The hook's thread, when the socket is readable or hung up: every queued message goes to
+ * tp_menu_on_message_locked (tp_g.lock taken per message); a close goes to tp_menu_on_lost_locked. */
+void tp_overlay_read(int64_t now);
+
+/* The next time tp_overlay_try_connect wants to run (1 for now), or 0 (connected, or no overlay). */
+int64_t tp_overlay_next_try(void);
+
+/* ---- The menu plane (menu_kms.c) --------------------------------------------------------------- */
+
+/* 1 while the menu needs the interposers: shown, on screen, being taken down, or gated (an atomic
+ * load). While 0 every interposer stays the pass-through of overlay.md 2A.2. */
+int tp_menu_live(void);
+
+/* At the top of the game's swap and flips, holding no lock: waits while the pause gate holds (an
+ * atomic load while it does not). Never waits on the hook's own thread or after fork. */
+void tp_menu_gate_wait(void);
+
+/* tp_g.lock held: the game's flip, mode set or commit showed its fd and CRTC. Wakes the thread. */
+void tp_menu_attach_locked(void);
+
+/* The overlay connected, went away, or sent a line (fds: its SCM_RIGHTS, taken over: closed here). */
+void tp_menu_on_connect_locked(int64_t now);
+void tp_menu_on_lost_locked(void);
+void tp_menu_on_message_locked(const tp_msg* m, int* fds, int nfds, int64_t now);
+
+/* The hook's thread, tp_g.lock held: the watchdog and the solo commits. Returns the next time it is
+ * due, 0 for none. Then, without the lock, tp_menu_thread_unlocked runs path (b)'s vblank wait. */
+int64_t tp_menu_thread_locked(int64_t now);
+void tp_menu_thread_unlocked(void);
+
+/* The interposers, tp_g.lock held, only while tp_menu_live(). The menu's commit for the game's flip
+ * or atomic commit: *handled 1 when it was committed (return value is the game's result), 0 to pass
+ * the game's own call through (then report it with tp_menu_game_commit_locked). */
+int tp_menu_page_flip_locked(int fd, uint32_t crtc_id, uint32_t fb_id, uint32_t flags, void* user_data, int* handled);
+int tp_menu_atomic_locked(int fd, drmModeAtomicReqPtr req, uint32_t flags, void* user_data, uint32_t plane,
+                          uint32_t fb_prop, uint32_t out_fb, int* handled);
+uint32_t tp_menu_flip_flags(uint32_t flags); /* DRM_MODE_PAGE_FLIP_ASYNC dropped while the menu is up */
+void tp_menu_game_commit_locked(int ok);
+void tp_menu_before_modeset_locked(void);
+void tp_menu_after_modeset_locked(void);
+
+/* The hook's thread, tp_g.lock held: a re-shade under the gate produced fb. 1 when the menu module
+ * showed it by an atomic solo commit, or (path (d), Nano's frame on the primary) made it the frozen
+ * frame; 0 to fall back on the game's mode set repeated. */
+int tp_menu_reshade_locked(uint32_t fb);
+
+/* An atomic solo commit on the primary is possible (the cap is set, the planes are known). */
+int tp_menu_can_solo_primary(void);
+
+/* The game tears its display down (tp_g.lock held, the device still valid): frees the menu's
+ * buffers and framebuffers and forgets the planes; the next flip attaches again. */
+void tp_menu_teardown_locked(const char* why);
+
+/* Sends the core's queued events as lines, and acts on the gate and the linear set. */
+void tp_menu_drain_locked(void);
+
+/* ---- Path (c) (menu_quad.c) -------------------------------------------------------------------- */
+
+/* At the game's swap, tp_g.lock held, path (c): draws the menu over framebuffer 0 in the game's
+ * GLES context, with every piece of GL state it touches put back, after any S2 shader pass. */
+void tp_menu_quad_swap_locked(EGLDisplay dpy, EGLSurface surface);
+
+/* Path (c) while S1 shades at the flip: the menu is drawn into the scanout buffer out_fb in the
+ * hook's own context after the shader's last pass, so it stays unshaded (2A.7). */
+void tp_menu_quad_ring_locked(uint32_t out_fb);
+
+/* 1 when S1 will shade this frame at the flip, so the swap leaves the quad to the flip. */
+int tp_menu_quad_leaves_to_flip(void);
+
+/* The import of menu buffer idx is stale (its slot was freed or made again). */
+void tp_menu_quad_drop_locked(int idx);
+
+/* The game's display or contexts are going: forget every import and cached GL name. */
+void tp_menu_quad_forget_locked(void);
 
 #endif /* THIMSY_PLANE_HOOK_H */
