@@ -5,7 +5,7 @@ config BR2_PACKAGE_FLYCAST
 	depends on BR2_TOOLCHAIN_GCC_AT_LEAST_9
 	depends on BR2_PACKAGE_HAS_LIBEGL
 	depends on BR2_PACKAGE_HAS_LIBGLES
-	select BR2_PACKAGE_SDL2 # sdl2-compat on SDL3 when Thimsy adds it
+	depends on BR2_PACKAGE_THIMSY_SDL2 # Thimsy's SDL2 or sdl2-compat (SDL-PATCH, I43; wave 3 merge)
 	select BR2_PACKAGE_ZLIB
 	select BR2_PACKAGE_ALSA_LIB
 	help
@@ -23,3 +23,6 @@ comment "flycast needs a toolchain w/ C++, threads, gcc >= 9"
 
 comment "flycast needs EGL and OpenGL ES"
 	depends on !BR2_PACKAGE_HAS_LIBEGL || !BR2_PACKAGE_HAS_LIBGLES
+
+comment "flycast needs thimsy-sdl2"
+	depends on !BR2_PACKAGE_THIMSY_SDL2

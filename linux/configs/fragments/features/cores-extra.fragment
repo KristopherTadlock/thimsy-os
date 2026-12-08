@@ -9,11 +9,8 @@ BR2_PACKAGE_LIBRETRO_BSNES=y
 BR2_PACKAGE_LIBRETRO_MEDNAFEN_SATURN=y
 BR2_PACKAGE_LIBRETRO_SWANSTATION=y
 BR2_PACKAGE_LIBRETRO_MEDNAFEN_PSX_HW=y
-# Flycast and Mupen64Plus run on Thimsy's SDL2 with KMSDRM and OpenGL ES, set here as
-# apps-v1.fragment sets them (their Config.in only selects SDL2, whose KMSDRM and GLES
-# options are off by default; CU-CORES-12).
-BR2_PACKAGE_SDL2=y
-BR2_PACKAGE_SDL2_KMSDRM=y
-BR2_PACKAGE_SDL2_OPENGLES=y
+# Flycast and Mupen64Plus run on Thimsy's SDL2 (KMSDRM and OpenGL ES only), which
+# features/sdl.fragment selects in every tier (SDL-PATCH); they depend on thimsy-sdl2
+# (CU-CORES-12 as revised at the wave 3 merge, CU-WAVE3-5).
 BR2_PACKAGE_FLYCAST=y
 BR2_PACKAGE_MUPEN64PLUS=y

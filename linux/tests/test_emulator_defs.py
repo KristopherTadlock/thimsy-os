@@ -447,9 +447,19 @@ class StandalonesTest(unittest.TestCase):
             self.assertRegex(frag, r"(?m)^BR2_PACKAGE_%s=y$" % sym)
             pkg = sym.lower().replace("_", "-")
             self.assertTrue((PACKAGES / pkg / "Config.in").is_file(), pkg)
-        # The SDL standalones need SDL2's KMSDRM video and OpenGL ES in every tier (CU-CORES-12).
-        for sym in ("SDL2", "SDL2_KMSDRM", "SDL2_OPENGLES"):
-            self.assertRegex(frag, r"(?m)^BR2_PACKAGE_%s=y$" % sym)
+        # The SDL standalones run on Thimsy's SDL2 (KMSDRM and OpenGL ES only), which sdl.fragment
+        # selects in every tier: they depend on thimsy-sdl2, and nothing here selects Buildroot's
+        # SDL2 (CU-CORES-12 as revised at the wave 3 merge, CU-WAVE3-5).
+        self.assertNotRegex(frag, r"(?m)^BR2_PACKAGE_SDL2\w*=y")
+        sdl = (FEATURES / "sdl.fragment").read_text(encoding="utf-8")
+        self.assertRegex(sdl, r"(?m)^BR2_PACKAGE_THIMSY_SDL2=y$")
+        self.assertNotRegex(sdl, r"(?m)^# tiers:")
+        for pkg in ("flycast", "mupen64plus"):
+            config = (PACKAGES / pkg / "Config.in").read_text(encoding="utf-8")
+            self.assertIn("depends on BR2_PACKAGE_THIMSY_SDL2", config, pkg)
+            self.assertNotIn("select BR2_PACKAGE_SDL2", config, pkg)
+            mk = (PACKAGES / pkg / (pkg + ".mk")).read_text(encoding="utf-8")
+            self.assertRegex(mk, r"(?m)^%s_DEPENDENCIES = .*\bthimsy-sdl2\b" % pkg.upper(), pkg)
 
 
 class PackagingTest(unittest.TestCase):

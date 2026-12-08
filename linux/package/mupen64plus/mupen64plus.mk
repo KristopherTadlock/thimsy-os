@@ -28,7 +28,7 @@ MUPEN64PLUS_LICENSE = GPL-2.0+
 # as remembered (guess, checked at the first download: legal-info stops on a
 # missing one).
 MUPEN64PLUS_LICENSE_FILES = LICENSES ui-console/COPYING GLideN64/LICENSE
-MUPEN64PLUS_DEPENDENCIES = host-pkgconf $(BR2_CMAKE_HOST_DEPENDENCY) sdl2 zlib libpng libegl libgles
+MUPEN64PLUS_DEPENDENCIES = host-pkgconf $(BR2_CMAKE_HOST_DEPENDENCY) thimsy-sdl2 zlib libpng libegl libgles
 
 # The plugins and the front end come from their own repositories at the same
 # tag; GLideN64 has made no release since 4.0 (2020), so it is pinned to an
@@ -58,8 +58,8 @@ MUPEN64PLUS_POST_EXTRACT_HOOKS += MUPEN64PLUS_EXTRACT_PARTS
 # HOST_CPU is uname -m's unless given, so a cross build names aarch64 (the
 # arm64 new dynarec, PIC, no nasm); USE_GLES=1 builds for OpenGL ES and turns
 # the OSD off (it needs desktop GL and GLU); VULKAN=0 drops the video
-# extension's Vulkan surface; no netplay. The SDL found is Buildroot's
-# sdl2-config. The plugins take the core's API headers (APIDIR).
+# extension's Vulkan surface; no netplay. The SDL found is thimsy-sdl2's
+# sdl2-config (SDL-PATCH; wave 3 merge). The plugins take the core's API headers (APIDIR).
 MUPEN64PLUS_MAKE_OPTS = \
 	CROSS_COMPILE="$(TARGET_CROSS)" \
 	CC="$(TARGET_CC)" \
