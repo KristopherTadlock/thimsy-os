@@ -3,7 +3,8 @@
  *
  * The global shaders' model, shared by Nano on both platforms and by Linux's shader runner
  * (libthimsy-shade, which the plane hook links into games): the types and their aliases, the
- * built-in parameters, how a stored value is parsed and clamped, the option lists, the parameter
+ * built-in parameters, how a stored value is parsed and clamped, the option lists, a preset's target
+ * and its order of precedence (gs_target_resolve, which thimsy-shaderc calls too), the parameter
  * files of a custom preset and the status values. One copy, so the menu shows what the screen
  * renders on Android and on Linux (OA-72, OA-73; docs/linux/global-shaders.md 6).
  *
@@ -365,6 +366,132 @@ static inline gs_target_choice gs_custom_target_parse(const char* text) {
     return GS_TARGET_PRESET;
 }
 
+/* ---- The preset's target (slang-global-shaders.md 3.6) ----------------------------------------- */
+
+/* Where an effective target came from, in the order of 3.6 read backwards: the default (surface),
+ * the source's #pragma thimsy_target, the preset key thimsy_target, the Apply To row. The bundle's
+ * target-from and .shader_target never say menu: the menu's choice is applied at run time only. */
+typedef enum { GS_ORIGIN_DEFAULT = 0, GS_ORIGIN_PRAGMA, GS_ORIGIN_PRESET, GS_ORIGIN_MENU } gs_target_origin;
+
+/* A resolved target: always GS_TARGET_SURFACE or GS_TARGET_COMPOSITION, never GS_TARGET_PRESET. */
+typedef struct {
+    gs_target_choice target;
+    gs_target_origin origin;
+} gs_target_resolved;
+
+/* "surface" or "composition"; "" for GS_TARGET_PRESET (no choice). The bundle's target line, the
+ * published sys.thimsy.shader.bundle value and sys.gammaos.shader.custom.target_now use these. */
+static inline const char* gs_target_name(gs_target_choice t) {
+    switch (t) {
+        case GS_TARGET_SURFACE: return "surface";
+        case GS_TARGET_COMPOSITION: return "composition";
+        case GS_TARGET_PRESET:
+        default: return "";
+    }
+}
+
+/* The strict reading the compiler and the bundle use (3.1: case-sensitive ASCII, no quotes):
+ * exactly "surface" or "composition" in text[0..n). 1 with *out set, else 0. The Apply To property
+ * keeps its lenient reader, gs_custom_target_parse, as Android reads it. */
+static inline int gs_target_parse_strict(const char* text, size_t n, gs_target_choice* out) {
+    if (text == NULL) return 0;
+    if (n == 7 && memcmp(text, "surface", 7) == 0) {
+        *out = GS_TARGET_SURFACE;
+        return 1;
+    }
+    if (n == 11 && memcmp(text, "composition", 11) == 0) {
+        *out = GS_TARGET_COMPOSITION;
+        return 1;
+    }
+    return 0;
+}
+
+static inline const char* gs_target_origin_name(gs_target_origin o) {
+    switch (o) {
+        case GS_ORIGIN_PRAGMA: return "pragma";
+        case GS_ORIGIN_PRESET: return "preset";
+        case GS_ORIGIN_MENU: return "menu";
+        case GS_ORIGIN_DEFAULT:
+        default: return "default";
+    }
+}
+
+/* "default", "pragma", "preset" or "menu" exactly in text[0..n). 1 with *out set, else 0. */
+static inline int gs_target_origin_parse(const char* text, size_t n, gs_target_origin* out) {
+    static const gs_target_origin k[4] = {GS_ORIGIN_DEFAULT, GS_ORIGIN_PRAGMA, GS_ORIGIN_PRESET, GS_ORIGIN_MENU};
+    int i;
+    if (text == NULL) return 0;
+    for (i = 0; i < 4; i++) {
+        const char* name = gs_target_origin_name(k[i]);
+        if (strlen(name) == n && memcmp(text, name, n) == 0) {
+            *out = k[i];
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* OA-74's order of precedence (3.6), written once: the menu's choice, then the preset key
+ * thimsy_target, then the source's #pragma thimsy_target, then surface. Each input is
+ * GS_TARGET_PRESET when it is not set. thimsy-shaderc calls it with no menu value and writes the
+ * result as the bundle's own target; Nano calls it with the menu value and the bundle's own target
+ * in the slot its origin names (gs_target_resolve_own). */
+static inline gs_target_resolved gs_target_resolve(gs_target_choice menu, gs_target_choice preset_key,
+                                                   gs_target_choice pragma) {
+    gs_target_resolved r;
+    if (menu == GS_TARGET_SURFACE || menu == GS_TARGET_COMPOSITION) {
+        r.target = menu;
+        r.origin = GS_ORIGIN_MENU;
+    } else if (preset_key == GS_TARGET_SURFACE || preset_key == GS_TARGET_COMPOSITION) {
+        r.target = preset_key;
+        r.origin = GS_ORIGIN_PRESET;
+    } else if (pragma == GS_TARGET_SURFACE || pragma == GS_TARGET_COMPOSITION) {
+        r.target = pragma;
+        r.origin = GS_ORIGIN_PRAGMA;
+    } else {
+        r.target = GS_TARGET_SURFACE;
+        r.origin = GS_ORIGIN_DEFAULT;
+    }
+    return r;
+}
+
+/* The effective target from the menu's choice and a bundle's own target (its target and
+ * target-from lines, or .shader_target): the own target goes into the slot its origin names, so
+ * the order is still gs_target_resolve's. */
+static inline gs_target_resolved gs_target_resolve_own(gs_target_choice menu, gs_target_resolved own) {
+    gs_target_choice key = GS_TARGET_PRESET, pragma = GS_TARGET_PRESET;
+    if (own.origin == GS_ORIGIN_PRESET) key = own.target;
+    if (own.origin == GS_ORIGIN_PRAGMA) pragma = own.target;
+    return gs_target_resolve(menu, key, pragma);
+}
+
+/* GammaShader/.shader_target (slang-global-shaders.md 9.1, 4.11): one line, "<target> <origin>",
+ * the preset's own target (orders 2 to 4 of 3.6), written by thimsy-shaderc before it compiles. */
+#define GS_TARGET_FILE ".shader_target"
+
+/* The file's text, with its newline. Returns snprintf's value. */
+static inline int gs_shader_target_format(gs_target_resolved r, char* out, size_t out_len) {
+    return snprintf(out, out_len, "%s %s\n", gs_target_name(r.target), gs_target_origin_name(r.origin));
+}
+
+/* Reads the first line of text[0..len): a strict target, one space, a strict origin other than
+ * menu, then the end of the line (a trailing \r is allowed). 1 with *out set, else 0, so a damaged
+ * or foreign file reads as "not known yet" and never as a target. */
+static inline int gs_shader_target_parse(const char* text, size_t len, gs_target_resolved* out) {
+    size_t end = 0, sp;
+    gs_target_resolved r;
+    if (text == NULL) return 0;
+    while (end < len && text[end] != '\n') end++;
+    if (end > 0 && text[end - 1] == '\r') end--;
+    for (sp = 0; sp < end && text[sp] != ' '; sp++) {
+    }
+    if (sp == end) return 0;
+    if (!gs_target_parse_strict(text, sp, &r.target)) return 0;
+    if (!gs_target_origin_parse(text + sp + 1, end - sp - 1, &r.origin) || r.origin == GS_ORIGIN_MENU) return 0;
+    *out = r;
+    return 1;
+}
+
 /* custom.crop: Shape. "4x3" and "8x7" exactly; anything else, unset included, is none (As Shown). */
 typedef enum { GS_SHAPE_NONE = 0, GS_SHAPE_4X3, GS_SHAPE_8X7 } gs_shape;
 
@@ -416,11 +543,30 @@ static inline int gs_effect_height(const char* density, int out_h) {
 
 /* ---- Status ----------------------------------------------------------------------------------- */
 
-/* sys.gammaos.shader.status. GS_STATUS_OTHER is any other text, which Nano still flags. */
-typedef enum { GS_STATUS_OK = 0, GS_STATUS_PASSES, GS_STATUS_PARSE_FAIL, GS_STATUS_COMPILE_FAIL, GS_STATUS_OTHER } gs_status;
+/* sys.gammaos.shader.status, and sys.thimsy.shader.compile while it is not ok (slang-global-shaders.md
+ * 10). GS_STATUS_OTHER is any other text, which Nano still flags. The values after GS_STATUS_OTHER
+ * came with thimsy-shaderc (SHADERC); they are appended so the older values keep their numbers.
+ *   GS_STATUS_COMPILING        "compiling": the launcher, while thimsy-shaderc runs
+ *   GS_STATUS_UNSUPPORTED      "unsupported": the runner, with no variant for its context, no route
+ *                              for a Vulkan RenderEngine or an unknown bundle format
+ *   GS_STATUS_NO_FLOAT_BUFFERS "no_float_buffers": the runner, for a preset on Just Games on a GPU
+ *                              whose RGBA16F targets do not render (W37-shade-3). The preset runs,
+ *                              on the game's own pixels: the pixel grid cannot be detected there.
+ *                              Not a failure (gs_status_is_failure). */
+typedef enum {
+    GS_STATUS_OK = 0,
+    GS_STATUS_PASSES,
+    GS_STATUS_PARSE_FAIL,
+    GS_STATUS_COMPILE_FAIL,
+    GS_STATUS_OTHER,
+    GS_STATUS_COMPILING,
+    GS_STATUS_UNSUPPORTED,
+    GS_STATUS_NO_FLOAT_BUFFERS
+} gs_status;
 
 /* "ok", "passes:<n>" (or "passes:<n>/<max>" as the GL chain writes it, when max > 0), "parse_fail",
- * "compile_fail". Returns snprintf's value; GS_STATUS_OTHER writes "". */
+ * "compile_fail", "compiling", "unsupported", "no_float_buffers". Returns snprintf's value;
+ * GS_STATUS_OTHER writes "". */
 static inline int gs_status_format(gs_status s, int passes, int max, char* out, size_t out_len) {
     switch (s) {
         case GS_STATUS_OK: return snprintf(out, out_len, "ok");
@@ -429,6 +575,9 @@ static inline int gs_status_format(gs_status s, int passes, int max, char* out, 
                            : snprintf(out, out_len, "passes:%d", passes);
         case GS_STATUS_PARSE_FAIL: return snprintf(out, out_len, "parse_fail");
         case GS_STATUS_COMPILE_FAIL: return snprintf(out, out_len, "compile_fail");
+        case GS_STATUS_COMPILING: return snprintf(out, out_len, "compiling");
+        case GS_STATUS_UNSUPPORTED: return snprintf(out, out_len, "unsupported");
+        case GS_STATUS_NO_FLOAT_BUFFERS: return snprintf(out, out_len, "no_float_buffers");
         case GS_STATUS_OTHER:
         default: return snprintf(out, out_len, "%s", "");
     }
@@ -440,6 +589,9 @@ static inline gs_status gs_status_parse(const char* text) {
     if (strncmp(text, "passes:", 7) == 0) return GS_STATUS_PASSES;
     if (strcmp(text, "parse_fail") == 0) return GS_STATUS_PARSE_FAIL;
     if (strcmp(text, "compile_fail") == 0) return GS_STATUS_COMPILE_FAIL;
+    if (strcmp(text, "compiling") == 0) return GS_STATUS_COMPILING;
+    if (strcmp(text, "unsupported") == 0) return GS_STATUS_UNSUPPORTED;
+    if (strcmp(text, "no_float_buffers") == 0) return GS_STATUS_NO_FLOAT_BUFFERS;
     return GS_STATUS_OTHER;
 }
 
@@ -451,9 +603,17 @@ static inline const char* gs_status_reason(gs_status s) {
         case GS_STATUS_PASSES: return "Incompatible (too many passes)";
         case GS_STATUS_PARSE_FAIL: return "Incompatible (invalid preset)";
         case GS_STATUS_COMPILE_FAIL: return "Incompatible (unsupported)";
+        case GS_STATUS_COMPILING: return "Preparing...";
+        case GS_STATUS_UNSUPPORTED: return "Incompatible (this device)";
+        case GS_STATUS_NO_FLOAT_BUFFERS: return "Native pixels not available on this GPU";
         case GS_STATUS_OTHER:
         default: return "Incompatible";
     }
+}
+
+/* Whether the preset does not run: every value but ok, compiling and no_float_buffers. */
+static inline int gs_status_is_failure(gs_status s) {
+    return !(s == GS_STATUS_OK || s == GS_STATUS_COMPILING || s == GS_STATUS_NO_FLOAT_BUFFERS);
 }
 
 /* ---- A custom preset's parameter files (GammaShader/) ----------------------------------------- */

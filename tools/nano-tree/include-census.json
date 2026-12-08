@@ -3327,6 +3327,147 @@
     "nano:shade/PixelGrid.h"
    ]
   },
+  "shade/ShadeBundle.h": {
+   "includes": [
+    "nano:shade/GlobalShaderModel.h"
+   ]
+  },
+  "shaderc/Backend.h": {
+   "includes": [
+    "nano:shade/ShadeBundle.h",
+    "nano:shaderc/Diag.h",
+    "nano:shaderc/Preprocess.h",
+    "nano:shaderc/Semantics.h"
+   ]
+  },
+  "shaderc/BackendSlang.cpp": {
+   "includes": [
+    "nano:shaderc/Backend.h",
+    "unknown:glslang/Public/ResourceLimits.h",
+    "unknown:glslang/Public/ShaderLang.h",
+    "unknown:glslang/SPIRV/GlslangToSpv.h",
+    "unknown:spirv_cross/spirv_glsl.hpp"
+   ]
+  },
+  "shaderc/Cache.cpp": {
+   "includes": [
+    "nano:shade/ShadeBundle.h",
+    "nano:shaderc/Cache.h",
+    "nano:shaderc/Diag.h",
+    "nano:shaderc/Version.h"
+   ]
+  },
+  "shaderc/Cache.h": {
+   "includes": [
+    "nano:shaderc/SourceFs.h"
+   ]
+  },
+  "shaderc/Compiler.cpp": {
+   "includes": [
+    "nano:shaderc/Cache.h",
+    "nano:shaderc/Compiler.h",
+    "nano:shaderc/Frontend.h",
+    "nano:shaderc/Image.h",
+    "nano:shaderc/Version.h"
+   ]
+  },
+  "shaderc/Compiler.h": {
+   "includes": [
+    "nano:shaderc/Backend.h",
+    "nano:shaderc/Preset.h",
+    "nano:shaderc/SourceFs.h"
+   ]
+  },
+  "shaderc/Frontend.cpp": {
+   "includes": [
+    "nano:shaderc/Frontend.h"
+   ]
+  },
+  "shaderc/Frontend.h": {
+   "includes": [
+    "nano:shaderc/Backend.h",
+    "nano:shaderc/Diag.h",
+    "nano:shaderc/Preprocess.h",
+    "nano:shaderc/Preset.h",
+    "nano:shaderc/SourceFs.h"
+   ]
+  },
+  "shaderc/Image.cpp": {
+   "includes": [
+    "nano:shaderc/Image.h",
+    "nano:stb_image.h"
+   ]
+  },
+  "shaderc/Image.h": {
+   "includes": [
+    "nano:shade/ShadeBundle.h"
+   ]
+  },
+  "shaderc/Legacy.cpp": {
+   "includes": [
+    "nano:shaderc/Backend.h"
+   ]
+  },
+  "shaderc/PlatformAndroid.cpp": {
+   "includes": [
+    "nano:shaderc/Platform.h",
+    "shim:compat/include/cutils/properties.h"
+   ]
+  },
+  "shaderc/PlatformLinux.cpp": {
+   "includes": [
+    "nano:shaderc/Platform.h"
+   ]
+  },
+  "shaderc/Preprocess.cpp": {
+   "includes": [
+    "nano:shaderc/Preprocess.h"
+   ]
+  },
+  "shaderc/Preprocess.h": {
+   "includes": [
+    "nano:shaderc/Diag.h",
+    "nano:shaderc/Preset.h",
+    "nano:shaderc/SourceFs.h"
+   ]
+  },
+  "shaderc/Preset.cpp": {
+   "includes": [
+    "nano:shaderc/Preset.h"
+   ]
+  },
+  "shaderc/Preset.h": {
+   "includes": [
+    "nano:shade/ShadeBundle.h",
+    "nano:shaderc/Diag.h",
+    "nano:shaderc/SourceFs.h"
+   ]
+  },
+  "shaderc/Semantics.cpp": {
+   "includes": [
+    "nano:shaderc/Diag.h",
+    "nano:shaderc/Semantics.h"
+   ]
+  },
+  "shaderc/Semantics.h": {
+   "includes": [
+    "nano:shade/ShadeBundle.h"
+   ]
+  },
+  "shaderc/SourceFs.cpp": {
+   "includes": [
+    "nano:shaderc/Diag.h",
+    "nano:shaderc/SourceFs.h"
+   ]
+  },
+  "shaderc/main.cpp": {
+   "includes": [
+    "nano:shaderc/Cache.h",
+    "nano:shaderc/Compiler.h",
+    "nano:shaderc/Platform.h",
+    "nano:shaderc/Version.h"
+   ]
+  },
   "stb_image.h": {
    "includes": [
     "nano:stb_image.h"
@@ -4073,6 +4214,65 @@
   "test/unit/nano_test_zip.h": {
    "includes": [
     "lib:zlib:zlib.h"
+   ]
+  },
+  "test/unit/shaderc/ShadeBundle_c11.c": {
+   "includes": [
+    "nano:shade/ShadeBundle.h"
+   ]
+  },
+  "test/unit/shaderc/ShadeBundle_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:shade/ShadeBundle.h"
+   ]
+  },
+  "test/unit/shaderc/ShadercCorpus_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:shaderc/Compiler.h"
+   ]
+  },
+  "test/unit/shaderc/ShadercPragma_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:shaderc/Preprocess.h",
+    "nano:test/unit/shaderc/shaderc_test_util.h"
+   ]
+  },
+  "test/unit/shaderc/ShadercSemantics_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:shaderc/Diag.h",
+    "nano:shaderc/Frontend.h",
+    "nano:shaderc/Semantics.h"
+   ]
+  },
+  "test/unit/shaderc/ShadercTarget_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:shade/GlobalShaderModel.h",
+    "nano:test/unit/shaderc/shaderc_test_util.h"
+   ]
+  },
+  "test/unit/shaderc/ShadercTool_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:shaderc/Cache.h",
+    "nano:shaderc/Compiler.h",
+    "nano:test/unit/shaderc/shaderc_test_util.h"
+   ]
+  },
+  "test/unit/shaderc/shade_bundle_fuzzer.cpp": {
+   "includes": [
+    "nano:shade/ShadeBundle.h"
+   ]
+  },
+  "test/unit/shaderc/shaderc_test_util.h": {
+   "includes": [
+    "nano:shaderc/Diag.h",
+    "nano:shaderc/Frontend.h",
+    "nano:shaderc/SourceFs.h"
    ]
   },
   "tools/esde-parsecheck/main.cpp": {
