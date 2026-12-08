@@ -1074,7 +1074,7 @@ The catch-up plan's wave 1 package REG-BUILD (DECISIONS.md CU-REG-BUILD-1 to 11)
 
 ### Catch-up HTTP-SEAM: the Http and FileOps seams (2026-12-08): written, uncompiled
 
-Audit step 4's fetches and folder work as seams (`nano/platform/seams/Http.h`, `FileOps.h`; IMPLEMENTATION.md B.10; DECISIONS.md CU-HTTP-SEAM-1 to 10). Android runs the same curl and `gammaos-net` commands and the same folder programs; Linux uses libcurl and system calls; the host fakes them on loopback. Nothing calls them yet.
+Audit step 4's fetches and folder work as seams (`nano/platform/seams/Http.h`, `FileOps.h`; IMPLEMENTATION.md B.10; DECISIONS.md CU-HTTP-SEAM-1 to 11). Android runs the same curl and `gammaos-net` commands and the same folder programs; Linux uses libcurl and system calls; the host fakes them on loopback. Nothing calls them yet.
 
 - [x] Seam headers, firmware, Linux and host files, written, uncompiled. FEATURE-GAPS E-6, M-4, Y-4 (Y-4c) and N-6 (the proxy) have their seam halves.
 - [x] Tests written: `platform/linux/tests/http_test.cpp` and `fileops_test.cpp` (`tests/mk.d/http.mk`), `nano/test/host/headless/tests/fake_http_test.cpp`, the loopback server `nano/test/host/fixtures/http/mini_server.h`, and the E2E fixture server `http_fixture.py` with `test_http_fixture.py` (run on Windows: 8 passed, the TLS case included).

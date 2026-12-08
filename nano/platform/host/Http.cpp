@@ -100,7 +100,7 @@ void record(const char* fn, const Request& req, const std::string& to, const Res
 
 // The request with its URL rewritten, or false with *r the refusal.
 bool prepare(const Request& req, Request* out, Response* r) {
-    if (!urlAllowed(req.url)) {
+    if (!requestAllowed(req)) {
         r->status = Status::BadRequest;
         return false;
     }

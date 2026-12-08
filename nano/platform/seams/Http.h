@@ -119,8 +119,9 @@ Response stream(const Request& req, const ChunkFn& onChunk, int64_t maxBytes,
 
 // The body into the file `path`. Linux and the host write `path`.part and rename it over `path`
 // only on Status::Ok; on any failure `path` is left as it was and the part file removed. Android
-// writes as its programs do (curl -o and gammaos-net download write `path` themselves); on a
-// cancel or a cap Nano removes `path`. maxBytes < 0: no cap.
+// writes as its programs do: curl -o writes `path` itself, and on a cancel or a cap Nano removes
+// `path`; gammaos-net download (systemNetwork) writes `path`.part and renames it, and on a cancel
+// or a cap Nano removes only the part file, so the old `path` stays. maxBytes < 0: no cap.
 Response download(const Request& req, const std::string& path, const ProgressFn& progress = {},
                   const CancelFn& cancel = {}, int64_t maxBytes = -1);
 
@@ -137,6 +138,14 @@ inline bool urlAllowed(const std::string& url) {
         if (c == '\'' || u < 0x20 || u == 0x7f) return false;
     }
     return true;
+}
+
+// A request the seam accepts on every build: urlAllowed, a timeout of 0 or more, and a range whose
+// last byte is not before its first. Checked before anything is sent, so a request Linux refuses is
+// not fetched on Android (OA-72).
+inline bool requestAllowed(const Request& r) {
+    return urlAllowed(r.url) && r.timeoutSec >= 0 &&
+           !(r.rangeFirst >= 0 && r.rangeLast >= 0 && r.rangeLast < r.rangeFirst);
 }
 
 // The status for a curl exit code or a CURLcode (the same numbers), when nothing else decided it.

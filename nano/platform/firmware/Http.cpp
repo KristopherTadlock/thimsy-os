@@ -216,7 +216,8 @@ std::string urlHost(const std::string& url) {
 }
 
 // Waits for a program that writes `path` itself (or `partPath` first, then renames it), reporting
-// the file's size as progress, and stops it on a cancel or when the file passes maxBytes. With
+// the size of the file being written as progress, and stops it on a cancel or when that file
+// passes maxBytes. A stop removes the file being written: `path`, or only `partPath`. With
 // neither a cancel nor a cap nor a progress callback it waits as the theme installer's helper did
 // (one blocking waitpid).
 void watchFile(Child* c, const std::string& path, const std::string& partPath, const ProgressFn& progress,
@@ -246,11 +247,8 @@ void watchFile(Child* c, const std::string& path, const std::string& partPath, c
                 if (w < 0 && errno != EINTR) break;
                 usleep(kPollMs * 1000);
             }
-            int64_t size = fileSize(path);
-            if (!partPath.empty()) {
-                const int64_t part = fileSize(partPath);
-                if (part > size) size = part;
-            }
+            // gammaos-net: only the part file grows; `path` is the old file until the rename.
+            const int64_t size = fileSize(partPath.empty() ? path : partPath);
             if (progress && size >= 0 && size != last) progress(size, -1);
             last = size;
             if (maxBytes >= 0 && size > maxBytes) {
@@ -269,8 +267,14 @@ void watchFile(Child* c, const std::string& path, const std::string& partPath, c
         }
     }
     if (cancelled || capped) {
-        unlink(path.c_str());
-        if (!partPath.empty()) unlink(partPath.c_str());
+        // curl -o was writing `path` itself: remove it. gammaos-net writes `partPath` and renames it
+        // only when done, so `path` is still the old whole file (or, after a rename just before the
+        // stop, the new whole one): remove only the part file.
+        if (partPath.empty()) {
+            unlink(path.c_str());
+        } else {
+            unlink(partPath.c_str());
+        }
         r->status = cancelled ? Status::Cancelled : Status::CapReached;
         r->bytes = 0;
         return;
@@ -292,7 +296,7 @@ void watchFile(Child* c, const std::string& path, const std::string& partPath, c
 Response get(const Request& req, std::string* body, int64_t maxBytes, const CancelFn& cancel) {
     Response r;
     if (body) body->clear();
-    if (!urlAllowed(req.url) || maxBytes < 0) {
+    if (!requestAllowed(req) || maxBytes < 0) {
         r.status = Status::BadRequest;
         return r;
     }
@@ -313,20 +317,23 @@ Response get(const Request& req, std::string* body, int64_t maxBytes, const Canc
 
 Response stream(const Request& req, const ChunkFn& onChunk, int64_t maxBytes, const CancelFn& cancel) {
     Response r;
-    if (!urlAllowed(req.url) || req.headOnly || !onChunk) {
+    if (!requestAllowed(req) || req.headOnly || !onChunk) {
         r.status = Status::BadRequest;
         return r;
     }
     Child c;
     if (!spawn(curlArgv(req, ""), true, req.diagLog, &c)) return r;
     pump(&c, onChunk, maxBytes, cancel, &r);
+    if (!r.ok() && r.status != Status::Cancelled) {
+        ALOGW("http: stream %s: %s (rc %d)", urlHost(req.url).c_str(), statusName(r.status), r.transportCode);
+    }
     return r;
 }
 
 Response download(const Request& req, const std::string& path, const ProgressFn& progress,
                   const CancelFn& cancel, int64_t maxBytes) {
     Response r;
-    if (!urlAllowed(req.url) || req.headOnly || path.empty()) {
+    if (!requestAllowed(req) || req.headOnly || path.empty()) {
         r.status = Status::BadRequest;
         return r;
     }

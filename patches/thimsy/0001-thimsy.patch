@@ -116111,10 +116111,10 @@ index 00000000000..ec304c48cae
 +}  // namespace nanofirmware
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Http.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Http.cpp
 new file mode 100644
-index 00000000000..3cf0b161367
+index 00000000000..987d8c56f04
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Http.cpp
-@@ -0,0 +1,352 @@
+@@ -0,0 +1,359 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -116333,7 +116333,8 @@ index 00000000000..3cf0b161367
 +}
 +
 +// Waits for a program that writes `path` itself (or `partPath` first, then renames it), reporting
-+// the file's size as progress, and stops it on a cancel or when the file passes maxBytes. With
++// the size of the file being written as progress, and stops it on a cancel or when that file
++// passes maxBytes. A stop removes the file being written: `path`, or only `partPath`. With
 +// neither a cancel nor a cap nor a progress callback it waits as the theme installer's helper did
 +// (one blocking waitpid).
 +void watchFile(Child* c, const std::string& path, const std::string& partPath, const ProgressFn& progress,
@@ -116363,11 +116364,8 @@ index 00000000000..3cf0b161367
 +                if (w < 0 && errno != EINTR) break;
 +                usleep(kPollMs * 1000);
 +            }
-+            int64_t size = fileSize(path);
-+            if (!partPath.empty()) {
-+                const int64_t part = fileSize(partPath);
-+                if (part > size) size = part;
-+            }
++            // gammaos-net: only the part file grows; `path` is the old file until the rename.
++            const int64_t size = fileSize(partPath.empty() ? path : partPath);
 +            if (progress && size >= 0 && size != last) progress(size, -1);
 +            last = size;
 +            if (maxBytes >= 0 && size > maxBytes) {
@@ -116386,8 +116384,14 @@ index 00000000000..3cf0b161367
 +        }
 +    }
 +    if (cancelled || capped) {
-+        unlink(path.c_str());
-+        if (!partPath.empty()) unlink(partPath.c_str());
++        // curl -o was writing `path` itself: remove it. gammaos-net writes `partPath` and renames it
++        // only when done, so `path` is still the old whole file (or, after a rename just before the
++        // stop, the new whole one): remove only the part file.
++        if (partPath.empty()) {
++            unlink(path.c_str());
++        } else {
++            unlink(partPath.c_str());
++        }
 +        r->status = cancelled ? Status::Cancelled : Status::CapReached;
 +        r->bytes = 0;
 +        return;
@@ -116409,7 +116413,7 @@ index 00000000000..3cf0b161367
 +Response get(const Request& req, std::string* body, int64_t maxBytes, const CancelFn& cancel) {
 +    Response r;
 +    if (body) body->clear();
-+    if (!urlAllowed(req.url) || maxBytes < 0) {
++    if (!requestAllowed(req) || maxBytes < 0) {
 +        r.status = Status::BadRequest;
 +        return r;
 +    }
@@ -116430,20 +116434,23 @@ index 00000000000..3cf0b161367
 +
 +Response stream(const Request& req, const ChunkFn& onChunk, int64_t maxBytes, const CancelFn& cancel) {
 +    Response r;
-+    if (!urlAllowed(req.url) || req.headOnly || !onChunk) {
++    if (!requestAllowed(req) || req.headOnly || !onChunk) {
 +        r.status = Status::BadRequest;
 +        return r;
 +    }
 +    Child c;
 +    if (!spawn(curlArgv(req, ""), true, req.diagLog, &c)) return r;
 +    pump(&c, onChunk, maxBytes, cancel, &r);
++    if (!r.ok() && r.status != Status::Cancelled) {
++        ALOGW("http: stream %s: %s (rc %d)", urlHost(req.url).c_str(), statusName(r.status), r.transportCode);
++    }
 +    return r;
 +}
 +
 +Response download(const Request& req, const std::string& path, const ProgressFn& progress,
 +                  const CancelFn& cancel, int64_t maxBytes) {
 +    Response r;
-+    if (!urlAllowed(req.url) || req.headOnly || path.empty()) {
++    if (!requestAllowed(req) || req.headOnly || path.empty()) {
 +        r.status = Status::BadRequest;
 +        return r;
 +    }
@@ -118832,10 +118839,10 @@ index 00000000000..4c3a9e538a8
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/Http.h b/frameworks/base/cmds/gammaos-nano/platform/seams/Http.h
 new file mode 100644
-index 00000000000..3ceb91ed0fb
+index 00000000000..a5baa285e63
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/Http.h
-@@ -0,0 +1,236 @@
+@@ -0,0 +1,245 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -118957,8 +118964,9 @@ index 00000000000..3ceb91ed0fb
 +
 +// The body into the file `path`. Linux and the host write `path`.part and rename it over `path`
 +// only on Status::Ok; on any failure `path` is left as it was and the part file removed. Android
-+// writes as its programs do (curl -o and gammaos-net download write `path` themselves); on a
-+// cancel or a cap Nano removes `path`. maxBytes < 0: no cap.
++// writes as its programs do: curl -o writes `path` itself, and on a cancel or a cap Nano removes
++// `path`; gammaos-net download (systemNetwork) writes `path`.part and renames it, and on a cancel
++// or a cap Nano removes only the part file, so the old `path` stays. maxBytes < 0: no cap.
 +Response download(const Request& req, const std::string& path, const ProgressFn& progress = {},
 +                  const CancelFn& cancel = {}, int64_t maxBytes = -1);
 +
@@ -118975,6 +118983,14 @@ index 00000000000..3ceb91ed0fb
 +        if (c == '\'' || u < 0x20 || u == 0x7f) return false;
 +    }
 +    return true;
++}
++
++// A request the seam accepts on every build: urlAllowed, a timeout of 0 or more, and a range whose
++// last byte is not before its first. Checked before anything is sent, so a request Linux refuses is
++// not fetched on Android (OA-72).
++inline bool requestAllowed(const Request& r) {
++    return urlAllowed(r.url) && r.timeoutSec >= 0 &&
++           !(r.rangeFirst >= 0 && r.rangeLast >= 0 && r.rangeLast < r.rangeFirst);
 +}
 +
 +// The status for a curl exit code or a CURLcode (the same numbers), when nothing else decided it.

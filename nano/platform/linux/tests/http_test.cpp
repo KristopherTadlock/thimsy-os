@@ -20,7 +20,7 @@
 // chunk callback, a Shoutcast answer with and without acceptIcy, the request headers and the default
 // User-Agent, HEAD, a TLS failure, the proxy key (and loopback past it), downloads (whole, failed,
 // cancelled, never over the old file until done), the loopback-only transport the host uses, and
-// the shared rules (urlAllowed, statusForCurlCode, the header parser, the proxy key's forms).
+// the shared rules (urlAllowed, requestAllowed, statusForCurlCode, the header parser, the proxy key's forms).
 
 #include "platform/seams/Http.h"
 
@@ -88,6 +88,29 @@ TEST(HttpRules, UrlAllowed) {
     EXPECT_FALSE(http::urlAllowed("http://example.com/a\rb"));
     EXPECT_FALSE(http::urlAllowed("http://" + std::string(4000, 'a')));
     EXPECT_TRUE(http::urlAllowed("http://" + std::string(http::kMaxUrlLength - 8, 'a')));
+}
+
+// The checks every build makes before sending (the firmware's curl would otherwise send "-r 10-5",
+// or drop --max-time for a negative timeout).
+TEST(HttpRules, RequestAllowed) {
+    Request r;
+    r.url = "http://example.com/x";
+    EXPECT_TRUE(http::requestAllowed(r));
+    r.timeoutSec = 0;  // no limit
+    EXPECT_TRUE(http::requestAllowed(r));
+    r.timeoutSec = -1;
+    EXPECT_FALSE(http::requestAllowed(r));
+    r.timeoutSec = 30;
+    r.rangeFirst = 10;
+    EXPECT_TRUE(http::requestAllowed(r));  // to the end
+    r.rangeLast = 10;
+    EXPECT_TRUE(http::requestAllowed(r));  // one byte
+    r.rangeLast = 5;
+    EXPECT_FALSE(http::requestAllowed(r));
+    r.rangeFirst = -1;  // no range: rangeLast alone is ignored, as both transports ignore it
+    EXPECT_TRUE(http::requestAllowed(r));
+    r.url = "ftp://example.com/x";
+    EXPECT_FALSE(http::requestAllowed(r));
 }
 
 TEST(HttpRules, StatusForCurlCode) {

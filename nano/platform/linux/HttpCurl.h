@@ -186,8 +186,7 @@ inline const std::string& defaultUserAgent() {
 inline Response perform(const Request& req, const Transport& t, const ChunkFn& sink, int64_t maxBytes,
                         const CancelFn& cancel, const ProgressFn& progress) {
     Response r;
-    if (!nanoseam::http::urlAllowed(req.url) || req.timeoutSec < 0 ||
-        (req.rangeFirst >= 0 && req.rangeLast >= 0 && req.rangeLast < req.rangeFirst)) {
+    if (!nanoseam::http::requestAllowed(req)) {
         r.status = Status::BadRequest;
         return r;
     }
@@ -289,7 +288,7 @@ inline Response stream(const Request& req, const Transport& t, const ChunkFn& on
 inline Response download(const Request& req, const Transport& t, const std::string& path,
                          const ProgressFn& progress, const CancelFn& cancel, int64_t maxBytes) {
     Response r;
-    if (req.headOnly || path.empty() || !nanoseam::http::urlAllowed(req.url)) {
+    if (req.headOnly || path.empty() || !nanoseam::http::requestAllowed(req)) {
         r.status = Status::BadRequest;
         return r;
     }
