@@ -555,7 +555,9 @@ void Replayer::printVib(int64_t ms, const std::vector<VibCommand>& cmds) {
     if (t.kind == Router::RumbleTarget::Kind::Merged) src = "merged:" + labelOf(t.id);
     else if (t.kind == Router::RumbleTarget::Kind::Direct) src = "direct:" + t.name;
     else if (t.kind == Router::RumbleTarget::Kind::None) src = "none";
-    for (const VibCommand& c : cmds) {
+    for (const VibCommand& sent : cmds) {
+        // PWM Enable and Intensity act on the built-in motor's path only, as in the daemon.
+        const VibCommand c = t.motor() ? motorCommand(sent, router_->motorLevel()) : sent;
         if (c.on) {
             out_ << ms << " vib " << src << " on strong=" << hex(c.strong, 4) << " weak=" << hex(c.weak, 4)
                  << " for=" << c.durationMs << "\n";

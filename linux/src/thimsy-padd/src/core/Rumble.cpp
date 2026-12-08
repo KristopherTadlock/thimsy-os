@@ -4,10 +4,38 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <string>
+#include <string_view>
+
+#include "NanoPadTransform.h"
+#include "thimsy/padd_protocol.h"
 
 namespace padd {
 namespace {
 constexpr int64_t kMs = 1000000;
+}
+
+namespace pp = thimsy::padd;
+static_assert(std::string_view(pp::kPwmEnableKey) == android::padxform::kPwmEnableKey, "PWM Enable");
+static_assert(std::string_view(pp::kPwmIntensityKey) == android::padxform::kPwmIntensityKey, "PWM Intensity");
+
+MotorLevel motorLevelFrom(const std::function<std::string(const std::string&)>& get) {
+    MotorLevel m;
+    m.enabled = android::padxform::intValue(get(pp::kPwmEnableKey), 1) != 0;
+    const long i = android::padxform::intValue(get(pp::kPwmIntensityKey), 255);
+    m.intensity = static_cast<int>(i < 0 ? 0 : i > 255 ? 255 : i);
+    return m;
+}
+
+VibCommand motorCommand(const VibCommand& c, const MotorLevel& level) {
+    if (!c.on) return c;
+    if (!level.enabled || level.intensity <= 0) return VibCommand{};
+    if (level.intensity >= 255) return c;
+    VibCommand o = c;
+    o.strong = static_cast<uint16_t>(static_cast<uint32_t>(c.strong) * static_cast<uint32_t>(level.intensity) / 255);
+    o.weak = static_cast<uint16_t>(static_cast<uint32_t>(c.weak) * static_cast<uint32_t>(level.intensity) / 255);
+    if (o.strong == 0 && o.weak == 0) return VibCommand{};
+    return o;
 }
 
 bool Rumble::activeAt(const Slot& s, int64_t t, int64_t* changeNs) const {
@@ -124,6 +152,16 @@ int64_t Rumble::nextDeadlineNs() const {
     }
     if (last_.on && lastExpiryNs_ >= 0 && (next < 0 || lastExpiryNs_ < next)) next = lastExpiryNs_;
     return next;
+}
+
+VibCommand Rumble::current(int64_t nowNs) const {
+    if (!last_.on) return VibCommand{};
+    VibCommand c = last_;
+    if (lastExpiryNs_ >= 0) {
+        if (lastExpiryNs_ <= nowNs) return VibCommand{};  // it ran out; the next tick renews it
+        c.durationMs = static_cast<uint32_t>((lastExpiryNs_ - nowNs + kMs - 1) / kMs);
+    }
+    return c;
 }
 
 void Rumble::stopAll(int64_t nowNs, std::vector<VibCommand>* out) {

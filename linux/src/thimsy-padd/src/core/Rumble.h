@@ -10,10 +10,18 @@
 // active at a moment are summed per motor, clamped and scaled by the gain, and each change of the
 // sum is one command. A command carries how long it may run unattended (until the soonest end of
 // an active effect, 0 for "until the next command"), so the motor stops by itself if padd dies.
+//
+// Gamepad Settings > Vibration's PWM Enable and PWM Intensity (persist.gammaos.gamepad.pwm_enable and
+// pwm_intensity; controls.md P-42, 11.8) act on the built-in motor only, as gammapad's do on Android
+// (its README: "Enable the built-in motor (the PWM vibration bridge and the direct path)"): the daemon
+// passes each command for the motor, or for the device the Vibration Device names, through
+// motorCommand, on top of the game's FF_GAIN. A merged pad's own rumble is not changed.
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <map>
+#include <string>
 #include <vector>
 
 namespace padd {
@@ -36,6 +44,23 @@ struct VibCommand {
     }
 };
 
+// PWM Enable and PWM Intensity.
+struct MotorLevel {
+    bool enabled = true;   // pwm_enable: 1 unless set to 0
+    int intensity = 255;   // pwm_intensity: 0..255
+    bool operator==(const MotorLevel& o) const { return enabled == o.enabled && intensity == o.intensity; }
+    bool operator!=(const MotorLevel& o) const { return !(*this == o); }
+};
+
+// The level as the store has it; get(key) gives a key's value, "" when unset. Read as gammapad's
+// GetIntProperty reads them: a value that is not a number is the default (on, 255).
+MotorLevel motorLevelFrom(const std::function<std::string(const std::string&)>& get);
+
+// A command for the built-in motor at that level: off when PWM Enable is off, both motors scaled by
+// intensity / 255 (on top of FF_GAIN, which the command already carries) otherwise; a command scaled
+// to nothing is off.
+VibCommand motorCommand(const VibCommand& c, const MotorLevel& level);
+
 class Rumble {
  public:
     explicit Rumble(int maxEffects = 16) : maxEffects_(maxEffects) {}
@@ -55,6 +80,9 @@ class Rumble {
     int64_t nextDeadlineNs() const;
     // Stops everything (intercept, shutdown); effects stay uploaded.
     void stopAll(int64_t nowNs, std::vector<VibCommand>* out);
+    // The command playing now, with what is left of its time (off when nothing plays or it ran out):
+    // sent again when the motor's level changes mid-rumble.
+    VibCommand current(int64_t nowNs) const;
 
     int maxEffects() const { return maxEffects_; }
 

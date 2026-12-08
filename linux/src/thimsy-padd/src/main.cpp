@@ -744,10 +744,13 @@ void Daemon::vibrate(const std::vector<VibCommand>& cmds) {
             }
             return false;
         };
-        EvdevSource* to = rumbleNode(router_.rumbleTarget(found));
+        const Router::RumbleTarget target = router_.rumbleTarget(found);
+        EvdevSource* to = rumbleNode(target);
         // The route moved while the last device ran: it stops.
         if (rumbleLast_ && rumbleLast_ != to && rumbleOn_) rumbleLast_->rumble(VibCommand{});
-        for (const VibCommand& c : cmds) {
+        for (const VibCommand& sent : cmds) {
+            // PWM Enable and Intensity act on the built-in motor's path only (core/Rumble.h).
+            const VibCommand c = target.motor() ? motorCommand(sent, router_.motorLevel()) : sent;
             if (to && !to->rumble(c) && opt_.verbose) say("%s: rumble: %s", to->path().c_str(), strerror(errno));
             rumbleOn_ = c.on;
         }
@@ -768,7 +771,13 @@ void Daemon::stopAllRumble() {
 // Every setting the controls follow, read again on any change (Control's fd): the router applies
 // them; a pad newly named in Devices to Capture is taken at once.
 void Daemon::applyControl() {
+    const MotorLevel motor = router_.motorLevel();
     router_.applySettings(nowNs());
+    // PWM Enable or Intensity changed during a rumble: what plays now, again, at the new level.
+    if (router_.motorLevel() != motor) {
+        const VibCommand now = rumble_.current(nowNs());
+        if (now.on || rumbleOn_) vibrate({now});
+    }
     if (!control_) return;
     std::string devices = control_->get(kDevicesKey);
     if (devices != devicesToCapture_) {

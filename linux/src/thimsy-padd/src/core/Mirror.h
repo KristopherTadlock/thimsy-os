@@ -21,6 +21,12 @@
 //   - release on removal (drop), and a resync after SYN_DROPPED (needsSync, sync);
 //   - a key held when the mirror takes the pad (its first sync, adopt) is no press: suppressed until
 //     released, and unseen by the hotkey layer (a pad changing place is no press, controls.md 4.11).
+//   - the pad settings' output stage (core/Xform.h; controls.md 11.8, P-48, P-49), after the swap and
+//     the withholding: gammapad applies them to every pad it merges on Android, so padd applies them
+//     to every mirror. The mirror declares exactly the pad's inputs (so each game's own mapping for
+//     the pad still fits), and a target the pad lacks goes to its position's input where it has one,
+//     else nowhere (nano/NanoPadTransform.h, step 9). The user calibration is the built-in sticks'
+//     only (P-47).
 // Autorepeat (value 2), EV_MSC (MSC_SCAN) and every other event type are dropped.
 #pragma once
 
@@ -35,6 +41,7 @@
 #include "core/Calibrate.h"
 #include "core/Merger.h"
 #include "core/PadSpec.h"
+#include "core/Xform.h"
 
 namespace padd {
 
@@ -69,6 +76,9 @@ class Mirror {
     void setSwap(bool on, std::vector<OutEvent>* out);
     bool swap() const { return swap_; }
     void setKeyHook(KeyHook hook) { hook_ = std::move(hook); }
+    // The pad settings (core/Xform.h's xformConfigFrom); a change shows at once, in one batch. Its
+    // user calibration is not used here.
+    void setXform(const android::padxform::Config& c, std::vector<OutEvent>* out);
 
     const SourceCaps& caps() const { return caps_; }
     int faceTag() const { return faceTag_; }
@@ -90,6 +100,7 @@ class Mirror {
     void noteEdges();
     void flush(std::vector<OutEvent>* out);
     void emitTo(const std::vector<int32_t>& target, bool tap, std::vector<OutEvent>* out);
+    void transform(std::vector<int32_t>* v);
 
     SourceCaps caps_;
     int faceTag_;
@@ -113,6 +124,9 @@ class Mirror {
     std::set<uint16_t> withheld_;
     std::vector<int32_t> shownLive_;
     std::vector<int32_t> shownTap_;
+
+    XformStage xform_;
+    int64_t nowNs_ = 0;  // the time of the last batch (SYN_REPORT), for the combo window
 };
 
 }  // namespace padd

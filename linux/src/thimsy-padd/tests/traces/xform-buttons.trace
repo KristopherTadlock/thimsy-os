@@ -1,0 +1,75 @@
+# The pad settings on Thimsy Gamepad (docs/linux/controls.md 11.8, P-42, P-49; nano/NanoPadTransform.h):
+# the RG ARC-D, whose pad has no stick. Every setting is in the store, as Nano's Gamepad Settings
+# rows write it; padd applies each one as it changes. No game runs, so the hotkey layer keeps nothing.
+#   - Button Remap 310:311: L1 reaches games as R1. Cleared with L1 held: R1 is let go and L1 pressed,
+#     in one batch.
+#   - Button Combo Map 314+315=316: Select then Start within 200 ms give Mode instead; Select let go
+#     first ends it, and Start stays kept from games until it is let go. 300 ms apart: no combo.
+#   - Passthrough Blacklist 305: the right button (A, the kernel's BTN_SOUTH) never reaches games.
+#     With ABXY Swap on it is the bottom button for games, which is not blacklisted (the blacklist
+#     reads what games would get, after the swap): it passes, with its face tag.
+#   - D-Pad to Analog: the d-pad pushes the left stick fully (the merge room's ABS_X and ABS_Y), and
+#     the hat rests.
+#   - PWM Intensity 128: the built-in motor plays a game's rumble at about half (0x8000 * 128 / 255);
+#     PWM Enable 0: it plays nothing.
+device ../../../../board/rk3566/devices/anbernic-rg-arc-d.json
+node event2 name="gpio-keys-control" phys="gpio-keys/input0" bus=0x19
+caps event2 keys BTN_SOUTH BTN_EAST BTN_C BTN_NORTH BTN_WEST BTN_Z BTN_TL BTN_TR BTN_TL2 BTN_TR2 BTN_SELECT BTN_START BTN_DPAD_UP BTN_DPAD_DOWN BTN_DPAD_LEFT BTN_DPAD_RIGHT
+node event3 name="adc-keys-home" phys="adc-keys/input0" bus=0x19
+caps event3 keys BTN_BACK
+node event4 name="pwm-vibrator" bus=0x19
+caps event4 ff FF_RUMBLE
+set persist.gammaos.gamepad.remap_btn=310:311
+set persist.gammaos.gamepad.pwm_intensity=128
+# Button Remap
+100 event2 EV_KEY BTN_TL 1
+100 event2 EV_SYN SYN_REPORT 0
+150 set persist.gammaos.gamepad.remap_btn=
+200 event2 EV_KEY BTN_TL 0
+200 event2 EV_SYN SYN_REPORT 0
+# Button Combo Map
+250 set persist.gammaos.gamepad.combo_map=314+315=316
+300 event2 EV_KEY BTN_SELECT 1
+300 event2 EV_SYN SYN_REPORT 0
+350 event2 EV_KEY BTN_START 1
+350 event2 EV_SYN SYN_REPORT 0
+400 event2 EV_KEY BTN_SELECT 0
+400 event2 EV_SYN SYN_REPORT 0
+450 event2 EV_KEY BTN_START 0
+450 event2 EV_SYN SYN_REPORT 0
+500 event2 EV_KEY BTN_START 1
+500 event2 EV_SYN SYN_REPORT 0
+800 event2 EV_KEY BTN_SELECT 1
+800 event2 EV_SYN SYN_REPORT 0
+850 event2 EV_KEY BTN_START 0
+850 event2 EV_KEY BTN_SELECT 0
+850 event2 EV_SYN SYN_REPORT 0
+900 set persist.gammaos.gamepad.combo_map=
+# Passthrough Blacklist, then the same button with ABXY Swap on
+950 set persist.gammaos.gamepad.blacklist_pass=305
+1000 event2 EV_KEY BTN_SOUTH 1
+1000 event2 EV_SYN SYN_REPORT 0
+1050 event2 EV_KEY BTN_SOUTH 0
+1050 event2 EV_SYN SYN_REPORT 0
+1100 swap 1
+1150 event2 EV_KEY BTN_SOUTH 1
+1150 event2 EV_SYN SYN_REPORT 0
+1200 event2 EV_KEY BTN_SOUTH 0
+1200 event2 EV_SYN SYN_REPORT 0
+1250 swap 0
+1260 set persist.gammaos.gamepad.blacklist_pass=
+# D-Pad to Analog
+1300 set persist.gammaos.gamepad.dpad_to_analog=1
+1350 event2 EV_KEY BTN_DPAD_LEFT 1
+1350 event2 EV_KEY BTN_DPAD_UP 1
+1350 event2 EV_SYN SYN_REPORT 0
+1400 event2 EV_KEY BTN_DPAD_LEFT 0
+1400 event2 EV_SYN SYN_REPORT 0
+1450 event2 EV_KEY BTN_DPAD_UP 0
+1450 event2 EV_SYN SYN_REPORT 0
+1500 set persist.gammaos.gamepad.dpad_to_analog=
+# PWM Intensity 128, then PWM Enable off
+1600 ff upload 0 0x8000 0x2000 200
+1600 ff play 0 1
+1900 set persist.gammaos.gamepad.pwm_enable=0
+2000 ff play 0 1
