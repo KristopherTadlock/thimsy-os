@@ -116,6 +116,7 @@ class PerfModule : public Module {
             state_.mode = arg;
             publish(ctx);
             ctx.log("mode " + arg);
+            if (hook_.empty()) return "error:no family hook";   // the mode is kept all the same
             if (!apply(ctx)) return "error:the family hook has no " + perf::actionFor(state_);
             return "ok";
         }

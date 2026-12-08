@@ -271,7 +271,8 @@ TEST_F(PerfTest, NoFamilyHookAtAll) {
     rig.svc.setFamily("");
     start();
     ASSERT_TRUE(rig.running("Perf"));
-    EXPECT_EQ(rig.ask("perf:max"), "error:the family hook has no perf-max");
+    EXPECT_EQ(rig.ask("perf:max"), "error:no family hook");
+    EXPECT_EQ(key(perf::kModeKey), "max");   // kept all the same
     EXPECT_EQ(rig.ask("perf:fixed-on"), "error:no family hook");
     EXPECT_TRUE(rig.svc.spawned.empty());
 }

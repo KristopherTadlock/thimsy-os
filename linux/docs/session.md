@@ -405,7 +405,7 @@ factory reset, clock) and the settings rows (`settings.d/session-sys.inc`, SEAM-
 
 | Verb | Module | Does | Answer |
 |---|---|---|---|
-| `perf:stock`, `perf:max`, `perf:powersave` | Perf | Keeps the mode (`sys.thimsy.perf.mode`) and runs the family hook's `perf-<mode>`, unless Battery Saver or the fixed mode is on (below). | `ok`; `error:the family hook has no perf-<mode>` (the mode is kept all the same); `error:unknown performance mode '<x>'` |
+| `perf:stock`, `perf:max`, `perf:powersave` | Perf | Keeps the mode (`sys.thimsy.perf.mode`) and runs the family hook's `perf-<mode>`, unless Battery Saver or the fixed mode is on (below). | `ok`; `error:no family hook` (the device has none) or `error:the family hook has no perf-<mode>` (it lacks the action); the mode is kept all the same in both; `error:unknown performance mode '<x>'` |
 | `perf:fixed-on`, `perf:fixed-off` | Perf | A game's fixed performance mode (Nano's `sys.gammaos.nano.fixedperf`, G9-13): the hook's `fixedperf-on`; off runs `fixedperf-off`, then the kept profile again. | `ok`; `error:no family hook` |
 | `factory-reset` | FactoryReset | Writes `/storage/.factory-reset` (durably) and reboots; `S00base` erases the settings at the next boot (below). | `ok`; `error:the data partition is not mounted` (a tmpfs `/storage`) |
 | `set-time:<epochMs>` | Clock | The system clock (`clock_settime`) and the RTC (`RTC_SET_TIME` on `/dev/rtc0`, in UTC). 2000 to 2099 only. | `ok` (an RTC failure is logged; the clock is set); `error:bad time '<x>'` |

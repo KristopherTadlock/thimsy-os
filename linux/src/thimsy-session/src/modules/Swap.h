@@ -19,14 +19,14 @@
 
 namespace thimsy {
 namespace session {
-namespace swap {
+namespace swapfile {
 
 constexpr const char* kSizeKey = "persist.gammaos.swap.size_mb";
 constexpr const char* kScript = "/etc/init.d/deferred/D15swap";
 constexpr const char* kStateKey = "sys.thimsy.swap.state";
 constexpr const char* kInUseKey = "sys.thimsy.swap.size_mb";
 
-}  // namespace swap
+}  // namespace swapfile
 
 std::unique_ptr<Module> makeSwapModule();
 
