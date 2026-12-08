@@ -4037,9 +4037,9 @@
   },
   "shade/gl/ShadeGlRunner.h": {
    "includes": [
-    "missing:GlobalShaderModel.h",
-    "missing:ShadeBundle.h",
-    "missing:ShadeChainPlan.h"
+    "nano:shade/GlobalShaderModel.h",
+    "nano:shade/ShadeBundle.h",
+    "nano:shade/ShadeChainPlan.h"
    ]
   },
   "shaderc/Backend.h": {

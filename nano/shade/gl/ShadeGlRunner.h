@@ -40,9 +40,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "GlobalShaderModel.h"
-#include "ShadeBundle.h"
-#include "ShadeChainPlan.h"
+/* One folder up (nano/shade), by path, so a build that has only nano/'s own include folders finds
+ * them (Android's bundle runner at SA1). */
+#include "../GlobalShaderModel.h"
+#include "../ShadeBundle.h"
+#include "../ShadeChainPlan.h"
 
 #ifdef __cplusplus
 extern "C" {

@@ -275,8 +275,8 @@ typedef struct {
 } scp_size;
 
 /* One axis: source, viewport, absolute or original, times the factor, rounded to the nearest pixel
- * and at least 1 (format 1's rule, kept). factor_override >= 0 replaces the factor (a format-1
- * @param factor's live value). */
+ * and at least 1 (format 1's rule, kept). factor is the axis's factor, or a format-1 @param factor's
+ * live value (scp_pass_sizes resolves it). */
 static inline int scp_axis_size_(const sb_scale_axis* a, float factor, int source, int viewport, int original) {
     double v;
     switch (a->type) {

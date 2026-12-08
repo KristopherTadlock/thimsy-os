@@ -780,6 +780,26 @@ static void test_format2_manifest(void) {
             CHECK(ts_manifest_parse_ex(kF2Manifest, strlen(kF2Manifest), &m, &st, err, sizeof(err)) &&
                       near(m.sb.params[0].def, 0.5f) && near(m.sb.passes[0].sx.factor, 0.5f),
                   "a comma locale does not change the manifest's numbers (%s): %s", loc, err);
+            {
+                /* Nor the live values: .shader_params and the built-in sliders read through the
+                 * shared gs_parse_float, as in the C locale (a comma still ends the number). */
+                static ts_store store;
+                float vals[TS_MAX_PARAMS];
+                const char* text = "Strength=0.8\n";
+                int ok = 0;
+                values[0] = 0.0f;
+                CHECK(ts_param_file_apply(&m, text, strlen(text), values) == 1 && near(values[0], 0.8f),
+                      "a comma locale: .shader_params' 0.8 is 0.8 (%s), got %g", loc, (double)values[0]);
+                CHECK(near(gs_parse_float(" 1.25e1x", &ok), 12.5f) && ok, "a comma locale: strtof's prefix in the C locale");
+                CHECK(gs_parse_float("0,5", &ok) == 0.0f && ok, "a comma locale: 0,5 is still 0");
+                CHECK(load_manifest("crt-simple", &s_m), "crt-simple");
+                ts_store_clear(&store);
+                ts_store_set(&store, "persist.gammaos.shader.crt-simple.scan_strength", "0.5");
+                ts_param_values_from_store(&s_m, &store, vals);
+                CHECK(near(vals[ts_manifest_param(&s_m, "uScanStrength")], 0.5f),
+                      "a comma locale: the scan_strength slider's 0.5 is 0.5, got %g",
+                      (double)vals[ts_manifest_param(&s_m, "uScanStrength")]);
+            }
             setlocale(LC_NUMERIC, "C");
         } else {
             printf("core_test: no comma-decimal locale installed; the locale case was not run\n");
