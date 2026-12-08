@@ -48,8 +48,9 @@
 #   Information shows after the version ("Thimsy 0.1.0 test 48"). Up to 40
 #   letters, digits, dots, hyphens and underscores in words split by single
 #   spaces; empty leaves it out.
-# THIMSY_OS_VERSION overrides ro.thimsy.version (default: the version of the
-#   tag git describe names, without its leading v; 20-build-props.sh).
+# THIMSY_OS_VERSION overrides ro.thimsy.version (default: the newest Linux
+#   release tag, v and a digit, git describe reaches, without its v; with no
+#   such tag, 0.0.0-dev; 20-build-props.sh).
 # THIMSY_SS_CREDS names the ScreenScraper developer credentials file (default
 #   <repo>/keys/screenscraper_dev.local.txt, gitignored; an ext4 clone has no
 #   keys/, so name the Windows checkout's file): when it exists, Nano gets the
@@ -214,6 +215,13 @@ case "$hex" in
        die 2 "THIMSY_COMMIT must be 7 to 40 hex digits, optionally with -dirty: \"$COMMIT\"" ;;
 esac
 OS_VERSION="${THIMSY_OS_VERSION:-}"
+# Default: the newest Linux release tag (v and a digit) git describe reaches,
+# without its v. The stock firmware's tag v.1.0.0-ANBERNICRGCUBE never matches.
+# With no such tag OS_VERSION stays empty and 20-build-props.sh writes
+# 0.0.0-dev (CU-REG-BUILD-10).
+if [ -z "$OS_VERSION" ]; then
+  OS_VERSION="$(git -C "$REPO" describe --tags --match 'v[0-9]*' --abbrev=0 2>/dev/null | sed 's/^v//')"
+fi
 # A hardware pack's cards carry its tier's root (card.sh: output-<sdk_from>/
 # images). The tier writes images/thimsy-build.stamp when it is built; a public
 # hardware pack needs a public tier build of this very commit

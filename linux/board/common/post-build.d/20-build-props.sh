@@ -16,8 +16,10 @@
 # on Android), which Nano's System Information reads (NanoSysInfo.h):
 #   ro.thimsy.version    THIMSY_OS_VERSION, else the version of the tag in
 #                        THIMSY_VERSION (git describe's "-<n>-g<hash>" and
-#                        "-dirty" and a leading "v" taken off), else 0.0.0-dev
-#                        (no tag: git describe --always gave a bare commit)
+#                        "-dirty" and a leading "v" taken off) when it starts
+#                        with a digit, else 0.0.0-dev (no tag: git describe
+#                        --always gave a bare commit; or a tag that is not a
+#                        Linux release, such as the stock v.1.0.0-ANBERNICRGCUBE)
 #   ro.thimsy.release    THIMSY_RELEASE ("test 48"), only when given; up to 40
 #                        letters, digits, dots, hyphens and underscores in words
 #                        split by single spaces, as Android's rule
@@ -59,9 +61,16 @@ if [ -z "$os_version" ]; then
 	v=${version#v}
 	v=${v%-dirty}
 	v=$(printf '%s' "$v" | sed 's/-[0-9][0-9]*-g[0-9a-f][0-9a-f]*$//')
+	# Only a real version: it starts with a digit (the stock firmware's tag
+	# v.1.0.0-ANBERNICRGCUBE does not), and is not a bare commit hash.
 	case $v in
-	*[!0-9a-f]*) os_version=$v ;;
-	*) if [ "${#v}" -ge 7 ]; then os_version=0.0.0-dev; else os_version=$v; fi ;;
+	[0-9]*)
+		case $v in
+		*[!0-9a-f]*) os_version=$v ;;
+		*) if [ "${#v}" -ge 7 ]; then os_version=0.0.0-dev; else os_version=$v; fi ;;
+		esac
+		;;
+	*) os_version=0.0.0-dev ;;
 	esac
 	[ -n "$os_version" ] || os_version=0.0.0-dev
 fi

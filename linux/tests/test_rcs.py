@@ -1866,9 +1866,9 @@ class TestSshPasswd(WorldCase):
 
 class TestD20Sound(WorldCase):
     """D20sound waits for device.json's audio.card_index (ro.thimsy.device.audio.card_index), the
-    card the session's ALSA_CARD and asound.conf use, and warns when device.json's audio.card is
-    not that card or sits at another index (the ARCs: card 1 behind HDMI's card 0, a Phase 0
-    check)."""
+    card the session's ALSA_CARD and /etc/alsa/conf.d/10-thimsy-default.conf use, and warns when
+    device.json's audio.card is not that card or sits at another index (the ARCs: card 1 behind
+    HDMI's card 0, a Phase 0 check)."""
 
     D20 = INITD + "/deferred/D20sound"
 
@@ -2806,7 +2806,8 @@ class TestPostBuild(unittest.TestCase):
         env = {"SOURCE_DATE_EPOCH": "0", "THIMSY_RELEASE": "test 48", "THIMSY_COMMIT": "4bf96ed-dirty"}
         for version, want in (("v0.1.0-alpha1-12-gabcdef0-dirty", "0.1.0-alpha1"), ("v0.2.0", "0.2.0"),
                               ("1.0", "1.0"), ("abcdef0", "0.0.0-dev"), ("abcdef0-dirty", "0.0.0-dev"),
-                              ("", "0.0.0-dev")):
+                              ("", "0.0.0-dev"), ("v.1.0.0-ANBERNICRGCUBE-1188-gb038aa14", "0.0.0-dev"),
+                              ("v.1.0.0-ANBERNICRGCUBE", "0.0.0-dev"), ("0123abc", "0.0.0-dev")):
             with self.subTest(version=version):
                 props = self.build_props("", dict(env, THIMSY_VERSION=version))
                 self.assertEqual(props["ro.thimsy.version"], want)
@@ -2831,6 +2832,9 @@ class TestPostBuild(unittest.TestCase):
         build = (LINUX / "build.sh").read_text(encoding="utf-8")
         for name in ("THIMSY_COMMIT", "THIMSY_RELEASE", "THIMSY_OS_VERSION"):
             self.assertIn('-e %s="$' % name, build)
+        # build.sh's default version comes only from a Linux release tag (v and a digit), never
+        # from the stock firmware's v.1.0.0-ANBERNICRGCUBE.
+        self.assertIn("describe --tags --match 'v[0-9]*' --abbrev=0", build)
 
     @needs_links
     def test_permissions_and_getty(self) -> None:
