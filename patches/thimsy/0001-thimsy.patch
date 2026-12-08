@@ -200123,10 +200123,10 @@ index 00000000000..d4164eadfdd
 +GS_PARAM(BLUR_LUMA_THRESHOLD,  GS_TYPE_BLUR_FILL,  "blurfill.luma_threshold",   "Luma Threshold",     "uLumaThreshold",    0.0f,  0.3f,    0.001f, 0.06f,  3, 0.0f,          0.3f,         GS_BAD_DEFAULT, 1)
 diff --git a/frameworks/base/cmds/gammaos-nano/shade/PixelGrid.c b/frameworks/base/cmds/gammaos-nano/shade/PixelGrid.c
 new file mode 100644
-index 00000000000..52449446bf2
+index 00000000000..3ddebef5c9f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/shade/PixelGrid.c
-@@ -0,0 +1,1881 @@
+@@ -0,0 +1,2933 @@
 +/* SPDX-License-Identifier: Apache-2.0 OR MIT
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -200135,7 +200135,8 @@ index 00000000000..52449446bf2
 + * order and precision (float where the C++ works in float), so both copies give the same locks on the
 + * same profiles (the parity test). Where the C++ sorts, the order of equal keys is the one its
 + * std::sort gives for up to 16 elements (stable), which is every case the estimator meets in
-+ * practice.
++ * practice. The C++'s thread_local scratch and per-frame vectors are pg_workspace's arrays here; the
++ * exact taps' map (exactAxisTaps) is the caller's pg_tap_cache.
 + */
 +#include "PixelGrid.h"
 +
@@ -200145,6 +200146,8 @@ index 00000000000..52449446bf2
 +#include <string.h>
 +
 +static const double kTwoPi = 6.283185307179586476925286766559;
++/* Tuning().exactBelow, which reconAxisOf compares with. */
++static const double kExactBelowDefault = 1.5;
 +
 +/* ---- Small helpers, as std::min, std::max and std::clamp compare ------------------------------ */
 +
@@ -200220,8 +200223,13 @@ index 00000000000..52449446bf2
 +    t->windows = 4;
 +    t->window_min_share = 0.05f;
 +    t->min_windows = 3;
-+    t->s_min = 1.5;
++    t->s_min = 1.1;
 +    t->s_max = 8.0;
++    t->exact_below = 1.5;
++    t->exact_rms_max = 1.0 / 255.0;
++    t->exact_contrast_min = 10.0;
++    t->exact_spacing_contrast_min = 11.0;
++    t->exact_rms_against = 3.0 / 255.0;
 +    t->rho_acquire = 0.60;
 +    t->rho_hold = 0.45;
 +    t->rho_decisive = 0.70;
@@ -200472,48 +200480,95 @@ index 00000000000..52449446bf2
 +
 +#define PG_MAX_PEAKS 16
 +
-+/* spectrumPeaks(): frequencies (cycles per texel) where the events' spectrum peaks, strongest first,
-+ * at most 16. Returns their count. */
-+static int spectrum_peaks(const pg_events* ev, pg_span span, const pg_tuning* t, pg_workspace* ws, double* out) {
-+    double mag[PG_MAX_PEAKS];
-+    int found = 0, n = 256, i, m, lo, hi;
++/* The events' spectrum (Spectrum): each bin's squared magnitude, up to the Nyquist bin, in one of the
++ * workspace's power arrays. */
++typedef struct {
++    const double* power;
++    int n;
++    double total;
++} pg_spectrum;
++
++/* spectrum(). */
++static pg_spectrum spectrum_of(const pg_events* ev, pg_span span, pg_workspace* ws, double* power) {
++    pg_spectrum sp;
++    int n = 256, i, m;
 +    double* re = ws->fft_re;
 +    double* im = ws->fft_im;
-+    if (ev->total <= 0.0) return 0;
-+    for (i = 0; i < PG_MAX_PEAKS; i++) mag[i] = 0.0;
++    sp.power = power;
++    sp.n = 0;
++    sp.total = ev->total;
++    if (ev->total <= 0.0) return sp;
 +    while (n < 4 * pg_maxi(span_length(span), 1)) n <<= 1;
-+    if (n > 4 * PG_MAX_LEN) return 0; /* never: a span is at most PG_MAX_LEN long */
++    if (n > 4 * PG_MAX_LEN) return sp; /* never: a span is at most PG_MAX_LEN long */
 +    for (i = 0; i < n; i++) re[i] = im[i] = 0.0;
 +    for (i = 0; i < ev->count; i++) {
 +        const size_t idx = (size_t)floor(ev->pos[i]) - (size_t)span.start;
 +        if (idx < (size_t)n) re[idx] += ev->weight[i];
 +    }
 +    fft(re, im, n);
-+    lo = pg_maxi(2, (int)ceil((double)n / t->s_max) - 1);
-+    hi = pg_mini(n / 2 - 2, (int)floor((double)n / t->s_min) + 1);
++    sp.n = n;
++    /* std::norm: re * re + im * im. */
++    for (m = 0; m <= n / 2; m++) power[m] = re[m] * re[m] + im[m] * im[m];
++    return sp;
++}
++
++/* spectrumPeaks(): peaks of at least `share` of the events' energy between frequencies f_lo and f_hi
++ * (cycles per texel, bins a little wider), strongest first, as magnitudes and frequencies; 16 at most
++ * (a stable descending insert keeps the 16 strongest). Returns their count. */
++static int spectrum_peaks(const pg_spectrum* sp, double f_lo, double f_hi, double share, double* mag_out,
++                          double* freq_out) {
++    int found = 0, m, i, lo, hi;
++    double floor_power;
++    const double* p = sp->power;
++    if (sp->n == 0) return 0;
++    lo = pg_maxi(2, (int)ceil(sp->n * f_lo) - 1);
++    hi = pg_mini(sp->n / 2 - 2, (int)floor(sp->n * f_hi) + 1);
++    floor_power = share * sp->total * share * sp->total;
 +    for (m = lo; m <= hi; m++) {
-+        const double before = cplx_abs(cplx(re[m - 1], im[m - 1]));
-+        const double here = cplx_abs(cplx(re[m], im[m]));
-+        const double after = cplx_abs(cplx(re[m + 1], im[m + 1]));
-+        double den, delta, freq;
++        double y0, y1, y2, den, delta, freq;
 +        int at;
-+        if (here < before || here < after || here < 0.15 * ev->total) continue;
-+        den = before - 2.0 * here + after;
-+        delta = den < 0.0 ? pg_clampd(0.5 * (before - after) / den, -0.5, 0.5) : 0.0;
-+        freq = (m + delta) / (double)n;
-+        /* A stable descending insert, keeping the 16 strongest. */
++        if (p[m] < p[m - 1] || p[m] < p[m + 1] || p[m] < floor_power) continue;
++        y0 = sqrt(p[m - 1]);
++        y1 = sqrt(p[m]);
++        y2 = sqrt(p[m + 1]);
++        den = y0 - 2.0 * y1 + y2;
++        delta = den < 0.0 ? pg_clampd(0.5 * (y0 - y2) / den, -0.5, 0.5) : 0.0;
++        freq = (m + delta) / (double)sp->n;
 +        at = found;
-+        while (at > 0 && mag[at - 1] < here) at--;
++        while (at > 0 && mag_out[at - 1] < y1) at--;
 +        if (at >= PG_MAX_PEAKS) continue;
 +        for (i = pg_mini(found, PG_MAX_PEAKS - 1); i > at; i--) {
-+            mag[i] = mag[i - 1];
-+            out[i] = out[i - 1];
++            mag_out[i] = mag_out[i - 1];
++            freq_out[i] = freq_out[i - 1];
 +        }
-+        mag[at] = here;
-+        out[at] = freq;
++        mag_out[at] = y1;
++        freq_out[at] = freq;
 +        if (found < PG_MAX_PEAKS) found++;
 +    }
 +    return found;
++}
++
++/* gridPeaks(): frequencies where the spectrum peaks, strongest first, for grids of s_floor to s_max
++ * texels per pixel. Returns their count. */
++static int grid_peaks(const pg_spectrum* sp, const pg_tuning* t, double s_floor, double* out) {
++    double mag[PG_MAX_PEAKS];
++    return spectrum_peaks(sp, 1.0 / t->s_max, 1.0 / s_floor, 0.15, mag, out);
++}
++
++/* foldPeaks(): grids of s_min to exact_below texels per pixel, found through their mirror peaks (f and
++ * 1 - f look the same to the spectrum), appended as (share of the events' energy, frequency): weaker
++ * peaks count here, as the exact fit decides them. */
++static int fold_peaks(const pg_spectrum* sp, const pg_tuning* t, double* strength, double* freq, int count) {
++    double mag[PG_MAX_PEAKS], f[PG_MAX_PEAKS];
++    int n, i;
++    if (!(t->s_min < t->exact_below) || sp->total <= 0.0) return count;
++    n = spectrum_peaks(sp, 1.0 - 1.02 / t->s_min, 1.0 - 1.0 / t->exact_below, 0.05, mag, f);
++    for (i = 0; i < n; i++) {
++        strength[count] = mag[i] / sp->total;
++        freq[count] = 1.0 - f[i];
++        count++;
++    }
++    return count;
 +}
 +
 +/* How a grid's events split between the two texels (bilinear knots) or texel boundaries (steps)
@@ -200776,9 +200831,11 @@ index 00000000000..52449446bf2
 +    memset(p->max_g, 0, sizeof(float) * (size_t)n);
 +    memset(p->max_b, 0, sizeof(float) * (size_t)n);
 +    memset(p->range, 0, sizeof(float) * (size_t)n);
++    p->line_count = 0;
 +    return 1;
 +}
 +
++/* Kept for the duplicate test, without the raw lines (it doesn't read them). */
 +static void profile_copy(pg_profile* dst, const pg_profile* src) {
 +    const size_t bytes = sizeof(float) * (size_t)src->n;
 +    dst->n = src->n;
@@ -200788,20 +200845,28 @@ index 00000000000..52449446bf2
 +    memcpy(dst->max_g, src->max_g, bytes);
 +    memcpy(dst->max_b, src->max_b, bytes);
 +    memcpy(dst->range, src->range, bytes);
++    dst->lines = NULL;
++    dst->line_count = 0;
 +}
 +
 +int pg_sample_line(int r, int lines, int across) {
 +    return pg_mini(across - 1, (int)floor((r + 0.5) * across / lines));
 +}
 +
++int pg_exact_line(int l, int lines, int across) { return pg_sample_line(l, lines, across); }
++
++/* lineCount(). */
++static int line_count_of(const pg_profile* p) { return p->n > 0 && p->lines != NULL ? p->line_count : 0; }
++
 +static float px_of(const uint8_t* rgba, size_t row_bytes, int left, int top, int x, int y, int c) {
 +    return rgba[(size_t)(top + y) * row_bytes + (size_t)((left + x) * 4 + c)] / 255.f;
 +}
 +
 +int pg_compute_profiles(const uint8_t* rgba, size_t row_bytes, int left, int top, int width, int height,
-+                        const pg_tuning* t, pg_profile* horizontal, pg_profile* vertical) {
++                        const pg_tuning* t, pg_profile* horizontal, pg_profile* vertical, int raw_lines) {
 +    const int lines = t->sample_lines;
 +    int axis, ok = 1;
++    if (raw_lines > PG_EXACT_LINES) return 0;
 +    for (axis = 0; axis < 2; axis++) {
 +        pg_profile* p = axis == 0 ? horizontal : vertical;
 +        const int len = axis == 0 ? width : height;
@@ -200839,6 +200904,17 @@ index 00000000000..52449446bf2
 +            p->max_b[j] = mx[2];
 +            p->range[j] = pg_max3f(mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]);
 +        }
++        if (p->lines != NULL && raw_lines > 0) {
++            int l, c;
++            for (l = 0; l < raw_lines; l++) {
++                const int q = pg_exact_line(l, raw_lines, across);
++                for (c = 0; c < 3; c++)
++                    for (j = 0; j < len; j++)
++                        p->lines[((size_t)l * 3 + (size_t)c) * (size_t)len + (size_t)j] =
++                            axis == 0 ? px_of(rgba, row_bytes, left, top, j, q, c) : px_of(rgba, row_bytes, left, top, q, j, c);
++            }
++            p->line_count = raw_lines;
++        }
 +    }
 +    return ok;
 +}
@@ -200870,17 +200946,42 @@ index 00000000000..52449446bf2
 +    return out;
 +}
 +
++uint16_t pg_float_to_half(float f) {
++    uint32_t bits;
++    uint16_t sign;
++    float a, m;
++    long mant;
++    int ex, e;
++    memcpy(&bits, &f, sizeof(bits));
++    sign = (uint16_t)((bits >> 16) & 0x8000u);
++    a = fabsf(f);
++    if (!(a < 65520.f)) return (uint16_t)(sign | 0x7bffu); /* the largest finite half */
++    if (a < 6.103515625e-05f) {                             /* subnormal: units of 2^-24 */
++        return (uint16_t)(sign | (uint16_t)lrintf(a * 16777216.f));
++    }
++    m = frexpf(a, &ex); /* a = m * 2^ex, m in [0.5, 1) */
++    mant = lrintf((m * 2.f - 1.f) * 1024.f);
++    e = ex - 1 + 15;
++    if (mant == 1024) {
++        mant = 0;
++        e++;
++    }
++    if (e >= 31) return (uint16_t)(sign | 0x7bffu);
++    return (uint16_t)(sign | (uint16_t)((e << 10) | mant));
++}
++
 +static float clean_half(uint16_t h) {
 +    const float v = pg_half_to_float(h);
 +    return isfinite(v) ? pg_maxf(v, 0.f) : 0.f;
 +}
 +
 +int pg_unpack_profiles(const uint16_t* rgba_f16, size_t row_bytes, int width, int height, pg_profile* horizontal,
-+                       pg_profile* vertical) {
++                       pg_profile* vertical, int raw_lines) {
 +    int axis;
 +    if (rgba_f16 == NULL || width <= 0 || height <= 0 || width > PG_MAX_LEN || height > PG_MAX_LEN ||
-+        row_bytes < 4 * sizeof(uint16_t) * (size_t)pg_maxi(width, height))
++        raw_lines < 0 || raw_lines > PG_EXACT_LINES || row_bytes < 4 * sizeof(uint16_t) * (size_t)pg_maxi(width, height))
 +        return 0;
++    if (raw_lines > 0 && (horizontal->lines == NULL || vertical->lines == NULL)) return 0;
 +    for (axis = 0; axis < 2; axis++) {
 +        pg_profile* p = axis == 0 ? horizontal : vertical;
 +        const int len = axis == 0 ? width : height;
@@ -200896,8 +200997,447 @@ index 00000000000..52449446bf2
 +            p->max_g[j] = clean_half(low_row[4 * j + 1]);
 +            p->max_b[j] = clean_half(low_row[4 * j + 2]);
 +        }
++        if (raw_lines > 0) {
++            int l, c;
++            for (l = 0; l < raw_lines; l++) {
++                const uint16_t* line =
++                    (const uint16_t*)((const uint8_t*)rgba_f16 + (size_t)(4 + axis * raw_lines + l) * row_bytes);
++                for (c = 0; c < 3; c++)
++                    for (j = 0; j < len; j++)
++                        p->lines[((size_t)l * 3 + (size_t)c) * (size_t)len + (size_t)j] = clean_half(line[4 * j + c]);
++            }
++            p->line_count = raw_lines;
++        }
 +    }
 +    return 1;
++}
++
++/* ---- The exact fit of the raw lines (grids under exact_below) --------------------------------- */
++
++/* The raw lines the exact fits read, prepared once per frame and axis (FitLines): each line's channel
++ * average (linear in the native values, so the exact models hold for it as for each channel, at a
++ * third of the cost), only the lines with content in the span (more than rounding noise between
++ * neighbouring texels), the most detailed first. The values live in the workspace. */
++typedef struct {
++    const double* v[PG_EXACT_LINES];
++    int count;
++    int lo;
++    int hi;
++} pg_fit_lines;
++
++/* prepareLines(). */
++static pg_fit_lines prepare_lines(const pg_profile* p, pg_span span, pg_workspace* ws) {
++    pg_fit_lines lines;
++    double energy[PG_EXACT_LINES];
++    int order[PG_EXACT_LINES];
++    int found = 0, l, j, i;
++    const int n = p->n;
++    const int count = line_count_of(p);
++    lines.count = 0;
++    lines.lo = span.start + 1;
++    lines.hi = span.end - 1;
++    if (count == 0 || lines.lo < 0 || lines.hi > n || lines.hi - lines.lo < 8) return lines;
++    for (l = 0; l < count && l < PG_EXACT_LINES; l++) {
++        const float* r = &p->lines[(size_t)l * 3 * (size_t)n];
++        double* v = ws->fit_values[l];
++        double e = 0.0;
++        for (j = 0; j < n; j++) v[j] = ((double)r[j] + r[n + j] + r[2 * n + j]) / 3.0;
++        for (j = lines.lo; j + 1 < lines.hi; j++) e += (v[j + 1] - v[j]) * (v[j + 1] - v[j]);
++        if (e / (lines.hi - lines.lo - 1) >= 1.0 / (255.0 * 255.0)) {
++            /* A stable descending insert (std::stable_sort by energy). */
++            int at = found;
++            while (at > 0 && energy[at - 1] < e) at--;
++            for (i = found; i > at; i--) {
++                energy[i] = energy[i - 1];
++                order[i] = order[i - 1];
++            }
++            energy[at] = e;
++            order[at] = l;
++            found++;
++        }
++    }
++    for (i = 0; i < found; i++) lines.v[i] = ws->fit_values[order[i]];
++    lines.count = found;
++    return lines;
++}
++
++typedef struct {
++    double sse;
++    double dof;
++} pg_fitted;
++
++/* floorInt(): floor() for the fits' inner loops. */
++static int floor_int(double v) {
++    const int i = (int)v;
++    return i - ((double)i > v);
++}
++
++/* fitBilinearLine(): least squares of v over texels [lo, hi) as linear interpolation between native
++ * centres o + (k + 1/2) s: the normal equations are tridiagonal (the Thomas algorithm). */
++static void fit_bilinear_line(const double* v, int lo, int hi, double s, double o, pg_fitted* f, pg_workspace* ws) {
++    const double inv = 1.0 / s;
++    const double u0 = (lo + 0.5 - o) * inv - 0.5;
++    const int m = hi - lo;
++    const int k0 = floor_int(u0);
++    const int n = floor_int(u0 + (m - 1) * inv) + 2 - k0;
++    double *off, *diag, *rhs, *inv_d, *qs, *x;
++    int* ks;
++    const double* y;
++    double sse = 0.0;
++    int i;
++    /* Never with s > 1 (n is at most m + 3); a fit that would not fit the scratch counts as no fit. */
++    if (m <= 0 || n <= 0 || 4 * (size_t)n + (size_t)m > sizeof(ws->fit_scratch) / sizeof(ws->fit_scratch[0]) ||
++        m > PG_MAX_LEN)
++        return;
++    off = ws->fit_scratch; /* the off-diagonal (symmetric) */
++    diag = off + n;
++    rhs = diag + n;
++    inv_d = rhs + n;
++    qs = inv_d + n;
++    ks = ws->fit_k;
++    y = v + lo;
++    for (i = 0; i < 4 * n + m; i++) off[i] = 0.0;
++    for (i = 0; i < n; i++) diag[i] = 1e-9;
++    for (i = 0; i < m; i++) {
++        const double u = u0 + i * inv;
++        const int fl = floor_int(u);
++        const int k = fl - k0;
++        const double q = u - fl, p = 1.0 - q;
++        ks[i] = k;
++        qs[i] = q;
++        diag[k] += p * p;
++        diag[k + 1] += q * q;
++        off[k] += p * q; /* between k and k + 1 */
++        rhs[k] += p * y[i];
++        rhs[k + 1] += q * y[i];
++    }
++    inv_d[0] = 1.0 / diag[0];
++    for (i = 1; i < n; i++) {
++        const double r = off[i - 1] * inv_d[i - 1];
++        diag[i] -= r * off[i - 1];
++        rhs[i] -= r * rhs[i - 1];
++        inv_d[i] = 1.0 / diag[i];
++    }
++    x = rhs; /* back substitution in place */
++    x[n - 1] *= inv_d[n - 1];
++    for (i = n - 2; i >= 0; i--) x[i] = (x[i] - off[i] * x[i + 1]) * inv_d[i];
++    for (i = 0; i < m; i++) {
++        const int k = ks[i];
++        const double q = qs[i];
++        const double d = y[i] - (x[k] + q * (x[k + 1] - x[k]));
++        sse += d * d;
++    }
++    f->sse += sse;
++    f->dof += m - n;
++}
++
++/* fitPlateauLine(): flat cells, each native pixel the mean of the texels whose centres it covers. */
++static void fit_plateau_line(const double* v, int lo, int hi, double s, double o, pg_fitted* f) {
++    const double inv = 1.0 / s;
++    const double c0 = (lo + 0.5 - o) * inv;
++    int j = lo, cells = 0;
++    double sse = 0.0;
++    int cell = floor_int(c0);
++    while (j < hi) {
++        int e = j, count;
++        double sum = 0.0, sq = 0.0;
++        while (e < hi && floor_int(c0 + (e - lo) * inv) == cell) {
++            sum += v[e];
++            sq += v[e] * v[e];
++            e++;
++        }
++        count = e - j;
++        sse += pg_maxd(0.0, sq - sum * sum / count);
++        cells++;
++        j = e;
++        cell++;
++    }
++    f->sse += sse;
++    f->dof += (hi - lo) - cells;
++}
++
++/* The lines searches run on (the most detailed), and the ones a held lock is checked on. */
++#define PG_SEARCH_LINES 3
++#define PG_HOLD_LINES 4
++/* The fine stage's candidates, its quick screen and its full fits (kFoldCandidates, kScreenLines,
++ * kScreenHalf, kScreenRmsFactor, kScreenContrastMin, kMaxFullFits). */
++#define PG_FOLD_CANDIDATES 3
++#define PG_SCREEN_LINES 2
++#define PG_SCREEN_HALF 48
++static const double kScreenRmsFactor = 3.0;
++static const double kScreenContrastMin = 3.0;
++#define PG_MAX_FULL_FITS 2
++
++/* rmsOver(): the residual per degree of freedom over the first `count` lines on texels [a, b),
++ * leaving out the worst quarter (an overlay drawn at the display's resolution spoils the lines it
++ * crosses for every grid). */
++static double rms_over(const pg_fit_lines* lines, int count, int flat, double s, double o, int a, int b,
++                       pg_workspace* ws) {
++    double key[PG_EXACT_LINES];
++    pg_fitted per[PG_EXACT_LINES];
++    int n = 0, l, i, keep;
++    double sse = 0.0, dof = 0.0;
++    count = pg_mini(count, lines->count);
++    for (l = 0; l < count; l++) {
++        pg_fitted f;
++        double k;
++        int at;
++        f.sse = 0.0;
++        f.dof = 0.0;
++        if (flat)
++            fit_plateau_line(lines->v[l], a, b, s, o, &f);
++        else
++            fit_bilinear_line(lines->v[l], a, b, s, o, &f, ws);
++        k = f.dof > 0.0 ? f.sse / f.dof : 1.0;
++        /* std::sort of up to 8 entries is an insertion sort: stable, ascending. */
++        at = n;
++        while (at > 0 && k < key[at - 1]) at--;
++        for (i = n; i > at; i--) {
++            key[i] = key[i - 1];
++            per[i] = per[i - 1];
++        }
++        key[at] = k;
++        per[at] = f;
++        n++;
++    }
++    if (n == 0) return 1.0;
++    keep = n - (n + 2) / 4; /* 1 of 3 or 4 left out, 2 of 6 or 8 */
++    for (i = 0; i < keep; i++) {
++        sse += per[i].sse;
++        dof += per[i].dof;
++    }
++    return dof > 0.0 ? sqrt(sse / dof) : 1.0;
++}
++
++/* edgeOrigin(): nearest scaling allows only a narrow range of origins, which a search in steps can
++ * miss: its steps fix the range (fitEdges), and the origin is its middle. */
++static double edge_origin(const pg_profile* p, int a, int b, double s, double hint, pg_workspace* ws) {
++    events_of(p, make_span(a - 1, b + 1), PG_PLATEAU, &ws->scratch);
++    return fit_edges(&ws->scratch, s, hint, ws).origin;
++}
++
++/* scanOrigin(): the best bilinear origin among from + i * step * s, |i| <= steps, on texels [a, b),
++ * then between the steps by a parabola through the best and its neighbours. */
++static double scan_origin(const pg_fit_lines* lines, int count, double s, double from, int steps, double step, int a,
++                          int b, double* rms, pg_workspace* ws) {
++    double e[13];
++    int at = 0, i;
++    double offset = 0.0;
++    if (steps > 6) steps = 6;
++    for (i = -steps; i <= steps; i++) {
++        e[i + steps] = rms_over(lines, count, 0, s, from + step * i * s, a, b, ws);
++        if (e[i + steps] < e[at]) at = i + steps;
++    }
++    if (at > 0 && at < 2 * steps) {
++        const double l = e[at - 1], m = e[at], r = e[at + 1];
++        const double den = l - 2.0 * m + r;
++        if (den > 1e-12) offset = pg_clampd(0.5 * (l - r) / den, -0.5, 0.5);
++    }
++    if (rms) *rms = e[at];
++    return from + step * (at - steps + offset) * s;
++}
++
++/* searchOrigin(): a whole period in steps of 0.08 of a pixel, then every 0.02 around the best. */
++static double search_origin(const pg_fit_lines* lines, double s, double from, int a, int b, double* rms,
++                            pg_workspace* ws) {
++    const double coarse = scan_origin(lines, PG_SEARCH_LINES, s, from, 6, 0.08, a, b, NULL, ws);
++    return scan_origin(lines, PG_SEARCH_LINES, s, coarse, 2, 0.02, a, b, rms, ws);
++}
++
++/* screenLines(): of the windows of 2 * PG_SCREEN_HALF texels at a quarter, half and three quarters of
++ * the span, the one where the lines have the most detail, and its PG_SCREEN_LINES most detailed
++ * lines. */
++static pg_fit_lines screen_lines(const pg_fit_lines* lines) {
++    pg_fit_lines out;
++    double best_detail = -1.0;
++    int q;
++    out.count = 0;
++    out.lo = 0;
++    out.hi = 0;
++    if (lines->count == 0) return out;
++    for (q = 1; q <= 3; q++) {
++        const int middle = lines->lo + (lines->hi - lines->lo) * q / 4;
++        const int a = pg_maxi(lines->lo, middle - PG_SCREEN_HALF);
++        const int b = pg_mini(lines->hi, middle + PG_SCREEN_HALF);
++        double detail[PG_EXACT_LINES];
++        int idx[PG_EXACT_LINES];
++        int l, j, i, n = 0;
++        double total = 0.0;
++        for (l = 0; l < lines->count; l++) {
++            const double* v = lines->v[l];
++            double e = 0.0;
++            int at;
++            for (j = a; j + 1 < b; j++) e += (v[j + 1] - v[j]) * (v[j + 1] - v[j]);
++            at = n; /* stable, descending */
++            while (at > 0 && detail[at - 1] < e) at--;
++            for (i = n; i > at; i--) {
++                detail[i] = detail[i - 1];
++                idx[i] = idx[i - 1];
++            }
++            detail[at] = e;
++            idx[at] = l;
++            n++;
++        }
++        for (i = 0; i < PG_SCREEN_LINES && i < n; i++) total += detail[i];
++        if (total <= best_detail) continue;
++        best_detail = total;
++        out.count = 0;
++        out.lo = a;
++        out.hi = b;
++        for (i = 0; i < PG_SCREEN_LINES && i < n; i++) out.v[out.count++] = lines->v[idx[i]];
++    }
++    return out;
++}
++
++static pg_exact exact_default(void) {
++    pg_exact r;
++    r.ok = 0;
++    r.measured = 0;
++    r.rms = 1.0;
++    r.contrast = 0.0;
++    r.origin = 0.0;
++    r.s = 0.0;
++    r.spacing_contrast = 0.0;
++    return r;
++}
++
++/* screenFit(): the quick screen, on screen_lines: the best origin and its residual, and how much
++ * worse half a pixel off fits. */
++static pg_exact screen_fit(const pg_profile* p, const pg_fit_lines* lines, const pg_grid* g, pg_workspace* ws) {
++    pg_exact r = exact_default();
++    const int a = lines->lo, b = lines->hi;
++    int flat;
++    r.s = g->s;
++    r.origin = g->origin;
++    if (lines->count < 1 || b - a < 8) return r;
++    r.measured = 1;
++    flat = g->type == PG_PLATEAU;
++    r.origin = flat ? edge_origin(p, a, b, g->s, g->origin, ws)
++                    : scan_origin(lines, PG_SCREEN_LINES, g->s, g->origin, 6, 0.08, a, b, NULL, ws);
++    r.rms = rms_over(lines, PG_SCREEN_LINES, flat, g->s, r.origin, a, b, ws);
++    r.contrast = rms_over(lines, PG_SCREEN_LINES, flat, g->s, r.origin + 0.5 * g->s, a, b, ws) /
++                 pg_maxd(r.rms, 0.05 / 255.0);
++    return r;
++}
++
++/* acquireFit(): a grid on acquisition: the spacing and origin from the origins that fit best in
++ * windows across the span, then the residual over every line, how much worse half a pixel off fits,
++ * and how much worse a spacing a pixel off over the span fits. Each test only when the ones before it
++ * pass. */
++static pg_exact acquire_fit(const pg_profile* p, const pg_fit_lines* lines, const pg_grid* g, const pg_tuning* t,
++                            pg_workspace* ws) {
++    pg_exact r = exact_default();
++    const int lo = lines->lo, hi = lines->hi;
++    const double floor_rms = 0.05 / 255.0;
++    int flat, windows;
++    double s, origin, best, pivot, k, worse;
++    int di;
++    r.s = g->s;
++    r.origin = g->origin;
++    if (lines->count < 3 || !(g->s > 1.0)) return r;
++    r.measured = 1;
++    flat = g->type == PG_PLATEAU;
++    s = g->s;
++    origin = g->origin;
++    /* Windows of at least 48 texels, four at most: their best origins against position give the
++     * spacing (their drift) and the origin where they meet, in the middle. */
++    windows = pg_clampi((hi - lo) / 48, 1, 4);
++    if (windows >= 2) {
++        double xs[4], ds[4], wts[4];
++        double sw = 0, sx = 0, sd = 0, mx, md, sxx = 0, sxd = 0, slope, at_pivot, kk;
++        int w, i;
++        for (w = 0; w < windows; w++) {
++            const int a = lo + (hi - lo) * w / windows, b = lo + (hi - lo) * (w + 1) / windows;
++            double e = 0.0;
++            const double o = flat ? edge_origin(p, a, b, s, origin, ws) : search_origin(lines, s, origin, a, b, &e, ws);
++            if (flat) e = rms_over(lines, PG_SEARCH_LINES, 1, s, o, a, b, ws);
++            xs[w] = 0.5 * (a + b);
++            ds[w] = s * wrap((o - origin) / s);
++            wts[w] = 1.0 / (e * e + floor_rms * floor_rms);
++        }
++        for (i = 1; i < windows; i++) ds[i] = ds[i - 1] + s * wrap((ds[i] - ds[i - 1]) / s);
++        for (i = 0; i < windows; i++) {
++            sw += wts[i];
++            sx += wts[i] * xs[i];
++            sd += wts[i] * ds[i];
++        }
++        mx = sx / sw;
++        md = sd / sw;
++        for (i = 0; i < windows; i++) {
++            sxx += wts[i] * (xs[i] - mx) * (xs[i] - mx);
++            sxd += wts[i] * (xs[i] - mx) * (ds[i] - md);
++        }
++        slope = sxx > 0.0 ? sxd / sxx : 0.0; /* the drift per texel */
++        pivot = 0.5 * (lo + hi);
++        /* A boundary of the true grid near the pivot, and the spacing that drifts as measured. */
++        at_pivot = origin + md + slope * (pivot - mx);
++        kk = floor((pivot - at_pivot) / s);
++        if (fabs(slope) < 0.5) {
++            const double s_new = s / (1.0 - slope);
++            origin = at_pivot + kk * s - kk * s_new;
++            s = s_new;
++        } else {
++            origin = at_pivot;
++        }
++    }
++    if (flat)
++        origin = edge_origin(p, lo, hi, s, origin, ws);
++    else
++        origin = scan_origin(lines, PG_SEARCH_LINES, s, origin, 2, 0.02, lo, hi, NULL, ws);
++    best = rms_over(lines, lines->count, flat, s, origin, lo, hi, ws);
++    r.s = s;
++    r.origin = origin;
++    r.rms = best;
++    if (best > t->exact_rms_max) return r;
++    r.contrast = rms_over(lines, lines->count, flat, s, origin + 0.5 * s, lo, hi, ws) / pg_maxd(best, floor_rms);
++    r.spacing_contrast = r.contrast;
++    if (r.contrast < t->exact_contrast_min) return r;
++    /* A spacing that drifts a pixel over the span, met at its middle. */
++    pivot = 0.5 * (lo + hi);
++    k = floor((pivot - origin) / s);
++    worse = 1e9;
++    for (di = 0; di < 2; di++) {
++        const double d = di == 0 ? -1.0 : 1.0;
++        const double s2 = s * (1.0 + d * s / (hi - lo));
++        worse = pg_mind(worse, rms_over(lines, lines->count, flat, s2, origin + k * (s - s2), lo, hi, ws));
++    }
++    r.spacing_contrast = worse / pg_maxd(best, floor_rms);
++    r.ok = r.spacing_contrast >= t->exact_spacing_contrast_min;
++    return r;
++}
++
++/* holdFit(): a held lock: the residual on its grid and half a pixel off, on the most detailed lines. */
++static pg_exact hold_fit(const pg_fit_lines* lines, const pg_grid* g, pg_workspace* ws) {
++    pg_exact r = exact_default();
++    int flat;
++    double on, off;
++    r.s = g->s;
++    r.origin = g->origin;
++    if (lines->count < 3) return r;
++    r.measured = 1;
++    flat = g->type == PG_PLATEAU;
++    on = rms_over(lines, PG_HOLD_LINES, flat, g->s, g->origin, lines->lo, lines->hi, ws);
++    off = rms_over(lines, PG_HOLD_LINES, flat, g->s, g->origin + 0.5 * g->s, lines->lo, lines->hi, ws);
++    r.rms = pg_mind(on, off);
++    if (off < on) r.origin = g->origin + 0.5 * g->s;
++    r.contrast = pg_maxd(on, off) / pg_maxd(r.rms, 0.05 / 255.0);
++    return r;
++}
++
++pg_exact pg_exact_fit(const pg_profile* p, pg_span span, const pg_grid* g, const pg_tuning* t, int search,
++                      pg_workspace* ws) {
++    const pg_fit_lines lines = prepare_lines(p, span, ws);
++    pg_exact r;
++    if (search > 0) return acquire_fit(p, &lines, g, t, ws);
++    if (search < 0) {
++        pg_fit_lines screen;
++        if (lines.count < 3) return exact_default();
++        screen = screen_lines(&lines);
++        return screen_fit(p, &screen, g, ws);
++    }
++    r = hold_fit(&lines, g, ws);
++    r.ok = r.measured && r.rms <= t->exact_rms_max && r.contrast >= t->exact_contrast_min;
++    return r;
 +}
 +
 +/* ---- Estimator -------------------------------------------------------------------------------- */
@@ -201002,181 +201542,338 @@ index 00000000000..52449446bf2
 +    f->off_grid = 1.0;
 +    f->confidence = PG_CONFIDENCE_NORMAL;
 +    f->edge_far = 0;
++    f->fine_candidates = 0;
 +}
 +
-+/* The refine lambda of estimate(). */
-+static int refine_candidate(const pg_events* ev, pg_grid_type type, double f0, pg_span span, const pg_tuning* t,
-+                            pg_candidate* c) {
++/* The refine lambda of estimate(): a peak's phase fit and coherence, for grids of s_lo to s_hi. Under
++ * coarse_min every texel holds parts of two events and coherence means little: a phase that runs
++ * straight through the span is enough to try, and the exact fit decides. */
++static int refine_candidate(const pg_events* ev, pg_grid_type type, double f0, double s_lo, double s_hi,
++                            double coarse_min, pg_span span, const pg_tuning* t, pg_candidate* c) {
 +    const pg_fit fit = phase_fit(ev, span, f0, t);
 +    double s;
 +    pg_coherence co;
 +    if (!fit.ok || fit.freq <= 0.0) return 0;
 +    s = 1.0 / fit.freq;
-+    if (s < t->s_min * 0.98 || s > t->s_max * 1.02) return 0;
++    if (s < s_lo * 0.98 || s > s_hi * 1.02) return 0;
 +    co = measure_events(ev, span, type, s, span.start);
 +    c->grid = make_grid(s, co.origin, 0, type);
 +    c->rho = co.rho;
 +    c->rms = fit.rms;
 +    c->off_grid = co.off_grid;
++    if (s < coarse_min) return fit.rms <= t->fit_rms_max;
 +    return co.rho >= t->rho_acquire && fit.rms <= t->fit_rms_max;
 +}
 +
-+#define PG_MAX_FREQS (4 * PG_MAX_PEAKS)
++static pg_candidate candidate_default(void) {
++    pg_candidate c;
++    c.grid = grid_default();
++    c.rho = 0.0;
++    c.rms = 1.0;
++    c.off_grid = 1.0;
++    return c;
++}
 +
-+void pg_estimate(const pg_profile* p, pg_span span, const pg_tuning* t, pg_workspace* ws, pg_axis_frame* out) {
++/* The candidates lambda of estimate(): each peak as a plateau grid, else as a bilinear one whose steps
++ * are incoherent (a plateau source's second differences are coherent too, half a pixel off). Appends
++ * to accepted (which holds at least *count + nfreq) and returns the new count. */
++static int candidates_of(const double* freqs, int nfreq, double s_lo, double s_hi, double coarse_min, pg_span span,
++                         const pg_tuning* t, const pg_workspace* ws, pg_candidate* accepted, int count) {
++    int i;
++    for (i = 0; i < nfreq; i++) {
++        pg_candidate c = candidate_default();
++        if (refine_candidate(&ws->plateau, PG_PLATEAU, freqs[i], s_lo, s_hi, coarse_min, span, t, &c)) {
++            accepted[count++] = c;
++            continue;
++        }
++        if (refine_candidate(&ws->bilinear, PG_BILINEAR, freqs[i], s_lo, s_hi, coarse_min, span, t, &c)) {
++            const pg_coherence steps = measure_events(&ws->plateau, span, PG_PLATEAU, c.grid.s, span.start);
++            if (steps.rho < t->rho_hold) accepted[count++] = c;
++        }
++    }
++    return count;
++}
++
++#define PG_MAX_FREQS (4 * PG_MAX_PEAKS)
++#define PG_MAX_HINTS 4
++
++void pg_estimate(const pg_profile* p, pg_span span, const pg_tuning* t, int fine, pg_workspace* ws,
++                 pg_axis_frame* out) {
 +    const pg_events* plateau = &ws->plateau;
 +    const pg_events* bilinear = &ws->bilinear;
 +    double freqs[PG_MAX_FREQS];
 +    pg_candidate accepted[PG_MAX_FREQS + 1];
-+    pg_candidate best;
-+    int nfreq, nacc = 0, i, n0, agree;
++    /* Grids under coarse_min that the coarse stage found a reason to try: a finer grid through a coarse
++     * grid's events, or the grid a coarse one is the alias of. */
++    pg_candidate hints[PG_MAX_HINTS];
++    int nhints = 0;
++    int coarse_candidates = 0;
++    pg_candidate best = candidate_default();
++    pg_spectrum plateau_spectrum, bilinear_spectrum;
++    pg_fit_lines lines;
++    double exact_rms = 0.0;
++    int nfreq, nacc = 0, i, n0, agree, coarse = 0;
 +    double nearest_off = 1.0;
++    double coarse_min, n_peaks[PG_MAX_PEAKS];
++    int fine_range;
 +    pg_grid g;
 +
 +    axis_frame_init(out);
 +    out->span = span;
++    lines.count = 0;
++    lines.lo = lines.hi = 0;
 +    if (!pg_has_evidence(p, span, t)) return;
 +    out->evidence = PG_EVIDENCE_UNSTABLE;
 +
 +    events_of(p, span, PG_PLATEAU, &ws->plateau);
 +    events_of(p, span, PG_BILINEAR, &ws->bilinear);
++    /* From coarse_min up the profiles find and confirm a grid on their own; under it only the exact
++     * fit of the raw lines confirms one, and only on frames the tracker gives it to (`fine`). */
++    coarse_min = pg_maxd(t->s_min, t->exact_below);
++    fine_range = t->s_min < coarse_min;
 +
 +    /* Events sit on a lattice of texel centres or boundaries, so a frequency f and 1 - f look the
 +     * same to the spectrum: grids under 2 texels per pixel are found through their mirror. */
-+    nfreq = spectrum_peaks(plateau, span, t, ws, freqs);
-+    nfreq += spectrum_peaks(bilinear, span, t, ws, freqs + nfreq);
++    plateau_spectrum = spectrum_of(plateau, span, ws, ws->power_plateau);
++    bilinear_spectrum = spectrum_of(bilinear, span, ws, ws->power_bilinear);
++    nfreq = grid_peaks(&plateau_spectrum, t, coarse_min, freqs);
++    {
++        const int nb = grid_peaks(&bilinear_spectrum, t, coarse_min, n_peaks);
++        for (i = 0; i < nb; i++) freqs[nfreq++] = n_peaks[i];
++    }
 +    n0 = nfreq;
 +    for (i = 0; i < n0; i++) {
-+        if (1.0 - freqs[i] <= 1.02 / t->s_min) freqs[nfreq++] = 1.0 - freqs[i];
++        if (1.0 - freqs[i] <= 1.02 / coarse_min) freqs[nfreq++] = 1.0 - freqs[i];
 +    }
 +
-+    for (i = 0; i < nfreq; i++) {
-+        pg_candidate c;
-+        c.grid = grid_default();
-+        c.rho = 0.0;
-+        c.rms = 1.0;
-+        c.off_grid = 1.0;
-+        if (refine_candidate(plateau, PG_PLATEAU, freqs[i], span, t, &c)) {
-+            accepted[nacc++] = c;
-+            continue;
-+        }
-+        if (refine_candidate(bilinear, PG_BILINEAR, freqs[i], span, t, &c)) {
-+            /* A plateau source's second differences are coherent too, half a pixel off: a bilinear
-+             * grid has to have incoherent steps. */
-+            const pg_coherence steps = measure_events(plateau, span, PG_PLATEAU, c.grid.s, span.start);
-+            if (steps.rho < t->rho_hold) accepted[nacc++] = c;
-+        }
-+    }
-+    if (t->s_min <= 2.0 && t->s_max >= 2.0) {
-+        int pagree = 0;
-+        const pg_coherence pc = pair_coherence(p, span, span.start, t, &pagree);
-+        if (pagree && pc.rho >= t->rho_acquire) {
-+            const pg_coherence steps = measure_events(plateau, span, PG_PLATEAU, 2.0, span.start);
-+            if (steps.rho < t->rho_acquire) {
-+                pg_candidate c;
-+                c.grid = make_grid(2.0, pc.origin, 0, PG_BILINEAR);
-+                c.rho = pc.rho;
-+                c.rms = 0.0;
-+                c.off_grid = 0.0;
-+                accepted[nacc++] = c;
++    /* Build 47's estimate, from coarse_min up (the coarse lambda: a break is its `return false`). */
++    do {
++        nacc = candidates_of(freqs, nfreq, coarse_min, t->s_max, coarse_min, span, t, ws, accepted, 0);
++        if (coarse_min <= 2.0 && t->s_max >= 2.0) {
++            int pagree = 0;
++            const pg_coherence pc = pair_coherence(p, span, span.start, t, &pagree);
++            if (pagree && pc.rho >= t->rho_acquire) {
++                const pg_coherence steps = measure_events(plateau, span, PG_PLATEAU, 2.0, span.start);
++                if (steps.rho < t->rho_acquire) {
++                    pg_candidate c;
++                    c.grid = make_grid(2.0, pc.origin, 0, PG_BILINEAR);
++                    c.rho = pc.rho;
++                    c.rms = 0.0;
++                    c.off_grid = 0.0;
++                    accepted[nacc++] = c;
++                }
 +            }
 +        }
-+    }
-+    if (nacc == 0) return;
++        if (nacc == 0) break;
++        coarse_candidates = 1;
 +
-+    /* The coarsest grid that explains the events: the frame's apparent resolution (the first of the
-+     * largest period, as a stable sort puts it first). */
-+    best = accepted[0];
-+    for (i = 1; i < nacc; i++)
-+        if (accepted[i].grid.s > best.grid.s) best = accepted[i];
++        /* The coarsest grid that explains the events: the frame's apparent resolution (the first of
++         * the largest period, as a stable sort puts it first). */
++        best = accepted[0];
++        for (i = 1; i < nacc; i++)
++            if (accepted[i].grid.s > best.grid.s) best = accepted[i];
 +
-+    /* Energy off the grid: a finer grid that explains it, or detail finer than any grid that can be
-+     * rebuilt. */
-+    if (best.off_grid > t->off_grid_max) {
-+        int moved = 0, m;
-+        for (m = 2; m <= 4 && !moved; m++) {
-+            const double s = best.grid.s / m;
-+            const pg_events* ev;
-+            pg_coherence co;
-+            if (s < t->s_min) break;
-+            ev = best.grid.type == PG_PLATEAU ? plateau : bilinear;
-+            co = measure_events(ev, span, best.grid.type, s, best.grid.origin);
-+            if (co.rho >= t->rho_acquire && co.off_grid <= t->off_grid_max) {
-+                best.grid.s = s;
-+                best.grid.origin = co.origin;
-+                best.rho = co.rho;
-+                best.off_grid = co.off_grid;
-+                moved = 1;
++        /* Energy off the grid: a finer grid that explains it, or detail finer than any grid that can
++         * be rebuilt. */
++        if (best.off_grid > t->off_grid_max) {
++            int moved = 0, m;
++            for (m = 2; m <= 4 && !moved; m++) {
++                const double s = best.grid.s / m;
++                const pg_events* ev;
++                pg_coherence co;
++                if (s < coarse_min) {
++                    if (s >= t->s_min && nhints < PG_MAX_HINTS) {
++                        pg_candidate h = best;
++                        h.grid.s = s;
++                        hints[nhints++] = h;
++                    }
++                    break;
++                }
++                ev = best.grid.type == PG_PLATEAU ? plateau : bilinear;
++                co = measure_events(ev, span, best.grid.type, s, best.grid.origin);
++                if (co.rho >= t->rho_acquire && co.off_grid <= t->off_grid_max) {
++                    best.grid.s = s;
++                    best.grid.origin = co.origin;
++                    best.rho = co.rho;
++                    best.off_grid = co.off_grid;
++                    moved = 1;
++                }
++            }
++            if (!moved) break;
++        }
++
++        /* Check the grid against its exact model where knots and steps do not share texels (s >= 2).
++         * A grid that fails has energy it cannot account for: detail finer than it, or it is the alias
++         * of a grid under 2 texels per pixel, of period s / (s - 1). */
++        if (best.grid.s >= 2.0 - 1e-3 && !is_double_bilinear(best.grid.type, best.grid.s)) {
++            int consistent = 1;
++            /* The grid has energy where it predicts none (an alias's signature), not only too little
++             * where it predicts some (a softer frame than its model). */
++            int excess = 1;
++            if (best.grid.type == PG_BILINEAR) {
++                const pg_split sp = best_split(p, span, &best.grid, 0, 1);
++                consistent = sp.excess <= 0.001;
++                /* In the range where it can be an alias (up to 3 texels per pixel), a grid whose
++                 * origin is far from both edges of the span may be one; such a frame still reports its
++                 * grid, for the bob detector, but never locks. */
++                if (consistent && best.grid.s <= 3.0 + 1e-3) {
++                    const pg_span mirrored = pg_mirror_span(span, p->n);
++                    const double da = fabs(wrap((sp.origin - span.start) / best.grid.s));
++                    const double db = fabs(wrap((sp.origin - mirrored.start) / best.grid.s));
++                    out->edge_far = pg_mind(da, db) > 0.35;
++                }
++                if (consistent) best.grid.origin = sp.origin;
++            } else if (fit_edges(plateau, best.grid.s, best.grid.origin, ws).off > 0.03) {
++                pg_split sp = best_split(p, span, &best.grid, 1, 1);
++                /* A widened split that wins on score but fails its own tighter deficit cap must not
++                 * reject a frame the one-texel ramp explains within the usual allowance. */
++                if (sp.widen > 0.0 && !(sp.excess <= 0.010 && sp.deficit <= kWidenedDeficitMax))
++                    sp = best_split(p, span, &best.grid, 1, 0);
++                /* A widened ramp is only believed when it fits from both sides. */
++                consistent = sp.excess <= 0.010 && sp.deficit <= (sp.widen > 0.0 ? kWidenedDeficitMax : 0.10);
++                excess = sp.excess > 0.010;
++                if (consistent) best.grid.origin = sp.origin;
++            }
++            if (!consistent) {
++                double partner;
++                const pg_events* ev;
++                pg_coherence cp;
++                int explains;
++                if (best.grid.s <= 2.0 + 1e-3) break;
++                partner = best.grid.s / (best.grid.s - 1.0);
++                ev = best.grid.type == PG_PLATEAU ? plateau : bilinear;
++                cp = measure_events(ev, span, best.grid.type, partner, best.grid.origin);
++                explains = cp.rho >= t->rho_acquire &&
++                           (best.grid.type == PG_BILINEAR || fit_edges(plateau, partner, cp.origin, ws).off <= 0.03);
++                if (!explains) break;
++                if (partner < coarse_min) {
++                    /* Under coarse_min a fine grid fits a soft coarse frame trivially when its pixels
++                     * line up with the coarse ones: only a coarse grid that cannot place the energy
++                     * is taken for an alias there. */
++                    if (partner >= t->s_min && excess && nhints < PG_MAX_HINTS) {
++                        pg_candidate h = best;
++                        h.grid.s = partner;
++                        h.grid.origin = cp.origin;
++                        h.rho = cp.rho;
++                        h.off_grid = cp.off_grid;
++                        hints[nhints++] = h;
++                    }
++                    break;
++                }
++                best.grid.s = partner;
++                best.grid.origin = cp.origin;
++                best.rho = cp.rho;
++                best.off_grid = cp.off_grid;
 +            }
 +        }
-+        if (!moved) return;
-+    }
-+
-+    /* Check the grid against its exact model where knots and steps do not share texels (s >= 2). A
-+     * grid that fails has energy it cannot account for: detail finer than it, or it is the alias of
-+     * a grid under 2 texels per pixel, of period s / (s - 1). */
-+    if (best.grid.s >= 2.0 - 1e-3 && !is_double_bilinear(best.grid.type, best.grid.s)) {
-+        int consistent = 1;
-+        if (best.grid.type == PG_BILINEAR) {
-+            const pg_split sp = best_split(p, span, &best.grid, 0, 1);
-+            consistent = sp.excess <= 0.001;
-+            /* In the range where it can be an alias (up to 3 texels per pixel), a grid whose origin is
-+             * far from both edges of the span may be one; such a frame still reports its grid, for
-+             * the bob detector, but never locks. */
-+            if (consistent && best.grid.s <= 3.0 + 1e-3) {
-+                const pg_span mirrored = pg_mirror_span(span, p->n);
-+                const double da = fabs(wrap((sp.origin - span.start) / best.grid.s));
-+                const double db = fabs(wrap((sp.origin - mirrored.start) / best.grid.s));
-+                out->edge_far = pg_mind(da, db) > 0.35;
-+            }
-+            if (consistent) best.grid.origin = sp.origin;
-+        } else if (fit_edges(plateau, best.grid.s, best.grid.origin, ws).off > 0.03) {
-+            pg_split sp = best_split(p, span, &best.grid, 1, 1);
-+            /* A widened split that wins on score but fails its own tighter deficit cap must not
-+             * reject a frame the one-texel ramp explains within the usual allowance. */
-+            if (sp.widen > 0.0 && !(sp.excess <= 0.010 && sp.deficit <= kWidenedDeficitMax))
-+                sp = best_split(p, span, &best.grid, 1, 0);
-+            /* A widened ramp is only believed when it fits from both sides. */
-+            consistent = sp.excess <= 0.010 && sp.deficit <= (sp.widen > 0.0 ? kWidenedDeficitMax : 0.10);
-+            if (consistent) best.grid.origin = sp.origin;
-+        }
-+        if (!consistent) {
-+            double partner;
-+            const pg_events* ev;
-+            pg_coherence cp;
-+            int explains;
-+            if (best.grid.s <= 2.0 + 1e-3) return;
-+            partner = best.grid.s / (best.grid.s - 1.0);
-+            ev = best.grid.type == PG_PLATEAU ? plateau : bilinear;
-+            cp = measure_events(ev, span, best.grid.type, partner, best.grid.origin);
-+            explains = cp.rho >= t->rho_acquire &&
-+                       (best.grid.type == PG_BILINEAR || fit_edges(plateau, partner, cp.origin, ws).off <= 0.03);
-+            if (!explains || partner < t->s_min) return;
-+            best.grid.s = partner;
-+            best.grid.origin = cp.origin;
-+            best.rho = cp.rho;
-+            best.off_grid = cp.off_grid;
-+        }
-+    }
-+    /* Nearest scaling leaves the origin a range wide: its middle, so every frame agrees. */
-+    if (best.grid.type == PG_PLATEAU) {
-+        const pg_edge_fit ef = fit_edges(plateau, best.grid.s, best.grid.origin, ws);
-+        nearest_off = ef.off;
-+        if (ef.off <= 0.03) best.grid.origin = ef.origin;
-+    }
-+
-+    /* Under 2 texels per pixel nothing but the comb sees the grid, and the comb cannot tell it from
-+     * the alias of a coarser one, so it needs positive evidence. */
-+    if (best.grid.s < 2.0 - 1e-3) {
++        /* Nearest scaling leaves the origin a range wide: its middle, so every frame agrees. */
 +        if (best.grid.type == PG_PLATEAU) {
-+            if (nearest_off > 0.03) return;
-+        } else {
-+            const double partner = best.grid.s / (best.grid.s - 1.0);
-+            const pg_coherence cp = measure_events(bilinear, span, PG_BILINEAR, partner, best.grid.origin);
-+            const pg_grid pg2 = make_grid(partner, cp.origin, 0, PG_BILINEAR);
-+            const pg_split sp = best_split(p, span, &pg2, 0, 1);
-+            if (sp.excess <= 0.001) return;
++            const pg_edge_fit ef = fit_edges(plateau, best.grid.s, best.grid.origin, ws);
++            nearest_off = ef.off;
++            if (ef.off <= 0.03) best.grid.origin = ef.origin;
 +        }
++
++        /* Under 2 texels per pixel nothing but the comb sees the grid, and the comb cannot tell it
++         * from the alias of a coarser one, so it needs positive evidence. */
++        if (best.grid.s < 2.0 - 1e-3) {
++            if (best.grid.type == PG_PLATEAU) {
++                if (nearest_off > 0.03) break;
++            } else {
++                const double partner = best.grid.s / (best.grid.s - 1.0);
++                const pg_coherence cp = measure_events(bilinear, span, PG_BILINEAR, partner, best.grid.origin);
++                const pg_grid pg2 = make_grid(partner, cp.origin, 0, PG_BILINEAR);
++                const pg_split sp = best_split(p, span, &pg2, 0, 1);
++                if (sp.excess <= 0.001) break;
++            }
++        }
++        coarse = 1;
++    } while (0);
++
++    /* Under coarse_min every texel holds parts of two events, so the profiles cannot confirm a grid at
++     * all: only the exact fit of the raw lines does, which also refuses smooth content and gives the
++     * spacing and origin. A frame the coarse stage found no grid in tries the grids it hinted at, and
++     * when it had no coarse candidate at all those of the mirror peaks too, coarsest first. Each is
++     * screened first on the middle of the span, and the full fit runs PG_MAX_FULL_FITS times at most. */
++    if (!coarse) {
++        pg_candidate fines[PG_MAX_HINTS + PG_FOLD_CANDIDATES * 2];
++        double fs[PG_FOLD_CANDIDATES];
++        int nfines = 0, nfs = 0, full = 0, found = 0, ntried = 0;
++        double tried[PG_MAX_HINTS + PG_FOLD_CANDIDATES * 2];
++        pg_fit_lines screen;
++        if (!fine_range) return;
++        for (i = 0; i < nhints; i++) fines[nfines++] = hints[i];
++        /* The strongest PG_FOLD_CANDIDATES mirror peaks no hint has, each once. */
++        if (!coarse_candidates) {
++            double strength[2 * PG_MAX_PEAKS], ffreq[2 * PG_MAX_PEAKS];
++            int nfold = 0, order[2 * PG_MAX_PEAKS], k, j;
++            nfold = fold_peaks(&plateau_spectrum, t, strength, ffreq, nfold);
++            nfold = fold_peaks(&bilinear_spectrum, t, strength, ffreq, nfold);
++            /* std::stable_sort by strength, descending. */
++            for (k = 0; k < nfold; k++) {
++                int at = k;
++                while (at > 0 && strength[order[at - 1]] < strength[k]) {
++                    order[at] = order[at - 1];
++                    at--;
++                }
++                order[at] = k;
++            }
++            for (k = 0; k < nfold; k++) {
++                const double f = ffreq[order[k]];
++                int known = 0;
++                for (j = 0; j < nhints; j++) known |= fabs(1.0 / hints[j].grid.s - f) < 1e-3;
++                for (j = 0; j < nfs; j++) known |= fabs(fs[j] - f) < 1e-3;
++                if (!known) fs[nfs++] = f;
++                if (nfs >= PG_FOLD_CANDIDATES) break;
++            }
++        }
++        out->fine_candidates = nfines > 0 || nfs > 0;
++        if (!fine || !out->fine_candidates) return;
++        lines = prepare_lines(p, span, ws);
++        if (lines.count < 3) return;
++        nfines = candidates_of(fs, nfs, t->s_min, coarse_min, coarse_min, span, t, ws, fines, nfines);
++        /* std::stable_sort by spacing, descending. */
++        for (i = 1; i < nfines; i++) {
++            const pg_candidate c = fines[i];
++            int at = i;
++            while (at > 0 && fines[at - 1].grid.s < c.grid.s) {
++                fines[at] = fines[at - 1];
++                at--;
++            }
++            fines[at] = c;
++        }
++        screen = screen_lines(&lines);
++        for (i = 0; i < nfines && !found && full < PG_MAX_FULL_FITS; i++) {
++            const pg_candidate c = fines[i];
++            int seen = 0, j, ti;
++            for (j = 0; j < ntried; j++) seen |= fabs(tried[j] - c.grid.s) <= 1e-3 * tried[j];
++            if (seen) continue;
++            tried[ntried++] = c.grid.s;
++            /* Here a bilinear frame's steps are coherent too, so the comb cannot tell the scaling
++             * either: the model that fits says. */
++            for (ti = 0; ti < 2; ti++) {
++                const pg_grid_type type =
++                    ti == 0 ? c.grid.type : (c.grid.type == PG_PLATEAU ? PG_BILINEAR : PG_PLATEAU);
++                pg_grid gg = c.grid;
++                pg_exact sc, ef;
++                gg.type = type;
++                sc = screen_fit(p, &screen, &gg, ws);
++                if (sc.rms > kScreenRmsFactor * t->exact_rms_max || sc.contrast < kScreenContrastMin) continue;
++                gg.origin = sc.origin;
++                ef = acquire_fit(p, &lines, &gg, t, ws);
++                full++;
++                if (!ef.ok) {
++                    if (full >= PG_MAX_FULL_FITS) break;
++                    continue;
++                }
++                best = c;
++                best.grid = make_grid(ef.s, ef.origin, 0, type);
++                exact_rms = ef.rms;
++                nearest_off = type == PG_PLATEAU ? fit_edges(plateau, ef.s, ef.origin, ws).off : 1.0;
++                found = 1;
++                break;
++            }
++        }
++        if (!found) return;
 +    }
 +
 +    /* Place it on the measured span, or on the mirrored one when that is the one its edges fit. */
@@ -201220,12 +201917,17 @@ index 00000000000..52449446bf2
 +    if (g.n <= 0 || g.s < t->s_min - 1e-6 || g.s > t->s_max + 1e-6) return;
 +
 +    /* An emulator's viewport usually has whole-texel edges: then the grid is exactly n pixels over the
-+     * span, when that explains the events as well as the measured one. */
++     * span, when that explains the events (or, under coarse_min, the lines) as well as the measured
++     * one. */
 +    if (agree) {
 +        const pg_span sp = out->span;
 +        const pg_grid exact = make_grid((double)span_length(sp) / g.n, (double)sp.start, g.n, g.type);
 +        int ok;
-+        if (g.type == PG_PLATEAU && nearest_off <= 0.03) {
++        if (!coarse) {
++            const double e = rms_over(&lines, lines.count, g.type == PG_PLATEAU, exact.s, exact.origin, lines.lo,
++                                      lines.hi, ws);
++            ok = e <= pg_maxd(1.25 * exact_rms, exact_rms + 0.1 / 255.0);
++        } else if (g.type == PG_PLATEAU && nearest_off <= 0.03) {
 +            ok = off_edges_at(plateau, exact.s, exact.origin) <= nearest_off + 0.005;
 +        } else {
 +            const pg_coherence ce = pg_measure(p, span, g.type, exact.s, exact.origin, t, ws);
@@ -201272,6 +201974,8 @@ index 00000000000..52449446bf2
 +    pg_axis_lock_init(&a->lock);
 +    axis_frame_init(&a->frame);
 +    a->prev.n = 0;
++    a->prev.lines = NULL;
++    a->prev.line_count = 0;
 +    a->have_prev = 0;
 +    a->prev_scored = 0;
 +    a->distinct = 0;
@@ -201295,6 +201999,9 @@ index 00000000000..52449446bf2
 +    a->refine_grid = grid_default();
 +    a->phase_count = 0;
 +    a->bob_until = 0;
++    a->fine_tries = 0;
++    a->fine_wait = 0;
++    a->fine_recent = 1;
 +}
 +
 +void pg_axis_tracker_reset(pg_axis_tracker* a) {
@@ -201335,12 +202042,65 @@ index 00000000000..52449446bf2
 +    a->phases[a->phase_count++] = g;
 +}
 +
++/* fineLock(). */
++static int fine_lock(const pg_axis_tracker* a) { return a->lock.locked && a->lock.grid.s < a->t.exact_below; }
++
++int pg_axis_tracker_wants_lines(const pg_axis_tracker* a) {
++    return fine_lock(a) || (a->fine_recent && a->fine_wait == 0);
++}
++
++/* fineTried(). */
++static void fine_tried(pg_axis_tracker* a, int found) {
++    if (found) {
++        a->fine_tries = 0;
++        a->fine_wait = 0;
++        return;
++    }
++    a->fine_tries++;
++    a->fine_wait = a->fine_tries < PG_FINE_TRIES_BEFORE_SPACING   ? 0
++                   : a->fine_tries < PG_FINE_TRIES_BEFORE_BACKOFF ? PG_FINE_EVERY - 1
++                                                                  : PG_FINE_BACKOFF_EVERY - 1;
++}
++
 +/* evaluateLock(). */
-+static int evaluate_lock(pg_axis_tracker* a, const pg_profile* p, pg_span span, int* against, pg_workspace* ws) {
++static int evaluate_lock(pg_axis_tracker* a, const pg_profile* p, pg_span span, int fine_turn, int* against,
++                         pg_workspace* ws) {
 +    const pg_grid g = a->lock.grid;
-+    const pg_coherence c = pg_measure(p, span, g.type, g.s, g.origin, &a->t, ws);
++    pg_coherence c;
 +    pg_grid measured;
 +    int m;
++    if (g.s < a->t.exact_below) {
++        /* Under exact_below the profiles' coherence cannot judge the grid: the raw lines do, on its
++         * origin. Smooth content fits any fine grid, so it holds the lock as no evidence would, and so
++         * does a frame without the lines; detail the grid cannot explain is against it. A frame that
++         * fits the grid half a pixel off instead does not hold it, but gives the bob detector its
++         * phase. */
++        pg_fit_lines lines;
++        int flat;
++        double on;
++        *against = 0;
++        a->frame.rho = 1.0;
++        a->frame.off_grid = 0.0;
++        a->refine_factor = 0;
++        lines = prepare_lines(p, span, ws);
++        if (lines.count < 3) return 1;
++        flat = g.type == PG_PLATEAU;
++        on = rms_over(&lines, PG_HOLD_LINES, flat, g.s, g.origin, lines.lo, lines.hi, ws);
++        *against = on > a->t.exact_rms_against;
++        a->frame.rho = 1.0 - pg_mind(1.0, on / a->t.exact_rms_against);
++        measured = g;
++        if (on > 1.5 * a->t.exact_rms_max) {
++            const double off = rms_over(&lines, PG_HOLD_LINES, flat, g.s, g.origin + 0.5 * g.s, lines.lo, lines.hi, ws);
++            if (off <= 1.5 * a->t.exact_rms_max) {
++                measured.origin = g.origin + 0.5 * g.s;
++                push_phase(a, measured);
++            }
++            return 0;
++        }
++        push_phase(a, measured);
++        return 1;
++    }
++    c = pg_measure(p, span, g.type, g.s, g.origin, &a->t, ws);
 +    *against = c.rho < a->t.rho_against;
 +    a->frame.rho = c.rho;
 +    a->frame.off_grid = c.off_grid;
@@ -201365,6 +202125,16 @@ index 00000000000..52449446bf2
 +        if (s < a->t.s_min) break;
 +        cf = pg_measure(p, span, g.type, s, g.origin, &a->t, ws);
 +        if (cf.rho < a->t.rho_hold || cf.off_grid > a->t.off_grid_max) continue;
++        if (s < a->t.exact_below) {
++            /* Only on the frames given to fine grids, with the raw lines (wants_lines asks for them). */
++            const pg_grid trial = make_grid(s, cf.origin, 0, g.type);
++            int ok;
++            a->fine_recent = 1;
++            if (!fine_turn) continue;
++            ok = pg_exact_fit(p, span, &trial, &a->t, 1, ws).ok;
++            fine_tried(a, ok);
++            if (!ok) continue;
++        }
 +        coarse_event = g.origin + (g.type == PG_BILINEAR ? 0.5 * g.s : 0.0);
 +        fine_event = cf.origin + (g.type == PG_BILINEAR ? 0.5 * s : 0.0);
 +        if (fabs(wrap((coarse_event - fine_event) / s)) > a->t.hold_phase_tolerance) continue;
@@ -201411,7 +202181,7 @@ index 00000000000..52449446bf2
 +    const pg_tuning* t = &a->t;
 +    const pg_span measured = pg_find_span(p, t);
 +    const int duplicate = a->have_prev && !span_empty(measured) && pg_is_duplicate(p, &a->prev, measured, t);
-+    int phases, lock_good = 1, against = 0, moved = 0, need;
++    int phases, lock_good = 1, against = 0, moved = 0, need, fine_turn;
 +    pg_axis_frame est;
 +
 +    profile_copy(&a->prev, p);
@@ -201468,6 +202238,8 @@ index 00000000000..52449446bf2
 +    a->duplicate_used = 0;
 +
 +    phases = a->phase_count;
++    /* This frame may try grids under exact_below: it has the raw lines and it is their turn. */
++    fine_turn = a->fine_wait == 0 && line_count_of(p) > 0;
 +    if (a->lock.locked) {
 +        /* The picture moved or resized: content outside the lock, or at least a native pixel of the
 +         * lock empty at both ends (dark content at one edge keeps the lock). A moved picture is
@@ -201476,7 +202248,7 @@ index 00000000000..52449446bf2
 +        const int outside = measured.start < g.origin - 1.0 || measured.end > grid_end(&g) + 1.0;
 +        const int shrunk = measured.start >= g.origin + g.s && measured.end <= grid_end(&g) - g.s;
 +        moved = outside || shrunk;
-+        lock_good = evaluate_lock(a, p, moved ? measured : a->uni, &against, ws);
++        lock_good = evaluate_lock(a, p, moved ? measured : a->uni, fine_turn, &against, ws);
 +        a->span_changes = moved ? a->span_changes + 1 : 0;
 +        a->moved_fits = 0;
 +        if (moved && lock_good) {
@@ -201489,9 +202261,23 @@ index 00000000000..52449446bf2
 +    if (!a->lock.locked || !lock_good || moved) {
 +        /* A moved picture is estimated on its own span, not the union of the old one, so the
 +         * candidate counter can confirm its grid while the old lock still holds. */
-+        pg_estimate(p, moved ? measured : a->uni, t, ws, &est);
++        pg_estimate(p, moved ? measured : a->uni, t, fine_turn, ws, &est);
 +        if (est.evidence == PG_EVIDENCE_GRID) {
 +            if (a->phase_count == phases) push_phase(a, est.grid);
++        }
++        /* A fine grid found starts the tries over; a frame with candidates but none found counts a try
++         * when it was the fine grids' turn, else brings the next try a frame closer. */
++        if (est.evidence == PG_EVIDENCE_GRID && est.grid.s < t->exact_below) {
++            fine_tried(a, 1);
++            a->fine_recent = 1;
++        } else if (est.fine_candidates) {
++            a->fine_recent = 1;
++            if (fine_turn)
++                fine_tried(a, 0);
++            else if (a->fine_wait > 0)
++                a->fine_wait--;
++        } else {
++            a->fine_recent = 0;
 +        }
 +        if (est.evidence == PG_EVIDENCE_GRID && !est.edge_far) {
 +            if (a->candidate_frames > 0 && pg_same_grid(&a->candidate, &est.grid, t)) {
@@ -201582,6 +202368,10 @@ index 00000000000..52449446bf2
 +    const int x = pg_axis_tracker_push(&t->x, horizontal, time_ns, &t->ws);
 +    const int y = pg_axis_tracker_push(&t->y, vertical, time_ns, &t->ws);
 +    return x || y;
++}
++
++int pg_tracker_wants_lines(const pg_tracker* t) {
++    return pg_axis_tracker_wants_lines(&t->x) || pg_axis_tracker_wants_lines(&t->y);
 +}
 +
 +void pg_tracker_reset(pg_tracker* t) {
@@ -201767,7 +202557,9 @@ index 00000000000..52449446bf2
 +    r.lo = lo;
 +    r.hi = hi;
 +    if (lock->locked && lock->grid.n > 0 && lock->grid.s > 0) {
-+        r.mode = lock->grid.type == PG_PLATEAU ? 1 : 2;
++        /* Bilinear grids under exact_below (only the exact fit locks them) read the tap tables; every
++         * other grid keeps Pass B's own taps. Android compares with the default tuning's. */
++        r.mode = lock->grid.type == PG_PLATEAU ? 1 : lock->grid.s < kExactBelowDefault ? 3 : 2;
 +        r.s = lock->grid.s;
 +        r.origin = lo + lock->grid.origin;
 +        r.size = lock->grid.n;
@@ -201775,6 +202567,266 @@ index 00000000000..52449446bf2
 +        r.size = hi - lo;
 +    }
 +    return r;
++}
++
++/* ---- Pass B's tap tables (bilinear grids under exact_below) ----------------------------------- */
++
++static pg_tap_run tap_run_single(int first, double w) {
++    pg_tap_run run;
++    int i;
++    run.first = first;
++    run.count = 1;
++    for (i = 0; i < PG_MAX_TAPS; i++) run.weight[i] = 0.0;
++    run.weight[0] = w;
++    return run;
++}
++
++/* windowTaps(): the weights over texels [j0, j0 + count) that rebuild native pixel k of a bilinear
++ * grid with the least noise gain: sum_j w_j A_j = e_k, where texel j shows (1 - q) n[a] + q n[a + 1]
++ * at u = a + q, its centre in pixel units, with the pixels clamped to the grid's ends. The minimum-
++ * norm solution of the normal equations (a little ridge). Returns how far it is from exact (0: exact
++ * for a frame scaled from the grid), or a large value when the window leaves [lo, hi) or the grid. */
++static double window_taps(const pg_grid* g, int k, int lo, int hi, int j0, int count, double* w) {
++    struct {
++        int a, b;
++        double p, q;
++    } rows[PG_MAX_TAPS];
++    double m[PG_MAX_TAPS + 1][PG_MAX_TAPS + 1];
++    double y[PG_MAX_TAPS + 1];
++    double back[PG_MAX_TAPS + 1];
++    int first = g->n, last = -1, i, u, c, r;
++    double off = 0.0;
++    if (j0 < lo || j0 + count > hi || j0 + 0.5 < g->origin || j0 + count - 0.5 >= grid_end(g)) return 1e9;
++    for (i = 0; i < count; i++) {
++        const double uu = (j0 + i + 0.5 - g->origin) / g->s - 0.5;
++        const double fl = floor(uu);
++        const int a = pg_clampi((int)fl, 0, g->n - 1);
++        const int b = pg_clampi((int)fl + 1, 0, g->n - 1);
++        const double q = a == b ? 0.0 : uu - fl;
++        rows[i].a = a;
++        rows[i].b = b;
++        rows[i].p = 1.0 - q;
++        rows[i].q = q;
++        first = pg_mini(first, a);
++        last = pg_maxi(last, b);
++    }
++    if (k < first || k > last) return 1e9;
++    u = last - first + 1;
++    if (u > PG_MAX_TAPS + 1) return 1e9;
++    for (r = 0; r <= PG_MAX_TAPS; r++) {
++        y[r] = 0.0;
++        back[r] = 0.0;
++        for (c = 0; c <= PG_MAX_TAPS; c++) m[r][c] = 0.0;
++    }
++    for (i = 0; i < count; i++) {
++        const int a = rows[i].a - first, b = rows[i].b - first;
++        m[a][a] += rows[i].p * rows[i].p;
++        if (rows[i].b != rows[i].a) {
++            m[b][b] += rows[i].q * rows[i].q;
++            m[a][b] += rows[i].p * rows[i].q;
++            m[b][a] += rows[i].p * rows[i].q;
++        }
++    }
++    for (i = 0; i < u; i++) m[i][i] += 1e-12;
++    y[k - first] = 1.0;
++    /* Gaussian elimination with partial pivoting (u is 7 at most). */
++    for (c = 0; c < u; c++) {
++        int piv = c;
++        for (r = c + 1; r < u; r++)
++            if (fabs(m[r][c]) > fabs(m[piv][c])) piv = r;
++        if (piv != c) {
++            double tmp;
++            for (i = 0; i < u; i++) {
++                tmp = m[c][i];
++                m[c][i] = m[piv][i];
++                m[piv][i] = tmp;
++            }
++            tmp = y[c];
++            y[c] = y[piv];
++            y[piv] = tmp;
++        }
++        for (r = c + 1; r < u; r++) {
++            const double f = m[r][c] / m[c][c];
++            for (i = c; i < u; i++) m[r][i] -= f * m[c][i];
++            y[r] -= f * y[c];
++        }
++    }
++    for (c = u - 1; c >= 0; c--) {
++        for (i = c + 1; i < u; i++) y[c] -= m[c][i] * y[i];
++        y[c] /= m[c][c];
++    }
++    for (i = 0; i < count; i++) {
++        const int a = rows[i].a - first, b = rows[i].b - first;
++        w[i] = rows[i].p * y[a] + (rows[i].b != rows[i].a ? rows[i].q * y[b] : 0.0);
++        back[a] += w[i] * rows[i].p;
++        if (rows[i].b != rows[i].a) back[b] += w[i] * rows[i].q;
++    }
++    back[k - first] -= 1.0;
++    for (i = 0; i < u; i++) off = pg_maxd(off, fabs(back[i]));
++    return off;
++}
++
++static const double kExactTaps = 1e-6;
++
++pg_tap_run pg_exact_taps(const pg_grid* g, int k, int lo, int hi, int count, int* exact_out) {
++    pg_tap_run run = tap_run_single(pg_clampi((int)floor(grid_centre(g, k)), lo, hi - 1), 1.0);
++    double w[PG_MAX_TAPS];
++    double best_off = 1e9, best_norm = 1e9, sum = 0.0;
++    int c, j0, i;
++    if (exact_out) *exact_out = 0;
++    if (g->n <= 0 || !(g->s > 0.0) || hi <= lo) return run;
++    count = pg_clampi(count, 1, PG_MAX_TAPS);
++    /* Every window of `count` texels that can hold the pixel: the exact one with the least noise (the
++     * sum of the weights' sizes), else the nearest to exact (at the grid's ends). */
++    c = (int)floor(grid_centre(g, k));
++    for (j0 = c - count + 1; j0 <= c + 1; j0++) {
++        const double off = window_taps(g, k, lo, hi, j0, count, w);
++        double norm = 0.0;
++        int exact, better;
++        if (off >= 1e9) continue;
++        for (i = 0; i < count; i++) norm += fabs(w[i]);
++        exact = off <= kExactTaps;
++        better = exact ? (best_off > kExactTaps || norm < best_norm) : off < best_off;
++        if (!better) continue;
++        best_off = exact ? 0.0 : off;
++        best_norm = norm;
++        run.first = j0;
++        run.count = count;
++        for (i = 0; i < PG_MAX_TAPS; i++) run.weight[i] = i < count ? w[i] : 0.0;
++    }
++    /* The taps sum to 1 when exact; the ends' near-exact ones are made to, so flat areas stay flat. */
++    for (i = 0; i < run.count; i++) sum += run.weight[i];
++    if (fabs(sum) < 1e-6) return tap_run_single(pg_clampi(c, lo, hi - 1), 1.0);
++    for (i = 0; i < run.count; i++) run.weight[i] /= sum;
++    if (exact_out) *exact_out = best_off <= kExactTaps;
++    return run;
++}
++
++/* interiorPixel(): pixel k's taps have a whole window of PG_MAX_TAPS texels on either side inside the
++ * grid and [lo, hi): such a pixel's taps depend only on where its centre falls in its texel. */
++static int interior_pixel(const pg_grid* g, int k, int lo, int hi) {
++    const double c = grid_centre(g, k);
++    return c - PG_MAX_TAPS >= pg_maxd((double)lo, g->origin) && c + PG_MAX_TAPS <= pg_mind((double)hi, grid_end(g));
++}
++
++/* The map of exactAxisTaps, by centre position relative to its texel: open addressing. */
++static void tap_cache_clear(pg_tap_cache* cache) { memset(cache->used, 0, sizeof(cache->used)); }
++
++static size_t tap_cache_slot(const pg_tap_cache* cache, int64_t key) {
++    size_t h = (size_t)((uint64_t)key * 0x9E3779B97F4A7C15ull >> 32) & (PG_TAP_CACHE - 1);
++    while (cache->used[h] && cache->key[h] != key) h = (h + 1) & (PG_TAP_CACHE - 1);
++    return h;
++}
++
++/* One pass of exactAxisTaps at `count` taps: every pixel's taps into out (or only the interior
++ * pixels' solutions, into the map, when out is NULL). Returns whether every interior pixel solved is
++ * exact. */
++static int exact_axis_pass(const pg_grid* g, int lo, int hi, int count, pg_tap_run* out, pg_tap_cache* cache) {
++    int all = 1, k;
++    tap_cache_clear(cache);
++    for (k = 0; k < g->n; k++) {
++        double c;
++        int cell, exact = 0;
++        int64_t key;
++        size_t slot;
++        pg_tap_run run;
++        if (!interior_pixel(g, k, lo, hi)) {
++            if (out) out[k] = pg_exact_taps(g, k, lo, hi, count, NULL);
++            continue;
++        }
++        c = grid_centre(g, k);
++        cell = (int)floor(c);
++        key = (int64_t)llround((c - cell) * 1e7);
++        slot = tap_cache_slot(cache, key);
++        if (cache->used[slot]) {
++            if (out) {
++                out[k] = cache->run[slot];
++                out[k].first += cell;
++            }
++            continue;
++        }
++        run = pg_exact_taps(g, k, lo, hi, count, &exact);
++        all &= exact;
++        if (out) out[k] = run;
++        cache->used[slot] = 1;
++        cache->key[slot] = key;
++        cache->run[slot] = run;
++        cache->run[slot].first -= cell;
++    }
++    return all;
++}
++
++/* exactAxisTaps(): every pixel's exact taps, with the fewest taps that rebuild the interior pixels
++ * exactly, from the count the spacing needs (6 at 1.1 texels per pixel, 5 at 1.125, 4 at 1.2, 3 from
++ * 1.25) up. An interior pixel's taps are solved once per position of its centre in its texel (a lock
++ * exact over its span repeats them every few pixels). Returns the count; out (g->n entries) may be
++ * NULL for the count alone. */
++static int exact_axis_taps(const pg_grid* g, int lo, int hi, pg_tap_run* out, pg_tap_cache* cache) {
++    int count = g->s >= 1.25 ? 3 : g->s >= 1.19 ? 4 : g->s >= 1.12 ? 5 : PG_MAX_TAPS;
++    for (;; count++) {
++        const int all = exact_axis_pass(g, lo, hi, count, out, cache);
++        if (all || count >= PG_MAX_TAPS) return count;
++    }
++}
++
++int pg_exact_tap_count(const pg_grid* g, int lo, int hi, pg_tap_cache* cache) {
++    if (g->n <= 0 || g->n > PG_MAX_LEN) return PG_MAX_TAPS;
++    return exact_axis_taps(g, lo, hi, NULL, cache);
++}
++
++int pg_axis_taps(const pg_recon_axis* r, pg_tap_run* out, int cap, pg_tap_cache* cache) {
++    const pg_grid g = make_grid(r->s, r->origin, r->size, r->mode == 1 ? PG_PLATEAU : PG_BILINEAR);
++    int k;
++    if (r->size <= 0 || r->size > cap) return 0;
++    if (r->mode == 3) {
++        exact_axis_taps(&g, r->lo, r->hi, out, cache);
++        return r->size;
++    }
++    for (k = 0; k < r->size; k++) {
++        if (r->mode == 0) {
++            out[k] = tap_run_single(pg_clampi(r->lo + k, r->lo, r->hi - 1), 1.0);
++        } else {
++            const pg_taps n = pg_native_taps(&g, k, r->lo, r->hi);
++            if (n.weight[1] == 0.0 || n.index[0] == n.index[1]) {
++                out[k] = tap_run_single(n.index[0], n.weight[0] + n.weight[1]);
++            } else {
++                const int a = pg_mini(n.index[0], n.index[1]);
++                out[k] = tap_run_single(a, 0.0);
++                out[k].count = pg_mini(abs(n.index[0] - n.index[1]) + 1, PG_MAX_TAPS);
++                if (n.index[0] - a < PG_MAX_TAPS) out[k].weight[n.index[0] - a] += n.weight[0];
++                if (n.index[1] - a < PG_MAX_TAPS) out[k].weight[n.index[1] - a] += n.weight[1];
++            }
++        }
++    }
++    return r->size;
++}
++
++int pg_tap_count(const pg_tap_run* taps, int n) {
++    int count = 1, k;
++    for (k = 0; k < n; k++) count = pg_maxi(count, taps[k].count);
++    return pg_mini(count, PG_MAX_TAPS);
++}
++
++void pg_pack_taps(const pg_tap_run* taps, int n, uint16_t* out) {
++    const size_t width = (size_t)(n > 0 ? n : 0);
++    size_t k;
++    memset(out, 0, width * PG_TAP_ROWS * 4 * sizeof(uint16_t));
++    for (k = 0; k < width; k++) {
++        const pg_tap_run* t = &taps[k];
++        uint16_t* const row0 = &out[k * 4];
++        uint16_t* const row1 = &out[(width + k) * 4];
++        const int count = pg_mini(t->count, PG_MAX_TAPS);
++        const int first = pg_maxi(t->first, 0);
++        int i;
++        for (i = 0; i < count; i++) {
++            if (i < 4)
++                row0[i] = pg_float_to_half((float)t->weight[i]);
++            else
++                row1[i - 4] = pg_float_to_half((float)t->weight[i]);
++        }
++        row1[2] = pg_float_to_half((float)(first / 64));
++        row1[3] = pg_float_to_half((float)(first % 64));
++    }
 +}
 +
 +static void resample_axis_init(pg_resample_axis* a) {
@@ -202010,10 +203062,10 @@ index 00000000000..52449446bf2
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/shade/PixelGrid.h b/frameworks/base/cmds/gammaos-nano/shade/PixelGrid.h
 new file mode 100644
-index 00000000000..44f187c8ddc
+index 00000000000..c1334391f0f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/shade/PixelGrid.h
-@@ -0,0 +1,428 @@
+@@ -0,0 +1,561 @@
 +/* SPDX-License-Identifier: Apache-2.0 OR MIT
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -202027,16 +203079,18 @@ index 00000000000..44f187c8ddc
 + *
 + * A port of Android's ThimsyPixelGrid (frameworks/native/libs/renderengine/skia/filters/
 + * ThimsyPixelGrid.cpp and .h in patches/thimsy/0001-thimsy.patch, nano-144 ad08f59d, 2b90598d,
-+ * ed72365b), with the same rules, tuning and arithmetic, step for step, and Android's crop geometry
-+ * (gammaCropScale, ThimsySurfaceFilter.h). Until Android's SurfaceFlinger moves to this copy at its
++ * ed72365b, and 3ba12d96: grids from 1.1 to 1.5 texels per pixel through the exact fit of raw lines,
++ * pixel_grid_plan.md section 16), with the same rules, tuning and arithmetic, step for step, and
++ * Android's crop geometry (gammaCropScale, ThimsySurfaceFilter.h). Until Android's SurfaceFlinger moves to this copy at its
 + * next AOSP window (SA1), its C++ is the reference: a host test runs both on the same synthetic
 + * frames and requires the same locks after every frame (linux/src/libthimsy-shade/tests/
 + * pixel_grid_parity.cpp, `make check`).
 + *
 + * C11 that also compiles as C++ (Android will include it from C++): no heap, no global state, no
 + * threads, no GL and no I/O; the clock is passed in. The caller owns every buffer: a pg_tracker
-+ * (about 0.8 MB, with its workspace) is allocated once per game and reset when the picture's region
-+ * changes. Profiles longer than PG_MAX_LEN (a frame wider or taller than 4096 pixels) are refused, and
++ * (about 1.4 MB, with its workspace) is allocated once per game and reset when the picture's region
++ * changes, and a profile that carries raw lines points at PG_LINES_LEN floats the caller owns (about
++ * 0.4 MB). Profiles longer than PG_MAX_LEN (a frame wider or taller than 4096 pixels) are refused, and
 + * that frame is then not analysed.
 + *
 + * Positions are in the analysed region's texel units: texel j covers [j, j + 1).
@@ -202055,6 +203109,12 @@ index 00000000000..44f187c8ddc
 +#define PG_MAX_WINDOWS 16      /* tuning.windows is held to 2 .. this */
 +#define PG_MAX_PHASES 16       /* the bob detector's history; tuning.bob_pairs is held to 14 */
 +#define PG_MAX_NATIVE_OUTPUT 4096
++#define PG_EXACT_LINES 8       /* kExactLines: the raw lines Pass A reads per axis for the exact fit */
++#define PG_PASS_A_ROWS (4 + 2 * PG_EXACT_LINES) /* Pass A's rows with the raw lines (kPassARows) */
++#define PG_LINES_LEN (PG_EXACT_LINES * 3 * PG_MAX_LEN) /* floats a profile's raw lines take at most */
++#define PG_MAX_TAPS 6          /* kMaxTaps: Pass B's taps per pixel and axis, from the tap tables */
++#define PG_TAP_ROWS 2          /* kTapRows: rows of an axis's tap table */
++#define PG_TAP_CACHE 8192      /* slots of pg_tap_cache (a power of two, over twice PG_MAX_LEN) */
 +
 +/* ---- Tuning ----------------------------------------------------------------------------------- */
 +
@@ -202075,6 +203135,15 @@ index 00000000000..44f187c8ddc
 +    /* Candidates */
 +    double s_min;
 +    double s_max;
++    /* Under exact_below texels per pixel a grid's events overlap on every texel and only the exact
++     * fit of the raw sample lines (pg_exact_fit) can confirm it: its residual per degree of freedom
++     * at most exact_rms_max, and at least exact_contrast_min times lower than half a pixel off. */
++    double exact_below;
++    double exact_rms_max;
++    double exact_contrast_min;
++    /* A spacing a pixel off over the span fitting this much worse, on acquisition. */
++    double exact_spacing_contrast_min;
++    double exact_rms_against;  /* a held fine lock's fit above: decisively wrong */
 +    /* Coherence */
 +    double rho_acquire;
 +    double rho_hold;
@@ -202111,29 +203180,48 @@ index 00000000000..44f187c8ddc
 +    float max_g[PG_MAX_LEN];
 +    float max_b[PG_MAX_LEN];
 +    float range[PG_MAX_LEN];  /* spread: the largest of the channels' max - min on the sample lines */
++    /* The raw lines along the axis (texel rows for the horizontal axis, columns for the vertical one),
++     * spread evenly across it like the sample lines: line l's channel c at index j is
++     * lines[(l * 3 + c) * n + j]. `lines` is storage the caller owns, at least PG_LINES_LEN floats, or
++     * NULL (a profile that never carries them); line_count is 0 when Pass A didn't read them. */
++    float* lines;
++    int line_count;
 +} pg_profile;
 +
-+/* n entries, all 0. 0 when n is negative or over PG_MAX_LEN (p->n is then 0). */
++/* n entries, all 0, and no raw lines (the storage stays). 0 when n is negative or over PG_MAX_LEN
++ * (p->n is then 0). */
 +int pg_profile_resize(pg_profile* p, int n);
 +
 +/* The sample lines Pass A sums: line r of `lines`, across an axis of `across` texels. */
 +int pg_sample_line(int r, int lines, int across);
 +
++/* The texel row (horizontal axis) or column (vertical) raw line l of `lines` is read from, across an
++ * axis of `across` texels (exactLine). */
++int pg_exact_line(int l, int lines, int across);
++
 +/* What Pass A computes, on an RGBA8888 image region: the reference the GPU passes follow (SkSL on
-+ * Android, GLSL ES on Linux), used by the tests. Either profile may be NULL. 0 when the region is
-+ * longer than PG_MAX_LEN on an axis asked for. */
++ * Android, GLSL ES on Linux), used by the tests. Either profile may be NULL. raw_lines raw lines per
++ * axis (PG_EXACT_LINES as Pass A reads them, 0 for none) go into a profile's `lines` when it has
++ * storage. 0 when the region is longer than PG_MAX_LEN on an axis asked for, or raw_lines is over
++ * PG_EXACT_LINES. */
 +int pg_compute_profiles(const uint8_t* rgba, size_t row_bytes, int left, int top, int width, int height,
-+                        const pg_tuning* t, pg_profile* horizontal, pg_profile* vertical);
++                        const pg_tuning* t, pg_profile* horizontal, pg_profile* vertical, int raw_lines);
 +
 +/* IEEE half to float (Pass A's readback is RGBA F16). */
 +float pg_half_to_float(uint16_t h);
 +
-+/* Unpacks Pass A's readback, an RGBA F16 image four rows high with alpha 1 throughout: rows 0 and 1
-+ * hold the column profile (width entries; E, F, spread in row 0, the red, green and blue maxima in
-+ * row 1), rows 2 and 3 the row profile (height entries). Values that are not finite or are negative
-+ * read as 0. */
++/* IEEE float to half, rounded to nearest (finite values; out of range saturates): floatToHalf, for
++ * Pass B's tap tables. */
++uint16_t pg_float_to_half(float f);
++
++/* Unpacks Pass A's readback, an RGBA F16 image 4 + 2 * raw_lines rows high with alpha 1 throughout:
++ * rows 0 and 1 hold the column profile (width entries; E, F, spread in row 0, the red, green and blue
++ * maxima in row 1), rows 2 and 3 the row profile (height entries), then raw_lines rows of the
++ * horizontal axis's raw lines (RGB) and raw_lines rows of the vertical axis's. Values that are not
++ * finite or are negative read as 0. 0 when raw_lines is negative or over PG_EXACT_LINES, or is above
++ * 0 for a profile without line storage. */
 +int pg_unpack_profiles(const uint16_t* rgba_f16, size_t row_bytes, int width, int height, pg_profile* horizontal,
-+                       pg_profile* vertical);
++                       pg_profile* vertical, int raw_lines);
 +
 +/* ---- Estimator -------------------------------------------------------------------------------- */
 +
@@ -202172,6 +203260,9 @@ index 00000000000..44f187c8ddc
 +    /* The origin is far from both edges of the span where the grid could be an alias: reported for
 +     * the bob detector, never locked. */
 +    int edge_far;
++    /* No grid from exact_below up, but grids under it to try (on a frame given to them, with the raw
++     * lines). */
++    int fine_candidates;
 +} pg_axis_frame;
 +
 +/* Coherence of one grid hypothesis. */
@@ -202204,6 +203295,13 @@ index 00000000000..44f187c8ddc
 +    double fft_re[4 * PG_MAX_LEN];
 +    double fft_im[4 * PG_MAX_LEN];
 +    pg_edge_end ends[2 * PG_MAX_LEN];
++    /* Each event kind's spectrum (squared magnitudes up to the Nyquist bin). */
++    double power_plateau[2 * PG_MAX_LEN + 1];
++    double power_bilinear[2 * PG_MAX_LEN + 1];
++    /* The exact fit: the raw lines' channel averages, and the tridiagonal solve's scratch. */
++    double fit_values[PG_EXACT_LINES][PG_MAX_LEN];
++    double fit_scratch[5 * PG_MAX_LEN + 16];
++    int fit_k[PG_MAX_LEN];
 +} pg_workspace;
 +
 +/* The measured span: first to last index that is not a bar (black, or uniform with the colour of the
@@ -202223,8 +203321,32 @@ index 00000000000..44f187c8ddc
 +pg_coherence pg_measure(const pg_profile* p, pg_span span, pg_grid_type type, double s, double origin,
 +                        const pg_tuning* t, pg_workspace* ws);
 +
-+/* One frame's estimate for one axis: the coarsest grid that explains the events. */
-+void pg_estimate(const pg_profile* p, pg_span span, const pg_tuning* t, pg_workspace* ws, pg_axis_frame* out);
++/* The exact fit of a grid to the profile's raw lines (ExactFit): the native values that best explain
++ * the texels in the span (bilinear: linear between the native centres; plateau: flat cells). rms is
++ * the residual per degree of freedom, contrast how much worse the same grid fits half a pixel off
++ * (smooth content fits any grid, so it is about 1 there). search > 0 is an acquisition: the spacing
++ * and origin are measured, and ok needs rms at most exact_rms_max, contrast at least
++ * exact_contrast_min and spacing_contrast at least exact_spacing_contrast_min. 0 checks a held grid:
++ * on its origin or half a pixel off, whichever fits (the origin says which). < 0 is the quick screen:
++ * rms and contrast at the best origin, ok never set. */
++typedef struct {
++    int ok;
++    int measured;  /* the lines had content to fit */
++    double rms;
++    double contrast;
++    double origin;
++    double s;      /* the spacing, measured on acquisition */
++    double spacing_contrast; /* how much worse a spacing a pixel off over the span fits (acquisition) */
++} pg_exact;
++
++pg_exact pg_exact_fit(const pg_profile* p, pg_span span, const pg_grid* g, const pg_tuning* t, int search,
++                      pg_workspace* ws);
++
++/* One frame's estimate for one axis: the coarsest grid that explains the events. Grids under
++ * exact_below are tried only when `fine` and the profile has raw lines (their exact fits are the
++ * costly part of a scan); otherwise a frame that has them reports fine_candidates. */
++void pg_estimate(const pg_profile* p, pg_span span, const pg_tuning* t, int fine, pg_workspace* ws,
++                 pg_axis_frame* out);
 +
 +/* Whether two grids are the same within the agreement tolerances. */
 +int pg_same_grid(const pg_grid* a, const pg_grid* b, const pg_tuning* t);
@@ -202284,13 +203406,30 @@ index 00000000000..44f187c8ddc
 +    pg_grid phases[PG_MAX_PHASES];
 +    int phase_count;
 +    int64_t bob_until;
++
++    /* Grids under exact_below: after PG_FINE_TRIES_BEFORE_SPACING tries that found none, a try waits
++     * PG_FINE_EVERY - 1 distinct frames with candidates, and after PG_FINE_TRIES_BEFORE_BACKOFF,
++     * PG_FINE_BACKOFF_EVERY - 1. A frame without the raw lines tries nothing and doesn't count.
++     * fine_recent: the last estimate had candidates (or there was none yet). */
++    int fine_tries;
++    int fine_wait;
++    int fine_recent;
 +} pg_axis_tracker;
++
++#define PG_FINE_TRIES_BEFORE_SPACING 3
++#define PG_FINE_EVERY 8
++#define PG_FINE_TRIES_BEFORE_BACKOFF 10
++#define PG_FINE_BACKOFF_EVERY 32
 +
 +/* tuning NULL: the defaults. */
 +void pg_axis_tracker_init(pg_axis_tracker* a, int vertical, const pg_tuning* tuning);
 +void pg_axis_tracker_reset(pg_axis_tracker* a);
 +/* One analysed frame. Returns 1 when the lock changed. */
 +int pg_axis_tracker_push(pg_axis_tracker* a, const pg_profile* p, int64_t time_ns, pg_workspace* ws);
++/* Whether the next frames' profiles should have the raw lines (wantsLines): a lock under exact_below
++ * is checked on them on every frame, and grids under it are tried on the frames given to them. Pass A
++ * reads them only then. */
++int pg_axis_tracker_wants_lines(const pg_axis_tracker* a);
 +
 +/* Both axes of one picture. Reset when the analysed region or buffer changes. */
 +typedef struct {
@@ -202306,6 +203445,8 @@ index 00000000000..44f187c8ddc
 +void pg_tracker_set_turned(pg_tracker* t, int turned);
 +/* Returns 1 when either axis's lock changed. */
 +int pg_tracker_push(pg_tracker* t, const pg_profile* horizontal, const pg_profile* vertical, int64_t time_ns);
++/* Whether Pass A should read the raw lines for the next frames (either axis wants them). */
++int pg_tracker_wants_lines(const pg_tracker* t);
 +void pg_tracker_reset(pg_tracker* t);
 +
 +/* sys.gammaos.shader.crop.state, for example "x=320/2.250/bilinear y=unlocked(bob)". texel_x and
@@ -202315,7 +203456,8 @@ index 00000000000..44f187c8ddc
 +/* ---- Reconstruction (Pass B) and resampling (Pass C), as the GPU passes compute them ---------- */
 +
 +/* Up to two texel taps whose weighted sum is native pixel k's value along one axis. Taps stay in
-+ * [lo, hi), the span the buffer's texels are read from. */
++ * [lo, hi), the span the buffer's texels are read from. Exact for plateau grids and for bilinear ones
++ * of 2 texels per pixel or more (two texel centres on one segment of the knot). */
 +typedef struct {
 +    int index[2];
 +    double weight[2];
@@ -202325,6 +203467,33 @@ index 00000000000..44f187c8ddc
 +/* Sharp bilinear: the coordinate (in grid cells, cell centres at k + 1/2) a hardware bilinear fetch
 + * is made at, for position u in grid cells, with k display pixels per cell. */
 +double pg_sharp_coordinate(double u, double k);
++
++/* Pass B's taps for one pixel along one axis: texels first, first + 1, ..., first + count - 1,
++ * weighted (TapRun). */
++typedef struct {
++    int first;
++    int count;
++    double weight[PG_MAX_TAPS];
++} pg_tap_run;
++
++/* Native pixel k of a bilinear grid under exact_below texels per pixel, where a knot's segments often
++ * hold one texel centre each and no two taps rebuild it (exactTaps): `count` contiguous texels in
++ * [lo, hi), inside the grid, whose weights rebuild it exactly from a frame scaled from the grid, the
++ * window with the least noise; summing to 1. At the grid's ends, where the texture clamp leaves too
++ * few texels, the nearest to exact (*exact says which; exact may be NULL). */
++pg_tap_run pg_exact_taps(const pg_grid* g, int k, int lo, int hi, int count, int* exact);
++
++/* The interior pixels' solutions, by where a pixel's centre falls in its texel (exactAxisTaps keeps
++ * them in a map): the caller's scratch for pg_exact_tap_count and pg_axis_taps (about 0.6 MB). */
++typedef struct {
++    int64_t key[PG_TAP_CACHE];
++    unsigned char used[PG_TAP_CACHE];
++    pg_tap_run run[PG_TAP_CACHE];
++} pg_tap_cache;
++
++/* The fewest taps (2 to PG_MAX_TAPS) that rebuild every pixel of a bilinear grid exactly, away from
++ * its ends (exactTapCount). */
++int pg_exact_tap_count(const pg_grid* g, int lo, int hi, pg_tap_cache* cache);
 +
 +/* ---- Geometry of the draw --------------------------------------------------------------------- */
 +
@@ -202367,8 +203536,9 @@ index 00000000000..44f187c8ddc
 +    int texel; /* the texel baseline */
 +} pg_resample_axis;
 +
-+/* Pass B's uniforms for one texel axis: native pixel k (mode 1 plateau, 2 bilinear) or texel lo + k
-+ * (mode 0), from the texels in [lo, hi). */
++/* Pass B's uniforms for one texel axis: native pixel k (mode 1 plateau, 2 bilinear, 3 bilinear under
++ * exact_below texels per pixel, from the tap tables) or texel lo + k (mode 0), from the texels in
++ * [lo, hi). */
 +typedef struct {
 +    int mode;
 +    double s, origin;
@@ -202378,6 +203548,21 @@ index 00000000000..44f187c8ddc
 +
 +/* Pass B's uniforms for one axis of lock (origin relative to the region [lo, hi)). */
 +pg_recon_axis pg_recon_axis_of(const pg_axis_lock* lock, int lo, int hi);
++
++/* Every pixel of one Pass B axis (r->size of them, into out, which holds cap): texel lo + k (mode 0),
++ * the native centre's texel (1, plateau), pg_native_taps (2, bilinear from exact_below texels per
++ * pixel), pg_exact_taps (3, bilinear under it) (axisTaps). When either axis is mode 3, Pass B reads
++ * both axes' taps from tables. Returns r->size, or 0 when it is over cap or not positive. */
++int pg_axis_taps(const pg_recon_axis* r, pg_tap_run* out, int cap, pg_tap_cache* cache);
++
++/* The most taps any pixel of the axis has: Pass B's loop count along it (tapCount). */
++int pg_tap_count(const pg_tap_run* taps, int n);
++
++/* Packs taps into Pass B's table, an RGBA F16 image n wide and PG_TAP_ROWS high (packTaps): pixel
++ * (k, 0) is (w0, w1, w2, w3), pixel (k, 1) is (w4, w5, first / 64, first % 64), so the texel index is
++ * exact in half precision; weights past a pixel's taps are 0. Row-major halves, n * PG_TAP_ROWS * 4
++ * of them into out. */
++void pg_pack_taps(const pg_tap_run* taps, int n, uint16_t* out);
 +
 +typedef struct {
 +    pg_affine display_to_texel;
