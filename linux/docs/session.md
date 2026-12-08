@@ -692,7 +692,8 @@ The plan names the modules of each package (`linux-catchup-plan-v2.json`, the ow
 exactly as before. The modules so far (catch-up wave 2): SESSION-LAUNCH's `Launch` (Launches, above),
 AUDIO-ROUTE's `AudioCard` (Sound card, above), DISP-OUT's `DisplayRoute` (Docked output, above),
 BT-AGENT's `BtSleep` (Sleep, above), SHADER-PKG's `ShaderPreload`, SHARES' `Shares`, UPDATER's
-`Update`, RGB-LED's `Leds`, EQ's `Jack`, SESSION-SYS's (System modules, below) and SESSION-POWER's:
+`Update`, RGB-LED's `Leds`, EQ's `Jack`, SESSION-SYS's (System modules, below) and SESSION-POWER's;
+in wave 3, SYNCTHING's `Syncthing` (Syncthing, below).
 
 **SESSION-POWER's modules** (DECISIONS.md CU-SESSION-POWER; written, uncompiled):
 
@@ -933,6 +934,66 @@ it out).
   the block's rate; a regular file stands in for it under `--fake-hw`). The block's `power` node is on
   while any LED is lit.
 
+## Syncthing
+
+Settings > Network Shares > Syncthing (FEATURE-GAPS N-7; DECISIONS.md CU-SYNCTHING). Nano's client
+(`nano/NanoMenuSyncthing.cpp`, the REST client `nano/NanoSyncthing.cpp`, the platform's places in
+`nano/platform/linux/SyncthingPaths.cpp`) talks to the daemon over `127.0.0.1:8384` with the API key
+from its `config.xml`; the `Syncthing` module (`src/modules/Syncthing.{h,cpp}`) starts and stops the
+daemon, as Android's init does with `syncthing.rc`. Written, uncompiled (OA-36). The module follows
+the documented paths and keys and shares no code with Nano (I5).
+
+**The keys:**
+
+| Key | Who writes it | Meaning |
+|---|---|---|
+| `persist.gammaos.syncthing.enabled` | Nano | The switch: `1` (or `y`, `yes`, `true`, `on`) runs the daemon; anything else stops it. |
+| `sys.gammaos.syncthing.restart` | Nano, then the module | `1`: restart the daemon (Nano's Web Interface switch writes it after moving the GUI's address). The module writes `0` back once it has acted. |
+| `sys.thimsy.syncthing.state` | the module | `off`, `starting` (waiting to start again), `running`, `stopping`, `failed` (no pack). |
+| `sys.thimsy.syncthing.error` | the module | Why the daemon is not running, an English sentence Nano's Status row shows; `""` while it runs or is off. |
+
+- **The pack** (OQ-SYNCTHING, OA-83): `/storage/thimsy/packs/syncthing.erofs` on the card's data
+  partition, which card assembly puts there when the tier built the syncthing package (the installer's
+  profile may leave it out). Without it the module publishes `failed` and starts nothing until the
+  switch moves again. The root has only the marker `/usr/share/thimsy/features/syncthing`
+  (`Cap::Syncthing`, which shows Nano's row).
+- **The daemon:** `/run/thimsy/syncthing/pack/usr/bin/syncthing serve
+  --home=/storage/.config/thimsy/syncthing --no-browser --no-upgrade --no-port-probing
+  --no-restart` (Android's `syncthing.rc` line), with `HOME` and `STNODEFAULTFOLDER=1`, its own
+  process group, one process (`--no-restart`: no Syncthing monitor; a restart from its GUI exits 3
+  and the module starts it again after 1 s, as init does on Android), nice
+  10, best-effort I/O at the lowest level, `oom_score_adj` 300. Output to
+  `/run/thimsy/log/syncthing.log`, cut back to nothing when it passes 1 MiB (looked at every 10
+  minutes while it runs). The home is made mode 0700. A fresh config serves the GUI on loopback only.
+- **Its sandbox** (device only; CU-SYNCTHING-7): before it starts, the child makes its own mount
+  namespace (a slave of the session's, so drives that come later appear), loop-mounts the pack
+  read-only at `/run/thimsy/syncthing/pack` (autoclear: the loop device goes with the namespace),
+  covers `/storage/.config` with an empty read-only tmpfs that shows only the home and the time zone
+  file, covers `/run/thimsy` the same way showing only the pack (and `resolv.conf` if it lived
+  there), and makes `/storage/thimsy` read-only. Uid 0 without capabilities still owns root's
+  files, so it also covers `/dev` with an empty read-only tmpfs that shows only `null`, `zero`,
+  `full`, `random` and `urandom` (no disks, no loop control), binds `/sys` over itself read-only and
+  not recursively (configfs, the cgroup tree and debugfs below it are hidden), and makes
+  `/proc/sys`, `/proc/sysrq-trigger`, `/proc/irq` and `/proc/bus` read-only, as a container runtime
+  does. Then, while Nano is root (`kRunAsNano` false until OA-27's switch), it drops every
+  capability (bounding set too), locks `SECBIT_NOROOT` and sets `no_new_privs`; with `kRunAsNano`
+  true it becomes nano (1000:1000), its home given to nano first. Until that switch the daemon can
+  still signal root's processes (the session, Nano), since its uid matches theirs, and talk as root
+  to services that trust uid 0 (the D-Bus system bus); running as nano removes that. A failure
+  there exits 126 before the program runs; the reason is in the log.
+- **Supervision:** a daemon that ends while switched on is started again after 2 s, 5 s, 10 s, 30 s,
+  then every 60 s (back to 2 s after a run of a minute or more); after 1 s when it ended with 0 or 3
+  (its own shutdown or restart). Switching off or a restart sends SIGTERM to its group, and SIGKILL
+  10 s later. The pid is in `/run/thimsy/syncthing/syncthing.pid`; a session started again stops a
+  daemon an earlier one left (SIGTERM, SIGKILL after 10 s) before it starts its own. When the session
+  stops, the daemon is sent SIGTERM and its pid file kept.
+- **Timers:** none while it is off; while it runs, the log check every 10 minutes; while stopping, the
+  SIGKILL deadline; while waiting to start again, the back-off.
+- **Fake hardware:** the tool directory's `syncthing` with the same arguments, under the root
+  (`--home=<root>/storage/.config/thimsy/syncthing`), with no namespace and no change of user; the
+  pack file under the root still decides whether it starts. The E2E's `Syncthing` and
+  `SyncthingWithoutPack` run it.
+
 ## Files
 
 | Path | What |
@@ -942,6 +1003,9 @@ it out).
 | `/run/thimsy/nano.pid`, `/run/thimsy/padd.pid` | the processes it supervises |
 | `/run/thimsy/media_rw/<id>` | links to the mount points; the root's `/mnt/media_rw` must link here (G9's `10-android-links.sh`), since the root is read-only |
 | `/storage/.config/thimsy/keep-read-only` | the ext2/3/4 drives the user chose to keep read-only (`keep-read-only`), one id per line; rewritten (atomically, fsynced) when that set changes, read at start |
+| `/storage/thimsy/packs/syncthing.erofs` | read: the Syncthing pack, mounted only inside the daemon's namespace (Syncthing, above) |
+| `/storage/.config/thimsy/syncthing/` | the Syncthing daemon's home (`config.xml`, its keys and database), mode 0700 |
+| `/run/thimsy/syncthing/pack`, `/run/thimsy/syncthing/syncthing.pid` | the pack's mount point (empty outside the daemon's namespace) and the daemon's pid; `/run/thimsy/log/syncthing.log` its output |
 | `/mnt/shares/<name>` | network shares (Network shares, above): a tmpfs over the root's empty `/mnt/shares`, made by the Shares module before its first share; `/run/thimsy/log/shares.log` has each mount attempt |
 | `/run/thimsy/session/deferred-started` | written when it starts `rcD`: a respawned session does not start it again (the Perf module applies the profile at its start when it is there) |
 | `/run/thimsy/session/emergency` | fake hardware only: written where a device would power off from the kernel 60 s into a stalled shutdown (Keys) |

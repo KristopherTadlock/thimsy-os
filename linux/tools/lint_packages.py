@@ -56,6 +56,7 @@ REPO = LINUX.parent
 INFRAS = {
     "generic-package", "cmake-package", "autotools-package", "meson-package",
     "python-package", "libretro-core-package", "libretro-cmake-core-package",
+    "golang-package",
 }
 # Variables a recipe may set that are not its own: hooks lists and the cores'
 # shared list (package/libretro/libretro.mk).

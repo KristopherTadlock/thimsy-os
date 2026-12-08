@@ -598,7 +598,7 @@ A derived key is written only when the block yields it; a block that is absent w
 | `MirrorMode` | runtime key `sys.thimsy.display.mirror` | MIRROR: a mirror path on this device |
 | `NetworkShares` | marker `network-shares` | SHARES: SMB and NFS mounts |
 | `NetworkSharesFuse` | marker `network-shares-fuse` | WEBDAV: thimsy-sharefs |
-| `Syncthing` | marker `syncthing` | SYNCTHING |
+| `Syncthing` | marker `syncthing` | SYNCTHING: the syncthing package, whose daemon is the pack on the data partition (written, uncompiled) |
 | `Swap` | marker `swap` | SESSION-SYS: D15swap |
 | `SpeakerEq` | marker `speaker-eq` | EQ: the ALSA plugin |
 | `AirplaneMode` | define `NANO_FEATURE_AIRPLANE` | SEAM-SYS: persist.thimsy.airplane |
@@ -721,6 +721,22 @@ The Internet Connection wizard's Save with any manual setting (`NanoMenu::connec
 
 **Under non-root Nano.** `APPLY` and the settings file need root today (CU-NET-WIFI-10): with OA-27 and OA-30 they become a `wifi:apply:<iface>:<hex id>` request to thimsy-session.
 ---
+
+### B.15 The SyncthingPaths seam (CU-SYNCTHING; FEATURE-GAPS N-7, written)
+
+Where Syncthing's daemon, config and new folders are, and how a folder the user picks becomes a path the daemon can reach: **written, uncompiled** (OA-36). The seam follows `nano/platform/seams/README.md` (`nano/platform/seams/SyncthingPaths.h`, `namespace nanoseam::syncthingpaths`). The client itself (`NanoSyncthing.cpp`, `NanoMenuSyncthing.cpp`) is shared code on both builds.
+
+| Function | Firmware (Android's code, moved verbatim) | Linux |
+|---|---|---|
+| `installed()` | `/system/bin/syncthing` exists | the Syncthing pack `/storage/thimsy/packs/syncthing.erofs` is on the card (OQ-SYNCTHING, OA-83) |
+| `configXml()` | `/data/misc/syncthing/config.xml` | `/storage/.config/thimsy/syncthing/config.xml` |
+| `defaultFolderRoot()` | `/data/media/0/Syncthing` | `<boot card's games drive>/Syncthing` (Volumes' `bootGamesDrive`), else `/storage/emulated/0/Syncthing` |
+| `factoryDeviceName()` | `localhost` | the hostname (`thimsy`) |
+| `canonicalFolderPath()`, `isSupportedFolderPath()`, `isRemovableFolderPath()` | the raw mounts `/data/media/<u>` and `/mnt/media_rw/<id>` | `/storage/emulated/<u>` and `/storage/<id>` as they are, the Android-shaped links resolved to them (`platform/linux/SyncthingPathsRules.h`, shared with the host) |
+| `prepareFolderDir()` | the missing tail, 02775, `media_rw:media_rw` | the missing tail, 0775, Nano's (the daemon's) user |
+| `serviceProblem()` | "" (init says nothing) | `sys.thimsy.syncthing.error`, which thimsy-session's Syncthing module publishes |
+
+The daemon on Linux is thimsy-session's (`linux/docs/session.md`, "Syncthing"): the pack mounted only inside its own mount namespace, run as Nano's user (uid 0 without capabilities until OA-27). **Tests.** `platform/linux/tests/syncthing_paths_test.cpp` (the rules, the seam's Linux file, the default root over a scratch volume list); thimsy-session's `tests/syncthing_test.cpp` and the E2E `Syncthing`, `SyncthingWithoutPack`.
 
 ## C. The build
 
@@ -983,6 +999,7 @@ linux/
 | `libretro-<core>` | GitHub, per core | the shared macro in `package/libretro/libretro.mk`: `$(eval $(libretro-core-package))` with per-core `_MAKE_OPTS` (for example YabaSanshiro's `platform=arm64_cortex_a53_gles3`, plan 6.2) | each core's own licence; non-commercial cores marked honestly for `legal-info` |
 | `ppsspp` | GitHub, 1.20.4 (the Android app's) | CMake: GLES, EGL, SDL through Thimsy's SDL2 (`thimsy-sdl2`: the patched SDL 2.32, or `sdl2-compat` on Thimsy's SDL3 after checks Z3 and Z7, CU-SDL-PATCH-2), no Vulkan on Mali | GPL-2.0+ |
 | `scummvm` | GitHub, the Android app's version | configure: SDL back end, GLES 2 | GPL-3.0+ |
+| `syncthing` | GitHub `syncthing/syncthing`, the Android daemon's tag *(2.1.5 until read; CU-SYNCTHING-9)*, Go modules vendored | `golang-package`: `cmd/syncthing` with `noupgrade`, cgo on, the GUI assets generated first; the binary and its licence into `syncthing.erofs` in the images, not the root; the marker `syncthing` into the root. Card assembly puts the pack on the data partition (`thimsy/packs/`) | MPL-2.0; OQ-SYNCTHING (OA-83), `features/syncthing.fragment` |
 
 **Cores.** The alpha set (8, decision 10's "RetroArch only"): `snes9x`, `genesis_plus_gx`, `picodrive`, `mgba`, `sameboy`, `mesen`, `fceumm`, `pcsx_rearmed`. The v1 set adds plan 6.2's Linux column (a placeholder until Linux's defaults are decided, OA-64 A32, A33): `fbneo`, `mame2003_plus`, `mamearcade` (2 GB images), `stella`, `prosystem`, `a5200`, `gearcoleco`, `bluemsx`, `mednafen_vb`, `mednafen_ngp`, `mednafen_pce_fast`, `mednafen_wswan`, `mednafen_lynx`, `fake08`, `opera` (Medium), `yabasanshiro` (Medium), `mupen64plus_next` (`GLES3=1`), `melondsds`, `flycast` (Medium). That is 27 cores, not the plan's "10 to 15": the core table of open question 10 grew it.
 

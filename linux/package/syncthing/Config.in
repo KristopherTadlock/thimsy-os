@@ -1,0 +1,25 @@
+config BR2_PACKAGE_SYNCTHING
+	bool "syncthing"
+	depends on BR2_PACKAGE_HOST_GO_TARGET_ARCH_SUPPORTS
+	depends on BR2_PACKAGE_HOST_GO_TARGET_CGO_LINKING_SUPPORTS # go-sqlite3
+	depends on BR2_TOOLCHAIN_HAS_THREADS
+	select BR2_PACKAGE_HOST_GO
+	select BR2_PACKAGE_HOST_EROFS_UTILS
+	help
+	  Syncthing, the continuous file synchronisation daemon that
+	  Nano's Settings > Network Shares > Syncthing client drives
+	  (FEATURE-GAPS N-7). Built as the Syncthing pack, not into
+	  the root (OQ-SYNCTHING, OA-83): the binary goes into
+	  syncthing.erofs in the images directory, which card
+	  assembly puts on each card's data partition
+	  (thimsy/packs/syncthing.erofs) and thimsy-session mounts
+	  only while Syncthing is on. The root gets only the marker
+	  /usr/share/thimsy/features/syncthing (Cap::Syncthing).
+	  MPL-2.0.
+
+	  https://syncthing.net/
+
+comment "syncthing needs a toolchain w/ threads and a Go target with cgo"
+	depends on BR2_PACKAGE_HOST_GO_TARGET_ARCH_SUPPORTS
+	depends on !BR2_TOOLCHAIN_HAS_THREADS || \
+		!BR2_PACKAGE_HOST_GO_TARGET_CGO_LINKING_SUPPORTS

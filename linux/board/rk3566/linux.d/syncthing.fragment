@@ -1,0 +1,8 @@
+# Syncthing (CU-SYNCTHING): thimsy-session's Syncthing module mounts the
+# Syncthing pack (thimsy/packs/syncthing.erofs on the data partition, an EROFS
+# image like the root) through a loop device, inside the daemon's own mount
+# namespace, only while Syncthing is on. Built in, so nothing has to be
+# loaded first; EROFS and its lz4 decompression are the root's already
+# (00-base.fragment).
+# SPDX-License-Identifier: MIT
+CONFIG_BLK_DEV_LOOP=y

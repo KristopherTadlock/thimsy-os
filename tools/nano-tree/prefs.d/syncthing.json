@@ -1,0 +1,16 @@
+{
+  "comment": [
+    "SYNCTHING's rows (CU-SYNCTHING): they replace prefs.json's rows with the same match (prefs.d/README.md)."
+  ],
+  "rows": [
+    {
+      "match": "persist.gammaos.syncthing.enabled",
+      "class": "D",
+      "owner": "thimsy-session",
+      "type": "bool",
+      "default": "0",
+      "encoding": "1/0",
+      "note": "Syncthing on or off (Settings > Network Shares > Syncthing): Android's init starts the daemon from it (syncthing.rc); Linux's thimsy-session Syncthing module starts it from the Syncthing pack (OQ-SYNCTHING, OA-83) and stops it. A network service stays a device decision, like SSH (plan 1.8, W7-PREFS-8). The daemon's own settings live in its config.xml, which is not a pref."
+    }
+  ]
+}

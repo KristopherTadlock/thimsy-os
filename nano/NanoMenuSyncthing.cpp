@@ -11,9 +11,10 @@
 // renders them with its own list renderer; nothing here draws. The screen map mirrors the real
 // Syncthing web GUI: this device, folders (with status and per-folder actions), devices (with
 // connection state), pending requests from other devices, daemon options, the LAN web GUI,
-// restart and logs. The daemon is started and stopped by init off
-// persist.gammaos.syncthing.enabled; everything else goes through the REST client in
-// NanoSyncthing.cpp.
+// restart and logs. The daemon is started and stopped off persist.gammaos.syncthing.enabled (by
+// init on Android, by thimsy-session's Syncthing module on Linux); everything else goes through the
+// REST client in NanoSyncthing.cpp. Where the daemon, its config and new folders are is the
+// platform's (platform/seams/SyncthingPaths.h).
 //
 // Data flow: while a Syncthing screen is on the nav stack a worker thread refreshes a Snapshot
 // every couple of seconds; the render thread only copies it under a mutex and rebuilds the open
@@ -28,7 +29,6 @@
 
 #include <algorithm>
 #include <cutils/properties.h>
-#include <private/android_filesystem_config.h>   // AID_MEDIA_RW
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -36,6 +36,8 @@
 #include <unistd.h>
 #include <utils/Log.h>
 #include <utils/SystemClock.h>   // uptimeMillis
+
+#include "platform/seams/SyncthingPaths.h"
 
 namespace android {
 
@@ -65,8 +67,6 @@ static std::string stAgo(const std::string& ts) {
 
 static const char* kStEnabledProp = "persist.gammaos.syncthing.enabled";
 static const char* kStRestartProp = "sys.gammaos.syncthing.restart";
-static const char* kStBinary      = "/system/bin/syncthing";
-static const char* kStDefaultRoot = "/data/media/0/Syncthing";   // where new folders go by default
 
 // Dialog theme keys owned by these screens (applyThemeSetting routes them to stDialogResult).
 enum StDlg {
@@ -93,9 +93,8 @@ static const char* kStCompressionLbl[] = { "Metadata Only", "All Data", "Off" };
 // mStFolderDraft / mStDeviceDraft   the object an editor screen works on (a copy, or a new one)
 // mStFolderIsNew / mStDeviceIsNew   the editor is creating, so Save is a PUT of the draft
 
-// Existence only: nano is not allowed to execute the daemon's binary under SELinux, so X_OK would
-// read as "not installed" on an enforcing device.
-bool NanoMenu::stInstalled() const { return access(kStBinary, F_OK) == 0; }
+// The platform's answer: Android's binary exists, Linux's Syncthing pack is on the card.
+bool NanoMenu::stInstalled() const { return nanoseam::syncthingpaths::installed(); }
 bool NanoMenu::stEnabled() const { return property_get_bool(kStEnabledProp, false); }
 bool NanoMenu::stScreenOpen() const {
     if (mPs3Stack.empty()) return false;
@@ -111,6 +110,7 @@ void NanoMenu::stWorkerStart() {
     mStWorker = std::thread([this]() {
         nanoThreadNormalPriority();
         nanost::Client client;
+        const std::string factoryName = nanoseam::syncthingpaths::factoryDeviceName();
         int64_t lastMs = 0;
         while (mStWorkerRun) {
             const int64_t now = (int64_t)uptimeMillis();
@@ -125,9 +125,10 @@ void NanoMenu::stWorkerStart() {
                         static std::string lastErr;
                         if (s.error != lastErr) { lastErr = s.error; ALOGW("syncthing: snapshot failed: %s", s.error.c_str()); }
                     }
-                    // First run: Syncthing names a new device after the hostname, which on Android is
-                    // "localhost". Give it the product model instead (once; the user can rename it).
-                    if (s.apiOk && s.options.deviceName == "localhost" && !s.myID.empty()) {
+                    // First run: Syncthing names a new device after the hostname ("localhost" on
+                    // Android, the image's on Linux). Give it the product model instead (once; the
+                    // user can rename it).
+                    if (s.apiOk && s.options.deviceName == factoryName && !s.myID.empty()) {
                         char model[PROPERTY_VALUE_MAX] = {};
                         property_get("ro.product.model", model, "");
                         if (model[0]) {
@@ -301,7 +302,13 @@ void NanoMenu::buildStRoot(Ps3Level& out) {
 
     std::string status, statusDesc;
     if (!enabled)            { status = "Stopped"; }
-    else if (!s.apiOk)       { status = "Starting..."; statusDesc = s.error == "off" ? "" : s.error; }
+    else if (!s.apiOk) {
+        status = "Starting...";
+        // The platform's reason when it has one (Linux: the session could not start the daemon),
+        // else the client's.
+        statusDesc = nanoseam::syncthingpaths::serviceProblem();
+        if (statusDesc.empty()) statusDesc = s.error == "off" ? "" : s.error;
+    }
     else {
         // The version is the value; uptime goes in the description so the row stays short in
         // the list themes (the DSi list fits about twenty characters beside a label).
@@ -391,7 +398,7 @@ void NanoMenu::stAddFolder(const std::string& presetId, const std::string& prese
     mStFolderDraft.id = presetId.empty() ? nanost::Client::newFolderId() : presetId;
     mStFolderDraft.label = presetLabel;
     mStFolderDraft.type = "sendreceive";
-    mStFolderDraft.path = std::string(kStDefaultRoot) + "/" + (presetLabel.empty() ? mStFolderDraft.id : presetLabel);
+    mStFolderDraft.path = nanoseam::syncthingpaths::defaultFolderRoot() + "/" + (presetLabel.empty() ? mStFolderDraft.id : presetLabel);
     if (!sharedWith.empty()) mStFolderDraft.devices.push_back(sharedWith);
     mStFolderIsNew = true;
     Ps3Level lvl; buildStFolder(lvl); stPush(lvl);
@@ -452,22 +459,11 @@ void NanoMenu::buildStFolder(Ps3Level& out) {
     }
 }
 
-// Make sure a new folder's directory exists and is writable by the daemon. nano runs as root, so a
-// plain mkdir would leave a root-owned directory the daemon (system, group media_rw) cannot write
-// into; internal storage is media_rw:media_rw with the setgid bit, so match that. Only the missing
-// tail is created; an existing path is left exactly as it is.
+// Make sure a new folder's directory exists and is writable by the daemon: the platform makes the
+// missing tail (Android: media_rw:media_rw with the setgid bit, as internal storage is; Linux: Nano's
+// user, which the daemon runs as). An existing path is left exactly as it is.
 void NanoMenu::stEnsureFolderDir(const std::string& path) {
-    std::string cur;
-    size_t pos = 0;
-    while (pos < path.size()) {
-        size_t next = path.find('/', pos + 1);
-        cur = path.substr(0, next == std::string::npos ? path.size() : next);
-        if (cur.size() > 1 && access(cur.c_str(), F_OK) != 0) {
-            if (mkdir(cur.c_str(), 02775) == 0) chown(cur.c_str(), AID_MEDIA_RW, AID_MEDIA_RW);
-        }
-        if (next == std::string::npos) break;
-        pos = next;
-    }
+    nanoseam::syncthingpaths::prepareFolderDir(path);
 }
 
 // Apply the draft: a new folder is created on Save, an existing one is sent after every change.

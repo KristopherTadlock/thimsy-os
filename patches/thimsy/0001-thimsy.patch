@@ -83562,7 +83562,7 @@ index 16b7b371a8b..028d2a8305b 100644
  
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuShares.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuShares.cpp
-index fb0bb6c4794..a6d6959feb4 100644
+index fb0bb6c4794..3cce0af7502 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuShares.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuShares.cpp
 @@ -7,10 +7,17 @@
@@ -83714,19 +83714,20 @@ index fb0bb6c4794..a6d6959feb4 100644
          it.label = b;
          it.desc = "Remove a share before adding another.";
          it.iconTex = 0; it.nmapTex = 0; it.iconR = it.iconG = it.iconB = 0.55f;
-@@ -119,8 +172,9 @@ void NanoMenu::buildSharesList(Ps3Level& out) {
+@@ -119,8 +172,10 @@ void NanoMenu::buildSharesList(Ps3Level& out) {
  
      // Syncthing lives here with the other ways of reaching files over the network. A plain
      // leaf: the PS3_DATA_LEAF dispatch opens the client by its English label
 -    // (NanoMenuPS3Menu.cpp), so the label stays untranslated like the top-level leaves.
 -    {
 +    // (NanoMenuPS3Menu.cpp), so the label stays untranslated like the top-level leaves. Shown only
-+    // where the platform runs Syncthing (Cap::Syncthing: Android; Linux once SYNCTHING ships it).
++    // where the platform runs Syncthing (Cap::Syncthing: Android; Linux where the image carries the
++    // marker syncthing, which the syncthing package installs with the pack; CU-SYNCTHING-1).
 +    if (nanoplat::get().has(nanoplat::Cap::Syncthing)) {
          Ps3Item it; it.kind = PS3_DATA_LEAF; it.label = "Syncthing";
          it.desc = trDyn("Keep folders on this device in sync with your other devices and computers. Runs in the background.");
          it.iconTex = nicon; it.nmapTex = nmap;
-@@ -142,7 +196,7 @@ void NanoMenu::nsOpenList() {
+@@ -142,7 +197,7 @@ void NanoMenu::nsOpenList() {
  void NanoMenu::buildShareEditor(Ps3Level& out) {
      out.items.clear(); out.sel = 0; out.screenKind = NS_EDITOR;
      ShareConfig c;
@@ -83735,7 +83736,7 @@ index fb0bb6c4794..a6d6959feb4 100644
          // A brand-new share has no name yet, so loadShare finds nothing. Show the blank form.
          c.slot = mNsEditSlot;
      }
-@@ -156,8 +210,10 @@ void NanoMenu::buildShareEditor(Ps3Level& out) {
+@@ -156,8 +211,10 @@ void NanoMenu::buildShareEditor(Ps3Level& out) {
      };
  
      // Enabled sits at the top but is only meaningful once the share is complete; say why when it
@@ -83748,7 +83749,7 @@ index fb0bb6c4794..a6d6959feb4 100644
      { Ps3Item it; it.label = "Enabled"; it.kind = PS3_NS_FIELD; it.a = NSF_ENABLED;
        it.value = c.enabled ? "On" : "Off";
        if (!problem.empty()) { it.value = "Off"; it.desc = problem; }
-@@ -169,14 +225,14 @@ void NanoMenu::buildShareEditor(Ps3Level& out) {
+@@ -169,14 +226,14 @@ void NanoMenu::buildShareEditor(Ps3Level& out) {
  
      add("Name", NSF_NAME, c.name.empty() ? "(required)" : c.name);
      add("Type", NSF_TYPE, c.type == ShareType::kUnknown
@@ -83766,7 +83767,7 @@ index fb0bb6c4794..a6d6959feb4 100644
          add("Port", NSF_PORT, b);
      }
      add(nsPathLabel(c.type), NSF_PATH, c.path.empty() ? "(none)" : c.path);
-@@ -225,14 +281,16 @@ void NanoMenu::buildShareEditor(Ps3Level& out) {
+@@ -225,14 +282,16 @@ void NanoMenu::buildShareEditor(Ps3Level& out) {
      // noticing an empty folder later.
      { Ps3Item it; it.kind = PS3_NS_FIELD; it.a = NSF_STATUS; it.label = "Status";
        if (!c.enabled) it.value = "Not connected";
@@ -83788,7 +83789,7 @@ index fb0bb6c4794..a6d6959feb4 100644
        } else {
            it.value = "Connecting...";
            it.desc = "If this does not change, check the server address and sign-in details.";
-@@ -255,16 +313,18 @@ void NanoMenu::nsOpenEditor(int slot, bool isNew) {
+@@ -255,16 +314,18 @@ void NanoMenu::nsOpenEditor(int slot, bool isNew) {
  }
  
  void NanoMenu::nsAddShare() {
@@ -83811,7 +83812,7 @@ index fb0bb6c4794..a6d6959feb4 100644
      ALOGI("shares: created slot %d", slot);
      nsOpenEditor(slot, true);
  }
-@@ -272,12 +332,12 @@ void NanoMenu::nsAddShare() {
+@@ -272,12 +333,12 @@ void NanoMenu::nsAddShare() {
  void NanoMenu::nsDiscardIfUnconfigured() {
      if (!mNsEditIsNew || mNsEditSlot < 1) return;
      ShareConfig c;
@@ -83826,7 +83827,7 @@ index fb0bb6c4794..a6d6959feb4 100644
          }
      }
      mNsEditIsNew = false;
-@@ -302,8 +362,8 @@ void NanoMenu::nsTick() {
+@@ -302,8 +363,8 @@ void NanoMenu::nsTick() {
      // while the screen is open instead of after leaving and coming back.
      std::string sig;
      for (const std::string& n : mountedShareNames()) { sig += n; sig += '\n'; }
@@ -83837,7 +83838,7 @@ index fb0bb6c4794..a6d6959feb4 100644
          sig += '\n';
      }
      if (sig == mNsMountSig) return;
-@@ -332,45 +392,48 @@ void NanoMenu::nsRefreshStackLevels() {
+@@ -332,45 +393,48 @@ void NanoMenu::nsRefreshStackLevels() {
  
  void NanoMenu::nsToggleEnabled() {
      ShareConfig c;
@@ -83897,7 +83898,7 @@ index fb0bb6c4794..a6d6959feb4 100644
      mPs3DlgBody = "This disconnects the share and forgets its sign-in details. Nothing on the "
                    "server is deleted.";
      mPs3DlgOptions.push_back("Cancel");  mPs3DlgSwatch.push_back(-1);
-@@ -384,7 +447,7 @@ void NanoMenu::nsOpenRemoveConfirm() {
+@@ -384,7 +448,7 @@ void NanoMenu::nsOpenRemoveConfirm() {
  void NanoMenu::nsRemoveShare() {
      if (mNsEditSlot < 1) return;
      ALOGI("shares: removing slot %d", mNsEditSlot);
@@ -83906,7 +83907,7 @@ index fb0bb6c4794..a6d6959feb4 100644
      mNsEditSlot = 0; mNsEditIsNew = false;
      // Leave the editor, then refresh the list underneath it.
      if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == NS_EDITOR) mPs3Stack.pop_back();
-@@ -393,7 +456,7 @@ void NanoMenu::nsRemoveShare() {
+@@ -393,7 +457,7 @@ void NanoMenu::nsRemoveShare() {
  
  void NanoMenu::nsEditField(int field) {
      ShareConfig cur;
@@ -83915,7 +83916,7 @@ index fb0bb6c4794..a6d6959feb4 100644
  
      switch (field) {
          case NSF_ENABLED:  nsToggleEnabled(); return;
-@@ -406,25 +469,27 @@ void NanoMenu::nsEditField(int field) {
+@@ -406,25 +470,27 @@ void NanoMenu::nsEditField(int field) {
              if (field == NSF_TLS)             c.useTls = !c.useTls;
              else if (field == NSF_SELFSIGNED) c.allowSelfSigned = !c.allowSelfSigned;
              else                              c.readOnly = !c.readOnly;
@@ -83951,7 +83952,7 @@ index fb0bb6c4794..a6d6959feb4 100644
              }
              mPs3DlgOrigSel = mPs3DlgSel;
              mPs3DlgIconTex = 0; mPs3DlgIconNmap = nmapForIcon(22);
-@@ -450,8 +515,8 @@ void NanoMenu::nsEditField(int field) {
+@@ -450,8 +516,8 @@ void NanoMenu::nsEditField(int field) {
          case NSF_PORT: {
              char b[24]; if (cur.port > 0) snprintf(b, sizeof(b), "%d", cur.port); else b[0] = '\0';
              prefill = b;
@@ -83962,7 +83963,7 @@ index fb0bb6c4794..a6d6959feb4 100644
              prompt = p;
              break;
          }
-@@ -483,8 +548,9 @@ void NanoMenu::nsEditField(int field) {
+@@ -483,8 +549,9 @@ void NanoMenu::nsEditField(int field) {
  
      const int slot = mNsEditSlot;
      openOskForPassword(prompt, [this, slot, field](const std::string& val) {
@@ -83973,7 +83974,7 @@ index fb0bb6c4794..a6d6959feb4 100644
              // A new share whose name has not been committed yet has no stored record to load.
              c = ShareConfig();
              c.slot = slot;
-@@ -499,9 +565,10 @@ void NanoMenu::nsEditField(int field) {
+@@ -499,9 +566,10 @@ void NanoMenu::nsEditField(int field) {
                  while (!v.empty() && v.back() == ' ') v.pop_back();
                  if (v.empty() || v == "." || v == "..") return;   // keep the old name
                  if (v == c.name) return;
@@ -83985,7 +83986,7 @@ index fb0bb6c4794..a6d6959feb4 100644
                  c.name = v;
                  break;
              }
-@@ -519,7 +586,10 @@ void NanoMenu::nsEditField(int field) {
+@@ -519,7 +587,10 @@ void NanoMenu::nsEditField(int field) {
              }
              default: return;
          }
@@ -84259,10 +84260,99 @@ index 4bc5ce51a52..9596293b7b3 100644
  };
  
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuSyncthing.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuSyncthing.cpp
-index c35725069eb..5d829fe8413 100644
+index c35725069eb..7a2b09bd6b1 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuSyncthing.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuSyncthing.cpp
-@@ -335,7 +335,7 @@ void NanoMenu::buildStRoot(Ps3Level& out) {
+@@ -11,9 +11,10 @@
+ // renders them with its own list renderer; nothing here draws. The screen map mirrors the real
+ // Syncthing web GUI: this device, folders (with status and per-folder actions), devices (with
+ // connection state), pending requests from other devices, daemon options, the LAN web GUI,
+-// restart and logs. The daemon is started and stopped by init off
+-// persist.gammaos.syncthing.enabled; everything else goes through the REST client in
+-// NanoSyncthing.cpp.
++// restart and logs. The daemon is started and stopped off persist.gammaos.syncthing.enabled (by
++// init on Android, by thimsy-session's Syncthing module on Linux); everything else goes through the
++// REST client in NanoSyncthing.cpp. Where the daemon, its config and new folders are is the
++// platform's (platform/seams/SyncthingPaths.h).
+ //
+ // Data flow: while a Syncthing screen is on the nav stack a worker thread refreshes a Snapshot
+ // every couple of seconds; the render thread only copies it under a mutex and rebuilds the open
+@@ -28,7 +29,6 @@
+ 
+ #include <algorithm>
+ #include <cutils/properties.h>
+-#include <private/android_filesystem_config.h>   // AID_MEDIA_RW
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+@@ -37,6 +37,8 @@
+ #include <utils/Log.h>
+ #include <utils/SystemClock.h>   // uptimeMillis
+ 
++#include "platform/seams/SyncthingPaths.h"
++
+ namespace android {
+ 
+ using nanost::Snapshot;
+@@ -65,8 +67,6 @@ static std::string stAgo(const std::string& ts) {
+ 
+ static const char* kStEnabledProp = "persist.gammaos.syncthing.enabled";
+ static const char* kStRestartProp = "sys.gammaos.syncthing.restart";
+-static const char* kStBinary      = "/system/bin/syncthing";
+-static const char* kStDefaultRoot = "/data/media/0/Syncthing";   // where new folders go by default
+ 
+ // Dialog theme keys owned by these screens (applyThemeSetting routes them to stDialogResult).
+ enum StDlg {
+@@ -93,9 +93,8 @@ static const char* kStCompressionLbl[] = { "Metadata Only", "All Data", "Off" };
+ // mStFolderDraft / mStDeviceDraft   the object an editor screen works on (a copy, or a new one)
+ // mStFolderIsNew / mStDeviceIsNew   the editor is creating, so Save is a PUT of the draft
+ 
+-// Existence only: nano is not allowed to execute the daemon's binary under SELinux, so X_OK would
+-// read as "not installed" on an enforcing device.
+-bool NanoMenu::stInstalled() const { return access(kStBinary, F_OK) == 0; }
++// The platform's answer: Android's binary exists, Linux's Syncthing pack is on the card.
++bool NanoMenu::stInstalled() const { return nanoseam::syncthingpaths::installed(); }
+ bool NanoMenu::stEnabled() const { return property_get_bool(kStEnabledProp, false); }
+ bool NanoMenu::stScreenOpen() const {
+     if (mPs3Stack.empty()) return false;
+@@ -111,6 +110,7 @@ void NanoMenu::stWorkerStart() {
+     mStWorker = std::thread([this]() {
+         nanoThreadNormalPriority();
+         nanost::Client client;
++        const std::string factoryName = nanoseam::syncthingpaths::factoryDeviceName();
+         int64_t lastMs = 0;
+         while (mStWorkerRun) {
+             const int64_t now = (int64_t)uptimeMillis();
+@@ -125,9 +125,10 @@ void NanoMenu::stWorkerStart() {
+                         static std::string lastErr;
+                         if (s.error != lastErr) { lastErr = s.error; ALOGW("syncthing: snapshot failed: %s", s.error.c_str()); }
+                     }
+-                    // First run: Syncthing names a new device after the hostname, which on Android is
+-                    // "localhost". Give it the product model instead (once; the user can rename it).
+-                    if (s.apiOk && s.options.deviceName == "localhost" && !s.myID.empty()) {
++                    // First run: Syncthing names a new device after the hostname ("localhost" on
++                    // Android, the image's on Linux). Give it the product model instead (once; the
++                    // user can rename it).
++                    if (s.apiOk && s.options.deviceName == factoryName && !s.myID.empty()) {
+                         char model[PROPERTY_VALUE_MAX] = {};
+                         property_get("ro.product.model", model, "");
+                         if (model[0]) {
+@@ -301,7 +302,13 @@ void NanoMenu::buildStRoot(Ps3Level& out) {
+ 
+     std::string status, statusDesc;
+     if (!enabled)            { status = "Stopped"; }
+-    else if (!s.apiOk)       { status = "Starting..."; statusDesc = s.error == "off" ? "" : s.error; }
++    else if (!s.apiOk) {
++        status = "Starting...";
++        // The platform's reason when it has one (Linux: the session could not start the daemon),
++        // else the client's.
++        statusDesc = nanoseam::syncthingpaths::serviceProblem();
++        if (statusDesc.empty()) statusDesc = s.error == "off" ? "" : s.error;
++    }
+     else {
+         // The version is the value; uptime goes in the description so the row stays short in
+         // the list themes (the DSi list fits about twenty characters beside a label).
+@@ -335,7 +342,7 @@ void NanoMenu::buildStRoot(Ps3Level& out) {
          out.items.push_back(stRow("Options", STR_OPTIONS, "", "Device name, discovery, relays, bandwidth limits."));
          const bool lanGui = s.gui.address.rfind("127.0.0.1", 0) != 0 && s.gui.address.rfind("localhost", 0) != 0;
          out.items.push_back(stRow("Web Interface", STR_WEBGUI, lanGui ? "On" : "Off",
@@ -84271,7 +84361,43 @@ index c35725069eb..5d829fe8413 100644
                                           : "Turn on to manage Syncthing from a browser on your network."));
          out.items.push_back(stRow("Restart Syncthing", STR_RESTART, ""));
          out.items.push_back(stRow("Logs", STR_LOG, ""));
-@@ -724,7 +724,7 @@ void NanoMenu::buildStLog(Ps3Level& out) {
+@@ -391,7 +398,7 @@ void NanoMenu::stAddFolder(const std::string& presetId, const std::string& prese
+     mStFolderDraft.id = presetId.empty() ? nanost::Client::newFolderId() : presetId;
+     mStFolderDraft.label = presetLabel;
+     mStFolderDraft.type = "sendreceive";
+-    mStFolderDraft.path = std::string(kStDefaultRoot) + "/" + (presetLabel.empty() ? mStFolderDraft.id : presetLabel);
++    mStFolderDraft.path = nanoseam::syncthingpaths::defaultFolderRoot() + "/" + (presetLabel.empty() ? mStFolderDraft.id : presetLabel);
+     if (!sharedWith.empty()) mStFolderDraft.devices.push_back(sharedWith);
+     mStFolderIsNew = true;
+     Ps3Level lvl; buildStFolder(lvl); stPush(lvl);
+@@ -452,22 +459,11 @@ void NanoMenu::buildStFolder(Ps3Level& out) {
+     }
+ }
+ 
+-// Make sure a new folder's directory exists and is writable by the daemon. nano runs as root, so a
+-// plain mkdir would leave a root-owned directory the daemon (system, group media_rw) cannot write
+-// into; internal storage is media_rw:media_rw with the setgid bit, so match that. Only the missing
+-// tail is created; an existing path is left exactly as it is.
++// Make sure a new folder's directory exists and is writable by the daemon: the platform makes the
++// missing tail (Android: media_rw:media_rw with the setgid bit, as internal storage is; Linux: Nano's
++// user, which the daemon runs as). An existing path is left exactly as it is.
+ void NanoMenu::stEnsureFolderDir(const std::string& path) {
+-    std::string cur;
+-    size_t pos = 0;
+-    while (pos < path.size()) {
+-        size_t next = path.find('/', pos + 1);
+-        cur = path.substr(0, next == std::string::npos ? path.size() : next);
+-        if (cur.size() > 1 && access(cur.c_str(), F_OK) != 0) {
+-            if (mkdir(cur.c_str(), 02775) == 0) chown(cur.c_str(), AID_MEDIA_RW, AID_MEDIA_RW);
+-        }
+-        if (next == std::string::npos) break;
+-        pos = next;
+-    }
++    nanoseam::syncthingpaths::prepareFolderDir(path);
+ }
+ 
+ // Apply the draft: a new folder is created on Save, an existing one is sent after every change.
+@@ -724,7 +720,7 @@ void NanoMenu::buildStLog(Ps3Level& out) {
  
  void NanoMenu::stOpenChooser(int key, const std::string& title, const std::vector<std::string>& opts, int sel) {
      mPs3DlgOptions.clear(); mPs3DlgSwatch.clear();
@@ -84280,7 +84406,7 @@ index c35725069eb..5d829fe8413 100644
      mPs3DlgTitle = trDyn(title.c_str()); mPs3DlgBody.clear();
      for (const std::string& o : opts) { mPs3DlgOptions.push_back(trDyn(o.c_str())); mPs3DlgSwatch.push_back(-1); }
      mPs3DlgSel = (sel >= 0 && sel < (int)opts.size()) ? sel : 0; mPs3DlgOrigSel = mPs3DlgSel;
-@@ -735,7 +735,7 @@ void NanoMenu::stOpenChooser(int key, const std::string& title, const std::vecto
+@@ -735,7 +731,7 @@ void NanoMenu::stOpenChooser(int key, const std::string& title, const std::vecto
  
  void NanoMenu::stOpenConfirm(int key, const std::string& title, const std::string& body, const char* action) {
      mPs3DlgOptions.clear(); mPs3DlgSwatch.clear();
@@ -107027,6 +107153,144 @@ index 00000000000..3f3ed3325a9
 +}
 +
 +}  // namespace nanostorage
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoSyncthing.cpp b/frameworks/base/cmds/gammaos-nano/NanoSyncthing.cpp
+index e3a9c639583..e0a857e5e57 100644
+--- a/frameworks/base/cmds/gammaos-nano/NanoSyncthing.cpp
++++ b/frameworks/base/cmds/gammaos-nano/NanoSyncthing.cpp
+@@ -28,15 +28,17 @@
+ #include <unistd.h>
+ #include <utils/Log.h>
+ 
++#include "platform/seams/SyncthingPaths.h"
++
+ namespace android {
+ namespace nanost {
+ 
+-// The home is fixed by syncthing.rc. The GUI address comes from config.xml (a fresh config is
++// The home is the platform's (platform/seams/SyncthingPaths.h: syncthing.rc's on Android,
++// thimsy-session's on Linux). The GUI address comes from config.xml (a fresh config is
+ // 127.0.0.1:8384; the Web Interface toggle switches it to 0.0.0.0:8384, which still serves
+ // loopback), so the clients always reach the API here.
+ static const char* kApiHost  = "127.0.0.1";
+ static const int   kApiPort  = 8384;
+-static const char* kConfigXml = "/data/misc/syncthing/config.xml";
+ 
+ // ---- HTTP ---------------------------------------------------------------------
+ 
+@@ -194,7 +196,8 @@ static DeviceCfg parseDevice(const njson::Value& d) {
+ // ---- client -------------------------------------------------------------------
+ 
+ bool Client::loadApiKey() {
+-    FILE* f = fopen(kConfigXml, "r");
++    const std::string configXml = nanoseam::syncthingpaths::configXml();
++    FILE* f = fopen(configXml.c_str(), "r");
+     if (!f) return false;
+     std::string text; char buf[4096]; size_t n;
+     // The key sits in the <gui> block near the top; 64 KB is far more than the whole file.
+@@ -563,51 +566,19 @@ const char* folderTypeLabel(const std::string& t) {
+ }
+ 
+ // ---- folder paths ------------------------------------------------------------------------
+-
+-static bool startsWith(const std::string& s, const char* pfx) { return s.rfind(pfx, 0) == 0; }
++// The platform's rules (platform/seams/SyncthingPaths.h): the firmware's raw mounts, Linux's
++// /storage paths.
+ 
+ std::string canonicalFolderPath(const std::string& in) {
+-    // Collapse repeated slashes and drop a trailing one so the prefix tests below are exact.
+-    std::string p;
+-    for (char c : in) if (c != '/' || p.empty() || p.back() != '/') p += c;
+-    while (p.size() > 1 && p.back() == '/') p.pop_back();
+-    // /sdcard and /storage/self/primary are the primary user's internal storage.
+-    if (p == "/sdcard" || startsWith(p, "/sdcard/")) return "/data/media/0" + p.substr(7);
+-    if (p == "/storage/self/primary" || startsWith(p, "/storage/self/primary/")) return "/data/media/0" + p.substr(21);
+-    // /storage/emulated/<user>/... and the vold view /mnt/user/<user>/emulated/<user>/... .
+-    static const char* kEmu[] = { "/storage/emulated/", "/mnt/user/" };
+-    for (const char* root : kEmu) {
+-        if (!startsWith(p, root)) continue;
+-        std::string rest = p.substr(strlen(root));
+-        if (root[1] == 'm') { size_t e = rest.find("emulated/"); if (e == std::string::npos) return p; rest = rest.substr(e + 9); }
+-        size_t sl = rest.find('/');
+-        std::string user = rest.substr(0, sl);
+-        if (user.empty() || user.find_first_not_of("0123456789") != std::string::npos) return p;
+-        return "/data/media/" + user + (sl == std::string::npos ? "" : rest.substr(sl));
+-    }
+-    // /storage/<volume>/... is a removable card; vold's raw mount of it is /mnt/media_rw/<volume>.
+-    if (startsWith(p, "/storage/")) {
+-        std::string rest = p.substr(9);
+-        size_t sl = rest.find('/');
+-        std::string vol = rest.substr(0, sl);
+-        if (!vol.empty() && vol != "emulated" && vol != "self") return "/mnt/media_rw/" + rest;
+-    }
+-    return p;
++    return nanoseam::syncthingpaths::canonicalFolderPath(in);
+ }
+ 
+ bool isSupportedFolderPath(const std::string& path) {
+-    const std::string p = canonicalFolderPath(path);
+-    if (startsWith(p, "/data/media/")) {
+-        size_t sl = p.find('/', 12);
+-        std::string user = p.substr(12, sl == std::string::npos ? std::string::npos : sl - 12);
+-        return !user.empty() && user.find_first_not_of("0123456789") == std::string::npos;
+-    }
+-    return isRemovableFolderPath(p);
++    return nanoseam::syncthingpaths::isSupportedFolderPath(path);
+ }
+ 
+ bool isRemovableFolderPath(const std::string& path) {
+-    const std::string p = canonicalFolderPath(path);
+-    return startsWith(p, "/mnt/media_rw/") && p.size() > 14 && p[14] != '/';
++    return nanoseam::syncthingpaths::isRemovableFolderPath(path);
+ }
+ 
+ const char* folderStateLabel(const std::string& s) {
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoSyncthing.h b/frameworks/base/cmds/gammaos-nano/NanoSyncthing.h
+index 88f85184ead..933573fa473 100644
+--- a/frameworks/base/cmds/gammaos-nano/NanoSyncthing.h
++++ b/frameworks/base/cmds/gammaos-nano/NanoSyncthing.h
+@@ -14,8 +14,10 @@
+ // touches the UI or the nav stack; NanoMenuSyncthing.cpp builds the screens on top of it and
+ // calls these from a worker thread so the render thread never waits on a socket.
+ //
+-// The daemon itself is started and stopped by init through persist.gammaos.syncthing.enabled
+-// (see syncthing.rc); this client only talks to a running daemon.
++// The daemon itself is started and stopped through persist.gammaos.syncthing.enabled (Android:
++// init, syncthing.rc; Linux: thimsy-session's Syncthing module); this client only talks to a
++// running daemon. Where its config and folders live is the platform's:
++// platform/seams/SyncthingPaths.h.
+ #pragma once
+ 
+ #include "NanoJson.h"
+@@ -142,7 +144,7 @@ struct Snapshot {
+ 
+ class Client {
+ public:
+-    // Reads the API key from the daemon's config.xml (path fixed by syncthing.rc). False when the
++    // Reads the API key from the daemon's config.xml (SyncthingPaths.h's configXml). False when the
+     // daemon has never run (no config yet) or the file is unreadable.
+     bool loadApiKey();
+     bool hasApiKey() const { return !mApiKey.empty(); }
+@@ -202,12 +204,14 @@ const char* folderTypeLabel(const std::string& type);
+ const char* folderStateLabel(const std::string& state);
+ 
+ // ---- folder paths ------------------------------------------------------------------------
+-// The daemon runs outside the app sandbox, so a synced folder must sit on a raw storage mount:
+-// internal storage is /data/media/<user>/... and a removable card is /mnt/media_rw/<volume>/...
+-// (what vold mounts underneath the FUSE views apps see at /storage). canonicalFolderPath maps the
+-// paths a user picks or types (/storage/emulated/0, /sdcard, /storage/XXXX-XXXX) onto those raw
+-// mounts and leaves anything else alone; isSupportedFolderPath then says whether the result is a
+-// place the daemon may use at all (its SELinux domain covers exactly these two trees).
++// The platform's rules (platform/seams/SyncthingPaths.h). Android: the daemon runs outside the app
++// sandbox, so a synced folder must sit on a raw storage mount: internal storage is
++// /data/media/<user>/... and a removable card is /mnt/media_rw/<volume>/... (what vold mounts
++// underneath the FUSE views apps see at /storage); its SELinux domain covers exactly these two
++// trees. Linux: drives have no FUSE layer, so the /storage path is used as it is.
++// canonicalFolderPath maps the paths a user picks or types (/storage/emulated/0, /sdcard,
++// /storage/XXXX-XXXX) onto the platform's form and leaves anything else alone;
++// isSupportedFolderPath then says whether the result is a place the daemon may use at all.
+ std::string canonicalFolderPath(const std::string& path);
+ bool isSupportedFolderPath(const std::string& path);
+ bool isRemovableFolderPath(const std::string& path);   // on a removable card (FAT: no permission bits)
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSysInfo.h b/frameworks/base/cmds/gammaos-nano/NanoSysInfo.h
 new file mode 100644
 index 00000000000..53ffbb14303
@@ -128818,6 +129082,133 @@ index 00000000000..eb84c90c1d1
 +std::string canonicalStorePath(const std::string& path, const std::string& /*foundIn*/) { return path; }
 +
 +}  // namespace nanoseam
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/SyncthingPaths.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/SyncthingPaths.cpp
+new file mode 100644
+index 00000000000..08fd788461d
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/SyncthingPaths.cpp
+@@ -0,0 +1,121 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The firmware's Syncthing paths (platform/seams/SyncthingPaths.h; SYNCTHING): what
++// NanoSyncthing.cpp and NanoMenuSyncthing.cpp used before the seam, moved here unchanged. The daemon
++// is external/gammaos-syncthing, started by init (syncthing.rc) as system with the media_rw groups,
++// home /data/misc/syncthing; its SELinux domain covers /data/media and /mnt/media_rw only.
++
++#include "platform/seams/SyncthingPaths.h"
++
++#include <string.h>
++#include <sys/stat.h>
++#include <unistd.h>
++
++#include <string>
++
++#include <private/android_filesystem_config.h>   // AID_MEDIA_RW
++
++namespace nanoseam {
++namespace syncthingpaths {
++
++namespace {
++
++constexpr const char kBinary[] = "/system/bin/syncthing";
++constexpr const char kConfigXml[] = "/data/misc/syncthing/config.xml";   // the home syncthing.rc fixes
++constexpr const char kDefaultRoot[] = "/data/media/0/Syncthing";
++
++bool startsWith(const std::string& s, const char* pfx) { return s.rfind(pfx, 0) == 0; }
++
++}  // namespace
++
++// Existence only: nano is not allowed to execute the daemon's binary under SELinux, so X_OK would
++// read as "not installed" on an enforcing device.
++bool installed() { return access(kBinary, F_OK) == 0; }
++
++std::string configXml() { return kConfigXml; }
++
++std::string defaultFolderRoot() { return kDefaultRoot; }
++
++// Syncthing names a new device after the hostname, which on Android is "localhost".
++std::string factoryDeviceName() { return "localhost"; }
++
++std::string canonicalFolderPath(const std::string& in) {
++    // Collapse repeated slashes and drop a trailing one so the prefix tests below are exact.
++    std::string p;
++    for (char c : in) if (c != '/' || p.empty() || p.back() != '/') p += c;
++    while (p.size() > 1 && p.back() == '/') p.pop_back();
++    // /sdcard and /storage/self/primary are the primary user's internal storage.
++    if (p == "/sdcard" || startsWith(p, "/sdcard/")) return "/data/media/0" + p.substr(7);
++    if (p == "/storage/self/primary" || startsWith(p, "/storage/self/primary/")) return "/data/media/0" + p.substr(21);
++    // /storage/emulated/<user>/... and the vold view /mnt/user/<user>/emulated/<user>/... .
++    static const char* kEmu[] = { "/storage/emulated/", "/mnt/user/" };
++    for (const char* root : kEmu) {
++        if (!startsWith(p, root)) continue;
++        std::string rest = p.substr(strlen(root));
++        if (root[1] == 'm') { size_t e = rest.find("emulated/"); if (e == std::string::npos) return p; rest = rest.substr(e + 9); }
++        size_t sl = rest.find('/');
++        std::string user = rest.substr(0, sl);
++        if (user.empty() || user.find_first_not_of("0123456789") != std::string::npos) return p;
++        return "/data/media/" + user + (sl == std::string::npos ? "" : rest.substr(sl));
++    }
++    // /storage/<volume>/... is a removable card; vold's raw mount of it is /mnt/media_rw/<volume>.
++    if (startsWith(p, "/storage/")) {
++        std::string rest = p.substr(9);
++        size_t sl = rest.find('/');
++        std::string vol = rest.substr(0, sl);
++        if (!vol.empty() && vol != "emulated" && vol != "self") return "/mnt/media_rw/" + rest;
++    }
++    return p;
++}
++
++bool isSupportedFolderPath(const std::string& path) {
++    const std::string p = canonicalFolderPath(path);
++    if (startsWith(p, "/data/media/")) {
++        size_t sl = p.find('/', 12);
++        std::string user = p.substr(12, sl == std::string::npos ? std::string::npos : sl - 12);
++        return !user.empty() && user.find_first_not_of("0123456789") == std::string::npos;
++    }
++    return isRemovableFolderPath(p);
++}
++
++bool isRemovableFolderPath(const std::string& path) {
++    const std::string p = canonicalFolderPath(path);
++    return startsWith(p, "/mnt/media_rw/") && p.size() > 14 && p[14] != '/';
++}
++
++// nano runs as root, so a plain mkdir would leave a root-owned directory the daemon (system, group
++// media_rw) cannot write into; internal storage is media_rw:media_rw with the setgid bit, so match
++// that. Only the missing tail is created; an existing path is left exactly as it is.
++void prepareFolderDir(const std::string& path) {
++    std::string cur;
++    size_t pos = 0;
++    while (pos < path.size()) {
++        size_t next = path.find('/', pos + 1);
++        cur = path.substr(0, next == std::string::npos ? path.size() : next);
++        if (cur.size() > 1 && access(cur.c_str(), F_OK) != 0) {
++            if (mkdir(cur.c_str(), 02775) == 0) chown(cur.c_str(), AID_MEDIA_RW, AID_MEDIA_RW);
++        }
++        if (next == std::string::npos) break;
++        pos = next;
++    }
++}
++
++// init reports nothing back: the menu's Status row says "Starting..." until the daemon answers.
++std::string serviceProblem() { return std::string(); }
++
++}  // namespace syncthingpaths
++}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/SystemActions.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/SystemActions.cpp
 new file mode 100644
 index 00000000000..41de040d35d
@@ -130900,6 +131291,100 @@ index 00000000000..245df0f73ae
 +}
 +
 +}  // namespace storepaths
++}  // namespace nanoseam
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/SyncthingPaths.h b/frameworks/base/cmds/gammaos-nano/platform/seams/SyncthingPaths.h
+new file mode 100644
+index 00000000000..9d8a92cdeea
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/seams/SyncthingPaths.h
+@@ -0,0 +1,88 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// Syncthing's platform parts (SYNCTHING; docs/linux/DECISIONS.md CU-SYNCTHING): where the daemon
++// is, where its config lives, where new folders go by default, and how a folder the user picks
++// becomes a path the daemon can use. Everything else (the REST client, the screens, the keys
++// persist.gammaos.syncthing.enabled and sys.gammaos.syncthing.restart) is shared code:
++// NanoSyncthing.cpp and NanoMenuSyncthing.cpp.
++//
++//   firmware  As before the seam, verbatim: init starts /system/bin/syncthing (syncthing.rc) as
++//             system with the media_rw groups, home /data/misc/syncthing. The daemon runs outside
++//             the app sandbox, so a folder must be on a raw storage mount: internal storage is
++//             /data/media/<user>/..., a removable card /mnt/media_rw/<volume>/... (what vold mounts
++//             under the FUSE views at /storage). New folders go to /data/media/0/Syncthing, and a
++//             folder Nano makes is media_rw:media_rw with the setgid bit, as internal storage is.
++//   linux     thimsy-session's Syncthing module starts the daemon from the Syncthing pack
++//             (/storage/thimsy/packs/syncthing.erofs, OQ-SYNCTHING, OA-83), home
++//             /storage/.config/thimsy/syncthing. Drives are mounted at /storage/<id> with no FUSE
++//             layer, so /storage paths are used as they are (/mnt/media_rw/<id> and /data/media/0
++//             are only links there, and the daemon's own mount namespace does not show them). New
++//             folders go to the boot card's games drive (<drive>/Syncthing), else internal storage.
++//   host      Linux's path rules in the headless jail; installed when the jail's pack file is there.
++//
++// Any thread. None blocks: installed() and the folder rules are a stat or two; defaultFolderRoot()
++// reads Linux's volume list, which is cached until the session's serial key changes.
++#pragma once
++
++#include <string>
++
++namespace nanoseam {
++namespace syncthingpaths {
++
++// Whether this image can run the daemon at all (the Settings > Syncthing root shows "Not Installed"
++// otherwise). Firmware: /system/bin/syncthing exists (existence only: nano may not execute it under
++// SELinux). Linux: the Syncthing pack is on the card; the session mounts it when Syncthing is
++// turned on.
++bool installed();
++
++// The daemon's config.xml, which holds the REST API key.
++std::string configXml();
++
++// The folder a new folder is put in by default ("<root>/<label>"), without a trailing slash.
++std::string defaultFolderRoot();
++
++// The name a freshly made config gives this device: the daemon takes the hostname. Android's is
++// "localhost", Linux's the image's hostname ("thimsy"). The client renames a device that still has
++// it to the product model, once.
++std::string factoryDeviceName();
++
++// The path the daemon is given for a folder the user picked or typed: the raw storage path on the
++// firmware, the path as it is on Linux (with the links resolved: /sdcard, /storage/self/primary,
++// /data/media/<u>, /mnt/user/<u>/emulated/<u> and /mnt/media_rw/<id> to /storage/...). Repeated
++// slashes are collapsed and a trailing one dropped. Anything else is returned as it is.
++std::string canonicalFolderPath(const std::string& path);
++
++// Whether the canonical path is a place the daemon may sync: the user's internal storage, or a
++// removable drive.
++bool isSupportedFolderPath(const std::string& path);
++
++// Whether the canonical path is on a removable drive (FAT and exFAT keep no permission bits, and a
++// pulled card leaves the folder missing until the next rescan).
++bool isRemovableFolderPath(const std::string& path);
++
++// Makes the missing tail of `path` (an existing folder is left exactly as it is) so the daemon can
++// write into it. Firmware: mode 02775 and media_rw:media_rw. Linux: mode 0775; the daemon runs as
++// Nano's user, so what Nano makes is the daemon's.
++void prepareFolderDir(const std::string& path);
++
++// Why the service is not running, in English, when the platform knows and Syncthing is switched
++// on: "" on the firmware (init says nothing); Linux: what the session's Syncthing module published
++// in sys.thimsy.syncthing.error ("" while it runs or starts).
++std::string serviceProblem();
++
++}  // namespace syncthingpaths
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/Updater.h b/frameworks/base/cmds/gammaos-nano/platform/seams/Updater.h
 new file mode 100644

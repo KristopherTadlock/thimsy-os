@@ -1,0 +1,366 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Thimsy OS contributors
+//
+// The Syncthing module (modules/Syncthing.h) with a fake daemon: nothing runs while Syncthing is
+// off; the switch starts and stops the daemon; no pack, no start; a daemon that ends is started
+// again with the back-off (and at once after its own shutdown or restart); Nano's restart key
+// restarts it and is reset; a daemon that ignores SIGTERM gets SIGKILL; a daemon a session before
+// left running is stopped before this session's starts; the log is looked at while it runs. And the
+// pure rules: the switch's values, the delays, the command line and the reasons.
+#include <signal.h>
+
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "gtest/gtest.h"
+#include "modules/Syncthing.h"
+#include "session_sys_fake.h"
+
+using namespace sessionsys_test;
+namespace st = thimsy::session::syncthing;
+
+namespace {
+
+// The daemon's side, recorded: starts go through the fake Services (so FakeServices::finish ends
+// them), signals and the pid file are noted.
+class FakeSyncthingIo : public SyncthingIo {
+ public:
+    explicit FakeSyncthingIo(FakeServices* svc) : svc_(svc) {}
+
+    bool packPresent() override { return pack; }
+    bool prepare(std::string* err) override {
+        if (!prepareOk) *err = "read-only file system";
+        return prepareOk;
+    }
+    pid_t start(Services::ExitFn onExit) override {
+        SpawnSpec s;
+        s.argv = st::daemonArgs("/pack/usr/bin/syncthing", "/home");
+        s.env = st::daemonEnv("/home");
+        return svc_->spawn(std::move(s), std::move(onExit));
+    }
+    void signal(pid_t pid, int sig) override { signals.emplace_back(pid, sig); }
+    bool alive(pid_t pid) override { return pid == leftoverPid && leftoverAlive; }
+    pid_t leftover() override { return leftoverAlive ? leftoverPid : 0; }
+    void recordPid(pid_t pid) override { pidFile = pid; }
+    void clearPid() override { pidFile = 0; }
+    void trimLog() override { trims++; }
+
+    bool pack = true;
+    bool prepareOk = true;
+    pid_t leftoverPid = 0;
+    bool leftoverAlive = false;
+    pid_t pidFile = 0;
+    int trims = 0;
+    std::vector<std::pair<pid_t, int>> signals;
+
+ private:
+    FakeServices* svc_;
+};
+
+struct StRig : Rig {
+    FakeSyncthingIo* io = nullptr;
+    SyncthingModule* mod = nullptr;
+
+    void startModule() {
+        std::unique_ptr<FakeSyncthingIo> owned(new FakeSyncthingIo(&svc));
+        io = owned.get();
+        std::unique_ptr<SyncthingModule> m(new SyncthingModule(std::move(owned)));
+        mod = m.get();
+        start(std::move(m));
+    }
+    std::string state() { return svc.store().get(st::kStateKey); }
+    std::string error() { return svc.store().get(st::kErrorKey); }
+    bool signalled(pid_t pid, int sig) const {
+        for (const auto& s : io->signals) {
+            if (s.first == pid && s.second == sig) return true;
+        }
+        return false;
+    }
+};
+
+}  // namespace
+
+TEST(SyncthingRules, TheSwitchReadsAsPropertyGetBool) {
+    for (const char* on : {"1", "y", "yes", "true", "on"}) EXPECT_TRUE(st::switchOn(on)) << on;
+    for (const char* off : {"0", "n", "no", "false", "off", "", "2", "On", "enabled"}) {
+        EXPECT_FALSE(st::switchOn(off)) << off;
+    }
+}
+
+TEST(SyncthingRules, TheBackOff) {
+    EXPECT_EQ(st::restartDelay(0), 2000);
+    EXPECT_EQ(st::restartDelay(1), 2000);
+    EXPECT_EQ(st::restartDelay(2), 5000);
+    EXPECT_EQ(st::restartDelay(3), 10000);
+    EXPECT_EQ(st::restartDelay(4), 30000);
+    EXPECT_EQ(st::restartDelay(5), 60000);
+    EXPECT_EQ(st::restartDelay(50), 60000);
+}
+
+TEST(SyncthingRules, TheCommandLineAndTheReasons) {
+    EXPECT_EQ(st::daemonArgs("/run/thimsy/syncthing/pack/usr/bin/syncthing", "/storage/.config/thimsy/syncthing"),
+              (std::vector<std::string>{"/run/thimsy/syncthing/pack/usr/bin/syncthing", "serve",
+                                        "--home=/storage/.config/thimsy/syncthing", "--no-browser", "--no-upgrade",
+                                        "--no-port-probing", "--no-restart"}));
+    EXPECT_EQ(st::daemonEnv("/h"), (std::vector<std::string>{"HOME=/h", "STNODEFAULTFOLDER=1"}));
+    EXPECT_NE(st::exitProblem(126).find("could not be started"), std::string::npos);
+    EXPECT_NE(st::exitProblem(127).find("no syncthing program"), std::string::npos);
+    EXPECT_NE(st::exitProblem(-1).find("a signal"), std::string::npos);
+    EXPECT_NE(st::exitProblem(1).find("exit code 1"), std::string::npos);
+    EXPECT_TRUE(st::plannedExit(0));
+    EXPECT_TRUE(st::plannedExit(3));
+    EXPECT_FALSE(st::plannedExit(1));
+    EXPECT_FALSE(st::plannedExit(-1));
+    // Nano's SyncthingPaths.cpp names the same pack and home (the two share no code, I5).
+    EXPECT_STREQ(st::kPackFile, "/storage/thimsy/packs/syncthing.erofs");
+    EXPECT_STREQ(st::kHome, "/storage/.config/thimsy/syncthing");
+}
+
+TEST(Syncthing, OffStartsNothingAndSetsNoTimer) {
+    StRig rig;
+    rig.svc.store().set(st::kErrorKey, "left by a session before");
+    rig.startModule();
+    ASSERT_TRUE(rig.running("Syncthing"));
+    EXPECT_TRUE(rig.svc.spawned.empty());
+    EXPECT_EQ(rig.state(), "off");
+    EXPECT_EQ(rig.error(), "");
+    EXPECT_EQ(rig.host->nextDeadline(), kNever);
+    rig.setKey(st::kEnabledKey, "0");
+    EXPECT_TRUE(rig.svc.spawned.empty());
+    EXPECT_EQ(rig.host->nextDeadline(), kNever);
+}
+
+TEST(Syncthing, TheSwitchStartsAndStopsTheDaemon) {
+    StRig rig;
+    rig.startModule();
+    rig.setKey(st::kEnabledKey, "1");
+    ASSERT_EQ(rig.svc.spawned.size(), 1u);
+    EXPECT_EQ(rig.svc.spawned[0].argv[1], "serve");
+    EXPECT_EQ(rig.state(), "running");
+    EXPECT_EQ(rig.error(), "");
+    const pid_t pid = rig.svc.pids[0];
+    EXPECT_EQ(rig.mod->daemonPid(), pid);
+    EXPECT_EQ(rig.io->pidFile, pid);
+
+    rig.setKey(st::kEnabledKey, "0");
+    EXPECT_TRUE(rig.signalled(pid, SIGTERM));
+    EXPECT_EQ(rig.state(), "stopping");
+    ASSERT_TRUE(rig.svc.finish(0, 0));
+    EXPECT_EQ(rig.state(), "off");
+    EXPECT_EQ(rig.mod->daemonPid(), -1);
+    EXPECT_EQ(rig.io->pidFile, 0);
+    EXPECT_EQ(rig.svc.spawned.size(), 1u);   // not started again
+    EXPECT_EQ(rig.host->nextDeadline(), kNever);
+}
+
+TEST(Syncthing, OnAtStartStartsAtOnce) {
+    StRig rig;
+    rig.svc.store().set(st::kEnabledKey, "true");
+    rig.startModule();
+    EXPECT_EQ(rig.svc.spawned.size(), 1u);
+    EXPECT_EQ(rig.state(), "running");
+}
+
+TEST(Syncthing, NoPackNoStart) {
+    StRig rig;
+    rig.startModule();
+    rig.io->pack = false;
+    rig.setKey(st::kEnabledKey, "1");
+    EXPECT_TRUE(rig.svc.spawned.empty());
+    EXPECT_EQ(rig.state(), "failed");
+    EXPECT_NE(rig.error().find("pack is not on this card"), std::string::npos);
+    EXPECT_EQ(rig.host->nextDeadline(), kNever);   // nothing retried until the switch moves
+    rig.setKey(st::kEnabledKey, "0");
+    EXPECT_EQ(rig.state(), "off");
+    EXPECT_EQ(rig.error(), "");
+    rig.io->pack = true;
+    rig.setKey(st::kEnabledKey, "1");
+    EXPECT_EQ(rig.svc.spawned.size(), 1u);
+}
+
+TEST(Syncthing, AnEndedDaemonIsStartedAgainWithTheBackOff) {
+    StRig rig;
+    rig.svc.store().set(st::kEnabledKey, "1");
+    rig.startModule();
+    ASSERT_EQ(rig.svc.spawned.size(), 1u);
+    ASSERT_TRUE(rig.svc.finish(0, 1));
+    EXPECT_EQ(rig.mod->failures(), 1);
+    EXPECT_EQ(rig.state(), "starting");
+    EXPECT_NE(rig.error().find("exit code 1"), std::string::npos);
+    rig.advance(1999);
+    EXPECT_EQ(rig.svc.spawned.size(), 1u);
+    rig.advance(1);
+    ASSERT_EQ(rig.svc.spawned.size(), 2u);
+    EXPECT_EQ(rig.state(), "running");
+    EXPECT_EQ(rig.error(), "");
+
+    ASSERT_TRUE(rig.svc.finish(1, 2));
+    EXPECT_EQ(rig.mod->failures(), 2);
+    rig.advance(4999);
+    EXPECT_EQ(rig.svc.spawned.size(), 2u);
+    rig.advance(1);
+    ASSERT_EQ(rig.svc.spawned.size(), 3u);
+
+    // A run of a minute or more: the count starts again.
+    rig.advance(SyncthingModule::kStableRunMs);
+    ASSERT_TRUE(rig.svc.finish(2, 1));
+    EXPECT_EQ(rig.mod->failures(), 1);
+    rig.advance(2000);
+    EXPECT_EQ(rig.svc.spawned.size(), 4u);
+}
+
+TEST(Syncthing, ItsOwnShutdownOrRestartIsStartedAgainAfterASecond) {
+    StRig rig;
+    rig.svc.store().set(st::kEnabledKey, "1");
+    rig.startModule();
+    ASSERT_TRUE(rig.svc.finish(0, 0));
+    EXPECT_EQ(rig.mod->failures(), 0);
+    EXPECT_EQ(rig.error(), "");
+    rig.advance(SyncthingModule::kQuickRestartMs);
+    ASSERT_EQ(rig.svc.spawned.size(), 2u);
+    ASSERT_TRUE(rig.svc.finish(1, 3));
+    rig.advance(SyncthingModule::kQuickRestartMs);
+    EXPECT_EQ(rig.svc.spawned.size(), 3u);
+}
+
+TEST(Syncthing, SwitchedOffWhileWaitingToStartAgain) {
+    StRig rig;
+    rig.svc.store().set(st::kEnabledKey, "1");
+    rig.startModule();
+    ASSERT_TRUE(rig.svc.finish(0, 1));
+    rig.setKey(st::kEnabledKey, "0");
+    EXPECT_EQ(rig.state(), "off");
+    EXPECT_EQ(rig.error(), "");
+    EXPECT_EQ(rig.host->nextDeadline(), kNever);
+    rig.advance(60000);
+    EXPECT_EQ(rig.svc.spawned.size(), 1u);
+}
+
+TEST(Syncthing, TheRestartKeyRestartsAndIsReset) {
+    StRig rig;
+    rig.svc.store().set(st::kEnabledKey, "1");
+    rig.startModule();
+    const pid_t first = rig.svc.pids[0];
+    rig.setKey(st::kRestartKey, "1");
+    EXPECT_EQ(rig.svc.store().get(st::kRestartKey), "0");
+    // The session's run-directory watch sees the module's own write of 0 (ignored by the module), so
+    // Nano's next 1 is a change.
+    rig.host->keyChanged(st::kRestartKey);
+    EXPECT_TRUE(rig.signalled(first, SIGTERM));
+    EXPECT_EQ(rig.svc.spawned.size(), 1u);
+    ASSERT_TRUE(rig.svc.finish(0, 0));
+    ASSERT_EQ(rig.svc.spawned.size(), 2u);   // at once: the stop was asked for
+    EXPECT_EQ(rig.state(), "running");
+    EXPECT_EQ(rig.mod->failures(), 0);
+
+    // While off, the key changes nothing but is reset.
+    rig.setKey(st::kEnabledKey, "0");
+    ASSERT_TRUE(rig.svc.finish(1, 0));
+    rig.setKey(st::kRestartKey, "1");
+    EXPECT_EQ(rig.svc.store().get(st::kRestartKey), "0");
+    EXPECT_EQ(rig.svc.spawned.size(), 2u);
+}
+
+TEST(Syncthing, ADaemonThatIgnoresSigtermIsKilled) {
+    StRig rig;
+    rig.svc.store().set(st::kEnabledKey, "1");
+    rig.startModule();
+    const pid_t pid = rig.svc.pids[0];
+    rig.setKey(st::kEnabledKey, "0");
+    rig.advance(SyncthingModule::kStopTimeoutMs - 1);
+    EXPECT_FALSE(rig.signalled(pid, SIGKILL));
+    rig.advance(1);
+    EXPECT_TRUE(rig.signalled(pid, SIGKILL));
+    ASSERT_TRUE(rig.svc.finish(0, 137));
+    EXPECT_EQ(rig.state(), "off");
+}
+
+TEST(Syncthing, SwitchedOnAgainWhileStopping) {
+    StRig rig;
+    rig.svc.store().set(st::kEnabledKey, "1");
+    rig.startModule();
+    rig.setKey(st::kEnabledKey, "0");
+    rig.setKey(st::kEnabledKey, "1");
+    EXPECT_EQ(rig.svc.spawned.size(), 1u);   // the old one is still ending
+    ASSERT_TRUE(rig.svc.finish(0, 0));
+    EXPECT_EQ(rig.svc.spawned.size(), 2u);
+    EXPECT_EQ(rig.state(), "running");
+}
+
+TEST(Syncthing, ALeftoverDaemonIsStoppedFirst) {
+    StRig rig;
+    rig.svc.store().set(st::kEnabledKey, "1");
+    std::unique_ptr<FakeSyncthingIo> owned(new FakeSyncthingIo(&rig.svc));
+    FakeSyncthingIo* io = owned.get();
+    io->leftoverPid = 4242;
+    io->leftoverAlive = true;
+    rig.io = io;
+    rig.start(std::unique_ptr<Module>(new SyncthingModule(std::move(owned))));
+    EXPECT_TRUE(rig.signalled(4242, SIGTERM));
+    EXPECT_TRUE(rig.svc.spawned.empty());
+    EXPECT_EQ(rig.state(), "stopping");
+    rig.advance(SyncthingModule::kLeftoverPollMs);
+    EXPECT_TRUE(rig.svc.spawned.empty());
+    io->leftoverAlive = false;
+    rig.advance(SyncthingModule::kLeftoverPollMs);
+    ASSERT_EQ(rig.svc.spawned.size(), 1u);
+    EXPECT_EQ(rig.state(), "running");
+}
+
+TEST(Syncthing, ALeftoverDaemonThatIgnoresSigtermIsKilled) {
+    StRig rig;
+    std::unique_ptr<FakeSyncthingIo> owned(new FakeSyncthingIo(&rig.svc));
+    FakeSyncthingIo* io = owned.get();
+    io->leftoverPid = 4242;
+    io->leftoverAlive = true;
+    rig.io = io;
+    rig.start(std::unique_ptr<Module>(new SyncthingModule(std::move(owned))));
+    rig.advance(SyncthingModule::kStopTimeoutMs);
+    EXPECT_TRUE(rig.signalled(4242, SIGKILL));
+    io->leftoverAlive = false;
+    rig.advance(SyncthingModule::kLeftoverPollMs);
+    EXPECT_EQ(rig.state(), "off");   // switched off: nothing started
+    EXPECT_TRUE(rig.svc.spawned.empty());
+    EXPECT_EQ(rig.host->nextDeadline(), kNever);
+}
+
+TEST(Syncthing, AFolderThatCannotBeMadeIsTriedAgain) {
+    StRig rig;
+    rig.startModule();
+    rig.io->prepareOk = false;
+    rig.setKey(st::kEnabledKey, "1");
+    EXPECT_TRUE(rig.svc.spawned.empty());
+    EXPECT_NE(rig.error().find("read-only file system"), std::string::npos);
+    rig.io->prepareOk = true;
+    rig.advance(2000);
+    EXPECT_EQ(rig.svc.spawned.size(), 1u);
+    EXPECT_EQ(rig.error(), "");
+}
+
+TEST(Syncthing, TheLogIsLookedAtWhileItRuns) {
+    StRig rig;
+    rig.svc.store().set(st::kEnabledKey, "1");
+    rig.startModule();
+    rig.advance(SyncthingModule::kLogCheckMs);
+    EXPECT_EQ(rig.io->trims, 1);
+    rig.advance(SyncthingModule::kLogCheckMs);
+    EXPECT_EQ(rig.io->trims, 2);
+    rig.setKey(st::kEnabledKey, "0");
+    ASSERT_TRUE(rig.svc.finish(0, 0));
+    rig.advance(SyncthingModule::kLogCheckMs);
+    EXPECT_EQ(rig.io->trims, 2);
+    EXPECT_EQ(rig.host->nextDeadline(), kNever);
+}
+
+TEST(Syncthing, TheSessionEndingAsksTheDaemonToStop) {
+    StRig rig;
+    rig.svc.store().set(st::kEnabledKey, "1");
+    rig.startModule();
+    const pid_t pid = rig.svc.pids[0];
+    rig.host->stop();
+    EXPECT_TRUE(rig.signalled(pid, SIGTERM));
+    EXPECT_EQ(rig.io->pidFile, pid);   // kept: a session started again waits for it
+    rig.host.reset();
+}

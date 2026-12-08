@@ -1542,6 +1542,72 @@ class NetworkShareRefused(SessionCase):
         self.assertIn("not mounted: signin", self.log())
 
 
+# --- SYNCTHING (linux/docs/session.md, "Syncthing") ----------------------------------------------
+
+# The daemon's stand-in: logs its command line and the two variables the module adds, then runs.
+SYNCTHING = TOOL + 'echo "syncthing-env HOME=$HOME STNODEFAULTFOLDER=${STNODEFAULTFOLDER-unset}" ' + \
+    '>> "$THIMSY_ROOT/commands.log"\n' + "exec sleep 1000\n"
+
+
+class Syncthing(PersistKeys, SessionCase):
+    """Settings > Network Shares > Syncthing (FEATURE-GAPS N-7, DECISIONS.md CU-SYNCTHING): Nano's
+    switch starts the daemon (on fake hardware the tool directory's syncthing, with no sandbox), its
+    restart key restarts it and is reset to 0, and the switch stops it. Nothing runs while it is off."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.write("/storage/thimsy/packs/syncthing.erofs", b"\xe2\xe1\xf5\xe0 stands in for the pack")
+        r.tool("syncthing", SYNCTHING)
+
+    def serves(self):
+        return [c for c in self.commands() if c.startswith("syncthing serve ")]
+
+    def test_switch_on_restart_and_off(self):
+        wait_for(lambda: self.prop("sys.thimsy.syncthing.state") == "off", what="the module's state")
+        self.assertEqual(self.serves(), [])
+        home = self.r.p("/storage/.config/thimsy/syncthing")
+
+        self.set_persist("persist.gammaos.syncthing.enabled", "1")
+        wait_for(lambda: self.serves(), what="the daemon started")
+        self.assertEqual(self.serves()[0],
+                         "syncthing serve --home=%s --no-browser --no-upgrade --no-port-probing --no-restart"
+                         % home)
+        wait_for(lambda: self.ran("syncthing-env"), what="the daemon's environment")
+        self.assertEqual(self.ran("syncthing-env")[0], "syncthing-env HOME=%s STNODEFAULTFOLDER=1" % home)
+        wait_for(lambda: self.prop("sys.thimsy.syncthing.state") == "running", what="running")
+        self.assertEqual(self.prop("sys.thimsy.syncthing.error"), "")
+        self.assertEqual(os.stat(home).st_mode & 0o777, 0o700)
+        pid = int(self.r.read("/run/thimsy/syncthing/syncthing.pid").strip())
+        self.assertTrue(pid > 0)
+
+        self.set_prop("sys.gammaos.syncthing.restart", "1")
+        wait_for(lambda: len(self.serves()) == 2, what="the daemon restarted")
+        wait_for(lambda: self.prop("sys.gammaos.syncthing.restart") == "0", what="the restart key reset")
+        wait_for(lambda: self.prop("sys.thimsy.syncthing.state") == "running", what="running again")
+
+        self.set_persist("persist.gammaos.syncthing.enabled", "0")
+        wait_for(lambda: self.prop("sys.thimsy.syncthing.state") == "off", what="stopped")
+        self.assertFalse(os.path.exists(self.r.p("/run/thimsy/syncthing/syncthing.pid")))
+        self.assertEqual(len(self.serves()), 2)
+        self.assertIn("Syncthing: started the daemon", self.log())
+        self.assertIsNone(self.proc.poll())
+
+
+class SyncthingWithoutPack(PersistKeys, SessionCase):
+    """Switched on, but the card has no Syncthing pack (the installer's profile left it out): nothing
+    starts, and the reason Nano's Status row shows is published."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.write("/storage/.config/thimsy/persist.props", "persist.gammaos.syncthing.enabled=1\n", 0o600)
+        r.tool("syncthing", SYNCTHING)
+
+    def test_the_reason_is_published(self):
+        wait_for(lambda: self.prop("sys.thimsy.syncthing.state") == "failed", what="the failed state")
+        self.assertIn("Syncthing pack is not on this card", self.prop("sys.thimsy.syncthing.error"))
+        self.assertEqual([c for c in self.commands() if c.startswith("syncthing ")], [])
+
+
 class SystemUpdate(SessionCase):
     """The Update module (src/modules/Update.h, CU-UPDATER) with a fake thimsy-update: the update
     verb with Nano's package key, the tool run on the file under the root, its state as Nano reads
