@@ -111,7 +111,7 @@ void fillFormat2(sb_manifest* m) {
     for (int i = 0; i < 2; i++) {
         sb_lut& l = m->luts[m->lut_count++];
         snprintf(l.name, sizeof(l.name), "%s", i == 0 ? "shadowMask" : "SamplerLUT");
-        snprintf(l.file, sizeof(l.file), "lut-%s.rgba", l.name);
+        snprintf(l.file, sizeof(l.file), "%s", i == 0 ? "lut-shadowMask.rgba" : "lut-SamplerLUT.rgba");
         l.width = i == 0 ? 6 : 1024;
         l.height = i == 0 ? 4 : 32;
         l.filter_linear = i;

@@ -32,7 +32,7 @@ struct FrontResult {
     std::vector<sb_format> formats;     // each pass's target format (4.5.3)
     std::vector<std::string> aliases;   // each pass's alias, "" when none (the preset's, else #pragma name)
     std::vector<ParamDecl> params;      // in order; initial is the preset's own value (5.2, 9.1)
-    gs_target_resolved target;          // the preset's own target
+    gs_target_resolved target = {GS_TARGET_SURFACE, GS_ORIGIN_DEFAULT};  // the preset's own target
     gs_type builtin = GS_TYPE_OFF;
 };
 

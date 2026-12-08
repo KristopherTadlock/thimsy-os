@@ -205395,7 +205395,7 @@ index 00000000000..ec7498d4573
 +}  // namespace thimsy
 diff --git a/frameworks/base/cmds/gammaos-nano/shaderc/Frontend.h b/frameworks/base/cmds/gammaos-nano/shaderc/Frontend.h
 new file mode 100644
-index 00000000000..dea39dd2335
+index 00000000000..b68635c41ec
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/shaderc/Frontend.h
 @@ -0,0 +1,59 @@
@@ -205433,7 +205433,7 @@ index 00000000000..dea39dd2335
 +    std::vector<sb_format> formats;     // each pass's target format (4.5.3)
 +    std::vector<std::string> aliases;   // each pass's alias, "" when none (the preset's, else #pragma name)
 +    std::vector<ParamDecl> params;      // in order; initial is the preset's own value (5.2, 9.1)
-+    gs_target_resolved target;          // the preset's own target
++    gs_target_resolved target = {GS_TARGET_SURFACE, GS_ORIGIN_DEFAULT};  // the preset's own target
 +    gs_type builtin = GS_TYPE_OFF;
 +};
 +
@@ -244512,7 +244512,7 @@ index 00000000000..55d3230d4c3
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShadeBundle_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShadeBundle_test.cpp
 new file mode 100644
-index 00000000000..dcb634e83dc
+index 00000000000..e85526cbd3a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShadeBundle_test.cpp
 @@ -0,0 +1,466 @@
@@ -244629,7 +244629,7 @@ index 00000000000..dcb634e83dc
 +    for (int i = 0; i < 2; i++) {
 +        sb_lut& l = m->luts[m->lut_count++];
 +        snprintf(l.name, sizeof(l.name), "%s", i == 0 ? "shadowMask" : "SamplerLUT");
-+        snprintf(l.file, sizeof(l.file), "lut-%s.rgba", l.name);
++        snprintf(l.file, sizeof(l.file), "%s", i == 0 ? "lut-shadowMask.rgba" : "lut-SamplerLUT.rgba");
 +        l.width = i == 0 ? 6 : 1024;
 +        l.height = i == 0 ? 4 : 32;
 +        l.filter_linear = i;
