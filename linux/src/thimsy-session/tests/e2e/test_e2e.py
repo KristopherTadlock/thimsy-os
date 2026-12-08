@@ -1355,23 +1355,12 @@ class MultiVolume(PersistKeys, SessionCase):
     @classmethod
     def prepare(cls, r: Root) -> None:
         r.write("/storage/.config/thimsy/persist.props",
-                "persist.gammaos.audio.multivolume=true
-persist.thimsy.audio.volume=50
-")
-        r.write("/sys/class/extcon/extcon0/state", "HEADPHONE=0
-MICROPHONE=0
-")
+                "persist.gammaos.audio.multivolume=true\npersist.thimsy.audio.volume=50\n")
+        r.write("/sys/class/extcon/extcon0/state", "HEADPHONE=0\nMICROPHONE=0\n")
 
     def plug(self, on: bool) -> None:
-        self.r.write("/sys/class/extcon/extcon0/state", "HEADPHONE=%d
-MICROPHONE=0
-" % (1 if on else 0))
-        msg = "change@/devices/fake/extcon/extcon0
-ACTION=change
-SUBSYSTEM=extcon
-NAME=jack
-
-"
+        self.r.write("/sys/class/extcon/extcon0/state", "HEADPHONE=%d\nMICROPHONE=0\n" % (1 if on else 0))
+        msg = "change@/devices/fake/extcon/extcon0\nACTION=change\nSUBSYSTEM=extcon\nNAME=jack\n\n"
         fd = os.open(self.r.p("/run/fake-hw/uevent"), os.O_WRONLY | os.O_NONBLOCK)
         os.write(fd, msg.encode())
         os.close(fd)
@@ -1380,9 +1369,7 @@ NAME=jack
     def test_each_output_keeps_its_level(self):
         # Multi-Volume on: the Jack module publishes the jack.
         wait_for(lambda: self.prop("sys.thimsy.audio.headphones") == "0", what="the jack at start")
-        self.keys("event1", "KEY_VOLUMEUP 1
-KEY_VOLUMEUP 0
-")
+        self.keys("event1", "KEY_VOLUMEUP 1\nKEY_VOLUMEUP 0\n")
         wait_for(lambda: self.ran("amixer"), what="amixer")
         self.assertEqual(self.ran("amixer"), ["amixer -q -c 1 sset Master 55%"])
         wait_for(lambda: self.persist().get("persist.thimsy.audio.volume.speaker") == "55", what="the speaker's level")
@@ -1393,9 +1380,7 @@ KEY_VOLUMEUP 0
         self.assertEqual(self.ran("amixer")[1], "amixer -q -c 1 sset Master 50%")
         self.assertIn("volume: output speaker -> headphones, level from persist.thimsy.audio.volume.headphones",
                       self.log())
-        self.keys("event1", "KEY_VOLUMEDOWN 1
-KEY_VOLUMEDOWN 0
-")
+        self.keys("event1", "KEY_VOLUMEDOWN 1\nKEY_VOLUMEDOWN 0\n")
         wait_for(lambda: len(self.ran("amixer")) == 3, what="a step on the headphones")
         self.assertEqual(self.ran("amixer")[2], "amixer -q -c 1 sset Master 45%")
         wait_for(lambda: self.persist().get("persist.thimsy.audio.volume.headphones") == "45",
