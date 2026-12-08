@@ -129,6 +129,7 @@ NanoNdsBanner.cpp
 NanoJson.cpp
 NanoLaunch.cpp
 NanoDiscs.cpp
+NanoEmuDefs.cpp
 NanoSystemsHeal.cpp
 NanoHotkeys.cpp
 NanoHotkeysRun.cpp
@@ -166,6 +167,8 @@ platform/firmware/Boot.cpp
 platform/firmware/Capabilities.cpp
 # platform/firmware/Display.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/Display.cpp
+# platform/firmware/EmulatorPaths.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
+platform/firmware/EmulatorPaths.cpp
 # platform/firmware/Emulators.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/Emulators.cpp
 # platform/firmware/ExternalPads.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)

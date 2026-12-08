@@ -51,13 +51,13 @@ namespace nanobios {
 
 namespace {
 
-const char kManifestDir[] = "/data/system/nano_bios";
+// Android's places; a platform's own come in Env::layout (NanoBiosWorker.h Layout, the
+// EmulatorPaths seam), and the folders Layout names win over these.
 const char kRaDefSystem[] = "/storage/emulated/0/RetroArch/system";
 const char kArmsx2Bios[] = "/data/media/0/Android/data/com.armsx2/files/bios";
 const char kDolphinGc[] = "/data/media/0/Android/data/org.dolphinemu.dolphinemu/files/GC";
 const char kDrasticNanoSys[] = "/data/system/drastic-nano/DraStic/system";
 const char kMupenFiles[] = "/data/media/0/Android/data/org.mupen64plusae.v3.fzurita/files";
-const char kScummvmExtra[] = "/data/data/org.scummvm.scummvm/files/extra";
 const char kHakuxConsole[] = "/data/data/com.rfandango.haku_x/files/console";
 // hakuX's emulated hard disk is folders (HddStore.root = files/native/hdd, XboxHdd.folder: Partition<n>);
 // C: is Partition2, where its own dashboard install puts xboxdash.xbe (Dashboard.kt).
@@ -283,12 +283,25 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
         }
         return st.st_dev;
     };
-    const std::string manifestPath = P(kManifestPath);
+    const Layout& L = env.layout;
+    setPlainRoots(L.allowedRoots);   // files made there keep their owner, as on a card (none on Android)
+    const std::string manifestPath = R + L.manifestDir + "/" + kManifestName;
     auto cancelled = [&]() { return sh->cancel.load(); };
     const auto& cat = files();
     const Region region = env.region;
     Packages pk;
-    pk.load(P("/data/system/packages.list"));
+    if (!L.packagesList.empty()) pk.load(R + L.packagesList);
+    // Whether a slot's emulator is on this device: Android's packages.list, else the platform's answer
+    // (Linux: the emulator definitions), none when it gives none.
+    auto isInstalled = [&](const std::string& pkg) {
+        if (!L.packagesList.empty()) return pk.installed(pkg);
+        return pkg.empty() || (L.installed && L.installed(pkg));
+    };
+    // A folder the layout fixes for a slot, under root ("" when it fixes none).
+    auto fixedDir = [&](const char* slot) -> std::string {
+        auto it = L.slotDirs.find(slot);
+        return it == L.slotDirs.end() || it->second.empty() ? std::string() : R + it->second;
+    };
     std::vector<BiosMatch> matches;
     std::vector<std::string> lines, unknownNames;
     int unknown = 0, unknownSaid = 0;   // unrecognised files; those of them a line of their own names
@@ -695,6 +708,10 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
         std::string b;
         switch (kind) {
             case SLOT_RA: case SLOT_RA_FOLDER: {
+                if (!raSysDone && !fixedDir("retroarch").empty()) {
+                    raSysDone = true;
+                    raSys = fixedDir("retroarch");
+                }
                 if (!raSysDone) {
                     raSysDone = true;
                     std::string text, v;
@@ -716,8 +733,12 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
             }
             case SLOT_ARMSX2: b = P(kArmsx2Bios); break;
             case SLOT_DOLPHIN_GC: b = P(kDolphinGc); break;
-            case SLOT_FLYCAST: { std::string prefs; const std::string h = flycastHomeAt(R, &prefs); if (!h.empty()) b = at(h) + "/data"; break; }
+            case SLOT_FLYCAST: {
+                if (!(b = fixedDir("flycast")).empty()) break;
+                std::string prefs; const std::string h = flycastHomeAt(R, &prefs); if (!h.empty()) b = at(h) + "/data"; break;
+            }
             case SLOT_DRASTIC: {
+                if (!(b = fixedDir("drastic")).empty()) break;
                 std::string d = sdTrimDir(drasticSystemDirAt(R));
                 if (!d.empty()) b = at(d) + "/system";
                 break;
@@ -725,15 +746,16 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
             case SLOT_DRASTIC_NANO: b = P(kDrasticNanoSys); break;
             case SLOT_MUPEN: b = P(kMupenFiles); break;
             case SLOT_PPSSPP_FONT: {
+                if (!(b = fixedDir("ppsspp_font")).empty()) break;
                 const std::string ms = ppssppMemstickAt(R);
                 if (!ms.empty()) b = at(ms) + (strcasecmp(baseName(ms).c_str(), "PSP") == 0 ? "" : "/PSP") + "/flash0/font";
                 break;
             }
             case SLOT_SCUMMVM: {
                 std::string ini;
-                appFileRead(P(appdef::kScummvmIni), &ini, R);
+                appFileRead(R + L.scummvmIni, &ini, R);
                 const std::string x = iniMainGet(ini, "extrapath");
-                if (x.empty()) { b = P(kScummvmExtra); scummSetPath = true; }   // unset: its app folder, set as it
+                if (x.empty()) { b = R + L.scummvmExtraDefault; scummSetPath = true; }   // unset: its app folder, set as it
                 else if (x[0] == '/' && x.compare(0, 5, "/saf/") != 0 && isDir(at(x))) b = at(x);
                 // else set to something unusable: no folder
                 scummExtra = b;
@@ -766,7 +788,9 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
                 && (under(c, media)
                     || (under(c, card) && vol != std::string::npos && isDir(c.substr(0, vol)))
                     || (!pkg.empty() && under(c, R + "/data/data/" + pkg))
-                    || (kind == SLOT_DRASTIC_NANO && under(c, R + "/data/system/drastic-nano")));
+                    || (kind == SLOT_DRASTIC_NANO && under(c, R + "/data/system/drastic-nano"))
+                    || std::any_of(L.allowedRoots.begin(), L.allowedRoots.end(),
+                                   [&](const std::string& a) { return !a.empty() && under(c, R + a); }));
             // ... and never another app's Android/data or Android/obb folder
             const bool otherApp = ok && (c == media + "/Android/data" || c == media + "/Android/obb"
                                          || under(c, media + "/Android/obb")
@@ -793,11 +817,11 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
             if ((s.flags & SLOTF_NTSC) && m.region == REGION_EUR) continue;
             if (s.kind == SLOT_VITA3K) {
                 if (fromManifest) continue;   // Vita3K runs only from the dialog
-                if (!pk.installed(kVita3kPkg)) { notInstalled.insert(slotAppName(s.kind)); continue; }
+                if (!isInstalled(kVita3kPkg)) { notInstalled.insert(slotAppName(s.kind)); continue; }
                 pups.push_back(mi);
                 continue;
             }
-            if (!pk.installed(slotPackage(s.kind))) { notInstalled.insert(slotAppName(s.kind)); continue; }
+            if (!isInstalled(slotPackage(s.kind))) { notInstalled.insert(slotAppName(s.kind)); continue; }
             const std::string b = base(s.kind);
             if (b.empty()) { noFolder.insert(slotAppName(s.kind)); continue; }
             if (s.flags & SLOTF_SATURN_SEL) {   // YabaSanshiro's own file: Japan, or no other Saturn BIOS there
@@ -1079,9 +1103,9 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
     if (newPerKind[SLOT_SCUMMVM] > 0 && scummSetPath) {   // ScummVM's extra path, when unset
         forceStop("org.scummvm.scummvm");
         std::string ini;
-        appFileRead(P(appdef::kScummvmIni), &ini, R);
+        appFileRead(R + L.scummvmIni, &ini, R);
         if (iniMainGet(ini, "extrapath").empty()
-            && !appFileWrite(P(appdef::kScummvmIni), iniMainSet(ini, "extrapath", shown(scummExtra)), env.run, R))
+            && !appFileWrite(R + L.scummvmIni, iniMainSet(ini, "extrapath", shown(scummExtra)), env.run, R))
             ALOGW("bios: ScummVM's extra path could not be written");
     }
 
@@ -1298,7 +1322,7 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
         }
     }
     // Xbox files without a dashboard (often taken for one): say what hakuX takes as its dashboard.
-    if (!fromManifest && !dashFound && pk.installed(slotPackage(SLOT_HAKUX_C))) {
+    if (!fromManifest && !dashFound && isInstalled(slotPackage(SLOT_HAKUX_C))) {
         int xbox = -1;
         for (const auto& m : matches) if (!strcmp(cat[m.file].row, "xbox")) xbox = m.file;
         const std::string c = xbox >= 0 ? base(SLOT_HAKUX_C) : std::string();
@@ -1346,7 +1370,7 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
         }
         const std::string text = njson::serialize(root, true);
         if (!list.arr.empty() && text != njson::serialize(manifest, true)) {
-            mkdir(P(kManifestDir).c_str(), 0770);
+            mkdir((R + L.manifestDir).c_str(), 0770);
             const std::string tmp = manifestPath + ".tmp";
             const int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0660);
             bool ok = fd >= 0 && write(fd, text.data(), text.size()) == (ssize_t)text.size() && fsync(fd) == 0;
@@ -1358,7 +1382,7 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
     for (const auto& l : report) ALOGI("bios: %s", l.c_str());
     // A reinstall that found every emulator's folder is done; one that did not (a card not in yet)
     // stays pending for the next start.
-    if (fromManifest && noFolder.empty() && !cancelled()) unlink(P(kReinstallMarker).c_str());
+    if (fromManifest && noFolder.empty() && !cancelled()) unlink((R + L.manifestDir + "/" + kReinstallMarkerName).c_str());
     bool again = false;
     {
         std::lock_guard<std::mutex> lk(sh->mu);

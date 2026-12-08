@@ -50,6 +50,8 @@
      "note": "Network shares (gammaos-sharefs, [firmware]); not made on Linux. Nano's checks of it find nothing."},
     {"root": "/mnt/user", "disposition": "not-reached",
      "note": "Android's per-user view of emulated storage (Syncthing path mapping); Linux has /storage only."},
+    {"root": "/opt", "disposition": "same",
+     "note": "NanoEmuDefs: a user emulator definition's program may be under /opt (the image has none; an imported emulator may bring one). Read, never written."},
     {"root": "/proc/*", "disposition": "kernel",
      "note": "procfs: self, meminfo, stat, asound, device-tree, net, sys; /proc/bluetooth is Android-kernel only and fails softly."},
     {"root": "/sdcard", "disposition": "link", "linux": "/storage/emulated/0",
@@ -74,6 +76,8 @@
      "note": "thimsy-fonts, under the Android names NanoMenuRender.cpp's fontPaths expects."},
     {"root": "/system/shaders", "disposition": "not-a-path",
      "note": "A suffix: DrasticRunner's <cache>/system/shaders."},
+    {"root": "/usr/*", "disposition": "same",
+     "note": "NanoEmuDefs: the image's emulator definitions (/usr/share/thimsy/emulators) and the programs a definition may run (/usr/bin, /usr/share/<emulator>), read only (CU-EMU-DEFS). Android's builds read none of these."},
     {"root": "/vendor/bin", "disposition": "gate",
      "note": "The shell gate refuses /vendor programs (setclock_*.sh); /vendor is not made. CPU clocks go through the family hook."}
   ]

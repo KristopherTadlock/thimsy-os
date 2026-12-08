@@ -16,16 +16,24 @@
 
 // The Linux Emulators: see Emulators.h.
 
+#define LOG_TAG "ThimsyEmulators"
+
 #include "Emulators.h"
 
+#include <stdlib.h>
 #include <sys/stat.h>
 
 #include <memory>
+#include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include <cutils/properties.h>
+#include <log/log.h>
+
 #include "Launcher.h"
+#include "NanoEmuDefs.h"
 #include "NanoPlatform.h"
 
 namespace nanolinux {
@@ -39,9 +47,28 @@ nanoplat::SystemEmulator core(const char* system, const char* name) {
     return e;
 }
 
+namespace emudefs = android::nanoemudefs;
+
+std::string prop(const char* key) {
+    char v[PROPERTY_VALUE_MAX] = {};
+    property_get(key, v, "");
+    return v;
+}
+
+void logErrors(const emudefs::LoadResult& r) {
+    for (const std::string& e : r.errors) ALOGW("emulator definition refused: %s", e.c_str());
+}
+
 class LinuxEmulators : public nanoplat::Emulators {
  public:
-    explicit LinuxEmulators(EmulatorsOptions options) : options_(std::move(options)) {}
+    explicit LinuxEmulators(EmulatorsOptions options) : options_(std::move(options)) {
+        facts_ = options_.facts ? *options_.facts : deviceFacts();
+        if (options_.defs) {
+            own_ = emudefs::load(*options_.defs);
+            logErrors(own_);
+            root_ = options_.defs->root;
+        }
+    }
 
     bool coreInstalled(const std::string& coreSo) override {
         if (coreSo.empty()) return true;
@@ -52,21 +79,32 @@ class LinuxEmulators : public nanoplat::Emulators {
         return stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0;
     }
 
-    bool appInstalled(const std::string& package) override { return package.empty(); }
+    bool appInstalled(const std::string& package) override {
+        if (package.empty()) return true;
+        return runnableDefinition(defs(), package, facts_, root_) != nullptr;
+    }
 
     std::vector<nanoplat::SystemEmulator> imageDefaults() override { return defaultEmulators(); }
 
     bool shippedLabelPicks() override { return false; }   // no Linux build has shipped (OA-55 Q5)
 
  private:
+    const std::vector<emudefs::Definition>& defs() const {
+        return options_.defs ? own_.defs : emulatorDefinitions().defs;
+    }
+
     const EmulatorsOptions options_;
+    emudefs::DeviceFacts facts_;
+    emudefs::LoadResult own_;   // the options' own definitions (tests), else the process's
+    std::string root_;
 };
 
 }  // namespace
 
 const std::vector<nanoplat::SystemEmulator>& defaultEmulators() {
     // Keyed by the ES-DE folder names Nano's systems use; Nano's built-in systems first, in
-    // kXmbSystemDefs' order (PSP has no entry: PPSSPP is an app, which Linux starts none of yet).
+    // kXmbSystemDefs' order (PSP has no entry: PPSSPP is a standalone, whose launch LAUNCH-NANO writes;
+    // CORES moves this table into the definitions, CU-EMU-DEFS-4).
     static const std::vector<nanoplat::SystemEmulator> kTable = {
         core("nes", "mesen"),
         core("snes", "snes9x"),
@@ -104,6 +142,41 @@ const std::vector<nanoplat::SystemEmulator>& defaultEmulators() {
         core("mame", "mame2003_plus"),
     };
     return kTable;
+}
+
+const char kUserDefinitionsDir[] = "/storage/.config/thimsy/emulators";
+
+const emudefs::LoadResult& emulatorDefinitions() {
+    static emudefs::LoadResult result;
+    static std::once_flag once;
+    std::call_once(once, []() {
+        emudefs::LoadOptions o;
+        o.userDirs = {kUserDefinitionsDir};
+        o.safeMode = emudefs::safeModeOn(prop(emudefs::kSafeModeKey));
+        result = emudefs::load(o);
+        logErrors(result);
+        ALOGI("emulator definitions: %zu loaded%s", result.defs.size(),
+              o.safeMode ? " (safe mode: the image's only, no ports)" : "");
+    });
+    return result;
+}
+
+emudefs::DeviceFacts deviceFacts() {
+    static const emudefs::DeviceFacts facts = []() {
+        emudefs::DeviceFacts f;
+        f.family = prop("ro.thimsy.family");
+        f.ramMb = atoi(prop("ro.thimsy.device.ram_mb").c_str());
+        if (f.ramMb < 0) f.ramMb = 0;
+        return f;
+    }();
+    return facts;
+}
+
+const emudefs::Definition* runnableDefinition(const std::vector<emudefs::Definition>& defs, const std::string& package,
+                                              const emudefs::DeviceFacts& facts, const std::string& root) {
+    const emudefs::Definition* d = emudefs::byPackage(defs, package);
+    if (!d || !emudefs::installed(*d, root) || !emudefs::visibleOn(*d, facts)) return nullptr;
+    return d;
 }
 
 std::unique_ptr<nanoplat::Emulators> makeEmulators(EmulatorsOptions options) {

@@ -1,0 +1,191 @@
+/*
+ * Copyright (C) 2026 The Thimsy OS Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// Linux's EmulatorPaths (nano/platform/seams/EmulatorPaths.h, CU-EMU-DEFS): every answer from the
+// emulator definitions (Emulators.h emulatorDefinitions(), loaded once per process) and the Linux
+// layout (LIBRARY-FORMAT.md 4.15 to 4.19). Nothing here names an emulator's folder: the definitions
+// do. The two names it keeps are the rows' own: the DraStic rows are DraStic's (its Android package
+// com.dsemu.drastic, which its definition lists), and the BIOS slots are the installer's.
+
+#define LOG_TAG "ThimsyEmulatorPaths"
+
+#include "platform/seams/EmulatorPaths.h"
+
+#include <map>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#include <cutils/properties.h>
+#include <log/log.h>
+
+#include "Emulators.h"
+#include "NanoBiosWorker.h"
+#include "NanoEmuDefs.h"
+#include "NanoPlatform.h"
+
+namespace nanolinux {
+
+namespace emudefs = android::nanoemudefs;
+
+const char kBiosManifestDir[] = "/storage/.config/thimsy/nano_bios";
+
+namespace {
+
+// DraStic's Android package: the DraStic rows are about it, on both platforms.
+constexpr const char* kDrasticPackage = "com.dsemu.drastic";
+// Where DraStic keeps its files when its definition names no data folder (ROCKNIX's layout).
+constexpr const char* kDrasticFallbackDir = "/storage/.config/drastic";
+
+// tmpl with {card} and {home} filled; "" when it needs the card and none is in use.
+std::string fill(const std::string& tmpl, const std::string& card, const std::string& home) {
+    std::map<std::string, std::string> vars;
+    if (!card.empty()) vars["card"] = card;
+    if (!home.empty()) vars["home"] = home;
+    std::string out, error;
+    return emudefs::expand(tmpl, vars, &out, &error) ? out : std::string();
+}
+
+}  // namespace
+
+void biosLayoutFor(const std::string& cardRoot, const std::vector<emudefs::Definition>& defs,
+                   const emudefs::DeviceFacts& facts, const std::string& root, android::nanobios::Layout* layout) {
+    layout->manifestDir = kBiosManifestDir;
+    layout->packagesList.clear();
+    auto shared = std::make_shared<const std::vector<emudefs::Definition>>(defs);
+    layout->installed = [shared, facts, root](const std::string& package) {
+        return runnableDefinition(*shared, package, facts, root) != nullptr;
+    };
+    layout->slotDirs.clear();
+    layout->scummvmIni.clear();
+    layout->scummvmExtraDefault.clear();
+    for (const emudefs::Definition& d : defs) {
+        for (const emudefs::BiosTarget& t : d.bios) {
+            if (layout->slotDirs.count(t.slot)) continue;   // the first definition's target wins
+            const std::string dir = fill(cardRoot.empty() && !t.noCardDir.empty() ? t.noCardDir : t.dir, cardRoot,
+                                         d.configHome);
+            if (dir.empty()) continue;
+            if (t.slot == "scummvm") {
+                layout->scummvmExtraDefault = dir;   // used while ScummVM's settings set no extrapath
+                continue;
+            }
+            layout->slotDirs[t.slot] = dir;
+        }
+        if (layout->scummvmIni.empty() && d.gameList == "scummvm_ini") layout->scummvmIni = d.configMain;
+    }
+    layout->allowedRoots = {"/storage"};   // the cards (/storage/<id>) and the system card's /storage/.config
+}
+
+}  // namespace nanolinux
+
+namespace nanoseam {
+
+namespace emudefs = android::nanoemudefs;
+
+namespace {
+
+std::string prop(const char* key) {
+    char v[PROPERTY_VALUE_MAX] = {};
+    property_get(key, v, "");
+    return v;
+}
+
+const std::vector<emudefs::Definition>& defs() { return nanolinux::emulatorDefinitions().defs; }
+
+const emudefs::Definition* drastic() {
+    return nanolinux::runnableDefinition(defs(), nanolinux::kDrasticPackage, nanolinux::deviceFacts());
+}
+
+std::string folderOf(const emudefs::Definition* d, const char* name) {
+    if (!d) return std::string();
+    auto it = d->folders.find(name);
+    return it == d->folders.end() ? std::string() : it->second;
+}
+
+}  // namespace
+
+const char kDrasticDataFolderDesc[] =
+    "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any "
+    "folder on the card, removable media or a network share and DS games will read and write there. Existing files "
+    "are not moved. Applies to the next game launch. Pick Use Default Folder to reset.";
+const char kDrasticCheatsFolderDesc[] =
+    "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder "
+    "inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.";
+
+bool scummvmListsGames(const std::string& package) {
+    const emudefs::Definition* d = emudefs::byPackage(defs(), package);
+    return d && d->gameList == "scummvm_ini";
+}
+
+std::string scummvmIniPath(const std::string& package) {
+    const emudefs::Definition* d = emudefs::byPackage(defs(), package);
+    return d && d->gameList == "scummvm_ini" ? d->configMain : std::string();
+}
+
+bool scummvmGone(const std::string& package) {
+    return nanolinux::runnableDefinition(defs(), package, nanolinux::deviceFacts()) == nullptr;
+}
+
+bool drasticFolderRows() { return drastic() != nullptr; }
+
+std::string drasticDataDir() {
+    const std::string v = prop("persist.gammaos.drastic.data_dir");
+    if (!v.empty() && v[0] == '/') return v;
+    const std::string d = folderOf(drastic(), "data");
+    return d.empty() ? std::string(nanolinux::kDrasticFallbackDir) : d;
+}
+
+std::string drasticCheatsDir() {
+    const std::string v = prop("persist.gammaos.drastic.cheats_dir");
+    if (!v.empty() && v[0] == '/') return v;
+    // The default follows a chosen data folder, as on Android ("the cheats folder inside the DraStic
+    // data folder"); the definition's own cheats folder is the default of its default data folder.
+    const std::string data = prop("persist.gammaos.drastic.data_dir");
+    if (!data.empty() && data[0] == '/') return data + "/cheats";
+    const std::string c = folderOf(drastic(), "cheats");
+    return c.empty() ? drasticDataDir() + "/cheats" : c;
+}
+
+std::string contentExtensions(const std::string& coreSo, const std::string& package) {
+    static std::mutex mu;
+    static std::map<std::string, std::string> cache;   // a core's list, read from its info file once
+    if (!coreSo.empty()) {
+        const std::string core = emudefs::coreFromPath(coreSo);
+        if (core.empty()) return std::string();
+        {
+            std::lock_guard<std::mutex> lock(mu);
+            auto it = cache.find(core);
+            if (it != cache.end()) return it->second;
+        }
+        const emudefs::Definition* ra = emudefs::libretroFrontend(defs());
+        const std::string exts = ra ? emudefs::joinExtensions(emudefs::extensionsFor(*ra, core)) : std::string();
+        std::lock_guard<std::mutex> lock(mu);
+        cache[core] = exts;
+        return exts;
+    }
+    const emudefs::Definition* d = emudefs::byPackage(defs(), package);
+    return d ? emudefs::joinExtensions(d->extensions) : std::string();
+}
+
+void biosLayout(android::nanobios::Layout* layout) {
+    nanolinux::biosLayoutFor(nanoplat::get().volumes ? nanoplat::get().volumes->cardRoot() : std::string(),
+                             defs(), nanolinux::deviceFacts(), std::string(), layout);
+}
+
+std::string biosManifestDir() { return nanolinux::kBiosManifestDir; }
+
+}  // namespace nanoseam

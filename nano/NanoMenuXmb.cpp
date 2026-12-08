@@ -55,6 +55,7 @@
 #include "NanoSystemsHeal.h"
 #include "NanoBiosUtil.h"
 #include "NanoScummvmList.h"
+#include "platform/seams/EmulatorPaths.h"   // ScummVM's list, content extensions (CU-EMU-DEFS)
 #include <openssl/md5.h>
 #include <fstream>
 #include <cstdarg>
@@ -215,6 +216,13 @@ bool android::NanoMenu::mupenDirectIntent(const std::string& pkg, const std::str
 }
 
 namespace android {
+
+// The ScummVM system (ROM folder "scummvm") played by a ScummVM whose game list Nano shows
+// (NanoScummvmList.h): the platform says which packages those are (the EmulatorPaths seam: the
+// firmware's ScummVM app, Linux's ScummVM definition).
+static bool scummvmListed(const std::string& romDir, const std::string& pkg) {
+    return strcasecmp(romDir.c_str(), "scummvm") == 0 && nanoseam::scummvmListsGames(pkg);
+}
 
 // ---------------------------------------------------------------------------
 // XMB system definitions (from Daijisho database)
@@ -2006,7 +2014,7 @@ void NanoMenu::gsAutoAddTick() {
         std::string platformId = mEmuCatalog[c.catIdx].platformId;
         std::string platformIdLower = autoAddLower(platformId);
         int ex = findExisting(nameLower, platformIdLower);
-        if (ex >= 0 && nanoscummvm::listsGames(mXmbSystems[ex].romDir, mXmbSystems[ex].launchPkg)) continue;   // its games are ScummVM's list
+        if (ex >= 0 && scummvmListed(mXmbSystems[ex].romDir, mXmbSystems[ex].launchPkg)) continue;   // its games are ScummVM's list
 
         if (ex >= 0) {
             XmbSystem& s = mXmbSystems[ex];
@@ -2111,7 +2119,7 @@ void NanoMenu::gsAutoAddTick() {
 // A persist.gammaos.nano.xmb.<id>.path override is always prepended at the front.
 std::vector<std::string> NanoMenu::buildScanCandidates(const XmbSystem& sys, bool withExternal) {
     // The ScummVM app's games are its own game list, kept as files in a folder of Nano's.
-    if (nanoscummvm::listsGames(sys.romDir, sys.launchPkg)) return {nanoscummvm::mirrorDir(sys.launchPkg)};
+    if (scummvmListed(sys.romDir, sys.launchPkg)) return {nanoscummvm::mirrorDir(sys.launchPkg)};
     std::vector<std::string> scanPaths;
 
     // 0. User-chosen scan sources (highest priority). safuri sources scan via
@@ -2465,23 +2473,24 @@ static std::map<std::string, int> folderScanDepths(const NanoMenu::XmbSystem& sy
 
 // A ScummVM system's game files brought up to ScummVM's game list, before the system is scanned
 // (NanoScummvmList.h). A list that can't be read (ScummVM not started yet) or is caught while
-// ScummVM rewrites it leaves them as they are; with ScummVM gone, there are none.
+// ScummVM rewrites it leaves them as they are; with ScummVM gone, there are none. Where its settings
+// file is, and whether it is gone, is the platform's (the EmulatorPaths seam; E-24).
 static void syncScummvmList(const NanoMenu::XmbSystem& sys) {
-    if (!nanoscummvm::listsGames(sys.romDir, sys.launchPkg)) return;
+    if (!scummvmListed(sys.romDir, sys.launchPkg)) return;
     const std::string dir = nanoscummvm::mirrorDir(sys.launchPkg);
+    const std::string iniPath = nanoseam::scummvmIniPath(sys.launchPkg);
     std::string ini;
-    if (nanobios::appFileRead(nanoscummvm::iniPath(sys.launchPkg), &ini)) {
+    if (!iniPath.empty() && nanobios::appFileRead(iniPath, &ini)) {
         // ScummVM rewrites the whole file in place (it does on quitting): one changed in the last
         // seconds, or cut off before its [scummvm] section, may be half written, so its games are
         // added but none taken away until a scan reads it whole.
         struct stat ist;
-        const bool settled = stat(nanoscummvm::iniPath(sys.launchPkg).c_str(), &ist) == 0
+        const bool settled = stat(iniPath.c_str(), &ist) == 0
                              && time(nullptr) - ist.st_mtime >= 3;
         nanoscummvm::syncDir(dir, nanoscummvm::parseGames(ini), settled && nanoscummvm::iniComplete(ini));
         return;
     }
-    struct stat st;
-    if (stat(("/data/data/" + sys.launchPkg).c_str(), &st) != 0 && errno == ENOENT) nanoscummvm::syncDir(dir, {});
+    if (nanoseam::scummvmGone(sys.launchPkg)) nanoscummvm::syncDir(dir, {});
 }
 
 static bool romM3uGroupEnabled() {
@@ -4124,6 +4133,10 @@ std::string raCoreLibrary(const std::string& coreSo) {
 // handed the chosen disc's own file.
 bool NanoMenu::raCoreTakesM3u(const std::string& coreSo, int sysIdx, bool ownEmulator, const std::string& m3u) {
     if (coreSo.empty()) return false;
+    // A platform whose emulator definitions list the core's file types decides by them (Linux: the
+    // core's info file, C-7d/m3u); the firmware leaves it to the lists below.
+    const std::string defExts = nanoseam::contentExtensions(coreSo, std::string());
+    if (!defExts.empty()) return nanodiscs::extsAccept(defExts, m3u);
     const XmbSystem* sys = sysIdx >= 0 && sysIdx < (int)mXmbSystems.size() ? &mXmbSystems[sysIdx] : nullptr;
     if (sys && !ownEmulator && sys->coreSo == coreSo) return nanodiscs::extsAccept(sys->acceptExts, m3u);
     loadEmuCatalog();

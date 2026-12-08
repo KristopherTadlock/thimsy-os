@@ -1034,5 +1034,6 @@ sys.powerctl
 sys.screen.state
 sys.shutdown.requested
 sys.system_server.start_count
+sys.thimsy.safe_mode
 sys.user.0.ce_available
 vendor.audio-hal

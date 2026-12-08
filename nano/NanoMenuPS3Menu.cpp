@@ -912,8 +912,10 @@ bool NanoMenu::themeSettingRowVisible(const char* name) const {
     if (is("Settings Theme") || is("ES-DE Media Folder")) return mEsdeTheme || mEsdeSettingsMinima;
     // The swivel/slide sensor settings, hidden on a device that has no slide (the build says so).
     if (is("Slide Behaviour")) return !property_get_bool("ro.gammaos.nano.no_slide", false);
-    // drastic-nano's own folders, for a device that has it.
-    if (is("DraStic Data Folder") || is("DraStic Cheats Folder")) return drasticNanoAvailable();
+    // drastic-nano's own folders, for a device that has it, and DraStic's where the platform runs it
+    // (the EmulatorPaths seam: Linux's DraStic definition; never on the firmware).
+    if (is("DraStic Data Folder") || is("DraStic Cheats Folder"))
+        return drasticNanoAvailable() || nanoseam::drasticFolderRows();
     // The global shader switch, where the global shaders run (W26-shaders; hidden, not store-only).
     if (is("CRT Shader")) return nanoplat::get().has(nanoplat::Cap::GlobalShaders);
     return true;
