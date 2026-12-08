@@ -104,10 +104,14 @@ void ts_grid_mat3(const pg_affine* a, float out[9]);
 
 typedef struct ts_grid ts_grid;
 
-/* Compiles the passes for the current context. GLES 3: every pass; Pass A needs float colour buffers
- * too (caps->float_targets; SL-9): without them ts_grid_detects is 0 and nothing is detected on that
- * GPU. GLES 2: Pass C's resampling alone (ts_grid_resample, with no reconstruction), and
- * ts_grid_detects is 0. NULL (with the reason in err) when a program does not build. */
+/* Compiles Pass C's resampling for the current context (GLES 3: GLSL ES 3.00; GLES 2: 1.00). NULL
+ * (with the reason in err) only when that program does not build. GLES 3 builds Pass A, Pass B and
+ * the place pass at their first use (ts_grid_profile, ts_grid_reconstruct, ts_grid_output), so the
+ * crops with Sharpen Pixels off never build them (CU-GRID-6); when one does not build, detection is
+ * off for the context (ts_grid_detects 0, the reason in ts_grid_error), those calls return 0 and
+ * Pass C still draws (CU-GRID-3). Pass A needs float colour buffers too (caps->float_targets;
+ * SL-9): without them ts_grid_detects is 0 and nothing is detected on that GPU. GLES 2: Pass C's
+ * resampling alone (ts_grid_resample, with no reconstruction), and ts_grid_detects is 0. */
 ts_grid* ts_grid_create(const ts_gl_caps* caps, char* err, size_t err_len);
 /* Frees every GL object (frame context current). */
 void ts_grid_destroy(ts_grid* g);
@@ -115,6 +119,10 @@ void ts_grid_destroy(ts_grid* g);
 void ts_grid_forget(ts_grid* g);
 
 int ts_grid_detects(const ts_grid* g);
+
+/* Why detection went off after ts_grid_create (a pass that did not build, a float target or a
+ * readback the driver refused), for the hook's log. Never NULL. */
+const char* ts_grid_error(const ts_grid* g);
 
 /* Pass A over source_tex (the game's buffer, source_w x source_h texels) and its readback, tagged
  * with tag. want_lines (pg_tracker_wants_lines, as the worker last published it) draws and reads the

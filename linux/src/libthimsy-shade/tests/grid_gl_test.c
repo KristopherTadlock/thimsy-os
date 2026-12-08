@@ -18,6 +18,13 @@
  *   rounding; black outside the picture.
  * - Path S2's flip (y_up): the plain crop drawn in GL's rows is the same picture upside down.
  * - The GLES 2 variant: Pass C alone, the same plain crop, no detection and no Pass B.
+ * - The passes built at first use: a grid draws the plain crop before Pass A is built, then
+ *   profiles; on GLES 3 without float colour buffers it still draws the plain crop (CU-GRID-3).
+ *
+ * THIMSY_GRID_BENCH=1 (make bench-grid-gl) times the GPU passes instead, build 47's against today's,
+ * per content type on llvmpipe (CU-GRID-6): Pass A's four rows against its twenty (the raw lines),
+ * and Pass B's two taps per axis (build 47's, the recon axes forced from mode 3 to 2) against the
+ * tap tables as planned. It prints the table and checks nothing.
  *
  * Every check encodes a rule; no hash is copied from output. Written, not yet compiled (OA-36).
  */
@@ -31,6 +38,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "thimsy/shade_grid.h"
 
@@ -210,6 +218,27 @@ static double sharp(double u, double k) {
 
 /* ---- One case --------------------------------------------------------------------------------- */
 
+/* Sharpen Pixels on the crop of the case (crop_y over 1.2: 8:7 Cropped, else 4:3), the reference's
+ * locks from plan.json, and the plan on them. 0 when nothing is planned. */
+static int case_plan(const char* js, double crop_y, ts_settings* s, pg_axis_lock locks[2], ts_grid_plan* plan) {
+    int axis;
+    memset(s, 0, sizeof(*s));
+    s->enabled = 1;
+    s->crop_reconstruct = 1;
+    s->type = crop_y > 1.2 ? GS_TYPE_8X7_CROPPED : GS_TYPE_4X3_CROPPED;
+    for (axis = 0; axis < 2; axis++) {
+        double a[3];
+        json_numbers(js, axis == 0 ? "axisX" : "axisY", a, 3);
+        pg_axis_lock_init(&locks[axis]);
+        locks[axis].locked = (int)json_number(js, axis == 0 ? "lockedX" : "lockedY");
+        locks[axis].grid.s = a[1];
+        locks[axis].grid.origin = a[2];
+        locks[axis].grid.n = (int)json_number(js, axis == 0 ? "reconW" : "reconH");
+        locks[axis].grid.type = (int)a[0] == 1 ? PG_PLATEAU : PG_BILINEAR;
+    }
+    return ts_grid_plan_make(TS_GRID_SHARPEN, s, 0, SIZE, SIZE, &locks[0], &locks[1], plan);
+}
+
 static int near_rel(double a, double b, double tol) { return fabs(a - b) <= tol * (1.0 + fabs(b)); }
 
 static void check_plan(const char* cs, const char* js, const ts_grid_plan* plan) {
@@ -316,21 +345,7 @@ static void run_case(const char* dir, const char* cs, double crop_y, const ts_gl
           "%s: no raw lines when they are not wanted", cs);
 
     /* The plan on the reference's locks. */
-    memset(&s, 0, sizeof(s));
-    s.enabled = 1;
-    s.crop_reconstruct = 1;
-    s.type = crop_y > 1.2 ? GS_TYPE_8X7_CROPPED : GS_TYPE_4X3_CROPPED;
-    for (axis = 0; axis < 2; axis++) {
-        double a[3];
-        json_numbers(js, axis == 0 ? "axisX" : "axisY", a, 3);
-        pg_axis_lock_init(&locks[axis]);
-        locks[axis].locked = (int)json_number(js, axis == 0 ? "lockedX" : "lockedY");
-        locks[axis].grid.s = a[1];
-        locks[axis].grid.origin = a[2];
-        locks[axis].grid.n = (int)json_number(js, axis == 0 ? "reconW" : "reconH");
-        locks[axis].grid.type = (int)a[0] == 1 ? PG_PLATEAU : PG_BILINEAR;
-    }
-    CHECK(ts_grid_plan_make(TS_GRID_SHARPEN, &s, 0, SIZE, SIZE, &locks[0], &locks[1], &plan), "%s: planned", cs);
+    CHECK(case_plan(js, crop_y, &s, locks, &plan), "%s: planned", cs);
     check_plan(cs, js, &plan);
 
     /* Pass B against the reference's native image. */
@@ -495,6 +510,264 @@ done:
     if (g2) ts_grid_destroy(g2);
 }
 
+/* ---- The passes built at first use (CU-GRID-3, CU-GRID-6) ------------------------------------- */
+
+static void test_first_use(const ts_gl_caps* caps) {
+    unsigned char* picture = (unsigned char*)malloc((size_t)SIZE * SIZE * 4);
+    unsigned char *plain = NULL, *no_float = NULL;
+    pg_profile* px = (pg_profile*)calloc(1, sizeof(pg_profile));
+    pg_profile* py = (pg_profile*)calloc(1, sizeof(pg_profile));
+    ts_gl_caps caps_nf = *caps;
+    char err[512] = "";
+    ts_grid* g = ts_grid_create(caps, err, sizeof(err));
+    ts_grid* gnf;
+    GLuint tex = 0;
+    uint32_t tag = 0;
+    int i;
+    caps_nf.float_targets = 0;
+    gnf = ts_grid_create(&caps_nf, err, sizeof(err));
+    CHECK(g != NULL && gnf != NULL, "first use: grids (%s)", err);
+    if (picture == NULL || px == NULL || py == NULL || g == NULL || gnf == NULL) goto done;
+    for (i = 0; i < SIZE * SIZE; i++) {
+        picture[i * 4 + 0] = (unsigned char)((i % SIZE) * 255 / (SIZE - 1));
+        picture[i * 4 + 1] = (unsigned char)((i / SIZE) * 255 / (SIZE - 1));
+        picture[i * 4 + 2] = (unsigned char)(((i % SIZE / 8 + i / SIZE / 8) & 1) ? 220 : 30);
+        picture[i * 4 + 3] = 255;
+    }
+    /* Sharpen Pixels off draws before Pass A, Pass B or the place pass is built. */
+    plain = plain_crop(g, picture, 0);
+    CHECK(plain != NULL && ts_grid_detects(g), "first use: the plain crop draws from Pass C alone, detection still on");
+    /* Pass A is built at the first profile, after Pass C has drawn. */
+    tex = texture_rgba(SIZE, SIZE, picture);
+    CHECK(ts_grid_profile(g, tex, SIZE, SIZE, 0, 3), "first use: Pass A built and queued after Pass C");
+    glFinish();
+    CHECK(ts_grid_collect(g, px, py, &tag) && tag == 3 && px->n == SIZE, "first use: Pass A collected");
+    CHECK(ts_grid_error(g) != NULL, "first use: ts_grid_error is never NULL");
+    /* GLES 3 without float colour buffers: no detection, the same plain crop (SHARPEN's texel
+     * baseline draws through it too). */
+    CHECK(!ts_grid_detects(gnf), "no float colour buffers: nothing is detected");
+    CHECK(ts_grid_profile(gnf, tex, SIZE, SIZE, 0, 4) == 0, "no float colour buffers: no Pass A");
+    no_float = plain_crop(gnf, picture, 0);
+    CHECK(no_float != NULL && plain != NULL && memcmp(no_float, plain, (size_t)SIZE * SIZE * 4) == 0,
+          "no float colour buffers: the plain crop is the same picture");
+done:
+    if (tex) glDeleteTextures(1, &tex);
+    if (g) ts_grid_destroy(g);
+    if (gnf) ts_grid_destroy(gnf);
+    free(picture);
+    free(plain);
+    free(no_float);
+    free(px);
+    free(py);
+}
+
+/* ---- The GPU passes' cost, build 47's against today's (THIMSY_GRID_BENCH=1) -------------------- */
+
+static double now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec * 1e3 + (double)ts.tv_nsec / 1e6;
+}
+
+/* Milliseconds per Pass A with its readback: draw, glFinish, collect (as the hook's next frame
+ * would). want_lines 0 is build 47's four rows, 1 the twenty with the raw lines. -1 when it did not
+ * run. */
+static double time_profile(ts_grid* g, GLuint tex, int want_lines, int n, pg_profile* px, pg_profile* py) {
+    uint32_t tag = 0;
+    double t0;
+    int i;
+    if (!ts_grid_profile(g, tex, SIZE, SIZE, want_lines, 1)) return -1.0; /* warm: builds and allocates */
+    glFinish();
+    while (ts_grid_collect(g, px, py, &tag)) {
+    }
+    t0 = now_ms();
+    for (i = 0; i < n; i++) {
+        if (!ts_grid_profile(g, tex, SIZE, SIZE, want_lines, 1)) return -1.0;
+        glFinish();
+        while (ts_grid_collect(g, px, py, &tag)) {
+        }
+    }
+    return (now_ms() - t0) / n;
+}
+
+/* Milliseconds per Pass B on plan. -1 when it did not draw. */
+static double time_recon(ts_grid* g, GLuint tex, const ts_grid_plan* plan, int n) {
+    double t0;
+    int i;
+    if (!plan->plan.reconstruct || ts_grid_reconstruct(g, tex, plan, 0) == 0) return -1.0; /* warm: tap tables */
+    glFinish();
+    t0 = now_ms();
+    for (i = 0; i < n; i++) {
+        if (ts_grid_reconstruct(g, tex, plan, 0) == 0) return -1.0;
+        glFinish();
+    }
+    return (now_ms() - t0) / n;
+}
+
+static void print_ms(double ms) {
+    if (ms < 0.0)
+        printf(" %12s", "-");
+    else
+        printf(" %12.3f", ms);
+}
+
+/* One row: Pass A's 4 and 20 rows; with a plan, Pass B with build 47's two taps (mode 3 forced to
+ * 2) and as planned. */
+static void bench_row(const char* label, ts_grid* g, GLuint tex, const ts_grid_plan* plan, int n) {
+    pg_profile* px = (pg_profile*)calloc(1, sizeof(pg_profile));
+    pg_profile* py = (pg_profile*)calloc(1, sizeof(pg_profile));
+    float* lx = (float*)calloc(PG_LINES_LEN, sizeof(float));
+    float* ly = (float*)calloc(PG_LINES_LEN, sizeof(float));
+    double a4 = -1.0, a20 = -1.0, b47 = -1.0, bnow = -1.0;
+    if (px && py && lx && ly) {
+        px->lines = lx;
+        py->lines = ly;
+        a4 = time_profile(g, tex, 0, n, px, py);
+        a20 = time_profile(g, tex, 1, n, px, py);
+        if (plan != NULL) {
+            ts_grid_plan old = *plan;
+            if (old.plan.recon_x.mode == 3) old.plan.recon_x.mode = 2;
+            if (old.plan.recon_y.mode == 3) old.plan.recon_y.mode = 2;
+            b47 = time_recon(g, tex, &old, n);
+            bnow = time_recon(g, tex, plan, n);
+        }
+    }
+    printf("%-34s", label);
+    print_ms(a4);
+    print_ms(a20);
+    print_ms(b47);
+    print_ms(bnow);
+    printf("\n");
+    free(px);
+    free(py);
+    free(lx);
+    free(ly);
+}
+
+/* A native picture of nw x nh random blocks scaled to SIZE x SIZE: sharp 1 with sharp bilinear (the
+ * owner's setting where an emulator offers it), 0 with a smooth low-frequency picture instead (3D
+ * rendered at the output size: nothing locks). */
+static unsigned char* generated_frame(int sharp_bilinear, int nw, int nh) {
+    unsigned char* out = (unsigned char*)malloc((size_t)SIZE * SIZE * 4);
+    float* native = NULL;
+    unsigned int seed = 12345u;
+    int x, y, c;
+    if (out == NULL) return NULL;
+    if (sharp_bilinear) {
+        native = (float*)malloc(sizeof(float) * (size_t)nw * nh * 4);
+        if (native == NULL) {
+            free(out);
+            return NULL;
+        }
+        for (x = 0; x < nw * nh * 4; x++) {
+            seed = seed * 1103515245u + 12345u;
+            native[x] = (float)((seed >> 16) & 0xff) / 255.f;
+        }
+    }
+    for (y = 0; y < SIZE; y++)
+        for (x = 0; x < SIZE; x++) {
+            unsigned char* q = out + ((size_t)y * SIZE + x) * 4;
+            if (sharp_bilinear) {
+                const double kx = (double)SIZE / nw, ky = (double)SIZE / nh;
+                double v[3];
+                bilinear_f(native, nw, nh, sharp((x + 0.5) / kx, kx), sharp((y + 0.5) / ky, ky), v);
+                for (c = 0; c < 3; c++) q[c] = (unsigned char)(clampd(v[c], 0.0, 1.0) * 255.0 + 0.5);
+            } else {
+                q[0] = (unsigned char)(127.5 + 120.0 * sin(x * 0.011) * cos(y * 0.007));
+                q[1] = (unsigned char)(127.5 + 120.0 * sin((x + y) * 0.005));
+                q[2] = (unsigned char)(127.5 + 120.0 * cos(y * 0.013));
+            }
+            q[3] = 255;
+        }
+    free(native);
+    return out;
+}
+
+static void bench(const char* dir, const ts_gl_caps* caps) {
+    static const struct {
+        const char* name;
+        const char* label;
+        double crop_y;
+    } kCases[] = {
+        {"case_bilinear", "2D native, bilinear (256x224)", 4.0 / 3.0},
+        {"case_nearest", "2D native, nearest (320x240)", 4.0 / 3.0},
+        {"case_fine", "480i/PS2-GameCube (512x448)", 4.0 / 3.0},
+        {"case_mixed", "fine along x only (512x224)", 4.0 / 3.0},
+        {"case_vonly", "x unlockable (680x240)", 10.0 / 9.0},
+    };
+    const char* n_env = getenv("THIMSY_GRID_BENCH_N");
+    const int n = n_env && atoi(n_env) > 0 ? atoi(n_env) : 200;
+    char err[512] = "";
+    ts_grid* g = ts_grid_create(caps, err, sizeof(err));
+    size_t i;
+    if (g == NULL || !ts_grid_detects(g)) {
+        fprintf(stderr, "grid_gl_test: bench: no detecting grid (%s)\n", err);
+        if (g) ts_grid_destroy(g);
+        return;
+    }
+    printf("grid_gl_test bench: %dx%d frames, %d iterations, ms per pass (llvmpipe)\n", SIZE, SIZE, n);
+    printf("%-34s %12s %12s %12s %12s\n", "content", "A 4 rows", "A 20 rows", "B two taps", "B planned");
+    printf("%-34s %12s %12s %12s %12s\n", "", "(build 47)", "(lines)", "(build 47)", "(today)");
+    for (i = 0; i < sizeof(kCases) / sizeof(kCases[0]); i++) {
+        size_t n_frame = 0, n_js = 0;
+        unsigned char* frame = (unsigned char*)slurp(dir, kCases[i].name, "frame.bin", &n_frame);
+        char* js = (char*)slurp(dir, kCases[i].name, "plan.json", &n_js);
+        ts_settings s;
+        pg_axis_lock locks[2];
+        ts_grid_plan plan;
+        if (frame && js && n_frame == (size_t)SIZE * SIZE * 4) {
+            const GLuint tex = texture_rgba(SIZE, SIZE, frame);
+            const int planned = case_plan(js, kCases[i].crop_y, &s, locks, &plan);
+            bench_row(kCases[i].label, g, tex, planned ? &plan : NULL, n);
+            glDeleteTextures(1, &tex);
+        } else {
+            printf("%-34s (no reference files)\n", kCases[i].label);
+        }
+        free(frame);
+        free(js);
+    }
+    {
+        /* 3D upscaled: nothing locks, so Pass A alone runs. Sharp bilinear: the planned axes are two
+         * taps (over 1.5 texels per pixel), so both Pass B columns are the same pass. */
+        unsigned char* smooth = generated_frame(0, 0, 0);
+        unsigned char* sharpb = generated_frame(1, 256, 224);
+        if (smooth) {
+            const GLuint tex = texture_rgba(SIZE, SIZE, smooth);
+            bench_row("3D upscaled (smooth)", g, tex, NULL, n);
+            glDeleteTextures(1, &tex);
+        }
+        if (sharpb) {
+            ts_settings s;
+            pg_axis_lock lx, ly;
+            ts_grid_plan plan;
+            const GLuint tex = texture_rgba(SIZE, SIZE, sharpb);
+            memset(&s, 0, sizeof(s));
+            s.enabled = 1;
+            s.crop_reconstruct = 1;
+            s.type = GS_TYPE_8X7_CROPPED;
+            pg_axis_lock_init(&lx);
+            pg_axis_lock_init(&ly);
+            lx.locked = ly.locked = 1;
+            lx.grid.s = (double)SIZE / 256;
+            lx.grid.n = 256;
+            ly.grid.s = (double)SIZE / 224;
+            ly.grid.n = 224;
+            lx.grid.origin = ly.grid.origin = 0.0;
+            lx.grid.type = ly.grid.type = PG_BILINEAR;
+            bench_row("sharp bilinear (256x224)", g, tex,
+                      ts_grid_plan_make(TS_GRID_SHARPEN, &s, 0, SIZE, SIZE, &lx, &ly, &plan) ? &plan : NULL, n);
+            glDeleteTextures(1, &tex);
+        }
+        free(smooth);
+        free(sharpb);
+    }
+    printf("Pass criterion (CU-GRID-6): \"A 4 rows\" and \"B two taps\" are what build 47 draws on every\n"
+           "frame; today draws the same passes on those frames, plus \"A 20 rows\" only while the tracker\n"
+           "wants the raw lines and \"B planned\" only on a grid under 1.5 texels per pixel, which build 47\n"
+           "did not lock. The H700 numbers (SL-10) decide; this table is the host's old-against-new record.\n");
+    ts_grid_destroy(g);
+}
+
 int main(void) {
     static const struct {
         const char* name;
@@ -517,8 +790,16 @@ int main(void) {
     }
     ts_gl_caps_query(&caps);
     CHECK(caps.gles_major >= 3 && caps.float_targets, "llvmpipe offers GLES 3 with float colour buffers");
+    {
+        const char* b = getenv("THIMSY_GRID_BENCH");
+        if (b != NULL && strcmp(b, "1") == 0) {
+            bench(dir, &caps);
+            return 0;
+        }
+    }
     for (i = 0; i < sizeof(kCases) / sizeof(kCases[0]); i++) run_case(dir, kCases[i].name, kCases[i].crop_y, &caps);
     test_flip_and_es2(&caps);
+    test_first_use(&caps);
     printf("grid_gl_test: %d checks, %d failed\n", s_tests, s_failed);
     return s_failed ? 1 : 0;
 }

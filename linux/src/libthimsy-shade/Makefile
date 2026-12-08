@@ -23,6 +23,10 @@
 #                   (nano/shade/PixelGrid.c at GRID_BASE_REV, linux-next before GRID) against
 #                   today's, on Android's generated frames (tests/grid_bench.cpp; not part of check:
 #                   it prints both tables for the no-performance-regressions rule, CU-GRID-6)
+#   make bench-grid-gl  the grid's GPU passes per content type on llvmpipe, build 47's against today's:
+#                   Pass A's 4 rows against its 20 (the raw lines), Pass B's two taps against the tap
+#                   tables (grid_gl_test with THIMSY_GRID_BENCH=1, built -O2 without sanitizers;
+#                   THIMSY_GRID_BENCH_N iterations, default 200; not part of check, CU-GRID-6)
 #   make tools      thimsy-shade-settings, which prints the settings the runner reads from a store (the
 #                   host scenarios' expect_shader step; THIMSY_SHADE_SETTINGS names it)
 #   make clean
@@ -67,7 +71,7 @@ GL_LIBS := -lEGL -lGLESv2
 GL_TEST_ENV = THIMSY_SHADE_BUILTIN=$(SRC)/../thimsy-shaders/builtin LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe EGL_PLATFORM=surfaceless ASAN_OPTIONS=detect_leaks=0 \
 	UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1
 
-.PHONY: all check check-grid check-core check-crop check-gl bench-grid clean guard tools
+.PHONY: all check check-grid check-core check-crop check-gl bench-grid bench-grid-gl clean guard tools
 
 CXX ?= c++
 PATCH := $(SRC)/../../../patches/thimsy/0001-thimsy.patch
@@ -226,6 +230,15 @@ $(O)/bench/grid_bench_new: $(SRC)/tests/grid_bench.cpp $(O)/test/PixelGrid_c.o $
 bench-grid: guard $(O)/bench/grid_bench_old $(O)/bench/grid_bench_new
 	$(TEST_RUN) $(O)/bench/grid_bench_old
 	$(TEST_RUN) $(O)/bench/grid_bench_new
+
+# The GPU passes' timing: grid_gl_test's bench mode, from the release objects (no sanitizer cost in
+# the times), on the same reference frames as check-gl.
+$(O)/bench/grid_gl_bench: $(SRC)/tests/grid_gl_test.c $(CORE_NAMES:%=$(O)/rel/%.o) $(NANO_NAMES:%=$(O)/rel/nano/%.o) 		$(IO_NAMES:%=$(O)/rel/%.o) $(GL_NAMES:%=$(O)/rel/%.o) | guard
+	@mkdir -p $(@D)
+	$(CC_RUN) $(CC) $(STD) $(WARN) -O2 -g $(INC) $^ $(GL_LIBS) $(LIBS) -o $@
+
+bench-grid-gl: guard $(O)/bench/grid_gl_bench $(O)/grid-dumps/case_vonly/plan.json
+	$(GL_TEST_ENV) THIMSY_GRID_DUMPS=$(O)/grid-dumps THIMSY_GRID_BENCH=1 $(RUN) timeout 600 $(O)/bench/grid_gl_bench
 
 tools: guard $(O)/rel/thimsy-shade-settings
 

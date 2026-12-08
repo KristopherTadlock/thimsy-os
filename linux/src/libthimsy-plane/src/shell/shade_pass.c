@@ -672,6 +672,14 @@ static void fill_frame(ts_frame* f, unsigned int tex, int sw, int sh, int advanc
 
 /* ---- The pixel grid on paths S1 and S2 (slang-global-shaders.md 7.3.2) ------------------------- */
 
+/* Logs once that the grid's detection went off in this context (a pass that did not build at its
+ * first use, or a target or readback the driver refused). had is ts_grid_detects before the call. */
+static void grid_note_off(const ts_grid* grid, int had, int y_up) {
+    if (had && !ts_grid_detects(grid))
+        tp_log("pixel grid (%s): detection is off: %s; Pass C draws without locks", y_up ? "S2" : "S1",
+               ts_grid_error(grid));
+}
+
 /* Draws the frame through the pixel grid's passes when the settings ask for it (ts_grid_mode_of):
  * 4:3 and 8:7 Cropped's resampling (Sharpen Pixels on: sharp, from the locks; off: plain bilinear at
  * gammaCropScale's size with no detection, as Android, OA-78), or a custom preset on the game's
@@ -730,7 +738,10 @@ static int grid_draw_locked(ts_grid** gridp, int* unavailable, const ts_gl_caps*
     }
     /* The raw lines' rows only while the tracker wants them (a fine lock, or a fine try due): a
      * coarse game reads its four rows as before. */
-    if (advance) ts_grid_profile(grid, tex, w, h, tp_grid_wants_lines(), tp_g.grid_gen);
+    if (advance) {
+        ts_grid_profile(grid, tex, w, h, tp_grid_wants_lines(), tp_g.grid_gen);
+        grid_note_off(grid, 1, y_up); /* it detected: checked above */
+    }
     {
         pg_profile* px;
         pg_profile* py;
@@ -750,8 +761,17 @@ static int grid_draw_locked(ts_grid** gridp, int* unavailable, const ts_gl_caps*
     if (mode == TS_GRID_SHARPEN) {
         GLuint recon = 0;
         if (plan.plan.reconstruct) {
+            const int had = ts_grid_detects(grid);
             recon = ts_grid_reconstruct(grid, tex, &plan, 0);
-            if (recon == 0) return 0;
+            grid_note_off(grid, had, y_up);
+            if (recon == 0) {
+                /* Pass B did not draw (its program, a tap table or its target): the texel baseline,
+                 * Pass C with no locks, as with nothing detected, never the fallback bundle
+                 * (CU-GRID-3). */
+                pg_axis_lock_init(&lx);
+                pg_axis_lock_init(&ly);
+                if (!ts_grid_plan_make_ex(mode, &tp_g.settings, rotation, w, h, y_up, &lx, &ly, &plan)) return 0;
+            }
         }
         *rr = ts_grid_resample(grid, tex, recon, &plan, target_fbo) ? TS_RUN_OK : TS_RUN_GL_ERROR;
         return 1;
@@ -759,8 +779,10 @@ static int grid_draw_locked(ts_grid** gridp, int* unavailable, const ts_gl_caps*
     {
         ts_frame f;
         GLuint native, out_tex = 0, out_fbo = 0;
+        const int had = ts_grid_detects(grid);
         if (chain == NULL) return 0;
         native = ts_grid_reconstruct(grid, tex, &plan, 1);
+        grid_note_off(grid, had, y_up);
         if (native) out_fbo = ts_grid_output(grid, plan.view.out_w, plan.view.out_h, &out_tex);
         if (out_fbo == 0) return 0;
         /* The chain runs on the native image, upright (row 0 at the top on both paths: Pass B turns

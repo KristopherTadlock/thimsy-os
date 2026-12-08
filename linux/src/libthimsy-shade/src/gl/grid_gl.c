@@ -12,6 +12,10 @@
  * GLES 2 (a GPU without GLES 3, or a GLES 2 game on path S2): Pass C's resampling alone, as GLSL ES
  * 1.00, with no reconstruction and no detection (CU-GRID-2).
  *
+ * ts_grid_create builds Pass C's resampling alone. Pass A, Pass B (both forms) and the place pass are
+ * built at their first use, so 4:3 and 8:7 Cropped with Sharpen Pixels off never build them; one
+ * that does not build turns detection off and Pass C still draws (CU-GRID-3, CU-GRID-6).
+ *
  * Every pass sets the state it needs: the hook's frame context has no other user, the runner sets its
  * own state before each of its passes, and on path S2 the hook saves the game's state around them.
  */
@@ -49,6 +53,8 @@ struct ts_grid {
     int detect;
     int max_texture_size;
     GLuint prog_a, prog_b, prog_taps, prog_resample, prog_place;
+    int built;      /* Pass A, Pass B and the place pass: 0 not yet, 1 built, -1 did not build */
+    char err[256];  /* why detection went off (ts_grid_error) */
     /* Pass A */
     GLint a_image, a_region;
     GLuint profile_tex, profile_fbo;
@@ -420,8 +426,6 @@ static void resample_uniforms(ts_grid* g) {
 }
 
 ts_grid* ts_grid_create(const ts_gl_caps* caps, char* err, size_t err_len) {
-    char head_a[256];
-    pg_tuning t;
     ts_grid* g;
     g = (ts_grid*)calloc(1, sizeof(*g));
     if (g == NULL) {
@@ -441,26 +445,44 @@ ts_grid* ts_grid_create(const ts_gl_caps* caps, char* err, size_t err_len) {
         resample_uniforms(g);
         return g;
     }
+    /* GLES 3: Pass C's resampling now, the only pass Sharpen Pixels off draws; the rest at first use
+     * (ensure_built). Only this program failing leaves the crops without the grid. */
     g->detect = caps->float_targets;
+    g->prog_resample = link_program("#version 300 es\n", kResample, err, err_len);
+    if (g->prog_resample == 0) {
+        ts_grid_destroy(g);
+        return NULL;
+    }
+    resample_uniforms(g);
+    return g;
+}
+
+/* Pass A, Pass B (two taps and the tap tables) and the place pass, built once at the first
+ * ts_grid_profile, ts_grid_reconstruct or ts_grid_output. When one does not build, none is kept,
+ * detection is off for this context (the reason in ts_grid_error) and those calls refuse; Pass C's
+ * resampling still draws. 1 when they are built. */
+static int ensure_built(ts_grid* g) {
+    char head_a[256];
+    pg_tuning t;
+    if (g->es2) return 0;
+    if (g->built != 0) return g->built > 0;
     pg_tuning_default(&t);
     snprintf(head_a, sizeof(head_a),
              "#version 300 es\n#define TS_LINES %d\n#define TS_EXACT %d\n#define TS_DZ2 %.9f\n#define TS_DZ1 %.9f\n",
              t.sample_lines, PG_EXACT_LINES, (double)t.dead_zone2, (double)t.dead_zone1);
-    g->prog_a = link_program(head_a, kPassA, err, err_len);
-    g->prog_b = g->prog_a ? link_program("#version 300 es\n", kPassB, err, err_len) : 0;
-    g->prog_taps = g->prog_b ? link_program("#version 300 es\n", kPassBTaps, err, err_len) : 0;
-    g->prog_resample = g->prog_taps ? link_program("#version 300 es\n", kResample, err, err_len) : 0;
-    g->prog_place = g->prog_resample ? link_program("#version 300 es\n", kPlace, err, err_len) : 0;
+    g->prog_a = link_program(head_a, kPassA, g->err, sizeof(g->err));
+    g->prog_b = g->prog_a ? link_program("#version 300 es\n", kPassB, g->err, sizeof(g->err)) : 0;
+    g->prog_taps = g->prog_b ? link_program("#version 300 es\n", kPassBTaps, g->err, sizeof(g->err)) : 0;
+    g->prog_place = g->prog_taps ? link_program("#version 300 es\n", kPlace, g->err, sizeof(g->err)) : 0;
     if (g->prog_place == 0) {
-        ts_grid_destroy(g);
-        return NULL;
+        if (g->prog_a) glDeleteProgram(g->prog_a);
+        if (g->prog_b) glDeleteProgram(g->prog_b);
+        if (g->prog_taps) glDeleteProgram(g->prog_taps);
+        g->prog_a = g->prog_b = g->prog_taps = 0;
+        g->built = -1;
+        g->detect = 0;
+        return 0;
     }
-    g->t_image = glGetUniformLocation(g->prog_taps, "uImage");
-    g->t_taps_x = glGetUniformLocation(g->prog_taps, "uTapsX");
-    g->t_taps_y = glGetUniformLocation(g->prog_taps, "uTapsY");
-    g->t_count = glGetUniformLocation(g->prog_taps, "uCount");
-    g->t_image_max = glGetUniformLocation(g->prog_taps, "uImageMax");
-    g->t_upright_to_native = glGetUniformLocation(g->prog_taps, "uUprightToNative");
     g->a_image = glGetUniformLocation(g->prog_a, "uImage");
     g->a_region = glGetUniformLocation(g->prog_a, "uRegion");
     g->b_image = glGetUniformLocation(g->prog_b, "uImage");
@@ -468,7 +490,12 @@ ts_grid* ts_grid_create(const ts_gl_caps* caps, char* err, size_t err_len) {
     g->b_axis_y = glGetUniformLocation(g->prog_b, "uAxisY");
     g->b_range = glGetUniformLocation(g->prog_b, "uRange");
     g->b_upright_to_native = glGetUniformLocation(g->prog_b, "uUprightToNative");
-    resample_uniforms(g);
+    g->t_image = glGetUniformLocation(g->prog_taps, "uImage");
+    g->t_taps_x = glGetUniformLocation(g->prog_taps, "uTapsX");
+    g->t_taps_y = glGetUniformLocation(g->prog_taps, "uTapsY");
+    g->t_count = glGetUniformLocation(g->prog_taps, "uCount");
+    g->t_image_max = glGetUniformLocation(g->prog_taps, "uImageMax");
+    g->t_upright_to_native = glGetUniformLocation(g->prog_taps, "uUprightToNative");
     g->p_src = glGetUniformLocation(g->prog_place, "uSrc");
     g->p_preset = glGetUniformLocation(g->prog_place, "uPreset");
     g->p_src_size = glGetUniformLocation(g->prog_place, "uSrcSize");
@@ -480,7 +507,8 @@ ts_grid* ts_grid_create(const ts_gl_caps* caps, char* err, size_t err_len) {
     g->p_area = glGetUniformLocation(g->prog_place, "uArea");
     g->p_out_clamp = glGetUniformLocation(g->prog_place, "uOutClamp");
     g->p_src_clamp = glGetUniformLocation(g->prog_place, "uSrcClamp");
-    return g;
+    g->built = 1;
+    return 1;
 }
 
 static void free_readback(readback* r) {
@@ -518,6 +546,8 @@ void ts_grid_forget(ts_grid* g) {
 }
 
 int ts_grid_detects(const ts_grid* g) { return g != NULL && g->detect; }
+
+const char* ts_grid_error(const ts_grid* g) { return g == NULL || g->err[0] == '\0' ? "no reason recorded" : g->err; }
 
 /* ---- Helpers ---------------------------------------------------------------------------------- */
 
@@ -602,6 +632,7 @@ int ts_grid_profile(ts_grid* g, unsigned int source_tex, int source_w, int sourc
     size_t bytes;
     if (g == NULL || !g->detect || source_w <= 0 || source_h <= 0 || len > PG_MAX_LEN || len > g->max_texture_size)
         return 0;
+    if (!ensure_built(g)) return 0;
     for (i = 0; i < TS_GRID_READBACKS; i++)
         if (g->rb[i].seq == 0) r = &g->rb[i];
     if (r == NULL) return 0; /* three in flight: this frame is not profiled */
@@ -613,6 +644,7 @@ int ts_grid_profile(ts_grid* g, unsigned int source_tex, int source_w, int sourc
                          GL_HALF_FLOAT)) {
             g->detect = 0; /* a float target the driver will not render to: nothing is detected here */
             g->profile_w = 0;
+            snprintf(g->err, sizeof(g->err), "Pass A's RGBA16F target of %d x %d is not complete", len, PG_PASS_A_ROWS);
             return 0;
         }
         g->profile_w = len;
@@ -647,6 +679,7 @@ int ts_grid_profile(ts_grid* g, unsigned int source_tex, int source_w, int sourc
          * left for the shader pass to find. */
         drain_errors();
         g->detect = 0;
+        snprintf(g->err, sizeof(g->err), "the driver refused Pass A's readback");
         return 0;
     }
     r->fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
@@ -747,6 +780,7 @@ unsigned int ts_grid_reconstruct(ts_grid* g, unsigned int source_tex, const ts_g
     pg_affine to_native = pg_affine_identity();
     GLuint tx = 0, ty = 0;
     if (g == NULL || g->es2 || w <= 0 || h <= 0 || w > g->max_texture_size || h > g->max_texture_size) return 0;
+    if (!ensure_built(g)) return 0;
     if (tables) {
         /* An axis under 1.5 texels per pixel: both axes' taps from tables, in one pass. */
         tx = tap_table_of(g, rx, &g->taps_x);
@@ -784,6 +818,7 @@ unsigned int ts_grid_reconstruct(ts_grid* g, unsigned int source_tex, const ts_g
 
 unsigned int ts_grid_output(ts_grid* g, int w, int h, unsigned int* tex) {
     if (g == NULL || g->es2 || w <= 0 || h <= 0 || w > g->max_texture_size || h > g->max_texture_size) return 0;
+    if (!ensure_built(g)) return 0; /* no place pass: the preset runs on the game's frame as before */
     if (!make_target(&g->out_tex, &g->out_fbo, &g->out_w, &g->out_h, w, h, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE)) return 0;
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     *tex = g->out_tex;
@@ -833,7 +868,7 @@ int ts_grid_place(ts_grid* g, unsigned int source_tex, unsigned int out_tex, con
     const pg_resample_plan* p = &plan->plan;
     const pg_native_view* v = &plan->view;
     const int bw = plan->buffer_w, bh = plan->buffer_h;
-    if (g == NULL || g->es2 || out_tex == 0) return 0;
+    if (g == NULL || g->es2 || out_tex == 0 || g->prog_place == 0) return 0;
     drain_errors();
     draw_state(g, fbo, bw, bh, g->prog_place);
     bind_texture(0, source_tex, GL_LINEAR);
