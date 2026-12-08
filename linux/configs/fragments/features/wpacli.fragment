@@ -1,0 +1,7 @@
+# NET-WIFI (docs/linux/DECISIONS.md CU-NET-WIFI): wpa_cli, so D30net can run
+# "wpa_cli -a /usr/share/thimsy/net/wpa-action". At each Wi-Fi connection the
+# action script applies the network's settings from Nano's Internet Connection
+# wizard (static IPv4 address, manual DNS, the proxy, the MTU) or starts udhcpc.
+# Every tier: wpa_supplicant itself is userland's, and D30net falls back to
+# plain DHCP where wpa_cli is missing.
+BR2_PACKAGE_WPA_SUPPLICANT_CLI=y

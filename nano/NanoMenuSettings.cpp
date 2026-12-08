@@ -50,6 +50,7 @@
 #include "NanoPlatform.h"
 #include "NanoSysInfo.h"   // System Information's System Software lines
 #include "platform/seams/DeviceInfo.h"   // System Information's system lines and storage places
+#include "platform/seams/WifiConfig.h"   // the wizard's static IP, DNS, proxy and MTU (NET-WIFI)
 
 namespace android {
 
@@ -580,47 +581,35 @@ void NanoMenu::addAndConnectWifi(const std::string& ssid, int security,
     if (security != 0 && security != 4) wifiConnectWatch(ssid, security);
 }
 
-// Build a `gammaos-net wifi configure` command from the wizard's collected
-// advanced settings and run it. gammaos-net (system-signed) applies a static
-// WifiManager IpConfiguration (IP/gateway/DNS), an HTTP ProxyInfo and the MTU -
-// the things `cmd wifi connect-network` cannot express. Used by the Internet
-// Connection wizard's Save step when the user chose any manual setting.
+// Apply the Internet Connection wizard's advanced settings (static IP, DNS, proxy, MTU) and join the
+// network, through the WifiConfig seam (NET-WIFI): the firmware runs the `gammaos-net wifi configure`
+// command this function built before (a WifiManager IpConfiguration, a ProxyInfo and the MTU, the
+// things `cmd wifi connect-network` cannot express); Linux saves them for the SSID and wpa_cli's
+// action script applies them. Used by the wizard's Save step when the user chose any manual setting.
 void NanoMenu::connectWithWizardSettings() {
-    const char* secTok = "open";
-    switch (mPs3WizSecTok) {
-        case 1: secTok = "wep";  break;
-        case 2: secTok = "wpa2"; break;
-        case 3: secTok = "wpa3"; break;
-        case 4: secTok = "owe";  break;
-        default: secTok = "open"; break;
-    }
-    std::string cmd = "gammaos-net wifi configure "
-                    + shellQuote(mPs3WizSsid) + " " + secTok;
-    if (mPs3WizSecTok != 0 && mPs3WizSecTok != 4)
-        cmd += " " + shellQuote(mPs3WizKey);
-    if (mPs3WizIpMode == "Manual") {
-        cmd += " --ip " + shellQuote(mPs3WizIpAddr);
-        if (!mPs3WizSubnet.empty()) cmd += " --subnet " + shellQuote(mPs3WizSubnet);
-        if (!mPs3WizRouter.empty()) cmd += " --gw " + shellQuote(mPs3WizRouter);
-        if (!mPs3WizPdns.empty()) cmd += " --dns1 " + shellQuote(mPs3WizPdns);
-        if (!mPs3WizSdns.empty()) cmd += " --dns2 " + shellQuote(mPs3WizSdns);
-    } else if (mPs3WizDnsMode == "Manual" && !mPs3WizPdns.empty()) {
-        cmd += " --dns1 " + shellQuote(mPs3WizPdns);
-        if (!mPs3WizSdns.empty()) cmd += " --dns2 " + shellQuote(mPs3WizSdns);
-        cmd += " --dns-only 1";   // DHCP address, manual DNS (re-pinned from lease)
-    }
-    if (mPs3WizProxyMode == "Use" && !mPs3WizProxyAddr.empty()) {
-        cmd += " --proxy-host " + shellQuote(mPs3WizProxyAddr);
-        if (!mPs3WizProxyPort.empty()) cmd += " --proxy-port " + shellQuote(mPs3WizProxyPort);
-    }
-    if (mPs3WizMtuMode == "Manual" && !mPs3WizMtu.empty())
-        cmd += " --mtu " + shellQuote(mPs3WizMtu);
+    nanoseam::wificonfig::IpConfig ip;
+    ip.staticIp = mPs3WizIpMode == "Manual";
+    ip.address = mPs3WizIpAddr;
+    ip.subnet = mPs3WizSubnet;
+    ip.gateway = mPs3WizRouter;
+    ip.manualDns = mPs3WizDnsMode == "Manual";
+    ip.dns1 = mPs3WizPdns;
+    ip.dns2 = mPs3WizSdns;
+    ip.useProxy = mPs3WizProxyMode == "Use";
+    ip.proxyHost = mPs3WizProxyAddr;
+    ip.proxyPort = mPs3WizProxyPort;
+    ip.manualMtu = mPs3WizMtuMode == "Manual";
+    ip.mtu = mPs3WizMtu;
+    const std::string ssid = mPs3WizSsid;
+    const std::string key = mPs3WizKey;
+    const int security = mPs3WizSecTok;
     mWifiStatusMsg = trDyn("Applying settings...");
     mWifiStatusMsgUntilMs = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now().time_since_epoch()).count() + 20000;
     mDisplayDirty = true;
-    std::thread([this, cmd]() {
-        (void)runCmd(cmd, 30);   // gammaos-net wifi configure: static-IP apply + associate + DHCP
+    std::thread([this, ssid, security, key, ip]() {
+        // static-IP apply + associate + DHCP (the firmware's command has its 30 s limit)
+        (void)nanoseam::wificonfig::joinWifiWithConfig(ssid, security, key, ip);
         startWifiScanAsync();
     }).detach();
 }

@@ -369,6 +369,11 @@ HL_PLATFORM_SRCS += platform/host/FakeExternalPads.cpp
 HL_TESTS += fake_sys_test firmware_sys_test
 hl_extra_fake_sys_test := $(patsubst %,$(HL_O)/obj/platform/host/%.o,FakePerfMode FakeFactoryReset FakeRadios FakeClock)
 hl_extra_firmware_sys_test := $(patsubst %,$(HL_O)/obj/platform/firmware/%.o,PerfMode FactoryReset Radios Clock)
+# WifiConfig (NET-WIFI): fake_wificonfig_test links the host's, firmware_wificonfig_test the firmware's
+# (the gammaos-net command, recorded by the test's own runCmd; NanoLaunch.cpp's shellQuote).
+HL_TESTS += fake_wificonfig_test firmware_wificonfig_test
+hl_extra_fake_wificonfig_test := $(HL_O)/obj/platform/host/WifiConfig.o
+hl_extra_firmware_wificonfig_test := $(HL_O)/obj/platform/firmware/WifiConfig.o $(HL_O)/obj/NanoLaunch.o
 # The fake overlay layer (CU-OVERLAY-SEAM), linked into its own test only: it calls eglSwapBuffers,
 # which the test defines (by its ABI, no EGL header).
 HL_TESTS += fake_overlaylayer_test

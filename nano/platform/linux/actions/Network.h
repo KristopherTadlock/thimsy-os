@@ -30,8 +30,20 @@
 // - A wrong password: the network is [TEMP-DISABLED] in LIST_NETWORKS (wpa_supplicant's response to
 //   an authentication failure; it does not say which).
 // - The addresses: STATUS's ip_address and address (else /sys/class/net/<if>/address); the default
-//   gateway from /proc/net/route; the DNS servers from /etc/resolv.conf. "Validated" (the Internet
-//   test) is an address plus a default route on the interface plus a nameserver: no probe is sent.
+//   gateway from /proc/net/route; the DNS servers from /etc/resolv.conf.
+// - "Validated" (the Internet Connection Test, wifiLink; NET-WIFI, CU-NET-WIFI-6): an address and a
+//   probe that passed, Android's own: the name connectivitycheck.gstatic.com resolved, then a plain
+//   HTTP GET of /generate_204 answered 204 (or 200 with an empty body), straight to the server, not
+//   through the proxy. The probe runs on a thread of its own, at most one at a time, bounded by
+//   probeTimeoutMs once the name is resolved; wifiLink returns the last result for the address at
+//   once and starts a new probe when that result is older than probeCacheMs. Nothing is sent while
+//   no one asks (the wizard's test and the Settings test are the only callers).
+// - The Internet Connection wizard's advanced settings (joinWithConfig, the WifiConfig seam's Linux
+//   side; CU-NET-WIFI-1 to 4): saved for the SSID in netConfDir/<hex of the SSID>.conf, the network
+//   joined with its id_str set to that hex, then, when it is connected, the action script run once
+//   (wpa-action IFACE APPLY ID). wpa_cli runs the same script at each connection (D30net). A network
+//   the plain join adds anew gets no id_str, and a settings file left for its SSID by a forgotten
+//   network is removed, so a new network is automatic, as on Android.
 //
 // Bluetooth: bluetoothctl (BlueZ), run on demand through the runner (Run.h), never a shell: show
 // (Powered), devices Paired (paired-devices before BlueZ 5.65) checked by info <mac> (Name, Class,
@@ -60,8 +72,11 @@
 // bluetoothctl by its own deadline (a few seconds; a scan its length plus 5 s; a pairing 60 s), and
 // the waits for a connection by about 25 s. The calls the menu makes on its render or input thread
 // (wifiRadioEnabled, wifiAddresses, wifiMacAndIp: one or two requests; unpairBt: bluetoothctl remove
-// with a 4 s deadline) stay well under its 8 s watchdog. Any thread; no state is shared but the
-// Bluetooth back-off.
+// with a 4 s deadline) stay well under its 8 s watchdog. joinWithConfig (the WifiConfig seam) blocks
+// for the join's waits (about 25 s at most), then the action script (a few seconds; 30 s at most), and
+// is called only from the Internet Connection wizard's worker thread. Any thread; no state is shared but the
+// Bluetooth back-off and the Internet probe's last result. The probe alone runs on a thread of its
+// own (wifiLink never waits for it); destroying the Network stops it and waits for it to end.
 #pragma once
 
 #include <functional>
@@ -71,6 +86,7 @@
 
 #include "NanoPlatform.h"
 #include "Run.h"
+#include "platform/seams/WifiConfig.h"
 
 namespace nanolinux {
 namespace net {
@@ -83,7 +99,7 @@ struct Options {
     std::string resolvConf = "/etc/resolv.conf";
     std::string sysNet = "/sys/class/net";
     int wpaReplyMs = 3000;                         // each control request's deadline
-    // Runs bluetoothctl; empty: actions::runProgram.
+    // Runs bluetoothctl and the Wi-Fi action script (wpa-action APPLY); empty: actions::runProgram.
     std::function<actions::RunResult(const std::vector<std::string>& argv, int timeoutMs)> run;
     // The waits between looks at a connection in progress; empty: usleep.
     std::function<void(int ms)> sleep;
@@ -95,6 +111,19 @@ struct Options {
     std::function<std::string(const char* key)> prop;
     // Writes a property (0 when stored); empty: property_set.
     std::function<int(const char* key, const char* value)> setProp;
+
+    // NET-WIFI. The wizard's settings, one file per SSID, and wpa_cli's action script (D30net).
+    std::string netConfDir = "/storage/.config/thimsy/net";
+    std::string actionScript = "/usr/share/thimsy/net/wpa-action";
+    // The Internet Connection Test's probe: Android's default (AOSP NetworkMonitor's HTTP probe URL,
+    // http://connectivitycheck.gstatic.com/generate_204) and its 10 s socket timeout.
+    std::string probeHost = "connectivitycheck.gstatic.com";
+    int probePort = 80;
+    std::string probePath = "/generate_204";
+    int probeTimeoutMs = 10000;   // connect, send and the answer's head, after the name is resolved
+    int probeCacheMs = 5000;      // a result is given again this long before a new probe starts
+    // The probe's name lookup: the host's numeric addresses (empty: not resolved); empty: getaddrinfo.
+    std::function<std::vector<std::string>(const std::string& host)> resolve;
 };
 
 // wpa_supplicant's printf-escaped text (printf_encode: \\ \" \n \r \t \e \xNN, octal) as bytes.
@@ -114,6 +143,37 @@ int securityOfKeyMgmt(const std::string& keyMgmt, bool hasWepKey);
 int barsOfRssi(int rssi);
 
 std::unique_ptr<nanoplat::Network> create(Options options = Options());
+
+// --- NET-WIFI: the wizard's advanced settings and the Internet Connection Test's probe -----------
+
+// The settings file's text for `ip` (lines of key=value: ip, address, prefix, gateway, dns1, dns2,
+// proxy, mtu; wpa-action and udhcpc.script read them), with the addresses written plainly
+// ("192.168.001.010" as "192.168.1.10"). Numbers are read as the wizard's sscanf "%d" checks read
+// them (blanks before, a sign). false and *why (no value of the settings) only for a static address
+// that is not four numbers of 0-255, which the wizard refuses too. Any other value Linux cannot use
+// is left out on its own and logged, and the join goes on (CU-NET-WIFI-2, PARITY.md PA-192): a
+// subnet mask that is not a netmask gives /24; a router or DNS server that is not IPv4 is left out;
+// a proxy host with other characters than a host name's gives no proxy, except "host:port" typed in
+// the host field with the port field empty, which is split (a leading "http://" and a trailing "/"
+// are dropped); a proxy port outside 1-65535 is left out; an MTU outside 576-9000 is automatic.
+bool settingsText(const nanoseam::wificonfig::IpConfig& ip, std::string* text, std::string* why);
+
+// A netmask's prefix length ("255.255.255.0" is 24; a bare 1-32 is taken as one); -1 when it is not
+// a netmask.
+int prefixOfNetmask(const std::string& mask);
+
+// The WifiConfig seam's Linux side: saves the settings for `ssid`, joins it as joinWifi does (force),
+// and runs the action script when it is connected. Blocks for the join's waits (about 25 s at most),
+// then the action script (30 s at most): call it from a worker thread.
+bool joinWithConfig(const std::string& ssid, int security, const std::string& key,
+                    const nanoseam::wificonfig::IpConfig& ip, Options options = Options());
+
+// One probe now, on the caller's thread (wifiLink runs it on its own): true when the answer passed.
+bool probeInternet(const Options& options);
+
+// The probe answer's head (the status line and headers): true for 204, and for 200 with
+// Content-Length 0 (AOSP NetworkMonitor counts that as no portal too).
+bool probeAnswerOk(const std::string& head);
 
 // The Bluetooth pairing seam's Linux side (platform/seams/BtPairing.h, BT-AGENT). Both run on the
 // caller's thread and are bounded by a few seconds; call them off the render thread.

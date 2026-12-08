@@ -1,0 +1,71 @@
+#!/bin/sh
+# udhcpc.script: BusyBox udhcpc's script for Wi-Fi (NET-WIFI).
+# SPDX-License-Identifier: MIT
+#
+# wpa-action and D30net start "udhcpc -s" with it. udhcpc gives the event as
+# $1 and the lease in the environment (interface, ip, mask, router, dns,
+# domain, mtu). As Buildroot's default.script: deconfig flushes the
+# interface's IPv4 addresses; bound and renew set the address, the default
+# route through the first router and resolv.conf. Unlike it, a network's
+# manual DNS servers (dns1, dns2 in wpa-action's /run/thimsy/net/active) are
+# written instead of the lease's, and the lease's MTU is set when the network
+# names none, as Android takes it (docs/linux/DECISIONS.md CU-NET-WIFI-3).
+. "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"
+
+TAG=udhcpc
+ACTIVE=$R/run/thimsy/net/active
+RESOLV=$R/etc/resolv.conf
+
+A_DNS1=
+A_DNS2=
+A_MTU=
+if [ -r "$ACTIVE" ]; then
+	while IFS='=' read -r _k _v; do
+		case $_k in
+		dns1) A_DNS1=$_v ;;
+		dns2) A_DNS2=$_v ;;
+		mtu) A_MTU=$_v ;;
+		esac
+	done < "$ACTIVE"
+fi
+
+case ${1:-} in
+deconfig)
+	"$IP" -4 addr flush dev "$interface" 2>/dev/null || :
+	"$IP" link set dev "$interface" up 2>/dev/null || :
+	;;
+bound | renew)
+	if [ "$1" = bound ]; then
+		"$IP" -4 addr flush dev "$interface" 2>/dev/null || :
+	fi
+	"$IP" addr replace "$ip/${mask:-24}" broadcast + dev "$interface" 2>/dev/null ||
+		thimsy_log $TAG "address $ip not set on $interface"
+	if [ -z "$A_MTU" ] && [ -n "${mtu:-}" ]; then
+		"$IP" link set dev "$interface" mtu "$mtu" 2>/dev/null || :
+	fi
+	for _r in ${router:-}; do
+		"$IP" route replace default via "$_r" dev "$interface" 2>/dev/null ||
+			thimsy_log $TAG "no default route through $_r"
+		break
+	done
+	if [ -n "$A_DNS1$A_DNS2" ]; then
+		_ns="$A_DNS1 $A_DNS2"
+	else
+		_ns=${dns:-}
+	fi
+	{
+		printf '# %s on %s\n' "$TAG" "$interface"
+		if [ -n "${domain:-}" ]; then
+			printf 'search %s\n' "$domain"
+		fi
+		for _n in $_ns; do
+			printf 'nameserver %s\n' "$_n"
+		done
+	} > "$RESOLV"
+	thimsy_log $TAG "$1 $ip on $interface"
+	;;
+leasefail | nak)
+	thimsy_log $TAG "$1 on ${interface:-?}"
+	;;
+esac
+exit 0

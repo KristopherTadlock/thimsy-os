@@ -1343,6 +1343,7 @@
     "nano:NanoPlatform.h",
     "nano:NanoSysInfo.h",
     "nano:platform/seams/DeviceInfo.h",
+    "nano:platform/seams/WifiConfig.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
    ]
@@ -2366,6 +2367,11 @@
     "nano:NanoPlatform.h"
    ]
   },
+  "platform/firmware/WifiConfig.cpp": {
+   "includes": [
+    "nano:platform/seams/WifiConfig.h"
+   ]
+  },
   "platform/host/BtPairing.cpp": {
    "includes": [
     "nano:NanoPlatform.h",
@@ -2688,6 +2694,12 @@
   "platform/host/Updater.cpp": {
    "includes": [
     "nano:platform/seams/Updater.h"
+   ]
+  },
+  "platform/host/WifiConfig.cpp": {
+   "includes": [
+    "nano:platform/host/HostControl.h",
+    "nano:platform/seams/WifiConfig.h"
    ]
   },
   "platform/linux/ArchiveRar.cpp": {
@@ -3104,6 +3116,12 @@
     "nano:NanoPlatform.h"
    ]
   },
+  "platform/linux/WifiConfig.cpp": {
+   "includes": [
+    "nano:platform/linux/actions/Network.h",
+    "nano:platform/seams/WifiConfig.h"
+   ]
+  },
   "platform/linux/actions/Network.cpp": {
    "includes": [
     "nano:platform/linux/actions/Network.h",
@@ -3116,7 +3134,8 @@
   "platform/linux/actions/Network.h": {
    "includes": [
     "nano:NanoPlatform.h",
-    "nano:platform/linux/actions/Run.h"
+    "nano:platform/linux/actions/Run.h",
+    "nano:platform/seams/WifiConfig.h"
    ]
   },
   "platform/linux/actions/Run.cpp": {
@@ -4553,6 +4572,14 @@
     "nano:test/host/headless/tests/headless_test_util.h"
    ]
   },
+  "test/host/headless/tests/fake_wificonfig_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:platform/host/HostControl.h",
+    "nano:platform/seams/WifiConfig.h",
+    "nano:test/host/headless/tests/headless_test_util.h"
+   ]
+  },
   "test/host/headless/tests/firmware_sys_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -4565,6 +4592,13 @@
     "nano:test/host/headless/tests/headless_test_util.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/nanocompat/nanocompat.h"
+   ]
+  },
+  "test/host/headless/tests/firmware_wificonfig_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoLaunch.h",
+    "nano:platform/seams/WifiConfig.h"
    ]
   },
   "test/host/headless/tests/glstub_test.cpp": {
@@ -7785,6 +7819,12 @@
    ],
    "needs": {}
   },
+  "platform/firmware/WifiConfig.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {}
+  },
   "powerwatch/nano_powerwatch.cpp": {
    "modules": [
     "nano-powerwatch"
@@ -8701,6 +8741,7 @@
    "platform/firmware/SystemActions.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Updater.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Volumes.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/WifiConfig.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "NanoMenuDrmBuffers.cpp": "the AHardwareBuffer render-target back end (G9a); Linux links platform/linux/display/DrmBuffersGbm.cpp instead",
    "NanoMenuRgbFollow.cpp": "reaches GammaRgbProcess.h (a header outside Nano's folder (upstream.json siblings): v1 has neither Shares nor RGB follow on Linux)",
    "NanoBootChime.cpp": "the boot chime plays through tinyalsa on the Android audio HAL's card; Linux boot sound is not v1's",

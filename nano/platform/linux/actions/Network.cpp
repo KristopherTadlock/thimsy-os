@@ -21,17 +21,27 @@
 #include "Network.h"
 
 #include <ctype.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <netdb.h>
+#include <poll.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/types.h>
 #include <time.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -62,6 +72,13 @@ constexpr int kBtRescanS = 5;           // a pairing's scan for a device BlueZ n
 constexpr int kBtAskPairMs = 320000;    // a pairing whose questions the user answers (gammaos-net's)
 constexpr int kBtAgentAckMs = 3000;     // the pairing agent takes a pair command within this
 constexpr int kBtDiscoverableMaxS = 3600;
+constexpr int kActionMs = 30000;        // wpa-action APPLY: udhcpc's restart or the static address
+constexpr int kProbeSliceMs = 200;      // the probe's waits, so that a stop is seen soon
+constexpr size_t kProbeHeadMax = 8192;  // the probe answer's head
+// The User-Agent of Android's validation probes (AOSP NetworkMonitor's default captive portal
+// User-Agent), so the endpoint sees the same request from both builds (OA-72).
+constexpr const char* kProbeUserAgent =
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/60.0.3112.32 Safari/537.36";
 
 // The pairing agent's keys (thimsy-btagent, linux/docs/bluetooth.md "The agent's keys").
 constexpr const char* kAgentReady = "sys.thimsy.btagent.ready";
@@ -212,6 +229,138 @@ long long monotonicMs() {
     return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
+// mkdir -p, mode 0755; true when the folder is there afterwards.
+bool makeDirs(const std::string& path) {
+    for (size_t i = 1; i <= path.size(); i++) {
+        if (i == path.size() || path[i] == '/') {
+            const std::string part = path.substr(0, i);
+            if (mkdir(part.c_str(), 0755) != 0 && errno != EEXIST) return false;
+        }
+    }
+    struct stat st;
+    return stat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+bool writeAll(int fd, const std::string& text) {
+    size_t off = 0;
+    while (off < text.size()) {
+        const ssize_t n = write(fd, text.data() + off, text.size() - off);
+        if (n > 0) {
+            off += (size_t)n;
+        } else if (n < 0 && errno == EINTR) {
+            continue;
+        } else {
+            return false;
+        }
+    }
+    return true;
+}
+
+// --- the Internet probe (CU-NET-WIFI-6) -------------------------------------------------------------
+
+// Waits for `events` on fd until `deadline` (CLOCK_MONOTONIC ms) or *stop, in short slices; true
+// when the descriptor is ready (or failed: the next call tells).
+bool waitFd(int fd, short events, long long deadline, const std::atomic<bool>* stop) {
+    for (;;) {
+        if (stop && stop->load()) return false;
+        const long long left = deadline - monotonicMs();
+        if (left <= 0) return false;
+        struct pollfd p = {fd, events, 0};
+        const int r = poll(&p, 1, (int)(left < kProbeSliceMs ? left : kProbeSliceMs));
+        if (r > 0) return true;
+        if (r < 0 && errno != EINTR) return false;
+    }
+}
+
+// The host's numeric addresses (getaddrinfo, any family), in its order, without repeats.
+std::vector<std::string> resolveNumeric(const std::string& host) {
+    std::vector<std::string> out;
+    struct addrinfo hints;
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    struct addrinfo* res = nullptr;
+    if (getaddrinfo(host.c_str(), nullptr, &hints, &res) != 0) return out;
+    for (struct addrinfo* a = res; a != nullptr; a = a->ai_next) {
+        char buf[64];
+        if (getnameinfo(a->ai_addr, a->ai_addrlen, buf, sizeof(buf), nullptr, 0, NI_NUMERICHOST) != 0) continue;
+        if (std::find(out.begin(), out.end(), std::string(buf)) == out.end()) out.push_back(buf);
+    }
+    freeaddrinfo(res);
+    return out;
+}
+
+// A TCP connection to the numeric address `addr`, port `port`, made before `deadline`; -1 when none.
+int connectTo(const std::string& addr, int port, long long deadline, const std::atomic<bool>* stop) {
+    struct addrinfo hints;
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    hints.ai_flags = AI_NUMERICHOST | AI_NUMERICSERV;
+    struct addrinfo* res = nullptr;
+    const std::string service = std::to_string(port);
+    if (getaddrinfo(addr.c_str(), service.c_str(), &hints, &res) != 0 || res == nullptr) return -1;
+    int fd = socket(res->ai_family, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+    if (fd >= 0) {
+        int rc = connect(fd, res->ai_addr, res->ai_addrlen);
+        if (rc != 0 && errno == EINPROGRESS && waitFd(fd, POLLOUT, deadline, stop)) {
+            int err = 0;
+            socklen_t len = sizeof(err);
+            if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len) == 0 && err == 0) rc = 0;
+        }
+        if (rc != 0) {
+            close(fd);
+            fd = -1;
+        }
+    }
+    freeaddrinfo(res);
+    return fd;
+}
+
+// One probe: the name, then GET probePath from each address in turn until one answers. Blocking; the
+// name lookup is the resolver's own (resolv.conf's timeouts), the rest within probeTimeoutMs.
+bool runProbe(const Options& o, const std::atomic<bool>* stop) {
+    const std::vector<std::string> addrs = o.resolve ? o.resolve(o.probeHost) : resolveNumeric(o.probeHost);
+    if (addrs.empty()) {
+        ALOGI("Internet test: %s not resolved", o.probeHost.c_str());
+        return false;
+    }
+    const long long deadline = monotonicMs() + o.probeTimeoutMs;
+    const std::string host = o.probePort == 80 ? o.probeHost : o.probeHost + ":" + std::to_string(o.probePort);
+    const std::string req = "GET " + o.probePath + " HTTP/1.1\r\nHost: " + host + "\r\nUser-Agent: " +
+                            kProbeUserAgent + "\r\nConnection: close\r\n\r\n";
+    for (const std::string& a : addrs) {
+        if (stop && stop->load()) return false;
+        const int fd = connectTo(a, o.probePort, deadline, stop);
+        if (fd < 0) continue;   // the next address
+        bool sent = true;
+        for (size_t off = 0; off < req.size() && sent;) {
+            if (!waitFd(fd, POLLOUT, deadline, stop)) {
+                sent = false;
+                break;
+            }
+            const ssize_t n = send(fd, req.data() + off, req.size() - off, MSG_NOSIGNAL);
+            if (n > 0) off += (size_t)n;
+            else if (!(n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR))) sent = false;
+        }
+        std::string head;
+        while (sent && head.size() < kProbeHeadMax && head.find("\r\n\r\n") == std::string::npos) {
+            if (!waitFd(fd, POLLIN, deadline, stop)) break;
+            char buf[1024];
+            const ssize_t n = recv(fd, buf, sizeof(buf), 0);
+            if (n > 0) head.append(buf, (size_t)n);
+            else if (!(n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR))) break;
+        }
+        close(fd);
+        if (head.empty()) continue;   // no answer from this address
+        const bool ok = probeAnswerOk(head);
+        ALOGI("Internet test: %s", ok ? "passed" : "the answer was not 204 (a sign-in page or a filter)");
+        return ok;
+    }
+    ALOGI("Internet test: no answer from %s", o.probeHost.c_str());
+    return false;
+}
+
 Options withDefaults(Options o) {
     if (!o.run) o.run = actions::runProgram;
     if (!o.sleep) o.sleep = defaultSleep;
@@ -334,6 +483,18 @@ class LinuxNetwork : public nanoplat::Network {
  public:
     explicit LinuxNetwork(Options o) : o_(withDefaults(std::move(o))) {}
 
+    // Stops a probe that is still running and waits for it (its waits are 200 ms slices; a name
+    // lookup in progress is the resolver's own).
+    ~LinuxNetwork() override {
+        probe_.stop = true;
+        std::thread t;
+        {
+            std::lock_guard<std::mutex> l(probe_.mu);
+            t = std::move(probe_.worker);
+        }
+        if (t.joinable()) t.join();
+    }
+
     // D30net brings Wi-Fi up at boot from persist.thimsy.wifi.enabled, which the radio toggle
     // writes: the last on/off is already remembered.
     void autoEnableWifi() override {}
@@ -452,14 +613,44 @@ class LinuxNetwork : public nanoplat::Network {
     }
 
     void joinWifi(const std::string& ssid, int security, const std::string& password, bool force) override {
-        if (ssid.empty()) return;
+        (void)join(ssid, security, password, force, nullptr);
+    }
+
+    // The WifiConfig seam's join (joinWithConfig): the settings saved for the SSID first (wpa-action
+    // reads them at the connection), the network joined with its id_str naming them, then, when it is
+    // connected, the action script run once more: a network that was already connected may see no new
+    // connection. false when wpa_supplicant is not running or nothing could be saved or set.
+    bool joinWithSettings(const std::string& ssid, int security, const std::string& key, const std::string& text) {
+        if (ssid.empty()) return false;
+        {
+            Wpa w(o_);
+            if (!w.present()) {
+                ALOGW("Wi-Fi settings: wpa_supplicant is not running");
+                return false;
+            }
+        }
+        const std::string id = hexOf(ssid);
+        if (!writeSettings(id, text)) return false;
+        if (!join(ssid, security, key, true, &id)) return false;
+        Wpa w(o_);
+        if (w.status().ssid() == ssid && !w.ifname().empty()) apply(w.ifname(), id);
+        return true;
+    }
+
+    // joinWifi's work. idStr: the wizard's settings for this network (its file's name), set as the
+    // network's id_str; nullptr for a plain join, which leaves a saved network's id_str as it is (its
+    // settings stay, as an Android network's IpConfiguration does). false when wpa_supplicant is not
+    // running or the network could not be added or set; true otherwise, connected or not.
+    bool join(const std::string& ssid, int security, const std::string& password, bool force,
+              const std::string* idStr) {
+        if (ssid.empty()) return false;
         Wpa w(o_);
         if (!w.present()) {
             ALOGW("Wi-Fi join: wpa_supplicant is not running");
-            return;
+            return false;
         }
         // Not when already connected to it (force: a changed key always goes in).
-        if (!force && w.status().ssid() == ssid) return;
+        if (!force && w.status().ssid() == ssid) return true;
         int id = -1;
         for (const Wpa::Saved& s : w.listNetworks())
             if (s.ssid == ssid) { id = s.id; break; }
@@ -468,11 +659,14 @@ class LinuxNetwork : public nanoplat::Network {
             std::string reply;
             if (!w.request("ADD_NETWORK", &reply) || !isdigit((unsigned char)(reply.empty() ? 'x' : reply[0]))) {
                 ALOGW("Wi-Fi join: ADD_NETWORK failed");
-                return;
+                return false;
             }
             id = atoi(reply.c_str());
             added = true;
         }
+        // A network added anew is automatic, as a new Android network is: settings left for its SSID by
+        // a network forgotten since are removed (the wizard's join wrote fresh ones and passes idStr).
+        if (added && idStr == nullptr) removeSettings(hexOf(ssid));
         const std::string set = "SET_NETWORK " + std::to_string(id) + " ";
         std::vector<std::pair<std::string, std::string>> fieldsToSet = {{"ssid", hexOf(ssid)}};
         switch (security) {
@@ -501,11 +695,12 @@ class LinuxNetwork : public nanoplat::Network {
                 fieldsToSet.push_back({"key_mgmt", "NONE"});
                 break;
         }
+        if (idStr != nullptr) fieldsToSet.push_back({"id_str", quoted(*idStr)});
         for (const auto& f : fieldsToSet) {
             if (!w.ok(set + f.first + " " + f.second)) {
                 ALOGW("Wi-Fi join: SET_NETWORK %s refused", f.first.c_str());
                 if (added) (void)w.ok("REMOVE_NETWORK " + std::to_string(id));
-                return;
+                return false;
             }
         }
         const std::string select = "SELECT_NETWORK " + std::to_string(id);
@@ -518,6 +713,7 @@ class LinuxNetwork : public nanoplat::Network {
         (void)w.ok("ENABLE_NETWORK all");
         if (!w.ok("SAVE_CONFIG")) ALOGW("Wi-Fi join: SAVE_CONFIG failed");
         ALOGI("Wi-Fi join: network %d %s", id, connected ? "connected" : "not connected");
+        return true;
     }
 
     JoinCheck checkWifiJoin(const std::string& ssid) override {
@@ -561,7 +757,7 @@ class LinuxNetwork : public nanoplat::Network {
         const Wpa::Status st = w.status();
         WifiLink l;
         l.ip = st.completed() ? get(st.kv, "ip_address") : std::string();
-        l.validated = !l.ip.empty() && !gateway(w.ifname()).empty() && !nameservers().empty();
+        l.validated = !l.ip.empty() && linkValidated(l.ip);
         return l;
     }
 
@@ -636,6 +832,66 @@ class LinuxNetwork : public nanoplat::Network {
             if (w.status().ssid() == ssid) return true;
         }
         return false;
+    }
+
+    // The probe's last result for `ip`, never waiting: a new probe starts on its own thread when there
+    // is no result for this address or it is older than probeCacheMs, and none is running.
+    bool linkValidated(const std::string& ip) {
+        std::lock_guard<std::mutex> l(probe_.mu);
+        const long long now = o_.nowMs();
+        const bool fresh = probe_.have && probe_.resultIp == ip && now - probe_.startedAt < o_.probeCacheMs;
+        if (!fresh && !probe_.running && !probe_.stop.load()) {
+            if (probe_.worker.joinable()) probe_.worker.join();   // it has ended: running is false
+            probe_.running = true;
+            probe_.startedAt = now;
+            const Options o = o_;
+            probe_.worker = std::thread([this, o, ip] {
+                const bool ok = runProbe(o, &probe_.stop);
+                std::lock_guard<std::mutex> g(probe_.mu);
+                probe_.have = true;
+                probe_.ok = ok;
+                probe_.resultIp = ip;
+                probe_.running = false;
+            });
+        }
+        return probe_.have && probe_.resultIp == ip && probe_.ok;
+    }
+
+    // netConfDir/<id>.conf, written whole (a temporary file renamed over it).
+    bool writeSettings(const std::string& id, const std::string& text) {
+        const std::string dir = o_.root + o_.netConfDir;
+        if (!makeDirs(dir)) {
+            ALOGW("Wi-Fi settings: cannot make %s: %s", dir.c_str(), strerror(errno));
+            return false;
+        }
+        const std::string path = dir + "/" + id + ".conf";
+        const std::string tmp = path + ".tmp";
+        const int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+        if (fd < 0) {
+            ALOGW("Wi-Fi settings: cannot write %s: %s", tmp.c_str(), strerror(errno));
+            return false;
+        }
+        bool ok = writeAll(fd, text) && fsync(fd) == 0;
+        if (close(fd) != 0) ok = false;
+        if (!ok || rename(tmp.c_str(), path.c_str()) != 0) {
+            ALOGW("Wi-Fi settings: cannot write %s", path.c_str());
+            unlink(tmp.c_str());
+            return false;
+        }
+        return true;
+    }
+
+    void removeSettings(const std::string& id) {
+        const std::string path = o_.root + o_.netConfDir + "/" + id + ".conf";
+        if (unlink(path.c_str()) == 0) ALOGI("Wi-Fi settings: a new network; the old settings for its name removed");
+    }
+
+    // wpa-action IFACE APPLY ID: applies the network's settings now (it does nothing when they are
+    // what it applied last).
+    void apply(const std::string& ifname, const std::string& id) {
+        const RunResult r = o_.run({"/bin/sh", o_.root + o_.actionScript, ifname, "APPLY", id}, kActionMs);
+        if (r.status != 0)
+            ALOGW("Wi-Fi settings: %s exited %d%s", o_.actionScript.c_str(), r.status, r.timedOut ? " (timed out)" : "");
     }
 
     bool tempDisabled(Wpa& w, const std::string& ssid) {
@@ -850,9 +1106,22 @@ class LinuxNetwork : public nanoplat::Network {
         return !btFailed(r);
     }
 
+    // The Internet probe (linkValidated): one at a time, on its own thread.
+    struct Probe {
+        std::mutex mu;
+        std::thread worker;      // guarded by mu
+        bool running = false;    // guarded by mu, and the fields below
+        bool have = false;       // a result exists, for resultIp
+        bool ok = false;
+        std::string resultIp;
+        long long startedAt = 0;   // o_.nowMs() when the latest probe started
+        std::atomic<bool> stop{false};
+    };
+
     Options o_;
     std::mutex mu_;
     long long btSkipUntil_ = 0;   // guarded by mu_
+    Probe probe_;
 };
 
 int hexValue(char c) {
@@ -860,6 +1129,129 @@ int hexValue(char c) {
     if (c >= 'a' && c <= 'f') return c - 'a' + 10;
     if (c >= 'A' && c <= 'F') return c - 'A' + 10;
     return -1;
+}
+
+bool allDigits(const std::string& s) {
+    if (s.empty()) return false;
+    for (char c : s)
+        if (c < '0' || c > '9') return false;
+    return true;
+}
+
+// One number as sscanf's "%d" reads it at s[*i] (the wizard's field checks use it): blanks skipped,
+// then an optional sign and decimal digits; *i moves past it. false when there are no digits. A value
+// of nine digits or more stays at least 100000000, past every range here.
+bool scanDecimal(const std::string& s, size_t* i, long* out) {
+    size_t p = *i;
+    while (p < s.size() && isspace((unsigned char)s[p])) p++;
+    bool negative = false;
+    if (p < s.size() && (s[p] == '+' || s[p] == '-')) {
+        negative = s[p] == '-';
+        p++;
+    }
+    const size_t start = p;
+    long n = 0;
+    while (p < s.size() && s[p] >= '0' && s[p] <= '9') {
+        if (n < 100000000L) n = n * 10 + (s[p] - '0');
+        p++;
+    }
+    if (p == start) return false;
+    *out = negative ? -n : n;
+    *i = p;
+    return true;
+}
+
+// Four numbers of 0-255 joined by dots, read as the wizard's isIpv4 reads them (sscanf
+// "%d.%d.%d.%d": blanks before each number, a sign and leading zeros taken); blanks around it too.
+bool ipv4Parts(const std::string& text, unsigned v[4]) {
+    const std::string s = trim(text);
+    size_t i = 0;
+    for (int part = 0; part < 4; part++) {
+        if (part > 0) {
+            if (i >= s.size() || s[i] != '.') return false;
+            i++;
+        }
+        long n = -1;
+        if (!scanDecimal(s, &i, &n) || n < 0 || n > 255) return false;
+        v[part] = (unsigned)n;
+    }
+    return i == s.size();
+}
+
+// An IPv4 address written plainly ("192.168.1.10"), or "" when `text` is not one.
+std::string ipv4Text(const std::string& text) {
+    unsigned v[4];
+    if (!ipv4Parts(text, v)) return std::string();
+    char out[16];
+    snprintf(out, sizeof(out), "%u.%u.%u.%u", v[0], v[1], v[2], v[3]);
+    return out;
+}
+
+// A number of `lo` to `hi` (lo >= 0), read as the wizard's sscanf "%d" reads it (blanks, a sign), or -1.
+long numberIn(const std::string& text, long lo, long hi) {
+    const std::string s = trim(text);
+    size_t i = 0;
+    long n = -1;
+    if (!scanDecimal(s, &i, &n) || i != s.size()) return -1;
+    return n >= lo && n <= hi ? n : -1;
+}
+
+// The proxy field without its blanks, a leading "http://" (any case) and trailing '/'.
+std::string proxyBare(const std::string& text) {
+    std::string h = trim(text);
+    if (h.size() >= 7) {
+        std::string scheme = h.substr(0, 7);
+        for (char& c : scheme) c = (char)tolower((unsigned char)c);
+        if (scheme == "http://") h = h.substr(7);
+    }
+    while (!h.empty() && h.back() == '/') h.pop_back();
+    return h;
+}
+
+// The proxy's host as the key keeps it: a host name or IPv4 address (letters, digits, '.', '-', '_'),
+// or an IPv6 address in brackets; a leading "http://" and trailing '/' dropped. "" when not one.
+std::string proxyHostText(const std::string& text) {
+    const std::string h = proxyBare(text);
+    if (h.empty() || h.size() > 253) return std::string();
+    if (h.front() == '[') {
+        if (h.size() < 4 || h.back() != ']') return std::string();
+        for (size_t i = 1; i + 1 < h.size(); i++)
+            if (!isxdigit((unsigned char)h[i]) && h[i] != ':' && h[i] != '.') return std::string();
+        return h;
+    }
+    for (char c : h)
+        if (!isalnum((unsigned char)c) && c != '.' && c != '-' && c != '_') return std::string();
+    return h;
+}
+
+// The proxy as persist.thimsy.net.proxy keeps it ("host" or "host:port") from the wizard's host and
+// port fields. The wizard takes free text for the host, so: a "host:port" typed there with the port
+// field empty is split; a host Linux cannot use gives "" (no proxy for this network) and a port outside
+// 1-65535 is left out (the Http seam's 8080), each logged, and the join goes on (PARITY.md PA-192).
+std::string proxyText(const std::string& hostField, const std::string& portField) {
+    std::string host = proxyHostText(hostField);
+    std::string port = trim(portField);
+    if (host.empty() && port.empty()) {
+        const std::string bare = proxyBare(hostField);
+        const size_t colon = bare.rfind(':');
+        if (colon != std::string::npos && colon > 0) {
+            host = proxyHostText(bare.substr(0, colon));
+            port = bare.substr(colon + 1);
+            if (numberIn(port, 1, 65535) < 0) host.clear();
+        }
+    }
+    if (host.empty()) {
+        // Not the text itself: it may hold a user name and password.
+        ALOGW("Wi-Fi settings: the proxy is not a host name or host:port; this network gets no proxy");
+        return std::string();
+    }
+    if (port.empty()) return host;
+    const long p = numberIn(port, 1, 65535);
+    if (p < 0) {
+        ALOGW("Wi-Fi settings: the proxy port is not 1-65535; the default port");
+        return host;
+    }
+    return host + ":" + std::to_string(p);
 }
 
 }  // namespace
@@ -943,6 +1335,114 @@ int barsOfRssi(int rssi) {
 
 std::unique_ptr<nanoplat::Network> create(Options options) {
     return std::unique_ptr<nanoplat::Network>(new LinuxNetwork(std::move(options)));
+}
+
+int prefixOfNetmask(const std::string& mask) {
+    const std::string m = trim(mask);
+    if (allDigits(m) && m.size() <= 2) {
+        const int n = atoi(m.c_str());
+        return n >= 1 && n <= 32 ? n : -1;
+    }
+    unsigned v[4];
+    if (!ipv4Parts(m, v)) return -1;
+    const uint32_t bits = (v[0] << 24) | (v[1] << 16) | (v[2] << 8) | v[3];
+    const uint32_t host = ~bits;
+    if (bits == 0 || (host & (host + 1)) != 0) return -1;   // the ones must come first, then only zeros
+    int n = 0;
+    for (uint32_t b = bits; b != 0; b <<= 1) n++;
+    return n;
+}
+
+bool settingsText(const nanoseam::wificonfig::IpConfig& ip, std::string* text, std::string* why) {
+    std::string address, gateway, dns1, dns2, proxy, mtu;
+    int prefix = -1;
+    // An optional address: "" stays ""; one Linux cannot read is left out and logged (the wizard's
+    // isIpv4 lets through only what ipv4Text reads, so this is a caller other than the wizard).
+    auto optional = [](const std::string& in, const char* what, std::string* out) {
+        out->clear();
+        if (trim(in).empty()) return;
+        *out = ipv4Text(in);
+        if (out->empty()) ALOGW("Wi-Fi settings: the %s is not an IPv4 address; left out", what);
+    };
+    if (ip.staticIp) {
+        // The one value refused: a static setting needs its address, and the wizard checks it too.
+        address = ipv4Text(ip.address);
+        if (address.empty()) {
+            if (why) *why = "the IP address is not an IPv4 address";
+            return false;
+        }
+        if (trim(ip.subnet).empty()) {
+            // No subnet mask given: a /24 (guess: the common home network; gammaos-net's own default
+            // is not known).
+            prefix = 24;
+        } else {
+            prefix = prefixOfNetmask(ip.subnet);
+            if (prefix < 0) {
+                // The wizard checks the mask's form only (isIpv4): 255.255.255.1 passes it.
+                ALOGW("Wi-Fi settings: the subnet mask is not a netmask; /24");
+                prefix = 24;
+            }
+        }
+        optional(ip.gateway, "default router", &gateway);
+        optional(ip.dns1, "primary DNS server", &dns1);
+        optional(ip.dns2, "secondary DNS server", &dns2);
+    } else if (ip.manualDns && !trim(ip.dns1).empty()) {
+        // As the firmware's command: manual DNS with an automatic address needs the primary server.
+        optional(ip.dns1, "primary DNS server", &dns1);
+        optional(ip.dns2, "secondary DNS server", &dns2);
+    }
+    if (ip.useProxy && !trim(ip.proxyHost).empty()) proxy = proxyText(ip.proxyHost, ip.proxyPort);
+    if (ip.manualMtu && !trim(ip.mtu).empty()) {
+        const long m = numberIn(ip.mtu, 576, 9000);
+        if (m < 0) ALOGW("Wi-Fi settings: the MTU is not 576-9000; automatic");
+        else mtu = std::to_string(m);
+    }
+    std::string t = "# The Internet Connection wizard's settings for this network (NET-WIFI); wpa-action applies them.\n";
+    t += std::string("ip=") + (ip.staticIp ? "static" : "dhcp") + "\n";
+    t += "address=" + address + "\n";
+    t += "prefix=" + (prefix > 0 ? std::to_string(prefix) : std::string()) + "\n";
+    t += "gateway=" + gateway + "\n";
+    t += "dns1=" + dns1 + "\n";
+    t += "dns2=" + dns2 + "\n";
+    t += "proxy=" + proxy + "\n";
+    t += "mtu=" + mtu + "\n";
+    if (text) *text = t;
+    return true;
+}
+
+bool joinWithConfig(const std::string& ssid, int security, const std::string& key,
+                    const nanoseam::wificonfig::IpConfig& ip, Options options) {
+    if (ssid.empty()) return false;
+    std::string text, why;
+    if (!settingsText(ip, &text, &why)) {
+        ALOGW("Wi-Fi settings refused: %s", why.c_str());
+        return false;
+    }
+    LinuxNetwork n(std::move(options));
+    return n.joinWithSettings(ssid, security, key, text);
+}
+
+bool probeInternet(const Options& options) {
+    const Options o = withDefaults(options);
+    return runProbe(o, nullptr);
+}
+
+bool probeAnswerOk(const std::string& head) {
+    const std::vector<std::string> ls = lines(head);
+    if (ls.empty() || ls[0].compare(0, 5, "HTTP/") != 0) return false;
+    const size_t sp = ls[0].find(' ');
+    if (sp == std::string::npos) return false;
+    const int code = atoi(ls[0].c_str() + sp + 1);
+    if (code == 204) return true;
+    if (code != 200) return false;
+    for (size_t i = 1; i < ls.size() && !ls[i].empty(); i++) {
+        const size_t c = ls[i].find(':');
+        if (c == std::string::npos) continue;
+        std::string name = trim(ls[i].substr(0, c));
+        for (char& ch : name) ch = (char)tolower((unsigned char)ch);
+        if (name == "content-length") return trim(ls[i].substr(c + 1)) == "0";
+    }
+    return false;
 }
 
 bool btSetDiscoverable(int seconds, Options options) {

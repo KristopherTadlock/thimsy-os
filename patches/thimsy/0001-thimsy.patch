@@ -80522,7 +80522,7 @@ index 6a4a89c92ff..906f7816ac5 100644
      }
      mTouchWasDown = mTouchDown;
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuSettings.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuSettings.cpp
-index f9a33380b54..6b8e8d86f9c 100644
+index f9a33380b54..7d09083d226 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuSettings.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuSettings.cpp
 @@ -33,6 +33,7 @@
@@ -80533,17 +80533,18 @@ index f9a33380b54..6b8e8d86f9c 100644
  #include <unistd.h>
  #include <utility>
  #include <vector>
-@@ -46,6 +47,9 @@
+@@ -46,6 +47,10 @@
  #include "NanoMenu.h"
  #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
  #include "NanoMenuShaders.h"
 +#include "NanoPlatform.h"
 +#include "NanoSysInfo.h"   // System Information's System Software lines
 +#include "platform/seams/DeviceInfo.h"   // System Information's system lines and storage places
++#include "platform/seams/WifiConfig.h"   // the wizard's static IP, DNS, proxy and MTU (NET-WIFI)
  
  namespace android {
  
-@@ -59,14 +63,25 @@ std::mutex& netHelperMutex() {
+@@ -59,14 +64,25 @@ std::mutex& netHelperMutex() {
      return m;
  }
  
@@ -80569,7 +80570,7 @@ index f9a33380b54..6b8e8d86f9c 100644
      std::string result;
      result.reserve(4096);
      std::string full = cmdline;
-@@ -113,20 +128,19 @@ bool nanoNetBridgeUp() {
+@@ -113,20 +129,19 @@ bool nanoNetBridgeUp() {
  // Send a command to NanoNetBridge (system_server) via sys.gammaos.nano.net_cmd =
  // "<seq>|<verb>|<arg>". The bridge polls the prop, dedups by strictly-increasing seq, and
  // drives the live WifiManager/BluetoothAdapter; results come back through the published
@@ -80596,7 +80597,7 @@ index f9a33380b54..6b8e8d86f9c 100644
  }
  
  // POSIX single-quote wrap with escape for embedded single quotes.
-@@ -143,6 +157,8 @@ std::string shellQuote(const std::string& s) {
+@@ -143,6 +158,8 @@ std::string shellQuote(const std::string& s) {
      return out;
  }
  
@@ -80605,7 +80606,7 @@ index f9a33380b54..6b8e8d86f9c 100644
  int rssiToBars(int rssi) {
      if (rssi >= -55) return 4;
      if (rssi >= -66) return 3;
-@@ -151,157 +167,6 @@ int rssiToBars(int rssi) {
+@@ -151,157 +168,6 @@ int rssiToBars(int rssi) {
      return 0;
  }
  
@@ -80763,7 +80764,7 @@ index f9a33380b54..6b8e8d86f9c 100644
  // Merge saved + scan results, dedup by SSID.
  //
  // `cmd wifi list-networks` emits one line per auth type a saved profile
-@@ -392,123 +257,33 @@ std::vector<NanoMenu::WifiNetEntry> mergeWifiLists(
+@@ -392,123 +258,33 @@ std::vector<NanoMenu::WifiNetEntry> mergeWifiLists(
      return scannedDedup;
  }
  
@@ -80908,7 +80909,7 @@ index f9a33380b54..6b8e8d86f9c 100644
          out.push_back(std::move(d));
      }
      return out;
-@@ -649,13 +424,8 @@ void NanoMenu::refreshWifiList() {
+@@ -649,13 +425,8 @@ void NanoMenu::refreshWifiList() {
          }
      }
  
@@ -80924,7 +80925,7 @@ index f9a33380b54..6b8e8d86f9c 100644
      // Cache the authoritative radio state for the net wizard's WS_APLIST empty-state
      // (which shows "Wi-Fi is off. Press <btn> to turn it on." and enables it on A/X).
      // refreshWifiList runs on the scan worker (it shells out), so this is off the render
-@@ -678,11 +448,10 @@ void NanoMenu::refreshWifiList() {
+@@ -678,11 +449,10 @@ void NanoMenu::refreshWifiList() {
          merged.push_back(std::move(toggle));
      }
      if (radioOn) {
@@ -80940,7 +80941,7 @@ index f9a33380b54..6b8e8d86f9c 100644
          auto body = mergeWifiLists(std::move(saved), std::move(scanned), connSsid);
          for (auto& e : body) merged.push_back(std::move(e));
      }
-@@ -716,7 +485,7 @@ void NanoMenu::wifiScanThreadFunc() {
+@@ -716,7 +486,7 @@ void NanoMenu::wifiScanThreadFunc() {
      refreshWifiList();
      // Kick a fresh scan on the wifi radio and wait briefly for results
      // to land before re-reading the list (from the bridge when it is live).
@@ -80949,7 +80950,7 @@ index f9a33380b54..6b8e8d86f9c 100644
      // 3 second sleep so the radio has time to produce a fresh scan.
      for (int i = 0; i < 30 && mWifiScanInProgress; i++) {
          usleep(100 * 1000);
-@@ -736,8 +505,7 @@ void NanoMenu::wifiScanThreadFunc() {
+@@ -736,8 +506,7 @@ void NanoMenu::wifiScanThreadFunc() {
      // just several tens of seconds in. The list populates live while the user is on the
      // AP list because it reads mWifiEntries, which each pass refreshes.
      for (int pass = 0; pass < 30 && mWifiScanInProgress && wifiRealApCount() == 0; pass++) {
@@ -80959,7 +80960,7 @@ index f9a33380b54..6b8e8d86f9c 100644
          for (int i = 0; i < 30 && mWifiScanInProgress; i++) {
              usleep(100 * 1000);                                     // ~3s dwell per pass
          }
-@@ -779,15 +547,7 @@ void NanoMenu::connectToSavedWifi(int savedNetId) {
+@@ -779,15 +548,7 @@ void NanoMenu::connectToSavedWifi(int savedNetId) {
              std::chrono::steady_clock::now().time_since_epoch()).count() + 35000;
      mDisplayDirty = true;
      std::thread([this, savedNetId]() {
@@ -80976,7 +80977,7 @@ index f9a33380b54..6b8e8d86f9c 100644
          // Stop showing "Connecting..." the moment the helper returns.
          // Without this the HUD ran out the full 35s budget regardless
          // of how fast the real switch landed, so the UI looked frozen
-@@ -805,70 +565,14 @@ void NanoMenu::connectToSavedWifi(int savedNetId) {
+@@ -805,70 +566,14 @@ void NanoMenu::connectToSavedWifi(int savedNetId) {
      }).detach();
  }
  
@@ -81049,7 +81050,78 @@ index f9a33380b54..6b8e8d86f9c 100644
          refreshWifiList();
      }).detach();
      // Watch the outcome so a wrong password produces a clear message + re-prompt
-@@ -923,36 +627,17 @@ void NanoMenu::connectWithWizardSettings() {
+@@ -876,83 +581,52 @@ void NanoMenu::addAndConnectWifi(const std::string& ssid, int security,
+     if (security != 0 && security != 4) wifiConnectWatch(ssid, security);
+ }
+ 
+-// Build a `gammaos-net wifi configure` command from the wizard's collected
+-// advanced settings and run it. gammaos-net (system-signed) applies a static
+-// WifiManager IpConfiguration (IP/gateway/DNS), an HTTP ProxyInfo and the MTU -
+-// the things `cmd wifi connect-network` cannot express. Used by the Internet
+-// Connection wizard's Save step when the user chose any manual setting.
++// Apply the Internet Connection wizard's advanced settings (static IP, DNS, proxy, MTU) and join the
++// network, through the WifiConfig seam (NET-WIFI): the firmware runs the `gammaos-net wifi configure`
++// command this function built before (a WifiManager IpConfiguration, a ProxyInfo and the MTU, the
++// things `cmd wifi connect-network` cannot express); Linux saves them for the SSID and wpa_cli's
++// action script applies them. Used by the wizard's Save step when the user chose any manual setting.
+ void NanoMenu::connectWithWizardSettings() {
+-    const char* secTok = "open";
+-    switch (mPs3WizSecTok) {
+-        case 1: secTok = "wep";  break;
+-        case 2: secTok = "wpa2"; break;
+-        case 3: secTok = "wpa3"; break;
+-        case 4: secTok = "owe";  break;
+-        default: secTok = "open"; break;
+-    }
+-    std::string cmd = "gammaos-net wifi configure "
+-                    + shellQuote(mPs3WizSsid) + " " + secTok;
+-    if (mPs3WizSecTok != 0 && mPs3WizSecTok != 4)
+-        cmd += " " + shellQuote(mPs3WizKey);
+-    if (mPs3WizIpMode == "Manual") {
+-        cmd += " --ip " + shellQuote(mPs3WizIpAddr);
+-        if (!mPs3WizSubnet.empty()) cmd += " --subnet " + shellQuote(mPs3WizSubnet);
+-        if (!mPs3WizRouter.empty()) cmd += " --gw " + shellQuote(mPs3WizRouter);
+-        if (!mPs3WizPdns.empty()) cmd += " --dns1 " + shellQuote(mPs3WizPdns);
+-        if (!mPs3WizSdns.empty()) cmd += " --dns2 " + shellQuote(mPs3WizSdns);
+-    } else if (mPs3WizDnsMode == "Manual" && !mPs3WizPdns.empty()) {
+-        cmd += " --dns1 " + shellQuote(mPs3WizPdns);
+-        if (!mPs3WizSdns.empty()) cmd += " --dns2 " + shellQuote(mPs3WizSdns);
+-        cmd += " --dns-only 1";   // DHCP address, manual DNS (re-pinned from lease)
+-    }
+-    if (mPs3WizProxyMode == "Use" && !mPs3WizProxyAddr.empty()) {
+-        cmd += " --proxy-host " + shellQuote(mPs3WizProxyAddr);
+-        if (!mPs3WizProxyPort.empty()) cmd += " --proxy-port " + shellQuote(mPs3WizProxyPort);
+-    }
+-    if (mPs3WizMtuMode == "Manual" && !mPs3WizMtu.empty())
+-        cmd += " --mtu " + shellQuote(mPs3WizMtu);
++    nanoseam::wificonfig::IpConfig ip;
++    ip.staticIp = mPs3WizIpMode == "Manual";
++    ip.address = mPs3WizIpAddr;
++    ip.subnet = mPs3WizSubnet;
++    ip.gateway = mPs3WizRouter;
++    ip.manualDns = mPs3WizDnsMode == "Manual";
++    ip.dns1 = mPs3WizPdns;
++    ip.dns2 = mPs3WizSdns;
++    ip.useProxy = mPs3WizProxyMode == "Use";
++    ip.proxyHost = mPs3WizProxyAddr;
++    ip.proxyPort = mPs3WizProxyPort;
++    ip.manualMtu = mPs3WizMtuMode == "Manual";
++    ip.mtu = mPs3WizMtu;
++    const std::string ssid = mPs3WizSsid;
++    const std::string key = mPs3WizKey;
++    const int security = mPs3WizSecTok;
+     mWifiStatusMsg = trDyn("Applying settings...");
+     mWifiStatusMsgUntilMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+             std::chrono::steady_clock::now().time_since_epoch()).count() + 20000;
+     mDisplayDirty = true;
+-    std::thread([this, cmd]() {
+-        (void)runCmd(cmd, 30);   // gammaos-net wifi configure: static-IP apply + associate + DHCP
++    std::thread([this, ssid, security, key, ip]() {
++        // static-IP apply + associate + DHCP (the firmware's command has its 30 s limit)
++        (void)nanoseam::wificonfig::joinWifiWithConfig(ssid, security, key, ip);
+         startWifiScanAsync();
+     }).detach();
+ }
  
  void NanoMenu::forgetWifiNetwork(int savedNetId) {
      if (savedNetId < 0) { startWifiScanAsync(); return; }
@@ -81089,7 +81161,7 @@ index f9a33380b54..6b8e8d86f9c 100644
      { std::lock_guard<std::mutex> lk(mNetStateMutex); mWifiRadioOn = on; }
      mWifiStatusMsg = trDyn(on ? "Enabling Wi-Fi..." : "Disabling Wi-Fi...");
      mWifiStatusMsgUntilMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-@@ -1021,7 +706,9 @@ void NanoMenu::handleWifiScreenSelect() {
+@@ -1021,7 +695,9 @@ void NanoMenu::handleWifiScreenSelect() {
      // Secure unsaved net: prompt for password.
      mWifiPendingSsid = e.ssid;
      mWifiPendingSecurity = e.security;
@@ -81100,7 +81172,7 @@ index f9a33380b54..6b8e8d86f9c 100644
      openOskForPassword(prompt,
          [this](const std::string& pw) {
              if (pw.empty()) {
-@@ -1068,29 +755,6 @@ void NanoMenu::handleWifiScreenY() {
+@@ -1068,29 +744,6 @@ void NanoMenu::handleWifiScreenY() {
  // Wi-Fi manage dialog (saved-network Connect / Change Password / Forget)
  // ---------------------------------------------------------------------------
  
@@ -81130,7 +81202,7 @@ index f9a33380b54..6b8e8d86f9c 100644
  void NanoMenu::wifiConnectWatch(const std::string& ssid, int security) {
      // Only secure networks can fail on a wrong password.
      if (security == 0 || security == 4) return;
-@@ -1100,10 +764,9 @@ void NanoMenu::wifiConnectWatch(const std::string& ssid, int security) {
+@@ -1100,10 +753,9 @@ void NanoMenu::wifiConnectWatch(const std::string& ssid, int security) {
          // `dumpsys wifi` exposes the per-network disable reason.
          for (int i = 0; i < 32; i++) {
              usleep(500 * 1000);
@@ -81144,7 +81216,7 @@ index f9a33380b54..6b8e8d86f9c 100644
                  int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
                          std::chrono::steady_clock::now().time_since_epoch()).count();
                  mWifiStatusMsg = std::string(trDyn("Wrong password")) + ": " + ssid;
-@@ -1183,7 +846,9 @@ void NanoMenu::wifiManageActivate() {
+@@ -1183,7 +835,9 @@ void NanoMenu::wifiManageActivate() {
      case WMA_CHANGE_PW: {
          mWifiPendingSsid     = ssid;
          mWifiPendingSecurity = security;
@@ -81155,7 +81227,7 @@ index f9a33380b54..6b8e8d86f9c 100644
          openOskForPassword(prompt, [this](const std::string& pw) {
              if (pw.empty()) {
                  int64_t t = std::chrono::duration_cast<std::chrono::milliseconds>(
-@@ -1212,91 +877,16 @@ void NanoMenu::wifiManageActivate() {
+@@ -1212,91 +866,16 @@ void NanoMenu::wifiManageActivate() {
      mDisplayDirty = true;
  }
  
@@ -81255,7 +81327,7 @@ index f9a33380b54..6b8e8d86f9c 100644
  }
  
  // Themed overlay drawn on top of renderWifiScreen when the manage dialog is up.
-@@ -1313,6 +903,15 @@ void NanoMenu::renderWifiManage() {
+@@ -1313,6 +892,15 @@ void NanoMenu::renderWifiManage() {
          return "";
      };
      const int n = (int)mWifiManageActions.size();
@@ -81271,7 +81343,7 @@ index f9a33380b54..6b8e8d86f9c 100644
  
      if (mNdsTheme) {
          // DSi glossy card, DS-256x192 mapped (mirrors renderNdsNetWizardBody chrome).
-@@ -1343,10 +942,12 @@ void NanoMenu::renderWifiManage() {
+@@ -1343,10 +931,12 @@ void NanoMenu::renderWifiManage() {
          // glossy option list, vertically centered in the 56..164 band
          const float LB_X = 34.0f, LB_W = 186.0f, LB_H = 24.0f, pitch = 40.0f;
          float top0 = roundf(0.5f * (56.0f + 164.0f) - (float)(n - 1) * pitch * 0.5f - 12.0f);
@@ -81284,7 +81356,7 @@ index f9a33380b54..6b8e8d86f9c 100644
              float ic = sel ? 1.0f : 0.157f, fs = fsFor(16.0f);
              std::string lbl = label(mWifiManageActions[i]);
              float tw = measureText(lbl.c_str(), fs), maxW = S(LB_W - 16.0f);
-@@ -1358,6 +959,10 @@ void NanoMenu::renderWifiManage() {
+@@ -1358,6 +948,10 @@ void NanoMenu::renderWifiManage() {
          drawText(trDyn("Back"), X(8.0f), Y(173.0f), fsFor(12.0f), 0.90f, 0.90f, 0.90f, 1.0f);
          { std::string ok = trDyn("OK"); float fs = fsFor(12.0f), tw = measureText(ok.c_str(), fs);
            drawText(ok.c_str(), X(248.0f) - tw, Y(173.0f), fs, 0.90f, 0.90f, 0.90f, 1.0f); }
@@ -81295,7 +81367,7 @@ index f9a33380b54..6b8e8d86f9c 100644
          mTextOutlineMode = ndsPrevOutline; mNdsFontPref = ndsPrevFont;
      } else {
          // XMB dark PS3 panel, centered over the dimmed Wi-Fi list.
-@@ -1367,6 +972,11 @@ void NanoMenu::renderWifiManage() {
+@@ -1367,6 +961,11 @@ void NanoMenu::renderWifiManage() {
          float pX = ((float)mWidth - pw) * 0.5f, pY = ((float)mHeight - ph) * 0.5f;
          drawQuad(0, 0, mWidth, mHeight, 0.0f, 0.0f, 0.0f, 0.45f);
          drawRoundedRect(pX, pY, pw, ph, 14.0f * sf, 0.06f, 0.08f, 0.12f, 0.97f);
@@ -81307,7 +81379,7 @@ index f9a33380b54..6b8e8d86f9c 100644
          drawRoundedRect(pX, pY, pw, 3.0f * sf, 1.5f * sf, 0.40f, 0.60f, 0.90f, 0.55f);   // top accent
          // title = SSID
          { float ts = 2.0f * sf; std::string s = mWifiManageSsid;
-@@ -1385,10 +995,12 @@ void NanoMenu::renderWifiManage() {
+@@ -1385,10 +984,12 @@ void NanoMenu::renderWifiManage() {
              float ts = 1.7f * sf, ty = ry + rowH * 0.5f - FONT_CHAR_H * ts * 0.5f;
              float c = sel ? 1.0f : 0.85f;
              drawText(lbl.c_str(), pX + 34.0f * sf, ty, ts, c, c, c, 1.0f);
@@ -81320,7 +81392,7 @@ index f9a33380b54..6b8e8d86f9c 100644
      }
  }
  
-@@ -1396,71 +1008,6 @@ void NanoMenu::renderWifiManage() {
+@@ -1396,71 +997,6 @@ void NanoMenu::renderWifiManage() {
  // Network Settings dialogs backed by the live system state
  // ---------------------------------------------------------------------------
  
@@ -81392,7 +81464,7 @@ index f9a33380b54..6b8e8d86f9c 100644
  std::string NanoMenu::buildNetStatusBody() {
      std::string ssid; bool connected = false;
      {
-@@ -1468,18 +1015,7 @@ std::string NanoMenu::buildNetStatusBody() {
+@@ -1468,18 +1004,7 @@ std::string NanoMenu::buildNetStatusBody() {
          ssid = mWifiSsid;
          connected = (mWifiLevel == kWifiLevel_Connected);
      }
@@ -81412,7 +81484,7 @@ index f9a33380b54..6b8e8d86f9c 100644
      auto orDash = [](const std::string& s) { return s.empty() ? std::string("-") : s; };
      std::string body;
      body += std::string(trDyn("Connection Method")) + "  " + trDyn("Wireless (Wi-Fi)") + "\n";
-@@ -1494,7 +1030,10 @@ std::string NanoMenu::buildNetStatusBody() {
+@@ -1494,7 +1019,10 @@ std::string NanoMenu::buildNetStatusBody() {
  }
  
  // System Settings -> System Information: the real device facts (build/version,
@@ -81424,7 +81496,7 @@ index f9a33380b54..6b8e8d86f9c 100644
  std::string NanoMenu::buildSysInfoBody() {
      char buf[PROPERTY_VALUE_MAX];
      auto prop = [&](const char* key, const char* def) -> std::string {
-@@ -1505,49 +1044,47 @@ std::string NanoMenu::buildSysInfoBody() {
+@@ -1505,49 +1033,47 @@ std::string NanoMenu::buildSysInfoBody() {
  
      std::string model = prop("ro.product.model", "");
      if (model.empty()) model = prop("ro.product.vendor.model", "");
@@ -81513,7 +81585,7 @@ index f9a33380b54..6b8e8d86f9c 100644
      return body;
  }
  
-@@ -1575,31 +1112,16 @@ void NanoMenu::startNetTest() {
+@@ -1575,31 +1101,16 @@ void NanoMenu::startNetTest() {
          // Sleep in 100ms chunks so stopNetTest() stays responsive.
          auto nap = [&](int ms) { for (int k = 0; k < ms / 100 && alive(); k++)
              std::this_thread::sleep_for(std::chrono::milliseconds(100)); };
@@ -81549,7 +81621,7 @@ index f9a33380b54..6b8e8d86f9c 100644
              if (!ip.empty() || validated) break;
              nap(500);
          }
-@@ -1611,8 +1133,7 @@ void NanoMenu::startNetTest() {
+@@ -1611,8 +1122,7 @@ void NanoMenu::startNetTest() {
          bool inet = validated;
          for (int t = 0; t < 16 && haveIp && alive() && !inet; t++) {
              nap(700);
@@ -81559,7 +81631,7 @@ index f9a33380b54..6b8e8d86f9c 100644
          }
          if (!alive()) return;
          // 3. Name resolution - Android's validation probe resolves a hostname over
-@@ -1755,28 +1276,9 @@ void NanoMenu::refreshBtList() {
+@@ -1755,28 +1265,9 @@ void NanoMenu::refreshBtList() {
          }
      }
  
@@ -81591,7 +81663,7 @@ index f9a33380b54..6b8e8d86f9c 100644
      // If an active discovery landed non-bonded devices, preserve those
      // between refreshes so the list doesn't flash back to "bonded only"
      // while the user is still deciding which result to pair with.
-@@ -1827,8 +1329,7 @@ void NanoMenu::discoverBtDevices() {
+@@ -1827,8 +1318,7 @@ void NanoMenu::discoverBtDevices() {
      // `gammaos-net bt scan` blocks until discovery finishes or the
      // timeout elapses (~8 s by default). Must NOT run on the UI thread;
      // callers go through startBtDiscoveryAsync() which spawns a thread.
@@ -81601,7 +81673,7 @@ index f9a33380b54..6b8e8d86f9c 100644
      // Merge into the live list: update existing entries in place so
      // their connected state isn't clobbered, and append new ones.
      std::lock_guard<std::mutex> lk(mBtListMutex);
-@@ -1914,9 +1415,7 @@ void NanoMenu::startBtDiscoveryAsync() {
+@@ -1914,9 +1404,7 @@ void NanoMenu::startBtDiscoveryAsync() {
  }
  
  void NanoMenu::toggleBtRadio(bool on) {
@@ -81612,7 +81684,7 @@ index f9a33380b54..6b8e8d86f9c 100644
      mBtStatusMsg = trDyn(on ? "Enabling Bluetooth..." : "Disabling Bluetooth...");
      mBtStatusMsgUntilMs = std::chrono::duration_cast<std::chrono::milliseconds>(
              std::chrono::steady_clock::now().time_since_epoch()).count() + 2000;
-@@ -1951,11 +1450,7 @@ void NanoMenu::pairBtDevice(const std::string& mac) {
+@@ -1951,11 +1439,7 @@ void NanoMenu::pairBtDevice(const std::string& mac) {
                  for (auto& d : mBtEntries) if (d.address == macCopy && d.bonded) { ok = true; break; }
              }
          } else {
@@ -81625,7 +81697,7 @@ index f9a33380b54..6b8e8d86f9c 100644
          }
          mBtStatusMsg = trDyn(ok ? "Paired" : "Pair failed");
          mBtStatusMsgUntilMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-@@ -1970,11 +1465,7 @@ void NanoMenu::unpairBtDevice(const std::string& mac) {
+@@ -1970,11 +1454,7 @@ void NanoMenu::unpairBtDevice(const std::string& mac) {
      if (nanoNetBridgeCmd("bt_unpair", mac)) {
          ok = true;   // fire-and-forget; the bond-state broadcast repopulates the list
      } else {
@@ -81638,7 +81710,7 @@ index f9a33380b54..6b8e8d86f9c 100644
      }
      mBtStatusMsg = trDyn(ok ? "Removed" : "Unpair failed");
      mBtStatusMsgUntilMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-@@ -1983,25 +1474,7 @@ void NanoMenu::unpairBtDevice(const std::string& mac) {
+@@ -1983,25 +1463,7 @@ void NanoMenu::unpairBtDevice(const std::string& mac) {
  }
  
  void NanoMenu::connectBtDevice(const std::string& mac) {
@@ -81665,7 +81737,7 @@ index f9a33380b54..6b8e8d86f9c 100644
      (void)mac;
      mBtStatusMsg = trDyn("Reconnecting...");
      mBtStatusMsgUntilMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-@@ -2024,12 +1497,11 @@ void NanoMenu::btWizRefreshBondedAsync() {
+@@ -2024,12 +1486,11 @@ void NanoMenu::btWizRefreshBondedAsync() {
          // toggle and hide the rest when off. Read dumpsys (not `settings global
          // bluetooth_on`, which is stale, and NOT gammaos-net, which auto-enables
          // the radio - that would re-enable BT every refresh while it is off).
@@ -81681,7 +81753,7 @@ index f9a33380b54..6b8e8d86f9c 100644
          mDisplayDirty = true;
      }).detach();
  }
-@@ -2044,18 +1516,12 @@ void NanoMenu::btWizToggleRadioAsync(bool on) {
+@@ -2044,18 +1505,12 @@ void NanoMenu::btWizToggleRadioAsync(bool on) {
      if (!on) { std::lock_guard<std::mutex> lk(mBtWizMutex); mBtWizBonded.clear(); }
      mDisplayDirty = true;
      std::thread([this, on]() {
@@ -81704,7 +81776,7 @@ index f9a33380b54..6b8e8d86f9c 100644
          mBtWizToggling = false;
          mDisplayDirty = true;
      }).detach();
-@@ -2118,9 +1584,7 @@ void NanoMenu::btWizScanAsync() {
+@@ -2118,9 +1573,7 @@ void NanoMenu::btWizScanAsync() {
              }
              (void)nanoNetBridgeCmd("bt_scan_stop", "");
          } else {
@@ -81715,7 +81787,7 @@ index f9a33380b54..6b8e8d86f9c 100644
              mergeInto(devs);
          }
          mBtWizBusy = false;
-@@ -2129,43 +1593,51 @@ void NanoMenu::btWizScanAsync() {
+@@ -2129,43 +1582,51 @@ void NanoMenu::btWizScanAsync() {
  }
  
  void NanoMenu::btWizPairAsync(const std::string& addr, const std::string& pin) {
@@ -81786,7 +81858,7 @@ index f9a33380b54..6b8e8d86f9c 100644
              bool bonded = false;
              for (auto& d : devs) if (d.address == a) { bonded = true; break; }
              { std::lock_guard<std::mutex> lk(mBtWizMutex); mBtWizBonded.swap(devs); }
-@@ -2180,11 +1652,9 @@ void NanoMenu::btWizConnectAsync(const std::string& addr) {
+@@ -2180,11 +1641,9 @@ void NanoMenu::btWizConnectAsync(const std::string& addr) {
      mBtWizBusy = true; mBtWizOpOk = false;
      std::string a = addr;
      std::thread([this, a]() {
@@ -81800,7 +81872,7 @@ index f9a33380b54..6b8e8d86f9c 100644
          { std::lock_guard<std::mutex> lk(mBtWizMutex); mBtWizBonded.swap(devs); }
          mBtWizBusy = false;
          mDisplayDirty = true;
-@@ -2195,11 +1665,9 @@ void NanoMenu::btWizDisconnectAsync(const std::string& addr) {
+@@ -2195,11 +1654,9 @@ void NanoMenu::btWizDisconnectAsync(const std::string& addr) {
      mBtWizBusy = true; mBtWizOpOk = false;
      std::string a = addr;
      std::thread([this, a]() {
@@ -81814,7 +81886,7 @@ index f9a33380b54..6b8e8d86f9c 100644
          { std::lock_guard<std::mutex> lk(mBtWizMutex); mBtWizBonded.swap(devs); }
          mBtWizBusy = false;
          mDisplayDirty = true;
-@@ -2210,10 +1678,8 @@ void NanoMenu::btWizUnpairAsync(const std::string& addr) {
+@@ -2210,10 +1667,8 @@ void NanoMenu::btWizUnpairAsync(const std::string& addr) {
      mBtWizBusy = true; mBtWizOpOk = false;
      std::string a = addr;
      std::thread([this, a]() {
@@ -81827,7 +81899,7 @@ index f9a33380b54..6b8e8d86f9c 100644
          { std::lock_guard<std::mutex> lk(mBtWizMutex); mBtWizBonded.swap(devs); }
          mBtWizBusy = false;
          mDisplayDirty = true;
-@@ -2274,7 +1740,7 @@ void NanoMenu::handleBtScreenSelect() {
+@@ -2274,7 +1729,7 @@ void NanoMenu::handleBtScreenSelect() {
          d = mBtEntries[mBtEntrySelected];
      }
      if (d.address == "__TOGGLE__") {
@@ -81836,7 +81908,7 @@ index f9a33380b54..6b8e8d86f9c 100644
          toggleBtRadio(turningOn);
          return;
      }
-@@ -2385,6 +1851,14 @@ void NanoMenu::renderWifiScreen() {
+@@ -2385,6 +1840,14 @@ void NanoMenu::renderWifiScreen() {
      int visibleRows = (int)((mHeight - listTop - 60.0f * sf) / rowH);
      if (visibleRows < 4) visibleRows = 4;
  
@@ -81851,7 +81923,7 @@ index f9a33380b54..6b8e8d86f9c 100644
      if (entries.empty()) {
          drawText(themeButtonText(trDyn("No Wi-Fi networks. Press Triangle to rescan.")).c_str(),
                   pad, listTop, rowScale, 0.6f, 0.6f, 0.65f, 0.85f);
-@@ -2403,6 +1877,13 @@ void NanoMenu::renderWifiScreen() {
+@@ -2403,6 +1866,13 @@ void NanoMenu::renderWifiScreen() {
              float y = listTop + (i - mWifiScrollTop) * rowH;
              bool sel = (i == mWifiEntrySelected);
              bool isToggle = (e.bssid == "__TOGGLE__");
@@ -81865,7 +81937,7 @@ index f9a33380b54..6b8e8d86f9c 100644
  
              if (sel) {
                  drawQuad(pad - 6.0f * sf, y - 4.0f * sf,
-@@ -2419,7 +1900,8 @@ void NanoMenu::renderWifiScreen() {
+@@ -2419,7 +1889,8 @@ void NanoMenu::renderWifiScreen() {
                           sel ? 1.0f : 0.90f,
                           sel ? 1.0f : 0.90f,
                           sel ? 1.0f : 0.92f, 1.0f);
@@ -81875,7 +81947,7 @@ index f9a33380b54..6b8e8d86f9c 100644
                  float pScale = rowScale * 0.9f;
                  float pw = measureText(pill, pScale);
                  drawText(pill, mWidth - pw - pad, y + rowH * 0.18f,
-@@ -2485,6 +1967,11 @@ void NanoMenu::renderWifiScreen() {
+@@ -2485,6 +1956,11 @@ void NanoMenu::renderWifiScreen() {
          drawText(footer.c_str(), (mWidth - fw) / 2.0f,
                   mHeight - FONT_CHAR_H * footScale - 12.0f * sf,
                   footScale, 0.60f, 0.60f, 0.65f, 0.90f);
@@ -81887,7 +81959,7 @@ index f9a33380b54..6b8e8d86f9c 100644
      }
  
      // Manage dialog (Connect / Change Password / Forget) for a saved network,
-@@ -2562,14 +2049,15 @@ void NanoMenu::renderBtScreen() {
+@@ -2562,14 +2038,15 @@ void NanoMenu::renderBtScreen() {
                           rowH, 0.15f, 0.35f, 0.70f, 0.65f);
              }
              if (isToggle) {
@@ -129227,6 +129299,83 @@ index 00000000000..b912f0d818f
 +
 +}  // namespace firmware
 +}  // namespace nanoplat
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/WifiConfig.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/WifiConfig.cpp
+new file mode 100644
+index 00000000000..43578507592
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/WifiConfig.cpp
+@@ -0,0 +1,71 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The firmware's WifiConfig (platform/seams/WifiConfig.h): the gammaos-net wifi configure command
++// NanoMenuSettings.cpp's connectWithWizardSettings built from the wizard's settings, word for word,
++// run through that file's runCmd (its lock and the 30 s limit) and quoted by its shellQuote.
++
++#include <string>
++
++#include "platform/seams/WifiConfig.h"
++
++namespace android {
++
++std::string runCmd(const std::string& cmdline, int timeoutSecs);   // NanoMenuSettings.cpp
++std::string shellQuote(const std::string& s);                       // NanoMenuSettings.cpp
++
++}  // namespace android
++
++namespace nanoseam {
++namespace wificonfig {
++
++bool joinWifiWithConfig(const std::string& ssid, int security, const std::string& key, const IpConfig& ip) {
++    using android::shellQuote;
++    const char* secTok = "open";
++    switch (security) {
++        case 1: secTok = "wep";  break;
++        case 2: secTok = "wpa2"; break;
++        case 3: secTok = "wpa3"; break;
++        case 4: secTok = "owe";  break;
++        default: secTok = "open"; break;
++    }
++    std::string cmd = "gammaos-net wifi configure "
++                    + shellQuote(ssid) + " " + secTok;
++    if (security != 0 && security != 4)
++        cmd += " " + shellQuote(key);
++    if (ip.staticIp) {
++        cmd += " --ip " + shellQuote(ip.address);
++        if (!ip.subnet.empty()) cmd += " --subnet " + shellQuote(ip.subnet);
++        if (!ip.gateway.empty()) cmd += " --gw " + shellQuote(ip.gateway);
++        if (!ip.dns1.empty()) cmd += " --dns1 " + shellQuote(ip.dns1);
++        if (!ip.dns2.empty()) cmd += " --dns2 " + shellQuote(ip.dns2);
++    } else if (ip.manualDns && !ip.dns1.empty()) {
++        cmd += " --dns1 " + shellQuote(ip.dns1);
++        if (!ip.dns2.empty()) cmd += " --dns2 " + shellQuote(ip.dns2);
++        cmd += " --dns-only 1";   // DHCP address, manual DNS (re-pinned from lease)
++    }
++    if (ip.useProxy && !ip.proxyHost.empty()) {
++        cmd += " --proxy-host " + shellQuote(ip.proxyHost);
++        if (!ip.proxyPort.empty()) cmd += " --proxy-port " + shellQuote(ip.proxyPort);
++    }
++    if (ip.manualMtu && !ip.mtu.empty())
++        cmd += " --mtu " + shellQuote(ip.mtu);
++    (void)android::runCmd(cmd, 30);   // gammaos-net wifi configure: static-IP apply + associate + DHCP
++    return true;
++}
++
++}  // namespace wificonfig
++}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/BtPairing.h b/frameworks/base/cmds/gammaos-nano/platform/seams/BtPairing.h
 new file mode 100644
 index 00000000000..745a199be6e
@@ -130856,6 +131005,90 @@ index 00000000000..ee5aeb5c96d
 +// thread, on change only). False when the hold could not be taken.
 +bool updateHoldAwake(bool hold);
 +
++}  // namespace nanoseam
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/WifiConfig.h b/frameworks/base/cmds/gammaos-nano/platform/seams/WifiConfig.h
+new file mode 100644
+index 00000000000..e9136cd1152
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/seams/WifiConfig.h
+@@ -0,0 +1,78 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// WifiConfig: joining a Wi-Fi network with the Internet Connection wizard's advanced settings
++// (NET-WIFI; docs/linux/IMPLEMENTATION.md B.14): a static IPv4 address, manual DNS servers, an HTTP
++// proxy and the MTU. The wizard's plain join (all settings automatic) stays nanoplat::Network's
++// joinWifi.
++//
++//   firmware  gammaos-net wifi configure, built from the settings exactly as NanoMenuSettings.cpp's
++//             connectWithWizardSettings built it before the seam, run through runCmd with its 30 s
++//             limit. gammaos-net (system-signed) applies a WifiManager IpConfiguration (address,
++//             gateway, DNS), a ProxyInfo and the MTU, then associates.
++//   linux     the settings are saved for the SSID in /storage/.config/thimsy/net/<hex of the SSID>.conf
++//             and the network's wpa_supplicant id_str is that hex, then the network is joined as
++//             joinWifi joins it (force). wpa_cli's action script (/usr/share/thimsy/net/wpa-action,
++//             started by D30net) applies the file at each connection: the static address, default
++//             route and resolv.conf, or udhcpc with the manual DNS kept; the MTU; the proxy into
++//             persist.thimsy.net.proxy. When the network is connected afterwards, Nano runs the
++//             action script once more ("APPLY"), for a network that was already connected.
++//   host      recorded (an {"ev":"wificonfig",...} event), nothing joined.
++//
++// Blocks for up to about 30 s on the firmware (its command's limit), and on Linux for the join's waits
++// (about 25 s at most) and then the action script (a few seconds; 30 s at most): call it from a
++// worker thread, never the render or input thread. Nothing here runs per frame.
++#pragma once
++
++#include <string>
++
++namespace nanoseam {
++namespace wificonfig {
++
++// The wizard's advanced settings, as its fields hold them (NanoMenuPS3Menu.cpp checks each field:
++// dotted IPv4 addresses, a port of 1-65535, an MTU of 576-9000).
++struct IpConfig {
++    // "IP Address Setting: Manual". address is required then; subnet (a dotted netmask), gateway,
++    // dns1 and dns2 are optional ("" not given).
++    bool staticIp = false;
++    std::string address;
++    std::string subnet;
++    std::string gateway;
++    // "DNS Setting: Manual" with an automatic address: the DHCP address with dns1 (and dns2) as the
++    // name servers. With staticIp, dns1 and dns2 are taken whatever this says.
++    bool manualDns = false;
++    std::string dns1;
++    std::string dns2;
++    // "Proxy Server: Use": an HTTP proxy for this network. proxyPort "" leaves the port to the
++    // platform (gammaos-net's default on Android; 8080 on Linux, CU-HTTP-SEAM-4).
++    bool useProxy = false;
++    std::string proxyHost;
++    std::string proxyPort;
++    // "MTU: Manual": the link's MTU, in bytes as text ("" or manualMtu false: automatic).
++    bool manualMtu = false;
++    std::string mtu;
++};
++
++// Saves the network `ssid` with `security` (nanoplat::WifiNetEntry's: 0 open, 1 WEP, 2 WPA/WPA2
++// personal, 3 WPA3 personal, 4 OWE) and `key` (ignored for open and OWE) and the settings `ip`, and
++// connects to it. false when the settings were refused before anything was changed (Linux: only a
++// static address that is not an IPv4 address, which the wizard refuses too; any other value Linux
++// cannot use is left out of that network's settings and logged, PARITY.md PA-192) or nothing could be
++// asked (no wpa_supplicant); the firmware always answers true, as its command's outcome is not read.
++bool joinWifiWithConfig(const std::string& ssid, int security, const std::string& key, const IpConfig& ip);
++
++}  // namespace wificonfig
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/powerwatch/nano_powerwatch.cpp b/frameworks/base/cmds/gammaos-nano/powerwatch/nano_powerwatch.cpp
 new file mode 100644
