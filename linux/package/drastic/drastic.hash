@@ -1,0 +1,5 @@
+# From ROCKNIX's projects/ROCKNIX/packages/emulators/standalone/drastic-sa/package.mk
+# (PKG_SHA256 of the same URL), read 2026-12-08, not downloaded here: checked at the
+# first download (G10). The file at that URL is a moving branch's: if ROCKNIX
+# replaces it, this line and DRASTIC_VERSION change together.
+sha256  b7bbeb7493bcc355619880c0929cf2709e264f0785ab709a9c305e73b1199b30  drastic.tar.gz

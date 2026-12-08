@@ -203,6 +203,7 @@
     "nano:NanoMenu.h",
     "nano:NanoMenuStrings.h",
     "nano:NanoSdMove.h",
+    "nano:platform/seams/EmulatorPaths.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
    ]
@@ -411,6 +412,12 @@
   "NanoDvbSub.cpp": {
    "includes": [
     "nano:NanoDvbSub.h"
+   ]
+  },
+  "NanoEmuDefs.cpp": {
+   "includes": [
+    "nano:NanoEmuDefs.h",
+    "nano:NanoJson.h"
    ]
   },
   "NanoEmuSync.cpp": {
@@ -1052,7 +1059,8 @@
   },
   "NanoMenuPS3Data.h": {
    "includes": [
-    "nano:NanoMenu.h"
+    "nano:NanoMenu.h",
+    "nano:platform/seams/EmulatorPaths.h"
    ]
   },
   "NanoMenuPS3EmuCatalog.cpp": {
@@ -1073,9 +1081,9 @@
     "nano:NanoMenu.h",
     "nano:NanoMenuPS3.h",
     "nano:NanoRaConfig.h",
-    "nano:NanoScummvmList.h",
     "nano:NanoSdMove.h",
     "nano:NanoSystemsHeal.h",
+    "nano:platform/seams/EmulatorPaths.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/Log.h"
    ]
@@ -1474,6 +1482,7 @@
     "nano:NanoPlatform.h",
     "nano:NanoScummvmList.h",
     "nano:NanoSystemsHeal.h",
+    "nano:platform/seams/EmulatorPaths.h",
     "shim:compat/include/android-base/properties.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/Log.h",
@@ -2022,6 +2031,14 @@
     "nano:NanoPlatform.h"
    ]
   },
+  "platform/firmware/EmulatorPaths.cpp": {
+   "includes": [
+    "nano:NanoBiosWorker.h",
+    "nano:NanoScummvmList.h",
+    "nano:platform/seams/EmulatorPaths.h",
+    "shim:compat/include/cutils/properties.h"
+   ]
+  },
   "platform/firmware/Emulators.cpp": {
    "includes": [
     "nano:NanoPlatform.h",
@@ -2219,6 +2236,14 @@
     "nano:platform/host/HostControl.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
+   ]
+  },
+  "platform/host/EmulatorPaths.cpp": {
+   "includes": [
+    "nano:NanoBiosWorker.h",
+    "nano:NanoScummvmList.h",
+    "nano:platform/seams/EmulatorPaths.h",
+    "shim:compat/include/cutils/properties.h"
    ]
   },
   "platform/host/FakeActions.cpp": {
@@ -2540,15 +2565,30 @@
     "optional:controlkeys.d/setup.inc"
    ]
   },
-  "platform/linux/Emulators.cpp": {
+  "platform/linux/EmulatorPaths.cpp": {
    "includes": [
+    "nano:NanoBiosWorker.h",
+    "nano:NanoEmuDefs.h",
     "nano:NanoPlatform.h",
     "nano:platform/linux/Emulators.h",
-    "nano:platform/linux/Launcher.h"
+    "nano:platform/seams/EmulatorPaths.h",
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/log/log.h"
+   ]
+  },
+  "platform/linux/Emulators.cpp": {
+   "includes": [
+    "nano:NanoEmuDefs.h",
+    "nano:NanoPlatform.h",
+    "nano:platform/linux/Emulators.h",
+    "nano:platform/linux/Launcher.h",
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/log/log.h"
    ]
   },
   "platform/linux/Emulators.h": {
    "includes": [
+    "nano:NanoEmuDefs.h",
     "nano:NanoPlatform.h",
     "nano:platform/linux/Launcher.h"
    ]
@@ -2955,6 +2995,8 @@
    "includes": [
     "missing:Emulators.h",
     "missing:compat_test_util.h",
+    "nano:NanoBiosWorker.h",
+    "nano:NanoEmuDefs.h",
     "nano:NanoPlatform.h"
    ]
   },
@@ -4113,6 +4155,14 @@
     "nano:NanoDisplayTarget.h"
    ]
   },
+  "test/unit/NanoEmuDefs_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoDiscs.h",
+    "nano:NanoEmuDefs.h",
+    "nano:test/unit/nano_test_fs.h"
+   ]
+  },
   "test/unit/NanoEmuSync_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -4987,6 +5037,13 @@
   "NanoDvbSub.cpp": {
    "modules": [
     "gammaos-nano"
+   ],
+   "needs": {}
+  },
+  "NanoEmuDefs.cpp": {
+   "modules": [
+    "gammaos-nano",
+    "gammaos_nano_unit_tests"
    ],
    "needs": {}
   },
@@ -6858,6 +6915,12 @@
     ]
    }
   },
+  "platform/firmware/EmulatorPaths.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {}
+  },
   "platform/firmware/Emulators.cpp": {
    "modules": [
     "gammaos-nano"
@@ -7399,6 +7462,12 @@
    ],
    "needs": {}
   },
+  "test/unit/NanoEmuDefs_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoEmuSync_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
@@ -7829,6 +7898,7 @@
    "NanoJson.cpp": "",
    "NanoLaunch.cpp": "",
    "NanoDiscs.cpp": "",
+   "NanoEmuDefs.cpp": "",
    "NanoSystemsHeal.cpp": "",
    "NanoHotkeys.cpp": "",
    "NanoHotkeysRun.cpp": "",
@@ -7854,6 +7924,7 @@
    "platform/firmware/Capabilities.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Clock.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Display.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/EmulatorPaths.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Emulators.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/ExternalPads.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/FactoryReset.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",

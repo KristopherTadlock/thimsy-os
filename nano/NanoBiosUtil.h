@@ -63,6 +63,11 @@ bool admit(uint64_t* admitted, uint64_t n, uint64_t spare, uint64_t avail);
 enum { OWN_NONE = 0, OWN_APPEXT, OWN_APPDATA, OWN_SHARED, OWN_SYSTEM, OWN_REFUSED };
 struct Owner { int kind = OWN_REFUSED; std::string pkg; };
 Owner ownerFor(const std::string& c, const std::string& pkg, const std::string& root = std::string());   // c: a real path
+// Folders (taken under ownerFor's root) where a file or folder the worker makes keeps the owner and
+// mode it gets, as on a card (OWN_NONE), after Android's own rules: the platform's places
+// (Layout::allowedRoots, Linux's /storage; CU-EMU-DEFS-6). The worker sets them for each run; empty
+// on Android, so nothing changes there.
+void setPlainRoots(const std::vector<std::string>& roots);
 
 struct Packages {
     bool readable = false;

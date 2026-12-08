@@ -1,0 +1,34 @@
+{
+  "schema": 1,
+  "id": "scummvm",
+  "name": "ScummVM",
+  "kind": "standalone",
+  "packages": ["org.scummvm.scummvm", "org.scummvm.scummvm.debug"],
+  "systems": ["scummvm"],
+  "extensions": [".scummvm", ".svm"],
+  "config": {"home": "/storage/.config/scummvm", "main": "/storage/.config/scummvm/scummvm.ini"},
+  "game_list": "scummvm_ini",
+  "bios": [
+    {"slot": "scummvm", "dir": "/storage/.local/share/scummvm/extra"}
+  ],
+  "launch": {
+    "linux": [
+      {
+        "id": "scummvm",
+        "argv": ["/usr/bin/scummvm", "--fullscreen", "--config={config}", "{file.content}"],
+        "env": {"HOME": "/storage"},
+        "hook": "preload",
+        "display": "kms",
+        "sdl": true,
+        "rotation": {"mode": "sdl"},
+        "first_frame_timeout_s": 20,
+        "close": {"step": "sigterm", "grace_ms": 3000},
+        "exit_key": "hotkey+start"
+      }
+    ]
+  },
+  "notes": [
+    "{file.content} is the game's target, the first line of its .scummvm file (NanoScummvmList.h).",
+    "The settings file is Linux's live scummvm.ini (LIBRARY-FORMAT.md 4.19; OA-46 replaced OA-39's shared file); its savepath is pointed at the card's scummvm/saves/ by the per-device sync (PCFG-B)."
+  ]
+}

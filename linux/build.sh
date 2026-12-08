@@ -309,6 +309,8 @@ if [ -n "$DEVICES" ]; then
 else
 archive libthimsy libthimsy libthimsy
 archive thimsy-nano nano nano
+# The shipped emulator definitions (CU-EMU-DEFS), package thimsy-emulators.
+archive thimsy-emulators emulators mods/emulators
 # The assets: nano_tree.py's export (tracked files plus the fetched upstream
 # assets, decision I2), filtered through package/thimsy-data/assets.list before
 # it is packed reproducibly. Everything committed ships (OA-64 A45: no licence

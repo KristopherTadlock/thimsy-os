@@ -159,6 +159,7 @@ cc_binary {
         "NanoJson.cpp",
         "NanoLaunch.cpp",   // launch intents, shell quoting, recents format (host-tested)
         "NanoDiscs.cpp",    // multi-disc games: an .m3u's discs, RetroArch's .ldci, the last disc (host-tested)
+        "NanoEmuDefs.cpp",  // emulator definitions (CU-EMU-DEFS): Linux reads them, Android does not yet (host-tested)
         "NanoSystemsHeal.cpp",   // fallback game systems, repair of a config saved with them (host-tested)
         "NanoHotkeys.cpp",
         "NanoHotkeysRun.cpp",   // NanoHotkeys' provision, arcade remap and combo sync with the platform's emulators and RetroArch files
@@ -846,6 +847,7 @@ cc_test_host {
         "NanoEsdeSystemName.cpp",
         "NanoLaunch.cpp",
         "NanoDiscs.cpp",
+        "NanoEmuDefs.cpp",
         "NanoAppFiles.cpp",
         "NanoBiosUtil.cpp",
         "NanoDeviceKeys.cpp",

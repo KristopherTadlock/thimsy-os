@@ -1,0 +1,9 @@
+# EMU-DEFS (CU-EMU-DEFS): the EmulatorPaths seam's Linux and host files, and the emulator definitions'
+# unit test with its production file (NanoEmuDefs.cpp is in gammaos-nano's srcs, so [core]).
+[linux]
+platform/linux/EmulatorPaths.cpp
+[host]
+platform/host/EmulatorPaths.cpp
+[test-unit]
+NanoEmuDefs.cpp
+test/unit/NanoEmuDefs_test.cpp

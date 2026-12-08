@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "id": "retroarch",
+  "name": "RetroArch",
+  "kind": "retroarch",
+  "packages": ["com.retroarch.aarch64", "com.retroarch"],
+  "systems": [
+    "nes", "snes", "gb", "gbc", "gba", "n64", "nds", "genesis", "megadrive", "mastersystem", "gamegear",
+    "segacd", "sega32x", "psx", "dreamcast", "ngp", "ngpc", "pico8", "pcengine", "atari2600", "atari5200",
+    "atari7800", "atarilynx", "colecovision", "msx", "virtualboy", "wonderswan", "wonderswancolor", "3do",
+    "saturn", "fbneo", "arcade", "mame"
+  ],
+  "extensions": "core_info",
+  "cores": {"dir": "/usr/lib/libretro", "info_dir": "/usr/share/libretro/info"},
+  "config": {"home": "/storage/.config/retroarch", "main": "/storage/.config/retroarch/retroarch.cfg"},
+  "bios": [
+    {"slot": "retroarch", "dir": "{card}/emulator_config/retroarch/system", "no_card_dir": "/storage/.config/retroarch/system"}
+  ],
+  "launch": {
+    "linux": [
+      {
+        "id": "retroarch",
+        "argv": ["/usr/bin/retroarch", "-L", "{core.path}", "--config", "{config}", "--appendconfig", "{append}", "{file.path}"],
+        "core_file": "{core}_libretro.so",
+        "frontend": "libretro",
+        "hook": "linked",
+        "display": "kms",
+        "sdl": false,
+        "rotation": {"mode": "hook"},
+        "first_frame_timeout_s": 20,
+        "close": {"step": "retroarch_quit", "grace_ms": 5000},
+        "exit_key": "hotkey+start"
+      }
+    ]
+  },
+  "notes": [
+    "The systems are Linux's default table's (nano/platform/linux/Emulators.cpp defaultEmulators); CORES moves the defaults here.",
+    "{append} is the per-launch append config LAUNCH-NANO writes in /run/thimsy (LIBRARY-FORMAT.md 4.17); it sets system_directory to the bios target.",
+    "The hook is linked into RetroArch's drm_ctx (docs/linux/overlay.md); the rotation is the hook's final pass."
+  ]
+}

@@ -1,0 +1,379 @@
+// NanoEmuDefs: the emulator definitions' reader and rules (CU-EMU-DEFS; per_device_config_plan.md
+// phase 0b; user_emulators_plan.md 1a's launch.linux block), the folders they load from, safe mode,
+// OA-22's per-device visibility, the argv templates and the content extensions the multi-disc rule
+// reads.
+
+#include <gtest/gtest.h>
+
+#include <stdio.h>
+#include <sys/stat.h>
+
+#include <map>
+#include <string>
+#include <vector>
+
+#include "NanoDiscs.h"
+#include "NanoEmuDefs.h"
+#include "nano_test_fs.h"
+
+using namespace android;
+namespace defs = android::nanoemudefs;
+
+namespace {
+
+bool writeFile(const std::string& path, const std::string& text, mode_t mode = 0644) {
+    FILE* f = fopen(path.c_str(), "wb");
+    if (!f) return false;
+    const bool ok = fwrite(text.data(), 1, text.size(), f) == text.size();
+    return fclose(f) == 0 && ok && chmod(path.c_str(), mode) == 0;
+}
+
+bool mkdirs(const std::string& path) {
+    for (size_t i = 1; i <= path.size(); i++)
+        if (i == path.size() || path[i] == '/') mkdir(path.substr(0, i).c_str(), 0755);
+    struct stat st;
+    return stat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+// The user's folder, as Linux gives it (nanolinux::kUserDefinitionsDir).
+const char kUserDir[] = "/storage/.config/thimsy/emulators";
+
+const char kPpsspp[] = R"({
+  "schema": 1,
+  "id": "ppsspp",
+  "name": "PPSSPP",
+  "kind": "standalone",
+  "packages": ["org.ppsspp.ppsspp", "org.ppsspp.ppssppgold"],
+  "systems": ["PSP"],
+  "extensions": ["iso", ".CSO", ".pbp", ".iso"],
+  "config": {"home": "/storage/.config/ppsspp", "main": "/storage/.config/ppsspp/PSP/SYSTEM/ppsspp.ini"},
+  "bios": [{"slot": "ppsspp_font", "dir": "{card}/emulator_config/ppsspp/PSP/flash0/font",
+            "no_card_dir": "{home}/PSP/flash0/font"}],
+  "devices": {"not_families": ["rk3326"], "min_ram_mb": 1024},
+  "launch": {"linux": [{
+    "id": "ppsspp",
+    "argv": ["/usr/bin/ppsspp", "--fullscreen", "{file.path}"],
+    "env": {"HOME": "/storage", "SDL_VIDEO_DRIVER": "kmsdrm"},
+    "sdl": true,
+    "rotation": {"mode": "sdl"},
+    "first_frame_timeout_s": 30,
+    "close": {"step": "sigterm", "grace_ms": 4000},
+    "exit_key": "hotkey+start"
+  }]},
+  "actions": {"save_state": {"driver": "key", "key": "F2"}}
+})";
+
+const char kRetroarch[] = R"({
+  "schema": 1,
+  "id": "retroarch",
+  "name": "RetroArch",
+  "kind": "retroarch",
+  "packages": ["com.retroarch.aarch64"],
+  "systems": ["nes", "psx"],
+  "extensions": "core_info",
+  "cores": {"dir": "/usr/lib/libretro", "info_dir": "/usr/share/libretro/info"},
+  "launch": {"linux": [{
+    "id": "retroarch",
+    "argv": ["/usr/bin/retroarch", "-L", "{core.path}", "--config", "{config}", "--appendconfig", "{append}",
+             "{file.path}"],
+    "core_file": "{core}_libretro.so",
+    "frontend": "libretro",
+    "hook": "linked",
+    "close": {"step": "retroarch_quit"}
+  }]}
+})";
+
+std::string withEntryKey(const std::string& key, const std::string& value) {
+    return std::string(R"({"schema": 1, "id": "x", "name": "X", "kind": "standalone", "systems": ["psp"],
+      "launch": {"linux": [{"id": "x", "argv": ["/usr/bin/x", "{file.path}"], ")") + key + "\": " + value + "}]}}";
+}
+
+std::string refusal(const std::string& text, defs::Origin origin = defs::Origin::Image) {
+    defs::Definition d;
+    std::string error;
+    if (defs::parse(text, origin, &d, &error, origin == defs::Origin::User ? kUserDir : "")) return "(accepted)";
+    return error;
+}
+
+}  // namespace
+
+TEST(NanoEmuDefs, ReadsAStandalone) {
+    defs::Definition d;
+    std::string error;
+    ASSERT_TRUE(defs::parse(kPpsspp, defs::Origin::Image, &d, &error)) << error;
+    EXPECT_EQ("ppsspp", d.id);
+    EXPECT_EQ("PPSSPP", d.name);
+    EXPECT_EQ(defs::Kind::Standalone, d.kind);
+    EXPECT_EQ((std::vector<std::string>{"org.ppsspp.ppsspp", "org.ppsspp.ppssppgold"}), d.packages);
+    EXPECT_EQ((std::vector<std::string>{"psp"}), d.systems);   // lower case
+    // Lower case, with the dot, each once, in the file's order.
+    EXPECT_EQ((std::vector<std::string>{".iso", ".cso", ".pbp"}), d.extensions);
+    EXPECT_EQ("/storage/.config/ppsspp", d.configHome);
+    ASSERT_EQ(1u, d.bios.size());
+    EXPECT_EQ("ppsspp_font", d.bios[0].slot);
+    EXPECT_EQ("{home}/PSP/flash0/font", d.bios[0].noCardDir);
+    EXPECT_EQ((std::vector<std::string>{"rk3326"}), d.devices.notFamilies);
+    EXPECT_EQ(1024, d.devices.minRamMb);
+    ASSERT_EQ(1u, d.launch.size());
+    const defs::LinuxLaunch& e = d.launch[0];
+    EXPECT_EQ("/usr/bin/ppsspp", e.argv[0]);
+    ASSERT_EQ(2u, e.env.size());
+    EXPECT_EQ("HOME", e.env[0].first);   // in the file's order
+    EXPECT_EQ(defs::Hook::Preload, e.hook);   // the default
+    EXPECT_EQ(defs::Display::Kms, e.display);
+    EXPECT_TRUE(e.sdl);
+    EXPECT_EQ("sdl", e.rotation.mode);
+    EXPECT_EQ(30, e.firstFrameTimeoutS);
+    EXPECT_EQ(defs::CloseStep::Sigterm, e.close.step);
+    EXPECT_EQ(4000, e.close.graceMs);
+    EXPECT_EQ("hotkey+start", e.exitKey);
+    EXPECT_FALSE(e.frontendLibretro);
+}
+
+TEST(NanoEmuDefs, ReadsRetroArchAsTheLibretroFrontend) {
+    defs::Definition d;
+    std::string error;
+    ASSERT_TRUE(defs::parse(kRetroarch, defs::Origin::Image, &d, &error)) << error;
+    EXPECT_EQ(defs::Kind::RetroArch, d.kind);
+    EXPECT_TRUE(d.extensionsFromCoreInfo);
+    EXPECT_TRUE(d.extensions.empty());
+    EXPECT_EQ("/usr/share/libretro/info", d.coreInfoDir);
+    ASSERT_EQ(1u, d.launch.size());
+    EXPECT_TRUE(d.launch[0].frontendLibretro);
+    EXPECT_EQ(defs::Hook::Linked, d.launch[0].hook);
+    EXPECT_EQ(defs::CloseStep::RetroarchQuit, d.launch[0].close.step);
+    EXPECT_EQ(20, d.launch[0].firstFrameTimeoutS);   // the default
+    EXPECT_EQ("snes9x_libretro.so", defs::coreFileName(d.launch[0], "snes9x"));
+    std::vector<defs::Definition> all = {d};
+    EXPECT_EQ(&all[0], defs::libretroFrontend(all));
+}
+
+TEST(NanoEmuDefs, RefusesWhatBreaksTheRules) {
+    EXPECT_NE("(accepted)", refusal("[]"));
+    EXPECT_NE("(accepted)", refusal(R"({"schema": 2, "id": "x", "name": "X", "kind": "app"})"));
+    EXPECT_NE("(accepted)", refusal(R"({"schema": 1, "id": "X!", "name": "X", "kind": "app"})"));
+    EXPECT_NE("(accepted)", refusal(R"({"schema": 1, "id": "x", "name": "X", "kind": "emulator"})"));
+    EXPECT_NE("(accepted)", refusal(R"({"schema": 1, "id": "x", "name": "X", "kind": "app", "extensions": ["a/b"]})"));
+    // "core_info" only for a RetroArch definition, with its info folder.
+    EXPECT_NE("(accepted)", refusal(R"({"schema": 1, "id": "x", "name": "X", "kind": "standalone",
+                                       "extensions": "core_info"})"));
+    // A settings-file game list needs the settings file.
+    EXPECT_NE("(accepted)", refusal(R"({"schema": 1, "id": "x", "name": "X", "kind": "app", "game_list": "scummvm_ini"})"));
+    // Entries: unknown keys, a relative or templated program, unknown placeholders, bad values.
+    EXPECT_NE("(accepted)", refusal(withEntryKey("shell", "true")));
+    EXPECT_NE("(accepted)", refusal(withEntryKey("hook", "\"inject\"")));
+    EXPECT_NE("(accepted)", refusal(withEntryKey("display", "\"x11\"")));
+    EXPECT_NE("(accepted)", refusal(withEntryKey("first_frame_timeout_s", "0")));
+    EXPECT_NE("(accepted)", refusal(withEntryKey("first_frame_timeout_s", "1.5")));
+    EXPECT_NE("(accepted)", refusal(withEntryKey("close", R"({"step": "key"})")));   // which key?
+    EXPECT_NE("(accepted)", refusal(withEntryKey("close", R"({"step": "kill"})")));
+    EXPECT_NE("(accepted)", refusal(withEntryKey("rotation", R"({"mode": "config"})")));   // which keys?
+    EXPECT_NE("(accepted)", refusal(withEntryKey("core_file", "\"libretro.so\"")));
+    EXPECT_NE("(accepted)", refusal(withEntryKey("env", R"({"A": "{nope}"})")));
+    EXPECT_NE("(accepted)", refusal(withEntryKey("cwd", "\"relative\"")));
+    EXPECT_NE("(accepted)", refusal(withEntryKey("frontend", "\"libretro\"")));   // a standalone, no core_file
+    EXPECT_NE("(accepted)", refusal(R"({"schema": 1, "id": "x", "name": "X", "kind": "standalone", "systems": ["psp"],
+      "launch": {"linux": [{"id": "x", "argv": ["bin/x"]}]}})"));
+    EXPECT_NE("(accepted)", refusal(R"({"schema": 1, "id": "x", "name": "X", "kind": "standalone", "systems": ["psp"],
+      "launch": {"linux": [{"id": "x", "argv": ["/usr/{file.dir}/x"]}]}})"));
+    EXPECT_NE("(accepted)", refusal(R"({"schema": 1, "id": "x", "name": "X", "kind": "standalone", "systems": ["psp"],
+      "launch": {"linux": [{"id": "x", "argv": ["/usr/bin/../x"]}]}})"));
+    EXPECT_NE("(accepted)", refusal(R"({"schema": 1, "id": "x", "name": "X", "kind": "standalone", "systems": ["psp"],
+      "launch": {"linux": [{"id": "x", "argv": ["/usr/bin/x", "{rom}"]}]}})"));
+    // Two entries of one id; a definition that opens nothing.
+    EXPECT_NE("(accepted)", refusal(R"({"schema": 1, "id": "x", "name": "X", "kind": "standalone", "systems": ["psp"],
+      "launch": {"linux": [{"id": "a", "argv": ["/usr/bin/x"]}, {"id": "a", "argv": ["/usr/bin/y"]}]}})"));
+    EXPECT_NE("(accepted)", refusal(R"({"schema": 1, "id": "x", "name": "X", "kind": "standalone",
+      "launch": {"linux": [{"id": "a", "argv": ["/usr/bin/x"]}]}})"));
+    // A bios target of a slot the installer does not know.
+    EXPECT_NE("(accepted)", refusal(R"({"schema": 1, "id": "x", "name": "X", "kind": "app",
+      "bios": [{"slot": "dolphin", "dir": "/storage/x"}]})"));
+    // The good ones still pass.
+    EXPECT_EQ("(accepted)", refusal(kPpsspp));
+    EXPECT_EQ("(accepted)", refusal(withEntryKey("close", R"({"step": "key", "key": "KEY_ESC"})")));
+}
+
+TEST(NanoEmuDefs, AUserDefinitionKeepsToItsOwn) {
+    // Not the libretro frontend.
+    EXPECT_NE("(accepted)", refusal(kRetroarch, defs::Origin::User));
+    // Its program is the image's or under its own folder.
+    const std::string own = R"({"schema": 1, "id": "duck", "name": "Duck", "kind": "standalone", "systems": ["psx"],
+      "launch": {"linux": [{"id": "duck", "argv": [")";
+    EXPECT_EQ("(accepted)", refusal(own + R"(/usr/bin/duck"]}]}})", defs::Origin::User));
+    EXPECT_EQ("(accepted)",
+              refusal(own + R"(/storage/.config/thimsy/emulators/duck/bin/duck"]}]}})", defs::Origin::User));
+    EXPECT_NE("(accepted)", refusal(own + R"(/storage/roms/duck"]}]}})", defs::Origin::User));
+    EXPECT_NE("(accepted)",
+              refusal(own + R"(/storage/.config/thimsy/emulators/other/duck"]}]}})", defs::Origin::User));
+    // It never changes where libraries come from.
+    EXPECT_NE("(accepted)", refusal(withEntryKey("env", R"({"LD_PRELOAD": "/tmp/x.so"})"), defs::Origin::User));
+    EXPECT_EQ("(accepted)", refusal(withEntryKey("env", R"({"LD_PRELOAD": "/tmp/x.so"})"), defs::Origin::Image));
+}
+
+TEST(NanoEmuDefs, LoadsTheImagesThenTheUsers) {
+    nanotest::TempDir dir("emudefs");
+    ASSERT_FALSE(dir.path().empty());
+    const std::string root = dir.path();
+    ASSERT_TRUE(mkdirs(root + defs::kImageDir));
+    ASSERT_TRUE(mkdirs(root + kUserDir));
+    ASSERT_TRUE(writeFile(root + defs::kImageDir + "/ppsspp.json", kPpsspp));
+    ASSERT_TRUE(writeFile(root + defs::kImageDir + "/retroarch.json", kRetroarch));
+    ASSERT_TRUE(writeFile(root + defs::kImageDir + "/broken.json", "{"));
+    ASSERT_TRUE(writeFile(root + defs::kImageDir + "/README.md", "not a definition"));
+    // The user's: one of its own, one that takes an image definition's id.
+    ASSERT_TRUE(writeFile(root + kUserDir + "/duck.json", R"({"schema": 1, "id": "duck", "name": "Duck",
+      "kind": "standalone", "systems": ["psx"], "launch": {"linux": [{"id": "duck", "argv": ["/usr/bin/duck"]}]}})"));
+    ASSERT_TRUE(writeFile(root + kUserDir + "/ppsspp.json", kPpsspp));
+
+    defs::LoadOptions o;
+    o.root = root;
+    o.userDirs = {kUserDir};
+    const defs::LoadResult r = defs::load(o);
+    ASSERT_EQ(3u, r.defs.size());
+    EXPECT_EQ("ppsspp", r.defs[0].id);   // the image's first, in name order
+    EXPECT_EQ("retroarch", r.defs[1].id);
+    EXPECT_EQ("duck", r.defs[2].id);
+    EXPECT_EQ(defs::Origin::User, r.defs[2].origin);
+    EXPECT_EQ(std::string(defs::kImageDir) + "/ppsspp.json", r.defs[0].file);
+    ASSERT_EQ(2u, r.errors.size());   // broken.json, and the user's ppsspp.json
+    EXPECT_NE(std::string::npos, r.errors[0].find("broken.json"));
+    EXPECT_NE(std::string::npos, r.errors[1].find("already defined"));
+}
+
+TEST(NanoEmuDefs, SafeModeLoadsOnlyTheImagesAndNoPorts) {
+    nanotest::TempDir dir("emudefs_safe");
+    const std::string root = dir.path();
+    ASSERT_TRUE(mkdirs(root + defs::kImageDir));
+    ASSERT_TRUE(mkdirs(root + kUserDir));
+    ASSERT_TRUE(writeFile(root + defs::kImageDir + "/ppsspp.json", kPpsspp));
+    ASSERT_TRUE(writeFile(root + defs::kImageDir + "/portmaster.json", R"({"schema": 1, "id": "portmaster",
+      "name": "Ports", "kind": "port", "systems": ["ports"], "extensions": [".sh"],
+      "launch": {"linux": [{"id": "port", "argv": ["/usr/bin/thimsy-port", "{file.path}"]}]}})"));
+    ASSERT_TRUE(writeFile(root + kUserDir + "/duck.json", R"({"schema": 1, "id": "duck", "name": "Duck",
+      "kind": "standalone", "systems": ["psx"], "launch": {"linux": [{"id": "duck", "argv": ["/usr/bin/duck"]}]}})"));
+    ASSERT_TRUE(writeFile(root + kUserDir + "/myport.json", R"({"schema": 1, "id": "myport", "name": "Mine",
+      "kind": "port", "systems": ["ports"], "launch": {"linux": [{"id": "p", "argv": ["/usr/bin/thimsy-port"]}]}})"));
+
+    defs::LoadOptions o;
+    o.root = root;
+    o.userDirs = {kUserDir};
+    EXPECT_EQ(4u, defs::load(o).defs.size());   // a normal boot: all four
+
+    o.safeMode = true;
+    const defs::LoadResult safe = defs::load(o);
+    ASSERT_EQ(1u, safe.defs.size());   // the image's, without its port; nothing of the user's
+    EXPECT_EQ("ppsspp", safe.defs[0].id);
+    EXPECT_TRUE(safe.errors.empty());   // set aside, not refused
+
+    EXPECT_TRUE(defs::safeModeOn("1"));
+    EXPECT_TRUE(defs::safeModeOn("TRUE"));
+    EXPECT_FALSE(defs::safeModeOn(""));
+    EXPECT_FALSE(defs::safeModeOn("0"));
+}
+
+TEST(NanoEmuDefs, FindsByPackageIdAndPortableKey) {
+    std::vector<defs::Definition> all(2);
+    std::string error;
+    ASSERT_TRUE(defs::parse(kPpsspp, defs::Origin::Image, &all[0], &error)) << error;
+    ASSERT_TRUE(defs::parse(kRetroarch, defs::Origin::Image, &all[1], &error)) << error;
+    EXPECT_EQ(&all[0], defs::byPackage(all, "org.ppsspp.ppssppgold"));
+    EXPECT_EQ(&all[0], defs::byPackage(all, "ppsspp"));
+    EXPECT_EQ(&all[0], defs::byPackage(all, "emu:ppsspp"));
+    EXPECT_EQ(&all[1], defs::byPackage(all, "com.retroarch.aarch64"));
+    EXPECT_EQ(nullptr, defs::byPackage(all, "org.scummvm.scummvm"));
+    EXPECT_EQ(nullptr, defs::byPackage(all, ""));
+    EXPECT_EQ(&all[1], defs::byId(all, "retroarch"));
+}
+
+TEST(NanoEmuDefs, ShowsAnEmulatorOnlyWhereTheDeviceMayRunIt) {
+    defs::Definition d;
+    std::string error;
+    ASSERT_TRUE(defs::parse(kPpsspp, defs::Origin::Image, &d, &error)) << error;
+    EXPECT_TRUE(defs::visibleOn(d, {"rk3566", 2048}));
+    EXPECT_FALSE(defs::visibleOn(d, {"RK3326", 2048}));   // a family it is never on
+    EXPECT_FALSE(defs::visibleOn(d, {"rk3566", 512}));    // too little memory
+    EXPECT_TRUE(defs::visibleOn(d, {"", 0}));             // nothing known: nothing hides it
+    d.devices.families = {"rk3588"};
+    EXPECT_FALSE(defs::visibleOn(d, {"rk3566", 2048}));   // only on the families it lists
+    EXPECT_TRUE(defs::visibleOn(d, {"rk3588", 8192}));
+}
+
+TEST(NanoEmuDefs, InstalledMeansItsProgramCanRun) {
+    nanotest::TempDir dir("emudefs_bin");
+    const std::string root = dir.path();
+    defs::Definition d;
+    std::string error;
+    ASSERT_TRUE(defs::parse(kPpsspp, defs::Origin::Image, &d, &error)) << error;
+    EXPECT_FALSE(defs::installed(d, root));
+    ASSERT_TRUE(mkdirs(root + "/usr/bin"));
+    ASSERT_TRUE(writeFile(root + "/usr/bin/ppsspp", "#!/bin/sh\n", 0644));
+    EXPECT_FALSE(defs::installed(d, root));   // not executable
+    ASSERT_EQ(0, chmod((root + "/usr/bin/ppsspp").c_str(), 0755));
+    EXPECT_TRUE(defs::installed(d, root));
+    defs::Definition none;
+    EXPECT_FALSE(defs::installed(none, root));   // no Linux entry: Android's alone
+}
+
+TEST(NanoEmuDefs, FillsTheArgvTokenByToken) {
+    defs::Definition d;
+    std::string error;
+    ASSERT_TRUE(defs::parse(kRetroarch, defs::Origin::Image, &d, &error)) << error;
+    std::map<std::string, std::string> vars = {
+        {"core.path", "/usr/lib/libretro/snes9x_libretro.so"}, {"config", "/storage/.config/retroarch/retroarch.cfg"},
+        {"append", "/run/thimsy/append.cfg"}, {"file.path", "/storage/roms/snes/Two Words.sfc"}};
+    std::vector<std::string> argv;
+    ASSERT_TRUE(defs::argvFor(d.launch[0], vars, &argv, &error)) << error;
+    ASSERT_EQ(8u, argv.size());
+    EXPECT_EQ("/usr/bin/retroarch", argv[0]);
+    EXPECT_EQ("/usr/lib/libretro/snes9x_libretro.so", argv[2]);
+    EXPECT_EQ("/storage/roms/snes/Two Words.sfc", argv[7]);   // one argument, spaces and all
+    vars.erase("append");
+    EXPECT_FALSE(defs::argvFor(d.launch[0], vars, &argv, &error));
+    EXPECT_NE(std::string::npos, error.find("{append}"));
+    std::string out;
+    ASSERT_TRUE(defs::expand("--config={config}", {{"config", "/a b.ini"}}, &out, &error));
+    EXPECT_EQ("--config=/a b.ini", out);
+}
+
+TEST(NanoEmuDefs, NamesCores) {
+    EXPECT_EQ("snes9x", defs::coreFromPath("/data/data/com.retroarch.aarch64/cores/snes9x_libretro_android.so"));
+    EXPECT_EQ("pcsx_rearmed", defs::coreFromPath("pcsx_rearmed_libretro.so"));
+    EXPECT_EQ("mesen", defs::coreFromPath("mesen"));
+    EXPECT_EQ("", defs::coreFromPath(".so"));
+    EXPECT_EQ("", defs::coreFromPath("../x y_libretro.so"));
+}
+
+TEST(NanoEmuDefs, ReadsACoresExtensionsFromItsInfoFile) {
+    EXPECT_EQ((std::vector<std::string>{".bin", ".cue", ".m3u", ".pbp"}),
+              defs::parseCoreInfoExtensions("display_name = \"Sony - PlayStation (PCSX ReARMed)\"\r\n"
+                                            "supported_extensions_note = \"x\"\n"
+                                            "supported_extensions = \"BIN|cue|m3u||pbp|cue\"\n"));
+    EXPECT_TRUE(defs::parseCoreInfoExtensions("corename = \"x\"\n").empty());
+
+    nanotest::TempDir dir("emudefs_info");
+    const std::string root = dir.path();
+    ASSERT_TRUE(mkdirs(root + "/usr/share/libretro/info"));
+    ASSERT_TRUE(writeFile(root + "/usr/share/libretro/info/pcsx_rearmed_libretro.info",
+                          "supported_extensions = \"bin|cue|img|mdf|pbp|toc|cbn|m3u|chd|iso|exe\"\n"));
+    ASSERT_TRUE(writeFile(root + "/usr/share/libretro/info/yabasanshiro_libretro.info",
+                          "supported_extensions = \"cue|iso|mds|ccd|zip|chd\"\n"));
+    defs::Definition ra;
+    std::string error;
+    ASSERT_TRUE(defs::parse(kRetroarch, defs::Origin::Image, &ra, &error)) << error;
+
+    // The multi-disc rule (nano-144 e78560cd, NanoDiscs): a core that opens .m3u gets the playlist,
+    // any other gets the chosen disc's own file.
+    const std::string pcsx = defs::joinExtensions(defs::extensionsFor(ra, "pcsx_rearmed_libretro_android.so", root));
+    EXPECT_TRUE(nanodiscs::extsAccept(pcsx, "/storage/roms/psx/Game.m3u"));
+    const std::string yaba = defs::joinExtensions(defs::extensionsFor(ra, "yabasanshiro_libretro_android.so", root));
+    EXPECT_FALSE(yaba.empty());
+    EXPECT_FALSE(nanodiscs::extsAccept(yaba, "/storage/roms/saturn/Game.m3u"));
+    EXPECT_TRUE(nanodiscs::extsAccept(yaba, "/storage/roms/saturn/Game (Disc 1).cue"));
+    // No info file: nothing known.
+    EXPECT_TRUE(defs::extensionsFor(ra, "opera_libretro_android.so", root).empty());
+
+    // A standalone's are its own list.
+    defs::Definition pp;
+    ASSERT_TRUE(defs::parse(kPpsspp, defs::Origin::Image, &pp, &error)) << error;
+    EXPECT_EQ(".iso,.cso,.pbp", defs::joinExtensions(defs::extensionsFor(pp, "", root)));
+}

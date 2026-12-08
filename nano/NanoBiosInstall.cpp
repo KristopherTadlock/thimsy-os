@@ -23,8 +23,9 @@
 //
 // Side effects outside Nano (am, prefs and config edits, chown/restorecon, an emulator's folders)
 // happen only for an emulator that gets a new file in this run, and never for one not installed.
-// /data/system/nano_bios/installed.json remembers what went where, so biosReinstallFromManifest()
-// can put back files that are missing after Move Emulator Files to microSD.
+// installed.json, in the EmulatorPaths seam's folder (Android's /data/system/nano_bios), remembers what
+// went where, so biosReinstallFromManifest() can put back files that are missing after Move Emulator
+// Files to microSD.
 
 #define LOG_TAG "NanoMenu"
 
@@ -35,6 +36,7 @@
 #include "NanoMenuStrings.h"
 #include "NanoBiosWorker.h"
 #include "NanoSdMove.h"
+#include "platform/seams/EmulatorPaths.h"
 
 #include <cutils/properties.h>
 #include <dirent.h>
@@ -61,8 +63,10 @@ namespace android {
 
 namespace {
 
-const char* const kManifest = nanobios::kManifestPath;
-const char* const kReinstallMarker = nanobios::kReinstallMarker;
+// The manifest and the reinstall marker, where this platform keeps them (the EmulatorPaths seam:
+// Android's /data/system/nano_bios, Linux's /storage/.config/thimsy/nano_bios).
+std::string manifestFile() { return nanoseam::biosManifestDir() + "/" + nanobios::kManifestName; }
+std::string reinstallMarker() { return nanoseam::biosManifestDir() + "/" + nanobios::kReinstallMarkerName; }
 
 bool isDir(const std::string& p) { struct stat st; return stat(p.c_str(), &st) == 0 && S_ISDIR(st.st_mode); }
 
@@ -200,8 +204,8 @@ void NanoMenu::biosInstallCancel() { mBios->cancel = true; }
 
 void NanoMenu::biosReinstallFromManifest() {
     // Remembered until it has run, so one an exit cuts short runs at the next start.
-    if (access(kManifest, F_OK) == 0 && access(kReinstallMarker, F_OK) != 0) {
-        const int fd = open(kReinstallMarker, O_WRONLY | O_CREAT | O_CLOEXEC, 0660);
+    if (access(manifestFile().c_str(), F_OK) == 0 && access(reinstallMarker().c_str(), F_OK) != 0) {
+        const int fd = open(reinstallMarker().c_str(), O_WRONLY | O_CREAT | O_CLOEXEC, 0660);
         if (fd >= 0) close(fd);
     }
     const std::string ra = retroarchConfigFile();
@@ -221,11 +225,11 @@ void NanoMenu::biosReinstallFromManifest() {
 // Once per start, when storage is up: a reinstall left pending runs (copies only what is missing).
 void NanoMenu::biosStartupTick() {
     if (mBiosStartupChecked || mOverlayMode) return;
-    if (access(kReinstallMarker, F_OK) != 0) { mBiosStartupChecked = true; return; }
+    if (access(reinstallMarker().c_str(), F_OK) != 0) { mBiosStartupChecked = true; return; }
     if (!isLaunchReady()) return;
     mBiosStartupChecked = true;
-    if (access(kManifest, F_OK) == 0) biosReinstallFromManifest();
-    else unlink(kReinstallMarker);
+    if (access(manifestFile().c_str(), F_OK) == 0) biosReinstallFromManifest();
+    else unlink(reinstallMarker().c_str());
 }
 
 NanoMenu::BiosInstallProgress NanoMenu::biosInstallProgress() {
@@ -240,6 +244,7 @@ NanoMenu::BiosInstallProgress NanoMenu::biosInstallProgress() {
 
 void NanoMenu::biosWorker(std::shared_ptr<BiosShared> sh, std::string folder, bool fromManifest, std::string raConfig) {
     nanobios::Env env;
+    nanoseam::biosLayout(&env.layout);   // this platform's places (the firmware keeps Android's)
     env.run = [](const std::vector<std::string>& args, std::string* out, int timeoutMs) { return runArgv(args, out, timeoutMs); };
     env.region = biosRegion();
     env.wake = []() { FrameFlag::wake(); };

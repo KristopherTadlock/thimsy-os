@@ -33,6 +33,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <mutex>
 #include <vector>
 
 namespace android {
@@ -116,6 +117,23 @@ bool admit(uint64_t* admitted, uint64_t n, uint64_t spare, uint64_t avail) {
     return true;
 }
 
+namespace {
+std::mutex gPlainMu;
+std::vector<std::string> gPlainRoots;   // setPlainRoots'
+
+bool underPlainRoot(const std::string& c, const std::string& root) {
+    std::lock_guard<std::mutex> lock(gPlainMu);
+    for (const std::string& r : gPlainRoots)
+        if (!r.empty() && (c == root + r || under(c, root + r))) return true;
+    return false;
+}
+}  // namespace
+
+void setPlainRoots(const std::vector<std::string>& roots) {
+    std::lock_guard<std::mutex> lock(gPlainMu);
+    gPlainRoots = roots;
+}
+
 Owner ownerFor(const std::string& c, const std::string& pkg, const std::string& root) {
     Owner o;
     o.pkg = pkg;
@@ -132,6 +150,8 @@ Owner ownerFor(const std::string& c, const std::string& pkg, const std::string& 
     } else if (c == sys || under(c, sys)) {
         o.kind = OWN_SYSTEM;
     } else if (under(c, root + "/mnt/media_rw")) {
+        o.kind = OWN_NONE;
+    } else if (underPlainRoot(c, root)) {
         o.kind = OWN_NONE;
     }
     return o;

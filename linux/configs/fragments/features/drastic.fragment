@@ -1,0 +1,4 @@
+# DraStic, the light package's DS emulator (OA-67; CU-EMU-DEFS): its Linux
+# aarch64 build, started through /usr/share/drastic/drastic-run
+# (mods/emulators/drastic.json). Every tier: every Linux family is aarch64.
+BR2_PACKAGE_DRASTIC=y

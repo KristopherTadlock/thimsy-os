@@ -1,0 +1,17 @@
+config BR2_PACKAGE_DRASTIC
+	bool "drastic"
+	depends on BR2_aarch64
+	select BR2_PACKAGE_SDL2
+	select BR2_PACKAGE_ZLIB
+	help
+	  DraStic, the Nintendo DS emulator, as its Linux aarch64
+	  build (a closed binary, free to use; OA-67: the light
+	  package's DS emulator). Installed in /usr/share/drastic with
+	  drastic-run, which starts it from its folder in
+	  /storage/.config/drastic, and Thimsy's drastic.cfg defaults.
+	  Not redistributed in source form (legal-info saves nothing).
+
+	  https://drastic-ds.com/
+
+comment "drastic needs an aarch64 target"
+	depends on !BR2_aarch64

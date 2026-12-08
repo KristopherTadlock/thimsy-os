@@ -860,3 +860,79 @@ TEST_F(GcXboxE2e, XboxFilesWithoutADashboardSaySo) {
   p = install();
   EXPECT_FALSE(hasLine(p, "no dashboard found")) << allLines(p);
 }
+
+// ---- A platform layout (CU-EMU-DEFS-6): Linux's places, as the EmulatorPaths seam's biosLayout gives them
+
+// With no packages.list, the platform says which emulators are there (here RetroArch and DraStic, as
+// their definitions would); each goes to the folder the layout fixes, under /storage, and the
+// manifest to the layout's folder. Android's places get nothing: no app folder, no built-in DS
+// player's folder (its slot has no package, so it is never there on a platform layout), and no
+// Android manifest. Emulators the layout does not name are not installed, even when Android's
+// packages.list (left in the fixture) lists them.
+TEST_F(BiosE2e, PlatformLayoutUsesItsOwnFoldersAndEmulators) {
+  const std::string linuxRa = "/storage/X/emulator_config/retroarch/system";
+  const std::string linuxDrastic = "/storage/.config/drastic/system";
+  const std::string manifestDir = "/storage/.config/thimsy/nano_bios";
+  mkdirs(root + "/storage/.config/thimsy");
+  env.layout.packagesList = "";
+  env.layout.installed = [](const std::string& pkg) {
+    return pkg == "com.retroarch.aarch64" || pkg == "com.dsemu.drastic";
+  };
+  env.layout.slotDirs = {{"retroarch", linuxRa}, {"drastic", linuxDrastic}};
+  env.layout.allowedRoots = {"/storage"};
+  env.layout.manifestDir = manifestDir;
+  env.layout.scummvmIni = "/storage/.config/scummvm/scummvm.ini";
+  env.layout.scummvmExtraDefault = "/storage/.config/scummvm/extra";
+
+  // A PSX BIOS, the DS BIOS (the fixture's firmware.bin is a DS one), a GameCube IPL, and a file
+  // only the built-in DS player's slot takes.
+  const std::string psx = pattern(524288, 30), bios7 = pattern(16384, 31), bios9 = pattern(4096, 32),
+                    dsn = pattern(2048, 33);
+  const std::string shaPsx = sha1Hex(psx.data(), psx.size()), sha7 = sha1Hex(bios7.data(), bios7.size()),
+                    sha9 = sha1Hex(bios9.data(), bios9.size()), shaDsn = sha1Hex(dsn.data(), dsn.size());
+  for (auto& f : catalog) {
+    if (!strcmp(f.row, "psx") && !strcmp(f.name, "scph5501.bin")) f.sha1 = shaPsx.c_str();
+    if (!strcmp(f.row, "nds") && !strcmp(f.name, "bios7.bin")) f.sha1 = sha7.c_str();
+    if (!strcmp(f.row, "nds") && !strcmp(f.name, "bios9.bin")) f.sha1 = sha9.c_str();
+  }
+  catalog.push_back(File{"nds", "dsn-test.bin", "", MATCH_SHA1, 2048, 0, shaDsn.c_str(), "", REC_ALL,
+                         {Slot{SLOT_DRASTIC_NANO, "", 0}}});
+  put(folder + "/psx/scph5501.bin", psx);
+  put(folder + "/ds/arm7.bin", bios7);
+  put(folder + "/ds/arm9.bin", bios9);
+  put(folder + "/ds/dsn.bin", dsn);
+  put(folder + "/gc/IPL.bin", iplImage(false, 34));
+
+  const InstallProgress p = install();
+  const std::string report = allLines(p);
+  EXPECT_TRUE(p.done) << report;
+  EXPECT_EQ(psx, get(root + linuxRa + "/scph5501.bin")) << report;
+  EXPECT_EQ(lynx, get(root + linuxRa + "/lynxboot.img")) << report;
+  EXPECT_EQ(bios7, get(root + linuxDrastic + "/nds_bios_arm7.bin")) << report;
+  EXPECT_EQ(bios9, get(root + linuxDrastic + "/nds_bios_arm9.bin")) << report;
+  EXPECT_TRUE(exists(root + linuxDrastic + "/nds_firmware.bin")) << report;
+  EXPECT_EQ(0, p.conflicts) << report;
+
+  // Nothing in Android's places.
+  EXPECT_FALSE(exists(root + "/data/system/drastic-nano")) << report;
+  EXPECT_FALSE(exists(raSystem)) << report;
+  EXPECT_FALSE(exists(drastic)) << report;
+  EXPECT_FALSE(exists(armsx2Bios + "/my-ps2.bin")) << report;
+  EXPECT_FALSE(exists(root + kManifestPath)) << report;
+  std::vector<std::string> dsnCopies;
+  findNamed(root, "dsn-test.bin", &dsnCopies);
+  EXPECT_TRUE(dsnCopies.empty()) << report;
+
+  // The emulators the layout does not name.
+  EXPECT_TRUE(hasLine(p, "ARMSX2 not installed")) << report;
+  EXPECT_TRUE(hasLine(p, "Dolphin not installed")) << report;
+  EXPECT_TRUE(hasLine(p, "ScummVM not installed")) << report;
+  EXPECT_FALSE(exists(root + "/storage/.config/scummvm/extra")) << report;
+
+  // The manifest, in the layout's folder, names the Linux targets.
+  const std::string manifest = get(root + manifestDir + "/" + kManifestName);
+  njson::Value m;
+  ASSERT_TRUE(njson::parse(manifest, &m)) << manifest;
+  EXPECT_NE(std::string::npos, manifest.find(root + linuxRa + "/scph5501.bin")) << manifest;
+  EXPECT_EQ(std::string::npos, manifest.find("drastic-nano")) << manifest;
+}

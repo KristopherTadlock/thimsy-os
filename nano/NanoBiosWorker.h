@@ -24,6 +24,7 @@
 
 #include <atomic>
 #include <functional>
+#include <map>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -33,6 +34,9 @@ namespace nanobios {
 
 inline constexpr const char* kManifestPath = "/data/system/nano_bios/installed.json";
 inline constexpr const char* kReinstallMarker = "/data/system/nano_bios/reinstall_pending";   // a reinstall an exit cut short
+// Android's paths above; a platform's own are under Layout::manifestDir (the names below).
+inline constexpr const char* kManifestName = "installed.json";
+inline constexpr const char* kReinstallMarkerName = "reinstall_pending";
 
 struct InstallProgress {
     bool running = false, done = false;
@@ -54,7 +58,29 @@ struct InstallShared {
     std::string queuedRaConfig;                                       // the queued reinstall's retroarch.cfg (under mu)
 };
 
+// Where this platform keeps what the worker reads and writes (CU-EMU-DEFS; the EmulatorPaths seam's
+// biosLayout fills it). The defaults are Android's, so a worker given none, and every firmware run,
+// behaves as before.
+struct Layout {
+    std::string manifestDir = "/data/system/nano_bios";       // installed.json, reinstall_pending
+    std::string packagesList = "/data/system/packages.list";  // "": installed decides
+    // Whether an emulator (by its Android package, slotPackage) is on this device, when packagesList
+    // is "" (Linux: its definition is there and installed). Unset there: none is. Never asked for a
+    // slot with no package (the built-in DS player's): that one is never there.
+    std::function<bool(const std::string& package)> installed;
+    // A slot's folder where the platform fixes it, by slot name (retroarch, ppsspp_font, drastic,
+    // flycast), used in place of what the app's own settings say. The RetroArch folder replaces
+    // retroarch.cfg's system_directory (Linux points RetroArch there through its append config).
+    std::map<std::string, std::string> slotDirs;
+    std::string scummvmIni = "/data/data/org.scummvm.scummvm/files/scummvm.ini";   // appdef::kScummvmIni
+    std::string scummvmExtraDefault = "/data/data/org.scummvm.scummvm/files/extra";   // extrapath when unset
+    // Folders installs may go to besides Android's (shared storage, a card that is in, the app's own
+    // data): Linux's /storage.
+    std::vector<std::string> allowedRoots;
+};
+
 struct Env {
+    Layout layout;                         // this platform's places (Android's by default)
     std::string root;                      // every fixed path and allowed folder taken under it ("" on the device)
     RunFn run;                             // runArgv: am, restorecon, logcat, pidof
     Region region = REGION_USA;            // the recommended region for the locale

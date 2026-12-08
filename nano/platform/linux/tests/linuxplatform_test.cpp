@@ -137,8 +137,10 @@ TEST(LinuxPlatform, HasEveryService) {
     // The Wi-Fi switch through the platform's own actions (the Quick Menu's Wi-Fi row).
     EXPECT_TRUE(p->settings->supports(nanoplat::SettingSource::kGlobal, "wifi_on"));
     EXPECT_FALSE(p->settings->supports(nanoplat::SettingSource::kProp, "persist.gammaos.nano.unknown_row"));
-    ASSERT_TRUE(p->emulators != nullptr);  // W8-EMU: no Android app is ever installed here
-    EXPECT_FALSE(p->emulators->appInstalled("com.retroarch.aarch64"));
+    // W8-EMU: an emulator no definition names is never installed here (CU-EMU-DEFS-3: the answer
+    // comes from the definitions; emulators_test covers the rest with a scratch root).
+    ASSERT_TRUE(p->emulators != nullptr);
+    EXPECT_FALSE(p->emulators->appInstalled("org.dolphinemu.dolphinemu"));
 }
 
 TEST(LinuxPlatform, HasIsFalseWithoutCapabilities) {

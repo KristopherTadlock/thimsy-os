@@ -1,0 +1,7 @@
+config BR2_PACKAGE_THIMSY_EMULATORS
+	bool "thimsy-emulators"
+	help
+	  The shipped emulator definitions (mods/emulators/*.json),
+	  installed in /usr/share/thimsy/emulators/, which Nano reads
+	  to know the emulators the image has and how to start them
+	  (docs/linux/DECISIONS.md CU-EMU-DEFS). Apache-2.0.

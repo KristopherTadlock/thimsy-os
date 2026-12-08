@@ -28,6 +28,7 @@
 #define GAMMAOS_NANO_PS3_DATA_H
 
 #include "NanoMenu.h"
+#include "platform/seams/EmulatorPaths.h"   // the DraStic rows' descriptions (CU-EMU-DEFS, S-1/drastic)
 
 namespace android {
 
@@ -88,8 +89,10 @@ static const Ps3DataItem kGameSettingsCh[] = {
   {"Quick Resume",22,"Boots straight back into the game you were playing, restored from its save state, instead of the home. Off: every boot starts at the home. Applies from the next game launch.","Off",1,nullptr,0},
   {"Rescan Games",8,"Searches your ROM folders again and rebuilds the game list. Games you have deleted are removed, including from Recently Played.",nullptr,1,nullptr,0},
   {"Hidden Games",5,"Games you have hidden with Hide Game in a game's options. They are not deleted. Select a game to show it in its game list again.",nullptr,1,nullptr,0},
-  {"DraStic Data Folder",62,"Where the DS core keeps your saves, save states and shader overrides. Default is drastic-nano on internal storage; pick any folder on internal storage, the SD card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.","Default",1,nullptr,0},
-  {"DraStic Cheats Folder",62,"Where you can add your own DS cheat databases (usrcheat.dat files). Every file in this folder is merged with the built-in cheats when a DS game starts, and the in-game Cheats page can show built-in and custom cheats separately. Default is the cheats folder inside the DraStic data folder. Pick Use Default Folder to reset.","Default",1,nullptr,0},
+  // The two DraStic rows: each platform's text (the EmulatorPaths seam; the firmware's is the text these
+  // rows had, which its translations key on; Linux's names DraStic's own folder).
+  {"DraStic Data Folder",62,nanoseam::kDrasticDataFolderDesc,"Default",1,nullptr,0},
+  {"DraStic Cheats Folder",62,nanoseam::kDrasticCheatsFolderDesc,"Default",1,nullptr,0},
   {"Move ES-DE to microSD",62,"Moves your ES-DE folder and everything Nano keeps about your games (gamelists, collections, favourites, hidden games, titles, box art and other media) to the ES-DE folder on the microSD card, which then holds the only copy. A device running ES-DE can use the card as it is. Files already on the card are kept.",nullptr,1,nullptr,0},
   {"Move Emulator Files to microSD",62,"Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's installed games go with its saves, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.",nullptr,1,nullptr,0},
   {"Keep Emulator Files on microSD",22,"Keeps your emulators' settings, button maps, saves and save states on the microSD card and in step with it: what you change on the card reaches the emulators, and a reinstalled Thimsy or a new card gets them without asking. Turning it on moves the emulator files the card has no copy of.","Off",0,nullptr,0},
