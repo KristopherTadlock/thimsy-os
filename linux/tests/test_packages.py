@@ -910,12 +910,14 @@ BT_TREE = {
     "bluez5_utils": {"usr/libexec/bluetooth/bluetoothd": None, "usr/bin/bluetoothctl": None,
                      "usr/lib/libbluetooth.so.3": None, "etc/dbus-1/system.d/bluetooth.conf": "conf",
                      "etc/bluetooth/main.conf": "conf", "etc/init.d/S40bluetoothd": "sh"},
+    "thimsy-btagent": {"usr/bin/thimsy-btagent": None},
     "libglib2": {"usr/lib/libglib-2.0.so.0": None},
     "thimsy-nano": {"usr/bin/thimsy-nano": None},
 }
 NEEDS = {"usr/bin/dbus-daemon": ["libdbus-1.so.3", "libc.so.6"],
          "usr/libexec/bluetooth/bluetoothd": ["libdbus-1.so.3", "libglib-2.0.so.0"],
          "usr/bin/bluetoothctl": ["libglib-2.0.so.0", "libreadline.so.8"],
+         "usr/bin/thimsy-btagent": ["libdbus-1.so.3", "libstdc++.so.6", "libc.so.6"],
          "usr/bin/thimsy-nano": ["libdrm.so.2", "libc.so.6"],
          "usr/libexec/dbus-daemon-launch-helper": ["libdbus-1.so.3", "libexpat.so.1"]}
 # Listed but not packed: the helper Buildroot's permissions table names stays in the root (makedevs
@@ -971,8 +973,8 @@ class BtPack(unittest.TestCase):
         self.assertEqual(code, 0, err)
         tree = self.work / "bluetooth"
         m = json.loads((tree / "usr/share/thimsy/bluetooth.json").read_text(encoding="utf-8"))
-        self.assertEqual(m["packages"], ["dbus", "bluez5_utils"])
-        moved = sorted(bt_packed("dbus") + bt_packed("bluez5_utils")
+        self.assertEqual(m["packages"], ["dbus", "bluez5_utils", "thimsy-btagent"])
+        moved = sorted(bt_packed("dbus") + bt_packed("bluez5_utils") + bt_packed("thimsy-btagent")
                        + ["etc/init.d/deferred/D35bluetooth", "var/lib/bluetooth"])
         self.assertEqual(m["files"], moved)
         for rel in moved:
@@ -1046,6 +1048,28 @@ class BtPack(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("would lack bluetoothctl", err)
         self.assertTrue((self.target / "usr/bin/dbus-daemon").is_file())  # nothing moved
+
+    def test_the_pairing_agent_goes_into_the_pack(self):
+        """BT-AGENT: thimsy-btagent links libdbus, which leaves the root with the pack; left in
+        the root it would fail rule 3 (and start nowhere without Bluetooth). The pack must hold it:
+        D35bluetooth starts it."""
+        self.assertIn("thimsy-btagent", bt_pack.PACKAGES)
+        self.assertIn("thimsy-btagent", bt_pack.REQUIRED)
+        code, _, err = self.run_pack()
+        self.assertEqual(code, 0, err)
+        self.assertTrue((self.work / "bluetooth/usr/bin/thimsy-btagent").is_file())
+        self.assertFalse((self.target / "usr/bin/thimsy-btagent").exists())
+        # A tier whose list lacks the agent (the fragment does not select it): the pack is refused.
+        self.setUp()
+        kept = [line for line in self.list.read_text(encoding="utf-8").splitlines()
+                if not line.startswith("thimsy-btagent,")]
+        self.list.write_text("\n".join(kept) + "\n", encoding="utf-8")
+        code, _, err = self.run_pack()
+        self.assertEqual(code, 1)
+        self.assertIn("would lack thimsy-btagent", err)
+        # The fragment that adds BlueZ to a tier selects it.
+        frag = (LINUX / "configs/fragments/bluetooth.fragment").read_text(encoding="utf-8")
+        self.assertIn("BR2_PACKAGE_THIMSY_BTAGENT=y", frag)
 
     def test_a_program_left_needing_a_moved_library_fails(self):
         p = self.target / "usr/bin/retroarch"

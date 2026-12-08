@@ -5,6 +5,7 @@
 
 menu "Thimsy"
 	source "$BR2_EXTERNAL_THIMSY_PATH/package/libthimsy/Config.in"
+	source "$BR2_EXTERNAL_THIMSY_PATH/package/thimsy-btagent/Config.in"
 	source "$BR2_EXTERNAL_THIMSY_PATH/package/thimsy-data/Config.in"
 	source "$BR2_EXTERNAL_THIMSY_PATH/package/thimsy-fonts/Config.in"
 	source "$BR2_EXTERNAL_THIMSY_PATH/package/thimsy-gpu-pack/Config.in"

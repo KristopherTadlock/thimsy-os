@@ -21,3 +21,7 @@ BR2_PACKAGE_BLUEZ5_UTILS=y
 BR2_PACKAGE_BLUEZ5_UTILS_CLIENT=y
 BR2_PACKAGE_BLUEZ5_UTILS_PLUGINS_HID=y
 BR2_PACKAGE_BLUEZ5_UTILS_PLUGINS_HOG=y
+# The pairing agent (BT-AGENT; linux/docs/bluetooth.md): MIT, links
+# libdbus, so it is in tools/bt_pack.py's PACKAGES and REQUIRED and moves
+# into the pack with BlueZ.
+BR2_PACKAGE_THIMSY_BTAGENT=y

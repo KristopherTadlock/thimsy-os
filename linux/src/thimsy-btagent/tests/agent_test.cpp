@@ -1,0 +1,431 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Thimsy OS contributors
+//
+// The pairing agent's decisions (core/Agent.h) over a fake bus: BlueZ's agent requests come in as
+// calls, the agent's answers and BlueZ calls are recorded, the store is a map and the clock a
+// number. The wizard's side is played by writing the keys Nano's NanoMenuPS3Menu.cpp and
+// NanoMenuSettings.cpp write, then keysChanged(), as the store's watcher would.
+#include <map>
+#include <string>
+#include <vector>
+
+#include "core/Agent.h"
+#include "core/Protocol.h"
+#include "gtest/gtest.h"
+
+using namespace thimsy::btagent;
+
+namespace {
+
+const std::string kPad = "/org/bluez/hci0/dev_11_22_33_44_55_66";
+const std::string kPadMac = "11:22:33:44:55:66";
+const std::string kPhone = "/org/bluez/hci0/dev_AA_BB_CC_DD_EE_FF";
+const std::string kPhoneMac = "AA:BB:CC:DD:EE:FF";
+
+class FakeBus : public Bus {
+ public:
+    void replyPin(uint64_t call, const std::string& pin) override { record(call, "pin " + pin); }
+    void replyPasskey(uint64_t call, uint32_t passkey) override { record(call, "passkey " + std::to_string(passkey)); }
+    void replyOk(uint64_t call) override { record(call, "ok"); }
+    void reject(uint64_t call, const std::string&, bool canceled) override {
+        record(call, canceled ? "canceled" : "rejected");
+    }
+    DeviceInfo device(const std::string& path) override {
+        auto it = devices.find(path);
+        return it == devices.end() ? DeviceInfo() : it->second;
+    }
+    std::string devicePath(const std::string& mac) override {
+        for (const auto& d : devices) {
+            if (d.second.mac == mac) return d.first;
+        }
+        return "";
+    }
+    std::vector<std::string> pairedDevices() override {
+        std::vector<std::string> out;
+        for (const auto& d : devices) {
+            if (d.second.paired) out.push_back(d.first);
+        }
+        return out;
+    }
+    void pair(const std::string& path, int timeoutMs) override {
+        calls.push_back("pair " + path);
+        pairTimeout = timeoutMs;
+    }
+    void cancelPairing(const std::string& path) override { calls.push_back("cancel " + path); }
+    void setTrusted(const std::string& path) override { calls.push_back("trust " + path); }
+    void connect(const std::string& path, int) override { calls.push_back("connect " + path); }
+    void powerOn(int) override { calls.push_back("power on"); }
+
+    void record(uint64_t call, const std::string& what) {
+        if (answers.count(call)) answers[call] += " TWICE";   // a request answered twice is a bug
+        else answers[call] = what;
+    }
+    std::string answer(uint64_t call) const {
+        auto it = answers.find(call);
+        return it == answers.end() ? "" : it->second;
+    }
+
+    std::map<std::string, DeviceInfo> devices;
+    std::map<uint64_t, std::string> answers;
+    std::vector<std::string> calls;
+    int pairTimeout = 0;
+};
+
+class MapKeys : public Keys {
+ public:
+    std::string get(const std::string& key) override {
+        auto it = values.find(key);
+        return it == values.end() ? "" : it->second;
+    }
+    void set(const std::string& key, const std::string& value) override {
+        values[key] = value;
+        writes.push_back(key + "=" + value);
+    }
+    std::map<std::string, std::string> values;
+    std::vector<std::string> writes;
+};
+
+DeviceInfo dev(const std::string& mac, const std::string& name, bool paired = false, bool trusted = false,
+               bool input = false, bool connected = false) {
+    DeviceInfo d;
+    d.known = true;
+    d.mac = mac;
+    d.name = name;
+    d.paired = paired;
+    d.trusted = trusted;
+    d.input = input;
+    d.connected = connected;
+    return d;
+}
+
+class AgentTest : public ::testing::Test {
+ protected:
+    AgentTest() : agent(bus, keys, [this] { return now; }) {
+        bus.devices[kPad] = dev(kPadMac, "Pad Pro");
+        bus.devices[kPhone] = dev(kPhoneMac, "Phone");
+    }
+    // Nano writes a key; the store's watcher wakes the agent.
+    void nano(const char* key, const std::string& value) {
+        keys.values[key] = value;
+        agent.keysChanged();
+    }
+    std::string key(const char* k) { return keys.get(k); }
+    // Nano's Linux btWizPair: pair_cmd.
+    void startPairing(const std::string& mode, const std::string& pin = "", uint64_t seq = 1) {
+        PairCmd c;
+        c.seq = seq;
+        c.mac = kPadMac;
+        c.mode = mode;
+        c.pin = pin;
+        nano(keys::kPairCmd, formatPairCmd(c));
+    }
+
+    FakeBus bus;
+    MapKeys keys;
+    Ms now = 1000;
+    Agent agent;
+};
+
+}  // namespace
+
+TEST_F(AgentTest, StartIgnoresAnOldCommandAndClearsAStaleQuestion) {
+    keys.values[keys::kPairCmd] = "4\t" + kPadMac + "\task";   // from before a restart
+    keys.values[keys::kPairRequest] = "9\t2\t123456";
+    keys.values[keys::kReady] = "1";
+    agent.start();
+    agent.keysChanged();
+    EXPECT_TRUE(bus.calls.empty());
+    EXPECT_FALSE(agent.pairing());
+    EXPECT_EQ(key(keys::kPairRequest), "");
+    EXPECT_EQ(key(keys::kReady), "");
+    agent.setRegistered(true);
+    EXPECT_EQ(key(keys::kReady), "1");
+    agent.released();
+    EXPECT_EQ(key(keys::kReady), "");
+}
+
+TEST_F(AgentTest, AskModeSendsEachQuestionToTheWizard) {
+    agent.start();
+    startPairing("ask");
+    EXPECT_EQ(bus.calls, (std::vector<std::string>{"pair " + kPad}));
+    EXPECT_EQ(bus.pairTimeout, Agent::kPairAskTimeoutMs);
+    EXPECT_EQ(key(keys::kPairResult), "1 pairing");
+
+    // Numeric comparison: the wizard's WS_BT_PAIR_CONFIRM, answered "<seq> confirm".
+    agent.requestConfirmation(10, kPad, 4321);
+    EXPECT_EQ(key(keys::kPairRequest), "1\t2\t004321");
+    EXPECT_EQ(bus.answer(10), "");
+    nano(keys::kPairReply, "1 confirm");
+    EXPECT_EQ(bus.answer(10), "ok");
+    EXPECT_EQ(key(keys::kPairRequest), "");
+    EXPECT_EQ(key(keys::kPairReply), "");
+
+    // A PIN (WS_BT_PASSKEY with its 0000 default) and a pass key (WS_BT_PASSKEY_ENTRY).
+    agent.requestPinCode(11, kPad);
+    EXPECT_EQ(key(keys::kPairRequest), "2\t0\t");
+    nano(keys::kPairReply, "2 pin 1234");
+    EXPECT_EQ(bus.answer(11), "pin 1234");
+    agent.requestPasskey(12, kPad);
+    EXPECT_EQ(key(keys::kPairRequest), "3\t1\t");
+    nano(keys::kPairReply, "3 pin 012345");
+    EXPECT_EQ(bus.answer(12), "passkey 12345");
+
+    // A code to type on the device: shown on "Registering...", nothing asked.
+    agent.displayPasskey(kPad, 77);
+    EXPECT_EQ(key(keys::kPasskey), "000077");
+    EXPECT_EQ(key(keys::kPkVariant), "4");
+
+    agent.pairDone(kPad, true, "");
+    EXPECT_EQ(key(keys::kPairResult), "1 ok");
+    EXPECT_EQ(key(keys::kPasskey), "");
+    EXPECT_FALSE(agent.pairing());
+}
+
+TEST_F(AgentTest, AnAnswerToAnOldQuestionIsDropped) {
+    agent.start();
+    startPairing("ask");
+    agent.requestConfirmation(10, kPad, 1);
+    nano(keys::kPairReply, "7 confirm");   // not this question's number
+    EXPECT_EQ(bus.answer(10), "");
+    EXPECT_EQ(key(keys::kPairReply), "");
+    EXPECT_TRUE(agent.asking());
+    nano(keys::kPairReply, "1 pin 1234");  // the wrong kind of answer refuses
+    EXPECT_EQ(bus.answer(10), "rejected");
+}
+
+TEST_F(AgentTest, BackCancelsThePairing) {
+    agent.start();
+    startPairing("ask");
+    agent.requestConfirmation(10, kPad, 1);
+    nano(keys::kPairReply, "cancel");   // Back on WS_BT_REGISTERING
+    EXPECT_EQ(bus.answer(10), "canceled");
+    EXPECT_EQ(bus.calls.back(), "cancel " + kPad);
+    EXPECT_EQ(key(keys::kPairRequest), "");
+    EXPECT_EQ(key(keys::kPairReply), "");
+    // A question after Back is refused at once.
+    agent.requestPinCode(11, kPad);
+    EXPECT_EQ(bus.answer(11), "canceled");
+    agent.pairDone(kPad, false, "org.bluez.Error.AuthenticationCanceled");
+    EXPECT_EQ(key(keys::kPairResult), "1 error:AuthenticationCanceled");
+}
+
+TEST_F(AgentTest, BackBeforeTheFirstQuestion) {
+    agent.start();
+    startPairing("ask");
+    nano(keys::kPairReply, "cancel");
+    EXPECT_EQ(bus.calls.back(), "cancel " + kPad);
+    agent.requestConfirmation(10, kPad, 1);
+    EXPECT_EQ(bus.answer(10), "canceled");
+    EXPECT_EQ(key(keys::kPairRequest), "");
+}
+
+TEST_F(AgentTest, AQuestionNobodyAnswersIsRefusedAfterAMinute) {
+    agent.start();
+    startPairing("ask");
+    agent.requestConfirmation(10, kPad, 1);
+    EXPECT_EQ(agent.nextDeadline(), now + Agent::kAskTimeoutMs);
+    now += Agent::kAskTimeoutMs - 1;
+    agent.tick();
+    EXPECT_EQ(bus.answer(10), "");
+    now += 1;
+    agent.tick();
+    EXPECT_EQ(bus.answer(10), "rejected");
+    EXPECT_EQ(key(keys::kPairRequest), "");
+    EXPECT_EQ(agent.nextDeadline(), -1);
+}
+
+TEST_F(AgentTest, BlueZWithdrawingAQuestionClearsIt) {
+    agent.start();
+    startPairing("ask");
+    agent.requestConfirmation(10, kPad, 1);
+    agent.cancel();
+    EXPECT_EQ(bus.answer(10), "");   // no reply is due
+    EXPECT_EQ(key(keys::kPairRequest), "");
+    EXPECT_FALSE(agent.asking());
+}
+
+TEST_F(AgentTest, PinAndAutoModesAnswerThemselves) {
+    agent.start();
+    startPairing("pin", "8888");
+    EXPECT_EQ(bus.pairTimeout, Agent::kPairTimeoutMs);
+    agent.requestPinCode(1, kPad);
+    EXPECT_EQ(bus.answer(1), "pin 8888");
+    agent.requestPasskey(2, kPad);
+    EXPECT_EQ(bus.answer(2), "passkey 8888");
+    agent.requestConfirmation(3, kPad, 5);
+    EXPECT_EQ(bus.answer(3), "ok");
+    EXPECT_EQ(key(keys::kPairRequest), "");   // nothing asked
+    agent.pairDone(kPad, false, "org.bluez.Error.AlreadyExists");
+    EXPECT_EQ(key(keys::kPairResult), "1 ok");
+
+    startPairing("auto", "", 2);
+    agent.requestPinCode(4, kPad);
+    EXPECT_EQ(bus.answer(4), "pin 0000");
+    agent.requestPasskey(5, kPad);
+    EXPECT_EQ(bus.answer(5), "rejected");   // no pass key to give
+    agent.requestAuthorization(6, kPad);
+    EXPECT_EQ(bus.answer(6), "ok");
+}
+
+TEST_F(AgentTest, PairCommandsTheAgentCannotRun) {
+    agent.start();
+    PairCmd c;
+    c.seq = 5;
+    c.mac = "00:00:00:00:00:01";
+    c.mode = "auto";
+    nano(keys::kPairCmd, formatPairCmd(c));   // BlueZ does not know it
+    EXPECT_EQ(key(keys::kPairResult), "5 error:unknown device");
+    startPairing("auto", "", 6);
+    startPairing("auto", "", 7);              // one at a time
+    EXPECT_EQ(key(keys::kPairResult), "7 error:busy");
+    nano(keys::kPairCmd, "8\tnot a mac\tauto");
+    EXPECT_EQ(key(keys::kPairResult), "7 error:busy");   // ignored
+}
+
+TEST_F(AgentTest, InboundOnlyWhileReceiving) {
+    agent.start();
+    agent.requestConfirmation(1, kPhone, 123456);
+    EXPECT_EQ(bus.answer(1), "rejected");
+    EXPECT_EQ(key(keys::kInbound), "");
+    agent.requestAuthorization(2, kPhone);
+    EXPECT_EQ(bus.answer(2), "rejected");
+    EXPECT_FALSE(agent.displayPinCode(kPhone, "1234"));
+}
+
+TEST_F(AgentTest, InboundAcceptedThroughTheWizard) {
+    agent.start();
+    nano(keys::kInboundOpen, "1");   // btWizStartReceive
+    agent.requestConfirmation(1, kPhone, 123456);
+    EXPECT_EQ(key(keys::kInbound), kPhoneMac + "\tPhone\t2\t123456");
+    EXPECT_EQ(bus.answer(1), "");
+    // A second device meanwhile: busy.
+    agent.requestAuthorization(2, kPad);
+    EXPECT_EQ(bus.answer(2), "rejected");
+    // The wizard reads and clears the key, then the user says Yes (btConfirmInbound).
+    keys.values[keys::kInbound] = "";
+    nano(keys::kInboundReply, kPhoneMac + " accept");
+    EXPECT_EQ(bus.answer(1), "ok");
+    EXPECT_EQ(bus.calls.back(), "trust " + kPhone);
+    EXPECT_EQ(key(keys::kInboundReply), "");
+    EXPECT_FALSE(agent.asking());
+    // Its profiles may connect now.
+    agent.authorizeService(3, kPhone, "0000110a-0000-1000-8000-00805f9b34fb");
+    EXPECT_EQ(bus.answer(3), "ok");
+}
+
+// The wizard's Yes: WS_BT_INBOUND_PAIRING runs btWizStopReceive (inbound_open=0, inbound cleared),
+// then btWizInboundAcceptAsync sends the accept from its worker.
+TEST_F(AgentTest, InboundYesClosesTheScreenBeforeTheAccept) {
+    agent.start();
+    nano(keys::kInboundOpen, "1");
+    agent.requestConfirmation(1, kPhone, 123456);
+    keys.values[keys::kInbound] = "";
+    nano(keys::kInboundOpen, "0");
+    now += 200;
+    agent.tick();
+    nano(keys::kInboundReply, kPhoneMac + " accept");
+    EXPECT_EQ(bus.answer(1), "ok");
+    EXPECT_EQ(agent.nextDeadline(), -1);
+}
+
+TEST_F(AgentTest, InboundPinIsTheDefault0000) {
+    agent.start();
+    nano(keys::kInboundOpen, "1");
+    agent.requestPinCode(1, kPhone);
+    EXPECT_EQ(key(keys::kInbound), kPhoneMac + "\tPhone\t0\t");
+    nano(keys::kInboundReply, kPhoneMac + " accept");
+    EXPECT_EQ(bus.answer(1), "pin 0000");
+}
+
+TEST_F(AgentTest, InboundRejectedOrLeft) {
+    agent.start();
+    nano(keys::kInboundOpen, "1");
+    agent.requestAuthorization(1, kPhone);
+    nano(keys::kInboundReply, kPhoneMac + " reject");
+    EXPECT_EQ(bus.answer(1), "rejected");
+    EXPECT_EQ(key(keys::kInbound), "");   // the agent takes back what the wizard did not read
+
+    agent.requestAuthorization(2, kPhone);
+    nano(keys::kInboundReply, kPadMac + " accept");   // another device: nothing
+    EXPECT_EQ(bus.answer(2), "");
+    nano(keys::kInboundOpen, "0");                     // btWizStopReceive (Back)
+    EXPECT_EQ(bus.answer(2), "");                      // the Yes path leaves the screen first
+    EXPECT_EQ(agent.nextDeadline(), now + Agent::kLeaveGraceMs);
+    now += Agent::kLeaveGraceMs;
+    agent.tick();
+    EXPECT_EQ(bus.answer(2), "rejected");
+
+    // A code shown for a device the user then refuses: the pairing is cancelled.
+    nano(keys::kInboundOpen, "1");
+    agent.displayPasskey(kPhone, 42);
+    EXPECT_EQ(key(keys::kInbound), kPhoneMac + "\tPhone\t4\t000042");
+    EXPECT_EQ(key(keys::kPasskey), "000042");
+    nano(keys::kInboundReply, kPhoneMac + " reject");
+    EXPECT_EQ(bus.calls.back(), "cancel " + kPhone);
+}
+
+TEST_F(AgentTest, InboundPasskeyEntryCannotBeAnswered) {
+    agent.start();
+    nano(keys::kInboundOpen, "1");
+    agent.requestPasskey(1, kPhone);
+    EXPECT_EQ(key(keys::kInbound), kPhoneMac + "\tPhone\t1\t");
+    nano(keys::kInboundReply, kPhoneMac + " accept");
+    EXPECT_EQ(bus.answer(1), "rejected");
+}
+
+TEST_F(AgentTest, ServicesOfRegisteredDevicesOnly) {
+    agent.start();
+    agent.authorizeService(1, kPhone, "x");
+    EXPECT_EQ(bus.answer(1), "rejected");
+    bus.devices[kPhone].paired = true;
+    agent.authorizeService(2, kPhone, "x");
+    EXPECT_EQ(bus.answer(2), "ok");
+    startPairing("auto");
+    agent.authorizeService(3, kPad, "x");   // the device being paired
+    EXPECT_EQ(bus.answer(3), "ok");
+}
+
+TEST_F(AgentTest, WakeReconnectsTrustedInputDevices) {
+    agent.start();
+    bus.devices[kPad] = dev(kPadMac, "Pad", true, true, true, false);
+    bus.devices["/org/bluez/hci0/dev_11_22_33_44_55_77"] = dev("11:22:33:44:55:77", "Pad 2", true, true, true, false);
+    bus.devices["/org/bluez/hci0/dev_11_22_33_44_55_88"] = dev("11:22:33:44:55:88", "Connected", true, true, true, true);
+    bus.devices["/org/bluez/hci0/dev_11_22_33_44_55_99"] = dev("11:22:33:44:55:99", "Untrusted", true, false, true);
+    bus.devices[kPhone] = dev(kPhoneMac, "Speaker", true, true, false);   // not an input device
+    nano(keys::kResume, "1");
+    EXPECT_EQ(bus.calls, (std::vector<std::string>{"power on"}));
+    agent.poweredDone(true);
+    EXPECT_EQ(bus.calls.back(), "connect " + kPad);
+    agent.connectDone(kPad, false);
+    EXPECT_EQ(bus.calls.back(), "connect /org/bluez/hci0/dev_11_22_33_44_55_77");
+    agent.connectDone("/org/bluez/hci0/dev_11_22_33_44_55_77", true);
+    EXPECT_EQ(bus.calls.size(), 3u);   // nothing else to connect
+    EXPECT_EQ(agent.nextDeadline(), -1);
+}
+
+TEST_F(AgentTest, WakeStopsOnSleepOrTimeout) {
+    agent.start();
+    bus.devices[kPad] = dev(kPadMac, "Pad", true, true, true, false);
+    nano(keys::kResume, "1");
+    agent.poweredDone(true);
+    EXPECT_EQ(bus.calls.back(), "connect " + kPad);
+    nano(keys::kPowerState, "sleeping");
+    agent.connectDone(kPad, true);
+    EXPECT_EQ(bus.calls.size(), 2u);
+
+    // Asleep: a resume key written meanwhile does nothing.
+    nano(keys::kResume, "2");
+    EXPECT_EQ(bus.calls.size(), 2u);
+    nano(keys::kPowerState, "awake");
+    nano(keys::kResume, "3");
+    EXPECT_EQ(bus.calls.back(), "power on");
+    EXPECT_EQ(agent.nextDeadline(), now + Agent::kResumeMaxMs);
+    now += Agent::kResumeMaxMs;
+    agent.tick();
+    agent.poweredDone(true);   // too late: ignored
+    EXPECT_EQ(bus.calls.back(), "power on");
+    // A controller that did not power on connects nothing.
+    nano(keys::kResume, "4");
+    agent.poweredDone(false);
+    EXPECT_EQ(bus.calls.back(), "power on");
+}

@@ -14,7 +14,13 @@
 # this script, then bluetoothctl (nano/platform/linux/actions). Both daemons
 # run in the foreground of background jobs, with their pids in /run, so stop
 # (rcK, through rcD stop) ends exactly them: bluetoothd first (it writes its
-# state on TERM), then the bus. The pairings live on the data partition:
+# state on TERM), then the bus. The pairing agent, thimsy-btagent, starts
+# after bluetoothd and stops first (BT-AGENT, linux/docs/bluetooth.md): it
+# registers itself as BlueZ's default agent once bluetoothd is on the bus,
+# and takes pairing questions to Nano's wizard. Without it (an image without
+# the package) Bluetooth still works and pairing asks nothing, as before.
+# Its output goes to /run/thimsy/log/btagent.log. The pairings live on the
+# data partition:
 # /var/lib/bluetooth links to /storage/.config/thimsy/bluetooth
 # (post-build.d/15-state-links.sh).
 #
@@ -47,9 +53,14 @@ BTD_PID=$R/run/bluetoothd.pid
 DBUS_SOCKET=$R/run/dbus/system_bus_socket
 STATE_DIR=$THIMSY_CONFIG/bluetooth
 LOCK=$R/run/thimsy/bluetooth.lock
-# The daemons' names as /proc/PID/comm shows them (both under 16 bytes).
+# The pairing agent (not in lib.sh: only this script runs it).
+thimsy_tool BTAGENT thimsy-btagent
+AGENT_PID=$R/run/thimsy-btagent.pid
+AGENT_LOG=$R/run/thimsy/log/btagent.log
+# The daemons' names as /proc/PID/comm shows them (all under 16 bytes).
 BTD_NAME=${BLUETOOTHD##*/}
 DBUS_NAME=${DBUS_DAEMON##*/}
+AGENT_NAME=${BTAGENT##*/}
 
 # BlueZ installs bluetoothd in its libexec directory, not on PATH.
 bluetoothd_path() {
@@ -158,6 +169,30 @@ start_bus() {
 	[ -e "$DBUS_SOCKET" ]
 }
 
+# agent_path: the agent's program in AGENT, or false when the image has none.
+agent_path() {
+	case $BTAGENT in
+	*/*) AGENT=$BTAGENT ;;
+	*) AGENT=$R/usr/bin/$BTAGENT ;;
+	esac
+	[ -x "$AGENT" ]
+}
+
+# start_agent: thimsy-btagent, once. It waits for bluetoothd on the bus by
+# itself, so it needs no wait here.
+start_agent() {
+	pid_of "$AGENT_PID" "$AGENT_NAME" && return 0
+	if ! agent_path; then
+		thimsy_log $TAG "no thimsy-btagent on this image: pairing asks nothing"
+		return 0
+	fi
+	mkdir -p "${AGENT_LOG%/*}"
+	"$AGENT" < /dev/null >> "$AGENT_LOG" 2>&1 9>&- &
+	agent=$!
+	printf '%s\n' "$agent" > "$AGENT_PID"
+	wait_exec "$agent" "$AGENT_NAME"
+}
+
 case ${1:-start} in
 start)
 	thimsy_persist persist.thimsy.bluetooth.enabled 0
@@ -171,7 +206,10 @@ start)
 		thimsy_log $TAG "Bluetooth is on, but this device has none (device.json)"
 		exit 3
 	fi
-	pid_of "$BTD_PID" "$BTD_NAME" && exit 0
+	if pid_of "$BTD_PID" "$BTD_NAME"; then
+		start_agent
+		exit 0
+	fi
 	if ! bluetoothd_path; then
 		thimsy_warn $TAG "Bluetooth is on, but bluetoothd is not on this image"
 		exit 1
@@ -195,10 +233,12 @@ start)
 	btd=$!
 	printf '%s\n' "$btd" > "$BTD_PID"
 	wait_exec "$btd" "$BTD_NAME"
+	start_agent
 	thimsy_log $TAG "D-Bus and bluetoothd started"
 	;;
 stop)
 	take_lock
+	stop_pidfile "$AGENT_PID" "$AGENT_NAME"
 	stop_pidfile "$BTD_PID" "$BTD_NAME"
 	stop_pidfile "$DBUS_PID" "$DBUS_NAME"
 	;;
