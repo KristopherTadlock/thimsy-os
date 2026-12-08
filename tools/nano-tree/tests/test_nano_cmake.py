@@ -825,7 +825,7 @@ class Flags(Base):
         mk = _read(COMPAT_MK)
         mk_headers = re.findall(r"compat_has_header,([a-z_/]+\.h)\),-l([a-z]+)", mk)
         self.assertEqual(sorted(h for h, _ in mk_headers),
-                         sorted(["png.h", "jpeglib.h", "webp/decode.h", "webp/demux.h", "gif_lib.h"]))
+                         sorted(["png.h", "jpeglib.h", "webp/decode.h", "webp/demux.h", "gif_lib.h", "avif/avif.h"]))
         calls = [c.args for c in self.cmds if c.name == "nano_image_format"]
         cmake_headers = {a[1] for a in calls} | {"webp/demux.h"}
         self.assertEqual(cmake_headers, {h for h, _ in mk_headers})

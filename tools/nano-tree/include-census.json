@@ -1889,11 +1889,17 @@
     "shim:compat/include/android/imagedecoder.h"
    ],
    "conditional": [
+    "optional:avif/avif.h",
     "optional:gif_lib.h",
     "optional:jpeglib.h",
+    "optional:libavcodec/avcodec.h",
+    "optional:libavformat/avformat.h",
+    "optional:libswscale/swscale.h",
     "optional:png.h",
     "optional:webp/decode.h",
-    "optional:webp/demux.h"
+    "optional:webp/demux.h",
+    "unknown:libavutil/frame.h",
+    "unknown:libavutil/pixfmt.h"
    ]
   },
   "compat/src/imagereader_linux.cpp": {

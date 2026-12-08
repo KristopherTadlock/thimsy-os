@@ -33,7 +33,10 @@
 # limit and ask the OOM killer to take them first; test programs run with address space
 # randomisation off (GCC 9's ASan hangs on WSL2's kernel otherwise) and a timeout. Builds go out of
 # tree, under COMPAT_O. The image decoder links the image libraries whose headers are installed
-# (the same __has_include probe its source makes); without them its decoding tests skip.
+# (the same __has_include probe its source makes); without them its decoding tests skip. HEIF
+# decodes through FFmpeg's libraries when pkg-config finds FFmpeg 7.1 or later (CU-IMG): then
+# imagedecoder.cpp is built with NANOCOMPAT_WITH_HEIF_FFMPEG, as the image's NANO_MEDIA_FFMPEG
+# builds it, and the HEIF tests make their fixtures with FFmpeg's HEVC encoder.
 
 COMPAT_MK := $(abspath $(lastword $(MAKEFILE_LIST)))
 COMPAT_TEST_DIR := $(patsubst %/,%,$(dir $(COMPAT_MK)))
@@ -53,9 +56,16 @@ COMPAT_ASAN_FLAGS := -O0 -g -fsanitize=address,undefined -fno-omit-frame-pointer
 COMPAT_REL_FLAGS := -O2 -g
 
 NANOCOMPAT_CPPFLAGS := -I$(COMPAT_NANO_DIR)/compat/include -include nanocompat/bionic.h
-COMPAT_SRC_CPPFLAGS := $(NANOCOMPAT_CPPFLAGS) -I$(COMPAT_LIBTHIMSY_DIR)/include
+COMPAT_SRC_CPPFLAGS := $(NANOCOMPAT_CPPFLAGS) -I$(COMPAT_LIBTHIMSY_DIR)/include $(COMPAT_HEIF_CPPFLAGS)
 COMPAT_TEST_CPPFLAGS := $(COMPAT_SRC_CPPFLAGS) -I$(COMPAT_LIBTHIMSY_DIR)/testing -I$(COMPAT_NANO_DIR)/compat/src \
 	-I$(COMPAT_TEST_DIR)
+
+# HEIF through FFmpeg (libavformat 61.7 is FFmpeg 7.1, the first with HEIF tile grids): its flags
+# and libraries, or nothing.
+COMPAT_HEIF_PKGS := libavformat libavcodec libswscale libavutil
+COMPAT_HAVE_HEIF := $(shell pkg-config --exists 'libavformat >= 61.7.100' $(COMPAT_HEIF_PKGS) 2>/dev/null && echo yes)
+COMPAT_HEIF_CPPFLAGS := $(if $(COMPAT_HAVE_HEIF),-DNANOCOMPAT_WITH_HEIF_FFMPEG $(shell pkg-config --cflags $(COMPAT_HEIF_PKGS)))
+COMPAT_HEIF_LDLIBS := $(if $(COMPAT_HAVE_HEIF),$(shell pkg-config --libs $(COMPAT_HEIF_PKGS)))
 
 # The image libraries whose headers this machine has (imagedecoder.cpp uses exactly these).
 compat_has_header = $(shell printf '\043include <%s>\n' '$(1)' | $(CXX) -E -x c++ - >/dev/null 2>&1 && echo yes)
@@ -64,7 +74,9 @@ NANOCOMPAT_IMAGE_LDLIBS := $(strip \
 	$(if $(call compat_has_header,jpeglib.h),-ljpeg) \
 	$(if $(call compat_has_header,webp/decode.h),-lwebp) \
 	$(if $(call compat_has_header,webp/demux.h),-lwebpdemux) \
-	$(if $(call compat_has_header,gif_lib.h),-lgif))
+	$(if $(call compat_has_header,gif_lib.h),-lgif) \
+	$(if $(call compat_has_header,avif/avif.h),-lavif) \
+	$(COMPAT_HEIF_LDLIBS))
 
 # ndk_media_ffmpeg and imagereader_linux are the Linux media back end's (CU-MEDIA-CORE): empty here,
 # where NANO_MEDIA_FFMPEG is not defined (platform/linux/tests/mk.d/media.mk builds them with it).
@@ -83,7 +95,7 @@ NANOCOMPAT_REL_LIBS := $(COMPAT_REL_LIB) $(COMPAT_LIBTHIMSY_REL) $(NANOCOMPAT_IM
 
 # One program per test; a program's extra translation units (.cpp, or .c compiled as C).
 COMPAT_TESTS := properties_test system_properties_test log_test refbase_test thread_test bionic_test \
-	utils_test base_test imagedecoder_test init_test
+	utils_test base_test imagedecoder_test imagedecoder_isobmff_test init_test
 COMPAT_EXTRA_log_test := log_ndebug_on.cpp log_ndebug_off.cpp log_ndebug_default.cpp
 COMPAT_EXTRA_bionic_test := bionic_c.c headers_c.c
 COMPAT_TEST_BINS := $(COMPAT_TESTS:%=$(COMPAT_O)/test/%)
@@ -158,6 +170,7 @@ $(foreach t,$(COMPAT_TESTS),$(eval $(call COMPAT_TEST_RULE,$(t))))
 # Runs every test program, prints its output and a total; fails if any program fails.
 check-compat: compat-guard $(if $(filter 1,$(COMPAT_WITH_LIBTHIMSY)),compat-libthimsy-check) $(COMPAT_TEST_BINS)
 	@echo "nano compat: image libraries: $(if $(NANOCOMPAT_IMAGE_LDLIBS),$(NANOCOMPAT_IMAGE_LDLIBS),none (decoding tests skip))"
+	@echo "nano compat: HEIF through FFmpeg: $(if $(COMPAT_HAVE_HEIF),yes,no (FFmpeg 7.1 or later not found; HEIF tests skip))"
 	@mkdir -p $(COMPAT_O)/log; total=0; failed=0; skipped=0; bad=""; \
 	for t in $(COMPAT_TESTS); do \
 		echo "== $$t"; \

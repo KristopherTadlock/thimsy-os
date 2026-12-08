@@ -14,12 +14,23 @@
  * limitations under the License.
  */
 
-// AImageDecoder (android/imagedecoder.h) on libpng, libjpeg, libwebp and giflib, for the Linux and
-// host builds of Nano (IMPLEMENTATION.md B.2, decision I30). Each library is used only if its
-// header was found when this file was compiled; a format without one is unsupported, so the shim
-// compiles and works (with fewer formats) on a machine that has none of them. The build must link
-// the libraries whose headers it found: nano/test/host/compat/compat.mk probes the same headers.
-// NANOCOMPAT_NO_PNG, _NO_JPEG, _NO_WEBP and _NO_GIF switch one off.
+// AImageDecoder (android/imagedecoder.h) on libpng, libjpeg, libwebp, giflib and libavif, with HEIF
+// through FFmpeg, for the Linux and host builds of Nano (IMPLEMENTATION.md B.2, decision I30, which
+// CU-IMG overrides for HEIF and AVIF). Each library is used only if its header was found when this
+// file was compiled; a format without one is unsupported, so the shim compiles and works (with
+// fewer formats) on a machine that has none of them. The build must link the libraries whose
+// headers it found: nano/test/host/compat/compat.mk probes the same headers.
+// NANOCOMPAT_NO_PNG, _NO_JPEG, _NO_WEBP, _NO_GIF, _NO_AVIF and _NO_HEIF switch one off.
+//
+// AVIF (CU-IMG): libavif with dav1d, the AV1 decoder (both BSD-2-Clause); stills and image
+// sequences. HEIF and HEIC (CU-IMG; OA-83, OQ-HEIF): FFmpeg's mov demuxer, which gives a HEIF file's
+// items as streams and a grid or overlay as a tile-grid stream group, and its HEVC decoder; the
+// tiles are stitched here. Only where FFmpeg's libraries are the build's anyway: the Linux image's
+// media back end (NANO_MEDIA_FFMPEG, NANO_WITH_MEDIA=ON), or the host's compat tests when they find
+// FFmpeg 7.1 or later (NANOCOMPAT_WITH_HEIF_FFMPEG, compat.mk). Swapping HEIF to libheif later is
+// local to decodeHeif. Both read their size, alpha and transforms (ispe, clap, irot, imir, auxC)
+// from the file's meta box here, without a library, then decode with one thread on the caller's
+// thread (Nano's image loader): nothing here runs per frame, and nothing runs while a game does.
 
 #include <android/imagedecoder.h>
 
@@ -33,7 +44,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "imagedecoder_internal.h"
@@ -61,6 +74,29 @@
 #include <gif_lib.h>
 #if defined(GIFLIB_MAJOR) && (GIFLIB_MAJOR > 5 || (GIFLIB_MAJOR == 5 && GIFLIB_MINOR >= 1))
 #define NANOCOMPAT_HAVE_GIF 1
+#endif
+#endif
+// libavif 1.0 or later (the avifImageMirror axis, AVIF_STRICT_DISABLED, repetitionCount).
+#if __has_include(<avif/avif.h>) && !defined(NANOCOMPAT_NO_AVIF)
+#include <avif/avif.h>
+#if defined(AVIF_VERSION_MAJOR) && AVIF_VERSION_MAJOR >= 1
+#define NANOCOMPAT_HAVE_AVIF 1
+#endif
+#endif
+// FFmpeg 7.1 (libavformat 61.7) or later: HEIF items and tile grids in the mov demuxer.
+#if (defined(NANO_MEDIA_FFMPEG) || defined(NANOCOMPAT_WITH_HEIF_FFMPEG)) && !defined(NANOCOMPAT_NO_HEIF)
+#if __has_include(<libavformat/avformat.h>) && __has_include(<libavcodec/avcodec.h>) && \
+    __has_include(<libswscale/swscale.h>)
+extern "C" {
+#include <libavcodec/avcodec.h>
+#include <libavformat/avformat.h>
+#include <libavutil/frame.h>
+#include <libavutil/pixfmt.h>
+#include <libswscale/swscale.h>
+}
+#if LIBAVFORMAT_VERSION_INT >= AV_VERSION_INT(61, 7, 100)
+#define NANOCOMPAT_HAVE_HEIF 1
+#endif
 #endif
 #endif
 #endif
@@ -269,6 +305,430 @@ HeaderResult readWebp(const uint8_t* d, size_t n, Header* h) {
     return h->width > 0 && h->height > 0 ? HeaderResult::Ok : HeaderResult::Invalid;
 }
 
+// ---- HEIF and AVIF: the ISO BMFF boxes (ISO/IEC 14496-12) and the meta box (ISO/IEC 23008-12) ----
+
+constexpr uint32_t fourcc(char a, char b, char c, char d) {
+    return (uint32_t(uint8_t(a)) << 24) | (uint32_t(uint8_t(b)) << 16) | (uint32_t(uint8_t(c)) << 8) |
+           uint32_t(uint8_t(d));
+}
+
+// Caps on what one file may declare, so a hostile file cannot make the parser allocate much.
+constexpr size_t kMaxIsoEntries = 65536;
+constexpr size_t kMaxIsoRefTargets = size_t(1) << 20;
+
+struct Box {
+    uint32_t type = 0;
+    const uint8_t* payload = nullptr;
+    size_t size = 0;  // the payload's
+};
+
+enum class BoxRead { Ok, End, Truncated, Bad };
+
+// The box at *pos in d[0, n); *pos moves past it. A size of 0 runs to the end of the data.
+BoxRead nextBox(const uint8_t* d, size_t n, size_t* pos, Box* b) {
+    if (*pos >= n) return BoxRead::End;
+    if (n - *pos < 8) return BoxRead::Truncated;
+    const uint8_t* p = d + *pos;
+    uint64_t size = be32(p);
+    size_t header = 8;
+    b->type = be32(p + 4);
+    if (size == 1) {
+        if (n - *pos < 16) return BoxRead::Truncated;
+        size = (uint64_t(be32(p + 8)) << 32) | be32(p + 12);
+        header = 16;
+    } else if (size == 0) {
+        size = n - *pos;
+    }
+    if (size < header) return BoxRead::Bad;
+    if (size > uint64_t(n - *pos)) return BoxRead::Truncated;
+    b->payload = p + header;
+    b->size = size_t(size) - header;
+    *pos += size_t(size);
+    return BoxRead::Ok;
+}
+
+// Big-endian fields from a box's payload; reading past its end clears ok and gives zeros.
+struct Cursor {
+    const uint8_t* p;
+    size_t n;
+    size_t pos = 0;
+    bool ok = true;
+
+    Cursor(const uint8_t* data, size_t size) : p(data), n(size) {}
+    bool need(size_t k) {
+        if (!ok || n - pos < k) ok = false;
+        return ok;
+    }
+    uint8_t u8() { return need(1) ? p[pos++] : 0; }
+    uint16_t u16() {
+        if (!need(2)) return 0;
+        const uint16_t v = be16(p + pos);
+        pos += 2;
+        return v;
+    }
+    uint32_t u24() {
+        if (!need(3)) return 0;
+        const uint32_t v = (uint32_t(p[pos]) << 16) | (uint32_t(p[pos + 1]) << 8) | p[pos + 2];
+        pos += 3;
+        return v;
+    }
+    uint32_t u32() {
+        if (!need(4)) return 0;
+        const uint32_t v = be32(p + pos);
+        pos += 4;
+        return v;
+    }
+    uint32_t id(bool wide) { return wide ? u32() : u16(); }
+    void skip(size_t k) {
+        if (need(k)) pos += k;
+    }
+    const uint8_t* here() const { return p + pos; }
+    size_t left() const { return ok ? n - pos : 0; }
+};
+
+struct IsoItem {
+    uint32_t id = 0;
+    uint32_t type = 0;  // 0 for an infe of version 0 or 1, which has none
+};
+
+struct IsoRef {
+    uint32_t type = 0;
+    uint32_t from = 0;
+    std::vector<uint32_t> to;
+};
+
+struct IsoMeta {
+    bool hasPrimary = false;
+    uint32_t primary = 0;
+    std::vector<IsoItem> items;
+    std::vector<Box> props;  // ipco's children; an association's index n is props[n - 1]
+    std::map<uint32_t, std::vector<uint16_t>> assoc;
+    std::vector<IsoRef> refs;
+
+    const IsoItem* item(uint32_t id) const {
+        for (const IsoItem& i : items) {
+            if (i.id == id) return &i;
+        }
+        return nullptr;
+    }
+    // The properties associated with an item, in the order ipma lists them.
+    std::vector<const Box*> propsOf(uint32_t id) const {
+        std::vector<const Box*> out;
+        auto it = assoc.find(id);
+        if (it == assoc.end()) return out;
+        for (uint16_t index : it->second) {
+            if (index >= 1 && index <= props.size()) out.push_back(&props[index - 1u]);
+        }
+        return out;
+    }
+    // The first item a reference of the type from `from` points to, or 0.
+    uint32_t firstRef(uint32_t type, uint32_t from) const {
+        for (const IsoRef& r : refs) {
+            if (r.type == type && r.from == from && !r.to.empty()) return r.to[0];
+        }
+        return 0;
+    }
+};
+
+bool parseIinf(const Box& b, IsoMeta* m) {
+    Cursor c(b.payload, b.size);
+    const uint8_t version = c.u8();
+    c.skip(3);
+    const uint32_t count = version == 0 ? c.u16() : c.u32();
+    if (!c.ok || count > kMaxIsoEntries) return false;
+    size_t pos = c.pos;
+    Box e;
+    for (uint32_t i = 0; i < count; i++) {
+        if (nextBox(b.payload, b.size, &pos, &e) != BoxRead::Ok) return false;
+        if (e.type != fourcc('i', 'n', 'f', 'e')) continue;
+        Cursor ec(e.payload, e.size);
+        const uint8_t v = ec.u8();
+        ec.skip(3);
+        IsoItem item;
+        if (v >= 2) {
+            item.id = ec.id(v != 2);
+            ec.u16();  // item_protection_index
+            item.type = ec.u32();
+        } else {
+            item.id = ec.u16();
+        }
+        if (!ec.ok) return false;
+        m->items.push_back(item);
+    }
+    return true;
+}
+
+bool parseIref(const Box& b, IsoMeta* m) {
+    Cursor c(b.payload, b.size);
+    const uint8_t version = c.u8();
+    c.skip(3);
+    if (!c.ok) return false;
+    size_t pos = c.pos, targets = 0;
+    Box r;
+    for (;;) {
+        const BoxRead rr = nextBox(b.payload, b.size, &pos, &r);
+        if (rr == BoxRead::End) return true;
+        if (rr != BoxRead::Ok || m->refs.size() >= kMaxIsoEntries) return false;
+        Cursor rc(r.payload, r.size);
+        IsoRef ref;
+        ref.type = r.type;
+        ref.from = rc.id(version != 0);
+        const uint16_t count = rc.u16();
+        targets += count;
+        if (targets > kMaxIsoRefTargets) return false;
+        for (uint16_t k = 0; k < count && rc.ok; k++) ref.to.push_back(rc.id(version != 0));
+        if (!rc.ok) return false;
+        m->refs.push_back(std::move(ref));
+    }
+}
+
+bool parseIpma(const Box& b, IsoMeta* m) {
+    Cursor c(b.payload, b.size);
+    const uint8_t version = c.u8();
+    const uint32_t flags = c.u24();
+    const uint32_t count = c.u32();
+    if (!c.ok || count > kMaxIsoEntries) return false;
+    for (uint32_t i = 0; i < count; i++) {
+        const uint32_t id = c.id(version >= 1);
+        const uint8_t n = c.u8();
+        std::vector<uint16_t>& list = m->assoc[id];
+        for (uint8_t k = 0; k < n; k++) {
+            const uint16_t index = (flags & 1) ? uint16_t(c.u16() & 0x7fff) : uint16_t(c.u8() & 0x7f);
+            if (index != 0) list.push_back(index);
+        }
+        if (!c.ok) return false;
+    }
+    return true;
+}
+
+bool parseIprp(const Box& b, IsoMeta* m) {
+    size_t pos = 0;
+    Box child;
+    for (;;) {
+        const BoxRead r = nextBox(b.payload, b.size, &pos, &child);
+        if (r == BoxRead::End) return true;
+        if (r != BoxRead::Ok) return false;
+        if (child.type == fourcc('i', 'p', 'c', 'o')) {
+            size_t ppos = 0;
+            Box prop;
+            for (;;) {
+                const BoxRead pr = nextBox(child.payload, child.size, &ppos, &prop);
+                if (pr == BoxRead::End) break;
+                if (pr != BoxRead::Ok || m->props.size() >= 0x7fff) return false;
+                m->props.push_back(prop);
+            }
+        } else if (child.type == fourcc('i', 'p', 'm', 'a')) {
+            if (!parseIpma(child, m)) return false;
+        }
+    }
+}
+
+bool parseMeta(const Box& b, IsoMeta* m) {
+    if (b.size < 4) return false;
+    size_t pos = 4;  // version and flags
+    Box child;
+    for (;;) {
+        const BoxRead r = nextBox(b.payload, b.size, &pos, &child);
+        if (r == BoxRead::End) return true;
+        if (r != BoxRead::Ok) return false;
+        switch (child.type) {
+            case fourcc('p', 'i', 't', 'm'): {
+                Cursor c(child.payload, child.size);
+                const uint8_t version = c.u8();
+                c.skip(3);
+                m->primary = c.id(version != 0);
+                if (!c.ok) return false;
+                m->hasPrimary = true;
+                break;
+            }
+            case fourcc('i', 'i', 'n', 'f'):
+                if (!parseIinf(child, m)) return false;
+                break;
+            case fourcc('i', 'r', 'e', 'f'):
+                if (!parseIref(child, m)) return false;
+                break;
+            case fourcc('i', 'p', 'r', 'p'):
+                if (!parseIprp(child, m)) return false;
+                break;
+            default:
+                break;
+        }
+    }
+}
+
+// The first track's tkhd width and height (16.16 fixed point) in a moov box, or false.
+bool trackSize(const Box& moov, int* w, int* h) {
+    size_t pos = 0;
+    Box trak;
+    while (nextBox(moov.payload, moov.size, &pos, &trak) == BoxRead::Ok) {
+        if (trak.type != fourcc('t', 'r', 'a', 'k')) continue;
+        size_t tpos = 0;
+        Box tkhd;
+        while (nextBox(trak.payload, trak.size, &tpos, &tkhd) == BoxRead::Ok) {
+            if (tkhd.type != fourcc('t', 'k', 'h', 'd')) continue;
+            Cursor c(tkhd.payload, tkhd.size);
+            const uint8_t version = c.u8();
+            c.skip(3);
+            c.skip(version == 1 ? 8 + 8 + 4 + 4 + 8 : 4 + 4 + 4 + 4 + 4);  // times, track id, duration
+            c.skip(8 + 2 + 2 + 2 + 2 + 36);  // reserved, layer, group, volume, reserved, matrix
+            const uint32_t tw = c.u32() >> 16, th = c.u32() >> 16;
+            if (c.ok && tw > 0 && th > 0 && tw <= 0x7fffffff && th <= 0x7fffffff) {
+                *w = int(tw);
+                *h = int(th);
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+// A clap box's clean aperture in a w x h image, when its numbers are whole pixels inside it (as
+// MIAF requires); false otherwise, and the image is shown whole.
+bool clapRect(const Box& b, int w, int h, int* x, int* y, int* cw, int* ch) {
+    Cursor c(b.payload, b.size);
+    const uint32_t wN = c.u32(), wD = c.u32(), hN = c.u32(), hD = c.u32();
+    const int32_t hoN = int32_t(c.u32());
+    const uint32_t hoD = c.u32();
+    const int32_t voN = int32_t(c.u32());
+    const uint32_t voD = c.u32();
+    if (!c.ok) return false;
+    for (uint32_t d : {wD, hD, hoD, voD}) {
+        if (d == 0 || d > 0x7fffffff) return false;
+    }
+    if (wN % wD != 0 || hN % hD != 0) return false;
+    const int64_t width = wN / wD, height = hN / hD;
+    if (width <= 0 || height <= 0 || width > w || height > h) return false;
+    // left = (w - width) / 2 + hoN / hoD, as one fraction over 2 * hoD; the same for top.
+    const int64_t lnum = (int64_t(w) - width) * int64_t(hoD) + 2 * int64_t(hoN), lden = 2 * int64_t(hoD);
+    const int64_t tnum = (int64_t(h) - height) * int64_t(voD) + 2 * int64_t(voN), tden = 2 * int64_t(voD);
+    if (lnum % lden != 0 || tnum % tden != 0) return false;
+    const int64_t left = lnum / lden, top = tnum / tden;
+    if (left < 0 || top < 0 || left + width > w || top + height > h) return false;
+    *x = int(left);
+    *y = int(top);
+    *cw = int(width);
+    *ch = int(height);
+    return true;
+}
+
+bool isAlphaAux(const Box& auxC) {
+    Cursor c(auxC.payload, auxC.size);
+    c.skip(4);  // version and flags
+    const size_t n = c.left();
+    if (n == 0) return false;
+    const char* s = reinterpret_cast<const char*>(c.here());
+    const size_t len = strnlen(s, n);
+    const std::string type(s, len);
+    return type == "urn:mpeg:mpegB:cicp:systems:auxiliary:alpha" || type == "urn:mpeg:hevc:2015:auxid:1";
+}
+
+// The format an item's pixels are coded in: hvc1 HEIF, av01 AVIF, a grid or overlay by its first
+// input (dimg); Unknown for anything else (JPEG items, uncompressed, tone maps).
+Format codedFormat(const IsoMeta& m, uint32_t id, int depth = 0) {
+    const IsoItem* item = m.item(id);
+    if (!item) return Format::Unknown;
+    if (item->type == fourcc('h', 'v', 'c', '1')) return Format::Heif;
+    if (item->type == fourcc('a', 'v', '0', '1')) return Format::Avif;
+    if ((item->type == fourcc('g', 'r', 'i', 'd') || item->type == fourcc('i', 'o', 'v', 'l')) && depth == 0) {
+        const uint32_t input = m.firstRef(fourcc('d', 'i', 'm', 'g'), id);
+        return input != 0 ? codedFormat(m, input, depth + 1) : Format::Unknown;
+    }
+    return Format::Unknown;
+}
+
+HeaderResult readIsobmff(const uint8_t* d, size_t n, Header* h) {
+    bool avis = false, haveMeta = false, moov = false;
+    int trackW = 0, trackH = 0;
+    IsoMeta meta;
+    size_t pos = 0;
+    Box b;
+    for (;;) {
+        const BoxRead r = nextBox(d, n, &pos, &b);
+        if (r == BoxRead::End) break;
+        if (r == BoxRead::Bad) return HeaderResult::Invalid;
+        if (r == BoxRead::Truncated) {
+            // Data cut short after the meta box is the decoder's to report (INCOMPLETE).
+            if (haveMeta) break;
+            return HeaderResult::Incomplete;
+        }
+        if (b.type == fourcc('f', 't', 'y', 'p')) {
+            for (size_t p = 0; p + 4 <= b.size; p += 4) {
+                if (p == 4) continue;  // minor_version
+                if (be32(b.payload + p) == fourcc('a', 'v', 'i', 's')) avis = true;
+            }
+        } else if (b.type == fourcc('m', 'e', 't', 'a') && !haveMeta) {
+            if (!parseMeta(b, &meta)) return HeaderResult::Invalid;
+            haveMeta = true;
+        } else if (b.type == fourcc('m', 'o', 'o', 'v') && !moov) {
+            moov = trackSize(b, &trackW, &trackH);
+        }
+    }
+    if (!haveMeta || !meta.hasPrimary) {
+        // An AVIF image sequence with no still image: the track's size.
+        if (!(avis && moov)) return moov ? HeaderResult::Unsupported : HeaderResult::Invalid;
+        h->format = Format::Avif;
+        h->width = h->storedWidth = trackW;
+        h->height = h->storedHeight = trackH;
+        h->animated = true;
+        return HeaderResult::Ok;
+    }
+    const Format f = codedFormat(meta, meta.primary);
+    if (f == Format::Unknown) return meta.item(meta.primary) ? HeaderResult::Unsupported : HeaderResult::Invalid;
+    int sw = 0, sh = 0, angle = 0, axis = -1;
+    bool mirrorFirst = false, sawIrot = false;
+    const Box* clap = nullptr;
+    for (const Box* p : meta.propsOf(meta.primary)) {
+        Cursor c(p->payload, p->size);
+        if (p->type == fourcc('i', 's', 'p', 'e')) {
+            c.skip(4);
+            const uint32_t w = c.u32(), ht = c.u32();
+            if (!c.ok || !sizeOk(w, ht)) return HeaderResult::Invalid;
+            sw = int(w);
+            sh = int(ht);
+        } else if (p->type == fourcc('i', 'r', 'o', 't')) {
+            angle = c.u8() & 3;
+            sawIrot = true;
+        } else if (p->type == fourcc('i', 'm', 'i', 'r')) {
+            axis = c.u8() & 1;
+            mirrorFirst = !sawIrot;
+        } else if (p->type == fourcc('c', 'l', 'a', 'p')) {
+            clap = p;
+        }
+    }
+    if (sw <= 0 || sh <= 0) return HeaderResult::Invalid;  // ispe is mandatory
+    h->format = f;
+    h->storedWidth = sw;
+    h->storedHeight = sh;
+    int cw = sw, ch = sh;
+    if (clap && clapRect(*clap, sw, sh, &h->cropX, &h->cropY, &cw, &ch) && (cw != sw || ch != sh)) {
+        h->cropWidth = cw;
+        h->cropHeight = ch;
+    } else {
+        h->cropX = h->cropY = 0;
+        cw = sw;
+        ch = sh;
+    }
+    h->orientation = heifOrientation(angle, axis, mirrorFirst && axis >= 0 && angle != 0);
+    const bool swap = h->orientation >= 5;
+    h->width = swap ? ch : cw;
+    h->height = swap ? cw : ch;
+    // Alpha: an auxiliary item (auxl) of the primary whose auxC names alpha. HEIF is decoded
+    // without its alpha plane (decodeHeif), so a HEIF image is opaque.
+    if (f == Format::Avif) {
+        for (const IsoRef& r : meta.refs) {
+            if (r.type != fourcc('a', 'u', 'x', 'l') ||
+                std::find(r.to.begin(), r.to.end(), meta.primary) == r.to.end()) {
+                continue;
+            }
+            for (const Box* p : meta.propsOf(r.from)) {
+                if (p->type == fourcc('a', 'u', 'x', 'C') && isAlphaAux(*p)) h->hasAlpha = true;
+            }
+        }
+        h->animated = avis && moov;
+    }
+    return HeaderResult::Ok;
+}
+
 // Bilinear or area contributions of source samples to each destination sample along one axis.
 struct Contribution {
     int first = 0;
@@ -378,6 +838,14 @@ bool libraryAvailable(Format f) {
         case Format::Gif:
             return true;
 #endif
+#if defined(NANOCOMPAT_HAVE_AVIF)
+        case Format::Avif:
+            return true;
+#endif
+#if defined(NANOCOMPAT_HAVE_HEIF)
+        case Format::Heif:
+            return true;
+#endif
         default:
             return false;
     }
@@ -399,6 +867,10 @@ HeaderResult readHeader(const uint8_t* data, size_t size, Header* out) {
             break;
         case Format::Webp:
             r = readWebp(data, size, &h);
+            break;
+        case Format::Heif:
+        case Format::Avif:
+            r = readIsobmff(data, size, &h);
             break;
         default:
             return HeaderResult::Unsupported;
@@ -506,6 +978,32 @@ void applyOrientation(const uint8_t* src, int* w, int* h, int orientation, uint8
     *h = dh;
 }
 
+int heifOrientation(int angle, int mirrorAxis, bool mirrorFirst) {
+    // Each transform as a matrix on centred coordinates (x right, y down), stored to displayed:
+    // (x, y) -> (a x + b y, c x + d y).
+    struct M {
+        int a, b, c, d;
+    };
+    auto after = [](M l, M r) {  // l applied after r
+        return M{l.a * r.a + l.b * r.c, l.a * r.b + l.b * r.d, l.c * r.a + l.d * r.c, l.c * r.b + l.d * r.d};
+    };
+    const M ccw{0, 1, -1, 0};  // a quarter turn anti-clockwise: (x, y) -> (y, -x)
+    M rot{1, 0, 0, 1};
+    for (int i = 0; i < (angle & 3); i++) rot = after(ccw, rot);
+    M mirror{1, 0, 0, 1};
+    if (mirrorAxis == 0) mirror = M{1, 0, 0, -1};  // top and bottom exchanged
+    if (mirrorAxis == 1) mirror = M{-1, 0, 0, 1};  // left and right exchanged
+    const M t = mirrorFirst ? after(rot, mirror) : after(mirror, rot);
+    // EXIF orientations 1 to 8 as the same matrices (applyOrientation's cases).
+    static const M kExif[9] = {{0, 0, 0, 0},  {1, 0, 0, 1},  {-1, 0, 0, 1}, {-1, 0, 0, -1}, {1, 0, 0, -1},
+                               {0, 1, 1, 0},  {0, -1, 1, 0}, {0, -1, -1, 0}, {0, 1, -1, 0}};
+    for (int o = 1; o <= 8; o++) {
+        const M& e = kExif[o];
+        if (e.a == t.a && e.b == t.b && e.c == t.c && e.d == t.d) return o;
+    }
+    return 1;
+}
+
 }  // namespace img
 }  // namespace nanocompat
 
@@ -525,6 +1023,9 @@ class Animation {
     // nullptr on a decode error. Valid until the next call.
     virtual const uint8_t* frame(int index) = 0;
     virtual void info(int index, AImageDecoderFrameInfo* out) const = 0;
+    // The header as the animation decodes it, where the file's meta box said otherwise (an AVIF
+    // sequence's track may differ from its still image).
+    virtual void adjustHeader(Header* /*h*/) const {}
 };
 
 #if defined(NANOCOMPAT_HAVE_GIF)
@@ -750,6 +1251,499 @@ class WebpAnimation : public Animation {
 };
 #endif  // NANOCOMPAT_HAVE_WEBP_DEMUX
 
+#if defined(NANOCOMPAT_HAVE_AVIF) || defined(NANOCOMPAT_HAVE_HEIF)
+// HEIF and AVIF stills come out of their decoders as stored: the clean aperture (when the decoder
+// did not apply it already: then the picture is still the stored size) and the orientation the
+// header read from the meta box are applied here, in MIAF's order.
+void cropAndOrient(const Header& hd, std::vector<uint8_t>* px, int* w, int* h) {
+    if (hd.cropWidth > 0 && *w == hd.storedWidth && *h == hd.storedHeight) {
+        std::vector<uint8_t> cut(size_t(hd.cropWidth) * size_t(hd.cropHeight) * 4);
+        for (int y = 0; y < hd.cropHeight; y++) {
+            memcpy(&cut[size_t(y) * size_t(hd.cropWidth) * 4],
+                   px->data() + (size_t(hd.cropY + y) * size_t(*w) + size_t(hd.cropX)) * 4, size_t(hd.cropWidth) * 4);
+        }
+        px->swap(cut);
+        *w = hd.cropWidth;
+        *h = hd.cropHeight;
+    }
+    if (hd.orientation != 1) {
+        std::vector<uint8_t> turned(px->size());
+        nanocompat::img::applyOrientation(px->data(), w, h, hd.orientation, turned.data());
+        px->swap(turned);
+    }
+}
+#endif
+
+#if defined(NANOCOMPAT_HAVE_AVIF)
+struct AvifDecoderDelete {
+    void operator()(avifDecoder* d) const { avifDecoderDestroy(d); }
+};
+using AvifDecoderPtr = std::unique_ptr<avifDecoder, AvifDecoderDelete>;
+
+int avifError(avifResult r) {
+    switch (r) {
+        case AVIF_RESULT_OK:
+            return ANDROID_IMAGE_DECODER_SUCCESS;
+        case AVIF_RESULT_TRUNCATED_DATA:
+            return ANDROID_IMAGE_DECODER_INCOMPLETE;
+        case AVIF_RESULT_NO_CODEC_AVAILABLE:
+        case AVIF_RESULT_OUT_OF_MEMORY:
+            return ANDROID_IMAGE_DECODER_INTERNAL_ERROR;
+        case AVIF_RESULT_DECODE_COLOR_FAILED:
+        case AVIF_RESULT_DECODE_ALPHA_FAILED:
+            return ANDROID_IMAGE_DECODER_ERROR;
+        default:
+            return ANDROID_IMAGE_DECODER_INVALID_INPUT;
+    }
+}
+
+// A parsed libavif decoder over data, set up as Nano decodes: one thread (the caller's), no Exif
+// or XMP, no strict checks (the leniency of the decoders Android and browsers use), and the pixel
+// cap. nullptr on failure, with *rc the result.
+AvifDecoderPtr openAvif(const uint8_t* data, size_t size, avifDecoderSource source, int* rc) {
+    AvifDecoderPtr dec(avifDecoderCreate());
+    if (!dec) {
+        *rc = ANDROID_IMAGE_DECODER_INTERNAL_ERROR;
+        return nullptr;
+    }
+    dec->maxThreads = 1;
+    dec->ignoreExif = AVIF_TRUE;
+    dec->ignoreXMP = AVIF_TRUE;
+    dec->strictFlags = AVIF_STRICT_DISABLED;
+    dec->imageSizeLimit = uint32_t(kMaxPixels);
+    dec->requestedSource = source;
+    avifResult r = avifDecoderSetIOMemory(dec.get(), data, size);
+    if (r == AVIF_RESULT_OK) r = avifDecoderParse(dec.get());
+    *rc = avifError(r);
+    if (r != AVIF_RESULT_OK) return nullptr;
+    return dec;
+}
+
+// A decoded avifImage to tight straight-alpha RGBA8 (opaque when it has no alpha plane).
+int avifToRgba(const avifImage* img, std::vector<uint8_t>* out, int* w, int* h) {
+    if (img == nullptr || img->width == 0 || img->height == 0) return ANDROID_IMAGE_DECODER_ERROR;
+    if (int64_t(img->width) * int64_t(img->height) > kMaxPixels) return ANDROID_IMAGE_DECODER_INTERNAL_ERROR;
+    out->resize(size_t(img->width) * size_t(img->height) * 4);
+    avifRGBImage rgb;
+    memset(&rgb, 0, sizeof rgb);
+    avifRGBImageSetDefaults(&rgb, img);
+    rgb.format = AVIF_RGB_FORMAT_RGBA;
+    rgb.depth = 8;
+    rgb.ignoreAlpha = AVIF_FALSE;
+    rgb.alphaPremultiplied = AVIF_FALSE;
+    rgb.maxThreads = 1;
+    rgb.pixels = out->data();
+    rgb.rowBytes = img->width * 4;
+    const avifResult r = avifImageYUVToRGB(img, &rgb);
+    if (r != AVIF_RESULT_OK) return r == AVIF_RESULT_OUT_OF_MEMORY ? ANDROID_IMAGE_DECODER_INTERNAL_ERROR
+                                                                   : ANDROID_IMAGE_DECODER_ERROR;
+    *w = int(img->width);
+    *h = int(img->height);
+    return ANDROID_IMAGE_DECODER_SUCCESS;
+}
+
+int decodeAvif(const uint8_t* data, size_t size, const Header& hd, std::vector<uint8_t>* out, int* w, int* h) {
+    int rc = ANDROID_IMAGE_DECODER_SUCCESS;
+    AvifDecoderPtr dec = openAvif(data, size, AVIF_DECODER_SOURCE_PRIMARY_ITEM, &rc);
+    if (!dec) return rc;
+    const avifResult r = avifDecoderNextImage(dec.get());
+    if (r != AVIF_RESULT_OK) return avifError(r);
+    rc = avifToRgba(dec->image, out, w, h);
+    if (rc == ANDROID_IMAGE_DECODER_SUCCESS) cropAndOrient(hd, out, w, h);
+    return rc;
+}
+
+// An AVIF image sequence (avis): every frame is a whole picture of the track's size, so frames
+// replace the canvas (blend SRC) and nothing is disposed. Not oriented: the track's transforms are
+// not the still image's.
+class AvifAnimation : public Animation {
+ public:
+    bool open(const uint8_t* data, size_t size) {
+        int rc = ANDROID_IMAGE_DECODER_SUCCESS;
+        mDec = openAvif(data, size, AVIF_DECODER_SOURCE_AUTO, &rc);
+        if (!mDec || mDec->imageCount < 1 || mDec->image == nullptr) return false;
+        mW = int(mDec->image->width);
+        mH = int(mDec->image->height);
+        return nanocompat::img::sizeOk(mW, mH) && int64_t(mW) * int64_t(mH) <= kMaxPixels;
+    }
+
+    int frameCount() const override { return mDec->imageCount; }
+    int32_t repeatCount() const override {
+        if (mDec->imageCount <= 1) return 0;
+        // libavif's count is Android's (plays count + 1 times); unknown loops forever, as browsers do.
+        return mDec->repetitionCount >= 0 ? int32_t(mDec->repetitionCount) : int32_t(ANDROID_IMAGE_DECODER_INFINITE);
+    }
+
+    const uint8_t* frame(int index) override {
+        if (index < 0 || index >= frameCount()) return nullptr;
+        if (index != mRendered) {
+            mRendered = -1;
+            if (avifDecoderNthImage(mDec.get(), uint32_t(index)) != AVIF_RESULT_OK) return nullptr;
+            int w = 0, h = 0;
+            if (avifToRgba(mDec->image, &mCanvas, &w, &h) != ANDROID_IMAGE_DECODER_SUCCESS || w != mW || h != mH) {
+                return nullptr;
+            }
+            mRendered = index;
+        }
+        return mCanvas.data();
+    }
+
+    void info(int index, AImageDecoderFrameInfo* out) const override {
+        avifImageTiming timing;
+        memset(&timing, 0, sizeof timing);
+        if (avifDecoderNthImageTiming(mDec.get(), uint32_t(index), &timing) == AVIF_RESULT_OK && timing.duration > 0) {
+            out->durationNs = int64_t(std::llround(timing.duration * 1e9));
+        }
+        out->rect = ARect{0, 0, mW, mH};
+        out->hasAlpha = mDec->alphaPresent != AVIF_FALSE;
+        out->disposeOp = ANDROID_IMAGE_DECODER_DISPOSE_OP_NONE;
+        out->blendOp = ANDROID_IMAGE_DECODER_BLEND_OP_SRC;
+    }
+
+    void adjustHeader(Header* h) const override {
+        h->width = h->storedWidth = mW;
+        h->height = h->storedHeight = mH;
+        h->orientation = 1;
+        h->cropX = h->cropY = h->cropWidth = h->cropHeight = 0;
+        h->hasAlpha = mDec->alphaPresent != AVIF_FALSE;
+    }
+
+ private:
+    AvifDecoderPtr mDec;
+    int mW = 0, mH = 0;
+    std::vector<uint8_t> mCanvas;
+    int mRendered = -1;
+};
+#endif  // NANOCOMPAT_HAVE_AVIF
+
+#if defined(NANOCOMPAT_HAVE_HEIF)
+constexpr int kHeifIoBuffer = 64 * 1024;
+
+struct MemSource {
+    const uint8_t* data;
+    size_t size;
+    size_t pos;
+};
+
+int memRead(void* opaque, uint8_t* buf, int len) {
+    MemSource* s = static_cast<MemSource*>(opaque);
+    if (len <= 0) return 0;
+    if (s->pos >= s->size) return AVERROR_EOF;
+    const size_t k = std::min(size_t(len), s->size - s->pos);
+    memcpy(buf, s->data + s->pos, k);
+    s->pos += k;
+    return int(k);
+}
+
+int64_t memSeek(void* opaque, int64_t offset, int whence) {
+    MemSource* s = static_cast<MemSource*>(opaque);
+    if (whence & AVSEEK_SIZE) return int64_t(s->size);
+    whence &= ~AVSEEK_FORCE;
+    int64_t to;
+    if (whence == SEEK_SET) {
+        to = offset;
+    } else if (whence == SEEK_CUR) {
+        to = int64_t(s->pos) + offset;
+    } else if (whence == SEEK_END) {
+        to = int64_t(s->size) + offset;
+    } else {
+        return AVERROR(EINVAL);
+    }
+    if (to < 0 || to > int64_t(s->size)) return AVERROR(EINVAL);
+    s->pos = size_t(to);
+    return to;
+}
+
+// A HEIF file opened by libavformat's mov demuxer over the decoder's bytes (no file, no protocol).
+class HeifInput {
+ public:
+    HeifInput() = default;
+    HeifInput(const HeifInput&) = delete;
+    HeifInput& operator=(const HeifInput&) = delete;
+    ~HeifInput() {
+        avformat_close_input(&fmt);  // the AVIOContext is ours (custom I/O)
+        if (io) {
+            av_freep(&io->buffer);
+            avio_context_free(&io);
+        }
+    }
+
+    int open(const uint8_t* data, size_t size) {
+        src = MemSource{data, size, 0};
+        uint8_t* buf = static_cast<uint8_t*>(av_malloc(kHeifIoBuffer));
+        if (!buf) return ANDROID_IMAGE_DECODER_INTERNAL_ERROR;
+        io = avio_alloc_context(buf, kHeifIoBuffer, 0, &src, memRead, nullptr, memSeek);
+        if (!io) {
+            av_free(buf);
+            return ANDROID_IMAGE_DECODER_INTERNAL_ERROR;
+        }
+        fmt = avformat_alloc_context();
+        if (!fmt) return ANDROID_IMAGE_DECODER_INTERNAL_ERROR;
+        fmt->pb = io;
+        // avformat_open_input frees fmt (and sets it to nullptr) when it fails.
+        if (avformat_open_input(&fmt, "", av_find_input_format("mov"), nullptr) < 0) {
+            return ANDROID_IMAGE_DECODER_INVALID_INPUT;
+        }
+        return ANDROID_IMAGE_DECODER_SUCCESS;
+    }
+
+    AVFormatContext* fmt = nullptr;
+    AVIOContext* io = nullptr;
+    MemSource src{nullptr, 0, 0};
+};
+
+// The primary image as the demuxer gives it: a tile-grid stream group (a grid or an overlay) or
+// one stream (a single coded item). The primary item is marked default; tiles are dependent.
+struct HeifPrimary {
+    const AVStreamGroup* grid = nullptr;
+    const AVStream* single = nullptr;
+};
+
+HeifPrimary heifPrimary(const AVFormatContext* fmt) {
+    HeifPrimary p;
+    for (unsigned i = 0; i < fmt->nb_stream_groups; i++) {
+        const AVStreamGroup* g = fmt->stream_groups[i];
+        if (g->type == AV_STREAM_GROUP_PARAMS_TILE_GRID && (g->disposition & AV_DISPOSITION_DEFAULT)) {
+            p.grid = g;
+            return p;
+        }
+    }
+    for (unsigned i = 0; i < fmt->nb_streams; i++) {
+        const AVStream* st = fmt->streams[i];
+        if (st->codecpar->codec_type == AVMEDIA_TYPE_VIDEO && (st->disposition & AV_DISPOSITION_DEFAULT)) {
+            p.single = st;
+            return p;
+        }
+    }
+    for (unsigned i = 0; i < fmt->nb_stream_groups; i++) {
+        if (fmt->stream_groups[i]->type == AV_STREAM_GROUP_PARAMS_TILE_GRID) {
+            p.grid = fmt->stream_groups[i];
+            return p;
+        }
+    }
+    for (unsigned i = 0; i < fmt->nb_streams; i++) {
+        const AVStream* st = fmt->streams[i];
+        if (st->codecpar->codec_type == AVMEDIA_TYPE_VIDEO && !(st->disposition & AV_DISPOSITION_DEPENDENT)) {
+            p.single = st;
+            return p;
+        }
+    }
+    return p;
+}
+
+// The one packet (the item's coded data) of each wanted stream.
+class HeifPackets {
+ public:
+    explicit HeifPackets(size_t streams) : mPackets(streams, nullptr) {}
+    HeifPackets(const HeifPackets&) = delete;
+    HeifPackets& operator=(const HeifPackets&) = delete;
+    ~HeifPackets() {
+        for (AVPacket*& p : mPackets) av_packet_free(&p);
+        av_packet_free(&mRead);
+    }
+
+    int read(AVFormatContext* fmt, const std::vector<char>& want) {
+        const size_t needed = size_t(std::count(want.begin(), want.end(), 1));
+        mRead = av_packet_alloc();
+        if (!mRead) return ANDROID_IMAGE_DECODER_INTERNAL_ERROR;
+        size_t got = 0;
+        while (got < needed) {
+            if (av_read_frame(fmt, mRead) < 0) return ANDROID_IMAGE_DECODER_INCOMPLETE;
+            // A short read at the end of the data (a cut file) is marked corrupt by libavformat.
+            if (mRead->flags & AV_PKT_FLAG_CORRUPT) return ANDROID_IMAGE_DECODER_INCOMPLETE;
+            const int s = mRead->stream_index;
+            if (s >= 0 && size_t(s) < want.size() && want[size_t(s)] && mPackets[size_t(s)] == nullptr) {
+                mPackets[size_t(s)] = av_packet_alloc();
+                if (!mPackets[size_t(s)]) return ANDROID_IMAGE_DECODER_INTERNAL_ERROR;
+                av_packet_move_ref(mPackets[size_t(s)], mRead);
+                got++;
+            } else {
+                av_packet_unref(mRead);
+            }
+        }
+        return ANDROID_IMAGE_DECODER_SUCCESS;
+    }
+
+    const AVPacket* at(int stream) const { return mPackets[size_t(stream)]; }
+
+ private:
+    std::vector<AVPacket*> mPackets;
+    AVPacket* mRead = nullptr;
+};
+
+// Decodes HEIF items (HEVC pictures, one per packet) to RGBA, one at a time on the caller's
+// thread. The decoder is kept from one tile to the next while the tiles share their parameters
+// (a grid's usually do), and flushed between them.
+class HeifItemDecoder {
+ public:
+    HeifItemDecoder() = default;
+    HeifItemDecoder(const HeifItemDecoder&) = delete;
+    HeifItemDecoder& operator=(const HeifItemDecoder&) = delete;
+    ~HeifItemDecoder() {
+        avcodec_free_context(&mCtx);
+        av_frame_free(&mFrame);
+        sws_freeContext(mSws);
+    }
+
+    // The item's picture as tight RGBA8 in *out.
+    int decode(const AVCodecParameters* par, const AVPacket* pkt, std::vector<uint8_t>* out, int* w, int* h) {
+        if (!par || !pkt) return ANDROID_IMAGE_DECODER_INCOMPLETE;
+        if (!mFrame && !(mFrame = av_frame_alloc())) return ANDROID_IMAGE_DECODER_INTERNAL_ERROR;
+        if (mCtx && sameStream(par)) {
+            avcodec_flush_buffers(mCtx);
+        } else {
+            avcodec_free_context(&mCtx);
+            mPar = nullptr;
+            const AVCodec* codec = avcodec_find_decoder(par->codec_id);
+            if (!codec) return ANDROID_IMAGE_DECODER_UNSUPPORTED_FORMAT;
+            mCtx = avcodec_alloc_context3(codec);
+            if (!mCtx) return ANDROID_IMAGE_DECODER_INTERNAL_ERROR;
+            if (avcodec_parameters_to_context(mCtx, par) < 0) return ANDROID_IMAGE_DECODER_INTERNAL_ERROR;
+            mCtx->thread_count = 1;  // the caller's thread only
+            if (avcodec_open2(mCtx, codec, nullptr) < 0) {
+                avcodec_free_context(&mCtx);
+                return ANDROID_IMAGE_DECODER_ERROR;
+            }
+            mPar = par;
+        }
+        if (avcodec_send_packet(mCtx, pkt) < 0) return ANDROID_IMAGE_DECODER_ERROR;
+        const int drained = avcodec_send_packet(mCtx, nullptr);  // drain: the item is one picture
+        (void)drained;
+        av_frame_unref(mFrame);
+        if (avcodec_receive_frame(mCtx, mFrame) < 0) return ANDROID_IMAGE_DECODER_ERROR;
+        return toRgba(out, w, h);
+    }
+
+ private:
+    bool sameStream(const AVCodecParameters* par) const {
+        if (!mPar) return false;
+        if (par == mPar) return true;
+        return par->codec_id == mPar->codec_id && par->width == mPar->width && par->height == mPar->height &&
+               par->extradata_size == mPar->extradata_size &&
+               (par->extradata_size == 0 || memcmp(par->extradata, mPar->extradata, size_t(par->extradata_size)) == 0);
+    }
+
+    int toRgba(std::vector<uint8_t>* out, int* w, int* h) {
+        const int fw = mFrame->width, fh = mFrame->height;
+        if (!nanocompat::img::sizeOk(fw, fh) || int64_t(fw) * int64_t(fh) > kMaxPixels) {
+            return ANDROID_IMAGE_DECODER_INTERNAL_ERROR;
+        }
+        // HEIF's unspecified matrix is BT.601 (as for JPEG); the output is full-range sRGB-coded RGB.
+        const int space = mFrame->colorspace == AVCOL_SPC_BT709        ? SWS_CS_ITU709
+                          : mFrame->colorspace == AVCOL_SPC_BT2020_NCL ? SWS_CS_BT2020
+                                                                        : SWS_CS_ITU601;
+        const int range = mFrame->color_range == AVCOL_RANGE_JPEG ? 1 : 0;
+        if (!mSws || fw != mSwsW || fh != mSwsH || mFrame->format != mSwsFormat || space != mSwsSpace ||
+            range != mSwsRange) {
+            sws_freeContext(mSws);
+            mSws = sws_getContext(fw, fh, static_cast<AVPixelFormat>(mFrame->format), fw, fh, AV_PIX_FMT_RGBA,
+                                  SWS_BICUBIC | SWS_ACCURATE_RND | SWS_FULL_CHR_H_INT, nullptr, nullptr, nullptr);
+            if (!mSws) return ANDROID_IMAGE_DECODER_INTERNAL_ERROR;
+            sws_setColorspaceDetails(mSws, sws_getCoefficients(space), range, sws_getCoefficients(SWS_CS_DEFAULT), 1,
+                                     0, 1 << 16, 1 << 16);
+            mSwsW = fw;
+            mSwsH = fh;
+            mSwsFormat = mFrame->format;
+            mSwsSpace = space;
+            mSwsRange = range;
+        }
+        out->resize(size_t(fw) * size_t(fh) * 4);
+        uint8_t* dst[4] = {out->data(), nullptr, nullptr, nullptr};
+        const int dstStride[4] = {fw * 4, 0, 0, 0};
+        if (sws_scale(mSws, mFrame->data, mFrame->linesize, 0, fh, dst, dstStride) != fh) {
+            return ANDROID_IMAGE_DECODER_ERROR;
+        }
+        *w = fw;
+        *h = fh;
+        return ANDROID_IMAGE_DECODER_SUCCESS;
+    }
+
+    AVCodecContext* mCtx = nullptr;
+    const AVCodecParameters* mPar = nullptr;
+    AVFrame* mFrame = nullptr;
+    struct SwsContext* mSws = nullptr;
+    int mSwsW = 0, mSwsH = 0, mSwsFormat = -1, mSwsSpace = -1, mSwsRange = -1;
+};
+
+// Copies tile (tw x th RGBA) onto the canvas at (x, y), clipped to it.
+void blitTile(const std::vector<uint8_t>& tile, int tw, int th, std::vector<uint8_t>* canvas, int cw, int ch, int x,
+              int y) {
+    const int64_t x0 = std::max<int64_t>(0, x), y0 = std::max<int64_t>(0, y);
+    const int64_t x1 = std::min<int64_t>(cw, int64_t(x) + tw), y1 = std::min<int64_t>(ch, int64_t(y) + th);
+    if (x1 <= x0 || y1 <= y0) return;
+    for (int64_t row = y0; row < y1; row++) {
+        memcpy(canvas->data() + (size_t(row) * size_t(cw) + size_t(x0)) * 4,
+               tile.data() + (size_t(row - y) * size_t(tw) + size_t(x0 - x)) * 4, size_t(x1 - x0) * 4);
+    }
+}
+
+// A HEIF or HEIC still, stored orientation, at its stored size (the grid's output size, its ispe),
+// opaque (the alpha item is not decoded, as Android's HEIF decoder gives opaque images). OA-83 and
+// OQ-HEIF chose FFmpeg; libheif with libde265 would replace this function only.
+int decodeHeif(const uint8_t* data, size_t size, const Header& hd, std::vector<uint8_t>* out, int* w, int* h) {
+    HeifInput in;
+    int rc = in.open(data, size);
+    if (rc != ANDROID_IMAGE_DECODER_SUCCESS) return rc;
+    AVFormatContext* fmt = in.fmt;
+    const HeifPrimary primary = heifPrimary(fmt);
+    if (!primary.grid && !primary.single) return ANDROID_IMAGE_DECODER_INVALID_INPUT;
+    std::vector<char> want(fmt->nb_streams, 0);
+    if (primary.grid) {
+        for (unsigned i = 0; i < primary.grid->nb_streams; i++) want[size_t(primary.grid->streams[i]->index)] = 1;
+    } else {
+        want[size_t(primary.single->index)] = 1;
+    }
+    for (unsigned i = 0; i < fmt->nb_streams; i++) {
+        fmt->streams[i]->discard = want[i] ? AVDISCARD_DEFAULT : AVDISCARD_ALL;
+    }
+    HeifPackets packets(fmt->nb_streams);
+    rc = packets.read(fmt, want);
+    if (rc != ANDROID_IMAGE_DECODER_SUCCESS) return rc;
+    HeifItemDecoder decoder;
+    if (primary.single) {
+        rc = decoder.decode(primary.single->codecpar, packets.at(primary.single->index), out, w, h);
+    } else {
+        const AVStreamGroupTileGrid* grid = primary.grid->params.tile_grid;
+        if (!grid || grid->nb_tiles == 0 || !nanocompat::img::sizeOk(grid->coded_width, grid->coded_height) ||
+            int64_t(grid->coded_width) * int64_t(grid->coded_height) > kMaxPixels) {
+            return ANDROID_IMAGE_DECODER_INVALID_INPUT;
+        }
+        const int cw = grid->coded_width, ch = grid->coded_height;
+        std::vector<uint8_t> canvas(size_t(cw) * size_t(ch) * 4);
+        for (size_t i = 0; i < canvas.size(); i += 4) memcpy(&canvas[i], grid->background, 4);
+        std::vector<uint8_t> tile;
+        for (unsigned i = 0; i < grid->nb_tiles; i++) {
+            const unsigned idx = grid->offsets[i].idx;
+            if (idx >= primary.grid->nb_streams) return ANDROID_IMAGE_DECODER_INVALID_INPUT;
+            const AVStream* st = primary.grid->streams[idx];
+            int tw = 0, th = 0;
+            rc = decoder.decode(st->codecpar, packets.at(st->index), &tile, &tw, &th);
+            if (rc != ANDROID_IMAGE_DECODER_SUCCESS) return rc;
+            blitTile(tile, tw, th, &canvas, cw, ch, grid->offsets[i].horizontal, grid->offsets[i].vertical);
+        }
+        // The reconstructed image is cut on the right and bottom to the grid's output size.
+        const int ow = hd.storedWidth > 0 ? std::min(cw, hd.storedWidth) : cw;
+        const int oh = hd.storedHeight > 0 ? std::min(ch, hd.storedHeight) : ch;
+        if (ow == cw && oh == ch) {
+            out->swap(canvas);
+        } else {
+            out->resize(size_t(ow) * size_t(oh) * 4);
+            for (int y = 0; y < oh; y++) {
+                memcpy(out->data() + size_t(y) * size_t(ow) * 4, canvas.data() + size_t(y) * size_t(cw) * 4,
+                       size_t(ow) * 4);
+            }
+        }
+        *w = ow;
+        *h = oh;
+        rc = ANDROID_IMAGE_DECODER_SUCCESS;
+    }
+    if (rc != ANDROID_IMAGE_DECODER_SUCCESS) return rc;
+    for (size_t i = 3; i < out->size(); i += 4) (*out)[i] = 255;
+    cropAndOrient(hd, out, w, h);
+    return ANDROID_IMAGE_DECODER_SUCCESS;
+}
+#endif  // NANOCOMPAT_HAVE_HEIF
+
 #if defined(NANOCOMPAT_HAVE_PNG)
 int decodePng(const uint8_t* data, size_t size, std::vector<uint8_t>* out, int* w, int* h) {
     png_image image;
@@ -955,6 +1949,14 @@ int decodeStill(const AImageDecoder* d, std::vector<uint8_t>* out, int* w, int* 
             return ANDROID_IMAGE_DECODER_SUCCESS;
         }
 #endif
+#if defined(NANOCOMPAT_HAVE_AVIF)
+        case Format::Avif:
+            return decodeAvif(d->data, d->size, d->header, out, w, h);
+#endif
+#if defined(NANOCOMPAT_HAVE_HEIF)
+        case Format::Heif:
+            return decodeHeif(d->data, d->size, d->header, out, w, h);
+#endif
         default:
             return ANDROID_IMAGE_DECODER_UNSUPPORTED_FORMAT;
     }
@@ -972,6 +1974,13 @@ std::unique_ptr<Animation> openAnimation(const AImageDecoder* d) {
 #if defined(NANOCOMPAT_HAVE_WEBP_DEMUX)
         case Format::Webp: {
             auto a = std::make_unique<WebpAnimation>();
+            if (!a->open(d->data, d->size)) return nullptr;
+            return a;
+        }
+#endif
+#if defined(NANOCOMPAT_HAVE_AVIF)
+        case Format::Avif: {
+            auto a = std::make_unique<AvifAnimation>();
             if (!a->open(d->data, d->size)) return nullptr;
             return a;
         }
@@ -1020,7 +2029,11 @@ extern "C" int AImageDecoder_createFromBuffer(const void* buffer, size_t length,
     if (buffer == nullptr || length == 0) return ANDROID_IMAGE_DECODER_BAD_PARAMETER;
     const uint8_t* data = static_cast<const uint8_t*>(buffer);
     const Format f = nanocompat::img::sniff(data, length);
-    if (f == Format::Unknown || !nanocompat::img::libraryAvailable(f)) {
+    // HEIF and AVIF share their container: the meta box, not the brands, says which one it is.
+    const bool isobmff = f == Format::Heif || f == Format::Avif;
+    if (f == Format::Unknown || (isobmff ? !nanocompat::img::libraryAvailable(Format::Heif) &&
+                                               !nanocompat::img::libraryAvailable(Format::Avif)
+                                         : !nanocompat::img::libraryAvailable(f))) {
         return ANDROID_IMAGE_DECODER_UNSUPPORTED_FORMAT;
     }
     Header h;
@@ -1034,29 +2047,32 @@ extern "C" int AImageDecoder_createFromBuffer(const void* buffer, size_t length,
         case HeaderResult::Unsupported:
             return ANDROID_IMAGE_DECODER_UNSUPPORTED_FORMAT;
     }
+    if (!nanocompat::img::libraryAvailable(h.format)) return ANDROID_IMAGE_DECODER_UNSUPPORTED_FORMAT;
     if (int64_t(h.width) * int64_t(h.height) > kMaxPixels) return ANDROID_IMAGE_DECODER_INVALID_INPUT;
+    if (int64_t(h.storedWidth) * int64_t(h.storedHeight) > kMaxPixels) return ANDROID_IMAGE_DECODER_INVALID_INPUT;
     std::unique_ptr<AImageDecoder> d(new AImageDecoder());
     d->data = data;
     d->size = length;
     d->header = h;
-    d->info.width = h.width;
-    d->info.height = h.height;
-    d->info.mimeType = nanocompat::img::mimeType(f);
-    d->info.alphaFlags = h.hasAlpha ? ANDROID_BITMAP_FLAGS_ALPHA_PREMUL : ANDROID_BITMAP_FLAGS_ALPHA_OPAQUE;
-    d->targetW = h.width;
-    d->targetH = h.height;
     if (h.animated) {
         d->anim = openAnimation(d.get());
         if (!d->anim) {
             // No animation support for it here (WebP without libwebpdemux): its first frame only.
-            if (f == Format::Webp) {
+            if (h.format == Format::Webp) {
                 return ANDROID_IMAGE_DECODER_UNSUPPORTED_FORMAT;
             }
             return ANDROID_IMAGE_DECODER_INVALID_INPUT;
         }
+        d->anim->adjustHeader(&d->header);
         // A one-frame animation still decodes through the animation path, but is not animated.
         d->header.animated = d->anim->frameCount() > 1;
     }
+    d->info.width = d->header.width;
+    d->info.height = d->header.height;
+    d->info.mimeType = nanocompat::img::mimeType(d->header.format);
+    d->info.alphaFlags = d->header.hasAlpha ? ANDROID_BITMAP_FLAGS_ALPHA_PREMUL : ANDROID_BITMAP_FLAGS_ALPHA_OPAQUE;
+    d->targetW = d->header.width;
+    d->targetH = d->header.height;
     *outDecoder = d.release();
     return ANDROID_IMAGE_DECODER_SUCCESS;
 }

@@ -25,7 +25,8 @@
 # Targets (C.2's table; a target whose sources are not in the tree yet is not defined, and says so):
 #   nano_compat          static   compat/src/*.cpp (B.2's shims) but the media back end's NDK files;
 #                                 links libthimsy and the image libraries whose headers exist (the
-#                                 probe imagedecoder.cpp makes)
+#                                 probe imagedecoder.cpp makes), and FFmpeg's for HEIF with
+#                                 NANO_WITH_MEDIA (CU-IMG)
 #   nano_stubs           static   compat/stubs/src/*.cpp (B.4's layer-2 stubs; G4)
 #   nano_core            static   [core], minus the files a feature switch leaves out (cmake/features.cmake)
 #   nano_platform_linux  static   [linux] minus main_linux.cpp and ShellGate.cpp, plus [drm]   (G9)
@@ -62,8 +63,9 @@
 #                       Linux platform only
 #   NANO_WERROR         -Werror for the device build (OFF: GCC warns differently from Clang; the
 #                       unit tests always build with -Werror)
-#   NANO_REQUIRE_IMAGE_LIBS  a missing PNG, JPEG, WebP or GIF library is an error, not a format the
-#                       photo viewer quietly lacks (the Buildroot recipe turns it on)
+#   NANO_REQUIRE_IMAGE_LIBS  a missing PNG, JPEG, WebP, GIF or AVIF library is an error, not a format
+#                       the photo viewer quietly lacks (the Buildroot recipe turns it on; AVIF is
+#                       libavif, which linux/package/thimsy-nano/deps.d/img.mk adds, CU-IMG)
 #   NANO_USE_SYSTEM_GTEST, NANO_UNIT_SANITIZE, NANO_DATA, NANO_TEST_LAUNCHER   for the unit tests
 #   NANO_LIBTHIMSY_SOURCE_DIR   build libthimsy from this tree (default: a parent's thimsy::thimsy,
 #                       else find_package(thimsy) as in Buildroot, else the repository's libthimsy/)
@@ -280,6 +282,8 @@ function(nano_image_format fmt header dep)
             nano_dep(webp PKG libwebp LIBS webp HEADER webp/decode.h)
         elseif(_d STREQUAL "webpdemux")
             nano_dep(webpdemux PKG libwebpdemux LIBS webpdemux HEADER webp/demux.h)
+        elseif(_d STREQUAL "avif")
+            nano_dep(avif PKG libavif LIBS avif HEADER avif/avif.h)
         else()
             nano_dep_standard(${_d})
         endif()
@@ -315,6 +319,23 @@ else()
     nano_image_format(WEBP webp/decode.h webp)
 endif()
 nano_image_format(GIF gif_lib.h gif)
+# AVIF on libavif, whose AV1 decoder is dav1d (BSD-2-Clause both; CU-IMG). imagedecoder.cpp needs
+# libavif 1.0 or later and leaves AVIF out of an older one.
+nano_image_format(AVIF avif/avif.h avif)
+# HEIF and HEIC decode through the media back end's FFmpeg (OA-83, OQ-HEIF; CU-IMG): the mov
+# demuxer's HEIF items and its HEVC decoder. NANO_WITH_MEDIA defines NANO_MEDIA_FFMPEG for every
+# target (cmake/features.d/media.cmake), this library included, so imagedecoder.cpp builds its HEIF
+# decoder, and the library links what it calls. Without the media back end HEIF is unsupported.
+if(NANO_WITH_MEDIA)
+    nano_dep(avformat REQUIRED PKG libavformat LIBS avformat HEADER libavformat/avformat.h)
+    nano_dep(avcodec REQUIRED PKG libavcodec LIBS avcodec HEADER libavcodec/avcodec.h)
+    nano_dep(swscale REQUIRED PKG libswscale LIBS swscale HEADER libswscale/swscale.h)
+    nano_dep(avutil REQUIRED PKG libavutil LIBS avutil HEADER libavutil/avutil.h)
+    target_link_libraries(nano_compat PUBLIC nano::avformat nano::avcodec nano::swscale nano::avutil)
+    message(STATUS "nano: image decoder with HEIF (FFmpeg's HEVC decoder, NANO_WITH_MEDIA)")
+else()
+    message(STATUS "nano: image decoder without HEIF (it decodes through NANO_WITH_MEDIA's FFmpeg)")
+endif()
 
 # --- the vendored libraries (their file lists and flags from Android.bp) ----------------------------
 nano_bp_list("${NANO_DIR}/Android.bp" libnanosvg_nano srcs NANO_BP_NANOSVG_SRCS)
