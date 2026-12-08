@@ -48,6 +48,12 @@
 // controls.md 6.3); the emergency hold clears intercept (overlay.md 5.3). A hotkey is kept from the
 // game and only reported (the router of overlay.md 5.2 is not built yet).
 //
+// Start+Select LED (core/StartSelect.h; DECISIONS.md CU-RGB-LED-12): the key hooks' edges also go to
+// the Start+Select tracker, read from persist.gammaos.startselectled on every settings change; after
+// each call, while that setting is on, sys.thimsy.padd.startselect is written when its value changes
+// ("1" Start and Select held together on one pad, "0" after). A "1" left by an earlier padd is
+// cleared when the pad stands.
+//
 // sys.thimsy.padd.player.<N> (core/Players.h's playerValue) is written for every published player
 // whose value changed: Thimsy Gamepad's once it is ready, each mirror's while it stands;
 // sys.thimsy.padd.merged for the merged pad; and sys.thimsy.padd.pads, every pad's handle and player.
@@ -73,6 +79,7 @@
 #include "core/Mirror.h"
 #include "core/PadSpec.h"
 #include "core/Players.h"
+#include "core/StartSelect.h"
 
 namespace padd {
 
@@ -282,6 +289,7 @@ class Router {
     int nextHandle_ = 0;
     int lastPressed_ = -1;  // player 1's pad pressed last (rumble): kBuiltInPress, a pad id, -1 none
     Chords chords_;
+    StartSelect startSelect_;  // Start+Select LED's chord (CU-RGB-LED-12)
     std::vector<ChordAction> actions_;
     int64_t now_ = 0;  // the time of the call in progress, for the key hooks
     int32_t summonSeq_ = 0;

@@ -1,0 +1,49 @@
+bind event2 -> gpio-keys-control
+bind event3 -> adc-keys-home
+bind event4 -> pwm-vibrator
+setup pad name="Thimsy Gamepad" bus=0x06 vendor=0x5448 product=0x0001 version=1
+setup pad phys="thimsy-padd/p1"
+setup pad keys BTN_SOUTH BTN_EAST BTN_NORTH BTN_WEST BTN_TL BTN_TR BTN_TL2 BTN_TR2 BTN_SELECT BTN_START BTN_MODE BTN_THUMBL BTN_THUMBR
+setup pad abs ABS_X -32768 32767
+setup pad abs ABS_Y -32768 32767
+setup pad abs ABS_RX -32768 32767
+setup pad abs ABS_RY -32768 32767
+setup pad abs ABS_HAT0X -1 1
+setup pad abs ABS_HAT0Y -1 1
+setup pad msc MSC_SERIAL tag=1
+setup pad ff FF_RUMBLE FF_GAIN effects=16
+set sys.thimsy.padd.player.1="- 5448:0001 Thimsy Gamepad"
+100 pad EV_KEY BTN_START 1
+100 pad EV_SYN SYN_REPORT 0
+120 pad EV_KEY BTN_SELECT 1
+120 pad EV_SYN SYN_REPORT 0
+120 set sys.thimsy.padd.startselect="1"
+200 pad EV_KEY BTN_START 0
+200 pad EV_SYN SYN_REPORT 0
+200 set sys.thimsy.padd.startselect="0"
+250 pad EV_KEY BTN_START 1
+250 pad EV_SYN SYN_REPORT 0
+250 set sys.thimsy.padd.startselect="1"
+300 pad EV_KEY BTN_START 0
+300 pad EV_SYN SYN_REPORT 0
+300 set sys.thimsy.padd.startselect="0"
+310 pad EV_KEY BTN_SELECT 0
+310 pad EV_SYN SYN_REPORT 0
+400 pad EV_KEY BTN_SELECT 1
+400 pad EV_SYN SYN_REPORT 0
+410 pad EV_KEY BTN_START 1
+410 pad EV_SYN SYN_REPORT 0
+410 set sys.thimsy.padd.startselect="1"
+450 set sys.thimsy.padd.startselect="0"
+500 pad EV_KEY BTN_START 0
+500 pad EV_SYN SYN_REPORT 0
+510 pad EV_KEY BTN_SELECT 0
+510 pad EV_SYN SYN_REPORT 0
+600 pad EV_KEY BTN_START 1
+600 pad EV_SYN SYN_REPORT 0
+610 pad EV_KEY BTN_SELECT 1
+610 pad EV_SYN SYN_REPORT 0
+650 pad EV_KEY BTN_START 0
+650 pad EV_SYN SYN_REPORT 0
+660 pad EV_KEY BTN_SELECT 0
+660 pad EV_SYN SYN_REPORT 0

@@ -4,7 +4,7 @@ The padd settings a package adds, without editing `thimsy/padd_protocol.h`
 (CU-REG-BUILD, docs/linux/DECISIONS.md). One file per package:
 `xform.inc` (PADD-XFORM), `chords.inc` (PADD-CHORDS), `router.inc`
 (PADD-ROUTER), `mouse.inc` (PADD-MOUSE), `actions.inc` (PADD-ACTIONS),
-`display.inc` (DUAL-2). `fragments.inc` takes each in by `__has_include`.
+`display.inc` (DUAL-2), `leds.inc` (RGB-LED). `fragments.inc` takes each in by `__has_include`.
 
 A fragment holds only these lines, and no include guard (the header reads it
 three times):
