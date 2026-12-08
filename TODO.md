@@ -1085,6 +1085,7 @@ The catch-up plan's package UPDATER (FEATURE-GAPS Y-3; DECISIONS.md CU-UPDATER-1
 - [ ] `linux/tools/gpt_check.py --mode card` does not know an updated card yet: it requires `uboot` at LBA 16384 with each region in its first half, and no entries 7 to 9. Teach it either half of each pair and the three `_next` entries (outside UPDATER's files; REG-BUILD's or the next card-tools package).
 - [ ] A Nano notice for `sys.thimsy.update.result` after the restart ("Thimsy <version> is installed", "The update could not start; the system was not changed"), with its strings in the 21 languages; and the new Linux sentences of `reasonText` and the Restarting dialog in the translation tables.
 - [ ] Security audit: a signature scheme for `signature=` in the manifest (today `none`; any other value is refused).
+- [ ] Non-root Nano (OA-27): Nano's Linux Updater makes `/run/thimsy/update` (mode 0700) when it prepares a file, inside `/run/thimsy`, which S00base makes root-owned 0755. That works only while Nano runs as root (`Session.cpp` `kNanoRunsAsNano=false`). When the switch lands, S00base (or the session) must make `/run/thimsy/update` owned by `nano:nano`, mode 0700, or every System Update fails at the confirm.
 
 ### Non-root Nano on Linux and Android (nonroot_nano_plan.md): not started (follows OA-14, 2026-11-26)
 - **Goal:** Nano runs below root on both builds, with privileged work behind the platform layer (OA-4): `thimsy-session` on Linux; init services, NanoNetBridge and a small root helper on Android.
@@ -1095,6 +1096,7 @@ The catch-up plan's package UPDATER (FEATURE-GAPS Y-3; DECISIONS.md CU-UPDATER-1
 - **Linux (recommended: before the alpha; about 10 to 16 days, guess):** almost no shared code changes.
   - A `nano` user, with device-node groups set by the session (there is no udev).
   - A group-owned config store and padd socket.
+  - `/run/thimsy/update` owned by `nano:nano`, mode 0700, made at boot (Nano's Linux Updater writes the prepared update's manifest and source there; Catch-up UPDATER).
   - exFAT and vfat mounted with `uid=`/`gid=`.
   - A one-time chown of `/storage`.
   - Session verbs `wifi:`, `bt:` and `perf:`.
