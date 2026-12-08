@@ -393,6 +393,7 @@ test/unit/NanoConfirm_test.cpp
 test/unit/NanoCpuRaster_test.cpp
 test/unit/NanoDeviceKeys_test.cpp
 test/unit/NanoDiscs_test.cpp
+test/unit/NanoDisplayColour_test.cpp
 test/unit/NanoDisplayTarget_test.cpp
 test/unit/NanoEmuSync_test.cpp
 test/unit/NanoEsdeSystemName_test.cpp

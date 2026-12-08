@@ -20,14 +20,21 @@
 
 #include "Display.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <unistd.h>
 
+#include <algorithm>
+#include <atomic>
+#include <map>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -35,7 +42,11 @@
 #include <drm.h>
 #include <drm_mode.h>
 #include <log/log.h>
+#include <nanocompat/nanocompat.h>  // addPropertyObserver: the colour's keys (DISPLAY-2)
+#include <thimsy/atomic_file.h>
+#include <thimsy/json.h>
 
+#include "NanoDisplayColour.h"  // DISPLAY-2
 #include "NanoDisplayTarget.h"  // nanodisplay::kArrangedProp
 
 namespace nanolinux {
@@ -80,15 +91,118 @@ void setProp(const char* key, const std::string& value) {
     if (prop(key) != value) property_set(key, value.c_str());
 }
 
+int sysIoctl(int fd, unsigned long request, void* arg) { return ::ioctl(fd, request, arg); }
+
+// --- DISPLAY-2's helpers: the backlight nodes, as NanoBacklight.h drives them ---------------------
+
+// A small file's whole number; `def` when it can't be read or holds none.
+int readIntFile(const std::string& path, int def) {
+    std::string text;
+    if (!readSmallFile(path, &text)) return def;
+    const int v = android::nanocolour::parseInt(text, -1);
+    return v >= 0 ? v : def;
+}
+
+bool writeIntFile(const std::string& path, int value) {
+    int fd = ::open(path.c_str(), O_WRONLY | O_CLOEXEC);
+    if (fd < 0) return false;
+    char buf[32];
+    const int len = snprintf(buf, sizeof(buf), "%d", value);
+    ssize_t n;
+    do {
+        n = ::write(fd, buf, (size_t)len);
+    } while (n < 0 && errno == EINTR);
+    ::close(fd);
+    return n == len;
+}
+
+struct BacklightNode {
+    std::string dir;  // holds brightness and max_brightness
+    int max = 255;
+};
+
+// Every backlight class node under `dir` (by name), then the LED-class panel backlight, as
+// NanoBacklight.h's nanoBacklightNodes finds them (a node without a readable maximum takes 255).
+std::vector<BacklightNode> findBacklights(const std::string& dir, const std::string& ledDir) {
+    std::vector<std::string> names;
+    if (DIR* d = opendir(dir.c_str())) {
+        while (struct dirent* e = readdir(d)) {
+            if (e->d_name[0] != '.') names.push_back(e->d_name);
+        }
+        closedir(d);
+    }
+    std::sort(names.begin(), names.end());
+    std::vector<BacklightNode> nodes;
+    for (const std::string& n : names) {
+        BacklightNode b;
+        b.dir = dir + "/" + n;
+        const int max = readIntFile(b.dir + "/max_brightness", 255);
+        b.max = max > 0 ? max : 255;
+        nodes.push_back(b);
+    }
+    if (::access((ledDir + "/brightness").c_str(), W_OK) == 0) {
+        BacklightNode b;
+        b.dir = ledDir;
+        const int max = readIntFile(b.dir + "/max_brightness", 255);
+        b.max = max > 0 ? max : 255;
+        nodes.push_back(b);
+    }
+    return nodes;
+}
+
+// The colour's keys (Display.h): a write of any of them is a change to apply.
+const char* const kColourKeys[] = {
+    kNightKey, kNightTemperatureKey, kCalRKey, kCalGKey, kCalBKey, kSaturationKey, kReadingKey, kDcDimmingKey,
+};
+
+class LinuxDisplay;
+// The display whose colour the frame hook applies (one per process; the frame hook is a plain
+// function pointer).
+std::atomic<LinuxDisplay*> sColourDisplay{nullptr};
+
 class LinuxDisplay : public nanoplat::Display {
  public:
-    LinuxDisplay(std::unique_ptr<Kms> kms, Options options) : kms_(std::move(kms)), options_(std::move(options)) {}
+    LinuxDisplay(std::unique_ptr<Kms> kms, Options options) : kms_(std::move(kms)), options_(std::move(options)) {
+        ioctl_ = options_.ioctl != nullptr ? options_.ioctl : sysIoctl;
+        // The colour's keys (DISPLAY-2): any thread's write only raises the flag the frame hook
+        // checks; the keys themselves are read when it applies.
+        for (const char* key : kColourKeys) {
+            observers_.push_back(nanocompat::addPropertyObserver(
+                key, [this](std::string_view, std::string_view) { colourPending_.store(true); }));
+        }
+        observers_.push_back(nanocompat::addPropertyObserver(
+            kBacklightKey, [this](std::string_view, std::string_view value) {
+                if (value.empty()) return;  // cleared at the start: not a level
+                backlightChanged_.store(true);
+                colourPending_.store(true);
+            }));
+    }
+
+    ~LinuxDisplay() override {
+        for (int id : observers_) nanocompat::removePropertyObserver(id);
+        LinuxDisplay* self = this;
+        if (sColourDisplay.compare_exchange_strong(self, nullptr)) kms_->setFrameHook(nullptr);
+    }
+
+    LinuxDisplay(const LinuxDisplay&) = delete;
+    LinuxDisplay& operator=(const LinuxDisplay&) = delete;
+
+    // sDrmPlatformFrameHook (NanoMenuDrm.h): one atomic load while nothing changed.
+    static void frameHook() {
+        LinuxDisplay* d = sColourDisplay.load();
+        if (d != nullptr) d->colourTick();
+    }
 
     int startScanout(int earlyDrmFd, bool overlayMode, bool (*)()) override {
         // No SurfaceFlinger: the screen is always Nano's (main_linux.cpp refuses --overlay).
         if (overlayMode) ALOGW("startScanout: overlay mode has no meaning on Linux; taking the screen");
         // What an earlier Nano showed is no longer shown: the session waits for this one's.
         setProp(kShownKey, "");
+        // An earlier Nano's backlight level is not this one's: NanoMenu sets its own after the
+        // splash, and the first apply reads it from the backlight (DISPLAY-2).
+        setProp(kBacklightKey, "");
+        // The refresh lock for the splash's modes (S-25b), read once per splash.
+        kms_->lockRefresh(lockedRefreshHz(prop(kRefreshLockKey), prop(kRefreshRateKey)));
         // An ask an earlier Nano left (it stopped with a dock notice up): still asked (Display.h).
         panelAsked_ = prop(kPanelNoticeKey) == "1";
         // The output the session names (Display.h): read once; a change starts Nano again.
@@ -103,6 +217,7 @@ class LinuxDisplay : public nanoplat::Display {
         }
         scannedOut_ = true;
         followOutput();
+        colourAfterSplash();
         return -1;
     }
 
@@ -132,12 +247,16 @@ class LinuxDisplay : public nanoplat::Display {
 
     bool reacquire() override {
         if (!released_) return kms_->active();
+        // The refresh lock for the take-back's modeset (S-25b): read again, the child may have run
+        // for a long time.
+        kms_->lockRefresh(lockedRefreshHz(prop(kRefreshLockKey), prop(kRefreshRateKey)));
         if (!kms_->takeBack(options_.reacquireTimeoutMs)) {
             ALOGE("reacquire: could not take the panel back within %d ms", options_.reacquireTimeoutMs);
             return false;  // still released: the caller may try again
         }
         released_ = false;
         followOutput();  // the same output, or the panels when it could not be lit again
+        colourAfterSplash();  // the child may have set the CRTC's colour properties
         ALOGI("took the screen back");
         return true;
     }
@@ -239,8 +358,204 @@ class LinuxDisplay : public nanoplat::Display {
               arranged.c_str());
     }
 
+    // --- The colour (Display.h, DISPLAY-2) ----------------------------------------------------------
+
+    // After a splash or a take-back: the lit CRTCs' colour properties, the capability, the frame
+    // hook, and the colour at the first present (after NanoMenu has set its backlight level).
+    void colourAfterSplash() {
+        props_.clear();
+        applied_.clear();  // a child or an earlier Nano may have set anything since
+        const int fd = kms_->fd();
+        for (const Kms::LitCrtc& c : kms_->litCrtcs()) {
+            const CrtcProps p = fd >= 0 ? readCrtcProps(fd, c.crtcId, ioctl_) : CrtcProps();
+            props_[c.crtcId] = p;
+            ALOGI("colour: CRTC %u has %s%s%s", c.crtcId, p.ctmProp ? "a CTM" : "no CTM",
+                  p.gammaProp ? ", a gamma LUT of " : "", p.gammaProp ? std::to_string(p.lutSize).c_str() : "");
+        }
+        setProp(kColourCapKey, offered() ? "1" : "0");
+        LinuxDisplay* none = nullptr;
+        if (sColourDisplay.compare_exchange_strong(none, this) || none == this) {
+            kms_->setFrameHook(&LinuxDisplay::frameHook);
+        }
+        colourPending_.store(true);
+    }
+
+    // Cap::DisplayColour: the CRTC Nano shows on (the primary) has a CTM (CU-DISPLAY-2-2).
+    bool offered() const {
+        const std::vector<Kms::LitCrtc> crtcs = kms_->litCrtcs();
+        if (crtcs.empty()) return false;
+        auto it = props_.find(crtcs[0].crtcId);
+        return it != props_.end() && it->second.ctmProp != 0;
+    }
+
+    // The frame hook's work: nothing unless a key changed or a splash asked for it.
+    void colourTick() {
+        if (!colourPending_.exchange(false)) return;
+        if (released_ || !kms_->active()) return;  // colourAfterSplash asks again
+        applyColour();
+    }
+
+    void applyColour() {
+        using namespace android::nanocolour;
+        const int fd = kms_->fd();
+        const std::vector<Kms::LitCrtc> crtcs = kms_->litCrtcs();
+        if (fd < 0 || crtcs.empty()) return;
+        const bool on = offered();
+        Settings s;  // the identity: where the rows are hidden nothing is applied, leftovers cleared
+        if (on) {
+            s = settingsFrom(prop(kNightKey), prop(kNightTemperatureKey), prop(kCalRKey), prop(kCalGKey),
+                             prop(kCalBKey), prop(kSaturationKey), prop(kReadingKey));
+        }
+        // DC Dimming Emulation: the panel's backlight, so not while Nano shows on a monitor.
+        const double dim = onOutput_ ? 1.0 : dcDimming(on && parseOn(prop(kDcDimmingKey)));
+        for (const Kms::LitCrtc& c : crtcs) {
+            auto it = props_.find(c.crtcId);
+            if (it == props_.end() || (it->second.ctmProp == 0 && it->second.gammaProp == 0)) continue;
+            Settings cs = s;
+            cs.dim = c.panel ? dim : 1.0;
+            const Plan plan = planFor(cs, it->second.colour());
+            // Each part only when it differs from what this Nano last set there.
+            Plan todo = plan;
+            const std::string ctmSig = plan.touchCtm ? signature(plan.ctm, plan.ctmIdentity) : "";
+            const std::string lutSig = plan.touchLut ? signature(plan.lutGains, plan.lutIdentity) : "";
+            Applied& last = applied_[c.crtcId];
+            if (todo.touchCtm && last.ctm == ctmSig) todo.touchCtm = false;
+            if (todo.touchLut && last.lut == lutSig) todo.touchLut = false;
+            if (!todo.touchCtm && !todo.touchLut) continue;
+            if (writeCrtcColour(fd, c.crtcId, it->second, todo, ioctl_)) {
+                if (todo.touchCtm) last.ctm = ctmSig;
+                if (todo.touchLut) last.lut = lutSig;
+            } else {
+                last = Applied();  // unknown now: set both again next time
+                ALOGW("colour: CRTC %u refused its colour properties", c.crtcId);
+            }
+        }
+        // What a game's CRTC needs (the plane hook): it shows where Nano showed.
+        s.dim = dim;
+        writeColourFile(colourFileText(s));
+    }
+
+    // DC Dimming Emulation (S-25h): the level asked for (the backlight key, else what the backlight
+    // showed at the first apply), held at the PWM floor while `on`, and the picture's dim for it.
+    double dcDimming(bool on) {
+        using namespace android::nanocolour;
+        if (!nodesRead_) {
+            nodesRead_ = true;
+            nodes_ = findBacklights(options_.backlightDir, options_.ledBacklightDir);
+        }
+        if (backlightChanged_.exchange(false)) {
+            const double v = parseLevel(prop(kBacklightKey));
+            if (v >= 0) level_ = v;
+        }
+        if (level_ < 0) {
+            // NanoMenu set the backlight itself before the first present; nothing raised it yet.
+            if (nodes_.empty()) return 1.0;
+            const int now = readIntFile(nodes_[0].dir + "/brightness", -1);
+            if (now < 0) return 1.0;
+            level_ = (double)now / (double)nodes_[0].max;
+        }
+        DcDim d;
+        d.backlight = level_;
+        if (on) d = dcDim(level_, pwmFloor());
+        if (d.backlight > level_) {
+            // Every time: NanoBacklight.h has just written the level itself when it changed.
+            writeBacklight(d.backlight);
+            raised_ = true;
+        } else if (raised_) {
+            writeBacklight(level_);  // the level asked for, as NanoBacklight.h would have set it
+            raised_ = false;
+        }
+        return d.factor;
+    }
+
+    // "<level>/<max>" (kBacklightKey) as a fraction; -1 when it is not one.
+    static double parseLevel(const std::string& text) {
+        const size_t slash = text.find('/');
+        if (slash == std::string::npos) return -1;
+        const int level = android::nanocolour::parseInt(text.substr(0, slash), -1);
+        const int max = android::nanocolour::parseInt(text.substr(slash + 1), -1);
+        if (level < 0 || max <= 0) return -1;
+        return level > max ? 1.0 : (double)level / (double)max;
+    }
+
+    // Every backlight node at `fraction` of its own maximum (above 0 never under 1, as
+    // nanoBacklightSet).
+    void writeBacklight(double fraction) {
+        for (const BacklightNode& n : nodes_) {
+            int v = (int)(fraction * n.max + 0.5);
+            if (fraction > 0 && v < 1) v = 1;
+            if (v > n.max) v = n.max;
+            if (!writeIntFile(n.dir + "/brightness", v)) ALOGW("colour: could not set %s/brightness", n.dir.c_str());
+        }
+    }
+
+    double pwmFloor() {
+        if (floor_ < -1.5) {
+            std::string path = options_.deviceJson;
+            if (path.empty()) {
+                const char* env = getenv("THIMSY_DEVICE_JSON");
+                path = env != nullptr && *env != '\0' ? env : "/usr/share/thimsy/device.json";
+            }
+            floor_ = readPwmFloor(path);
+            if (floor_ < 0) {
+                floor_ = kPwmFloorGuess;
+                ALOGI("colour: device.json gives no panels.pwm_floor; DC dimming keeps %.2f", floor_);
+            }
+        }
+        return floor_;
+    }
+
+    void writeColourFile(const std::string& text) {
+        if (options_.colourFile.empty() || text == colourFileText_) return;
+        thimsy::AtomicWriteOptions o;
+        o.mode = 0644;
+        o.durable = false;  // /run is tmpfs
+        std::string err;
+        if (thimsy::writeFileAtomic(options_.colourFile, text, o, &err)) {
+            colourFileText_ = text;
+        } else {
+            ALOGW("colour: could not write %s: %s", options_.colourFile.c_str(), err.c_str());
+        }
+    }
+
+    static std::string signature(const android::nanocolour::Matrix3& m, bool identity) {
+        if (identity) return "identity";
+        uint64_t v[9];
+        android::nanocolour::toCtm(m, v);
+        std::string out;
+        char buf[24];
+        for (uint64_t x : v) {
+            snprintf(buf, sizeof(buf), "%llx,", (unsigned long long)x);
+            out += buf;
+        }
+        return out;
+    }
+
+    static std::string signature(const android::nanocolour::Gains& g, bool identity) {
+        if (identity) return "identity";
+        char buf[96];
+        snprintf(buf, sizeof(buf), "%.6f,%.6f,%.6f", g.r, g.g, g.b);
+        return buf;
+    }
+
+    struct Applied {
+        std::string ctm, lut;  // the signatures this Nano set; "" unknown
+    };
+
     std::unique_ptr<Kms> kms_;
     const Options options_;
+    IoctlFn ioctl_ = nullptr;
+    std::vector<int> observers_;
+    std::atomic<bool> colourPending_{false};     // a colour key changed, or a splash asked
+    std::atomic<bool> backlightChanged_{false};  // Power wrote a new level (kBacklightKey)
+    std::map<uint32_t, CrtcProps> props_;        // the lit CRTCs', read after each splash
+    std::map<uint32_t, Applied> applied_;
+    bool nodesRead_ = false;
+    std::vector<BacklightNode> nodes_;
+    double level_ = -1;       // the backlight level asked for, a fraction; -1 not known yet
+    bool raised_ = false;     // the backlight is held at the floor
+    double floor_ = -2;       // the PWM floor; -2 not read yet
+    std::string colourFileText_;  // what the colour file holds
     bool released_ = false;
     bool scannedOut_ = false;  // startScanout found a display (so an inactive one was stopped since)
     bool chosen_ = false;
@@ -368,6 +683,155 @@ int pickOutputMode(const std::vector<OutputMode>& modes) {
             best = (int)i;
     }
     return best;
+}
+
+// --- The refresh lock (DISPLAY-2, S-25b) ----------------------------------------------------------
+
+uint32_t lockedRefreshHz(const std::string& lock, const std::string& rate) {
+    if (!android::nanocolour::parseOn(lock)) return 0;
+    const int hz = android::nanocolour::parseInt(rate, 0);
+    return hz > 0 && hz <= 1000 ? (uint32_t)hz : 0;
+}
+
+int pickLockedMode(const std::vector<OutputMode>& modes, uint32_t width, uint32_t height, uint32_t hz) {
+    if (hz == 0) return -1;
+    int first = -1;
+    for (size_t i = 0; i < modes.size(); i++) {
+        const OutputMode& m = modes[i];
+        if (m.interlaced || m.width != width || m.height != height || m.refreshHz != hz) continue;
+        if (m.preferred) return (int)i;
+        if (first < 0) first = (int)i;
+    }
+    return first;
+}
+
+// --- The colour (DISPLAY-2) -------------------------------------------------------------------------
+
+double readPwmFloor(const std::string& path) {
+    std::string text;
+    if (!thimsy::readFile(path, &text) || text.size() > (1u << 20)) return -1;
+    thimsy::json::Value doc;
+    if (!thimsy::json::parse(text, &doc)) return -1;
+    const thimsy::json::Value& v = doc["panels"]["pwm_floor"];
+    if (!v.isNumber()) return -1;
+    const double f = v.asDouble(-1);
+    return f > 0 && f <= 1 ? f : -1;
+}
+
+CrtcProps readCrtcProps(int drmFd, uint32_t crtcId, IoctlFn ioctlFn) {
+    CrtcProps out;
+    if (drmFd < 0 || crtcId == 0 || ioctlFn == nullptr) return out;
+    struct drm_mode_obj_get_properties op;
+    memset(&op, 0, sizeof(op));
+    op.obj_id = crtcId;
+    op.obj_type = DRM_MODE_OBJECT_CRTC;
+    if (ioctlFn(drmFd, DRM_IOCTL_MODE_OBJ_GETPROPERTIES, &op) != 0 || op.count_props == 0) return out;
+    const uint32_t count = op.count_props;
+    std::vector<uint32_t> ids(count);
+    std::vector<uint64_t> values(count);
+    op.props_ptr = (uint64_t)(uintptr_t)ids.data();
+    op.prop_values_ptr = (uint64_t)(uintptr_t)values.data();
+    if (ioctlFn(drmFd, DRM_IOCTL_MODE_OBJ_GETPROPERTIES, &op) != 0 || op.count_props > count) return out;
+    uint32_t lutSize = 0;
+    for (uint32_t i = 0; i < op.count_props; i++) {
+        struct drm_mode_get_property gp;
+        memset(&gp, 0, sizeof(gp));
+        gp.prop_id = ids[i];
+        if (ioctlFn(drmFd, DRM_IOCTL_MODE_GETPROPERTY, &gp) != 0) continue;
+        gp.name[DRM_PROP_NAME_LEN - 1] = '\0';
+        if (strcmp(gp.name, "CTM") == 0 && (gp.flags & DRM_MODE_PROP_BLOB)) {
+            out.ctmProp = ids[i];
+        } else if (strcmp(gp.name, "GAMMA_LUT") == 0 && (gp.flags & DRM_MODE_PROP_BLOB)) {
+            out.gammaProp = ids[i];
+        } else if (strcmp(gp.name, "GAMMA_LUT_SIZE") == 0) {
+            lutSize = values[i] <= 0xffffffffULL ? (uint32_t)values[i] : 0;
+        }
+    }
+    // A table of under two entries is no ramp.
+    if (out.gammaProp != 0 && lutSize >= 2) {
+        out.lutSize = lutSize;
+    } else {
+        out.gammaProp = 0;
+    }
+    return out;
+}
+
+bool writeCrtcColour(int drmFd, uint32_t crtcId, const CrtcProps& props, const android::nanocolour::Plan& plan,
+                     IoctlFn ioctlFn) {
+    if (drmFd < 0 || crtcId == 0 || ioctlFn == nullptr) return false;
+    auto setProperty = [&](uint32_t propId, uint64_t value) {
+        struct drm_mode_obj_set_property sp;
+        memset(&sp, 0, sizeof(sp));
+        sp.value = value;
+        sp.prop_id = propId;
+        sp.obj_id = crtcId;
+        sp.obj_type = DRM_MODE_OBJECT_CRTC;
+        return ioctlFn(drmFd, DRM_IOCTL_MODE_OBJ_SETPROPERTY, &sp) == 0;
+    };
+    // A new blob, set, then let go of (the CRTC's state holds its own reference).
+    auto setBlob = [&](uint32_t propId, const void* data, size_t length) {
+        struct drm_mode_create_blob cb;
+        memset(&cb, 0, sizeof(cb));
+        cb.data = (uint64_t)(uintptr_t)data;
+        cb.length = (uint32_t)length;
+        if (ioctlFn(drmFd, DRM_IOCTL_MODE_CREATEPROPBLOB, &cb) != 0) return false;
+        const bool ok = setProperty(propId, cb.blob_id);
+        struct drm_mode_destroy_blob db;
+        memset(&db, 0, sizeof(db));
+        db.blob_id = cb.blob_id;
+        ioctlFn(drmFd, DRM_IOCTL_MODE_DESTROYPROPBLOB, &db);
+        return ok;
+    };
+    bool ok = true;
+    if (plan.touchCtm && props.ctmProp != 0) {
+        if (plan.ctmIdentity) {
+            ok = setProperty(props.ctmProp, 0) && ok;
+        } else {
+            uint64_t v[9];
+            android::nanocolour::toCtm(plan.ctm, v);
+            struct drm_color_ctm ctm;
+            for (int i = 0; i < 9; i++) ctm.matrix[i] = v[i];
+            ok = setBlob(props.ctmProp, &ctm, sizeof(ctm)) && ok;
+        }
+    }
+    if (plan.touchLut && props.gammaProp != 0) {
+        if (plan.lutIdentity) {
+            ok = setProperty(props.gammaProp, 0) && ok;
+        } else {
+            static_assert(sizeof(android::nanocolour::LutEntry) == sizeof(struct drm_color_lut),
+                          "LutEntry is drm_color_lut's layout");
+            const std::vector<android::nanocolour::LutEntry> ramp = android::nanocolour::gainLut(props.lutSize, plan.lutGains);
+            std::vector<struct drm_color_lut> lut(ramp.size());
+            for (size_t i = 0; i < ramp.size(); i++) {
+                lut[i].red = ramp[i].red;
+                lut[i].green = ramp[i].green;
+                lut[i].blue = ramp[i].blue;
+                lut[i].reserved = 0;
+            }
+            ok = !lut.empty() && setBlob(props.gammaProp, lut.data(), lut.size() * sizeof(lut[0])) && ok;
+        }
+    }
+    return ok;
+}
+
+std::string colourFileText(const android::nanocolour::Settings& s) {
+    using namespace android::nanocolour;
+    Settings undimmed = s;
+    undimmed.dim = 1.0;
+    const Matrix3 cross = crossMatrix(s);
+    const Gains gains = channelGains(undimmed);
+    std::string out = "thimsy-colour 1\nmatrix";
+    char buf[64];
+    for (int r = 0; r < 3; r++)
+        for (int c = 0; c < 3; c++) {
+            snprintf(buf, sizeof(buf), " %.9f", cross.m[r][c]);
+            out += buf;
+        }
+    snprintf(buf, sizeof(buf), "\ngains %.9f %.9f %.9f\n", gains.r, gains.g, gains.b);
+    out += buf;
+    snprintf(buf, sizeof(buf), "dim %.9f\n", clamp01(s.dim));
+    out += buf;
+    return out;
 }
 
 std::unique_ptr<nanoplat::Display> create(std::unique_ptr<Kms> kms, const Options& options) {

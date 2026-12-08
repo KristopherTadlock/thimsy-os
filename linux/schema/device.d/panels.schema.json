@@ -1,13 +1,20 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$comment": "A block of device.json (device.schema.json's panels). devicejson.load_schema() inlines it: its definitions join device.schema.json's, and a local $ref in it resolves against the assembled schema. CU-REG-BUILD: the package that owns the block edits this file only.",
-  "description": "The panels as a set: how many (Cap::DualStack from two). Stub (CU-REG-BUILD): any object is accepted until DISPLAY-2 fills this block.",
+  "$comment": "A block of device.json (device.schema.json's panels). devicejson.load_schema() inlines it: its definitions join device.schema.json's, and a local $ref in it resolves against the assembled schema. CU-REG-BUILD: the package that owns the block edits this file only. DISPLAY-2 filled it (CU-DISPLAY-2-6); DUAL-PANEL adds the second panel's fields.",
+  "description": "The panels as a set: how many (thimsy-prop boot writes ro.thimsy.device.panels; Cap::DualStack from two) and the backlight's PWM floor for DC Dimming Emulation (Nano's display reads it from device.json itself).",
   "type": "object",
   "properties": {
     "count": {
       "type": "integer",
       "minimum": 1,
-      "maximum": 2
+      "maximum": 2,
+      "description": "How many built-in panels the device has (DUAL-PANEL drives the second)."
+    },
+    "pwm_floor": {
+      "type": "number",
+      "minimum": 0.01,
+      "maximum": 1,
+      "description": "The lowest backlight level, as a fraction of max_brightness, at which the panel's PWM backlight does not flicker visibly. With DC Dimming Emulation on, Nano keeps the backlight at or above it and does the rest of the dimming in the picture (the CRTC's colour properties; FEATURE-GAPS S-25h). Measured per panel in Phase 0; without it Nano uses 0.20, a guess (display::kPwmFloorGuess)."
     }
   }
 }

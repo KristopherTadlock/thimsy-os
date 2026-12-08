@@ -21,13 +21,17 @@
 
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <cutils/properties.h>
 
+#include <nanocompat/nanocompat.h>
+
 #include "ControlKeys.h"
 #include "Power.h"
 #include "compat_test_util.h"
+#include "display/Display.h"  // display::kBacklightKey (DISPLAY-2)
 
 using nanolinux::power::BatteryReading;
 
@@ -224,6 +228,42 @@ TEST_F(PowerTest, BrightnessIsTheStoresLevel) {
     }
     EXPECT_EQ(nanolinux::power::parseLevel(" 255\n"), 255);
     EXPECT_EQ(nanolinux::power::parseLevel("1"), 1);
+}
+
+// DISPLAY-2 (S-25h): each level setBrightnessViaHal is given is published for the display's DC
+// Dimming Emulation, "<level>/<max>" in the range NanoMenu scales it to (panel0-backlight's maximum,
+// else lcd-backlight's, else 255); still no HAL.
+TEST_F(PowerTest, BrightnessLevelIsPublishedForTheDisplay) {
+    auto key = [] {
+        char v[PROPERTY_VALUE_MAX] = {};
+        property_get("sys.thimsy.display.backlight", v, "<unset>");
+        return std::string(v);
+    };
+    EXPECT_STREQ(nanolinux::display::kBacklightKey, "sys.thimsy.display.backlight");
+    {
+        nanolinux::power::Options o;
+        o.root = root();  // no backlight nodes: NanoMenu's range is 255
+        std::unique_ptr<nanoplat::Power> p = nanolinux::power::create(o);
+        EXPECT_FALSE(p->setBrightnessViaHal(128));
+        EXPECT_EQ(key(), "128/255");
+        EXPECT_FALSE(p->setBrightnessViaHal(0));  // the screen off
+        EXPECT_EQ(key(), "0/255");
+    }
+    put(dir_ / "root/sys/class/backlight/panel0-backlight/max_brightness", "1000\n");
+    nanolinux::power::Options o;
+    o.root = root();
+    std::unique_ptr<nanoplat::Power> p = nanolinux::power::create(o);
+    // Only a change is written: an observer of the key counts the writes.
+    int writes = 0;
+    const int id = nanocompat::addPropertyObserver("sys.thimsy.display.backlight",
+                                                   [&](std::string_view, std::string_view) { writes++; });
+    EXPECT_FALSE(p->setBrightnessViaHal(502));
+    EXPECT_EQ(key(), "502/1000");
+    EXPECT_FALSE(p->setBrightnessViaHal(502));
+    EXPECT_EQ(writes, 1);
+    EXPECT_FALSE(p->setBrightnessViaHal(-3));  // never a negative level
+    EXPECT_EQ(key(), "0/1000");
+    nanocompat::removePropertyObserver(id);
 }
 
 TEST_F(PowerTest, PowerActionsAreSessionRequests) {

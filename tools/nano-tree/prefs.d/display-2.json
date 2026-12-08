@@ -1,0 +1,76 @@
+{
+  "comment": [
+    "DISPLAY-2's rows (CU-DISPLAY-2): they replace prefs.json's rows with the same match (prefs.d/README.md).",
+    "Linux applies LiveDisplay, Night Light, DC Dimming Emulation and the refresh lock itself (nano/platform/linux/settings.d/colour.inc, display/Display.cpp)."
+  ],
+  "rows": [
+    {
+      "match": "secure:night_display_activated",
+      "class": "D",
+      "linux": "persist.thimsy.night_display.activated (nano/platform/linux/settings.d/colour.inc)",
+      "note": "Night Light: panel colour, with LiveDisplay (plan §1.4). Android: ColorDisplayService. Linux: the display sets the CRTC's gamma LUT or CTM from it (S-2/nightlight), shown where Cap::DisplayColour."
+    },
+    {
+      "match": "secure:night_display_color_temperature",
+      "class": "D",
+      "linux": "persist.thimsy.night_display.temperature (nano/platform/linux/settings.d/colour.inc)",
+      "note": "Night Light temperature; as night_display_activated. 2596 to 4082 K, 2850 the default (the framework's window)."
+    },
+    {
+      "match": "persist.thimsy.night_display.activated",
+      "class": "D",
+      "type": "bool",
+      "default": "0",
+      "encoding": "1/0",
+      "note": "Linux's store of secure:night_display_activated (settings.d/colour.inc). Nano's display composes it into the colour (NanoDisplayColour.h). Device state, as on Android."
+    },
+    {
+      "match": "persist.thimsy.night_display.temperature",
+      "class": "D",
+      "type": "int",
+      "default": "2850",
+      "range": "2596:4082",
+      "note": "Linux's store of secure:night_display_color_temperature (settings.d/colour.inc), in kelvin."
+    },
+    {
+      "match": "persist.gammaos.nano.display.reading",
+      "class": "D",
+      "note": "LiveDisplay: this unit's panel (plan §1.4). Reading Mode: the framework's greyscale matrix. Android: the framework bridge into LiveDisplay. Linux: the display's CTM (settings.d/colour.inc, Cap::DisplayColour)."
+    },
+    {
+      "match": "persist.gammaos.nano.display.cal_r",
+      "class": "D",
+      "note": "LiveDisplay: this unit's panel (plan §1.4). Colour Calibration's red, percent. Linux: the display's gamma LUT or CTM (settings.d/colour.inc, Cap::DisplayColour)."
+    },
+    {
+      "match": "persist.gammaos.nano.display.cal_g",
+      "class": "D",
+      "note": "LiveDisplay: this unit's panel (plan §1.4). As cal_r, green."
+    },
+    {
+      "match": "persist.gammaos.nano.display.cal_b",
+      "class": "D",
+      "note": "LiveDisplay: this unit's panel (plan §1.4). As cal_r, blue."
+    },
+    {
+      "match": "persist.gammaos.nano.display.saturation",
+      "class": "D",
+      "note": "LiveDisplay: this unit's panel (plan §1.4). Android: cmd color_display set-saturation. Linux: the display's CTM, as GlobalSaturationTintController's matrix (settings.d/colour.inc, Cap::DisplayColour)."
+    },
+    {
+      "match": "persist.gammaos.dcdimmingemulation",
+      "class": "D",
+      "note": "Android component and device tuning: DC dimming (plan §1.4 and §1.8). Linux: below device.json's panels.pwm_floor the display keeps the backlight at the floor and dims the picture through the CRTC's colour (S-25h; settings.d/colour.inc, Cap::DisplayColour)."
+    },
+    {
+      "match": "persist.gammaos.refresh.lock",
+      "class": "D",
+      "note": "Android component and device tuning: refresh rate (plan §1.4 and §1.8). Linux: Nano lights the panel or monitor at the locked rate when the connector lists it (S-25b), the plane hook a game's modeset (PLANE-DISPLAY); settings.d/colour.inc, Cap::RefreshLock."
+    },
+    {
+      "match": "persist.gammaos.refresh.rate",
+      "class": "D",
+      "note": "Android component and device tuning: refresh rate (plan §1.4 and §1.8). As persist.gammaos.refresh.lock: the rate in Hz, 0 Automatic."
+    }
+  ]
+}

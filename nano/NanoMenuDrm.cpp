@@ -363,6 +363,11 @@ int64_t sDrmRescanDeadlineNs = 0;
 bool sDrmPlatformOutput = false;
 uint32_t sDrmOutputConnector = 0;
 int (*sDrmOutputModePick)(const struct drm_mode_modeinfo* modes, int count) = nullptr;
+// The platform's panel refresh pick and frame hook (NanoMenuDrm.h; DISPLAY-2). The firmware leaves
+// both null, so its splash and its presents are as before.
+int (*sDrmPanelModePick)(const struct drm_mode_modeinfo* modes, int count,
+                         const struct drm_mode_modeinfo* current) = nullptr;
+void (*sDrmPlatformFrameHook)() = nullptr;
 
 // ---------------------------------------------------------------------------
 // EGL setup
@@ -826,6 +831,33 @@ static bool drmOutputMode(int fd, uint32_t connId, struct drm_mode_modeinfo* mod
     return true;
 }
 
+// The platform's refresh lock on a panel (NanoMenuDrm.h, sDrmPanelModePick; DISPLAY-2, S-25b; never
+// on the firmware): the connector's modes (a probe, made only while the platform asks for a lock)
+// go to the platform's pick with the mode about to be lit, and its choice replaces that mode. The
+// mode stays as it is when the connector cannot be read or the pick finds nothing.
+static void drmPlatformPanelMode(int fd, uint32_t connId, struct drm_mode_modeinfo* mode, const char* stage) {
+    if (!sDrmPanelModePick || connId == 0) return;
+    struct drm_mode_get_connector conn = {};
+    conn.connector_id = connId;
+    if (ioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn) != 0 || conn.count_modes == 0) return;
+    std::vector<struct drm_mode_modeinfo> modes(conn.count_modes);
+    struct drm_mode_get_connector conn2 = {};
+    conn2.connector_id = connId;
+    conn2.count_modes = conn.count_modes;
+    conn2.modes_ptr = (uint64_t)(uintptr_t)modes.data();
+    if (ioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn2) != 0 || conn2.count_modes == 0 ||
+        conn2.count_modes > conn.count_modes)
+        return;
+    const int n = (int)conn2.count_modes;
+    const int pick = sDrmPanelModePick(modes.data(), n, mode);
+    if (pick < 0 || pick >= n) return;
+    if (memcmp(&modes[pick], mode, sizeof(*mode)) == 0) return;
+    ALOGW("NanoMenu DRM %s: connector %u locked to %ux%u@%u (was %ux%u@%u)", stage, connId,
+          modes[pick].hdisplay, modes[pick].vdisplay, modes[pick].vrefresh, mode->hdisplay, mode->vdisplay,
+          mode->vrefresh);
+    *mode = modes[pick];
+}
+
 static void drmFreeDumbBuffer(int fd, DrmBuffer& b) {
     ioctl(fd, DRM_IOCTL_MODE_RMFB, &b.fbId);
     munmap(b.mapped, b.size);
@@ -880,6 +912,11 @@ bool drmTryAddDisplay(int fd, uint32_t crtcId, uint32_t connId, const char* stag
     }
 
     if (!crtc.mode_valid) return false;
+
+    // The platform's refresh lock on a panel (sDrmPanelModePick; S-25b). Not on the output's own
+    // call: its pick (sDrmOutputModePick) has the lock already.
+    if (sDrmPlatformOutput && sDrmPanelModePick && strcmp(stage, "output") != 0)
+        drmPlatformPanelMode(fd, connId, &crtc.mode, stage);
 
     uint32_t w = crtc.mode.hdisplay, h = crtc.mode.vdisplay;
     DrmBuffer buf0, buf1;
@@ -2357,6 +2394,11 @@ void drmFlipRingSlot(int idx, bool skipNonPrimary) {
             if (done > 0) drmDeferDrainUpdate(sDrmLastEnterUs, done);
         }
     }
+
+    // The platform's frame hook (NanoMenuDrm.h; DISPLAY-2): here, with the last flip landed and the
+    // next commit not yet made, a blocking property commit of its own meets no flip in flight. The
+    // firmware never sets it.
+    if (sDrmPlatformFrameHook) sDrmPlatformFrameHook();
 
     // Frame-sync mode: delay the SECONDARY CRTC's flip by one refresh so
     // its logical content matches what the PRIMARY CRTC is showing at

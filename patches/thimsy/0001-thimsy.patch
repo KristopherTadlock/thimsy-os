@@ -29252,6 +29252,369 @@ index 00000000000..4cc8a738ba8
 +
 +}  // namespace nanodiscs
 +}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoDisplayColour.h b/frameworks/base/cmds/gammaos-nano/NanoDisplayColour.h
+new file mode 100644
+index 00000000000..16f7be720ef
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoDisplayColour.h
+@@ -0,0 +1,357 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The screen's colour as Android composes it (DISPLAY-2; FEATURE-GAPS D-3, S-2/nightlight,
++// S-1/kms-colour, S-25h): Night Light, LiveDisplay's Colour Calibration, Saturation and Reading
++// Mode, and DC Dimming Emulation's dim, as one colour matrix. Pure: no I/O, no Android or DRM
++// header, so the Linux display (nano/platform/linux/display/Display.cpp) and the host unit test
++// (test/unit/NanoDisplayColour_test.cpp) build it alike.
++//
++// Android's sources of each part (the numbers are the framework's, so the two builds tint alike):
++// - Night Light: ColorDisplayService's NightDisplayTintController. A temperature T (kelvin) gives
++//   each channel the gain a*T^2 + b*T + c, with the framework's
++//   config_nightDisplayColorTemperatureCoefficients (core/res/res/values/config.xml), and the
++//   slider's window is config_nightDisplayColorTemperatureMin/Max (2596 to 4082 K), 2850 K the
++//   default. *(The Cube's framework-res is AOSP's here; TODO.md DISPLAY-2 lists the check.)*
++// - Saturation: GlobalSaturationTintController (cmd color_display set-saturation): with s the
++//   level / 100, every output channel is s * its input plus (1 - s) * (0.231 R + 0.715 G + 0.072 B).
++// - Reading Mode: LiveDisplay's reading enhancement, without a hardware HAL the framework's
++//   MATRIX_GRAYSCALE (Rec. 709 luma: 0.2126 R + 0.7152 G + 0.0722 B on every channel).
++// - Colour Calibration: LiveDisplay's "R G B" adjustment, a gain per channel (Nano's rows keep
++//   each as a percentage, 100 untouched).
++// - DC Dimming Emulation: below the panel's PWM floor the backlight stays at the floor and the
++//   rest of the dimming is done in the picture (dcDim below).
++//
++// The order is DisplayTransformManager's: its levels multiply in ascending order, so the matrix of
++// the highest level meets the pixel first. Here: Reading Mode, then Saturation, then the per-channel
++// gains (Colour Calibration, Night Light, the DC dim). The gains are diagonal, so their own order
++// does not matter. A KMS CRTC applies its CTM before its GAMMA_LUT, the same order: the
++// cross-channel part can go in the CTM and the gains in the gamma LUT (plan below).
++#pragma once
++
++#include <math.h>
++#include <stddef.h>
++#include <stdint.h>
++
++#include <string>
++#include <vector>
++
++namespace android {
++namespace nanocolour {
++
++// --- The settings ---------------------------------------------------------------------------------
++
++constexpr int kNightMinK = 2596;      // config_nightDisplayColorTemperatureMin
++constexpr int kNightMaxK = 4082;      // config_nightDisplayColorTemperatureMax
++constexpr int kNightDefaultK = 2850;  // config_nightDisplayColorTemperatureDefault (the row's default)
++
++// config_nightDisplayColorTemperatureCoefficients: a, b and c for red, then green, then blue.
++constexpr double kNightCoefficients[9] = {
++    0.0, 0.0, 1.0,                                       // red: untouched
++    -0.00000000962353339, 0.000153045476, 0.390782778,   // green
++    -0.0000000189359041, 0.000302412211, -0.198650895,   // blue
++};
++
++// GlobalSaturationTintController's luminance weights, and MATRIX_GRAYSCALE's.
++constexpr double kSaturationLuma[3] = {0.231, 0.715, 0.072};
++constexpr double kGreyscaleLuma[3] = {0.2126, 0.7152, 0.0722};
++
++// What the rows hold, read and clamped (Settings), plus the DC dim the platform works out.
++struct Settings {
++    bool nightLight = false;          // secure night_display_activated
++    int nightK = kNightDefaultK;      // secure night_display_color_temperature
++    int calR = 100, calG = 100, calB = 100;  // persist.gammaos.nano.display.cal_r/g/b, percent
++    int saturation = 100;             // persist.gammaos.nano.display.saturation, 0 to 100
++    bool reading = false;             // persist.gammaos.nano.display.reading
++    double dim = 1.0;                 // DC Dimming Emulation's factor on the picture (dcDim), 0 to 1
++};
++
++// A whole number from a row's text, or `def` when it is not one (empty, letters, trailing text).
++inline int parseInt(const std::string& text, int def) {
++    size_t i = 0, n = text.size();
++    while (i < n && (text[i] == ' ' || text[i] == '\t')) i++;
++    while (n > i && (text[n - 1] == ' ' || text[n - 1] == '\t' || text[n - 1] == '\n' || text[n - 1] == '\r')) n--;
++    if (i == n) return def;
++    bool neg = false;
++    if (text[i] == '-' || text[i] == '+') {
++        neg = text[i] == '-';
++        i++;
++    }
++    if (i == n) return def;
++    long long v = 0;
++    for (; i < n; i++) {
++        if (text[i] < '0' || text[i] > '9') return def;
++        v = v * 10 + (text[i] - '0');
++        if (v > 1000000000LL) return def;
++    }
++    return (int)(neg ? -v : v);
++}
++
++// A switch row's text: "1" or "true" is on, anything else off.
++inline bool parseOn(const std::string& text) {
++    std::string t;
++    for (char c : text)
++        if (c != ' ' && c != '\t' && c != '\n' && c != '\r') t += c;
++    return t == "1" || t == "true";
++}
++
++inline int clampInt(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
++
++// The settings from the rows' stored text ("" when a key is unset: the row's default), clamped to
++// what the rows offer: the temperature to the Night Light window, the calibration and saturation to
++// 0-100 (the calibration rows start at 20; a lower stored value is taken as it is).
++inline Settings settingsFrom(const std::string& night, const std::string& nightK, const std::string& calR,
++                             const std::string& calG, const std::string& calB, const std::string& saturation,
++                             const std::string& reading) {
++    Settings s;
++    s.nightLight = parseOn(night);
++    s.nightK = clampInt(parseInt(nightK, kNightDefaultK), kNightMinK, kNightMaxK);
++    s.calR = clampInt(parseInt(calR, 100), 0, 100);
++    s.calG = clampInt(parseInt(calG, 100), 0, 100);
++    s.calB = clampInt(parseInt(calB, 100), 0, 100);
++    s.saturation = clampInt(parseInt(saturation, 100), 0, 100);
++    s.reading = parseOn(reading);
++    return s;
++}
++
++// --- Matrices ----------------------------------------------------------------------------------
++
++// Row-major: out[r] = sum over c of m[r][c] * in[c], as KMS's CTM reads its matrix.
++struct Matrix3 {
++    double m[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
++};
++
++struct Gains {
++    double r = 1.0, g = 1.0, b = 1.0;
++};
++
++inline Matrix3 identity() { return Matrix3(); }
++
++inline Matrix3 diagonal(const Gains& g) {
++    Matrix3 m;
++    m.m[0][0] = g.r;
++    m.m[1][1] = g.g;
++    m.m[2][2] = g.b;
++    return m;
++}
++
++// a * b: b meets the pixel first.
++inline Matrix3 multiply(const Matrix3& a, const Matrix3& b) {
++    Matrix3 out;
++    for (int r = 0; r < 3; r++)
++        for (int c = 0; c < 3; c++) {
++            double v = 0;
++            for (int k = 0; k < 3; k++) v += a.m[r][k] * b.m[k][c];
++            out.m[r][c] = v;
++        }
++    return out;
++}
++
++inline bool isIdentity(const Matrix3& m, double eps = 1e-9) {
++    for (int r = 0; r < 3; r++)
++        for (int c = 0; c < 3; c++)
++            if (fabs(m.m[r][c] - (r == c ? 1.0 : 0.0)) > eps) return false;
++    return true;
++}
++
++inline bool isIdentity(const Gains& g, double eps = 1e-9) {
++    return fabs(g.r - 1.0) <= eps && fabs(g.g - 1.0) <= eps && fabs(g.b - 1.0) <= eps;
++}
++
++inline double clamp01(double v) { return v < 0 ? 0 : (v > 1 ? 1 : v); }
++
++// Night Light's gains at `kelvin` (clamped to the window), each clamped to 0-1.
++inline Gains nightGains(int kelvin) {
++    const double t = (double)clampInt(kelvin, kNightMinK, kNightMaxK);
++    const double t2 = t * t;
++    const double* k = kNightCoefficients;
++    Gains g;
++    g.r = clamp01(k[0] * t2 + k[1] * t + k[2]);
++    g.g = clamp01(k[3] * t2 + k[4] * t + k[5]);
++    g.b = clamp01(k[6] * t2 + k[7] * t + k[8]);
++    return g;
++}
++
++// GlobalSaturationTintController's matrix at `level` (0 to 100; 100 is the identity).
++inline Matrix3 saturationMatrix(int level) {
++    level = clampInt(level, 0, 100);
++    Matrix3 m;
++    if (level == 100) return m;
++    const double s = level * 0.01;
++    const double d = 1.0 - s;
++    for (int r = 0; r < 3; r++)
++        for (int c = 0; c < 3; c++) m.m[r][c] = kSaturationLuma[c] * d + (r == c ? s : 0.0);
++    return m;
++}
++
++// Reading Mode's greyscale: every channel the Rec. 709 luma.
++inline Matrix3 readingMatrix() {
++    Matrix3 m;
++    for (int r = 0; r < 3; r++)
++        for (int c = 0; c < 3; c++) m.m[r][c] = kGreyscaleLuma[c];
++    return m;
++}
++
++// The per-channel part: Colour Calibration, Night Light and the DC dim.
++inline Gains channelGains(const Settings& s) {
++    Gains g;
++    g.r = s.calR * 0.01;
++    g.g = s.calG * 0.01;
++    g.b = s.calB * 0.01;
++    if (s.nightLight) {
++        const Gains n = nightGains(s.nightK);
++        g.r *= n.r;
++        g.g *= n.g;
++        g.b *= n.b;
++    }
++    const double dim = clamp01(s.dim);
++    g.r *= dim;
++    g.g *= dim;
++    g.b *= dim;
++    return g;
++}
++
++// The cross-channel part: Saturation, with Reading Mode first.
++inline Matrix3 crossMatrix(const Settings& s) {
++    Matrix3 m = saturationMatrix(s.saturation);
++    if (s.reading) m = multiply(m, readingMatrix());
++    return m;
++}
++
++// The whole transform: the gains after the cross-channel part.
++inline Matrix3 fullMatrix(const Settings& s) { return multiply(diagonal(channelGains(s)), crossMatrix(s)); }
++
++// --- DC Dimming Emulation (S-25h) ----------------------------------------------------------------
++
++// The gamma the picture's values are encoded with: the dim scales encoded values, so a light
++// output of level / floor needs (level / floor)^(1 / kPictureGamma).
++constexpr double kPictureGamma = 2.2;
++
++struct DcDim {
++    double backlight = 0;  // the backlight's level, a fraction of its maximum
++    double factor = 1.0;   // the picture's dim (Settings::dim)
++};
++
++// `level`: the backlight level asked for, a fraction of its maximum (0 is off). `floor`: the
++// lowest level at which the panel's PWM does not flicker (0 to 1). At or above the floor, or off,
++// the backlight is the level and the picture untouched. Below it the backlight stays at the floor
++// and the picture is dimmed so the light it gives is what the level would give.
++inline DcDim dcDim(double level, double floor) {
++    DcDim d;
++    d.backlight = level;
++    if (level <= 0 || floor <= 0 || level >= floor) return d;
++    if (floor > 1) floor = 1;
++    d.backlight = floor;
++    d.factor = pow(level / floor, 1.0 / kPictureGamma);
++    return d;
++}
++
++// --- KMS -----------------------------------------------------------------------------------------
++
++// A value in DRM's S31.32 sign-magnitude form (drm_color_ctm: bit 63 the sign, then 31 integer and
++// 32 fraction bits; not two's complement).
++inline uint64_t toS3132(double v) {
++    const bool neg = v < 0;
++    double a = neg ? -v : v;
++    const double maxMagnitude = 2147483647.0;  // 31 integer bits
++    if (a > maxMagnitude) a = maxMagnitude;
++    uint64_t mag = (uint64_t)llround(a * 4294967296.0);
++    if (mag > 0x7fffffffffffffffULL) mag = 0x7fffffffffffffffULL;
++    return neg && mag != 0 ? (mag | 0x8000000000000000ULL) : mag;
++}
++
++inline double fromS3132(uint64_t v) {
++    const double mag = (double)(v & 0x7fffffffffffffffULL) / 4294967296.0;
++    return (v & 0x8000000000000000ULL) ? -mag : mag;
++}
++
++// drm_color_ctm's nine values, row-major.
++inline void toCtm(const Matrix3& m, uint64_t out[9]) {
++    for (int r = 0; r < 3; r++)
++        for (int c = 0; c < 3; c++) out[r * 3 + c] = toS3132(m.m[r][c]);
++}
++
++// One entry of a GAMMA_LUT, laid out as drm_color_lut (16 bits per channel, then a reserved word).
++struct LutEntry {
++    uint16_t red = 0, green = 0, blue = 0, reserved = 0;
++};
++
++// A GAMMA_LUT of `size` entries that multiplies each channel by its gain: entry i of a channel is
++// round(i / (size - 1) * gain * 0xffff). A size under 2 gives an empty table.
++inline std::vector<LutEntry> gainLut(size_t size, const Gains& g) {
++    std::vector<LutEntry> lut;
++    if (size < 2) return lut;
++    lut.resize(size);
++    const double last = (double)(size - 1);
++    auto at = [](double x) {
++        const double v = clamp01(x) * 65535.0;
++        return (uint16_t)lround(v);
++    };
++    for (size_t i = 0; i < size; i++) {
++        const double x = (double)i / last;
++        lut[i].red = at(x * g.r);
++        lut[i].green = at(x * g.g);
++        lut[i].blue = at(x * g.b);
++    }
++    return lut;
++}
++
++// What a CRTC offers: a CTM property, and a GAMMA_LUT of how many entries (0 when it has none).
++struct CrtcColour {
++    bool hasCtm = false;
++    uint32_t lutSize = 0;
++};
++
++// What to set on one CRTC. A part that is the identity is cleared (the property's blob 0), so a
++// game's or an earlier client's matrix never stays behind.
++struct Plan {
++    bool touchCtm = false;      // the CRTC has a CTM: set it (ctm) or clear it (ctmIdentity)
++    Matrix3 ctm;
++    bool ctmIdentity = true;
++    bool touchLut = false;      // the CRTC has a GAMMA_LUT: set it (lutGains) or clear it
++    Gains lutGains;
++    bool lutIdentity = true;
++    bool crossDropped = false;  // a cross-channel part (Saturation, Reading Mode) this CRTC cannot show
++};
++
++// The CRTC's share of `s`. With a CTM and a gamma LUT: the cross-channel part in the CTM and the
++// gains in the LUT, in the order the CRTC applies them; this keeps the CTM a plain mix of the
++// channels and gives the gains, the DC dim's deep dims included, the LUT's full 16 bits. With a CTM
++// alone: everything in the CTM. With a LUT alone: the gains (crossDropped tells what is lost; the
++// Linux display offers the rows only where the CRTC has a CTM, CU-DISPLAY-2-2). With neither:
++// nothing to set.
++inline Plan planFor(const Settings& s, const CrtcColour& crtc) {
++    Plan p;
++    const Gains gains = channelGains(s);
++    const Matrix3 cross = crossMatrix(s);
++    const bool lut = crtc.lutSize >= 2;
++    if (crtc.hasCtm) {
++        p.touchCtm = true;
++        p.ctm = lut ? cross : multiply(diagonal(gains), cross);
++        p.ctmIdentity = isIdentity(p.ctm);
++    } else {
++        p.crossDropped = !isIdentity(cross);
++    }
++    if (lut) {
++        p.touchLut = true;
++        p.lutGains = gains;
++        p.lutIdentity = isIdentity(gains);
++    }
++    return p;
++}
++
++}  // namespace nanocolour
++}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDisplayTarget.cpp b/frameworks/base/cmds/gammaos-nano/NanoDisplayTarget.cpp
 new file mode 100644
 index 00000000000..9c09f3997e5
@@ -46298,10 +46661,10 @@ index 62e77314ccd..b634b113953 100644
      property_set("sys.gammaos.nano.menu_active", "1");
      property_set("sys.gammaos.nano.drop_input", "0");
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.cpp
-index cecc918f549..2714a0f9cf9 100644
+index cecc918f549..c3711dd2ca9 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.cpp
-@@ -359,6 +359,11 @@ int sRingPrimedCount = 0;
+@@ -359,6 +359,16 @@ int sRingPrimedCount = 0;
  int sDrmPrimaryIdx = 0;
  int64_t sDrmRescanDeadlineNs = 0;
  
@@ -46309,11 +46672,16 @@ index cecc918f549..2714a0f9cf9 100644
 +bool sDrmPlatformOutput = false;
 +uint32_t sDrmOutputConnector = 0;
 +int (*sDrmOutputModePick)(const struct drm_mode_modeinfo* modes, int count) = nullptr;
++// The platform's panel refresh pick and frame hook (NanoMenuDrm.h; DISPLAY-2). The firmware leaves
++// both null, so its splash and its presents are as before.
++int (*sDrmPanelModePick)(const struct drm_mode_modeinfo* modes, int count,
++                         const struct drm_mode_modeinfo* current) = nullptr;
++void (*sDrmPlatformFrameHook)() = nullptr;
 +
  // ---------------------------------------------------------------------------
  // EGL setup
  // ---------------------------------------------------------------------------
-@@ -427,13 +432,19 @@ bool drmCreateDumbBuffer(int fd, uint32_t w, uint32_t h, DrmBuffer* out) {
+@@ -427,13 +437,19 @@ bool drmCreateDumbBuffer(int fd, uint32_t w, uint32_t h, DrmBuffer* out) {
      create.width = w; create.height = h; create.bpp = 32;
      if (ioctl(fd, DRM_IOCTL_MODE_CREATE_DUMB, &create) != 0) return false;
  
@@ -46335,7 +46703,7 @@ index cecc918f549..2714a0f9cf9 100644
  
      // Fill with dark background so the display isn't garbage on first scanout
      uint32_t* px = (uint32_t*)mapped;
-@@ -444,7 +455,7 @@ bool drmCreateDumbBuffer(int fd, uint32_t w, uint32_t h, DrmBuffer* out) {
+@@ -444,7 +460,7 @@ bool drmCreateDumbBuffer(int fd, uint32_t w, uint32_t h, DrmBuffer* out) {
      fbCmd.pitch = create.pitch; fbCmd.bpp = 32; fbCmd.depth = 24;
      fbCmd.handle = create.handle;
      if (ioctl(fd, DRM_IOCTL_MODE_ADDFB, &fbCmd) != 0) {
@@ -46344,7 +46712,7 @@ index cecc918f549..2714a0f9cf9 100644
      }
      out->handle = create.handle;
      out->fbId = fbCmd.fb_id;
-@@ -600,6 +611,229 @@ static int drmAtomicModesetFallback(int fd, uint32_t crtcId, uint32_t connId,
+@@ -600,6 +616,256 @@ static int drmAtomicModesetFallback(int fd, uint32_t crtcId, uint32_t connId,
      return ioctl(fd, DRM_IOCTL_MODE_ATOMIC, &atomic);
  }
  
@@ -46563,6 +46931,33 @@ index cecc918f549..2714a0f9cf9 100644
 +    return true;
 +}
 +
++// The platform's refresh lock on a panel (NanoMenuDrm.h, sDrmPanelModePick; DISPLAY-2, S-25b; never
++// on the firmware): the connector's modes (a probe, made only while the platform asks for a lock)
++// go to the platform's pick with the mode about to be lit, and its choice replaces that mode. The
++// mode stays as it is when the connector cannot be read or the pick finds nothing.
++static void drmPlatformPanelMode(int fd, uint32_t connId, struct drm_mode_modeinfo* mode, const char* stage) {
++    if (!sDrmPanelModePick || connId == 0) return;
++    struct drm_mode_get_connector conn = {};
++    conn.connector_id = connId;
++    if (ioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn) != 0 || conn.count_modes == 0) return;
++    std::vector<struct drm_mode_modeinfo> modes(conn.count_modes);
++    struct drm_mode_get_connector conn2 = {};
++    conn2.connector_id = connId;
++    conn2.count_modes = conn.count_modes;
++    conn2.modes_ptr = (uint64_t)(uintptr_t)modes.data();
++    if (ioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn2) != 0 || conn2.count_modes == 0 ||
++        conn2.count_modes > conn.count_modes)
++        return;
++    const int n = (int)conn2.count_modes;
++    const int pick = sDrmPanelModePick(modes.data(), n, mode);
++    if (pick < 0 || pick >= n) return;
++    if (memcmp(&modes[pick], mode, sizeof(*mode)) == 0) return;
++    ALOGW("NanoMenu DRM %s: connector %u locked to %ux%u@%u (was %ux%u@%u)", stage, connId,
++          modes[pick].hdisplay, modes[pick].vdisplay, modes[pick].vrefresh, mode->hdisplay, mode->vdisplay,
++          mode->vrefresh);
++    *mode = modes[pick];
++}
++
 +static void drmFreeDumbBuffer(int fd, DrmBuffer& b) {
 +    ioctl(fd, DRM_IOCTL_MODE_RMFB, &b.fbId);
 +    munmap(b.mapped, b.size);
@@ -46574,7 +46969,7 @@ index cecc918f549..2714a0f9cf9 100644
  // Try to bring up a single DRM CRTC with the given connector. Returns true
  // if the CRTC was added to sDrmDisplays. Non-blocking: if the mode is not
  // valid (display not ready), returns false immediately -- caller can retry
-@@ -609,26 +843,39 @@ bool drmTryAddDisplay(int fd, uint32_t crtcId, uint32_t connId, const char* stag
+@@ -609,36 +875,54 @@ bool drmTryAddDisplay(int fd, uint32_t crtcId, uint32_t connId, const char* stag
      crtc.crtc_id = crtcId;
      ioctl(fd, DRM_IOCTL_MODE_GETCRTC, &crtc);
  
@@ -46634,7 +47029,14 @@ index cecc918f549..2714a0f9cf9 100644
          }
      }
  
-@@ -638,7 +885,7 @@ bool drmTryAddDisplay(int fd, uint32_t crtcId, uint32_t connId, const char* stag
+     if (!crtc.mode_valid) return false;
+ 
++    // The platform's refresh lock on a panel (sDrmPanelModePick; S-25b). Not on the output's own
++    // call: its pick (sDrmOutputModePick) has the lock already.
++    if (sDrmPlatformOutput && sDrmPanelModePick && strcmp(stage, "output") != 0)
++        drmPlatformPanelMode(fd, connId, &crtc.mode, stage);
++
+     uint32_t w = crtc.mode.hdisplay, h = crtc.mode.vdisplay;
      DrmBuffer buf0, buf1;
      if (!drmCreateDumbBuffer(fd, w, h, &buf0)) return false;
      if (!drmCreateDumbBuffer(fd, w, h, &buf1)) {
@@ -46643,7 +47045,7 @@ index cecc918f549..2714a0f9cf9 100644
          return false;
      }
  
-@@ -674,8 +921,8 @@ bool drmTryAddDisplay(int fd, uint32_t crtcId, uint32_t connId, const char* stag
+@@ -674,8 +958,8 @@ bool drmTryAddDisplay(int fd, uint32_t crtcId, uint32_t connId, const char* stag
      }
  
      if (ret != 0) {
@@ -46654,7 +47056,7 @@ index cecc918f549..2714a0f9cf9 100644
          return false;
      }
  
-@@ -690,6 +937,122 @@ bool drmTryAddDisplay(int fd, uint32_t crtcId, uint32_t connId, const char* stag
+@@ -690,6 +974,122 @@ bool drmTryAddDisplay(int fd, uint32_t crtcId, uint32_t connId, const char* stag
      return true;
  }
  
@@ -46777,7 +47179,7 @@ index cecc918f549..2714a0f9cf9 100644
  // Re-probe DRM CRTCs that weren't ready at drmEarlySplash() time. Called
  // periodically from the main loop so a slow-to-come-up display can be
  // brought in without blocking the fast path. Bounded by sDrmRescanDeadlineNs
-@@ -807,7 +1170,18 @@ void drmEarlySplash(int existingFd) {
+@@ -807,7 +1207,18 @@ void drmEarlySplash(int existingFd) {
      // Enumerate CRTCs independently -- a slow display does NOT hold back a
      // fast one. Any CRTC that isn't ready here is retried by drmRescanDisplays().
      int attempted = 0, addedCount = 0;
@@ -46797,7 +47199,7 @@ index cecc918f549..2714a0f9cf9 100644
          attempted++;
          uint32_t connId = (c < numConns) ? connectors[c] : 0;
          if (drmTryAddDisplay(fd, crtcs[c], connId, "splash")) addedCount++;
-@@ -830,6 +1204,8 @@ void drmEarlySplash(int existingFd) {
+@@ -830,6 +1241,8 @@ void drmEarlySplash(int existingFd) {
      // This is a bounded window: if a panel hasn't come up by then, it is
      // either broken or never going to, so we stop spending ioctls on it.
      sDrmRescanDeadlineNs = systemTime(SYSTEM_TIME_MONOTONIC) + 5000000000LL;
@@ -46806,7 +47208,7 @@ index cecc918f549..2714a0f9cf9 100644
  
      // GammaOS: Read persist.gammaos.nano.primary_display to choose which
      // enumerated CRTC receives the XMB/menu AHB. All other displays receive
-@@ -892,202 +1268,19 @@ void drmEarlySplash(int existingFd) {
+@@ -892,202 +1305,19 @@ void drmEarlySplash(int existingFd) {
                    sDrmFlipH ? 1 : 0, sDrmFlipV ? 1 : 0);
          }
      }
@@ -47016,11 +47418,23 @@ index cecc918f549..2714a0f9cf9 100644
  // Set up fast GPU->DRM rendering via AHardwareBuffer.
  // GPU renders into an AHB-backed FBO, then we lock the AHB for CPU read
  // (fast, no driver format conversion) and memcpy to DRM dumb buffer.
+@@ -2165,6 +2395,11 @@ void drmFlipRingSlot(int idx, bool skipNonPrimary) {
+         }
+     }
+ 
++    // The platform's frame hook (NanoMenuDrm.h; DISPLAY-2): here, with the last flip landed and the
++    // next commit not yet made, a blocking property commit of its own meets no flip in flight. The
++    // firmware never sets it.
++    if (sDrmPlatformFrameHook) sDrmPlatformFrameHook();
++
+     // Frame-sync mode: delay the SECONDARY CRTC's flip by one refresh so
+     // its logical content matches what the PRIMARY CRTC is showing at
+     // the same wall-clock moment.
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.h b/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.h
-index 599bb83a06f..bab12b5a510 100644
+index 599bb83a06f..67b65e35b69 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.h
-@@ -238,6 +238,19 @@ extern int sRingPrimedCount;
+@@ -238,6 +238,29 @@ extern int sRingPrimedCount;
  extern int sDrmPrimaryIdx;
  extern int64_t sDrmRescanDeadlineNs;
  
@@ -47036,6 +47450,16 @@ index 599bb83a06f..bab12b5a510 100644
 +extern int (*sDrmOutputModePick)(const struct drm_mode_modeinfo* modes, int count);
 +// Nano's primary display is the platform's output connector (always false for the firmware).
 +bool drmOnPlatformOutput();
++// The platform's panel refresh pick (DISPLAY-2, S-25b; set only while sDrmPlatformOutput, never by
++// the firmware): when set, drmTryAddDisplay hands it a panel connector's modes and the mode it is
++// about to light, and lights the one whose index it returns instead (-1: the mode as it is).
++extern int (*sDrmPanelModePick)(const struct drm_mode_modeinfo* modes, int count,
++                                const struct drm_mode_modeinfo* current);
++// The platform's frame hook (DISPLAY-2; never set by the firmware): called on the render thread at
++// each present, after the last flip has landed and before the next commit, so a blocking property
++// commit it makes (the CRTC's colour) never meets a flip in flight. It must cost nothing when it has
++// nothing to do: no key or file read (the Linux display checks one atomic flag).
++extern void (*sDrmPlatformFrameHook)();
 +
  // ---------------------------------------------------------------------------
  // DRM function declarations
@@ -241865,6 +242289,229 @@ index 00000000000..2a89c8ac6bd
 +    EXPECT_LE(now.time, (long long)time(nullptr));
 +    ASSERT_TRUE(nanodiscs::writeRecord(file, "/sdcard/ROMs/psx/A.m3u", 0, 1234));
 +    EXPECT_EQ(nanodiscs::readRecordEntry(file, "/sdcard/ROMs/psx/A.m3u").time, 1234);
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoDisplayColour_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDisplayColour_test.cpp
+new file mode 100644
+index 00000000000..e69b086ddc5
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDisplayColour_test.cpp
+@@ -0,0 +1,217 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The screen's colour (NanoDisplayColour.h, DISPLAY-2): Night Light's gains from the framework's
++// coefficients, Saturation's and Reading Mode's matrices, their order, the DC dim, DRM's S31.32
++// form, the gain LUT and the split between a CRTC's CTM and its gamma LUT. The expected numbers
++// were worked out separately from the framework's formulas (ColorDisplayService's
++// NightDisplayTintController and GlobalSaturationTintController, MATRIX_GRAYSCALE).
++
++#include <gtest/gtest.h>
++
++#include <stdint.h>
++
++#include <vector>
++
++#include "NanoDisplayColour.h"
++
++using namespace android::nanocolour;
++
++namespace {
++
++constexpr double kEps = 1e-6;
++
++void expectMatrix(const Matrix3& m, const double want[3][3]) {
++    for (int r = 0; r < 3; r++)
++        for (int c = 0; c < 3; c++) EXPECT_NEAR(m.m[r][c], want[r][c], kEps) << "row " << r << " col " << c;
++}
++
++}  // namespace
++
++TEST(DisplayColour, NightGainsFromTheFrameworksCoefficients) {
++    const Gains def = nightGains(2850);
++    EXPECT_NEAR(def.r, 1.0, kEps);
++    EXPECT_NEAR(def.g, 0.748795235, kEps);
++    EXPECT_NEAR(def.b, 0.509417025, kEps);
++    const Gains warm = nightGains(2596);
++    EXPECT_NEAR(warm.g, 0.723233763, kEps);
++    EXPECT_NEAR(warm.b, 0.458798057, kEps);
++    const Gains cool = nightGains(4082);
++    EXPECT_NEAR(cool.g, 0.855160130, kEps);
++    EXPECT_NEAR(cool.b, 0.720272007, kEps);
++    // Outside the slider's window: clamped to it.
++    const Gains below = nightGains(1000);
++    EXPECT_NEAR(below.b, warm.b, kEps);
++    const Gains above = nightGains(9000);
++    EXPECT_NEAR(above.b, cool.b, kEps);
++}
++
++TEST(DisplayColour, SaturationMatrix) {
++    EXPECT_TRUE(isIdentity(saturationMatrix(100)));
++    EXPECT_TRUE(isIdentity(saturationMatrix(150)));  // clamped to 100
++    const double half[3][3] = {{0.6155, 0.3575, 0.036}, {0.1155, 0.8575, 0.036}, {0.1155, 0.3575, 0.536}};
++    expectMatrix(saturationMatrix(50), half);
++    const double grey[3][3] = {{0.231, 0.715, 0.072}, {0.231, 0.715, 0.072}, {0.231, 0.715, 0.072}};
++    expectMatrix(saturationMatrix(0), grey);
++    expectMatrix(saturationMatrix(-5), grey);
++}
++
++TEST(DisplayColour, ReadingModeIsRec709Grey) {
++    const double grey[3][3] = {{0.2126, 0.7152, 0.0722}, {0.2126, 0.7152, 0.0722}, {0.2126, 0.7152, 0.0722}};
++    expectMatrix(readingMatrix(), grey);
++}
++
++TEST(DisplayColour, DefaultsAreTheIdentity) {
++    const Settings s = settingsFrom("", "", "", "", "", "", "");
++    EXPECT_FALSE(s.nightLight);
++    EXPECT_EQ(s.nightK, kNightDefaultK);
++    EXPECT_EQ(s.saturation, 100);
++    EXPECT_TRUE(isIdentity(fullMatrix(s)));
++    EXPECT_TRUE(isIdentity(channelGains(s)));
++}
++
++TEST(DisplayColour, SettingsFromTheRowsText) {
++    const Settings s = settingsFrom("1", "3000\n", "80", "abc", "-4", "250", "true");
++    EXPECT_TRUE(s.nightLight);
++    EXPECT_EQ(s.nightK, 3000);
++    EXPECT_EQ(s.calR, 80);
++    EXPECT_EQ(s.calG, 100);  // not a number: the default
++    EXPECT_EQ(s.calB, 0);    // clamped
++    EXPECT_EQ(s.saturation, 100);
++    EXPECT_TRUE(s.reading);
++    EXPECT_EQ(settingsFrom("0", "100", "", "", "", "", "0").nightK, kNightMinK);
++    EXPECT_FALSE(settingsFrom("0", "", "", "", "", "", "0").reading);
++    EXPECT_FALSE(settingsFrom("yes", "", "", "", "", "", "").nightLight);
++}
++
++TEST(DisplayColour, GainsAfterTheCrossChannelPart) {
++    Settings s;
++    s.nightLight = true;
++    s.saturation = 50;
++    s.reading = true;
++    s.calB = 50;
++    // Saturation after Reading Mode: every row is 1.009 x the Rec. 709 weights (the saturation
++    // matrix's rows each sum to 1.009).
++    const Matrix3 cross = crossMatrix(s);
++    for (int r = 0; r < 3; r++) {
++        EXPECT_NEAR(cross.m[r][0], 0.2145134, kEps);
++        EXPECT_NEAR(cross.m[r][1], 0.7216368, kEps);
++        EXPECT_NEAR(cross.m[r][2], 0.0728498, kEps);
++    }
++    const Gains g = channelGains(s);
++    EXPECT_NEAR(g.r, 1.0, kEps);
++    EXPECT_NEAR(g.g, 0.748795235, kEps);
++    EXPECT_NEAR(g.b, 0.5 * 0.509417025, kEps);
++    // The gains scale each output row of the cross-channel part.
++    const Matrix3 full = fullMatrix(s);
++    EXPECT_NEAR(full.m[1][0], 0.748795235 * 0.2145134, kEps);
++    EXPECT_NEAR(full.m[2][1], 0.5 * 0.509417025 * 0.7216368, kEps);
++}
++
++TEST(DisplayColour, DcDim) {
++    // At or above the floor, or off: the backlight is the level, the picture untouched.
++    DcDim d = dcDim(0.5, 0.25);
++    EXPECT_NEAR(d.backlight, 0.5, kEps);
++    EXPECT_NEAR(d.factor, 1.0, kEps);
++    d = dcDim(0.25, 0.25);
++    EXPECT_NEAR(d.factor, 1.0, kEps);
++    d = dcDim(0.0, 0.25);
++    EXPECT_NEAR(d.backlight, 0.0, kEps);
++    EXPECT_NEAR(d.factor, 1.0, kEps);
++    d = dcDim(0.1, 0.0);  // no floor: nothing to keep
++    EXPECT_NEAR(d.backlight, 0.1, kEps);
++    // Below: the floor, and the picture dimmed to the same light ((0.1 / 0.25)^(1 / 2.2)).
++    d = dcDim(0.1, 0.25);
++    EXPECT_NEAR(d.backlight, 0.25, kEps);
++    EXPECT_NEAR(d.factor, 0.659353290, kEps);
++    // The dim is a gain on every channel.
++    Settings s;
++    s.dim = d.factor;
++    const Gains g = channelGains(s);
++    EXPECT_NEAR(g.r, d.factor, kEps);
++    EXPECT_NEAR(g.b, d.factor, kEps);
++}
++
++TEST(DisplayColour, S3132SignMagnitude) {
++    EXPECT_EQ(toS3132(1.0), 0x100000000ULL);
++    EXPECT_EQ(toS3132(0.5), 0x80000000ULL);
++    EXPECT_EQ(toS3132(-0.75), 0x80000000C0000000ULL);  // the sign bit, not two's complement
++    EXPECT_EQ(toS3132(0.0), 0ULL);
++    EXPECT_EQ(toS3132(-0.0), 0ULL);
++    EXPECT_NEAR(fromS3132(toS3132(0.748795235)), 0.748795235, 1e-9);
++    EXPECT_NEAR(fromS3132(toS3132(-1.25)), -1.25, 1e-9);
++    uint64_t ctm[9];
++    toCtm(identity(), ctm);
++    for (int i = 0; i < 9; i++) EXPECT_EQ(ctm[i], (i % 4 == 0) ? 0x100000000ULL : 0ULL) << i;
++}
++
++TEST(DisplayColour, GainLut) {
++    EXPECT_TRUE(gainLut(1, Gains()).empty());
++    const std::vector<LutEntry> ramp = gainLut(4, Gains());
++    ASSERT_EQ(ramp.size(), 4u);
++    EXPECT_EQ(ramp[0].red, 0);
++    EXPECT_EQ(ramp[1].green, 21845);
++    EXPECT_EQ(ramp[3].blue, 65535);
++    const std::vector<LutEntry> night = gainLut(1024, nightGains(2850));
++    ASSERT_EQ(night.size(), 1024u);
++    EXPECT_EQ(night[1023].red, 65535);
++    EXPECT_EQ(night[1023].green, 49072);
++    EXPECT_EQ(night[512].blue, 16709);
++    EXPECT_EQ(night[0].green, 0);
++    static_assert(sizeof(LutEntry) == 8, "drm_color_lut's layout");
++}
++
++TEST(DisplayColour, PlanSplitsBetweenTheCtmAndTheLut) {
++    Settings s;
++    s.nightLight = true;
++    s.saturation = 50;
++    CrtcColour both;
++    both.hasCtm = true;
++    both.lutSize = 256;
++    Plan p = planFor(s, both);
++    EXPECT_TRUE(p.touchCtm);
++    EXPECT_TRUE(p.touchLut);
++    EXPECT_FALSE(p.crossDropped);
++    const double half[3][3] = {{0.6155, 0.3575, 0.036}, {0.1155, 0.8575, 0.036}, {0.1155, 0.3575, 0.536}};
++    expectMatrix(p.ctm, half);  // the cross-channel part alone
++    EXPECT_NEAR(p.lutGains.b, 0.509417025, kEps);
++    EXPECT_FALSE(p.lutIdentity);
++
++    CrtcColour ctmOnly;
++    ctmOnly.hasCtm = true;
++    p = planFor(s, ctmOnly);
++    EXPECT_TRUE(p.touchCtm);
++    EXPECT_FALSE(p.touchLut);
++    EXPECT_NEAR(p.ctm.m[2][2], 0.509417025 * 0.536, kEps);  // the gains folded in
++
++    CrtcColour lutOnly;
++    lutOnly.lutSize = 1024;
++    p = planFor(s, lutOnly);
++    EXPECT_FALSE(p.touchCtm);
++    EXPECT_TRUE(p.touchLut);
++    EXPECT_TRUE(p.crossDropped);  // Saturation cannot show on a LUT alone
++
++    p = planFor(s, CrtcColour());
++    EXPECT_FALSE(p.touchCtm);
++    EXPECT_FALSE(p.touchLut);
++
++    // At the defaults both parts are cleared, not left as they were.
++    p = planFor(Settings(), both);
++    EXPECT_TRUE(p.touchCtm);
++    EXPECT_TRUE(p.ctmIdentity);
++    EXPECT_TRUE(p.touchLut);
++    EXPECT_TRUE(p.lutIdentity);
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoDisplayTarget_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDisplayTarget_test.cpp
 new file mode 100644

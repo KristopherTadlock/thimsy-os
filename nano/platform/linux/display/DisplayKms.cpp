@@ -18,7 +18,8 @@
 // the Linux build compiles over the GBM back end (B.5). Every call is on the render thread with
 // Nano's EGL context current, as drmStop() and drmReacquireForHome() need. The platform output
 // switch (sDrmPlatformOutput, sDrmOutputConnector, sDrmOutputModePick; DISP-OUT) is set here only:
-// the firmware never sets it, so Android's splash is as before.
+// the firmware never sets it, so Android's splash is as before. So are DISPLAY-2's panel refresh
+// pick (sDrmPanelModePick, only while a lock is asked for) and frame hook (sDrmPlatformFrameHook).
 //
 // Written, not compiled here (NanoMenuDrm.h needs the EGL, GLES and libdrm headers): G10 runs
 // -fsyntax-only on it against them.
@@ -48,9 +49,11 @@ namespace {
 
 int sysIoctl(int fd, unsigned long request, void* arg) { return ::ioctl(fd, request, arg); }
 
-// sDrmOutputModePick (NanoMenuDrm.h): the platform's pick from the output connector's modes
-// (pickOutputMode, Display.h). MONITOR-MODES puts the held mode and its Auto rule here.
-int pickFromModeinfo(const struct drm_mode_modeinfo* modes, int count) {
+// The refresh lock (S-25b; lockRefresh): the rate in Hz, 0 for none. Render thread only, as every
+// splash and take-back that reads it.
+uint32_t sLockedHz = 0;
+
+std::vector<OutputMode> outputModes(const struct drm_mode_modeinfo* modes, int count) {
     std::vector<OutputMode> list;
     for (int i = 0; i < count; i++) {
         OutputMode m;
@@ -61,7 +64,32 @@ int pickFromModeinfo(const struct drm_mode_modeinfo* modes, int count) {
         m.interlaced = (modes[i].flags & (DRM_MODE_FLAG_INTERLACE | DRM_MODE_FLAG_DBLSCAN)) != 0;
         list.push_back(m);
     }
-    const int pick = pickOutputMode(list);
+    return list;
+}
+
+// sDrmPanelModePick (NanoMenuDrm.h; S-25b): a panel's mode of the same size at the locked rate, when
+// its connector lists one. Set only while a lock is asked for.
+int pickPanelFromModeinfo(const struct drm_mode_modeinfo* modes, int count, const struct drm_mode_modeinfo* current) {
+    if (sLockedHz == 0 || current == nullptr) return -1;
+    const std::vector<OutputMode> list = outputModes(modes, count);
+    const int pick = pickLockedMode(list, current->hdisplay, current->vdisplay, sLockedHz);
+    if (pick < 0) {
+        ALOGI("refresh lock: the panel lists no %ux%u mode at %u Hz; it stays at %u Hz", current->hdisplay,
+              current->vdisplay, sLockedHz, current->vrefresh);
+    }
+    return pick;
+}
+
+// sDrmOutputModePick (NanoMenuDrm.h): the platform's pick from the output connector's modes
+// (pickOutputMode, Display.h), then the same size at the locked rate when the lock asks for one and
+// the connector lists it (S-25b). MONITOR-MODES puts the held mode and its Auto rule here.
+int pickFromModeinfo(const struct drm_mode_modeinfo* modes, int count) {
+    const std::vector<OutputMode> list = outputModes(modes, count);
+    int pick = pickOutputMode(list);
+    if (pick >= 0 && sLockedHz != 0) {
+        const int locked = pickLockedMode(list, list[(size_t)pick].width, list[(size_t)pick].height, sLockedHz);
+        if (locked >= 0) pick = locked;
+    }
     if (pick >= 0) {
         ALOGI("output mode: %ux%u@%u%s of %d", list[(size_t)pick].width, list[(size_t)pick].height,
               list[(size_t)pick].refreshHz, list[(size_t)pick].preferred ? " (preferred)" : "", count);
@@ -150,6 +178,36 @@ class DrmKms : public Kms {
         // change while the card is up.
         return android::drmReacquireForHome(dpy, timeoutMs);
     }
+
+    // DISPLAY-2.
+    int fd() const override { return android::sDrmFd; }
+
+    std::vector<LitCrtc> litCrtcs() const override {
+        std::vector<LitCrtc> out;
+        const size_t n = android::sDrmDisplays.size();
+        int primary = android::sDrmPrimaryIdx;
+        if (primary < 0 || primary >= (int)n) primary = 0;
+        for (size_t k = 0; k < n; k++) {
+            // The primary first, then the others in their order.
+            const size_t i = k == 0 ? (size_t)primary : (k <= (size_t)primary ? k - 1 : k);
+            const android::DrmDisplay& d = android::sDrmDisplays[i];
+            LitCrtc c;
+            c.crtcId = d.crtcId;
+            c.panel = !(android::sDrmPlatformOutput && android::sDrmOutputConnector != 0 &&
+                        d.connId == android::sDrmOutputConnector);
+            out.push_back(c);
+        }
+        return out;
+    }
+
+    void lockRefresh(uint32_t hz) override {
+        if (hz != sLockedHz) ALOGI("refresh lock: %u Hz%s", hz, hz == 0 ? " (none)" : "");
+        sLockedHz = hz;
+        // The panels' pick is asked for only while there is a lock: without one, no probe.
+        android::sDrmPanelModePick = hz != 0 ? pickPanelFromModeinfo : nullptr;
+    }
+
+    void setFrameHook(void (*hook)()) override { android::sDrmPlatformFrameHook = hook; }
 
  private:
     std::string output_;  // useOutput's connector name; "" for the panels
