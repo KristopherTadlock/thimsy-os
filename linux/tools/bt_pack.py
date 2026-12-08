@@ -1,26 +1,28 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Thimsy OS contributors
-"""Moves BlueZ and D-Bus out of a tier root into bluetooth.erofs (decision OA-15).
+"""Moves BlueZ, D-Bus and bluez-alsa out of a tier root into bluetooth.erofs (decision OA-15).
 
 Usage:
   bt_pack.py --target DIR --work DIR --file-list FILE [--out DIR] [--mkfs PATH]
              [--epoch SECONDS] [--keep]
   bt_pack.py --target DIR --none [--out DIR]
 
-Only devices whose device.json says "bluetooth": true get BlueZ and D-Bus. A
-tier's root serves every device of its cards, so the tier does not keep them:
+Only devices whose device.json says "bluetooth": true get BlueZ, D-Bus and
+bluez-alsa (Bluetooth audio, AUDIO-BT). A tier's root serves every device of
+its cards, so the tier does not keep them:
 board/common/post-build.d/40-bt-pack.sh runs this in a tier tree, after the
 overlay and the other post-build parts and before Buildroot makes the root
 image, and card assembly (board/common/post-image.d/10-erofs.sh) unpacks
 bluetooth.erofs into the roots of the devices with Bluetooth only.
 
 1. The files: every file and symlink Buildroot's packages-file-list.txt
-   (--file-list) gives to PACKAGES, and EXTRA (D35bluetooth from the overlay,
-   the /var/lib/bluetooth link from post-build.d/15-state-links.sh). A listed
-   file that is no longer in --target (a rebuild without per-package
-   directories, where an earlier run moved it) is taken from the earlier pack
-   in --work. Two kinds of listed file are not packed:
+   (--file-list) gives to PACKAGES, and EXTRA (D35bluetooth, 25-bluealsa.conf
+   and the bluetooth-audio marker from the overlay, the /var/lib/bluetooth
+   link from post-build.d/15-state-links.sh, libthimsy-audioroute's
+   thimsy-btaudio). A listed file that is no longer in --target (a rebuild
+   without per-package directories, where an earlier run moved it) is taken
+   from the earlier pack in --work. Two kinds of listed file are not packed:
    - KEEP stays in the root: Buildroot's permissions table names the D-Bus
      activation helper ("f" type), and makedevs, which runs on the root
      after the post-build parts, fails the build when such a file is gone.
@@ -61,13 +63,20 @@ from typing import Dict, List, Optional, Set
 
 # Buildroot package names, as packages-file-list.txt writes them. thimsy-btagent
 # (the pairing agent, BT-AGENT) links libdbus, which leaves the root with the
-# pack, so it goes too (rule 3 would fail the build otherwise).
-PACKAGES = ("dbus", "bluez5_utils", "thimsy-btagent")
-# Thimsy's own Bluetooth files in the tier root, outside those packages.
-EXTRA = ("etc/init.d/deferred/D35bluetooth", "var/lib/bluetooth")
+# pack, so it goes too (rule 3 would fail the build otherwise). bluez-alsa
+# (Bluetooth audio, AUDIO-BT) links libdbus too, and its codec libraries
+# (libopenaptx: aptX and aptX HD; ldacbt: LDAC) serve only it.
+PACKAGES = ("dbus", "bluez5_utils", "thimsy-btagent", "bluez-alsa", "libopenaptx", "ldacbt")
+# Thimsy's own Bluetooth files in the tier root, outside those packages: the
+# init script, the pairings' link, and Bluetooth audio's (AUDIO-BT) ALSA ends,
+# forwarder (libthimsy-audioroute's thimsy-btaudio) and Cap::BluetoothAudio's
+# marker. A file a tier lacks is skipped.
+EXTRA = ("etc/init.d/deferred/D35bluetooth", "var/lib/bluetooth",
+         "etc/alsa/conf.d/25-bluealsa.conf", "usr/bin/thimsy-btaudio",
+         "usr/share/thimsy/features/bluetooth-audio")
 # Programs the pack must hold, by file name (D35bluetooth runs the first
-# three and thimsy-btagent, Nano's system actions bluetoothctl).
-REQUIRED = ("dbus-daemon", "dbus-uuidgen", "bluetoothd", "bluetoothctl", "thimsy-btagent")
+# three, thimsy-btagent and bluealsa, Nano's system actions bluetoothctl).
+REQUIRED = ("dbus-daemon", "dbus-uuidgen", "bluetoothd", "bluetoothctl", "thimsy-btagent", "bluealsa")
 # Listed files that stay in the tier root: dbus.mk's DBUS_PERMISSIONS line
 # ("/usr/libexec/dbus-daemon-launch-helper f 4750 0 dbus"; guess, from
 # Buildroot 2025.02) makes makedevs fail if the file is missing.

@@ -19,7 +19,30 @@
 # registers itself as BlueZ's default agent once bluetoothd is on the bus,
 # and takes pairing questions to Nano's wizard. Without it (an image without
 # the package) Bluetooth still works and pairing asks nothing, as before.
-# Its output goes to /run/thimsy/log/btagent.log. The pairings live on the
+# Its output goes to /run/thimsy/log/btagent.log.
+#
+# Bluetooth audio (AUDIO-BT, linux/docs/bluetooth.md "Bluetooth audio"):
+# after the agent, the loopback sound card the Bluetooth output plays
+# through (snd-aloop as card 7, id ThimsyBt; device.json's
+# audio.bt_card_index moves it), bluealsa (bluez-alsa's daemon, profile
+# a2dp-source, codecs SBC, aptX, aptX HD and LDAC: OA-83, OQ-A2DP) and
+# thimsy-btaudio, which copies the loopback to the connected sink and tells
+# thimsy-session so (sys.thimsy.audio.a2dp). A bluealsa that exits at once
+# (a codec the image lacks) is started again with SBC only. Stop ends them
+# first, in reverse order, and removes the key. An image without bluealsa or
+# thimsy-btaudio starts Bluetooth without audio (logged).
+#
+# Airplane mode (S-2/airplane, CU-SEAM-SYS-7): Nano's Radios seam turns the
+# switch off when airplane mode goes on, so start finds it 0 then. A switch
+# the user turned on during airplane mode stays on, as Android allows (the
+# seam's memory, persist.thimsy.airplane.bluetooth, is set then). At boot
+# (rcD's start: /run/thimsy/boot/deferred-start without deferred-done),
+# Bluetooth is left off while persist.thimsy.airplane is 1 and that memory
+# is unset: airplane mode stored but never applied (a store edited by hand,
+# or a seam cut short before it turned the radios off). Nano's own start
+# (the user's switch) is never held: the user's choice wins, as on Android.
+#
+# The pairings live on the
 # data partition:
 # /var/lib/bluetooth links to /storage/.config/thimsy/bluetooth
 # (post-build.d/15-state-links.sh).
@@ -57,10 +80,25 @@ LOCK=$R/run/thimsy/bluetooth.lock
 thimsy_tool BTAGENT thimsy-btagent
 AGENT_PID=$R/run/thimsy-btagent.pid
 AGENT_LOG=$R/run/thimsy/log/btagent.log
+# Bluetooth audio (AUDIO-BT).
+thimsy_tool BLUEALSA bluealsa
+thimsy_tool BTAUDIO thimsy-btaudio
+BLUEALSA_PID=$R/run/bluealsa.pid
+BLUEALSA_LOG=$R/run/thimsy/log/bluealsa.log
+BTAUDIO_PID=$R/run/thimsy-btaudio.pid
+BTAUDIO_LOG=$R/run/thimsy/log/btaudio.log
+BTAUDIO_KEY=$R/run/thimsy/props/sys.thimsy.audio.a2dp
+# The codecs besides SBC (OQ-A2DP); /etc/thimsy/init.conf may change them.
+: "${THIMSY_BLUEALSA_CODECS:=-c aptX -c aptX-HD -c LDAC --ldac-abr}"
+# bluealsa's level for a sink's first connection, until thimsy-session sets
+# the level of the output (its default is 100 %).
+: "${THIMSY_BLUEALSA_VOLUME:=40}"
 # The daemons' names as /proc/PID/comm shows them (all under 16 bytes).
 BTD_NAME=${BLUETOOTHD##*/}
 DBUS_NAME=${DBUS_DAEMON##*/}
 AGENT_NAME=${BTAGENT##*/}
+BLUEALSA_NAME=${BLUEALSA##*/}
+BTAUDIO_NAME=${BTAUDIO##*/}
 
 # BlueZ installs bluetoothd in its libexec directory, not on PATH.
 bluetoothd_path() {
@@ -193,6 +231,99 @@ start_agent() {
 	wait_exec "$agent" "$AGENT_NAME"
 }
 
+# program_path TOOL: the program in PROG_OUT (a tool directory's copy, else
+# /usr/bin's), or false when the image has none.
+program_path() {
+	case $1 in
+	*/*) PROG_OUT=$1 ;;
+	*) PROG_OUT=$R/usr/bin/$1 ;;
+	esac
+	[ -x "$PROG_OUT" ]
+}
+
+# airplane_held: true at boot while airplane mode is stored but the Radios
+# seam never applied it (its memory of the radios is unset).
+airplane_held() {
+	[ -e "$R/run/thimsy/boot/deferred-start" ] || return 1
+	[ ! -e "$R/run/thimsy/boot/deferred-done" ] || return 1
+	thimsy_persist persist.thimsy.airplane 0
+	[ "$PERSIST_OUT" = 1 ] || return 1
+	thimsy_persist persist.thimsy.airplane.bluetooth ''
+	[ -z "$PERSIST_OUT" ]
+}
+
+# bt_card: BT_CARD is device.json's audio.bt_card_index, else 7, as
+# thimsy-session reads it (core/AudioRoute.h).
+bt_card() {
+	BT_CARD=7
+	[ -r "$R/usr/share/thimsy/device.json" ] || return 0
+	while IFS= read -r _l; do
+		case $_l in
+		*'"bt_card_index"'*:*)
+			_v=${_l#*'"bt_card_index"'}
+			_v=${_v#*:}
+			_v=${_v%%[,\}]*}
+			set -- $_v
+			case ${1:-} in
+			[0-7]) BT_CARD=$1 ;;
+			esac
+			break
+			;;
+		esac
+	done < "$R/usr/share/thimsy/device.json"
+}
+
+# start_bluealsa CODECS: bluealsa as an A2DP source in the background; true
+# when it is still running a moment later.
+start_bluealsa() {
+	mkdir -p "${BLUEALSA_LOG%/*}"
+	# shellcheck disable=SC2086 # the codec options are words
+	"$PROG_OUT" -p a2dp-source $1 --initial-volume="$THIMSY_BLUEALSA_VOLUME" \
+		< /dev/null >> "$BLUEALSA_LOG" 2>&1 9>&- &
+	ba=$!
+	printf '%s\n' "$ba" > "$BLUEALSA_PID"
+	wait_exec "$ba" "$BLUEALSA_NAME"
+	sleep 0.3 2>/dev/null || sleep 1
+	pid_is "$ba" "$BLUEALSA_NAME"
+}
+
+# start_audio: the loopback card, bluealsa, then thimsy-btaudio, once each.
+start_audio() {
+	if ! pid_of "$BLUEALSA_PID" "$BLUEALSA_NAME"; then
+		if ! program_path "$BLUEALSA"; then
+			thimsy_log $TAG "no bluealsa on this image: Bluetooth without audio"
+			return 0
+		fi
+		bt_card
+		if [ ! -e "$R/proc/asound/card$BT_CARD" ]; then
+			"$MODPROBE" snd-aloop "index=$BT_CARD" id=ThimsyBt pcm_substreams=1 9>&- ||
+				thimsy_warn $TAG "modprobe snd-aloop failed ($?): no Bluetooth audio"
+		fi
+		if ! start_bluealsa "$THIMSY_BLUEALSA_CODECS"; then
+			thimsy_warn $TAG "bluealsa exited at once; starting it with SBC only"
+			start_bluealsa "" || thimsy_warn $TAG "bluealsa did not start (see ${BLUEALSA_LOG#$R})"
+		fi
+	fi
+	pid_of "$BTAUDIO_PID" "$BTAUDIO_NAME" && return 0
+	if ! program_path "$BTAUDIO"; then
+		thimsy_log $TAG "no thimsy-btaudio on this image: Bluetooth without audio"
+		return 0
+	fi
+	mkdir -p "${BTAUDIO_LOG%/*}"
+	"$PROG_OUT" < /dev/null >> "$BTAUDIO_LOG" 2>&1 9>&- &
+	fw=$!
+	printf '%s\n' "$fw" > "$BTAUDIO_PID"
+	wait_exec "$fw" "$BTAUDIO_NAME"
+}
+
+# stop_audio: thimsy-btaudio (it removes its key; a killed one leaves it,
+# so it is removed here too), then bluealsa. The loopback card stays loaded.
+stop_audio() {
+	stop_pidfile "$BTAUDIO_PID" "$BTAUDIO_NAME"
+	rm -f "$BTAUDIO_KEY"
+	stop_pidfile "$BLUEALSA_PID" "$BLUEALSA_NAME"
+}
+
 case ${1:-start} in
 start)
 	thimsy_persist persist.thimsy.bluetooth.enabled 0
@@ -201,6 +332,10 @@ start)
 	# A stop may have run (and the switch gone off) while this waited.
 	thimsy_persist persist.thimsy.bluetooth.enabled 0
 	[ "$PERSIST_OUT" = 1 ] || exit 0
+	if airplane_held; then
+		thimsy_log $TAG "airplane mode is on and not applied: Bluetooth stays off at boot"
+		exit 0
+	fi
 	thimsy_ro ro.thimsy.device.bluetooth false
 	if [ "$RO_OUT" != true ]; then
 		thimsy_log $TAG "Bluetooth is on, but this device has none (device.json)"
@@ -208,6 +343,7 @@ start)
 	fi
 	if pid_of "$BTD_PID" "$BTD_NAME"; then
 		start_agent
+		start_audio
 		exit 0
 	fi
 	if ! bluetoothd_path; then
@@ -234,10 +370,12 @@ start)
 	printf '%s\n' "$btd" > "$BTD_PID"
 	wait_exec "$btd" "$BTD_NAME"
 	start_agent
+	start_audio
 	thimsy_log $TAG "D-Bus and bluetoothd started"
 	;;
 stop)
 	take_lock
+	stop_audio
 	stop_pidfile "$AGENT_PID" "$AGENT_NAME"
 	stop_pidfile "$BTD_PID" "$BTD_NAME"
 	stop_pidfile "$DBUS_PID" "$DBUS_NAME"

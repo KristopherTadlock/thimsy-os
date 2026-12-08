@@ -158,7 +158,7 @@ class World:
     SH_TOOLS = ["mount", "umount", "e2fsck", "sync", "modprobe", "thimsy-prop",
                 "thimsy-padd", "amixer", "alsactl", "dd", "chown", "dropbear",
                 "dropbearkey", "tcpsvd", "dbus-daemon", "dbus-uuidgen", "bluetoothd", "flock",
-                "sha256sum", "thimsy-btagent"]
+                "sha256sum", "thimsy-btagent", "bluealsa", "thimsy-btaudio"]
     # The trivial fakes: log the call (as rcs_fake_tool.log_call does), fail
     # without an effect after a power cut, and do the little each one does.
     SH_FAKE = r"""#!/bin/sh
@@ -2147,6 +2147,107 @@ class TestD35Bluetooth(WorldCase):
         self.assertEqual(r.returncode, 0)
         self.assertIn("no thimsy-btagent on this image", self.w.boot_log())
         self.assertFalse((self.w.root / "run/thimsy-btagent.pid").exists())
+
+    AUDIO = ("modprobe", "bluealsa", "thimsy-btaudio")
+
+    def audio_calls(self):
+        return [(c["tool"], c["args"]) for c in self.w.calls() if c["tool"] in self.AUDIO]
+
+    def test_bluetooth_audio_after_the_agent(self) -> None:
+        # AUDIO-BT: the loopback card, bluealsa as an A2DP source with OQ-A2DP's codecs, then
+        # thimsy-btaudio; stop ends them first and removes the forwarder's key.
+        self.device("true", "1")
+        self.w.run(self.D35, "start")
+        end = time.monotonic() + 10
+        while "thimsy-btaudio" not in [t for t, _ in self.audio_calls()] and time.monotonic() < end:
+            time.sleep(0.05)
+        calls = self.audio_calls()
+        self.assertEqual(calls[0], ("modprobe", ["snd-aloop", "index=7", "id=ThimsyBt", "pcm_substreams=1"]))
+        self.assertEqual(calls[1], ("bluealsa", ["-p", "a2dp-source", "-c", "aptX", "-c", "aptX-HD", "-c", "LDAC",
+                                                 "--ldac-abr", "--initial-volume=40"]))
+        # The fake exits at once, as a bluealsa refusing a codec would: started again, SBC only.
+        self.assertEqual(calls[2], ("bluealsa", ["-p", "a2dp-source", "--initial-volume=40"]))
+        self.assertIn("bluealsa exited at once; starting it with SBC only", self.w.read("dev/kmsg"))
+        self.assertEqual(calls[3], ("thimsy-btaudio", []))
+        tools = [c["tool"] for c in self.w.calls() if c["tool"] in ("bluetoothd", "thimsy-btagent", "bluealsa")]
+        self.assertLess(tools.index("bluetoothd"), tools.index("bluealsa"))
+        self.assertLess(tools.index("thimsy-btagent"), tools.index("bluealsa"))
+        self.assertTrue(self.w.read("run/thimsy-btaudio.pid").strip().isdigit())
+        # A forwarder killed with its key left: stop removes the key too.
+        self.w.write("run/thimsy/props/sys.thimsy.audio.a2dp", "1")
+        self.w.run(self.D35, "stop")
+        for rel in ("run/thimsy-btaudio.pid", "run/bluealsa.pid", "run/thimsy/props/sys.thimsy.audio.a2dp"):
+            self.assertFalse((self.w.root / rel).exists(), rel)
+
+    def test_the_loopback_card_is_device_json_s(self) -> None:
+        # Shaped like the real ones: pretty-printed, the audio block nested.
+        self.w.write("usr/share/thimsy/device.json",
+                     '{\n  "id": "x",\n  "bluetooth": true,\n  "audio": {\n    "card_index": 1,\n'
+                     '    "bt_card_index": 5\n  }\n}\n')
+        self.device("true", "1")
+        self.w.run(self.D35, "start")
+        self.assertIn(("modprobe", ["snd-aloop", "index=5", "id=ThimsyBt", "pcm_substreams=1"]), self.audio_calls())
+        self.w.run(self.D35, "stop")
+        # Already there (a start after a stop): not loaded again.
+        self.w.write("proc/asound/card5/id", "ThimsyBt\n")
+        n = len([c for c in self.audio_calls() if c[0] == "modprobe"])
+        self.w.run(self.D35, "start")
+        self.assertEqual(len([c for c in self.audio_calls() if c[0] == "modprobe"]), n)
+        self.w.run(self.D35, "stop")
+
+    def test_without_bluealsa_bluetooth_starts_without_audio(self) -> None:
+        (self.w.bin / "bluealsa").unlink()
+        self.device("true", "1")
+        r = self.w.run(self.D35, "start", check=False)
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("no bluealsa on this image: Bluetooth without audio", self.w.boot_log())
+        self.assertEqual(self.audio_calls(), [])
+        self.w.run(self.D35, "stop")
+
+    def boot_window(self, done: bool) -> None:
+        self.w.write("run/thimsy/boot/deferred-start", "1.00\n")
+        if done:
+            self.w.write("run/thimsy/boot/deferred-done", "2.00\n")
+
+    def test_airplane_mode_not_applied_keeps_bluetooth_off_at_boot(self) -> None:
+        # S-2/airplane: stored by hand (the Radios seam's memory unset), at rcD's start.
+        self.device("true", None)
+        self.w.write("storage/.config/thimsy/persist.props",
+                     "persist.thimsy.airplane=1\npersist.thimsy.bluetooth.enabled=1\n")
+        self.boot_window(done=False)
+        r = self.w.run(self.D35, "start", check=False)
+        self.assertEqual(r.returncode, 0)
+        self.assertEqual(self.daemon_calls(), [])
+        self.assertIn("airplane mode is on and not applied: Bluetooth stays off at boot", self.w.boot_log())
+
+    def test_bluetooth_turned_on_in_airplane_mode_starts(self) -> None:
+        # The seam applied airplane mode (its memory set) and the user turned Bluetooth on during it,
+        # as Android allows: it starts, at boot too.
+        self.device("true", None)
+        self.w.write("storage/.config/thimsy/persist.props",
+                     "persist.thimsy.airplane=1\npersist.thimsy.airplane.bluetooth=0\n"
+                     "persist.thimsy.airplane.wifi=1\npersist.thimsy.bluetooth.enabled=1\n")
+        self.boot_window(done=False)
+        self.w.run(self.D35, "start")
+        end = time.monotonic() + 10
+        while len(self.daemon_calls()) < 3 and time.monotonic() < end:
+            time.sleep(0.05)
+        self.assertEqual([t for t, _ in self.daemon_calls()], ["dbus-uuidgen", "dbus-daemon", "bluetoothd"])
+        self.w.run(self.D35, "stop")
+
+    def test_nanos_switch_is_never_held_by_airplane_mode(self) -> None:
+        # After the boot (rcD done), a start is Nano's switch: the user's choice wins.
+        self.device("true", None)
+        self.w.write("storage/.config/thimsy/persist.props",
+                     "persist.thimsy.airplane=1\npersist.thimsy.bluetooth.enabled=1\n")
+        self.boot_window(done=True)
+        self.w.run(self.D35, "start")
+        end = time.monotonic() + 10
+        while len(self.daemon_calls()) < 3 and time.monotonic() < end:
+            time.sleep(0.05)
+        self.assertEqual([t for t, _ in self.daemon_calls()], ["dbus-uuidgen", "dbus-daemon", "bluetoothd"])
+        self.assertNotIn("airplane mode", self.w.boot_log())
+        self.w.run(self.D35, "stop")
 
 
 class TestStateLinks(unittest.TestCase):

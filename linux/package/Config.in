@@ -57,6 +57,7 @@ menu "Emulators and programs"
 	endmenu
 	source "$BR2_EXTERNAL_THIMSY_PATH/package/drastic/Config.in"
 	source "$BR2_EXTERNAL_THIMSY_PATH/package/glslang/Config.in"
+	source "$BR2_EXTERNAL_THIMSY_PATH/package/ldacbt/Config.in"
 	source "$BR2_EXTERNAL_THIMSY_PATH/package/lzma-sdk/Config.in"
 	source "$BR2_EXTERNAL_THIMSY_PATH/package/ppsspp/Config.in"
 	source "$BR2_EXTERNAL_THIMSY_PATH/package/retroarch/Config.in"
