@@ -7,6 +7,6 @@ own patches. A `<pkg>.hash` file here is read like the one beside the recipe.
 
 Each patch carries the licence of the package it patches (decision I9), stated
 on an `SPDX-License-Identifier:` line at its top, and says where it came from
-when it was not written for Thimsy. Planned: the RetroArch `drm_ctx.c` rotation
-patch (GPL-3.0), the SDL3 KMSDRM rotation patch (zlib), and DRM fixes for
-PPSSPP and RetroArch.
+when it was not written for Thimsy. RetroArch's are in `retroarch/` (GPL-3.0, its README lists them; DECISIONS.md
+CU-RA-PATCH). Planned: the SDL3 KMSDRM rotation patch (zlib), and DRM fixes
+for PPSSPP.

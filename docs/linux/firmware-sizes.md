@@ -480,6 +480,26 @@ Every product (DDR3 and DDR4 images share their numbers):
 | SM8750 | ayn-odin3 | 20 | 36,552,166 | built-in | confirmed |
 | SM8750 | konkr-pf-elite | 19 | 33,633,230 | built-in | confirmed |
 
+## 12. RetroArch's data in the root image (RA-PATCH)
+
+Not the info partition: this is the root image (EROFS, a 1 GiB slot in
+`board/rk3566/genimage.cfg`), noted here as the catch-up plan asks
+(DECISIONS.md CU-RA-PATCH-5 to 9). Nothing was downloaded or built, so these
+are upper bounds and guesses, measured at the first build (TODO.md, "Catch-up
+RA-PATCH").
+
+| What | Where | Size |
+|---|---|---|
+| `glsl-shaders` at `468f67b6` | `/usr/share/retroarch/shaders/shaders_glsl` | GitHub reports 55 MiB for the repository with its history; the files alone are less *(guess: 20 to 40 MiB)* |
+| `slang-shaders` at `279b031c` (only with `BR2_PACKAGE_RETROARCH_SLANG`) | `/usr/share/retroarch/shaders/shaders_slang` | GitHub reports 137 MiB with history; its bezel and LUT textures are most of the files *(guess: 80 to 130 MiB)* |
+| `retroarch-assets` v1.22.0, six folders | `/usr/share/retroarch/assets` | GitHub reports 944 MiB with history for the whole repository; the six folders are a small part *(guess: 30 to 60 MiB, the CJK fallback fonts in `pkg` the largest)* |
+| Thimsy's presets | beside the sets | under 20 KiB |
+
+EROFS compresses the shader sources well (text); the PNG textures and fonts
+hardly. If the root slot gets tight, `BR2_PACKAGE_RETROARCH_SLANG` and the
+asset folder list are the switches, each with its consequence in CU-RA-PATCH-6
+and 8.
+
 ## 10. Sources
 
 - ROCKNIX `distribution` at tag `20261101`:
