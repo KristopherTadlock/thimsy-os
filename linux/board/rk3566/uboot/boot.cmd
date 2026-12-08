@@ -39,7 +39,8 @@
 # the boots left at +12, and at +24 a check word, state ^ tries ^ a5a5a5a5.
 # On a trial with boots left the script takes one (writes tries - 1 back
 # before it boots), then boots boot_next with root=PARTUUID= of entry 9 and
-# thimsy.slot=next; the session commits at Nano's first frame. With none
+# thimsy.slot=next (and panic=5, so a kernel that panics restarts into the
+# next try); the session commits at Nano's first frame. With none
 # left it marks the record failed and boots entries 2 and 3 as always, so
 # three boots that never reach Nano fall back to the system the card had.
 # A record it cannot write back is not tried (it could never run out).
@@ -91,5 +92,5 @@ fdt get value thimsy_args /configurations/${thimsy_conf} bootargs
 if part uuid mmc ${thimsy_dev}:3 thimsy_root; then echo "thimsy: root ${thimsy_root}"; else echo "thimsy: no entry 3"; exit; fi
 if test "${thimsy_slot}" = "next"; then if part uuid mmc ${thimsy_dev}:9 thimsy_root; then echo "thimsy: root_next ${thimsy_root}"; else echo "thimsy: no entry 9"; exit; fi; fi
 setenv bootargs "${thimsy_args} root=PARTUUID=${thimsy_root}"
-if test "${thimsy_slot}" = "next"; then setenv bootargs "${bootargs} thimsy.slot=next"; fi
+if test "${thimsy_slot}" = "next"; then setenv bootargs "${bootargs} thimsy.slot=next panic=5"; fi
 bootm ${thimsy_fit}
