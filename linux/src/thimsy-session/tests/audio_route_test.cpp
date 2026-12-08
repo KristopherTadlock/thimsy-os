@@ -207,6 +207,154 @@ TEST(AudioRoute, RouteMode) {
     EXPECT_EQ(std::string(routePluginFor("")), std::string(kRoutePlugin64));
 }
 
+// ---- AUDIO-BT: the Bluetooth output and a volume per output ---------------------------------------
+
+namespace {
+
+AudioCards arcBt() {
+    AudioCards c = arc();
+    c.bt = "7";
+    return c;
+}
+
+AudioFacts btConnected(AudioFacts f) {
+    f.btSink = true;
+    f.btForwarder = true;
+    f.btCardFound = true;
+    return f;
+}
+
+}  // namespace
+
+TEST(AudioRoute, AConnectedBluetoothSinkComesFirst) {
+    // Android's audio policy: a connected A2DP sink before the speaker and HDMI, whatever Audio
+    // Output says.
+    for (const char* v : {"monitor", "speakers"}) {
+        AudioRoute r = chooseAudioRoute(arcBt(), btConnected(docked(v)));
+        EXPECT_EQ(r.out, AudioOut::Bluetooth) << v;
+        EXPECT_EQ(r.card, std::string("7")) << v;
+        EXPECT_EQ(r.why, std::string("a Bluetooth sink is connected")) << v;
+    }
+    AudioFacts undocked;
+    EXPECT_EQ(chooseAudioRoute(arcBt(), btConnected(undocked)).card, std::string("7"));
+    // No sink: the wired rule, unchanged.
+    EXPECT_TRUE(toHdmi(chooseAudioRoute(arcBt(), docked("monitor"))));
+}
+
+TEST(AudioRoute, ABluetoothSinkNeedsTheForwarderAndTheLoopbackCard) {
+    AudioFacts f = btConnected(docked("monitor"));
+    f.btForwarder = false;   // thimsy-btaudio died: its key is stale
+    AudioRoute r = chooseAudioRoute(arcBt(), f);
+    EXPECT_TRUE(toHdmi(r));
+    EXPECT_EQ(r.why, std::string("Bluetooth sink not used (thimsy-btaudio is not running); "
+                                 "Audio Output is Monitor and Nano is docked on HDMI"));
+    f = btConnected(docked("speakers"));
+    f.btCardFound = false;   // snd-aloop not loaded, or another card at 7
+    r = chooseAudioRoute(arcBt(), f);
+    EXPECT_EQ(r.card, std::string("1"));
+    EXPECT_NE(r.why.find("card 7 is not ThimsyBt"), std::string::npos);
+    // A device without Bluetooth has no Bluetooth card.
+    r = chooseAudioRoute(arc(), btConnected(docked("speakers")));
+    EXPECT_EQ(r.out, AudioOut::Builtin);
+    EXPECT_NE(r.why.find("this device has no Bluetooth sound card"), std::string::npos);
+}
+
+TEST(AudioRoute, TheBluetoothCardFromDeviceJson) {
+    json::Value dj;
+    // Bluetooth: card 7 unless device.json names another.
+    ASSERT_TRUE(json::parse("{\"bluetooth\": true, \"audio\": {\"card_index\": 1, \"hdmi_card_index\": 0}}", &dj));
+    EXPECT_EQ(audioCardsFromDevice(dj).bt, std::string("7"));
+    ASSERT_TRUE(json::parse("{\"bluetooth\": true, \"audio\": {\"card_index\": 0, \"bt_card_index\": 5}}", &dj));
+    EXPECT_EQ(audioCardsFromDevice(dj).bt, std::string("5"));
+    // Past card 7 (20-route.conf has no dmix key for it), or a card that is already in use: none.
+    ASSERT_TRUE(json::parse("{\"bluetooth\": true, \"audio\": {\"card_index\": 0, \"bt_card_index\": 8}}", &dj));
+    EXPECT_TRUE(audioCardsFromDevice(dj).bt.empty());
+    ASSERT_TRUE(json::parse("{\"bluetooth\": true, \"audio\": {\"card_index\": 7}}", &dj));
+    EXPECT_TRUE(audioCardsFromDevice(dj).bt.empty());
+    ASSERT_TRUE(json::parse("{\"bluetooth\": true, \"audio\": {\"card_index\": 0, \"hdmi_card_index\": 7}}", &dj));
+    EXPECT_TRUE(audioCardsFromDevice(dj).bt.empty());
+    // No Bluetooth (or false): none.
+    ASSERT_TRUE(json::parse("{\"audio\": {\"card_index\": 1}}", &dj));
+    EXPECT_TRUE(audioCardsFromDevice(dj).bt.empty());
+    ASSERT_TRUE(json::parse("{\"bluetooth\": false, \"audio\": {\"bt_card_index\": 5}}", &dj));
+    EXPECT_TRUE(audioCardsFromDevice(dj).bt.empty());
+}
+
+TEST(AudioRoute, TheOutputThatPlaysNow) {
+    const AudioCards c = arcBt();   // built-in 1, HDMI 0, Bluetooth 7
+    EXPECT_EQ(volumeOutputFor("1", c, ""), VolumeOutput::Speaker);
+    EXPECT_EQ(volumeOutputFor("1", c, "0"), VolumeOutput::Speaker);
+    EXPECT_EQ(volumeOutputFor("1", c, "1"), VolumeOutput::Headphones);
+    EXPECT_EQ(volumeOutputFor("0", c, "1"), VolumeOutput::Hdmi);
+    EXPECT_EQ(volumeOutputFor("7", c, "1"), VolumeOutput::Bluetooth);
+    EXPECT_EQ(volumeOutputFor("", c, ""), VolumeOutput::Speaker);   // no card published yet
+    // A device whose HDMI card is the built-in one: that card is the speaker.
+    AudioCards same;
+    same.builtin = "0";
+    same.hdmi = "0";
+    EXPECT_EQ(volumeOutputFor("0", same, ""), VolumeOutput::Speaker);
+    // No Bluetooth card: card 7 is just another card.
+    EXPECT_EQ(volumeOutputFor("7", arc(), ""), VolumeOutput::Speaker);
+    EXPECT_EQ(std::string(volumeOutputName(VolumeOutput::Speaker)), std::string("speaker"));
+    EXPECT_EQ(std::string(volumeOutputName(VolumeOutput::Headphones)), std::string("headphones"));
+    EXPECT_EQ(std::string(volumeOutputName(VolumeOutput::Hdmi)), std::string("hdmi"));
+    EXPECT_EQ(std::string(volumeOutputName(VolumeOutput::Bluetooth)), std::string("a2dp"));
+}
+
+TEST(AudioRoute, MultiVolumeKeepsALevelPerOutput) {
+    // Android's boolean rule for persist.gammaos.audio.multivolume (the menu writes true/false).
+    EXPECT_TRUE(androidBool("true", false));
+    EXPECT_TRUE(androidBool("1", false));
+    EXPECT_FALSE(androidBool("false", true));
+    EXPECT_FALSE(androidBool("0", true));
+    EXPECT_FALSE(androidBool("", false));
+    EXPECT_TRUE(androidBool("TRUE", true));   // exact case: the default
+    EXPECT_FALSE(androidBool("TRUE", false));
+    // The rest of the rule (the Jack module reads Enable EQ, Speaker Only and Force with it too).
+    EXPECT_TRUE(androidBool("y", false));
+    EXPECT_TRUE(androidBool("yes", false));
+    EXPECT_TRUE(androidBool("on", false));
+    EXPECT_FALSE(androidBool("n", true));
+    EXPECT_FALSE(androidBool("no", true));
+    EXPECT_FALSE(androidBool("off", true));
+    EXPECT_TRUE(androidBool("x", true));      // any other one char: the default
+    EXPECT_FALSE(androidBool("x", false));
+    // Off: one level for every output.
+    for (VolumeOutput o : {VolumeOutput::Speaker, VolumeOutput::Headphones, VolumeOutput::Hdmi,
+                           VolumeOutput::Bluetooth}) {
+        EXPECT_EQ(volumeKeyFor(o, false), std::string("persist.thimsy.audio.volume"));
+    }
+    // On: each its own.
+    EXPECT_EQ(volumeKeyFor(VolumeOutput::Speaker, true), std::string("persist.thimsy.audio.volume.speaker"));
+    EXPECT_EQ(volumeKeyFor(VolumeOutput::Headphones, true), std::string("persist.thimsy.audio.volume.headphones"));
+    EXPECT_EQ(volumeKeyFor(VolumeOutput::Hdmi, true), std::string("persist.thimsy.audio.volume.hdmi"));
+    EXPECT_EQ(volumeKeyFor(VolumeOutput::Bluetooth, true), std::string("persist.thimsy.audio.volume.a2dp"));
+    // An output's own level, else the shared one, else the fallback.
+    EXPECT_EQ(volumeLevelFrom("35", "60", 50), 35);
+    EXPECT_EQ(volumeLevelFrom("", "60", 50), 60);
+    EXPECT_EQ(volumeLevelFrom("", "", 50), 50);
+    EXPECT_EQ(volumeLevelFrom("0", "60", 50), 0);
+    EXPECT_EQ(volumeLevelFrom("100", "", 50), 100);
+    EXPECT_EQ(volumeLevelFrom("101", "x", 50), 50);
+    EXPECT_EQ(volumeLevelFrom("-5", "", 50), 50);
+    EXPECT_EQ(volumeLevelFrom(" 40\n", "", 50), 40);
+    EXPECT_EQ(volumeLevelFrom("", "", 140), 100);
+}
+
+TEST(AudioRoute, EachOutputsMixer) {
+    const AudioCards c = arcBt();
+    for (VolumeOutput o : {VolumeOutput::Speaker, VolumeOutput::Headphones, VolumeOutput::Hdmi}) {
+        // The built-in card's control, also for HDMI (W38-audio-3).
+        EXPECT_EQ(amixerArgv("/usr/bin/amixer", volumeMixerFor(o, c, "Master"), 45),
+                  (std::vector<std::string>{"/usr/bin/amixer", "-q", "-c", "1", "sset", "Master", "45%"}));
+    }
+    EXPECT_EQ(amixerArgv("amixer", volumeMixerFor(VolumeOutput::Bluetooth, c, "Master"), 30),
+              (std::vector<std::string>{"amixer", "-q", "-D", "bluealsa:DEV=00:00:00:00:00:00", "sset", "A2DP",
+                                        "30%"}));
+    EXPECT_EQ(volumeMixerFor(VolumeOutput::Speaker, c, "").control, std::string("Master"));
+    EXPECT_EQ(amixerArgv("amixer", volumeMixerFor(VolumeOutput::Speaker, c, "DAC"), 140).back(), std::string("100%"));
+}
+
 TEST(AudioRoute, RoutableCards) {
     for (const char* c : {"0", "1", "7"}) EXPECT_TRUE(routableCard(c)) << c;
     for (const char* c : {"8", "10", "", " 1", "-1", "hdmisound"}) EXPECT_FALSE(routableCard(c)) << c;
@@ -382,8 +530,7 @@ TEST_F(AudioCardTest, ReadAudioFactsReadsTheKeysTheConnectorsAndTheCard) {
     EXPECT_EQ(f.hdmiCardId, std::string("hdmisound"));
     services.store().set(kKeyDisplayAudio, "speakers");
     services.store().set(kKeyDisplayDocked, "1");
-    services.write("/sys/class/drm/card0-HDMI-A-1/status", "connected
-");
+    services.write("/sys/class/drm/card0-HDMI-A-1/status", "connected\n");
     services.remove("/proc/asound/card0");
     f = readAudioFacts(services.store(), services.sysfs(), cards);
     EXPECT_EQ(f.value, std::string("speakers"));
@@ -394,8 +541,7 @@ TEST_F(AudioCardTest, ReadAudioFactsReadsTheKeysTheConnectorsAndTheCard) {
     // No HDMI card in device.json: its card is not looked for.
     AudioCards none;
     none.builtin = "1";
-    services.write("/proc/asound/card0/id", "hdmisound
-");
+    services.write("/proc/asound/card0/id", "hdmisound\n");
     f = readAudioFacts(services.store(), services.sysfs(), none);
     EXPECT_FALSE(f.hdmiCardFound);
 }
@@ -506,4 +652,56 @@ TEST_F(AudioCardTest, ADeviceWithoutAnHdmiCardKeepsItsOwn) {
     EXPECT_TRUE(services.logged("device.json names no HDMI sound card"));
     hotplug("drm");
     EXPECT_EQ(card(), std::string("1"));
+}
+
+TEST_F(AudioCardTest, ReadAudioFactsReadsTheBluetoothForwarder) {
+    services.setDevice("{\"bluetooth\": true, \"audio\": {\"card_index\": 1, \"hdmi_card_index\": 0}}");
+    const AudioCards cards = audioCardsFromDevice(services.device());
+    ASSERT_EQ(cards.bt, std::string("7"));
+    AudioFacts f = readAudioFacts(services.store(), services.sysfs(), cards);
+    EXPECT_FALSE(f.btSink);
+    EXPECT_FALSE(f.btForwarder);   // not looked for while no sink is connected
+    services.store().set(kKeyBtAudio, "1");
+    f = readAudioFacts(services.store(), services.sysfs(), cards);
+    EXPECT_TRUE(f.btSink);
+    EXPECT_FALSE(f.btForwarder);
+    EXPECT_FALSE(f.btCardFound);
+    services.write(kBtAudioPidFile, "321\n");
+    services.write("/proc/321/comm", "thimsy-btaudio\n");
+    services.write("/proc/asound/card7/id", "ThimsyBt\n");
+    f = readAudioFacts(services.store(), services.sysfs(), cards);
+    EXPECT_TRUE(f.btForwarder);
+    EXPECT_TRUE(f.btCardFound);
+    // A reused pid (another program now) and another card at 7 do not count.
+    services.write("/proc/321/comm", "sleep\n");
+    services.write("/proc/asound/card7/id", "Loopback\n");
+    f = readAudioFacts(services.store(), services.sysfs(), cards);
+    EXPECT_FALSE(f.btForwarder);
+    EXPECT_FALSE(f.btCardFound);
+    services.write("/proc/321/comm", "thimsy-btaudio\n");
+    for (const char* bad : {"", "0\n", "x1\n", "12345678901\n"}) {
+        services.write(kBtAudioPidFile, bad);
+        EXPECT_FALSE(readAudioFacts(services.store(), services.sysfs(), cards).btForwarder) << bad;
+    }
+}
+
+TEST_F(AudioCardTest, ABluetoothSinkMovesTheCardAndEachGame) {
+    services.setDevice("{\"bluetooth\": true, \"audio\": {\"card_index\": 1, \"hdmi_card_index\": 0}}");
+    services.write(kBtAudioPidFile, "321\n");
+    services.write("/proc/321/comm", "thimsy-btaudio\n");
+    services.write("/proc/asound/card7/id", "ThimsyBt\n");
+    start();
+    EXPECT_EQ(card(), std::string("1"));
+    // thimsy-btaudio: a sink connected, and it forwards.
+    setRun(kKeyBtAudio, "1");
+    EXPECT_EQ(card(), std::string("7"));
+    EXPECT_TRUE(services.logged("card 7 (a Bluetooth sink is connected), after sys.thimsy.audio.a2dp changed"));
+    EXPECT_EQ(game().get("ALSA_CARD"), std::string("7"));
+    // Audio Output and the dock do not take it off the sink.
+    services.write("/sys/class/drm/card0-HDMI-A-1/status", "connected\n");
+    setRun(kKeyDisplayDocked, "1");
+    EXPECT_EQ(card(), std::string("7"));
+    // The sink goes: back to the wired rule (docked on HDMI now).
+    setRun(kKeyBtAudio, "");
+    EXPECT_EQ(card(), std::string("0"));
 }

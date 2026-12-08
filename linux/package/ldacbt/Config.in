@@ -1,0 +1,13 @@
+config BR2_PACKAGE_LDACBT
+	bool "ldacbt"
+	help
+	  The LDAC Bluetooth audio encoder (AOSP's libldac, with the
+	  adaptive bit rate library ldacBT_abr), as libraries with
+	  pkg-config files ldacBT-enc and ldacBT-abr. With bluez-alsa
+	  selected, this recipe also builds bluez-alsa with LDAC
+	  (--enable-ldac): Bluetooth audio's codecs are SBC, aptX
+	  and LDAC (OA-83 OQ-A2DP), and aptX HD, which libopenaptx
+	  adds (AUDIO-BT; docs/linux/DECISIONS.md CU-AUDIO-BT-1).
+	  Apache-2.0.
+
+	  https://github.com/EHfive/ldacBT

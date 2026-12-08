@@ -127,7 +127,8 @@ as before. An unnumbered module request is answered with its prefix (`perf:ok`).
 | `sys.thimsy.hud.volume` | session | The new volume level (0 to 100) after a volume key, for Nano's slider. |
 | `sys.thimsy.key.power_long` | session | A counter, bumped on each long power-key press while Nano runs: Nano shows its power menu. |
 | `sys.thimsy.power.state` | session | `sleeping` just before the device sleeps, `awake` after it wakes. |
-| `persist.thimsy.audio.volume` | session | The volume level, saved 1.5 s after the last volume key. |
+| `persist.thimsy.audio.volume` | session | The volume level, saved 1.5 s after the last volume key. With Multi-Volume on, the level an output without its own starts from. |
+| `persist.thimsy.audio.volume.speaker`, `.headphones`, `.hdmi`, `.a2dp` | session (AUDIO-BT) | While Multi-Volume (`persist.gammaos.audio.multivolume`) is on, each output's own level, saved as the shared one is, and brought back when that output plays again (Volume per output, below). |
 | `persist.gammaos.nano.volume`, `persist.gammaos.nano.volmax` | session | The index and range Nano's volume bar reads (Android's PhoneWindowManager publishes them): the level / 5, out of 20. Written at start and 1 s after the volume keys rest, when they change (Y-2b). |
 | `persist.gammaos.nano.brightness` | Nano; the session | Nano's brightness level (1-255). The session steps it on function + Volume over a game and sets the backlight from it (Keys); the record is written 1 s after the keys rest. |
 | `sys.thimsy.padd.fn` | thimsy-padd (PADD-CHORDS) | `1` while the function button is held. Read only for a volume key: function + Volume is brightness (Keys). |
@@ -138,6 +139,7 @@ as before. An unnumbered module request is answered with its prefix (`perf:ok`).
 | `persist.gammaos.display.audio` | Nano (External Display > Audio Output) | `monitor` (the default) or `speakers`: read at each Nano start to choose Nano's sound card, and by the `AudioCard` module on each change (Sound card, below). |
 | `persist.gammaos.display.mode` | Nano (External Display's Docked, Dual Screen, Mirror rows) | `docked` (unset, or any value but `dual` and `mirror`), `dual` or `mirror`: the session docks Nano on a monitor only for docked (Docked output, below). |
 | `sys.thimsy.audio.card` | session (`AudioCard` module) | The card the session chose (`0` to `7`), written on every change (Sound card, below). Nano's `AudioAlsa` and the routing PCM read it. |
+| `sys.thimsy.audio.a2dp` | `thimsy-btaudio` (AUDIO-BT) | `1` while a Bluetooth sink is connected and the forwarder copies the Bluetooth card to it; removed otherwise. The `AudioCard` module watches it (Sound card, below). |
 | `persist.thimsy.audio.route` | the owner or a family default (no menu row) | `launch`: next-launch routing instead of the routing PCM (Sound card, below); unset or `live`: the routing PCM. Read at each Nano start and each launch. |
 | `sys.thimsy.display.docked` | session (`DisplayRoute`, Docked output below) | `1` while Nano's output is the monitor (also while Nano is on the panel for a dock notice), `0` otherwise; held while a game runs. Only then does Audio Output's `monitor` give Nano the HDMI card (Sound card, below; W38-audio-7). |
 | `sys.thimsy.display.output` | session (`DisplayRoute`) | The DRM connector Nano shows on, `HDMI-A-1`, or `panel`; held while a game runs. Nano reads it at each start. |
@@ -256,9 +258,39 @@ written, uncompiled) makes the card follow a change while the system runs:
   built). A running program keeps its mode.
 - A monitor plugged in or out at the home also starts Nano again (Docked output, below), so Nano's
   picture and its card move together there.
+- A Bluetooth sink comes first (AUDIO-BT, `DECISIONS.md` CU-AUDIO-BT-5; written, uncompiled): while
+  `sys.thimsy.audio.a2dp` is `1`, `/run/thimsy-btaudio.pid` names a running `thimsy-btaudio` and
+  `/proc/asound/card7/id` is `ThimsyBt` (card 7, or `device.json`'s `audio.bt_card_index`, on a
+  device with `"bluetooth": true`), the card is that loopback card, whatever Audio Output says and
+  whether or not Nano is docked, as Android's audio policy plays media on a connected A2DP device
+  first. The module watches the key, so open streams move to the headphones and back at once.
+  A forwarder that dies leaves the key at `1` and changes nothing the module watches, so while the
+  key says `1` the module chooses again every 5 s (a timer armed only then): a dead forwarder sends
+  the sound back to the wired card within about 5 s, with the reason in the log.
+  `linux/docs/bluetooth.md`, "Bluetooth audio", has the rest.
 
-The volume keys always set the built-in card's mixer (Keys, below; W38-audio-3, CU-AUDIO-ROUTE-8):
-whether Android's keys change the TV's level over HDMI is a Cube check (TODO.md).
+The volume keys set the built-in card's mixer for the speaker, the headphones and HDMI (Keys, below;
+W38-audio-3, CU-AUDIO-ROUTE-8): whether Android's keys change the TV's level over HDMI is a Cube
+check (TODO.md). On a Bluetooth sink they set bluez-alsa's `A2DP` control (CU-AUDIO-BT-7).
+
+### Volume per output
+
+AUDIO-BT (FEATURE-GAPS S-25e; `DECISIONS.md` CU-AUDIO-BT-6, -7; written, uncompiled). The output
+that plays now is the card the `AudioCard` module published and the headphone jack: the Bluetooth
+card is `a2dp`, the HDMI card `hdmi`, else `headphones` while `sys.thimsy.audio.headphones` is `1`,
+else `speaker` (`core/AudioRoute.h`, `volumeOutputFor`).
+
+- Multi-Volume off (`persist.gammaos.audio.multivolume`, off by default): one level for every
+  output, `persist.thimsy.audio.volume`, as before.
+- Multi-Volume on: each output keeps its own, `persist.thimsy.audio.volume.<output>`; one with none
+  starts from the shared level. EQ's `Jack` module follows the jack while it is on.
+- At each change of output (the card or the jack key changes) the old output keeps a level not yet
+  saved, the new output's level is taken, and it is set on the new output's mixer when the mixer or
+  the level differs (`volume: output <a> -> <b>` in the log). So a Bluetooth sink never plays at
+  bluealsa's starting level, and nothing runs when only the jack changes with Multi-Volume off.
+- The mixers: the built-in card's control (`ro.thimsy.audio.volume_control`, `Master`) for the
+  speaker, the headphones and HDMI; `amixer -D bluealsa:DEV=00:00:00:00:00:00 sset A2DP` for a
+  Bluetooth sink.
 
 ### Docked output
 
@@ -314,7 +346,7 @@ quit hotkey. Nodes appearing later (padd's pad, a USB keyboard) are picked up fr
 | Power, held 12 s with no shutdown under way | Power off at once, without waiting for the game. |
 | 60 s after a shutdown that followed a 7 s hold began | If the device still runs: sync, every block-backed mount remounted read-only, power off from the kernel. A process the session forks when the shutdown is seen under way does it, so a stuck session cannot keep it from happening; on fake hardware it only writes `/run/thimsy/session/emergency`. |
 | Power, within 1 s of waking | Ignored for sleep (the press that woke the device). The 7 s hold still counts it. |
-| Volume up or down (and autorepeat) | The level moves by 5 (0 to 100): `amixer -q -c <audio.card_index> sset <control> <level>%`, `sys.thimsy.hud.volume` at each step; the mirror for Nano's bar (`persist.gammaos.nano.volume`, `volmax`) and `persist.thimsy.audio.volume` once the keys rest (1 s after the last press or repeat: each persist write is fsynced). Always the built-in card, also while Nano plays on HDMI: an HDMI card has no volume control, and the TV's own volume applies. |
+| Volume up or down (and autorepeat) | The level moves by 5 (0 to 100): `amixer -q -c <audio.card_index> sset <control> <level>%`, `sys.thimsy.hud.volume` at each step; the mirror for Nano's bar (`persist.gammaos.nano.volume`, `volmax`) and `persist.thimsy.audio.volume` (with Multi-Volume on, the output's own key) once the keys rest (1 s after the last press or repeat: each persist write is fsynced). The built-in card, also while Nano plays on HDMI: an HDMI card has no volume control, and the TV's own volume applies. On a Bluetooth sink, bluez-alsa's control (Volume per output, above). |
 | Function + Volume (`sys.thimsy.padd.fn` is `1`) | A game in front (or no Nano): Nano's brightness level moves one step (26 of 255, or 255 / `device.json` `power.brightness_steps`; 1 to 255), the backlight follows as the `brightness` request sets it, and the level is kept in `persist.gammaos.nano.brightness` once the keys rest (1 s). Nano's menu in front (no game, or the Quick Menu raised): nothing, since Nano steps it itself. The volume never moves while the function button is held. |
 | Lid closed (`SW_LID` 1) | Sleep. Opened (`SW_LID` 0): after a suspend the kernel has already woken the device; during a doze the session wakes it (below). |
 | Quit combo on the Thimsy Gamepad (`BTN_MODE` + `BTN_START` by default) while a game runs | Quit the game, as the `quit-game` request. Once per hold. Since PADD-CHORDS padd withholds the function button from a game the session started (`sys.thimsy.game.pid`, C-7a), so this combo no longer sees `BTN_MODE`; padd's 3 s hold sends the same `quit-game` (with no stage; under a stage, the stage's `close`: PADD-ROUTER, `controls.md` 11.10). STAGE-2 removes the combo (`docs/linux/controls.md` 6.3, 11.9). *Since PADD-ROUTER padd runs the hotkey actions and the profile's menu action itself; the interim below lasts until OVERLAY-NANO publishes `sys.thimsy.overlay.path` and PROVISION ships the Linux profiles.* Before PADD-ROUTER, until OVERLAY-NANO published `sys.thimsy.overlay.path`, a session-launched game gets neither Nano's Quick Menu nor its own menu from the function button: the button (`BTN_MODE`) is withheld, and its tap is a `<seq>:menu` request nothing reads yet. Function + Start and the button map open nothing, and the hotkeys (save, load, fast-forward, rewind and the rest) are withheld and only logged ("no router yet"). Only the 3 s hold (`quit-game`) and function + Select (the shader switch) work. Before PADD-CHORDS the button and its chords reached such a game as plain keys, so a game or emulator that reads the guide button itself loses it in this interim. RetroArch's own menu was never on it through padd: padd's autoconfig (`Mappings.cpp`) maps no `input_menu_toggle_btn`. (CU-PADD-CHORDS-7) |
@@ -652,6 +684,7 @@ so they agree. Each is written by one module only.
 | a game's `ALSA_CARD` | AUDIO-ROUTE's `AudioCard` module, as a game-environment contribution, chosen at the launch | the game (ALSA's `default`, `default`'s `CARD` argument in 20-route.conf) | From SESSION-LAUNCH on (the session forks every game) this module contribution is the game's one source of `ALSA_CARD`, and Nano's launcher does not set it; the session's own code puts no `ALSA_CARD` in a game's environment. Until then a game Nano starts inherits Nano's `ALSA_CARD` (Sound card, above). Nano's own `ALSA_CARD` stays the session's choice (Sound card, above): `AudioCard` adds only `THIMSY_AUDIO_ROUTE` to Nano's environment. |
 | `sys.thimsy.audio.headphones` | EQ's `Jack` module, on every change | thimsy-eq's plugin (Speaker Only); AUDIO-BT's Multi-Volume | `1` while a plug is in the headphone jack, else `0`. From the jack's extcon (`HEADPHONE=1` or `MICROPHONE=1`, Android's source), re-read at each extcon uevent, or from its input switch (`SW_HEADPHONE_INSERT`, `SW_MICROPHONE_INSERT`), read with `EVIOCGSW` every 500 ms only while Enable EQ with Speaker Only, or Multi-Volume, needs it (DECISIONS.md CU-EQ-9). |
 | `THIMSY_AUDIO_EQ` (Nano's and each game's environment) | EQ's `Jack` module | `/etc/alsa/conf.d/30-eq.conf` | `plugin` when thimsy-eq's alsa-lib plugin for the program's ABI is on the image, else `plain` (unset is `plain`): which end AUDIO-ROUTE's `thimsy_pre` takes (CU-EQ-6). |
+| `sys.thimsy.audio.a2dp` | AUDIO-BT's `thimsy-btaudio` (not a module) | AUDIO-ROUTE's `AudioCard` module (the card rule); the session's volume (through the card) | `1` while a Bluetooth sink is connected and forwarded to; removed otherwise, and by `D35bluetooth stop` (`bluetooth.md`, Bluetooth audio). |
 | `sys.thimsy.audio.card` | AUDIO-ROUTE's `AudioCard` module | Nano's `AudioAlsa` (under `launch`), the routing PCM (`type thimsy_route`, under `live`) | The card the session chose, `0` to `7`, written on every change of the choice (Sound card, above). |
 
 The plan names the modules of each package (`linux-catchup-plan-v2.json`, the ownedPaths under

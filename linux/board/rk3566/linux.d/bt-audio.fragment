@@ -1,0 +1,9 @@
+# Bluetooth audio (AUDIO-BT, FEATURE-GAPS N-5; DECISIONS.md CU-AUDIO-BT): the
+# loopback sound card the Bluetooth output plays through. D35bluetooth loads
+# it when Bluetooth starts ("modprobe snd-aloop index=7 id=ThimsyBt
+# pcm_substreams=1"), so a module: devices without Bluetooth, or with it off,
+# never have the card. Every stream mixes in that card's dmix and
+# thimsy-btaudio copies its capture side to bluez-alsa (one client per
+# device). The critical copy is tools/thimsy-import/kernel-critical.d/bt-audio.conf.
+# SPDX-License-Identifier: MIT
+CONFIG_SND_ALOOP=m

@@ -87,7 +87,6 @@ constexpr const char* kKeyAppDrawn = "sys.gammaos.nano.app_drawn";
 constexpr const char* kKeyVolumesSerial = "sys.thimsy.volumes.serial";
 constexpr const char* kKeyHudVolume = "sys.thimsy.hud.volume";
 constexpr const char* kKeyPowerLong = "sys.thimsy.key.power_long";
-constexpr const char* kKeyAudioVolume = "persist.thimsy.audio.volume";
 // SESSION-POWER (DECISIONS.md CU-SESSION-POWER).
 // Set first by every shutdown the session runs (OA-17), before the game is closed.
 constexpr const char* kKeyShutdownStarted = "sys.thimsy.shutdown_started";
@@ -232,6 +231,9 @@ class Session : public Services {
     void finishDozeIfFree();
     void execStep(const Step& s);
     void stepVolume(int dir);
+    VolumeOutput volumeOutputNow() const;
+    void followVolumeOutput(bool apply);
+    void applyVolume();
     void writeVolumeMirror();
     void stepBrightnessKey(int dir);
     void flushPersist(Ms now, bool all);
@@ -281,6 +283,10 @@ class Session : public Services {
     KeyConfig keyConfig_;
     int volumeLevel_ = 60;
     Ms persistVolumeAt_ = kNever;
+    // The output the level belongs to and the key it is kept in (AUDIO-BT's Multi-Volume,
+    // core/AudioRoute.h): persist.thimsy.audio.volume, or .<output> while Multi-Volume is on.
+    VolumeOutput volumeOutput_ = VolumeOutput::Speaker;
+    std::string volumeKey_ = kKeySharedVolume;
     // Function + Volume's level (C-9b), kept until the keys rest (persistBrightnessAt_); -1: none.
     int pendingBrightness_ = -1;
     Ms persistBrightnessAt_ = kNever;
@@ -540,8 +546,10 @@ void Session::loadDeviceFacts() {
         std::vector<std::string> fams = sysfs_.list("/usr/share/thimsy/family");
         if (fams.size() == 1) family_ = fams.front();
     }
-    int64_t v = 0;
-    if (parseInt64(store_->get(kKeyAudioVolume), &v) && v >= 0 && v <= 100) volumeLevel_ = static_cast<int>(v);
+    // The level of the output that plays now (Multi-Volume: its own, else the shared one).
+    volumeOutput_ = volumeOutputNow();
+    volumeKey_ = volumeKeyFor(volumeOutput_, androidBool(store_->get(kKeyMultiVolumeSwitch), false));
+    volumeLevel_ = volumeLevelFrom(store_->get(volumeKey_), store_->get(kKeySharedVolume), volumeLevel_);
     // Nano's volume bar starts from the level the session keeps (Y-2b).
     writeVolumeMirror();
     // Function + Volume's step (C-9b): device.json's step count, else Android's step.
@@ -1192,19 +1200,63 @@ void Session::onKeyActions(const std::vector<KeyAction>& acts) {
 }
 
 void Session::stepVolume(int dir) {
+    // The output may have changed since the last step (a key watch not yet seen, Multi-Volume
+    // switched): the step is taken from that output's level.
+    followVolumeOutput(false);
     volumeLevel_ = std::max(0, std::min(100, volumeLevel_ + dir * 5));
     store_->set(kKeyHudVolume, std::to_string(volumeLevel_));
-    SpawnSpec s;
-    std::string control = store_->get("ro.thimsy.audio.volume_control", "Master");
-    // Always the built-in card's mixer, also while Nano plays on HDMI: an HDMI card has no volume
-    // control, and the TV's own volume applies there (DECISIONS.md W38-audio-3).
-    s.argv = {tool("amixer"), "-q", "-c", audioCards_.builtin, "sset", control, std::to_string(volumeLevel_) + "%"};
-    s.logFile = P(std::string(kLogDir) + "/session-tools.log");
-    s.newSession = false;
-    spawnChild(s, Role::Tool);
+    applyVolume();
     // Persisted once the keys rest (flushPersist): the file is fsynced, and a held key repeats.
     // 1 s, under Nano's 1.5 s volume bar: its next burst reads the mirror already written.
     persistVolumeAt_ = monoNow() + kPersistRestMs;
+}
+
+// The output that plays now (core/AudioRoute.h): the card the AudioCard module published and the
+// headphone jack (EQ's Jack module publishes it while Multi-Volume is on).
+VolumeOutput Session::volumeOutputNow() const {
+    return volumeOutputFor(store_->get(kKeyAudioCard), audioCards_, store_->get(kKeyAudioHeadphones));
+}
+
+// AUDIO-BT: the output changed (the card, the jack, or Multi-Volume). The old output keeps a level not
+// yet persisted; with Multi-Volume on the new one's own level comes back; and with apply the level is
+// set at once when the new output has another mixer (a Bluetooth sink would otherwise play at
+// bluealsa's starting volume) or another level. Nothing happens while the output and its key stay
+// the same, and no amixer runs while both the mixer and the level do (the speaker, the headphones
+// and HDMI share the built-in card's control).
+void Session::followVolumeOutput(bool apply) {
+    const VolumeOutput out = volumeOutputNow();
+    const std::string key = volumeKeyFor(out, androidBool(store_->get(kKeyMultiVolumeSwitch), false));
+    if (out == volumeOutput_ && key == volumeKey_) return;
+    if (persistVolumeAt_ != kNever) {
+        store_->set(volumeKey_, std::to_string(volumeLevel_));
+        persistVolumeAt_ = kNever;
+    }
+    const std::string control = store_->get("ro.thimsy.audio.volume_control", "Master");
+    const VolumeMixer mixerWas = volumeMixerFor(volumeOutput_, audioCards_, control);
+    const VolumeMixer mixerNow = volumeMixerFor(out, audioCards_, control);
+    const int before = volumeLevel_;
+    const bool newKey = key != volumeKey_;
+    log(std::string("volume: output ") + volumeOutputName(volumeOutput_) + " -> " + volumeOutputName(out) +
+        (newKey ? ", level from " + key : std::string()));
+    volumeOutput_ = out;
+    volumeKey_ = key;
+    if (newKey) volumeLevel_ = volumeLevelFrom(store_->get(key), store_->get(kKeySharedVolume), volumeLevel_);
+    writeVolumeMirror();
+    const bool otherMixer = mixerWas.device != mixerNow.device || mixerWas.control != mixerNow.control;
+    if (apply && (otherMixer || volumeLevel_ != before)) applyVolume();
+}
+
+// The level on the mixer of the output that plays now (core/AudioRoute.h, volumeMixerFor): the
+// built-in card's control for the speaker, the headphones and HDMI (an HDMI card has no volume
+// control, and the TV's own volume applies there: DECISIONS.md W38-audio-3), bluez-alsa's for a
+// Bluetooth sink.
+void Session::applyVolume() {
+    SpawnSpec s;
+    const std::string control = store_->get("ro.thimsy.audio.volume_control", "Master");
+    s.argv = amixerArgv(tool("amixer"), volumeMixerFor(volumeOutput_, audioCards_, control), volumeLevel_);
+    s.logFile = P(std::string(kLogDir) + "/session-tools.log");
+    s.newSession = false;
+    spawnChild(s, Role::Tool);
 }
 
 // Nano's volume bar reads the index and range Android's PhoneWindowManager publishes at each volume
@@ -1256,7 +1308,7 @@ void Session::stepBrightnessKey(int dir) {
 void Session::flushPersist(Ms now, bool all) {
     if (all || now >= persistVolumeAt_) {
         if (persistVolumeAt_ != kNever) {
-            store_->set(kKeyAudioVolume, std::to_string(volumeLevel_));
+            store_->set(volumeKey_, std::to_string(volumeLevel_));
             writeVolumeMirror();
         }
         persistVolumeAt_ = kNever;
@@ -1633,6 +1685,8 @@ void Session::onPropChanged(const std::string& key) {
         if (parsePowerctl(store_->get(key), &r)) handleRequest(r, false);
     } else if (key == kKeyScrapeRun) {
         if (!store_->get(key).empty()) runSup(sup_.scrapeRequested(monoNow()));
+    } else if (key == kKeyAudioCard || key == kKeyAudioHeadphones) {
+        followVolumeOutput(true);   // AUDIO-BT: the level of the output that plays now, on its mixer
     }
     // The modules watching it (a value change only; core/Module.h). The request and done keys are
     // the session's own and are not offered.

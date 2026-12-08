@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "core/AudioRoute.h"   // androidBool, the one copy of Android's boolean rule
 #include "io/Evdev.h"
 #include "io/Sysfs.h"
 #include "thimsy/config.h"
@@ -77,17 +78,6 @@ bool parseFakeSwitches(std::string_view text, bool* headphone, bool* microphone)
         }
     });
     return named;
-}
-
-bool androidBool(std::string_view value, bool def) {
-    if (value.size() == 1) {
-        if (value[0] == '0' || value[0] == 'n') return false;
-        if (value[0] == '1' || value[0] == 'y') return true;
-        return def;
-    }
-    if (value == "no" || value == "false" || value == "off") return false;
-    if (value == "yes" || value == "true" || value == "on") return true;
-    return def;
 }
 
 bool jackNeeded(std::string_view eqEnable, std::string_view speakerOnly, std::string_view force,

@@ -1,0 +1,44 @@
+{
+  "comment": [
+    "AUDIO-BT's rows (CU-AUDIO-BT): they replace prefs.json's rows with the same match (prefs.d/README.md)."
+  ],
+  "rows": [
+    {
+      "match": "persist.gammaos.audio.multivolume",
+      "class": "D",
+      "type": "bool",
+      "default": "false",
+      "encoding": "true/false",
+      "owner": "thimsy-session",
+      "note": "Multi-Volume (Thimsy Toolbox; FEATURE-GAPS S-25e). Android's vendor audio reads it (a media volume per display). On Linux thimsy-session reads it at each volume key and each change of output: while on, the speaker, the headphones, HDMI and a Bluetooth sink each keep a level in persist.thimsy.audio.volume.<output> (core/AudioRoute.h). The row shows where Cap::MultiVolume (settings.d/multivolume.inc). Device state like the volumes, not a pref."
+    },
+    {
+      "match": "persist.thimsy.audio.volume.speaker",
+      "class": "D",
+      "owner": "thimsy-session",
+      "type": "int",
+      "note": "Linux: the level, 0-100, of the built-in speaker while Multi-Volume is on; thimsy-session keeps it from the volume keys and brings it back when that output plays again; unset starts from persist.thimsy.audio.volume (core/AudioRoute.h, CU-AUDIO-BT). Device state like Android's per-device stream volumes, not a pref."
+    },
+    {
+      "match": "persist.thimsy.audio.volume.headphones",
+      "class": "D",
+      "owner": "thimsy-session",
+      "type": "int",
+      "note": "Linux: the level, 0-100, of the headphone jack while Multi-Volume is on; thimsy-session keeps it from the volume keys and brings it back when that output plays again; unset starts from persist.thimsy.audio.volume (core/AudioRoute.h, CU-AUDIO-BT). Device state like Android's per-device stream volumes, not a pref."
+    },
+    {
+      "match": "persist.thimsy.audio.volume.hdmi",
+      "class": "D",
+      "owner": "thimsy-session",
+      "type": "int",
+      "note": "Linux: the level, 0-100, of HDMI (set on the built-in card's control: W38-audio-3) while Multi-Volume is on; thimsy-session keeps it from the volume keys and brings it back when that output plays again; unset starts from persist.thimsy.audio.volume (core/AudioRoute.h, CU-AUDIO-BT). Device state like Android's per-device stream volumes, not a pref."
+    },
+    {
+      "match": "persist.thimsy.audio.volume.a2dp",
+      "class": "D",
+      "owner": "thimsy-session",
+      "type": "int",
+      "note": "Linux: the level, 0-100, of a Bluetooth sink (set on bluez-alsa's control) while Multi-Volume is on; thimsy-session keeps it from the volume keys and brings it back when that output plays again; unset starts from persist.thimsy.audio.volume (core/AudioRoute.h, CU-AUDIO-BT). Device state like Android's per-device stream volumes, not a pref."
+    }
+  ]
+}

@@ -18,6 +18,11 @@ constexpr int kSettleTimer = 1;
 // A connector's change and a sound card's registration each come as a burst of uevents (the card,
 // its controls, its PCMs): the card is chosen again once the burst is over.
 constexpr Ms kSettleMs = 300;
+// AUDIO-BT: a forwarder that dies leaves sys.thimsy.audio.a2dp at "1" and changes nothing the module
+// watches. While that key says "1" the card is chosen again every 5 s, so a dead forwarder sends the
+// sound back to the wired card (and a restarted one takes it again). The timer runs only then.
+constexpr int kBtCheckTimer = 2;
+constexpr Ms kBtCheckMs = 5000;
 
 class AudioCardModule : public Module {
  public:
@@ -27,6 +32,7 @@ class AudioCardModule : public Module {
         d.watch(kKeyDisplayAudio)
             .watch(kKeyDisplayDocked)
             .watch(kKeyAudioRouteMode)
+            .watch(kKeyBtAudio)   // AUDIO-BT: thimsy-btaudio's "a sink is connected"
             .uevents("drm")
             .uevents("sound");
     }
@@ -52,6 +58,7 @@ class AudioCardModule : public Module {
 
     void onTimer(Context& ctx, int id) override {
         if (id == kSettleTimer) publish(ctx, "a drm or sound uevent");
+        if (id == kBtCheckTimer) publish(ctx, "the Bluetooth forwarder check");
     }
 
     // Nano's ALSA_CARD stays Session.cpp's (the same rule, read at the same moment); this adds the mode.
@@ -71,9 +78,17 @@ class AudioCardModule : public Module {
     // What the rule needs, read now (core/AudioRoute.h's readAudioFacts, as Session.cpp reads it).
     AudioFacts facts(Context& ctx) const { return readAudioFacts(ctx.store(), ctx.sysfs(), cards_); }
 
-    // Chooses the card and writes sys.thimsy.audio.card when it differs from the key's value.
+    // Chooses the card and writes sys.thimsy.audio.card when it differs from the key's value. Arms the
+    // forwarder check while a sink is said to be connected on a device with a Bluetooth card, and
+    // cancels it otherwise.
     AudioRoute publish(Context& ctx, const std::string& trigger) {
-        const AudioRoute r = chooseAudioRoute(cards_, facts(ctx));
+        const AudioFacts f = facts(ctx);
+        const AudioRoute r = chooseAudioRoute(cards_, f);
+        if (f.btSink && !cards_.bt.empty()) {
+            ctx.setTimerIn(kBtCheckTimer, kBtCheckMs);
+        } else {
+            ctx.cancelTimer(kBtCheckTimer);
+        }
         if (ctx.store().get(kKeyAudioCard) != r.card) {
             if (ctx.store().set(kKeyAudioCard, r.card)) {
                 ctx.log("card " + r.card + " (" + r.why + "), after " + trigger);

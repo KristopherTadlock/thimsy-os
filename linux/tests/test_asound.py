@@ -255,5 +255,47 @@ class TestRouteConf(unittest.TestCase):
         self.assertIn("ASAN_FLAGS := -O0 -g -fPIC -DPIC ", make)
 
 
+class TestBluetoothOutput(unittest.TestCase):
+    """AUDIO-BT (DECISIONS.md CU-AUDIO-BT): 25-bluealsa.conf's two ends of the Bluetooth output, the
+    loopback card D35bluetooth loads, and the names thimsy-btaudio and the session use."""
+
+    BT = CONF_D / "25-bluealsa.conf"
+
+    def setUp(self) -> None:
+        self.pcm = parse(tokens(self.BT.read_text(encoding="utf-8")))[0]["pcm"]
+
+    def test_the_capture_side_and_the_sink(self) -> None:
+        cap = self.pcm["thimsy_bt_capture"]
+        self.assertEqual((cap["type"], cap["card"], cap["device"], cap["subdevice"]), ("hw", "ThimsyBt", "1", "0"))
+        sink = self.pcm["thimsy_bt"]
+        self.assertEqual(sink["type"], "empty")
+        self.assertEqual(sink["slave"]["pcm"], "bluealsa:DEV=00:00:00:00:00:00,PROFILE=a2dp")
+
+    def test_default_is_left_alone(self) -> None:
+        # The streams reach the loopback card through the session's card choice, not a new default.
+        self.assertEqual(sorted(self.pcm), ["thimsy_bt", "thimsy_bt_capture"])
+        merged = merged_conf_d()
+        self.assertEqual(self.refer(merged["pcm"]["!default"]), ["pcm.thimsy_pre:CARD=", "$CARD"])
+
+    def refer(self, node: Dict[str, Any]) -> List[str]:
+        return node["slave"]["pcm"]["name"]["strings"]
+
+    def test_the_names_agree(self) -> None:
+        core = (LINUX / "src/libthimsy-audioroute/src/btaudio_core.h").read_text(encoding="utf-8")
+        self.assertIn('#define TB_DEFAULT_CAPTURE "thimsy_bt_capture"', core)
+        self.assertIn('#define TB_DEFAULT_SINK "thimsy_bt"', core)
+        self.assertIn('#define TB_DEFAULT_KEY "sys.thimsy.audio.a2dp"', core)
+        route_h = (SESSION / "core/AudioRoute.h").read_text(encoding="utf-8")
+        self.assertIn('kKeyBtAudio[] = "sys.thimsy.audio.a2dp"', route_h)
+        self.assertIn("kDefaultBtCard = 7", route_h)
+        self.assertIn('kBtCardId[] = "ThimsyBt"', route_h)
+        self.assertIn('kBtAudioPidFile[] = "/run/thimsy-btaudio.pid"', route_h)
+        d35 = (ETC / "init.d/deferred/D35bluetooth").read_text(encoding="utf-8")
+        self.assertIn('snd-aloop "index=$BT_CARD" id=ThimsyBt pcm_substreams=1', d35)
+        self.assertIn("BT_CARD=7", d35)
+        self.assertIn("BTAUDIO_PID=$R/run/thimsy-btaudio.pid", d35)
+        self.assertIn("BTAUDIO_KEY=$R/run/thimsy/props/sys.thimsy.audio.a2dp", d35)
+
+
 if __name__ == "__main__":
     unittest.main()

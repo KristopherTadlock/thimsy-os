@@ -25,3 +25,14 @@ BR2_PACKAGE_BLUEZ5_UTILS_PLUGINS_HOG=y
 # libdbus, so it is in tools/bt_pack.py's PACKAGES and REQUIRED and moves
 # into the pack with BlueZ.
 BR2_PACKAGE_THIMSY_BTAGENT=y
+# Bluetooth audio (AUDIO-BT; linux/docs/bluetooth.md "Bluetooth audio";
+# DECISIONS.md CU-AUDIO-BT): bluez-alsa, an A2DP source (headphones and
+# speakers). It selects BlueZ's audio plugin (A2DP and AVRCP in bluetoothd).
+# Codecs (OA-83, OQ-A2DP): SBC (always), aptX through libopenaptx
+# (LGPL-2.1+; it adds aptX HD too, CU-AUDIO-BT-1), and LDAC through ldacbt (Apache-2.0; package/ldacbt, which
+# adds --enable-ldac to bluez-alsa's configure); no fdk-aac (AAC, non-free).
+# bluez-alsa (MIT) links D-Bus, so it and its codec libraries are in
+# tools/bt_pack.py's PACKAGES and move into the pack.
+BR2_PACKAGE_BLUEZ_ALSA=y
+BR2_PACKAGE_LIBOPENAPTX=y
+BR2_PACKAGE_LDACBT=y

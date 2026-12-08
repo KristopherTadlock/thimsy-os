@@ -3,10 +3,11 @@
 #
 # libthimsy-audioroute's host build (cc and make only; CMakeLists.txt is for the image build).
 #
-#   make            libasound_module_pcm_thimsy_route.so (needs alsa-lib's headers: pkg-config alsa)
-#   make check      the core tests (no alsa-lib needed), and, when alsa-lib's headers are there, the
-#                   plugin against alsa-lib's null PCM (tests/ioplug_test.c), all with
-#                   AddressSanitizer and UBSan
+#   make            libasound_module_pcm_thimsy_route.so and thimsy-btaudio (AUDIO-BT, the
+#                   Bluetooth output's forwarder) (need alsa-lib's headers: pkg-config alsa)
+#   make check      the core tests (no alsa-lib needed: tests/core_test.c, tests/btaudio_test.c),
+#                   and, when alsa-lib's headers are there, the plugin against alsa-lib's null PCM
+#                   (tests/ioplug_test.c), all with AddressSanitizer and UBSan
 #   make clean
 #
 # Builds out of tree (O, default ~/.cache/thimsy/libthimsy-audioroute), behind the same memory guard
@@ -35,6 +36,7 @@ HAVE_ALSA := $(shell $(PKG_CONFIG) --exists alsa 2>/dev/null && echo yes)
 ALSA_CFLAGS = $(shell $(PKG_CONFIG) --cflags alsa)
 ALSA_LIBS = $(shell $(PKG_CONFIG) --libs alsa)
 PLUGIN := libasound_module_pcm_thimsy_route.so
+BTAUDIO := thimsy-btaudio
 
 RUN = sh -c 'echo 1000 > /proc/self/oom_score_adj 2>/dev/null; exec "$$@"' run
 CC_RUN = $(RUN) prlimit --as=$(LIMIT_AS) -- nice -n 19
@@ -45,7 +47,7 @@ TEST_ENV = ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_
 .SUFFIXES:
 .SECONDARY:
 
-all: guard $(O)/rel/$(PLUGIN)
+all: guard $(O)/rel/$(PLUGIN) $(O)/rel/$(BTAUDIO)
 
 guard:
 	@avail=$$(awk '/^MemAvailable:/ {print $$2}' /proc/meminfo 2>/dev/null); \
@@ -69,6 +71,14 @@ $(O)/rel/$(PLUGIN): $(O)/rel/route_core.o $(O)/rel/pcm_thimsy_route.o | guard
 $(O)/asan/$(PLUGIN): $(O)/asan/route_core.o $(O)/asan/pcm_thimsy_route.o | guard
 	$(CC_RUN) $(CC) -shared $(ASAN_FLAGS) -Wl,-soname,$(PLUGIN) $^ $(ALSA_LIBS) -o $@
 
+# thimsy-btaudio (AUDIO-BT): a program, linked with alsa-lib.
+$(O)/rel/$(BTAUDIO): $(O)/rel/btaudio_core.o $(O)/rel/thimsy_btaudio.o | guard
+	$(CC_RUN) $(CC) $^ $(ALSA_LIBS) -o $@
+
+$(O)/test/btaudio_test: $(SRC)/tests/btaudio_test.c $(O)/asan/btaudio_core.o | guard
+	@mkdir -p $(@D)
+	$(CC_RUN) $(CC) $(STD) $(WARN) $(ASAN_FLAGS) $(INC) $^ -o $@
+
 $(O)/test/core_test: $(SRC)/tests/core_test.c $(O)/asan/route_core.o | guard
 	@mkdir -p $(@D)
 	$(CC_RUN) $(CC) $(STD) $(WARN) $(ASAN_FLAGS) $(INC) $^ -o $@
@@ -78,12 +88,14 @@ $(O)/test/ioplug_test: $(SRC)/tests/ioplug_test.c | guard
 	$(CC_RUN) $(CC) $(STD) $(WARN) $(ASAN_FLAGS) $(ALSA_CFLAGS) $< $(ALSA_LIBS) -o $@
 
 ifeq ($(HAVE_ALSA),yes)
-check: guard $(O)/test/core_test $(O)/test/ioplug_test $(O)/asan/$(PLUGIN)
+check: guard $(O)/test/core_test $(O)/test/btaudio_test $(O)/test/ioplug_test $(O)/asan/$(PLUGIN) $(O)/rel/$(BTAUDIO)
 	$(TEST_ENV) $(TEST_RUN) $(O)/test/core_test
+	$(TEST_ENV) $(TEST_RUN) $(O)/test/btaudio_test
 	$(TEST_ENV) THIMSY_ROUTE_PLUGIN=$(O)/asan/$(PLUGIN) $(TEST_RUN) $(O)/test/ioplug_test
 else
-check: guard $(O)/test/core_test
+check: guard $(O)/test/core_test $(O)/test/btaudio_test
 	$(TEST_ENV) $(TEST_RUN) $(O)/test/core_test
+	$(TEST_ENV) $(TEST_RUN) $(O)/test/btaudio_test
 	@echo "libthimsy-audioroute: no alsa-lib headers (pkg-config alsa): the ioplug test is skipped" >&2
 endif
 

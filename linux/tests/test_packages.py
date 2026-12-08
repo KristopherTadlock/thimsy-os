@@ -911,6 +911,18 @@ BT_TREE = {
                      "usr/lib/libbluetooth.so.3": None, "etc/dbus-1/system.d/bluetooth.conf": "conf",
                      "etc/bluetooth/main.conf": "conf", "etc/init.d/S40bluetoothd": "sh"},
     "thimsy-btagent": {"usr/bin/thimsy-btagent": None},
+    # Bluetooth audio (AUDIO-BT): bluez-alsa with its alsa-lib plugins and ALSA and D-Bus files, its
+    # codec libraries, and libthimsy-audioroute, whose thimsy-btaudio goes into the pack (EXTRA)
+    # while its routing plugin stays in the root.
+    "bluez-alsa": {"usr/bin/bluealsa": None, "usr/bin/bluealsa-aplay": None, "usr/bin/bluealsa-cli": None,
+                   "usr/lib/alsa-lib/libasound_module_pcm_bluealsa.so": None,
+                   "usr/lib/alsa-lib/libasound_module_ctl_bluealsa.so": None,
+                   "etc/alsa/conf.d/20-bluealsa.conf": "conf", "etc/dbus-1/system.d/bluealsa.conf": "conf"},
+    "sbc": {"usr/lib/libsbc.so.1": None},
+    "libopenaptx": {"usr/lib/libopenaptx.so.0": None},
+    "ldacbt": {"usr/lib/libldacBT_enc.so.2": None, "usr/lib/libldacBT_abr.so.2": None},
+    "libthimsy-audioroute": {"usr/lib/alsa-lib/libasound_module_pcm_thimsy_route.so": None,
+                             "usr/bin/thimsy-btaudio": None},
     "libglib2": {"usr/lib/libglib-2.0.so.0": None},
     "thimsy-nano": {"usr/bin/thimsy-nano": None},
 }
@@ -918,6 +930,12 @@ NEEDS = {"usr/bin/dbus-daemon": ["libdbus-1.so.3", "libc.so.6"],
          "usr/libexec/bluetooth/bluetoothd": ["libdbus-1.so.3", "libglib-2.0.so.0"],
          "usr/bin/bluetoothctl": ["libglib-2.0.so.0", "libreadline.so.8"],
          "usr/bin/thimsy-btagent": ["libdbus-1.so.3", "libstdc++.so.6", "libc.so.6"],
+         "usr/bin/bluealsa": ["libdbus-1.so.3", "libglib-2.0.so.0", "libsbc.so.1", "libopenaptx.so.0",
+                              "libldacBT_enc.so.2", "libldacBT_abr.so.2", "libc.so.6"],
+         "usr/lib/alsa-lib/libasound_module_pcm_bluealsa.so": ["libdbus-1.so.3", "libasound.so.2"],
+         "usr/lib/alsa-lib/libasound_module_ctl_bluealsa.so": ["libdbus-1.so.3", "libasound.so.2"],
+         "usr/lib/alsa-lib/libasound_module_pcm_thimsy_route.so": ["libasound.so.2", "libc.so.6"],
+         "usr/bin/thimsy-btaudio": ["libasound.so.2", "libc.so.6"],
          "usr/bin/thimsy-nano": ["libdrm.so.2", "libc.so.6"],
          "usr/libexec/dbus-daemon-launch-helper": ["libdbus-1.so.3", "libexpat.so.1"]}
 # Listed but not packed: the helper Buildroot's permissions table names stays in the root (makedevs
@@ -930,7 +948,13 @@ def bt_packed(pkg):
     return [r for r in BT_TREE[pkg] if r not in BT_KEPT and r not in BT_BOOT]
 
 
-OTHER = ("etc/init.d/deferred/D35bluetooth", "etc/init.d/deferred/D30net", "var/lib/bluetooth")
+OTHER = ("etc/init.d/deferred/D35bluetooth", "etc/init.d/deferred/D30net", "var/lib/bluetooth",
+         "etc/alsa/conf.d/25-bluealsa.conf", "etc/alsa/conf.d/10-thimsy-default.conf",
+         "usr/share/thimsy/features/bluetooth-audio", "usr/share/thimsy/features/swap")
+# EXTRA's files in the fixture: the overlay's and the link (OTHER), thimsy-btaudio (BT_TREE).
+BT_EXTRA = ["etc/init.d/deferred/D35bluetooth", "var/lib/bluetooth", "etc/alsa/conf.d/25-bluealsa.conf",
+            "usr/bin/thimsy-btaudio", "usr/share/thimsy/features/bluetooth-audio"]
+BT_PACKAGES = ["dbus", "bluez5_utils", "thimsy-btagent", "bluez-alsa", "sbc", "libopenaptx", "ldacbt"]
 
 
 class BtPack(unittest.TestCase):
@@ -973,9 +997,8 @@ class BtPack(unittest.TestCase):
         self.assertEqual(code, 0, err)
         tree = self.work / "bluetooth"
         m = json.loads((tree / "usr/share/thimsy/bluetooth.json").read_text(encoding="utf-8"))
-        self.assertEqual(m["packages"], ["dbus", "bluez5_utils", "thimsy-btagent"])
-        moved = sorted(bt_packed("dbus") + bt_packed("bluez5_utils") + bt_packed("thimsy-btagent")
-                       + ["etc/init.d/deferred/D35bluetooth", "var/lib/bluetooth"])
+        self.assertEqual(m["packages"], BT_PACKAGES)
+        moved = sorted(sum((bt_packed(p) for p in BT_PACKAGES), []) + BT_EXTRA)
         self.assertEqual(m["files"], moved)
         for rel in moved:
             self.assertTrue((tree / rel).is_file(), rel)
@@ -985,7 +1008,9 @@ class BtPack(unittest.TestCase):
             self.assertFalse((self.target / d).exists(), d)
         for d in ("usr/libexec", "usr/share", "var/lib", "etc/init.d/deferred"):
             self.assertTrue((self.target / d).is_dir(), d)
-        for rel in ("usr/lib/libglib-2.0.so.0", "usr/bin/thimsy-nano", "etc/init.d/deferred/D30net"):
+        for rel in ("usr/lib/libglib-2.0.so.0", "usr/bin/thimsy-nano", "etc/init.d/deferred/D30net",
+                    "usr/lib/alsa-lib/libasound_module_pcm_thimsy_route.so",
+                    "etc/alsa/conf.d/10-thimsy-default.conf", "usr/share/thimsy/features/swap"):
             self.assertTrue((self.target / rel).is_file(), rel)
         self.assertEqual(m["left_in_root"], list(BT_KEPT))
         self.assertEqual(m["boot_scripts_dropped"], list(BT_BOOT))
@@ -1071,6 +1096,55 @@ class BtPack(unittest.TestCase):
         frag = (LINUX / "configs/fragments/bluetooth.fragment").read_text(encoding="utf-8")
         self.assertIn("BR2_PACKAGE_THIMSY_BTAGENT=y", frag)
 
+    def test_bluetooth_audio_goes_into_the_pack(self):
+        """AUDIO-BT: bluez-alsa links libdbus (rule 3), its codec libraries serve only it, and the
+        Bluetooth output's own files (25-bluealsa.conf, thimsy-btaudio, Cap::BluetoothAudio's
+        marker) belong to devices with Bluetooth only. D35bluetooth starts bluealsa: the pack must
+        hold it."""
+        for pkg in ("bluez-alsa", "sbc", "libopenaptx", "ldacbt"):
+            self.assertIn(pkg, bt_pack.PACKAGES)
+        self.assertIn("bluealsa", bt_pack.REQUIRED)
+        for rel in ("etc/alsa/conf.d/25-bluealsa.conf", "usr/bin/thimsy-btaudio",
+                    "usr/share/thimsy/features/bluetooth-audio"):
+            self.assertIn(rel, bt_pack.EXTRA)
+        code, _, err = self.run_pack()
+        self.assertEqual(code, 0, err)
+        tree = self.work / "bluetooth"
+        for rel in ("usr/bin/bluealsa", "usr/lib/alsa-lib/libasound_module_pcm_bluealsa.so",
+                    "usr/lib/alsa-lib/libasound_module_ctl_bluealsa.so", "etc/alsa/conf.d/20-bluealsa.conf",
+                    "usr/lib/libsbc.so.1", "usr/lib/libopenaptx.so.0", "usr/lib/libldacBT_enc.so.2",
+                    "usr/bin/thimsy-btaudio",
+                    "etc/alsa/conf.d/25-bluealsa.conf", "usr/share/thimsy/features/bluetooth-audio"):
+            self.assertTrue((tree / rel).is_file(), rel)
+            self.assertFalse(os.path.lexists(str(self.target / rel)), rel)
+        # The routing PCM serves every device: it stays.
+        self.assertTrue((self.target / "usr/lib/alsa-lib/libasound_module_pcm_thimsy_route.so").is_file())
+        self.assertFalse((tree / "usr/lib/alsa-lib/libasound_module_pcm_thimsy_route.so").exists())
+        # A tier whose list lacks bluez-alsa: the pack is refused.
+        self.setUp()
+        kept = [line for line in self.list.read_text(encoding="utf-8").splitlines()
+                if not line.startswith("bluez-alsa,")]
+        self.list.write_text("\n".join(kept) + "\n", encoding="utf-8")
+        code, _, err = self.run_pack()
+        self.assertEqual(code, 1)
+        self.assertIn("would lack bluealsa", err)
+        # The fragment that adds BlueZ selects bluez-alsa and the codecs OA-83 chose (OQ-A2DP): SBC
+        # (bluez-alsa's own), aptX, LDAC; no fdk-aac. libopenaptx adds aptX HD (CU-AUDIO-BT-1).
+        frag = (LINUX / "configs/fragments/bluetooth.fragment").read_text(encoding="utf-8")
+        for sym in ("BR2_PACKAGE_BLUEZ_ALSA=y", "BR2_PACKAGE_LIBOPENAPTX=y", "BR2_PACKAGE_LDACBT=y"):
+            self.assertIn(sym, frag)
+        self.assertNotIn("FDK_AAC", frag)
+
+    def test_ldac_builds_into_bluez_alsa(self):
+        """ldacbt's recipe gives Buildroot's bluez-alsa --enable-ldac, ldacbt in the per-package
+        directories its configure step gets, and the build order (CU-AUDIO-BT)."""
+        mk = (LINUX / "package/ldacbt/ldacbt.mk").read_text(encoding="utf-8")
+        self.assertIn("ifeq ($(BR2_PACKAGE_BLUEZ_ALSA),y)", mk)
+        self.assertIn("BLUEZ_ALSA_DEPENDENCIES += ldacbt", mk)
+        self.assertIn("BLUEZ_ALSA_CONF_OPTS += --enable-ldac", mk)
+        self.assertIn("$(BLUEZ_ALSA_TARGET_CONFIGURE): | ldacbt", mk)
+        self.assertIn("LDACBT_INSTALL_STAGING = YES", mk)
+
     def test_a_program_left_needing_a_moved_library_fails(self):
         p = self.target / "usr/bin/retroarch"
         p.write_bytes(elf64(["libdbus-1.so.3", "libc.so.6"]))
@@ -1090,6 +1164,8 @@ class BtPack(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertFalse((self.target / "etc/init.d/deferred/D35bluetooth").exists())
         self.assertFalse(os.path.lexists(str(self.target / "var/lib/bluetooth")))
+        for rel in BT_EXTRA:   # AUDIO-BT's too: a tier without Bluetooth has no Bluetooth audio
+            self.assertFalse(os.path.lexists(str(self.target / rel)), rel)
         self.assertTrue((self.target / "etc/init.d/deferred/D30net").is_file())
         self.assertFalse((out / "bluetooth.erofs").exists())
 

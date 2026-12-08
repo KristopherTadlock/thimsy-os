@@ -60,6 +60,9 @@ INFRAS = {
 # Variables a recipe may set that are not its own: hooks lists and the cores'
 # shared list (package/libretro/libretro.mk).
 SHARED_VARS = {"TARGET_FINALIZE_HOOKS", "ROOTFS_PRE_CMD_HOOKS", "LIBRETRO_CORE_NAMES"}
+# A Buildroot package's variables one recipe of this tree may append to, by package: ldacbt builds
+# Buildroot's bluez-alsa with LDAC, which its recipe has no option for (AUDIO-BT, CU-AUDIO-BT).
+OTHER_PACKAGE_VARS = {"ldacbt": {"BLUEZ_ALSA_DEPENDENCIES", "BLUEZ_ALSA_CONF_OPTS"}}
 HASH_LENGTHS = {"md5": 32, "sha1": 40, "sha224": 56, "sha256": 64, "sha384": 96, "sha512": 128}
 # Packages built from the repository's own folders (E.1): package -> folder.
 REPO_TARBALLS = {"libthimsy": "libthimsy", "thimsy-nano": "nano"}
@@ -247,8 +250,9 @@ def lint(linux: Path = LINUX, repo: Optional[Path] = REPO, rep: Optional[Report]
             continue
         recipe = Recipe(mk)
         check_header(rep, rel_mk, recipe, name)
+        allowed = SHARED_VARS | OTHER_PACKAGE_VARS.get(name, set())
         for n, var in recipe.assigned:
-            if var not in SHARED_VARS and not var.startswith(prefix + "_"):
+            if var not in allowed and not var.startswith(prefix + "_"):
                 rep.error("%s:%d: %s is not %s_..." % (rel_mk, n, var, prefix))
         for define in recipe.defines:
             if define not in SHARED_VARS and not define.startswith(prefix + "_"):
