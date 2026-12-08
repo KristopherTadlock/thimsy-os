@@ -865,5 +865,57 @@ class ModuleRegistry(SessionCase):
         self.assertIsNone(self.proc.poll())
 
 
+class JackSense(SessionCase):
+    """EQ's Jack module (modules/Jack.h, DECISIONS.md CU-EQ-3): sys.thimsy.audio.headphones follows
+    the headphone jack. An extcon jack (Android's source) is read at each extcon uevent; an input
+    switch (an ASoC jack: no uevent on a plug) is polled only while Enable EQ with Speaker Only
+    needs it."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.write("/sys/class/extcon/extcon0/state", "HEADPHONE=0\nMICROPHONE=0\n")
+        r.write("/sys/class/extcon/extcon1/state", "USB=1\nUSB-HOST=0\n")   # not a jack
+        # The switch node: SW_HEADPHONE_INSERT (bit 2) only, so the key reader leaves it alone; on
+        # fake hardware its state is a plain file of switch lines.
+        r.write("/sys/class/input/event6/device/name", "rk817_ext Headphones\n")
+        r.write("/sys/class/input/event6/device/capabilities/sw", "4\n")
+        r.write("/dev/input/event6", "SW_HEADPHONE_INSERT 0\n")
+
+    def extcon_uevent(self) -> None:
+        msg = "change@/devices/fake/extcon/extcon0\nACTION=change\nSUBSYSTEM=extcon\nNAME=jack\n\n"
+        fd = os.open(self.r.p("/run/fake-hw/uevent"), os.O_WRONLY | os.O_NONBLOCK)
+        os.write(fd, msg.encode())
+        os.close(fd)
+
+    def set_persist(self, key: str, value: str) -> None:
+        AudioOutput.set_persist(self, key, value)
+
+    def headphones_become(self, value: str, what: str) -> None:
+        wait_for(lambda: self.prop("sys.thimsy.audio.headphones") == value, what=what)
+
+    def test_the_key_follows_the_jack(self):
+        self.headphones_become("0", "the key at start")
+        log = self.log()
+        self.assertIn("Jack: headphone jack from extcon extcon0 input event6 (switch, polled while needed)", log)
+        self.assertNotIn("extcon1", log)
+        # A plug in the extcon jack: heard through its uevent.
+        self.r.write("/sys/class/extcon/extcon0/state", "HEADPHONE=1\nMICROPHONE=0\n")
+        self.extcon_uevent()
+        self.headphones_become("1", "headphones in by the extcon")
+        self.assertIn("Jack: headphones in (extcon extcon0), after an extcon uevent", self.log())
+        self.r.write("/sys/class/extcon/extcon0/state", "HEADPHONE=0\nMICROPHONE=0\n")
+        self.extcon_uevent()
+        self.headphones_become("0", "headphones out by the extcon")
+        # The switch: read once Enable EQ needs it (Speaker Only is on by default), then polled.
+        self.r.write("/dev/input/event6", "SW_HEADPHONE_INSERT 1\n")
+        self.set_persist("persist.sys.gammaeq.enable", "1")
+        self.headphones_become("1", "headphones in by the switch")
+        self.assertIn("Jack: headphones in (input event6), after a reader needs it", self.log())
+        self.r.write("/dev/input/event6", "SW_HEADPHONE_INSERT 0\n")
+        self.headphones_become("0", "headphones out by the poll")
+        self.assertIn("Jack: headphones out, after the poll", self.log())
+        self.assertIsNone(self.proc.poll())
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
