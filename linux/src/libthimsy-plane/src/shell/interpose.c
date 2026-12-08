@@ -317,7 +317,10 @@ TP_EXPORT int drmModeSetCrtc(int fd, uint32_t crtc_id, uint32_t buffer_id, uint3
 /* What a property id is, found once per id from its name (tp_g.lock held). Every id is cached,
  * the ones the hook does not care about as PROP_OTHER, so a game that sets many properties does
  * no drmModeGetProperty ioctl per call; once the table is full the oldest entry is replaced. */
-enum { PROP_UNKNOWN = 0, PROP_FB_ID, PROP_ROTATION, PROP_OTHER };
+enum { PROP_UNKNOWN = 0, PROP_FB_ID, PROP_ROTATION, PROP_OTHER, PROP_RECT0 /* + 0..7: SRC_X ... CRTC_H */ };
+
+/* The primary plane's rectangle (SHADE-CHAIN, slang-global-shaders.md 7.2), in shade_pass.c's order. */
+static const char* const kRectProps[8] = {"SRC_X", "SRC_Y", "SRC_W", "SRC_H", "CRTC_X", "CRTC_Y", "CRTC_W", "CRTC_H"};
 
 #define TP_PROP_CACHE 256
 
@@ -343,6 +346,11 @@ static int prop_kind(int fd, uint32_t prop_id) {
     if (p != NULL) {
         if (strcmp(p->name, "FB_ID") == 0) kind = PROP_FB_ID;
         else if (strcmp(p->name, "rotation") == 0) kind = PROP_ROTATION;
+        else {
+            int k;
+            for (k = 0; k < 8; k++)
+                if (strcmp(p->name, kRectProps[k]) == 0) kind = PROP_RECT0 + k;
+        }
         drmModeFreeProperty(p);
     } /* an id the kernel does not know is nothing the hook acts on: PROP_OTHER, cached too */
     if (free_slot < 0) free_slot = (int)(s_prop_next++ % TP_PROP_CACHE);
@@ -397,7 +405,7 @@ TP_EXPORT int drmModeAtomicAddProperty(drmModeAtomicReqPtr req, uint32_t object_
     pthread_mutex_lock(&tp_g.lock);
     {
         const int kind = prop_kind(tp_g.drm_fd, property_id);
-        if (kind == PROP_FB_ID || kind == PROP_ROTATION) {
+        if (kind == PROP_FB_ID || kind == PROP_ROTATION || kind >= PROP_RECT0) {
             int i, slot = -1;
             for (i = 0; i < TP_REQ_MAX; i++) {
                 tp_req_prop* e = &tp_g.req_props[i];
@@ -448,13 +456,17 @@ TP_EXPORT int drmModeAtomicCommit(int fd, drmModeAtomicReqPtr req, uint32_t flag
     tp_g.drm_fd = fd;
     for (i = 0; i < TP_REQ_MAX; i++) {
         const tp_req_prop* e = &tp_g.req_props[i];
+        int kind;
         if (e->req != req || !plane_is_primary(fd, e->object_id)) continue;
-        if (prop_kind(fd, e->property_id) == PROP_FB_ID && e->value != 0) {
+        kind = prop_kind(fd, e->property_id);
+        if (kind == PROP_FB_ID && e->value != 0) {
             plane = e->object_id;
             fb_prop = e->property_id;
             game_fb = (uint32_t)e->value;
-        } else if (prop_kind(fd, e->property_id) == PROP_ROTATION) {
+        } else if (kind == PROP_ROTATION) {
             tp_g.plane_rotation = tp_plane_rotation_cw(e->value);
+        } else if (kind >= PROP_RECT0) {
+            tp_shade_note_rect_locked(e->object_id, kind - PROP_RECT0, e->property_id, e->value);
         }
     }
     if (game_fb != 0) {
@@ -486,7 +498,10 @@ TP_EXPORT int drmModeAtomicCommit(int fd, drmModeAtomicReqPtr req, uint32_t flag
         drmModeAtomicReqPtr dup = drmModeAtomicDuplicate(req);
         r = -ENOMEM;
         if (dup) {
-            if (tp_real.drmModeAtomicAddProperty(dup, plane, fb_prop, out_fb) >= 0)
+            /* A custom preset on a plane that takes a rectangle (7.2): the scanout buffer's own SRC
+             * and CRTC go in the same commit. */
+            if (tp_real.drmModeAtomicAddProperty(dup, plane, fb_prop, out_fb) >= 0 &&
+                (!tp_g.rect_rewrite || tp_shade_rect_add_locked(dup, plane, 0)))
                 r = tp_real.drmModeAtomicCommit(fd, dup, flags, user_data);
             tp_real.drmModeAtomicFree(dup);
         }
@@ -495,6 +510,16 @@ TP_EXPORT int drmModeAtomicCommit(int fd, drmModeAtomicReqPtr req, uint32_t flag
             if (r == 0) tp_shade_demote(&tp_g.shade, TP_PATH_S2, "the shaded atomic commit was refused");
             out_fb = 0;
         }
+    } else if (game_fb != 0 && tp_g.rect_on_plane) {
+        /* The plane still holds the shaded buffer's rectangle: the game's own goes back with its
+         * frame (the kernel keeps a plane's values, so a game that sets only FB_ID would not). */
+        drmModeAtomicReqPtr dup = drmModeAtomicDuplicate(req);
+        r = -ENOMEM;
+        if (dup) {
+            if (tp_shade_rect_add_locked(dup, plane, 1)) r = tp_real.drmModeAtomicCommit(fd, dup, flags, user_data);
+            tp_real.drmModeAtomicFree(dup);
+        }
+        if (r != 0) r = tp_real.drmModeAtomicCommit(fd, req, flags, user_data);
     } else {
         r = tp_real.drmModeAtomicCommit(fd, req, flags, user_data);
     }
@@ -503,6 +528,7 @@ TP_EXPORT int drmModeAtomicCommit(int fd, drmModeAtomicReqPtr req, uint32_t flag
         if (game_fb != 0) {
             tp_shade_note_flip(&tp_g.shade, tp_now_ns(), out_fb != 0);
             tp_g.last_shown_fb = out_fb ? out_fb : game_fb;
+            tp_g.rect_on_plane = out_fb != 0 && tp_g.rect_rewrite;
         }
     }
     if (tp_menu_live()) {

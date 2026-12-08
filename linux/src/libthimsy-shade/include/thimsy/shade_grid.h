@@ -54,9 +54,11 @@ typedef enum {
 /* Detection only when needed (7.3.2): a custom preset whose effective target is surface, or 4:3 and
  * 8:7 Cropped with Sharpen Pixels on and not skipped for the app. With Sharpen Pixels off the crops
  * are TS_GRID_PLAIN: no detection, and Pass C scales the picture with plain bilinear at
- * gammaCropScale's size, as Android's off (OA-78). A composition preset never detects. Apply To's
- * Preset's Choice reads as surface: OA-74's default when a preset declares nothing, and Linux's
- * bundles do not carry a preset's own target yet (SL1, `<target>:<key>` in sys.thimsy.shader.bundle). */
+ * gammaCropScale's size, as Android's off (OA-78). A composition preset never detects. The effective
+ * target is ts_target_effective's (OA-74's order through the shared gs_target_resolve): Apply To,
+ * then the bundle's own target (its target and target-from lines, once the hook has read them; the
+ * target published in sys.thimsy.shader.bundle's `<target>:<key>` until then), then surface
+ * (SHADE-CHAIN; this replaces W37-shade-1's "Preset's Choice reads as surface"). */
 ts_grid_mode ts_grid_mode_of(const ts_settings* s);
 
 /* 1 when the shader's rotation turns the buffer a quarter: its texel x runs along the game's rows'

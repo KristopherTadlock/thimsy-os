@@ -56,12 +56,24 @@ static int join_path(char* out, size_t cap, const char* dir, const char* name) {
     return n > 0 && (size_t)n < cap;
 }
 
-ts_bundle* ts_bundle_load(const char* dir, char* err, size_t err_len) {
+/* Reads pass i's source for one slot from file into b. 1 when read. */
+static int load_source(ts_bundle* b, const char* dir, int pass, int slot, const char* file) {
+    char path[1024];
+    if (!join_path(path, sizeof(path), dir, file)) return 0;
+    b->sources[pass * TS_SOURCE_SLOTS + slot] = ts_read_file(path, SOURCE_MAX, NULL);
+    return b->sources[pass * TS_SOURCE_SLOTS + slot] != NULL;
+}
+
+ts_bundle* ts_bundle_load_ex(const char* dir, gs_status* status, char* err, size_t err_len) {
     ts_bundle* b;
     char path[1024];
     char* text;
     size_t len = 0;
     int i;
+    gs_status local;
+    const sb_manifest* m;
+    if (status == NULL) status = &local;
+    *status = GS_STATUS_PARSE_FAIL;
     if (err && err_len) err[0] = '\0';
     b = (ts_bundle*)calloc(1, sizeof(*b));
     if (b == NULL) {
@@ -79,38 +91,63 @@ ts_bundle* ts_bundle_load(const char* dir, char* err, size_t err_len) {
         free(b);
         return NULL;
     }
-    if (!ts_manifest_parse(text, len, &b->manifest, err, err_len)) {
+    if (!ts_manifest_parse_ex(text, len, &b->manifest, status, err, err_len)) {
         free(text);
         free(b);
         return NULL;
     }
     free(text);
-    for (i = 0; i < b->manifest.pass_count; i++) {
-        if (!join_path(path, sizeof(path), dir, b->manifest.passes[i].file) ||
-            (b->sources[i] = ts_read_file(path, SOURCE_MAX, NULL)) == NULL) {
-            if (err) snprintf(err, err_len, "cannot read pass %d's %s", i, b->manifest.passes[i].file);
-            ts_bundle_free(b);
-            return NULL;
+    m = &b->manifest.sb;
+    for (i = 0; i < m->pass_count; i++) {
+        const sb_pass* p = &m->passes[i];
+        if (m->format < 2) {
+            if (!load_source(b, dir, i, 0, p->file)) {
+                if (err) snprintf(err, err_len, "cannot read pass %d's %s", i, p->file);
+                ts_bundle_free(b);
+                *status = GS_STATUS_PARSE_FAIL;
+                return NULL;
+            }
+            continue;
+        }
+        {
+            /* Format 2: <stem>.es100.glsl, .es300.glsl, .es310.glsl, as the pass line lists them. */
+            static const unsigned kBits[TS_SOURCE_SLOTS] = {SB_VARIANT_ES100, SB_VARIANT_ES300, SB_VARIANT_ES310};
+            int slot;
+            for (slot = 0; slot < TS_SOURCE_SLOTS; slot++) {
+                char file[SB_FILE_MAX + 16];
+                if (!(p->variants & kBits[slot])) continue;
+                if (sb_variant_file(p->file, kBits[slot], 0, file, sizeof(file)) >= (int)sizeof(file) ||
+                    !load_source(b, dir, i, slot, file)) {
+                    if (err) snprintf(err, err_len, "cannot read pass %d's %s variant", i, sb_variant_name(kBits[slot]));
+                    ts_bundle_free(b);
+                    *status = GS_STATUS_PARSE_FAIL;
+                    return NULL;
+                }
+            }
         }
     }
-    for (i = 0; i < b->manifest.lut_count; i++) {
-        const ts_lut* l = &b->manifest.luts[i];
+    for (i = 0; i < m->lut_count; i++) {
+        const sb_lut* l = &m->luts[i];
         size_t want = (size_t)l->width * (size_t)l->height * 4;
         size_t got = 0;
-        if (!join_path(path, sizeof(path), dir, l->file) || (b->luts[i] = ts_read_file(path, LUT_MAX, &got)) == NULL ||
-            got != want) {
+        if (!join_path(path, sizeof(path), dir, l->file) ||
+            (b->luts[i] = (unsigned char*)ts_read_file(path, LUT_MAX, &got)) == NULL || got != want) {
             if (err) snprintf(err, err_len, "lut %s: %s is not %dx%d RGBA8", l->name, l->file, l->width, l->height);
             ts_bundle_free(b);
+            *status = GS_STATUS_PARSE_FAIL;
             return NULL;
         }
     }
+    *status = GS_STATUS_OK;
     return b;
 }
+
+ts_bundle* ts_bundle_load(const char* dir, char* err, size_t err_len) { return ts_bundle_load_ex(dir, NULL, err, err_len); }
 
 void ts_bundle_free(ts_bundle* b) {
     int i;
     if (b == NULL) return;
-    for (i = 0; i < TS_MAX_PASSES; i++) free(b->sources[i]);
+    for (i = 0; i < TS_MAX_PASSES * TS_SOURCE_SLOTS; i++) free(b->sources[i]);
     for (i = 0; i < TS_MAX_LUTS; i++) free(b->luts[i]);
     free(b);
 }

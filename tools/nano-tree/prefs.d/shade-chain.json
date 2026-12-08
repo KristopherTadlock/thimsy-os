@@ -1,0 +1,16 @@
+{
+  "comment": [
+    "SHADE-CHAIN's rows (CU-SHADE-CHAIN): they replace prefs.json's rows with the same match (prefs.d/README.md)."
+  ],
+  "rows": [
+    {
+      "match": "persist.gammaos.shader.test_overlay",
+      "class": "D",
+      "source": "manual",
+      "type": "bool",
+      "default": "0",
+      "encoding": "1/0",
+      "note": "Android's renderengine debug overlay: while a global shader is on, the picture multiplied by 50% grey instead of the shader (GetBoolProperty, default false). Linux reads it in libthimsy-shade's settings.c and the shared runner (nano/shade/gl/ShadeGlRunner.c) draws the same multiply (DECISIONS.md CU-SHADE-CHAIN-7). Device-local: a developer switch with no menu row. Manual row: libthimsy-shade builds the key from parts (settings.c get_shader_key), so the scan finds no literal."
+    }
+  ]
+}

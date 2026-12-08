@@ -26,6 +26,7 @@
 #ifndef THIMSY_SHADE_BUNDLE_H
 #define THIMSY_SHADE_BUNDLE_H
 
+#include <locale.h>
 #include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -420,13 +421,36 @@ static inline int sb_int_(const char* t, long lo, long hi, long* out) {
     return 1;
 }
 
-/* A whole token as a finite float (strtof's syntax, nothing left over). */
+/* A whole token as a finite float: a decimal number, an optional '.' fraction and exponent, nothing
+ * left over. The manifest always uses '.', whatever the process's locale: libthimsy-shade parses it
+ * inside games, and a game may set LC_NUMERIC to a locale whose decimal point is a comma, which
+ * strtof follows. So the token's '.' becomes the locale's decimal point before strtof reads it
+ * (SHADE-CHAIN), which keeps strtof's exact rounding, the one sb_float_text's round trip needs. */
 static inline int sb_float_(const char* t, float* out) {
+    char buf[128];
+    const char* dp;
+    const struct lconv* lc;
     char* end = NULL;
+    size_t n, dn, i, o = 0;
     float v;
     if (t == NULL || *t == '\0') return 0;
-    v = strtof(t, &end);
-    if (end == t || *end != '\0' || !gs_finite(v)) return 0;
+    n = strlen(t);
+    for (i = 0; i < n; i++)
+        if (!((t[i] >= '0' && t[i] <= '9') || t[i] == '.' || t[i] == '-' || t[i] == '+' || t[i] == 'e' || t[i] == 'E'))
+            return 0;
+    lc = localeconv();
+    dp = lc != NULL && lc->decimal_point != NULL && lc->decimal_point[0] != '\0' ? lc->decimal_point : ".";
+    dn = strlen(dp);
+    for (i = 0; i < n; i++) {
+        const char* piece = t[i] == '.' ? dp : t + i;
+        const size_t pn = t[i] == '.' ? dn : 1;
+        if (o + pn >= sizeof(buf)) return 0;
+        memcpy(buf + o, piece, pn);
+        o += pn;
+    }
+    buf[o] = '\0';
+    v = strtof(buf, &end);
+    if (end == buf || *end != '\0' || !gs_finite(v)) return 0;
     *out = v;
     return 1;
 }

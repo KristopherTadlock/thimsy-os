@@ -19,6 +19,10 @@
  * built-in parameters and their parse rule, the switches, the option lists, the parameter files and
  * the status values). The Makefile puts nano/shade on the include path. */
 #include "GlobalShaderModel.h"
+/* The shared bundle parser and chain planner (slang-global-shaders.md 5.5, 5.6), dual-licensed
+ * Apache-2.0 OR MIT like the model, so this MIT library may include them (I5). */
+#include "ShadeBundle.h"
+#include "ShadeChainPlan.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -82,7 +86,18 @@ typedef struct {
     char custom_preset[TS_STORE_VALUE_MAX];
     char res_scale[32];           /* "" (auto), auto, full, 1/2, ..., or a decimal */
     char scanline_density[16];    /* "" (auto), auto, fine, coarse, off */
-    char bundle[TS_STORE_VALUE_MAX]; /* sys.thimsy.shader.bundle: a custom preset's compiled bundle */
+    /* sys.thimsy.shader.bundle, "<target>:<key>" (slang-global-shaders.md 4.11): the effective target
+     * Nano published and the bundle's 32-digit cache key. bundle holds the value only when it parses
+     * (sb_published_parse); a value that does not is bundle_bad, and no bundle runs. */
+    char bundle[TS_STORE_VALUE_MAX];
+    char bundle_key[SB_KEY_HEX + 1];
+    gs_target_choice bundle_target;
+    int bundle_bad;
+    /* The bundle's own target (its target and target-from lines), once the hook has read it
+     * (ts_settings_set_own_target); until then the published target stands in for it. */
+    int have_own_target;
+    gs_target_resolved own_target;
+    int test_overlay;             /* test_overlay: Android's debug multiply (50% grey) instead of the shader */
     int crop_skipped;             /* a crop type, and no app launched, or 4x3.exclude or
                                    * 4x3.window.<package> says skip */
     /* nano-144's three keys (W34-2, OA-78, OA-79), read by the shared model's rules
@@ -95,6 +110,24 @@ typedef struct {
 
 /* Reads every shader key from st. Never fails: what is missing takes its default. */
 void ts_settings_read(const ts_store* st, ts_settings* out);
+
+/* The effective target of a custom preset (slang-global-shaders.md 3.6, OA-74), by the shared rule
+ * (gs_target_resolve): the Apply To row (custom.target), then the bundle's own target (the preset key,
+ * then the pragma, as its target-from says), then surface. Before the bundle is read, the target Nano
+ * published with the key stands in the preset key's slot. */
+gs_target_resolved ts_target_effective(const ts_settings* s);
+
+/* Records the bundle's own target (NULL: none read, the published one stands in again). */
+void ts_settings_set_own_target(ts_settings* s, const gs_target_resolved* own);
+
+/* Where custom bundles live: THIMSY_SHADER_CACHE when set (getenv_fn, NULL for getenv), else
+ * /storage/.cache/thimsy/shaders (slang-global-shaders.md 4.9; the folder thimsy-shaderc's --cache
+ * names on Linux). */
+const char* ts_shader_cache_root(ts_getenv_fn getenv_fn);
+
+/* The folder of the bundle the settings name, <cache_root>/<key>, into out. 0 (out "") when there is
+ * no valid bundle value or it does not fit. */
+int ts_bundle_dir(const ts_settings* s, const char* cache_root, char* out, size_t cap);
 
 /* Whether a comma-separated list (4x3.exclude) names pkg exactly; spaces around names ignored. */
 int ts_list_has(const char* list, const char* pkg);
@@ -193,8 +226,10 @@ int ts_crop_uniforms_make(ts_crop crop, ts_crop_size size, float picture_w, floa
 
 /* ---- Bundles ---------------------------------------------------------------------------------- */
 
-/* A bundle is a folder with a manifest and each pass's GLSL (global-shaders.md 5.1). The manifest
- * is one item per line; '#' starts a comment line. Items:
+/* A bundle is a folder with a manifest and each pass's GLSL (global-shaders.md 5.1). The manifest is
+ * read by the shared parser, nano/shade/ShadeBundle.h (slang-global-shaders.md 5.5, SHADE-CHAIN):
+ * format 1 for the built-in bundles (W26), format 2 for a preset thimsy-shaderc compiled. Format 1's
+ * items:
  *
  *   needs es100|es300|es310
  *   pass <index> <file> [scale=<x>,<y>] [filter=linear|nearest] [wrap=clamp|repeat|mirror|border]
@@ -207,6 +242,7 @@ int ts_crop_uniforms_make(ts_crop crop, ts_crop_size size, float picture_w, floa
  *     a built-in bundle's parameters, bound from the shared model by type (GlobalShaderModel.h):
  *     each slider row's uniform, read by gs_param_parse; each switch's uniform, 0 or 1; and for
  *     blur-fill uOrientation, 0 auto, 1 vertical, 2 horizontal. No built-in lists param lines.
+ *     ts_manifest_parse adds them to the params after the manifest's own (ts_param_bind).
  *   param <uniform> <key> <default> <min> <max> <step>
  *     key is a store key suffix (clamped into min..max), enum:<suffix>:<v0>,<v1>,... for a chooser
  *     (the stored value's index), or file:<id> for GammaShader/.shader_params
@@ -215,77 +251,54 @@ int ts_crop_uniforms_make(ts_crop crop, ts_crop_size size, float picture_w, floa
  *   feedback <pass index>
  *   fragcoord-last
  *
- * Passes are numbered from 0 with no gaps, and must be listed in order. */
+ * Format 2 (first line "thimsy-bundle 2") adds the preset's own target, the bind table, the variants,
+ * the original scale type and the formats of 4.5.3 (ShadeBundle.h). Passes are numbered from 0 with
+ * no gaps, and must be listed in order. The limits are the shared parser's per format (64 passes,
+ * 1024 params, 64 LUTs, history 32 in format 2; 32, 128, 16 and 16 in format 1). */
 
-#define TS_MAX_PASSES 32
-#define TS_MAX_PARAMS 128
-#define TS_MAX_LUTS 16
-#define TS_MAX_HISTORY 16
-#define TS_NAME_MAX 64
-#define TS_FILE_MAX 128
-
-typedef enum { TS_SCALE_SOURCE = 0, TS_SCALE_VIEWPORT, TS_SCALE_ABSOLUTE } ts_scale_type;
-typedef enum { TS_WRAP_CLAMP = 0, TS_WRAP_REPEAT, TS_WRAP_MIRROR, TS_WRAP_BORDER } ts_wrap;
-typedef enum { TS_FMT_RGBA8 = 0, TS_FMT_RGBA16F, TS_FMT_SRGB8 } ts_format;
-typedef enum { TS_NEEDS_ES100 = 100, TS_NEEDS_ES300 = 300, TS_NEEDS_ES310 = 310 } ts_needs;
-
-typedef struct {
-    ts_scale_type type;
-    float factor;
-    int factor_param; /* index into the manifest's params when the factor is @param, else -1 */
-} ts_scale_axis;
-
-typedef struct {
-    char file[TS_FILE_MAX];
-    ts_scale_axis sx, sy;
-    int filter_linear;
-    ts_wrap wrap;
-    int mipmap;
-    ts_format format;
-    char alias[TS_NAME_MAX];
-    int frame_count_mod; /* 0: none */
-    int final_logical;   /* the last pass renders into a logical target, then a rotated copy */
-} ts_pass;
+#define TS_MAX_PASSES SB_MAX_PASSES
+#define TS_MAX_PARAMS SB_MAX_PARAMS
+#define TS_MAX_LUTS SB_MAX_LUTS
+#define TS_MAX_HISTORY SB_MAX_HISTORY
+/* Bind lines a format-2 bundle may carry: about 30 per pass for a long preset; more is parse_fail. */
+#define TS_MAX_BINDS 2048
+#define TS_NAME_MAX SB_NAME_MAX
+#define TS_FILE_MAX SB_FILE_MAX
 
 /* How a param's value is read: from its line (TS_BIND_NONE), or bound by a builtin line. */
 typedef enum { TS_BIND_NONE = 0, TS_BIND_SLIDER, TS_BIND_SWITCH, TS_BIND_ORIENTATION } ts_bind;
 
 typedef struct {
-    char uniform[TS_NAME_MAX];
-    char key[TS_NAME_MAX * 2]; /* store suffix, or file:<id> */
-    float def, min, max, step;
     ts_bind bind;
     int bind_index; /* the gs_param_id (TS_BIND_SLIDER) or gs_switch_rows index (TS_BIND_SWITCH) */
-} ts_param;
+} ts_param_bind;
 
+/* A parsed manifest: the shared parser's sb_manifest with its tables here, so sb.params points at
+ * params and sb.binds at binds. Large (about 1.5 MB at the format-2 limits, mostly untouched): keep
+ * it on the heap or static, and copy it only with ts_manifest_copy, which moves the pointers. */
 typedef struct {
-    char name[TS_NAME_MAX];
-    char file[TS_FILE_MAX];
-    int width, height;
-    int filter_linear;
-    ts_wrap wrap;
-    int mipmap;
-} ts_lut;
-
-typedef struct {
-    ts_needs needs;
-    gs_type builtin;                     /* the builtin line's type, GS_TYPE_OFF when none */
-    ts_pass passes[TS_MAX_PASSES];
-    int pass_count;
-    ts_param params[TS_MAX_PARAMS];
-    int param_count;
-    ts_lut luts[TS_MAX_LUTS];
-    int lut_count;
-    int history;                         /* OriginalHistory depth, 0..TS_MAX_HISTORY */
-    unsigned char feedback[TS_MAX_PASSES]; /* 1 where PassFeedback<n> is read */
-    int fragcoord_last;
+    sb_manifest sb;
+    sb_param params[TS_MAX_PARAMS];
+    ts_param_bind param_binds[TS_MAX_PARAMS]; /* one per sb.params entry */
+    sb_bind binds[TS_MAX_BINDS];
 } ts_manifest;
 
-/* Parses manifest text. On failure returns 0 and writes "line N: why" into err (err_len bytes). */
+/* Parses manifest text through ShadeBundle.h. On failure returns 0 and writes "line N: why" into err
+ * (err_len bytes); *status (when not NULL) says GS_STATUS_PARSE_FAIL, or GS_STATUS_UNSUPPORTED for a
+ * format this build does not know ("bundle format <n>", slang-global-shaders.md 5.2). */
 int ts_manifest_parse(const char* text, size_t len, ts_manifest* out, char* err, size_t err_len);
+int ts_manifest_parse_ex(const char* text, size_t len, ts_manifest* out, gs_status* status, char* err,
+                         size_t err_len);
 
-/* The index of the param whose uniform is name, or -1. */
+/* dst = src, with dst's table pointers pointing into dst. */
+void ts_manifest_copy(ts_manifest* dst, const ts_manifest* src);
+
+/* The index of the param whose uniform (format 2: parameter id) is name, or -1. */
 int ts_manifest_param(const ts_manifest* m, const char* uniform);
+
+/* The bundle's own target (format 2's target and target-from lines, orders 2 to 4 of
+ * slang-global-shaders.md 3.6). 0 for format 1, which carries none. */
+int ts_manifest_own_target(const ts_manifest* m, gs_target_resolved* out);
 
 /* ---- The pass graph --------------------------------------------------------------------------- */
 
@@ -294,15 +307,16 @@ typedef struct {
 } ts_size;
 
 /* Each pass's target size, in logical orientation, for an original of original (logical) size and
- * a viewport (the logical output) of viewport size. param_values holds the manifest params' live
- * values (for @param factors). Sizes are rounded to the nearest pixel, at least 1 and at most
- * max_dim. Returns 0 if a size would exceed max_dim on both axes' product budget (budget_px, 0 for
- * none): the chain's targets are refused with passes:N. */
+ * a viewport (the logical output) of viewport size, by the shared planner (ShadeChainPlan.h
+ * scp_pass_sizes: the four scale types, original included). param_values holds the manifest params'
+ * live values (for @param factors). Sizes are rounded to the nearest pixel, at least 1 and at most
+ * max_dim. Returns 0 if the chain's targets would take more than budget_px pixels of RGBA8 (0 for
+ * none; scp_chain_bytes counts float targets at their real size): refused with passes:N. */
 int ts_pass_sizes(const ts_manifest* m, ts_size original, ts_size viewport, const float* param_values,
                   int max_dim, long budget_px, ts_size* out_sizes);
 
 /* FrameCount as pass p sees it: frame_count modulo the pass's mod when it has one. */
-uint32_t ts_pass_frame_count(const ts_pass* p, uint32_t frame_count);
+uint32_t ts_pass_frame_count(const sb_pass* p, uint32_t frame_count);
 
 /* ---- The parameter values file (GammaShader/.shader_params) ----------------------------------- */
 

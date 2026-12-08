@@ -364,3 +364,69 @@ void glViewport(GLint x, GLint y, GLsizei width, GLsizei height) {
     (void)width;
     (void)height;
 }
+
+/* The shared runner's calls (nano/shade/gl/ShadeGlRunner.c, SHADE-CHAIN): format 2's attributes,
+ * its typed uniforms and the integer targets' clears. */
+void glClearBufferiv(GLenum buffer, GLint drawbuffer, const GLint* value) {
+    (void)buffer;
+    (void)drawbuffer;
+    (void)value;
+}
+void glClearBufferuiv(GLenum buffer, GLint drawbuffer, const GLuint* value) {
+    (void)buffer;
+    (void)drawbuffer;
+    (void)value;
+}
+void glGetActiveUniformsiv(GLuint program, GLsizei uniformCount, const GLuint* uniformIndices, GLenum pname,
+                           GLint* params) {
+    GLsizei i;
+    (void)program;
+    (void)pname;
+    (void)uniformIndices;
+    for (i = 0; params && i < uniformCount; i++) params[i] = -1; /* no uniform block */
+}
+GLint glGetAttribLocation(GLuint program, const GLchar* n) {
+    (void)program;
+    if (n && (strcmp(n, "aPosition") == 0 || strcmp(n, "Position") == 0)) return 0;
+    if (n && strcmp(n, "TexCoord") == 0) return 1;
+    return -1;
+}
+void glUniform2fv(GLint location, GLsizei count, const GLfloat* value) {
+    (void)location;
+    (void)count;
+    (void)value;
+}
+void glUniform3fv(GLint location, GLsizei count, const GLfloat* value) {
+    (void)location;
+    (void)count;
+    (void)value;
+}
+void glUniform4fv(GLint location, GLsizei count, const GLfloat* value) {
+    (void)location;
+    (void)count;
+    (void)value;
+}
+void glUniform2i(GLint location, GLint v0, GLint v1) {
+    (void)location;
+    (void)v0;
+    (void)v1;
+}
+void glUniform2ui(GLint location, GLuint v0, GLuint v1) {
+    (void)location;
+    (void)v0;
+    (void)v1;
+}
+void glUniform4ui(GLint location, GLuint v0, GLuint v1, GLuint v2, GLuint v3) {
+    (void)location;
+    (void)v0;
+    (void)v1;
+    (void)v2;
+    (void)v3;
+}
+void glVertexAttrib4f(GLuint index, GLfloat x, GLfloat y, GLfloat z, GLfloat w) {
+    (void)index;
+    (void)x;
+    (void)y;
+    (void)z;
+    (void)w;
+}

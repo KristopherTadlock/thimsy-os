@@ -24,6 +24,15 @@
  *   as passes:N).
  * - S2 at rotation 0: a y-up source and framebuffer 0, with the last pass drawn straight in or
  *   through its own target; the picture comes out the right way up.
+ * - Bundle format 2 through the shared runner (nano/shade/gl, SHADE-CHAIN; slang-global-shaders.md
+ *   12.4 on llvmpipe, with small presets written here: the corpus presets against RetroArch's own
+ *   output wait for the build window): the 0..1 quad and MVP at rotations 0 and 90, straight in and
+ *   through a target; the bind table (a param's value, FrameCount with mod, OutputSize of an
+ *   original scale, a legacy pass's COLOR); an unbound uniform refused; history and feedback that
+ *   advance only with new frames (a replay changes nothing); a float target and its RGBA8 fallback
+ *   with the note; border wrap and its edge fallback; a bundle only ES 3.10 runs on ES 3.0
+ *   (unsupported); an unknown bundle format (unsupported); format 2 read from a folder; the test
+ *   overlay's 50% grey; a plane's SRC rectangle and a composition canvas (7.2).
  *
  * Written, not yet compiled (OA-36). Run it as
  *   nice -n 19 make -C linux/src/libthimsy-shade -j1 check-gl
@@ -37,6 +46,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h> /* rmdir */
 
 #include "thimsy/shade_core.h"
 #include "thimsy/shade_gl.h"
@@ -529,7 +539,7 @@ static void test_budget(const ts_gl_caps* caps) {
     f = frame_for(src, 640, 480, 0, t.fbo, NULL);
     f.budget_px = 1000; /* far under the blur buffers' 320 x 240 each */
     CHECK(ts_chain_run(chain, &f) == TS_RUN_BUDGET, "a chain over the budget is refused");
-    gs_status_format(GS_STATUS_PASSES, ts_chain_manifest(chain)->pass_count, 0, status, sizeof(status));
+    gs_status_format(GS_STATUS_PASSES, ts_chain_manifest(chain)->sb.pass_count, 0, status, sizeof(status));
     CHECK(strcmp(status, "passes:4") == 0, "the refusal is reported as passes:N (%s)", status);
     fbo_free(&t);
     glDeleteTextures(1, &src);
@@ -554,7 +564,7 @@ static int is_blue(const unsigned char* p) { return p[0] < 50 && p[1] < 50 && p[
 static void s2_rotation0(const char* pass_line) {
     char manifest_text[256];
     char err[512] = "";
-    ts_bundle b;
+    static ts_bundle b; /* large (the manifest's tables): not on the stack */
     ts_gl_caps caps;
     ts_chain* c;
     ts_frame f;
@@ -565,7 +575,7 @@ static void s2_rotation0(const char* pass_line) {
     memset(&b, 0, sizeof(b));
     snprintf(manifest_text, sizeof(manifest_text), "needs es100\n%s\n", pass_line);
     CHECK(ts_manifest_parse(manifest_text, strlen(manifest_text), &b.manifest, err, sizeof(err)), "manifest: %s", err);
-    b.sources[0] = kTexCoordPass;
+    b.sources[0] = kTexCoordPass; /* pass 0, slot 0: format 1's one file */
     ts_gl_caps_query(&caps);
     c = ts_chain_create(&b, &caps, NULL, err, sizeof(err));
     CHECK(c != NULL, "'%s': chain: %s", pass_line, err);
@@ -600,6 +610,524 @@ static void s2_rotation0(const char* pass_line) {
     glDeleteTextures(1, &src);
 }
 
+/* ---- Bundle format 2 (SHADE-CHAIN, slang-global-shaders.md 12.4) ------------------------------- */
+
+#define F2_HEADER                                                                                      \
+    "thimsy-bundle 2\ntarget surface\ntarget-from default\nneeds es300\ngeometry quad01\npreamble bare\n"
+
+/* The slang vertex contract (5.4): MVP * Position, TexCoord passed on. */
+#define F2_VERTEX                                                                                      \
+    "#if defined(VERTEX)\n"                                                                            \
+    "layout(location = 0) in vec4 Position;\n"                                                         \
+    "layout(location = 1) in vec2 TexCoord;\n"                                                         \
+    "uniform mat4 MVP;\n"                                                                              \
+    "out vec2 vTex;\n"                                                                                 \
+    "void main() { vTex = TexCoord; gl_Position = MVP * Position; }\n"                                 \
+    "#elif defined(FRAGMENT)\n"                                                                        \
+    "precision highp float;\n"                                                                         \
+    "in vec2 vTex;\n"                                                                                  \
+    "out vec4 FragColor;\n"
+
+static const char kF2Copy[] = F2_VERTEX "uniform sampler2D Source;\n"
+                                        "void main() { FragColor = texture(Source, vTex); }\n#endif\n";
+static const char kF2Param[] = F2_VERTEX "uniform float Brightness;\n"
+                                         "void main() { FragColor = vec4(Brightness, 0.0, 0.0, 1.0); }\n#endif\n";
+static const char kF2Mystery[] = F2_VERTEX "uniform float Mystery;\n"
+                                           "void main() { FragColor = vec4(Mystery); }\n#endif\n";
+static const char kF2History[] = F2_VERTEX "uniform sampler2D OriginalHistory1;\n"
+                                           "void main() { FragColor = texture(OriginalHistory1, vTex); }\n#endif\n";
+/* Half the previous output plus half the new picture. */
+static const char kF2Feedback[] = F2_VERTEX "uniform sampler2D Source;\nuniform sampler2D PassFeedback0;\n"
+                                            "void main() { FragColor = 0.5 * texture(PassFeedback0, vTex) + "
+                                            "0.5 * texture(Source, vTex); }\n#endif\n";
+static const char kF2OutputSize[] = F2_VERTEX "uniform vec4 OutputSize;\n"
+                                              "void main() { FragColor = vec4(OutputSize.x / 255.0, "
+                                              "OutputSize.y / 255.0, 0.0, 1.0); }\n#endif\n";
+static const char kF2FrameCount[] = F2_VERTEX "uniform uint FrameCount;\n"
+                                              "void main() { FragColor = vec4(float(FrameCount) / 255.0, 0.0, "
+                                              "0.0, 1.0); }\n#endif\n";
+static const char kF2Double[] = F2_VERTEX "uniform sampler2D Source;\n"
+                                          "void main() { FragColor = 2.0 * texture(Source, vTex); }\n#endif\n";
+static const char kF2Half[] = F2_VERTEX "uniform sampler2D Source;\n"
+                                        "void main() { FragColor = 0.5 * texture(Source, vTex); }\n#endif\n";
+/* Samples outside 0..1 near the edges: the wrap mode decides what comes back. */
+static const char kF2Outside[] = F2_VERTEX "uniform sampler2D Source;\n"
+                                           "void main() { FragColor = texture(Source, vTex * 3.0 - 1.0); }\n#endif\n";
+/* A .glslp pass's vertex colour: RetroArch passes a constant white (CU-SHADERC-13). */
+static const char kF2Color[] = "#if defined(VERTEX)\n"
+                               "layout(location = 0) in vec4 Position;\n"
+                               "in vec4 COLOR;\n"
+                               "uniform mat4 MVP;\n"
+                               "out vec4 vColor;\n"
+                               "void main() { vColor = COLOR; gl_Position = MVP * Position; }\n"
+                               "#elif defined(FRAGMENT)\n"
+                               "precision highp float;\n"
+                               "in vec4 vColor;\n"
+                               "out vec4 FragColor;\n"
+                               "void main() { FragColor = vColor; }\n#endif\n";
+
+#define F2_PASS0 "pass 0 p0 scale=viewport:1,viewport:1 filter=nearest wrap=edge mipmap=0 format=rgba8 variants=es300\n"
+
+/* A bundle in memory: format 2's items (after F2_HEADER) and each pass's ES 3.00 source. */
+static ts_bundle* f2_bundle(const char* items, const char* const* sources, int n) {
+    char text[4096];
+    char err[256] = "";
+    ts_bundle* b = (ts_bundle*)calloc(1, sizeof(*b));
+    int i;
+    if (b == NULL) return NULL;
+    snprintf(text, sizeof(text), F2_HEADER "%s", items);
+    if (!ts_manifest_parse(text, strlen(text), &b->manifest, err, sizeof(err))) {
+        CHECK(0, "format-2 manifest: %s", err);
+        free(b);
+        return NULL;
+    }
+    for (i = 0; i < n; i++) b->sources[i * TS_SOURCE_SLOTS + 1] = strdup(sources[i]); /* the es300 slot */
+    return b;
+}
+
+static ts_chain* f2_chain(ts_bundle* b, const ts_gl_caps* caps, gs_status* status, char* err, size_t err_len) {
+    if (b == NULL) return NULL;
+    return ts_chain_create_ex(b, caps, NULL, status, err, err_len);
+}
+
+/* A w x h source of one colour. */
+static GLuint flat_source(int w, int h, unsigned char r, unsigned char g, unsigned char bl) {
+    unsigned char* px = (unsigned char*)malloc((size_t)w * (size_t)h * 4);
+    GLuint tex;
+    int i;
+    if (px == NULL) return 0;
+    for (i = 0; i < w * h; i++) {
+        px[i * 4 + 0] = r;
+        px[i * 4 + 1] = g;
+        px[i * 4 + 2] = bl;
+        px[i * 4 + 3] = 255;
+    }
+    tex = texture_rgba(w, h, px);
+    free(px);
+    return tex;
+}
+
+/* Runs c once on src (w x h) into a fresh w x h target at rotation 0 and reads the pixel at (x, y). */
+static ts_run_result f2_run_pixel(ts_chain* c, GLuint src, int w, int h, const float* values, uint32_t frame, int x,
+                                  int y, unsigned char out[4]) {
+    fbo_target t;
+    ts_frame f;
+    ts_run_result rr;
+    CHECK(fbo_make(&t, w, h), "a %dx%d target", w, h);
+    f = frame_for(src, w, h, 0, t.fbo, values);
+    f.frame_count = frame;
+    rr = ts_chain_run(c, &f);
+    fbo_pixel(&t, x, y, out);
+    fbo_free(&t);
+    return rr;
+}
+
+/* The quad and MVP: the picture's top-left stays where ts_logical_to_panel puts it, at 0 and 90,
+ * drawn straight into the target (viewport:1) and through a target of its own (source:1). */
+static void test_f2_orientation(const ts_gl_caps* caps) {
+    static const char* const kItems[2] = {
+        F2_PASS0 "bind 0 MVP mvp\nbind 0 Source source\n",
+        "pass 0 p0 scale=source:1,source:1 filter=nearest wrap=edge mipmap=0 format=rgba8 variants=es300\n"
+        "bind 0 MVP mvp\nbind 0 Source source\n"};
+    static const int kRot[2] = {0, 90};
+    const char* src_text[1] = {kF2Copy};
+    int k, r;
+    for (k = 0; k < 2; k++) {
+        char err[512] = "";
+        gs_status st = GS_STATUS_OK;
+        ts_bundle* b = f2_bundle(kItems[k], src_text, 1);
+        ts_chain* c = f2_chain(b, caps, &st, err, sizeof(err));
+        CHECK(c != NULL && st == GS_STATUS_OK, "format-2 copy (%s): %s", k ? "own target" : "straight in", err);
+        if (c == NULL) {
+            ts_bundle_free(b);
+            continue;
+        }
+        for (r = 0; r < 2; r++) {
+            int pw = 0, ph = 0;
+            GLuint src = marker_source(kRot[r], &pw, &ph);
+            const ts_affine l2p = ts_logical_to_panel(kRot[r], PIC_W, PIC_H);
+            const ts_vec2 m = ts_affine_apply(l2p, 0.5f, 0.5f);
+            const ts_vec2 far = ts_affine_apply(l2p, PIC_W - 0.5f, PIC_H - 0.5f);
+            unsigned char at[4] = {0}, opp[4] = {0};
+            fbo_target t;
+            ts_frame f;
+            CHECK(fbo_make(&t, pw, ph), "a %dx%d target", pw, ph);
+            f = frame_for(src, pw, ph, kRot[r], t.fbo, NULL);
+            CHECK(ts_chain_run(c, &f) == TS_RUN_OK, "format-2 copy at %d runs", kRot[r]);
+            fbo_pixel(&t, (int)m.x, (int)m.y, at);
+            fbo_pixel(&t, (int)far.x, (int)far.y, opp);
+            CHECK(max3(at) > 200, "format 2 at %d (%s): the marker is not at panel (%d, %d)", kRot[r],
+                  k ? "own target" : "straight in", (int)m.x, (int)m.y);
+            CHECK(max3(opp) < 40, "format 2 at %d: the far corner is lit", kRot[r]);
+            fbo_free(&t);
+            glDeleteTextures(1, &src);
+        }
+        ts_chain_destroy(c);
+        ts_bundle_free(b);
+    }
+}
+
+/* The bind table: a param's live value and its default, FrameCount with its pass's mod, OutputSize of
+ * an original scale, a legacy pass's COLOR; and a uniform the table does not name is refused. */
+static void test_f2_binds(const ts_gl_caps* caps) {
+    unsigned char p[4];
+    char err[512] = "";
+    gs_status st = GS_STATUS_OK;
+    GLuint src = flat_source(64, 48, 0, 0, 0);
+    {
+        const char* text[1] = {kF2Param};
+        ts_bundle* b = f2_bundle(F2_PASS0 "param Brightness file:Brightness 0.25 0 1 0.05\n"
+                                          "bind 0 MVP mvp\nbind 0 Brightness param:Brightness\n",
+                                 text, 1);
+        ts_chain* c = f2_chain(b, caps, &st, err, sizeof(err));
+        float values[1] = {0.75f};
+        CHECK(c != NULL, "param chain: %s", err);
+        if (c) {
+            CHECK(f2_run_pixel(c, src, 64, 48, NULL, 0, 10, 10, p) == TS_RUN_OK && p[0] > 58 && p[0] < 70,
+                  "a param with no live value is its default 0.25 (%d)", p[0]);
+            CHECK(f2_run_pixel(c, src, 64, 48, values, 0, 10, 10, p) == TS_RUN_OK && p[0] > 185 && p[0] < 197,
+                  "a param's live value 0.75 (%d)", p[0]);
+            ts_chain_destroy(c);
+        }
+        ts_bundle_free(b);
+    }
+    {
+        const char* text[1] = {kF2FrameCount};
+        ts_bundle* b = f2_bundle("pass 0 p0 scale=viewport:1,viewport:1 filter=nearest wrap=edge mipmap=0 format=rgba8 "
+                                 "mod=4 variants=es300\nbind 0 MVP mvp\nbind 0 FrameCount frame-count\n",
+                                 text, 1);
+        ts_chain* c = f2_chain(b, caps, &st, err, sizeof(err));
+        CHECK(c != NULL, "frame count chain: %s", err);
+        if (c) {
+            CHECK(f2_run_pixel(c, src, 64, 48, NULL, 10, 1, 1, p) == TS_RUN_OK && p[0] == 2,
+                  "FrameCount 10 with mod 4 is 2 (%d)", p[0]);
+            ts_chain_destroy(c);
+        }
+        ts_bundle_free(b);
+    }
+    {
+        const char* text[2] = {kF2OutputSize, kF2Copy};
+        ts_bundle* b = f2_bundle(
+            "pass 0 p0 scale=original:0.5,original:0.25 filter=nearest wrap=edge mipmap=0 format=rgba8 variants=es300\n"
+            "pass 1 p1 scale=viewport:1,viewport:1 filter=nearest wrap=edge mipmap=0 format=rgba8 variants=es300\n"
+            "bind 0 MVP mvp\nbind 0 OutputSize output-size\nbind 1 MVP mvp\nbind 1 Source source\n",
+            text, 2);
+        ts_chain* c = f2_chain(b, caps, &st, err, sizeof(err));
+        CHECK(c != NULL, "original scale chain: %s", err);
+        if (c) {
+            CHECK(f2_run_pixel(c, src, 64, 48, NULL, 0, 30, 20, p) == TS_RUN_OK && p[0] == 32 && p[1] == 12,
+                  "the original scale: 0.5 x 64 and 0.25 x 48 (%d, %d)", p[0], p[1]);
+            ts_chain_destroy(c);
+        }
+        ts_bundle_free(b);
+    }
+    {
+        const char* text[1] = {kF2Color};
+        ts_bundle* b = f2_bundle(F2_PASS0 "bind 0 MVP mvp\n", text, 1);
+        ts_chain* c = f2_chain(b, caps, &st, err, sizeof(err));
+        CHECK(c != NULL, "COLOR chain: %s", err);
+        if (c) {
+            CHECK(f2_run_pixel(c, src, 64, 48, NULL, 0, 5, 5, p) == TS_RUN_OK && p[0] > 250 && p[1] > 250 && p[2] > 250,
+                  "a legacy pass's COLOR is white (%d %d %d)", p[0], p[1], p[2]);
+            ts_chain_destroy(c);
+        }
+        ts_bundle_free(b);
+    }
+    {
+        const char* text[1] = {kF2Mystery};
+        ts_bundle* b = f2_bundle(F2_PASS0 "bind 0 MVP mvp\n", text, 1);
+        ts_chain* c = f2_chain(b, caps, &st, err, sizeof(err));
+        CHECK(c == NULL && st == GS_STATUS_COMPILE_FAIL && strstr(err, "unbound uniform Mystery") != NULL,
+              "a uniform the bind table does not name is compile_fail (%s)", err);
+        if (c) ts_chain_destroy(c);
+        ts_bundle_free(b);
+    }
+    glDeleteTextures(1, &src);
+}
+
+/* History and feedback advance only with new frames (7.5): a replay (advance 0) changes nothing; a
+ * reset (a target change, 9.7) starts them over. */
+static void test_f2_state(const ts_gl_caps* caps) {
+    char err[512] = "";
+    gs_status st = GS_STATUS_OK;
+    unsigned char p[4];
+    GLuint red = flat_source(16, 16, 255, 0, 0), blue = flat_source(16, 16, 0, 0, 255);
+    fbo_target t;
+    ts_frame f;
+    {
+        const char* text[1] = {kF2History};
+        ts_bundle* b = f2_bundle(F2_PASS0 "history 1\nbind 0 MVP mvp\nbind 0 OriginalHistory1 history:1\n", text, 1);
+        ts_chain* c = f2_chain(b, caps, &st, err, sizeof(err));
+        CHECK(c != NULL, "history chain: %s", err);
+        if (c && fbo_make(&t, 16, 16)) {
+            f = frame_for(red, 16, 16, 0, t.fbo, NULL);
+            CHECK(ts_chain_run(c, &f) == TS_RUN_OK, "history frame 1");
+            f.source_tex = blue;
+            CHECK(ts_chain_run(c, &f) == TS_RUN_OK, "history frame 2");
+            fbo_pixel(&t, 8, 8, p);
+            CHECK(p[0] > 200 && p[2] < 50, "OriginalHistory1 is the previous frame (red): %d %d %d", p[0], p[1], p[2]);
+            f.advance = 0; /* a replay of the blue frame */
+            CHECK(ts_chain_run(c, &f) == TS_RUN_OK, "history replay");
+            fbo_pixel(&t, 8, 8, p);
+            CHECK(p[0] > 200 && p[2] < 50, "a replay does not advance the history: %d %d %d", p[0], p[1], p[2]);
+            f.advance = 1;
+            CHECK(ts_chain_run(c, &f) == TS_RUN_OK, "history frame 3");
+            fbo_pixel(&t, 8, 8, p);
+            CHECK(p[2] > 200 && p[0] < 50, "after a new frame OriginalHistory1 is blue: %d %d %d", p[0], p[1], p[2]);
+            fbo_free(&t);
+        }
+        if (c) ts_chain_destroy(c);
+        ts_bundle_free(b);
+    }
+    {
+        const char* text[1] = {kF2Feedback};
+        ts_bundle* b = f2_bundle(F2_PASS0 "feedback 0\nbind 0 MVP mvp\nbind 0 Source source\n"
+                                          "bind 0 PassFeedback0 pass-feedback:0\n",
+                                 text, 1);
+        ts_chain* c = f2_chain(b, caps, &st, err, sizeof(err));
+        CHECK(c != NULL, "feedback chain: %s", err);
+        if (c && fbo_make(&t, 16, 16)) {
+            int i;
+            f = frame_for(red, 16, 16, 0, t.fbo, NULL);
+            CHECK(ts_chain_run(c, &f) == TS_RUN_OK, "feedback frame 1");
+            fbo_pixel(&t, 8, 8, p);
+            CHECK(p[0] > 118 && p[0] < 138, "the first frame's feedback is cleared to 0: half red (%d)", p[0]);
+            f.advance = 0;
+            for (i = 0; i < 3; i++) CHECK(ts_chain_run(c, &f) == TS_RUN_OK, "feedback replay");
+            fbo_pixel(&t, 8, 8, p);
+            CHECK(p[0] > 118 && p[0] < 138, "replays do not feed back: still half red (%d)", p[0]);
+            f.advance = 1;
+            CHECK(ts_chain_run(c, &f) == TS_RUN_OK, "feedback frame 2");
+            fbo_pixel(&t, 8, 8, p);
+            CHECK(p[0] > 182 && p[0] < 200, "a new frame feeds back: three quarters red (%d)", p[0]);
+            ts_chain_reset(c);
+            CHECK(ts_chain_run(c, &f) == TS_RUN_OK, "feedback after a reset");
+            fbo_pixel(&t, 8, 8, p);
+            CHECK(p[0] > 118 && p[0] < 138, "a reset clears the feedback (%d)", p[0]);
+            fbo_free(&t);
+        }
+        if (c) ts_chain_destroy(c);
+        ts_bundle_free(b);
+    }
+    glDeleteTextures(1, &red);
+    glDeleteTextures(1, &blue);
+}
+
+/* The formats' fallbacks (4.5.3) and border wrap; and a bundle this context cannot run. */
+static void test_f2_caps(const ts_gl_caps* caps) {
+    char err[512] = "";
+    gs_status st = GS_STATUS_OK;
+    unsigned char p[4];
+    GLuint grey = flat_source(16, 16, 200, 200, 200);
+    {
+        /* 2x then 0.5x through an rgba16f target: 200 survives in float, clamps at 255 in RGBA8. */
+        const char* text[2] = {kF2Double, kF2Half};
+        ts_bundle* b = f2_bundle(
+            "pass 0 p0 scale=source:1,source:1 filter=nearest wrap=edge mipmap=0 format=rgba16f variants=es300\n"
+            "pass 1 p1 scale=viewport:1,viewport:1 filter=nearest wrap=edge mipmap=0 format=rgba8 variants=es300\n"
+            "bind 0 MVP mvp\nbind 0 Source source\nbind 1 MVP mvp\nbind 1 Source source\n",
+            text, 2);
+        ts_gl_caps no_float = *caps;
+        ts_chain* c;
+        if (caps->float_targets) {
+            c = f2_chain(b, caps, &st, err, sizeof(err));
+            CHECK(c != NULL && ts_chain_note(c)[0] == '\0', "rgba16f renders here: no note (%s)", c ? ts_chain_note(c) : err);
+            if (c) {
+                CHECK(f2_run_pixel(c, grey, 16, 16, NULL, 0, 8, 8, p) == TS_RUN_OK && p[0] > 195 && p[0] < 205,
+                      "the float target keeps 400/255 (%d)", p[0]);
+                ts_chain_destroy(c);
+            }
+        }
+        no_float.float_targets = 0;
+        no_float.float32_targets = 0;
+        c = f2_chain(b, &no_float, &st, err, sizeof(err));
+        CHECK(c != NULL && strstr(ts_chain_note(c), "rgba16f does not render here, rgba8 used") != NULL,
+              "the RGBA8 fallback is noted (%s)", c ? ts_chain_note(c) : err);
+        if (c) {
+            CHECK(f2_run_pixel(c, grey, 16, 16, NULL, 0, 8, 8, p) == TS_RUN_OK && p[0] > 122 && p[0] < 133,
+                  "RGBA8 clamps 2x to 1, then half (%d)", p[0]);
+            ts_chain_destroy(c);
+        }
+        ts_bundle_free(b);
+    }
+    {
+        /* Border wrap: outside 0..1 is transparent black; without border clamp, the edge texel. */
+        const char* text[1] = {kF2Outside};
+        ts_bundle* b = f2_bundle("pass 0 p0 scale=viewport:1,viewport:1 filter=nearest wrap=border mipmap=0 format=rgba8 "
+                                 "variants=es300\nbind 0 MVP mvp\nbind 0 Source source\n",
+                                 text, 1);
+        ts_gl_caps no_border = *caps;
+        ts_chain* c;
+        if (caps->border_clamp) {
+            c = f2_chain(b, caps, &st, err, sizeof(err));
+            CHECK(c != NULL, "border chain: %s", err);
+            if (c) {
+                CHECK(f2_run_pixel(c, grey, 16, 16, NULL, 0, 0, 0, p) == TS_RUN_OK && max3(p) < 8,
+                      "border wrap reads black outside (%d %d %d)", p[0], p[1], p[2]);
+                ts_chain_destroy(c);
+            }
+        }
+        no_border.border_clamp = 0;
+        c = f2_chain(b, &no_border, &st, err, sizeof(err));
+        CHECK(c != NULL && strstr(ts_chain_note(c), "no border clamp, edge used") != NULL, "the edge fallback is noted");
+        if (c) {
+            CHECK(f2_run_pixel(c, grey, 16, 16, NULL, 0, 0, 0, p) == TS_RUN_OK && p[0] > 195,
+                  "without border clamp the edge texel comes back (%d)", p[0]);
+            ts_chain_destroy(c);
+        }
+        ts_bundle_free(b);
+    }
+    {
+        /* A pass with only an ES 3.10 variant on an ES 3.0 context: unsupported, "needs GLES 3.1". */
+        static const char kText[] = "thimsy-bundle 2\ntarget surface\ntarget-from default\nneeds es310\n"
+                                    "geometry quad01\npreamble bare\n"
+                                    "pass 0 p0 scale=viewport:1,viewport:1 filter=nearest wrap=edge mipmap=0 "
+                                    "format=rgba8 variants=es310\nbind 0 MVP mvp\nbind 0 Source source\n";
+        ts_bundle* b = (ts_bundle*)calloc(1, sizeof(*b));
+        ts_gl_caps es30 = *caps;
+        ts_chain* c = NULL;
+        CHECK(b && ts_manifest_parse(kText, strlen(kText), &b->manifest, err, sizeof(err)), "es310 manifest: %s", err);
+        if (b) {
+            b->sources[2] = strdup(kF2Copy); /* the es310 slot */
+            es30.gles_major = 3;
+            es30.gles_minor = 0;
+            c = ts_chain_create_ex(b, &es30, NULL, &st, err, sizeof(err));
+            CHECK(c == NULL && st == GS_STATUS_UNSUPPORTED && strcmp(err, "needs GLES 3.1") == 0,
+                  "an ES 3.10-only bundle on ES 3.0 is unsupported (%s)", err);
+        }
+        if (c) ts_chain_destroy(c);
+        ts_bundle_free(b);
+    }
+    glDeleteTextures(1, &grey);
+}
+
+static int write_text(const char* dir, const char* name, const char* text) {
+    char path[1024];
+    FILE* fp;
+    snprintf(path, sizeof(path), "%s/%s", dir, name);
+    fp = fopen(path, "w");
+    if (fp == NULL) return 0;
+    fputs(text, fp);
+    fclose(fp);
+    return 1;
+}
+
+/* Format 2 read from a folder (each variant its pass line lists, and only those), and a format this
+ * build does not know reported as unsupported, "bundle format 3" (5.2). */
+static void test_f2_folder(void) {
+    char dir[] = "/tmp/thimsy-runner-test-XXXXXX";
+    char path[1100];
+    char err[256] = "";
+    gs_status st = GS_STATUS_OK;
+    ts_bundle* b;
+    if (mkdtemp(dir) == NULL) {
+        CHECK(0, "mkdtemp");
+        return;
+    }
+    CHECK(write_text(dir, "manifest", F2_HEADER F2_PASS0 "bind 0 MVP mvp\nbind 0 Source source\n") &&
+              write_text(dir, "p0.es300.glsl", kF2Copy),
+          "the bundle's files");
+    b = ts_bundle_load_ex(dir, &st, err, sizeof(err));
+    CHECK(b != NULL && st == GS_STATUS_OK && b->sources[1] != NULL && b->sources[0] == NULL && b->sources[2] == NULL,
+          "format 2 loads the variants its pass lists, and only those (%s)", err);
+    ts_bundle_free(b);
+    CHECK(write_text(dir, "manifest", "thimsy-bundle 3\nwhatever comes next\n"), "a format-3 manifest");
+    b = ts_bundle_load_ex(dir, &st, err, sizeof(err));
+    CHECK(b == NULL && st == GS_STATUS_UNSUPPORTED && strcmp(err, "bundle format 3") == 0,
+          "an unknown format is unsupported, not parse_fail (%s)", err);
+    ts_bundle_free(b);
+    snprintf(path, sizeof(path), "%s/manifest", dir);
+    remove(path);
+    snprintf(path, sizeof(path), "%s/p0.es300.glsl", dir);
+    remove(path);
+    rmdir(dir);
+}
+
+/* A w x h picture whose left half is red and right half blue. */
+static GLuint halves_source(int w, int h) {
+    unsigned char* px = (unsigned char*)malloc((size_t)w * (size_t)h * 4);
+    GLuint tex;
+    int x, y;
+    if (px == NULL) return 0;
+    for (y = 0; y < h; y++)
+        for (x = 0; x < w; x++) {
+            unsigned char* q = px + (y * w + x) * 4;
+            q[0] = x < w / 2 ? 255 : 0;
+            q[1] = 0;
+            q[2] = x < w / 2 ? 0 : 255;
+            q[3] = 255;
+        }
+    tex = texture_rgba(w, h, px);
+    free(px);
+    return tex;
+}
+
+/* The test overlay (Android's debug multiply), a plane's SRC rectangle and a composition canvas. */
+static void test_f2_frame_shapes(const ts_gl_caps* caps) {
+    char err[512] = "";
+    gs_status st = GS_STATUS_OK;
+    unsigned char p[4];
+    const char* text[1] = {kF2Copy};
+    ts_bundle* b = f2_bundle(F2_PASS0 "bind 0 MVP mvp\nbind 0 Source source\n", text, 1);
+    ts_chain* c = f2_chain(b, caps, &st, err, sizeof(err));
+    fbo_target t;
+    ts_frame f;
+    GLuint grey = flat_source(32, 24, 200, 200, 200);
+    GLuint halves = halves_source(64, 48);
+    CHECK(c != NULL, "copy chain: %s", err);
+    if (c == NULL) {
+        ts_bundle_free(b);
+        glDeleteTextures(1, &grey);
+        glDeleteTextures(1, &halves);
+        return;
+    }
+    /* The test overlay: 200 x 128/255, whatever the chain. */
+    if (fbo_make(&t, 32, 24)) {
+        f = frame_for(grey, 32, 24, 0, t.fbo, NULL);
+        f.test_overlay = 1;
+        CHECK(ts_chain_run(c, &f) == TS_RUN_OK, "the test overlay runs");
+        fbo_pixel(&t, 10, 10, p);
+        CHECK(p[0] >= 98 && p[0] <= 103, "the test overlay is the picture times 50%% grey (%d)", p[0]);
+        fbo_free(&t);
+    }
+    /* Surface on a plane that shows the right half (SRC x 32, w 32) at 2x: Original is that half. */
+    if (fbo_make(&t, 64, 96)) {
+        f = frame_for(halves, 64, 48, 0, t.fbo, NULL);
+        f.target_w = 64;
+        f.target_h = 96;
+        f.src_x = 32;
+        f.src_y = 0;
+        f.src_w = 32;
+        f.src_h = 48;
+        CHECK(ts_chain_run(c, &f) == TS_RUN_OK, "a SRC rectangle runs");
+        fbo_pixel(&t, 2, 50, p);
+        CHECK(p[2] > 200 && p[0] < 50, "the SRC rectangle's blue fills the CRTC-sized output (%d %d %d)", p[0], p[1], p[2]);
+        fbo_free(&t);
+    }
+    /* Composition on a scaled plane: the 32x24 picture into (16, 12, 32, 24) of a 64x48 mode. */
+    if (fbo_make(&t, 64, 48)) {
+        f = frame_for(grey, 32, 24, 0, t.fbo, NULL);
+        f.target_w = 64;
+        f.target_h = 48;
+        f.canvas_w = 64;
+        f.canvas_h = 48;
+        f.canvas_x = 16;
+        f.canvas_y = 12;
+        f.canvas_dst_w = 32;
+        f.canvas_dst_h = 24;
+        CHECK(ts_chain_run(c, &f) == TS_RUN_OK, "a composition canvas runs");
+        fbo_pixel(&t, 2, 2, p);
+        CHECK(max3(p) < 8, "the canvas is black outside the CRTC rectangle (%d %d %d)", p[0], p[1], p[2]);
+        fbo_pixel(&t, 32, 24, p);
+        CHECK(p[0] > 190, "the picture is inside it (%d)", p[0]);
+        fbo_free(&t);
+    }
+    glDeleteTextures(1, &halves);
+    glDeleteTextures(1, &grey);
+    ts_chain_destroy(c);
+    ts_bundle_free(b);
+}
+
 int main(void) {
     EGLDisplay dpy = EGL_NO_DISPLAY;
     ts_gl_caps caps;
@@ -617,6 +1145,16 @@ int main(void) {
     s2_rotation0("pass 0 p.glsl");                     /* viewport:1, drawn straight into framebuffer 0 */
     s2_rotation0("pass 0 p.glsl scale=source:1");      /* its own target, then the rotated copy */
     s2_rotation0("pass 0 p.glsl scale=absolute:3,absolute:5"); /* the same, at a size unrelated to either */
+    if (caps.gles_major >= 3) {
+        test_f2_orientation(&caps);
+        test_f2_binds(&caps);
+        test_f2_state(&caps);
+        test_f2_caps(&caps);
+        test_f2_frame_shapes(&caps);
+    } else {
+        CHECK(0, "llvmpipe should give GLES 3 for the format-2 tests");
+    }
+    test_f2_folder();
     eglMakeCurrent(dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
     eglTerminate(dpy);
     printf("runner_test: %d checks, %d failed\n", s_tests, s_failed);

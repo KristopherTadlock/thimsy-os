@@ -8,14 +8,19 @@
 #   make check-grid   the shared pixel-grid detector (nano/shade/PixelGrid.c) compiled as C++ too, and
 #                   held to Android's ThimsyPixelGrid, taken from patches/thimsy/0001-thimsy.patch, on
 #                   the same frames (pixel_grid_parity, OA-79 Q16)
-#   make check-core   the core's tests with AddressSanitizer and UBSan
+#   make check-core   the core's tests with AddressSanitizer and UBSan (since SHADE-CHAIN also the
+#                   manifest through the shared nano/shade/ShadeBundle.h, the published bundle value,
+#                   the effective target and the shared planner nano/shade/ShadeChainPlan.h), and the
+#                   planner and the bundle reader compiled as C++ (tests/shade_chain_cxx.cpp)
 #   make check-crop   Android's own crop factors (gammaCropScale in ThimsySurfaceFilter.h, with the
 #                   ThimsyShaderTarget.h it includes, both taken from the same patch) against the
 #                   table tests/fixtures/crop_scale_cases.txt and against the shared pg_crop_scale
 #                   (android_crop_test)
 #   make check-gl   the GL tests on Mesa's llvmpipe: the runner's (every built-in compiled as GLSL ES
 #                   1.00 and 3.00, the built-ins at every rotation, the crops, Blur Fill, the budget
-#                   and S2), then the pixel grid's passes (grid_gl_test) against Android's C++
+#                   and S2; bundle format 2 through the shared runner nano/shade/gl/ShadeGlRunner.c,
+#                   which src/gl/runner.c compiles in: slang-global-shaders.md 12.4's rules on small
+#                   presets, SHADE-CHAIN; and the shared runner compiled as C++), then the pixel grid's passes (grid_gl_test) against Android's C++
 #                   reference: tests/fixtures/pixel_grid/dump_reference.cpp, built with the patch's
 #                   ThimsyPixelGrid.cpp and run into $(O)/grid-dumps first (surfaceless EGL; needs
 #                   libEGL, libGLESv2 and Mesa's software driver, no display or GPU)
@@ -47,8 +52,10 @@ AR ?= ar
 
 STD := -std=c11
 WARN := -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes
-# nano/shade: the global shaders' model shared with Nano (GlobalShaderModel.h, through shade_core.h)
-# and the shared pixel-grid detector (PixelGrid.h and PixelGrid.c, through shade_grid.h).
+# nano/shade: the global shaders' model shared with Nano (GlobalShaderModel.h, through shade_core.h),
+# the shared pixel-grid detector (PixelGrid.h and PixelGrid.c, through shade_grid.h), the bundle
+# reader and chain planner (ShadeBundle.h, ShadeChainPlan.h) and the GL runner (gl/ShadeGlRunner.c,
+# which src/gl/runner.c includes, so no rule here names it).
 NANO_SHADE := $(abspath $(SRC)/../../../nano/shade)
 INC := -I$(SRC)/include -I$(SRC)/src -I$(NANO_SHADE)
 REL_FLAGS := -O2 -g -fPIC -fvisibility=hidden
@@ -121,8 +128,21 @@ check: check-grid check-core check-crop
 check-grid: guard $(O)/test/PixelGrid_cxx.o $(O)/test/pixel_grid_parity
 	$(TEST_RUN) $(O)/test/pixel_grid_parity
 
-check-core: guard $(O)/test/core_test
+check-core: guard $(O)/test/core_test $(O)/test/shade_chain_cxx.o
 	$(TEST_ENV) $(TEST_RUN) $(O)/test/core_test
+
+# SHADE-CHAIN: the shared planner and bundle reader are C11 that also compiles as C++ (Android's bundle
+# runner includes them from C++ at SA1), as PixelGrid_cxx.o holds the detector to.
+$(O)/test/shade_chain_cxx.o: $(SRC)/tests/shade_chain_cxx.cpp $(NANO_SHADE)/ShadeChainPlan.h $(NANO_SHADE)/ShadeBundle.h \
+		$(NANO_SHADE)/GlobalShaderModel.h | guard
+	@mkdir -p $(@D)
+	$(CC_RUN) $(CXX) -std=c++17 $(CXX_WARN) -O2 -I$(NANO_SHADE) -c $< -o $@
+
+# The shared GL runner as C++ too (it needs the GLES headers, as check-gl does).
+$(O)/test/ShadeGlRunner_cxx.o: $(NANO_SHADE)/gl/ShadeGlRunner.c $(NANO_SHADE)/gl/ShadeGlRunner.h \
+		$(NANO_SHADE)/ShadeChainPlan.h $(NANO_SHADE)/ShadeBundle.h | guard
+	@mkdir -p $(@D)
+	$(CC_RUN) $(CXX) -x c++ -std=c++17 $(CXX_WARN) -O2 -I$(NANO_SHADE) -c $< -o $@
 
 check-crop: guard $(O)/test/android_crop_test
 	$(TEST_ENV) $(TEST_RUN) $(O)/test/android_crop_test
@@ -202,7 +222,7 @@ $(O)/grid-dumps/case_vonly/plan.json: $(O)/test/dump_reference | guard
 	@mkdir -p $(O)/grid-dumps
 	cd $(O)/grid-dumps && $(TEST_RUN) $(O)/test/dump_reference
 
-check-gl: guard $(O)/test/runner_test $(O)/test/grid_gl_test $(O)/grid-dumps/case_vonly/plan.json
+check-gl: guard $(O)/test/runner_test $(O)/test/ShadeGlRunner_cxx.o $(O)/test/grid_gl_test $(O)/grid-dumps/case_vonly/plan.json
 	$(GL_TEST_ENV) $(TEST_RUN) $(O)/test/runner_test
 	$(GL_TEST_ENV) THIMSY_GRID_DUMPS=$(O)/grid-dumps $(TEST_RUN) $(O)/test/grid_gl_test
 

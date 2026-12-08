@@ -1,13 +1,17 @@
 /* SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Thimsy OS contributors
  *
- * libthimsy-shade's core tests (make check). The cases live in tests/fixtures/, which
+ * libthimsy-shade's core tests (make check). Since SHADE-CHAIN also the manifest through the shared
+ * parser (format 2, its own target, a comma locale), the published "<target>:<key>", the effective
+ * target's order, and the shared planner (ShadeChainPlan.h: variants, fallbacks, sizes, the budget,
+ * the history ring, the timing, the MVP, a plane's geometry). The fixture cases live in tests/fixtures/, which
  * linux/tests/test_global_shaders.py also reads against its Python reference, so the C core and
  * the reference are held to the same numbers. THIMSY_SHADE_FIXTURES names the fixtures folder and
  * THIMSY_SHADE_BUILTIN the built-in bundles (linux/src/thimsy-shaders/builtin).
  */
 #define _POSIX_C_SOURCE 200809L
 
+#include <locale.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -534,7 +538,7 @@ static void sizes_line(char* line, int lineno) {
         CHECK(0, "pass_sizes.txt:%d: bundle", lineno);
         return;
     }
-    for (i = 0; i < s_m.param_count; i++) values[i] = s_m.params[i].def;
+    for (i = 0; i < s_m.sb.param_count; i++) values[i] = s_m.sb.params[i].def;
     if (!read_floats(&cur, dims, 4)) {
         CHECK(0, "pass_sizes.txt:%d: sizes", lineno);
         return;
@@ -554,10 +558,10 @@ static void sizes_line(char* line, int lineno) {
     view.height = (int)dims[3];
     CHECK(ts_pass_sizes(&s_m, orig, view, values, 8192, 0, sizes), "pass_sizes.txt:%d: sizes refused", lineno);
     cur = arrow + 2;
-    for (i = 0; i < s_m.pass_count; i++) {
+    for (i = 0; i < s_m.sb.pass_count; i++) {
         int w = 0, h = 0;
         if (!ts_text_token(&cur, tok, sizeof(tok)) || sscanf(tok, "%dx%d", &w, &h) != 2) {
-            CHECK(0, "pass_sizes.txt:%d: %d passes expected", lineno, s_m.pass_count);
+            CHECK(0, "pass_sizes.txt:%d: %d passes expected", lineno, s_m.sb.pass_count);
             return;
         }
         CHECK(sizes[i].width == w && sizes[i].height == h, "pass_sizes.txt:%d: pass %d is %dx%d", lineno, i,
@@ -580,7 +584,7 @@ static void test_manifest_rules(void) {
     };
     char err[128];
     size_t i;
-    ts_manifest m;
+    static ts_manifest m; /* large: the format-2 tables */
     float values[2] = {0.5f, 0};
     ts_size sizes[2], o = {100, 50}, v = {200, 100};
     for (i = 0; i < sizeof(kBad) / sizeof(kBad[0]); i++)
@@ -588,12 +592,12 @@ static void test_manifest_rules(void) {
     {
         const char* good = "param uS k 0.5 0.1 1 0.01\npass 0 a.glsl scale=source:2,absolute:7 mod=3\npass 1 b.glsl\n";
         CHECK(ts_manifest_parse(good, strlen(good), &m, err, sizeof(err)), "good manifest: %s", err);
-        CHECK(m.passes[1].sx.type == TS_SCALE_VIEWPORT, "the last pass defaults to the viewport");
+        CHECK(m.sb.passes[1].sx.type == SB_SCALE_VIEWPORT, "the last pass defaults to the viewport");
         CHECK(ts_pass_sizes(&m, o, v, values, 4096, 0, sizes) && sizes[0].width == 200 && sizes[0].height == 7 &&
                   sizes[1].width == 200 && sizes[1].height == 100,
               "per-axis scale types");
         CHECK(!ts_pass_sizes(&m, o, v, values, 4096, 1000, sizes), "the budget refuses the chain");
-        CHECK(ts_pass_frame_count(&m.passes[0], 10) == 1 && ts_pass_frame_count(&m.passes[1], 10) == 10, "frame count mod");
+        CHECK(ts_pass_frame_count(&m.sb.passes[0], 10) == 1 && ts_pass_frame_count(&m.sb.passes[1], 10) == 10, "frame count mod");
     }
     {
         const char* text = "param uA file:alpha 0.5 0 1 0.1\nparam uB crt-simple.curv 0.03 0 0.1 0.001\n"
@@ -628,16 +632,16 @@ static void test_builtin_binding(void) {
     for (b = 0; b < 4; b++) {
         int first = gs_param_first(kTypes[b], &n);
         CHECK(load_manifest(kBundles[b], &s_m), "%s's manifest parses", kBundles[b]);
-        CHECK(s_m.builtin == kTypes[b], "%s binds its type", kBundles[b]);
+        CHECK(s_m.sb.builtin == kTypes[b], "%s binds its type", kBundles[b]);
         for (i = first; i < first + n; i++) {
             p = ts_manifest_param(&s_m, gs_param_row_get(i)->uniform);
-            CHECK(p >= 0 && s_m.params[p].bind == TS_BIND_SLIDER && s_m.params[p].bind_index == i, "%s binds %s",
+            CHECK(p >= 0 && s_m.param_binds[p].bind == TS_BIND_SLIDER && s_m.param_binds[p].bind_index == i, "%s binds %s",
                   kBundles[b], gs_param_row_get(i)->uniform);
         }
         for (i = 0; i < GS_SWITCH_COUNT; i++) {
             if (gs_switch_rows()[i].type != kTypes[b]) continue;
             p = ts_manifest_param(&s_m, gs_switch_rows()[i].uniform);
-            CHECK(p >= 0 && s_m.params[p].bind == TS_BIND_SWITCH, "%s binds %s", kBundles[b], gs_switch_rows()[i].suffix);
+            CHECK(p >= 0 && s_m.param_binds[p].bind == TS_BIND_SWITCH, "%s binds %s", kBundles[b], gs_switch_rows()[i].suffix);
         }
     }
     CHECK(load_manifest("crt-simple", &s_m), "crt-simple");
@@ -662,7 +666,7 @@ static void test_builtin_binding(void) {
         const char* twice = "builtin crt-simple\nparam uScanPx k 1 0 2 1\npass 0 a.glsl\n";
         const char* custom = "builtin custom-gl\npass 0 a.glsl\n";
         char err[128];
-        ts_manifest m;
+        static ts_manifest m;
         CHECK(!ts_manifest_parse(twice, strlen(twice), &m, err, sizeof(err)), "a bound uniform listed again");
         CHECK(!ts_manifest_parse(custom, strlen(custom), &m, err, sizeof(err)), "builtin names a built-in type");
     }
@@ -683,11 +687,11 @@ static void test_blur_fill_sizes(void) {
     res = ts_manifest_param(&s_m, "uResScale");
     CHECK(res >= 0, "blur-fill binds uResScale");
     if (res < 0) return;
-    last = s_m.pass_count - 1;
+    last = s_m.sb.pass_count - 1;
     for (a = 0; a < sizeof(kRes) / sizeof(kRes[0]); a++) {
         for (b = 0; b < sizeof(kView) / sizeof(kView[0]); b++) {
             int bw, bh;
-            for (i = 0; i < s_m.param_count; i++) values[i] = s_m.params[i].def;
+            for (i = 0; i < s_m.sb.param_count; i++) values[i] = s_m.sb.params[i].def;
             values[res] = kRes[a];
             v.width = kView[b][0];
             v.height = kView[b][1];
@@ -702,7 +706,7 @@ static void test_blur_fill_sizes(void) {
                       i, bw, bh, kRes[a], v.width, v.height);
         }
     }
-    for (i = 0; i < s_m.param_count; i++) values[i] = s_m.params[i].def;
+    for (i = 0; i < s_m.sb.param_count; i++) values[i] = s_m.sb.params[i].def;
     v.width = 640;
     v.height = 480;
     CHECK(!ts_pass_sizes(&s_m, v, v, values, 8192, 320L * 240L, sizes), "a budget under the targets refuses the chain");
@@ -723,6 +727,287 @@ static void test_status(void) {
     CHECK(gs_status_parse("") == GS_STATUS_OK && gs_status_parse("weird") == GS_STATUS_OTHER &&
               strcmp(gs_status_reason(GS_STATUS_OTHER), "Incompatible") == 0,
           "unset is ok; anything else is flagged");
+}
+
+/* ---- Format 2 through the shared parser (SHADE-CHAIN) ----------------------------------------- */
+
+static const char kF2Manifest[] =
+    "thimsy-bundle 2\ntarget composition\ntarget-from pragma\nneeds es300\ngeometry quad01\npreamble bare\n"
+    "pass 0 p0 scale=original:0.5,original:0.5 filter=unspec wrap=border mipmap=0 format=rgba16f variants=es100,es300\n"
+    "pass 1 p1 scale=viewport:1,viewport:1 filter=linear wrap=edge mipmap=1 format=rgba8 variants=es300\n"
+    "param Strength file:Strength 0.5 0 1 0.1\n"
+    "feedback 0\n"
+    "bind 0 MVP mvp\nbind 0 Source source\nbind 1 MVP mvp\nbind 1 Source source\n"
+    "bind 1 PassFeedback0 pass-feedback:0\nbind 1 Strength param:Strength\n";
+
+static void test_format2_manifest(void) {
+    static ts_manifest m, copy;
+    char err[256] = "";
+    gs_status st = GS_STATUS_OK;
+    gs_target_resolved own;
+    float values[1] = {0};
+    CHECK(ts_manifest_parse_ex(kF2Manifest, strlen(kF2Manifest), &m, &st, err, sizeof(err)) && st == GS_STATUS_OK,
+          "a format-2 manifest parses through ShadeBundle.h: %s", err);
+    CHECK(m.sb.format == 2 && m.sb.pass_count == 2 && m.sb.bind_count == 6 && m.sb.param_count == 1, "its items");
+    CHECK(m.sb.params == m.params && m.sb.binds == m.binds, "the tables are the manifest's own");
+    CHECK(ts_manifest_own_target(&m, &own) && own.target == GS_TARGET_COMPOSITION && own.origin == GS_ORIGIN_PRAGMA,
+          "the bundle's own target and where it came from");
+    ts_manifest_copy(&copy, &m);
+    CHECK(copy.sb.params == copy.params && copy.sb.binds == copy.binds && copy.sb.param_count == 1 &&
+              strcmp(copy.sb.binds[5].ref, "Strength") == 0,
+          "a copy points at its own tables");
+    {
+        const char* text = "Strength=0.8\n";
+        CHECK(ts_param_file_apply(&m, text, strlen(text), values) == 1 && near(values[0], 0.8f),
+              "a format-2 param takes .shader_params by its id");
+    }
+    {
+        const char* three = "thimsy-bundle 3\npass 0 a\n";
+        CHECK(!ts_manifest_parse_ex(three, strlen(three), &m, &st, err, sizeof(err)) && st == GS_STATUS_UNSUPPORTED &&
+                  strcmp(err, "bundle format 3") == 0,
+              "an unknown format is unsupported (%s)", err);
+    }
+    {
+        const char* f1 = "pass 0 a.glsl\n";
+        CHECK(ts_manifest_parse(f1, strlen(f1), &m, err, sizeof(err)) && !ts_manifest_own_target(&m, &own),
+              "format 1 carries no target");
+    }
+    {
+        /* The manifest always uses '.', whatever LC_NUMERIC says: the hook parses it inside games. */
+        const char* loc = setlocale(LC_NUMERIC, "de_DE.UTF-8");
+        if (loc == NULL) loc = setlocale(LC_NUMERIC, "fr_FR.UTF-8");
+        if (loc != NULL) {
+            CHECK(ts_manifest_parse_ex(kF2Manifest, strlen(kF2Manifest), &m, &st, err, sizeof(err)) &&
+                      near(m.sb.params[0].def, 0.5f) && near(m.sb.passes[0].sx.factor, 0.5f),
+                  "a comma locale does not change the manifest's numbers (%s): %s", loc, err);
+            setlocale(LC_NUMERIC, "C");
+        } else {
+            printf("core_test: no comma-decimal locale installed; the locale case was not run\n");
+        }
+    }
+}
+
+/* ---- The published bundle and the effective target (3.6, 4.11) ------------------------------- */
+
+static const char* fake_env_cache(const char* name) {
+    return strcmp(name, "THIMSY_SHADER_CACHE") == 0 ? "/tmp/cache" : NULL;
+}
+static const char* fake_env_none(const char* name) {
+    (void)name;
+    return NULL;
+}
+
+static void test_published_bundle(void) {
+    ts_store st;
+    ts_settings s;
+    char dir[256];
+    ts_store_clear(&st);
+    ts_store_set(&st, "persist.gammaos.shader.enable", "1");
+    ts_store_set(&st, "persist.gammaos.shader.type", "custom-vk");
+    ts_store_set(&st, "sys.thimsy.shader.bundle", "composition:0123456789abcdef0123456789abcdef");
+    ts_settings_read(&st, &s);
+    CHECK(s.bundle_target == GS_TARGET_COMPOSITION && strcmp(s.bundle_key, "0123456789abcdef0123456789abcdef") == 0 &&
+              !s.bundle_bad && s.bundle[0] != '\0',
+          "<target>:<key> is read with the shared parser");
+    CHECK(ts_bundle_dir(&s, "/storage/.cache/thimsy/shaders", dir, sizeof(dir)) &&
+              strcmp(dir, "/storage/.cache/thimsy/shaders/0123456789abcdef0123456789abcdef") == 0,
+          "the bundle's folder is the key under the cache (%s)", dir);
+    CHECK(strcmp(ts_shader_cache_root(fake_env_cache), "/tmp/cache") == 0 &&
+              strcmp(ts_shader_cache_root(fake_env_none), "/storage/.cache/thimsy/shaders") == 0,
+          "the cache root: THIMSY_SHADER_CACHE, else the device's");
+    ts_store_set(&st, "sys.thimsy.shader.bundle", "/storage/.cache/thimsy/shaders/0123abcd");
+    ts_settings_read(&st, &s);
+    CHECK(s.bundle_bad && s.bundle[0] == '\0' && !ts_bundle_dir(&s, "/c", dir, sizeof(dir)),
+          "the old path form names no bundle");
+    ts_store_set(&st, "sys.thimsy.shader.bundle", "Surface:0123456789abcdef0123456789abcdef");
+    ts_settings_read(&st, &s);
+    CHECK(s.bundle_bad, "the published target is strict (3.1)");
+    ts_store_set(&st, "persist.gammaos.shader.test_overlay", "1");
+    ts_settings_read(&st, &s);
+    CHECK(s.test_overlay == 1, "test_overlay is read");
+}
+
+/* Every combination of the menu, the published target (before the bundle is read) and the bundle's
+ * own target: the shared order, Apply To first (OA-74). */
+static void test_target_effective(void) {
+    static const gs_target_choice kChoices[3] = {GS_TARGET_PRESET, GS_TARGET_SURFACE, GS_TARGET_COMPOSITION};
+    ts_settings s;
+    int a, b, own_i;
+    memset(&s, 0, sizeof(s));
+    for (a = 0; a < 3; a++) {
+        for (b = 0; b < 3; b++) {
+            gs_target_resolved r;
+            s.custom_target = kChoices[a];
+            s.bundle_target = kChoices[b];
+            ts_settings_set_own_target(&s, NULL);
+            r = ts_target_effective(&s);
+            if (kChoices[a] != GS_TARGET_PRESET)
+                CHECK(r.target == kChoices[a] && r.origin == GS_ORIGIN_MENU, "the menu first (%d %d)", a, b);
+            else if (kChoices[b] != GS_TARGET_PRESET)
+                CHECK(r.target == kChoices[b], "then the published target (%d)", b);
+            else
+                CHECK(r.target == GS_TARGET_SURFACE && r.origin == GS_ORIGIN_DEFAULT, "then surface");
+            for (own_i = 1; own_i < 3; own_i++) {
+                gs_target_resolved own;
+                own.target = kChoices[own_i];
+                own.origin = own_i == 1 ? GS_ORIGIN_PRESET : GS_ORIGIN_PRAGMA;
+                ts_settings_set_own_target(&s, &own);
+                r = ts_target_effective(&s);
+                if (kChoices[a] != GS_TARGET_PRESET)
+                    CHECK(r.target == kChoices[a] && r.origin == GS_ORIGIN_MENU, "the menu beats the bundle's own");
+                else
+                    CHECK(r.target == own.target && r.origin == own.origin,
+                          "the bundle's own target, with its origin, over the published one (%d %d)", b, own_i);
+            }
+        }
+    }
+    /* The pixel grid follows the effective target: native pixels only on surface. */
+    memset(&s, 0, sizeof(s));
+    s.enabled = 1;
+    s.type = GS_TYPE_CUSTOM_GL;
+    {
+        gs_target_resolved own;
+        own.target = GS_TARGET_COMPOSITION;
+        own.origin = GS_ORIGIN_PRAGMA;
+        ts_settings_set_own_target(&s, &own);
+        CHECK(ts_grid_mode_of(&s) == TS_GRID_OFF, "a preset whose pragma says composition never detects");
+        s.custom_target = GS_TARGET_SURFACE;
+        CHECK(ts_grid_mode_of(&s) == TS_GRID_NATIVE, "Just Games over a composition pragma detects");
+        s.custom_target = GS_TARGET_PRESET;
+        ts_settings_set_own_target(&s, NULL);
+        s.bundle_target = GS_TARGET_COMPOSITION;
+        CHECK(ts_grid_mode_of(&s) == TS_GRID_OFF, "before the bundle is read, the published composition holds");
+    }
+}
+
+/* ---- The shared planner (nano/shade/ShadeChainPlan.h) ----------------------------------------- */
+
+static scp_caps caps_of(int major, int minor, int half, int full, int linear, int border) {
+    scp_caps c;
+    memset(&c, 0, sizeof(c));
+    c.gles_major = major;
+    c.gles_minor = minor;
+    c.half_float_targets = half;
+    c.float_targets = full;
+    c.float_linear = linear;
+    c.srgb_targets = major >= 3;
+    c.border_clamp = border;
+    c.max_texture_size = 4096;
+    return c;
+}
+
+static void test_chain_plan(void) {
+    static ts_manifest m;
+    static scp_load load;
+    char err[256] = "";
+    scp_caps c;
+    scp_size sizes[TS_MAX_PASSES], o = {64, 48}, v = {640, 480};
+    CHECK(ts_manifest_parse(kF2Manifest, strlen(kF2Manifest), &m, err, sizeof(err)), "manifest: %s", err);
+
+    c = caps_of(3, 2, 1, 1, 1, 1);
+    CHECK(scp_plan_load(&m.sb, &c, &load) && load.status == GS_STATUS_OK && load.notes[0] == '\0', "ES 3.2: no fallback");
+    CHECK(load.passes[0].variant == SB_VARIANT_ES300 && load.passes[0].version == 300, "the highest variant that fits");
+    CHECK(load.passes[0].filter_linear && load.passes[0].wrap == SB_WRAP_BORDER && load.passes[0].format == SB_FMT_RGBA16F,
+          "unspec is linear; border and rgba16f kept");
+    CHECK(load.passes[1].mipmap, "mipmap_input on ES 3");
+
+    c = caps_of(3, 0, 0, 0, 0, 0);
+    CHECK(scp_plan_load(&m.sb, &c, &load) && load.passes[0].format == SB_FMT_RGBA8 && load.passes[0].wrap == SB_WRAP_EDGE,
+          "no float targets and no border clamp: rgba8 and edge");
+    CHECK(strstr(load.notes, "pass 0: rgba16f does not render here, rgba8 used") != NULL &&
+              strstr(load.notes, "pass 0: no border clamp, edge used") != NULL,
+          "both fallbacks noted (%s)", load.notes);
+
+    c = caps_of(2, 0, 0, 0, 0, 0);
+    CHECK(!scp_plan_load(&m.sb, &c, &load) && load.status == GS_STATUS_UNSUPPORTED &&
+              strcmp(load.reason, "needs GLES 3.0") == 0,
+          "pass 1 has no ES 1.00 variant: unsupported on GLES 2 (%s)", load.reason);
+    {
+        static ts_manifest mi;
+        const char* text = "thimsy-bundle 2\ntarget surface\ntarget-from default\nneeds es100\ngeometry quad01\n"
+                           "preamble bare\npass 0 p scale=viewport:1,viewport:1 filter=linear wrap=edge mipmap=0 "
+                           "format=r8ui variants=es100\n";
+        CHECK(ts_manifest_parse(text, strlen(text), &mi, err, sizeof(err)), "int manifest: %s", err);
+        CHECK(!scp_plan_load(&mi.sb, &c, &load) && load.status == GS_STATUS_COMPILE_FAIL, "an integer target on GLES 2");
+        c = caps_of(3, 0, 1, 1, 0, 0);
+        CHECK(scp_plan_load(&mi.sb, &c, &load) && !load.passes[0].filter_linear, "integer targets are never linear");
+    }
+    c = caps_of(3, 0, 1, 1, 0, 1);
+    CHECK(!scp_format_filterable(SB_FMT_RGBA32F, &c) && scp_format_filterable(SB_FMT_RGBA16F, &c) &&
+              !scp_format_filterable(SB_FMT_RGBA8UI, &c),
+          "32-bit floats filter only with OES_texture_float_linear (4.5.3)");
+    {
+        scp_pass_load pl;
+        memset(&pl, 0, sizeof(pl));
+        pl.filter_linear = 1;
+        pl.mipmap = 1;
+        CHECK(!scp_input_linear(&pl, SB_FMT_RGBA32F, &c) && !scp_input_mipmap(&pl, SB_FMT_RGBA32F, &c) &&
+                  scp_input_linear(&pl, SB_FMT_RGBA8, &c) && scp_input_mipmap(&pl, SB_FMT_RGBA8, &c),
+              "a 32-bit float input is nearest with no mipmaps without float_linear");
+    }
+
+    scp_pass_sizes(&m.sb, o, v, NULL, 4096, sizes);
+    CHECK(sizes[0].w == 32 && sizes[0].h == 24 && sizes[1].w == 640 && sizes[1].h == 480, "the original scale type");
+    c = caps_of(3, 2, 1, 1, 1, 1);
+    scp_plan_load(&m.sb, &c, &load);
+    CHECK(scp_chain_bytes(&m.sb, &load, sizes, o, NULL, 0) == 32LL * 24 * 8 * 2 + 640LL * 480 * 4,
+          "the budget counts rgba16f at 8 bytes, twice for its feedback");
+    CHECK(scp_budget_bytes(1000000) == (32LL << 20) && scp_budget_bytes(4000000) == (128LL << 20) &&
+              scp_budget_bytes(0) == (128LL << 20),
+          "32 MB at or under 1.5 GiB of RAM, 128 MB above");
+    {
+        sb_pass p;
+        memset(&p, 0, sizeof(p));
+        p.frame_count_mod = 3;
+        CHECK(scp_pass_frame_count(&p, 10) == 1, "frame_count_mod");
+    }
+    {
+        scp_history h;
+        int slot;
+        scp_history_init(&h, 2); /* 3 slots: this frame's Original and two back */
+        CHECK(scp_history_slot(&h, 1) < 0, "no frame yet: Original");
+        slot = scp_history_next(&h);
+        scp_history_push(&h, slot); /* frame A */
+        CHECK(scp_history_slot(&h, 1) < 0, "the first frame has no previous one");
+        scp_history_push(&h, scp_history_next(&h)); /* frame B */
+        CHECK(scp_history_slot(&h, 1) == slot && scp_history_slot(&h, 2) < 0, "History1 is A while B draws");
+        CHECK(scp_history_slot(&h, 1) == slot, "a replay of B (no push) still sees A");
+        scp_history_push(&h, scp_history_next(&h)); /* frame C */
+        CHECK(scp_history_slot(&h, 2) == slot, "History2 is A while C draws");
+    }
+    {
+        scp_timing t;
+        int i;
+        scp_timing_init(&t);
+        CHECK(near(t.fps, 60.0f), "60 until measured");
+        for (i = 0; i <= 31; i++) scp_timing_present(&t, 1000000000LL + (int64_t)i * 33333333LL); /* a window of 31 frames over just over a second */
+        CHECK(near(t.fps, 30.0f) && t.delta_us == 33333, "30 frames a second, 33333 us apart (%g, %u)", (double)t.fps,
+              (unsigned)t.delta_us);
+    }
+    {
+        float mvp[16];
+        const scp_affine unit = scp_affine_scale(64.0f, 48.0f);
+        scp_mvp(unit, 64, 48, mvp);
+        CHECK(near(mvp[0], 2.0f) && near(mvp[5], 2.0f) && near(mvp[12], -1.0f) && near(mvp[13], -1.0f),
+              "a plain target's MVP maps 0..1 to -1..1");
+    }
+    {
+        scp_geometry g;
+        scp_rect src = {0, 0, 320, 240}, dst = {80, 0, 480, 360};
+        CHECK(scp_geometry_plan(GS_TARGET_SURFACE, 640, 480, NULL, NULL, 640, 480, &g) && g.whole && !g.rewrite &&
+                  g.out_w == 640,
+              "a game drawing its own frame: the whole buffer, nothing rewritten");
+        CHECK(scp_geometry_plan(GS_TARGET_SURFACE, 640, 480, &src, &dst, 640, 360, &g) && !g.whole && !g.place &&
+                  g.out_w == 480 && g.out_h == 360 && g.input.w == 320 && g.commit_dst.x == 80 && g.commit_src.w == 480 &&
+                  g.rewrite,
+              "surface on a scaled plane: SRC in, CRTC-sized out at CRTC");
+        CHECK(scp_geometry_plan(GS_TARGET_COMPOSITION, 640, 480, &src, &dst, 640, 360, &g) && g.place &&
+                  g.canvas_w == 640 && g.canvas_dst.x == 80 && g.out_w == 640 && g.out_h == 360 && g.commit_dst.x == 0 &&
+                  g.commit_dst.w == 640,
+              "composition on a scaled plane: a mode canvas, committed full screen");
+        src.x = 400;
+        CHECK(!scp_geometry_plan(GS_TARGET_SURFACE, 640, 480, &src, &dst, 640, 360, &g), "a SRC outside the buffer");
+    }
 }
 
 static void run_fixture(const char* name, void (*fn)(char*, int)) {
@@ -746,6 +1031,10 @@ int main(void) {
     test_blur_fill_sizes();
     test_status();
     test_pixel_grid();
+    test_format2_manifest();
+    test_published_bundle();
+    test_target_effective();
+    test_chain_plan();
     printf("%d tests, %d failed\n", s_tests, s_failed);
     return s_failed ? 1 : 0;
 }

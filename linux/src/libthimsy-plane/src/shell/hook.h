@@ -66,7 +66,8 @@ void* tp_interposer_for(const char* name);
 
 #define TP_RING 3
 #define TP_GBM_MAX 4
-#define TP_REQ_MAX 8
+/* FB_ID, rotation and the eight SRC and CRTC properties of a request (SHADE-CHAIN: 7.2's rectangle). */
+#define TP_REQ_MAX 16
 
 typedef struct {
     struct gbm_bo* bo;     /* NULL for a dumb buffer */
@@ -155,6 +156,20 @@ typedef struct {
     tp_req_prop req_props[TP_REQ_MAX];
     int panel_rotation;
     int plane_rotation;
+    /* The game's primary plane rectangle (slang-global-shaders.md 7.2), as its atomic commits set
+     * it: SRC_X, SRC_Y, SRC_W, SRC_H (16.16 fixed point), CRTC_X, CRTC_Y, CRTC_W, CRTC_H, with each
+     * property's id; bit i of plane_rect_mask says rect[i] is known. The kernel keeps a plane's
+     * values between commits, so these are kept too. */
+    uint32_t plane_rect_plane;
+    uint32_t plane_rect_props[8];
+    uint64_t plane_rect[8];
+    unsigned plane_rect_mask;
+    /* What the shader pass wants on the plane instead (shade_pass.c): rect_rewrite while the scanout
+     * buffer it returned needs the rectangle rect_out; rect_on_plane while the plane holds it, so a
+     * pass-through commit puts the game's own back. */
+    int rect_rewrite;
+    uint64_t rect_out[8];
+    int rect_on_plane;
 
     /* The shader. */
     tp_shade_state shade;
@@ -254,6 +269,15 @@ void tp_shade_s2_free_locked(void);
 
 /* Forgets an import (tp_g.lock held): a framebuffer was removed or replaced. */
 void tp_shade_drop_import_locked(const tp_fb* fb);
+
+/* tp_g.lock held, in a game's atomic commit: the request set property i (0 SRC_X ... 7 CRTC_H) of
+ * the primary plane to value. */
+void tp_shade_note_rect_locked(uint32_t plane, int i, uint32_t prop_id, uint64_t value);
+
+/* tp_g.lock held: adds to req the rectangle the shaded buffer needs (rect_out, when rect_rewrite) or,
+ * with own 1, the game's own rectangle (a pass-through after a rewrite). Returns 0 when a property id
+ * is unknown or the add failed: the caller then commits without it. */
+int tp_shade_rect_add_locked(drmModeAtomicReqPtr req, uint32_t plane, int own);
 
 /* The watch thread compiles bundle dir in the compile context and publishes it as pending. */
 void tp_shade_compile_on_thread(const char* dir);

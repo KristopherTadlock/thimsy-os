@@ -17,6 +17,14 @@
  * The pixel grid's passes (slang-global-shaders.md 7.3.2) run on both paths: on S1 in the hook's
  * frame context, on S2 in the game's context on the copy, with the same non-blocking readback and the
  * same worker (CU-GRID-1). On GLES 2 only Pass C's resampling runs (CU-GRID-2).
+ *
+ * SHADE-CHAIN: a custom bundle is sys.thimsy.shader.bundle's "<target>:<key>" under the shader cache
+ * (slang-global-shaders.md 4.11); the effective target is the shared rule's (Apply To, the bundle's
+ * own target, surface), and a change of it starts the chain's state over (9.7). On path S1 a custom
+ * preset follows the game's plane (7.2): surface takes the SRC rectangle and draws it at the CRTC
+ * size, composition draws the picture as the display shows it over the whole mode, and the commit's
+ * SRC and CRTC are rewritten for the scanout buffer (interpose.c adds them). A preset on Just Games on
+ * a GPU with no float colour buffers is published as no_float_buffers, not only logged.
  */
 #define _GNU_SOURCE
 
@@ -71,6 +79,19 @@ static long s_budget_px = -1;
 static ts_grid* s_s2_grid;
 static int s_s2_grid_unavailable;
 static int s_grid_y_up = -1; /* the path the detector's state is for: 0 S1, 1 S2 */
+/* The effective target the chain last ran for (custom types); a change resets the chain (9.7). */
+static gs_target_choice s_target_used = GS_TARGET_PRESET;
+/* The geometry the last shaded game frame was drawn with (7.2): a re-shade keeps it, since its
+ * commit changes only the plane's framebuffer. */
+static int s_geom_valid;
+static scp_geometry s_geom_committed;
+/* The mode behind the game's plane, read once per plane and rectangle (drmModeGetPlane and
+ * drmModeGetCrtc), never per frame. */
+static uint32_t s_mode_plane;
+static uint64_t s_mode_rect[4];
+static int s_mode_w, s_mode_h;
+static int s_rotated_rect_logged;
+static const char* s_cache_root;
 
 static long budget_px(void) {
     /* A custom chain's targets are capped per device (global-shaders.md 10.1): 32 MB of RGBA8 on
@@ -213,6 +234,56 @@ static const char* builtin_root(void) {
     return d && *d ? d : "/usr/share/thimsy/shaders/builtin";
 }
 
+/* The folder the settings name: a built-in's in the image, a custom preset's bundle in the cache. */
+static void wanted_dir(char* out, size_t cap) {
+    if (gs_type_is_custom(tp_g.settings.type)) {
+        if (s_cache_root == NULL) s_cache_root = ts_shader_cache_root(NULL); /* read once, not per frame */
+        ts_bundle_dir(&tp_g.settings, s_cache_root, out, cap);
+    } else {
+        snprintf(out, cap, "%s/%s", builtin_root(), gs_type_name(tp_g.settings.type));
+    }
+}
+
+/* The bundle's own target into the settings (the effective target's second place, 3.6), from the
+ * chain that runs, or none. */
+static void apply_own_target_locked(void) {
+    const ts_chain* chain = tp_g.chain ? tp_g.chain : tp_g.s2_chain;
+    gs_target_resolved own;
+    if (gs_type_is_custom(tp_g.settings.type) && chain && ts_manifest_own_target(ts_chain_manifest(chain), &own))
+        ts_settings_set_own_target(&tp_g.settings, &own);
+    else
+        ts_settings_set_own_target(&tp_g.settings, NULL);
+}
+
+/* A change of the effective target starts the chain's history, feedback and timing over (9.7): its
+ * Original and viewport mean something else now. The programs stay. The chain's context is current. */
+static void follow_target_locked(ts_chain* chain) {
+    const gs_target_choice t = gs_type_is_custom(tp_g.settings.type) ? ts_target_effective(&tp_g.settings).target
+                                                                     : GS_TARGET_PRESET;
+    if (t == s_target_used) return;
+    if (s_target_used != GS_TARGET_PRESET && chain) ts_chain_reset(chain);
+    s_target_used = t;
+}
+
+static void report_locked(void);
+
+/* GRID-FLOATNOTE: a custom preset on Just Games where the native pixels cannot be detected because the
+ * GPU has no float colour buffers (or is GLES 2) runs on the game's own pixels and says so in its
+ * status (no_float_buffers, CU-SHADERC-8), not only in the log. Cleared when that no longer holds. */
+static void native_status_locked(int unavailable, const ts_gl_caps* caps) {
+    if (unavailable) {
+        if (tp_g.shade.status != GS_STATUS_OK) return;
+        tp_g.shade.status = GS_STATUS_NO_FLOAT_BUFFERS;
+        snprintf(tp_g.shade.reason, sizeof(tp_g.shade.reason), "%s",
+                 caps->gles_major < 3 ? "GLES 2: the game's own pixels" : "no float colour buffers: the game's own pixels");
+        report_locked();
+    } else if (tp_g.shade.status == GS_STATUS_NO_FLOAT_BUFFERS) {
+        tp_g.shade.status = GS_STATUS_OK;
+        snprintf(tp_g.shade.reason, sizeof(tp_g.shade.reason), "%s", tp_g.chain ? ts_chain_note(tp_g.chain) : "");
+        report_locked();
+    }
+}
+
 static void report_locked(void) {
     char line[256];
     tp_shade_report_line(&tp_g.shade, line, sizeof(line));
@@ -249,6 +320,7 @@ int tp_shade_refresh_locked(void) {
         tp_g.settings_used = tp_g.settings_gen;
         pthread_mutex_unlock(&tp_g.settings_lock);
         ts_settings_read(&tp_g.store, &tp_g.settings);
+        apply_own_target_locked();
         s_failed_dir[0] = '\0';
         update_params_locked();
     } else {
@@ -257,10 +329,7 @@ int tp_shade_refresh_locked(void) {
     on = tp_shade_wanted(&tp_g.settings, &why);
     want[0] = '\0';
     if (on) {
-        if (gs_type_is_custom(tp_g.settings.type))
-            snprintf(want, sizeof(want), "%s", tp_g.settings.bundle);
-        else
-            snprintf(want, sizeof(want), "%s/%s", builtin_root(), gs_type_name(tp_g.settings.type));
+        wanted_dir(want, sizeof(want));
     } else if (gs_type_is_custom(tp_g.settings.type) && tp_g.settings.enabled) {
         snprintf(tp_g.shade.reason, sizeof(tp_g.shade.reason), "%s", why);
     }
@@ -280,10 +349,7 @@ int tp_shade_refresh_locked(void) {
 static void adopt_pending_locked(void) {
     char want[sizeof(tp_g.wanted_dir)];
     if (tp_g.pending_chain == NULL) return;
-    if (gs_type_is_custom(tp_g.settings.type))
-        snprintf(want, sizeof(want), "%s", tp_g.settings.bundle);
-    else
-        snprintf(want, sizeof(want), "%s/%s", builtin_root(), gs_type_name(tp_g.settings.type));
+    wanted_dir(want, sizeof(want));
     if (strcmp(tp_g.pending_dir, want) != 0) return; /* compiled for a type no longer chosen */
     bury_chain(tp_g.chain);
     tp_g.chain = tp_g.pending_chain;
@@ -291,6 +357,8 @@ static void adopt_pending_locked(void) {
     tp_g.pending_chain = NULL;
     tp_g.pending_dir[0] = '\0';
     free_dead_locked();
+    apply_own_target_locked();
+    s_target_used = gs_type_is_custom(tp_g.settings.type) ? ts_target_effective(&tp_g.settings).target : GS_TARGET_PRESET;
     update_params_locked();
 }
 
@@ -302,6 +370,7 @@ void tp_shade_compile_on_thread(const char* dir) {
     ts_chain* chain;
     char err[512];
     const char* debug_dir = NULL;
+    gs_status load_status = GS_STATUS_OK, create_status = GS_STATUS_OK;
     uint32_t gen;
     pthread_mutex_lock(&tp_g.lock);
     if (strcmp(dir, tp_g.chain_dir) == 0 || strcmp(dir, tp_g.pending_dir) == 0 || strcmp(dir, s_failed_dir) == 0 ||
@@ -319,7 +388,7 @@ void tp_shade_compile_on_thread(const char* dir) {
     }
     pthread_mutex_unlock(&tp_g.lock);
 
-    b = ts_bundle_load(dir, err, sizeof(err));
+    b = ts_bundle_load_ex(dir, &load_status, err, sizeof(err));
     if (b == NULL) {
         pthread_mutex_lock(&tp_g.lock);
         if (gen != tp_g.ctx_gen) { /* the contexts went meanwhile: the next frame asks again */
@@ -327,7 +396,8 @@ void tp_shade_compile_on_thread(const char* dir) {
             return;
         }
         snprintf(s_failed_dir, sizeof(s_failed_dir), "%s", dir);
-        tp_g.shade.status = GS_STATUS_PARSE_FAIL;
+        /* parse_fail, or unsupported for a bundle format this build does not know (5.2). */
+        tp_g.shade.status = load_status == GS_STATUS_UNSUPPORTED ? GS_STATUS_UNSUPPORTED : GS_STATUS_PARSE_FAIL;
         snprintf(tp_g.shade.reason, sizeof(tp_g.shade.reason), "%s", err);
         report_locked();
         pthread_mutex_unlock(&tp_g.lock);
@@ -336,7 +406,7 @@ void tp_shade_compile_on_thread(const char* dir) {
     eglBindAPI(EGL_OPENGL_ES_API);
     chain = NULL;
     if (eglMakeCurrent(dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, cctx)) {
-        chain = ts_chain_create(b, &caps, debug_dir, err, sizeof(err));
+        chain = ts_chain_create_ex(b, &caps, debug_dir, &create_status, err, sizeof(err));
         eglMakeCurrent(dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
     } else {
         snprintf(err, sizeof(err), "cannot make the compile context current");
@@ -353,14 +423,15 @@ void tp_shade_compile_on_thread(const char* dir) {
     }
     if (chain == NULL) {
         snprintf(s_failed_dir, sizeof(s_failed_dir), "%s", dir);
-        tp_g.shade.status = GS_STATUS_COMPILE_FAIL;
+        /* compile_fail, or unsupported: no GLSL ES variant this context runs (4.7). */
+        tp_g.shade.status = create_status == GS_STATUS_UNSUPPORTED ? GS_STATUS_UNSUPPORTED : GS_STATUS_COMPILE_FAIL;
         snprintf(tp_g.shade.reason, sizeof(tp_g.shade.reason), "%s", err);
     } else {
         bury_chain(tp_g.pending_chain);
         tp_g.pending_chain = chain;
         snprintf(tp_g.pending_dir, sizeof(tp_g.pending_dir), "%s", dir);
         tp_g.shade.status = GS_STATUS_OK;
-        tp_g.shade.status_passes = ts_bundle_manifest(b)->pass_count;
+        tp_g.shade.status_passes = ts_bundle_manifest(b)->sb.pass_count;
         snprintf(tp_g.shade.reason, sizeof(tp_g.shade.reason), "%s", ts_chain_note(chain));
         if (strcmp(tp_g.wanted_dir, dir) == 0) tp_g.wanted_dir[0] = '\0';
     }
@@ -558,7 +629,9 @@ static void free_ring(int keep_on_screen) {
     tp_g.ring_count = 0;
 }
 
-static int make_scanout(int fd, const tp_fb* game, tp_scanout* s) {
+/* A scanout buffer of w x h in the game buffer's format and modifier (w x h is the game's size, or the
+ * size 7.2's geometry draws at). */
+static int make_scanout(int fd, const tp_fb* game, uint32_t w, uint32_t h, tp_scanout* s) {
     struct gbm_device* gbm = gbm_for(fd);
     uint32_t handles[4] = {0, 0, 0, 0}, pitches[4] = {0, 0, 0, 0}, offsets[4] = {0, 0, 0, 0};
     uint64_t mods[4] = {0, 0, 0, 0};
@@ -571,9 +644,9 @@ static int make_scanout(int fd, const tp_fb* game, tp_scanout* s) {
     memset(s, 0, sizeof(*s));
     if (gbm) {
         if (tiled)
-            s->bo = gbm_bo_create_with_modifiers(gbm, game->width, game->height, game->format, &game->modifier, 1);
+            s->bo = gbm_bo_create_with_modifiers(gbm, w, h, game->format, &game->modifier, 1);
         else
-            s->bo = gbm_bo_create(gbm, game->width, game->height, game->format,
+            s->bo = gbm_bo_create(gbm, w, h, game->format,
                                   GBM_BO_USE_SCANOUT | GBM_BO_USE_RENDERING |
                                       (game->has_modifier && game->modifier == DRM_FORMAT_MOD_LINEAR ? GBM_BO_USE_LINEAR : 0));
         if (s->bo == NULL || gbm_bo_get_plane_count(s->bo) != 1) goto fail;
@@ -589,8 +662,8 @@ static int make_scanout(int fd, const tp_fb* game, tp_scanout* s) {
         struct drm_mode_create_dumb cd;
         if (tiled) goto fail;
         memset(&cd, 0, sizeof(cd));
-        cd.width = game->width;
-        cd.height = game->height;
+        cd.width = w;
+        cd.height = h;
         cd.bpp = bpp_of(game->format);
         if (drmIoctl(fd, DRM_IOCTL_MODE_CREATE_DUMB, &cd) != 0) goto fail;
         s->dumb_handle = cd.handle;
@@ -601,17 +674,17 @@ static int make_scanout(int fd, const tp_fb* game, tp_scanout* s) {
     if (fds[0] < 0) goto fail;
     mods[0] = modifier;
     if (tp_real.drmModeAddFB2WithModifiers && has_mod)
-        r = tp_real.drmModeAddFB2WithModifiers(fd, game->width, game->height, game->format, handles, pitches, offsets,
-                                               mods, &s->fb_id, DRM_MODE_FB_MODIFIERS);
+        r = tp_real.drmModeAddFB2WithModifiers(fd, w, h, game->format, handles, pitches, offsets, mods, &s->fb_id,
+                                               DRM_MODE_FB_MODIFIERS);
     else if (tp_real.drmModeAddFB2)
-        r = tp_real.drmModeAddFB2(fd, game->width, game->height, game->format, handles, pitches, offsets, &s->fb_id, 0);
+        r = tp_real.drmModeAddFB2(fd, w, h, game->format, handles, pitches, offsets, &s->fb_id, 0);
     else
         r = -ENOSYS;
     if (r != 0) {
         s->fb_id = 0;
         goto fail;
     }
-    s->image = create_image(fds, game->width, game->height, game->format, pitches, offsets, modifier, has_mod);
+    s->image = create_image(fds, w, h, game->format, pitches, offsets, modifier, has_mod);
     close(fds[0]);
     fds[0] = -1;
     if (s->image == EGL_NO_IMAGE_KHR) goto fail;
@@ -631,25 +704,126 @@ fail:
     return 0;
 }
 
-static int ensure_ring(int fd, const tp_fb* game) {
+static int ensure_ring(int fd, const tp_fb* game, uint32_t w, uint32_t h) {
     int i;
-    if (tp_g.ring_count == TP_RING && tp_g.ring_w == game->width && tp_g.ring_h == game->height &&
+    if (tp_g.ring_count == TP_RING && tp_g.ring_w == w && tp_g.ring_h == h &&
         tp_g.ring_format == game->format && tp_g.ring_modifier == (game->has_modifier ? game->modifier : DRM_FORMAT_MOD_INVALID))
         return 1;
     free_ring(1);
     for (i = 0; i < TP_RING; i++) {
-        if (!make_scanout(fd, game, &tp_g.ring[i])) {
+        if (!make_scanout(fd, game, w, h, &tp_g.ring[i])) {
             free_ring(0);
             return 0;
         }
         tp_g.ring_count++;
     }
-    tp_g.ring_w = game->width;
-    tp_g.ring_h = game->height;
+    tp_g.ring_w = w;
+    tp_g.ring_h = h;
     tp_g.ring_format = game->format;
     tp_g.ring_modifier = game->has_modifier ? game->modifier : DRM_FORMAT_MOD_INVALID;
     tp_g.ring_next = 0;
     return 1;
+}
+
+/* ---- The game's plane (slang-global-shaders.md 7.2) -------------------------------------------- */
+
+void tp_shade_note_rect_locked(uint32_t plane, int i, uint32_t prop_id, uint64_t value) {
+    if (i < 0 || i >= 8) return;
+    if (plane != tp_g.plane_rect_plane) { /* another primary: what was known is not its */
+        tp_g.plane_rect_plane = plane;
+        tp_g.plane_rect_mask = 0;
+    }
+    tp_g.plane_rect_props[i] = prop_id;
+    tp_g.plane_rect[i] = value;
+    tp_g.plane_rect_mask |= 1u << i;
+}
+
+int tp_shade_rect_add_locked(drmModeAtomicReqPtr req, uint32_t plane, int own) {
+    int i;
+    if (plane == 0 || plane != tp_g.plane_rect_plane || (tp_g.plane_rect_mask & 0xffu) != 0xffu) return 0;
+    if (!own && !tp_g.rect_rewrite) return 0;
+    for (i = 0; i < 8; i++) {
+        const uint64_t v = own ? tp_g.plane_rect[i] : tp_g.rect_out[i];
+        if (tp_g.plane_rect_props[i] == 0 || tp_real.drmModeAtomicAddProperty(req, plane, tp_g.plane_rect_props[i], v) < 0)
+            return 0;
+    }
+    return 1;
+}
+
+/* The mode behind the game's plane: its CRTC's, read only when the plane or its rectangle changes. */
+static void plane_mode(int fd, uint32_t plane, int* w, int* h) {
+    const uint64_t* r = &tp_g.plane_rect[4];
+    if (plane != s_mode_plane || memcmp(r, s_mode_rect, sizeof(s_mode_rect)) != 0) {
+        drmModePlanePtr pl = drmModeGetPlane(fd, plane);
+        s_mode_plane = plane;
+        memcpy(s_mode_rect, r, sizeof(s_mode_rect));
+        s_mode_w = s_mode_h = 0;
+        if (pl) {
+            drmModeCrtcPtr crtc = pl->crtc_id ? drmModeGetCrtc(fd, pl->crtc_id) : NULL;
+            if (crtc) {
+                if (crtc->mode_valid) {
+                    s_mode_w = crtc->mode.hdisplay;
+                    s_mode_h = crtc->mode.vdisplay;
+                }
+                drmModeFreeCrtc(crtc);
+            }
+            drmModeFreePlane(pl);
+        }
+    }
+    *w = s_mode_w;
+    *h = s_mode_h;
+}
+
+/* What a custom preset draws for the game's plane (7.2), with the effective target: 1 with *g set
+ * when it differs from shading the whole buffer at its size (the plane takes a rectangle of it, or
+ * scales it); 0 to shade as before. A re-shade keeps the last frame's geometry, since its commit
+ * changes only the framebuffer. Known only for atomic games that set the plane's rectangle; a plane
+ * that also rotates keeps the whole-buffer path (logged once; check SL-3). */
+static int plan_geometry_locked(int fd, const tp_fb* fb, int advance, scp_geometry* g) {
+    scp_rect src, dst;
+    int mode_w = 0, mode_h = 0;
+    /* A re-shade (the game paused) keeps what the plane holds: the hook's re-shade commit changes only
+     * the framebuffer, so a new target or type shows from the game's next frame (as the pixel grid's
+     * locks do, 7.3.2). */
+    if (!advance) {
+        if (!s_geom_valid) return 0;
+        *g = s_geom_committed;
+        return 1;
+    }
+    if (!gs_type_is_custom(tp_g.settings.type) || tp_g.settings.test_overlay) return 0;
+    if ((tp_g.plane_rect_mask & 0xffu) != 0xffu) return 0;
+    src.x = (int)(tp_g.plane_rect[0] >> 16);
+    src.y = (int)(tp_g.plane_rect[1] >> 16);
+    src.w = (int)(tp_g.plane_rect[2] >> 16);
+    src.h = (int)(tp_g.plane_rect[3] >> 16);
+    dst.x = (int)(int64_t)tp_g.plane_rect[4];
+    dst.y = (int)(int64_t)tp_g.plane_rect[5];
+    dst.w = (int)tp_g.plane_rect[6];
+    dst.h = (int)tp_g.plane_rect[7];
+    plane_mode(fd, tp_g.plane_rect_plane, &mode_w, &mode_h);
+    if (!scp_geometry_plan(ts_target_effective(&tp_g.settings).target, (int)fb->width, (int)fb->height, &src, &dst, mode_w,
+                           mode_h, g) || g->whole)
+        return 0;
+    if (dst.x < 0 || dst.y < 0 || dst.x + dst.w > g->mode_w || dst.y + dst.h > g->mode_h) return 0; /* off screen */
+    if (tp_g.plane_rotation != 0) {
+        if (!s_rotated_rect_logged) tp_log("a rotated plane with a rectangle: the whole buffer is shaded (SL-3)");
+        s_rotated_rect_logged = 1;
+        return 0;
+    }
+    return 1;
+}
+
+/* The plane's new SRC (16.16) and CRTC for the scanout buffer, for interpose.c. */
+static void set_rect_out(const scp_geometry* g) {
+    tp_g.rect_rewrite = g->rewrite;
+    tp_g.rect_out[0] = (uint64_t)g->commit_src.x << 16;
+    tp_g.rect_out[1] = (uint64_t)g->commit_src.y << 16;
+    tp_g.rect_out[2] = (uint64_t)g->commit_src.w << 16;
+    tp_g.rect_out[3] = (uint64_t)g->commit_src.h << 16;
+    tp_g.rect_out[4] = (uint64_t)(int64_t)g->commit_dst.x;
+    tp_g.rect_out[5] = (uint64_t)(int64_t)g->commit_dst.y;
+    tp_g.rect_out[6] = (uint64_t)g->commit_dst.w;
+    tp_g.rect_out[7] = (uint64_t)g->commit_dst.h;
 }
 
 /* ---- Path S1 ---------------------------------------------------------------------------------- */
@@ -668,6 +842,8 @@ static void fill_frame(ts_frame* f, unsigned int tex, int sw, int sh, int advanc
             : tp_g.settings.type == GS_TYPE_8X7_CROPPED ? TS_CROP_8X7 : -1;
     f->crop_size = TS_CROP_SIZE_ANDROID; /* until question Q2 is answered */
     f->budget_px = gs_type_is_custom(tp_g.settings.type) ? budget_px() : 0;
+    f->test_overlay = tp_g.settings.test_overlay;
+    f->present_ns = advance ? tp_now_ns() : 0; /* OriginalFPS and FrameTimeDelta follow new frames only */
 }
 
 /* ---- The pixel grid on paths S1 and S2 (slang-global-shaders.md 7.3.2) ------------------------- */
@@ -696,6 +872,7 @@ static int grid_draw_locked(ts_grid** gridp, int* unavailable, const ts_gl_caps*
     pg_axis_lock lx, ly;
     ts_grid_plan plan;
     ts_grid* grid;
+    if (mode != TS_GRID_NATIVE) native_status_locked(0, caps);
     if (mode == TS_GRID_OFF) return 0;
     if (rotation < 0) rotation = 0;
     if (*gridp == NULL) {
@@ -723,8 +900,13 @@ static int grid_draw_locked(ts_grid** gridp, int* unavailable, const ts_gl_caps*
         *rr = ts_grid_resample(grid, tex, 0, &plan, target_fbo) ? TS_RUN_OK : TS_RUN_GL_ERROR;
         return 1;
     }
-    /* Without detection a custom preset runs on the game's frame as before (SL-9). */
-    if (!ts_grid_detects(grid)) return 0;
+    /* Without detection a custom preset runs on the game's frame as before (SL-9), and says so when the
+     * GPU is why (no float colour buffers, or GLES 2): no_float_buffers. */
+    if (!ts_grid_detects(grid)) {
+        native_status_locked(caps->gles_major < 3 || !caps->float_targets, caps);
+        return 0;
+    }
+    native_status_locked(0, caps);
     /* The detector's state is per picture: it starts over when the frame's size, the rotation, the
      * mode or the path changes (a new generation for the worker). */
     if (w != tp_g.grid_w || h != tp_g.grid_h || rotation != tp_g.grid_rotation || (int)mode != tp_g.grid_mode ||
@@ -813,6 +995,9 @@ uint32_t tp_shade_s1_locked(int fd, uint32_t fb_id, int advance) {
     tp_scanout* out;
     ts_frame f;
     ts_run_result rr = TS_RUN_GL_ERROR;
+    scp_geometry geo;
+    int use_geo;
+    uint32_t out_w, out_h;
     if (!ensure_context()) return 0;
     fb = tp_fbtable_find(&tp_g.fbs, fb_id);
     if (fb == NULL) fb = lookup_fb(fd, fb_id);
@@ -830,35 +1015,62 @@ uint32_t tp_shade_s1_locked(int fd, uint32_t fb_id, int advance) {
         restore_current(&sv);
         return 0;
     }
+    follow_target_locked(tp_g.chain);
     tex = fb_texture(fd, fb);
     if (tex == 0) {
         restore_current(&sv);
         tp_shade_demote(&tp_g.shade, TP_PATH_S2, "the game's framebuffer cannot be imported");
         return 0;
     }
-    if (!ensure_ring(fd, fb)) {
+    use_geo = plan_geometry_locked(fd, fb, advance, &geo);
+    out_w = use_geo ? (uint32_t)geo.out_w : fb->width;
+    out_h = use_geo ? (uint32_t)geo.out_h : fb->height;
+    if (!ensure_ring(fd, fb, out_w, out_h)) {
         restore_current(&sv);
         tp_shade_demote(&tp_g.shade, TP_PATH_S2, "no scanout buffer the plane accepts");
         return 0;
     }
     out = &tp_g.ring[tp_g.ring_next];
     tp_g.ring_next = (tp_g.ring_next + 1) % tp_g.ring_count;
-    if (!grid_s1_locked(fb, tex, out, advance, &rr)) {
+    /* The pixel grid analyses the whole buffer: a plane's rectangle (7.2) runs the chain on the SRC
+     * texels themselves, which a game that lets the plane enlarge submits at its own size. The test
+     * overlay replaces every shader, as Android's. */
+    if (use_geo || tp_g.settings.test_overlay || !grid_s1_locked(fb, tex, out, advance, &rr)) {
         fill_frame(&f, tex, (int)fb->width, (int)fb->height, advance);
         f.target_fbo = out->fbo;
         f.target_w = (int)tp_g.ring_w;
         f.target_h = (int)tp_g.ring_h;
+        if (use_geo) {
+            f.src_x = geo.input.x;
+            f.src_y = geo.input.y;
+            f.src_w = geo.input.w;
+            f.src_h = geo.input.h;
+            if (geo.place) {
+                f.canvas_w = geo.canvas_w;
+                f.canvas_h = geo.canvas_h;
+                f.canvas_x = geo.canvas_dst.x;
+                f.canvas_y = geo.canvas_dst.y;
+                f.canvas_dst_w = geo.canvas_dst.w;
+                f.canvas_dst_h = geo.canvas_dst.h;
+            }
+        }
         rr = ts_chain_run(tp_g.chain, &f);
     }
     glFlush();
     restore_current(&sv);
+    if (rr == TS_RUN_OK) {
+        if (use_geo) set_rect_out(&geo);
+        else tp_g.rect_rewrite = 0;
+        s_geom_valid = use_geo;
+        if (use_geo) s_geom_committed = geo;
+    }
     switch (rr) {
         case TS_RUN_OK:
             tp_g.shade.settings_shown = tp_g.settings_used;
             return out->fb_id;
         case TS_RUN_BUDGET:
             tp_g.shade.status = GS_STATUS_PASSES;
-            tp_g.shade.status_passes = ts_chain_manifest(tp_g.chain)->pass_count;
+            tp_g.shade.status_passes = ts_chain_manifest(tp_g.chain)->sb.pass_count;
             snprintf(tp_g.shade.reason, sizeof(tp_g.shade.reason), "the chain's targets exceed this device's budget");
             report_locked();
             return 0;
@@ -1103,8 +1315,7 @@ void tp_shade_s2_locked(EGLDisplay dpy, EGLSurface surface) {
     }
     if (want[0] == '\0') {
         char d[sizeof(tp_g.wanted_dir)];
-        if (gs_type_is_custom(tp_g.settings.type)) snprintf(d, sizeof(d), "%s", tp_g.settings.bundle);
-        else snprintf(d, sizeof(d), "%s/%s", builtin_root(), gs_type_name(tp_g.settings.type));
+        wanted_dir(d, sizeof(d));
         snprintf(tp_g.wanted_dir, sizeof(tp_g.wanted_dir), "%s", d);
         want = tp_g.wanted_dir;
     }
@@ -1112,14 +1323,17 @@ void tp_shade_s2_locked(EGLDisplay dpy, EGLSurface surface) {
         /* Built in the game's context, once per type: this is the fallback path, so the one
          * blocking compile is accepted here (3.3). */
         char err[512];
-        ts_bundle* b = ts_bundle_load(want, err, sizeof(err));
+        gs_status load_status = GS_STATUS_OK, create_status = GS_STATUS_OK;
+        ts_bundle* b = ts_bundle_load_ex(want, &load_status, err, sizeof(err));
         gl_save(&saved, caps.gles_major >= 3);
         gl_neutral(&saved);
         if (tp_g.s2_chain) ts_chain_destroy(tp_g.s2_chain);
-        tp_g.s2_chain = b ? ts_chain_create(b, &caps, NULL, err, sizeof(err)) : NULL;
+        tp_g.s2_chain = b ? ts_chain_create_ex(b, &caps, NULL, &create_status, err, sizeof(err)) : NULL;
         gl_restore(&saved);
         if (tp_g.s2_chain == NULL) {
-            tp_g.shade.status = b ? GS_STATUS_COMPILE_FAIL : GS_STATUS_PARSE_FAIL;
+            const gs_status why = b ? create_status : load_status;
+            tp_g.shade.status = why == GS_STATUS_UNSUPPORTED ? GS_STATUS_UNSUPPORTED
+                                : b ? GS_STATUS_COMPILE_FAIL : GS_STATUS_PARSE_FAIL;
             ts_bundle_free(b);
             tp_shade_demote(&tp_g.shade, TP_PATH_NONE, err);
             report_locked();
@@ -1132,9 +1346,12 @@ void tp_shade_s2_locked(EGLDisplay dpy, EGLSurface surface) {
             ts_param_values_from_store(m, &tp_g.store, tp_g.param_values);
             ts_param_file_apply(m, s_params, s_params_len, tp_g.param_values);
         }
+        apply_own_target_locked();
+        s_target_used = gs_type_is_custom(tp_g.settings.type) ? ts_target_effective(&tp_g.settings).target : GS_TARGET_PRESET;
     }
     gl_save(&saved, caps.gles_major >= 3);
     gl_neutral(&saved);
+    follow_target_locked(tp_g.s2_chain);
     {
         GLenum internal, format, type;
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -1154,8 +1371,9 @@ void tp_shade_s2_locked(EGLDisplay dpy, EGLSurface surface) {
         glBindTexture(GL_TEXTURE_2D, tp_g.s2_copy_tex);
         glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, w, h);
     }
-    /* The pixel grid's passes on the copy, into framebuffer 0, in GL's rows (y_up); else the chain. */
-    if (!grid_draw_locked(&s_s2_grid, &s_s2_grid_unavailable, &caps, tp_g.s2_chain, w, h, 1, tp_g.s2_copy_tex, 0, 1,
+    /* The pixel grid's passes on the copy, into framebuffer 0, in GL's rows (y_up); else the chain (the
+     * test overlay: always the chain's runner, which multiplies). */
+    if (tp_g.settings.test_overlay || !grid_draw_locked(&s_s2_grid, &s_s2_grid_unavailable, &caps, tp_g.s2_chain, w, h, 1, tp_g.s2_copy_tex, 0, 1,
                           &rr)) {
         fill_frame(&f, tp_g.s2_copy_tex, w, h, 1);
         f.source_y_up = 1;
@@ -1170,7 +1388,7 @@ void tp_shade_s2_locked(EGLDisplay dpy, EGLSurface surface) {
         tp_g.shade.frame_count++;
     } else if (rr == TS_RUN_BUDGET) {
         tp_g.shade.status = GS_STATUS_PASSES;
-        tp_g.shade.status_passes = ts_chain_manifest(tp_g.s2_chain)->pass_count;
+        tp_g.shade.status_passes = ts_chain_manifest(tp_g.s2_chain)->sb.pass_count;
         report_locked();
     } else if (rr == TS_RUN_GL_ERROR) {
         tp_shade_demote(&tp_g.shade, TP_PATH_NONE, "GL error in the swap-time shader pass");
@@ -1224,6 +1442,8 @@ void tp_shade_free_locked(void) {
     tp_g.grid_unavailable = 0;
     tp_g.grid_gen++; /* the old context's readbacks are gone: the detector starts over */
     tp_g.chain_dir[0] = tp_g.pending_dir[0] = tp_g.wanted_dir[0] = '\0';
+    s_geom_valid = 0;
+    tp_g.rect_rewrite = 0;
     eglDestroyContext(tp_g.dpy, tp_g.compile_ctx);
     eglDestroyContext(tp_g.dpy, tp_g.ctx);
     tp_g.ctx = tp_g.compile_ctx = EGL_NO_CONTEXT;
@@ -1247,6 +1467,11 @@ void tp_shade_teardown_locked(const char* why) {
         tp_g.fb_textures[i] = 0;
     }
     memset(tp_g.req_props, 0, sizeof(tp_g.req_props));
+    /* The plane's ids and rectangle belonged to the old device. */
+    tp_g.plane_rect_plane = 0;
+    tp_g.plane_rect_mask = 0;
+    tp_g.rect_on_plane = 0;
+    s_mode_plane = 0;
     /* S2's chain and grid were built in a game context that is going too: their names mean nothing
      * now. */
     ts_chain_forget(tp_g.s2_chain);
