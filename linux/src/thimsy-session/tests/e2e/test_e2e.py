@@ -892,6 +892,8 @@ class BluetoothAcrossASleep(SessionCase):
 
     def test_2_with_the_agent(self):
         self.set_prop("sys.thimsy.btagent.ready", "1")
+        self.r.write("/run/thimsy-btagent.pid", "4343\n")
+        self.r.write("/proc/4343/comm", "thimsy-btagent\n")
         before = len(self.ran("bluetoothctl power on"))
         self.sleep_once(2)
         self.assertEqual(len(self.ran("bluetoothctl power off")), 2)

@@ -19,6 +19,7 @@ constexpr const char* kEnabled = "persist.thimsy.bluetooth.enabled";
 constexpr const char* kAgentReady = "sys.thimsy.btagent.ready";
 constexpr const char* kResume = "sys.thimsy.bt.resume";
 constexpr const char* kBluetoothdPid = "/run/bluetoothd.pid";
+constexpr const char* kAgentPid = "/run/thimsy-btagent.pid";   // D35bluetooth's
 constexpr const char* kToolsLog = "/run/thimsy/log/session-tools.log";
 
 // The first line of a small file, without its newline; "" when it can't be read.
@@ -32,6 +33,13 @@ std::string firstLine(const std::string& path) {
     std::string s = buf;
     while (!s.empty() && (s.back() == '\n' || s.back() == '\r')) s.pop_back();
     return s;
+}
+
+// The pidfile names a live process with this comm, as D35bluetooth's pid_of checks.
+bool aliveAs(Context& ctx, const char* pidFile, const char* comm) {
+    const pid_t pid = readPidFile(ctx.path(pidFile));
+    if (pid <= 0) return false;
+    return firstLine(ctx.path("/proc/" + std::to_string(pid) + "/comm")) == comm;
 }
 
 }  // namespace
@@ -48,9 +56,13 @@ void BtSleepModule::declare(Declarations& d) {
 // pidfile names a process whose comm is bluetoothd). Files and keys only: nothing is started.
 bool BtSleepModule::bluetoothRuns(Context& ctx) const {
     if (ctx.store().get(kHasBluetooth) != "true" || ctx.store().get(kEnabled) != "1") return false;
-    const pid_t pid = readPidFile(ctx.path(kBluetoothdPid));
-    if (pid <= 0) return false;
-    return firstLine(ctx.path("/proc/" + std::to_string(pid) + "/comm")) == "bluetoothd";
+    return aliveAs(ctx, kBluetoothdPid, "bluetoothd");
+}
+
+// The agent clears sys.thimsy.btagent.ready only on a clean exit; killed (D35bluetooth's stop sends
+// KILL after 2 s) or crashed, the key stays 1. So the agent must also be alive by its pidfile.
+bool BtSleepModule::agentRuns(Context& ctx) const {
+    return ctx.store().get(kAgentReady) == "1" && aliveAs(ctx, kAgentPid, "thimsy-btagent");
 }
 
 SpawnSpec BtSleepModule::bluetoothctl(Context& ctx, const char* a, const char* b) const {
@@ -78,7 +90,7 @@ void BtSleepModule::onSleepStep(Context& ctx, SleepPhase phase, const std::strin
         if (!off_) return;
         off_ = false;
         if (ctx.store().get(kEnabled) != "1") return;   // turned off meanwhile
-        if (ctx.store().get(kAgentReady) == "1") {
+        if (agentRuns(ctx)) {
             // The agent powers on and reconnects on its own time; the value only has to change.
             ctx.store().set(kResume, std::to_string(static_cast<long long>(ctx.now())));
             ctx.log("Bluetooth: the pairing agent powers the controller on and reconnects the pads");

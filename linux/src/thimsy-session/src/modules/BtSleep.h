@@ -13,9 +13,10 @@
 // kPowerOffTimeoutMs (the rule: a sleep step stays under a second). With Bluetooth off it does
 // nothing at all: no process is started.
 // After the wake (after Wi-Fi, rank kPostRank): only when it powered the controller off, it asks the
-// pairing agent (sys.thimsy.btagent.ready=1) to power it on and connect the paired, trusted input
-// devices (sys.thimsy.bt.resume; the agent bounds it: 4 devices, 8 s each, 40 s in all), or, with
-// no agent, starts `bluetoothctl power on` without waiting.
+// pairing agent (sys.thimsy.btagent.ready=1 and alive by /run/thimsy-btagent.pid and its comm) to
+// power it on and connect the paired, trusted input devices (sys.thimsy.bt.resume; the agent bounds
+// it: 4 devices, 8 s each, 40 s in all), or, with no live agent, starts `bluetoothctl power on`
+// without waiting.
 //
 // The doze runs no sleep step (core/SleepPlan.h), so Bluetooth stays on while the screen is off for
 // a scrape, as on Android.
@@ -56,6 +57,7 @@ class BtSleepModule : public Module {
 
  private:
     bool bluetoothRuns(Context& ctx) const;
+    bool agentRuns(Context& ctx) const;
     SpawnSpec bluetoothctl(Context& ctx, const char* a, const char* b) const;
 
     RunFn run_;

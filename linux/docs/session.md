@@ -269,7 +269,8 @@ has it, `persist.thimsy.bluetooth.enabled` is `1` and `/run/bluetoothd.pid` name
 `bluetoothd`), the controller is powered off before the suspend, right after Wi-Fi stops (rank 350:
 `bluetoothctl power off`, waited for at most 900 ms), as Android's stack turns it off for a suspend.
 After the wake, right after Wi-Fi (rank 450), and only when it was powered off: with the pairing
-agent running (`sys.thimsy.btagent.ready=1`) the session writes `sys.thimsy.bt.resume`, and the agent
+agent running (`sys.thimsy.btagent.ready=1`, and `/run/thimsy-btagent.pid` names a live
+`thimsy-btagent`: a killed agent leaves its key at 1) the session writes `sys.thimsy.bt.resume`, and the agent
 powers the controller on and connects the paired, trusted input devices again (bounded; `bluetooth.md`);
 without the agent it starts `bluetoothctl power on` and does not wait. With Bluetooth off the module
 starts nothing. The doze runs no module step, so Bluetooth stays on through a scrape.

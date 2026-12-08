@@ -110,8 +110,9 @@ Android's stack turns the controller off for a suspend and back on after it, and
 come back. On Linux, thimsy-session's `BtSleep` module does the same: before the suspend (after Wi-Fi
 stops) `bluetoothctl power off`, bounded at 900 ms; after the wake (after Wi-Fi comes back) the agent
 powers the controller on and connects the paired, trusted input devices that are not connected, one
-at a time, at most 4, 8 s each, 40 s in all, and stops if the device sleeps again. Without the agent
-the session runs `bluetoothctl power on` alone. With Bluetooth off nothing runs. The doze (a sleep
+at a time, at most 4, 8 s each, 40 s in all, and stops if the device sleeps again. The agent counts
+when `sys.thimsy.btagent.ready` is 1 and `/run/thimsy-btagent.pid` names a live `thimsy-btagent` (a
+killed agent leaves its key at 1). Without it the session runs `bluetoothctl power on` alone. With Bluetooth off nothing runs. The doze (a sleep
 during a scrape) leaves Bluetooth on, as the screen-off wakelock does on Android.
 
 ## Device checks (Phase 0, Bluetooth)

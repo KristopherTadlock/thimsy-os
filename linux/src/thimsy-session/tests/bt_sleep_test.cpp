@@ -235,6 +235,8 @@ TEST_F(BtSleepTest, PowersOffForTheSleepAndOnAfter) {
 TEST_F(BtSleepTest, TheAgentPowersOnAndReconnects) {
     bluetoothOn();
     services.store().set("sys.thimsy.btagent.ready", "1");
+    writeFile(services.root() + "/run/thimsy-btagent.pid", "4343\n");
+    writeFile(services.root() + "/proc/4343/comm", "thimsy-btagent\n");
     sleepAndWake();
     EXPECT_EQ(ran, (std::vector<std::string>{"/tools/bluetoothctl power off"}));
     EXPECT_TRUE(services.spawned.empty());
@@ -243,6 +245,23 @@ TEST_F(BtSleepTest, TheAgentPowersOnAndReconnects) {
     services.clock = 90000;
     sleepAndWake();
     EXPECT_EQ(services.store().get("sys.thimsy.bt.resume"), "90000");
+}
+
+// The agent was killed or crashed: its ready key stays 1, but its pidfile names no live agent. The
+// session powers the controller on itself.
+TEST_F(BtSleepTest, AReadyKeyWithoutALiveAgentPowersOnAlone) {
+    bluetoothOn();
+    services.store().set("sys.thimsy.btagent.ready", "1");
+    sleepAndWake();
+    ASSERT_EQ(services.spawned.size(), 1u);
+    EXPECT_EQ(services.spawned[0].argv, (std::vector<std::string>{"/tools/bluetoothctl", "power", "on"}));
+    EXPECT_EQ(services.store().get("sys.thimsy.bt.resume"), "");
+    // A pidfile whose pid is now another process.
+    writeFile(services.root() + "/run/thimsy-btagent.pid", "4343\n");
+    writeFile(services.root() + "/proc/4343/comm", "sh\n");
+    sleepAndWake();
+    EXPECT_EQ(services.spawned.size(), 2u);
+    EXPECT_EQ(services.store().get("sys.thimsy.bt.resume"), "");
 }
 
 TEST_F(BtSleepTest, AFailedPowerOffStillPowersOnAfter) {
