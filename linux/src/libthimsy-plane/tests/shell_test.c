@@ -35,11 +35,15 @@
  *                   never probes
  *   output_gone     THIMSY_OUTPUT names a connector that is unplugged, or nothing is named: every
  *                   connector shows, untouched
- *   colour          the colour file's CTM and GAMMA_LUT (resampled to GAMMA_LUT_SIZE) on the CRTC
+ *   colour          the colour file as DISPLAY-2 writes it (matrix, gains, dim): with a CTM and a
+ *                   GAMMA_LUT, CTM = matrix and the gains as a ramp of GAMMA_LUT_SIZE, on the CRTC
  *                   after the game's first SetCrtc, once; a change during the game applied again;
- *                   a file for another output left alone; the hook's blobs given back
+ *                   the identity cleared; a file for another output, or without the header, left
+ *                   alone; the hook's blobs given back
+ *   colour_dim      a CRTC with a CTM alone: CTM = diag(gains * dim) x matrix
  *   colour_atomic   an atomic game's first modeset commit carries the colour and Refresh Rate
- *                   Lock's MODE_ID; a later commit repeating the game's MODE_ID gets the locked one
+ *                   Lock's MODE_ID; a later commit, or a TEST_ONLY one, repeating the game's
+ *                   MODE_ID gets the locked one; a refused one keeps the swap and its own error
  *   refresh_lock    Refresh Rate Lock on at 50 Hz: the game's 60 Hz SetCrtc becomes the
  *                   connector's 50 Hz mode
  *   refresh_missing the locked rate is not offered, or the lock is off: the game's mode stays
@@ -848,23 +852,27 @@ static void scenario_colour(void) {
     uint64_t m[9];
     uint16_t lut[3 * 8];
     int i, n, sets, applied;
+    /* As DISPLAY-2's Linux Display writes it (display-colour.md "The file for the plane hook"):
+     * a cross-channel matrix, Night Light's gains, no dim. */
     write_file("colour",
                "thimsy-colour 1\n"
-               "# Night Light, as Nano's Linux Display would write it\n"
-               "output panel\n"
-               "ctm 0x100000000 0 0 0 0xc0000000 0 0 0 0x80000000\n"
-               "gamma_lut 2\n"
-               "0 0 0\n"
-               "65535 65535 65535\n");
+               "# a comment, and a line of a later version, are skipped\n"
+               "matrix 1.000000000 0.000000000 0.000000000 0.000000000 0.750000000 0.000000000 "
+               "0.000000000 0.000000000 0.500000000\n"
+               "gains 1.000000000 0.600000000 0.200000000\n"
+               "dim 1.000000000\n"
+               "later 1 2 3\n");
     dev_h700();
     fk_crtc_colour(CRTC, 4);
     add_outputs(1);
     game_start(&g, 640, 480);
     CHECK(fk_crtc_ctm(CRTC, m) && m[0] == CTM_ONE && m[4] == 0xc0000000ull && m[8] == 0x80000000ull,
-          "the CTM is on the game's CRTC after its first mode set:\n%s", fk_log());
+          "with a CTM and a GAMMA_LUT the CTM is the matrix, on the CRTC after the first mode set:\n%s", fk_log());
     n = fk_crtc_gamma(CRTC, lut, 8);
-    CHECK(n == 4 && lut[0] == 0 && lut[3] == 21845 && lut[6] == 43690 && lut[9] == 65535 && lut[10] == 65535,
-          "the curve resampled to GAMMA_LUT_SIZE 4 (%d entries: %u %u %u %u)", n, lut[0], lut[3], lut[6], lut[9]);
+    CHECK(n == 4 && lut[0] == 0 && lut[3] == 21845 && lut[6] == 43690 && lut[9] == 65535 && lut[10] == 39321 &&
+              lut[11] == 13107,
+          "the gains as a ramp of GAMMA_LUT_SIZE 4 (%d entries: red %u %u %u %u, last green %u blue %u)", n, lut[0],
+          lut[3], lut[6], lut[9], lut[10], lut[11]);
     sets = fk_log_count("setprop");
     CHECK(sets == 2 && log_find("setprop", 0, "refused", NULL) < 0, "two property sets, both taken:\n%s", fk_log());
     CHECK(fk_blobs_live() == 0, "the hook's blobs are given back once the CRTC holds them");
@@ -880,23 +888,65 @@ static void scenario_colour(void) {
     }
     CHECK(fk_log_count("setprop") == sets, "a later mode set adds nothing");
 
-    /* Made for the TV: left alone while the game is on the panel. */
-    write_file("colour", "thimsy-colour 1\noutput HDMI-A-1\nctm none\n");
+    /* Made for the TV (the optional `output` line): left alone while the game is on the panel. */
+    write_file("colour", "thimsy-colour 1\noutput HDMI-A-1\nmatrix 1 0 0 0 1 0 0 0 1\n");
     sleep_ms(300);
     CHECK(fk_log_count("setprop") == sets && fk_crtc_ctm(CRTC, m), "a file for another output is not applied");
 
-    /* Night Light off during the game: applied again on the hook's thread. */
-    write_file("colour", "thimsy-colour 1\nctm none\n");
+    /* Saturation back to normal during the game: applied again on the hook's thread. An identity
+     * matrix clears the CTM; the gains are set again as they were. */
+    write_file("colour", "thimsy-colour 1\nmatrix 1 0 0 0 1 0 0 0 1\ngains 1 0.6 0.2\ndim 1\n");
     for (i = 0, applied = 0; i < 40 && !applied; i++) {
         sleep_ms(25);
         applied = !fk_crtc_ctm(CRTC, m);
     }
     CHECK(applied, "the CTM cleared within a second of the change:\n%s", fk_log());
-    CHECK(fk_crtc_gamma(CRTC, lut, 8) == 4, "the curve, which the file no longer names, stays");
+    sleep_ms(100); /* the GAMMA_LUT's set follows the CTM's */
+    n = fk_crtc_gamma(CRTC, lut, 8);
+    CHECK(n == 4 && lut[10] == 39321 && lut[11] == 13107, "the gains stay on the GAMMA_LUT (%d)", n);
     sets = fk_log_count("setprop");
-    write_file("colour", "thimsy-colour 1\nctm none\n"); /* the same text again */
+    write_file("colour", "thimsy-colour 1\nmatrix 1 0 0 0 1 0 0 0 1\ngains 1 0.6 0.2\ndim 1\n"); /* the same text */
     sleep_ms(300);
     CHECK(fk_log_count("setprop") == sets, "the same colour is not set twice");
+
+    /* Everything off: the identity everywhere clears both. */
+    write_file("colour", "thimsy-colour 1\nmatrix 1 0 0 0 1 0 0 0 1\ngains 1 1 1\ndim 1\n");
+    for (i = 0, applied = 0; i < 40 && !applied; i++) {
+        sleep_ms(25);
+        applied = fk_crtc_gamma(CRTC, lut, 8) == 0;
+    }
+    CHECK(applied && !fk_crtc_ctm(CRTC, m), "the GAMMA_LUT and the CTM cleared:\n%s", fk_log());
+
+    /* A file without the `thimsy-colour 1` header is not read at all. */
+    sets = fk_log_count("setprop");
+    write_file("colour", "not-a-colour-file\nmatrix 0 0 0 0 0 0 0 0 0\n");
+    sleep_ms(300);
+    CHECK(fk_log_count("setprop") == sets, "no header: nothing set");
+    CHECK(fk_blobs_live() == 0, "no blob left behind");
+    no_violations();
+}
+
+/* A CRTC with a CTM alone (no GAMMA_LUT_SIZE): the gains and the DC dim go into the CTM too. */
+static void scenario_colour_dim(void) {
+    game g;
+    uint64_t m[9];
+    uint16_t lut[3 * 8];
+    /* On a CRTC with a CTM and no GAMMA_LUT_SIZE: CTM = diag(gains * dim) x matrix. */
+    write_file("colour",
+               "thimsy-colour 1\n"
+               "matrix 1.000000000 0.000000000 0.000000000 0.000000000 1.000000000 0.000000000 "
+               "0.250000000 0.000000000 0.750000000\n"
+               "gains 1.000000000 0.500000000 1.000000000\n"
+               "dim 0.500000000\n");
+    dev_h700();
+    fk_crtc_colour(CRTC, 0);
+    add_outputs(1);
+    game_start(&g, 640, 480);
+    CHECK(fk_crtc_ctm(CRTC, m) && m[0] == 0x80000000ull && m[4] == 0x40000000ull && m[6] == 0x20000000ull &&
+              m[8] == 0x60000000ull && m[1] == 0,
+          "each row times its channel's gain and the dim (%llx %llx %llx %llx):\n%s", (unsigned long long)m[0],
+          (unsigned long long)m[4], (unsigned long long)m[6], (unsigned long long)m[8], fk_log());
+    CHECK(fk_crtc_gamma(CRTC, lut, 8) == 0, "a GAMMA_LUT without a size is not touched");
     CHECK(fk_blobs_live() == 0, "no blob left behind");
     no_violations();
 }
@@ -910,7 +960,7 @@ static void scenario_colour_atomic(void) {
     uint64_t m[9];
     int r, line;
     write_file("persist.props", "persist.gammaos.refresh.lock=1\npersist.gammaos.refresh.rate=50\n");
-    write_file("colour", "thimsy-colour 1\nctm 0x80000000 0 0 0 0x80000000 0 0 0 0x80000000\n");
+    write_file("colour", "thimsy-colour 1\nmatrix 1 0 0 0 1 0 0 0 1\ngains 1 1 1\ndim 0.5\n"); /* CTM alone: 0.5 */
     dev_h700();
     fk_crtc_colour(CRTC, 0);
     add_outputs(1);
@@ -945,6 +995,36 @@ static void scenario_colour_atomic(void) {
     CHECK(r == 0 && fk_crtc_vrefresh(CRTC) == 50 && fk_plane_fb(30) == g.fbs[1],
           "the locked mode is named again, so the kernel sees no mode change:\n%s", fk_log());
     CHECK(log_find("atomic", 0, "flags=0x200 ", "40.CTM=") < 0, "the colour only in the first mode set");
+
+    /* A TEST_ONLY commit repeating the game's MODE_ID without ALLOW_MODESET: the locked mode too. */
+    req = drmModeAtomicAlloc();
+    drmModeAtomicAddProperty(req, CRTC, FK_PROP_MODE_ID, mblob);
+    drmModeAtomicAddProperty(req, 30, FK_PROP_FB_ID, g.fbs[0]);
+    r = drmModeAtomicCommit(g.fd, req, DRM_MODE_ATOMIC_TEST_ONLY, NULL);
+    drmModeAtomicFree(req);
+    CHECK(r == 0, "the game's test of its configuration passes under the locked mode (%d):\n%s", r, fk_log());
+    CHECK(fk_plane_fb(30) == g.fbs[1] && fk_crtc_vrefresh(CRTC) == 50, "a test changes nothing");
+    CHECK(log_find("test", 0, "40.CTM=", NULL) < 0, "no colour in a test");
+
+    /* One commit refused for a reason of the game's own (here its plane): the error is the game's,
+     * the game's own request is not tried, and the swap stays for the next commit. */
+    fk_refuse_plane(30, 1);
+    fk_log_clear();
+    req = drmModeAtomicAlloc();
+    drmModeAtomicAddProperty(req, CRTC, FK_PROP_MODE_ID, mblob);
+    drmModeAtomicAddProperty(req, 30, FK_PROP_FB_ID, g.fbs[0]);
+    r = drmModeAtomicCommit(g.fd, req, DRM_MODE_ATOMIC_NONBLOCK, NULL);
+    drmModeAtomicFree(req);
+    CHECK(r == -EINVAL && fk_log_count("atomic") == 1, "refused once, not tried again (%d):\n%s", r, fk_log());
+    fk_refuse_plane(30, 0);
+    req = drmModeAtomicAlloc();
+    drmModeAtomicAddProperty(req, CRTC, FK_PROP_MODE_ID, mblob);
+    drmModeAtomicAddProperty(req, 30, FK_PROP_FB_ID, g.fbs[0]);
+    r = drmModeAtomicCommit(g.fd, req, DRM_MODE_ATOMIC_NONBLOCK, NULL);
+    drmModeAtomicFree(req);
+    CHECK(r == 0 && fk_crtc_vrefresh(CRTC) == 50 && fk_plane_fb(30) == g.fbs[0],
+          "the next commit still carries the locked mode (%d):\n%s", r, fk_log());
+    CHECK(fk_blobs_live() == 2, "the hook's locked blob is kept (%d)", fk_blobs_live());
     no_violations();
 }
 
@@ -1066,7 +1146,8 @@ static const scenario kScenarios[] = {
     {"reinit", scenario_reinit},
     {"output_filter", scenario_output_filter}, {"output_gone", scenario_output_gone},
     {"output_none", scenario_output_none},     {"colour", scenario_colour},
-    {"colour_atomic", scenario_colour_atomic}, {"refresh_lock", scenario_refresh_lock},
+    {"colour_dim", scenario_colour_dim},       {"colour_atomic", scenario_colour_atomic},
+    {"refresh_lock", scenario_refresh_lock},
     {"refresh_missing", scenario_refresh_missing}, {"refresh_off", scenario_refresh_off},
     {"docked", scenario_docked},               {"docked_busy", scenario_docked_busy},
     {"target", scenario_target},

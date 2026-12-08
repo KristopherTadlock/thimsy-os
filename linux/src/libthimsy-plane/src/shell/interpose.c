@@ -213,21 +213,23 @@ TP_EXPORT EGLBoolean eglTerminate(EGLDisplay dpy) {
  *     drmModeGetResources lists only that connector and drmModeGetConnector shows every other one
  *     disconnected, so a game that takes the first connected output (SDL's KMSDRM, RetroArch's
  *     drm_ctx) draws on the TV. The CRTCs and encoders are left as they are;
- *   - the colour (D-3, S-1/kms-colour, S-25h): the CTM and GAMMA_LUT Nano's Linux Display wrote to
- *     the colour file are given to the game's CRTC at its first mode set (added to an atomic game's
+ *   - the colour (D-3, S-1/kms-colour, S-25h): the matrix, gains and dim Nano's Linux Display wrote
+ *     to the colour file are given to the game's CRTC as its CTM and GAMMA_LUT, composed as Nano
+ *     composes them for its own CRTC, at the game's first mode set (added to an atomic game's
  *     own modeset commit; a legacy game gets a property set right after its SetCrtc), and again when
  *     the file changes during the game (the hook's thread);
  *   - Refresh Rate Lock (S-25b): with persist.gammaos.refresh.lock 1 and persist.gammaos.refresh.rate
  *     R, a mode set at another rate becomes the connector's mode of the same size at R, where the
  *     connector lists one. The keys are read once per launch.
  * Every one of them falls back to the game's own call when the kernel refuses the changed one, so
- * the game never sees an error it would not have got. The rules are reimplemented from the
- * documented behaviour (I5); no Nano code is used. */
+ * the game never sees an error it would not have got. The one exception is an atomic commit without
+ * ALLOW_MODESET that repeats the game's MODE_ID once the locked mode is on: refused, its error is
+ * returned as it is, since the game's own request (a mode change then) could only fail. The rules
+ * are reimplemented from the documented behaviour (I5); no Nano code is used. */
 
 #define TP_COLOUR_DEFAULT "/run/thimsy/colour"
-#define TP_COLOUR_FILE_MAX (256 << 10) /* 4096 gamma entries in text are about 80 KB */
-#define TP_GAMMA_IN_MAX 4096           /* entries the file may carry */
-#define TP_GAMMA_OUT_MAX 65536         /* a CRTC's GAMMA_LUT_SIZE the hook resamples to */
+#define TP_COLOUR_FILE_MAX (4 << 10) /* four short lines; anything larger is not one of Nano's */
+#define TP_GAMMA_OUT_MAX 65536       /* the largest GAMMA_LUT_SIZE the hook fills */
 #define TP_PERSIST_MAX (1 << 20)
 
 /* Reads a small file whole, NUL-terminated (the NUL not counted in *len_out). NULL when absent,
@@ -407,121 +409,108 @@ TP_EXPORT drmModeConnectorPtr drmModeGetConnectorCurrent(int fd, uint32_t connec
 
 /* ---- The colour (D-3, S-1/kms-colour) ---- */
 
-/* The colour file, as Nano's Linux Display writes it (DECISIONS.md CU-PLANE-DISPLAY-2; text, one
- * item per line, replaced by rename):
+/* The colour file, as Nano's Linux Display writes it (DISPLAY-2's linux/docs/display-colour.md "The
+ * file for the plane hook"; DECISIONS.md CU-DISPLAY-2-7 and CU-PLANE-DISPLAY-2; text, one item per
+ * line, replaced by rename):
  *
  *   thimsy-colour 1
- *   output <connector|panel>          optional: the output it was made for; elsewhere it is not used
- *   ctm none | ctm <m0> ... <m8>      the CRTC's CTM: nine S31.32 sign-magnitude words (struct
- *                                     drm_color_ctm, row-major), any base strtoull reads; none clears
- *   gamma_lut none | gamma_lut <n>    the CRTC's GAMMA_LUT, then n lines "<red> <green> <blue>"
- *                                     (0 to 65535); resampled to the CRTC's GAMMA_LUT_SIZE; none clears
+ *   matrix m00 m01 m02 m10 m11 m12 m20 m21 m22   the cross-channel part (Saturation, Reading
+ *                                                Mode), row-major: out[r] = sum m[r][c] * in[c]
+ *   gains r g b                                  the per-channel part without the DC dim
+ *                                                (calibration, Night Light), 0 to 1
+ *   dim f                                        the DC dim (1 when off, or docked), 0 to 1
+ *   output <connector|panel>                     optional, not written by DISPLAY-2: the output the
+ *                                                file was made for; elsewhere it is not used
  *
- * A property the file does not name is left as the CRTC has it. Lines starting with '#', and lines
- * of a keyword this version does not know, are skipped. */
+ * All numbers are decimals. A line the file leaves out is the identity (matrix) or 1 (gains, dim).
+ * Lines starting with '#', and lines of a keyword this version does not know, are skipped; a file
+ * whose first line is not `thimsy-colour 1` is not read. */
 typedef struct {
-    int ctm;                   /* -1 not named, 0 none, 1 set */
-    uint64_t m[9];
-    int gamma;                 /* -1 not named, 0 none, 1 set */
-    int n;                     /* gamma entries */
-    struct drm_color_lut* lut; /* n entries, malloc'd */
-    char output[32];           /* "" for any output */
+    double m[9];     /* matrix, row-major */
+    double g[3];     /* gains */
+    double dim;      /* the DC dim */
+    char output[32]; /* "" for any output */
 } colour_file;
 
-static void colour_file_free(colour_file* c) {
-    free(c->lut);
-    c->lut = NULL;
+/* A decimal as Nano writes it (printf's "%.9f": an optional sign, digits, an optional fraction),
+ * read without the C library's locale: the game may have set LC_NUMERIC to one with a decimal
+ * comma, and the hook's thread reads the file inside the game's process. */
+static int parse_dec(const char* w, double* out) {
+    uint64_t whole = 0, frac = 0, scale = 1;
+    int neg = 0, digits = 0;
+    if (w == NULL) return 0;
+    if (*w == '-' || *w == '+') neg = *w++ == '-';
+    for (; *w >= '0' && *w <= '9'; w++) {
+        if (++digits > 9) return 0; /* nothing in the file is that large */
+        whole = whole * 10u + (uint64_t)(*w - '0');
+    }
+    if (*w == '.') {
+        for (w++; *w >= '0' && *w <= '9'; w++, digits++) {
+            if (scale >= 1000000000000000000ull) continue; /* 18 places are plenty */
+            frac = frac * 10u + (uint64_t)(*w - '0');
+            scale *= 10u;
+        }
+    }
+    if (digits == 0 || *w != '\0') return 0;
+    *out = ((double)whole + (double)frac / (double)scale) * (neg ? -1.0 : 1.0);
+    return 1;
 }
+
+static double clamp01(double v) { return v < 0.0 ? 0.0 : (v > 1.0 ? 1.0 : v); }
+
+/* Within 1e-9 of want: what the file's nine places can tell apart. */
+static int near_value(double v, double want) { return v - want <= 1e-9 && want - v <= 1e-9; }
 
 static int colour_parse(char* text, size_t len, colour_file* c) {
     char* p = text;
     char* end = text + len;
     char* line;
-    int first = 1;
+    int first = 1, i;
     memset(c, 0, sizeof(*c));
-    c->ctm = c->gamma = -1;
+    for (i = 0; i < 9; i++) c->m[i] = i % 4 == 0 ? 1.0 : 0.0; /* 0, 4 and 8: the diagonal */
+    c->g[0] = c->g[1] = c->g[2] = 1.0;
+    c->dim = 1.0;
     while ((line = next_line(&p, end)) != NULL) {
         char* save = NULL;
         char* w = strtok_r(line, " \t\r", &save);
         uint64_t v = 0;
-        int i;
         if (w == NULL || w[0] == '#') continue;
         if (first) {
-            if (strcmp(w, "thimsy-colour") != 0 || !parse_u64(strtok_r(NULL, " \t\r", &save), &v) || v != 1) break;
+            if (strcmp(w, "thimsy-colour") != 0 || !parse_u64(strtok_r(NULL, " \t\r", &save), &v) || v != 1) return 0;
             first = 0;
         } else if (strcmp(w, "output") == 0) {
             w = strtok_r(NULL, " \t\r", &save);
-            if (w == NULL || strlen(w) >= sizeof(c->output)) goto bad;
+            if (w == NULL || strlen(w) >= sizeof(c->output)) return 0;
             snprintf(c->output, sizeof(c->output), "%s", w);
-        } else if (strcmp(w, "ctm") == 0) {
-            w = strtok_r(NULL, " \t\r", &save);
-            if (w != NULL && strcmp(w, "none") == 0) {
-                c->ctm = 0;
-                continue;
-            }
-            for (i = 0; i < 9; i++) {
-                if (!parse_u64(w, &c->m[i])) goto bad;
-                w = strtok_r(NULL, " \t\r", &save);
-            }
-            c->ctm = 1;
-        } else if (strcmp(w, "gamma_lut") == 0) {
-            w = strtok_r(NULL, " \t\r", &save);
-            if (w != NULL && strcmp(w, "none") == 0) {
-                c->gamma = 0;
-                continue;
-            }
-            if (!parse_u64(w, &v) || v < 2 || v > TP_GAMMA_IN_MAX) goto bad;
-            free(c->lut);
-            c->lut = (struct drm_color_lut*)calloc((size_t)v, sizeof(struct drm_color_lut));
-            if (c->lut == NULL) goto bad;
-            for (i = 0; i < (int)v; i++) {
-                uint64_t rgb[3] = {0, 0, 0};
-                int k;
-                char* s2 = NULL;
-                char* entry = next_line(&p, end);
-                if (entry == NULL) goto bad;
-                w = strtok_r(entry, " \t\r", &s2);
-                for (k = 0; k < 3; k++) {
-                    if (!parse_u64(w, &rgb[k]) || rgb[k] > 0xffff) goto bad;
-                    w = strtok_r(NULL, " \t\r", &s2);
-                }
-                c->lut[i].red = (uint16_t)rgb[0];
-                c->lut[i].green = (uint16_t)rgb[1];
-                c->lut[i].blue = (uint16_t)rgb[2];
-                c->lut[i].reserved = 0;
-            }
-            c->n = (int)v;
-            c->gamma = 1;
+        } else if (strcmp(w, "matrix") == 0) {
+            for (i = 0; i < 9; i++)
+                if (!parse_dec(strtok_r(NULL, " \t\r", &save), &c->m[i])) return 0;
+        } else if (strcmp(w, "gains") == 0) {
+            for (i = 0; i < 3; i++)
+                if (!parse_dec(strtok_r(NULL, " \t\r", &save), &c->g[i])) return 0;
+        } else if (strcmp(w, "dim") == 0) {
+            if (!parse_dec(strtok_r(NULL, " \t\r", &save), &c->dim)) return 0;
         } /* else: a later version's line */
     }
-    if (first) goto bad; /* no header, or another version */
-    return 1;
-bad:
-    colour_file_free(c);
-    c->ctm = c->gamma = -1;
-    return 0;
+    return !first; /* no header: not a colour file */
 }
 
-static uint16_t lerp16(uint16_t a, uint16_t b, uint64_t f, uint64_t den) {
-    return (uint16_t)(((uint64_t)a * (den - f) + (uint64_t)b * f + den / 2) / den);
+/* A value in DRM's S31.32 sign-magnitude form (struct drm_color_ctm: bit 63 the sign, then 31
+ * integer and 32 fraction bits; not two's complement), rounded to the nearest. */
+static uint64_t to_s3132(double v) {
+    const int neg = v < 0.0;
+    double a = neg ? -v : v;
+    uint64_t mag;
+    if (a > 2147483647.0) a = 2147483647.0;
+    mag = (uint64_t)(a * 4294967296.0 + 0.5);
+    return neg && mag != 0 ? (mag | 0x8000000000000000ull) : mag;
 }
 
-/* A LUT of n entries (n >= 2) to m entries (m >= 2), linearly: entry i of the result is at i/(m-1)
- * of the input's range. */
-static void lut_resample(const struct drm_color_lut* in, int n, struct drm_color_lut* out, int m) {
-    const uint64_t den = (uint64_t)(m - 1);
-    int i;
-    for (i = 0; i < m; i++) {
-        const uint64_t pos = (uint64_t)i * (uint64_t)(n - 1);
-        const int j = (int)(pos / den);
-        const uint64_t f = pos % den;
-        const struct drm_color_lut* a = &in[j];
-        const struct drm_color_lut* b = &in[j + 1 < n ? j + 1 : j];
-        out[i].red = lerp16(a->red, b->red, f, den);
-        out[i].green = lerp16(a->green, b->green, f, den);
-        out[i].blue = lerp16(a->blue, b->blue, f, den);
-        out[i].reserved = 0;
-    }
+/* Entry i of an n-entry GAMMA_LUT ramp that multiplies a channel by gain (0 to 1):
+ * round(i / (n - 1) * gain * 65535). */
+static uint16_t ramp_entry(int i, int n, double gain) {
+    const double v = (double)i / (double)(n - 1) * gain * 65535.0 + 0.5;
+    return (uint16_t)(v >= 65535.0 ? 65535.0 : v);
 }
 
 /* FNV-1a: what is on the CRTC, so a change event with the same text applies nothing. */
@@ -581,13 +570,22 @@ const char* tp_colour_path(void) {
 }
 
 /* With tp_g.lock held: reads the colour file and makes the blobs for crtc. Returns 1 when there is
- * something to set; p->hash is filled either way. */
+ * something to set; p->hash is filled either way.
+ *
+ * The parts go on the CRTC as Nano's Linux Display puts them on its own (display-colour.md): with a
+ * CTM and a GAMMA_LUT, CTM = matrix and the LUT = gains * dim as a ramp per channel (the gains, the
+ * DC dim's deep dims included, get the LUT's full 16 bits); with a CTM alone, CTM = diag(gains *
+ * dim) x matrix; with a GAMMA_LUT alone, the LUT = gains * dim (the matrix is lost). A part that is
+ * the identity is cleared (blob 0), so no earlier client's matrix or curve stays behind. A
+ * GAMMA_LUT counts only with a GAMMA_LUT_SIZE of 2 or more: the drivers want exactly that many
+ * entries (vop2 refuses another length), and the docked CRTC's size may differ from the panel's. */
 static int colour_plan_make_locked(int fd, uint32_t crtc, colour_plan* p) {
     colour_file cf;
     char* text;
     size_t len = 0;
     uint64_t gamma_size;
-    int ok;
+    double g[3];
+    int ok, i, lut, matrix_id;
     memset(p, 0, sizeof(*p));
     text = read_small_file(tp_colour_path(), TP_COLOUR_FILE_MAX, &len);
     if (text == NULL) return 0; /* no colour set, or Nano has none to give */
@@ -601,36 +599,48 @@ static int colour_plan_make_locked(int fd, uint32_t crtc, colour_plan* p) {
     }
     if (cf.output[0] != '\0' && strcmp(cf.output, game_output_locked()) != 0) {
         tp_log("the colour file is for %s, the game is on %s: not applied", cf.output, game_output_locked());
-        colour_file_free(&cf);
         return 0;
     }
     crtc_colour_props(fd, crtc, &p->ctm_prop, &p->gamma_prop, &gamma_size);
-    if (cf.ctm >= 0 && p->ctm_prop != 0) {
+    lut = p->gamma_prop != 0 && gamma_size >= 2 && gamma_size <= TP_GAMMA_OUT_MAX;
+    if (!lut) p->gamma_prop = 0; /* a GAMMA_LUT without a usable size is not touched */
+    for (i = 0; i < 3; i++) g[i] = clamp01(cf.g[i]) * clamp01(cf.dim);
+    matrix_id = 1;
+    for (i = 0; i < 9; i++)
+        if (!near_value(cf.m[i], i % 4 == 0 ? 1.0 : 0.0)) matrix_id = 0;
+    if (p->ctm_prop != 0) {
         struct drm_color_ctm m;
-        memcpy(m.matrix, cf.m, sizeof(m.matrix));
-        p->set_ctm = cf.ctm == 0 || drmModeCreatePropertyBlob(fd, &m, sizeof(m), &p->ctm_blob) == 0;
+        int identity = 1;
+        for (i = 0; i < 9; i++) {
+            /* Row i / 3 times its channel's gain when the CTM carries everything. */
+            const double v = lut ? cf.m[i] : g[i / 3] * cf.m[i];
+            if (!near_value(v, i % 4 == 0 ? 1.0 : 0.0)) identity = 0;
+            m.matrix[i] = to_s3132(v);
+        }
+        p->set_ctm = identity || drmModeCreatePropertyBlob(fd, &m, sizeof(m), &p->ctm_blob) == 0;
+    } else if (!matrix_id) {
+        tp_log("CRTC %u has no CTM: the colour file's matrix (Saturation, Reading Mode) is not applied", (unsigned)crtc);
     }
-    if (cf.gamma >= 0 && p->gamma_prop != 0) {
-        if (cf.gamma == 0) {
-            p->set_gamma = 1;
+    if (lut) {
+        if (near_value(g[0], 1.0) && near_value(g[1], 1.0) && near_value(g[2], 1.0)) {
+            p->set_gamma = 1; /* blob 0: cleared */
         } else {
-            /* The kernel's drivers want exactly GAMMA_LUT_SIZE entries (vop2 refuses another
-             * length), and the docked CRTC's size may differ from the panel's Nano wrote for. */
-            const int m = gamma_size >= 2 && gamma_size <= TP_GAMMA_OUT_MAX ? (int)gamma_size : cf.n;
-            struct drm_color_lut* lut = (struct drm_color_lut*)calloc((size_t)m, sizeof(*lut));
-            if (lut != NULL) {
-                if (m == cf.n)
-                    memcpy(lut, cf.lut, sizeof(*lut) * (size_t)m);
-                else
-                    lut_resample(cf.lut, cf.n, lut, m);
-                p->set_gamma = drmModeCreatePropertyBlob(fd, lut, sizeof(*lut) * (size_t)m, &p->gamma_blob) == 0;
-                free(lut);
+            const int n = (int)gamma_size;
+            struct drm_color_lut* l = (struct drm_color_lut*)calloc((size_t)n, sizeof(*l));
+            if (l != NULL) {
+                for (i = 0; i < n; i++) {
+                    l[i].red = ramp_entry(i, n, g[0]);
+                    l[i].green = ramp_entry(i, n, g[1]);
+                    l[i].blue = ramp_entry(i, n, g[2]);
+                    l[i].reserved = 0;
+                }
+                p->set_gamma = drmModeCreatePropertyBlob(fd, l, sizeof(*l) * (size_t)n, &p->gamma_blob) == 0;
+                free(l);
             }
         }
+    } else if (p->ctm_prop == 0) {
+        tp_log("CRTC %u has neither a CTM nor a sized GAMMA_LUT: the colour file is not applied", (unsigned)crtc);
     }
-    if (cf.ctm >= 0 && p->ctm_prop == 0) tp_log("CRTC %u has no CTM: the colour file's matrix is not applied", (unsigned)crtc);
-    if (cf.gamma >= 0 && p->gamma_prop == 0) tp_log("CRTC %u has no GAMMA_LUT: the colour file's curve is not applied", (unsigned)crtc);
-    colour_file_free(&cf);
     return p->set_ctm || p->set_gamma;
 }
 
@@ -922,16 +932,19 @@ static void atomic_extras_make_locked(int fd, drmModeAtomicReqPtr req, uint32_t 
     }
 }
 
-/* After the commit: committed says whether x->req went through (else the game's own did, or
- * nothing). */
-static void atomic_extras_done_locked(int fd, atomic_extras* x, int committed) {
+/* After the commit: committed says whether x->req went through; game_ok whether, x->req refused,
+ * the game's own request then went through. The locked mode counts as refused only at a modeset
+ * (ALLOW_MODESET) whose fallback to the game's own request was taken. A refused commit without
+ * ALLOW_MODESET (EBUSY on a NONBLOCK flip, EINTR, a bad item of the game's own) keeps the swap: the
+ * CRTC still runs the locked mode, and the game's next commit must name it again. */
+static void atomic_extras_done_locked(int fd, atomic_extras* x, int committed, int modeset, int game_ok) {
     if (x->req != NULL) tp_real.drmModeAtomicFree(x->req);
     x->req = NULL;
     if (x->has_colour) {
         if (committed) s_colour.hash = x->colour.hash;
         colour_plan_release(fd, &x->colour);
     }
-    if (x->has_mode && !committed) { /* the locked mode was refused: the game's own from now on */
+    if (x->has_mode && !committed && modeset && game_ok) { /* the game's own mode from now on */
         lock_refused_locked(&s_modemap.game_mode);
         if (s_modemap.our_blob != 0) drmModeDestroyPropertyBlob(fd, s_modemap.our_blob);
         s_modemap.our_blob = 0;
@@ -1013,7 +1026,15 @@ static int setcrtc_real(int fd, uint32_t crtc_id, uint32_t fb, uint32_t x, uint3
         r = tp_real.drmModeSetCrtc(fd, crtc_id, fb, x, y, connectors, count, game_mode);
         if (r == 0) {
             lock_refused_locked(game_mode);
-            if (tp_g.have_setcrtc && memcmp(&tp_g.setcrtc_mode, mode, sizeof(*mode)) == 0) tp_g.setcrtc_mode = *game_mode;
+            /* The hook took the locked mode as the game's before the call: the game's own again,
+             * with its frame period for the menu and the shader. */
+            if (tp_g.have_setcrtc && memcmp(&tp_g.setcrtc_mode, mode, sizeof(*mode)) == 0) {
+                tp_g.setcrtc_mode = *game_mode;
+                if (game_mode->vrefresh > 0) {
+                    tp_g.shade.frame_period_ns = 1000000000LL / game_mode->vrefresh;
+                    tp_g.menu.frame_period_ns = tp_g.shade.frame_period_ns;
+                }
+            }
         }
     }
     return r;
@@ -1242,6 +1263,43 @@ static int commit_shaded(int fd, drmModeAtomicReqPtr req, uint32_t flags, void* 
     return tp_real.drmModeAtomicCommit(fd, req, flags, user_data);
 }
 
+/* A game's TEST_ONLY commit. Once the hook has put Refresh Rate Lock's mode on the CRTC, a test that
+ * repeats the game's MODE_ID blob without ALLOW_MODESET would be a mode change to the kernel (the
+ * game's rate against the locked one) and be refused, and the game would take its configuration
+ * for one that does not work: such a test carries the hook's blob instead, as the real commit will.
+ * Nothing else is added (no colour, no shader). With the lock off, or no locked mode on the
+ * CRTC, it is one comparison under the lock. */
+static int test_commit(int fd, drmModeAtomicReqPtr req, uint32_t flags, void* user_data) {
+    uint32_t mode_crtc = 0, mode_prop = 0, ours = 0;
+    uint64_t mode_blob = 0;
+    int i, r = 0, tried = 0;
+    if (flags & DRM_MODE_ATOMIC_ALLOW_MODESET) return tp_real.drmModeAtomicCommit(fd, req, flags, user_data);
+    pthread_mutex_lock(&tp_g.lock);
+    if (s_modemap.our_blob != 0 && s_modemap.fd == fd) {
+        for (i = 0; i < TP_REQ_MAX; i++) {
+            const tp_req_prop* e = &tp_g.req_props[i];
+            if (e->req != req || prop_kind(fd, e->property_id) != PROP_MODE_ID) continue;
+            mode_crtc = e->object_id;
+            mode_prop = e->property_id;
+            mode_blob = e->value;
+        }
+        if (mode_crtc != 0 && mode_blob != 0 && mode_blob == s_modemap.game_blob) ours = s_modemap.our_blob;
+    }
+    if (ours != 0) {
+        drmModeAtomicReqPtr dup = drmModeAtomicDuplicate(req);
+        if (dup != NULL) {
+            if (tp_real.drmModeAtomicAddProperty(dup, mode_crtc, mode_prop, ours) >= 0) {
+                r = tp_real.drmModeAtomicCommit(fd, dup, flags, user_data);
+                tried = 1;
+            }
+            tp_real.drmModeAtomicFree(dup);
+        }
+    }
+    pthread_mutex_unlock(&tp_g.lock);
+    if (tried) return r;
+    return tp_real.drmModeAtomicCommit(fd, req, flags, user_data); /* as asked (or no memory for the copy) */
+}
+
 TP_EXPORT int drmModeAtomicCommit(int fd, drmModeAtomicReqPtr req, uint32_t flags, void* user_data) {
     uint32_t plane = 0, fb_prop = 0, game_fb = 0, out_fb = 0, mode_crtc = 0, mode_prop = 0;
     uint64_t mode_blob = 0;
@@ -1251,8 +1309,10 @@ TP_EXPORT int drmModeAtomicCommit(int fd, drmModeAtomicReqPtr req, uint32_t flag
     drmModeAtomicReqPtr use;
     tp_real_resolve();
     if (tp_real.drmModeAtomicCommit == NULL) return -ENOSYS;
-    /* A test commit is the game's question about its own buffers: answer it as asked, shade nothing. */
-    if (tp_g.forked || (flags & DRM_MODE_ATOMIC_TEST_ONLY)) return tp_real.drmModeAtomicCommit(fd, req, flags, user_data);
+    if (tp_g.forked) return tp_real.drmModeAtomicCommit(fd, req, flags, user_data);
+    /* A test commit is the game's question about its own buffers: answer it as asked, shade nothing
+     * (Refresh Rate Lock's MODE_ID swap aside, test_commit). */
+    if (flags & DRM_MODE_ATOMIC_TEST_ONLY) return test_commit(fd, req, flags, user_data);
     tp_hook_start();
     tp_menu_gate_wait(); /* the pause gate, for an atomic game's next commit (2A.5) */
     pthread_mutex_lock(&tp_g.lock);
@@ -1297,7 +1357,7 @@ TP_EXPORT int drmModeAtomicCommit(int fd, drmModeAtomicReqPtr req, uint32_t flag
                 tp_g.last_shown_fb = out_fb ? out_fb : game_fb;
                 tp_shade_note_flip(&tp_g.shade, tp_now_ns(), out_fb != 0);
             }
-            atomic_extras_done_locked(fd, &x, 1);
+            atomic_extras_done_locked(fd, &x, 1, modeset, 0);
             pthread_mutex_unlock(&tp_g.lock);
             return 0;
         }
@@ -1305,14 +1365,18 @@ TP_EXPORT int drmModeAtomicCommit(int fd, drmModeAtomicReqPtr req, uint32_t flag
     {
         const uint32_t shaded = out_fb;
         r = commit_shaded(fd, use, flags, user_data, plane, fb_prop, &out_fb);
-        if (r != 0 && use != req) {
+        if (r != 0 && use != req && modeset) {
             /* The colour or the locked mode was refused: the game's own commit, as it asked. */
             tp_log("the commit with the colour or the locked mode was refused (%d): the game's own", r);
             out_fb = shaded;
             r = commit_shaded(fd, req, flags, user_data, plane, fb_prop, &out_fb);
-            atomic_extras_done_locked(fd, &x, 0);
+            atomic_extras_done_locked(fd, &x, 0, modeset, r == 0);
         } else {
-            atomic_extras_done_locked(fd, &x, r == 0);
+            /* Without ALLOW_MODESET the only extra is the repeated locked MODE_ID (the colour goes
+             * only into a modeset). Refused, the game's own request is not tried: its MODE_ID is a
+             * mode change against the locked mode the CRTC runs, so it could only be refused too,
+             * with EINVAL in place of the game's real error. The first error is the game's. */
+            atomic_extras_done_locked(fd, &x, r == 0, modeset, 0);
         }
     }
     if (r == 0) {

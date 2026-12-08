@@ -13,9 +13,9 @@ pause gate while the Quick Menu or the button map is up, and talks to the overla
 
 The **display extras** (written 2026-12-08 by the catch-up package PLANE-DISPLAY, `overlay.md` 11.2;
 `DECISIONS.md` CU-PLANE-DISPLAY) act at a query or a mode set, never on a frame: with
-`THIMSY_OUTPUT` naming a connector (docked) the game sees only that connector; the CTM and
-GAMMA_LUT Nano writes to `/run/thimsy/colour` go on the game's CRTC at its first mode set, and again
-when the file changes; Refresh Rate Lock (`persist.gammaos.refresh.lock` and `.rate`, read once per
+`THIMSY_OUTPUT` naming a connector (docked) the game sees only that connector; the colour Nano
+writes to `/run/thimsy/colour` goes on the game's CRTC as its CTM and GAMMA_LUT at its first mode
+set, and again when the file changes; Refresh Rate Lock (`persist.gammaos.refresh.lock` and `.rate`, read once per
 launch) sets a game's mode at the locked rate where the connector offers it; a plane another CRTC
 shows is never the menu's (the docked ARC's Cluster0 on VP0); and the hook sends the `grid` and
 `target` lines.
@@ -68,18 +68,24 @@ connector the game sees; `THIMSY_COLOUR_FILE` moves the colour file (the tests).
 
 ## The colour file
 
-`/run/thimsy/colour`, written by Nano's Linux Display (DISPLAY-2), replaced by rename; text
-(`DECISIONS.md` CU-PLANE-DISPLAY-2):
+`/run/thimsy/colour`, written by Nano's Linux Display (DISPLAY-2), replaced by rename; text, in
+DISPLAY-2's format (`linux/docs/display-colour.md`; `DECISIONS.md` CU-DISPLAY-2-7 and
+CU-PLANE-DISPLAY-2):
 
 ```
 thimsy-colour 1
-output panel                      optional: the output it was made for (a connector, or panel)
-ctm <m0> ... <m8>                 or `ctm none`: struct drm_color_ctm, S31.32 sign-magnitude
-gamma_lut <n>                     or `gamma_lut none`; then n lines `<red> <green> <blue>`, 0 to 65535
+matrix m00 m01 m02 m10 m11 m12 m20 m21 m22   the cross-channel part (Saturation, Reading Mode)
+gains r g b                                  calibration and Night Light, without the dim, 0 to 1
+dim f                                        DC dimming; 1 when off, or docked
+output panel                                 optional (DISPLAY-2 does not write it): the output it
+                                             was made for; elsewhere it is not applied
 ```
 
-A property the file does not name is left as the CRTC has it; `none` clears it. GAMMA_LUT is
-resampled to the CRTC's `GAMMA_LUT_SIZE`.
+All numbers are decimals, read without the C library's locale. The hook composes them as Nano does
+for its own CRTC: with a CTM and a GAMMA_LUT, CTM = `matrix` and the GAMMA_LUT = `gains * dim` as a
+ramp per channel of the CRTC's `GAMMA_LUT_SIZE` entries; with a CTM alone, CTM = diag(`gains * dim`)
+x `matrix`; with a GAMMA_LUT alone, the GAMMA_LUT = `gains * dim`. A part that is the identity is
+cleared. A line the file leaves out is the identity (`matrix`) or 1 (`gains`, `dim`).
 
 ## Tests
 
@@ -92,8 +98,9 @@ resampled to the CRTC's `GAMMA_LUT_SIZE`.
   hidden pass-through byte for byte, the converted flip, the gate and solo commits, the watchdog,
   the demotion, a process name starting with X, path (b), (d)'s put-back, the mode set, Cluster0's
   AFBC set, and the video reinit with a shader on; and PLANE-DISPLAY's scenarios: the output filter
-  (and an unplugged or unnamed output), the colour on a legacy and an atomic game (and a change
-  during the game), Refresh Rate Lock (taken, not offered, off), the docked menu plane (and
+  (and an unplugged or unnamed output), the colour on a legacy and an atomic game (DISPLAY-2's
+  file, a CTM with a GAMMA_LUT and a CTM alone, a change during the game), Refresh Rate Lock
+  (taken, not offered, off; an atomic game's later, `TEST_ONLY` and refused commits), the docked menu plane (and
   Cluster0 busy on the other CRTC), and the `target` line. The fake KMS has connectors, the CRTCs'
   colour and mode properties, and property blobs for them.
 
