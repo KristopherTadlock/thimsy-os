@@ -813,8 +813,11 @@ Found playing Tekken 3, Crash, Symphony of the Night, Dragon Ball Z Budokai 3 an
   apart). A coarse grid on a union wider than the frame on both sides is placed again on the measured span.
 - **Sharp bilinear** (`GridType::Sharp`, `Grid::ramp`, `Grid::smooth`): emulators set to sharp bilinear
   (RetroArch sharp-bilinear-simple and sharp-shimmerless, PCSX2/ARMSX2 Bilinear (Sharp), PPSSPP
-  UpscaleSharpBilinear) integer-prescale and then ramp over a fraction of a screen pixel. Three ramp
-  variants are screened, but only when the plateau and bilinear screens leave more than 0.4/255
+  UpscaleSharpBilinear) integer-prescale and then ramp between texels: sharp-shimmerless over one screen
+  pixel (linear), PPSSPP over one (a centred smoothstep), PCSX2 over s/M with M the smallest integer
+  prescale covering the window (only M = 2, 360 lines and up on the Cube, is modelled: 224/240-line output
+  prescales by 3 or 4 and does not lock its true grid), RetroArch's sharp-bilinear-simple over s/floor(s)
+  (plain bilinear under 2 texels per pixel; review 49). Three ramp variants are screened, but only when the plateau and bilinear screens leave more than 0.4/255
   unexplained (smooth content never reaches them). Pass B uses mode 1 when `s - ramp >= 1`, else the exact
   tap tables. `sameAxis` compares the model. The state string prints `n/s/sharp(ramp[,smooth])`.
 - **2x-upscaled 2D** (Symphony of the Night at 2x): the grid at twice the native spacing is checked against

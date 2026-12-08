@@ -185,8 +185,8 @@ Not captured:
    - 365/366 (PS1 368 mode cropped), 330/660 (Beetle Saturn bars), 352 (PCE canvas), 159
      (Intellivision), 711 (PCSX2 overscan), 602 (NTSC filters).
    - The detector must not assume even or multiple-of-8 values.
-5. **Re-run the arcade part** once MAME's listxml is approved, and add every display size used by 3
-   or more sets.
+5. **The arcade part:** done with MAME 0.289's listxml (below). Every display size used by 3 or more sets is to be
+   added from it.
 
 ## MAME 0.289, every machine's screens (2026-12-08)
 

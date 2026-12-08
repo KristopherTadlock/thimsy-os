@@ -999,9 +999,12 @@ class UsbDockWiring(util.TestCase):
         self.assertIn("    int64_t want = kIdleCap;\n    if (fast_) {\n", cpp)
         # Built into Nano and its unit tests.
         self.assertEqual(bp.count('"NanoWriteBuffer.cpp",'), 2)
-        # The stall watch: the copy's files first, then whether their storage is busy.
+        # The stall watch: the copy's files first, then whether their storage is busy; the whole
+        # system's backlog counts only while the copy's devices are not known (review 49).
         self.assertIn("        look.files = mtpHostWriteFiles(pid);\n"
-                      "        look.pendingIo = mtpStoragePending(threadWaiting, mtpStorageBusy(look.files, now));\n", mtp)
+                      "        look.pendingIo = mtpStoragePending(threadWaiting, mtpStorageBusy(look.files, now),\n"
+                      "                                           !mMtpStall.copyDevs(look.files).empty());\n", mtp)
+        self.assertIn("    if (devsKnown) return false;", mtp)
         self.assertIn("        f.dev = st.st_dev;\n", mtp)
         self.assertIn("    return writebuf::storageBusy(mWbufBusy, devs, nowMs);\n", mtp)
         # Only the copy's own storage: the watched files' devices, not those of files written lately.
@@ -1009,7 +1012,7 @@ class UsbDockWiring(util.TestCase):
         # Writes in flight apart from reads, from each device's inflight file.
         self.assertIn('        d.inflight = std::string(sys) + "/inflight";\n', mtp)
         self.assertIn("            wbufReadInflight(d.inflight, l.stat);\n", loop)
-        self.assertIn("    return usbguard::storagePending(threadWaiting, kb, storageBusy);\n", mtp)
+        self.assertIn("    return usbguard::storagePending(threadWaiting, kb, storageBusy, devsKnown);\n", mtp)
 
     @staticmethod
     def nano_files(patch):
@@ -1301,6 +1304,25 @@ class ArcadeRemapWiring(util.TestCase):
         self.assertNotIn("swapState", menu)
         input_ = section_new_side(patch, f"{NANO}/NanoMenuInput.cpp")
         self.assertNotIn("swapState", input_)  # the text Recently Played
+
+    def test_the_disc_record_follows_nanos_own_writes(self):
+        """Review 49: the overlay's early write of the disc index file records its time with the
+        state's disc, so a settle that never runs (a launch that waits and is dropped) does not leave
+        Nano's write to be taken for RetroArch's; RetroArch's rewrite at the close is told by the disc
+        it names or the nanosecond time; a state that cannot be set aside is not launched over (the
+        error makes a launch from the home start the disc on its own) and keeps its disc."""
+        patch = util.slurp(PATCH, text=True)
+        xmb = section_new_side(patch, f"{NANO}/NanoMenuXmb.cpp")
+        launch = SdAdoptWiring.body(xmb, "bool NanoMenu::discLaunchFile(")
+        early = launch[launch.index("                err = discWriteIndex(w);"):launch.index("*again = std::move(w);")]
+        self.assertIn("w.writtenNs = discMtimeNs(w.path);", early)
+        self.assertIn("nanodiscs::writeRecord(kDiscRecordFile, m3u, disc, -1, w.stateDisc,", early)
+        settle = SdAdoptWiring.body(xmb, "int NanoMenu::discSettle(const DiscIndexWrite& w, bool afterClose)")
+        self.assertIn("if (idx >= 0 && (idx != w.disc || rewritten)) stateDisc = idx;", settle)
+        self.assertIn("discMtimeNs(w.path) != w.writtenNs", settle)
+        self.assertIn("result = swapErr ? swapErr : EIO;", settle)
+        self.assertIn("return result;", settle)
+        self.assertLess(settle.index("result = swapErr"), settle.index("nanodiscs::writeRecord(kDiscRecordFile, w.m3u"))
 
     def test_the_disc_picker_is_a_touch_list_in_every_theme(self):
         """The disc chooser (kDlgDiscChoice) has rows a fingertip tall and apart in every home theme: XMB,

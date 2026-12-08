@@ -101,10 +101,10 @@ A crop changes what the emulator outputs, so it changes n, not the method:
   - how common it is.
 - **Source:** `tools/pixel_grid/native_resolutions.csv`, compiled by a research thread (2026-12-08).
   - It holds console and handheld modes, the emulators' crop and border options, and internal-scale multiples.
-  - Arcade comes from a public MAME tally for now. The complete arcade list needs MAME's XML game list (a 19.7 MB
-    download, not approved yet).
-- **In the code:** a generated header (`ThimsyNativeSizes.h`) of a few hundred `uint16_t` counts, well under
-  1 KB.
+  - Arcade: MAME 0.289's game list is tallied (`tools/pixel_grid/mame0289_screens.csv`, `mame_tally.py`, commit
+    025b4c4e).
+- **In the code:** a generated header (`ThimsyNativeSizes.h`) of `uint16_t` counts: the CSV and the MAME values give
+  561 distinct counts, about 1.1 KB before partner lists; the 336 of 720 or less are what a 720-pixel panel needs.
 - **Lookup cost:** a sorted search over a few hundred entries takes about 9 comparisons. That is about a thousandth
   of one candidate fit, so the table's size doesn't matter for speed.
 - **No hashing:** values are found by nearness (the entries within a window of the rough estimate), not by exact
@@ -225,8 +225,9 @@ A **layout** is the frame on both axes, plus each axis's native count, scaler mo
 1. **Back-off for content with no grid.** With durable layouts, a 3D game that fits nothing could be searched rarely
    (as the fine stage already is: 3 tries, then 1 in 8, then 1 in 32). Earlier the owner said "not now" to throttling
    this; it is listed here only because the layout design makes it a natural part of it.
-2. **MAME's game list download** (19.7 MB, `mame0289lx.zip`, from mamedev's GitHub release), for the complete arcade
-   tail.
+2. ~~MAME's game list download~~: done (MAME 0.289 tallied, `tools/pixel_grid/mame0289_screens.csv`, commit 025b4c4e).
+   The committed `mame_tally.py` prints per-machine `w,h,rotated,games`; the CSV (`w,h,screens`, sizes as shown,
+   rotated ones swapped) came from a later step that is not committed (review 49).
 
 ## 10. Testing
 
@@ -248,7 +249,7 @@ A **layout** is the frame on both axes, plus each axis's native count, scaler mo
     miss. The table-guided search has to match that and be no slower. Real captures, dark scenes and noise are
     harder than this, so it proves the method, not the margins.
   - The same sweep on a recorded capture with the emulator's crop switched, once one exists. The baseline test is
-    `crop_tail.cpp` in the session scratchpad, to be moved into `ThimsyPixelGrid_test.cpp` as `CropSweep`.
+    `tools/pixel_grid/crop_tail_baseline.cpp`, to be moved into `ThimsyPixelGrid_test.cpp` as `CropSweep`.
 - **Capture table:** every lock in §2 and the build 49 capture table must be kept, with frame-anchored origins
   matching the measured ones within 0.01 texel.
 - **Benchmarks:** as in §7, plus the acquisition frames per case.

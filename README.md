@@ -155,8 +155,10 @@ Since build 45 Nano also shows, in Nano mode:
 Over an app the Quick Menu stays above every pop-up and banner: the Anbernic
 button still opens it (pressed on its own), and a pop-up waits until it is
 closed (its time keeps running). At the home, where the Quick Menu is the XMB's
-first column, pop-ups and banners don't wait for it. In Dual Screen a pop-up or a banner over a game shows on the
-main screen, beside the game that holds the controller. Lock screen shortcuts, Wallpaper & style and the
+first column, pop-ups and banners don't wait for it. In Dual Screen a pop-up the game on the main screen asked for itself (an
+emulator's USB permission) shows on the main screen and is answered with the controller; every other
+pop-up shows on the Cube's screen and is answered by touch, and the game keeps the controller. A banner
+over a game shows on the main screen. Lock screen shortcuts, Wallpaper & style and the
 Volume-down + Power screenshot still do nothing in Nano mode. `setprop
 persist.gammaos.prompt.enable 0` turns the pop-ups off; every request is then
 denied, and no banners show.
@@ -2500,9 +2502,13 @@ screen. Main Screen and Controller Focus (below) change that.
   press. The Quick Menu and Applications are touch-only on the second screen
   while a game runs on the main screen: the game keeps running and keeps the
   controller (it isn't paused or frozen), and Nano doesn't read the buttons
-  for the menu. The Anbernic button still opens the Quick Menu (a hold goes
-  Home, and Anbernic + Start opens Applications); close the game from the
-  menu, or hold the button, to get Nano's own controller menus back. A text
+  for the menu. The Anbernic button still opens the Quick Menu (Anbernic +
+  Start opens Applications); a tap on the menu reaches only the menu, not the
+  app under it. Close the game from the menu, or hold Back 3 s, to get Nano's
+  own controller menus back. Plugging a monitor in never opens the Quick Menu
+  by itself. An app on the Cube's screen can't pull the game over to it, and
+  an app started in the background with no screen of its own opens on the
+  Cube's screen, not over the game. A text
   field in an app on the second screen (the browser's address bar) opens
   Android's own touch keyboard there, not Nano's keyboard. To use that app
   with the controller while the game runs, use
@@ -2571,8 +2577,10 @@ screen. Main Screen and Controller Focus (below) change that.
   the Cube's screen alone) and a monitor plugged in during Dual Screen no
   longer close the game. From Docked it keeps running on the monitor with its
   controller. A game that moves to the other screen gets that screen's size;
-  one that can't change size starts again, as before. The Cube's screen comes
-  on with Nano's menus. It takes about 0.7 s to come on, and the monitor's picture
+  one that can't change size starts again, as before. A switch made from the
+  Quick Menu leaves Nano's menus on the Cube's screen; a monitor plugged in
+  during a game no longer opens the Quick Menu by itself (review 49), so the
+  Cube's screen can stay dark until you press the Anbernic button. It takes about 0.7 s to come on, and the monitor's picture
   holds for that time. Switching back to Docked holds it for about 0.4 s. If
   a game closes while the Quick Menu is open, Back stays on Nano's home
   instead of showing the game's last frame. At 120 Hz the monitor still

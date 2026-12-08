@@ -2,8 +2,8 @@
 
 In Dual Screen over a game on the main screen Nano's Quick Menu, Applications view and power-hold menu are
 touch-only on the second screen: the game keeps running (no suspend), keeps the controller (no drop_input)
-and Nano does not read the pad for them. The Quick Menu stays reachable by the button chord (the Anbernic or
-Home function button, Start + Select) and by touch; Nano takes the pad back by itself whenever the second
+and Nano does not read the pad for them. The Quick Menu stays reachable by the function button (and Anbernic
++ Start for Applications) and by touch (review 49: Start + Select are the game's there); Nano takes the pad back by itself whenever the second
 screen cannot show the menu. A text field on the second screen (Brave's address bar) gets Android's own
 touch keyboard on that screen: NanoImeService hands it to the other keyboard instead of asking Nano, so no
 overlay rises. The decisions run on the host in tests/unit/test_nano_rescue.py (NanoSuspendPlan_test.cpp,
@@ -27,7 +27,10 @@ IME = "packages/apps/ShaderControl/java/com/gammaos/shadercontrol/NanoImeService
 class DualFocus(dual.Sections):
     def test_the_decision_lives_in_the_shared_header(self):
         plan = self.left(PLAN)
-        self.assertIn("inline Treatment raiseTreatment(RaiseKind kind, nanofocus::FocusKind focus, bool dualOverGame)", plan)
+        self.assertIn("inline Treatment raiseTreatment(RaiseKind kind, nanofocus::FocusKind focus, bool dualOverGame,\n"
+                      "                                bool promptFromMainApp = true)", plan)
+        # Review 49 (owner, 2026-12-08): a pop-up the main screen's app did not ask for is touch-only too.
+        self.assertIn("(kind == RaiseKind::Prompt && !promptFromMainApp)", plan)
         self.assertIn("inline bool isPadEvent(int type, int code)", plan)
         # Only the three menus the user summons for the Nano menus are touch-only; the map, the keyboard and
         # pop-ups need the pad.
@@ -39,7 +42,10 @@ class DualFocus(dual.Sections):
 
     def test_overlay_show_asks_the_decision_before_it_drops_input_or_freezes(self):
         show = dual.function(self.left(OVERLAY), "void NanoMenu::overlayShow() {")
-        self.assertIn("nanosuspend::raiseTreatment(kind, mRaiseFocus.kind, dualGameOnMain())", show)
+        self.assertIn("nanosuspend::raiseTreatment(kind, mRaiseFocus.kind, dualGameOnMain(), !mPromptToSecond)", show)
+        # Review 49: the panel's surfaces are made before the decision (a parked overlay has none yet).
+        self.assertLess(show.index("if (mDualPanel && mSecondaryEglSurfaces.empty()) setupSecondaryEglSurfaces();"),
+                        show.index("nanosuspend::raiseTreatment("))
         self.assertIn('property_set("sys.gammaos.nano.drop_input", treat.dropInput ? "1" : "0");', show)
         self.assertIn("if (treat.freeze) overlayPauseApp(true);", show)
         self.assertIn("mDualTouchOnly = !treat.readPad;", show)
@@ -112,7 +118,7 @@ class DualFocus(dual.Sections):
 
     def test_the_keyboard_for_a_game_stays_on_the_main_screen_and_is_drawn(self):
         raw = dual.function(self.left(OVERLAY), "bool NanoMenu::panelUiRaw(bool* overGame) const {")
-        self.assertIn("!mPromptStandalone && !mPromptRaise &&\n                 !mOskOverApp;", raw)
+        self.assertIn("((!mPromptStandalone && !mPromptRaise) || mPromptToSecond) && !mOskOverApp;", raw)
         render = self.left(RENDER)
         self.assertIn("const bool oskOnSecondary = mPs3Xmb && !setupBlankDual && !mDualPanel &&", render)
 
@@ -138,3 +144,90 @@ class DualFocus(dual.Sections):
         for decl in ("bool dualGameOnMain() const;", "void overlayMenuRaised(nanosuspend::RaiseKind kind);",
                      "void overlayTouchOnlyReconcile();", "void imeAwayTick();", "bool mDualTouchOnly = false;"):
             self.assertIn(decl, header)
+
+
+class DualFocusReview49(dual.Sections):
+    """Review 49 (owner, 2026-12-08): a touch-only menu holds the panel's touches and the function button,
+    pop-ups go to the second screen unless the main screen's app asked, and three edge cases."""
+
+    def test_a_touch_only_menu_holds_the_panels_touches(self):
+        sync = dual.function(self.left(OVERLAY), "void NanoMenu::panelTouchSync() {")
+        self.assertIn("if (mDualTouchOnly && uiOnPanel && !mSecondaryAppliedLayerStacks.empty() &&", sync)
+        self.assertIn('property_set("sys.gammaos.nano.touch_hold", std::to_string(hold).c_str());', sync)
+        self.assertIn('property_set("sys.gammaos.nano.touch_only", touchOnly ? "1" : "0");', sync)
+        rec = dual.function(self.left(OVERLAY), "void NanoMenu::overlayTouchOnlyReconcile() {")
+        self.assertTrue(rec.split("\n")[1].strip().startswith("panelTouchSync();"))
+        hide = dual.function(self.left(OVERLAY), "void NanoMenu::overlayHide() {")
+        self.assertIn("panelTouchSync();   // the panel's touches back to its app", hide)
+        rc = self.left(NANO + "gammaos-nano.rc")
+        for svc in ("gammaos-nano", "gammaos-nano-overlay"):
+            block = rc[rc.index("on property:init.svc.%s=stopped\n" % svc):]
+            block = block[:block.index("\n\n")]
+            self.assertIn("setprop sys.gammaos.nano.touch_hold -1", block)
+            self.assertIn("setprop sys.gammaos.nano.touch_only 0", block)
+        disp = self.left("frameworks/native/services/inputflinger/dispatcher/InputDispatcher.cpp")
+        self.assertIn('gammaos::nanoTouchHoldDrops(isFromSource(motionEntry->source, AINPUT_SOURCE_TOUCHSCREEN),', disp)
+        pwm = self.left("frameworks/base/services/core/java/com/android/server/policy/PhoneWindowManager.java")
+        self.assertIn('"1".equals(SystemProperties.get("sys.gammaos.nano.touch_only", "0"))', pwm)
+
+    def test_the_game_keeps_start_and_select_under_a_touch_only_menu(self):
+        poll = self.left(INPUT)
+        self.assertIn("if (!mKeyReplaying && !mDualTouchOnly) {\n                if (pairIdx >= 0", poll)
+
+    def test_the_controller_view_gives_the_pad_back_on_close(self):
+        bmap = self.left(NANO + "NanoMenuButtonMap.cpp")
+        self.assertIn("mBmapOverTouchOnly = mDualTouchOnly;", bmap)
+        close = dual.function(bmap, "void NanoMenu::bmapClose(bool resumeApp) {")
+        self.assertIn("overlayMenuRaised(nanosuspend::RaiseKind::QuickMenu);", close)
+        self.assertIn("if (applicationsViewOpen()) overlayMenuRaised(nanosuspend::RaiseKind::Applications);", close)
+
+    def test_pop_ups_go_to_the_second_screen_unless_the_game_asked(self):
+        ov = self.left(OVERLAY)
+        to2 = dual.function(ov, "bool NanoMenu::promptToSecond(const nanoprompt::Request& req) const {")
+        self.assertIn('return req.appPkg != android::base::GetProperty("sys.gammaos.gamepad.fg_pkg", "");', to2)
+        self.assertIn("if (req.appPkg.empty()) return true;", to2)
+        self.assertIn("persist.gammaos.nano.touch_input", to2)
+        game = dual.function(ov, "bool NanoMenu::dualGameOnMain() const {")
+        self.assertIn("((mPromptStandalone || mPromptRaise) && !mPromptToSecond)", game)
+        prompt = self.left(PROMPT)
+        self.assertLess(prompt.index("mPromptToSecond = promptToSecond(req);"), prompt.index("mPromptRaise = true;"))
+        # The pad under a touch-only pop-up is the game's: it never answers the pop-up.
+        self.assertIn("!(mDualTouchOnly && !mKeyReplayTouch && !mAnbernicHeld && nanosuspend::isPadEvent(ev.type, ev.code))",
+                      self.left(INPUT))
+        # Pop-ups wait for a touch-only menu as for the Quick Menu.
+        self.assertIn('if (mOverlayMode && mOverlayShown && mDualTouchOnly && !mPromptUp) return "touch-only menu";', prompt)
+
+    def test_no_quick_menu_by_itself_on_a_monitor_plug_in(self):
+        menu = self.left(NANO + "NanoMenu.cpp")
+        self.assertNotIn("monitor plugged in behind the game: Quick Menu on the panel", menu)
+        self.assertNotIn("mPanelRaisePending", menu + self.left(HEADER) + self.left(OVERLAY))
+        # The parked loop's look at the displays raises nothing, under any name.
+        start = menu.index("// Dual screen: a monitor plugged in or out behind the game, checked about once a")
+        block = menu[start:menu.index("panelAppTick();   // dual screen: the panel's app exiting while a game runs", start)]
+        self.assertNotIn("show_overlay", block)
+        self.assertNotIn("qs_summon", block)
+
+    def test_launches_in_dual_screen_keep_the_game_and_open_elsewhere(self):
+        tlpm = self.left("frameworks/base/services/core/java/com/android/server/wm/TaskLaunchParamsModifier.java")
+        self.assertIn("GammaosInputMode.current().keepsTaskOnItsScreen(taskRoot.getDisplayId(),", tlpm)
+        self.assertIn("GammaosInputMode.current().fallbackLaunchDisplay(stockDisplayId, appCaller);", tlpm)
+        self.assertLess(tlpm.index("keepsTaskOnItsScreen("), tlpm.index('appendLog("display-area-from-source="'))
+
+    def test_every_recovery_lets_go_of_the_touch_holds(self):
+        rescue = self.left(NANO + "rescue/nano_rescue.cpp")
+        self.assertIn('setProp("sys.gammaos.nano.touch_hold", "-1");', rescue)
+        self.assertIn('setProp("sys.gammaos.nano.touch_only", "0");', rescue)
+        rc = self.left(NANO + "gammaos-nano.rc")
+        for svc in ("gammaos-nano", "gammaos-nano-overlay"):
+            block = rc[rc.index("on property:init.svc.%s=stopped\n" % svc):]
+            block = block[:block.index("\n\n")]
+            self.assertIn("write /proc/sys/vm/dirty_bytes 33554432", block)   # the write buffer's idle cap too
+
+    def test_a_usb_pop_up_names_the_callers_own_package(self):
+        usb = self.left("frameworks/base/services/usb/java/com/android/server/usb/UsbUserPermissionManager.java")
+        start = usb.index("    private void requestNanoPermission(")
+        body = usb[start:usb.index("\n    }\n", start)]
+        self.assertIn("pkgUid = pm.getPackageUidAsUser(packageName, UserHandle.getUserId(uid));", body)
+        self.assertIn("if (pkgUid != uid) {", body)
+        self.assertIn('args.put("app_pkg", appPkg);', body)
+        self.assertNotIn('args.put("app_pkg", packageName);', body)

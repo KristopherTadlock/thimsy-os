@@ -237,7 +237,18 @@ class BackHoldWiring(util.TestCase):
         self.assertIn("nanoKeepAppAlive(pkg)", keeps)
         self.assertIn("isKeepAliveInBackground(pkg)", keeps)
         stop = arrangement.block(pm, "    private void nanoStopAppToHome(String fgApp) {", "\n    private void backLongPress()")
-        self.assertIn("nanoKeepAppAlive(fgApp)", stop)   # the list only; the hold and Home also keep a foreground service
+        # The per-app list only (review 49: nanoKeepAppAlive also keeps any app with a foreground service,
+        # which the long press and the force-stop hotkey must stop); the hold and Home also keep those.
+        self.assertIn("DualStackPropertyUtils.isKeepAliveInBackground(fgApp)", stop)
+        self.assertNotIn("nanoKeepAppAlive(fgApp)", stop)
+        # A game that saves on ESC under a system package is never force-stopped: the 3 s hold's plan runs.
+        self.assertIn("if (ThimsyBackHold.isEscApp(launched)) {", stop)
+        self.assertIn("nanoBackHoldCancel();   // done here: the 3 s stage of this Back must not run it again\n"
+                      "                nanoBackHoldGoHome();\n                return;", stop)
+        # The plan's own ESC counts as sent, so a later stage of the same hold skips its own.
+        self.assertIn("triggerVirtualKeypress(KeyEvent.KEYCODE_ESCAPE);\n"
+                      "                        // Got through (the gate is open): a later stage of the same hold skips its own.\n"
+                      "                        mNanoEscSentMs = android.os.SystemClock.elapsedRealtime();", pm)
         self.assertIn("nanoStopPackage(fgApp)", stop)
         self.assertIn("ThimsyBackHold.isNever(fgApp)", stop)   # never the system's package
 
@@ -247,7 +258,10 @@ class BackHoldWiring(util.TestCase):
         self.assertIn("ThimsyBackHold.nanoUp(seq", verify)
         self.assertLess(verify.index("FALLBACK_REASSERT"), verify.index("FALLBACK_RECOVER"))
         recover = verify[verify.index("FALLBACK_RECOVER"):]
-        self.assertIn('"sys.gammaos.nano.drop_input", "0"', recover)
+        self.assertIn("nanoReleaseInputHolds();", recover)   # drop_input and a touch-only menu's holds (review 49)
+        rel = arrangement.block(pm, "    private static void nanoReleaseInputHolds() {", "\n    }\n")
+        for prop, val in (("drop_input", "0"), ("touch_hold", "-1"), ("touch_only", "0")):
+            self.assertIn('"sys.gammaos.nano.%s", "%s"' % (prop, val), rel)
         self.assertIn("nanoStopPackage(pkg)", recover)
         self.assertIn("nanoBackHoldRaise()", recover)
         # A game slow to save is never force-stopped (it would cut the save).

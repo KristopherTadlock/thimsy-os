@@ -184,6 +184,16 @@ public final class InputModeCheck {
         check("second prop: null", GammaosInputMode.secondScreen(null), NONE);
         check("foreground: regular is any", regular.foregroundDisplay(), NONE);
         check("foreground: dual is the main screen's", dual.foregroundDisplay(), MAIN);
+        // Owner, 2026-12-08: a start from the other screen leaves the main screen's game where it is.
+        check("task: dual keeps the game on main", dual.keepsTaskOnItsScreen(MAIN, true, SECOND), true);
+        check("task: dual moves a task behind the game", dual.keepsTaskOnItsScreen(MAIN, false, SECOND), false);
+        check("task: dual, a start on its own screen", dual.keepsTaskOnItsScreen(MAIN, true, MAIN), false);
+        check("task: dual, the second screen's task", dual.keepsTaskOnItsScreen(SECOND, true, MAIN), false);
+        check("task: regular is stock", regular.keepsTaskOnItsScreen(MAIN, true, SECOND), false);
+        // ... and a start that names no screen opens on the second screen for an app, never over the game.
+        check("fallback: dual app start", dual.fallbackLaunchDisplay(MAIN, true), SECOND);
+        check("fallback: dual system or Nano start", dual.fallbackLaunchDisplay(MAIN, false), MAIN);
+        check("fallback: regular app start", regular.fallbackLaunchDisplay(MAIN, true), MAIN);
         check("second screen", dual.isSecondScreen(SECOND), true);
         check("not the second screen", dual.isSecondScreen(MAIN), false);
         check("no second screen in regular", regular.isSecondScreen(SECOND), false);
