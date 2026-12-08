@@ -11,6 +11,7 @@ menu "Thimsy"
 	source "$BR2_EXTERNAL_THIMSY_PATH/package/thimsy-nano/Config.in"
 	source "$BR2_EXTERNAL_THIMSY_PATH/package/thimsy-padd/Config.in"
 	source "$BR2_EXTERNAL_THIMSY_PATH/package/thimsy-session/Config.in"
+	source "$BR2_EXTERNAL_THIMSY_PATH/package/thimsy-update/Config.in"
 endmenu
 
 menu "Emulators and programs"
