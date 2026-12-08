@@ -1,0 +1,9 @@
+# AVIF images (IMG, docs/linux/DECISIONS.md CU-IMG; OA-66 A78, OA-83): the
+# AImageDecoder shim decodes AVIF theme art, game media and photos with
+# libavif, which selects dav1d for its AV1 decoding (both BSD-2-Clause).
+# Every tier: Android decodes AVIF on every device. libyuv is not selected:
+# libavif's own YUV conversion is enough at Nano's image sizes. HEIF and HEIC
+# need no package here: they decode through thimsy-ffmpeg's HEVC decoder and
+# mov demuxer, already in every tier (OQ-HEIF). With libavif selected,
+# package/thimsy-nano/deps.d/img.mk adds it to Nano's dependencies.
+BR2_PACKAGE_LIBAVIF=y

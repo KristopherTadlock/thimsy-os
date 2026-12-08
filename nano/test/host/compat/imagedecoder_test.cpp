@@ -318,7 +318,12 @@ TEST(ImageDecoder, UnsupportedFormatsAndMissingLibraries) {
     std::vector<uint8_t> heic = bytes({0, 0, 0, 24});
     append(&heic, "ftypheic");
     heic.resize(64, 0);
-    EXPECT_EQ(AImageDecoder_createFromBuffer(heic.data(), heic.size(), &dec), ANDROID_IMAGE_DECODER_UNSUPPORTED_FORMAT);
+    // HEIF and AVIF are read when this build has either library (CU-IMG; imagedecoder_isobmff_test):
+    // then a file with no meta box is invalid, not unsupported.
+    const bool isobmff = nanocompat::img::libraryAvailable(Format::Heif) ||
+                         nanocompat::img::libraryAvailable(Format::Avif);
+    EXPECT_EQ(AImageDecoder_createFromBuffer(heic.data(), heic.size(), &dec),
+              isobmff ? ANDROID_IMAGE_DECODER_INVALID_INPUT : ANDROID_IMAGE_DECODER_UNSUPPORTED_FORMAT);
     const auto junk = bytes({1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12});
     EXPECT_EQ(AImageDecoder_createFromBuffer(junk.data(), junk.size(), &dec), ANDROID_IMAGE_DECODER_UNSUPPORTED_FORMAT);
     const auto bmp = bytes({'B', 'M', 0, 0, 0, 0, 0, 0});
