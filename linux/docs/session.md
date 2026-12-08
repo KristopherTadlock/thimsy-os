@@ -86,7 +86,7 @@ the verb instead (`quit-game:error:no game`). Values follow the store's limit of
 | Verb | Does | Answer |
 |---|---|---|
 | `sleep` | Sleep now (below), or doze while the scraper runs. | `ok`, written before the device sleeps |
-| `poweroff`, `reboot` | Stops restarting anything and runs BusyBox `poweroff` or `reboot` (init then runs `rcK`). | `ok`, written first |
+| `poweroff`, `reboot` | The orderly shutdown (OA-17, SESSION-POWER): sets `sys.thimsy.shutdown_started=1`, stops restarting anything, closes a running game (its group gets SIGCONT and SIGTERM, SIGKILL 3 s later; STAGE-2 puts the stage's close there) and waits for it at most 4 s, syncs, then runs BusyBox `poweroff` or `reboot` (init then runs `rcK`). | `ok`, written first |
 | `quit-game` | The running game's process group (`sys.thimsy.game.pid`): SIGCONT and SIGTERM, then SIGKILL after 3 s. | `error:no game` when none runs |
 | `eject:<id>` | Unmounts a mounted drive fully (`umount`, never a remount: plan 7.3); `state` becomes `ejected`. | `error:...` when there is no such mounted drive or it is busy |
 | `scrape` | Starts `thimsy-nano-scrape` unless it runs (as `sys.gammaos.nano.scrape_run` does). | `ok` |
@@ -119,6 +119,12 @@ as before. An unnumbered module request is answered with its prefix (`perf:ok`).
 | `sys.thimsy.key.power_long` | session | A counter, bumped on each long power-key press while Nano runs: Nano shows its power menu. |
 | `sys.thimsy.power.state` | session | `sleeping` just before the device sleeps, `awake` after it wakes. |
 | `persist.thimsy.audio.volume` | session | The volume level, saved 1.5 s after the last volume key. |
+| `persist.gammaos.nano.volume`, `persist.gammaos.nano.volmax` | session | The index and range Nano's volume bar reads (Android's PhoneWindowManager publishes them): the level / 5, out of 20. Written at start and at each volume key, when they change (Y-2b). |
+| `persist.gammaos.nano.brightness` | Nano; the session | Nano's brightness level (1-255). The session steps it on function + Volume over a game and sets the backlight from it (Keys). |
+| `sys.thimsy.padd.fn` | thimsy-padd (PADD-CHORDS) | `1` while the function button is held. Read only for a volume key: function + Volume is brightness (Keys). |
+| `sys.thimsy.shutdown_started` | session | `1` from the first step of every power-off or reboot the session runs (OA-17). With Nano's `sys.gammaos.shutdown_started` it tells the Power hold's watch a shutdown is under way. |
+| `sys.gammaos.prompt.toast` | session (Battery module) | The banner generation Nano's shared banner code reads, with `toast.json` in `/storage/.config/thimsy/data/system/nano_prompt/` (Android's `/data/system/nano_prompt`): `{"v":1,"gen":N,"kind":"notice","key":"battery_low","arg":"<percent>","duration_ms":4000}`. |
+| `persist.thimsy.sound.charging`, `persist.thimsy.sound.lock` | Nano (Settings > Sound Settings, `settings.d/sounds.inc`) | Charging Sounds and Screen Lock Sounds; `0` is off, anything else (unset included) on. Read by the Sounds module when it would play (Modules). |
 | `persist.gammaos.display.audio` | Nano (External Display > Audio Output) | `monitor` (the default) or `speakers`: read at each Nano start to choose Nano's sound card (Sound card, below). |
 | `sys.thimsy.display.docked` | Nano (Docked, FEATURE-GAPS D-2; nothing sets it yet) | `1` while Nano shows its picture on the HDMI monitor. Only then does Audio Output's `monitor` give Nano the HDMI card (Sound card, below; W38-audio-7). |
 | `ro.thimsy.audio.volume_control` | `device.json` props | The ALSA control the volume keys set (default `Master`). |
@@ -133,8 +139,10 @@ Nano's own Reboot and Power Off (the last step of its shutdown, `Power::powerAct
 
 ### At start
 
-1. Opens the store, reads `device.json` (`power.mem_sleep`, `pad.hotkey.quit_combo`,
-   `audio.card_index`, `audio.hdmi_card_index`, `audio.hdmi_card`), the family (`/run/thimsy/family`, else `ro.thimsy.family`, else the only
+1. Opens the store, reads `device.json` (`power.mem_sleep`, `power.brightness_steps`,
+   `power.pmic_cutoff_ms`, `pad.hotkey.quit_combo`,
+   `audio.card_index`, `audio.hdmi_card_index`, `audio.hdmi_card`), writes the volume mirror for
+   Nano's bar, reads the family (`/run/thimsy/family`, else `ro.thimsy.family`, else the only
    family directory) and the boot disk from `/run/thimsy/bootdisk`, which `S00base` wrote. Reads the
    GPU pack's `/usr/share/thimsy/gpu.json` (`thimsy-gpu-pack`): its `"env"` object (for the swrast
    pack `GALLIUM_DRIVER=softpipe`) is added to Nano's environment, and so to every game Nano starts.
@@ -228,9 +236,13 @@ quit hotkey. Nodes appearing later (padd's pad, a USB keyboard) are picked up fr
 | Input | Does |
 |---|---|
 | Power, released before 3 s | Sleep. |
-| Power, held 3 s | Nano running: `sys.thimsy.key.power_long`. Nano not running: power off (FlipBase's pwrkeyd idea). It fires at 3 s, while the key is still held. |
-| Power, within 1 s of waking | Ignored (the press that woke the device). |
-| Volume up or down (and autorepeat) | The level moves by 5 (0 to 100): `amixer -q -c <audio.card_index> sset <control> <level>%`, `sys.thimsy.hud.volume`, and later `persist.thimsy.audio.volume`. Always the built-in card, also while Nano plays on HDMI: an HDMI card has no volume control, and the TV's own volume applies. |
+| Power, held 3 s | Nano running: `sys.thimsy.key.power_long`. Nano not running: nothing (the 7 s hold below replaced the power-off here, OA-17). It fires at 3 s, while the key is still held. |
+| Power, held 7 s | Whatever is in front: the orderly shutdown (the `poweroff` request's steps, the game closed first). At the deadline the session reads the key's state from the kernel (`EVIOCGKEY`), so a release it missed ends the hold. |
+| Power, held 12 s with no shutdown under way | Power off at once, without waiting for the game. |
+| 60 s after a shutdown that followed a 7 s hold began | If the device still runs: sync, every block-backed mount remounted read-only, power off from the kernel. A process the session forks when the shutdown is seen under way does it, so a stuck session cannot keep it from happening; on fake hardware it only writes `/run/thimsy/session/emergency`. |
+| Power, within 1 s of waking | Ignored for sleep (the press that woke the device). The 7 s hold still counts it. |
+| Volume up or down (and autorepeat) | The level moves by 5 (0 to 100): `amixer -q -c <audio.card_index> sset <control> <level>%`, `sys.thimsy.hud.volume`, the mirror for Nano's bar (`persist.gammaos.nano.volume`, `volmax`), and later `persist.thimsy.audio.volume`. Always the built-in card, also while Nano plays on HDMI: an HDMI card has no volume control, and the TV's own volume applies. |
+| Function + Volume (`sys.thimsy.padd.fn` is `1`) | A game in front (or no Nano): Nano's brightness level moves one step (26 of 255, or 255 / `device.json` `power.brightness_steps`; 1 to 255), the backlight follows as the `brightness` request sets it, and the level is kept in `persist.gammaos.nano.brightness`. Nano's menu in front (no game, or the Quick Menu raised): nothing, since Nano steps it itself. The volume never moves while the function button is held. |
 | Lid closed (`SW_LID` 1) | Sleep. Opened (`SW_LID` 0): after a suspend the kernel has already woken the device; during a doze the session wakes it (below). |
 | Quit combo on the Thimsy Gamepad (`BTN_MODE` + `BTN_START` by default) while a game runs | Quit the game, as the `quit-game` request. Once per hold. |
 
@@ -258,6 +270,12 @@ comes, and without this the screen would stay dark and the game stopped until th
 Another sleep asked for while dozing (the lid, Nano's `sleep` request) changes nothing. The session
 knows the scraper runs because it started it, so the scraper's own wakelock writes are not read;
 Thimsy Base has no logind (DECISIONS.md W37-screen-3).
+
+**A wake kept dark (SESSION-POWER's PlugWake).** A module's wake step that runs before the backlight
+comes back may keep the wake dark (`keepScreenOff`): the backlight stays off and its level stays saved
+(a later sleep does not read the dark panel's 0 over it), and once the wake's steps are done the
+session sleeps again, as a doze while a module holds one. A module ends a doze with the screen on
+through `wakeScreen`, as Power does.
 
 Modules can hold a doze too (a doze reason, Modules below): a sleep asked for while one does dozes
 the same way, the log names what holds it, and the rest of the sleep runs once neither the scraper
@@ -390,8 +408,19 @@ so they agree. Each is written by one module only.
 | a game's `ALSA_CARD` | AUDIO-ROUTE's `AudioCard` module, as a game-environment contribution | the game (ALSA's `default`) | From SESSION-LAUNCH on (the session forks every game) this module contribution is the game's one source of `ALSA_CARD`, and Nano's launcher does not set it; the session's own code puts no `ALSA_CARD` in a game's environment. Until then a game Nano starts inherits Nano's `ALSA_CARD` (Sound card, above). Nano's own `ALSA_CARD` stays the session's choice (Sound card, above) unless `AudioCard` also contributes to Nano's environment. |
 
 The plan names the modules of each package (`linux-catchup-plan-v2.json`, the ownedPaths under
-`src/modules/`). This step adds the registry and no module: with none, the session behaves exactly
-as before.
+`src/modules/`). REG-SESSION added the registry and no module: with none, the session behaves
+exactly as before.
+
+**SESSION-POWER's modules** (DECISIONS.md CU-SESSION-POWER; written, uncompiled):
+
+| Module | Declares | Does |
+|---|---|---|
+| `Battery` | `power_supply` uevents; a wake step (rank 850) | Reads `/sys/class/power_supply` (a supply with `scope` Device, a pad's battery, is left out) at each uevent, every 60 s and after each wake. While not on outside power: the `battery_low` notice once at 20 % and once at 10 % (re-armed by outside power or the level back at 25 %); at 0 % or under `device.json` `power.shutdown_mv`, read again 10 s later, the notice, then `poweroff` 3 s after it. |
+| `PlugWake` | `power_supply` uevents; `sys.thimsy.power.state`; a sleep step (rank 650) and a wake step (rank 150) | Before the suspend, each charger's `power/wakeup` on (`device.json` `power.charger_wakeup`, else each charger's `device/power/wakeup`); after the wake, back as it was. A plug change that woke the device (its `wakeup_count` rose): a plug-in after 20 s without power, or the first since boot, lights the screen; any other change inside 20 s, or an unplug at 95 % or more, keeps the wake dark; an unplug after 20 s with power keeps it dark, holds a doze 10 s and lights the screen if the power is still out. The same while dozing. Times on `CLOCK_BOOTTIME`. `device.json` `power.plug_wake` false turns it off. |
+| `Sounds` | `power_supply` uevents; a sleep step (rank 150) and a wake step (rank 250) | With the marker `/usr/share/thimsy/features/charging-sounds` and `persist.thimsy.sound.charging` not `0`: `charging.wav` when outside power comes. With the marker `lock-sounds` and `persist.thimsy.sound.lock` not `0`: `lock.wav` before the sleep (waited for, under 0.9 s) and `unlock.wav` after a wake that lights the screen. `aplay -q -D default` from `/usr/share/thimsy/sounds`, with the `ALSA_CARD` Nano was started with. |
+
+Two calls on the session were added for PlugWake (`Services`, not pure virtual): `keepScreenOff` and
+`wakeScreen` (Sleep, above), with `screenKeptOff` to ask whether the panel is dark from such a wake.
 
 ## Files
 
@@ -403,6 +432,9 @@ as before.
 | `/run/thimsy/media_rw/<id>` | links to the mount points; the root's `/mnt/media_rw` must link here (G9's `10-android-links.sh`), since the root is read-only |
 | `/storage/.config/thimsy/keep-read-only` | the ext2/3/4 drives the user chose to keep read-only (`keep-read-only`), one id per line; rewritten (atomically, fsynced) when that set changes, read at start |
 | `/run/thimsy/session/deferred-started` | written when it starts `rcD`: a respawned session does not start it again |
+| `/run/thimsy/session/emergency` | fake hardware only: written where a device would power off from the kernel 60 s into a stalled shutdown (Keys) |
+| `/storage/.config/thimsy/data/system/nano_prompt/toast.json` | the Battery module's notice for Nano's banner (`sys.gammaos.prompt.toast`) |
+| `/usr/share/thimsy/sounds/{charging,lock,unlock}.wav` | read: the Sounds module's sounds (AOSP's, `ATTRIBUTION.md` there; not imported yet) |
 | `/run/thimsy/session/stage` | a private bind of itself, made before Nano starts; ext2/3/4 drives are mounted at `stage/<dev>` before they move to `/storage/<id>` (Drives) |
 | `/run/thimsy/log/session.log` | its own log (the modules' lines start with the module's name); `nano.log`, `padd.log`, `scrape.log`, `fsck.log`, `deferred.log`, `session-tools.log` for the programs it starts (a module's programs log to `session-tools.log` unless it names a file) |
 | `/dev/kmsg` | markers: `thimsy-session: started`, `nano started`, `nano exited`, `deferred services starting`, `doze`, `sleep`, `awake`, `poweroff requested` |
@@ -418,7 +450,10 @@ as libthimsy's Makefile, and runs:
 
 - the core and I/O tests (`tests/*_test.cpp`, the GoogleTest stand-in, ASan and UBSan): the key
   machine with a fake clock (2.9 s and 3.1 s presses, the wake press, the quit combo, the lid closing
-  and opening), the sleep plan
+  and opening, function + Volume, the brightness step and the volume mirror), the Power hold's watch
+  (`power_watch_test.cpp`: 7 s, 12 s, 60 s, a missed release, a shutdown Nano started, a suspend),
+  SESSION-POWER's modules over a fake `power_supply` tree (`battery_test.cpp`, `plug_wake_test.cpp`,
+  `sounds_test.cpp`, sharing `session_power_fakes.h`), the sleep plan
   (a lid closing during a game; the doze, its wake and the rest of the sleep after it), the volume policy (a card removed mid-check, the root disk's
   partitions with and without the games name, a second card with a `data` partition, the eMMC, two
   cards with one serial, an ext4 drive's ownership, the `take-ownership` and `keep-read-only`
@@ -436,7 +471,9 @@ as libthimsy's Makefile, and runs:
 - the E2E (`tests/e2e/test_e2e.py`): the real binary, sanitized, as
   `thimsy-session --root R --fake-hw --tooldir T`. `ModuleRegistry` checks the registry with the
   modules the build has: the sorted list in the log, unclaimed verbs keeping the built-in errors,
-  a uevent of a subsystem nobody declared dropped.
+  a uevent of a subsystem nobody declared dropped. `SessionPower` checks the low-battery notice at
+  start, the volume mirror, function + Volume over a game, and a 7 s Power hold closing the game
+  before `poweroff` (it holds the key 7 s).
 
 `--root R` puts every path under `R`. `--fake-hw` reads uevents from the FIFO
 `R/run/fake-hw/uevent` (and once from `R/run/fake-hw/uevent.replay`) as text records
