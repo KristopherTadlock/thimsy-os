@@ -1,0 +1,14 @@
+# SEAM-SYS (CU-SEAM-SYS): the system seams' Linux implementations (performance mode, factory reset,
+# radios, clock, and what they share) and the host's fakes. Their firmware files are Android.bp's
+# platform/firmware/*.cpp glob; the headers are nano/platform/seams/.
+[linux]
+platform/linux/Clock.cpp
+platform/linux/FactoryReset.cpp
+platform/linux/PerfMode.cpp
+platform/linux/Radios.cpp
+platform/linux/SysSeams.cpp
+[host]
+platform/host/FakeClock.cpp
+platform/host/FakeFactoryReset.cpp
+platform/host/FakePerfMode.cpp
+platform/host/FakeRadios.cpp

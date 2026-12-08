@@ -1,0 +1,66 @@
+{
+  "comment": [
+    "SEAM-SYS's rows (CU-SEAM-SYS): they replace prefs.json's rows with the same match (prefs.d/README.md).",
+    "Linux keeps four of Android's settings-provider rows in keys of its own (nano/platform/linux/settings.d/sys.inc)."
+  ],
+  "rows": [
+    {
+      "match": "global:airplane_mode_on",
+      "class": "D",
+      "linux": "persist.thimsy.airplane (nano/platform/linux/settings.d/sys.inc)",
+      "note": "Android system state behind Settings, not a pref (plan §6.3). On Linux the row is shown where Cap::AirplaneMode holds; turning it on or off is nanoseam::radios::setAirplaneMode (S-2/airplane, N-4/airplane)."
+    },
+    {
+      "match": "global:auto_time",
+      "class": "D",
+      "linux": "persist.thimsy.time.ntp (nano/platform/linux/settings.d/sys.inc)",
+      "note": "Automatic time: device-local (OA-32). On Linux the row reads and writes persist.thimsy.time.ntp, which D40time and the session's Clock module act on (S-2/datetime)."
+    },
+    {
+      "match": "global:low_power",
+      "class": "D",
+      "linux": "persist.thimsy.power.saver (nano/platform/linux/settings.d/sys.inc)",
+      "note": "Battery saver: device state on both builds since SEAM-SYS (it was class A, Android's alone). On Linux the session's Perf module applies the powersave profile while it is 1 and turns it off on a charger (S-2/batterysaver)."
+    },
+    {
+      "match": "persist.gammaos.performance_mode",
+      "class": "D",
+      "note": "Android component and device tuning: performance mode (plan §1.4 and §1.8). Applied on each write: Android's vendor governor trigger runs setclock_<mode>.sh; Linux's control keys send the session's perf:<mode> (controlkeys.d/sys.inc). nanoseam::perf applies a mode without storing it (S-4)."
+    },
+    {
+      "match": "persist.thimsy.airplane",
+      "class": "D",
+      "type": "bool",
+      "default": "0",
+      "encoding": "1/0",
+      "note": "Linux's store of global:airplane_mode_on (settings.d/sys.inc): written by the row and by nanoseam::radios::setAirplaneMode (Radios.cpp). D30net leaves Wi-Fi off while it is 1 (NET-WIFI). Device state, as on Android."
+    },
+    {
+      "match": "persist.thimsy.airplane.wifi",
+      "class": "R",
+      "note": "Airplane mode's memory on Linux (Radios.cpp): 1 or 0, whether Wi-Fi was on when airplane mode was turned on; unset while it is off. Kept across a reboot, so turning it off gives the radio back."
+    },
+    {
+      "match": "persist.thimsy.airplane.bluetooth",
+      "class": "R",
+      "note": "As persist.thimsy.airplane.wifi, for Bluetooth."
+    },
+    {
+      "match": "persist.thimsy.power.saver",
+      "class": "D",
+      "type": "bool",
+      "default": "0",
+      "encoding": "1/0",
+      "note": "Linux's store of global:low_power, Battery Saver (settings.d/sys.inc). SESSION-SYS's Perf module applies the powersave profile while it is 1 and sets it to 0 when a charger comes online."
+    },
+    {
+      "match": "persist.thimsy.time.ntp",
+      "class": "D",
+      "owner": "init (D40time)",
+      "type": "bool",
+      "default": "1",
+      "encoding": "1/0",
+      "note": "Linux network time: D40time starts ntpd unless it is 0. Stays on the device like global:auto_time (OA-32 Q9). Nano's Automatic Date & Time row is kept here (settings.d/sys.inc); Set Manually writes 0 and Set via Internet 1 (Clock.cpp); SESSION-SYS's Clock module starts or stops D40time on a change."
+    }
+  ]
+}

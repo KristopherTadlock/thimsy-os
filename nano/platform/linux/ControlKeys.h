@@ -24,7 +24,8 @@
 //     NanoMenu::prepareShutdown on Android; on Linux prepareShutdown asks through Power.cpp instead
 //     (G7-power), with sessionRequest below, so those two rows serve any other writer of the key);
 //   - the launch handshake (do_launch, or service.bootanim.nano_retroarch) -> the launcher;
-//   - fixedperf -> the family hook (sh /usr/share/thimsy/family/<family>/hook fixedperf-on|off);
+//   - fixedperf -> the session's perf:fixed-on|off, which runs the family hook's fixedperf-on|off as
+//     root, and the user's performance mode -> perf:<mode> (controlkeys.d/sys.inc, SEAM-SYS);
 //   - drm_active=1 (Nano's first frame) -> sys.thimsy.nano.first_frame and sys.boot_completed;
 //   - Android-only messages (ctl.*, the overlay, the OTA flasher, drastic-nano) -> logged once.
 // The rc's own resets (setprop sys.gammaos.nano.dosleep 0) are mirrored. Keys the session reads

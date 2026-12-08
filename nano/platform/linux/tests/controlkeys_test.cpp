@@ -105,12 +105,30 @@ TEST_F(ControlKeysTest, DowakeOnlyResets) {
     EXPECT_EQ(get("sys.gammaos.nano.dowake"), std::string("0"));
 }
 
-TEST_F(ControlKeysTest, FixedperfRunsTheFamilyHook) {
+// S-4b (CU-SEAM-SYS, controlkeys.d/sys.inc): the hook's fixedperf actions write sysfs as root, so
+// they are the session's perf:fixed-on and perf:fixed-off, not a hook Nano runs. kControlRows itself
+// keeps its Hook rows; the fragment replaces them.
+TEST_F(ControlKeysTest, FixedperfIsASessionRequest) {
     property_set("sys.gammaos.nano.fixedperf", "1");
     property_set("sys.gammaos.nano.fixedperf", "0");
-    std::vector<std::string> want = {"fixedperf-on", "fixedperf-off"};
-    EXPECT_EQ(hooks, want);
+    std::vector<std::string> want = {"perf:fixed-on", "perf:fixed-off"};
+    EXPECT_EQ(requests, want);
+    EXPECT_TRUE(hooks.empty());
     EXPECT_EQ(get("sys.gammaos.nano.fixedperf"), std::string("0"));   // the store keeps the write
+}
+
+// S-4 (CU-SEAM-SYS): a write of the user's performance mode applies it, as Android's vendor governor
+// trigger does; a value the trigger ignores is only kept.
+TEST_F(ControlKeysTest, PerformanceModeWritesArePerfRequests) {
+    property_set("persist.gammaos.performance_mode", "max");
+    property_set("persist.gammaos.performance_mode", "powersave");
+    property_set("persist.gammaos.performance_mode", "stock");
+    property_set("persist.gammaos.performance_mode", "turbo");
+    std::vector<std::string> want = {"perf:max", "perf:powersave", "perf:stock"};
+    EXPECT_EQ(requests, want);
+    EXPECT_EQ(refusedCount(), 0u);
+    EXPECT_TRUE(hooks.empty());
+    EXPECT_EQ(get("persist.gammaos.performance_mode"), std::string("turbo"));
 }
 
 TEST_F(ControlKeysTest, LaunchHandshakeIsOneRequest) {

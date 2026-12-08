@@ -1,0 +1,18 @@
+{
+  "comment": [
+    "SEAM-SYS's rows (CU-SEAM-SYS): they replace control-keys.json's rows with the same match (control-keys.d/README.md).",
+    "Their C++ rows are nano/platform/linux/controlkeys.d/sys.inc."
+  ],
+  "rows": [
+    {"match": "sys.gammaos.nano.fixedperf=0", "disposition": "routed", "route": "session:perf:fixed-off",
+     "note": "The overlay is gone: thimsy-session's Perf module runs the family hook's fixedperf-off as root and puts the stored performance mode back (S-4b, SESSION-SYS)."},
+    {"match": "sys.gammaos.nano.fixedperf=1", "disposition": "routed", "route": "session:perf:fixed-on",
+     "note": "The family hook's fixed-performance governors while the menu is up, run as root by thimsy-session's Perf module (S-4b; Android: IPower's FIXED_PERFORMANCE)."},
+    {"match": "persist.gammaos.performance_mode=stock", "disposition": "routed", "route": "session:perf:stock", "source": "manual",
+     "note": "The vendor's governor trigger (GammaOS base, not in the patch) runs setclock_stock.sh on this write; on Linux thimsy-session's Perf module runs the hook's perf-stock (S-4, S-4a)."},
+    {"match": "persist.gammaos.performance_mode=max", "disposition": "routed", "route": "session:perf:max", "source": "manual",
+     "note": "As persist.gammaos.performance_mode=stock: setclock_max.sh on Android, the hook's perf-max on Linux."},
+    {"match": "persist.gammaos.performance_mode=powersave", "disposition": "routed", "route": "session:perf:powersave", "source": "manual",
+     "note": "As persist.gammaos.performance_mode=stock: setclock_powersave.sh on Android, the hook's perf-powersave on Linux."}
+  ]
+}

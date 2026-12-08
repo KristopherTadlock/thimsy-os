@@ -865,7 +865,7 @@ class Features(Base):
 
     def test_features_are_options_and_off(self):
         feats = self.features()
-        self.assertEqual(sorted(feats), ["AC3", "ARCHIVE", "MEDIA", "OTACHECK", "PDF"])
+        self.assertEqual(sorted(feats), ["AC3", "AIRPLANE", "ARCHIVE", "MEDIA", "OTACHECK", "PDF", "RESET_RADIOS"])
         self.assertEqual(len(feats), len(set(feats)))
         options = self.options_with_fragments()
         for f in feats:
@@ -885,8 +885,8 @@ class Features(Base):
     def test_fragments_keep_their_phases(self):
         # features.cmake reads every fragment in two phases; each fragment acts only inside them, and
         # one fragment declares one switch. nano_core links through nano_features_link.
-        self.assertEqual(sorted(self.fragment_cmds), ["ac3.cmake", "archive.cmake", "media.cmake", "otacheck.cmake",
-                                                      "pdf.cmake"])
+        self.assertEqual(sorted(self.fragment_cmds), ["ac3.cmake", "airplane.cmake", "archive.cmake", "media.cmake",
+                                                      "otacheck.cmake", "pdf.cmake", "reset_radios.cmake"])
         for name, cmds in self.fragment_cmds.items():
             self.assertTrue(cmds and cmds[0].name == "if" and "NANO_FEATURES_PHASE" in cmds[0].args, name)
             self.assertEqual(cmds[-1].name, "endif", name)
