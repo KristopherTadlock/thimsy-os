@@ -1,0 +1,11 @@
+config BR2_PACKAGE_THIMSY_SHADERS
+	bool "thimsy-shaders"
+	help
+	  The built-in global shaders as bundles
+	  (docs/linux/global-shaders.md 5.2): CRT Simple, LCD3x, LCD,
+	  Blur Fill, 4:3 Cropped and 8:7 Cropped, installed to
+	  /usr/share/thimsy/shaders/builtin/<type>/ for
+	  libthimsy-plane's runner. GLSL ES sources and manifests,
+	  nothing compiled at build time. The four GammaOS ports are
+	  Apache-2.0 (their licence texts are installed beside them);
+	  the crop kernels and the manifests are MIT.

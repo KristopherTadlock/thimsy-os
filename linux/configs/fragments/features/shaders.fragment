@@ -1,0 +1,13 @@
+# SHADER-PKG (linux-catchup-plan-v2; docs/linux/global-shaders.md 12): the
+# global shaders in every tier. libthimsy-plane is the hook inside games
+# (/usr/lib/thimsy/libthimsy-plane.so, put into each game's LD_PRELOAD by
+# thimsy-session's ShaderPreload module), libthimsy-shade its runner (staging
+# only), thimsy-shaders the six built-in bundles
+# (/usr/share/thimsy/shaders/builtin). With the hook and the bundles installed,
+# Nano's Cap::GlobalShaders turns true by its file checks.
+BR2_PACKAGE_LIBTHIMSY_SHADE=y
+BR2_PACKAGE_LIBTHIMSY_PLANE=y
+BR2_PACKAGE_THIMSY_SHADERS=y
+# The armhf copy for 32-bit ports waits for the image's 32-bit userland (an
+# armhf cross compiler and sysroot with Mesa; TODO.md, SHADER-PKG).
+# BR2_PACKAGE_LIBTHIMSY_PLANE_ARMHF is not set

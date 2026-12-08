@@ -636,6 +636,32 @@ its recommendation by OA-83). The first-boot tree and the default settings are m
 goes last, so a power cut erases again. Nothing is erased while a drive is mounted under `/storage`.
 The row shows with the marker `/usr/share/thimsy/features/factory-reset` (`Cap::FactoryReset`).
 
+### Shader preload (`ShaderPreload`, SHADER-PKG)
+
+Written, uncompiled (OA-36; DECISIONS.md CU-SHADER-PKG). The plane hook, `libthimsy-plane`, runs the
+global shaders (and later Nano's menu plane) inside each game (`docs/linux/overlay.md` 2A,
+`docs/linux/global-shaders.md` 3). This module puts it into a game's environment, never into
+`/etc/ld.so.preload`. It adds no verb, watch, timer or sleep step: it runs once per launch, in
+`gameEnvironment`, with one store read and one file check.
+
+| The launch | `LD_PRELOAD` |
+|---|---|
+| `hook: preload` (the default for every kind but `retroarch`), `abi` `aarch64` or none | `/usr/lib/thimsy/libthimsy-plane.so`, when it is installed |
+| `hook: preload`, `abi: armhf` (a 32-bit port) | `/usr/lib32/thimsy/libthimsy-plane.so`, when it is installed (not yet: no 32-bit userland, TODO.md) |
+| `hook: linked` (Thimsy's SDL, RetroArch) | none: the hook is in the program |
+| `hook: none` (`GameInfo::hook` "off") | none |
+| `display: wayland` (O7) | none |
+| `sys.thimsy.safe_mode` is `1` | none (the linked copies stay) |
+
+It is the one owner of the hook's entry: modules contribute in name order and it sorts after
+`Launch`, so whatever Launch added, one copy is left (the right ABI's), or none. Other entries keep
+their order, so Thimsy's SDL2 (`sdl: preload`) stays ahead of the hook. With the hook in the game,
+linked or preloaded, it also passes the launch's rotation as `THIMSY_PANEL_ROTATION` when the launch
+names it (`GameInfo::extra["rotation"]`: 0, 90, 180 or 270), once Launch's `gameInfoOf` passes
+the rotation in `GameInfo::extra` (TODO.md, SHADER-PKG); until then it is unset and the hook reads 0.
+Each launch's choice is in the log (`ShaderPreload: <definition> (<abi>): LD_PRELOAD <path>` or
+`no hook preload: <why>`), and at start which copies the image has.
+
 ## Files
 
 | Path | What |
