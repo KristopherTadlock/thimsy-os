@@ -428,10 +428,12 @@ first one the module mounts a 64 KiB tmpfs over the root's empty `/mnt/shares` (
 read-only) and makes it shared; Nano's namespace is a slave of the session's, so the shares reach
 Nano as drives do. An attempt that takes more than 90 s is killed and counts as `unreachable`. A
 failure is tried again after 5 s, 10 s, 30 s, 60 s, then every 2 minutes; a change of the slot's
-keys tries at once. An edit of a share that is mounted waits for its next mount, as on Android
-(Nano switches a share off and on itself for a rename, a new type, TLS or read-only). Switching it
-off takes it down. Each attempt's calls and the kernel's answers, never the password, are in
-`/run/thimsy/log/shares.log`.
+keys tries at once. An edit of a share that is mounted waits for its next mount, as on Android.
+Nano switches a share off for a rename or a new type (the user switches it on again), and off and
+on for TLS, Allow Self-Signed and Read Only; the Planner remounts a mounted share whose Read Only
+changed, because the session can see the off and on as one unchanged value (CU-SHARES-7). A rename
+is mounted again under the new folder. Switching it off takes it down. Each attempt's calls and the
+kernel's answers, never the password, are in `/run/thimsy/log/shares.log`.
 
 **The network and sleep.** While a share is switched on the module reads `/proc/net/route`,
 `/proc/net/if_inet6` and each interface's `operstate` every 5 s. With no route through a working
