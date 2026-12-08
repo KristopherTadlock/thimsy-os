@@ -947,13 +947,18 @@ static bool ps3DataSubmenuEmpty(const Ps3DataItem* d, const std::string& id) {
 // row gates here and in ps3QuickActionAvailable): System Settings > Android Settings opens the
 // platform's own settings app (launchAndroidSettings); Restore Default Settings erases the user's
 // settings (Cap::FactoryReset, as the Settings tree's Factory Reset); the Game category's
-// Applications lists the platform's apps (Cap::Applications, E-21).
+// Applications lists the platform's apps (Cap::Applications, E-21). External Display, where Nano can
+// show on a monitor (Cap::ExternalDisplay), and its Dual Screen and Mirror choices where the platform
+// does them (Cap::DualScreen, Cap::MirrorMode; DISP-OUT, D-2).
 static bool ps3FeatureRowAvailable(const char* name) {
     if (!name) return true;
     const nanoplat::Platform& platform = nanoplat::get();
     if (!strcmp(name, "Android Settings")) return platform.has(nanoplat::Cap::SystemSettingsApp);
     if (!strcmp(name, "Restore Default Settings")) return platform.has(nanoplat::Cap::FactoryReset);
     if (!strcmp(name, "Applications")) return platform.has(nanoplat::Cap::Applications);
+    if (!strcmp(name, "External Display")) return platform.has(nanoplat::Cap::ExternalDisplay);
+    if (!strcmp(name, "Dual Screen Mode")) return platform.has(nanoplat::Cap::DualScreen);
+    if (!strcmp(name, "Mirror Mode")) return platform.has(nanoplat::Cap::MirrorMode);
     return true;
 }
 
@@ -2064,9 +2069,11 @@ void NanoMenu::buildQuickDisplaySubmenu(Ps3Level& out) {
     out.items.clear(); out.sel = 0; out.title = "Display";
     out.items.push_back(quickActionItem("Screen Brightness", QA_BRIGHTNESS, 73));
     if (quickAppBehind()) out.items.push_back(quickActionItem("Screen Orientation", QA_APP_ORIENT_MENU, 70));
-    // The External Display submenu of Settings > Display Settings, the same rows.
+    // The External Display submenu of Settings > Display Settings, the same rows, where the platform
+    // has it (ps3FeatureRowAvailable).
     for (const Ps3DataItem& d : kDisplayCh)
-        if (!strcmp(d.name, "External Display")) out.items.push_back(makeDataItem(&d, "settings/Display Settings/"));
+        if (!strcmp(d.name, "External Display") && ps3DataRowAvailable(d.name))
+            out.items.push_back(makeDataItem(&d, "settings/Display Settings/"));
 }
 
 // Quick Menu > Device.
@@ -12147,9 +12154,10 @@ void NanoMenu::buildExternalDisplaySubmenu(Ps3Level& out) {
     mExtDisplaySig = cur + "|" + monitorModeSig() + "|" + mainScreenSig();
     for (int i = 0; i < 3; i++) {
         const Ps3DataItem& d = kExternalDisplayCh[i];
+        if (!ps3DataRowAvailable(d.name)) continue;   // Dual Screen, Mirror where the platform lacks them
         const bool on = cur == kModes[i];
         Ps3Item it; it.label = trDyn(d.name); it.desc = d.desc;
-        if (on) { it.label += "  \xE2\x98\x85"; it.value = "Active"; out.sel = i; }   // ★
+        if (on) { it.label += "  \xE2\x98\x85"; it.value = "Active"; out.sel = (int)out.items.size(); }   // ★
         it.kind = PS3_QUICK; it.a = QA_EXT_DISPLAY_PICK; it.payloadStr = kModes[i];
         it.iconTex = iconTexForIcon(d.icon); it.nmapTex = nmapForIcon(d.icon); it.iconR = it.iconG = it.iconB = 1.0f;
         out.items.push_back(it);

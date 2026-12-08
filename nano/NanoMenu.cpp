@@ -592,6 +592,9 @@ status_t NanoMenu::readyToRun() {
             mWidth = (int)prim.w;
             mHeight = (int)prim.h;
         }
+        // The platform put Nano on a monitor (Linux's Docked, DISP-OUT; never the firmware): the
+        // panels are off, as with the firmware's monitor target (touch, the dock notice's ask).
+        if (drmOnPlatformOutput()) mTargetMonitor = true;
 
         EGLDisplay display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
         eglInitialize(display, nullptr, nullptr);

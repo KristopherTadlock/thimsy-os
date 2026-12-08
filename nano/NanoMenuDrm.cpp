@@ -359,6 +359,11 @@ int sRingPrimedCount = 0;
 int sDrmPrimaryIdx = 0;
 int64_t sDrmRescanDeadlineNs = 0;
 
+// The platform's output (NanoMenuDrm.h; DISP-OUT). The firmware leaves all three as they are here.
+bool sDrmPlatformOutput = false;
+uint32_t sDrmOutputConnector = 0;
+int (*sDrmOutputModePick)(const struct drm_mode_modeinfo* modes, int count) = nullptr;
+
 // ---------------------------------------------------------------------------
 // EGL setup
 // ---------------------------------------------------------------------------
@@ -788,6 +793,39 @@ static bool drmConnectorMode(int fd, uint32_t connId, struct drm_mode_modeinfo* 
     return true;
 }
 
+// The platform output's mode (NanoMenuDrm.h; DISP-OUT), probing the connector (an EDID read): the
+// platform's pick from its list (sDrmOutputModePick), else the mode it marks preferred, else its
+// first. False when it is not connected or lists no mode.
+static bool drmOutputMode(int fd, uint32_t connId, struct drm_mode_modeinfo* mode) {
+    struct drm_mode_get_connector conn = {};
+    conn.connector_id = connId;
+    if (ioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn) != 0 || conn.count_modes == 0 ||
+        conn.connection != 1 /* connected */)
+        return false;
+    std::vector<struct drm_mode_modeinfo> modes(conn.count_modes);
+    struct drm_mode_get_connector conn2 = {};
+    conn2.connector_id = connId;
+    conn2.count_modes = conn.count_modes;
+    conn2.modes_ptr = (uint64_t)(uintptr_t)modes.data();
+    // More modes than room (the list grew between the calls): the kernel copied none.
+    if (ioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn2) != 0 || conn2.count_modes == 0 ||
+        conn2.count_modes > conn.count_modes)
+        return false;
+    const int n = (int)conn2.count_modes;
+    int pick = sDrmOutputModePick ? sDrmOutputModePick(modes.data(), n) : -1;
+    if (pick < 0 || pick >= n) {
+        pick = 0;
+        for (int i = 0; i < n; i++) {
+            if (modes[i].type & DRM_MODE_TYPE_PREFERRED) {
+                pick = i;
+                break;
+            }
+        }
+    }
+    *mode = modes[pick];
+    return true;
+}
+
 static void drmFreeDumbBuffer(int fd, DrmBuffer& b) {
     ioctl(fd, DRM_IOCTL_MODE_RMFB, &b.fbId);
     munmap(b.mapped, b.size);
@@ -808,7 +846,17 @@ bool drmTryAddDisplay(int fd, uint32_t crtcId, uint32_t connId, const char* stag
     // External monitors (DisplayPort / HDMI) are Android's, not panels: a lit CRTC one of them
     // drives is left alone, and an unlit one is lit from a panel connector that can drive it, never
     // a monitor's. Either uses the connector that really goes with it, not just the caller's pairing.
-    if (crtc.mode_valid) {
+    // The one exception is the output a platform names (sDrmOutputConnector, DISP-OUT; never on the
+    // firmware): it is modeset afresh at its own mode, whatever the CRTC showed.
+    if (sDrmPlatformOutput && sDrmOutputConnector != 0 && connId == sDrmOutputConnector) {
+        if (!drmOutputMode(fd, connId, &crtc.mode)) {
+            ALOGW("NanoMenu DRM %s: output connector %u is not connected or has no mode", stage, connId);
+            return false;
+        }
+        crtc.mode_valid = 1;
+        ALOGW("NanoMenu DRM %s: output connector %u on CRTC %u at %ux%u@%u", stage, connId, crtcId,
+              crtc.mode.hdisplay, crtc.mode.vdisplay, crtc.mode.vrefresh);
+    } else if (crtc.mode_valid) {
         bool external = false;
         const uint32_t driving = drmCrtcConnector(fd, crtcId, &external);
         if (external) return false;
@@ -884,6 +932,122 @@ bool drmTryAddDisplay(int fd, uint32_t crtcId, uint32_t connId, const char* stag
     d.mode = crtc.mode;
     sDrmDisplays.push_back(d);
     return true;
+}
+
+// --- The platform's output (NanoMenuDrm.h; DISP-OUT). The firmware never reaches these. ----------
+
+// Turns a CRTC off: the planes still showing on it first (an atomic driver refuses to disable a CRTC
+// with a plane left on it), then the CRTC itself (no mode, no framebuffer, no connector). A refusal
+// is logged and left: the output is lit already.
+static void drmCrtcOff(int fd, uint32_t crtcId, const char* why) {
+    struct drm_mode_crtc cur = {};
+    cur.crtc_id = crtcId;
+    if (ioctl(fd, DRM_IOCTL_MODE_GETCRTC, &cur) != 0 || !cur.mode_valid) return;   // off already
+    struct drm_mode_get_plane_res pres = {};
+    if (ioctl(fd, DRM_IOCTL_MODE_GETPLANERESOURCES, &pres) == 0 && pres.count_planes > 0) {
+        std::vector<uint32_t> planes(pres.count_planes);
+        struct drm_mode_get_plane_res pres2 = {};
+        pres2.count_planes = pres.count_planes;
+        pres2.plane_id_ptr = (uint64_t)(uintptr_t)planes.data();
+        if (ioctl(fd, DRM_IOCTL_MODE_GETPLANERESOURCES, &pres2) == 0) {
+            planes.resize(std::min(pres.count_planes, pres2.count_planes));
+            for (uint32_t planeId : planes) {
+                struct drm_mode_get_plane gp = {};
+                gp.plane_id = planeId;
+                if (ioctl(fd, DRM_IOCTL_MODE_GETPLANE, &gp) != 0 || gp.crtc_id != crtcId || gp.fb_id == 0)
+                    continue;
+                struct drm_mode_set_plane sp = {};
+                sp.plane_id = planeId;   // fb_id 0: the plane is turned off (a primary may refuse; SETCRTC takes it)
+                ioctl(fd, DRM_IOCTL_MODE_SETPLANE, &sp);
+            }
+        }
+    }
+    struct drm_mode_crtc off = {};
+    off.crtc_id = crtcId;   // mode_valid 0, fb_id 0, count_connectors 0: the CRTC is turned off
+    if (ioctl(fd, DRM_IOCTL_MODE_SETCRTC, &off) == 0) {
+        ALOGW("NanoMenu DRM output: CRTC %u off (%s)", crtcId, why);
+    } else {
+        ALOGW("NanoMenu DRM output: could not turn CRTC %u off (%s): %s", crtcId, why, strerror(errno));
+    }
+}
+
+// The CRTC for the output connector: the one driving it now, else one its encoders can drive, an
+// unlit one first. 0 when none can. `crtcs` is the card's list, whose order possible_crtcs indexes.
+static uint32_t drmOutputCrtc(int fd, uint32_t connId, const std::vector<uint32_t>& crtcs) {
+    struct drm_mode_modeinfo mode;
+    struct drm_mode_get_connector conn = {};
+    conn.connector_id = connId;
+    conn.count_modes = 1;   // no probe, as in drmConnectorExternal
+    conn.modes_ptr = (uint64_t)(uintptr_t)&mode;
+    if (ioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn) != 0 || conn.count_encoders == 0) return 0;
+    if (conn.encoder_id != 0) {
+        struct drm_mode_get_encoder enc = {};
+        enc.encoder_id = conn.encoder_id;
+        if (ioctl(fd, DRM_IOCTL_MODE_GETENCODER, &enc) == 0 && enc.crtc_id != 0 &&
+            std::find(crtcs.begin(), crtcs.end(), enc.crtc_id) != crtcs.end())
+            return enc.crtc_id;
+    }
+    std::vector<uint32_t> encoders(conn.count_encoders);
+    struct drm_mode_get_connector conn2 = {};
+    conn2.connector_id = connId;
+    conn2.count_modes = 1;
+    conn2.modes_ptr = (uint64_t)(uintptr_t)&mode;
+    conn2.count_encoders = conn.count_encoders;
+    conn2.encoders_ptr = (uint64_t)(uintptr_t)encoders.data();
+    if (ioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn2) != 0) return 0;
+    encoders.resize(std::min(conn.count_encoders, conn2.count_encoders));
+    uint32_t mask = 0;
+    for (uint32_t encoderId : encoders) {
+        struct drm_mode_get_encoder enc = {};
+        enc.encoder_id = encoderId;
+        if (ioctl(fd, DRM_IOCTL_MODE_GETENCODER, &enc) == 0) mask |= enc.possible_crtcs;
+    }
+    uint32_t lit = 0;
+    for (size_t i = 0; i < crtcs.size() && i < 32; i++) {
+        if (!(mask & (1u << i))) continue;
+        struct drm_mode_crtc c = {};
+        c.crtc_id = crtcs[i];
+        if (ioctl(fd, DRM_IOCTL_MODE_GETCRTC, &c) == 0 && !c.mode_valid) return crtcs[i];
+        if (lit == 0) lit = crtcs[i];
+    }
+    return lit;
+}
+
+// drmEarlySplash with the platform naming an output: lights it alone, then turns every other CRTC
+// off (the panel's too: Docked has the panel off). False when it cannot (no CRTC for it, not
+// connected, no mode, the modeset refused): nothing has been turned off then, and the caller lights
+// the panels as usual, so Nano is never left without a picture.
+static bool drmSplashOnOutput(int fd, const std::vector<uint32_t>& crtcs) {
+    const uint32_t crtcId = drmOutputCrtc(fd, sDrmOutputConnector, crtcs);
+    if (crtcId == 0) {
+        ALOGW("NanoMenu DRM output: no CRTC can drive connector %u", sDrmOutputConnector);
+        return false;
+    }
+    if (!drmTryAddDisplay(fd, crtcId, sDrmOutputConnector, "output")) return false;
+    for (uint32_t c : crtcs) {
+        if (c != crtcId) drmCrtcOff(fd, c, "Nano shows on the output alone");
+    }
+    return true;
+}
+
+// The platform names the panels: a CRTC an external connector still drives (Nano's docked picture
+// from before, the monitor since unplugged or the mode changed) is turned off before they light.
+static void drmExternalCrtcsOff(int fd, const std::vector<uint32_t>& crtcs) {
+    for (uint32_t c : crtcs) {
+        struct drm_mode_crtc cur = {};
+        cur.crtc_id = c;
+        if (ioctl(fd, DRM_IOCTL_MODE_GETCRTC, &cur) != 0 || !cur.mode_valid) continue;
+        bool external = false;
+        drmCrtcConnector(fd, c, &external);
+        if (external) drmCrtcOff(fd, c, "the panels are Nano's output");
+    }
+}
+
+bool drmOnPlatformOutput() {
+    if (!sDrmPlatformOutput || sDrmOutputConnector == 0 || !sDrmActive || sDrmDisplays.empty()) return false;
+    int idx = sDrmPrimaryIdx;
+    if (idx < 0 || idx >= (int)sDrmDisplays.size()) idx = 0;
+    return sDrmDisplays[idx].connId == sDrmOutputConnector;
 }
 
 // Re-probe DRM CRTCs that weren't ready at drmEarlySplash() time. Called
@@ -1003,7 +1167,18 @@ void drmEarlySplash(int existingFd) {
     // Enumerate CRTCs independently -- a slow display does NOT hold back a
     // fast one. Any CRTC that isn't ready here is retried by drmRescanDisplays().
     int attempted = 0, addedCount = 0;
-    for (uint32_t c = 0; c < numCrtcs && c < 2; c++) {
+    // A platform that names Nano's output (DISP-OUT; never the firmware): that output alone when
+    // it lights, else the panels below, with a CRTC still on a monitor turned off first.
+    bool outputLit = false;
+    if (sDrmPlatformOutput) {
+        if (sDrmOutputConnector != 0) {
+            attempted++;
+            outputLit = drmSplashOnOutput(fd, crtcs);
+            if (outputLit) addedCount++;
+        }
+        if (!outputLit) drmExternalCrtcsOff(fd, crtcs);
+    }
+    for (uint32_t c = 0; !outputLit && c < numCrtcs && c < 2; c++) {
         attempted++;
         uint32_t connId = (c < numConns) ? connectors[c] : 0;
         if (drmTryAddDisplay(fd, crtcs[c], connId, "splash")) addedCount++;
@@ -1026,6 +1201,8 @@ void drmEarlySplash(int existingFd) {
     // This is a bounded window: if a panel hasn't come up by then, it is
     // either broken or never going to, so we stop spending ioctls on it.
     sDrmRescanDeadlineNs = systemTime(SYSTEM_TIME_MONOTONIC) + 5000000000LL;
+    // Shown on the platform's output alone: no panel is brought in late beside it.
+    if (outputLit) sDrmRescanDeadlineNs = 0;
 
     // GammaOS: Read persist.gammaos.nano.primary_display to choose which
     // enumerated CRTC receives the XMB/menu AHB. All other displays receive
@@ -1087,6 +1264,13 @@ void drmEarlySplash(int existingFd) {
             ALOGI("NanoMenu DRM: user flip correction flip_h=%d flip_v=%d",
                   sDrmFlipH ? 1 : 0, sDrmFlipV ? 1 : 0);
         }
+    }
+
+    // The platform's output is a monitor (DISP-OUT): the install orientation and the flips correct
+    // the built-in panel, never a monitor, which is shown as it is.
+    if (outputLit) {
+        sDrmRotationDeg = 0;
+        sDrmFlipH = sDrmFlipV = false;
     }
 }
 

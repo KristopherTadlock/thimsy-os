@@ -2558,12 +2558,12 @@
     "shim:compat/include/log/log.h"
    ],
    "conditional": [
+    "nano:platform/linux/settings.d/display.inc",
     "nano:platform/linux/settings.d/reg-nano.inc",
     "optional:settings.d/actions.inc",
     "optional:settings.d/bfi.inc",
     "optional:settings.d/chords.inc",
     "optional:settings.d/colour.inc",
-    "optional:settings.d/display.inc",
     "optional:settings.d/doze.inc",
     "optional:settings.d/eq.inc",
     "optional:settings.d/idle.inc",
@@ -2652,6 +2652,9 @@
   },
   "platform/linux/display/Display.cpp": {
    "includes": [
+    "lib:libdrm:drm.h",
+    "lib:libdrm:drm_mode.h",
+    "nano:NanoDisplayTarget.h",
     "nano:platform/linux/display/Display.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
@@ -2886,6 +2889,14 @@
    "includes": [
     "android:media/PrimeFrame.h",
     "gtest:gtest/gtest.h"
+   ]
+  },
+  "platform/linux/tests/settings_display_test.cpp": {
+   "includes": [
+    "missing:Capabilities.h",
+    "missing:Settings.h",
+    "missing:compat_test_util.h",
+    "shim:compat/include/cutils/properties.h"
    ]
   },
   "platform/linux/tests/settings_reg_nano_test.cpp": {
