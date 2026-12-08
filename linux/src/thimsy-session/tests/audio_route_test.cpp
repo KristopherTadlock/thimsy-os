@@ -309,6 +309,16 @@ TEST(AudioRoute, MultiVolumeKeepsALevelPerOutput) {
     EXPECT_FALSE(androidBool("0", true));
     EXPECT_FALSE(androidBool("", false));
     EXPECT_TRUE(androidBool("TRUE", true));   // exact case: the default
+    EXPECT_FALSE(androidBool("TRUE", false));
+    // The rest of the rule (the Jack module reads Enable EQ, Speaker Only and Force with it too).
+    EXPECT_TRUE(androidBool("y", false));
+    EXPECT_TRUE(androidBool("yes", false));
+    EXPECT_TRUE(androidBool("on", false));
+    EXPECT_FALSE(androidBool("n", true));
+    EXPECT_FALSE(androidBool("no", true));
+    EXPECT_FALSE(androidBool("off", true));
+    EXPECT_TRUE(androidBool("x", true));      // any other one char: the default
+    EXPECT_FALSE(androidBool("x", false));
     // Off: one level for every output.
     for (VolumeOutput o : {VolumeOutput::Speaker, VolumeOutput::Headphones, VolumeOutput::Hdmi,
                            VolumeOutput::Bluetooth}) {

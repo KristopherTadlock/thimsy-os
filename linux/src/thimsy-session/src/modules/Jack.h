@@ -71,12 +71,9 @@ JackState extconJack(std::string_view stateText);
 // "5:2 1", type:code). False when it names neither switch.
 bool parseFakeSwitches(std::string_view text, bool* headphone, bool* microphone);
 
-// Android's boolean property rule ("1", "y", "yes", "on", "true"; "0", "n", "no", "off", "false";
-// exact case; anything else is the default).
-bool androidBool(std::string_view value, bool def);
-
 // Whether something reads the key now: Enable EQ on, not forced onto every output, with Speaker
-// Only on (its default); or Multi-Volume on.
+// Only on (its default); or Multi-Volume on. The values are read with Android's boolean rule
+// (core/AudioRoute.h's androidBool).
 bool jackNeeded(std::string_view eqEnable, std::string_view speakerOnly, std::string_view force,
                 std::string_view multiVolume);
 
