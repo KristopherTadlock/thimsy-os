@@ -1863,10 +1863,50 @@
     "optional:webp/demux.h"
    ]
   },
+  "compat/src/imagereader_linux.cpp": {
+   "conditional": [
+    "android:media/MediaSink.h",
+    "shim:compat/include/log/log.h",
+    "stub:compat/stubs/include/media/NdkImage.h",
+    "stub:compat/stubs/include/media/NdkImageReader.h",
+    "stub:compat/stubs/include/media/NdkMediaError.h",
+    "stub:compat/stubs/include/system/window.h",
+    "unknown:libavutil/frame.h",
+    "unknown:libavutil/pixfmt.h"
+   ]
+  },
   "compat/src/log.cpp": {
    "includes": [
     "shim:compat/include/android/log.h",
     "shim:compat/include/nanocompat/nanocompat.h"
+   ]
+  },
+  "compat/src/ndk_media_ffmpeg.cpp": {
+   "conditional": [
+    "android:media/HwDecode.h",
+    "android:media/HwDecodeFfmpeg.h",
+    "android:media/MediaCsd.h",
+    "android:media/MediaMime.h",
+    "android:media/MediaSink.h",
+    "shim:compat/include/log/log.h",
+    "stub:compat/stubs/include/media/NdkMediaCodec.h",
+    "stub:compat/stubs/include/media/NdkMediaDataSource.h",
+    "stub:compat/stubs/include/media/NdkMediaError.h",
+    "stub:compat/stubs/include/media/NdkMediaExtractor.h",
+    "stub:compat/stubs/include/media/NdkMediaFormat.h",
+    "unknown:libavcodec/avcodec.h",
+    "unknown:libavcodec/bsf.h",
+    "unknown:libavformat/avformat.h",
+    "unknown:libavformat/avio.h",
+    "unknown:libavutil/avutil.h",
+    "unknown:libavutil/channel_layout.h",
+    "unknown:libavutil/dict.h",
+    "unknown:libavutil/error.h",
+    "unknown:libavutil/log.h",
+    "unknown:libavutil/mem.h",
+    "unknown:libavutil/pixdesc.h",
+    "unknown:libavutil/samplefmt.h",
+    "unknown:libswresample/swresample.h"
    ]
   },
   "compat/src/properties.cpp": {
@@ -2711,6 +2751,32 @@
     "shim:compat/include/utils/Thread.h"
    ]
   },
+  "platform/linux/media/Ac3Frame.cpp": {
+   "includes": [
+    "nano:platform/linux/media/Ac3Frame.h"
+   ]
+  },
+  "platform/linux/media/GlConsumerLinux.cpp": {
+   "conditional": [
+    "lib:egl:EGL/egl.h",
+    "lib:egl:EGL/eglext.h",
+    "lib:gles:GLES2/gl2.h",
+    "lib:gles:GLES2/gl2ext.h",
+    "nano:platform/linux/media/HwDecode.h",
+    "nano:platform/linux/media/HwDecodeFfmpeg.h",
+    "nano:platform/linux/media/MediaSink.h",
+    "nano:platform/linux/media/PrimeImport.h",
+    "nano:platform/linux/media/YuvCopy.h",
+    "shim:compat/include/log/log.h",
+    "shim:compat/include/utils/Errors.h",
+    "stub:compat/stubs/include/gui/BufferQueue.h",
+    "stub:compat/stubs/include/gui/GLConsumer.h",
+    "stub:compat/stubs/include/gui/IGraphicBufferConsumer.h",
+    "stub:compat/stubs/include/gui/IGraphicBufferProducer.h",
+    "stub:compat/stubs/include/gui/Surface.h",
+    "unknown:libavutil/frame.h"
+   ]
+  },
   "platform/linux/media/HwDecode.cpp": {
    "includes": [
     "nano:platform/linux/media/HwDecode.h",
@@ -2737,6 +2803,44 @@
     "unknown:libavutil/frame.h"
    ]
   },
+  "platform/linux/media/MediaCsd.cpp": {
+   "includes": [
+    "nano:platform/linux/media/MediaCsd.h"
+   ]
+  },
+  "platform/linux/media/MediaMime.cpp": {
+   "includes": [
+    "nano:platform/linux/media/MediaMime.h"
+   ]
+  },
+  "platform/linux/media/MediaSink.cpp": {
+   "conditional": [
+    "nano:platform/linux/media/HwDecodeFfmpeg.h",
+    "nano:platform/linux/media/MediaSink.h",
+    "shim:compat/include/log/log.h",
+    "unknown:libavutil/pixdesc.h",
+    "unknown:libswscale/swscale.h"
+   ]
+  },
+  "platform/linux/media/MediaSink.h": {
+   "conditional": [
+    "unknown:libavutil/frame.h",
+    "unknown:libavutil/pixfmt.h"
+   ]
+  },
+  "platform/linux/media/NanoAc3Ffmpeg.cpp": {
+   "conditional": [
+    "nano:NanoAc3.h",
+    "nano:platform/linux/media/Ac3Frame.h",
+    "shim:compat/include/log/log.h",
+    "unknown:libavcodec/avcodec.h",
+    "unknown:libavutil/channel_layout.h",
+    "unknown:libavutil/frame.h",
+    "unknown:libavutil/opt.h",
+    "unknown:libavutil/samplefmt.h",
+    "unknown:libswresample/swresample.h"
+   ]
+  },
   "platform/linux/media/PrimeFrame.cpp": {
    "includes": [
     "nano:platform/linux/media/PrimeFrame.h"
@@ -2761,6 +2865,40 @@
    "includes": [
     "nano:platform/linux/media/HwDecode.h",
     "shim:compat/include/log/log.h"
+   ]
+  },
+  "platform/linux/media/YuvCopy.cpp": {
+   "conditional": [
+    "nano:platform/linux/media/YuvCopy.h",
+    "shim:compat/include/log/log.h",
+    "unknown:libavutil/pixdesc.h"
+   ]
+  },
+  "platform/linux/media/YuvCopy.h": {
+   "conditional": [
+    "lib:egl:EGL/egl.h",
+    "lib:egl:EGL/eglext.h",
+    "lib:gles:GLES2/gl2.h",
+    "lib:gles:GLES2/gl2ext.h",
+    "nano:platform/linux/media/YuvLayout.h",
+    "unknown:libavutil/frame.h",
+    "unknown:libavutil/pixfmt.h"
+   ]
+  },
+  "platform/linux/media/YuvLayout.cpp": {
+   "includes": [
+    "nano:platform/linux/media/YuvLayout.h"
+   ]
+  },
+  "platform/linux/media/YuvLayout.h": {
+   "includes": [
+    "nano:platform/linux/media/PrimeFrame.h"
+   ]
+  },
+  "platform/linux/tests/ac3frame_test.cpp": {
+   "includes": [
+    "android:media/Ac3Frame.h",
+    "gtest:gtest/gtest.h"
    ]
   },
   "platform/linux/tests/actions_test.cpp": {
@@ -2865,6 +3003,39 @@
     "nano:NanoPlatform.h"
    ]
   },
+  "platform/linux/tests/media_test.cpp": {
+   "includes": [
+    "android:media/HwDecode.h",
+    "android:media/MediaCsd.h",
+    "missing:compat_test_util.h",
+    "nano:NanoAc3.h",
+    "shim:compat/include/cutils/properties.h",
+    "stub:compat/stubs/include/media/NdkImage.h",
+    "stub:compat/stubs/include/media/NdkImageReader.h",
+    "stub:compat/stubs/include/media/NdkMediaCodec.h",
+    "stub:compat/stubs/include/media/NdkMediaDataSource.h",
+    "stub:compat/stubs/include/media/NdkMediaExtractor.h",
+    "stub:compat/stubs/include/media/NdkMediaFormat.h",
+    "unknown:libavcodec/avcodec.h",
+    "unknown:libavformat/avformat.h",
+    "unknown:libavutil/channel_layout.h",
+    "unknown:libavutil/dict.h",
+    "unknown:libavutil/frame.h",
+    "unknown:libavutil/samplefmt.h"
+   ]
+  },
+  "platform/linux/tests/mediacsd_test.cpp": {
+   "includes": [
+    "android:media/MediaCsd.h",
+    "gtest:gtest/gtest.h"
+   ]
+  },
+  "platform/linux/tests/mediamime_test.cpp": {
+   "includes": [
+    "android:media/MediaMime.h",
+    "gtest:gtest/gtest.h"
+   ]
+  },
   "platform/linux/tests/network_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -2916,6 +3087,12 @@
     "missing:Volumes.h",
     "missing:compat_test_util.h",
     "shim:compat/include/cutils/properties.h"
+   ]
+  },
+  "platform/linux/tests/yuvlayout_test.cpp": {
+   "includes": [
+    "android:media/YuvLayout.h",
+    "gtest:gtest/gtest.h"
    ]
   },
   "powerwatch/nano_powerwatch.cpp": {

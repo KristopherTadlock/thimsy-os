@@ -12,16 +12,28 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# NANO_WITH_MEDIA: a real media back end for AMediaCodec, AMediaExtractor and AAudio. None exists
-# yet: the media, music, video and radio files compile against the layer-2 stubs (B.4), which fail
-# at run time. It drops no file; ON is refused until MEDIA-CORE's FFmpeg back end lands (OA-24),
-# which turns it on here, defines NANO_FEATURE_MEDIA (Cap::MediaPlayback's Linux rule) and links
-# its libraries in the link phase.
+# NANO_WITH_MEDIA: the Linux media back end on FFmpeg's libraries (OA-24; CU-MEDIA-CORE): the NDK
+# media calls (compat/src/ndk_media_ffmpeg.cpp, imagereader_linux.cpp), NanoVideo's GL consumer
+# (platform/linux/media/GlConsumerLinux.cpp), hardware decoding (HwDecode*, PrimeImport, OA-64)
+# and the Linux NanoAc3 (NanoAc3Ffmpeg.cpp). It leaves no [core] file out. ON defines
+# NANO_FEATURE_MEDIA (Cap::MediaPlayback's Linux rule) and NANO_MEDIA_FFMPEG (which empties the
+# inert stubs of compat/stubs/src/ndk_media.cpp and builds the FFmpeg files), and links
+# thimsy-ffmpeg's libavformat, libavcodec, libavutil, libswresample and libswscale (LGPL-2.1+,
+# dynamically, OA-44). ON builds the Linux platform only (nano/CMakeLists.txt refuses it with the
+# host's): the host program has no GL consumer.
 if(NANO_FEATURES_PHASE STREQUAL "declare")
     list(APPEND NANO_FEATURES MEDIA)
     set(NANO_FEATURE_FILES_MEDIA "")
     if(NANO_WITH_MEDIA)
-        message(FATAL_ERROR "nano: NANO_WITH_MEDIA=ON: there is no Linux media back end yet; the media files "
-                            "compile against the layer-2 stubs (docs/linux/IMPLEMENTATION.md B.4)")
+        list(APPEND NANO_FEATURE_DEFINES NANO_FEATURE_MEDIA NANO_MEDIA_FFMPEG)
     endif()
+elseif(NANO_FEATURES_PHASE STREQUAL "link" AND NANO_WITH_MEDIA)
+    nano_dep(avformat REQUIRED PKG libavformat LIBS avformat HEADER libavformat/avformat.h)
+    nano_dep(avcodec REQUIRED PKG libavcodec LIBS avcodec HEADER libavcodec/avcodec.h)
+    nano_dep(swresample REQUIRED PKG libswresample LIBS swresample HEADER libswresample/swresample.h)
+    nano_dep(swscale REQUIRED PKG libswscale LIBS swscale HEADER libswscale/swscale.h)
+    nano_dep(avutil REQUIRED PKG libavutil LIBS avutil HEADER libavutil/avutil.h)
+    target_link_libraries(${NANO_FEATURES_TARGET} PUBLIC nano::avformat nano::avcodec nano::swresample
+                                                         nano::swscale nano::avutil)
+    message(STATUS "nano: NANO_WITH_MEDIA=ON links FFmpeg's libraries (the media back end, OA-24)")
 endif()

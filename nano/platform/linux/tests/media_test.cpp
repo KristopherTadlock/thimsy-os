@@ -1,0 +1,635 @@
+/*
+ * Copyright (C) 2026 The Thimsy OS Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// The Linux media back end on the host, in software (decision OA-24; CU-MEDIA-CORE): the NDK calls
+// Nano makes (compat/src/ndk_media_ffmpeg.cpp, compat/src/imagereader_linux.cpp) and the Linux
+// NanoAc3 (media/NanoAc3Ffmpeg.cpp), on small fixtures this test writes with the host FFmpeg's
+// encoders into a scratch folder: H.264 in MP4, AAC in M4A, FLAC, MP3, Opus in Ogg, and AC-3 (stereo
+// and 5.1). A case whose encoder or muxer the host FFmpeg lacks is skipped. Hardware decoding is
+// off (persist.thimsy.video.hwdec=off): hwdecode_test covers the policy, a device the rest.
+//
+// Built by mk.d/media.mk only when pkg-config finds FFmpeg 7 or later (libavcodec 61) on the host,
+// with NANO_MEDIA_FFMPEG defined. Written, not compiled yet (decision OA-36).
+
+#include <fcntl.h>
+#include <math.h>
+#include <stdint.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <string>
+#include <vector>
+
+extern "C" {
+#include <libavcodec/avcodec.h>
+#include <libavformat/avformat.h>
+#include <libavutil/channel_layout.h>
+#include <libavutil/dict.h>
+#include <libavutil/frame.h>
+#include <libavutil/samplefmt.h>
+}
+
+#include <cutils/properties.h>
+#include <media/NdkImage.h>
+#include <media/NdkImageReader.h>
+#include <media/NdkMediaCodec.h>
+#include <media/NdkMediaDataSource.h>
+#include <media/NdkMediaExtractor.h>
+#include <media/NdkMediaFormat.h>
+
+#include "NanoAc3.h"
+#include "compat_test_util.h"
+#include "media/HwDecode.h"
+#include "media/MediaCsd.h"
+
+namespace {
+
+constexpr double kSeconds = 1.0;
+
+// --- fixtures ----------------------------------------------------------------------------------
+
+bool encodeAndWrite(AVCodecContext* enc, AVFormatContext* oc, AVStream* st, AVFrame* frame) {
+    if (avcodec_send_frame(enc, frame) < 0) return false;
+    AVPacket* pkt = av_packet_alloc();
+    bool ok = pkt != nullptr;
+    while (ok) {
+        const int r = avcodec_receive_packet(enc, pkt);
+        if (r == AVERROR(EAGAIN) || r == AVERROR_EOF) break;
+        if (r < 0) {
+            ok = false;
+            break;
+        }
+        av_packet_rescale_ts(pkt, enc->time_base, st->time_base);
+        pkt->stream_index = st->index;
+        if (av_interleaved_write_frame(oc, pkt) < 0) ok = false;
+    }
+    av_packet_free(&pkt);
+    return ok;
+}
+
+struct Muxer {
+    AVFormatContext* oc = nullptr;
+    AVCodecContext* enc = nullptr;
+    AVStream* st = nullptr;
+
+    ~Muxer() {
+        avcodec_free_context(&enc);
+        if (oc) {
+            if (oc->pb) avio_closep(&oc->pb);
+            avformat_free_context(oc);
+        }
+    }
+
+    // The output file and one stream encoded with the first of the encoders this FFmpeg has.
+    bool open(const std::string& path, const std::vector<const char*>& encoders, const char* title) {
+        const AVCodec* codec = nullptr;
+        for (const char* e : encoders) {
+            codec = avcodec_find_encoder_by_name(e);
+            if (codec) break;
+        }
+        if (!codec) return false;
+        if (avformat_alloc_output_context2(&oc, nullptr, nullptr, path.c_str()) < 0 || !oc) return false;
+        if (title) {
+            av_dict_set(&oc->metadata, "title", title, 0);
+            av_dict_set(&oc->metadata, "artist", "Thimsy", 0);
+        }
+        st = avformat_new_stream(oc, nullptr);
+        enc = avcodec_alloc_context3(codec);
+        if (!st || !enc) return false;
+        enc->strict_std_compliance = FF_COMPLIANCE_EXPERIMENTAL;
+        if (oc->oformat->flags & AVFMT_GLOBALHEADER) enc->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
+        return true;
+    }
+
+    bool start() {
+        if (avcodec_open2(enc, enc->codec, nullptr) < 0) return false;
+        if (avcodec_parameters_from_context(st->codecpar, enc) < 0) return false;
+        st->time_base = enc->time_base;
+        if (avio_open(&oc->pb, oc->url, AVIO_FLAG_WRITE) < 0) return false;
+        return avformat_write_header(oc, nullptr) >= 0;
+    }
+
+    bool finish() {
+        if (!encodeAndWrite(enc, oc, st, nullptr)) return false;
+        return av_write_trailer(oc) == 0;
+    }
+};
+
+// The sample format each encoder takes (so no version-specific capability query is needed).
+enum AVSampleFormat sampleFormatFor(const char* name) {
+    const std::string n = name;
+    if (n == "flac" || n == "mp2") return AV_SAMPLE_FMT_S16;
+    if (n == "libopus") return AV_SAMPLE_FMT_FLT;
+    return AV_SAMPLE_FMT_FLTP;   // aac, ac3, libmp3lame, opus
+}
+
+// One second of a 440 Hz tone, written with the first encoder available; false when there is none.
+bool writeTone(const std::string& path, const std::vector<const char*>& encoders, int rate, int channels,
+               const char* title = nullptr) {
+    Muxer m;
+    if (!m.open(path, encoders, title)) return false;
+    m.enc->sample_fmt = sampleFormatFor(m.enc->codec->name);
+    m.enc->sample_rate = rate;
+    av_channel_layout_default(&m.enc->ch_layout, channels);
+    m.enc->bit_rate = channels > 2 ? 384000 : 128000;
+    m.enc->time_base = AVRational{1, rate};
+    if (!m.start()) return false;
+    const int frameSize = m.enc->frame_size > 0 ? m.enc->frame_size : 1024;
+    AVFrame* f = av_frame_alloc();
+    f->nb_samples = frameSize;
+    f->format = m.enc->sample_fmt;
+    f->sample_rate = rate;
+    av_channel_layout_copy(&f->ch_layout, &m.enc->ch_layout);
+    bool ok = av_frame_get_buffer(f, 0) >= 0;
+    const int64_t total = (int64_t)(rate * kSeconds);
+    for (int64_t pos = 0; ok && pos < total; pos += frameSize) {
+        ok = av_frame_make_writable(f) >= 0;
+        for (int i = 0; ok && i < frameSize; i++) {
+            const float v = 0.4f * (float)sin(2.0 * M_PI * 440.0 * (double)(pos + i) / rate);
+            for (int c = 0; c < channels; c++) {
+                switch (f->format) {
+                    case AV_SAMPLE_FMT_S16:
+                        reinterpret_cast<int16_t*>(f->data[0])[i * channels + c] = (int16_t)(v * 32767.0f);
+                        break;
+                    case AV_SAMPLE_FMT_FLT:
+                        reinterpret_cast<float*>(f->data[0])[i * channels + c] = v;
+                        break;
+                    default:   // FLTP
+                        reinterpret_cast<float*>(f->extended_data[c])[i] = v;
+                        break;
+                }
+            }
+        }
+        f->pts = pos;
+        if (ok) ok = encodeAndWrite(m.enc, m.oc, m.st, f);
+    }
+    av_frame_free(&f);
+    return ok && m.finish();
+}
+
+// frames frames of a moving 64x48 gradient in H.264 (MP4), key frames every 5.
+bool writeVideo(const std::string& path, int frames) {
+    Muxer m;
+    if (!m.open(path, {"libx264", "libopenh264"}, nullptr)) return false;
+    m.enc->width = 64;
+    m.enc->height = 48;
+    m.enc->pix_fmt = AV_PIX_FMT_YUV420P;
+    m.enc->time_base = AVRational{1, 25};
+    m.enc->framerate = AVRational{25, 1};
+    m.enc->gop_size = 5;
+    m.enc->max_b_frames = 0;
+    if (!m.start()) return false;
+    AVFrame* f = av_frame_alloc();
+    f->format = AV_PIX_FMT_YUV420P;
+    f->width = 64;
+    f->height = 48;
+    bool ok = av_frame_get_buffer(f, 0) >= 0;
+    for (int n = 0; ok && n < frames; n++) {
+        ok = av_frame_make_writable(f) >= 0;
+        for (int y = 0; ok && y < 48; y++)
+            for (int x = 0; x < 64; x++) f->data[0][y * f->linesize[0] + x] = (uint8_t)(x * 3 + y + n * 4);
+        for (int y = 0; ok && y < 24; y++) {
+            for (int x = 0; x < 32; x++) {
+                f->data[1][y * f->linesize[1] + x] = 128;
+                f->data[2][y * f->linesize[2] + x] = 128;
+            }
+        }
+        f->pts = n;
+        if (ok) ok = encodeAndWrite(m.enc, m.oc, m.st, f);
+    }
+    av_frame_free(&f);
+    return ok && m.finish();
+}
+
+std::vector<uint8_t> readAll(const std::string& path) {
+    const std::string s = compat_test::readFile(path);
+    return std::vector<uint8_t>(s.begin(), s.end());
+}
+
+// --- the NDK calls, as Nano makes them ----------------------------------------------------------
+
+AMediaExtractor* openExtractor(const std::string& path) {
+    const int fd = open(path.c_str(), O_RDONLY);
+    if (fd < 0) return nullptr;
+    struct stat st;
+    fstat(fd, &st);
+    AMediaExtractor* ex = AMediaExtractor_new();
+    const media_status_t r = AMediaExtractor_setDataSourceFd(ex, fd, 0, st.st_size);
+    close(fd);   // as NanoVideo: the extractor keeps its own
+    if (r != AMEDIA_OK) {
+        AMediaExtractor_delete(ex);
+        return nullptr;
+    }
+    return ex;
+}
+
+// The first track whose MIME type starts with prefix ("audio/", "video/"); -1 when none.
+int findTrack(AMediaExtractor* ex, const char* prefix, std::string* mime) {
+    for (size_t i = 0; i < AMediaExtractor_getTrackCount(ex); i++) {
+        AMediaFormat* f = AMediaExtractor_getTrackFormat(ex, i);
+        const char* m = nullptr;
+        const bool hit = AMediaFormat_getString(f, AMEDIAFORMAT_KEY_MIME, &m) && m && strncmp(m, prefix, strlen(prefix)) == 0;
+        if (hit && mime) *mime = m;
+        AMediaFormat_delete(f);
+        if (hit) return (int)i;
+    }
+    return -1;
+}
+
+struct Decoded {
+    bool formatFirst = false;   // the first output was INFO_OUTPUT_FORMAT_CHANGED (NanoSfxPlayer needs it)
+    int rate = 0, channels = 0, encoding = 0, width = 0, height = 0;
+    int64_t samples = 0;        // audio frames (per channel)
+    int pictures = 0;
+    bool eos = false;
+};
+
+// Feeds every sample of the selected track and drains the codec, as NanoAudio's decode thread does.
+Decoded runCodec(AMediaExtractor* ex, AMediaCodec* codec, bool render) {
+    Decoded d;
+    bool inputDone = false, sawOutput = false;
+    for (int guard = 0; guard < 20000 && !d.eos; guard++) {
+        if (!inputDone) {
+            const ssize_t ib = AMediaCodec_dequeueInputBuffer(codec, 2000);
+            if (ib >= 0) {
+                size_t cap = 0;
+                uint8_t* in = AMediaCodec_getInputBuffer(codec, (size_t)ib, &cap);
+                const ssize_t n = in ? AMediaExtractor_readSampleData(ex, in, cap) : -1;
+                if (n < 0) {
+                    AMediaCodec_queueInputBuffer(codec, (size_t)ib, 0, 0, 0, AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM);
+                    inputDone = true;
+                } else {
+                    const int64_t t = AMediaExtractor_getSampleTime(ex);
+                    AMediaCodec_queueInputBuffer(codec, (size_t)ib, 0, (size_t)n, t < 0 ? 0 : (uint64_t)t, 0);
+                    AMediaExtractor_advance(ex);
+                }
+            }
+        }
+        AMediaCodecBufferInfo info;
+        const ssize_t ob = AMediaCodec_dequeueOutputBuffer(codec, &info, 2000);
+        if (ob == AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED) {
+            if (!sawOutput) d.formatFirst = true;
+            sawOutput = true;
+            AMediaFormat* of = AMediaCodec_getOutputFormat(codec);
+            int32_t v = 0;
+            if (AMediaFormat_getInt32(of, AMEDIAFORMAT_KEY_SAMPLE_RATE, &v)) d.rate = v;
+            if (AMediaFormat_getInt32(of, AMEDIAFORMAT_KEY_CHANNEL_COUNT, &v)) d.channels = v;
+            if (AMediaFormat_getInt32(of, AMEDIAFORMAT_KEY_PCM_ENCODING, &v)) d.encoding = v;
+            if (AMediaFormat_getInt32(of, AMEDIAFORMAT_KEY_WIDTH, &v)) d.width = v;
+            if (AMediaFormat_getInt32(of, AMEDIAFORMAT_KEY_HEIGHT, &v)) d.height = v;
+            AMediaFormat_delete(of);
+        } else if (ob >= 0) {
+            sawOutput = true;
+            if (info.size > 0) {
+                if (d.channels > 0 && d.width == 0) d.samples += info.size / 2 / d.channels;
+                if (d.width > 0) d.pictures++;
+            }
+            if (info.flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM) d.eos = true;
+            AMediaCodec_releaseOutputBuffer(codec, (size_t)ob, render);
+        } else if (ob != AMEDIACODEC_INFO_TRY_AGAIN_LATER) {
+            break;
+        }
+    }
+    return d;
+}
+
+// Decodes the file's first audio track through AMediaExtractor and AMediaCodec.
+Decoded decodeAudio(const std::string& path, std::string* mime) {
+    Decoded d;
+    AMediaExtractor* ex = openExtractor(path);
+    if (!ex) return d;
+    const int t = findTrack(ex, "audio/", mime);
+    if (t >= 0) {
+        AMediaFormat* f = AMediaExtractor_getTrackFormat(ex, (size_t)t);
+        AMediaExtractor_selectTrack(ex, (size_t)t);
+        AMediaCodec* c = AMediaCodec_createDecoderByType(mime->c_str());
+        if (c && AMediaCodec_configure(c, f, nullptr, nullptr, 0) == AMEDIA_OK && AMediaCodec_start(c) == AMEDIA_OK)
+            d = runCodec(ex, c, false);
+        if (c) {
+            AMediaCodec_stop(c);
+            AMediaCodec_delete(c);
+        }
+        AMediaFormat_delete(f);
+    }
+    AMediaExtractor_delete(ex);
+    return d;
+}
+
+class MediaTest : public compat_test::StoreTest {
+ protected:
+    void SetUp() override {
+        compat_test::StoreTest::SetUp();
+        ASSERT_EQ(property_set(nanolinux::media::kHwdecKey, "off"), 0);
+    }
+
+    // Decodes a tone file and checks what Nano's players rely on.
+    void checkTone(const std::string& path, const char* wantMime, int rate, int outChannels) {
+        std::string mime;
+        const Decoded d = decodeAudio(path, &mime);
+        EXPECT_EQ(mime, wantMime);
+        EXPECT_TRUE(d.formatFirst);
+        EXPECT_TRUE(d.eos);
+        EXPECT_EQ(d.rate, rate);
+        EXPECT_EQ(d.channels, outChannels);
+        EXPECT_EQ(d.encoding, 2);   // 16-bit PCM
+        // A second of sound, give or take the encoder's priming and padding.
+        EXPECT_GE(d.samples, (int64_t)(rate * kSeconds * 0.9));
+        EXPECT_LE(d.samples, (int64_t)(rate * kSeconds * 1.2));
+    }
+};
+
+}  // namespace
+
+TEST_F(MediaTest, AacInM4a) {
+    const std::string path = dir_ / "tone.m4a";
+    if (!writeTone(path, {"aac"}, 44100, 2)) GTEST_SKIP();
+    checkTone(path, "audio/mp4a-latm", 44100, 2);
+    // The track's duration, as NanoAudio's music scanner reads it.
+    AMediaExtractor* ex = openExtractor(path);
+    ASSERT_TRUE(ex != nullptr);
+    std::string mime;
+    const int t = findTrack(ex, "audio/", &mime);
+    ASSERT_GE(t, 0);
+    AMediaFormat* f = AMediaExtractor_getTrackFormat(ex, (size_t)t);
+    int64_t dur = 0;
+    EXPECT_TRUE(AMediaFormat_getInt64(f, AMEDIAFORMAT_KEY_DURATION, &dur));
+    EXPECT_NEAR((double)dur, 1e6, 1e5);
+    AMediaFormat_delete(f);
+    AMediaExtractor_delete(ex);
+}
+
+TEST_F(MediaTest, Flac) {
+    const std::string path = dir_ / "tone.flac";
+    if (!writeTone(path, {"flac"}, 48000, 2, "Thimsy Tone")) GTEST_SKIP();
+    checkTone(path, "audio/flac", 48000, 2);
+    // Vorbis comments as the music scanner reads them (NanoAudio's readMetaFromExtractor).
+    AMediaExtractor* ex = openExtractor(path);
+    ASSERT_TRUE(ex != nullptr);
+    AMediaFormat* file = AMediaExtractor_getFileFormat(ex);
+    ASSERT_TRUE(file != nullptr);
+    const char* s = nullptr;
+    EXPECT_TRUE(AMediaFormat_getString(file, AMEDIAFORMAT_KEY_TITLE, &s));
+    EXPECT_STREQ(s, "Thimsy Tone");
+    EXPECT_TRUE(AMediaFormat_getString(file, AMEDIAFORMAT_KEY_ARTIST, &s));
+    EXPECT_STREQ(s, "Thimsy");
+    EXPECT_TRUE(AMediaFormat_getString(file, AMEDIAFORMAT_KEY_MIME, &s));
+    EXPECT_STREQ(s, "audio/flac");
+    AMediaFormat_delete(file);
+    AMediaExtractor_delete(ex);
+}
+
+TEST_F(MediaTest, Mp3) {
+    const std::string path = dir_ / "tone.mp3";
+    if (!writeTone(path, {"libmp3lame"}, 44100, 2, "Thimsy Tone")) GTEST_SKIP();
+    checkTone(path, "audio/mpeg", 44100, 2);
+    AMediaExtractor* ex = openExtractor(path);
+    ASSERT_TRUE(ex != nullptr);
+    AMediaFormat* file = AMediaExtractor_getFileFormat(ex);
+    const char* s = nullptr;
+    EXPECT_TRUE(AMediaFormat_getString(file, AMEDIAFORMAT_KEY_TITLE, &s));
+    EXPECT_STREQ(s, "Thimsy Tone");
+    AMediaFormat_delete(file);
+    AMediaExtractor_delete(ex);
+}
+
+TEST_F(MediaTest, OpusInOgg) {
+    const std::string path = dir_ / "tone.ogg";
+    if (!writeTone(path, {"libopus", "opus"}, 48000, 2)) GTEST_SKIP();
+    checkTone(path, "audio/opus", 48000, 2);
+}
+
+TEST_F(MediaTest, Ac3StereoAndDownmix) {
+    const std::string stereo = dir_ / "tone.ac3";
+    if (!writeTone(stereo, {"ac3"}, 48000, 2)) GTEST_SKIP();
+    checkTone(stereo, "audio/ac3", 48000, 2);
+    // 5.1 comes out as stereo (the image's audio path is stereo).
+    const std::string surround = dir_ / "surround.ac3";
+    ASSERT_TRUE(writeTone(surround, {"ac3"}, 48000, 6));
+    checkTone(surround, "audio/ac3", 48000, 2);
+}
+
+TEST_F(MediaTest, NanoAc3DecodesWholeFrames) {
+    const std::string path = dir_ / "surround.ac3";
+    if (!writeTone(path, {"ac3"}, 48000, 6)) GTEST_SKIP();
+    const std::vector<uint8_t> data = readAll(path);
+    ASSERT_GT(data.size(), 2000u);
+    android::NanoAc3 ac3;
+    ASSERT_TRUE(ac3.init());
+    std::vector<int16_t> pcm;
+    int rate = 0;
+    // A partial frame is left for the next call, as liba52's NanoAc3 does.
+    EXPECT_EQ(ac3.decode(data.data(), 100, pcm, rate), 0);
+    EXPECT_TRUE(pcm.empty());
+    const int used = ac3.decode(data.data(), (int)data.size(), pcm, rate);
+    EXPECT_EQ(used, (int)data.size());   // the raw .ac3 file is whole frames
+    EXPECT_EQ(rate, 48000);
+    // Interleaved stereo, about a second of it.
+    EXPECT_EQ(pcm.size() % 2, 0u);
+    EXPECT_GE((double)pcm.size() / 2, 48000 * kSeconds * 0.9);
+    EXPECT_LE((double)pcm.size() / 2, 48000 * kSeconds * 1.2);
+    ac3.reset();
+    ac3.free();
+    EXPECT_FALSE(ac3.ready());
+}
+
+TEST_F(MediaTest, H264SamplesAreAnnexB) {
+    const std::string path = dir_ / "clip.mp4";
+    if (!writeVideo(path, 10)) GTEST_SKIP();
+    AMediaExtractor* ex = openExtractor(path);
+    ASSERT_TRUE(ex != nullptr);
+    std::string mime;
+    const int t = findTrack(ex, "video/", &mime);
+    ASSERT_GE(t, 0);
+    EXPECT_EQ(mime, "video/avc");
+    AMediaFormat* f = AMediaExtractor_getTrackFormat(ex, (size_t)t);
+    int32_t w = 0, h = 0;
+    EXPECT_TRUE(AMediaFormat_getInt32(f, AMEDIAFORMAT_KEY_WIDTH, &w));
+    EXPECT_TRUE(AMediaFormat_getInt32(f, AMEDIAFORMAT_KEY_HEIGHT, &h));
+    EXPECT_EQ(w, 64);
+    EXPECT_EQ(h, 48);
+    AMediaFormat_delete(f);
+    AMediaExtractor_selectTrack(ex, (size_t)t);
+    std::vector<uint8_t> buf(1 << 20);
+    const ssize_t n = AMediaExtractor_readSampleData(ex, buf.data(), buf.size());
+    ASSERT_GT(n, 4);
+    EXPECT_EQ(buf[0], 0);
+    EXPECT_EQ(buf[1], 0);
+    EXPECT_TRUE(buf[2] == 1 || (buf[2] == 0 && buf[3] == 1));   // a start code, as Android's extractor gives
+    EXPECT_EQ(AMediaExtractor_getSampleTime(ex), 0);
+    // A seek lands on a key frame at or before the target.
+    EXPECT_EQ(AMediaExtractor_seekTo(ex, 300000, AMEDIAEXTRACTOR_SEEK_PREVIOUS_SYNC), AMEDIA_OK);
+    const int64_t landed = AMediaExtractor_getSampleTime(ex);
+    EXPECT_GE(landed, 0);
+    EXPECT_LE(landed, 300000);
+    AMediaExtractor_delete(ex);
+}
+
+TEST_F(MediaTest, H264IntoAnImageReader) {
+    // NanoVideo's YUV path: the codec renders into an AImageReader's window.
+    const std::string path = dir_ / "clip.mp4";
+    if (!writeVideo(path, 10)) GTEST_SKIP();
+    AMediaExtractor* ex = openExtractor(path);
+    ASSERT_TRUE(ex != nullptr);
+    std::string mime;
+    const int t = findTrack(ex, "video/", &mime);
+    ASSERT_GE(t, 0);
+    AMediaFormat* f = AMediaExtractor_getTrackFormat(ex, (size_t)t);
+    AMediaExtractor_selectTrack(ex, (size_t)t);
+    AImageReader* reader = nullptr;
+    ASSERT_EQ(AImageReader_new(64, 48, AIMAGE_FORMAT_YUV_420_888, 8, &reader), AMEDIA_OK);
+    ANativeWindow* window = nullptr;
+    ASSERT_EQ(AImageReader_getWindow(reader, &window), AMEDIA_OK);
+    AMediaCodec* c = AMediaCodec_createDecoderByType(mime.c_str());
+    ASSERT_TRUE(c != nullptr);
+    ASSERT_EQ(AMediaCodec_configure(c, f, window, nullptr, 0), AMEDIA_OK);
+    ASSERT_EQ(AMediaCodec_start(c), AMEDIA_OK);
+    const Decoded d = runCodec(ex, c, true);
+    EXPECT_TRUE(d.formatFirst);
+    EXPECT_EQ(d.width, 64);
+    EXPECT_EQ(d.height, 48);
+    EXPECT_EQ(d.pictures, 10);
+    AImage* img = nullptr;
+    ASSERT_EQ(AImageReader_acquireLatestImage(reader, &img), AMEDIA_OK);
+    int32_t iw = 0, ih = 0, rs = 0, ps = 0;
+    EXPECT_EQ(AImage_getWidth(img, &iw), AMEDIA_OK);
+    EXPECT_EQ(AImage_getHeight(img, &ih), AMEDIA_OK);
+    EXPECT_EQ(iw, 64);
+    EXPECT_EQ(ih, 48);
+    for (int p = 0; p < 3; p++) {
+        uint8_t* data = nullptr;
+        int len = 0;
+        EXPECT_EQ(AImage_getPlaneData(img, p, &data, &len), AMEDIA_OK);
+        EXPECT_TRUE(data != nullptr);
+        EXPECT_EQ(AImage_getPlaneRowStride(img, p, &rs), AMEDIA_OK);
+        EXPECT_EQ(AImage_getPlanePixelStride(img, p, &ps), AMEDIA_OK);
+        EXPECT_GE(rs, p == 0 ? 64 : 32);
+        EXPECT_GE(len, rs * (p == 0 ? 47 : 23));
+    }
+    // The older frames went with the newest one: nothing is left to acquire.
+    AImage* none = nullptr;
+    EXPECT_NE(AImageReader_acquireLatestImage(reader, &none), AMEDIA_OK);
+    AImage_delete(img);
+    AMediaCodec_stop(c);
+    AMediaCodec_delete(c);
+    AImageReader_delete(reader);
+    AMediaFormat_delete(f);
+    AMediaExtractor_delete(ex);
+}
+
+TEST_F(MediaTest, FedH264FromCsdKeys) {
+    // NanoVideo's fed path (NanoTsDemux, NanoAviDemux): a format Nano builds from the MIME type, the
+    // size and csd-0/csd-1 (SPS and PPS with start codes), not the extractor's own, then Annex B
+    // samples queued by hand, into the software decoder Nano asks for by name.
+    const std::string path = dir_ / "clip.mp4";
+    if (!writeVideo(path, 10)) GTEST_SKIP();
+    AMediaExtractor* ex = openExtractor(path);
+    ASSERT_TRUE(ex != nullptr);
+    std::string mime;
+    const int t = findTrack(ex, "video/", &mime);
+    ASSERT_GE(t, 0);
+    AMediaExtractor_selectTrack(ex, (size_t)t);
+    // The first sample carries the parameter sets in band (h264_mp4toannexb puts them before key
+    // frames); split them out as NanoTsDemux does.
+    std::vector<uint8_t> first(1 << 20);
+    const ssize_t n = AMediaExtractor_readSampleData(ex, first.data(), first.size());
+    ASSERT_GT(n, 0);
+    nanolinux::media::Bytes sps, pps;
+    ASSERT_TRUE(nanolinux::media::h264Csd(first.data(), (size_t)n, &sps, &pps));
+    AMediaFormat* fmt = AMediaFormat_new();
+    AMediaFormat_setString(fmt, AMEDIAFORMAT_KEY_MIME, "video/avc");
+    AMediaFormat_setInt32(fmt, AMEDIAFORMAT_KEY_WIDTH, 64);
+    AMediaFormat_setInt32(fmt, AMEDIAFORMAT_KEY_HEIGHT, 48);
+    AMediaFormat_setBuffer(fmt, AMEDIAFORMAT_KEY_CSD_0, sps.data(), sps.size());
+    AMediaFormat_setBuffer(fmt, AMEDIAFORMAT_KEY_CSD_1, pps.data(), pps.size());
+    ASSERT_EQ(AMediaExtractor_seekTo(ex, 0, AMEDIAEXTRACTOR_SEEK_PREVIOUS_SYNC), AMEDIA_OK);
+    AMediaCodec* c = AMediaCodec_createCodecByName("c2.android.avc.decoder");
+    ASSERT_TRUE(c != nullptr);
+    ASSERT_EQ(AMediaCodec_configure(c, fmt, nullptr, nullptr, 0), AMEDIA_OK);
+    ASSERT_EQ(AMediaCodec_start(c), AMEDIA_OK);
+    const Decoded d = runCodec(ex, c, false);
+    EXPECT_TRUE(d.formatFirst);
+    EXPECT_EQ(d.width, 64);
+    EXPECT_EQ(d.height, 48);
+    EXPECT_EQ(d.pictures, 10);
+    // Without a window the pictures are I420 bytes, as Android's YUV420Planar.
+    AMediaFormat* of = AMediaCodec_getOutputFormat(c);
+    int32_t colour = 0;
+    EXPECT_TRUE(AMediaFormat_getInt32(of, "color-format", &colour));
+    EXPECT_EQ(colour, 19);
+    AMediaFormat_delete(of);
+    AMediaCodec_stop(c);
+    AMediaCodec_delete(c);
+    AMediaFormat_delete(fmt);
+    AMediaExtractor_delete(ex);
+}
+
+namespace {
+
+struct Memory {
+    std::vector<uint8_t> bytes;
+    int closes = 0;
+};
+
+ssize_t memReadAt(void* u, off64_t offset, void* buffer, size_t size) {
+    Memory* m = static_cast<Memory*>(u);
+    if (offset < 0 || (size_t)offset >= m->bytes.size()) return -1;
+    const size_t n = std::min(size, m->bytes.size() - (size_t)offset);
+    memcpy(buffer, m->bytes.data() + offset, n);
+    return (ssize_t)n;
+}
+
+ssize_t memSize(void* u) {
+    return (ssize_t) static_cast<Memory*>(u)->bytes.size();
+}
+
+void memClose(void* u) {
+    static_cast<Memory*>(u)->closes++;
+}
+
+}  // namespace
+
+TEST_F(MediaTest, CustomDataSource) {
+    // NanoTsDescramble's and NanoHls's way in: an AMediaDataSource over Nano's own reader.
+    const std::string path = dir_ / "tone.flac";
+    if (!writeTone(path, {"flac"}, 44100, 1)) GTEST_SKIP();
+    Memory mem;
+    mem.bytes = readAll(path);
+    AMediaDataSource* src = AMediaDataSource_new();
+    AMediaDataSource_setUserdata(src, &mem);
+    AMediaDataSource_setReadAt(src, memReadAt);
+    AMediaDataSource_setGetSize(src, memSize);
+    AMediaDataSource_setClose(src, memClose);
+    AMediaExtractor* ex = AMediaExtractor_new();
+    ASSERT_EQ(AMediaExtractor_setDataSourceCustom(ex, src), AMEDIA_OK);
+    std::string mime;
+    EXPECT_GE(findTrack(ex, "audio/", &mime), 0);
+    EXPECT_EQ(mime, "audio/flac");
+    AMediaExtractor_delete(ex);
+    EXPECT_EQ(mem.closes, 1);   // the extractor closes the source it is done with
+    AMediaDataSource_delete(src);
+}
+
+TEST_F(MediaTest, UnknownTypesAndNames) {
+    EXPECT_TRUE(AMediaCodec_createDecoderByType("video/unknown") == nullptr);
+    EXPECT_TRUE(AMediaCodec_createCodecByName("c2.vendor.unknown.decoder") == nullptr);
+    AMediaExtractor* ex = AMediaExtractor_new();
+    EXPECT_NE(AMediaExtractor_setDataSource(ex, "http://example.invalid/stream"), AMEDIA_OK);
+    EXPECT_EQ(AMediaExtractor_getTrackCount(ex), 0u);
+    EXPECT_EQ(AMediaExtractor_getSampleTime(ex), -1);
+    AMediaExtractor_delete(ex);
+}

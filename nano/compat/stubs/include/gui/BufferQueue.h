@@ -14,8 +14,10 @@
  * limitations under the License.
  */
 
-// Inert stub (layer 2, see nanostubs/stub.h) of libgui's <gui/BufferQueue.h>: no buffer queue can
-// be made; createBufferQueue leaves both ends null.
+// Stub (layer 2, see nanostubs/stub.h) of libgui's <gui/BufferQueue.h>, declared only: inert in
+// compat/stubs/src/ndk_media.cpp (no buffer queue can be made; createBufferQueue leaves both ends
+// null), and with the Linux media back end (NANO_MEDIA_FFMPEG) platform/linux/media/
+// GlConsumerLinux.cpp's (a queue of decoded frames, CU-MEDIA-CORE).
 #pragma once
 
 #include <gui/IGraphicBufferConsumer.h>
@@ -27,11 +29,7 @@ namespace android {
 class BufferQueue {
  public:
     static void createBufferQueue(sp<IGraphicBufferProducer>* outProducer, sp<IGraphicBufferConsumer>* outConsumer,
-                                  bool /*consumerIsSurfaceFlinger*/ = false) {
-        NANOSTUB_ONCE();
-        if (outProducer) outProducer->clear();
-        if (outConsumer) outConsumer->clear();
-    }
+                                  bool consumerIsSurfaceFlinger = false);
 };
 
 }  // namespace android

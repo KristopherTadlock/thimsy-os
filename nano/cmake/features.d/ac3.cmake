@@ -12,14 +12,23 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# NANO_WITH_AC3: liba52 (GPL-2.0, vendored), the AC-3 decoder for .ts, MKV and VOB audio. OFF on
-# Linux, so no GPL code is linked (plan 3.3, the recipe's licence). ON builds liba52/liba52/*.c from
-# Android.bp's liba52_nano. (features.cmake says how this file is read; MEDIA-CORE replaces the
-# decoder with FFmpeg's on Linux.)
+# NANO_WITH_AC3: liba52 (GPL-2.0, vendored), Android's AC-3 decoder for .ts, MKV and VOB audio
+# (NanoAc3.cpp). OFF on Linux, so no GPL code is linked (plan 3.3, the recipe's licence). ON builds
+# liba52/liba52/*.c from Android.bp's liba52_nano. (features.cmake says how this file is read.)
+#
+# On Linux the AC-3 decoder is FFmpeg's (LGPL): with NANO_WITH_MEDIA, platform/linux/media/
+# NanoAc3Ffmpeg.cpp defines NanoAc3 on libavcodec's AC-3 and E-AC-3 decoder, so NanoAc3.cpp stays
+# left out and its symbols are no longer stubbed (CU-MEDIA-CORE). Both at once would define NanoAc3
+# twice, so NANO_WITH_AC3 with NANO_WITH_MEDIA is refused. NANO_FEATURE_AC3 means a real AC-3
+# decoder is built, either way.
 if(NANO_FEATURES_PHASE STREQUAL "declare")
     list(APPEND NANO_FEATURES AC3)
     set(NANO_FEATURE_FILES_AC3 NanoAc3.cpp)
-    if(NANO_WITH_AC3)
+    if(NANO_WITH_AC3 AND NANO_WITH_MEDIA)
+        message(FATAL_ERROR "nano: NANO_WITH_AC3=ON (liba52) and NANO_WITH_MEDIA=ON (FFmpeg's AC-3 decoder, "
+                            "NanoAc3Ffmpeg.cpp) both define NanoAc3; Linux uses FFmpeg's: leave NANO_WITH_AC3 OFF")
+    endif()
+    if(NANO_WITH_AC3 OR NANO_WITH_MEDIA)
         list(APPEND NANO_FEATURE_DEFINES NANO_FEATURE_AC3)
     endif()
 elseif(NANO_FEATURES_PHASE STREQUAL "link" AND NANO_WITH_AC3)

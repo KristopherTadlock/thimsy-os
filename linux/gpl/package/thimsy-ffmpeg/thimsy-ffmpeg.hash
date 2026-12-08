@@ -1,11 +1,13 @@
-# TODO(G10): the hashes are filled in at the first download, which is not
-# allowed now. With BR2_DOWNLOAD_FORCE_CHECK_HASHES the build refuses these
-# files until then, and linux/tools/lint_packages.py reports the package as
-# pending. One line per file. For the tarball, ROCKNIX's package.mk (commit
-# 1958e9c97f57e6873c31fbc3518d64843832d270) gives
-# 7f607a00dd0d28a729d5a4811205812eef01cf6ef6155025febb6f36a9062d52; check it
-# against ffmpeg.org's own before writing it here.
-# sha256  <hash>  ffmpeg-9.0.tar.xz
+# The tarball's hash is ROCKNIX's (projects/ROCKNIX/packages/multimedia/ffmpeg/
+# package.mk, PKG_SHA256, at ROCKNIX commit
+# 1958e9c97f57e6873c31fbc3518d64843832d270; read again 2026-12-08,
+# CU-MEDIA-CORE). ffmpeg.org publishes a signature (ffmpeg-9.0.tar.xz.asc), not a
+# hash: check the signature at the first download (TODO.md).
+sha256  7f607a00dd0d28a729d5a4811205812eef01cf6ef6155025febb6f36a9062d52  ffmpeg-9.0.tar.xz
+# TODO(G10): the patch and the licence files get their hashes at the first
+# download, which is not allowed now (nothing is fetched to hash it). With
+# BR2_DOWNLOAD_FORCE_CHECK_HASHES the build refuses them until then. One line
+# per file:
 # sha256  <hash>  0001-v4l2-request.patch
 # sha256  <hash>  LICENSE.md
 # sha256  <hash>  COPYING.LGPLv2.1

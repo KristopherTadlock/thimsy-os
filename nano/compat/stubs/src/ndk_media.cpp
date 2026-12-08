@@ -15,7 +15,17 @@
  */
 
 // Inert definitions of the NDK media stubs (media/Ndk*.h): nothing can be created, so nothing
-// else ever has an object to work on; each call logs once and fails.
+// else ever has an object to work on; each call logs once and fails. Also libgui's BufferQueue,
+// GLConsumer and Surface, which only NanoVideo's decoded frames use outside SurfaceFlinger.
+//
+// With the Linux media back end (NANO_MEDIA_FFMPEG, cmake/features.d/media.cmake) this file is
+// empty: compat/src/ndk_media_ffmpeg.cpp, compat/src/imagereader_linux.cpp and
+// platform/linux/media/GlConsumerLinux.cpp define the same functions on FFmpeg (CU-MEDIA-CORE).
+#ifndef NANO_MEDIA_FFMPEG
+
+#include <gui/BufferQueue.h>
+#include <gui/GLConsumer.h>
+#include <gui/Surface.h>
 #include <media/NdkImage.h>
 #include <media/NdkImageReader.h>
 #include <media/NdkMediaCodec.h>
@@ -165,3 +175,43 @@ media_status_t AImageReader_acquireLatestImage(AImageReader*, AImage** image) {
 }
 
 }  // extern "C"
+
+namespace android {
+
+void BufferQueue::createBufferQueue(sp<IGraphicBufferProducer>* outProducer, sp<IGraphicBufferConsumer>* outConsumer,
+                                    bool /*consumerIsSurfaceFlinger*/) {
+    NANOSTUB_ONCE();
+    if (outProducer) outProducer->clear();
+    if (outConsumer) outConsumer->clear();
+}
+
+GLConsumer::GLConsumer(const sp<IGraphicBufferConsumer>& /*bq*/, uint32_t /*tex*/, uint32_t /*textureTarget*/,
+                       bool /*useFenceSync*/, bool /*isControlledByApp*/) {}
+
+GLConsumer::~GLConsumer() {}
+
+void GLConsumer::setName(const String8& /*name*/) {}
+
+status_t GLConsumer::setDefaultBufferSize(uint32_t /*w*/, uint32_t /*h*/) {
+    return NO_INIT;
+}
+
+status_t GLConsumer::updateTexImage() {
+    NANOSTUB_ONCE();
+    return NO_INIT;
+}
+
+void GLConsumer::getTransformMatrix(float mtx[16]) {
+    for (int i = 0; i < 16; i++) mtx[i] = (i % 5 == 0) ? 1.0f : 0.0f;
+}
+
+Surface::Surface(const sp<IGraphicBufferProducer>& /*producer*/, bool /*controlledByApp*/) {}
+
+int Surface::setMaxDequeuedBufferCount(int /*count*/) {
+    NANOSTUB_ONCE();
+    return NO_INIT;
+}
+
+}  // namespace android
+
+#endif  // NANO_MEDIA_FFMPEG

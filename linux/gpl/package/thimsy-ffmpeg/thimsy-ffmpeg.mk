@@ -42,14 +42,20 @@ THIMSY_FFMPEG_DEPENDENCIES = host-pkgconf libdrm libudev
 # The formats ES-DE media and the music player use (OA-24): mp4, mkv, webm,
 # avi and MPEG-TS video, mp3, aac, flac, ogg, opus and wav audio. Nano fetches
 # over HTTP itself (curl, NanoHls), so the only protocol is file. Each name
-# becomes its own --enable-<kind>=<name> option.
+# becomes its own --enable-<kind>=<name> option. ac3 and eac3 are Linux's AC-3
+# decoder (NanoAc3Ffmpeg.cpp, CU-MEDIA-CORE), where Android uses liba52; mp2 is
+# MPEG-TS and MPEG-PS broadcast audio.
 THIMSY_FFMPEG_DECODERS = \
 	h264 hevc vp8 vp9 mpeg4 msmpeg4v1 msmpeg4v2 msmpeg4v3 mpeg1video mpeg2video mjpeg \
-	aac ac3 eac3 mp3 mp3float flac vorbis opus \
+	aac ac3 eac3 mp3 mp3float mp2 mp2float flac vorbis opus \
 	pcm_s16le pcm_s16be pcm_s24le pcm_s32le pcm_f32le pcm_u8 pcm_alaw pcm_mulaw
 THIMSY_FFMPEG_DEMUXERS = mov matroska avi mpegts mpegps ogg flac mp3 aac wav
 THIMSY_FFMPEG_PARSERS = \
 	h264 hevc vp8 vp9 mpeg4video mpegvideo mpegaudio aac ac3 flac vorbis opus mjpeg
+# Nano's extractor gives H.264 and HEVC samples in Annex B, as Android's does
+# (compat/src/ndk_media_ffmpeg.cpp): MP4 and Matroska store them length-prefixed.
+# --disable-everything leaves every bitstream filter out, so these are named.
+THIMSY_FFMPEG_BSFS = h264_mp4toannexb hevc_mp4toannexb
 # The request-API hwaccels for every codec a Rockchip stateless decoder has:
 # RK3566's Hantro does MPEG-2, H.264 and VP8; its VDPU346 (not in mainline yet)
 # HEVC, H.264 and VP9. AV1 is left out: no RK3566 block decodes it.
@@ -85,6 +91,7 @@ THIMSY_FFMPEG_CONF_OPTS = \
 	$(addprefix --enable-decoder=,$(THIMSY_FFMPEG_DECODERS)) \
 	$(addprefix --enable-demuxer=,$(THIMSY_FFMPEG_DEMUXERS)) \
 	$(addprefix --enable-parser=,$(THIMSY_FFMPEG_PARSERS)) \
+	$(addprefix --enable-bsf=,$(THIMSY_FFMPEG_BSFS)) \
 	--enable-protocol=file
 
 # The ffmpeg and ffprobe programs, for dev images only (dev.fragment): the

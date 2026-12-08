@@ -36,7 +36,7 @@
 #
 #   ac3.cmake       NANO_WITH_AC3: liba52, the AC-3 decoder (GPL-2.0; OFF on Linux)
 #   archive.cmake   NANO_WITH_ARCHIVE: zip and 7z browsing (libziparchive, the LZMA SDK)
-#   media.cmake     NANO_WITH_MEDIA: a real media back end (none yet; ON is refused)
+#   media.cmake     NANO_WITH_MEDIA: the Linux media back end on FFmpeg (ON in the image; CU-MEDIA-CORE)
 #   otacheck.cmake  NANO_WITH_OTACHECK: Android's OTA package check (never on Linux)
 #   pdf.cmake       NANO_WITH_PDF: the game manual viewer (pdfium)
 

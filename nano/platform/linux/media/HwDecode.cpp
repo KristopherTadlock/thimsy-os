@@ -69,6 +69,9 @@ std::string unfit(const Decoder& d, uint32_t fmt, const Stream& s) {
     if (!d.requests) return d.node + " takes no media requests";
     for (const Decoder::Format& f : d.formats) {
         if (f.fourcc != fmt) continue;
+        // A size not known yet (a fed stream Nano opens before its first picture, CU-MEDIA-CORE)
+        // does not rule the decoder out; FORMAT_CHANGED brings the real one.
+        if (s.width <= 0 || s.height <= 0) return "";
         if ((f.maxWidth > 0 && s.width > f.maxWidth) || (f.maxHeight > 0 && s.height > f.maxHeight)) {
             return sizeText(s.width, s.height) + " is larger than " + d.node + "'s " +
                    sizeText(f.maxWidth, f.maxHeight);

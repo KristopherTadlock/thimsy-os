@@ -14,8 +14,11 @@
  * limitations under the License.
  */
 
-// Inert stub (layer 2, see nanostubs/stub.h) of libgui's <gui/GLConsumer.h>: a texture consumer that
-// never receives a frame (updateTexImage always fails; the transform stays the identity).
+// Stub (layer 2, see nanostubs/stub.h) of libgui's <gui/GLConsumer.h>, declared only. The inert
+// definitions are compat/stubs/src/ndk_media.cpp's: a texture consumer that never receives a frame
+// (updateTexImage always fails; the transform stays the identity). With the Linux media back end
+// (NANO_MEDIA_FFMPEG) they are platform/linux/media/GlConsumerLinux.cpp's instead: decoded frames
+// into the texture (CU-MEDIA-CORE). abandon() is not declared: nothing in Nano calls it.
 #pragma once
 
 #include <cstdint>
@@ -29,19 +32,14 @@ namespace android {
 
 class GLConsumer : public virtual RefBase {
  public:
-    GLConsumer(const sp<IGraphicBufferConsumer>& /*bq*/, uint32_t /*tex*/, uint32_t /*textureTarget*/,
-               bool /*useFenceSync*/, bool /*isControlledByApp*/) {}
+    GLConsumer(const sp<IGraphicBufferConsumer>& bq, uint32_t tex, uint32_t textureTarget, bool useFenceSync,
+               bool isControlledByApp);
+    ~GLConsumer() override;
 
-    void setName(const String8& /*name*/) {}
-    status_t setDefaultBufferSize(uint32_t /*w*/, uint32_t /*h*/) { return NO_INIT; }
-    status_t updateTexImage() {
-        NANOSTUB_ONCE();
-        return NO_INIT;
-    }
-    void getTransformMatrix(float mtx[16]) {
-        for (int i = 0; i < 16; i++) mtx[i] = (i % 5 == 0) ? 1.0f : 0.0f;
-    }
-    void abandon() {}
+    void setName(const String8& name);
+    status_t setDefaultBufferSize(uint32_t w, uint32_t h);
+    status_t updateTexImage();
+    void getTransformMatrix(float mtx[16]);
 };
 
 }  // namespace android
