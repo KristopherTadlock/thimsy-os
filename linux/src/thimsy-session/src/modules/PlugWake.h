@@ -10,6 +10,9 @@
 //     every supply that is not a battery), and puts each back after the wake;
 //   - a plug-in wakes the screen only after the power was out for 20 s or more, or when it is the
 //     first plug-in since boot;
+//   - at 95 % or more, a plug-in does not wake it when the unplug before it was also at 95 % or more,
+//     less than 5 minutes before, and a plug-in since boot already woke it (fix-review2-3: a power
+//     bank or dock that switches itself off and on at a full battery's small current);
 //   - an unplug wakes it only after the power was in for 20 s or more, never at 95 % or more, and
 //     with the screen off only if the power is still out 10 s later (the device dozes meanwhile: the
 //     screen off, a doze reason holding it up); a blip, the power back within 10 s, never wakes it;
@@ -19,8 +22,10 @@
 // On Linux the session lights the screen at every wake, so a plug change that must not wake it is a
 // wake kept dark (Services::keepScreenOff): the backlight stays off and the device sleeps again.
 // Whether the charger woke the device is read from the charger's wakeup_count (it rose while the
-// device slept), else from the outside power having changed; both are Phase 0 checks per device
-// (TODO.md, SESSION-POWER), as is whether the charger can wake the SoC at all. While the screen is
+// device slept). Only that positive sign keeps a wake dark: with no readable wakeup_count, or a count
+// that did not rise, something else woke the device (or it cannot be told), and the wake lights as
+// usual, so the power key always lights the screen. The count and whether the charger can wake the
+// SoC at all are Phase 0 checks per device (TODO.md, SESSION-POWER). While the screen is
 // on a plug change does nothing here (Android's "user activity" has no Linux reader: Nano's idle
 // timer is its own).
 #pragma once
@@ -38,6 +43,7 @@ struct PlugWakeConfig {
     Ms windowMs = 20000;      // fix-plugwake-1's window
     Ms unplugWaitMs = 10000;  // fix-plugwake-2's wait (below the window)
     int fullPercent = 95;     // fix-plugwake-2's full battery
+    Ms fullReplugMs = 300000; // fix-review2-3's FULL_REPLUG_MS; 0 turns that rule off
 };
 
 enum class PlugVerdict {
@@ -71,6 +77,8 @@ class PlugWakeRule {
     bool online_ = false;
     Ms changedAt_ = 0;
     bool seenPlugIn_ = false;
+    bool plugWoke_ = false;     // a plug-in since start met the wake rule (fix-review2-3)
+    bool unplugFull_ = false;   // the last unplug came at fullPercent or more
     bool pending_ = false;
     Ms unplugAt_ = 0;
 };

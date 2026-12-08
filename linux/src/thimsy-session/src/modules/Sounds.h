@@ -8,7 +8,8 @@
 //             persist.thimsy.sound.charging is not "0" (Nano's Charging Sounds row, Android's
 //             secure charging_sounds_enabled; unset is on, as on Android).
 //   lock      before the device sleeps: lock.wav (waited for, under a second, so it is heard before
-//             the suspend); after the wake, once the screen is lit: unlock.wav. When
+//             the suspend); after the wake, once the screen is lit: unlock.wav. Neither while the
+//             screen is kept dark (PlugWake's dark wake and the sleep again after it). When
 //             persist.thimsy.sound.lock is not "0" (Screen Lock Sounds, Android's system
 //             lockscreen_sounds_enabled; unset is on, as Nano's row and Android read it).
 //

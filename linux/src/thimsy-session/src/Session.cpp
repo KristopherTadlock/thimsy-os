@@ -102,6 +102,8 @@ constexpr const char* kKeyNanoBrightness = "persist.gammaos.nano.brightness";
 // The index and range Nano's volume bar reads (Y-2b), as PhoneWindowManager publishes them.
 constexpr const char* kKeyNanoVolume = "persist.gammaos.nano.volume";
 constexpr const char* kKeyNanoVolmax = "persist.gammaos.nano.volmax";
+// The volume and brightness keys persist this long after the last press or repeat (flushPersist).
+constexpr Ms kPersistRestMs = 1000;
 // The longest the orderly shutdown waits for the game to end: the quit's SIGKILL comes at 3 s.
 constexpr Ms kGameCloseWaitMs = 4000;
 // Fake hardware: where the emergency power-off is recorded instead of done.
@@ -222,6 +224,7 @@ class Session : public Services {
     void stepVolume(int dir);
     void writeVolumeMirror();
     void stepBrightnessKey(int dir);
+    void flushPersist(Ms now, bool all);
     std::string setBrightness(int percent);
     void power(Verb v, const std::string& why = "requested");
     void finishShutdown();
@@ -268,6 +271,9 @@ class Session : public Services {
     KeyConfig keyConfig_;
     int volumeLevel_ = 60;
     Ms persistVolumeAt_ = kNever;
+    // Function + Volume's level (C-9b), kept until the keys rest (persistBrightnessAt_); -1: none.
+    int pendingBrightness_ = -1;
+    Ms persistBrightnessAt_ = kNever;
     uint64_t volumesSerial_ = 0;
     uint64_t powerLongCount_ = 0;
     std::string savedBrightness_;
@@ -1151,7 +1157,6 @@ void Session::onKeyActions(const std::vector<KeyAction>& acts) {
 void Session::stepVolume(int dir) {
     volumeLevel_ = std::max(0, std::min(100, volumeLevel_ + dir * 5));
     store_->set(kKeyHudVolume, std::to_string(volumeLevel_));
-    writeVolumeMirror();
     SpawnSpec s;
     std::string control = store_->get("ro.thimsy.audio.volume_control", "Master");
     // Always the built-in card's mixer, also while Nano plays on HDMI: an HDMI card has no volume
@@ -1160,12 +1165,14 @@ void Session::stepVolume(int dir) {
     s.logFile = P(std::string(kLogDir) + "/session-tools.log");
     s.newSession = false;
     spawnChild(s, Role::Tool);
-    persistVolumeAt_ = monoNow() + 1500;  // persisted once the keys rest: the file is fsynced
+    // Persisted once the keys rest (flushPersist): the file is fsynced, and a held key repeats.
+    // 1 s, under Nano's 1.5 s volume bar: its next burst reads the mirror already written.
+    persistVolumeAt_ = monoNow() + kPersistRestMs;
 }
 
 // Nano's volume bar reads the index and range Android's PhoneWindowManager publishes at each volume
-// key (Y-2b): the session's level / 5 out of 20. Written when they change (persist: fsynced, once
-// per key press at most, as Android writes them).
+// key (Y-2b): the session's level / 5 out of 20. Written at start and once the keys rest
+// (flushPersist), only when they change: persist is fsynced, and a held key repeats.
 void Session::writeVolumeMirror() {
     const VolumeMirror m = volumeMirrorOf(volumeLevel_);
     const std::string index = std::to_string(m.index);
@@ -1177,9 +1184,9 @@ void Session::writeVolumeMirror() {
 // Function + Volume (C-9b): one step of Nano's brightness level (1-255), through the brightness
 // verb, and the level kept in Nano's own record so its bar and its next start agree.
 void Session::stepBrightnessKey(int dir) {
-    int level = -1;
+    int level = pendingBrightness_;   // a step not yet persisted is the latest
     int64_t v = 0;
-    if (parseInt64(store_->get(kKeyNanoBrightness), &v) && v >= kBrightnessMin && v <= kBrightnessMax) {
+    if (level < 0 && parseInt64(store_->get(kKeyNanoBrightness), &v) && v >= kBrightnessMin && v <= kBrightnessMax) {
         level = static_cast<int>(v);
     }
     if (level < 0) {
@@ -1198,7 +1205,28 @@ void Session::stepBrightnessKey(int dir) {
         log("brightness key: " + result);
         return;
     }
-    if (std::to_string(next) != store_->get(kKeyNanoBrightness)) store_->set(kKeyNanoBrightness, std::to_string(next));
+    // Kept in Nano's record once the keys rest (flushPersist), as the volume is.
+    pendingBrightness_ = next;
+    persistBrightnessAt_ = monoNow() + kPersistRestMs;
+}
+
+// The persist writes the volume and brightness keys put off until the keys rest: those due at now,
+// or all of them (a shutdown). Each is an fsynced replace of the persist file, so never per repeat.
+void Session::flushPersist(Ms now, bool all) {
+    if (all || now >= persistVolumeAt_) {
+        if (persistVolumeAt_ != kNever) {
+            store_->set(kKeyAudioVolume, std::to_string(volumeLevel_));
+            writeVolumeMirror();
+        }
+        persistVolumeAt_ = kNever;
+    }
+    if (all || now >= persistBrightnessAt_) {
+        if (pendingBrightness_ >= 0 && std::to_string(pendingBrightness_) != store_->get(kKeyNanoBrightness)) {
+            store_->set(kKeyNanoBrightness, std::to_string(pendingBrightness_));
+        }
+        pendingBrightness_ = -1;
+        persistBrightnessAt_ = kNever;
+    }
 }
 
 std::string Session::setBrightness(int percent) {
@@ -1245,6 +1273,7 @@ void Session::finishShutdown() {
     shutdownWaitUntil_ = kNever;
     shutdownPollAt_ = kNever;
     const char* what = shutdownVerb_ == Verb::Reboot ? "reboot" : "poweroff";
+    flushPersist(monoNow(), /*all=*/true);   // a level stepped in the last second is kept
     sync();   // the card first: a shutdown that stalls later has lost nothing written so far
     SpawnSpec s;
     s.argv = {tool(what)};
@@ -1671,10 +1700,7 @@ void Session::tick() {
         log("sleeping again after a wake kept dark");
         doSleep();
     }
-    if (now >= persistVolumeAt_) {
-        persistVolumeAt_ = kNever;
-        store_->set(kKeyAudioVolume, std::to_string(volumeLevel_));
-    }
+    flushPersist(now, /*all=*/false);
     if (gamePollPid_ > 0 && now >= gamePollAt_) {
         if (alive(gamePollPid_)) {
             gamePollAt_ = now + 1000;
@@ -1693,6 +1719,7 @@ int Session::loop() {
         Ms now = monoNow();
         Ms deadline = earliest(earliest(keys_.nextDeadline(), sup_.nextDeadline()),
                                earliest(persistVolumeAt_, gamePollAt_));
+        deadline = earliest(deadline, persistBrightnessAt_);
         deadline = earliest(deadline, modules_.nextDeadline());
         deadline = earliest(deadline, earliest(powerWatch_.nextDeadline(), shutdownPollAt_));
         if (sleepAgain_) deadline = now;

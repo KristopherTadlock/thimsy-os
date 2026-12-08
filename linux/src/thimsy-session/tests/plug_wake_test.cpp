@@ -3,9 +3,10 @@
 //
 // PlugWake (modules/PlugWake.h; OWNER_DECISIONS_43 fix-plugwake-1/2) with a fake clock: the rule (the
 // 20 s window, the first plug-in since boot, no wake on unplug at 95 % or more, the 10 s check of an
-// unplug with the screen off, a blip), and the module over a sleep: the charger made a wakeup source
-// and put back, a plug change while asleep lighting the screen or keeping the wake dark, the unplug
-// check holding a doze, a wake for something else, and plug changes while dozing.
+// unplug with the screen off, a blip, fix-review2-3's full source back within 5 minutes), and the
+// module over a sleep: the charger made a wakeup source and put back, a plug change while asleep
+// lighting the screen or keeping the wake dark, the unplug check holding a doze, a wake for
+// something else or with no wakeup_count to tell, and plug changes while dozing.
 #include <memory>
 #include <string>
 
@@ -66,6 +67,67 @@ TEST(PlugWakeRule, NoUnplugWakeAtNinetyFiveOrInsideTheWindow) {
     EXPECT_FALSE(r.checkPending());
 }
 
+// fix-review2-3: a power bank or dock that switches itself off at a full battery's small current for
+// longer than the window, then on again: one wake for the plug-in, none for its returns within 5 min.
+TEST(PlugWakeRule, AFullSourceBackWithinFiveMinutesDoesNotWakeAgain) {
+    EXPECT_EQ(PlugWakeConfig().fullReplugMs, 300000);
+    const Ms offs[] = {20000, 60000, 299999};
+    for (Ms off : offs) {
+        PlugWakeRule r;
+        r.start(false, 0);
+        Ms t = 10000;
+        EXPECT_EQ(r.change(true, t, true, 90), PlugVerdict::Wake);   // plugged in at 90 %
+        for (int i = 0; i < 5; i++) {
+            t += 600000;   // charged to full, then the source switches off
+            EXPECT_EQ(r.change(false, t, true, 100), PlugVerdict::StayOff);
+            t += off;
+            EXPECT_EQ(r.change(true, t, true, 100), PlugVerdict::StayOff) << "off " << off << " ms, " << i;
+        }
+    }
+}
+
+TEST(PlugWakeRule, AFullReplugStillWakesOutFiveMinutesBelowFullOrWithNoPlugInWakeYet) {
+    // Out 5 minutes or more.
+    PlugWakeRule a;
+    a.start(false, 0);
+    EXPECT_EQ(a.change(true, 1000, true, 100), PlugVerdict::Wake);
+    EXPECT_EQ(a.change(false, 600000, true, 100), PlugVerdict::StayOff);
+    EXPECT_EQ(a.change(true, 900000, true, 100), PlugVerdict::Wake);
+    // Unplugged below full.
+    PlugWakeRule b;
+    b.start(false, 0);
+    EXPECT_EQ(b.change(true, 1000, true, 90), PlugVerdict::Wake);
+    EXPECT_EQ(b.change(false, 600000, true, 94), PlugVerdict::CheckLater);
+    EXPECT_EQ(b.change(true, 660000, true, 95), PlugVerdict::Wake);
+    // Below full at the plug-in.
+    PlugWakeRule c;
+    c.start(false, 0);
+    EXPECT_EQ(c.change(true, 1000, true, 100), PlugVerdict::Wake);
+    EXPECT_EQ(c.change(false, 600000, true, 100), PlugVerdict::StayOff);
+    EXPECT_EQ(c.change(true, 660000, true, 94), PlugVerdict::Wake);
+    // Booted on power: no plug-in woke the screen yet, so the first full replug still does.
+    PlugWakeRule d;
+    d.start(true, 0);
+    EXPECT_EQ(d.change(false, 600000, true, 100), PlugVerdict::StayOff);
+    EXPECT_EQ(d.change(true, 660000, true, 100), PlugVerdict::Wake);
+    // fullReplugMs 0 turns the rule off.
+    PlugWakeConfig off;
+    off.fullReplugMs = 0;
+    PlugWakeRule e(off);
+    e.start(false, 0);
+    EXPECT_EQ(e.change(true, 1000, true, 100), PlugVerdict::Wake);
+    EXPECT_EQ(e.change(false, 600000, true, 100), PlugVerdict::StayOff);
+    EXPECT_EQ(e.change(true, 660000, true, 100), PlugVerdict::Wake);
+}
+
+TEST(PlugWakeRule, APlugInWithTheScreenOnCountsForTheFullReplug) {
+    PlugWakeRule r;
+    r.start(false, 0);
+    EXPECT_EQ(r.change(true, 1000, false, 100), PlugVerdict::None);   // the screen on: nothing to do
+    EXPECT_EQ(r.change(false, 600000, true, 100), PlugVerdict::StayOff);
+    EXPECT_EQ(r.change(true, 660000, true, 100), PlugVerdict::StayOff);
+}
+
 namespace {
 
 void setup(Rig* r, bool online, int percent, const std::string& count = "3") {
@@ -83,8 +145,7 @@ void power(Rig* r, bool online) {
 // A sysfs file's first line, as the module reads it.
 std::string line(Rig* r, const std::string& abs) {
     std::string t = r->services.read(abs);
-    while (!t.empty() && (t.back() == '
-' || t.back() == '')) t.pop_back();
+    while (!t.empty() && (t.back() == '\n' || t.back() == '\r')) t.pop_back();
     return t;
 }
 
@@ -195,6 +256,22 @@ TEST(PlugWakeModule, AWakeForSomethingElseIsLitAsUsual) {
     r.sleepSteps(SleepPhase::PostWake);
     EXPECT_TRUE(r.services.keptOff.empty());
     EXPECT_TRUE(r.services.logged("woke for something else"));
+}
+
+// No wakeup_count to read (device.json names a node without one): the charger cannot be told from the
+// power key, so the wake lights as usual. A plug change while asleep never keeps it dark then.
+TEST(PlugWakeModule, NoWakeupCountLightsTheWake) {
+    Rig r(makePlugWakeModule(), "{\"power\": {\"charger_wakeup\": [\"/sys/devices/platform/charger/power/wakeup\"]}}");
+    setup(&r, true, 98);
+    r.services.write("/sys/devices/platform/charger/power/wakeup", "disabled\n");
+    r.start();
+    r.services.clock += 600000;
+    r.sleepSteps(SleepPhase::PreSuspend);
+    power(&r, false);   // unplugged while asleep at 98 %; later the power key wakes it
+    r.sleepSteps(SleepPhase::PostWake);
+    EXPECT_TRUE(r.services.keptOff.empty());
+    EXPECT_TRUE(r.services.logged("no wakeup_count tells"));
+    EXPECT_EQ(r.host->dozeReason(), "");
 }
 
 TEST(PlugWakeModule, WhileDozingAPlugInWakesTheScreen) {

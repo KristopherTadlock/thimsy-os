@@ -61,12 +61,11 @@ class SoundsModule : public Module {
     }
 
     void onSleepStep(Context& ctx, SleepPhase phase, const std::string&) override {
+        // A dark screen plays neither: a wake PlugWake kept dark is no unlock, and the sleep again
+        // after it is no lock (the screen stays dark from keepScreenOff until a lit wake).
+        if (ctx.screenKeptOff()) return;
         if (!lockSoundOn(marker(ctx, "lock-sounds"), ctx.store().get(kLockSoundKey))) return;
-        if (phase == SleepPhase::PreSuspend) {
-            play(ctx, "lock.wav", true);
-        } else if (!ctx.screenKeptOff()) {   // a wake kept dark (PlugWake) is no unlock
-            play(ctx, "unlock.wav", false);
-        }
+        play(ctx, phase == SleepPhase::PreSuspend ? "lock.wav" : "unlock.wav", phase == SleepPhase::PreSuspend);
     }
 
  private:

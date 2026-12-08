@@ -30,6 +30,8 @@ void PlugWakeRule::start(bool online, Ms now) {
     online_ = online;
     changedAt_ = now;
     seenPlugIn_ = online;   // booted on outside power: the next plug-in is not the first
+    plugWoke_ = false;
+    unplugFull_ = false;
     pending_ = false;
 }
 
@@ -42,9 +44,18 @@ PlugVerdict PlugWakeRule::change(bool online, Ms now, bool screenOff, int level)
         const bool first = !seenPlugIn_;
         seenPlugIn_ = true;
         pending_ = false;   // an unplug being checked was a blip: it never wakes
+        // fix-review2-3: full at the unplug and now, back within fullReplugMs, and a plug-in woke
+        // the screen before: the same source switching itself on again. Never the first plug-in
+        // (no plug-in woke it yet). steady is the time since the unplug.
+        const bool fullReplug = level >= config_.fullPercent && unplugFull_ && plugWoke_ &&
+                                steady < config_.fullReplugMs;
+        const bool wake = (first || steady >= config_.windowMs) && !fullReplug;
+        // As on Android, a plug-in that meets the rule counts with the screen on too.
+        if (wake) plugWoke_ = true;
         if (!screenOff) return PlugVerdict::None;
-        return first || steady >= config_.windowMs ? PlugVerdict::Wake : PlugVerdict::StayOff;
+        return wake ? PlugVerdict::Wake : PlugVerdict::StayOff;
     }
+    unplugFull_ = level >= config_.fullPercent;
     pending_ = false;
     if (!screenOff) return PlugVerdict::None;
     if (level >= config_.fullPercent) return PlugVerdict::StayOff;
@@ -206,11 +217,12 @@ class PlugWakeModule : public Module {
 
         const SupplyState s = readSupplies(ctx.sysfs());
         if (s.externalPower == rule_.online()) return;   // no plug change while asleep
-        if (countKnown && !chargerWoke) {
-            // Something else woke the device (the power key, the lid): the screen comes on as usual.
+        if (!countKnown || !chargerWoke) {
+            // Something else woke the device (the power key, the lid), or no wakeup_count tells: the
+            // screen comes on as usual. Only a charger's count that rose keeps a wake dark.
             rule_.change(s.externalPower, bootNow(ctx), false, s.percent);
-            ctx.log(std::string(s.externalPower ? "plugged in" : "unplugged") +
-                    " while asleep; the device woke for something else");
+            ctx.log(std::string(s.externalPower ? "plugged in" : "unplugged") + " while asleep; the device woke for " +
+                    (countKnown ? "something else" : "a reason no wakeup_count tells"));
             return;
         }
         const PlugVerdict v = rule_.change(s.externalPower, bootNow(ctx), true, s.percent);
@@ -228,7 +240,8 @@ class PlugWakeModule : public Module {
                 break;
             case PlugVerdict::StayOff:
                 ctx.log(what + ": the screen stays off (" +
-                        (online ? "the power was out less than 20 s" : "a full battery, or the power was in less than 20 s") +
+                        (online ? "the power was out less than 20 s, or a full battery's source came back"
+                                : "a full battery, or the power was in less than 20 s") +
                         ")");
                 if (inWake) ctx.keepScreenOff(what + " inside the window");
                 break;

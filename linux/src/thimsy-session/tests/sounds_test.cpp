@@ -3,9 +3,10 @@
 //
 // The Sounds module (modules/Sounds.h): Charging Sounds plays charging.wav when outside power comes,
 // Screen Lock Sounds plays unlock.wav after a wake (each on unless its key is "0"), each only with its
-// feature marker and its file; a wake kept dark plays no unlock; the sound
-// goes to Nano's card. The lock sound before the suspend waits for aplay (runWait) and is left to
-// the E2E and the device: here it would start a real process.
+// feature marker and its file; a wake kept dark plays no unlock, and the sleep again after it no lock;
+// the sound goes to Nano's card. The lock sound before the suspend waits for aplay (runWait) and is
+// left to the E2E and the device: here it would start a real process, so the tests below ship no
+// lock.wav and read the module's "nothing played" line instead.
 #include <memory>
 #include <string>
 
@@ -111,6 +112,20 @@ TEST(SoundsModule, UnlockAfterAWakeOnlyWhenOnAndLit) {
     r.services.dark = true;   // PlugWake kept this wake dark
     r.sleepSteps(SleepPhase::PostWake);
     EXPECT_EQ(r.services.spawned.size(), 1u);
+}
+
+TEST(SoundsModule, ADarkScreenPlaysNoLockSound) {
+    Rig r(makeSoundsModule());
+    r.services.write(std::string(kFeaturesDir) + "/lock-sounds", "");   // no lock.wav: no runWait
+    r.start();
+    r.services.store().set(kLockSoundKey, "1");
+    r.services.dark = true;   // the sleep again after a wake PlugWake kept dark
+    r.sleepSteps(SleepPhase::PreSuspend);
+    EXPECT_FALSE(r.services.logged("lock.wav"));
+    EXPECT_TRUE(r.services.spawned.empty());
+    r.services.dark = false;   // a lit screen going to sleep: the lock sound would play
+    r.sleepSteps(SleepPhase::PreSuspend);
+    EXPECT_TRUE(r.services.logged("/sounds/lock.wav: nothing played"));
 }
 
 TEST(SoundsModule, NoLockSoundWithoutItsMarker) {
