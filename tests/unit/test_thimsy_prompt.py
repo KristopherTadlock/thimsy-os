@@ -608,7 +608,7 @@ class Patch(util.TestCase):
         parked = post[post.index("propEdge(mScreenSwapEdge);"):]
         self.assertLess(parked.index("promptPark();"), parked.index("continue;"))
         self.assertIn("if (pid == me && handoff && !mPromptHandedOff && !mOverlayMode) {", self.added(f"{NANO}/NanoMenuPrompt.cpp"))
-        self.assertEqual(ov.count("mPromptSwallowUp.clear();"), 2)   # overlayShow and overlayHide
+        self.assertEqual(ov.count("mPromptSwallowUp.clear();"), 3)   # overlayShow, overlayHide and overlayGoToLauncher (Back held 3 s)
         self.assertIn("mPromptSwallowUp.clear();", inp)                 # inputEventsLost
         prompt = self.added(f"{NANO}/NanoMenuPrompt.cpp")
         self.assertIn("if (type == EV_KEY && (code == KEY_POWER || code == KEY_VOLUMEUP || code == KEY_VOLUMEDOWN)) return false;",

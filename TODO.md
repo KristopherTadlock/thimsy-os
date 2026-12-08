@@ -1213,6 +1213,28 @@ Test 48: a computer's copy of GBs to the nearly full SD card filled Android's wr
 - [ ] 13. A stuck copy to the card while internal storage is busy (wbuf-5, review): if a copy to the card stops for good as in test 48 (Explorer stays at the same percentage), run step 7's `dd` to internal storage meanwhile. The log still has "transfer stuck (no progress for 25 s ...); setting File Transfer up again" about 25-30 s after the stop, and the PC sees the Cube again.
 - Linux: thimsy-os-linux needs the same buffer (wbuf-6); not done from this branch.
 
+### Back held 3 s always returns to Nano's menu (owner rule 2026-12-08, item backhold): done, not tried on the Cube
+Holding Back for 3 s must always end with Nano in front and nothing open on it (HOTKEYS.md, OWNER_DECISIONS_45.md backhold-1..7). Device checks, each: hold Back 3 s, and Nano's menu must be in front with no dialog, keyboard or Quick Menu, the Nano log must show "go home" and `home_ack` set, and the release must not go Back anywhere.
+- [ ] 1. RetroArch game, overlay hidden: saves and exits, Nano's launcher up.
+- [ ] 2. RetroArch game with the Quick Menu open (game frozen): Nano closes the Quick Menu, thaws the game, the game saves and quits (the ESC used to be dropped here).
+- [ ] 3. DraStic (Android app), and a drastic-nano session: both save and return.
+- [ ] 4. A standalone emulator (PPSSPP): stopped, Nano up. With Keep Running in Background: still running (`dumpsys activity`), Nano in front, no input reaches it, not frozen.
+- [ ] 5. An app with a foreground service (MiXplorer FTP): kept now by the long press too; the PC still connects after the hold.
+- [ ] 6. Android Settings, docked (the blank Settings of settings_blank.log) and a browser: stopped, Nano up on the monitor and the panel as before.
+- [ ] 7. An app with a dialog open, an IME up, a system permission or USB dialog on top of the game: the dialog and keyboard close, the game (not SystemUI) is stopped.
+- [ ] 8. Nano's own pop-up (a SystemUI request), its keyboard over an app (Brave's keyboard request), Close confirmation, Button Map, a Nano dialog and an option menu, each up when Back is held: all close, the app's keyboard request gets its cancel, Nano is the launcher.
+- [ ] 9. Dual Screen with the game on the main screen and Brave on the panel (dualfocus.log): Nano in front, Brave stopped (or kept behind with Keep Running), the keyboard hidden on both, the game reachable after relaunch; also Controller Focus on the second screen.
+- [ ] 10. Wallpaper/screensaver and the screen off (Back wakes: nothing else happens), split-screen and a picture-in-picture window.
+- [ ] 11. A game started outside Nano (USB attach, adb `am start`): the hold stops it and raises Nano (the long press alone did not).
+- [ ] 12. Long-press-Back action set to nothing in Lineage's settings: the 3 s hold still works.
+- [ ] 13. A hung game (`kill -STOP`): the ESC does nothing, Nano is up and the game is left alone (a slow save must not be cut; end it with the 10 s hold). Nano's overlay process killed during a game: the hold raises the restarted overlay (`logcat` "nano did not answer", then hard recovery).
+- [ ] 14. Back with the Anbernic button held (a chord): no hold. Back + another key (RetroArch Back + R2 rewind) for 3 s or more: Nano does not come up and the game plays on.
+- [ ] 15. A device where Back is also the function button (RG405M): the profile's 3 s quit first, the guarantee 1.5 s after it; nothing runs twice.
+- [ ] 16. No Back after the long press: watch the app for a stray Back at the release.
+- [ ] 17. Another app (Settings) over RetroArch: hold 3 s. Settings is stopped, RetroArch gets its ESC about 1.2 s later and saves (log shows the ESC), Nano is in front.
+- [ ] 18. An app with a foreground service (FTP): the 0.5 s long press and the force-stop hotkey stop it; the 3 s hold and Home leave it running behind Nano.
+- [ ] 19. Several holds, then `adb shell stop; start` (system_server restarts) and a hold with Nano killed: the log shows "nano did not answer" (a stale `home_ack` must not count).
+
 ### USB host loop while docked (build 44): done, not tried on the Cube
 Test 43 finding: docked, adbd logged "timed out while waiting for FUNCTIONFS_BIND, trying again" every second, and init set the whole USB gadget up again each time. Now, while the USB-C port has no gadget, Nano sets `sys.gammaos.nano.adb_usb_pause` to 1 and init sets `sys.usb.adb.disabled` to 1. adbd's USB side then waits, and adb over Wi-Fi runs on. The USB mode is not changed. Decisions usbhostloop-1 to usbhostloop-4 in OWNER_DECISIONS_44.md. Use Wi-Fi adb (`adb tcpip 5555` on USB once, then `adb connect <cube-ip>:5555`) and `adb root`. Start `adb logcat -v time -s GammaOSNano adbd` before each step.
 - [ ] 1. Docking: Cube awake with Wi-Fi adb connected, plug the dock (charger first). Within about 4 s the log has "usb: the USB-C port has no gadget; adbd's USB side waits (adb over the network runs on)" and adbd's "pausing USB due to sys.usb.adb.disabled". `adb shell getprop sys.usb.adb.disabled` gives 1. `adb shell echo ok` still works over Wi-Fi.

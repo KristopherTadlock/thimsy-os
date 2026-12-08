@@ -786,6 +786,13 @@ It also changes Nano:
   A or a tap starts the app, X or holding a tile opens its options, Y pins
   it, and a drag scrolls, flinging when let go. The XMB and DSi themes, and
   ES-DE with the XMB Settings Theme, keep their lists.
+- **Back held 3 s always returns to Nano's menu:** from any state: over a game
+  or app, with a dialog or keyboard open, in Dual Screen, with Nano's own pop-up,
+  keyboard or Quick Menu up. Nano comes to the front and what was over it closes.
+  The game or app is stopped (RetroArch and DraStic save first) unless Keep
+  Running in Background or a running service keeps it, and then it stays running
+  behind Nano. If Nano does not come up, the request is repeated and the screens
+  recovered. See HOTKEYS.md.
 - **Back to the ES-DE home:** when a game or app exits (holding Back or the
   Anbernic button, Close Game / Close App, or the app closing), the
   ES-DE theme returns to its home screen, with any Quick Menu, settings

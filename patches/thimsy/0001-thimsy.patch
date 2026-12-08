@@ -39055,7 +39055,7 @@ index dcd7bbaf475..9b5fbe40182 100644
 +
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenu.h b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
-index 88e7cae6699..7032bd2bfb0 100644
+index 88e7cae6699..1067c22f6f0 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 @@ -20,6 +20,7 @@
@@ -39465,7 +39465,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      void overlayPageOutSelf();        // push this process's anonymous pages to zram (parked overlay)
      static void nanoDropReclaimableCaches();   // free the kernel dentry/inode caches (app launch hand-off)
      // Apply the mode-dependent presentation state (layer opaque flag + EGL swap
-@@ -982,18 +1095,146 @@ private:
+@@ -982,18 +1095,150 @@ private:
      // screen" for it; "Don't ask again" adds it to persist.gammaos.nano.dualscreen_dismissed.
      void openDualScreenPrompt(const std::string& pkg);
      void pollDualScreenDetect();
@@ -39586,6 +39586,10 @@ index 88e7cae6699..7032bd2bfb0 100644
 +    bool romLaunchActive() const;
 +    bool overlayAppToReturnTo() const;
 +    void overlayStayAsLauncher(const char* why);
++    // Back held 3 s (PhoneWindowManager's go_home request): Nano's menu on top with nothing open on it.
++    void overlayGoHomeStep();         // the request seen: close everything now, or once the layer is up
++    void overlayGoToLauncher();       // every pop-up, keyboard, dialog and menu closed, the app thawed
++    void overlayCancelAppOsk();       // answers an app's keyboard request with a cancel
 +    nanofocus::Focus mRaiseFocus;     // this raise's focus (the Close row, the suspend, Close)
 +    int mRaiseNativePid = 0;          // the drastic-nano pid while it has focus
 +    bool mRaiseSuspended = false;     // this raise suspended mRaiseFocus
@@ -39617,7 +39621,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      // Freeze App Under Clock: SIGSTOP (freeze=true) / SIGCONT (freeze=false) the over-app game in
      // place while the slide clock is open, via the crash-safe overlaySignalPackage. Async.
      void pspClockFreezeApp(bool freeze);
-@@ -1003,7 +1244,7 @@ private:
+@@ -1003,7 +1248,7 @@ private:
      // force-stop it and fall back to the home XMB; launch = force-stop the
      // current app and start a new package (the running one is replaced).
      void overlayResume();
@@ -39626,7 +39630,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      bool overlayLaunchPackage(const std::string& pkg);
      // In-game URL launch: start the chosen browser on the URL via ACTION_VIEW.
      bool overlayLaunchUrl(const std::string& pkg, const std::string& comp,
-@@ -1015,8 +1256,19 @@ private:
+@@ -1015,8 +1260,19 @@ private:
      // detects the new app's exit and raises the overlay launcher again. Runs the
      // exit+launch on a detached thread so the overlay keeps animating; overlayPoll
      // dismisses onto the new app once it resumes.
@@ -39648,15 +39652,18 @@ index 88e7cae6699..7032bd2bfb0 100644
      // Launch the currently selected XMB game/ROM from the overlay (resolves the
      // emulator package for the selected system/recent entry, then reuses
      // overlayLaunchPackage). Routed from ps3XmbSelect's PS3_ROM/PS3_RECENT cases
-@@ -1047,6 +1299,7 @@ private:
+@@ -1047,6 +1303,10 @@ private:
      // overlay layer up (occluding the dying old app / blank) until the new app is
      // resumed, so the user never sees the old frame or black between the two.
      bool mOverlayLaunchPending = false;
 +    bool mOverlayCloseKilling = false;   // Close set sys.gammaos.nano.killing (overlayCloseFocusedApp)
++    bool mGoHomePending = false;         // a go_home request is not answered yet
++    std::string mGoHomeSeq;              // its number, which home_ack answers
++    int64_t mGoHomeStartMs = 0;          // when it was seen (it is dropped after 5 s)
      std::string mOverlayLaunchTarget;
      int64_t mOverlayLaunchStartMs = 0;
      int64_t mOverlayLaunchLastCheckMs = 0;
-@@ -1134,7 +1387,21 @@ private:
+@@ -1134,7 +1394,21 @@ private:
      std::string mTitle;
      std::string mSubtitle;
      std::string mFooter;
@@ -39679,7 +39686,7 @@ index 88e7cae6699..7032bd2bfb0 100644
  
      // Input device fds
      std::vector<int> mInputFds;
-@@ -1208,7 +1475,7 @@ private:
+@@ -1208,7 +1482,7 @@ private:
      float mCpVal = 1.0f;           // 0..1
      const Ps3SettingBinding* mCpBinding = nullptr;  // colour prop to write on confirm (mode 0)
      std::string mCpTitle;          // header label (the colour row name)
@@ -39688,7 +39695,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      // Calibration wizard (port of LineageParts GamepadCalibrationDialogFragment).
      // Steps: 0 centre, 1 left-stick range, 2 right-stick range, 3 triggers,
      // 4 deadzone, 5 sensitivity, 6 done.
-@@ -1228,6 +1495,7 @@ private:
+@@ -1228,6 +1502,7 @@ private:
      // accelerating cadence while a direction is held, so users don't
      // have to tap repeatedly to scroll long lists.
      NavDir  mNavHeldDir      = NavDir::None;
@@ -39696,7 +39703,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      int64_t mNavHeldStartMs  = 0; // when the current direction was pressed
      int64_t mNavLastRepeatMs = 0; // when we last fired a repeat (or initial fire)
      int     mNavRepeatCount  = 0; // repeat fires so far, used for acceleration
-@@ -1236,13 +1504,15 @@ private:
+@@ -1236,13 +1511,15 @@ private:
      // direction press, or a scripted nav injection). The PS3 XMB idle frame-
      // rate drop in threadLoop only engages a full minute after this stamp.
      int64_t mLastInputMs = 0;
@@ -39714,7 +39721,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      int mBrightness;
      int mMaxBrightness;
      bool mShowBrightnessBar;
-@@ -1276,6 +1546,10 @@ private:
+@@ -1276,6 +1553,10 @@ private:
      std::string mWifiSsid;         // connected SSID, empty otherwise
      BtLevel mBtLevel;
      int mBtConnectedCount;         // bonded AND currently connected devices
@@ -39725,7 +39732,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      bool mNetPollInitialised;      // first poll landed, safe to draw
      // Worker thread handles for the net poller. Started from the ctor
      // after mSession is wired up; joined from the dtor.
-@@ -1332,10 +1606,13 @@ private:
+@@ -1332,10 +1613,13 @@ private:
      // game (NextUI-style). A flat list of full ROM paths, persisted one-per-line to
      // /data/system/nano_favorites.txt. Shown as its own "Favorites" entry under Game when non-empty.
      std::vector<std::string> mXmbFavorites;
@@ -39739,7 +39746,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      // buildFavoritesSubmenu takes Ps3Level& so it is declared with the other builders below.
      // Hidden games: games taken out of every game list without deleting the file. Keyed by
      // hiddenKey (the same game reached through /data/media/0, /storage/emulated/0 or /sdcard is
-@@ -1347,8 +1624,45 @@ private:
+@@ -1347,8 +1631,45 @@ private:
      bool loadHiddenGames();                            // true when the set changed
      void saveHiddenGames();
      static std::string hiddenKey(const std::string& romPath);
@@ -39785,7 +39792,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      void unhideGame(const std::string& key);           // persists, rescans so it returns
      bool dropHiddenRecents();                          // true when Recently Played lost an entry
      void refreshListsAfterHide();                      // re-filter systems + rebuild open levels
-@@ -1398,6 +1712,8 @@ private:
+@@ -1398,6 +1719,8 @@ private:
          PS3_GS_AUTOADD,   // "Auto-add Systems from Folder..." row (ES-DE style bulk import)
          PS3_GS_EMUROW,    // an emulator/core row in the emulator picker (a = catalog index)
          PS3_GS_EMU_CUSTOM,// "Custom..." row in the emulator picker (type a core/package by hand)
@@ -39794,7 +39801,7 @@ index 88e7cae6699..7032bd2bfb0 100644
          PS3_GS_SCANSRC,   // a configured scan-folder row (a = scanSources index; Y removes it)
          PS3_GS_DEFFOLDER,     // an active default scan folder (Y removes it; payloadStr = alias)
          PS3_GS_DEFFOLDER_OFF, // a removed default scan folder (Y restores it; payloadStr = alias)
-@@ -1461,7 +1777,7 @@ private:
+@@ -1461,7 +1784,7 @@ private:
                          CAT_ORDER = 20, ITEM_HIDE = 21,
                          ST_ROOT = 22, ST_FOLDERS = 23, ST_FOLDER = 24, ST_DEVICES = 25, ST_DEVICE = 26,
                          ST_PENDING = 27, ST_OPTIONS = 28, ST_LOG = 29, ST_SHARE = 30, ST_IGNORES = 31,
@@ -39803,7 +39810,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      struct Ps3Item {
          std::string label;
          std::string desc;
-@@ -1513,6 +1829,7 @@ private:
+@@ -1513,6 +1836,7 @@ private:
                                   // lets a track/file's option menu there offer Remove from Playlist + Reorder.
          std::string itemHideCatId;  // the category id an ITEM_HIDE editor level is editing (set by
                                      // buildCatItemVisibilityList); lets itemHideToggle rebuild it in place.
@@ -39811,7 +39818,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      };
      bool mPs3Xmb = false;         // persist.gammaos.nano.ps3xmb
      bool mNdsTheme = false;       // persist.gammaos.nano.ndstheme (DSi System Menu theme, takes priority)
-@@ -1577,6 +1894,57 @@ private:
+@@ -1577,6 +1901,57 @@ private:
      nanoesde::Theme mEsdeDoc;                     // parsed theme for the selected set
      bool mEsdeLoaded = false;                     // latched after the first load attempt
      std::string mEsdeSetName;                     // active theme-set directory name
@@ -39869,7 +39876,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      // User theme folder watcher: users drop a theme under kEsdeSdcardDir (/sdcard/ES-DE/themes/<name>)
      // and the picker picks it up live. esdeSdcardThemesTick() polls the folder mtime/size (and, when
      // the active set lives there, its theme.xml/capabilities.xml) every ~1.5s and, on a change,
-@@ -1587,14 +1955,24 @@ private:
+@@ -1587,14 +1962,24 @@ private:
      std::string mEsdeRepSysTheme;                 // representative system.theme folder used at load
                                                    // (swapped per carousel item for per-system logos)
      int  mEsdeLoadedSysIdx = -1;                  // system the per-system theme data is resolved for
@@ -39895,7 +39902,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      void esdeReloadForSystem(int sysIdx);         // re-parse per-system data (systeminfo/colours) on
                                                    // a settled system change (XML only, no GL reload)
      int  mEsdeSysSel = 0;                         // selected system (system view)
-@@ -1676,6 +2054,150 @@ private:
+@@ -1676,6 +2061,150 @@ private:
          bool installed = false;
      };
      bool         mEsdeMenuActive = false;         // menu open
@@ -40046,7 +40053,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      bool         mEsdeMenuClosing = false;        // fade-out in progress
      float        mEsdeMenuAnim = 0.0f;            // 0..1 open ease
      EsdeMenuPage mEsdeMenuPage = ESDE_PG_ROOT;
-@@ -1694,6 +2216,7 @@ private:
+@@ -1694,6 +2223,7 @@ private:
      void esdeMenuCycle(int dir);
      void esdeMenuSelect();
      void esdeMenuBack();
@@ -40054,7 +40061,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      void esdeMenuApplyOption(const char* prop, const std::string& value);
      // From the ES-DE start menu's "Nano Settings" row: close the ES-DE menu and open a chooser that
      // reaches the Quick Menu and the full Settings tree (the menus the XMB/DSi/Minima carousels expose
-@@ -1722,7 +2245,9 @@ private:
+@@ -1722,7 +2252,9 @@ private:
      std::map<std::string, GLuint> mEsdeTexCache;  // theme image path -> GL texture
      // ES-DE SVG logo rasterization (nanosvg): rasterized textures keyed by "path@WxH",
      // aspect-fit into the requested box. Freed with mEsdeTexCache on theme-set reload.
@@ -40065,7 +40072,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      std::map<std::string, EsdeSvg> mEsdeSvgCache;
      EsdeSvg esdeRasterSvg(const std::string& path, int boxW, int boxH);
      // Resolve ${system.theme}/${system.name}/${system.fullName} in a raw theme path to a
-@@ -1735,6 +2260,26 @@ private:
+@@ -1735,6 +2267,26 @@ private:
      // are owned by mEsdeTexCache, mEsdePngDims holds only sizes (cleared on reload).
      EsdeSvg esdeArtTex(const std::string& path, int boxW, int boxH);
      std::map<std::string, std::pair<int, int>> mEsdePngDims;
@@ -40092,7 +40099,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      // ES-DE animation element (animated GIF). Every frame is decoded once via AImageDecoder's
      // frame API into its own texture, downscaled to bound memory on A133-class parts, with each
      // frame's on-screen duration; the render branch advances by wall clock. Lottie (.json) is not
-@@ -1757,6 +2302,13 @@ private:
+@@ -1757,6 +2309,13 @@ private:
      void ensureEsdeTheme();
      void esdeSdcardThemesTick();                  // watch /sdcard/ES-DE/themes for user-dropped themes
      void esdeRebuildSysList();
@@ -40106,7 +40113,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      // ES-DE variant triggers (ViewController per-system scan): a system with no matching game
      // media renders with the selected variant's <override useVariant> instead of the variant
      // itself. nano keeps one scraped image per game (the box, reused for the video element), so
-@@ -1778,9 +2330,28 @@ private:
+@@ -1778,9 +2337,28 @@ private:
      const nanoesde::Element* mEsdeHelpPrimary = nullptr;  // its view primary (icon selection)
      bool mEsdeHelpGamelist = false;                       // cached view flag for the deferred draw
      void esdeDrawSystemStatus(const nanoesde::Element* e);
@@ -40135,7 +40142,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      bool mPs3BottomClock = false; // persist.gammaos.nano.ps3xmb.bottomclock (PSP clock on the bottom panel, dual-screen XMB)
      // Half Resolution (XMB theme only, three INDEPENDENT Theme Settings toggles). Each renders only its
      // subsystem at half resolution and sharp-linear upscales it; the rest stays full-res. Perf for weak
-@@ -1795,12 +2366,9 @@ private:
+@@ -1795,12 +2373,9 @@ private:
      bool mClockHalfActive = false;
      bool mControlCenterEnabled = false; // persist.gammaos.nano.ps3xmb.controlcenter (bottom-screen dashboard over a single-screen app)
      // Bottom-panel PSP clock reveal (own scalar, independent of the F12 summon mPspClockReveal).
@@ -40150,7 +40157,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      // Bottom clock's OWN second-hand comet trail (persistent, accumulates across frames). The F12
      // summon's mPspTrail is save/restored inside renderPspClockSecondary and must never accumulate
      // the bottom clock's history, so the bottom clock keeps its own; advanced every frame (even the
-@@ -1826,10 +2394,41 @@ private:
+@@ -1826,10 +2401,41 @@ private:
      void renderMinimaSidePanel(float rx, float ry, float rw, float rh); // option menu / list+slider choosers, Minima style
      void renderMinimaDialog(float rx, float ry, float rw, float rh);    // confirm / message dialog, Minima style
      void renderMinimaInfoPage(float rx, float ry, float rw, float rh);  // game/app Information page (cover+metadata+paged synopsis)
@@ -40196,7 +40203,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      void minimaAccent(float& r, float& g, float& b) const;          // accent RGB from the shared Colour setting
      NdsPal ndsTopPal() const;                                       // ndsPal() with the mint canvas + teal text recoloured to a non-Original accent
      bool   ndsEffectActive() const { return mNdsTheme && mCurrentEffect != 0; }   // a Background Effect replaces the DSi wallpaper/field
-@@ -1854,10 +2453,6 @@ private:
+@@ -1854,10 +2460,6 @@ private:
                                         // level transition, marquee); cleared by the loop before each render
      float   mMinimaSelAnim   = 0.0f;   // eased selected-row index (pill glide, ~3-frame linear)
      float   mMinimaScroll    = 0.0f;   // eased list scroll top (in rows)
@@ -40207,7 +40214,7 @@ index 88e7cae6699..7032bd2bfb0 100644
  
      bool    mListWrapSnap    = false;  // set by ndsNavHoriz on a wrap-around jump; the Minima list +
                                         // DSi submenu snap their scroll to the new end (no glide-through)
-@@ -1882,6 +2477,16 @@ private:
+@@ -1882,6 +2484,16 @@ private:
      void ndsTouchFrame();         // DSi carousel touch: tap a tile / L-R button, drag to scroll (bottom panel)
      void ndsSubmenuTouch();       // DSi submenu list touch: tap a row to enter, tap Back to pop
      void ndsPickerTouch();        // DSi picker list touch (Time Zone / System Language): tap a row to pick
@@ -40224,7 +40231,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      // DSi single/dual screen handling. mNdsStackMode is the persist.gammaos.nano.ndstheme.stack
      // request: 0=auto (stack on a single-screen device, dual on a two-panel device), 1=force
      // stacked, 2=force off (carousel-only on a single screen). mNdsStack is the EFFECTIVE value
-@@ -1912,26 +2517,27 @@ private:
+@@ -1912,26 +2524,27 @@ private:
      bool  ndsPlayerActive() const;         // a media player is up -> show the XMB player, not the carousel
      bool  ndsDlgIsSidePanel() const;       // the active dialog is a chooser/slider (list) vs a confirm (buttons)
      void  ndsSaveReturnPath();             // persist the nav path (cat + stack sels) before a launch-exit
@@ -40266,7 +40273,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      void  ndsSfxPreload(int which);        // decode a DSi clip ahead of its first trigger (idle)
      void  ndsRestoreReturnPath();          // on the fresh return process, drill back to the launched card
      float mNdsCamera = 3.0f;      // carousel scroll position (slot units, fractional while sliding)
-@@ -1942,7 +2548,7 @@ private:
+@@ -1942,7 +2555,7 @@ private:
      // then a 0.85/frame momentum fling on release, then snaps (main.js menuTouch*).
      bool  mNdsTouchMoved = false;
      float mNdsTouchDownX = 0.0f, mNdsTouchDownY = 0.0f;  // DS-space touch-down point
@@ -40275,7 +40282,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      float mNdsDragDownCam = 0.0f; // camera at drag start (carousel finger-follow anchor)
      float mNdsDragLastCam = 0.0f; // camera last move (for release velocity)
      float mNdsFlingVel = 0.0f;    // active momentum fling velocity (slot units/frame), 0 = idle
-@@ -2009,8 +2615,12 @@ private:
+@@ -2009,8 +2622,12 @@ private:
      // groove with a glossy favColor-blue up/down arrow button at each end and a glossy blue thumb
      // with a white grip. cx/offY/scale reconstruct the caller's DS->device mapping; trackTopDS..
      // trackBotDS is the full bar span in DS-y; thumbFrac = visible fraction, scrollFrac = 0..1 pos.
@@ -40289,7 +40296,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      float  mNdsSubScroll = 0.0f;  // submenu list scroll offset (rows), smoothed toward the selection
      // DSi enter/back screen transition (settings.js press/fadeOut/hold/fadeIn): the new screen
      // fades in from black on every submenu enter or Back, masking the instant stack switch.
-@@ -2064,30 +2674,30 @@ private:
+@@ -2064,30 +2681,30 @@ private:
      float mPs3UiScale = 1.0f;     // persist.gammaos.nano.ps3xmb.uiscale (menu zoom)
      float mUserFontScale = 1.0f;  // user Font Size (persist.gammaos.nano.fontscale mirror of System font_scale)
      void  refreshUserFontScale(); // cheap per-frame prop read -> ps3::gFontScale (all themes)
@@ -40344,7 +40351,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      // ---- PS3 Settings dialogs + Theme Settings (NanoMenuPS3Menu.cpp) ----
      // action='dialog' DATA leaves open either a side-panel chooser (Theme
      // Settings: Theme/Colour/Background/Font/Day-Night) or a fullscreen message
-@@ -2156,6 +2766,8 @@ private:
+@@ -2156,6 +2773,8 @@ private:
      bool otaInBrowse() const;               // true while the OTA package browser (list) is up (DSi list-style)
      bool otaInProgress() const;             // true on a non-interactive OTA progress screen (checking/downloading/reading/preparing) - suppress confirm buttons + footer hints
      bool otaInBrowseConfirm() const;        // true on the storage-media "Install this package?" confirm
@@ -40353,7 +40360,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      void otaSleepGuardTick();
      void otaScreenOffTick();                // screen off during an update: wake it again               // per-frame: hold the nano_ota wakelock while otaInProgress()
      bool        mOtaWakeLockHeld = false;   // render thread only
-@@ -2268,14 +2880,24 @@ private:
+@@ -2268,14 +2887,24 @@ private:
      // watchdog must skip its stall check or it would abort the whole process (which
      // also kills background music) on every power-button sleep.
      std::atomic<bool> mInDrmSleep{false};
@@ -40382,7 +40389,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      // True while opening a video on the render thread. NanoVideo::open() (and track
      // Async video open (no UI freeze on warmup). The blocking open work (extractor build,
      // codec create/configure/start, NanoHls network) runs on mVidOpenThread OFF the render
-@@ -2296,6 +2918,7 @@ private:
+@@ -2296,6 +2925,7 @@ private:
      struct VidPending { bool isStream = false; std::string file; std::string url; int w = 0, h = 0;
                          int resumeChoice = -1; double resumeSec = 0.0; int vidIdx = 0; };
      VidPending mVidPending;                         // params captured at vidBeginOpen, applied on adopt
@@ -40390,7 +40397,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      void   vidBeginOpen(const VidPending& p);       // render: GL alloc + spawn the open worker
      bool   vidOpenTitleRun();                       // worker: blocking title open (reads mVidPending)
      bool   vidOpenStreamRun();                      // worker: blocking IPTV stream open
-@@ -2427,9 +3050,28 @@ private:
+@@ -2427,9 +3057,28 @@ private:
      std::atomic<bool> mEsdeBgVideoOpenDone{false};
      std::atomic<bool> mEsdeBgVideoOpenOk{false};
      bool   mEsdeBgVideoAdopted = false;
@@ -40421,7 +40428,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      // Live hover preview in the Video Wallpaper picker: decode the currently-focused video and draw it
      // into its grid cell. Only ONE decoder runs at a time (the single HW decoder), so the tick stops the
      // video wallpaper while previewing and lets wpVideoTick re-adopt it on leaving the picker. Mirrors
-@@ -2463,14 +3105,12 @@ private:
+@@ -2463,14 +3112,12 @@ private:
      void   openWallpaperPicker(int target);       // Theme Settings -> the Photos album grid in wallpaper-pick mode
      void   wallpaperApplyPick(const std::string& file);  // write the chosen file to the target prop + reload + live
      void   clearWallpaper();                      // clear the active theme's wallpaper (both screens) + wave back on
@@ -40440,7 +40447,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      void   boxartApplyPick(const std::string& srcFile);  // copy the picked image into the cover cache + refresh
      void   resetBoxart(const std::string& romPath);      // remove a game's custom cover from the cache + manifest
      // Date and Time settings (functional). Date Format / Time Format are nano-
-@@ -2486,9 +3126,9 @@ private:
+@@ -2486,9 +3133,9 @@ private:
      // a minute (or format) boundary, so rebuild the snprintf set only when the key
      // changes. measureText stays live (cheap, keeps the right-anchor correct under
      // resize/orientation with no extra invalidation).
@@ -40452,7 +40459,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      // Last-drawn XMB clock/status bar rect (device px), captured by drawPs3Clock so the confirmation
      // toast (drawPhotoBanner) can render as a matching open-right bar directly below it. mPs3ClockBarT
      // is mEffectTime of the capture (staleness guard; the toast only mirrors a fresh clock bar).
-@@ -2527,15 +3167,16 @@ private:
+@@ -2527,15 +3174,16 @@ private:
                        float r, float g, float b, float a, int align);  // align 0 left,1 centre,2 right
      void   ps3DlgOption(const char* label, float cxDev, float baselineDev,
                          bool sel, bool leftAlign, float ap, float baseScale,
@@ -40474,7 +40481,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      // Draw one themed face-button badge centred on (gcx,yDev): a letter (A/B/X/Y)
      // in the default theme, or a PlayStation glyph (cross/ring/square/triangle)
      // in the PlayStation theme. role: 0 = Confirm, 1 = Cancel, 2 = Square,
-@@ -2580,14 +3221,6 @@ private:
+@@ -2580,14 +3228,6 @@ private:
      // Early-returns when a is tiny, so dark wallpapers (low mPs3ShadowAlpha) skip it.
      void   drawTextStroke(const char* s, float x, float y, float scale, float a);
      void   drawIconStroke(unsigned int tex, float x, float y, float w, float h, float a);
@@ -40489,7 +40496,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      std::vector<Ps3Cat> mPs3Cats;
      std::vector<Ps3Level> mPs3Stack;   // empty = at category top level
      int mPs3CatIdx = -1;
-@@ -2616,7 +3249,7 @@ private:
+@@ -2616,7 +3256,7 @@ private:
      float mPs3AnimItem = 0.0f;
      float mPs3ItemAnimFrom = 0.0f;     // animated position when the step started
      float mPs3ItemAnimStart = -1.0f;   // mEffectTime at the step start (<0 = snap)
@@ -40498,7 +40505,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      float mPs3ActivePad = 118.0f;      // eased active-item pad (virtual px) -> ps3::gActivePad, grows to fit the subtitle's actual line count
      float mPs3SubAnim = 0.0f;        // 0 = top level, 1 = in submenu (collapse factor)
      int   mPs3SubDir = 0;            // +1 entering, -1 exiting
-@@ -2670,8 +3303,9 @@ private:
+@@ -2670,8 +3310,9 @@ private:
      // rotation, so the user can exit the clock but keep the device rotated. Released short, it
      // springs back. Tracks the touch-down point + peak travel, the live drag, and the smoothed
      // spring/fling follower that is added to mPspLensCy so the clock moves as one rigid body.
@@ -40509,7 +40516,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      float mPspSwipeOffset = 0.0f;     // smoothed follower actually added to the clock Y (spring/fling)
      float mPspSwipeVel = 0.0f;        // px/frame velocity for the spring + fling
      bool  mPspSwipeDragging = false;  // finger down and driving the drag
-@@ -2808,16 +3442,69 @@ private:
+@@ -2808,16 +3449,69 @@ private:
      // Quick Menu (nano legacy global actions): the Power submenu builder, the
      // performance-mode side-panel chooser, and the kill-apps backend.
      void buildQuickPowerSubmenu(Ps3Level& out);
@@ -40585,7 +40592,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      void buildGamepadSubmenu(Ps3Level& out);         // top-level Gamepad Settings section list
      // Gamepad Settings sub-sections (grouped for readability) + shared row helpers.
      void gpLeaf(Ps3Level& out, const char* label, const char* bindLabel, int icon);
-@@ -2829,6 +3516,72 @@ private:
+@@ -2829,6 +3523,72 @@ private:
      void buildGpRumble(Ps3Level& out);
      void buildGpMapping(Ps3Level& out);
      void buildGpTouch(Ps3Level& out);
@@ -40658,7 +40665,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      void gamepadTestOpen();                          // enter the live controller test screen
      void gamepadCalibOpen();                         // enter the analog calibration wizard
      void gpCaptureEvent(int fd, int type, int code, int value); // mirror a raw event -> maps
-@@ -2839,7 +3592,7 @@ private:
+@@ -2839,7 +3599,7 @@ private:
      void gpDialogHeader(const char* title, int iconIdx, float ap); // icon + title + top/bottom dividers
      float gpAxisNorm(int absCode);                   // latest axis value normalised to [-1,1]
      // Full-screen HSV colour picker (all themes) - see the mCp* state block above.
@@ -40667,7 +40674,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      void renderColorPicker();                        // draw the Hue/Brightness field + preview + hints
      bool colorPickerHandleKey(int code, int value);  // confirm / cancel / saturation / hold-exit (press edges)
      void colorPickerTick();                          // per-frame cursor move from held d-pad / stick / hat
-@@ -2951,11 +3704,77 @@ private:
+@@ -2951,11 +3711,77 @@ private:
      void shaderApplyParamLive(int idx);       // write mShaderParams[idx] live (prop or .shader_params)
      void shaderResetActive();                 // reset the active shader's params to defaults
      void buildShaderSubmenu(Ps3Level& out);          // top-level GammaShader submenu (dynamic by type)
@@ -40746,7 +40753,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      void openShaderOptChooser(const std::string& spec); // discrete-option chooser (key|opts|title)
      std::string shaderOptCurrentLabel(const std::string& spec); // display label of a shader-opt row's current value
      void openShaderParamSlider(int idx);             // live slider for mShaderParams[idx]
-@@ -2965,7 +3784,6 @@ private:
+@@ -2965,7 +3791,6 @@ private:
      void writeShaderParams();                         // rewrite .shader_params from mShaderParams (custom)
      std::string shaderCurType();                      // active shader type ("" when disabled)
      bool isCustomShaderType(const std::string& t);    // true for custom/custom-vk/custom-gl
@@ -40754,7 +40761,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      std::string shaderTypeLabel();                    // friendly label of the active shader for the menu row
      void shaderRebuildOpenLevel();                    // rebuild the open GammaShader/Params level in place (keep cursor)
      void shaderMetaTick();                            // per-frame: pick up custom .shader_param_meta once SF publishes it
-@@ -2999,6 +3817,8 @@ private:
+@@ -2999,6 +3824,8 @@ private:
      bool resetSystemToBuiltinDefaults(int sysIdx);  // restore a built-in's config from kXmbSystemDefs
      int mGsEditIdx = -1;   // mXmbSystems index currently open in the editor (for chooser/OSK writeback)
      int mGsRemoveSrcIdx = -1;  // scan-source index awaiting a remove-confirm (dialog theme key 45)
@@ -40763,7 +40770,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      float mGsTintOrigR = 1.0f, mGsTintOrigG = 1.0f, mGsTintOrigB = 1.0f;  // exact tint at chooser open (cancel restore)
      int  ps3TopScreenKind() const { return mPs3Stack.empty() ? 0 : mPs3Stack.back().screenKind; }
  
-@@ -3038,10 +3858,44 @@ private:
+@@ -3038,10 +3865,44 @@ private:
      void loadEmuCatalog();                     // parse the bundled Daijishou JSONs once
      void buildEmulatorPicker(Ps3Level& out);   // build the filtered emulator list screen
      void gsOpenEmulatorPicker();               // open the emulator chooser for mGsEditIdx
@@ -40808,7 +40815,7 @@ index 88e7cae6699..7032bd2bfb0 100644
  
      // ---- Add / remove custom systems ----
      void gsAddSystem();                        // "Add New System" -> emulator picker in add mode
-@@ -3051,13 +3905,17 @@ private:
+@@ -3051,13 +3912,17 @@ private:
      // holds a ROM as a system + scan source in one pass. Shows an "Added N systems" summary.
      // The blocking folder probe runs on a detached worker (a slow NAS/FTP root must never freeze the
      // render thread and trip the watchdog); the render thread applies the results in gsAutoAddTick().
@@ -40827,7 +40834,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      void gsRemoveSystem(int sysIdx);           // remove a custom system + its caches
      void gsOpenRemoveConfirm(int sysIdx);      // Cancel / Remove confirm chooser
  
-@@ -3073,6 +3931,93 @@ private:
+@@ -3073,6 +3938,93 @@ private:
      std::vector<std::string> mountedShareNames() const;
      void gsFolderSelect(const std::string& path); // add a folder as a rawpath scan source
      void drasticDataFolderSelect(const std::string& path); // #90: set persist.gammaos.drastic.data_dir (folder-picker target 5)
@@ -40921,7 +40928,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      void drasticCheatsFolderSelect(const std::string& path); // persist.gammaos.drastic.cheats_dir (folder-picker target 8)
      void drasticPerfRestoreCheck();            // put back the global performance mode a per-game one parked
      void mouseModeHomeGuard();                 // gammapad mouse mode off whenever the home is the foreground
-@@ -3081,8 +4026,17 @@ private:
+@@ -3081,8 +4033,17 @@ private:
      void gsRemoveScanSource(int srcIdx);       // drop a scan source from the edited system
      void gsDisableDefaultFolder(const std::string& alias);  // remove a default scan folder (alias) from the edited system
      void gsEnableDefaultFolder(const std::string& alias);   // restore a previously-removed default scan folder
@@ -40939,7 +40946,7 @@ index 88e7cae6699..7032bd2bfb0 100644
  
      // ======================= File Explorer (Settings > File Explorer) =======================
      // A controller-first file manager that reuses the folder-picker navigation (opendir/readdir,
-@@ -3106,8 +4060,32 @@ private:
+@@ -3106,8 +4067,32 @@ private:
      // Async copy/move/delete: the worker holds its OWN shared_ptr to this result block and touches
      // ONLY the block + value-captured paths (never `this`), so a teardown mid-op cannot use-after-free.
      // feTick polls done and reaps. One op at a time (mFeOp non-null = busy).
@@ -40973,7 +40980,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      void feOpen();                              // open the explorer at storage roots (from the Settings leaf)
      void buildFileBrowser(const std::string& path, Ps3Level& out);  // list dirs + files at path
      void feRefresh();                           // rebuild the current top level in place after an op
-@@ -3251,7 +4229,7 @@ private:
+@@ -3251,7 +4236,7 @@ private:
          std::string m3uPath;              // non-empty: derived from this .m3u (regenerated on scan);
                                            // empty: user-created (preserved across scans)
      };
@@ -40982,7 +40989,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      std::vector<std::string> mMusicFolders;
      std::vector<MusicTrack>  mMusicTracks;
      std::vector<MusicPlaylist> mMusicPlaylists;
-@@ -3303,13 +4281,28 @@ private:
+@@ -3303,13 +4288,28 @@ private:
          // altemulator string enables the altemulator badge when non-empty.
          bool favorite = false, completed = false, kidgame = false, broken = false;
          std::string controller, altemulator;
@@ -41012,7 +41019,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      void saveScrapeIndex();
      const ScrapeEntry* scrapeEntryFor(const std::string& romPath);
      const ScrapeEntry* scrapeIndexLookup(const std::string& romPath);   // the manifest entry alone (no cart art)
-@@ -3332,9 +4325,224 @@ private:
+@@ -3332,9 +4332,224 @@ private:
      // scrape store which can differ (e.g. a timezone-shifted release date). Loaded lazily per system
      // and merged with the scrape store's cover paths; absent gamelist.xml -> falls back to the store.
      std::unordered_map<std::string, ScrapeEntry> mEsdeGamelistMeta;  // full romPath -> gamelist metadata
@@ -41239,7 +41246,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      // Per-game title override (Rename / Edit Title). A user-typed name that overrides
      // the basename-minus-extension display name everywhere (columns / recents / search /
      // Info) AND becomes the scraper search query so a corrected title can match. Stored
-@@ -3392,38 +4600,123 @@ private:
+@@ -3392,38 +4607,123 @@ private:
      void openHelpPage();                    // Settings > User Guide: scrollable, themed help page
      void scrapeOneSystem(int sysIdx);      // Game Systems editor action
      // One ROM of work, fully snapshotted so the worker never touches mXmbSystems.
@@ -41391,7 +41398,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      // scrape worker state
      std::mutex mScrapeMutex;
      bool mScrapeRunning = false;           // worker alive
-@@ -3431,10 +4724,28 @@ private:
+@@ -3431,10 +4731,28 @@ private:
      bool mScrapeProgActive = false;        // modal shown
      bool mScrapeDoneFlag = false;          // worker finished -> show summary
      int  mScrapeDone = 0, mScrapeTotal = 0, mScrapeHits = 0, mScrapeFail = 0;
@@ -41421,7 +41428,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      // Where scraped covers/fanart + index.json live. Default is internal storage; the Boxart
      // Folder setting (persist.gammaos.scraper.dir) moves it to any browsable folder, typically the
      // SD card. names.json (title overrides) always stays in the default internal dir.
-@@ -3444,11 +4755,16 @@ private:
+@@ -3444,11 +4762,16 @@ private:
      bool mScrapeDirAvail = true;           // the configured folder is reachable (external storage mounted)
      int64_t mScrapeDirPollMs = 0;          // availability probe throttle (once a second, uptime)
      std::string mScrapeMoveSrc, mScrapeMoveDst;   // relocation in flight: old/new folder ("" = none)
@@ -41438,7 +41445,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      void scrapeMoveThreadFunc(std::vector<std::pair<std::string, ScrapeEntry>> entries,
                                std::string src, std::string dst);
      void gsOpenClearArtConfirm();          // Game Systems editor: Clear Boxart confirm (theme key 49)
-@@ -3457,8 +4773,11 @@ private:
+@@ -3457,8 +4780,11 @@ private:
      // cartridge icon, freed when leaving the Game category and on sleep/occlusion.
      // ar = width/height. pixel = a PICO-8 cart label: 128x128 pixel art uploaded NEAREST, drawn at an
      // integer multiple of its size (cartPixelSize) so every cart pixel stays square.
@@ -41451,7 +41458,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      bool mScrapeBoxartOn = false;        // per-frame cache of scraperBoxartEnabled()
      bool mNdsTileIcon = false;           // per-frame cache of persist.gammaos.nano.nds.tileicon (DS Icons On Tiles)
      // Data-loss guards: a loader sets its flag true when the on-disk file EXISTS but could not be
-@@ -3543,36 +4862,19 @@ private:
+@@ -3543,36 +4869,19 @@ private:
      // entry; open()/play() on first track play.
      NanoAudioPlayer mMusicPlayer;
  
@@ -41494,7 +41501,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      NanoAudioPlayer mAmbiancePlayer;
      std::atomic<bool> mAmbiancePlaying{false};
      void ndsAmbianceTick(bool wantOnHome);   // per-frame: start/loop/stop the carousel ambiance
-@@ -3669,6 +4971,7 @@ private:
+@@ -3669,6 +4978,7 @@ private:
      // machine driving a dedicated headless decoder (never mVideoTest) one video at a time across
      // frames. Gated hard on "no live decoder" - the SoC has ONE HW video decoder (see wpVideoTick).
      void videoThumbTick();                                     // render thread, GL current: advance the auto-thumb machine one step
@@ -41502,7 +41509,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      void videoThumbEnqueueMissing();                           // after a drain: queue every fresh video with no 'v' poster on disk
      void videoThumbAbandon();                                  // cancel + async-free the headless decoder + reset to IDLE (decoder contended)
      enum VidThumbState { VT_IDLE = 0, VT_OPENING, VT_WAIT_FRAME, VT_CLOSE };
-@@ -3908,6 +5211,8 @@ private:
+@@ -3908,6 +5218,8 @@ private:
      void drawAssCue(const VidCue& c, float W, float H, int prX, int prY,
                      float sx, float sy, bool scaledBorder, float et);   // positioned/coloured ASS cue
      std::vector<std::string> wrapTextToWidth(const std::string& s, float fs, float maxW);   // greedy word-wrap (keeps \n)
@@ -41511,7 +41518,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      // ASS header + per-event parse (static: pure logic, no member state; access the private nested
      // VidCue/VidSubTrk/AssStyle types). parseAssHeader runs at track build (render thread);
      // parseAssEvent runs on the lazy-cue worker thread from a value-copied style snapshot.
-@@ -3981,7 +5286,6 @@ private:
+@@ -3981,7 +5293,6 @@ private:
      std::vector<std::string> mVidSubOpts;
      int   mVidSubSel = 0;
      bool  mVidPanelTouch = false;           // panel opened by a screen tap -> enlarge icons
@@ -41519,7 +41526,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      // Debounced touch scrub: NanoAudioPlayer::seek() joins+restarts the decode thread
      // (heavy, blocking on the render thread), so a live drag that seeks every move
      // freezes the render heartbeat and trips the 8s watchdog. Instead the drag only
-@@ -4002,11 +5306,13 @@ private:
+@@ -4002,11 +5313,13 @@ private:
      void drawVideoPanel(float closeT);      // render the panel (closeT>=0 drives close anim)
      // Shared XMB-style media option dialog (video + photo option lists): a solid dark
      // rounded panel centred on screen with a title + touch-capable rows. One look/behaviour
@@ -41536,7 +41543,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      GLuint vidIcon(int n);                  // load+cache a videoplayer icon (NanoMenuPS3Icons.cpp)
      float  vidIconAR(int n);                // cached aspect ratio (w/h)
      std::map<int, GLuint> mVidIconCache;
-@@ -4053,6 +5359,7 @@ private:
+@@ -4053,6 +5366,7 @@ private:
      bool  mVidSceneClosing = false;
      int   mVidSceneSel = 0;
      int   mVidSceneSelPrev = 0;
@@ -41544,7 +41551,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      float mVidSceneAnimStart = -1.0f;       // open fade start
      float mVidSceneCloseStart = -1.0f;
      float mVidSceneFocusStart = -1.0f;      // selection-change ease start
-@@ -4111,6 +5418,7 @@ private:
+@@ -4111,6 +5425,7 @@ private:
      void mpNext();
      void mpPrev();
      void musicTick();                  // per-frame: auto-advance on EOS + fades
@@ -41552,7 +41559,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      bool mpIsOpening() const;          // a track/station is loading (for the open spinner)
      float mMpOpenStartT = 0.0f;        // when the current open began (spinner delay + spin)
      bool mMpOpening = false;           // an OpenPlay was issued and audio has not started/failed yet.
-@@ -4159,10 +5467,6 @@ private:
+@@ -4159,10 +5474,6 @@ private:
      bool   mMpSeekPending = false;
      double mMpSeekTarget = 0.0;        // desired position (seconds) while scrubbing
      float  mMpSeekInputT = 0.0f;       // mEffectTime of the last scrub press
@@ -41563,7 +41570,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      // Async audio-control worker: NanoAudio control ops (play/pause/stop/seek/open)
      // can block on the audio server / codec; running them on the render thread risks
      // a watchdog abort or a hang. The render thread enqueues a command (cheap) and a
-@@ -4441,6 +5745,7 @@ private:
+@@ -4441,6 +5752,7 @@ private:
      int  gsearchResultAtVisRow(int visRow) const;  // result index at a visual row, -1 for a header/oob
      void renderGlobalSearch();    // draw the overlay (returns nothing; caller gates on mGSearchActive)
      void gsearchTouch();          // DSi theme: tap a result row to select+activate, tap Back to cancel
@@ -41571,7 +41578,7 @@ index 88e7cae6699..7032bd2bfb0 100644
  
      // VIDEO (R4) - the HW decoder instance for the player. Lazily created in
      // openVideoPlayer, fully torn down in closeVideoPlayer/videoTick so an idle launcher
-@@ -4507,7 +5812,6 @@ private:
+@@ -4507,7 +5819,6 @@ private:
      int  mPhotoGridCursor = 0;
      int  mPhotoGridTop = 0;               // top visible row (scroll, kept in sync with the pixel scroll)
      float mPhotoGridScrollY = 0.0f;       // smooth pixel scroll (finger-driven; source of truth for the render)
@@ -41579,7 +41586,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      std::string mPhotoGridTitle;
      float mPhotoGridAnim = 0.0f;          // open fade-in
      float mPhotoGridFocusStart = -1.0f;   // focus grow tween start
-@@ -4747,6 +6051,7 @@ private:
+@@ -4747,6 +6058,7 @@ private:
      void   ccPollBottomAppExit();          // watch the launched bottom app; clear + return to CC on exit
      void   ccEndBottomApp(bool stopApp);   // tear down bottom-app state (force-stop optional), restore drop_input
      bool   ccDrainBottomTouch();           // drain the BOTTOM digitizer; true if a touch-DOWN occurred this poll
@@ -41587,7 +41594,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      bool   ccPollTopTapDown();             // drain the TOP digitizer (gt9xx-1); true if a touch-DOWN occurred
      // Controller-focus pin: point sys.gammaos.nano.focus.display at the panel that should own the gamepad.
      // The Control Center itself never takes focus (it is touch-only); the pin is the top panel whenever the
-@@ -4790,8 +6095,9 @@ private:
+@@ -4790,8 +6102,9 @@ private:
          int   w = -1, h = -1;         // panel size -> layout scale (resize forces a rebuild)
          uint8_t tile[8] = {0};        // per-tile ccActState() 0/1/2 (bg + icon colour + shape + perf label)
          int   wday = -1, mday = -1;   // clock date "MON 20"
@@ -41598,7 +41605,7 @@ index 88e7cae6699..7032bd2bfb0 100644
              for (int i = 0; i < 8; i++) if (tile[i] != o.tile[i]) return false;
              return true;
          }
-@@ -4804,7 +6110,8 @@ private:
+@@ -4804,7 +6117,8 @@ private:
      void   ccEnsureStaticCache();          // (re)bake the static layers when the signature changes
      void   ccFreeStaticCache();            // delete the FBO + texture (teardown / GPU failure)
      void  pspClockPollInput();
@@ -41608,7 +41615,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      void  pspClockPollTilt(bool active);       // accel -> smoothed mPspTilt* parallax (gyro peek)
      float pspClockTextFade() const;            // smoothed XMB-text alpha multiplier (5.4)
      float pspClockChromeFade() const;          // whole-canvas backstop opacity (5.5, window 0.58..0.72)
-@@ -4915,6 +6222,9 @@ private:
+@@ -4915,6 +6229,9 @@ private:
      // it red) and beveled into a normal map for the XMB glass relight. Lazily built + cached.
      GLuint mHeartIconTex = 0, mHeartNmapTex = 0;
      void   ensureHeartIcon();               // build mHeartIconTex + mHeartNmapTex once
@@ -41618,7 +41625,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      GLuint gpGlassNmap(bool round, float wpx, float hpx);    // cached bevel nmap for a gamepad-tester button shape
      // Resolve a system iconRef (builtin:/retroarch:/core:/file:) to a (colour
      // tex, glass bevel nmap) pair, cached by ref string. See NanoMenuPS3Icons.cpp.
-@@ -4935,11 +6245,14 @@ private:
+@@ -4935,11 +6252,14 @@ private:
          std::vector<std::string> activePaths;
          std::string activePath;
          bool valid;              // true if scan found at least one path
@@ -41633,7 +41640,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      void bgScanThreadFunc();                  // the thread entry point
  
      // Settings column. Pinned as the leftmost XMB column at sentinel index -2.
-@@ -4998,7 +6311,6 @@ private:
+@@ -4998,7 +6318,6 @@ private:
      bool   mPs3WizActive = false;
      int    mPs3WizExit = 0;               // on close: +1 completed/forward, -1 cancelled/back (for the setup step)
      bool   mSetupNetWizSeen = false;      // setup-wizard tracking of the network step's wizard
@@ -41641,7 +41648,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      int    mPs3WizId = 0;                 // current screen (WizScreen enum, file-local)
      std::vector<int> mPs3WizStack;        // back stack of screen ids
      int    mPs3WizSel = 0;                // chooser/list selection
-@@ -5008,6 +6320,8 @@ private:
+@@ -5008,6 +6327,8 @@ private:
      int    mPs3WizSlideDir = 1;           // +1 forward (enter from right), -1 back
      float  mPs3WizSlideStart = 0.0f;      // mEffectTime at the start of the slide
      float  mPs3WizScreenStart = 0.0f;     // mEffectTime when the current screen opened
@@ -41650,7 +41657,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      int    mPs3WizTextField = 0;          // which value the open OSK is editing (WizField)
      std::string mPs3WizFieldError;        // inline validation message under the current text field (red)
      // Collected values (mirror web wizState.values):
-@@ -5029,8 +6343,7 @@ private:
+@@ -5029,8 +6350,7 @@ private:
                                          // a new OSK from inside the old OSK's callback)
      // Wizard lifecycle + render (NanoMenuPS3Menu.cpp).
      void startNetWizard();
@@ -41660,7 +41667,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      void openInternetBrowser();
      void openInternetSearch();
      void openGoToUrl();                  // OSK prefilled https:// -> launch the typed URL
-@@ -5053,7 +6366,6 @@ private:
+@@ -5053,7 +6373,6 @@ private:
      void renderNdsNetWizardBody(float rx, float ry, float rw, float rh);
      void ndsWizTouch();                   // DSi wizard bottom-panel touch: tap rows / Yes-No / Back-OK-Search bar
      void renderMinimaNetWizardBody(float rx, float ry, float rw, float rh);   // Minima-styled Wi-Fi/BT wizard
@@ -41668,7 +41675,7 @@ index 88e7cae6699..7032bd2bfb0 100644
  
      // Bluetooth sub-screen state
      std::vector<BtDevEntry> mBtEntries;
-@@ -5086,6 +6398,7 @@ private:
+@@ -5086,6 +6405,7 @@ private:
      std::string mBtWizInPasskey;              // inbound passkey to display for confirmation
      std::atomic<bool> mBtWizRadioOn{true};    // cached real radio state (dumpsys enabled:)
      std::atomic<bool> mBtWizToggling{false};  // a radio enable/disable is settling
@@ -41676,7 +41683,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      float mBtWizManageRefreshT = -999.0f;     // last live-refresh time while sitting on Manage
      void btWizToggleRadioAsync(bool on);      // enable/disable the radio + settle + refresh
  
-@@ -5168,6 +6481,7 @@ private:
+@@ -5168,6 +6488,7 @@ private:
      int   mTouchMinX = 0, mTouchMaxX = 0;   // digitizer X range (max<=min = unread)
      int   mTouchMinY = 0, mTouchMaxY = 0;   // digitizer Y range
      int   mTouchRawX = -1, mTouchRawY = -1; // last raw ABS_MT position (slot 0)
@@ -41684,7 +41691,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      bool  mTouchDown = false, mTouchWasDown = false;
      // Mouse/keyboard support for the nano UI. The cursor is accumulated from EV_REL in
      // logical-pixel space and drawn on top each frame; a left click is routed through the
-@@ -5176,35 +6490,89 @@ private:
+@@ -5176,35 +6497,89 @@ private:
      bool    mCursorVisible = false;             // shown while recently moved/clicked
      int64_t mLastPointerMs = 0;                 // last pointer activity (auto-hide timer)
      bool    mTouchFromPointer = false;          // current touch frame is a mouse click, not a finger
@@ -41790,7 +41797,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      std::vector<SearchResult> mSearchResults;
      int mSearchSelectedIndex;
      bool mSearchActive;        // Search results being displayed
-@@ -5229,7 +6597,11 @@ private:
+@@ -5229,7 +6604,11 @@ private:
      // font off EROFS every frame (a sustained decompress storm -> kernel OOM).
      // render() clears this at the top of each frame.
      bool mGlyphAtlasReset = false;
@@ -41802,7 +41809,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      // Currently-set atlas MIN_FILTER (texture-object state). setGlyphAtlasAA()
      // flips this to GL_LINEAR_MIPMAP_NEAREST only around the home-XMB menu
      // content and back to GL_LINEAR everywhere else, skipping redundant GL sets.
-@@ -5400,6 +6772,33 @@ private:
+@@ -5400,6 +6779,33 @@ private:
                                    // globe on black until ready so the one-time texture
                                    // load spike isn't charged against the 360ms fade
      int mTzSelOnOpen = 0;         // mTzSelected when the globe opened (restore on cancel)
@@ -41836,7 +41843,7 @@ index 88e7cae6699..7032bd2bfb0 100644
      GLuint mPs3TzHeaderTex = 0;   // cached xmb_icon_022 colour texture (header glyph)
      // System Language picker (Settings -> System Settings -> System Language).
      bool mPs3LangActive = false;  // gates the XMB fullscreen language picker
-@@ -5425,6 +6824,164 @@ private:
+@@ -5425,6 +6831,164 @@ private:
      std::thread mSetupLogThread;
      std::mutex mSetupLogMutex;
      bool mSetupLogExitRequested;
@@ -53104,7 +53111,7 @@ index 3f568ae08a5..376253abcc6 100644
      // Set the trigger LAST (after the theme/package/autoinstall props above are set): an init rule
      // (on property:sys.gammaos.ota.prestage=1) starts gammaos-ota while nano is still alive. The
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp
-index afbd4bb49c5..d0672683025 100644
+index afbd4bb49c5..e55dec108a7 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp
 @@ -39,11 +39,27 @@
@@ -53328,7 +53335,7 @@ index afbd4bb49c5..d0672683025 100644
      // real foreground apps that MUST be recognized here (otherwise the launch
      // handoff never sees them come to the front and the overlay only clears via
      // its 12s backstop, leaving the app hidden behind the XMB). quickKillApps
-@@ -317,38 +383,72 @@ std::string NanoMenu::overlayResolveForegroundPkg() {
+@@ -317,36 +383,70 @@ std::string NanoMenu::overlayResolveForegroundPkg() {
  }
  
  void NanoMenu::overlayPauseApp(bool pause) {
@@ -53391,9 +53398,9 @@ index afbd4bb49c5..d0672683025 100644
 +        if (!mRaiseSuspended) return;
 +        nanoappctl::Client::get().resume(overlaySuspendTarget());
 +        overlayForgetSuspend();
-     }
- }
- 
++    }
++}
++
 +// What this raise suspended (empty when nothing).
 +nanosuspend::Target NanoMenu::overlaySuspendTarget() const {
 +    nanosuspend::Target t;
@@ -53408,7 +53415,7 @@ index afbd4bb49c5..d0672683025 100644
 +    if (mRaiseFocus.kind == nanofocus::FocusKind::NativeGame) {
 +        unlink(kOverlayFrozenMarker);
 +        if (mHb) mHb->nativeFrozenPid.store(0);
-+    }
+     }
 +    mRaiseSuspended = false;
 +}
 +
@@ -53422,11 +53429,9 @@ index afbd4bb49c5..d0672683025 100644
 +    ALOGI("overlay: resumed %s before acting on it%s", t.native() ? "drastic-nano" : t.pkg.c_str(),
 +          ok ? "" : " (no reply in time)");
 +    return ok;
-+}
-+
+ }
+ 
  void NanoMenu::pspClockFreezeApp(bool freeze) {
-     // Freeze App Under Clock (persist.gammaos.nano.pspclock.freezeapp). Pause the game via its OWN
-     // Android lifecycle - NOT SIGSTOP/cgroup freeze, which left apps like RetroArch deadlocked on
 @@ -359,20 +459,246 @@ void NanoMenu::pspClockFreezeApp(bool freeze) {
      // is unaffected and the launcher is never brought up. Shelled out on a detached thread so the
      // render thread never stalls on am. Only meaningful when a real foreground app is under the summon.
@@ -53849,9 +53854,9 @@ index afbd4bb49c5..d0672683025 100644
              if (fd < 0) continue;
              while (read(fd, &ev, sizeof(ev)) == (ssize_t)sizeof(ev)) { /* discard */ }
 +            nanoabxy::forget(fd);
-+        }
+         }
 +        touchResync(-1, true);
-+    }
+     }
 +    // Raised by Anbernic + Start: the button can still be down, for a following chord.
 +    mAnbernicHeld = anbernicPhysicallyDown(&mAnbernicFd);
 +
@@ -53908,8 +53913,8 @@ index afbd4bb49c5..d0672683025 100644
 +        if (loadHiddenGames()) {
 +            refreshListsAfterHide();
 +            if (mHiddenGames.size() <= before) forceRescanAllSystems();
-         }
-     }
++        }
++    }
 +}
 +
 +// The XMB side of a raise: the lists the home may have changed since the last one, the GPU working
@@ -54103,8 +54108,89 @@ index afbd4bb49c5..d0672683025 100644
  }
  
  // App launch hand-off: free the kernel's reclaimable dentry/inode caches. The ROM
-@@ -784,6 +1241,38 @@ void NanoMenu::overlayPageOutSelf() {
+@@ -782,8 +1239,105 @@ void NanoMenu::overlayPageOutSelf() {
+     ALOGI("overlay: paged out %zu MB of own anonymous memory", total >> 20);
+ }
  
++// An app's keyboard request is answered with a cancel and the keyboard closed: the layer went down
++// (a power-hold, a kill), or Back was held and Nano is the launcher now.
++void NanoMenu::overlayCancelAppOsk() {
++    if (!mOskOverApp) return;
++    const std::string id = mOskAppReqId;
++    const std::string dir = mOskAppDir;
++    if (mOsk.im) { mOsk.im->reset(); mOsk.candidates.clear(); }
++    mOsk.miniOpen = false;
++    mOskActive = false; mOsk.closing = false; mOsk.anim = 0.0f;
++    mOskPasswordMode = false; mOskPlaintext = false;
++    mOskPasswordPrompt.clear(); mOskPasswordCallback = nullptr;
++    mOskQuery.clear(); mOsk.caret = 0;
++    mOskOverApp = false;
++    mOskAppReqId.clear();
++    property_set("sys.gammaos.nano.osk_gen", "");
++    if (!dir.empty()) unlink((dir + "/nano_osk_live.txt").c_str());
++    property_set("sys.gammaos.nano.osk_done", ("cancel:" + id).c_str());
++}
++
++// Back held 3 s (PhoneWindowManager's sys.gammaos.nano.go_home request): Nano's menu comes to the
++// front with nothing open on it. Every pop-up, keyboard (an app's too: it is answered with a cancel),
++// dialog, option menu, chooser, Wi-Fi/Bluetooth screen, the button map, the Quick Menu and the
++// Applications view close; what this raise froze is thawed; the layer stays up as the launcher.
++// Runs once per request, never per frame.
++void NanoMenu::overlayGoToLauncher() {
++    ALOGI("overlay: go home (%s): closing everything and staying as the launcher", mGoHomeSeq.c_str());
++    promptOnOverlayHidden();   // a pop-up on the layer is a deny, sent first
++    overlayCancelAppOsk();
++    mCloseConfirm.cancel(nanoconfirm::Cancel::OverlayDismissed);
++    bmapClose(false);
++    if (mOskActive) {
++        mOskPasswordCallback = nullptr;
++        closeOsk();
++        mAppGridOskOpen = false;
++    }
++    if (mPs3OptActive) closeXmbOpt();
++    if (mPs3DlgActive) closePs3Dialog(false);
++    if (mGSearchActive) gsearchClose();
++    if (mMpPlChooserActive) mpPlChooserCancel();
++    if (mPvPlChooserActive) pvPlChooserCancel();
++    if (mVidPlChooserActive) vidPlChooserCancel();
++    if (mMenuState == MENU_WIFI) closeWifiScreen();
++    else if (mMenuState == MENU_BT) closeBtScreen();
++    esdeOverlayCloseAll();
++    mAppsSummoned = false;
++    mPspClockRaisedOverlay = false;
++    // As the launcher (no app behind it, the app thawed): the Quick Menu and the Applications view
++    // then close by going back to the menu they were opened from, not by resuming an app.
++    overlayStayAsLauncher("Back held");
++    if (quickMenuOpen()) toggleQuickMenu();
++    if (applicationsViewOpen()) closeApplicationsView();
++    // The Back that is still held (and any other key or direction) acts on nothing.
++    mAnbernicArmed = mAnbernicHeld = false;
++    pairHeldReset();
++    mPromptSwallowUp.clear();
++    mBackHeld = false;
++    mKeyReplay.clear();
++    navRelease(NavDir::None);
++    mOverlayLaunchPending = false;     // a launch from the menu is over: Back held ends it
++    mOverlayLaunchTarget.clear();
++    property_set("sys.gammaos.nano.drop_input", "1");   // Nano owns the input
++    mDisplayDirty = true;
++}
++
++// The go_home request seen: with the layer up, close everything and answer; without it, the raise
++// PhoneWindowManager asked for (show_overlay) comes first and this answers once it is up. A request
++// the layer cannot honour within 5 s is dropped (no surface); PhoneWindowManager's fallback acts on
++// the missing answer.
++void NanoMenu::overlayGoHomeStep() {
++    if (mOverlayShown) {
++        overlayGoToLauncher();
++        property_set("sys.gammaos.nano.home_ack", mGoHomeSeq.c_str());
++        mGoHomePending = false;
++    } else if (uptimeMillis() - mGoHomeStartMs > 5000) {
++        ALOGW("overlay: go home %s: the layer did not come up, dropped", mGoHomeSeq.c_str());
++        mGoHomePending = false;
++    }
++}
++
  void NanoMenu::overlayHide() {
      if (!mOverlayShown) return;
 +    publishScreenHold(false);   // hidden, it holds the screen for nothing (idleSleepTick sets it again)
@@ -54114,21 +54200,7 @@ index afbd4bb49c5..d0672683025 100644
 +    esdeGamelistFlush(true);
 +    // Hidden from outside (a power-hold, a kill) while an app's keyboard was up: answer it now, or
 +    // the bridge would wait for a fade that never renders and take no more requests.
-+    if (mOskOverApp) {
-+        const std::string id = mOskAppReqId;
-+        const std::string dir = mOskAppDir;
-+        if (mOsk.im) { mOsk.im->reset(); mOsk.candidates.clear(); }
-+        mOsk.miniOpen = false;
-+        mOskActive = false; mOsk.closing = false; mOsk.anim = 0.0f;
-+        mOskPasswordMode = false; mOskPlaintext = false;
-+        mOskPasswordPrompt.clear(); mOskPasswordCallback = nullptr;
-+        mOskQuery.clear(); mOsk.caret = 0;
-+        mOskOverApp = false;
-+        mOskAppReqId.clear();
-+        property_set("sys.gammaos.nano.osk_gen", "");
-+        if (!dir.empty()) unlink((dir + "/nano_osk_live.txt").c_str());
-+        property_set("sys.gammaos.nano.osk_done", ("cancel:" + id).c_str());
-+    }
++    overlayCancelAppOsk();
 +    esdeBgVideoStop();   // no theme or game video (or its sound) over the app
 +    mAnbernicArmed = mAnbernicHeld = false;
 +    mAppsSummoned = false;
@@ -54142,7 +54214,7 @@ index afbd4bb49c5..d0672683025 100644
  
      // Drop any input up to NOW before restoring the app's input - notably the BACK
      // press that dismissed the overlay. The overlay reads BACK via evdev and clears
-@@ -802,6 +1291,15 @@ void NanoMenu::overlayHide() {
+@@ -802,6 +1356,15 @@ void NanoMenu::overlayHide() {
      property_set("sys.gammaos.nano.drop_input", "0");
      // Release FIXED_PERFORMANCE so a launched app gets normal vendor DVFS.
      property_set("sys.gammaos.nano.fixedperf", "0");
@@ -54158,7 +54230,7 @@ index afbd4bb49c5..d0672683025 100644
      mOverlayPausedPkg.clear();
  
      // Drop back to normal scheduling so the resident-hidden overlay does not hold
-@@ -810,11 +1308,13 @@ void NanoMenu::overlayHide() {
+@@ -810,11 +1373,13 @@ void NanoMenu::overlayHide() {
          struct sched_param sp = {};
          sp.sched_priority = 0;
          sched_setscheduler(0, SCHED_OTHER, &sp);
@@ -54172,7 +54244,7 @@ index afbd4bb49c5..d0672683025 100644
          // Also hide the secondary (bottom) surface, atomically with the primary, so the DSi
          // in-game overlay's opaque RGBX bottom panel never covers the resumed game's bottom
          // screen. The render-loop toggle also hides it (show_overlay=0), this is the belt.
-@@ -869,6 +1369,18 @@ void NanoMenu::overlayResume() {
+@@ -869,6 +1434,18 @@ void NanoMenu::overlayResume() {
          ALOGI("overlay: resume ignored (launcher mode, nothing to return to)");
          return;
      }
@@ -54191,7 +54263,7 @@ index afbd4bb49c5..d0672683025 100644
      // Back / power at the XMB top level: dismiss the overlay and let the running
      // app take input again.
      property_set("sys.gammaos.nano.show_overlay", "0");
-@@ -913,6 +1425,8 @@ void NanoMenu::overlayApplyPresentMode() {
+@@ -913,6 +1490,8 @@ void NanoMenu::overlayApplyPresentMode() {
      }
      if (mDisplay != EGL_NO_DISPLAY)
          eglSwapInterval(mDisplay, mOverlayWallpaper ? 1 : 0);
@@ -54200,7 +54272,7 @@ index afbd4bb49c5..d0672683025 100644
  
      // Universal perf hint: request IPower FIXED_PERFORMANCE while the overlay
      // is up, in BOTH modes (init turns the prop into `cmd power
-@@ -925,7 +1439,9 @@ void NanoMenu::overlayApplyPresentMode() {
+@@ -925,7 +1504,9 @@ void NanoMenu::overlayApplyPresentMode() {
          property_set("sys.gammaos.nano.fixedperf", "1");
  }
  
@@ -54211,7 +54283,7 @@ index afbd4bb49c5..d0672683025 100644
      // Quit the running app. The app is being killed so we must NOT thaw-then-resume
      // it: clear the paused state + marker first so overlayHide's thaw is a no-op.
      std::string pkg = mOverlayPausedPkg;
-@@ -937,7 +1453,7 @@ void NanoMenu::overlayQuitToHome() {
+@@ -937,7 +1518,7 @@ void NanoMenu::overlayQuitToHome() {
      // Per-app "Keep Running in Background": leave the app alive when exiting to the menu so it can
      // resume warm. We still return to the launcher (raise the overlay wallpaper / hide to the DRM
      // home), we just skip the ESC/force-stop below. Explicit Kill All / Kill Background still stop it.
@@ -54220,7 +54292,7 @@ index afbd4bb49c5..d0672683025 100644
  
      if (property_get_bool("persist.gammaos.nano.overlay_home", false)) {
          // Overlay-home: quit == return to the overlay launcher. Keep the overlay
-@@ -953,6 +1469,7 @@ void NanoMenu::overlayQuitToHome() {
+@@ -953,6 +1534,7 @@ void NanoMenu::overlayQuitToHome() {
          // the wave juddered (~34fps presented at a 59fps render loop).
          overlayApplyPresentMode();
          property_set("sys.gammaos.nano.app_launched", "0");
@@ -54228,7 +54300,7 @@ index afbd4bb49c5..d0672683025 100644
          if (keepAlive) {
              ALOGI("overlay: quit %s -> overlay launcher (kept alive in background)", pkg.c_str());
          } else if (!pkg.empty()) {
-@@ -1016,16 +1533,147 @@ void NanoMenu::overlayQuitToHome() {
+@@ -1016,16 +1598,147 @@ void NanoMenu::overlayQuitToHome() {
      overlayHide();
  }
  
@@ -54383,7 +54455,7 @@ index afbd4bb49c5..d0672683025 100644
  }
  
  // True while the package runs a foreground service: an FTP or SMB server (MiXplorer), a
-@@ -1117,106 +1765,19 @@ void NanoMenu::overlayKillAll() {
+@@ -1117,106 +1830,19 @@ void NanoMenu::overlayKillAll() {
      property_set("persist.gammaos.nano.qr_core", "");
      mOverlayPausedPkg.clear();
      unlink(kOverlayFrozenMarker);
@@ -54497,7 +54569,7 @@ index afbd4bb49c5..d0672683025 100644
          (old.find("retroarch") != std::string::npos ||
           old.find("drastic") != std::string::npos);
      if (oldIsGame) {
-@@ -1276,13 +1837,31 @@ void NanoMenu::overlayCloseRunningApp(const std::string& old) {
+@@ -1276,13 +1902,31 @@ void NanoMenu::overlayCloseRunningApp(const std::string& old) {
      }
  }
  
@@ -54530,7 +54602,7 @@ index afbd4bb49c5..d0672683025 100644
      std::string old = mOverlayPausedPkg;
      mOverlayPausedPkg.clear();
      unlink(kOverlayFrozenMarker);
-@@ -1291,13 +1870,18 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
+@@ -1291,13 +1935,18 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
      // new app once it resumes (so the user never sees the dying app or a black
      // frame). Armed synchronously before the worker thread starts.
      mOverlayLaunchPending = true;
@@ -54550,7 +54622,7 @@ index afbd4bb49c5..d0672683025 100644
          // Guard the whole exit+launch transition: RootWindowContainer skips ALL of
          // its startHome handling while killing=1, so force-stopping the old app
          // cannot make it falsely detect the (not-yet-registered) new app as
-@@ -1305,7 +1889,20 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
+@@ -1305,7 +1954,20 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
          // uses. Cleared only once the new app is actually the resumed activity.
          property_set("sys.gammaos.nano.killing", "1");
  
@@ -54572,7 +54644,7 @@ index afbd4bb49c5..d0672683025 100644
          // Track for the framework: RootWindowContainer raises the overlay launcher
          // when this app exits, and PhoneWindowManager's back-long-press exit fires
          // (both gated on app_launched=1).
-@@ -1352,15 +1949,8 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
+@@ -1352,15 +2014,8 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
              if (sp != std::string::npos && finalCmd.find("--display") == std::string::npos
                      && !dualstackHas(pkg) && !primaryScreenHas(pkg) && primaryPort > 0)
                  finalCmd.insert(sp + 8, " --display " + std::to_string(td));
@@ -54590,7 +54662,7 @@ index afbd4bb49c5..d0672683025 100644
              system(finalCmd.c_str());
          }
          ALOGI("overlay: launched %s", pkg.c_str());
-@@ -1378,6 +1968,8 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
+@@ -1378,6 +2033,8 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
  
  bool NanoMenu::overlayLaunchPackage(const std::string& pkg) {
      if (pkg.empty()) return false;
@@ -54599,7 +54671,7 @@ index afbd4bb49c5..d0672683025 100644
      // Selecting the app that is ALREADY running = just resume it (one app per
      // package, unlike emulators). Games never take this path (see overlayLaunchGame).
      if (pkg == mOverlayPausedPkg) {
-@@ -1389,6 +1981,11 @@ bool NanoMenu::overlayLaunchPackage(const std::string& pkg) {
+@@ -1389,6 +2046,11 @@ bool NanoMenu::overlayLaunchPackage(const std::string& pkg) {
          // existing task to the front WARM. Clear mOverlayPausedPkg first so overlayLaunchCommand does
          // NOT force-stop the very process we kept alive (which would cold-restart it).
          mOverlayPausedPkg.clear();
@@ -54611,7 +54683,7 @@ index afbd4bb49c5..d0672683025 100644
      }
      // Plain app (Applications submenu): start its LAUNCHER activity. Resolve the
      // component and start it with `am start` rather than `monkey` - monkey cannot take
-@@ -1407,11 +2004,11 @@ bool NanoMenu::overlayLaunchPackage(const std::string& pkg) {
+@@ -1407,11 +2069,11 @@ bool NanoMenu::overlayLaunchPackage(const std::string& pkg) {
  // In-game (overlay) URL launch: start the chosen browser directly ON the URL with an
  // explicit ACTION_VIEW intent, instead of the plain LAUNCHER start overlayLaunchPackage
  // does (which would drop the URL and open the browser on its home page). Works for any
@@ -54625,7 +54697,7 @@ index afbd4bb49c5..d0672683025 100644
      std::string cmd = "am start -a android.intent.action.VIEW -d " + overlayShq(url);
      if (!comp.empty()) cmd += " -n " + overlayShq(comp);
      else               cmd += " " + overlayShq(pkg);
-@@ -1420,14 +2017,16 @@ bool NanoMenu::overlayLaunchUrl(const std::string& pkg, const std::string& comp,
+@@ -1420,14 +2082,16 @@ bool NanoMenu::overlayLaunchUrl(const std::string& pkg, const std::string& comp,
      return true;
  }
  
@@ -54643,7 +54715,7 @@ index afbd4bb49c5..d0672683025 100644
  //   we   raise the overlay (drop_input=1) in OSK-only mode, prefilled
  //   commit -> write <filesDir>/nano_osk_out.txt, setprop osk_done ok:<id>, dismiss
  //   cancel -> setprop osk_done cancel:<id>, dismiss
-@@ -1455,8 +2054,50 @@ void NanoMenu::oskPublishLive() {
+@@ -1455,8 +2119,50 @@ void NanoMenu::oskPublishLive() {
      property_set("sys.gammaos.nano.osk_gen", v);
  }
  
@@ -54694,7 +54766,7 @@ index afbd4bb49c5..d0672683025 100644
          // A commit clears mOskOverApp inside its callback below; reaching here with
          // it still set once the OSK has fully closed means the user backed out.
          if (!mOskActive && !mOsk.closing) {
-@@ -1466,6 +2107,7 @@ void NanoMenu::overlayOskPoll() {
+@@ -1466,6 +2172,7 @@ void NanoMenu::overlayOskPoll() {
              mOskAppReqId.clear();
              property_set("sys.gammaos.nano.osk_gen", "");
              if (!dir.empty()) unlink((dir + "/nano_osk_live.txt").c_str());
@@ -54702,7 +54774,7 @@ index afbd4bb49c5..d0672683025 100644
              property_set("sys.gammaos.nano.osk_done", ("cancel:" + id).c_str());
              property_set("sys.gammaos.nano.show_overlay", "0");
              overlayHide();
-@@ -1475,16 +2117,44 @@ void NanoMenu::overlayOskPoll() {
+@@ -1475,16 +2182,44 @@ void NanoMenu::overlayOskPoll() {
          }
          return;   // one OSK session at a time
      }
@@ -54751,7 +54823,7 @@ index afbd4bb49c5..d0672683025 100644
      mOskAppDir = dir;
      mOskAppReqId = req;
  
-@@ -1496,9 +2166,12 @@ void NanoMenu::overlayOskPoll() {
+@@ -1496,9 +2231,12 @@ void NanoMenu::overlayOskPoll() {
              char buf[8192]; size_t n;
              while ((n = fread(buf, 1, sizeof buf, f)) > 0) pre.append(buf, n);
              fclose(f);
@@ -54764,7 +54836,7 @@ index afbd4bb49c5..d0672683025 100644
  
      mOskOverApp = true;
      if (!mOverlayShown) {
-@@ -1507,10 +2180,12 @@ void NanoMenu::overlayOskPoll() {
+@@ -1507,10 +2245,12 @@ void NanoMenu::overlayOskPoll() {
      }
      std::string id = mOskAppReqId;
      std::string outDir = mOskAppDir;
@@ -54778,15 +54850,45 @@ index afbd4bb49c5..d0672683025 100644
          mOskOverApp = false;
          mOskAppReqId.clear();
          property_set("sys.gammaos.nano.osk_gen", "");
-@@ -1530,6 +2205,7 @@ void NanoMenu::overlayOskPoll() {
+@@ -1530,7 +2270,37 @@ void NanoMenu::overlayOskPoll() {
  }
  
  void NanoMenu::overlayPoll() {
 +    promptPoll();   // Nano mode's pop-ups, parked or not (NanoMenuPrompt.cpp)
      overlayOskPoll();
++    // Thimsy: Back held 3 s asks for Nano's menu on top with nothing open on it (go_home, a number
++    // PhoneWindowManager raises; home_ack answers it). Read by serial: a pointer read per tick, no
++    // lookup. The first sight only records the serial, so a request left over from before this
++    // process started closes nothing.
++    {
++        static const prop_info* sGhPi = nullptr;
++        static uint32_t sGhSer = 0;
++        static bool sGhLooked = false;
++        const bool firstLook = !sGhLooked;
++        sGhLooked = true;
++        if (!sGhPi) sGhPi = __system_property_find("sys.gammaos.nano.go_home");
++        if (sGhPi) {
++            const uint32_t ser = __system_property_serial(sGhPi);
++            if (ser != sGhSer) {
++                sGhSer = ser;
++                char gh[PROPERTY_VALUE_MAX] = {};
++                property_get("sys.gammaos.nano.go_home", gh, "");
++                if (!firstLook && gh[0]) {
++                    mGoHomeSeq = gh;
++                    mGoHomePending = true;
++                    mGoHomeStartMs = uptimeMillis();
++                    // A launch the menu was waiting on is over: Nano stays up.
++                    mOverlayLaunchPending = false;
++                    mOverlayLaunchTarget.clear();
++                }
++            }
++        }
++    }
++    if (mGoHomePending) overlayGoHomeStep();
      // Deferred dismiss after launching another app from the overlay: hold the
      // overlay layer up (it occludes the dying old app / black) until the new app
-@@ -1600,9 +2276,12 @@ void NanoMenu::overlayPoll() {
+     // is the resumed activity, or a safety timeout. Throttle the ActivityManager
+@@ -1600,9 +2370,12 @@ void NanoMenu::overlayPoll() {
          char kb[PROPERTY_VALUE_MAX] = {};
          property_get("sys.gammaos.nano.killing", kb, "0");
          if (kb[0] == '1' && kb[1] == '\0') {
@@ -54800,7 +54902,7 @@ index afbd4bb49c5..d0672683025 100644
      }
  
      char v[PROPERTY_VALUE_MAX] = {};
-@@ -1610,6 +2289,52 @@ void NanoMenu::overlayPoll() {
+@@ -1610,6 +2383,52 @@ void NanoMenu::overlayPoll() {
      bool want = (v[0] == '1' && v[1] == '\0');
      if (want && !mOverlayShown) {
          overlayShow();   // snaps to the Quick Menu by default in scrim-over-app mode
@@ -54853,7 +54955,7 @@ index afbd4bb49c5..d0672683025 100644
      } else if (!want && mOverlayShown) {
          // Do NOT lower the overlay while a standalone clock summon is still retracting:
          // let drawPspClock's teardown clear show_overlay once the clock reaches reveal 0,
-@@ -1627,6 +2352,13 @@ void NanoMenu::overlayPoll() {
+@@ -1627,6 +2446,13 @@ void NanoMenu::overlayPoll() {
  }
  
  void NanoMenu::overlayLaunchGame() {
@@ -54867,7 +54969,7 @@ index afbd4bb49c5..d0672683025 100644
      // Launch the currently selected XMB game/ROM from the overlay by building the
      // SAME activity intent the home-mode launchXmbGame() hands the framework, but
      // starting it directly with `am start` (no DRM-exit handshake, which must never
-@@ -1634,7 +2366,7 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1634,7 +2460,7 @@ void NanoMenu::overlayLaunchGame() {
      // RetroArch gets the libretro extras (direct FUSE ROM path, no DE-cache shuffle
      // since the system is fully up). overlayLaunchCommand() handles the clean exit
      // of any running game first.
@@ -54876,7 +54978,7 @@ index afbd4bb49c5..d0672683025 100644
      bool standalone;
      bool fromRecent = false;
      if (mXmbSystemIndex == -1) {                  // Recently Played
-@@ -1643,16 +2375,31 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1643,16 +2469,31 @@ void NanoMenu::overlayLaunchGame() {
          romPath = re.romPath; romDir = re.romDir; coreSo = re.coreSo;
          launchPkg = re.launchPkg; launchIntent = re.launchIntent; standalone = re.standalone;
          romName = re.displayName; fromRecent = true;
@@ -54909,7 +55011,7 @@ index afbd4bb49c5..d0672683025 100644
      // Same check as the home launcher: a game whose file is gone (deleted, or its card is not
      // mounted) must say so instead of replacing the running app with an emulator that then dies.
      if (!romLaunchExists(romPath)) {
-@@ -1671,6 +2418,17 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1671,6 +2512,17 @@ void NanoMenu::overlayLaunchGame() {
          showEmuMissingMsg(romName, false); return;
      }
  
@@ -54927,7 +55029,7 @@ index afbd4bb49c5..d0672683025 100644
      // GammaOS: drastic-nano intercept for the resident overlay launcher. The
      // home XMB reroutes a DS ROM to the drastic-nano binary when
      // persist.gammaos.nano.drastic_nano=1; do the same here so launching a DS
-@@ -1683,7 +2441,7 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1683,7 +2535,7 @@ void NanoMenu::overlayLaunchGame() {
      property_get("persist.gammaos.nano.drastic_nano", dnGate, "0");
      char dnBackend[PROPERTY_VALUE_MAX] = {};
      property_get("persist.gammaos.drastic_nano.backend", dnBackend, "auto");
@@ -54936,7 +55038,7 @@ index afbd4bb49c5..d0672683025 100644
          setDrasticNanoRomPath(romPath);
          // Keep Quick Resume's boot preview in sync with the game launched here. The
          // preview shows qr_game_name and, when storage is slow to mount, falls back
-@@ -1709,7 +2467,9 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1709,7 +2561,9 @@ void NanoMenu::overlayLaunchGame() {
              property_set("sys.gammaos.nano.cache_ready", "0");
              property_set("sys.gammaos.nano.cache_op", "populate_drastic");
          }
@@ -54947,7 +55049,7 @@ index afbd4bb49c5..d0672683025 100644
              // SurfaceFlinger mode: launch the DrasticSf host activity through the
              // SAME overlay launch path as any other app (overlayLaunchCommand).
              // That is what dismisses the XMB onto the new app (overlayPoll), sets
-@@ -1722,36 +2482,26 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1722,36 +2576,26 @@ void NanoMenu::overlayLaunchGame() {
              overlayLaunchCommand("com.gammaos.drasticsf",
                  "am start -W -n com.gammaos.drasticsf/.DrasticSfActivity "
                  "-a android.intent.action.MAIN -c android.intent.category.LAUNCHER "
@@ -54994,7 +55096,7 @@ index afbd4bb49c5..d0672683025 100644
          // The app the overlay is sitting over (a RetroArch game, say) must be gone
          // before drastic-nano takes DRM master: left running it keeps rendering and
          // holding the GPU and CPU under the DS session, and SurfaceFlinger keeps
-@@ -1760,13 +2510,15 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1760,13 +2604,15 @@ void NanoMenu::overlayLaunchGame() {
          // hung one), run off the render thread so the overlay keeps drawing the
          // fade hold; the hand-off fires from that thread once the app is gone.
          {
@@ -55011,7 +55113,7 @@ index afbd4bb49c5..d0672683025 100644
              }
              mOverlayPausedPkg.clear();
              unlink(kOverlayFrozenMarker);
-@@ -1784,6 +2536,9 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1784,6 +2630,9 @@ void NanoMenu::overlayLaunchGame() {
                  ALOGW("drastic nano: overlay launch -> drastic-nano (DRM), %s closed",
                        old.empty() ? "no app" : old.c_str());
                  property_set("sys.gammaos.drastic_nano.start", "1");
@@ -55021,7 +55123,7 @@ index afbd4bb49c5..d0672683025 100644
                  _exit(0);
              }).detach();
          }
-@@ -1800,18 +2555,23 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1800,18 +2649,23 @@ void NanoMenu::overlayLaunchGame() {
      std::string pkg, cmd;
      if (standalone) {
          pkg = launchPkg;
@@ -55053,7 +55155,7 @@ index afbd4bb49c5..d0672683025 100644
          if (rom.find("/data/media/0/") == 0) rom = "/sdcard/" + rom.substr(14);
          else if (rom.find("/mnt/media_rw/") == 0) rom = "/storage/" + rom.substr(14);
          std::string apk = overlayShellCapture("pm path com.retroarch.aarch64 2>/dev/null");
-@@ -1833,7 +2593,7 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1833,7 +2687,7 @@ void NanoMenu::overlayLaunchGame() {
                " -a android.intent.action.MAIN -c android.intent.category.LAUNCHER"
                " --activity-clear-task --activity-clear-top"
                " --es ROM " + overlayShq(rom) +
@@ -55062,7 +55164,7 @@ index afbd4bb49c5..d0672683025 100644
                " --es DATADIR " + overlayShq(dataDir) +
                " --es SDCARD " + overlayShq(std::string("/storage/emulated/0")) +
                " --es EXTERNAL " + overlayShq(ext);
-@@ -1848,6 +2608,7 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1848,6 +2702,7 @@ void NanoMenu::overlayLaunchGame() {
      // list the next time it is opened. mXmbSystemIndex/mXmbGameIndex still hold the
      // selected entry. For a re-launch from Recently Played itself, move it to front.
      if (mXmbSystemIndex == -1) {
@@ -55070,7 +55172,7 @@ index afbd4bb49c5..d0672683025 100644
          if (mXmbGameIndex > 0 && mXmbGameIndex < (int)mXmbRecent.size()) {
              XmbRecentEntry moved = mXmbRecent[mXmbGameIndex];
              mXmbRecent.erase(mXmbRecent.begin() + mXmbGameIndex);
-@@ -1857,6 +2618,13 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1857,6 +2712,13 @@ void NanoMenu::overlayLaunchGame() {
      } else {
          addXmbRecent(mXmbSystemIndex, mXmbGameIndex);
      }
@@ -55084,7 +55186,7 @@ index afbd4bb49c5..d0672683025 100644
      // Quick Resume prime for the overlay-launched game, mirroring the home XMB
      // launch (launchXmbGame). On the Brick the resident overlay IS the home after
      // the first game, so every launch after that comes through here -- and without
-@@ -1870,10 +2638,10 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1870,10 +2732,10 @@ void NanoMenu::overlayLaunchGame() {
      if (!standalone && mQuickResumeEnabled) {
          std::string corePath =
                  "/data/data/com.retroarch.aarch64/cores/" + coreSo;
@@ -55097,7 +55199,7 @@ index afbd4bb49c5..d0672683025 100644
          size_t ls = gameName.rfind('/');
          if (ls != std::string::npos) gameName = gameName.substr(ls + 1);
          size_t dot = gameName.rfind('.');
-@@ -1901,7 +2669,8 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1901,7 +2763,8 @@ void NanoMenu::overlayLaunchGame() {
  
      ALOGI("overlay: launch game pkg=%s standalone=%d rom=%s",
            pkg.c_str(), standalone ? 1 : 0, romPath.c_str());
@@ -55107,7 +55209,7 @@ index afbd4bb49c5..d0672683025 100644
  }
  
  // ===================== Orientation control =====================
-@@ -2020,6 +2789,11 @@ void NanoMenu::overlayUpdateSurfaceSize() {
+@@ -2020,6 +2883,11 @@ void NanoMenu::overlayUpdateSurfaceSize() {
          // and the overlay goes blank/upside-down (the "overlay over the app is blank at 90" bug).
          renderSelfRot = (physical - (int)state.orientation) & 3;
      }
@@ -55119,7 +55221,7 @@ index afbd4bb49c5..d0672683025 100644
      // Turn nano's own rendering to match, compensating for any SurfaceFlinger display transform.
      nanoSetOverlayRenderRotation(renderSelfRot);
      // Instrumentation for the seamless-rotation work: log only on a change so the sequence during a
-@@ -2040,8 +2814,15 @@ void NanoMenu::overlayUpdateSurfaceSize() {
+@@ -2040,8 +2908,15 @@ void NanoMenu::overlayUpdateSurfaceSize() {
      const int lw = (int)state.layerStackSpaceRect.getWidth();
      const int lh = (int)state.layerStackSpaceRect.getHeight();
      if (lw <= 0 || lh <= 0) return;
@@ -55137,7 +55239,7 @@ index afbd4bb49c5..d0672683025 100644
      // We must land a producer buffer of the NEW size so SurfaceFlinger composites
      // us over the whole rotated display. setBuffersDimensions alone is not enough:
      // the GLES driver caches the window geometry at eglCreateWindowSurface time and
-@@ -2090,12 +2871,12 @@ void NanoMenu::overlayUpdateSurfaceSize() {
+@@ -2090,12 +2965,12 @@ void NanoMenu::overlayUpdateSurfaceSize() {
          ns = eglCreateWindowSurface(mDisplay, config, mFlingerSurface.get(), nullptr);
          if (ns == EGL_NO_SURFACE) {
              ALOGE("nano overlay: fallback surface create failed (0x%x)", eglGetError());
@@ -55152,7 +55254,7 @@ index afbd4bb49c5..d0672683025 100644
      }
      eglMakeCurrent(mDisplay, ns, ns, mContext);
      // Overlay pacing is swap-interval 0 (the threadLoop top-up sleep drives frames),
-@@ -2111,6 +2892,755 @@ void NanoMenu::overlayUpdateSurfaceSize() {
+@@ -2111,6 +2986,755 @@ void NanoMenu::overlayUpdateSurfaceSize() {
            lw, lh, qw, qh, prevW, prevH);
      mWidth = qw; mHeight = qh;
      mDisplayDirty = true;
@@ -227441,7 +227543,7 @@ index 559798a3466..d6790b5a638 100644
          checkNotNull(mStatusBar, "Cannot hide toast that wasn't shown");
  
 diff --git a/frameworks/base/services/core/java/com/android/server/policy/PhoneWindowManager.java b/frameworks/base/services/core/java/com/android/server/policy/PhoneWindowManager.java
-index 0d7e69d0a6b..16d8ad5a6bc 100644
+index 0d7e69d0a6b..bcfee1fb80c 100644
 --- a/frameworks/base/services/core/java/com/android/server/policy/PhoneWindowManager.java
 +++ b/frameworks/base/services/core/java/com/android/server/policy/PhoneWindowManager.java
 @@ -252,6 +252,7 @@ import com.android.server.wallpaper.WallpaperManagerInternal;
@@ -227491,7 +227593,7 @@ index 0d7e69d0a6b..16d8ad5a6bc 100644
      // A physical combo presses the second key while the modifier is genuinely held; if the modifier
      // has been "down" longer than this with no up, treat it as a lost up and release it.
      private static final long GAMMA_STUCK_MODIFIER_MS = 6000;
-@@ -1888,6 +1885,75 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -1888,6 +1885,62 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          }
      }
  
@@ -227503,8 +227605,15 @@ index 0d7e69d0a6b..16d8ad5a6bc 100644
 +        // set from nano's per-app option menu): leave the app alive on exit so re-launching it
 +        // resumes warm. We still raise the nano menu and clear the launch state below; we only
 +        // skip the task-removal + force-stop. Explicit Kill All / Kill Background still stop it.
-+        final boolean keepAlive = com.android.server.dualstack.DualStackPropertyUtils
-+                .isKeepAliveInBackground(fgApp);
++        // A system package on top (a permission or USB dialog, the keyboard host) is never the one
++        // to stop: the app Nano launched is. Only the per-app list keeps it here, as before: the long
++        // press and the force-stop hotkey stop an app that merely runs a foreground service. The 3 s
++        // hold and Home also keep those (nanoBackHoldKeeps).
++        if (ThimsyBackHold.isNever(fgApp)) {
++            final String launched = android.os.SystemProperties.get("sys.gammaos.nano.launch_app", "");
++            if (!ThimsyBackHold.isNever(launched)) fgApp = launched;
++        }
++        final boolean keepAlive = ThimsyBackHold.isNever(fgApp) || nanoKeepAppAlive(fgApp);
 +        Slog.i(TAG, "GammaOS Nano: closing standalone app " + fgApp
 +                + (keepAlive ? ", keeping it alive in background and raising nano menu"
 +                             : ", force-stopping and restarting nano menu"));
@@ -227540,34 +227649,24 @@ index 0d7e69d0a6b..16d8ad5a6bc 100644
 +        android.os.SystemProperties.set("sys.gammaos.nano.launch_core", "");
 +        android.os.SystemProperties.set("sys.gammaos.nano.launch_rom", "");
 +        if (!keepAlive) {
-+            try {
-+                // Remove all tasks for this package from the recent tasks list,
-+                // then force-stop the package. Order matters: removing tasks first
-+                // prevents the framework from restarting the process.
-+                android.app.IActivityTaskManager atm =
-+                        android.app.ActivityTaskManager.getService();
-+                java.util.List<android.app.ActivityManager.RecentTaskInfo> tasks =
-+                        atm.getRecentTasks(100, 0, mCurrentUserId).getList();
-+                for (android.app.ActivityManager.RecentTaskInfo ti : tasks) {
-+                    if (ti.baseActivity != null
-+                            && fgApp.equals(ti.baseActivity.getPackageName())) {
-+                        atm.removeTask(ti.taskId);
-+                        Slog.i(TAG, "GammaOS Nano: removed task " + ti.taskId
-+                                + " for " + fgApp);
-+                    }
-+                }
-+                mContext.getSystemService(android.app.ActivityManager.class)
-+                        .forceStopPackage(fgApp);
-+            } catch (Exception e) {
-+                Slog.e(TAG, "GammaOS Nano: force-stop failed", e);
-+            }
++            nanoStopPackage(fgApp);
 +        }
 +    }
 +
      private void backLongPress() {
          // GammaOS Nano: in nano mode, long-press back handles app exit.
          // RetroArch / DraStic: send ESC (save state, close gracefully).
-@@ -1942,69 +2008,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -1936,75 +1989,17 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+                 try {
+                     new java.io.File("/data/system/nano_launch_rom.txt").delete();
+                 } catch (Exception ignore) { }
++                // Only an ESC that gets through counts: with Nano's gate shut it is dropped.
++                if (!"1".equals(android.os.SystemProperties.get("sys.gammaos.nano.drop_input", "0"))) {
++                    mNanoEscSentMs = android.os.SystemClock.elapsedRealtime();
++                }
+                 triggerVirtualKeypress(KeyEvent.KEYCODE_ESCAPE);
+                 return;
+             }
              // For standalone emulators (PPSSPP, Flycast, Mupen64Plus, etc.):
              // force-stop the app and signal nano menu restart
              if (fgApp != null) {
@@ -227638,7 +227737,7 @@ index 0d7e69d0a6b..16d8ad5a6bc 100644
                  return;
              }
          }
-@@ -2524,9 +2528,12 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -2524,9 +2519,12 @@ public class PhoneWindowManager implements WindowManagerPolicy {
      // Background" (persist.gammaos.nano.background_pkgs, comma list continued in _1, _2, ...) or
      // while it runs a foreground service (an FTP or SMB server, a download, music). Force-stopping
      // those killed e.g. MiXplorer's FTP server the moment the user pressed HOME, so every connection
@@ -227653,7 +227752,7 @@ index 0d7e69d0a6b..16d8ad5a6bc 100644
              return false;
          }
          for (int i = 0; ; i++) {
-@@ -2553,6 +2560,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -2553,6 +2551,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
      }
  
      private void nanoKillAppAndRestart(boolean hardKill) {
@@ -227661,7 +227760,7 @@ index 0d7e69d0a6b..16d8ad5a6bc 100644
          // Cancel any pending emergency exit timer
          mHandler.removeCallbacks(mNanoBackEmergencyRunnable);
          mNanoBackEmergencyPending = false;
-@@ -2608,6 +2616,576 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -2608,6 +2607,576 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                          "init.svc.gammaos-nano-overlay", ""));
      }
  
@@ -228238,7 +228337,303 @@ index 0d7e69d0a6b..16d8ad5a6bc 100644
      // GammaOS Nano: schedule (on key-down) or cancel (on key-up) the 10s emergency-recovery
      // hold. Shared by BACK and BTN_MODE so either can trigger it - the retro gamepad emits
      // BTN_MODE (Generic.kl -> BUTTON_MODE), not a BACK keycode, so MODE is the reachable key
-@@ -2758,22 +3336,20 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -2636,6 +3205,295 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+         }
+     }
+ 
++    // ---- Thimsy: Back held 3 s always ends with Nano's menu in front (owner rule, 2026-12-08) ----
++    // The 0.5 s long press (backLongPress) still closes the app first; this is the guarantee after it,
++    // and it runs whatever state Nano and the app are in: with the overlay up and its input gate shut
++    // (the long press's ESC is dropped there), with a dialog or a keyboard over the app, with a task
++    // that is not the game on top, with the long-press setting off, in dual screen mode. It decides
++    // with ThimsyBackHold, closes Nano's own pop-ups and menus through go_home (Nano answers with
++    // home_ack), and watches that answer: the request again, then a hard recovery. Its own thread, so
++    // a stuck policy handler cannot hold it up. Keep Running in Background keeps the app running,
++    // never in front: Nano's layer is above every window and the app gets no input.
++    private volatile boolean mNanoBackHoldPending;
++    private volatile long mNanoBackHoldSeq;   // the last go_home number sent
++    private volatile long mNanoEscSentMs = -1000000;   // when the 0.5 s exit's ESC last got through
++    private android.os.Handler mNanoBackHoldHandler;
++
++    private synchronized android.os.Handler nanoBackHoldHandler() {
++        if (mNanoBackHoldHandler == null) {
++            final android.os.HandlerThread t = new android.os.HandlerThread("NanoBackHold",
++                    android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY);
++            t.start();
++            mNanoBackHoldHandler = new android.os.Handler(t.getLooper());
++        }
++        return mNanoBackHoldHandler;
++    }
++
++    // Back down arms the hold, up (or a chord that took it) disarms it. Runs on the input thread.
++    private void nanoBackHoldKey(boolean down, boolean sharedBack, boolean firstDown) {
++        if (down) {
++            // Only the first press arms it: a repeat after another key cancelled it must not.
++            if (firstDown && !mNanoBackHoldPending
++                    && android.os.SystemProperties.getBoolean("sys.gammaos.minimal_boot", false)) {
++                mNanoBackHoldPending = true;
++                nanoBackHoldHandler().postDelayed(mNanoBackHoldRunnable,
++                        ThimsyBackHold.guaranteeDelayMs(sharedBack));
++            }
++        } else if (mNanoBackHoldPending) {
++            nanoBackHoldHandler().removeCallbacks(mNanoBackHoldRunnable);
++            mNanoBackHoldPending = false;
++        }
++    }
++
++    // Another key going down while Back is held makes it a combination (a RetroArch Back + button
++    // hotkey): nothing is sent, as for the long press.
++    private void nanoBackHoldCancel() {
++        if (mNanoBackHoldPending) {
++            nanoBackHoldHandler().removeCallbacks(mNanoBackHoldRunnable);
++            mNanoBackHoldPending = false;
++        }
++    }
++
++    private final Runnable mNanoBackHoldRunnable = () -> {
++        mNanoBackHoldPending = false;
++        if (!android.os.SystemProperties.getBoolean("sys.gammaos.minimal_boot", false)) return;
++        final NanoKeys keys = nanoKeys();
++        if (!nanoKeyPhysicallyHeld(KeyEvent.KEYCODE_BACK) && !nanoAnyPhysicallyHeld(keys.back)) {
++            return;   // let go already
++        }
++        // With the Anbernic button held it is a chord, which cancels the hold (not where Back is
++        // that button).
++        if (!keys.sharedBack && nanoAnbernicPhysicallyHeld()) return;
++        nanoBackHoldGoHome();
++    };
++
++    private static String nanoProp(String name) {
++        return android.os.SystemProperties.get(name, "");
++    }
++
++    private boolean nanoBackHoldKeeps(String pkg) {
++        return nanoKeepAppAlive(pkg)
++                || com.android.server.dualstack.DualStackPropertyUtils.isKeepAliveInBackground(pkg);
++    }
++
++    private String nanoTopPackage(int displayId) {
++        try {
++            final java.util.List<ActivityManager.RunningTaskInfo> tasks =
++                    ActivityTaskManager.getService().getTasks(1, false, false, displayId);
++            return tasks != null && !tasks.isEmpty() && tasks.get(0).topActivity != null
++                    ? tasks.get(0).topActivity.getPackageName() : null;
++        } catch (Throwable t) {
++            Slog.w(TAG, "GammaOS Nano: top task query failed", t);
++            return null;
++        }
++    }
++
++    // Removes a package's tasks from the recents and force-stops it; the tasks first, so the
++    // framework does not restart the process.
++    private void nanoStopPackage(String pkg) {
++        try {
++            android.app.IActivityTaskManager atm = android.app.ActivityTaskManager.getService();
++            java.util.List<android.app.ActivityManager.RecentTaskInfo> tasks =
++                    atm.getRecentTasks(100, 0, mCurrentUserId).getList();
++            for (android.app.ActivityManager.RecentTaskInfo ti : tasks) {
++                if (ti.baseActivity != null && pkg.equals(ti.baseActivity.getPackageName())) {
++                    atm.removeTask(ti.taskId);
++                    Slog.i(TAG, "GammaOS Nano: removed task " + ti.taskId + " for " + pkg);
++                }
++            }
++            mContext.getSystemService(android.app.ActivityManager.class).forceStopPackage(pkg);
++        } catch (Exception e) {
++            Slog.e(TAG, "GammaOS Nano: force-stop failed", e);
++        }
++    }
++
++    // Raises Nano as the launcher and asks it to close what it has open (a new go_home number).
++    private long nanoBackHoldRaise() {
++        if (!nanoRaiseOverlayHome()) {
++            android.os.SystemProperties.set("sys.gammaos.nano.restart", "1");
++        }
++        // Above every number the properties still hold: they outlive a system_server restart, which
++        // resets the counter, and a stale home_ack must never answer a new request.
++        long top = mNanoBackHoldSeq;
++        for (String p : new String[] {"sys.gammaos.nano.home_ack", "sys.gammaos.nano.go_home"}) {
++            try {
++                top = Math.max(top, Long.parseLong(nanoProp(p).trim()));
++            } catch (NumberFormatException ignore) { }
++        }
++        final long seq = top + 1;
++        mNanoBackHoldSeq = seq;
++        android.os.SystemProperties.set("sys.gammaos.nano.go_home", Long.toString(seq));
++        return seq;
++    }
++
++    private void nanoBackHoldGoHome() {
++        // The release of this Back is not a Back (the long press would have set this too).
++        synchronized (mNanoBackLock) {
++            mNanoBackUsed = true;
++        }
++        mHandler.removeCallbacks(mNanoBackLongPress);
++        final ThimsyBackHold.State s = new ThimsyBackHold.State();
++        s.appLaunched = "1".equals(nanoProp("sys.gammaos.nano.app_launched"));
++        s.launchApp = nanoProp("sys.gammaos.nano.launch_app");
++        s.drasticSession = "1".equals(nanoProp("sys.gammaos.drastic_nano.session"));
++        try {
++            s.mainPkg = getForegroundAppPackageName();
++        } catch (Throwable t) {
++            Slog.w(TAG, "GammaOS Nano: foreground query failed", t);
++        }
++        final GammaosInputMode gim = GammaosInputMode.current();
++        if (gim.isDualScreen()) s.panelPkg = nanoTopPackage(gim.secondDisplayId);
++        final ThimsyBackHold.Plan plan = ThimsyBackHold.plan(s, this::nanoBackHoldKeeps);
++        Slog.i(TAG, "GammaOS Nano: Back held " + ThimsyBackHold.HOLD_MS + " ms, going to the nano menu"
++                + " (main=" + s.mainPkg + " panel=" + s.panelPkg + " launched=" + s.appLaunched
++                + " " + s.launchApp + " esc=" + plan.escPkg + " stop=" + plan.stop
++                + " keep=" + plan.keep + " drastic=" + plan.drasticExit + ")");
++        final android.os.Handler h = nanoBackHoldHandler();
++        long seq = mNanoBackHoldSeq;
++        for (int step : plan.steps) {
++            switch (step) {
++                case ThimsyBackHold.STEP_DRASTIC_EXIT:
++                    // drastic-nano is its own layer: it saves and returns through the prop it polls.
++                    android.os.SystemProperties.set("sys.gammaos.drastic_nano.exit_home", "1");
++                    break;
++                case ThimsyBackHold.STEP_CLEAR_LAUNCH:
++                    nanoChordReset();
++                    android.os.SystemProperties.set("sys.gammaos.nano.pending_exit", "0");
++                    // Before anything stops: a stop re-enters the home launch, which would start
++                    // whatever these still name (see nanoStopAppToHome).
++                    android.os.SystemProperties.set("service.bootanim.nano_retroarch", "0");
++                    android.os.SystemProperties.set("persist.gammaos.nano.qr_prepared", "0");
++                    android.os.SystemProperties.set("sys.gammaos.nano.launch_intent", "");
++                    android.os.SystemProperties.set("sys.gammaos.nano.launch_rom", "");
++                    android.os.SystemProperties.set("sys.gammaos.nano.launch_core", "");
++                    if (!plan.hasEsc()) {
++                        // With an ESC the app saves and quits, and the death hook clears these.
++                        android.os.SystemProperties.set("sys.gammaos.nano.app_launched", "0");
++                        android.os.SystemProperties.set("sys.gammaos.nano.launch_app", "");
++                    }
++                    break;
++                case ThimsyBackHold.STEP_CLOSE_DIALOGS:
++                    try {
++                        sendCloseSystemWindows("nanobackhold");
++                    } catch (Throwable t) {
++                        Slog.w(TAG, "GammaOS Nano: closing system dialogs failed", t);
++                    }
++                    try {
++                        InputMethodManagerInternal.get().hideAllInputMethods(
++                                SoftInputShowHideReason.HIDE_POWER_BUTTON_GO_HOME,
++                                android.view.Display.DEFAULT_DISPLAY);
++                        if (gim.isDualScreen()) {
++                            InputMethodManagerInternal.get().hideAllInputMethods(
++                                    SoftInputShowHideReason.HIDE_POWER_BUTTON_GO_HOME,
++                                    gim.secondDisplayId);
++                        }
++                    } catch (Throwable t) {
++                        Slog.w(TAG, "GammaOS Nano: hiding the keyboards failed", t);
++                    }
++                    break;
++                case ThimsyBackHold.STEP_RAISE_NANO:
++                    seq = nanoBackHoldRaise();
++                    break;
++                case ThimsyBackHold.STEP_ESC: {
++                    // The input gate drops even an injected ESC while Nano's layer is up, so it is
++                    // opened for the ESC alone, after Nano has thawed the game, and shut again.
++                    // After the stops: with another app over the game, the game has to be the focused
++                    // window again, or the ESC goes astray. Not again if the 0.5 s exit already got
++                    // one through (a second ESC mid-save can make RetroArch quit twice).
++                    final long escDelay = plan.stop.isEmpty() ? 300 : 1200;
++                    h.postDelayed(() -> {
++                        if (android.os.SystemClock.elapsedRealtime() - mNanoEscSentMs
++                                < ThimsyBackHold.ESC_GRACE_MS * 3) {
++                            return;
++                        }
++                        android.os.SystemProperties.set("sys.gammaos.nano.drop_input", "0");
++                        triggerVirtualKeypress(KeyEvent.KEYCODE_ESCAPE);
++                        h.postDelayed(() -> {
++                            if ("1".equals(nanoProp("sys.gammaos.nano.show_overlay"))) {
++                                android.os.SystemProperties.set("sys.gammaos.nano.drop_input", "1");
++                            }
++                        }, ThimsyBackHold.ESC_WINDOW_MS);
++                    }, escDelay);
++                    break;
++                }
++                case ThimsyBackHold.STEP_STOP:
++                    for (String pkg : plan.stop) {
++                        Slog.i(TAG, "GammaOS Nano: Back hold stops " + pkg);
++                        nanoStopPackage(pkg);
++                    }
++                    break;
++                case ThimsyBackHold.STEP_WATCH: {
++                    final long watchSeq = seq;
++                    h.postDelayed(() -> nanoBackHoldVerify(watchSeq, 0, plan.drasticExit), ThimsyBackHold.CHECK_MS);
++                    if (plan.hasEsc() || plan.drasticExit) {
++                        final String escPkg = plan.escPkg;
++                        h.postDelayed(() -> nanoBackHoldEscCheck(escPkg), ThimsyBackHold.ESC_GRACE_MS);
++                    }
++                    break;
++                }
++                default:
++                    break;
++            }
++        }
++    }
++
++    // The check that Nano came up: its home_ack reached the request's number. Not yet: the request
++    // again (a new number), then a hard recovery.
++    private void nanoBackHoldVerify(long seq, int failedChecks, boolean drastic) {
++        if (drastic) return;   // drastic-nano's own layer; nanoBackHoldEscCheck watches its exit
++        if (ThimsyBackHold.nanoUp(seq, nanoProp("sys.gammaos.nano.home_ack"))) {
++            Slog.i(TAG, "GammaOS Nano: Back hold done, nano menu is up (" + seq + ")");
++            return;
++        }
++        final int next = failedChecks + 1;
++        final int fallback = ThimsyBackHold.fallbackFor(next);
++        final android.os.Handler h = nanoBackHoldHandler();
++        if (fallback == ThimsyBackHold.FALLBACK_REASSERT) {
++            Slog.w(TAG, "GammaOS Nano: Back hold: nano did not answer " + seq + ", asking again");
++            final long again = nanoBackHoldRaise();
++            h.postDelayed(() -> nanoBackHoldVerify(again, next, false), ThimsyBackHold.CHECK_MS);
++        } else if (fallback == ThimsyBackHold.FALLBACK_RECOVER) {
++            Slog.e(TAG, "GammaOS Nano: Back hold: nano still did not answer, hard recovery");
++            // Nano may be dead or stuck: nothing else may hold the input or the screen. Whatever is
++            // on top of the main and second screens (not the system's) is stopped, then Nano is
++            // raised again; init respawns a dead overlay.
++            android.os.SystemProperties.set("sys.gammaos.nano.drop_input", "0");
++            android.os.SystemProperties.set("sys.gammaos.nano.app_launched", "0");
++            android.os.SystemProperties.set("sys.gammaos.nano.launch_app", "");
++            final java.util.LinkedHashSet<String> tops = new java.util.LinkedHashSet<>();
++            tops.add(nanoTopPackage(android.view.Display.DEFAULT_DISPLAY));
++            final GammaosInputMode gim = GammaosInputMode.current();
++            if (gim.isDualScreen()) tops.add(nanoTopPackage(gim.secondDisplayId));
++            for (String pkg : tops) {
++                if (!ThimsyBackHold.isNever(pkg) && !nanoBackHoldKeeps(pkg)) nanoStopPackage(pkg);
++            }
++            final long last = nanoBackHoldRaise();
++            h.postDelayed(() -> {
++                if (!ThimsyBackHold.nanoUp(last, nanoProp("sys.gammaos.nano.home_ack"))) {
++                    Slog.e(TAG, "GammaOS Nano: Back hold: nano is still not up; the 10 s hold recovers");
++                }
++            }, ThimsyBackHold.CHECK_MS);
++        }
++    }
++
++    // After the ESC (or drastic-nano's exit request) the app has had time to save and quit: still
++    // there is stopped, so Nano is never left behind a game that ignored the ESC.
++    private void nanoBackHoldEscCheck(String escPkg) {
++        if ("1".equals(nanoProp("sys.gammaos.drastic_nano.session"))) {
++            Slog.w(TAG, "GammaOS Nano: Back hold: drastic-nano still running, asking again");
++            android.os.SystemProperties.set("sys.gammaos.drastic_nano.exit_home", "1");
++            return;
++        }
++        if (escPkg.isEmpty() || !"1".equals(nanoProp("sys.gammaos.nano.app_launched"))) return;
++        // Never stopped here: a slow save (a big state, a slow card) is not a hang, and a stop in
++        // the middle of it corrupts the save. Nano is in front already; only the request is repeated.
++        // The death hook ends the session when the app does quit, and the 10 s hold is the way out
++        // of a real hang.
++        Slog.w(TAG, "GammaOS Nano: Back hold: " + escPkg + " is still saving or ignored the ESC, "
++                + "Nano stays in front, the app is left alone");
++        nanoBackHoldRaise();
++    }
++
+     /**
+      * Creates an accessor to HDMI control service that performs the operation of
+      * turning on TV (optional) and switching input to us. If HDMI control service
+@@ -2758,22 +3616,20 @@ public class PhoneWindowManager implements WindowManagerPolicy {
       * When entering RetroArch, clear any synthetic state unless BACK is physically down.
       * When leaving RetroArch or disabling override, force a BTN_SELECT up if we previously sent one.
       */
@@ -228272,7 +228667,7 @@ index 0d7e69d0a6b..16d8ad5a6bc 100644
      }
  
      // GammaOS Nano: nano (the home, its overlay, or a drastic-nano DS session presenting as the
-@@ -2782,7 +3358,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -2782,7 +3638,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          if (!SystemProperties.getBoolean("sys.gammaos.minimal_boot", false)) return false;
          final boolean overlayUp = "1".equals(SystemProperties.get("sys.gammaos.nano.show_overlay", "0"));
          final boolean appUp = "1".equals(SystemProperties.get("sys.gammaos.nano.app_launched", "0"));
@@ -228282,7 +228677,7 @@ index 0d7e69d0a6b..16d8ad5a6bc 100644
      }
  
      private void gammaClearStaleCombosIfNanoForeground() {
-@@ -2818,6 +3395,22 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -2818,6 +3675,22 @@ public class PhoneWindowManager implements WindowManagerPolicy {
       * (Uses getRunningTasks, which is allowed for system components.)
       */
      private String getForegroundAppPackageName() {
@@ -228305,7 +228700,7 @@ index 0d7e69d0a6b..16d8ad5a6bc 100644
          ActivityManager am = (ActivityManager) mContext.getSystemService(Context.ACTIVITY_SERVICE);
          java.util.List<ActivityManager.RunningTaskInfo> tasks = am.getRunningTasks(1);
          if (tasks != null && !tasks.isEmpty() && tasks.get(0).topActivity != null) {
-@@ -4646,21 +5239,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -4646,21 +5519,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                      mBackLongPressActivated = true;
                  }
              } else {
@@ -228328,7 +228723,7 @@ index 0d7e69d0a6b..16d8ad5a6bc 100644
              }
          }
  
-@@ -5401,27 +5980,18 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -5401,27 +6260,18 @@ public class PhoneWindowManager implements WindowManagerPolicy {
       * the top-focused display instead of always using the default display.
       */
      private int getKeyEventDisplayId(KeyEvent event) {
@@ -228362,7 +228757,7 @@ index 0d7e69d0a6b..16d8ad5a6bc 100644
      }
  
      private static boolean isNavigationKey(int keyCode) {
-@@ -5720,6 +6290,91 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -5720,6 +6570,91 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          mTopFocusedDisplayId = displayId;
      }
  
@@ -228454,7 +228849,7 @@ index 0d7e69d0a6b..16d8ad5a6bc 100644
      @Override
      public void registerDisplayFoldListener(IDisplayFoldListener listener) {
          if (mDisplayFoldController != null) {
-@@ -6413,15 +7068,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6413,15 +7348,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
      // Release any held-modifier combo state that may have been left stuck by a lost key-up.
      // Called on rotate-key events (see interceptGammaRotateKey) and safe to call any time.
      private void gammaResetStuckModifiers() {
@@ -228470,7 +228865,7 @@ index 0d7e69d0a6b..16d8ad5a6bc 100644
          // Release any BTN_SELECT that the RetroArch back-override synthesized, at the evdev level,
          // so the app does not see SELECT stuck down either (mirrors the BACK-up release path).
          if (mRetroarchSelectDown) {
-@@ -6753,9 +7399,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6753,9 +7679,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
              return 0; // consumed
          }
  
@@ -228482,7 +228877,7 @@ index 0d7e69d0a6b..16d8ad5a6bc 100644
          gammaClearStaleCombosIfNanoForeground();
  
          // GammaOS Nano: the overlay / SurfaceFlinger home reads input directly and may
-@@ -6766,6 +7411,10 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6766,6 +7691,10 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          // the display is awake, so the home stays lit while navigated yet still idles off
          // when left untouched. Power is excluded (it drives sleep/wake itself); a launched
          // app / playing media are pinned by PowerManagerService.isNanoDisplayForcedOn.
@@ -228493,7 +228888,7 @@ index 0d7e69d0a6b..16d8ad5a6bc 100644
          if (down && keyCode != KeyEvent.KEYCODE_POWER
                  && android.os.SystemProperties.getBoolean("sys.gammaos.minimal_boot", false)
                  && !"1".equals(android.os.SystemProperties.get(
-@@ -6774,36 +7423,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6774,36 +7703,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
              mPowerManager.userActivity(SystemClock.uptimeMillis(), false);
          }
  
@@ -228530,7 +228925,7 @@ index 0d7e69d0a6b..16d8ad5a6bc 100644
          // GammaOS Nano: swallow the power key only while the DRM cold-boot home
          // actually owns it, i.e. when nano grabs input exclusively
          // (persist.gammaos.nano.grab_input). There the home nano grabs the power
-@@ -6825,6 +7444,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6825,6 +7724,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                          "sys.gammaos.nano.app_launched", "0"))
                  && !"1".equals(android.os.SystemProperties.get(
                          "sys.gammaos.nano.show_overlay", "0"))) {
@@ -228538,7 +228933,7 @@ index 0d7e69d0a6b..16d8ad5a6bc 100644
              return 0; // consume: don't queue, don't wake, don't sleep
          }
          // Keep an accurate "physical BACK" signal for combo logic
-@@ -6868,10 +7488,309 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6868,9 +7768,313 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          // process (nanoHomeDead). MODE is included because the retro gamepad emits BTN_MODE
          // (Generic.kl -> BUTTON_MODE), not a BACK keycode, so MODE is the reachable key there
          // while BACK still works for keyboards / devices that map it.
@@ -228552,7 +228947,11 @@ index 0d7e69d0a6b..16d8ad5a6bc 100644
 +                        || keyCode == KeyEvent.KEYCODE_BUTTON_MODE
 +                        || NanoKeys.contains(nanoKeys.emergency, keyCode))) {
              nanoEmergencyHoldKey(down);
-         }
++            // Thimsy: Back held 3 s ends with Nano's menu in front, from any state (nanoBackHoldKey).
++            if (keyCode == KeyEvent.KEYCODE_BACK || nanoKeys.isBack(keyCode)) {
++                nanoBackHoldKey(down, nanoKeys.sharedBack, event.getRepeatCount() == 0);
++            }
++        }
 +        // While nano owns the keys (drop_input), InputDispatcher lets these through only for the
 +        // recovery hold above. Passed on, HOME would still reach interceptKeyBeforeDispatching
 +        // (which runs for dropped keys too) and close the app, and the Anbernic button would arm
@@ -228606,6 +229005,7 @@ index 0d7e69d0a6b..16d8ad5a6bc 100644
 +                mNanoBackUsed = true;
 +            }
 +            mHandler.removeCallbacks(mNanoBackLongPress);
++            nanoBackHoldCancel();
 +        }
 +        if (nanoChordKey && nanoKeys.isBack(keyCode)
 +                && !(sharedBackKey && nanoAnbernicOverApp(policyFlags))) {
@@ -228846,11 +229246,10 @@ index 0d7e69d0a6b..16d8ad5a6bc 100644
 +                mHandler.post(() -> nanoHotkey(keyCode, disc));
 +                return 0;
 +            }
-+        }
+         }
          boolean isWakeKey = (policyFlags & WindowManagerPolicy.FLAG_WAKE) != 0
                  || event.isWakeKey();
- 
-@@ -7056,14 +7975,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -7056,14 +8260,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                  break;
              }
  
@@ -228865,7 +229264,7 @@ index 0d7e69d0a6b..16d8ad5a6bc 100644
              case KeyEvent.KEYCODE_VOLUME_DOWN:
              case KeyEvent.KEYCODE_VOLUME_UP:
              case KeyEvent.KEYCODE_VOLUME_MUTE: {
-@@ -7085,18 +7996,16 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -7085,18 +8281,16 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                      final boolean drmOwnsPanel = android.os.SystemProperties
                              .getBoolean("sys.gammaos.nano.drm_active", false);
                      if (down && keyCode != KeyEvent.KEYCODE_VOLUME_MUTE) {
@@ -228891,7 +229290,7 @@ index 0d7e69d0a6b..16d8ad5a6bc 100644
                              int direction = (keyCode == KeyEvent.KEYCODE_VOLUME_UP) ? 1 : -1;
                              adjustScreenBrightness(direction);
                              if (!drmOwnsPanel) {
-@@ -7301,6 +8210,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -7301,6 +8495,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
              }
  
              case KeyEvent.KEYCODE_POWER: {
@@ -228899,7 +229298,7 @@ index 0d7e69d0a6b..16d8ad5a6bc 100644
                  // GammaOS Nano: in the DRM-home XMB the home nano owns the power
                  // button over evdev (short press = sleep, hold = shutdown), but only
                  // when it grabs input exclusively (persist.gammaos.nano.grab_input),
-@@ -7541,8 +8451,12 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -7541,8 +8736,12 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          // If the key event is targeted to a specific display, then the user is interacting with
          // that display. Therefore, try to give focus to the display that the user is interacting
          // with.
@@ -228913,7 +229312,7 @@ index 0d7e69d0a6b..16d8ad5a6bc 100644
              // An event is targeting a non-focused display. Move the display to top so that
              // it can become the focused display to interact with the user.
              // This should be done asynchronously, once the focus logic is fully moved to input
-@@ -7907,6 +8821,14 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -7907,6 +9106,14 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          }
      }
  
@@ -228928,7 +229327,7 @@ index 0d7e69d0a6b..16d8ad5a6bc 100644
      // GammaOS Nano: minimal volume indicator overlay (no SystemUI volume panel)
      private void showNanoVolumeIndicator() {
          try {
-@@ -8797,6 +9719,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -8797,6 +10004,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          // In normal flow, systemReady is called before other system services are ready.
          // So it is better not to bind keyguard here.
          mKeyguardDelegate.onSystemReady();
@@ -228937,7 +229336,7 @@ index 0d7e69d0a6b..16d8ad5a6bc 100644
  
          mVrManagerInternal = LocalServices.getService(VrManagerInternal.class);
          if (mVrManagerInternal != null) {
-@@ -9913,6 +10837,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -9913,6 +11122,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
      }
  
      private int getTargetDisplayIdForKeyEvent(KeyEvent event) {
@@ -228946,6 +229345,179 @@ index 0d7e69d0a6b..16d8ad5a6bc 100644
          int displayId = event.getDisplayId();
          final int focusedDisplayId = mWindowManagerInternal.getTopFocusedDisplayId();
  
+diff --git a/frameworks/base/services/core/java/com/android/server/policy/ThimsyBackHold.java b/frameworks/base/services/core/java/com/android/server/policy/ThimsyBackHold.java
+new file mode 100644
+index 00000000000..ca1170c05ec
+--- /dev/null
++++ b/frameworks/base/services/core/java/com/android/server/policy/ThimsyBackHold.java
+@@ -0,0 +1,167 @@
++/*
++ * Copyright (C) 2026 Thimsy OS
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.server.policy;
++
++import java.util.ArrayList;
++import java.util.Collections;
++import java.util.List;
++import java.util.function.Predicate;
++
++/**
++ * Thimsy: what Back held for three seconds does, decided from the state alone (owner rule,
++ * 2026-12-08: the hold always ends with Nano's menu in front, whatever is open, nothing above it
++ * but its own overlays and dialogs). PhoneWindowManager gathers the state, runs the plan in
++ * {@link Plan#steps} order and then watches, from {@link #nanoUp}, whether Nano really came up.
++ * Plain Java only, so the host tests can run it (tests/unit/test_back_hold.py).
++ */
++final class ThimsyBackHold {
++    private ThimsyBackHold() {}
++
++    /** Back held this long ends in Nano on top. The 0.5 s long press (the exit) comes first. */
++    static final long HOLD_MS = 3000;
++    /** After the raise, how long Nano has to say it is up before the first fallback. */
++    static final long CHECK_MS = 1500;
++    /** How long RetroArch or DraStic have to save and quit on the ESC before they are stopped. */
++    static final long ESC_GRACE_MS = 4000;
++    /** How long the input gate stays open for the ESC to reach the game. */
++    static final long ESC_WINDOW_MS = 400;
++    /**
++     * Where Back doubles as the function button, the profile's 3 s hold to quit runs at HOLD_MS; the
++     * guarantee only follows it, so it does not race it.
++     */
++    static final long SHARED_BACK_DELAY_MS = 1500;
++
++    /** The steps, in the order PhoneWindowManager runs them. */
++    static final int STEP_DRASTIC_EXIT = 1;     // drastic-nano's own graceful exit (its session flag)
++    static final int STEP_CLEAR_LAUNCH = 2;     // the launch signals, before anything is stopped
++    static final int STEP_CLOSE_DIALOGS = 3;    // other apps' dialogs and keyboards
++    static final int STEP_RAISE_NANO = 4;       // Nano's go-home request: its own UI closes, it comes up
++    static final int STEP_ESC = 5;              // RetroArch / DraStic save and quit
++    static final int STEP_STOP = 6;             // the apps that are not kept
++    static final int STEP_WATCH = 7;            // the check that Nano is up, and what follows it
++
++    /** Packages the hold never stops: the system's, and Nano's own helpers (NanoFocus.h isSystemPkg). */
++    static boolean isNever(String pkg) {
++        if (pkg == null || pkg.isEmpty() || pkg.indexOf('.') < 0) return true;
++        return pkg.equals("android") || pkg.equals("com.android.systemui")
++                || pkg.equals("com.android.launcher3") || pkg.equals("com.gammaos.shadercontrol");
++    }
++
++    /** RetroArch and DraStic quit cleanly on ESC (they save first); everything else is stopped. */
++    static boolean isEscApp(String pkg) {
++        if (pkg == null) return false;
++        final String p = pkg.toLowerCase(java.util.Locale.ROOT);
++        return p.contains("retroarch") || p.contains("drastic");
++    }
++
++    /** What PhoneWindowManager read when the hold fired. */
++    static final class State {
++        boolean appLaunched;        // sys.gammaos.nano.app_launched
++        String launchApp = "";      // sys.gammaos.nano.launch_app
++        String mainPkg;             // the top task of the main screen, null when the query failed
++        String panelPkg;            // the top task of dual screen mode's second screen, or null
++        boolean drasticSession;     // sys.gammaos.drastic_nano.session
++    }
++
++    /** What to do. Lists hold package names without duplicates. */
++    static final class Plan {
++        boolean drasticExit;
++        String escPkg = "";                       // asked to save and quit, "" for none
++        final List<String> stop = new ArrayList<>();   // force-stopped
++        final List<String> keep = new ArrayList<>();   // left running, behind Nano
++        final List<Integer> steps = new ArrayList<>();
++
++        boolean hasEsc() {
++            return !escPkg.isEmpty();
++        }
++    }
++
++    /**
++     * The plan for STATE. KEEPALIVE says whether a package stays running (Keep Running in
++     * Background, a foreground service). Targets are the app Nano launched, the main screen's top
++     * task and the second screen's top task, whatever is stopped is never a system package, and a
++     * kept app stays running but behind Nano: the overlay is Nano's own layer over every window, and
++     * the raise closes whatever Nano had open.
++     */
++    static Plan plan(State s, Predicate<String> keepAlive) {
++        final Plan p = new Plan();
++        if (s.drasticSession) {
++            p.drasticExit = true;
++            p.steps.add(STEP_DRASTIC_EXIT);
++            p.steps.add(STEP_CLOSE_DIALOGS);
++            p.steps.add(STEP_WATCH);
++            return p;
++        }
++        final List<String> targets = new ArrayList<>();
++        if (s.appLaunched && !isNever(s.launchApp)) targets.add(s.launchApp);
++        if (!isNever(s.mainPkg) && !targets.contains(s.mainPkg)) targets.add(s.mainPkg);
++        if (!isNever(s.panelPkg) && !targets.contains(s.panelPkg)) targets.add(s.panelPkg);
++        for (String t : targets) {
++            if (isEscApp(t) && !keepAlive.test(t)) {
++                if (!p.hasEsc()) p.escPkg = t;   // one ESC: it goes to the main screen's game
++                else p.stop.add(t);
++            } else if (keepAlive.test(t)) {
++                p.keep.add(t);
++            } else {
++                p.stop.add(t);
++            }
++        }
++        p.steps.add(STEP_CLEAR_LAUNCH);
++        p.steps.add(STEP_CLOSE_DIALOGS);
++        p.steps.add(STEP_RAISE_NANO);
++        if (p.hasEsc()) p.steps.add(STEP_ESC);
++        if (!p.stop.isEmpty()) p.steps.add(STEP_STOP);
++        p.steps.add(STEP_WATCH);
++        return p;
++    }
++
++    /** Nano says it is up once its acknowledgement reaches the request's number. */
++    static boolean nanoUp(long requestSeq, String ackProp) {
++        if (ackProp == null || ackProp.isEmpty()) return false;
++        try {
++            return Long.parseLong(ackProp.trim()) >= requestSeq;
++        } catch (NumberFormatException e) {
++            return false;
++        }
++    }
++
++    /** The fallback after each unanswered check: first the request again, then the hard recovery. */
++    static final int FALLBACK_NONE = 0;
++    static final int FALLBACK_REASSERT = 1;
++    static final int FALLBACK_RECOVER = 2;
++
++    static int fallbackFor(int failedChecks) {
++        if (failedChecks <= 0) return FALLBACK_NONE;
++        return failedChecks == 1 ? FALLBACK_REASSERT : FALLBACK_RECOVER;
++    }
++
++    /**
++     * When the guarantee runs, from the key's down: HOLD_MS, or later where Back is also the function
++     * button and its own 3 s hold runs first.
++     */
++    static long guaranteeDelayMs(boolean sharedBack) {
++        return sharedBack ? HOLD_MS + SHARED_BACK_DELAY_MS : HOLD_MS;
++    }
++
++    static List<String> all(Plan p) {
++        final List<String> out = new ArrayList<>(p.stop);
++        out.addAll(p.keep);
++        if (p.hasEsc()) out.add(p.escPkg);
++        Collections.sort(out);
++        return out;
++    }
++}
 diff --git a/frameworks/base/services/core/java/com/android/server/policy/ThimsyDeviceKeys.java b/frameworks/base/services/core/java/com/android/server/policy/ThimsyDeviceKeys.java
 new file mode 100644
 index 00000000000..b65b863bd10
