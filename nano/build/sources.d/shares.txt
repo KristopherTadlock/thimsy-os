@@ -1,0 +1,8 @@
+# SHARES (CU-SHARES): the share secrets seam's Linux implementation and the host's (Linux's hex
+# form). The firmware's is Android.bp's platform/firmware/*.cpp glob; the header is
+# nano/platform/seams/ShareSecrets.h. NanoShareConfig.cpp and NanoMenuShares.cpp are [core]
+# (Android.bp and split_decisions.d/shares.json).
+[linux]
+platform/linux/ShareSecrets.cpp
+[host]
+platform/host/ShareSecrets.cpp

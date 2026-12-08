@@ -7,10 +7,17 @@
 
 // Network Shares (Settings > Network Shares): add and edit SMB, NFS, WebDAV and FTP shares.
 //
-// This screen only edits configuration. The share itself is served by the gammaos-sharefs FUSE
-// daemon, which init starts and stops purely off persist.gammaos.share.<n>.enabled, so nothing here
-// needs to control a service. Storage and the credential encoding come from share_config.cpp, which
-// Settings and TvSettings mirror in Java, so a share added in any of the three is the same share.
+// This screen only edits configuration. The share is mounted by whatever watches
+// persist.gammaos.share.<n>.enabled: on Android the gammaos-sharefs FUSE daemon, which init starts
+// and stops off that key; on Linux thimsy-session's Shares module, which mounts SMB and NFS with the
+// kernel's clients (linux/docs/session.md, "Network shares"). Nothing here controls a service.
+// Storage and the credential encoding come from NanoShareConfig.cpp (moved from the daemon's
+// share_config.cpp, whose encoding the firmware still calls, and which Settings and TvSettings
+// mirror in Java), so a share added anywhere is the same share.
+//
+// Which protocols the type chooser offers is the platform's: SMB and NFS need
+// Cap::NetworkShares, WebDAV and FTP Cap::NetworkSharesFuse (Android has both; Linux has the second
+// once thimsy-sharefs ships, WEBDAV). The Syncthing row needs Cap::Syncthing.
 //
 // Once a share is mounted it appears at /mnt/shares/<name>, which is an ordinary path: the folder
 // picker behind "Search for Media Servers" lists it (see NanoMenuPS3Folder.cpp), the File Explorer
@@ -20,30 +27,74 @@
 
 #include "NanoMenu.h"
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
-
-#include <share_config.h>
+#include "NanoPlatform.h"  // nanoplat::get().has(): which protocols this platform mounts
+#include "NanoShareConfig.h"
 
 #include <stdio.h>
 #include <stdlib.h>   // atoi, for the port field
 #include <string.h>
 #include <utils/Log.h>
 
+#include <string>
+#include <vector>
+
 namespace android {
 
-using gammaos::sharefs::ShareConfig;
-using gammaos::sharefs::ShareType;
-using gammaos::sharefs::ShareError;
-using gammaos::sharefs::kMaxShares;
+using nanoshare::ShareConfig;
+using nanoshare::ShareType;
+using nanoshare::ShareError;
+using nanoshare::kMaxShares;
 
 // Dialog theme keys owned by this screen (see applyThemeSetting).
 static const int kNsTypeDlg   = 35;   // share-type chooser
 static const int kNsRemoveDlg = 36;   // remove-share confirm
 
-// The share-type chooser's option order, which is also the index applyThemeSetting hands back.
+// The share-type chooser's option order. The chooser lists the types this platform offers
+// (nsOfferedTypes), in this order; its index is what applyThemeSetting hands back.
 static const ShareType kNsTypeOrder[] = {
     ShareType::kSmb, ShareType::kNfs, ShareType::kWebdav, ShareType::kFtp,
 };
-static const int kNsTypeCount = (int)(sizeof(kNsTypeOrder) / sizeof(kNsTypeOrder[0]));
+
+// Whether this platform mounts shares of type t: SMB and NFS with Cap::NetworkShares, WebDAV and
+// FTP with Cap::NetworkSharesFuse (a user-space file system). Android: all four. Linux: SMB and NFS
+// with the kernel's clients (SHARES), WebDAV and FTP once thimsy-sharefs ships (WEBDAV).
+static bool nsTypeOffered(ShareType t) {
+    const nanoplat::Platform& platform = nanoplat::get();
+    switch (t) {
+        case ShareType::kSmb:
+        case ShareType::kNfs:    return platform.has(nanoplat::Cap::NetworkShares);
+        case ShareType::kWebdav:
+        case ShareType::kFtp:    return platform.has(nanoplat::Cap::NetworkSharesFuse);
+        default:                 return false;
+    }
+}
+
+// The chooser's options: kNsTypeOrder less what this platform does not mount.
+static std::vector<ShareType> nsOfferedTypes() {
+    std::vector<ShareType> out;
+    for (ShareType t : kNsTypeOrder)
+        if (nsTypeOffered(t)) out.push_back(t);
+    return out;
+}
+
+// What the list's Add Share row says it connects to, naming only the offered protocols.
+static std::string nsOfferedTypesText() {
+    const std::vector<ShareType> types = nsOfferedTypes();
+    std::string out;
+    for (size_t i = 0; i < types.size(); i++) {
+        if (i > 0) out += (i + 1 == types.size()) ? " or " : ", ";
+        out += nanoshare::shareTypeName(types[i]);
+    }
+    return out;
+}
+
+// Why a share of a type this platform does not mount cannot be switched on ("" when it can). A
+// stored share keeps its type; only switching it on is refused.
+static std::string nsTypeProblem(const ShareConfig& c) {
+    if (c.type == ShareType::kUnknown || nsTypeOffered(c.type)) return std::string();
+    return std::string("This system cannot connect to ") + nanoshare::shareTypeName(c.type) +
+           " shares yet. Choose another share type.";
+}
 
 // What each protocol calls the thing that goes in the "path" field, and what a blank port means.
 // Getting this wrong is the most common reason a share does not mount, so the row says the right
@@ -82,20 +133,20 @@ void NanoMenu::buildSharesList(Ps3Level& out) {
     GLuint nmap = nmapForIcon(6);   // network glyph
     GLuint nicon = iconTexForIcon(6);   // colour tex so the DSi/Minima flat card is never blank / glass-leaked
 
-    std::vector<ShareConfig> shares = gammaos::sharefs::loadShares();
+    std::vector<ShareConfig> shares = nanoshare::loadShares();
     for (const ShareConfig& c : shares) {
         Ps3Item it; it.kind = PS3_NS_SHARE; it.a = c.slot;
         it.label = c.name;
         // The subtitle is what the user needs to tell two shares apart at a glance.
-        it.desc = std::string(gammaos::sharefs::shareTypeName(c.type)) + "  " + c.host +
+        it.desc = std::string(nanoshare::shareTypeName(c.type)) + "  " + c.host +
                   (c.path.empty() ? std::string() : "/" + c.path);
         // Distinguish "the user turned this off" from "it is on but not connected": the second is
         // a problem to look at, the first is not.
         // A failed attempt is reported by its label ("Sign-in refused"); the editor explains it.
-        const ShareError err = gammaos::sharefs::shareError(c.slot);
+        const ShareError err = nanoshare::shareError(c.slot);
         if (!c.enabled)                                       it.value = "Off";
-        else if (gammaos::sharefs::isShareMounted(c.name))    it.value = "Connected";
-        else if (err != ShareError::kNone)                    it.value = gammaos::sharefs::shareErrorLabel(err);
+        else if (nanoshare::isShareMounted(c.name))    it.value = "Connected";
+        else if (err != ShareError::kNone)                    it.value = nanoshare::shareErrorLabel(err);
         else                                                  it.value = "Connecting...";
         it.iconTex = nicon; it.nmapTex = nmap;
         it.iconR = it.iconG = it.iconB = 1.0f;
@@ -104,7 +155,9 @@ void NanoMenu::buildSharesList(Ps3Level& out) {
 
     if ((int)shares.size() < kMaxShares) {
         Ps3Item it; it.kind = PS3_NS_ADD; it.label = "Add Share";
-        it.desc = "Connect to an SMB, NFS, WebDAV or FTP server on your network.";
+        // Names the protocols this platform mounts. With all four (Android) it is the text as it was,
+        // "Connect to an SMB, NFS, WebDAV or FTP server on your network."
+        it.desc = "Connect to an " + nsOfferedTypesText() + " server on your network.";
         it.iconTex = iconTexForIcon(22); it.nmapTex = nmapForIcon(22);
         it.iconR = it.iconG = it.iconB = 1.0f;
         out.items.push_back(it);
@@ -119,8 +172,9 @@ void NanoMenu::buildSharesList(Ps3Level& out) {
 
     // Syncthing lives here with the other ways of reaching files over the network. A plain
     // leaf: the PS3_DATA_LEAF dispatch opens the client by its English label
-    // (NanoMenuPS3Menu.cpp), so the label stays untranslated like the top-level leaves.
-    {
+    // (NanoMenuPS3Menu.cpp), so the label stays untranslated like the top-level leaves. Shown only
+    // where the platform runs Syncthing (Cap::Syncthing: Android; Linux once SYNCTHING ships it).
+    if (nanoplat::get().has(nanoplat::Cap::Syncthing)) {
         Ps3Item it; it.kind = PS3_DATA_LEAF; it.label = "Syncthing";
         it.desc = trDyn("Keep folders on this device in sync with your other devices and computers. Runs in the background.");
         it.iconTex = nicon; it.nmapTex = nmap;
@@ -142,7 +196,7 @@ void NanoMenu::nsOpenList() {
 void NanoMenu::buildShareEditor(Ps3Level& out) {
     out.items.clear(); out.sel = 0; out.screenKind = NS_EDITOR;
     ShareConfig c;
-    if (!gammaos::sharefs::loadShare(mNsEditSlot, &c)) {
+    if (!nanoshare::loadShare(mNsEditSlot, &c)) {
         // A brand-new share has no name yet, so loadShare finds nothing. Show the blank form.
         c.slot = mNsEditSlot;
     }
@@ -156,8 +210,10 @@ void NanoMenu::buildShareEditor(Ps3Level& out) {
     };
 
     // Enabled sits at the top but is only meaningful once the share is complete; say why when it
-    // is not, instead of letting the user turn on a mount that cannot succeed.
-    const std::string problem = gammaos::sharefs::shareProblem(c);
+    // is not, instead of letting the user turn on a mount that cannot succeed. A type this platform
+    // does not mount counts too (nsTypeProblem; never on Android, which mounts all four).
+    std::string problem = nanoshare::shareProblem(c);
+    if (problem.empty()) problem = nsTypeProblem(c);
     { Ps3Item it; it.label = "Enabled"; it.kind = PS3_NS_FIELD; it.a = NSF_ENABLED;
       it.value = c.enabled ? "On" : "Off";
       if (!problem.empty()) { it.value = "Off"; it.desc = problem; }
@@ -169,7 +225,7 @@ void NanoMenu::buildShareEditor(Ps3Level& out) {
 
     add("Name", NSF_NAME, c.name.empty() ? "(required)" : c.name);
     add("Type", NSF_TYPE, c.type == ShareType::kUnknown
-                              ? "(required)" : gammaos::sharefs::shareTypeName(c.type));
+                              ? "(required)" : nanoshare::shareTypeName(c.type));
     add("Server", NSF_HOST, c.host.empty() ? "(required)" : c.host);
     // No port row for NFS: the client asks the server's portmapper where nfsd and mountd are
     // listening, so a port typed here would be ignored.
@@ -225,15 +281,16 @@ void NanoMenu::buildShareEditor(Ps3Level& out) {
     // noticing an empty folder later.
     { Ps3Item it; it.kind = PS3_NS_FIELD; it.a = NSF_STATUS; it.label = "Status";
       if (!c.enabled) it.value = "Not connected";
-      else if (gammaos::sharefs::isShareMounted(c.name)) {
+      else if (nanoshare::isShareMounted(c.name)) {
           it.value = "Connected";
-          char b[320]; snprintf(b, sizeof(b), trDyn("Available at %s"), ("/mnt/shares/" + c.name).c_str());
+          char b[320];
+          snprintf(b, sizeof(b), trDyn("Available at %s"), nanoshare::shareMountPoint(c.name).c_str());
           it.desc = b;
-      } else if (const ShareError e = gammaos::sharefs::shareError(c.slot);
+      } else if (const ShareError e = nanoshare::shareError(c.slot);
                  e != ShareError::kNone) {
           // The daemon's last attempt failed and init will try again; say why it failed.
-          it.value = gammaos::sharefs::shareErrorLabel(e);
-          it.desc = gammaos::sharefs::shareErrorHint(e, c.type);
+          it.value = nanoshare::shareErrorLabel(e);
+          it.desc = nanoshare::shareErrorHint(e, c.type);
       } else {
           it.value = "Connecting...";
           it.desc = "If this does not change, check the server address and sign-in details.";
@@ -256,16 +313,18 @@ void NanoMenu::nsOpenEditor(int slot, bool isNew) {
 }
 
 void NanoMenu::nsAddShare() {
-    int slot = gammaos::sharefs::firstFreeSlot();
+    int slot = nanoshare::firstFreeSlot();
     if (slot == 0) return;   // the list screen already says why; nothing to do
     // Seed the slot with a sensible default so the editor has something to show and the share has
-    // an identity from the moment it exists. SMB is the overwhelmingly common case on a home LAN.
+    // an identity from the moment it exists. SMB is the overwhelmingly common case on a home LAN
+    // (the first type the platform offers, which is SMB wherever any is).
     ShareConfig c;
     c.slot = slot;
     char b[32]; snprintf(b, sizeof(b), "Share %d", slot);
     c.name = b;
-    c.type = ShareType::kSmb;
-    gammaos::sharefs::saveShare(c);
+    const std::vector<ShareType> offered = nsOfferedTypes();
+    c.type = offered.empty() ? ShareType::kSmb : offered.front();
+    nanoshare::saveShare(c);
     ALOGI("shares: created slot %d", slot);
     nsOpenEditor(slot, true);
 }
@@ -273,12 +332,12 @@ void NanoMenu::nsAddShare() {
 void NanoMenu::nsDiscardIfUnconfigured() {
     if (!mNsEditIsNew || mNsEditSlot < 1) return;
     ShareConfig c;
-    if (gammaos::sharefs::loadShare(mNsEditSlot, &c)) {
+    if (nanoshare::loadShare(mNsEditSlot, &c)) {
         // "Untouched" means the server was never entered, which is the one field a share is
         // useless without. Anything the user did type is worth keeping, even if incomplete.
         if (c.host.empty()) {
             ALOGI("shares: discarding unconfigured slot %d", mNsEditSlot);
-            gammaos::sharefs::deleteShare(mNsEditSlot);
+            nanoshare::deleteShare(mNsEditSlot);
         }
     }
     mNsEditIsNew = false;
@@ -303,8 +362,8 @@ void NanoMenu::nsTick() {
     // while the screen is open instead of after leaving and coming back.
     std::string sig;
     for (const std::string& n : mountedShareNames()) { sig += n; sig += '\n'; }
-    for (int slot = 1; slot <= gammaos::sharefs::kMaxShares; slot++) {
-        sig += gammaos::sharefs::shareErrorKey(gammaos::sharefs::shareError(slot));
+    for (int slot = 1; slot <= nanoshare::kMaxShares; slot++) {
+        sig += nanoshare::shareErrorKey(nanoshare::shareError(slot));
         sig += '\n';
     }
     if (sig == mNsMountSig) return;
@@ -333,42 +392,45 @@ void NanoMenu::nsRefreshStackLevels() {
 
 void NanoMenu::nsToggleEnabled() {
     ShareConfig c;
-    if (!gammaos::sharefs::loadShare(mNsEditSlot, &c)) return;
+    if (!nanoshare::loadShare(mNsEditSlot, &c)) return;
     if (!c.enabled) {
         // Refuse to enable something that cannot mount, and say what is missing. Otherwise the
         // daemon fails in the log and the UI just sits on "Connecting..." forever.
-        const std::string problem = gammaos::sharefs::shareProblem(c);
+        std::string problem = nanoshare::shareProblem(c);
+        if (problem.empty()) problem = nsTypeProblem(c);
         if (!problem.empty()) {
             feInfoDialog("Cannot Connect Yet", problem);
             return;
         }
     }
-    gammaos::sharefs::setShareEnabled(mNsEditSlot, !c.enabled);
+    nanoshare::setShareEnabled(mNsEditSlot, !c.enabled);
     ALOGI("shares: slot %d %s", mNsEditSlot, c.enabled ? "disabled" : "enabled");
     nsRefreshStackLevels();
 }
 
 void NanoMenu::nsSetType(int typeIdx) {
-    if (typeIdx < 0 || typeIdx >= kNsTypeCount) return;
+    // The chooser listed nsOfferedTypes(), so its index is into that list.
+    const std::vector<ShareType> offered = nsOfferedTypes();
+    if (typeIdx < 0 || typeIdx >= (int)offered.size()) return;
     ShareConfig c;
-    if (!gammaos::sharefs::loadShare(mNsEditSlot, &c)) return;
-    ShareType want = kNsTypeOrder[typeIdx];
+    if (!nanoshare::loadShare(mNsEditSlot, &c)) return;
+    ShareType want = offered[typeIdx];
     if (want == c.type) return;
     c.type = want;
     // A port that was the old protocol's default is meaningless under the new one, and the fields
     // themselves change shape (NFS drops the credentials), so reset the port to "default" rather
     // than leaving 445 on an FTP share.
     c.port = 0;
-    gammaos::sharefs::saveShare(c);
+    nanoshare::saveShare(c);
     // Changing the protocol of a live mount would leave it serving the old one until something
     // restarted it, so take it down and let the user turn it back on when the details are right.
-    if (c.enabled) gammaos::sharefs::setShareEnabled(c.slot, false);
+    if (c.enabled) nanoshare::setShareEnabled(c.slot, false);
     nsRefreshStackLevels();
 }
 
 void NanoMenu::nsOpenRemoveConfirm() {
     ShareConfig c;
-    if (!gammaos::sharefs::loadShare(mNsEditSlot, &c)) return;
+    if (!nanoshare::loadShare(mNsEditSlot, &c)) return;
     mPs3DlgOptions.clear(); mPs3DlgSwatch.clear();
     mPs3DlgSlider = false; mPs3DlgKind = 1; mPs3DlgThemeKey = kNsRemoveDlg;
     { char b[256]; snprintf(b, sizeof(b), trDyn("Remove %s"), c.name.c_str()); mPs3DlgTitle = b; }
@@ -385,7 +447,7 @@ void NanoMenu::nsOpenRemoveConfirm() {
 void NanoMenu::nsRemoveShare() {
     if (mNsEditSlot < 1) return;
     ALOGI("shares: removing slot %d", mNsEditSlot);
-    gammaos::sharefs::deleteShare(mNsEditSlot);
+    nanoshare::deleteShare(mNsEditSlot);
     mNsEditSlot = 0; mNsEditIsNew = false;
     // Leave the editor, then refresh the list underneath it.
     if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == NS_EDITOR) mPs3Stack.pop_back();
@@ -394,7 +456,7 @@ void NanoMenu::nsRemoveShare() {
 
 void NanoMenu::nsEditField(int field) {
     ShareConfig cur;
-    if (!gammaos::sharefs::loadShare(mNsEditSlot, &cur)) return;
+    if (!nanoshare::loadShare(mNsEditSlot, &cur)) return;
 
     switch (field) {
         case NSF_ENABLED:  nsToggleEnabled(); return;
@@ -407,12 +469,12 @@ void NanoMenu::nsEditField(int field) {
             if (field == NSF_TLS)             c.useTls = !c.useTls;
             else if (field == NSF_SELFSIGNED) c.allowSelfSigned = !c.allowSelfSigned;
             else                              c.readOnly = !c.readOnly;
-            gammaos::sharefs::saveShare(c);
+            nanoshare::saveShare(c);
             // These flags are applied when the connection is made, so a running share has to be
             // restarted to pick the change up. Do that only when it is actually up.
-            if (c.enabled && gammaos::sharefs::isShareMounted(c.name)) {
-                gammaos::sharefs::setShareEnabled(c.slot, false);
-                gammaos::sharefs::setShareEnabled(c.slot, true);
+            if (c.enabled && nanoshare::isShareMounted(c.name)) {
+                nanoshare::setShareEnabled(c.slot, false);
+                nanoshare::setShareEnabled(c.slot, true);
             }
             nsRefreshStackLevels();
             return;
@@ -422,10 +484,12 @@ void NanoMenu::nsEditField(int field) {
             mPs3DlgSlider = false; mPs3DlgKind = 1; mPs3DlgThemeKey = kNsTypeDlg;
             mPs3DlgTitle = "Share Type"; mPs3DlgBody.clear();
             mPs3DlgSel = 0;
-            for (int i = 0; i < kNsTypeCount; i++) {
-                mPs3DlgOptions.push_back(gammaos::sharefs::shareTypeName(kNsTypeOrder[i]));
+            // Only the types this platform mounts (all four on Android).
+            const std::vector<ShareType> offered = nsOfferedTypes();
+            for (int i = 0; i < (int)offered.size(); i++) {
+                mPs3DlgOptions.push_back(nanoshare::shareTypeName(offered[i]));
                 mPs3DlgSwatch.push_back(-1);
-                if (kNsTypeOrder[i] == cur.type) mPs3DlgSel = i;
+                if (offered[i] == cur.type) mPs3DlgSel = i;
             }
             mPs3DlgOrigSel = mPs3DlgSel;
             mPs3DlgIconTex = 0; mPs3DlgIconNmap = nmapForIcon(22);
@@ -486,7 +550,7 @@ void NanoMenu::nsEditField(int field) {
     openOskForPassword(prompt, [this, slot, field](const std::string& val) {
         auto cannotSave = [this](const char* why) { feInfoDialog(trDyn("Cannot Save"), trDyn(why)); };
         ShareConfig c;
-        if (!gammaos::sharefs::loadShare(slot, &c)) {
+        if (!nanoshare::loadShare(slot, &c)) {
             // A new share whose name has not been committed yet has no stored record to load.
             c = ShareConfig();
             c.slot = slot;
@@ -501,10 +565,10 @@ void NanoMenu::nsEditField(int field) {
                 while (!v.empty() && v.back() == ' ') v.pop_back();
                 if (v.empty() || v == "." || v == "..") return;   // keep the old name
                 if (v == c.name) return;
-                if (v.size() > gammaos::sharefs::kMaxPropValue) { cannotSave("The name is too long."); return; }
+                if (v.size() > nanoshare::kMaxPropValue) { cannotSave("The name is too long."); return; }
                 // The mount point is derived from the name, so a rename has to take the old mount
                 // down; the user turns it back on and it comes up under the new folder.
-                if (c.enabled) gammaos::sharefs::setShareEnabled(slot, false);
+                if (c.enabled) nanoshare::setShareEnabled(slot, false);
                 c.name = v;
                 break;
             }
@@ -523,9 +587,9 @@ void NanoMenu::nsEditField(int field) {
             default: return;
         }
         // A property silently drops a value over 91 bytes, so say so instead of losing the edit.
-        const std::string tooLong = gammaos::sharefs::shareTooLong(c);
+        const std::string tooLong = nanoshare::shareTooLong(c);
         if (!tooLong.empty()) { cannotSave(tooLong.c_str()); return; }
-        if (!gammaos::sharefs::saveShare(c)) cannotSave("The share settings could not be saved.");
+        if (!nanoshare::saveShare(c)) cannotSave("The share settings could not be saved.");
         nsRefreshStackLevels();
     });
     mOskPasswordMode = masked; mOskPlaintext = !masked;

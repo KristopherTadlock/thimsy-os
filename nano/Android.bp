@@ -80,6 +80,7 @@ cc_binary {
         "NanoMenuFileExplorer.cpp",
         "NanoArchive.cpp",
         "NanoMenuShares.cpp",
+        "NanoShareConfig.cpp",      // share storage, moved from share_config.cpp (SHARES)
         "NanoSyncthing.cpp",        // Syncthing REST client + model
         "NanoMenuSyncthing.cpp",    // Syncthing screens (Settings > Syncthing)
         "NanoMenuPS3Menu.cpp",
@@ -190,8 +191,9 @@ cc_binary {
         "libtinyxml2",   // XML DOM parser for the ES-DE theme engine (NanoEsdeTheme)
         "libnanosvg_nano",   // SVG rasterizer for ES-DE theme logos (NanoThemeEngine)
         "libcurl",           // scraper HTTP, reusing connections (NanoScraper)
-        // Share storage + credential encoding, shared with the gammaos-sharefs daemon so a share
-        // added in the menu is written exactly as the daemon expects to read it.
+        // The share password encoding, shared with the gammaos-sharefs daemon so a share added in
+        // the menu is written exactly as the daemon expects to read it: platform/firmware/
+        // ShareSecrets.cpp calls it (the storage itself is NanoShareConfig.cpp since SHARES).
         "libgammaos_sharecfg",
     ],
 

@@ -1,0 +1,155 @@
+/*
+ * Copyright (C) 2026 GammaOS
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ */
+
+// Network Shares' configuration as Nano reads and writes it: where a share is stored, its checks,
+// and the reason its last connection failed. Moved into Nano from the gammaos-sharefs daemon's
+// share_config.h and .cpp (SHARES, docs/linux/DECISIONS.md CU-SHARES) so both builds compile the
+// same storage code; the menu is NanoMenuShares.cpp.
+//
+// A share is a slot of system properties, the same keys on both builds:
+//
+//   persist.gammaos.share.<n>.name      display name, also the directory under /mnt/shares
+//   persist.gammaos.share.<n>.type      smb | nfs | webdav | ftp
+//   persist.gammaos.share.<n>.host      hostname or address
+//   persist.gammaos.share.<n>.port      optional, 0/unset = protocol default
+//   persist.gammaos.share.<n>.path      SMB share name, or remote directory for WebDAV/FTP/NFS
+//   persist.gammaos.share.<n>.user      empty = guest/anonymous
+//   persist.gammaos.share.<n>.pass      the stored password (platform/seams/ShareSecrets.h)
+//   persist.gammaos.share.<n>.domain    SMB workgroup, optional
+//   persist.gammaos.share.<n>.tls       1 = https (WebDAV) / ftps (FTP)
+//   persist.gammaos.share.<n>.insecure  1 = with tls, accept a self-signed certificate
+//   persist.gammaos.share.<n>.ro        1 = mount read-only
+//   persist.gammaos.share.<n>.enabled   1 = mount it
+//   sys.gammaos.share.<n>.error         why the last attempt failed (ShareSecrets.h's errorKey)
+//
+// What mounts a share differs. On Android, init starts one gammaos-sharefs daemon per enabled slot
+// (its rc triggers on .enabled) and the daemon reads the same keys through share_config.cpp, which
+// Settings and TvSettings mirror in Java. On Linux, thimsy-session's Shares module watches the keys
+// and mounts SMB and NFS shares with the kernel's clients (linux/docs/session.md, "Network shares").
+// Either way the mount appears at /mnt/shares/<name>.
+//
+// Only the password's encoding and the error key's name are the platform's (ShareSecrets.h). The
+// firmware's encoding is the daemon's own, called from libgammaos_sharecfg, so a share written here
+// is byte for byte what the daemon, Settings and TvSettings expect. The names live in namespace
+// nanoshare so they never clash with share_config.cpp's gammaos::sharefs, which the firmware links.
+
+#ifndef NANO_SHARE_CONFIG_H
+#define NANO_SHARE_CONFIG_H
+
+#include <stddef.h>
+
+#include <string>
+#include <vector>
+
+namespace nanoshare {
+
+enum class ShareType {
+    kUnknown = 0,
+    kSmb,      // SMB2/SMB3
+    kWebdav,   // WebDAV over HTTP(S)
+    kFtp,      // FTP/FTPS
+    kNfs,      // NFS
+};
+
+ShareType shareTypeFromString(const std::string& s);
+const char* shareTypeName(ShareType t);      // "SMB", "NFS", ... for display
+const char* shareTypeKey(ShareType t);       // "smb", "nfs", ... as stored
+
+// A share as configured by the user.
+struct ShareConfig {
+    int         slot = 0;  // 1..kMaxShares; which persist.gammaos.share.<n>.* set this came from
+    std::string name;      // display name, also the directory under /mnt/shares
+    ShareType   type = ShareType::kUnknown;
+    std::string host;      // hostname or address
+    int         port = 0;  // 0 = protocol default
+    std::string path;      // SMB share name, or the remote directory for WebDAV/FTP/NFS
+    std::string user;      // empty = anonymous / guest; unused for NFS, which
+                           // authorises by address rather than by credentials
+    std::string password;  // plain text in memory; encoded on the way to a property
+    std::string domain;    // SMB workgroup, optional
+    bool        readOnly = false;
+    bool        enabled = false;   // the user's intent, not whether it is mounted right now
+    // Encrypt the connection: https for WebDAV, ftps for FTP. Its own flag rather than inferred from
+    // the port, because a NAS commonly serves WebDAV over TLS on a port of its own (Synology's
+    // default is 5006). Ignored by SMB, which negotiates its own encryption, and by NFS.
+    bool        useTls = false;
+    // With useTls, accept a server certificate that does not chain to a system CA or does not match
+    // the host name (home NAS boxes almost always present a self-signed one).
+    bool        allowSelfSigned = false;
+};
+
+// How many shares the system offers. Kept small deliberately: each one holds a connection, and
+// these are memory-constrained devices.
+constexpr int kMaxShares = 4;
+
+// Read every configured share, in slot order. Passwords come back decoded.
+std::vector<ShareConfig> loadShares();
+
+// Read one slot (1..kMaxShares). Returns false if that slot has no share in it.
+bool loadShare(int slot, ShareConfig* out);
+
+// Longest value a system property holds (PROP_VALUE_MAX - 1). A longer one is not stored at all.
+constexpr size_t kMaxPropValue = 91;
+
+// The first field of cfg too long to store, as a sentence ("The password is too long."), or ""
+// when everything fits. The password is stored hex-encoded, so it may be half as long.
+std::string shareTooLong(const ShareConfig& cfg);
+
+// Write a share into its slot. Encodes the password. Does not start or stop anything. False, with
+// nothing written, when a field is too long (shareTooLong), or when a property write failed.
+bool saveShare(const ShareConfig& cfg);
+
+// Clear a slot completely, stopping its mount first.
+void deleteShare(int slot);
+
+// The first unused slot, or 0 when all of them are taken.
+int firstFreeSlot();
+
+// Set the enabled flag, which is what starts or stops the mount (init's trigger on Android,
+// thimsy-session's key watch on Linux).
+void setShareEnabled(int slot, bool enabled);
+
+// Where a share appears: the platform's mount root (ShareSecrets.h, /mnt/shares on both builds),
+// then the share's name.
+std::string shareMountPoint(const std::string& name);
+
+// Is this share's mount live right now? Reads the kernel mount table, so it never blocks on an
+// unreachable server the way statting the mount point would.
+bool isShareMounted(const std::string& name);
+
+// The same check on mountinfo text; the kernel writes a space in a path as \040.
+bool mountInfoHasMountPoint(const std::string& mountinfo, const std::string& mountPoint);
+
+// Everything wrong with this share that would stop it mounting, as a short sentence, or "" when it
+// looks complete. Used to explain a greyed-out Enable rather than letting the mount fail silently.
+std::string shareProblem(const ShareConfig& cfg);
+
+// Why a share that is switched on is not mounted, as the mounter last recorded it in
+// sys.gammaos.share.<n>.error (cleared once the share mounts and when it is switched off). It is a
+// sys. property rather than persist. because it only describes this boot's attempts.
+enum class ShareError {
+    kNone = 0,
+    kUnreachable,   // nothing answered at the address and port
+    kSignIn,        // the server refused the user name or password
+    kNotFound,      // no such SMB share, or no such folder on the server
+    kDenied,        // signed in (or NFS) but the server refused access
+    kCertificate,   // TLS certificate not trusted: self-signed or for another name
+    kTls,           // the encrypted connection could not be set up at all
+    kProtocol,      // something answered, but not as the chosen protocol
+    kFailed,        // anything else
+};
+
+const char* shareErrorKey(ShareError e);              // as stored, "" for kNone
+ShareError shareErrorFromKey(const std::string& key);
+ShareError shareError(int slot);
+// A short label for the status row ("Sign-in refused") and a sentence on what to do about it.
+const char* shareErrorLabel(ShareError e);
+std::string shareErrorHint(ShareError e, ShareType type);
+
+}  // namespace nanoshare
+
+#endif  // NANO_SHARE_CONFIG_H

@@ -947,13 +947,15 @@ static bool ps3DataSubmenuEmpty(const Ps3DataItem* d, const std::string& id) {
 // row gates here and in ps3QuickActionAvailable): System Settings > Android Settings opens the
 // platform's own settings app (launchAndroidSettings); Restore Default Settings erases the user's
 // settings (Cap::FactoryReset, as the Settings tree's Factory Reset); the Game category's
-// Applications lists the platform's apps (Cap::Applications, E-21).
+// Applications lists the platform's apps (Cap::Applications, E-21); System Settings > Network Shares
+// mounts SMB and NFS shares (Cap::NetworkShares, SHARES).
 static bool ps3FeatureRowAvailable(const char* name) {
     if (!name) return true;
     const nanoplat::Platform& platform = nanoplat::get();
     if (!strcmp(name, "Android Settings")) return platform.has(nanoplat::Cap::SystemSettingsApp);
     if (!strcmp(name, "Restore Default Settings")) return platform.has(nanoplat::Cap::FactoryReset);
     if (!strcmp(name, "Applications")) return platform.has(nanoplat::Cap::Applications);
+    if (!strcmp(name, "Network Shares")) return platform.has(nanoplat::Cap::NetworkShares);
     return true;
 }
 

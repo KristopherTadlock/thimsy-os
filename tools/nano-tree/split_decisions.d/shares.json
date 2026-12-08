@@ -1,0 +1,10 @@
+{
+  "comment": [
+    "SHARES' hand decisions (CU-SHARES): Network Shares' menu is shared code on both builds. Its storage moved",
+    "into nano/ as NanoShareConfig.cpp, and the daemon's password encoding is behind platform/seams/ShareSecrets.h,",
+    "so the menu no longer reaches share_config.h. This overrides I32 (NanoMenuShares.cpp firmware-only)."
+  ],
+  "decisions": {
+    "NanoMenuShares.cpp": {"section": "core", "reason": "Network Shares' editor, shared (SHARES, CU-SHARES): SMB and NFS on Linux through thimsy-session's kernel mounts"}
+  }
+}
