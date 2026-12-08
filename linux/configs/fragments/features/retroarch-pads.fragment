@@ -1,0 +1,4 @@
+# RetroArch's profiles for common pads (LAUNCH-NANO, docs/linux/controls.md
+# P-56; DECISIONS.md CU-LAUNCH-NANO). Every tier ships RetroArch, so every tier
+# ships its pads' profiles.
+BR2_PACKAGE_RETROARCH_JOYPAD_AUTOCONFIG=y

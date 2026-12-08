@@ -1,0 +1,16 @@
+config BR2_PACKAGE_RETROARCH_JOYPAD_AUTOCONFIG
+	bool "retroarch-joypad-autoconfig"
+	depends on BR2_PACKAGE_RETROARCH
+	help
+	  RetroArch's udev joypad profiles for common pads, installed
+	  to /usr/share/retroarch/autoconfig/udev. Nano's launcher
+	  links them, with thimsy-padd's Thimsy Gamepad profile, into
+	  the folder its per-launch append config names
+	  (docs/linux/controls.md P-56; DECISIONS.md CU-LAUNCH-NANO).
+	  Pads mirrored by thimsy-padd keep their name and vid:pid, so
+	  these profiles match them.
+
+	  Licence: MIT (the profiles), Zlib (sdl3's gamecontrollerdb
+	  file, not installed).
+
+	  https://github.com/libretro/retroarch-joypad-autoconfig

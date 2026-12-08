@@ -1,0 +1,43 @@
+# External pads (LAUNCH-NANO, docs/linux/controls.md 7.4 and 4.12; DECISIONS.md
+# CU-LAUNCH-NANO): the kernel drivers of the common pads thimsy-padd mirrors,
+# their force feedback, the player LEDs and lightbars padd lights, and HID over
+# Bluetooth. Built in, not modules: the image loads only the modules
+# device.json names (S03modules), and a pad is plugged in at any time.
+# ROCKNIX's RK3566 config has most of them; stating them keeps a change on
+# ROCKNIX's side from dropping one. None is critical to boot, so none is in
+# kernel-critical.d. Option names from Linux 6.x's Kconfig as remembered
+# (guess: thimsy-import's conformance check reads them against the merged
+# config at the first build).
+# SPDX-License-Identifier: MIT
+
+# Input, HID and the joystick class.
+CONFIG_INPUT_JOYSTICK=y
+CONFIG_INPUT_FF_MEMLESS=y
+CONFIG_HID=y
+CONFIG_HID_GENERIC=y
+CONFIG_USB_HID=y
+CONFIG_HIDRAW=y
+# HID over Bluetooth: Classic (HIDP) and LE (uhid, which BlueZ's HoG uses).
+CONFIG_UHID=y
+CONFIG_BT_HIDP=y
+
+# LEDs: the player LEDs and lightbars (controls.md 4.12).
+CONFIG_NEW_LEDS=y
+CONFIG_LEDS_CLASS=y
+CONFIG_LEDS_CLASS_MULTICOLOR=y
+
+# Xbox 360, Xbox One and Series pads over USB (xpad), their rumble and LEDs.
+CONFIG_JOYSTICK_XPAD=y
+CONFIG_JOYSTICK_XPAD_FF=y
+CONFIG_JOYSTICK_XPAD_LEDS=y
+# Xbox One S and Series pads over Bluetooth (rumble).
+CONFIG_HID_MICROSOFT=y
+# DualSense and DualShock 4 (hid-playstation).
+CONFIG_HID_PLAYSTATION=y
+CONFIG_PLAYSTATION_FF=y
+# DualShock 3 and older Sony pads (hid-sony).
+CONFIG_HID_SONY=y
+CONFIG_SONY_FF=y
+# Switch Pro, Joy-Cons and the NSO pads (hid-nintendo).
+CONFIG_HID_NINTENDO=y
+CONFIG_NINTENDO_FF=y

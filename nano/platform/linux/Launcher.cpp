@@ -20,6 +20,7 @@
 
 #include "Launcher.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -33,6 +34,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <functional>
 #include <map>
 #include <mutex>
@@ -42,22 +44,40 @@
 #include <cutils/properties.h>
 #include <log/log.h>
 
+#include "Emulators.h"        // emulatorDefinitions, deviceFacts
+#include "NanoJson.h"
+#include "NanoLaunch.h"       // readLaunchFileId
 #include "NanoLaunchCommit.h"
-#include "NanoMenuUtils.h"   // setLaunchRomPath, setLaunchGame
-#include "ShellGate.h"       // platformExecve
+#include "NanoMenuUtils.h"    // setLaunchRomPath, setLaunchGame
+#include "ShellGate.h"        // platformExecve
+#include "display/Display.h"  // the docked keys (DISP-OUT)
 
 extern char** environ;
 
 namespace nanolinux {
 namespace launcher {
 
+namespace emudefs = android::nanoemudefs;
+namespace njson = android::njson;
+
 const char kRetroarchPackage[] = "com.retroarch.aarch64";
 const char kGamePidKey[] = "sys.thimsy.game.pid";
 const char kAppLaunchedKey[] = "sys.gammaos.nano.app_launched";
+const char kForkSwitchEnv[] = "THIMSY_LAUNCH_FORK";
+const char kLaunchVerb[] = "launch";
+const char kLaunchJsonFile[] = "launch.json";
+const char kAppendFile[] = "ra-append.cfg";
+const char kAutoconfigDir[] = "ra-autoconfig";
+const char kShippedAutoconfigDir[] = "/usr/share/retroarch/autoconfig/udev";
+const char kGameDefinitionKey[] = "sys.thimsy.game.definition";
 
 namespace {
 
 constexpr const char kKeyPrefix[] = "sys.gammaos.nano.";
+constexpr const char kLocaleKey[] = "persist.sys.locale";
+constexpr const char kPanelRotationKey[] = "ro.thimsy.device.panel.rotation";
+// The marker prepareAutoconfig leaves once the shipped set is linked (the folder is on tmpfs).
+constexpr const char kLinkedMarker[] = ".thimsy-linked";
 
 // What Android's framework clears when it returns to Nano (nanoStopAppToHome), in its order.
 constexpr const char* kClearedAtEnd[] = {
@@ -77,9 +97,46 @@ bool endsWith(const std::string& s, const char* suffix) {
     return s.size() >= n && s.compare(s.size() - n, n, suffix) == 0;
 }
 
+bool startsWith(const std::string& s, const char* prefix) {
+    const size_t n = strlen(prefix);
+    return s.size() >= n && s.compare(0, n, prefix) == 0;
+}
+
 std::string baseName(const std::string& p) {
     const size_t slash = p.rfind('/');
     return slash == std::string::npos ? p : p.substr(slash + 1);
+}
+
+std::string dirName(const std::string& p) {
+    const size_t slash = p.rfind('/');
+    if (slash == std::string::npos) return ".";
+    if (slash == 0) return "/";
+    return p.substr(0, slash);
+}
+
+// A file name without its last extension ("a.tar.gz" -> "a.tar"; ".hidden" stays).
+std::string stemOf(const std::string& name) {
+    const size_t dot = name.rfind('.');
+    return dot == std::string::npos || dot == 0 ? name : name.substr(0, dot);
+}
+
+std::string lower(std::string s) {
+    for (char& c : s)
+        if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+    return s;
+}
+
+std::string upper(std::string s) {
+    for (char& c : s)
+        if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+    return s;
+}
+
+std::string trimmed(const std::string& s) {
+    size_t b = 0, e = s.size();
+    while (b < e && (s[b] == ' ' || s[b] == '\t' || s[b] == '\n' || s[b] == '\r')) b++;
+    while (e > b && (s[e - 1] == ' ' || s[e - 1] == '\t' || s[e - 1] == '\n' || s[e - 1] == '\r')) e--;
+    return s.substr(b, e - b);
 }
 
 // The link's target, "" when path is not a link or can't be read.
@@ -97,6 +154,53 @@ bool readHead(const std::string& path, std::string* out) {
     const size_t n = fread(buf, 1, sizeof buf, f);
     fclose(f);
     out->assign(buf, n);
+    return true;
+}
+
+// Each folder of path, made when missing (0755).
+bool makeDirs(const std::string& path, std::string* error) {
+    if (path.empty()) return fail(error, "no folder");
+    size_t pos = 1;
+    while (pos <= path.size()) {
+        size_t slash = path.find('/', pos);
+        if (slash == std::string::npos) slash = path.size();
+        const std::string part = path.substr(0, slash);
+        if (mkdir(part.c_str(), 0755) != 0 && errno != EEXIST) return fail(error, part + ": " + strerror(errno));
+        pos = slash + 1;
+    }
+    struct stat st;
+    if (stat(path.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) return fail(error, path + ": not a folder");
+    return true;
+}
+
+// text to path through a temporary file renamed over it, so a reader never sees half a file.
+bool writeFileAtomic(const std::string& path, const std::string& text, std::string* error) {
+    if (!makeDirs(dirName(path), error)) return false;
+    const std::string tmp = path + ".tmp";
+    const int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (fd < 0) return fail(error, tmp + ": " + strerror(errno));
+    size_t done = 0;
+    while (done < text.size()) {
+        const ssize_t n = write(fd, text.data() + done, text.size() - done);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) {
+            const int e = errno;
+            close(fd);
+            unlink(tmp.c_str());
+            return fail(error, tmp + ": " + strerror(e));
+        }
+        done += (size_t)n;
+    }
+    if (close(fd) != 0) {
+        const int e = errno;
+        unlink(tmp.c_str());
+        return fail(error, tmp + ": " + strerror(e));
+    }
+    if (rename(tmp.c_str(), path.c_str()) != 0) {
+        const int e = errno;
+        unlink(tmp.c_str());
+        return fail(error, path + ": " + strerror(e));
+    }
     return true;
 }
 
@@ -134,15 +238,113 @@ std::string joined(const std::vector<std::string>& argv) {
     return out;
 }
 
-// The highest descriptor the child closes before execve, taken before fork.
-int closeLimit() {
-    struct rlimit rl;
-    if (getrlimit(RLIMIT_NOFILE, &rl) != 0 || rl.rlim_cur == RLIM_INFINITY || rl.rlim_cur > 65536) return 65536;
-    return (int)rl.rlim_cur;
+// ---- planFor's parts ----
+
+// t is exactly one placeholder, "{name}".
+bool solePlaceholder(const std::string& t, std::string* name) {
+    if (t.size() < 3 || t.front() != '{' || t.back() != '}') return false;
+    if (t.find('{', 1) != std::string::npos || t.find('}') != t.size() - 1) return false;
+    *name = t.substr(1, t.size() - 2);
+    return true;
 }
 
+// The placeholders left out with no game, or no core (Launcher.h planFor).
+bool droppable(const std::string& name) { return startsWith(name, "file.") || name == "core.path"; }
+
+bool usesPlaceholder(const emudefs::LinuxLaunch& e, const char* token) {
+    for (const std::string& a : e.argv)
+        if (a.find(token) != std::string::npos) return true;
+    for (const EnvVar& v : e.env)
+        if (v.second.find(token) != std::string::npos) return true;
+    return e.cwd.find(token) != std::string::npos;
+}
+
+const char* hookName(emudefs::Hook h) {
+    switch (h) {
+        case emudefs::Hook::Linked: return "linked";
+        case emudefs::Hook::None: return "none";
+        case emudefs::Hook::Preload: break;
+    }
+    return "preload";
+}
+
+// A package's entry: the one for the request's system, else the first with no systems of its own,
+// else the first.
+const emudefs::LinuxLaunch* pickEntry(const emudefs::Definition& def, const std::string& system) {
+    if (def.launch.empty()) return nullptr;
+    if (!system.empty()) {
+        const std::string sys = lower(system);
+        for (const emudefs::LinuxLaunch& e : def.launch)
+            if (std::find(e.systems.begin(), e.systems.end(), sys) != e.systems.end()) return &e;
+    }
+    for (const emudefs::LinuxLaunch& e : def.launch)
+        if (e.systems.empty()) return &e;
+    return &def.launch[0];
+}
+
+// RetroArch's BIOS folder: its definition's "retroarch" target, {card} the card in use, or the
+// target's folder for no card (as the BIOS installer reads it, EmulatorPaths.cpp biosLayoutFor).
+std::string systemDirectoryOf(const emudefs::Definition& def, const std::string& cardRoot) {
+    for (const emudefs::BiosTarget& t : def.bios) {
+        if (t.slot != "retroarch") continue;
+        const std::string& tmpl = cardRoot.empty() && !t.noCardDir.empty() ? t.noCardDir : t.dir;
+        std::map<std::string, std::string> vars;
+        if (!cardRoot.empty()) vars["card"] = cardRoot;
+        if (!def.configHome.empty()) vars["home"] = def.configHome;
+        std::string out, why;
+        return emudefs::expand(tmpl, vars, &out, &why) ? out : std::string();
+    }
+    return std::string();
+}
+
+// "/dev/input/event12 045e:028e X" -> 12; -1 when the value names no event node.
+long eventNumber(const std::string& playerValue) {
+    const size_t sp = playerValue.find(' ');
+    const std::string node = baseName(playerValue.substr(0, sp));
+    if (!startsWith(node, "event") || node.size() == 5 || node.size() > 15) return -1;
+    long n = 0;
+    for (size_t i = 5; i < node.size(); i++) {
+        if (node[i] < '0' || node[i] > '9') return -1;
+        n = n * 10 + (node[i] - '0');
+    }
+    return n;
+}
+
+bool isHex4(const std::string& s, size_t at) {
+    if (at + 4 > s.size()) return false;
+    for (size_t i = at; i < at + 4; i++) {
+        const char c = s[i];
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) return false;
+    }
+    return true;
+}
+
+// A value for RetroArch's config: no '"' (it ends the value) and no control character.
+std::string cfgSafe(const std::string& v) {
+    std::string out;
+    for (unsigned char c : v)
+        if (c != '"' && c >= 0x20 && c != 0x7f) out.push_back((char)c);
+    return out;
+}
+
+void cfgLine(std::string* out, const std::string& key, const std::string& value) {
+    *out += key + " = \"" + cfgSafe(value) + "\"\n";
+}
+
+// System Language's choices (NanoMenuStrings.cpp kLocaleInfo): language, region. The first entry
+// of a language is its own region.
+struct LocaleRow {
+    const char* lang;
+    const char* region;
+};
+constexpr LocaleRow kLocales[] = {
+    {"en", "US"}, {"es", "ES"}, {"fr", "FR"}, {"de", "DE"}, {"it", "IT"}, {"pt", "BR"}, {"nl", "NL"}, {"ru", "RU"},
+    {"ja", "JP"}, {"ko", "KR"}, {"zh", "CN"}, {"zh", "TW"}, {"ar", "SA"}, {"tr", "TR"}, {"pl", "PL"}, {"el", "GR"},
+    {"he", "IL"}, {"th", "TH"}, {"da", "DK"}, {"fi", "FI"}, {"sv", "SE"}, {"nb", "NO"},
+};
+
 // The forked child, up to execve: async-signal-safe calls only (Nano has many threads).
-[[noreturn]] void childExec(char* const* argv, char* const* envp, int errFd, int maxFd) {
+[[noreturn]] void childExec(char* const* argv, char* const* envp, const char* cwd, int errFd, int maxFd) {
     setsid();
     sigset_t none;
     sigemptyset(&none);
@@ -154,6 +356,12 @@ int closeLimit() {
     for (int fd = 3; fd < maxFd; fd++) {
         if (fd != errFd) close(fd);
     }
+    if (cwd && chdir(cwd) != 0) {
+        int e = errno;
+        ssize_t w = write(errFd, &e, sizeof e);
+        (void)w;
+        _exit(127);
+    }
     // The platform's own start (OA-5), not through the shell gate, which refuses by default.
     nanolinux::shellgate::platformExecve(argv[0], argv, envp);
     int e = errno;
@@ -162,16 +370,30 @@ int closeLimit() {
     _exit(127);
 }
 
+// The highest descriptor the child closes before execve, taken before fork.
+int closeLimit() {
+    struct rlimit rl;
+    if (getrlimit(RLIMIT_NOFILE, &rl) != 0 || rl.rlim_cur == RLIM_INFINITY || rl.rlim_cur > 65536) return 65536;
+    return (int)rl.rlim_cur;
+}
+
+const std::vector<emudefs::Definition>& definitionsOf(const Options& options) {
+    return options.definitions ? *options.definitions : emulatorDefinitions().defs;
+}
+
 // The launcher whose commit() is running on this thread, if any: the control keys call
 // launchFromHandshake on the writing thread, inside the trigger's property_set.
 thread_local const nanoplat::Launcher* tCommitting = nullptr;
 
 class LinuxLauncherImpl : public LinuxLauncher {
  public:
-    LinuxLauncherImpl(nanoplat::Display* display, Options options) : display_(display), options_(std::move(options)) {}
+    LinuxLauncherImpl(nanoplat::Display* display, Options options, Start start)
+        : display_(display), options_(std::move(options)), start_(start) {}
 
-    // The intended contract (Launcher.h): a resident Nano. Nothing reads it yet.
+    // NanoPlatform.h's description of Linux (Launcher.h): nothing reads it.
     bool nanoExitsOnLaunch() const override { return false; }
+
+    Start start() const override { return start_; }
 
     // As the firmware writes the handshake (platform/firmware/Launcher.cpp), then each key's full
     // value is noted beside what the store kept of it.
@@ -214,21 +436,34 @@ class LinuxLauncherImpl : public LinuxLauncher {
 
     bool inCommit() const override { return tCommitting == this; }
 
-    // Checks the request and queues it: startQueued() starts it once Nano's menu has ended.
+    // Builds the launch from the definitions, checks it and queues it: startAndLeave() (or
+    // startQueued()) starts it once Nano's menu has ended.
     bool launch(const nanoplat::LaunchRequest& request, std::string* error) override {
+        const PlanContext context = contextNow();   // may read the card's state: outside mu_
         std::lock_guard<std::mutex> lock(mu_);
         requested_ = true;
         if (pid_ > 0) return fail(error, "a game is already running (pid " + std::to_string(pid_) + ")");
-        if (queued_) return fail(error, "a launch is already queued: " + joined(queued_->argv));
-        std::vector<std::string> argv;
-        if (!argvFor(request, options_, &argv, error)) return false;
-        if (access(argv[0].c_str(), X_OK) != 0) return fail(error, argv[0] + ": " + strerror(errno));
-        if (request.kind == nanoplat::LaunchRequest::Kind::Core && access(argv[2].c_str(), R_OK) != 0)
-            return fail(error, "core " + argv[2] + ": " + strerror(errno));
-        ALOGI("launch (%s, by %s) queued until Nano's menu has ended: %s",
-              request.kind == nanoplat::LaunchRequest::Kind::Core ? "core" : "package", request.trigger.c_str(),
-              joined(argv).c_str());
-        queued_.reset(new Queued{request, std::move(argv)});
+        if (queued_) return fail(error, "a launch is already queued: " + joined(queued_->plan.argv));
+        LaunchPlan plan;
+        const std::vector<emudefs::Definition>& defs = definitionsOf(options_);
+        if (!planFor(request, defs, context, &plan, error)) return false;
+        const std::string program = options_.definitionsRoot + plan.argv[0];
+        if (access(program.c_str(), X_OK) != 0) return fail(error, program + ": " + strerror(errno));
+        if (!plan.corePath.empty() && access((options_.definitionsRoot + plan.corePath).c_str(), R_OK) != 0)
+            return fail(error, "core " + plan.corePath + ": " + strerror(errno));
+        // C-7d/launch: a playlist only to a core that opens it (the shared disc rule decides; Launcher.h).
+        if (const emudefs::Definition* def = emudefs::byId(defs, plan.definition)) {
+            for (const emudefs::LinuxLaunch& e : def->launch) {
+                if (e.id != plan.entry) continue;
+                if (!acceptsContent(*def, e, plan.core, plan.rom, options_.definitionsRoot))
+                    ALOGW("launch: %s does not list %s's file type; started as asked", plan.definition.c_str(),
+                          plan.rom.c_str());
+                break;
+            }
+        }
+        ALOGI("launch (%s %s, by %s) queued until Nano's menu has ended: %s", plan.definition.c_str(),
+              plan.kind.c_str(), request.trigger.c_str(), joined(plan.argv).c_str());
+        queued_.reset(new Queued{request, std::move(plan)});
         return true;
     }
 
@@ -238,47 +473,63 @@ class LinuxLauncherImpl : public LinuxLauncher {
     }
 
     bool startQueued(std::string* error) override {
-        bool ok = false;
-        bool cleared = false;
+        std::unique_ptr<Queued> q;
+        bool requested = false;
+        {
+            std::lock_guard<std::mutex> lock(mu_);
+            q = std::move(queued_);
+            requested = requested_;
+            if (!q) requested_ = false;
+        }
+        if (error) error->clear();
+        if (!q) {
+            if (requested) clearHandshake();  // a launch was asked for and refused: it is over
+            return false;
+        }
+        GameFacts facts;
+        bool ok = prepareRun(*q, &facts, error);
         pid_t started = -1;
         {
             std::lock_guard<std::mutex> lock(mu_);
-            std::unique_ptr<Queued> q = std::move(queued_);
-            const bool requested = requested_;
-            if (!q) {
-                if (error) error->clear();
-                cleared = requested;  // a launch was asked for and refused: it is over
-            } else {
-                ok = start(*q, error);
-                cleared = !ok;
-                if (ok) started = pid_;
-            }
-            if (cleared) requested_ = false;
+            if (ok) ok = startChild(*q, facts, error);
+            if (ok) started = pid_;
+            else requested_ = false;
         }
         if (started > 0) setGamePid(started);
-        if (cleared) clearHandshake();
+        if (!ok) clearHandshake();
         return ok;
     }
 
     Leave startAndLeave(int* pidOut, std::string* error) override {
-        Leave end = Leave::NoLaunch;
-        pid_t started = -1;
+        std::unique_ptr<Queued> q;
+        bool requested = false;
         {
             std::lock_guard<std::mutex> lock(mu_);
-            std::unique_ptr<Queued> q = std::move(queued_);
-            if (error) error->clear();
-            if (q) {
-                if (start(*q, error)) {
+            q = std::move(queued_);
+            requested = requested_;
+            requested_ = false;
+        }
+        if (error) error->clear();
+        Leave end = Leave::NoLaunch;
+        pid_t started = -1;
+        if (q) {
+            GameFacts facts;
+            if (!prepareRun(*q, &facts, error)) {
+                end = Leave::NotStarted;
+            } else if (start_ == Start::Fork) {
+                std::lock_guard<std::mutex> lock(mu_);
+                if (startChild(*q, facts, error)) {
                     end = Leave::Started;
                     started = pid_;
                     pid_ = -1;  // left running: Nano exits, and the session watches it
                 } else {
                     end = Leave::NotStarted;
                 }
-            } else if (requested_) {
-                end = Leave::NotStarted;  // asked for and refused
+            } else {
+                end = handOff(*q, facts, error) ? Leave::HandedOff : Leave::NotStarted;
             }
-            requested_ = false;
+        } else if (requested) {
+            end = Leave::NotStarted;  // asked for and refused
         }
         if (started > 0) {
             setGamePid(started);
@@ -324,15 +575,15 @@ class LinuxLauncherImpl : public LinuxLauncher {
     void requestChildQuit() override {
         std::lock_guard<std::mutex> lock(mu_);
         if (pid_ <= 0) return;
-        // startQueued() returned after execve, so the child's setsid has made its group.
+        // The start returned after execve, so the child's setsid has made its group.
         if (kill(-pid_, SIGTERM) != 0 && errno == ESRCH) kill(pid_, SIGTERM);
         ALOGI("SIGTERM to process group %d", (int)pid_);
     }
 
-    // The session's view of the game (sys.thimsy.game.pid), not pid_: Nano exits at every launch
-    // and the overlay is another process (REV4-1).
+    // The session's view of the game (sys.thimsy.game.pid and .definition), not pid_: Nano exits at
+    // every launch and the overlay is another process (REV4-1).
     std::set<std::string> runningEmulators() const override {
-        return runningEmulatorsAt("/proc", getProp(kGamePidKey), options_);
+        return runningEmulatorsAt("/proc", getProp(kGamePidKey), options_, getProp(kGameDefinitionKey));
     }
 
     nanoplat::RetroArchFiles retroarchFiles() const override { return retroarchFilesFor(options_); }
@@ -340,12 +591,58 @@ class LinuxLauncherImpl : public LinuxLauncher {
  private:
     struct Queued {
         nanoplat::LaunchRequest request;
-        std::vector<std::string> argv;
+        LaunchPlan plan;
     };
     struct Written {
         std::string full;    // the value commit() wrote
         std::string stored;  // what the store held right after
     };
+
+    PlanContext contextNow() const {
+        PlanContext c;
+        c.appendPath = options_.runDir + "/" + kAppendFile;
+        if (options_.cardRoot) {
+            c.cardRoot = options_.cardRoot();
+        } else {
+            nanoplat::Platform& platform = nanoplat::get();
+            if (platform.volumes) c.cardRoot = platform.volumes->cardRoot();
+        }
+        c.facts = options_.facts ? *options_.facts : deviceFacts();
+        return c;
+    }
+
+    std::string sdlMappingPath() const { return options_.inputDir + "/" + thimsy::padd::kSdlMappingFile; }
+
+    // What every start needs, outside mu_: the facts read now, and for RetroArch the append config and
+    // its autoconfig folder (RA-PADS, P-56).
+    bool prepareRun(const Queued& q, GameFacts* facts, std::string* error) {
+        *facts = gameFactsNow();
+        if (!q.plan.retroarch) return true;
+        const std::string autoconfig = options_.runDir + "/" + kAutoconfigDir;
+        std::string why;
+        if (!prepareAutoconfig(autoconfig, options_.shippedAutoconfigDir,
+                               options_.inputDir + "/" + thimsy::padd::kRetroarchAutoconfigFile, &why))
+            ALOGW("RetroArch's autoconfig folder: %s; pads use RetroArch's defaults", why.c_str());
+        if (!writeFileAtomic(options_.runDir + "/" + kAppendFile, retroarchAppend(q.plan, *facts, autoconfig), error))
+            return false;
+        return true;
+    }
+
+    // O1's hand-off: launch.json, then the session's request; Nano exits after this.
+    bool handOff(const Queued& q, const GameFacts& facts, std::string* error) {
+        const std::string path = options_.runDir + "/" + kLaunchJsonFile;
+        if (!writeFileAtomic(path, launchJson(q.plan, facts, gameVariables(facts, sdlMappingPath())), error))
+            return false;
+        if (options_.sessionRequest) {
+            options_.sessionRequest(kLaunchVerb);
+        } else {
+            controlkeys::sessionRequest(kLaunchVerb);
+        }
+        ALOGI("launch (%s %s, by %s) handed to thimsy-session (%s%s): %s", q.plan.definition.c_str(),
+              q.plan.kind.c_str(), q.request.trigger.c_str(), path.c_str(),
+              facts.docked ? (", on " + facts.output).c_str() : "", joined(q.plan.argv).c_str());
+        return true;
+    }
 
     void note(const char* name, const std::string& full) {
         const std::string stored = getProp(name);
@@ -366,17 +663,19 @@ class LinuxLauncherImpl : public LinuxLauncher {
         ALOGI("launch over: launch_app, launch_intent, launch_core and launch_rom cleared");
     }
 
-    // The hand-off and the fork, under mu_.
-    bool start(Queued& q, std::string* error) {
-        std::vector<std::string>& argv = q.argv;
+    // The test switch's start: the hand-off of the panel and the fork, under mu_.
+    bool startChild(const Queued& q, const GameFacts& facts, std::string* error) {
         // Everything the child needs, made before fork: it may not allocate.
+        std::vector<std::string> argv = q.plan.argv;
         std::vector<char*> av;
         for (std::string& a : argv) av.push_back(&a[0]);
         av.push_back(nullptr);
-        std::vector<std::string> env = gameEnvironment(environ);
+        std::vector<std::string> env =
+                gameEnvironment(environ, mergeVariables(q.plan.env, gameVariables(facts, sdlMappingPath())));
         std::vector<char*> ev;
         for (std::string& e : env) ev.push_back(&e[0]);
         ev.push_back(nullptr);
+        const std::string cwd = q.plan.cwd;
         const int maxFd = closeLimit();
         int pipeFds[2];
         if (pipe2(pipeFds, O_CLOEXEC) != 0) return fail(error, std::string("pipe2: ") + strerror(errno));
@@ -384,10 +683,9 @@ class LinuxLauncherImpl : public LinuxLauncher {
         // Usually false: threadLoop's exit path has already stopped the display (drmStop), and
         // releaseForChild says so itself; nothing is taken back after a failure then.
         const bool released = display_ != nullptr && display_->releaseForChild();
-        ALOGI("launch (%s, by %s): %s", q.request.kind == nanoplat::LaunchRequest::Kind::Core ? "core" : "package",
-              q.request.trigger.c_str(), joined(argv).c_str());
+        ALOGI("launch (%s, by %s): %s", q.plan.definition.c_str(), q.request.trigger.c_str(), joined(argv).c_str());
         const pid_t pid = fork();
-        if (pid == 0) childExec(av.data(), ev.data(), pipeFds[1], maxFd);
+        if (pid == 0) childExec(av.data(), ev.data(), cwd.empty() ? nullptr : cwd.c_str(), pipeFds[1], maxFd);
         const int forkErr = errno;
         close(pipeFds[1]);
         if (pid < 0) {
@@ -395,7 +693,7 @@ class LinuxLauncherImpl : public LinuxLauncher {
             if (released) display_->reacquire();
             return fail(error, std::string("fork: ") + strerror(forkErr));
         }
-        // EOF: execve worked (the pipe closed on exec). An int: execve's errno.
+        // EOF: execve worked (the pipe closed on exec). An int: chdir's or execve's errno.
         int childErr = 0;
         ssize_t n;
         do {
@@ -415,33 +713,128 @@ class LinuxLauncherImpl : public LinuxLauncher {
 
     nanoplat::Display* const display_;
     const Options options_;
+    const Start start_;
     mutable std::mutex mu_;
     pid_t pid_ = -1;                       // the child not yet reported by pollChild, or -1
-    std::unique_ptr<Queued> queued_;       // launch() accepted it; startQueued() starts it
+    std::unique_ptr<Queued> queued_;       // launch() accepted it; a start takes it
     bool requested_ = false;               // launch() was called and the launch is not over
     std::map<std::string, Written> written_;  // by property name
 };
 
 }  // namespace
 
-std::vector<std::string> gameEnvironment(char* const* base, const std::string& sdlMappings) {
-    const std::pair<const char*, std::string> set[] = {
+// ---- The game's environment ----
+
+GameFacts gameFactsNow() {
+    GameFacts f;
+    f.locale = getProp(kLocaleKey);
+    const std::string output = trimmed(getProp(display::kOutputKey));
+    if (getProp(display::kDockedKey) == "1" && !output.empty() && output != display::kPanelOutput) {
+        f.docked = true;
+        f.output = output;
+    }
+    const std::string rot = trimmed(getProp(kPanelRotationKey));
+    if (rot == "90" || rot == "180" || rot == "270") f.panelRotation = atoi(rot.c_str());
+    for (int n = 1; n <= kPlayers; n++)
+        f.players.push_back(getProp((std::string(thimsy::padd::kPlayerKeyPrefix) + std::to_string(n)).c_str()));
+    return f;
+}
+
+const std::vector<std::string>& imageLocales() {
+    static const std::vector<std::string> kList = [] {
+        std::vector<std::string> v;
+        for (const LocaleRow& r : kLocales) v.push_back(std::string(r.lang) + "_" + r.region + ".UTF-8");
+        return v;
+    }();
+    return kList;
+}
+
+std::string posixLocale(const std::string& androidLocale) {
+    std::string value = trimmed(androidLocale);
+    if (value.empty()) value = "en-US";   // Nano's default (nanoInitLocaleFromSystem)
+    std::vector<std::string> parts;
+    size_t pos = 0;
+    while (pos <= value.size()) {
+        size_t end = value.find_first_of("-_", pos);
+        if (end == std::string::npos) end = value.size();
+        parts.push_back(value.substr(pos, end - pos));
+        pos = end + 1;
+    }
+    std::string lang = lower(parts[0]);
+    std::string script, region;
+    for (size_t i = 1; i < parts.size(); i++) {
+        const std::string& p = parts[i];
+        if (p.size() == 4 && script.empty() && region.empty()) script = lower(p);
+        else if ((p.size() == 2 || p.size() == 3) && region.empty()) region = upper(p);
+    }
+    if (lang == "iw") lang = "he";   // Android's older spellings, as Nano reads them
+    if (lang == "no") lang = "nb";
+    if (lang == "zh") {
+        region = (script == "hant" || region == "TW" || region == "HK" || region == "MO") ? "TW" : "CN";
+    }
+    const LocaleRow* own = nullptr;
+    for (const LocaleRow& r : kLocales) {
+        if (lang != r.lang) continue;
+        if (!own) own = &r;
+        if (region == r.region) return std::string(r.lang) + "_" + r.region + ".UTF-8";
+    }
+    return own ? std::string(own->lang) + "_" + own->region + ".UTF-8" : std::string();
+}
+
+std::vector<EnvVar> padVariables(const std::string& sdlMappings) {
+    return {
         {"SDL_JOYSTICK_HIDAPI", "0"},
         {"SDL_GAMECONTROLLER_USE_BUTTON_LABELS", "0"},
         {"SDL_GAMECONTROLLERCONFIG_FILE", sdlMappings},
     };
+}
+
+std::vector<EnvVar> gameVariables(const GameFacts& facts, const std::string& sdlMappings) {
+    std::vector<EnvVar> v = padVariables(sdlMappings);
+    const std::string loc = posixLocale(facts.locale);
+    if (!loc.empty()) {
+        const std::string ll_rr = loc.substr(0, loc.find('.'));
+        v.emplace_back("LANG", loc);
+        v.emplace_back("LANGUAGE", ll_rr + ":" + ll_rr.substr(0, ll_rr.find('_')));
+        v.emplace_back("LC_MESSAGES", loc);
+    }
+    if (facts.docked && !facts.output.empty()) v.emplace_back("THIMSY_OUTPUT", facts.output);
+    return v;
+}
+
+std::vector<EnvVar> mergeVariables(const std::vector<EnvVar>& first, const std::vector<EnvVar>& then) {
+    std::vector<EnvVar> out;
+    auto put = [&out](const EnvVar& v) {
+        for (EnvVar& o : out) {
+            if (o.first == v.first) {
+                o.second = v.second;
+                return;
+            }
+        }
+        out.push_back(v);
+    };
+    for (const EnvVar& v : first) put(v);
+    for (const EnvVar& v : then) put(v);
+    return out;
+}
+
+std::vector<std::string> gameEnvironment(char* const* base, const std::vector<EnvVar>& set) {
     std::vector<std::string> env;
     for (char* const* e = base; e && *e; ++e) {
         const std::string kv = *e;
         bool replaced = false;
-        for (const auto& s : set) {
-            const std::string prefix = std::string(s.first) + "=";
+        for (const EnvVar& s : set) {
+            const std::string prefix = s.first + "=";
             if (kv.compare(0, prefix.size(), prefix) == 0) replaced = true;
         }
         if (!replaced) env.push_back(kv);
     }
-    for (const auto& s : set) env.push_back(std::string(s.first) + "=" + s.second);
+    for (const EnvVar& s : set) env.push_back(s.first + "=" + s.second);
     return env;
+}
+
+std::vector<std::string> gameEnvironment(char* const* base, const std::string& sdlMappings) {
+    return gameEnvironment(base, padVariables(sdlMappings));
 }
 
 std::string coreName(const std::string& corePath) {
@@ -457,39 +850,301 @@ std::string coreName(const std::string& corePath) {
     return name;
 }
 
+// ---- The launch, from the definitions ----
+
+bool planFor(const nanoplat::LaunchRequest& request, const std::vector<emudefs::Definition>& defs,
+             const PlanContext& context, LaunchPlan* plan, std::string* error) {
+    *plan = LaunchPlan();
+    const emudefs::Definition* def = nullptr;
+    const emudefs::LinuxLaunch* entry = nullptr;
+    std::string core;
+    if (request.kind == nanoplat::LaunchRequest::Kind::Core) {
+        core = coreName(request.core);
+        if (core.empty()) return fail(error, "no core in \"" + request.core + "\"");
+        def = emudefs::libretroFrontend(defs);
+        if (!def) return fail(error, "no emulator definition takes RetroArch's cores");
+        for (const emudefs::LinuxLaunch& e : def->launch) {
+            if (!e.core.empty() && e.core == core) {
+                entry = &e;
+                break;
+            }
+        }
+        if (!entry) {
+            for (const emudefs::LinuxLaunch& e : def->launch) {
+                if (e.frontendLibretro) {
+                    entry = &e;
+                    break;
+                }
+            }
+        }
+    } else {
+        // launch_app "": RetroArch, as Nano reads it (launched_pkg's default) and the framework starts it.
+        if (request.package.empty() || request.package == kRetroarchPackage) {
+            def = emudefs::libretroFrontend(defs);
+            if (!def) def = emudefs::byPackage(defs, kRetroarchPackage);
+        } else {
+            def = emudefs::byPackage(defs, request.package);
+        }
+        if (!def || def->launch.empty())
+            return fail(error, "no Linux emulator for package \"" + request.package + "\"");
+        if (!emudefs::visibleOn(*def, context.facts))
+            return fail(error, def->name + " is not shown on this device (" + request.package + ")");
+        entry = pickEntry(*def, request.system);
+    }
+    if (!entry) return fail(error, "the definition " + def->id + " has no launch.linux entry for this launch");
+
+    std::map<std::string, std::string> vars;
+    vars["append"] = context.appendPath;
+    if (!context.cardRoot.empty()) vars["card"] = context.cardRoot;
+    if (!def->configHome.empty()) vars["home"] = def->configHome;
+    if (!def->configMain.empty()) vars["config"] = def->configMain;
+    if (!core.empty()) {
+        const std::string file = emudefs::coreFileName(*entry, core);
+        if (file.empty() || def->coreDir.empty())
+            return fail(error, "the definition " + def->id + " names no core file for " + core);
+        plan->corePath = def->coreDir + "/" + file;
+        vars["core.path"] = plan->corePath;
+    }
+    const std::string& rom = request.rom;
+    if (!rom.empty()) {
+        vars["file.path"] = rom;   // the path as committed: never a content URI (ffcbd5e1)
+        vars["file.dir"] = dirName(rom);
+        vars["file.name"] = baseName(rom);
+        vars["file.stem"] = stemOf(baseName(rom));
+        if (usesPlaceholder(*entry, "{file.content}")) {
+            const std::string id = nanolaunch::readLaunchFileId(rom);
+            if (id.empty()) return fail(error, "no game ID on the first line of " + rom);
+            vars["file.content"] = id;
+        }
+    }
+
+    bool lastWasOption = false;   // the token just added is a plain option of the template
+    for (const std::string& t : entry->argv) {
+        std::string name;
+        if (solePlaceholder(t, &name) && droppable(name) && !vars.count(name)) {
+            if (name == "core.path" && lastWasOption && !plan->argv.empty()) plan->argv.pop_back();
+            lastWasOption = false;
+            continue;
+        }
+        std::string v, why;
+        if (!emudefs::expand(t, vars, &v, &why)) return fail(error, def->id + ": " + why);
+        lastWasOption = !t.empty() && t[0] == '-' && t.find('{') == std::string::npos;
+        plan->argv.push_back(v);
+    }
+    if (plan->argv.empty()) return fail(error, def->id + ": an empty argv");
+    for (const EnvVar& e : entry->env) {
+        std::string v, why;
+        if (!emudefs::expand(e.second, vars, &v, &why)) return fail(error, def->id + ": " + e.first + ": " + why);
+        plan->env.emplace_back(e.first, v);
+    }
+    if (!entry->cwd.empty()) {
+        std::string why;
+        if (!emudefs::expand(entry->cwd, vars, &plan->cwd, &why)) {
+            if (!rom.empty() || entry->cwd.find("{file.") == std::string::npos)
+                return fail(error, def->id + ": cwd: " + why);
+            plan->cwd.clear();   // no game: the folder it would name is not there
+        }
+    }
+
+    plan->definition = def->id;
+    plan->kind = emudefs::kindName(def->kind);
+    plan->package = request.package.empty() ? definitionId(def) : request.package;
+    plan->entry = entry->id;
+    plan->hook = hookName(entry->hook);
+    plan->display = entry->display == emudefs::Display::Wayland ? "wayland" : "kms";
+    switch (entry->close.step) {
+        case emudefs::CloseStep::RetroarchQuit:
+            plan->close = "retroarch";
+            break;
+        case emudefs::CloseStep::Key:
+            plan->close = "sigterm";   // the stage knows sigterm and retroarch (STAGE-2 sends the key)
+            plan->closeKey = entry->close.key;
+            break;
+        case emudefs::CloseStep::Sigterm:
+            plan->close = "sigterm";
+            break;
+    }
+    plan->closeGraceMs = entry->close.graceMs;
+    plan->firstFrameTimeoutS = entry->firstFrameTimeoutS;
+    plan->exitKey = entry->exitKey;
+    plan->rotationMode = entry->rotation.mode;
+    plan->sdl = entry->sdl;
+    plan->retroarch = def->kind == emudefs::Kind::RetroArch;
+    plan->rom = rom;
+    plan->system = request.system;
+    plan->core = core;
+    if (plan->retroarch) plan->systemDirectory = systemDirectoryOf(*def, context.cardRoot);
+    return true;
+}
+
 bool argvFor(const nanoplat::LaunchRequest& request, const Options& options, std::vector<std::string>* argv,
              std::string* error) {
     argv->clear();
-    if (request.kind == nanoplat::LaunchRequest::Kind::Core) {
-        const std::string name = coreName(request.core);
-        if (name.empty()) return fail(error, "no core in \"" + request.core + "\"");
-        *argv = {options.retroarch, "-L", options.coreDir + "/" + name + "_libretro.so", "--config",
-                 options.retroarchConfig};
-        if (!request.rom.empty()) argv->push_back(request.rom);
-        return true;
+    PlanContext context;
+    context.appendPath = options.runDir + "/" + kAppendFile;
+    if (options.cardRoot) context.cardRoot = options.cardRoot();
+    context.facts = options.facts ? *options.facts : deviceFacts();
+    LaunchPlan plan;
+    if (!planFor(request, definitionsOf(options), context, &plan, error)) return false;
+    *argv = plan.argv;
+    return true;
+}
+
+bool acceptsContent(const emudefs::Definition& def, const emudefs::LinuxLaunch& entry, const std::string& core,
+                    const std::string& path, const std::string& root) {
+    if (path.empty()) return true;
+    const std::vector<std::string> exts =
+            !entry.extensions.empty() ? entry.extensions : emudefs::extensionsFor(def, core, root);
+    if (exts.empty()) return true;
+    const std::string name = baseName(path);
+    const size_t dot = name.rfind('.');
+    if (dot == std::string::npos || dot == 0) return false;
+    const std::string ext = lower(name.substr(dot));
+    return std::find(exts.begin(), exts.end(), ext) != exts.end();
+}
+
+// ---- The files a launch writes ----
+
+std::vector<int> joypadIndexes(const std::vector<std::string>& players) {
+    std::vector<int> index(kPlayers, -1);
+    std::vector<std::pair<long, int>> nodes;   // event number, player
+    for (int i = 0; i < kPlayers; i++) {
+        const long n = i < (int)players.size() ? eventNumber(players[i]) : -1;
+        if (n >= 0) nodes.emplace_back(n, i);
     }
-    // launch_app "": RetroArch, as Nano reads it (launched_pkg's default) and the framework starts it.
-    if (request.package.empty() || request.package == kRetroarchPackage) {
-        *argv = {options.retroarch, "--config", options.retroarchConfig};
-        return true;
+    std::stable_sort(nodes.begin(), nodes.end(),
+                     [](const std::pair<long, int>& a, const std::pair<long, int>& b) { return a.first < b.first; });
+    int next = 0;
+    for (const auto& p : nodes) index[p.second] = next++;
+    for (int i = 0; i < kPlayers; i++)
+        if (index[i] < 0) index[i] = next++;
+    return index;
+}
+
+std::string reservedDevice(const std::string& playerValue) {
+    const size_t a = playerValue.find(' ');
+    if (a == std::string::npos) return std::string();
+    const size_t b = playerValue.find(' ', a + 1);
+    if (b == std::string::npos || b != a + 10) return std::string();
+    if (!isHex4(playerValue, a + 1) || playerValue[a + 5] != ':' || !isHex4(playerValue, a + 6)) return std::string();
+    const std::string name = cfgSafe(trimmed(playerValue.substr(b + 1)));
+    if (name.empty()) return std::string();
+    return lower(playerValue.substr(a + 1, 9)) + " " + name;
+}
+
+std::string retroarchAppend(const LaunchPlan& plan, const GameFacts& facts, const std::string& autoconfigDir) {
+    std::string out =
+            "# Thimsy Nano's settings for this launch only (LAUNCH-NANO; LIBRARY-FORMAT.md 4.17), read after\n"
+            "# --config. Written again at every launch.\n";
+    cfgLine(&out, "input_joypad_driver", "udev");
+    cfgLine(&out, "input_autodetect_enable", "true");
+    cfgLine(&out, "joypad_autoconfig_dir", autoconfigDir);
+    if (!plan.systemDirectory.empty()) cfgLine(&out, "system_directory", plan.systemDirectory);
+    const std::vector<int> index = joypadIndexes(facts.players);
+    for (int n = 1; n <= kPlayers; n++) {
+        const std::string p = "input_player" + std::to_string(n);
+        const std::string dev = n - 1 < (int)facts.players.size() ? reservedDevice(facts.players[n - 1]) : "";
+        cfgLine(&out, p + "_joypad_index", std::to_string(index[n - 1]));
+        // 1: preferred (RetroArch's device reservation types: 0 none, 1 preferred, 2 reserved; guess,
+        // check C-7).
+        cfgLine(&out, p + "_device_reservation_type", dev.empty() ? "0" : "1");
+        cfgLine(&out, p + "_reserved_device", dev);
     }
-    // TODO(plan 6.4): the emulator definitions' Linux block names the emulator for a package.
-    return fail(error, "no Linux emulator for package \"" + request.package + "\"");
+    return out;
+}
+
+bool prepareAutoconfig(const std::string& dir, const std::string& shippedDir, const std::string& paddProfile,
+                       std::string* error) {
+    const std::string udev = dir + "/udev";
+    if (!makeDirs(udev, error)) return false;
+    const std::string marker = udev + "/" + kLinkedMarker;
+    if (access(marker.c_str(), F_OK) != 0) {
+        size_t linked = 0;
+        if (DIR* d = opendir(shippedDir.c_str())) {
+            while (dirent* e = readdir(d)) {
+                const std::string n = e->d_name;
+                if (n.empty() || n[0] == '.' || !endsWith(n, ".cfg")) continue;
+                const std::string link = udev + "/" + n;
+                if (symlink((shippedDir + "/" + n).c_str(), link.c_str()) == 0 || errno == EEXIST) linked++;
+            }
+            closedir(d);
+        }
+        std::string why;
+        if (!writeFileAtomic(marker, std::to_string(linked) + "\n", &why)) ALOGW("autoconfig: %s", why.c_str());
+        ALOGI("autoconfig: %zu profile(s) of %s linked into %s", linked, shippedDir.c_str(), udev.c_str());
+    }
+    // Thimsy Gamepad's own profile, which padd writes from the pad's layout: linked again each time.
+    const std::string link = udev + "/" + baseName(paddProfile);
+    unlink(link.c_str());
+    if (symlink(paddProfile.c_str(), link.c_str()) != 0)
+        ALOGW("autoconfig: %s: %s", link.c_str(), strerror(errno));
+    return true;
+}
+
+std::string launchJson(const LaunchPlan& plan, const GameFacts& facts, const std::vector<EnvVar>& variables) {
+    njson::Value v = njson::Value::makeObject();
+    v.set("version") = njson::Value::makeNumber(1);
+    v.set("definition") = njson::Value::makeString(plan.definition);
+    v.set("kind") = njson::Value::makeString(plan.kind);
+    njson::Value argv = njson::Value::makeArray();
+    for (const std::string& a : plan.argv) argv.arr.push_back(njson::Value::makeString(a));
+    v.set("argv") = argv;
+    njson::Value env = njson::Value::makeObject();
+    for (const EnvVar& e : mergeVariables(plan.env, variables)) env.set(e.first) = njson::Value::makeString(e.second);
+    v.set("env") = env;
+    if (facts.docked && !facts.output.empty()) {
+        v.set("output") = njson::Value::makeString(facts.output);
+        v.set("rotation") = njson::Value::makeNumber(0);   // a monitor is never turned
+    } else {
+        const int r = facts.panelRotation;
+        v.set("rotation") = njson::Value::makeNumber(r == 90 || r == 180 || r == 270 ? r : 0);
+    }
+    v.set("hook") = njson::Value::makeString(plan.hook);
+    v.set("display") = njson::Value::makeString(plan.display);
+    if (!plan.cwd.empty()) v.set("cwd") = njson::Value::makeString(plan.cwd);
+    if (!plan.rom.empty()) v.set("rom") = njson::Value::makeString(plan.rom);
+    v.set("close") = njson::Value::makeString(plan.close);
+    v.set("close_grace_ms") = njson::Value::makeNumber(plan.closeGraceMs);
+    v.set("first_frame_timeout_s") = njson::Value::makeNumber(plan.firstFrameTimeoutS);
+    if (!plan.closeKey.empty()) v.set("close_key") = njson::Value::makeString(plan.closeKey);
+    if (!plan.exitKey.empty()) v.set("exit_key") = njson::Value::makeString(plan.exitKey);
+    v.set("rotation_mode") = njson::Value::makeString(plan.rotationMode);
+    v.set("sdl_program") = njson::Value::makeString(plan.sdl ? "1" : "0");
+    if (!plan.system.empty()) v.set("system") = njson::Value::makeString(plan.system);
+    if (!plan.core.empty()) v.set("core") = njson::Value::makeString(plan.core);
+    if (!plan.package.empty()) v.set("package") = njson::Value::makeString(plan.package);
+    v.set("entry") = njson::Value::makeString(plan.entry);
+    return njson::serialize(v, true) + "\n";
+}
+
+// ---- Running emulators and RetroArch's files ----
+
+std::string definitionId(const emudefs::Definition* def) {
+    if (!def) return std::string();
+    return def->packages.empty() ? "emu:" + def->id : def->packages[0];
 }
 
 std::string emulatorIdFor(const std::string& exePath, const Options& options) {
     std::string exe = exePath;
     if (endsWith(exe, " (deleted)")) exe.resize(exe.size() - strlen(" (deleted)"));
-    if (exe.empty() || options.retroarch.empty()) return "";
-    if (exe == options.retroarch) return kRetroarchPackage;
-    char resolved[PATH_MAX];
-    if (realpath(options.retroarch.c_str(), resolved) && exe == resolved) return kRetroarchPackage;
-    if (baseName(exe) == baseName(options.retroarch)) return kRetroarchPackage;
+    if (exe.empty()) return "";
+    if (!options.retroarch.empty()) {
+        if (exe == options.retroarch) return kRetroarchPackage;
+        char resolved[PATH_MAX];
+        if (realpath(options.retroarch.c_str(), resolved) && exe == resolved) return kRetroarchPackage;
+        if (baseName(exe) == baseName(options.retroarch)) return kRetroarchPackage;
+    }
+    for (const emudefs::Definition& d : definitionsOf(options)) {
+        if (d.launch.empty() || d.launch[0].argv.empty()) continue;
+        const std::string& program = d.launch[0].argv[0];
+        char resolved[PATH_MAX];
+        if (exe == program || (realpath(program.c_str(), resolved) && exe == resolved)) return definitionId(&d);
+    }
     return "";
 }
 
 std::set<std::string> runningEmulatorsAt(const std::string& procRoot, const std::string& gamePid,
-                                         const Options& options) {
+                                         const Options& options, const std::string& definition) {
     std::set<std::string> out;
     if (gamePid.empty() || gamePid.size() > 10 || gamePid.find_first_not_of("0123456789") != std::string::npos ||
         gamePid.find_first_not_of('0') == std::string::npos)
@@ -503,6 +1158,15 @@ std::set<std::string> runningEmulatorsAt(const std::string& procRoot, const std:
         if (!readHead(dir + "/cmdline", &cmd) || cmd.empty()) return out;
         exe = cmd.c_str();
     }
+    // The session names the definition it started (a program run through a wrapper, such as
+    // drastic-run, is not its own executable).
+    if (!definition.empty()) {
+        const std::string id = definitionId(emudefs::byId(definitionsOf(options), definition));
+        if (!id.empty()) {
+            out.insert(id);
+            return out;
+        }
+    }
     const std::string id = emulatorIdFor(exe, options);
     if (!id.empty()) out.insert(id);
     return out;
@@ -514,7 +1178,7 @@ nanoplat::RetroArchFiles retroarchFilesFor(const Options& options) {
     const size_t slash = cfg.rfind('/');
     const std::string dir = slash == std::string::npos ? std::string(".") : cfg.substr(0, slash);
     f.defaultConfig = cfg;
-    f.launchConfig = cfg;   // every launch passes it (argvFor)
+    f.launchConfig = cfg;   // every launch passes it (RetroArch's definition's {config})
     f.defaultConfigDir = dir + "/config";
     struct stat st;
     f.ready = !cfg.empty() && stat(dir.empty() ? "/" : dir.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
@@ -540,7 +1204,13 @@ nanoplat::LaunchRequest requestFromHandshake(const controlkeys::LaunchRequest& h
 }
 
 std::unique_ptr<LinuxLauncher> create(nanoplat::Display* display, const Options& options) {
-    return std::unique_ptr<LinuxLauncher>(new LinuxLauncherImpl(display, options));
+    Start start = options.start;
+    if (start == Start::Auto) {
+        const char* sw = getenv(kForkSwitchEnv);
+        start = sw && strcmp(sw, "1") == 0 ? Start::Fork : Start::HandOff;
+        if (start == Start::Fork) ALOGW("%s=1: Nano forks each game itself (the test switch)", kForkSwitchEnv);
+    }
+    return std::unique_ptr<LinuxLauncher>(new LinuxLauncherImpl(display, options, start));
 }
 
 LinuxLauncher* linuxLauncher() {

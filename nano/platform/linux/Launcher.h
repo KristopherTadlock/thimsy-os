@@ -15,7 +15,7 @@
  */
 
 // The Linux platform's nanoplat::Launcher (docs/linux/IMPLEMENTATION.md B.6's Launch row, G7-launch-b;
-// linux_handheld_plan.md 5.3 and 6.4).
+// linux_handheld_plan.md 5.3 and 6.4; LAUNCH-NANO, docs/linux/DECISIONS.md CU-LAUNCH-NANO).
 //
 // - commit: the handshake's writes, as the firmware makes them (the property store keeps every key,
 //   which Nano reads back as state, and the control keys observe them). The launcher also keeps the
@@ -27,82 +27,135 @@
 //   Only a trigger written by Nano's own commitLaunch() is a launch: one from another process is
 //   logged and refused while Nano runs. A launch Nano wrote sets sys.gammaos.nano.app_launched=1
 //   (kAppLaunchedKey), which Android's framework sets, so threadLoop's exit path does not wait.
-// - launch: checks the request (the argv, argvFor; the program and the core are there) and queues it.
-//   Nano's launch sites still exit after a launch, and code runs after the trigger (Quick Resume
-//   saves the core's state and SRAM for RetroArch to resume from, the fades, the pad grab), so the
-//   game starts only once Nano's menu thread has ended and NanoMenu is gone: main_linux.cpp calls
-//   leaveQueued(), as Android starts the activity as the home exits.
-// - startQueued: Display::releaseForChild, then fork; the child calls setsid (its own session and
-//   process group), puts the signals back to their defaults, closes every descriptor but 0, 1 and 2,
-//   and execve's the argv with Nano's environment and gameEnvironment()'s pad settings. A
-//   close-on-exec pipe tells the parent whether
-//   execve worked; when it did not, or fork failed, the child is reaped, the panel is taken back
-//   (Display::reacquire) and startQueued() returns false.
-// - A started child's pid is sys.thimsy.game.pid (kGamePidKey, linux/docs/session.md): thimsy-session
-//   stops, continues and quits that group, and holds Nano's restart until it ends. pollChild clears
-//   the key when it reports the child's end.
+// - launch: builds the launch from the emulator definitions (planFor: NanoEmuDefs.h's launch.linux
+//   entry, its argv template filled from the request; Q-14), checks it (the program and the core are
+//   there) and queues it. Nano's launch sites still exit after a launch, and code runs after the
+//   trigger (Quick Resume saves the core's state and SRAM for RetroArch to resume from, the fades, the
+//   pad grab), so the game starts only once Nano's menu thread has ended and NanoMenu is gone:
+//   main_linux.cpp calls leaveQueued(), as Android starts the activity as the home exits.
+// - The hand-off (O1, overlay.md 4.1 and 4.4; linux/docs/session.md "Launches" is the contract):
+//   startAndLeave() writes /run/thimsy/launch.json (launchJson: the definition's id and kind, the
+//   argv, the game's environment, the connector and rotation, the hook, display and close fields,
+//   the ROM) and, for RetroArch, the per-launch append config (retroarchAppend), then sends the
+//   session request "<seq>:launch" and Nano exits (REV4-1). thimsy-session holds Nano, makes the
+//   launch's cgroups, starts thimsy-stage (or, without it, the game itself) and writes
+//   sys.thimsy.game.pid. Nano starts nothing and sets no pid.
+// - The test switch (Options::start, THIMSY_LAUNCH_FORK=1 in Nano's environment): the older path, in
+//   which Nano forks the game itself. startQueued() and startAndLeave() then do
+//   Display::releaseForChild, then fork; the child calls setsid (its own session and process
+//   group), puts the signals back to their defaults, closes every descriptor but 0, 1 and 2, changes
+//   to the definition's folder (cwd) and execve's the argv with Nano's environment and the game's
+//   variables (gameVariables). A close-on-exec pipe tells the parent whether execve worked; when it
+//   did not, or fork failed, the child is reaped, the panel is taken back (Display::reacquire) and
+//   the start fails. A started child's pid is sys.thimsy.game.pid (kGamePidKey,
+//   linux/docs/session.md), which the session watches (CU-SESSION-LAUNCH-9); pollChild clears it
+//   when it reports the child's end. startQueued() (the resident contract, below) always forks.
 // - pollChild: waitpid(WNOHANG) on the child. requestChildQuit: SIGTERM to its process group.
-// - The launch's end (pollChild reports the child's end, or a requested launch did not start): the
-//   launcher clears launch_app, launch_intent, launch_core and launch_rom, as Android's framework
-//   does when it returns to Nano (nanoStopAppToHome), so the next trigger never reads a stale core
-//   or ROM.
+// - The launch's end (a hand-off made, pollChild reports the child's end, or a requested launch did
+//   not start): the launcher clears launch_app, launch_intent, launch_core and launch_rom, as
+//   Android's framework does when it returns to Nano (nanoStopAppToHome), so the next trigger never
+//   reads a stale core or ROM.
 //
-// - Nano exits after a launch (review findings linux-host-impls-1, -2, -6): main_linux.cpp starts the
-//   queued launch with leaveQueued() and returns, as Android's home exits when it starts a game, so
-//   no thread ~NanoMenu leaves behind (the render watchdog, the scan workers) outlives the process
-//   for the game's length. The child is left running with sys.thimsy.game.pid set; thimsy-session
-//   watches it and starts Nano again, without a back-off, when it ends. The launch is over for this
-//   Nano at once, so the handshake is cleared then (the next Nano never reads a stale core or ROM),
-//   and Nano exits 0 (kExitLaunchOver) after a launch, started or not, else kExitNoLaunch.
+// - Nano exits after a launch (review findings linux-host-impls-1, -2, -6; REV4-1): main_linux.cpp
+//   hands the queued launch over with leaveQueued() and returns, as Android's home exits when it
+//   starts a game, so no thread ~NanoMenu leaves behind (the render watchdog, the scan workers)
+//   outlives the process for the game's length. Nano exits 0 (kExitLaunchOver) after a launch,
+//   handed over, started or not, else kExitNoLaunch.
 //
-// - runningEmulators (W37-arcade): the game sys.thimsy.game.pid names while /proc has its process,
-//   by its executable (/proc/<pid>/exe, else its first argument) mapped through the launcher's table
-//   (emulatorIdFor: Options::retroarch is RetroArch, kRetroarchPackage). Today this launcher writes
-//   the key (setGamePid) and the session only reads it and clears it when the game ends, so a game
-//   started outside Nano's launcher is not seen. With overlay.md 4.4 the session (or the stage)
-//   writes it for every game. The overlay, another process, reads the same key, so it gets the same
-//   answer.
+// - runningEmulators (W37-arcade): the game sys.thimsy.game.pid names while /proc has its process.
+//   The session writes sys.thimsy.game.definition with it: that definition's Nano id (its first
+//   Android package, else "emu:<id>"). Without it, the process's executable (/proc/<pid>/exe, else
+//   its first argument) through emulatorIdFor: Options::retroarch is RetroArch (kRetroarchPackage),
+//   and a definition's program is that definition. The overlay, another process, reads the same
+//   keys, so it gets the same answer.
 // - retroarchFiles (W37-arcade): Options::retroarchConfig, the config every launch passes, as both the
 //   default and the launch config, its folder's config/ for "default", paths as they are (no FUSE),
 //   ready while the config's folder is there (retroarchFilesFor).
 //
-// nanoExitsOnLaunch() is false: the intended Linux contract (a resident Nano that hands the panel
-// over and polls the child: startQueued(), pollChild(), waitForChild()). Until threadLoop does that,
-// the exit above stands in for it; the panel goes back to Nano by the session's restart of Nano, not
-// by reacquire().
+// nanoExitsOnLaunch() stays false, as linuxplatform_test pins it and NanoPlatform.h describes it;
+// nothing reads it. The resident contract (startQueued(), pollChild(), waitForChild()) is kept for
+// the fork's tests; overlay.md 3.1 rejected a resident home, and every launch is handed over.
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "ControlKeys.h"
+#include "NanoEmuDefs.h"
 #include "NanoPlatform.h"
 #include "thimsy/padd_protocol.h"
 
 namespace nanolinux {
 namespace launcher {
 
-// Where the image keeps what a launch runs. TODO(plan 6.4): the emulator definitions' Linux block
-// (a player's emulator and core from the image's list, its launch template's argv and environment)
-// and the per-launch append config; Nano has neither yet, so a core launch runs RetroArch on the
-// matching Linux core and a package launch only knows RetroArch's own package.
+// One environment variable: its name and value.
+using EnvVar = std::pair<std::string, std::string>;
+
+// How a launch starts (Launcher.h above).
+enum class Start {
+    Auto,     // HandOff, unless Nano's environment has kForkSwitchEnv=1 (read once, by create())
+    HandOff,  // launch.json and the session's "launch" request (O1)
+    Fork,     // the test switch: Nano forks the game itself and writes sys.thimsy.game.pid
+};
+
+// The test switch's variable: "1" in Nano's environment makes Start::Auto fork.
+extern const char kForkSwitchEnv[];
+// The session request the hand-off sends (linux/docs/session.md, "Launches").
+extern const char kLaunchVerb[];
+// The files under Options::runDir: launch.json, RetroArch's per-launch append config (LIBRARY-FORMAT.md
+// 4.17) and the autoconfig folder the append config names (prepareAutoconfig).
+extern const char kLaunchJsonFile[];
+extern const char kAppendFile[];
+extern const char kAutoconfigDir[];
+// Where the retroarch-joypad-autoconfig package installs the udev profiles for common pads (P-56).
+extern const char kShippedAutoconfigDir[];
+// The session's key for the running definition's id (linux/docs/session.md, Launches step 3).
+extern const char kGameDefinitionKey[];
+// The players thimsy-padd publishes for RetroArch's ports (thimsy/padd_protocol.h).
+constexpr int kPlayers = thimsy::padd::kMaxPublishedPlayers;
+
+// Where the image keeps what a launch runs, and where the launch writes its files.
 struct Options {
+    // RetroArch as runningEmulators, Emulators and retroarchFiles know it. A launch runs the program,
+    // the core folder and the config RetroArch's definition names (mods/emulators/retroarch.json:
+    // the same paths).
     std::string retroarch = "/usr/bin/retroarch";
     std::string coreDir = "/usr/lib/libretro";                                 // <name>_libretro.so
     std::string retroarchConfig = "/storage/.config/retroarch/retroarch.cfg";  // plan 6.2's main config
-    // The game's HOME, where RetroArch's "~/" paths lead (retroarchFilesFor); "": Nano's own, which
-    // the game inherits (gameEnvironment).
+    // The game's HOME, where RetroArch's "~/" paths lead (retroarchFilesFor); "": Nano's own.
     std::string home;
+
+    Start start = Start::Auto;
+    // launch.json, the append config and the autoconfig folder (tmpfs: the session's /run/thimsy).
+    std::string runDir = "/run/thimsy";
+    // padd's mappings (thimsy/padd_protocol.h): the SDL file and Thimsy Gamepad's autoconfig.
+    std::string inputDir = thimsy::padd::kInputDir;
+    std::string shippedAutoconfigDir = kShippedAutoconfigDir;
+    // The emulator definitions; nullptr: the process's own (Emulators.h emulatorDefinitions()). Must
+    // outlive the launcher.
+    const std::vector<android::nanoemudefs::Definition>* definitions = nullptr;
+    // Under which root a definition's program is looked for ("" on the device).
+    std::string definitionsRoot;
+    // The device, for OA-22's visibility; unset: Emulators.h deviceFacts().
+    std::optional<android::nanoemudefs::DeviceFacts> facts;
+    // The card in use, for {card}; empty: the installed platform's Volumes::cardRoot().
+    std::function<std::string()> cardRoot;
+    // Sends a thimsy-session request; empty: controlkeys::sessionRequest (the one sequence every
+    // request of Nano's shares).
+    std::function<void(const std::string& verb)> sessionRequest;
 };
 
 // RetroArch's Android package: a package launch of it, or of no package (launch_app "", which Nano
 // and the framework read as RetroArch), starts RetroArch with no content.
 extern const char kRetroarchPackage[];
 
-// The game's pid for thimsy-session (linux/docs/session.md): set when a child starts.
+// The game's pid for thimsy-session (linux/docs/session.md): the session writes it for every launch;
+// this launcher only through the test switch.
 extern const char kGamePidKey[];
 
 // sys.gammaos.nano.app_launched: "1" once launchFromHandshake has taken Nano's own launch (queued
@@ -114,7 +167,7 @@ extern const char kAppLaunchedKey[];
 
 // thimsy-nano's exit status after its menu ended (thimsy-session restarts Nano at once, its back-off
 // reset, after kExitLaunchOver when no game runs; any other end counts as a crash).
-constexpr int kExitLaunchOver = 0;  // a launch was asked for: its game left running, or it did not start
+constexpr int kExitLaunchOver = 0;  // a launch was asked for: handed over, left running, or not started
 constexpr int kExitNoLaunch = 1;    // the menu ended with no launch
 
 // The core's library name from Nano's Android core path:
@@ -122,37 +175,172 @@ constexpr int kExitNoLaunch = 1;    // the menu ended with no launch
 // "_libretro.so" or ".so" is stripped (plan 6.4). "" when the path names no usable core.
 std::string coreName(const std::string& corePath);
 
-// The environment a game starts with (docs/linux/controls.md P-7, P-13, P-57): base (Nano's own,
-// NULL-terminated), with these set, replacing any value base has:
+// ---- The game's environment (controls.md P-7, P-13, P-57; S-17; D-2c) ----
+
+// What the game's environment and launch.json read at the start, once per launch (never per frame).
+struct GameFacts {
+    std::string locale;          // persist.sys.locale ("" is Nano's default, en-US)
+    bool docked = false;         // sys.thimsy.display.docked is "1" and .output names a connector
+    std::string output;          // that connector ("HDMI-A-1") while docked, else ""
+    int panelRotation = 0;       // device.json's panel.rotation (ro.thimsy.device.panel.rotation)
+    std::vector<std::string> players;   // sys.thimsy.padd.player.1 to .kPlayers, "" where unset
+};
+// Reads them from the store.
+GameFacts gameFactsNow();
+
+// The locales the image generates (linux/configs/fragments/features/locales.fragment): one for
+// each of System Language's 22 choices (NanoMenuStrings.cpp kLocaleInfo), "<ll>_<RR>.UTF-8".
+const std::vector<std::string>& imageLocales();
+// persist.sys.locale ("en-US", "zh-Hant-TW", "pt-BR", "iw-IL") as one of imageLocales(): the language
+// and region as written when the image has them, else the language's own region in System
+// Language's table (zh: TW for Hant, HK and MO, else CN; iw is he, no is nb). "" when System Language
+// has no such language. An empty value is Nano's default, en-US.
+std::string posixLocale(const std::string& androidLocale);
+
+// The variables Nano gives every game, in this order:
 //   SDL_JOYSTICK_HIDAPI=0                     no game reads a pad's hidraw behind thimsy-padd, which
 //                                             would skip ABXY Swap, the hotkeys and menu blocking;
 //   SDL_GAMECONTROLLER_USE_BUTTON_LABELS=0    SDL reads a Nintendo pad by position, not by its labels;
-//   SDL_GAMECONTROLLERCONFIG_FILE=<sdlMappings>   Thimsy Gamepad's mapping, which thimsy-padd writes
-//                                             from the pad's layout (linux/src/thimsy-padd Mappings.h;
-//                                             the path is thimsy/padd_protocol.h's kSdlMappingPath).
-// Until the stage starts games (overlay.md 4.4), this launcher is where they start.
+//   SDL_GAMECONTROLLERCONFIG_FILE=<sdlMappings>   Thimsy Gamepad's mapping, which thimsy-padd writes;
+//   LANG, LANGUAGE, LC_MESSAGES               System Language (posixLocale; S-17); left out when it
+//                                             has no image locale;
+//   THIMSY_OUTPUT=<connector>                 while docked: the connector the game draws on (D-2c),
+//                                             for Thimsy's SDL and the plane hook.
+// No ALSA_CARD: the session's sound card contribution (AUDIO-ROUTE) is its one source (REG-SESSION).
+std::vector<EnvVar> gameVariables(const GameFacts& facts,
+                                  const std::string& sdlMappings = thimsy::padd::kSdlMappingPath);
+// The pad variables alone (the first three above).
+std::vector<EnvVar> padVariables(const std::string& sdlMappings = thimsy::padd::kSdlMappingPath);
+// vars with later entries replacing earlier ones of the same name, in first-seen order.
+std::vector<EnvVar> mergeVariables(const std::vector<EnvVar>& first, const std::vector<EnvVar>& then);
+
+// base (NULL-terminated "NAME=value" strings) with `set` applied, each replacing any value base has.
+std::vector<std::string> gameEnvironment(char* const* base, const std::vector<EnvVar>& set);
+// base with padVariables(sdlMappings) applied.
 std::vector<std::string> gameEnvironment(char* const* base,
                                          const std::string& sdlMappings = thimsy::padd::kSdlMappingPath);
 
-// The argv for `request`: for a core, {retroarch, "-L", <coreDir>/<name>_libretro.so, "--config",
-// <retroarchConfig>, rom} (rom left out when ""); for RetroArch's package (or ""), {retroarch,
-// "--config", <retroarchConfig>}. False with *error for another package, or a core path that names
-// no core. Pure: launch() checks that the program and the core are there.
+// ---- The launch, from the emulator definitions (Q-14, C-7d/launch) ----
+
+// One launch as a definition's launch.linux entry describes it.
+struct LaunchPlan {
+    std::string definition;           // the definition's id
+    std::string kind;                 // retroarch, standalone, port or app (nanoemudefs::kindName)
+    std::string package;              // Nano's id for it: the request's package, else the definition's
+    std::string entry;                // the launch.linux entry's id
+    std::vector<std::string> argv;    // the template filled (planFor)
+    std::vector<EnvVar> env;          // the entry's environment, filled
+    std::string cwd;                  // filled; "" leaves the session's
+    std::string hook = "preload";     // preload, linked or none
+    std::string display = "kms";      // kms or wayland
+    std::string close = "sigterm";    // the stage's graceful step: sigterm or retroarch
+    std::string closeKey;             // close step key: the key (the stage sends SIGTERM until STAGE-2)
+    int closeGraceMs = 3000;
+    int firstFrameTimeoutS = 20;
+    std::string exitKey;
+    std::string rotationMode = "none";
+    bool sdl = false;                 // an SDL program
+    bool retroarch = false;           // RetroArch: the append config is written
+    std::string rom;                  // the content ("" for none)
+    std::string system;               // the ROM folder's system id
+    std::string core;                 // RetroArch's core name ("snes9x"), else ""
+    std::string corePath;             // its file, else ""
+    std::string systemDirectory;      // RetroArch's BIOS folder (its definition's "retroarch" target)
+};
+
+// What planFor needs beyond the request and the definitions.
+struct PlanContext {
+    std::string appendPath;           // {append}: <runDir>/ra-append.cfg
+    std::string cardRoot;             // {card}: the card in use, "" for none
+    android::nanoemudefs::DeviceFacts facts;
+};
+
+// The launch for `request`:
+// - a core (Kind::Core): the definition that takes systems.json's libretro launches (RetroArch's), its
+//   entry for that core if one names it, else its frontend entry; {core.path} is <cores.dir>/<the
+//   entry's core_file for the core>;
+// - a package: the definition that names it (byPackage: an Android package, its id or "emu:<id>"),
+//   shown on this device (OA-22); RetroArch's package, or "", is RetroArch with no core. The entry
+//   whose systems hold the request's system, else the first with no systems of its own, else the
+//   first.
+// The template's placeholders: {file.path} the request's ROM as it is (a path, never a content URI:
+// ffcbd5e1), {file.dir}, {file.name}, {file.stem}, {file.content} (its first line's launch ID,
+// nanolaunch::readLaunchFileId; a ROM without one is refused), {core.path}, {home} and {config} (the
+// definition's), {append}, {card}. With no ROM, a token that is only a {file.*} placeholder is left
+// out; with no core, a token that is only {core.path} is left out with the option token before it
+// ("-L"). Any other placeholder with no value refuses the launch. False with *error: no definition,
+// not shown here, a core path that names no core, a placeholder with no value. Reads no keys; reads
+// the ROM's first 4 KB only when the template uses {file.content}.
+bool planFor(const nanoplat::LaunchRequest& request, const std::vector<android::nanoemudefs::Definition>& defs,
+             const PlanContext& context, LaunchPlan* plan, std::string* error);
+
+// The argv planFor gives with options' definitions (Options::definitions, else the process's).
 bool argvFor(const nanoplat::LaunchRequest& request, const Options& options, std::vector<std::string>* argv,
              std::string* error);
 
+// Whether the definition opens `path`'s file type (C-7d/launch): RetroArch's for `core` from its
+// core info file (under root), any other's from its entry's list, else its own. True when the list is
+// empty (nothing to check). Nano's disc rule (raCoreTakesM3u, through the EmulatorPaths seam) reads
+// the same lists, so a playlist reaches only a core that opens it, and any other emulator gets the
+// chosen disc's own file; the launcher logs a launch this says no to and starts it as asked (the
+// firmware hands over what was committed too).
+bool acceptsContent(const android::nanoemudefs::Definition& def, const android::nanoemudefs::LinuxLaunch& entry,
+                    const std::string& core, const std::string& path, const std::string& root = std::string());
+
+// ---- The files a launch writes (O1, RA-PADS, P-56) ----
+
+// RetroArch's port for each player (input_player<N>_joypad_index, 0-based), from padd's
+// sys.thimsy.padd.player.<N> values ("<event node> <vid>:<pid> <name>"): RetroArch's udev driver
+// numbers the pads it finds in the order it finds them, taken to be the event nodes' order (guess:
+// check C-7), so each published player gets its node's rank among the published nodes, and the
+// players with no node (unset, or "-") the indexes left, lowest player first. Always kPlayers
+// entries, a permutation of 0 to kPlayers - 1.
+std::vector<int> joypadIndexes(const std::vector<std::string>& players);
+// A player's device as RetroArch's device reservation names it, "<vid>:<pid> <name>" (guess: RetroArch
+// 1.22's input_player<N>_reserved_device form; check C-7); "" for an unset or malformed value.
+std::string reservedDevice(const std::string& playerValue);
+
+// The append config's text (LIBRARY-FORMAT.md 4.17, controls.md 11.3 items 1 and 2): RetroArch's
+// udev joypad driver with autodetection, joypad_autoconfig_dir at autoconfigDir (Thimsy Gamepad's
+// profile and the shipped set, prepareAutoconfig), system_directory at the BIOS folder (when
+// known), and each of the kPlayers ports pinned: its joypad index, and its device reserved as
+// preferred when padd publishes one (else no reservation). Values are quoted; a '"' or control
+// character in a pad's name is dropped.
+std::string retroarchAppend(const LaunchPlan& plan, const GameFacts& facts, const std::string& autoconfigDir);
+
+// Fills <dir>/udev with links to every *.cfg of shippedDir (once per boot: a marker file
+// .thimsy-linked records it) and to paddProfile (Thimsy Gamepad's, made again each time, so a
+// profile padd wrote later is seen). RetroArch reads one autoconfig folder, and its udev subfolder
+// first (tasks/task_autodetect.c), so both sets are linked into one. False with *error when the
+// folder cannot be made; a missing shipped set is no error (a tier without the package).
+bool prepareAutoconfig(const std::string& dir, const std::string& shippedDir, const std::string& paddProfile,
+                       std::string* error);
+
+// /run/thimsy/launch.json's text (linux/docs/session.md, "Launches": version 1, definition, kind, argv,
+// env, output and rotation, hook, display, cwd, rom; and the fields the stage reads: close,
+// first_frame_timeout_s; and, kept by the session as strings for the modules: system, core, package,
+// entry, exit_key, close_key, rotation_mode, sdl_program). env is the plan's, then `variables`, whose
+// values win. Docked: output is the connector and rotation 0; else no output (the stage's default
+// connector) and the panel's rotation.
+std::string launchJson(const LaunchPlan& plan, const GameFacts& facts, const std::vector<EnvVar>& variables);
+
+// ---- Running emulators and RetroArch's files ----
+
 // Nano's id for the emulator a game's executable is (NanoPlatform.h Launcher::runningEmulators): its
 // Android package. exe: /proc/<pid>/exe's target, or the process's first argument; a " (deleted)"
-// the kernel adds after the file was replaced is ignored. The table is the launcher's: Options::retroarch
-// (the path, the file it resolves to, or a program of the same name) is RetroArch, kRetroarchPackage.
-// TODO(plan 6.4): the emulator definitions' Linux block names the others. "" for any other program.
+// the kernel adds after the file was replaced is ignored. Options::retroarch (the path, the file it
+// resolves to, or a program of the same name) is RetroArch, kRetroarchPackage; a definition whose
+// first entry's program is exe is that definition (definitionId). "" for any other program.
 std::string emulatorIdFor(const std::string& exe, const Options& options);
+// Nano's id for a definition: its first Android package, else "emu:<id>". "" for no definition.
+std::string definitionId(const android::nanoemudefs::Definition* def);
 
-// runningEmulators() over the /proc at procRoot: gamePid is sys.thimsy.game.pid's value. Empty
-// when it names no process there ("", not a number, the process gone or a zombie with no
-// executable left) or one the table does not know.
+// runningEmulators() over the /proc at procRoot: gamePid is sys.thimsy.game.pid's value, definition
+// sys.thimsy.game.definition's. Empty when gamePid names no process there ("", not a number, the
+// process gone or a zombie with no executable left); else the definition's id when the options'
+// definitions have it, else the executable's (emulatorIdFor), else nothing.
 std::set<std::string> runningEmulatorsAt(const std::string& procRoot, const std::string& gamePid,
-                                         const Options& options);
+                                         const Options& options, const std::string& definition = std::string());
 
 // retroarchFiles() for options (Launcher.h above). ready: the config's folder is a directory now.
 // raw: RetroArch on Linux saves a path under its HOME as "~/..." (fill_pathname_abbreviate_special),
@@ -173,27 +361,30 @@ class LinuxLauncher : public nanoplat::Launcher {
     // Whether the trigger being handled now was written by this launcher's commit() on this thread
     // (Nano's own launch), not by another process.
     virtual bool inCommit() const = 0;
-    // A launch is queued (launch() accepted it and startQueued() has not run).
+    // A launch is queued (launch() accepted it and no start has taken it yet).
     virtual bool queued() const = 0;
-    // Starts the queued launch: once Nano's menu has ended (main_linux.cpp, through runQueued()). True
-    // when the child started. False when nothing was queued (*error "") or it could not start
-    // (*error says why; the handshake is cleared, as at a launch's end).
+    // The resident contract (Launcher.h above): forks the queued launch, whatever Options::start
+    // says. True when the child started. False when nothing was queued (*error "") or it could not
+    // start (*error says why; the handshake is cleared, as at a launch's end).
     virtual bool startQueued(std::string* error) = 0;
 
     // What startAndLeave() did.
     enum class Leave {
         NoLaunch,    // no launch was asked for since the last one ended
-        Started,     // the child started and is left running
+        Started,     // the test switch: the child started and is left running
         NotStarted,  // a launch was asked for and refused, or it could not start (*error says why)
+        HandedOff,   // launch.json is written and the session asked to start it
     };
-    // startQueued() for a Nano that exits after the launch (main_linux.cpp, through leaveQueued()):
-    // a started child is left running (pollChild() no longer reports it; sys.thimsy.game.pid stays
-    // set for the session), *pid is its pid (else -1), and the launch is over for Nano: the handshake
-    // is cleared at once, as at a launch's end.
+    // The queued launch for a Nano that exits after it (main_linux.cpp, through leaveQueued()). With
+    // the hand-off: the files and the session's request (*pid -1). With the test switch: a started
+    // child is left running (pollChild() no longer reports it; sys.thimsy.game.pid stays set for the
+    // session) and *pid is its pid. Either way the launch is over for Nano: the handshake is cleared.
     virtual Leave startAndLeave(int* pid, std::string* error) = 0;
+    // How this launcher starts a launch (Options::start with Auto resolved).
+    virtual Start start() const = 0;
 };
 
-// `display` is the platform's (may be null: no hand-off); it must outlive the launcher.
+// `display` is the platform's (may be null: no hand-off of the panel); it must outlive the launcher.
 std::unique_ptr<LinuxLauncher> create(nanoplat::Display* display, const Options& options = Options());
 
 // The installed platform's launcher when it is a LinuxLauncher, else nullptr.
