@@ -221,7 +221,6 @@ TEST_F(LinuxSettingsTest, KeysAnotherAndroidProcessActsOnAreUnsupported) {
         "persist.gammaos.nano.display.reading",      // LiveDisplay, through the framework bridge
         "persist.gammaos.nano.screencal.top.red",    // the RK356x display controller and composer
         "persist.gammaos.nano.mode_quick_settings",  // PhoneWindowManager
-        "persist.gammaos.gamepad.invert_left",       // the gammapad daemon (padd does not invert yet)
         "persist.gammaos.shader.enable",             // SurfaceFlinger's filters (Linux's runner is not
                                                      // shipped here: GlobalShaderKeysOnceShipped)
         "persist.gammaos.rotate.enabled",            // WindowManager

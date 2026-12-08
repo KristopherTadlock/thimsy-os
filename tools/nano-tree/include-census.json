@@ -2909,6 +2909,14 @@
     "shim:compat/include/cutils/properties.h"
    ]
   },
+  "platform/linux/tests/settings_xform_test.cpp": {
+   "includes": [
+    "missing:Capabilities.h",
+    "missing:Settings.h",
+    "missing:compat_test_util.h",
+    "shim:compat/include/cutils/properties.h"
+   ]
+  },
   "platform/linux/tests/shellgate_test.cpp": {
    "includes": [
     "missing:ShellGate.h",

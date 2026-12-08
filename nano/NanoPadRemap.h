@@ -76,39 +76,42 @@ inline bool parseCode(const std::string& tok, long* out) {
 
 // ---- remap_btn and remap_axis ----
 
-// "src:dst,src:dst" into a map, exactly as Nano's editor reads it (NanoMenuPS3Menu.cpp's gpParseRemap,
-// which Nano's Linux build replaces with this function): each entry split at its first ':', both
-// sides read by strtol with base 0, an entry kept when its source is above 0 or is written "0..."
-// (ABS_X); a later entry for the same source wins.
-inline std::map<int, int> parseRemap(const std::string& s) {
-    std::map<int, int> m;
-    size_t i = 0;
-    while (i < s.size()) {
-        const size_t comma = s.find(',', i);
-        const std::string tok = s.substr(i, comma == std::string::npos ? std::string::npos : comma - i);
-        const size_t colon = tok.find(':');
-        if (colon != std::string::npos) {
-            const long a = std::strtol(tok.c_str(), nullptr, 0);
-            const long b = std::strtol(tok.c_str() + colon + 1, nullptr, 0);
-            if (a > 0 || (a == 0 && !tok.empty() && tok[0] == '0')) m[static_cast<int>(a)] = static_cast<int>(b);
-        }
-        if (comma == std::string::npos) break;
-        i = comma + 1;
-    }
-    return m;
+// The number a remap entry's side starts with: C's strtol with base 0, so leading spaces and a sign
+// are allowed, 0x is hex and a leading 0 octal, and reading stops at the first other character (0
+// when there is no number at all).
+inline long leadingNumber(const char* text) {
+    return std::strtol(text, nullptr, 0);
 }
 
-// The map back to "src:dst,..." in decimal, sources in order; a negative target (Nano's "Default")
-// and an identity entry are left out (gpSerializeRemap).
-inline std::string serializeRemap(const std::map<int, int>& m) {
-    std::string out;
-    for (const auto& kv : m) {
-        if (kv.second < 0 || kv.second == kv.first) continue;
-        if (!out.empty()) out += ',';
-        out += std::to_string(kv.first);
-        out += ':';
-        out += std::to_string(kv.second);
+// "src:dst,src:dst" into a map of source to target, written from the format above (this header's
+// own code, not taken from Nano's editor). The rules: an entry without ':' is skipped; each side is
+// its leadingNumber; a source below 0 is skipped, and a source of 0 counts only when the entry
+// starts with the digit 0 (ABS_X is axis 0, while "abc" also reads 0); the target is kept as read,
+// negative ones too; a later entry for a source replaces an earlier one. These are the results Nano's
+// editor gives too (NanoMenuPS3Menu.cpp's gpParseRemap, which MENU-A moves to this function), and
+// cases.json's "remap" cases hold them (I5: DECISIONS.md CU-PADD-XFORM-11).
+inline std::map<int, int> parseRemap(const std::string& s) {
+    std::map<int, int> rules;
+    for (const std::string& entry : splitList(s)) {
+        const size_t sep = entry.find(':');
+        if (sep == std::string::npos) continue;
+        const long source = leadingNumber(entry.c_str());
+        const bool zeroWritten = entry.front() == '0';
+        if (source < 0 || (source == 0 && !zeroWritten)) continue;
+        rules[static_cast<int>(source)] = static_cast<int>(leadingNumber(entry.c_str() + sep + 1));
     }
+    return rules;
+}
+
+// The map back to "src:dst,..." in decimal, sources in ascending order. A rule that changes nothing
+// is not written: a negative target (Nano's "Default") or a target equal to its source.
+inline std::string serializeRemap(const std::map<int, int>& rules) {
+    std::vector<std::string> parts;
+    for (const auto& [source, target] : rules) {
+        if (target >= 0 && target != source) parts.push_back(std::to_string(source) + ":" + std::to_string(target));
+    }
+    std::string out;
+    for (size_t i = 0; i < parts.size(); ++i) out += (i ? "," : "") + parts[i];
     return out;
 }
 
