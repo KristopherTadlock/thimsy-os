@@ -24,6 +24,7 @@
 //
 // The layer's state is the seam's Book under one lock; each change is passed to the plane:
 //   - create: the plane's canvas at the hook's buffers' size when they came already, else the size
+//     a relayout carried from this launch's earlier overlay (sys.thimsy.overlay.layout), else the size
 //     predicted from the output (DisplayOverlayPlane.h predictSize; Q-1-docked: the TV's mode when
 //     docked). There is no window: Nano draws into the canvas, which stays bound over its pbuffer.
 //     The game pause gets the layer's gate (LinuxGamePause::setGate, overlay.md 2A.8);
@@ -142,9 +143,12 @@ bool create(const Spec& spec, Created* out) {
         if (!gBook.create()) return false;   // one layer per process
         gLoggedNoHook = false;
     }
-    // The size: the hook's buffers (the game's CRTC mode) when they came already, else the mode of the
-    // output the game runs on (CU-OVERLAY-NANO-3). A later difference lays the overlay out again.
+    // The size: the hook's buffers (the game's CRTC mode) when they came already, else the hook's size
+    // an earlier overlay of this launch was laid out again for (the hook retries its connection only
+    // once a second, so its `buffers` often come after this layout; CU-OVERLAY-NANO-4), else the mode
+    // of the output the game runs on (CU-OVERLAY-NANO-3). A later difference lays the overlay out again.
     plane::Size size = p->bufferSize();
+    if (size.w <= 0 || size.h <= 0) size = p->carriedSize();
     if (size.w <= 0 || size.h <= 0)
         size = plane::predictSize(kDrmSysfs, storeValue(nanolinux::display::kOutputKey));
     plane::GpuFactory factory = plane::processGpuFactory();

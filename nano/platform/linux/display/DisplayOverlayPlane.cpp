@@ -253,8 +253,7 @@ Alpha renderForm(Path path, Alpha buffersForm, bool opaqueLayer) {
 std::string keyValue(const std::string& text) {
     std::string v = text.substr(0, kKeyValueMax);
     for (char& c : v)
-        if (c == '
-' || c == '') c = ' ';
+        if (c == '\n' || c == '\r') c = ' ';
     // Never end inside a UTF-8 sequence (the reasons are ASCII, but a driver's log may not be).
     if (text.size() > kKeyValueMax && !v.empty()) {
         size_t i = v.size() - 1;
@@ -423,6 +422,16 @@ bool isPanelConnector(const std::string& conn) {
 
 }  // namespace
 
+Size parseSize(const std::string& text) {
+    unsigned w = 0, h = 0;
+    char tail = '\0';
+    if (sscanf(text.c_str(), "%ux%u%c", &w, &h, &tail) != 2 || w == 0 || h == 0 || w > 16384 || h > 16384)
+        return Size();
+    return Size{static_cast<int>(w), static_cast<int>(h)};
+}
+
+std::string sizeText(const Size& s) { return std::to_string(s.w) + "x" + std::to_string(s.h); }
+
 Size predictSize(const std::string& drmSysfs, const std::string& output) {
     std::string want = trimmed(output);
     if (want == display::kPanelOutput) want.clear();
@@ -565,7 +574,7 @@ PlaneLayer::PlaneLayer(Options options) : opts_(std::move(options)) {
     }
     if (!opts_.setKey) opts_.setKey = storeWrite;
     if (!opts_.nowMs) opts_.nowMs = monotonicMs;
-    if (!opts_.relayout) opts_.relayout = [] { raise(SIGTERM); };
+    if (!opts_.relayout) opts_.relayout = [] { kill(getpid(), SIGTERM); };
     if (opts_.firstFrameTimeoutMs <= 0) {
         const char* env = getenv(kLaunchJsonEnv);
         opts_.firstFrameTimeoutMs = firstFrameTimeoutMs(env && *env ? env : kLaunchJson);
@@ -615,15 +624,22 @@ bool PlaneLayer::start() {
         unlink(sockPath_.c_str());
         return false;
     }
-    // A new launch's first overlay clears the path an earlier launch left, so padd never acts on it
-    // (CU-OVERLAY-NANO-8); a respawned overlay of the same stage keeps it until the hook says again.
+    // A new launch's first overlay clears the path and the carried size an earlier launch left, so
+    // padd never acts on that path (CU-OVERLAY-NANO-8); a respawned overlay of the same stage keeps
+    // the path until the hook says again, and lays out at the size a relayout carried
+    // (CU-OVERLAY-NANO-4).
     const std::string stage = std::to_string(static_cast<long>(getppid()));
+    Size carried;
     if (storeRead(kLaunchKey) != stage) {
         opts_.setKey(kPathKey, "");
+        opts_.setKey(kLayoutKey, "");
         opts_.setKey(kLaunchKey, stage);
+    } else {
+        carried = parseSize(storeRead(kLayoutKey));
     }
     {
         std::lock_guard<std::mutex> lock(mu_);
+        carried_ = carried;
         listenFd_ = fd;
         wakeFd_ = wfd;
         running_ = true;
@@ -907,6 +923,8 @@ void PlaneLayer::linkLoop() {
         nfds_t np = 0;
         int connAt = -1;
         bool beatStage = false;
+        bool doRelayout = false;
+        Size relayoutAt;
         {
             std::lock_guard<std::mutex> lock(mu_);
             if (!running_) break;
@@ -969,6 +987,16 @@ void PlaneLayer::linkLoop() {
                     timeoutMs = timeoutMs < 0 ? left : std::min(timeoutMs, left);
                 }
             }
+            // A relayout (CU-OVERLAY-NANO-4) once the layer is idle: neither shown nor gated. Started
+            // here, when the menu hides or the buffers change, never from a summon's pump, so no
+            // summon is lost. Once; the `hide` above has gone out first. A hook that came back at the
+            // layout's size needs none; with no hook's buffers (the connection was lost) it waits.
+            if (relayout_ && bufSize_.w > 0 && bufSize_.w == layout_.w && bufSize_.h == layout_.h) relayout_ = false;
+            if (relayout_ && !shown_ && !gated_ && bufSize_.w > 0) {
+                doRelayout = true;
+                relayout_ = false;
+                relayoutAt = bufSize_;
+            }
             if (fence != nullptr) {
                 std::lock_guard<std::mutex> wl(gWaiterMu);
                 waitGpu = gWaiter.gpu;
@@ -994,6 +1022,16 @@ void PlaneLayer::linkLoop() {
             const bool ok = opts_.stageSend(v, logFailure);
             std::lock_guard<std::mutex> lock(mu_);
             if (v == "heartbeat") stageFailLogged_ = !ok;
+        }
+        if (doRelayout) {
+            // The game's mode is not the one the layout predicted (a TV, a mode set): this process
+            // starts again at the hook's size, which kLayoutKey carries to the next one (the hook's
+            // `buffers` may come after that one's layout). thimsy-stage starts it again (1 s), and the
+            // hook re-sends its buffers at the new connection.
+            ALOGW("overlay: laying out again at the hook's size %dx%d: the overlay starts again", relayoutAt.w,
+                  relayoutAt.h);
+            opts_.setKey(kLayoutKey, sizeText(relayoutAt));
+            opts_.relayout();
         }
 
         // A frame's fence: the socket is looked at without waiting first, then the fence for a slice.
@@ -1034,14 +1072,16 @@ void PlaneLayer::linkLoop() {
         if (fence != nullptr) {
             // The frame's fence. The Out gives the fence up under the lock before it is destroyed, so
             // detach() (which waits for gWaiter.busy) never destroys it a second time.
-            const int got = waitGpu != nullptr ? waitGpu->waitFence(fence, kFenceSliceMs) : -1;
+            // With no Gpu to wait on (detach() is taking it) the Out is left as it is: detach() collects
+            // its fence and drops it.
             bool drop = false;
-            {
+            if (waitGpu != nullptr) {
+                const int got = waitGpu->waitFence(fence, kFenceSliceMs);
                 std::lock_guard<std::mutex> lock(mu_);
                 if (got != 0 && !outbox_.empty() && outbox_.front()->fence == fence) {
                     outbox_.front()->fence = nullptr;
                     outbox_.front()->fenceDone = true;
-                    drop = waitGpu != nullptr;
+                    drop = true;
                 }
             }
             if (drop) waitGpu->dropFence(fence);
@@ -1063,13 +1103,15 @@ bool PlaneLayer::attach(std::unique_ptr<Gpu> gpu, int w, int h) {
         std::lock_guard<std::mutex> wl(gWaiterMu);
         gWaiter.gpu = gpu_.get();
     }
+    bool relayout = false;
     {
         std::lock_guard<std::mutex> lock(mu_);
         layout_ = Size{w, h};
-        if (bufSize_.w > 0 && (bufSize_.w != w || bufSize_.h != h)) relayout_ = true;
+        if (bufSize_.w > 0 && (bufSize_.w != w || bufSize_.h != h)) relayout = relayout_ = true;
     }
     ALOGI("overlay: laid out at %dx%d", w, h);
     pump();
+    if (relayout) wake();   // the link thread starts the relayout once the layer is idle
     return true;
 }
 
@@ -1102,11 +1144,9 @@ void PlaneLayer::detach() {
 void PlaneLayer::pump() {
     if (!gpu_) return;   // the jobs wait for the layer
     std::deque<std::unique_ptr<Job>> jobs;
-    bool relayout = false;
     {
         std::lock_guard<std::mutex> lock(mu_);
         jobs.swap(jobs_);
-        relayout = relayout_ && !shown_ && !gated_;
     }
     for (auto& j : jobs) {
         switch (j->kind) {
@@ -1168,17 +1208,6 @@ void PlaneLayer::pump() {
                 break;
             case Job::Kind::DropFrozen: gpu_->dropFrozen(); break;
         }
-    }
-    if (relayout) {
-        // The game's mode is not the one the layout predicted (a TV, a mode set): this process starts
-        // again at the hook's size. Only while hidden and ungated, so no summon is lost; thimsy-stage
-        // starts it again (1 s), and the hook re-sends its buffers at the new connection.
-        ALOGW("overlay: laying out again at the hook's size: the overlay starts again");
-        {
-            std::lock_guard<std::mutex> lock(mu_);
-            relayout_ = false;   // once
-        }
-        opts_.relayout();
     }
 }
 
@@ -1284,6 +1313,11 @@ Size PlaneLayer::bufferSize() const {
 bool PlaneLayer::relayoutWanted() const {
     std::lock_guard<std::mutex> lock(mu_);
     return relayout_;
+}
+
+Size PlaneLayer::carriedSize() const {
+    std::lock_guard<std::mutex> lock(mu_);
+    return carried_;
 }
 
 // ---- The process -----------------------------------------------------------------------------------

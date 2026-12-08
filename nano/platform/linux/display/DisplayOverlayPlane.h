@@ -62,6 +62,8 @@
 #include <thread>
 #include <vector>
 
+#include "thimsy/padd_protocol.h"   // kOverlayPathKey, the contract padd reads it by
+
 namespace nanolinux {
 namespace overlayplane {
 
@@ -73,9 +75,11 @@ constexpr const char* kLaunchJson = "/run/thimsy/launch.json";   // LAUNCH-NANO'
 constexpr const char* kLaunchJsonEnv = "THIMSY_LAUNCH_JSON";     // tests
 
 // The keys (overlay.md 4.2; global-shaders.md 6.1).
-constexpr const char kPathKey[] = "sys.thimsy.overlay.path";              // "<a|b|c|d|none> <why>"
+constexpr const char* kPathKey = thimsy::padd::kOverlayPathKey;   // "<a|b|c|d|none> <why>"
 constexpr const char kProcessKey[] = "sys.thimsy.overlay.process";        // "1" in the overlay process
 constexpr const char kLaunchKey[] = "sys.thimsy.overlay.launch";          // the stage whose path it is
+constexpr const char kLayoutKey[] = "sys.thimsy.overlay.layout";          // "<w>x<h>": the size a relayout
+                                                                         // restarts this launch's overlay at
 constexpr const char kShaderStatusKey[] = "sys.gammaos.shader.status";
 constexpr const char kShaderReasonKey[] = "sys.thimsy.shader.reason";
 constexpr const char kRenderEngineKey[] = "sys.gammaos.renderengine.active";
@@ -206,6 +210,10 @@ struct Size {
     int h = 0;
 };
 
+// "<w>x<h>" (kLayoutKey's value); 0 x 0 for anything else.
+Size parseSize(const std::string& text);
+std::string sizeText(const Size& s);
+
 // The size Nano lays out at before the hook's first `buffers` (CU-OVERLAY-NANO-3; Q-1-docked): the
 // mode of the output the game will run on, read from sysfs without opening the card
 // (<drmSysfs>/card*-<connector>/modes, one "WxH" or "WxHi" per line, the preferred first). `output`
@@ -278,9 +286,10 @@ struct Options {
     std::function<bool(const std::string& verb, bool logFailure)> stageSend;
     std::function<void(const std::string& key, const std::string& value)> setKey;
     std::function<int64_t()> nowMs;
-    // The buffers' size is not the layout's and the menu is hidden: start again at the hook's size
-    // (CU-OVERLAY-NANO-4). Default: raise(SIGTERM), so the shared handler ends the process and
-    // thimsy-stage starts it again.
+    // The buffers' size is not the layout's and the menu is hidden and ungated: start again at the
+    // hook's size (CU-OVERLAY-NANO-4). Called on the link thread, never from a summon's pump, after
+    // kLayoutKey holds the hook's size. Default: kill(getpid(), SIGTERM), so the shared handler ends
+    // the process and thimsy-stage starts it again.
     std::function<void()> relayout;
     uid_t allowUid = 0;         // a peer may run as this uid or as root; 0 = getuid()
 };
@@ -324,6 +333,9 @@ class PlaneLayer {
     Path path() const;
     Size bufferSize() const;      // the hook's buffers' size, 0 x 0 before any
     bool relayoutWanted() const;  // the buffers' size is not the layout's: start again once hidden
+    // The hook's size an earlier overlay of this launch was laid out again for (kLayoutKey, read at
+    // start() when kLaunchKey names this process's stage; CU-OVERLAY-NANO-4), 0 x 0 when none.
+    Size carriedSize() const;
     bool started() const;
     std::string sockPath() const { return sockPath_; }
 
@@ -353,7 +365,7 @@ class PlaneLayer {
     int wakeFd_ = -1;
 
     // Guarded by mu_.
-    bool connected_ = false;      // `hello` read on connFd_
+    bool connected_ = false;      // a hook's connection is accepted on connFd_ (its `hello` is only logged)
     bool everConnected_ = false;
     bool missReported_ = false;
     int64_t startedMs_ = 0;
@@ -370,7 +382,8 @@ class PlaneLayer {
     std::deque<std::unique_ptr<Job>> jobs_;   // for pump()
     std::deque<std::unique_ptr<Out>> outbox_; // for the link thread, in order
     bool hasFrozen_ = false;      // render thread's copy is in gpu_; this one is for the form
-    bool relayout_ = false;
+    bool relayout_ = false;       // the link thread restarts the overlay once neither shown nor gated
+    Size carried_;                // carriedSize()
     bool stageFailLogged_ = false;
 
     // Render thread only.

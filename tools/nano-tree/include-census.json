@@ -3112,6 +3112,11 @@
     "shim:compat/include/log/log.h"
    ]
   },
+  "platform/linux/display/DisplayOverlayPlane.h": {
+   "includes": [
+    "libthimsy:thimsy/padd_protocol.h"
+   ]
+  },
   "platform/linux/display/DrmBuffersGbm.cpp": {
    "includes": [
     "lib:egl:EGL/egl.h",

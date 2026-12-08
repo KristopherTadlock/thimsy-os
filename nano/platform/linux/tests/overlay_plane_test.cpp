@@ -25,7 +25,8 @@
 //     buffers imported, `frame` only after the fence, `show` after the frame before it, `hide` dropping
 //     unsent frames, `release`, `alloc` answered with Nano's own buffers, path (d)'s frozen frame and
 //     form, the heartbeat to the hook and the stage, `heartbeat off`, the miss, a reconnect told the
-//     gate again, the relayout, the stale path of an earlier launch;
+//     gate again, the relayout (on the link thread, never a summon's pump) and the size it carries,
+//     the stale path of an earlier launch;
 //   - the seam: available only in the overlay process, create at the hook's size with no window,
 //     show, hide and the gate as lines.
 
@@ -301,7 +302,10 @@ class PlaneTest : public compat_test::StoreTest {
             stage.add(v);
             return true;
         };
-        o.relayout = [this] { relayouts++; };
+        o.relayout = [this] {
+            if (std::this_thread::get_id() == testThread) relayoutOnTestThread = true;
+            relayouts++;
+        };
         return o;
     }
     std::unique_ptr<PlaneLayer> started(int firstFrameMs = 60000) {
@@ -326,6 +330,8 @@ class PlaneTest : public compat_test::StoreTest {
     GpuLog gpu;
     StageLog stage;
     std::atomic<int> relayouts{0};
+    const std::thread::id testThread = std::this_thread::get_id();
+    std::atomic<bool> relayoutOnTestThread{false};   // a pump (a summon's ready()) started it
 };
 
 }  // namespace
@@ -556,6 +562,18 @@ TEST(OverlayPlaneSize, ThePanelOrTheDockedOutput) {
     EXPECT_EQ(s.h, 480);
 }
 
+TEST(OverlayPlaneSize, TheCarriedSizesText) {
+    EXPECT_EQ(sizeText(Size{1280, 720}), "1280x720");
+    const Size s = parseSize("1280x720");
+    EXPECT_EQ(s.w, 1280);
+    EXPECT_EQ(s.h, 720);
+    for (const char* bad : {"", "1280", "1280x", "x720", "0x720", "1280x720i", "1280x720 ", "99999x5"}) {
+        const Size b = parseSize(bad);
+        EXPECT_EQ(b.w, 0) << bad;
+        EXPECT_EQ(b.h, 0) << bad;
+    }
+}
+
 TEST(OverlayPlaneSize, TheFirstFrameTimeout) {
     compat_test::ScratchDir d;
     EXPECT_EQ(firstFrameTimeoutMs(d / "missing.json"), kDefaultFirstFrameTimeoutS * 1000);
@@ -757,26 +775,72 @@ TEST_F(PlaneTest, ANewConnectionIsToldTheGateAndTheMenu) {
 
 TEST_F(PlaneTest, ADifferentSizeLaysOutAgainOnlyWhileHidden) {
     std::unique_ptr<PlaneLayer> p = started();
+    EXPECT_EQ(p->carriedSize().w, 0);
     FakeHook hook(sock);
     connectWithBuffers(p.get(), &hook);
     p->setActivity(true, false);
     ASSERT_TRUE(hook.send("buffers 0 3 0x34325241 0x0 1280 720 5120 premult\n", 3));   // the game set a mode
     ASSERT_TRUE(compat_test::eventually([&] { return p->relayoutWanted(); }));
     p->pump();
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
     EXPECT_EQ(relayouts.load(), 0);   // shown: drawn scaled, never torn down under the user
+    // The hide, in OverlayLayer.cpp's order: the render thread pumps while still shown, then the Book
+    // hides. The link thread starts the relayout; no later pump does.
+    p->pump();
+    p->setActivity(false, false);
+    ASSERT_TRUE(compat_test::eventually([&] { return relayouts.load() == 1; }));
+    EXPECT_FALSE(relayoutOnTestThread.load());
+    EXPECT_FALSE(p->relayoutWanted());
+    EXPECT_EQ(get(kLayoutKey), "1280x720");   // carried to the overlay the relayout starts
     p->setActivity(false, false);
     p->pump();
-    EXPECT_EQ(relayouts.load(), 1);
-    p->pump();
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
     EXPECT_EQ(relayouts.load(), 1);   // once
+
+    // The overlay thimsy-stage starts again for the same launch lays out at the hook's size, even
+    // before the hook's `buffers` come (CU-OVERLAY-NANO-4).
+    p.reset();
+    std::unique_ptr<PlaneLayer> next = started();
+    EXPECT_EQ(next->bufferSize().w, 0);
+    EXPECT_EQ(next->carriedSize().w, 1280);
+    EXPECT_EQ(next->carriedSize().h, 720);
+}
+
+TEST_F(PlaneTest, ASummonsPumpNeverLaysOutAgain) {
+    std::unique_ptr<PlaneLayer> p = started();
+    FakeHook hook(sock);
+    connectWithBuffers(p.get(), &hook);
+    // The menu stays shown while the buffers change: ready() and present() pump on the render thread
+    // (a raise's first frame), and none of them restarts the overlay.
+    p->setActivity(true, false);
+    ASSERT_TRUE(hook.send("buffers 0 3 0x34325241 0x0 1280 720 5120 premult\n", 3));
+    ASSERT_TRUE(compat_test::eventually([&] { return p->relayoutWanted(); }));
+    for (int i = 0; i < 5; i++) {
+        p->pump();
+        p->bindCanvas();
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    EXPECT_EQ(relayouts.load(), 0);
+    EXPECT_TRUE(p->relayoutWanted());
+    EXPECT_FALSE(relayoutOnTestThread.load());
+    // A layout that disagrees with buffers already there (attach after `buffers`): the link thread is
+    // woken and lays out again once the layer is idle, not the attach's own pump.
+    p->detach();
+    p->setActivity(false, false);
+    ASSERT_TRUE(p->attach(std::unique_ptr<Gpu>(new FakeGpu(&gpu)), 640, 480));
+    ASSERT_TRUE(compat_test::eventually([&] { return relayouts.load() == 1; }));
+    EXPECT_FALSE(relayoutOnTestThread.load());
 }
 
 TEST_F(PlaneTest, ANewLaunchClearsTheLastLaunchsPath) {
     property_set(kLaunchKey, "1");
     property_set(kPathKey, "a an earlier game");
+    property_set(kLayoutKey, "1920x1080");
     {
         std::unique_ptr<PlaneLayer> p = started();
         EXPECT_EQ(get(kPathKey), "");
+        EXPECT_EQ(get(kLayoutKey), "");   // an earlier launch's size is not this game's
+        EXPECT_EQ(p->carriedSize().w, 0);
         EXPECT_EQ(get(kLaunchKey), std::to_string(static_cast<long>(getppid())));
     }
     // The same stage's overlay again (a respawn): the path stays.
