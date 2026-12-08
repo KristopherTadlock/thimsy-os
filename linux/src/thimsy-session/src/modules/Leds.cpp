@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <array>
+#include <initializer_list>
 #include <set>
 #include <string>
 #include <utility>
@@ -82,9 +83,16 @@ class LedsModule : public Module {
     const char* name() const override { return "Leds"; }
 
     void declare(Declarations& d) override {
-        d.verb("leds:")
-            .watch("persist.gammaos.rgb.")
-            .watch(leds::kKeyPrimary)
+        d.verb("leds:");
+        // The RGB keys one by one (not the persist.gammaos.rgb. prefix, which would also bring back
+        // the module's own effect<N>.supported writes).
+        for (const char* k : {leds::kKeyEnable, leds::kKeyEffect, leds::kKeySpeed, leds::kKeyLedBrightness,
+                              leds::kKeyMinLed, leds::kKeyScale, leds::kKeySplit, leds::kKeyColorSplit,
+                              leds::kKeyLeft, leds::kKeyRight, leds::kKeyFade, leds::kKeyFadeFps,
+                              leds::kKeyFollowFps}) {
+            d.watch(k);
+        }
+        d.watch(leds::kKeyPrimary)
             .watch(leds::kKeyPrimaryCustom)
             .watch(leds::kKeyControl)
             .watch(leds::kKeyStartSelectLed)

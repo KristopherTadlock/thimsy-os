@@ -27,7 +27,11 @@
 namespace thimsy {
 namespace stage {
 
-constexpr const char* kMissPrefix = "persist.thimsy.overlay.miss.";
+// The keys' root, without the '.' that follows it: the settings inventory (tools/nano-tree's prefs
+// scan) reads a literal ending in '.' as a prefix that needs a key family, and these keys are the
+// stage's alone (prefs.d/stage-core.json).
+constexpr const char* kMissKeyRoot = "persist.thimsy.overlay.miss";
+inline const std::string kMissPrefix = std::string(kMissKeyRoot) + ".";
 
 uint32_t fnv1a32(const std::string& s);
 // [A-Za-z0-9_-] kept, anything else '_', cut to maxLen; "x" when empty.

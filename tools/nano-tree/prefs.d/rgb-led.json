@@ -1,0 +1,13 @@
+{
+  "comment": [
+    "RGB-LED's rows (CU-RGB-LED): they replace prefs.json's rows with the same match (prefs.d/README.md)."
+  ],
+  "rows": [
+    {
+      "match": "persist.gammaos.rgb.*",
+      "class": "D",
+      "owner": "thimsy-session",
+      "note": "RGB LED settings: device only (OA-32 Q5). Nano's RGB rows write them; on Linux thimsy-session's Leds module watches the prefix and drives the LEDs, and writes persist.gammaos.rgb.effect<N>.supported (N 1 to 5) for Nano's Effect chooser (DECISIONS.md CU-RGB-LED; linux/docs/session.md, LEDs)."
+    }
+  ]
+}

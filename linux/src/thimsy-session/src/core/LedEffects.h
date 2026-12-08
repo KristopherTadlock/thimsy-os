@@ -63,7 +63,7 @@ constexpr const char* kKeyFollowFps = "persist.gammaos.rgb.fps";
 constexpr const char* kKeyStartSelectLed = "persist.gammaos.startselectled";
 constexpr const char* kKeyPanelBrightness = "persist.gammaos.nano.brightness";
 // "persist.gammaos.rgb.effect<N>.supported", N 1-5: Nano's Effect chooser offers effect N only
-// while it is "1" (ps3RgbEffectList). The Leds module writes them.
+// while it is "1" (ps3RgbEffectList). The Leds module writes them. "" for an N outside 1 to 5.
 std::string effectSupportedKey(int n);
 
 // The runtime keys (linux/docs/session.md, "LEDs").

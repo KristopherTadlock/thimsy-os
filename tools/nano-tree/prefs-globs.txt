@@ -172,6 +172,11 @@ persist.gammaos.rgb.* persist.gammaos.rgb.color_share_over_white
 persist.gammaos.rgb.* persist.gammaos.rgb.color_split
 persist.gammaos.rgb.* persist.gammaos.rgb.effect
 persist.gammaos.rgb.* persist.gammaos.rgb.effect%d.supported
+persist.gammaos.rgb.* persist.gammaos.rgb.effect1.supported
+persist.gammaos.rgb.* persist.gammaos.rgb.effect2.supported
+persist.gammaos.rgb.* persist.gammaos.rgb.effect3.supported
+persist.gammaos.rgb.* persist.gammaos.rgb.effect4.supported
+persist.gammaos.rgb.* persist.gammaos.rgb.effect5.supported
 persist.gammaos.rgb.* persist.gammaos.rgb.effect_speed
 persist.gammaos.rgb.* persist.gammaos.rgb.enable
 persist.gammaos.rgb.* persist.gammaos.rgb.fade.enable

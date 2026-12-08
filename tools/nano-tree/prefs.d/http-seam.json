@@ -1,0 +1,12 @@
+{
+  "comment": [
+    "HTTP-SEAM's rows (CU-HTTP-SEAM): they replace prefs.json's rows with the same match (prefs.d/README.md)."
+  ],
+  "rows": [
+    {
+      "match": "persist.thimsy.net.proxy",
+      "class": "D",
+      "note": "Linux only: the proxy Nano's Http seam uses (nano/platform/linux/Http.cpp, read when each fetch starts): host:port, a bare host or a URL; empty turns proxies off. NET-WIFI's Internet Connection wizard writes it. Device state: a proxy belongs to this unit's network."
+    }
+  ]
+}

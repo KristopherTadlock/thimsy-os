@@ -42,9 +42,9 @@ std::string missKey(const LaunchInfo& launch) {
     if (launch.port()) {
         const std::string script = launch.script();
         if (!script.empty())
-            return std::string(kMissPrefix) + "port." + keySlug(baseName(script)) + "." + hex8(fnv1a32(script));
+            return kMissPrefix + "port." + keySlug(baseName(script)) + "." + hex8(fnv1a32(script));
     }
-    std::string key = std::string(kMissPrefix) + keySlug(launch.definition);
+    std::string key = kMissPrefix + keySlug(launch.definition);
     if (!launch.rom.empty()) key += "." + keySlug(baseName(launch.rom)) + "." + hex8(fnv1a32(launch.rom));
     return key;
 }

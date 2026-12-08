@@ -81,7 +81,15 @@ bool isRightSide(const Settings& s, const Layout& layout, int zone) {
 }  // namespace
 
 std::string effectSupportedKey(int n) {
-    return "persist.gammaos.rgb.effect" + std::to_string(n) + ".supported";
+    // Written out, not joined at run time, so the settings inventory (tools/nano-tree prefs scan)
+    // sees each key; "" outside 1 to 5.
+    static constexpr const char* kKeys[] = {
+        "persist.gammaos.rgb.effect1.supported", "persist.gammaos.rgb.effect2.supported",
+        "persist.gammaos.rgb.effect3.supported", "persist.gammaos.rgb.effect4.supported",
+        "persist.gammaos.rgb.effect5.supported",
+    };
+    if (n < 1 || n > 5) return {};
+    return kKeys[n - 1];
 }
 
 // ---- Colours -----------------------------------------------------------------------------------

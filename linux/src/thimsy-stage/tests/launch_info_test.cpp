@@ -62,7 +62,7 @@ TEST(MissRecord, APortIsKeyedByItsScript) {
     l.kind = "port";
     l.rom = "/storage/roms/ports/Cave Story.sh";
     const std::string key = missKey(l);
-    EXPECT_EQ(key.compare(0, strlen(kMissPrefix), kMissPrefix), 0);
+    EXPECT_EQ(key.compare(0, kMissPrefix.size(), kMissPrefix), 0);
     EXPECT_NE(key.find(".port.Cave_Story_sh."), std::string::npos) << key;
     EXPECT_TRUE(thimsy::isValidKey(key)) << key;
     // Another folder, the same name: another key.
@@ -84,10 +84,10 @@ TEST(MissRecord, OtherGamesAreKeyedByDefinitionAndRom) {
     l.definition = "drastic";
     l.rom = "/storage/roms/nds/Pokémon (Europe).nds";
     const std::string key = missKey(l);
-    EXPECT_EQ(key.compare(0, strlen(kMissPrefix) + 8, std::string(kMissPrefix) + "drastic."), 0) << key;
+    EXPECT_EQ(key.compare(0, kMissPrefix.size() + 8, kMissPrefix + "drastic."), 0) << key;
     EXPECT_TRUE(thimsy::isValidKey(key)) << key;
     l.rom.clear();
-    EXPECT_EQ(missKey(l), std::string(kMissPrefix) + "drastic");
+    EXPECT_EQ(missKey(l), kMissPrefix + "drastic");
     l.definition.clear();
     EXPECT_EQ(missKey(l), "");
 }
