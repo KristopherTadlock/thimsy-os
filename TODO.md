@@ -1074,7 +1074,7 @@ The catch-up plan's wave 1 package REG-BUILD (DECISIONS.md CU-REG-BUILD-1 to 11)
 
 ### Catch-up PLANE-MENU: the plane hook's menu side, phase O2 (2026-12-08): written, uncompiled
 
-The catch-up plan's wave 2 package PLANE-MENU (OV-O2-hook, PA-10's hook part, PA-40's reinit test; DECISIONS.md CU-PLANE-MENU-1 to 15; `overlay.md` 11.1). `libthimsy-plane` now has the menu plane on paths (a) to (d), the pause gate, the heartbeat watchdog and the hook's end of `overlay.sock`, with nothing new per frame while the menu is hidden.
+The catch-up plan's wave 2 package PLANE-MENU (OV-O2-hook, PA-10's hook part, PA-40's reinit test; DECISIONS.md CU-PLANE-MENU-1 to 16; `overlay.md` 11.1). `libthimsy-plane` now has the menu plane on paths (a) to (d), the pause gate, the heartbeat watchdog and the hook's end of `overlay.sock`, with nothing new per frame while the menu is hidden.
 
 - [ ] Build check (OA-36): `nice -n 19 make -C linux/src/libthimsy-plane -j1 check` (core_test and the new menu_test, no libdrm needed) and `make check-shell` (the hook against `tests/fake/`, needs the libdrm, GBM, EGL and GLES headers only); `linux/tests/test_global_shaders.py` (its wiring test lists the new sources). Fix what the compilers find: every libdrm, GBM, EGL and GL call was written from the headers' signatures, not compiled.
 - [ ] The other end: OVERLAY-NANO writes `nano --overlay`'s side to `core/menu_proto.h` (pitch in `buffers`, `alloc` and Nano's AFBC set, `use`, `frozen`, `heartbeat` while `pause on` holds, the render form from the `path` line); PLANE-DISPLAY sends `grid` and `target` and picks the docked menu plane; SDL-PATCH and RA-PATCH link the hook.

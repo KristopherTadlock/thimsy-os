@@ -3,9 +3,9 @@
  *
  * libthimsy-plane's menu core tests (make check; docs/linux/overlay.md 11, phase O2): overlay.sock's
  * lines, the plane picker against each family's planes (4.3), and the menu's state machine on an
- * injected clock: the path picker and its TEST_ONLY demotion, the release bookkeeping, `shown` and
- * `hidden`, the gate, the solo-commit timer, path (d)'s put-back before the gate lifts, the mode
- * set, path (c), and the heartbeat watchdog. No libdrm, EGL or GL.
+ * injected clock: the path picker and its demotion, the release bookkeeping, `shown` and `hidden`,
+ * the gate, the solo-commit timer, path (d)'s put-back before the gate lifts (and its time limit),
+ * the mode set, path (c), and the heartbeat watchdog. No libdrm, EGL or GL.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -471,6 +471,56 @@ static void test_path_d_put_back(void) {
     CHECK(!tp_menu_gate(&m) && m.path == TP_MP_C, "the gate is open");
 }
 
+/* (d)'s put-back keeps failing (a removed framebuffer, no atomic cap and no mode set kept): after 3
+ * tries, or 2 s, it counts as done and the gate lifts. A put-back must never hold the game, after a
+ * hide or after the overlay is lost (section 8 guard 2). */
+static void test_path_d_put_back_refused(void) {
+    tp_menu m;
+    tp_menu_plan p, up;
+    tp_menu_facts f = facts_plane();
+    char got[512];
+    int64_t t = 0;
+    f.menu_plane = 0;
+    start(&m, &f, t);
+    tp_menu_pause(&m, 1, t);
+    tp_menu_frame(&m, 0, t);
+    tp_menu_show(&m, t);
+    tp_menu_plan_solo(&m, t, &up);
+    CHECK(up.touch && up.idx == 0 && !tp_menu_solo_failed(&m, &up, t), "a refused enable is only tried again");
+    tp_menu_committed(&m, &up, 1, 1, 0, t + 1 * MS);
+    events(&m);
+    tp_menu_hide(&m, t + 10 * MS);
+    tp_menu_plan_solo(&m, t + 10 * MS, &p);
+    CHECK(p.touch && p.put_back && p.idx == -1, "the put-back");
+    CHECK(!tp_menu_solo_failed(&m, &p, t + 10 * MS) && tp_menu_gate(&m), "refused once: tried again, the gate holds");
+    tp_menu_plan_solo(&m, t + 110 * MS, &p);
+    CHECK(!tp_menu_solo_failed(&m, &p, t + 110 * MS) && tp_menu_gate(&m), "refused twice: the gate holds");
+    CHECK(strcmp(events(&m), "") == 0, "nothing answered yet");
+    tp_menu_plan_solo(&m, t + 210 * MS, &p);
+    CHECK(p.touch && p.put_back && tp_menu_solo_failed(&m, &p, t + 210 * MS), "refused 3 times: counts as done");
+    snprintf(got, sizeof(got), "%s", events(&m));
+    CHECK(!tp_menu_gate(&m) && m.plane < 0 && strcmp(got, "release:0 hidden path gate:0") == 0,
+          "hidden, and the gate lifts: '%s'", got);
+    CHECK(!tp_menu_busy(&m), "pass-through again");
+
+    /* The overlay is lost while (d) shows: the 2 s limit ends it too, before 3 tries. */
+    tp_menu_pause(&m, 1, t + 1000 * MS);
+    tp_menu_frame(&m, 1, t + 1000 * MS);
+    tp_menu_show(&m, t + 1000 * MS);
+    tp_menu_plan_solo(&m, t + 1000 * MS, &up);
+    tp_menu_committed(&m, &up, 1, 1, 0, t + 1001 * MS);
+    events(&m);
+    tp_menu_lost(&m);
+    CHECK(tp_menu_gate(&m), "a loss under (d) waits for the put-back");
+    tp_menu_plan_solo(&m, t + 1002 * MS, &p);
+    CHECK(p.touch && p.put_back && !tp_menu_solo_failed(&m, &p, t + 1002 * MS), "refused once");
+    tp_menu_plan_solo(&m, t + 3002 * MS, &p);
+    CHECK(p.touch && p.put_back && tp_menu_solo_failed(&m, &p, t + 3002 * MS), "refused for 2 s: counts as done");
+    CHECK(!tp_menu_gate(&m) && !tp_menu_busy(&m), "the gate lifts with no overlay left");
+    tp_menu_plan_solo(&m, t + 3003 * MS, &p);
+    CHECK(!p.touch, "nothing more is tried");
+}
+
 static void test_watchdog_and_loss(void) {
     tp_menu m;
     tp_menu_plan p;
@@ -640,6 +690,7 @@ int main(void) {
     test_demotion();
     test_solo_and_gate();
     test_path_d_put_back();
+    test_path_d_put_back_refused();
     test_watchdog_and_loss();
     test_modeset();
     test_path_c();

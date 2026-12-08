@@ -48,7 +48,7 @@ tp_menu_path tp_menu_pick_path(const tp_menu_facts* f, int gated, int demoted, c
         return TP_MP_A;
     }
     if (demoted)
-        because = "TEST_ONLY refused the plane 3 times";
+        because = "the menu plane was refused 3 times";
     else if (f->menu_plane && !f->atomic_ok)
         because = "the atomic cap was refused";
     else if (f->cursor_plane && !f->universal_ok)
@@ -205,6 +205,7 @@ void tp_menu_display_gone(tp_menu* m) {
     m->ready = m->plane = m->inflight_old = -1;
     m->inflight = 0;
     m->inflight_answer = 0;
+    m->putback_fails = 0;
     m->shown_sent = 0;
     m->linear_asked = 0;
     m->active_first = 0;
@@ -417,6 +418,7 @@ void tp_menu_committed(tp_menu* m, const tp_menu_plan* p, int ok, int blocking, 
     complete_inflight(m); /* the kernel took this commit, so the one before it is complete */
     if (game && m->pause_on && m->path == TP_MP_D) ev(m, TP_EV_FROZEN, 0); /* a flip that beat the gate */
     if (p == NULL || !p->touch) return;
+    m->putback_fails = 0;
     old = m->plane;
     if (p->idx >= 0) {
         if (m->ready == p->idx) m->ready = -1;
@@ -464,6 +466,16 @@ void tp_menu_refused(tp_menu* m) {
         m->demoted = 1;
         repick(m);
     }
+}
+
+int tp_menu_solo_failed(tp_menu* m, const tp_menu_plan* p, int64_t now) {
+    if (p == NULL || !p->touch || !p->put_back || p->idx >= 0) return 0;
+    if (m->putback_fails == 0) m->putback_since_ns = now;
+    m->putback_fails++;
+    if (m->putback_fails < TP_MENU_PUTBACK_TRIES && now - m->putback_since_ns < TP_MENU_HEARTBEAT_NS) return 0;
+    /* As if it went through: the gate lifts, and the game's next flip covers Nano's frame. */
+    tp_menu_committed(m, p, 1, 1, 0, now);
+    return 1;
 }
 
 /* ---- Path (c) --------------------------------------------------------------------------------- */

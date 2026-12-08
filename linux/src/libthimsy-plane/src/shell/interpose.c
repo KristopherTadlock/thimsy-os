@@ -32,6 +32,8 @@ static void forget_fb(uint32_t fb_id) {
     pthread_mutex_lock(&tp_g.lock);
     if (tp_fbtable_remove(&tp_g.fbs, fb_id, &removed)) tp_shade_drop_import_locked(&removed);
     if (tp_g.last_game_fb == fb_id) tp_g.last_game_fb = 0;
+    /* Path (d) puts back, and `frozen` hands Nano, last_shown_fb first: never a removed one. */
+    if (tp_g.last_shown_fb == fb_id) tp_g.last_shown_fb = 0;
     pthread_mutex_unlock(&tp_g.lock);
 }
 
@@ -252,7 +254,7 @@ TP_EXPORT int drmModePageFlip(int fd, uint32_t crtc_id, uint32_t fb_id, uint32_t
 TP_EXPORT int drmModeSetCrtc(int fd, uint32_t crtc_id, uint32_t buffer_id, uint32_t x, uint32_t y,
                              uint32_t* connectors, int count, drmModeModeInfoPtr mode) {
     uint32_t out_fb = 0;
-    int r, modeset = 0;
+    int r, live, modeset;
     tp_real_resolve();
     if (tp_real.drmModeSetCrtc == NULL) return -ENOSYS;
     if (tp_g.forked) return tp_real.drmModeSetCrtc(fd, crtc_id, buffer_id, x, y, connectors, count, mode);
@@ -262,10 +264,13 @@ TP_EXPORT int drmModeSetCrtc(int fd, uint32_t crtc_id, uint32_t buffer_id, uint3
     tp_g.drm_fd = fd;
     tp_g.crtc_id = crtc_id;
     /* A new mode while the menu is up: the plane goes down first, and up again at the new size
-     * (2A.4 a). The same mode repeated changes nothing for the menu plane. */
-    modeset = buffer_id != 0 && mode != NULL &&
+     * (2A.4 a). The same mode repeated changes nothing for the menu plane. Compared only while the
+     * menu is up, so a game that shows its frames by set-CRTC pays nothing more while it is hidden
+     * (Z6); a mode changed while it was hidden is found at the next summon (summon_prepare). */
+    live = tp_menu_live();
+    modeset = live && buffer_id != 0 && mode != NULL &&
               (!tp_g.have_setcrtc || memcmp(mode, &tp_g.setcrtc_mode, sizeof(*mode)) != 0);
-    if (modeset && tp_menu_live()) tp_menu_before_modeset_locked();
+    if (modeset) tp_menu_before_modeset_locked();
     if (buffer_id != 0 && mode != NULL && connectors != NULL && count > 0 && count <= 8) {
         /* Kept for a re-shade while the game is not flipping (shade_pass.c), and for path (d)
          * without the atomic cap. */
@@ -297,7 +302,7 @@ TP_EXPORT int drmModeSetCrtc(int fd, uint32_t crtc_id, uint32_t buffer_id, uint3
         tp_shade_note_flip(&tp_g.shade, tp_now_ns(), out_fb != 0);
         tp_g.last_shown_fb = out_fb ? out_fb : buffer_id;
     }
-    if (tp_menu_live()) {
+    if (live) {
         if (modeset && r == 0)
             tp_menu_after_modeset_locked();
         else

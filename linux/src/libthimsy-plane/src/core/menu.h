@@ -2,9 +2,10 @@
  * Copyright (c) 2026 Thimsy OS contributors
  *
  * The menu plane's decisions inside the hook (docs/linux/overlay.md 2A.4 to 2A.6, section 8 guard
- * 2), on an injected clock: which path the menu takes (a, b, c, d or none), the TEST_ONLY demotion
- * counter, the menu buffers' release bookkeeping, `shown` and `hidden`, the pause gate's state,
- * when the hook's thread commits alone, and the heartbeat watchdog. Pure: the shell
+ * 2), on an injected clock: which path the menu takes (a, b, c, d or none), the plane-refusal
+ * demotion counter, the menu buffers' release bookkeeping, `shown` and `hidden`, the pause gate's
+ * state, when the hook's thread commits alone, (d)'s put-back time limit, and the heartbeat
+ * watchdog. Pure: the shell
  * (shell/menu_kms.c, shell/menu_quad.c, shell/overlay_link.c) does every call into libdrm, EGL, GL
  * and the socket, and drains the events this queues into lines for overlay.sock.
  *
@@ -35,9 +36,10 @@ const char* tp_menu_path_name(tp_menu_path p);
  * TP_MP_NONE when unset or not one of a, b, c, d. */
 tp_menu_path tp_menu_forced_path(const char* env_value);
 
-#define TP_MENU_REFUSALS_MAX 3                       /* TEST_ONLY refusals before the demotion */
+#define TP_MENU_REFUSALS_MAX 3                       /* menu plane refusals before the demotion */
 #define TP_MENU_HEARTBEAT_NS (2LL * 1000 * 1000 * 1000) /* guard 2 */
 #define TP_MENU_SILENT_PERIODS 2                     /* game periods before the hook commits alone */
+#define TP_MENU_PUTBACK_TRIES 3                      /* (d)'s refused put-backs before it counts as done */
 #define TP_MENU_REASON_MAX 128
 
 /* What the shell found. */
@@ -126,6 +128,8 @@ typedef struct {
     int hide_pending;  /* `hide` arrived, `hidden` not answered yet */
     int pause_on;      /* the gate holds */
     int lift_wanted;   /* a lift waits for (d)'s put-back */
+    int putback_fails; /* (d)'s put-backs refused in a row */
+    int64_t putback_since_ns; /* the first of them */
     int gate_last;     /* tp_menu_gate as last reported (TP_EV_GATE) */
 
     int connected;
@@ -192,9 +196,17 @@ void tp_menu_plan_modeset(tp_menu* m, tp_menu_plan* p);
  * on the CRTC, touching the menu or not, must be reported: it completes the previous one. */
 void tp_menu_committed(tp_menu* m, const tp_menu_plan* p, int ok, int blocking, int game, int64_t now);
 
-/* A TEST_ONLY of a new configuration was refused. After TP_MENU_REFUSALS_MAX the launch is demoted
- * to (c) or (d). */
+/* The menu plane was refused: a TEST_ONLY of a new configuration, or a real commit putting the menu
+ * up refused for a reason other than EBUSY or EINTR (never a take-down). After TP_MENU_REFUSALS_MAX
+ * the launch is demoted to (c) or (d). */
 void tp_menu_refused(tp_menu* m);
+
+/* A solo commit of plan p was refused (the shell retries it a little later). Returns 1 when it was
+ * (d)'s put-back and has now been refused TP_MENU_PUTBACK_TRIES times in a row, or for
+ * TP_MENU_HEARTBEAT_NS: it then counts as done (as tp_menu_committed reports it), so the gate lifts
+ * and the game's next flip replaces Nano's frame on the primary. A put-back that cannot be committed
+ * must never hold the game (section 8 guard 2). Returns 0 otherwise. */
+int tp_menu_solo_failed(tp_menu* m, const tp_menu_plan* p, int64_t now);
 
 /* Path (c), at the game's swap: the buffer to draw (-1 for none), then what was drawn. */
 int tp_menu_quad_idx(const tp_menu* m);

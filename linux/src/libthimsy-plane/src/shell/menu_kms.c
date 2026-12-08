@@ -588,6 +588,16 @@ static int commit(drmModeAtomicReqPtr req, uint32_t flags, void* user_data) {
     return tp_real.drmModeAtomicCommit(tp_g.drm_fd, req, flags, user_data);
 }
 
+/* A commit that put buffer idx on the menu plane returned r (libdrm's -errno). It counts toward
+ * the demotion only when it says the plane cannot be used: a TEST_ONLY refusal, or a real commit
+ * refused for a reason other than a commit still in flight (EBUSY, a game that does not wait for
+ * its event) or a signal (EINTR). A take-down (idx -1) never counts. */
+static void count_refusal(int r, int idx, int test) {
+    if (r == 0 || idx < 0 || r == -EINTR) return;
+    if (!test && r == -EBUSY) return;
+    tp_menu_refused(M);
+}
+
 /* The menu plane's state for buffer idx, or the plane taken down (idx -1, on the plane it is on). */
 static int add_plane(drmModeAtomicReqPtr req, int idx) {
     const tp_menu_buf* b;
@@ -716,11 +726,11 @@ static int plane_commit(const tp_menu_plan* p) {
         r = 0;
         if (p->test_first && p->idx >= 0) {
             r = commit(req, DRM_MODE_ATOMIC_TEST_ONLY, NULL);
-            if (r != 0) tp_menu_refused(M);
+            count_refusal(r, p->idx, 1);
         }
         if (r == 0) {
             r = commit(req, 0, NULL);
-            if (r != 0 && p->idx >= 0) tp_menu_refused(M);
+            count_refusal(r, p->idx, 0);
         }
     }
     tp_real.drmModeAtomicFree(req);
@@ -737,7 +747,7 @@ static int cursor_commit(const tp_menu_plan* p) {
         r = drmModeSetPlane(tp_g.drm_fd, MK->menu_plane, tp_g.crtc_id, b->fb_id, 0, 0, 0, MK->mode_w, MK->mode_h, 0, 0,
                             b->w << 16, b->h << 16);
         if (r == 0) note_on_plane(p->idx);
-        else tp_menu_refused(M);
+        count_refusal(r, p->idx, 0); /* (b) has no TEST_ONLY: the set-plane itself is the test */
     } else {
         const uint32_t plane = MK->on_plane ? MK->on_plane : MK->menu_plane;
         r = drmModeSetPlane(tp_g.drm_fd, plane, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
@@ -765,6 +775,12 @@ static void solo(const tp_menu_plan* p, int64_t now) {
         default: return;
     }
     if (!ok) {
+        /* (d)'s put-back refused 3 times (or for 2 s) counts as done: the gate lifts, and the
+         * game's next flip covers Nano's frame (section 8 guard 2). */
+        if (tp_menu_solo_failed(M, p, now)) {
+            tp_log("the put-back on the primary kept failing: the gate lifts without it");
+            return;
+        }
         MK->solo_retry_ns = now + RETRY_SOLO_NS;
         return;
     }
@@ -967,7 +983,7 @@ void tp_menu_thread_unlocked(void) {
 int tp_menu_page_flip_locked(int fd, uint32_t crtc_id, uint32_t fb_id, uint32_t flags, void* user_data, int* handled) {
     tp_menu_plan p;
     drmModeAtomicReqPtr req;
-    int ok;
+    int ok, r;
     *handled = 0;
     if (fd != tp_g.drm_fd || crtc_id != tp_g.crtc_id || !atomic_ready() || MK->primary == 0) return 0;
     if (flags & ~(uint32_t)(DRM_MODE_PAGE_FLIP_EVENT | DRM_MODE_PAGE_FLIP_ASYNC)) return 0; /* a target flip: as is */
@@ -977,13 +993,13 @@ int tp_menu_page_flip_locked(int fd, uint32_t crtc_id, uint32_t fb_id, uint32_t 
     if (req == NULL) return 0;
     /* The legacy flip as an atomic commit: the same event and user_data, no ASYNC (2A.4 a). */
     ok = need(req, MK->primary, MK->primary_props.fb_id, fb_id) == 0 && add_plane(req, p.idx) == 0;
-    if (ok && p.test_first && commit(req, DRM_MODE_ATOMIC_TEST_ONLY, NULL) != 0) {
+    if (ok && p.test_first && (r = commit(req, DRM_MODE_ATOMIC_TEST_ONLY, NULL)) != 0) {
         ok = 0;
-        tp_menu_refused(M);
+        count_refusal(r, p.idx, 1);
     }
-    if (ok && commit(req, DRM_MODE_ATOMIC_NONBLOCK | (flags & DRM_MODE_PAGE_FLIP_EVENT), user_data) != 0) {
+    if (ok && (r = commit(req, DRM_MODE_ATOMIC_NONBLOCK | (flags & DRM_MODE_PAGE_FLIP_EVENT), user_data)) != 0) {
         ok = 0;
-        tp_menu_refused(M);
+        count_refusal(r, p.idx, 0);
     }
     tp_real.drmModeAtomicFree(req);
     if (ok) {
@@ -1000,7 +1016,7 @@ int tp_menu_atomic_locked(int fd, drmModeAtomicReqPtr req, uint32_t flags, void*
     tp_menu_plan p;
     drmModeAtomicReqPtr dup;
     const uint32_t f = flags & ~(uint32_t)DRM_MODE_PAGE_FLIP_ASYNC;
-    int ok = 1;
+    int ok = 1, r;
     *handled = 0;
     if (fd != tp_g.drm_fd || !atomic_ready()) return 0;
     tp_menu_plan_game(M, &p);
@@ -1011,13 +1027,13 @@ int tp_menu_atomic_locked(int fd, drmModeAtomicReqPtr req, uint32_t flags, void*
     if (out_fb != 0 && plane != 0 && fb_prop != 0) ok = tp_real.drmModeAtomicAddProperty(dup, plane, fb_prop, out_fb) >= 0;
     ok = ok && add_plane(dup, p.idx) == 0;
     if (ok && p.test_first &&
-        commit(dup, DRM_MODE_ATOMIC_TEST_ONLY | (f & DRM_MODE_ATOMIC_ALLOW_MODESET), NULL) != 0) {
+        (r = commit(dup, DRM_MODE_ATOMIC_TEST_ONLY | (f & DRM_MODE_ATOMIC_ALLOW_MODESET), NULL)) != 0) {
         ok = 0;
-        tp_menu_refused(M);
+        count_refusal(r, p.idx, 1);
     }
-    if (ok && commit(dup, f, user_data) != 0) {
+    if (ok && (r = commit(dup, f, user_data)) != 0) {
         ok = 0;
-        tp_menu_refused(M);
+        count_refusal(r, p.idx, 0);
     }
     tp_real.drmModeAtomicFree(dup);
     if (ok) {
@@ -1086,6 +1102,7 @@ int tp_menu_reshade_locked(uint32_t fb) {
     if (r != 0) return 0;
     tp_g.last_shown_fb = fb;
     tp_menu_committed(M, NULL, 1, 1, 0, tp_now_ns()); /* it completes any commit before it */
+    tp_menu_frozen_changed(M); /* (d) under the gate, before Nano's frame is up: the new frozen frame */
     tp_menu_drain_locked();
     return 1;
 }

@@ -40,7 +40,7 @@ SYS_CFLAGS = $(shell $(PKG_CONFIG) --cflags libdrm gbm egl glesv2)
 SYS_LIBS = $(shell $(PKG_CONFIG) --libs libdrm gbm egl glesv2) -ldl -lpthread -lm
 
 CORE_NAMES := core/fbtable core/shadestate core/menu core/menu_proto core/menu_plane
-SHELL_NAMES := shell/real shell/hook shell/interpose shell/shade_pass shell/overlay_link shell/grid_worker 	shell/menu_kms shell/menu_quad
+SHELL_NAMES := shell/real shell/hook shell/interpose shell/shade_pass shell/overlay_link shell/grid_worker shell/menu_kms shell/menu_quad
 MENU_CORE := core/menu core/menu_proto core/menu_plane
 FAKE_NAMES := fake_kms fake_gbm fake_egl fake_gl
 SHADE_NAMES := core/text core/settings core/store core/geometry core/manifest core/grid io/bundle_io io/store_io gl/runner gl/grid_gl
@@ -113,7 +113,8 @@ $(SHELL_DIR)/hook/%.o: $(SRC)/src/%.c | guard
 
 $(SHELL_DIR)/hook/shade/%.o: $(SHADE)/src/%.c | guard
 	@mkdir -p $(@D)
-	$(CC_RUN) $(CC) $(STD) $(WARN) $(SHELL_TEST_FLAGS) -fvisibility=hidden -I$(SHADE)/include -I$(SHADE)/src -I$(NANO_SHADE) 		$(SYS_CFLAGS) -MMD -MP -c $< -o $@
+	$(CC_RUN) $(CC) $(STD) $(WARN) $(SHELL_TEST_FLAGS) -fvisibility=hidden -I$(SHADE)/include -I$(SHADE)/src -I$(NANO_SHADE) \
+		$(SYS_CFLAGS) -MMD -MP -c $< -o $@
 
 $(SHELL_DIR)/hook/nano/%.o: $(NANO_SHADE)/%.c | guard
 	@mkdir -p $(@D)
@@ -123,14 +124,16 @@ $(SHELL_DIR)/fake/%.o: $(SRC)/tests/fake/%.c | guard
 	@mkdir -p $(@D)
 	$(CC_RUN) $(CC) $(STD) $(WARN) $(SHELL_TEST_FLAGS) -I$(SRC)/tests $(SYS_CFLAGS) -MMD -MP -c $< -o $@
 
-$(SHELL_DIR)/libthimsy-plane-test.so: $(CORE_NAMES:%=$(SHELL_DIR)/hook/%.o) $(SHELL_NAMES:%=$(SHELL_DIR)/hook/%.o) 		$(SHADE_NAMES:%=$(SHELL_DIR)/hook/shade/%.o) $(NANO_NAMES:%=$(SHELL_DIR)/hook/nano/%.o) | guard
+$(SHELL_DIR)/libthimsy-plane-test.so: $(CORE_NAMES:%=$(SHELL_DIR)/hook/%.o) $(SHELL_NAMES:%=$(SHELL_DIR)/hook/%.o) \
+		$(SHADE_NAMES:%=$(SHELL_DIR)/hook/shade/%.o) $(NANO_NAMES:%=$(SHELL_DIR)/hook/nano/%.o) | guard
 	$(CC_RUN) $(CC) -shared -fsanitize=undefined -Wl,-soname,libthimsy-plane-test.so $^ -ldl -lpthread -lm -o $@
 
 $(SHELL_DIR)/libtp-fakes.so: $(FAKE_NAMES:%=$(SHELL_DIR)/fake/%.o) | guard
 	$(CC_RUN) $(CC) -shared -fsanitize=undefined -Wl,-soname,libtp-fakes.so $^ -lpthread -o $@
 
 $(SHELL_DIR)/shell_test: $(SRC)/tests/shell_test.c $(SHELL_DIR)/libthimsy-plane-test.so $(SHELL_DIR)/libtp-fakes.so | guard
-	$(CC_RUN) $(CC) $(STD) $(WARN) $(SHELL_TEST_FLAGS) -I$(SRC)/tests $(SYS_CFLAGS) $< -L$(SHELL_DIR) 		-Wl,--no-as-needed -lthimsy-plane-test -ltp-fakes -Wl,--as-needed -Wl,-rpath,$(SHELL_DIR) -lpthread -o $@
+	$(CC_RUN) $(CC) $(STD) $(WARN) $(SHELL_TEST_FLAGS) -I$(SRC)/tests $(SYS_CFLAGS) $< -L$(SHELL_DIR) \
+		-Wl,--no-as-needed -lthimsy-plane-test -ltp-fakes -Wl,--as-needed -Wl,-rpath,$(SHELL_DIR) -lpthread -o $@
 
 check-shell: guard $(SHELL_DIR)/shell_test
 	THIMSY_SHADERS_DIR=$(abspath $(SRC)/../thimsy-shaders/builtin) $(TEST_RUN) $(SHELL_DIR)/shell_test
