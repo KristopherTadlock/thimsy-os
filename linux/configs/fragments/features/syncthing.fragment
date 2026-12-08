@@ -1,0 +1,12 @@
+# Syncthing (FEATURE-GAPS N-7; docs/linux/DECISIONS.md CU-SYNCTHING), every
+# tier. OQ-SYNCTHING (OA-83): an optional pack, not in every root. The
+# syncthing package builds the daemon into syncthing.erofs in the tier's
+# images, and post-image.d/20-data.sh puts that on each card's data partition
+# (thimsy/packs/syncthing.erofs), where the installer's profile may leave it
+# out. The root keeps only the marker that shows Nano's row
+# (/usr/share/thimsy/features/syncthing, Cap::Syncthing). thimsy-session's
+# Syncthing module mounts the pack only inside the daemon's own namespace and
+# only while Syncthing is on, so a tier pays nothing in its root or at boot.
+# The kernel needs the loop driver for it: board/<family>/linux.d/
+# syncthing.fragment.
+BR2_PACKAGE_SYNCTHING=y

@@ -459,6 +459,16 @@ class Rk3566OtherRunsTest(unittest.TestCase):
         # A device without Bluetooth needs no pack.
         self.run_ok("hw", "--family=rk3566", THIMSY_DEVICES="anbernic-rg-arc-s")
 
+    def test_syncthing_pack_on_the_data_partition(self) -> None:
+        # OQ-SYNCTHING (OA-83, CU-SYNCTHING): a tier that built the Syncthing pack puts it on each
+        # card's data partition, beside device.json; the root does not carry it.
+        fake_erofs(self.rig.tier / "images" / "syncthing.erofs", {"usr/bin/syncthing": "syncthing\n"})
+        self.run_ok("hw", "--family=rk3566")
+        files = card_files(self.rig.bin / "cards" / "anbernic-rg-arc-d" / "data.ext4")
+        self.assertEqual(sorted(files), ["thimsy/device.json", "thimsy/packs/syncthing.erofs"])
+        root = card_files(self.rig.bin / "cards" / "anbernic-rg-arc-d" / "rootfs.erofs")
+        self.assertNotIn("usr/bin/syncthing", root)
+
     def test_bluetooth_not_a_boolean(self) -> None:
         board = self.rig.tmp / "linux"
         shutil.copytree(str(LINUX / "board"), str(board / "board"))

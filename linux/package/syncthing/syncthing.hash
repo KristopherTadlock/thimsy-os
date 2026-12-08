@@ -1,0 +1,8 @@
+# TODO(SYNCTHING): the hashes are filled in at the first download, which is
+# not allowed now. Buildroot's Go packages download the vendored archive
+# (the tag's source with its modules, "-go2"). With
+# BR2_DOWNLOAD_FORCE_CHECK_HASHES the build refuses these files until then,
+# and linux/tools/lint_packages.py reports the package as pending. One line
+# per file:
+# sha256  <hash>  syncthing-2.1.5-go2.tar.gz
+# sha256  <hash>  LICENSE

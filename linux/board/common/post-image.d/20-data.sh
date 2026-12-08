@@ -6,7 +6,11 @@
 # Hardware pack trees only. For each device: cards/<id>/data.ext4, the size
 # of genimage.cfg's data partition, made with "mkfs.ext4 -d" from a small
 # tree: thimsy/device.json (beside install.json, which the installer adds;
-# plan 8.4). S00base makes the rest of /storage on first boot. Timestamps
+# plan 8.4) and, when the tier built it, the Syncthing pack at
+# thimsy/packs/syncthing.erofs (OQ-SYNCTHING, OA-83: an optional pack, not in
+# the root; thimsy-session mounts it only while Syncthing runs, and the
+# installer's profile may leave it out). S00base makes the rest of /storage
+# on first boot. Timestamps
 # come from SOURCE_DATE_EPOCH (E2FSPROGS_FAKE_TIME) and the UUID is
 # name-based, so a rebuild gives the same bytes. No blocks are reserved:
 # only root writes here.
@@ -16,6 +20,7 @@ CARD_PART=20-data
 card_init "$@"
 card_need_hw
 card_device_list
+card_tier_images
 
 size=$(card_part_bytes "$CARD_CFG" data)
 [ -n "$size" ] || card_die "$CARD_CFG has no data partition size"
@@ -30,6 +35,11 @@ for id in $DEVICES; do
 	mkdir -p "$stage/thimsy"
 	cp "$json" "$stage/thimsy/device.json"
 	chmod 0644 "$stage/thimsy/device.json"
+	if [ -f "$TIER_IMAGES/syncthing.erofs" ]; then
+		mkdir -p "$stage/thimsy/packs"
+		cp "$TIER_IMAGES/syncthing.erofs" "$stage/thimsy/packs/syncthing.erofs"
+		chmod 0644 "$stage/thimsy/packs/syncthing.erofs"
+	fi
 	rm -f "$out/data.ext4"
 	uuid=$(card_uuid "$id:data:$epoch")
 	card_say "$id: mkfs.ext4 (${kib} KiB)"

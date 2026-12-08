@@ -62,4 +62,5 @@ menu "Emulators and programs"
 	source "$BR2_EXTERNAL_THIMSY_PATH/package/retroarch/Config.in"
 	source "$BR2_EXTERNAL_THIMSY_PATH/package/scummvm/Config.in"
 	source "$BR2_EXTERNAL_THIMSY_PATH/package/spirv-cross/Config.in"
+	source "$BR2_EXTERNAL_THIMSY_PATH/package/syncthing/Config.in"
 endmenu

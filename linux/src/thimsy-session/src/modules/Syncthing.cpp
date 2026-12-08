@@ -1,0 +1,638 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Thimsy OS contributors
+#include "modules/Syncthing.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <ftw.h>
+#include <grp.h>
+#include <linux/capability.h>
+#include <linux/loop.h>
+#include <linux/securebits.h>
+#include <sched.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/mount.h>
+#include <sys/prctl.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <sys/types.h>
+#include <unistd.h>
+
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "io/Proc.h"
+
+namespace thimsy {
+namespace session {
+
+namespace syncthing {
+
+bool switchOn(const std::string& v) {
+    return v == "1" || v == "y" || v == "yes" || v == "true" || v == "on";
+}
+
+Ms restartDelay(int failures) {
+    static const Ms kDelays[] = {2000, 5000, 10000, 30000, 60000};
+    const int n = static_cast<int>(sizeof(kDelays) / sizeof(kDelays[0]));
+    if (failures < 1) return kDelays[0];
+    return failures > n ? kDelays[n - 1] : kDelays[failures - 1];
+}
+
+std::vector<std::string> daemonArgs(const std::string& binary, const std::string& home) {
+    return {binary, "serve", "--home=" + home, "--no-browser", "--no-upgrade", "--no-port-probing"};
+}
+
+std::vector<std::string> daemonEnv(const std::string& home) {
+    return {"HOME=" + home, "STNODEFAULTFOLDER=1"};
+}
+
+std::string exitProblem(int code) {
+    if (code == 126) {
+        return "Syncthing could not be started: its pack could not be mounted or its sandbox set up "
+               "(/run/thimsy/log/syncthing.log).";
+    }
+    if (code == 127) return "The Syncthing pack has no syncthing program. Copy the pack again with the installer.";
+    if (code < 0) return "Syncthing stopped unexpectedly (a signal). Starting it again.";
+    return "Syncthing stopped unexpectedly (exit code " + std::to_string(code) + "). Starting it again.";
+}
+
+bool plannedExit(int code) { return code == 0 || code == 3; }
+
+}  // namespace syncthing
+
+namespace {
+
+using namespace syncthing;
+
+constexpr const char kNoPack[] =
+    "The Syncthing pack is not on this card (thimsy/packs/syncthing.erofs). Add it with the installer.";
+
+// ---- The daemon's child: its namespace and its user (device only) -------------------------------
+
+// One line to the log (the child's stdout). write(2): the child ends with _exit or execs.
+void childSay(const std::string& s) {
+    const std::string line = "syncthing-start: " + s + "\n";
+    ssize_t n = write(1, line.data(), line.size());
+    (void)n;
+}
+
+bool fail(std::string* err, const std::string& what) {
+    *err = what + ": " + strerror(errno);
+    return false;
+}
+
+bool makeDirs(const std::string& path, mode_t mode) {
+    for (size_t i = 1; i <= path.size(); i++) {
+        if (i < path.size() && path[i] != '/') continue;
+        const std::string part = path.substr(0, i);
+        if (mkdir(part.c_str(), mode) != 0 && errno != EEXIST) return false;
+    }
+    return true;
+}
+
+std::string fdPath(int fd) { return "/proc/self/fd/" + std::to_string(fd); }
+
+// The image's name into a loop device's lo_file_name (for losetup -l), cut to fit, NUL-ended.
+void setLoopName(__u8* dst, const std::string& name) {
+    const size_t cap = static_cast<size_t>(LO_NAME_SIZE) - 1;
+    const size_t n = name.size() < cap ? name.size() : cap;
+    memcpy(dst, name.data(), n);
+    dst[n] = 0;
+}
+
+// The pack's EROFS image on a free loop device (read-only, freed when the mount goes), mounted
+// read-only at target.
+bool loopMount(const std::string& image, const std::string& target, std::string* err) {
+    const int backing = open(image.c_str(), O_RDONLY | O_CLOEXEC);
+    if (backing < 0) return fail(err, "open " + image);
+    const int ctl = open("/dev/loop-control", O_RDWR | O_CLOEXEC);
+    if (ctl < 0) {
+        close(backing);
+        return fail(err, "open /dev/loop-control");
+    }
+    std::string dev;
+    int loop = -1;
+    // Another process may take the free device between the two calls: try a few times.
+    for (int attempt = 0; attempt < 4 && loop < 0; attempt++) {
+        const int n = ioctl(ctl, LOOP_CTL_GET_FREE);
+        if (n < 0) break;
+        dev = "/dev/loop" + std::to_string(n);
+        const int fd = open(dev.c_str(), O_RDWR | O_CLOEXEC);
+        if (fd < 0) continue;
+        struct loop_config cfg;
+        memset(&cfg, 0, sizeof cfg);
+        cfg.fd = static_cast<__u32>(backing);
+        cfg.info.lo_flags = LO_FLAGS_READ_ONLY | LO_FLAGS_AUTOCLEAR;
+        setLoopName(cfg.info.lo_file_name, image);
+        if (ioctl(fd, LOOP_CONFIGURE, &cfg) == 0) {
+            loop = fd;
+            break;
+        }
+        if (errno == EINVAL || errno == ENOTTY) {
+            // A kernel before 5.8: the two older calls.
+            if (ioctl(fd, LOOP_SET_FD, backing) == 0) {
+                struct loop_info64 info;
+                memset(&info, 0, sizeof info);
+                info.lo_flags = LO_FLAGS_AUTOCLEAR;   // read-only already: the backing fd is
+                setLoopName(info.lo_file_name, image);
+                if (ioctl(fd, LOOP_SET_STATUS64, &info) == 0) {
+                    loop = fd;
+                    break;
+                }
+                ioctl(fd, LOOP_CLR_FD, 0);
+            }
+        }
+        close(fd);   // EBUSY: taken meanwhile; try the next free one
+    }
+    close(ctl);
+    close(backing);   // the loop device holds the file now
+    if (loop < 0) return fail(err, "no loop device for " + image);
+    unsigned long flags = MS_RDONLY;
+    flags |= MS_NODEV;
+    flags |= MS_NOSUID;
+    if (::mount(dev.c_str(), target.c_str(), "erofs", flags, nullptr) != 0) {
+        const int e = errno;
+        ioctl(loop, LOOP_CLR_FD, 0);
+        close(loop);
+        errno = e;
+        return fail(err, "mount " + image + " (" + dev + ") at " + target);
+    }
+    close(loop);   // autoclear: the device is freed when the mount goes with the namespace
+    return true;
+}
+
+// A path kept visible under a covered folder: opened (following links) before the cover, bound
+// back over an empty folder or file of the same name after it.
+struct Keep {
+    std::string path;
+    int fd = -1;
+    bool dir = false;
+};
+
+// Covers dir with an empty tmpfs that shows only `keep` (absolute paths under dir; those that do
+// not exist are skipped), then makes the tmpfs read-only. The kept paths keep their own mounts'
+// flags (a bound folder stays writable).
+bool coverKeeping(const std::string& dir, const std::vector<std::string>& keepPaths, std::string* err) {
+    std::vector<Keep> keeps;
+    for (const std::string& p : keepPaths) {
+        Keep k;
+        k.path = p;
+        k.fd = open(p.c_str(), O_PATH | O_CLOEXEC);
+        if (k.fd < 0) continue;
+        struct stat st;
+        if (fstat(k.fd, &st) != 0) {
+            close(k.fd);
+            continue;
+        }
+        k.dir = S_ISDIR(st.st_mode);
+        keeps.push_back(k);
+    }
+    auto closeAll = [&keeps]() {
+        for (Keep& k : keeps) {
+            if (k.fd >= 0) close(k.fd);
+            k.fd = -1;
+        }
+    };
+    unsigned long flags = MS_NOSUID;
+    flags |= MS_NODEV;
+    flags |= MS_NOEXEC;
+    const char* data = "mode=0755,size=64k";
+    if (::mount("thimsy-syncthing", dir.c_str(), "tmpfs", flags, data) != 0) {
+        const int e = errno;
+        closeAll();
+        errno = e;
+        return fail(err, "tmpfs over " + dir);
+    }
+    for (const Keep& k : keeps) {
+        const std::string parent = k.path.substr(0, k.path.rfind('/'));
+        bool made = makeDirs(parent, 0755);
+        if (made && k.dir) {
+            made = mkdir(k.path.c_str(), 0755) == 0 || errno == EEXIST;
+        } else if (made) {
+            const int f = open(k.path.c_str(), O_WRONLY | O_CREAT | O_CLOEXEC, 0644);
+            made = f >= 0;
+            if (f >= 0) close(f);
+        }
+        if (!made || ::mount(fdPath(k.fd).c_str(), k.path.c_str(), nullptr, MS_BIND | MS_REC, nullptr) != 0) {
+            const int e = errno;
+            closeAll();
+            errno = e;
+            return fail(err, "keep " + k.path + " under " + dir);
+        }
+    }
+    closeAll();
+    unsigned long ro = MS_REMOUNT;
+    ro |= MS_RDONLY;
+    ro |= flags;
+    if (::mount("thimsy-syncthing", dir.c_str(), "tmpfs", ro, data) != 0) return fail(err, "read-only " + dir);
+    return true;
+}
+
+// The folder's own mount, read-only (nothing below it is mounted separately).
+bool readOnlyBind(const std::string& dir, std::string* err) {
+    struct stat st;
+    if (stat(dir.c_str(), &st) != 0) return true;   // not there: nothing to protect
+    if (::mount(dir.c_str(), dir.c_str(), nullptr, MS_BIND, nullptr) != 0) return fail(err, "bind " + dir);
+    unsigned long ro = MS_REMOUNT;
+    ro |= MS_BIND;
+    ro |= MS_RDONLY;
+    if (::mount(nullptr, dir.c_str(), nullptr, ro, nullptr) != 0) return fail(err, "read-only " + dir);
+    return true;
+}
+
+// /etc/resolv.conf's real path when it is under `dir` (so a cover of dir keeps name lookups
+// working), else "".
+std::string resolvConfUnder(const std::string& dir) {
+    char real[4096];
+    if (realpath("/etc/resolv.conf", real) == nullptr) return std::string();
+    const std::string r = real;
+    return r.compare(0, dir.size() + 1, dir + "/") == 0 ? r : std::string();
+}
+
+// The daemon's mount namespace (Syncthing.h): a slave of the session's, the pack mounted in it,
+// /storage/.config showing only the home (and the time zone link's file), /run/thimsy only the pack
+// (and resolv.conf if it lives there), /storage/thimsy read-only.
+bool enterSandbox(std::string* err) {
+    if (unshare(CLONE_NEWNS) != 0) return fail(err, "unshare");
+    unsigned long slave = MS_REC;
+    slave |= MS_SLAVE;
+    if (::mount(nullptr, "/", nullptr, slave, nullptr) != 0) return fail(err, "make / a slave");
+    if (!loopMount(kPackFile, kPackMount, err)) return false;
+    if (!coverKeeping("/storage/.config", {kHome, "/storage/.config/thimsy/localtime"}, err)) return false;
+    std::vector<std::string> runKeep = {kPackMount};
+    const std::string resolv = resolvConfUnder("/run/thimsy");
+    if (!resolv.empty()) runKeep.push_back(resolv);
+    if (!coverKeeping("/run/thimsy", runKeep, err)) return false;
+    return readOnlyBind("/storage/thimsy", err);
+}
+
+int chownToNano(const char* path, const struct stat*, int, struct FTW*) {
+    if (lchown(path, kNanoUid, kNanoGid) != 0) childSay(std::string("chown ") + path + ": " + strerror(errno));
+    return 0;
+}
+
+// Nano's user (kRunAsNano), its home given to it first; else uid 0 without any capability.
+bool dropPrivileges(std::string* err) {
+    if (kRunAsNano) {
+        struct stat st;
+        if (stat(kHome, &st) == 0 && (st.st_uid != kNanoUid || st.st_gid != kNanoGid)) {
+            nftw(kHome, chownToNano, 16, FTW_PHYS);
+        }
+        if (setgroups(0, nullptr) != 0) return fail(err, "setgroups");
+        if (setresgid(kNanoGid, kNanoGid, kNanoGid) != 0) return fail(err, "setresgid");
+        if (setresuid(kNanoUid, kNanoUid, kNanoUid) != 0) return fail(err, "setresuid");
+    } else {
+        // Root that execs gains no capability, and cannot get one back.
+        const unsigned long bits = SECBIT_NOROOT | SECBIT_NOROOT_LOCKED | SECBIT_NO_SETUID_FIXUP |
+                                   SECBIT_NO_SETUID_FIXUP_LOCKED | SECBIT_KEEP_CAPS_LOCKED;
+        if (prctl(PR_SET_SECUREBITS, bits, 0, 0, 0) != 0) return fail(err, "securebits");
+        for (unsigned long cap = 0; cap < 64; cap++) {
+            if (prctl(PR_CAPBSET_DROP, cap, 0, 0, 0) != 0) {
+                if (errno == EINVAL) break;   // past the kernel's last capability
+                return fail(err, "drop capability " + std::to_string(cap));
+            }
+        }
+        struct __user_cap_header_struct hdr;
+        memset(&hdr, 0, sizeof hdr);
+        hdr.version = _LINUX_CAPABILITY_VERSION_3;
+        hdr.pid = 0;
+        struct __user_cap_data_struct data[_LINUX_CAPABILITY_U32S_3];
+        memset(data, 0, sizeof data);
+        if (syscall(SYS_capset, &hdr, data) != 0) return fail(err, "capset");
+        prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_CLEAR_ALL, 0, 0, 0);
+    }
+    if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) return fail(err, "no_new_privs");
+    return true;
+}
+
+// ---- The system side -------------------------------------------------------------------------
+
+class SystemSyncthingIo : public SyncthingIo {
+ public:
+    explicit SystemSyncthingIo(Context& ctx) : ctx_(ctx), fake_(ctx.fakeHw()) {}
+
+    bool packPresent() override {
+        struct stat st;
+        return stat(ctx_.path(kPackFile).c_str(), &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0;
+    }
+
+    bool prepare(std::string* err) override {
+        const std::string home = ctx_.path(kHome);
+        if (!makeDirs(home, 0700)) return fail(err, "make " + home);
+        chmod(home.c_str(), 0700);   // config.xml holds the API key and the GUI's sign-in
+        const std::string mountPoint = ctx_.path(kPackMount);
+        if (!makeDirs(mountPoint, 0755)) return fail(err, "make " + mountPoint);
+        const std::string logDir = ctx_.path("/run/thimsy/log");
+        if (!makeDirs(logDir, 0755)) return fail(err, "make " + logDir);
+        return true;
+    }
+
+    pid_t start(Services::ExitFn onExit) override {
+        SpawnSpec s;
+        const std::string home = ctx_.path(kHome);
+        if (fake_) {
+            // The fake hardware: the tool directory's syncthing, as the session's user, no sandbox
+            // (Services::spawn adds THIMSY_ROOT, as for every child).
+            s.argv = daemonArgs(ctx_.tool("syncthing"), home);
+        } else {
+            s.argv = daemonArgs(std::string(kPackMount) + kBinaryInPack, home);
+            s.preExec = [](std::string* err) -> bool {
+                std::string why;
+                if (!enterSandbox(&why) || !dropPrivileges(&why)) {
+                    childSay(why);
+                    *err = why;
+                    return false;   // the child exits 126
+                }
+                return true;
+            };
+        }
+        for (const std::string& e : daemonEnv(home)) s.env.push_back(e);
+        s.logFile = ctx_.path(kLogFile);
+        s.newSession = true;   // its own process group: Syncthing's monitor and its child
+        s.nice = kNice;
+        s.oomScoreAdj = kOomScoreAdj;
+        s.ioprioIdle = true;
+        return ctx_.spawn(std::move(s), std::move(onExit));
+    }
+
+    void signal(pid_t pid, int sig) override {
+        if (pid > 0) kill(-pid, sig);
+    }
+
+    bool alive(pid_t pid) override { return pid > 0 && session::alive(pid); }
+
+    pid_t leftover() override {
+        const pid_t pid = readPidFile(ctx_.path(kPidFile));
+        if (pid <= 0 || !session::alive(pid)) return 0;
+        // A pid reused by another program is not ours.
+        return cmdline(pid).find("syncthing") != std::string::npos ? pid : 0;
+    }
+
+    void recordPid(pid_t pid) override {
+        const std::string path = ctx_.path(kPidFile);
+        const std::string text = std::to_string(pid) + "\n";
+        const int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+        if (fd < 0) return;
+        ssize_t n = write(fd, text.data(), text.size());
+        (void)n;
+        close(fd);
+    }
+
+    void clearPid() override { unlink(ctx_.path(kPidFile).c_str()); }
+
+    void trimLog() override {
+        const std::string path = ctx_.path(kLogFile);
+        struct stat st;
+        if (stat(path.c_str(), &st) == 0 && st.st_size > SyncthingModule::kLogCapBytes) {
+            // The daemon appends (O_APPEND), so it goes on writing at the new end.
+            if (truncate(path.c_str(), 0) == 0) ctx_.log("syncthing.log passed 1 MiB: cut back");
+        }
+    }
+
+ private:
+    Context& ctx_;
+    const bool fake_;
+};
+
+}  // namespace
+
+std::unique_ptr<SyncthingIo> makeSyncthingIo(Context& ctx) {
+    return std::unique_ptr<SyncthingIo>(new SystemSyncthingIo(ctx));
+}
+
+// ---- The module --------------------------------------------------------------------------------
+
+SyncthingModule::SyncthingModule(std::unique_ptr<SyncthingIo> io) : io_(std::move(io)) {}
+
+void SyncthingModule::declare(Declarations& d) {
+    d.watch(kEnabledKey).watch(kRestartKey);
+}
+
+bool SyncthingModule::start(Context& ctx) {
+    if (!io_) io_ = makeSyncthingIo(ctx);
+    // This boot's state starts clean (a session before may have left its keys).
+    ctx.store().set(kErrorKey, "");
+    error_.clear();
+    wanted_ = switchOn(ctx.store().get(kEnabledKey));
+    if (ctx.store().get(kRestartKey) == "1") ctx.store().set(kRestartKey, "0");
+    const pid_t old = io_->leftover();
+    if (old > 0) {
+        // A session before this one started it; this one cannot reap it, and a second daemon would
+        // find the database locked. Stop it, then start this session's own.
+        ctx.log("stopping the daemon a session before left running (pid " + std::to_string(old) + ")");
+        leftover_ = old;
+        leftoverDeadline_ = ctx.now() + kStopTimeoutMs;
+        leftoverKilled_ = false;
+        io_->signal(old, SIGTERM);
+        publish(ctx, "stopping", "");
+        ctx.setTimerIn(kLeftoverTimer, kLeftoverPollMs);
+        return true;
+    }
+    io_->clearPid();
+    evaluate(ctx);
+    return true;
+}
+
+void SyncthingModule::stop(Context& ctx) {
+    ctx.cancelTimer(kStartTimer);
+    ctx.cancelTimer(kKillTimer);
+    ctx.cancelTimer(kLeftoverTimer);
+    ctx.cancelTimer(kLogTimer);
+    if (pid_ > 0) {
+        // The session is ending: the daemon shuts down on its own (it saves its state on SIGTERM).
+        // Its pid file stays, so a session started again waits for it to end.
+        io_->signal(pid_, SIGTERM);
+        ctx.log("asked the daemon to stop: the session is ending");
+    }
+}
+
+void SyncthingModule::onKeyChanged(Context& ctx, const std::string& key, const std::string& value) {
+    if (key == kEnabledKey) {
+        const bool on = switchOn(value);
+        if (on == wanted_) return;
+        wanted_ = on;
+        ctx.log(on ? "switched on" : "switched off");
+        failures_ = 0;
+        if (!on) ctx.cancelTimer(kStartTimer);
+        evaluate(ctx);
+        return;
+    }
+    if (key == kRestartKey && value == "1") {
+        ctx.store().set(kRestartKey, "0");   // so Nano's next 1 is a change again
+        if (pid_ > 0 && !stopping_) {
+            restartAfterStop_ = true;
+            stopDaemon(ctx, "restart asked for");
+        } else if (pid_ > 0) {
+            restartAfterStop_ = wanted_;   // stopping already: start again once it has ended
+        } else if (wanted_ && leftover_ == 0) {
+            ctx.cancelTimer(kStartTimer);
+            failures_ = 0;
+            evaluate(ctx);
+        }
+    }
+}
+
+void SyncthingModule::onTimer(Context& ctx, int id) {
+    switch (id) {
+        case kStartTimer:
+            evaluate(ctx);
+            return;
+        case kKillTimer:
+            if (pid_ > 0 && stopping_) {
+                ctx.log("the daemon did not stop within " + std::to_string(kStopTimeoutMs / 1000) + " s: SIGKILL");
+                io_->signal(pid_, SIGKILL);
+            }
+            return;
+        case kLogTimer:
+            if (pid_ > 0) {
+                io_->trimLog();
+                ctx.setTimerIn(kLogTimer, kLogCheckMs);
+            }
+            return;
+        case kLeftoverTimer:
+            break;
+        default:
+            return;
+    }
+    // A session before's daemon, being stopped.
+    if (leftover_ > 0 && io_->alive(leftover_)) {
+        if (ctx.now() < leftoverDeadline_) {
+            ctx.setTimerIn(kLeftoverTimer, kLeftoverPollMs);
+            return;
+        }
+        if (!leftoverKilled_) {
+            ctx.log("the earlier daemon did not stop: SIGKILL");
+            io_->signal(leftover_, SIGKILL);
+            leftoverKilled_ = true;
+            leftoverDeadline_ = ctx.now() + kStopTimeoutMs;
+            ctx.setTimerIn(kLeftoverTimer, kLeftoverPollMs);
+            return;
+        }
+        ctx.log("the earlier daemon is still there after SIGKILL: starting anyway");
+    }
+    leftover_ = 0;
+    io_->clearPid();
+    evaluate(ctx);
+}
+
+void SyncthingModule::evaluate(Context& ctx) {
+    if (leftover_ > 0 || stopping_) return;   // the step under way ends with evaluate again
+    if (wanted_ && pid_ < 0) {
+        if (!ctx.timerSet(kStartTimer)) startDaemon(ctx);
+        return;
+    }
+    if (!wanted_ && pid_ > 0) {
+        stopDaemon(ctx, "switched off");
+        return;
+    }
+    if (!wanted_) publish(ctx, "off", "");
+}
+
+void SyncthingModule::startDaemon(Context& ctx) {
+    if (!io_->packPresent()) {
+        // Nothing to retry until the switch moves again (the installer adds the pack with the card
+        // out of the device).
+        ctx.log(std::string("not started: no ") + kPackFile);
+        publish(ctx, "failed", kNoPack);
+        return;
+    }
+    std::string err;
+    if (!io_->prepare(&err)) {
+        ctx.log("not started: " + err);
+        failures_++;
+        publish(ctx, "starting", "Syncthing's folder could not be made: " + err);
+        scheduleStart(ctx, restartDelay(failures_));
+        return;
+    }
+    const pid_t pid = io_->start([this, &ctx](pid_t p, int st) { daemonEnded(ctx, p, st); });
+    if (pid < 0) {
+        ctx.log("the daemon could not be started");
+        failures_++;
+        publish(ctx, "starting", "Syncthing could not be started. Trying again.");
+        scheduleStart(ctx, restartDelay(failures_));
+        return;
+    }
+    pid_ = pid;
+    startedAt_ = ctx.now();
+    io_->recordPid(pid);
+    ctx.log("started the daemon (pid " + std::to_string(pid) + ")");
+    publish(ctx, "running", "");
+    ctx.setTimerIn(kLogTimer, kLogCheckMs);
+}
+
+void SyncthingModule::stopDaemon(Context& ctx, const std::string& why) {
+    if (pid_ <= 0 || stopping_) return;
+    stopping_ = true;
+    ctx.log("stopping the daemon: " + why);
+    io_->signal(pid_, SIGTERM);
+    ctx.setTimerIn(kKillTimer, kStopTimeoutMs);
+    publish(ctx, "stopping", "");
+}
+
+void SyncthingModule::daemonEnded(Context& ctx, pid_t pid, int waitStatus) {
+    if (pid != pid_) return;
+    pid_ = -1;
+    io_->clearPid();
+    ctx.cancelTimer(kKillTimer);
+    ctx.cancelTimer(kLogTimer);
+    const int code = exitCodeOf(waitStatus);
+    if (stopping_) {
+        stopping_ = false;
+        ctx.log("the daemon stopped");
+        if (restartAfterStop_) {
+            restartAfterStop_ = false;
+            failures_ = 0;
+            if (wanted_) {
+                startDaemon(ctx);
+                return;
+            }
+        }
+        evaluate(ctx);
+        return;
+    }
+    if (!wanted_) {   // ended by itself just as it was switched off
+        evaluate(ctx);
+        return;
+    }
+    if (plannedExit(code)) {
+        ctx.log("the daemon ended (exit code " + std::to_string(code) + "): starting it again");
+        failures_ = 0;
+        publish(ctx, "starting", "");
+        scheduleStart(ctx, kQuickRestartMs);
+        return;
+    }
+    if (ctx.now() - startedAt_ >= kStableRunMs) failures_ = 0;
+    failures_++;
+    const Ms delay = (code == 127) ? restartDelay(1000) : restartDelay(failures_);
+    ctx.log("the daemon ended (" + (code < 0 ? std::string("a signal") : "exit code " + std::to_string(code)) +
+            "): starting it again in " + std::to_string(delay / 1000) + " s");
+    publish(ctx, "starting", exitProblem(code));
+    scheduleStart(ctx, delay);
+}
+
+void SyncthingModule::scheduleStart(Context& ctx, Ms delay) { ctx.setTimerIn(kStartTimer, delay); }
+
+void SyncthingModule::publish(Context& ctx, const std::string& state, const std::string& error) {
+    if (state != state_) {
+        ctx.store().set(kStateKey, state);
+        state_ = state;
+    }
+    if (error != error_) {
+        // "" removes the key (the store's rule), which Nano reads as no problem.
+        ctx.store().set(kErrorKey, error);
+        error_ = error;
+    }
+}
+
+std::unique_ptr<Module> makeSyncthingModule() {
+    return std::unique_ptr<Module>(new SyncthingModule());
+}
+
+}  // namespace session
+}  // namespace thimsy
