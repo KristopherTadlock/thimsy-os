@@ -100,7 +100,8 @@ A malformed numbered request is answered `<seq>:error:<why>`; a malformed unnumb
 Session modules add verbs of their own (Modules, below). A request the table above refuses goes to
 the module whose verb prefix matches it, so `perf:max` or `reboot:safe` reach their module while
 `sleep` and `eject:<id>` always stay the session's. A verb no module claims gets the table's error,
-as before. An unnumbered module request is answered with its prefix (`perf:ok`).
+as before. An unnumbered module request is answered with its prefix (`perf:ok`). SESSION-SYS's verbs
+(`perf:`, `factory-reset`, `set-time:`, `sync-time`, `reboot:safe`) are listed under System modules.
 
 ### Other keys
 
@@ -390,8 +391,96 @@ so they agree. Each is written by one module only.
 | a game's `ALSA_CARD` | AUDIO-ROUTE's `AudioCard` module, as a game-environment contribution | the game (ALSA's `default`) | From SESSION-LAUNCH on (the session forks every game) this module contribution is the game's one source of `ALSA_CARD`, and Nano's launcher does not set it; the session's own code puts no `ALSA_CARD` in a game's environment. Until then a game Nano starts inherits Nano's `ALSA_CARD` (Sound card, above). Nano's own `ALSA_CARD` stays the session's choice (Sound card, above) unless `AudioCard` also contributes to Nano's environment. |
 
 The plan names the modules of each package (`linux-catchup-plan-v2.json`, the ownedPaths under
-`src/modules/`). This step adds the registry and no module: with none, the session behaves exactly
-as before.
+`src/modules/`). REG-SESSION added the registry and no module: with none, the session behaves
+exactly as before. SESSION-SYS's modules are next.
+
+## System modules
+
+SESSION-SYS's modules (DECISIONS.md CU-SESSION-SYS; FEATURE-GAPS S-4, S-5, S-13, S-14, S-18, S-22,
+S-26). Written, uncompiled (OA-36). Each does as root what Nano, which runs as `nano`, cannot:
+governors, clocks, swap, the fan, the boot flags. Nano's side is SEAM-SYS's seams (performance mode,
+factory reset, clock) and the settings rows (`settings.d/session-sys.inc`, SEAM-SYS's `sys.inc`).
+
+**Verbs.**
+
+| Verb | Module | Does | Answer |
+|---|---|---|---|
+| `perf:stock`, `perf:max`, `perf:powersave` | Perf | Keeps the mode (`sys.thimsy.perf.mode`) and runs the family hook's `perf-<mode>`, unless Battery Saver or the fixed mode is on (below). | `ok`; `error:the family hook has no perf-<mode>` (the mode is kept all the same); `error:unknown performance mode '<x>'` |
+| `perf:fixed-on`, `perf:fixed-off` | Perf | A game's fixed performance mode (Nano's `sys.gammaos.nano.fixedperf`, G9-13): the hook's `fixedperf-on`; off runs `fixedperf-off`, then the kept profile again. | `ok`; `error:no family hook` |
+| `factory-reset` | FactoryReset | Writes `/storage/.factory-reset` (durably) and reboots; `S00base` erases the settings at the next boot (below). | `ok`; `error:the data partition is not mounted` (a tmpfs `/storage`) |
+| `set-time:<epochMs>` | Clock | The system clock (`clock_settime`) and the RTC (`RTC_SET_TIME` on `/dev/rtc0`, in UTC). 2000 to 2099 only. | `ok` (an RTC failure is logged; the clock is set); `error:bad time '<x>'` |
+| `sync-time` | Clock | One NTP exchange: `D40time sync` (`ntpd -n -q`, 20 s at most), then the RTC from the clock. Answered when it ends; requests during a run share its answer. | `ok`; `error:no time server answered`; `error:D40time sync exited <n>` |
+| `reboot:safe` | SafeMode | `persist.thimsy.safe_mode_next=1`, then the reboot. | `ok`; `error:cannot write ...` |
+
+**Keys they watch.**
+
+| Key | Module | On a change |
+|---|---|---|
+| `persist.thimsy.power.saver` | Perf | Battery Saver (Android's global `low_power`, SEAM-SYS's alias): `1` runs `perf-powersave` whatever the mode; `0` gives the mode back. Refused (written back to `0`) while a charger is online, as Android's PowerManagerService refuses it while powered. |
+| `persist.thimsy.time.ntp` | Clock | Set via Internet (Android's `auto_time`): `0` runs `D40time stop`, anything else `D40time start`. One run at a time; the newest switch wins. |
+| `persist.gammaos.swap.size_mb` | Swap | Virtual Memory: runs `D15swap start`, once more if the key changed during a run. |
+| `persist.gammaos.fan_mode` | Fan | Fan Speed (below). |
+
+**Keys they write.**
+
+| Key | Module | Meaning |
+|---|---|---|
+| `sys.thimsy.perf.mode` | Perf | The kept mode. A fresh boot starts from Nano's `persist.gammaos.performance_mode`; a respawned session from this key. |
+| `sys.thimsy.perf.action` | Perf | The hook action in force (`perf-max`, `perf-powersave`, `fixedperf-on` ...), or empty when the hook lacks it. The hook's `deferred` action (D05family) runs it. |
+| `sys.thimsy.perf.fixed` | Perf | `1` while the fixed mode is on. |
+| `persist.thimsy.power.saver` | Perf | `0` when a charger comes online, or when the saver is turned on while one is. |
+| `sys.thimsy.safe_mode` | SafeMode | `1` for the boot after `reboot:safe` (Shared runtime keys, above). |
+| `persist.thimsy.safe_mode_next` | SafeMode | `1` until the next start, which clears it. |
+| `sys.thimsy.swap.size_mb`, `sys.thimsy.swap.state` | `D15swap` (the Swap module runs it) | The swap in use (MB) and `on`, `off` or `error:<why>`. |
+
+**Performance and Battery Saver (Perf).** The hook action is the fixed mode's `fixedperf-on` while
+that is on, else `perf-powersave` while Battery Saver is on, else `perf-<mode>`. Hook runs are
+children (`sh /usr/share/thimsy/family/<family>/hook <action>`, logged to `session-tools.log`), one
+at a time, in order; a newer profile replaces one still waiting. The boot keeps the hook's `boot`
+clocks (full speed) until the first frame; D05family then sources the hook's `deferred` action,
+which runs `sys.thimsy.perf.action`, so the user's profile applies right after it with no race. A
+session started after the deferred services ran (a respawn) applies the action at once. After each
+wake a step at rank 110 (just after the hook's `sleep-post`) runs it again, as Android's
+`nanoRestorePerfClock` does. A charger is a `power_supply` (not a battery) whose `online` reads `1`;
+the module re-reads them at each `power_supply` uevent. Quick Menu > Device > Performance Mode shows
+when the hook's `# thimsy-hook-actions:` line lists `perf-max` (`Cap::CpuProfiles`).
+
+**Clock.** Under `--fake-hw` the clocks are files: `run/fake-hw/clock` (epoch ms) and
+`run/fake-hw/rtc` (`YYYY-MM-DD HH:MM:SS`, UTC), so the E2E never touches the host's clock. While NTP
+is on, the RTC is written from the system clock when the session stops (at power-off), so the time
+ntpd kept survives a power cycle.
+
+**Swap.** `D15swap` (deferred, after `D10cards`) makes `/storage/.config/thimsy/swapfile` on the data
+partition (ext4, `fallocate`, `mkswap`, `swapon`) at the size the key asks, or at what the partition
+can spare: a quarter of it (at least 64 MiB) stays free, in steps of 64 MiB, and under 64 MiB is no
+swap. An unchanged size is only turned on again. `0` turns it off and deletes it; `rcK`'s
+`D15swap stop` turns it off before `/storage` is unmounted. One run at a time (`flock` on
+`/run/thimsy/swap.lock`). A kernel without swap reports `error:the kernel has no swap`.
+
+**Fan Speed (Fan).** Only on a device whose `device.json` has a `fan` block
+(`linux/schema/device.d/fan.schema.json`; `Cap::Fan` is `ro.thimsy.device.fan`). `off` sets the PWM
+to 0, `max` to the block's `max`; `cool` runs the curve `cool` (the block's, else a built-in one),
+reading the temperature every 2 s; `auto` (the default) gives the fan to the kernel (`pwm_enable` =
+the block's `auto_enable`), or, on a device without kernel control, runs the curve `auto`. Only a
+mode with a curve keeps a timer. A falling temperature lowers the fan 3 °C late; a temperature that
+cannot be read runs it at max; each wake writes the mode again. No Linux device has a fan yet: the
+curves are guesses (TODO.md).
+
+**Safe mode (SafeMode).** At its start (before Nano) the module moves `persist.thimsy.safe_mode_next`
+to `sys.thimsy.safe_mode=1` and clears it, so safe mode lasts one boot. While the key is `1`,
+SHADER-PKG's `ShaderPreload` adds no `LD_PRELOAD` (no plane hook, no shaders) and EMU-DEFS'
+`NanoEmuDefs` loads only the image's emulator definitions. Nano's Quick Menu > Power > Safe Mode
+(`Power::powerAction("safemode")`) sends `reboot:safe`; the row shows with the marker
+`/usr/share/thimsy/features/safe-mode` (`Cap::RebootSafeMode`).
+
+**Restore Default Settings (FactoryReset).** At the next boot `S00base`, after mounting `/storage`
+and before any service or Nano reads a setting, erases everything on the data partition but the
+card's `thimsy/` folder (`install.json`) and `lost+found`: `/storage/.config` (settings, Wi-Fi,
+pairings, SSH, Nano's state, the swap file, RetroArch's configuration) and `/storage/emulated/0`.
+The games drive is kept, as Android keeps the microSD card (owner question OQ-RESET, answered with
+its recommendation by OA-83). The first-boot tree and the default settings are made again; the flag
+goes last, so a power cut erases again. Nothing is erased while a drive is mounted under `/storage`.
+The row shows with the marker `/usr/share/thimsy/features/factory-reset` (`Cap::FactoryReset`).
 
 ## Files
 
@@ -402,7 +491,9 @@ as before.
 | `/run/thimsy/nano.pid`, `/run/thimsy/padd.pid` | the processes it supervises |
 | `/run/thimsy/media_rw/<id>` | links to the mount points; the root's `/mnt/media_rw` must link here (G9's `10-android-links.sh`), since the root is read-only |
 | `/storage/.config/thimsy/keep-read-only` | the ext2/3/4 drives the user chose to keep read-only (`keep-read-only`), one id per line; rewritten (atomically, fsynced) when that set changes, read at start |
-| `/run/thimsy/session/deferred-started` | written when it starts `rcD`: a respawned session does not start it again |
+| `/run/thimsy/session/deferred-started` | written when it starts `rcD`: a respawned session does not start it again (the Perf module applies the profile at its start when it is there) |
+| `/storage/.factory-reset` | written by the FactoryReset module before its reboot; `S00base` erases the settings and removes it (System modules) |
+| `/storage/.config/thimsy/swapfile`, `swapfile.mb` | Virtual Memory's swap file and the size `D15swap` made it |
 | `/run/thimsy/session/stage` | a private bind of itself, made before Nano starts; ext2/3/4 drives are mounted at `stage/<dev>` before they move to `/storage/<id>` (Drives) |
 | `/run/thimsy/log/session.log` | its own log (the modules' lines start with the module's name); `nano.log`, `padd.log`, `scrape.log`, `fsck.log`, `deferred.log`, `session-tools.log` for the programs it starts (a module's programs log to `session-tools.log` unless it names a file) |
 | `/dev/kmsg` | markers: `thimsy-session: started`, `nano started`, `nano exited`, `deferred services starting`, `doze`, `sleep`, `awake`, `poweroff requested` |
@@ -431,12 +522,21 @@ as libthimsy's Makefile, and runs:
   module with a fake clock and a temporary store, its verb answered at once and later, a uevent of
   its subsystem, key watches on a run key and on `persist.*` keys, timers, its sleep steps in the
   plan, a doze reason, environment contributions in name order, a module whose start fails, one
-  that throws; the verb table, the uevent subsystem filter and `Env`). Every `tests/*_test.cpp` is
+  that throws; the verb table, the uevent subsystem filter and `Env`), and SESSION-SYS's modules
+  through a real `ModuleHost` and a fake `Services` over a temporary root (`tests/session_sys_fake.h`):
+  `perf_test` (the hook's actions one at a time, the fixed mode, Battery Saver and the charger, the
+  boot waiting for D05family, a respawn, the wake), `factory_reset_test`, `clock_test` (the fake
+  clocks, `sync-time`'s shared answer, Set via Internet), `swap_test`, `fan_test` (the block, the
+  curves, each mode, the 2 s loop on the fake clock) and `safe_mode_test`. Every `tests/*_test.cpp` is
   built and run;
 - the E2E (`tests/e2e/test_e2e.py`): the real binary, sanitized, as
   `thimsy-session --root R --fake-hw --tooldir T`. `ModuleRegistry` checks the registry with the
   modules the build has: the sorted list in the log, unclaimed verbs keeping the built-in errors,
-  a uevent of a subsystem nobody declared dropped.
+  a uevent of a subsystem nobody declared dropped. `SystemModules` and `SafeModeBoot` run
+  SESSION-SYS's verbs and keys on the real binary (a hook that logs its actions, stand-ins for
+  `D40time` and `D15swap`, a fake hwmon and thermal zone, a charger's `power_supply` uevent). The
+  scripts' side (the rk3566 hook's profiles, `S00base`'s erase, `D15swap`, `D40time sync`) is
+  `linux/tests/test_session_sys.py`.
 
 `--root R` puts every path under `R`. `--fake-hw` reads uevents from the FIFO
 `R/run/fake-hw/uevent` (and once from `R/run/fake-hw/uevent.replay`) as text records

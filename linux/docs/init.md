@@ -12,7 +12,8 @@ design.
 linux/board/common/rootfs-overlay/
   etc/inittab                      BusyBox init's table
   etc/init.d/rcS                   sysinit: runs S[0-9][0-9]* in order
-  etc/init.d/S00base               mounts, the boot disk, /storage, the firmware pack, the first-boot tree
+  etc/init.d/S00base               mounts, the boot disk, /storage, the firmware pack, a pending
+                                   factory reset, the first-boot tree
   etc/init.d/S01props              thimsy-prop boot, then the device family
   etc/init.d/S02padd               thimsy-padd in the background
   etc/init.d/S03modules            the family's modules and its boot hook
@@ -20,11 +21,12 @@ linux/board/common/rootfs-overlay/
   etc/init.d/rcD                   the deferred runner: D[0-9][0-9]* start, or stop in reverse
   etc/init.d/deferred/D05family    the family's hook after the first frame
   etc/init.d/deferred/D10cards     coldplug: re-send "add" for block devices
+  etc/init.d/deferred/D15swap      Virtual Memory's swap file on the data partition
   etc/init.d/deferred/D20sound     alsactl restore (and store on stop)
   etc/init.d/deferred/D30net       loopback, host name, Wi-Fi if it was on
   etc/init.d/deferred/D35bluetooth D-Bus and bluetoothd, if the device has Bluetooth and it was on
                                    (only in the roots of devices with Bluetooth, decision OA-15)
-  etc/init.d/deferred/D40time      BusyBox ntpd
+  etc/init.d/deferred/D40time      BusyBox ntpd; "sync" for Date & Time's Sync Now
   etc/init.d/deferred/D50ssh       SSH: tcpsvd and dropbear (dev images; release: opt-in)
   etc/init.d/deferred/D60firstboot the games partition on the boot disk
   etc/init.d/deferred/D62fwcheck   checks the firmware pack's files once per pack
@@ -198,6 +200,16 @@ Made by `S00base` when `/storage/.config/thimsy/.tree-v1` is missing; the
 stamp is written last, and every step can be repeated, so a power cut just
 repeats it. Existing files are never removed.
 
+**Restore Default Settings.** Before the tree, `S00base` acts on
+`/storage/.factory-reset`, which `thimsy-session`'s FactoryReset module wrote
+before its reboot: it erases everything on the data partition but the card's
+`thimsy/` folder and `lost+found` (`/storage/.config`, `/storage/emulated`,
+`/storage/self`), so the tree and S01props' default settings are made again,
+and removes the flag last (a power cut erases again). Nothing is erased while
+a drive is mounted under `/storage`, or on a tmpfs `/storage`. The games
+drive is another partition and is kept (OQ-RESET, OA-83;
+`linux/docs/session.md`, System modules).
+
 ```
 /storage/.config/thimsy/
   data/                 /data links here (post-build.d/10-android-links.sh, G9)
@@ -281,10 +293,11 @@ point the tests elsewhere.
 | Action | Caller | RK3566 |
 |---|---|---|
 | `boot` | `S03modules` (sourced) | CPU and devfreq governors `performance` |
-| `deferred` | `D05family` (sourced) | `schedutil`, `simple_ondemand` |
+| `deferred` | `D05family` (sourced) | the profile `thimsy-session` published in `sys.thimsy.perf.action` (a file in `/run/thimsy/props`), else `schedutil`, `simple_ondemand` |
 | `sound-defaults` | `D20sound`, first boot only | `Playback Path` = `SPK_HP` |
 | `sleep-pre`, `sleep-post` | `thimsy-session` (run) | `deep` into `mem_sleep` |
-| `fixedperf-on`, `fixedperf-off` | Nano's control keys (run; `sys.gammaos.nano.fixedperf=1`/`0`, G9-13) | as `boot`, then as `deferred` |
+| `fixedperf-on`, `fixedperf-off` | `thimsy-session`'s Perf module (run; Nano's `sys.gammaos.nano.fixedperf=1`/`0`, G9-13, through SEAM-SYS's `perf:fixed-on`/`off`) | `performance` with every clock limit lifted; then `schedutil`, `simple_ondemand` (the session then runs the profile again) |
+| `perf-stock`, `perf-max`, `perf-powersave` | `thimsy-session`'s Perf module (run; Performance Mode, Battery Saver; `linux/docs/session.md`, System modules) | `schedutil`/`simple_ondemand` with the limits lifted; `performance` everywhere; `schedutil`/`simple_ondemand` with the CPU capped at the highest OPP at or under 1104 MHz and the GPU (`fde60000.gpu`) at or under 400 MHz (guesses, TODO.md) |
 
 A hook must not call `exit`, and skips a governor file that is missing or
 refuses the value.
@@ -293,8 +306,9 @@ A hook may list the optional actions it offers on one line of its header
 comment, `# thimsy-hook-actions: boot deferred ... perf-max` (CU-REG-NANO).
 Nano reads that line once at start to decide a capability: Quick Menu >
 Device > Performance Mode shows only when it lists `perf-max`
-(`Cap::CpuProfiles`, `nano/platform/linux/Capabilities.cpp`). SESSION-SYS
-adds the line with the `perf-<mode>` actions; until then the row is hidden. Each family's files sit under `family/<family>/`, so a
+(`Cap::CpuProfiles`, `nano/platform/linux/Capabilities.cpp`). The rk3566
+hook lists `perf-stock`, `perf-max` and `perf-powersave` there (SESSION-SYS);
+a family whose hook does not keeps the row hidden. Each family's files sit under `family/<family>/`, so a
 tier root can carry several families. The family's overlay is in its
 hardware pack's `BR2_ROOTFS_OVERLAY` (`hw-<family>.fragment`), and reaches
 each card's root when the card is put together (`post-image.d/lib/card.sh`).
@@ -316,7 +330,8 @@ from `device.json`'s `family` and `modules` (the latter space-separated;
 | `D20sound` | waits up to 5 s (`THIMSY_SOUND_WAIT_S`) for `card<N>`, N = device.json's `audio.card_index` (`ro.thimsy.device.audio.card_index`, else 0, the session's `ALSA_CARD`); warns when that card's id is not `audio.card`'s (letters and digits kept) or that card has another index; `alsactl -f /storage/.config/thimsy/asound.state restore`, or the family's `sound-defaults`; stop: `store` | |
 | `D30net` | `lo` up; host name; if Wi-Fi was on: `wpa_supplicant -B` on the first `wlan*` (waited for up to 5 s; control socket `/run/wpa_supplicant`, config `/storage/.config/thimsy/wpa_supplicant.conf`, seeded 0600), `udhcpc -f -T 1 -A 2` in a background job. Stop (rcK, and Nano's Wi-Fi off): TERM `udhcpc`, then `wpa_supplicant`. Nano's Wi-Fi switch sets the key and runs this script (start or stop) on its actions worker, through the same runner as `D35bluetooth` (a session of its own, none of Nano's descriptors); its Wi-Fi screens then talk to `wpa_supplicant`'s control socket | `persist.thimsy.wifi.enabled=1` |
 | `D35bluetooth` | only when device.json says `"bluetooth": true` (`ro.thimsy.device.bluetooth`) and Bluetooth was on: waits up to 5 s (`THIMSY_BT_WAIT_S`) for a controller (`/sys/class/bluetooth/hci*`); `/storage/.config/thimsy/bluetooth` (0700, where `/var/lib/bluetooth` links: pairings survive); `dbus-uuidgen --ensure`, `dbus-daemon --system --nofork` in a background job (waits up to 3 s for `/run/dbus/system_bus_socket`), then `bluetoothd -n` in a background job, pids in `/run/dbus-daemon.pid` and `/run/bluetoothd.pid`. Without `/sys/class/bluetooth` (no Bluetooth in the kernel; S03modules has loaded every module by then) it does not wait. Exit 3 when it was on and the device has no Bluetooth (device.json, the kernel, or no controller): Nano then writes the key back to 0, so later boots neither wait nor warn; exit 1 when a daemon could not start. Stop (rcK, and Nano's Bluetooth off): TERM `bluetoothd`, then the bus, each waited for up to 2 s, then KILL. A pidfile is trusted only while its pid runs and is that daemon (`/proc/PID/comm` is `bluetoothd` or `dbus-daemon`; start waits up to 1 s for `bluetoothd` to exec): one left by a daemon that died is removed, and the process that has its pid now is neither signalled nor taken for the daemon. One start or stop at a time: each holds `/run/thimsy/bluetooth.lock` (BusyBox `flock` on fd 9; the daemons start without fd 9), and start reads the key again once it holds it, so rcD's boot start and Nano's switch cannot interleave. Nano's Bluetooth switch (the legacy screen's `setBluetoothEnabled` on the actions worker, and the PS3 wizard's Turn On/Off through `Network::setBtRadio` on its own thread) sets the key and runs this script (start, then `bluetoothctl power on`, tried up to 5 times 500 ms apart while it fails at once, as bluetoothd may not have registered the controller yet; `power off`, then stop). Nano runs no `bluetoothctl` for its state unless the key is 1, the device has Bluetooth and the bus socket is there. Nano's runner starts it in a session of its own with none of Nano's descriptors above stderr, so the daemons are not in Nano's process group and hold none of its evdev fds | `persist.thimsy.bluetooth.enabled=1` (off by default) |
-| `D40time` | `ntpd -n -p ...` in the background (it retries until the network is up) | `persist.thimsy.time.ntp=0` turns it off |
+| `D15swap` | Virtual Memory: the swap file `/storage/.config/thimsy/swapfile` (ext4, `fallocate`, `mkswap`, `swapon`), at the key's size or what the data partition can spare (a quarter of it, at least 64 MiB, stays free; steps of 64 MiB); `0` turns it off and deletes it. Publishes `sys.thimsy.swap.size_mb` and `.state`. Stop (rcK): `swapoff`, so `/storage` can be unmounted. One run at a time (`flock` on `/run/thimsy/swap.lock`); the session's Swap module runs it again when the key changes | `persist.gammaos.swap.size_mb` (0, off, by default) |
+| `D40time` | `ntpd -n -p ...` in the background (it retries until the network is up); not a second one while the one it started runs. `sync`: one exchange in the foreground, `ntpd -n -q`, at most `THIMSY_NTP_SYNC_S` (20) seconds; exit 0 when the clock was set, 1 when no server answered (the session's `sync-time`, which then writes the RTC). The session's Clock module runs `start` and `stop` when the switch changes | `persist.thimsy.time.ntp=0` turns it off |
 | `D50ssh` | `tcpsvd -c 10 <::, or 0.0.0.0 without IPv6> 22 ssh-gate dropbear -i -r <host key on /storage>` in a background job; dev images by default, release images only when turned on; passwords and keys (below) | `persist.thimsy.ssh.enabled` (dev 1, release 0), `persist.thimsy.ssh.any_network` (0) |
 | `D60firstboot` | the games partition, below | |
 | `D62fwcheck` | the firmware pack's files against `firmware.json`, once per pack (The firmware pack, above) | |
