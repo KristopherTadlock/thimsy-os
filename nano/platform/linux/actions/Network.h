@@ -72,7 +72,9 @@
 // bluetoothctl by its own deadline (a few seconds; a scan its length plus 5 s; a pairing 60 s), and
 // the waits for a connection by about 25 s. The calls the menu makes on its render or input thread
 // (wifiRadioEnabled, wifiAddresses, wifiMacAndIp: one or two requests; unpairBt: bluetoothctl remove
-// with a 4 s deadline) stay well under its 8 s watchdog. Any thread; no state is shared but the
+// with a 4 s deadline) stay well under its 8 s watchdog. joinWithConfig (the WifiConfig seam) blocks
+// for the join's waits (about 25 s at most), then the action script (a few seconds; 30 s at most), and
+// is called only from the Internet Connection wizard's worker thread. Any thread; no state is shared but the
 // Bluetooth back-off and the Internet probe's last result. The probe alone runs on a thread of its
 // own (wifiLink never waits for it); destroying the Network stops it and waits for it to end.
 #pragma once
@@ -97,7 +99,7 @@ struct Options {
     std::string resolvConf = "/etc/resolv.conf";
     std::string sysNet = "/sys/class/net";
     int wpaReplyMs = 3000;                         // each control request's deadline
-    // Runs bluetoothctl; empty: actions::runProgram.
+    // Runs bluetoothctl and the Wi-Fi action script (wpa-action APPLY); empty: actions::runProgram.
     std::function<actions::RunResult(const std::vector<std::string>& argv, int timeoutMs)> run;
     // The waits between looks at a connection in progress; empty: usleep.
     std::function<void(int ms)> sleep;
@@ -146,10 +148,14 @@ std::unique_ptr<nanoplat::Network> create(Options options = Options());
 
 // The settings file's text for `ip` (lines of key=value: ip, address, prefix, gateway, dns1, dns2,
 // proxy, mtu; wpa-action and udhcpc.script read them), with the addresses written plainly
-// ("192.168.001.010" as "192.168.1.10"). false and *why (no value of the settings) when a value is
-// not one the wizard's checks allow: an IPv4 address that is not four numbers of 0-255, a netmask
-// that is not one, a proxy port outside 1-65535, an MTU outside 576-9000, or a proxy host with
-// other characters than a host name's (a leading "http://" and a trailing "/" are dropped).
+// ("192.168.001.010" as "192.168.1.10"). Numbers are read as the wizard's sscanf "%d" checks read
+// them (blanks before, a sign). false and *why (no value of the settings) only for a static address
+// that is not four numbers of 0-255, which the wizard refuses too. Any other value Linux cannot use
+// is left out on its own and logged, and the join goes on (CU-NET-WIFI-2, PARITY.md PA-174): a
+// subnet mask that is not a netmask gives /24; a router or DNS server that is not IPv4 is left out;
+// a proxy host with other characters than a host name's gives no proxy, except "host:port" typed in
+// the host field with the port field empty, which is split (a leading "http://" and a trailing "/"
+// are dropped); a proxy port outside 1-65535 is left out; an MTU outside 576-9000 is automatic.
 bool settingsText(const nanoseam::wificonfig::IpConfig& ip, std::string* text, std::string* why);
 
 // A netmask's prefix length ("255.255.255.0" is 24; a bare 1-32 is taken as one); -1 when it is not
@@ -157,7 +163,8 @@ bool settingsText(const nanoseam::wificonfig::IpConfig& ip, std::string* text, s
 int prefixOfNetmask(const std::string& mask);
 
 // The WifiConfig seam's Linux side: saves the settings for `ssid`, joins it as joinWifi does (force),
-// and runs the action script when it is connected. Blocks up to about 30 s.
+// and runs the action script when it is connected. Blocks for the join's waits (about 25 s at most),
+// then the action script (30 s at most): call it from a worker thread.
 bool joinWithConfig(const std::string& ssid, int security, const std::string& key,
                     const nanoseam::wificonfig::IpConfig& ip, Options options = Options());
 

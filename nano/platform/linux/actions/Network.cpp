@@ -1138,7 +1138,31 @@ bool allDigits(const std::string& s) {
     return true;
 }
 
-// Four decimal numbers of 0-255 joined by dots (the wizard's isIpv4, without its signs and blanks).
+// One number as sscanf's "%d" reads it at s[*i] (the wizard's field checks use it): blanks skipped,
+// then an optional sign and decimal digits; *i moves past it. false when there are no digits. A value
+// of nine digits or more stays at least 100000000, past every range here.
+bool scanDecimal(const std::string& s, size_t* i, long* out) {
+    size_t p = *i;
+    while (p < s.size() && isspace((unsigned char)s[p])) p++;
+    bool negative = false;
+    if (p < s.size() && (s[p] == '+' || s[p] == '-')) {
+        negative = s[p] == '-';
+        p++;
+    }
+    const size_t start = p;
+    long n = 0;
+    while (p < s.size() && s[p] >= '0' && s[p] <= '9') {
+        if (n < 100000000L) n = n * 10 + (s[p] - '0');
+        p++;
+    }
+    if (p == start) return false;
+    *out = negative ? -n : n;
+    *i = p;
+    return true;
+}
+
+// Four numbers of 0-255 joined by dots, read as the wizard's isIpv4 reads them (sscanf
+// "%d.%d.%d.%d": blanks before each number, a sign and leading zeros taken); blanks around it too.
 bool ipv4Parts(const std::string& text, unsigned v[4]) {
     const std::string s = trim(text);
     size_t i = 0;
@@ -1147,11 +1171,9 @@ bool ipv4Parts(const std::string& text, unsigned v[4]) {
             if (i >= s.size() || s[i] != '.') return false;
             i++;
         }
-        const size_t start = i;
-        unsigned n = 0;
-        while (i < s.size() && s[i] >= '0' && s[i] <= '9' && i - start < 3) n = n * 10 + (unsigned)(s[i++] - '0');
-        if (i == start || n > 255) return false;
-        v[part] = n;
+        long n = -1;
+        if (!scanDecimal(s, &i, &n) || n < 0 || n > 255) return false;
+        v[part] = (unsigned)n;
     }
     return i == s.size();
 }
@@ -1165,17 +1187,17 @@ std::string ipv4Text(const std::string& text) {
     return out;
 }
 
-// A number of `lo` to `hi` in decimal digits, or -1.
+// A number of `lo` to `hi` (lo >= 0), read as the wizard's sscanf "%d" reads it (blanks, a sign), or -1.
 long numberIn(const std::string& text, long lo, long hi) {
     const std::string s = trim(text);
-    if (!allDigits(s) || s.size() > 6) return -1;
-    const long n = strtol(s.c_str(), nullptr, 10);
+    size_t i = 0;
+    long n = -1;
+    if (!scanDecimal(s, &i, &n) || i != s.size()) return -1;
     return n >= lo && n <= hi ? n : -1;
 }
 
-// The proxy's host as the key keeps it: a host name or IPv4 address (letters, digits, '.', '-', '_'),
-// or an IPv6 address in brackets; a leading "http://" and trailing '/' dropped. "" when not one.
-std::string proxyHostText(const std::string& text) {
+// The proxy field without its blanks, a leading "http://" (any case) and trailing '/'.
+std::string proxyBare(const std::string& text) {
     std::string h = trim(text);
     if (h.size() >= 7) {
         std::string scheme = h.substr(0, 7);
@@ -1183,6 +1205,13 @@ std::string proxyHostText(const std::string& text) {
         if (scheme == "http://") h = h.substr(7);
     }
     while (!h.empty() && h.back() == '/') h.pop_back();
+    return h;
+}
+
+// The proxy's host as the key keeps it: a host name or IPv4 address (letters, digits, '.', '-', '_'),
+// or an IPv6 address in brackets; a leading "http://" and trailing '/' dropped. "" when not one.
+std::string proxyHostText(const std::string& text) {
+    const std::string h = proxyBare(text);
     if (h.empty() || h.size() > 253) return std::string();
     if (h.front() == '[') {
         if (h.size() < 4 || h.back() != ']') return std::string();
@@ -1193,6 +1222,36 @@ std::string proxyHostText(const std::string& text) {
     for (char c : h)
         if (!isalnum((unsigned char)c) && c != '.' && c != '-' && c != '_') return std::string();
     return h;
+}
+
+// The proxy as persist.thimsy.net.proxy keeps it ("host" or "host:port") from the wizard's host and
+// port fields. The wizard takes free text for the host, so: a "host:port" typed there with the port
+// field empty is split; a host Linux cannot use gives "" (no proxy for this network) and a port outside
+// 1-65535 is left out (the Http seam's 8080), each logged, and the join goes on (PARITY.md PA-174).
+std::string proxyText(const std::string& hostField, const std::string& portField) {
+    std::string host = proxyHostText(hostField);
+    std::string port = trim(portField);
+    if (host.empty() && port.empty()) {
+        const std::string bare = proxyBare(hostField);
+        const size_t colon = bare.rfind(':');
+        if (colon != std::string::npos && colon > 0) {
+            host = proxyHostText(bare.substr(0, colon));
+            port = bare.substr(colon + 1);
+            if (numberIn(port, 1, 65535) < 0) host.clear();
+        }
+    }
+    if (host.empty()) {
+        // Not the text itself: it may hold a user name and password.
+        ALOGW("Wi-Fi settings: the proxy is not a host name or host:port; this network gets no proxy");
+        return std::string();
+    }
+    if (port.empty()) return host;
+    const long p = numberIn(port, 1, 65535);
+    if (p < 0) {
+        ALOGW("Wi-Fi settings: the proxy port is not 1-65535; the default port");
+        return host;
+    }
+    return host + ":" + std::to_string(p);
 }
 
 }  // namespace
@@ -1297,42 +1356,46 @@ int prefixOfNetmask(const std::string& mask) {
 bool settingsText(const nanoseam::wificonfig::IpConfig& ip, std::string* text, std::string* why) {
     std::string address, gateway, dns1, dns2, proxy, mtu;
     int prefix = -1;
-    auto refuse = [why](const char* what) {
-        if (why) *why = what;
-        return false;
-    };
-    // An optional address: "" stays "", anything else must be one.
-    auto optional = [](const std::string& in, std::string* out) {
-        if (trim(in).empty()) return true;
+    // An optional address: "" stays ""; one Linux cannot read is left out and logged (the wizard's
+    // isIpv4 lets through only what ipv4Text reads, so this is a caller other than the wizard).
+    auto optional = [](const std::string& in, const char* what, std::string* out) {
+        out->clear();
+        if (trim(in).empty()) return;
         *out = ipv4Text(in);
-        return !out->empty();
+        if (out->empty()) ALOGW("Wi-Fi settings: the %s is not an IPv4 address; left out", what);
     };
     if (ip.staticIp) {
+        // The one value refused: a static setting needs its address, and the wizard checks it too.
         address = ipv4Text(ip.address);
-        if (address.empty()) return refuse("the IP address is not an IPv4 address");
-        // No subnet mask given: a /24 (guess: the common home network; gammaos-net's own default is
-        // not known).
-        prefix = trim(ip.subnet).empty() ? 24 : prefixOfNetmask(ip.subnet);
-        if (prefix < 0) return refuse("the subnet mask is not a netmask");
-        if (!optional(ip.gateway, &gateway)) return refuse("the default router is not an IPv4 address");
-        if (!optional(ip.dns1, &dns1) || !optional(ip.dns2, &dns2)) return refuse("a DNS server is not an IPv4 address");
+        if (address.empty()) {
+            if (why) *why = "the IP address is not an IPv4 address";
+            return false;
+        }
+        if (trim(ip.subnet).empty()) {
+            // No subnet mask given: a /24 (guess: the common home network; gammaos-net's own default
+            // is not known).
+            prefix = 24;
+        } else {
+            prefix = prefixOfNetmask(ip.subnet);
+            if (prefix < 0) {
+                // The wizard checks the mask's form only (isIpv4): 255.255.255.1 passes it.
+                ALOGW("Wi-Fi settings: the subnet mask is not a netmask; /24");
+                prefix = 24;
+            }
+        }
+        optional(ip.gateway, "default router", &gateway);
+        optional(ip.dns1, "primary DNS server", &dns1);
+        optional(ip.dns2, "secondary DNS server", &dns2);
     } else if (ip.manualDns && !trim(ip.dns1).empty()) {
         // As the firmware's command: manual DNS with an automatic address needs the primary server.
-        if (!optional(ip.dns1, &dns1) || !optional(ip.dns2, &dns2)) return refuse("a DNS server is not an IPv4 address");
+        optional(ip.dns1, "primary DNS server", &dns1);
+        optional(ip.dns2, "secondary DNS server", &dns2);
     }
-    if (ip.useProxy && !trim(ip.proxyHost).empty()) {
-        proxy = proxyHostText(ip.proxyHost);
-        if (proxy.empty()) return refuse("the proxy address is not a host name");
-        if (!trim(ip.proxyPort).empty()) {
-            const long port = numberIn(ip.proxyPort, 1, 65535);
-            if (port < 0) return refuse("the proxy port is not 1-65535");
-            proxy += ":" + std::to_string(port);
-        }
-    }
+    if (ip.useProxy && !trim(ip.proxyHost).empty()) proxy = proxyText(ip.proxyHost, ip.proxyPort);
     if (ip.manualMtu && !trim(ip.mtu).empty()) {
         const long m = numberIn(ip.mtu, 576, 9000);
-        if (m < 0) return refuse("the MTU is not 576-9000");
-        mtu = std::to_string(m);
+        if (m < 0) ALOGW("Wi-Fi settings: the MTU is not 576-9000; automatic");
+        else mtu = std::to_string(m);
     }
     std::string t = "# The Internet Connection wizard's settings for this network (NET-WIFI); wpa-action applies them.\n";
     t += std::string("ip=") + (ip.staticIp ? "static" : "dhcp") + "\n";

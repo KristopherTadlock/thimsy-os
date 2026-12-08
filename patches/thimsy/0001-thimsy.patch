@@ -128066,10 +128066,10 @@ index 00000000000..ee5aeb5c96d
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/WifiConfig.h b/frameworks/base/cmds/gammaos-nano/platform/seams/WifiConfig.h
 new file mode 100644
-index 00000000000..5db6e2fbb89
+index 00000000000..50428f81a03
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/WifiConfig.h
-@@ -0,0 +1,76 @@
+@@ -0,0 +1,78 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -128104,7 +128104,8 @@ index 00000000000..5db6e2fbb89
 +//             action script once more ("APPLY"), for a network that was already connected.
 +//   host      recorded (an {"ev":"wificonfig",...} event), nothing joined.
 +//
-+// Blocks for up to about 30 s (the firmware's command, Linux's join and its waits): call it from a
++// Blocks for up to about 30 s on the firmware (its command's limit), and on Linux for the join's waits
++// (about 25 s at most) and then the action script (a few seconds; 30 s at most): call it from a
 +// worker thread, never the render or input thread. Nothing here runs per frame.
 +#pragma once
 +
@@ -128139,9 +128140,10 @@ index 00000000000..5db6e2fbb89
 +
 +// Saves the network `ssid` with `security` (nanoplat::WifiNetEntry's: 0 open, 1 WEP, 2 WPA/WPA2
 +// personal, 3 WPA3 personal, 4 OWE) and `key` (ignored for open and OWE) and the settings `ip`, and
-+// connects to it. false when the settings were refused before anything was changed (Linux: a value
-+// that is not what the wizard's checks allow) or nothing could be asked (no wpa_supplicant); the
-+// firmware always answers true, as its command's outcome is not read.
++// connects to it. false when the settings were refused before anything was changed (Linux: only a
++// static address that is not an IPv4 address, which the wizard refuses too; any other value Linux
++// cannot use is left out of that network's settings and logged, PARITY.md PA-174) or nothing could be
++// asked (no wpa_supplicant); the firmware always answers true, as its command's outcome is not read.
 +bool joinWifiWithConfig(const std::string& ssid, int security, const std::string& key, const IpConfig& ip);
 +
 +}  // namespace wificonfig

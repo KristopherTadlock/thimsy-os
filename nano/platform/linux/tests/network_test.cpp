@@ -877,6 +877,8 @@ TEST(NetworkSettings, NetmaskPrefixes) {
     EXPECT_EQ(prefixOfNetmask("128.0.0.0"), 1);
     EXPECT_EQ(prefixOfNetmask(" 24 "), 24);
     EXPECT_EQ(prefixOfNetmask("255.0.255.0"), -1);   // not contiguous
+    EXPECT_EQ(prefixOfNetmask("255.255.255.1"), -1);
+    EXPECT_EQ(prefixOfNetmask(" 255.255.+255.0"), 24);   // as the wizard's sscanf reads it
     EXPECT_EQ(prefixOfNetmask("0.0.0.0"), -1);
     EXPECT_EQ(prefixOfNetmask("255.255.256.0"), -1);
     EXPECT_EQ(prefixOfNetmask("33"), -1);
@@ -927,7 +929,8 @@ TEST(NetworkSettings, TheFileText) {
     EXPECT_NE(text.find("\nproxy=\nmtu=\n"), std::string::npos) << text;
 }
 
-TEST(NetworkSettings, WhatTheWizardWouldRefuseIsRefused) {
+// Only a static address that is not IPv4 is refused (the wizard refuses it too).
+TEST(NetworkSettings, OnlyABadStaticAddressIsRefused) {
     using nanolinux::net::settingsText;
     std::string text = "unchanged", why;
     auto refused = [&](const nanoseam::wificonfig::IpConfig& ip) {
@@ -942,29 +945,82 @@ TEST(NetworkSettings, WhatTheWizardWouldRefuseIsRefused) {
     EXPECT_TRUE(refused(ip));
     ip.address = "192.168.1";
     EXPECT_TRUE(refused(ip));
-    ip = staticConfig();
-    ip.subnet = "255.0.255.0";
+    ip.address = "192.168.1.5x";
     EXPECT_TRUE(refused(ip));
+    ip.address = "-1.2.3.4";
+    EXPECT_TRUE(refused(ip));
+}
+
+// What the wizard's checks let through is read as they read it (sscanf "%d": blanks before a
+// number, a sign, leading zeros).
+TEST(NetworkSettings, NumbersAsTheWizardReadsThem) {
+    using nanolinux::net::settingsText;
+    std::string text, why;
+    nanoseam::wificonfig::IpConfig ip = staticConfig();
+    ip.address = " 192.+168.1. 050";
+    ip.dns2 = "-0.0.0.0";
+    ip.proxyPort = " 3128";
+    ip.mtu = "+1400";
+    ASSERT_TRUE(settingsText(ip, &text, &why)) << why;
+    EXPECT_NE(text.find("\naddress=192.168.1.50\n"), std::string::npos) << text;
+    EXPECT_NE(text.find("\ndns2=0.0.0.0\n"), std::string::npos) << text;
+    EXPECT_NE(text.find("\nproxy=proxy.lan:3128\nmtu=1400\n"), std::string::npos) << text;
+}
+
+// A value Linux cannot use is left out of the file and the join goes on (PARITY.md PA-174).
+TEST(NetworkSettings, WhatLinuxCannotUseIsLeftOut) {
+    using nanolinux::net::settingsText;
+    std::string text, why;
+    auto has = [&](const nanoseam::wificonfig::IpConfig& ip, const std::string& part) {
+        text.clear();
+        why.clear();
+        return settingsText(ip, &text, &why) && why.empty() && text.find(part) != std::string::npos;
+    };
+    nanoseam::wificonfig::IpConfig ip = staticConfig();
+    ip.subnet = "255.255.255.1";   // the wizard checks its form only
+    EXPECT_TRUE(has(ip, "\nprefix=24\n")) << text;
     ip = staticConfig();
     ip.gateway = "router";
-    EXPECT_TRUE(refused(ip));
+    EXPECT_TRUE(has(ip, "\ngateway=\n")) << text;
     ip = staticConfig();
     ip.dns2 = "1.1.1.1\nip=dhcp";   // no line of its own in the file
-    EXPECT_TRUE(refused(ip));
+    EXPECT_TRUE(has(ip, "\ndns2=\n")) << text;
+    EXPECT_EQ(text.find("\nip=dhcp"), std::string::npos) << text;
     ip = staticConfig();
     ip.proxyPort = "65536";
-    EXPECT_TRUE(refused(ip));
+    EXPECT_TRUE(has(ip, "\nproxy=proxy.lan\n")) << text;
     ip = staticConfig();
     ip.proxyHost = "proxy lan";
-    EXPECT_TRUE(refused(ip));
+    EXPECT_TRUE(has(ip, "\nproxy=\n")) << text;
     ip = staticConfig();
     ip.proxyHost = "a;reboot";
-    EXPECT_TRUE(refused(ip));
+    EXPECT_TRUE(has(ip, "\nproxy=\n")) << text;
+    ip = staticConfig();
+    ip.proxyHost = "user@proxy";
+    EXPECT_TRUE(has(ip, "\nproxy=\n")) << text;
+    // "host:port" in the host field: split when the port field is empty, else no proxy.
+    ip = staticConfig();
+    ip.proxyHost = "proxy.lan:3128";
+    ip.proxyPort = "";
+    EXPECT_TRUE(has(ip, "\nproxy=proxy.lan:3128\n")) << text;
+    ip.proxyHost = "http://[fd00::1]:8080/";
+    EXPECT_TRUE(has(ip, "\nproxy=[fd00::1]:8080\n")) << text;
+    ip.proxyHost = "proxy.lan:99999";
+    EXPECT_TRUE(has(ip, "\nproxy=\n")) << text;
+    ip.proxyHost = "proxy.lan:3128";
+    ip.proxyPort = "8080";
+    EXPECT_TRUE(has(ip, "\nproxy=\n")) << text;
     ip = staticConfig();
     ip.mtu = "575";
-    EXPECT_TRUE(refused(ip));
+    EXPECT_TRUE(has(ip, "\nmtu=\n")) << text;
     ip.mtu = "9001";
-    EXPECT_TRUE(refused(ip));
+    EXPECT_TRUE(has(ip, "\nmtu=\n")) << text;
+    // With an automatic address too.
+    nanoseam::wificonfig::IpConfig dhcp;
+    dhcp.manualDns = true;
+    dhcp.dns1 = "dns.example";
+    dhcp.dns2 = "8.8.4.4";
+    EXPECT_TRUE(has(dhcp, "\nip=dhcp\naddress=\nprefix=\ngateway=\ndns1=\ndns2=8.8.4.4\n")) << text;
 }
 
 TEST_F(NetworkTest, JoinWithSettingsSavesSetsIdStrAndApplies) {
@@ -1015,6 +1071,25 @@ TEST_F(NetworkTest, RefusedSettingsChangeNothing) {
     EXPECT_TRUE(wpa.commands().empty());
     EXPECT_FALSE(exists(root_ + "/storage/.config/thimsy/net/486f6d65.conf"));
     EXPECT_FALSE(nanolinux::net::joinWithConfig("", 2, "password1", staticConfig(), o));
+}
+
+// A proxy host Linux cannot use gives the network no proxy; the network is still saved and joined.
+TEST_F(NetworkTest, JoinWithSettingsGoesOnWithoutAnUnusableProxy) {
+    FakeWpaD wpa(sock(), [&](const std::string& c) -> std::string {
+        if (c == "LIST_NETWORKS") return std::string(kListHeader) + "0\tHome\tany\t\n";
+        if (c == "STATUS") return "wpa_state=COMPLETED\nssid=Home\nid=0\n";
+        return "";
+    });
+    ASSERT_TRUE(wpa.ok());
+    nanoseam::wificonfig::IpConfig ip = staticConfig();
+    ip.proxyHost = "a;reboot";
+    EXPECT_TRUE(nanolinux::net::joinWithConfig("Home", 2, "password1", ip, o));
+    const std::string text = slurp(root_ + "/storage/.config/thimsy/net/486f6d65.conf");
+    EXPECT_NE(text.find("\naddress=192.168.1.50\n"), std::string::npos) << text;
+    EXPECT_NE(text.find("\nproxy=\n"), std::string::npos) << text;
+    EXPECT_EQ(wpa.count("SET_NETWORK 0 id_str \"486f6d65\""), 1);
+    EXPECT_EQ(wpa.count("SAVE_CONFIG"), 1);
+    EXPECT_EQ(ran(root_ + "/usr/share/thimsy/net/wpa-action wlan0 APPLY 486f6d65"), 1);
 }
 
 TEST_F(NetworkTest, JoinWithSettingsNeedsWpaSupplicant) {
