@@ -17,7 +17,7 @@ section G. Nothing here has been built yet.
 | Path | What |
 |---|---|
 | `external.desc`, `external.mk`, `Config.in` | the external tree; `Config.in` also holds the image flavour (release or development) |
-| `package/` | one directory per package of IMPLEMENTATION.md E.3: `libthimsy`, `thimsy-nano`, `thimsy-data`, `thimsy-session`, `thimsy-padd`, `thimsy-fonts`, `thimsy-gpu-pack`, `retroarch`, 27 `libretro-<core>`, `ppsspp`, `scummvm` |
+| `package/` | one directory per package of IMPLEMENTATION.md E.3: `libthimsy`, `thimsy-nano`, `thimsy-data`, `thimsy-session`, `thimsy-padd`, `thimsy-stage`, `thimsy-fonts`, `thimsy-gpu-pack`, `retroarch`, 27 `libretro-<core>`, `ppsspp`, `scummvm` |
 | `configs/fragments/*.fragment` | the source of every option, one fact in one place |
 | `configs/fragments/features/*.fragment` | one per feature package, merged into every tier (or the ones its `# tiers:` line names) at build time (CU-REG-BUILD) |
 | `configs/targets.json` | which fragments make which target, which targets may be published, and the files later steps still owe |
