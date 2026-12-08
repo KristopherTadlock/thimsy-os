@@ -1,0 +1,12 @@
+# gptokeyb's map for this port
+back = esc
+start = enter
+a = x
+b = mouse_right
+y = "
+up = up
+left_analog_up = mouse_movement_up
+left_analog_down = mouse_movement_down
+left_analog_left = mouse_movement_left
+left_analog_right = mouse_movement_right
+deadzone_mode = scaled_radial

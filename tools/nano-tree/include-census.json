@@ -673,6 +673,7 @@
     "nano:NanoMenuStrings.h",
     "nano:NanoMenuUtils.h",
     "nano:NanoOwnedFiles.h",
+    "nano:platform/seams/ButtonMapPaths.h",
     "shim:compat/include/android-base/properties.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h",
@@ -2056,6 +2057,12 @@
     "nano:platform/seams/BtPairing.h"
    ]
   },
+  "platform/firmware/ButtonMapPaths.cpp": {
+   "includes": [
+    "nano:NanoButtonMap.h",
+    "nano:platform/seams/ButtonMapPaths.h"
+   ]
+  },
   "platform/firmware/Capabilities.cpp": {
    "includes": [
     "nano:NanoPlatform.h",
@@ -2315,6 +2322,12 @@
     "nano:NanoPlatform.h",
     "nano:platform/host/HostControl.h",
     "nano:platform/seams/BtPairing.h"
+   ]
+  },
+  "platform/host/ButtonMapPaths.cpp": {
+   "includes": [
+    "nano:NanoButtonMap.h",
+    "nano:platform/seams/ButtonMapPaths.h"
    ]
   },
   "platform/host/DrmHost.cpp": {
@@ -2649,6 +2662,22 @@
     "nano:NanoPlatform.h",
     "nano:platform/linux/actions/Network.h",
     "nano:platform/seams/BtPairing.h"
+   ]
+  },
+  "platform/linux/ButtonMapPaths.cpp": {
+   "includes": [
+    "libthimsy:thimsy/padd_protocol.h",
+    "nano:platform/linux/ButtonMapPaths.h",
+    "nano:platform/linux/Launcher.h",
+    "nano:platform/seams/ButtonMapPaths.h",
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/log/log.h"
+   ]
+  },
+  "platform/linux/ButtonMapPaths.h": {
+   "includes": [
+    "nano:NanoButtonMap.h",
+    "nano:NanoPlatform.h"
    ]
   },
   "platform/linux/Capabilities.cpp": {
@@ -3229,6 +3258,12 @@
     "missing:Boot.h",
     "missing:compat_test_util.h",
     "shim:compat/include/cutils/properties.h"
+   ]
+  },
+  "platform/linux/tests/buttonmappaths_test.cpp": {
+   "includes": [
+    "missing:ButtonMapPaths.h",
+    "missing:compat_test_util.h"
    ]
   },
   "platform/linux/tests/capabilities_test.cpp": {
@@ -7242,6 +7277,12 @@
    ],
    "needs": {}
   },
+  "platform/firmware/ButtonMapPaths.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {}
+  },
   "platform/firmware/Capabilities.cpp": {
    "modules": [
     "gammaos-nano"
@@ -8313,6 +8354,7 @@
    "platform/firmware/Audio.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Boot.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/BtPairing.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/ButtonMapPaths.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Capabilities.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Clock.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Display.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",

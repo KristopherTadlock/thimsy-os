@@ -1,0 +1,6 @@
+# BMAP (CU-BMAP): the ButtonMapPaths seam's Linux and host files (the button map's readers on Linux
+# paths; the firmware's file is in [firmware] by the include census and nano/Android.bp's glob).
+[linux]
+platform/linux/ButtonMapPaths.cpp
+[host]
+platform/host/ButtonMapPaths.cpp

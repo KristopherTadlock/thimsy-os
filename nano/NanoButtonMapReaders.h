@@ -64,6 +64,12 @@ ReadResult readVita3k(const ReaderEnv& env, const Context& ctx);
 ReadResult readWatermelonDs(const ReaderEnv& env, const Context& ctx);
 ReadResult readDrasticNano(const ReaderEnv& env, const Context& ctx);
 ReadResult readDrastic(const ReaderEnv& env, const Context& ctx);
+// DraStic's Linux build: env.paths.drasticCfg (controls_a[...] keyboard keys, controls_b[...] the
+// joystick's buttons and axes through env.paths.padKeys and padAbs).
+ReadResult readDrasticCfg(const ReaderEnv& env, const Context& ctx);
+// A PortMaster port (Linux): ctx.romPath is its launch script; the .gptk gptokeyb is given there
+// (else the first in the port's folder) says which key or mouse action each pad button sends.
+ReadResult readPortMaster(const ReaderEnv& env, const Context& ctx);
 ReadResult readM64PlusFz(const ReaderEnv& env, const Context& ctx);
 ReadResult readScummvm(const ReaderEnv& env, const Context& ctx);
 ReadResult readSeedlessDs(const ReaderEnv& env, const Context& ctx);
@@ -74,7 +80,8 @@ ReadResult readEmulator(const ReaderEnv& env, const Context& ctx, const Catalog&
 // ---- shared pieces, exposed for the tests ----
 
 // A device path read under root: bounded (maxBytes), regular file, no link followed in the app's
-// folder. /sdcard and /storage/emulated/0 are read at /data/media/0, /data/user/0 at /data/data.
+// folder. /sdcard and /storage/emulated/0 are read at /data/media/0, /data/user/0 at /data/data;
+// with env.paths.plainPaths (Linux) every absolute path is read as it is named.
 bool readAppFile(const ReaderEnv& env, const std::string& devicePath, std::string* out,
                  size_t maxBytes = 1u << 20);
 // devicePath with the links Move Emulator Files to microSD leaves on its way (Dolphin's folders)

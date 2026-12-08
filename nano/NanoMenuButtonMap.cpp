@@ -53,6 +53,7 @@
 #include "NanoMenuStrings.h"
 #include "NanoMenuUtils.h"
 #include "NanoOwnedFiles.h"
+#include "platform/seams/ButtonMapPaths.h"
 
 namespace android {
 
@@ -162,15 +163,32 @@ bmart::Palette themePalette(bool dsi, bool minima) {
 
 }  // namespace
 
+// This platform's places for the readers (nanoseam::buttonMapPaths: nothing on the firmware, so the
+// readers keep Android's; Linux's layout, CU-BMAP), and the retroarch.cfg the launches pass: the
+// seam's raLaunchConfig where it names one (Linux: Launcher::retroarchFiles' launch config), else
+// NanoMenu::retroarchConfigFile as before (it names Android's folders, which Linux does not have).
+struct BmapPlaces {
+    bmap::ReaderPaths paths;
+    std::string raCfg;
+};
+// raConfigFile: NanoMenu::retroarchConfigFile, called only where the seam names no launch config.
+static BmapPlaces bmapPlaces(std::string (*raConfigFile)()) {
+    BmapPlaces p;
+    nanoseam::buttonMapPaths(&p.paths);
+    p.raCfg = p.paths.raLaunchConfig.empty() ? raConfigFile() : p.paths.raLaunchConfig;
+    return p;
+}
+
 // Builds the map for ctx and opens it. False (nothing shown) for a context with nothing to map.
 static bool bmapBuild(NanoBmapUi* ui, const bmap::Context& ctx, const bmap::DeviceId& dev,
-                      const std::vector<nanohotkeys::Profile>& profiles, const std::string& raCfg, int w, int h,
+                      const std::vector<nanohotkeys::Profile>& profiles, const BmapPlaces& places, int w, int h,
                       const bmart::Palette& pal) {
     if (ctx.kind == bmap::Context::kNone) return false;
     bmap::ReaderEnv env;
     env.dev = dev;
     env.prop = [](const std::string& k) { return prop(k); };
-    env.raConfig = raCfg;
+    env.raConfig = places.raCfg;
+    env.paths = places.paths;
     env.arcadeDir = ui->arcadeDir;
     // Thimsy's own arcade remaps (NanoArcadeRemap.h) by their records in the ownership sidecar, also
     // as RetroArch saved them again on exit.
@@ -271,33 +289,43 @@ std::vector<bmap::ProfileRef> profileRefs(const std::vector<nanohotkeys::Profile
 
 }  // namespace
 
-// RetroArch's history where the config the launches pass keeps it (on the card with its folder).
-static std::string raHistoryPath(const std::string& raCfg) {
+// RetroArch's history where the config the launches pass keeps it (on the card with its folder; on
+// Linux beside the config, its "~/" paths through the game's HOME).
+static std::string raHistoryPath(const BmapPlaces& places) {
+    bmap::ReaderEnv env;
+    env.paths = places.paths;
+    const std::string def = places.paths.raHistory.empty() ? std::string(bmap::kContentHistoryPath) : places.paths.raHistory;
+    auto raw = [&](const std::string& p) { return places.paths.raRaw && !p.empty() ? places.paths.raRaw(p) : p; };
     std::string text;
-    if (raCfg.empty() || !bmap::readAppFile(bmap::ReaderEnv(), raCfg, &text)) return bmap::kContentHistoryPath;
-    std::string h = bmap::cfgValue(text, "content_history_path");
+    if (places.raCfg.empty() || !bmap::readAppFile(env, places.raCfg, &text)) return def;
+    std::string h = raw(bmap::cfgValue(text, "content_history_path"));
     if (h.empty() || h == "default") {
-        const std::string pl = bmap::cfgValue(text, "playlist_directory");
-        if (pl.empty() || pl == "default") return bmap::kContentHistoryPath;
+        const std::string pl = raw(bmap::cfgValue(text, "playlist_directory"));
+        if (pl.empty() || pl == "default") return def;
         h = pl + "/builtin/content_history.lpl";
     }
     return h;
 }
 
 // The map for what is in front of the overlay: the foreground app (button_map_overlay_plan.md §2.2).
-// raw: a /storage path to the folder root reads it at.
-static bmap::ContextInputs overAppInputs(const std::string& fgPkg, const std::string& raCfg,
+// raw: a /storage path to the folder root reads it at (Android); plain paths are read as named.
+static bmap::ContextInputs overAppInputs(const std::string& fgPkg, const BmapPlaces& places,
                                          std::string (*raw)(const std::string&)) {
     bmap::OverAppState s;
     s.fgPkg = fgPkg;
     bmap::launchStateFrom(prop, &s, readPathFile(kLaunchGameFile));
     if (fgPkg == "com.retroarch.aarch64") {
-        const std::string history = raHistoryPath(raCfg);
-        bmap::readAppFile(bmap::ReaderEnv(), history, &s.historyJson, 8u << 20);
+        const std::string history = raHistoryPath(places);
+        bmap::ReaderEnv env;
+        env.paths = places.paths;
+        bmap::readAppFile(env, history, &s.historyJson, 8u << 20);
         struct stat st {};
-        if (!s.historyJson.empty() && stat(raw(history).c_str(), &st) == 0) s.historyMtime = st.st_mtime;
+        const std::string at = places.paths.plainPaths ? history : raw(history);
+        if (!s.historyJson.empty() && stat(at.c_str(), &st) == 0) s.historyMtime = st.st_mtime;
     }
-    return bmap::overAppContextInputs(s);
+    bmap::ContextInputs in = bmap::overAppContextInputs(s);
+    in.portsSystem = places.paths.portsSystem;
+    return in;
 }
 
 void NanoMenu::bmapOpenOverApp() {
@@ -305,15 +333,15 @@ void NanoMenu::bmapOpenOverApp() {
     NanoBmapUi* ui = mBmap.get();
     bmapLoadAssets(ui);
     const auto profiles = nanohotkeys::loadProfiles();
-    const std::string raCfg = retroarchConfigFile();
-    bmap::ContextInputs in = overAppInputs(mOverlayPausedPkg, raCfg, &NanoMenu::rawStoragePath);
+    const BmapPlaces places = bmapPlaces(&NanoMenu::retroarchConfigFile);
+    bmap::ContextInputs in = overAppInputs(mOverlayPausedPkg, places, &NanoMenu::rawStoragePath);
     in.browserPkgs = prop("persist.gammaos.gamepad.browser_pkgs");
     in.profiles = profileRefs(profiles);
     in.drasticNano = drasticNanoAvailable() && android::base::GetBoolProperty("persist.gammaos.nano.drastic_nano", false);
     const bmap::Context ctx = bmap::resolveContext(in, ui->cat);
     bmap::DeviceId dev;
     if (!bmap::parseDeviceId(prop("sys.gammaos.nano.bmap_dev"), &dev)) dev = bmap::DeviceId();
-    if (!bmapBuild(ui, ctx, dev, profiles, raCfg, mWidth, mHeight, themePalette(mNdsTheme, mMinimaTheme))
+    if (!bmapBuild(ui, ctx, dev, profiles, places, mWidth, mHeight, themePalette(mNdsTheme, mMinimaTheme))
         || !bmapLayout(ui, mWidth, mHeight)) {
         ALOGI("buttonmap: nothing to map over %s", mOverlayPausedPkg.c_str());
         ui->open = false;
@@ -441,14 +469,15 @@ bool NanoMenu::bmapChordKey(int fd, int code, int value) {
     NanoBmapUi* ui = mBmap.get();
     bmapLoadAssets(ui);
     const auto profiles = nanohotkeys::loadProfiles();
-    const std::string raCfg = retroarchConfigFile();
+    const BmapPlaces places = bmapPlaces(&NanoMenu::retroarchConfigFile);
     bmap::ContextInputs in;
     if (overGame) {
         // The Quick Menu up over a game: the game's map, as the chord over the game gives.
-        in = overAppInputs(mOverlayPausedPkg, raCfg, &NanoMenu::rawStoragePath);
+        in = overAppInputs(mOverlayPausedPkg, places, &NanoMenu::rawStoragePath);
     } else {
         in = bmap::menuContextInputs(bmapMenuFocus(),
                                      notAnbernic ? bmap::Trigger::kComboSouth : bmap::Trigger::kFunctionSouth);
+        in.portsSystem = places.paths.portsSystem;
     }
     in.browserPkgs = prop("persist.gammaos.gamepad.browser_pkgs");
     in.profiles = profileRefs(profiles);
@@ -456,7 +485,7 @@ bool NanoMenu::bmapChordKey(int fd, int code, int value) {
     const bmap::Context ctx = bmap::resolveContext(in, ui->cat);
     // The chord is taken whether or not there is a map: the button never also goes back or confirms.
     ui->swallowUp.insert(code);
-    if (!bmapBuild(ui, ctx, dev, profiles, raCfg, mWidth, mHeight, themePalette(mNdsTheme, mMinimaTheme))
+    if (!bmapBuild(ui, ctx, dev, profiles, places, mWidth, mHeight, themePalette(mNdsTheme, mMinimaTheme))
         || !bmapLayout(ui, mWidth, mHeight)) {
         ALOGI("buttonmap: nothing to map here");
         return true;

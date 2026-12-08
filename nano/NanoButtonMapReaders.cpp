@@ -100,8 +100,10 @@ std::string rawPath(const std::string& p) {
     return card ? "/mnt/media_rw/" + p.substr(kStorage.size()) : std::string();
 }
 
-// rawPath under the test root; "" (which no read accepts) for a path rawPath refuses.
+// rawPath under the test root; "" (which no read accepts) for a path rawPath refuses. With plain
+// paths (Linux) the path itself, absolute only.
 std::string fullPath(const ReaderEnv& env, const std::string& p) {
+    if (env.paths.plainPaths) return p.empty() || p[0] != '/' ? std::string() : env.root + p;
     const std::string raw = rawPath(p);
     return raw.empty() ? std::string() : env.root + raw;
 }
@@ -279,6 +281,87 @@ EmuBind* bindFor(std::vector<EmuBind>* binds, const std::string& id, const std::
 
 const char* const kDirs[4] = {"up", "down", "left", "right"};
 
+void addAll(std::vector<Input>* v, const std::vector<Input>& ins) {
+    for (const auto& in : ins) addIn(v, in);
+}
+
+// ---- Linux's input spaces (ReaderPaths: padKeys, padAbs, sdlPads; docs/linux/DECISIONS.md CU-BMAP) ----
+
+// evdev codes (linux/input-event-codes.h), as numbers: drastic-nano and the host tests share this file.
+constexpr int kAbsX = 0x00, kAbsY = 0x01, kAbsZ = 0x02, kAbsRx = 0x03, kAbsRy = 0x04, kAbsRz = 0x05;
+constexpr int kAbsHat0X = 0x10, kAbsHat0Y = 0x11, kAbsHat3Y = 0x17;
+constexpr int kBtnJoystick = 0x120;
+constexpr int kBtnSouth = 0x130, kBtnEast = 0x131, kBtnNorth = 0x133, kBtnWest = 0x134, kBtnTl = 0x136,
+              kBtnTr = 0x137, kBtnTl2 = 0x138, kBtnTr2 = 0x139, kBtnSelect = 0x13a, kBtnStart = 0x13b,
+              kBtnMode = 0x13c, kBtnThumbl = 0x13d, kBtnThumbr = 0x13e;
+constexpr int kBtnDpadUp = 0x220, kBtnDpadDown = 0x221, kBtnDpadLeft = 0x222, kBtnDpadRight = 0x223;
+
+// The key RetroArch's udev driver and SDL's joystick call button n on the pad they read (padd's
+// core/Mappings.h, which writes the same numbers into its RetroArch and SDL mappings): the pad's keys
+// from BTN_JOYSTICK up, then those below it, each in code order. -1 when it has no such button.
+int padButtonCode(const ReaderPaths& p, int n) {
+    if (n < 0) return -1;
+    std::vector<int> keys = p.padKeys;
+    std::sort(keys.begin(), keys.end());
+    int i = 0;
+    for (int pass = 0; pass < 2; pass++)
+        for (int k : keys) {
+            if ((k >= kBtnJoystick) != (pass == 0)) continue;
+            if (i++ == n) return k;
+        }
+    return -1;
+}
+
+// Axis n: the pad's absolute axes in code order with the hats left out. -1 when it has no such axis.
+int padAxisCode(const ReaderPaths& p, int n) {
+    if (n < 0) return -1;
+    std::vector<int> abs = p.padAbs;
+    std::sort(abs.begin(), abs.end());
+    int i = 0;
+    for (int a : abs) {
+        if (a >= kAbsHat0X && a <= kAbsHat3Y) continue;
+        if (i++ == n) return a;
+    }
+    return -1;
+}
+
+// SDL's game controller elements, which the standalones and gptokeyb read on Linux.
+enum class Sdl : uint8_t {
+    A, B, X, Y, Back, Guide, Start, LStick, RStick, LShoulder, RShoulder, DUp, DDown, DLeft, DRight,
+    LTrigger, RTrigger,
+};
+
+// What Thimsy Gamepad sends for an element, by padd's SDL mapping (core/Mappings.cpp: a is
+// BTN_SOUTH, b BTN_EAST, x BTN_WEST, y BTN_NORTH; the d-pad is the hat; a trigger is ABS_Z / ABS_RZ
+// where the pad has the axis, else BTN_TL2 / BTN_TR2). Alternatives first-best: a hotkey takes the first.
+std::vector<Input> sdlInputs(Sdl e) {
+    switch (e) {
+        case Sdl::A: return {Input::evKey(kBtnSouth)};
+        case Sdl::B: return {Input::evKey(kBtnEast)};
+        case Sdl::X: return {Input::evKey(kBtnWest)};
+        case Sdl::Y: return {Input::evKey(kBtnNorth)};
+        case Sdl::Back: return {Input::evKey(kBtnSelect)};
+        case Sdl::Guide: return {Input::evKey(kBtnMode)};
+        case Sdl::Start: return {Input::evKey(kBtnStart)};
+        case Sdl::LStick: return {Input::evKey(kBtnThumbl)};
+        case Sdl::RStick: return {Input::evKey(kBtnThumbr)};
+        case Sdl::LShoulder: return {Input::evKey(kBtnTl)};
+        case Sdl::RShoulder: return {Input::evKey(kBtnTr)};
+        case Sdl::DUp: return {Input::evAbs(kAbsHat0Y, -1), Input::evKey(kBtnDpadUp)};
+        case Sdl::DDown: return {Input::evAbs(kAbsHat0Y, 1), Input::evKey(kBtnDpadDown)};
+        case Sdl::DLeft: return {Input::evAbs(kAbsHat0X, -1), Input::evKey(kBtnDpadLeft)};
+        case Sdl::DRight: return {Input::evAbs(kAbsHat0X, 1), Input::evKey(kBtnDpadRight)};
+        case Sdl::LTrigger: return {Input::evAbs(kAbsZ, 1), Input::evKey(kBtnTl2)};
+        case Sdl::RTrigger: return {Input::evAbs(kAbsRz, 1), Input::evKey(kBtnTr2)};
+    }
+    return {};
+}
+
+// SDL's stick axes (leftx, lefty, rightx, righty) as Thimsy Gamepad sends them.
+Input sdlStick(bool right, bool vertical, int dir) {
+    return Input::evAbs(right ? (vertical ? kAbsRy : kAbsRx) : (vertical ? kAbsY : kAbsX), dir);
+}
+
 }  // namespace
 
 // ---- shared pieces ----
@@ -324,6 +407,8 @@ bool cardEmulatorFolder(const std::string& p) {
 }  // namespace
 
 std::string throughMoveLinks(const ReaderEnv& env, const std::string& devicePath) {
+    // No Move Emulator Files on plain paths: the path is read as it is (readAppFile follows no link).
+    if (env.paths.plainPaths) return devicePath;
     std::string p = devicePath;
     for (int hops = 0; hops < 4; hops++) {
         const std::string raw = rawPath(p);
@@ -501,6 +586,50 @@ Input raAxis(const std::string& v) {
     return Input::axis(kAxes[n], v[0] == '+' ? 1 : -1);
 }
 
+// A bind under the joypad driver in force: "android" binds Android key codes and axes (raButton,
+// raAxis); udev (and sdl2) bind button and axis numbers of the pad they read, which only its key and
+// axis list turns into codes (padButtonCode, padAxisCode), and hat 0's directions.
+std::vector<Input> raButtonIn(const ReaderPaths& p, const std::string& driver, const std::string& v) {
+    if (driver == "android") {
+        const Input in = raButton(v);
+        return in.none() ? std::vector<Input>() : std::vector<Input>{in};
+    }
+    if (v.empty() || v == "nul") return {};
+    if (v.size() > 2 && v[0] == 'h' && isdigit((unsigned char)v[1])) {
+        size_t i = 1;
+        while (i < v.size() && isdigit((unsigned char)v[i])) i++;
+        if (v.substr(1, i - 1) != "0") return {};
+        const std::string d = v.substr(i);
+        if (d == "up") return sdlInputs(Sdl::DUp);
+        if (d == "down") return sdlInputs(Sdl::DDown);
+        if (d == "left") return sdlInputs(Sdl::DLeft);
+        if (d == "right") return sdlInputs(Sdl::DRight);
+        return {};
+    }
+    int n;
+    if (!parseInt(v, &n)) return {};
+    const int code = padButtonCode(p, n);
+    return code < 0 ? std::vector<Input>() : std::vector<Input>{Input::evKey(code)};
+}
+
+std::vector<Input> raAxisIn(const ReaderPaths& p, const std::string& driver, const std::string& v) {
+    if (driver == "android") {
+        const Input in = raAxis(v);
+        return in.none() ? std::vector<Input>() : std::vector<Input>{in};
+    }
+    if (v.size() < 2 || (v[0] != '+' && v[0] != '-')) return {};
+    int n;
+    if (!parseInt(v.substr(1), &n)) return {};
+    const int code = padAxisCode(p, n);
+    return code < 0 ? std::vector<Input>() : std::vector<Input>{Input::evAbs(code, v[0] == '+' ? 1 : -1)};
+}
+
+// A folder or file as RetroArch's settings name it ("~/.config/retroarch/config" on Linux), where
+// the reads find it (ReaderPaths::raRaw); as it is when unset.
+std::string raRawOf(const ReaderEnv& env, const std::string& p) {
+    return env.paths.raRaw && !p.empty() ? env.paths.raRaw(p) : p;
+}
+
 using Cfg = std::map<std::string, std::string>;
 
 std::string get(const Cfg& c, const std::string& k, const std::string& def = std::string()) {
@@ -516,11 +645,14 @@ bool overlay(const ReaderEnv& env, const std::string& path, Cfg* into) {
 }
 
 // The autoconfig profile RetroArch picks for the pad (task_autodetect.c): +30 for VID and PID,
-// +20 for the exact device name; the android/ folder first, the highest score wins.
-Cfg raAutoconfig(const ReaderEnv& env, const std::string& dir, std::string* picked) {
+// +20 for the exact device name; the driver's folder (android/, udev/) first, the highest score wins.
+// dev: the pad RetroArch reads as player 1.
+Cfg raAutoconfig(const ReaderEnv& env, const std::string& dir, const std::string& driver, const DeviceId& dev,
+                 std::string* picked) {
     Cfg best;
     int bestScore = 0;
-    for (const std::string& sub : {std::string("/android"), std::string()}) {
+    const std::string driverSub = safeName(driver) ? "/" + driver : std::string("/android");
+    for (const std::string& sub : {driverSub, std::string()}) {
         const std::string full = fullPath(env, dir + sub);
         int pfd;
         if (nanobios::appOwnerUid(full, env.root) == -2 ||
@@ -548,8 +680,8 @@ Cfg raAutoconfig(const ReaderEnv& env, const std::string& dir, std::string* pick
             int score = 0, vid = -1, pid = -1;
             parseInt(get(c, "input_vendor_id"), &vid);
             parseInt(get(c, "input_product_id"), &pid);
-            if (vid > 0 && vid == env.dev.vendor && pid == env.dev.product) score += 30;
-            if (!env.dev.name.empty() && get(c, "input_device") == env.dev.name) score += 20;
+            if (vid > 0 && vid == dev.vendor && pid == dev.product) score += 30;
+            if (!dev.name.empty() && get(c, "input_device") == dev.name) score += 20;
             if (score > bestScore) {
                 bestScore = score;
                 best = std::move(c);
@@ -564,6 +696,35 @@ Cfg raAutoconfig(const ReaderEnv& env, const std::string& dir, std::string* pick
 constexpr const char* kRaCores = "/data/user/0/com.retroarch.aarch64/cores";
 // RetroArch's default save folder (savefile_directory "default" on the Cube) [I].
 constexpr const char* kRaSaves = "/storage/emulated/0/RetroArch/saves";
+
+// A commit id: 7 to 64 hex digits.
+bool isCommit(const std::string& s) {
+    return s.size() >= 7 && s.size() <= 64 && std::all_of(s.begin(), s.end(), [](char c) { return isxdigit((unsigned char)c); });
+}
+
+// The core this platform built itself (ReaderPaths::raCoreSuffix) was built from another upstream
+// commit than the arcade table's ("libretro/FBNeo 20b5525..."): the installed core is there and its
+// file in raCoreCommitDir names a different commit. Commits compare by their common prefix (a short
+// id is the long one's start). Unknown either way: false, so no note is ever shown wrongly.
+bool coreCommitDiffers(const ReaderEnv& env, const std::string& core, const std::string& upstream) {
+    const ReaderPaths& p = env.paths;
+    if (p.raCoreDir.empty() || p.raCoreCommitDir.empty()) return false;
+    struct stat st;
+    const std::string so = fullPath(env, p.raCoreDir + "/" + core + p.raCoreSuffix);
+    if (so.empty() || lstat(so.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) return false;
+    const size_t sp = upstream.find(' ');
+    const std::string want = sp == std::string::npos ? std::string() : trim(upstream.substr(sp + 1));
+    std::string text;
+    if (!isCommit(want) || !readAppFile(env, p.raCoreCommitDir + "/" + core, &text, 4096)) return false;
+    const std::string t = trim(text);
+    const std::string have = t.substr(0, t.find_first_of(" \t\r\n"));
+    if (!isCommit(have)) return false;
+    std::string a = want, b = have;
+    for (char& c : a) c = (char)tolower((unsigned char)c);
+    for (char& c : b) c = (char)tolower((unsigned char)c);
+    const size_t n = std::min(a.size(), b.size());
+    return a.compare(0, n, b, 0, n) != 0;
+}
 
 // What the arcade layer found, beyond the map: the badge's source, the class's words, the game's
 // own names for the drawing's anchors, whether the table was made for another build of the core,
@@ -592,8 +753,8 @@ bool cfgOn(const Cfg& cfg, const char* key, bool def) {
 void mameCfgLayer(const ReaderEnv& env, const Context& ctx, const Cfg& cfg, const std::string& lib, const std::string& key,
                   int buttons, arcade::ArcadeLayout* lay, ArcadeFound* out) {
     arcade::SaveDirInputs in;
-    in.savefileDirectory = cfg.count("savefile_directory") ? get(cfg, "savefile_directory") : std::string("default");
-    in.defaultDir = kRaSaves;
+    in.savefileDirectory = cfg.count("savefile_directory") ? raRawOf(env, get(cfg, "savefile_directory")) : std::string("default");
+    in.defaultDir = env.paths.raSavesDir.empty() ? std::string(kRaSaves) : env.paths.raSavesDir;
     in.sortByCore = cfgOn(cfg, "sort_savefiles_enable", true);
     in.sortByContent = cfgOn(cfg, "sort_savefiles_by_content_enable", false);
     in.inContentDir = cfgOn(cfg, "savefiles_in_content_dir", false);
@@ -676,9 +837,13 @@ void arcadeLayer(const ReaderEnv& env, const Context& ctx, const Catalog& cat, c
     if (game.cls != "mahjong" && game.cls != "keypad" && game.cls != "gambling") out->words = arcade::classWords(game.cls);
     // The installed core's size against the table's (stat only; nothing when Nano can't see it).
     // Through Thimsy's names wrapper to the core it loads (cores/thimsy-real/), when it is installed.
-    if (safeName(ctx.core))
+    // A platform with its own core builds (Linux: raCoreSuffix) compares the commit they were built
+    // from instead, as the table's size is Android's build (coreCommitDiffers).
+    if (safeName(ctx.core) && env.paths.raCoreSuffix.empty())
         out->otherCore = arcade::madeForAnotherCore(arcade::installedArcadeCore(fullPath(env, kRaCores), ctx.core),
                                                     hdr.soSize);
+    else if (safeName(ctx.core))
+        out->otherCore = coreCommitDiffers(env, ctx.core, hdr.upstream);
     const std::string cls = arcade::drawingFor(game);
     if (cls.empty()) {
         out->tableOnly = true;
@@ -807,11 +972,12 @@ ReadResult readRetroArch(const ReaderEnv& env, const Context& ctx, const Catalog
     const std::string lib = cm ? cm->library : ctx.core;
     res.emulatorName = "RetroArch" + (lib.empty() ? std::string() : " " + lib);
 
+    const ReaderPaths& paths = env.paths;
     Cfg cfg;
     const bool haveCfg = overlay(env, env.raConfig.empty() ? std::string(kRaCfg) : env.raConfig, &cfg);
     res.source = haveCfg ? Source::kConfig : Source::kDefaults;
-    std::string cfgDir = get(cfg, "rgui_config_directory");
-    if (cfgDir.empty() || cfgDir == "default") cfgDir = kRaCfgDir;
+    std::string cfgDir = raRawOf(env, get(cfg, "rgui_config_directory"));
+    if (cfgDir.empty() || cfgDir == "default") cfgDir = paths.raConfigDir.empty() ? std::string(kRaCfgDir) : paths.raConfigDir;
     const std::string romBase = ctx.romPath.empty() ? std::string() : stemOf(ctx.romPath);
     const std::string contentDir = ctx.romPath.empty() ? std::string() : baseOf(dirOf(ctx.romPath));
 
@@ -831,10 +997,17 @@ ReadResult readRetroArch(const ReaderEnv& env, const Context& ctx, const Catalog
         if (safeName(romBase)) layer(romBase + ".cfg", "Game override: " + romBase + ".cfg");
     }
 
-    std::string acDir = get(cfg, "joypad_autoconfig_dir");
+    // The joypad driver whose numbers the binds are in: Android's key codes, or udev's button numbers.
+    std::string driver = get(cfg, "input_joypad_driver");
+    if (driver.empty()) driver = paths.raJoypadDriver.empty() ? std::string("android") : paths.raJoypadDriver;
+    // The platform's folder wins over retroarch.cfg's: its launches pass it in an append config.
+    std::string acDir = paths.raAutoconfigDir;
+    if (acDir.empty()) acDir = raRawOf(env, get(cfg, "joypad_autoconfig_dir"));
     if (acDir.empty() || acDir == "default") acDir = kRaAutoconfig;
     std::string acName;
-    const Cfg ac = raAutoconfig(env, acDir, &acName);
+    // The pad RetroArch reads: on Android the one in hand; on Linux Thimsy Gamepad (padDev).
+    const bool padDevKnown = paths.padDev.vendor || paths.padDev.product || !paths.padDev.name.empty();
+    const Cfg ac = raAutoconfig(env, acDir, driver, padDevKnown ? paths.padDev : env.dev, &acName);
 
     // Each RetroPad id: the player's bind unless it is nul or absent, then the pad's profile.
     std::vector<Input> phys[24];
@@ -844,8 +1017,8 @@ ReadResult readRetroArch(const ReaderEnv& env, const Context& ctx, const Catalog
         if (b.empty() || b == "nul") b = get(ac, "input_" + slot + "_btn");
         std::string a = get(cfg, "input_player1_" + slot + "_axis");
         if (a.empty() || a == "nul") a = get(ac, "input_" + slot + "_axis");
-        addIn(&phys[s], raButton(b));
-        addIn(&phys[s], raAxis(a));
+        addAll(&phys[s], raButtonIn(paths, driver, b));
+        addAll(&phys[s], raAxisIn(paths, driver, a));
     }
 
     // Remaps: the first of game, content folder, core; they don't stack.
@@ -856,7 +1029,7 @@ ReadResult readRetroArch(const ReaderEnv& env, const Context& ctx, const Catalog
     parseInt(get(cfg, "input_libretro_device_p1", "1"), &device);
     int dpadMode = 0;
     parseInt(get(cfg, "input_player1_analog_dpad_mode", "0"), &dpadMode);
-    std::string remapDir = get(cfg, "input_remapping_directory");
+    std::string remapDir = raRawOf(env, get(cfg, "input_remapping_directory"));
     if (remapDir.empty() || remapDir == "default") remapDir = cfgDir + "/remaps";
     std::string remapPath, remapText;   // the effective remap file, "" none
     if (get(cfg, "auto_remaps_enable", "true") == "true" && safeName(lib)) {
@@ -1036,7 +1209,11 @@ ReadResult readRetroArch(const ReaderEnv& env, const Context& ctx, const Catalog
     }
 
     // RetroArch's own hotkeys, with the hotkey-enable button held first.
-    const Input enable = raButton(get(cfg, "input_enable_hotkey_btn"));
+    auto firstIn = [&](const std::string& v) {
+        const std::vector<Input> ins = raButtonIn(paths, driver, v);
+        return ins.empty() ? Input() : ins[0];
+    };
+    const Input enable = firstIn(get(cfg, "input_enable_hotkey_btn"));
     static const std::pair<const char*, const char*> kHot[] = {
         {"input_save_state_btn", "Save state"}, {"input_load_state_btn", "Load state"},
         {"input_toggle_fast_forward_btn", "Fast forward"}, {"input_hold_fast_forward_btn", "Fast forward (hold)"},
@@ -1045,7 +1222,7 @@ ReadResult readRetroArch(const ReaderEnv& env, const Context& ctx, const Catalog
         {"input_reset_btn", "Reset"}, {"input_state_slot_increase_btn", "Next state slot"},
         {"input_state_slot_decrease_btn", "Previous state slot"}};
     for (const auto& h : kHot) {
-        const Input in = raButton(get(cfg, h.first));
+        const Input in = firstIn(get(cfg, h.first));
         if (in.none()) continue;
         EmuHotkey hk;
         hk.action = h.second;
@@ -1118,13 +1295,78 @@ const std::pair<const char*, const char*> kPspHotkeys[] = {
     {"Save State", "Save state"}, {"Load State", "Load state"}, {"Rewind", "Rewind"}, {"Next Slot", "Next state slot"},
     {"Previous Slot", "Previous state slot"}, {"Reset", "Reset"}, {"Exit App", "Quit PPSSPP"}};
 
+// PPSSPP's SDL build (Linux) stores the game controller's buttons as NKCODE_BUTTON_n and its axes as
+// Android's axis ids (SDL/SDLJoystick.cpp getKeycodeForButton and the axis switch, as remembered for
+// the version linux/package/ppsspp builds: a Phase 0 check, TODO.md "BMAP"): a = BUTTON_2, b =
+// BUTTON_3, x = BUTTON_4, y = BUTTON_1, the shoulders BUTTON_5 and 6, back BUTTON_9, start BUTTON_10,
+// guide BACK, the stick clicks THUMBL and THUMBR; rightx is AXIS_Z, righty AXIS_RZ. Each becomes what
+// Thimsy Gamepad sends for that element (sdlInputs); a code no element gives is nothing.
+std::vector<Input> ppssppSdlIn(const Input& in) {
+    if (in.kind == Input::kKey) {
+        switch (in.code) {
+            case 188: return sdlInputs(Sdl::Y);
+            case 189: return sdlInputs(Sdl::A);
+            case 190: return sdlInputs(Sdl::B);
+            case 191: return sdlInputs(Sdl::X);
+            case 192: return sdlInputs(Sdl::LShoulder);
+            case 193: return sdlInputs(Sdl::RShoulder);
+            case 196: return sdlInputs(Sdl::Back);
+            case 197: return sdlInputs(Sdl::Start);
+            case akey::kBack: return sdlInputs(Sdl::Guide);
+            case akey::kThumbL: return sdlInputs(Sdl::LStick);
+            case akey::kThumbR: return sdlInputs(Sdl::RStick);
+            case akey::kDpadUp: return sdlInputs(Sdl::DUp);
+            case akey::kDpadDown: return sdlInputs(Sdl::DDown);
+            case akey::kDpadLeft: return sdlInputs(Sdl::DLeft);
+            case akey::kDpadRight: return sdlInputs(Sdl::DRight);
+        }
+        return {};
+    }
+    if (in.kind != Input::kAxis) return {};
+    switch (in.code) {
+        case aaxis::kX: return {sdlStick(false, false, in.dir)};
+        case aaxis::kY: return {sdlStick(false, true, in.dir)};
+        case aaxis::kZ: return {sdlStick(true, false, in.dir)};
+        case aaxis::kRZ: return {sdlStick(true, true, in.dir)};
+        case aaxis::kLTrigger: if (in.dir > 0) return sdlInputs(Sdl::LTrigger); break;
+        case aaxis::kRTrigger: if (in.dir > 0) return sdlInputs(Sdl::RTrigger); break;
+    }
+    return {};
+}
+
+// ppssppBinds, in the space the pad model reads: as they are on Android, through ppssppSdlIn with
+// SDL's pads (Linux). A chord takes each part's first input; a chord with a part no element gives
+// is dropped.
+void ppssppBindsIn(const ReaderPaths& p, const std::string& value, std::vector<Input>* any,
+                   std::vector<std::vector<Input>>* chords) {
+    if (!p.sdlPads) {
+        ppssppBinds(value, any, chords);
+        return;
+    }
+    std::vector<Input> a;
+    std::vector<std::vector<Input>> c;
+    ppssppBinds(value, &a, chords ? &c : nullptr);
+    for (const auto& in : a) addAll(any, ppssppSdlIn(in));
+    for (const auto& chord : c) {
+        std::vector<Input> out;
+        for (const auto& in : chord) {
+            const std::vector<Input> ins = ppssppSdlIn(in);
+            if (ins.empty()) { out.clear(); break; }
+            out.push_back(ins[0]);
+        }
+        if (!out.empty()) chords->push_back(out);
+    }
+}
+
 }  // namespace
 
 ReadResult readPpsspp(const ReaderEnv& env, const Context& ctx) {
     ReadResult res;
     res.emulatorName = "PPSSPP";
     res.console = "psp";
-    std::string mem = ppssppMemstickAt(env.root);
+    // The platform's memory stick (Linux: PPSSPP's SDL build under the game's HOME), else Android's.
+    std::string mem = env.paths.ppssppMemstick;
+    if (mem.empty()) mem = ppssppMemstickAt(env.root);
     if (mem.empty()) mem = "/storage/emulated/0/Android/data/org.ppsspp.ppsspp/files";
     const std::string sys = mem + "/PSP/SYSTEM/";
     // A game's own settings file replaces controls.ini, its [ControlMapping] or, without one, the
@@ -1144,6 +1386,28 @@ ReadResult readPpsspp(const ReaderEnv& env, const Context& ctx) {
     if (sec == ini.end()) {
         res.source = Source::kDefaults;
         auto key = [&](const char* id, std::vector<Input> in) { bindFor(&res.binds, id)->in = std::move(in); };
+        if (env.paths.sdlPads) {
+            // PPSSPP's non-Android pad defaults (KeyMap.cpp defaultPadMap, as remembered: the same
+            // Phase 0 check as ppssppSdlIn): the buttons by position, the left stick, Guide the menu.
+            key("btn-cross", sdlInputs(Sdl::A));
+            key("btn-circle", sdlInputs(Sdl::B));
+            key("btn-square", sdlInputs(Sdl::X));
+            key("btn-triangle", sdlInputs(Sdl::Y));
+            key("dpad-up", sdlInputs(Sdl::DUp));
+            key("dpad-down", sdlInputs(Sdl::DDown));
+            key("dpad-left", sdlInputs(Sdl::DLeft));
+            key("dpad-right", sdlInputs(Sdl::DRight));
+            key("btn-start", sdlInputs(Sdl::Start));
+            key("btn-select", sdlInputs(Sdl::Back));
+            key("btn-l", sdlInputs(Sdl::LShoulder));
+            key("btn-r", sdlInputs(Sdl::RShoulder));
+            key("stick-l:up", {sdlStick(false, true, -1)});
+            key("stick-l:down", {sdlStick(false, true, 1)});
+            key("stick-l:left", {sdlStick(false, false, -1)});
+            key("stick-l:right", {sdlStick(false, false, 1)});
+            res.hotkeys.push_back({"Pause menu", sdlInputs(Sdl::Guide)});
+            return res;
+        }
         key("btn-cross", {Input::key(akey::kButtonA)});
         key("btn-circle", {Input::key(akey::kButtonB)});
         key("btn-square", {Input::key(akey::kButtonX)});
@@ -1170,7 +1434,7 @@ ReadResult readPpsspp(const ReaderEnv& env, const Context& ctx) {
         auto it = sec->second.find(b.first);
         if (it == sec->second.end()) continue;   // a key the section lacks is unbound
         std::vector<std::vector<Input>> chords;
-        ppssppBinds(it->second, &e->in, &chords);
+        ppssppBindsIn(env.paths, it->second, &e->in, &chords);
         for (const auto& c : chords) e->chords.push_back(c);
     }
     for (const auto& h : kPspHotkeys) {
@@ -1178,7 +1442,8 @@ ReadResult readPpsspp(const ReaderEnv& env, const Context& ctx) {
         if (it == sec->second.end()) continue;
         std::vector<Input> any;
         std::vector<std::vector<Input>> chords;
-        ppssppBinds(it->second, &any, &chords);
+        ppssppBindsIn(env.paths, it->second, &any, &chords);
+        // With SDL's pads one element may give two alternatives (the hat and the d-pad keys): one row each.
         for (const auto& in : any) res.hotkeys.push_back({h.second, {in}});
         for (const auto& c : chords) res.hotkeys.push_back({h.second, c});
     }
@@ -1936,6 +2201,277 @@ ReadResult readDrastic(const ReaderEnv& env, const Context&) {
 }
 
 // ============================================================================================
+// DraStic's Linux build (drastic.cfg; OA-67)
+// ============================================================================================
+
+namespace {
+
+// DraStic's Linux build keeps its controls in drastic.cfg as "controls_a[CONTROL_INDEX_UP] = 273"
+// (the first set: keyboard keys, SDL 1.2's key symbols) and "controls_b[CONTROL_INDEX_A] = 1024"
+// (the second set: a joystick's). The encoding is read from configs players have published, not
+// from a source (DraStic is closed): the Phase 0 check in TODO.md ("BMAP") confirms these constants
+// against the build linux/package/drastic ships.
+constexpr int kDrasticUnbound = 65535;
+constexpr int kDrasticJoyButtonBase = 1024;   // 1024 + n: joystick button n, SDL's numbering
+constexpr int kDrasticJoyAxisBase = 1152;     // 1152 + 2a: axis a's positive half; + 1: its negative
+constexpr int kDrasticJoyEnd = 1152 + 2 * 32;
+
+struct DrasticSlot {
+    const char* index;   // after CONTROL_INDEX_
+    const char* anchor;  // a DS control, or
+    const char* hotkey;  // DraStic's own action
+};
+const DrasticSlot kDrasticSlots[] = {
+    {"UP", "dpad-up", nullptr}, {"DOWN", "dpad-down", nullptr}, {"LEFT", "dpad-left", nullptr},
+    {"RIGHT", "dpad-right", nullptr}, {"A", "btn-a", nullptr}, {"B", "btn-b", nullptr}, {"X", "btn-x", nullptr},
+    {"Y", "btn-y", nullptr}, {"L", "btn-l", nullptr}, {"R", "btn-r", nullptr}, {"START", "btn-start", nullptr},
+    {"SELECT", "btn-select", nullptr}, {"HINGE", nullptr, "Close lid"}, {"TOUCH_CURSOR_PRESS", nullptr, "Touch cursor"},
+    {"MENU", nullptr, "DraStic menu"}, {"SAVE_STATE", nullptr, "Save state"}, {"LOAD_STATE", nullptr, "Load state"},
+    {"FAST_FORWARD", nullptr, "Fast forward"}, {"SWAP_SCREENS", nullptr, "Swap screens"}, {"QUIT", nullptr, "Quit game"}};
+
+// SDL 1.2's name for a key symbol, as a keyboard row says it ("Keyboard Up").
+std::string drasticKeyName(int k) {
+    if (k >= 'a' && k <= 'z') return std::string(1, (char)toupper(k));
+    if (k >= '0' && k <= '9') return std::string(1, (char)k);
+    if (k >= 282 && k <= 293) return "F" + std::to_string(k - 281);
+    switch (k) {
+        case 8: return "Backspace";
+        case 9: return "Tab";
+        case 13: return "Enter";
+        case 27: return "Esc";
+        case 32: return "Space";
+        case 273: return "Up";
+        case 274: return "Down";
+        case 275: return "Right";
+        case 276: return "Left";
+        case 303: case 304: return "Shift";
+        case 305: case 306: return "Ctrl";
+        case 307: case 308: return "Alt";
+    }
+    return std::to_string(k);
+}
+
+// One drastic.cfg value as the inputs that press it: a key off the pad, a button or an axis half of
+// the pad DraStic reads (padButtonCode, padAxisCode: SDL numbers its joystick as the udev driver does).
+std::vector<Input> drasticIn(const ReaderPaths& p, int v) {
+    if (v < 0 || v == kDrasticUnbound) return {};
+    if (v < kDrasticJoyButtonBase) return {Input::other("Keyboard " + drasticKeyName(v))};
+    if (v < kDrasticJoyAxisBase) {
+        const int code = padButtonCode(p, v - kDrasticJoyButtonBase);
+        if (code < 0) return {};
+        return {Input::evKey(code)};
+    }
+    if (v < kDrasticJoyEnd) {
+        const int n = v - kDrasticJoyAxisBase;
+        const int code = padAxisCode(p, n / 2);
+        if (code < 0) return {};
+        return {Input::evAbs(code, n % 2 ? -1 : 1)};
+    }
+    return {};
+}
+
+}  // namespace
+
+ReadResult readDrasticCfg(const ReaderEnv& env, const Context&) {
+    ReadResult res;
+    res.emulatorName = "DraStic";
+    res.console = "nds";
+    std::string text;
+    const bool have = !env.paths.drasticCfg.empty() && readAppFile(env, env.paths.drasticCfg, &text, 1u << 20);
+    res.source = have ? Source::kConfig : Source::kDefaults;
+    for (const auto& s : kDrasticSlots)
+        if (s.anchor) bindFor(&res.binds, s.anchor);
+    if (!have) return res;   // DraStic writes the file when its controls are first saved
+    size_t n = 0;
+    for (const std::string& raw : split(text, '\n', kMaxLines)) {
+        if (++n > kMaxLines) break;
+        const std::string line = trim(raw);
+        const bool keyboard = line.compare(0, 11, "controls_a[") == 0;
+        if (!keyboard && line.compare(0, 11, "controls_b[") != 0) continue;
+        const size_t close = line.find(']', 11);
+        const size_t eq = close == std::string::npos ? std::string::npos : line.find('=', close);
+        if (eq == std::string::npos) continue;
+        std::string index = trim(line.substr(11, close - 11));
+        if (index.compare(0, 14, "CONTROL_INDEX_") == 0) index = index.substr(14);
+        int v;
+        if (!parseInt(line.substr(eq + 1), &v)) continue;
+        for (const auto& s : kDrasticSlots) {
+            if (index != s.index) continue;
+            const std::vector<Input> ins = drasticIn(env.paths, v);
+            if (s.anchor) {
+                addAll(&bindFor(&res.binds, s.anchor)->in, ins);
+            } else {
+                for (const auto& in : ins) res.hotkeys.push_back({s.hotkey, {in}});
+            }
+        }
+    }
+    return res;
+}
+
+// ============================================================================================
+// PortMaster ports (Linux): the port's .gptk, gptokeyb's pad-to-keyboard map
+// ============================================================================================
+
+namespace {
+
+// gptokeyb's pad names (PortsMaster/gptokeyb README) and the SDL game controller element each is;
+// the sticks' halves by axis.
+struct GptkPad {
+    const char* name;
+    bool stick;
+    Sdl el;
+    bool right, vertical;
+    int dir;
+};
+const GptkPad kGptkPads[] = {
+    {"a", false, Sdl::A, false, false, 0}, {"b", false, Sdl::B, false, false, 0}, {"x", false, Sdl::X, false, false, 0},
+    {"y", false, Sdl::Y, false, false, 0}, {"l1", false, Sdl::LShoulder, false, false, 0},
+    {"r1", false, Sdl::RShoulder, false, false, 0}, {"l2", false, Sdl::LTrigger, false, false, 0},
+    {"r2", false, Sdl::RTrigger, false, false, 0}, {"l3", false, Sdl::LStick, false, false, 0},
+    {"r3", false, Sdl::RStick, false, false, 0}, {"start", false, Sdl::Start, false, false, 0},
+    {"back", false, Sdl::Back, false, false, 0}, {"guide", false, Sdl::Guide, false, false, 0},
+    {"up", false, Sdl::DUp, false, false, 0}, {"down", false, Sdl::DDown, false, false, 0},
+    {"left", false, Sdl::DLeft, false, false, 0}, {"right", false, Sdl::DRight, false, false, 0},
+    {"left_analog_up", true, Sdl::A, false, true, -1}, {"left_analog_down", true, Sdl::A, false, true, 1},
+    {"left_analog_left", true, Sdl::A, false, false, -1}, {"left_analog_right", true, Sdl::A, false, false, 1},
+    {"right_analog_up", true, Sdl::A, true, true, -1}, {"right_analog_down", true, Sdl::A, true, true, 1},
+    {"right_analog_left", true, Sdl::A, true, false, -1}, {"right_analog_right", true, Sdl::A, true, false, 1}};
+
+// What a .gptk value does in the port, as a row's name: a key ("Keyboard Esc"), a mouse button or
+// the pointer; "" for no action (`"`) or a value that is not one.
+std::string gptkAction(const std::string& v) {
+    if (v.empty() || v == "\"" || v == "\"\"") return std::string();
+    if (v == "mouse_left") return "Left click";
+    if (v == "mouse_right") return "Right click";
+    if (v == "mouse_slow") return "Slow mouse";
+    if (v.compare(0, 15, "mouse_movement_") == 0) return "Move the pointer";
+    for (char c : v)
+        if (!(islower((unsigned char)c) || isdigit((unsigned char)c) || c == '_')) return std::string();
+    static const std::pair<const char*, const char*> kNames[] = {
+        {"esc", "Esc"}, {"enter", "Enter"}, {"space", "Space"}, {"tab", "Tab"}, {"backspace", "Backspace"},
+        {"up", "Up"}, {"down", "Down"}, {"left", "Left"}, {"right", "Right"}, {"shift", "Shift"},
+        {"leftshift", "Shift"}, {"rightshift", "Shift"}, {"ctrl", "Ctrl"}, {"leftctrl", "Ctrl"},
+        {"rightctrl", "Ctrl"}, {"alt", "Alt"}, {"leftalt", "Alt"}, {"rightalt", "Alt"}, {"delete", "Delete"},
+        {"home", "Home"}, {"end", "End"}, {"pageup", "Page Up"}, {"pagedown", "Page Down"}};
+    for (const auto& k : kNames)
+        if (v == k.first) return std::string("Keyboard ") + k.second;
+    if (v.size() == 1) return "Keyboard " + std::string(1, (char)toupper((unsigned char)v[0]));
+    std::string name = v;
+    name[0] = (char)toupper((unsigned char)name[0]);
+    return "Keyboard " + name;
+}
+
+// A shell word's value with its quotes taken off.
+std::string unquote(std::string s) {
+    s = trim(s);
+    if (s.size() >= 2 && (s.front() == '"' || s.front() == '\'') && s.back() == s.front()) s = s.substr(1, s.size() - 2);
+    return s;
+}
+
+// The .gptk files in a folder, by name.
+std::vector<std::string> gptkFilesIn(const ReaderEnv& env, const std::string& dir) {
+    std::vector<std::string> names;
+    const std::string full = fullPath(env, dir);
+    int pfd;
+    if (full.empty() || nanobios::openDir(full, &pfd, nullptr, std::string(), nullptr, env.root) != 0) return names;
+    const int dfd = openat(pfd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    close(pfd);
+    DIR* d = dfd < 0 ? nullptr : fdopendir(dfd);
+    if (!d) {
+        if (dfd >= 0) close(dfd);
+        return names;
+    }
+    while (dirent* e = readdir(d)) {
+        const std::string n = e->d_name;
+        if (n.size() > 5 && n.compare(n.size() - 5, 5, ".gptk") == 0 && safeName(n)) names.push_back(n);
+        if (names.size() > 256) break;
+    }
+    closedir(d);
+    std::sort(names.begin(), names.end());
+    return names;
+}
+
+}  // namespace
+
+ReadResult readPortMaster(const ReaderEnv& env, const Context& ctx) {
+    ReadResult res;
+    res.emulatorName = "PortMaster";
+    res.drawing = "-";   // a port has no console: its controls are a table
+    res.source = Source::kUnknown;
+    std::string script;
+    if (ctx.romPath.empty() || !readAppFile(env, ctx.romPath, &script, 256u << 10)) return res;
+    // The port's folder: the last part of GAMEDIR ("/$directory/ports/stardew" -> stardew) beside the
+    // script, as PortMaster lays a port out; without GAMEDIR, the script's own folder.
+    const std::string scriptDir = dirOf(ctx.romPath);
+    std::string gameDir = scriptDir;
+    bool gptokeyb = false;
+    std::string gptkName;
+    size_t n = 0;
+    for (const std::string& raw : split(script, '\n', kMaxLines)) {
+        if (++n > kMaxLines) break;
+        const std::string line = trim(raw);
+        if (line.empty() || line[0] == '#') continue;
+        if (line.find("GPTOKEYB") != std::string::npos || line.find("gptokeyb") != std::string::npos) gptokeyb = true;
+        if (line.compare(0, 8, "GAMEDIR=") == 0) {
+            std::string v = unquote(line.substr(8));
+            while (v.size() > 1 && v.back() == '/') v.pop_back();
+            const std::string last = baseOf(v);
+            if (safeName(last) && last.find('$') == std::string::npos) gameDir = scriptDir + "/" + last;
+        }
+        // The map gptokeyb is given: the first word ending in .gptk ("-c "$GAMEDIR/stardew.gptk"").
+        const size_t at = line.find(".gptk");
+        if (gptkName.empty() && at != std::string::npos) {
+            size_t a = at;
+            while (a > 0 && !isspace((unsigned char)line[a - 1]) && line[a - 1] != '"' && line[a - 1] != '\'' && line[a - 1] != '/')
+                a--;
+            const std::string name = line.substr(a, at + 5 - a);
+            if (safeName(name) && name.find('$') == std::string::npos) gptkName = name;
+        }
+    }
+    if (gptkName.empty() && gptokeyb) {
+        const std::vector<std::string> found = gptkFilesIn(env, gameDir);
+        if (!found.empty()) gptkName = found[0];
+    }
+    // gptokeyb's own quit: the hotkey (Back) with Start closes the port.
+    if (gptokeyb) {
+        std::vector<Input> chord = {sdlInputs(Sdl::Back)[0], sdlInputs(Sdl::Start)[0]};
+        res.hotkeys.push_back({"Quit game", chord});
+    }
+    std::string gptk;
+    bool read = !gptkName.empty() && readAppFile(env, gameDir + "/" + gptkName, &gptk, 64u << 10);
+    // A name the script gives that can't be read (a name with a space, "$GAMEDIR/My Game.gptk", is cut
+    // at the space): the first .gptk in the folder, as when the script names none.
+    if (!read && gptokeyb) {
+        const std::vector<std::string> found = gptkFilesIn(env, gameDir);
+        if (!found.empty() && found[0] != gptkName) {
+            gptkName = found[0];
+            read = readAppFile(env, gameDir + "/" + gptkName, &gptk, 64u << 10);
+        }
+    }
+    if (!read) return res;
+    res.source = Source::kConfig;
+    res.notes.push_back("Mapping: " + gptkName);
+    n = 0;
+    for (const std::string& raw : split(gptk, '\n', kMaxLines)) {
+        if (++n > kMaxLines) break;
+        const std::string line = trim(raw);
+        if (line.empty() || line[0] == '#') continue;
+        const size_t eq = line.find('=');
+        if (eq == std::string::npos) continue;
+        const std::string key = trim(line.substr(0, eq));
+        const std::string action = gptkAction(trim(line.substr(eq + 1)));
+        if (action.empty()) continue;
+        for (const auto& p : kGptkPads) {
+            if (key != p.name) continue;
+            EmuBind* b = bindFor(&res.binds, "", action);
+            if (p.stick) addIn(&b->in, sdlStick(p.right, p.vertical, p.dir));
+            else addAll(&b->in, sdlInputs(p.el));
+        }
+    }
+    return res;
+}
+
+// ============================================================================================
 // M64Plus FZ
 // ============================================================================================
 
@@ -2066,10 +2602,26 @@ ReadResult readScummvm(const ReaderEnv& env, const Context&) {
     res.console = "scummvm";
     res.drawing = "-";   // a pointer-and-click table, not a drawing
     std::string text;
-    const bool have = readAppFile(env, appdef::kScummvmIni, &text, 1u << 20);
+    const bool sdl = env.paths.sdlPads;
+    const bool have = readAppFile(env, env.paths.scummvmIni.empty() ? std::string(appdef::kScummvmIni) : env.paths.scummvmIni,
+                                  &text, 1u << 20);
     const Ini ini = have ? parseIni(text) : Ini();
     auto km = ini.find("keymapper");
     res.source = km != ini.end() ? Source::kConfig : Source::kDefaults;
+    // The SDL backend (Linux) names the same JOY_* hardware inputs after SDL's game controller
+    // (backends/keymapper/hardware-input.cpp's joystick table): each is what Thimsy Gamepad sends.
+    auto hwSdl = [](const std::string& id) -> std::vector<Input> {
+        static const std::pair<const char*, Sdl> kHw[] = {
+            {"JOY_A", Sdl::A}, {"JOY_B", Sdl::B}, {"JOY_X", Sdl::X}, {"JOY_Y", Sdl::Y},
+            {"JOY_LEFT_SHOULDER", Sdl::LShoulder}, {"JOY_RIGHT_SHOULDER", Sdl::RShoulder},
+            {"JOY_LEFT_STICK", Sdl::LStick}, {"JOY_RIGHT_STICK", Sdl::RStick}, {"JOY_START", Sdl::Start},
+            {"JOY_BACK", Sdl::Back}, {"JOY_GUIDE", Sdl::Guide}, {"JOY_UP", Sdl::DUp}, {"JOY_DOWN", Sdl::DDown},
+            {"JOY_LEFT", Sdl::DLeft}, {"JOY_RIGHT", Sdl::DRight}, {"JOY_LEFT_TRIGGER", Sdl::LTrigger},
+            {"JOY_RIGHT_TRIGGER", Sdl::RTrigger}};
+        for (const auto& h : kHw) if (id == h.first) return sdlInputs(h.second);
+        if (id.empty()) return {};
+        return {Input::other("Keyboard " + id)};
+    };
     auto hw = [](const std::string& id) -> Input {
         static const std::pair<const char*, Input> kHw[] = {
             {"JOY_A", Input::key(96)}, {"JOY_B", Input::key(97)}, {"JOY_X", Input::key(99)}, {"JOY_Y", Input::key(100)},
@@ -2094,17 +2646,27 @@ ReadResult readScummvm(const ReaderEnv& env, const Context&) {
         {"keymap_global_VIRT", "Virtual keyboard", "JOY_BACK"},
         {"keymap_android-default_MOUSE_SLOW", "Slow mouse", "JOY_RIGHT_SHOULDER"}};
     for (const auto& a : kActions) {
+        // The Android backend's own keymap is not the SDL backend's.
+        if (sdl && strncmp(a.key, "keymap_android-", 15) == 0) continue;
         EmuBind* b = bindFor(&res.binds, "", a.name);
         std::string v = a.def;
         if (km != ini.end()) {
             auto it = km->second.find(a.key);
             if (it != km->second.end()) v = it->second;   // empty = unbound
         }
-        for (const auto& id : split(v, ' ')) addIn(&b->in, hw(trim(id)));
+        for (const auto& id : split(v, ' ')) {
+            if (sdl) addAll(&b->in, hwSdl(trim(id)));
+            else addIn(&b->in, hw(trim(id)));
+        }
     }
     EmuBind* mouse = bindFor(&res.binds, "", "Move the pointer");
-    for (Input in : {Input::axis(aaxis::kX, -1), Input::axis(aaxis::kX, 1), Input::axis(aaxis::kY, -1), Input::axis(aaxis::kY, 1)})
-        addIn(&mouse->in, in);
+    if (sdl) {
+        for (Input in : {sdlStick(false, false, -1), sdlStick(false, false, 1), sdlStick(false, true, -1), sdlStick(false, true, 1)})
+            addIn(&mouse->in, in);
+    } else {
+        for (Input in : {Input::axis(aaxis::kX, -1), Input::axis(aaxis::kX, 1), Input::axis(aaxis::kY, -1), Input::axis(aaxis::kY, 1)})
+            addIn(&mouse->in, in);
+    }
     res.notes.push_back("This game may add its own keys");
     return res;
 }
@@ -2250,7 +2812,9 @@ ReadResult readEmulator(const ReaderEnv& env, const Context& ctx, const Catalog&
     if (e == "vita3k") return readVita3k(env, ctx);
     if (e == "watermelonds") return readWatermelonDs(env, ctx);
     if (e == "drastic-nano") return readDrasticNano(env, ctx);
-    if (e == "drastic") return readDrastic(env, ctx);
+    // DraStic: the Android app's preferences, or on Linux its own build's drastic.cfg (CU-BMAP).
+    if (e == "drastic") return env.paths.drasticCfg.empty() ? readDrastic(env, ctx) : readDrasticCfg(env, ctx);
+    if (e == "portmaster") return readPortMaster(env, ctx);
     if (e == "mupen64plus-fz") return readM64PlusFz(env, ctx);
     if (e == "scummvm") return readScummvm(env, ctx);
     if (e == "seedlessds") return readSeedlessDs(env, ctx);

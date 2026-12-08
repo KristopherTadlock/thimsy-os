@@ -735,6 +735,7 @@ std::string defaultSystemFor(const std::string& emulator) {
         {"ppsspp", "psp"}, {"dolphin", "gc"}, {"azahar", "n3ds"}, {"flycast", "dreamcast"}, {"armsx2", "ps2"},
         {"vita3k", "vita"}, {"watermelonds", "nds"}, {"seedlessds", "nds"}, {"drastic", "nds"},
         {"drastic-nano", "nds"}, {"mupen64plus-fz", "n64"}, {"scummvm", "scummvm"}, {"hakux", "xbox"},
+        {"portmaster", "ports"},
     };
     for (const auto& f : kFirst) if (emulator == f.first) return f.second;
     return std::string();
@@ -784,6 +785,17 @@ Context resolveContext(const ContextInputs& in, const Catalog& cat) {
             in.focus != ContextInputs::kFocusRecent)
             return c;
         if (in.systemId == "androidgames" || in.launchPkg == "org.thimsy.androidgames") return c;
+        // A PortMaster port (Linux): each has its own controls file, so the system alone maps nothing.
+        if (!in.portsSystem.empty() && in.systemId == in.portsSystem && in.coreSo.empty() &&
+            emulatorForPackage(in.profiles, in.launchPkg).empty()) {
+            if (in.focus == ContextInputs::kFocusSystem || in.romPath.empty()) return c;
+            c.kind = Context::kGame;
+            c.emulator = "portmaster";
+            c.package = in.launchPkg;
+            c.systemId = in.systemId;
+            c.romPath = in.romPath;
+            return c;
+        }
         if (!in.coreSo.empty()) {
             c.emulator = "retroarch";
             c.package = "com.retroarch.aarch64";
@@ -805,6 +817,16 @@ Context resolveContext(const ContextInputs& in, const Catalog& cat) {
         return c;
     }
 
+    // A PortMaster port Nano launched (Linux): its launch script is the game, whatever runs it.
+    if (!in.portsSystem.empty() && in.launchSystem == in.portsSystem && !in.launchGame.empty() &&
+        emulatorForPackage(in.profiles, in.fgPkg).empty()) {
+        c.kind = Context::kGame;
+        c.emulator = "portmaster";
+        c.package = in.fgPkg;
+        c.systemId = in.launchSystem;
+        c.romPath = in.launchGame;
+        return c;
+    }
     if (in.fgPkg.empty()) return c;
     if (isBrowserPackage(in.browserPkgs, in.fgPkg)) {
         c.kind = Context::kBrowser;
