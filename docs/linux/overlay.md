@@ -821,11 +821,11 @@ Written, uncompiled (OA-36); `DECISIONS.md` CU-PLANE-MENU-1 to 16 record the cho
 | The interposers | `src/shell/interpose.c` | The gate at the top of the swap and the flips; the menu's commits while it is up; ASYNC dropped while it is up; the re-shade under the pause by an atomic solo commit |
 | Tests | `tests/menu_test.c` (`make check`); `tests/fake/` and `tests/shell_test.c` (`make check-shell`) | The core's cases of the O2 row in section 11, and (d)'s put-back that keeps failing; the hook itself against fake libdrm, GBM, EGL and GLES: hidden pass-through byte for byte, the converted flip, the gate and solo commits, the watchdog, the demotion, a name starting with X, path (b)'s caps, (d)'s put-back order, the mode set, Cluster0's AFBC set, and the video reinit with a shader on |
 
-**Not written here:** `nano --overlay`'s side (OVERLAY-NANO), the stage (STAGE-CORE), padd's summon (O3), the docked plane and the `grid` and `target` senders (PLANE-DISPLAY, since written: 11.2), the hook linked into SDL and RetroArch (SDL-PATCH, RA-PATCH), and the host integration test on `vkms`.
+**Not written here:** `nano --overlay`'s side (OVERLAY-NANO), the stage (STAGE-CORE), padd's summon (O3), the docked plane and the `grid` and `target` senders (PLANE-DISPLAY, since written: 11.4), the hook linked into SDL and RetroArch (SDL-PATCH, RA-PATCH), and the host integration test on `vkms`.
 
 **The device gates for the hook** (section 12): **Z0** (the plane dump: the picker's rules against each family's real planes), **Z1** (the two-plane commit and each family's alpha form; H700's straight alpha is a default until then), **Z2** (the legacy flip turned atomic, and the release rule), **Z5** (a game on Cluster0 with the menu on Esmart0), **Z8** (the gate, the solo commits, RK3326's win2, the watchdog, (d)'s put-back) and **Z9** (summon latency, which now includes the first summon's plane probe).
 
-### 11.2 What PLANE-DISPLAY wrote (2026-12-08)
+### 11.4 What PLANE-DISPLAY wrote (2026-12-08)
 
 Written, uncompiled (OA-36); `DECISIONS.md` CU-PLANE-DISPLAY-1 to 7 record the choices. All of it acts at a query or a mode set, never on a frame.
 

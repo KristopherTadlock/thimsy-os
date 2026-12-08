@@ -11,7 +11,7 @@ written 2026-12-08 by the catch-up package PLANE-MENU, `overlay.md` 11.1) puts t
 pause gate while the Quick Menu or the button map is up, and talks to the overlay over
 `/run/thimsy/overlay.sock`. The overlay's side of that socket is OVERLAY-NANO's.
 
-The **display extras** (written 2026-12-08 by the catch-up package PLANE-DISPLAY, `overlay.md` 11.2;
+The **display extras** (written 2026-12-08 by the catch-up package PLANE-DISPLAY, `overlay.md` 11.4;
 `DECISIONS.md` CU-PLANE-DISPLAY) act at a query or a mode set, never on a frame: with
 `THIMSY_OUTPUT` naming a connector (docked) the game sees only that connector; the colour Nano
 writes to `/run/thimsy/colour` goes on the game's CRTC as its CTM and GAMMA_LUT at its first mode
