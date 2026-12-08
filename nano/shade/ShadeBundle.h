@@ -556,7 +556,8 @@ static inline int sb_parse_axis_(const char* v, size_t n, int format, sb_scale_a
         return 1;
     }
     if (!sb_float_(fac, &out->factor) || !(out->factor > 0.0f)) return 0;
-    if (out->type == SB_SCALE_ABSOLUTE && out->factor != (float)(long)out->factor) return 0;
+    /* The range check comes first, so a float out of long's range never reaches the cast. */
+    if (out->type == SB_SCALE_ABSOLUTE && (out->factor > 65536.0f || out->factor != (float)(long)out->factor)) return 0;
     return 1;
 }
 
@@ -890,6 +891,13 @@ static inline int sb_manifest_parse(const char* text, size_t len, sb_manifest* m
         buf[n] = '\0';
         pos = end + 1;
         if (memchr(buf, '\0', n) != NULL) return sb_fail_(err, err_len, line, "NUL in a line", NULL);
+        { /* Any other control byte but a tab is refused, so a stray CR cannot reach a value that the writer then ends a line with. */
+            size_t k;
+            for (k = 0; k < n; k++) {
+                const unsigned char c = (unsigned char)buf[k];
+                if ((c < 0x20 && c != '\t') || c == 0x7f) return sb_fail_(err, err_len, line, "control character in a line", NULL);
+            }
+        }
         cur = buf;
         while (*cur == ' ' || *cur == '\t') cur++;
         if (*cur == '\0' || *cur == '#') continue; /* blank, or a comment */

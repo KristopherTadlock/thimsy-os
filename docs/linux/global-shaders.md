@@ -224,7 +224,7 @@ Ranges, steps and defaults of the sliders are the shared model's (`nano/shade/Gl
 | `custom-vk` (Custom (Vulkan)) | Vulkan `.slangp`: history, feedback, LUTs, float and sRGB targets | `.slangp` compiled to SPIR-V and translated to GLSL ES 3.00 or 3.10. PanVK does not run on Bifrost (`overlay.md` 3.1), so Vulkan is not used on any family, Turnip's Snapdragons included, for one code path |
 | `custom` (the SkSL engine; not in Nano's list, offered by ShaderControl) | `.slangp` translated to SkSL; history and feedback faked | the same path as `custom-vk`: Linux has no Skia, and real history beats a faked one |
 
-**`thimsy-shaderc`** (new, C++17, MIT; links glslang and SPIRV-Cross, as RetroArch's slang support does). *Written 2026-12-08, uncompiled (CU-SHADERC): shared code in `nano/shaderc/`, licensed Apache-2.0 OR MIT, writing bundle format 2 (`slang-global-shaders.md` 4 and 5); the session's runner is SHADER-CUSTOM's:*
+**`thimsy-shaderc`** (new, C++17, Apache-2.0 OR MIT; links glslang and SPIRV-Cross, as RetroArch's slang support does). *Written 2026-12-08, uncompiled (CU-SHADERC): shared code in `nano/shaderc/`, licensed Apache-2.0 OR MIT, writing bundle format 2 (`slang-global-shaders.md` 4 and 5); the session's runner is SHADER-CUSTOM's:*
 
 - **Input:** the preset path in `persist.gammaos.shader.custom.preset`, `.glslp` or `.slangp`, with its `#include`s, `#reference`s, textures and parameter overrides, read in place.
 - **`.glslp`:** RetroArch's GLSL format. Each `.glsl` holds both stages behind `#if defined(VERTEX)` and `#if defined(FRAGMENT)`. shaderc emits each stage with its define and a `#version 100` or `#version 300 es` header, chosen by the version the source asks for, plus precision statements: what RetroArch's own GLES driver does.

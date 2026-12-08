@@ -202604,10 +202604,10 @@ index 00000000000..44f187c8ddc
 +#endif /* THIMSY_PIXEL_GRID_H */
 diff --git a/frameworks/base/cmds/gammaos-nano/shade/ShadeBundle.h b/frameworks/base/cmds/gammaos-nano/shade/ShadeBundle.h
 new file mode 100644
-index 00000000000..f7dda98611d
+index 00000000000..eb5c55dff63
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/shade/ShadeBundle.h
-@@ -0,0 +1,1346 @@
+@@ -0,0 +1,1354 @@
 +/* SPDX-License-Identifier: Apache-2.0 OR MIT
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -203166,7 +203166,8 @@ index 00000000000..f7dda98611d
 +        return 1;
 +    }
 +    if (!sb_float_(fac, &out->factor) || !(out->factor > 0.0f)) return 0;
-+    if (out->type == SB_SCALE_ABSOLUTE && out->factor != (float)(long)out->factor) return 0;
++    /* The range check comes first, so a float out of long's range never reaches the cast. */
++    if (out->type == SB_SCALE_ABSOLUTE && (out->factor > 65536.0f || out->factor != (float)(long)out->factor)) return 0;
 +    return 1;
 +}
 +
@@ -203500,6 +203501,13 @@ index 00000000000..f7dda98611d
 +        buf[n] = '\0';
 +        pos = end + 1;
 +        if (memchr(buf, '\0', n) != NULL) return sb_fail_(err, err_len, line, "NUL in a line", NULL);
++        { /* Any other control byte but a tab is refused, so a stray CR cannot reach a value that the writer then ends a line with. */
++            size_t k;
++            for (k = 0; k < n; k++) {
++                const unsigned char c = (unsigned char)buf[k];
++                if ((c < 0x20 && c != '\t') || c == 0x7f) return sb_fail_(err, err_len, line, "control character in a line", NULL);
++            }
++        }
 +        cur = buf;
 +        while (*cur == ' ' || *cur == '\t') cur++;
 +        if (*cur == '\0' || *cur == '#') continue; /* blank, or a comment */
@@ -206497,7 +206505,7 @@ index 00000000000..80bb573a04c
 +#endif  // THIMSY_SHADERC_PREPROCESS_H
 diff --git a/frameworks/base/cmds/gammaos-nano/shaderc/Preset.cpp b/frameworks/base/cmds/gammaos-nano/shaderc/Preset.cpp
 new file mode 100644
-index 00000000000..54d9d369b15
+index 00000000000..ef42b240f8c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/shaderc/Preset.cpp
 @@ -0,0 +1,367 @@
@@ -206808,10 +206816,10 @@ index 00000000000..54d9d369b15
 +                if (!parseFloat(sy->value, &f) || !(f > 0.0f)) parseFail(where(*sy, p.dir) + ": scale_y" + n + ": expected a positive number");
 +                pass.scaleY = f;
 +            }
-+            if (pass.typeX == SB_SCALE_ABSOLUTE && ((!s && !sx) || pass.scaleX != static_cast<float>(static_cast<long>(pass.scaleX))))
-+                parseFail(relativeTo(p.rootPath, p.dir) + ": pass " + n + ": an absolute scale needs a whole size");
-+            if (pass.typeY == SB_SCALE_ABSOLUTE && ((!s && !sy) || pass.scaleY != static_cast<float>(static_cast<long>(pass.scaleY))))
-+                parseFail(relativeTo(p.rootPath, p.dir) + ": pass " + n + ": an absolute scale needs a whole size");
++            if (pass.typeX == SB_SCALE_ABSOLUTE && ((!s && !sx) || pass.scaleX > 65536.0f || pass.scaleX != static_cast<float>(static_cast<long>(pass.scaleX))))
++                parseFail(relativeTo(p.rootPath, p.dir) + ": pass " + n + ": an absolute scale needs a whole size of at most 65536");
++            if (pass.typeY == SB_SCALE_ABSOLUTE && ((!s && !sy) || pass.scaleY > 65536.0f || pass.scaleY != static_cast<float>(static_cast<long>(pass.scaleY))))
++                parseFail(relativeTo(p.rootPath, p.dir) + ": pass " + n + ": an absolute scale needs a whole size of at most 65536");
 +        } else if (s || sx || sy) {
 +            diag.warn(relativeTo(p.rootPath, p.dir) + ": pass " + n + ": a scale with no scale_type is ignored");
 +        }
@@ -244512,10 +244520,10 @@ index 00000000000..55d3230d4c3
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShadeBundle_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShadeBundle_test.cpp
 new file mode 100644
-index 00000000000..e85526cbd3a
+index 00000000000..0afdc69124d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShadeBundle_test.cpp
-@@ -0,0 +1,466 @@
+@@ -0,0 +1,480 @@
 +// SPDX-License-Identifier: Apache-2.0 OR MIT
 +// Copyright (C) 2026 The Thimsy OS Project
 +//
@@ -244780,6 +244788,16 @@ index 00000000000..e85526cbd3a
 +    // A @param that names nothing is refused, as manifest.c refuses it.
 +    Tables v;
 +    EXPECT_EQ(SB_PARSE_FAIL, parse("needs es100\npass 0 a.glsl scale=viewport:@uNope\n", &v));
++    // A CRLF line end is read; a second CR is a control byte and is refused, so the writer never
++    // ends a line with a value that still holds one (the fuzzer's round trip).
++    Tables w;
++    ASSERT_EQ(SB_PARSE_OK, parse("needs es100\r\npass 0 a.glsl alias=x\r\n", &w, &err)) << err;
++    EXPECT_STREQ("x", w.m->passes[0].alias);
++    Tables x;
++    EXPECT_EQ(SB_PARSE_FAIL, parse("needs es100\npass 0 a.glsl alias=x\r\r\n", &x));
++    // An absolute size far out of range is refused before any cast.
++    Tables y;
++    EXPECT_EQ(SB_PARSE_FAIL, parse("needs es100\npass 0 a.glsl scale=absolute:3e38\n", &y));
 +}
 +
 +TEST(ShadeBundle, ShippedBuiltInManifestsParse) {
@@ -244849,6 +244867,10 @@ index 00000000000..e85526cbd3a
 +        {"a @param factor", replaced("scale=source:2,", "scale=source:@CURVATURE,")},
 +        {"an option twice", replaced(" filter=nearest", " filter=nearest filter=linear")},
 +        {"absolute not whole", replaced("absolute:320", "absolute:320.5")},
++        {"absolute out of range", replaced("absolute:320", "absolute:3e38")},
++        {"absolute above 65536", replaced("absolute:320", "absolute:65537")},
++        {"source with a CR", replaced("crt-geom.slangp\n", "crt-geom.slangp\r\r\n")},
++        {"a control byte in a line", replaced("crt-geom.slangp\n", "crt-geom.slangp\x01\n")},
 +        {"a param key that is not file:<id>", replaced("file:CURVATURE", "crt.curvature")},
 +        {"a param outside its range", replaced("param CURVATURE file:CURVATURE 0.5", "param CURVATURE file:CURVATURE 1.5")},
 +        {"a bind of an unknown lut", replaced("lut:shadowMask\n", "lut:shadowmask\n")},
@@ -245127,10 +245149,10 @@ index 00000000000..38fa0b5fd4d
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShadercPragma_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShadercPragma_test.cpp
 new file mode 100644
-index 00000000000..8e2c366bf23
+index 00000000000..1a463d119b3
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShadercPragma_test.cpp
-@@ -0,0 +1,309 @@
+@@ -0,0 +1,314 @@
 +// SPDX-License-Identifier: Apache-2.0 OR MIT
 +// Copyright (C) 2026 The Thimsy OS Project
 +//
@@ -245417,6 +245439,11 @@ index 00000000000..8e2c366bf23
 +    EXPECT_EQ(SB_FMT_SRGB8, r.front.formats[1]);
 +    EXPECT_FALSE(runFront(two(slangPass(), slangPass(), std::string(kPreset2) + "scale_type0 = stretch\n"), "/sh/p.slangp").ok);
 +    EXPECT_FALSE(runFront(two(slangPass(), slangPass(), std::string(kPreset2) + "scale_type0 = absolute\n"), "/sh/p.slangp").ok);
++    // An absolute size out of range is a parse failure, checked before the whole-number cast.
++    EXPECT_FALSE(runFront(two(slangPass(), slangPass(), std::string(kPreset2) + "scale_type0 = absolute\nscale_x0 = 1e30\nscale_y0 = 240\n"),
++                          "/sh/p.slangp").ok);
++    EXPECT_FALSE(runFront(two(slangPass(), slangPass(), std::string(kPreset2) + "scale_type0 = absolute\nscale_x0 = 320\nscale_y0 = 65537\n"),
++                          "/sh/p.slangp").ok);
 +    EXPECT_FALSE(runFront(two(slangPass(), slangPass(), std::string(kPreset2) + "alias0 = X\nalias1 = X\n"), "/sh/p.slangp").ok);
 +    EXPECT_FALSE(runFront(two(slangPass("#pragma format R9_FANCY\n"), slangPass()), "/sh/p.slangp").ok);
 +}

@@ -305,10 +305,10 @@ Preset readPreset(Reader& reader, const std::string& path, const WildcardEnv& en
                 if (!parseFloat(sy->value, &f) || !(f > 0.0f)) parseFail(where(*sy, p.dir) + ": scale_y" + n + ": expected a positive number");
                 pass.scaleY = f;
             }
-            if (pass.typeX == SB_SCALE_ABSOLUTE && ((!s && !sx) || pass.scaleX != static_cast<float>(static_cast<long>(pass.scaleX))))
-                parseFail(relativeTo(p.rootPath, p.dir) + ": pass " + n + ": an absolute scale needs a whole size");
-            if (pass.typeY == SB_SCALE_ABSOLUTE && ((!s && !sy) || pass.scaleY != static_cast<float>(static_cast<long>(pass.scaleY))))
-                parseFail(relativeTo(p.rootPath, p.dir) + ": pass " + n + ": an absolute scale needs a whole size");
+            if (pass.typeX == SB_SCALE_ABSOLUTE && ((!s && !sx) || pass.scaleX > 65536.0f || pass.scaleX != static_cast<float>(static_cast<long>(pass.scaleX))))
+                parseFail(relativeTo(p.rootPath, p.dir) + ": pass " + n + ": an absolute scale needs a whole size of at most 65536");
+            if (pass.typeY == SB_SCALE_ABSOLUTE && ((!s && !sy) || pass.scaleY > 65536.0f || pass.scaleY != static_cast<float>(static_cast<long>(pass.scaleY))))
+                parseFail(relativeTo(p.rootPath, p.dir) + ": pass " + n + ": an absolute scale needs a whole size of at most 65536");
         } else if (s || sx || sy) {
             diag.warn(relativeTo(p.rootPath, p.dir) + ": pass " + n + ": a scale with no scale_type is ignored");
         }

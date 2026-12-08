@@ -284,6 +284,11 @@ TEST(ShadercPreset, PassOptionsAndAliases) {
     EXPECT_EQ(SB_FMT_SRGB8, r.front.formats[1]);
     EXPECT_FALSE(runFront(two(slangPass(), slangPass(), std::string(kPreset2) + "scale_type0 = stretch\n"), "/sh/p.slangp").ok);
     EXPECT_FALSE(runFront(two(slangPass(), slangPass(), std::string(kPreset2) + "scale_type0 = absolute\n"), "/sh/p.slangp").ok);
+    // An absolute size out of range is a parse failure, checked before the whole-number cast.
+    EXPECT_FALSE(runFront(two(slangPass(), slangPass(), std::string(kPreset2) + "scale_type0 = absolute\nscale_x0 = 1e30\nscale_y0 = 240\n"),
+                          "/sh/p.slangp").ok);
+    EXPECT_FALSE(runFront(two(slangPass(), slangPass(), std::string(kPreset2) + "scale_type0 = absolute\nscale_x0 = 320\nscale_y0 = 65537\n"),
+                          "/sh/p.slangp").ok);
     EXPECT_FALSE(runFront(two(slangPass(), slangPass(), std::string(kPreset2) + "alias0 = X\nalias1 = X\n"), "/sh/p.slangp").ok);
     EXPECT_FALSE(runFront(two(slangPass("#pragma format R9_FANCY\n"), slangPass()), "/sh/p.slangp").ok);
 }

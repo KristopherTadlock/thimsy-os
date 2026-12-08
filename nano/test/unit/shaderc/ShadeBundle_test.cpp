@@ -262,6 +262,16 @@ TEST(ShadeBundle, Format1ReadsTheBuiltInsAsManifestCDoes) {
     // A @param that names nothing is refused, as manifest.c refuses it.
     Tables v;
     EXPECT_EQ(SB_PARSE_FAIL, parse("needs es100\npass 0 a.glsl scale=viewport:@uNope\n", &v));
+    // A CRLF line end is read; a second CR is a control byte and is refused, so the writer never
+    // ends a line with a value that still holds one (the fuzzer's round trip).
+    Tables w;
+    ASSERT_EQ(SB_PARSE_OK, parse("needs es100\r\npass 0 a.glsl alias=x\r\n", &w, &err)) << err;
+    EXPECT_STREQ("x", w.m->passes[0].alias);
+    Tables x;
+    EXPECT_EQ(SB_PARSE_FAIL, parse("needs es100\npass 0 a.glsl alias=x\r\r\n", &x));
+    // An absolute size far out of range is refused before any cast.
+    Tables y;
+    EXPECT_EQ(SB_PARSE_FAIL, parse("needs es100\npass 0 a.glsl scale=absolute:3e38\n", &y));
 }
 
 TEST(ShadeBundle, ShippedBuiltInManifestsParse) {
@@ -331,6 +341,10 @@ TEST(ShadeBundle, Format2IsStrict) {
         {"a @param factor", replaced("scale=source:2,", "scale=source:@CURVATURE,")},
         {"an option twice", replaced(" filter=nearest", " filter=nearest filter=linear")},
         {"absolute not whole", replaced("absolute:320", "absolute:320.5")},
+        {"absolute out of range", replaced("absolute:320", "absolute:3e38")},
+        {"absolute above 65536", replaced("absolute:320", "absolute:65537")},
+        {"source with a CR", replaced("crt-geom.slangp\n", "crt-geom.slangp\r\r\n")},
+        {"a control byte in a line", replaced("crt-geom.slangp\n", "crt-geom.slangp\x01\n")},
         {"a param key that is not file:<id>", replaced("file:CURVATURE", "crt.curvature")},
         {"a param outside its range", replaced("param CURVATURE file:CURVATURE 0.5", "param CURVATURE file:CURVATURE 1.5")},
         {"a bind of an unknown lut", replaced("lut:shadowMask\n", "lut:shadowmask\n")},
