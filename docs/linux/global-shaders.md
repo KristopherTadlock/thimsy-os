@@ -198,7 +198,7 @@ Docked on a TV (OA-69 Q10), the game renders at the TV's mode with rotation 0, a
   - each pass's vertex and fragment source, in a GLSL ES 1.00 variant, a GLSL ES 3.00 variant, or both;
   - each LUT as raw RGBA8, already decoded, so the runner needs no image decoder.
 - **Its core is pure C with an injected clock**, tested on the host: the manifest reader, the pass graph and target sizes for every scale type, the history ring, frame-count moduli, parameter clamping, the logical-space affines for all four rotations, `gammaCropProjection` with Android's cases, the store reader (6.2) and the status machine (11).
-- **Its GL shell:** contexts, EGLImage import, targets, uniforms and the compile thread.
+- **Its GL shell:** contexts, EGLImage import, targets, uniforms and the compile thread. *Since SHADE-CHAIN (2026-12-08, written, uncompiled): the runner itself is the shared `nano/shade/gl/ShadeGlRunner.c` (Apache-2.0 OR MIT), driven by the shared planner `nano/shade/ShadeChainPlan.h`, and runs bundle formats 1 and 2 (`slang-global-shaders.md` 5.6, 7.1); `src/gl/runner.c` is Linux's adapter and compiles it in. The manifest is read by the shared `nano/shade/ShadeBundle.h` (DECISIONS.md CU-SHADE-CHAIN).*
 - **The built-in shaders are bundles too,** shipped as data in a `thimsy-shaders` package (`/usr/share/thimsy/shaders/builtin/<type>/`), each with its own licence header. They are not compiled into the hook. That keeps the shader bodies' licences separate from the MIT runner (the four GammaOS ports are Apache-2.0, section 0), and lets a built-in be fixed without rebuilding the hook. A built-in manifest names its type (`builtin <type>`) and the runner binds that type's parameters from the shared model, so no bundle lists them.
 - **The GLSL versions.** Panfrost offers GLES 3.1 on Bifrost (G31, G52) and later on Valhall (G610) *(guess: the shipped Mesa's version; SH checks record it)*, and Freedreno offers GLES 3.2 on Adreno. The hook's own context is GLES 3 wherever the driver has it, so every bundle may use ES 3.00 there. The built-ins are written in GLSL ES 1.00 as well, for path S2 in a GLES 2 game's context and for any GLES 2-only driver.
 
@@ -251,7 +251,7 @@ Ranges, steps and defaults of the sliders are the shared model's (`nano/shade/Gl
 | `persist.gammaos.shader.<built-in>.*` (22 sliders, `lcd.scan_phase`, `blurfill.orientation`, three `half_res`) | the shared model's rows | the runner | each read as its filter reads it (5.2) |
 | `persist.gammaos.shader.fast` | `0` / `1` | the runner | CRT Simple without curvature, vignette, edge and blur |
 | `persist.gammaos.shader.bp_grace_frames` | a frame count, default 6 | nobody | SurfaceFlinger's GPU backpressure window after the shader is turned off (`SurfaceFlinger.cpp` about 2775-2894); no meaning without SurfaceFlinger. Linux's settings dispatcher leaves it out of the shader keys, so the Settings tree's BP Grace Frames row is hidden there (CU-REG-NANO; `FEATURE-GAPS.md` Q-15) |
-| `persist.gammaos.shader.test_overlay` | `0` / `1` | not read | Android's debug overlay (a 50% grey multiply instead of the shader); not ported |
+| `persist.gammaos.shader.test_overlay` | `0` / `1` | the runner | Android's debug overlay: while a shader is on, the picture times 50% grey (128/255) instead of the shader. Ported in SHADE-CHAIN (written, uncompiled; CU-SHADE-CHAIN-7). Android's code multiplies the destination surface's earlier contents; Linux multiplies the game's picture (PARITY.md PA-180) |
 | `persist.gammaos.shader.lcd.reset_history` | `0` / `1` | not read | empties LCD's previous-frame store, which changes nothing (5.2) |
 | `persist.gammaos.shader.orient` | `auto`, `0`, `90`, `180`, `270`, `flipv`, `fliph`, `transpose`, `antitranspose` | thimsy-shaderc (SH3) | the GL chain's override of the display orientation for custom presets |
 | `persist.gammaos.shader.custom.preset` | a path | session (shaderc) | |
@@ -399,7 +399,7 @@ The rule: **a shader that cannot run falls back to no shader, the game never see
 | **SH0** | read the base renderengine shader files (done: GammaOSNextDistribution-14 over HTTP, section 0, no WSL needed); settle the key prefixes, `bp_grace_frames`, `half_res`, Blur Fill's rules, res\_scale's `auto` and the density heights (done: 5.2, 5.3, 6.1); capture reference frames on the RG Cube for each built-in on a test pattern (not done) | — | the open points in 0, 5.2 and 5.3 are answered in this document (done); the reference frames exist |
 | **SH1** | `libthimsy-shade` core and GL shell; the six built-in bundles; `gammaCropProjection` ported | SH0 for the bodies | core tests pass; llvmpipe golden frames match the reference maths for all four rotations |
 | **SH2** | the hook's S1 and S2, the re-shade, the overlay interplay | `overlay.md` O2 | fake-KMS tests pass; on `vkms`, a shaded test game's writeback frame matches its golden, with the menu plane unshaded above it |
-| **SH3** | `thimsy-shaderc`; the session's runner | SH1; the hook reading the preset's own target from SL1's `<target>:<key>` (`slang-global-shaders.md` 4.11), before any custom preset runs (W37-shade-1; an order, not a code guard, OA-82 Q3) | golden bundles pass; a slang and a glslp preset run on llvmpipe |
+| **SH3** | `thimsy-shaderc`; the session's runner | SH1; the hook reading the preset's own target from SL1's `<target>:<key>` (`slang-global-shaders.md` 4.11), before any custom preset runs (W37-shade-1; an order, not a code guard, OA-82 Q3; *that reader is written, SHADE-CHAIN, CU-SHADE-CHAIN-9*) | golden bundles pass; a slang and a glslp preset run on llvmpipe |
 | **SH4** | padd's chord (with O3); Nano's Cap, home shading, status and texts; prefs.json | SH2, O3 | the chord tests in padd's replay goldens; the home scenario with a shader on |
 | **SH5** | the device checks (13) on the ARC, then each family with O6 | SH1 to SH4 | section 13's passes |
 
@@ -437,7 +437,7 @@ On the ARC-D first, then an H700 device (the RG CubeXX, whose 720x720 panel matc
 | 8 | The video player's button and the Control Centre tile | the video player is later; the Control Centre is dual-screen only |
 | 9 | The Custom Shader row flags a failed preset for every custom type on Linux, for `custom-gl` only on Android | only Android's GL chain publishes `sys.gammaos.shader.status`; question Q8 |
 | 10 | A custom chain is refused by the device's memory budget, not by Android's GL chain limit of 8 passes | the budget is the real limit on 1 GB devices (10.1) |
-| 11 | `shader.test_overlay` (a debug multiply) is not ported, and `bp_grace_frames` means nothing | the first is a SurfaceFlinger debug aid; the second is SurfaceFlinger's backpressure window |
+| 11 | `bp_grace_frames` means nothing. *(`shader.test_overlay` is ported since SHADE-CHAIN: a multiply of the picture, CU-SHADE-CHAIN-7.)* | SurfaceFlinger's backpressure window |
 
 Everything else in section 2 is meant to match Android exactly. The four GammaOS built-ins are exact ports (5.2), including what does nothing on Android (LCD's response time, its gap term), so Linux renders what the RG Cube renders; question Q6 asks whether to fix LCD's response time on both.
 
@@ -500,7 +500,7 @@ Not written in W26: `thimsy-shaderc` and the session's runner (SH3), padd's func
 
 **So OA-70 is partly delivered on this branch, not done.** What is missing against the owner's words ("all the existing global shaders and all of the features"):
 
-- **The built-ins match Android's code, not yet its screen.** All six are exact ports (SH0), but nothing has compiled or run them (OA-36): the llvmpipe tests and SH0's reference frames on the RG Cube are still to come, and `test_overlay` is not ported.
+- **The built-ins match Android's code, not yet its screen.** All six are exact ports (SH0), but nothing has compiled or run them (OA-36): the llvmpipe tests and SH0's reference frames on the RG Cube are still to come. (`test_overlay` is ported since SHADE-CHAIN, written, uncompiled.)
 - **No custom preset runs** until SH3 (shaderc, written uncompiled since CU-SHADERC; the session's runner, `.shader_param_meta`, and `custom.res_scale` and `custom.scanline_density`, which are read into the settings and used nowhere yet). `Cap::CustomShaders` keeps their rows hidden until then.
 - **Controls and the home differ from Android** (OA-69 Q14): function + Select (and Back + Select) does nothing to the shader during a game, and Select reaches the game, until padd's hotkey layer has the chord (O3, SH4), the menu-shown case included (*written since in PADD-CHORDS, uncompiled*); Nano's home is not shaded until `DrmBuffersGbm.cpp` substitutes its frame; and `sys.gammaos.shader.status`, `sys.thimsy.shader.reason` and `sys.gammaos.renderengine.active` are not written until the overlay handles the hook's `shader` line (*written since in OVERLAY-NANO, uncompiled: CU-OVERLAY-NANO-7*).
 

@@ -87,7 +87,7 @@ TEST(ShadeStore, TheRunDirReadsBackThroughStoreIo) {
     std::string err;
     auto store = ConfigStore::open(roots, &err);
     ASSERT_TRUE(store != nullptr) << err;
-    ASSERT_TRUE(store->set("sys.thimsy.shader.bundle", "/storage/.cache/thimsy/shaders/0123abcd"));
+    ASSERT_TRUE(store->set("sys.thimsy.shader.bundle", "surface:0123456789abcdef0123456789abcdef"));
     ASSERT_TRUE(store->set("sys.gammaos.nano.launch_app", "com.dsemu.drastic"));
     ASSERT_TRUE(store->set("sys.gammaos.nano.app_launched", "1"));
     ASSERT_TRUE(store->set("sys.gammaos.shader.status", "ok"));  // written by the overlay; not the hook's
@@ -110,14 +110,18 @@ TEST(ShadeStore, TheRunDirReadsBackThroughStoreIo) {
         {"persist.gammaos.shader.enable", "true"},
         {"sys.gammaos.nano.app_launched", "1"},
         {"sys.gammaos.nano.launch_app", "com.dsemu.drastic"},
-        {"sys.thimsy.shader.bundle", "/storage/.cache/thimsy/shaders/0123abcd"},
+        {"sys.thimsy.shader.bundle", "surface:0123456789abcdef0123456789abcdef"},
     };
     EXPECT_EQ(kept(st), want);
 
     ts_settings s;
     ts_settings_read(&st, &s);
     EXPECT_EQ(s.type, GS_TYPE_CRT_SIMPLE) << "enable 'true' with no type is CRT Simple, as SurfaceFlinger reads it";
-    EXPECT_EQ(std::string(s.bundle), "/storage/.cache/thimsy/shaders/0123abcd");
+    // The published "<target>:<key>" (slang-global-shaders.md 4.11, SHADE-CHAIN): the key names the
+    // bundle's folder in the cache, the target is Nano's effective one.
+    EXPECT_EQ(std::string(s.bundle), "surface:0123456789abcdef0123456789abcdef");
+    EXPECT_EQ(std::string(s.bundle_key), "0123456789abcdef0123456789abcdef");
+    EXPECT_EQ(s.bundle_target, GS_TARGET_SURFACE);
     unsetenv("THIMSY_PERSIST_FILE");
     unsetenv("THIMSY_RUN_DIR");
 }

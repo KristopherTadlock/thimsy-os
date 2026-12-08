@@ -3,10 +3,14 @@
  *
  * The settings read from the store (shade_core.h). The types, the parameters, the switches and how
  * each stored value is read are the shared model's (nano/shade/GlobalShaderModel.h), which Nano
- * compiles too; this file only fetches the store's values for it.
+ * compiles too; this file only fetches the store's values for it. The published bundle value
+ * "<target>:<key>" is read by the shared ShadeBundle.h, and the effective target is resolved by the
+ * shared gs_target_resolve (slang-global-shaders.md 3.6, 4.11; SHADE-CHAIN).
  */
 #include "thimsy/shade_core.h"
 
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "core/text.h"
@@ -58,7 +62,17 @@ void ts_settings_read(const ts_store* st, ts_settings* out) {
     copy_value(out->res_scale, sizeof(out->res_scale), get_shader_key(st, "custom.res_scale"));
     copy_value(out->scanline_density, sizeof(out->scanline_density),
                get_shader_key(st, "custom.scanline_density"));
-    copy_value(out->bundle, sizeof(out->bundle), ts_store_get(st, "sys.thimsy.shader.bundle"));
+    {
+        /* "<effective target>:<key>"; anything else names no bundle (the old path form included). */
+        const char* published = ts_store_get(st, "sys.thimsy.shader.bundle");
+        if (published != NULL && published[0] != '\0') {
+            if (sb_published_parse(published, &out->bundle_target, out->bundle_key))
+                copy_value(out->bundle, sizeof(out->bundle), published);
+            else
+                out->bundle_bad = 1;
+        }
+    }
+    out->test_overlay = gs_parse_bool(get_shader_key(st, "test_overlay"), 0);
     out->crop_reconstruct = gs_reconstruct_parse(get_shader_key(st, "crop.reconstruct"));
     out->custom_target = gs_custom_target_parse(get_shader_key(st, "custom.target"));
     out->custom_crop = gs_custom_crop_parse(get_shader_key(st, "custom.crop"));
@@ -81,4 +95,39 @@ void ts_settings_read(const ts_store* st, ts_settings* out) {
                 out->crop_skipped = 1;
         }
     }
+}
+
+gs_target_resolved ts_target_effective(const ts_settings* s) {
+    if (s->have_own_target) return gs_target_resolve_own(s->custom_target, s->own_target);
+    /* Before the bundle is read: the target Nano published with the key (already effective when
+     * Nano wrote it) in the preset key's slot, so Apply To still comes first. */
+    return gs_target_resolve(s->custom_target, s->bundle_target, GS_TARGET_PRESET);
+}
+
+void ts_settings_set_own_target(ts_settings* s, const gs_target_resolved* own) {
+    if (own == NULL) {
+        s->have_own_target = 0;
+        return;
+    }
+    s->have_own_target = 1;
+    s->own_target = *own;
+}
+
+static const char* real_getenv(const char* name) { return getenv(name); }
+
+const char* ts_shader_cache_root(ts_getenv_fn getenv_fn) {
+    const char* v = (getenv_fn ? getenv_fn : real_getenv)("THIMSY_SHADER_CACHE");
+    return v != NULL && v[0] != '\0' ? v : "/storage/.cache/thimsy/shaders";
+}
+
+int ts_bundle_dir(const ts_settings* s, const char* cache_root, char* out, size_t cap) {
+    int n;
+    if (cap > 0) out[0] = '\0';
+    if (s->bundle[0] == '\0' || s->bundle_key[0] == '\0' || cache_root == NULL || cache_root[0] == '\0') return 0;
+    n = snprintf(out, cap, "%s/%s", cache_root, s->bundle_key);
+    if (n <= 0 || (size_t)n >= cap) {
+        if (cap > 0) out[0] = '\0';
+        return 0;
+    }
+    return 1;
 }

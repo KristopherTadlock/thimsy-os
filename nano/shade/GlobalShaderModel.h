@@ -21,6 +21,7 @@
 #define THIMSY_GLOBAL_SHADER_MODEL_H
 
 #include <float.h>
+#include <locale.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -154,16 +155,48 @@ static inline gs_type gs_current_type(const char* enable_text, const char* type_
 /* Not NaN and not infinite, without <math.h>'s macros (they differ between C and C++). */
 static inline int gs_finite(float v) { return v == v && v - v == 0.0f; }
 
+/* The characters a number strtof reads can hold (decimal and hexadecimal), less the decimal point. */
+static inline int gs_float_char_(char c) {
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F') || c == '+' || c == '-' ||
+           c == 'x' || c == 'X' || c == 'p' || c == 'P';
+}
+
 /* strtof's reading of text, as the filters' atof (CRT Simple, LCD3x, LCD) and strtof (Blur Fill)
  * read it in the C locale: leading space skipped, the longest number prefix taken, the rest
- * ignored. 0 when no number starts the text (or it is not finite); *ok says which. */
+ * ignored. 0 when no number starts the text (or it is not finite); *ok says which.
+ * The C locale's reading whatever LC_NUMERIC says (SHADE-CHAIN): Linux's hook reads the sliders and
+ * .shader_params inside games, and a game may set a locale whose decimal point is a comma, which
+ * strtof follows. Then the leading run of number characters is copied with '.' as the locale's
+ * point (a comma in the text still ends the number, as in the C locale), and strtof reads that.
+ * Where the point is '.' (Android's bionic always, the C locale) strtof reads the text itself. */
 static inline float gs_parse_float(const char* text, int* ok) {
+    char buf[96];
+    const char* src = text;
+    const struct lconv* lc;
+    const char* dp;
     char* end = NULL;
     float v;
     *ok = 0;
     if (text == NULL) return 0.0f;
-    v = strtof(text, &end);
-    if (end == text || !gs_finite(v)) return 0.0f;
+    lc = localeconv();
+    dp = lc != NULL && lc->decimal_point != NULL && lc->decimal_point[0] != '\0' ? lc->decimal_point : ".";
+    if (strcmp(dp, ".") != 0) {
+        const size_t dn = strlen(dp);
+        const char* p = text;
+        size_t o = 0;
+        while (*p == ' ' || (*p >= '\t' && *p <= '\r')) p++; /* strtof's isspace in the C locale */
+        for (; *p == '.' || gs_float_char_(*p); p++) {
+            const char* piece = *p == '.' ? dp : p;
+            const size_t pn = *p == '.' ? dn : 1;
+            if (o + pn >= sizeof(buf)) break; /* a longer number is no setting's: its prefix is read */
+            memcpy(buf + o, piece, pn);
+            o += pn;
+        }
+        buf[o] = '\0';
+        src = buf;
+    }
+    v = strtof(src, &end);
+    if (end == src || !gs_finite(v)) return 0.0f;
     *ok = 1;
     return v;
 }

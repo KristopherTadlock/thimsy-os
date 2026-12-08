@@ -2,7 +2,11 @@
  * Copyright (c) 2026 Thimsy OS contributors
  *
  * libthimsy-shade's GL shell (docs/linux/global-shaders.md 5.1): it runs a bundle's passes in a
- * GLES 2 or 3 context. Used by libthimsy-plane inside a game (path S1 in the hook's own context,
+ * GLES 2 or 3 context. The runner itself is the shared one, nano/shade/gl/ShadeGlRunner.c
+ * (slang-global-shaders.md 5.6, SHADE-CHAIN), which src/gl/runner.c compiles in and adapts: this
+ * header keeps Linux's frame description (the game's buffer in panel orientation, the rotation, the
+ * crops) and turns it into the shared runner's logical one. Bundle formats 1 (the built-ins) and 2
+ * (a preset compiled by thimsy-shaderc: the bind table, the bare preamble and the 0..1 quad). Used by libthimsy-plane inside a game (path S1 in the hook's own context,
  * path S2 in the game's) and by Nano's Linux display back end for the home.
  *
  * Threads and contexts. ts_bundle_load reads files and touches no GL; call it anywhere.
@@ -11,7 +15,7 @@
  * LUT textures, which contexts share. ts_chain_run and ts_chain_destroy run in the context that
  * runs the chain, which owns the chain's framebuffer objects; they are made at the first run.
  *
- * The shader sources. Each pass is one file holding both stages, behind #if defined(VERTEX) and
+ * The shader sources (format 1; format 2's are thimsy-shaderc's, ShadeGlRunner.h). Each pass is one file holding both stages, behind #if defined(VERTEX) and
  * #if defined(FRAGMENT), as RetroArch's .glsl files do. The runner prepends a #version line (100,
  * 300 es or 310 es), the stage's define, a default float precision (highp where the fragment stage
  * has it) and these portable names, so one file compiles as GLSL ES 1.00 and 3.00:
@@ -59,9 +63,11 @@ extern "C" {
 typedef struct ts_bundle ts_bundle;
 typedef struct ts_chain ts_chain;
 
-/* Reads dir/manifest, every pass's source and every LUT. NULL on failure, with the reason in err
- * (a status of parse_fail). */
+/* Reads dir/manifest, every pass's source (format 2: each GLSL ES variant its pass line lists) and
+ * every LUT. NULL on failure, with the reason in err (a status of parse_fail; ts_bundle_load_ex says
+ * unsupported for a format this build does not know, "bundle format <n>"). */
 ts_bundle* ts_bundle_load(const char* dir, char* err, size_t err_len);
+ts_bundle* ts_bundle_load_ex(const char* dir, gs_status* status, char* err, size_t err_len);
 void ts_bundle_free(ts_bundle* b);
 const ts_manifest* ts_bundle_manifest(const ts_bundle* b);
 /* The bundle's folder, as given to ts_bundle_load. */
@@ -72,6 +78,8 @@ typedef struct {
     int gles_major;      /* 2 or 3 */
     int gles_minor;
     int float_targets;   /* RGBA16F is renderable (ES 3 with EXT_color_buffer_half_float or _float) */
+    int float32_targets; /* RGBA32F is renderable (EXT_color_buffer_float) */
+    int float_linear;    /* 32-bit float textures filter linearly (OES_texture_float_linear) */
     int srgb_targets;    /* GL_SRGB8_ALPHA8 is renderable (ES 3) */
     int border_clamp;    /* GL_CLAMP_TO_BORDER (ES 3.2, or EXT/OES_texture_border_clamp) */
     int highp_fragment;  /* the fragment stage has highp floats */
@@ -80,10 +88,18 @@ typedef struct {
 
 void ts_gl_caps_query(ts_gl_caps* caps);
 
-/* Compiles and links every pass. NULL on failure, with the driver's log in err (compile_fail).
- * debug_dir, when not NULL, receives each stage's final source (persist.gammaos.shader.debug). */
+/* The shared planner's form of caps (ShadeChainPlan.h). */
+void ts_gl_caps_to_plan(const ts_gl_caps* caps, scp_caps* out);
+
+/* Compiles and links every pass at the variant the context runs (slang-global-shaders.md 4.7). NULL
+ * on failure, with the driver's log or the reason in err: compile_fail, or (ts_chain_create_ex's
+ * *status) unsupported when no variant fits this context ("needs GLES 3.0"). debug_dir, when not
+ * NULL, receives each stage's final source (persist.gammaos.shader.debug). The chain keeps its own
+ * copy of the manifest: the bundle may be freed after. */
 ts_chain* ts_chain_create(const ts_bundle* b, const ts_gl_caps* caps, const char* debug_dir, char* err,
                           size_t err_len);
+ts_chain* ts_chain_create_ex(const ts_bundle* b, const ts_gl_caps* caps, const char* debug_dir, gs_status* status,
+                             char* err, size_t err_len);
 
 /* Frees the programs, the LUTs and the targets. Run it in the context that ran the chain. */
 void ts_chain_destroy(ts_chain* c);
@@ -96,8 +112,12 @@ void ts_chain_forget(ts_chain* c);
 /* The manifest the chain was built from (its params' order is param_values' order). */
 const ts_manifest* ts_chain_manifest(const ts_chain* c);
 
-/* Why a pass fell back (a float or sRGB target the driver lacks); "" when none did. */
+/* Why a pass fell back (a format the context does not render, no border clamp); "" when none did. */
 const char* ts_chain_note(const ts_chain* c);
+
+/* Starts the chain's history, feedback and timing over, its programs kept (a target change, 9.7). In
+ * the context that runs the chain. */
+void ts_chain_reset(ts_chain* c);
 
 typedef struct {
     /* The game's frame as a GL_TEXTURE_2D, in panel orientation, row 0 at t = 0. */
@@ -118,8 +138,21 @@ typedef struct {
     /* For 4:3 and 8:7 Cropped: the crop and how it is sized; crop < 0 for every other type. */
     int crop;
     ts_crop_size crop_size;
-    /* Refuse chains whose targets exceed this many pixels in all (0: no limit), with passes:N. */
+    /* Refuse chains whose targets exceed this many pixels of RGBA8 in all (0: no limit), with
+     * passes:N; float targets count at their real size (ShadeChainPlan.h scp_chain_bytes). */
     long budget_px;
+    /* The part of the source the chain reads (slang-global-shaders.md 7.2: a plane's SRC rectangle),
+     * in the source's texels, panel orientation; src_w 0 means the whole source. */
+    int src_x, src_y, src_w, src_h;
+    /* Composition on a scaled plane (7.2): Original is a canvas_w x canvas_h image (panel
+     * orientation: the mode), black but for the rectangle at canvas_x, canvas_y of canvas_dst_w x
+     * canvas_dst_h (the plane's CRTC rectangle), where the source part is scaled with the plane's
+     * linear filter. canvas_w 0 means no canvas. */
+    int canvas_w, canvas_h, canvas_x, canvas_y, canvas_dst_w, canvas_dst_h;
+    /* persist.gammaos.shader.test_overlay: the picture times 50% grey instead of the chain. */
+    int test_overlay;
+    /* The game's present time (monotonic ns) for OriginalFPS and FrameTimeDelta; 0 unknown. */
+    int64_t present_ns;
 } ts_frame;
 
 typedef enum { TS_RUN_OK = 0, TS_RUN_NOTHING, TS_RUN_BUDGET, TS_RUN_GL_ERROR } ts_run_result;

@@ -53,6 +53,8 @@ int fk_cap_universal(void);
 uint32_t fk_plane_fb(uint32_t plane_id);
 uint32_t fk_plane_crtc(uint32_t plane_id);
 uint64_t fk_plane_prop(uint32_t plane_id, const char* name); /* the value an atomic commit set */
+/* A live framebuffer's size: 1 with *w and *h set, 0 when fb_id names none. */
+int fk_fb_size(uint32_t fb_id, uint32_t* w, uint32_t* h);
 
 /* The log since the last clear: one line per call, "op args...\n". */
 const char* fk_log(void);

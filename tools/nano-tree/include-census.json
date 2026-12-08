@@ -4073,6 +4073,26 @@
     "nano:shade/GlobalShaderModel.h"
    ]
   },
+  "shade/ShadeChainPlan.h": {
+   "includes": [
+    "nano:shade/GlobalShaderModel.h",
+    "nano:shade/ShadeBundle.h"
+   ]
+  },
+  "shade/gl/ShadeGlRunner.c": {
+   "includes": [
+    "lib:gles:GLES2/gl2ext.h",
+    "lib:gles:GLES3/gl3.h",
+    "nano:shade/gl/ShadeGlRunner.h"
+   ]
+  },
+  "shade/gl/ShadeGlRunner.h": {
+   "includes": [
+    "nano:shade/GlobalShaderModel.h",
+    "nano:shade/ShadeBundle.h",
+    "nano:shade/ShadeChainPlan.h"
+   ]
+  },
   "shaderc/Backend.h": {
    "includes": [
     "nano:shade/ShadeBundle.h",

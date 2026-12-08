@@ -15,7 +15,8 @@ ts_grid_mode ts_grid_mode_of(const ts_settings* s) {
         if (s->crop_skipped) return TS_GRID_OFF;
         return s->crop_reconstruct ? TS_GRID_SHARPEN : TS_GRID_PLAIN;
     }
-    if (gs_type_is_custom(s->type)) return s->custom_target == GS_TARGET_COMPOSITION ? TS_GRID_OFF : TS_GRID_NATIVE;
+    /* The effective target (OA-74's order, SHADE-CHAIN): Apply To, then the bundle's own target. */
+    if (gs_type_is_custom(s->type)) return ts_target_effective(s).target == GS_TARGET_COMPOSITION ? TS_GRID_OFF : TS_GRID_NATIVE;
     return TS_GRID_OFF;
 }
 

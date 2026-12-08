@@ -291,6 +291,18 @@ void fk_set_plane_fb(uint32_t plane_id, uint32_t crtc_id, uint32_t fb_id) {
     pthread_mutex_unlock(&s_lock);
 }
 
+int fk_fb_size(uint32_t fb_id, uint32_t* w, uint32_t* h) {
+    int ok;
+    pthread_mutex_lock(&s_lock);
+    ok = fb_live(fb_id);
+    if (ok) {
+        *w = s_fbs[fb_id - FB_BASE].w;
+        *h = s_fbs[fb_id - FB_BASE].h;
+    }
+    pthread_mutex_unlock(&s_lock);
+    return ok;
+}
+
 int fk_cap_atomic(void) { return s_cap_atomic; }
 int fk_cap_universal(void) { return s_cap_universal; }
 

@@ -252,7 +252,7 @@ TP_EXPORT int drmModePageFlip(int fd, uint32_t crtc_id, uint32_t fb_id, uint32_t
 TP_EXPORT int drmModeSetCrtc(int fd, uint32_t crtc_id, uint32_t buffer_id, uint32_t x, uint32_t y,
                              uint32_t* connectors, int count, drmModeModeInfoPtr mode) {
     uint32_t out_fb = 0;
-    int r, live, modeset;
+    int r, live, modeset, mode_changed;
     tp_real_resolve();
     if (tp_real.drmModeSetCrtc == NULL) return -ENOSYS;
     if (tp_g.forked) return tp_real.drmModeSetCrtc(fd, crtc_id, buffer_id, x, y, connectors, count, mode);
@@ -269,6 +269,10 @@ TP_EXPORT int drmModeSetCrtc(int fd, uint32_t crtc_id, uint32_t buffer_id, uint3
     modeset = live && buffer_id != 0 && mode != NULL &&
               (!tp_g.have_setcrtc || memcmp(mode, &tp_g.setcrtc_mode, sizeof(*mode)) != 0);
     if (modeset) tp_menu_before_modeset_locked();
+    /* A new mode: the mode behind a plane's rectangle (7.2) is read again (shade_pass.c). Compared
+     * before the kept mode is replaced below; a mode set the same as the last changes nothing. */
+    mode_changed = buffer_id != 0 && mode != NULL &&
+                   (!tp_g.have_setcrtc || memcmp(mode, &tp_g.setcrtc_mode, sizeof(*mode)) != 0);
     if (buffer_id != 0 && mode != NULL && connectors != NULL && count > 0 && count <= 8) {
         /* Kept for a re-shade while the game is not flipping (shade_pass.c), and for path (d)
          * without the atomic cap. */
@@ -300,6 +304,7 @@ TP_EXPORT int drmModeSetCrtc(int fd, uint32_t crtc_id, uint32_t buffer_id, uint3
         tp_shade_note_flip(&tp_g.shade, tp_now_ns(), out_fb != 0);
         tp_g.last_shown_fb = out_fb ? out_fb : buffer_id;
     }
+    if (r == 0 && mode_changed) tp_shade_mode_changed_locked();
     if (live) {
         if (modeset && r == 0)
             tp_menu_after_modeset_locked();
@@ -315,7 +320,10 @@ TP_EXPORT int drmModeSetCrtc(int fd, uint32_t crtc_id, uint32_t buffer_id, uint3
 /* What a property id is, found once per id from its name (tp_g.lock held). Every id is cached,
  * the ones the hook does not care about as PROP_OTHER, so a game that sets many properties does
  * no drmModeGetProperty ioctl per call; once the table is full the oldest entry is replaced. */
-enum { PROP_UNKNOWN = 0, PROP_FB_ID, PROP_ROTATION, PROP_OTHER };
+enum { PROP_UNKNOWN = 0, PROP_FB_ID, PROP_ROTATION, PROP_OTHER, PROP_MODE_ID, PROP_RECT0 /* + 0..7: SRC_X ... CRTC_H */ };
+
+/* The primary plane's rectangle (SHADE-CHAIN, slang-global-shaders.md 7.2), in shade_pass.c's order. */
+static const char* const kRectProps[8] = {"SRC_X", "SRC_Y", "SRC_W", "SRC_H", "CRTC_X", "CRTC_Y", "CRTC_W", "CRTC_H"};
 
 #define TP_PROP_CACHE 256
 
@@ -341,6 +349,12 @@ static int prop_kind(int fd, uint32_t prop_id) {
     if (p != NULL) {
         if (strcmp(p->name, "FB_ID") == 0) kind = PROP_FB_ID;
         else if (strcmp(p->name, "rotation") == 0) kind = PROP_ROTATION;
+        else if (strcmp(p->name, "MODE_ID") == 0) kind = PROP_MODE_ID;
+        else {
+            int k;
+            for (k = 0; k < 8; k++)
+                if (strcmp(p->name, kRectProps[k]) == 0) kind = PROP_RECT0 + k;
+        }
         drmModeFreeProperty(p);
     } /* an id the kernel does not know is nothing the hook acts on: PROP_OTHER, cached too */
     if (free_slot < 0) free_slot = (int)(s_prop_next++ % TP_PROP_CACHE);
@@ -378,11 +392,17 @@ static int plane_is_primary(int fd, uint32_t plane_id) {
     return primary;
 }
 
+/* The MODE_ID blob of the game's last successful atomic mode set: a commit that sets another one
+ * changed the mode, so the mode behind the plane's rectangle is read again (7.2). A game that sends
+ * the same blob with every commit reads nothing more. */
+static uint64_t s_mode_blob;
+
 /* With tp_g.lock held: the ids belonged to a device the game has destroyed. */
 static void forget_prop_caches(void) {
     memset(s_props, 0, sizeof(s_props));
     s_prop_next = 0;
     memset(s_planes, 0, sizeof(s_planes));
+    s_mode_blob = 0;
 }
 
 TP_EXPORT int drmModeAtomicAddProperty(drmModeAtomicReqPtr req, uint32_t object_id, uint32_t property_id,
@@ -395,7 +415,11 @@ TP_EXPORT int drmModeAtomicAddProperty(drmModeAtomicReqPtr req, uint32_t object_
     pthread_mutex_lock(&tp_g.lock);
     {
         const int kind = prop_kind(tp_g.drm_fd, property_id);
-        if (kind == PROP_FB_ID || kind == PROP_ROTATION) {
+        /* The rectangle only for a primary plane: a game that also places a cursor or an overlay
+         * plane does not fill the table with theirs (plane_is_primary is cached per plane, so this
+         * is no ioctl per frame). */
+        if (kind == PROP_FB_ID || kind == PROP_ROTATION || kind == PROP_MODE_ID ||
+            (kind >= PROP_RECT0 && plane_is_primary(tp_g.drm_fd, object_id))) {
             int i, slot = -1;
             for (i = 0; i < TP_REQ_MAX; i++) {
                 tp_req_prop* e = &tp_g.req_props[i];
@@ -432,9 +456,48 @@ TP_EXPORT void drmModeAtomicFree(drmModeAtomicReqPtr req) {
     if (tp_real.drmModeAtomicFree) tp_real.drmModeAtomicFree(req);
 }
 
+/* What a game's commit adds to the primary plane's rectangle (slang-global-shaders.md 7.2, tp_g.lock
+ * held): RECT_OUT the scanout buffer's own (a custom preset that rewrites it), RECT_OWN the game's own
+ * (the plane still holds the shaded buffer's, and this frame does not need it), RECT_NONE nothing. */
+enum { RECT_NONE = 0, RECT_OUT, RECT_OWN };
+
+static int rect_wanted(uint32_t out_fb) {
+    if (out_fb != 0 && tp_g.rect_rewrite) return RECT_OUT;
+    if (tp_g.rect_on_plane) return RECT_OWN;
+    return RECT_NONE;
+}
+
+/* Commits the game's own request (tp_g.lock held). While the plane holds the shaded buffer's
+ * rectangle, the game's own goes back with the frame: the kernel keeps a plane's values, so a game
+ * that sends only FB_ID would otherwise be cropped and placed for the shaded buffer. *rect_put
+ * becomes 0 when the game's rectangle went in; without it (a refusal) the request goes as it is. */
+static int commit_game_locked(int fd, drmModeAtomicReqPtr req, uint32_t flags, void* user_data, uint32_t plane,
+                              int* rect_put) {
+    if (tp_g.rect_on_plane && plane != 0) {
+        drmModeAtomicReqPtr dup = drmModeAtomicDuplicate(req);
+        int r = -ENOMEM;
+        if (dup) {
+            if (tp_shade_rect_add_locked(dup, plane, 1)) r = tp_real.drmModeAtomicCommit(fd, dup, flags, user_data);
+            tp_real.drmModeAtomicFree(dup);
+        }
+        if (r == 0) {
+            *rect_put = 0;
+            return 0;
+        }
+    }
+    return tp_real.drmModeAtomicCommit(fd, req, flags, user_data);
+}
+
 TP_EXPORT int drmModeAtomicCommit(int fd, drmModeAtomicReqPtr req, uint32_t flags, void* user_data) {
     uint32_t plane = 0, fb_prop = 0, game_fb = 0, out_fb = 0;
     int i, r, live;
+    /* The primary plane's rectangle this request sets itself (bit i: property i), and what the plane
+     * holds after a successful commit: 1 the shaded buffer's rectangle, 0 the game's own, -1 as
+     * before. */
+    uint32_t req_rect_plane = 0;
+    unsigned req_rect = 0;
+    int rect_put = -1;
+    uint64_t mode_blob = 0; /* the MODE_ID this request sets, 0 none */
     const int modeset = (flags & DRM_MODE_ATOMIC_ALLOW_MODESET) != 0;
     tp_real_resolve();
     if (tp_real.drmModeAtomicCommit == NULL) return -ENOSYS;
@@ -446,13 +509,27 @@ TP_EXPORT int drmModeAtomicCommit(int fd, drmModeAtomicReqPtr req, uint32_t flag
     tp_g.drm_fd = fd;
     for (i = 0; i < TP_REQ_MAX; i++) {
         const tp_req_prop* e = &tp_g.req_props[i];
-        if (e->req != req || !plane_is_primary(fd, e->object_id)) continue;
-        if (prop_kind(fd, e->property_id) == PROP_FB_ID && e->value != 0) {
+        int kind;
+        if (e->req != req) continue;
+        kind = prop_kind(fd, e->property_id); /* cached: no ioctl */
+        if (kind == PROP_MODE_ID) { /* a CRTC's: asked before plane_is_primary, which caches only planes */
+            mode_blob = e->value;
+            continue;
+        }
+        if (!plane_is_primary(fd, e->object_id)) continue;
+        if (kind == PROP_FB_ID && e->value != 0) {
             plane = e->object_id;
             fb_prop = e->property_id;
             game_fb = (uint32_t)e->value;
-        } else if (prop_kind(fd, e->property_id) == PROP_ROTATION) {
+        } else if (kind == PROP_ROTATION) {
             tp_g.plane_rotation = tp_plane_rotation_cw(e->value);
+        } else if (kind >= PROP_RECT0) {
+            tp_shade_note_rect_locked(e->object_id, kind - PROP_RECT0, e->property_id, e->value);
+            if (e->object_id != req_rect_plane) {
+                req_rect_plane = e->object_id;
+                req_rect = 0;
+            }
+            req_rect |= 1u << (kind - PROP_RECT0);
         }
     }
     if (game_fb != 0) {
@@ -464,14 +541,25 @@ TP_EXPORT int drmModeAtomicCommit(int fd, drmModeAtomicReqPtr req, uint32_t flag
     if (live && modeset) tp_menu_before_modeset_locked();
     if (live && !modeset) {
         int handled = 0;
+        /* The menu's commit carries the same rectangle as the commits below (7.2): a copy of the
+         * game's request with it added. A shaded buffer whose rectangle cannot go in is not shown. */
+        const int want = game_fb != 0 ? rect_wanted(out_fb) : RECT_NONE;
+        drmModeAtomicReqPtr mreq = req, rdup = NULL;
+        if (want != RECT_NONE && (rdup = drmModeAtomicDuplicate(req)) != NULL &&
+            tp_shade_rect_add_locked(rdup, plane, want == RECT_OWN))
+            mreq = rdup;
+        if (want == RECT_OUT && mreq == req) out_fb = 0;
         if (out_fb != 0) tp_menu_quad_ring_locked(out_fb); /* path (c) under S1: unshaded menu */
-        tp_menu_atomic_locked(fd, req, flags, user_data, plane, fb_prop, out_fb, &handled);
+        tp_menu_atomic_locked(fd, mreq, flags, user_data, plane, fb_prop, out_fb, &handled);
+        if (rdup) tp_real.drmModeAtomicFree(rdup);
         if (handled) { /* the menu plane's properties added to the game's own commit (2A.4 a) */
             tp_g.mk.game_atomic = 1;
             if (game_fb != 0) {
                 tp_g.last_shown_fb = out_fb ? out_fb : game_fb;
                 tp_shade_note_flip(&tp_g.shade, tp_now_ns(), out_fb != 0);
             }
+            if (mreq != req) tp_g.rect_on_plane = want == RECT_OUT;
+            else if (req_rect == 0xffu && req_rect_plane == tp_g.plane_rect_plane) tp_g.rect_on_plane = 0;
             pthread_mutex_unlock(&tp_g.lock);
             return 0;
         }
@@ -481,18 +569,32 @@ TP_EXPORT int drmModeAtomicCommit(int fd, drmModeAtomicReqPtr req, uint32_t flag
          * same pair keeps the one added last (drmModeAtomicCommit's sort and de-duplication), so
          * a copy with the scanout buffer appended carries everything else the game set unchanged
          * (to be confirmed against the shipped libdrm in SH-1). */
+        const int want = rect_wanted(out_fb);
         drmModeAtomicReqPtr dup = drmModeAtomicDuplicate(req);
         r = -ENOMEM;
         if (dup) {
-            if (tp_real.drmModeAtomicAddProperty(dup, plane, fb_prop, out_fb) >= 0)
-                r = tp_real.drmModeAtomicCommit(fd, dup, flags, user_data);
+            /* A custom preset on a plane that takes a rectangle (7.2): the scanout buffer's own SRC
+             * and CRTC go in the same commit; without that rectangle the buffer is not shown. After
+             * a rewritten frame, one drawn at the game's size (a built-in type, the test overlay)
+             * puts the game's own rectangle back. */
+            int ok = tp_real.drmModeAtomicAddProperty(dup, plane, fb_prop, out_fb) >= 0;
+            if (ok && want != RECT_NONE) {
+                if (tp_shade_rect_add_locked(dup, plane, want == RECT_OWN)) rect_put = want == RECT_OUT;
+                else if (want == RECT_OUT) ok = 0;
+            }
+            if (ok) r = tp_real.drmModeAtomicCommit(fd, dup, flags, user_data);
             tp_real.drmModeAtomicFree(dup);
         }
         if (r != 0) {
-            r = tp_real.drmModeAtomicCommit(fd, req, flags, user_data);
+            /* Refused: the plane keeps what it held, so the game's frame goes out with its own
+             * rectangle back when the plane holds the shaded buffer's. */
+            rect_put = -1;
+            r = commit_game_locked(fd, req, flags, user_data, plane, &rect_put);
             if (r == 0) tp_shade_demote(&tp_g.shade, TP_PATH_S2, "the shaded atomic commit was refused");
             out_fb = 0;
         }
+    } else if (game_fb != 0) {
+        r = commit_game_locked(fd, req, flags, user_data, plane, &rect_put);
     } else {
         r = tp_real.drmModeAtomicCommit(fd, req, flags, user_data);
     }
@@ -501,6 +603,14 @@ TP_EXPORT int drmModeAtomicCommit(int fd, drmModeAtomicReqPtr req, uint32_t flag
         if (game_fb != 0) {
             tp_shade_note_flip(&tp_g.shade, tp_now_ns(), out_fb != 0);
             tp_g.last_shown_fb = out_fb ? out_fb : game_fb;
+        }
+        /* What the plane holds now: what this commit added, else the game's own when its request
+         * set all eight values, else as before. */
+        if (rect_put >= 0) tp_g.rect_on_plane = rect_put;
+        else if (req_rect == 0xffu && req_rect_plane == tp_g.plane_rect_plane) tp_g.rect_on_plane = 0;
+        if (modeset && mode_blob != 0 && mode_blob != s_mode_blob) {
+            s_mode_blob = mode_blob;
+            tp_shade_mode_changed_locked();
         }
     }
     if (tp_menu_live()) {

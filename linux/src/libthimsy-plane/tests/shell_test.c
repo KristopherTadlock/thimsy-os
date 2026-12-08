@@ -31,6 +31,14 @@
  *   gate_listener   Thimsy's SDL's gate listener (thimsy_plane_gate_listener, SDL-PATCH): told 1 at
  *                   `pause on`, nothing at a second one, 0 at `pause off`, on the hook's thread with
  *                   the hook's lock free; nothing once removed
+ *   plane_rect      SHADE-CHAIN (slang-global-shaders.md 7.2): an atomic game whose plane scales
+ *                   SRC (0,0,320,240) to CRTC (80,0,480,360), under a custom preset on Just Games:
+ *                   the commit carries a 480x360 scanout buffer with SRC (0,0,480,360) and the
+ *                   game's CRTC; with the shader off the first unshaded frame puts the game's SRC
+ *                   back; after another rewrite, a built-in type while the game sends only FB_ID
+ *                   puts it back with the first frame drawn at the game's size
+ *   no_float        a custom preset on Just Games on a GPU without float colour buffers (the fake
+ *                   GL has no extensions): the shader line says no_float_buffers (GRID-FLOATNOTE)
  */
 #define _GNU_SOURCE
 
@@ -758,6 +766,225 @@ static void scenario_gate_listener(void) {
     no_violations();
 }
 
+/* ---- A plane's rectangle (SHADE-CHAIN, slang-global-shaders.md 7.2) ---------------------------- */
+
+#define PRIMARY 30u
+/* The fake's property ids (tests/fake/fake_kms.c): FB_ID 1, CRTC_ID 2, SRC_X 3 ... CRTC_H 10. */
+#define PROP_FB_ID 1u
+#define PROP_CRTC_ID 2u
+#define PROP_SRC_X 3u
+#define BUNDLE_KEY "0123456789abcdef0123456789abcdef"
+
+static const char kCustomOn[] =
+    "persist.gammaos.shader.enable=1\npersist.gammaos.shader.type=custom-gl\npersist.gammaos.shader.custom.target=surface\n";
+static const char kShaderOff[] = "persist.gammaos.shader.enable=0\npersist.gammaos.shader.type=custom-gl\n";
+static const char kBuiltinOn[] = "persist.gammaos.shader.enable=1\npersist.gammaos.shader.type=crt-simple\n";
+
+/* A one-pass format-1 copy (the fake GL compiles anything; this is what a real one would run). */
+static const char kCopyPass[] =
+    "#if defined(VERTEX)\n"
+    "TS_ATTR vec2 aPosition;\n"
+    "TS_ATTR vec2 TexCoord;\n"
+    "TS_VARY vec2 vTex;\n"
+    "void main() {\n"
+    "    vTex = TexCoord;\n"
+    "    gl_Position = vec4(aPosition, 0.0, 1.0);\n"
+    "}\n"
+    "#elif defined(FRAGMENT)\n"
+    "uniform sampler2D Source;\n"
+    "TS_VARY vec2 vTex;\n"
+    "void main() {\n"
+    "    TS_FRAG_COLOR = TS_TEX(Source, vTex);\n"
+    "}\n"
+    "#endif\n";
+
+/* Written whole and renamed into place, so the hook's inotify watch reads it once, complete. */
+static void write_text_file(const char* path, const char* text) {
+    char tmp[800];
+    FILE* f;
+    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    f = fopen(tmp, "w");
+    if (f == NULL) {
+        fprintf(stderr, "cannot write %s: %s\n", tmp, strerror(errno));
+        return;
+    }
+    fputs(text, f);
+    fclose(f);
+    if (rename(tmp, path) != 0) fprintf(stderr, "cannot rename %s: %s\n", tmp, strerror(errno));
+}
+
+static void write_settings(const char* text) {
+    char path[600];
+    snprintf(path, sizeof(path), "%s/persist.props", s_dir);
+    write_text_file(path, text);
+}
+
+/* A one-pass format-1 bundle in the scenario's own shader cache, published for target. */
+static void write_custom_bundle(const char* target) {
+    char dir[600], path[700], value[64];
+    snprintf(dir, sizeof(dir), "%s/cache", s_dir);
+    mkdir(dir, 0700);
+    setenv("THIMSY_SHADER_CACHE", dir, 1);
+    snprintf(dir, sizeof(dir), "%s/cache/%s", s_dir, BUNDLE_KEY);
+    mkdir(dir, 0700);
+    snprintf(path, sizeof(path), "%s/manifest", dir);
+    write_text_file(path, "needs es100\npass 0 copy.glsl scale=viewport:1 filter=nearest wrap=clamp\n");
+    snprintf(path, sizeof(path), "%s/copy.glsl", dir);
+    write_text_file(path, kCopyPass);
+    snprintf(path, sizeof(path), "%s/run/sys.thimsy.shader.bundle", s_dir);
+    snprintf(value, sizeof(value), "%s:%s", target, BUNDLE_KEY);
+    write_text_file(path, value);
+}
+
+/* An atomic game: its buffers at w x h on the 640x480 mode the device starts with (no mode set of
+ * its own), the atomic cap set. */
+static void atomic_game_start(game* g, uint32_t w, uint32_t h) {
+    int i;
+    memset(g, 0, sizeof(*g));
+    g->fd = 10;
+    g->w = w;
+    g->h = h;
+    g->gbm = gbm_create_device(g->fd);
+    fk_egl_make_game_current();
+    eglSwapBuffers(fk_egl_display(), fk_egl_game_surface()); /* the hook learns the display */
+    for (i = 0; i < 2; i++) {
+        struct drm_mode_create_dumb cd;
+        uint32_t handles[4] = {0, 0, 0, 0}, pitches[4] = {0, 0, 0, 0}, offsets[4] = {0, 0, 0, 0};
+        memset(&cd, 0, sizeof(cd));
+        cd.width = w;
+        cd.height = h;
+        cd.bpp = 32;
+        drmIoctl(g->fd, DRM_IOCTL_MODE_CREATE_DUMB, &cd);
+        handles[0] = cd.handle;
+        pitches[0] = cd.pitch;
+        drmModeAddFB2(g->fd, w, h, DRM_FORMAT_XRGB8888, handles, pitches, offsets, &g->fbs[i], 0);
+    }
+    drmSetClientCap(g->fd, DRM_CLIENT_CAP_ATOMIC, 1);
+}
+
+/* One frame: FB_ID and CRTC_ID on the primary and, with rect (SRC x y w h in pixels, CRTC x y w h),
+ * the plane's rectangle as SDL3-style plane scaling sets it. */
+static int atomic_flip(game* g, int i, const uint32_t* rect) {
+    drmModeAtomicReqPtr req;
+    int k, r;
+    eglSwapBuffers(fk_egl_display(), fk_egl_game_surface());
+    req = drmModeAtomicAlloc();
+    if (req == NULL) return -ENOMEM;
+    drmModeAtomicAddProperty(req, PRIMARY, PROP_FB_ID, g->fbs[i & 1]);
+    drmModeAtomicAddProperty(req, PRIMARY, PROP_CRTC_ID, CRTC);
+    for (k = 0; rect != NULL && k < 8; k++)
+        drmModeAtomicAddProperty(req, PRIMARY, PROP_SRC_X + (uint32_t)k, k < 4 ? (uint64_t)rect[k] << 16 : (uint64_t)rect[k]);
+    r = drmModeAtomicCommit(g->fd, req, EVENT | DRM_MODE_ATOMIC_NONBLOCK, UD);
+    drmModeAtomicFree(req);
+    return r;
+}
+
+static int shows_game(const game* g) {
+    const uint32_t fb = fk_plane_fb(PRIMARY);
+    return fb == g->fbs[0] || fb == g->fbs[1];
+}
+
+/* The size of the buffer the primary shows, 0x0 for none. */
+static void shown_size(uint32_t* w, uint32_t* h) {
+    *w = *h = 0;
+    if (!fk_fb_size(fk_plane_fb(PRIMARY), w, h)) *w = *h = 0;
+}
+
+/* The primary's rectangle: SRC (0, 0, sw, sh) and CRTC (cx, cy, cw, ch). */
+static int plane_rect_is(uint32_t sw, uint32_t sh, uint32_t cx, uint32_t cy, uint32_t cw, uint32_t ch) {
+    return fk_plane_prop(PRIMARY, "SRC_X") == 0 && fk_plane_prop(PRIMARY, "SRC_Y") == 0 &&
+           fk_plane_prop(PRIMARY, "SRC_W") == ((uint64_t)sw << 16) && fk_plane_prop(PRIMARY, "SRC_H") == ((uint64_t)sh << 16) &&
+           fk_plane_prop(PRIMARY, "CRTC_X") == cx && fk_plane_prop(PRIMARY, "CRTC_Y") == cy &&
+           fk_plane_prop(PRIMARY, "CRTC_W") == cw && fk_plane_prop(PRIMARY, "CRTC_H") == ch;
+}
+
+static const char* plane_rect_text(void) {
+    static char text[160];
+    snprintf(text, sizeof(text), "fb %u SRC (%llu,%llu,%llu,%llu) CRTC (%llu,%llu,%llu,%llu)", fk_plane_fb(PRIMARY),
+             (unsigned long long)(fk_plane_prop(PRIMARY, "SRC_X") >> 16), (unsigned long long)(fk_plane_prop(PRIMARY, "SRC_Y") >> 16),
+             (unsigned long long)(fk_plane_prop(PRIMARY, "SRC_W") >> 16), (unsigned long long)(fk_plane_prop(PRIMARY, "SRC_H") >> 16),
+             (unsigned long long)fk_plane_prop(PRIMARY, "CRTC_X"), (unsigned long long)fk_plane_prop(PRIMARY, "CRTC_Y"),
+             (unsigned long long)fk_plane_prop(PRIMARY, "CRTC_W"), (unsigned long long)fk_plane_prop(PRIMARY, "CRTC_H"));
+    return text;
+}
+
+static void scenario_plane_rect(void) {
+    static const uint32_t kRect[8] = {0, 0, 320, 240, 80, 0, 480, 360};
+    game g;
+    uint32_t w = 0, h = 0;
+    int i = 0, n, ok;
+    unsetenv("THIMSY_OVERLAY_SOCK"); /* the shader alone */
+    write_custom_bundle("surface");
+    write_settings(kCustomOn);
+    dev_h700();
+    atomic_game_start(&g, 320, 240);
+
+    /* (a) The preset draws the plane's scaling: a CRTC-sized buffer, SRC its whole, the game's CRTC. */
+    for (n = 0, ok = 0; n < 150 && !ok; n++) {
+        CHECK(atomic_flip(&g, i++, kRect) == 0, "frame %d is committed", i);
+        ok = !shows_game(&g) && fk_plane_fb(PRIMARY) != 0;
+        if (!ok) sleep_ms(20);
+    }
+    shown_size(&w, &h);
+    CHECK(ok && w == 480 && h == 360, "the custom preset's scanout buffer is CRTC-sized: %ux%u\n%s", w, h, fk_log());
+    CHECK(plane_rect_is(480, 360, 80, 0, 480, 360), "SRC (0,0,480,360) and the game's CRTC: %s", plane_rect_text());
+
+    /* (b) Shader off; the game now sends only FB_ID: its first unshaded frame has its own SRC back. */
+    write_settings(kShaderOff);
+    for (n = 0, ok = 0; n < 150 && !ok; n++) {
+        atomic_flip(&g, i++, NULL);
+        ok = shows_game(&g);
+        if (!ok) sleep_ms(20);
+    }
+    CHECK(ok, "the shader goes off");
+    CHECK(plane_rect_is(320, 240, 80, 0, 480, 360), "the first unshaded frame carries the game's rectangle: %s",
+          plane_rect_text());
+    atomic_flip(&g, i++, NULL);
+    CHECK(shows_game(&g) && plane_rect_is(320, 240, 80, 0, 480, 360), "and it stays: %s", plane_rect_text());
+
+    /* (c) The preset again (the hook still knows the rectangle), then a built-in type, FB_ID alone. */
+    write_settings(kCustomOn);
+    for (n = 0, ok = 0; n < 150 && !ok; n++) {
+        atomic_flip(&g, i++, NULL);
+        shown_size(&w, &h);
+        ok = !shows_game(&g) && w == 480 && h == 360 && plane_rect_is(480, 360, 80, 0, 480, 360);
+        if (!ok) sleep_ms(20);
+    }
+    CHECK(ok, "the rewrite again with FB_ID alone: %s", plane_rect_text());
+    write_settings(kBuiltinOn);
+    for (n = 0, ok = 0; n < 150 && !ok; n++) {
+        atomic_flip(&g, i++, NULL);
+        shown_size(&w, &h);
+        ok = !(w == 480 && h == 360);
+        if (!ok) sleep_ms(20);
+    }
+    CHECK(ok && w == 320 && h == 240, "a frame at the game's size: %ux%u", w, h);
+    CHECK(plane_rect_is(320, 240, 80, 0, 480, 360), "its commit put the game's rectangle back: %s", plane_rect_text());
+    for (n = 0, ok = 0; n < 150 && !ok; n++) {
+        atomic_flip(&g, i++, NULL);
+        ok = !shows_game(&g) && fk_plane_fb(PRIMARY) != 0;
+        if (!ok) sleep_ms(20);
+    }
+    shown_size(&w, &h);
+    CHECK(ok && w == 320 && h == 240 && plane_rect_is(320, 240, 80, 0, 480, 360),
+          "shaded at the game's size on the game's rectangle: %ux%u, %s", w, h, plane_rect_text());
+    no_violations();
+}
+
+static void scenario_no_float(void) {
+    overlay o;
+    game g;
+    write_custom_bundle("surface");
+    dev_h700();
+    CHECK(connect_game(&o, &g, 640, 480), "connected");
+    write_settings(kCustomOn);
+    game_run(&g, EVENT);
+    CHECK(ov_expect(&o, "shader no_float_buffers ", 5000), "a preset on Just Games without float colour buffers: '%s'",
+          s_got);
+    game_stop(&g);
+    no_violations();
+}
+
 /* ---- Running them ----------------------------------------------------------------------------- */
 
 typedef struct {
@@ -770,6 +997,7 @@ static const scenario kScenarios[] = {
     {"demotion", scenario_demotion}, {"x_name", scenario_x_name}, {"path_b", scenario_path_b},
     {"path_d", scenario_path_d},   {"modeset", scenario_modeset}, {"afbc", scenario_afbc},
     {"reinit", scenario_reinit},   {"gate_listener", scenario_gate_listener},
+    {"plane_rect", scenario_plane_rect}, {"no_float", scenario_no_float},
 };
 
 int main(int argc, char** argv) {
