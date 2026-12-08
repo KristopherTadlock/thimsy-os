@@ -105,6 +105,17 @@ class Programs(util.TestCase):
                            "SuspendPlan.CloseKillsFrozenWithoutAThawFirst",
                            "SuspendPlan.ASuspendWithNoAnswerStillGetsItsResume")
 
+    def test_dual_screen_touch_only_decision(self):
+        """Dual Screen over a game (dualfocus48, D1, R1, R2): the Quick Menu, Applications and power-hold menus are
+        touch-only, so they neither freeze the game nor drop its input nor read the pad; a single screen and a
+        Dual Screen with no game are as before; the map, the keyboard and pop-ups keep the pad; only the pad is
+        ignored, never the chord, the touch or the system keys."""
+        self.expect_passed(self.run_program("suspendplan"), "DualFocus.ASingleScreenIsExactlyWhatItAlwaysWas",
+                           "DualFocus.OverAGameTheQuickMenuApplicationsAndPowerHoldAreTouchOnly",
+                           "DualFocus.TheControllerViewTheKeyboardAndPopUpsKeepTheirPadOverAGame",
+                           "DualFocus.DualScreenWithNoGameIsAsBefore",
+                           "DualFocus.OnlyThePadIsIgnoredNotTheChordTheTouchOrTheKeysThatReachTheQuickMenuAndHome")
+
     def test_heartbeat(self):
         self.run_program("rescueshm")
 

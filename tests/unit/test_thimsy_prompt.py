@@ -537,7 +537,8 @@ class Patch(util.TestCase):
         self.assertIn("renderBanner();       // an app's toast", rend)
         self.assertIn("bannerParkedTick();", self.added(f"{NANO}/NanoMenu.cpp"))
         ov = self.added(f"{NANO}/NanoMenuOverlay.cpp")
-        self.assertIn("!mOverlayWallpaper && !mPromptStandalone && !mPromptRaise;", ov)
+        # (dualfocus48: the game's keyboard alone stays on the main screen too)
+        self.assertIn("!mOverlayWallpaper && !mPromptStandalone && !mPromptRaise &&\n                 !mOskOverApp;", ov)
         self.assertIn("bannerLayerRelease(false);", ov)
 
     def test_a_usb_deny_answers_only_its_own_key(self):
