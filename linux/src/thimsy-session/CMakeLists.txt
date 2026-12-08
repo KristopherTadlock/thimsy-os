@@ -66,6 +66,7 @@ set(_core_sources
     src/core/GpuEnv.cpp
     src/core/AudioRoute.cpp
     src/core/Module.cpp
+    src/core/PowerWatch.cpp
     src/io/Sysfs.cpp
     src/io/Blkid.cpp
     src/io/Mounter.cpp

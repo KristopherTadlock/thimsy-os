@@ -157,6 +157,10 @@ bool Context::timerSet(int id) const { return host_->timers_.count(std::make_pai
 
 void Context::dozeReasonChanged() { services().dozeReasonsChanged(); }
 
+void Context::wakeScreen(const std::string& why) { services().wakeScreen(name_ + ": " + why); }
+void Context::keepScreenOff(const std::string& why) { services().keepScreenOff(name_ + ": " + why); }
+bool Context::screenKeptOff() const { return services().screenKeptOff(); }
+
 // ---- ModuleHost --------------------------------------------------------------------------------
 
 ModuleHost::ModuleHost(std::vector<std::unique_ptr<Module>> modules) {

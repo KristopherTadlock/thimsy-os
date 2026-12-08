@@ -175,6 +175,18 @@ class Services {
     // The environment a game gets from the session: the GPU pack's environment, then every
     // module's gameEnvironment contribution. SESSION-LAUNCH adds overlay.md 4.2's own variables.
     virtual Env gameEnvironment(const GameInfo& game) = 0;
+
+    // The screen after a sleep (SESSION-POWER's PlugWake, DECISIONS.md CU-SESSION-POWER-9). Not pure
+    // virtual, so a test's fake need not have them:
+    // - wakeScreen: a doze ends with the screen on, as the power key ends it; nothing otherwise.
+    // - keepScreenOff: called from a PostWake step ranked below sleeprank::kWakeBacklight, this wake
+    //   leaves the backlight off (its level kept for the next wake), and once the wake's steps are
+    //   done the device sleeps again: a doze while something holds one, else a suspend. Nothing at
+    //   other times.
+    // - screenKeptOff: true from keepScreenOff until the backlight is lit again.
+    virtual void wakeScreen(const std::string& /*why*/) {}
+    virtual void keepScreenOff(const std::string& /*why*/) {}
+    virtual bool screenKeptOff() const { return false; }
 };
 
 class ModuleHost;
@@ -212,6 +224,11 @@ class Context {
 
     // Call when dozeReason() changes, so the session can end a doze nobody holds.
     void dozeReasonChanged();
+
+    // The screen after a sleep (Services::wakeScreen, keepScreenOff, screenKeptOff).
+    void wakeScreen(const std::string& why);
+    void keepScreenOff(const std::string& why);
+    bool screenKeptOff() const;
 
  private:
     friend class ModuleHost;
