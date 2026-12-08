@@ -7,9 +7,10 @@
 #   cxx     the small C++ suites with g++ and make, each behind linux/tools/build_guard.sh --light and
 #           the lock /tmp/thimsy-cxx.lock: libthimsy, Nano's compat shims, layer-2 stubs
 #           (check-stubs), check-unit-0 and check-headless-0, the Linux platform's shell gate and
-#           control keys (platform/linux/tests/platform.mk), thimsy-padd, thimsy-session. The stubs
-#           and headless suites run under check-unit-0's guard class, the platform one under
-#           check-compat's. On Linux directly; elsewhere in WSL (THIMSY_WSL_DISTRO,
+#           control keys (platform/linux/tests/platform.mk), thimsy-padd, thimsy-session,
+#           thimsy-update (its unit tests and tools/mkupdate.py's). The stubs and headless suites run
+#           under check-unit-0's guard class, the platform one under check-compat's, thimsy-update
+#           under thimsy-session's. On Linux directly; elsewhere in WSL (THIMSY_WSL_DISTRO,
 #           default Ubuntu), on a copy under ~/.cache/thimsy/cxx-src-<key> when the checkout is on /mnt.
 #           The whole run holds the lock, and every checkout builds under its own
 #           ~/.cache/thimsy/cxx-<key> (<key>: cksum of the checkout's path).
@@ -100,6 +101,8 @@ case "$mode" in
       PLAT_O="$out/nano-host/platform-linux" COMPAT_O="$out/nano-host/compat"
     suite thimsy-padd thimsy-padd -C linux/src/thimsy-padd check O="$out/thimsy-padd"
     suite thimsy-session thimsy-session -C linux/src/thimsy-session check O="$out/thimsy-session"
+    # thimsy-update (CU-UPDATER) is about thimsy-session's size and runs under its guard class.
+    suite thimsy-update thimsy-session -C linux/src/thimsy-update check O="$out/thimsy-update"
     if [ -n "$failed" ]; then
       echo "tests/run.sh cxx: FAILED:$failed" >&2
       exit 1
