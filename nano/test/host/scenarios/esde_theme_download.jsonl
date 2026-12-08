@@ -1,0 +1,28 @@
+# ESDE-THEMES (CU-ESDE-THEMES): the ES-DE menu's THEME DOWNLOADER on the seams, end to end: the list
+# and the set's zip come from the local HTTP fixture (boot.http; the host's Http sends gitlab.com and
+# github.com there), the zip is unpacked by nanoarc and the set moved into place by FileOps. The master
+# zip is missing (404), so the main zip is used, as on a repository whose branch is main. Afterwards the
+# set is in /data/system/nano_esde_themes (the image's /data link, as on the device), the staging folder
+# is gone, the owner fix-up was asked for, and no Android program ran.
+# TODO(G10): the key sequences are first guesses (Start opens the ES-DE menu on its first row, THEME
+# DOWNLOADER; A opens it and fetches the list; A on its first row installs); fix them from the first
+# run's captures and events. nano-headless must link nanoarc (libziparchive, the LZMA SDK; TODO.md G10).
+{"boot": {"props": {"persist.gammaos.nano.ndstheme": "3", "persist.gammaos.nano.esde.themeset": "colorful-simplified-es-de", "persist.gammaos.nano.grab_input": "1"}, "http": {"files": {"gitlab.com/es-de/themes/themes-list/-/raw/master/themes.json": "{\n \"themes\": [\n  {\n   \"name\": \"Mini\",\n   \"reponame\": \"mini-es-de\",\n   \"url\": \"https://github.com/thimsy-test/mini-es-de.git\",\n   \"author\": \"Thimsy tests\",\n   \"variants\": [\n    \"default\"\n   ],\n   \"colorSchemes\": [\n    \"dark\"\n   ],\n   \"aspectRatios\": [\n    \"16:9\"\n   ],\n   \"fontSizes\": []\n  }\n ]\n}\n"}, "zips": {"github.com/thimsy-test/mini-es-de/archive/refs/heads/main.zip": {"mini-es-de-main/capabilities.xml": "<?xml version=\"1.0\"?>\n<themeCapabilities>\n <themeName>Mini</themeName>\n <aspectRatio>16:9</aspectRatio>\n</themeCapabilities>\n", "mini-es-de-main/theme.xml": "<theme>\n <view name=\"system\"/>\n</theme>\n", "mini-es-de-main/README.md": "A theme set for the theme downloader's host scenario. Padding so the zip is over 1000 bytes. Padding so the zip is over 1000 bytes. Padding so the zip is over 1000 bytes. Padding so the zip is over 1000 bytes. Padding so the zip is over 1000 bytes. Padding so the zip is over 1000 bytes. Padding so the zip is over 1000 bytes. Padding so the zip is over 1000 bytes. Padding so the zip is over 1000 bytes. Padding so the zip is over 1000 bytes. Padding so the zip is over 1000 bytes. Padding so the zip is over 1000 bytes. Padding so the zip is over 1000 bytes. Padding so the zip is over 1000 bytes. Padding so the zip is over 1000 bytes. Padding so the zip is over 1000 bytes. Padding so the zip is over 1000 bytes. Padding so the zip is over 1000 bytes. Padding so the zip is over 1000 bytes. Padding so the zip is over 1000 bytes. Padding so the zip is over 1000 bytes. Padding so the zip is over 1000 bytes. Padding so the zip is over 1000 bytes. Padding so the zip is over 1000 bytes. Padding so the zip is over 1000 bytes. Padding so the zip is over 1000 bytes. Padding so the zip is over 1000 bytes. Padding so the zip is over 1000 bytes. Padding so the zip is over 1000 bytes. Padding so the zip is over 1000 bytes. Padding so the zip is over 1000 bytes. Padding so the zip is over 1000 bytes. Padding so the zip is over 1000 bytes. Padding so the zip is over 1000 bytes. Padding so the zip is over 1000 bytes. Padding so the zip is over 1000 bytes. Padding so the zip is over 1000 bytes. Padding so the zip is over 1000 bytes. Padding so the zip is over 1000 bytes. Padding so the zip is over 1000 bytes. \n"}}}}}
+{"expect": {"present_count_at_least": 5}, "within_ms": 30000}
+{"press": "START", "note": "TODO(G10): the ES-DE menu, on THEME DOWNLOADER"}
+{"wait_ms": 500}
+{"press": "A", "note": "TODO(G10): open the downloader: the list is fetched"}
+{"expect": {"event": {"ev": "http", "fn": "download", "url": "https://gitlab.com/es-de/themes/themes-list/-/raw/master/themes.json", "status": "ok"}}, "within_ms": 10000}
+{"expect_file": {"path": "/data/system/nano_esde_themes/.themes.json", "contains": "\"mini-es-de\""}, "note": "the root was made before the fetch"}
+{"wait_ms": 1000, "note": "the list is shown"}
+{"press": "A", "note": "TODO(G10): install the first set, Mini"}
+{"expect_file": {"path": "/data/system/nano_esde_themes/mini-es-de/capabilities.xml", "contains": "<themeName>Mini</themeName>"}, "within_ms": 20000}
+{"expect_file": {"path": "/data/system/nano_esde_themes/mini-es-de/theme.xml", "contains": "<theme>"}}
+{"expect": {"event": {"ev": "http", "fn": "download", "url": "https://github.com/thimsy-test/mini-es-de/archive/refs/heads/master.zip", "status": "http-error"}}, "note": "master first: 404"}
+{"expect": {"event": {"ev": "http", "fn": "download", "url": "https://github.com/thimsy-test/mini-es-de/archive/refs/heads/main.zip", "status": "ok"}}}
+{"expect": {"event": {"ev": "fileops", "fn": "moveTo", "path": "/data/system/nano_esde_themes/.dl_stage/tree/mini-es-de-main", "ok": true}}}
+{"expect": {"event": {"ev": "fileops", "fn": "fixOwnership", "path": "/data/system/nano_esde_themes/mini-es-de", "owner": "system", "recursive": true, "ok": true}}}
+{"expect_file": {"path": "/data/system/nano_esde_themes/.dl_stage/theme.zip", "exists": false}, "note": "the staging folder is removed"}
+{"expect_file": {"path": "/data/system/nano_esde_themes/mini-es-de/theme.zip", "exists": false}, "note": "the zip does not travel with the set"}
+{"expect_no_shell": ["/system/bin/", "gammaos-net", "nsenter", "unzip", "mkdir", "rm ", "mv ", "chown", "restorecon"]}
+{"quit": true, "within_ms": 10000}

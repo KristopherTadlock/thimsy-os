@@ -148,10 +148,44 @@ class ScenarioFormat(util.TestCase):
             '{"boot": {"caps": {"GlobalShaders": 1}}}',
             '{"boot": {"caps": {"global_shaders": true}}}',   # Caps go by their enumerator names
             '{"boot": {"caps": {"shaders": true}}}',
+            '{"boot": {"http": {"files": {"/gitlab.com/a": "x"}}}}',      # relative to the fixture's root
+            '{"boot": {"http": {"files": {"h/../x": "x"}}}}',
+            '{"boot": {"http": {"files": {"h/a": 1}}}}',
+            '{"boot": {"http": {"zips": {"h/a.zip": {}}}}}',               # a zip needs an entry
+            '{"boot": {"http": {"zips": {"h/a.zip": {"/x": "y"}}}}}',
+            '{"boot": {"http": {"files": {"h/a": "x"}, "zips": {"h/a": {"b": "c"}}}}}',
+            '{"boot": {"http": {"routes": {}}}}',
         ]
         for text in bad:
             with self.assertRaises(ScenarioError, msg=text):
                 nano_scenario.parse(text)
+
+    def test_http_fixture_files(self):
+        """boot.http laid out as the fixture serves it (CU-ESDE-THEMES): files by "<host>/<path>", zips
+        stored with their folders' entries, served on loopback by http_fixture.py in this process."""
+        import tempfile
+        import urllib.request
+        import zipfile
+        http = {"files": {"gitlab.com/a/list.json": '{"themes": []}'},
+                "zips": {"github.com/o/r/archive/refs/heads/main.zip": {"r-main/capabilities.xml": "<x/>",
+                                                                        "r-main/sub/t.xml": "<t/>"}}}
+        boot = nano_scenario.parse(json.dumps({"boot": {"http": http}}))[0]["boot"]
+        self.assertNotIn("http", nano_scenario.host_config(boot))   # the runner's, not nano-headless's
+        root = tempfile.mkdtemp(prefix="thimsy-http-root-")
+        self.addCleanup(shutil.rmtree, root, True)
+        nano_scenario.write_http_root(boot["http"], root)
+        with zipfile.ZipFile(os.path.join(root, "github.com", "o", "r", "archive", "refs", "heads", "main.zip")) as z:
+            self.assertEqual(z.namelist(), ["r-main/", "r-main/capabilities.xml", "r-main/sub/", "r-main/sub/t.xml"])
+            self.assertTrue(all(i.compress_type == zipfile.ZIP_STORED for i in z.infolist()))
+            self.assertEqual(z.read("r-main/sub/t.xml"), b"<t/>")
+        fixture = nano_scenario.load_http_fixture()
+        server = fixture.make_server(root)
+        fixture.serve_in_thread(server)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        host, port = server.server_address[:2]
+        with urllib.request.urlopen("http://%s:%d/gitlab.com/a/list.json" % (host, port), timeout=10) as r:
+            self.assertEqual(r.read(), b'{"themes": []}')
 
     def test_comments_and_line_numbers(self):
         steps = nano_scenario.parse('# c\n\n// c\n{"boot": {}}\n{"wait_ms": 5}', "t")
