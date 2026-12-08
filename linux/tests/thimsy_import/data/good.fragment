@@ -30,3 +30,5 @@ CONFIG_NFS_V4=y
 CONFIG_NFS_V4_1=y
 # thimsy-session's Syncthing pack (kernel-critical.d/syncthing.conf, RK3566)
 CONFIG_BLK_DEV_LOOP=y
+# thimsy-sharefs's WebDAV and FTP shares (kernel-critical.d/fuse.conf, every family)
+CONFIG_FUSE_FS=y

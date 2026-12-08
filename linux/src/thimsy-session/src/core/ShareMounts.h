@@ -17,8 +17,11 @@
 // SMB goes to the kernel's cifs client (SMB 3, then 2.1 when the server refuses 3), NFS to its nfs
 // client (version 3, as Android's libnfs, then 4.1). Both mount at /mnt/shares/<name>, owned by nano
 // (SMB: uid and gid 1000; NFS: the server's owners), nosuid and nodev, read-only when the slot says
-// so. WebDAV and FTP need a user-space client (thimsy-sharefs, the WEBDAV package); until then such a
-// slot reports "failed" and is not retried.
+// so. WebDAV and FTP go to thimsy-sharefs (WEBDAV, OA-83 OQ-WEBDAV; DECISIONS.md CU-WEBDAV), a FUSE
+// client on libcurl that runs as nano: the session opens /dev/fuse, starts the client with it, and
+// mounts "fuse.thimsy-sharefs" at /mnt/shares/<name> once the client has reached the server
+// (FuseClient below; io/ShareIo.h has the handshake). An image without thimsy-sharefs reports
+// "failed" for such a slot and does not retry it.
 //
 // Pure: no clock, no file, no system call. Times are CLOCK_MONOTONIC milliseconds (Types.h).
 #pragma once
@@ -98,9 +101,13 @@ bool validName(const std::string& name);
 // /mnt/shares/<name>.
 std::string mountPoint(const std::string& name);
 
+// Whether a kind is mounted by thimsy-sharefs (WebDAV, FTP) rather than by a kernel client.
+bool usesFuseClient(Kind kind);
+
 // Why the slot cannot be mounted ("" when it can), for the log: Nano's own checks (its editor
-// refuses to switch such a slot on) and what the kernel's clients cannot take.
-std::string configProblem(const Config& c);
+// refuses to switch such a slot on) and what the clients cannot take. fuseClient: the image has
+// thimsy-sharefs and /dev/fuse; without it a WebDAV or FTP slot is a problem.
+std::string configProblem(const Config& c, bool fuseClient = false);
 
 // One mount(2) call: mount(source, target, fsType, flags, data).
 struct MountCall {
@@ -117,6 +124,39 @@ std::vector<MountCall> mountCalls(const Config& c, const std::string& address);
 
 // The data with the password's value replaced by "<redacted>", for logs and fake hardware.
 std::string redactData(const std::string& data);
+
+// ---- thimsy-sharefs (WebDAV, FTP) ------------------------------------------------------------------
+
+// The client's program, its file system type and where it may keep the files being written.
+constexpr const char kFuseClientPath[] = "/usr/libexec/thimsy/thimsy-sharefs";
+constexpr const char kFuseFsType[] = "fuse.thimsy-sharefs";
+constexpr const char kSpoolRoot[] = "/storage/.cache/thimsy-sharefs";
+// The client's descriptors (its documented interface, linux/src/thimsy-sharefs/README.md): the
+// opened /dev/fuse, the password (read to its end), the status line it writes once the server
+// answered ("probed"), and the line the session writes once the mount is made ("go").
+constexpr int kFuseFd = 3;
+constexpr int kPasswordFd = 4;
+constexpr int kStatusFd = 5;
+constexpr int kGoFd = 6;
+
+// How the session starts and mounts the client for a slot.
+struct FuseClient {
+    std::vector<std::string> args;   // after the program: no password (it goes through kPasswordFd)
+    std::string spoolDir;            // kSpoolRoot/<slot>, made by the session, owned by nano
+    std::string source;              // the mount's source: the server's URL, without credentials
+    unsigned long flags = 0;         // nosuid, nodev, and read-only when the slot says so
+    std::string what;                // for the log: "WebDAV", "WebDAV over TLS", "FTP", "FTP over TLS"
+};
+// Empty args when configProblem(c, true) is not "".
+FuseClient fuseClient(const Config& c);
+// mount(2)'s data for the opened /dev/fuse at fd: the kernel's FUSE options. Owned by nano, other
+// users allowed (the session and the games' processes reach it as Nano does), the kernel checks the
+// modes the client reports (0664 files, 0775 folders).
+std::string fuseMountData(int fd);
+// Whether the client's status text so far holds its "probed" line.
+bool clientProbed(const std::string& statusText);
+// The mount points under /mnt/shares in mountinfo text that thimsy-sharefs serves (kFuseFsType).
+std::vector<std::string> fuseSharesInMountInfo(const std::string& mountinfo);
 
 // What a failed call's errno means for this kind of share (a guess per errno, checked on a unit:
 // TODO.md "Phase 0, network shares").
@@ -188,7 +228,9 @@ struct ShareStep {
 //     and a Read Only change (a flag of the mount) are the exceptions: down, and up again after
 //     kSettleMs. Nano switches a share off for a rename and off and on for Read Only, but the
 //     session can read the off and on as one unchanged "enabled";
-//   - a slot switched off, removed or renamed has its error cleared.
+//   - a slot switched off, removed or renamed has its error cleared;
+//   - a WebDAV or FTP mount whose client ended (lost) is taken down and tried again after
+//     retryDelay, with the client's reason as the error.
 class Planner {
  public:
     Planner();
@@ -210,6 +252,15 @@ class Planner {
     // The end of the attempt a Mount step started. ok: mounted at the step's mount point; else
     // error says why (an attempt ended by a sleep or the network's loss is not counted).
     void mountDone(int slot, bool ok, Error error, Ms now);
+    // The client serving the slot's mount at mountPoint ended on its own (thimsy-sharefs crashed or
+    // was killed): its dead mount is taken down, error is shown and the slot is tried again after
+    // retryDelay, as a failed attempt; a client that keeps ending backs off further each time, even
+    // though each mount between succeeded. Nothing when the slot is not mounted there (a mount the
+    // planner took down already, whose client ended after it).
+    void lost(int slot, const std::string& mountPoint, Error error, Ms now);
+    // Whether the image has thimsy-sharefs (configProblem's fuseClient). Set before the first update.
+    void setFuseClient(bool available) { fuseClient_ = available; }
+    bool fuseClient() const { return fuseClient_; }
 
     // The steps due at now. A Mount step marks its slot busy until mountDone().
     std::vector<ShareStep> due(Ms now);
@@ -236,6 +287,7 @@ class Planner {
         Config attemptConfig;      // the config it started with
         bool problem = false;      // configProblem was not ""
         int failures = 0;
+        int losses = 0;            // clients that ended under a mount since the config last changed
         Ms nextTry = kNever;
         Error error = Error::None;
     };
@@ -251,6 +303,7 @@ class Planner {
     std::vector<std::string> unmounts_;   // mount points to take down at the next due()
     bool network_ = true;
     bool asleep_ = false;
+    bool fuseClient_ = false;
 };
 
 }  // namespace shares

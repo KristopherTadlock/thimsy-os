@@ -1,0 +1,10 @@
+# WebDAV and FTP network shares (WEBDAV, docs/linux/DECISIONS.md CU-WEBDAV;
+# OA-83, OQ-WEBDAV): thimsy-sharefs, the FUSE client on libcurl that
+# thimsy-session starts as nano for a switched-on WebDAV or FTP share, and
+# libfuse3, which it links. Every tier: it costs nothing until a share is
+# switched on, and the menu offers WebDAV and FTP only where the family also
+# has the network-shares marker (Cap::NetworkShares, rk3566 for now). libcurl
+# is userland's already. The kernel's FUSE is board/<family>/linux.d/
+# fuse.fragment and kernel-critical.d/fuse.conf.
+BR2_PACKAGE_THIMSY_SHAREFS=y
+BR2_PACKAGE_LIBFUSE3=y

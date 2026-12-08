@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Thimsy OS contributors
 #include "modules/Shares.h"
 
+#include <algorithm>
 #include <string>
 #include <utility>
 #include <vector>
@@ -41,17 +42,29 @@ Config SharesModule::read(Context& ctx, int slot) const {
 
 bool SharesModule::start(Context& ctx) {
     if (!io_) io_ = shares::makeShareIo(ctx);
+    planner_.setFuseClient(io_->fuseClientAvailable());
+    ctx.log(planner_.fuseClient() ? "WebDAV and FTP shares: thimsy-sharefs"
+                                  : "WebDAV and FTP shares: not on this image (no thimsy-sharefs or /dev/fuse)");
     const Ms now = ctx.now();
     for (int n = 1; n <= shares::kMaxShares; n++) {
         const Config c = read(ctx, n);
         planner_.update(c, now);
         if (c.enabled && c.present()) {
-            const std::string why = shares::configProblem(c);
+            const std::string why = shares::configProblem(c, planner_.fuseClient());
             if (!why.empty()) ctx.log(slotName(c) + " is switched on but cannot be mounted: " + why);
         }
     }
-    // A session started again finds the shares the one before mounted.
-    for (const std::string& mp : shares::sharesInMountInfo(io_->mountInfo())) {
+    // A session started again finds the shares the one before mounted. A WebDAV or FTP one is
+    // served by a client the session before started, which this one cannot watch: taken down (the
+    // client ends once the kernel lets go of it) and mounted again with a client of its own.
+    const std::string info = io_->mountInfo();
+    const std::vector<std::string> fuse = shares::fuseSharesInMountInfo(info);
+    for (const std::string& mp : shares::sharesInMountInfo(info)) {
+        if (std::find(fuse.begin(), fuse.end(), mp) != fuse.end()) {
+            planner_.stray(mp);
+            ctx.log("taking down " + mp + ", whose thimsy-sharefs a session before started");
+            continue;
+        }
         int owner = 0;
         for (int n = 1; n <= shares::kMaxShares; n++) {
             const Config c = read(ctx, n);
@@ -82,6 +95,7 @@ void SharesModule::stop(Context& ctx) {
         std::string err;
         if (!io_->unmount(st.mountPoint, &err)) ctx.log("cannot take down " + st.mountPoint + ": " + err);
     }
+    io_->stopClients();
 }
 
 void SharesModule::onKeyChanged(Context& ctx, const std::string& key, const std::string&) {
@@ -137,6 +151,10 @@ void SharesModule::onSleepStep(Context& ctx, SleepPhase phase, const std::string
     }
 }
 
+void SharesModule::onFdReady(Context&, int fd, int id) {
+    io_->fdReady(fd, id);   // a thimsy-sharefs client's status (io/ShareIo.h)
+}
+
 void SharesModule::pump(Context& ctx) {
     const Ms now = ctx.now();
     std::vector<ShareStep> steps = planner_.due(now);
@@ -160,9 +178,10 @@ void SharesModule::pump(Context& ctx) {
         }
         rootReady = true;
         const unsigned id = nextId_++;
-        const pid_t pid = io_->startMount(st.config, st.mountPoint, [this, &ctx, slot, id](bool ok, Error e) {
-            attemptEnded(ctx, slot, id, ok, e);
-        });
+        const pid_t pid = io_->startMount(
+            st.config, st.mountPoint,
+            [this, &ctx, slot, id](bool ok, Error e) { attemptEnded(ctx, slot, id, ok, e); },
+            [this, &ctx, slot](const std::string& mp, Error e) { clientLost(ctx, slot, mp, e); });
         if (pid < 0) {
             ctx.log(slotName(st.config) + ": cannot start the mount");
             planner_.mountDone(slot, false, Error::Failed, now);
@@ -211,6 +230,14 @@ void SharesModule::attemptEnded(Context& ctx, int slot, unsigned id, bool ok, Er
         ctx.log("share " + std::to_string(slot) + " not mounted: " + shares::errorKey(error) +
                 " (/run/thimsy/log/shares.log has the kernel's answers)");
     }
+    pump(ctx);
+}
+
+void SharesModule::clientLost(Context& ctx, int slot, const std::string& mountPoint, Error error) {
+    ctx.log("share " + std::to_string(slot) + ": thimsy-sharefs serving " + mountPoint + " ended (" +
+            (error == Error::None ? std::string("no reason given") : std::string(shares::errorKey(error))) +
+            "), mounting it again");
+    planner_.lost(slot, mountPoint, error, ctx.now());
     pump(ctx);
 }
 

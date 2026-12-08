@@ -11,10 +11,28 @@
 // result (ShareMounts' exitCodeFor). The child never execs: SpawnSpec::preExec does the work and
 // ends the process. It logs what it tried, without the password, to /run/thimsy/log/shares.log.
 //
+// WebDAV and FTP (WEBDAV; DECISIONS.md CU-WEBDAV) go to thimsy-sharefs, a FUSE client that keeps
+// running while the share is mounted, so the attempt is the client itself, a child of the session:
+//   1. the session opens /dev/fuse, two pipes (the client's status, the session's "go") and a third
+//      with the password in it, and makes the slot's spool folder (owned by nano, mode 0700);
+//   2. it starts kFuseClientPath with them as descriptors 3 to 6 (ShareMounts.h's kFuseFd ...),
+//      as nano (uid and gid 1000, no other groups, no new privileges): the client never runs as root;
+//   3. the client reaches the server and signs in; it writes "probed" on its status pipe, or exits
+//      with the error's code (20 + the Error) when it cannot;
+//   4. on "probed" the session mounts "fuse.thimsy-sharefs" at /mnt/shares/<name> with the opened
+//      /dev/fuse (mount(2) does not wait on the client: the kernel queues its first request), writes
+//      "go", and the attempt is done (mounted);
+//   5. the client serves the mount until it is taken down (the kernel ends its session once the
+//      lazy unmount lets go of the mount) or it is stopped. A client that ends while its mount is
+//      the slot's is reported to LostFn, so the dead mount comes down and the slot is tried again.
+// So no network data is ever parsed as root, and a mount appears only after the server answered.
+//
 // On fake hardware (--fake-hw) the same child runs the tool directory's mount program instead of
 // mount(2) (with the password redacted; its exit status stands for the errno), umount -l replaces
 // umount2, and /mnt/shares is made as a folder under the root, not mounted. Every path is under
-// the session's root, so the E2E runs it as is.
+// the session's root, so the E2E runs it as is. thimsy-sharefs is the tool directory's (a script
+// standing in for it), given /dev/null for /dev/fuse, started as the session's own user, and its
+// mount is the tool directory's mount with -t fuse.thimsy-sharefs and the options for fd 3.
 #pragma once
 
 #include <sys/types.h>
@@ -36,6 +54,8 @@ class ShareIo {
  public:
     // ok and error as Planner::mountDone takes them.
     using DoneFn = std::function<void(bool ok, Error error)>;
+    // A WebDAV or FTP share's client ended while its mount was up (Planner::lost).
+    using LostFn = std::function<void(const std::string& mountPoint, Error error)>;
 
     virtual ~ShareIo() = default;
 
@@ -46,13 +66,23 @@ class ShareIo {
     // /proc/self/mountinfo's text ("" when unreadable).
     virtual std::string mountInfo() = 0;
     // Starts an attempt to mount c at mountPoint (/mnt/shares/<name>); done runs on the session's
-    // loop when it ends. The child's pid, or -1 when it could not start (done is not called).
-    virtual pid_t startMount(const Config& c, const std::string& mountPoint, DoneFn done) = 0;
+    // loop when it ends. The child's pid, or -1 when it could not start (done is not called). For a
+    // WebDAV or FTP share the child is thimsy-sharefs, which stays: lost runs if it ends while its
+    // mount is up (never after unmount took that mount down).
+    virtual pid_t startMount(const Config& c, const std::string& mountPoint, DoneFn done, LostFn lost) = 0;
     // Ends an attempt that takes too long (SIGKILL to its process group). Its done still runs.
     virtual void cancel(pid_t pid) = 0;
     // Takes the share at mountPoint down at once (MNT_DETACH: open files keep working until closed,
     // nothing waits on the server) and removes its folder. False with *err when the kernel refused.
+    // A thimsy-sharefs client serving it is left to end on its own once the mount is let go.
     virtual bool unmount(const std::string& mountPoint, std::string* err) = 0;
+    // Whether the image can mount WebDAV and FTP shares: thimsy-sharefs and /dev/fuse are there
+    // (fake hardware: the tool directory has a thimsy-sharefs).
+    virtual bool fuseClientAvailable() = 0;
+    // A descriptor the ShareIo watches through the module's Context is ready (Module::onFdReady).
+    virtual void fdReady(int /*fd*/, int /*id*/) {}
+    // The session stops: SIGTERM to every thimsy-sharefs client still running.
+    virtual void stopClients() {}
     // Whether the device has a network (ShareMounts' networkFrom on /proc/net/route,
     // /proc/net/if_inet6 and each interface's operstate).
     virtual NetState network() = 0;

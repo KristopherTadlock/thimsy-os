@@ -291,17 +291,33 @@ std::string mountPoint(const std::string& name) {
     return std::string(kSharesRoot) + "/" + name;
 }
 
-std::string configProblem(const Config& c) {
+bool usesFuseClient(Kind kind) {
+    return kind == Kind::Webdav || kind == Kind::Ftp;
+}
+
+std::string configProblem(const Config& c, bool fuseClient) {
     if (!c.present()) return "the slot has no share";
     if (!validName(c.name)) return "the name cannot be a folder under /mnt/shares";
     if (c.kind == Kind::Unknown) return "the share has no type";
-    if (c.kind == Kind::Webdav || c.kind == Kind::Ftp)
+    if (usesFuseClient(c.kind) && !fuseClient)
         return std::string(kindName(c.kind)) + " shares need thimsy-sharefs, which this image does not have";
     if (c.host.empty()) return "the share has no server address";
-    // The address goes into the mount's source (//host/share, host:/export).
-    if (hasAny(c.host, "/\\, \t\n")) return "the server address has a character the mount cannot take";
+    // The address goes into the mount's source (//host/share, host:/export) or the client's URL.
+    if (hasAny(c.host, "/\\, \t\n\r")) return "the server address has a character the mount cannot take";
+    if (usesFuseClient(c.kind) && hasAny(c.host, "@?#%"))
+        return "the server address has a character a URL cannot take";
+    if (c.path.find('\n') != std::string::npos || c.path.find('\r') != std::string::npos)
+        return "the path has a line break";
+    if (usesFuseClient(c.kind)) {
+        // WebDAV and FTP take any folder, the server's own included (an empty path). A line break in
+        // a name or a password would end an FTP command early, so neither client takes one.
+        if (!c.passwordOk) return "the stored password is not in the store's form";
+        if (hasAny(c.user, "\r\n")) return "the user name has a line break";
+        if (c.password.find_first_of("\r\n") != std::string::npos || c.password.find('\0') != std::string::npos)
+            return "the password has a line break, which the WebDAV and FTP sign-ins cannot send";
+        return std::string();
+    }
     if (c.path.empty()) return c.kind == Kind::Smb ? "the share has no share name" : "the share has no export path";
-    if (c.path.find('\n') != std::string::npos) return "the path has a line break";
     if (c.kind == Kind::Smb) {
         if (smbSharePath(c.path).empty()) return "the share has no share name";
         if (!c.passwordOk) return "the stored password is not in the store's form";
@@ -377,6 +393,72 @@ std::string redactData(const std::string& data) {
     if (at == std::string::npos) return data;
     // The password is the last option (mountCalls), so everything after it is the password.
     return data.substr(0, at + key.size()) + "<redacted>";
+}
+
+// ---- thimsy-sharefs ----------------------------------------------------------------------------------
+
+FuseClient fuseClient(const Config& c) {
+    FuseClient f;
+    if (!usesFuseClient(c.kind) || !configProblem(c, true).empty()) return f;
+    const bool ftp = c.kind == Kind::Ftp;
+    const std::string slot = std::to_string(c.slot);
+    f.spoolDir = std::string(kSpoolRoot) + "/" + slot;
+    f.args = {"--slot", slot, "--name", c.name, "--type", ftp ? "ftp" : "webdav",
+              "--host", c.host, "--port", std::to_string(c.port), "--path", c.path,
+              "--user", c.user,
+              "--fuse-fd", std::to_string(kFuseFd), "--password-fd", std::to_string(kPasswordFd),
+              "--status-fd", std::to_string(kStatusFd), "--go-fd", std::to_string(kGoFd),
+              "--spool-dir", f.spoolDir};
+    if (c.useTls) f.args.push_back("--tls");
+    if (c.useTls && c.allowSelfSigned) f.args.push_back("--insecure");
+    if (c.readOnly) f.args.push_back("--read-only");
+    // The source names the server as the client reaches it, never with the sign-in.
+    std::string url = ftp ? (c.useTls ? "ftps://" : "ftp://") : (c.useTls ? "https://" : "http://");
+    // An IPv6 address goes into a URL in brackets (the user may have typed them).
+    url += (isIpv6(c.host) && c.host[0] != '[') ? "[" + c.host + "]" : c.host;
+    if (c.port > 0) url += ":" + std::to_string(c.port);
+    size_t lead = 0;
+    while (lead < c.path.size() && c.path[lead] == '/') lead++;
+    url += "/" + c.path.substr(lead);
+    f.source = url;
+    unsigned long flags = MS_NOSUID;
+    flags |= MS_NODEV;
+    if (c.readOnly) flags |= MS_RDONLY;
+    f.flags = flags;
+    f.what = std::string(kindName(c.kind)) + (c.useTls ? " over TLS" : "");
+    return f;
+}
+
+std::string fuseMountData(int fd) {
+    // rootmode: the root is a folder (S_IFDIR, octal). user_id and group_id: the mount's owner, the
+    // client's user. allow_other: not only that user. default_permissions: the kernel checks the
+    // modes, so the client need not.
+    return "fd=" + std::to_string(fd) + ",rootmode=40000,user_id=" + std::to_string(kNanoUid) +
+           ",group_id=" + std::to_string(kNanoGid) + ",allow_other,default_permissions";
+}
+
+bool clientProbed(const std::string& statusText) {
+    // Whole lines only: a line without its newline yet may still grow.
+    size_t start = 0;
+    for (;;) {
+        const size_t eol = statusText.find('\n', start);
+        if (eol == std::string::npos) return false;
+        if (eol - start == 6 && statusText.compare(start, 6, "probed") == 0) return true;
+        start = eol + 1;
+    }
+}
+
+std::vector<std::string> fuseSharesInMountInfo(const std::string& mountinfo) {
+    const std::string prefix = std::string(kSharesRoot) + "/";
+    std::vector<std::string> out;
+    for (const MountInfo& m : parseMountInfo(mountinfo)) {
+        if (m.fsType != kFuseFsType) continue;
+        const std::string p = decodeMountPoint(m.mountPoint);
+        if (p.size() <= prefix.size() || p.compare(0, prefix.size(), prefix) != 0) continue;
+        if (p.find('/', prefix.size()) != std::string::npos) continue;
+        if (std::find(out.begin(), out.end(), p) == out.end()) out.push_back(p);
+    }
+    return out;
 }
 
 Error classifyMountErrno(Kind kind, int err) {
@@ -547,10 +629,12 @@ void Planner::update(const Config& c, Ms now) {
         s.problem = false;
         s.error = Error::None;
         s.failures = 0;
+        s.losses = 0;
         s.nextTry = kNever;
         return;
     }
-    s.problem = !configProblem(c).empty();
+    if (!wasOn || changed) s.losses = 0;
+    s.problem = !configProblem(c, fuseClient_).empty();
     if (s.mounted) {
         // An edit of a share that is up waits for its next mount, as Android's daemon reads the
         // keys when it starts. A new name is a new folder, and Read Only is a flag of the mount
@@ -697,6 +781,18 @@ std::vector<ShareStep> Planner::due(Ms now) {
         out.push_back(st);
     }
     return out;
+}
+
+void Planner::lost(int n, const std::string& mp, Error error, Ms now) {
+    if (n < 1 || n > kMaxShares) return;
+    Slot& s = slot(n);
+    if (!s.mounted || s.mountedAt != mp) return;
+    unmountSlot(s);   // the dead mount (its reads now fail at once) comes down lazily
+    if (!wanted(s)) return;
+    s.losses++;
+    s.failures = std::max(s.failures + 1, s.losses);
+    s.error = error == Error::None ? Error::Failed : error;
+    s.nextTry = now + retryDelay(s.failures);
 }
 
 Ms Planner::nextDeadline() const {

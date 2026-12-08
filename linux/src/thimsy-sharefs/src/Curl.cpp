@@ -1,0 +1,254 @@
+/*
+ * Copyright (C) 2026 The Thimsy OS Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+#include "Curl.h"
+
+#include <errno.h>
+#include <sys/types.h>
+#include <unistd.h>
+
+#include <algorithm>
+
+namespace thimsysharefs {
+
+namespace {
+
+// Where an answer goes: past what a server that ignored the range sent before it, and no more
+// than the limit (the transfer is then ended).
+struct Sink {
+    CURL* h = nullptr;
+    std::string* out = nullptr;
+    bool ranged = false;
+    uint64_t rangeStart = 0;
+    bool checked = false;
+    uint64_t skip = 0;
+    size_t limit = SIZE_MAX;
+    bool full = false;
+};
+
+size_t onData(char* p, size_t size, size_t nmemb, void* ud) {
+    Sink* s = static_cast<Sink*>(ud);
+    const size_t n = size * nmemb;
+    if (!s->checked) {
+        s->checked = true;
+        if (s->ranged) {
+            long code = 0;
+            curl_easy_getinfo(s->h, CURLINFO_RESPONSE_CODE, &code);
+            // 200 to a Range request: the whole file follows; skip to the range's start.
+            if (code == 200) s->skip = s->rangeStart;
+        }
+    }
+    size_t at = 0;
+    if (s->skip > 0) {
+        at = static_cast<size_t>(std::min<uint64_t>(s->skip, n));
+        s->skip -= at;
+    }
+    if (at < n) {
+        const size_t room = s->limit - std::min(s->limit, s->out->size());
+        const size_t take = std::min(room, n - at);
+        s->out->append(p + at, take);
+        if (take < n - at) {
+            s->full = true;
+            return 0;   // enough: curl ends the transfer (CURLE_WRITE_ERROR, read as done)
+        }
+    }
+    return n;
+}
+
+// An upload's source: the spool file from its start.
+struct Source {
+    int fd = -1;
+    uint64_t off = 0;
+    uint64_t size = 0;
+};
+
+size_t onUpload(char* buf, size_t size, size_t nitems, void* ud) {
+    Source* s = static_cast<Source*>(ud);
+    if (s->off >= s->size) return 0;
+    const size_t want = static_cast<size_t>(std::min<uint64_t>(size * nitems, s->size - s->off));
+    for (;;) {
+        const ssize_t n = pread(s->fd, buf, want, static_cast<off_t>(s->off));
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0) return CURL_READFUNC_ABORT;
+        s->off += static_cast<uint64_t>(n);
+        return static_cast<size_t>(n);
+    }
+}
+
+}  // namespace
+
+Curl::Curl(const Options& o) : o_(o) {
+    err_[0] = '\0';
+    h_ = curl_easy_init();
+}
+
+Curl::~Curl() {
+    if (h_ != nullptr) curl_easy_cleanup(h_);
+}
+
+void Curl::settleAuth() {
+    if (h_ == nullptr || o_.protocol != Protocol::Webdav) return;
+    long avail = 0;
+    if (curl_easy_getinfo(h_, CURLINFO_HTTPAUTH_AVAIL, &avail) != CURLE_OK || avail == 0) return;
+    const unsigned long offered = static_cast<unsigned long>(avail);
+    if ((offered & CURLAUTH_BASIC) != 0) {
+        auth_ = static_cast<long>(CURLAUTH_BASIC);
+    } else if ((offered & CURLAUTH_DIGEST) != 0) {
+        auth_ = static_cast<long>(CURLAUTH_DIGEST);
+    }
+}
+
+Curl::Response Curl::perform(const Request& r) {
+    Response res;
+    if (h_ == nullptr) {
+        res.code = CURLE_FAILED_INIT;
+        res.error = "curl_easy_init failed";
+        return res;
+    }
+    curl_easy_reset(h_);
+    err_[0] = '\0';
+    const bool ftp = o_.protocol == Protocol::Ftp;
+    curl_easy_setopt(h_, CURLOPT_URL, r.url.c_str());
+    curl_easy_setopt(h_, CURLOPT_ERRORBUFFER, err_);
+    curl_easy_setopt(h_, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(h_, CURLOPT_USERAGENT, "thimsy-sharefs/1");
+    curl_easy_setopt(h_, CURLOPT_CONNECTTIMEOUT_MS, 10000L);
+    curl_easy_setopt(h_, CURLOPT_LOW_SPEED_LIMIT, 1L);
+    curl_easy_setopt(h_, CURLOPT_LOW_SPEED_TIME, 30L);
+    if (r.timeoutMs > 0) curl_easy_setopt(h_, CURLOPT_TIMEOUT_MS, r.timeoutMs);
+    // Only the share's own protocols, redirects included.
+#if LIBCURL_VERSION_NUM >= 0x075500
+    curl_easy_setopt(h_, CURLOPT_PROTOCOLS_STR, ftp ? "ftp,ftps" : "http,https");
+    curl_easy_setopt(h_, CURLOPT_REDIR_PROTOCOLS_STR, ftp ? "ftp,ftps" : "http,https");
+#else
+    const long protocols = ftp ? static_cast<long>(CURLPROTO_FTP | CURLPROTO_FTPS)
+                               : static_cast<long>(CURLPROTO_HTTP | CURLPROTO_HTTPS);
+    curl_easy_setopt(h_, CURLOPT_PROTOCOLS, protocols);
+    curl_easy_setopt(h_, CURLOPT_REDIR_PROTOCOLS, protocols);
+#endif
+    if (!o_.user.empty()) {
+        curl_easy_setopt(h_, CURLOPT_USERNAME, o_.user.c_str());
+        curl_easy_setopt(h_, CURLOPT_PASSWORD, o_.password.c_str());
+        if (!ftp) curl_easy_setopt(h_, CURLOPT_HTTPAUTH, auth_);
+    }
+    if (!ftp) {
+        curl_easy_setopt(h_, CURLOPT_FOLLOWLOCATION, 1L);
+        curl_easy_setopt(h_, CURLOPT_MAXREDIRS, 3L);
+        // A PROPFIND sent to a folder's name without its "/" is often redirected to it: keep the
+        // method's body on the second request.
+        curl_easy_setopt(h_, CURLOPT_POSTREDIR, static_cast<long>(CURL_REDIR_POST_ALL));
+    } else {
+        // One CWD to the folder, then the command on the name.
+        curl_easy_setopt(h_, CURLOPT_FTP_FILEMETHOD, static_cast<long>(CURLFTPMETHOD_SINGLECWD));
+    }
+    if (o_.tls) {
+        // FTP on any port but 990: AUTH TLS before the sign-in, required for the whole session.
+        if (ftp && o_.port != 990) curl_easy_setopt(h_, CURLOPT_USE_SSL, static_cast<long>(CURLUSESSL_ALL));
+        curl_easy_setopt(h_, CURLOPT_SSL_VERIFYPEER, o_.insecure ? 0L : 1L);
+        curl_easy_setopt(h_, CURLOPT_SSL_VERIFYHOST, o_.insecure ? 0L : 2L);
+    }
+    if (!r.method.empty()) curl_easy_setopt(h_, CURLOPT_CUSTOMREQUEST, r.method.c_str());
+    struct curl_slist* headers = nullptr;
+    for (const std::string& h : r.headers) headers = curl_slist_append(headers, h.c_str());
+    if (headers != nullptr) curl_easy_setopt(h_, CURLOPT_HTTPHEADER, headers);
+    struct curl_slist* quote = nullptr;
+    for (const std::string& q : r.quote) quote = curl_slist_append(quote, q.c_str());
+    if (quote != nullptr) curl_easy_setopt(h_, CURLOPT_QUOTE, quote);
+    if (r.body != nullptr) {
+        curl_easy_setopt(h_, CURLOPT_POSTFIELDS, r.body->data());
+        curl_easy_setopt(h_, CURLOPT_POSTFIELDSIZE_LARGE, static_cast<curl_off_t>(r.body->size()));
+    }
+    Source src;
+    src.fd = r.uploadFd;
+    src.size = r.uploadSize;
+    if (r.uploadFd >= 0) {
+        curl_easy_setopt(h_, CURLOPT_UPLOAD, 1L);
+        curl_easy_setopt(h_, CURLOPT_READFUNCTION, onUpload);
+        curl_easy_setopt(h_, CURLOPT_READDATA, &src);
+        curl_easy_setopt(h_, CURLOPT_INFILESIZE_LARGE, static_cast<curl_off_t>(r.uploadSize));
+    }
+    if (r.noBody) curl_easy_setopt(h_, CURLOPT_NOBODY, 1L);
+    if (!r.range.empty()) curl_easy_setopt(h_, CURLOPT_RANGE, r.range.c_str());
+    Sink sink;
+    sink.h = h_;
+    sink.out = &res.body;
+    sink.ranged = !r.range.empty() && !ftp;
+    sink.rangeStart = r.rangeStart;
+    sink.limit = r.limit;
+    curl_easy_setopt(h_, CURLOPT_WRITEFUNCTION, onData);
+    curl_easy_setopt(h_, CURLOPT_WRITEDATA, &sink);
+
+    res.code = curl_easy_perform(h_);
+    if (res.code == CURLE_WRITE_ERROR && sink.full) res.code = CURLE_OK;
+    curl_easy_getinfo(h_, CURLINFO_RESPONSE_CODE, &res.status);
+    res.error = err_[0] != '\0' ? std::string(err_) : std::string(curl_easy_strerror(res.code));
+    // The handle keeps pointers into this call's lists and buffers until the next reset: none of
+    // them is read after perform returns.
+    curl_slist_free_all(headers);
+    curl_slist_free_all(quote);
+    return res;
+}
+
+Error classifyCurl(CURLcode code, long status) {
+    switch (code) {
+        case CURLE_OK:
+            return classifyHttpStatus(status);
+        case CURLE_COULDNT_RESOLVE_HOST:
+        case CURLE_COULDNT_RESOLVE_PROXY:
+        case CURLE_COULDNT_CONNECT:
+        case CURLE_OPERATION_TIMEDOUT:
+            return Error::Unreachable;
+        case CURLE_LOGIN_DENIED:
+            return Error::SignIn;
+        case CURLE_PEER_FAILED_VERIFICATION:
+            return Error::Certificate;
+        case CURLE_SSL_CONNECT_ERROR:
+        case CURLE_USE_SSL_FAILED:
+        case CURLE_SSL_CERTPROBLEM:
+        case CURLE_SSL_CIPHER:
+        case CURLE_SSL_CACERT_BADFILE:
+            return Error::Tls;
+        case CURLE_REMOTE_ACCESS_DENIED:   // FTP: the folder could not be entered
+        case CURLE_REMOTE_FILE_NOT_FOUND:
+            return Error::NotFound;
+        case CURLE_WEIRD_SERVER_REPLY:
+        case CURLE_UNSUPPORTED_PROTOCOL:
+        case CURLE_GOT_NOTHING:
+        case CURLE_FTP_WEIRD_PASV_REPLY:
+        case CURLE_FTP_WEIRD_227_FORMAT:
+        case CURLE_TOO_MANY_REDIRECTS:
+            return Error::Protocol;
+        default:
+            return Error::Failed;
+    }
+}
+
+int errnoForCurl(CURLcode code) {
+    switch (code) {
+        case CURLE_OK: return 0;
+        case CURLE_COULDNT_RESOLVE_HOST:
+        case CURLE_COULDNT_CONNECT: return EHOSTUNREACH;
+        case CURLE_OPERATION_TIMEDOUT: return ETIMEDOUT;
+        case CURLE_LOGIN_DENIED:
+        case CURLE_REMOTE_ACCESS_DENIED: return EACCES;
+        case CURLE_REMOTE_FILE_NOT_FOUND: return ENOENT;
+        case CURLE_REMOTE_DISK_FULL: return ENOSPC;
+        case CURLE_FILESIZE_EXCEEDED: return EFBIG;
+        default: return EIO;
+    }
+}
+
+}  // namespace thimsysharefs

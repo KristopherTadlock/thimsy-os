@@ -1,0 +1,67 @@
+/*
+ * Copyright (C) 2026 The Thimsy OS Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// thimsy-sharefs's shared vocabulary (README.md; docs/linux/DECISIONS.md CU-WEBDAV): the reasons a
+// share cannot be reached, as Nano names them, the exit codes that carry them to thimsy-session, a
+// remote file's attributes, and the error mapping from HTTP and FTP answers. Pure: no libcurl, no
+// libfuse, so the host tests build without either.
+//
+// The error names and their order are Nano's (nano/NanoShareConfig.h ShareError, the same on
+// Android): the session writes the name into sys.gammaos.share.<n>.error, and Nano's list and editor
+// turn it into "Sign-in refused", "Certificate not trusted" ... The exit code is 20 + the error's
+// number, the contract thimsy-session's Shares module reads (linux/docs/session.md, "Network
+// shares"). It is restated here as numbers, not shared code: the session is MIT, this program
+// Apache-2.0 (I5).
+#pragma once
+
+#include <stdint.h>
+#include <time.h>
+
+#include <string>
+
+namespace thimsysharefs {
+
+enum class Error { None = 0, Unreachable, SignIn, NotFound, Denied, Certificate, Tls, Protocol, Failed };
+
+// As stored: "" for None, then unreachable, signin, notfound, denied, certificate, tls, protocol,
+// failed.
+const char* errorKey(Error e);
+// 0 for None, else 20 + the error's number (21 unreachable ... 28 failed).
+int exitCodeFor(Error e);
+
+// A remote file or folder.
+struct Entry {
+    std::string name;      // one path segment (empty for the share's own folder)
+    bool dir = false;
+    uint64_t size = 0;     // files only
+    time_t mtime = 0;      // 0: unknown
+};
+
+// What an HTTP status means while reaching the share (the probe): 2xx None, 401 SignIn, 403 Denied,
+// 404, 409 and 410 NotFound, 400, 405, 501 and an unfollowed 3xx Protocol (something answered, but
+// not as a WebDAV server), anything else Failed.
+Error classifyHttpStatus(long status);
+// What an HTTP status means for one operation, as an errno (0 for 2xx): 401 and 403 EACCES, 404 and
+// 410 ENOENT, 409 ENOENT (a missing parent), 405 EPERM, 412 EEXIST, 413 EFBIG, 423 EBUSY, 507 ENOSPC,
+// anything else EIO.
+int errnoForHttpStatus(long status);
+
+// Dates in listings: a month's three-letter English name (any case) as 0..11, -1 for none; and a UTC
+// time from its parts (month 0..11), 0 when a part is out of range or before 1970.
+int monthIndex(const char* name);
+time_t utcTime(int year, int month, int day, int hour, int minute, int second);
+
+}  // namespace thimsysharefs

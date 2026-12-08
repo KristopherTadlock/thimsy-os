@@ -858,22 +858,24 @@ Each launch's choice is in the log (`ShaderPreload: <definition> (<abi>): LD_PRE
 
 ## Network shares
 
-System Settings > Network Shares (FEATURE-GAPS N-1; DECISIONS.md CU-SHARES). Nano's editor
-(`nano/NanoMenuShares.cpp`, storage in `nano/NanoShareConfig.cpp`) writes a share's keys; the
+System Settings > Network Shares (FEATURE-GAPS N-1; DECISIONS.md CU-SHARES, CU-WEBDAV). Nano's
+editor (`nano/NanoMenuShares.cpp`, storage in `nano/NanoShareConfig.cpp`) writes a share's keys; the
 `Shares` module (`src/modules/Shares.{h,cpp}`, decisions in `src/core/ShareMounts.h`, system calls in
-`src/io/ShareIo.h`) mounts it. Written, uncompiled (OA-36). The module follows the documented key
-layout and shares no code with Nano (I5).
+`src/io/ShareIo.h`) mounts it: SMB and NFS with the kernel's clients, WebDAV and FTP with
+`thimsy-sharefs` (`linux/src/thimsy-sharefs/README.md`). Written, uncompiled (OA-36). The module
+follows the documented key layout and shares no code with Nano or thimsy-sharefs (I5).
 
 **The keys** (the same names Android's gammaos-sharefs reads; n is 1 to 4):
 
 | Key | Who writes it | Meaning |
 |---|---|---|
 | `persist.gammaos.share.<n>.name` | Nano | The share's name and its folder, `/mnt/shares/<name>`. Empty: the slot is free. |
-| `persist.gammaos.share.<n>.type` | Nano | `smb` or `nfs` (mounted here); `webdav` and `ftp` need thimsy-sharefs (WEBDAV) and report `failed` until then. |
-| `persist.gammaos.share.<n>.host`, `.port`, `.path` | Nano | The server (name or address), the port (`0`: 445 for SMB; NFS asks rpcbind), the SMB share name (folders below it allowed) or the NFS export. |
-| `persist.gammaos.share.<n>.user`, `.domain` | Nano | SMB sign-in; an empty user signs in as `guest` with no password. |
+| `persist.gammaos.share.<n>.type` | Nano | `smb` or `nfs` (the kernel's clients); `webdav` or `ftp` (thimsy-sharefs; an image without it, or without `/dev/fuse`, reports `failed` and does not retry). |
+| `persist.gammaos.share.<n>.host`, `.port`, `.path` | Nano | The server (name or address), the port (`0`: 445 for SMB, NFS asks rpcbind, 80 or 443 for WebDAV, 21 for FTP), the SMB share name (folders below it allowed), the NFS export, or the WebDAV or FTP folder (empty: the server's own; FTP's is relative to the folder it signs the user in to). |
+| `persist.gammaos.share.<n>.user`, `.domain` | Nano | The sign-in; an empty user signs in to SMB as `guest` with no password, to FTP anonymously, to WebDAV with none. The workgroup is SMB's. |
 | `persist.gammaos.share.<n>.pass` | Nano | The password's bytes as lowercase hex (Linux's form, `nano/platform/linux/ShareSecrets.cpp`); a secret key (`isSecretKey`), in the mode-0600 persist file. |
-| `persist.gammaos.share.<n>.ro` | Nano | `1`: mounted read-only. (`.tls` and `.insecure` are WebDAV's and FTP's.) |
+| `persist.gammaos.share.<n>.ro` | Nano | `1`: mounted read-only. |
+| `persist.gammaos.share.<n>.tls`, `.insecure` | Nano | WebDAV and FTP: `tls` `1` is HTTPS, or FTP over TLS (AUTH TLS on the port, TLS from the start on 990); `insecure` `1` with it accepts a certificate that is self-signed or for another name (Allow Self-Signed). |
 | `persist.gammaos.share.<n>.enabled` | Nano | `1`: mount it. Nano refuses to switch on a share that is incomplete. |
 | `sys.gammaos.share.<n>.error` | session | Why the last attempt failed: `unreachable`, `signin`, `notfound`, `denied`, `protocol` or `failed` (Nano shows "Server not reachable", "Sign-in refused" ...). Empty while it is mounted or connecting and when it is switched off; cleared when the session starts. |
 
@@ -885,6 +887,21 @@ the loop never waits: the child resolves the server (getaddrinfo), then calls `m
 |---|---|---|
 | SMB | `cifs` `vers=3`, then `vers=2.1` when the server answers that it does not speak 3 | `ip=<address>`, `port=`, `uid=1000,forceuid,gid=1000,forcegid,file_mode=0664,dir_mode=0775,iocharset=utf8`, `domain=`, `username=`, `password=` last (a comma written twice) |
 | NFS | `nfs` `vers=3` (as Android's libnfs), then `nfs4` `vers=4.1` unless the server refused the device | `proto=tcp` (`tcp6`), `nolock` (no `rpc.statd`), `soft,timeo=100,retrans=2`, `addr=` |
+| WebDAV, FTP | `fuse.thimsy-sharefs`, once thimsy-sharefs reached the server (below) | `fd=<the opened /dev/fuse>,rootmode=40000,user_id=1000,group_id=1000,allow_other,default_permissions`; the source is the server's URL without the sign-in |
+
+**WebDAV and FTP** (CU-WEBDAV). The attempt is the client itself, `/usr/libexec/thimsy/thimsy-sharefs`,
+a child of the session that stays while the share is mounted. The session opens `/dev/fuse`, puts the
+password in a pipe (never an argument), makes the spool folder `/storage/.cache/thimsy-sharefs/<n>`
+(nano's, 0700, no link followed on the way, CU-WEBDAV-12), and starts the client as nano (uid and gid 1000, no other groups, no new privileges)
+with those as descriptors 3 to 6. The client reaches the share's folder and signs in. It then writes
+`probed` on its status pipe (the session watches it, `Context::watchFd`), and the session mounts
+`fuse.thimsy-sharefs` at `/mnt/shares/<name>` (making that folder only now, so a share still being
+reached shows no empty folder, CU-WEBDAV-13) and writes `go`; or it exits with 20 + the error
+(`unreachable`, `signin`, `notfound`, `denied`, `certificate`, `tls`, `protocol`, `failed`) and
+nothing is mounted. A client that ends while its mount is the slot's leaves a dead mount: it is taken
+down and the share tried again after the back-off below, which grows each time the client ends again.
+A share taken down leaves its client to end by itself once the kernel lets go of the mount. With no
+WebDAV or FTP share switched on, no client runs.
 
 Every share is `nosuid,nodev`, read-only when its slot says so, at `/mnt/shares/<name>`. Before the
 first one the module mounts a 64 KiB tmpfs over the root's empty `/mnt/shares` (the root is
@@ -906,14 +923,21 @@ interface every share is taken down (lazily, `MNT_DETACH`: nothing waits on the 
 mounted again. With no share switched on the module does nothing at all.
 
 **Start and stop.** At start a share still mounted from a session before is kept when its slot still
-wants it at that folder, else taken down; at stop every share is taken down.
+wants it at that folder, else taken down; a WebDAV or FTP one is always taken down and mounted again,
+since its client is not this session's child. At stop every share is taken down and every
+thimsy-sharefs client gets SIGTERM.
 
 **Where it is offered.** Nano shows the row where the image has the marker
 `/usr/share/thimsy/features/network-shares` (`Cap::NetworkShares`): the rk3566 family's root, whose
 kernel has CIFS, the SMB 3 crypto and NFS 3 and 4.1 built in (`board/rk3566/linux.d/shares.fragment`).
-WebDAV and FTP need `Cap::NetworkSharesFuse` (WEBDAV). Fake hardware (`--fake-hw`): the tool
-directory's `mount` (the password redacted; its exit status stands for the errno) and `umount -l`,
-and `/mnt/shares` a folder under the root.
+WebDAV and FTP need `Cap::NetworkSharesFuse` too: the marker `network-shares-fuse`, which the
+thimsy-sharefs package installs (`configs/fragments/features/fuse.fragment`, every tier); the kernel's
+FUSE is built in on every family (`linux.d/fuse.fragment`, `kernel-critical.d/fuse.conf`). Fake
+hardware (`--fake-hw`): the tool directory's `mount` (the password redacted; its exit status stands
+for the errno) and `umount -l`, and `/mnt/shares` a folder under the root. A WebDAV or FTP share
+needs a `thimsy-sharefs` in the tool directory (a script standing in for it, given `/dev/null` as its
+`/dev/fuse` and started as the session's own user); its mount is the tool directory's `mount -t
+fuse.thimsy-sharefs` with the options for descriptor 3.
 
 ### Update (CU-UPDATER)
 
@@ -1040,7 +1064,8 @@ the documented paths and keys and shares no code with Nano (I5).
 | `/storage/thimsy/packs/syncthing.erofs` | read: the Syncthing pack, mounted only inside the daemon's namespace (Syncthing, above) |
 | `/storage/.config/thimsy/syncthing/` | the Syncthing daemon's home (`config.xml`, its keys and database), mode 0700 |
 | `/run/thimsy/syncthing/pack`, `/run/thimsy/syncthing/syncthing.pid` | the pack's mount point (empty outside the daemon's namespace) and the daemon's pid; `/run/thimsy/log/syncthing.log` its output |
-| `/mnt/shares/<name>` | network shares (Network shares, above): a tmpfs over the root's empty `/mnt/shares`, made by the Shares module before its first share; `/run/thimsy/log/shares.log` has each mount attempt |
+| `/mnt/shares/<name>` | network shares (Network shares, above): a tmpfs over the root's empty `/mnt/shares`, made by the Shares module before its first share; `/run/thimsy/log/shares.log` has each mount attempt and thimsy-sharefs's lines |
+| `/storage/.cache/thimsy-sharefs/<n>` | a WebDAV or FTP share's spool (CU-WEBDAV-6): nano's, 0700, made before its client starts; the files being written to the share, unlinked as soon as they are made |
 | `/run/thimsy/session/deferred-started` | written when it starts `rcD`: a respawned session does not start it again (the Perf module applies the profile at its start when it is there) |
 | `/run/thimsy/session/emergency` | fake hardware only: written where a device would power off from the kernel 60 s into a stalled shutdown (Keys) |
 | `/storage/.config/thimsy/data/system/nano_prompt/toast.json` | the Battery module's notice for Nano's banner (`sys.gammaos.prompt.toast`) |

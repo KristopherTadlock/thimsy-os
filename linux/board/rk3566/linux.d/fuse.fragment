@@ -1,0 +1,7 @@
+# WebDAV and FTP network shares (WEBDAV, FEATURE-GAPS N-1; DECISIONS.md
+# CU-WEBDAV): the kernel's FUSE, which thimsy-session mounts thimsy-sharefs's
+# file system with (fuse.thimsy-sharefs at /mnt/shares/<name>). Built in, so
+# /dev/fuse is there at boot and nothing has to be loaded before a share
+# mounts; critical in kernel-critical.d/fuse.conf.
+# SPDX-License-Identifier: MIT
+CONFIG_FUSE_FS=y

@@ -4,8 +4,10 @@
 // The Shares module (SHARES, FEATURE-GAPS N-1; linux/docs/session.md "Network shares";
 // DECISIONS.md CU-SHARES): System Settings > Network Shares on Linux. Nano's editor writes a slot's
 // keys (persist.gammaos.share.<n>.*); this module watches them and mounts each enabled SMB or NFS
-// share at /mnt/shares/<name> with the kernel's clients, as Android's gammaos-sharefs daemon mounts
-// it with FUSE. Nano's File Explorer, folder picker and players then reach it as a folder.
+// share at /mnt/shares/<name> with the kernel's clients, and each WebDAV or FTP share with
+// thimsy-sharefs (WEBDAV, DECISIONS.md CU-WEBDAV: a FUSE client on libcurl, run as nano), as
+// Android's gammaos-sharefs daemon mounts all four with FUSE. Nano's File Explorer, folder picker
+// and players then reach it as a folder.
 //
 //   - Watches persist.gammaos.share.* (a value change). A slot's keys rest kSettleMs before a mount
 //     is tried, since Nano writes them one after another.
@@ -20,8 +22,12 @@
 //     reports unreachable; when it comes back they are mounted again.
 //   - Sleep: a step before Wi-Fi stops (rank kPreSleepRank) takes every share down; one after Wi-Fi
 //     starts again (kPostWakeRank) mounts them again.
+//   - A WebDAV or FTP share's client that ends while its mount is up (a crash): the dead mount is
+//     taken down and the share tried again after retryDelay, with the client's reason as the error.
 //   - Start: a share still mounted from a session before is kept when its slot still wants it there,
-//     else taken down. Stop (the session ends): every share is taken down.
+//     else taken down; a WebDAV or FTP one is always taken down and mounted again, since its client
+//     is not this session's child. Stop (the session ends): every share is taken down and every
+//     thimsy-sharefs client is stopped.
 //
 // Nothing per frame, and nothing at all while no share is switched on (OA-4 R3/R4: Nano hides the
 // Network Shares row unless the image has the marker network-shares, Cap::NetworkShares).
@@ -63,6 +69,7 @@ class SharesModule : public Module {
     void onKeyChanged(Context& ctx, const std::string& key, const std::string& value) override;
     void onTimer(Context& ctx, int id) override;
     void onSleepStep(Context& ctx, SleepPhase phase, const std::string& id) override;
+    void onFdReady(Context& ctx, int fd, int id) override;
 
     // For tests.
     const shares::Planner& planner() const { return planner_; }
@@ -79,6 +86,7 @@ class SharesModule : public Module {
     void pump(Context& ctx);
     void pollNetwork(Context& ctx);
     void attemptEnded(Context& ctx, int slot, unsigned id, bool ok, shares::Error error);
+    void clientLost(Context& ctx, int slot, const std::string& mountPoint, shares::Error error);
     void cancelAttempts(Context& ctx);
     void publish(Context& ctx);
 
