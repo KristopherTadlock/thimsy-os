@@ -1,0 +1,52 @@
+{
+  "comment": [
+    "REG-NANO's rows (CU-REG-NANO): they replace prefs.json's rows with the same match (prefs.d/README.md)."
+  ],
+  "rows": [
+    {
+      "match": "system:time_12_24",
+      "class": "R",
+      "mirror_of": "persist.gammaos.nano.clock12",
+      "linux": "persist.gammaos.nano.clock12, read as 12 or 24 (nano/platform/linux/settings.d/reg-nano.inc, Clock12)",
+      "note": "Android's copy of general.clock_12h, written by SystemActions::setTimeFormat; not stored on the card itself. On Linux the Settings tree's Use 24-Hour Format row reads and writes clock12 through it (S-2/datetime)."
+    },
+    {
+      "match": "persist.gammaos.shader.bp_grace_frames",
+      "class": "M",
+      "ini": "device.*.shader.bp_grace_frames",
+      "type": "int",
+      "default": "6",
+      "note": "SurfaceFlinger's GPU back-pressure window after the global shader is turned off (docs/linux/global-shaders.md 6.1). Android only: Linux has no counterpart, so its Settings dispatcher leaves the key unsupported and the BP Grace Frames row is hidden (Q-15-testoverlay, CU-REG-NANO). Per model on Android: a good value depends on the screen."
+    },
+    {
+      "match": "persist.gammaos.qs.blacklist_0",
+      "class": "D",
+      "part_of": "persist.gammaos.qs.blacklist",
+      "note": "Chunk 0 of the QS Blacklist, which the Quick Menu reads with the base key (qsSpecList). Named by Linux's settings table (settings.d/reg-nano.inc, S-16/qsblacklist) so the Settings tree's row is supported there."
+    },
+    {
+      "match": "persist.gammaos.qs.blacklist_1",
+      "class": "D",
+      "part_of": "persist.gammaos.qs.blacklist",
+      "note": "Chunk 1 of the QS Blacklist, which the Quick Menu reads with the base key (qsSpecList). Named by Linux's settings table (settings.d/reg-nano.inc, S-16/qsblacklist) so the Settings tree's row is supported there."
+    },
+    {
+      "match": "persist.gammaos.qs.blacklist_2",
+      "class": "D",
+      "part_of": "persist.gammaos.qs.blacklist",
+      "note": "Chunk 2 of the QS Blacklist, which the Quick Menu reads with the base key (qsSpecList). Named by Linux's settings table (settings.d/reg-nano.inc, S-16/qsblacklist) so the Settings tree's row is supported there."
+    },
+    {
+      "match": "persist.gammaos.qs.blacklist_3",
+      "class": "D",
+      "part_of": "persist.gammaos.qs.blacklist",
+      "note": "Chunk 3 of the QS Blacklist, which the Quick Menu reads with the base key (qsSpecList). Named by Linux's settings table (settings.d/reg-nano.inc, S-16/qsblacklist) so the Settings tree's row is supported there."
+    },
+    {
+      "match": "persist.gammaos.qs.blacklist_4",
+      "class": "D",
+      "part_of": "persist.gammaos.qs.blacklist",
+      "note": "Chunk 4 of the QS Blacklist, which the Quick Menu reads with the base key (qsSpecList). Named by Linux's settings table (settings.d/reg-nano.inc, S-16/qsblacklist) so the Settings tree's row is supported there."
+    }
+  ]
+}

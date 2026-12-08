@@ -43,7 +43,7 @@ EXEC_FUNCS = ("execv", "execvp", "execve", "execl", "execlp", "execle", "execvpe
 UNWRAPPED_OK = ("fork", "vfork")
 
 # Fork-and-exec sites in Linux-compiled shared code (files calling an exec function), with what the gate
-# does to them on Linux. NanoOtaCheck.cpp's are compiled out (NANO_WITH_ARCHIVE=OFF).
+# does to them on Linux. NanoOtaCheck.cpp's are compiled out (NANO_WITH_OTACHECK, never on Linux: CU-REG-NANO-13).
 EXEC_SITES: Dict[str, str] = {
     "NanoMenuEsdeMenu.cpp": "esdeRunProc: every step refused (ENOENT, the child _exit(127)s): /system/bin "
                             "mkdir, rm, unzip, mv, chown system:system, restorecon and gammaos-net download; the "

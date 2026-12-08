@@ -31,8 +31,8 @@
 //   the ones another Android process acts on (class 1b: SurfaceFlinger, WindowManager, the gammapad
 //   daemon, LiveDisplay, the Rockchip composer), the read-only system ones (ro.*), and any key not
 //   in the table, a new upstream row included. The exception: the read-only system state a row shows
-//   and Linux provides (Settings.cpp's kReadOnly: ro.product.model, About Device's Device Name) is
-//   supported for reading; a write to it is refused like an unsupported one.
+//   and Linux provides (Settings.cpp's kReadOnly: ro.product.model, About Device's Device Name; and
+//   the fragments' read-only rows) is supported for reading; a write to it is refused.
 // - kGlobal, kSecure, kSystem: Android's settings tables. Unsupported, except the system settings
 //   Linux implements itself, each kept as a property Nano reads (Settings.cpp's kNative): Font Size
 //   (system font_scale, kept as the persist.gammaos.nano.fontscale Nano's render loop applies) and
@@ -44,6 +44,19 @@
 //   actions' setWifiEnabled or setBluetoothEnabled, the action Nano's own switches take, and nothing
 //   when the switch is already there. Bluetooth is supported only when ro.thimsy.device.bluetooth is
 //   true, and neither radio without the system actions.
+// - The fragment tables (CU-REG-NANO; docs/linux/IMPLEMENTATION.md "Catch-up registries"): rows each
+//   work package adds in settings.d/<package>.inc (settings.d/README.md), for any of the four stores.
+//   A row names the property the setting is kept in (the key itself by default), how the stored
+//   value reads (as is; Android's time_12_24 over Nano's clock12; the image's build number), whether
+//   it is read-only, and optionally a capability it needs (supported only while Platform::has()
+//   answers true for it). A prefix row supports every property under it. The rows are sorted once,
+//   at first use; a row that breaks the rules or repeats a setting is left out and logged
+//   (fragmentProblems). This package's own rows are settings.d/reg-nano.inc: Neo Geo Layout, the
+//   QS Blacklist keys, Use 24-Hour Format (system time_12_24 over persist.gammaos.nano.clock12) and
+//   About Device's Build Number and Kernel Version (ro.thimsy.build.version and .commit,
+//   ro.thimsy.kernel).
+// - BP Grace Frames (persist.gammaos.shader.bp_grace_frames) is unsupported even with the global
+//   shaders shipped: it is SurfaceFlinger's back-pressure window (global-shaders.md 6.1).
 // - kNone and an empty key are unsupported.
 //
 // An unsupported setting reads as its default. A write to it changes nothing, returns false and is
@@ -79,8 +92,12 @@ std::vector<std::string> sessionSettings();
 // Whether (source, key) is read-only system state Linux provides (read, never written).
 bool isReadOnlySetting(nanoplat::SettingSource source, const std::string& key);
 // The property a system setting Linux implements is kept in, or "" when Linux does not implement it
-// (always "" for kProp and kNone).
+// (always "" for kProp and kNone). A fragment row's property is given whatever its capability says.
 std::string nativeStoreKey(nanoplat::SettingSource source, const std::string& key);
+// The fragment tables' settings, "<source> <key>" in lookup order (a prefix row as "prop <prefix>*").
+std::vector<std::string> fragmentSettings();
+// The fragment rows left out, each with why (empty when every row keeps the rules).
+std::vector<std::string> fragmentProblems();
 
 }  // namespace settings
 }  // namespace nanolinux

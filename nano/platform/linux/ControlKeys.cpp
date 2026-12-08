@@ -77,6 +77,62 @@ const size_t kControlRowCount = sizeof(kControlRows) / sizeof(kControlRows[0]);
 
 namespace {
 
+// The fragment rows (CU-REG-NANO; controlkeys.d/README.md): each work package adds its rows in a file
+// of its own, controlkeys.d/<package>.inc, one row per line in kControlRows' form. A fragment row
+// replaces every row of kControlRows with the same key and value (a wildcard "" or "*" matching a
+// wildcard), so a package can turn a refused key into a routed one without editing the table above.
+// Each fragment row is also a row of a tools/nano-tree/control-keys.d/<package>.json file (the same
+// rule there: a fragment row replaces the base row with the same match). A new fragment file is also
+// named here (test_registries.py fails on a controlkeys.d file this list does not name).
+const Row kControlFragmentRows[] = {
+#if __has_include("controlkeys.d/ota.inc")
+#include "controlkeys.d/ota.inc"
+#endif
+#if __has_include("controlkeys.d/overlay.inc")
+#include "controlkeys.d/overlay.inc"
+#endif
+#if __has_include("controlkeys.d/powerlong.inc")
+#include "controlkeys.d/powerlong.inc"
+#endif
+#if __has_include("controlkeys.d/setup.inc")
+#include "controlkeys.d/setup.inc"
+#endif
+#if __has_include("controlkeys.d/sys.inc")
+#include "controlkeys.d/sys.inc"
+#endif
+    {nullptr, nullptr, Action::Refuse, nullptr, nullptr},   // the end
+};
+constexpr size_t kControlFragmentRowCount = sizeof(kControlFragmentRows) / sizeof(kControlFragmentRows[0]) - 1;
+
+bool isWildcardValue(const char* v) { return !*v || strcmp(v, "*") == 0; }
+
+bool sameTrigger(const Row& a, const Row& b) {
+    if (strcmp(a.key, b.key) != 0) return false;
+    if (isWildcardValue(a.value) || isWildcardValue(b.value)) return isWildcardValue(a.value) && isWildcardValue(b.value);
+    return strcmp(a.value, b.value) == 0;
+}
+
+// The rows in force: kControlRows less the ones a fragment row replaces, then the fragment rows.
+// Made once, at first use.
+const std::vector<const Row*>& activeRows() {
+    static const std::vector<const Row*> rows = [] {
+        std::vector<const Row*> out;
+        for (size_t i = 0; i < kControlRowCount; i++) {
+            bool replaced = false;
+            for (size_t j = 0; j < kControlFragmentRowCount && !replaced; j++)
+                replaced = sameTrigger(kControlRows[i], kControlFragmentRows[j]);
+            if (!replaced) out.push_back(&kControlRows[i]);
+        }
+        for (size_t j = 0; j < kControlFragmentRowCount; j++) out.push_back(&kControlFragmentRows[j]);
+        return out;
+    }();
+    return rows;
+}
+
+}  // namespace
+
+namespace {
+
 constexpr const char* kRequestKey = "sys.thimsy.session.request";
 constexpr const char* kFirstFrameKey = "sys.thimsy.nano.first_frame";
 constexpr const char* kBootCompletedKey = "sys.boot_completed";
@@ -191,9 +247,8 @@ bool matches(const Row& r, std::string_view value) {
 // A row for this exact value overrides the key's catch-all row (nano_action=reboot is a request;
 // nano_action=android stays refused).
 bool hasExactRow(std::string_view key, std::string_view value) {
-    for (size_t i = 0; i < kControlRowCount; i++) {
-        const Row& r = kControlRows[i];
-        if (key == r.key && !isWildcard(r) && value == r.value) return true;
+    for (const Row* r : activeRows()) {
+        if (key == r->key && !isWildcard(*r) && value == r->value) return true;
     }
     return false;
 }
@@ -239,8 +294,8 @@ void refuse(const Row& r, std::string_view value) {
 
 void onWrite(std::string_view key, std::string_view value) {
     const bool exact = hasExactRow(key, value);
-    for (size_t i = 0; i < kControlRowCount; i++) {
-        const Row& r = kControlRows[i];
+    for (const Row* row : activeRows()) {
+        const Row& r = *row;
         if (key != r.key || !matches(r, value)) continue;
         if (exact && isWildcard(r)) continue;
         if (*r.reset) property_set(r.key, r.reset);
@@ -291,7 +346,7 @@ void sessionRequest(const std::string& verb) {
 void install(Handlers h) {
     uninstall();
     std::set<std::string> keys;
-    for (size_t i = 0; i < kControlRowCount; i++) keys.insert(kControlRows[i].key);
+    for (const Row* r : activeRows()) keys.insert(r->key);
     std::lock_guard<std::mutex> l(gMu);
     gHandlers = withDefaults(std::move(h));
     gRefused.clear();

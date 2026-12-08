@@ -763,6 +763,7 @@
     "nano:NanoManual.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuShaders.h",
+    "nano:NanoPlatform.h",
     "nano:NanoUtf8Case.h",
     "nano:NanoVideo.h",
     "shim:compat/include/cutils/properties.h",
@@ -2422,7 +2423,9 @@
   },
   "platform/linux/Capabilities.cpp": {
    "includes": [
-    "nano:platform/linux/Capabilities.h"
+    "nano:platform/linux/Capabilities.h",
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/nanocompat/nanocompat.h"
    ]
   },
   "platform/linux/Capabilities.h": {
@@ -2436,6 +2439,13 @@
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h",
     "shim:compat/include/nanocompat/nanocompat.h"
+   ],
+   "conditional": [
+    "optional:controlkeys.d/ota.inc",
+    "optional:controlkeys.d/overlay.inc",
+    "optional:controlkeys.d/powerlong.inc",
+    "optional:controlkeys.d/setup.inc",
+    "optional:controlkeys.d/sys.inc"
    ]
   },
   "platform/linux/Emulators.cpp": {
@@ -2546,6 +2556,33 @@
     "nano:shade/GlobalShaderModel.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
+   ],
+   "conditional": [
+    "nano:platform/linux/settings.d/reg-nano.inc",
+    "optional:settings.d/actions.inc",
+    "optional:settings.d/bfi.inc",
+    "optional:settings.d/chords.inc",
+    "optional:settings.d/colour.inc",
+    "optional:settings.d/display.inc",
+    "optional:settings.d/doze.inc",
+    "optional:settings.d/eq.inc",
+    "optional:settings.d/idle.inc",
+    "optional:settings.d/mouse.inc",
+    "optional:settings.d/multivolume.inc",
+    "optional:settings.d/orientation-home.inc",
+    "optional:settings.d/orientation.inc",
+    "optional:settings.d/overlayhome.inc",
+    "optional:settings.d/pspclock.inc",
+    "optional:settings.d/rescue.inc",
+    "optional:settings.d/rgb.inc",
+    "optional:settings.d/router.inc",
+    "optional:settings.d/session-sys.inc",
+    "optional:settings.d/shares.inc",
+    "optional:settings.d/sounds.inc",
+    "optional:settings.d/sys.inc",
+    "optional:settings.d/touchviz.inc",
+    "optional:settings.d/usb.inc",
+    "optional:settings.d/xform.inc"
    ]
   },
   "platform/linux/Settings.h": {
@@ -2748,6 +2785,14 @@
     "shim:compat/include/cutils/properties.h"
    ]
   },
+  "platform/linux/tests/capabilities_test.cpp": {
+   "includes": [
+    "missing:Capabilities.h",
+    "missing:Settings.h",
+    "missing:compat_test_util.h",
+    "shim:compat/include/cutils/properties.h"
+   ]
+  },
   "platform/linux/tests/controlkeys_test.cpp": {
    "includes": [
     "missing:ControlKeys.h",
@@ -2841,6 +2886,14 @@
    "includes": [
     "android:media/PrimeFrame.h",
     "gtest:gtest/gtest.h"
+   ]
+  },
+  "platform/linux/tests/settings_reg_nano_test.cpp": {
+   "includes": [
+    "missing:Capabilities.h",
+    "missing:Settings.h",
+    "missing:compat_test_util.h",
+    "shim:compat/include/cutils/properties.h"
    ]
   },
   "platform/linux/tests/settings_test.cpp": {
@@ -7288,21 +7341,21 @@
   },
   "firmware": {
    "main.cpp": "reaches binder/ProcessState.h (not stubbed: Android's entry point (main.cpp) starts the binder thread pool; Linux has its own main); jni.h (not stubbed: the JNI shim of drastic-nano's runner (the DS player, not on Linux v1) and main.cpp's)",
-   "platform/firmware/Platform.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
-   "platform/firmware/Display.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
-   "platform/firmware/Launcher.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Audio.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
-   "platform/firmware/Volumes.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
-   "platform/firmware/Power.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
-   "platform/firmware/SystemActions.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
-   "platform/firmware/InputPolicy.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
-   "platform/firmware/Network.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Boot.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Capabilities.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
-   "platform/firmware/Settings.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/Display.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Emulators.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
-   "platform/firmware/GamePause.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/ExternalPads.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/GamePause.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/InputPolicy.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/Launcher.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/Network.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/Platform.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/Power.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/Settings.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/SystemActions.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/Volumes.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "NanoMenuDrmBuffers.cpp": "the AHardwareBuffer render-target back end (G9a); Linux links platform/linux/display/DrmBuffersGbm.cpp instead",
    "NanoMenuRgbFollow.cpp": "reaches GammaRgbProcess.h (a header outside Nano's folder (upstream.json siblings): v1 has neither Shares nor RGB follow on Linux)",
    "NanoMenuShares.cpp": "reaches share_config.h (a header outside Nano's folder (upstream.json siblings): v1 has neither Shares nor RGB follow on Linux)",

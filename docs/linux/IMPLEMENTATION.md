@@ -515,6 +515,118 @@ What `NanoMenuDrm.cpp` and the shared render loops expect of a render target, so
 - **The EGL gate (a Linux blocker G9a found).** Before allocating anything, `drmSetupZeroCopy` (which stays in `NanoMenuDrm.cpp`) returns with zero-copy off unless `eglGetProcAddress` resolves `eglCreateImageKHR`, `glEGLImageTargetTexture2DOES` and `eglGetNativeClientBufferANDROID`, and `EGL_EXTENSIONS` lists `EGL_ANDROID_image_native_buffer` and `EGL_ANDROID_get_native_client_buffer`. Mesa's GBM platform offers neither Android name *(from memory)*. So G9 satisfies the gate without editing `NanoMenuDrm.cpp`: `thimsy-nano` links with `-Wl,--wrap=eglGetProcAddress,--wrap=eglQueryString` (beside B.5's shell wraps), and the wrappers answer for those three names only (the client-buffer function can return null: only the substituted `drmAllocAhbTarget` would call it) and pass everything else through. If that proves fragile, the fallback is a P4 move of the gate into the back end (a `drmBuffersAvailable(eglDpy)` call), an edit under H.3.
 - **Teardown and re-acquire.** `drmStop` frees the slots on `eglGetCurrentDisplay()`, so the context must still be current, and closes `drmGemHandle` on `sDrmFd`: a back end whose buffer's GEM handle has another owner (a `gbm_bo` made on `sDrmFd`, whose handle a PRIME import would return again) leaves `drmGemHandle` 0 and closes the buffer in its `AHardwareBuffer_release`. `drmReacquireForHome` reopens `/dev/dri/card0` and runs `drmEarlySplash` and `drmSetupZeroCopy` again, so `sDrmFd` can change between allocations: a back end keys its allocator (the `gbm_device`) on the current `sDrmFd`.
 
+### B.9 Catch-up registries (CU-REG-NANO)
+
+The catch-up plan (2026-12-07, "implement all the features on Android that haven't yet been implemented on Linux") runs many work packages side by side. Before it, each new setting, capability, control key, test, feature switch or source file meant an edit to one shared file. Wave 1 (REG-NANO) splits those registries into per-package fragments and declares every capability the catch-up needs, so a later package adds a file of its own and edits no other package's file. Decisions: DECISIONS.md "CU-REG-NANO".
+
+**The fragments.** Each package names its files after itself (`<package>`, lower case, as in the plan's owned paths).
+
+| Registry | Fragment | Read by | Rule |
+|---|---|---|---|
+| Linux settings (`nano/platform/linux/Settings.cpp`) | `nano/platform/linux/settings.d/<package>.inc`: `THIMSY_SETTING(kind, key, linuxKey, encoding)` and `THIMSY_SETTING_IF(cap, ...)` rows | `Settings.cpp`'s `__has_include` list (the plan's names) | Rows sorted once at first use; one row per setting across the base tables and every fragment; a broken or repeated row is left out and logged (`fragmentProblems`). A gated row is supported only while `Platform::has(cap)`. `settings.d/README.md`. |
+| Control keys (`ControlKeys.cpp`) | `nano/platform/linux/controlkeys.d/<package>.inc`, one row per line in `kControlRows`' form | `ControlKeys.cpp`'s `__has_include` list | A fragment row replaces the base rows with the same key and value; its JSON twin is `tools/nano-tree/control-keys.d/<package>.json`. |
+| Linux platform tests (`tests/platform.mk`) | `nano/platform/linux/tests/mk.d/<package>.mk` (`PLAT_TESTS +=`, `PLAT_SRCS_<test> :=`) | `platform.mk`'s `include $(sort $(wildcard ...))` | Every `tests/*_test.cpp` registered once (`test_registries.py`). Settings tests are `tests/settings_<package>_test.cpp`. |
+| CMake feature switches (`nano/cmake/features.cmake`) | `nano/cmake/features.d/<name>.cmake`: today `ac3`, `archive`, `media`, `otacheck`, `pdf` | `features.cmake`, twice: the declare phase (switch, left-out files, option, `NANO_FEATURE_<F>` define when ON) and the link phase (`nano_features_link(nano_core)`) | ARCHIVE no longer leaves out `NanoOtaCheck.cpp`: OTACHECK does, and is never ON on Linux. MEDIA refuses ON until MEDIA-CORE. |
+| Source lists (`nano/build/sources.txt`) | `nano/build/sources.d/<package>.txt`, hand sections only (`[linux]`, `[host]`, `[scrape]`, `[test-unit]`) | `sources.cmake`, the host Makefile's awk, `nanotree/sources.py` (`SourceList.load`), `include_census.py` | A generated section in a fragment, or a path twice in one section, is an error. |
+| The include census's hand decisions (`SPLIT_DECISIONS`) | `tools/nano-tree/split_decisions.d/<package>.json`: `{"decisions": {"<src>": {"section", "reason"}}}` | `include_census.py`'s `split_decisions()` | A fragment replaces the base decision; `"census"` drops it; two fragments deciding one file is an error. |
+| The settings inventory (`prefs.json`) | `tools/nano-tree/prefs.d/<package>.json` (`{"rows": [...]}`) | `nanotree/prefs.py`'s `load_table` | A fragment row replaces the row with the same `match`, else it is added. |
+| The control-key table (`control-keys.json`) | `tools/nano-tree/control-keys.d/<package>.json` | `nanotree/controlkeys.py`'s `load_table` | As `prefs.d`. |
+| The firmware platform's sources (`nano/Android.bp`) | none: `"platform/firmware/*.cpp"` is a glob | Soong; `androidbp.py`'s `expand_globs` for the census and the tests | A new seam's firmware file needs no line. |
+| New seams | `nano/platform/seams/<Name>.h` with `nano/platform/{firmware,linux,host}/<Name>.cpp` | the shared code | `nano/platform/seams/README.md`. `NanoPlatform.h` is not edited after wave 1. |
+
+Packages that own a fragment list the plan names already have their `__has_include` lines (settings: `actions`, `bfi`, `chords`, `colour`, `display`, `doze`, `eq`, `idle`, `mouse`, `multivolume`, `orientation`, `orientation-home`, `overlayhome`, `pspclock`, `rescue`, `rgb`, `router`, `session-sys`, `shares`, `sounds`, `sys`, `touchviz`, `usb`, `xform`; control keys: `ota`, `overlay`, `powerlong`, `setup`, `sys`). A name the plan did not list is added to the list by its package (one line), and `test_registries.py` fails until it is.
+
+**The capabilities.** Every `nanoplat::Cap` the catch-up needs is declared in `NanoPlatform.h` (36 new ones and `AppButtonMappings`, the firmware-only one for Edit Button Mappings (App)). The firmware answers true for each, as Android has each feature today (a `switch` with no default, so a new `Cap` needs an answer; `ShaderStatusEveryCustomType` stays false). The host answers as the firmware unless a scenario's `caps` says otherwise. Linux answers by a rule, one per capability, in `nano/platform/linux/Capabilities.cpp`'s `kRules` (a `static_assert` checks one per `Cap`, in order; `settings_test`'s `EveryCapHasALinuxRule` and `test_registries.py` check them too). A rule has one or two conditions, both needed:
+
+- a **marker file** `/usr/share/thimsy/features/<name>` (`THIMSY_FEATURES_DIR` for tests), installed by the Buildroot package or rootfs file that implements the feature;
+- a **device key** `ro.thimsy.device.<name>`, which `thimsy-prop boot` derives from a `device.json` block ("Device keys" below): a flag (`true`, `1`, `yes`, `on`) or a count of at least 2;
+- a **runtime key** `sys.thimsy.*`, `1` while the system offers the feature, kept up to date by a property observer;
+- a **feature define** `NANO_FEATURE_<F>`, which `features.d` sets when the switch is ON;
+- a **hook action**: the family hook's header line `# thimsy-hook-actions: <action> ...` lists it (`THIMSY_FAMILY_DIR` for tests; the family is `/run/thimsy/family`'s, else `ro.thimsy.family`);
+- never, always, or the global shaders shipped (W26-shaders).
+
+Everything but a runtime key is read once, when the object is made: what the image ships does not change while Nano runs. A runtime key's slot starts unknown; the observer, registered first, always stores what is written, and the first read is stored only while the slot is still unknown, so a write that lands during set-up is never lost (CU-REG-NANO-15). `has()` is two atomic loads, so the menus may ask while they draw (no per-frame read of a key or a file).
+
+**Device keys.** The device keys the rules read are not `device.json` scalars. `thimsy-prop boot` writes `ro.thimsy.device.<name>` only for top-level scalars and the `panel` and `audio` sections, and these blocks are arrays or objects. So each key is a flag derived from its block, and nothing writes it yet. The derivation is a change to `libthimsy/tools/thimsy-prop.cpp`'s `deviceSource`, which REG-BUILD owns (its step 4, beside the `device.d` stubs). Until it lands, every one of these keys is unset and its capability false (CU-REG-NANO-16).
+
+| Key | Derived from (`device.json`) | Value | Block owner |
+|---|---|---|---|
+| `ro.thimsy.device.fan` | the `fan` control block is present (REG-BUILD's `device.d/fan.schema.json`; not the importer's raw `fans` array) | `1` | SESSION-SYS |
+| `ro.thimsy.device.leds` | `leds` is present and not empty (an array of LED nodes, or RGB-LED's object) | `1` | RGB-LED |
+| `ro.thimsy.device.touch` | `touch.present` is true | `1` | (the existing `touch` block) |
+| `ro.thimsy.device.accelerometer` | `sensors.accel` is present | `1` | IIO-ACCEL |
+| `ro.thimsy.device.slide` | the `slide` block is present | `1` | PADD-ACTIONS |
+| `ro.thimsy.device.panels` | `panels.count` | the count | DISPLAY-2, DUAL-PANEL |
+
+A derived key is written only when the block yields it; a block that is absent writes nothing, which reads as false.
+
+| Cap | Linux rule | Turned on by |
+|---|---|---|
+| `OverlayApps` | never | no Android apps run beside Nano |
+| `DualStack` | `ro.thimsy.device.panels` at least 2 | DUAL-PANEL: device.json's `panels.count` of 2 |
+| `SystemSettingsApp` | never | Nano's menus are the only settings |
+| `FactoryReset` | marker `factory-reset` | SESSION-SYS: the FactoryReset module and S00base's wipe |
+| `ResetRadios` | define `NANO_FEATURE_RESET_RADIOS` | SEAM-SYS: the Radios seam |
+| `RebootRecovery` | never | no recovery system (updates are A/B: UPDATER) |
+| `RebootSafeMode` | marker `safe-mode` | SESSION-SYS: the one-boot safe mode |
+| `RebootAndroid` | never | no Android home |
+| `OtaUpdate` | marker `ota-update` | UPDATER: thimsy-update (OA-16) |
+| `Mtp` | runtime key `sys.thimsy.usb.supported` | MTP-A: the session's USB gadget |
+| `TypecRole` | runtime key `sys.thimsy.usb.typec` | TYPEC: a Type-C port whose role the session sets |
+| `MediaPlayback` | define `NANO_FEATURE_MEDIA` | MEDIA-CORE: NANO_WITH_MEDIA (OA-24) |
+| `CpuProfiles` | hook action `perf-max` | SESSION-SYS: the family hook's perf-<mode> actions |
+| `Dnd` | never | no notification service |
+| `LocationToggle` | never | no location service |
+| `DarkTheme` | never | Nano's themes carry their own dark variants |
+| `ImeSelect` | never | Nano's keyboard is the only one |
+| `Notifications` | never | no notification service (Q-16) |
+| `ArchiveBrowsing` | define `NANO_FEATURE_ARCHIVE` | ARCHIVE: NANO_WITH_ARCHIVE |
+| `ManualViewer` | define `NANO_FEATURE_PDF` | PDF: NANO_WITH_PDF |
+| `GlobalShaders` | shaders shipped | SHADER-PKG: libthimsy-plane and the built-in bundles |
+| `ShaderStatusEveryCustomType` | always | the one runner publishes the status for every type |
+| `CustomShaders` | marker `custom-shaders` | SHADER-CUSTOM: thimsy-shaderc (SH3, OA-82 Q3) |
+| `Applications` | runtime key `sys.thimsy.apps.listed` | APPS: the list is not empty |
+| `Fan` | device flag `ro.thimsy.device.fan` | SESSION-SYS: device.json's `fan` block (not the importer's `fans`) |
+| `Leds` | device flag `ro.thimsy.device.leds` | RGB-LED: device.json's `leds` block, not empty |
+| `LedFollow` | device flag `ro.thimsy.device.leds` and marker `led-follow` | RGB-FOLLOW: the plane hook's sampling |
+| `Accelerometer` | device flag `ro.thimsy.device.accelerometer` | IIO-ACCEL: device.json's `sensors.accel` |
+| `SlideSwitch` | device flag `ro.thimsy.device.slide` and marker `pad-actions` | PADD-ACTIONS: device.json's `slide` block, padd acts on it |
+| `DisplayColour` | runtime key `sys.thimsy.display.colour` | DISPLAY-2: the CRTC has the colour properties |
+| `MonitorModes` | marker `monitor-modes` | MONITOR-MODES |
+| `MirrorMode` | runtime key `sys.thimsy.display.mirror` | MIRROR: a mirror path on this device |
+| `NetworkShares` | marker `network-shares` | SHARES: SMB and NFS mounts |
+| `NetworkSharesFuse` | marker `network-shares-fuse` | WEBDAV: thimsy-sharefs |
+| `Syncthing` | marker `syncthing` | SYNCTHING |
+| `Swap` | marker `swap` | SESSION-SYS: D15swap |
+| `SpeakerEq` | marker `speaker-eq` | EQ: the ALSA plugin |
+| `AirplaneMode` | define `NANO_FEATURE_AIRPLANE` | SEAM-SYS: persist.thimsy.airplane |
+| `WebBrowser` | marker `web-browser` | BROWSER |
+| `ScreenMap` | marker `screen-map` | SCREENMAP |
+| `MouseMode` | marker `mouse-mode` | PADD-MOUSE |
+| `CpuQuickMenu` | marker `cpu-quick-menu` | RESCUE |
+| `ChargingSounds` | marker `charging-sounds` | SESSION-POWER |
+| `LockSounds` | marker `lock-sounds` | SESSION-POWER, after the Cube check |
+| `MultiVolume` | marker `multi-volume` | AUDIO-BT: a volume per output |
+| `Bfi` | marker `bfi` | BFI: the plane hook's black frames |
+| `RefreshLock` | marker `refresh-lock` | no package yet |
+| `UsbDebugging` | marker `usb-debugging` | MTP-B: the adbd package |
+| `UsbRoleSwitch` | runtime key `sys.thimsy.usb.role_switch` | MTP-B: the controller's role switch |
+| `TouchViz` | device flag `ro.thimsy.device.touch` and marker `touch-viz` | TOUCH-VIZ, where device.json's `touch.present` is true |
+| `ExternalDisplay` | runtime key `sys.thimsy.display.external` | DISP-OUT: Nano on the external output |
+| `StayAwake` | marker `stay-awake` | IDLE |
+| `ScreenSaver` | marker `screen-saver` | IDLE, after the Cube check (OQ-IDLE) |
+| `PadTransforms` | marker `pad-transforms` | PADD-XFORM |
+| `PadActions` | marker `pad-actions` | PADD-ACTIONS |
+| `DualScreen` | runtime key `sys.thimsy.display.dual` | DUAL-1: the Leases module works here |
+| `QuickResume` | marker `quick-resume` | STAGE-2: thimsy-stage's record and relaunch |
+| `BluetoothAudio` | marker `bluetooth-audio` | AUDIO-BT: bluez-alsa, inside the Bluetooth pack |
+| `KeepRunning` | marker `keep-running` | KEEPRUN |
+| `AppButtonMappings` | never | LineageParts is an Android app (Nano's Button and Axis Remap instead) |
+
+**The row gates (step 7).** Routed through the menus' availability functions, so no other menu code changes: `ps3QuickActionAvailable` (Quick Menu > Notifications on `Cap::Notifications`, Quick Menu > Device > Performance Mode on `Cap::CpuProfiles`, Gamepad Settings > Button Mapping > Edit Button Mappings (App) on `Cap::AppButtonMappings`, through `gpAct` and the two Quick Menu builders), `ps3FeatureRowAvailable` (System Settings > Restore Default Settings on `Cap::FactoryReset`, the Game category's Applications on `Cap::Applications`), and the ES-DE menu's APPLICATIONS row on `Cap::Applications` (`NanoMenuEsdeMenu.cpp`'s `esdeAppsRowShown`; the rows after it move up). The Settings tree's Factory Reset was already on `Cap::FactoryReset` (`settingsActionAvailable`). On Android every one of them answers true, so nothing changes there.
+
+**REG-NANO's own settings** (`settings.d/reg-nano.inc`): Neo Geo Layout (`persist.gammaos.nano.neogeo_layout`), the QS Blacklist and its chunks `_0` to `_4`, Use 24-Hour Format (system `time_12_24` over `persist.gammaos.nano.clock12`: reads `12` or `24`; takes `12`, `24` and the toggle's `1`/`0`), and About Device's Build Number (`ro.thimsy.build.version` and `ro.thimsy.build.commit`, "version (commit)") and Kernel Version (`ro.thimsy.kernel`), both read-only. BP Grace Frames (`persist.gammaos.shader.bp_grace_frames`) is left out of the shader keys, so its row stays hidden even with the global shaders shipped.
+
 ---
 
 ## C. The build
@@ -576,6 +688,7 @@ Where the build differs from the table's first draft (G6), and why:
 - **`nano_shellgate`** is split out of the platform library so `thimsy-nano-scrape` links the same shell gate for its `--wrap` set; `NANO_BUILD_SCRAPE` needs it listed in `[linux]` (G6-7).
 - **`nano_unit_tests` is a custom target** over one program per test, production files built once as object libraries: each test's closure differs, a program whose headers are missing is skipped alone (C.3), and one that needs asset folders is disabled when `NANO_DATA` is empty (G6-10).
 - **`NANO_WITH_ARCHIVE`** is a fourth feature switch (above); the host Makefile's `headless` and `syntax-core` still compile those files (G10).
+- **The feature switches are fragments** (CU-REG-NANO, B.9): `nano/cmake/features.d/<name>.cmake`, one per switch, which `features.cmake` reads in a declare phase and a link phase (`nano_features_link(nano_core)`). `NanoOtaCheck.cpp` is the fifth switch's (`NANO_WITH_OTACHECK`, never ON on Linux), so turning `NANO_WITH_ARCHIVE` on builds only `NanoArchive.cpp`. A switch that is ON adds `NANO_FEATURE_<F>` to every target, which Linux's capability rules read. `sources.txt` may be extended by `nano/build/sources.d/*.txt` in its hand sections; `sources.cmake` reads them after it.
 - **`NANO_PLATFORM`** replaces building every platform at once (above).
 - The stub generators run on the build host's `python3` (3.8 or later) and `CMAKE_NM` (G6-12).
 

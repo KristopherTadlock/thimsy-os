@@ -594,8 +594,11 @@ class Boot {
 // true only for what it really implements (platform/linux/Capabilities.cpp); the host's answers as
 // the firmware's unless its config answers otherwise, so a scenario can run with either platform's
 // (platform/host/FakeCapabilities.cpp). Any thread; never blocks. Adding a capability: append it
-// before Count, and give each platform's answer (Linux's switch has no default, so the compiler
-// asks for it).
+// before Count, and give each platform's answer (the firmware's and Linux's switches have no
+// default, so the compiler asks for them; Linux's answer is a detection rule in its rule table,
+// docs/linux/IMPLEMENTATION.md "Catch-up registries"). The catch-up's capabilities (CU-REG-NANO)
+// were all added in one wave, so later work turns a rule on (a marker file, a device key, a runtime
+// key or a feature define) without editing this header.
 enum class Cap {
     OverlayApps,         // the overlay home: Nano drawn over a running app, with its app controls
     DualStack,           // two panels driven as one stacked display
@@ -609,7 +612,10 @@ enum class Cap {
     Mtp,                 // USB file transfer to a computer
     TypecRole,           // switch the USB-C port between host and device
     MediaPlayback,       // video snaps, theme videos and the music player (OA-24)
-    CpuProfiles,         // performance profiles for the CPU and GPU
+    // Quick Menu > Device > Performance Mode and the Control Center's Performance tile: the CPU and
+    // GPU profiles (stock, max, powersave). Linux: once the family hook offers perf-max (its
+    // "# thimsy-hook-actions:" line), which the session's perf: verbs run.
+    CpuProfiles,
     Dnd,                 // Do Not Disturb
     LocationToggle,      // the location service on or off
     DarkTheme,           // the system-wide dark theme
@@ -633,6 +639,49 @@ enum class Cap {
     // SH3); until then those rows would only store values nothing reads (OA-4 R3/R4), so they are
     // hidden.
     CustomShaders,
+    // --- The catch-up's capabilities (CU-REG-NANO). The firmware: true wherever Android has the
+    // feature today (each device still asks its own question where it did before, such as a slide
+    // or a second panel). Linux: the rule in platform/linux/Capabilities.cpp's table.
+    Applications,        // the Applications list and the Android Games system (on Linux: ports and apps)
+    Fan,                 // a fan the system drives (Fan Mode, Quick Menu > Fan Speed)
+    Leds,                // RGB stick LEDs (the RGB rows and effects)
+    LedFollow,           // RGB Follow Screen: the LEDs sample the game's picture
+    Accelerometer,       // an accelerometer (Auto rotation, the PSP clock's Parallax)
+    SlideSwitch,         // a slide or swivel sensor (Slide Behaviour)
+    DisplayColour,       // the panel's colour controls (night light, saturation, calibration)
+    MonitorModes,        // an external monitor's modes (resolution and refresh choices)
+    MirrorMode,          // the same picture on both screens (External Display > Mirror)
+    NetworkShares,       // SMB and NFS shares mounted as folders
+    NetworkSharesFuse,   // WebDAV and FTP shares (a user-space file system)
+    Syncthing,           // the Syncthing service and its rows
+    Swap,                // a swap file (Swap Size)
+    SpeakerEq,           // the speaker equaliser (GammaEQ)
+    AirplaneMode,        // airplane mode: every radio off, then back as it was
+    WebBrowser,          // a web browser Nano can open a page in
+    ScreenMap,           // touch-to-buttons screen mapping
+    MouseMode,           // the stick as a mouse pointer
+    CpuQuickMenu,        // the CPU fallback Quick Menu, drawn without the GPU
+    ChargingSounds,      // a sound when the charger is plugged in
+    LockSounds,          // sounds on sleep and wake
+    MultiVolume,         // a separate volume for each output (speaker, headphones, HDMI, Bluetooth)
+    Bfi,                 // black frame insertion
+    RefreshLock,         // locking the panel's refresh rate
+    UsbDebugging,        // USB debugging (adb)
+    UsbRoleSwitch,       // the USB Controller Switch: the port as a host for controllers
+    TouchViz,            // showing touches on screen (Show Touches, Pointer Location)
+    ExternalDisplay,     // Nano and games on an external display (HDMI or USB-C)
+    StayAwake,           // Stay Awake While Charging
+    ScreenSaver,         // a screen saver while idle
+    PadTransforms,       // the pad's transforms: stick inversion, sensitivity, remaps, combos, blacklist
+    PadActions,          // custom button actions (launch, set a key, run a command)
+    DualScreen,          // two programs on two outputs (the Dual choice, Second Screen App)
+    QuickResume,         // the game saved at power off and resumed at the next boot
+    BluetoothAudio,      // Bluetooth audio (A2DP) and its volume
+    KeepRunning,         // Keep Running in Background: the game kept frozen behind Nano's home
+    // Gamepad Settings > Button Mapping > Edit Button Mappings (App): opens LineageParts' button
+    // mapping editor, an Android app. The firmware only; Linux's equivalent is Nano's own Button
+    // and Axis Remap rows.
+    AppButtonMappings,
     Count                // not a capability: how many there are
 };
 

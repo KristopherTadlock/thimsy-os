@@ -21,13 +21,15 @@ ROOT = os.path.dirname(os.path.dirname(TOOL_DIR))
 sys.path.insert(0, TOOL_DIR)
 
 from nanotree.config import PATCH_REL, Upstream  # noqa: E402
-from nanotree.controlkeys import (check_table, covering_row, cpp_rows, derive,  # noqa: E402
-                                  expected_cpp_rows, load_props, load_table, rc_triggers)
+from nanotree.controlkeys import (check_table, covering_row, cpp_fragment_rows, cpp_rows, derive,  # noqa: E402
+                                  effective_cpp_rows, expected_cpp_rows, load_props, load_table, merge_rows,
+                                  rc_triggers)
 
 NANO = os.path.join(ROOT, "nano")
 TABLE = os.path.join(TOOL_DIR, "control-keys.json")
 PROPS = os.path.join(TOOL_DIR, "props.txt")
 CPP = os.path.join(NANO, "platform", "linux", "ControlKeys.cpp")
+CPP_FRAGMENTS = os.path.join(NANO, "platform", "linux", "controlkeys.d")
 RC = os.path.join(NANO, "gammaos-nano.rc")
 SESSION_DOC = os.path.join(ROOT, "linux", "docs", "session.md")
 SESSION_CPP = os.path.join(ROOT, "linux", "src", "thimsy-session", "src", "Session.cpp")
@@ -63,8 +65,17 @@ class ControlKeys(unittest.TestCase):
         self.assertFalse(missing, "gammaos-nano.rc triggers without a row: %s" % missing)
 
     def test_cpp_table_matches(self):
+        # kControlRows less what the controlkeys.d fragments replace, then their rows (CU-REG-NANO),
+        # against control-keys.json with control-keys.d's rows merged in (load_table).
         with open(CPP, "r", encoding="utf-8") as f:
-            have = cpp_rows(f.read())
+            base = cpp_rows(f.read())
+        frags = []
+        if os.path.isdir(CPP_FRAGMENTS):
+            for name in sorted(os.listdir(CPP_FRAGMENTS)):
+                if name.endswith(".inc"):
+                    with open(os.path.join(CPP_FRAGMENTS, name), "r", encoding="utf-8") as f:
+                        frags.extend(cpp_fragment_rows(f.read()))
+        have = effective_cpp_rows(base, frags)
         want = expected_cpp_rows(self.table)
         self.assertEqual(len(have), len(set(have)), "duplicate rows in ControlKeys.cpp")
         only_cpp = sorted(set(have) - set(want))
@@ -143,6 +154,27 @@ class Unit(unittest.TestCase):
             ("k", "1", "FirstFrame", "", ""),
             ("ctl.start", "", "Refuse", "", ""),
         ])
+
+    def test_fragments(self):
+        # CU-REG-NANO: a fragment row replaces the base row with the same match (JSON) or the same key
+        # and value (C++), else it is added; a wildcard matches a wildcard.
+        base = [{"match": "a=1", "disposition": "refused", "note": "n"}, {"match": "b", "disposition": "refused", "note": "n"}]
+        frag = [{"match": "a=1", "disposition": "routed", "route": "session:x", "note": "n"},
+                {"match": "c", "disposition": "refused", "note": "n"}]
+        self.assertEqual([r["match"] for r in merge_rows(base, frag)], ["a=1", "b", "c"])
+        self.assertEqual(merge_rows(base, frag)[0]["route"], "session:x")
+        two = merge_rows(base, [frag[0], dict(frag[0])])
+        self.assertEqual(len(two), 3)   # a second fragment row for one match stays: check_table reports it
+        self.assertTrue(any("two rows for a=1" in p for p in check_table({"rows": two}, {})))
+        inc = "\n".join(['// a comment', '{"a", "1", Action::Session, "x", ""},', '',
+                         '{"k", "*", Action::Refuse, "", ""},', ''])
+        frows = cpp_fragment_rows(inc)
+        self.assertEqual(frows, [("a", "1", "Session", "x", ""), ("k", "*", "Refuse", "", "")])
+        base_rows = [("a", "1", "Refuse", "", ""), ("a", "2", "Refuse", "", ""), ("k", "", "Refuse", "", "")]
+        self.assertEqual(effective_cpp_rows(base_rows, frows),
+                         [("a", "2", "Refuse", "", ""), ("a", "1", "Session", "x", ""), ("k", "*", "Refuse", "", "")])
+        with self.assertRaises(ValueError):
+            cpp_fragment_rows('{"a", nullptr},')
 
     def test_cpp_rows(self):
         text = ('x\n// BEGIN control-keys\nconst Row r[] = {\n    {"a.b", "1", Action::Session, "sleep", "0"},\n'

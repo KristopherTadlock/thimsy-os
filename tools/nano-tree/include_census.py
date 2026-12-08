@@ -42,7 +42,8 @@ satisfied for [core] and [drm].
 
 The split (IMPLEMENTATION.md C.1, B.4), over nano/Android.bp's gammaos-nano srcs, in its order:
   - SPLIT_DECISIONS places a file by hand, with the reason (the KMS file is [drm]; features v1 leaves
-    out on Linux are [firmware]); SPLIT_PREFIXES does the same for a folder (platform/firmware/ is
+    out on Linux are [firmware]), and the fragments in tools/nano-tree/split_decisions.d/*.json add to
+    it or replace it (CU-REG-NANO); SPLIT_PREFIXES does the same for a folder (platform/firmware/ is
     [firmware]: the firmware platform, B.6);
   - any other file is [firmware] when it reaches an Android-only header with neither shim nor stub
     (each such header needs a NOT_STUBBED reason, or the census fails), a sibling's header, or a
@@ -73,10 +74,10 @@ TOOL_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(TOOL_DIR))
 sys.path.insert(0, TOOL_DIR)
 
-from nanotree.androidbp import Blueprint  # noqa: E402
+from nanotree.androidbp import Blueprint, expand_globs  # noqa: E402
 from nanotree.config import NanoTreeError, Upstream  # noqa: E402
 from nanotree.ratchets import lex  # noqa: E402
-from nanotree.sources import SourceList  # noqa: E402
+from nanotree.sources import SourceList, fragment_paths  # noqa: E402
 from nanotree.surface import C_FAMILY, blueprint_surface, module_sources, resolve_include  # noqa: E402
 
 CENSUS_REL = "tools/nano-tree/include-census.json"
@@ -118,6 +119,47 @@ SPLIT_PREFIXES: "OrderedDict[str, Tuple[str, str]]" = OrderedDict([
     ("platform/firmware/", ("firmware", "the firmware platform (B.6); Linux and the host link their own "
                                         "(platform/linux, platform/host)")),
 ])
+# The hand decisions' fragments (CU-REG-NANO): tools/nano-tree/split_decisions.d/<package>.json, read
+# after SPLIT_DECISIONS in name order, so work packages that run side by side never edit this file:
+#   {"decisions": {"<gammaos-nano src>": {"section": "core" | "drm" | "firmware" | "census",
+#                                        "reason": "..."}}}
+# A fragment's decision replaces SPLIT_DECISIONS' for the same file; "census" drops the hand decision
+# so the census places the file. Two fragments deciding one file is an error.
+SPLIT_DECISIONS_DIR = "split_decisions.d"
+SPLIT_SECTIONS = ("core", "drm", "firmware", "census")
+
+
+def split_decisions(tool_dir: str = TOOL_DIR) -> "OrderedDict[str, Tuple[str, str]]":
+    """SPLIT_DECISIONS with tool_dir/split_decisions.d/*.json applied."""
+    out: "OrderedDict[str, Tuple[str, str]]" = OrderedDict(SPLIT_DECISIONS)
+    d = os.path.join(tool_dir, SPLIT_DECISIONS_DIR)
+    if not os.path.isdir(d):
+        return out
+    decided_by: Dict[str, str] = {}
+    for name in sorted(os.listdir(d)):
+        if not name.endswith(".json"):
+            continue
+        with open(os.path.join(d, name), "r", encoding="utf-8") as f:
+            doc = json.load(f)
+        for path, dec in doc.get("decisions", {}).items():
+            sec = dec.get("section") if isinstance(dec, dict) else None
+            why = dec.get("reason", "") if isinstance(dec, dict) else ""
+            if sec not in SPLIT_SECTIONS:
+                raise NanoTreeError("%s/%s: %s: section %r is not one of %s"
+                                    % (SPLIT_DECISIONS_DIR, name, path, sec, ", ".join(SPLIT_SECTIONS)))
+            if sec != "census" and not why:
+                raise NanoTreeError("%s/%s: %s: a decision needs a reason" % (SPLIT_DECISIONS_DIR, name, path))
+            if path in decided_by:
+                raise NanoTreeError("%s/%s: %s is also decided by %s" % (SPLIT_DECISIONS_DIR, name, path,
+                                                                        decided_by[path]))
+            decided_by[path] = name
+            if sec == "census":
+                out.pop(path, None)
+            else:
+                out[path] = (sec, why)
+    return out
+
+
 # Android-only headers G4 decided not to stub: {header: reason}. A [core] or [drm] file may not reach
 # one (the census then puts it in [firmware]); a header that is in neither table nor stubbed fails.
 NOT_STUBBED: Dict[str, str] = {
@@ -498,8 +540,16 @@ class Split:
         m = c.bp.module("gammaos-nano")
         if m is None:
             raise NanoTreeError("nano/Android.bp has no gammaos-nano module")
-        srcs = [s for s in c.bp.srcs(m) if not s.startswith(":") and s.endswith(C_FAMILY)]
-        unknown = sorted(set(SPLIT_DECISIONS) - set(srcs))
+        # A glob entry (nano/Android.bp lists platform/firmware/*.cpp since CU-REG-NANO) is expanded
+        # as Soong expands it, in name order.
+        srcs: List[str] = []
+        for entry in c.bp.srcs(m):
+            if entry.startswith(":"):
+                continue
+            srcs.extend(expand_globs([entry], c.all_files) if any(ch in entry for ch in "*?[") else [entry])
+        srcs = [s for s in srcs if s.endswith(C_FAMILY)]
+        decisions = split_decisions(os.path.join(c.root, "tools", "nano-tree"))
+        unknown = sorted(set(decisions) - set(srcs))
         if unknown:
             raise NanoTreeError("SPLIT_DECISIONS names files gammaos-nano does not compile: %s" % ", ".join(unknown))
         self.sections: "OrderedDict[str, List[str]]" = OrderedDict((s, []) for s in self.SECTIONS)
@@ -507,8 +557,8 @@ class Split:
         undecided: List[str] = []
         for path in srcs:
             prefix = next((p for p in SPLIT_PREFIXES if path.startswith(p)), None)
-            if path in SPLIT_DECISIONS or prefix is not None:
-                sec, why = SPLIT_DECISIONS[path] if path in SPLIT_DECISIONS else SPLIT_PREFIXES[prefix]
+            if path in decisions or prefix is not None:
+                sec, why = decisions[path] if path in decisions else SPLIT_PREFIXES[prefix]
                 self.sections[sec].append(path)
                 if sec != "core":
                     self.reasons["%s:%s" % (sec, path)] = why
@@ -620,6 +670,9 @@ def _outputs(root: str) -> Dict[str, str]:
     with open(src_path, "r", encoding="utf-8", newline="") as f:
         src_text = rewrite_sources(f.read(), split)
     sources = SourceList.parse(src_text, src_path)
+    # The hand sections' fragments (sources.d, CU-REG-NANO): a unit test a fragment adds has a closure.
+    for frag in fragment_paths(src_path):
+        sources.add_fragment(SourceList.load(frag, fragments=False))
     return {SOURCES_REL: src_text, CLOSURE_REL: unit_closure_text(c, sources), CENSUS_REL: census_json(c, split)}
 
 

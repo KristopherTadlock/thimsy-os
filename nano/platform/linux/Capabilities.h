@@ -15,14 +15,30 @@
  */
 
 // The Linux nanoplat::Capabilities (NanoPlatform.h; docs/linux/ARCHITECTURE-AUDIT.md step 3, R3).
-// A capability is true only once Linux implements it natively, and the menus hide the rest
-// (Capabilities.cpp says why for each). Never an Android action attempted on Linux: the hidden
-// entries are the ones that would have been refused by the shell gate or stored with no effect.
-// The global shaders (W26-shaders) are true once the image ships their runner and plane hook, read
-// when create() makes the object: what the image ships does not change while Nano runs.
+// A capability is true only once Linux implements it natively, and the menus hide the rest. Never an
+// Android action attempted on Linux: the hidden entries are the ones that would have been refused by
+// the shell gate or stored with no effect.
+//
+// Each capability has one rule in Capabilities.cpp's table (CU-REG-NANO; docs/linux/IMPLEMENTATION.md
+// "Catch-up registries"): one or two conditions, both needed. A condition is
+//   - never or always;
+//   - a feature define (NANO_FEATURE_*, set by nano/cmake/features.d when a feature is built);
+//   - a marker file, /usr/share/thimsy/features/<name>, installed by the package that implements it;
+//   - a device key, ro.thimsy.device.<name>, which thimsy-prop boot derives from a device.json block
+//     (docs/linux/IMPLEMENTATION.md B.9 "Device keys"): a flag ("true", "1", "yes" or "on") or a
+//     count of at least 2;
+//   - a runtime key (sys.thimsy.*), "1" while the system offers the feature;
+//   - the family hook offering an action (its "# thimsy-hook-actions:" line);
+//   - the global shaders shipped (W26-shaders).
+// Defines, markers, device keys, the hook and the shaders are read once, when create() makes the
+// object: what the image ships does not change while Nano runs. A runtime key is read then and kept
+// up to date by a property observer, so has() never reads a key or a file.
 #pragma once
 
+#include <stddef.h>
+
 #include <memory>
+#include <string>
 
 #include "NanoPlatform.h"
 
@@ -36,6 +52,44 @@ std::unique_ptr<nanoplat::Capabilities> create();
 // follow (W26-shaders). THIMSY_PLANE_LIB and THIMSY_SHADERS_DIR point elsewhere for tests. Touches
 // the filesystem: callers read it once.
 bool globalShadersShipped();
+
+// The rules (CU-REG-NANO), for tests and docs.
+enum class Source {
+    None,          // no condition (a rule's unused second condition): true
+    Never,         // Linux has no counterpart
+    Always,
+    Define,        // a feature define, NANO_FEATURE_<name>
+    Marker,        // the marker file <features dir>/<name>
+    DeviceFlag,    // ro.thimsy.device.<name> is "true", "1", "yes" or "on"
+    DeviceCount,   // ro.thimsy.device.<name> is a number of at least 2
+    RuntimeKey,    // the key <name> is "1" (or "true")
+    HookAction,    // the family hook's "# thimsy-hook-actions:" line lists <name>
+    Shaders,       // globalShadersShipped()
+};
+struct Condition {
+    Source source;
+    const char* name;   // the define, marker, device key part, runtime key or hook action; "" otherwise
+    bool defined;       // Source::Define: whether this build defines it
+};
+struct Rule {
+    nanoplat::Cap cap;
+    Condition first;
+    Condition second;   // Source::None when the rule has one condition
+    const char* owner;  // what turns it on: the catch-up package, or why it never does
+};
+// The rule of `cap`; nullptr for Count or a value outside the enum. Rules are in Cap order.
+const Rule* ruleFor(nanoplat::Cap cap);
+// How many rules the table has (Cap::Count once every capability has one).
+size_t ruleCount();
+// "marker", "runtime key", ...: a Source's name in the docs' table.
+const char* sourceName(Source source);
+// Where the marker `name` is looked for: THIMSY_FEATURES_DIR (tests), else
+// /usr/share/thimsy/features. "" for a name that is not [a-z0-9_-]+.
+std::string markerPath(const std::string& name);
+// Whether the family hook lists `action` on its "# thimsy-hook-actions:" line. The family is
+// /run/thimsy/family's, else ro.thimsy.family; the hooks are under THIMSY_FAMILY_DIR (tests), else
+// /usr/share/thimsy/family. Reads the hook: callers read it once.
+bool familyHookOffers(const std::string& action);
 
 }  // namespace caps
 }  // namespace nanolinux

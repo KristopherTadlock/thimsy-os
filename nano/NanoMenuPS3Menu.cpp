@@ -943,11 +943,23 @@ static bool ps3DataSubmenuEmpty(const Ps3DataItem* d, const std::string& id) {
     return true;
 }
 
-// Whether a DATA row naming a platform feature has it here (W6-caps): System Settings > Android
-// Settings opens the platform's own settings app (launchAndroidSettings).
-static bool ps3DataRowAvailable(const char* name) {
-    if (name && !strcmp(name, "Android Settings")) return nanoplat::get().has(nanoplat::Cap::SystemSettingsApp);
+// Whether a row naming a platform feature has it here (W6-caps; CU-REG-NANO routes the catch-up's
+// row gates here and in ps3QuickActionAvailable): System Settings > Android Settings opens the
+// platform's own settings app (launchAndroidSettings); Restore Default Settings erases the user's
+// settings (Cap::FactoryReset, as the Settings tree's Factory Reset); the Game category's
+// Applications lists the platform's apps (Cap::Applications, E-21).
+static bool ps3FeatureRowAvailable(const char* name) {
+    if (!name) return true;
+    const nanoplat::Platform& platform = nanoplat::get();
+    if (!strcmp(name, "Android Settings")) return platform.has(nanoplat::Cap::SystemSettingsApp);
+    if (!strcmp(name, "Restore Default Settings")) return platform.has(nanoplat::Cap::FactoryReset);
+    if (!strcmp(name, "Applications")) return platform.has(nanoplat::Cap::Applications);
     return true;
+}
+
+// Whether a DATA row naming a platform feature has it here (W6-caps).
+static bool ps3DataRowAvailable(const char* name) {
+    return ps3FeatureRowAvailable(name);
 }
 
 // Build a submenu level from a static DATA node's children. hidePrefix is the compound-id path of
@@ -1401,6 +1413,21 @@ enum {
     QA_EXT_PADS_NOTE,    // an External Controllers row that only shows something (no controllers)
 };
 
+// Whether an action row (a QA_ code) naming a platform feature has it here (CU-REG-NANO): Quick
+// Menu > Notifications lists the system's notifications (Cap::Notifications, Q-16); Quick Menu >
+// Device > Performance Mode picks the CPU and GPU profile (Cap::CpuProfiles, S-4); Gamepad Settings
+// > Button Mapping > Edit Button Mappings (App) opens LineageParts (Cap::AppButtonMappings, C-4g).
+// gpAct and the Quick Menu's builders leave out a row this answers false for.
+static bool ps3QuickActionAvailable(int qa) {
+    const nanoplat::Platform& platform = nanoplat::get();
+    switch (qa) {
+    case QA_NOTIFICATIONS: return platform.has(nanoplat::Cap::Notifications);
+    case QA_PERFORMANCE:   return platform.has(nanoplat::Cap::CpuProfiles);
+    case QA_LAUNCH_REMAP:  return platform.has(nanoplat::Cap::AppButtonMappings);
+    default:               return true;
+    }
+}
+
 // True for the QA_ action codes whose row drills into a deeper submenu list, so
 // it earns the right-edge submenu chevron. Rows that just toggle, fire an action
 // (power off, dismiss) or open a full-screen tool (Test Controller, Calibrate)
@@ -1778,7 +1805,7 @@ void NanoMenu::buildPs3Cats() {
             it.iconTex = mIconTextures[15]; it.nmapTex = bevelForIconIdx(15);
             it.iconR = it.iconG = it.iconB = 1.0f; nano.push_back(it);
         }
-        { Ps3Item it; it.label = "Applications"; it.kind = PS3_APP_LIST;
+        if (ps3FeatureRowAvailable("Applications")) { Ps3Item it; it.label = "Applications"; it.kind = PS3_APP_LIST;
           it.iconTex = mIconTextures[19]; it.nmapTex = bevelForIconIdx(19);   // 4-square grid (index 19), distinct from Pinned Apps
           it.iconR = it.iconG = it.iconB = 1.0f; nano.push_back(it); }
         // Pinned Apps: a shortcut list of user-chosen apps, shown once at least one app is pinned
@@ -1990,7 +2017,7 @@ void NanoMenu::buildQuickMenuItems(std::vector<Ps3Item>& out) {
         out.push_back(quickActionItem("Move to Other Screen", QA_APP_TO_PANEL, 83));
     if (!qsTileHidden("gammashader") && nanoplat::get().has(nanoplat::Cap::GlobalShaders))
         out.push_back(quickActionItem("Global Shaders", QA_SHADER_MENU, 16));
-    out.push_back(quickActionItem("Notifications", QA_NOTIFICATIONS, 71));
+    if (ps3QuickActionAvailable(QA_NOTIFICATIONS)) out.push_back(quickActionItem("Notifications", QA_NOTIFICATIONS, 71));
     quickLeafItem(out, "Wi-Fi",     nullptr, 85, "internet");
     quickLeafItem(out, "Bluetooth", nullptr, 86, "bt");
     out.push_back(quickActionItem("Display",    QA_DISPLAY_MENU,    73));
@@ -2045,7 +2072,7 @@ void NanoMenu::buildQuickDisplaySubmenu(Ps3Level& out) {
 // Quick Menu > Device.
 void NanoMenu::buildQuickDeviceSubmenu(Ps3Level& out) {
     out.items.clear(); out.sel = 0; out.title = "Device";
-    out.items.push_back(quickActionItem("Performance Mode", QA_PERFORMANCE, 81));
+    if (ps3QuickActionAvailable(QA_PERFORMANCE)) out.items.push_back(quickActionItem("Performance Mode", QA_PERFORMANCE, 81));
     quickLeafItem(out.items, "Fan Speed", nullptr,     81, "fan");
     quickLeafItem(out.items, "RGB",       "Effect",    80, "gammargb");
     quickLeafItem(out.items, "EQ",        "Enable EQ", 17, "gammaeq");
@@ -3046,6 +3073,7 @@ bool NanoMenu::gpLeaf(Ps3Level& out, const char* label, const char* bindLabel, i
     return true;
 }
 void NanoMenu::gpAct(Ps3Level& out, const char* label, int qa, int icon, const char* val) {
+    if (!ps3QuickActionAvailable(qa)) return;   // a feature this platform lacks (CU-REG-NANO)
     Ps3Item it; it.label = label; it.kind = PS3_QUICK; it.a = qa;
     if (val) it.value = val;
     it.iconTex = iconTexForIcon(icon); it.nmapTex = nmapForIcon(icon); it.iconR = it.iconG = it.iconB = 1.0f;

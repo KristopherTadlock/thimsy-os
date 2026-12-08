@@ -18,6 +18,7 @@
 #include "NanoJson.h"          // njson: themes.json parsing
 #include "NanoLaunch.h"        // isValidRepoName
 #include "NanoManual.h"        // nanomanual::kindOf: the manuals the reader opens
+#include "NanoPlatform.h"      // Cap::Applications: the APPLICATIONS row (CU-REG-NANO)
 
 #include <cutils/properties.h>
 #include <utils/SystemClock.h>
@@ -68,9 +69,12 @@ static const int kEsdeMenuRowCount = (int)(sizeof(kEsdeMenuRows) / sizeof(kEsdeM
 static const int kEsdeRowPlatform     = kEsdeMenuRowCount + 1;
 static const int kEsdeRowSystems      = kEsdeMenuRowCount + 2;
 static const int kEsdeRowScraper      = kEsdeMenuRowCount + 3;
-static const int kEsdeRowApps         = kEsdeMenuRowCount + 4;
-static const int kEsdeRowNanoSettings = kEsdeMenuRowCount + 5;
-static const int kEsdeRootRows        = kEsdeMenuRowCount + 6;
+// APPLICATIONS shows only where the platform has an applications list (Cap::Applications; E-21,
+// CU-REG-NANO: Linux's once APPS lists its ports and apps). Hidden, the rows after it move up one.
+static bool esdeAppsRowShown() { return nanoplat::get().has(nanoplat::Cap::Applications); }
+static int esdeRowApps() { return esdeAppsRowShown() ? kEsdeMenuRowCount + 4 : -1; }
+static int esdeRowNanoSettings() { return kEsdeMenuRowCount + (esdeAppsRowShown() ? 5 : 4); }
+static int esdeRootRows() { return kEsdeMenuRowCount + (esdeAppsRowShown() ? 6 : 5); }
 
 // ES-DE menu colors are a GLOBAL scheme (dark/darkred/light in ViewController::setMenuColors),
 // NOT theme-driven, so the panel looks the same across every theme. Mirror all three with their
@@ -266,7 +270,7 @@ void NanoMenu::esdeMenuApplyOption(const char* prop, const std::string& value) {
 // rows, then the Nano Settings row (last); the downloader page lists the fetched themes; a picker
 // lists its options.
 int NanoMenu::esdeMenuPageRows() {
-    if (mEsdeMenuPage == ESDE_PG_ROOT) return kEsdeRootRows;
+    if (mEsdeMenuPage == ESDE_PG_ROOT) return esdeRootRows();
     if (mEsdeMenuPage == ESDE_PG_DOWNLOADER) {
         std::lock_guard<std::mutex> lk(mEsdeDlMutex);
         return (int)mEsdeDlList.size();
@@ -315,7 +319,7 @@ void NanoMenu::esdeMenuSelect() {
             esdeOpenGameSettings(mEsdeMenuSel == kEsdeRowPlatform ? 0 : mEsdeMenuSel == kEsdeRowSystems ? 1 : 2);
             if (!mEsdeMenuActive) { mEsdeMenuReturn = true; mEsdeMenuReturnSel = mEsdeMenuSel; }
             return;
-        } else if (mEsdeMenuSel == kEsdeRowApps) {   // APPLICATIONS: open the app launcher list
+        } else if (mEsdeMenuSel == esdeRowApps()) {   // APPLICATIONS: open the app launcher list
             // With the Minima settings theme it is the Minima Applications grid, lent like the settings
             // screens; Back returns to this row.
             char stv[PROPERTY_VALUE_MAX] = {};
@@ -329,7 +333,7 @@ void NanoMenu::esdeMenuSelect() {
             if (mAppEntries.empty()) loadInstalledApps();
             mEsdeMenuPage = ESDE_PG_APPS;
             mEsdeMenuSel = 0; mEsdeMenuScroll = 0;
-        } else if (mEsdeMenuSel == kEsdeRowNanoSettings) {   // NANO SETTINGS: hand off to the XMB menus
+        } else if (mEsdeMenuSel == esdeRowNanoSettings()) {   // NANO SETTINGS: hand off to the XMB menus
             esdeOpenNanoSettings();
             return;
         } else {                                     // open an option picker
@@ -385,7 +389,7 @@ void NanoMenu::esdeMenuBack() {
         mEsdeMenuPage = ESDE_PG_ROOT; mEsdeMenuSel = 0; mEsdeMenuScroll = 0;
         mDisplayDirty = true;
     } else if (mEsdeMenuPage == ESDE_PG_APPS) {
-        mEsdeMenuPage = ESDE_PG_ROOT; mEsdeMenuSel = kEsdeRowApps; mEsdeMenuScroll = 0;
+        mEsdeMenuPage = ESDE_PG_ROOT; mEsdeMenuSel = std::max(esdeRowApps(), 0); mEsdeMenuScroll = 0;
         mDisplayDirty = true;
     } else if (mEsdeMenuPage != ESDE_PG_ROOT) {
         mEsdeMenuSel = ((int)mEsdeMenuPage - (int)ESDE_PG_THEME) + 1;
@@ -677,8 +681,8 @@ void NanoMenu::renderEsdeMenu() {
             if (i >= kEsdeRowPlatform) {               // an action row (opens a submenu or screen)
                 std::string lbl = i == kEsdeRowSystems ? trDyn("GAME SYSTEMS")
                                 : i == kEsdeRowScraper ? trDyn("BOXART SCRAPER")
-                                : i == kEsdeRowApps    ? trDyn("APPLICATIONS")
-                                : i == kEsdeRowNanoSettings ? trDyn("NANO SETTINGS") : esdeMenuPlatformLabel();
+                                : i == esdeRowApps()    ? trDyn("APPLICATIONS")
+                                : i == esdeRowNanoSettings() ? trDyn("NANO SETTINGS") : esdeMenuPlatformLabel();
                 drawText(lbl.c_str(), menuX + padX, ry + (rowH - glyphH) * 0.5f, rowSc,
                          cPrim, cPrim, cPrim, a);
                 drawText(">", menuX + menuW - padX, ry + (rowH - glyphH) * 0.5f, rowSc,

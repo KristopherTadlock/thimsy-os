@@ -69,6 +69,22 @@ def _read(path: str) -> str:
         return f.read()
 
 
+FEATURES_D = os.path.join(CMAKE_DIR, "features.d")
+
+
+def feature_fragments() -> List[str]:
+    """nano/cmake/features.d/*.cmake, in the name order features.cmake reads them (CU-REG-NANO)."""
+    if not os.path.isdir(FEATURES_D):
+        return []
+    return [os.path.join(FEATURES_D, f) for f in sorted(os.listdir(FEATURES_D)) if f.endswith(".cmake")]
+
+
+def cmake_module_files() -> List[str]:
+    """nano/cmake/*.cmake and the feature fragments."""
+    return [os.path.join(CMAKE_DIR, f) for f in sorted(os.listdir(CMAKE_DIR))
+            if f.endswith(".cmake")] + feature_fragments()
+
+
 # --- a small CMake lexer ---------------------------------------------------------------------------
 
 def _unescape_quoted(body: str) -> str:
@@ -233,32 +249,37 @@ class SourcesMirror:
         self.path = cmake_regex(cmake_set(cmds, "NANO_SOURCES_PATH_REGEX")[0])
         self.up = cmake_regex(cmake_set(cmds, "NANO_SOURCES_UP_REGEX")[0])
         self.sections = cmake_set(cmds, "NANO_SOURCE_SECTIONS")
+        self.hand_sections = cmake_set(cmds, "NANO_SOURCE_HAND_SECTIONS")
         self.closure_line = cmake_regex(cmake_set(cmds, "NANO_CLOSURE_LINE_REGEX")[0])
 
-    def read_sources(self, text: str) -> Dict[str, List[str]]:
-        """nano_read_sources(): section name -> paths; CMakeError where CMake stops with FATAL_ERROR."""
+    def read_sources(self, text: str, fragments: Sequence[str] = ()) -> Dict[str, List[str]]:
+        """nano_read_sources(): section name -> paths, from TEXT and then each fragment's text
+        (sources.d, CU-REG-NANO); CMakeError where CMake stops with FATAL_ERROR."""
         secs: Dict[str, List[str]] = {s: [] for s in self.sections}
-        seen = set()
-        cur = None
-        for raw in file_strings(text, self.line):
-            line = raw.strip(" \t\r\n")
-            m = self.header.search(line)
-            if m:
-                name = m.group(1)
-                if name not in self.sections:
-                    raise CMakeError("unknown section [%s]" % name)
-                if name in seen:
-                    raise CMakeError("section [%s] appears twice" % name)
-                seen.add(name)
-                cur = name
-                continue
-            if cur is None:
-                raise CMakeError("%r is outside any section" % line)
-            if not self.path.search(line) or line.startswith("/") or self.up.search(line):
-                raise CMakeError("not a relative path: %r" % line)
-            if line in secs[cur]:
-                raise CMakeError("%s is listed twice" % line)
-            secs[cur].append(line)
+        for n, body in enumerate([text] + list(fragments)):
+            seen = set()
+            cur = None
+            for raw in file_strings(body, self.line):
+                line = raw.strip(" \t\r\n")
+                m = self.header.search(line)
+                if m:
+                    name = m.group(1)
+                    if name not in self.sections:
+                        raise CMakeError("unknown section [%s]" % name)
+                    if n > 0 and name not in self.hand_sections:
+                        raise CMakeError("a fragment may not add to [%s]" % name)
+                    if name in seen:
+                        raise CMakeError("section [%s] appears twice" % name)
+                    seen.add(name)
+                    cur = name
+                    continue
+                if cur is None:
+                    raise CMakeError("%r is outside any section" % line)
+                if not self.path.search(line) or line.startswith("/") or self.up.search(line):
+                    raise CMakeError("not a relative path: %r" % line)
+                if line in secs[cur]:
+                    raise CMakeError("%s is listed twice" % line)
+                secs[cur].append(line)
         return secs
 
     def read_closure(self, text: str) -> Dict[str, Tuple[List[str], List[str], List[str]]]:
@@ -424,6 +445,7 @@ class Base(unittest.TestCase):
         cls.sources_cmds = cmake_commands(_read(os.path.join(CMAKE_DIR, "sources.cmake")))
         cls.bp_cmds = cmake_commands(_read(os.path.join(CMAKE_DIR, "androidbp_flags.cmake")))
         cls.features_cmds = cmake_commands(_read(os.path.join(CMAKE_DIR, "features.cmake")))
+        cls.fragment_cmds = {os.path.basename(p): cmake_commands(_read(p)) for p in feature_fragments()}
         cls.mirror = SourcesMirror(cls.sources_cmds)
         cls.bpm = BpMirror(cls.bp_cmds)
         cls.src = SourceList.load(SOURCES)
@@ -449,13 +471,41 @@ class Lexer(unittest.TestCase):
 
 class SourcesLogic(Base):
     def test_matches_sources_py_on_the_real_list(self):
-        got = self.mirror.read_sources(_read(SOURCES))
+        from nanotree.sources import fragment_paths
+        got = self.mirror.read_sources(_read(SOURCES), [_read(p) for p in fragment_paths(SOURCES)])
         for name in self.mirror.sections:
             self.assertEqual(got[name], self.src[name], "[%s]" % name)
 
     def test_sections_match_sources_py(self):
-        from nanotree.sources import SECTIONS
+        from nanotree.sources import HAND_SECTIONS, SECTIONS
         self.assertEqual(tuple(self.mirror.sections), SECTIONS)
+        self.assertEqual(tuple(self.mirror.hand_sections), HAND_SECTIONS)
+
+    def test_same_verdicts_on_crafted_fragments(self):
+        # CU-REG-NANO: sources.d fragments add to the hand sections only, never a path twice.
+        base = "[core]\na.cpp\n[linux]\nplatform/linux/A.cpp\n"
+        cases = [["[linux]\nplatform/linux/B.cpp\n[host]\nh.cpp\n"], ["[core]\nx.cpp\n"],
+                 ["[dropped-linux]\nx.cpp\n"], ["[linux]\nplatform/linux/A.cpp\n"],
+                 ["[linux]\nb.cpp\n", "[linux]\nb.cpp\n"], ["[test-unit]\nN.cpp\n", "[scrape]\nS.cpp\n"],
+                 ["b.cpp\n"]]
+        for frags in cases:
+            want: Optional[SourceList]
+            try:
+                want = SourceList.parse(base)
+                for i, t in enumerate(frags):
+                    want.add_fragment(SourceList.parse(t, "f%d" % i))
+            except NanoTreeError:
+                want = None
+            try:
+                got: Optional[Dict[str, List[str]]] = self.mirror.read_sources(base, frags)
+            except CMakeError:
+                got = None
+            if want is None:
+                self.assertIsNone(got, "sources.cmake accepts what sources.py refuses: %r" % frags)
+            else:
+                self.assertIsNotNone(got, "sources.cmake refuses what sources.py accepts: %r" % frags)
+                for name in self.mirror.sections:
+                    self.assertEqual(got[name], want[name], (frags, name))
 
     def test_same_verdicts_on_crafted_lists(self):
         cases = ["# c\n[core]\na.cpp\n\n  sub/b.cpp  \n[drm]\n# x\n[firmware]\nm.cpp\n",
@@ -787,24 +837,77 @@ class Features(Base):
     LINKED = {"lib:egl": "egl_headers", "lib:gles": "gles_headers", "lib:libdrm": "drm_headers",
               "lib:freetype": "freetype", "lib:libcurl": "curl", "lib:libpng": "png", "lib:openssl": "crypto",
               "lib:tinyxml2": "tinyxml2", "lib:zlib": "zlib"}
-    FEATURE = {"lib:libziparchive": "ARCHIVE", "lib:lzma-sdk": "ARCHIVE", "lib:pdfium": "PDF"}
+    # The switches a [core] file reaching each library may be left out by (NanoOtaCheck.cpp reaches
+    # libziparchive too, behind OTACHECK since CU-REG-NANO).
+    FEATURE = {"lib:libziparchive": ("ARCHIVE", "OTACHECK"), "lib:lzma-sdk": ("ARCHIVE",), "lib:pdfium": ("PDF",)}
+
+    def features(self) -> List[str]:
+        """The switches the fragments declare: list(APPEND NANO_FEATURES <F>)."""
+        out = []
+        for cmds in self.fragment_cmds.values():
+            for c in cmds:
+                if c.name == "list" and c.args[:2] == ["APPEND", "NANO_FEATURES"]:
+                    out.extend(c.args[2:])
+        return out
 
     def feature_files(self, f: str) -> List[str]:
-        return [p for p in cmake_set(self.features_cmds, "NANO_FEATURE_FILES_" + f) if p]
+        for cmds in self.fragment_cmds.values():
+            for c in cmds:
+                if c.name == "set" and c.args and c.args[0] == "NANO_FEATURE_FILES_" + f:
+                    return [p for p in c.args[1:] if p]
+        raise AssertionError("no set(NANO_FEATURE_FILES_%s ...) in cmake/features.d" % f)
+
+    def options_with_fragments(self) -> Dict[str, str]:
+        out = dict(self.options)
+        for cmds in self.fragment_cmds.values():
+            out.update(cmake_options(cmds))
+        return out
 
     def test_features_are_options_and_off(self):
-        feats = cmake_set(self.features_cmds, "NANO_FEATURES")
-        self.assertEqual(sorted(feats), ["AC3", "ARCHIVE", "MEDIA", "PDF"])
+        feats = self.features()
+        self.assertEqual(sorted(feats), ["AC3", "ARCHIVE", "MEDIA", "OTACHECK", "PDF"])
+        self.assertEqual(len(feats), len(set(feats)))
+        options = self.options_with_fragments()
         for f in feats:
-            self.assertEqual(self.options.get("NANO_WITH_" + f), "OFF", f)
+            self.assertEqual(options.get("NANO_WITH_" + f), "OFF", f)
         for name in re.findall(r"`(NANO_WITH_[A-Z0-9]+)=OFF`", design_c2()):
-            self.assertIn(name, self.options)
+            self.assertIn(name, options)
 
     def test_feature_files_are_core(self):
-        for f in cmake_set(self.features_cmds, "NANO_FEATURES"):
+        for f in self.features():
             for p in self.feature_files(f):
                 self.assertIn(p, self.src["core"], "%s: %s" % (f, p))
         self.assertIn("NanoAc3.cpp", self.feature_files("AC3"))
+        # CU-REG-NANO: turning ARCHIVE on (the ARCHIVE package) does not build Android's OTA check.
+        self.assertNotIn("NanoOtaCheck.cpp", self.feature_files("ARCHIVE"))
+        self.assertIn("NanoOtaCheck.cpp", self.feature_files("OTACHECK"))
+
+    def test_fragments_keep_their_phases(self):
+        # features.cmake reads every fragment in two phases; each fragment acts only inside them, and
+        # one fragment declares one switch. nano_core links through nano_features_link.
+        self.assertEqual(sorted(self.fragment_cmds), ["ac3.cmake", "archive.cmake", "media.cmake", "otacheck.cmake",
+                                                      "pdf.cmake"])
+        for name, cmds in self.fragment_cmds.items():
+            self.assertTrue(cmds and cmds[0].name == "if" and "NANO_FEATURES_PHASE" in cmds[0].args, name)
+            self.assertEqual(cmds[-1].name, "endif", name)
+            depth = 0
+            for c in cmds:
+                if c.name == "if":
+                    depth += 1
+                elif c.name == "endif":
+                    depth -= 1
+                elif depth == 0:
+                    self.fail("%s: %r runs outside the phases" % (name, c))
+            appends = [c for c in cmds if c.name == "list" and c.args[:2] == ["APPEND", "NANO_FEATURES"]]
+            self.assertEqual(len(appends), 1, name)
+            self.assertEqual(name, appends[0].args[2].lower() + ".cmake")
+        self.assertIn(["nano_core"], [c.args for c in self.cmds if c.name == "nano_features_link"])
+        text = _read(os.path.join(CMAKE_DIR, "features.cmake"))
+        self.assertIn('file(GLOB NANO_FEATURE_FRAGMENTS "${CMAKE_CURRENT_LIST_DIR}/features.d/*.cmake")', text)
+        self.assertIn("macro(nano_features_link target)", text)
+        # No switch's library is linked outside its fragment.
+        for lib in ("nano_a52", "nano::pdfium", "nano::ziparchive", "nano::lzma_sdk"):
+            self.assertNotIn(lib, self.text, lib)
 
     def test_every_unpackaged_library_is_behind_a_feature(self):
         census = json.loads(_read(CENSUS))
@@ -818,8 +921,9 @@ class Features(Base):
                         continue
                     self.assertTrue(key.startswith("lib:"), "%s reaches %s" % (p, key))
                     if key in self.FEATURE:
-                        self.assertIn(p, self.feature_files(self.FEATURE[key]),
-                                      "%s needs %s: list it under NANO_FEATURE_FILES_%s" % (p, key, self.FEATURE[key]))
+                        self.assertTrue(any(p in self.feature_files(f) for f in self.FEATURE[key]),
+                                        "%s needs %s: list it under NANO_FEATURE_FILES_ of %s"
+                                        % (p, key, " or ".join(self.FEATURE[key])))
                     else:
                         self.assertIn(key, self.LINKED, "%s needs %s, which nano_core does not link" % (p, key))
 
@@ -904,7 +1008,7 @@ class CMakeVersions(Base):
             cmds = cmake_commands(text)
             mins = [c.args for c in cmds if c.name == "cmake_minimum_required"]
             self.assertEqual(mins, [["VERSION", "3.16"]], pkg)
-        for path in list(CMAKE_PACKAGES.values()) + [os.path.join(CMAKE_DIR, f) for f in os.listdir(CMAKE_DIR)]:
+        for path in list(CMAKE_PACKAGES.values()) + cmake_module_files():
             text = _read(path)
             for c in cmake_commands(text):
                 # find_*(... REQUIRED) is CMake 3.18; LINK_GROUP 3.24; PROJECT_IS_TOP_LEVEL 3.21.
@@ -918,7 +1022,7 @@ class CMakeVersions(Base):
         # In a CMake quoted argument "\[" is just "[" (an identity escape): a regex written "\[" loses
         # its backslash. Only \\ \" \t \n \r \; \$ \@ are allowed in these files.
         quoted = re.compile(r'"((?:[^"\\]|\\.)*)"', re.S)
-        for path in list(CMAKE_PACKAGES.values()) + [os.path.join(CMAKE_DIR, f) for f in os.listdir(CMAKE_DIR)]:
+        for path in list(CMAKE_PACKAGES.values()) + cmake_module_files():
             code = "\n".join(ln for ln in _read(path).split("\n") if not ln.lstrip().startswith("#"))
             for m in quoted.finditer(code):
                 for e in re.findall(r"\\(.)", m.group(1), re.S):
@@ -927,7 +1031,7 @@ class CMakeVersions(Base):
     def test_balanced_blocks(self):
         pairs = {"if": "endif", "foreach": "endforeach", "function": "endfunction", "macro": "endmacro",
                  "while": "endwhile"}
-        for path in list(CMAKE_PACKAGES.values()) + [os.path.join(CMAKE_DIR, f) for f in os.listdir(CMAKE_DIR)]:
+        for path in list(CMAKE_PACKAGES.values()) + cmake_module_files():
             stack: List[Command] = []
             for c in cmake_commands(_read(path)):
                 if c.name in pairs:
@@ -939,7 +1043,7 @@ class CMakeVersions(Base):
 
     def test_variables_used_in_functions_are_defined(self):
         # Every ${NANO_...} the CMake files read is set somewhere in them (or is a function's prefix).
-        texts = {p: _read(p) for p in [CMAKELISTS] + [os.path.join(CMAKE_DIR, f) for f in os.listdir(CMAKE_DIR)]}
+        texts = {p: _read(p) for p in [CMAKELISTS] + cmake_module_files()}
         defined = set()
         for t in texts.values():
             for c in cmake_commands(t):

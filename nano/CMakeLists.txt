@@ -55,7 +55,8 @@
 #   NANO_BUILD_SCRAPE   thimsy-nano-scrape (ON)
 #   NANO_BUILD_TESTS    the unit test programs and CTest (OFF)
 #   NANO_WITH_AC3, NANO_WITH_PDF, NANO_WITH_ARCHIVE, NANO_WITH_MEDIA   feature switches, all OFF
-#                       (cmake/features.cmake says what each leaves out)
+#                       (cmake/features.d/<name>.cmake says what each leaves out and links;
+#                       features.cmake reads them, CU-REG-NANO)
 #   NANO_WERROR         -Werror for the device build (OFF: GCC warns differently from Clang; the
 #                       unit tests always build with -Werror)
 #   NANO_REQUIRE_IMAGE_LIBS  a missing PNG, JPEG, WebP or GIF library is an error, not a format the
@@ -84,7 +85,7 @@ option(NANO_BUILD_SCRAPE "Build thimsy-nano-scrape, the background scraper" ON)
 option(NANO_BUILD_TESTS "Build the unit test programs (test/unit) and register them with CTest" OFF)
 option(NANO_WITH_AC3 "Build the AC-3 decoder (vendored liba52, GPL-2.0)" OFF)
 option(NANO_WITH_PDF "Build the game manual viewer (needs pdfium)" OFF)
-option(NANO_WITH_ARCHIVE "Build zip/7z browsing and the OTA check (need libziparchive and the LZMA SDK)" OFF)
+option(NANO_WITH_ARCHIVE "Build zip/7z browsing (needs libziparchive and the LZMA SDK)" OFF)
 option(NANO_WITH_MEDIA "Use a real media back end instead of the layer-2 stubs (none exists yet)" OFF)
 option(NANO_WERROR "Treat warnings as errors in the device build" OFF)
 option(NANO_REQUIRE_IMAGE_LIBS "Fail when an image library the photo viewer uses is missing" OFF)
@@ -102,10 +103,6 @@ set(NANO_LIBTHIMSY_SOURCE_DIR "" CACHE PATH "Build libthimsy from this source tr
 
 if(NOT NANO_PLATFORM IN_LIST NANO_PLATFORMS)
     message(FATAL_ERROR "nano: NANO_PLATFORM is '${NANO_PLATFORM}'; it must be one of: ${NANO_PLATFORMS}")
-endif()
-if(NANO_WITH_MEDIA)
-    message(FATAL_ERROR "nano: NANO_WITH_MEDIA=ON: there is no Linux media back end yet; the media files "
-                        "compile against the layer-2 stubs (docs/linux/IMPLEMENTATION.md B.4)")
 endif()
 set(NANO_BUILD_LINUX OFF)
 set(NANO_BUILD_HOST OFF)
@@ -316,18 +313,6 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_libraries(nano_nanosvg PUBLIC m)
 endif()
 
-if(NANO_WITH_AC3)
-    nano_bp_list("${NANO_DIR}/Android.bp" liba52_nano srcs NANO_BP_A52_SRCS)
-    nano_bp_list("${NANO_DIR}/Android.bp" liba52_nano cflags NANO_BP_A52_CFLAGS)
-    nano_bp_list("${NANO_DIR}/Android.bp" liba52_nano local_include_dirs NANO_BP_A52_INCLUDES)
-    list(TRANSFORM NANO_BP_A52_SRCS PREPEND "${NANO_DIR}/")
-    list(TRANSFORM NANO_BP_A52_INCLUDES PREPEND "${NANO_DIR}/")
-    add_library(nano_a52 STATIC ${NANO_BP_A52_SRCS})
-    target_include_directories(nano_a52 PRIVATE ${NANO_BP_A52_INCLUDES} PUBLIC "${NANO_DIR}/liba52/include")
-    target_compile_options(nano_a52 PRIVATE ${NANO_BP_A52_CFLAGS} -w)
-    message(STATUS "nano: NANO_WITH_AC3=ON links liba52 (GPL-2.0)")
-endif()
-
 # --- nano_stubs: layer 2 (B.4) ---------------------------------------------------------------------
 file(GLOB NANO_STUBS_SOURCES CONFIGURE_DEPENDS "${NANO_DIR}/compat/stubs/src/*.cpp")
 add_library(nano_stubs STATIC ${NANO_STUBS_SOURCES})
@@ -371,18 +356,8 @@ if(NANO_BUILD_CORE)
         PUBLIC nano_stubs nano_compat nano_nanosvg nano::zlib nano::crypto nano::tinyxml2 nano::freetype
                nano::png nano::curl nano::egl_headers nano::gles_headers nano::drm_headers nano::threads
         PRIVATE nano_flags)
-    if(NANO_WITH_AC3)
-        target_link_libraries(nano_core PUBLIC nano_a52)
-    endif()
-    if(NANO_WITH_PDF)
-        nano_dep(pdfium REQUIRED PKG pdfium LIBS pdfium HEADER fpdfview.h)
-        target_link_libraries(nano_core PUBLIC nano::pdfium)
-    endif()
-    if(NANO_WITH_ARCHIVE)
-        nano_dep(ziparchive REQUIRED LIBS ziparchive HEADER ziparchive/zip_archive.h)
-        nano_dep(lzma_sdk REQUIRED LIBS lzma HEADER 7z.h)
-        target_link_libraries(nano_core PUBLIC nano::ziparchive nano::lzma_sdk)
-    endif()
+    # Each feature switch that is ON links its libraries (cmake/features.d, CU-REG-NANO).
+    nano_features_link(nano_core)
     if(NANO_LEFT_OUT)
         string(REPLACE ";" " " _left "${NANO_LEFT_OUT}")
         message(STATUS "nano: left out of nano_core (stubbed): ${_left}")

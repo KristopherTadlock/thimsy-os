@@ -18,22 +18,51 @@
 # defines, exactly as for [dropped-linux] (stubgen.cmake), so the menu entries behind it fail at
 # run time and nothing else changes. tools/nano-tree/tests/test_nano_cmake.py checks, from
 # tools/nano-tree/include-census.json, that every [core] or [drm] file reaching a library the
-# CMake build has no package for is listed here, and that every file listed is in [core].
+# CMake build has no package for is listed by a switch, and that every file listed is in [core].
 #
-#   NANO_WITH_AC3      liba52 (GPL-2.0, vendored): the AC-3 decoder for .ts, MKV and VOB audio.
-#                      OFF on Linux, so no GPL code is linked (plan 3.3, the recipe's licence).
-#                      ON builds liba52/liba52/*.c from Android.bp's liba52_nano.
-#   NANO_WITH_PDF      pdfium, for game manuals. No package yet; ON needs an installed pdfium.
-#   NANO_WITH_ARCHIVE  libziparchive and the LZMA SDK: the File Explorer's zip and 7z browsing
-#                      (NanoArchive.cpp) and the OTA package check (NanoOtaCheck.cpp, Android's
-#                      update flow). Both are Android libraries; C.3 leaves a portable zip back end
-#                      for later. ON needs them installed.
-#   NANO_WITH_MEDIA    a real media back end for AMediaCodec, AMediaExtractor and AAudio. None
-#                      exists: the media, music, video and radio files compile against the layer-2
-#                      stubs (B.4), which fail at run time. It drops no file; ON is refused.
+# Each switch is a file of its own, cmake/features.d/<name>.cmake (CU-REG-NANO; IMPLEMENTATION.md
+# "Catch-up registries"), so work packages that run side by side never edit the same file. This
+# file reads every fragment twice, in name order:
+#
+#   declare  when CMakeLists.txt includes this file (before the targets): the fragment appends its
+#            switch to NANO_FEATURES, sets NANO_FEATURE_FILES_<F> (the [core] files it leaves out
+#            when OFF), may declare option(NANO_WITH_<F> ... OFF), refuses an ON it cannot build,
+#            and when ON appends NANO_FEATURE_<F> to NANO_FEATURE_DEFINES (the define
+#            platform/linux/Capabilities.cpp's rules read);
+#   link     from nano_features_link(<target>), once nano_core exists: when ON, the fragment finds
+#            its libraries and links them to ${NANO_FEATURES_TARGET}.
+#
+# NANO_FEATURES_PHASE says which. A fragment does nothing outside its two phases.
+#
+#   ac3.cmake       NANO_WITH_AC3: liba52, the AC-3 decoder (GPL-2.0; OFF on Linux)
+#   archive.cmake   NANO_WITH_ARCHIVE: zip and 7z browsing (libziparchive, the LZMA SDK)
+#   media.cmake     NANO_WITH_MEDIA: a real media back end (none yet; ON is refused)
+#   otacheck.cmake  NANO_WITH_OTACHECK: Android's OTA package check (never on Linux)
+#   pdf.cmake       NANO_WITH_PDF: the game manual viewer (pdfium)
 
-set(NANO_FEATURES AC3 PDF ARCHIVE MEDIA)
-set(NANO_FEATURE_FILES_AC3 NanoAc3.cpp)
-set(NANO_FEATURE_FILES_PDF NanoMenuPdf.cpp)
-set(NANO_FEATURE_FILES_ARCHIVE NanoArchive.cpp NanoOtaCheck.cpp)
-set(NANO_FEATURE_FILES_MEDIA "")
+set(NANO_FEATURES "")
+set(NANO_FEATURE_DEFINES "")
+set(NANO_FEATURES_PHASE "declare")
+set(NANO_FEATURES_TARGET "")
+file(GLOB NANO_FEATURE_FRAGMENTS "${CMAKE_CURRENT_LIST_DIR}/features.d/*.cmake")
+list(SORT NANO_FEATURE_FRAGMENTS)
+foreach(_nano_feature_fragment IN LISTS NANO_FEATURE_FRAGMENTS)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_nano_feature_fragment}")
+    include("${_nano_feature_fragment}")
+endforeach()
+# The defines of the switches that are ON, for every target defined after this (Capabilities.cpp
+# is in nano_platform_linux).
+if(NANO_FEATURE_DEFINES)
+    add_compile_definitions(${NANO_FEATURE_DEFINES})
+endif()
+
+# The link phase: each fragment links what its switch needs to <target> (nano_core).
+macro(nano_features_link target)
+    set(NANO_FEATURES_PHASE "link")
+    set(NANO_FEATURES_TARGET "${target}")
+    foreach(_nano_feature_fragment IN LISTS NANO_FEATURE_FRAGMENTS)
+        include("${_nano_feature_fragment}")
+    endforeach()
+    set(NANO_FEATURES_PHASE "declare")
+    set(NANO_FEATURES_TARGET "")
+endmacro()
