@@ -633,14 +633,11 @@ persist.sys.timezone
 persist.thimsy.nano.fpslog
 persist.vendor.
 ro.board.platform
-ro.boot.serialno
 ro.build.characteristics
-ro.build.date
 ro.build.date.utc
 ro.build.display.id
 ro.build.version.incremental
 ro.build.version.release
-ro.build.version.security_patch
 ro.debuggable
 ro.gammaos.build.version
 ro.gammaos.device
@@ -655,7 +652,6 @@ ro.persistent_properties.ready
 ro.product.locale
 ro.product.model
 ro.product.vendor.model
-ro.serialno
 ro.surface_flinger.primary_display_orientation
 ro.thimsy.commit
 ro.thimsy.release
