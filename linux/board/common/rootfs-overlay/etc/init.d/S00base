@@ -145,6 +145,45 @@ mount_info() {
 	thimsy_log $TAG "firmware pack: ${pack_dev:-unknown} ${pack_rel:-unknown} (manifest ${pack_mv:-unknown}) on $INFO_PART"
 }
 
+# Restore Default Settings (FEATURE-GAPS S-13; owner question OQ-RESET,
+# answered with its recommendation, OA-83): thimsy-session's FactoryReset
+# module writes /storage/.factory-reset and reboots. Here, before any service
+# or Nano reads a setting, everything on the data partition is erased but the
+# card's thimsy/ folder (install.json, the installer's record) and lost+found:
+# /storage/.config (Thimsy's settings, Wi-Fi networks, Bluetooth pairings,
+# SSH, Nano's state, the swap file, RetroArch's configuration) and
+# /storage/emulated/0 (Android's internal storage), as Android's reset erases
+# userdata. The games drive is another partition and is kept, as Android
+# keeps the microSD card. first_boot_tree and S01props then make the tree and
+# the default settings again. The flag goes last, so a power cut repeats the
+# erase. Nothing is erased while a drive is mounted under /storage (none is,
+# this early), so a drive's files are never reached.
+factory_reset() {
+	flag=$R/storage/.factory-reset
+	[ -e "$flag" ] || return 0
+	[ "$STORAGE_VOLATILE" = 0 ] || return 0
+	read_mounts
+	case $MOUNTED in
+	*" /storage/"*)
+		thimsy_warn $TAG "factory reset: a drive is mounted under /storage; nothing erased"
+		return 0
+		;;
+	esac
+	thimsy_warn $TAG "factory reset: erasing the settings and state on the data partition"
+	for _e in "$R"/storage/* "$R"/storage/.[!.]* "$R"/storage/..?*; do
+		[ -e "$_e" ] || [ -L "$_e" ] || continue
+		case ${_e##*/} in
+		thimsy | lost+found | .factory-reset) continue ;;
+		esac
+		if ! rm -rf "$_e"; then
+			thimsy_warn $TAG "factory reset: ${_e#"$R"} was not erased; trying again at the next boot"
+			return 0
+		fi
+	done
+	rm -f "$flag"
+	thimsy_kmsg "factory reset done"
+}
+
 # The tree /data and the Android paths point into (IMPLEMENTATION B.5).
 # Made once; the stamp is written last, so a power cut repeats it all, and
 # every step may be repeated.
@@ -214,6 +253,7 @@ start)
 	thimsy_mark s00-mounts
 	mount_storage
 	mount_info
+	factory_reset
 	first_boot_tree || thimsy_warn $TAG "the /storage tree is incomplete"
 	bind_home || thimsy_warn $TAG "/root is not bound to /storage: root's home is read-only"
 	thimsy_mark s00-done

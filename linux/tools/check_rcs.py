@@ -49,7 +49,7 @@ HELPERS = [OVERLAY + "/usr/libexec/thimsy/ssh-gate", OVERLAY + "/usr/sbin/thimsy
 # E.5's order, refined in docs/init.md (D05family added; S04board and D62fwcheck,
 # docs/linux/DEVICE-CATALOG.md 6.2 and 7).
 S_ORDER = ["S00base", "S01props", "S02padd", "S03modules", "S04board"]
-D_ORDER = ["D05family", "D10cards", "D20sound", "D30net", "D35bluetooth",
+D_ORDER = ["D05family", "D10cards", "D15swap", "D20sound", "D30net", "D35bluetooth",
            "D40time", "D50ssh", "D60firstboot", "D62fwcheck"]
 RC_SCRIPTS = ["rcS", "rcD", "rcK"]
 

@@ -1,0 +1,410 @@
+# SPDX-License-Identifier: MIT
+"""SESSION-SYS outside thimsy-session's own tests (linux/docs/session.md "System modules",
+docs/init.md). The scripts run against test_rcs.py's fake root and fake tools:
+
+  * the rk3566 hook's profiles (perf-stock, perf-max, perf-powersave: governors and clock limits,
+    the highest OPP under the powersave caps), its actions line, and its deferred action running the
+    profile thimsy-session published (sys.thimsy.perf.action) through D05family;
+  * S00base's factory reset: the data partition's settings and state erased, the card's thimsy/
+    folder kept, the tree made again, the flag removed last; nothing erased while a drive is mounted
+    under /storage;
+  * D15swap: the swap file sized to the request or to the room the partition can spare, kept when
+    unchanged, removed for 0, the state published, errors for no space, no swap in the kernel and a
+    data partition that is not ext4; stop turns it off;
+  * D40time: sync (one bounded exchange, its exit codes) and a start that does not make a second
+    ntpd.
+
+And device.json's fan block (schema/device.d/fan.schema.json), which the Fan module reads.
+
+    py -3.12 -I -m unittest discover -s linux/tests -t linux -p test_session_sys.py
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import time
+import unittest
+from pathlib import Path
+from typing import List
+
+HERE = Path(__file__).resolve().parent
+LINUX = HERE.parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(LINUX / "tools" / "thimsy-import"))
+
+# Before test_rcs, which puts this folder (and its own thimsy_import tests) first on the path.
+from thimsy_import import devicejson  # noqa: E402
+from test_rcs import INITD, World, WorldCase, needs_links, needs_sh, write_lf  # noqa: E402
+
+HOOK = "usr/share/thimsy/family/rk3566/hook"
+CPU = "sys/devices/system/cpu/cpufreq/policy0"
+GPU = "sys/class/devfreq/fde60000.gpu"
+DMC = "sys/class/devfreq/dmc"
+
+
+def fake_tool(w: World, name: str, body: str = "") -> None:
+    """A tool in THIMSY_TOOLDIR that logs its call as the others do (test_rcs.World.calls)."""
+    text = ("#!/bin/sh\n"
+            "{ printf '%s\\t' " + name + "; for a in \"$@\"; do printf '\\t%s' \"$a\"; done; printf '\\n'; }"
+            " >> \"$THIMSY_FAKE_LOG\"\n"
+            "R=${THIMSY_ROOT:-}\n" + body)
+    p = w.bin / name
+    write_lf(p, text)
+    os.chmod(str(p), 0o755)
+
+
+def calls_of(w: World, tool: str) -> List[List[str]]:
+    return [c["args"] for c in w.calls() if c["tool"] == tool]
+
+
+# --- the rk3566 hook's profiles ---------------------------------------------------------------------
+
+@needs_sh
+class TestPerfProfiles(WorldCase):
+    def setUp(self) -> None:
+        super().setUp()
+        for d in ("run/thimsy/props/ro", "run/thimsy/log", "run/thimsy/boot"):
+            (self.w.root / d).mkdir(parents=True, exist_ok=True)
+        self.w.write(CPU + "/scaling_governor", "schedutil\n")
+        self.w.write(CPU + "/scaling_max_freq", "1800000\n")
+        self.w.write(CPU + "/cpuinfo_max_freq", "1800000\n")
+        self.w.write(CPU + "/scaling_available_frequencies",
+                     "408000 600000 816000 1104000 1416000 1608000 1800000 \n")
+        self.w.write(GPU + "/governor", "simple_ondemand\n")
+        self.w.write(GPU + "/max_freq", "800000000\n")
+        self.w.write(GPU + "/available_frequencies",
+                     "200000000 300000000 400000000 600000000 700000000 800000000\n")
+        self.w.write(DMC + "/governor", "dmc_ondemand\n")
+        self.w.write(DMC + "/max_freq", "1056000000\n")
+        self.w.write(DMC + "/available_frequencies", "324000000 528000000 780000000 1056000000\n")
+
+    def state(self) -> tuple:
+        return tuple(self.w.read(p).strip() for p in (
+            CPU + "/scaling_governor", CPU + "/scaling_max_freq", GPU + "/governor", GPU + "/max_freq",
+            DMC + "/max_freq"))
+
+    def test_actions_line(self) -> None:
+        lines = self.w.read(HOOK).splitlines()
+        tagged = [l for l in lines[:64] if l.startswith("# thimsy-hook-actions:")]
+        self.assertEqual(len(tagged), 1)
+        actions = tagged[0].split(":", 1)[1].split()
+        for a in ("boot", "deferred", "fixedperf-on", "fixedperf-off", "perf-stock", "perf-max", "perf-powersave"):
+            self.assertIn(a, actions)
+
+    def test_profiles(self) -> None:
+        self.w.run(HOOK, "perf-powersave")
+        self.assertEqual(self.state(), ("schedutil", "1104000", "simple_ondemand", "400000000", "1056000000"))
+        self.w.run(HOOK, "perf-max")
+        self.assertEqual(self.state(), ("performance", "1800000", "performance", "800000000", "1056000000"))
+        self.w.run(HOOK, "perf-powersave")
+        self.w.run(HOOK, "perf-stock")
+        self.assertEqual(self.state(), ("schedutil", "1800000", "simple_ondemand", "800000000", "1056000000"))
+        # The fixed mode lifts a powersave cap too; its end leaves the limits to the session's next profile.
+        self.w.run(HOOK, "perf-powersave")
+        self.w.run(HOOK, "fixedperf-on")
+        self.assertEqual(self.state(), ("performance", "1800000", "performance", "800000000", "1056000000"))
+        self.w.run(HOOK, "fixedperf-off")
+        self.assertEqual(self.state()[0], "schedutil")
+
+    def test_caps_without_frequency_lists(self) -> None:
+        for p in (CPU + "/scaling_available_frequencies", GPU + "/available_frequencies",
+                  DMC + "/available_frequencies"):
+            (self.w.root / p).unlink()
+        r = self.w.run(HOOK, "perf-powersave")
+        self.assertEqual(r.stderr, b"")
+        # The cap itself (the kernel rounds it); a device with no list and no top keeps its limit.
+        self.assertEqual(self.state(), ("schedutil", "1104000", "simple_ondemand", "400000000", "1056000000"))
+        self.w.run(HOOK, "perf-stock")
+        self.assertEqual(self.w.read(CPU + "/scaling_max_freq").strip(), "1800000")   # cpuinfo_max_freq
+
+    def test_deferred_runs_the_published_profile(self) -> None:
+        self.w.write("run/thimsy/family", "rk3566\n")
+        cases = [("perf-powersave", ("schedutil", "1104000")), ("perf-max", ("performance", "1800000")),
+                 ("fixedperf-on", ("performance", "1800000")), ("bogus", ("schedutil", None)),
+                 (None, ("schedutil", None))]
+        for action, (gov, cpu_max) in cases:
+            with self.subTest(action=action):
+                key = self.w.root / "run/thimsy/props/sys.thimsy.perf.action"
+                if action is None:
+                    if key.exists():
+                        key.unlink()
+                else:
+                    self.w.write("run/thimsy/props/sys.thimsy.perf.action", action)   # no newline, as the store
+                self.w.write(CPU + "/scaling_governor", "performance\n")   # the boot's
+                self.w.run(INITD + "/deferred/D05family", "start")
+                self.assertEqual(self.w.read(CPU + "/scaling_governor").strip(), gov)
+                if cpu_max:
+                    self.assertEqual(self.w.read(CPU + "/scaling_max_freq").strip(), cpu_max)
+
+
+# --- S00base's factory reset --------------------------------------------------------------------------
+
+@needs_sh
+@needs_links
+class TestFactoryReset(WorldCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.w.standard()
+        self.w.mounted_root("179:19")
+        self.w.run(INITD + "/S00base", "start")   # the first boot's tree
+
+    def fill(self) -> None:
+        self.w.write("storage/.config/thimsy/persist.props", "persist.thimsy.wifi.enabled=1\n")
+        self.w.write("storage/.config/thimsy/wpa_supplicant.conf", "network={}\n")
+        self.w.write("storage/.config/thimsy/data/system/nano_state.txt", "state\n")
+        self.w.write("storage/.config/retroarch/retroarch.cfg", "video_driver = \"gl\"\n")
+        self.w.write("storage/emulated/0/Pictures/shot.png", "png\n")
+        self.w.write("storage/thimsy/install.json", "{}\n")
+        self.w.write("storage/lost+found/x", "x\n")
+        self.w.write("storage/.hidden-by-user", "x\n")
+
+    def test_erases_settings_and_state_and_keeps_the_rest(self) -> None:
+        self.fill()
+        self.w.write("storage/.factory-reset", "1\n")
+        self.w.reboot()
+        self.w.run(INITD + "/S00base", "start")
+        root = self.w.root
+        for gone in ("storage/.config/thimsy/persist.props", "storage/.config/thimsy/wpa_supplicant.conf",
+                     "storage/.config/thimsy/data/system/nano_state.txt",
+                     "storage/.config/retroarch/retroarch.cfg", "storage/emulated/0/Pictures",
+                     "storage/.hidden-by-user", "storage/.factory-reset"):
+            self.assertFalse((root / gone).exists(), gone)
+        for kept in ("storage/thimsy/install.json", "storage/lost+found/x"):
+            self.assertTrue((root / kept).exists(), kept)
+        # The tree is made again, as on a first boot.
+        for d in ("storage/.config/thimsy/data/system", "storage/.config/retroarch", "storage/emulated/0"):
+            self.assertTrue((root / d).is_dir(), d)
+        self.assertTrue((root / "storage/.config/thimsy/.tree-v1").exists())
+        self.assertIn("factory reset: erasing", self.w.boot_log())
+        self.assertIn("factory reset done", self.w.read("dev/kmsg"))
+
+    def test_no_flag_no_erase(self) -> None:
+        self.fill()
+        self.w.reboot()
+        self.w.run(INITD + "/S00base", "start")
+        self.assertTrue((self.w.root / "storage/.config/thimsy/persist.props").exists())
+        self.assertNotIn("factory reset", self.w.boot_log())
+
+    def test_nothing_erased_while_a_drive_is_mounted(self) -> None:
+        self.fill()
+        self.w.write("storage/.factory-reset", "1\n")
+        self.w.reboot()
+        self.w.write("proc/mounts", "/dev/root / erofs ro 0 0\n"
+                                    "/dev/mmcblk1p4 /storage ext4 rw 0 0\n"
+                                    "/dev/mmcblk1p6 /storage/9602-C755 exfat rw 0 0\n")
+        self.w.run(INITD + "/S00base", "start")
+        self.assertTrue((self.w.root / "storage/.config/thimsy/persist.props").exists())
+        self.assertTrue((self.w.root / "storage/.factory-reset").exists())
+        self.assertIn("a drive is mounted under /storage; nothing erased", self.w.boot_log())
+
+
+# --- D15swap ----------------------------------------------------------------------------------------
+
+@needs_sh
+class TestD15Swap(WorldCase):
+    def setUp(self) -> None:
+        super().setUp()
+        for d in ("run/thimsy/props", "run/thimsy/log", "storage/.config/thimsy"):
+            (self.w.root / d).mkdir(parents=True, exist_ok=True)
+        self.w.write("proc/mounts", "/dev/root / erofs ro 0 0\n/dev/mmcblk1p4 /storage ext4 rw,noatime 0 0\n")
+        self.w.write("proc/swaps", "Filename\tType\tSize\tUsed\tPriority\n")
+        self.size_kb(262144, 200000)
+        fake_tool(self.w, "fallocate", 'printf "%s\\n" "$2" > "$3"\n')
+        fake_tool(self.w, "mkswap")
+        fake_tool(self.w, "swapon", 'printf "%s file 1 0 -2\\n" "$1" >> "$R/proc/swaps"\n')
+        fake_tool(self.w, "swapoff", 'grep -v "^$1 " "$R/proc/swaps" > "$R/proc/swaps.new"; '
+                                     'mv "$R/proc/swaps.new" "$R/proc/swaps"\n')
+        self.swapfile = self.w.root.as_posix() + "/storage/.config/thimsy/swapfile"
+
+    def size_kb(self, total: int, avail: int) -> None:
+        """The partition: total and free KiB before any swap file; the fake fallocate's file (its
+        length in it) takes its size from the free space, as a real one does."""
+        fake_tool(self.w, "df",
+                  'avail=%d\n'
+                  'f="$R/storage/.config/thimsy/swapfile"\n'
+                  'if [ -f "$f" ]; then read -r len < "$f"; avail=$((avail - len / 1024)); fi\n'
+                  'echo "Filesystem 1024-blocks Used Available Capacity Mounted on"\n'
+                  'echo "/dev/mmcblk1p4 %d $((%d - avail)) $avail 10%% /storage"\n' % (avail, total, total))
+
+    def want(self, mb: str) -> None:
+        self.w.write("storage/.config/thimsy/persist.props", "persist.gammaos.swap.size_mb=%s\n" % mb)
+
+    def keys(self) -> tuple:
+        props = self.w.root / "run/thimsy/props"
+        return tuple((props / k).read_text(encoding="utf-8") if (props / k).exists() else None
+                     for k in ("sys.thimsy.swap.state", "sys.thimsy.swap.size_mb"))
+
+    def run_start(self) -> None:
+        self.w.clear_calls()
+        self.w.run(INITD + "/deferred/D15swap", "start")
+
+    def test_room_decides_the_size(self) -> None:
+        # 256 MiB partition, 195 MiB free: 64 MiB stays free, 131 MiB of room, 128 MiB of swap.
+        self.want("512")
+        self.run_start()
+        self.assertEqual(calls_of(self.w, "fallocate"), [["-l", str(128 * 1048576), "/storage/.config/thimsy/swapfile"]])
+        self.assertEqual(calls_of(self.w, "mkswap"), [["/storage/.config/thimsy/swapfile"]])
+        self.assertEqual(calls_of(self.w, "swapon"), [["/storage/.config/thimsy/swapfile"]])
+        self.assertEqual(self.keys(), ("on", "128"))
+        self.assertEqual(self.w.read("storage/.config/thimsy/swapfile.mb").strip(), "128")
+        self.assertIn("asked for 512 MB, room for 131 MB: 128 MB", self.w.boot_log())
+        # Unchanged: nothing is made again.
+        self.run_start()
+        self.assertEqual(calls_of(self.w, "fallocate"), [])
+        self.assertEqual(calls_of(self.w, "swapon"), [])
+        self.assertEqual(self.keys(), ("on", "128"))
+
+    def test_the_request_when_it_fits_and_a_new_size(self) -> None:
+        self.size_kb(4194304, 3000000)   # 4 GiB, a quarter kept free
+        self.want("0256")                # leading zeros are not octal
+        self.run_start()
+        self.assertEqual(self.keys(), ("on", "256"))
+        self.want("512")
+        self.run_start()
+        self.assertEqual(calls_of(self.w, "swapoff"), [["/storage/.config/thimsy/swapfile"]])
+        self.assertEqual(calls_of(self.w, "fallocate"), [["-l", str(512 * 1048576), "/storage/.config/thimsy/swapfile"]])
+        self.assertEqual(self.keys(), ("on", "512"))
+
+    def test_off_removes_the_file(self) -> None:
+        self.size_kb(4194304, 3000000)
+        self.want("512")
+        self.run_start()
+        self.want("0")
+        self.run_start()
+        self.assertEqual(calls_of(self.w, "swapoff"), [["/storage/.config/thimsy/swapfile"]])
+        self.assertFalse((self.w.root / "storage/.config/thimsy/swapfile").exists())
+        self.assertFalse((self.w.root / "storage/.config/thimsy/swapfile.mb").exists())
+        self.assertEqual(self.keys(), ("off", "0"))
+        # Unset or not a number is off too.
+        self.w.write("storage/.config/thimsy/persist.props", "")
+        self.run_start()
+        self.assertEqual(self.keys(), ("off", "0"))
+
+    def test_not_enough_space(self) -> None:
+        self.size_kb(262144, 100000)
+        self.want("512")
+        self.run_start()
+        self.assertEqual(calls_of(self.w, "fallocate"), [])
+        self.assertEqual(self.keys(), ("error:not enough space", "0"))
+
+    def test_no_swap_in_the_kernel(self) -> None:
+        (self.w.root / "proc/swaps").unlink()
+        self.want("512")
+        self.run_start()
+        self.assertEqual(self.keys(), ("error:the kernel has no swap", "0"))
+        self.want("0")
+        self.run_start()
+        self.assertEqual(self.keys(), ("off", "0"))
+
+    def test_not_on_a_tmpfs(self) -> None:
+        self.w.write("proc/mounts", "tmpfs /storage tmpfs rw 0 0\n")
+        self.want("512")
+        self.run_start()
+        self.assertEqual(calls_of(self.w, "fallocate"), [])
+        self.assertEqual(self.keys(), ("error:the data partition is not mounted", "0"))
+
+    def test_stop_turns_it_off_and_keeps_the_file(self) -> None:
+        self.size_kb(4194304, 3000000)
+        self.want("512")
+        self.run_start()
+        self.w.clear_calls()
+        self.w.run(INITD + "/deferred/D15swap", "stop")
+        self.assertEqual(calls_of(self.w, "swapoff"), [["/storage/.config/thimsy/swapfile"]])
+        self.assertTrue((self.w.root / "storage/.config/thimsy/swapfile").exists())
+
+
+# --- D40time ------------------------------------------------------------------------------------------
+
+@needs_sh
+class TestD40Time(WorldCase):
+    def setUp(self) -> None:
+        super().setUp()
+        for d in ("run/thimsy/props", "run/thimsy/log", "storage/.config/thimsy"):
+            (self.w.root / d).mkdir(parents=True, exist_ok=True)
+        fake_tool(self.w, "ntpd", 'case ${THIMSY_FAKE_NTPD:-ok} in\n'
+                                  'fail) exit 1 ;;\n'
+                                  'hang) exec sleep 30 ;;\n'
+                                  'esac\nexit 0\n')
+
+    def test_sync_exit_codes(self) -> None:
+        r = self.w.run(INITD + "/deferred/D40time", "sync")
+        self.assertEqual(r.returncode, 0)
+        args = calls_of(self.w, "ntpd")[0]
+        self.assertEqual(args[:2], ["-n", "-q"])
+        self.assertIn("-p", args)
+        self.assertIn("sync: the clock is set", self.w.boot_log())
+        r = self.w.run(INITD + "/deferred/D40time", "sync", env={"THIMSY_FAKE_NTPD": "fail"}, check=False)
+        self.assertEqual(r.returncode, 1)
+
+    def test_sync_is_bounded(self) -> None:
+        t0 = time.monotonic()
+        r = self.w.run(INITD + "/deferred/D40time", "sync",
+                       env={"THIMSY_FAKE_NTPD": "hang", "THIMSY_NTP_SYNC_S": "1"}, check=False)
+        self.assertEqual(r.returncode, 1)
+        self.assertLess(time.monotonic() - t0, 15)
+        self.assertIn("sync: no answer in 1 s", self.w.boot_log())
+
+    def test_start_makes_no_second_ntpd(self) -> None:
+        self.w.write("run/ntpd.pid", "%d\n" % os.getpid())
+        self.w.write("proc/%d/comm" % os.getpid(), "ntpd\n")
+        self.w.run(INITD + "/deferred/D40time", "start")
+        self.assertEqual(calls_of(self.w, "ntpd"), [])
+        self.assertIn("ntpd runs already", self.w.boot_log())
+        # A pid file whose process is something else: a new ntpd (in the background: wait for its log).
+        self.w.write("proc/%d/comm" % os.getpid(), "python3\n")
+        self.w.run(INITD + "/deferred/D40time", "start")
+        end = time.monotonic() + 10
+        while not calls_of(self.w, "ntpd") and time.monotonic() < end:
+            time.sleep(0.05)
+        self.assertEqual(len(calls_of(self.w, "ntpd")), 1)
+        self.assertIn("ntpd started", self.w.boot_log())
+
+    def test_off_starts_nothing(self) -> None:
+        self.w.write("storage/.config/thimsy/persist.props", "persist.thimsy.time.ntp=0\n")
+        self.w.run(INITD + "/deferred/D40time", "start")
+        self.assertEqual(calls_of(self.w, "ntpd"), [])
+
+
+# --- device.json's fan block ------------------------------------------------------------------------
+
+class TestFanBlock(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.schema = devicejson.load_schema(LINUX / "schema" / "device.schema.json")
+        cls.doc = json.loads((LINUX / "board/rk3566/devices/anbernic-rg-arc-d.json").read_text(encoding="utf-8"))
+
+    def check(self, fan) -> list:
+        doc = json.loads(json.dumps(self.doc))
+        doc["fan"] = fan
+        return devicejson.check(doc, self.schema)
+
+    def test_a_full_block(self) -> None:
+        self.assertEqual(self.check({"hwmon": "pwmfan", "pwm": "pwm1", "pwm_enable": "pwm1_enable",
+                                     "manual_enable": 1, "auto_enable": 2, "min": 60, "max": 255,
+                                     "thermal_zone": "soc-thermal",
+                                     "curves": {"cool": [[40, 30], [70, 100]], "auto": [[50, 0], [80, 100]]}}), [])
+        self.assertEqual(self.check({"pwm": "/sys/class/hwmon/hwmon0/pwm1",
+                                     "sensor": "/sys/class/thermal/thermal_zone0/temp"}), [])
+
+    def test_what_it_refuses(self) -> None:
+        for bad in ({"anything": 1},                      # a field it does not know
+                    {"min": 300},                         # a PWM is 0 to 255
+                    {"max": 0},
+                    {"auto_enable": "2"},
+                    {"sensor": "thermal_zone0"},          # not a /sys path
+                    {"curves": {"turbo": [[40, 50]]}},    # no such mode
+                    {"curves": {"cool": [[40]]}},         # a point is [temperature, percent]
+                    {"curves": {"cool": []}},
+                    "pwmfan"):
+            with self.subTest(fan=bad):
+                self.assertTrue(self.check(bad))
+
+    def test_no_shipped_device_has_one_yet(self) -> None:
+        # The Fan module's facts are guesses until a device with a fan is described (Phase 0).
+        for f in sorted(LINUX.glob("board/*/devices/*.json")):
+            self.assertNotIn("fan", json.loads(f.read_text(encoding="utf-8")), f.name)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

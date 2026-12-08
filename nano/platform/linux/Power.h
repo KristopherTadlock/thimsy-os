@@ -28,8 +28,9 @@
 // - savedBrightness: that record, persist.gammaos.nano.brightness, when it is a level (1-255), else
 //   -1; so on Linux the brightness Nano boots with is the one it last set, as on Android.
 // - powerAction: a thimsy-session request (linux/docs/session.md): "reboot" -> reboot, "shutdown"
-//   -> poweroff, through controlkeys::sessionRequest, the sequence every request of Nano's shares.
-//   "recovery", "safemode" and "android" have no Linux meaning: logged and ignored.
+//   -> poweroff, "safemode" -> reboot:safe (the session's one-boot safe mode, SESSION-SYS), through
+//   controlkeys::sessionRequest, the sequence every request of Nano's shares. "recovery" and
+//   "android" have no Linux meaning: logged and ignored.
 // - supplies, usbOnline, externalPower (NanoMenuMtp.cpp's charger reads, W37-storage): the mainline
 //   supplies by type, not the firmware's fixed usb, ac and battery nodes. A supply of type "Mains"
 //   that is online is a wall charger. One of type "USB" (or an old kernel's "USB_*" types) that is

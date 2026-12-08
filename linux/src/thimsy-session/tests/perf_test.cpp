@@ -1,0 +1,287 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Thimsy OS contributors
+//
+// The Perf module (modules/Perf.h): Performance Mode's perf:<mode> verbs and the fixed mode through
+// the family hook, the hook's actions line, Battery Saver (on, off, refused and turned off by a
+// charger, as on Android), the boot waiting for D05family, a respawn applying at once, the re-apply
+// after a wake, and one hook run at a time with only the newest profile waiting.
+#include <memory>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "gtest/gtest.h"
+#include "modules/Perf.h"
+#include "session_sys_fake.h"
+#include "thimsy/uevent.h"
+
+using namespace sessionsys_test;
+
+namespace {
+
+constexpr const char* kHook = "/usr/share/thimsy/family/rk3566/hook";
+const std::string kHookText =
+    "#!/bin/sh\n# The RK3566 family's hook.\n"
+    "# thimsy-hook-actions: boot deferred sleep-pre sleep-post fixedperf-on fixedperf-off perf-stock perf-max "
+    "perf-powersave\n"
+    "rk3566_hook() { :; }\n";
+
+// The hook actions each spawn ran (argv: sh, the hook, the action).
+std::vector<std::string> actions(const FakeServices& s) {
+    std::vector<std::string> out;
+    for (const SpawnSpec& sp : s.spawned) out.push_back(sp.argv.size() == 3 ? sp.argv[2] : std::string("?"));
+    return out;
+}
+
+Uevent supplyEvent() {
+    Uevent ev;
+    ev.action = "change";
+    ev.subsystem = "power_supply";
+    ev.devpath = "/devices/platform/rk817-charger/power_supply/usb";
+    return ev;
+}
+
+class PerfTest : public testing::Test {
+ protected:
+    void SetUp() override {
+        rig.svc.setFamily("rk3566");
+        ASSERT_TRUE(rig.svc.write(kHook, kHookText));
+        ASSERT_TRUE(rig.svc.write("/sys/class/power_supply/battery/type", "Battery\n"));
+        ASSERT_TRUE(rig.svc.write("/sys/class/power_supply/battery/online", "1\n"));   // ignored: a battery
+        ASSERT_TRUE(rig.svc.write("/sys/class/power_supply/usb/type", "USB\n"));
+        ASSERT_TRUE(rig.svc.write("/sys/class/power_supply/usb/online", "0\n"));
+    }
+    void start() { rig.start(makePerfModule()); }
+    void deferredRan() { ASSERT_TRUE(rig.svc.write("/run/thimsy/session/deferred-started", "1\n")); }
+    std::string key(const char* k) { return rig.svc.store().get(k); }
+    // Ends every hook run in turn (each end may start the next).
+    void finishAll() {
+        for (size_t i = 0; i < rig.svc.pids.size(); ++i) rig.svc.finish(i, 0);
+    }
+
+    Rig rig;
+};
+
+}  // namespace
+
+TEST(PerfRules, ModesAndActions) {
+    EXPECT_TRUE(perf::validMode("stock"));
+    EXPECT_TRUE(perf::validMode("max"));
+    EXPECT_TRUE(perf::validMode("powersave"));
+    EXPECT_FALSE(perf::validMode("turbo"));
+    EXPECT_FALSE(perf::validMode(""));
+    perf::State s;
+    EXPECT_EQ(perf::actionFor(s), "perf-stock");
+    s.mode = "max";
+    EXPECT_EQ(perf::actionFor(s), "perf-max");
+    s.saver = true;
+    EXPECT_EQ(perf::actionFor(s), "perf-powersave");   // the saver wins over the mode
+    s.fixed = true;
+    EXPECT_EQ(perf::actionFor(s), "fixedperf-on");     // the fixed mode wins over both
+    s = perf::State();
+    s.mode = "bogus";
+    EXPECT_EQ(perf::actionFor(s), "perf-stock");
+}
+
+TEST(PerfRules, HookActionsLine) {
+    const std::set<std::string> a = perf::hookActions(kHookText);
+    EXPECT_EQ(a.count("perf-max"), 1u);
+    EXPECT_EQ(a.count("perf-powersave"), 1u);
+    EXPECT_EQ(a.count("fixedperf-on"), 1u);
+    EXPECT_EQ(a.count("rk3566_hook()"), 0u);
+    EXPECT_TRUE(perf::hookActions("#!/bin/sh\n# no actions line\n").empty());
+    // Tabs and a CR are separators; only the header (64 lines) counts.
+    EXPECT_EQ(perf::hookActions("# thimsy-hook-actions:\tperf-max\r\n").count("perf-max"), 1u);
+    std::string late;
+    for (int i = 0; i < 64; ++i) late += "#\n";
+    late += "# thimsy-hook-actions: perf-max\n";
+    EXPECT_TRUE(perf::hookActions(late).empty());
+}
+
+TEST(PerfRules, ChargerOnlineIgnoresBatteries) {
+    FakeServices s;
+    EXPECT_FALSE(perf::chargerOnline(s.sysfs()));   // no supplies at all
+    ASSERT_TRUE(s.write("/sys/class/power_supply/battery/type", "Battery\n"));
+    ASSERT_TRUE(s.write("/sys/class/power_supply/battery/online", "1\n"));
+    EXPECT_FALSE(perf::chargerOnline(s.sysfs()));
+    ASSERT_TRUE(s.write("/sys/class/power_supply/ac/type", "Mains\n"));
+    ASSERT_TRUE(s.write("/sys/class/power_supply/ac/online", "0\n"));
+    EXPECT_FALSE(perf::chargerOnline(s.sysfs()));
+    ASSERT_TRUE(s.write("/sys/class/power_supply/ac/online", "1\n"));
+    EXPECT_TRUE(perf::chargerOnline(s.sysfs()));
+}
+
+// The boot keeps the hook's full clocks until D05family, whose deferred action runs the published one.
+TEST_F(PerfTest, BootPublishesAndWaitsForD05family) {
+    rig.svc.store().set(perf::kUserModeKey, "max");   // Nano's key from the last boot
+    start();
+    ASSERT_TRUE(rig.running("Perf"));
+    EXPECT_TRUE(rig.svc.spawned.empty());
+    EXPECT_EQ(key(perf::kModeKey), "max");
+    EXPECT_EQ(key(perf::kActionKey), "perf-max");
+    EXPECT_EQ(key(perf::kFixedKey), "");
+    EXPECT_TRUE(rig.svc.logged("applies after D05family"));
+}
+
+TEST_F(PerfTest, RespawnAppliesAtOnceFromItsOwnKeys) {
+    deferredRan();
+    rig.svc.store().set(perf::kModeKey, "powersave");   // published by the session before it died
+    rig.svc.store().set(perf::kUserModeKey, "max");
+    start();
+    ASSERT_EQ(actions(rig.svc), (std::vector<std::string>{"perf-powersave"}));
+    EXPECT_EQ(rig.svc.spawned[0].argv[0], "sh");
+    EXPECT_EQ(rig.svc.spawned[0].argv[1], rig.svc.root() + kHook);
+    EXPECT_EQ(rig.svc.spawned[0].logFile, rig.svc.root() + "/run/thimsy/log/session-tools.log");
+}
+
+TEST_F(PerfTest, ModeRequestsRunTheHookOneAtATime) {
+    start();
+    EXPECT_EQ(rig.ask("4:perf:powersave"), "ok");
+    EXPECT_EQ(key(perf::kModeKey), "powersave");
+    EXPECT_EQ(key(perf::kActionKey), "perf-powersave");
+    // Two more while the first runs: only the newest profile waits.
+    EXPECT_EQ(rig.ask("5:perf:max"), "ok");
+    EXPECT_EQ(rig.ask("6:perf:stock"), "ok");
+    EXPECT_EQ(actions(rig.svc), (std::vector<std::string>{"perf-powersave"}));
+    ASSERT_TRUE(rig.svc.finish(0, 0));
+    EXPECT_EQ(actions(rig.svc), (std::vector<std::string>{"perf-powersave", "perf-stock"}));
+    ASSERT_TRUE(rig.svc.finish(1, 3));   // a failing hook is logged, and the next request still runs
+    EXPECT_TRUE(rig.svc.logged("hook perf-stock exited 3"));
+    EXPECT_EQ(rig.ask("perf:max"), "ok");
+    EXPECT_EQ(actions(rig.svc).back(), "perf-max");
+    EXPECT_EQ(key(perf::kModeKey), "max");
+}
+
+TEST_F(PerfTest, BadModesAreRefused) {
+    start();
+    EXPECT_EQ(rig.ask("1:perf:turbo"), "error:unknown performance mode 'turbo'");
+    EXPECT_EQ(rig.ask("2:perf:"), "error:unknown performance mode ''");
+    EXPECT_EQ(rig.ask("perf"), "parse:unknown request 'perf'");
+    EXPECT_TRUE(rig.svc.spawned.empty());
+    EXPECT_EQ(key(perf::kModeKey), "stock");
+}
+
+TEST_F(PerfTest, FixedModeRunsFixedperfThenTheModeAgain) {
+    deferredRan();
+    rig.svc.store().set(perf::kUserModeKey, "powersave");
+    start();
+    finishAll();
+    EXPECT_EQ(rig.ask("perf:fixed-on"), "ok");
+    EXPECT_EQ(key(perf::kFixedKey), "1");
+    EXPECT_EQ(key(perf::kActionKey), "fixedperf-on");
+    finishAll();
+    // A mode chosen while the fixed mode is on is kept, and the fixed clocks stay.
+    EXPECT_EQ(rig.ask("perf:max"), "ok");
+    EXPECT_EQ(key(perf::kActionKey), "fixedperf-on");
+    finishAll();
+    EXPECT_EQ(rig.ask("perf:fixed-off"), "ok");
+    finishAll();
+    EXPECT_EQ(actions(rig.svc),
+              (std::vector<std::string>{"perf-powersave", "fixedperf-on", "fixedperf-on", "fixedperf-off", "perf-max"}));
+    EXPECT_EQ(key(perf::kFixedKey), "");
+    EXPECT_EQ(key(perf::kActionKey), "perf-max");
+}
+
+TEST_F(PerfTest, BatterySaverOverridesTheModeAndGivesItBack) {
+    deferredRan();
+    start();
+    finishAll();
+    rig.setKey(perf::kSaverKey, "1");
+    EXPECT_EQ(key(perf::kActionKey), "perf-powersave");
+    finishAll();
+    EXPECT_EQ(rig.ask("perf:max"), "ok");   // kept, not applied while the saver is on
+    EXPECT_EQ(key(perf::kModeKey), "max");
+    EXPECT_EQ(key(perf::kActionKey), "perf-powersave");
+    finishAll();
+    rig.setKey(perf::kSaverKey, "0");
+    finishAll();
+    EXPECT_EQ(actions(rig.svc), (std::vector<std::string>{"perf-stock", "perf-powersave", "perf-powersave", "perf-max"}));
+    EXPECT_EQ(key(perf::kActionKey), "perf-max");
+}
+
+TEST_F(PerfTest, AChargerTurnsBatterySaverOff) {
+    deferredRan();
+    start();
+    finishAll();
+    rig.setKey(perf::kSaverKey, "1");
+    finishAll();
+    // A battery's own event changes nothing.
+    rig.host->uevent(supplyEvent());
+    EXPECT_EQ(key(perf::kSaverKey), "1");
+    // The charger comes online: off, as Android does when the device is powered.
+    ASSERT_TRUE(rig.svc.write("/sys/class/power_supply/usb/online", "1\n"));
+    rig.host->uevent(supplyEvent());
+    EXPECT_EQ(key(perf::kSaverKey), "0");
+    EXPECT_EQ(key(perf::kActionKey), "perf-stock");
+    EXPECT_TRUE(rig.svc.logged("Battery Saver off: a charger came online"));
+    rig.host->persistChanged();   // the session's watch sees the module's own write: nothing more
+    finishAll();
+    EXPECT_EQ(actions(rig.svc), (std::vector<std::string>{"perf-stock", "perf-powersave", "perf-stock"}));
+    // Turned on while powered: refused, as Android's PowerManagerService refuses it.
+    rig.setKey(perf::kSaverKey, "1");
+    EXPECT_EQ(key(perf::kSaverKey), "0");
+    EXPECT_EQ(key(perf::kActionKey), "perf-stock");
+    EXPECT_EQ(actions(rig.svc).size(), 3u);
+    rig.host->persistChanged();   // the watch sees the refusal's write
+    // Unplugged: the saver may be turned on again.
+    ASSERT_TRUE(rig.svc.write("/sys/class/power_supply/usb/online", "0\n"));
+    rig.host->uevent(supplyEvent());
+    rig.setKey(perf::kSaverKey, "1");
+    EXPECT_EQ(key(perf::kActionKey), "perf-powersave");
+}
+
+TEST_F(PerfTest, SaverLeftOnWithAChargerAtBootIsTurnedOff) {
+    rig.svc.store().set(perf::kSaverKey, "1");
+    ASSERT_TRUE(rig.svc.write("/sys/class/power_supply/usb/online", "1\n"));
+    start();
+    EXPECT_EQ(key(perf::kSaverKey), "0");
+    EXPECT_EQ(key(perf::kActionKey), "perf-stock");
+}
+
+TEST_F(PerfTest, AWakeAppliesTheModeAgain) {
+    start();
+    EXPECT_EQ(rig.ask("perf:max"), "ok");
+    finishAll();
+    rig.wake();
+    EXPECT_EQ(actions(rig.svc), (std::vector<std::string>{"perf-max", "perf-max"}));
+    // The step sits right after the hook's sleep-post.
+    bool found = false;
+    for (const ModuleStep& s : rig.host->sleepSteps()) {
+        if (s.module == "Perf" && s.id == "reapply") {
+            found = true;
+            EXPECT_TRUE(s.phase == SleepPhase::PostWake);
+            EXPECT_EQ(s.rank, sleeprank::kWakeFamilyHook + 10);
+        }
+    }
+    EXPECT_TRUE(found);
+}
+
+TEST_F(PerfTest, AHookWithoutProfilesRunsOnlyTheFixedMode) {
+    ASSERT_TRUE(rig.svc.write(kHook, "#!/bin/sh\n# an older hook\n"));
+    start();
+    EXPECT_EQ(key(perf::kActionKey), "");   // the hook's deferred action keeps its own default
+    EXPECT_EQ(rig.ask("perf:max"), "error:the family hook has no perf-max");
+    EXPECT_EQ(key(perf::kModeKey), "max");   // kept all the same
+    EXPECT_EQ(rig.ask("perf:fixed-on"), "ok");
+    EXPECT_EQ(actions(rig.svc), (std::vector<std::string>{"fixedperf-on"}));
+    EXPECT_TRUE(rig.svc.logged("Performance Mode stays hidden"));
+}
+
+TEST_F(PerfTest, NoFamilyHookAtAll) {
+    rig.svc.setFamily("");
+    start();
+    ASSERT_TRUE(rig.running("Perf"));
+    EXPECT_EQ(rig.ask("perf:max"), "error:the family hook has no perf-max");
+    EXPECT_EQ(rig.ask("perf:fixed-on"), "error:no family hook");
+    EXPECT_TRUE(rig.svc.spawned.empty());
+}
+
+TEST_F(PerfTest, AHookThatCannotStartDoesNotStall) {
+    start();
+    rig.svc.failSpawn = true;
+    EXPECT_EQ(rig.ask("perf:max"), "ok");
+    EXPECT_TRUE(rig.svc.logged("could not run the hook's perf-max"));
+    rig.svc.failSpawn = false;
+    EXPECT_EQ(rig.ask("perf:powersave"), "ok");
+    EXPECT_EQ(actions(rig.svc), (std::vector<std::string>{"perf-powersave"}));
+}

@@ -55,3 +55,12 @@ CONFIG_CHMOD=y
 CONFIG_DD=y
 CONFIG_OD=y
 CONFIG_DESKTOP=y
+
+# D15swap (Toolbox > Virtual Memory, SESSION-SYS): the swap file ("df -P -k",
+# "fallocate -l", "mkswap", "swapon", "swapoff"; rm, chmod and mv as above).
+CONFIG_DF=y
+CONFIG_FALLOCATE=y
+CONFIG_MKSWAP=y
+CONFIG_SWAPON=y
+CONFIG_SWAPOFF=y
+CONFIG_RM=y

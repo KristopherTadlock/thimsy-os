@@ -237,8 +237,10 @@ TEST_F(PowerTest, PowerActionsAreSessionRequests) {
     p->powerAction("safemode");
     p->powerAction("android");
     p->powerAction(nullptr);
-    EXPECT_EQ(verbs, (std::vector<std::string>{"reboot", "poweroff"}));
+    EXPECT_EQ(verbs, (std::vector<std::string>{"reboot", "poweroff", "reboot:safe"}));
     EXPECT_EQ(nanolinux::power::sessionVerbFor("shutdown"), "poweroff");
+    EXPECT_EQ(nanolinux::power::sessionVerbFor("safemode"), "reboot:safe");   // SESSION-SYS's SafeMode
+    EXPECT_EQ(nanolinux::power::sessionVerbFor("recovery"), "");
     EXPECT_EQ(nanolinux::power::sessionVerbFor("Reboot"), "");
 }
 

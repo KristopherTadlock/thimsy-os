@@ -278,6 +278,9 @@ SupplyReading readSupplies(const std::string& root) {
 std::string sessionVerbFor(const std::string& action) {
     if (action == "reboot") return "reboot";
     if (action == "shutdown") return "poweroff";
+    // Quick Menu > Power > Safe Mode (Cap::RebootSafeMode): the session's SafeMode module reboots
+    // into a one-boot safe mode (SESSION-SYS, linux/docs/session.md).
+    if (action == "safemode") return "reboot:safe";
     return "";
 }
 

@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Thimsy OS contributors
+//
+// Perf: Quick Menu > Device > Performance Mode, the fixed performance mode and Battery Saver
+// (FEATURE-GAPS S-4, S-22; linux/docs/session.md "Performance and Battery Saver"; DECISIONS.md
+// CU-SESSION-SYS). Root runs the family hook's actions, which Nano (user nano) cannot:
+//
+//   perf:stock|max|powersave   the user's mode: the hook's perf-<mode>, and the mode is kept
+//   perf:fixed-on|off          a game's fixed performance mode (sys.gammaos.nano.fixedperf, G9-13):
+//                              fixedperf-on; off runs fixedperf-off, then the kept mode again
+//
+// While Battery Saver is on (persist.thimsy.power.saver=1, Android's global low_power through
+// SEAM-SYS's alias) the hook runs perf-powersave whatever the mode, and the mode comes back when it
+// goes off. As on Android, Battery Saver turns off when a charger comes online (a power_supply
+// uevent) and cannot be turned on while one is (PowerManagerService refuses low power mode while
+// powered). The fixed mode wins over both while it is on.
+//
+// The action in force is published as sys.thimsy.perf.action, the mode as sys.thimsy.perf.mode and
+// the fixed mode as sys.thimsy.perf.fixed. The boot keeps the hook's "boot" clocks until the first
+// frame; then D05family runs the hook's "deferred" action, which runs the published action (the
+// rk3566 hook reads the key), so the mode applies right after D05family with no race. A session
+// that starts after the deferred services ran (a respawn) applies it at once. Each wake applies it
+// again (a post-wake sleep step), as Android's nanoRestorePerfClock does.
+//
+// Hook runs are children, one at a time, in order; a newer profile replaces a profile still
+// waiting. Nothing runs per frame: the module acts on a request, a key change, a power_supply
+// uevent or a wake.
+#pragma once
+
+#include <memory>
+#include <set>
+#include <string>
+
+#include "core/Module.h"
+#include "io/Sysfs.h"
+
+namespace thimsy {
+namespace session {
+namespace perf {
+
+constexpr const char* kModeKey = "sys.thimsy.perf.mode";        // stock, max or powersave
+constexpr const char* kActionKey = "sys.thimsy.perf.action";    // the hook action in force
+constexpr const char* kFixedKey = "sys.thimsy.perf.fixed";      // "1" while the fixed mode is on
+constexpr const char* kSaverKey = "persist.thimsy.power.saver"; // Battery Saver ("1" on)
+// The user's mode as Nano keeps it on both builds; the mode a fresh boot starts from.
+constexpr const char* kUserModeKey = "persist.gammaos.performance_mode";
+
+struct State {
+    std::string mode = "stock";
+    bool fixed = false;
+    bool saver = false;
+};
+
+// stock, max or powersave (Android's setclock_<mode>.sh names).
+bool validMode(const std::string& mode);
+// The hook action for a state: fixedperf-on while fixed, else perf-powersave while the saver is on,
+// else perf-<mode>.
+std::string actionFor(const State& s);
+// The actions a hook lists on its "# thimsy-hook-actions:" header line (linux/docs/init.md), in
+// its first 64 lines; empty when it has none.
+std::set<std::string> hookActions(const std::string& hookText);
+// True when a supply under /sys/class/power_supply that is not a battery reads online=1 (Mains,
+// USB, USB-C ...): outside power, as Android's "powered".
+bool chargerOnline(const Sysfs& sysfs);
+
+}  // namespace perf
+
+std::unique_ptr<Module> makePerfModule();
+
+}  // namespace session
+}  // namespace thimsy

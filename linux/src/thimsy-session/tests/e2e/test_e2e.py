@@ -865,5 +865,152 @@ class ModuleRegistry(SessionCase):
         self.assertIsNone(self.proc.poll())
 
 
+# --- SESSION-SYS's modules (linux/docs/session.md, "System modules") -----------------------------
+
+# A family hook that lists the profiles, as the rk3566 hook does, and logs each action.
+HOOK_WITH_PROFILES = ("#!/bin/sh\n"
+                      "# thimsy-hook-actions: boot deferred sleep-pre sleep-post fixedperf-on fixedperf-off "
+                      "perf-stock perf-max perf-powersave\n"
+                      'echo "hook $*" >> "$THIMSY_ROOT/commands.log"\n')
+
+# D15swap's stand-in publishes the state the session logs, as the script does.
+D15SWAP = TOOL.replace('$(basename "$0")', "D15swap") + (
+    'printf on > "$THIMSY_ROOT/run/thimsy/props/.sys.thimsy.swap.state.tmp"\n'
+    'mv "$THIMSY_ROOT/run/thimsy/props/.sys.thimsy.swap.state.tmp" "$THIMSY_ROOT/run/thimsy/props/sys.thimsy.swap.state"\n')
+
+FAN_DEVICE = dict(DEVICE_JSON, fan={"hwmon": "pwmfan", "auto_enable": 2, "min": 60, "max": 255,
+                                    "thermal_zone": "soc-thermal"})
+
+
+class PersistKeys:
+    """Writes persist.props as libthimsy's store does (sorted key=value lines, replaced atomically),
+    keeping the keys already there (the session's modules write some)."""
+
+    def persist(self) -> dict:
+        out = {}
+        for line in self.r.read("/storage/.config/thimsy/persist.props").splitlines():
+            if "=" in line:
+                k, v = line.split("=", 1)
+                out[k] = v
+        return out
+
+    def set_persist(self, key: str, value: str) -> None:
+        keys = self.persist()
+        if value:
+            keys[key] = value
+        else:
+            keys.pop(key, None)
+        d = self.r.p("/storage/.config/thimsy")
+        tmp = os.path.join(d, ".persist.props.test")
+        with open(tmp, "w") as f:
+            f.write("".join("%s=%s\n" % kv for kv in sorted(keys.items())))
+        os.chmod(tmp, 0o600)
+        os.rename(tmp, os.path.join(d, "persist.props"))
+
+    def ask(self, seq: int, body: str, timeout: float = 10.0) -> str:
+        self.set_prop("sys.thimsy.session.request", "%d:%s" % (seq, body))
+        wait_for(lambda: self.prop("sys.thimsy.session.done").startswith("%d:" % seq), timeout,
+                 what="%s answered" % body)
+        return self.prop("sys.thimsy.session.done").split(":", 1)[1]
+
+
+class SystemModules(PersistKeys, SessionCase):
+    """SESSION-SYS's session modules on the real binary: Performance Mode, the fixed mode and Battery
+    Saver through the family hook (a charger turns the saver off), the clocks (set-time, sync-time
+    through D40time, Set via Internet), Virtual Memory through D15swap, Fan Speed on a fake hwmon,
+    and last Restore Default Settings, which reboots."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.write("/usr/share/thimsy/family/rk3566/hook", HOOK_WITH_PROFILES, 0o755)
+        r.write("/etc/init.d/deferred/D40time", TOOL.replace('$(basename "$0")', "D40time"), 0o755)
+        r.write("/etc/init.d/deferred/D15swap", D15SWAP, 0o755)
+        r.write("/usr/share/thimsy/device.json", json.dumps(FAN_DEVICE))
+        r.write("/sys/class/hwmon/hwmon0/name", "pwmfan\n")
+        r.write("/sys/class/hwmon/hwmon0/pwm1", "0\n")
+        r.write("/sys/class/hwmon/hwmon0/pwm1_enable", "2\n")
+        r.write("/sys/class/thermal/thermal_zone0/type", "soc-thermal\n")
+        r.write("/sys/class/thermal/thermal_zone0/temp", "45000\n")
+        r.write("/sys/class/power_supply/battery/type", "Battery\n")
+        r.write("/sys/class/power_supply/usb/type", "USB\n")
+        r.write("/sys/class/power_supply/usb/online", "0\n")
+
+    def supply_event(self) -> None:
+        msg = "change@/devices/fake/usb\nACTION=change\nSUBSYSTEM=power_supply\nPOWER_SUPPLY_NAME=usb\n\n"
+        fd = os.open(self.r.p("/run/fake-hw/uevent"), os.O_WRONLY | os.O_NONBLOCK)
+        os.write(fd, msg.encode())
+        os.close(fd)
+
+    def test_01_performance_mode_and_battery_saver(self):
+        wait_for(lambda: "Perf: started" in self.log(), what="the Perf module")
+        self.assertEqual(self.ran("hook perf-"), [])   # the boot keeps its clocks until D05family
+        self.assertEqual(self.ask(1, "perf:max"), "ok")
+        wait_for(lambda: self.ran("hook perf-max"), what="the hook's perf-max")
+        self.assertEqual(self.prop("sys.thimsy.perf.action"), "perf-max")
+        self.assertEqual(self.ask(2, "perf:fixed-on"), "ok")
+        wait_for(lambda: self.ran("hook fixedperf-on"), what="fixedperf-on")
+        self.assertEqual(self.ask(3, "perf:fixed-off"), "ok")
+        wait_for(lambda: len(self.ran("hook perf-max")) == 2, what="the mode again after fixedperf-off")
+        self.assertIn("hook fixedperf-off", self.commands())
+        self.assertTrue(self.ask(4, "perf:turbo").startswith("error:unknown performance mode"))
+        # Battery Saver: powersave whatever the mode; a charger coming online turns it off.
+        self.set_persist("persist.thimsy.power.saver", "1")
+        wait_for(lambda: self.ran("hook perf-powersave"), what="the saver's powersave")
+        self.r.write("/sys/class/power_supply/usb/online", "1\n")
+        self.supply_event()
+        wait_for(lambda: self.persist().get("persist.thimsy.power.saver") == "0", what="the saver off")
+        wait_for(lambda: len(self.ran("hook perf-max")) == 3, what="the mode back")
+        self.assertIn("Battery Saver off: a charger came online", self.log())
+
+    def test_02_the_clocks(self):
+        self.assertEqual(self.ask(5, "set-time:1767268800000"), "ok")
+        self.assertEqual(self.r.read("/run/fake-hw/clock"), "1767268800000\n")
+        self.assertEqual(self.r.read("/run/fake-hw/rtc"), "2026-01-01 12:00:00\n")
+        self.assertTrue(self.ask(6, "set-time:soon").startswith("error:bad time"))
+        self.assertEqual(self.ask(7, "sync-time"), "ok")
+        self.assertIn("D40time sync", self.commands())
+        self.set_persist("persist.thimsy.time.ntp", "0")
+        wait_for(lambda: self.ran("D40time stop"), what="Set via Internet off")
+        self.set_persist("persist.thimsy.time.ntp", "1")
+        wait_for(lambda: self.ran("D40time start"), what="Set via Internet on")
+
+    def test_03_virtual_memory(self):
+        self.set_persist("persist.gammaos.swap.size_mb", "512")
+        wait_for(lambda: self.ran("D15swap start"), what="D15swap")
+        wait_for(lambda: "Swap: D15swap: on" in self.log(), what="the swap state logged")
+
+    def test_04_fan_speed(self):
+        # Auto (unset) at start: the kernel's control.
+        self.assertEqual(self.r.read("/sys/class/hwmon/hwmon0/pwm1_enable"), "2")
+        self.set_persist("persist.gammaos.fan_mode", "max")
+        wait_for(lambda: self.r.read("/sys/class/hwmon/hwmon0/pwm1") == "255", what="the fan at max")
+        self.assertEqual(self.r.read("/sys/class/hwmon/hwmon0/pwm1_enable"), "1")
+        # Cool with the built-in curve: 40 % at 45 C, 60 + 195 * 40 %.
+        self.set_persist("persist.gammaos.fan_mode", "cool")
+        wait_for(lambda: self.r.read("/sys/class/hwmon/hwmon0/pwm1") == "138", what="the cool curve at 45 C")
+
+    def test_09_restore_default_settings_reboots(self):
+        self.assertEqual(self.ask(9, "factory-reset"), "ok")
+        self.assertEqual(self.r.read("/storage/.factory-reset"), "1\n")
+        wait_for(lambda: self.ran("reboot"), what="the reboot")
+
+
+class SafeModeBoot(PersistKeys, SessionCase):
+    """The boot after reboot:safe: sys.thimsy.safe_mode=1 for this boot only (the flag is cleared),
+    and reboot:safe sets the flag again and reboots."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.write("/storage/.config/thimsy/persist.props", "persist.thimsy.safe_mode_next=1\n", 0o600)
+
+    def test_safe_mode_lasts_one_boot(self):
+        wait_for(lambda: self.prop("sys.thimsy.safe_mode") == "1", what="safe mode")
+        self.assertNotIn("persist.thimsy.safe_mode_next", self.persist())
+        self.assertIn("thimsy-session: SafeMode: safe mode", self.r.read("/dev/kmsg"))
+        self.assertEqual(self.ask(1, "reboot:safe"), "ok")
+        self.assertEqual(self.persist().get("persist.thimsy.safe_mode_next"), "1")
+        wait_for(lambda: self.ran("reboot"), what="the reboot")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
