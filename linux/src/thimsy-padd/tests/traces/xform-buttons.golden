@@ -50,6 +50,7 @@ set sys.thimsy.padd.player.1="- 5448:0001 Thimsy Gamepad"
 1450 pad EV_ABS ABS_Y 0
 1450 pad EV_SYN SYN_REPORT 0
 1600 vib pwm-vibrator on strong=0x4040 weak=0x1010 for=200
+1700 vib pwm-vibrator on strong=0x2020 weak=0x0808 for=100
 1800 vib pwm-vibrator off
 2000 vib pwm-vibrator off
 2200 vib pwm-vibrator off

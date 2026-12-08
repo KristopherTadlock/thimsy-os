@@ -38,6 +38,10 @@ VibCommand motorCommand(const VibCommand& c, const MotorLevel& level) {
     return o;
 }
 
+bool resendOnLevelChange(const MotorLevel& before, const MotorLevel& after, const VibCommand& now, bool lastSentOn) {
+    return before != after && (now.on || lastSentOn);
+}
+
 bool Rumble::activeAt(const Slot& s, int64_t t, int64_t* changeNs) const {
     *changeNs = -1;
     if (!s.playing) return false;

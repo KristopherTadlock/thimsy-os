@@ -774,10 +774,8 @@ void Daemon::applyControl() {
     const MotorLevel motor = router_.motorLevel();
     router_.applySettings(nowNs());
     // PWM Enable or Intensity changed during a rumble: what plays now, again, at the new level.
-    if (router_.motorLevel() != motor) {
-        const VibCommand now = rumble_.current(nowNs());
-        if (now.on || rumbleOn_) vibrate({now});
-    }
+    const VibCommand now = rumble_.current(nowNs());
+    if (resendOnLevelChange(motor, router_.motorLevel(), now, rumbleOn_)) vibrate({now});
     if (!control_) return;
     std::string devices = control_->get(kDevicesKey);
     if (devices != devicesToCapture_) {

@@ -61,6 +61,13 @@ MotorLevel motorLevelFrom(const std::function<std::string(const std::string&)>& 
 // to nothing is off.
 VibCommand motorCommand(const VibCommand& c, const MotorLevel& level);
 
+// After the settings are read again: whether what plays now (Rumble::current) is sent again, through
+// motorCommand at the new level. True when PWM Enable or Intensity changed and the motor plays (now
+// is on) or the last command sent to it left it on (lastSentOn), so a level change mid-rumble shows at
+// once, a level of 0 stops the motor and a level back from 0 starts it again. The daemon and the
+// replay both ask it.
+bool resendOnLevelChange(const MotorLevel& before, const MotorLevel& after, const VibCommand& now, bool lastSentOn);
+
 class Rumble {
  public:
     explicit Rumble(int maxEffects = 16) : maxEffects_(maxEffects) {}

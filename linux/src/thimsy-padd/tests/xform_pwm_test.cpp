@@ -92,3 +92,20 @@ TEST(XformPwm, WhatPlaysNow) {
     r.play(1, 1, 300 * kMs, &out);
     EXPECT_TRUE(r.current(400 * kMs) == on(0x8000, 0x2000, 0));
 }
+
+// Router reads PWM Enable and Intensity on change; the daemon and the replay send what plays now again
+// only when the level changed and the motor runs, or the last command left it running.
+TEST(XformPwm, ResendOnALevelChange) {
+    const MotorLevel full{true, 255};
+    const MotorLevel half{true, 128};
+    const MotorLevel off{false, 255};
+    const VibCommand playing = on(0x8000, 0x2000, 100);
+    EXPECT_TRUE(resendOnLevelChange(full, half, playing, true));          // at the new level
+    EXPECT_TRUE(resendOnLevelChange(full, off, playing, true));           // PWM Enable off: it stops
+    EXPECT_TRUE(resendOnLevelChange(off, full, playing, false));          // back on mid-effect: it starts
+    EXPECT_TRUE(resendOnLevelChange(full, half, VibCommand{}, true));     // ran out, left on: off now
+    EXPECT_FALSE(resendOnLevelChange(full, half, VibCommand{}, false));   // nothing plays: nothing sent
+    EXPECT_FALSE(resendOnLevelChange(half, half, playing, true));         // another setting changed
+    // What is sent: the command playing now through motorCommand at the new level.
+    EXPECT_TRUE(motorCommand(playing, MotorLevel{true, 64}) == on(0x2020, 0x0808, 100));
+}
