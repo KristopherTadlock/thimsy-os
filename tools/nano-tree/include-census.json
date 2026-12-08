@@ -485,6 +485,8 @@
   "NanoHls.cpp": {
    "includes": [
     "nano:NanoHls.h",
+    "nano:NanoMediaFetch.h",
+    "nano:platform/seams/Http.h",
     "shim:compat/include/android/log.h"
    ]
   },
@@ -529,6 +531,8 @@
     "nano:NanoAudio.h",
     "nano:NanoHls.h",
     "nano:NanoIcyDemux.h",
+    "nano:NanoMediaFetch.h",
+    "nano:platform/seams/Http.h",
     "shim:compat/include/android/log.h",
     "stub:compat/stubs/include/media/NdkMediaCodec.h",
     "stub:compat/stubs/include/media/NdkMediaFormat.h"
@@ -558,6 +562,11 @@
   "NanoManual.h": {
    "includes": [
     "nano:NanoArchive.h"
+   ]
+  },
+  "NanoMediaFetch.h": {
+   "includes": [
+    "nano:platform/seams/Http.h"
    ]
   },
   "NanoMenu.cpp": {
@@ -832,6 +841,7 @@
   "NanoMenuIptv.cpp": {
    "includes": [
     "nano:NanoI18n.h",
+    "nano:NanoMediaFetch.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuPS3.h",
     "shim:compat/include/android/log.h",
@@ -1234,6 +1244,7 @@
   "NanoMenuRadio.cpp": {
    "includes": [
     "nano:NanoI18n.h",
+    "nano:NanoMediaFetch.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuPS3.h",
     "shim:compat/include/android/log.h",
@@ -4973,6 +4984,43 @@
    "includes": [
     "gtest:gtest/gtest.h",
     "nano:platform/seams/OverlayLayer.h"
+   ]
+  },
+  "test/unit/media_apps/hlsfetch_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "missing:compat_test_util.h",
+    "nano:NanoHls.h",
+    "nano:NanoMediaFetch.h",
+    "nano:platform/seams/Http.h",
+    "nano:test/unit/media_apps/route_server.h"
+   ]
+  },
+  "test/unit/media_apps/media_apps_ffmpeg_test.cpp": {
+   "includes": [
+    "android:media/HwDecode.h",
+    "gtest:gtest/gtest.h",
+    "missing:compat_test_util.h",
+    "nano:NanoHls.h",
+    "nano:test/unit/media_apps/route_server.h",
+    "shim:compat/include/cutils/properties.h",
+    "stub:compat/stubs/include/media/NdkMediaCodec.h",
+    "stub:compat/stubs/include/media/NdkMediaDataSource.h",
+    "stub:compat/stubs/include/media/NdkMediaExtractor.h",
+    "stub:compat/stubs/include/media/NdkMediaFormat.h",
+    "unknown:libavcodec/avcodec.h",
+    "unknown:libavformat/avformat.h",
+    "unknown:libavutil/channel_layout.h",
+    "unknown:libavutil/dict.h",
+    "unknown:libavutil/frame.h",
+    "unknown:libavutil/samplefmt.h"
+   ]
+  },
+  "test/unit/media_apps/mediafetch_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "missing:compat_test_util.h",
+    "nano:NanoMediaFetch.h"
    ]
   },
   "test/unit/nano_test_fs.h": {

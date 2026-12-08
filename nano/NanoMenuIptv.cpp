@@ -17,7 +17,7 @@
 // GammaOS Nano - IPTV live channel browser (a nano addition).
 //
 // Channels are parsed from the community-maintained Free-TV/IPTV playlist
-// (https://github.com/Free-TV/IPTV). The raw m3u8 is downloaded once via device curl,
+// (https://github.com/Free-TV/IPTV). The raw m3u8 is downloaded once through the Http seam,
 // cached under /data, and refreshed every 24h; a failed refresh keeps the existing cache
 // so the list stays usable offline. The browser is a two-level tree: Group (the m3u
 // group-title - a country or content group) -> alphabetical sub-bucket (only for large
@@ -29,6 +29,7 @@
 #include "NanoMenu.h"
 #include "NanoMenuPS3.h"
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
+#include "NanoMediaFetch.h" // the list fetch through the Http seam (CU-MEDIA-APPS)
 
 #include <algorithm>
 #include <cctype>
@@ -84,7 +85,6 @@ static void iptvWriteMarker(const std::string& url) {
     (void)chmod(kIptvUrlMarker, 0644);
 }
 static const long  kIptvMaxAgeSec = 24 * 60 * 60;   // refresh cadence
-static const int   kIptvFetchTimeoutSec = 30;
 static const size_t kIptvMaxChannels = 60000;       // sanity bound
 static const int   kIptvFlatMax = 150;              // groups up to this size list channels directly
 static const int   kIptvChunk = 110;               // larger groups split into alpha buckets of ~this size
@@ -100,29 +100,11 @@ static bool iptvCacheExists() {
     return stat(kIptvCache, &st) == 0 && st.st_size > 0;
 }
 
-// curl the playlist into `dst`. True only if a non-empty, m3u-looking file was produced.
+// The playlist into `dst`, through the Http seam (Android: the same "curl -s -L --max-time 30 -A
+// gammaos-nano-iptv -o DST URL"; Linux: libcurl). True only if a file of more than 64 bytes that
+// looks like an #EXTM3U/#EXTINF playlist arrived (NanoMediaFetch.h).
 bool NanoMenu::iptvDownloadIndex(const std::string& dst) {
-    std::string url = iptvResolveUrl();
-    if (url.find('\'') != std::string::npos) return false;   // never let a quote break the shell command
-    std::string cmd = "/system/bin/curl -s -L --max-time " + std::to_string(kIptvFetchTimeoutSec)
-        + " -A 'gammaos-nano-iptv' -o '" + dst + "' '" + url + "' 2>/dev/null";
-    FILE* f = popen(cmd.c_str(), "r");
-    if (!f) return false;
-    char drain[256];
-    while (fread(drain, 1, sizeof(drain), f) > 0) { /* drain */ }
-    pclose(f);
-
-    int fd = open(dst.c_str(), O_RDONLY);
-    if (fd < 0) return false;
-    struct stat st;
-    bool ok = (fstat(fd, &st) == 0 && st.st_size > 64);
-    if (ok) {
-        char head[512] = {0};
-        ssize_t n = read(fd, head, sizeof(head) - 1);
-        ok = (n > 0 && (strstr(head, "#EXTM3U") || strstr(head, "#EXTINF")));
-    }
-    close(fd);
-    return ok;
+    return mediafetch::fetchList(iptvResolveUrl(), dst, mediafetch::kIptvUserAgent, 64, false);
 }
 
 static std::string iptvAttr(const std::string& line, const char* attr) {

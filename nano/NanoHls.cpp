@@ -16,16 +16,16 @@
 
 #include "NanoHls.h"
 
-#include <algorithm>
-#include <cctype>
 #include <fcntl.h>
 #include <linux/falloc.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
-#include <sys/wait.h>
 #include <unistd.h>
 #include <vector>
+
+#include "NanoMediaFetch.h"   // the requests and the HLS text rules (CU-MEDIA-APPS)
+#include "platform/seams/Http.h"
 
 #include <android/log.h>
 #define HLOGI(...) __android_log_print(ANDROID_LOG_INFO, "GammaOSNano", __VA_ARGS__)
@@ -36,7 +36,6 @@ namespace android {
 static std::atomic<int> sHlsCounter{0};
 static const int64_t kHlsCapBytes = 48LL * 1024 * 1024 * 1024;   // ~unlimited; /data bounded by hole-punch (~hours of live)
 static const int64_t kRadioCapBytes = 64LL * 1024 * 1024 * 1024;  // ~effectively unlimited (disk bounded by hole-punch)
-static const int kSegTimeoutSec = 20;
 static const int kDirectMaxTimeSec = 6 * 60 * 60;          // one continuous radio connection (6 h)
 static const int kFirstByteDeadlineMs = 25000;             // open fails if no bytes in 25 s
 // Hole-punch geometry for continuous radio: never punch the first KEEP_HEAD bytes (header sniff
@@ -49,110 +48,10 @@ static const int64_t kPunchMargin   = 4LL * 1024 * 1024;
 static const int64_t kPunchMarginIptv = 64LL * 1024 * 1024;
 static const int64_t kPunchStep     = 8LL * 1024 * 1024;
 
-// ---- URL helpers ----------------------------------------------------------
-static std::string urlSchemeHost(const std::string& url) {
-    size_t s = url.find("://");
-    if (s == std::string::npos) return std::string();
-    size_t h = url.find('/', s + 3);
-    return (h == std::string::npos) ? url : url.substr(0, h);
-}
-static std::string urlDir(const std::string& url) {
-    size_t q = url.find('?');
-    std::string base = (q == std::string::npos) ? url : url.substr(0, q);
-    size_t sl = base.rfind('/');
-    return (sl == std::string::npos) ? base : base.substr(0, sl + 1);
-}
-// Resolve a possibly-relative reference against the playlist URL.
-static std::string urlResolve(const std::string& playlistUrl, const std::string& ref) {
-    if (ref.compare(0, 7, "http://") == 0 || ref.compare(0, 8, "https://") == 0) return ref;
-    if (ref.compare(0, 2, "//") == 0) {
-        size_t s = playlistUrl.find("://");
-        std::string scheme = (s == std::string::npos) ? "https" : playlistUrl.substr(0, s);
-        return scheme + ":" + ref;
-    }
-    if (!ref.empty() && ref[0] == '/') return urlSchemeHost(playlistUrl) + ref;
-    return urlDir(playlistUrl) + ref;
-}
-static bool looksLikePlaylist(const std::string& s) {
-    return s.find("#EXTM3U") != std::string::npos;
-}
-static bool urlSafe(const std::string& u) {
-    // Reject URLs containing a single quote (would break the shell-quoted curl command), and
-    // anything but http(s): curl runs as root, so file:// would read any file, and a playlist
-    // entry such as "-K/sdcard/x" would reach curl as an option.
-    if (u.empty() || u.find('\'') != std::string::npos || u.size() >= 4000) return false;
-    return u.compare(0, 7, "http://") == 0 || u.compare(0, 8, "https://") == 0;
-}
-// Lowercased file extension of the URL's last path segment (no query/fragment); "" if none.
-static std::string urlPathExt(const std::string& url) {
-    size_t s = url.find("://");
-    std::string p = (s == std::string::npos) ? url : url.substr(s + 3);
-    size_t cut = p.find_first_of("?#");
-    if (cut != std::string::npos) p = p.substr(0, cut);
-    size_t sl = p.rfind('/');
-    std::string seg = (sl == std::string::npos) ? p : p.substr(sl + 1);
-    size_t dot = seg.rfind('.');
-    if (dot == std::string::npos) return std::string();
-    std::string e = seg.substr(dot + 1);
-    for (char& c : e) c = (char)tolower((unsigned char)c);
-    return e;
-}
-// Pull the first playable stream URL out of a .pls / .m3u / .asx station-pointer body. Returns
-// an absolute URL (resolved against baseUrl) or "" if none is found.
-static std::string resolveStationPointer(const std::string& body, const std::string& baseUrl) {
-    size_t pos = 0;
-    while (pos < body.size()) {
-        size_t eol = body.find('\n', pos);
-        if (eol == std::string::npos) eol = body.size();
-        std::string line = body.substr(pos, eol - pos);
-        pos = eol + 1;
-        while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t')) line.pop_back();
-        size_t b = line.find_first_not_of(" \t");
-        if (b == std::string::npos) continue;
-        line = line.substr(b);
-        if (line.empty()) continue;
-        // PLS: FileN=URL
-        if (line.size() > 4 && (line.compare(0, 4, "File") == 0 || line.compare(0, 4, "file") == 0)) {
-            size_t eq = line.find('=');
-            if (eq != std::string::npos) {
-                std::string v = line.substr(eq + 1);
-                if (v.compare(0, 4, "http") == 0) return urlResolve(baseUrl, v);
-            }
-            continue;
-        }
-        // ASX: <ref href="URL"/>
-        size_t href = line.find("href=");
-        if (href == std::string::npos) href = line.find("HREF=");
-        if (href != std::string::npos) {
-            size_t q1 = line.find_first_of("\"'", href);
-            if (q1 != std::string::npos) {
-                size_t q2 = line.find_first_of("\"'", q1 + 1);
-                if (q2 != std::string::npos) {
-                    std::string v = line.substr(q1 + 1, q2 - q1 - 1);
-                    if (v.compare(0, 4, "http") == 0) return urlResolve(baseUrl, v);
-                }
-            }
-            continue;
-        }
-        // Plain M3U: a bare http(s) line (skip #EXTINF/comments).
-        if (line[0] == '#') continue;
-        if (line.compare(0, 4, "http") == 0) return urlResolve(baseUrl, line);
-    }
-    return std::string();
-}
-
-// curl a URL's body into a string (text: playlists). Empty on failure.
-static std::string curlText(const std::string& url) {
-    if (!urlSafe(url)) return std::string();
-    std::string cmd = "/system/bin/curl -s -L --max-time 15 -A 'gammaos-nano-iptv' '" + url + "' 2>/dev/null";
-    FILE* f = popen(cmd.c_str(), "r");
-    if (!f) return std::string();
-    std::string out;
-    char buf[4096];
-    size_t n;
-    while ((n = fread(buf, 1, sizeof(buf), f)) > 0) out.append(buf, n);
-    pclose(f);
-    return out;
+// Where the stream's bytes are kept while they play (setTempDir; /data/system by default, as before).
+static std::string& tempDir() {
+    static std::string dir = "/data/system";
+    return dir;
 }
 
 // ---- data-source trampolines ----------------------------------------------
@@ -163,6 +62,8 @@ static ssize_t hlsGetSize(void* u) { return static_cast<NanoHls*>(u)->getSize();
 static void    hlsClose(void* /*u*/) {}   // fds/source freed in ~NanoHls after the extractor is gone
 
 // ---------------------------------------------------------------------------
+void NanoHls::setTempDir(const std::string& dir) { tempDir() = dir; }
+
 NanoHls::NanoHls(const std::string& url, bool directHint)
     : mUrl(url), mDirectHint(directHint),
       mCapBytes(directHint ? kRadioCapBytes : kHlsCapBytes) {}
@@ -178,7 +79,7 @@ NanoHls::~NanoHls() {
 
 bool NanoHls::start() {
     int id = sHlsCounter.fetch_add(1);
-    mTmpPath = "/data/system/nano_hls_" + std::to_string((long)getpid()) + "_" + std::to_string(id) + ".ts";
+    mTmpPath = tempDir() + "/nano_hls_" + std::to_string((long)getpid()) + "_" + std::to_string(id) + ".ts";
     mWriteFd = open(mTmpPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (mWriteFd < 0) { HLOGW("NanoHls: cannot create %s", mTmpPath.c_str()); return false; }
     mReadFd = open(mTmpPath.c_str(), O_RDONLY);
@@ -241,54 +142,55 @@ void NanoHls::maybePunch() {
         mPunchedTo = target;
 }
 
-int NanoHls::appendBytesFromCurl(const std::string& url, int maxTimeSec, bool icyAudio) {
-    if (!urlSafe(url)) return -1;
-    // For a direct icecast/shoutcast radio stream: allow non-HTTP "ICY 200 OK" status lines
-    // (--http0.9) and ask for no interleaved ICY metadata (clean audio bytes).
-    std::string icy = icyAudio ? " --http0.9 -H 'Icy-MetaData: 0'" : "";
-    std::string cmd = "/system/bin/curl -s -L --max-time " + std::to_string(maxTimeSec)
-        + icy + " -A 'gammaos-nano-iptv' '" + url + "' 2>/dev/null";
-    FILE* f = popen(cmd.c_str(), "r");
-    if (!f) return -1;
-    char buf[65536];
-    size_t n;
-    while (!mStop.load() && (n = fread(buf, 1, sizeof(buf), f)) > 0) {
+// A playlist or station pointer as text, stopped by a teardown (mStop).
+std::string NanoHls::fetchText(const std::string& url) {
+    return mediafetch::fetchText(url, [this]() { return mStop.load(); });
+}
+
+int NanoHls::appendBytes(const std::string& url, int maxTimeSec, bool icyAudio) {
+    if (!nanoseam::http::urlAllowed(url)) return -1;
+    nanoseam::http::Request req = mediafetch::request(url, mediafetch::kIptvUserAgent, maxTimeSec);
+    // A direct Icecast or Shoutcast radio stream: an "ICY 200 OK" status line is read as body
+    // (--http0.9), and no ICY metadata is interleaved with the audio (Icy-MetaData: 0).
+    if (icyAudio) mediafetch::askPlainIcy(&req);
+    const nanoseam::http::ChunkFn onChunk = [this](const char* data, size_t n) {
         size_t off = 0;
         while (off < n) {
-            ssize_t w = write(mWriteFd, buf + off, n - off);
+            const ssize_t w = write(mWriteFd, data + off, n - off);
             if (w <= 0) break;
             off += (size_t)w;
         }
         mProduced.fetch_add((int64_t)off);
         maybePunch();
-        if (mProduced.load() > mCapBytes) break;   // closing the pipe (pclose) sends curl SIGPIPE
-    }
-    int st = pclose(f);                            // closes the read end -> curl exits on EPIPE
-    return (st == -1 || !WIFEXITED(st)) ? -1 : WEXITSTATUS(st);
+        return mProduced.load() <= mCapBytes;   // past the cap: stop the transfer
+    };
+    const nanoseam::http::Response r =
+        nanoseam::http::stream(req, onChunk, -1, [this]() { return mStop.load(); });
+    return mediafetch::exitCodeOf(r);
 }
 
 bool NanoHls::fetchSegment(const std::string& url) {
     int64_t before = mProduced.load();
-    appendBytesFromCurl(url, kSegTimeoutSec, false);
+    appendBytes(url, mediafetch::kSegmentTimeoutSec, false);
     return mProduced.load() > before;
 }
 
 void NanoHls::streamDirect(const std::string& url) {
     // A non-playlist URL: stream the raw media straight through (progressive .ts/.mp4), one pass.
-    appendBytesFromCurl(url, kSegTimeoutSec, false);
+    appendBytes(url, mediafetch::kSegmentTimeoutSec, false);
     setDone();
 }
 
 void NanoHls::streamContinuous(const std::string& url) {
     // Continuous progressive source (icecast/shoutcast radio). One long connection; reconnect on
-    // an unexpected drop so a brief blip does not end playback. A clean EOF (curl rc 0 = finite
-    // resource / server close) or our 6 h cap (rc 28) ends it; repeated quick failures give up.
+    // an unexpected drop so a brief blip does not end playback. A clean end (exit 0 = finite
+    // resource / server close) or our 6 h cap (exit 28) ends it; repeated quick failures give up.
     int fails = 0;
     while (!mStop.load() && mProduced.load() <= mCapBytes) {
         int64_t before = mProduced.load();
-        int rc = appendBytesFromCurl(url, kDirectMaxTimeSec, true);
+        int rc = appendBytes(url, kDirectMaxTimeSec, true);
         if (mStop.load()) break;
-        if (rc == 0 || rc == 28) break;                 // clean end / long-cap reached -> done
+        if (rc == mediafetch::kExitOk || rc == mediafetch::kExitTimeout) break;   // clean end / long cap
         int64_t got = mProduced.load() - before;
         if (got >= 64 * 1024) fails = 0;                // delivered audio then dropped -> reconnect
         else if (++fails >= 6) break;                   // repeated quick failures -> give up
@@ -302,57 +204,33 @@ void NanoHls::fetchThread() {
     // continuously without the wasteful text probe, and let .m3u8 fall through to HLS below.
     if (mDirectHint) {
         std::string target = mUrl;
-        std::string ext = urlPathExt(target);
+        std::string ext = mediafetch::urlPathExt(target);
         if (ext == "pls" || ext == "asx" || ext == "m3u") {
-            std::string body = curlText(target);
-            std::string r = body.empty() ? std::string() : resolveStationPointer(body, target);
-            if (!r.empty()) { target = r; ext = urlPathExt(target); }
-            else if (looksLikePlaylist(body)) { /* an EXTM3U HLS .m3u: fall through to HLS */ ext = "m3u8"; }
+            std::string body = fetchText(target);
+            std::string r = body.empty() ? std::string() : mediafetch::resolveStationPointer(body, target);
+            if (!r.empty()) { target = r; ext = mediafetch::urlPathExt(target); }
+            else if (mediafetch::looksLikePlaylist(body)) { /* an EXTM3U HLS .m3u: fall through to HLS */ ext = "m3u8"; }
         }
         if (ext != "m3u8") { streamContinuous(target); return; }
         mUrl = target;   // HLS station: continue into the HLS handler below using the resolved URL
     }
 
     std::string playlistUrl = mUrl;
-    std::string text = curlText(playlistUrl);
+    std::string text = fetchText(playlistUrl);
     if (text.empty()) { HLOGW("NanoHls: empty fetch for %s", mUrl.c_str()); setDone(); return; }
 
-    if (!looksLikePlaylist(text)) {
+    if (!mediafetch::looksLikePlaylist(text)) {
         if (mDirectHint) streamContinuous(mUrl); else streamDirect(mUrl);   // direct media stream
         return;
     }
 
     // Master playlist: pick the lowest-bandwidth variant (most reliable on this device).
-    if (text.find("#EXT-X-STREAM-INF") != std::string::npos) {
-        std::string bestUrl; long bestBw = -1;
-        size_t pos = 0;
-        while (pos < text.size()) {
-            size_t eol = text.find('\n', pos);
-            if (eol == std::string::npos) eol = text.size();
-            std::string line = text.substr(pos, eol - pos);
-            pos = eol + 1;
-            if (line.compare(0, 18, "#EXT-X-STREAM-INF:") != 0) continue;
-            long bw = 0;
-            size_t b = line.find("BANDWIDTH=");
-            if (b != std::string::npos) bw = atol(line.c_str() + b + 10);
-            // next non-blank, non-# line is the variant URL
-            std::string vurl;
-            while (pos < text.size()) {
-                size_t e2 = text.find('\n', pos);
-                if (e2 == std::string::npos) e2 = text.size();
-                std::string l2 = text.substr(pos, e2 - pos);
-                pos = e2 + 1;
-                while (!l2.empty() && (l2.back() == '\r' || l2.back() == ' ')) l2.pop_back();
-                if (l2.empty() || l2[0] == '#') continue;
-                vurl = l2; break;
-            }
-            if (vurl.empty()) continue;
-            if (bestBw < 0 || (bw > 0 && bw < bestBw)) { bestBw = bw > 0 ? bw : 1; bestUrl = vurl; }
-        }
+    if (mediafetch::isMasterPlaylist(text)) {
+        const std::string bestUrl = mediafetch::pickLowestVariant(text);
         if (bestUrl.empty()) { HLOGW("NanoHls: no variant in master"); setDone(); return; }
-        playlistUrl = urlResolve(mUrl, bestUrl);
-        text = curlText(playlistUrl);
-        if (text.empty() || !looksLikePlaylist(text)) { setDone(); return; }
+        playlistUrl = mediafetch::urlResolve(mUrl, bestUrl);
+        text = fetchText(playlistUrl);
+        if (text.empty() || !mediafetch::looksLikePlaylist(text)) { setDone(); return; }
     }
 
     // Media playlist loop (VOD: fetch all then done; live: re-poll for new segments).
@@ -362,67 +240,43 @@ void NanoHls::fetchThread() {
         if (mStop.load()) break;
         if (mProduced.load() > mCapBytes) { HLOGI("NanoHls: byte cap reached"); break; }
 
-        bool encrypted = false, endList = false;
-        int64_t mediaSeq = 0;
-        std::vector<std::string> segs;
-        {
-            size_t pos = 0; int idx = 0;
-            while (pos < text.size()) {
-                size_t eol = text.find('\n', pos);
-                if (eol == std::string::npos) eol = text.size();
-                std::string line = text.substr(pos, eol - pos);
-                pos = eol + 1;
-                while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t')) line.pop_back();
-                if (line.empty()) continue;
-                if (line[0] == '#') {
-                    if (line.compare(0, 22, "#EXT-X-MEDIA-SEQUENCE:") == 0)
-                        mediaSeq = atoll(line.c_str() + 22);
-                    else if (line.compare(0, 11, "#EXT-X-KEY:") == 0 && line.find("METHOD=NONE") == std::string::npos
-                             && line.find("METHOD=") != std::string::npos)
-                        encrypted = true;
-                    else if (line.compare(0, 14, "#EXT-X-ENDLIST") == 0)
-                        endList = true;
-                    continue;
-                }
-                segs.push_back(line);   // a segment URI (paired by position with its #EXTINF)
-                idx++;
-            }
-        }
+        const mediafetch::MediaPlaylist pl = mediafetch::parseMediaPlaylist(text);
 
-        if (encrypted && lastSeq < 0) { HLOGW("NanoHls: AES-encrypted stream unsupported"); break; }
+        if (pl.encrypted && lastSeq < 0) { HLOGW("NanoHls: AES-encrypted stream unsupported"); break; }
 
         // Live media-sequence reset (server failover / encoder restart re-numbers from a
         // lower base): if the WHOLE new window sits below our watermark, none of its
         // segments would ever be fetched and the stream silently stalls. Adopt the new
         // frontier so playback continues. (A window that merely slid forward past us keeps
         // maxSeq >= lastSeq and is handled normally as a gap.)
-        if (lastSeq >= 0 && !segs.empty() && (mediaSeq + (int64_t)segs.size() - 1) < lastSeq) {
+        const int64_t resynced = mediafetch::resyncLastSeq(lastSeq, pl);
+        if (resynced != lastSeq) {
             HLOGW("NanoHls: media-sequence reset (%lld < %lld), re-syncing",
-                  (long long)(mediaSeq + (int64_t)segs.size() - 1), (long long)lastSeq);
-            lastSeq = mediaSeq - 1;
+                  (long long)(pl.mediaSeq + (int64_t)pl.segments.size() - 1), (long long)lastSeq);
+            lastSeq = resynced;
         }
 
         bool fetchedAny = false;
-        for (size_t i = 0; i < segs.size(); i++) {
+        for (size_t i = 0; i < pl.segments.size(); i++) {
             if (mStop.load()) break;
-            int64_t seq = mediaSeq + (int64_t)i;
+            int64_t seq = pl.mediaSeq + (int64_t)i;
             if (seq <= lastSeq) continue;
-            std::string segUrl = urlResolve(playlistUrl, segs[i]);
+            std::string segUrl = mediafetch::urlResolve(playlistUrl, pl.segments[i]);
             fetchSegment(segUrl);
             lastSeq = seq;
             fetchedAny = true;
             if (mProduced.load() > mCapBytes) break;
         }
 
-        if (endList) break;            // VOD complete
+        if (pl.endList) break;         // VOD complete
         if (mStop.load()) break;
         // Live: re-poll the media playlist for new segments.
         if (!fetchedAny) { if (++emptyPolls > 40) break; }   // ~2 min with nothing new -> give up
         else emptyPolls = 0;
         // pace at ~2s (or one target-duration); short enough for live, light on the server
         for (int s = 0; s < 4 && !mStop.load(); s++) usleep(500000);
-        std::string nt = curlText(playlistUrl);
-        if (!nt.empty() && looksLikePlaylist(nt)) text = nt;
+        std::string nt = fetchText(playlistUrl);
+        if (!nt.empty() && mediafetch::looksLikePlaylist(nt)) text = nt;
     }
     setDone();
     // Unlink the temp file now that no more bytes will be written. The reader fd stays

@@ -17,6 +17,8 @@
 #include "NanoIcyDemux.h"
 #include "NanoHls.h"
 #include "NanoAudio.h"
+#include "NanoMediaFetch.h"   // the probe's request and sniff (CU-MEDIA-APPS)
+#include "platform/seams/Http.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -37,31 +39,18 @@ static inline uint32_t le32(const uint8_t* p) {
 
 // ---- probe -----------------------------------------------------------------
 NanoIcyDemux::Codec NanoIcyDemux::probe(const std::string& url) {
-    // No quote (shell-quoted below) and http(s) only, so the URL can never read as a curl option.
-    if (url.empty() || url.find('\'') != std::string::npos || url.size() >= 4000) return kUnknown;
-    if (url.compare(0, 7, "http://") != 0 && url.compare(0, 8, "https://") != 0) return kUnknown;
-    // Grab the first few KB (Range-limited; --max-time bounds servers that ignore Range).
-    std::string cmd = "/system/bin/curl -s -L --max-time 8 --http0.9 -H 'Icy-MetaData: 0' "
-                      "-r 0-8191 -A 'gammaos-nano-radio' '" + url + "' 2>/dev/null";
-    FILE* f = popen(cmd.c_str(), "r");
-    if (!f) return kUnknown;
-    uint8_t buf[8192];
-    size_t n = fread(buf, 1, sizeof(buf), f);
-    pclose(f);
-    // Scan the buffer for an Ogg page (icecast streams from the live point, so the capture
-    // pattern is rarely at offset 0).
-    for (size_t i = 0; i + 4 <= n; i++)
-        if (buf[i] == 'O' && buf[i+1] == 'g' && buf[i+2] == 'g' && buf[i+3] == 'S') return kOgg;
-    // Scan for an ADTS frame sync (0xFF, layer bits 00 - distinguishes from MP3 whose layer != 00)
-    // CONFIRMED by a second sync at +frame_length, so we never false-positive on stray bytes.
-    for (size_t i = 0; i + 7 <= n; i++) {
-        if (buf[i] != 0xFF || (buf[i+1] & 0xF6) != 0xF0) continue;
-        int fl = ((buf[i+3] & 0x3) << 11) | ((int)buf[i+4] << 3) | (buf[i+5] >> 5);
-        if (fl >= 7 && i + (size_t)fl + 1 < n &&
-            buf[i+fl] == 0xFF && (buf[i+fl+1] & 0xF6) == 0xF0)
-            return kAac;
+    // http(s) only and no quote or control character (the seam's rule), so the URL never reads
+    // as a curl option on Android.
+    if (!nanoseam::http::urlAllowed(url)) return kUnknown;
+    // Grab the first few KB (Range-limited; the cap and the 8 s timeout bound servers that ignore
+    // Range). Through the Http seam: Android's curl with the same words, Linux's libcurl.
+    std::string head;
+    nanoseam::http::get(mediafetch::probeRequest(url), &head, mediafetch::kProbeBytes);
+    switch (mediafetch::sniffIcy(reinterpret_cast<const uint8_t*>(head.data()), head.size())) {
+        case mediafetch::IcySniff::kOgg: return kOgg;
+        case mediafetch::IcySniff::kAac: return kAac;
+        default: return kUnknown;   // MP3 / HLS / unknown -> stays on the AMediaExtractor path
     }
-    return kUnknown;   // MP3 / HLS / unknown -> stays on the AMediaExtractor path
 }
 
 // ---------------------------------------------------------------------------
