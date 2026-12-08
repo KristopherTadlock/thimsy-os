@@ -1198,7 +1198,7 @@ The last column lists **proposed** exceptions only. None is added to `FEATURE-GA
 6. **Q6. Default wrap.**
    - *Recommended: border where the GPU has it,* as the slang spec and RetroArch's Vulkan driver do, which is what Android RetroArch users see today, *edge elsewhere,* with the difference listed per GPU.
 7. **Q7. Shader packs. Answered by OA-75 (changed from the recommendation).**
-   - The owner: "don't ship two copies of retroarch shaders, as retroarch already ships with shaders." Thimsy ships no `slang-shaders` or `glsl-shaders` pack of its own. The browser's RetroArch root (3.x's roots, P:47327-47340) and shaderc read the presets RetroArch installs on each build, from RetroArch's own shader folder. Only Thimsy's built-in presets (11.1) live in Thimsy's own folder.
+   - The owner: "don't ship two copies of retroarch shaders, as retroarch already ships with shaders." Thimsy ships no `slang-shaders` or `glsl-shaders` pack of its own. The browser's RetroArch root (3.x's roots, P:47327-47340) and shaderc read the presets RetroArch installs on each build, from RetroArch's own shader folder (on Linux `/usr/share/retroarch/shaders`, installed by the `retroarch` package, DECISIONS.md CU-RA-PATCH-5). Only Thimsy's built-in presets (11.1) live in Thimsy's own folder.
    - The corpus test (12.2) pins the shaders of the RetroArch version the image ships, not a separate `slang-shaders` commit.
    - *To check per build (unverified):* where RetroArch's shaders are on disk (Linux package path; on Android whether the APK unpacks them on first start or only after the Online Updater), and what the browser shows when RetroArch or its shaders are missing (an empty RetroArch root with a hint, not an error).
 8. **Q8. Saving parameters. Answered by OA-74.**

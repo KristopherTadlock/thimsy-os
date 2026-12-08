@@ -1,0 +1,39 @@
+SPDX-License-Identifier: GPL-3.0-or-later
+Thimsy-Provenance: written for Thimsy (step CU-RA-PATCH, 2026-12-08) against RetroArch v1.22.2; docs/linux/DECISIONS.md CU-RA-PATCH-5
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH] unix: default shader folder under ASSETS_DIR when it exists
+
+Thimsy's image installs RetroArch's shaders once, read-only, in
+$(ASSETS_DIR)/shaders (/usr/share/retroarch/shaders, with shaders_glsl
+and shaders_slang under it), the folder Nano's global shader browser and
+its preset compiler read too (docs/linux/DECISIONS.md OA-75 Q7). The
+assets and filters already default to ASSETS_DIR when it holds them; the
+shaders default to ~/.config/retroarch/shaders.
+
+Default the shader folder to $(ASSETS_DIR)/shaders when that folder
+exists, after LIBRETRO_VIDEO_SHADER_DIRECTORY and before the user's
+config folder. A video_shader_dir in retroarch.cfg still wins.
+
+Upstream: not sent (Thimsy-specific)
+Signed-off-by: Thimsy <thimsy@users.noreply.github.com>
+---
+ frontend/drivers/platform_unix.c | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/frontend/drivers/platform_unix.c b/frontend/drivers/platform_unix.c
+--- a/frontend/drivers/platform_unix.c
++++ b/frontend/drivers/platform_unix.c
+@@ -2020,4 +2020,11 @@
+ 	       sizeof(g_defaults.dirs[DEFAULT_DIR_SHADER]));
+    else
++#ifdef ASSETS_DIR
++   /* Thimsy: the image's one shader set (OA-75 Q7). */
++   if (path_is_directory(ASSETS_DIR "/shaders"))
++      fill_pathname_join(g_defaults.dirs[DEFAULT_DIR_SHADER], ASSETS_DIR,
++            "shaders", sizeof(g_defaults.dirs[DEFAULT_DIR_SHADER]));
++   else
++#endif
+        fill_pathname_join(g_defaults.dirs[DEFAULT_DIR_SHADER], base_path,
+              "shaders", sizeof(g_defaults.dirs[DEFAULT_DIR_SHADER]));
+-- 
+2.43.0

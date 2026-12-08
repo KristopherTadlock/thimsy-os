@@ -295,14 +295,15 @@ hashfile() {
     grep -v '^#' "$HERE/package/$1/extra-downloads.hash" >>"$SRC/hash/$1/$1.hash" || true
   fi
 }
-# archive PKG NAME DIR: git archive of DIR at HEAD as NAME-<sha>.tar.gz.
+# archive PKG NAME DIR: git archive of DIR at HEAD as NAME-<sha>.tar.gz. PKG "-"
+# for a tarball a recipe unpacks itself, not a download: no hash file.
 archive() {
   step archive "git archive HEAD:$3 -> dl/thimsy-src/$2-$SHA.tar.gz (package $1)"
   [ "$dry" = 0 ] || return 0
   git -C "$REPO" cat-file -e "HEAD:$3" 2>/dev/null || die 1 "$3/ is not in HEAD"
   git -C "$REPO" archive --format=tar.gz --prefix="$2-$SHA/" \
     -o "$SRC/$2-$SHA.tar.gz" "HEAD:$3"
-  hashfile "$1" "$2-$SHA.tar.gz"
+  [ "$1" = - ] || hashfile "$1" "$2-$SHA.tar.gz"
 }
 if [ -n "$DEVICES" ]; then
   step card "$TARGET's post-image again, for $DEVICES (no sources or Buildroot download: the tree is built)"
@@ -311,6 +312,9 @@ archive libthimsy libthimsy libthimsy
 archive thimsy-nano nano nano
 # The shipped emulator definitions (CU-EMU-DEFS), package thimsy-emulators.
 archive thimsy-emulators emulators mods/emulators
+# Thimsy's 4:3 and 8:7 Cropped presets, which the retroarch package unpacks
+# beside RetroArch's own shaders (CU-RA-PATCH-7).
+archive - retroarch-presets mods/retroarch-shaders
 # The assets: nano_tree.py's export (tracked files plus the fetched upstream
 # assets, decision I2), filtered through package/thimsy-data/assets.list before
 # it is packed reproducibly. Everything committed ships (OA-64 A45: no licence

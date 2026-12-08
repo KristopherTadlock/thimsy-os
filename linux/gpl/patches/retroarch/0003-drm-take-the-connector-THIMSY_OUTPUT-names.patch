@@ -1,0 +1,106 @@
+SPDX-License-Identifier: GPL-3.0-or-later
+Thimsy-Provenance: written for Thimsy (step CU-RA-PATCH, 2026-12-08) against RetroArch v1.22.2; docs/linux/DECISIONS.md CU-RA-PATCH-3
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH] drm: take the connector THIMSY_OUTPUT names
+
+Thimsy's session puts the output a game draws on in THIMSY_OUTPUT, as the
+kernel names it ("HDMI-A-1" while the handheld is docked on a TV;
+FEATURE-GAPS D-2c). drm_get_connector() picks the video_monitor_index'th
+connected connector instead, which on a docked handheld can be the
+panel.
+
+When THIMSY_OUTPUT is set and names a connected connector with modes,
+take it. Otherwise fall back to the monitor index, as before, with a
+warning in the log. Unset, nothing changes.
+
+Upstream: not sent (Thimsy-specific)
+Signed-off-by: Thimsy <thimsy@users.noreply.github.com>
+---
+ gfx/common/drm_common.c | 66 ++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 66 insertions(+)
+
+diff --git a/gfx/common/drm_common.c b/gfx/common/drm_common.c
+--- a/gfx/common/drm_common.c
++++ b/gfx/common/drm_common.c
+@@ -20,6 +20,41 @@
+ #include "../../verbosity.h"
+ 
+ #include "drm_common.h"
++
++/* Thimsy: THIMSY_OUTPUT names the connector a game draws on ("HDMI-A-1" while
++ * docked), in the kernel's own spelling: the connector type's name, a dash and
++ * the type's index, as in /sys/class/drm/card0-HDMI-A-1. The names are the
++ * kernel's drm_connector_enum_list, by DRM_MODE_CONNECTOR_* value. */
++#include <stdlib.h>
++#include <string.h>
++
++static const char *const thimsy_connector_types[] = {
++   "Unknown", "VGA", "DVI-I", "DVI-D", "DVI-A", "Composite", "SVIDEO", "LVDS",
++   "Component", "DIN", "DP", "HDMI-A", "HDMI-B", "TV", "eDP", "Virtual", "DSI",
++   "DPI", "Writeback", "SPI", "USB",
++};
++
++static bool thimsy_connector_is(const drmModeConnector *conn, const char *name)
++{
++   const char *type;
++   const char *num;
++   char *end        = NULL;
++   unsigned long id;
++   size_t len;
++
++   if (conn->connector_type >= sizeof(thimsy_connector_types)
++         / sizeof(thimsy_connector_types[0]))
++      return false;
++   type = thimsy_connector_types[conn->connector_type];
++   len  = strlen(type);
++   if (strncmp(name, type, len) != 0 || name[len] != '-')
++      return false;
++   num  = name + len + 1;
++   if (*num < '0' || *num > '9')
++      return false;
++   id   = strtoul(num, &end, 10);
++   return *end == '\0' && id == conn->connector_type_id;
++}
+ 
+ /* TODO/FIXME - globals */
+ drmEventContext g_drm_evctx;
+@@ -110,6 +145,37 @@
+       }
+    }
+ 
++   /* Thimsy: the connector the session named in THIMSY_OUTPUT wins over the
++    * monitor index. If it is not connected, or has no modes, the index
++    * picks as before. */
++   {
++      const char *want = getenv("THIMSY_OUTPUT");
++
++      if (want && *want)
++      {
++         for (i = 0; (int)i < g_drm_resources->count_connectors; i++)
++         {
++            g_drm_connector = drmModeGetConnector(fd,
++                  g_drm_resources->connectors[i]);
++
++            if (!g_drm_connector)
++               continue;
++            if (     g_drm_connector->connection == DRM_MODE_CONNECTED
++                  && g_drm_connector->count_modes > 0
++                  && thimsy_connector_is(g_drm_connector, want))
++            {
++               RARCH_LOG("[DRM] Connector %d is THIMSY_OUTPUT %s.\n", i, want);
++               return true;
++            }
++
++            drmModeFreeConnector(g_drm_connector);
++            g_drm_connector = NULL;
++         }
++         RARCH_WARN("[DRM] THIMSY_OUTPUT %s is not connected, using monitor index %u.\n",
++               want, monitor);
++      }
++   }
++
+    monitor_index_count = 0;
+ 
+    for (i = 0; (int)i < g_drm_resources->count_connectors; i++)
+-- 
+2.43.0

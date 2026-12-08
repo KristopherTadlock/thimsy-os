@@ -1,0 +1,37 @@
+SPDX-License-Identifier: GPL-3.0-or-later
+Thimsy-Provenance: written for Thimsy (step CU-RA-PATCH, 2026-12-08) against RetroArch v1.22.2; docs/linux/DECISIONS.md CU-RA-PATCH-1
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH] Makefile: link Thimsy's plane hook ahead of the other libraries
+
+Thimsy's plane hook (libthimsy-plane, MIT, docs/linux/overlay.md 2A.2)
+interposes drmModePageFlip, drmModeSetCrtc, drmModeAtomicCommit,
+eglSwapBuffers and a few record-only calls. Other games get it through
+LD_PRELOAD; RetroArch links it, so drm_ctx's flips and gl's swaps reach
+the hook in every launch, with no environment needed.
+
+An interposer wins only when its library comes before libdrm, libgbm
+and libEGL in the program's DT_NEEDED list, which follows the link
+line. THIMSY_PLANE_LIBS is put right after the objects, ahead of
+$(LIBS); Thimsy's Buildroot recipe sets it to the hook with
+--no-as-needed and its rpath. Unset, the link line is upstream's.
+
+Upstream: not sent (Thimsy-specific)
+Signed-off-by: Thimsy <thimsy@users.noreply.github.com>
+---
+ Makefile | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/Makefile b/Makefile
+--- a/Makefile
++++ b/Makefile
+@@ -256,7 +256,7 @@
+ 
+ $(TARGET): $(RARCH_OBJ)
+ 	@$(if $(Q), $(shell echo echo LD $@),)
+-	$(Q)$(LINK) -o $@ $(RARCH_OBJ) $(LIBS) $(LDFLAGS) $(LIBRARY_DIRS)
++	$(Q)$(LINK) -o $@ $(RARCH_OBJ) $(THIMSY_PLANE_LIBS) $(LIBS) $(LDFLAGS) $(LIBRARY_DIRS)
+ 
+ $(OBJDIR)/%.o: %.c config.h config.mk
+ 	@mkdir -p $(dir $@)
+-- 
+2.43.0
