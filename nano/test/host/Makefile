@@ -32,6 +32,8 @@
 #   check-headless-0  the host platform's small programs (NanoPlatform.cpp, the host platform but
 #                  DrmHost.cpp, the GL stub with gen.py's output, NanoLaunchCommit.cpp, the firmware
 #                  launcher for launch_commit_test), linked as nano-headless links
+#   check-archive, check-archive-fuzz  NanoArchive's tests and fuzz run on libziparchive and the LZMA
+#                  SDK (heavy; SKIP without their sources: archive/README.md)
 #   list-unit      each test program, its production files, its needs and whether check-unit-0 has it
 #   clean          removes O's unit, syntax and headless trees (compat-clean removes compat's)
 #   check          check-compat, check-stubs, check-unit-0 and check-headless-0 (the default)
@@ -416,6 +418,9 @@ check-headless-0: host-guard $(foreach t,$(HL_TESTS),$(call hl_bin,$(t)))
 	done; \
 	echo "nano check-headless-0: $$total tests, $$failed failed, in $(words $(HL_TESTS)) programs"; \
 	if [ -n "$$bad" ]; then echo "nano check-headless-0: FAILED:$$bad" >&2; exit 1; fi
+
+# NanoArchive's tests and fuzz run (check-archive, check-archive-fuzz; CU-ARCHIVE): archive/archive.mk.
+include $(HOST_DIR)/archive/archive.mk
 
 check: check-compat check-stubs check-unit-0 check-headless-0
 

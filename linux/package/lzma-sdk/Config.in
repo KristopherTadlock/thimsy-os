@@ -1,0 +1,13 @@
+config BR2_PACKAGE_LZMA_SDK
+	bool "lzma-sdk"
+	help
+	  The LZMA SDK's C sources, built as Android builds its
+	  liblzma module (AOSP external/lzma, SDK 19.00): the 7z
+	  decoder, LZMA, LZMA2 and XZ. Nano's File Explorer reads
+	  7z archives with it (NanoArchive.cpp). The library is
+	  liblzmasdk, so xz's liblzma keeps its own name; the
+	  headers are in /usr/include/lzma-sdk.
+
+	  Licence: public domain.
+
+	  https://7-zip.org/sdk.html

@@ -1,0 +1,8 @@
+# Archives in the File Explorer (ARCHIVE, docs/linux/DECISIONS.md CU-ARCHIVE;
+# OA-16): zip and 7z browsing, Extract, Extract To and Compress to Zip through
+# NanoArchive.cpp, on the libraries Android uses: AOSP's libziparchive and the
+# LZMA SDK. Every tier: OA-16 puts archive browsing in the alpha. With both
+# selected, package/thimsy-nano/deps.d/archive.mk builds Nano with
+# NANO_WITH_ARCHIVE=ON.
+BR2_PACKAGE_THIMSY_ZIPARCHIVE=y
+BR2_PACKAGE_LZMA_SDK=y

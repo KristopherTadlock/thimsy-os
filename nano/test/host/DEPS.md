@@ -37,5 +37,7 @@ Which test program needs which header is generated, not written here:
 `nano/build/unit-closure.txt` (from `tools/nano-tree/include_census.py`), and
 `make -C nano/test/host list-unit` prints it with each program's target.
 
-`NanoArchive` (libziparchive and the LZMA SDK) is not in the host suite until a portable zip back end
-exists (C.3).
+`NanoArchive` (libziparchive and the LZMA SDK) has its own targets, `check-archive` and
+`check-archive-fuzz` (CU-ARCHIVE): they build the two libraries from their AOSP sources, downloads
+kept in `work/archive-src/`, and need GCC 10 or later (`g++-10`) for libziparchive's C++20.
+`archive/README.md` gives the commands.

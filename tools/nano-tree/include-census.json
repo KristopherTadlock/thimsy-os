@@ -3415,6 +3415,17 @@
     "nano:test/fuzz/fuzz_util.h"
    ]
   },
+  "test/host/archive/archive_caps_test.cpp": {
+   "includes": [
+    "missing:Capabilities.h",
+    "missing:compat_test_util.h"
+   ]
+  },
+  "test/host/archive/fuzz_replay.cpp": {
+   "includes": [
+    "lib:zlib:zlib.h"
+   ]
+  },
   "test/host/glstub/glue.c": {
    "includes": [
     "nano:test/host/glstub/glstub.h"
