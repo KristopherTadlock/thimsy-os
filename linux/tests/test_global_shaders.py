@@ -41,7 +41,8 @@ SHADE = LINUX / "src" / "libthimsy-shade"
 PLANE = LINUX / "src" / "libthimsy-plane"
 BUILTIN = LINUX / "src" / "thimsy-shaders" / "builtin"
 FIXTURES = SHADE / "tests" / "fixtures"
-RUNNER = SHADE / "src" / "gl" / "runner.c"
+# The GL runner is the shared one since SHADE-CHAIN (src/gl/runner.c compiles it in).
+RUNNER = REPO / "nano" / "shade" / "gl" / "ShadeGlRunner.c"
 MODEL = REPO / "nano" / "shade" / "GlobalShaderModel.h"
 MODEL_PARAMS = REPO / "nano" / "shade" / "GlobalShaderParams.inc"
 
