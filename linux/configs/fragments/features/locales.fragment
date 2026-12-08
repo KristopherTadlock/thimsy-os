@@ -1,0 +1,8 @@
+# System Language for games (LAUNCH-NANO, FEATURE-GAPS S-17; DECISIONS.md
+# CU-LAUNCH-NANO): the glibc locales of System Language's 22 choices
+# (nano/NanoMenuStrings.cpp kLocaleInfo), which Nano's launcher names in each
+# game's LANG, LANGUAGE and LC_MESSAGES (Launcher.h posixLocale,
+# imageLocales(); the two lists are kept in step by
+# tools/nano-tree/tests/test_launch_nano.py). Buildroot runs localedef for each
+# at build time; message catalogs are not touched here.
+BR2_GENERATE_LOCALE="en_US.UTF-8 es_ES.UTF-8 fr_FR.UTF-8 de_DE.UTF-8 it_IT.UTF-8 pt_BR.UTF-8 nl_NL.UTF-8 ru_RU.UTF-8 ja_JP.UTF-8 ko_KR.UTF-8 zh_CN.UTF-8 zh_TW.UTF-8 ar_SA.UTF-8 tr_TR.UTF-8 pl_PL.UTF-8 el_GR.UTF-8 he_IL.UTF-8 th_TH.UTF-8 da_DK.UTF-8 fi_FI.UTF-8 sv_SE.UTF-8 nb_NO.UTF-8"

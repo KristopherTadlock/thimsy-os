@@ -22,6 +22,14 @@
 // game's pid for the session (sys.thimsy.game.pid) and the exit path that leaves the game running
 // (startAndLeave, leaveQueued). W37-arcade: the emulators that run (runningEmulators: the game that
 // sys.thimsy.game.pid names, by its executable) and RetroArch's files (retroarchFiles).
+//
+// LAUNCH-NANO (CU-LAUNCH-NANO): each launch from the emulator definitions (planFor: RetroArch's
+// cores, standalones, ScummVM's game ID, a port's folder, the entry by system, the ROM as a path,
+// never a content URI), the multi-disc launch (a playlist to a core that opens it, with RetroArch's
+// .ldci left as it is, and a disc's own file to an emulator that does not), the game's variables
+// (pads, System Language, THIMSY_OUTPUT while docked; no ALSA_CARD), launch.json and the session's
+// request (the hand-off), RetroArch's append config (the autoconfig folder, the BIOS folder, the
+// ports pinned from padd's players) and the autoconfig links; the fork stays the test switch's.
 
 #include "Launcher.h"
 
@@ -36,27 +44,107 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <optional>
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <cutils/properties.h>
 
 #include "ControlKeys.h"
+#include "NanoEmuDefs.h"
+#include "NanoJson.h"
 #include "NanoLaunchCommit.h"
 #include "NanoPlatform.h"
 #include "compat_test_util.h"
 
 using android::LaunchTuple;
+using nanolinux::launcher::EnvVar;
 using nanolinux::launcher::LinuxLauncher;
 using nanolinux::launcher::Options;
 using nanoplat::LaunchRequest;
+namespace emudefs = android::nanoemudefs;
 
 namespace {
+
+emudefs::Definition parseDef(const std::string& text) {
+    emudefs::Definition d;
+    std::string err;
+    EXPECT_TRUE(emudefs::parse(text, emudefs::Origin::Image, &d, &err)) << err << "\n" << text;
+    return d;
+}
+
+// RetroArch's definition as mods/emulators/retroarch.json has it, with its folders under `dir`
+// ("" for the image's own: /usr/bin/retroarch, /usr/lib/libretro, /storage/.config/retroarch).
+std::string retroarchDef(const std::string& dir) {
+    const std::string bin = dir.empty() ? "/usr/bin/retroarch" : dir + "/retroarch";
+    const std::string cores = dir.empty() ? "/usr/lib/libretro" : dir;
+    const std::string info = dir.empty() ? "/usr/share/libretro/info" : dir + "/info";
+    const std::string home = dir.empty() ? "/storage/.config/retroarch" : dir;
+    return R"({"schema": 1, "id": "retroarch", "name": "RetroArch", "kind": "retroarch",
+  "packages": ["com.retroarch.aarch64", "com.retroarch"], "systems": ["snes", "psx", "saturn"],
+  "extensions": "core_info", "cores": {"dir": ")" + cores + R"(", "info_dir": ")" + info + R"("},
+  "config": {"home": ")" + home + R"(", "main": ")" + home + R"(/retroarch.cfg"},
+  "bios": [{"slot": "retroarch", "dir": "{card}/emulator_config/retroarch/system", "no_card_dir": ")" + home +
+           R"(/system"}],
+  "launch": {"linux": [{"id": "retroarch",
+    "argv": [")" + bin + R"(", "-L", "{core.path}", "--config", "{config}", "--appendconfig", "{append}", "{file.path}"],
+    "core_file": "{core}_libretro.so", "frontend": "libretro", "hook": "linked", "display": "kms", "sdl": false,
+    "rotation": {"mode": "hook"}, "first_frame_timeout_s": 20,
+    "close": {"step": "retroarch_quit", "grace_ms": 5000}, "exit_key": "hotkey+start"}]}})";
+}
+
+// The shipped standalones' definitions (mods/emulators/), each program under `bin`.
+std::string ppssppDef(const std::string& bin = "/usr/bin/ppsspp") {
+    return R"({"schema": 1, "id": "ppsspp", "name": "PPSSPP", "kind": "standalone",
+  "packages": ["org.ppsspp.ppsspp", "org.ppsspp.ppssppgold"], "systems": ["psp"],
+  "extensions": [".iso", ".cso", ".chd", ".pbp"],
+  "config": {"home": "/storage/.config/ppsspp", "main": "/storage/.config/ppsspp/PSP/SYSTEM/ppsspp.ini"},
+  "launch": {"linux": [{"id": "ppsspp", "argv": [")" + bin + R"(", "--fullscreen", "{file.path}"],
+    "env": {"HOME": "/storage"}, "hook": "preload", "sdl": true, "rotation": {"mode": "sdl"},
+    "first_frame_timeout_s": 30, "close": {"step": "sigterm", "grace_ms": 4000}, "exit_key": "hotkey+start"}]}})";
+}
+
+std::string scummvmDef() {
+    return R"({"schema": 1, "id": "scummvm", "name": "ScummVM", "kind": "standalone",
+  "packages": ["org.scummvm.scummvm"], "systems": ["scummvm"], "extensions": [".scummvm", ".svm"],
+  "config": {"home": "/storage/.config/scummvm", "main": "/storage/.config/scummvm/scummvm.ini"},
+  "game_list": "scummvm_ini",
+  "launch": {"linux": [{"id": "scummvm",
+    "argv": ["/usr/bin/scummvm", "--fullscreen", "--config={config}", "{file.content}"],
+    "env": {"HOME": "/storage"}, "sdl": true}]}})";
+}
+
+std::string portDef() {
+    return R"({"schema": 1, "id": "portmaster", "name": "Ports", "kind": "port", "systems": ["ports"],
+  "extensions": [".sh"],
+  "launch": {"linux": [{"id": "port", "argv": ["/bin/bash", "{file.path}"], "cwd": "{file.dir}",
+    "env": {"HOME": "/storage"}, "sdl": true, "first_frame_timeout_s": 60,
+    "close": {"step": "key", "key": "KEY_ESC", "grace_ms": 5000}}]}})";
+}
+
+std::string drasticDef() {
+    return R"({"schema": 1, "id": "drastic", "name": "DraStic", "kind": "standalone",
+  "packages": ["com.dsemu.drastic"], "systems": ["nds"], "extensions": [".nds", ".zip"],
+  "launch": {"linux": [{"id": "drastic", "argv": ["/usr/share/drastic/drastic-run", "{file.path}"], "sdl": true}]}})";
+}
+
+std::vector<std::string> split(const std::string& text, char sep) {
+    std::vector<std::string> out;
+    size_t pos = 0;
+    while (pos <= text.size()) {
+        size_t end = text.find(sep, pos);
+        if (end == std::string::npos) end = text.size();
+        out.push_back(text.substr(pos, end - pos));
+        pos = end + 1;
+    }
+    return out;
+}
 
 // A display that records the hand-off, and whether a child had already run when it was released.
 class RecordingDisplay : public nanoplat::Display {
@@ -100,6 +188,7 @@ class ForwardingLauncher : public LinuxLauncher {
     bool queued() const override { return to->queued(); }
     bool startQueued(std::string* error) override { return to->startQueued(error); }
     Leave startAndLeave(int* pid, std::string* error) override { return to->startAndLeave(pid, error); }
+    nanolinux::launcher::Start start() const override { return to->start(); }
     LinuxLauncher* to = nullptr;
 };
 
@@ -121,6 +210,24 @@ class LauncherTest : public compat_test::StoreTest {
         options.coreDir = dir_.path();
         options.retroarchConfig = dir_ / "retroarch.cfg";
         ASSERT_TRUE(writeExecutable(dir_ / "snes9x_libretro.so", "", 0644));
+        // LAUNCH-NANO: the definitions (RetroArch's, its folders here), the launch's files in a
+        // folder of the test's (the store's own run folder is dir_/run), no card, and the test
+        // switch's fork unless a test hands off.
+        defs = {parseDef(retroarchDef(dir_.path()))};
+        options.definitions = &defs;
+        options.facts = emudefs::DeviceFacts();
+        options.start = nanolinux::launcher::Start::Fork;
+        options.runDir = dir_ / "thimsy-run";
+        options.inputDir = dir_ / "input";
+        options.shippedAutoconfigDir = dir_ / "shipped";
+        options.cardRoot = [] { return std::string(); };
+        options.sessionRequest = [this](const std::string& verb) { requests.push_back(verb); };
+        append = options.runDir + "/ra-append.cfg";
+    }
+    // What a RetroArch launch of `rom` on snes9x passes, after the program.
+    std::string raArgs(const std::string& rom) const {
+        return "-L " + (dir_ / "snes9x_libretro.so") + " --config " + (dir_ / "retroarch.cfg") + " --appendconfig " +
+               append + (rom.empty() ? std::string() : " " + rom);
     }
     // The stand-in RetroArch: writes its arguments, then its process group and session, to `out`.
     void script(const std::string& tail) {
@@ -171,6 +278,9 @@ class LauncherTest : public compat_test::StoreTest {
     Options options;
     RecordingDisplay display;
     std::unique_ptr<LinuxLauncher> installed;  // installPlatform()'s
+    std::vector<emudefs::Definition> defs;
+    std::vector<std::string> requests;  // the session requests sent
+    std::string append;                 // the append config's path
 };
 
 std::string get(const char* key) {
@@ -229,7 +339,10 @@ TEST(LauncherArgv, CoreNames) {
 }
 
 TEST(LauncherArgv, CorePackageAndRefusals) {
+    const std::vector<emudefs::Definition> image = {parseDef(retroarchDef(""))};
     Options o;
+    o.definitions = &image;
+    o.facts = emudefs::DeviceFacts();
     LaunchRequest r;
     r.kind = LaunchRequest::Kind::Core;
     r.core = "/data/data/com.retroarch.aarch64/cores/snes9x_libretro_android.so";
@@ -239,10 +352,11 @@ TEST(LauncherArgv, CorePackageAndRefusals) {
     ASSERT_TRUE(nanolinux::launcher::argvFor(r, o, &argv, &err)) << err;
     EXPECT_EQ(argv, (std::vector<std::string>{"/usr/bin/retroarch", "-L", "/usr/lib/libretro/snes9x_libretro.so",
                                               "--config", "/storage/.config/retroarch/retroarch.cfg",
+                                              "--appendconfig", "/run/thimsy/ra-append.cfg",
                                               "/storage/1234-ABCD/ROMs/snes/Test Game.sfc"}));
     r.rom = "";
     ASSERT_TRUE(nanolinux::launcher::argvFor(r, o, &argv, &err));
-    EXPECT_EQ(argv.size(), 5u);  // no content: the core alone
+    EXPECT_EQ(argv.size(), 7u);  // no content: the core alone
     r.core = "/cores/";
     EXPECT_FALSE(nanolinux::launcher::argvFor(r, o, &argv, &err));
     EXPECT_NE(err.find("no core"), std::string::npos);
@@ -251,15 +365,23 @@ TEST(LauncherArgv, CorePackageAndRefusals) {
     LaunchRequest p;
     p.kind = LaunchRequest::Kind::Package;
     p.package = "com.retroarch.aarch64";
-    ASSERT_TRUE(nanolinux::launcher::argvFor(p, o, &argv, &err));
+    ASSERT_TRUE(nanolinux::launcher::argvFor(p, o, &argv, &err)) << err;
+    // No core and no content: {core.path} goes with its "-L", {file.path} alone.
     EXPECT_EQ(argv, (std::vector<std::string>{"/usr/bin/retroarch", "--config",
-                                              "/storage/.config/retroarch/retroarch.cfg"}));
+                                              "/storage/.config/retroarch/retroarch.cfg", "--appendconfig",
+                                              "/run/thimsy/ra-append.cfg"}));
     p.package = "";  // launch_app "": RetroArch, as Nano and the framework read it
     ASSERT_TRUE(nanolinux::launcher::argvFor(p, o, &argv, &err));
-    EXPECT_EQ(argv.size(), 3u);
-    p.package = "org.ppsspp.ppsspp";
+    EXPECT_EQ(argv.size(), 5u);
+    p.package = "org.ppsspp.ppsspp";  // no definition names it
     EXPECT_FALSE(nanolinux::launcher::argvFor(p, o, &argv, &err));
     EXPECT_NE(err.find("org.ppsspp.ppsspp"), std::string::npos);
+
+    // No definitions at all (an image without thimsy-emulators): nothing starts.
+    const std::vector<emudefs::Definition> none;
+    o.definitions = &none;
+    r.core = "/data/data/com.retroarch.aarch64/cores/snes9x_libretro_android.so";
+    EXPECT_FALSE(nanolinux::launcher::argvFor(r, o, &argv, &err));
 }
 
 TEST(LauncherArgv, RequestFromTheHandshake) {
@@ -351,9 +473,9 @@ TEST_F(LauncherTest, TheLaunchWaitsForTheMenusEnd) {
     EXPECT_EQ(display.joined(), "release");    // the panel goes back by Nano's restart, not here
     EXPECT_FALSE(display.childRanBeforeRelease);
     const std::string text = compat_test::readFile(out);
-    EXPECT_EQ(text, "-L " + (dir_ / "snes9x_libretro.so") + " --config " + (dir_ / "retroarch.cfg") +
-                            " /storage/1234-ABCD/ROMs/snes/a.sfc\n" + std::to_string(e->pid) + " " +
+    EXPECT_EQ(text, raArgs("/storage/1234-ABCD/ROMs/snes/a.sfc") + "\n" + std::to_string(e->pid) + " " +
                             std::to_string(e->pid) + "\n");  // its own process group and session
+    EXPECT_TRUE(requests.empty());  // the test switch asks the session for nothing
     // Nothing queued: nothing starts.
     EXPECT_FALSE(l->startQueued(&err));
     EXPECT_EQ(err, "");
@@ -616,7 +738,8 @@ TEST_F(LauncherTest, ATriggerAloneAfterACoreLaunchStartsRetroArch) {
     ASSERT_TRUE(launcher->queued());
     ASSERT_TRUE(nanolinux::launcher::runQueued(5).has_value());
     const std::string text = compat_test::readFile(out);
-    EXPECT_EQ(text.substr(0, text.find('\n')), "--config " + (dir_ / "retroarch.cfg")) << text;
+    EXPECT_EQ(text.substr(0, text.find('\n')), "--config " + (dir_ / "retroarch.cfg") + " --appendconfig " + append)
+            << text;
 }
 
 // main_linux.cpp's path: a commit through the control keys, then leaveQueued() at the menu's end.
@@ -717,6 +840,9 @@ TEST_F(LauncherTest, ARefusedLaunchDoesNotHoldTheExitPath) {
 TEST(LauncherEmulators, IdFromTheExecutable) {
     using nanolinux::launcher::emulatorIdFor;
     Options o;  // /usr/bin/retroarch
+    // No definitions: the build host's definition folders are never read (emulatorDefinitions()).
+    const std::vector<emudefs::Definition> none;
+    o.definitions = &none;
     EXPECT_EQ(emulatorIdFor("/usr/bin/retroarch", o), "com.retroarch.aarch64");
     EXPECT_EQ(emulatorIdFor("/usr/bin/retroarch (deleted)", o), "com.retroarch.aarch64");  // replaced by an update
     EXPECT_EQ(emulatorIdFor("retroarch", o), "com.retroarch.aarch64");  // a first argument
@@ -740,6 +866,8 @@ TEST(LauncherEmulators, RunningFromTheGamePid) {
     compat_test::ScratchDir proc;
     ASSERT_FALSE(proc.path().empty());
     Options o;
+    const std::vector<emudefs::Definition> none;  // not the build host's definition folders
+    o.definitions = &none;
     auto running = [&](const std::string& pid) {
         return nanolinux::launcher::runningEmulatorsAt(proc.path(), pid, o);
     };
@@ -808,6 +936,571 @@ TEST(LauncherEmulators, RetroArchFiles) {
     EXPECT_EQ(image.defaultConfig, "/storage/.config/retroarch/retroarch.cfg");
     EXPECT_EQ(image.defaultConfigDir, "/storage/.config/retroarch/config");
     EXPECT_EQ(image.raw("~/.config/retroarch/config/remaps"), "/storage/.config/retroarch/config/remaps");
+}
+
+// ---- LAUNCH-NANO (CU-LAUNCH-NANO) ----
+
+using nanolinux::launcher::GameFacts;
+using nanolinux::launcher::LaunchPlan;
+using nanolinux::launcher::PlanContext;
+
+PlanContext context(const std::string& card = std::string()) {
+    PlanContext c;
+    c.appendPath = "/run/thimsy/ra-append.cfg";
+    c.cardRoot = card;
+    return c;
+}
+
+LaunchRequest packageRequest(const std::string& package, const std::string& rom, const std::string& system = "") {
+    LaunchRequest r;
+    r.kind = LaunchRequest::Kind::Package;
+    r.package = package;
+    r.rom = rom;
+    r.system = system;
+    r.trigger = "sys.gammaos.nano.do_launch";
+    return r;
+}
+
+LaunchRequest coreRequest(const std::string& core, const std::string& rom) {
+    LaunchRequest r;
+    r.kind = LaunchRequest::Kind::Core;
+    r.package = nanolinux::launcher::kRetroarchPackage;
+    r.core = "/data/data/com.retroarch.aarch64/cores/" + core + "_libretro_android.so";
+    r.rom = rom;
+    r.trigger = "sys.gammaos.nano.do_launch";
+    return r;
+}
+
+// RetroArch's launch: the frontend entry's fields, the core's file, the BIOS folder with and without
+// a card (CU-EMU-DEFS-6's targets).
+TEST(LauncherPlan, RetroArchFromItsDefinition) {
+    const std::vector<emudefs::Definition> defs = {parseDef(retroarchDef("")), parseDef(ppssppDef())};
+    LaunchPlan plan;
+    std::string err;
+    ASSERT_TRUE(nanolinux::launcher::planFor(coreRequest("snes9x", "/storage/9602-C755/snes/a.sfc"), defs, context(),
+                                             &plan, &err))
+            << err;
+    EXPECT_EQ(plan.definition, "retroarch");
+    EXPECT_EQ(plan.kind, "retroarch");
+    EXPECT_EQ(plan.package, "com.retroarch.aarch64");
+    EXPECT_EQ(plan.entry, "retroarch");
+    EXPECT_EQ(plan.hook, "linked");
+    EXPECT_EQ(plan.display, "kms");
+    EXPECT_EQ(plan.close, "retroarch");
+    EXPECT_EQ(plan.closeGraceMs, 5000);
+    EXPECT_EQ(plan.exitKey, "hotkey+start");
+    EXPECT_EQ(plan.rotationMode, "hook");
+    EXPECT_TRUE(plan.retroarch);
+    EXPECT_EQ(plan.core, "snes9x");
+    EXPECT_EQ(plan.corePath, "/usr/lib/libretro/snes9x_libretro.so");
+    EXPECT_EQ(plan.rom, "/storage/9602-C755/snes/a.sfc");
+    EXPECT_EQ(plan.systemDirectory, "/storage/.config/retroarch/system");
+    EXPECT_TRUE(plan.env.empty());
+    ASSERT_TRUE(nanolinux::launcher::planFor(coreRequest("snes9x", ""), defs, context("/storage/9602-C755"), &plan,
+                                             &err));
+    EXPECT_EQ(plan.systemDirectory, "/storage/9602-C755/emulator_config/retroarch/system");
+    EXPECT_EQ(plan.argv.back(), "/run/thimsy/ra-append.cfg");   // no content
+}
+
+// A standalone from its definition (Q-14): the ROM as a path, never a content URI (ffcbd5e1), the
+// entry's environment, its id or emu:<id> as the package, and the refusals.
+TEST(LauncherPlan, StandaloneFromItsDefinition) {
+    const std::vector<emudefs::Definition> defs = {parseDef(retroarchDef("")), parseDef(ppssppDef())};
+    LaunchPlan plan;
+    std::string err;
+    const std::string rom = "/storage/1234-ABCD/ROMs/PSP/Game (USA) [v1.01].iso";
+    ASSERT_TRUE(nanolinux::launcher::planFor(packageRequest("org.ppsspp.ppsspp", rom, "psp"), defs, context(), &plan,
+                                             &err))
+            << err;
+    EXPECT_EQ(plan.argv, (std::vector<std::string>{"/usr/bin/ppsspp", "--fullscreen", rom}));
+    EXPECT_EQ(plan.env, (std::vector<EnvVar>{{"HOME", "/storage"}}));
+    EXPECT_EQ(plan.kind, "standalone");
+    EXPECT_EQ(plan.hook, "preload");
+    EXPECT_EQ(plan.close, "sigterm");
+    EXPECT_EQ(plan.firstFrameTimeoutS, 30);
+    EXPECT_TRUE(plan.sdl);
+    EXPECT_FALSE(plan.retroarch);
+    EXPECT_TRUE(plan.corePath.empty());
+    EXPECT_EQ(plan.package, "org.ppsspp.ppsspp");
+    for (const std::string& a : plan.argv) EXPECT_EQ(a.find("content://"), std::string::npos) << a;
+    // The other package, the id and emu:<id> name the same definition.
+    for (const char* p : {"org.ppsspp.ppssppgold", "ppsspp", "emu:ppsspp"}) {
+        ASSERT_TRUE(nanolinux::launcher::planFor(packageRequest(p, rom), defs, context(), &plan, &err)) << p << err;
+        EXPECT_EQ(plan.definition, "ppsspp") << p;
+    }
+    // The app alone (the Apps list): no {file.path}.
+    ASSERT_TRUE(nanolinux::launcher::planFor(packageRequest("org.ppsspp.ppsspp", ""), defs, context(), &plan, &err));
+    EXPECT_EQ(plan.argv, (std::vector<std::string>{"/usr/bin/ppsspp", "--fullscreen"}));
+    // No definition names it.
+    EXPECT_FALSE(nanolinux::launcher::planFor(packageRequest("org.vita3k.emulator", rom), defs, context(), &plan, &err));
+    EXPECT_NE(err.find("org.vita3k.emulator"), std::string::npos) << err;
+    // Not shown on this device (OA-22).
+    std::string text = ppssppDef();
+    text.insert(text.rfind('}'), R"(, "devices": {"families": ["h700"]})");
+    const std::vector<emudefs::Definition> h700 = {parseDef(text)};
+    PlanContext arc = context();
+    arc.facts.family = "rk3566";
+    EXPECT_FALSE(nanolinux::launcher::planFor(packageRequest("org.ppsspp.ppsspp", rom), h700, arc, &plan, &err));
+    EXPECT_NE(err.find("not shown"), std::string::npos) << err;
+}
+
+// ScummVM's {file.content}: the game's ID on its file's first line (nanolaunch::readLaunchFileId).
+TEST(LauncherPlan, ScummvmTakesTheGamesId) {
+    compat_test::ScratchDir d;
+    ASSERT_FALSE(d.path().empty());
+    const std::vector<emudefs::Definition> defs = {parseDef(scummvmDef())};
+    FILE* f = fopen((d / "Beneath a Steel Sky.scummvm").c_str(), "w");
+    ASSERT_TRUE(f != nullptr);
+    fputs("sky\n", f);
+    fclose(f);
+    LaunchPlan plan;
+    std::string err;
+    ASSERT_TRUE(nanolinux::launcher::planFor(packageRequest("org.scummvm.scummvm", d / "Beneath a Steel Sky.scummvm"),
+                                             defs, context(), &plan, &err))
+            << err;
+    EXPECT_EQ(plan.argv, (std::vector<std::string>{"/usr/bin/scummvm", "--fullscreen",
+                                                   "--config=/storage/.config/scummvm/scummvm.ini", "sky"}));
+    // A file with no ID is refused, as the menu refuses it.
+    f = fopen((d / "empty.scummvm").c_str(), "w");
+    ASSERT_TRUE(f != nullptr);
+    fclose(f);
+    EXPECT_FALSE(nanolinux::launcher::planFor(packageRequest("org.scummvm.scummvm", d / "empty.scummvm"), defs,
+                                              context(), &plan, &err));
+    EXPECT_NE(err.find("no game ID"), std::string::npos) << err;
+}
+
+// A port: bash on its script, in the script's folder; a close by key goes to the stage as sigterm
+// with the key beside it (STAGE-2).
+TEST(LauncherPlan, PortRunsInItsFolder) {
+    const std::vector<emudefs::Definition> defs = {parseDef(portDef())};
+    LaunchPlan plan;
+    std::string err;
+    ASSERT_TRUE(nanolinux::launcher::planFor(packageRequest("emu:portmaster", "/storage/ports/Cave Story.sh", "ports"),
+                                             defs, context(), &plan, &err))
+            << err;
+    EXPECT_EQ(plan.argv, (std::vector<std::string>{"/bin/bash", "/storage/ports/Cave Story.sh"}));
+    EXPECT_EQ(plan.cwd, "/storage/ports");
+    EXPECT_EQ(plan.kind, "port");
+    EXPECT_EQ(plan.package, "emu:portmaster");
+    EXPECT_EQ(plan.close, "sigterm");
+    EXPECT_EQ(plan.closeKey, "KEY_ESC");
+    EXPECT_EQ(plan.firstFrameTimeoutS, 60);
+}
+
+// The entry for the request's system, else the one with no systems of its own.
+TEST(LauncherPlan, TheEntryForTheSystem) {
+    const std::vector<emudefs::Definition> defs = {parseDef(R"({"schema": 1, "id": "mgba-sa", "name": "mGBA",
+  "kind": "standalone", "packages": ["io.mgba.mgba"], "systems": ["gb", "gba"],
+  "launch": {"linux": [
+    {"id": "any", "argv": ["/usr/bin/mgba", "{file.path}"]},
+    {"id": "gb", "systems": ["gb"], "argv": ["/usr/bin/mgba", "--gb", "{file.path}"]}]}})")};
+    LaunchPlan plan;
+    std::string err;
+    ASSERT_TRUE(nanolinux::launcher::planFor(packageRequest("io.mgba.mgba", "/r/a.gb", "GB"), defs, context(), &plan,
+                                             &err));
+    EXPECT_EQ(plan.entry, "gb");
+    EXPECT_EQ(plan.argv[1], "--gb");
+    ASSERT_TRUE(nanolinux::launcher::planFor(packageRequest("io.mgba.mgba", "/r/a.gba", "gba"), defs, context(), &plan,
+                                             &err));
+    EXPECT_EQ(plan.entry, "any");
+}
+
+// C-7d/launch (nano-144 e78560cd): the shared disc rule hands a playlist to a core that opens .m3u
+// and the chosen disc's own file to any other; the argv takes either as it is, and acceptsContent
+// reads the same lists (the core's info file, a standalone's extensions).
+TEST(LauncherPlan, MultiDiscArgv) {
+    compat_test::ScratchDir d;
+    ASSERT_FALSE(d.path().empty());
+    ASSERT_EQ(mkdir((d / "info").c_str(), 0755), 0);
+    FILE* f = fopen((d / "info/pcsx_rearmed_libretro.info").c_str(), "w");
+    ASSERT_TRUE(f != nullptr);
+    fputs("display_name = \"Sony - PlayStation (PCSX ReARMed)\"\nsupported_extensions = \"bin|cue|img|m3u|pbp|chd\"\n", f);
+    fclose(f);
+    f = fopen((d / "info/yabasanshiro_libretro.info").c_str(), "w");
+    ASSERT_TRUE(f != nullptr);
+    fputs("supported_extensions = \"bin|cue|iso|chd\"\n", f);
+    fclose(f);
+    const std::vector<emudefs::Definition> defs = {
+            parseDef(retroarchDef(d.path())),
+            parseDef(R"({"schema": 1, "id": "psx-sa", "name": "PSX", "kind": "standalone", "packages": ["com.psx.sa"],
+  "systems": ["psx"], "extensions": [".cue", ".chd"],
+  "launch": {"linux": [{"id": "psx", "argv": ["/usr/bin/psx", "-fullscreen", "{file.path}"]}]}})")};
+    const emudefs::Definition& ra = defs[0];
+    const emudefs::Definition& sa = defs[1];
+
+    const std::string m3u = "/storage/9602-C755/psx/Final Fantasy VII (USA).m3u";
+    const std::string disc2 = "/storage/9602-C755/psx/Final Fantasy VII (USA) (Disc 2).cue";
+    LaunchPlan plan;
+    std::string err;
+    // pcsx_rearmed opens .m3u: the playlist (RetroArch starts on the disc its .ldci beside names).
+    EXPECT_TRUE(nanolinux::launcher::acceptsContent(ra, ra.launch[0], "pcsx_rearmed", m3u));
+    ASSERT_TRUE(nanolinux::launcher::planFor(coreRequest("pcsx_rearmed", m3u), defs, context(), &plan, &err)) << err;
+    EXPECT_EQ(plan.argv.back(), m3u);
+    // yabasanshiro does not: the chosen disc's own file, as the shared rule hands it.
+    EXPECT_FALSE(nanolinux::launcher::acceptsContent(ra, ra.launch[0], "yabasanshiro", m3u));
+    EXPECT_TRUE(nanolinux::launcher::acceptsContent(ra, ra.launch[0], "yabasanshiro", disc2));
+    ASSERT_TRUE(nanolinux::launcher::planFor(coreRequest("yabasanshiro", disc2), defs, context(), &plan, &err)) << err;
+    EXPECT_EQ(plan.argv.back(), disc2);
+    // A standalone whose extensions leave .m3u out: the disc's own file.
+    EXPECT_FALSE(nanolinux::launcher::acceptsContent(sa, sa.launch[0], "", m3u));
+    EXPECT_TRUE(nanolinux::launcher::acceptsContent(sa, sa.launch[0], "", disc2));
+    ASSERT_TRUE(nanolinux::launcher::planFor(packageRequest("com.psx.sa", disc2, "psx"), defs, context(), &plan, &err))
+            << err;
+    EXPECT_EQ(plan.argv, (std::vector<std::string>{"/usr/bin/psx", "-fullscreen", disc2}));
+    // A core with no info file: nothing to check against.
+    EXPECT_TRUE(nanolinux::launcher::acceptsContent(ra, ra.launch[0], "snes9x", m3u));
+}
+
+// The same through a launch, with RetroArch's disc index file beside the playlist: the core gets the
+// playlist, and the .ldci (NanoDiscs' writer's, or RetroArch's own) is not touched by the launcher.
+TEST_F(LauncherTest, APlaylistLaunchLeavesTheLdciAlone) {
+    script("exit 0\n");
+    ASSERT_TRUE(writeExecutable(dir_ / "pcsx_rearmed_libretro.so", "", 0644));
+    ASSERT_EQ(mkdir((dir_ / "info").c_str(), 0755), 0);
+    ASSERT_TRUE(writeExecutable(dir_ / "info/pcsx_rearmed_libretro.info", "supported_extensions = \"cue|m3u\"\n", 0644));
+    ASSERT_EQ(mkdir((dir_ / "psx").c_str(), 0755), 0);
+    const std::string m3u = dir_ / "psx/Game.m3u";
+    const std::string ldci = dir_ / "psx/Game.ldci";
+    const std::string ldciText = "{\"image_index\": 1, \"image_path\": \"" + (dir_ / "psx/Game (Disc 2).cue") + "\"}";
+    ASSERT_TRUE(writeExecutable(m3u, "Game (Disc 1).cue\nGame (Disc 2).cue\n", 0644));
+    ASSERT_TRUE(writeExecutable(ldci, ldciText, 0644));
+    std::unique_ptr<LinuxLauncher> l = make();
+    std::string err;
+    ASSERT_TRUE(launchNow(*l, coreRequest("pcsx_rearmed", m3u), &err)) << err;
+    std::optional<nanoplat::ChildExit> e = nanolinux::launcher::waitForChild(*l, 5);
+    ASSERT_TRUE(e.has_value());
+    const std::string text = compat_test::readFile(out);
+    EXPECT_EQ(text.substr(0, text.find('\n')), "-L " + (dir_ / "pcsx_rearmed_libretro.so") + " --config " +
+                                                       (dir_ / "retroarch.cfg") + " --appendconfig " + append + " " + m3u);
+    EXPECT_EQ(compat_test::readFile(ldci), ldciText);
+}
+
+// S-17: System Language as the image's locales.
+TEST(LauncherEnvironment, SystemLanguageAsALocale) {
+    using nanolinux::launcher::posixLocale;
+    EXPECT_EQ(posixLocale(""), "en_US.UTF-8");   // Nano's default
+    EXPECT_EQ(posixLocale("en-US"), "en_US.UTF-8");
+    EXPECT_EQ(posixLocale("de-DE"), "de_DE.UTF-8");
+    EXPECT_EQ(posixLocale("pt-BR"), "pt_BR.UTF-8");
+    EXPECT_EQ(posixLocale("pt-PT"), "pt_BR.UTF-8");   // the language's own region in System Language
+    EXPECT_EQ(posixLocale("fr-CA"), "fr_FR.UTF-8");
+    EXPECT_EQ(posixLocale("es"), "es_ES.UTF-8");
+    EXPECT_EQ(posixLocale("zh-CN"), "zh_CN.UTF-8");
+    EXPECT_EQ(posixLocale("zh-TW"), "zh_TW.UTF-8");
+    EXPECT_EQ(posixLocale("zh-HK"), "zh_TW.UTF-8");   // as nanoInitLocaleFromSystem reads it
+    EXPECT_EQ(posixLocale("zh-Hant-TW"), "zh_TW.UTF-8");
+    EXPECT_EQ(posixLocale("zh-Hans-CN"), "zh_CN.UTF-8");
+    EXPECT_EQ(posixLocale("iw-IL"), "he_IL.UTF-8");
+    EXPECT_EQ(posixLocale("no-NO"), "nb_NO.UTF-8");
+    EXPECT_EQ(posixLocale("nb_NO"), "nb_NO.UTF-8");
+    EXPECT_EQ(posixLocale("ar-SA"), "ar_SA.UTF-8");
+    EXPECT_EQ(posixLocale("id-ID"), "");   // System Language has no Indonesian
+    const std::vector<std::string>& all = nanolinux::launcher::imageLocales();
+    EXPECT_EQ(all.size(), 22u);
+    EXPECT_EQ(std::set<std::string>(all.begin(), all.end()).size(), all.size());
+    for (const std::string& loc : all) EXPECT_EQ(posixLocale(loc.substr(0, loc.find('.'))), loc);
+}
+
+// The game's variables: the pads, the language, the docked output (D-2c); never ALSA_CARD
+// (AUDIO-ROUTE's, through the session).
+TEST(LauncherEnvironment, TheGamesVariables) {
+    GameFacts facts;
+    facts.locale = "de-DE";
+    facts.docked = true;
+    facts.output = "HDMI-A-1";
+    const std::vector<EnvVar> v = nanolinux::launcher::gameVariables(facts, "/run/x/db.txt");
+    EXPECT_EQ(v, (std::vector<EnvVar>{{"SDL_JOYSTICK_HIDAPI", "0"},
+                                      {"SDL_GAMECONTROLLER_USE_BUTTON_LABELS", "0"},
+                                      {"SDL_GAMECONTROLLERCONFIG_FILE", "/run/x/db.txt"},
+                                      {"LANG", "de_DE.UTF-8"},
+                                      {"LANGUAGE", "de_DE:de"},
+                                      {"LC_MESSAGES", "de_DE.UTF-8"},
+                                      {"THIMSY_OUTPUT", "HDMI-A-1"}}));
+    for (const EnvVar& e : v) EXPECT_NE(e.first, "ALSA_CARD");
+    facts.docked = false;
+    facts.locale = "id-ID";
+    EXPECT_EQ(nanolinux::launcher::gameVariables(facts).size(), 3u);   // no language, no output
+    // Later values win, in first-seen order.
+    EXPECT_EQ(nanolinux::launcher::mergeVariables({{"HOME", "/storage"}, {"LANG", "C"}}, {{"LANG", "fr_FR.UTF-8"}}),
+              (std::vector<EnvVar>{{"HOME", "/storage"}, {"LANG", "fr_FR.UTF-8"}}));
+}
+
+// The facts come from the store: the docked keys (DISP-OUT), the panel's rotation, padd's players.
+TEST_F(LauncherTest, TheFactsFromTheStore) {
+    GameFacts f = nanolinux::launcher::gameFactsNow();
+    EXPECT_FALSE(f.docked);
+    EXPECT_EQ(f.panelRotation, 0);
+    EXPECT_EQ(f.players.size(), (size_t)nanolinux::launcher::kPlayers);
+    property_set("persist.sys.locale", "fr-FR");
+    property_set("sys.thimsy.display.docked", "1");
+    property_set("sys.thimsy.display.output", "HDMI-A-1");
+    property_set("ro.thimsy.device.panel.rotation", "270");
+    property_set("sys.thimsy.padd.player.2", "/dev/input/event9 045e:028e Xbox 360 Controller");
+    f = nanolinux::launcher::gameFactsNow();
+    EXPECT_EQ(f.locale, "fr-FR");
+    EXPECT_TRUE(f.docked);
+    EXPECT_EQ(f.output, "HDMI-A-1");
+    EXPECT_EQ(f.panelRotation, 270);
+    EXPECT_EQ(f.players[1], "/dev/input/event9 045e:028e Xbox 360 Controller");
+    property_set("sys.thimsy.display.output", "panel");   // docked, but a dock notice holds the panel
+    EXPECT_FALSE(nanolinux::launcher::gameFactsNow().docked);
+}
+
+// RA-PADS: RetroArch's ports from padd's players, by their event nodes' order (check C-7), and
+// each player's device reserved as preferred.
+TEST(LauncherPads, PortsFromPaddsPlayers) {
+    const std::vector<std::string> players = {
+            "/dev/input/event7 5448:0001 Thimsy Gamepad",
+            "/dev/input/event3 045e:028e Xbox 360 Controller",
+            "",
+            "/dev/input/event12 054c:0ce6 DualSense Wireless Controller",
+    };
+    EXPECT_EQ(nanolinux::launcher::joypadIndexes(players), (std::vector<int>{1, 0, 3, 2, 4, 5, 6, 7}));
+    EXPECT_EQ(nanolinux::launcher::joypadIndexes({}), (std::vector<int>{0, 1, 2, 3, 4, 5, 6, 7}));
+    using nanolinux::launcher::reservedDevice;
+    EXPECT_EQ(reservedDevice(players[1]), "045e:028e Xbox 360 Controller");
+    EXPECT_EQ(reservedDevice("- 057E:2009 Pro \"Controller\""), "057e:2009 Pro Controller");
+    EXPECT_EQ(reservedDevice(""), "");
+    EXPECT_EQ(reservedDevice("/dev/input/event1 nope Name"), "");
+    EXPECT_EQ(reservedDevice("/dev/input/event1 045e:028e"), "");
+}
+
+// The append config (LIBRARY-FORMAT.md 4.17; controls.md 11.3 items 1 and 2).
+TEST(LauncherPads, TheAppendConfig) {
+    LaunchPlan plan;
+    plan.systemDirectory = "/storage/9602-C755/emulator_config/retroarch/system";
+    GameFacts facts;
+    facts.players = {"/dev/input/event5 5448:0001 Thimsy Gamepad", "/dev/input/event9 045e:028e Xbox 360 Controller"};
+    const std::string text = nanolinux::launcher::retroarchAppend(plan, facts, "/run/thimsy/ra-autoconfig");
+    const std::vector<std::string> lines = split(text, '\n');
+    auto has = [&](const std::string& line) { return std::find(lines.begin(), lines.end(), line) != lines.end(); };
+    EXPECT_TRUE(has("input_joypad_driver = \"udev\""));
+    EXPECT_TRUE(has("input_autodetect_enable = \"true\""));
+    EXPECT_TRUE(has("joypad_autoconfig_dir = \"/run/thimsy/ra-autoconfig\""));
+    EXPECT_TRUE(has("system_directory = \"/storage/9602-C755/emulator_config/retroarch/system\""));
+    EXPECT_TRUE(has("input_player1_joypad_index = \"0\""));
+    EXPECT_TRUE(has("input_player1_device_reservation_type = \"1\""));
+    EXPECT_TRUE(has("input_player1_reserved_device = \"5448:0001 Thimsy Gamepad\""));
+    EXPECT_TRUE(has("input_player2_joypad_index = \"1\""));
+    EXPECT_TRUE(has("input_player2_reserved_device = \"045e:028e Xbox 360 Controller\""));
+    EXPECT_TRUE(has("input_player3_device_reservation_type = \"0\""));
+    EXPECT_TRUE(has("input_player3_reserved_device = \"\""));
+    EXPECT_TRUE(has("input_player8_joypad_index = \"7\""));
+    for (const std::string& l : lines) EXPECT_EQ(l.find("ALSA"), std::string::npos) << l;
+    plan.systemDirectory.clear();
+    EXPECT_EQ(nanolinux::launcher::retroarchAppend(plan, facts, "/x").find("system_directory"), std::string::npos);
+}
+
+// P-56: one autoconfig folder with the shipped set and padd's Thimsy Gamepad profile.
+TEST(LauncherPads, TheAutoconfigFolder) {
+    compat_test::ScratchDir d;
+    ASSERT_FALSE(d.path().empty());
+    ASSERT_EQ(mkdir((d / "shipped").c_str(), 0755), 0);
+    for (const char* n : {"Xbox 360 Controller.cfg", "Sony DualSense.cfg", "README.md"}) {
+        FILE* f = fopen((d / "shipped/" + n).c_str(), "w");
+        ASSERT_TRUE(f != nullptr);
+        fclose(f);
+    }
+    const std::string padd = d / "input/autoconfig/udev/Thimsy Gamepad.cfg";
+    std::string err;
+    ASSERT_TRUE(nanolinux::launcher::prepareAutoconfig(d / "ra", d / "shipped", padd, &err)) << err;
+    char target[PATH_MAX] = {};
+    ASSERT_GT(readlink((d / "ra/udev/Xbox 360 Controller.cfg").c_str(), target, sizeof target - 1), 0);
+    EXPECT_EQ(std::string(target), d / "shipped/Xbox 360 Controller.cfg");
+    EXPECT_EQ(access((d / "ra/udev/Sony DualSense.cfg").c_str(), F_OK), 0);
+    struct stat st;
+    EXPECT_NE(lstat((d / "ra/udev/README.md").c_str(), &st), 0);   // .cfg files only
+    memset(target, 0, sizeof target);
+    ASSERT_GT(readlink((d / "ra/udev/Thimsy Gamepad.cfg").c_str(), target, sizeof target - 1), 0);
+    EXPECT_EQ(std::string(target), padd);   // dangling until padd writes it, which is fine
+    // Once per boot for the shipped set (the marker); padd's link every time.
+    FILE* f = fopen((d / "shipped/Later.cfg").c_str(), "w");
+    ASSERT_TRUE(f != nullptr);
+    fclose(f);
+    ASSERT_EQ(unlink((d / "ra/udev/Thimsy Gamepad.cfg").c_str()), 0);
+    ASSERT_TRUE(nanolinux::launcher::prepareAutoconfig(d / "ra", d / "shipped", padd, &err)) << err;
+    EXPECT_NE(lstat((d / "ra/udev/Later.cfg").c_str(), &st), 0);
+    EXPECT_EQ(lstat((d / "ra/udev/Thimsy Gamepad.cfg").c_str(), &st), 0);
+    // No shipped set (a tier without the package): only padd's.
+    ASSERT_TRUE(nanolinux::launcher::prepareAutoconfig(d / "ra2", d / "none", padd, &err)) << err;
+    EXPECT_EQ(lstat((d / "ra2/udev/Thimsy Gamepad.cfg").c_str(), &st), 0);
+}
+
+// launch.json as linux/docs/session.md "Launches" reads it.
+TEST(LauncherHandOff, LaunchJsonFields) {
+    const std::vector<emudefs::Definition> defs = {parseDef(retroarchDef("")), parseDef(ppssppDef())};
+    LaunchPlan plan;
+    std::string err;
+    const std::string rom = "/storage/1234-ABCD/ROMs/PSP/a \"quoted\" game.iso";
+    ASSERT_TRUE(nanolinux::launcher::planFor(packageRequest("org.ppsspp.ppsspp", rom, "psp"), defs, context(), &plan,
+                                             &err));
+    GameFacts facts;
+    facts.locale = "ja-JP";
+    facts.panelRotation = 270;
+    std::vector<EnvVar> vars = nanolinux::launcher::gameVariables(facts);
+    vars.emplace_back("HOME", "/storage/nano");   // Nano's value wins over the definition's
+    android::njson::Value v;
+    ASSERT_TRUE(android::njson::parse(nanolinux::launcher::launchJson(plan, facts, vars), &v));
+    EXPECT_EQ(v.getInt("version"), 1);
+    EXPECT_EQ(v.getString("definition"), "ppsspp");
+    EXPECT_EQ(v.getString("kind"), "standalone");
+    const android::njson::Value* argv = v.find("argv");
+    ASSERT_TRUE(argv != nullptr && argv->isArray());
+    ASSERT_EQ(argv->arr.size(), 3u);
+    EXPECT_EQ(argv->arr[2].asString(), rom);
+    const android::njson::Value* env = v.find("env");
+    ASSERT_TRUE(env != nullptr && env->isObject());
+    EXPECT_EQ(env->getString("HOME"), "/storage/nano");
+    EXPECT_EQ(env->getString("LANG"), "ja_JP.UTF-8");
+    EXPECT_EQ(env->getString("SDL_JOYSTICK_HIDAPI"), "0");
+    EXPECT_EQ(env->find("ALSA_CARD"), nullptr);
+    EXPECT_EQ(env->find("THIMSY_OUTPUT"), nullptr);
+    EXPECT_EQ(v.find("output"), nullptr);   // the stage's default connector
+    EXPECT_EQ(v.getInt("rotation", -1), 270);
+    EXPECT_EQ(v.getString("hook"), "preload");
+    EXPECT_EQ(v.getString("display"), "kms");
+    EXPECT_EQ(v.getString("rom"), rom);
+    EXPECT_EQ(v.getString("close"), "sigterm");
+    EXPECT_EQ(v.getInt("first_frame_timeout_s"), 30);
+    EXPECT_EQ(v.getString("system"), "psp");
+    EXPECT_EQ(v.getString("package"), "org.ppsspp.ppsspp");
+    EXPECT_EQ(v.find("sdl"), nullptr);   // the session's default, system: the definition's sdl is no preload
+    // Docked (D-2c): the connector, rotation 0, THIMSY_OUTPUT.
+    facts.docked = true;
+    facts.output = "HDMI-A-1";
+    ASSERT_TRUE(android::njson::parse(
+            nanolinux::launcher::launchJson(plan, facts, nanolinux::launcher::gameVariables(facts)), &v));
+    EXPECT_EQ(v.getString("output"), "HDMI-A-1");
+    EXPECT_EQ(v.getInt("rotation", -1), 0);
+    EXPECT_EQ(v.find("env")->getString("THIMSY_OUTPUT"), "HDMI-A-1");
+    // RetroArch's: linked, closed by its QUIT command.
+    ASSERT_TRUE(nanolinux::launcher::planFor(coreRequest("snes9x", "/r/a.sfc"), defs, context(), &plan, &err));
+    ASSERT_TRUE(android::njson::parse(nanolinux::launcher::launchJson(plan, facts, {}), &v));
+    EXPECT_EQ(v.getString("kind"), "retroarch");
+    EXPECT_EQ(v.getString("hook"), "linked");
+    EXPECT_EQ(v.getString("close"), "retroarch");
+    EXPECT_EQ(v.getString("core"), "snes9x");
+}
+
+// O1's hand-off, the whole path: a commit through the control keys, then leaveQueued(): launch.json,
+// the append config and the session's "launch" request; Nano starts nothing, sets no pid, and the
+// handshake is cleared.
+TEST_F(LauncherTest, TheLaunchIsHandedToTheSession) {
+    using Leave = LinuxLauncher::Leave;
+    script("exit 0\n");
+    options.start = nanolinux::launcher::Start::HandOff;
+    LinuxLauncher* launcher = installPlatform();
+    ASSERT_TRUE(launcher != nullptr);
+    EXPECT_EQ(launcher->start(), nanolinux::launcher::Start::HandOff);
+    property_set("persist.sys.locale", "es-ES");
+    property_set("sys.thimsy.padd.player.1", "/dev/input/event4 5448:0001 Thimsy Gamepad");
+    const std::string rom = "/storage/1234-ABCD/ROMs/snes/a.sfc";
+    android::commitLaunch(LaunchTuple()
+                                  .romPath(rom)
+                                  .game("snes", rom, "/c/snes9x_libretro_android.so")
+                                  .core("/c/snes9x_libretro_android.so")
+                                  .app("com.retroarch.aarch64")
+                                  .doLaunch("1"));
+    ASSERT_TRUE(launcher->queued());
+    EXPECT_TRUE(requests.empty());   // nothing is asked while the menu runs
+    int pid = 0;
+    ASSERT_EQ(nanolinux::launcher::leaveQueued(&pid), Leave::HandedOff);
+    EXPECT_EQ(pid, -1);
+    EXPECT_EQ(requests, (std::vector<std::string>{"launch"}));
+    EXPECT_EQ(get(nanolinux::launcher::kGamePidKey), "");   // the session's to write
+    EXPECT_EQ(get("sys.gammaos.nano.launch_rom"), "");      // over for Nano
+    EXPECT_EQ(display.joined(), "");                        // Nano's exit frees the card
+    usleep(50 * 1000);
+    EXPECT_NE(access(out.c_str(), F_OK), 0);                // no child
+    android::njson::Value v;
+    ASSERT_TRUE(android::njson::parse(compat_test::readFile(options.runDir + "/launch.json"), &v));
+    EXPECT_EQ(v.getString("definition"), "retroarch");
+    EXPECT_EQ(v.getString("rom"), rom);
+    const android::njson::Value* argv = v.find("argv");
+    ASSERT_TRUE(argv != nullptr);
+    std::string joined;
+    for (const android::njson::Value& a : argv->arr) joined += (joined.empty() ? "" : " ") + a.asString();
+    EXPECT_EQ(joined, options.retroarch + " " + raArgs(rom));
+    EXPECT_EQ(v.find("env")->getString("LANG"), "es_ES.UTF-8");
+    const std::string appendText = compat_test::readFile(append);
+    EXPECT_NE(appendText.find("input_player1_reserved_device = \"5448:0001 Thimsy Gamepad\""), std::string::npos)
+            << appendText;
+    EXPECT_NE(appendText.find("joypad_autoconfig_dir = \"" + options.runDir + "/ra-autoconfig\""), std::string::npos);
+    EXPECT_EQ(access((options.runDir + "/launch.json.tmp").c_str(), F_OK), -1);   // renamed into place
+    EXPECT_EQ(nanolinux::launcher::leaveQueued(&pid), Leave::NoLaunch);
+    EXPECT_EQ(requests.size(), 1u);
+}
+
+// A refused launch is not handed over: no launch.json, no request.
+TEST_F(LauncherTest, ARefusedLaunchIsNotHandedOver) {
+    using Leave = LinuxLauncher::Leave;
+    options.start = nanolinux::launcher::Start::HandOff;
+    std::unique_ptr<LinuxLauncher> l = make();
+    std::string err;
+    EXPECT_FALSE(l->launch(packageRequest("org.ppsspp.ppsspp", "/r/a.iso"), &err));
+    EXPECT_EQ(l->startAndLeave(nullptr, &err), Leave::NotStarted);
+    EXPECT_TRUE(requests.empty());
+    EXPECT_NE(access((options.runDir + "/launch.json").c_str(), F_OK), 0);
+}
+
+// The test switch's fork gives the child the definition's environment, the game's variables and
+// the definition's folder.
+TEST_F(LauncherTest, TheForkPassesTheGamesVariablesAndFolder) {
+    const std::string program = dir_ / "standalone";
+    ASSERT_TRUE(writeExecutable(program, "#!/bin/sh\npwd > '" + out + "'\necho \"$1|$FOO|$LANG|$THIMSY_OUTPUT|$SDL_JOYSTICK_HIDAPI\" >> '" +
+                                                 out + "'\n"));
+    ASSERT_EQ(mkdir((dir_ / "games").c_str(), 0755), 0);
+    defs.push_back(parseDef(R"({"schema": 1, "id": "sa", "name": "SA", "kind": "standalone", "packages": ["com.sa"],
+  "systems": ["sa"], "launch": {"linux": [{"id": "sa", "argv": [")" + program + R"(", "{file.name}"],
+    "cwd": "{file.dir}", "env": {"FOO": "bar"}}]}})"));
+    property_set("persist.sys.locale", "it-IT");
+    property_set("sys.thimsy.display.docked", "1");
+    property_set("sys.thimsy.display.output", "HDMI-A-1");
+    std::unique_ptr<LinuxLauncher> l = make();
+    EXPECT_EQ(l->start(), nanolinux::launcher::Start::Fork);
+    std::string err;
+    ASSERT_TRUE(launchNow(*l, packageRequest("com.sa", dir_ / "games/x.bin"), &err)) << err;
+    ASSERT_TRUE(nanolinux::launcher::waitForChild(*l, 5).has_value());
+    char real[PATH_MAX] = {};
+    ASSERT_TRUE(realpath((dir_ / "games").c_str(), real) != nullptr);
+    EXPECT_EQ(compat_test::readFile(out), std::string(real) + "\nx.bin|bar|it_IT.UTF-8|HDMI-A-1|0\n");
+    EXPECT_NE(access(append.c_str(), F_OK), 0);   // only RetroArch's launches write the append config
+}
+
+// Start::Auto: the hand-off, unless THIMSY_LAUNCH_FORK=1.
+TEST_F(LauncherTest, TheTestSwitch) {
+    options.start = nanolinux::launcher::Start::Auto;
+    unsetenv(nanolinux::launcher::kForkSwitchEnv);
+    EXPECT_EQ(make()->start(), nanolinux::launcher::Start::HandOff);
+    setenv(nanolinux::launcher::kForkSwitchEnv, "1", 1);
+    EXPECT_EQ(make()->start(), nanolinux::launcher::Start::Fork);
+    setenv(nanolinux::launcher::kForkSwitchEnv, "0", 1);
+    EXPECT_EQ(make()->start(), nanolinux::launcher::Start::HandOff);
+    unsetenv(nanolinux::launcher::kForkSwitchEnv);
+}
+
+// The emulator that runs: the session's definition key first (a wrapper such as drastic-run is not
+// its own executable), else the executable through the definitions.
+TEST(LauncherEmulators, RunningByTheSessionsDefinition) {
+    compat_test::ScratchDir proc;
+    ASSERT_FALSE(proc.path().empty());
+    const std::vector<emudefs::Definition> defs = {parseDef(retroarchDef("")), parseDef(ppssppDef()),
+                                                   parseDef(drasticDef()), parseDef(portDef())};
+    Options o;
+    o.definitions = &defs;
+    ASSERT_EQ(mkdir((proc / "200").c_str(), 0755), 0);
+    ASSERT_EQ(symlink("/storage/.config/drastic/drastic", (proc / "200/exe").c_str()), 0);
+    EXPECT_EQ(nanolinux::launcher::runningEmulatorsAt(proc.path(), "200", o, "drastic"),
+              (std::set<std::string>{"com.dsemu.drastic"}));
+    EXPECT_TRUE(nanolinux::launcher::runningEmulatorsAt(proc.path(), "200", o).empty());   // its copy: unknown
+    ASSERT_EQ(mkdir((proc / "201").c_str(), 0755), 0);
+    ASSERT_EQ(symlink("/usr/bin/ppsspp", (proc / "201/exe").c_str()), 0);
+    EXPECT_EQ(nanolinux::launcher::runningEmulatorsAt(proc.path(), "201", o),
+              (std::set<std::string>{"org.ppsspp.ppsspp"}));
+    EXPECT_EQ(nanolinux::launcher::runningEmulatorsAt(proc.path(), "201", o, "portmaster"),
+              (std::set<std::string>{"emu:portmaster"}));
+    EXPECT_TRUE(nanolinux::launcher::runningEmulatorsAt(proc.path(), "202", o, "drastic").empty());   // gone
+    EXPECT_EQ(nanolinux::launcher::definitionId(nullptr), "");
 }
 
 }  // namespace

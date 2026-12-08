@@ -2856,10 +2856,14 @@
   },
   "platform/linux/Launcher.cpp": {
    "includes": [
+    "nano:NanoJson.h",
+    "nano:NanoLaunch.h",
     "nano:NanoLaunchCommit.h",
     "nano:NanoMenuUtils.h",
+    "nano:platform/linux/Emulators.h",
     "nano:platform/linux/Launcher.h",
     "nano:platform/linux/ShellGate.h",
+    "nano:platform/linux/display/Display.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
    ]
@@ -2867,6 +2871,7 @@
   "platform/linux/Launcher.h": {
    "includes": [
     "libthimsy:thimsy/padd_protocol.h",
+    "nano:NanoEmuDefs.h",
     "nano:NanoPlatform.h",
     "nano:platform/linux/ControlKeys.h"
    ]
@@ -3410,6 +3415,8 @@
     "missing:ControlKeys.h",
     "missing:Launcher.h",
     "missing:compat_test_util.h",
+    "nano:NanoEmuDefs.h",
+    "nano:NanoJson.h",
     "nano:NanoLaunchCommit.h",
     "nano:NanoPlatform.h",
     "shim:compat/include/cutils/properties.h"
