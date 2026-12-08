@@ -182,6 +182,8 @@ platform/firmware/InputPolicy.cpp
 platform/firmware/Launcher.cpp
 # platform/firmware/Network.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/Network.cpp
+# platform/firmware/OverlayLayerSf.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
+platform/firmware/OverlayLayerSf.cpp
 # platform/firmware/PerfMode.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/PerfMode.cpp
 # platform/firmware/Platform.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)

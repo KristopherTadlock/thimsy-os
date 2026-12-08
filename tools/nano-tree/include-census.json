@@ -577,6 +577,7 @@
     "nano:NanoPlatform.h",
     "nano:NanoScreenCal.h",
     "nano:NanoScreenChoice.h",
+    "nano:platform/seams/OverlayLayer.h",
     "shim:compat/include/android-base/properties.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/sys/system_properties.h",
@@ -972,6 +973,7 @@
     "nano:NanoRescueShm.h",
     "nano:NanoScreenChoice.h",
     "nano:NanoSdMove.h",
+    "nano:platform/seams/OverlayLayer.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/sys/system_properties.h",
     "shim:compat/include/utils/Log.h",
@@ -1244,6 +1246,7 @@
     "nano:NanoMenuStrings.h",
     "nano:NanoOverlayRaise.h",
     "nano:NanoPlatform.h",
+    "nano:platform/seams/OverlayLayer.h",
     "nano:xmb_icons.h",
     "shim:compat/include/android-base/properties.h",
     "shim:compat/include/cutils/properties.h",
@@ -2102,6 +2105,23 @@
     "nano:NanoPlatform.h"
    ]
   },
+  "platform/firmware/OverlayLayerSf.cpp": {
+   "includes": [
+    "lib:egl:EGL/egl.h",
+    "nano:platform/seams/OverlayLayer.h",
+    "shim:compat/include/utils/Log.h",
+    "shim:compat/include/utils/StrongPointer.h",
+    "stub:compat/stubs/include/android/native_window.h",
+    "stub:compat/stubs/include/gui/LayerState.h",
+    "stub:compat/stubs/include/gui/Surface.h",
+    "stub:compat/stubs/include/gui/SurfaceComposerClient.h",
+    "stub:compat/stubs/include/gui/SurfaceControl.h",
+    "stub:compat/stubs/include/ui/LayerStack.h",
+    "stub:compat/stubs/include/ui/PixelFormat.h",
+    "stub:compat/stubs/include/ui/Rect.h",
+    "stub:compat/stubs/include/utils/String8.h"
+   ]
+  },
   "platform/firmware/PerfMode.cpp": {
    "includes": [
     "nano:platform/seams/PerfMode.h"
@@ -2340,6 +2360,17 @@
   "platform/host/FakeNetwork.h": {
    "includes": [
     "nano:NanoPlatform.h"
+   ]
+  },
+  "platform/host/FakeOverlayLayer.cpp": {
+   "includes": [
+    "nano:platform/host/FakeOverlayLayer.h",
+    "nano:platform/host/HostControl.h"
+   ]
+  },
+  "platform/host/FakeOverlayLayer.h": {
+   "includes": [
+    "nano:platform/seams/OverlayLayer.h"
    ]
   },
   "platform/host/FakePerfMode.cpp": {
@@ -2594,6 +2625,15 @@
     "nano:platform/linux/actions/Network.h",
     "nano:platform/linux/actions/SystemActions.h",
     "nano:platform/linux/display/Display.h"
+   ]
+  },
+  "platform/linux/OverlayLayer.cpp": {
+   "includes": [
+    "lib:egl:EGL/egl.h",
+    "nano:NanoPlatform.h",
+    "nano:platform/linux/GamePause.h",
+    "nano:platform/seams/OverlayLayer.h",
+    "shim:compat/include/log/log.h"
    ]
   },
   "platform/linux/PerfMode.cpp": {
@@ -2963,6 +3003,13 @@
     "missing:actions/Run.h",
     "missing:compat_test_util.h",
     "shim:compat/include/cutils/properties.h"
+   ]
+  },
+  "platform/linux/tests/overlaylayer_test.cpp": {
+   "includes": [
+    "lib:egl:EGL/egl.h",
+    "missing:compat_test_util.h",
+    "nano:platform/seams/OverlayLayer.h"
    ]
   },
   "platform/linux/tests/power_test.cpp": {
@@ -3756,6 +3803,14 @@
     "nano:test/host/headless/tests/headless_test_util.h"
    ]
   },
+  "test/host/headless/tests/fake_overlaylayer_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:platform/host/FakeOverlayLayer.h",
+    "nano:platform/host/HostControl.h",
+    "nano:test/host/headless/tests/headless_test_util.h"
+   ]
+  },
   "test/host/headless/tests/fake_power_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -4342,6 +4397,12 @@
    "includes": [
     "gtest:gtest/gtest.h",
     "nano:NanoUtf8Case.h"
+   ]
+  },
+  "test/unit/OverlayLayer_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:platform/seams/OverlayLayer.h"
    ]
   },
   "test/unit/nano_test_fs.h": {
@@ -6791,6 +6852,27 @@
    ],
    "needs": {}
   },
+  "platform/firmware/OverlayLayerSf.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {
+    "lib:egl": [
+     "EGL/egl.h"
+    ],
+    "stub": [
+     "android/native_window.h",
+     "gui/LayerState.h",
+     "gui/Surface.h",
+     "gui/SurfaceComposerClient.h",
+     "gui/SurfaceControl.h",
+     "ui/LayerStack.h",
+     "ui/PixelFormat.h",
+     "ui/Rect.h",
+     "utils/String8.h"
+    ]
+   }
+  },
   "platform/firmware/PerfMode.cpp": {
    "modules": [
     "gammaos-nano"
@@ -7572,6 +7654,12 @@
    ],
    "needs": {}
   },
+  "test/unit/OverlayLayer_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "tools/nano_buttonmap.cpp": {
    "modules": [
     "nano-buttonmap"
@@ -7715,6 +7803,7 @@
    "platform/firmware/InputPolicy.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Launcher.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Network.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/OverlayLayerSf.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/PerfMode.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Platform.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Power.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",

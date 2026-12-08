@@ -26,7 +26,9 @@
 // i.e. Nano mode).
 //
 // Surface creation (translucent RGBA, hidden, very high Z) happens in
-// NanoMenu::readyToRun()'s SF path, branched on mOverlayMode. Here we:
+// NanoMenu::readyToRun()'s SF path, branched on mOverlayMode, through the overlay
+// layer seam (platform/seams/OverlayLayer.h, CU-OVERLAY-SEAM), which also shows,
+// hides and presents the layer for the code below. Here we:
 //   - overlayInitLayer(): apply the background blur radius once and confirm the
 //     layer starts hidden;
 //   - overlayPoll(): every tick, read sys.gammaos.nano.show_overlay (set by
@@ -61,6 +63,7 @@
 #include "NanoCloseLabel.h"   // Close Game / Close App and its confirmation
 #include "NanoFocus.h"        // who has focus when the overlay is raised
 #include "NanoRescueShm.h"    // the heartbeat nano-rescue watches
+#include "platform/seams/OverlayLayer.h"   // the overlay's layer: ready, show, hide, opacity
 
 #include <stdlib.h>
 #include <stdio.h>
@@ -145,7 +148,7 @@ void NanoMenu::overlayInitLayer() {
     mPs3Xmb = true;
     mXmbMode = false;
 
-    if (mFlingerSurfaceControl == nullptr || mSession == nullptr) {
+    if (!nanoseam::overlaylayer::ready()) {
         // SurfaceFlinger may not have produced a usable surface control yet (the
         // service can start at boot_completed before SF is fully ready). Do NOT
         // mark the layer initialised so the threadLoop gate retries on the next
@@ -167,9 +170,7 @@ void NanoMenu::overlayInitLayer() {
     // shows through live and we paint an 80% dark scrim + the XMB chrome over it
     // (render()). No capture/blur/freeze, so the overlay appears instantly. Just
     // make sure we start hidden.
-    SurfaceComposerClient::Transaction t;
-    t.hide(mFlingerSurfaceControl);
-    t.apply();
+    nanoseam::overlaylayer::hide();
     mOverlayShown = false;
     mOverlayInited = true;   // only NOW, after the surface control is confirmed
     overlayHeartbeatInit();   // nano-rescue watches it from now on (PLAN.md section 4.2)
@@ -739,7 +740,7 @@ void NanoMenu::overlayShow() {
     mBackHeld = false;
     mKeyReplay.clear();
     navRelease(NavDir::None);   // its release may be among the events dropped while hidden
-    if (mFlingerSurfaceControl == nullptr) {
+    if (!nanoseam::overlaylayer::ready()) {
         ALOGW("overlay: show requested but no SF surface control; clearing request");
         property_set("sys.gammaos.nano.show_overlay", "0");
         return;
@@ -1346,15 +1347,15 @@ void NanoMenu::overlayHide() {
         overlaySetUclampMin(0);
     }
 
-    if (mFlingerSurfaceControl != nullptr) {
-        SurfaceComposerClient::Transaction t;
-        t.hide(mFlingerSurfaceControl);
+    if (nanoseam::overlaylayer::ready()) {
         mMonitorLayerShown = false;
         // Also hide the secondary (bottom) surface, atomically with the primary, so the DSi
         // in-game overlay's opaque RGBX bottom panel never covers the resumed game's bottom
         // screen. The render-loop toggle also hides it (show_overlay=0), this is the belt.
-        for (const auto& sc : mSecondaryWallpaperControls) t.hide(sc);
-        t.apply();
+        std::vector<void*> secondaries;
+        secondaries.reserve(mSecondaryWallpaperControls.size());
+        for (const auto& sc : mSecondaryWallpaperControls) secondaries.push_back(sc.get());
+        nanoseam::overlaylayer::hide(secondaries.data(), secondaries.size());
         mNdsSecondaryShown = false;   // re-show on the next summon
         mTopRingShown = false;        // this hide also covers any focus-ring layer state
     }
@@ -1443,18 +1444,11 @@ void NanoMenu::overlayResume() {
 // Must run on the render thread: eglSwapInterval applies to the surface current
 // on the calling thread.
 void NanoMenu::overlayApplyPresentMode() {
-    if (mFlingerSurfaceControl != nullptr) {
+    if (nanoseam::overlaylayer::ready()) {
         bool opaque = mOverlayWallpaper &&
             property_get_bool("persist.gammaos.nano.overlay.opaque_wallpaper", true);
-        SurfaceComposerClient::Transaction()
-            .setFlags(mFlingerSurfaceControl,
-                      opaque ? layer_state_t::eLayerOpaque : 0u,
-                      layer_state_t::eLayerOpaque)
-            // Belt-and-braces: make sure no background blur is requested on
-            // this layer (nano never sets one, but blur with nothing behind
-            // the launcher wallpaper would be pure SF GPU waste).
-            .setBackgroundBlurRadius(mFlingerSurfaceControl, 0)
-            .apply();
+        // Android: the layer's eLayerOpaque flag, and no background blur (OverlayLayerSf.cpp).
+        nanoseam::overlaylayer::setOpaque(opaque);
         ALOGI("overlay: layer opaque=%d (wallpaper=%d)",
               opaque ? 1 : 0, mOverlayWallpaper ? 1 : 0);
     }
@@ -3231,21 +3225,17 @@ void NanoMenu::dualPanelTick() {
     }
     if (mOverlayMode) {
         // The monitor layer: up with the overlay, but not while the UI is on the panel beside a game.
-        if (mOverlayShown && !mOverlayPendingShow && mFlingerSurfaceControl != nullptr) {
+        if (mOverlayShown && !mOverlayPendingShow && nanoseam::overlaylayer::ready()) {
             const bool want = !(mUiOnPanel && !mOverlayWallpaper);
             if (want && !mMonitorLayerShown) {
                 if (!mUiOnPanel) {
                     mOverlayPendingShow = true;   // this frame draws it
                 } else {
-                    SurfaceComposerClient::Transaction t;   // it holds a frame of the home (mMonitorFresh)
-                    t.show(mFlingerSurfaceControl);
-                    t.apply();
+                    nanoseam::overlaylayer::show();   // it holds a frame of the home (mMonitorFresh)
                     mMonitorLayerShown = true;
                 }
             } else if (!want && mMonitorLayerShown) {
-                SurfaceComposerClient::Transaction t;
-                t.hide(mFlingerSurfaceControl);
-                t.apply();
+                nanoseam::overlaylayer::hide();
                 mMonitorLayerShown = false;
             }
         }
