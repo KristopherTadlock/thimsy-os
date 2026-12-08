@@ -1,0 +1,46 @@
+# Start+Select LED, padd's half (core/StartSelect.h; docs/linux/DECISIONS.md CU-RGB-LED-7, 12) on
+# the RG ARC-D: with persist.gammaos.startselectled at 1, padd writes sys.thimsy.padd.startselect "1"
+# when Start and Select are held together and "0" when that ends, only on a change. The keys still
+# reach the pad (on the home nothing is withheld). Turned off, nothing is written.
+device ../../../../board/rk3566/devices/anbernic-rg-arc-d.json
+set persist.gammaos.startselectled=1
+node event2 name="gpio-keys-control" phys="gpio-keys/input0" bus=0x19
+caps event2 keys BTN_SOUTH BTN_EAST BTN_C BTN_NORTH BTN_WEST BTN_Z BTN_TL BTN_TR BTN_TL2 BTN_TR2 BTN_SELECT BTN_START BTN_DPAD_UP BTN_DPAD_DOWN BTN_DPAD_LEFT BTN_DPAD_RIGHT
+node event3 name="adc-keys-home" phys="adc-keys/input0" bus=0x19
+caps event3 keys BTN_BACK
+node event4 name="pwm-vibrator" bus=0x19
+caps event4 ff FF_RUMBLE
+# Start, then Select: "1" once both are held.
+100 event2 EV_KEY BTN_START 1
+100 event2 EV_SYN SYN_REPORT 0
+120 event2 EV_KEY BTN_SELECT 1
+120 event2 EV_SYN SYN_REPORT 0
+# Start let go: "0". Pressed again: "1".
+200 event2 EV_KEY BTN_START 0
+200 event2 EV_SYN SYN_REPORT 0
+250 event2 EV_KEY BTN_START 1
+250 event2 EV_SYN SYN_REPORT 0
+# Start let go, then Select: one "0".
+300 event2 EV_KEY BTN_START 0
+300 event2 EV_SYN SYN_REPORT 0
+310 event2 EV_KEY BTN_SELECT 0
+310 event2 EV_SYN SYN_REPORT 0
+# Held again, then the setting turned off while held: "0" at once.
+400 event2 EV_KEY BTN_SELECT 1
+400 event2 EV_SYN SYN_REPORT 0
+410 event2 EV_KEY BTN_START 1
+410 event2 EV_SYN SYN_REPORT 0
+450 set persist.gammaos.startselectled=0
+500 event2 EV_KEY BTN_START 0
+500 event2 EV_SYN SYN_REPORT 0
+510 event2 EV_KEY BTN_SELECT 0
+510 event2 EV_SYN SYN_REPORT 0
+# Off: the chord writes nothing.
+600 event2 EV_KEY BTN_START 1
+600 event2 EV_SYN SYN_REPORT 0
+610 event2 EV_KEY BTN_SELECT 1
+610 event2 EV_SYN SYN_REPORT 0
+650 event2 EV_KEY BTN_START 0
+650 event2 EV_SYN SYN_REPORT 0
+660 event2 EV_KEY BTN_SELECT 0
+660 event2 EV_SYN SYN_REPORT 0

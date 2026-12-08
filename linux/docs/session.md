@@ -642,6 +642,8 @@ so they agree. Each is written by one module only.
 | `sys.thimsy.game.definition` | SESSION-LAUNCH's `Launch` module | PADD-ACTIONS (per-emulator action sets); the overlay | The running launch's definition id (Other keys, above). |
 | `sys.thimsy.bt.resume` | BT-AGENT's `BtSleep` module, after a wake that follows a sleep it powered Bluetooth off for | `thimsy-btagent` (`bluetooth.md`) | A number that changes at each such wake (the session's clock in ms): power the controller on and reconnect the trusted input devices. |
 | `sys.thimsy.btagent.ready` | `thimsy-btagent` (not a module) | `BtSleep`; Nano's Linux Network | `1` while the pairing agent is BlueZ's default agent. |
+| `sys.thimsy.leds.follow` | RGB-FOLLOW's sampler (Nano at the home, the plane hook over a game), at Sampling FPS | RGB-LED's `Leds` module | Follow Screen's colour: `RRGGBB` for every LED, or `RRGGBB,RRGGBB` for the left and the right side (`#` allowed). Shown as it comes (the sampler applied the brightness), with a fade of one sample period. Unset: no sample yet (the LEDs stay dark in Follow Screen). |
+| `sys.thimsy.padd.startselect` | thimsy-padd, only while `persist.gammaos.startselectled` is `1` (`core/StartSelect.h`, CU-RGB-LED-12) | RGB-LED's `Leds` module | `1` while Start and Select are held together on a pad, `0` after; written on a change only. Its turning `1` flashes the LEDs when Start+Select LED is on. |
 | a game's `ALSA_CARD` | AUDIO-ROUTE's `AudioCard` module, as a game-environment contribution, chosen at the launch | the game (ALSA's `default`, `default`'s `CARD` argument in 20-route.conf) | From SESSION-LAUNCH on (the session forks every game) this module contribution is the game's one source of `ALSA_CARD`, and Nano's launcher does not set it; the session's own code puts no `ALSA_CARD` in a game's environment. Until then a game Nano starts inherits Nano's `ALSA_CARD` (Sound card, above). Nano's own `ALSA_CARD` stays the session's choice (Sound card, above): `AudioCard` adds only `THIMSY_AUDIO_ROUTE` to Nano's environment. |
 | `sys.thimsy.audio.headphones` | EQ's `Jack` module, on every change | thimsy-eq's plugin (Speaker Only); AUDIO-BT's Multi-Volume | `1` while a plug is in the headphone jack, else `0`. From the jack's extcon (`HEADPHONE=1` or `MICROPHONE=1`, Android's source), re-read at each extcon uevent, or from its input switch (`SW_HEADPHONE_INSERT`, `SW_MICROPHONE_INSERT`), read with `EVIOCGSW` every 500 ms only while Enable EQ with Speaker Only, or Multi-Volume, needs it (DECISIONS.md CU-EQ-9). |
 | `THIMSY_AUDIO_EQ` (Nano's and each game's environment) | EQ's `Jack` module | `/etc/alsa/conf.d/30-eq.conf` | `plugin` when thimsy-eq's alsa-lib plugin for the program's ABI is on the image, else `plain` (unset is `plain`): which end AUDIO-ROUTE's `thimsy_pre` takes (CU-EQ-6). |
@@ -859,6 +861,36 @@ uncompiled (OA-36).
 Tests: `tests/update_test.cpp` (the module through a `ModuleHost` with a fake `Services`) and the
 E2E's `SystemUpdate` case (a fake `thimsy-update`).
 
+### LEDs (RGB-LED)
+
+The `Leds` module (`src/modules/Leds.h`, `src/core/LedEffects.h`; DECISIONS.md CU-RGB-LED) drives
+the RGB stick LEDs, the work Android's GammaRGB daemon does in Nano mode. It starts only on a device
+whose `device.json` has an RGB `leds` block it can drive (`linux/schema/device.d/leds.schema.json`:
+`multicolor`, `rgb-nodes` or `serial`; a `pending` block or the importer's list of plain LEDs leaves
+it out).
+
+- **Keys it reads:** Nano's RGB rows (`persist.gammaos.rgb.*`, `persist.gammaos.primary.rgb_hex` and
+  `_custom`, `persist.gammargb.control`, `persist.gammaos.startselectled`), Nano's screen level
+  (`persist.gammaos.nano.brightness`), `sys.thimsy.power.state`, `sys.thimsy.leds.follow` and
+  `sys.thimsy.padd.startselect` (the table above). Each change is applied at once.
+- **Keys it writes:** `persist.gammaos.rgb.effect1.supported` to `effect5.supported` at start, when
+  the stored value differs (Nano's Effect chooser offers an effect only while its flag is `1`).
+- **What the LEDs show:** Off, Follow Screen (the sampler's colour), Solid Colour or effects 1-5
+  (Breathe, Rainbow, Rainbow Wave, Chase, Blink); dark while the screen is off.
+- **Timers:** one, every 40 ms (or 1000 / Fade FPS when that is longer, for a fade), only while an
+  effect runs, a colour fades or the Start+Select flash plays. Otherwise the module wakes only on a
+  key change. In Follow Screen with Fade on, each sample fades over one sample period, so the timer
+  runs for as long as the samples keep changing (CU-RGB-LED-6).
+- **Sleep steps:** `leds-off` before the suspend (at the backlight's rank) and `leds-on` after the
+  wake (every LED written again, the controller's power node on).
+- **Verb:** `leds:flash` plays the flash now; `leds:refresh` reads the settings again and writes every
+  LED. Both answer `ok`.
+- **Hardware:** a `multicolor` LED gets its colour in `multi_intensity` (in its `multi_index` order)
+  and `brightness` at `max_brightness` while lit, `0` when dark; an `rgb-nodes` LED one `brightness`
+  per colour; a `serial` controller one frame per change on its UART (opened non-blocking, raw, at
+  the block's rate; a regular file stands in for it under `--fake-hw`). The block's `power` node is on
+  while any LED is lit.
+
 ## Files
 
 | Path | What |
@@ -926,7 +958,9 @@ as libthimsy's Makefile, and runs:
   exiting, leftovers at start and the session stopping), and the `AudioCard` module
   (`audio_route_test.cpp`: the card published on a key change, a dock change and a settled hotplug,
   each game's card chosen at its launch, the route mode by the key and by the plugins on the
-  image). Every `tests/*_test.cpp` is
+  image), and the RGB LEDs (`leds_test.cpp`: the colours, effects, fades and flash, device.json's
+  `leds` block, the serial frame, the module on a fake multicolor sysfs and a fake UART). Every
+  `tests/*_test.cpp` is
   built and run;
 - the E2E (`tests/e2e/test_e2e.py`): the real binary, sanitized, as
   `thimsy-session --root R --fake-hw --tooldir T`. `ModuleRegistry` checks the registry with the
@@ -937,7 +971,9 @@ as libthimsy's Makefile, and runs:
   start, the volume mirror, function + Volume over a game, and a 7 s Power hold closing the game
   before `poweroff` (it holds the key 7 s). `AudioCardFollows` checks that
   `sys.thimsy.audio.card` follows Audio Output, the dock and a drm uevent with no Nano restart, and
-  that Nano gets `THIMSY_AUDIO_ROUTE=live` while the routing plugin is on the root. The
+  that Nano gets `THIMSY_AUDIO_ROUTE=live` while the routing plugin is on the root. `Leds` checks the RGB LEDs on a device with a
+  multicolor block: the effect flags, Solid Colour from Nano's keys, the power node, the screen off
+  and the verb. The
   scripts' side (the rk3566 hook's profiles, `S00base`'s erase, `D15swap`, `D40time sync`) is
   `linux/tests/test_session_sys.py`;
 - the launch E2E (`tests/e2e/launch_e2e.py`, after it): a Nano that writes `launch.json` and

@@ -167,7 +167,7 @@ class PaddFragments(unittest.TestCase):
     def test_the_header_takes_the_fragments_in_three_times(self):
         text = read(PROTOCOL_H)
         self.assertEqual(text.count('#include "padd_settings.d/fragments.inc"'), 3)
-        for name in ("xform", "chords", "router", "mouse", "actions", "display"):
+        for name in ("xform", "chords", "router", "mouse", "actions", "display", "leds"):
             self.assertIn('__has_include("thimsy/padd_settings.d/%s.inc")' % name,
                           read(os.path.join(PADD_SETTINGS_D, "fragments.inc")))
 

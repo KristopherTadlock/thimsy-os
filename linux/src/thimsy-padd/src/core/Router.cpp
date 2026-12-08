@@ -32,6 +32,7 @@ Router::Router(PadSpec spec, RouterHost* host) : spec_(std::move(spec)), host_(h
 
 KeyHook Router::hookFor(int controller) {
     return [this, controller](const std::vector<KeyEdge>& edges) {
+        startSelect_.keys(controller, edges);  // published after the call (runActions)
         return chords_.keys(controller, edges, now_, &actions_);
     };
 }
@@ -55,6 +56,8 @@ const Layout& Router::attachPad(const std::vector<std::optional<SourceCaps>>& ca
 void Router::padReady(const std::string& eventNode, int64_t nowNs) {
     padReady_ = true;
     padEventNode_ = eventNode;
+    // A "1" an earlier padd left (it stopped with the chord held) would hide the next press's change.
+    if (host_->get(pp::kStartSelectKey) == "1") host_->set(pp::kStartSelectKey, "0");
     applySettings(nowNs);  // the hotkey layer's settings, now that the pad's layout is known
     // A pad Merge Controllers merged while Thimsy Gamepad was not there yet.
     const std::optional<int> m = plan_.merged();
@@ -311,6 +314,7 @@ void Router::stopMerge(int id) {
         std::set<uint16_t> gone;
         merger_->detachMerged(&out, &gone);
         chords_.keysGone(Chords::kBuiltIn, gone);
+        startSelect_.keysGone(Chords::kBuiltIn, gone);
         if (!out.empty()) host_->padEvents(out);
     }
     if (lastPressed_ == id) lastPressed_ = -1;
@@ -417,6 +421,7 @@ void Router::applySettings(int64_t nowNs) {
                                       stickClicks(), spec_.back, spec_.backFallback));
     chords_.setGameRunning(!host_->get(pp::kStagePidKey).empty());
     chords_.setMenuShown(on);
+    startSelect_.setEnabled(StartSelect::enabledValue(host_->get(pp::kStartSelectLedKey)));
     if (on != intercept_) {
         intercept_ = on;
         host_->interceptChanged(on);
@@ -523,6 +528,9 @@ void Router::runActions() {
             }
         }
     }
+    // Start+Select LED: only a change is written, and nothing while the setting is off.
+    std::string startSelect;
+    if (startSelect_.take(&startSelect)) host_->set(pp::kStartSelectKey, startSelect);
     host_->deadline(chords_.nextDeadlineNs());
 }
 

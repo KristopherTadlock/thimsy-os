@@ -10,6 +10,7 @@
 //   mouse.inc    PADD-MOUSE    mouse mode
 //   actions.inc  PADD-ACTIONS  actions (slide, dock wake)
 //   display.inc  DUAL-2        display-mode keys
+//   leds.inc     RGB-LED       Start+Select LED
 // A package adds lines to its own file only; a new fragment name is added here (REG-BUILD's file).
 // The names carry their thimsy/ path (found through the include path every user of
 // thimsy/padd_protocol.h has), so no other project's file of the same name is taken in.
@@ -30,4 +31,7 @@
 #endif
 #if __has_include("thimsy/padd_settings.d/display.inc")
 #include "thimsy/padd_settings.d/display.inc"
+#endif
+#if __has_include("thimsy/padd_settings.d/leds.inc")
+#include "thimsy/padd_settings.d/leds.inc"
 #endif

@@ -30,7 +30,7 @@ import sys
 from collections import OrderedDict
 from pathlib import Path
 
-from . import (configxml, devicejson, dts, emit, firmware, guards, inputplumber, kconfig,
+from . import (configxml, devicejson, dts, emit, firmware, guards, inputplumber, kconfig, leds,
                linuxmk, patches, quirks)
 from .options import Options, words
 from .rocknix import GuardStop, ImportError_, RocknixTree
@@ -216,24 +216,30 @@ def build(args) -> Result:
     for c in sorted(candidates):
         by_norm.setdefault(_norm_name(c), []).append(c)
 
+    # The model, where it came from, the device tree's facts, the tree's origin, and the expanded
+    # device tree text the model was read from (for a name match, a tree the importer has, or ""),
+    # which the LED scan reads too.
     def resolve_model(dtb: str):
         for src, kind in ((oot, "dts"), (from_patches, "patch")):
             text = src.expanded(dtb + ".dts")
             if text:
                 f = dts.facts(text)
                 if f.get("model"):
-                    return f["model"], kind, f, src.files[dtb + ".dts"][1]
+                    return f["model"], kind, f, src.files[dtb + ".dts"][1], text
         if ksrc is not None and (ksrc / (dtb + ".dts")).is_file():
             ks = dts.DtsSource()
             for q in sorted(ksrc.glob("*.dts*")):
                 ks.add(q.name, q.read_text(encoding="utf-8", errors="replace"), "kernel-src")
-            f = dts.facts(ks.expanded(dtb + ".dts") or "")
+            text = ks.expanded(dtb + ".dts") or ""
+            f = dts.facts(text)
             if f.get("model"):
-                return f["model"], "kernel-src", f, None
+                return f["model"], "kernel-src", f, None, text
         hits = by_norm.get(_norm_name(product_id(dtb)), [])
         if len(hits) == 1:
-            return hits[0], "name-match", OrderedDict(), None
-        return None, None, OrderedDict(), None
+            # No model line in any tree: the LED scan still reads a tree the importer has.
+            text = oot.expanded(dtb + ".dts") or from_patches.expanded(dtb + ".dts") or ""
+            return hits[0], "name-match", OrderedDict(), None, text
+        return None, None, OrderedDict(), None, ""
 
     # -- firmware ---------------------------------------------------------------------------
     builtin = []
@@ -281,7 +287,7 @@ def build(args) -> Result:
     unresolved = []
     for dtb, images in cfam.dtbs():
         pid = product_id(dtb)
-        model, msrc, dfacts, dts_origin = resolve_model(dtb)
+        model, msrc, dfacts, dts_origin, dts_text = resolve_model(dtb)
         entry = OrderedDict([("id", pid), ("dtb", "%s/%s.dtb" % (prefix, dtb) if prefix else dtb + ".dtb"),
                              ("images", [i for i in images if i]), ("model", model), ("model_source", msrc)])
         products.append(entry)
@@ -341,6 +347,9 @@ def build(args) -> Result:
                                         "padd must not invert again" % ", ".join(jp["invert"]))
         qf = quirks.for_device(tree, family, model)
         quirks.apply_to_device(doc, qf.facts)
+        # The RGB stick LEDs (RGB-LED): ROCKNIX's quirk with the LED nodes of the device tree the model
+        # came from (the importer's own, a patch's, or --kernel-src's).
+        leds.apply_to_device(doc, qf.facts, notes, dts_text)
         for r in qf.rejected:
             res.say("quirks: rejected (needs the shell): %s" % r)
         doc["status"] = "imported"

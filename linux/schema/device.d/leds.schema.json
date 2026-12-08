@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$comment": "A block of device.json (device.schema.json's leds). devicejson.load_schema() inlines it: its definitions join device.schema.json's, and a local $ref in it resolves against the assembled schema. CU-REG-BUILD: the package that owns the block edits this file only.",
-  "description": "The LEDs. The importer writes an array of named LED class nodes (ROCKNIX's quirks); RGB-LED replaces the object form with its block (sysfs multicolor class or the H700 RGB MCU's UART protocol, LED count, colour order). Stub until then: any object is accepted.",
+  "$comment": "A block of device.json (device.schema.json's leds). devicejson.load_schema() inlines it: its definitions join device.schema.json's, and a local $ref in it resolves against the assembled schema. CU-REG-BUILD: the package that owns the block edits this file only. RGB-LED owns it (DECISIONS.md CU-RGB-LED).",
+  "description": "The LEDs. Either the importer's list of plain LED class nodes (ROCKNIX's DEVICE_LED_* quirks: status LEDs, which no Thimsy code drives), or the RGB block thimsy-session's Leds module drives (linux/src/thimsy-session/src/modules/Leds.h; linux/docs/session.md, LEDs). Its backend is multicolor (the kernel's multicolor LED class, one node per LED), rgb-nodes (three single-colour LED class nodes per LED), serial (an LED controller on a UART, its frame laid out by the serial object) or pending (the device has RGB LEDs whose control facts wait for Phase 0: the importer writes it from ROCKNIX's DEVICE_ANALOG_STICKS_LED_CONTROL quirk; nothing drives it and Cap::Leds stays false). power names an LED class node that supplies the LED controller (on while any LED is lit). Zones: one named all, or left and right (the sticks); the frame holds the zones' LEDs one zone after the other. thimsy-prop boot writes ro.thimsy.device.leds=1 only for an RGB block that is not pending and has zones.",
   "anyOf": [
     {
       "type": "array",
@@ -10,7 +10,16 @@
       }
     },
     {
-      "type": "object"
+      "$ref": "#/definitions/leds_pending"
+    },
+    {
+      "$ref": "#/definitions/leds_multicolor"
+    },
+    {
+      "$ref": "#/definitions/leds_rgb_nodes"
+    },
+    {
+      "$ref": "#/definitions/leds_serial"
     }
   ],
   "definitions": {
@@ -30,6 +39,254 @@
         },
         "color": {
           "type": "string"
+        }
+      }
+    },
+    "leds_class_node": {
+      "type": "string",
+      "pattern": "^/sys/class/leds/[^/]+$",
+      "description": "An LED class directory (/sys/class/leds/<name>)."
+    },
+    "leds_color_order": {
+      "enum": [
+        "rgb",
+        "rbg",
+        "grb",
+        "gbr",
+        "brg",
+        "bgr"
+      ],
+      "description": "The order of an LED's colours on the UART (serial), or in a multicolor node's intensities when the node has no multi_index file. Default rgb."
+    },
+    "leds_zone_name": {
+      "enum": [
+        "all",
+        "left",
+        "right"
+      ]
+    },
+    "leds_pending": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "backend"
+      ],
+      "properties": {
+        "backend": {
+          "const": "pending"
+        },
+        "power": {
+          "$ref": "#/definitions/leds_class_node"
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What says the device has RGB LEDs (rocknix:DEVICE_ANALOG_STICKS_LED_CONTROL)."
+        }
+      }
+    },
+    "leds_multicolor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "backend",
+        "zones"
+      ],
+      "properties": {
+        "backend": {
+          "const": "multicolor"
+        },
+        "power": {
+          "$ref": "#/definitions/leds_class_node"
+        },
+        "color_order": {
+          "$ref": "#/definitions/leds_color_order"
+        },
+        "zones": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 2,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "nodes"
+            ],
+            "properties": {
+              "name": {
+                "$ref": "#/definitions/leds_zone_name"
+              },
+              "nodes": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 64,
+                "uniqueItems": true,
+                "items": {
+                  "$ref": "#/definitions/leds_class_node"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "leds_rgb_nodes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "backend",
+        "zones"
+      ],
+      "properties": {
+        "backend": {
+          "const": "rgb-nodes"
+        },
+        "power": {
+          "$ref": "#/definitions/leds_class_node"
+        },
+        "zones": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 2,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "leds"
+            ],
+            "properties": {
+              "name": {
+                "$ref": "#/definitions/leds_zone_name"
+              },
+              "leds": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 64,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "red",
+                    "green",
+                    "blue"
+                  ],
+                  "properties": {
+                    "red": {
+                      "$ref": "#/definitions/leds_class_node"
+                    },
+                    "green": {
+                      "$ref": "#/definitions/leds_class_node"
+                    },
+                    "blue": {
+                      "$ref": "#/definitions/leds_class_node"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "leds_byte_list": {
+      "type": "array",
+      "maxItems": 16,
+      "items": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 255
+      }
+    },
+    "leds_serial": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "backend",
+        "zones",
+        "serial"
+      ],
+      "properties": {
+        "backend": {
+          "const": "serial"
+        },
+        "power": {
+          "$ref": "#/definitions/leds_class_node"
+        },
+        "color_order": {
+          "$ref": "#/definitions/leds_color_order"
+        },
+        "zones": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 2,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "count"
+            ],
+            "properties": {
+              "name": {
+                "$ref": "#/definitions/leds_zone_name"
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 64,
+                "description": "The zone's LEDs, in the order the frame sends them."
+              }
+            }
+          }
+        },
+        "serial": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "device",
+            "baud"
+          ],
+          "description": "One frame per change: header, then each LED's three bytes in color_order (the zones one after the other), then the checksum (none; sum8, the bytes' sum, low 8 bits; or xor8) over the bytes from checksum_from (an offset into the header) to the last colour byte, then trailer. The facts of each device's controller wait for Phase 0 (TODO.md, RGB-LED).",
+          "properties": {
+            "device": {
+              "type": "string",
+              "pattern": "^/dev/[A-Za-z0-9_./-]+$"
+            },
+            "baud": {
+              "enum": [
+                9600,
+                19200,
+                38400,
+                57600,
+                115200,
+                230400,
+                460800,
+                921600,
+                1000000,
+                1500000
+              ]
+            },
+            "header": {
+              "$ref": "#/definitions/leds_byte_list"
+            },
+            "trailer": {
+              "$ref": "#/definitions/leds_byte_list"
+            },
+            "checksum": {
+              "enum": [
+                "none",
+                "sum8",
+                "xor8"
+              ]
+            },
+            "checksum_from": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 16
+            }
+          }
         }
       }
     }

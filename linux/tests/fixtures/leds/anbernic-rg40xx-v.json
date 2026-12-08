@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "id": "anbernic-rg40xx-v",
+  "family": "h700",
+  "model": "Anbernic RG40XX V",
+  "status": "imported",
+  "leds": {
+    "backend": "serial",
+    "power": "/sys/class/leds/rgb:kbd_backlight",
+    "color_order": "rgb",
+    "zones": [
+      {
+        "name": "all",
+        "count": 8
+      }
+    ],
+    "serial": {
+      "device": "/dev/ttyS5",
+      "baud": 115200,
+      "header": [],
+      "checksum": "none",
+      "trailer": []
+    }
+  },
+  "notes": {
+    "/leds": "Test fixture for RGB-LED, not a device fact. ROCKNIX's tree gives the quirk DEVICE_ANALOG_STICKS_LED_CONTROL and the device tree's GPIO LED rgb:kbd_backlight (the controller's supply) for the RG40XX H (linux/tests/fixtures/rocknix-mini); the RG40XX V's own quirk and device tree are not in the fixture tree; it has one stick, so one zone (all). Every other value here (the UART device, the rate, the frame's header, checksum and trailer, the LED count per stick and the colour order) is a placeholder in the shape a board file takes after the Phase 0 check (TODO.md, RGB-LED: LED-1, the controller's protocol, and LED-2, the zones)."
+  }
+}

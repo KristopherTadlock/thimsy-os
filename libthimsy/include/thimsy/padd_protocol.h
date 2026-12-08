@@ -11,7 +11,7 @@
 // kPhysPrefix; tools/nano-tree/tests/test_controls_linux.py checks that one.
 //
 // Packages add padd settings without editing this file (CU-REG-BUILD, docs/linux/DECISIONS.md): each
-// owns one of padd_settings.d/{xform,chords,router,mouse,actions,display}.inc, which this header
+// owns one of padd_settings.d/{xform,chords,router,mouse,actions,display,leds}.inc, which this header
 // takes in by __has_include (padd_settings.d/fragments.inc lists them). An .inc file holds only
 // these lines, with no include guard (it is read three times):
 //   THIMSY_PADD_KEY(kInvertLeftXKey, "persist.gammaos.gamepad.invert_lx")  a named key, declared here

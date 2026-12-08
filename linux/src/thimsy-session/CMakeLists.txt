@@ -67,6 +67,7 @@ set(_core_sources
     src/core/AudioRoute.cpp
     src/core/Module.cpp
     src/core/PowerWatch.cpp
+    src/core/LedEffects.cpp
     src/io/Sysfs.cpp
     src/io/Blkid.cpp
     src/io/Mounter.cpp

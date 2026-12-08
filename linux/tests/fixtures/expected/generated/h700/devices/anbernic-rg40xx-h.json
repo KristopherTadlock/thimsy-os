@@ -55,6 +55,11 @@
   "thermal": {
     "sensor": "/sys/devices/virtual/thermal/thermal_zone2/temp"
   },
+  "leds": {
+    "backend": "pending",
+    "power": "/sys/class/leds/rgb:kbd_backlight",
+    "source": "rocknix:DEVICE_ANALOG_STICKS_LED_CONTROL"
+  },
   "status": "imported",
   "quirk_facts": {
     "DEVICE_ANALOG_STICKS_LED_CONTROL": "true",
@@ -73,6 +78,7 @@
   "notes": {
     "/pad/sources": "guess: the device tree names no joypad-name; 'H700 Gamepad' is the only one the family's device trees and patches set",
     "/pad": "kernel joypad (rocknix-joypad): buttons pass through; face_buttons 4 is a guess",
-    "/pad/sticks": "the driver inverts rx, ry itself (invert-abs* in the device tree); padd must not invert again"
+    "/pad/sticks": "the driver inverts rx, ry itself (invert-abs* in the device tree); padd must not invert again",
+    "/leds": "RGB-LED: DEVICE_ANALOG_STICKS_LED_CONTROL, and no multicolor LED in the device tree: ROCKNIX drives the stick LEDs from user space (a controller on a UART). The port, rate, frame, LED count and colour order wait for Phase 0 (TODO.md, RGB-LED); until a board file fills them in, nothing drives the LEDs; power: the device tree's GPIO LED with an RGB colour"
   }
 }

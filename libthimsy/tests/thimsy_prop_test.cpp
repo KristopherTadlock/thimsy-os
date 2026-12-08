@@ -240,7 +240,8 @@ TEST_F(PropTool, BootPrecedenceAndFallbacks) {
 TEST_F(PropTool, BootDerivesTheCapabilityDeviceKeys) {
     thimsy_test::spit(dir / "build.props", "ro.thimsy.version=1\n");
     thimsy_test::spit(dir / "device.json", R"({"id": "dev", "family": "rk3566", "model": "M",
-        "fan": {"pwm": "/sys/class/hwmon/hwmon0/pwm1"}, "leds": [{"node": "/sys/class/leds/l1"}],
+        "fan": {"pwm": "/sys/class/hwmon/hwmon0/pwm1"}, "leds": {"backend": "multicolor",
+        "zones": [{"name": "all", "nodes": ["/sys/class/leds/l1"]}]},
         "touch": {"present": true}, "sensors": {"accel": {"name": "mxc4005"}}, "slide": {},
         "panels": {"count": 2}})");
     auto r = run({"boot"});
@@ -268,6 +269,39 @@ TEST_F(PropTool, BootDerivesNoDeviceKeyFromAbsentBlocks) {
                           "ro.thimsy.device.slide", "ro.thimsy.device.panels"}) {
         EXPECT_EQ(s->get(k), "") << k;
     }
+}
+
+// Only an RGB block the Leds module drives turns Cap::Leds on (RGB-LED, CU-RGB-LED-2): not the
+// importer's list of plain LED nodes, nor a pending block, nor one without zones. One boot per test:
+// boot seals ro.* for the rest of the boot.
+class PropToolLeds : public PropTool {
+ protected:
+    std::string ledsKeyAfterBoot(const std::string& leds) {
+        thimsy_test::spit(dir / "build.props", "ro.thimsy.version=1\n");
+        thimsy_test::spit(dir / "device.json",
+                          R"({"id": "dev", "family": "h700", "model": "M", "leds": )" + leds + "}");
+        auto r = run({"boot"});
+        EXPECT_EQ(r.code(), 0) << r.err;
+        auto s = store();
+        return s ? s->get("ro.thimsy.device.leds") : std::string("<no store>");
+    }
+};
+
+TEST_F(PropToolLeds, NoneForThePlainLedList) {
+    EXPECT_EQ(ledsKeyAfterBoot(R"([{"name": "power", "path": "/sys/class/leds/power"}])"), "");
+}
+
+TEST_F(PropToolLeds, NoneForAPendingBlock) {
+    EXPECT_EQ(ledsKeyAfterBoot(R"({"backend": "pending", "power": "/sys/class/leds/rgb:kbd_backlight"})"), "");
+}
+
+TEST_F(PropToolLeds, NoneForABlockWithoutZones) {
+    EXPECT_EQ(ledsKeyAfterBoot(R"({"backend": "serial"})"), "");
+}
+
+TEST_F(PropToolLeds, OneForASerialBlock) {
+    EXPECT_EQ(ledsKeyAfterBoot(R"({"backend": "serial", "zones": [{"name": "all", "count": 8}],
+        "serial": {"device": "/dev/ttyS5", "baud": 115200}})"), "1");
 }
 
 TEST_F(PropTool, BootRefusesBadModuleNames) {
