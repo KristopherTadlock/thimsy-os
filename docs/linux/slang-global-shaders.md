@@ -1,6 +1,6 @@
 # RetroArch slang presets as global shaders, on Android and Linux
 
-Date: 2026-11-30, revised the same day after review, and again for the owner's Parameters sub-menu (OA-74, section 9). Revised 2026-12-06 for OA-78: surface presets on the game's native pixels (7.3), and the menu's shape as Android built it (9). Status: **design only. Linux v1, tackled at the first Linux build (OA-74); not implemented, and no code is written for it** (OA-36: code is written now and compiled at the build window, but OA-74 asks for the design alone). Nothing here has been built or run. A claim not checked against a cited source is marked *(unverified)*.
+Date: 2026-11-30, revised the same day after review, and again for the owner's Parameters sub-menu (OA-74, section 9). Revised 2026-12-06 for OA-78: surface presets on the game's native pixels (7.3), and the menu's shape as Android built it (9). Status: **design only. Linux v1, tackled at the first Linux build (OA-74); not implemented, and no code is written for it** (OA-36: code is written now and compiled at the build window, but OA-74 asks for the design alone). Nothing here has been built or run. A claim not checked against a cited source is marked *(unverified)*. **SL1 written 2026-12-08, uncompiled (CU-SHADERC):** `nano/shaderc/` (thimsy-shaderc), `nano/shade/ShadeBundle.h` and `gs_target_resolve()` in `GlobalShaderModel.h`; where the code differs from this design, `DECISIONS.md` CU-SHADERC-1 to -18 say so.
 
 ## In brief
 
@@ -11,7 +11,7 @@ Date: 2026-11-30, revised the same day after review, and again for the owner's P
 - **How.** One compiler, `thimsy-shaderc`, turns a preset into a cached **bundle**: GLSL ES source per pass, plus a manifest that says how to bind and size everything. SPIR-V exists only inside the compiler, so no device needs Vulkan. The runners on both builds only draw what the bundle says.
 - **Where the shared code lives.** `nano/shaderc/` (the compiler), `nano/shade/ShadeBundle.h` (the bundle parser), `nano/shade/ShadeChainPlan.h` (the per-frame plan: pass sizes, formats, history and feedback, uniform values), the GL runner itself in `nano/shade/gl/` where Android can compile it (5.6), and the compile launch policy in `nano/shade/` with only spawning behind `nanoplat` (4.10). The target precedence and the per-preset override file are in `nano/shade/GlobalShaderModel.h`, and the Parameters sub-menu is in shared Nano (9.9). The pixel-grid detector and its planning maths go in `nano/shade/PixelGrid.h` (7.3). Each build keeps only its import and hand-back: the overlay hook on Linux, RenderEngine on Android.
 - **Phases.** Linux SL1 to SL4 at the first Linux build (Linux v1, OA-70 and OA-74); the Parameters sub-menu comes in SL3. Android SA0 to SA3 in the AOSP windows after it. Android's Apply To, Shape and Sharpen Pixels rows, and surface presets on native pixels, are already written (ad08f59, OA-78), ahead of SA1. Section 13.
-- **Status.** Design only. Not implemented, no code written (OA-74).
+- **Status.** Design (OA-74). SL1 written, uncompiled (CU-SHADERC, 2026-12-08); SL2 to SL4 and Android's SA phases not written.
 
 **Decisions the owner is asked to make** (section 17, each with a recommendation):
 - Q1: ship Android's composition and surface runners together;
@@ -477,7 +477,7 @@ These limits replace the format-1 limits (32 passes, 128 parameters, 16 LUTs, hi
 - Linux: `/storage/.cache/thimsy/shaders/` (`GS:237`'s path; *unverified as final*). It is written only by shaderc's user (4.10) and read by the hook inside games.
 - Android: **`/data/misc/thimsy/shaders/`**, owned by shaderc's own uid (4.10), mode 0750, readable by SurfaceFlinger's group and by Nano, and writable by nothing else. The cache is not put in `/data/media/0/GammaShader/`: anything there can be rewritten by any app with all-files storage access, and SurfaceFlinger parses the manifest and passes the GLSL to the driver's compiler. (Parsing `.glslp` from `/sdcard` has that exposure today; the bundle design should not make it the main input.) Only the user-facing files stay in `GammaShader`: `.shader_param_meta`, `.shader_target`, `.shader_params`, `.shader_error` and the per-preset override files (9.6). *(Unverified: the SELinux file context and the `surfaceflinger` read rule for `/data/misc/thimsy`; a build-window item.)*
 
-**Eviction.** The eight most recently used bundles are kept (`GS:237`'s guess). Use is stamped in an `atime` file, because SD cards are mounted `noatime` *(unverified)*. Index entries that name an evicted key are removed with it. Built-in bundles live in the image and are never evicted.
+**Eviction.** The eight most recently used bundles are kept (`GS:237`'s guess). *As written (CU-SHADERC-6):* shaderc, the cache's only writer, keeps the index, stamps use and evicts; the launch policy only reads. Use is stamped in an `atime` file, because SD cards are mounted `noatime` *(unverified)*. Index entries that name an evicted key are removed with it. Built-in bundles live in the image and are never evicted.
 
 ### 4.10 Where it runs, sandboxing and memory
 
@@ -520,7 +520,7 @@ The runners keep publishing their own result (`ok`, `passes:<n>[/<max>]`, `compi
 ```
 <key>/
   manifest              the items below, one per line
-  deps                  path size mtime_ns, one line per file read
+  deps                  size mtime_ns ctime_ns path, one line per file read (the path last, CU-SHADERC-5)
   pass0.es300.glsl      one file per pass and variant, both stages behind VERTEX / FRAGMENT
   pass0.es100.glsl      only when that variant compiled
   pass0.sksl            only with --sksl (4.8)
@@ -1075,7 +1075,7 @@ These extend `GS:376-400`'s SH3 and replace its slang details.
 
 | Phase | Work | Done when |
 |---|---|---|
-| **SL1** | `nano/shaderc/` (preprocess, pragma, `#reference`, semantics, glslang and SPIRV-Cross built with exceptions, the ES 3.10 retry, LUT decode, cache and index, status, `.shader_target`); `nano/shade/ShadeBundle.h` format 2, moved from `manifest.c`; `gs_target_resolve()` in `GlobalShaderModel.h` (3.6); Buildroot recipes for glslang and SPIRV-Cross; tests 12.1 to 12.3 and 12.6 | the corpus list is committed and passes; the fuzzer has run for one hour clean |
+| **SL1** | `nano/shaderc/` (preprocess, pragma, `#reference`, semantics, glslang and SPIRV-Cross built with exceptions, the ES 3.10 retry, LUT decode, cache and index, status, `.shader_target`); `nano/shade/ShadeBundle.h` format 2, moved from `manifest.c`; `gs_target_resolve()` in `GlobalShaderModel.h` (3.6); Buildroot recipes for glslang and SPIRV-Cross; tests 12.1 to 12.3 and 12.6 | the corpus list is committed and passes; the fuzzer has run for one hour clean. *Written 2026-12-08 (CU-SHADERC), uncompiled: the code, the Buildroot recipes and tests 12.1, 12.3 and 12.6; the corpus list and the fuzzer's hour wait for the build window (TODO.md)* |
 | **SL2** | the GL runner moved to `nano/shade/gl/` with format 2: bind table, bare preamble, `quad01`, the formats and their fallbacks, border wrap, `original` scale, the new limits; `nano/shade/ShadeChainPlan.h` (5.6); the hook's `SRC`/`CRTC` handling for both targets (7.2); the pixel grid for surface presets and Sharpen Pixels (7.3.2): `nano/shade/PixelGrid.h`, Passes A, B and C in GLSL ES, the non-blocking readback and the worker; tests 12.4 and 12.9 | the pixel tests pass on llvmpipe |
 | **SL3** | the shared launch policy `nano/shade/ShadeCompile.h` and the Linux `nanoplat` spawn through `thimsy-session` (sandbox, limits, properties); Nano: one Custom row, the target info, the new status values; **the menu** (9): the Apply To row (one property, cleared on a new preset), Shape, Sharpen Pixels and `gs_shader_rows()`, the value rows saved per preset, Reset, the override file and its migration, Android's ten localisation entries (seven labels, three row descriptions) in every language file; the override file in `GlobalShaderModel.h`; tests 12.7 and 12.8; `Cap::CustomShaders` true | the host scenario with a custom preset passes, and 12.8 passes; the overlay over a game shows the parameters, and Apply To switches a plane-scaled game between the targets without a compile |
 | **SL4** | device checks (13, below) on the ARC, then each family with O6 | the checks pass, and the compatibility list is published |

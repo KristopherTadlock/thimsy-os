@@ -1,0 +1,16 @@
+config BR2_PACKAGE_GLSLANG
+	bool "glslang"
+	depends on BR2_INSTALL_LIBSTDCPP
+	depends on BR2_TOOLCHAIN_HAS_THREADS
+	depends on BR2_TOOLCHAIN_GCC_AT_LEAST_7 # C++17
+	help
+	  Khronos' GLSL front end, as static libraries for
+	  thimsy-shaderc (the custom global-shader compiler). Built
+	  with exceptions and RTTI, without the optimizer. Nothing is
+	  installed on the target.
+
+	  https://github.com/KhronosGroup/glslang
+
+comment "glslang needs a toolchain w/ C++, threads, gcc >= 7"
+	depends on !BR2_INSTALL_LIBSTDCPP || !BR2_TOOLCHAIN_HAS_THREADS || \
+		!BR2_TOOLCHAIN_GCC_AT_LEAST_7

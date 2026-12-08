@@ -1,0 +1,4 @@
+# thimsy-shaderc, the custom global-shader compiler (SHADERC; slang-global-shaders.md
+# SL1), in every tier (OA-70: every global shader in v1). glslang and SPIRV-Cross are
+# static and build-time only: /usr/bin/thimsy-shaderc is all that reaches the root.
+BR2_PACKAGE_THIMSY_SHADERC=y

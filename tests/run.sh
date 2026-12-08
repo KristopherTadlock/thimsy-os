@@ -7,9 +7,10 @@
 #   cxx     the small C++ suites with g++ and make, each behind linux/tools/build_guard.sh --light and
 #           the lock /tmp/thimsy-cxx.lock: libthimsy, Nano's compat shims, layer-2 stubs
 #           (check-stubs), check-unit-0 and check-headless-0, the Linux platform's shell gate and
-#           control keys (platform/linux/tests/platform.mk), thimsy-padd, thimsy-session. The stubs
-#           and headless suites run under check-unit-0's guard class, the platform one under
-#           check-compat's. On Linux directly; elsewhere in WSL (THIMSY_WSL_DISTRO,
+#           control keys (platform/linux/tests/platform.mk), thimsy-shaderc's check (nano/shaderc:
+#           the bundle manifest and the front end, no glslang), thimsy-padd, thimsy-session. The
+#           stubs, headless and shaderc suites run under check-unit-0's guard class, the platform
+#           one under check-compat's. On Linux directly; elsewhere in WSL (THIMSY_WSL_DISTRO,
 #           default Ubuntu), on a copy under ~/.cache/thimsy/cxx-src-<key> when the checkout is on /mnt.
 #           The whole run holds the lock, and every checkout builds under its own
 #           ~/.cache/thimsy/cxx-<key> (<key>: cksum of the checkout's path).
@@ -98,6 +99,7 @@ case "$mode" in
     suite nano-headless-0 check-unit-0 -C nano/test/host check-headless-0 "$host"
     suite nano-platform-linux check-compat -f nano/platform/linux/tests/platform.mk check COMPAT_WITH_LIBTHIMSY=0 \
       PLAT_O="$out/nano-host/platform-linux" COMPAT_O="$out/nano-host/compat"
+    suite thimsy-shaderc check-unit-0 -C nano/shaderc check O="$out/shaderc"
     suite thimsy-padd thimsy-padd -C linux/src/thimsy-padd check O="$out/thimsy-padd"
     suite thimsy-session thimsy-session -C linux/src/thimsy-session check O="$out/thimsy-session"
     if [ -n "$failed" ]; then

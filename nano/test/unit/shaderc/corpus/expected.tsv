@@ -1,0 +1,6 @@
+# thimsy-shaderc corpus list (docs/linux/slang-global-shaders.md 12.2): preset\tresult\tes100
+# TODO(SL1): no rows yet. The list is made at the first build window from the slang shaders the
+# image's RetroArch installs (RA-PATCH, OA-75 Q7), with
+#   THIMSY_SHADERC_CORPUS=<RetroArch's shaders_slang> THIMSY_SHADERC_CORPUS_WRITE=<this file> <test>
+# then checked against librashader's preprocess and reflection over the same commit, and committed.
+# Until then ShadercCorpus fails when a corpus is given, and is skipped without one.
