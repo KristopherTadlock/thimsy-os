@@ -20,7 +20,10 @@ config BR2_PACKAGE_RETROARCH
 
 	  It links Thimsy's plane hook (libthimsy-plane) ahead of
 	  libdrm and EGL, takes the output THIMSY_OUTPUT names, and
-	  answers commands on stdin (QUIT, PAUSE_TOGGLE, GET_STATUS).
+	  is built with the stdin command interface (QUIT,
+	  PAUSE_TOGGLE, GET_STATUS), which answers once retroarch.cfg
+	  sets stdin_cmd_enable = "true" (PROVISION; DECISIONS.md
+	  CU-RA-PATCH-4).
 	  It installs RetroArch's shaders once, in
 	  /usr/share/retroarch/shaders: glsl-shaders always, and
 	  slang-shaders with the option below. Thimsy's 4:3 and 8:7

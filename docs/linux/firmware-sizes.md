@@ -500,7 +500,7 @@ hardly. If the root slot gets tight, `BR2_PACKAGE_RETROARCH_SLANG` and the
 asset folder list are the switches, each with its consequence in CU-RA-PATCH-6
 and 8.
 
-## 10. Sources
+## 13. Sources
 
 - ROCKNIX `distribution` at tag `20261101`:
   `projects/ROCKNIX/packages/linux-firmware/kernel-firmware/package.mk`
