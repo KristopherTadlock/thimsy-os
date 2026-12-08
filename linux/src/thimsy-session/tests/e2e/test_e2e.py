@@ -403,7 +403,7 @@ class BootDrivesKeysAndRequests(SessionCase):
 
     def test_01b_nano_gets_the_gpu_environment(self):
         wait_for(lambda: self.ran("nano-env"), what="Nano's environment")
-        # and the card /etc/asound.conf mixes on: device.json's audio.card_index
+        # and the card /etc/alsa/conf.d/10-thimsy-default.conf mixes on: device.json's audio.card_index
         self.assertEqual(self.ran("nano-env"), ["nano-env GALLIUM_DRIVER=softpipe ALSA_CARD=1"])
         self.assertIn("GPU environment for Nano: GALLIUM_DRIVER=softpipe", self.log())
 

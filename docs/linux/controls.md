@@ -814,7 +814,7 @@ Written 2026-12-06 on `step/w31-external-controllers`, not compiled (OA-36); sec
   - `linux/src/thimsy-session/src/Session.cpp` (509-517, 610-617);
   - `linux/board/rk3566/devices/anbernic-rg-arc-d.json` (pad section);
   - `linux/board/rk3566/linux.d/00-base.fragment`:22;
-  - `linux/schema/device.schema.json`:206, 220-225;
+  - `linux/schema/device.d/pad.schema.json` (the pad block, CU-REG-BUILD-5);
   - `nano/NanoAbxy.h` (1-117);
   - `nano/NanoMenuInput.cpp` (76-88, 1421, 3107-3130, 3695-3696, 4048-4104);
   - `nano/platform/linux/InputPolicy.h` (15-38);
