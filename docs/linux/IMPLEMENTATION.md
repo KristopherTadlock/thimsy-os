@@ -597,7 +597,7 @@ A derived key is written only when the block yields it; a block that is absent w
 | `MonitorModes` | marker `monitor-modes` | MONITOR-MODES |
 | `MirrorMode` | runtime key `sys.thimsy.display.mirror` | MIRROR: a mirror path on this device |
 | `NetworkShares` | marker `network-shares` | SHARES: SMB and NFS mounts |
-| `NetworkSharesFuse` | marker `network-shares-fuse` | WEBDAV: thimsy-sharefs |
+| `NetworkSharesFuse` | marker `network-shares-fuse` | WEBDAV: thimsy-sharefs, whose package installs the marker (CU-WEBDAV-8) |
 | `Syncthing` | marker `syncthing` | SYNCTHING |
 | `Swap` | marker `swap` | SESSION-SYS: D15swap |
 | `SpeakerEq` | marker `speaker-eq` | EQ: the ALSA plugin |
