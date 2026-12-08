@@ -552,7 +552,7 @@ Everything but a runtime key is read once, when the object is made: what the ima
 | Key | Derived from (`device.json`) | Value | Block owner |
 |---|---|---|---|
 | `ro.thimsy.device.fan` | the `fan` control block is present (REG-BUILD's `device.d/fan.schema.json`; not the importer's raw `fans` array) | `1` | SESSION-SYS |
-| `ro.thimsy.device.leds` | `leds` is present and not empty (an array of LED nodes, or RGB-LED's object) | `1` | RGB-LED |
+| `ro.thimsy.device.leds` | `leds` is RGB-LED's RGB block, not `pending`, with zones (not the importer's list of plain LED nodes; DECISIONS.md CU-RGB-LED-2) | `1` | RGB-LED |
 | `ro.thimsy.device.touch` | `touch.present` is true | `1` | (the existing `touch` block) |
 | `ro.thimsy.device.accelerometer` | `sensors.accel` is present | `1` | IIO-ACCEL |
 | `ro.thimsy.device.slide` | the `slide` block is present | `1` | PADD-ACTIONS |
@@ -587,7 +587,7 @@ A derived key is written only when the block yields it; a block that is absent w
 | `CustomShaders` | marker `custom-shaders` | SHADER-CUSTOM: thimsy-shaderc (SH3, OA-82 Q3) |
 | `Applications` | runtime key `sys.thimsy.apps.listed` | APPS: the list is not empty |
 | `Fan` | device flag `ro.thimsy.device.fan` | SESSION-SYS: device.json's `fan` block (not the importer's `fans`) |
-| `Leds` | device flag `ro.thimsy.device.leds` | RGB-LED: device.json's `leds` block, not empty |
+| `Leds` | device flag `ro.thimsy.device.leds` | RGB-LED: device.json's RGB `leds` block, which thimsy-session's Leds module drives |
 | `LedFollow` | device flag `ro.thimsy.device.leds` and marker `led-follow` | RGB-FOLLOW: the plane hook's sampling |
 | `Accelerometer` | device flag `ro.thimsy.device.accelerometer` | IIO-ACCEL: device.json's `sensors.accel` |
 | `SlideSwitch` | device flag `ro.thimsy.device.slide` and marker `pad-actions` | PADD-ACTIONS: device.json's `slide` block, padd acts on it |
