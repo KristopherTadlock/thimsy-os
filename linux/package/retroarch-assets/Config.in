@@ -1,0 +1,14 @@
+config BR2_PACKAGE_RETROARCH_ASSETS
+	bool "retroarch-assets"
+	help
+	  The menu assets of RetroArch (icons, menu fonts and
+	  wallpapers) at the release RetroArch 1.22.2 was made with,
+	  in /usr/share/retroarch/assets, where RetroArch looks first
+	  (its ASSETS_DIR). Only what RetroArch's own menus need is
+	  installed: the fonts, the glui, ozone and rgui folders and
+	  XMB's monochrome theme. Nano's Quick Menu replaces
+	  RetroArch's menu while the plane hook is attached; the
+	  assets serve the launches it misses and RetroArch's OSD.
+	  CC-BY-4.0.
+
+	  https://github.com/libretro/retroarch-assets

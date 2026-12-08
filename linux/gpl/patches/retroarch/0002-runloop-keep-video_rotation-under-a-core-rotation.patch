@@ -1,0 +1,41 @@
+SPDX-License-Identifier: GPL-3.0-or-later
+Thimsy-Provenance: written for Thimsy (step CU-RA-PATCH, 2026-12-08) against RetroArch v1.22.2; docs/linux/DECISIONS.md CU-RA-PATCH-2
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH] runloop: keep video_rotation under a core's SET_ROTATION
+
+On a portrait panel Thimsy turns the picture with video_rotation, which
+gl2 and glcore apply to the final quad's MVP (docs/linux/overlay.md 3.3).
+Video init composes it with the core's rotation through
+retroarch_get_rotation(), but RETRO_ENVIRONMENT_SET_ROTATION passes the
+core's rotation alone to video_driver_set_rotation(). A core that sets
+its rotation once the video driver is up (a vertical arcade game, a
+WonderSwan game turned in its core options) then loses the panel's
+turn and shows sideways.
+
+Pass the sum, modulo 4, as video init does. With video_rotation 0 (every
+landscape panel) nothing changes.
+
+Upstream: not sent (Thimsy-specific)
+Signed-off-by: Thimsy <thimsy@users.noreply.github.com>
+---
+ runloop.c | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/runloop.c b/runloop.c
+--- a/runloop.c
++++ b/runloop.c
+@@ -3236,7 +3236,11 @@
+          if (sys_info)
+             sys_info->rotation = rotation;
+ 
+-         if (!video_driver_set_rotation(rotation))
++         /* Thimsy: keep the user's video_rotation (the panel's turn,
++          * provisioned per device) under the core's, as video init does
++          * through retroarch_get_rotation(). */
++         if (!video_driver_set_rotation(
++                  (rotation + settings->uints.video_rotation) % 4))
+             return false;
+ 
+          break;
+-- 
+2.43.0

@@ -1,0 +1,5 @@
+shaders = 1
+
+shader0 = "thimsy_4_3_cropped.glsl"
+filter_linear0 = true
+scale_type0 = viewport

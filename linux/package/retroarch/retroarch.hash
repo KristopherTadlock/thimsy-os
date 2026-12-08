@@ -1,7 +1,10 @@
 # TODO(G10): the hashes are filled in at the first download, which is not
 # allowed now. With BR2_DOWNLOAD_FORCE_CHECK_HASHES the build refuses these
 # files until then, and linux/tools/lint_packages.py reports the package as
-# pending. One line per file:
+# pending. One line per file (the slang-shaders archive only with
+# BR2_PACKAGE_RETROARCH_SLANG):
 # sha256  <hash>  retroarch-1.22.2.tar.gz
 # sha256  <hash>  libretro-core-info-1.22.2.tar.gz
+# sha256  <hash>  glsl-shaders-468f67b6f6788e2719d1dd28dfb2c9b7c3db3cc7.tar.gz
+# sha256  <hash>  slang-shaders-279b031c92c7a376be47ffdec5fe669fb5dcebc0.tar.gz
 # sha256  <hash>  COPYING

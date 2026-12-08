@@ -1,0 +1,382 @@
+# SPDX-License-Identifier: MIT
+"""RetroArch on Linux (RA-PATCH; DECISIONS.md CU-RA-PATCH-1 to 10): Thimsy's patches in
+gpl/patches/retroarch/, the retroarch and retroarch-assets recipes, and Thimsy's Cropped presets in
+mods/retroarch-shaders.
+
+What can be held without RetroArch's source or a compiler: every patch is a well-formed unified
+diff with its licence and provenance lines; the recipe links the hook first, checks the stdin
+interface and installs the one shader set where patch 0004 makes it RetroArch's default; the
+connector names patch 0003 knows are the kernel's and cover every output device.json names; the
+presets the recipe installs exist and name shader files that exist; the GLSL ports sample the same
+texels as the slang presets they port, for frames inside larger textures.
+
+Standard library only. Nothing here builds or runs a program.
+
+    py -3.12 -B -I -m unittest discover -s tests -t . -p test_retroarch.py   (from linux/)
+"""
+from __future__ import annotations
+
+import glob
+import json
+import math
+import re
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+LINUX = HERE.parent
+REPO = LINUX.parent
+PATCHES = LINUX / "gpl" / "patches" / "retroarch"
+RECIPE = LINUX / "package" / "retroarch"
+ASSETS = LINUX / "package" / "retroarch-assets"
+PRESETS = REPO / "mods" / "retroarch-shaders"
+BUILD_SH = LINUX / "build.sh"
+DEVICES = LINUX / "board"
+
+# The kernel's drm_connector_enum_list (drivers/gpu/drm/drm_connector.c), by DRM_MODE_CONNECTOR_*.
+KERNEL_CONNECTOR_NAMES = [
+    "Unknown", "VGA", "DVI-I", "DVI-D", "DVI-A", "Composite", "SVIDEO", "LVDS", "Component", "DIN",
+    "DP", "HDMI-A", "HDMI-B", "TV", "eDP", "Virtual", "DSI", "DPI", "Writeback", "SPI", "USB",
+]
+
+# The patch, the one file it changes, and the decision it cites.
+EXPECTED_PATCHES = {
+    "0001-Makefile-link-the-plane-hook-first.patch": ("Makefile", "CU-RA-PATCH-1"),
+    "0002-runloop-keep-video_rotation-under-a-core-rotation.patch": ("runloop.c", "CU-RA-PATCH-2"),
+    "0003-drm-take-the-connector-THIMSY_OUTPUT-names.patch": ("gfx/common/drm_common.c", "CU-RA-PATCH-3"),
+    "0004-unix-default-shader-folder-under-ASSETS_DIR.patch": ("frontend/drivers/platform_unix.c",
+                                                              "CU-RA-PATCH-5"),
+}
+
+HUNK = re.compile(r"^@@ -(\d+),(\d+) \+(\d+),(\d+) @@")
+
+
+def read(path: Path) -> str:
+    return path.read_text(encoding="utf-8")
+
+
+def parse_patch(text: str):
+    """[(file, [(old_start, old_n, new_start, new_n, [lines])])], or raises AssertionError."""
+    files = []
+    lines = text.split("\n")
+    i = 0
+    while i < len(lines):
+        if lines[i].startswith("diff --git a/"):
+            path = lines[i].split(" b/", 1)[1]
+            assert lines[i + 1] == "--- a/" + path, lines[i + 1]
+            assert lines[i + 2] == "+++ b/" + path, lines[i + 2]
+            hunks = []
+            i += 3
+            while i < len(lines) and lines[i].startswith("@@"):
+                mo = HUNK.match(lines[i])
+                assert mo, lines[i]
+                o0, on, n0, nn = (int(g) for g in mo.groups())
+                body = []
+                i += 1
+                old = new = 0
+                while i < len(lines) and (old < on or new < nn):
+                    ln = lines[i]
+                    assert ln[:1] in (" ", "-", "+"), "line %r in a hunk of %s" % (ln, path)
+                    if ln[0] in " -":
+                        old += 1
+                    if ln[0] in " +":
+                        new += 1
+                    body.append(ln)
+                    i += 1
+                assert (old, new) == (on, nn), "%s: hunk counts %d,%d, body %d,%d" % (path, on, nn, old, new)
+                hunks.append((o0, on, n0, nn, body))
+            files.append((path, hunks))
+            continue
+        i += 1
+    return files
+
+
+class Patches(unittest.TestCase):
+    def test_the_series(self):
+        names = sorted(p.name for p in PATCHES.glob("*.patch"))
+        self.assertEqual(sorted(EXPECTED_PATCHES), names)
+        readme = read(PATCHES / "README.md")
+        for name in names:
+            self.assertIn("`%s`" % name[:4], readme, name)
+
+    def test_headers(self):
+        for name, (path, decision) in EXPECTED_PATCHES.items():
+            text = read(PATCHES / name)
+            first = text.split("\n", 1)[0]
+            self.assertEqual("SPDX-License-Identifier: GPL-3.0-or-later", first, name)
+            self.assertRegex(text, r"(?m)^Thimsy-Provenance: written for Thimsy .*%s$" % re.escape(decision))
+            self.assertRegex(text, r"(?m)^Upstream: ", name)
+            self.assertRegex(text, r"(?m)^Signed-off-by: ", name)
+            self.assertRegex(text, r"(?m)^Subject: \[PATCH\] ", name)
+            self.assertNotIn("\r", text, name)
+
+    def test_well_formed_diffs(self):
+        for name, (path, _) in EXPECTED_PATCHES.items():
+            files = parse_patch(read(PATCHES / name))
+            self.assertEqual([path], [f for f, _ in files], name)
+            for _, hunks in files:
+                self.assertTrue(hunks, name)
+                delta = 0
+                for o0, on, n0, nn, body in hunks:
+                    self.assertEqual(o0 + delta, n0, "%s: the new start follows the hunks before" % name)
+                    delta += nn - on
+                    # Equal context at both ends, so patch(1) never takes a hunk for the file's
+                    # start or end.
+                    lead = next(k for k, ln in enumerate(body) if ln[0] != " ")
+                    trail = next(k for k, ln in enumerate(reversed(body)) if ln[0] != " ")
+                    self.assertEqual(lead, trail, "%s: context %d before, %d after" % (name, lead, trail))
+                    self.assertGreaterEqual(lead, 2, name)
+
+    def added(self, name: str) -> str:
+        return "\n".join(ln[1:] for _, hunks in parse_patch(read(PATCHES / name))
+                         for *_, body in hunks for ln in body if ln.startswith("+"))
+
+    def test_link_line_puts_the_hook_first(self):
+        added = self.added("0001-Makefile-link-the-plane-hook-first.patch")
+        self.assertIn("$(RARCH_OBJ) $(THIMSY_PLANE_LIBS) $(LIBS)", added)
+
+    def test_rotation_composes(self):
+        added = self.added("0002-runloop-keep-video_rotation-under-a-core-rotation.patch")
+        self.assertIn("(rotation + settings->uints.video_rotation) % 4", added)
+
+    def test_connector_names_are_the_kernels(self):
+        added = self.added("0003-drm-take-the-connector-THIMSY_OUTPUT-names.patch")
+        table = re.search(r"thimsy_connector_types\[\] = \{(.*?)\};", added, re.S)
+        self.assertIsNotNone(table)
+        self.assertEqual(KERNEL_CONNECTOR_NAMES, re.findall(r'"([^"]*)"', table.group(1)))
+        self.assertIn('getenv("THIMSY_OUTPUT")', added)
+
+    def test_every_device_output_parses(self):
+        # A connector name the session can put in THIMSY_OUTPUT (device.json's outputs) splits into
+        # one of the kernel's type names and a number, as thimsy_connector_is reads it.
+        names = []
+        for path in glob.glob(str(DEVICES / "*" / "devices" / "*.json")):
+            data = json.loads(Path(path).read_text(encoding="utf-8"))
+            for out in (data.get("outputs") or {}).get("external", []):
+                names.append(out["connector"])
+        self.assertTrue(names)
+        for name in names:
+            self.assertTrue(any(re.fullmatch(re.escape(t) + r"-[0-9]+", name) for t in KERNEL_CONNECTOR_NAMES),
+                            name)
+
+    def test_shader_folder_default(self):
+        added = self.added("0004-unix-default-shader-folder-under-ASSETS_DIR.patch")
+        self.assertIn('path_is_directory(ASSETS_DIR "/shaders")', added)
+
+
+class Recipe(unittest.TestCase):
+    def setUp(self):
+        self.mk = read(RECIPE / "retroarch.mk")
+        self.cfg = read(RECIPE / "Config.in")
+
+    def var(self, name: str) -> str:
+        mo = re.search(r"(?ms)^%s\s*=\s*(.*?)(?<!\\)$" % re.escape(name), self.mk)
+        self.assertIsNotNone(mo, name)
+        return re.sub(r"\s*\\\n\s*", " ", mo.group(1)).strip()
+
+    def test_links_the_hook(self):
+        self.assertIn("libthimsy-plane", self.var("RETROARCH_DEPENDENCIES").split())
+        opts = self.var("RETROARCH_MAKE_OPTS")
+        self.assertIn("-Wl,--push-state,--no-as-needed -lthimsy-plane -Wl,--pop-state", opts)
+        self.assertIn("-Wl,-rpath,/usr/lib/thimsy", opts)
+        self.assertIn("-L$(STAGING_DIR)/usr/lib/thimsy", opts)
+        # The same link line for the build and for make install, which may link again.
+        self.assertRegex(self.mk, r"\$\(MAKE\) -C \$\(@D\) \$\(RETROARCH_MAKE_OPTS\)\n")
+        self.assertRegex(self.mk, r"\$\(MAKE\) -C \$\(@D\) \$\(RETROARCH_MAKE_OPTS\) DESTDIR=")
+        self.assertIn("RETROARCH_POST_BUILD_HOOKS += RETROARCH_CHECK_HOOK_FIRST", self.mk)
+        self.assertIn("select BR2_PACKAGE_LIBTHIMSY_PLANE", self.cfg)
+        self.assertIn("depends on !BR2_STATIC_LIBS", self.cfg)
+
+    def test_stdin_interface_is_held(self):
+        self.assertIn("RETROARCH_POST_CONFIGURE_HOOKS += RETROARCH_CHECK_CONFIG", self.mk)
+        self.assertIn("^HAVE_STDIN_CMD[[:space:]]*=[[:space:]]*1", self.mk)
+        self.assertIn("^HAVE_COMMAND[[:space:]]*=[[:space:]]*1", self.mk)
+        self.assertIn("RETROARCH_POST_PATCH_HOOKS += RETROARCH_CHECK_STDIN_REPLY", self.mk)
+        # Networking stays on for the network command interface; there is no stdin option to pass.
+        self.assertIn("--enable-networking", self.mk)
+        self.assertNotIn("stdin_cmd", self.var("RETROARCH_CONF_OPTS"))
+
+    def test_one_shader_set_in_retroarchs_folder(self):
+        # Patch 0004 defaults to ASSETS_DIR/shaders; ASSETS_DIR is $SHARE_DIR/retroarch, with
+        # --prefix=/usr.
+        self.assertIn("--prefix=/usr", self.var("RETROARCH_CONF_OPTS"))
+        self.assertEqual("$(TARGET_DIR)/usr/share/retroarch/shaders", self.var("RETROARCH_SHADER_DIR"))
+        for name in ("RETROARCH_GLSL_SHADERS_VERSION", "RETROARCH_SLANG_SHADERS_VERSION"):
+            self.assertRegex(self.var(name), r"^[0-9a-f]{40}$")
+        self.assertIn("$(call RETROARCH_INSTALL_SHADER_SET,$(RETROARCH_GLSL_SHADERS),shaders_glsl)", self.mk)
+        self.assertIn("$(call RETROARCH_INSTALL_SHADER_SET,$(RETROARCH_SLANG_SHADERS),shaders_slang)", self.mk)
+        # No second copy anywhere else (OA-75 Q7).
+        self.assertFalse((LINUX / "package" / "retroarch-shaders").exists())
+        hashes = read(RECIPE / "retroarch.hash")
+        for name in ("RETROARCH_GLSL_SHADERS_VERSION", "RETROARCH_SLANG_SHADERS_VERSION"):
+            self.assertIn(self.var(name), hashes)
+
+    def test_slang_half_follows_the_option(self):
+        self.assertIn("config BR2_PACKAGE_RETROARCH_SLANG", self.cfg)
+        block = re.search(r"(?ms)^ifeq \(\$\(BR2_PACKAGE_RETROARCH_SLANG\),y\)\n(.*?)^else\n(.*?)^endif",
+                          self.mk)
+        self.assertIsNotNone(block)
+        on, off = block.group(1), block.group(2)
+        for flag in ("opengl_core", "slang", "glslang", "spirv_cross"):
+            self.assertIn("--enable-" + flag, on)
+            self.assertIn("--disable-" + flag, off)
+        self.assertIn("slang-shaders/archive", on)
+        self.assertNotIn("slang-shaders", self.var("RETROARCH_EXTRA_DOWNLOADS"))
+
+    def test_presets_tarball(self):
+        build = read(BUILD_SH)
+        self.assertRegex(build, r"(?m)^archive - retroarch-presets mods/retroarch-shaders$")
+        self.assertIn('[ "$1" = - ] || hashfile', build)
+        self.assertIn("retroarch-presets-$(THIMSY_GIT_SHA).tar.gz", self.var("RETROARCH_PRESETS_TARBALL"))
+
+    def installed_presets(self):
+        names = set()
+        for block in re.findall(r"(?ms)for f in (.*?); do", self.mk):
+            for word in re.sub(r"\\\n", " ", block).split():
+                if re.fullmatch(r"[a-z0-9_]+\.(glslp?|slangp?)", word):
+                    names.add(word)
+        return names
+
+    def test_installed_presets_exist(self):
+        names = self.installed_presets()
+        self.assertEqual({"thimsy_4_3_cropped.glsl", "thimsy_4_3_cropped.glslp", "thimsy_8_7_cropped.glsl",
+                          "thimsy_8_7_cropped.glslp", "thimsy_4_3_cropped.slangp", "thimsy_8_7_cropped.slangp",
+                          "rg_cube_4_3_cropped.slangp", "rg_cube_8_7_cropped.slangp",
+                          "rg_cube_4_3_cropped.slang", "rg_cube_8_7_cropped.slang"}, names)
+        for name in names:
+            self.assertTrue((PRESETS / name).is_file(), name)
+        # mods/retroarch-shaders keeps only Thimsy's two presets (RA-PATCH's brief).
+        self.assertEqual(names, {p.name for p in PRESETS.iterdir()})
+
+
+class Assets(unittest.TestCase):
+    def test_assets_in_retroarchs_assets_dir(self):
+        mk = read(ASSETS / "retroarch-assets.mk")
+        self.assertIn("$(TARGET_DIR)/usr/share/retroarch/assets", mk)
+        self.assertRegex(mk, r"(?m)^RETROARCH_ASSETS_VERSION = 1\.22\.\d+$")
+        self.assertIn("select BR2_PACKAGE_RETROARCH_ASSETS", read(RECIPE / "Config.in"))
+        dirs = re.search(r"(?m)^RETROARCH_ASSETS_DIRS = (.*)$", mk).group(1).split()
+        # The menus' own folders; never the sources, the console builds or every XMB theme.
+        for left_out in ("src", "ctr", "switch", "nxrgui", "branding", "wallpapers", "xmb"):
+            self.assertNotIn(left_out, dirs)
+        self.assertIn("xmb/monochrome", dirs)
+
+
+def preset(path: Path) -> dict:
+    out = {}
+    for line in read(path).splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        key, _, value = line.partition("=")
+        out[key.strip()] = value.strip().strip('"')
+    return out
+
+
+class Presets(unittest.TestCase):
+    def test_every_preset_names_a_shader_beside_it(self):
+        for path in sorted(PRESETS.glob("*.slangp")) + sorted(PRESETS.glob("*.glslp")):
+            p = preset(path)
+            self.assertEqual("1", p["shaders"], path.name)
+            self.assertTrue((PRESETS / p["shader0"]).is_file(), path.name)
+            self.assertEqual(path.suffix[:-1], Path(p["shader0"]).suffix, path.name)
+            self.assertEqual("true", p["filter_linear0"], path.name)
+            self.assertEqual("viewport", p["scale_type0"], path.name)
+
+    def test_aliases(self):
+        # The new names and the build-47 names run the same shader with the same keys.
+        for kind in ("4_3", "8_7"):
+            self.assertEqual(preset(PRESETS / ("rg_cube_%s_cropped.slangp" % kind)),
+                             preset(PRESETS / ("thimsy_%s_cropped.slangp" % kind)))
+
+    def test_glsl_ports(self):
+        for kind in ("4_3", "8_7"):
+            src = read(PRESETS / ("thimsy_%s_cropped.glsl" % kind))
+            vertex, _, fragment = src.partition("#elif defined(FRAGMENT)")
+            self.assertIn("#if defined(VERTEX)", vertex)
+            self.assertIn("License: Public domain", vertex)
+            # Size uniforms in the fragment stage only, so the stages never disagree on precision.
+            for name in ("OutputSize", "TextureSize", "InputSize"):
+                self.assertNotIn(name, vertex.split("*/", 1)[1])
+                self.assertIn("uniform vec2 %s;" % name, fragment)
+            self.assertIn("GL_FRAGMENT_PRECISION_HIGH", fragment)
+            self.assertIn("/ TextureSize", fragment)
+
+
+# The two shaders' sampling, restated from the files (slang: vTexCoord over the output and
+# SourceSize the frame; GLSL: TEX0 up to InputSize / TextureSize and the frame inside a texture).
+def proj_of(kind: str, out):
+    ox, oy = out
+    if kind == "4_3":
+        fit = (oy * 4.0 / 3.0, oy) if ox * 3.0 > oy * 4.0 else (ox, ox * 3.0 / 4.0)
+        return (fit[0] * 10.0 / 9.0, fit[1] * 10.0 / 9.0)
+    side = min(ox, oy)
+    return (side * 10.0 / 9.0, side)
+
+
+def sample(t, src, proj):
+    """The texel position (in frame pixels) sharp bilinear reads, or None for the black border."""
+    if any(t[k] < 0.0 or t[k] > src[k] for k in (0, 1)):
+        return None
+    out = []
+    for k in (0, 1):
+        scale = max(proj[k] / src[k], 1.0)
+        c = t[k] - 0.5
+        i = math.floor(c)
+        f = min(max((c - i - 0.5) * scale + 0.5, 0.0), 1.0)
+        out.append(min(max(i + f + 0.5, 0.5), src[k] - 0.5))
+    return tuple(out)
+
+
+def slang_texel(kind, out, src, px):
+    proj = proj_of(kind, out)
+    v = (px[0] / out[0], px[1] / out[1])   # vTexCoord at the output pixel's centre
+    t = tuple((v[k] * out[k] - (out[k] - proj[k]) * 0.5) * src[k] / proj[k] for k in (0, 1))
+    return sample(t, src, proj)
+
+
+def glsl_texel(kind, out, src, tex, px):
+    proj = proj_of(kind, out)
+    tex0 = tuple(px[k] / out[k] * src[k] / tex[k] for k in (0, 1))   # the quad's coordinates
+    pos = tuple(tex0[k] * tex[k] / src[k] * out[k] for k in (0, 1))
+    t = tuple((pos[k] - (out[k] - proj[k]) * 0.5) / proj[k] * src[k] for k in (0, 1))
+    s = sample(t, src, proj)
+    if s is None:
+        return None
+    uv = tuple(s[k] / tex[k] for k in (0, 1))     # what the shader samples
+    return tuple(uv[k] * tex[k] for k in (0, 1))  # back in frame pixels
+
+
+class GlslPortMatchesSlang(unittest.TestCase):
+    def test_same_texels(self):
+        cases = [((720, 720), (256, 224), (256, 256)), ((720, 720), (320, 240), (512, 256)),
+                 ((1920, 1080), (256, 224), (512, 256)), ((640, 480), (160, 144), (256, 256))]
+        for kind in ("4_3", "8_7"):
+            for out, src, tex in cases:
+                for px in ((0.5, 0.5), (out[0] / 2 + 0.5, out[1] / 2 + 0.5), (out[0] / 3 + 0.5, out[1] - 0.5),
+                           (out[0] * 0.77 + 0.5, out[1] * 0.21 + 0.5)):
+                    a = slang_texel(kind, out, src, px)
+                    b = glsl_texel(kind, out, src, tex, px)
+                    if a is None or b is None:
+                        self.assertEqual(a, b, (kind, out, src, px))
+                    else:
+                        for k in (0, 1):
+                            self.assertAlmostEqual(a[k], b[k], places=6, msg=(kind, out, src, px))
+
+    def test_shader_text_matches_the_model(self):
+        # The model above is only worth something while the files compute this way.
+        for kind in ("4_3", "8_7"):
+            glsl = read(PRESETS / ("thimsy_%s_cropped.glsl" % kind))
+            self.assertIn("vec2 pos = TEX0.xy * TextureSize / InputSize * outSize;", glsl)
+            self.assertIn("vec2 t = (pos - (outSize - proj) * 0.5) / proj * src;", glsl)
+            self.assertIn("vec2 uv = clamp(i + f + 0.5, vec2(0.5), src - 0.5) / TextureSize;", glsl)
+            slang = read(PRESETS / ("rg_cube_%s_cropped.slang" % kind))
+            self.assertIn("vec2 t = (vTexCoord * outSize - (outSize - proj) * 0.5) * src / proj;", slang)
+            for line in ("vec2 scale = max(proj / src, vec2(1.0));",
+                         "vec2 f = clamp((c - i - 0.5) * scale + 0.5, 0.0, 1.0);"):
+                self.assertIn(line, glsl)
+                self.assertIn(line, slang)
+
+
+if __name__ == "__main__":
+    unittest.main()
