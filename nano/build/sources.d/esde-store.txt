@@ -1,0 +1,7 @@
+# ESDE-STORE (CU-ESDE-STORE): Linux's and the host's StorePaths (platform/seams/StorePaths.h): the
+# default store and a card's aliases. Both share the header-only platform/linux/StorePathsCard.h; the
+# firmware's twin is compiled by Android.bp's glob.
+[linux]
+platform/linux/StorePaths.cpp
+[host]
+platform/host/StorePaths.cpp

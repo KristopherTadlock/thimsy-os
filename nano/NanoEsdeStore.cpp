@@ -34,6 +34,10 @@
 // Nano does not know). Without the card the lists are empty and nothing is written. The files are
 // looked at every few seconds (esdeStoreSweep): what ES-DE or a computer changed is read again,
 // and a card swapped for another with its own ES-DE folder becomes the store.
+// The platform may name a default store (nanoseam::defaultStoreDir, CU-ESDE-STORE): Linux puts it on
+// the boot card's games drive at the first start (G1); Android has none. Paths a card's files hold
+// under another id of the same card (the Cube's /storage/00000000-..., G2) are read as the card's
+// through nanoseam::canonicalStorePath; Android reads every path as it is.
 
 #define LOG_TAG "NanoMenu"
 
@@ -43,6 +47,7 @@
 #include "NanoJson.h"
 #include "NanoPlatform.h"
 #include "NanoSystemsHeal.h"
+#include "platform/seams/StorePaths.h"
 
 #include <cutils/properties.h>
 #include <dirent.h>
@@ -606,6 +611,10 @@ std::string NanoMenu::esdeRomDirectoryNow() {
     if (!esdeStoragePath(roms + "/")) roms.clear();
     struct stat st;
     auto isDir = [&](const std::string& d) { return !d.empty() && d[0] == '/' && stat(d.c_str(), &st) == 0 && S_ISDIR(st.st_mode); };
+    // The stored folder under another id of this card (the Cube's, G2): the same folder as this card
+    // is mounted, whether or not a folder of that name is there.
+    const std::string canon = nanoseam::canonicalStorePath(roms, esdeDataDir());
+    if (canon != roms && isDir(canon)) return canon;
     if (isDir(roms)) return roms;
     const std::string app = esdeAppPath(roms), vol = esdeVolume(app), mine = esdeVolume(esdeDataDir());
     if (!vol.empty() && !mine.empty() && vol != mine && isDir(mine + app.substr(vol.size()))) return mine + app.substr(vol.size());
@@ -681,7 +690,8 @@ void NanoMenu::esdeStoreLoadCollections() {
     mEsdeDirCase.clear();
     esdeRomCaseRefresh();
     if (!esdeStoreReady()) { mEsdeCollCache.clear(); return; }
-    const std::string dir = esdeDataDir() + "/collections";
+    const std::string storeDir = esdeDataDir();
+    const std::string dir = storeDir + "/collections";
     std::vector<std::string> names;
     for (const auto& n : esdeSplitList(esdeSettingsGet("CollectionSystemsCustom")))   // a name ES-DE takes, nothing else
         if (!n.empty() && esdeCollectionFileName(n) == n && access((dir + "/custom-" + n + ".cfg").c_str(), F_OK) == 0
@@ -728,8 +738,11 @@ void NanoMenu::esdeStoreLoadCollections() {
                     for (const auto& r : romRoots)
                         if (!(abs = esdeFindGame(r, line.substr(10))).empty()) break;
                 } else if (line[0] == '/') {
-                    const size_t sl = line.find_last_of('/');
-                    abs = esdeFindGame(sl == 0 ? std::string() : line.substr(0, sl), line.substr(sl + 1));
+                    // A line under another id of this card (the Cube's, G2) is found on the card as it
+                    // is mounted here; the line itself is kept as written (esdeLines).
+                    const std::string at = nanoseam::canonicalStorePath(line, storeDir);
+                    const size_t sl = at.find_last_of('/');
+                    abs = esdeFindGame(sl == 0 ? std::string() : at.substr(0, sl), at.substr(sl + 1));
                 }
                 if (abs.empty()) {
                     cc.c.esdeUnresolved.push_back(line);   // kept as it is (a card that is out)
@@ -1058,7 +1071,26 @@ void NanoMenu::esdeStoreSaveNames() {
 
 // The card going out and coming back, or another card: everything read from it is read again.
 void NanoMenu::esdeStoreTick() {
-    if (!esdeStoreMode() || mFileJobKind != 0) return;
+    if (!esdeStoreMode()) {
+        // No store yet: the platform's default one (CU-ESDE-STORE-1, G1), looked for every two seconds
+        // at the home, used as it is, as Move ES-DE to microSD's "use as it is" does (esdeUseCard),
+        // without its notice. Android names none, so it stays on internal storage until a move or
+        // setup's choice; Linux names the boot card's games drive's ES-DE folder once it is mounted.
+        static int64_t sDefaultStoreMs = 0;
+        const int64_t now = (int64_t)uptimeMillis();
+        if (mFileJobKind != 0 || (sDefaultStoreMs != 0 && now - sDefaultStoreMs < 2000)) return;
+        sDefaultStoreMs = now;
+        if (property_get_bool("sys.gammaos.nano.app_launched", false)) return;
+        const std::string dir = nanoseam::defaultStoreDir();
+        if (dir.empty() || esdeStoreMode()) return;
+        ALOGI("esde: no ES-DE folder set; the platform's default %s is the store", dir.c_str());
+        const bool quiet = mSdMoveQuiet;
+        mSdMoveQuiet = true;   // its notice only to the log: nothing was moved, nothing asked
+        esdeUseCard(dir);
+        mSdMoveQuiet = quiet;
+        return;
+    }
+    if (mFileJobKind != 0) return;
     if (!mEsdeFollowPending && (int64_t)uptimeMillis() - mEsdePlayedCheckMs >= 1000) {
         mEsdePlayedCheckMs = (int64_t)uptimeMillis();
         if (!property_get_bool("sys.gammaos.nano.app_launched", false)) esdeStorePlayedTick();

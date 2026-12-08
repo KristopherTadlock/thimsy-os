@@ -184,6 +184,8 @@ platform/firmware/Platform.cpp
 platform/firmware/Power.cpp
 # platform/firmware/Settings.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/Settings.cpp
+# platform/firmware/StorePaths.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
+platform/firmware/StorePaths.cpp
 # platform/firmware/SystemActions.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/SystemActions.cpp
 # platform/firmware/Volumes.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
