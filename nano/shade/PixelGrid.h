@@ -11,16 +11,18 @@
  *
  * A port of Android's ThimsyPixelGrid (frameworks/native/libs/renderengine/skia/filters/
  * ThimsyPixelGrid.cpp and .h in patches/thimsy/0001-thimsy.patch, nano-144 ad08f59d, 2b90598d,
- * ed72365b), with the same rules, tuning and arithmetic, step for step, and Android's crop geometry
- * (gammaCropScale, ThimsySurfaceFilter.h). Until Android's SurfaceFlinger moves to this copy at its
+ * ed72365b, and 3ba12d96: grids from 1.1 to 1.5 texels per pixel through the exact fit of raw lines,
+ * pixel_grid_plan.md section 16), with the same rules, tuning and arithmetic, step for step, and
+ * Android's crop geometry (gammaCropScale, ThimsySurfaceFilter.h). Until Android's SurfaceFlinger moves to this copy at its
  * next AOSP window (SA1), its C++ is the reference: a host test runs both on the same synthetic
  * frames and requires the same locks after every frame (linux/src/libthimsy-shade/tests/
  * pixel_grid_parity.cpp, `make check`).
  *
  * C11 that also compiles as C++ (Android will include it from C++): no heap, no global state, no
  * threads, no GL and no I/O; the clock is passed in. The caller owns every buffer: a pg_tracker
- * (about 0.8 MB, with its workspace) is allocated once per game and reset when the picture's region
- * changes. Profiles longer than PG_MAX_LEN (a frame wider or taller than 4096 pixels) are refused, and
+ * (about 1.4 MB, with its workspace) is allocated once per game and reset when the picture's region
+ * changes, and a profile that carries raw lines points at PG_LINES_LEN floats the caller owns (about
+ * 0.4 MB). Profiles longer than PG_MAX_LEN (a frame wider or taller than 4096 pixels) are refused, and
  * that frame is then not analysed.
  *
  * Positions are in the analysed region's texel units: texel j covers [j, j + 1).
@@ -39,6 +41,12 @@ extern "C" {
 #define PG_MAX_WINDOWS 16      /* tuning.windows is held to 2 .. this */
 #define PG_MAX_PHASES 16       /* the bob detector's history; tuning.bob_pairs is held to 14 */
 #define PG_MAX_NATIVE_OUTPUT 4096
+#define PG_EXACT_LINES 8       /* kExactLines: the raw lines Pass A reads per axis for the exact fit */
+#define PG_PASS_A_ROWS (4 + 2 * PG_EXACT_LINES) /* Pass A's rows with the raw lines (kPassARows) */
+#define PG_LINES_LEN (PG_EXACT_LINES * 3 * PG_MAX_LEN) /* floats a profile's raw lines take at most */
+#define PG_MAX_TAPS 6          /* kMaxTaps: Pass B's taps per pixel and axis, from the tap tables */
+#define PG_TAP_ROWS 2          /* kTapRows: rows of an axis's tap table */
+#define PG_TAP_CACHE 8192      /* slots of pg_tap_cache (a power of two, over twice PG_MAX_LEN) */
 
 /* ---- Tuning ----------------------------------------------------------------------------------- */
 
@@ -59,6 +67,15 @@ typedef struct {
     /* Candidates */
     double s_min;
     double s_max;
+    /* Under exact_below texels per pixel a grid's events overlap on every texel and only the exact
+     * fit of the raw sample lines (pg_exact_fit) can confirm it: its residual per degree of freedom
+     * at most exact_rms_max, and at least exact_contrast_min times lower than half a pixel off. */
+    double exact_below;
+    double exact_rms_max;
+    double exact_contrast_min;
+    /* A spacing a pixel off over the span fitting this much worse, on acquisition. */
+    double exact_spacing_contrast_min;
+    double exact_rms_against;  /* a held fine lock's fit above: decisively wrong */
     /* Coherence */
     double rho_acquire;
     double rho_hold;
@@ -95,29 +112,48 @@ typedef struct {
     float max_g[PG_MAX_LEN];
     float max_b[PG_MAX_LEN];
     float range[PG_MAX_LEN];  /* spread: the largest of the channels' max - min on the sample lines */
+    /* The raw lines along the axis (texel rows for the horizontal axis, columns for the vertical one),
+     * spread evenly across it like the sample lines: line l's channel c at index j is
+     * lines[(l * 3 + c) * n + j]. `lines` is storage the caller owns, at least PG_LINES_LEN floats, or
+     * NULL (a profile that never carries them); line_count is 0 when Pass A didn't read them. */
+    float* lines;
+    int line_count;
 } pg_profile;
 
-/* n entries, all 0. 0 when n is negative or over PG_MAX_LEN (p->n is then 0). */
+/* n entries, all 0, and no raw lines (the storage stays). 0 when n is negative or over PG_MAX_LEN
+ * (p->n is then 0). */
 int pg_profile_resize(pg_profile* p, int n);
 
 /* The sample lines Pass A sums: line r of `lines`, across an axis of `across` texels. */
 int pg_sample_line(int r, int lines, int across);
 
+/* The texel row (horizontal axis) or column (vertical) raw line l of `lines` is read from, across an
+ * axis of `across` texels (exactLine). */
+int pg_exact_line(int l, int lines, int across);
+
 /* What Pass A computes, on an RGBA8888 image region: the reference the GPU passes follow (SkSL on
- * Android, GLSL ES on Linux), used by the tests. Either profile may be NULL. 0 when the region is
- * longer than PG_MAX_LEN on an axis asked for. */
+ * Android, GLSL ES on Linux), used by the tests. Either profile may be NULL. raw_lines raw lines per
+ * axis (PG_EXACT_LINES as Pass A reads them, 0 for none) go into a profile's `lines` when it has
+ * storage. 0 when the region is longer than PG_MAX_LEN on an axis asked for, or raw_lines is over
+ * PG_EXACT_LINES. */
 int pg_compute_profiles(const uint8_t* rgba, size_t row_bytes, int left, int top, int width, int height,
-                        const pg_tuning* t, pg_profile* horizontal, pg_profile* vertical);
+                        const pg_tuning* t, pg_profile* horizontal, pg_profile* vertical, int raw_lines);
 
 /* IEEE half to float (Pass A's readback is RGBA F16). */
 float pg_half_to_float(uint16_t h);
 
-/* Unpacks Pass A's readback, an RGBA F16 image four rows high with alpha 1 throughout: rows 0 and 1
- * hold the column profile (width entries; E, F, spread in row 0, the red, green and blue maxima in
- * row 1), rows 2 and 3 the row profile (height entries). Values that are not finite or are negative
- * read as 0. */
+/* IEEE float to half, rounded to nearest (finite values; out of range saturates): floatToHalf, for
+ * Pass B's tap tables. */
+uint16_t pg_float_to_half(float f);
+
+/* Unpacks Pass A's readback, an RGBA F16 image 4 + 2 * raw_lines rows high with alpha 1 throughout:
+ * rows 0 and 1 hold the column profile (width entries; E, F, spread in row 0, the red, green and blue
+ * maxima in row 1), rows 2 and 3 the row profile (height entries), then raw_lines rows of the
+ * horizontal axis's raw lines (RGB) and raw_lines rows of the vertical axis's. Values that are not
+ * finite or are negative read as 0. 0 when raw_lines is negative or over PG_EXACT_LINES, or is above
+ * 0 for a profile without line storage. */
 int pg_unpack_profiles(const uint16_t* rgba_f16, size_t row_bytes, int width, int height, pg_profile* horizontal,
-                       pg_profile* vertical);
+                       pg_profile* vertical, int raw_lines);
 
 /* ---- Estimator -------------------------------------------------------------------------------- */
 
@@ -156,6 +192,9 @@ typedef struct {
     /* The origin is far from both edges of the span where the grid could be an alias: reported for
      * the bob detector, never locked. */
     int edge_far;
+    /* No grid from exact_below up, but grids under it to try (on a frame given to them, with the raw
+     * lines). */
+    int fine_candidates;
 } pg_axis_frame;
 
 /* Coherence of one grid hypothesis. */
@@ -188,6 +227,13 @@ typedef struct {
     double fft_re[4 * PG_MAX_LEN];
     double fft_im[4 * PG_MAX_LEN];
     pg_edge_end ends[2 * PG_MAX_LEN];
+    /* Each event kind's spectrum (squared magnitudes up to the Nyquist bin). */
+    double power_plateau[2 * PG_MAX_LEN + 1];
+    double power_bilinear[2 * PG_MAX_LEN + 1];
+    /* The exact fit: the raw lines' channel averages, and the tridiagonal solve's scratch. */
+    double fit_values[PG_EXACT_LINES][PG_MAX_LEN];
+    double fit_scratch[5 * PG_MAX_LEN + 16];
+    int fit_k[PG_MAX_LEN];
 } pg_workspace;
 
 /* The measured span: first to last index that is not a bar (black, or uniform with the colour of the
@@ -207,8 +253,32 @@ int pg_has_evidence(const pg_profile* p, pg_span span, const pg_tuning* t);
 pg_coherence pg_measure(const pg_profile* p, pg_span span, pg_grid_type type, double s, double origin,
                         const pg_tuning* t, pg_workspace* ws);
 
-/* One frame's estimate for one axis: the coarsest grid that explains the events. */
-void pg_estimate(const pg_profile* p, pg_span span, const pg_tuning* t, pg_workspace* ws, pg_axis_frame* out);
+/* The exact fit of a grid to the profile's raw lines (ExactFit): the native values that best explain
+ * the texels in the span (bilinear: linear between the native centres; plateau: flat cells). rms is
+ * the residual per degree of freedom, contrast how much worse the same grid fits half a pixel off
+ * (smooth content fits any grid, so it is about 1 there). search > 0 is an acquisition: the spacing
+ * and origin are measured, and ok needs rms at most exact_rms_max, contrast at least
+ * exact_contrast_min and spacing_contrast at least exact_spacing_contrast_min. 0 checks a held grid:
+ * on its origin or half a pixel off, whichever fits (the origin says which). < 0 is the quick screen:
+ * rms and contrast at the best origin, ok never set. */
+typedef struct {
+    int ok;
+    int measured;  /* the lines had content to fit */
+    double rms;
+    double contrast;
+    double origin;
+    double s;      /* the spacing, measured on acquisition */
+    double spacing_contrast; /* how much worse a spacing a pixel off over the span fits (acquisition) */
+} pg_exact;
+
+pg_exact pg_exact_fit(const pg_profile* p, pg_span span, const pg_grid* g, const pg_tuning* t, int search,
+                      pg_workspace* ws);
+
+/* One frame's estimate for one axis: the coarsest grid that explains the events. Grids under
+ * exact_below are tried only when `fine` and the profile has raw lines (their exact fits are the
+ * costly part of a scan); otherwise a frame that has them reports fine_candidates. */
+void pg_estimate(const pg_profile* p, pg_span span, const pg_tuning* t, int fine, pg_workspace* ws,
+                 pg_axis_frame* out);
 
 /* Whether two grids are the same within the agreement tolerances. */
 int pg_same_grid(const pg_grid* a, const pg_grid* b, const pg_tuning* t);
@@ -268,13 +338,30 @@ typedef struct {
     pg_grid phases[PG_MAX_PHASES];
     int phase_count;
     int64_t bob_until;
+
+    /* Grids under exact_below: after PG_FINE_TRIES_BEFORE_SPACING tries that found none, a try waits
+     * PG_FINE_EVERY - 1 distinct frames with candidates, and after PG_FINE_TRIES_BEFORE_BACKOFF,
+     * PG_FINE_BACKOFF_EVERY - 1. A frame without the raw lines tries nothing and doesn't count.
+     * fine_recent: the last estimate had candidates (or there was none yet). */
+    int fine_tries;
+    int fine_wait;
+    int fine_recent;
 } pg_axis_tracker;
+
+#define PG_FINE_TRIES_BEFORE_SPACING 3
+#define PG_FINE_EVERY 8
+#define PG_FINE_TRIES_BEFORE_BACKOFF 10
+#define PG_FINE_BACKOFF_EVERY 32
 
 /* tuning NULL: the defaults. */
 void pg_axis_tracker_init(pg_axis_tracker* a, int vertical, const pg_tuning* tuning);
 void pg_axis_tracker_reset(pg_axis_tracker* a);
 /* One analysed frame. Returns 1 when the lock changed. */
 int pg_axis_tracker_push(pg_axis_tracker* a, const pg_profile* p, int64_t time_ns, pg_workspace* ws);
+/* Whether the next frames' profiles should have the raw lines (wantsLines): a lock under exact_below
+ * is checked on them on every frame, and grids under it are tried on the frames given to them. Pass A
+ * reads them only then. */
+int pg_axis_tracker_wants_lines(const pg_axis_tracker* a);
 
 /* Both axes of one picture. Reset when the analysed region or buffer changes. */
 typedef struct {
@@ -290,6 +377,8 @@ void pg_tracker_init(pg_tracker* t, const pg_tuning* tuning);
 void pg_tracker_set_turned(pg_tracker* t, int turned);
 /* Returns 1 when either axis's lock changed. */
 int pg_tracker_push(pg_tracker* t, const pg_profile* horizontal, const pg_profile* vertical, int64_t time_ns);
+/* Whether Pass A should read the raw lines for the next frames (either axis wants them). */
+int pg_tracker_wants_lines(const pg_tracker* t);
 void pg_tracker_reset(pg_tracker* t);
 
 /* sys.gammaos.shader.crop.state, for example "x=320/2.250/bilinear y=unlocked(bob)". texel_x and
@@ -299,7 +388,8 @@ int pg_format_state(const pg_axis_lock* x, const pg_axis_lock* y, int texel_x, i
 /* ---- Reconstruction (Pass B) and resampling (Pass C), as the GPU passes compute them ---------- */
 
 /* Up to two texel taps whose weighted sum is native pixel k's value along one axis. Taps stay in
- * [lo, hi), the span the buffer's texels are read from. */
+ * [lo, hi), the span the buffer's texels are read from. Exact for plateau grids and for bilinear ones
+ * of 2 texels per pixel or more (two texel centres on one segment of the knot). */
 typedef struct {
     int index[2];
     double weight[2];
@@ -309,6 +399,33 @@ pg_taps pg_native_taps(const pg_grid* g, int k, int lo, int hi);
 /* Sharp bilinear: the coordinate (in grid cells, cell centres at k + 1/2) a hardware bilinear fetch
  * is made at, for position u in grid cells, with k display pixels per cell. */
 double pg_sharp_coordinate(double u, double k);
+
+/* Pass B's taps for one pixel along one axis: texels first, first + 1, ..., first + count - 1,
+ * weighted (TapRun). */
+typedef struct {
+    int first;
+    int count;
+    double weight[PG_MAX_TAPS];
+} pg_tap_run;
+
+/* Native pixel k of a bilinear grid under exact_below texels per pixel, where a knot's segments often
+ * hold one texel centre each and no two taps rebuild it (exactTaps): `count` contiguous texels in
+ * [lo, hi), inside the grid, whose weights rebuild it exactly from a frame scaled from the grid, the
+ * window with the least noise; summing to 1. At the grid's ends, where the texture clamp leaves too
+ * few texels, the nearest to exact (*exact says which; exact may be NULL). */
+pg_tap_run pg_exact_taps(const pg_grid* g, int k, int lo, int hi, int count, int* exact);
+
+/* The interior pixels' solutions, by where a pixel's centre falls in its texel (exactAxisTaps keeps
+ * them in a map): the caller's scratch for pg_exact_tap_count and pg_axis_taps (about 0.6 MB). */
+typedef struct {
+    int64_t key[PG_TAP_CACHE];
+    unsigned char used[PG_TAP_CACHE];
+    pg_tap_run run[PG_TAP_CACHE];
+} pg_tap_cache;
+
+/* The fewest taps (2 to PG_MAX_TAPS) that rebuild every pixel of a bilinear grid exactly, away from
+ * its ends (exactTapCount). */
+int pg_exact_tap_count(const pg_grid* g, int lo, int hi, pg_tap_cache* cache);
 
 /* ---- Geometry of the draw --------------------------------------------------------------------- */
 
@@ -351,8 +468,9 @@ typedef struct {
     int texel; /* the texel baseline */
 } pg_resample_axis;
 
-/* Pass B's uniforms for one texel axis: native pixel k (mode 1 plateau, 2 bilinear) or texel lo + k
- * (mode 0), from the texels in [lo, hi). */
+/* Pass B's uniforms for one texel axis: native pixel k (mode 1 plateau, 2 bilinear, 3 bilinear under
+ * exact_below texels per pixel, from the tap tables) or texel lo + k (mode 0), from the texels in
+ * [lo, hi). */
 typedef struct {
     int mode;
     double s, origin;
@@ -362,6 +480,21 @@ typedef struct {
 
 /* Pass B's uniforms for one axis of lock (origin relative to the region [lo, hi)). */
 pg_recon_axis pg_recon_axis_of(const pg_axis_lock* lock, int lo, int hi);
+
+/* Every pixel of one Pass B axis (r->size of them, into out, which holds cap): texel lo + k (mode 0),
+ * the native centre's texel (1, plateau), pg_native_taps (2, bilinear from exact_below texels per
+ * pixel), pg_exact_taps (3, bilinear under it) (axisTaps). When either axis is mode 3, Pass B reads
+ * both axes' taps from tables. Returns r->size, or 0 when it is over cap or not positive. */
+int pg_axis_taps(const pg_recon_axis* r, pg_tap_run* out, int cap, pg_tap_cache* cache);
+
+/* The most taps any pixel of the axis has: Pass B's loop count along it (tapCount). */
+int pg_tap_count(const pg_tap_run* taps, int n);
+
+/* Packs taps into Pass B's table, an RGBA F16 image n wide and PG_TAP_ROWS high (packTaps): pixel
+ * (k, 0) is (w0, w1, w2, w3), pixel (k, 1) is (w4, w5, first / 64, first % 64), so the texel index is
+ * exact in half precision; weights past a pixel's taps are 0. Row-major halves, n * PG_TAP_ROWS * 4
+ * of them into out. */
+void pg_pack_taps(const pg_tap_run* taps, int n, uint16_t* out);
 
 typedef struct {
     pg_affine display_to_texel;

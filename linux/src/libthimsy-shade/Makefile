@@ -9,13 +9,24 @@
 #                   held to Android's ThimsyPixelGrid, taken from patches/thimsy/0001-thimsy.patch, on
 #                   the same frames (pixel_grid_parity, OA-79 Q16)
 #   make check-core   the core's tests with AddressSanitizer and UBSan
-#   make check-crop   Android's own crop sizes, taken from the same patch, against the crop table
-#                   (android_crop_test). It still tests gammaCropProjection, which nano-144 replaced
-#                   with gammaCropScale, so it does not build until it is ported (TODO)
-#   make check-gl   the GL runner's tests on Mesa's llvmpipe: every built-in compiled as GLSL ES 1.00
-#                   and 3.00, the built-ins at every rotation, the crops, Blur Fill, the budget and S2
-#                   (surfaceless EGL; needs libEGL, libGLESv2 and Mesa's software driver, no display
-#                   or GPU)
+#   make check-crop   Android's own crop factors (gammaCropScale in ThimsySurfaceFilter.h, with the
+#                   ThimsyShaderTarget.h it includes, both taken from the same patch) against the
+#                   table tests/fixtures/crop_scale_cases.txt and against the shared pg_crop_scale
+#                   (android_crop_test)
+#   make check-gl   the GL tests on Mesa's llvmpipe: the runner's (every built-in compiled as GLSL ES
+#                   1.00 and 3.00, the built-ins at every rotation, the crops, Blur Fill, the budget
+#                   and S2), then the pixel grid's passes (grid_gl_test) against Android's C++
+#                   reference: tests/fixtures/pixel_grid/dump_reference.cpp, built with the patch's
+#                   ThimsyPixelGrid.cpp and run into $(O)/grid-dumps first (surfaceless EGL; needs
+#                   libEGL, libGLESv2 and Mesa's software driver, no display or GPU)
+#   make bench-grid   the detector's cost per frame (pg_tracker_push) per content type, build 47's
+#                   (nano/shade/PixelGrid.c at GRID_BASE_REV, linux-next before GRID) against
+#                   today's, on Android's generated frames (tests/grid_bench.cpp; not part of check:
+#                   it prints both tables for the no-performance-regressions rule, CU-GRID-6)
+#   make bench-grid-gl  the grid's GPU passes per content type on llvmpipe, build 47's against today's:
+#                   Pass A's 4 rows against its 20 (the raw lines), Pass B's two taps against the tap
+#                   tables (grid_gl_test with THIMSY_GRID_BENCH=1, built -O2 without sanitizers;
+#                   THIMSY_GRID_BENCH_N iterations, default 200; not part of check, CU-GRID-6)
 #   make tools      thimsy-shade-settings, which prints the settings the runner reads from a store (the
 #                   host scenarios' expect_shader step; THIMSY_SHADE_SETTINGS names it)
 #   make clean
@@ -60,7 +71,7 @@ GL_LIBS := -lEGL -lGLESv2
 GL_TEST_ENV = THIMSY_SHADE_BUILTIN=$(SRC)/../thimsy-shaders/builtin LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe EGL_PLATFORM=surfaceless ASAN_OPTIONS=detect_leaks=0 \
 	UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1
 
-.PHONY: all check check-grid check-core check-crop check-gl clean guard tools
+.PHONY: all check check-grid check-core check-crop check-gl bench-grid bench-grid-gl clean guard tools
 
 CXX ?= c++
 PATCH := $(SRC)/../../../patches/thimsy/0001-thimsy.patch
@@ -104,8 +115,7 @@ $(O)/test/core_test: $(SRC)/tests/core_test.c $(CORE_NAMES:%=$(O)/asan/%.o) $(NA
 	$(CC_RUN) $(CC) $(STD) $(WARN) $(ASAN_FLAGS) $(INC) $^ $(LIBS) -o $@
 
 # Each part has its own target, in this order, so a part that fails to build does not stop the ones
-# before it: the parity gate (OA-79 Q16) runs even while android_crop_test waits for its port to
-# gammaCropScale (TODO, "Pixel grid, left from W37-shade"). make -k check runs every part.
+# before it. make -k check runs every part.
 check: check-grid check-core check-crop
 
 check-grid: guard $(O)/test/PixelGrid_cxx.o $(O)/test/pixel_grid_parity
@@ -152,16 +162,20 @@ $(O)/test/pixel_grid_parity: $(SRC)/tests/pixel_grid_parity.cpp $(O)/test/PixelG
 	$(CC_RUN) $(CXX) -std=c++17 $(GRID_FLAGS) -I$(GTEST_DIR) -I$(O)/android/pixelgrid -I$(NANO_SHADE) \
 		$(SRC)/tests/pixel_grid_parity.cpp $(O)/android/pixelgrid/ThimsyPixelGrid.cpp $(O)/test/PixelGrid_c.o -o $@
 
-# Android's ThimsySurfaceFilter.h, a new file in the patch, as the AOSP tree has it.
-$(O)/android/renderengine/ThimsySurfaceFilter.h: $(PATCH) | guard
+# Android's ThimsySurfaceFilter.h and the ThimsyShaderTarget.h it includes, new files in the patch, as
+# the AOSP tree has them.
+RE_INCLUDE := frameworks\/native\/libs\/renderengine\/include\/renderengine
+$(O)/android/renderengine/ThimsySurfaceFilter.h $(O)/android/renderengine/ThimsyShaderTarget.h: $(PATCH) | guard
 	@mkdir -p $(@D)
-	awk '/^\+\+\+ b\/frameworks\/native\/libs\/renderengine\/include\/renderengine\/ThimsySurfaceFilter\.h$$/ {on = 1; next} \
+	awk '/^\+\+\+ b\/$(RE_INCLUDE)\/$(notdir $@)$$/ {on = 1; next} \
 	     on && /^diff --git / {exit} on && /^@@/ {next} on {print substr($$0, 2)}' $< > $@.new
 	test -s $@.new && mv -f $@.new $@
 
-$(O)/test/android_crop_test: $(SRC)/tests/android_crop_test.cpp $(O)/android/renderengine/ThimsySurfaceFilter.h | guard
+$(O)/test/android_crop_test: $(SRC)/tests/android_crop_test.cpp $(O)/android/renderengine/ThimsySurfaceFilter.h \
+		$(O)/android/renderengine/ThimsyShaderTarget.h $(NANO_NAMES:%=$(O)/asan/nano/%.o) | guard
 	@mkdir -p $(@D)
-	$(CC_RUN) $(CXX) -std=c++17 $(CXX_WARN) $(ASAN_FLAGS) -I$(O)/android -I$(SRC)/tests/android_stub $< -o $@
+	$(CC_RUN) $(CXX) -std=c++17 $(CXX_WARN) $(ASAN_FLAGS) -I$(O)/android -I$(SRC)/tests/android_stub -I$(NANO_SHADE) \
+		$< $(NANO_NAMES:%=$(O)/asan/nano/%.o) $(LIBS) -o $@
 
 # Leaks are not checked here: Mesa's driver keeps allocations past eglTerminate.
 $(O)/test/runner_test: $(SRC)/tests/runner_test.c $(CORE_NAMES:%=$(O)/asan/%.o) $(NANO_NAMES:%=$(O)/asan/nano/%.o) \
@@ -169,8 +183,62 @@ $(O)/test/runner_test: $(SRC)/tests/runner_test.c $(CORE_NAMES:%=$(O)/asan/%.o) 
 	@mkdir -p $(@D)
 	$(CC_RUN) $(CC) $(STD) $(WARN) $(ASAN_FLAGS) $(INC) $^ $(GL_LIBS) $(LIBS) -o $@
 
-check-gl: guard $(O)/test/runner_test
+$(O)/test/grid_gl_test: $(SRC)/tests/grid_gl_test.c $(CORE_NAMES:%=$(O)/asan/%.o) $(NANO_NAMES:%=$(O)/asan/nano/%.o) \
+		$(IO_NAMES:%=$(O)/asan/%.o) $(GL_NAMES:%=$(O)/asan/%.o) | guard
+	@mkdir -p $(@D)
+	$(CC_RUN) $(CC) $(STD) $(WARN) $(ASAN_FLAGS) $(INC) $^ $(GL_LIBS) $(LIBS) -o $@
+
+# Android's reference for the grid's GPU passes (tests/fixtures/pixel_grid/dump_reference.cpp, as
+# tests/unit/test_thimsy_pixel_grid.py builds it): five cases' frames, profiles, raw lines, plans and
+# native images, written into $(O)/grid-dumps.
+DUMP_SRC := $(abspath $(SRC)/../../../tests/fixtures/pixel_grid/dump_reference.cpp)
+$(O)/test/dump_reference: $(DUMP_SRC) $(O)/android/pixelgrid/ThimsyPixelGrid.h $(O)/android/pixelgrid/ThimsyPixelGrid.cpp \
+		$(O)/android/pixelgrid/pixel_grid_body.cpp | guard
+	@mkdir -p $(@D)
+	$(CC_RUN) $(CXX) -std=c++17 -O2 -I$(GTEST_DIR) -I$(O)/android/pixelgrid $(O)/android/pixelgrid/ThimsyPixelGrid.cpp \
+		$(DUMP_SRC) -o $@
+
+$(O)/grid-dumps/case_vonly/plan.json: $(O)/test/dump_reference | guard
+	@mkdir -p $(O)/grid-dumps
+	cd $(O)/grid-dumps && $(TEST_RUN) $(O)/test/dump_reference
+
+check-gl: guard $(O)/test/runner_test $(O)/test/grid_gl_test $(O)/grid-dumps/case_vonly/plan.json
 	$(GL_TEST_ENV) $(TEST_RUN) $(O)/test/runner_test
+	$(GL_TEST_ENV) THIMSY_GRID_DUMPS=$(O)/grid-dumps $(TEST_RUN) $(O)/test/grid_gl_test
+
+# The cost bench: one binary per detector, the same driver. Build 47's detector is read from git.
+REPO := $(abspath $(SRC)/../../..)
+GRID_BASE_REV ?= 6848095b
+$(O)/bench/old/PixelGrid.h $(O)/bench/old/PixelGrid.c: | guard
+	@mkdir -p $(@D)
+	git -C $(REPO) show $(GRID_BASE_REV):nano/shade/$(notdir $@) > $@.new && mv -f $@.new $@
+
+$(O)/bench/old/PixelGrid.o: $(O)/bench/old/PixelGrid.c $(O)/bench/old/PixelGrid.h | guard
+	$(CC_RUN) $(CC) $(STD) $(GRID_FLAGS) -I$(O)/bench/old -c $< -o $@
+
+$(O)/bench/grid_bench_old: $(SRC)/tests/grid_bench.cpp $(O)/bench/old/PixelGrid.o $(O)/android/pixelgrid/ThimsyPixelGrid.cpp \
+		$(O)/android/pixelgrid/pixel_grid_body.cpp | guard
+	$(CC_RUN) $(CXX) -std=c++17 $(GRID_FLAGS) -I$(GTEST_DIR) -I$(O)/android/pixelgrid -I$(O)/bench/old \
+		$(SRC)/tests/grid_bench.cpp $(O)/android/pixelgrid/ThimsyPixelGrid.cpp $(O)/bench/old/PixelGrid.o -o $@
+
+$(O)/bench/grid_bench_new: $(SRC)/tests/grid_bench.cpp $(O)/test/PixelGrid_c.o $(O)/android/pixelgrid/ThimsyPixelGrid.cpp \
+		$(O)/android/pixelgrid/pixel_grid_body.cpp | guard
+	@mkdir -p $(@D)
+	$(CC_RUN) $(CXX) -std=c++17 $(GRID_FLAGS) -I$(GTEST_DIR) -I$(O)/android/pixelgrid -I$(NANO_SHADE) \
+		$(SRC)/tests/grid_bench.cpp $(O)/android/pixelgrid/ThimsyPixelGrid.cpp $(O)/test/PixelGrid_c.o -o $@
+
+bench-grid: guard $(O)/bench/grid_bench_old $(O)/bench/grid_bench_new
+	$(TEST_RUN) $(O)/bench/grid_bench_old
+	$(TEST_RUN) $(O)/bench/grid_bench_new
+
+# The GPU passes' timing: grid_gl_test's bench mode, from the release objects (no sanitizer cost in
+# the times), on the same reference frames as check-gl.
+$(O)/bench/grid_gl_bench: $(SRC)/tests/grid_gl_test.c $(CORE_NAMES:%=$(O)/rel/%.o) $(NANO_NAMES:%=$(O)/rel/nano/%.o) 		$(IO_NAMES:%=$(O)/rel/%.o) $(GL_NAMES:%=$(O)/rel/%.o) | guard
+	@mkdir -p $(@D)
+	$(CC_RUN) $(CC) $(STD) $(WARN) -O2 -g $(INC) $^ $(GL_LIBS) $(LIBS) -o $@
+
+bench-grid-gl: guard $(O)/bench/grid_gl_bench $(O)/grid-dumps/case_vonly/plan.json
+	$(GL_TEST_ENV) THIMSY_GRID_DUMPS=$(O)/grid-dumps THIMSY_GRID_BENCH=1 $(RUN) timeout 600 $(O)/bench/grid_gl_bench
 
 tools: guard $(O)/rel/thimsy-shade-settings
 

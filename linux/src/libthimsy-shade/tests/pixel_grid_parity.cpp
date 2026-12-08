@@ -3,9 +3,12 @@
 //
 // The shared C11 pixel-grid detector (nano/shade/PixelGrid.c) held to Android's C++ reference
 // (ThimsyPixelGrid.cpp), as OA-79 Q16 asks until Android moves to the shared copy (SA1): the same
-// synthetic frames go through both, and after every frame the profiles, each axis's estimate, the
-// locks and the counters must be the same, bit for bit. Then the planning functions (planResample,
-// planNative, nativeTaps, sharpCoordinate, layerRegion, uprightOf, formatState) on the same inputs.
+// synthetic frames go through both, and after every frame the profiles (with the raw lines), each
+// axis's estimate (with and without the fine grids' turn), the locks, the counters and the requests
+// for the raw lines must be the same, bit for bit. Then the planning functions (planResample,
+// planNative, nativeTaps, sharpCoordinate, layerRegion, uprightOf, formatState), the exact fit and
+// Pass B's tap tables (exactTaps, exactTapCount, axisTaps, tapCount, packTaps, floatToHalf) on the
+// same inputs. nano-144 3ba12d96 (grids from 1.1 to 1.5 texels per pixel) brought the fine cases.
 //
 // The Makefile (make check) extracts ThimsyPixelGrid.h, ThimsyPixelGrid.cpp and
 // ThimsyPixelGrid_test.cpp from patches/thimsy/0001-thimsy.patch, turns the Android tests into unused
@@ -38,6 +41,9 @@ void toC(const AxisProfile& a, pg_profile* p) {
         p->max_b[j] = a.maxB[j];
         p->range[j] = a.range[j];
     }
+    p->line_count = p->lines != nullptr ? a.lineCount() : 0;
+    for (size_t i = 0; p->lines != nullptr && i < a.lines.size() && i < static_cast<size_t>(PG_LINES_LEN); i++)
+        p->lines[i] = a.lines[i];
 }
 
 pg_axis_lock toC(const AxisLock& l) {
@@ -86,7 +92,8 @@ bool same(const AxisFrame& a, const pg_axis_frame& b) {
     return static_cast<int>(a.evidence) == static_cast<int>(b.evidence) && a.duplicate == (b.duplicate != 0) &&
            a.span.start == b.span.start && a.span.end == b.span.end && a.mirrored == (b.mirrored != 0) &&
            same(a.grid, b.grid) && a.rho == b.rho && a.fitRms == b.fit_rms && a.offGrid == b.off_grid &&
-           static_cast<int>(a.confidence) == static_cast<int>(b.confidence) && a.edgeFar == (b.edge_far != 0);
+           static_cast<int>(a.confidence) == static_cast<int>(b.confidence) && a.edgeFar == (b.edge_far != 0) &&
+           a.fineCandidates == (b.fine_candidates != 0);
 }
 
 bool same(const AxisProfile& a, const pg_profile& b) {
@@ -96,6 +103,9 @@ bool same(const AxisProfile& a, const pg_profile& b) {
             a.maxB[j] != b.max_b[j] || a.range[j] != b.range[j])
             return false;
     }
+    if (a.lineCount() != b.line_count) return false;
+    for (size_t i = 0; i < a.lines.size(); i++)
+        if (b.lines == nullptr || a.lines[i] != b.lines[i]) return false;
     return true;
 }
 
@@ -127,15 +137,30 @@ T* cAlloc() {
     return static_cast<T*>(std::calloc(1, sizeof(T)));
 }
 
+template <class T>
+T* cAllocN(size_t n) {
+    return static_cast<T*>(std::calloc(n, sizeof(T)));
+}
+
 struct Pair {
     PixelGridTracker cpp;
     CBuffer<pg_tracker> c{cAlloc<pg_tracker>()};
     CBuffer<pg_profile> px{cAlloc<pg_profile>()};
     CBuffer<pg_profile> py{cAlloc<pg_profile>()};
+    CBuffer<float> lx{cAllocN<float>(PG_LINES_LEN)};
+    CBuffer<float> ly{cAllocN<float>(PG_LINES_LEN)};
     CBuffer<pg_workspace> ws{cAlloc<pg_workspace>()};
     int frames = 0;
+    // Pass A reads the raw lines only when the tracker asked for them, two frames before (Pass A of
+    // a frame is drawn before the worker has the frame before it), as Android's pushAsked models.
+    bool onlyAsked = false;
+    bool asked = true, askedBefore = true;
 
-    Pair() { pg_tracker_init(c.get(), nullptr); }
+    Pair() {
+        pg_tracker_init(c.get(), nullptr);
+        px->lines = lx.get();
+        py->lines = ly.get();
+    }
     ~Pair() = default;
 
     void turned(bool t) {
@@ -150,15 +175,19 @@ struct Pair {
 
     // One frame through both. Returns false (with the failure reported) at the first difference.
     bool push(const Frame& f, int64_t now, const std::string& where) {
-        const Profiles p = profilesOf(f);
-        // Pass A's CPU copy: the same profiles from the same pixels.
+        Profiles p = profilesOf(f);
+        // Pass A's CPU copy: the same profiles and raw lines from the same pixels.
         pg_tuning tun;
         pg_tuning_default(&tun);
         EXPECT_TRUE(pg_compute_profiles(f.rgba.data(), static_cast<size_t>(f.w) * 4, 0, 0, f.w, f.h, &tun,
-                                        px.get(), py.get()))
+                                        px.get(), py.get(), PG_EXACT_LINES))
                 << where;
         EXPECT_TRUE(same(p.x, *px)) << where << ": horizontal profile differs";
         EXPECT_TRUE(same(p.y, *py)) << where << ": vertical profile differs";
+        if (onlyAsked && !askedBefore) {
+            p.x.lines.clear();
+            p.y.lines.clear();
+        }
         toC(p.x, px.get());
         toC(p.y, py.get());
         // The estimator alone, on each axis's measured span.
@@ -169,12 +198,14 @@ struct Pair {
             const Span s = findSpan(a, t);
             const pg_span cs = pg_find_span(b, &tun);
             EXPECT_TRUE(s.start == cs.start && s.end == cs.end) << where << ": span differs on axis " << axis;
-            const AxisFrame e = estimate(a, s, t);
-            pg_axis_frame ce;
-            pg_estimate(b, cs, &tun, ws.get(), &ce);
-            EXPECT_TRUE(same(e, ce)) << where << ": estimate differs on axis " << axis << " (C++ "
-                                     << static_cast<int>(e.evidence) << " s=" << e.grid.s << ", C "
-                                     << static_cast<int>(ce.evidence) << " s=" << ce.grid.s << ")";
+            for (bool fine : {true, false}) {
+                const AxisFrame e = estimate(a, s, t, fine);
+                pg_axis_frame ce;
+                pg_estimate(b, cs, &tun, fine ? 1 : 0, ws.get(), &ce);
+                EXPECT_TRUE(same(e, ce)) << where << ": estimate differs on axis " << axis << " fine " << fine
+                                         << " (C++ " << static_cast<int>(e.evidence) << " s=" << e.grid.s
+                                         << ", C " << static_cast<int>(ce.evidence) << " s=" << ce.grid.s << ")";
+            }
         }
         const bool changed = cpp.push(p.x, p.y, now);
         const bool cchanged = pg_tracker_push(c.get(), px.get(), py.get(), now) != 0;
@@ -191,6 +222,12 @@ struct Pair {
         if (cpp.horizontalTracker().phaseHistory() != static_cast<size_t>(c->x.phase_count) ||
             cpp.verticalTracker().phaseHistory() != static_cast<size_t>(c->y.phase_count))
             ok = false;
+        if (cpp.horizontalTracker().wantsLines() != (pg_axis_tracker_wants_lines(&c->x) != 0) ||
+            cpp.verticalTracker().wantsLines() != (pg_axis_tracker_wants_lines(&c->y) != 0) ||
+            cpp.wantsLines() != (pg_tracker_wants_lines(c.get()) != 0))
+            ok = false;
+        askedBefore = asked;
+        asked = cpp.wantsLines();
         EXPECT_TRUE(ok) << where << ": trackers differ: C++ x " << describe(cpp.horizontal()) << " y "
                         << describe(cpp.vertical()) << "; C x " << describe(c->x.lock) << " y "
                         << describe(c->y.lock);
@@ -350,6 +387,203 @@ TEST(PixelGridParity, BobAndTurnedBuffers) {
     }
     turned.turned(false);
     run(turned, progressive, 2400, 4, 1, &now, "turned back");
+}
+
+// --- Grids under 1.5 texels per pixel (nano-144 3ba12d96) ----------------------------------------
+
+TEST(PixelGridParity, FineGrids) {
+    struct Size2 {
+        int w, h;
+    };
+    // PS2 and GameCube 640 and 512 wide, PS1 hi-res 576, 480-line pictures woven.
+    const Size2 sizes[] = {{640, 480}, {576, 480}, {512, 448}, {512, 480}, {512, 224}};
+    for (Scale m : {Scale::Bilinear, Scale::Nearest}) {
+        for (const Size2& n : sizes) {
+            Pair pair;
+            int64_t now = 0;
+            const std::string label = std::string("fine ") + name(m) + " " + std::to_string(n.w) + "x" +
+                                      std::to_string(n.h);
+            for (int i = 0; i < 6; i++) {
+                Frame f = blank(720, 720);
+                draw(f, pixelArt(n.w, n.h, 450 + n.w + i), m, 0, 90, 720, 540);
+                now += kFrameNs;
+                if (!pair.push(f, now, label + " frame " + std::to_string(i))) break;
+            }
+        }
+    }
+    // Past an overlay across one of the raw lines.
+    Pair overlay;
+    int64_t now = 0;
+    for (int i = 0; i < 4; i++) {
+        Frame f = blank(720, 720);
+        draw(f, pixelArt(512, 448, 700 + i), Scale::Bilinear, 0, 90, 720, 540);
+        drawMenu(f, 900 + i, 560, exactLine(1, kExactLines, 720) - 8, 140, 16);
+        now += kFrameNs;
+        if (!overlay.push(f, now, "fine overlay " + std::to_string(i))) break;
+    }
+}
+
+TEST(PixelGridParity, SmoothContentAndFineHolds) {
+    // Smooth content fits any fine grid: no lock, the tries spaced out (the raw lines only when asked).
+    Pair smooth;
+    smooth.onlyAsked = true;
+    int64_t now = 0;
+    for (int i = 0; i < 48; i++) {
+        Frame f = blank(720, 720);
+        drawPhoto(f, 7500 + i, 0, 90, 720, 540, 0.0);
+        now += kFrameNs;
+        if (!smooth.push(f, now, "smooth " + std::to_string(i))) break;
+    }
+    // A fine lock holds through smooth frames and drops for another grid.
+    Pair hold;
+    hold.onlyAsked = true;
+    now = 0;
+    for (int i = 0; i < 4; i++) {
+        Frame f = blank(720, 720);
+        draw(f, pixelArt(512, 448, 800 + i), Scale::Bilinear, 0, 90, 720, 540);
+        now += kFrameNs;
+        if (!hold.push(f, now, "fine hold " + std::to_string(i))) return;
+    }
+    for (int i = 0; i < 4; i++) {
+        Frame f = blank(720, 720);
+        drawPhoto(f, 810 + i, 0, 90, 720, 540, 0.0);
+        now += kFrameNs;
+        if (!hold.push(f, now, "fine hold smooth " + std::to_string(i))) return;
+    }
+    for (int i = 0; i < 5; i++) {
+        Frame f = blank(720, 720);
+        draw(f, pixelArt(640, 448, 820 + i), Scale::Bilinear, 0, 90, 720, 540);
+        now += kFrameNs;
+        if (!hold.push(f, now, "fine change " + std::to_string(i))) return;
+    }
+    // A coarse game with the lines only when asked: it stops asking once locked.
+    Pair coarse;
+    coarse.onlyAsked = true;
+    now = 0;
+    const Game g = game(320, 224, Scale::Bilinear);
+    run(coarse, g, 7000, 12, 1, &now, "coarse asked");
+}
+
+bool same(const ExactFit& a, const pg_exact& b) {
+    return a.ok == (b.ok != 0) && a.measured == (b.measured != 0) && a.rms == b.rms && a.contrast == b.contrast &&
+           a.origin == b.origin && a.s == b.s && a.spacingContrast == b.spacing_contrast;
+}
+
+TEST(PixelGridParity, ExactFit) {
+    CBuffer<pg_profile> px{cAlloc<pg_profile>()};
+    CBuffer<pg_profile> py{cAlloc<pg_profile>()};
+    CBuffer<float> lx{cAllocN<float>(PG_LINES_LEN)};
+    CBuffer<float> ly{cAllocN<float>(PG_LINES_LEN)};
+    CBuffer<pg_workspace> ws{cAlloc<pg_workspace>()};
+    px->lines = lx.get();
+    py->lines = ly.get();
+    const Tuning t;
+    pg_tuning tun;
+    pg_tuning_default(&tun);
+    for (Scale m : {Scale::Bilinear, Scale::Nearest}) {
+        Frame f = blank(720, 720);
+        draw(f, pixelArt(512, 448, 4242), m, 0, 90, 720, 540);
+        const Profiles p = profilesOf(f);
+        toC(p.x, px.get());
+        toC(p.y, py.get());
+        for (int axis = 0; axis < 2; axis++) {
+            const AxisProfile& a = axis == 0 ? p.x : p.y;
+            const pg_profile* b = axis == 0 ? px.get() : py.get();
+            const Span s = findSpan(a, t);
+            const pg_span cs{s.start, s.end};
+            const double natural = axis == 0 ? 720.0 / 512 : 540.0 / 448;
+            for (double sp : {natural, natural * 1.002, 1.25, 1.125})
+                for (double origin : {0.0, 0.3, 90.0})
+                    for (GridType type : {GridType::Bilinear, GridType::Plateau})
+                        for (int search : {1, 0, -1}) {
+                            const Grid g{sp, origin, 0, type};
+                            pg_grid cg;
+                            cg.s = sp;
+                            cg.origin = origin;
+                            cg.n = 0;
+                            cg.type = type == GridType::Plateau ? PG_PLATEAU : PG_BILINEAR;
+                            const ExactFit e = exactFit(a, s, g, t, search);
+                            const pg_exact ce = pg_exact_fit(b, cs, &cg, &tun, search, ws.get());
+                            EXPECT_TRUE(same(e, ce)) << "exact fit axis " << axis << " s=" << sp << " origin="
+                                                     << origin << " search=" << search;
+                        }
+        }
+    }
+}
+
+TEST(PixelGridParity, TapTables) {
+    CBuffer<pg_tap_cache> cache{cAlloc<pg_tap_cache>()};
+    std::vector<pg_tap_run> runs(PG_MAX_LEN);
+    for (double s : {1.1, 1.125, 1.2, 1.25, 1.40625, 1.5, 2.25}) {
+        for (double origin : {0.0, 0.5, 90.0}) {
+            const int n = static_cast<int>(std::floor((720.0 - origin) / s));
+            const Grid g{s, origin, n, GridType::Bilinear};
+            pg_grid cg;
+            cg.s = s;
+            cg.origin = origin;
+            cg.n = n;
+            cg.type = PG_BILINEAR;
+            EXPECT_EQ(exactTapCount(g, 0, 720), pg_exact_tap_count(&cg, 0, 720, cache.get())) << "s=" << s;
+            for (int count = 2; count <= kMaxTaps; count++)
+                for (int k = 0; k < n; k += 37) {
+                    bool exact = false;
+                    int cexact = 0;
+                    const TapRun r = exactTaps(g, k, 0, 720, count, &exact);
+                    const pg_tap_run cr = pg_exact_taps(&cg, k, 0, 720, count, &cexact);
+                    bool ok = r.first == cr.first && static_cast<int>(r.weight.size()) == cr.count &&
+                              exact == (cexact != 0);
+                    for (int i = 0; ok && i < cr.count; i++) ok = r.weight[i] == cr.weight[i];
+                    EXPECT_TRUE(ok) << "exact taps s=" << s << " k=" << k << " count=" << count;
+                }
+            for (int mode : {0, 1, 2, 3}) {
+                ReconAxis r;
+                r.mode = mode;
+                r.s = s;
+                r.origin = origin;
+                r.lo = 0;
+                r.hi = 720;
+                r.size = mode == 0 ? 720 : n;
+                pg_recon_axis cr;
+                cr.mode = mode;
+                cr.s = s;
+                cr.origin = origin;
+                cr.lo = 0;
+                cr.hi = 720;
+                cr.size = r.size;
+                const std::vector<TapRun> taps = axisTaps(r);
+                const int got = pg_axis_taps(&cr, runs.data(), PG_MAX_LEN, cache.get());
+                ASSERT_EQ(got, r.size);
+                bool ok = true;
+                for (int k = 0; ok && k < got; k++) {
+                    ok = taps[k].first == runs[k].first && static_cast<int>(taps[k].weight.size()) == runs[k].count;
+                    for (int i = 0; ok && i < runs[k].count; i++) ok = taps[k].weight[i] == runs[k].weight[i];
+                }
+                EXPECT_TRUE(ok) << "axis taps s=" << s << " origin=" << origin << " mode=" << mode;
+                EXPECT_EQ(tapCount(taps), pg_tap_count(runs.data(), got));
+                const std::vector<uint16_t> packed = packTaps(taps);
+                std::vector<uint16_t> cpacked(static_cast<size_t>(got) * PG_TAP_ROWS * 4);
+                pg_pack_taps(runs.data(), got, cpacked.data());
+                EXPECT_TRUE(packed == cpacked) << "packed taps s=" << s << " mode=" << mode;
+            }
+        }
+    }
+    // reconAxis: bilinear under exactBelow reads the tables (mode 3).
+    for (double s : {1.125, 1.40625, 1.5, 2.25})
+        for (GridType type : {GridType::Bilinear, GridType::Plateau}) {
+            const AxisLock l = locked(static_cast<int>(720 / s), s, 0, type);
+            const pg_axis_lock cl = toC(l);
+            const ReconAxis r = reconAxis(l, 0, 720);
+            const pg_recon_axis cr = pg_recon_axis_of(&cl, 0, 720);
+            EXPECT_TRUE(r.mode == cr.mode && r.s == cr.s && r.origin == cr.origin && r.size == cr.size)
+                    << "recon axis s=" << s;
+        }
+    // floatToHalf on every half's value, between them and outside the range.
+    for (uint32_t h = 0; h <= 0xffff; h += 3) {
+        const float v = halfToFloat(static_cast<uint16_t>(h));
+        if (!std::isfinite(v)) continue;
+        for (float x : {v, v * 1.0003f, -v * 0.9997f}) EXPECT_EQ(floatToHalf(x), pg_float_to_half(x)) << x;
+    }
+    for (float x : {65519.f, 65520.f, 1e9f, -1e9f, 1e-9f, 3.0e-5f}) EXPECT_EQ(floatToHalf(x), pg_float_to_half(x)) << x;
 }
 
 // --- Planning ------------------------------------------------------------------------------------

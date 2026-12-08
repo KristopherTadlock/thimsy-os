@@ -6,7 +6,10 @@
  * profiles the frame path reads back, and hands the locks back. The frame path never waits for it:
  * it hands profiles over and reads the locks with a trylock, and keeps the last locks it read when
  * the worker holds the lock. Started the first time a profile is handed over; its memory (the
- * tracker and four profiles, about 1.2 MB) stays until the game exits.
+ * tracker with its workspace, four profiles and their raw lines' storage, about 3.3 MB) stays until
+ * the game exits. With the locks it publishes whether the tracker wants the raw lines
+ * (pg_tracker_wants_lines), which Pass A reads them by (nano-144 3ba12d96: grids under 1.5 texels
+ * per pixel are tried and held on them).
  *
  * Generations. The frame path bumps tp_g.grid_gen whenever the analysed picture changes (the
  * buffer's size, the rotation, the mode, a new context); each profile carries the generation it was
@@ -47,16 +50,23 @@ typedef struct {
     pg_axis_lock out_x, out_y;
     uint32_t out_gen;
     int out_valid;
+    int out_want_lines;
 
     /* The frame path's last read, for when the lock is busy. */
     pg_axis_lock seen_x, seen_y;
     uint32_t seen_gen;
     int seen_valid;
+    int seen_want_lines;
+
+    /* The four profiles' raw lines (PG_LINES_LEN floats each). */
+    float* line_store[4];
 } grid_worker;
 
 static grid_worker s_w = {
     .lock = PTHREAD_MUTEX_INITIALIZER,
     .cond = PTHREAD_COND_INITIALIZER,
+    .out_want_lines = 1,
+    .seen_want_lines = 1, /* as Android's wantLines{true}: the first frames carry the lines */
 };
 
 static void* worker_main(void* arg) {
@@ -94,6 +104,7 @@ static void* worker_main(void* arg) {
         s_w.out_y = s_w.tracker->y.lock;
         s_w.out_gen = gen;
         s_w.out_valid = 1;
+        s_w.out_want_lines = pg_tracker_wants_lines(s_w.tracker);
         pthread_mutex_unlock(&s_w.lock);
 
         if (changed && debug) {
@@ -111,6 +122,7 @@ static int ensure_started(void) {
     pthread_attr_t attr;
     struct sched_param param;
     pthread_t thread;
+    int i, short_of = 0;
     if (s_w.started) return s_w.started > 0;
     s_w.started = -1;
     s_w.in_x = (pg_profile*)malloc(sizeof(pg_profile));
@@ -118,18 +130,32 @@ static int ensure_started(void) {
     s_w.work_x = (pg_profile*)malloc(sizeof(pg_profile));
     s_w.work_y = (pg_profile*)malloc(sizeof(pg_profile));
     s_w.tracker = (pg_tracker*)malloc(sizeof(pg_tracker));
-    if (!s_w.in_x || !s_w.in_y || !s_w.work_x || !s_w.work_y || !s_w.tracker) {
+    for (i = 0; i < 4; i++) {
+        s_w.line_store[i] = (float*)malloc(sizeof(float) * PG_LINES_LEN);
+        short_of |= s_w.line_store[i] == NULL;
+    }
+    if (!s_w.in_x || !s_w.in_y || !s_w.work_x || !s_w.work_y || !s_w.tracker || short_of) {
         free(s_w.in_x);
         free(s_w.in_y);
         free(s_w.work_x);
         free(s_w.work_y);
         free(s_w.tracker);
+        for (i = 0; i < 4; i++) {
+            free(s_w.line_store[i]);
+            s_w.line_store[i] = NULL;
+        }
         s_w.in_x = s_w.in_y = s_w.work_x = s_w.work_y = NULL;
         s_w.tracker = NULL;
         tp_log("pixel grid: no memory for the worker; nothing is detected");
         return 0;
     }
     s_w.in_x->n = s_w.in_y->n = s_w.work_x->n = s_w.work_y->n = 0;
+    /* Each profile keeps its own line storage as the in and work profiles swap. */
+    s_w.in_x->lines = s_w.line_store[0];
+    s_w.in_y->lines = s_w.line_store[1];
+    s_w.work_x->lines = s_w.line_store[2];
+    s_w.work_y->lines = s_w.line_store[3];
+    s_w.in_x->line_count = s_w.in_y->line_count = s_w.work_x->line_count = s_w.work_y->line_count = 0;
     pg_tracker_init(s_w.tracker, NULL);
     pthread_attr_init(&attr);
     pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
@@ -175,6 +201,7 @@ void tp_grid_locks(uint32_t gen, pg_axis_lock* x, pg_axis_lock* y) {
             s_w.seen_y = s_w.out_y;
             s_w.seen_gen = s_w.out_gen;
             s_w.seen_valid = 1;
+            s_w.seen_want_lines = s_w.out_want_lines;
         }
         pthread_mutex_unlock(&s_w.lock);
     }
@@ -185,4 +212,11 @@ void tp_grid_locks(uint32_t gen, pg_axis_lock* x, pg_axis_lock* y) {
     }
     pg_axis_lock_init(x);
     pg_axis_lock_init(y);
+}
+
+int tp_grid_wants_lines(void) {
+    /* The value tp_grid_locks last read (the frame path calls it every frame the grid runs); a
+     * worker of an older generation's answer still applies until the new one has run, and asks for
+     * the lines at its first frames anyway. */
+    return s_w.seen_want_lines;
 }

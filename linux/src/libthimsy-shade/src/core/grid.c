@@ -42,6 +42,11 @@ static pg_crop shape_of(const ts_grid_plan* p, const ts_settings* s) {
 
 int ts_grid_plan_make(ts_grid_mode mode, const ts_settings* s, int rotation, int buffer_w, int buffer_h,
                       const pg_axis_lock* x, const pg_axis_lock* y, ts_grid_plan* out) {
+    return ts_grid_plan_make_ex(mode, s, rotation, buffer_w, buffer_h, 0, x, y, out);
+}
+
+int ts_grid_plan_make_ex(ts_grid_mode mode, const ts_settings* s, int rotation, int buffer_w, int buffer_h, int y_up,
+                         const pg_axis_lock* x, const pg_axis_lock* y, ts_grid_plan* out) {
     pg_affine identity;
     pg_rect picture;
     float sx = 1.f, sy = 1.f;
@@ -56,7 +61,19 @@ int ts_grid_plan_make(ts_grid_mode mode, const ts_settings* s, int rotation, int
     out->buffer_h = buffer_h;
     ts_logical_size(r, buffer_w, buffer_h, &out->logical_w, &out->logical_h);
     out->shape = shape_of(out, s);
+    out->y_up = y_up != 0;
     out->layer_to_texel = to_pg(ts_logical_to_panel(r, out->logical_w, out->logical_h));
+    if (out->y_up) {
+        /* S2: GL's rows, row 0 at the bottom: panel row y is GL row buffer_h - y. */
+        pg_affine flip;
+        flip.sx = 1.0;
+        flip.kx = 0.0;
+        flip.tx = 0.0;
+        flip.ky = 0.0;
+        flip.sy = -1.0;
+        flip.ty = (double)buffer_h;
+        out->layer_to_texel = pg_affine_then(&out->layer_to_texel, &flip);
+    }
     if (!pg_affine_invert(&out->layer_to_texel, &out->panel_to_display)) return 0;
     if (!pg_crop_scale(out->shape, (float)out->logical_w, (float)out->logical_h, &sx, &sy)) return 0;
     identity = pg_affine_identity();
@@ -78,11 +95,12 @@ int ts_grid_plan_make(ts_grid_mode mode, const ts_settings* s, int rotation, int
 static float clean_f32(float v) { return isfinite(v) && v > 0.f ? v : 0.f; }
 
 int ts_grid_unpack_f32(const float* rgba, size_t row_floats, int width, int height, pg_profile* horizontal,
-                       pg_profile* vertical) {
+                       pg_profile* vertical, int raw_lines) {
     int axis;
-    if (rgba == NULL || width <= 0 || height <= 0 || width > PG_MAX_LEN || height > PG_MAX_LEN ||
-        row_floats < 4 * (size_t)(width > height ? width : height))
+    if (rgba == NULL || width <= 0 || height <= 0 || width > PG_MAX_LEN || height > PG_MAX_LEN || raw_lines < 0 ||
+        raw_lines > PG_EXACT_LINES || row_floats < 4 * (size_t)(width > height ? width : height))
         return 0;
+    if (raw_lines > 0 && (horizontal->lines == NULL || vertical->lines == NULL)) return 0;
     for (axis = 0; axis < 2; axis++) {
         pg_profile* p = axis == 0 ? horizontal : vertical;
         const int len = axis == 0 ? width : height;
@@ -97,6 +115,16 @@ int ts_grid_unpack_f32(const float* rgba, size_t row_floats, int width, int heig
             p->max_r[j] = clean_f32(low_row[4 * j + 0]);
             p->max_g[j] = clean_f32(low_row[4 * j + 1]);
             p->max_b[j] = clean_f32(low_row[4 * j + 2]);
+        }
+        if (raw_lines > 0) {
+            int l, c;
+            for (l = 0; l < raw_lines; l++) {
+                const float* line = rgba + (size_t)(4 + axis * raw_lines + l) * row_floats;
+                for (c = 0; c < 3; c++)
+                    for (j = 0; j < len; j++)
+                        p->lines[((size_t)l * 3 + (size_t)c) * (size_t)len + (size_t)j] = clean_f32(line[4 * j + c]);
+            }
+            p->line_count = raw_lines;
         }
     }
     return 1;

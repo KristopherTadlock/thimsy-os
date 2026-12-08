@@ -10,8 +10,8 @@ named as `persist.gammaos.shader.type` names it:
 | `lcd3x/` | LCD3x | 1 | exact: GammaOS's `GammaLcd3x` (adapted by GammaOS from RetroArch's public-domain lcd3x) |
 | `lcd-shader/` | LCD (`lcd_shader`, `lcdshader`) | 1 | exact: GammaOS's `GammaLcdShader` |
 | `blur-fill/` | Blur Fill (`blurfill`, `blur_fill`) | 4: the blur buffer, a two-pass Gaussian, the edge-band composite | exact: GammaOS's `GammaBlurFill` |
-| `4x3-cropped/` | 4:3 Cropped | 1 | exact: Android's sharp bilinear kernel and `gammaCropProjection` |
-| `8x7-cropped/` | 8:7 Cropped | 1 | exact |
+| `4x3-cropped/` | 4:3 Cropped | 1 | the fallback only: the hook draws the crop through the pixel grid's Pass C at `gammaCropScale` (`DECISIONS.md` CU-GRID-3); this bundle is plain bilinear, Android's Sharpen Pixels off, at the old projection's sizes |
+| `8x7-cropped/` | 8:7 Cropped | 1 | the same |
 
 Each pass file starts with a header naming its Android source and its port status. The four GammaOS
 ports come from the base renderengine's filters at
