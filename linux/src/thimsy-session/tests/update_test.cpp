@@ -194,9 +194,13 @@ TEST_F(UpdateModuleTest, TheVerbRunsOneApplyAndDozesWhileItWrites) {
     EXPECT_EQ("checking", services.store().get(update::kStateKey));
     EXPECT_EQ("0", services.store().get(update::kProgressKey));
     EXPECT_EQ("Update: a system update is being written", host->dozeReason());
-    // A second request while it runs is refused.
+    // A second request while it runs is refused and leaves the running apply's state alone,
+    // even with a path that would be refused on its own.
+    services.store().set(update::kStateKey, "writing");
     EXPECT_EQ(0u, request("6:update:" + file).find("error:"));
+    EXPECT_EQ(0u, request("16:update:/etc/passwd").find("error:"));
     EXPECT_EQ(1u, services.spawned.size());
+    EXPECT_EQ("writing", services.store().get(update::kStateKey));
     // thimsy-update writes "ready" itself and exits 0.
     services.store().set(update::kStateKey, "ready");
     services.finish(700, 0);
@@ -221,11 +225,18 @@ TEST_F(UpdateModuleTest, WithNoKeyTheBareVerbReadsNanosPreparedSource) {
     EXPECT_EQ(services.root() + file, services.spawned[0].argv[2]);
 }
 
-TEST_F(UpdateModuleTest, RefusedPathsStartNothing) {
+TEST_F(UpdateModuleTest, RefusedPathsStartNothingAndSayNofile) {
     startHost();
+    // Each refusal writes failed:nofile, so Nano shows it at once instead of its queued timeout.
+    services.store().set(update::kStateKey, "queued");
     EXPECT_EQ(0u, request("8:update:/storage/THIMSY/missing.update.tar").find("error:no file"));
+    EXPECT_EQ("failed:nofile", services.store().get(update::kStateKey));
+    services.store().set(update::kStateKey, "queued");
     EXPECT_EQ(0u, request("9:update:/etc/passwd").find("error:not an update file"));
+    EXPECT_EQ("failed:nofile", services.store().get(update::kStateKey));
+    services.store().set(update::kStateKey, "queued");
     EXPECT_EQ(0u, request("10:update").find("error:"));   // no package key
+    EXPECT_EQ("failed:nofile", services.store().get(update::kStateKey));
     EXPECT_TRUE(services.spawned.empty());
 }
 
@@ -253,8 +264,10 @@ TEST_F(UpdateModuleTest, FirstFrameSettlesOnAPlainBootOncePerSession) {
     host->keyChanged(update::kFirstFrameKey);
     firstFrame();
     EXPECT_EQ(1u, services.spawned.size());
-    // While it settles, an apply waits.
+    // While it settles, an apply is refused as busy.
+    services.store().set(update::kStateKey, "queued");
     EXPECT_EQ(0u, request("13:update:" + file).find("error:"));
+    EXPECT_EQ("failed:busy", services.store().get(update::kStateKey));
     services.finish(700, 0);
     EXPECT_EQ("ok", request("14:update:" + file));
 }

@@ -49,7 +49,10 @@ three more GPT entries while it waits for its trial:
    a private folder first, since its flasher reads the package later.)
 3. **Install.** Nano writes `sys.gammaos.ota.package` (the file; empty when the path is longer than
    a key's 91 bytes), `sys.thimsy.update.state=queued`, then `sys.gammaos.ota.prestage=1`. The
-   control key turns that into the session request `update`; the Update module runs
+   control key turns that into the session request `update`. The Update module refuses a second
+   request while an apply runs (the running apply keeps the state). It answers a path that is not
+   an update file under `/storage`, or a missing file, with `failed:nofile`, and a request while the
+   last update is still being settled with `failed:busy`. Otherwise it runs
    `thimsy-update apply <file>`. It:
    - checks the manifest again (device, family, `signature`), refuses a trial boot that is not yet
      the card's, an eMMC boot, a card that is not in the A/B layout, and an image larger than its
@@ -133,17 +136,17 @@ changed."
 
 | Reason | When |
 |---|---|
-| `nofile`, `format` | the file cannot be opened, or is not a format 1 update file |
+| `nofile`, `format` | the file cannot be opened, or is not a format 1 update file; the Update module also refuses with `nofile` a path that is not an update file under `/storage`, or a missing file |
 | `damaged` | the archive is cut short, or an image does not match its SHA-256 |
 | `device`, `family` | it is for another device |
 | `signature` | it carries a signature scheme this updater does not know |
 | `nodisk`, `emmc` | no boot disk in `/run/thimsy/bootdisk`, or the system runs from eMMC |
 | `layout` | the card is not in the A/B layout, or entries 7 to 9 are in other use |
-| `busy` | a trial boot not yet committed, or the running root in a spare half |
+| `busy` | a trial boot not yet committed, or the running root in a spare half; the Update module also refuses with `busy` while the boot's commit or settle still runs |
 | `space` | an image larger than its entry |
 | `io`, `readback` | a write failed, or a half reads back different |
 | `crashed` | the session's Update module: `thimsy-update` ended without a state of its own |
-| `timeout` | Nano's: the state stayed `queued` for 20 s (no Update module took the request) |
+| `timeout` | Nano's: the state stayed `queued` for 20 s (the session never got the request) |
 
 ## Device facts to check (Phase 0)
 

@@ -94,7 +94,7 @@ the verb instead (`quit-game:error:no game`). Values follow the store's limit of
 | `brightness:<0-100>` | Sets the first backlight to that share of `max_brightness` (0 is off; anything above 0 is at least 1). | `ok`, or `error:...` without a backlight |
 | `take-ownership:<id>` | For a mounted drive whose `ownership` is `needs_decision` or `declined`, once the user agreed (OA-29): chowns the drive's top folder (only that folder) to `nano` and mounts the drive again writable; `ownership` becomes `nano`, and a kept `keep-read-only` for the drive is dropped. | `error:...` when there is no such mounted drive, it has no decision pending, its filesystem is read-only after an error (`fs_error`), or the change failed (the drive then stays read-only, shows `fs_error` if its filesystem turned out read-only, or shows `mount_failed` if it lost its mount) |
 | `keep-read-only:<id>` | For a mounted drive whose `ownership` is `needs_decision` (or already `declined`), once the user declined (OA-29): the drive stays read-only and its `ownership` becomes `declined`, now and at every later mount of that id (saved in `/storage/.config/thimsy/keep-read-only`, Files). | `error:...` when there is no such mounted drive or it has no decision pending; `error:the choice could not be saved` when that file could not be written (the drive is still `declined` until the session restarts) |
-| `update`, `update:<path>` | The Update module (Modules, below; CU-UPDATER): runs `thimsy-update apply` on an update file under `/storage` (`<path>`, else `sys.gammaos.ota.package`, else the first line of `/run/thimsy/update/source`), which writes the spare halves and starts a trial boot (`linux/docs/update.md`). Nano asks for it with `sys.gammaos.ota.prestage=1` (its control keys' row). Progress is in `sys.thimsy.update.state` and `.progress` (Other keys). | `ok` once started; `error:...` for a path that is not an update file under `/storage`, a missing file, or an update already being written or settled |
+| `update`, `update:<path>` | The Update module (Modules, below; CU-UPDATER): runs `thimsy-update apply` on an update file under `/storage` (`<path>`, else `sys.gammaos.ota.package`, else the first line of `/run/thimsy/update/source`), which writes the spare halves and starts a trial boot (`linux/docs/update.md`). Nano asks for it with `sys.gammaos.ota.prestage=1` (its control keys' row). Progress is in `sys.thimsy.update.state` and `.progress` (Other keys). | `ok` once started; `error:...` for an update already being written (the state is left to it), a path that is not an update file under `/storage` or a missing file (state `failed:nofile`), or an update still being settled (state `failed:busy`) |
 
 A malformed numbered request is answered `<seq>:error:<why>`; a malformed unnumbered one only logged.
 
@@ -413,7 +413,10 @@ uncompiled (OA-36).
   boot (`thimsy.slot=next` on the kernel command line, which boot.cmd adds) `thimsy-update commit`
   makes the new system the card's; on any other boot `thimsy-update settle` clears a trial that
   failed or never started and writes `sys.thimsy.update.result`. While either runs, `update` is
-  refused.
+  refused with `failed:busy`.
+- **Refusals write a reason.** A path that is not an update file under `/storage`, or a missing
+  file, writes `failed:nofile`, so Nano's Preparing screen says so at once instead of waiting out
+  its 20 s `queued` timeout. Only a request while an apply runs leaves the state alone.
 
 Tests: `tests/update_test.cpp` (the module through a `ModuleHost` with a fake `Services`) and the
 E2E's `SystemUpdate` case (a fake `thimsy-update`).

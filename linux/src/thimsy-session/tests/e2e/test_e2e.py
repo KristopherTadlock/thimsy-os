@@ -890,6 +890,8 @@ class SystemUpdate(SessionCase):
         wait_for(lambda: self.prop("sys.thimsy.update.state") == "ready", what="ready")
         self.set_prop("sys.thimsy.session.request", "2:update:/etc/passwd")
         wait_for(lambda: self.prop("sys.thimsy.session.done").startswith("2:error:"), what="refused")
+        # The refusal says why at once, so Nano does not wait out its queued timeout.
+        self.assertEqual(self.prop("sys.thimsy.update.state"), "failed:nofile")
         self.assertEqual(len(self.ran("thimsy-update settle")), 1)
 
 

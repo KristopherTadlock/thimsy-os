@@ -73,17 +73,29 @@ class UpdateModule : public Module {
     }
 
     std::string onRequest(Context& ctx, const Request& r) override {
+        // The running apply keeps writing the state; a second request leaves it alone.
+        if (applyPid_ > 0) return "error:an update is being written";
+        // Every other refusal writes a reason Nano knows, so its progress screen says it at once
+        // instead of waiting out its queued timeout (linux/docs/update.md, Reasons).
         std::string path = r.arg;
         if (path.empty()) path = ctx.store().get(update::kPackageKey);
         if (path.empty()) {
             path = readSmall(ctx.path(update::kPreparedSource));
             path = path.substr(0, path.find('\n'));
         }
-        if (!update::acceptablePath(path)) return "error:not an update file under /storage: " + path;
+        if (!update::acceptablePath(path)) {
+            ctx.store().set(update::kStateKey, "failed:nofile");
+            return "error:not an update file under /storage: " + path;
+        }
         struct stat st;
-        if (stat(ctx.path(path).c_str(), &st) != 0 || !S_ISREG(st.st_mode)) return "error:no file " + path;
-        if (applyPid_ > 0) return "error:an update is being written";
-        if (bootPid_ > 0) return "error:the last update is still being settled";
+        if (stat(ctx.path(path).c_str(), &st) != 0 || !S_ISREG(st.st_mode)) {
+            ctx.store().set(update::kStateKey, "failed:nofile");
+            return "error:no file " + path;
+        }
+        if (bootPid_ > 0) {
+            ctx.store().set(update::kStateKey, "failed:busy");
+            return "error:the last update is still being settled";
+        }
         ctx.store().set(update::kStateKey, "checking");
         ctx.store().set(update::kProgressKey, "0");
         const pid_t pid = run(ctx, {"apply", ctx.path(path)}, [this](Context& c, int code) {
