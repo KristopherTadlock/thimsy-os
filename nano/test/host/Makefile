@@ -34,6 +34,8 @@
 #                  launcher for launch_commit_test), linked as nano-headless links
 #   check-archive, check-archive-fuzz  NanoArchive's tests and fuzz run on libziparchive and the LZMA
 #                  SDK (heavy; SKIP without their sources: archive/README.md)
+#   check-archive-rar  NanoArchive's tests with Linux's RAR reader on libarchive (CU-PDF-9; heavy, as
+#                  check-archive, and SKIP also without libarchive's development files)
 #   list-unit      each test program, its production files, its needs and whether check-unit-0 has it
 #   clean          removes O's unit, syntax and headless trees (compat-clean removes compat's)
 #   check          check-compat, check-stubs, check-unit-0 and check-headless-0 (the default)

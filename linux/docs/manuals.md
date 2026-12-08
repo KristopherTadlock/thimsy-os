@@ -110,11 +110,17 @@ be shown. An `error page` or `error render` fails that page only.
   `tests/data/two-pages.pdf`: a Letter page and a turned page). `make check`; in `tests/run.sh cxx`.
 - `nano/platform/linux/tests/pdf_test.cpp`: Linux's renderer against a stand-in helper script (the
   protocol, failures of one page and of the helper, the refusals) and `pdfPageFit`.
-- `nano/platform/linux/tests/archiverar_test.cpp`: the RAR reader on `nano/test/fixtures/archive/
-  comic.cbr`, where the host has libarchive's development files.
+- `nano/platform/linux/tests/archiverar_test.cpp`: the RAR reader alone (`nanoarc::rar`, called
+  directly) on `nano/test/fixtures/archive/comic.cbr`, where the host has libarchive's development
+  files.
 - `nano/test/archive/NanoArchive_test.cpp`: `comic.cbz` and `comic.cbr` (made by
-  `nano/test/archive/make_comic_fixtures.py`) through nanoarc and `nanomanual::comicPages`, on both
-  builds; without a RAR reader the `.cbr` is refused as unsupported.
+  `nano/test/archive/make_comic_fixtures.py`). It is built twice. Android's
+  `gammaos_nano_archive_tests` and the host's `check-archive` build it without a RAR reader: the
+  `.cbr` is refused as unsupported, and `comic.cbz` is read through nanoarc and
+  `nanomanual::comicPages`. The host's `check-archive-rar` (`nano/test/host/archive/archive.mk`)
+  builds it with `NANO_FEATURE_ARCHIVE_RAR` and `ArchiveRar.cpp` on libarchive, as the image's Nano
+  is: `comic.cbr`'s pages are read through nanoarc's RAR Source and `nanomanual::comicPages`, RAR
+  stubs are read (never refused as unsupported), and `extract()` still refuses RAR.
 - `nano/test/host/headless/tests/fake_pdf_test.cpp`: the host's fake on the helper's fixture.
 
 ## Phase 0 checks

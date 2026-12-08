@@ -14,10 +14,11 @@
  * limitations under the License.
  */
 
-// The host's fake PDF renderer (platform/host/Pdf.cpp; CU-PDF): what opens and what does not, the
-// page count and turned pages of linux/src/thimsy-pdf-render's fixture (two-pages.pdf, the same file
-// the real helper's render_test reads), and a drawn page: its size from pdfPageFit, white, opaque,
-// with its number in black at the top left.
+// The host's fake PDF renderer (platform/host/Pdf.cpp; CU-PDF): what opens and what does not, and,
+// on linux/src/thimsy-pdf-render's fixture (two-pages.pdf, the file the real helper's render_test
+// reads), the page count, the fake's own page sizes and a drawn page: its size from pdfPageFit,
+// white, opaque, with its number in black at the top left. The fake draws every page as US Letter,
+// turned for /Rotate 90 or 270, whatever its MediaBox: its sizes are not the real helper's.
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -75,7 +76,9 @@ TEST(FakePdf, OpensTheHelpersFixture) {
     for (int y = 0; y < h / 8 && !black; y++)
         for (int x = 0; x < w / 4 && !black; x++) black = px[((size_t)y * w + x) * 4] == 0;
     EXPECT_TRUE(black);
-    // Page 2 has /Rotate 90: shown landscape, so in the same box it is wider than high.
+    // The fake draws a /Rotate 90 page as a US Letter page turned (landscape), whatever its MediaBox,
+    // so in the same box it is wider than high. The real helper shows this 200 x 100 page as
+    // 100 x 200 (render_test's ShownSizes).
     ASSERT_TRUE(nanoseam::pdfDocRender(d, 1, 0, 640, 446, &w, &h, &px));
     EXPECT_GT(w, h);
     EXPECT_FALSE(nanoseam::pdfDocRender(d, 2, 0, 640, 446, &w, &h, &px));

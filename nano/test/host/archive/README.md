@@ -10,8 +10,9 @@ and the same build files as the image (`linux/package/thimsy-ziparchive/build/Ma
 |---|---|
 | `check-archive` | `nano_archive_test`: `test/archive/NanoArchive_test.cpp` over `NanoArchive.cpp` and `NanoManual.cpp` (Android's `gammaos_nano_archive_tests`), and `archive_caps_test`: `Cap::ArchiveBrowsing` with the switch's define |
 | `check-archive-fuzz` | `nano_archive_fuzz`: `test/fuzz/archive_fuzzer.cpp` through `fuzz_replay.cpp`, the corpus in `test/fixtures/archive/`, three zips made in memory and seeded mutations of each |
+| `check-archive-rar` | `nano_archive_rar_test` (CU-PDF-9): the same `NanoArchive_test.cpp` over `NanoArchive.cpp` and `NanoManual.cpp` built with `NANO_FEATURE_ARCHIVE_RAR`, linked with `platform/linux/ArchiveRar.cpp` on libarchive, as the image's Nano is: RAR through nanoarc, `comic.cbr`'s pages through `nanomanual::comicPages`, and `extract()`'s RAR refusal |
 
-Both are heavy. They run the build guard as `check-unit` does, so not while an Android build may
+All three are heavy. They run the build guard as `check-unit` does, so not while an Android build may
 run. Without what they need they print `SKIP <target>: missing ...` and build nothing.
 
 ## What they need
@@ -30,10 +31,11 @@ g++ 9.4. Give the newer one to the whole run, with an output folder of its own, 
 this make builds uses the same compiler and one ASan runtime:
 
 ```sh
-nice -n 19 make -C nano/test/host -j1 O=$HOME/.cache/thimsy/nano-host-gcc10 CXX=g++-10 CC=gcc-10 check-archive check-archive-fuzz
+nice -n 19 make -C nano/test/host -j1 O=$HOME/.cache/thimsy/nano-host-gcc10 CXX=g++-10 CC=gcc-10 check-archive check-archive-fuzz check-archive-rar
 ```
 
-zlib's header (`zlib1g-dev`) is the only other need.
+zlib's header (`zlib1g-dev`) is the only other need of the first two. `check-archive-rar` also needs
+libarchive's development files (`libarchive-dev`, found through `pkg-config libarchive`).
 
 ## The fuzz run
 

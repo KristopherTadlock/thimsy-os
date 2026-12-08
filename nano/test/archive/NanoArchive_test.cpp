@@ -151,6 +151,34 @@ bool hasEntry(const Index& idx, const std::string& path) {
     return false;
 }
 
+// This file is built twice. Without a RAR reader (Android's gammaos_nano_archive_tests, and
+// archive.mk's check-archive) RAR is refused as an unsupported format (Err::Rar). With one
+// (NANO_FEATURE_ARCHIVE_RAR: archive.mk's check-archive-rar, over platform/linux/ArchiveRar.cpp on
+// libarchive, as Linux's image builds Nano) a RAR is read. A RAR stub (its signature and nothing
+// more) then gives no entries and is never refused as unsupported: the reader finds it damaged
+// (Corrupt), or an empty archive, as libarchive reads it.
+void expectRarStub(const Index& idx) {
+#ifdef NANO_FEATURE_ARCHIVE_RAR
+    EXPECT_NE(idx.err, Err::Rar);
+    EXPECT_FALSE(nanomanual::unsupportedFormat(idx.err));
+    EXPECT_TRUE(idx.entries.empty());
+#else
+    EXPECT_EQ(idx.err, Err::Rar);
+    EXPECT_TRUE(nanomanual::unsupportedFormat(idx.err));
+#endif
+}
+
+// readEntry on a RAR stub: Err::Rar without a reader; with one, the entry is not there (Open) or the
+// stub is damaged (Corrupt).
+void expectRarStubEntry(const EntryData& d) {
+#ifdef NANO_FEATURE_ARCHIVE_RAR
+    EXPECT_TRUE(d.err == Err::Open || d.err == Err::Corrupt) << (int)d.err;
+#else
+    EXPECT_EQ(d.err, Err::Rar);
+#endif
+    EXPECT_TRUE(d.data.empty());
+}
+
 TEST(ArchiveFormat, ByExtension) {
     EXPECT_EQ(nanoarc::formatFromName("a.zip"), nanoarc::Format::Zip);
     EXPECT_EQ(nanoarc::formatFromName("A.ZIP"), nanoarc::Format::Zip);
@@ -181,7 +209,11 @@ TEST(ArchiveFormat, ByMagic) {
 TEST(ArchiveFormat, WhatThisBackEndReads) {
     EXPECT_TRUE(nanoarc::canRead(Format::Zip));
     EXPECT_TRUE(nanoarc::canRead(Format::SevenZip));
-    EXPECT_FALSE(nanoarc::canRead(Format::Rar));
+#ifdef NANO_FEATURE_ARCHIVE_RAR
+    EXPECT_TRUE(nanoarc::canRead(Format::Rar));    // check-archive-rar: Linux's RAR reader
+#else
+    EXPECT_FALSE(nanoarc::canRead(Format::Rar));   // Android; check-archive
+#endif
     EXPECT_FALSE(nanoarc::canRead(Format::None));
 }
 
@@ -310,7 +342,10 @@ TEST_F(ArchiveTest, ZipJunkAndRar) {
     writeFile(tmp + "/junk.zip", std::string(160, 'j'));
     EXPECT_EQ(nanoarc::readIndex(tmp + "/junk.zip").err, Err::Corrupt);
     writeFile(tmp + "/x.rar", std::string("Rar!\x1a\x07\x00", 7));
-    EXPECT_EQ(nanoarc::readIndex(tmp + "/x.rar").err, Err::Rar);
+    expectRarStub(nanoarc::readIndex(tmp + "/x.rar"));
+    // Never extracted, with or without a reader (OA-42).
+    Progress prog;
+    EXPECT_EQ(nanoarc::extract(tmp + "/x.rar", "", tmp + "/out", true, prog).err, Err::Rar);
     EXPECT_EQ(nanoarc::readIndex(tmp + "/missing.zip").err, Err::Open);
 }
 
@@ -547,14 +582,15 @@ TEST_F(ArchiveTest, ReadEntryFromSevenZipRefusals) {
     EXPECT_EQ(nanoarc::readEntry(huge, Format::SevenZip, big, UINT64_MAX, UINT64_MAX).err, Err::BlockTooBig);
 }
 
-TEST_F(ArchiveTest, ComicRarIsRefusedAsUnsupported) {
+// Refused as an unsupported format without a RAR reader; read, and found to hold nothing, with one.
+TEST_F(ArchiveTest, ComicRarStub) {
     const std::string cbr = tmp + "/Game.cbr";
     writeFile(cbr, std::string("Rar!\x1a\x07\x00", 7));
     ASSERT_EQ(nanomanual::comicFormat(cbr), Format::Rar);
     const Index idx = nanoarc::readIndex(cbr, nanomanual::comicFormat(cbr));
-    EXPECT_EQ(idx.err, Err::Rar);
-    EXPECT_TRUE(nanomanual::unsupportedFormat(idx.err));
-    EXPECT_EQ(nanoarc::readEntry(cbr, Format::Rar, "p1.jpg", kMiB, kMiB).err, Err::Rar);
+    expectRarStub(idx);
+    EXPECT_TRUE(nanomanual::comicPages(idx.entries).empty());
+    expectRarStubEntry(nanoarc::readEntry(cbr, Format::Rar, "p1.jpg", kMiB, kMiB));
 }
 
 TEST_F(ArchiveTest, FormatFromContent) {
@@ -613,8 +649,14 @@ TEST_F(ArchiveTest, OpenArchiveFailures) {
     EXPECT_TRUE(idx.entries.empty());
     const std::string cbr = tmp + "/Game.cbr";
     writeFile(cbr, std::string("Rar!\x1a\x07\x00", 7));
-    EXPECT_EQ(nanoarc::openArchive(cbr, Format::Rar, &idx), nullptr);
-    EXPECT_EQ(idx.err, Err::Rar);
+    {
+        // With a RAR reader the stub may open as an empty archive (as libarchive reads it): no entries.
+        const nanoarc::ArchivePtr stub(nanoarc::openArchive(cbr, Format::Rar, &idx));
+#ifndef NANO_FEATURE_ARCHIVE_RAR
+        EXPECT_FALSE(stub);
+#endif
+        expectRarStub(idx);
+    }
     writeFile(tmp + "/junk.cbz", "not an archive at all");
     EXPECT_EQ(nanoarc::openArchive(tmp + "/junk.cbz", Format::Zip, &idx), nullptr);
     EXPECT_EQ(idx.err, Err::Corrupt);
@@ -662,16 +704,25 @@ TEST_F(ArchiveTest, ComicCbrThatIsReallyAZipOpens) {
     EXPECT_EQ(bytes(nanoarc::readEntry(arc.get(), pages[0], kMiB, kMiB)), "1");
 }
 
-TEST_F(ArchiveTest, ComicCbzThatIsReallyARarIsUnsupported) {
+// A .cbz whose content is a RAR is read as a RAR: refused as an unsupported format without a RAR
+// reader (UNSUPPORTED MANUAL FORMAT); with one, this stub (a RAR 5 signature alone) has no pages.
+TEST_F(ArchiveTest, ComicCbzThatIsReallyARar) {
     const std::string cbz = tmp + "/Game.cbz";
     writeFile(cbz, std::string("Rar!\x1a\x07\x01\x00", 8));
     const Format fmt = comicFormatOf(cbz);
     ASSERT_EQ(fmt, Format::Rar);
-    EXPECT_FALSE(nanoarc::canRead(fmt));
     Index idx;
-    EXPECT_EQ(nanoarc::openArchive(cbz, fmt, &idx), nullptr);
-    EXPECT_EQ(idx.err, Err::Rar);
-    EXPECT_TRUE(nanomanual::unsupportedFormat(idx.err));   // UNSUPPORTED MANUAL FORMAT
+    {
+        const nanoarc::ArchivePtr stub(nanoarc::openArchive(cbz, fmt, &idx));
+#ifdef NANO_FEATURE_ARCHIVE_RAR
+        EXPECT_TRUE(nanoarc::canRead(fmt));
+#else
+        EXPECT_FALSE(nanoarc::canRead(fmt));
+        EXPECT_FALSE(stub);
+#endif
+        expectRarStub(idx);
+        EXPECT_TRUE(nanomanual::comicPages(idx.entries).empty());
+    }
     // Damaged content that announces nothing is still read by its extension, and says so.
     writeFile(cbz, "not an archive at all");
     ASSERT_EQ(comicFormatOf(cbz), Format::Zip);
@@ -742,9 +793,9 @@ TEST_F(ArchiveTest, ComicFixtureCbz) {
     }
 }
 
-// The same pages from the RAR, where this build has a RAR reader (Linux's image, NANO_FEATURE_ARCHIVE_RAR);
-// refused as an unsupported format where it has none (Android, and this host test as built by
-// archive.mk), exactly as the viewer says it.
+// The same pages from the RAR, where this build has a RAR reader (Linux's image, NANO_FEATURE_ARCHIVE_RAR;
+// archive.mk's check-archive-rar); refused as an unsupported format where it has none (Android, and
+// archive.mk's check-archive), exactly as the viewer says it.
 TEST_F(ArchiveTest, ComicFixtureCbr) {
     const std::string a = nanotest::fixture("archive/comic.cbr");
     const Format fmt = comicFormatOf(a);
@@ -759,13 +810,13 @@ TEST_F(ArchiveTest, ComicFixtureCbr) {
     EXPECT_TRUE(x.dest.empty());
     Index idx;
     const nanoarc::ArchivePtr arc(nanoarc::openArchive(a, fmt, &idx));
-    if (!nanoarc::canRead(Format::Rar)) {
-        EXPECT_FALSE(arc);
-        EXPECT_EQ(idx.err, Err::Rar);
-        EXPECT_TRUE(nanomanual::unsupportedFormat(idx.err));
-        return;
-    }
+#ifndef NANO_FEATURE_ARCHIVE_RAR
+    EXPECT_FALSE(arc);
+    EXPECT_EQ(idx.err, Err::Rar);
+    EXPECT_TRUE(nanomanual::unsupportedFormat(idx.err));
+#else
     ASSERT_TRUE(arc);
+    ASSERT_EQ(idx.err, Err::None);
     const std::vector<std::string> pages = nanomanual::comicPages(idx.entries);
     ASSERT_EQ(pages, (std::vector<std::string>{"p1.png", "p2.png", "p10.png"}));
     const uint32_t widths[] = {2, 3, 4};
@@ -775,6 +826,12 @@ TEST_F(ArchiveTest, ComicFixtureCbr) {
         ASSERT_EQ(d.err, Err::None) << pages[i];
         EXPECT_EQ(pngWidth(d.data), widths[i]) << pages[i];
     }
+    // Back to the first page after the last: the reader reopens its stream (ArchiveRar.cpp's load).
+    const EntryData first =
+        nanoarc::readEntry(arc.get(), pages[0], nanomanual::kMaxPageBytes, nanomanual::kMaxBlockBytes);
+    ASSERT_EQ(first.err, Err::None);
+    EXPECT_EQ(pngWidth(first.data), widths[0]);
+#endif
 }
 
 }  // namespace

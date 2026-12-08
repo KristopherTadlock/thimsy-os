@@ -11,8 +11,11 @@
 #
 # Built when pkg-config finds libarchive on the host, with NANO_FEATURE_ARCHIVE_RAR (as the image's
 # Nano is, cmake/features.d/pdf.cmake):
-#   archiverar_test  the RAR reader for .cbr manuals (ArchiveRar.cpp) on test/fixtures/archive/comic.cbr
-# Without libarchive's development files it is left out and said so.
+#   archiverar_test  the RAR reader for .cbr manuals (ArchiveRar.cpp) on test/fixtures/archive/comic.cbr,
+#                    called directly (nanoarc::rar)
+# Without libarchive's development files it is left out and said so. The reader behind nanoarc
+# (NanoArchive.cpp's RAR Source, nanomanual::comicPages on comic.cbr) is run by nano/test/host's
+# check-archive-rar (archive/archive.mk), which also needs libziparchive and the LZMA SDK.
 PLAT_TESTS += pdf_test
 PLAT_SRCS_pdf_test := Pdf.cpp
 
