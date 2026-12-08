@@ -660,7 +660,8 @@ class Scratch(unittest.TestCase):
         self.assertEqual(self.check()[0], 0)
 
     def test_adbd_only_from_the_usb_debugging_fragment(self):
-        # OA-83: USB Debugging puts adbd in every image, off by default (MTP-B's adbd.fragment);
+        # The catch-up plan's OQ-ADB (decided, critic 27: USB Debugging only, off by default;
+        # MTP-B): USB Debugging puts adbd in every image, off by default (MTP-B's adbd.fragment);
         # I37 still refuses adbd from anywhere else, and adb itself, in a release.
         self.feature("tools", "BR2_PACKAGE_ANDROID_TOOLS_ADBD=y\n")
         self.build()
