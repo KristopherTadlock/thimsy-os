@@ -30,7 +30,7 @@ import sys
 from collections import OrderedDict
 from pathlib import Path
 
-from . import (configxml, devicejson, dts, emit, firmware, guards, inputplumber, kconfig,
+from . import (configxml, devicejson, dts, emit, firmware, guards, inputplumber, kconfig, leds,
                linuxmk, patches, quirks)
 from .options import Options, words
 from .rocknix import GuardStop, ImportError_, RocknixTree
@@ -341,6 +341,9 @@ def build(args) -> Result:
                                         "padd must not invert again" % ", ".join(jp["invert"]))
         qf = quirks.for_device(tree, family, model)
         quirks.apply_to_device(doc, qf.facts)
+        # The RGB stick LEDs (RGB-LED): ROCKNIX's quirk with the device tree's LED nodes.
+        leds.apply_to_device(doc, qf.facts, notes,
+                             oot.expanded(dtb + ".dts") or from_patches.expanded(dtb + ".dts") or "")
         for r in qf.rejected:
             res.say("quirks: rejected (needs the shell): %s" % r)
         doc["status"] = "imported"

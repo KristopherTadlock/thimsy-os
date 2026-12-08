@@ -285,7 +285,11 @@ Source deviceSource(const json::Value& d, const std::string& path, int* warnings
     // CU-REG-NANO-16): derived from the blocks, since none of them is a top-level scalar. A block
     // that is absent writes nothing, which reads as false.
     if (d["fan"].isObject()) addUnique(&src, "ro.thimsy.device.fan", "1");  // not the importer's "fans"
-    if (d["leds"].size() > 0) addUnique(&src, "ro.thimsy.device.leds", "1");
+    // leds: the RGB block thimsy-session's Leds module drives (RGB-LED, CU-RGB-LED-2), not the
+    // importer's list of plain LED nodes nor a block whose control facts are still pending.
+    const json::Value& leds = d["leds"];
+    if (leds.isObject() && leds["backend"].asString() != "pending" && leds["zones"].size() > 0)
+        addUnique(&src, "ro.thimsy.device.leds", "1");
     if (d["touch"]["present"].asBool()) addUnique(&src, "ro.thimsy.device.touch", "1");
     if (!d["sensors"]["accel"].isNull()) addUnique(&src, "ro.thimsy.device.accelerometer", "1");
     if (d["slide"].isObject()) addUnique(&src, "ro.thimsy.device.slide", "1");
