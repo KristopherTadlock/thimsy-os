@@ -1,9 +1,10 @@
 # Bluetooth on Linux
 
 How Bluetooth works on the Linux build: the daemons, the pairing agent, the keys it shares with
-Nano's Bluetooth wizard, and what happens across a sleep. Written, uncompiled (OA-36). Decisions:
-`docs/linux/DECISIONS.md` linux-ux-10 to -20, REV5-a to -e, OA-15, OA-30, W7-BT-1 to -12 and
-CU-BT-AGENT-1 to -11. Feature row: `docs/linux/FEATURE-GAPS.md` N-3.
+Nano's Bluetooth wizard, what happens across a sleep, and Bluetooth audio. Written, uncompiled
+(OA-36). Decisions: `docs/linux/DECISIONS.md` linux-ux-10 to -20, REV5-a to -e, OA-15, OA-30,
+W7-BT-1 to -12, CU-BT-AGENT-1 to -11 and CU-AUDIO-BT-1 to -10. Feature rows:
+`docs/linux/FEATURE-GAPS.md` N-3 and N-5.
 
 ## The pieces
 
@@ -15,9 +16,12 @@ CU-BT-AGENT-1 to -11. Feature row: `docs/linux/FEATURE-GAPS.md` N-3.
 | Nano's Linux Network | `nano/platform/linux/actions/Network.cpp` | Apache-2.0 | The wizard's and the legacy screen's Bluetooth calls (`nanoplat::Network`). |
 | The `BtPairing` seam | `nano/platform/seams/BtPairing.h` | Apache-2.0 | The wizard's discoverable window, its answer to a registration request, a pairing with a PIN. |
 | `BtSleep` | `src/thimsy-session/src/modules/` | MIT | Powers the controller off before a suspend and on after the wake (`session.md`, Sleep). |
+| bluez-alsa (`bluealsa`) | Buildroot's `bluez-alsa`, with `libopenaptx` and this tree's `ldacbt` | MIT (codecs LGPL-2.1+, Apache-2.0) | The A2DP source: encodes the sound for headphones and speakers (SBC, aptX, aptX HD, LDAC). |
+| `thimsy-btaudio` | `src/libthimsy-audioroute/` | MIT, links alsa-lib | Copies the Bluetooth output's loopback card to the connected sink and tells the session (Bluetooth audio, below). |
 
-All of BlueZ, D-Bus and `thimsy-btagent` live in the Bluetooth pack (`bluetooth.erofs`, OA-15):
-only the roots of devices whose `device.json` says `"bluetooth": true` get them. The agent links
+All of BlueZ, D-Bus, `thimsy-btagent`, bluez-alsa with its codecs and `thimsy-btaudio` live in the
+Bluetooth pack (`bluetooth.erofs`, OA-15): only the roots of devices whose `device.json` says
+`"bluetooth": true` get them. The agent links
 libdbus, which leaves the tier root with the pack, so `configs/fragments/bluetooth.fragment`
 selects it and `tools/bt_pack.py` lists it in `PACKAGES` and `REQUIRED` (rule 3 would fail the
 build if it stayed in the root).
@@ -115,9 +119,58 @@ when `sys.thimsy.btagent.ready` is 1 and `/run/thimsy-btagent.pid` names a live 
 killed agent leaves its key at 1). Without it the session runs `bluetoothctl power on` alone. With Bluetooth off nothing runs. The doze (a sleep
 during a scrape) leaves Bluetooth on, as the screen-off wakelock does on Android.
 
+## Bluetooth audio
+
+AUDIO-BT (FEATURE-GAPS N-5; `DECISIONS.md` CU-AUDIO-BT-1 to -10; PARITY PA-171 to PA-174). Headphones
+and speakers registered in the wizard play the system's sound, Nano's and a running game's, as an
+A2DP sink does on Android.
+
+### The chain
+
+bluez-alsa 4.3.1 lets one client open a device's PCM at a time, and Nano keeps several streams open
+while a game opens its own. So the Bluetooth output is a sound card of its own:
+
+    Nano, a game -> default -> (EQ) -> thimsy_out -> routing PCM -> thimsy_card:CARD=7
+        (a dmix on snd-aloop's playback side, every stream mixed there)
+    thimsy-btaudio: thimsy_bt_capture (snd-aloop's capture side) -> thimsy_bt -> bluealsa -> sink
+
+- `D35bluetooth` loads `snd-aloop` as card 7 with id `ThimsyBt` (`device.json`'s
+  `audio.bt_card_index` moves it; a kernel module, so devices without Bluetooth never have it),
+  then starts `bluealsa -p a2dp-source` with the codecs aptX, aptX HD and LDAC (`--ldac-abr`) besides
+  SBC (OA-83, OQ-A2DP; no AAC) and a first-connection volume of 40 %, then `thimsy-btaudio`. A
+  bluealsa that exits at once is started again with SBC only. Stop ends them first and removes the
+  key.
+- `thimsy-btaudio` watches bluez-alsa's control device: an `A2DP` control means a sink is
+  connected. It then opens the loopback's capture side and the sink's PCM (`thimsy_bt`, plug over
+  `bluealsa:DEV=00:00:00:00:00:00,PROFILE=a2dp`, the sink connected last;
+  `/etc/alsa/conf.d/25-bluealsa.conf`) and sets `sys.thimsy.audio.a2dp=1`. After 3 s of silence it
+  closes the sink so the link can suspend; the first sound opens it again.
+- thimsy-session's card rule picks card 7 while the key is `1` and the forwarder runs, before
+  Audio Output and the dock (`session.md`, Sound card). The routing PCM moves open streams there;
+  when the sink goes, the key goes and the streams move back.
+- The volume keys set bluez-alsa's `A2DP` control of the sink (`session.md`, Volume per output);
+  with Multi-Volume on the sink keeps a level of its own.
+
+### Keys
+
+| Key | Written by | Read by | Value |
+|---|---|---|---|
+| `sys.thimsy.audio.a2dp` | `thimsy-btaudio` | thimsy-session's `AudioCard` module | `1` while a sink is connected and forwarded to; removed otherwise |
+
+### Limits
+
+- One sink plays at a time: the one connected last.
+- No AAC (OQ-A2DP); an AAC-only sink plays SBC.
+- No headset profile (HFP, HSP): nothing records, as Nano has no microphone use.
+- The first period or two of a sound after 3 s of silence are lost while the sink opens again.
+- A game started with `persist.thimsy.audio.route=launch` keeps the card it opened (AUDIO-ROUTE's
+  limit).
+- An armhf game plays through the routing PCM only when the 32-bit plugin is built (AUDIO-ROUTE);
+  until then it gets `launch`, so the card at its start.
+
 ## Device checks (Phase 0, Bluetooth)
 
-Listed in `TODO.md` under "Catch-up BT-AGENT". The agent and BtSleep wait on facts not read on a unit:
+Listed in `TODO.md` under "Catch-up BT-AGENT" and "Catch-up AUDIO-BT". The agent and BtSleep wait on facts not read on a unit:
 whether `bluetoothctl` in non-interactive mode registers an agent of its own (it should not, since
 BlueZ 5.5x; if it does, a request that arrives while Nano's poll runs `bluetoothctl show` goes to
 that agent), whether the UART controller survives `power off` and `on` around a suspend on each

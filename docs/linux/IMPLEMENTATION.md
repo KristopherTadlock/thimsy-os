@@ -608,7 +608,7 @@ A derived key is written only when the block yields it; a block that is absent w
 | `CpuQuickMenu` | marker `cpu-quick-menu` | RESCUE |
 | `ChargingSounds` | marker `charging-sounds` | SESSION-POWER |
 | `LockSounds` | marker `lock-sounds` | SESSION-POWER, after the Cube check |
-| `MultiVolume` | marker `multi-volume` | AUDIO-BT: a volume per output |
+| `MultiVolume` | marker `multi-volume` | AUDIO-BT: a volume per output (the common overlay's marker; thimsy-session reads the key; CU-AUDIO-BT-6) |
 | `Bfi` | marker `bfi` | BFI: the plane hook's black frames |
 | `RefreshLock` | marker `refresh-lock` | no package yet |
 | `UsbDebugging` | marker `usb-debugging` | MTP-B: the adbd package |
@@ -621,7 +621,7 @@ A derived key is written only when the block yields it; a block that is absent w
 | `PadActions` | marker `pad-actions` | PADD-ACTIONS |
 | `DualScreen` | runtime key `sys.thimsy.display.dual` | DUAL-1: the Leases module works here |
 | `QuickResume` | marker `quick-resume` | STAGE-2: thimsy-stage's record and relaunch |
-| `BluetoothAudio` | marker `bluetooth-audio` | AUDIO-BT: bluez-alsa, inside the Bluetooth pack |
+| `BluetoothAudio` | marker `bluetooth-audio` | AUDIO-BT: bluez-alsa, inside the Bluetooth pack (the marker moves into it with `bt_pack.py`'s `EXTRA`; CU-AUDIO-BT-10) |
 | `KeepRunning` | marker `keep-running` | KEEPRUN |
 | `AppButtonMappings` | never | LineageParts is an Android app (Nano's Button and Axis Remap instead) |
 
