@@ -48,7 +48,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include <string>
 
 #include "NanoOverlayRaise.h"   // kSummonQuickMenu, for a pop-up that yields to the Quick Menu
-#include "NanoSuspendPlan.h"    // which raises suspend the app
+#include "NanoOverlayPause.h"   // which raises hold the game (overlaypause::raiseHolds)
 
 namespace android {
 
@@ -152,11 +152,12 @@ void NanoMenu::promptYield(const char* why) {
     if (mPromptStandalone) {
         mPromptStandalone = false;
         if (mOverlayXmbDeferred) overlayPrepareXmb(0);
-        if (!mOverlayWallpaper &&
-            nanosuspend::raiseSuspends(nanosuspend::raiseKindForSummon(overlayraise::kSummonQuickMenu),
-                                       mRaiseFocus.kind)) {
-            overlayPauseApp(true);
-        }
+        // The menu holds the game as a raise for it does (GamePause, W34-1/W35-1: nano-144's suspend).
+        if (overlaypause::raiseHolds(property_get_bool(overlaypause::kSettingKey, overlaypause::kSettingDefault),
+                                     mOverlayWallpaper,
+                                     overlaypause::raiseKindForSummon(overlayraise::kSummonQuickMenu),
+                                     mRaiseFocus.kind))
+            overlayGameHold(overlaypause::kReasonMenu, true);
     }
     promptClose();
 }

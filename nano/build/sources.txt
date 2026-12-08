@@ -123,6 +123,7 @@ NanoUsbGuard.cpp
 NanoEmuSync.cpp
 NanoTextWrap.cpp
 NanoPrompt.cpp
+NanoMenuPrompt.cpp
 NanoMenuNdsBanner.cpp
 NanoNdsBanner.cpp
 NanoJson.cpp
@@ -199,8 +200,6 @@ NanoBootChime.cpp
 NanoMenuDrasticPark.cpp
 # NanoBtStable.cpp: a workaround for Android's Bluetooth stack (its services and settings)
 NanoBtStable.cpp
-# NanoMenuPrompt.cpp: reaches NanoSuspendPlan.h (missing: resolves nowhere)
-NanoMenuPrompt.cpp
 # NanoAppSuspendClient.cpp: thimsy_app_control's binder client: the firmware GamePause's appctl driver and nano-rescue call it; Linux pauses through the stage and the hook's gate (W34-1)
 NanoAppSuspendClient.cpp
 # LibretroRunner.cpp: the in-process libretro runner, until plan Phase 5
@@ -233,8 +232,6 @@ NanoBootChime.cpp
 NanoMenuDrasticPark.cpp
 # NanoBtStable.cpp: [core]/[drm] name what it defines: android::nanoStartBtStability
 NanoBtStable.cpp
-# NanoMenuPrompt.cpp: [core]/[drm] name what it defines: android::NanoMenu::bannerPoll, android::NanoMenu::bannerText, android::NanoMenu::drawBanner, android::NanoMenu::promptBusyReason and 16 more
-NanoMenuPrompt.cpp
 # LibretroRunner.cpp: [core]/[drm] name what it defines: LibretroRunner::LibretroRunner, LibretroRunner::abandon, LibretroRunner::init, LibretroRunner::initAudio and 21 more
 LibretroRunner.cpp
 # DrasticRunner.cpp: [core]/[drm] name what it defines: android::DrasticRunner::DrasticRunner, android::DrasticRunner::addCustomCheat, android::DrasticRunner::applyCheats, android::DrasticRunner::applyCpuPlacement and 113 more

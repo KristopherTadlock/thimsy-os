@@ -1202,12 +1202,12 @@
   },
   "NanoMenuPrompt.cpp": {
    "includes": [
-    "missing:NanoSuspendPlan.h",
     "nano:NanoAbxy.h",
     "nano:NanoI18n.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuPS3.h",
     "nano:NanoMenuShaders.h",
+    "nano:NanoOverlayPause.h",
     "nano:NanoOverlayRaise.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h",
@@ -5495,9 +5495,6 @@
     "lib:gles": [
      "GLES2/gl2.h"
     ],
-    "missing": [
-     "NanoSuspendPlan.h"
-    ],
     "stub": [
      "android/looper.h",
      "android/sensor.h",
@@ -7265,6 +7262,7 @@
    "NanoEmuSync.cpp": "",
    "NanoTextWrap.cpp": "",
    "NanoPrompt.cpp": "",
+   "NanoMenuPrompt.cpp": "",
    "NanoMenuNdsBanner.cpp": "",
    "NanoNdsBanner.cpp": "",
    "NanoJson.cpp": "",
@@ -7311,7 +7309,6 @@
    "NanoBootChime.cpp": "the boot chime plays through tinyalsa on the Android audio HAL's card; Linux boot sound is not v1's",
    "NanoMenuDrasticPark.cpp": "parks drastic-nano, the DS player (not on Linux v1)",
    "NanoBtStable.cpp": "a workaround for Android's Bluetooth stack (its services and settings)",
-   "NanoMenuPrompt.cpp": "reaches NanoSuspendPlan.h (missing: resolves nowhere)",
    "NanoAppSuspendClient.cpp": "thimsy_app_control's binder client: the firmware GamePause's appctl driver and nano-rescue call it; Linux pauses through the stage and the hook's gate (W34-1)",
    "LibretroRunner.cpp": "the in-process libretro runner, until plan Phase 5",
    "FakeJNI.cpp": "reaches jni.h (not stubbed: the JNI shim of drastic-nano's runner (the DS player, not on Linux v1) and main.cpp's)",
@@ -7327,7 +7324,6 @@
    "NanoBootChime.cpp": "[core]/[drm] name what it defines: nanoDirectActive, nanoDirectAudioUsable, nanoDirectHoldOpen, nanoDirectPlayOneShot and 4 more",
    "NanoMenuDrasticPark.cpp": "[core]/[drm] name what it defines: android::NanoMenu::drasticParkEnabled, android::NanoMenu::drasticParkPageOutAll, android::NanoMenu::drasticParkSession",
    "NanoBtStable.cpp": "[core]/[drm] name what it defines: android::nanoStartBtStability",
-   "NanoMenuPrompt.cpp": "[core]/[drm] name what it defines: android::NanoMenu::bannerPoll, android::NanoMenu::bannerText, android::NanoMenu::drawBanner, android::NanoMenu::promptBusyReason and 16 more",
    "LibretroRunner.cpp": "[core]/[drm] name what it defines: LibretroRunner::LibretroRunner, LibretroRunner::abandon, LibretroRunner::init, LibretroRunner::initAudio and 21 more",
    "DrasticRunner.cpp": "[core]/[drm] name what it defines: android::DrasticRunner::DrasticRunner, android::DrasticRunner::addCustomCheat, android::DrasticRunner::applyCheats, android::DrasticRunner::applyCpuPlacement and 113 more",
    "DrasticGpu3d.cpp": "[core]/[drm] name what it defines: android::compile, android::texFor, gpu3dPresenterTimerBegin, gpu3dPresenterTimerEnd"
