@@ -158,7 +158,7 @@ class World:
     SH_TOOLS = ["mount", "umount", "e2fsck", "sync", "modprobe", "thimsy-prop",
                 "thimsy-padd", "amixer", "alsactl", "dd", "chown", "dropbear",
                 "dropbearkey", "tcpsvd", "dbus-daemon", "dbus-uuidgen", "bluetoothd", "flock",
-                "sha256sum"]
+                "sha256sum", "thimsy-btagent"]
     # The trivial fakes: log the call (as rcs_fake_tool.log_call does), fail
     # without an effect after a power cut, and do the little each one does.
     SH_FAKE = r"""#!/bin/sh
@@ -2121,6 +2121,32 @@ class TestD35Bluetooth(WorldCase):
             p.stderr.close()
         self.assertEqual(self.daemon_calls(), [])
         self.assertFalse((self.w.root / "run/bluetoothd.pid").exists())
+
+    def agent_calls(self):
+        return [c["args"] for c in self.w.calls() if c["tool"] == "thimsy-btagent"]
+
+    def test_the_pairing_agent_starts_after_bluetoothd(self) -> None:
+        # BT-AGENT: thimsy-btagent after bluetoothd (it registers itself once bluetoothd is on the
+        # bus), with its own pidfile; stop ends it first.
+        self.device("true", "1")
+        self.w.run(self.D35, "start")
+        end = time.monotonic() + 10
+        while not self.agent_calls() and time.monotonic() < end:
+            time.sleep(0.05)
+        self.assertEqual(self.agent_calls(), [[]])
+        tools = [c["tool"] for c in self.w.calls() if c["tool"] in self.DAEMONS + ("thimsy-btagent",)]
+        self.assertLess(tools.index("bluetoothd"), tools.index("thimsy-btagent"))
+        self.assertTrue(self.w.read("run/thimsy-btagent.pid").strip().isdigit())
+        self.w.run(self.D35, "stop")
+        self.assertFalse((self.w.root / "run/thimsy-btagent.pid").exists())
+
+    def test_without_the_agent_bluetooth_still_starts(self) -> None:
+        (self.w.bin / "thimsy-btagent").unlink()
+        self.device("true", "1")
+        r = self.w.run(self.D35, "start", check=False)
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("no thimsy-btagent on this image", self.w.boot_log())
+        self.assertFalse((self.w.root / "run/thimsy-btagent.pid").exists())
 
 
 class TestStateLinks(unittest.TestCase):

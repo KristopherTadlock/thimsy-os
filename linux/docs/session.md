@@ -495,6 +495,17 @@ gone.
 so and launches run without cgroups: the stage's and the game's process groups get SIGKILL at the
 end, and helpers that left the game's group survive it.
 
+**Bluetooth (the `BtSleep` module, BT-AGENT; written, uncompiled).** When Bluetooth runs (device.json
+has it, `persist.thimsy.bluetooth.enabled` is `1` and `/run/bluetoothd.pid` names a live
+`bluetoothd`), the controller is powered off before the suspend, right after Wi-Fi stops (rank 350:
+`bluetoothctl power off`, waited for at most 900 ms), as Android's stack turns it off for a suspend.
+After the wake, right after Wi-Fi (rank 450), and only when it was powered off: with the pairing
+agent running (`sys.thimsy.btagent.ready=1`, and `/run/thimsy-btagent.pid` names a live
+`thimsy-btagent`: a killed agent leaves its key at 1) the session writes `sys.thimsy.bt.resume`, and the agent
+powers the controller on and connects the paired, trusted input devices again (bounded; `bluetooth.md`);
+without the agent it starts `bluetoothctl power on` and does not wait. With Bluetooth off the module
+starts nothing. The doze runs no module step, so Bluetooth stays on through a scrape.
+
 ### Drives
 
 The session hears of block devices from kernel uevents. `D10cards` (a deferred service) re-sends
@@ -624,6 +635,8 @@ so they agree. Each is written by one module only.
 | `sys.thimsy.display.docked`, `.output`, `.hdmi`, `.external` | DISP-OUT's `DisplayRoute` module | Nano (its Linux Display reads `.output`; `Cap::ExternalDisplay` reads `.external`); the session's sound card for Nano and AUDIO-ROUTE (`.docked`); STAGE-2's unplug ladder (`.hdmi` with `.docked`); LAUNCH-NANO's `THIMSY_OUTPUT` (`.output`) | Docked output, above. |
 | `sys.thimsy.dock.idle` | DOZE's `Doze` module | PADD-ACTIONS' dock wake (thimsy-padd publishes pad activity, rate-limited, only while it is `1`) | `1` while the device is docked and idle (DOZE's docked doze: docked, on outside power, a sleep turned into a doze that a pad press wakes); unset otherwise. DOZE writes the exact rule. |
 | `sys.thimsy.game.definition` | SESSION-LAUNCH's `Launch` module | PADD-ACTIONS (per-emulator action sets); the overlay | The running launch's definition id (Other keys, above). |
+| `sys.thimsy.bt.resume` | BT-AGENT's `BtSleep` module, after a wake that follows a sleep it powered Bluetooth off for | `thimsy-btagent` (`bluetooth.md`) | A number that changes at each such wake (the session's clock in ms): power the controller on and reconnect the trusted input devices. |
+| `sys.thimsy.btagent.ready` | `thimsy-btagent` (not a module) | `BtSleep`; Nano's Linux Network | `1` while the pairing agent is BlueZ's default agent. |
 | a game's `ALSA_CARD` | AUDIO-ROUTE's `AudioCard` module, as a game-environment contribution, chosen at the launch | the game (ALSA's `default`, `default`'s `CARD` argument in 20-route.conf) | From SESSION-LAUNCH on (the session forks every game) this module contribution is the game's one source of `ALSA_CARD`, and Nano's launcher does not set it; the session's own code puts no `ALSA_CARD` in a game's environment. Until then a game Nano starts inherits Nano's `ALSA_CARD` (Sound card, above). Nano's own `ALSA_CARD` stays the session's choice (Sound card, above): `AudioCard` adds only `THIMSY_AUDIO_ROUTE` to Nano's environment. |
 | `sys.thimsy.audio.headphones` | EQ's `Jack` module, on every change | thimsy-eq's plugin (Speaker Only); AUDIO-BT's Multi-Volume | `1` while a plug is in the headphone jack, else `0`. From the jack's extcon (`HEADPHONE=1` or `MICROPHONE=1`, Android's source), re-read at each extcon uevent, or from its input switch (`SW_HEADPHONE_INSERT`, `SW_MICROPHONE_INSERT`), read with `EVIOCGSW` every 500 ms only while Enable EQ with Speaker Only, or Multi-Volume, needs it (DECISIONS.md CU-EQ-9). |
 | `THIMSY_AUDIO_EQ` (Nano's and each game's environment) | EQ's `Jack` module | `/etc/alsa/conf.d/30-eq.conf` | `plugin` when thimsy-eq's alsa-lib plugin for the program's ABI is on the image, else `plain` (unset is `plain`): which end AUDIO-ROUTE's `thimsy_pre` takes (CU-EQ-6). |
@@ -632,7 +645,7 @@ so they agree. Each is written by one module only.
 The plan names the modules of each package (`linux-catchup-plan-v2.json`, the ownedPaths under
 `src/modules/`). REG-SESSION added the registry and no module: with none, the session behaves
 exactly as before. The first modules are SESSION-LAUNCH's `Launch` (Launches, above), AUDIO-ROUTE's `AudioCard` (Sound card, above),
-SESSION-SYS's (below) and SESSION-POWER's:
+BT-AGENT's `BtSleep` (Sleep, above), SESSION-SYS's (below) and SESSION-POWER's:
 
 **SESSION-POWER's modules** (DECISIONS.md CU-SESSION-POWER; written, uncompiled):
 

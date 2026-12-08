@@ -1,0 +1,829 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Thimsy OS contributors
+//
+// BlueZ over libdbus (DbusBus.h).
+#include "io/DbusBus.h"
+
+#include <dbus/dbus.h>
+#include <string.h>
+
+#include <algorithm>
+#include <cctype>
+#include <utility>
+
+#include "core/Protocol.h"
+
+namespace thimsy {
+namespace btagent {
+
+namespace {
+
+constexpr const char* kBluez = "org.bluez";
+constexpr const char* kAgentIface = "org.bluez.Agent1";
+constexpr const char* kDeviceIface = "org.bluez.Device1";
+constexpr const char* kAdapterIface = "org.bluez.Adapter1";
+constexpr const char* kPropsIface = "org.freedesktop.DBus.Properties";
+constexpr const char* kObjectManagerIface = "org.freedesktop.DBus.ObjectManager";
+constexpr const char* kNameOwnerMatch =
+        "type='signal',sender='org.freedesktop.DBus',path='/org/freedesktop/DBus',"
+        "interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='org.bluez'";
+constexpr const char* kIntrospection =
+        "<!DOCTYPE node PUBLIC \"-//freedesktop//DTD D-BUS Object Introspection 1.0//EN\"\n"
+        " \"http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd\">\n"
+        "<node>\n"
+        " <interface name=\"org.bluez.Agent1\">\n"
+        "  <method name=\"Release\"/>\n"
+        "  <method name=\"RequestPinCode\"><arg type=\"o\" direction=\"in\"/><arg type=\"s\" direction=\"out\"/></method>\n"
+        "  <method name=\"DisplayPinCode\"><arg type=\"o\" direction=\"in\"/><arg type=\"s\" direction=\"in\"/></method>\n"
+        "  <method name=\"RequestPasskey\"><arg type=\"o\" direction=\"in\"/><arg type=\"u\" direction=\"out\"/></method>\n"
+        "  <method name=\"DisplayPasskey\"><arg type=\"o\" direction=\"in\"/><arg type=\"u\" direction=\"in\"/>"
+        "<arg type=\"q\" direction=\"in\"/></method>\n"
+        "  <method name=\"RequestConfirmation\"><arg type=\"o\" direction=\"in\"/><arg type=\"u\" direction=\"in\"/></method>\n"
+        "  <method name=\"RequestAuthorization\"><arg type=\"o\" direction=\"in\"/></method>\n"
+        "  <method name=\"AuthorizeService\"><arg type=\"o\" direction=\"in\"/><arg type=\"s\" direction=\"in\"/></method>\n"
+        "  <method name=\"Cancel\"/>\n"
+        " </interface>\n"
+        " <interface name=\"org.freedesktop.DBus.Introspectable\">\n"
+        "  <method name=\"Introspect\"><arg type=\"s\" direction=\"out\"/></method>\n"
+        " </interface>\n"
+        "</node>\n";
+
+// A property's value: the types BlueZ's Device1 and Adapter1 properties the agent reads have.
+struct Value {
+    int type = DBUS_TYPE_INVALID;
+    bool b = false;
+    uint32_t u = 0;
+    std::string s;
+};
+using Props = std::map<std::string, Value>;
+using Objects = std::map<std::string, std::map<std::string, Props>>;
+
+void readValue(DBusMessageIter* v, Value* out) {
+    out->type = dbus_message_iter_get_arg_type(v);
+    switch (out->type) {
+        case DBUS_TYPE_BOOLEAN: {
+            dbus_bool_t b = FALSE;
+            dbus_message_iter_get_basic(v, &b);
+            out->b = b != FALSE;
+            break;
+        }
+        case DBUS_TYPE_STRING:
+        case DBUS_TYPE_OBJECT_PATH: {
+            const char* s = nullptr;
+            dbus_message_iter_get_basic(v, &s);
+            out->s = s ? s : "";
+            break;
+        }
+        case DBUS_TYPE_UINT32: {
+            dbus_uint32_t u = 0;
+            dbus_message_iter_get_basic(v, &u);
+            out->u = u;
+            break;
+        }
+        case DBUS_TYPE_UINT16: {
+            dbus_uint16_t u = 0;
+            dbus_message_iter_get_basic(v, &u);
+            out->u = u;
+            break;
+        }
+        case DBUS_TYPE_BYTE: {
+            unsigned char u = 0;
+            dbus_message_iter_get_basic(v, &u);
+            out->u = u;
+            break;
+        }
+        default:
+            break;   // arrays, dicts and the rest: not read
+    }
+}
+
+// An a{sv} at `it`.
+bool readDict(DBusMessageIter* it, Props* out) {
+    if (dbus_message_iter_get_arg_type(it) != DBUS_TYPE_ARRAY) return false;
+    DBusMessageIter arr;
+    dbus_message_iter_recurse(it, &arr);
+    while (dbus_message_iter_get_arg_type(&arr) == DBUS_TYPE_DICT_ENTRY) {
+        DBusMessageIter e;
+        dbus_message_iter_recurse(&arr, &e);
+        if (dbus_message_iter_get_arg_type(&e) == DBUS_TYPE_STRING) {
+            const char* k = nullptr;
+            dbus_message_iter_get_basic(&e, &k);
+            if (k && dbus_message_iter_next(&e) && dbus_message_iter_get_arg_type(&e) == DBUS_TYPE_VARIANT) {
+                DBusMessageIter v;
+                dbus_message_iter_recurse(&e, &v);
+                readValue(&v, &(*out)[k]);
+            }
+        }
+        dbus_message_iter_next(&arr);
+    }
+    return true;
+}
+
+// GetManagedObjects' a{oa{sa{sv}}}.
+bool readObjects(DBusMessage* reply, Objects* out) {
+    DBusMessageIter it;
+    if (!dbus_message_iter_init(reply, &it) || dbus_message_iter_get_arg_type(&it) != DBUS_TYPE_ARRAY) return false;
+    DBusMessageIter objs;
+    dbus_message_iter_recurse(&it, &objs);
+    while (dbus_message_iter_get_arg_type(&objs) == DBUS_TYPE_DICT_ENTRY) {
+        DBusMessageIter oe;
+        dbus_message_iter_recurse(&objs, &oe);
+        if (dbus_message_iter_get_arg_type(&oe) == DBUS_TYPE_OBJECT_PATH) {
+            const char* path = nullptr;
+            dbus_message_iter_get_basic(&oe, &path);
+            if (path && dbus_message_iter_next(&oe) && dbus_message_iter_get_arg_type(&oe) == DBUS_TYPE_ARRAY) {
+                DBusMessageIter ifaces;
+                dbus_message_iter_recurse(&oe, &ifaces);
+                while (dbus_message_iter_get_arg_type(&ifaces) == DBUS_TYPE_DICT_ENTRY) {
+                    DBusMessageIter ie;
+                    dbus_message_iter_recurse(&ifaces, &ie);
+                    if (dbus_message_iter_get_arg_type(&ie) == DBUS_TYPE_STRING) {
+                        const char* name = nullptr;
+                        dbus_message_iter_get_basic(&ie, &name);
+                        if (name && dbus_message_iter_next(&ie)) readDict(&ie, &(*out)[path][name]);
+                    }
+                    dbus_message_iter_next(&ifaces);
+                }
+            }
+        }
+        dbus_message_iter_next(&objs);
+    }
+    return true;
+}
+
+std::string str(const Props& p, const char* k) {
+    auto it = p.find(k);
+    return it == p.end() ? std::string() : it->second.s;
+}
+
+bool flag(const Props& p, const char* k) {
+    auto it = p.find(k);
+    return it != p.end() && it->second.type == DBUS_TYPE_BOOLEAN && it->second.b;
+}
+
+uint32_t number(const Props& p, const char* k) {
+    auto it = p.find(k);
+    return it == p.end() ? 0 : it->second.u;
+}
+
+// ---- libdbus's C callbacks --------------------------------------------------------------------
+
+DBusHandlerResult objectMessage(DBusConnection*, DBusMessage* msg, void* data) {
+    return (DBusHandlerResult) static_cast<DbusBus*>(data)->onMessage(msg);
+}
+
+DBusHandlerResult filterMessage(DBusConnection*, DBusMessage* msg, void* data) {
+    return (DBusHandlerResult) static_cast<DbusBus*>(data)->onSignal(msg);
+}
+
+dbus_bool_t addWatchFn(DBusWatch* w, void* data) {
+    return static_cast<DbusBus*>(data)->addWatch(w) ? TRUE : FALSE;
+}
+
+void removeWatchFn(DBusWatch* w, void* data) {
+    static_cast<DbusBus*>(data)->removeWatch(w);
+}
+
+void toggleWatchFn(DBusWatch*, void*) {
+    // addPollFds reads dbus_watch_get_enabled before every poll().
+}
+
+dbus_bool_t addTimeoutFn(DBusTimeout* t, void* data) {
+    return static_cast<DbusBus*>(data)->addTimeout(t) ? TRUE : FALSE;
+}
+
+void removeTimeoutFn(DBusTimeout* t, void* data) {
+    static_cast<DbusBus*>(data)->removeTimeout(t);
+}
+
+void toggleTimeoutFn(DBusTimeout* t, void* data) {
+    static_cast<DbusBus*>(data)->toggleTimeout(t);
+}
+
+struct CallData {
+    DbusBus* bus;
+    DbusBus::Call what;
+    std::string path;
+};
+
+void pendingNotify(DBusPendingCall* pc, void* data) {
+    CallData* d = static_cast<CallData*>(data);
+    d->bus->onCallDone(d->what, d->path, pc);
+}
+
+void freeCallData(void* data) {
+    delete static_cast<CallData*>(data);
+}
+
+const DBusObjectPathVTable kAgentVtable = {nullptr, objectMessage, nullptr, nullptr, nullptr, nullptr};
+
+}  // namespace
+
+std::unique_ptr<DbusBus> DbusBus::open(std::function<Ms()> now, std::function<void(const std::string&)> log,
+                                       std::string* err) {
+    DBusError e;
+    dbus_error_init(&e);
+    DBusConnection* conn = dbus_bus_get_private(DBUS_BUS_SYSTEM, &e);
+    if (!conn) {
+        if (err) *err = dbus_error_is_set(&e) && e.message ? e.message : "no system bus";
+        dbus_error_free(&e);
+        return nullptr;
+    }
+    dbus_connection_set_exit_on_disconnect(conn, FALSE);
+    std::unique_ptr<DbusBus> bus(new DbusBus(conn, std::move(now), std::move(log)));
+    if (!dbus_connection_set_watch_functions(conn, addWatchFn, removeWatchFn, toggleWatchFn, bus.get(), nullptr) ||
+        !dbus_connection_set_timeout_functions(conn, addTimeoutFn, removeTimeoutFn, toggleTimeoutFn, bus.get(),
+                                               nullptr)) {
+        if (err) *err = "out of memory setting up the bus connection";
+        return nullptr;
+    }
+    return bus;
+}
+
+DbusBus::DbusBus(DBusConnection* conn, std::function<Ms()> now, std::function<void(const std::string&)> log)
+    : conn_(conn), now_(std::move(now)), log_(std::move(log)) {}
+
+DbusBus::~DbusBus() {
+    for (auto& c : calls_) dbus_message_unref(c.second);
+    calls_.clear();
+    dbus_connection_set_watch_functions(conn_, nullptr, nullptr, nullptr, nullptr, nullptr);
+    dbus_connection_set_timeout_functions(conn_, nullptr, nullptr, nullptr, nullptr, nullptr);
+    dbus_connection_close(conn_);
+    dbus_connection_unref(conn_);
+}
+
+void DbusBus::log(const std::string& msg) {
+    if (log_) log_(msg);
+}
+
+bool DbusBus::start() {
+    if (!dbus_connection_register_object_path(conn_, kAgentPath, &kAgentVtable, this)) {
+        log("could not export the agent object");
+        return false;
+    }
+    if (!dbus_connection_add_filter(conn_, filterMessage, this, nullptr)) {
+        log("could not add the signal filter");
+        return false;
+    }
+    DBusError e;
+    dbus_error_init(&e);
+    dbus_bus_add_match(conn_, kNameOwnerMatch, &e);
+    if (dbus_error_is_set(&e)) {
+        log(std::string("could not watch org.bluez: ") + (e.message ? e.message : "?"));
+        dbus_error_free(&e);
+        return false;
+    }
+    const bool there = dbus_bus_name_has_owner(conn_, kBluez, &e);
+    if (dbus_error_is_set(&e)) dbus_error_free(&e);
+    if (there) {
+        registerAgent();
+    } else {
+        log("waiting for bluetoothd");
+    }
+    return true;
+}
+
+void DbusBus::stop() {
+    if (!registered_) return;
+    DBusMessage* m = dbus_message_new_method_call(kBluez, "/org/bluez", "org.bluez.AgentManager1", "UnregisterAgent");
+    if (!m) return;
+    const char* path = kAgentPath;
+    dbus_message_append_args(m, DBUS_TYPE_OBJECT_PATH, &path, DBUS_TYPE_INVALID);
+    DBusError e;
+    dbus_error_init(&e);
+    DBusMessage* r = dbus_connection_send_with_reply_and_block(conn_, m, kCallTimeoutMs, &e);
+    dbus_message_unref(m);
+    if (r) dbus_message_unref(r);
+    if (dbus_error_is_set(&e)) dbus_error_free(&e);
+    registered_ = false;
+}
+
+bool DbusBus::connected() const {
+    return dbus_connection_get_is_connected(conn_) != FALSE;
+}
+
+void DbusBus::registerAgent() {
+    retryAt_ = -1;
+    adapter_.clear();
+    if (!findAdapter()) log("no controller yet");
+    const char* path = kAgentPath;
+    const char* cap = kCapability;
+    DBusError e;
+    dbus_error_init(&e);
+
+    DBusMessage* m = dbus_message_new_method_call(kBluez, "/org/bluez", "org.bluez.AgentManager1", "RegisterAgent");
+    if (!m) return;
+    dbus_message_append_args(m, DBUS_TYPE_OBJECT_PATH, &path, DBUS_TYPE_STRING, &cap, DBUS_TYPE_INVALID);
+    DBusMessage* r = dbus_connection_send_with_reply_and_block(conn_, m, kCallTimeoutMs, &e);
+    dbus_message_unref(m);
+    if (r) {
+        dbus_message_unref(r);
+    } else if (!dbus_error_has_name(&e, "org.bluez.Error.AlreadyExists")) {
+        log(std::string("RegisterAgent failed: ") + (e.message ? e.message : "?") + "; trying again");
+        dbus_error_free(&e);
+        retryAt_ = now_() + kRetryMs;
+        return;
+    }
+    if (dbus_error_is_set(&e)) dbus_error_free(&e);
+
+    m = dbus_message_new_method_call(kBluez, "/org/bluez", "org.bluez.AgentManager1", "RequestDefaultAgent");
+    if (!m) return;
+    dbus_message_append_args(m, DBUS_TYPE_OBJECT_PATH, &path, DBUS_TYPE_INVALID);
+    r = dbus_connection_send_with_reply_and_block(conn_, m, kCallTimeoutMs, &e);
+    dbus_message_unref(m);
+    if (!r) {
+        log(std::string("RequestDefaultAgent failed: ") + (e.message ? e.message : "?") + "; trying again");
+        dbus_error_free(&e);
+        retryAt_ = now_() + kRetryMs;
+        return;
+    }
+    dbus_message_unref(r);
+    registered_ = true;
+    log(std::string("registered as the default agent (") + kCapability + ")" +
+        (adapter_.empty() ? "" : " for " + adapter_));
+    if (agent_) agent_->setRegistered(true);
+}
+
+bool DbusBus::findAdapter() {
+    DBusMessage* m = dbus_message_new_method_call(kBluez, "/", kObjectManagerIface, "GetManagedObjects");
+    if (!m) return false;
+    DBusError e;
+    dbus_error_init(&e);
+    DBusMessage* r = dbus_connection_send_with_reply_and_block(conn_, m, kCallTimeoutMs, &e);
+    dbus_message_unref(m);
+    if (!r) {
+        dbus_error_free(&e);
+        return false;
+    }
+    Objects objs;
+    readObjects(r, &objs);
+    dbus_message_unref(r);
+    for (const auto& o : objs) {   // sorted: hci0 first
+        if (o.second.count(kAdapterIface)) {
+            adapter_ = o.first;
+            return true;
+        }
+    }
+    return false;
+}
+
+// ---- the agent object --------------------------------------------------------------------------
+
+uint64_t DbusBus::hold(DBusMessage* msg) {
+    dbus_message_ref(msg);
+    const uint64_t id = nextCall_++;
+    calls_[id] = msg;
+    return id;
+}
+
+DBusMessage* DbusBus::take(uint64_t call) {
+    auto it = calls_.find(call);
+    if (it == calls_.end()) return nullptr;
+    DBusMessage* m = it->second;
+    calls_.erase(it);
+    return m;
+}
+
+void DbusBus::sendReply(DBusMessage* reply) {
+    if (!reply) return;
+    dbus_connection_send(conn_, reply, nullptr);
+    dbus_message_unref(reply);
+}
+
+int DbusBus::onMessage(DBusMessage* msg) {
+    if (dbus_message_get_type(msg) != DBUS_MESSAGE_TYPE_METHOD_CALL) return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
+    if (dbus_message_is_method_call(msg, "org.freedesktop.DBus.Introspectable", "Introspect")) {
+        DBusMessage* r = dbus_message_new_method_return(msg);
+        const char* xml = kIntrospection;
+        if (r) dbus_message_append_args(r, DBUS_TYPE_STRING, &xml, DBUS_TYPE_INVALID);
+        sendReply(r);
+        return DBUS_HANDLER_RESULT_HANDLED;
+    }
+    const char* iface = dbus_message_get_interface(msg);
+    const char* member = dbus_message_get_member(msg);
+    if (!iface || !member || strcmp(iface, kAgentIface) != 0 || !agent_) return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
+
+    DBusError e;
+    dbus_error_init(&e);
+    const char* path = nullptr;
+    const char* text = nullptr;
+    dbus_uint32_t number = 0;
+    dbus_uint16_t entered = 0;
+    auto bad = [&]() {
+        if (dbus_error_is_set(&e)) dbus_error_free(&e);
+        sendReply(dbus_message_new_error(msg, "org.bluez.Error.InvalidArguments", "bad arguments"));
+        return DBUS_HANDLER_RESULT_HANDLED;
+    };
+    auto ok = [&]() {
+        if (!dbus_message_get_no_reply(msg)) sendReply(dbus_message_new_method_return(msg));
+        return DBUS_HANDLER_RESULT_HANDLED;
+    };
+
+    if (strcmp(member, "Release") == 0) {
+        registered_ = false;
+        agent_->released();
+        return ok();
+    }
+    if (strcmp(member, "Cancel") == 0) {
+        agent_->cancel();
+        // The request BlueZ withdrew needs no reply.
+        for (auto& c : calls_) dbus_message_unref(c.second);
+        calls_.clear();
+        return ok();
+    }
+    if (strcmp(member, "RequestPinCode") == 0) {
+        if (!dbus_message_get_args(msg, &e, DBUS_TYPE_OBJECT_PATH, &path, DBUS_TYPE_INVALID)) return bad();
+        agent_->requestPinCode(hold(msg), path);
+        return DBUS_HANDLER_RESULT_HANDLED;
+    }
+    if (strcmp(member, "RequestPasskey") == 0) {
+        if (!dbus_message_get_args(msg, &e, DBUS_TYPE_OBJECT_PATH, &path, DBUS_TYPE_INVALID)) return bad();
+        agent_->requestPasskey(hold(msg), path);
+        return DBUS_HANDLER_RESULT_HANDLED;
+    }
+    if (strcmp(member, "RequestConfirmation") == 0) {
+        if (!dbus_message_get_args(msg, &e, DBUS_TYPE_OBJECT_PATH, &path, DBUS_TYPE_UINT32, &number,
+                                   DBUS_TYPE_INVALID))
+            return bad();
+        agent_->requestConfirmation(hold(msg), path, number);
+        return DBUS_HANDLER_RESULT_HANDLED;
+    }
+    if (strcmp(member, "RequestAuthorization") == 0) {
+        if (!dbus_message_get_args(msg, &e, DBUS_TYPE_OBJECT_PATH, &path, DBUS_TYPE_INVALID)) return bad();
+        agent_->requestAuthorization(hold(msg), path);
+        return DBUS_HANDLER_RESULT_HANDLED;
+    }
+    if (strcmp(member, "AuthorizeService") == 0) {
+        if (!dbus_message_get_args(msg, &e, DBUS_TYPE_OBJECT_PATH, &path, DBUS_TYPE_STRING, &text, DBUS_TYPE_INVALID))
+            return bad();
+        agent_->authorizeService(hold(msg), path, text);
+        return DBUS_HANDLER_RESULT_HANDLED;
+    }
+    if (strcmp(member, "DisplayPasskey") == 0) {
+        if (!dbus_message_get_args(msg, &e, DBUS_TYPE_OBJECT_PATH, &path, DBUS_TYPE_UINT32, &number,
+                                   DBUS_TYPE_UINT16, &entered, DBUS_TYPE_INVALID))
+            return bad();
+        agent_->displayPasskey(path, number);
+        return ok();
+    }
+    if (strcmp(member, "DisplayPinCode") == 0) {
+        if (!dbus_message_get_args(msg, &e, DBUS_TYPE_OBJECT_PATH, &path, DBUS_TYPE_STRING, &text, DBUS_TYPE_INVALID))
+            return bad();
+        if (agent_->displayPinCode(path, text)) return ok();
+        sendReply(dbus_message_new_error(msg, "org.bluez.Error.Rejected", "not receiving registration requests"));
+        return DBUS_HANDLER_RESULT_HANDLED;
+    }
+    return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;   // libdbus answers UnknownMethod
+}
+
+int DbusBus::onSignal(DBusMessage* msg) {
+    if (dbus_message_is_signal(msg, "org.freedesktop.DBus", "NameOwnerChanged")) {
+        DBusError e;
+        dbus_error_init(&e);
+        const char* name = nullptr;
+        const char* oldOwner = nullptr;
+        const char* newOwner = nullptr;
+        if (dbus_message_get_args(msg, &e, DBUS_TYPE_STRING, &name, DBUS_TYPE_STRING, &oldOwner, DBUS_TYPE_STRING,
+                                  &newOwner, DBUS_TYPE_INVALID) &&
+            strcmp(name, kBluez) == 0) {
+            registered_ = false;
+            adapter_.clear();
+            // Requests of the bluetoothd that went away need no answer.
+            for (auto& c : calls_) dbus_message_unref(c.second);
+            calls_.clear();
+            if (agent_) agent_->released();
+            if (newOwner && *newOwner) {
+                log("bluetoothd is there");
+                registerAgent();
+            } else {
+                log("bluetoothd went away");
+                retryAt_ = -1;
+            }
+        }
+        if (dbus_error_is_set(&e)) dbus_error_free(&e);
+    } else if (dbus_message_is_signal(msg, "org.freedesktop.DBus.Local", "Disconnected")) {
+        log("the system bus closed the connection");
+    }
+    return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
+}
+
+// ---- Bus ---------------------------------------------------------------------------------------
+
+void DbusBus::replyPin(uint64_t call, const std::string& pin) {
+    DBusMessage* m = take(call);
+    if (!m) return;
+    DBusMessage* r = dbus_message_new_method_return(m);
+    const char* p = pin.c_str();
+    if (r) dbus_message_append_args(r, DBUS_TYPE_STRING, &p, DBUS_TYPE_INVALID);
+    sendReply(r);
+    dbus_message_unref(m);
+}
+
+void DbusBus::replyPasskey(uint64_t call, uint32_t passkey) {
+    DBusMessage* m = take(call);
+    if (!m) return;
+    DBusMessage* r = dbus_message_new_method_return(m);
+    dbus_uint32_t v = passkey;
+    if (r) dbus_message_append_args(r, DBUS_TYPE_UINT32, &v, DBUS_TYPE_INVALID);
+    sendReply(r);
+    dbus_message_unref(m);
+}
+
+void DbusBus::replyOk(uint64_t call) {
+    DBusMessage* m = take(call);
+    if (!m) return;
+    sendReply(dbus_message_new_method_return(m));
+    dbus_message_unref(m);
+}
+
+void DbusBus::reject(uint64_t call, const std::string& why, bool canceled) {
+    DBusMessage* m = take(call);
+    if (!m) return;
+    sendReply(dbus_message_new_error(m, canceled ? "org.bluez.Error.Canceled" : "org.bluez.Error.Rejected",
+                                     why.c_str()));
+    dbus_message_unref(m);
+}
+
+DeviceInfo DbusBus::device(const std::string& path) {
+    DeviceInfo d;
+    if (path.empty() || !dbus_validate_path(path.c_str(), nullptr)) return d;
+    DBusMessage* m = dbus_message_new_method_call(kBluez, path.c_str(), kPropsIface, "GetAll");
+    if (!m) return d;
+    const char* iface = kDeviceIface;
+    dbus_message_append_args(m, DBUS_TYPE_STRING, &iface, DBUS_TYPE_INVALID);
+    DBusError e;
+    dbus_error_init(&e);
+    DBusMessage* r = dbus_connection_send_with_reply_and_block(conn_, m, kCallTimeoutMs, &e);
+    dbus_message_unref(m);
+    if (!r) {
+        dbus_error_free(&e);
+        return d;
+    }
+    Props p;
+    DBusMessageIter it;
+    const bool read = dbus_message_iter_init(r, &it) && readDict(&it, &p);
+    dbus_message_unref(r);
+    if (!read) return d;
+    d.known = true;
+    d.mac = str(p, "Address");
+    const std::string alias = str(p, "Alias");
+    d.name = alias.empty() ? str(p, "Name") : alias;
+    d.paired = flag(p, "Paired");
+    d.trusted = flag(p, "Trusted");
+    d.connected = flag(p, "Connected");
+    const uint32_t cls = number(p, "Class");
+    const std::string icon = str(p, "Icon");
+    d.input = ((cls >> 8) & 0x1F) == 0x05 || icon.compare(0, 6, "input-") == 0;
+    return d;
+}
+
+std::string DbusBus::devicePath(const std::string& mac) {
+    if (!validMac(mac)) return "";
+    if (adapter_.empty() && !findAdapter()) return "";
+    std::string path = adapter_ + "/dev_" + mac;
+    for (size_t i = adapter_.size(); i < path.size(); i++) {
+        if (path[i] == ':') path[i] = '_';
+        else path[i] = (char)toupper((unsigned char)path[i]);
+    }
+    return device(path).known ? path : std::string();
+}
+
+std::vector<std::string> DbusBus::pairedDevices() {
+    std::vector<std::string> out;
+    if (adapter_.empty() && !findAdapter()) return out;
+    DBusMessage* m = dbus_message_new_method_call(kBluez, "/", kObjectManagerIface, "GetManagedObjects");
+    if (!m) return out;
+    DBusError e;
+    dbus_error_init(&e);
+    DBusMessage* r = dbus_connection_send_with_reply_and_block(conn_, m, kCallTimeoutMs, &e);
+    dbus_message_unref(m);
+    if (!r) {
+        dbus_error_free(&e);
+        return out;
+    }
+    Objects objs;
+    readObjects(r, &objs);
+    dbus_message_unref(r);
+    const std::string prefix = adapter_ + "/";
+    for (const auto& o : objs) {
+        auto dev = o.second.find(kDeviceIface);
+        if (dev == o.second.end() || o.first.compare(0, prefix.size(), prefix) != 0) continue;
+        if (flag(dev->second, "Paired")) out.push_back(o.first);
+    }
+    return out;
+}
+
+void DbusBus::later(std::function<void()> fn) {
+    later_.push_back(std::move(fn));
+}
+
+void DbusBus::asyncCall(DBusMessage* m, int timeoutMs, Call what, const std::string& path) {
+    auto failed = [this, what, path]() {
+        Agent* a = agent_;
+        if (!a) return;
+        if (what == Call::Pair) a->pairDone(path, false, "org.freedesktop.DBus.Error.Disconnected");
+        else if (what == Call::Connect) a->connectDone(path, false);
+        else a->poweredDone(false);
+    };
+    DBusPendingCall* pc = nullptr;
+    const bool sent = dbus_connection_send_with_reply(conn_, m, &pc, timeoutMs) && pc;
+    dbus_message_unref(m);
+    if (!sent) {
+        later(failed);
+        return;
+    }
+    CallData* data = new CallData{this, what, path};
+    if (!dbus_pending_call_set_notify(pc, pendingNotify, data, freeCallData)) {
+        delete data;
+        dbus_pending_call_cancel(pc);
+        dbus_pending_call_unref(pc);
+        later(failed);
+    }
+    // pc is released in onCallDone.
+}
+
+void DbusBus::onCallDone(Call what, const std::string& path, DBusPendingCall* pc) {
+    DBusMessage* r = dbus_pending_call_steal_reply(pc);
+    bool ok = r && dbus_message_get_type(r) != DBUS_MESSAGE_TYPE_ERROR;
+    std::string error;
+    if (!ok) {
+        const char* n = r ? dbus_message_get_error_name(r) : nullptr;
+        error = n ? n : "org.freedesktop.DBus.Error.NoReply";
+    }
+    if (r) dbus_message_unref(r);
+    dbus_pending_call_unref(pc);
+    // Never inside the call that started it, nor inside libdbus: after the dispatch.
+    later([this, what, path, ok, error]() {
+        if (!agent_) return;
+        if (what == Call::Pair) agent_->pairDone(path, ok, error);
+        else if (what == Call::Connect) agent_->connectDone(path, ok);
+        else agent_->poweredDone(ok);
+    });
+}
+
+void DbusBus::pair(const std::string& path, int timeoutMs) {
+    DBusMessage* m = dbus_message_new_method_call(kBluez, path.c_str(), kDeviceIface, "Pair");
+    if (!m) return;
+    asyncCall(m, timeoutMs, Call::Pair, path);
+}
+
+void DbusBus::connect(const std::string& path, int timeoutMs) {
+    DBusMessage* m = dbus_message_new_method_call(kBluez, path.c_str(), kDeviceIface, "Connect");
+    if (!m) return;
+    asyncCall(m, timeoutMs, Call::Connect, path);
+}
+
+void DbusBus::cancelPairing(const std::string& path) {
+    if (path.empty() || !dbus_validate_path(path.c_str(), nullptr)) return;
+    DBusMessage* m = dbus_message_new_method_call(kBluez, path.c_str(), kDeviceIface, "CancelPairing");
+    if (!m) return;
+    dbus_message_set_no_reply(m, TRUE);
+    dbus_connection_send(conn_, m, nullptr);
+    dbus_message_unref(m);
+}
+
+void DbusBus::setProperty(const std::string& path, const char* iface, const char* name, bool value,
+                          int replyTimeoutMs, Call what) {
+    DBusMessage* m = dbus_message_new_method_call(kBluez, path.c_str(), kPropsIface, "Set");
+    if (!m) return;
+    DBusMessageIter it, var;
+    dbus_message_iter_init_append(m, &it);
+    dbus_message_iter_append_basic(&it, DBUS_TYPE_STRING, &iface);
+    dbus_message_iter_append_basic(&it, DBUS_TYPE_STRING, &name);
+    dbus_message_iter_open_container(&it, DBUS_TYPE_VARIANT, DBUS_TYPE_BOOLEAN_AS_STRING, &var);
+    dbus_bool_t b = value ? TRUE : FALSE;
+    dbus_message_iter_append_basic(&var, DBUS_TYPE_BOOLEAN, &b);
+    dbus_message_iter_close_container(&it, &var);
+    if (replyTimeoutMs <= 0) {
+        dbus_message_set_no_reply(m, TRUE);
+        dbus_connection_send(conn_, m, nullptr);
+        dbus_message_unref(m);
+        return;
+    }
+    asyncCall(m, replyTimeoutMs, what, path);
+}
+
+void DbusBus::setTrusted(const std::string& path) {
+    if (path.empty() || !dbus_validate_path(path.c_str(), nullptr)) return;
+    setProperty(path, kDeviceIface, "Trusted", true, 0, Call::Pair);
+}
+
+void DbusBus::powerOn(int timeoutMs) {
+    if (adapter_.empty() && !findAdapter()) {
+        later([this]() {
+            if (agent_) agent_->poweredDone(false);
+        });
+        return;
+    }
+    setProperty(adapter_, kAdapterIface, "Powered", true, timeoutMs, Call::Power);
+}
+
+// ---- the main loop's side ----------------------------------------------------------------------
+
+bool DbusBus::addWatch(DBusWatch* w) {
+    watches_.push_back(w);
+    return true;
+}
+
+void DbusBus::removeWatch(DBusWatch* w) {
+    watches_.erase(std::remove(watches_.begin(), watches_.end(), w), watches_.end());
+    std::replace(polled_.begin(), polled_.end(), w, static_cast<DBusWatch*>(nullptr));
+}
+
+bool DbusBus::addTimeout(DBusTimeout* t) {
+    timers_.push_back(Timer{t, now_() + dbus_timeout_get_interval(t)});
+    return true;
+}
+
+void DbusBus::removeTimeout(DBusTimeout* t) {
+    timers_.erase(std::remove_if(timers_.begin(), timers_.end(), [t](const Timer& x) { return x.t == t; }),
+                  timers_.end());
+}
+
+void DbusBus::toggleTimeout(DBusTimeout* t) {
+    for (Timer& x : timers_) {
+        if (x.t == t) x.due = now_() + dbus_timeout_get_interval(t);
+    }
+}
+
+size_t DbusBus::addPollFds(std::vector<struct pollfd>& fds) {
+    const size_t first = fds.size();
+    polled_ = watches_;
+    for (DBusWatch* w : polled_) {
+        struct pollfd p;
+        p.fd = -1;
+        p.events = 0;
+        p.revents = 0;
+        if (dbus_watch_get_enabled(w)) {
+            const unsigned flags = dbus_watch_get_flags(w);
+            p.fd = dbus_watch_get_unix_fd(w);
+            if (flags & DBUS_WATCH_READABLE) p.events |= POLLIN;
+            if (flags & DBUS_WATCH_WRITABLE) p.events |= POLLOUT;
+        }
+        fds.push_back(p);
+    }
+    return first;
+}
+
+int DbusBus::pollTimeoutMs() const {
+    // Answers still to deliver, or messages libdbus read during a blocking call (GetManagedObjects,
+    // GetAll) and queued: the socket is drained, so poll() would not wake for them.
+    if (!later_.empty() || dbus_connection_get_dispatch_status(conn_) == DBUS_DISPATCH_DATA_REMAINS)
+        return 0;
+    const Ms now = now_();
+    Ms wait = -1;
+    for (const Timer& x : timers_) {
+        if (!dbus_timeout_get_enabled(x.t)) continue;
+        const Ms d = x.due > now ? x.due - now : 0;
+        if (wait < 0 || d < wait) wait = d;
+    }
+    if (retryAt_ >= 0) {
+        const Ms d = retryAt_ > now ? retryAt_ - now : 0;
+        if (wait < 0 || d < wait) wait = d;
+    }
+    return (int)wait;
+}
+
+void DbusBus::afterPoll(const std::vector<struct pollfd>& fds, size_t first) {
+    for (size_t i = 0; i < polled_.size() && first + i < fds.size(); i++) {
+        DBusWatch* w = polled_[i];
+        const short re = fds[first + i].revents;
+        if (!w || !re) continue;   // removed meanwhile, or nothing happened
+        unsigned flags = 0;
+        if (re & POLLIN) flags |= DBUS_WATCH_READABLE;
+        if (re & POLLOUT) flags |= DBUS_WATCH_WRITABLE;
+        if (re & POLLERR) flags |= DBUS_WATCH_ERROR;
+        if (re & POLLHUP) flags |= DBUS_WATCH_HANGUP;
+        dbus_watch_handle(w, flags);
+    }
+    polled_.clear();
+
+    const Ms now = now_();
+    std::vector<DBusTimeout*> due;
+    for (const Timer& x : timers_) {
+        if (dbus_timeout_get_enabled(x.t) && x.due <= now) due.push_back(x.t);
+    }
+    for (DBusTimeout* t : due) {
+        auto it = std::find_if(timers_.begin(), timers_.end(), [t](const Timer& x) { return x.t == t; });
+        if (it == timers_.end()) continue;   // removed by an earlier one
+        it->due = now + dbus_timeout_get_interval(t);
+        dbus_timeout_handle(t);
+    }
+
+    if (retryAt_ >= 0 && now >= retryAt_) registerAgent();
+
+    while (dbus_connection_dispatch(conn_) == DBUS_DISPATCH_DATA_REMAINS) {
+    }
+    // The answers, each of which may start another call: at most a few rounds.
+    for (int round = 0; round < 8 && !later_.empty(); round++) {
+        std::vector<std::function<void()>> now_due;
+        now_due.swap(later_);
+        for (auto& fn : now_due) fn();
+    }
+    // What the answers' blocking calls queued; anything left after this, pollTimeoutMs returns 0 for.
+    while (dbus_connection_dispatch(conn_) == DBUS_DISPATCH_DATA_REMAINS) {
+    }
+}
+
+}  // namespace btagent
+}  // namespace thimsy

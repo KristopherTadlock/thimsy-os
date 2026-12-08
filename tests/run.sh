@@ -8,9 +8,10 @@
 #           the lock /tmp/thimsy-cxx.lock: libthimsy, Nano's compat shims, layer-2 stubs
 #           (check-stubs), check-unit-0 and check-headless-0, the Linux platform's shell gate and
 #           control keys (platform/linux/tests/platform.mk), thimsy-shaderc's check (nano/shaderc:
-#           the bundle manifest and the front end, no glslang), thimsy-padd, thimsy-session. The
-#           stubs, headless and shaderc suites run under check-unit-0's guard class, the platform
-#           one under check-compat's. On Linux directly; elsewhere in WSL (THIMSY_WSL_DISTRO,
+#           the bundle manifest and the front end, no glslang), thimsy-padd, libthimsy-audioroute,
+#           thimsy-session, thimsy-eq, thimsy-btagent. The stubs, headless and shaderc suites run under check-unit-0's guard
+#           class, the platform one under check-compat's, thimsy-btagent's under thimsy-padd's. On
+#           Linux directly; elsewhere in WSL (THIMSY_WSL_DISTRO,
 #           default Ubuntu), on a copy under ~/.cache/thimsy/cxx-src-<key> when the checkout is on /mnt.
 #           The whole run holds the lock, and every checkout builds under its own
 #           ~/.cache/thimsy/cxx-<key> (<key>: cksum of the checkout's path).
@@ -104,6 +105,7 @@ case "$mode" in
     suite libthimsy-audioroute libthimsy-audioroute -C linux/src/libthimsy-audioroute check O="$out/libthimsy-audioroute"
     suite thimsy-session thimsy-session -C linux/src/thimsy-session check O="$out/thimsy-session"
     suite thimsy-eq thimsy-eq -C linux/src/thimsy-eq check O="$out/thimsy-eq"
+    suite thimsy-btagent thimsy-padd -C linux/src/thimsy-btagent check O="$out/thimsy-btagent"
     if [ -n "$failed" ]; then
       echo "tests/run.sh cxx: FAILED:$failed" >&2
       exit 1

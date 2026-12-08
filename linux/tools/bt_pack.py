@@ -59,13 +59,15 @@ import subprocess
 import sys
 from typing import Dict, List, Optional, Set
 
-# Buildroot package names, as packages-file-list.txt writes them.
-PACKAGES = ("dbus", "bluez5_utils")
+# Buildroot package names, as packages-file-list.txt writes them. thimsy-btagent
+# (the pairing agent, BT-AGENT) links libdbus, which leaves the root with the
+# pack, so it goes too (rule 3 would fail the build otherwise).
+PACKAGES = ("dbus", "bluez5_utils", "thimsy-btagent")
 # Thimsy's own Bluetooth files in the tier root, outside those packages.
 EXTRA = ("etc/init.d/deferred/D35bluetooth", "var/lib/bluetooth")
 # Programs the pack must hold, by file name (D35bluetooth runs the first
-# three, Nano's system actions bluetoothctl).
-REQUIRED = ("dbus-daemon", "dbus-uuidgen", "bluetoothd", "bluetoothctl")
+# three and thimsy-btagent, Nano's system actions bluetoothctl).
+REQUIRED = ("dbus-daemon", "dbus-uuidgen", "bluetoothd", "bluetoothctl", "thimsy-btagent")
 # Listed files that stay in the tier root: dbus.mk's DBUS_PERMISSIONS line
 # ("/usr/libexec/dbus-daemon-launch-helper f 4750 0 dbus"; guess, from
 # Buildroot 2025.02) makes makedevs fail if the file is missing.

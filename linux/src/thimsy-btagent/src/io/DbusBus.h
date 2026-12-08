@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Thimsy OS contributors
+//
+// BlueZ over libdbus (the reference implementation, AFL-2.1 or GPL-2.0+, linked dynamically): the
+// Agent's Bus (core/Agent.h), the org.bluez.Agent1 object at kAgentPath, its registration as the
+// default agent, and the connection's watches and timeouts for the main loop's poll().
+//
+// The agent registers with capability "KeyboardDisplay": Nano can show a code and the user can type
+// one, so BlueZ picks the pairing method the other device's capability allows (numeric comparison,
+// pass key entry or display, or Just Works), as Android's stack does.
+//
+// BlueZ may start after the agent, or restart: the agent watches org.bluez's owner
+// (NameOwnerChanged) and registers again whenever it appears, finding the first controller
+// (Adapter1) through ObjectManager.GetManagedObjects.
+//
+// Single-threaded: every call happens on the main loop's thread. The short calls that wait for
+// BlueZ (Properties.GetAll, GetManagedObjects, the registration) wait at most kCallTimeoutMs; the
+// long ones (Pair, Connect, Powered) are asynchronous, and their answers reach the Agent from
+// dispatch(), never from inside the Bus call that started them.
+#pragma once
+
+#include <poll.h>
+
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "core/Agent.h"
+
+struct DBusConnection;
+struct DBusMessage;
+struct DBusWatch;
+struct DBusTimeout;
+struct DBusPendingCall;
+
+namespace thimsy {
+namespace btagent {
+
+class DbusBus : public Bus {
+ public:
+    static constexpr const char* kAgentPath = "/org/thimsy/btagent";
+    static constexpr const char* kCapability = "KeyboardDisplay";
+    static constexpr int kCallTimeoutMs = 1000;
+    static constexpr Ms kRetryMs = 2000;   // a failed registration is tried again after this
+
+    // Connects to the system bus (DBUS_SYSTEM_BUS_ADDRESS, else libdbus's default socket). nullptr
+    // with *err when it can't.
+    static std::unique_ptr<DbusBus> open(std::function<Ms()> now, std::function<void(const std::string&)> log,
+                                            std::string* err);
+    ~DbusBus() override;
+    DbusBus(const DbusBus&) = delete;
+    DbusBus& operator=(const DbusBus&) = delete;
+
+    // The agent the method calls and the answers go to. Call before start().
+    void setAgent(Agent* agent) { agent_ = agent; }
+    // Exports the agent object, watches org.bluez's owner and registers if BlueZ is there. False
+    // when the object or the match could not be set up.
+    bool start();
+    // UnregisterAgent, best effort (on SIGTERM).
+    void stop();
+
+    // The main loop: the fds to poll (appended to fds; the first index is returned), how long
+    // poll() may wait for the connection's timeouts (-1: no limit; 0 while answers or queued
+    // messages wait), and the work after poll().
+    size_t addPollFds(std::vector<struct pollfd>& fds);
+    int pollTimeoutMs() const;
+    // Handles the fds from `first` on (as addPollFds added them), due timeouts, then dispatches
+    // the messages that came in and delivers the answers that are due.
+    void afterPoll(const std::vector<struct pollfd>& fds, size_t first);
+    // False once the bus connection is lost (the agent then exits).
+    bool connected() const;
+
+    // Bus.
+    void replyPin(uint64_t call, const std::string& pin) override;
+    void replyPasskey(uint64_t call, uint32_t passkey) override;
+    void replyOk(uint64_t call) override;
+    void reject(uint64_t call, const std::string& why, bool canceled) override;
+    DeviceInfo device(const std::string& path) override;
+    std::string devicePath(const std::string& mac) override;
+    std::vector<std::string> pairedDevices() override;
+    void pair(const std::string& path, int timeoutMs) override;
+    void cancelPairing(const std::string& path) override;
+    void setTrusted(const std::string& path) override;
+    void connect(const std::string& path, int timeoutMs) override;
+    void powerOn(int timeoutMs) override;
+
+    // libdbus's callbacks (public for the C trampolines in DbusBus.cpp).
+    int onMessage(DBusMessage* msg);    // DBusHandlerResult
+    int onSignal(DBusMessage* msg);     // DBusHandlerResult
+    bool addWatch(DBusWatch* w);
+    void removeWatch(DBusWatch* w);
+    bool addTimeout(DBusTimeout* t);
+    void removeTimeout(DBusTimeout* t);
+    void toggleTimeout(DBusTimeout* t);
+    enum class Call { Pair, Connect, Power };
+    void onCallDone(Call what, const std::string& path, DBusPendingCall* pc);
+
+ private:
+    DbusBus(DBusConnection* conn, std::function<Ms()> now, std::function<void(const std::string&)> log);
+    void log(const std::string& msg);
+    void registerAgent();
+    bool findAdapter();
+    uint64_t hold(DBusMessage* msg);
+    DBusMessage* take(uint64_t call);
+    void sendReply(DBusMessage* reply);
+    void asyncCall(DBusMessage* m, int timeoutMs, Call what, const std::string& path);
+    void setProperty(const std::string& path, const char* iface, const char* name, bool value,
+                     int replyTimeoutMs, Call what);
+    void later(std::function<void()> fn);
+
+    DBusConnection* conn_;
+    std::function<Ms()> now_;
+    std::function<void(const std::string&)> log_;
+    Agent* agent_ = nullptr;
+    std::string adapter_;                        // "/org/bluez/hci0"; "" until found
+    bool registered_ = false;
+    Ms retryAt_ = -1;                            // the next registration try after a failed one
+    uint64_t nextCall_ = 1;
+    std::map<uint64_t, DBusMessage*> calls_;     // agent requests waiting for an answer
+    std::vector<DBusWatch*> watches_;
+    std::vector<DBusWatch*> polled_;             // the watches addPollFds gave fds for, in order
+    struct Timer {
+        DBusTimeout* t;
+        Ms due;
+    };
+    std::vector<Timer> timers_;
+    std::vector<std::function<void()>> later_;   // answers to deliver after dispatch
+};
+
+}  // namespace btagent
+}  // namespace thimsy

@@ -59,6 +59,16 @@ constexpr int kBtPairMs = 60000;
 constexpr int kBtBackoffMs = 30000;
 constexpr int kBtScanMax = 32;          // devices looked up after an inquiry
 constexpr int kBtRescanS = 5;           // a pairing's scan for a device BlueZ no longer knows
+constexpr int kBtAskPairMs = 320000;    // a pairing whose questions the user answers (gammaos-net's)
+constexpr int kBtAgentAckMs = 3000;     // the pairing agent takes a pair command within this
+constexpr int kBtDiscoverableMaxS = 3600;
+
+// The pairing agent's keys (thimsy-btagent, linux/docs/bluetooth.md "The agent's keys").
+constexpr const char* kAgentReady = "sys.thimsy.btagent.ready";
+constexpr const char* kPairCmd = "sys.thimsy.bt.pair_cmd";
+constexpr const char* kPairResult = "sys.thimsy.bt.pair_result";
+constexpr const char* kInboundReply = "sys.thimsy.bt.inbound_reply";
+constexpr const char* kPairReply = "sys.gammaos.bt.pair_reply";   // the wizard's; "cancel" is Back
 
 std::vector<std::string> lines(const std::string& text) {
     std::vector<std::string> out;
@@ -194,10 +204,47 @@ std::string defaultProp(const char* key) {
     return v;
 }
 
+int defaultSetProp(const char* key, const char* value) { return property_set(key, value); }
+
 long long monotonicMs() {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+Options withDefaults(Options o) {
+    if (!o.run) o.run = actions::runProgram;
+    if (!o.sleep) o.sleep = defaultSleep;
+    if (!o.nowMs) o.nowMs = monotonicMs;
+    if (!o.prop) o.prop = defaultProp;
+    if (!o.setProp) o.setProp = defaultSetProp;
+    return o;
+}
+
+// Whether D35bluetooth runs the bus and bluetoothd: the device has Bluetooth, the switch is on
+// and the bus's socket is there. Otherwise bluetoothctl could only fail (or abort) at once.
+bool daemonsUp(const Options& o) {
+    return o.prop("ro.thimsy.device.bluetooth") == "true" && o.prop("persist.thimsy.bluetooth.enabled") == "1" &&
+           access((o.root + o.busSocket).c_str(), F_OK) == 0;
+}
+
+// A PIN the wizard may give: 1 to 16 printable characters, no blank (BlueZ's RequestPinCode answer;
+// the agent's pair command keeps it in one tab-separated field).
+bool validPin(const std::string& p) {
+    if (p.empty() || p.size() > 16) return false;
+    for (char c : p) {
+        if (c < 0x21 || c > 0x7e) return false;
+    }
+    return true;
+}
+
+// The number of the next pair command: one past the current one's ("<seq>\t...").
+unsigned long long nextPairSeq(const std::string& current) {
+    unsigned long long seq = 0;
+    size_t i = 0;
+    while (i < current.size() && i < 18 && current[i] >= '0' && current[i] <= '9') seq = seq * 10 + (current[i++] - '0');
+    if (i == 0 || i >= current.size() || current[i] != '\t') seq = 0;
+    return seq + 1;
 }
 
 // wpa_supplicant's warnings, at most one each 30 s: the net poll asks every few seconds.
@@ -285,12 +332,7 @@ class Wpa {
 
 class LinuxNetwork : public nanoplat::Network {
  public:
-    explicit LinuxNetwork(Options o) : o_(std::move(o)) {
-        if (!o_.run) o_.run = actions::runProgram;
-        if (!o_.sleep) o_.sleep = defaultSleep;
-        if (!o_.nowMs) o_.nowMs = monotonicMs;
-        if (!o_.prop) o_.prop = defaultProp;
-    }
+    explicit LinuxNetwork(Options o) : o_(withDefaults(std::move(o))) {}
 
     // D30net brings Wi-Fi up at boot from persist.thimsy.wifi.enabled, which the radio toggle
     // writes: the last on/off is already remembered.
@@ -561,14 +603,27 @@ class LinuxNetwork : public nanoplat::Network {
 
     std::vector<nanoplat::BtDevEntry> btWizScan() override { return inquiry(15); }
 
+    // The wizard's pairing: through the pairing agent while it runs, so the device's questions
+    // reach the wizard ("--ask") or the PIN answers them.
     bool btWizPair(const std::string& a, const std::string& p) override {
-        if (!p.empty()) ALOGI("Bluetooth pair %s: no PIN entry on Linux yet; pairing without it", a.c_str());
-        return pair(a);
+        if (!actions::validMac(a)) return false;
+        if (!p.empty() && p != "--ask" && !validPin(p)) {
+            ALOGW("Bluetooth pair %s: not a PIN", a.c_str());
+            return false;
+        }
+        lookAgain(a);
+        if (o_.prop(kAgentReady) == "1") {
+            const int r = agentPair(a, p);
+            if (r >= 0) return r == 1;
+        }
+        if (!p.empty())
+            ALOGI("Bluetooth pair %s: no pairing agent; pairing without %s", a.c_str(),
+                  p == "--ask" ? "questions" : "the PIN");
+        return pairWithoutAgent(a);
     }
 
-    void btConfirmInbound(const std::string& a, int /*v*/) override {
-        ALOGW("Bluetooth %s: inbound pairing requests are not accepted on Linux", a.c_str());
-    }
+    // btWizInboundAcceptAsync()'s accept, for the agent.
+    void btConfirmInbound(const std::string& a, int v) override { (void)net::btConfirmInbound(a, v, true, o_); }
 
     bool btWizConnect(const std::string& a) override { return btSimple("connect", a, kBtConnectMs); }
     bool btWizDisconnect(const std::string& a) override { return btSimple("disconnect", a, kBtConnectMs); }
@@ -646,12 +701,7 @@ class LinuxNetwork : public nanoplat::Network {
         return r;
     }
 
-    // Whether D35bluetooth runs the bus and bluetoothd: the device has Bluetooth, the switch is on
-    // and the bus's socket is there. Otherwise bluetoothctl could only fail (or abort) at once.
-    bool btDaemonsUp() {
-        return o_.prop("ro.thimsy.device.bluetooth") == "true" && o_.prop("persist.thimsy.bluetooth.enabled") == "1" &&
-               access((o_.root + o_.busSocket).c_str(), F_OK) == 0;
-    }
+    bool btDaemonsUp() { return daemonsUp(o_); }
 
     // 1 powered, 0 off or no controller (or no daemons), -1 unknown (no bluetoothctl, no answer).
     int powered() {
@@ -717,27 +767,80 @@ class LinuxNetwork : public nanoplat::Network {
         return out;
     }
 
-    bool pair(const std::string& mac) {
-        if (!actions::validMac(mac)) return false;
-        // BlueZ drops a device it found but did not pair TemporaryTimeout (30 s) after it last saw
-        // it, and `pair` then fails at once ("not available"): a device chosen from a list older than
-        // that is looked for again first.
+    // BlueZ drops a device it found but did not pair TemporaryTimeout (30 s) after it last saw it,
+    // and a pairing then fails at once ("not available"): a device chosen from a list older than
+    // that is looked for again first.
+    void lookAgain(const std::string& mac) {
         nanoplat::BtDevEntry known;
         known.address = mac;
         if (!info(known))
             (void)bt({"bluetoothctl", "--timeout", std::to_string(kBtRescanS), "scan", "on"}, (kBtRescanS + 5) * 1000);
-        const RunResult r = bt({"bluetoothctl", "--agent", "NoInputNoOutput", "pair", mac}, kBtPairMs);
+    }
+
+    // After a pairing: bonded (info), then trusted and connected.
+    bool finishPair(const std::string& mac, bool timedOut) {
         nanoplat::BtDevEntry d;
         d.address = mac;
         const bool ok = info(d) && d.bonded;
         if (!ok) {
-            ALOGW("Bluetooth pair %s failed%s", mac.c_str(), r.timedOut ? " (timed out)" : "");
+            ALOGW("Bluetooth pair %s failed%s", mac.c_str(), timedOut ? " (timed out)" : "");
             return false;
         }
         if (btFailed(bt({"bluetoothctl", "trust", mac}, kBtQuickMs))) ALOGW("Bluetooth trust %s failed", mac.c_str());
         if (btFailed(bt({"bluetoothctl", "connect", mac}, kBtConnectMs)))
             ALOGW("Bluetooth connect %s failed after pairing", mac.c_str());
         return true;
+    }
+
+    // Without the agent: no questions (the legacy screen's pairBt, and the wizard when no agent runs).
+    bool pair(const std::string& mac) {
+        if (!actions::validMac(mac)) return false;
+        lookAgain(mac);
+        return pairWithoutAgent(mac);
+    }
+    bool pairWithoutAgent(const std::string& mac) {
+        const RunResult r = bt({"bluetoothctl", "--agent", "NoInputNoOutput", "pair", mac}, kBtPairMs);
+        return finishPair(mac, r.timedOut);
+    }
+
+    // Through the agent (after lookAgain): 1 paired, 0 not, -1 the agent did not take the command
+    // (pair without it).
+    int agentPair(const std::string& mac, const std::string& p) {
+        const std::string mode = p == "--ask" ? "ask" : p.empty() ? "auto" : "pin";
+        const unsigned long long seq = nextPairSeq(o_.prop(kPairCmd));
+        std::string cmd = std::to_string(seq) + "\t" + mac + "\t" + mode;
+        if (mode == "pin") cmd += "\t" + p;
+        (void)o_.setProp(kPairResult, "");
+        if (o_.setProp(kPairCmd, cmd.c_str()) != 0) {
+            ALOGW("Bluetooth pair %s: could not write the pair command", mac.c_str());
+            return -1;
+        }
+        const std::string tag = std::to_string(seq) + " ";
+        const int limit = mode == "ask" ? kBtAskPairMs : kBtPairMs;
+        bool taken = false;
+        std::string result;
+        for (int waited = 0; waited < limit && result.empty();) {
+            o_.sleep(kPollStepMs);
+            waited += kPollStepMs;
+            const std::string r = o_.prop(kPairResult);
+            if (r.compare(0, tag.size(), tag) == 0) {
+                taken = true;
+                if (r.substr(tag.size()) != "pairing") result = r.substr(tag.size());
+            } else if (!taken && waited >= kBtAgentAckMs) {
+                ALOGW("Bluetooth pair %s: the pairing agent did not answer; pairing without it", mac.c_str());
+                return -1;
+            }
+        }
+        if (result.empty()) {
+            ALOGW("Bluetooth pair %s: no result in %d s; cancelled", mac.c_str(), limit / 1000);
+            (void)o_.setProp(kPairReply, "cancel");   // as Back: the agent cancels the pairing
+            return 0;
+        }
+        if (result != "ok") {
+            ALOGW("Bluetooth pair %s failed: %s", mac.c_str(), result.c_str());
+            return 0;
+        }
+        return finishPair(mac, false) ? 1 : 0;
     }
 
     bool btSimple(const char* verb, const std::string& mac, int timeoutMs) {
@@ -840,6 +943,38 @@ int barsOfRssi(int rssi) {
 
 std::unique_ptr<nanoplat::Network> create(Options options) {
     return std::unique_ptr<nanoplat::Network>(new LinuxNetwork(std::move(options)));
+}
+
+bool btSetDiscoverable(int seconds, Options options) {
+    const Options o = withDefaults(std::move(options));
+    if (seconds < 0 || seconds > kBtDiscoverableMaxS) return false;
+    if (!daemonsUp(o)) {
+        ALOGI("Bluetooth discoverable %d: Bluetooth is off", seconds);
+        return false;
+    }
+    auto ctl = [&o](const std::vector<std::string>& args) {
+        std::vector<std::string> argv = {"bluetoothctl"};
+        argv.insert(argv.end(), args.begin(), args.end());
+        return !btFailed(o.run(argv, kBtQuickMs));
+    };
+    if (seconds == 0) return ctl({"discoverable", "off"});
+    const bool ok = ctl({"pairable", "on"}) && ctl({"discoverable-timeout", std::to_string(seconds)}) &&
+                    ctl({"discoverable", "on"});
+    if (!ok) ALOGW("Bluetooth discoverable %d s failed", seconds);
+    return ok;
+}
+
+bool btConfirmInbound(const std::string& mac, int variant, bool accept, Options options) {
+    const Options o = withDefaults(std::move(options));
+    if (!actions::validMac(mac)) return false;
+    if (o.prop(kAgentReady) != "1") {
+        ALOGW("Bluetooth %s: no pairing agent to %s the request", mac.c_str(), accept ? "accept" : "refuse");
+        return false;
+    }
+    const std::string v = mac + (accept ? " accept" : " reject");
+    if (o.setProp(kInboundReply, v.c_str()) != 0) return false;
+    ALOGI("Bluetooth %s: registration request (variant %d) %s", mac.c_str(), variant, accept ? "accepted" : "refused");
+    return true;
 }
 
 }  // namespace net

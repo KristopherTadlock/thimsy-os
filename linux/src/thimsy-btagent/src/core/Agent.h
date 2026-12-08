@@ -1,0 +1,204 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Thimsy OS contributors
+//
+// The pairing agent's decisions (linux/docs/bluetooth.md; DECISIONS.md CU-BT-AGENT). Pure: BlueZ is
+// the Bus interface (io/DbusBus.h on the device, a fake in tests/agent_test.cpp), the store is the
+// Keys interface, the clock a function. One thread calls everything (the main loop's).
+//
+// BlueZ asks the default agent (org.bluez.Agent1) about every pairing that needs an answer. The
+// agent tells them apart:
+//   - Nano's own pairing: the device the agent was asked to pair (sys.thimsy.bt.pair_cmd), which
+//     the agent pairs itself (Device1.Pair on its own connection, so BlueZ asks this agent, not
+//     another one). In mode "ask" each question goes to the wizard (sys.gammaos.bt.pair_request,
+//     answered through pair_reply), as gammaos-net bt pair --ask does on Android; in mode "pin" the
+//     PIN answers PIN and pass-key questions; in mode "auto" the agent answers what it can (PIN
+//     0000, codes confirmed) as gammaos-net's pair without --ask does.
+//   - Another device asking to pair (inbound): only while Receive Registration Request is open
+//     (sys.gammaos.bt.inbound_open=1). The request goes to the wizard (sys.gammaos.bt.inbound) and
+//     waits for its accept or reject (sys.thimsy.bt.inbound_reply); otherwise it is refused at once,
+//     as nothing on screen could answer it. The wizard's Yes leaves the receive screen
+//     (inbound_open=0) just before it sends the accept, so a request still waiting when the screen
+//     closes gets kLeaveGraceMs more for its answer, then is refused.
+//   - A profile of a device (AuthorizeService): allowed for a paired device, the one being paired
+//     and one the user accepted; refused otherwise.
+// A question nobody answers within kAskTimeoutMs is refused, as Android's prompt gives up after a
+// minute. One question at a time: a second device asking meanwhile is refused ("busy").
+//
+// After a wake, thimsy-session's BtSleep module writes sys.thimsy.bt.resume: the agent powers the
+// controller on and connects the paired, trusted input devices that are not connected, one at a
+// time, at most kMaxReconnect, each bounded by kConnectTimeoutMs and all by kResumeMaxMs.
+#pragma once
+
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
+
+namespace thimsy {
+namespace btagent {
+
+using Ms = int64_t;
+
+// What the agent knows of a device (org.bluez.Device1's properties).
+struct DeviceInfo {
+    bool known = false;   // BlueZ has the object
+    std::string mac;
+    std::string name;     // Alias (BlueZ's Name, else the address with dashes)
+    bool paired = false;
+    bool trusted = false;
+    bool connected = false;
+    bool input = false;   // a HID device: Class's major class 0x05, or an Icon of "input-*"
+};
+
+// BlueZ, as the agent uses it. Calls that BlueZ answers later report back through the Agent's
+// pairDone, poweredDone and connectDone; the others are short (D-Bus calls of under a second).
+class Bus {
+ public:
+    virtual ~Bus() = default;
+
+    // The pending agent request `call` (a token the glue gave) is answered.
+    virtual void replyPin(uint64_t call, const std::string& pin) = 0;
+    virtual void replyPasskey(uint64_t call, uint32_t passkey) = 0;
+    virtual void replyOk(uint64_t call) = 0;
+    // org.bluez.Error.Rejected (why is for the log), or org.bluez.Error.Canceled when canceled.
+    virtual void reject(uint64_t call, const std::string& why, bool canceled = false) = 0;
+
+    virtual DeviceInfo device(const std::string& path) = 0;
+    // The object path of `mac` under the controller, "" when BlueZ does not know the device.
+    virtual std::string devicePath(const std::string& mac) = 0;
+    // The paired devices (paths), for a reconnect.
+    virtual std::vector<std::string> pairedDevices() = 0;
+
+    // Device1.Pair (answer: Agent::pairDone), Device1.CancelPairing, Trusted=true, Device1.Connect
+    // (answer: Agent::connectDone), Adapter1.Powered=true (answer: Agent::poweredDone).
+    virtual void pair(const std::string& path, int timeoutMs) = 0;
+    virtual void cancelPairing(const std::string& path) = 0;
+    virtual void setTrusted(const std::string& path) = 0;
+    virtual void connect(const std::string& path, int timeoutMs) = 0;
+    virtual void powerOn(int timeoutMs) = 0;
+};
+
+// The store (thimsy::ConfigStore on the device).
+class Keys {
+ public:
+    virtual ~Keys() = default;
+    virtual std::string get(const std::string& key) = 0;
+    virtual void set(const std::string& key, const std::string& value) = 0;
+};
+
+class Agent {
+ public:
+    static constexpr Ms kAskTimeoutMs = 60000;         // a question waits this long for its answer
+    static constexpr Ms kLeaveGraceMs = 3000;          // an answer after the wizard left Receive
+    static constexpr int kPairAskTimeoutMs = 310000;   // Device1.Pair in mode ask (Nano waits 320 s)
+    static constexpr int kPairTimeoutMs = 55000;       // Device1.Pair otherwise (Nano waits 60 s)
+    static constexpr int kMaxReconnect = 4;            // input devices connected after a wake
+    static constexpr int kConnectTimeoutMs = 8000;     // each
+    static constexpr int kPowerTimeoutMs = 5000;
+    static constexpr Ms kResumeMaxMs = 40000;          // the whole reconnect
+    static constexpr const char* kAutoPin = "0000";    // gammaos-net's and Android's default PIN
+
+    Agent(Bus& bus, Keys& keys, std::function<Ms()> now, std::function<void(const std::string&)> log = nullptr);
+
+    // Reads the keys as they are now without acting on them (a pair_cmd left from before the agent
+    // started is not a request), and clears a question a previous agent left on screen.
+    void start();
+    // BlueZ took (true) or dropped (false) this agent as its default: sys.thimsy.btagent.ready.
+    void setRegistered(bool registered);
+
+    // org.bluez.Agent1, for the device at `path`. `call` is the glue's token for the pending reply.
+    void requestPinCode(uint64_t call, const std::string& path);
+    void requestPasskey(uint64_t call, const std::string& path);
+    void requestConfirmation(uint64_t call, const std::string& path, uint32_t passkey);
+    void requestAuthorization(uint64_t call, const std::string& path);
+    void authorizeService(uint64_t call, const std::string& path, const std::string& uuid);
+    // No reply to give (the glue answers at once); DisplayPinCode's false: refuse the pairing.
+    void displayPasskey(const std::string& path, uint32_t passkey);
+    bool displayPinCode(const std::string& path, const std::string& pin);
+    // BlueZ withdrew its request (the device gave up, or BlueZ's own timeout): no reply is due.
+    void cancel();
+    // BlueZ unregistered the agent (Agent1.Release, or bluetoothd went away).
+    void released();
+
+    // A watched key changed (any of them: the agent compares each with what it last saw).
+    void keysChanged();
+    // The answers to the Bus's calls.
+    void pairDone(const std::string& path, bool ok, const std::string& error);
+    void poweredDone(bool ok);
+    void connectDone(const std::string& path, bool ok);
+
+    // Gives up on questions past their time.
+    void tick();
+    // The next tick() that matters, or -1 for none.
+    Ms nextDeadline() const;
+
+    // For tests and the log.
+    bool pairing() const { return pairing_.active; }
+    bool asking() const { return pending_.active; }
+
+ private:
+    enum class Kind { PinCode, Passkey, Confirm, Consent, Display };
+
+    struct Pending {
+        bool active = false;
+        uint64_t call = 0;          // 0: nothing to answer (a display)
+        Kind kind = Kind::Consent;
+        std::string path, mac;
+        bool inbound = false;
+        int variant = 0;
+        std::string key;
+        uint64_t askSeq = 0;        // outbound: the pair_request number
+        std::string published;      // inbound: the value written to sys.gammaos.bt.inbound
+        Ms deadline = 0;
+    };
+
+    struct Pairing {
+        bool active = false;
+        uint64_t seq = 0;
+        std::string mac, path, mode, pin;
+        bool declined = false;
+    };
+
+    void log(const std::string& msg);
+    void setKey(const char* key, const std::string& value);
+    bool ours(const std::string& path) const;
+    void ask(uint64_t call, const std::string& path, Kind kind, int variant, const std::string& key);
+    void inbound(uint64_t call, const std::string& path, Kind kind, int variant, const std::string& key);
+    void publishPasskey(int variant, const std::string& key);
+    void clearPasskey();
+    void refusePending(const std::string& why, bool canceled);
+    void clearPending();
+
+    void onPairCmd(const std::string& value);
+    void onPairReply(const std::string& value);
+    void onInboundOpen(const std::string& value);
+    void onInboundReply(const std::string& value);
+    void onResume(const std::string& value);
+    void onPowerState(const std::string& value);
+    void nextConnect();
+    void endResume(const std::string& why);
+
+    Bus& bus_;
+    Keys& keys_;
+    std::function<Ms()> now_;
+    std::function<void(const std::string&)> log_;
+
+    std::map<std::string, std::string> seen_;   // the watched keys' values the agent last saw
+    Pending pending_;
+    Pairing pairing_;
+    uint64_t askSeq_ = 0;
+    std::set<std::string> accepted_;            // inbound devices the user accepted (paths)
+    bool registered_ = false;
+
+    bool resuming_ = false;
+    bool powering_ = false;
+    Ms resumeDeadline_ = 0;
+    std::deque<std::string> reconnect_;
+    std::string connecting_;
+};
+
+}  // namespace btagent
+}  // namespace thimsy

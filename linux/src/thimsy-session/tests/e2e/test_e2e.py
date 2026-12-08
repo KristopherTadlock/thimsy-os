@@ -1274,5 +1274,41 @@ class JackSense(SessionCase):
         self.assertIsNone(self.proc.poll())
 
 
+class BluetoothAcrossASleep(SessionCase):
+    """BtSleep (BT-AGENT): with Bluetooth on, the controller is powered off before the suspend and
+    on after the wake; with the pairing agent running, the agent is asked instead
+    (sys.thimsy.bt.resume)."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.write("/run/thimsy/props/ro/ro.thimsy.device.bluetooth", "true")
+        r.write("/storage/.config/thimsy/persist.props", "persist.thimsy.bluetooth.enabled=1\n")
+        r.write("/run/bluetoothd.pid", "4242\n")
+        r.write("/proc/4242/comm", "bluetoothd\n")
+        r.tool("bluetoothctl")
+
+    def sleep_once(self, n: int) -> None:
+        self.keys("event0", "KEY_POWER 1 0\nKEY_POWER 0 200\n")
+        wait_for(lambda: self.log().count("sleep: suspend") >= n, what="sleep %d" % n)
+        wait_for(lambda: self.prop("sys.thimsy.power.state") == "awake", what="awake %d" % n)
+
+    def test_1_without_the_agent(self):
+        self.sleep_once(1)
+        self.assertEqual(self.ran("bluetoothctl power off"), ["bluetoothctl power off"])
+        wait_for(lambda: self.ran("bluetoothctl power on"), what="power on")
+        log = self.log()
+        self.assertLess(log.index("module BtSleep bt-off"), log.index("sleep: suspend"))
+
+    def test_2_with_the_agent(self):
+        self.set_prop("sys.thimsy.btagent.ready", "1")
+        self.r.write("/run/thimsy-btagent.pid", "4343\n")
+        self.r.write("/proc/4343/comm", "thimsy-btagent\n")
+        before = len(self.ran("bluetoothctl power on"))
+        self.sleep_once(2)
+        self.assertEqual(len(self.ran("bluetoothctl power off")), 2)
+        wait_for(lambda: self.prop("sys.thimsy.bt.resume") != "", what="the agent asked")
+        self.assertEqual(len(self.ran("bluetoothctl power on")), before)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
