@@ -23,12 +23,18 @@ namespace {
 constexpr int kPad = Chords::kBuiltIn;
 constexpr int64_t kMs = Chords::kMs;
 
+// The function button's state (a Function action) comes with every press of it: "" here, which the
+// fixture leaves out of actions; its tests read fnStates.
 std::string fmt(const ChordAction& a) {
     switch (a.kind) {
         case ChordAction::Kind::Summon: return "summon " + std::to_string(a.summon) + " " + std::to_string(a.controller);
         case ChordAction::Kind::Hotkey: return "hotkey " + a.hotkey + " " + std::to_string(a.controller);
         case ChordAction::Kind::Quit: return "quit " + std::to_string(a.controller);
         case ChordAction::Kind::Emergency: return "emergency " + std::to_string(a.controller);
+        case ChordAction::Kind::Shader: return "shader " + std::to_string(a.controller);
+        case ChordAction::Kind::Back: return "back " + std::to_string(a.key);
+        case ChordAction::Kind::Function: return "";
+        case ChordAction::Kind::Menu: return "menu " + std::to_string(a.controller);
     }
     return "?";
 }
@@ -46,16 +52,23 @@ class ChordsTest : public ::testing::Test {
     bool key(int controller, uint16_t code, bool down, int64_t ms) {
         std::vector<ChordAction> out;
         std::set<uint16_t> keep = chords.keys(controller, {{code, down}}, ms * kMs, &out);
-        for (const ChordAction& a : out) actions.push_back(fmt(a));
+        take(out);
         return keep.count(code) > 0;
     }
     void tick(int64_t ms) {
         std::vector<ChordAction> out;
         chords.tick(ms * kMs, &out);
-        for (const ChordAction& a : out) actions.push_back(fmt(a));
+        take(out);
+    }
+    void take(const std::vector<ChordAction>& out) {
+        for (const ChordAction& a : out) {
+            if (a.kind == ChordAction::Kind::Function) fnStates.push_back(a.down ? "fn 1" : "fn 0");
+            else actions.push_back(fmt(a));
+        }
     }
     Chords chords;
     std::vector<std::string> actions;
+    std::vector<std::string> fnStates;  // the function button's state as it went out
 };
 
 using padd_test::Strings;
@@ -121,12 +134,12 @@ TEST_F(ChordsTest, StartSelectAndTheButtonMap) {
     key(kPad, BTN_MODE, true, 0);
     EXPECT_TRUE(key(kPad, BTN_START, true, 100));
     key(kPad, BTN_START, false, 150);
-    EXPECT_TRUE(key(kPad, BTN_SELECT, true, 200));  // the shader toggle: not on Linux, withheld
+    EXPECT_TRUE(key(kPad, BTN_SELECT, true, 200));  // the global shader (C-9a), Select withheld
     key(kPad, BTN_SELECT, false, 250);
     EXPECT_TRUE(key(2, BTN_SOUTH, true, 300));
     key(2, BTN_SOUTH, false, 350);
     key(kPad, BTN_MODE, false, 400);
-    EXPECT_EQ(actions, (Strings{"summon 2 -1", "summon 3 2"}));
+    EXPECT_EQ(actions, (Strings{"summon 2 -1", "shader -1", "summon 3 2"}));
 }
 
 TEST_F(ChordsTest, TheButtonMapIsByPositionAndHotkeysAsGamesSeeThem) {
@@ -487,4 +500,398 @@ TEST_F(ChordsTest, TheLegacyXboxBluetoothPad) {
     key(4, 308, false, 650);
     key(kPad, BTN_MODE, false, 700);
     EXPECT_EQ(actions, (Strings{"hotkey load_state 4", "summon 1 4", "summon 3 4"}));
+}
+
+// ---- PADD-CHORDS: the shader chord, the Toolbox switch, the function button's state, Back, and a
+// game with no stage or no Nano menu (docs/linux/DECISIONS.md CU-PADD-CHORDS) ----
+
+// C-9a: function + Select flips the global shader on Select's press, Select withheld; the release
+// opens nothing. With the menu shown too, where every other key goes to the menu.
+TEST_F(ChordsTest, FunctionPlusSelectIsTheShaderHiddenOrShown) {
+    key(kPad, BTN_MODE, true, 0);
+    EXPECT_TRUE(key(kPad, BTN_SELECT, true, 100));
+    key(kPad, BTN_SELECT, false, 150);
+    tick(5000);  // the chord ended the hold to quit
+    key(kPad, BTN_MODE, false, 5100);
+    chords.setMenuShown(true);
+    key(kPad, BTN_MODE, true, 6000);
+    EXPECT_FALSE(key(kPad, BTN_TR, true, 6100));   // the menu's
+    key(kPad, BTN_TR, false, 6150);
+    EXPECT_TRUE(key(kPad, BTN_SELECT, true, 6200));  // not the menu's: the shader
+    key(kPad, BTN_SELECT, false, 6250);
+    key(kPad, BTN_MODE, false, 6300);
+    // From another pad's Select, and with Universal Hotkeys off.
+    chords.setMenuShown(false);
+    ChordConfig c = chords.config();
+    c.hotkeysEnabled = false;
+    chords.setConfig(c);
+    key(kPad, BTN_MODE, true, 7000);
+    EXPECT_TRUE(key(2, BTN_SELECT, true, 7100));
+    key(2, BTN_SELECT, false, 7150);
+    key(kPad, BTN_MODE, false, 7200);
+    EXPECT_EQ(actions, (Strings{"shader -1", "shader -1", "shader 2"}));
+}
+
+TEST_F(ChordsTest, SelectAloneAndOnTheHomeIsNoShader) {
+    EXPECT_FALSE(key(kPad, BTN_SELECT, true, 0));
+    key(kPad, BTN_SELECT, false, 100);
+    chords.setGameRunning(false);  // the home: Nano's own chord
+    EXPECT_FALSE(key(kPad, BTN_MODE, true, 200));
+    EXPECT_FALSE(key(kPad, BTN_SELECT, true, 300));
+    EXPECT_TRUE(actions.empty());
+}
+
+TEST(ChordRules, TheShaderSwitchFlipsAsAndroidReadsIt) {
+    EXPECT_EQ(shaderToggled(""), "1");  // unset is off (GetBoolProperty's default false)
+    EXPECT_EQ(shaderToggled("0"), "1");
+    EXPECT_EQ(shaderToggled("1"), "0");
+    EXPECT_EQ(shaderToggled("true"), "0");
+    EXPECT_EQ(shaderToggled("on"), "0");
+    EXPECT_EQ(shaderToggled("off"), "1");
+    EXPECT_EQ(shaderToggled("maybe"), "1");  // anything else: the default, off
+}
+
+TEST(ChordRules, WhereTheOverlayReaches) {
+    EXPECT_FALSE(overlayReaches(""));
+    EXPECT_FALSE(overlayReaches("none"));
+    EXPECT_FALSE(overlayReaches("none static binary"));
+    EXPECT_FALSE(overlayReaches("none:fbdev"));
+    EXPECT_TRUE(overlayReaches("a"));
+    EXPECT_TRUE(overlayReaches("c demoted: plane refused"));
+    EXPECT_TRUE(overlayReaches("d,frozen"));
+}
+
+// S-9: Toolbox's switch off gives the function button to the game over a game. It arms nothing;
+// function + Select still turns the shader; the hotkey combo still works.
+TEST_F(ChordsTest, TheToolboxSwitchOffGivesTheButtonToTheGame) {
+    ChordConfig c = chords.config();
+    c.fnToSystem = false;
+    chords.setConfig(c);
+    EXPECT_FALSE(key(kPad, BTN_MODE, true, 0));     // the game's
+    EXPECT_FALSE(key(kPad, BTN_MODE, false, 100));  // no tap
+    key(kPad, BTN_MODE, true, 200);
+    EXPECT_EQ(chords.nextDeadlineNs(), -1);  // no hold to quit, no emergency over a game
+    EXPECT_FALSE(key(kPad, BTN_TR, true, 300));     // no hotkey: R1 is the game's
+    key(kPad, BTN_TR, false, 350);
+    EXPECT_FALSE(key(kPad, BTN_START, true, 400));  // no Applications
+    key(kPad, BTN_START, false, 450);
+    EXPECT_FALSE(key(kPad, BTN_SOUTH, true, 500));  // no button map
+    key(kPad, BTN_SOUTH, false, 550);
+    EXPECT_TRUE(key(kPad, BTN_SELECT, true, 600));  // the shader still
+    key(kPad, BTN_SELECT, false, 650);
+    tick(5000);
+    key(kPad, BTN_MODE, false, 5000);
+    key(kPad, BTN_START, true, 6000);  // the combo still
+    key(kPad, BTN_SELECT, true, 6010);
+    EXPECT_TRUE(key(kPad, BTN_TR, true, 6100));
+    key(kPad, BTN_TR, false, 6150);
+    key(kPad, BTN_SELECT, false, 6200);
+    key(kPad, BTN_START, false, 6200);
+    EXPECT_EQ(actions, (Strings{"shader -1", "hotkey save_state -1"}));
+}
+
+TEST_F(ChordsTest, TheToolboxSwitchOffWithTheMenuShown) {
+    ChordConfig c = chords.config();
+    c.fnToSystem = false;
+    chords.setConfig(c);
+    chords.setMenuShown(true);
+    EXPECT_TRUE(key(kPad, BTN_MODE, true, 0));  // never the menu's
+    key(kPad, BTN_MODE, false, 200);            // a tap closes nothing, as Nano's own menu
+    key(kPad, BTN_MODE, true, 1000);
+    tick(11000);                                // the 10 s hold still gives the pad back
+    key(kPad, BTN_MODE, false, 11100);
+    EXPECT_EQ(actions, Strings{"emergency -1"});
+}
+
+// C-7a: no Nano menu over the game (sys.thimsy.overlay.path unset or none): the tap asks for the
+// game's own menu, and Applications and the button map have nothing to open. Shown, the menu is there.
+TEST_F(ChordsTest, NoNanoMenuOverTheGame) {
+    ChordConfig c = chords.config();
+    c.overlay = false;
+    chords.setConfig(c);
+    key(kPad, BTN_MODE, true, 0);
+    key(kPad, BTN_MODE, false, 100);
+    key(kPad, BTN_MODE, true, 200);
+    EXPECT_TRUE(key(kPad, BTN_START, true, 300));  // still withheld: no half chord
+    key(kPad, BTN_START, false, 350);
+    EXPECT_TRUE(key(kPad, BTN_SOUTH, true, 400));
+    key(kPad, BTN_SOUTH, false, 450);
+    EXPECT_TRUE(key(kPad, BTN_TR, true, 500));     // the hotkeys as ever
+    key(kPad, BTN_TR, false, 550);
+    key(kPad, BTN_MODE, false, 600);
+    key(kPad, BTN_MODE, true, 700);
+    tick(3700);                                    // and the hold to quit
+    key(kPad, BTN_MODE, false, 3800);
+    chords.setMenuShown(true);
+    key(kPad, BTN_MODE, true, 4000);
+    key(kPad, BTN_MODE, false, 4100);
+    EXPECT_EQ(actions, (Strings{"menu -1", "hotkey save_state -1", "quit -1", "summon 1 -1"}));
+}
+
+// C-7a: a game the session started with no stage (sys.thimsy.game.pid) is a game to the layer.
+TEST_F(ChordsTest, AGameWithoutAStage) {
+    chords.setGameRunning(false);
+    EXPECT_FALSE(chords.gameRunning());
+    ChordConfig c = chords.config();
+    c.gameWithoutStage = true;
+    chords.setConfig(c);
+    EXPECT_TRUE(chords.gameRunning());
+    EXPECT_TRUE(key(kPad, BTN_MODE, true, 0));
+    key(kPad, BTN_MODE, false, 100);
+    // The stage coming changes nothing (still a game); the game pid going with no stage ends it.
+    chords.setGameRunning(true);
+    key(kPad, BTN_MODE, true, 200);
+    chords.setGameRunning(false);  // the chord stays: a game still runs
+    key(kPad, BTN_MODE, false, 300);
+    c.gameWithoutStage = false;
+    chords.setConfig(c);
+    EXPECT_FALSE(chords.gameRunning());
+    EXPECT_FALSE(key(kPad, BTN_MODE, true, 400));
+    EXPECT_EQ(actions, (Strings{"summon 1 -1", "summon 1 -1"}));
+}
+
+// C-9b: the function button's state, down while it is held and padd acts, sent on each change.
+TEST_F(ChordsTest, TheFunctionButtonsStateGoesOut) {
+    key(kPad, BTN_MODE, true, 0);
+    key(kPad, BTN_TR, true, 100);
+    key(kPad, BTN_TR, false, 150);
+    key(2, BTN_MODE, true, 200);  // a second function button: still down
+    key(kPad, BTN_MODE, false, 300);
+    EXPECT_TRUE(chords.functionShown());
+    key(2, BTN_MODE, false, 400);
+    EXPECT_FALSE(chords.functionShown());
+    EXPECT_EQ(fnStates, (Strings{"fn 1", "fn 0"}));
+    // On the home nothing goes out (Nano's own chord); the game starting with the button held does,
+    // at the next tick (the router's runActions).
+    fnStates.clear();
+    chords.setGameRunning(false);
+    key(kPad, BTN_MODE, true, 1000);
+    EXPECT_TRUE(fnStates.empty());
+    chords.setGameRunning(true);
+    tick(1100);
+    EXPECT_EQ(fnStates, Strings{"fn 1"});
+    // A pad going with it held: up.
+    key(kPad, BTN_MODE, false, 1200);
+    key(3, BTN_MODE, true, 1300);
+    chords.controllerGone(3);
+    tick(1400);
+    EXPECT_EQ(fnStates, (Strings{"fn 1", "fn 0", "fn 1", "fn 0"}));
+    // With the Toolbox switch off the button is the game's, and still held for brightness.
+    fnStates.clear();
+    ChordConfig c = chords.config();
+    c.fnToSystem = false;
+    chords.setConfig(c);
+    EXPECT_FALSE(key(kPad, BTN_MODE, true, 2000));
+    key(kPad, BTN_MODE, false, 2100);
+    EXPECT_EQ(fnStates, (Strings{"fn 1", "fn 0"}));
+}
+
+// C-9b: the session used Volume as brightness (sys.thimsy.padd.fn_used changed): a chord, so the
+// release opens nothing and the hold to quit ends.
+TEST_F(ChordsTest, VolumeAsBrightnessIsAChord) {
+    key(kPad, BTN_MODE, true, 0);
+    ChordConfig c = chords.config();
+    c.fnUsed = "1";
+    chords.setConfig(c);
+    EXPECT_EQ(chords.nextDeadlineNs(), -1);
+    tick(5000);
+    key(kPad, BTN_MODE, false, 5100);
+    // The same value again is no new use: the next tap opens the Quick Menu.
+    key(kPad, BTN_MODE, true, 6000);
+    chords.setConfig(c);
+    key(kPad, BTN_MODE, false, 6100);
+    EXPECT_EQ(actions, Strings{"summon 1 -1"});
+}
+
+// Back (P-31, HOTKEYS.md "Back acts when it is let go") on a device that declares it: KEY_BACK on
+// the built-in pad, next to its function button.
+class BackTest : public ChordsTest {
+ protected:
+    void SetUp() override {
+        ChordsTest::SetUp();
+        ChordConfig c = chords.config();
+        c.back = KEY_BACK;
+        chords.setConfig(c);
+    }
+};
+
+TEST_F(BackTest, ATapIsSentOnRelease) {
+    EXPECT_TRUE(key(kPad, KEY_BACK, true, 0));  // kept until it is let go
+    EXPECT_TRUE(actions.empty());
+    key(kPad, KEY_BACK, false, 300);
+    EXPECT_EQ(actions, Strings{"back " + std::to_string(KEY_BACK)});
+    EXPECT_TRUE(fnStates.empty());  // Back is no function button here
+}
+
+TEST_F(BackTest, TheLongPressExitsAndItsReleaseSendsNothing) {
+    key(kPad, KEY_BACK, true, 1000);
+    EXPECT_EQ(chords.nextDeadlineNs(), (1000 + kLongBackMs) * kMs);
+    tick(1000 + kLongBackMs - 1);
+    EXPECT_TRUE(actions.empty());
+    tick(1000 + kLongBackMs);
+    key(kPad, KEY_BACK, false, 2000);
+    EXPECT_EQ(actions, Strings{"quit -1"});
+}
+
+TEST_F(BackTest, AnotherKeyWhileHeldSendsNothing) {
+    key(kPad, KEY_BACK, true, 0);
+    EXPECT_FALSE(key(kPad, BTN_SOUTH, true, 100));  // the game's
+    key(kPad, BTN_SOUTH, false, 150);
+    EXPECT_EQ(chords.nextDeadlineNs(), -1);  // no long press either
+    key(kPad, KEY_BACK, false, 200);
+    EXPECT_TRUE(actions.empty());
+}
+
+TEST_F(BackTest, WithTheFunctionButtonItIsAChord) {
+    key(kPad, BTN_MODE, true, 0);
+    EXPECT_TRUE(key(kPad, KEY_BACK, true, 100));
+    key(kPad, KEY_BACK, false, 200);  // hotkeys on: nothing
+    key(kPad, BTN_MODE, false, 300);  // a chord: no Quick Menu
+    EXPECT_TRUE(actions.empty());
+    ChordConfig c = chords.config();
+    c.hotkeysEnabled = false;
+    chords.setConfig(c);
+    key(kPad, BTN_MODE, true, 1000);
+    key(kPad, KEY_BACK, true, 1100);
+    key(kPad, KEY_BACK, false, 1200);  // hotkeys off: the game gets Back
+    key(kPad, BTN_MODE, false, 1300);  // and the button opens nothing
+    EXPECT_EQ(actions, Strings{"back " + std::to_string(KEY_BACK)});
+}
+
+TEST_F(BackTest, BackEndsTheCombosHoldToQuit) {
+    key(kPad, BTN_START, true, 0);
+    key(kPad, BTN_SELECT, true, 10);  // the combo armed: its hold to quit runs
+    EXPECT_EQ(chords.nextDeadlineNs(), 3010 * kMs);
+    key(kPad, KEY_BACK, true, 100);   // ends it, as any key does
+    EXPECT_EQ(chords.nextDeadlineNs(), (100 + kLongBackMs) * kMs);  // Back's own long press only
+    tick(4000);
+    EXPECT_EQ(actions, Strings{"quit -1"});  // the long Back's exit, once
+}
+
+TEST_F(BackTest, WithTheMenuShownItIsTheMenusAndTheRecoveryKey) {
+    chords.setMenuShown(true);
+    EXPECT_FALSE(key(kPad, KEY_BACK, true, 0));  // Nano acts on its release
+    key(kPad, KEY_BACK, false, 300);
+    EXPECT_FALSE(key(kPad, KEY_BACK, true, 1000));
+    tick(10999);
+    EXPECT_TRUE(actions.empty());
+    tick(11000);
+    key(kPad, KEY_BACK, false, 11500);
+    EXPECT_EQ(actions, Strings{"emergency -1"});
+}
+
+TEST_F(BackTest, OnTheHomeAndAcrossAGameEndingItIsNano) {
+    chords.setGameRunning(false);
+    EXPECT_FALSE(key(kPad, KEY_BACK, true, 0));
+    key(kPad, KEY_BACK, false, 100);
+    chords.setGameRunning(true);
+    key(kPad, KEY_BACK, true, 200);
+    chords.setGameRunning(false);  // the game ended with Back held: its release sends nothing
+    key(kPad, KEY_BACK, false, 300);
+    tick(2000);
+    EXPECT_TRUE(actions.empty());
+}
+
+TEST_F(BackTest, AMenuOpeningWhileHeldSendsNothing) {
+    key(kPad, KEY_BACK, true, 0);
+    chords.setMenuShown(true);
+    tick(1000);
+    key(kPad, KEY_BACK, false, 1100);
+    EXPECT_TRUE(actions.empty());
+}
+
+// HOTKEYS.md "Devices without a function or Back button": Back doubles as the function button.
+class SharedBackTest : public ChordsTest {
+ protected:
+    void SetUp() override {
+        ChordsTest::SetUp();
+        ChordConfig c = chords.config();
+        c.hotkey = -1;
+        c.back = KEY_BACK;
+        c.backFallback = true;
+        chords.setConfig(c);
+    }
+};
+
+TEST_F(SharedBackTest, ATapIsBackAHoldTheQuickMenuALongerHoldQuits) {
+    EXPECT_TRUE(key(kPad, KEY_BACK, true, 0));
+    key(kPad, KEY_BACK, false, 999);   // under 1 s: Back
+    key(kPad, KEY_BACK, true, 2000);
+    key(kPad, KEY_BACK, false, 3000);  // 1 to 3 s: the Quick Menu
+    key(kPad, KEY_BACK, true, 4000);
+    tick(7000);                        // 3 s on its own: the hold to quit
+    key(kPad, KEY_BACK, false, 7100);
+    EXPECT_EQ(actions, (Strings{"back " + std::to_string(KEY_BACK), "summon 1 -1", "quit -1"}));
+    EXPECT_EQ(fnStates, (Strings{"fn 1", "fn 0", "fn 1", "fn 0", "fn 1", "fn 0"}));
+}
+
+TEST_F(SharedBackTest, ItsChordsAreTheFunctionButtons) {
+    key(kPad, KEY_BACK, true, 0);
+    EXPECT_TRUE(key(kPad, BTN_TR, true, 100));
+    key(kPad, BTN_TR, false, 150);
+    EXPECT_TRUE(key(kPad, BTN_SELECT, true, 200));
+    key(kPad, BTN_SELECT, false, 250);
+    EXPECT_TRUE(key(kPad, BTN_START, true, 300));
+    key(kPad, BTN_START, false, 350);
+    key(kPad, KEY_BACK, false, 400);  // a chord: no Back, no Quick Menu
+    EXPECT_EQ(actions, (Strings{"hotkey save_state -1", "shader -1", "summon 2 -1"}));
+}
+
+TEST_F(SharedBackTest, TheToolboxSwitchOffMakesItPlainBack) {
+    ChordConfig c = chords.config();
+    c.fnToSystem = false;
+    chords.setConfig(c);
+    EXPECT_TRUE(key(kPad, KEY_BACK, true, 0));  // kept until let go, as any Back
+    key(kPad, KEY_BACK, false, 2000);  // past the long press: the exit already ran
+    key(kPad, KEY_BACK, true, 3000);
+    EXPECT_TRUE(key(kPad, BTN_SELECT, true, 3100));  // still the shader's
+    key(kPad, BTN_SELECT, false, 3150);
+    key(kPad, KEY_BACK, false, 3200);  // another key came: nothing
+    key(kPad, KEY_BACK, true, 4000);
+    key(kPad, KEY_BACK, false, 4100);
+    EXPECT_EQ(actions, (Strings{"quit -1", "shader -1", "back " + std::to_string(KEY_BACK)}));
+}
+
+TEST_F(SharedBackTest, WithTheMenuShownItIsTheMenusBack) {
+    chords.setMenuShown(true);
+    EXPECT_FALSE(key(kPad, KEY_BACK, true, 0));
+    key(kPad, KEY_BACK, false, 1500);  // Nano's: its 1 to 3 s hold is its own Quick Menu
+    EXPECT_TRUE(actions.empty());
+}
+
+TEST(ChordConfig, ThePackagesKeys) {
+    std::map<std::string, std::string> p;
+    auto prop = [&](const std::string& k) {
+        auto it = p.find(k);
+        return it == p.end() ? std::string() : it->second;
+    };
+    ChordConfig c = chordConfigFrom(prop, BTN_MODE, true);
+    EXPECT_TRUE(c.fnToSystem);        // the switch's default is on
+    EXPECT_FALSE(c.gameWithoutStage);
+    EXPECT_FALSE(c.overlay);          // unset: no Nano menu over a game
+    EXPECT_EQ(c.back, -1);
+    EXPECT_FALSE(c.backFallback);
+    p[thimsy::padd::kFunctionToSystemKey] = "0";
+    p[thimsy::padd::kGamePidKey] = "1234";
+    p[thimsy::padd::kOverlayPathKey] = "b";
+    p[thimsy::padd::kFnUsedKey] = "7";
+    c = chordConfigFrom(prop, -1, true, KEY_BACK, true);
+    EXPECT_FALSE(c.fnToSystem);
+    EXPECT_TRUE(c.gameWithoutStage);
+    EXPECT_TRUE(c.overlay);
+    EXPECT_EQ(c.fnUsed, "7");
+    EXPECT_EQ(c.back, KEY_BACK);
+    EXPECT_TRUE(c.backFallback);
+    // A fallback with no Back is none.
+    EXPECT_FALSE(chordConfigFrom(prop, BTN_MODE, true, -1, true).backFallback);
+    // The keys are the ones Android's rows and the session use.
+    EXPECT_STREQ(thimsy::padd::kFunctionToSystemKey, "persist.gammaos.nano.mode_quick_settings");
+    EXPECT_STREQ(thimsy::padd::kShaderEnableKey, "persist.gammaos.shader.enable");
+    EXPECT_TRUE(thimsy::padd::isPaddSetting(thimsy::padd::kFunctionToSystemKey));
+    EXPECT_FALSE(thimsy::padd::isPaddSetting(thimsy::padd::kShaderEnableKey));
+    EXPECT_TRUE(thimsy::padd::isWatched(thimsy::padd::kFnUsedKey));
+    EXPECT_TRUE(thimsy::padd::isWatched(thimsy::padd::kGamePidKey));
+    EXPECT_TRUE(thimsy::padd::isWatched(thimsy::padd::kOverlayPathKey));
+    EXPECT_FALSE(thimsy::padd::isWatched(thimsy::padd::kFnKey));      // padd writes it
+    EXPECT_FALSE(thimsy::padd::isWatched(thimsy::padd::kActionKey));  // padd writes it
 }

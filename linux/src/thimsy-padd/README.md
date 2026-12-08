@@ -19,11 +19,18 @@ What it does for every pad, the built-in one and each mirror alike:
   the tap's pad record its number, so Nano reads it the same way.
 - **The face-button source tag**: `EV_MSC MSC_SERIAL` (1 Nintendo print, 2 Xbox) before every face
   button, and a phys starting `thimsy-padd/`, so Nano's `NanoAbxy` reads each pad by its print.
-- **The hotkey layer** while a game's stage runs (`sys.thimsy.stage.pid`): the function button
-  (`pad.hotkey.button`, or `BTN_MODE` on any pad), chords across pads, the hotkey combo, the 3 s
-  hold to quit (the session's `quit-game` until the stage's close exists) and the 10 s emergency.
-  Summons are written to Android's `sys.gammaos.nano.qs_summon`, `show_overlay` and `bmap_dev` and
-  sent on the tap. The router (`overlay.md` 5.2) is not built: hotkey actions are logged.
+- **The hotkey layer** while a game runs (the stage's `sys.thimsy.stage.pid`, or with no stage the
+  session's `sys.thimsy.game.pid`) or the menu is shown: the function button (`pad.hotkey.button`,
+  or `BTN_MODE` on any pad), chords across pads, the hotkey combo, the 3 s hold to quit (the
+  session's `quit-game` until the stage's close exists) and the 10 s emergency. Summons are written
+  to Android's `sys.gammaos.nano.qs_summon`, `show_overlay` and `bmap_dev` and sent on the tap; with
+  no Nano menu over the game (`sys.thimsy.overlay.path` unset or `none`) the tap writes a request for
+  the game's own menu (`sys.thimsy.padd.action`). Function + Select flips the global shader
+  (`persist.gammaos.shader.enable`, on a worker thread). The function button's state goes to
+  `sys.thimsy.padd.fn` for the session's function + Volume. Toolbox's "%s Button Opens Quick Menu"
+  off gives the button to games. Back (`pad.hotkey.back`) acts on release, and doubles as the
+  function button on devices with none (`pad.hotkey.fallback`). The router (`overlay.md` 5.2) is
+  not built: hotkey actions are logged. All of this is PADD-CHORDS (`docs/linux/DECISIONS.md`).
 - **Menu blocking** (`sys.thimsy.padd.intercept`): every device releases what it holds and centres
   its axes in one batch; the events go to the tap, each batch led by a pad record naming the player.
 - **Force feedback**: the built-in pad's goes to the vibrator node; a mirror's goes, whole, to its

@@ -17,6 +17,10 @@
 //     read as the gamepad.rst code of their position through its code family (setControllerCodes,
 //     OA-76 Q10): an xpad pad's left button (307) is BTN_WEST here, its top (308) BTN_NORTH, as
 //     Android's key layouts name them BUTTON_X and BUTTON_Y.
+// Two of Nano's rules live in nano/NanoDeviceKeys.h, whose header declares the device table's reader
+// (NanoDeviceKeys.cpp), which padd does not compile (I5): Back's release (devkeys::backRelease) and
+// whether the function button is the system's (devkeys::functionToSystem). padd writes them again
+// below from HOTKEYS.md, held to the same cases (cases.json's back_release, shared_cases_test).
 // What is Linux's alone stays here: which device a key came from (the controller), withholding
 // through the devices' KeyHook, the deadlines (the daemon's timer), and the rules Android keeps in
 // ThimsyHotkeyController (function + Start, the Button Map Button, the Quit Game Button's 1 s),
@@ -25,22 +29,30 @@
 // Its input is every padd device's key edges (Merger's and each Mirror's KeyHook), before ABXY Swap
 // and before withholding, each with its controller: kBuiltIn for Thimsy Gamepad (all built-in
 // source nodes count as one controller, as Android's nanoComboController does), the player number
-// for a mirror. It acts only while a game runs (sys.thimsy.stage.pid is set) or the menu is shown;
-// on the home nothing is withheld, so Nano's own chords work as today. The menu shown with no game
-// (intercept left on after the stage ended: an overlay crash) follows "Menu shown" below, so the
-// 10 s emergency hold can still turn intercept off (HOTKEYS.md step 4).
+// for a mirror. It acts only while a game runs or the menu is shown. A game runs while the stage's
+// pid is set (sys.thimsy.stage.pid, setGameRunning), or, with no stage, while the session's game pid
+// is (sys.thimsy.game.pid, ChordConfig::gameWithoutStage: C-7a). On the home nothing is withheld, so
+// Nano's own chords work as today. The menu shown with no game (intercept left on after the stage
+// ended: an overlay crash) follows "Menu shown" below, so the 10 s emergency hold can still turn
+// intercept off (HOTKEYS.md step 4).
 //
 // The function button is pad.hotkey.button on the built-in pad, or BTN_MODE on any padd device (an
 // external pad's guide button, as BUTTON_MODE from any gamepad is on Android). No function button
 // is Android's HOME key on Linux. "Held" is the union over every pad, so the function button on one
-// pad and R1 on another is a chord.
+// pad and R1 on another is a chord. On a device with no function button (device.json
+// pad.hotkey.fallback "back") the built-in pad's Back button (pad.hotkey.back) doubles as it.
 //
 // Menu hidden (a game in front):
 //   function tapped (devkeys::functionRelease: let go within 3 s, 10 s with Universal Hotkeys off,
-//     no key between): summon 1
-//   function + Start: summon 2 (Applications); function + Select: nothing (no global shader on
-//     Linux, FEATURE-GAPS Q-15); function + the Button Map Button (by position, before the swap):
-//     summon 3 with the controller. These three work with Universal Hotkeys off.
+//     no key between): summon 1. With no Nano menu over this game (sys.thimsy.overlay.path unset or
+//     "none", overlay.md 4.5) the tap asks for the game's own menu instead (a Menu action, which the
+//     daemon writes as a request), and function + Start and the button map open nothing.
+//   function + Start: summon 2 (Applications); function + the Button Map Button (by position, before
+//     the swap): summon 3 with the controller. These work with Universal Hotkeys off.
+//   function + Select: the global shader on or off (a Shader action; the daemon flips
+//     persist.gammaos.shader.enable off its input thread, keeping the type). It works with the menu
+//     shown too, and with the function button given to games, since Android reads the button's
+//     physical state for this one chord (global-shaders.md 8).
 //   function + a hotkey button (Universal Hotkeys on): its action (save_state, load_state,
 //     fast_forward, rewind), matched by the position games see (after ABXY Swap, as Android matches
 //     the keycode gammapad gives); the Quit Game Button held 1 s: quit.
@@ -53,12 +65,32 @@
 //   The hotkey combo (hkcombo::step): Start + Select by default, or L3 + R3; both still reach the
 //   game. The combo + a hotkey button runs that hotkey (the button is withheld); the combo held 3 s
 //   on its own quits (with Hold to Quit on). It never opens the Quick Menu over a game.
+// Toolbox's "%s Button Opens Quick Menu" off (persist.gammaos.nano.mode_quick_settings, S-9): over a
+//   game the function button is the game's. It reaches the game and arms nothing (no tap, no hold, no
+//   hotkeys, no summons); function + Select still turns the shader, and the hotkey combo still works.
+//   A Back that doubles as the function button is plain Back again.
+// Back (pad.hotkey.back on the built-in pad; HOTKEYS.md "Back acts when it is let go"), over a game:
+//   its press is kept from the game and it acts on release (backRelease): let go on its own short of
+//   the long press, the game gets a Back press and release then (a Back action). Held kLongBackMs
+//   it is the long-press exit (a Quit action), and the release sends nothing. Another key pressed
+//   while it is held, or the function button held when it went down with Universal Hotkeys on (a
+//   chord), sends nothing. Only a device that declares Back has this: games keep B and East.
+//   Where Back doubles as the function button (fallback "back"), it follows the function button's
+//   rules instead, except on its own: let go within 1 s it is Back, from 1 to 3 s the Quick Menu,
+//   held 3 s the hold to quit.
 // Menu shown (intercept on):
 //   function tapped: summon 1 (the overlay closes); held 10 s: the emergency; no hold to quit and
-//   no hotkeys: a key pressed with the function button goes to the menu as a normal press. The
-//   function button never reaches the menu itself.
+//   no hotkeys: a key pressed with the function button goes to the menu as a normal press, except
+//   Select (the shader). The function button never reaches the menu itself. With the Toolbox switch
+//   off the tap closes nothing, as Nano's own menu does not arm the button then.
+//   Back goes to the menu as a normal press (Nano acts on its release), and held 10 s it is the
+//   emergency, as the function button is.
 // A hold timer is cancelled whenever the menu opens or closes, and every chord is forgotten when a
 // game starts or ends.
+//
+// The function button's state goes out too (a Function action on each change, C-9b): down while a
+// function button is physically held and padd acts. The session reads it to turn Volume into
+// brightness, and tells padd when it did (ChordConfig::fnUsed), which counts as a chord.
 #pragma once
 
 #include <linux/input.h>
@@ -80,6 +112,37 @@ namespace padd {
 using thimsy::padd::kStagePidKey;
 using Phys = android::bmap::Phys;
 
+// ---- Nano's rules from nano/NanoDeviceKeys.h, written again (see above) ----
+
+// devkeys::functionToSystem: the function button is the system's rather than the app's when
+// Toolbox's switch is on or the key is Android's HOME (never on Linux: home is false here).
+inline bool functionToSystem(bool home, bool switchOn) { return home || switchOn; }
+
+// devkeys::backRelease: what a Back key does when let go after heldMs (used: another key went down
+// while it was held, or its long press ran). Where Back doubles as the function button a tap
+// (under kSharedBackTapMs) is Back, a hold to kSharedBackMenuMs the Quick Menu, and longer nothing
+// (that was the hold to quit); elsewhere anything short of the 10 s recovery hold is Back.
+enum class BackRelease { Nothing, Back, QuickMenu };
+constexpr long kSharedBackTapMs = 1000;
+constexpr long kSharedBackMenuMs = 3000;
+BackRelease backRelease(bool sharedBack, bool used, long heldMs);
+
+// How long Back is held for the long-press exit over a game: PhoneWindowManager posts its long press
+// after SingleKeyGestureDetector.sDefaultLongPressTimeout, AOSP's config_globalActionsKeyTimeout
+// (500 ms in AOSP 14's core resources). TODO(Phase 0, PADD-CHORDS): check on a Cube that GammaOS's
+// overlay leaves it at 500 (dumpsys window) before a device with Back ships.
+constexpr long kLongBackMs = 500;
+
+// The value function + Select writes to persist.gammaos.shader.enable: the other of what it holds,
+// read as Android's GetBoolProperty and the plane hook's gs_parse_bool read it (default off). The
+// type (persist.gammaos.shader.type) is never written: unset, the readers take CRT Simple
+// (nano/shade/GlobalShaderModel.h's gs_type_parse), so the first toggle shows that.
+std::string shaderToggled(const std::string& enable);
+
+// Whether sys.thimsy.overlay.path lets Nano's menu over the game: its first word ("a" to "d"; the
+// overlay may add a reason after a space, ':' or ',') is set and not "none".
+bool overlayReaches(const std::string& path);
+
 struct ChordConfig {
     int hotkey = -1;              // device.json pad.hotkey.button: the built-in pad's function button
     bool hotkeysEnabled = true;   // persist.gammaos.hotkeys.enable (Universal Hotkeys)
@@ -95,25 +158,49 @@ struct ChordConfig {
     android::hkcombo::Combo combo = android::hkcombo::startSelect();
     bool bindings = true;         // sys.gammaos.bindings.enabled (Controller Bindings)
     bool swap = false;            // persist.gammaos.gamepad.abxy_swap
+    // Toolbox's "%s Button Opens Quick Menu" (persist.gammaos.nano.mode_quick_settings) through
+    // functionToSystem: off, the function button is the game's over a game (S-9).
+    bool fnToSystem = true;
+    // device.json pad.hotkey.back: the built-in pad's Back button, by the code padd's pad sends for
+    // it (-1: none); pad.hotkey.fallback "back": it doubles as the function button.
+    int back = -1;
+    bool backFallback = false;
+    // A game runs with no stage: sys.thimsy.game.pid is set (C-7a). The stage's pid comes through
+    // Chords::setGameRunning; either one makes padd act.
+    bool gameWithoutStage = false;
+    // Nano's menu can be drawn over the game (overlayReaches). The default here is Android's world,
+    // where the menu always can; chordConfigFrom reads the store, where unset means it cannot.
+    bool overlay = true;
+    // sys.thimsy.padd.fn_used as last read: a change while the function button is held counts as a
+    // chord (the session used Volume as brightness, C-9b).
+    std::string fnUsed;
 };
 
 // The settings from the store: prop gives a key's value, "" when unset. hotkey: device.json's
 // pad.hotkey.button; stickClicks: the built-in pad has BTN_THUMBL and BTN_THUMBR (else an L3 + R3
-// combo falls back to Start + Select, as on Android). Booleans as hkcombo::boolValue reads them; a
-// hotkey or Button Map value as NanoPadStandard.h's standardSettingButton names it (unset: the
-// default; NONE, the d-pad or a name no button sends: none, as Nano's settingButton gives); the
-// combo as hkcombo::resolve gives it.
+// combo falls back to Start + Select, as on Android); back and backFallback: device.json's
+// pad.hotkey.back and its fallback "back". Booleans as hkcombo::boolValue reads them; a hotkey or
+// Button Map value as NanoPadStandard.h's standardSettingButton names it (unset: the default; NONE,
+// the d-pad or a name no button sends: none, as Nano's settingButton gives); the combo as
+// hkcombo::resolve gives it.
 ChordConfig chordConfigFrom(const std::function<std::string(const std::string&)>& prop, int hotkey,
-                            bool stickClicks);
+                            bool stickClicks, int back = -1, bool backFallback = false);
 
 struct ChordAction {
-    enum class Kind { Summon, Hotkey, Quit, Emergency };
+    // Summon: open a view (summon). Hotkey: a profile action (hotkey). Quit: close the game (the 3 s
+    // holds, the Quit Game Button, the long Back). Emergency: the 10 s hold. Shader: function +
+    // Select. Back: send the game a Back press and release (key). Function: the function button's
+    // state changed (down). Menu: ask for the game's own menu (no Nano menu over it).
+    enum class Kind { Summon, Hotkey, Quit, Emergency, Shader, Back, Function, Menu };
     Kind kind = Kind::Summon;
     int summon = 0;       // Summon: 1 Quick Menu, 2 Applications, 3 button map
     int controller = 0;   // the controller that made the chord (Chords::kBuiltIn or a player)
     std::string hotkey;   // Hotkey: save_state, load_state, fast_forward, rewind
+    int key = -1;         // Back: the code to send on the controller's pad
+    bool down = false;    // Function: held now
     bool operator==(const ChordAction& o) const {
-        return kind == o.kind && summon == o.summon && controller == o.controller && hotkey == o.hotkey;
+        return kind == o.kind && summon == o.summon && controller == o.controller && hotkey == o.hotkey &&
+               key == o.key && down == o.down;
     }
 };
 
@@ -124,17 +211,20 @@ class Chords {
     // The Quit Game Button held this long quits (ThimsyHotkeyController's rule; cases.json "chords").
     static constexpr int64_t kQuitButtonNs = 1000 * kMs;
 
-    explicit Chords(ChordConfig config = ChordConfig()) : cfg_(config) {}
+    explicit Chords(ChordConfig config = ChordConfig()) : cfg_(config), game_(config.gameWithoutStage) {}
 
-    // A combo change drops a chord made with the old one (hkcombo::step's rule, applied at once).
+    // A combo change drops a chord made with the old one (hkcombo::step's rule, applied at once). A
+    // change of fnUsed while the function button is held counts as a chord. A change of
+    // gameWithoutStage that changes whether a game runs forgets every chord and timer.
     void setConfig(const ChordConfig& config);
     // Which codes a controller's pad sends for its positions (core/PadClass.h's padCodesOf for a
     // mirror's pad). Unset, and kBuiltIn (Thimsy Gamepad, whose merged pad Merger already gives by
     // position): gamepad.rst's. Set it before the controller's first keys; controllerGone forgets it.
     void setControllerCodes(int controller, android::bmap::PadCodes codes);
     const ChordConfig& config() const { return cfg_; }
-    // A game runs (the stage's pid is set). A change forgets every chord and timer.
+    // The stage runs (its pid is set). A change of whether a game runs forgets every chord and timer.
     void setGameRunning(bool on);
+    // A game runs: the stage's, or one with no stage (ChordConfig::gameWithoutStage).
     bool gameRunning() const { return game_; }
     // The menu is shown (intercept on). A change cancels the hold timers.
     void setMenuShown(bool shown);
@@ -151,16 +241,30 @@ class Chords {
     // Forgets them as controllerGone forgets a whole controller: a function button among them is no
     // tap, and a hold it started ends.
     void keysGone(int controller, const std::set<uint16_t>& codes);
-    // Moves time on: a hold that reached its time acts.
+    // Moves time on: a hold that reached its time acts. Also sends the function button's state when
+    // it changed without a key (a game started or ended, the menu opened, a pad went).
     void tick(int64_t nowNs, std::vector<ChordAction>* out);
     // The next time tick() can act; -1 when nothing is pending.
     int64_t nextDeadlineNs() const;
     // The hotkey combo is armed (tests).
     bool comboArmed() const { return combo_.armed; }
+    // The function button's state last sent (a Function action), tests.
+    bool functionShown() const { return fnShown_; }
 
  private:
+    // A function button by its code: BTN_MODE on any pad, the built-in pad's hotkey button, and its
+    // Back where Back doubles as one. physFunction counts Back whatever path its press took (the
+    // shader chord and the state the session reads go by what is held); isFunction leaves out a Back
+    // whose press took Back's own path.
+    bool physFunction(int controller, uint16_t code) const;
     bool isFunction(int controller, uint16_t code) const;
+    bool isBack(int controller, uint16_t code) const;
+    // Back doubles as the function button now (fallback "back" with Toolbox's switch on).
+    bool sharedBack() const { return cfg_.backFallback && cfg_.fnToSystem; }
     bool functionHeld() const;
+    bool physFunctionHeld() const;
+    // padd acts: a game runs or the menu is shown.
+    bool acting() const { return game_ || shown_; }
     bool heldOn(int controller, int code) const;
     // Any key held on any pad, other than code on controller (a key pressed during the function
     // button's hold cancels it).
@@ -179,8 +283,16 @@ class Chords {
     void runHotkey(int controller, uint16_t code, int64_t now, std::vector<ChordAction>* out);
     // One key edge through hkcombo::step; returns whether to keep it from the game (a hotkey ran).
     bool comboKey(int controller, uint16_t code, bool down, int64_t now, std::vector<ChordAction>* out);
+    // A view to open; with the menu hidden and no Nano menu over the game, the tap's Menu instead.
     void summon(int which, int controller, std::vector<ChordAction>* out);
+    void action(ChordAction::Kind kind, int controller, std::vector<ChordAction>* out);
     void forget();
+    void updateGame();
+    // Back's press and release on its own path (it acts on release).
+    bool backPress(int64_t now);
+    void backReleased(uint16_t code, int64_t now, std::vector<ChordAction>* out);
+    // Sends the function button's state when it changed.
+    void publishFunction(std::vector<ChordAction>* out);
     bool press(int controller, uint16_t code, int64_t now, std::vector<ChordAction>* out);
     void release(int controller, uint16_t code, int64_t now, std::vector<ChordAction>* out);
 
@@ -190,12 +302,14 @@ class Chords {
 
     ChordConfig cfg_;
     std::map<int, android::bmap::PadCodes> codes_;  // controller -> its code family (Standard unset)
-    bool game_ = false;
+    bool stage_ = false;  // the stage's pid is set
+    bool game_ = false;   // a game runs (the stage's, or one without a stage)
     bool shown_ = false;
     std::map<int, std::set<uint16_t>> held_;  // controller -> keys physically held
 
     bool armed_ = false;      // the function button went down while a game ran or the menu was shown
     bool chordUsed_ = false;  // something happened while it was held: its release opens nothing
+    bool fnSystem_ = true;    // Toolbox's switch when it was armed: off, its tap opens nothing
     int64_t fnDownAt_ = 0;
     int fnController_ = 0;
     int64_t holdAt_ = -1;       // the 3 s hold to quit
@@ -206,6 +320,16 @@ class Chords {
 
     android::hkcombo::ChordState combo_;  // downDev: the controller each combo button came from
     int64_t comboHoldAt_ = -1;            // the combo's hold to quit
+
+    // Back on its own path (the built-in pad's).
+    bool backDown_ = false;   // held, and its press took Back's path
+    bool backTaken_ = false;  // kept from the game: its release decides (a game ran, the menu hidden)
+    bool backUsed_ = false;   // another key went down, its long press ran, or it made a chord
+    int64_t backDownAt_ = 0;
+    int64_t longBackAt_ = -1;       // the long-press exit
+    int64_t backEmergencyAt_ = -1;  // the 10 s recovery hold with the menu shown
+
+    bool fnShown_ = false;  // the function button's state last sent
 };
 
 }  // namespace padd

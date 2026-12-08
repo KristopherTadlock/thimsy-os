@@ -1,0 +1,23 @@
+{
+  "id": "test-back",
+  "comment": "A test device with a function button and a Back button (PADD-CHORDS, chords-back.trace). No Linux v1 device has Back (controls.md P-31): only the pad section is here.",
+  "pad": {
+    "producer": "padd",
+    "sources": [
+      {"id": "keys", "role": "buttons", "match": {"name": "gpio-keys"}},
+      {"id": "home", "role": "buttons", "match": {"name": "adc-keys-home"}}
+    ],
+    "buttons": [
+      {"source": "keys", "code": "BTN_SOUTH", "to": "BTN_SOUTH", "label": "A"},
+      {"source": "keys", "code": "BTN_EAST", "to": "BTN_EAST", "label": "B"},
+      {"source": "keys", "code": "BTN_TR", "to": "BTN_TR", "label": "R1"},
+      {"source": "keys", "code": "BTN_SELECT", "to": "BTN_SELECT", "label": "Select"},
+      {"source": "keys", "code": "BTN_START", "to": "BTN_START", "label": "Start"},
+      {"source": "keys", "code": "KEY_BACK", "to": "KEY_BACK", "label": "Back"},
+      {"source": "home", "code": "BTN_BACK", "to": "BTN_MODE", "label": "Home"}
+    ],
+    "face_buttons": 4,
+    "face_layout": "xbox",
+    "hotkey": {"button": "BTN_MODE", "back": "KEY_BACK"}
+  }
+}

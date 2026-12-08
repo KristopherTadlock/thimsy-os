@@ -51,10 +51,15 @@ ABXY_H = os.path.join(NANO, "NanoAbxy.h")
 # each with why. None today: every controls key padd reads is a setting Linux supports.
 DELIBERATELY_UNSUPPORTED: dict = {}
 CONTROLS_PREFIXES = ("persist.gammaos.hotkeys.", "persist.gammaos.gamepad.", "sys.gammaos.bindings.")
+# Settings padd reads outside those prefixes, each with why: Toolbox's "%s Button Opens Quick Menu"
+# gives the function button to games; PhoneWindowManager reads it on Android, padd's hotkey layer on
+# Linux (PADD-CHORDS, S-9, padd_settings.d/chords.inc).
+CONTROLS_KEYS = {"persist.gammaos.nano.mode_quick_settings": "the function button's Toolbox switch (S-9)"}
 # The keys padd writes for Nano's overlay and the session are Android's (and the session's) own names,
 # which Nano's control-key table (platform/linux/ControlKeys.cpp, from tools/nano-tree/control-keys.json)
 # lists as data: they are not copies of padd's contract.
-NANOS_OWN = {"kSummonKey", "kShowOverlayKey", "kButtonMapDeviceKey", "kSessionRequestKey"}
+# kGamePidKey (padd_settings.d/chords.inc) is the session's own key, which Nano's Launcher writes.
+NANOS_OWN = {"kSummonKey", "kShowOverlayKey", "kButtonMapDeviceKey", "kSessionRequestKey", "kGamePidKey"}
 
 
 def read(path):
@@ -182,7 +187,8 @@ class ControlsContract(unittest.TestCase):
         self.assertEqual(self.consts["kSdlMappingPath"],
                          self.consts["kInputDir"] + "/" + self.consts["kSdlMappingFile"])
         self.assertGreaterEqual(len(self.tables["kPaddSettings"]), 10)
-        self.assertTrue(all(k.startswith(CONTROLS_PREFIXES) for k in self.tables["kPaddSettings"]))
+        self.assertTrue(all(k.startswith(CONTROLS_PREFIXES) or k in CONTROLS_KEYS
+                            for k in self.tables["kPaddSettings"]))
 
     def test_phys_prefix(self):
         prefix = self.consts["kPhysPrefix"]
@@ -467,8 +473,13 @@ class Helpers(unittest.TestCase):
     def test_protocol_constant_and_watched(self):
         consts, tables = protocol('inline constexpr const char* kA = "x.y";\n'
                                   'inline constexpr const char* kT[] = {\n    kA, "b.",\n};\n')
-        self.assertEqual(consts, {"kA": "x.y"})
-        self.assertEqual(tables, {"kT": ["x.y", "b."]})
+        # The packages' padd_settings.d fragments join in as the header takes them in (none in kT).
+        frags = padd_fragments()
+        frag_keys = {a for kind, a, _b in frags if kind == "KEY"}
+        self.assertEqual({k: v for k, v in consts.items() if k not in frag_keys}, {"kA": "x.y"})
+        self.assertEqual(tables["kT"], ["x.y", "b."])
+        self.assertEqual(set(tables) - {"kT"},
+                         {FRAGMENT_TABLES[kind] for kind, _a, _b in frags if kind != "KEY"})
         self.assertEqual(constant("constexpr int kTapKeyBase = 1023;\n", "kTapKeyBase"), 1023)
         self.assertTrue(watched("a.b", ["a."]))
         self.assertFalse(watched("ab", ["a"]))

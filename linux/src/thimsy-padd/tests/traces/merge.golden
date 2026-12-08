@@ -139,9 +139,11 @@ set sys.thimsy.padd.pads="0:1 1:2"
 1120 set sys.thimsy.padd.player.2="- 2dc8:6006 8BitDo Pro 2"
 1120 set sys.thimsy.padd.pads="1:1 3:2"
 1200 game on
+1210 set sys.thimsy.padd.fn="1"
 1300 unmerge event9
 1300 set sys.thimsy.padd.merged=""
 1300 set sys.thimsy.padd.pads="3:2"
+1300 set sys.thimsy.padd.fn="0"
 1400 unmirror event11 (p2)
 1400 set sys.thimsy.padd.player.2=""
 1400 set sys.thimsy.padd.pads=""

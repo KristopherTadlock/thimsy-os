@@ -7,7 +7,8 @@
 // to every pad as on Android (docs/linux/controls.md, OA-69 Q14). With Merge Controllers on (the
 // default, in every display mode; OA-76 Q1, OA-77) player 1's external controller is merged into
 // Thimsy Gamepad instead (core/Router.h). One epoll loop, one thread (plus the config store's watcher
-// thread, which only wakes the loop).
+// thread, which only wakes the loop, and the shader worker, which writes the global shader's switch
+// for function + Select: a persist write waits for the disk, so it never runs on the loop).
 //
 //   thimsy-padd [--device FILE] [--wait-ms N] [--no-hide] [--verbose]
 //   thimsy-padd --check [--device FILE]     read device.json's pad section and exit
@@ -27,14 +28,17 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <condition_variable>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "NanoPadLights.h"
@@ -199,6 +203,7 @@ class Daemon : public UinputSink::FfHandler, public RouterHost {
  public:
     Daemon(const Options& o, PadSpec spec)
         : opt_(o), spec_(std::move(spec)), open_(spec_.sources.size()), router_(spec_, this) {}
+    ~Daemon() override { stopShaderWorker(); }
     int run();
 
     // FfHandler: a game's force feedback on the pad.
@@ -258,6 +263,10 @@ class Daemon : public UinputSink::FfHandler, public RouterHost {
     void deadline(int64_t atNs) override {
         if (chordTimer_ >= 0) armTimer(chordTimer_, atNs);
     }
+    // Function + Select (C-9a): the flip is queued for the shader worker, as Nano and
+    // PhoneWindowManager keep it off their input threads. Each queued flip reads the switch again,
+    // so two quick presses end where they began.
+    void toggleShader() override;
 
  private:
     bool add(int fd, uint64_t t) {
@@ -297,6 +306,9 @@ class Daemon : public UinputSink::FfHandler, public RouterHost {
     void rearmRumble() { armTimer(rumbleTimer_, rumble_.nextDeadlineNs()); }
     void applyControl();
     void stopAllRumble();
+    void shaderWorker();
+    // Ends the shader worker once the flips queued before it are written.
+    void stopShaderWorker();
     void writeMappings(const Layout& layout);
 
     Options opt_;
@@ -325,6 +337,13 @@ class Daemon : public UinputSink::FfHandler, public RouterHost {
     std::map<std::string, std::string> abandoned_;
     std::string devicesToCapture_;
 
+    // The shader worker (toggleShader): started at the first flip, ended at exit.
+    std::thread shaderThread_;
+    std::mutex shaderMu_;
+    std::condition_variable shaderCv_;
+    int shaderPending_ = 0;
+    bool shaderStop_ = false;
+
     // The pads, the hotkey layer and the store writes (controls.md 4 to 6). Declared last: it calls
     // back into the members above.
     Router router_;
@@ -345,7 +364,52 @@ void Daemon::chord(const ChordAction& a, int player) {
         case ChordAction::Kind::Emergency:
             say("emergency hold (player %d): intercept off", player);
             break;
+        case ChordAction::Kind::Shader:
+            say("function + Select (player %d): the global shader on or off", player);
+            break;
+        case ChordAction::Kind::Back:
+            if (opt_.verbose) say("Back let go: sent to the game");
+            break;
+        case ChordAction::Kind::Function:
+            break;  // every press of the button: its store key is the record
+        case ChordAction::Kind::Menu:
+            say("hotkey tap (player %d): no Nano menu over this game, its own menu asked for", player);
+            break;
     }
+}
+
+void Daemon::toggleShader() {
+    if (!control_) return;
+    std::lock_guard<std::mutex> lock(shaderMu_);
+    if (shaderStop_) return;
+    ++shaderPending_;
+    if (!shaderThread_.joinable()) shaderThread_ = std::thread(&Daemon::shaderWorker, this);
+    shaderCv_.notify_one();
+}
+
+void Daemon::shaderWorker() {
+    std::unique_lock<std::mutex> lock(shaderMu_);
+    for (;;) {
+        shaderCv_.wait(lock, [this] { return shaderStop_ || shaderPending_ > 0; });
+        if (shaderPending_ == 0) return;  // stopping, nothing left to write
+        --shaderPending_;
+        lock.unlock();
+        // The store is safe from any thread (thimsy/config.h); the type is never written.
+        const std::string now = control_->get(thimsy::padd::kShaderEnableKey);
+        const std::string next = shaderToggled(now);
+        if (!control_->set(thimsy::padd::kShaderEnableKey, next)) say("the global shader's switch was not written");
+        else say("global shader %s", next == "1" ? "on" : "off");
+        lock.lock();
+    }
+}
+
+void Daemon::stopShaderWorker() {
+    {
+        std::lock_guard<std::mutex> lock(shaderMu_);
+        shaderStop_ = true;
+    }
+    shaderCv_.notify_one();
+    if (shaderThread_.joinable()) shaderThread_.join();
 }
 
 bool Daemon::takeSource(const NodeEntry& n, const EvdevSource::Paths& paths, std::vector<bool>* taken) {
@@ -822,6 +886,9 @@ int Daemon::run() {
     if (control_) {
         add(control_->fd(), tag(kControl));
         devicesToCapture_ = control_->get(kDevicesKey);
+        // An earlier padd may have stopped with the function button held: the session would turn
+        // every Volume press into brightness (sys.thimsy.padd.fn, C-9b).
+        control_->set(thimsy::padd::kFnKey, "");
     } else {
         say("no config store (%s): intercept, ABXY Swap and the hotkeys are unavailable", err.c_str());
     }
@@ -958,6 +1025,8 @@ int Daemon::run() {
     rumble_.stopAll(nowNs(), &c);
     vibrate(c);
     router_.clearPlayers();
+    stopShaderWorker();
+    if (control_) control_->set(thimsy::padd::kFnKey, "");
     // Each mirror goes (UI_DEV_DESTROY) and its grab ends; then each external pad's node is put
     // back, so games keep the pad while padd is down (controls.md 4.9). The built-in sources stay
     // hidden, as before: padd's restart re-opens them through the private node.

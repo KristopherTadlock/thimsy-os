@@ -80,6 +80,7 @@ set sys.thimsy.padd.pads="0:2 1:3 2:4"
 430 p4 EV_SYN SYN_REPORT 0
 500 swap off
 600 game on
+700 set sys.thimsy.padd.fn="1"
 710 chord summon 3 player 2
 710 set sys.gammaos.nano.bmap_dev="045e:028e::Microsoft X-Box 360 pad"
 710 set sys.gammaos.nano.qs_summon="3"
@@ -96,7 +97,10 @@ set sys.thimsy.padd.pads="0:2 1:3 2:4"
 770 set sys.gammaos.nano.qs_summon="3"
 770 set sys.gammaos.nano.show_overlay="1"
 770 tap summon 3 player 4 seq 3
+800 set sys.thimsy.padd.fn="0"
+900 set sys.thimsy.padd.fn="1"
 950 chord summon 1 player 4
 950 set sys.gammaos.nano.qs_summon="1"
 950 set sys.gammaos.nano.show_overlay="1"
 950 tap summon 1 player 4 seq 4
+950 set sys.thimsy.padd.fn="0"

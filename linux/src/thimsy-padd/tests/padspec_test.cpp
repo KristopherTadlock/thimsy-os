@@ -261,3 +261,57 @@ TEST(PadSpec, CapsForSticks) {
     c.keys.clear();
     EXPECT_EQ(checkCaps(s, 0, c), "no EV_KEY codes");
 }
+
+// PADD-CHORDS: pad.hotkey.back and fallback "back" (P-31). Back rides on Thimsy Gamepad, a KEY_* code
+// too, so the hotkey layer hears it; a device with no function button names Back and the fallback.
+TEST(PadSpec, BackAndTheBackFallback) {
+    const std::string twoButtons = std::string(kOneSource) +
+                                   ", \"buttons\": [{\"source\": \"k\", \"code\": \"KEY_BACK\", \"to\": \"KEY_BACK\"},"
+                                   " {\"source\": \"k\", \"code\": \"BTN_A\", \"to\": \"BTN_SOUTH\"},"
+                                   " {\"source\": \"k\", \"code\": \"KEY_ENTER\", \"to\": \"KEY_ENTER\"}]";
+    PadSpec s;
+    std::string err;
+    std::vector<std::string> w;
+    ASSERT_TRUE(parseSpec(padJson(twoButtons + ", \"hotkey\": {\"button\": \"BTN_SOUTH\", \"back\": \"KEY_BACK\"}"),
+                          &s, &err, &w))
+        << err;
+    EXPECT_EQ(s.hotkey, BTN_SOUTH);
+    EXPECT_EQ(s.back, KEY_BACK);
+    EXPECT_FALSE(s.backFallback);
+    EXPECT_EQ(s.buttons[0].to, (Target{TargetKind::PadKey, KEY_BACK}));     // on the pad, for the layer
+    EXPECT_EQ(s.buttons[2].to, (Target{TargetKind::KeysKey, KEY_ENTER}));  // other keys stay on Thimsy Keys
+    EXPECT_TRUE(w.empty());
+    // No function button: Back doubles as it.
+    ASSERT_TRUE(parseSpec(padJson(twoButtons + ", \"hotkey\": {\"back\": \"KEY_BACK\", \"fallback\": \"back\"}"),
+                          &s, &err))
+        << err;
+    EXPECT_EQ(s.hotkey, -1);
+    EXPECT_EQ(s.back, KEY_BACK);
+    EXPECT_TRUE(s.backFallback);
+    // A device without the keys keeps the defaults.
+    ASSERT_TRUE(parseSpec(padJson(twoButtons + ", \"hotkey\": {\"button\": \"BTN_SOUTH\"}"), &s, &err)) << err;
+    EXPECT_EQ(s.back, -1);
+    EXPECT_FALSE(s.backFallback);
+    EXPECT_EQ(s.buttons[0].to.kind, TargetKind::KeysKey);
+    // A Back no button sends is suspicious, not wrong.
+    ASSERT_TRUE(parseSpec(padJson(twoButtons + ", \"hotkey\": {\"button\": \"BTN_SOUTH\", \"back\": \"BTN_SELECT\"}"),
+                          &s, &err, &w))
+        << err;
+    ASSERT_EQ(w.size(), 1u);
+    EXPECT_NE(w[0].find("pad.hotkey.back"), std::string::npos);
+}
+
+TEST(PadSpec, BackErrors) {
+    const std::string k = std::string(kOneSource) + ", \"buttons\": []";
+    EXPECT_NE(parseError(k + ", \"hotkey\": {\"back\": \"KEY_BACK\"}").find("pad.hotkey.button"), std::string::npos);
+    EXPECT_NE(parseError(k + ", \"hotkey\": {\"fallback\": \"back\"}").find("needs pad.hotkey.back"),
+              std::string::npos);
+    EXPECT_NE(parseError(k + ", \"hotkey\": {\"back\": \"KEY_BACK\", \"fallback\": \"front\"}").find("fallback"),
+              std::string::npos);
+    EXPECT_NE(parseError(k + ", \"hotkey\": {\"button\": \"BTN_MODE\", \"back\": \"BTN_DPAD_UP\"}").find("d-pad"),
+              std::string::npos);
+    EXPECT_NE(parseError(k + ", \"hotkey\": {\"button\": \"BTN_MODE\", \"back\": \"BTN_MODE\"}").find("fallback"),
+              std::string::npos);
+    EXPECT_NE(parseError(k + ", \"hotkey\": {\"button\": \"BTN_MODE\", \"back\": \"KEY_NOPE\"}").find("back"),
+              std::string::npos);
+}

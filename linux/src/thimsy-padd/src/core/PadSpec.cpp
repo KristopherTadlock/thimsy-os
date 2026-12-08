@@ -265,15 +265,46 @@ bool parsePadSpec(const Value& device, PadSpec* out, std::string* err,
     spec.faceLayout = pad["face_layout"].asString("");
 
     if (const Value* h = pad.find("hotkey")) {
-        spec.hotkey = readPadButton((*h)["button"]);
-        if (spec.hotkey < 0) return fail(err, "pad.hotkey.button: not a pad button");
+        // Back (PADD-CHORDS): its code, and whether it doubles as the function button.
+        if (const Value* b = h->find("back")) {
+            spec.back = readPadButton(*b);
+            if (spec.back < 0 || targetFor(static_cast<uint16_t>(spec.back)).kind == TargetKind::Hat) {
+                return fail(err, "pad.hotkey.back: not a pad button (the d-pad is no Back)");
+            }
+        }
+        if (const Value* f = h->find("fallback")) {
+            if (!f->isString() || f->asString() != "back") return fail(err, "pad.hotkey.fallback: only \"back\"");
+            if (spec.back < 0) return fail(err, "pad.hotkey.fallback \"back\" needs pad.hotkey.back");
+            spec.backFallback = true;
+        }
+        if (h->find("button") || !spec.backFallback) {
+            spec.hotkey = readPadButton((*h)["button"]);
+            if (spec.hotkey < 0) return fail(err, "pad.hotkey.button: not a pad button");
+        }
+        if (spec.back >= 0 && spec.back == spec.hotkey) {
+            return fail(err, "pad.hotkey.back: the function button can't be Back too (use fallback \"back\")");
+        }
+        if (spec.back >= 0) {
+            // Back rides on Thimsy Gamepad, a KEY_* code too: the hotkey layer hears only the pad's
+            // keys, and keeps Back until it is let go.
+            bool mapped = false;
+            for (ButtonMap& b : spec.buttons) {
+                if (b.to.code != spec.back) continue;
+                mapped = true;
+                if (b.to.kind == TargetKind::KeysKey) b.to.kind = TargetKind::PadKey;
+            }
+            if (!mapped && !spec.passThrough) {
+                warn.push_back("pad.hotkey.back " + eventCodeName(EV_KEY, spec.back) +
+                               " is not the target of any button");
+            }
+        }
         const Value& combo = (*h)["quit_combo"];
         for (size_t i = 0; i < combo.size(); ++i) {
             int c = readPadButton(combo[i]);
             if (c < 0) return fail(err, "pad.hotkey.quit_combo[" + std::to_string(i) + "]: not a pad button");
             spec.quitCombo.push_back(static_cast<uint16_t>(c));
         }
-        if (!spec.passThrough) {
+        if (!spec.passThrough && spec.hotkey >= 0) {
             bool mapped = false;
             for (const ButtonMap& b : spec.buttons) mapped |= b.to.code == spec.hotkey;
             if (!mapped) {

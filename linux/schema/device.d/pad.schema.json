@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$comment": "A block of device.json (device.schema.json's pad). devicejson.load_schema() inlines it: its definitions join device.schema.json's, and a local $ref in it resolves against the assembled schema. CU-REG-BUILD: the package that owns the block edits this file only.",
-  "description": "The pad: what padd merges into Thimsy Gamepad. Owned by the controls packages (PADD-CHORDS, STAGE-2 in later waves).",
+  "description": "The pad: what padd merges into Thimsy Gamepad. Owned by the controls packages (PADD-CHORDS: hotkey.back and hotkey.fallback; STAGE-2 in later waves).",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -105,13 +105,34 @@
     "hotkey": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "button"
+      "description": "The function button, and Back where the device has one (PADD-CHORDS, HOTKEYS.md Devices). A device with no function button gives back and fallback \"back\" instead of button.",
+      "anyOf": [
+        {
+          "required": [
+            "button"
+          ]
+        },
+        {
+          "required": [
+            "back",
+            "fallback"
+          ]
+        }
       ],
       "properties": {
         "button": {
           "$ref": "#/definitions/pad_button",
           "description": "The hotkey button Nano and RetroArch use."
+        },
+        "back": {
+          "$ref": "#/definitions/pad_button",
+          "description": "The built-in pad's Back button: the target its button is mapped to (KEY_BACK, or a pad button). padd keeps it from games until it is let go: a tap is Back, a long press closes the game, held 10 s with the menu shown it gives the pad back (HOTKEYS.md, Back acts when it is let go). Its button rides on Thimsy Gamepad even as a KEY_* code. Not a d-pad direction, and not the function button itself. No device in Linux v1 has one (controls.md P-31)."
+        },
+        "fallback": {
+          "enum": [
+            "back"
+          ],
+          "description": "back: the device has no function button, and back doubles as it (HOTKEYS.md, Devices without a function or Back button): back + a button is the chord, a tap is Back, a hold of 1 to 3 s the Quick Menu, 3 s the hold to quit."
         },
         "quit_combo": {
           "type": "array",

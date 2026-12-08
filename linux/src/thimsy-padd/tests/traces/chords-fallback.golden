@@ -1,0 +1,52 @@
+bind event2 -> keys
+bind event3 -> menu
+setup pad name="Thimsy Gamepad" bus=0x06 vendor=0x5448 product=0x0001 version=1
+setup pad phys="thimsy-padd/p1"
+setup pad keys KEY_BACK BTN_SOUTH BTN_EAST BTN_NORTH BTN_WEST BTN_TL BTN_TR BTN_TL2 BTN_TR2 BTN_SELECT BTN_START BTN_MODE BTN_THUMBL BTN_THUMBR
+setup pad abs ABS_X -32768 32767
+setup pad abs ABS_Y -32768 32767
+setup pad abs ABS_RX -32768 32767
+setup pad abs ABS_RY -32768 32767
+setup pad abs ABS_HAT0X -1 1
+setup pad abs ABS_HAT0Y -1 1
+setup pad msc MSC_SERIAL tag=2
+setup pad ff FF_RUMBLE FF_GAIN effects=16
+set sys.thimsy.padd.player.1="- 5448:0001 Thimsy Gamepad"
+200 game on
+300 set sys.thimsy.padd.fn="1"
+500 chord back player 1
+500 pad EV_KEY KEY_BACK 1
+500 pad EV_SYN SYN_REPORT 0
+500 pad EV_KEY KEY_BACK 0
+500 pad EV_SYN SYN_REPORT 0
+500 set sys.thimsy.padd.fn="0"
+1000 set sys.thimsy.padd.fn="1"
+2500 chord summon 1 player 1
+2500 set sys.gammaos.nano.qs_summon="1"
+2500 set sys.gammaos.nano.show_overlay="1"
+2500 tap summon 1 player 1 seq 1
+2500 set sys.thimsy.padd.fn="0"
+3000 set sys.thimsy.padd.fn="1"
+3100 chord hotkey save_state player 1
+3200 chord shader player 1
+3200 set persist.gammaos.shader.enable="1"
+3300 chord summon 2 player 1
+3300 set sys.gammaos.nano.qs_summon="2"
+3300 set sys.gammaos.nano.show_overlay="1"
+3300 tap summon 2 player 1 seq 2
+3400 set sys.thimsy.padd.fn="0"
+4000 set sys.thimsy.padd.fn="1"
+7000 chord quit player 1
+7000 set sys.thimsy.session.request="quit-game"
+7100 set sys.thimsy.padd.fn="0"
+7300 set sys.thimsy.padd.fn="1"
+7400 chord back player 1
+7400 pad EV_KEY KEY_BACK 1
+7400 pad EV_SYN SYN_REPORT 0
+7400 pad EV_KEY KEY_BACK 0
+7400 pad EV_SYN SYN_REPORT 0
+7400 set sys.thimsy.padd.fn="0"
+7500 set sys.thimsy.padd.fn="1"
+8000 chord quit player 1
+8000 set sys.thimsy.session.request="quit-game"
+8200 set sys.thimsy.padd.fn="0"

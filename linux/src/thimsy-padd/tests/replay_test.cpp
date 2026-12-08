@@ -43,6 +43,9 @@ std::string replay(const std::string& text, std::string* err, const std::string&
 }
 
 const std::string kArc = "device ../../../../board/rk3566/devices/anbernic-rg-arc-d.json\n";
+// Nano's menu reaches the game (sys.thimsy.overlay.path, overlay.md 4.5): without it a summon is
+// the game's own menu instead (PADD-CHORDS, C-7a).
+const std::string kOverlay = "set sys.thimsy.overlay.path=a\n";
 
 }  // namespace
 
@@ -52,7 +55,7 @@ TEST(Replay, GoldensMatch) {
     // mirrored (controls.md 4), the hotkey layer (controls.md 6), a pad unplugged mid-chord, Merge
     // Controllers (controls.md 4.11) and the drivers' code families (controls.md 5.1, OA-76 Q10).
     for (const char* want : {"arc-d", "rocknix-joypad", "external-pad", "qemu-virt", "chords", "chords-unplug",
-                             "merge", "xbox-faces"}) {
+                             "merge", "xbox-faces", "chords-back", "chords-fallback", "chords-nostage"}) {
         EXPECT_TRUE(std::find(names.begin(), names.end(), want) != names.end()) << want;
     }
     for (const std::string& n : names) {
@@ -183,7 +186,7 @@ TEST(Replay, SettingsReachTheHotkeyLayer) {
 // overlay reads sys.gammaos.nano.bmap_dev (overlay.md 4.2), and the tap carries the summon.
 TEST(Replay, AMirrorsButtonMapSummonNamesItsPad) {
     std::string err;
-    std::string got = replay(kArc +
+    std::string got = replay(kArc + kOverlay +
                                  "node pad name=\"8BitDo Pro 2\" bus=0x03 vendor=0x2dc8 product=0x6006\n"
                                  "caps pad keys BTN_SOUTH BTN_EAST BTN_NORTH BTN_WEST BTN_START BTN_SELECT BTN_MODE\n"
                                  "caps pad abs ABS_X 0 255\n"
@@ -308,7 +311,7 @@ TEST(Replay, LedsFollowThePlayer) {
 // (ABS_BRAKE, ABS_GAS) BTN_TL2 and BTN_TR2 past half travel.
 TEST(Replay, TheMergedPadIsPlayerOne) {
     std::string err;
-    std::string got = replay(kArc + kXbox +
+    std::string got = replay(kArc + kOverlay + kXbox +
                                      "10 game 1\n"
                                      "20 xbox EV_KEY BTN_MODE 1\n"
                                      "20 xbox EV_SYN SYN_REPORT 0\n"

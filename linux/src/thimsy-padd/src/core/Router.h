@@ -46,7 +46,13 @@
 // (summon 3: the pad's "vid:pid::name"), qs_summon and show_overlay, and sends the tap's summon
 // record; a quit writes sys.thimsy.session.request=quit-game (until the stage's own close exists,
 // controls.md 6.3); the emergency hold clears intercept (overlay.md 5.3). A hotkey is kept from the
-// game and only reported (the router of overlay.md 5.2 is not built yet).
+// game and only reported (the router of overlay.md 5.2 is not built yet). PADD-CHORDS adds: function
+// + Select flips the global shader's switch (RouterHost::toggleShader); a Back let go on its own over
+// a game is sent to the game then, a press and release on Thimsy Gamepad; the function button's
+// state is written to sys.thimsy.padd.fn on each change, for the session's function + Volume; and
+// the tap over a game with no Nano menu writes "<seq>:menu" to sys.thimsy.padd.action. Every
+// runActions first moves the hotkey layer to the call's time (Chords::tick), so a state change no
+// key brought (a game starting, the menu opening, a pad going) goes out with that call.
 //
 // sys.thimsy.padd.player.<N> (core/Players.h's playerValue) is written for every published player
 // whose value changed: Thimsy Gamepad's once it is ready, each mirror's while it stands;
@@ -127,6 +133,12 @@ class RouterHost {
     virtual void interceptChanged(bool on) { (void)on; }
     // The hotkey layer's next deadline (-1: none), after every call that may change it.
     virtual void deadline(int64_t atNs) { (void)atNs; }
+    // Function + Select: flips the global shader's switch, keeping its type (core/Chords.h's
+    // shaderToggled). Here at once, through get and set (the replay); the daemon does it off its
+    // loop, since a persist write waits for the disk.
+    virtual void toggleShader() {
+        set(thimsy::padd::kShaderEnableKey, shaderToggled(get(thimsy::padd::kShaderEnableKey)));
+    }
 };
 
 class Router {
