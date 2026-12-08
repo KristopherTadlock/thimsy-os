@@ -1,0 +1,13 @@
+# Game manuals (PDF, docs/linux/DECISIONS.md CU-PDF; OA-16, OA-42, OA-43):
+# PDF manuals through thimsy-pdf-render (Poppler, with libjpeg and OpenJPEG
+# for scanned pages: without them Buildroot's poppler.mk turns their decoders
+# off) and .cbr comic manuals through libarchive's RAR reader. Every tier:
+# OA-16 puts the manual viewer in the alpha. With both selected,
+# package/thimsy-nano/deps.d/pdf.mk builds Nano with NANO_WITH_PDF=ON.
+# fontconfig comes with poppler; the fonts it falls back on for a manual
+# whose fonts are not embedded are thimsy-fonts' (/usr/share/fonts/thimsy).
+BR2_PACKAGE_THIMSY_PDF_RENDER=y
+BR2_PACKAGE_POPPLER=y
+BR2_PACKAGE_JPEG=y
+BR2_PACKAGE_OPENJPEG=y
+BR2_PACKAGE_LIBARCHIVE=y
