@@ -19,5 +19,14 @@ Hosts: `libthimsy-plane` (inside each game, paths S1 and S2), and Nano's Linux d
 the home (phase SH4).
 
 Tests: `make check` builds `tests/core_test.c`, which reads `tests/fixtures/`; the same fixtures are
-checked against a Python reference by `linux/tests/test_global_shaders.py`, which runs today.
+checked against a Python reference by `linux/tests/test_global_shaders.py`, which runs today. `make
+check` also runs `pixel_grid_parity` (the shared detector against Android's C++) and
+`android_crop_test` (Android's `gammaCropScale` against `tests/fixtures/crop_scale_cases.txt`);
+`make check-gl` runs the runner's GL tests and `grid_gl_test` (the pixel grid's passes on llvmpipe
+against `dump_reference.cpp`); `make bench-grid` times build 47's detector against today's.
+
+The pixel grid runs on path S1 in the hook's own context and on path S2 in the game's context
+(`DECISIONS.md` CU-GRID-1); on GLES 2 it is Pass C alone, with no detection (CU-GRID-2). Pass A reads
+the raw lines for grids under 1.5 texels per pixel only while the tracker asks, and Pass B reads tap
+tables for them (nano-144 3ba12d96).
 Builds are paused (OA-36): the C is written, not compiled.
