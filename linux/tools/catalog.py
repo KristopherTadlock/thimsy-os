@@ -25,7 +25,8 @@ docs/linux/DEVICE-CATALOG.md is the design. In short:
   board/<family>/devices/<id>.board-id, the board identity S04board checks (section 7).
   It reports each family's info size (OA-63): its largest device, the step that holds
   that device's list, the 32 MiB of padding and the room left. No network.
-* check: the schema and the rules of section 4.5 (FAT-safe paths, no case-only clashes,
+* check: the schema, each imported device's descriptor against device.schema.json (with its
+  device.d/ blocks), and the rules of section 4.5 (FAT-safe paths, no case-only clashes,
   link targets on the card, the firmware fits the family's info FAT by the spec's count,
   status rules, no installable device of a family whose board check is not enforced), and
   each family's info size (section 6.1, OA-63): a multiple of 32 MiB; while info_fixed is
@@ -77,6 +78,9 @@ from thimsy_import import devicejson  # noqa: E402
 from thimsy_import import firmware as fwmod  # noqa: E402
 
 CATALOG_SCHEMA = "schema/catalog.schema.json"
+# device.json's schema, with its block files in schema/device.d/ (CU-REG-BUILD), which
+# devicejson.load_schema inlines.
+DEVICE_SCHEMA = "schema/device.schema.json"
 CARDS_SCHEMA = "schema/cards.schema.json"
 INDEX = "generated/catalog-index.json"
 FAMILIES = "catalog/families.json"
@@ -973,6 +977,7 @@ def check(linux: Path, *, release: bool = False, sizes: Optional[Dict[str, Dict[
     if sorted(want) != sorted(have) or len(set(have)) != len(have):
         problems.append("the devices are not exactly the index's entries")
     fams = {f["family"]: f for f in doc["families"]}
+    device_schema = None
     sizes = sizes or {}
     variants: Dict[Tuple[str, str], List[str]] = {}
     lists: Dict[str, "OrderedDict[str, Optional[List[dict]]]"] = {}
@@ -985,6 +990,11 @@ def check(linux: Path, *, release: bool = False, sizes: Optional[Dict[str, Dict[
         desc = linux / "board" / d["family"] / "devices" / (d["product"] + ".json")
         if d["status"] == "imported" and not desc.is_file():
             problems.append("%s: imported, but %s does not exist" % (did, desc.relative_to(linux).as_posix()))
+        elif d["status"] == "imported":
+            if device_schema is None:
+                device_schema = devicejson.load_schema(linux / DEVICE_SCHEMA)
+            for e in devicejson.check(read_json(desc), device_schema):
+                problems.append("%s: %s: %s" % (did, desc.relative_to(linux).as_posix(), e))
         if d["status"] in ("deferred", "catalogued") and not d["reason"]:
             problems.append("%s: %s needs a reason" % (did, d["status"]))
         if d["installable"] != (not d["blockers"]):

@@ -259,9 +259,9 @@ def build(args) -> Result:
     if efd is not None and not efd.is_dir():
         raise ImportError_("--extra-firmware %s is not a directory" % efd)
     merged = OrderedDict(base)
-    frag_for_fw = Path(args.fragment) if args.fragment else Path(args.out) / "board" / fam / "linux.fragment"
-    if args.fragment != "none" and frag_for_fw.is_file():
-        merged.update(kconfig.parse(frag_for_fw.read_text(encoding="utf-8")))
+    thimsy_frag, _frag_used = _thimsy_fragment(args, fam)
+    if thimsy_frag is not None:
+        merged.update(thimsy_frag)
     col = firmware.collect(tree, family, arch, builtin, cfg_block, opt_fw, whence, efd, merged)
     res.add("%s/firmware.json" % gen, _jdump(firmware.document(fam, tree.tag, tree.commit, arch,
                                                                 whence is not None, col)))
@@ -403,7 +403,7 @@ def build(args) -> Result:
         "%s/%s/linux/patches/%s" % (BR_EXT, gpl, d) for d in patch_dirs_out))
     df += ["BR2_LINUX_KERNEL_USE_CUSTOM_CONFIG=y",
            'BR2_LINUX_KERNEL_CUSTOM_CONFIG_FILE="%s/%s/linux/config"' % (BR_EXT, gpl),
-           'BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="%s/board/%s/linux.fragment %s/%s/linux-firmware.fragment"'
+           'BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="%s/board/%s/linux.d %s/%s/linux-firmware.fragment"'
            % (BR_EXT, fam, BR_EXT, gen)]
     if (opts.get("KERNEL_TARGET") or "Image") == "Image":
         df.append("BR2_LINUX_KERNEL_IMAGE=y")
@@ -418,12 +418,8 @@ def build(args) -> Result:
                 % (mk.path, ver["sha256"], url.rsplit("/", 1)[-1]))
 
     # -- conformance -----------------------------------------------------------------------
-    critical = kconfig.read_critical(Path(args.critical) if args.critical else CRITICAL, family)
-    frag_path = Path(args.fragment) if args.fragment else Path(args.out) / "board" / fam / "linux.fragment"
-    fragment = None
-    if args.fragment != "none" and frag_path.is_file():
-        fragment = kconfig.parse(frag_path.read_text(encoding="utf-8"))
-        res.fragment_used = str(frag_path)
+    critical = kconfig.read_critical_set(Path(args.critical) if args.critical else CRITICAL, family)
+    fragment, res.fragment_used = _thimsy_fragment(args, fam)
     res.conformance = kconfig.conformance(base, fragment, critical)
     for v in res.conformance["violations"]:
         res.say("conformance: %s want %s, base %s%s (%s)" % (
@@ -434,6 +430,25 @@ def build(args) -> Result:
     res.add("%s/guards.json" % gen, _jdump(guards.document(family, tree.tag, tree.commit, current)))
     res.managed = [gen, gpl]
     return res
+
+
+def _thimsy_fragment(args, fam: str):
+    """(Thimsy's kernel fragments merged, what was read) or (None, None): --fragment (a file or
+    a linux.d directory; 'none' skips), else <out>/board/<family>/linux.d, else the old single
+    <out>/board/<family>/linux.fragment (CU-REG-BUILD)."""
+    if args.fragment == "none":
+        return None, None
+    if args.fragment:
+        path = Path(args.fragment)
+    else:
+        board = Path(args.out) / "board" / fam
+        path = board / "linux.d"
+        if not path.is_dir():
+            path = board / "linux.fragment"
+    files = kconfig.fragment_files(path)
+    if not files:
+        return None, None
+    return kconfig.read_fragments(files), str(path)
 
 
 def list_only(args) -> Result:
@@ -489,8 +504,10 @@ def main(argv=None) -> int:
                                              "(its WHENCE replaces --whence)")
     ap.add_argument("--extra-firmware", help="a ROCKNIX/extra-firmware checkout at the package's commit")
     ap.add_argument("--kernel-src", help="a kernel tree at the family's version, for in-tree device-tree models")
-    ap.add_argument("--fragment", help="Thimsy's kernel fragment (default <out>/board/<family>/linux.fragment; 'none' to skip)")
-    ap.add_argument("--critical", help="Thimsy-critical kernel options (default: kernel-critical.conf beside the tool)")
+    ap.add_argument("--fragment", help="Thimsy's kernel fragments: a file or a linux.d directory "
+                                       "(default <out>/board/<family>/linux.d; 'none' to skip)")
+    ap.add_argument("--critical", help="Thimsy-critical kernel options (default: kernel-critical.conf beside the "
+                                       "tool); the .d directory beside the file adds its *.conf")
     ap.add_argument("--schema", help="device.schema.json (default: linux/schema/device.schema.json)")
     ap.add_argument("--arch", default="aarch64", help=argparse.SUPPRESS)
     ap.add_argument("--accept-guards", action="store_true",

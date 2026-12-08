@@ -1,4 +1,5 @@
-"""device.json: the writer, the schema check (linux/schema/device.schema.json), and merge.
+"""device.json: the writer, the schema check (linux/schema/device.schema.json and its block files in
+linux/schema/device.d/, inlined by load_schema), and merge.
 
 The validator implements the draft-07 keywords the schema uses (listed in its description);
 a keyword it does not know is an error, so the schema can't silently grow past it.
@@ -23,7 +24,85 @@ _KNOWN = _ANNOTATIONS | {"type", "enum", "const", "pattern", "minLength", "minim
 
 
 def load_schema(path: Path = SCHEMA_PATH) -> dict:
-    return json.loads(path.read_text(encoding="utf-8"))
+    """device.schema.json with its block files inlined (bundle())."""
+    return bundle(json.loads(path.read_text(encoding="utf-8")), path.parent)
+
+
+def bundle(root: dict, base: Path) -> dict:
+    """ROOT with every $ref that names a file (device.d/pad.schema.json, relative to BASE) made
+    local: the file's body goes into ROOT's definitions under the file's name without
+    ".schema.json" (#/definitions/pad), its own definitions join ROOT's, and the $ref points
+    there. A name two files (or a file and ROOT) define differently is an error. A local $ref
+    in a block file resolves against the assembled schema (CU-REG-BUILD)."""
+    defs = root.setdefault("definitions", OrderedDict())
+    loaded: dict = {}
+
+    def add_def(name: str, body, where: str) -> None:
+        if name in defs and defs[name] != body:
+            raise ImportError_("%s: definition %r is already defined differently" % (where, name))
+        defs[name] = body
+
+    def load(rel: str) -> str:
+        if rel in loaded:
+            return loaded[rel]
+        f = base / rel
+        if not f.is_file() or ".." in Path(rel).parts:
+            raise ImportError_("schema $ref to a missing or outside file: %s" % rel)
+        doc = json.loads(f.read_text(encoding="utf-8"), object_pairs_hook=OrderedDict)
+        name = f.name[:-len(".schema.json")] if f.name.endswith(".schema.json") else f.stem
+        loaded[rel] = name
+        for k, v in doc.pop("definitions", OrderedDict()).items():
+            add_def(k, v, rel)
+        for k in ("$schema", "$id"):
+            doc.pop(k, None)
+        add_def(name, doc, rel)
+        walk(doc)
+        for k in list(defs):
+            walk(defs[k])
+        return name
+
+    def walk(node) -> None:
+        if isinstance(node, dict):
+            ref = node.get("$ref")
+            if isinstance(ref, str) and not ref.startswith("#"):
+                rel, _, frag = ref.partition("#")
+                name = load(rel)
+                node["$ref"] = frag if frag else "#/definitions/%s" % name
+            for v in list(node.values()):
+                walk(v)
+        elif isinstance(node, list):
+            for v in node:
+                walk(v)
+
+    walk(root)
+    return root
+
+
+def unresolved_refs(schema: dict) -> list:
+    """Local $refs of an assembled schema that point nowhere."""
+    bad: list = []
+
+    def resolves(ref: str) -> bool:
+        node = schema
+        for part in ref[2:].split("/"):
+            if not isinstance(node, dict) or part not in node:
+                return False
+            node = node[part]
+        return True
+
+    def walk(node, where: str) -> None:
+        if isinstance(node, dict):
+            ref = node.get("$ref")
+            if isinstance(ref, str) and (not ref.startswith("#/") or not resolves(ref)):
+                bad.append("%s: %s" % (where or "/", ref))
+            for k, v in node.items():
+                walk(v, "%s/%s" % (where, k))
+        elif isinstance(node, list):
+            for i, v in enumerate(node):
+                walk(v, "%s/%d" % (where, i))
+
+    walk(schema, "")
+    return bad
 
 
 def _type_ok(v, t: str) -> bool:

@@ -1,0 +1,51 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$comment": "A block of device.json (device.schema.json's power). devicejson.load_schema() inlines it: its definitions join device.schema.json's, and a local $ref in it resolves against the assembled schema. CU-REG-BUILD: the package that owns the block edits this file only.",
+  "description": "The power key, volume keys, wake sources and sleep state. SESSION-POWER adds its fields here.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "key": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "match",
+        "code"
+      ],
+      "properties": {
+        "match": {
+          "$ref": "#/definitions/match"
+        },
+        "code": {
+          "$ref": "#/definitions/input_code"
+        }
+      }
+    },
+    "volume": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "match"
+      ],
+      "properties": {
+        "match": {
+          "$ref": "#/definitions/match"
+        }
+      }
+    },
+    "wake_sources": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true
+    },
+    "mem_sleep": {
+      "enum": [
+        "s2idle",
+        "shallow",
+        "deep"
+      ]
+    }
+  }
+}

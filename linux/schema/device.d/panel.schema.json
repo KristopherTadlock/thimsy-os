@@ -1,0 +1,50 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$comment": "A block of device.json (device.schema.json's panel). devicejson.load_schema() inlines it: its definitions join device.schema.json's, and a local $ref in it resolves against the assembled schema. CU-REG-BUILD: the package that owns the block edits this file only.",
+  "description": "The built-in panel's native mode and rotation.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "width",
+    "height",
+    "rotation"
+  ],
+  "properties": {
+    "width": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Native (scan-out) width in pixels, before rotation."
+    },
+    "height": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "rotation": {
+      "enum": [
+        0,
+        90,
+        180,
+        270
+      ],
+      "description": "Clockwise rotation that turns the native mode into the landscape image the user sees."
+    },
+    "rotation_source": {
+      "enum": [
+        "drm-panel-orientation",
+        "fbcon",
+        "device-json",
+        "device-tree"
+      ],
+      "description": "The rotation contract (plan 5.3): the DRM property first, then fbcon, then this file."
+    },
+    "size_mm": {
+      "type": "array",
+      "items": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "minItems": 2,
+      "maxItems": 2
+    }
+  }
+}

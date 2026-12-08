@@ -1,0 +1,45 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$comment": "A block of device.json (device.schema.json's audio). devicejson.load_schema() inlines it: its definitions join device.schema.json's, and a local $ref in it resolves against the assembled schema. CU-REG-BUILD: the package that owns the block edits this file only.",
+  "description": "The sound cards and mixer controls thimsy-session and D20sound use.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "card": {
+      "type": "string",
+      "description": "ALSA card id (/proc/asound/cards)."
+    },
+    "card_index": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "hdmi_card": {
+      "type": "string",
+      "description": "ALSA card id of the HDMI output's sound card (/proc/asound/cards). When given, thimsy-session uses hdmi_card_index only if that card has this id."
+    },
+    "hdmi_card_index": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The HDMI output's sound card: External Display > Audio Output plays on it (thimsy-session's ALSA_CARD for Nano) while an HDMI connector is connected. Absent: the built-in card always."
+    },
+    "playback": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "control": {
+          "type": "string",
+          "description": "Mixer control that selects the output path."
+        },
+        "speaker": {
+          "type": "string"
+        },
+        "headphone": {
+          "type": "string"
+        }
+      }
+    },
+    "fake_jack_sense": {
+      "type": "boolean"
+    }
+  }
+}

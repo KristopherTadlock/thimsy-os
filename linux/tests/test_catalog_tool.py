@@ -193,7 +193,8 @@ class Synthetic:
         (self.linux / "board" / "tst" / "genimage.cfg").write_text(TST_CFG, encoding="utf-8")
         for d in self.DEVICES:
             write_json(self.linux / "board" / "tst" / "devices" / (d + ".json"),
-                       {"id": d, "model": "Test %s" % d.split("-")[1].capitalize(), "status": "built"})
+                       {"schema_version": 1, "id": d, "family": "tst",
+                        "model": "Test %s" % d.split("-")[1].capitalize(), "status": "built"})
         fams = json.loads((LINUX / "catalog" / "families.json").read_text(encoding="utf-8"),
                           object_pairs_hook=OrderedDict)
         fams["families"] = OrderedDict([("TST", OrderedDict([
@@ -775,11 +776,27 @@ class SyntheticTest(unittest.TestCase):
 
     def test_a_device_not_built_yet_is_not_installable(self):
         p = self.s.linux / "board" / "tst" / "devices" / "tst-two.json"
-        write_json(p, {"id": "tst-two", "model": "Test Two", "status": "imported"})
+        write_json(p, {"schema_version": 1, "id": "tst-two", "family": "tst", "model": "Test Two",
+                       "status": "imported"})
         self.s.build()
         two = next(d for d in self.cat()["devices"] if d["id"] == "tst-two")
         self.assertFalse(two["installable"])
         self.assertIn("level imported: no build of it reported yet", two["blockers"])
+
+    def test_check_holds_each_descriptor_to_the_device_schema(self):
+        """CU-REG-BUILD: an imported device's board/<family>/devices/<id>.json is checked against
+        device.schema.json with its device.d/ blocks inlined."""
+        self.s.build()
+        self.assertEqual(catalog.check(self.s.linux)[0], [])
+        p = self.s.linux / "board" / "tst" / "devices" / "tst-two.json"
+        write_json(p, {"schema_version": 1, "id": "tst-two", "family": "tst", "model": "Test Two",
+                       "status": "built", "panel": {"width": 0, "height": 640, "rotation": 90},
+                       "gpu": {"devfreq": "/sys/class/devfreq/fde60000.gpu", "thermal_zone": "gpu-thermal"}})
+        self.s.build()
+        problems = catalog.check(self.s.linux)[0]
+        self.assertTrue(any(x.startswith("tst-two: board/tst/devices/tst-two.json: /panel/width")
+                            for x in problems), problems)
+        self.assertFalse(any("/gpu" in x for x in problems), problems)  # device.d/gpu: DEVINFO's block
 
     def test_unknown_override_key_stops(self):
         write_json(self.s.linux / "catalog" / "devices" / "tst-two.json", {"id": "tst-two", "colour": "red"})

@@ -8,9 +8,11 @@ The base config is ROCKNIX's file as kernel_config_path() (config/functions) fin
     linux/$version/...  linux/$LINUX/...  linux/...          (under projects/ROCKNIX)
     <linux package>/config/$version/... /$LINUX/... /...
 
-The conformance check merges the base config and Thimsy's fragment the way
+The conformance check merges the base config and Thimsy's fragments the way
 merge_config.sh does (a later value wins) and compares the result with the Thimsy-critical
-options of kernel-critical.conf. It is a text merge: Kconfig dependencies resolved later by
+options of kernel-critical.conf and kernel-critical.d/*.conf. Thimsy's fragments are
+board/<family>/linux.d/*.fragment in name order (CU-REG-BUILD: a package adds its kernel
+options as its own file there, and a critical one as its own kernel-critical.d/<name>.conf). It is a text merge: Kconfig dependencies resolved later by
 olddefconfig are not modelled, so it catches a flipped option, not an unmet dependency.
 """
 
@@ -79,6 +81,52 @@ def read_critical(path: Path, family: str) -> "OrderedDict[str, tuple]":
             raise ImportError_("%s:%d: not a critical-option line: %s" % (path, n, s))
         if section in ("all", family):
             out[m.group(1)] = (m.group(2), reason)
+    return out
+
+
+def critical_files(path: Path) -> "list[Path]":
+    """PATH, then every *.conf of the .d directory beside it (kernel-critical.conf's
+    kernel-critical.d/), in name order."""
+    files = [path]
+    d = path.parent / (path.stem + ".d")
+    if d.is_dir():
+        files += sorted((p for p in d.iterdir() if p.is_file() and p.name.endswith(".conf")),
+                        key=lambda p: p.name)
+    return files
+
+
+def read_critical_set(path: Path, family: str) -> "OrderedDict[str, tuple]":
+    """The critical options of PATH and of its .d directory's files, for FAMILY. A later file
+    may repeat an option with the same value; a different value is an error, since two
+    packages cannot both need their own value of one option."""
+    out: "OrderedDict[str, tuple]" = OrderedDict()
+    where: "dict[str, Path]" = {}
+    for f in critical_files(path):
+        for opt, (want, reason) in read_critical(f, family).items():
+            if opt in out and out[opt][0] != want:
+                raise ImportError_("%s: %s=%s, but %s says %s=%s" % (f, opt, want, where[opt], opt, out[opt][0]))
+            if opt not in out:
+                out[opt] = (want, reason)
+                where[opt] = f
+    return out
+
+
+def fragment_files(path: Path) -> "list[Path]":
+    """Thimsy's kernel fragments at PATH: a linux.d directory's *.fragment in name order, or
+    one file."""
+    if path.is_dir():
+        return sorted((p for p in path.iterdir() if p.is_file() and p.name.endswith(".fragment")),
+                      key=lambda p: p.name)
+    return [path] if path.is_file() else []
+
+
+def read_fragments(paths: "list[Path]") -> "OrderedDict[str, str]":
+    """The fragments merged in order, a later value winning (merge_config.sh)."""
+    out: "OrderedDict[str, str]" = OrderedDict()
+    for p in paths:
+        for k, v in parse(p.read_text(encoding="utf-8")).items():
+            out.pop(k, None)
+            out[k] = v
     return out
 
 

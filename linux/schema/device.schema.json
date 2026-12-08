@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://thimsy.invalid/linux/schema/device.schema.json",
   "title": "Thimsy device.json",
-  "description": "One product's hardware facts, read by the image build, thimsy-session, thimsy-padd and Nano (docs/linux/IMPLEMENTATION.md E.7, F). thimsy-import writes the facts it can read from ROCKNIX into linux/generated/<family>/devices/<id>.json; board/<family>/devices/<id>.json is Thimsy's own (hand-written) document for the product. Only draft-07 keywords that linux/tools/thimsy-import/thimsy_import/devicejson.py validates are used: type, enum, const, pattern, minLength, minimum, maximum, minItems, maxItems, uniqueItems, properties, required, additionalProperties, patternProperties, propertyNames, items, $ref, anyOf.",
+  "description": "One product's hardware facts, read by the image build, thimsy-session, thimsy-padd and Nano (docs/linux/IMPLEMENTATION.md E.7, F). thimsy-import writes the facts it can read from ROCKNIX into linux/generated/<family>/devices/<id>.json; board/<family>/devices/<id>.json is Thimsy's own (hand-written) document for the product. Only draft-07 keywords that linux/tools/thimsy-import/thimsy_import/devicejson.py validates are used: type, enum, const, pattern, minLength, minimum, maximum, minItems, maxItems, uniqueItems, properties, required, additionalProperties, patternProperties, propertyNames, items, $ref, anyOf. The blocks are files of device.d/ (CU-REG-BUILD: a package owns its block file and never edits this one); a $ref naming one is inlined by devicejson.load_schema(), which puts the block in definitions under the file's name (device.d/pad.schema.json is #/definitions/pad) with the definitions it carries, so a local $ref anywhere resolves against the assembled schema.",
   "type": "object",
   "required": ["schema_version", "id", "family", "model", "status"],
   "additionalProperties": false,
@@ -16,19 +16,26 @@
     "dtb": {"anyOf": [{"type": "null"}, {"type": "string", "pattern": "^[a-z0-9-]+/[A-Za-z0-9._,+-]+\\.dtb$"}], "description": "<vendor>/<name>.dtb, or null when the firmware provides the device tree (QEMU)."},
     "images": {"type": "array", "items": {"type": "string"}, "uniqueItems": true, "description": "ROCKNIX sub-images (config.xml) that carry this DTB; empty for a family-level image."},
     "ram_mb": {"type": "integer", "minimum": 64},
-    "panel": {"$ref": "#/definitions/panel"},
+    "panel": {"$ref": "device.d/panel.schema.json"},
     "touch": {"$ref": "#/definitions/touch"},
-    "pad": {"$ref": "#/definitions/pad"},
+    "pad": {"$ref": "device.d/pad.schema.json"},
     "vibrator": {"$ref": "#/definitions/vibrator"},
-    "audio": {"$ref": "#/definitions/audio"},
-    "leds": {"type": "array", "items": {"$ref": "#/definitions/led"}},
-    "fans": {"type": "array", "items": {"$ref": "#/definitions/fan"}},
+    "audio": {"$ref": "device.d/audio.schema.json"},
+    "leds": {"$ref": "device.d/leds.schema.json"},
+    "fans": {"type": "array", "items": {"$ref": "#/definitions/fans_item"}, "description": "The importer's raw fan fact (ROCKNIX's DEVICE_PWM_FAN). The fan control block is \"fan\" (device.d/fan.schema.json)."},
     "thermal": {
       "type": "object", "additionalProperties": false,
       "properties": {"sensor": {"$ref": "#/definitions/syspath"}}
     },
     "bluetooth": {"type": "boolean", "description": "The device has a Bluetooth controller. Only a device where it is true gets BlueZ, D-Bus and D35bluetooth in its root (the tier's bluetooth.erofs, unpacked by card assembly; decision OA-15), and every board/<family>/devices/<id>.json states it. thimsy-prop boot writes it to ro.thimsy.device.bluetooth; D35bluetooth starts D-Bus and bluetoothd only when it is true and the user turned Bluetooth on. Absent: false."},
-    "power": {"$ref": "#/definitions/power"},
+    "power": {"$ref": "device.d/power.schema.json"},
+    "fan": {"$ref": "device.d/fan.schema.json"},
+    "sensors": {"$ref": "device.d/sensors.schema.json"},
+    "slide": {"$ref": "device.d/slide.schema.json"},
+    "usb": {"$ref": "device.d/usb.schema.json"},
+    "outputs": {"$ref": "device.d/outputs.schema.json"},
+    "gpu": {"$ref": "device.d/gpu.schema.json"},
+    "panels": {"$ref": "device.d/panels.schema.json"},
     "modules": {"type": "array", "items": {"type": "string", "pattern": "^[A-Za-z0-9_-]+$"}, "uniqueItems": true, "description": "Kernel modules the kernel does not load by itself, loaded by S03modules in this order; thimsy-prop boot writes them to ro.thimsy.modules, space-separated."},
     "product": {
       "type": "object", "additionalProperties": false,
@@ -77,29 +84,7 @@
   "definitions": {
     "slug": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$"},
     "syspath": {"type": "string", "pattern": "^/(sys|dev|proc)/"},
-    "source_id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$"},
     "input_code": {"type": "string", "pattern": "^(BTN|KEY)_[A-Z0-9_]+$", "description": "An EV_KEY code by its name in include/uapi/linux/input-event-codes.h; aliases (BTN_A) are written as their canonical name (BTN_SOUTH)."},
-    "abs_code": {"type": "string", "pattern": "^ABS_[A-Z0-9_]+$"},
-    "pad_button": {
-      "description": "The normalised layout padd emits (kernel Documentation/input/gamepad.rst). BTN_DPAD_* name the d-pad directions; padd emits them as ABS_HAT0X/ABS_HAT0Y. A KEY_* target is passed through on padd's keyboard side.",
-      "anyOf": [
-        {"enum": ["BTN_SOUTH", "BTN_EAST", "BTN_NORTH", "BTN_WEST", "BTN_TL", "BTN_TR", "BTN_TL2", "BTN_TR2",
-                  "BTN_SELECT", "BTN_START", "BTN_MODE", "BTN_THUMBL", "BTN_THUMBR",
-                  "BTN_DPAD_UP", "BTN_DPAD_DOWN", "BTN_DPAD_LEFT", "BTN_DPAD_RIGHT"]},
-        {"type": "string", "pattern": "^KEY_[A-Z0-9_]+$"}
-      ]
-    },
-    "panel": {
-      "type": "object", "additionalProperties": false,
-      "required": ["width", "height", "rotation"],
-      "properties": {
-        "width": {"type": "integer", "minimum": 1, "description": "Native (scan-out) width in pixels, before rotation."},
-        "height": {"type": "integer", "minimum": 1},
-        "rotation": {"enum": [0, 90, 180, 270], "description": "Clockwise rotation that turns the native mode into the landscape image the user sees."},
-        "rotation_source": {"enum": ["drm-panel-orientation", "fbcon", "device-json", "device-tree"], "description": "The rotation contract (plan 5.3): the DRM property first, then fbcon, then this file."},
-        "size_mm": {"type": "array", "items": {"type": "integer", "minimum": 1}, "minItems": 2, "maxItems": 2}
-      }
-    },
     "touch": {
       "type": "object", "additionalProperties": false,
       "required": ["present"],
@@ -126,107 +111,6 @@
         "product": {"type": "integer", "minimum": 0, "maximum": 65535}
       }
     },
-    "calibration": {
-      "type": "object", "additionalProperties": false,
-      "description": "Raw range of one axis; padd rescales it to the output range. Omitted values come from EVIOCGABS.",
-      "properties": {
-        "min": {"type": "integer"},
-        "max": {"type": "integer"},
-        "center": {"type": "integer"},
-        "deadzone": {"type": "integer", "minimum": 0},
-        "fuzz": {"type": "integer", "minimum": 0},
-        "flat": {"type": "integer", "minimum": 0}
-      }
-    },
-    "axis": {
-      "type": "object", "additionalProperties": false,
-      "required": ["code", "to"],
-      "properties": {
-        "code": {"$ref": "#/definitions/abs_code"},
-        "to": {"enum": ["ABS_X", "ABS_Y", "ABS_RX", "ABS_RY"]},
-        "invert": {"type": "boolean"},
-        "calibration": {"$ref": "#/definitions/calibration"}
-      }
-    },
-    "stick": {
-      "type": "object", "additionalProperties": false,
-      "required": ["name", "source", "x", "y"],
-      "properties": {
-        "name": {"enum": ["left", "right"]},
-        "source": {"$ref": "#/definitions/source_id"},
-        "x": {"$ref": "#/definitions/axis"},
-        "y": {"$ref": "#/definitions/axis"}
-      }
-    },
-    "trigger": {
-      "type": "object", "additionalProperties": false,
-      "required": ["source", "code", "to"],
-      "description": "An analog trigger; a digital one is a button mapped to BTN_TL2/BTN_TR2.",
-      "properties": {
-        "source": {"$ref": "#/definitions/source_id"},
-        "code": {"$ref": "#/definitions/abs_code"},
-        "to": {"enum": ["ABS_Z", "ABS_RZ"]},
-        "invert": {"type": "boolean"},
-        "calibration": {"$ref": "#/definitions/calibration"}
-      }
-    },
-    "source": {
-      "type": "object", "additionalProperties": false,
-      "required": ["id", "role", "match"],
-      "properties": {
-        "id": {"$ref": "#/definitions/source_id"},
-        "role": {"enum": ["buttons", "sticks", "buttons+sticks", "rumble"]},
-        "match": {"$ref": "#/definitions/match"},
-        "required": {"type": "boolean", "description": "padd waits for this node before presenting the pad (default true)."},
-        "grab": {"type": "boolean", "description": "EVIOCGRAB the node (default true for input roles)."},
-        "hide": {"type": "boolean", "description": "Unlink the node from devtmpfs after opening it (default true)."}
-      }
-    },
-    "pad": {
-      "type": "object", "additionalProperties": false,
-      "required": ["producer", "sources", "buttons"],
-      "properties": {
-        "producer": {"enum": ["padd", "kernel-joypad"], "description": "padd merges the listed sources into the Thimsy Gamepad; kernel-joypad: one kernel node (rocknix-joypad) that padd re-exposes under the same identity."},
-        "sources": {"type": "array", "items": {"$ref": "#/definitions/source"}},
-        "buttons": {
-          "type": "array",
-          "description": "Source code -> normalised code. With producer padd a source code not listed is dropped; with producer kernel-joypad an empty list passes the node's codes through unchanged.",
-          "items": {
-            "type": "object", "additionalProperties": false,
-            "required": ["source", "code", "to"],
-            "properties": {
-              "source": {"$ref": "#/definitions/source_id"},
-              "code": {"$ref": "#/definitions/input_code"},
-              "to": {"$ref": "#/definitions/pad_button"},
-              "label": {"type": "string", "description": "The printed label on the button."}
-            }
-          }
-        },
-        "face_buttons": {"enum": [4, 6]},
-        "face_layout": {"enum": ["xbox", "nintendo", "saturn"], "description": "Label convention (controller_layout_plan.md); saturn: the ARC's A B C / X Y Z print."},
-        "labels": {
-          "type": "object",
-          "description": "Printed label of each normalised button.",
-          "propertyNames": {"pattern": "^(BTN|KEY)_[A-Z0-9_]+$"},
-          "additionalProperties": {"type": "string", "minLength": 1}
-        },
-        "sticks": {"type": "array", "items": {"$ref": "#/definitions/stick"}, "maxItems": 2},
-        "triggers": {"type": "array", "items": {"$ref": "#/definitions/trigger"}, "maxItems": 2},
-        "rumble": {
-          "type": "object", "additionalProperties": false,
-          "required": ["source"],
-          "properties": {"source": {"$ref": "#/definitions/source_id"}}
-        },
-        "hotkey": {
-          "type": "object", "additionalProperties": false,
-          "required": ["button"],
-          "properties": {
-            "button": {"$ref": "#/definitions/pad_button", "description": "The hotkey button Nano and RetroArch use."},
-            "quit_combo": {"type": "array", "items": {"$ref": "#/definitions/pad_button"}, "minItems": 1, "uniqueItems": true}
-          }
-        }
-      }
-    },
     "vibrator": {
       "type": "object", "additionalProperties": false,
       "required": ["type"],
@@ -235,50 +119,10 @@
         "pwm_chip": {"type": "string", "pattern": "^pwmchip[0-9]+$"}
       }
     },
-    "audio": {
-      "type": "object", "additionalProperties": false,
-      "properties": {
-        "card": {"type": "string", "description": "ALSA card id (/proc/asound/cards)."},
-        "card_index": {"type": "integer", "minimum": 0},
-        "hdmi_card": {"type": "string", "description": "ALSA card id of the HDMI output's sound card (/proc/asound/cards). When given, thimsy-session uses hdmi_card_index only if that card has this id."},
-        "hdmi_card_index": {"type": "integer", "minimum": 0, "description": "The HDMI output's sound card: External Display > Audio Output plays on it (thimsy-session's ALSA_CARD for Nano) while an HDMI connector is connected. Absent: the built-in card always."},
-        "playback": {
-          "type": "object", "additionalProperties": false,
-          "properties": {
-            "control": {"type": "string", "description": "Mixer control that selects the output path."},
-            "speaker": {"type": "string"},
-            "headphone": {"type": "string"}
-          }
-        },
-        "fake_jack_sense": {"type": "boolean"}
-      }
-    },
-    "led": {
-      "type": "object", "additionalProperties": false,
-      "required": ["name", "path"],
-      "properties": {"name": {"type": "string"}, "path": {"$ref": "#/definitions/syspath"}, "color": {"type": "string"}}
-    },
-    "fan": {
+    "fans_item": {
       "type": "object", "additionalProperties": false,
       "required": ["type", "path"],
       "properties": {"type": {"enum": ["pwm", "hwmon"]}, "path": {"$ref": "#/definitions/syspath"}}
-    },
-    "power": {
-      "type": "object", "additionalProperties": false,
-      "properties": {
-        "key": {
-          "type": "object", "additionalProperties": false,
-          "required": ["match", "code"],
-          "properties": {"match": {"$ref": "#/definitions/match"}, "code": {"$ref": "#/definitions/input_code"}}
-        },
-        "volume": {
-          "type": "object", "additionalProperties": false,
-          "required": ["match"],
-          "properties": {"match": {"$ref": "#/definitions/match"}}
-        },
-        "wake_sources": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
-        "mem_sleep": {"enum": ["s2idle", "shallow", "deep"]}
-      }
     }
   }
 }
