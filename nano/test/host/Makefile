@@ -379,6 +379,9 @@ hl_bin = $(HL_O)/bin/$(1)
 HL_TESTS += fake_http_test
 hl_extra_fake_http_test := $(HL_O)/obj/platform/host/Http.o $(HL_O)/obj/platform/host/FileOps.o
 $(call hl_bin,fake_http_test): NANOCOMPAT_ASAN_LIBS += -lcurl
+# The fake PDF renderer (CU-PDF), linked into its own test only.
+HL_TESTS += fake_pdf_test
+hl_extra_fake_pdf_test := $(HL_O)/obj/platform/host/Pdf.o
 
 $(HL_O)/obj/%.o: $(NANO)/%.cpp | host-guard compat-guard
 	@mkdir -p $(@D)

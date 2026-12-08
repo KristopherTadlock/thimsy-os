@@ -546,11 +546,50 @@ class SevenZSource final : public Source {
     size_t mBlockSize = 0;
 };
 
+#ifdef NANO_FEATURE_ARCHIVE_RAR
+// RAR through the build's RAR reader (NanoArchive.h, nanoarc::rar), for comic book manuals: entries
+// into memory only. extract() opens its Source with a Progress and is refused here with Err::Rar,
+// exactly where a build without a reader refuses it, so the File Explorer never extracts a RAR.
+class RarSource final : public Source {
+  public:
+    ~RarSource() override { rar::close(mReader); }
+    Err open(const std::string& path, Progress* prog) override {
+        if (prog) return Err::Rar;
+        std::vector<rar::Item> items;
+        Err err = Err::Open;
+        mReader = rar::open(path, &items, &err);
+        if (!mReader) return err == Err::None ? Err::Open : err;
+        mEntries.reserve(items.size());
+        for (size_t i = 0; i < items.size(); i++) {
+            RawEntry e;
+            e.name = std::move(items[i].name);
+            e.size = items[i].size;
+            e.isDir = items[i].isDir;
+            e.isLink = items[i].isLink;
+            e.encrypted = items[i].encrypted;
+            e.unsupported = items[i].unsupported;
+            e.ref = (uint32_t)i;
+            mEntries.push_back(std::move(e));
+        }
+        return Err::None;
+    }
+    Err write(const RawEntry&, int, Progress&, int*) override { return Err::Rar; }
+    Err load(const RawEntry& e, std::vector<uint8_t>* out) override { return rar::load(mReader, e.ref, e.size, out); }
+
+  private:
+    rar::Reader* mReader = nullptr;
+};
+#endif
+
 Err makeSource(Format fmt, std::unique_ptr<Source>* out) {
     switch (fmt) {
         case Format::Zip:      out->reset(new ZipSource()); return Err::None;
         case Format::SevenZip: out->reset(new SevenZSource()); return Err::None;
+#ifdef NANO_FEATURE_ARCHIVE_RAR
+        case Format::Rar:      out->reset(new RarSource()); return Err::None;
+#else
         case Format::Rar:      return Err::Rar;
+#endif
         case Format::None:     break;
     }
     return Err::Open;
@@ -634,7 +673,12 @@ Format formatFromContent(const std::string& path) {
 }
 
 // The formats makeSource has a Source for.
-bool canRead(Format fmt) { return fmt == Format::Zip || fmt == Format::SevenZip; }
+bool canRead(Format fmt) {
+#ifdef NANO_FEATURE_ARCHIVE_RAR
+    if (fmt == Format::Rar) return true;
+#endif
+    return fmt == Format::Zip || fmt == Format::SevenZip;
+}
 
 Index readIndex(const std::string& archive) { return readIndex(archive, formatFromName(archive)); }
 

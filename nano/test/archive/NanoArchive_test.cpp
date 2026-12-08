@@ -12,6 +12,7 @@
 
 #include <dirent.h>
 #include <fcntl.h>
+#include <string.h>
 #include <sys/stat.h>
 #include <sys/statfs.h>
 #include <unistd.h>
@@ -711,6 +712,64 @@ TEST_F(ArchiveTest, ComicManualPagesFromSevenZip) {
     const Index idx = nanoarc::readIndex(a, Format::SevenZip);
     ASSERT_EQ(idx.err, Err::None);
     EXPECT_TRUE(nanomanual::comicPages(idx.entries).empty());
+}
+
+// The comic manual fixtures (CU-PDF; nano/test/archive/make_comic_fixtures.py): the same five entries
+// in comic.cbz (a stored zip) and comic.cbr (a stored RAR 5): p10.png, p2.png, p1.png (PNGs 4, 3 and
+// 2 pixels wide), notes.txt and __MACOSX/._p1.png.
+uint32_t pngWidth(const std::vector<uint8_t>& d) {
+    static const uint8_t kSig[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'};
+    if (d.size() < 24 || memcmp(d.data(), kSig, 8) != 0) return 0;
+    return (uint32_t)d[16] << 24 | (uint32_t)d[17] << 16 | (uint32_t)d[18] << 8 | d[19];
+}
+
+TEST_F(ArchiveTest, ComicFixtureCbz) {
+    const std::string a = nanotest::fixture("archive/comic.cbz");
+    ASSERT_EQ(nanomanual::kindOf(a), nanomanual::Kind::Comic);
+    const Format fmt = comicFormatOf(a);
+    ASSERT_EQ(fmt, Format::Zip);
+    Index idx;
+    const nanoarc::ArchivePtr arc(nanoarc::openArchive(a, fmt, &idx));
+    ASSERT_TRUE(arc);
+    const std::vector<std::string> pages = nanomanual::comicPages(idx.entries);
+    ASSERT_EQ(pages, (std::vector<std::string>{"p1.png", "p2.png", "p10.png"}));
+    const uint32_t widths[] = {2, 3, 4};
+    for (size_t i = 0; i < pages.size(); i++) {
+        const EntryData d =
+            nanoarc::readEntry(arc.get(), pages[i], nanomanual::kMaxPageBytes, nanomanual::kMaxBlockBytes);
+        ASSERT_EQ(d.err, Err::None) << pages[i];
+        EXPECT_EQ(pngWidth(d.data), widths[i]) << pages[i];
+    }
+}
+
+// The same pages from the RAR, where this build has a RAR reader (Linux's image, NANO_FEATURE_ARCHIVE_RAR);
+// refused as an unsupported format where it has none (Android, and this host test as built by
+// archive.mk), exactly as the viewer says it.
+TEST_F(ArchiveTest, ComicFixtureCbr) {
+    const std::string a = nanotest::fixture("archive/comic.cbr");
+    const Format fmt = comicFormatOf(a);
+    ASSERT_EQ(fmt, Format::Rar);
+    Index idx;
+    const nanoarc::ArchivePtr arc(nanoarc::openArchive(a, fmt, &idx));
+    if (!nanoarc::canRead(Format::Rar)) {
+        EXPECT_FALSE(arc);
+        EXPECT_EQ(idx.err, Err::Rar);
+        EXPECT_TRUE(nanomanual::unsupportedFormat(idx.err));
+        return;
+    }
+    ASSERT_TRUE(arc);
+    const std::vector<std::string> pages = nanomanual::comicPages(idx.entries);
+    ASSERT_EQ(pages, (std::vector<std::string>{"p1.png", "p2.png", "p10.png"}));
+    const uint32_t widths[] = {2, 3, 4};
+    for (size_t i = 0; i < pages.size(); i++) {
+        const EntryData d =
+            nanoarc::readEntry(arc.get(), pages[i], nanomanual::kMaxPageBytes, nanomanual::kMaxBlockBytes);
+        ASSERT_EQ(d.err, Err::None) << pages[i];
+        EXPECT_EQ(pngWidth(d.data), widths[i]) << pages[i];
+    }
+    // RAR is never extracted, with or without a reader (the File Explorer's refusal, OA-42).
+    Progress prog;
+    EXPECT_EQ(nanoarc::extract(a, "", tmp + "/out", true, prog).err, Err::Rar);
 }
 
 }  // namespace

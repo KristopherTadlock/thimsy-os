@@ -28,7 +28,9 @@ Format formatFromName(const std::string& name);   // by extension
 Format formatFromMagic(const uint8_t* p, size_t n);
 // The same for a file's first bytes; None when it is not a regular file or can't be read.
 Format formatFromContent(const std::string& path);
-// Whether this back end reads the format: zip and 7z. It has no RAR reader, so RAR is refused (Err::Rar).
+// Whether this back end reads the format: zip and 7z, and RAR only where the build has a RAR reader
+// (NANO_FEATURE_ARCHIVE_RAR: Linux, for comic book manuals; see nanoarc::rar below). Without one, RAR
+// is refused (Err::Rar), as on Android.
 bool canRead(Format fmt);
 
 enum class Err {
@@ -125,5 +127,39 @@ struct CompressResult {
 
 // Zips a file or folder (deflate) to "<name>.zip" beside it, or "<name> (2).zip", ... if taken.
 CompressResult compressToZip(const std::string& src, Progress& prog);
+
+// A RAR reader from outside this file, for .cbr comic book manuals (OA-42; CU-PDF). A build defines
+// NANO_FEATURE_ARCHIVE_RAR when it links one: Linux's, on libarchive (nano/platform/linux/
+// ArchiveRar.cpp, built with NANO_WITH_PDF). Android has none and never defines it, so RAR stays
+// refused there. NanoArchive.cpp wraps the reader in its RAR Source, so the rules above hold for RAR
+// as for zip and 7z: names are cleaned, links are left out, readEntry's caps apply. RAR is read into
+// memory only: extract() refuses it (Err::Rar) on every build, so the File Explorer's RAR refusal
+// stays the same on both (OA-42: RAR in the explorer is not part of the alpha).
+namespace rar {
+
+// One entry as the archive lists it (its raw name; NanoArchive.cpp cleans it).
+struct Item {
+    std::string name;
+    uint64_t size = 0;
+    bool isDir = false;
+    bool isLink = false;       // a link or any other file that is not a regular one
+    bool encrypted = false;
+    bool unsupported = false;  // the size is not known up front, so it can't be read safely
+};
+
+// An open RAR. Opaque; used by one thread at a time.
+struct Reader;
+
+// Opens path as a RAR (4 or 5) and lists its entries, in archive order, into *items. nullptr, with
+// *err set (Open, Corrupt, Encrypted for a RAR whose headers are encrypted, TooBig for a list past
+// the reader's caps), when it can't be read.
+Reader* open(const std::string& path, std::vector<Item>* items, Err* err);
+// Entry `index` of open's list into *out: never more than `size` bytes (its listed size), Corrupt
+// when it is not exactly that size, Encrypted or Method when the decoder can't read it.
+Err load(Reader* r, size_t index, uint64_t size, std::vector<uint8_t>* out);
+// Closes the reader. A null one is fine.
+void close(Reader* r);
+
+}  // namespace rar
 
 }  // namespace nanoarc

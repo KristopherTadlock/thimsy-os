@@ -1,0 +1,9 @@
+# PDF (CU-PDF): Linux's and the host's PDF renderer (platform/seams/Pdf.h), and Linux's RAR reader
+# for .cbr comic manuals (NanoArchive.h, nanoarc::rar; libarchive), which compiles to nothing without
+# NANO_FEATURE_ARCHIVE_RAR (cmake/features.d/pdf.cmake). The firmware's Pdf.cpp is compiled by
+# Android.bp's glob.
+[linux]
+platform/linux/ArchiveRar.cpp
+platform/linux/Pdf.cpp
+[host]
+platform/host/Pdf.cpp

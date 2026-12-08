@@ -13,9 +13,10 @@
  */
 
 // NanoMenuPdf - full-screen PDF reader for game manuals (Up on the ES-DE game information page).
-// PDFium renders pages on a worker thread; the render thread uploads them as textures and keeps
-// the current page and its neighbours. The worker holds its own reference to the shared state, so
-// closing never waits for a page that is still rendering.
+// The platform's PDF renderer (platform/seams/Pdf.h: PDFium on Android, thimsy-pdf-render on Linux)
+// draws pages on a worker thread; the render thread uploads them as textures and keeps the current
+// page and its neighbours. The worker holds its own reference to the shared state, so closing never
+// waits for a page that is still rendering.
 // A comic book manual (.cbz, .cb7, .cbr; OA-42) is shown the same way: its worker keeps the archive
 // open through nanoarc, reads each page's image from it and decodes it with AImageDecoder instead
 // (NanoManual.h).
@@ -25,11 +26,11 @@
 #include "NanoMenuShaders.h"   // FONT_CHAR_H
 #include "NanoArchive.h"       // nanoarc: a comic book manual's pages
 #include "NanoManual.h"        // nanomanual: manual kinds, page order and sizes
+#include "platform/seams/Pdf.h"  // nanoseam: the platform's PDF renderer
 
 #include <GLES2/gl2.h>
 #include <android/bitmap.h>         // ANDROID_BITMAP_FORMAT_RGBA_8888
 #include <android/imagedecoder.h>   // a comic book page's image
-#include <fpdfview.h>
 #include <linux/input.h>
 #include <utils/SystemClock.h>
 
@@ -40,10 +41,10 @@
 namespace android {
 
 namespace {
-std::mutex gPdfiumMutex;   // PDFium is not thread safe; a closing reader's worker may still run
-bool gPdfiumInit = false;
-constexpr int kPdfMaxDim = 4096;
 constexpr size_t kPdfMaxTextures = 4;
+// A PDF page and a comic book page cost the same at most (platform/seams/Pdf.h): kPdfMaxTextures
+// of them is the viewer's whole budget, 256 MiB at the very worst, a few MB at screen size.
+static_assert(nanoseam::kPdfMaxDim == nanomanual::kMaxPageDim, "a PDF page and a comic page share one limit");
 
 // One page of a comic book manual: its image read from the open archive and decoded, opaque on white
 // like a PDF page, at the size the view's zoom asks for (nanomanual::pageSize). False when the page
@@ -175,22 +176,20 @@ void NanoMenu::pdfOpen(const std::string& path) {
         return;
     }
     std::thread([s, path] {
-        FPDF_DOCUMENT doc = nullptr;
         int count = 0;
-        unsigned long err = 0;
-        {
-            std::lock_guard<std::mutex> lk(gPdfiumMutex);
-            if (!gPdfiumInit) { FPDF_InitLibrary(); gPdfiumInit = true; }
-            doc = FPDF_LoadDocument(path.c_str(), nullptr);
-            if (doc) count = FPDF_GetPageCount(doc);
-            else err = FPDF_GetLastError();
-        }
+        nanoseam::PdfErr err = nanoseam::PdfErr::None;
+        nanoseam::PdfDoc* doc = nanoseam::pdfDocOpen(path, &count, &err);
         {
             std::lock_guard<std::mutex> lk(s->mu);
             s->opened = true;
             s->pageCount = count;
-            if (!doc) s->error = err == FPDF_ERR_PASSWORD ? trDyn("THIS MANUAL IS PASSWORD PROTECTED") : trDyn("THIS MANUAL CAN'T BE OPENED");
-            else if (count <= 0) s->error = trDyn("THIS MANUAL HAS NO PAGES");
+            if (!doc) {
+                if (err == nanoseam::PdfErr::Password) s->error = trDyn("THIS MANUAL IS PASSWORD PROTECTED");
+                else if (err == nanoseam::PdfErr::Unsupported) s->error = trDyn("UNSUPPORTED MANUAL FORMAT");
+                else s->error = trDyn("THIS MANUAL CAN'T BE OPENED");
+            } else if (count <= 0) {
+                s->error = trDyn("THIS MANUAL HAS NO PAGES");
+            }
         }
         while (doc && count > 0) {
             PdfShared::Req r;
@@ -203,36 +202,13 @@ void NanoMenu::pdfOpen(const std::string& path) {
                 s->busyPage = r.page; s->busyZoom = r.zoom;
             }
             PdfShared::Res out{r.page, r.zoom, 0, 0, {}};
-            {
-                std::lock_guard<std::mutex> lk(gPdfiumMutex);
-                if (FPDF_PAGE page = FPDF_LoadPage(doc, r.page)) {
-                    const float pw = std::max(1.0f, FPDF_GetPageWidthF(page));
-                    const float ph = std::max(1.0f, FPDF_GetPageHeightF(page));
-                    float sc = r.zoom == 0 ? std::min(r.w / pw, r.h / ph) : (r.zoom == 1 ? 1.0f : 2.0f) * r.w / pw;
-                    sc = std::min(sc, std::min(kPdfMaxDim / pw, kPdfMaxDim / ph));
-                    const int w = std::max(1, (int)lroundf(pw * sc)), h = std::max(1, (int)lroundf(ph * sc));
-                    if (FPDF_BITMAP bmp = FPDFBitmap_Create(w, h, 0)) {
-                        FPDFBitmap_FillRect(bmp, 0, 0, w, h, 0xFFFFFFFF);
-                        FPDF_RenderPageBitmap(bmp, page, 0, 0, w, h, 0, FPDF_ANNOT | FPDF_REVERSE_BYTE_ORDER);
-                        const uint8_t* src = (const uint8_t*)FPDFBitmap_GetBuffer(bmp);
-                        const int stride = FPDFBitmap_GetStride(bmp);
-                        out.px.resize((size_t)w * h * 4);
-                        for (int y = 0; y < h; y++) memcpy(&out.px[(size_t)y * w * 4], src + (size_t)y * stride, (size_t)w * 4);
-                        for (size_t i = 3; i < out.px.size(); i += 4) out.px[i] = 0xFF;   // opaque (no alpha bitmap)
-                        out.w = w; out.h = h;
-                        FPDFBitmap_Destroy(bmp);
-                    }
-                    FPDF_ClosePage(page);
-                }
-            }
+            if (r.page >= 0 && r.page < count)
+                nanoseam::pdfDocRender(doc, r.page, r.zoom, r.w, r.h, &out.w, &out.h, &out.px);
             std::lock_guard<std::mutex> lk(s->mu);
             s->busyPage = s->busyZoom = -1;
             if (!s->quit) s->results.push_back(std::move(out));
         }
-        if (doc) {
-            std::lock_guard<std::mutex> lk(gPdfiumMutex);
-            FPDF_CloseDocument(doc);
-        }
+        nanoseam::pdfDocClose(doc);
     }).detach();
 }
 

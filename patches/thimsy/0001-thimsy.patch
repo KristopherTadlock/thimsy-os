@@ -4524,7 +4524,7 @@ index 2ff1dad7970..89bb33a9256 100644
                      } else { close(fd); unlink(tmp.c_str()); }
                  }
 diff --git a/frameworks/base/cmds/gammaos-nano/Android.bp b/frameworks/base/cmds/gammaos-nano/Android.bp
-index 0f747c9a45c..06ddbc05c91 100644
+index 0f747c9a45c..286a157721c 100644
 --- a/frameworks/base/cmds/gammaos-nano/Android.bp
 +++ b/frameworks/base/cmds/gammaos-nano/Android.bp
 @@ -45,8 +45,17 @@ cc_binary {
@@ -4671,7 +4671,7 @@ index 0f747c9a45c..06ddbc05c91 100644
 -        "libaudiofoundation",
 +        "libtinyalsa",  // early menu audio: direct ALSA PCM write, bypasses AudioFlinger (NanoBootChime)
          "libjnigraphics",  // photo viewer: AImageDecoder scaled-on-decode (JPEG/PNG/...)
-+        "libpdfium",       // game manuals (NanoMenuPdf)
++        "libpdfium",       // game manuals (the Pdf seam: platform/firmware/Pdf.cpp)
 +        "libziparchive",   // File Explorer: zip browse / extract / Compress to Zip (NanoArchive)
 +        "liblzma",         // File Explorer: 7z browse / extract (LZMA SDK decoder)
      ],
@@ -7591,10 +7591,10 @@ index 00000000000..4e733e92e77
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoArchive.cpp b/frameworks/base/cmds/gammaos-nano/NanoArchive.cpp
 new file mode 100644
-index 00000000000..b1c1cbd9033
+index 00000000000..04cb79644d7
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoArchive.cpp
-@@ -0,0 +1,956 @@
+@@ -0,0 +1,1000 @@
 +#define LOG_TAG "NanoArchive"
 +
 +#include "NanoArchive.h"
@@ -8143,11 +8143,50 @@ index 00000000000..b1c1cbd9033
 +    size_t mBlockSize = 0;
 +};
 +
++#ifdef NANO_FEATURE_ARCHIVE_RAR
++// RAR through the build's RAR reader (NanoArchive.h, nanoarc::rar), for comic book manuals: entries
++// into memory only. extract() opens its Source with a Progress and is refused here with Err::Rar,
++// exactly where a build without a reader refuses it, so the File Explorer never extracts a RAR.
++class RarSource final : public Source {
++  public:
++    ~RarSource() override { rar::close(mReader); }
++    Err open(const std::string& path, Progress* prog) override {
++        if (prog) return Err::Rar;
++        std::vector<rar::Item> items;
++        Err err = Err::Open;
++        mReader = rar::open(path, &items, &err);
++        if (!mReader) return err == Err::None ? Err::Open : err;
++        mEntries.reserve(items.size());
++        for (size_t i = 0; i < items.size(); i++) {
++            RawEntry e;
++            e.name = std::move(items[i].name);
++            e.size = items[i].size;
++            e.isDir = items[i].isDir;
++            e.isLink = items[i].isLink;
++            e.encrypted = items[i].encrypted;
++            e.unsupported = items[i].unsupported;
++            e.ref = (uint32_t)i;
++            mEntries.push_back(std::move(e));
++        }
++        return Err::None;
++    }
++    Err write(const RawEntry&, int, Progress&, int*) override { return Err::Rar; }
++    Err load(const RawEntry& e, std::vector<uint8_t>* out) override { return rar::load(mReader, e.ref, e.size, out); }
++
++  private:
++    rar::Reader* mReader = nullptr;
++};
++#endif
++
 +Err makeSource(Format fmt, std::unique_ptr<Source>* out) {
 +    switch (fmt) {
 +        case Format::Zip:      out->reset(new ZipSource()); return Err::None;
 +        case Format::SevenZip: out->reset(new SevenZSource()); return Err::None;
++#ifdef NANO_FEATURE_ARCHIVE_RAR
++        case Format::Rar:      out->reset(new RarSource()); return Err::None;
++#else
 +        case Format::Rar:      return Err::Rar;
++#endif
 +        case Format::None:     break;
 +    }
 +    return Err::Open;
@@ -8231,7 +8270,12 @@ index 00000000000..b1c1cbd9033
 +}
 +
 +// The formats makeSource has a Source for.
-+bool canRead(Format fmt) { return fmt == Format::Zip || fmt == Format::SevenZip; }
++bool canRead(Format fmt) {
++#ifdef NANO_FEATURE_ARCHIVE_RAR
++    if (fmt == Format::Rar) return true;
++#endif
++    return fmt == Format::Zip || fmt == Format::SevenZip;
++}
 +
 +Index readIndex(const std::string& archive) { return readIndex(archive, formatFromName(archive)); }
 +
@@ -8553,10 +8597,10 @@ index 00000000000..b1c1cbd9033
 +}  // namespace nanoarc
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoArchive.h b/frameworks/base/cmds/gammaos-nano/NanoArchive.h
 new file mode 100644
-index 00000000000..36296f52979
+index 00000000000..42f144f3a9c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoArchive.h
-@@ -0,0 +1,129 @@
+@@ -0,0 +1,165 @@
 +// Archive reading, extraction and zip creation for the File Explorer.
 +//
 +// Zip goes through libziparchive (read) and ZipWriter (create, deflate); 7z through the LZMA SDK
@@ -8587,7 +8631,9 @@ index 00000000000..36296f52979
 +Format formatFromMagic(const uint8_t* p, size_t n);
 +// The same for a file's first bytes; None when it is not a regular file or can't be read.
 +Format formatFromContent(const std::string& path);
-+// Whether this back end reads the format: zip and 7z. It has no RAR reader, so RAR is refused (Err::Rar).
++// Whether this back end reads the format: zip and 7z, and RAR only where the build has a RAR reader
++// (NANO_FEATURE_ARCHIVE_RAR: Linux, for comic book manuals; see nanoarc::rar below). Without one, RAR
++// is refused (Err::Rar), as on Android.
 +bool canRead(Format fmt);
 +
 +enum class Err {
@@ -8684,6 +8730,40 @@ index 00000000000..36296f52979
 +
 +// Zips a file or folder (deflate) to "<name>.zip" beside it, or "<name> (2).zip", ... if taken.
 +CompressResult compressToZip(const std::string& src, Progress& prog);
++
++// A RAR reader from outside this file, for .cbr comic book manuals (OA-42; CU-PDF). A build defines
++// NANO_FEATURE_ARCHIVE_RAR when it links one: Linux's, on libarchive (nano/platform/linux/
++// ArchiveRar.cpp, built with NANO_WITH_PDF). Android has none and never defines it, so RAR stays
++// refused there. NanoArchive.cpp wraps the reader in its RAR Source, so the rules above hold for RAR
++// as for zip and 7z: names are cleaned, links are left out, readEntry's caps apply. RAR is read into
++// memory only: extract() refuses it (Err::Rar) on every build, so the File Explorer's RAR refusal
++// stays the same on both (OA-42: RAR in the explorer is not part of the alpha).
++namespace rar {
++
++// One entry as the archive lists it (its raw name; NanoArchive.cpp cleans it).
++struct Item {
++    std::string name;
++    uint64_t size = 0;
++    bool isDir = false;
++    bool isLink = false;       // a link or any other file that is not a regular one
++    bool encrypted = false;
++    bool unsupported = false;  // the size is not known up front, so it can't be read safely
++};
++
++// An open RAR. Opaque; used by one thread at a time.
++struct Reader;
++
++// Opens path as a RAR (4 or 5) and lists its entries, in archive order, into *items. nullptr, with
++// *err set (Open, Corrupt, Encrypted for a RAR whose headers are encrypted, TooBig for a list past
++// the reader's caps), when it can't be read.
++Reader* open(const std::string& path, std::vector<Item>* items, Err* err);
++// Entry `index` of open's list into *out: never more than `size` bytes (its listed size), Corrupt
++// when it is not exactly that size, Encrypted or Method when the decoder can't read it.
++Err load(Reader* r, size_t index, uint64_t size, std::vector<uint8_t>* out);
++// Closes the reader. A null one is fine.
++void close(Reader* r);
++
++}  // namespace rar
 +
 +}  // namespace nanoarc
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoAudio.cpp b/frameworks/base/cmds/gammaos-nano/NanoAudio.cpp
@@ -72056,10 +72136,10 @@ index c6a8e9c9dc1..b0d9c20720e 100644
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPdf.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuPdf.cpp
 new file mode 100644
-index 00000000000..b0d12e1ec7f
+index 00000000000..eb677e1f59f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuPdf.cpp
-@@ -0,0 +1,497 @@
+@@ -0,0 +1,473 @@
 +/*
 + * Copyright (C) 2026 GammaOS
 + *
@@ -72075,9 +72155,10 @@ index 00000000000..b0d12e1ec7f
 + */
 +
 +// NanoMenuPdf - full-screen PDF reader for game manuals (Up on the ES-DE game information page).
-+// PDFium renders pages on a worker thread; the render thread uploads them as textures and keeps
-+// the current page and its neighbours. The worker holds its own reference to the shared state, so
-+// closing never waits for a page that is still rendering.
++// The platform's PDF renderer (platform/seams/Pdf.h: PDFium on Android, thimsy-pdf-render on Linux)
++// draws pages on a worker thread; the render thread uploads them as textures and keeps the current
++// page and its neighbours. The worker holds its own reference to the shared state, so closing never
++// waits for a page that is still rendering.
 +// A comic book manual (.cbz, .cb7, .cbr; OA-42) is shown the same way: its worker keeps the archive
 +// open through nanoarc, reads each page's image from it and decodes it with AImageDecoder instead
 +// (NanoManual.h).
@@ -72087,11 +72168,11 @@ index 00000000000..b0d12e1ec7f
 +#include "NanoMenuShaders.h"   // FONT_CHAR_H
 +#include "NanoArchive.h"       // nanoarc: a comic book manual's pages
 +#include "NanoManual.h"        // nanomanual: manual kinds, page order and sizes
++#include "platform/seams/Pdf.h"  // nanoseam: the platform's PDF renderer
 +
 +#include <GLES2/gl2.h>
 +#include <android/bitmap.h>         // ANDROID_BITMAP_FORMAT_RGBA_8888
 +#include <android/imagedecoder.h>   // a comic book page's image
-+#include <fpdfview.h>
 +#include <linux/input.h>
 +#include <utils/SystemClock.h>
 +
@@ -72102,10 +72183,10 @@ index 00000000000..b0d12e1ec7f
 +namespace android {
 +
 +namespace {
-+std::mutex gPdfiumMutex;   // PDFium is not thread safe; a closing reader's worker may still run
-+bool gPdfiumInit = false;
-+constexpr int kPdfMaxDim = 4096;
 +constexpr size_t kPdfMaxTextures = 4;
++// A PDF page and a comic book page cost the same at most (platform/seams/Pdf.h): kPdfMaxTextures
++// of them is the viewer's whole budget, 256 MiB at the very worst, a few MB at screen size.
++static_assert(nanoseam::kPdfMaxDim == nanomanual::kMaxPageDim, "a PDF page and a comic page share one limit");
 +
 +// One page of a comic book manual: its image read from the open archive and decoded, opaque on white
 +// like a PDF page, at the size the view's zoom asks for (nanomanual::pageSize). False when the page
@@ -72237,22 +72318,20 @@ index 00000000000..b0d12e1ec7f
 +        return;
 +    }
 +    std::thread([s, path] {
-+        FPDF_DOCUMENT doc = nullptr;
 +        int count = 0;
-+        unsigned long err = 0;
-+        {
-+            std::lock_guard<std::mutex> lk(gPdfiumMutex);
-+            if (!gPdfiumInit) { FPDF_InitLibrary(); gPdfiumInit = true; }
-+            doc = FPDF_LoadDocument(path.c_str(), nullptr);
-+            if (doc) count = FPDF_GetPageCount(doc);
-+            else err = FPDF_GetLastError();
-+        }
++        nanoseam::PdfErr err = nanoseam::PdfErr::None;
++        nanoseam::PdfDoc* doc = nanoseam::pdfDocOpen(path, &count, &err);
 +        {
 +            std::lock_guard<std::mutex> lk(s->mu);
 +            s->opened = true;
 +            s->pageCount = count;
-+            if (!doc) s->error = err == FPDF_ERR_PASSWORD ? trDyn("THIS MANUAL IS PASSWORD PROTECTED") : trDyn("THIS MANUAL CAN'T BE OPENED");
-+            else if (count <= 0) s->error = trDyn("THIS MANUAL HAS NO PAGES");
++            if (!doc) {
++                if (err == nanoseam::PdfErr::Password) s->error = trDyn("THIS MANUAL IS PASSWORD PROTECTED");
++                else if (err == nanoseam::PdfErr::Unsupported) s->error = trDyn("UNSUPPORTED MANUAL FORMAT");
++                else s->error = trDyn("THIS MANUAL CAN'T BE OPENED");
++            } else if (count <= 0) {
++                s->error = trDyn("THIS MANUAL HAS NO PAGES");
++            }
 +        }
 +        while (doc && count > 0) {
 +            PdfShared::Req r;
@@ -72265,36 +72344,13 @@ index 00000000000..b0d12e1ec7f
 +                s->busyPage = r.page; s->busyZoom = r.zoom;
 +            }
 +            PdfShared::Res out{r.page, r.zoom, 0, 0, {}};
-+            {
-+                std::lock_guard<std::mutex> lk(gPdfiumMutex);
-+                if (FPDF_PAGE page = FPDF_LoadPage(doc, r.page)) {
-+                    const float pw = std::max(1.0f, FPDF_GetPageWidthF(page));
-+                    const float ph = std::max(1.0f, FPDF_GetPageHeightF(page));
-+                    float sc = r.zoom == 0 ? std::min(r.w / pw, r.h / ph) : (r.zoom == 1 ? 1.0f : 2.0f) * r.w / pw;
-+                    sc = std::min(sc, std::min(kPdfMaxDim / pw, kPdfMaxDim / ph));
-+                    const int w = std::max(1, (int)lroundf(pw * sc)), h = std::max(1, (int)lroundf(ph * sc));
-+                    if (FPDF_BITMAP bmp = FPDFBitmap_Create(w, h, 0)) {
-+                        FPDFBitmap_FillRect(bmp, 0, 0, w, h, 0xFFFFFFFF);
-+                        FPDF_RenderPageBitmap(bmp, page, 0, 0, w, h, 0, FPDF_ANNOT | FPDF_REVERSE_BYTE_ORDER);
-+                        const uint8_t* src = (const uint8_t*)FPDFBitmap_GetBuffer(bmp);
-+                        const int stride = FPDFBitmap_GetStride(bmp);
-+                        out.px.resize((size_t)w * h * 4);
-+                        for (int y = 0; y < h; y++) memcpy(&out.px[(size_t)y * w * 4], src + (size_t)y * stride, (size_t)w * 4);
-+                        for (size_t i = 3; i < out.px.size(); i += 4) out.px[i] = 0xFF;   // opaque (no alpha bitmap)
-+                        out.w = w; out.h = h;
-+                        FPDFBitmap_Destroy(bmp);
-+                    }
-+                    FPDF_ClosePage(page);
-+                }
-+            }
++            if (r.page >= 0 && r.page < count)
++                nanoseam::pdfDocRender(doc, r.page, r.zoom, r.w, r.h, &out.w, &out.h, &out.px);
 +            std::lock_guard<std::mutex> lk(s->mu);
 +            s->busyPage = s->busyZoom = -1;
 +            if (!s->quit) s->results.push_back(std::move(out));
 +        }
-+        if (doc) {
-+            std::lock_guard<std::mutex> lk(gPdfiumMutex);
-+            FPDF_CloseDocument(doc);
-+        }
++        nanoseam::pdfDocClose(doc);
 +    }).detach();
 +}
 +
@@ -125027,6 +125083,112 @@ index 00000000000..a31bab2117d
 +
 +}  // namespace overlaylayer
 +}  // namespace nanoseam
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Pdf.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Pdf.cpp
+new file mode 100644
+index 00000000000..b498cf51ccf
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Pdf.cpp
+@@ -0,0 +1,100 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// Android's PDF renderer (platform/seams/Pdf.h; CU-PDF): PDFium in Nano's process. The PDFium calls
++// NanoMenuPdf.cpp's worker made before, moved here unchanged: the same calls in the same order under
++// the same global lock, the same render flags, the same white fill and the same opaque copy. The
++// page's size comes from pdfPageFit, which holds the arithmetic the worker did inline.
++
++#include "platform/seams/Pdf.h"
++
++#include <string.h>
++
++#include <mutex>
++
++#include <fpdfview.h>
++
++namespace nanoseam {
++
++namespace {
++std::mutex gPdfiumMutex;   // PDFium is not thread safe; a closing reader's worker may still run
++bool gPdfiumInit = false;
++}  // namespace
++
++struct PdfDoc {
++    FPDF_DOCUMENT doc = nullptr;
++};
++
++PdfDoc* pdfDocOpen(const std::string& path, int* pageCount, PdfErr* err) {
++    FPDF_DOCUMENT doc = nullptr;
++    int count = 0;
++    unsigned long e = 0;
++    {
++        std::lock_guard<std::mutex> lk(gPdfiumMutex);
++        if (!gPdfiumInit) { FPDF_InitLibrary(); gPdfiumInit = true; }
++        doc = FPDF_LoadDocument(path.c_str(), nullptr);
++        if (doc) count = FPDF_GetPageCount(doc);
++        else e = FPDF_GetLastError();
++    }
++    if (!doc) {
++        *pageCount = 0;
++        *err = e == FPDF_ERR_PASSWORD ? PdfErr::Password : PdfErr::Open;
++        return nullptr;
++    }
++    *pageCount = count;
++    *err = PdfErr::None;
++    PdfDoc* d = new PdfDoc();
++    d->doc = doc;
++    return d;
++}
++
++bool pdfDocRender(PdfDoc* d, int pageIndex, int zoom, int boxW, int boxH, int* outW, int* outH,
++                  std::vector<uint8_t>* px) {
++    px->clear();
++    *outW = *outH = 0;
++    if (!d) return false;
++    std::lock_guard<std::mutex> lk(gPdfiumMutex);
++    if (FPDF_PAGE page = FPDF_LoadPage(d->doc, pageIndex)) {
++        const float pw = std::max(1.0f, FPDF_GetPageWidthF(page));
++        const float ph = std::max(1.0f, FPDF_GetPageHeightF(page));
++        int w = 0, h = 0;
++        pdfPageFit(pw, ph, zoom, boxW, boxH, &w, &h);
++        if (FPDF_BITMAP bmp = FPDFBitmap_Create(w, h, 0)) {
++            FPDFBitmap_FillRect(bmp, 0, 0, w, h, 0xFFFFFFFF);
++            FPDF_RenderPageBitmap(bmp, page, 0, 0, w, h, 0, FPDF_ANNOT | FPDF_REVERSE_BYTE_ORDER);
++            const uint8_t* src = (const uint8_t*)FPDFBitmap_GetBuffer(bmp);
++            const int stride = FPDFBitmap_GetStride(bmp);
++            px->resize((size_t)w * h * 4);
++            for (int y = 0; y < h; y++) memcpy(&(*px)[(size_t)y * w * 4], src + (size_t)y * stride, (size_t)w * 4);
++            for (size_t i = 3; i < px->size(); i += 4) (*px)[i] = 0xFF;   // opaque (no alpha bitmap)
++            *outW = w; *outH = h;
++            FPDFBitmap_Destroy(bmp);
++        }
++        FPDF_ClosePage(page);
++    }
++    return !px->empty();
++}
++
++void pdfDocClose(PdfDoc* d) {
++    if (!d) return;
++    {
++        std::lock_guard<std::mutex> lk(gPdfiumMutex);
++        FPDF_CloseDocument(d->doc);
++    }
++    delete d;
++}
++
++}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/PerfMode.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/PerfMode.cpp
 new file mode 100644
 index 00000000000..4486cfacba6
@@ -127386,6 +127548,97 @@ index 00000000000..46ec14f0073
 +};
 +
 +}  // namespace overlaylayer
++}  // namespace nanoseam
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/Pdf.h b/frameworks/base/cmds/gammaos-nano/platform/seams/Pdf.h
+new file mode 100644
+index 00000000000..d650411341f
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/seams/Pdf.h
+@@ -0,0 +1,85 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// Pdf: the platform's PDF renderer for the game manual viewer (NanoMenuPdf.cpp; CU-PDF,
++// docs/linux/DECISIONS.md, linux/docs/manuals.md). The viewer's worker thread, its page requests,
++// the textures, zoom and input are shared; opening a PDF, counting its pages and drawing one page
++// into RGBA pixels are the platform's. Comic book manuals (.cbz, .cb7, .cbr) do not come here: the
++// viewer reads them through nanoarc and decodes their images itself (NanoManual.h).
++//
++//   Android (platform/firmware/Pdf.cpp): PDFium in Nano's process, the calls NanoMenuPdf.cpp made
++//     before, moved unchanged, under the same global lock ("PDFium is not thread safe").
++//   Linux (platform/linux/Pdf.cpp): thimsy-pdf-render (linux/src/thimsy-pdf-render, Poppler, a
++//     separate MIT program whose binary is a GPL combined work: OA-43), one process per open
++//     manual, spoken to over a socket. Without the helper in the image every open fails with
++//     Unsupported and the viewer says so (logged once).
++//   The host (platform/host/Pdf.cpp): a fake that counts a file's "/Type /Page" objects and draws
++//     each page as a white sheet with its number, for the headless scenarios and the unit tests.
++//
++// Threads: a document is used by one thread at a time (the viewer's worker, which opens, renders and
++// closes it). Every call blocks for as long as the work takes; none is ever made on the render
++// thread.
++#pragma once
++
++#include <stdint.h>
++
++#include <algorithm>
++#include <cmath>
++#include <string>
++#include <vector>
++
++namespace nanoseam {
++
++// The largest side of a rendered page, in pixels, on every platform: a page is at most
++// kPdfMaxDim x kPdfMaxDim x 4 bytes (64 MiB), the same limit as a comic book page
++// (nanomanual::kMaxPageDim; NanoMenuPdf.cpp checks they agree).
++constexpr int kPdfMaxDim = 4096;
++
++// The size a page of pw x ph points is rendered at for the viewer's zoom (0 fits the page in the
++// boxW x boxH box, 1 fits its width, 2 is twice the width), never over kPdfMaxDim on either side,
++// at least 1. pw and ph are at least 1 (the platform clamps them). Every platform renders at the
++// size this gives, so a page is the same size on both builds.
++inline void pdfPageFit(float pw, float ph, int zoom, int boxW, int boxH, int* w, int* h) {
++    float sc = zoom == 0 ? std::min(boxW / pw, boxH / ph) : (zoom == 1 ? 1.0f : 2.0f) * boxW / pw;
++    sc = std::min(sc, std::min(kPdfMaxDim / pw, kPdfMaxDim / ph));
++    *w = std::max(1, (int)lroundf(pw * sc));
++    *h = std::max(1, (int)lroundf(ph * sc));
++}
++
++enum class PdfErr {
++    None,
++    Open,          // missing, unreadable, damaged or not a PDF
++    Password,      // the document needs a password
++    Unsupported,   // this build has no PDF renderer (Linux without thimsy-pdf-render)
++};
++
++// An open document. Opaque; closed with pdfDocClose.
++struct PdfDoc;
++
++// Opens the PDF at path. Returns the document and sets *pageCount (which may be 0: the viewer then
++// says the manual has no pages), or returns nullptr with *err set and *pageCount 0.
++PdfDoc* pdfDocOpen(const std::string& path, int* pageCount, PdfErr* err);
++
++// Draws page (0-based) of doc at the size pdfPageFit gives for zoom and the box: opaque RGBA rows
++// of *w x 4 bytes, no padding, the page on white. False, with *out empty, when the page can't be
++// drawn (the viewer shows it as a page that can't be shown and does not ask again).
++bool pdfDocRender(PdfDoc* doc, int page, int zoom, int boxW, int boxH, int* w, int* h,
++                  std::vector<uint8_t>* out);
++
++// Closes doc and frees what it holds (Linux: ends its helper process). A null doc is fine.
++void pdfDocClose(PdfDoc* doc);
++
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/PerfMode.h b/frameworks/base/cmds/gammaos-nano/platform/seams/PerfMode.h
 new file mode 100644
@@ -218962,10 +219215,10 @@ index b7a812e4485..c1823b14cd6 100644
 +liblog; `tools/esde-parsecheck` loads every theme in a folder across its full capability matrix.
 diff --git a/frameworks/base/cmds/gammaos-nano/test/archive/NanoArchive_test.cpp b/frameworks/base/cmds/gammaos-nano/test/archive/NanoArchive_test.cpp
 new file mode 100644
-index 00000000000..e1ed73be2b6
+index 00000000000..2deebffc43d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/archive/NanoArchive_test.cpp
-@@ -0,0 +1,716 @@
+@@ -0,0 +1,775 @@
 +// Host tests for NanoArchive (zip via libziparchive, 7z via the LZMA SDK), and comic book manual pages
 +// read through it (NanoManual).
 +//
@@ -218980,6 +219233,7 @@ index 00000000000..e1ed73be2b6
 +
 +#include <dirent.h>
 +#include <fcntl.h>
++#include <string.h>
 +#include <sys/stat.h>
 +#include <sys/statfs.h>
 +#include <unistd.h>
@@ -219681,7 +219935,177 @@ index 00000000000..e1ed73be2b6
 +    EXPECT_TRUE(nanomanual::comicPages(idx.entries).empty());
 +}
 +
++// The comic manual fixtures (CU-PDF; nano/test/archive/make_comic_fixtures.py): the same five entries
++// in comic.cbz (a stored zip) and comic.cbr (a stored RAR 5): p10.png, p2.png, p1.png (PNGs 4, 3 and
++// 2 pixels wide), notes.txt and __MACOSX/._p1.png.
++uint32_t pngWidth(const std::vector<uint8_t>& d) {
++    static const uint8_t kSig[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'};
++    if (d.size() < 24 || memcmp(d.data(), kSig, 8) != 0) return 0;
++    return (uint32_t)d[16] << 24 | (uint32_t)d[17] << 16 | (uint32_t)d[18] << 8 | d[19];
++}
++
++TEST_F(ArchiveTest, ComicFixtureCbz) {
++    const std::string a = nanotest::fixture("archive/comic.cbz");
++    ASSERT_EQ(nanomanual::kindOf(a), nanomanual::Kind::Comic);
++    const Format fmt = comicFormatOf(a);
++    ASSERT_EQ(fmt, Format::Zip);
++    Index idx;
++    const nanoarc::ArchivePtr arc(nanoarc::openArchive(a, fmt, &idx));
++    ASSERT_TRUE(arc);
++    const std::vector<std::string> pages = nanomanual::comicPages(idx.entries);
++    ASSERT_EQ(pages, (std::vector<std::string>{"p1.png", "p2.png", "p10.png"}));
++    const uint32_t widths[] = {2, 3, 4};
++    for (size_t i = 0; i < pages.size(); i++) {
++        const EntryData d =
++            nanoarc::readEntry(arc.get(), pages[i], nanomanual::kMaxPageBytes, nanomanual::kMaxBlockBytes);
++        ASSERT_EQ(d.err, Err::None) << pages[i];
++        EXPECT_EQ(pngWidth(d.data), widths[i]) << pages[i];
++    }
++}
++
++// The same pages from the RAR, where this build has a RAR reader (Linux's image, NANO_FEATURE_ARCHIVE_RAR);
++// refused as an unsupported format where it has none (Android, and this host test as built by
++// archive.mk), exactly as the viewer says it.
++TEST_F(ArchiveTest, ComicFixtureCbr) {
++    const std::string a = nanotest::fixture("archive/comic.cbr");
++    const Format fmt = comicFormatOf(a);
++    ASSERT_EQ(fmt, Format::Rar);
++    Index idx;
++    const nanoarc::ArchivePtr arc(nanoarc::openArchive(a, fmt, &idx));
++    if (!nanoarc::canRead(Format::Rar)) {
++        EXPECT_FALSE(arc);
++        EXPECT_EQ(idx.err, Err::Rar);
++        EXPECT_TRUE(nanomanual::unsupportedFormat(idx.err));
++        return;
++    }
++    ASSERT_TRUE(arc);
++    const std::vector<std::string> pages = nanomanual::comicPages(idx.entries);
++    ASSERT_EQ(pages, (std::vector<std::string>{"p1.png", "p2.png", "p10.png"}));
++    const uint32_t widths[] = {2, 3, 4};
++    for (size_t i = 0; i < pages.size(); i++) {
++        const EntryData d =
++            nanoarc::readEntry(arc.get(), pages[i], nanomanual::kMaxPageBytes, nanomanual::kMaxBlockBytes);
++        ASSERT_EQ(d.err, Err::None) << pages[i];
++        EXPECT_EQ(pngWidth(d.data), widths[i]) << pages[i];
++    }
++    // RAR is never extracted, with or without a reader (the File Explorer's refusal, OA-42).
++    Progress prog;
++    EXPECT_EQ(nanoarc::extract(a, "", tmp + "/out", true, prog).err, Err::Rar);
++}
++
 +}  // namespace
+diff --git a/frameworks/base/cmds/gammaos-nano/test/archive/make_comic_fixtures.py b/frameworks/base/cmds/gammaos-nano/test/archive/make_comic_fixtures.py
+new file mode 100644
+index 00000000000..98ac27146ef
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/archive/make_comic_fixtures.py
+@@ -0,0 +1,106 @@
++#!/usr/bin/env python3
++# Copyright (C) 2026 The Thimsy OS Project
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#      http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++"""Writes the comic book manual fixtures (CU-PDF): test/fixtures/archive/comic.cbz and comic.cbr.
++
++Both hold the same five entries, in this order: p10.png (4 x 2), p2.png (3 x 2), p1.png (2 x 2),
++notes.txt and __MACOSX/._p1.png (AppleDouble junk), so a comic's pages come out as p1, p2, p10.
++comic.cbz is a stored zip; comic.cbr is a RAR 5 archive with stored entries, written from the RAR 5.0
++format description (www.rarlab.com/technote.htm): no RAR tool is needed or used. Deterministic: the
++same bytes every run. Standard library only, Python 3.8 or later:
++
++    py -3.12 nano/test/archive/make_comic_fixtures.py
++"""
++import os
++import struct
++import zipfile
++import zlib
++
++HERE = os.path.dirname(os.path.abspath(__file__))
++OUT = os.path.join(HERE, "..", "fixtures", "archive")
++
++
++def png(w, h, rgb):
++    """An 8-bit RGB PNG of one colour."""
++    def chunk(kind, data):
++        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
++    rows = b"".join(b"\x00" + bytes(rgb) * w for _ in range(h))
++    ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
++    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(rows, 9))
++            + chunk(b"IEND", b""))
++
++
++ENTRIES = [
++    ("p10.png", png(4, 2, (0, 0, 255))),
++    ("p2.png", png(3, 2, (0, 255, 0))),
++    ("p1.png", png(2, 2, (255, 0, 0))),
++    ("notes.txt", b"Not a page.\n"),
++    ("__MACOSX/._p1.png", b"\x00\x05\x16\x07AppleDouble junk"),
++]
++
++
++def vint(n):
++    out = bytearray()
++    while True:
++        b = n & 0x7F
++        n >>= 7
++        if n:
++            out.append(b | 0x80)
++        else:
++            out.append(b)
++            return bytes(out)
++
++
++def rar5_block(body, data=b""):
++    """A RAR 5 block: CRC32 of (size vint + body), the size, the body, then the data area."""
++    size = vint(len(body))
++    return struct.pack("<I", zlib.crc32(size + body) & 0xFFFFFFFF) + size + body + data
++
++
++def rar5(entries):
++    out = bytearray(b"Rar!\x1a\x07\x01\x00")
++    # Main archive header: type 1, no header flags, no archive flags.
++    out += rar5_block(vint(1) + vint(0) + vint(0))
++    for name, data in entries:
++        nb = name.encode("utf-8")
++        body = (vint(2)                     # file header
++                + vint(0x0002)              # header flags: a data area follows
++                + vint(len(data))           # data size
++                + vint(0x0004)              # file flags: data CRC32 present
++                + vint(len(data))           # unpacked size
++                + vint(0o100644)            # attributes: a regular file (Unix mode)
++                + struct.pack("<I", zlib.crc32(data) & 0xFFFFFFFF)
++                + vint(0)                   # compression: version 0, stored, 128 KiB window
++                + vint(1)                   # host OS: Unix
++                + vint(len(nb)) + nb)
++        out += rar5_block(body, data)
++    # End of archive header: type 5, no flags.
++    out += rar5_block(vint(5) + vint(0) + vint(0))
++    return bytes(out)
++
++
++def main():
++    os.makedirs(OUT, exist_ok=True)
++    with zipfile.ZipFile(os.path.join(OUT, "comic.cbz"), "w", zipfile.ZIP_STORED) as z:
++        for name, data in ENTRIES:
++            info = zipfile.ZipInfo(name, date_time=(2026, 12, 8, 0, 0, 0))
++            info.external_attr = 0o100644 << 16
++            info.create_system = 3
++            z.writestr(info, data)
++    with open(os.path.join(OUT, "comic.cbr"), "wb") as f:
++        f.write(rar5(ENTRIES))
++
++
++if __name__ == "__main__":
++    main()
 diff --git a/frameworks/base/cmds/gammaos-nano/test/bootlogo/base_1280x720.sha256 b/frameworks/base/cmds/gammaos-nano/test/bootlogo/base_1280x720.sha256
 new file mode 100644
 index 00000000000..d761dd555d4
@@ -226381,6 +226805,39 @@ l6&?WqAOHXW5C8xGAOHXWAOHXWAOHXW0D%9YAOHXW001TrA+`Vj
 
 literal 0
 KcmV+b0RR6000031
+
+diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/archive/comic.cbr b/frameworks/base/cmds/gammaos-nano/test/fixtures/archive/comic.cbr
+new file mode 100644
+index 0000000000000000000000000000000000000000..cd93f33d23115b5ff0cb67afe5e0a8c09fdbc1e9
+GIT binary patch
+literal 418
+zcmWGaEK-zWXJj}kWo*RE$iT4d@JD?yCMFLSk0s4aRTC~*Ffg(g7#ipm<fV58___0P
+zNpUeSFz|YMxC8-d79eKgU;>gKPQ5Y#Qv9ASjv*Ddk`oes^tVi~V2Izv{`14?prt@5
+z22WQ%mvv4FO_?@FzKO!D*nD(n5d$Mzfe{WHn1LE0HVBD*^hLJe$9V?V0x<^b8?3*%
+zXTDWOw!xQcvOLfRPZm$0CtA0~6@Y9o#9;%-^$;8WUYS)4<Oo3h@Z<ae1{WRyE(ZB`
+z%zu;Pc1I&yv8~Q3LxPEkhlK}d#gA_9WCljgy!?{XV!e`z62JTsg+zsd#Pn1>uDi>b
+z4=OM*iLi(O6?)r5K4oAOjF0zqboLL9(ASHHIE#T*jNP%IAScx&zceW)RUxZ1FI#ex
+Kl_@hT0|Nl<3vulL
+
+literal 0
+HcmV?d00001
+
+diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/archive/comic.cbz b/frameworks/base/cmds/gammaos-nano/test/fixtures/archive/comic.cbz
+new file mode 100644
+index 0000000000000000000000000000000000000000..1634a48e2076bf06a66dc76f10975e38f845324d
+GIT binary patch
+literal 741
+zcmWIWW@Zs#fPjwJstK1YJb)Y!W(VQ|Lj%2ny!6fhKX+a(DK4N0ucwDg5Rhg8VkQnI
+zAo=0cD-$5a@9E+gQgJIeA>l`V%LEIC_+9KjKdcT~3Y22-boFyt=akSCfMVI^qdSXW
+zmazd<6&T^Liy0^hu}etoqc4yHx9i7w2G;^H2J0KFzqx0=RR>Dpu&Z@jT!AM@7Kp)i
+z8RD=D<Rge(f3M6c266<T{`ztL0D}vU02hP&JLbR1al4~|ayTse(e0hg1C#|}P9V<9
+zFG(%dE2${)%P&z#R47PHPu1f>4GV9Z$fuxa0AWEOj*s_sboLL9(ASGE06Ud|RgB%S
+zpdcsJCBHN&CsiS<G%q{An~_O`8F%af%>jcYjUWmdm*|?%V*#RtfniBwE=UtNPSEwB
+zhbBVLO|V6vutnE{9w-PsZj4Algsu%eU=Z3Wf!Z*FDZrZ*6uk_rKqw4Uum^}47yv4U
+BlX?IE
+
+literal 0
+HcmV?d00001
 
 diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/archive/copy.7z b/frameworks/base/cmds/gammaos-nano/test/fixtures/archive/copy.7z
 new file mode 100644
