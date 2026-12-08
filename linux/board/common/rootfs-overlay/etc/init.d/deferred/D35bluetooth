@@ -25,7 +25,8 @@
 # after the agent, the loopback sound card the Bluetooth output plays
 # through (snd-aloop as card 7, id ThimsyBt; device.json's
 # audio.bt_card_index moves it), bluealsa (bluez-alsa's daemon, profile
-# a2dp-source, codecs SBC, aptX, aptX HD and LDAC: OA-83, OQ-A2DP) and
+# a2dp-source, codecs SBC, aptX and LDAC: OA-83, OQ-A2DP; and aptX HD,
+# which libopenaptx adds: CU-AUDIO-BT-1) and
 # thimsy-btaudio, which copies the loopback to the connected sink and tells
 # thimsy-session so (sys.thimsy.audio.a2dp). A bluealsa that exits at once
 # (a codec the image lacks) is started again with SBC only. Stop ends them
@@ -88,7 +89,8 @@ BLUEALSA_LOG=$R/run/thimsy/log/bluealsa.log
 BTAUDIO_PID=$R/run/thimsy-btaudio.pid
 BTAUDIO_LOG=$R/run/thimsy/log/btaudio.log
 BTAUDIO_KEY=$R/run/thimsy/props/sys.thimsy.audio.a2dp
-# The codecs besides SBC (OQ-A2DP); /etc/thimsy/init.conf may change them.
+# The codecs besides SBC: aptX and LDAC (OA-83, OQ-A2DP), and aptX HD, which
+# libopenaptx adds (CU-AUDIO-BT-1); /etc/thimsy/init.conf may change them.
 : "${THIMSY_BLUEALSA_CODECS:=-c aptX -c aptX-HD -c LDAC --ldac-abr}"
 # bluealsa's level for a sink's first connection, until thimsy-session sets
 # the level of the output (its default is 100 %).

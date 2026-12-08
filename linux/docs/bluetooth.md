@@ -136,8 +136,9 @@ while a game opens its own. So the Bluetooth output is a sound card of its own:
 
 - `D35bluetooth` loads `snd-aloop` as card 7 with id `ThimsyBt` (`device.json`'s
   `audio.bt_card_index` moves it; a kernel module, so devices without Bluetooth never have it),
-  then starts `bluealsa -p a2dp-source` with the codecs aptX, aptX HD and LDAC (`--ldac-abr`) besides
-  SBC (OA-83, OQ-A2DP; no AAC) and a first-connection volume of 40 %, then `thimsy-btaudio`. A
+  then starts `bluealsa -p a2dp-source` with the codecs aptX and LDAC (`--ldac-abr`) besides SBC
+  (OA-83, OQ-A2DP; no AAC), aptX HD, which libopenaptx adds (CU-AUDIO-BT-1), and a
+  first-connection volume of 40 %, then `thimsy-btaudio`. A
   bluealsa that exits at once is started again with SBC only. Stop ends them first and removes the
   key.
 - `thimsy-btaudio` watches bluez-alsa's control device: an `A2DP` control means a sink is

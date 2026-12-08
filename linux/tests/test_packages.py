@@ -918,6 +918,7 @@ BT_TREE = {
                    "usr/lib/alsa-lib/libasound_module_pcm_bluealsa.so": None,
                    "usr/lib/alsa-lib/libasound_module_ctl_bluealsa.so": None,
                    "etc/alsa/conf.d/20-bluealsa.conf": "conf", "etc/dbus-1/system.d/bluealsa.conf": "conf"},
+    "sbc": {"usr/lib/libsbc.so.1": None},
     "libopenaptx": {"usr/lib/libopenaptx.so.0": None},
     "ldacbt": {"usr/lib/libldacBT_enc.so.2": None, "usr/lib/libldacBT_abr.so.2": None},
     "libthimsy-audioroute": {"usr/lib/alsa-lib/libasound_module_pcm_thimsy_route.so": None,
@@ -953,7 +954,7 @@ OTHER = ("etc/init.d/deferred/D35bluetooth", "etc/init.d/deferred/D30net", "var/
 # EXTRA's files in the fixture: the overlay's and the link (OTHER), thimsy-btaudio (BT_TREE).
 BT_EXTRA = ["etc/init.d/deferred/D35bluetooth", "var/lib/bluetooth", "etc/alsa/conf.d/25-bluealsa.conf",
             "usr/bin/thimsy-btaudio", "usr/share/thimsy/features/bluetooth-audio"]
-BT_PACKAGES = ["dbus", "bluez5_utils", "thimsy-btagent", "bluez-alsa", "libopenaptx", "ldacbt"]
+BT_PACKAGES = ["dbus", "bluez5_utils", "thimsy-btagent", "bluez-alsa", "sbc", "libopenaptx", "ldacbt"]
 
 
 class BtPack(unittest.TestCase):
@@ -1100,7 +1101,7 @@ class BtPack(unittest.TestCase):
         Bluetooth output's own files (25-bluealsa.conf, thimsy-btaudio, Cap::BluetoothAudio's
         marker) belong to devices with Bluetooth only. D35bluetooth starts bluealsa: the pack must
         hold it."""
-        for pkg in ("bluez-alsa", "libopenaptx", "ldacbt"):
+        for pkg in ("bluez-alsa", "sbc", "libopenaptx", "ldacbt"):
             self.assertIn(pkg, bt_pack.PACKAGES)
         self.assertIn("bluealsa", bt_pack.REQUIRED)
         for rel in ("etc/alsa/conf.d/25-bluealsa.conf", "usr/bin/thimsy-btaudio",
@@ -1111,7 +1112,8 @@ class BtPack(unittest.TestCase):
         tree = self.work / "bluetooth"
         for rel in ("usr/bin/bluealsa", "usr/lib/alsa-lib/libasound_module_pcm_bluealsa.so",
                     "usr/lib/alsa-lib/libasound_module_ctl_bluealsa.so", "etc/alsa/conf.d/20-bluealsa.conf",
-                    "usr/lib/libopenaptx.so.0", "usr/lib/libldacBT_enc.so.2", "usr/bin/thimsy-btaudio",
+                    "usr/lib/libsbc.so.1", "usr/lib/libopenaptx.so.0", "usr/lib/libldacBT_enc.so.2",
+                    "usr/bin/thimsy-btaudio",
                     "etc/alsa/conf.d/25-bluealsa.conf", "usr/share/thimsy/features/bluetooth-audio"):
             self.assertTrue((tree / rel).is_file(), rel)
             self.assertFalse(os.path.lexists(str(self.target / rel)), rel)
@@ -1127,7 +1129,7 @@ class BtPack(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("would lack bluealsa", err)
         # The fragment that adds BlueZ selects bluez-alsa and the codecs OA-83 chose (OQ-A2DP): SBC
-        # (bluez-alsa's own), aptX and aptX HD, LDAC; no fdk-aac.
+        # (bluez-alsa's own), aptX, LDAC; no fdk-aac. libopenaptx adds aptX HD (CU-AUDIO-BT-1).
         frag = (LINUX / "configs/fragments/bluetooth.fragment").read_text(encoding="utf-8")
         for sym in ("BR2_PACKAGE_BLUEZ_ALSA=y", "BR2_PACKAGE_LIBOPENAPTX=y", "BR2_PACKAGE_LDACBT=y"):
             self.assertIn(sym, frag)

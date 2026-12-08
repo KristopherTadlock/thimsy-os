@@ -65,8 +65,9 @@ from typing import Dict, List, Optional, Set
 # (the pairing agent, BT-AGENT) links libdbus, which leaves the root with the
 # pack, so it goes too (rule 3 would fail the build otherwise). bluez-alsa
 # (Bluetooth audio, AUDIO-BT) links libdbus too, and its codec libraries
-# (libopenaptx: aptX and aptX HD; ldacbt: LDAC) serve only it.
-PACKAGES = ("dbus", "bluez5_utils", "thimsy-btagent", "bluez-alsa", "libopenaptx", "ldacbt")
+# (sbc: libsbc, SBC; libopenaptx: aptX and aptX HD; ldacbt: LDAC) serve only
+# it. Rule 3 fails the build if a program left in the root needs one.
+PACKAGES = ("dbus", "bluez5_utils", "thimsy-btagent", "bluez-alsa", "sbc", "libopenaptx", "ldacbt")
 # Thimsy's own Bluetooth files in the tier root, outside those packages: the
 # init script, the pairings' link, and Bluetooth audio's (AUDIO-BT) ALSA ends,
 # forwarder (libthimsy-audioroute's thimsy-btaudio) and Cap::BluetoothAudio's
