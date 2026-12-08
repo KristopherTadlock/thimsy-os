@@ -81,14 +81,15 @@ inline std::string canonicalFolderPath(const std::string& in) {
 }
 
 // /storage/<id>[/...] where <id> is a drive: not internal storage (emulated, self), not the card's
-// own thimsy/ folder, not a hidden folder (.config).
+// own thimsy/ folder, not the data partition's lost+found (/storage is its ext4 root), not a hidden
+// folder (.config).
 inline bool isRemovableFolderPath(const std::string& path) {
     const std::string p = canonicalFolderPath(path);
     if (!startsWith(p, "/storage/")) return false;
     const std::string rest = p.substr(9);
     const std::string vol = rest.substr(0, rest.find('/'));
     if (vol.empty() || vol[0] == '.') return false;
-    return vol != "emulated" && vol != "self" && vol != "thimsy";
+    return vol != "emulated" && vol != "self" && vol != "thimsy" && vol != "lost+found";
 }
 
 inline bool isSupportedFolderPath(const std::string& path) {

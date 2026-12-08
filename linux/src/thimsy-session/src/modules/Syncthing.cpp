@@ -45,7 +45,8 @@ Ms restartDelay(int failures) {
 }
 
 std::vector<std::string> daemonArgs(const std::string& binary, const std::string& home) {
-    return {binary, "serve", "--home=" + home, "--no-browser", "--no-upgrade", "--no-port-probing"};
+    return {binary, "serve", "--home=" + home, "--no-browser", "--no-upgrade", "--no-port-probing",
+            "--no-restart"};
 }
 
 std::vector<std::string> daemonEnv(const std::string& home) {
@@ -234,7 +235,10 @@ bool coverKeeping(const std::string& dir, const std::vector<std::string>& keepPa
     return true;
 }
 
-// The folder's own mount, read-only (nothing below it is mounted separately).
+// The folder's (or file's) own mount, bound over itself read-only. The bind is not recursive, so
+// what is mounted below it is hidden (for /sys: configfs, the cgroup tree, debugfs). The remount
+// sets the bind's flags outright, so it states nosuid, nodev and noexec too (none of these places
+// holds a program the daemon runs).
 bool readOnlyBind(const std::string& dir, std::string* err) {
     struct stat st;
     if (stat(dir.c_str(), &st) != 0) return true;   // not there: nothing to protect
@@ -242,6 +246,9 @@ bool readOnlyBind(const std::string& dir, std::string* err) {
     unsigned long ro = MS_REMOUNT;
     ro |= MS_BIND;
     ro |= MS_RDONLY;
+    ro |= MS_NOSUID;
+    ro |= MS_NODEV;
+    ro |= MS_NOEXEC;
     if (::mount(nullptr, dir.c_str(), nullptr, ro, nullptr) != 0) return fail(err, "read-only " + dir);
     return true;
 }
@@ -257,7 +264,10 @@ std::string resolvConfUnder(const std::string& dir) {
 
 // The daemon's mount namespace (Syncthing.h): a slave of the session's, the pack mounted in it,
 // /storage/.config showing only the home (and the time zone link's file), /run/thimsy only the pack
-// (and resolv.conf if it lives there), /storage/thimsy read-only.
+// (and resolv.conf if it lives there), /storage/thimsy read-only. Root without capabilities still
+// owns root's files (CU-SYNCTHING-7), so /dev shows only the few nodes a Go program needs, /sys is
+// read-only without what is mounted under it, and /proc's kernel controls are read-only (the paths
+// a container runtime makes read-only).
 bool enterSandbox(std::string* err) {
     if (unshare(CLONE_NEWNS) != 0) return fail(err, "unshare");
     unsigned long slave = MS_REC;
@@ -269,7 +279,18 @@ bool enterSandbox(std::string* err) {
     const std::string resolv = resolvConfUnder("/run/thimsy");
     if (!resolv.empty()) runKeep.push_back(resolv);
     if (!coverKeeping("/run/thimsy", runKeep, err)) return false;
-    return readOnlyBind("/storage/thimsy", err);
+    if (!readOnlyBind("/storage/thimsy", err)) return false;
+    // The pack is mounted by now, so the loop device is no longer needed. The kept nodes are binds
+    // of /dev's own, with its mount's flags, so they work under the nodev tmpfs; the disks,
+    // /dev/loop-control and the rest are gone.
+    if (!coverKeeping("/dev", {"/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom"}, err)) {
+        return false;
+    }
+    if (!readOnlyBind("/sys", err)) return false;
+    for (const char* p : {"/proc/sys", "/proc/sysrq-trigger", "/proc/irq", "/proc/bus"}) {
+        if (!readOnlyBind(p, err)) return false;
+    }
+    return true;
 }
 
 int chownToNano(const char* path, const struct stat*, int, struct FTW*) {
@@ -354,7 +375,7 @@ class SystemSyncthingIo : public SyncthingIo {
         }
         for (const std::string& e : daemonEnv(home)) s.env.push_back(e);
         s.logFile = ctx_.path(kLogFile);
-        s.newSession = true;   // its own process group: Syncthing's monitor and its child
+        s.newSession = true;   // its own process group, so a stop reaches all of it
         s.nice = kNice;
         s.oomScoreAdj = kOomScoreAdj;
         s.ioprioIdle = true;

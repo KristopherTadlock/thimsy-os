@@ -19,17 +19,23 @@
 //     0.0.0.0:8384 with a sign-in, then asks for a restart.
 //   - The daemon runs as Nano's user: while Nano is still root (kRunAsNano false until OA-27's switch,
 //     as Session.cpp's kNanoRunsAsNano), as uid 0 with every capability dropped (bounding set
-//     included), no_new_privs and SECBIT_NOROOT, so it can do no more than a user owning the files;
-//     once Nano is nano, as nano (1000:1000), its home given to nano first. In both cases its mount
-//     namespace shows /storage/.config with only its home in it, /run/thimsy with only the pack in it,
-//     and /storage/thimsy read-only, so it cannot reach the settings store, the session's socket and
-//     keys, or install.json. The drives under /storage (a slave of the session's namespace, so drives
-//     that come later appear) and internal storage are what it syncs.
+//     included), no_new_privs and SECBIT_NOROOT; once Nano is nano, as nano (1000:1000), its home
+//     given to nano first. In both cases its mount namespace shows /storage/.config with only its
+//     home in it, /run/thimsy with only the pack in it, /storage/thimsy read-only, /dev with only
+//     null, zero, full, random and urandom, /sys read-only without what is mounted under it
+//     (configfs, the cgroup tree), and /proc/sys, /proc/sysrq-trigger, /proc/irq and /proc/bus
+//     read-only. Uid 0 without capabilities still owns root's files, which is why those are hidden
+//     or read-only: it cannot reach the settings store, the session's socket and keys, install.json,
+//     the disks, the USB gadget or the kernel's controls. Until OA-27's switch it can still signal
+//     root's processes (the session, Nano) and talk as root to services that trust uid 0 over
+//     sockets outside /run/thimsy (the D-Bus system bus); running as nano removes that. The drives
+//     under /storage (a slave of the session's namespace, so drives that come later appear) and
+//     internal storage are what it syncs.
 //   - Supervision: a daemon that ends while Syncthing is on is started again, after 2 s, 5 s, 10 s,
 //     30 s, then every 60 s (back to 2 s after a run of 60 s or more); one that ends with 0 or 3
-//     (shut down or restarted from its own GUI) is started again after 1 s. A switch-off or a
-//     restart sends SIGTERM to its process group (Syncthing's monitor and its child), and SIGKILL
-//     after 10 s.
+//     (shut down or restarted from its own GUI) is started again after 1 s. It runs with
+//     --no-restart, as syncthing.rc: one process, no Syncthing monitor, so every exit reaches the
+//     module. A switch-off or a restart sends SIGTERM to its process group, and SIGKILL after 10 s.
 //   - Publishes sys.thimsy.syncthing.state (off, starting, running, stopping, failed) and
 //     sys.thimsy.syncthing.error (why it is not running, in English, which Nano shows on the
 //     Status row; "" while it runs).
@@ -93,8 +99,9 @@ bool switchOn(const std::string& value);
 // 30 s, then 60 s.
 Ms restartDelay(int failures);
 
-// The daemon's command line: <binary> serve --home=<home> --no-browser --no-upgrade
-// --no-port-probing (the GUI address stays the config's: Nano's Web Interface switch sets it).
+// The daemon's command line, syncthing.rc's: <binary> serve --home=<home> --no-browser --no-upgrade
+// --no-port-probing --no-restart (the GUI address stays the config's: Nano's Web Interface switch
+// sets it; no monitor process, so a restart from its GUI exits 3 and the module starts it again).
 std::vector<std::string> daemonArgs(const std::string& binary, const std::string& home);
 // The variables added to its environment: HOME, and STNODEFAULTFOLDER=1 so a first start makes no
 // "Default Folder" inside the config folder (the user adds folders where they want them).
@@ -106,7 +113,7 @@ std::vector<std::string> daemonEnv(const std::string& home);
 std::string exitProblem(int code);
 
 // Whether an exit with this code is the daemon's own choice (0: shut down from its GUI or REST;
-// 3: its restart, which reaches here only if the monitor itself was asked to end): started again
+// 3: its restart, which --no-restart leaves to the module, as init on Android): started again
 // after kQuickRestartMs, not counted as a failure.
 bool plannedExit(int code);
 

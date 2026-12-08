@@ -918,8 +918,10 @@ the documented paths and keys and shares no code with Nano (I5).
   switch moves again. The root has only the marker `/usr/share/thimsy/features/syncthing`
   (`Cap::Syncthing`, which shows Nano's row).
 - **The daemon:** `/run/thimsy/syncthing/pack/usr/bin/syncthing serve
-  --home=/storage/.config/thimsy/syncthing --no-browser --no-upgrade --no-port-probing`, with
-  `HOME` and `STNODEFAULTFOLDER=1`, its own process group (Syncthing's monitor and its child), nice
+  --home=/storage/.config/thimsy/syncthing --no-browser --no-upgrade --no-port-probing
+  --no-restart` (Android's `syncthing.rc` line), with `HOME` and `STNODEFAULTFOLDER=1`, its own
+  process group, one process (`--no-restart`: no Syncthing monitor; a restart from its GUI exits 3
+  and the module starts it again after 1 s, as init does on Android), nice
   10, best-effort I/O at the lowest level, `oom_score_adj` 300. Output to
   `/run/thimsy/log/syncthing.log`, cut back to nothing when it passes 1 MiB (looked at every 10
   minutes while it runs). The home is made mode 0700. A fresh config serves the GUI on loopback only.
@@ -928,10 +930,17 @@ the documented paths and keys and shares no code with Nano (I5).
   read-only at `/run/thimsy/syncthing/pack` (autoclear: the loop device goes with the namespace),
   covers `/storage/.config` with an empty read-only tmpfs that shows only the home and the time zone
   file, covers `/run/thimsy` the same way showing only the pack (and `resolv.conf` if it lived
-  there), and makes `/storage/thimsy` read-only. Then, while Nano is root (`kRunAsNano` false until
-  OA-27's switch), it drops every capability (bounding set too), locks `SECBIT_NOROOT` and sets
-  `no_new_privs`; with `kRunAsNano` true it becomes nano (1000:1000), its home given to nano first.
-  A failure there exits 126 before the program runs; the reason is in the log.
+  there), and makes `/storage/thimsy` read-only. Uid 0 without capabilities still owns root's
+  files, so it also covers `/dev` with an empty read-only tmpfs that shows only `null`, `zero`,
+  `full`, `random` and `urandom` (no disks, no loop control), binds `/sys` over itself read-only and
+  not recursively (configfs, the cgroup tree and debugfs below it are hidden), and makes
+  `/proc/sys`, `/proc/sysrq-trigger`, `/proc/irq` and `/proc/bus` read-only, as a container runtime
+  does. Then, while Nano is root (`kRunAsNano` false until OA-27's switch), it drops every
+  capability (bounding set too), locks `SECBIT_NOROOT` and sets `no_new_privs`; with `kRunAsNano`
+  true it becomes nano (1000:1000), its home given to nano first. Until that switch the daemon can
+  still signal root's processes (the session, Nano), since its uid matches theirs, and talk as root
+  to services that trust uid 0 (the D-Bus system bus); running as nano removes that. A failure
+  there exits 126 before the program runs; the reason is in the log.
 - **Supervision:** a daemon that ends while switched on is started again after 2 s, 5 s, 10 s, 30 s,
   then every 60 s (back to 2 s after a run of a minute or more); after 1 s when it ended with 0 or 3
   (its own shutdown or restart). Switching off or a restart sends SIGTERM to its group, and SIGKILL

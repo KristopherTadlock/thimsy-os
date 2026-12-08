@@ -1487,7 +1487,8 @@ class Syncthing(PersistKeys, SessionCase):
         self.set_persist("persist.gammaos.syncthing.enabled", "1")
         wait_for(lambda: self.serves(), what="the daemon started")
         self.assertEqual(self.serves()[0],
-                         "syncthing serve --home=%s --no-browser --no-upgrade --no-port-probing" % home)
+                         "syncthing serve --home=%s --no-browser --no-upgrade --no-port-probing --no-restart"
+                         % home)
         wait_for(lambda: self.ran("syncthing-env"), what="the daemon's environment")
         self.assertEqual(self.ran("syncthing-env")[0], "syncthing-env HOME=%s STNODEFAULTFOLDER=1" % home)
         wait_for(lambda: self.prop("sys.thimsy.syncthing.state") == "running", what="running")

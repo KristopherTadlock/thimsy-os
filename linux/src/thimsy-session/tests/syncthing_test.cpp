@@ -103,7 +103,7 @@ TEST(SyncthingRules, TheCommandLineAndTheReasons) {
     EXPECT_EQ(st::daemonArgs("/run/thimsy/syncthing/pack/usr/bin/syncthing", "/storage/.config/thimsy/syncthing"),
               (std::vector<std::string>{"/run/thimsy/syncthing/pack/usr/bin/syncthing", "serve",
                                         "--home=/storage/.config/thimsy/syncthing", "--no-browser", "--no-upgrade",
-                                        "--no-port-probing"}));
+                                        "--no-port-probing", "--no-restart"}));
     EXPECT_EQ(st::daemonEnv("/h"), (std::vector<std::string>{"HOME=/h", "STNODEFAULTFOLDER=1"}));
     EXPECT_NE(st::exitProblem(126).find("could not be started"), std::string::npos);
     EXPECT_NE(st::exitProblem(127).find("no syncthing program"), std::string::npos);

@@ -117,6 +117,8 @@ TEST(SyncthingRules, WhereTheDaemonMaySync) {
     EXPECT_FALSE(rules::isSupportedFolderPath("/storage/.config/thimsy/syncthing"));
     EXPECT_FALSE(rules::isSupportedFolderPath("/storage/thimsy/packs"));
     EXPECT_FALSE(rules::isSupportedFolderPath("/storage/self"));
+    EXPECT_FALSE(rules::isSupportedFolderPath("/storage/lost+found"));
+    EXPECT_FALSE(rules::isSupportedFolderPath("/storage/lost+found/#1234"));
     EXPECT_FALSE(rules::isSupportedFolderPath("/storage"));
     EXPECT_FALSE(rules::isSupportedFolderPath("/mnt/shares/NAS"));   // as on Android: not a storage mount
     EXPECT_FALSE(rules::isSupportedFolderPath("/data/system"));
