@@ -1,0 +1,7 @@
+# Toolbox > Virtual Memory on RK3566 (SESSION-SYS, FEATURE-GAPS S-14): D15swap
+# makes a swap file on the data partition (ext4) when
+# persist.gammaos.swap.size_mb asks for one. The kernel needs swap support;
+# ROCKNIX's config has it, and this states it so a change on ROCKNIX's side
+# cannot drop it. zram is not used (a device.json option could add it later).
+# SPDX-License-Identifier: MIT
+CONFIG_SWAP=y

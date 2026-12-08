@@ -1,0 +1,214 @@
+#!/bin/sh
+# D15swap: Toolbox > Virtual Memory (FEATURE-GAPS S-14): a swap file on the
+# data partition, persist.gammaos.swap.size_mb MB (Android's key; 0 is off).
+# SPDX-License-Identifier: MIT
+#
+# start   (rcD at boot, and thimsy-session's Swap module when the key
+#         changes) makes the swap file the key asks for and turns it on, or
+#         turns it off and deletes it for 0. The file is
+#         /storage/.config/thimsy/swapfile, on ext4 (a swap file needs a
+#         filesystem the kernel can swap to without holes: fallocate on
+#         ext4). Its size is the key's, or what the data partition can spare:
+#         a quarter of the partition, at least THIMSY_SWAP_RESERVE_MIB (64),
+#         stays free for the settings, in steps of 64 MiB; under 64 MiB is no
+#         swap. The size made is kept beside it (swapfile.mb), so an unchanged
+#         size is only turned on again.
+# stop    (rcK, before /storage is unmounted) turns it off; the file stays.
+#
+# Publishes sys.thimsy.swap.size_mb (the size in use, 0 for none) and
+# sys.thimsy.swap.state (on, off, or error:<why>). One start or stop at a
+# time (flock on /run/thimsy/swap.lock), so rcD's and the session's runs do
+# not interleave. A kernel without swap (no /proc/swaps) is reported, not an
+# error of the boot. zram is not used: a device.json option could add it.
+. "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"
+
+TAG=D15swap
+SWAPFILE=$THIMSY_CONFIG/swapfile
+SIZEFILE=$THIMSY_CONFIG/swapfile.mb
+LOCK=$R/run/thimsy/swap.lock
+: "${THIMSY_SWAP_RESERVE_MIB:=64}"
+thimsy_tool MKSWAP mkswap
+thimsy_tool SWAPON swapon
+thimsy_tool SWAPOFF swapoff
+thimsy_tool FALLOCATE fallocate
+thimsy_tool DF df
+
+# take_lock: hold $LOCK (fd 9) until this script exits.
+take_lock() {
+	[ -d "$R/run/thimsy" ] || return 0
+	exec 9>> "$LOCK"
+	"$FLOCK" 9 || thimsy_warn $TAG "flock $LOCK failed ($?); going on without it"
+}
+
+# set_run_key KEY VALUE: a key in the run directory, replaced atomically as
+# libthimsy's store does (its temporary names start with a dot).
+set_run_key() {
+	_dir=$R/run/thimsy/props
+	[ -d "$_dir" ] || return 0
+	printf '%s' "$2" > "$_dir/.$1.tmp.$$" && mv -f "$_dir/.$1.tmp.$$" "$_dir/$1"
+}
+
+publish() {
+	set_run_key sys.thimsy.swap.state "$1"
+	set_run_key sys.thimsy.swap.size_mb "$2"
+}
+
+# active: true while /proc/swaps lists the swap file.
+active() {
+	[ -r "$R/proc/swaps" ] || return 1
+	while read -r _name _rest; do
+		[ "$_name" = "$SWAPFILE" ] && return 0
+	done < "$R/proc/swaps"
+	return 1
+}
+
+swap_off() {
+	active || return 0
+	"$SWAPOFF" "$SWAPFILE"
+}
+
+remove() {
+	rm -f "$SWAPFILE" "$SIZEFILE"
+}
+
+# fail WHY: no swap, the reason published.
+fail() {
+	thimsy_warn $TAG "$1"
+	swap_off || :
+	remove
+	publish "error:$1" 0
+	exit 0
+}
+
+# number TEXT: NUMBER_OUT is TEXT as a whole number without leading zeros
+# (so arithmetic never reads it as octal), else 0.
+number() {
+	NUMBER_OUT=$1
+	case $NUMBER_OUT in
+	'' | *[!0-9]*)
+		NUMBER_OUT=0
+		return 0
+		;;
+	esac
+	while :; do
+		case $NUMBER_OUT in
+		0[0-9]*) NUMBER_OUT=${NUMBER_OUT#0} ;;
+		*) break ;;
+		esac
+	done
+	# More than a million MB is no size: off.
+	[ "${#NUMBER_OUT}" -le 7 ] || NUMBER_OUT=0
+}
+
+storage_type() {
+	STORAGE_TYPE=
+	[ -r "$R/proc/mounts" ] || return 0
+	while read -r _dev _mnt _type _rest; do
+		[ "$_mnt" = /storage ] && STORAGE_TYPE=$_type
+	done < "$R/proc/mounts"
+}
+
+start() {
+	take_lock
+	thimsy_persist persist.gammaos.swap.size_mb 0
+	number "$PERSIST_OUT"
+	want=$NUMBER_OUT
+	if [ ! -r "$R/proc/swaps" ]; then
+		if [ "$want" -gt 0 ]; then
+			thimsy_warn $TAG "the kernel has no swap: Virtual Memory stays off"
+			publish "error:the kernel has no swap" 0
+		else
+			publish off 0
+		fi
+		return 0
+	fi
+	if [ "$want" = 0 ]; then
+		if ! swap_off; then
+			# A page in use that does not fit in memory any more: try at the next change or boot.
+			thimsy_warn $TAG "swapoff failed: the swap file stays on"
+			publish "error:swapoff failed" 0
+			return 0
+		fi
+		remove
+		publish off 0
+		return 0
+	fi
+	storage_type
+	[ "$STORAGE_TYPE" = ext4 ] || fail "the data partition is not mounted"
+	for _t in "$MKSWAP" "$SWAPON" "$SWAPOFF" "$FALLOCATE" "$DF"; do
+		command -v "$_t" > /dev/null 2>&1 || fail "${_t##*/} is missing"
+	done
+
+	have=0
+	if [ -f "$SWAPFILE" ] && [ -r "$SIZEFILE" ]; then
+		_h=
+		read -r _h < "$SIZEFILE" || :
+		number "$_h"
+		have=$NUMBER_OUT
+	fi
+
+	# The room: the free space, the old file's included, less the reserve.
+	_df=$("$DF" -P -k "$R/storage" 2> /dev/null) || fail "df failed"
+	set -f
+	# shellcheck disable=SC2086
+	set -- $_df
+	set +f
+	[ "$#" -ge 13 ] || fail "df gave nothing to read"
+	shift 7
+	number "$2"
+	total_kb=$NUMBER_OUT
+	number "$4"
+	avail_kb=$NUMBER_OUT
+	reserve_kb=$((THIMSY_SWAP_RESERVE_MIB * 1024))
+	[ $((total_kb / 4)) -gt "$reserve_kb" ] && reserve_kb=$((total_kb / 4))
+	room_mb=$(((avail_kb + have * 1024 - reserve_kb) / 1024))
+	[ "$room_mb" -gt 0 ] || room_mb=0
+	grant=$want
+	if [ "$grant" -gt "$room_mb" ]; then
+		grant=$((room_mb / 64 * 64))
+		thimsy_log $TAG "asked for $want MB, room for $room_mb MB: $grant MB"
+	fi
+	[ "$grant" -ge 64 ] || fail "not enough space"
+
+	if [ "$have" = "$grant" ]; then
+		if active; then
+			publish on "$grant"
+			return 0
+		fi
+		if "$SWAPON" "$SWAPFILE"; then
+			thimsy_log $TAG "swap on: $grant MB"
+			publish on "$grant"
+			return 0
+		fi
+		thimsy_log $TAG "swapon of the kept file failed; making it again"
+	fi
+
+	if ! swap_off; then
+		thimsy_warn $TAG "swapoff failed: the old swap file stays on"
+		publish "error:swapoff failed" "$have"
+		return 0
+	fi
+	remove
+	"$FALLOCATE" -l $((grant * 1048576)) "$SWAPFILE" || fail "fallocate failed"
+	chmod 600 "$SWAPFILE" || fail "chmod failed"
+	"$MKSWAP" "$SWAPFILE" > /dev/null 2>&1 || fail "mkswap failed"
+	printf '%s\n' "$grant" > "$SIZEFILE" || fail "cannot write ${SIZEFILE#"$R"}"
+	"$SWAPON" "$SWAPFILE" || fail "swapon failed"
+	thimsy_log $TAG "swap on: $grant MB (a new file)"
+	publish on "$grant"
+}
+
+case ${1:-start} in
+start) start ;;
+stop)
+	take_lock
+	if ! swap_off; then
+		thimsy_warn $TAG "swapoff failed at stop"
+	fi
+	;;
+*)
+	echo "usage: $0 start|stop" >&2
+	exit 2
+	;;
+esac
+exit 0

@@ -1,6 +1,80 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$comment": "A block of device.json (device.schema.json's fan). devicejson.load_schema() inlines it: its definitions join device.schema.json's, and a local $ref in it resolves against the assembled schema. CU-REG-BUILD: the package that owns the block edits this file only.",
-  "description": "The fan control block: hwmon PWM path, range, thermal zone, a curve per performance mode. Stub (CU-REG-BUILD): any object is accepted until SESSION-SYS fills this block.",
-  "type": "object"
+  "$comment": "A block of device.json (device.schema.json's fan). devicejson.load_schema() inlines it: its definitions join device.schema.json's, and a local $ref in it resolves against the assembled schema. CU-REG-BUILD: the package that owns the block edits this file only. Filled by SESSION-SYS (thimsy-session's Fan module, linux/src/thimsy-session/src/modules/Fan.h; docs/linux/DECISIONS.md CU-SESSION-SYS). Not the importer's 'fans' array, which only records ROCKNIX's quirk; thimsy-prop writes ro.thimsy.device.fan=1 (Cap::Fan) when this block is present.",
+  "description": "The fan control block for Fan Speed (persist.gammaos.fan_mode: auto, cool, max, off): the hwmon PWM, its range, the temperature it follows and the session's curves.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "hwmon": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The hwmon's name (/sys/class/hwmon/hwmon*/name, such as pwmfan): the hwmon's number is not stable. With it, pwm and pwm_enable are attribute names in that hwmon."
+    },
+    "pwm": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The PWM attribute (0 to 255): a name in the hwmon (default pwm1), or an absolute /sys path when hwmon is not given."
+    },
+    "pwm_enable": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The enable attribute, a name beside the PWM or an absolute /sys path. Default: <pwm>_enable when it exists."
+    },
+    "manual_enable": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9,
+      "description": "The pwm_enable value that gives the session the PWM (hwmon's 1)."
+    },
+    "auto_enable": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9,
+      "description": "The pwm_enable value that gives the fan back to the kernel's thermal control, for Fan Speed Auto (hwmon's 2 on most drivers). Absent: Auto runs the session's auto curve."
+    },
+    "min": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 255,
+      "description": "The lowest PWM that turns the fan; a curve's percent above 0 starts here. Default 0."
+    },
+    "max": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 255,
+      "description": "The PWM for full speed (Fan Speed Max). Default 255."
+    },
+    "thermal_zone": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The type of the thermal zone whose temperature the curves follow (/sys/class/thermal/thermal_zone*/type)."
+    },
+    "sensor": {
+      "$ref": "#/definitions/syspath",
+      "description": "A temperature file in millidegrees C, when no thermal_zone is given. Default: the top-level thermal.sensor."
+    },
+    "curves": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The session's curves by Fan Speed mode, read every 2 s while the mode runs one. Without cool, a built-in curve; auto runs a curve only when given here or when auto_enable is absent.",
+      "properties": {
+        "cool": {"$ref": "#/definitions/fan_curve"},
+        "auto": {"$ref": "#/definitions/fan_curve"}
+      }
+    }
+  },
+  "definitions": {
+    "fan_curve": {
+      "type": "array",
+      "minItems": 1,
+      "description": "[temperature in degrees C, percent of the PWM range] points, temperatures rising; linear between points, the first and last held beyond them; 0 percent is off.",
+      "items": {
+        "type": "array",
+        "minItems": 2,
+        "maxItems": 2,
+        "description": "[temperature 0 to 150, percent 0 to 100]; the session leaves out a curve with a percent over 100 or temperatures that do not rise.",
+        "items": {"type": "integer", "minimum": 0, "maximum": 150}
+      }
+    }
+  }
 }

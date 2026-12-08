@@ -3,21 +3,52 @@
 # SPDX-License-Identifier: MIT
 #
 # ntpd keeps retrying until the network is up, so it does not wait for
-# D30net. persist.thimsy.time.ntp=0 turns it off.
+# D30net. persist.thimsy.time.ntp=0 turns it off (Set via Internet,
+# Android's auto_time).
+#
+# Also run by thimsy-session's Clock module (FEATURE-GAPS S-18, S-2/datetime):
+#   start, stop   when Set via Internet changes (one run at a time). start
+#                 does nothing while the ntpd it started still runs, so the
+#                 session's start and rcD's cannot make two.
+#   sync          Date & Time's Sync Now: one exchange, "ntpd -n -q", in the
+#                 foreground, at most THIMSY_NTP_SYNC_S seconds (20). Exit 0
+#                 when the clock was set (the session then writes the RTC),
+#                 1 when no server answered, 3 without ntpd.
 . "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"
 
 TAG=D40time
 PIDFILE=$R/run/ntpd.pid
+: "${THIMSY_NTP_SYNC_S:=20}"
+
+peers=
+for s in $THIMSY_NTP_SERVERS; do
+	peers="$peers -p $s"
+done
+
+# ntpd_running: true while PIDFILE names a live ntpd.
+ntpd_running() {
+	[ -r "$PIDFILE" ] || return 1
+	pid=
+	read -r pid < "$PIDFILE" || :
+	case $pid in
+	'' | *[!0-9]*) return 1 ;;
+	esac
+	comm=
+	if [ -r "$R/proc/$pid/comm" ]; then
+		read -r comm < "$R/proc/$pid/comm" || :
+	fi
+	[ "$comm" = ntpd ]
+}
 
 case ${1:-start} in
 start)
 	thimsy_persist persist.thimsy.time.ntp 1
 	[ "$PERSIST_OUT" = 0 ] && exit 0
 	command -v "$NTPD" > /dev/null 2>&1 || exit 0
-	peers=
-	for s in $THIMSY_NTP_SERVERS; do
-		peers="$peers -p $s"
-	done
+	if ntpd_running; then
+		thimsy_log $TAG "ntpd runs already"
+		exit 0
+	fi
 	# shellcheck disable=SC2086
 	"$NTPD" -n $peers > /dev/null 2>&1 &
 	printf '%s\n' "$!" > "$PIDFILE"
@@ -33,8 +64,31 @@ stop)
 	esac
 	rm -f "$PIDFILE"
 	;;
+sync)
+	command -v "$NTPD" > /dev/null 2>&1 || exit 3
+	# shellcheck disable=SC2086
+	"$NTPD" -n -q $peers > /dev/null 2>&1 &
+	qpid=$!
+	i=0
+	while kill -0 "$qpid" 2>/dev/null; do
+		if [ "$i" -ge "$THIMSY_NTP_SYNC_S" ]; then
+			kill "$qpid" 2>/dev/null
+			wait "$qpid" 2>/dev/null
+			thimsy_log $TAG "sync: no answer in $THIMSY_NTP_SYNC_S s"
+			exit 1
+		fi
+		sleep 1
+		i=$((i + 1))
+	done
+	if wait "$qpid"; then
+		thimsy_log $TAG "sync: the clock is set"
+		exit 0
+	fi
+	thimsy_log $TAG "sync: ntpd failed"
+	exit 1
+	;;
 *)
-	echo "usage: $0 start|stop" >&2
+	echo "usage: $0 start|stop|sync" >&2
 	exit 2
 	;;
 esac

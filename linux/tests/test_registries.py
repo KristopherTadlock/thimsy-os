@@ -25,6 +25,8 @@ DEVICE_D = LINUX / "schema" / "device.d"
 # The blocks the plan names (linux-catchup-plan-v2, REG-BUILD (4)): moved, then stubs.
 MOVED = ("pad", "panel", "audio", "power", "leds")
 STUBS = ("fan", "sensors", "slide", "usb", "outputs", "gpu", "panels")
+# Stubs their packages have filled; test_<package>.py checks each (fan: test_session_sys.py).
+FILLED = ("fan",)
 
 
 class DeviceSchemaBlocks(unittest.TestCase):
@@ -76,6 +78,8 @@ class DeviceSchemaBlocks(unittest.TestCase):
     def test_stubs_take_any_object_until_their_package_fills_them(self):
         doc = json.loads((LINUX / "board/rk3566/devices/anbernic-rg-arc-d.json").read_text(encoding="utf-8"))
         for name in STUBS:
+            if name in FILLED:
+                continue
             with self.subTest(block=name):
                 ok = json.loads(json.dumps(doc))
                 ok[name] = {"anything": [1, 2]}

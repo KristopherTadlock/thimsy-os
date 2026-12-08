@@ -1,0 +1,31 @@
+{
+  "comment": [
+    "SESSION-SYS's rows (CU-SESSION-SYS): they replace prefs.json's rows with the same match (prefs.d/README.md).",
+    "Battery Saver's persist.thimsy.power.saver and Set via Internet's persist.thimsy.time.ntp are SEAM-SYS's rows (prefs.d/sys.json)."
+  ],
+  "rows": [
+    {
+      "match": "persist.gammaos.fan_mode",
+      "class": "D",
+      "type": "enum",
+      "default": "auto",
+      "values": ["auto", "cool", "max", "off"],
+      "owner": "thimsy-session (Fan)",
+      "note": "Android component and device tuning: fan (plan \u00a71.4 and \u00a71.8). On Linux the session's Fan module drives device.json's fan block from it; the row shows where the block is (Cap::Fan, settings.d/session-sys.inc; S-5)."
+    },
+    {
+      "match": "persist.gammaos.swap.size_mb",
+      "class": "D",
+      "type": "int",
+      "default": "0",
+      "owner": "init (D15swap), thimsy-session (Swap)",
+      "note": "Android component and device tuning: swap (plan \u00a71.4 and \u00a71.8). On Linux D15swap makes the swap file on the data partition, at most the room the partition can spare, and the session's Swap module runs it again on a change (Cap::Swap, settings.d/session-sys.inc; S-14)."
+    },
+    {
+      "match": "persist.thimsy.safe_mode_next",
+      "class": "R",
+      "owner": "thimsy-session (SafeMode)",
+      "note": "One-shot flag: reboot:safe sets it, and the next start of the session moves it to sys.thimsy.safe_mode=1 and clears it, so safe mode lasts one boot (S-26b)."
+    }
+  ]
+}

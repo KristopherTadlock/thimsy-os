@@ -1,24 +1,51 @@
 #!/bin/sh
 # The RK3566 family's hook (docs/init.md, "Family hooks").
 # SPDX-License-Identifier: MIT
+# thimsy-hook-actions: boot deferred sound-defaults sleep-pre sleep-post fixedperf-on fixedperf-off perf-stock perf-max perf-powersave
 #
 # Sourced by the init scripts with THIMSY_HOOK set (no fork on the boot
 # path), or run by thimsy-session as "hook ACTION". Must not call exit.
 #   boot            (S03modules)  CPU and GPU at full clock until the menu is up
-#   deferred        (D05family)   back to the everyday governors
+#   deferred        (D05family)   the profile thimsy-session published
+#                                 (sys.thimsy.perf.action), else the
+#                                 everyday governors
 #   sound-defaults  (D20sound)    the mixer on a first boot, with no saved state
 #   sleep-pre, sleep-post         (thimsy-session) around mem sleep
-#   fixedperf-on, fixedperf-off   (Nano's control keys: sys.gammaos.nano.
-#                                 fixedperf=1/0, G9-13) a game's fixed
-#                                 performance mode: full clock, then back
-#                                 to the everyday governors
+#   fixedperf-on, fixedperf-off   (thimsy-session's perf:fixed-on|off, from
+#                                 Nano's sys.gammaos.nano.fixedperf=1/0,
+#                                 G9-13) a game's fixed performance mode:
+#                                 full clock, then back to the everyday
+#                                 governors (the session then runs the
+#                                 user's profile again)
+#   perf-stock, perf-max, perf-powersave
+#                                 (thimsy-session's Perf module: Performance
+#                                 Mode and Battery Saver) the profiles below
 #
-# A governor file that is missing, read-only or refuses the value is skipped.
+# The actions line above is read by Nano (Cap::CpuProfiles: Performance Mode
+# shows when it lists perf-max) and by the session; keep it on one line.
+#
+# A governor or limit file that is missing, read-only or refuses the value is
+# skipped.
 #
 # Facts (all mainline RK3566): one cpufreq policy for the four A55 cores;
 # devfreq for the Mali GPU (fde60000.gpu) and the DDR controller (dmc, when
 # its driver is enabled); the RK817 codec, whose output is chosen by the
 # "Playback Path" control. Notes: linux/board/rk3566/common/README.md.
+#
+# The profiles (Android's setclock_<mode>.sh for the RK3566 builds are not in
+# this tree, so these are Thimsy's own):
+#   perf-stock      schedutil and simple_ondemand, every clock limit lifted
+#   perf-max        performance on the CPU and every devfreq, limits lifted
+#   perf-powersave  schedutil and simple_ondemand with the CPU's and the
+#                   GPU's top clocks capped (the highest OPP at or under the
+#                   caps below)
+# The caps are guesses. TODO(Phase 0): on an ARC-D, read
+# scaling_available_frequencies and the GPU's available_frequencies, measure
+# a 2D and a PS1 game's frame rate and the battery drain under each profile,
+# and set the caps where powersave still holds 60 fps in 2D.
+RK3566_POWERSAVE_CPU_KHZ=1104000
+RK3566_POWERSAVE_GPU_HZ=400000000
+RK3566_GPU_DEVFREQ=fde60000.gpu
 
 rk3566_governors() {
 	for g in "${THIMSY_ROOT:-}"/sys/devices/system/cpu/cpufreq/policy*/scaling_governor; do
@@ -30,12 +57,85 @@ rk3566_governors() {
 	return 0
 }
 
+# rk3566_pick LIST_FILE TOP_FILE CAP: _rk_pick is the highest frequency in
+# LIST_FILE at or under CAP (CAP 0: the highest of all), else TOP_FILE's
+# value, else CAP itself (the kernel rounds a limit to a frequency it has).
+rk3566_pick() {
+	_rk_pick= _rk_top= _rk_best= _rk_list=
+	if [ -r "$1" ]; then
+		read -r _rk_list < "$1" || :
+	fi
+	for _rk_f in $_rk_list; do
+		case $_rk_f in
+		'' | *[!0-9]*) continue ;;
+		esac
+		if [ -z "$_rk_top" ] || [ "$_rk_f" -gt "$_rk_top" ]; then
+			_rk_top=$_rk_f
+		fi
+		if [ "$3" != 0 ] && [ "$_rk_f" -le "$3" ]; then
+			if [ -z "$_rk_best" ] || [ "$_rk_f" -gt "$_rk_best" ]; then
+				_rk_best=$_rk_f
+			fi
+		fi
+	done
+	if [ -z "$_rk_top" ] && [ -n "$2" ] && [ -r "$2" ]; then
+		read -r _rk_top < "$2" || :
+	fi
+	if [ "$3" = 0 ]; then
+		_rk_pick=$_rk_top
+	else
+		_rk_pick=${_rk_best:-$3}
+	fi
+}
+
+# rk3566_limits CPU_KHZ GPU_HZ: the CPU's and the GPU's top clocks; 0 lifts a
+# limit. Other devfreq devices (the DDR controller) always get their highest.
+rk3566_limits() {
+	for _rk_p in "${THIMSY_ROOT:-}"/sys/devices/system/cpu/cpufreq/policy*; do
+		[ -w "$_rk_p/scaling_max_freq" ] || continue
+		rk3566_pick "$_rk_p/scaling_available_frequencies" "$_rk_p/cpuinfo_max_freq" "$1"
+		[ -n "$_rk_pick" ] && { echo "$_rk_pick" > "$_rk_p/scaling_max_freq"; } 2>/dev/null
+	done
+	for _rk_d in "${THIMSY_ROOT:-}"/sys/class/devfreq/*; do
+		[ -w "$_rk_d/max_freq" ] || continue
+		_rk_cap=0
+		[ "${_rk_d##*/}" = "$RK3566_GPU_DEVFREQ" ] && _rk_cap=$2
+		rk3566_pick "$_rk_d/available_frequencies" "" "$_rk_cap"
+		[ -n "$_rk_pick" ] && { echo "$_rk_pick" > "$_rk_d/max_freq"; } 2>/dev/null
+	done
+	return 0
+}
+
 rk3566_hook() {
 	case $1 in
-	boot | fixedperf-on)
+	boot)
 		rk3566_governors performance performance
 		;;
-	deferred | fixedperf-off)
+	fixedperf-on | perf-max)
+		rk3566_limits 0 0
+		rk3566_governors performance performance
+		;;
+	deferred)
+		# The profile the session published (its Perf module); a run key is
+		# a file in /run/thimsy/props. Unset or unknown: the everyday one.
+		_rk_a=
+		if [ -r "${THIMSY_ROOT:-}/run/thimsy/props/sys.thimsy.perf.action" ]; then
+			read -r _rk_a < "${THIMSY_ROOT:-}/run/thimsy/props/sys.thimsy.perf.action" || :
+		fi
+		case $_rk_a in
+		perf-stock | perf-max | perf-powersave | fixedperf-on) rk3566_hook "$_rk_a" ;;
+		*) rk3566_governors schedutil simple_ondemand ;;
+		esac
+		;;
+	fixedperf-off)
+		rk3566_governors schedutil simple_ondemand
+		;;
+	perf-stock)
+		rk3566_limits 0 0
+		rk3566_governors schedutil simple_ondemand
+		;;
+	perf-powersave)
+		rk3566_limits "$RK3566_POWERSAVE_CPU_KHZ" "$RK3566_POWERSAVE_GPU_HZ"
 		rk3566_governors schedutil simple_ondemand
 		;;
 	sound-defaults)
