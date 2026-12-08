@@ -87,7 +87,9 @@ void tp_real_resolve(void) { pthread_once(&s_once, resolve); }
  * interposers. 0 when a real function the interposers forward to is missing (each would fail soft,
  * and the program would lose its video), or when the session turned the hook off for this launch
  * (THIMSY_HOOK=none: the definition's "hook: none", or safe mode; linux/docs/session.md). Any
- * thread; SDL asks once. drmModeCloseFB is optional (libdrm 2.4.117 and later). */
+ * thread; SDL asks once. drmModeCloseFB is optional (libdrm 2.4.117 and later). PLANE-DISPLAY's
+ * output filter forwards drmModeGetResources, drmModeGetConnector and drmModeGetConnectorCurrent,
+ * so they are required too (wave 3 merge, CU-WAVE3-3). */
 TP_EXPORT int thimsy_plane_ready(void) {
     const char* off = getenv("THIMSY_HOOK");
     tp_real_resolve();
@@ -97,7 +99,9 @@ TP_EXPORT int thimsy_plane_ready(void) {
            tp_real.drmModeAtomicFree != NULL && tp_real.drmModeAddFB != NULL && tp_real.drmModeAddFB2 != NULL &&
            tp_real.drmModeAddFB2WithModifiers != NULL && tp_real.drmModeRmFB != NULL &&
            tp_real.gbm_create_device != NULL && tp_real.gbm_device_destroy != NULL &&
-           tp_real.eglSwapBuffers != NULL && tp_real.eglTerminate != NULL;
+           tp_real.eglSwapBuffers != NULL && tp_real.eglTerminate != NULL &&
+           tp_real.drmModeGetResources != NULL && tp_real.drmModeGetConnector != NULL &&
+           tp_real.drmModeGetConnectorCurrent != NULL;
 }
 
 /* The interposers (interpose.c). */

@@ -24,7 +24,7 @@ The Linux build compiles almost all of Nano's menus (the `[core]` set), so most 
 
 | Area | Rows | In v1 | Later | Not planned | Unknown |
 |---|---|---|---|---|---|
-| 1. Quick Menu and in-game | 23 | 10 | 6 | 3 | 4 |
+| 1. Quick Menu and in-game | 24 | 11 | 6 | 3 | 4 |
 | 2. ES-DE home and library (A78) | 25 | 21 | 1 | 2 | 1 |
 | 3. Themes and the home look | 10 | 8 | 1 | 1 | 0 |
 | 4. Settings menus | 31 | 17 | 0 | 7 | 7 |
@@ -33,7 +33,7 @@ The Linux build compiles almost all of Nano's menus (the `[core]` set), so most 
 | 7. Media apps | 5 | 4 | 1 | 0 | 0 |
 | 8. Network, storage and sharing | 10 | 8 | 1 | 1 | 0 |
 | 9. System, power and updates | 13 | 9 | 0 | 2 | 2 |
-| **Total** | **140** | **93** | **15** | **16** | **16** |
+| **Total** | **141** | **94** | **15** | **16** | **16** |
 
 Area 10 (Linux-only additions, not gaps) is listed for completeness and not counted.
 

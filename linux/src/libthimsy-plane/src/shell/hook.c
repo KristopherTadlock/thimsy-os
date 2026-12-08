@@ -71,16 +71,18 @@ int tp_shade_on_fast(void) { return __atomic_load_n(&s_shade_on, __ATOMIC_ACQUIR
 
 /* `target <surface|composition>` for sys.gammaos.shader.custom.target_now (PLANE-DISPLAY): sent
  * while a custom type is chosen, and only when it changes. Android's gammaCustomTarget() publishes
- * the resolved target the same way: the menu's Apply To, else the preset's own. The hook does not
- * read a bundle's own target yet (SHADE-CHAIN brings gs_target_resolve_own with the bundle's
- * target), so until then it resolves as libthimsy-shade's grid.c draws: the menu's choice, else
- * surface (W37-shade-1). Called on the watch thread, and once at the start before it runs. */
+ * the resolved target the same way: the menu's Apply To, else the preset's own. Since SHADE-CHAIN
+ * the hook resolves it as the runner does (ts_target_effective): Apply To, then the target Nano
+ * published with the bundle key (sys.thimsy.shader.bundle, already the preset's own), then surface
+ * (wave 3 merge, CU-WAVE3-2). The watch thread has the store's settings only, so a bundle whose own
+ * target differs from the published one is sent as published until the next change. Called on the
+ * watch thread, and once at the start before it runs. */
 static void publish_target(const ts_settings* st) {
     static char last[16];
     gs_target_resolved t;
     const char* name;
     if (!gs_type_is_custom(st->type)) return;
-    t = gs_target_resolve(st->custom_target, GS_TARGET_PRESET, GS_TARGET_PRESET);
+    t = ts_target_effective(st);
     name = gs_target_name(t.target);
     if (name[0] == '\0' || strcmp(name, last) == 0) return;
     snprintf(last, sizeof(last), "%s", name);
