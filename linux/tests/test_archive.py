@@ -129,6 +129,20 @@ class Stand_ins(unittest.TestCase):
         cpp = read(ZIP / "shim" / "zipshim.cpp")
         self.assertIn("inline namespace thimsy_zipshim_v1", cpp)
         self.assertIn("namespace thimsy_zipshim {", cpp)
+        # Names outside those namespaces carry a prefix of their own: the extern "C" log functions
+        # and arraysize's helper.
+        for p in sorted((ZIP / "shim").rglob("*")):
+            if not (p.is_file() and p.suffix in (".h", ".cpp")):
+                continue
+            text = read(p)
+            for m in re.finditer(r'extern "C"\s+(?!\{)[\w\s*]*?\b(\w+)\s*\(', text):
+                self.assertTrue(m.group(1).startswith("thimsy_zipshim_"), (p.name, m.group(1)))
+            for block in re.findall(r'extern "C" \{(.*?)\n\}', text, re.S):
+                for line in block.splitlines():
+                    m = re.match(r'[\w\s*]*?\b(\w+)\s*\(', line)
+                    if m and not line.lstrip().startswith(("//", "#")):
+                        self.assertTrue(m.group(1).startswith("thimsy_zipshim_"), (p.name, m.group(1)))
+        self.assertIn("ThimsyZipshimArraySizeHelper(", read(ZIP / "shim" / "public" / "android-base" / "macros.h"))
 
     def test_every_stand_in_is_mit(self):
         for p in sorted((ZIP / "shim").rglob("*")) + [ZIP / "build" / "Makefile", LZMA / "build" / "Makefile"]:

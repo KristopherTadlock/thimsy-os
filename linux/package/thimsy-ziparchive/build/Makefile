@@ -22,7 +22,8 @@
 #                 Nano's own compat headers of the same names are
 #   shim/zipshim.cpp  what they declare: the log sink, MappedFile, the read and write loops
 # Every name the stand-ins define is in the inline namespace android::base::thimsy_zipshim_v1 or in
-# thimsy_zipshim, so none can meet a symbol of Nano's compat layer in one program.
+# thimsy_zipshim, or (the two extern "C" log functions and arraysize's helper) carries a
+# thimsy_zipshim/ThimsyZipshim prefix, so none can meet a symbol of Nano's compat layer in one program.
 
 SRC ?=
 BUILD_DIR ?= build
