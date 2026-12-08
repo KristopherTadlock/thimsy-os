@@ -1,0 +1,85 @@
+bind event2 -> gpio-keys-control
+bind event3 -> adc-keys-home
+setup pad name="Thimsy Gamepad" bus=0x06 vendor=0x5448 product=0x0001 version=1
+setup pad phys="thimsy-padd/p1"
+setup pad keys BTN_SOUTH BTN_EAST BTN_NORTH BTN_WEST BTN_TL BTN_TR BTN_TL2 BTN_TR2 BTN_SELECT BTN_START BTN_MODE BTN_THUMBL BTN_THUMBR
+setup pad abs ABS_X -32768 32767
+setup pad abs ABS_Y -32768 32767
+setup pad abs ABS_RX -32768 32767
+setup pad abs ABS_RY -32768 32767
+setup pad abs ABS_HAT0X -1 1
+setup pad abs ABS_HAT0Y -1 1
+setup pad msc MSC_SERIAL tag=1
+setup pad ff FF_RUMBLE FF_GAIN effects=16
+set sys.thimsy.padd.player.1="- 5448:0001 Thimsy Gamepad"
+200 game on
+300 set sys.thimsy.padd.fn="1"
+400 chord hotkey save_state player 1
+400 route save_state retroarch: key
+400 keys EV_KEY KEY_F2 1
+400 keys EV_SYN SYN_REPORT 0
+500 keys EV_KEY KEY_F2 0
+500 keys EV_SYN SYN_REPORT 0
+500 chord hotkey load_state player 1
+500 route load_state retroarch: retroarch_cmd
+500 stage ra LOAD_STATE
+600 chord hotkey rewind player 1
+600 route rewind retroarch: key_hold
+600 keys EV_KEY KEY_R 1
+600 keys EV_SYN SYN_REPORT 0
+700 chord hotkey fast_forward player 1
+700 route fast_forward retroarch: key_toggle
+700 keys EV_KEY KEY_SPACE 1
+700 keys EV_SYN SYN_REPORT 0
+800 keys EV_KEY KEY_SPACE 0
+800 keys EV_SYN SYN_REPORT 0
+800 set sys.thimsy.padd.fn="0"
+900 tap 1 connect
+1000 set sys.thimsy.padd.fn="1"
+1100 chord summon 1 player 1
+1100 set sys.thimsy.padd.intercept="1"
+1100 set sys.gammaos.nano.qs_summon="1"
+1100 set sys.gammaos.nano.show_overlay="1"
+1100 tap summon 1 player 1 seq 1
+1100 set sys.thimsy.padd.fn="0"
+1100 keys EV_KEY KEY_R 0
+1100 keys EV_SYN SYN_REPORT 0
+1200 tap 1 key 63
+1200 route tap asked for key 63, sent on Thimsy Keys
+1200 keys EV_KEY KEY_F5 1
+1200 keys EV_SYN SYN_REPORT 0
+1300 keys EV_KEY KEY_F5 0
+1300 keys EV_SYN SYN_REPORT 0
+1300 tap 1 intercept off
+1300 set sys.thimsy.padd.intercept="0"
+1350 tap 1 key 304
+1350 route key request refused: "key 304"
+1360 tap 1 intercept on
+1360 set sys.thimsy.padd.intercept="1"
+1370 tap 2 intercept on
+1380 tap 1 close
+1390 tap 2 close
+1390 set sys.thimsy.padd.intercept="0"
+1400 set sys.thimsy.padd.fn="1"
+4400 chord quit player 1
+4400 route quit retroarch: exit
+4400 stage close
+4500 set sys.thimsy.padd.fn="0"
+5100 set sys.thimsy.padd.fn="1"
+8100 chord quit player 1
+8100 route quit scummvm: key
+8100 keys EV_KEY KEY_LEFTCTRL 1
+8100 keys EV_KEY KEY_Q 1
+8100 keys EV_SYN SYN_REPORT 0
+8200 keys EV_KEY KEY_Q 0
+8200 keys EV_KEY KEY_LEFTCTRL 0
+8200 keys EV_SYN SYN_REPORT 0
+8200 set sys.thimsy.padd.fn="0"
+11100 route quit scummvm: then exit
+11100 stage close
+11600 set sys.thimsy.padd.fn="1"
+11700 chord menu player 1
+11700 set sys.thimsy.padd.fn="0"
+11700 route menu retroarch: retroarch_cmd
+11700 stage ra MENU_TOGGLE
+11800 game off

@@ -36,6 +36,7 @@ set sys.thimsy.padd.pads="0:2"
 400 set sys.thimsy.padd.fn="0"
 500 set sys.thimsy.padd.fn="1"
 600 chord hotkey save_state player 1
+600 route save_state fallback: none
 700 set sys.thimsy.padd.fn="0"
 800 set sys.thimsy.padd.fn="1"
 900 chord summon 2 player 2
@@ -54,7 +55,8 @@ set sys.thimsy.padd.pads="0:2"
 1450 swap off
 1500 set sys.thimsy.padd.fn="1"
 4500 chord quit player 2
-4500 set sys.thimsy.session.request="quit-game"
+4500 route quit fallback: exit
+4500 stage close
 4600 set sys.thimsy.padd.fn="0"
 5000 set sys.thimsy.padd.fn="1"
 9000 set sys.thimsy.padd.fn="0"
@@ -63,6 +65,7 @@ set sys.thimsy.padd.pads="0:2"
 9150 pad EV_KEY BTN_SELECT 1
 9150 pad EV_SYN SYN_REPORT 0
 9200 chord hotkey save_state player 1
+9200 route save_state fallback: none
 9300 pad EV_KEY BTN_SELECT 0
 9300 pad EV_SYN SYN_REPORT 0
 9310 pad EV_KEY BTN_START 0
@@ -80,6 +83,7 @@ set sys.thimsy.padd.pads="0:2"
 9570 pad EV_KEY BTN_START 0
 9570 pad EV_SYN SYN_REPORT 0
 9600 intercept on
+9600 set sys.thimsy.padd.intercept="1"
 9700 set sys.thimsy.padd.fn="1"
 9800 chord summon 1 player 1
 9800 set sys.gammaos.nano.qs_summon="1"
@@ -93,10 +97,13 @@ set sys.thimsy.padd.pads="0:2"
 9820 tap EV_KEY BTN_EAST 0
 9820 tap EV_SYN SYN_REPORT 0
 9900 intercept off
+9900 set sys.thimsy.padd.intercept="0"
 9950 intercept on
+9950 set sys.thimsy.padd.intercept="1"
 10000 set sys.thimsy.padd.fn="1"
 20000 chord emergency player 1
-20000 set sys.thimsy.padd.intercept=""
+20000 set sys.thimsy.padd.intercept="0"
+20000 stage overlay-reset
 20100 set sys.thimsy.padd.fn="0"
 20200 intercept off
 20210 set sys.thimsy.padd.fn="1"
@@ -104,11 +111,13 @@ set sys.thimsy.padd.pads="0:2"
 20220 set persist.gammaos.shader.enable="1"
 20240 set sys.thimsy.padd.fn="0"
 20250 intercept on
+20250 set sys.thimsy.padd.intercept="1"
 20260 set sys.thimsy.padd.fn="1"
 20270 chord shader player 1
 20270 set persist.gammaos.shader.enable="0"
 20290 set sys.thimsy.padd.fn="0"
 20295 intercept off
+20295 set sys.thimsy.padd.intercept="0"
 20300 game off
 20400 pad EV_KEY BTN_MODE 1
 20400 pad EV_SYN SYN_REPORT 0

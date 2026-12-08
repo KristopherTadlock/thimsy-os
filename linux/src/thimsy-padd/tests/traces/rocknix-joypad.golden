@@ -41,6 +41,7 @@ set sys.thimsy.padd.player.1="- 5448:0001 Thimsy Gamepad"
 400 tap EV_ABS ABS_X 32767
 400 tap EV_ABS ABS_RY 32767
 400 tap EV_SYN SYN_REPORT 0
+400 set sys.thimsy.padd.intercept="1"
 410 tap EV_ABS ABS_X 0
 410 tap EV_SYN SYN_REPORT 0
 430 intercept off
@@ -48,3 +49,4 @@ set sys.thimsy.padd.player.1="- 5448:0001 Thimsy Gamepad"
 430 tap EV_SYN SYN_REPORT 0
 430 pad EV_ABS ABS_RY 32767
 430 pad EV_SYN SYN_REPORT 0
+430 set sys.thimsy.padd.intercept="0"

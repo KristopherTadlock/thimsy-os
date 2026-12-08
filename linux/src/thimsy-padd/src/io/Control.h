@@ -2,13 +2,21 @@
 // Copyright (c) 2026 Thimsy OS contributors
 //
 // padd's control plane:
-//   - sys.thimsy.padd.intercept ("1" on, anything else off), watched through libthimsy's store;
-//     a change makes fd() readable, so the epoll loop needs no thread of its own.
+//   - sys.thimsy.padd.intercept: padd's mirror of its intercept state ("1" or "0"). Since
+//     PADD-ROUTER intercept is a lease held by tap connections (core/Router.h; overlay.md section 8,
+//     guard 3), so writing the key changes nothing; intercept() still reads it, for the tests.
 //   - sys.thimsy.padd.ready, set to "1" once the pad exists and cleared on exit.
 //   - the intercept tap: a SOCK_SEQPACKET socket (default /run/thimsy/padd-tap.sock) on which
 //     every client gets, while intercept is on, one packet per batch of the pad's events, each
 //     event 8 bytes (TapRecord), the batch ending with SYN_REPORT. Nano's menu reads it
-//     (G7-input); the game gets nothing meanwhile.
+//     (G7-input); the game gets nothing meanwhile. A client also sends padd requests on its own
+//     connection, one ASCII packet each (thimsy/padd_protocol.h's padd_settings.d/router.inc):
+//     "intercept on", "intercept off" and "key <code>" (readRequests). While intercept is on the
+//     keyboards padd grabbed send their batches here too, led by a pad record for player
+//     kTapKeyboardPlayer (0: no pad).
+//   - stage.sock, the stage's verbs (sendStageVerb): one SOCK_SEQPACKET connection per verb, as the
+//     stage answers each packet at once and a client may close after sending
+//     (linux/src/thimsy-stage/README.md).
 //   - the settings the controls follow (docs/linux/controls.md): ABXY Swap, the hotkeys, Devices
 //     to Capture, Controller Bindings, Merge Controllers, the pad settings (transforms, remaps,
 //     combos, blacklist, user calibration, PWM Enable and Intensity: padd_settings.d/xform.inc, all
@@ -45,6 +53,9 @@ namespace padd {
 
 // The names and numbers Nano on Linux uses too: libthimsy's thimsy/padd_protocol.h, which both
 // compile. kWatchedKeys: the keys and prefixes whose changes wake the loop.
+using thimsy::padd::kTapKeyRequest;
+using thimsy::padd::kTapLeaseOff;
+using thimsy::padd::kTapLeaseOn;
 using thimsy::padd::kDefaultTapPath;
 using thimsy::padd::kDevicesKey;
 using thimsy::padd::kInterceptKey;
@@ -83,6 +94,18 @@ class Control {
     std::vector<int> observers_;
 };
 
+// The pad record's player for a keyboard's batch on the tap: no pad (players are 1 and up).
+// TODO(OVERLAY-QM): Nano's readTap passes code 0's batches as keyboard keys, with no pad state.
+constexpr uint16_t kTapKeyboardPlayer = 0;
+
+// The stage's socket (linux/src/thimsy-stage/README.md): $THIMSY_STAGE_SOCK, else this path, as
+// Nano's GamePause finds it.
+constexpr const char* kDefaultStageSock = "/run/thimsy/stage.sock";
+// Sends one verb on stage.sock ("close", "close now", "ra <COMMAND>", "overlay-reset") and reads the
+// answer if it is already there (the stage answers at once; padd never waits on it). False, with
+// *err, when the socket cannot be reached or the packet not sent.
+bool sendStageVerb(const std::string& path, const std::string& verb, std::string* answer, std::string* err);
+
 #pragma pack(push, 1)
 struct TapRecord {
     uint16_t type;
@@ -100,8 +123,17 @@ class TapServer {
     TapServer& operator=(const TapServer&) = delete;
 
     int listenFd() const { return listenFd_; }
-    // Accepts every pending client (non-blocking).
-    void acceptClients();
+    // Accepts every pending client (non-blocking); returns the new connections' fds, each a client's
+    // handle (the daemon polls them for requests and for their close).
+    std::vector<int> acceptClients();
+    // Reads every request queued on a client's connection (one packet each, its text). False when
+    // the connection closed or failed: the caller then calls dropClient.
+    bool readRequests(int client, std::vector<std::string>* out);
+    // Closes a client's connection (one still served, or one a send found gone).
+    void dropClient(int client);
+    // The clients a send found gone since the last call (their leases must go too); they are closed
+    // now, not before, so their fds cannot be reused meanwhile.
+    std::vector<int> takeGone();
     // Sends the Dev::Tap events as packets, one per SYN_REPORT-ended batch, each starting with
     // the pad record for player, with codes (the device's PadCodes number) as its value. A client
     // that is too slow misses the packet; a client that is gone is dropped.
@@ -116,6 +148,7 @@ class TapServer {
     std::string path_;
     int listenFd_ = -1;
     std::vector<int> clients_;
+    std::vector<int> gone_;
 };
 
 }  // namespace padd

@@ -893,5 +893,5 @@ TEST(ChordConfig, ThePackagesKeys) {
     EXPECT_TRUE(thimsy::padd::isWatched(thimsy::padd::kGamePidKey));
     EXPECT_TRUE(thimsy::padd::isWatched(thimsy::padd::kOverlayPathKey));
     EXPECT_FALSE(thimsy::padd::isWatched(thimsy::padd::kFnKey));      // padd writes it
-    EXPECT_FALSE(thimsy::padd::isWatched(thimsy::padd::kActionKey));  // padd writes it
+    EXPECT_FALSE(thimsy::padd::isWatched(thimsy::padd::kActionKey));  // nobody acts on it since PADD-ROUTER
 }

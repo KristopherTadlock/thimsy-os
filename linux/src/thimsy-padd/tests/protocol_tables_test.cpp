@@ -61,3 +61,19 @@ TEST(ProtocolTables, TheCompileTimeChecksAgreeWithTheRuntimeOnes) {
         EXPECT_EQ(viaTable, tp::isWatched(k)) << k;
     }
 }
+
+// PADD-ROUTER's names (padd_settings.d/router.inc): the launch's definition and sleep wake padd's
+// loop; safe mode is read when a launch starts; the tap's request words are no settings and no keys
+// padd hears.
+TEST(ProtocolTables, TheRoutersNames) {
+    EXPECT_TRUE(tp::isWatched(tp::kGameDefinitionKey));
+    EXPECT_TRUE(tp::isWatched(tp::kPowerStateKey));
+    EXPECT_FALSE(tp::isWatched(tp::kSafeModeKey));
+    EXPECT_FALSE(tp::isPaddSetting(tp::kGameDefinitionKey));
+    EXPECT_STREQ(tp::kGameDefinitionKey, "sys.thimsy.game.definition");  // the session's Launch module's
+    EXPECT_STREQ(tp::kPowerStateKey, "sys.thimsy.power.state");          // the session's
+    EXPECT_STREQ(tp::kTapLeaseOn, "intercept on");
+    EXPECT_STREQ(tp::kTapLeaseOff, "intercept off");
+    EXPECT_EQ(std::strlen(tp::kTapKeyRequest), 4u);  // "key " then the code
+    EXPECT_FALSE(tp::isWatched(tp::kTapLeaseOn));
+}

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Thimsy OS contributors
 //
-// The virtual devices through /dev/uinput: the "Thimsy Gamepad" (and "Thimsy Keys" when
-// device.json maps a button to a KEY_*), each external pad's mirror (docs/linux/controls.md 4.2),
+// The virtual devices through /dev/uinput: the "Thimsy Gamepad", "Thimsy Keys" (always, since
+// PADD-ROUTER: the hotkey router's keys and the overlay's key requests, plus device.json's KEY_*
+// buttons), each external pad's mirror (docs/linux/controls.md 4.2),
 // with UI_DEV_SETUP and UI_ABS_SETUP (uinput 5, kernel 4.5 and later), and the force-feedback
 // requests a game sends to them.
 #pragma once
@@ -41,6 +42,11 @@ struct DeviceSetup {
 // "thimsy-padd/p1" and the keyboard's "thimsy-padd/keys" (core/PadClass.h's prefix).
 DeviceSetup padSetup(const Layout& l, int ffEffectsMax);
 DeviceSetup keysSetup(const Layout& l);
+// Thimsy Keys as the daemon makes it: keysSetup's keys and every key the hotkey router can send
+// (core/HotkeyRouter.h's routerKeys: F1-F12, Page Up and Down, Space, the letters, Ctrl and Alt and
+// the rest of its names), so it always stands, and a profile's key or an overlay's key request always
+// reaches the game.
+DeviceSetup thimsyKeysSetup(const Layout& l);
 // An external pad's mirror: its name, bus, vendor, product and version, keys, axes (ranges kept,
 // each at its rest value, core/Mirror.h), input properties and FF bits with its ff_effects_max,
 // the source tag when tag is not 0, and core/PadClass.h's mirrorPhys.

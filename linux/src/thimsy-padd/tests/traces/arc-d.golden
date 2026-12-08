@@ -46,6 +46,7 @@ set sys.thimsy.padd.player.1="- 5448:0001 Thimsy Gamepad"
 540 pad EV_KEY BTN_START 0
 540 pad EV_KEY BTN_MODE 0
 540 pad EV_SYN SYN_REPORT 0
+540 set sys.thimsy.padd.intercept="1"
 600 tap EV_ABS ABS_HAT0Y 1
 600 tap EV_SYN SYN_REPORT 0
 620 tap EV_ABS ABS_HAT0Y 0
@@ -57,6 +58,7 @@ set sys.thimsy.padd.player.1="- 5448:0001 Thimsy Gamepad"
 710 tap EV_MSC MSC_SERIAL 1
 710 tap EV_KEY BTN_EAST 0
 710 tap EV_SYN SYN_REPORT 0
+710 set sys.thimsy.padd.intercept="0"
 760 pad EV_MSC MSC_SERIAL 1
 760 pad EV_KEY BTN_EAST 1
 760 pad EV_SYN SYN_REPORT 0

@@ -21,7 +21,7 @@ caps event3 keys BTN_BACK
 300 event2 EV_SYN SYN_REPORT 0
 400 event2 EV_KEY KEY_BACK 0
 400 event2 EV_SYN SYN_REPORT 0
-# Held to the long press: the game is closed (quit-game until the stage's close); the release sends nothing.
+# Held to the long press: the game is closed (the stage's close, the fallback profile's exit); the release sends nothing.
 1000 event2 EV_KEY KEY_BACK 1
 1000 event2 EV_SYN SYN_REPORT 0
 1800 event2 EV_KEY KEY_BACK 0

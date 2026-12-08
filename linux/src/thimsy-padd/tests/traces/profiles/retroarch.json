@@ -1,0 +1,15 @@
+{
+  "id": "retroarch",
+  "name": "RetroArch",
+  "packages": ["com.retroarch.aarch64", "com.retroarch"],
+  "note": "A test profile for router.trace: mods/hotkeys/retroarch.json's actions, a Linux target for load_state and a menu action.",
+  "actions": {
+    "save_state": {"driver": "key", "key": "F2"},
+    "load_state": {"driver": "key", "key": "F4", "linux": {"driver": "retroarch_cmd", "command": "LOAD_STATE"}},
+    "fast_forward": {"driver": "key_toggle", "key": "SPACE"},
+    "rewind": {"driver": "key_hold", "key": "R"},
+    "quit": {"driver": "exit"},
+    "disc_next": {"driver": "key_sequence", "keys": ["PAGE_UP", "PAGE_DOWN", "PAGE_UP"], "gap_ms": 150},
+    "menu": {"driver": "retroarch_cmd", "command": "MENU_TOGGLE"}
+  }
+}

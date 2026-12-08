@@ -1,7 +1,8 @@
 # A game the session started without a stage (C-7a): sys.thimsy.game.pid is set and
 # sys.thimsy.stage.pid is not, so the hotkey layer acts. With no Nano menu over the game
 # (sys.thimsy.overlay.path unset, or "none" when the hook missed it; overlay.md 4.5) the tap asks for
-# the game's own menu (sys.thimsy.padd.action, "<seq>:menu") and Applications opens nothing; once the
+# the game's own menu (the profile's "menu" action, run by the hotkey router: none in the router's
+# built-in fallback profile, which this trace uses) and Applications opens nothing; once the
 # overlay reports its path the tap opens the Quick Menu. Toolbox's "%s Button Opens Quick Menu" off
 # (S-9) gives the function button to the game, and function + Select still turns the shader (C-9a).
 device ../../../../board/rk3566/devices/anbernic-rg-arc-d.json

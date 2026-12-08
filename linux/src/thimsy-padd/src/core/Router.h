@@ -35,26 +35,43 @@
 // reads gammapad's one device. Whether merge is on is read on every settings change:
 // persist.gammaos.gamepad.merge_external (padmerge::mergeOn).
 //
-// Settings are read from the store on applySettings (as Control does on the device): intercept
-// (sys.thimsy.padd.intercept is "1"), ABXY Swap, the pad settings (core/Xform.h: transforms, remaps,
-// combos, blacklist, the user calibration and whether Nano's calibration wizard is open), whether a
-// game's stage runs, the hotkey layer's settings (chordConfigFrom), PWM Enable and Intensity
-// (motorLevel), Merge Controllers and a new reassignment request. Each applies to the merger, to every
-// mirror and to the hotkey layer in that order; a change of intercept is told to the host first (the
-// daemon stops every pad's rumble while the menu is shown, controls.md P-38).
+// Settings are read from the store on applySettings (as Control does on the device): ABXY Swap, the
+// pad settings (core/Xform.h: transforms, remaps, combos, blacklist, the user calibration and whether
+// Nano's calibration wizard is open), whether a game's stage runs, the hotkey layer's settings
+// (chordConfigFrom), PWM Enable and Intensity (motorLevel), Merge Controllers, a new reassignment
+// request, and for the hotkey router the running launch (sys.thimsy.stage.pid, else
+// sys.thimsy.game.pid), its definition (sys.thimsy.game.definition) and whether the device sleeps
+// (sys.thimsy.power.state). Each applies to the merger, to every mirror and to the hotkey layer in
+// that order.
 //
-// The hotkey layer's actions become store writes, with Android's keys so the overlay reads them
-// unchanged (overlay.md 4.2, thimsy/padd_protocol.h): a summon writes sys.gammaos.nano.bmap_dev
-// (summon 3: the pad's "vid:pid::name"), qs_summon and show_overlay, and sends the tap's summon
-// record; a quit writes sys.thimsy.session.request=quit-game (until the stage's own close exists,
-// controls.md 6.3); the emergency hold clears intercept (overlay.md 5.3). A hotkey is kept from the
-// game and only reported (the router of overlay.md 5.2 is not built yet). PADD-CHORDS adds: function
-// + Select flips the global shader's switch (RouterHost::toggleShader); a Back let go on its own over
-// a game is sent to the game then, a press and release on Thimsy Gamepad; the function button's
-// state is written to sys.thimsy.padd.fn on each change, for the session's function + Volume; and
-// the tap over a game with no Nano menu writes "<seq>:menu" to sys.thimsy.padd.action. Every
-// runActions first moves the hotkey layer to the call's time (Chords::tick), so a state change no
-// key brought (a game starting, the menu opening, a pad going) goes out with that call.
+// Intercept is a lease (overlay.md section 8, guard 3; PADD-ROUTER, Q-5), not a store key: it is on
+// while some tap connection holds a lease. A summon gives one to every connected tap client (the
+// overlay) before the summon record goes out; a client asks for one ("intercept on") or gives its own
+// back ("intercept off") on its connection, and a connection that closes gives its lease back at once.
+// The last lease given back turns intercept off in the same call. sys.thimsy.padd.intercept is only a
+// mirror padd writes ("1" or "0"); writing it changes nothing, and padd starts with intercept off
+// whatever it says (the daemon writes "0" at start). A change of intercept is told to the host first
+// (the daemon stops every pad's rumble while the menu is shown, controls.md P-38, and grabs the
+// keyboards, whose events then go to the tap), then every held output is let go and every axis
+// centred in one batch on each device (Merger and Mirror), then the hotkey layer and the router hear
+// it, then the mirror key is written.
+//
+// The hotkey layer's actions (overlay.md 4.2, 5.2 and 5.3, thimsy/padd_protocol.h): a summon gives the
+// leases, writes sys.gammaos.nano.bmap_dev (summon 3: the pad's "vid:pid::name"), qs_summon and
+// show_overlay with Android's names so the overlay reads them unchanged, and sends the tap's summon
+// record; it also lets the router's held keys go. A hotkey (save_state, load_state, fast_forward,
+// rewind), a quit (the 3 s holds, the Quit Game Button, the long Back) and the tap with no Nano menu
+// over the game (the profile's "menu" action, overlay.md 4.5) go to the hotkey router
+// (core/HotkeyRouter.h), whose keys reach the game on Thimsy Keys and whose exit and force_stop go to
+// the stage's "close" and "close now" (RouterHost::stage), or, with no stage or no stage socket, to
+// the session's quit-game. The emergency hold drops every lease and sends the stage "overlay-reset".
+// PADD-CHORDS' actions stay: function + Select flips the global shader's switch
+// (RouterHost::toggleShader); a Back let go on its own over a game is sent to the game then, a press
+// and release on Thimsy Gamepad; the function button's state is written to sys.thimsy.padd.fn on each
+// change, for the session's function + Volume. Every runActions first moves the hotkey layer to the
+// call's time (Chords::tick), so a state change no key brought (a game starting, the menu opening, a
+// pad going) goes out with that call. The overlay's key requests ("key <code>" on its connection) are
+// taps on Thimsy Keys, whether or not intercept is on (overlay.md 5.5).
 //
 // Start+Select LED (core/StartSelect.h; DECISIONS.md CU-RGB-LED-12): the key hooks' edges also go to
 // the Start+Select tracker, read from persist.gammaos.startselectled on every settings change; after
@@ -83,6 +100,7 @@
 
 #include "NanoPadMerge.h"
 #include "core/Chords.h"
+#include "core/HotkeyRouter.h"
 #include "core/Merger.h"
 #include "core/Mirror.h"
 #include "core/PadSpec.h"
@@ -139,8 +157,24 @@ class RouterHost {
         (void)a;
         (void)player;
     }
-    // Intercept turned on or off.
+    // Intercept turned on or off (a lease given or the last one given back). Called before the
+    // devices let go of what they hold.
     virtual void interceptChanged(bool on) { (void)on; }
+    // One stage.sock verb for the launch's stage (core/HotkeyRouter.h: "close", "close now",
+    // "ra <COMMAND>"; the emergency's "overlay-reset"). False when it could not be sent.
+    virtual bool stage(const std::string& verb) {
+        (void)verb;
+        return false;
+    }
+    // What the hotkey router did, or why it did nothing, for the log.
+    virtual void route(const std::string& what) { (void)what; }
+    // The hotkey profiles for a launch that starts (core/HotkeyRouter.h's loadHotkeyProfiles from
+    // hotkeyProfileDirs(safeMode)); false: none, so the built-in fallback serves.
+    virtual bool hotkeyProfiles(bool safeMode, HotkeyProfiles* out) {
+        (void)safeMode;
+        (void)out;
+        return false;
+    }
     // The hotkey layer's next deadline (-1: none), after every call that may change it.
     virtual void deadline(int64_t atNs) { (void)atNs; }
     // Function + Select: flips the global shader's switch, keeping its type (core/Chords.h's
@@ -240,13 +274,27 @@ class Router {
     // PWM Enable and PWM Intensity as the last applySettings read them.
     const MotorLevel& motorLevel() const { return motor_; }
 
+    // ---- the intercept lease and the tap's requests (overlay.md 4.2, section 8 guard 3) ----
+
+    // A tap client connected (client: the host's handle for its connection). It holds no lease yet.
+    void tapConnected(int client, int64_t nowNs);
+    // Its connection closed: its lease, if it held one, is given back at once.
+    void tapGone(int client, int64_t nowNs);
+    // One request on a client's connection: thimsy/padd_protocol.h's kTapLeaseOn, kTapLeaseOff or
+    // kTapKeyRequest followed by a key code (a tap on Thimsy Keys; core/HotkeyRouter.h's routerKeys).
+    // A trailing newline is ignored. False for anything else, or a key Thimsy Keys lacks.
+    bool tapRequest(int client, const std::string& text, int64_t nowNs);
+    bool leased(int client) const { return leases_.count(client) > 0; }
+    size_t leases() const { return leases_.size(); }
+    const HotkeyRouter& hotkeys() const { return hot_; }
+
     // ---- settings and time ----
 
     // Reads every setting from the store and applies it (any watched key changed).
     void applySettings(int64_t nowNs);
-    // Moves time on: a hold that reached its time acts.
+    // Moves time on: a hold that reached its time acts, a tap's key is let go, a sequence goes on.
     void tick(int64_t nowNs);
-    int64_t nextDeadlineNs() const { return chords_.nextDeadlineNs(); }
+    int64_t nextDeadlineNs() const;
     bool intercept() const { return intercept_; }
     // Clears every published player key (padd stopping).
     void clearPlayers() { publishPlayers(true); }
@@ -270,9 +318,16 @@ class Router {
 
     KeyHook hookFor(int controller);
     bool storeSwap();
-    bool storeIntercept();
     bool stickClicks() const;
     void runActions();
+    // Intercept on or off (the leases decide): the host first, then every device lets go in one
+    // batch, the hotkey layer and the router hear it, then the mirror key.
+    void setIntercept(bool on);
+    // The hotkey router follows the launch, its definition, the stage and sleep (applySettings).
+    void followGame();
+    // The router's output to the host: keys on Thimsy Keys, stage verbs (quit-game when no stage
+    // takes a close), the session's quit-game, notes.
+    void flushHotkeys();
     void publishPlayers(bool clear = false);
     // Asks the host to light every pad whose player is not the one its LEDs show.
     void showPlayers();
@@ -316,6 +371,13 @@ class Router {
     int32_t summonSeq_ = 0;
     bool intercept_ = false;
     MotorLevel motor_;
+    // The tap's clients, and those holding an intercept lease (overlay.md section 8, guard 3).
+    std::set<int> tapClients_;
+    std::set<int> leases_;
+    // The hotkey router (overlay.md 5.2) and what it gave in the call in progress.
+    HotkeyRouter hot_;
+    std::vector<HotkeyOut> hotOut_;
+    bool asleep_ = false;  // sys.thimsy.power.state is "sleeping"
 };
 
 }  // namespace padd

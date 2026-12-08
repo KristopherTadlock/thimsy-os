@@ -1,0 +1,76 @@
+# The hotkey router (docs/linux/overlay.md 5.2; HOTKEYS.md "Drivers"; PADD-ROUTER) on the ARC, whose
+# function button is adc-keys-home's key: the hotkey layer's actions run the running definition's
+# profile (profiles/*.json here, sys.thimsy.game.definition), keys tapped on Thimsy Keys for 100 ms,
+# held keys let go when the menu opens, RetroArch commands and the close through the stage
+# ("stage" lines), the overlay's key requests on its tap connection, intercept as a lease, and the
+# profile's menu action when no Nano menu reaches the game.
+device ../../../../board/rk3566/devices/anbernic-rg-arc-d.json
+profiles profiles
+set sys.thimsy.overlay.path=a
+node event2 name="gpio-keys-control" phys="gpio-keys/input0" bus=0x19
+caps event2 keys BTN_SOUTH BTN_EAST BTN_C BTN_NORTH BTN_WEST BTN_Z BTN_TL BTN_TR BTN_TL2 BTN_TR2 BTN_SELECT BTN_START BTN_DPAD_UP BTN_DPAD_DOWN BTN_DPAD_LEFT BTN_DPAD_RIGHT
+node event3 name="adc-keys-home" phys="adc-keys/input0" bus=0x19
+caps event3 keys BTN_BACK
+100 set sys.thimsy.game.definition=retroarch
+200 game 1
+# Function + R1: save state, F2 tapped (up 100 ms later).
+300 event3 EV_KEY BTN_BACK 1
+300 event3 EV_SYN SYN_REPORT 0
+400 event2 EV_KEY BTN_TR 1
+400 event2 EV_SYN SYN_REPORT 0
+450 event2 EV_KEY BTN_TR 0
+450 event2 EV_SYN SYN_REPORT 0
+# Function + L1: load state, the profile's Linux target, RetroArch's command through the stage.
+500 event2 EV_KEY BTN_TL 1
+500 event2 EV_SYN SYN_REPORT 0
+550 event2 EV_KEY BTN_TL 0
+550 event2 EV_SYN SYN_REPORT 0
+# Function + L2: rewind, R held (key_hold); function + R2: fast forward, Space tapped (key_toggle).
+600 event2 EV_KEY BTN_TL2 1
+600 event2 EV_SYN SYN_REPORT 0
+650 event2 EV_KEY BTN_TL2 0
+650 event2 EV_SYN SYN_REPORT 0
+700 event2 EV_KEY BTN_TR2 1
+700 event2 EV_SYN SYN_REPORT 0
+750 event2 EV_KEY BTN_TR2 0
+750 event2 EV_SYN SYN_REPORT 0
+800 event3 EV_KEY BTN_BACK 0
+800 event3 EV_SYN SYN_REPORT 0
+# The overlay is connected; the tap opens the Quick Menu: the overlay holds the lease (intercept on
+# before the summon record), and the held R is let go.
+900 tap 1 connect
+1000 event3 EV_KEY BTN_BACK 1
+1000 event3 EV_SYN SYN_REPORT 0
+1100 event3 EV_KEY BTN_BACK 0
+1100 event3 EV_SYN SYN_REPORT 0
+# The overlay's key for the game (overlay.md 5.5): F5 on Thimsy Keys, with the menu shown.
+1200 tap 1 key 63
+# The menu closes: the overlay gives its lease back, intercept goes off.
+1300 tap 1 intercept off
+# A key Thimsy Keys lacks (BTN_SOUTH) is refused.
+1350 tap 1 key 304
+# Two leases: intercept stays on until the last connection holding one closes.
+1360 tap 1 intercept on
+1370 tap 2 intercept on
+1380 tap 1 close
+1390 tap 2 close
+# The 3 s hold: the profile's quit, exit, the stage's close.
+1400 event3 EV_KEY BTN_BACK 1
+1400 event3 EV_SYN SYN_REPORT 0
+4500 event3 EV_KEY BTN_BACK 0
+4500 event3 EV_SYN SYN_REPORT 0
+# Another launch, ScummVM: its quit taps Ctrl+Q, then 3 s later, the game still running, exit.
+5000 set sys.thimsy.game.definition=scummvm
+5000 set sys.thimsy.stage.pid=2
+5100 event3 EV_KEY BTN_BACK 1
+5100 event3 EV_SYN SYN_REPORT 0
+8200 event3 EV_KEY BTN_BACK 0
+8200 event3 EV_SYN SYN_REPORT 0
+# RetroArch again, with no Nano menu over it (overlay.md 4.5): the tap runs the profile's menu action.
+11500 set sys.thimsy.game.definition=retroarch
+11500 set sys.thimsy.overlay.path=none
+11600 event3 EV_KEY BTN_BACK 1
+11600 event3 EV_SYN SYN_REPORT 0
+11700 event3 EV_KEY BTN_BACK 0
+11700 event3 EV_SYN SYN_REPORT 0
+11800 game 0

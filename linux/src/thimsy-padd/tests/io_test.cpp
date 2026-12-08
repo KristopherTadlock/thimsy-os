@@ -609,3 +609,136 @@ TEST(Io, NodeWatchSeesNewNodes) {
     w.reset();
     removeTree(d);
 }
+
+// ---- PADD-ROUTER: the tap's requests, stage.sock, keyboards, Thimsy Keys ----
+
+namespace {
+
+int connectSeqpacket(const std::string& path) {
+    int c = socket(AF_UNIX, SOCK_SEQPACKET, 0);
+    sockaddr_un a;
+    memset(&a, 0, sizeof a);
+    a.sun_family = AF_UNIX;
+    strncpy(a.sun_path, path.c_str(), sizeof a.sun_path - 1);
+    if (connect(c, reinterpret_cast<sockaddr*>(&a), sizeof a) != 0) {
+        close(c);
+        return -1;
+    }
+    return c;
+}
+
+}  // namespace
+
+TEST(Io, TapReadsAClientsRequestsAndItsClose) {
+    std::string d = scratch();
+    std::string path = d + "/tap.sock";
+    std::string err;
+    std::unique_ptr<TapServer> t = TapServer::create(path, &err);
+    ASSERT_NE(t, nullptr) << err;
+    int c = connectSeqpacket(path);
+    ASSERT_GE(c, 0);
+    std::vector<int> added = t->acceptClients();
+    ASSERT_EQ(added.size(), 1u);
+    // One request per packet, as Nano sends them (padd_settings.d/router.inc).
+    ASSERT_EQ(send(c, kTapLeaseOn, strlen(kTapLeaseOn), 0), static_cast<ssize_t>(strlen(kTapLeaseOn)));
+    const std::string key = std::string(kTapKeyRequest) + "59";
+    ASSERT_EQ(send(c, key.data(), key.size(), 0), static_cast<ssize_t>(key.size()));
+    std::vector<std::string> got;
+    EXPECT_TRUE(t->readRequests(added[0], &got));
+    EXPECT_EQ(got, (std::vector<std::string>{"intercept on", "key 59"}));
+    got.clear();
+    EXPECT_TRUE(t->readRequests(added[0], &got));  // nothing more: still open
+    EXPECT_TRUE(got.empty());
+    close(c);
+    EXPECT_FALSE(t->readRequests(added[0], &got));  // closed: the caller drops it, its lease goes
+    t->dropClient(added[0]);
+    EXPECT_EQ(t->clients(), 0u);
+    t.reset();
+    removeTree(d);
+}
+
+TEST(Io, TapTellsOfAClientASendFoundGone) {
+    std::string d = scratch();
+    std::string path = d + "/tap.sock";
+    std::string err;
+    std::unique_ptr<TapServer> t = TapServer::create(path, &err);
+    ASSERT_NE(t, nullptr) << err;
+    int c = connectSeqpacket(path);
+    ASSERT_GE(c, 0);
+    std::vector<int> added = t->acceptClients();
+    ASSERT_EQ(added.size(), 1u);
+    close(c);
+    t->send({{Dev::Tap, EV_KEY, BTN_SOUTH, 1}, {Dev::Tap, EV_SYN, SYN_REPORT, 0}});
+    EXPECT_EQ(t->clients(), 0u);
+    EXPECT_EQ(t->takeGone(), added);  // once, for its lease
+    EXPECT_TRUE(t->takeGone().empty());
+    t.reset();
+    removeTree(d);
+}
+
+TEST(Io, AStageVerbIsOnePacket) {
+    std::string d = scratch();
+    std::string path = d + "/stage.sock";
+    int s = socket(AF_UNIX, SOCK_SEQPACKET, 0);
+    sockaddr_un a;
+    memset(&a, 0, sizeof a);
+    a.sun_family = AF_UNIX;
+    strncpy(a.sun_path, path.c_str(), sizeof a.sun_path - 1);
+    ASSERT_EQ(bind(s, reinterpret_cast<sockaddr*>(&a), sizeof a), 0);
+    ASSERT_EQ(listen(s, 4), 0);
+    std::string answer = "x", err;
+    EXPECT_TRUE(sendStageVerb(path, "ra SAVE_STATE", &answer, &err)) << err;
+    EXPECT_EQ(answer, "");  // padd never waits for the stage's answer
+    int c = accept(s, nullptr, nullptr);
+    ASSERT_GE(c, 0);
+    char buf[64];
+    ssize_t n = recv(c, buf, sizeof buf, 0);
+    ASSERT_EQ(n, 13);
+    EXPECT_EQ(std::string(buf, static_cast<size_t>(n)), "ra SAVE_STATE");
+    close(c);
+    close(s);
+    // No stage: false, with the reason.
+    EXPECT_FALSE(sendStageVerb(d + "/none.sock", "close", nullptr, &err));
+    EXPECT_NE(err.find("none.sock"), std::string::npos) << err;
+    removeTree(d);
+}
+
+TEST(Io, KeyboardsAreTheOnesUdevCallsKeyboards) {
+    NodeClassInput k;
+    k.name = "USB Keyboard";
+    k.bus = BUS_USB;
+    k.ev = {EV_KEY, EV_MSC, EV_LED, EV_REP};
+    for (uint16_t c = KEY_ESC; c <= KEY_SPACE; ++c) k.keys.insert(c);
+    EXPECT_TRUE(isKeyboardNode(k));
+    NodeClassInput v = k;
+    v.isVirtual = true;  // a port's gptokeyb keyboard, through uinput
+    EXPECT_FALSE(isKeyboardNode(v));
+    NodeClassInput own = k;
+    own.phys = std::string(kPhysPrefix) + "keys";  // Thimsy Keys
+    EXPECT_FALSE(isKeyboardNode(own));
+    NodeClassInput virt = k;
+    virt.bus = BUS_VIRTUAL;
+    EXPECT_FALSE(isKeyboardNode(virt));
+    NodeClassInput power;
+    power.name = "rk805 pwrkey";
+    power.bus = BUS_HOST;
+    power.ev = {EV_KEY};
+    power.keys = {KEY_POWER};
+    EXPECT_FALSE(isKeyboardNode(power));  // the session's
+    NodeClassInput volume = power;
+    volume.keys = {KEY_VOLUMEUP, KEY_VOLUMEDOWN};
+    EXPECT_FALSE(isKeyboardNode(volume));
+}
+
+TEST(Io, ThimsyKeysAlwaysHasTheRoutersKeys) {
+    Layout none;
+    DeviceSetup s = thimsyKeysSetup(none);
+    EXPECT_EQ(s.name, kKeysName);
+    for (uint16_t c : {KEY_F1, KEY_F12, KEY_PAGEUP, KEY_PAGEDOWN, KEY_SPACE, KEY_A, KEY_Z, KEY_LEFTCTRL, KEY_LEFTALT}) {
+        EXPECT_TRUE(s.keys.count(c)) << c;
+    }
+    Layout l;
+    l.keysKeys = {KEY_VOLUMEUP};  // device.json's KEY_* button
+    EXPECT_TRUE(thimsyKeysSetup(l).keys.count(KEY_VOLUMEUP));
+    EXPECT_FALSE(s.keys.count(KEY_VOLUMEUP));
+}
