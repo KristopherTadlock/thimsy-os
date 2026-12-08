@@ -393,6 +393,63 @@ The plan names the modules of each package (`linux-catchup-plan-v2.json`, the ow
 `src/modules/`). This step adds the registry and no module: with none, the session behaves exactly
 as before.
 
+## Network shares
+
+System Settings > Network Shares (FEATURE-GAPS N-1; DECISIONS.md CU-SHARES). Nano's editor
+(`nano/NanoMenuShares.cpp`, storage in `nano/NanoShareConfig.cpp`) writes a share's keys; the
+`Shares` module (`src/modules/Shares.{h,cpp}`, decisions in `src/core/ShareMounts.h`, system calls in
+`src/io/ShareIo.h`) mounts it. Written, uncompiled (OA-36). The module follows the documented key
+layout and shares no code with Nano (I5).
+
+**The keys** (the same names Android's gammaos-sharefs reads; n is 1 to 4):
+
+| Key | Who writes it | Meaning |
+|---|---|---|
+| `persist.gammaos.share.<n>.name` | Nano | The share's name and its folder, `/mnt/shares/<name>`. Empty: the slot is free. |
+| `persist.gammaos.share.<n>.type` | Nano | `smb` or `nfs` (mounted here); `webdav` and `ftp` need thimsy-sharefs (WEBDAV) and report `failed` until then. |
+| `persist.gammaos.share.<n>.host`, `.port`, `.path` | Nano | The server (name or address), the port (`0`: 445 for SMB; NFS asks rpcbind), the SMB share name (folders below it allowed) or the NFS export. |
+| `persist.gammaos.share.<n>.user`, `.domain` | Nano | SMB sign-in; an empty user signs in as `guest` with no password. |
+| `persist.gammaos.share.<n>.pass` | Nano | The password's bytes as lowercase hex (Linux's form, `nano/platform/linux/ShareSecrets.cpp`); a secret key (`isSecretKey`), in the mode-0600 persist file. |
+| `persist.gammaos.share.<n>.ro` | Nano | `1`: mounted read-only. (`.tls` and `.insecure` are WebDAV's and FTP's.) |
+| `persist.gammaos.share.<n>.enabled` | Nano | `1`: mount it. Nano refuses to switch on a share that is incomplete. |
+| `sys.gammaos.share.<n>.error` | session | Why the last attempt failed: `unreachable`, `signin`, `notfound`, `denied`, `protocol` or `failed` (Nano shows "Server not reachable", "Sign-in refused" ...). Empty while it is mounted or connecting and when it is switched off; cleared when the session starts. |
+
+**Mounting.** The module watches `persist.gammaos.share.*`. A switched-on slot is mounted 500 ms
+after its keys last changed (Nano writes them one after another), in a child the session reaps, so
+the loop never waits: the child resolves the server (getaddrinfo), then calls `mount(2)`:
+
+| Type | Calls, in order | Options |
+|---|---|---|
+| SMB | `cifs` `vers=3`, then `vers=2.1` when the server answers that it does not speak 3 | `ip=<address>`, `port=`, `uid=1000,forceuid,gid=1000,forcegid,file_mode=0664,dir_mode=0775,iocharset=utf8`, `domain=`, `username=`, `password=` last (a comma written twice) |
+| NFS | `nfs` `vers=3` (as Android's libnfs), then `nfs4` `vers=4.1` unless the server refused the device | `proto=tcp` (`tcp6`), `nolock` (no `rpc.statd`), `soft,timeo=100,retrans=2`, `addr=` |
+
+Every share is `nosuid,nodev`, read-only when its slot says so, at `/mnt/shares/<name>`. Before the
+first one the module mounts a 64 KiB tmpfs over the root's empty `/mnt/shares` (the root is
+read-only) and makes it shared; Nano's namespace is a slave of the session's, so the shares reach
+Nano as drives do. An attempt that takes more than 90 s is killed and counts as `unreachable`. A
+failure is tried again after 5 s, 10 s, 30 s, 60 s, then every 2 minutes; a change of the slot's
+keys tries at once. An edit of a share that is mounted waits for its next mount, as on Android
+(Nano switches a share off and on itself for a rename, a new type, TLS or read-only). Switching it
+off takes it down. Each attempt's calls and the kernel's answers, never the password, are in
+`/run/thimsy/log/shares.log`.
+
+**The network and sleep.** While a share is switched on the module reads `/proc/net/route`,
+`/proc/net/if_inet6` and each interface's `operstate` every 5 s. With no route through a working
+interface every share is taken down (lazily, `MNT_DETACH`: nothing waits on the server) and reports
+`unreachable`; when a route is back they are mounted again. Before Wi-Fi stops at a sleep (rank
+`kWifi - 50`) every share is taken down; after Wi-Fi starts at the wake (`kWakeWifi + 50`) they are
+mounted again. With no share switched on the module does nothing at all.
+
+**Start and stop.** At start a share still mounted from a session before is kept when its slot still
+wants it at that folder, else taken down; at stop every share is taken down.
+
+**Where it is offered.** Nano shows the row where the image has the marker
+`/usr/share/thimsy/features/network-shares` (`Cap::NetworkShares`): the rk3566 family's root, whose
+kernel has CIFS, the SMB 3 crypto and NFS 3 and 4.1 built in (`board/rk3566/linux.d/shares.fragment`).
+WebDAV and FTP need `Cap::NetworkSharesFuse` (WEBDAV). Fake hardware (`--fake-hw`): the tool
+directory's `mount` (the password redacted; its exit status stands for the errno) and `umount -l`,
+and `/mnt/shares` a folder under the root.
+
 ## Files
 
 | Path | What |
@@ -402,6 +459,7 @@ as before.
 | `/run/thimsy/nano.pid`, `/run/thimsy/padd.pid` | the processes it supervises |
 | `/run/thimsy/media_rw/<id>` | links to the mount points; the root's `/mnt/media_rw` must link here (G9's `10-android-links.sh`), since the root is read-only |
 | `/storage/.config/thimsy/keep-read-only` | the ext2/3/4 drives the user chose to keep read-only (`keep-read-only`), one id per line; rewritten (atomically, fsynced) when that set changes, read at start |
+| `/mnt/shares/<name>` | network shares (Network shares, above): a tmpfs over the root's empty `/mnt/shares`, made by the Shares module before its first share; `/run/thimsy/log/shares.log` has each mount attempt |
 | `/run/thimsy/session/deferred-started` | written when it starts `rcD`: a respawned session does not start it again |
 | `/run/thimsy/session/stage` | a private bind of itself, made before Nano starts; ext2/3/4 drives are mounted at `stage/<dev>` before they move to `/storage/<id>` (Drives) |
 | `/run/thimsy/log/session.log` | its own log (the modules' lines start with the module's name); `nano.log`, `padd.log`, `scrape.log`, `fsck.log`, `deferred.log`, `session-tools.log` for the programs it starts (a module's programs log to `session-tools.log` unless it names a file) |
