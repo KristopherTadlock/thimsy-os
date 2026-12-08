@@ -24,8 +24,8 @@
 //   package a definition stands for, its id, or "emu:<id>") can run when a definition names it, its
 //   first launch.linux entry's program is installed (an executable argv[0]), and the device may show
 //   it (its devices block: OA-22's per-device visibility). Anything else is false: Linux fails
-//   closed. The launcher starts a standalone only once LAUNCH-NANO builds its argv from the
-//   definition (wave 3); until then a recognised standalone's launch is refused by the launcher.
+//   closed. The launcher builds a standalone's argv from the same definition (LAUNCH-NANO,
+//   CU-LAUNCH-NANO-3).
 // - imageDefaults: Linux's table of the image's default emulator per system (defaultEmulators()),
 //   whole: Nano writes it into the device's store of defaults on its first run (OA-38), and a launch
 //   uses a default only when coreInstalled says the image ships its core (an image built without

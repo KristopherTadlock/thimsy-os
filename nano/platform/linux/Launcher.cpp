@@ -68,7 +68,6 @@ const char kLaunchVerb[] = "launch";
 const char kLaunchJsonFile[] = "launch.json";
 const char kAppendFile[] = "ra-append.cfg";
 const char kAutoconfigDir[] = "ra-autoconfig";
-const char kShippedAutoconfigDir[] = "/usr/share/retroarch/autoconfig/udev";
 const char kGameDefinitionKey[] = "sys.thimsy.game.definition";
 
 namespace {

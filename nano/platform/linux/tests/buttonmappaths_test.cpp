@@ -91,6 +91,22 @@ TEST(ButtonMapPaths, ConfigFolderFallsBackBesideTheConfig) {
     EXPECT_FALSE((bool)p.raRaw);
 }
 
+// RetroArch reads the launcher's ra-autoconfig, links to padd's profile and the shipped set
+// (CU-LAUNCH-NANO-9); the reader follows no link, so it reads the folder the matching link leads to:
+// padd's for Thimsy Gamepad, the shipped set's for an external pad as player 1.
+TEST(ButtonMapPaths, AutoconfigFolderOfThePlayerOnePad) {
+    nanoplat::RetroArchFiles ra;
+    ra.launchConfig = "/storage/.config/retroarch/retroarch.cfg";
+    EXPECT_EQ("/run/thimsy/input/autoconfig",
+              bm::pathsFor(ra, bm::defaultPadCodes(), "/usr/lib/libretro").raAutoconfigDir);
+    bm::PadCodes xbox = bm::defaultPadCodes();
+    xbox.dev.vendor = 0x045e;
+    xbox.dev.product = 0x0b13;
+    xbox.dev.name = "Xbox Wireless Controller";
+    EXPECT_EQ("/usr/share/retroarch/autoconfig/udev",
+              bm::pathsFor(ra, xbox, "/usr/lib/libretro").raAutoconfigDir);
+}
+
 // The config the map reads is the one the launches pass; without one, RetroArch's default config.
 TEST(ButtonMapPaths, LaunchConfigBeforeTheDefault) {
     nanoplat::RetroArchFiles ra;

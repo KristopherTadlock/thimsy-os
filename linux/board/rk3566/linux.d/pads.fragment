@@ -3,7 +3,10 @@
 # their force feedback, the player LEDs and lightbars padd lights, and HID over
 # Bluetooth. Built in, not modules: the image loads only the modules
 # device.json names (S03modules), and a pad is plugged in at any time.
-# ROCKNIX's RK3566 config has most of them; stating them keeps a change on
+# The one exception is HIDP: it belongs to the Bluetooth stack, which
+# ROCKNIX builds as modules (CONFIG_BT=m, common/README.md), so Kconfig caps
+# it at m. It stays a module, and the kernel loads it on demand when
+# bluetoothd opens its socket. ROCKNIX's RK3566 config has most of them; stating them keeps a change on
 # ROCKNIX's side from dropping one. None is critical to boot, so none is in
 # kernel-critical.d. Option names from Linux 6.x's Kconfig as remembered
 # (guess: thimsy-import's conformance check reads them against the merged
@@ -18,8 +21,9 @@ CONFIG_HID_GENERIC=y
 CONFIG_USB_HID=y
 CONFIG_HIDRAW=y
 # HID over Bluetooth: Classic (HIDP) and LE (uhid, which BlueZ's HoG uses).
+# HIDP follows CONFIG_BT=m (see above).
 CONFIG_UHID=y
-CONFIG_BT_HIDP=y
+CONFIG_BT_HIDP=m
 
 # LEDs: the player LEDs and lightbars (controls.md 4.12).
 CONFIG_NEW_LEDS=y

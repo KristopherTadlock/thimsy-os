@@ -138,10 +138,16 @@ android::bmap::ReaderPaths pathsFor(const nanoplat::RetroArchFiles& ra, const Pa
     // (TODO.md "BMAP"); a retroarch.cfg that names its folders is read as it names them.
     const std::string base = dirName(ra.defaultConfig.empty() ? ra.launchConfig : ra.defaultConfig);
     p.raConfigDir = ra.defaultConfigDir.empty() ? base + "/config" : ra.defaultConfigDir;
-    // The pad profiles are padd's (kInputDir + "/" + kRetroarchAutoconfigFile is Thimsy Gamepad's),
-    // which the launches point joypad_autoconfig_dir at in their append config (TODO.md "RetroArch:
-    // point joypad_autoconfig_dir"), so this folder wins over retroarch.cfg's (CU-BMAP-2).
-    p.raAutoconfigDir = std::string(thimsy::padd::kInputDir) + "/autoconfig";
+    // The pad profiles RetroArch reads: every launch's append config points joypad_autoconfig_dir at
+    // the launcher's <runDir>/ra-autoconfig, whose udev/ holds links to padd's Thimsy Gamepad profile
+    // and to the shipped set (Launcher.h prepareAutoconfig; CU-LAUNCH-NANO-9), so the folder named
+    // here wins over retroarch.cfg's (CU-BMAP-2). The reader opens no link (O_NOFOLLOW), so it reads
+    // the links' targets instead: padd's folder for Thimsy Gamepad (I13: 5448:0001, which no shipped
+    // profile names), else the shipped folder (an external pad as player 1, which padd's profile
+    // never matches). Either way it picks the profile RetroArch picks from the union.
+    const bool thimsyGamepad = pad.dev.vendor == 0x5448 && pad.dev.product == 0x0001;
+    p.raAutoconfigDir = thimsyGamepad ? std::string(thimsy::padd::kInputDir) + "/autoconfig"
+                                      : std::string(nanolinux::launcher::kShippedAutoconfigDir);
     p.raSavesDir = base + "/saves";
     p.raHistory = base + "/playlists/builtin/content_history.lpl";
     p.raJoypadDriver = kJoypadDriver;

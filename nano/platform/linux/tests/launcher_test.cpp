@@ -840,6 +840,9 @@ TEST_F(LauncherTest, ARefusedLaunchDoesNotHoldTheExitPath) {
 TEST(LauncherEmulators, IdFromTheExecutable) {
     using nanolinux::launcher::emulatorIdFor;
     Options o;  // /usr/bin/retroarch
+    // No definitions: the build host's definition folders are never read (emulatorDefinitions()).
+    const std::vector<emudefs::Definition> none;
+    o.definitions = &none;
     EXPECT_EQ(emulatorIdFor("/usr/bin/retroarch", o), "com.retroarch.aarch64");
     EXPECT_EQ(emulatorIdFor("/usr/bin/retroarch (deleted)", o), "com.retroarch.aarch64");  // replaced by an update
     EXPECT_EQ(emulatorIdFor("retroarch", o), "com.retroarch.aarch64");  // a first argument
@@ -863,6 +866,8 @@ TEST(LauncherEmulators, RunningFromTheGamePid) {
     compat_test::ScratchDir proc;
     ASSERT_FALSE(proc.path().empty());
     Options o;
+    const std::vector<emudefs::Definition> none;  // not the build host's definition folders
+    o.definitions = &none;
     auto running = [&](const std::string& pid) {
         return nanolinux::launcher::runningEmulatorsAt(proc.path(), pid, o);
     };

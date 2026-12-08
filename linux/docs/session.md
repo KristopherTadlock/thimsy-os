@@ -464,7 +464,7 @@ and `LC_MESSAGES` from System Language, and `THIMSY_OUTPUT` while docked; never 
 | `argv` | The program and its arguments, run as given (never through a shell). Required, non-empty strings. |
 | `env` | Variables for the game, `NAME: value` (shell names; no newline in a value). Optional. |
 | `output`, `rotation` | The connector and the panel rotation (0, 90, 180, 270) for the stage's arguments. Optional (default connector, 0). |
-| `hook` | `linked` (the hook is in Thimsy's SDL and RetroArch), `preload` or `none`. Default: `linked` for `retroarch`, else `preload`. |
+| `hook` | `linked` (the hook is in Thimsy's SDL and RetroArch), `preload` or `none`. Default: `linked` for `retroarch`, else `preload`. Nano always writes it: the definition's `hook`, whose own default (no `hook` in the entry) is `preload`, so this default applies only to a launch.json written by hand (DECISIONS.md CU-LAUNCH-NANO-4). |
 | `display` | `kms` (default) or `wayland` (O7's Stage). |
 | `sdl` | `system` (default) or `preload` (Thimsy's SDL2 replaces a port's bundled copy). |
 | `abi` | `aarch64` or `armhf` (picks the 32-bit libraries); optional. |

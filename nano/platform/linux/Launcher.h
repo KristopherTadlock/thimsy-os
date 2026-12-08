@@ -113,7 +113,9 @@ extern const char kLaunchJsonFile[];
 extern const char kAppendFile[];
 extern const char kAutoconfigDir[];
 // Where the retroarch-joypad-autoconfig package installs the udev profiles for common pads (P-56).
-extern const char kShippedAutoconfigDir[];
+// Defined here, not in Launcher.cpp: Options' default constructor names it, and code that builds an
+// Options without linking the launcher (ButtonMapPaths.cpp and its test) must still link.
+inline constexpr char kShippedAutoconfigDir[] = "/usr/share/retroarch/autoconfig/udev";
 // The session's key for the running definition's id (linux/docs/session.md, Launches step 3).
 extern const char kGameDefinitionKey[];
 // The players thimsy-padd publishes for RetroArch's ports (thimsy/padd_protocol.h).
