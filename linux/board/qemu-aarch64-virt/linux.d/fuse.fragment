@@ -1,0 +1,6 @@
+# WebDAV and FTP network shares (WEBDAV, DECISIONS.md CU-WEBDAV): the kernel's
+# FUSE, for thimsy-sharefs (kernel-critical.d/fuse.conf states it for every
+# family). The test disk has no network-shares marker, so its menu offers no
+# share; the option keeps the families alike and lets a by-hand test mount one.
+# SPDX-License-Identifier: MIT
+CONFIG_FUSE_FS=y

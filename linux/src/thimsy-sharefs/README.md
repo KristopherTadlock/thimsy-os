@@ -1,0 +1,104 @@
+# thimsy-sharefs
+
+WebDAV and FTP network shares as a FUSE file system (FEATURE-GAPS N-1/webdav-ftp; package WEBDAV;
+`docs/linux/DECISIONS.md` CU-WEBDAV). Written, uncompiled (OA-36).
+
+System Settings > Network Shares stores a share in `persist.gammaos.share.<n>.*`. For an SMB or NFS
+share thimsy-session's Shares module mounts it with the kernel's clients. For a WebDAV or FTP share
+it starts this program, which keeps the share mounted at `/mnt/shares/<name>` for as long as the
+share is switched on. Android does the same with GammaOS's `gammaos-sharefs` daemon and its libcurl
+back end; the owner chose to port that back end (OA-83, OQ-WEBDAV) rather than ship rclone or
+davfs2 and curlftpfs.
+
+Apache-2.0, as GammaOS's daemon. It is a program of its own, so the MIT session takes none of its
+code (I5). The two talk through a command line, four descriptors and an exit code, written down
+below; neither links the other. The daemon's source lives in the AOSP tree, which this port could
+not read, so this is a new program written to the daemon's documented behaviour
+(`network_storage_plan.md` 1.1 and 1.2, `nano/NanoShareConfig.h`). It keeps the daemon's licence so
+its code can be merged in later (TODO.md, "Catch-up WEBDAV").
+
+## Who starts it, and how
+
+thimsy-session (`src/io/ShareIo.cpp`, `src/core/ShareMounts.cpp` `fuseClient`), for each switched-on
+WebDAV or FTP slot:
+
+1. The session (root) opens `/dev/fuse`, a pipe holding the password, a status pipe and a "go" pipe,
+   and makes the spool folder `/storage/.cache/thimsy-sharefs/<slot>` (nano's, mode 0700).
+2. It starts `/usr/libexec/thimsy/thimsy-sharefs` as **nano** (uid and gid 1000, no other groups,
+   `PR_SET_NO_NEW_PRIVS`), with the descriptors as 3 to 6. The program never runs as root, so no
+   network answer is ever parsed with root's rights.
+3. The program reads the password to its end, reaches the share's folder and signs in. On failure it
+   exits with 20 + the error (below) and nothing is mounted.
+4. It writes `probed` on the status pipe. The session mounts `fuse.thimsy-sharefs` at
+   `/mnt/shares/<name>` with the opened `/dev/fuse` (`fd=N,rootmode=40000,user_id=1000,group_id=1000,
+   allow_other,default_permissions`, plus `nosuid,nodev`, and `ro` for a read-only share), then
+   writes `go`.
+5. The program serves the mount through libfuse's `/dev/fd/3` mount point (libfuse 3.3 and later
+   take an opened descriptor and mount nothing themselves) until the kernel ends the session (the
+   share was taken down and let go) or SIGTERM arrives.
+
+If the program ends while its mount is up, the session takes the dead mount down and tries again
+after 5 s, 10 s, 30 s, 60 s, then every 2 minutes, backing off further each time it ends again.
+
+## Command line
+
+```
+thimsy-sharefs --type webdav|ftp --host HOST [--port N] [--path DIR] [--user NAME]
+               [--password-fd FD] [--tls [--insecure]] [--read-only] [--slot N] [--name NAME]
+               (--fuse-fd FD --status-fd FD --go-fd FD --spool-dir DIR | --probe-only)
+```
+
+`--probe-only` reaches the server, prints `ok` or the error's name and exits: for a person at a shell
+(`thimsy-sharefs --type webdav --host nas --tls --probe-only --password-fd 0 <<< 'secret'`).
+
+## Exit codes
+
+0 when the mount was taken down (or the session did not mount). Otherwise 20 + the error, in Nano's
+order (`nano/NanoShareConfig.h` `ShareError`, the names the session writes into
+`sys.gammaos.share.<n>.error`):
+
+| Code | Name | When |
+|---|---|---|
+| 21 | `unreachable` | The name does not resolve, nothing answers, or the connection times out |
+| 22 | `signin` | HTTP 401, FTP 530 |
+| 23 | `notfound` | HTTP 404, 409 or 410; FTP cannot enter the folder; the path is a file |
+| 24 | `denied` | HTTP 403 |
+| 25 | `certificate` | The certificate is self-signed or for another name (and Allow Self-Signed is off) |
+| 26 | `tls` | The TLS connection cannot be set up (no HTTPS on that port, AUTH TLS refused) |
+| 27 | `protocol` | Something answered, but not as WebDAV (no 207 Multi-Status to PROPFIND, 405, 400) or FTP |
+| 28 | `failed` | Anything else |
+
+## What the mount does
+
+- **WebDAV** (RFC 4918): PROPFIND (Depth 0 and 1) for attributes and listings, GET with a Range for
+  reads, PUT for a whole file, MKCOL, DELETE, and MOVE with `Overwrite: T`. Quota from RFC 4331's
+  `quota-available-bytes` when the server gives it. `--tls` is HTTPS. The sign-in method is the
+  server's own after the first answer (Basic when offered, else Digest).
+- **FTP**: MLSD listings (LIST, Unix or DOS layout, once the server shows it has no MLSD), RETR from
+  an offset for reads, STOR for a whole file, MKD, DELE, RMD, RNFR and RNTO. `--tls` is AUTH TLS on
+  the control port (explicit), or TLS from the start on port 990 (implicit). Paths are relative to
+  the folder the server signs the user in to. A name with a line break is refused (EINVAL).
+- **Attributes** are kept 10 s, a folder at a time: looking up a file lists its folder once, and the
+  next lookups in it are answered from that listing. The kernel keeps them 5 s more.
+- **Reading** asks for 256 KiB at a time per open file, so a game or a video streams in 256 KiB
+  requests.
+- **Writing**: a file opened for writing is kept in an unlinked file in the spool folder (the data
+  partition), filled from the server first unless truncated, and sent whole on close or fsync. A
+  failed send is close's error. A new file is visible in the mount from its creation. A temporary
+  file renamed over the old one (how ES-DE and Nano save) replaces it.
+- **Removing a folder** that is not empty is refused (ENOTEMPTY): WebDAV's DELETE would take its
+  contents.
+- **Ownership**: files are nano's, 0664, folders 0775 (0444 and 0555 on a read-only share).
+  chmod, chown and utimens succeed and change nothing.
+- **Free space**: the server's quota, else 1 TiB (never 0, which programs read as "full").
+- One thread, as Android's daemon: a slow request holds the others.
+
+## Building and tests
+
+`CMakeLists.txt` is the image's (Buildroot's `cmake-package`, `linux/package/thimsy-sharefs`), linking
+libcurl and libfuse3. The `Makefile` is the host's: `make check` builds `tests/sharefs_test.cpp` (the
+command line, error codes, URLs and hrefs, PROPFIND parsing, FTP listings, the attribute cache, and
+the file system over a fake server) with AddressSanitizer and UBSan, and the program too where
+libcurl's and libfuse3's headers are installed. `tests/run.sh cxx` runs it. The session's side is
+tested in `linux/src/thimsy-session/tests/share_mounts_test.cpp` and its E2E (`WebdavShare`,
+`WebdavShareRefused`, `WebdavWithoutTheClient`, with a script standing in for this program).

@@ -16,6 +16,9 @@ USER_NS = "CONFIG_NAMESPACES=y\nCONFIG_USER_NS=y\n"
 # The info FAT and the firmware loader (DEVICE-CATALOG.md 6.2).
 VFAT = ("CONFIG_FAT_FS=y\nCONFIG_VFAT_FS=y\nCONFIG_NLS=y\nCONFIG_NLS_CODEPAGE_437=y\n"
         "CONFIG_NLS_ISO8859_1=y\nCONFIG_NLS_UTF8=y\nCONFIG_FW_LOADER=y\n")
+# thimsy-sharefs's WebDAV and FTP shares (kernel-critical.d/fuse.conf, every family), which the
+# fixture's H700 config leaves unset.
+FUSE = "CONFIG_FUSE_FS=y\n"
 
 
 class ConformanceTest(unittest.TestCase):
@@ -67,7 +70,7 @@ class ConformanceTest(unittest.TestCase):
         """RK3566 needs Panfrost built in; ROCKNIX has it as a module."""
         with c.TempDir() as tmp:
             frag = tmp / "f.fragment"
-            frag.write_text('CONFIG_INITRAMFS_SOURCE=""\nCONFIG_EROFS_FS=y\n' + USER_NS + VFAT,
+            frag.write_text('CONFIG_INITRAMFS_SOURCE=""\nCONFIG_EROFS_FS=y\n' + USER_NS + VFAT + FUSE,
                             encoding="utf-8")
             code, out, _e = c.run(tmp / "o", "RK3566", None, "--fragment", str(frag))
             self.assertEqual(code, 4)

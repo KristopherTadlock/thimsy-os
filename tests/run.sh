@@ -10,9 +10,9 @@
 #           control keys (platform/linux/tests/platform.mk), thimsy-shaderc's check (nano/shaderc:
 #           the bundle manifest and the front end, no glslang), thimsy-padd, libthimsy-audioroute,
 #           thimsy-session, thimsy-update (its unit tests and tools/mkupdate.py's), thimsy-eq,
-#           thimsy-btagent. The stubs, headless and shaderc suites run under check-unit-0's guard
-#           class, the platform one under check-compat's, thimsy-btagent's under thimsy-padd's,
-#           thimsy-update under thimsy-session's. On Linux directly; elsewhere in WSL (THIMSY_WSL_DISTRO,
+#           thimsy-btagent, thimsy-sharefs. The stubs, headless and shaderc suites run under
+#           check-unit-0's guard class, the platform one under check-compat's, thimsy-btagent's under
+#           thimsy-padd's, thimsy-update and thimsy-sharefs under thimsy-session's. On Linux directly; elsewhere in WSL (THIMSY_WSL_DISTRO,
 #           default Ubuntu), on a copy under ~/.cache/thimsy/cxx-src-<key> when the checkout is on /mnt.
 #           The whole run holds the lock, and every checkout builds under its own
 #           ~/.cache/thimsy/cxx-<key> (<key>: cksum of the checkout's path).
@@ -109,6 +109,9 @@ case "$mode" in
     suite thimsy-btagent thimsy-padd -C linux/src/thimsy-btagent check O="$out/thimsy-btagent"
     # thimsy-update (CU-UPDATER) is about thimsy-session's size and runs under its guard class.
     suite thimsy-update thimsy-session -C linux/src/thimsy-update check O="$out/thimsy-update"
+    # thimsy-sharefs (CU-WEBDAV) likewise: its cores' tests, and the program where libcurl's and
+    # libfuse3's headers are installed.
+    suite thimsy-sharefs thimsy-session -C linux/src/thimsy-sharefs check O="$out/thimsy-sharefs"
     if [ -n "$failed" ]; then
       echo "tests/run.sh cxx: FAILED:$failed" >&2
       exit 1

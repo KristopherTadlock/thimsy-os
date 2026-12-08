@@ -1,0 +1,129 @@
+/*
+ * Copyright (C) 2026 The Thimsy OS Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// The file system the mount shows, over a Backend (README.md, "What the mount does"). FuseGlue.cpp
+// hands libfuse's calls here; this file has no libfuse in it, so the host tests drive it with a
+// fake Backend.
+//
+//   - Attributes and listings come from AttrCache (10 s), filled a folder at a time.
+//   - Files are nano's: 0664, folders 0775 (the kernel checks them: default_permissions). A
+//     read-only share refuses every change with EROFS (the mount is read-only too).
+//   - Reading: one request per 256 KiB read ahead, per open file, so a sequential read (a game,
+//     a video) costs a request per 256 KiB, not one per kernel read.
+//   - Writing: a file opened for writing is kept in an unlinked file in the spool folder (the
+//     data partition), filled from the server first unless it is truncated, and sent whole when it
+//     is flushed (close, fsync). A new file exists for the mount from its creation and on the
+//     server from its first flush. So a temporary file written and renamed over the old one, as ES-DE
+//     and Nano save, works: the rename replaces the target (WebDAV's Overwrite: T; FTP deletes the
+//     target and renames again when the server refuses to replace it).
+//   - Removing a folder that is not empty is refused (ENOTEMPTY), as POSIX says: WebDAV's DELETE
+//     would take its contents.
+//   - chmod, chown and utimens succeed and change nothing (the servers keep no such thing), so
+//     programs that copy with attributes do not fail.
+// One thread (libfuse's single-threaded loop), so nothing here locks.
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+
+#include <functional>
+#include <map>
+#include <string>
+#include <vector>
+
+#include "AttrCache.h"
+#include "Backend.h"
+
+namespace thimsysharefs {
+
+struct FsOptions {
+    bool readOnly = false;
+    std::string spoolDir;
+    uid_t uid = 0;              // who the files belong to (the client's own user, nano)
+    gid_t gid = 0;
+    size_t readAhead = 256 * 1024;
+    int64_t ttlMs = 10000;
+    int64_t spaceTtlMs = 30000;
+};
+
+// Linux's renameat2 flags (FUSE passes them through).
+constexpr unsigned kRenameNoReplace = 1;
+constexpr unsigned kRenameExchange = 2;
+
+class FsCore {
+ public:
+    // clockMs: a monotonic clock in milliseconds (the tests' fake one).
+    FsCore(Backend& backend, const FsOptions& options, std::function<int64_t()> clockMs);
+    ~FsCore();
+    FsCore(const FsCore&) = delete;
+    FsCore& operator=(const FsCore&) = delete;
+
+    // Each returns 0 (read and write: the byte count) or a negative errno. fh 0 is "no handle".
+    int getattr(const std::string& path, uint64_t fh, struct stat* st);
+    int readdir(const std::string& path, std::vector<Entry>* out);
+    int open(const std::string& path, int flags, uint64_t* fh);
+    int create(const std::string& path, uint64_t* fh);
+    int read(uint64_t fh, char* buf, size_t size, uint64_t off);
+    int write(uint64_t fh, const char* buf, size_t size, uint64_t off);
+    int truncate(const std::string& path, uint64_t size, uint64_t fh);
+    int flush(uint64_t fh);
+    int release(uint64_t fh);
+    int mkdir(const std::string& path);
+    int unlink(const std::string& path);
+    int rmdir(const std::string& path);
+    int rename(const std::string& from, const std::string& to, unsigned flags);
+    // total and available bytes; never 0 when the server does not say (1 TiB stands in).
+    int statfs(uint64_t* total, uint64_t* available);
+
+    void fillStat(const Entry& e, struct stat* st) const;
+    size_t openHandles() const { return handles_.size(); }
+
+ private:
+    struct Handle {
+        std::string path;
+        int spool = -1;          // a file opened for writing: its content
+        bool dirty = false;      // changed since it was last sent
+        uint64_t bufStart = 0;   // reading: what was read ahead
+        std::string buf;
+        bool bufValid = false;
+        bool bufAtEnd = false;   // buf ends where the file does (the server gave less than asked)
+    };
+
+    int lookup(const std::string& path, Entry* out);
+    int newSpool(int* fd);
+    // Fills a spool from the server's file.
+    int download(const std::string& path, int fd);
+    int send(Handle& h);
+    Handle* handle(uint64_t fh);
+    // The open handle writing path, if any.
+    Handle* writer(const std::string& path);
+    void noteWritten(const std::string& path, uint64_t size);
+
+    Backend& backend_;
+    FsOptions o_;
+    std::function<int64_t()> clock_;
+    AttrCache cache_;
+    std::map<uint64_t, Handle> handles_;
+    uint64_t nextFh_ = 1;
+    bool spaceKnown_ = false;
+    int64_t spaceExpires_ = 0;
+    uint64_t total_ = 0;
+    uint64_t available_ = 0;
+};
+
+}  // namespace thimsysharefs

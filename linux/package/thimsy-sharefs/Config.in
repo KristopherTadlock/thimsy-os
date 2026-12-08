@@ -1,0 +1,26 @@
+config BR2_PACKAGE_THIMSY_SHAREFS
+	bool "thimsy-sharefs"
+	depends on BR2_INSTALL_LIBSTDCPP
+	depends on BR2_TOOLCHAIN_HAS_THREADS # libfuse3
+	depends on BR2_USE_MMU # libfuse3
+	depends on !BR2_STATIC_LIBS # libfuse3
+	depends on BR2_TOOLCHAIN_GCC_AT_LEAST_7 # C++17
+	select BR2_PACKAGE_LIBCURL
+	select BR2_PACKAGE_LIBFUSE3
+	help
+	  WebDAV and FTP network shares (System Settings > Network
+	  Shares): a FUSE client on libcurl that thimsy-session
+	  starts as nano for each switched-on WebDAV or FTP share
+	  and mounts at /mnt/shares/<name>, as Android's
+	  gammaos-sharefs does (OA-83, OQ-WEBDAV). HTTPS and FTP
+	  over TLS need libcurl with a TLS back end. Installs the
+	  marker that offers WebDAV and FTP in the share type
+	  chooser (/usr/share/thimsy/features/network-shares-fuse).
+	  The kernel needs CONFIG_FUSE_FS (kernel-critical.d/
+	  fuse.conf). Apache-2.0: a separate program from the MIT
+	  daemons.
+
+comment "thimsy-sharefs needs a toolchain w/ C++, threads, dynamic library, gcc >= 7"
+	depends on BR2_USE_MMU
+	depends on !BR2_INSTALL_LIBSTDCPP || !BR2_TOOLCHAIN_HAS_THREADS || \
+		BR2_STATIC_LIBS || !BR2_TOOLCHAIN_GCC_AT_LEAST_7

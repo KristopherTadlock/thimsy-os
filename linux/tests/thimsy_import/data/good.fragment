@@ -28,3 +28,5 @@ CONFIG_NFS_FS=y
 CONFIG_NFS_V3=y
 CONFIG_NFS_V4=y
 CONFIG_NFS_V4_1=y
+# thimsy-sharefs's WebDAV and FTP shares (kernel-critical.d/fuse.conf, every family)
+CONFIG_FUSE_FS=y
