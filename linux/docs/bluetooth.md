@@ -147,7 +147,8 @@ while a game opens its own. So the Bluetooth output is a sound card of its own:
   closes the sink so the link can suspend; the first sound opens it again.
 - thimsy-session's card rule picks card 7 while the key is `1` and the forwarder runs, before
   Audio Output and the dock (`session.md`, Sound card). The routing PCM moves open streams there;
-  when the sink goes, the key goes and the streams move back.
+  when the sink goes, the key goes and the streams move back. A forwarder that dies leaves the key
+  at `1`: the session's check every 5 s, while the key says `1`, moves the streams back then.
 - The volume keys set bluez-alsa's `A2DP` control of the sink (`session.md`, Volume per output);
   with Multi-Volume on the sink keeps a level of its own.
 

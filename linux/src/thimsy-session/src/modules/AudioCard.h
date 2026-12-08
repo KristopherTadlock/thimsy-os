@@ -19,7 +19,11 @@
 //     ("live" unless it says "launch"), and a program whose ABI has no routing plugin on the image
 //     gets "launch".
 //
-// Nothing runs per frame: the module wakes on those key changes and uevents only.
+//   - While sys.thimsy.audio.a2dp says "1" it also chooses again every 5 s, so a thimsy-btaudio
+//     that died (its key left at "1") sends the sound back to the wired card (CU-AUDIO-BT-5).
+//
+// Nothing runs per frame: the module wakes on those key changes and uevents only, and on the 5 s
+// check while a Bluetooth sink is said to be connected.
 #pragma once
 
 #include <memory>

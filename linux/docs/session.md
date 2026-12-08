@@ -264,6 +264,9 @@ written, uncompiled) makes the card follow a change while the system runs:
   device with `"bluetooth": true`), the card is that loopback card, whatever Audio Output says and
   whether or not Nano is docked, as Android's audio policy plays media on a connected A2DP device
   first. The module watches the key, so open streams move to the headphones and back at once.
+  A forwarder that dies leaves the key at `1` and changes nothing the module watches, so while the
+  key says `1` the module chooses again every 5 s (a timer armed only then): a dead forwarder sends
+  the sound back to the wired card within about 5 s, with the reason in the log.
   `linux/docs/bluetooth.md`, "Bluetooth audio", has the rest.
 
 The volume keys set the built-in card's mixer for the speaker, the headphones and HDMI (Keys, below;

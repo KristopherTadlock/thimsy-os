@@ -868,6 +868,42 @@ class AudioCardFollows(SessionCase):
         self.assertEqual(len(self.ran("nano-env")), starts)
 
 
+class BluetoothCardFollows(SessionCase):
+    """AUDIO-BT's card rule in the AudioCard module (DECISIONS.md CU-AUDIO-BT-5): a connected sink
+    (sys.thimsy.audio.a2dp is "1", a running thimsy-btaudio, card 7 is ThimsyBt) takes the card. A
+    forwarder that dies leaves the key at "1": the 5 s check, armed only while the key says "1",
+    sends the sound back to the wired card, and a restarted forwarder takes it again."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        dj = json.loads(json.dumps(DEVICE_JSON))
+        dj["bluetooth"] = True
+        r.write("/usr/share/thimsy/device.json", json.dumps(dj))
+        r.write("/proc/asound/card1/id", "rk817ext\n")
+        r.write("/proc/asound/card7/id", "ThimsyBt\n")
+        r.write("/run/thimsy-btaudio.pid", "4343\n")
+        r.write("/proc/4343/comm", "thimsy-btaudio\n")
+
+    def card_becomes(self, card: str, what: str, timeout: float = 10.0) -> None:
+        wait_for(lambda: self.prop("sys.thimsy.audio.card") == card, timeout=timeout, what=what)
+
+    def test_a_dead_forwarder_gives_the_sound_back(self):
+        self.card_becomes("1", "the built-in card at start")
+        self.set_prop("sys.thimsy.audio.a2dp", "1")
+        self.card_becomes("7", "the Bluetooth card once a sink is connected")
+        self.assertIn("AudioCard: card 7 (a Bluetooth sink is connected), after sys.thimsy.audio.a2dp changed",
+                      self.log())
+        # The forwarder dies; its key stays "1".
+        os.remove(self.r.p("/proc/4343/comm"))
+        self.card_becomes("1", "the built-in card after the forwarder check", timeout=15.0)
+        self.assertIn("Bluetooth sink not used (thimsy-btaudio is not running)", self.log())
+        self.assertIn("after the Bluetooth forwarder check", self.log())
+        # Started again (D35bluetooth): the check takes the sink again.
+        self.r.write("/proc/4343/comm", "thimsy-btaudio\n")
+        self.card_becomes("7", "the Bluetooth card after the forwarder's restart", timeout=15.0)
+        self.assertIsNone(self.proc.poll())
+
+
 class DockedOutput(SessionCase):
     """Docked output (FEATURE-GAPS D-2, DECISIONS.md CU-DISP-OUT, session.md "Docked output"): the
     DisplayRoute module publishes the display keys at start, docks on a drm hotplug once it settles,
