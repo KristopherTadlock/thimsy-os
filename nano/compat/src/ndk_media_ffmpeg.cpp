@@ -576,13 +576,8 @@ void buildTrackFormat(AMediaExtractor* ex, ExtractorTrack* t, const AVStream* st
         nm::Bytes c = nm::hevcCsd(x, xn);
         if (!c.empty()) setBuffer(&f, AMEDIAFORMAT_KEY_CSD_0, c.data(), c.size());
     } else if (n == "aac") {
-        if (xn > 0) {
-            setBuffer(&f, AMEDIAFORMAT_KEY_CSD_0, x, xn);
-        } else {
-            const int objectType = par->profile >= 0 ? par->profile + 1 : 2;   // AAC LC
-            nm::Bytes c = nm::aacConfig(objectType, par->sample_rate, par->ch_layout.nb_channels);
-            if (!c.empty()) setBuffer(&f, AMEDIAFORMAT_KEY_CSD_0, c.data(), c.size());
-        }
+        // ADTS streams have theirs from buildTracks (adtsExtradata), the same bytes the decoder gets.
+        if (xn > 0) setBuffer(&f, AMEDIAFORMAT_KEY_CSD_0, x, xn);
     } else if (n == "vorbis") {
         std::vector<nm::Bytes> h;
         if (nm::splitXiph(x, xn, &h)) {
@@ -605,6 +600,26 @@ void buildTrackFormat(AMediaExtractor* ex, ExtractorTrack* t, const AVStream* st
     } else if (xn > 0 && par->codec_type == AVMEDIA_TYPE_VIDEO) {
         setBuffer(&f, AMEDIAFORMAT_KEY_CSD_0, x, xn);   // MPEG-4's VOL, MPEG-2's sequence header
     }
+}
+
+// An ADTS stream's AudioSpecificConfig as the extradata of its parameters, since the extractor gives
+// its samples without their ADTS headers (MediaCsd.h adtsConfig). FFmpeg's profile is ADTS's object
+// type less one, or HE-AAC / HE-AACv2 once avformat_find_stream_info's decode saw SBR / PS; the
+// sample rate is then the SBR output rate. False when no config can be made (a rate with no index).
+bool adtsExtradata(AVCodecParameters* par) {
+    const bool sbr = par->profile == AV_PROFILE_AAC_HE || par->profile == AV_PROFILE_AAC_HE_V2;
+    const bool ps = par->profile == AV_PROFILE_AAC_HE_V2;
+    const int objectType =
+        par->profile >= AV_PROFILE_AAC_MAIN && par->profile <= AV_PROFILE_AAC_LTP ? par->profile + 1 : 2;
+    const nm::Bytes c = nm::adtsConfig(objectType, sbr, ps, par->sample_rate, par->ch_layout.nb_channels);
+    if (c.empty()) return false;
+    uint8_t* x = static_cast<uint8_t*>(av_mallocz(c.size() + AV_INPUT_BUFFER_PADDING_SIZE));
+    if (!x) return false;
+    memcpy(x, c.data(), c.size());
+    av_freep(&par->extradata);
+    par->extradata = x;
+    par->extradata_size = (int)c.size();
+    return true;
 }
 
 void buildTracks(AMediaExtractor* ex) {
@@ -643,6 +658,8 @@ void buildTracks(AMediaExtractor* ex) {
             if (!t.bsf) ALOGW("extractor: no mp4toannexb filter; %s samples stay length-prefixed", t.ffName.c_str());
         }
         t.stripAdts = p->codec_id == AV_CODEC_ID_AAC && p->extradata_size == 0;
+        if (t.stripAdts && !adtsExtradata(par.get()))
+            ALOGW("extractor: ADTS AAC at %d Hz has no AudioSpecificConfig; the decoder guesses", par->sample_rate);
         buildTrackFormat(ex, &t, st, par.get(), mime);
         t.format.parameters = par;
         ex->streamTrack[i] = (int)ex->tracks.size();

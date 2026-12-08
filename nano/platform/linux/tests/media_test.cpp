@@ -133,16 +133,18 @@ struct Muxer {
 // The sample format each encoder takes (so no version-specific capability query is needed).
 enum AVSampleFormat sampleFormatFor(const char* name) {
     const std::string n = name;
-    if (n == "flac" || n == "mp2") return AV_SAMPLE_FMT_S16;
+    if (n == "flac" || n == "mp2" || n == "libfdk_aac") return AV_SAMPLE_FMT_S16;
     if (n == "libopus") return AV_SAMPLE_FMT_FLT;
     return AV_SAMPLE_FMT_FLTP;   // aac, ac3, libmp3lame, opus
 }
 
-// One second of a 440 Hz tone, written with the first encoder available; false when there is none.
+// One second of a 440 Hz tone, written with the first encoder available (in profile when one is
+// given); false when there is none.
 bool writeTone(const std::string& path, const std::vector<const char*>& encoders, int rate, int channels,
-               const char* title = nullptr) {
+               const char* title = nullptr, int profile = AV_PROFILE_UNKNOWN) {
     Muxer m;
     if (!m.open(path, encoders, title)) return false;
+    if (profile != AV_PROFILE_UNKNOWN) m.enc->profile = profile;
     m.enc->sample_fmt = sampleFormatFor(m.enc->codec->name);
     m.enc->sample_rate = rate;
     av_channel_layout_default(&m.enc->ch_layout, channels);
@@ -371,6 +373,34 @@ TEST_F(MediaTest, AacInM4a) {
     EXPECT_NEAR((double)dur, 1e6, 1e5);
     AMediaFormat_delete(f);
     AMediaExtractor_delete(ex);
+}
+
+TEST_F(MediaTest, AacInAdts) {
+    // A .aac file (FFmpeg's "adts" muxer): the samples reach the decoder without their ADTS headers,
+    // so the track's parameters carry an AudioSpecificConfig built for it (MediaCsd.h adtsConfig).
+    const std::string path = dir_ / "tone.aac";
+    if (!writeTone(path, {"aac"}, 44100, 2)) GTEST_SKIP();
+    checkTone(path, "audio/mp4a-latm", 44100, 2);
+    AMediaExtractor* ex = openExtractor(path);
+    ASSERT_TRUE(ex != nullptr);
+    std::string mime;
+    const int t = findTrack(ex, "audio/", &mime);
+    ASSERT_GE(t, 0);
+    ASSERT_TRUE(AMediaExtractor_selectTrack(ex, (size_t)t) == AMEDIA_OK);
+    uint8_t buf[8192];
+    const ssize_t n = AMediaExtractor_readSampleData(ex, buf, sizeof(buf));
+    ASSERT_GE(n, 2);
+    EXPECT_FALSE(buf[0] == 0xFF && (buf[1] & 0xF6) == 0xF0);   // no ADTS sync word left
+    AMediaExtractor_delete(ex);
+}
+
+TEST_F(MediaTest, HeAacInAdts) {
+    // HE-AAC in ADTS: the config names the 22.05 kHz core and leaves SBR implicit, so the decoder
+    // gives 44.1 kHz (with the output rate taken as the core rate it would give 88.2 kHz).
+    // Needs libfdk_aac, which FFmpeg builds rarely have.
+    const std::string path = dir_ / "he.aac";
+    if (!writeTone(path, {"libfdk_aac"}, 44100, 2, nullptr, AV_PROFILE_AAC_HE)) GTEST_SKIP();
+    checkTone(path, "audio/mp4a-latm", 44100, 2);
 }
 
 TEST_F(MediaTest, Flac) {

@@ -132,6 +132,21 @@ TEST(MediaCsdTest, AacConfigAsNanoAacDecBuildsIt) {
     EXPECT_EQ(media::aacRateIndex(1234), 15);
 }
 
+TEST(MediaCsdTest, AdtsConfigKeepsSbrAndPsImplicit) {
+    // AAC LC (ADTS object type 2), 44.1 kHz, stereo: as aacConfig.
+    EXPECT_EQ(media::adtsConfig(2, false, false, 44100, 2), (Bytes{0x12, 0x10}));
+    // An unknown object type is AAC LC.
+    EXPECT_EQ(media::adtsConfig(-99, false, false, 44100, 2), (Bytes{0x12, 0x10}));
+    // HE-AAC at 44.1 kHz out: AAC LC at 22.05 kHz (index 7), stereo: 0x13 0x90.
+    EXPECT_EQ(media::adtsConfig(2, true, false, 44100, 2), (Bytes{0x13, 0x90}));
+    // HE-AACv2 at 48 kHz out, stereo: AAC LC at 24 kHz (index 6), mono core: 0x13 0x08.
+    EXPECT_EQ(media::adtsConfig(2, true, true, 48000, 2), (Bytes{0x13, 0x08}));
+    // 7.1 is channel configuration 7; 7 channels have none (0, the stream's program config).
+    EXPECT_EQ(media::adtsConfig(2, false, false, 48000, 8), (Bytes{0x11, 0xB8}));
+    EXPECT_EQ(media::adtsConfig(2, false, false, 48000, 7), (Bytes{0x11, 0x80}));
+    EXPECT_TRUE(media::adtsConfig(2, false, false, 44000, 2).empty());
+}
+
 TEST(MediaCsdTest, AdtsHeaders) {
     const Bytes noCrc = {0xFF, 0xF1, 0x50, 0x80, 0x02, 0x1F, 0xFC};
     EXPECT_EQ(media::adtsHeaderSize(noCrc.data(), noCrc.size()), 7u);

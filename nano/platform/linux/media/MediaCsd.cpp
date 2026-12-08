@@ -218,6 +218,17 @@ Bytes aacConfig(int objectType, int sampleRate, int channels) {
     return Bytes{(uint8_t)((objectType << 3) | (idx >> 1)), (uint8_t)(((idx & 1) << 7) | (channels << 3))};
 }
 
+Bytes adtsConfig(int adtsObjectType, bool sbr, bool ps, int outputRate, int channels) {
+    const int config = channels >= 1 && channels <= 6 ? channels : channels == 8 ? 7 : 0;
+    if (sbr || ps) {
+        Bytes core = aacConfig(2, outputRate / 2, ps ? 1 : config);
+        if (!core.empty()) return core;
+        // No index for the core rate: plain AAC LC at the output rate.
+    }
+    const int objectType = adtsObjectType >= 1 && adtsObjectType <= 4 ? adtsObjectType : 2;
+    return aacConfig(objectType, outputRate, config);
+}
+
 size_t adtsHeaderSize(const uint8_t* data, size_t size) {
     if (!data || size < 7) return 0;
     if (data[0] != 0xFF || (data[1] & 0xF6) != 0xF0) return 0;

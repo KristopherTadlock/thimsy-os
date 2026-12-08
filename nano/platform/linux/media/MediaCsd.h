@@ -78,6 +78,15 @@ int aacRateIndex(int sampleRate);
 // for a rate without an index or an object type out of range.
 Bytes aacConfig(int objectType, int sampleRate, int channels);
 
+// The AudioSpecificConfig for an ADTS stream (.aac, AAC in MPEG-TS), which carries none: its
+// samples go to the decoder without their ADTS headers, so the decoder needs this one.
+// adtsObjectType is ADTS's object type (1 to 4; anything else means AAC LC). For HE-AAC (sbr) and
+// HE-AACv2 (ps) it is AAC LC at half outputRate (the core rate), mono for HE-AACv2, so SBR and PS
+// stay implicit: a 2-byte config cannot name object type 5 or 29 (they need the extension rate and
+// the core object type). 8 channels are configuration 7; channel counts with no configuration are 0
+// (the stream's own program config). Empty when the rate has no index.
+Bytes adtsConfig(int adtsObjectType, bool sbr, bool ps, int outputRate, int channels);
+
 // The length of the ADTS header data starts with (7, or 9 with a CRC); 0 when it starts with none.
 size_t adtsHeaderSize(const uint8_t* data, size_t size);
 
