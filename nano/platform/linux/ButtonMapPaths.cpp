@@ -131,13 +131,17 @@ android::bmap::ReaderPaths pathsFor(const nanoplat::RetroArchFiles& ra, const Pa
                                     const std::string& coreDir) {
     android::bmap::ReaderPaths p;
     p.plainPaths = true;
+    p.raLaunchConfig = ra.launchConfig.empty() ? ra.defaultConfig : ra.launchConfig;
     // RetroArch's unix defaults sit beside its config (frontend_unix.c: the config's folder is its
-    // base): config/ (also Launcher::retroarchFiles' defaultConfigDir), autoconfig/, saves/ and
-    // playlists/builtin/content_history.lpl. The last three as remembered for 1.22.2: a Phase 0
-    // check (TODO.md "BMAP"); a retroarch.cfg that names its folders is read as it names them.
+    // base): config/ (also Launcher::retroarchFiles' defaultConfigDir), saves/ and
+    // playlists/builtin/content_history.lpl. The last two as remembered for 1.22.2: a Phase 0 check
+    // (TODO.md "BMAP"); a retroarch.cfg that names its folders is read as it names them.
     const std::string base = dirName(ra.defaultConfig.empty() ? ra.launchConfig : ra.defaultConfig);
     p.raConfigDir = ra.defaultConfigDir.empty() ? base + "/config" : ra.defaultConfigDir;
-    p.raAutoconfigDir = base + "/autoconfig";
+    // The pad profiles are padd's (kInputDir + "/" + kRetroarchAutoconfigFile is Thimsy Gamepad's),
+    // which the launches point joypad_autoconfig_dir at in their append config (TODO.md "RetroArch:
+    // point joypad_autoconfig_dir"), so this folder wins over retroarch.cfg's (CU-BMAP-2).
+    p.raAutoconfigDir = std::string(thimsy::padd::kInputDir) + "/autoconfig";
     p.raSavesDir = base + "/saves";
     p.raHistory = base + "/playlists/builtin/content_history.lpl";
     p.raJoypadDriver = kJoypadDriver;

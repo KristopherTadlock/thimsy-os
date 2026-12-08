@@ -20721,10 +20721,10 @@ index 00000000000..266dee8ad9a
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h
 new file mode 100644
-index 00000000000..fbed6344e8b
+index 00000000000..cf8f2387be6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h
-@@ -0,0 +1,533 @@
+@@ -0,0 +1,537 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -21101,8 +21101,12 @@ index 00000000000..fbed6344e8b
 +    // (Linux, where /storage is the data partition).
 +    bool plainPaths = false;
 +    // ---- RetroArch ----
++    std::string raLaunchConfig;   // the retroarch.cfg the launches pass ("": NanoMenu::retroarchConfigFile)
 +    std::string raConfigDir;      // rgui_config_directory "default" ("": Android's RetroArch/config)
-+    std::string raAutoconfigDir;  // joypad_autoconfig_dir "default" ("": Android's app folder)
++    // The autoconfig folder RetroArch reads ("": joypad_autoconfig_dir, "default" Android's app
++    // folder). Set, it wins over retroarch.cfg's joypad_autoconfig_dir: the platform's launches pass
++    // it in an append config (Linux: padd's /run/thimsy/input/autoconfig, CU-BMAP-2).
++    std::string raAutoconfigDir;
 +    std::string raJoypadDriver;   // input_joypad_driver when retroarch.cfg leaves it out ("": "android")
 +    std::string raCoreDir;        // the cores the launches load ("": Android's app folder)
 +    std::string raCoreSuffix;     // a core's file name after its name ("": "_libretro_android.so")
@@ -23909,10 +23913,10 @@ index 00000000000..db8725254fc
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
 new file mode 100644
-index 00000000000..9518f5ffed6
+index 00000000000..69c90dcc722
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
-@@ -0,0 +1,2818 @@
+@@ -0,0 +1,2830 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -24753,7 +24757,7 @@ index 00000000000..9518f5ffed6
 +    // The installed core's size against the table's (stat only; nothing when Nano can't see it).
 +    // Through Thimsy's names wrapper to the core it loads (cores/thimsy-real/), when it is installed.
 +    // A platform with its own core builds (Linux: raCoreSuffix) compares the commit they were built
-+    // from instead, as the table's size is Android's build (linuxCoreDiffers).
++    // from instead, as the table's size is Android's build (coreCommitDiffers).
 +    if (safeName(ctx.core) && env.paths.raCoreSuffix.empty())
 +        out->otherCore = arcade::madeForAnotherCore(arcade::installedArcadeCore(fullPath(env, kRaCores), ctx.core),
 +                                                    hdr.soSize);
@@ -24915,8 +24919,10 @@ index 00000000000..9518f5ffed6
 +    // The joypad driver whose numbers the binds are in: Android's key codes, or udev's button numbers.
 +    std::string driver = get(cfg, "input_joypad_driver");
 +    if (driver.empty()) driver = paths.raJoypadDriver.empty() ? std::string("android") : paths.raJoypadDriver;
-+    std::string acDir = raRawOf(env, get(cfg, "joypad_autoconfig_dir"));
-+    if (acDir.empty() || acDir == "default") acDir = paths.raAutoconfigDir.empty() ? std::string(kRaAutoconfig) : paths.raAutoconfigDir;
++    // The platform's folder wins over retroarch.cfg's: its launches pass it in an append config.
++    std::string acDir = paths.raAutoconfigDir;
++    if (acDir.empty()) acDir = raRawOf(env, get(cfg, "joypad_autoconfig_dir"));
++    if (acDir.empty() || acDir == "default") acDir = kRaAutoconfig;
 +    std::string acName;
 +    // The pad RetroArch reads: on Android the one in hand; on Linux Thimsy Gamepad (padDev).
 +    const bool padDevKnown = paths.padDev.vendor || paths.padDev.product || !paths.padDev.name.empty();
@@ -26351,7 +26357,17 @@ index 00000000000..9518f5ffed6
 +        res.hotkeys.push_back({"Quit game", chord});
 +    }
 +    std::string gptk;
-+    if (gptkName.empty() || !readAppFile(env, gameDir + "/" + gptkName, &gptk, 64u << 10)) return res;
++    bool read = !gptkName.empty() && readAppFile(env, gameDir + "/" + gptkName, &gptk, 64u << 10);
++    // A name the script gives that can't be read (a name with a space, "$GAMEDIR/My Game.gptk", is cut
++    // at the space): the first .gptk in the folder, as when the script names none.
++    if (!read && gptokeyb) {
++        const std::vector<std::string> found = gptkFilesIn(env, gameDir);
++        if (!found.empty() && found[0] != gptkName) {
++            gptkName = found[0];
++            read = readAppFile(env, gameDir + "/" + gptkName, &gptk, 64u << 10);
++        }
++    }
++    if (!read) return res;
 +    res.source = Source::kConfig;
 +    res.notes.push_back("Mapping: " + gptkName);
 +    n = 0;
@@ -43879,10 +43895,10 @@ index 88e7cae6699..a4bf2c196cf 100644
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuButtonMap.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuButtonMap.cpp
 new file mode 100644
-index 00000000000..29f252d215e
+index 00000000000..a4c62a33be0
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuButtonMap.cpp
-@@ -0,0 +1,802 @@
+@@ -0,0 +1,796 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -43938,7 +43954,6 @@ index 00000000000..29f252d215e
 +#include "NanoMenuStrings.h"
 +#include "NanoMenuUtils.h"
 +#include "NanoOwnedFiles.h"
-+#include "NanoPlatform.h"
 +#include "platform/seams/ButtonMapPaths.h"
 +
 +namespace android {
@@ -44051,22 +44066,17 @@ index 00000000000..29f252d215e
 +
 +// This platform's places for the readers (nanoseam::buttonMapPaths: nothing on the firmware, so the
 +// readers keep Android's; Linux's layout, CU-BMAP), and the retroarch.cfg the launches pass: the
-+// firmware's NanoMenu::retroarchConfigFile as before, Linux's Launcher::retroarchFiles launch config
-+// (retroarchConfigFile names Android's folders, which Linux does not have).
++// seam's raLaunchConfig where it names one (Linux: Launcher::retroarchFiles' launch config), else
++// NanoMenu::retroarchConfigFile as before (it names Android's folders, which Linux does not have).
 +struct BmapPlaces {
 +    bmap::ReaderPaths paths;
 +    std::string raCfg;
 +};
-+// raConfigFile: NanoMenu::retroarchConfigFile, called only where the readers keep Android's places.
++// raConfigFile: NanoMenu::retroarchConfigFile, called only where the seam names no launch config.
 +static BmapPlaces bmapPlaces(std::string (*raConfigFile)()) {
 +    BmapPlaces p;
 +    nanoseam::buttonMapPaths(&p.paths);
-+    if (p.paths.plainPaths) {
-+        const nanoplat::RetroArchFiles ra = nanoplat::get().launcher->retroarchFiles();
-+        p.raCfg = ra.launchConfig.empty() ? ra.defaultConfig : ra.launchConfig;
-+    } else {
-+        p.raCfg = raConfigFile();
-+    }
++    p.raCfg = p.paths.raLaunchConfig.empty() ? raConfigFile() : p.paths.raLaunchConfig;
 +    return p;
 +}
 +
@@ -118954,10 +118964,10 @@ index 00000000000..b912f0d818f
 +}  // namespace nanoplat
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/ButtonMapPaths.h b/frameworks/base/cmds/gammaos-nano/platform/seams/ButtonMapPaths.h
 new file mode 100644
-index 00000000000..fc51797eb22
+index 00000000000..c7124c77255
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/ButtonMapPaths.h
-@@ -0,0 +1,46 @@
+@@ -0,0 +1,47 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -118993,14 +119003,15 @@ index 00000000000..fc51797eb22
 +//   - Firmware: leaves *out as it is (every field empty), so the readers keep Android's constants
 +//     (kRaCfg, kRaAutoconfig, kRaCores, appdef::kScummvmIni ...) and the map is unchanged. Reads
 +//     nothing.
-+//   - Linux: plain paths; RetroArch's config folder and "~/" from Launcher::retroarchFiles, its
-+//     autoconfig, saves and history beside that config, the cores the launcher loads
++//   - Linux: plain paths; RetroArch's launch config, config folder and "~/" from
++//     Launcher::retroarchFiles, padd's autoconfig folder (/run/thimsy/input/autoconfig), saves and
++//     history beside that config, the cores the launcher loads
 +//     (/usr/lib/libretro, <core>_libretro.so) with their build commits, the udev joypad driver with
 +//     Thimsy Gamepad's keys and axes (player 1's event node), SDL's pads for the standalones, and
 +//     PPSSPP's, ScummVM's and DraStic's files and the Ports system (platform/linux/ButtonMapPaths.cpp).
 +//   - Host: the firmware's.
 +// The menu thread calls it once per opening of the map, never per frame. Linux's opens one evdev
-+// node (two dozen at most when player 1's key is unset) and reads one key; nothing blocks for long.
++// node (up to 32, event0 to event31, when player 1's key is unset) and reads one key; nothing blocks for long.
 +void buttonMapPaths(android::bmap::ReaderPaths* out);
 +
 +}  // namespace nanoseam
@@ -211267,6 +211278,26 @@ index 00000000000..5242c3ab712
 @@ -0,0 +1,2 @@
 +a = space
 +l1 = mouse_left
+diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/ports/storage/ports/spaced.sh b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/ports/storage/ports/spaced.sh
+new file mode 100644
+index 00000000000..cc90a10b6c1
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/ports/storage/ports/spaced.sh
+@@ -0,0 +1,6 @@
++#!/bin/bash
++# A port whose map has a space in its name: the word before ".gptk" is cut at the space.
++GAMEDIR="/$directory/ports/spaced"
++cd $GAMEDIR
++$GPTOKEYB "MyGame" -c "$GAMEDIR/My Game.gptk" &
++./MyGame
+diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/ports/storage/ports/spaced/My~20Game.gptk b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/ports/storage/ports/spaced/My~20Game.gptk
+new file mode 100644
+index 00000000000..34426b27336
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/ports/storage/ports/spaced/My~20Game.gptk
+@@ -0,0 +1,2 @@
++a = space
++b = esc
 diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/ports/storage/ports/stardew.sh b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/ports/storage/ports/stardew.sh
 new file mode 100644
 index 00000000000..10847d2564c
@@ -211327,11 +211358,11 @@ index 00000000000..4e3316f309e
 +Fast-forward = 10-4034
 +Save State = 1-131
 +Load State = 10-196:10-192
-diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/retroarch/storage/~2econfig/retroarch/autoconfig/udev/Thimsy~20Gamepad.cfg b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/retroarch/storage/~2econfig/retroarch/autoconfig/udev/Thimsy~20Gamepad.cfg
+diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/retroarch/run/thimsy/input/autoconfig/udev/Thimsy~20Gamepad.cfg b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/retroarch/run/thimsy/input/autoconfig/udev/Thimsy~20Gamepad.cfg
 new file mode 100644
 index 00000000000..8b51540d4c1
 --- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/retroarch/storage/~2econfig/retroarch/autoconfig/udev/Thimsy~20Gamepad.cfg
++++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/retroarch/run/thimsy/input/autoconfig/udev/Thimsy~20Gamepad.cfg
 @@ -0,0 +1,30 @@
 +# Thimsy Gamepad, written by thimsy-padd from this device's layout (docs/linux/controls.md):
 +# by position, the bottom button is the RetroPad's B.
@@ -211365,15 +211396,15 @@ index 00000000000..8b51540d4c1
 +input_r_y_minus_axis = "-4"
 diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/retroarch/storage/~2econfig/retroarch/retroarch.cfg b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/retroarch/storage/~2econfig/retroarch/retroarch.cfg
 new file mode 100644
-index 00000000000..4e342135a4c
+index 00000000000..c7febcd443e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/linux/retroarch/storage/~2econfig/retroarch/retroarch.cfg
 @@ -0,0 +1,20 @@
 +# RetroArch 1.22.2 on Thimsy Base (excerpt): the udev joypad driver, folders under the game's HOME
-+# (/storage) as RetroArch saves them, with "~/".
++# (/storage) as RetroArch saves them, with "~/". No joypad_autoconfig_dir: the launches' append config
++# points it at padd's /run/thimsy/input/autoconfig (the fixture's run/ folder).
 +input_joypad_driver = "udev"
 +rgui_config_directory = "~/.config/retroarch/config"
-+joypad_autoconfig_dir = "~/.config/retroarch/autoconfig"
 +input_remapping_directory = "~/.config/retroarch/config/remaps"
 +savefile_directory = "default"
 +auto_overrides_enable = "true"
@@ -221075,10 +221106,10 @@ index 00000000000..a064121d604
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
 new file mode 100644
-index 00000000000..5521b21d451
+index 00000000000..45243565d09
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
-@@ -0,0 +1,2444 @@
+@@ -0,0 +1,2469 @@
 +// The button map's per-emulator readers on fixture trees laid out like the device (T1, T2), and
 +// build()'s rows through the pad model. Each fixture is an excerpt of a shipped config (RetroArch's
 +// payload) or written from the emulator's format at the shipped version (button_map_overlay_plan.md §3).
@@ -223171,8 +223202,9 @@ index 00000000000..5521b21d451
 +ReaderPaths linuxPaths() {
 +    ReaderPaths p;
 +    p.plainPaths = true;
++    p.raLaunchConfig = "/storage/.config/retroarch/retroarch.cfg";
 +    p.raConfigDir = "/storage/.config/retroarch/config";
-+    p.raAutoconfigDir = "/storage/.config/retroarch/autoconfig";
++    p.raAutoconfigDir = "/run/thimsy/input/autoconfig";   // padd's
 +    p.raSavesDir = "/storage/.config/retroarch/saves";
 +    p.raHistory = "/storage/.config/retroarch/playlists/builtin/content_history.lpl";
 +    p.raJoypadDriver = "udev";
@@ -223223,8 +223255,9 @@ index 00000000000..5521b21d451
 +
 +}  // namespace
 +
-+// RetroArch's udev binds are button numbers of Thimsy Gamepad: padd's autoconfig (by position) fills
-+// the nul binds, RetroArch's own hotkeys are read the same way, and the folders are "~/" ones.
++// RetroArch's udev binds are button numbers of Thimsy Gamepad: padd's autoconfig in
++// /run/thimsy/input/autoconfig (by position) fills the nul binds, RetroArch's own hotkeys are read the
++// same way, and the folders are "~/" ones.
 +TEST(ButtonMapLinux, RetroArchUdevThroughPaddsAutoconfig) {
 +    const ReaderEnv e = linuxEnv("retroarch");
 +    const PadModel pad = thimsyPad();
@@ -223246,6 +223279,21 @@ index 00000000000..5521b21d451
 +    auto h = hotkeys(r);
 +    EXPECT_EQ("Home + R1", h["Save state"]);
 +    EXPECT_EQ("Home + L1", h["Load state"]);
++}
++
++// The launches point joypad_autoconfig_dir at padd's folder in their append config, so a
++// retroarch.cfg that names another folder (empty here) does not hide padd's profile.
++TEST(ButtonMapLinux, PaddsAutoconfigWinsOverRetroarchCfg) {
++    nanotest::TempDir t("bmaplinux");
++    const std::string r = realDir(t);
++    copyTree(nanotest::fixture("buttonmap/linux/retroarch"), r);
++    writeFile(r + kLinuxRaCfg, slurp(r + kLinuxRaCfg) + "joypad_autoconfig_dir = \"~/.config/retroarch/autoconfig\"
++");
++    const ReaderEnv e = linuxEnvAt(r);
++    const PadModel pad = thimsyPad();
++    const Context c = game("retroarch", "snes", "snes9x");
++    EXPECT_TRUE(hasNoteIn(readRetroArch(e, c, cat()).notes, "Pad profile: Thimsy Gamepad.cfg"));
++    EXPECT_EQ("Bottom", rows(build(e, c, pad, cat()), pad)["btn-b"]);
 +}
 +
 +// The same files under Android's places are never found on Linux, and Android's places are not
@@ -223481,6 +223529,14 @@ index 00000000000..5521b21d451
 +    auto pm = rows(plain, pad);
 +    EXPECT_EQ("Bottom", pm["Keyboard Space"]);
 +    EXPECT_EQ("L1", pm["Left click"]);
++
++    // A script that names a .gptk with a space ("$GAMEDIR/My Game.gptk") is cut at the space; the
++    // name can't be read, so the first .gptk in the folder is used.
++    const MapResult spaced = build(e, game("portmaster", "ports", "", "/storage/ports/spaced.sh"), pad, cat());
++    EXPECT_EQ(Source::kConfig, spaced.source);
++    ASSERT_FALSE(spaced.notes.empty());
++    EXPECT_EQ("Mapping: My Game.gptk", spaced.notes[0]);
++    EXPECT_EQ("Bottom", rows(spaced, pad)["Keyboard Space"]);
 +
 +    const ReadResult nopad = readEmulator(e, game("portmaster", "ports", "", "/storage/ports/nopad.sh"), cat());
 +    EXPECT_EQ(Source::kUnknown, nopad.source);

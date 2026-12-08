@@ -2090,8 +2090,9 @@ const std::string kLinuxRaCfg = "/storage/.config/retroarch/retroarch.cfg";
 ReaderPaths linuxPaths() {
     ReaderPaths p;
     p.plainPaths = true;
+    p.raLaunchConfig = "/storage/.config/retroarch/retroarch.cfg";
     p.raConfigDir = "/storage/.config/retroarch/config";
-    p.raAutoconfigDir = "/storage/.config/retroarch/autoconfig";
+    p.raAutoconfigDir = "/run/thimsy/input/autoconfig";   // padd's
     p.raSavesDir = "/storage/.config/retroarch/saves";
     p.raHistory = "/storage/.config/retroarch/playlists/builtin/content_history.lpl";
     p.raJoypadDriver = "udev";
@@ -2142,8 +2143,9 @@ bool hasNoteIn(const std::vector<std::string>& notes, const std::string& n) {
 
 }  // namespace
 
-// RetroArch's udev binds are button numbers of Thimsy Gamepad: padd's autoconfig (by position) fills
-// the nul binds, RetroArch's own hotkeys are read the same way, and the folders are "~/" ones.
+// RetroArch's udev binds are button numbers of Thimsy Gamepad: padd's autoconfig in
+// /run/thimsy/input/autoconfig (by position) fills the nul binds, RetroArch's own hotkeys are read the
+// same way, and the folders are "~/" ones.
 TEST(ButtonMapLinux, RetroArchUdevThroughPaddsAutoconfig) {
     const ReaderEnv e = linuxEnv("retroarch");
     const PadModel pad = thimsyPad();
@@ -2165,6 +2167,21 @@ TEST(ButtonMapLinux, RetroArchUdevThroughPaddsAutoconfig) {
     auto h = hotkeys(r);
     EXPECT_EQ("Home + R1", h["Save state"]);
     EXPECT_EQ("Home + L1", h["Load state"]);
+}
+
+// The launches point joypad_autoconfig_dir at padd's folder in their append config, so a
+// retroarch.cfg that names another folder (empty here) does not hide padd's profile.
+TEST(ButtonMapLinux, PaddsAutoconfigWinsOverRetroarchCfg) {
+    nanotest::TempDir t("bmaplinux");
+    const std::string r = realDir(t);
+    copyTree(nanotest::fixture("buttonmap/linux/retroarch"), r);
+    writeFile(r + kLinuxRaCfg, slurp(r + kLinuxRaCfg) + "joypad_autoconfig_dir = \"~/.config/retroarch/autoconfig\"
+");
+    const ReaderEnv e = linuxEnvAt(r);
+    const PadModel pad = thimsyPad();
+    const Context c = game("retroarch", "snes", "snes9x");
+    EXPECT_TRUE(hasNoteIn(readRetroArch(e, c, cat()).notes, "Pad profile: Thimsy Gamepad.cfg"));
+    EXPECT_EQ("Bottom", rows(build(e, c, pad, cat()), pad)["btn-b"]);
 }
 
 // The same files under Android's places are never found on Linux, and Android's places are not
@@ -2400,6 +2417,14 @@ TEST(ButtonMapLinux, PortMasterGptk) {
     auto pm = rows(plain, pad);
     EXPECT_EQ("Bottom", pm["Keyboard Space"]);
     EXPECT_EQ("L1", pm["Left click"]);
+
+    // A script that names a .gptk with a space ("$GAMEDIR/My Game.gptk") is cut at the space; the
+    // name can't be read, so the first .gptk in the folder is used.
+    const MapResult spaced = build(e, game("portmaster", "ports", "", "/storage/ports/spaced.sh"), pad, cat());
+    EXPECT_EQ(Source::kConfig, spaced.source);
+    ASSERT_FALSE(spaced.notes.empty());
+    EXPECT_EQ("Mapping: My Game.gptk", spaced.notes[0]);
+    EXPECT_EQ("Bottom", rows(spaced, pad)["Keyboard Space"]);
 
     const ReadResult nopad = readEmulator(e, game("portmaster", "ports", "", "/storage/ports/nopad.sh"), cat());
     EXPECT_EQ(Source::kUnknown, nopad.source);

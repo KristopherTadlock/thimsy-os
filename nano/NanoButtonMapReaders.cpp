@@ -838,7 +838,7 @@ void arcadeLayer(const ReaderEnv& env, const Context& ctx, const Catalog& cat, c
     // The installed core's size against the table's (stat only; nothing when Nano can't see it).
     // Through Thimsy's names wrapper to the core it loads (cores/thimsy-real/), when it is installed.
     // A platform with its own core builds (Linux: raCoreSuffix) compares the commit they were built
-    // from instead, as the table's size is Android's build (linuxCoreDiffers).
+    // from instead, as the table's size is Android's build (coreCommitDiffers).
     if (safeName(ctx.core) && env.paths.raCoreSuffix.empty())
         out->otherCore = arcade::madeForAnotherCore(arcade::installedArcadeCore(fullPath(env, kRaCores), ctx.core),
                                                     hdr.soSize);
@@ -1000,8 +1000,10 @@ ReadResult readRetroArch(const ReaderEnv& env, const Context& ctx, const Catalog
     // The joypad driver whose numbers the binds are in: Android's key codes, or udev's button numbers.
     std::string driver = get(cfg, "input_joypad_driver");
     if (driver.empty()) driver = paths.raJoypadDriver.empty() ? std::string("android") : paths.raJoypadDriver;
-    std::string acDir = raRawOf(env, get(cfg, "joypad_autoconfig_dir"));
-    if (acDir.empty() || acDir == "default") acDir = paths.raAutoconfigDir.empty() ? std::string(kRaAutoconfig) : paths.raAutoconfigDir;
+    // The platform's folder wins over retroarch.cfg's: its launches pass it in an append config.
+    std::string acDir = paths.raAutoconfigDir;
+    if (acDir.empty()) acDir = raRawOf(env, get(cfg, "joypad_autoconfig_dir"));
+    if (acDir.empty() || acDir == "default") acDir = kRaAutoconfig;
     std::string acName;
     // The pad RetroArch reads: on Android the one in hand; on Linux Thimsy Gamepad (padDev).
     const bool padDevKnown = paths.padDev.vendor || paths.padDev.product || !paths.padDev.name.empty();
@@ -2436,7 +2438,17 @@ ReadResult readPortMaster(const ReaderEnv& env, const Context& ctx) {
         res.hotkeys.push_back({"Quit game", chord});
     }
     std::string gptk;
-    if (gptkName.empty() || !readAppFile(env, gameDir + "/" + gptkName, &gptk, 64u << 10)) return res;
+    bool read = !gptkName.empty() && readAppFile(env, gameDir + "/" + gptkName, &gptk, 64u << 10);
+    // A name the script gives that can't be read (a name with a space, "$GAMEDIR/My Game.gptk", is cut
+    // at the space): the first .gptk in the folder, as when the script names none.
+    if (!read && gptokeyb) {
+        const std::vector<std::string> found = gptkFilesIn(env, gameDir);
+        if (!found.empty() && found[0] != gptkName) {
+            gptkName = found[0];
+            read = readAppFile(env, gameDir + "/" + gptkName, &gptk, 64u << 10);
+        }
+    }
+    if (!read) return res;
     res.source = Source::kConfig;
     res.notes.push_back("Mapping: " + gptkName);
     n = 0;

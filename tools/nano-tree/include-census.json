@@ -664,7 +664,6 @@
     "nano:NanoMenuStrings.h",
     "nano:NanoMenuUtils.h",
     "nano:NanoOwnedFiles.h",
-    "nano:NanoPlatform.h",
     "nano:platform/seams/ButtonMapPaths.h",
     "shim:compat/include/android-base/properties.h",
     "shim:compat/include/cutils/properties.h",

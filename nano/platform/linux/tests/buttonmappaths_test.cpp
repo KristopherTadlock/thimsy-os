@@ -60,8 +60,9 @@ TEST(ButtonMapPaths, PlacesBesideTheLaunchConfig) {
     ra.raw = [](const std::string& p) { return p.compare(0, 2, "~/") == 0 ? "/storage" + p.substr(1) : p; };
     const android::bmap::ReaderPaths p = bm::pathsFor(ra, bm::defaultPadCodes(), "/usr/lib/libretro");
     EXPECT_TRUE(p.plainPaths);
+    EXPECT_EQ("/storage/.config/retroarch/retroarch.cfg", p.raLaunchConfig);
     EXPECT_EQ("/storage/.config/retroarch/config", p.raConfigDir);
-    EXPECT_EQ("/storage/.config/retroarch/autoconfig", p.raAutoconfigDir);
+    EXPECT_EQ("/run/thimsy/input/autoconfig", p.raAutoconfigDir);   // padd's, not beside the config
     EXPECT_EQ("/storage/.config/retroarch/saves", p.raSavesDir);
     EXPECT_EQ("/storage/.config/retroarch/playlists/builtin/content_history.lpl", p.raHistory);
     EXPECT_EQ("udev", p.raJoypadDriver);
@@ -86,5 +87,18 @@ TEST(ButtonMapPaths, ConfigFolderFallsBackBesideTheConfig) {
     ra.launchConfig = "/storage/.config/retroarch/retroarch.cfg";
     const android::bmap::ReaderPaths p = bm::pathsFor(ra, bm::defaultPadCodes(), "/usr/lib/libretro");
     EXPECT_EQ("/storage/.config/retroarch/config", p.raConfigDir);
+    EXPECT_EQ("/storage/.config/retroarch/retroarch.cfg", p.raLaunchConfig);
     EXPECT_FALSE((bool)p.raRaw);
+}
+
+// The config the map reads is the one the launches pass; without one, RetroArch's default config.
+TEST(ButtonMapPaths, LaunchConfigBeforeTheDefault) {
+    nanoplat::RetroArchFiles ra;
+    ra.defaultConfig = "/storage/.config/retroarch/retroarch.cfg";
+    ra.launchConfig = "/run/thimsy/retroarch-launch.cfg";
+    EXPECT_EQ("/run/thimsy/retroarch-launch.cfg",
+              bm::pathsFor(ra, bm::defaultPadCodes(), "/usr/lib/libretro").raLaunchConfig);
+    ra.launchConfig.clear();
+    EXPECT_EQ("/storage/.config/retroarch/retroarch.cfg",
+              bm::pathsFor(ra, bm::defaultPadCodes(), "/usr/lib/libretro").raLaunchConfig);
 }

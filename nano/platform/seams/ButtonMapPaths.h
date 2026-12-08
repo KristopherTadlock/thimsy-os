@@ -33,14 +33,15 @@ namespace nanoseam {
 //   - Firmware: leaves *out as it is (every field empty), so the readers keep Android's constants
 //     (kRaCfg, kRaAutoconfig, kRaCores, appdef::kScummvmIni ...) and the map is unchanged. Reads
 //     nothing.
-//   - Linux: plain paths; RetroArch's config folder and "~/" from Launcher::retroarchFiles, its
-//     autoconfig, saves and history beside that config, the cores the launcher loads
+//   - Linux: plain paths; RetroArch's launch config, config folder and "~/" from
+//     Launcher::retroarchFiles, padd's autoconfig folder (/run/thimsy/input/autoconfig), saves and
+//     history beside that config, the cores the launcher loads
 //     (/usr/lib/libretro, <core>_libretro.so) with their build commits, the udev joypad driver with
 //     Thimsy Gamepad's keys and axes (player 1's event node), SDL's pads for the standalones, and
 //     PPSSPP's, ScummVM's and DraStic's files and the Ports system (platform/linux/ButtonMapPaths.cpp).
 //   - Host: the firmware's.
 // The menu thread calls it once per opening of the map, never per frame. Linux's opens one evdev
-// node (two dozen at most when player 1's key is unset) and reads one key; nothing blocks for long.
+// node (up to 32, event0 to event31, when player 1's key is unset) and reads one key; nothing blocks for long.
 void buttonMapPaths(android::bmap::ReaderPaths* out);
 
 }  // namespace nanoseam

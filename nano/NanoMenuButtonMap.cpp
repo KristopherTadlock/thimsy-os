@@ -53,7 +53,6 @@
 #include "NanoMenuStrings.h"
 #include "NanoMenuUtils.h"
 #include "NanoOwnedFiles.h"
-#include "NanoPlatform.h"
 #include "platform/seams/ButtonMapPaths.h"
 
 namespace android {
@@ -166,22 +165,17 @@ bmart::Palette themePalette(bool dsi, bool minima) {
 
 // This platform's places for the readers (nanoseam::buttonMapPaths: nothing on the firmware, so the
 // readers keep Android's; Linux's layout, CU-BMAP), and the retroarch.cfg the launches pass: the
-// firmware's NanoMenu::retroarchConfigFile as before, Linux's Launcher::retroarchFiles launch config
-// (retroarchConfigFile names Android's folders, which Linux does not have).
+// seam's raLaunchConfig where it names one (Linux: Launcher::retroarchFiles' launch config), else
+// NanoMenu::retroarchConfigFile as before (it names Android's folders, which Linux does not have).
 struct BmapPlaces {
     bmap::ReaderPaths paths;
     std::string raCfg;
 };
-// raConfigFile: NanoMenu::retroarchConfigFile, called only where the readers keep Android's places.
+// raConfigFile: NanoMenu::retroarchConfigFile, called only where the seam names no launch config.
 static BmapPlaces bmapPlaces(std::string (*raConfigFile)()) {
     BmapPlaces p;
     nanoseam::buttonMapPaths(&p.paths);
-    if (p.paths.plainPaths) {
-        const nanoplat::RetroArchFiles ra = nanoplat::get().launcher->retroarchFiles();
-        p.raCfg = ra.launchConfig.empty() ? ra.defaultConfig : ra.launchConfig;
-    } else {
-        p.raCfg = raConfigFile();
-    }
+    p.raCfg = p.paths.raLaunchConfig.empty() ? raConfigFile() : p.paths.raLaunchConfig;
     return p;
 }
 

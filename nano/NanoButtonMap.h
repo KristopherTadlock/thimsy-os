@@ -374,8 +374,12 @@ struct ReaderPaths {
     // (Linux, where /storage is the data partition).
     bool plainPaths = false;
     // ---- RetroArch ----
+    std::string raLaunchConfig;   // the retroarch.cfg the launches pass ("": NanoMenu::retroarchConfigFile)
     std::string raConfigDir;      // rgui_config_directory "default" ("": Android's RetroArch/config)
-    std::string raAutoconfigDir;  // joypad_autoconfig_dir "default" ("": Android's app folder)
+    // The autoconfig folder RetroArch reads ("": joypad_autoconfig_dir, "default" Android's app
+    // folder). Set, it wins over retroarch.cfg's joypad_autoconfig_dir: the platform's launches pass
+    // it in an append config (Linux: padd's /run/thimsy/input/autoconfig, CU-BMAP-2).
+    std::string raAutoconfigDir;
     std::string raJoypadDriver;   // input_joypad_driver when retroarch.cfg leaves it out ("": "android")
     std::string raCoreDir;        // the cores the launches load ("": Android's app folder)
     std::string raCoreSuffix;     // a core's file name after its name ("": "_libretro_android.so")
