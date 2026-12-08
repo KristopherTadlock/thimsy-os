@@ -5,11 +5,12 @@ test_rcs.py's fake root and fake tools:
 
   * D30net starts wpa_supplicant and "wpa_cli -a wpa-action", and plain udhcpc when wpa_cli fails;
     stop ends all three;
-  * airplane mode at boot: Wi-Fi stays off (and the switch and the memory are written the Radios
-    seam's way) only when Nano did not apply it, and only before rcD's deferred-done;
+  * airplane mode at boot: Wi-Fi and Bluetooth stay off (the switches and the memories written the
+    Radios seam's way) only when Nano did not apply it, and only before rcD's deferred-done;
   * wpa-action: a static network (address, route, resolv.conf, no udhcpc), an automatic one (udhcpc
     with the script, the interface's own MTU back), the proxy key written only when it changes,
-    APPLY doing nothing for what is applied already, a hand-edited value left out;
+    APPLY doing nothing for what is applied already, a hand-edited value left out, an old udhcpc
+    waited for (or killed) before its pidfile goes;
   * udhcpc.script: the lease's address, route and DNS, a network's manual DNS kept, the lease's MTU
     only when the network names none.
 
@@ -20,7 +21,9 @@ And the wpa_cli fragment.
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -30,7 +33,7 @@ HERE = Path(__file__).resolve().parent
 LINUX = HERE.parent
 sys.path.insert(0, str(HERE))
 
-from test_rcs import INITD, World, WorldCase, needs_sh, write_lf  # noqa: E402
+from test_rcs import INITD, SH, World, WorldCase, needs_sh, posix, write_lf  # noqa: E402
 
 D30 = INITD + "/deferred/D30net"
 ACTION = "usr/share/thimsy/net/wpa-action"
@@ -40,15 +43,19 @@ NET_CONF = "storage/.config/thimsy/net"
 HOME_HEX = "486f6d65"  # "Home"
 
 
-def fake_tool(w: World, name: str) -> None:
-    """A tool in THIMSY_TOOLDIR that logs its call as test_rcs.World.calls reads it, and fails while
-    THIMSY_FAKE_FAIL names it."""
-    text = ("#!/bin/sh\n"
-            "{ printf '%s\\t' " + name + "; for a in \"$@\"; do printf '\\t%s' \"$a\"; done; printf '\\n'; }"
-            " >> \"$THIMSY_FAKE_LOG\"\n"
-            "case \" ${THIMSY_FAKE_FAIL:-} \" in\n*\" " + name + " \"*) exit 1 ;;\nesac\nexit 0\n")
+def log_line(name: str) -> str:
+    """The shell line that logs a fake tool's call as test_rcs.World.calls reads it."""
+    return ("{ printf '%s\\t' " + name + "; for a in \"$@\"; do printf '\\t%s' \"$a\"; done; printf '\\n'; }"
+            " >> \"$THIMSY_FAKE_LOG\"\n")
+
+
+def fake_tool(w: World, name: str, body: Optional[str] = None) -> None:
+    """A tool in THIMSY_TOOLDIR that logs its call, then runs `body`; without one it fails while
+    THIMSY_FAKE_FAIL names it and succeeds otherwise."""
+    if body is None:
+        body = "case \" ${THIMSY_FAKE_FAIL:-} \" in\n*\" " + name + " \"*) exit 1 ;;\nesac\nexit 0\n"
     p = w.bin / name
-    write_lf(p, text)
+    write_lf(p, "#!/bin/sh\n" + log_line(name) + body)
     os.chmod(str(p), 0o755)
 
 
@@ -138,14 +145,40 @@ class TestD30NetAirplane(NetCase):
     def sets(self) -> List[List[str]]:
         return [a[1:] for a in self.args_of("thimsy-prop") if a and a[0] == "set"]
 
+    def bluetooth_device(self) -> None:
+        self.w.write("run/thimsy/props/ro/ro.thimsy.device.bluetooth", "true\n")
+
     def test_airplane_not_applied_by_nano_leaves_wifi_off(self) -> None:
         self.props(**{"persist.thimsy.wifi.enabled": "1", "persist.thimsy.airplane": "1"})
         self.w.run(D30, "start")
         self.assertEqual(self.args_of("wpa_supplicant"), [])
-        # applied the Radios seam's way, the switch first
+        # applied the Radios seam's way, the switch first; no Bluetooth on this device
         self.assertEqual(self.sets(), [["persist.thimsy.wifi.enabled", "0"],
-                                       ["persist.thimsy.airplane.wifi", "1"]])
-        self.assertIn("airplane mode: Wi-Fi left off", self.w.boot_log())
+                                       ["persist.thimsy.airplane.wifi", "1"],
+                                       ["persist.thimsy.airplane.bluetooth", "0"]])
+        self.assertIn("airplane mode: Wi-Fi and Bluetooth left off", self.w.boot_log())
+
+    def test_airplane_at_boot_keeps_bluetooth_off_too(self) -> None:
+        # D35bluetooth runs after D30net and reads its switch: off, so Bluetooth stays off.
+        self.bluetooth_device()
+        self.props(**{"persist.thimsy.wifi.enabled": "1", "persist.thimsy.bluetooth.enabled": "1",
+                      "persist.thimsy.airplane": "1"})
+        self.w.run(D30, "start")
+        self.assertEqual(self.args_of("wpa_supplicant"), [])
+        self.assertEqual(self.sets(), [["persist.thimsy.wifi.enabled", "0"],
+                                       ["persist.thimsy.bluetooth.enabled", "0"],
+                                       ["persist.thimsy.airplane.wifi", "1"],
+                                       ["persist.thimsy.airplane.bluetooth", "1"]])
+
+    def test_airplane_at_boot_with_wifi_off(self) -> None:
+        # Wi-Fi off: only Bluetooth's switch is turned, and Wi-Fi's memory is "was off".
+        self.bluetooth_device()
+        self.props(**{"persist.thimsy.wifi.enabled": "0", "persist.thimsy.bluetooth.enabled": "1",
+                      "persist.thimsy.airplane": "1"})
+        self.w.run(D30, "start")
+        self.assertEqual(self.sets(), [["persist.thimsy.bluetooth.enabled", "0"],
+                                       ["persist.thimsy.airplane.wifi", "0"],
+                                       ["persist.thimsy.airplane.bluetooth", "1"]])
 
     def test_wifi_turned_on_in_airplane_mode_is_followed(self) -> None:
         self.props(**{"persist.thimsy.wifi.enabled": "1", "persist.thimsy.airplane": "1",
@@ -252,6 +285,59 @@ class TestWpaAction(NetCase):
         self.action("wlan0", "CONNECTED", env={"WPA_ID_STR": "../" + HOME_HEX})
         self.wait_for("udhcpc")
         self.assertIn("ip=dhcp\n", self.w.read("run/thimsy/net/active"))
+
+    def old_udhcpc(self, on_term: str) -> subprocess.Popen:
+        """A running udhcpc named by run/udhcpc.pid (its /proc/PID/comm in the fake root), which runs
+        `on_term` at TERM; reaped by a thread, as init reaps the real one."""
+        assert SH is not None
+        pidfile = posix(self.w.root / "run/udhcpc.pid")
+        proc = subprocess.Popen(SH + ["-c", "trap '" + on_term + "' TERM; while :; do sleep 0.1; done",
+                                      "sh", pidfile])
+        self.addCleanup(lambda: proc.poll() is None and proc.kill())
+        threading.Thread(target=proc.wait, daemon=True).start()
+        self.w.write("proc/%d/comm" % proc.pid, "udhcpc\n")
+        self.w.write("run/udhcpc.pid", "%d\n" % proc.pid)
+        return proc
+
+    def new_udhcpc(self) -> None:
+        """udhcpc as BusyBox runs it: writes its -p file and runs on."""
+        fake_tool(self.w, "udhcpc", 'while [ $# -gt 0 ]; do [ "$1" = -p ] && pf=$2; shift; done\n'
+                                    'echo $$ > "$pf"\nexec sleep 30\n')
+
+    def kill_new_udhcpc(self) -> None:
+        try:
+            os.kill(int(self.w.read("run/udhcpc.pid").strip()), 9)
+        except (OSError, ValueError):
+            pass
+
+    @unittest.skipUnless(os.name == "posix", "signals real processes")
+    def test_old_udhcpc_is_waited_for(self) -> None:
+        # BusyBox udhcpc removes its -p file as it exits, after its script returns: an old one that
+        # lingers after TERM must not take the new one's pidfile with it.
+        old = self.old_udhcpc('sleep 0.5; rm -f "$1"; exit 0')
+        self.new_udhcpc()
+        self.addCleanup(self.kill_new_udhcpc)
+        self.action("wlan0", "CONNECTED")
+        self.assertEqual(old.wait(timeout=5), 0)   # it had ended by its own TERM handling
+        self.assertEqual(len(self.wait_for("udhcpc")), 1)
+        end = time.time() + 10
+        while time.time() < end and not (self.w.root / "run/udhcpc.pid").exists():
+            time.sleep(0.05)
+        time.sleep(0.3)
+        pid = int(self.w.read("run/udhcpc.pid").strip())
+        self.assertNotEqual(pid, old.pid)
+        os.kill(pid, 0)   # the new one runs, and its pidfile is there
+        self.assertNotIn("did not end", self.w.boot_log())
+
+    @unittest.skipUnless(os.name == "posix", "signals real processes")
+    def test_old_udhcpc_that_stays_is_killed(self) -> None:
+        old = self.old_udhcpc("")   # ignores TERM
+        self.conf(HOME_HEX, ip="static", address="10.0.0.9", prefix="8")
+        self.action("wlan0", "CONNECTED", env={"WPA_ID_STR": HOME_HEX})
+        self.assertEqual(old.wait(timeout=10), -9)
+        self.assertIn("did not end; killed", self.w.boot_log())
+        self.assertFalse((self.w.root / "run/udhcpc.pid").exists())
+        self.assertIn(["addr", "add", "10.0.0.9/8", "broadcast", "+", "dev", "wlan0"], self.ip_calls())
 
     def test_disconnected_changes_nothing(self) -> None:
         self.action("wlan0", "DISCONNECTED")

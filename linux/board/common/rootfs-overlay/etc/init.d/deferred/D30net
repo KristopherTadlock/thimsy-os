@@ -15,12 +15,19 @@
 #
 # Airplane mode at boot (NET-WIFI, CU-NET-WIFI-7): while persist.thimsy.airplane
 # is 1 and Nano did not apply it (no persist.thimsy.airplane.wifi memory, as
-# when the key was set without the Radios seam), Wi-Fi stays off at boot and
-# airplane mode is applied the seam's way: the switch to 0, the memory to 1, so
-# turning airplane mode off gives Wi-Fi back, as on Android. With the memory
-# set, the switch is the user's own choice made in airplane mode and is
-# followed. Only the boot's start is guarded (before rcD's deferred-done):
-# Nano's switch and the session's wake always do what they ask.
+# when the key was set without the Radios seam), airplane mode is applied the
+# seam's way for every radio: the Wi-Fi switch and, on a device with
+# Bluetooth, the Bluetooth switch to 0, then both memories to what was on, so
+# turning airplane mode off gives them back, as on Android. Wi-Fi stays off,
+# and D35bluetooth, which rcD runs after this, reads its switch off. With the
+# memory set, the switches are the user's own choices made in airplane mode
+# and are followed. Only the boot's start is guarded (before rcD's
+# deferred-done): Nano's switches and the session's wake always do what they
+# ask.
+#
+# Stop waits for udhcpc to end before its pidfile goes (CU-NET-WIFI-3):
+# udhcpc removes its -p file as it exits, so an old one that outlived the
+# stop would remove the pidfile of the one the next start runs.
 . "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"
 
 thimsy_tool WPA_CLI wpa_cli
@@ -70,19 +77,73 @@ stop_pidfile() {
 	rm -f "$1"
 }
 
-# True when airplane mode keeps Wi-Fi off at this boot (see the header).
-airplane_keeps_wifi_off() {
+# True when airplane mode is applied at this boot (see the header): every
+# radio off, as the Radios seam's setAirplaneMode(true) leaves them.
+airplane_at_boot() {
 	[ -e "$R/run/thimsy/boot/deferred-done" ] && return 1
 	thimsy_persist persist.thimsy.airplane 0
 	[ "$PERSIST_OUT" = 1 ] || return 1
 	thimsy_persist persist.thimsy.airplane.wifi ''
 	[ -z "$PERSIST_OUT" ] || return 1
-	# The switch first: cut off between the two, Wi-Fi stays off.
-	"$PROP" set persist.thimsy.wifi.enabled 0 > /dev/null 2>&1 ||
-		thimsy_log $TAG "could not turn the Wi-Fi switch off"
-	"$PROP" set persist.thimsy.airplane.wifi 1 > /dev/null 2>&1 ||
+	wifi_was=0
+	thimsy_persist persist.thimsy.wifi.enabled 0
+	[ "$PERSIST_OUT" = 1 ] && wifi_was=1
+	bt_was=0
+	thimsy_ro ro.thimsy.device.bluetooth false
+	if [ "$RO_OUT" = true ]; then
+		thimsy_persist persist.thimsy.bluetooth.enabled 0
+		[ "$PERSIST_OUT" = 1 ] && bt_was=1
+	fi
+	# The switches first: cut off before the memories, the radios stay off.
+	if [ "$wifi_was" = 1 ]; then
+		"$PROP" set persist.thimsy.wifi.enabled 0 > /dev/null 2>&1 ||
+			thimsy_log $TAG "could not turn the Wi-Fi switch off"
+	fi
+	if [ "$bt_was" = 1 ]; then
+		"$PROP" set persist.thimsy.bluetooth.enabled 0 > /dev/null 2>&1 ||
+			thimsy_log $TAG "could not turn the Bluetooth switch off"
+	fi
+	"$PROP" set persist.thimsy.airplane.wifi "$wifi_was" > /dev/null 2>&1 ||
 		thimsy_log $TAG "could not keep Wi-Fi for after airplane mode"
+	"$PROP" set persist.thimsy.airplane.bluetooth "$bt_was" > /dev/null 2>&1 ||
+		thimsy_log $TAG "could not keep Bluetooth for after airplane mode"
 	return 0
+}
+
+# udhcpc_runs PID: true while PID runs and is udhcpc (/proc/PID/comm: pids
+# are reused).
+udhcpc_runs() {
+	kill -0 "$1" 2>/dev/null || return 1
+	[ -r "$R/proc/$1/comm" ] || return 1
+	comm=
+	read -r comm < "$R/proc/$1/comm" || :
+	[ "$comm" = "${UDHCPC##*/}" ]
+}
+
+# stop_udhcpc: TERM the udhcpc of its pidfile and wait up to 2 s for it to
+# end (then KILL it), before the pidfile goes (see the header).
+stop_udhcpc() {
+	[ -r "$DHCP_PID" ] || return 0
+	pid=
+	read -r pid < "$DHCP_PID" || :
+	case $pid in
+	'' | *[!0-9]*) ;;
+	*)
+		if udhcpc_runs "$pid"; then
+			kill -TERM "$pid" 2>/dev/null || :
+			i=0
+			while udhcpc_runs "$pid" && [ "$i" -lt 20 ]; do
+				sleep 0.1 2>/dev/null || sleep 1
+				i=$((i + 1))
+			done
+			if udhcpc_runs "$pid"; then
+				thimsy_log $TAG "udhcpc $pid did not end; killed"
+				kill -KILL "$pid" 2>/dev/null || :
+			fi
+		fi
+		;;
+	esac
+	rm -f "$DHCP_PID"
 }
 
 # The interface's MTU before any network's own, for wpa-action to go back to.
@@ -104,12 +165,12 @@ start)
 	if [ -r "$R/etc/hostname" ]; then
 		"$HOSTNAME" -F "$R/etc/hostname" 2>/dev/null || :
 	fi
-	thimsy_persist persist.thimsy.wifi.enabled 0
-	[ "$PERSIST_OUT" = 1 ] || exit 0
-	if airplane_keeps_wifi_off; then
-		thimsy_log $TAG "airplane mode: Wi-Fi left off"
+	if airplane_at_boot; then
+		thimsy_log $TAG "airplane mode: Wi-Fi and Bluetooth left off"
 		exit 0
 	fi
+	thimsy_persist persist.thimsy.wifi.enabled 0
+	[ "$PERSIST_OUT" = 1 ] || exit 0
 	if ! wifi_iface; then
 		thimsy_log $TAG "Wi-Fi is on but there is no wlan interface"
 		exit 0
@@ -132,7 +193,7 @@ start)
 	;;
 stop)
 	stop_pidfile "$WPACLI_PID"
-	stop_pidfile "$DHCP_PID"
+	stop_udhcpc
 	stop_pidfile "$WPA_PID"
 	rm -f "$NET_RUN/active"
 	;;
