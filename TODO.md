@@ -2032,3 +2032,11 @@ Fixes of build 44's first review (OWNER_DECISIONS_44.md, review44 round 1). Each
 - [ ] 4. A file MTP replaces while an app has it open (rr1-8): put `test.mp4` on the card, play it in a video app through `/storage`, and while it plays copy a different `test.mp4` (another size) over it from the PC. Stop the app, then `adb shell 'ls -l /storage/<card>/test.mp4 /mnt/media_rw/<card>/test.mp4'`: the same size, the new one, and the app plays the new video.
 - [ ] 5. A failed folder delete answers the PC at once (rr1-9): hard to cause on purpose; if Windows ever reports that a folder on the card could not be deleted fully, note how long it took to answer. `adb logcat -d | grep MtpDatabase-scan` may show the scan running afterwards.
 - [ ] 6. A standard keyboard for a monitor app (rr1-7): Dual Screen with Main Screen = Built-in Screen, `adb shell setprop persist.gammaos.nano.ime 0`. Open a browser on the monitor and tap its address field (the keyboard shows on the Cube's screen). Type a word on the keyboard: every letter reaches the browser, and the keyboard stays. Then tap the game or app on the Cube's screen (not the keyboard): the keyboard moves to it as before. `adb shell setprop persist.gammaos.nano.ime 1` afterwards.
+
+## Catch-up wave 2 merge (2026-12-08)
+
+The 28 wave-2 packages are merged into `linux-next` (DECISIONS.md CU-WAVE2-1 to 7). Each package's own section above keeps its build checks and device checks. Left from the merge:
+
+- [ ] The catch-up plan's `overridden` list: add SESSION-POWER's `persist.thimsy.sound.lock` (unset reads as on, against the plan's default 0; CU-SESSION-POWER-8, OQ-LOCKSOUNDS). The plan file is outside `linux-next`.
+- [ ] At the first build, `make golden` for thimsy-padd and a review of the diff: PADD-XFORM's and PADD-CHORDS' goldens were worked out by hand on separate branches, and RGB-LED's `startselect` golden too (CU-WAVE2-7).
+- [ ] Before the next WSL or AOSP job: ARCHIVE's reviewer ran `tools/nano-tree/tests/test_nano_host.py`, which builds `check-unit` with g++ in WSL. Check the distro for a leftover `make check-unit` or g++ under `~/.cache/thimsy/cxx-*` and ignore partial objects there.

@@ -651,8 +651,10 @@ so they agree. Each is written by one module only.
 
 The plan names the modules of each package (`linux-catchup-plan-v2.json`, the ownedPaths under
 `src/modules/`). REG-SESSION added the registry and no module: with none, the session behaves
-exactly as before. The first modules are SESSION-LAUNCH's `Launch` (Launches, above), AUDIO-ROUTE's `AudioCard` (Sound card, above),
-BT-AGENT's `BtSleep` (Sleep, above), SESSION-SYS's (below) and SESSION-POWER's:
+exactly as before. The modules so far (catch-up wave 2): SESSION-LAUNCH's `Launch` (Launches, above),
+AUDIO-ROUTE's `AudioCard` (Sound card, above), DISP-OUT's `DisplayRoute` (Docked output, above),
+BT-AGENT's `BtSleep` (Sleep, above), SHADER-PKG's `ShaderPreload`, SHARES' `Shares`, UPDATER's
+`Update`, RGB-LED's `Leds`, EQ's `Jack`, SESSION-SYS's (System modules, below) and SESSION-POWER's:
 
 **SESSION-POWER's modules** (DECISIONS.md CU-SESSION-POWER; written, uncompiled):
 
