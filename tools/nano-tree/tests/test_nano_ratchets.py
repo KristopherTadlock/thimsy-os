@@ -273,7 +273,7 @@ SETTINGS_TOOL_CEILINGS = {
     "NanoControlCenter.cpp": 3,  # DEVINFO: the Wi-Fi tile reads wifi_on through the dispatcher
     "NanoMenu.cpp": 1,
     "NanoMenuOverlay.cpp": 6,
-    "NanoMenuPS3Menu.cpp": 6,
+    "NanoMenuPS3Menu.cpp": 2,    # MENU-A: Date and Time's auto_time and auto_time_zone moved to the Clock seam
     "NanoMenuRender.cpp": 1,
     "NanoMenuSetupWizard.cpp": 4,
 }

@@ -163,6 +163,9 @@ def split_decisions(tool_dir: str = TOOL_DIR) -> "OrderedDict[str, Tuple[str, st
 # Android-only headers G4 decided not to stub: {header: reason}. A [core] or [drm] file may not reach
 # one (the census then puts it in [firmware]); a header that is in neither table nor stubbed fails.
 NOT_STUBBED: Dict[str, str] = {
+    "aaudio/AAudio.h": "Android's audio output, in the firmware's nanoplat::Audio (platform/firmware/Audio.cpp) and "
+                       "drastic-nano's runner; shared code plays through nanoplat::Audio (G7-audio; the GammaEQ "
+                       "preview since MENU-A, CU-MENU-A-7)",
     "jni.h": "the JNI shim of drastic-nano's runner (the DS player, not on Linux v1) and main.cpp's",
     "binder/ProcessState.h": "Android's entry point (main.cpp) starts the binder thread pool; Linux has "
                              "its own main",

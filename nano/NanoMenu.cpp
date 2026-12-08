@@ -101,6 +101,9 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoPlatform.h"   // nanoplat::get().display: readyToRun's splash
 #include "NanoLaunchCommit.h"   // commitLaunch: threadLoop's launch handshake writes
 #include "platform/seams/OverlayLayer.h"   // the overlay's layer (CU-OVERLAY-SEAM)
+#include "platform/seams/PerfMode.h"   // the performance profiles (CU-MENU-A: nanoApplyPerfClock, the Quick Resume preview)
+#include "NanoMenuSysRules.h"   // the calibrating key's follower (CU-MENU-A)
+#include "NanoPadTransform.h"   // padxform::kCalibratingKey, the key padd watches (C-5a)
 
 extern int gEarlyDrmFd;
 
@@ -1172,19 +1175,12 @@ void NanoMenu::perfHintReport() {
             (APerformanceHintSession*)mHintSession, workNs);
 }
 
-// Run /vendor/bin/setclock_<mode>.sh in the background to switch the CPU
-// governor/clocks. `mode` is validated against the known set (the scripts that
-// actually ship) so the value can never inject into the shell command.
+// Switch the CPU governor/clocks to `mode` in the background, through the platform's performance
+// profiles (platform/seams/PerfMode.h: the firmware runs /vendor/bin/setclock_<mode>.sh &, Linux
+// asks the session for perf:<mode>). parseMode keeps the known set (max, powersave, anything else
+// stock), so the value can never inject into a command (CU-MENU-A-1).
 void NanoMenu::nanoApplyPerfClock(const char* mode) {
-    const char* m = "stock";
-    if (mode) {
-        if (!strcmp(mode, "max")) m = "max";
-        else if (!strcmp(mode, "powersave")) m = "powersave";
-        else m = "stock";
-    }
-    char cmd[96];
-    snprintf(cmd, sizeof(cmd), "/vendor/bin/setclock_%s.sh &", m);
-    system(cmd);
+    nanoseam::perf::applyMode(nanoseam::perf::parseMode(mode));
 }
 
 // Re-apply the user's persisted performance mode (used on wake to restore whatever
@@ -1238,8 +1234,29 @@ void NanoMenu::mouseModeHomeGuard() {
     ALOGI("NanoMenu: mouse mode switched off, the home is the foreground again");
 }
 
+// Calibrate Analog Sticks (C-5a, CU-MENU-A-6): sys.gammaos.gamepad.calibrating is 1 while the wizard
+// is open, so the pad daemon leaves its user calibration and transforms out while the wizard measures.
+// The wizard closes in several places (A on its last step, B, Back, a Select hold, handleBack), so the
+// main loop follows mGpCalibActive after each pollInput() instead: one comparison a frame, a key write
+// only when the state changed.
+namespace {
+menusys::OpenKeyFollower sCalibratingKey;
+
+void calibratingKeyFollow(bool open) {
+    if (const char* v = sCalibratingKey.follow(open)) property_set(padxform::kCalibratingKey, v);
+}
+
+// A Nano that ended with the wizard open (a crash, a kill) left the key at 1: cleared once at start.
+void calibratingKeyClearStale() {
+    char v[PROPERTY_VALUE_MAX] = {};
+    property_get(padxform::kCalibratingKey, v, "");
+    if (!strcmp(v, "1")) property_set(padxform::kCalibratingKey, "0");
+}
+}  // namespace
+
 bool NanoMenu::threadLoop() {
     ALOGD("NanoMenu: entering main loop");
+    calibratingKeyClearStale();
     drasticPerfRestoreCheck();
 
     // GammaOS: Real-time boost for the render thread.
@@ -1671,7 +1688,7 @@ bool NanoMenu::threadLoop() {
             // caption). Mirrors the in-process DRM preview's dual-panel split.
             bool splashDual = (sDrmActive && sDrmZeroCopy && sAhbTargetSecondary.glFbo != 0);
             if (haveCore) {
-                system("/vendor/bin/setclock_max.sh");
+                nanoseam::perf::applyModeAndWait(nanoseam::perf::Mode::Max);   // waited, as setclock_max.sh was
                 previewDs->initSurface(mWidth, mHeight, /*dualDisplay=*/splashDual);
                 previewDs->setRotationMatrix(sDrmRotMat);
             }
@@ -1966,8 +1983,8 @@ bool NanoMenu::threadLoop() {
         } else {
         DrasticRunner* drastic = DrasticRunner::getInstance();
         if (drastic && drastic->isInitialized()) {
-            // Max clocks for smooth DS emulation during QR preview.
-            system("/vendor/bin/setclock_max.sh");
+            // Max clocks for smooth DS emulation during QR preview (waited, as setclock_max.sh was).
+            nanoseam::perf::applyModeAndWait(nanoseam::perf::Mode::Max);
 
             bool hasDualDisplay = (sDrmActive && sDrmZeroCopy &&
                                     sAhbTargetSecondary.glFbo != 0);
@@ -4841,6 +4858,7 @@ if (sRingPrimedCount >= 2) {
             }
         }
         pollInput();
+        calibratingKeyFollow(mGpCalibActive);   // the calibration wizard opened or closed (CU-MENU-A-6)
         idleSleepTick();   // Android Screen Timeout on the menu (NanoIdlePolicy.h)
         panelAppTick();    // dual screen: the panel's app exiting, while the home idles too
         checkInputHotplug();

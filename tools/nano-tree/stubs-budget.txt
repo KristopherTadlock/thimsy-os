@@ -4,4 +4,4 @@
 # The count may only shrink: a new stub needs a reviewed reason, and layer 4 (P4) lowers it as it
 # moves firmware code out. After removing stubs:
 #   py -3.12 tools/nano-tree/tests/test_nano_stubs.py --update-budget
-446
+404

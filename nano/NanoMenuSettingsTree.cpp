@@ -37,6 +37,8 @@
 #include "NanoI18n.h"
 #include "NanoPlatform.h"   // the settings dispatcher's stores and the capabilities (W6-caps, W26-shaders)
 #include "NanoPadMerge.h"   // Merge Controllers: its one key (External Controllers, OA-77)
+#include "platform/seams/FactoryReset.h"   // Factory Reset (CU-MENU-A-3)
+#include "platform/seams/Radios.h"         // Reset Wi-Fi & Bluetooth (CU-MENU-A-3)
 
 namespace android {
 
@@ -1271,13 +1273,12 @@ void NanoMenu::handleSettingsTreeSelect() {
     case SettingNodeType::kAction:
         if (!settingsActionAvailable(node.id)) break;   // hidden; never attempted (W6-caps)
         if (node.id == "reset_wifi_bt") {
-            (void)system("cmd wifi set-wifi-enabled disabled 2>/dev/null");
-            (void)system("cmd bluetooth_manager disable 2>/dev/null");
-            usleep(500000);
-            (void)system("cmd wifi set-wifi-enabled enabled 2>/dev/null");
-            (void)system("cmd bluetooth_manager enable 2>/dev/null");
+            // Both radios off, 500 ms, both on (platform/seams/Radios.h: the firmware runs the cmd wifi
+            // and bluetooth_manager lines this row ran). It blocks for at least 500 ms, so it runs on a
+            // worker, not the render thread (CU-MENU-A-3).
+            std::thread([] { nanoseam::radios::resetRadios(); }).detach();
         } else if (node.id == "factory_reset") {
-            property_set("sys.gammaos.nano.factory_reset", "1");
+            nanoseam::factoryreset::request();   // firmware: sys.gammaos.nano.factory_reset=1, as before
         } else if (node.id == "usb_mtp") {
             setUsbMode("mtp");    // kept up while a computer is connected (usbModeTick)
         } else if (node.id == "usb_charge") {

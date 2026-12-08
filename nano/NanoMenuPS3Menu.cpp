@@ -70,7 +70,6 @@
 #include <vector>
 #include <functional>
 #include <sys/stat.h>   // stat() for ROM file size in the Information page
-#include <aaudio/AAudio.h>   // GammaEQ audio preview (looping playback)
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -101,6 +100,12 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoArcadeRemap.h"      // Game Options > Arcade Layout
 #include "NanoButtonMapArcade.h"
 #include "NanoPadMerge.h"
+#include "NanoPadRemap.h"      // Button Remap and Axis Remap: the values' one parser and writer (C-4a, CU-MENU-A-5)
+#include "NanoMenuSysRules.h"  // Daylight Saving's zone, Set Manually's instant, Restore Default Settings (CU-MENU-A)
+#include "platform/seams/BtPairing.h"     // the Bluetooth wizard's discoverable window and refusal (CU-MENU-A-4)
+#include "platform/seams/Clock.h"         // Date and Time and the time zone globe (CU-MENU-A-2)
+#include "platform/seams/FactoryReset.h"  // Restore Default Settings (CU-MENU-A-3)
+#include "platform/seams/Radios.h"        // the Quick Menu's Airplane Mode (CU-MENU-A-3)
 
 namespace android {
 
@@ -4053,34 +4058,10 @@ const char* gpCodeName(int code, bool axis) {
     for (int i = 0; i < n; i++) if (t[i].code == code) return t[i].name;
     return nullptr;   // unknown / not in the table
 }
-// Parse "src:dst,src:dst" (decimal or 0xNN) into a map. Tolerant of spaces/garbage.
-std::map<int,int> gpParseRemap(const std::string& s) {
-    std::map<int,int> m;
-    size_t i = 0;
-    while (i < s.size()) {
-        size_t comma = s.find(',', i);
-        std::string tok = s.substr(i, comma == std::string::npos ? std::string::npos : comma - i);
-        size_t colon = tok.find(':');
-        if (colon != std::string::npos) {
-            long a = strtol(tok.c_str(), nullptr, 0);
-            long b = strtol(tok.c_str() + colon + 1, nullptr, 0);
-            if (a > 0 || (a == 0 && tok[0] == '0')) m[(int)a] = (int)b;
-        }
-        if (comma == std::string::npos) break;
-        i = comma + 1;
-    }
-    return m;
-}
-// Serialize back to decimal "src:dst,..." (the daemon accepts decimal).
-std::string gpSerializeRemap(const std::map<int,int>& m) {
-    std::string out;
-    for (const auto& kv : m) {
-        if (kv.second < 0 || kv.second == kv.first) continue;   // default / identity = drop
-        if (!out.empty()) out += ',';
-        out += std::to_string(kv.first); out += ':'; out += std::to_string(kv.second);
-    }
-    return out;
-}
+// remap_btn and remap_axis ("src:dst,src:dst", decimal or 0xNN) are read and written by NanoPadRemap.h's
+// parseRemap and serializeRemap, the rules gammapad and thimsy-padd read them by (C-4a, CU-MENU-A-5).
+// They give the results this file's own parser and writer gave (CU-PADD-XFORM-11), held by
+// test/unit/menu_a_remap_test.cpp.
 } // namespace
 
 // Source list: one row per button/axis "Name  ->  Target" (Target = "-" when unmapped).
@@ -4089,7 +4070,7 @@ void NanoMenu::buildRemapSrcSubmenu(Ps3Level& out, bool axis) {
     out.title = axis ? "Axis Remap" : "Button Remap";
     std::string key = axis ? "persist.gammaos.gamepad.remap_axis"
                            : "persist.gammaos.gamepad.remap_btn";
-    std::map<int,int> m = gpParseRemap(readSettingValue(SettingSource::kProp, key, ""));
+    std::map<int,int> m = padremap::parseRemap(readSettingValue(SettingSource::kProp, key, ""));
     int n; const GpCode* t = gpTable(axis, n);
     for (int i = 0; i < n; i++) {
         Ps3Item it; it.kind = PS3_QUICK; it.a = QA_REMAP_SRC; it.b = t[i].code;
@@ -4112,7 +4093,7 @@ void NanoMenu::buildRemapTargetSubmenu(Ps3Level& out) {
     out.items.clear(); out.sel = 0; out.screenKind = 0;
     const char* srcName = gpCodeName(mRemapSrc, mRemapAxis);
     out.title = ps3Fmt(trDyn("Map %s to"), srcName ? trDyn(srcName) : "?");
-    std::map<int,int> m = gpParseRemap(readSettingValue(SettingSource::kProp, mRemapKey, ""));
+    std::map<int,int> m = padremap::parseRemap(readSettingValue(SettingSource::kProp, mRemapKey, ""));
     int curTarget = -1; auto f = m.find(mRemapSrc); if (f != m.end()) curTarget = f->second;
     auto row = [&](const char* label, int code) {
         Ps3Item it; it.kind = PS3_QUICK; it.a = QA_REMAP_SET; it.b = code;
@@ -6541,6 +6522,16 @@ void NanoMenu::ps3XmbSelect() {
             if (sel == 0) { property_set("persist.gammaos.nano.radio.agreed", "1"); radioOpen(); }
             return;
         }
+        // System Settings > Restore Default Settings: Yes erases the user's data and restarts
+        // (platform/seams/FactoryReset.h; Linux: the data partition, the games drive kept, OQ-RESET,
+        // OA-83). The dialog then closes as every message dialog does, below. On Android the row stays
+        // as it was, closing and doing nothing, until the OQ-RESET Cube check sets the firmware's
+        // kRestoreDefaultsWired (CU-SEAM-SYS-10, CU-MENU-A-3).
+        if (mPs3DlgKind == 0 && mPs3DlgType == 3 && mPs3DlgTitle == "Restore Default Settings"
+                && menusys::restoreDefaultsConfirmErases(mPs3DlgSel, nanoseam::factoryreset::restoreDefaultsErases())) {
+            ALOGI("ps3menu: Restore Default Settings confirmed: erasing the user's data");
+            nanoseam::factoryreset::request();
+        }
         // Dual-SCREEN detect prompt: option 0 = Enable (add to the run-on-primary allowlist),
         // 1 = Not now (leave it, offer again later), 2 = Don't ask again (dismiss the package).
         // A prompt closed without an answer (a power hold, the Quick Menu) leaves the flag set:
@@ -7606,9 +7597,9 @@ void NanoMenu::ps3XmbSelect() {
                     // Write src->target (it.b, -1 = default/erase) into the remap prop,
                     // then pop the target chooser back to the (rebuilt) source list with
                     // the normal slide-out so the "src -> dst" label refreshes.
-                    std::map<int,int> m = gpParseRemap(readSettingValue(SettingSource::kProp, mRemapKey, ""));
+                    std::map<int,int> m = padremap::parseRemap(readSettingValue(SettingSource::kProp, mRemapKey, ""));
                     if (it.b < 0 || it.b == mRemapSrc) m.erase(mRemapSrc); else m[mRemapSrc] = it.b;
-                    writeSettingValue(SettingSource::kProp, mRemapKey, gpSerializeRemap(m));
+                    writeSettingValue(SettingSource::kProp, mRemapKey, padremap::serializeRemap(m));
                     if (!mPs3Stack.empty()) {
                         mPs3SubChildItems = mPs3Stack.back().items;
                         mPs3Stack.pop_back();
@@ -10633,7 +10624,11 @@ static int ps3NearestSwatch(const std::string& hex) {
     return best;
 }
 
-// ---- GammaEQ audio preview (AAudio looping playback) -----------------------
+// ---- GammaEQ audio preview (looping playback) -------------------------------
+// The clip plays through one of the platform's output streams (nanoplat::Audio, NanoPlatform.h): the
+// firmware's is the AAudio stream this code built itself before, with the same format, usage and
+// performance mode; Linux's goes through ALSA and the thimsy-eq plugin, so the preview is EQ'd on both
+// builds (S-15/preview, CU-MENU-A-7).
 // Minimal RIFF/WAVE PCM16 loader: scan chunks for "fmt " (rate/channels, 16-bit
 // PCM only) and "data" (samples) into an interleaved int16 vector.
 static bool loadWavPcm16(const char* path, std::vector<int16_t>& out, int& rate, int& chans) {
@@ -10675,26 +10670,19 @@ static bool loadWavPcm16(const char* path, std::vector<int16_t>& out, int& rate,
     return !out.empty();
 }
 
-// AAudio data callback (runs on the audio thread): fill numFrames, looping the
-// preview PCM. Free function so it uses AAudio's real opaque types; defers to the
-// NanoMenu member, which owns mEqPrevPos while the stream is running.
+// The stream's Fill (runs on the platform's audio thread): fill numFrames, looping the preview PCM.
+// The NanoMenu member owns mEqPrevPos while the stream is running.
 int32_t NanoMenu::eqFillAudio(void* audioData, int32_t numFrames) {
     int16_t* dst = static_cast<int16_t*>(audioData);
     int ch = mEqPrevChans;
     int32_t want = numFrames * ch;
     size_t total = mEqPrevPcm.size();
-    if (total == 0) { memset(dst, 0, (size_t)want * sizeof(int16_t)); return AAUDIO_CALLBACK_RESULT_CONTINUE; }
+    if (total == 0) { memset(dst, 0, (size_t)want * sizeof(int16_t)); return nanoplat::Audio::kFillContinue; }
     size_t pos = mEqPrevPos;
     const int16_t* src = mEqPrevPcm.data();
     for (int32_t i = 0; i < want; i++) { dst[i] = src[pos]; if (++pos >= total) pos = 0; }
     mEqPrevPos = pos;
-    return AAUDIO_CALLBACK_RESULT_CONTINUE;
-}
-
-static aaudio_data_callback_result_t nanoEqPrevCb(AAudioStream* /*s*/, void* userData,
-                                                  void* audioData, int32_t numFrames) {
-    return (aaudio_data_callback_result_t)
-        static_cast<NanoMenu*>(userData)->eqFillAudio(audioData, numFrames);
+    return nanoplat::Audio::kFillContinue;
 }
 
 // Background-load the preview clip once (the 25MB read is the few-second cost, so
@@ -10730,35 +10718,33 @@ void NanoMenu::freeEqPcm() {
     mEqPrevLoadStarted = false;
 }
 
-// Open the AAudio stream + start playback. Runs on a detached worker so a slow or
+// Open the output stream + start playback. Runs on a detached worker so a slow or
 // not-yet-ready audio HAL never blocks the UI / boot. The clip must be preloaded
 // (warmEqPreview); if not ready yet it kicks the load and returns, and
 // eqPreviewTick() retries. If the open fails (HAL not up) it also just retries.
 void NanoMenu::eqPreviewOpenWorker() {
     if (!mEqPrevPcmReady.load()) { ensureEqPcmAsync(); mEqPrevOpening = false; return; }
     if (!mEqPreviewWanted.load()) { mEqPrevOpening = false; return; }   // toggled off while loading
-    AAudioStreamBuilder* b = nullptr;
-    if (AAudio_createStreamBuilder(&b) != AAUDIO_OK || !b) { mEqPrevOpening = false; return; }
-    AAudioStreamBuilder_setDirection(b, AAUDIO_DIRECTION_OUTPUT);
-    AAudioStreamBuilder_setFormat(b, AAUDIO_FORMAT_PCM_I16);
-    AAudioStreamBuilder_setChannelCount(b, mEqPrevChans);
-    AAudioStreamBuilder_setSampleRate(b, mEqPrevRate);
-    AAudioStreamBuilder_setUsage(b, AAUDIO_USAGE_MEDIA);
-    AAudioStreamBuilder_setPerformanceMode(b, AAUDIO_PERFORMANCE_MODE_NONE);
-    AAudioStreamBuilder_setDataCallback(b, nanoEqPrevCb, this);
-    AAudioStream* s = nullptr;
-    aaudio_result_t r = AAudioStreamBuilder_openStream(b, &s);   // may fail while the HAL is not up
-    AAudioStreamBuilder_delete(b);
-    if (r != AAUDIO_OK || !s) { ALOGW("nano: EQ preview open failed (%d), will retry", (int)r); mEqPrevOpening = false; return; }
+    nanoplat::AudioFormat format;
+    format.name = "NanoEqPreview";
+    format.rate = mEqPrevRate;
+    format.channels = mEqPrevChans;
+    format.lowLatency = false;   // AAUDIO_PERFORMANCE_MODE_NONE on the firmware, as before
+    // The preview had no error callback: an output change (a headphone plugged in) leaves it silent
+    // until it is toggled again, as before. Only logged here.
+    std::unique_ptr<nanoplat::AudioStream> stream = nanoplat::get().audio->open(format,
+        [this](int16_t* frames, int count) { return (int)eqFillAudio(frames, count); },
+        []() { ALOGW("nano: EQ preview output changed; toggle the preview to hear it again"); });
+    if (!stream) { ALOGW("nano: EQ preview open failed, will retry"); mEqPrevOpening = false; return; }   // may fail while the HAL is not up
     {
         std::lock_guard<std::mutex> lk(mEqPrevMutex);
         if (!mEqPreviewWanted.load()) {   // toggled off during the (possibly slow) open: discard
-            AAudioStream_requestStop(s); AAudioStream_close(s);
+            stream.reset();               // stops and closes it
             mEqPrevOpening = false; return;
         }
         mEqPrevPos = 0;
-        AAudioStream_requestStart(s);
-        mEqPrevStream = s;
+        stream->start();
+        mEqPrevStream = stream.release();   // a nanoplat::AudioStream*, deleted by stopEqPreview
         mEqPreviewOn = true;
     }
     mEqPrevOpening = false;
@@ -10784,9 +10770,7 @@ void NanoMenu::stopEqPreview() {
     mEqPreviewWanted = false;
     std::lock_guard<std::mutex> lk(mEqPrevMutex);
     if (mEqPrevStream) {
-        AAudioStream* s = static_cast<AAudioStream*>(mEqPrevStream);
-        AAudioStream_requestStop(s);
-        AAudioStream_close(s);
+        delete static_cast<nanoplat::AudioStream*>(mEqPrevStream);   // stops and closes it
         mEqPrevStream = nullptr;
         ALOGI("nano: EQ preview stopped");
     }
@@ -11268,7 +11252,7 @@ static const Ps3DlgTemplate kPs3DlgTemplates[] = {
    {nullptr,nullptr,nullptr,nullptr},3,nullptr,1},
   {"Restore Default Settings",3,"Restore Default Settings",
    "Restores the system software to its default settings.\n\nAll system settings will be restored to their default values.\nDo you want to continue?",
-   {nullptr,nullptr,nullptr,nullptr},0,nullptr,1},
+   {"Yes","No",nullptr,nullptr},0,nullptr,1},   // two answers so Left/Right reach Yes (ps3DlgNav), CU-MENU-A-3
   {"Backup Utility",1,"Backup Utility",
    "Backs up data saved on the system storage to storage media, or restores data that has been backed up.\nSelect an option.",
    {"Back Up","Restore","Delete Backup Data",nullptr},0,nullptr,0},
@@ -12674,32 +12658,22 @@ void NanoMenu::applyThemeSetting(int themeKey, int sel) {
             // Off = a fixed standard-offset Etc/GMT zone -> no DST, so in DST season
             //       the displayed clock drops the extra hour. tm_isdst then reads 0
             //       and the menu row follows (next drawPs3Clock frame).
-            // This is a manual tz override, so auto_time_zone is turned off; Set via
-            // Internet re-enables it and the Olson tz re-captures DST automatically.
+            // This is a manual tz override, so the automatic zone is turned off (Clock.h's
+            // setTimeZoneManually); Set via Internet re-enables it and the Olson tz re-captures DST
+            // automatically. A half-hour zone has no clean Etc/GMT, so Off falls back to the Olson zone
+            // (those few zones keep automatic DST): menusys::daylightSavingZone (CU-MENU-A-2).
             bool on = (sel == 1);
-            std::string olson, etc;
+            std::string olson;
+            int standardOffset = 0;   // the zone's standard offset, minutes
             if (!mTzEntries.empty() && mTzSelected >= 0 && mTzSelected < (int)mTzEntries.size()) {
                 olson = mTzEntries[mTzSelected].id;
-                int off = mTzEntries[mTzSelected].offsetMinutes;   // standard offset, minutes
-                if (off % 60 == 0) {                               // Etc/GMT is whole-hours only
-                    int h = off / 60;
-                    char b[24];
-                    if (h == 0) snprintf(b, sizeof(b), "Etc/GMT");
-                    else        snprintf(b, sizeof(b), "Etc/GMT%+d", -h);   // sign is inverted in Etc/GMT
-                    etc = b;
-                }
+                standardOffset = mTzEntries[mTzSelected].offsetMinutes;
             }
             if (!olson.empty()) {
-                // For a half-hour zone with no clean Etc/GMT, Off falls back to the
-                // Olson zone (those few zones keep automatic DST).
-                std::string target = on ? olson : (etc.empty() ? olson : etc);
+                std::string target = menusys::daylightSavingZone(olson, standardOffset, on);
                 // Remembered so the zone list (and On again) finds the real zone, not Etc/GMT.
                 property_set("persist.gammaos.nano.tz_olson", olson.c_str());
-                std::thread([target]{
-                    system("settings put global auto_time_zone 0 2>/dev/null");
-                    std::string c = "cmd alarm set-timezone " + target + " 2>/dev/null";
-                    system(c.c_str());
-                }).detach();
+                std::thread([target]{ nanoseam::sysclock::setTimeZoneManually(target); }).detach();
             }
             break;
         }
@@ -13334,8 +13308,10 @@ void NanoMenu::closePs3Dialog(bool apply) {
                         bool on = (v != "0" && v != "false");
                         const char* cmd = nullptr;
                         if (!strcmp(b->label, "Airplane Mode"))
-                            cmd = on ? "cmd connectivity airplane-mode enable 2>/dev/null"
-                                     : "cmd connectivity airplane-mode disable 2>/dev/null";
+                            // The radios through platform/seams/Radios.h (the firmware runs cmd
+                            // connectivity airplane-mode as this row did; Linux turns the radios
+                            // through SystemActions), off the render thread (CU-MENU-A-3).
+                            std::thread([on]{ nanoseam::radios::setAirplaneMode(on); }).detach();
                         else if (!strcmp(b->label, "Wi-Fi"))
                             cmd = on ? "cmd wifi set-wifi-enabled enabled 2>/dev/null"
                                      : "cmd wifi set-wifi-enabled disabled 2>/dev/null";
@@ -16746,7 +16722,9 @@ void NanoMenu::btWizStartReceive() {
     property_set("sys.gammaos.bt.inbound", "");
     property_set("sys.gammaos.bt.passkey", "");   // no stale passkey from a prior request
     property_set("sys.gammaos.bt.inbound_open", "1");
-    std::thread([]() { system("gammaos-net bt discoverable 120 2>/dev/null"); }).detach();
+    // Discoverable for 120 s (platform/seams/BtPairing.h: the firmware runs gammaos-net bt
+    // discoverable 120 as before; Linux asks bluetoothctl, CU-MENU-A-4).
+    std::thread([]() { nanoseam::btpair::setDiscoverable(120); }).detach();
 }
 
 void NanoMenu::btWizStopReceive() {
@@ -16756,7 +16734,7 @@ void NanoMenu::btWizStopReceive() {
     // while BT is off (or mid radio-off toggle) makes the BluetoothManagerService
     // reconcile the radio back on - never run it during a turn-off.
     if (mBtWizRadioOn)
-        std::thread([]() { system("gammaos-net bt discoverable 0 2>/dev/null"); }).detach();
+        std::thread([]() { nanoseam::btpair::setDiscoverable(0); }).detach();
 }
 
 // The Wi-Fi work a network wizard screen starts: the scan, the connect, the connectivity test.
@@ -16841,9 +16819,10 @@ void NanoMenu::wizEnter(int id, int dir) {
         property_get("persist.sys.timezone", tz, "");
         property_get("persist.gammaos.nano.tz_olson", ol, "");
         if (!strncmp(tz, "Etc/", 4) && ol[0] && tzStandardOffset(ol) != INT32_MAX) olson = ol;
+        // The automatic zone back on and the clock set from the network (platform/seams/Clock.h:
+        // the firmware's commands as before; Linux: network time on and the session's sync-time).
         std::thread([olson]{
-            system("settings put global auto_time_zone 1 2>/dev/null");
-            if (!olson.empty()) system(("cmd alarm set-timezone " + olson + " 2>/dev/null").c_str());
+            nanoseam::sysclock::setAutoTimeZone(olson);
             setClockFromInternet();
         }).detach();
         // auto_time_zone is now on; the Olson tz captures DST automatically and the
@@ -16852,23 +16831,13 @@ void NanoMenu::wizEnter(int id, int dir) {
     // Date and Time: Set Manually -> disable network time so the manual instant
     // sticks, parse the staged YYYY/MM/DD + HH:MM into epoch millis, set the clock.
     if (id == WS_DT_SM_DONE) {
+        // The staged date and time as an instant in the current zone (menusys::manualClockEpochMs),
+        // then network time off and the clock set (platform/seams/Clock.h's setTimeManually: the
+        // firmware's settings and cmd alarm lines as before; Linux: the session's set-time).
         std::string dStr = mPs3DtDate, tStr = mPs3DtTime;
         std::thread([dStr, tStr]{
-            int Y = 0, Mo = 0, D = 0, h = 0, mi = 0;
-            if (sscanf(dStr.c_str(), "%d/%d/%d", &Y, &Mo, &D) == 3 &&
-                sscanf(tStr.c_str(), "%d:%d", &h, &mi) == 2) {
-                struct tm tmv; memset(&tmv, 0, sizeof(tmv));
-                tmv.tm_year = Y - 1900; tmv.tm_mon = Mo - 1; tmv.tm_mday = D;
-                tmv.tm_hour = h; tmv.tm_min = mi; tmv.tm_sec = 0; tmv.tm_isdst = -1;
-                time_t epoch = mktime(&tmv);   // honours the current TZ -> correct instant
-                if (epoch > 0) {
-                    system("settings put global auto_time 0 2>/dev/null");
-                    char cmd[96];
-                    snprintf(cmd, sizeof(cmd), "cmd alarm set-time %lld 2>/dev/null",
-                             (long long)epoch * 1000LL);   // set-time wants MILLISECONDS
-                    system(cmd);
-                }
-            }
+            const long long epochMs = menusys::manualClockEpochMs(dStr, tStr);
+            if (epochMs > 0) nanoseam::sysclock::setTimeManually(epochMs);
         }).detach();
     }
     // Defer the OSK open to the render loop (renderNetWizard) so a chained text
@@ -17055,8 +17024,11 @@ void NanoMenu::wizConfirm() {
         if (mPs3WizSel == 0) {   // Yes -> accept + wait for the bond
             mPs3WizStack.push_back(mPs3WizId); wizEnter(WS_BT_INBOUND_PAIRING, 1);
         } else {                 // No -> reject, keep listening for the next request
+            // The refusal through platform/seams/BtPairing.h (the firmware runs gammaos-net bt confirm
+            // <mac> reject as before; Linux answers the pairing agent at once, CU-MENU-A-4).
             std::string a = mBtWizSelAddr;
-            std::thread([a]() { system(("gammaos-net bt confirm " + a + " reject 2>/dev/null").c_str()); }).detach();
+            int variant = mBtWizInVariant;
+            std::thread([a, variant]() { nanoseam::btpair::confirmInbound(a, variant, false); }).detach();
             wizEnter(WS_BT_INBOUND_WAIT, -1);   // re-arm receive (btWizStartReceive clears the prop)
         }
         return;
@@ -18892,28 +18864,13 @@ float NanoMenu::ps3TzFadeAlpha() {
 // it opens already showing that location (web initGlobe sets tzGlobe lon/lat =
 // target = the selected zone, then renderGlobe; the fade only cross-fades the
 // composite, not the rotation).
-// Turn on Android automatic time for ongoing syncs, then ACTIVELY fetch the current UTC and set the
-// clock: the network_time_update service is not reachable on this build, so just enabling auto_time
-// does not re-sync (it stays on whatever Set Manually left). curl the Date response header (UTC,
-// second precision) and set-time from it.
+// Network time on for ongoing syncs, then the clock set from the network now (Set via Internet and
+// the setup wizard). platform/seams/Clock.h's setFromInternet: the firmware turns Android's automatic
+// time on and sets the clock from curl's HTTP Date header, as this function did (the
+// network_time_update service is not reachable on this build); Linux turns network time on and waits
+// for the session's sync-time. Blocking: call it from a worker (CU-MENU-A-2).
 bool NanoMenu::setClockFromInternet() {
-    system("settings put global auto_time 1 2>/dev/null");
-    FILE* f = popen("curl -sI --max-time 8 http://example.com 2>/dev/null | grep -i '^date:'", "r");
-    if (!f) return false;
-    char line[160] = {};
-    bool got = fgets(line, sizeof(line), f) != nullptr;
-    pclose(f);
-    const char* colon = got ? strchr(line, ':') : nullptr;   // after "Date"
-    if (!colon) return false;
-    const char* ds = colon + 1;
-    while (*ds == ' ') ds++;                                   // -> "Wed, 04 Jun 2026 13:57:10 GMT"
-    struct tm tmv; memset(&tmv, 0, sizeof(tmv));
-    if (!strptime(ds, "%a, %d %b %Y %H:%M:%S", &tmv)) return false;
-    time_t epoch = timegm(&tmv);                               // header is GMT/UTC
-    if (epoch <= 0) return false;
-    char cmd[96];
-    snprintf(cmd, sizeof(cmd), "cmd alarm set-time %lld 2>/dev/null", (long long)epoch * 1000LL);
-    return system(cmd) == 0;
+    return nanoseam::sysclock::setFromInternet();
 }
 
 void NanoMenu::beginTzGlobeFade() {
@@ -18947,10 +18904,10 @@ void NanoMenu::closeTimezoneGlobe(bool apply) {
         && mTzEntries[mTzSelected].id == olson)
         apply = false;
     if (apply && mTzSelected >= 0 && mTzSelected < (int)mTzEntries.size()) {
-        char cmd[256];
-        snprintf(cmd, sizeof(cmd), "setprop persist.sys.timezone %s",
-                 mTzEntries[mTzSelected].id.c_str());
-        system(cmd);
+        // platform/seams/Clock.h's setTimeZone: the firmware's setprop persist.sys.timezone as before,
+        // Linux's SystemActions::setTimeZone (the localtime link and the key). Both are quick, so it
+        // stays on this thread and the key reads the new zone right after, as before (CU-MENU-A-2).
+        nanoseam::sysclock::setTimeZone(mTzEntries[mTzSelected].id);
         ALOGI("ps3menu: timezone set to %s", mTzEntries[mTzSelected].id.c_str());
     } else if (!apply) {
         // Cancel: revert the highlighted zone to the one that was applied when the

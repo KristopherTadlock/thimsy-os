@@ -16,7 +16,7 @@
 
 // Layer 2 of the platform seam (docs/linux/IMPLEMENTATION.md B.4): inert stand-ins for Android
 // APIs that firmware-only code inside shared Nano files calls (binder, SurfaceFlinger, sensors,
-// AHardwareBuffer, AAudio, the NDK media codecs, the light and health HALs). They let those files
+// AHardwareBuffer, the NDK media codecs, the light and health HALs). They let those files
 // compile for the Linux and host builds and do nothing there:
 //
 //   - every create, open or lookup fails (null, an error status or an empty list), so the caller

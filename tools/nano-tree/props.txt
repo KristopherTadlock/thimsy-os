@@ -925,7 +925,6 @@ sys.gammaos.nano.emu_sync_stop
 sys.gammaos.nano.esde_return
 sys.gammaos.nano.esde_sd_tried
 sys.gammaos.nano.ext_storage_ready
-sys.gammaos.nano.factory_reset
 sys.gammaos.nano.fixedperf
 sys.gammaos.nano.focus.display
 sys.gammaos.nano.focus.notice

@@ -120,5 +120,5 @@ libtool gives alsa-plugins: alsa-lib's `SND_PCM_PLUGIN_SYMBOL` needs it in a sha
   same input, would settle it (TODO.md, EQ).
 - **armhf:** no 32-bit copy yet (`/usr/lib32/alsa-lib`, a guessed path). An armhf game gets
   `plain`.
-- **Audio Preview** (S-15/preview): MENU-A plays the preview through `nanoplat::Audio`, and so
-  through this plugin.
+- **Audio Preview** (S-15/preview): Nano plays the preview through `nanoplat::Audio` (MENU-A,
+  CU-MENU-A-7), and so through this plugin.

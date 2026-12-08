@@ -19,7 +19,6 @@
 // call site in a [core] file, named in its comment), and at run time everything is inert: creates
 // and lookups fail, nothing crashes, and each stubbed function logs once.
 
-#include <aaudio/AAudio.h>
 #include <aidl/android/hardware/health/BatteryStatus.h>
 #include <aidl/android/hardware/health/IHealth.h>
 #include <aidl/android/hardware/light/HwLight.h>
@@ -434,30 +433,7 @@ TEST(Ndk, MediaCreatesNothing) {
     AImageReader_delete(reader);
 }
 
-TEST(Ndk, AudioSensorsHintsAndLooper) {
-    // NanoAudio.cpp: a callback stream.
-    AAudioStreamBuilder* b = reinterpret_cast<AAudioStreamBuilder*>(&b);
-    EXPECT_NE(AAudio_createStreamBuilder(&b), AAUDIO_OK);
-    EXPECT_TRUE(b == nullptr);
-    AAudioStreamBuilder_setDirection(b, AAUDIO_DIRECTION_OUTPUT);
-    AAudioStreamBuilder_setFormat(b, AAUDIO_FORMAT_PCM_I16);
-    AAudioStreamBuilder_setPerformanceMode(b, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
-    AAudioStreamBuilder_setUsage(b, AAUDIO_USAGE_MEDIA);
-    AAudioStreamBuilder_setContentType(b, AAUDIO_CONTENT_TYPE_MUSIC);
-    AAudioStreamBuilder_setDataCallback(b, [](AAudioStream*, void*, void*, int32_t) {
-        return (aaudio_data_callback_result_t)AAUDIO_CALLBACK_RESULT_CONTINUE;
-    }, nullptr);
-    AAudioStreamBuilder_setErrorCallback(b, [](AAudioStream*, void*, aaudio_result_t err) {
-        (void)(err == AAUDIO_ERROR_DISCONNECTED);
-    }, nullptr);
-    AAudioStream* s = reinterpret_cast<AAudioStream*>(&s);
-    EXPECT_NE(AAudioStreamBuilder_openStream(b, &s), AAUDIO_OK);
-    EXPECT_TRUE(s == nullptr);
-    EXPECT_NE(AAudioStream_requestStart(s), AAUDIO_OK);
-    EXPECT_EQ(AAudioStream_getSampleRate(s), 0);
-    AAudioStream_close(s);
-    AAudioStreamBuilder_delete(b);
-
+TEST(Ndk, SensorsHintsAndLooper) {
     // NanoMenuPS3Clock.cpp: the accelerometer.
     ASensorManager* mgr = ASensorManager_getInstanceForPackage("com.gammaos.nano");
     if (mgr == nullptr) mgr = ASensorManager_getInstance();

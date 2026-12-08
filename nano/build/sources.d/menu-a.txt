@@ -1,0 +1,7 @@
+# MENU-A: the menus' rules around the system seams (NanoMenuSysRules.h, header only) and the tests
+# that hold the moved call sites to their old results: Button and Axis Remap through NanoPadRemap.h,
+# Date and Time's zones and instants, the performance mode, Restore Default Settings, the calibrating key.
+[test-unit]
+test/unit/menu_a_clock_test.cpp
+test/unit/menu_a_remap_test.cpp
+test/unit/menu_a_sys_test.cpp

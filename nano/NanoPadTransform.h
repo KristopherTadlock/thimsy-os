@@ -84,7 +84,8 @@ inline constexpr const char* kPwmIntensityKey = "persist.gammaos.gamepad.pwm_int
 inline constexpr const char* kCalAxisPrefix = "persist.gammaos.gamepad.cal_axis";
 inline constexpr int kCalAxes[] = {0, 1, 3, 4};
 // "1" while Nano's calibration wizard is open: the platform then shows the sticks without the user
-// calibration, so the wizard measures them as they are. Nano writes it (on Linux; MENU-A).
+// calibration, so the wizard measures them as they are. Nano writes it on both builds while its wizard
+// is open (NanoMenu.cpp's calibratingKeyFollow, CU-MENU-A-6); gammapad honours it after the AOSP job.
 inline constexpr const char* kCalibratingKey = "sys.gammaos.gamepad.calibrating";
 
 inline std::string calAxisKey(int absCode) { return std::string(kCalAxisPrefix) + std::to_string(absCode); }

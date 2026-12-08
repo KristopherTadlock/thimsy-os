@@ -410,7 +410,7 @@ private:
     std::atomic<bool> mDrasticParked{false};
     // CPU clock/governor while the screen is off: drop to powersave on screen-off and
     // re-apply the user's persisted performance mode on wake (NanoMenu.cpp).
-    void nanoApplyPerfClock(const char* mode);   // run /vendor/bin/setclock_<mode>.sh (validated)
+    void nanoApplyPerfClock(const char* mode);   // apply a performance profile through platform/seams/PerfMode.h (firmware: setclock_<mode>.sh; Linux: perf:<mode>), CU-MENU-A-1
     void nanoRestorePerfClock();                 // re-apply persist.gammaos.performance_mode
     void nanoScreenOffClock();                   // screen off: powersave, the user's mode while MTP is in use
     void handleUp();
@@ -2915,7 +2915,8 @@ private:
     void   xmbOptApplySub(const Ps3OptSub& sr);   // apply a chosen submenu row
     void   xmbOptAction(const std::string& act);
     void   renderXmbOpt();
-    // GammaEQ audio preview: a looping PCM clip played via AAudio so the equalizer
+    // GammaEQ audio preview: a looping PCM clip played through a nanoplat::Audio stream (AAudio on
+    // the firmware; CU-MENU-A-7) so the equalizer
     // is audible while adjusting it (the FastMixer EQs the speaker mix). mEqPrevPcm
     // is interleaved int16 at mEqPrevRate/mEqPrevChans; the callback owns mEqPrevPos.
     // mEqPreviewWanted is the user's intent; mEqPreviewOn is the actual play state.
@@ -2928,7 +2929,7 @@ private:
     std::atomic<bool> mEqPrevLoadStarted{false}; // a background PCM load is in flight/done
     std::mutex mEqPrevMutex;           // guards mEqPrevStream commit / teardown
     float  mEqPrevRetryT = 0.0f;       // mEffectTime of the last open attempt
-    void*  mEqPrevStream = nullptr;    // AAudioStream* (opaque here; AAudio.h is .cpp-only)
+    void*  mEqPrevStream = nullptr;    // nanoplat::AudioStream* (owned; stopEqPreview deletes it)
     std::vector<int16_t> mEqPrevPcm;
     volatile size_t mEqPrevPos = 0;
     int    mEqPrevRate  = 48000;
@@ -2943,7 +2944,7 @@ private:
     void   warmEqPreview();        // preload the clip when entering GammaEQ (no playback)
     void   freeEqPcm();            // release the 25MB clip when leaving GammaEQ
 public:
-    int32_t eqFillAudio(void* audioData, int32_t numFrames);   // called by the AAudio data callback (free fn)
+    int32_t eqFillAudio(void* audioData, int32_t numFrames);   // the preview stream's Fill (the audio thread)
 private:
     // Render-thread watchdog: render() bumps mRenderHeartbeat every frame; a
     // background thread aborts (-> debuggerd tombstone with every thread's stack,
