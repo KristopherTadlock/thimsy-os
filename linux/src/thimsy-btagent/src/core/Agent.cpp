@@ -383,7 +383,9 @@ void Agent::onInboundReply(const std::string& value) {
 
 void Agent::onResume(const std::string& value) {
     if (value.empty()) return;
-    if (keys_.get(keys::kPowerState) == "sleeping") return;
+    // No power.state check here: BtSleep writes the key during the wake (rank 450), while the
+    // session still says "sleeping" (it writes "awake" last, at 900). A new sleep stops a reconnect
+    // through onPowerState.
     if (resuming_) endResume("a new wake");
     resuming_ = true;
     powering_ = true;

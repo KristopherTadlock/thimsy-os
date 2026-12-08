@@ -413,9 +413,12 @@ TEST_F(AgentTest, WakeStopsOnSleepOrTimeout) {
     agent.connectDone(kPad, true);
     EXPECT_EQ(bus.calls.size(), 2u);
 
-    // Asleep: a resume key written meanwhile does nothing.
+    // The next wake's resume comes while the session still says "sleeping" (BtSleep runs before
+    // power.state=awake): it powers on all the same.
     nano(keys::kResume, "2");
-    EXPECT_EQ(bus.calls.size(), 2u);
+    EXPECT_EQ(bus.calls.size(), 3u);
+    EXPECT_EQ(bus.calls.back(), "power on");
+    agent.poweredDone(false);
     nano(keys::kPowerState, "awake");
     nano(keys::kResume, "3");
     EXPECT_EQ(bus.calls.back(), "power on");
