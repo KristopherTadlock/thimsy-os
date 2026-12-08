@@ -115,7 +115,8 @@ TEST_F(FragmentSettingsTest, TimeFormatIsClock12) {
     EXPECT_TRUE(settings->supports(SettingSource::kSystem, "time_12_24"));
     EXPECT_EQ(nanolinux::settings::nativeStoreKey(SettingSource::kSystem, "time_12_24"),
               "persist.gammaos.nano.clock12");
-    EXPECT_EQ(settings->read(SettingSource::kSystem, "time_12_24", "12"), "12");   // unset: the default
+    // Unset reads 24-hour whatever the caller's default, as Nano's clocks treat an unset clock12.
+    EXPECT_EQ(settings->read(SettingSource::kSystem, "time_12_24", "12"), "24");
     EXPECT_TRUE(settings->write(SettingSource::kSystem, "time_12_24", "24"));
     EXPECT_EQ(prop("persist.gammaos.nano.clock12"), "0");
     EXPECT_EQ(settings->read(SettingSource::kSystem, "time_12_24", "12"), "24");

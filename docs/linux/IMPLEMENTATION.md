@@ -539,18 +539,31 @@ Packages that own a fragment list the plan names already have their `__has_inclu
 **The capabilities.** Every `nanoplat::Cap` the catch-up needs is declared in `NanoPlatform.h` (36 new ones and `AppButtonMappings`, the firmware-only one for Edit Button Mappings (App)). The firmware answers true for each, as Android has each feature today (a `switch` with no default, so a new `Cap` needs an answer; `ShaderStatusEveryCustomType` stays false). The host answers as the firmware unless a scenario's `caps` says otherwise. Linux answers by a rule, one per capability, in `nano/platform/linux/Capabilities.cpp`'s `kRules` (a `static_assert` checks one per `Cap`, in order; `settings_test`'s `EveryCapHasALinuxRule` and `test_registries.py` check them too). A rule has one or two conditions, both needed:
 
 - a **marker file** `/usr/share/thimsy/features/<name>` (`THIMSY_FEATURES_DIR` for tests), installed by the Buildroot package or rootfs file that implements the feature;
-- a **device key** `ro.thimsy.device.<name>`, which `thimsy-prop boot` writes from `device.json` (REG-BUILD's `device.d` blocks): a flag (`true`, `1`, `yes`, `on`) or a count of at least 2;
+- a **device key** `ro.thimsy.device.<name>`, which `thimsy-prop boot` derives from a `device.json` block ("Device keys" below): a flag (`true`, `1`, `yes`, `on`) or a count of at least 2;
 - a **runtime key** `sys.thimsy.*`, `1` while the system offers the feature, kept up to date by a property observer;
 - a **feature define** `NANO_FEATURE_<F>`, which `features.d` sets when the switch is ON;
 - a **hook action**: the family hook's header line `# thimsy-hook-actions: <action> ...` lists it (`THIMSY_FAMILY_DIR` for tests; the family is `/run/thimsy/family`'s, else `ro.thimsy.family`);
 - never, always, or the global shaders shipped (W26-shaders).
 
-Everything but a runtime key is read once, when the object is made: what the image ships does not change while Nano runs. `has()` is two atomic loads, so the menus may ask while they draw (no per-frame read of a key or a file).
+Everything but a runtime key is read once, when the object is made: what the image ships does not change while Nano runs. A runtime key's slot starts unknown; the observer, registered first, always stores what is written, and the first read is stored only while the slot is still unknown, so a write that lands during set-up is never lost (CU-REG-NANO-15). `has()` is two atomic loads, so the menus may ask while they draw (no per-frame read of a key or a file).
+
+**Device keys.** The device keys the rules read are not `device.json` scalars. `thimsy-prop boot` writes `ro.thimsy.device.<name>` only for top-level scalars and the `panel` and `audio` sections, and these blocks are arrays or objects. So each key is a flag derived from its block, and nothing writes it yet. The derivation is a change to `libthimsy/tools/thimsy-prop.cpp`'s `deviceSource`, which REG-BUILD owns (its step 4, beside the `device.d` stubs). Until it lands, every one of these keys is unset and its capability false (CU-REG-NANO-16).
+
+| Key | Derived from (`device.json`) | Value | Block owner |
+|---|---|---|---|
+| `ro.thimsy.device.fan` | the `fan` control block is present (REG-BUILD's `device.d/fan.schema.json`; not the importer's raw `fans` array) | `1` | SESSION-SYS |
+| `ro.thimsy.device.leds` | `leds` is present and not empty (an array of LED nodes, or RGB-LED's object) | `1` | RGB-LED |
+| `ro.thimsy.device.touch` | `touch.present` is true | `1` | (the existing `touch` block) |
+| `ro.thimsy.device.accelerometer` | `sensors.accel` is present | `1` | IIO-ACCEL |
+| `ro.thimsy.device.slide` | the `slide` block is present | `1` | PADD-ACTIONS |
+| `ro.thimsy.device.panels` | `panels.count` | the count | DISPLAY-2, DUAL-PANEL |
+
+A derived key is written only when the block yields it; a block that is absent writes nothing, which reads as false.
 
 | Cap | Linux rule | Turned on by |
 |---|---|---|
 | `OverlayApps` | never | no Android apps run beside Nano |
-| `DualStack` | `ro.thimsy.device.panels` at least 2 | DUAL-PANEL: device.json panels of 2 or more |
+| `DualStack` | `ro.thimsy.device.panels` at least 2 | DUAL-PANEL: device.json's `panels.count` of 2 |
 | `SystemSettingsApp` | never | Nano's menus are the only settings |
 | `FactoryReset` | marker `factory-reset` | SESSION-SYS: the FactoryReset module and S00base's wipe |
 | `ResetRadios` | define `NANO_FEATURE_RESET_RADIOS` | SEAM-SYS: the Radios seam |
@@ -573,11 +586,11 @@ Everything but a runtime key is read once, when the object is made: what the ima
 | `ShaderStatusEveryCustomType` | always | the one runner publishes the status for every type |
 | `CustomShaders` | marker `custom-shaders` | SHADER-CUSTOM: thimsy-shaderc (SH3, OA-82 Q3) |
 | `Applications` | runtime key `sys.thimsy.apps.listed` | APPS: the list is not empty |
-| `Fan` | device flag `ro.thimsy.device.fan` | SESSION-SYS: device.json's fan block |
-| `Leds` | device flag `ro.thimsy.device.leds` | RGB-LED: device.json's leds block |
+| `Fan` | device flag `ro.thimsy.device.fan` | SESSION-SYS: device.json's `fan` block (not the importer's `fans`) |
+| `Leds` | device flag `ro.thimsy.device.leds` | RGB-LED: device.json's `leds` block, not empty |
 | `LedFollow` | device flag `ro.thimsy.device.leds` and marker `led-follow` | RGB-FOLLOW: the plane hook's sampling |
-| `Accelerometer` | device flag `ro.thimsy.device.accelerometer` | IIO-ACCEL: device.json's sensors block |
-| `SlideSwitch` | device flag `ro.thimsy.device.slide` and marker `pad-actions` | PADD-ACTIONS: padd acts on the slide |
+| `Accelerometer` | device flag `ro.thimsy.device.accelerometer` | IIO-ACCEL: device.json's `sensors.accel` |
+| `SlideSwitch` | device flag `ro.thimsy.device.slide` and marker `pad-actions` | PADD-ACTIONS: device.json's `slide` block, padd acts on it |
 | `DisplayColour` | runtime key `sys.thimsy.display.colour` | DISPLAY-2: the CRTC has the colour properties |
 | `MonitorModes` | marker `monitor-modes` | MONITOR-MODES |
 | `MirrorMode` | runtime key `sys.thimsy.display.mirror` | MIRROR: a mirror path on this device |
@@ -598,7 +611,7 @@ Everything but a runtime key is read once, when the object is made: what the ima
 | `RefreshLock` | marker `refresh-lock` | no package yet |
 | `UsbDebugging` | marker `usb-debugging` | MTP-B: the adbd package |
 | `UsbRoleSwitch` | runtime key `sys.thimsy.usb.role_switch` | MTP-B: the controller's role switch |
-| `TouchViz` | device flag `ro.thimsy.device.touch` and marker `touch-viz` | TOUCH-VIZ, on touch devices |
+| `TouchViz` | device flag `ro.thimsy.device.touch` and marker `touch-viz` | TOUCH-VIZ, where device.json's `touch.present` is true |
 | `ExternalDisplay` | runtime key `sys.thimsy.display.external` | DISP-OUT: Nano on the external output |
 | `StayAwake` | marker `stay-awake` | IDLE |
 | `ScreenSaver` | marker `screen-saver` | IDLE, after the Cube check (OQ-IDLE) |

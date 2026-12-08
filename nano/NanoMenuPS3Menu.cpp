@@ -1413,10 +1413,6 @@ enum {
     QA_EXT_PADS_NOTE,    // an External Controllers row that only shows something (no controllers)
 };
 
-// True for the QA_ action codes whose row drills into a deeper submenu list, so
-// it earns the right-edge submenu chevron. Rows that just toggle, fire an action
-// (power off, dismiss) or open a full-screen tool (Test Controller, Calibrate)
-// are excluded - only list-drilling rows get the indicator.
 // Whether an action row (a QA_ code) naming a platform feature has it here (CU-REG-NANO): Quick
 // Menu > Notifications lists the system's notifications (Cap::Notifications, Q-16); Quick Menu >
 // Device > Performance Mode picks the CPU and GPU profile (Cap::CpuProfiles, S-4); Gamepad Settings
@@ -1432,6 +1428,10 @@ static bool ps3QuickActionAvailable(int qa) {
     }
 }
 
+// True for the QA_ action codes whose row drills into a deeper submenu list, so
+// it earns the right-edge submenu chevron. Rows that just toggle, fire an action
+// (power off, dismiss) or open a full-screen tool (Test Controller, Calibrate)
+// are excluded - only list-drilling rows get the indicator.
 static bool ps3QaOpensSubmenu(int qa) {
     switch (qa) {
         case QA_NOTIFICATIONS: case QA_MOUSE_MENU:

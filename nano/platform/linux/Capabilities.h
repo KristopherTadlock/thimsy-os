@@ -24,8 +24,9 @@
 //   - never or always;
 //   - a feature define (NANO_FEATURE_*, set by nano/cmake/features.d when a feature is built);
 //   - a marker file, /usr/share/thimsy/features/<name>, installed by the package that implements it;
-//   - a device key, ro.thimsy.device.<name> (thimsy-prop boot writes them from device.json): a flag
-//     ("true", "1", "yes" or "on") or a count of at least 2;
+//   - a device key, ro.thimsy.device.<name>, which thimsy-prop boot derives from a device.json block
+//     (docs/linux/IMPLEMENTATION.md B.9 "Device keys"): a flag ("true", "1", "yes" or "on") or a
+//     count of at least 2;
 //   - a runtime key (sys.thimsy.*), "1" while the system offers the feature;
 //   - the family hook offering an action (its "# thimsy-hook-actions:" line);
 //   - the global shaders shipped (W26-shaders).
@@ -83,7 +84,7 @@ size_t ruleCount();
 // "marker", "runtime key", ...: a Source's name in the docs' table.
 const char* sourceName(Source source);
 // Where the marker `name` is looked for: THIMSY_FEATURES_DIR (tests), else
-// /usr/share/thimsy/features. "" for a name that is not [a-z0-9-]+.
+// /usr/share/thimsy/features. "" for a name that is not [a-z0-9_-]+.
 std::string markerPath(const std::string& name);
 // Whether the family hook lists `action` on its "# thimsy-hook-actions:" line. The family is
 // /run/thimsy/family's, else ro.thimsy.family; the hooks are under THIMSY_FAMILY_DIR (tests), else

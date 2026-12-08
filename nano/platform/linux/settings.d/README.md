@@ -22,7 +22,7 @@ A row is one X-macro call:
   feature some images or devices lack: a row is never shown when nothing acts on it (OA-4 R3/R4).
 
 Rules, checked by `Settings.cpp` (a broken row is left out and logged; `fragmentProblems()` lists
-it, and `settings_test` fails on any):
+it, and `settings_reg_nano_test` fails on any):
 
 - one row per setting across `Settings.cpp`'s own tables and every fragment;
 - the order of rows and files does not matter: the rows are sorted once, at first use.

@@ -21,6 +21,7 @@
 
 #include "Capabilities.h"
 
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -94,11 +95,13 @@ constexpr Condition shaders() { return Condition{Source::Shaders, "", false}; }
 
 // The rules, in Cap order. `owner` names the catch-up package that installs the marker, writes the
 // key or sets the define (or says why Linux never offers it); docs/linux/IMPLEMENTATION.md "Catch-up
-// registries" has the same table.
+// registries" has the same table. The device keys (fan, leds, touch, accelerometer, slide, panels) are
+// not device.json scalars: thimsy-prop boot derives each from its block (REG-BUILD's thimsy-prop
+// change, B.9 "Device keys"), and until that lands they are unset and the caps false.
 constexpr Rule kRules[] = {
     // Android's own apps, services and boot modes: Linux has no counterpart to offer.
     {Cap::OverlayApps, never(), kNone, "no Android apps run beside Nano"},
-    {Cap::DualStack, deviceCount("panels"), kNone, "DUAL-PANEL: device.json panels of 2 or more"},
+    {Cap::DualStack, deviceCount("panels"), kNone, "DUAL-PANEL: device.json's panels.count of 2"},
     {Cap::SystemSettingsApp, never(), kNone, "Nano's menus are the only settings"},
     {Cap::FactoryReset, marker("factory-reset"), kNone, "SESSION-SYS: the FactoryReset module and S00base's wipe"},
     // The Reset Options row runs Android's cmd wifi and bluetooth_manager; Linux's radios are
@@ -127,11 +130,11 @@ constexpr Rule kRules[] = {
     {Cap::CustomShaders, marker("custom-shaders"), kNone, "SHADER-CUSTOM: thimsy-shaderc (SH3, OA-82 Q3)"},
     // The catch-up's capabilities.
     {Cap::Applications, runtimeKey("sys.thimsy.apps.listed"), kNone, "APPS: the list is not empty"},
-    {Cap::Fan, deviceFlag("fan"), kNone, "SESSION-SYS: device.json's fan block"},
-    {Cap::Leds, deviceFlag("leds"), kNone, "RGB-LED: device.json's leds block"},
+    {Cap::Fan, deviceFlag("fan"), kNone, "SESSION-SYS: device.json's fan block (not the importer's fans)"},
+    {Cap::Leds, deviceFlag("leds"), kNone, "RGB-LED: device.json's leds block, not empty"},
     {Cap::LedFollow, deviceFlag("leds"), marker("led-follow"), "RGB-FOLLOW: the plane hook's sampling"},
-    {Cap::Accelerometer, deviceFlag("accelerometer"), kNone, "IIO-ACCEL: device.json's sensors block"},
-    {Cap::SlideSwitch, deviceFlag("slide"), marker("pad-actions"), "PADD-ACTIONS: padd acts on the slide"},
+    {Cap::Accelerometer, deviceFlag("accelerometer"), kNone, "IIO-ACCEL: device.json's sensors.accel"},
+    {Cap::SlideSwitch, deviceFlag("slide"), marker("pad-actions"), "PADD-ACTIONS: device.json's slide block, padd acts on it"},
     {Cap::DisplayColour, runtimeKey("sys.thimsy.display.colour"), kNone, "DISPLAY-2: the CRTC has the colour properties"},
     {Cap::MonitorModes, marker("monitor-modes"), kNone, "MONITOR-MODES"},
     {Cap::MirrorMode, runtimeKey("sys.thimsy.display.mirror"), kNone, "MIRROR: a mirror path on this device"},
@@ -152,7 +155,7 @@ constexpr Rule kRules[] = {
     {Cap::RefreshLock, marker("refresh-lock"), kNone, "no package yet"},
     {Cap::UsbDebugging, marker("usb-debugging"), kNone, "MTP-B: the adbd package"},
     {Cap::UsbRoleSwitch, runtimeKey("sys.thimsy.usb.role_switch"), kNone, "MTP-B: the controller's role switch"},
-    {Cap::TouchViz, deviceFlag("touch"), marker("touch-viz"), "TOUCH-VIZ, on touch devices"},
+    {Cap::TouchViz, deviceFlag("touch"), marker("touch-viz"), "TOUCH-VIZ, where device.json's touch.present is true"},
     {Cap::ExternalDisplay, runtimeKey("sys.thimsy.display.external"), kNone, "DISP-OUT: Nano on the external output"},
     {Cap::StayAwake, marker("stay-awake"), kNone, "IDLE"},
     {Cap::ScreenSaver, marker("screen-saver"), kNone, "IDLE, after the Cube check (OQ-IDLE)"},
@@ -243,18 +246,23 @@ class LinuxCapabilities : public nanoplat::Capabilities {
             const Condition* conds[2] = {&kRules[i].first, &kRules[i].second};
             for (int k = 0; k < 2; ++k) {
                 const Condition& c = *conds[k];
+                std::atomic<int8_t>* slot = &state_[i][k];
                 if (c.source != Source::RuntimeKey) {
-                    state_[i][k].store(evalFixed(c), std::memory_order_relaxed);
+                    slot->store(evalFixed(c) ? 1 : 0, std::memory_order_relaxed);
                     continue;
                 }
-                std::atomic<bool>* slot = &state_[i][k];
-                // Registered before the first read, so a write in between is not lost: the observer
-                // stores the value written, the read below the value in the store.
+                // The slot starts unknown (-1). The observer is registered before the first read and
+                // always stores the value written. The first read is stored only while the slot is
+                // still unknown, so a write the observer saw between the read and the store is never
+                // overwritten by the older value the read returned.
+                slot->store(-1, std::memory_order_relaxed);
                 observers_.push_back(nanocompat::addPropertyObserver(
                     c.name, [slot](std::string_view, std::string_view value) {
-                        slot->store(truthy(value), std::memory_order_relaxed);
+                        slot->store(truthy(value) ? 1 : 0, std::memory_order_relaxed);
                     }));
-                slot->store(truthy(getProp(c.name)), std::memory_order_relaxed);
+                int8_t unknown = -1;
+                slot->compare_exchange_strong(unknown, truthy(getProp(c.name)) ? 1 : 0,
+                                              std::memory_order_relaxed);
             }
         }
     }
@@ -270,11 +278,13 @@ class LinuxCapabilities : public nanoplat::Capabilities {
     bool has(Cap cap) const override {
         const size_t i = static_cast<size_t>(cap);
         if (i >= kRuleCount) return false;
-        return state_[i][0].load(std::memory_order_relaxed) && state_[i][1].load(std::memory_order_relaxed);
+        return state_[i][0].load(std::memory_order_relaxed) == 1 &&
+               state_[i][1].load(std::memory_order_relaxed) == 1;
     }
 
  private:
-    std::atomic<bool> state_[kRuleCount][2];
+    // 1 true, 0 false, -1 not yet known (a runtime key before its first read).
+    std::atomic<int8_t> state_[kRuleCount][2];
     std::vector<int> observers_;
 };
 

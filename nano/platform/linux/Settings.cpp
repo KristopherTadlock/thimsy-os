@@ -493,9 +493,10 @@ std::string decode(Encoding encoding, const std::string& stored, const std::stri
     case Encoding::AsIs:
         return stored.empty() ? def : stored;
     case Encoding::Clock12:
-        if (stored == "1") return "12";
-        if (stored == "0") return "24";
-        return def;
+        // As every clock Nano draws (clockRefreshMaybe): "1" is 12-hour, anything else (unset
+        // included) 24-hour. The row's default is not used, or an unset key would read the
+        // opposite of what the clocks show.
+        return stored == "1" ? "12" : "24";
     case Encoding::BuildNumber: {
         if (stored.empty()) return def;
         const std::string commit = getProp(kBuildCommitKey);

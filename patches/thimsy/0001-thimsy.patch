@@ -61358,7 +61358,7 @@ index a778ea7da0d..6a8c7d99089 100644
  // aspect bucket so the Test Controller / Calibration buttons get the identical glass
  // relight as the console icons (bevelFromRGBA), refracting the live XMB wave. round =
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Menu.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Menu.cpp
-index c6a8e9c9dc1..cd1f37f8bb7 100644
+index c6a8e9c9dc1..0a5feb26fb6 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Menu.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Menu.cpp
 @@ -25,7 +25,11 @@
@@ -61735,10 +61735,6 @@ index c6a8e9c9dc1..cd1f37f8bb7 100644
 +    QA_EXT_PADS_NOTE,    // an External Controllers row that only shows something (no controllers)
  };
  
- // True for the QA_ action codes whose row drills into a deeper submenu list, so
- // it earns the right-edge submenu chevron. Rows that just toggle, fire an action
- // (power off, dismiss) or open a full-screen tool (Test Controller, Calibrate)
- // are excluded - only list-drilling rows get the indicator.
 +// Whether an action row (a QA_ code) naming a platform feature has it here (CU-REG-NANO): Quick
 +// Menu > Notifications lists the system's notifications (Cap::Notifications, Q-16); Quick Menu >
 +// Device > Performance Mode picks the CPU and GPU profile (Cap::CpuProfiles, S-4); Gamepad Settings
@@ -61754,6 +61750,10 @@ index c6a8e9c9dc1..cd1f37f8bb7 100644
 +    }
 +}
 +
+ // True for the QA_ action codes whose row drills into a deeper submenu list, so
+ // it earns the right-edge submenu chevron. Rows that just toggle, fire an action
+ // (power off, dismiss) or open a full-screen tool (Test Controller, Calibrate)
+ // are excluded - only list-drilling rows get the indicator.
  static bool ps3QaOpensSubmenu(int qa) {
      switch (qa) {
 -        case QA_QUICK_SETTINGS: case QA_NOTIFICATIONS: case QA_MOUSE_MENU:

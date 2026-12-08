@@ -7,7 +7,8 @@ same file. This test checks, without a compiler, that:
   - every nano/platform/linux/controlkeys.d/*.inc is named in ControlKeys.cpp's list;
   - every nano/platform/linux/tests/*_test.cpp is registered once, in platform.mk or a mk.d fragment,
     and the mk.d fragments only add to the test list;
-  - every capability of nano/NanoPlatform.h has the firmware's answer, a Linux rule and a host name;
+  - every capability of nano/NanoPlatform.h has the firmware's answer, a Linux rule and a host name,
+    and every device key a rule reads has a producer in IMPLEMENTATION.md B.9's "Device keys" table;
   - the fragment folders of tools/nano-tree (prefs.d, control-keys.d, split_decisions.d) hold JSON in
     the form their loaders read, and nano/build/sources.d's text files add to hand sections only;
   - nano/Android.bp compiles the firmware platform by glob, so a new seam adds no line there.
@@ -201,6 +202,18 @@ class Capabilities(unittest.TestCase):
         # The defines the rules read are the ones the feature fragments set.
         for d in re.findall(r'define\("(NANO_FEATURE_\w+)"', linux):
             self.assertIn("#ifdef %s" % d, linux)
+
+    def test_every_device_key_has_a_producer(self):
+        # A device key is no device.json scalar: B.9's "Device keys" table names the block thimsy-prop
+        # derives it from (CU-REG-NANO-16), so a rule cannot read a key nothing writes.
+        impl = os.path.join(ROOT, "docs", "linux", "IMPLEMENTATION.md")
+        if not os.path.isfile(impl):
+            self.skipTest("no docs/linux/IMPLEMENTATION.md here")
+        linux = _read(os.path.join(LINUX, "Capabilities.cpp"))
+        keys = set(re.findall(r'device(?:Flag|Count)\("([^"]+)"\)', linux))
+        self.assertTrue(keys)
+        documented = set(re.findall(r"^\| `ro\.thimsy\.device\.([\w.]+)` \|", _read(impl), re.M))
+        self.assertEqual(keys - documented, set(), "a device key with no row in B.9's Device keys table")
 
 
 @unittest.skipUnless(os.path.isdir(TOOL_DIR), "no tools/nano-tree here")
