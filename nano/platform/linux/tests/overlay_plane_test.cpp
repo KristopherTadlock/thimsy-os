@@ -290,6 +290,8 @@ struct StageLog {
 
 class PlaneTest : public compat_test::StoreTest {
  protected:
+    // A process plane a failed test left behind is stopped before the fixture it reports to goes.
+    void TearDown() override { stopOverlayProcess(); }
     Options options(int firstFrameMs = 60000) {
         Options o;
         o.sockPath = sock;
