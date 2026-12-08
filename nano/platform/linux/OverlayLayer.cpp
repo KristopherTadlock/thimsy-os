@@ -163,7 +163,12 @@ bool create(const Spec& spec, Created* out) {
 }
 
 bool ready() {
-    pumpPlane();   // overlayShow asks before it draws a raise's first frame: the buffers are in by then
+    // overlayShow asks before it draws a raise's first frame, and dualPanelTick before each frame is
+    // drawn: the buffers are in by then, and the frame starts on the canvas (CU-OVERLAY-NANO-1).
+    if (plane::PlaneLayer* p = planeIfAny()) {
+        p->pump();
+        p->bindCanvas();
+    }
     std::lock_guard<std::mutex> lock(gMu);
     return gBook.created();
 }

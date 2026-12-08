@@ -1182,6 +1182,10 @@ void PlaneLayer::pump() {
     }
 }
 
+void PlaneLayer::bindCanvas() {
+    if (gpu_) gpu_->bindCanvas();
+}
+
 bool PlaneLayer::present() {
     pump();
     if (!gpu_) return false;

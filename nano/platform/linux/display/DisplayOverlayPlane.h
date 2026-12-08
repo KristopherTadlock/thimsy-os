@@ -305,6 +305,9 @@ class PlaneLayer {
     void detach();
     // The link's work that needs the GL context: imports, allocations, drops, the frozen frame.
     void pump();
+    // The canvas bound again as Nano's framebuffer (a frame's start: shared code that binds
+    // framebuffer 0 as "the screen" would otherwise draw on the pbuffer until the next present).
+    void bindCanvas();
     // The frame Nano drew into the canvas goes out (OverlayLayer.h present()). false when it did not:
     // no layer, no hook, or no free buffer within kFreeWaitMs.
     bool present();
