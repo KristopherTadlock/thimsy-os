@@ -84,6 +84,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoDisplayTargetSf.h"
 #include "NanoMenuShaders.h"
 #include "NanoOverlayRaise.h"
+#include "platform/seams/OverlayLayer.h"   // the overlay's present and deferred show (CU-OVERLAY-SEAM)
 #include "NanoMenuPS3.h"
 #include "NanoMenuPS3Bg.h"
 #include "NanoMenuSbIcons.h"   // embedded status-bar glyph PNGs (framework SystemUI vectors)
@@ -7720,7 +7721,10 @@ if (sRingPrimedCount >= 2) {
             glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
         }
         overlayInjectGpuStall();   // test only: a "GPU lock" before the swap (PLAN.md section 5)
-        eglSwapBuffers(mDisplay, mSurface);
+        // The overlay's frames go out through its layer (platform/seams/OverlayLayer.h: Android's is
+        // this same eglSwapBuffers; Linux's sends the frame to the plane hook, CU-OVERLAY-SEAM).
+        if (mOverlayMode) nanoseam::overlaylayer::present(mDisplay, mSurface);
+        else eglSwapBuffers(mDisplay, mSurface);
         if (mOverlayMode && mOverlayShown && mHb) {
             nanorescue::gpuEnd(mHb, (uint64_t)systemTime(SYSTEM_TIME_MONOTONIC), true);
             nanorescue::setState(mHb, nanorescue::OverlayState::Shown);
@@ -7740,9 +7744,7 @@ if (sRingPrimedCount >= 2) {
         if (mOverlayMode && mOverlayPendingShow) {
             // Dual screen over a game: the UI is on the panel and the monitor shows the game alone.
             if (!mUiOnPanel || mOverlayWallpaper) {
-                SurfaceComposerClient::Transaction t;
-                t.show(mFlingerSurfaceControl);
-                t.apply();
+                nanoseam::overlaylayer::show();   // the overlay layer seam (CU-OVERLAY-SEAM)
                 mMonitorLayerShown = true;
             }
             mOverlayPendingShow = false;

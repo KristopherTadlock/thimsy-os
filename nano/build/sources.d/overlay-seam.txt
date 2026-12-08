@@ -1,0 +1,8 @@
+# OVERLAY-SEAM (CU-OVERLAY-SEAM): the overlay layer seam's Linux implementation (not available until
+# OVERLAY-NANO), the host's fake, and the seam's unit test (platform/seams/OverlayLayer.h's Book).
+[linux]
+platform/linux/OverlayLayer.cpp
+[host]
+platform/host/FakeOverlayLayer.cpp
+[test-unit]
+test/unit/OverlayLayer_test.cpp

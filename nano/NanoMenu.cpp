@@ -100,6 +100,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoMenuPS3Bg.h"   // ps3bg::themeFading() for the adaptive idle frame-rate
 #include "NanoPlatform.h"   // nanoplat::get().display: readyToRun's splash
 #include "NanoLaunchCommit.h"   // commitLaunch: threadLoop's launch handshake writes
+#include "platform/seams/OverlayLayer.h"   // the overlay's layer (CU-OVERLAY-SEAM)
 
 extern int gEarlyDrmFd;
 
@@ -1023,42 +1024,60 @@ status_t NanoMenu::readyToRun() {
             return NO_INIT;
 
         ui::Size resolution = displayMode.resolution;
-        // Overlay mode: a TRANSLUCENT layer (RGBA, no eOpaque) so the
-        // SurfaceFlinger-blurred running app shows through the transparent
-        // regions of the XMB. Home mode keeps the opaque RGBX fast path.
-        sp<SurfaceControl> control = session()->createSurface(
-            String8(mOverlayMode ? "GammaOSNanoOverlay" : "GammaOSNano"),
-            resolution.getWidth(), resolution.getHeight(),
-            mOverlayMode ? PIXEL_FORMAT_RGBA_8888 : PIXEL_FORMAT_RGBX_8888,
-            mOverlayMode ? 0u : ISurfaceComposerClient::eOpaque);
-
-        SurfaceComposerClient::Transaction t;
-        Rect forcedRes(0, 0, resolution.width, resolution.height);
-        Rect physRes(0, 0, displayMode.resolution.width, displayMode.resolution.height);
-        // Overlay must not retarget the display projection (the running app
-        // owns it); only the home instance forces the projection/size.
-        if (!mOverlayMode && !mTargetMonitor) {   // a monitor's is WindowManager's (display 0)
-            t.setDisplayProjection(mDisplayToken, ui::ROTATION_0, forcedRes, physRes);
-        }
-        // A very high Z so the overlay sits above app + system windows.
-        t.setLayer(control, mOverlayMode ? 0x7FFFFFF0 : 0x40000001);
-        t.setLayerStack(control, chosenLayerStack);
-        // Explicitly show the layer. createSurface usually creates a
-        // visible SurfaceControl on Android 14, but the 2026-05-13 boot
-        // path change (StartPropertySetThread no longer fires bootanim
-        // on the nano route) leaves the primary display with no boot-time
-        // layer chain. On the Brick (Allwinner A133 + sunxi HWC) the
-        // SurfaceFlinger composition output then shows pure black for the
-        // QR libretro loop even though NanoMenu is calling
-        // eglSwapBuffers, because the layer's visibility flag never got
-        // flipped on by anything else. Mirrors what
-        // setupSecondaryEglSurfaces() already does for the wallpaper
-        // SurfaceControl.
-        // Overlay starts HIDDEN (resident, shown on power-hold). The home
-        // instance shows immediately.
+        sp<SurfaceControl> control;
+        sp<Surface> s;
         if (mOverlayMode) {
-            t.hide(control);
+            // The overlay's layer comes from the overlay layer seam (platform/seams/OverlayLayer.h;
+            // Android: platform/firmware/OverlayLayerSf.cpp, NanoMenu's own transaction moved there
+            // verbatim, CU-OVERLAY-SEAM): a TRANSLUCENT layer (RGBA, no eOpaque) so the running app
+            // shows through the transparent regions of the XMB, at a very high Z on the chosen
+            // display's layer stack, created HIDDEN (resident, shown on a summon), with the 60 fps vote
+            // and one extra dequeueable buffer. It never retargets the display projection (the running
+            // app owns it). This is the SurfaceFlinger path: the layer must give a window to draw on.
+            nanoseam::overlaylayer::Spec spec;
+            spec.width = resolution.getWidth();
+            spec.height = resolution.getHeight();
+            spec.layerStack = chosenLayerStack.id;
+            spec.voteFrameRate = property_get_bool("persist.gammaos.nano.perf.framerate", true);
+            spec.composer = mSession.get();
+            spec.eglDisplay = mDisplay;
+            spec.eglContext = mContext;
+            nanoseam::overlaylayer::Created made;
+            if (!nanoseam::overlaylayer::create(spec, &made) || made.window == nullptr) {
+                ALOGE("overlay: no overlay layer");
+                return NO_INIT;
+            }
+            control = static_cast<SurfaceControl*>(made.native);
+            s = static_cast<Surface*>(made.window);
         } else {
+            // Home mode: the opaque RGBX fast path.
+            control = session()->createSurface(
+                String8("GammaOSNano"),
+                resolution.getWidth(), resolution.getHeight(),
+                PIXEL_FORMAT_RGBX_8888,
+                ISurfaceComposerClient::eOpaque);
+
+            SurfaceComposerClient::Transaction t;
+            Rect forcedRes(0, 0, resolution.width, resolution.height);
+            Rect physRes(0, 0, displayMode.resolution.width, displayMode.resolution.height);
+            // Only the home instance forces the projection/size.
+            if (!mTargetMonitor) {   // a monitor's is WindowManager's (display 0)
+                t.setDisplayProjection(mDisplayToken, ui::ROTATION_0, forcedRes, physRes);
+            }
+            t.setLayer(control, 0x40000001);
+            t.setLayerStack(control, chosenLayerStack);
+            // Explicitly show the layer. createSurface usually creates a
+            // visible SurfaceControl on Android 14, but the 2026-05-13 boot
+            // path change (StartPropertySetThread no longer fires bootanim
+            // on the nano route) leaves the primary display with no boot-time
+            // layer chain. On the Brick (Allwinner A133 + sunxi HWC) the
+            // SurfaceFlinger composition output then shows pure black for the
+            // QR libretro loop even though NanoMenu is calling
+            // eglSwapBuffers, because the layer's visibility flag never got
+            // flipped on by anything else. Mirrors what
+            // setupSecondaryEglSurfaces() already does for the wallpaper
+            // SurfaceControl.
+            // The home instance shows immediately.
             t.show(control);
             char dsActive[PROPERTY_VALUE_MAX] = {};
             property_get("sys.gammaos.dualstack.active", dsActive, "0");
@@ -1066,29 +1085,10 @@ status_t NanoMenu::readyToRun() {
                 property_set("sys.gammaos.dualstack.active", "0");
                 property_set("sys.gammaos.nano.clear_forced_size", "1");
             }
-        }
-        // Universal perf hint: vote 60fps on the overlay layer so the vendor's
-        // frame-deadline DVFS (e.g. MTK FPSGo) can boost for it like a foreground
-        // app. Overlay only (the home is DRM-direct). No-op where unhonored.
-        if (mOverlayMode && property_get_bool("persist.gammaos.nano.perf.framerate", true)) {
-            t.setFrameRate(control, 60.0f,
-                           ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT,
-                           ANATIVEWINDOW_CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS);
-            ALOGI("perf: setFrameRate(60) voted on overlay layer");
-        }
-        t.apply();
+            t.apply();
 
-        sp<Surface> s = control->getSurface();
-        // Overlay: one extra dequeueable buffer (quadruple buffering). With the
-        // GammaOS color transform active, SF client-composites every frame and
-        // releases the producer's buffer only when its GPU pass finishes, so
-        // nano's dequeue is paced by that release. Traced on the Brick: the
-        // pipeline has two stable phases - queue-ahead (presents 60fps) and
-        // release-paced (~50fps, dequeueBuffer blocking 7-18ms mid-frame) - and
-        // which one the post-game raise lands in was a per-run coin toss. The
-        // extra buffer absorbs the phase offset so the queue-ahead state is the
-        // only equilibrium. Costs one frame of input latency on the menu only.
-        if (mOverlayMode) s->setMaxDequeuedBufferCount(3);
+            s = control->getSurface();
+        }
         EGLConfig config = getEglConfig(mDisplay, mOverlayMode);
         EGLSurface sfSurface = eglCreateWindowSurface(mDisplay, config, s.get(), nullptr);
         eglMakeCurrent(mDisplay, sfSurface, sfSurface, mContext);
@@ -6205,6 +6205,9 @@ if (sRingPrimedCount >= 2) {
     eglDestroySurface(mDisplay, mSurface);
     mFlingerSurface.clear();
     mFlingerSurfaceControl.clear();
+    // The overlay layer seam's references to the overlay's layer go last, so the layer goes here, as
+    // before (CU-OVERLAY-SEAM); nothing when this process made none.
+    nanoseam::overlaylayer::destroy();
     eglTerminate(mDisplay);
     eglReleaseThread();
     // Ensure the PSP live-app capture worker is fully out of its binder call before
