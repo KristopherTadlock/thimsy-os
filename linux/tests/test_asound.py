@@ -42,6 +42,9 @@ def parse(toks: List[str], i: int = 0, end: str = "") -> Any:
         v, i = value(toks, i + 1)
         node = d
         parts = key.split(".")
+        if parts[0] == "@args" and len(parts) > 1:
+            # "@args [ CARD ]" lists the arguments; "@args.CARD { ... }" defines one.
+            parts = ["@argdefs"] + parts[1:]
         for p in parts[:-1]:
             node = node.setdefault(p, {})
         node[parts[-1]] = v
