@@ -2075,3 +2075,370 @@ TEST(ButtonMapArcade, ThimsysNamesInEachCore) {
     EXPECT_EQ("Y", rows(r, pad)["btn-a"]);
     EXPECT_EQ("Shoot", nameOf(r, "btn-a"));
 }
+
+// ---- Linux paths (CU-BMAP: FEATURE-GAPS Q-9 readers, C-13's badges) ----
+//
+// The fixtures in test/fixtures/buttonmap/linux lay out Thimsy Base's /storage ("~2econfig" is
+// ".config"); the readers take its places as nanoseam::buttonMapPaths gives them on Linux
+// (platform/linux/ButtonMapPaths.cpp pathsFor, whose own values buttonmappaths_test checks).
+
+namespace {
+
+const std::string kLinuxRaCfg = "/storage/.config/retroarch/retroarch.cfg";
+
+// Linux's places (pathsFor's), with Thimsy Gamepad's usual keys and axes.
+ReaderPaths linuxPaths() {
+    ReaderPaths p;
+    p.plainPaths = true;
+    p.raConfigDir = "/storage/.config/retroarch/config";
+    p.raAutoconfigDir = "/storage/.config/retroarch/autoconfig";
+    p.raSavesDir = "/storage/.config/retroarch/saves";
+    p.raHistory = "/storage/.config/retroarch/playlists/builtin/content_history.lpl";
+    p.raJoypadDriver = "udev";
+    p.raCoreDir = "/usr/lib/libretro";
+    p.raCoreSuffix = "_libretro.so";
+    p.raCoreCommitDir = "/usr/share/libretro/thimsy-commits";
+    p.raRaw = [](const std::string& s) { return s.compare(0, 2, "~/") == 0 ? "/storage" + s.substr(1) : s; };
+    // BTN_SOUTH, EAST, NORTH, WEST, TL, TR, TL2, TR2, SELECT, START, MODE, THUMBL, THUMBR
+    p.padKeys = {0x130, 0x131, 0x133, 0x134, 0x136, 0x137, 0x138, 0x139, 0x13a, 0x13b, 0x13c, 0x13d, 0x13e};
+    // ABS_X, Y, Z, RX, RY, RZ, HAT0X, HAT0Y
+    p.padAbs = {0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x10, 0x11};
+    p.padDev.vendor = 0x5448;
+    p.padDev.product = 0x0001;
+    p.padDev.name = "Thimsy Gamepad";
+    p.sdlPads = true;
+    p.ppssppMemstick = "/storage/.config/ppsspp";
+    p.scummvmIni = "/storage/.config/scummvm/scummvm.ini";
+    p.drasticCfg = "/storage/.config/drastic/config/drastic.cfg";
+    p.portsSystem = "ports";
+    return p;
+}
+
+DeviceId thimsyGamepadDev() {
+    DeviceId d;
+    d.vendor = 0x5448;
+    d.product = 0x0001;
+    d.name = "Thimsy Gamepad";
+    return d;
+}
+
+// The pad in hand on Linux: Thimsy Gamepad by the gamepad.rst positions (generic labels).
+PadModel thimsyPad() { return padModel(standardPadSpec(thimsyGamepadDev()), GamepadState()); }
+
+ReaderEnv linuxEnvAt(const std::string& root) {
+    ReaderEnv e;
+    e.root = root;
+    e.dev = thimsyGamepadDev();
+    e.raConfig = kLinuxRaCfg;
+    e.paths = linuxPaths();
+    return e;
+}
+
+ReaderEnv linuxEnv(const std::string& rel) { return linuxEnvAt(root("linux/" + rel)); }
+
+bool hasNoteIn(const std::vector<std::string>& notes, const std::string& n) {
+    return std::find(notes.begin(), notes.end(), n) != notes.end();
+}
+
+}  // namespace
+
+// RetroArch's udev binds are button numbers of Thimsy Gamepad: padd's autoconfig (by position) fills
+// the nul binds, RetroArch's own hotkeys are read the same way, and the folders are "~/" ones.
+TEST(ButtonMapLinux, RetroArchUdevThroughPaddsAutoconfig) {
+    const ReaderEnv e = linuxEnv("retroarch");
+    const PadModel pad = thimsyPad();
+    const Context c = game("retroarch", "snes", "snes9x");
+    const ReadResult rr = readRetroArch(e, c, cat());
+    EXPECT_EQ(Source::kConfig, rr.source);
+    EXPECT_TRUE(hasNoteIn(rr.notes, "Pad profile: Thimsy Gamepad.cfg"));
+    const MapResult r = build(e, c, pad, cat());
+    auto m = rows(r, pad);
+    EXPECT_EQ("Bottom", m["btn-b"]);
+    EXPECT_EQ("Right", m["btn-a"]);
+    EXPECT_EQ("Left", m["btn-y"]);
+    EXPECT_EQ("Top", m["btn-x"]);
+    EXPECT_EQ("L1", m["btn-l"]);
+    EXPECT_EQ("R1", m["btn-r"]);
+    EXPECT_EQ("Start", m["btn-start"]);
+    EXPECT_EQ("Select", m["btn-select"]);
+    EXPECT_EQ("D-pad", m["dpad"]);
+    auto h = hotkeys(r);
+    EXPECT_EQ("Home + R1", h["Save state"]);
+    EXPECT_EQ("Home + L1", h["Load state"]);
+}
+
+// The same files under Android's places are never found on Linux, and Android's places are not
+// read through Linux's: the platform's paths decide.
+TEST(ButtonMapLinux, AndroidPlacesReadNothingHere) {
+    ReaderEnv e = linuxEnv("retroarch");
+    e.paths = ReaderPaths();
+    e.raConfig.clear();
+    EXPECT_EQ(Source::kDefaults, readRetroArch(e, game("retroarch", "snes", "snes9x"), cat()).source);
+    // The Android RetroArch fixture under Linux's places: nothing.
+    ReaderEnv a = env("retroarch/shipped");
+    a.paths = linuxPaths();
+    a.raConfig = kLinuxRaCfg;
+    EXPECT_EQ(Source::kDefaults, readRetroArch(a, game("retroarch", "snes", "snes9x"), cat()).source);
+}
+
+// A game remap in the "~/" remap folder, and a retroarch.cfg that names no joypad driver (the
+// platform's, udev, is RetroArch's default there).
+TEST(ButtonMapLinux, RetroArchRemapAndDefaultDriver) {
+    nanotest::TempDir t("bmaplinux");
+    const std::string r = realDir(t);
+    copyTree(nanotest::fixture("buttonmap/linux/retroarch"), r);
+    std::string cfg = slurp(r + kLinuxRaCfg);
+    cfg.replace(cfg.find("input_joypad_driver"), std::string("input_joypad_driver = \"udev\"").size(), "# no driver");
+    writeFile(r + kLinuxRaCfg, cfg);
+    writeFile(r + "/storage/.config/retroarch/config/remaps/Snes9x/game.rmp", "input_player1_btn_b = \"8\"\n");
+    const ReaderEnv e = linuxEnvAt(r);
+    const PadModel pad = thimsyPad();
+    const Context c = game("retroarch", "snes", "snes9x", "/storage/roms/snes/game.sfc");
+    const MapResult res = build(e, c, pad, cat());
+    EXPECT_TRUE(hasNoteIn(res.notes, "Game remap: game.rmp"));
+    auto m = rows(res, pad);
+    EXPECT_EQ("Bottom / Right", m["btn-a"]);   // the bottom button sends A too
+    EXPECT_EQ("\xE2\x80\x94", m["btn-b"]);
+}
+
+// C-13: Thimsy's arcade remap is told from the player's on Linux too (the "~/" remap folder), and
+// "Made for an earlier version of this core" compares the Linux core's build commit with the
+// table's, never Android's size.
+TEST(ButtonMapLinux, ArcadeBadgesOnLinuxPaths) {
+    const PadModel pad = thimsyPad();
+    const std::string thimsy = "# Thimsy's arcade layout for kof98\ninput_libretro_device_p1 = \"517\"\n";
+    const std::string remap = "/storage/.config/retroarch/config/remaps/FinalBurn Neo/kof98.rmp";
+    const Context kof = game("retroarch", "neogeo", "fbneo", "/storage/roms/neogeo/kof98.zip");
+    for (const bool edited : {false, true}) {
+        nanotest::TempDir t("bmaplinux");
+        const std::string r = realDir(t);
+        copyTree(nanotest::fixture("buttonmap/linux/retroarch"), r);
+        writeFile(r + remap, edited ? thimsy + "input_player1_btn_b = \"8\"\n" : thimsy);
+        ReaderEnv e = linuxEnvAt(r);
+        e.arcadeDir = nanotest::fixture("buttonmap/arcade");
+        std::string seenPath;
+        e.ownedRemap = [&](const std::string& path, const std::string& text, const std::map<std::string, std::string>&) {
+            seenPath = path;
+            return text == thimsy;
+        };
+        const MapResult res = build(e, kof, pad, cat());
+        ASSERT_FALSE(res.notes.empty());
+        EXPECT_EQ(edited ? "From your remap file" : "Thimsy's layout for this game", res.notes[0]);
+        EXPECT_EQ(remap, seenPath);
+    }
+    const std::string so = "/usr/lib/libretro/fbneo_libretro.so";
+    const std::string stamp = "/usr/share/libretro/thimsy-commits/fbneo";
+    const Context sf2 = game("retroarch", "arcade", "fbneo", "/storage/roms/arcade/sf2.zip");
+    struct Case {
+        bool core;
+        const char* commit;   // nullptr: no stamp
+        bool note;
+    };
+    const Case cases[] = {
+        {true, "85c89235d5358aa3282d78d837e7682f77dee82f\n", false},   // the table's commit
+        {true, "85c8923 libretro/FBNeo\n", false},                     // a short id of it
+        {true, "0123456789abcdef0123456789abcdef01234567\n", true},    // another build
+        {true, nullptr, false},                                         // commit unknown
+        {false, "0123456789abcdef0123456789abcdef01234567\n", false},  // core not installed
+        {true, "not a commit\n", false},
+    };
+    for (const Case& k : cases) {
+        nanotest::TempDir t("bmaplinux");
+        const std::string r = realDir(t);
+        copyTree(nanotest::fixture("buttonmap/linux/retroarch"), r);
+        if (k.core) writeFile(r + so, "");   // Android's #soSize never matches: not looked at here
+        if (k.commit) writeFile(r + stamp, k.commit);
+        ReaderEnv e = linuxEnvAt(r);
+        e.arcadeDir = nanotest::fixture("buttonmap/arcade");
+        const MapResult res = build(e, sf2, pad, cat());
+        EXPECT_EQ(k.note, hasNoteIn(res.notes, "Made for an earlier version of this core"))
+            << k.core << " " << (k.commit ? k.commit : "(none)");
+    }
+}
+
+// PPSSPP's SDL build: the game controller's buttons as NKCODE_BUTTON_n, by position on Thimsy Gamepad.
+TEST(ButtonMapLinux, PpssppSdlControls) {
+    const ReaderEnv e = linuxEnv("ppsspp");
+    const PadModel pad = thimsyPad();
+    const MapResult r = build(e, game("ppsspp", "psp"), pad, cat());
+    EXPECT_EQ(Source::kConfig, r.source);
+    auto m = rows(r, pad);
+    EXPECT_EQ("Bottom", m["btn-cross"]);
+    EXPECT_EQ("Right", m["btn-circle"]);
+    EXPECT_EQ("Left", m["btn-square"]);
+    EXPECT_EQ("Top", m["btn-triangle"]);
+    EXPECT_EQ("Start", m["btn-start"]);
+    EXPECT_EQ("Select", m["btn-select"]);
+    EXPECT_EQ("L1", m["btn-l"]);
+    EXPECT_EQ("R1", m["btn-r"]);
+    EXPECT_EQ("D-pad", m["dpad"]);
+    EXPECT_EQ("Left stick", m["stick-l"]);
+    auto h = hotkeys(r);
+    EXPECT_EQ("Home", h["Pause menu"]);
+    EXPECT_EQ("L2", h["Fast forward (hold)"]);
+    EXPECT_EQ("Select + L1", h["Load state"]);
+    EXPECT_EQ(0u, h.count("Save state"));   // a keyboard bind
+}
+
+TEST(ButtonMapLinux, PpssppSdlDefaults) {
+    nanotest::TempDir t("bmaplinux");
+    const ReaderEnv e = linuxEnvAt(realDir(t));
+    const PadModel pad = thimsyPad();
+    const MapResult r = build(e, game("ppsspp", "psp"), pad, cat());
+    EXPECT_EQ(Source::kDefaults, r.source);
+    auto m = rows(r, pad);
+    EXPECT_EQ("Bottom", m["btn-cross"]);
+    EXPECT_EQ("Top", m["btn-triangle"]);
+    EXPECT_EQ("Home", hotkeys(r)["Pause menu"]);
+}
+
+// ScummVM's SDL backend: the same JOY_* names by SDL's positions; the Android backend's keymap is
+// not shown.
+TEST(ButtonMapLinux, ScummvmSdlKeymap) {
+    const ReaderEnv e = linuxEnv("scummvm");
+    const PadModel pad = thimsyPad();
+    const MapResult r = build(e, game("scummvm", "scummvm"), pad, cat());
+    EXPECT_EQ(Source::kConfig, r.source);
+    auto m = rows(r, pad);
+    EXPECT_EQ("Right", m["Left click"]);
+    EXPECT_EQ("Right", m["Right click"]);
+    EXPECT_EQ("Left", m["Skip line"]);
+    EXPECT_EQ("L1", m["Game menu"]);
+    EXPECT_EQ("Home", m["ScummVM menu"]);
+    EXPECT_EQ("\xE2\x80\x94", m["Virtual keyboard"]);
+    EXPECT_EQ("Left stick", m["Move the pointer"]);
+    EXPECT_EQ(0u, m.count("Slow mouse"));
+}
+
+// DraStic's Linux build: drastic.cfg's joystick set by button and axis number, its keyboard set off
+// the pad, an unbound 65535, and DraStic's own actions.
+TEST(ButtonMapLinux, DrasticCfg) {
+    const ReaderEnv e = linuxEnv("drastic");
+    const PadModel pad = thimsyPad();
+    const Context c = game("drastic", "nds");
+    const ReadResult rr = readEmulator(e, c, cat());
+    EXPECT_EQ(Source::kConfig, rr.source);
+    const EmuBind* down = bind(rr, "dpad-down");
+    ASSERT_NE(nullptr, down);
+    EXPECT_NE(down->in.end(), std::find(down->in.begin(), down->in.end(), Input::evAbs(0x01, 1)));
+    const EmuBind* up = bind(rr, "dpad-up");
+    ASSERT_NE(nullptr, up);
+    EXPECT_NE(up->in.end(), std::find(up->in.begin(), up->in.end(), Input::other("Keyboard Up")));
+    const MapResult r = build(e, c, pad, cat());
+    auto m = rows(r, pad);
+    EXPECT_EQ("Right", m["btn-a"]);
+    EXPECT_EQ("Bottom", m["btn-b"]);
+    EXPECT_EQ("Top", m["btn-x"]);
+    EXPECT_EQ("Left", m["btn-y"]);
+    EXPECT_EQ("L1", m["btn-l"]);
+    EXPECT_EQ("R1", m["btn-r"]);
+    EXPECT_EQ("Start", m["btn-start"]);
+    EXPECT_EQ("Select", m["btn-select"]);
+    auto h = hotkeys(r);
+    EXPECT_EQ("Home", h["DraStic menu"]);
+    EXPECT_EQ("L3", h["Save state"]);
+    EXPECT_EQ(0u, h.count("Swap screens"));   // a value no input has
+    // No drastic.cfg yet (DraStic writes it at the first save of its controls): every row unbound.
+    nanotest::TempDir t("bmaplinux");
+    const ReadResult none = readEmulator(linuxEnvAt(realDir(t)), c, cat());
+    EXPECT_EQ(Source::kDefaults, none.source);
+    for (const auto& b : none.binds) EXPECT_TRUE(b.in.empty()) << b.id;
+}
+
+// The Ports system's games are PortMaster ports on Linux; Android has none.
+TEST(ButtonMapLinux, PortsContext) {
+    ContextInputs in;
+    in.where = Where::kNanoMenus;
+    in.trigger = Trigger::kFunctionSouth;
+    in.focus = ContextInputs::kFocusGame;
+    in.systemId = "ports";
+    in.romPath = "/storage/ports/stardew.sh";
+    in.portsSystem = "ports";
+    Context c = resolveContext(in, cat());
+    EXPECT_EQ(Context::kGame, c.kind);
+    EXPECT_EQ("portmaster", c.emulator);
+    EXPECT_EQ("/storage/ports/stardew.sh", c.romPath);
+    in.focus = ContextInputs::kFocusSystem;
+    EXPECT_EQ(Context::kNone, resolveContext(in, cat()).kind);
+    in.focus = ContextInputs::kFocusGame;
+    in.portsSystem.clear();
+    EXPECT_NE("portmaster", resolveContext(in, cat()).emulator);
+    ContextInputs over;
+    over.where = Where::kOverGame;
+    over.trigger = Trigger::kFunctionSouth;
+    over.launchSystem = "ports";
+    over.launchGame = "/storage/ports/stardew.sh";
+    over.portsSystem = "ports";
+    c = resolveContext(over, cat());
+    EXPECT_EQ("portmaster", c.emulator);
+    EXPECT_EQ("/storage/ports/stardew.sh", c.romPath);
+    EXPECT_EQ("ports", defaultSystemFor("portmaster"));
+}
+
+// A port's .gptk: the map gptokeyb is given in its launch script, else the first in its folder; each
+// pad button's key or mouse action; gptokeyb's own Select + Start quit.
+TEST(ButtonMapLinux, PortMasterGptk) {
+    const ReaderEnv e = linuxEnv("ports");
+    const PadModel pad = thimsyPad();
+    const MapResult r = build(e, game("portmaster", "ports", "", "/storage/ports/stardew.sh"), pad, cat());
+    EXPECT_EQ(Source::kConfig, r.source);
+    ASSERT_FALSE(r.notes.empty());
+    EXPECT_EQ("Mapping: stardew.gptk", r.notes[0]);
+    EXPECT_EQ("", r.drawing);
+    auto m = rows(r, pad);
+    EXPECT_EQ("Select", m["Keyboard Esc"]);
+    EXPECT_EQ("Start", m["Keyboard Enter"]);
+    EXPECT_EQ("Bottom", m["Keyboard X"]);
+    EXPECT_EQ("Right", m["Right click"]);
+    EXPECT_EQ("Left stick", m["Move the pointer"]);
+    EXPECT_EQ(1u, m.count("Keyboard Up"));
+    EXPECT_EQ("Select + Start", hotkeys(r)["Quit game"]);
+
+    const MapResult plain = build(e, game("portmaster", "ports", "", "/storage/ports/plain.sh"), pad, cat());
+    ASSERT_FALSE(plain.notes.empty());
+    EXPECT_EQ("Mapping: controls.gptk", plain.notes[0]);
+    auto pm = rows(plain, pad);
+    EXPECT_EQ("Bottom", pm["Keyboard Space"]);
+    EXPECT_EQ("L1", pm["Left click"]);
+
+    const ReadResult nopad = readEmulator(e, game("portmaster", "ports", "", "/storage/ports/nopad.sh"), cat());
+    EXPECT_EQ(Source::kUnknown, nopad.source);
+    EXPECT_TRUE(nopad.binds.empty());
+    EXPECT_TRUE(nopad.hotkeys.empty());
+    EXPECT_EQ(Source::kUnknown, readEmulator(e, game("portmaster", "ports", "", "/storage/ports/none.sh"), cat()).source);
+}
+
+// Every note, hotkey and row the Linux readers write on their fixtures is a string the panel
+// translates (as EveryReaderTextIsTranslatable holds Android's).
+TEST(ButtonMapLinux, EveryLinuxReaderTextIsTranslatable) {
+    auto marker = [](const char* s) -> const char* {
+        static std::map<std::string, std::string> seen;
+        std::string& v = seen[s];
+        if (v.empty()) v = std::string("<") + s + ">";
+        return v.c_str();
+    };
+    const std::vector<std::pair<std::string, Context>> cases = {
+        {"retroarch", game("retroarch", "snes", "snes9x", "/storage/roms/snes/game.sfc")},
+        {"ppsspp", game("ppsspp", "psp")},
+        {"scummvm", game("scummvm", "scummvm")},
+        {"drastic", game("drastic", "nds")},
+        {"ports", game("portmaster", "ports", "", "/storage/ports/stardew.sh")},
+        {"ports", game("portmaster", "ports", "", "/storage/ports/plain.sh")}};
+    int checked = 0;
+    for (const auto& c : cases) {
+        const ReadResult rr = readEmulator(linuxEnv(c.first), c.second, cat());
+        auto check = [&](const std::string& text) {
+            if (text.empty()) return;
+            checked++;
+            EXPECT_NE(text, translate(text, marker)) << c.first << ": \"" << text << "\" is not in bmap::uiStrings()";
+        };
+        for (const auto& n : rr.notes) check(n);
+        for (const auto& h : rr.hotkeys) check(h.action);
+        for (const auto& b : rr.binds) {
+            if (b.id.empty() && c.second.emulator != "retroarch" && b.name.size() > 2) check(b.name);
+            for (const auto& in : b.in)
+                if (in.kind == Input::kOther && in.text.rfind("Keyboard ", 0) == 0) check(in.text);
+        }
+    }
+    EXPECT_GT(checked, 20);
+}

@@ -295,6 +295,9 @@ struct ContextInputs {
     // Both.
     std::string browserPkgs;   // persist.gammaos.gamepad.browser_pkgs ("" = gammapad's default)
     std::vector<ProfileRef> profiles;
+    // The system whose games are PortMaster ports (ReaderPaths::portsSystem): a game of it with no
+    // profile is emulator "portmaster". "" (Android): none is.
+    std::string portsSystem;
 };
 struct Context {
     enum Kind : uint8_t { kNone, kGame, kBrowser };
@@ -361,6 +364,47 @@ std::string physLabel(const std::vector<Phys>& phys, const PadModel& m);
 // What the row says for "Your controller": its chord, its buttons, what it is bound to off the pad, or "—".
 std::string rowKeys(const Row& row, const PadModel& m);
 
+// Where the readers find the emulators' files on this platform (nanoseam::buttonMapPaths fills it,
+// nano/platform/seams/ButtonMapPaths.h; docs/linux/DECISIONS.md CU-BMAP). Every field left empty or
+// unset means Android's places and spaces, the readers' own constants: the firmware's fill leaves it
+// so, and drastic-nano never sets it.
+struct ReaderPaths {
+    // Paths are read as they are named: no Android storage mapping (/storage/emulated/0 at
+    // /data/media/0, a card's /storage/<id> at /mnt/media_rw/<id>) and no Move Emulator Files links
+    // (Linux, where /storage is the data partition).
+    bool plainPaths = false;
+    // ---- RetroArch ----
+    std::string raConfigDir;      // rgui_config_directory "default" ("": Android's RetroArch/config)
+    std::string raAutoconfigDir;  // joypad_autoconfig_dir "default" ("": Android's app folder)
+    std::string raJoypadDriver;   // input_joypad_driver when retroarch.cfg leaves it out ("": "android")
+    std::string raCoreDir;        // the cores the launches load ("": Android's app folder)
+    std::string raCoreSuffix;     // a core's file name after its name ("": "_libretro_android.so")
+    std::string raSavesDir;       // savefile_directory "default" ("": Android's RetroArch/saves)
+    std::string raHistory;        // content_history.lpl when playlist_directory is "default"
+    // A folder with one file per core, named as the core, whose first word is the upstream commit the
+    // installed core was built from. With raCoreSuffix set, the "Made for an earlier version of this
+    // core" note compares it with the arcade table's #upstream commit (the table's #soSize is
+    // Android's build); a core with no such file gets no note.
+    std::string raCoreCommitDir;
+    // A path as RetroArch's settings name it ("~/.config/retroarch/config") -> the file; unset: as is.
+    std::function<std::string(const std::string&)> raRaw;
+    // The pad RetroArch's udev driver and SDL's joystick read as player 1 (Thimsy Gamepad): its keys
+    // and absolute axes, each in ascending code order. The udev driver and SDL number buttons and
+    // axes from them (padd's core/Mappings.h), so a config's "3" names a key only through this list.
+    std::vector<int> padKeys, padAbs;
+    // That pad's identity, for RetroArch's autoconfig match; unset (Android): the pad in hand.
+    DeviceId padDev;
+    // ---- the standalones ----
+    // They read pads through SDL's game controller, whose buttons are positions (padd's SDL mapping
+    // names BTN_SOUTH "a"); false: Android's key codes and axes.
+    bool sdlPads = false;
+    std::string ppssppMemstick;   // PPSSPP's memory stick ("": Android's)
+    std::string scummvmIni;       // ScummVM's settings file ("": the Android app's)
+    std::string drasticCfg;       // DraStic's drastic.cfg (its Linux build); "": the Android app's prefs
+    // The system whose games are PortMaster ports, each a launch script with its .gptk ("": none).
+    std::string portsSystem;
+};
+
 // Readers are declared in NanoButtonMapReaders.h; build() calls the one for ctx.emulator.
 struct ReaderEnv {
     std::string root;                                          // "" on the device
@@ -384,6 +428,8 @@ struct ReaderEnv {
     std::function<bool(const std::string& devicePath, const std::string& text,
                        const std::map<std::string, std::string>& settings)>
         ownedRemap;
+    // This platform's places for the emulators' files; default: Android's.
+    ReaderPaths paths;
     std::string prop_(const std::string& k) const { return prop ? prop(k) : std::string(); }
 };
 MapResult build(const ReaderEnv& env, const Context& ctx, const PadModel& pad, const Catalog& cat);

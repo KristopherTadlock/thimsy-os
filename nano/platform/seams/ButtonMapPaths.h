@@ -1,0 +1,46 @@
+/*
+ * Copyright (C) 2026 The Thimsy OS Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// The ButtonMapPaths seam (CU-BMAP; nano/platform/seams/README.md): where the button map's readers
+// (NanoButtonMapReaders.cpp) find each emulator's files on this platform, and in which input space
+// the emulators store their binds. The readers are shared with drastic-nano and the host tests, so
+// they take the answer as data (bmap::ReaderPaths in NanoButtonMap.h); NanoMenuButtonMap.cpp asks
+// this seam for it each time the map opens.
+#pragma once
+
+namespace android {
+namespace bmap {
+struct ReaderPaths;   // NanoButtonMap.h
+}  // namespace bmap
+}  // namespace android
+
+namespace nanoseam {
+
+// Fills *out with this platform's places.
+//   - Firmware: leaves *out as it is (every field empty), so the readers keep Android's constants
+//     (kRaCfg, kRaAutoconfig, kRaCores, appdef::kScummvmIni ...) and the map is unchanged. Reads
+//     nothing.
+//   - Linux: plain paths; RetroArch's config folder and "~/" from Launcher::retroarchFiles, its
+//     autoconfig, saves and history beside that config, the cores the launcher loads
+//     (/usr/lib/libretro, <core>_libretro.so) with their build commits, the udev joypad driver with
+//     Thimsy Gamepad's keys and axes (player 1's event node), SDL's pads for the standalones, and
+//     PPSSPP's, ScummVM's and DraStic's files and the Ports system (platform/linux/ButtonMapPaths.cpp).
+//   - Host: the firmware's.
+// The menu thread calls it once per opening of the map, never per frame. Linux's opens one evdev
+// node (two dozen at most when player 1's key is unset) and reads one key; nothing blocks for long.
+void buttonMapPaths(android::bmap::ReaderPaths* out);
+
+}  // namespace nanoseam
