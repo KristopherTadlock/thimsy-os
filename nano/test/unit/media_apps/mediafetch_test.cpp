@@ -138,10 +138,13 @@ TEST(MediaFetch, LowestVariant) {
             "480p/index.m3u8\n";
     EXPECT_TRUE(mf::isMasterPlaylist(master));
     EXPECT_EQ(mf::pickLowestVariant(master), "360p/index.m3u8");
-    // A variant without BANDWIDTH counts as 1 and wins; the first one of several is kept.
-    EXPECT_EQ(mf::pickLowestVariant("#EXT-X-STREAM-INF:BANDWIDTH=500\na.m3u8\n#EXT-X-STREAM-INF:X=1\nb.m3u8\n"
+    // A variant without BANDWIDTH counts as 1 only when it is the first variant (no later one
+    // replaces it); after a variant with a bandwidth it is never picked.
+    EXPECT_EQ(mf::pickLowestVariant("#EXT-X-STREAM-INF:X=1\nb.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=500\na.m3u8\n"
                                     "#EXT-X-STREAM-INF:Y=2\nc.m3u8\n"),
               "b.m3u8");
+    EXPECT_EQ(mf::pickLowestVariant("#EXT-X-STREAM-INF:BANDWIDTH=500\na.m3u8\n#EXT-X-STREAM-INF:X=1\nb.m3u8\n"),
+              "a.m3u8");
     EXPECT_EQ(mf::pickLowestVariant("#EXT-X-STREAM-INF:BANDWIDTH=5\n#EXT-X-ENDLIST\n"), "");
     EXPECT_FALSE(mf::isMasterPlaylist("#EXTM3U\n#EXTINF:6,\na.ts\n"));
 }

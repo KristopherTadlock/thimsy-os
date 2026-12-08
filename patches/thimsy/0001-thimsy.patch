@@ -40772,10 +40772,10 @@ index 00000000000..474ad22bed0
 +}  // namespace nanomanual
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMediaFetch.h b/frameworks/base/cmds/gammaos-nano/NanoMediaFetch.h
 new file mode 100644
-index 00000000000..bb77ba1b6db
+index 00000000000..4e5660e3ae0
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMediaFetch.h
-@@ -0,0 +1,365 @@
+@@ -0,0 +1,374 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -40987,8 +40987,10 @@ index 00000000000..bb77ba1b6db
 +}
 +
 +// A master playlist's lowest-bandwidth variant, as written (resolve it against the master's URL);
-+// "" when the text has no variant. A variant without BANDWIDTH counts as 1 bit/s, the first such
-+// one kept, as the player has always picked them (the most reliable choice on these devices).
++// "" when the text has no variant. A variant without BANDWIDTH is taken only when it comes first
++// (it then counts as 1 bit/s and no later variant replaces it); after a variant with a bandwidth it
++// is never picked. This is how the player has always picked them (the most reliable choice on
++// these devices).
 +inline std::string pickLowestVariant(const std::string& text) {
 +    std::string bestUrl;
 +    long bestBw = -1;
@@ -41128,14 +41130,21 @@ index 00000000000..bb77ba1b6db
 +}
 +
 +// The IPTV or radio list from `url` into `dst` (a temporary name the caller renames into place).
-+// True only when a list that looks right arrived. `dst` is removed first, so a stale file from an
-+// earlier run is never taken for this download.
++// True only when the download completed and a list that looks right arrived. `dst` is removed first,
++// so a stale file from an earlier run is never taken for this download. A download cut short (the
++// timeout, a dropped connection, the cap) or an error the build can see (Linux: an answer of 400 or
++// more) is refused and its file removed, so the caller keeps the list it had (CU-MEDIA-APPS-3).
 +inline bool fetchList(const std::string& url, const std::string& dst, const char* userAgent,
 +                      int64_t moreThanBytes, bool bareUrls) {
 +    if (!nanoseam::http::urlAllowed(url)) return false;
 +    unlink(dst.c_str());
-+    nanoseam::http::download(request(url, userAgent, kListTimeoutSec), dst, nanoseam::http::ProgressFn(),
-+                             nanoseam::http::CancelFn(), kListCapBytes);
++    const nanoseam::http::Response r =
++            nanoseam::http::download(request(url, userAgent, kListTimeoutSec), dst, nanoseam::http::ProgressFn(),
++                                     nanoseam::http::CancelFn(), kListCapBytes);
++    if (r.status != nanoseam::http::Status::Ok) {
++        unlink(dst.c_str());
++        return false;
++    }
 +    return listFileLooksRight(dst, moreThanBytes, bareUrls);
 +}
 +
@@ -257839,10 +257848,10 @@ index 00000000000..0cdb64c7460
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/hlsfetch_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/hlsfetch_test.cpp
 new file mode 100644
-index 00000000000..031ff1feea3
+index 00000000000..241bbe6788e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/hlsfetch_test.cpp
-@@ -0,0 +1,345 @@
+@@ -0,0 +1,358 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -258072,7 +258081,11 @@ index 00000000000..031ff1feea3
 +    ASSERT_TRUE(pointer.ok());
 +    NanoHls h(pointer.url("/listen.pls"), /*directHint=*/true);
 +    ASSERT_TRUE(h.start());
-+    EXPECT_EQ(readAll(h), "OggS" + bytes('o', 40960));
++    // The ICY head is part of the bytes on both builds: curl --http0.9 (Android) and libcurl's
++    // CURLOPT_HTTP09_ALLOWED (Linux) read an "ICY 200 OK" answer whole as body, and the demuxer
++    // finds the audio after it. route_server sends no Content-Length when streamBytes > 0.
++    EXPECT_EQ(readAll(h), std::string("ICY 200 OK\r\nConnection: close\r\nicy-name: Thimsy Test\r\n\r\n") + "OggS" +
++                                  bytes('o', 40960));
 +    EXPECT_EQ(s.hits("/stream"), 1);   // a clean end is not reconnected
 +    const std::string head = s.lastHead("/stream");
 +    EXPECT_TRUE(hasHeader(head, "Icy-MetaData: 0"));
@@ -258168,6 +258181,12 @@ index 00000000000..031ff1feea3
 +            r.body = "http://a.example/live\nhttp://b.example/live\n";
 +        } else if (path == "/short") {
 +            r.body = "#EXTM3U\n";
++        } else if (path == "/cut") {
++            // A list whose head looks right, cut after 100 more bytes of a promised 100000 (curl 18).
++            r.headers = "Content-Length: 100000\r\n";
++            r.body = "#EXTM3U\n#EXTINF:-1 group-title=\"News\",Channel One\nhttps://x.example/one.m3u8\n";
++            r.block = bytes('#', 100);
++            r.streamBytes = 100;
 +        } else {
 +            r.code = 404;
 +            r.reason = "Not Found";
@@ -258183,6 +258202,9 @@ index 00000000000..031ff1feea3
 +    EXPECT_FALSE(mf::fetchList(s.url("/radio.m3u"), dst, mf::kIptvUserAgent, 64, false));   // IPTV wants #EXTM3U
 +    EXPECT_FALSE(mf::fetchList(s.url("/short"), dst, mf::kIptvUserAgent, 64, false));
 +    EXPECT_FALSE(mf::fetchList(s.url("/missing"), dst, mf::kRadioUserAgent, 16, true));
++    // A download cut short is refused and removed, though its head looks right (CU-MEDIA-APPS-3).
++    EXPECT_FALSE(mf::fetchList(s.url("/cut"), dst, mf::kIptvUserAgent, 64, false));
++    EXPECT_NE(access(dst.c_str(), F_OK), 0);
 +    // A stale file is never taken for a failed download.
 +    EXPECT_TRUE(mf::fetchList(s.url("/radio.m3u"), dst, mf::kRadioUserAgent, 16, true));
 +    EXPECT_FALSE(mf::fetchList("http://127.0.0.1:1/refused", dst, mf::kRadioUserAgent, 16, true));
@@ -258310,10 +258332,10 @@ index 00000000000..dff09df445a
 +-include $(wildcard $(MA_O)/*/*.d $(MA_O)/*/*/*.d $(MA_O)/*/*/*/*.d $(MA_O)/*/*/*/*/*.d)
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/media_apps_ffmpeg_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/media_apps_ffmpeg_test.cpp
 new file mode 100644
-index 00000000000..40e896e4259
+index 00000000000..5961d8c6702
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/media_apps_ffmpeg_test.cpp
-@@ -0,0 +1,707 @@
+@@ -0,0 +1,739 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -258339,6 +258361,7 @@ index 00000000000..40e896e4259
 +//     "albumart" buffer;
 +//   - an audio seek as NanoAudio makes it (seekTo PREVIOUS_SYNC on its cached extractor, a new
 +//     codec, flush): the first sample holds the target and the sound from there is what is left;
++//   - the DSi Menu Music's WAV (16-bit PCM, "audio/raw", the raw-PCM codec) and its loop by seek(0);
 +//   - a streaming custom data source as NanoHls is to the extractor (no size, short reads, reads
 +//     with nothing yet): AAC in MPEG-TS (IPTV's audio), MP3 (a radio station), H.264 in MPEG-TS;
 +//   - NanoHls itself (nano/NanoHls.cpp over Linux's Http) feeding the extractor: an HLS list of
@@ -258424,7 +258447,7 @@ index 00000000000..40e896e4259
 +
 +enum AVSampleFormat sampleFormatFor(const char* name) {
 +    const std::string n = name;
-+    if (n == "flac" || n == "mp2") return AV_SAMPLE_FMT_S16;
++    if (n == "flac" || n == "mp2" || n == "pcm_s16le") return AV_SAMPLE_FMT_S16;
 +    return AV_SAMPLE_FMT_FLTP;   // aac, libmp3lame
 +}
 +
@@ -258989,7 +259012,9 @@ index 00000000000..40e896e4259
 +}
 +
 +TEST_F(MediaAppsTest, RadioStationThroughNanoHls) {
-+    // An Icecast MP3 station (directHint): NanoHls streams it, the extractor reads it.
++    // An Icecast MP3 station (directHint): NanoHls streams it, the extractor reads it. The extractor
++    // sees the ICY head first (the status line and headers, read as body by curl --http0.9 on both
++    // builds) and finds the MP3 after it.
 +    const std::string path = dir_ / "radio.mp3";
 +    Tone t;
 +    t.encoders = {"libmp3lame"};
@@ -259021,12 +259046,41 @@ index 00000000000..40e896e4259
 +    AMediaExtractor_delete(ex);
 +    hls.requestStop();
 +}
++
++TEST_F(MediaAppsTest, MenuAmbianceWavLoops) {
++    // The DSi Menu Music on Linux (CU-MEDIA-APPS-8): NanoAudioPlayer::open on menu_ambiance.wav,
++    // 16-bit PCM in WAV, the back end's raw-PCM codec, looped by seek(0).
++    const std::string path = dir_ / "ambiance.wav";
++    Tone t;
++    t.encoders = {"pcm_s16le"};
++    if (!writeTone(path, t)) GTEST_SKIP();
++    AMediaExtractor* ex = openFile(path);
++    ASSERT_TRUE(ex != nullptr);
++    std::string mime;
++    const int tr = findTrack(ex, "audio/", &mime);
++    ASSERT_GE(tr, 0);
++    EXPECT_EQ(mime, "audio/raw");
++    ASSERT_EQ(AMediaExtractor_selectTrack(ex, (size_t)tr), AMEDIA_OK);
++    const Decoded d = decodeFromHere(ex, tr, mime);
++    EXPECT_TRUE(d.eos);
++    EXPECT_EQ(d.rate, 48000);
++    EXPECT_EQ(d.channels, 2);
++    // A second, rounded up to whole 1024-sample frames by the writer.
++    EXPECT_NEAR((double)d.samples, 48000.0, 48000.0 * 0.05);
++    // The loop: back to the start, and the same sound again.
++    ASSERT_EQ(AMediaExtractor_seekTo(ex, 0, kPreviousSync), AMEDIA_OK);
++    EXPECT_EQ(AMediaExtractor_getSampleTime(ex), 0);
++    const Decoded again = decodeFromHere(ex, tr, mime);
++    EXPECT_TRUE(again.eos);
++    EXPECT_EQ(again.samples, d.samples);
++    AMediaExtractor_delete(ex);
++}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/mediafetch_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/mediafetch_test.cpp
 new file mode 100644
-index 00000000000..c70863e47cb
+index 00000000000..63fdb95b60f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/mediafetch_test.cpp
-@@ -0,0 +1,247 @@
+@@ -0,0 +1,250 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -259167,10 +259221,13 @@ index 00000000000..c70863e47cb
 +            "480p/index.m3u8\n";
 +    EXPECT_TRUE(mf::isMasterPlaylist(master));
 +    EXPECT_EQ(mf::pickLowestVariant(master), "360p/index.m3u8");
-+    // A variant without BANDWIDTH counts as 1 and wins; the first one of several is kept.
-+    EXPECT_EQ(mf::pickLowestVariant("#EXT-X-STREAM-INF:BANDWIDTH=500\na.m3u8\n#EXT-X-STREAM-INF:X=1\nb.m3u8\n"
++    // A variant without BANDWIDTH counts as 1 only when it is the first variant (no later one
++    // replaces it); after a variant with a bandwidth it is never picked.
++    EXPECT_EQ(mf::pickLowestVariant("#EXT-X-STREAM-INF:X=1\nb.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=500\na.m3u8\n"
 +                                    "#EXT-X-STREAM-INF:Y=2\nc.m3u8\n"),
 +              "b.m3u8");
++    EXPECT_EQ(mf::pickLowestVariant("#EXT-X-STREAM-INF:BANDWIDTH=500\na.m3u8\n#EXT-X-STREAM-INF:X=1\nb.m3u8\n"),
++              "a.m3u8");
 +    EXPECT_EQ(mf::pickLowestVariant("#EXT-X-STREAM-INF:BANDWIDTH=5\n#EXT-X-ENDLIST\n"), "");
 +    EXPECT_FALSE(mf::isMasterPlaylist("#EXTM3U\n#EXTINF:6,\na.ts\n"));
 +}

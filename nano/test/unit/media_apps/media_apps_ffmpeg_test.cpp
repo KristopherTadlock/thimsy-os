@@ -23,6 +23,7 @@
 //     "albumart" buffer;
 //   - an audio seek as NanoAudio makes it (seekTo PREVIOUS_SYNC on its cached extractor, a new
 //     codec, flush): the first sample holds the target and the sound from there is what is left;
+//   - the DSi Menu Music's WAV (16-bit PCM, "audio/raw", the raw-PCM codec) and its loop by seek(0);
 //   - a streaming custom data source as NanoHls is to the extractor (no size, short reads, reads
 //     with nothing yet): AAC in MPEG-TS (IPTV's audio), MP3 (a radio station), H.264 in MPEG-TS;
 //   - NanoHls itself (nano/NanoHls.cpp over Linux's Http) feeding the extractor: an HLS list of
@@ -108,7 +109,7 @@ bool encodeAndWrite(AVCodecContext* enc, AVFormatContext* oc, AVStream* st, AVFr
 
 enum AVSampleFormat sampleFormatFor(const char* name) {
     const std::string n = name;
-    if (n == "flac" || n == "mp2") return AV_SAMPLE_FMT_S16;
+    if (n == "flac" || n == "mp2" || n == "pcm_s16le") return AV_SAMPLE_FMT_S16;
     return AV_SAMPLE_FMT_FLTP;   // aac, libmp3lame
 }
 
@@ -673,7 +674,9 @@ TEST_F(MediaAppsTest, IptvHlsThroughNanoHls) {
 }
 
 TEST_F(MediaAppsTest, RadioStationThroughNanoHls) {
-    // An Icecast MP3 station (directHint): NanoHls streams it, the extractor reads it.
+    // An Icecast MP3 station (directHint): NanoHls streams it, the extractor reads it. The extractor
+    // sees the ICY head first (the status line and headers, read as body by curl --http0.9 on both
+    // builds) and finds the MP3 after it.
     const std::string path = dir_ / "radio.mp3";
     Tone t;
     t.encoders = {"libmp3lame"};
@@ -704,4 +707,33 @@ TEST_F(MediaAppsTest, RadioStationThroughNanoHls) {
     EXPECT_NEAR((double)d.samples, 88200.0, 44100.0 * 0.15);
     AMediaExtractor_delete(ex);
     hls.requestStop();
+}
+
+TEST_F(MediaAppsTest, MenuAmbianceWavLoops) {
+    // The DSi Menu Music on Linux (CU-MEDIA-APPS-8): NanoAudioPlayer::open on menu_ambiance.wav,
+    // 16-bit PCM in WAV, the back end's raw-PCM codec, looped by seek(0).
+    const std::string path = dir_ / "ambiance.wav";
+    Tone t;
+    t.encoders = {"pcm_s16le"};
+    if (!writeTone(path, t)) GTEST_SKIP();
+    AMediaExtractor* ex = openFile(path);
+    ASSERT_TRUE(ex != nullptr);
+    std::string mime;
+    const int tr = findTrack(ex, "audio/", &mime);
+    ASSERT_GE(tr, 0);
+    EXPECT_EQ(mime, "audio/raw");
+    ASSERT_EQ(AMediaExtractor_selectTrack(ex, (size_t)tr), AMEDIA_OK);
+    const Decoded d = decodeFromHere(ex, tr, mime);
+    EXPECT_TRUE(d.eos);
+    EXPECT_EQ(d.rate, 48000);
+    EXPECT_EQ(d.channels, 2);
+    // A second, rounded up to whole 1024-sample frames by the writer.
+    EXPECT_NEAR((double)d.samples, 48000.0, 48000.0 * 0.05);
+    // The loop: back to the start, and the same sound again.
+    ASSERT_EQ(AMediaExtractor_seekTo(ex, 0, kPreviousSync), AMEDIA_OK);
+    EXPECT_EQ(AMediaExtractor_getSampleTime(ex), 0);
+    const Decoded again = decodeFromHere(ex, tr, mime);
+    EXPECT_TRUE(again.eos);
+    EXPECT_EQ(again.samples, d.samples);
+    AMediaExtractor_delete(ex);
 }

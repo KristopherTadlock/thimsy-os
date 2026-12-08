@@ -209,8 +209,10 @@ inline std::string resolveStationPointer(const std::string& body, const std::str
 }
 
 // A master playlist's lowest-bandwidth variant, as written (resolve it against the master's URL);
-// "" when the text has no variant. A variant without BANDWIDTH counts as 1 bit/s, the first such
-// one kept, as the player has always picked them (the most reliable choice on these devices).
+// "" when the text has no variant. A variant without BANDWIDTH is taken only when it comes first
+// (it then counts as 1 bit/s and no later variant replaces it); after a variant with a bandwidth it
+// is never picked. This is how the player has always picked them (the most reliable choice on
+// these devices).
 inline std::string pickLowestVariant(const std::string& text) {
     std::string bestUrl;
     long bestBw = -1;
@@ -350,14 +352,21 @@ inline std::string fetchText(const std::string& url, const nanoseam::http::Cance
 }
 
 // The IPTV or radio list from `url` into `dst` (a temporary name the caller renames into place).
-// True only when a list that looks right arrived. `dst` is removed first, so a stale file from an
-// earlier run is never taken for this download.
+// True only when the download completed and a list that looks right arrived. `dst` is removed first,
+// so a stale file from an earlier run is never taken for this download. A download cut short (the
+// timeout, a dropped connection, the cap) or an error the build can see (Linux: an answer of 400 or
+// more) is refused and its file removed, so the caller keeps the list it had (CU-MEDIA-APPS-3).
 inline bool fetchList(const std::string& url, const std::string& dst, const char* userAgent,
                       int64_t moreThanBytes, bool bareUrls) {
     if (!nanoseam::http::urlAllowed(url)) return false;
     unlink(dst.c_str());
-    nanoseam::http::download(request(url, userAgent, kListTimeoutSec), dst, nanoseam::http::ProgressFn(),
-                             nanoseam::http::CancelFn(), kListCapBytes);
+    const nanoseam::http::Response r =
+            nanoseam::http::download(request(url, userAgent, kListTimeoutSec), dst, nanoseam::http::ProgressFn(),
+                                     nanoseam::http::CancelFn(), kListCapBytes);
+    if (r.status != nanoseam::http::Status::Ok) {
+        unlink(dst.c_str());
+        return false;
+    }
     return listFileLooksRight(dst, moreThanBytes, bareUrls);
 }
 

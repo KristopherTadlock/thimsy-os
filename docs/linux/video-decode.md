@@ -79,7 +79,7 @@ The music, video, IPTV and radio players use the same NDK calls, so they need no
 - **An audio seek lands on the target.** With only audio selected, the samples before the target are dropped after FFmpeg's seek, so the first sample holds it, as on Android. NanoAudio counts its position from the target. A video seek keeps FFmpeg's key frame.
 - **Streams.** IPTV and radio play from NanoHls's custom data source: no size, so the extractor reads it forward only. NanoHls fetches through the Http seam (libcurl on Linux; `nano/NanoMediaFetch.h`).
 
-Host tests: `nano/test/unit/media_apps/media_apps.mk` (`mediafetch_test`, `hlsfetch_test`, and `media_apps_ffmpeg_test` where the host has FFmpeg 7).
+Host tests: `nano/test/unit/media_apps/media_apps.mk` (`mediafetch_test`, `hlsfetch_test`, and `media_apps_ffmpeg_test` where the host has FFmpeg 7), run by `tests/run.sh` as the `nano-media-apps` suite. `media_apps_ffmpeg_test` also covers the DSi Menu Music's 16-bit WAV (`audio/raw`) and its loop by a seek to 0.
 
 ## Not done yet
 

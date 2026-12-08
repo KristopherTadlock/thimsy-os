@@ -227,7 +227,11 @@ TEST_F(HlsFetchTest, StationPointerLeadsToAShoutcastStream) {
     ASSERT_TRUE(pointer.ok());
     NanoHls h(pointer.url("/listen.pls"), /*directHint=*/true);
     ASSERT_TRUE(h.start());
-    EXPECT_EQ(readAll(h), "OggS" + bytes('o', 40960));
+    // The ICY head is part of the bytes on both builds: curl --http0.9 (Android) and libcurl's
+    // CURLOPT_HTTP09_ALLOWED (Linux) read an "ICY 200 OK" answer whole as body, and the demuxer
+    // finds the audio after it. route_server sends no Content-Length when streamBytes > 0.
+    EXPECT_EQ(readAll(h), std::string("ICY 200 OK\r\nConnection: close\r\nicy-name: Thimsy Test\r\n\r\n") + "OggS" +
+                                  bytes('o', 40960));
     EXPECT_EQ(s.hits("/stream"), 1);   // a clean end is not reconnected
     const std::string head = s.lastHead("/stream");
     EXPECT_TRUE(hasHeader(head, "Icy-MetaData: 0"));
@@ -323,6 +327,12 @@ TEST_F(HlsFetchTest, ListDownloads) {
             r.body = "http://a.example/live\nhttp://b.example/live\n";
         } else if (path == "/short") {
             r.body = "#EXTM3U\n";
+        } else if (path == "/cut") {
+            // A list whose head looks right, cut after 100 more bytes of a promised 100000 (curl 18).
+            r.headers = "Content-Length: 100000\r\n";
+            r.body = "#EXTM3U\n#EXTINF:-1 group-title=\"News\",Channel One\nhttps://x.example/one.m3u8\n";
+            r.block = bytes('#', 100);
+            r.streamBytes = 100;
         } else {
             r.code = 404;
             r.reason = "Not Found";
@@ -338,6 +348,9 @@ TEST_F(HlsFetchTest, ListDownloads) {
     EXPECT_FALSE(mf::fetchList(s.url("/radio.m3u"), dst, mf::kIptvUserAgent, 64, false));   // IPTV wants #EXTM3U
     EXPECT_FALSE(mf::fetchList(s.url("/short"), dst, mf::kIptvUserAgent, 64, false));
     EXPECT_FALSE(mf::fetchList(s.url("/missing"), dst, mf::kRadioUserAgent, 16, true));
+    // A download cut short is refused and removed, though its head looks right (CU-MEDIA-APPS-3).
+    EXPECT_FALSE(mf::fetchList(s.url("/cut"), dst, mf::kIptvUserAgent, 64, false));
+    EXPECT_NE(access(dst.c_str(), F_OK), 0);
     // A stale file is never taken for a failed download.
     EXPECT_TRUE(mf::fetchList(s.url("/radio.m3u"), dst, mf::kRadioUserAgent, 16, true));
     EXPECT_FALSE(mf::fetchList("http://127.0.0.1:1/refused", dst, mf::kRadioUserAgent, 16, true));
