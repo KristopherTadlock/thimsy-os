@@ -1,0 +1,183 @@
+/*
+ * Copyright (C) 2026 The Thimsy OS Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// Linux's Updater (UpdaterLinux.h; CU-UPDATER) on a scratch folder and a scratch property store: the
+// browser's folders, an update file's manifest (archives written here as tools/mkupdate.py writes
+// them), the confirm's manifest.json and its refusals, the stage's keys, and the Preparing screen's
+// states and reasons.
+
+#include "UpdaterLinux.h"
+
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+
+#include <map>
+#include <string>
+#include <vector>
+
+#include <cutils/properties.h>
+
+#include "compat_test_util.h"
+
+using namespace nanolinux::updater;
+
+namespace {
+
+std::string get(const char* key) {
+    char v[PROPERTY_VALUE_MAX] = {};
+    property_get(key, v, "");
+    return v;
+}
+
+void writeBytes(const std::string& path, const std::string& bytes) {
+    FILE* f = fopen(path.c_str(), "wb");
+    ASSERT_TRUE(f != nullptr) << path;
+    fwrite(bytes.data(), 1, bytes.size(), f);
+    fclose(f);
+}
+
+// A ustar member header for name and size (the checksum filled in), as Python's tarfile writes it.
+std::string header(const std::string& name, size_t size) {
+    unsigned char h[512] = {};
+    snprintf((char*)h, 100, "%s", name.c_str());
+    snprintf((char*)h + 100, 8, "%07o", 0644);
+    snprintf((char*)h + 108, 8, "%07o", 0);
+    snprintf((char*)h + 116, 8, "%07o", 0);
+    snprintf((char*)h + 124, 12, "%011o", (unsigned)size);
+    snprintf((char*)h + 136, 12, "%011o", 0);
+    memset(h + 148, ' ', 8);
+    h[156] = '0';
+    memcpy(h + 257, "ustar\0" "00", 8);
+    unsigned sum = 0;
+    for (unsigned char b : h) sum += b;
+    snprintf((char*)h + 148, 8, "%06o", sum);
+    h[155] = ' ';
+    return std::string((const char*)h, sizeof h);
+}
+
+std::string archive(const std::string& firstName, const std::string& manifest) {
+    std::string out = header(firstName, manifest.size()) + manifest;
+    out.resize((out.size() + 511) / 512 * 512, '\0');
+    out += header("boot.img", 3) + "abc";
+    out.resize((out.size() + 511) / 512 * 512, '\0');
+    out.append(1024, '\0');
+    return out;
+}
+
+const char* const kManifest =
+    "# Thimsy Linux update file\nformat=1\ndevice=anbernic-rg-arc-d\nfamily=rk3566\nversion=0.2.0\nrelease=test 49\n"
+    "signature=none\nimage.boot.file=boot.img\nimage.boot.size=3\nimage.boot.sha256="
+    "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\n"
+    "image.root.file=root.erofs\nimage.root.size=1048576\nimage.root.sha256="
+    "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\n";
+
+class UpdaterLinuxTest : public compat_test::StoreTest {
+ protected:
+    std::string file(const std::string& name, const std::string& bytes) {
+        const std::string p = dir_ / name;
+        writeBytes(p, bytes);
+        return p;
+    }
+};
+
+}  // namespace
+
+TEST_F(UpdaterLinuxTest, TheBrowserScansTheCardAndEachDrive) {
+    const std::string storage = dir_ / "storage";
+    for (const char* d : {"", "/.config", "/emulated", "/emulated/0", "/self", "/9602-C755", "/1234-ABCD"})
+        mkdir((storage + d).c_str(), 0755);
+    writeBytes(storage + "/notadrive", "x");
+    const std::vector<std::string> dirs = scanDirs(storage);
+    const std::vector<std::string> want = {storage + "/emulated/0", storage + "/emulated/0/Download",
+                                           storage + "/1234-ABCD", storage + "/9602-C755"};
+    EXPECT_EQ(want, dirs);
+    EXPECT_EQ(std::string(".update.tar"), nanoseam::updateSource().suffix);
+}
+
+TEST_F(UpdaterLinuxTest, PrepareWritesTheConfirmsManifest) {
+    const std::string pkg = dir_ / "pkg";
+    const std::string f = file("u.update.tar", archive("manifest", kManifest));
+    ASSERT_EQ(nano::OtaUnpackResult::Ok, prepare(f, pkg, "anbernic-rg-arc-d", "rk3566"));
+    const std::string json = compat_test::readFile(pkg + "/manifest.json");
+    EXPECT_NE(std::string::npos, json.find("\"version\": \"0.2.0\"")) << json;
+    EXPECT_NE(std::string::npos, json.find("{\"name\": \"boot\", \"type\": \"kernel\", \"size\": 3}")) << json;
+    EXPECT_NE(std::string::npos, json.find("{\"name\": \"root\", \"type\": \"system\", \"size\": 1048576}")) << json;
+    EXPECT_EQ(std::string::npos, json.find("uboot")) << "no U-Boot in this file";
+    EXPECT_EQ(f, preparedSource(pkg));
+}
+
+TEST_F(UpdaterLinuxTest, PrepareRefusesOtherDevicesAndOtherFiles) {
+    const std::string pkg = dir_ / "pkg";
+    const std::string f = file("u.update.tar", archive("manifest", kManifest));
+    EXPECT_EQ(nano::OtaUnpackResult::Invalid, prepare(f, pkg, "powkiddy-rgb30", "rk3566"));
+    EXPECT_EQ("", preparedSource(pkg));
+    EXPECT_EQ(nano::OtaUnpackResult::Invalid, prepare(f, pkg, "anbernic-rg-arc-d", "h700"));
+    EXPECT_EQ(nano::OtaUnpackResult::Invalid, prepare(f, pkg, "", ""));
+    // Not a manifest first, not format 1, not an archive at all.
+    EXPECT_EQ(nano::OtaUnpackResult::Invalid,
+              prepare(file("a.update.tar", archive("boot.img", kManifest)), pkg, "anbernic-rg-arc-d", "rk3566"));
+    std::string two = kManifest;
+    two.replace(two.find("format=1"), 8, "format=2");
+    EXPECT_EQ(nano::OtaUnpackResult::Invalid,
+              prepare(file("b.update.tar", archive("manifest", two)), pkg, "anbernic-rg-arc-d", "rk3566"));
+    EXPECT_EQ(nano::OtaUnpackResult::Invalid,
+              prepare(file("c.update.tar", std::string(2048, 'z')), pkg, "anbernic-rg-arc-d", "rk3566"));
+    // A damaged header checksum.
+    std::string bad = archive("manifest", kManifest);
+    bad[99] = 'x';   // inside the name field: the checksum no longer matches
+    std::map<std::string, std::string> kv;
+    std::string err;
+    EXPECT_FALSE(readManifest(file("d.update.tar", bad), &kv, &err));
+    EXPECT_NE(std::string::npos, err.find("checksum")) << err;
+}
+
+TEST_F(UpdaterLinuxTest, StagingWritesTheKeysTheSessionReads) {
+    nanoseam::updateStage("ps3", "/storage/1234-ABCD/thimsy-linux-0.2.0-anbernic-rg-arc-d.update.tar");
+    EXPECT_EQ("/storage/1234-ABCD/thimsy-linux-0.2.0-anbernic-rg-arc-d.update.tar", get(kPackageKey));
+    EXPECT_EQ("queued", get(kStateKey));
+    EXPECT_EQ("0", get(kProgressKey));
+    EXPECT_EQ("1", get(kPrestageKey));
+    // A path longer than a key holds: the key stays empty and the session reads the folder's source.
+    const std::string longPath = "/storage/emulated/0/Download/" + std::string(80, 'x') + ".update.tar";
+    nanoseam::updateStage("", longPath.c_str());
+    EXPECT_EQ("", get(kPackageKey));
+    EXPECT_FALSE(nanoseam::updateFinish()) << "Linux restarts the device itself";
+}
+
+TEST_F(UpdaterLinuxTest, ThePreparingScreenFollowsTheSession) {
+    int pct = -1;
+    std::string err;
+    EXPECT_EQ(nanoseam::UpdateStageState::Running, stageState("queued", "", 100, &pct, &err));
+    EXPECT_EQ(0, pct);
+    EXPECT_EQ(nanoseam::UpdateStageState::Running, stageState("writing", "42", 100, &pct, &err));
+    EXPECT_EQ(42, pct);
+    EXPECT_EQ(nanoseam::UpdateStageState::Running, stageState("verifying", "999", 100, &pct, &err));
+    EXPECT_EQ(0, pct) << "a percentage that is not 0 to 100 reads 0";
+    EXPECT_EQ(nanoseam::UpdateStageState::Ready, stageState("ready", "100", 100, &pct, &err));
+    EXPECT_EQ(nanoseam::UpdateStageState::Failed, stageState("failed:device", "", 100, &pct, &err));
+    EXPECT_EQ("This update file is for another device.", err);
+    EXPECT_EQ(nanoseam::UpdateStageState::Failed, stageState("failed:crashed", "", 100, &pct, &err));
+    EXPECT_EQ("The updater stopped unexpectedly.", err);
+    // Nobody took it: the session has no Update module, or it never got the request.
+    EXPECT_EQ(nanoseam::UpdateStageState::Running, stageState("queued", "", kQueuedTimeoutMs, &pct, &err));
+    EXPECT_EQ(nanoseam::UpdateStageState::Failed, stageState("queued", "", kQueuedTimeoutMs + 1, &pct, &err));
+    EXPECT_EQ("The system did not start the update.", err);
+    for (const char* r : {"nofile", "format", "damaged", "device", "family", "signature", "nodisk", "emmc", "layout",
+                          "busy", "space", "io", "readback"}) {
+        EXPECT_NE("The updater stopped unexpectedly.", reasonText(r)) << r;
+    }
+}

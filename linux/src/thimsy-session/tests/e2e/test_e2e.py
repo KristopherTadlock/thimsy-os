@@ -1387,5 +1387,35 @@ class NetworkShareRefused(SessionCase):
         self.assertIn("not mounted: signin", self.log())
 
 
+class SystemUpdate(SessionCase):
+    """The Update module (src/modules/Update.h, CU-UPDATER) with a fake thimsy-update: the update
+    verb with Nano's package key, the tool run on the file under the root, its state as Nano reads
+    it, a refused path, and Nano's first frame settling once (not a trial boot here)."""
+
+    FILE = "/storage/THIMSY/thimsy-linux-0.2.0-anbernic-rg-arc-d.update.tar"
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.write(cls.FILE, b"tar")
+        r.write("/proc/cmdline", "console=ttyS2 root=PARTUUID=abc\n")
+        r.tool("thimsy-update", TOOL +
+               'if [ "$1" = apply ]; then printf ready > "$THIMSY_ROOT/run/thimsy/props/sys.thimsy.update.state"; fi\n')
+
+    def test_the_verb_and_the_first_frame(self):
+        self.set_prop("sys.thimsy.nano.first_frame", "1")
+        wait_for(lambda: self.ran("thimsy-update settle"), what="settle at the first frame")
+        self.set_prop("sys.gammaos.ota.package", self.FILE)
+        self.set_prop("sys.thimsy.session.request", "1:update")
+        wait_for(lambda: self.prop("sys.thimsy.session.done") == "1:ok", what="update accepted")
+        wait_for(lambda: self.ran("thimsy-update apply"), what="apply")
+        self.assertEqual(self.ran("thimsy-update apply"), ["thimsy-update apply " + self.r.p(self.FILE)])
+        wait_for(lambda: self.prop("sys.thimsy.update.state") == "ready", what="ready")
+        self.set_prop("sys.thimsy.session.request", "2:update:/etc/passwd")
+        wait_for(lambda: self.prop("sys.thimsy.session.done").startswith("2:error:"), what="refused")
+        # The refusal says why at once, so Nano does not wait out its queued timeout.
+        self.assertEqual(self.prop("sys.thimsy.update.state"), "failed:nofile")
+        self.assertEqual(len(self.ran("thimsy-update settle")), 1)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

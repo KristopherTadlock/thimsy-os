@@ -27,6 +27,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 import uuid
@@ -215,17 +216,27 @@ class Rk3566CardTest(unittest.TestCase):
         out = self.result.stdout
         calls = self.rig.calls()
         self.assertEqual([c["tool"] for c in calls], TOOLS_ORDER_RK3566, out)
-        # The runner's order: common 10, 20, the family's 22 and 25, common 28, 30, 40.
+        # The runner's order: common 10, 20, the family's 22 and 25, common 28, 30, 40, the
+        # family's 50 (the update file, CU-UPDATER).
         steps = re.findall(r">>> thimsy post-image: (\S+)", out)
         self.assertEqual(steps, [
             "common/post-image.d/10-erofs.sh", "common/post-image.d/20-data.sh",
             "rk3566/post-image.d/22-uboot.sh", "rk3566/post-image.d/25-boot-img.sh",
             "common/post-image.d/28-info.sh", "common/post-image.d/30-genimage.sh",
-            "common/post-image.d/40-gpt-check.sh"])
+            "common/post-image.d/40-gpt-check.sh", "rk3566/post-image.d/50-update-file.sh"])
         bin_ = self.rig.bin
         cards = bin_ / "cards"
         for dev in ARC:
             self.assertTrue((bin_ / ("thimsy-%s.img" % dev)).is_file())
+            # The update file holds the card's own images (CU-UPDATER).
+            upd = bin_ / ("thimsy-linux-%s-%s.update.tar" % (RELEASE, dev))
+            self.assertTrue(upd.is_file(), upd)
+            with tarfile.open(str(upd)) as tar:
+                self.assertEqual(["manifest", "uboot.itb", "boot.img", "root.erofs"], tar.getnames())
+                man = tar.extractfile("manifest").read().decode()
+                self.assertIn("device=%s" % dev, man.splitlines())
+                self.assertEqual((cards / dev / "rootfs.erofs").read_bytes(),
+                                 tar.extractfile("root.erofs").read())
             for f in ("rootfs.erofs", "data.ext4", "boot.img", "idbloader.img", "u-boot.itb",
                       "info.vfat", "genimage.cfg"):
                 self.assertTrue((cards / dev / f).is_file(), f)
@@ -474,6 +485,7 @@ class Rk3566OtherRunsTest(unittest.TestCase):
         shutil.copytree(str(LINUX / "board"), str(board / "board"))
         shutil.copytree(str(LINUX / "configs"), str(board / "configs"))
         shutil.copytree(str(LINUX / "tools"), str(board / "tools"))
+        shutil.copytree(str(LINUX / "src/thimsy-update/tools"), str(board / "src/thimsy-update/tools"))
         write_lf(board / "board/rk3566/common/rootfs-overlay/etc/init.d/deferred/D35bluetooth", "family\n")
 
         def run(device: str) -> "subprocess.CompletedProcess[str]":

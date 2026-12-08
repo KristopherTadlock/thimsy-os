@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Thimsy OS contributors
+//
+// System Update (linux/docs/update.md; DECISIONS.md CU-UPDATER): the session's side of
+// thimsy-update.
+//
+//   - Verb "update:<path>", and "update" alone, which takes the path from sys.gammaos.ota.package
+//     (or, when that is empty because the path is longer than a key holds, from the first line of
+//     /run/thimsy/update/source, which Nano's Linux Updater writes when it prepares the file):
+//     Nano's System Update writes that key and sys.gammaos.ota.prestage=1, the key Android's init
+//     starts its flasher on; Nano's Linux control-key row (controlkeys.d/ota.inc) turns that into
+//     this verb. The module runs "thimsy-update apply <path>", which writes
+//     sys.thimsy.update.state and sys.thimsy.update.progress as it goes; one apply at a time. While
+//     it runs, a sleep becomes a doze (the screen goes off, the card keeps being written).
+//   - Nano's first frame (sys.thimsy.nano.first_frame=1), once per session: on a trial boot
+//     (thimsy.slot=next on the command line, which boot.cmd adds) "thimsy-update commit" makes the
+//     new system the card's; on any other boot "thimsy-update settle" clears a trial that failed
+//     and says so in sys.thimsy.update.result.
+//
+// A child that dies without writing its state (a crash, a signal) leaves "failed:crashed", so
+// Nano's progress screen never waits for ever.
+#pragma once
+
+#include <memory>
+#include <string>
+
+#include "core/Module.h"
+
+namespace thimsy {
+namespace session {
+
+namespace update {
+
+constexpr const char* kVerb = "update";
+constexpr const char* kPackageKey = "sys.gammaos.ota.package";
+constexpr const char* kPreparedSource = "/run/thimsy/update/source";
+constexpr const char* kStateKey = "sys.thimsy.update.state";
+constexpr const char* kProgressKey = "sys.thimsy.update.progress";
+constexpr const char* kFirstFrameKey = "sys.thimsy.nano.first_frame";
+constexpr const char* kTool = "/usr/libexec/thimsy/thimsy-update";
+constexpr const char* kLog = "/run/thimsy/log/update.log";
+// The suffix of an update file (tools/mkupdate.py, Nano's Linux Updater's scan).
+constexpr const char* kSuffix = ".update.tar";
+
+// A path Nano may hand over: absolute, under /storage/ (the data partition's emulated/0 or a
+// drive), no "." or ".." component, ending in kSuffix.
+bool acceptablePath(const std::string& path);
+
+// "thimsy.slot=next" is a word of the kernel command line.
+bool trialBoot(const std::string& cmdline);
+
+}  // namespace update
+
+std::unique_ptr<Module> makeUpdateModule();
+
+}  // namespace session
+}  // namespace thimsy

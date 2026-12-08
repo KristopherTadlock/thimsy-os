@@ -963,6 +963,9 @@ static bool ps3FeatureRowAvailable(const char* name) {
     if (!strcmp(name, "Dual Screen Mode")) return platform.has(nanoplat::Cap::DualScreen);
     if (!strcmp(name, "Mirror Mode")) return platform.has(nanoplat::Cap::MirrorMode);
     if (!strcmp(name, "Network Shares")) return platform.has(nanoplat::Cap::NetworkShares);
+    // System Update installs through the platform's updater (CU-UPDATER; Linux: thimsy-update's
+    // ota-update marker).
+    if (!strcmp(name, "System Update")) return platform.has(nanoplat::Cap::OtaUpdate);
     return true;
 }
 
@@ -1759,6 +1762,7 @@ void NanoMenu::buildPs3Cats() {
             if (dc.items[ii].name && isItemHidden(catHidePrefix + dc.items[ii].name))
                 continue;
             if (!themeSettingRowVisible(dc.items[ii].name)) continue;   // e.g. Slide Behaviour, no slide
+            if (!ps3DataRowAvailable(dc.items[ii].name)) continue;   // e.g. System Update (CU-UPDATER)
             Ps3Item item = makeDataItem(&dc.items[ii], catHidePrefix);
             if (!ps3BindingSupported(item.binding)) continue;   // a setting this platform lacks (W6-caps)
             if (ps3DataSubmenuEmpty(item.data, item.payloadStr)) continue;   // nothing in it here (W6-caps)

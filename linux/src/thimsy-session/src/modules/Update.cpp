@@ -1,0 +1,166 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Thimsy OS contributors
+#include "modules/Update.h"
+
+#include <sys/stat.h>
+
+#include <cstdio>
+#include <functional>
+#include <sstream>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "io/Proc.h"
+
+namespace thimsy {
+namespace session {
+
+namespace update {
+
+bool acceptablePath(const std::string& path) {
+    static const std::string kRoot = "/storage/";
+    const std::string suffix = kSuffix;
+    if (path.size() <= kRoot.size() + suffix.size() || path.compare(0, kRoot.size(), kRoot) != 0) return false;
+    if (path.compare(path.size() - suffix.size(), suffix.size(), suffix) != 0) return false;
+    if (path.find('\n') != std::string::npos || path.find('\0') != std::string::npos) return false;
+    std::istringstream parts(path.substr(1));
+    std::string part;
+    while (std::getline(parts, part, '/')) {
+        if (part.empty() || part == "." || part == "..") return false;
+    }
+    return true;
+}
+
+bool trialBoot(const std::string& cmdline) {
+    std::istringstream in(cmdline);
+    std::string word;
+    while (in >> word) {
+        if (word == "thimsy.slot=next") return true;
+    }
+    return false;
+}
+
+}  // namespace update
+
+namespace {
+
+std::string readSmall(const std::string& path) {
+    std::string out;
+    FILE* f = fopen(path.c_str(), "re");
+    if (!f) return out;
+    char buf[4096];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof buf, f)) > 0 && out.size() < 65536) out.append(buf, n);
+    fclose(f);
+    return out;
+}
+
+class UpdateModule : public Module {
+ public:
+    const char* name() const override { return "Update"; }
+
+    void declare(Declarations& d) override { d.verb(update::kVerb).watch(update::kFirstFrameKey); }
+
+    bool start(Context& ctx) override {
+        // A session that starts again after Nano's first frame still settles or commits once.
+        if (ctx.store().get(update::kFirstFrameKey) == "1") bootStep(ctx);
+        return true;
+    }
+
+    void onKeyChanged(Context& ctx, const std::string& key, const std::string& value) override {
+        if (key == update::kFirstFrameKey && value == "1") bootStep(ctx);
+    }
+
+    std::string onRequest(Context& ctx, const Request& r) override {
+        // The running apply keeps writing the state; a second request leaves it alone.
+        if (applyPid_ > 0) return "error:an update is being written";
+        // Every other refusal writes a reason Nano knows, so its progress screen says it at once
+        // instead of waiting out its queued timeout (linux/docs/update.md, Reasons).
+        std::string path = r.arg;
+        if (path.empty()) path = ctx.store().get(update::kPackageKey);
+        if (path.empty()) {
+            path = readSmall(ctx.path(update::kPreparedSource));
+            path = path.substr(0, path.find('\n'));
+        }
+        if (!update::acceptablePath(path)) {
+            ctx.store().set(update::kStateKey, "failed:nofile");
+            return "error:not an update file under /storage: " + path;
+        }
+        struct stat st;
+        if (stat(ctx.path(path).c_str(), &st) != 0 || !S_ISREG(st.st_mode)) {
+            ctx.store().set(update::kStateKey, "failed:nofile");
+            return "error:no file " + path;
+        }
+        if (bootPid_ > 0) {
+            ctx.store().set(update::kStateKey, "failed:busy");
+            return "error:the last update is still being settled";
+        }
+        ctx.store().set(update::kStateKey, "checking");
+        ctx.store().set(update::kProgressKey, "0");
+        const pid_t pid = run(ctx, {"apply", ctx.path(path)}, [this](Context& c, int code) {
+            applyPid_ = 0;
+            c.dozeReasonChanged();
+            const std::string state = c.store().get(update::kStateKey);
+            if (code == 0 && state == "ready") {
+                c.log("update written; it is tried at the next boot");
+                return;
+            }
+            if (state.compare(0, 7, "failed:") != 0) c.store().set(update::kStateKey, "failed:crashed");
+            c.log("thimsy-update apply exited " + std::to_string(code) + " (" + c.store().get(update::kStateKey) + ")");
+        });
+        if (pid < 0) {
+            ctx.store().set(update::kStateKey, "failed:crashed");
+            return "error:could not start thimsy-update";
+        }
+        applyPid_ = pid;
+        ctx.dozeReasonChanged();
+        ctx.log("writing the update " + path);
+        return "ok";
+    }
+
+    std::string dozeReason(Context&) override {
+        return applyPid_ > 0 ? std::string("a system update is being written") : std::string();
+    }
+
+ private:
+    using Done = std::function<void(Context&, int code)>;
+
+    pid_t run(Context& ctx, std::vector<std::string> args, Done done) {
+        SpawnSpec s;
+        s.argv.push_back(ctx.tool(update::kTool));
+        for (std::string& a : args) s.argv.push_back(std::move(a));
+        s.logFile = ctx.path(update::kLog);
+        Context* c = &ctx;
+        return ctx.spawn(s, [c, done](pid_t, int status) { done(*c, exitCodeOf(status)); });
+    }
+
+    // Once per session, at Nano's first frame: commit a trial boot, else settle.
+    void bootStep(Context& ctx) {
+        if (bootDone_) return;
+        bootDone_ = true;
+        const bool trial = update::trialBoot(readSmall(ctx.path("/proc/cmdline")));
+        const char* step = trial ? "commit" : "settle";
+        const pid_t pid = run(ctx, {step}, [this, step](Context& c, int code) {
+            bootPid_ = 0;
+            if (code != 0) c.log(std::string("thimsy-update ") + step + " exited " + std::to_string(code));
+        });
+        if (pid < 0) {
+            ctx.log(std::string("could not start thimsy-update ") + step);
+            return;
+        }
+        bootPid_ = pid;
+        if (trial) ctx.log("this boot is an update's trial: committing it");
+    }
+
+    bool bootDone_ = false;
+    pid_t applyPid_ = 0;
+    pid_t bootPid_ = 0;
+};
+
+}  // namespace
+
+std::unique_ptr<Module> makeUpdateModule() { return std::unique_ptr<Module>(new UpdateModule()); }
+
+}  // namespace session
+}  // namespace thimsy

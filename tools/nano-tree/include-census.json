@@ -583,11 +583,11 @@
     "nano:NanoMenuShaders.h",
     "nano:NanoMenuStrings.h",
     "nano:NanoMenuUtils.h",
-    "nano:NanoOtaCheck.h",
     "nano:NanoPlatform.h",
     "nano:NanoScreenCal.h",
     "nano:NanoScreenChoice.h",
     "nano:platform/seams/OverlayLayer.h",
+    "nano:platform/seams/Updater.h",
     "shim:compat/include/android-base/properties.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/sys/system_properties.h",
@@ -956,6 +956,7 @@
     "nano:NanoMenu.h",
     "nano:NanoMenuDrm.h",
     "nano:NanoOtaCheck.h",
+    "nano:platform/seams/Updater.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/Log.h",
     "shim:compat/include/utils/SystemClock.h"
@@ -2315,6 +2316,12 @@
     "nano:NanoPlatform.h"
    ]
   },
+  "platform/firmware/Updater.cpp": {
+   "includes": [
+    "nano:platform/seams/Updater.h",
+    "shim:compat/include/cutils/properties.h"
+   ]
+  },
   "platform/firmware/Volumes.cpp": {
    "includes": [
     "nano:NanoPlatform.h",
@@ -2640,6 +2647,11 @@
     "shim:compat/include/cutils/properties.h"
    ]
   },
+  "platform/host/Updater.cpp": {
+   "includes": [
+    "nano:platform/seams/Updater.h"
+   ]
+  },
   "platform/linux/AudioAlsa.cpp": {
    "includes": [
     "lib:alsa:alsa/asoundlib.h",
@@ -2722,8 +2734,8 @@
     "shim:compat/include/nanocompat/nanocompat.h"
    ],
    "conditional": [
+    "nano:platform/linux/controlkeys.d/ota.inc",
     "nano:platform/linux/controlkeys.d/sys.inc",
-    "optional:controlkeys.d/ota.inc",
     "optional:controlkeys.d/overlay.inc",
     "optional:controlkeys.d/powerlong.inc",
     "optional:controlkeys.d/setup.inc"
@@ -2998,6 +3010,19 @@
    "includes": [
     "nano:NanoPlatform.h",
     "nano:platform/seams/PerfMode.h"
+   ]
+  },
+  "platform/linux/Updater.cpp": {
+   "includes": [
+    "nano:platform/linux/UpdaterLinux.h",
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/log/log.h"
+   ]
+  },
+  "platform/linux/UpdaterLinux.h": {
+   "includes": [
+    "nano:NanoOtaCheck.h",
+    "nano:platform/seams/Updater.h"
    ]
   },
   "platform/linux/Volumes.cpp": {
@@ -3548,6 +3573,13 @@
     "shim:compat/include/nanocompat/nanocompat.h"
    ]
   },
+  "platform/linux/tests/updater_test.cpp": {
+   "includes": [
+    "missing:UpdaterLinux.h",
+    "missing:compat_test_util.h",
+    "shim:compat/include/cutils/properties.h"
+   ]
+  },
   "platform/linux/tests/volumes_test.cpp": {
    "includes": [
     "missing:StorePathsCard.h",
@@ -3561,6 +3593,11 @@
    "includes": [
     "android:media/YuvLayout.h",
     "gtest:gtest/gtest.h"
+   ]
+  },
+  "platform/seams/Updater.h": {
+   "includes": [
+    "nano:NanoOtaCheck.h"
    ]
   },
   "powerwatch/nano_powerwatch.cpp": {
@@ -7519,6 +7556,12 @@
    ],
    "needs": {}
   },
+  "platform/firmware/Updater.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {}
+  },
   "platform/firmware/Volumes.cpp": {
    "modules": [
     "gammaos-nano"
@@ -8420,6 +8463,7 @@
    "platform/firmware/ShareSecrets.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/StorePaths.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/SystemActions.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/Updater.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Volumes.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "NanoMenuDrmBuffers.cpp": "the AHardwareBuffer render-target back end (G9a); Linux links platform/linux/display/DrmBuffersGbm.cpp instead",
    "NanoMenuRgbFollow.cpp": "reaches GammaRgbProcess.h (a header outside Nano's folder (upstream.json siblings): v1 has neither Shares nor RGB follow on Linux)",

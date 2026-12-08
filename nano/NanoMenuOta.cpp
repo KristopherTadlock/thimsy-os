@@ -36,11 +36,17 @@
 // All worker<->UI state is guarded by mOtaMutex, and a generation counter (mOtaGen, bumped
 // under the lock on every spawn/cancel) ensures a stale worker from a cancelled-then-
 // re-entered flow publishes nothing (mOtaProgress is advisory only).
+//
+// The platform's half (where the files are, the unpack, the hand-off above, the wakelock) is the
+// Updater seam (platform/seams/Updater.h; CU-UPDATER): Android's is the code described here,
+// moved unchanged into platform/firmware/Updater.cpp; Linux's installs an A/B update file through
+// thimsy-session and thimsy-update and restarts the device itself (updateFinish false).
 
 #define LOG_TAG "GammaOSNano"
 
 #include "NanoMenu.h"
 #include "NanoOtaCheck.h"
+#include "platform/seams/Updater.h"
 #include "NanoJson.h"
 #include "NanoMenuDrm.h"
 #include "NanoI18n.h"
@@ -96,6 +102,7 @@ enum {
     OTA_BROWSE_PEEK,    // reading the selected package's manifest (info dialog)
     OTA_BROWSE_CONFIRM, // confirm install of the selected package (Cancel/Install)
     OTA_PREPARING,      // flasher is pre-staging in the background; nano shows "Preparing... %"
+    OTA_RESTARTING,     // the platform installs at the next boot: nano restarts the device (Linux)
 };
 
 std::string humanSize(uint64_t bytes) {
@@ -134,7 +141,7 @@ void otaDropUnpackedAsync() {
     const uint64_t seq = sUnpackSeq.load();
     std::thread([seq]() {
         std::lock_guard<std::mutex> lk(sUnpackMu);
-        if (sUnpackSeq.load() == seq) nano::otaRemovePackage();
+        if (sUnpackSeq.load() == seq) nanoseam::updateDropPrepared();
     }).detach();
 }
 
@@ -200,7 +207,8 @@ bool NanoMenu::otaInBrowseConfirm() const {
 
 bool NanoMenu::otaInProgress() const {
     return mOtaFlowActive &&
-           (mOtaStage == OTA_CHECKING || mOtaStage == OTA_DOWNLOADING || mOtaStage == OTA_PREPARING);
+           (mOtaStage == OTA_CHECKING || mOtaStage == OTA_DOWNLOADING || mOtaStage == OTA_PREPARING ||
+            mOtaStage == OTA_RESTARTING);
 }
 
 // The copy of a storage-media package can take minutes, so unlike the steps above it can be
@@ -235,11 +243,8 @@ void NanoMenu::otaSleepGuardTick() {
     }
     const bool want = busy || otaCopying();
     if (want == mOtaWakeLockHeld) return;
-    const char* node = want ? "/sys/power/wake_lock" : "/sys/power/wake_unlock";
-    int wl = open(node, O_WRONLY | O_CLOEXEC);
-    ssize_t n = (wl >= 0) ? write(wl, "nano_ota", 8) : -1;
-    if (wl >= 0) close(wl);
-    if (n < 0 && want) {
+    const bool held = nanoseam::updateHoldAwake(want);   // Android: the nano_ota wakelock
+    if (!held && want) {
         ALOGE("NanoMenu: could not hold the nano_ota wakelock (errno %d)", errno);
     } else {
         ALOGI("NanoMenu: OTA %s - %s the nano_ota wakelock",
@@ -299,15 +304,19 @@ void NanoMenu::scanOtaZips(std::vector<OtaFileEntry>& out) const {
     struct Cand { std::string path, label; uint64_t size; long mtime; };
     std::vector<Cand> cands;
     std::set<std::string> seen;
-    const char* dirs[] = { "/sdcard", "/sdcard/Download", "/data/gammaos_ota" };
-    for (const char* d : dirs) {
-        DIR* dir = opendir(d);
+    // The platform's folders and file ending (Android: *.zip in /sdcard, /sdcard/Download and
+    // /data/gammaos_ota; Linux: *.update.tar on the card and drives).
+    const nanoseam::UpdateSource src = nanoseam::updateSource();
+    const std::string& suffix = src.suffix;
+    for (const std::string& d : src.dirs) {
+        DIR* dir = opendir(d.c_str());
         if (!dir) continue;
         struct dirent* e;
         while ((e = readdir(dir)) != nullptr) {
             std::string name = e->d_name;
-            if (name.size() <= 4 || name.substr(name.size() - 4) != ".zip") continue;
-            std::string full = std::string(d) + "/" + name;
+            if (name.size() <= suffix.size() || name.compare(name.size() - suffix.size(), suffix.size(), suffix) != 0)
+                continue;
+            std::string full = d + "/" + name;
             struct stat st;
             if (stat(full.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) continue;
             std::string key = name + "|" + std::to_string((long long)st.st_size);
@@ -426,7 +435,7 @@ void NanoMenu::otaBrowseSelect() {
         std::string ver, parts, err;
         bool ok = false;
         if (!stale()) {
-            const nano::OtaUnpackStatus st = nano::otaUnpackPackage(zip, stale, [this](int p) {
+            const nano::OtaUnpackStatus st = nanoseam::updatePrepare(zip, stale, [this](int p) {
                 mOtaProgress.store(p);
                 FrameFlag::wakeThrottled();
             });
@@ -436,7 +445,7 @@ void NanoMenu::otaBrowseSelect() {
                          humanSize(st.needBytes).c_str(), humanSize(st.freeBytes).c_str());
                 err = b;
             }
-            ok = st.result == nano::OtaUnpackResult::Ok && peekOtaManifest(nano::kOtaPackageDir, ver, parts);
+            ok = st.result == nano::OtaUnpackResult::Ok && peekOtaManifest(nanoseam::updatePackageDir(), ver, parts);
         }
         bool publish;
         {
@@ -450,7 +459,7 @@ void NanoMenu::otaBrowseSelect() {
                 mOtaWorkerDone = true;
             }
         }
-        if (!publish || !ok) nano::otaRemovePackage();
+        if (!publish || !ok) nanoseam::updateDropPrepared();
         if (publish) FrameFlag::wake();   // otaFlowTick shows it on the next frame
     }).detach();
 }
@@ -503,7 +512,7 @@ void NanoMenu::startOtaFlow(bool internet) {
 
     std::thread([this, myGen]() {
         nano::OtaUpdateInfo info;
-        bool ok = nano::otaCheckForUpdate(info);
+        bool ok = nanoseam::updateCheckOnline(info);
         std::lock_guard<std::mutex> lk(mOtaMutex);
         if (myGen != mOtaGen) return;   // superseded or cancelled: publish nothing
         mOtaAvail = info.available;
@@ -589,7 +598,7 @@ void NanoMenu::otaFlowTick() {
         }
         if (!done) return;
         if (ok) {
-            otaStartFlash("/data/gammaos_ota/package");   // pre-stage + "Preparing" screen
+            otaStartFlash(nanoseam::updateDownloadedPackage());   // pre-stage + "Preparing" screen
         } else {
             mOtaStage = OTA_ERROR;
             std::string b = trDyn("Download failed.");
@@ -609,9 +618,7 @@ void NanoMenu::otaFlowTick() {
         if (!done) return;
         if (!ok || mOtaBrowseFiles.empty()) {
             mOtaStage = OTA_ERROR;
-            otaSetDialog("System Update",
-                         "No update packages were found.\n"
-                         "Copy a Thimsy update .zip to the root of your storage and try again.",
+            otaSetDialog("System Update", nanoseam::updateNotFoundText(),   // names the platform's files
                          std::vector<std::string>{"OK"}, 0, 0);
         } else {
             otaBrowseShowList();   // publish the discovered *.zip list as the chooser dialog
@@ -649,21 +656,38 @@ void NanoMenu::otaFlowTick() {
     if (mOtaStage == OTA_PREPARING) {
         // The flasher is staging in the background; keep the panel on "Preparing... X%" (real
         // progress) until it signals it is ready to take the panel, then release DRM + exit.
-        if (property_get_bool("sys.gammaos.ota.staged", false)) {
+        // (Linux: thimsy-update writes the spare halves; once they read back, Nano restarts the
+        // device and boot.cmd tries the new system.)
+        int pct = 0;
+        std::string err;
+        const nanoseam::UpdateStageState st = nanoseam::updateStageState(&pct, &err);
+        if (st == nanoseam::UpdateStageState::Failed) {
+            ALOGW("NanoMenu: the system update failed: %s", err.c_str());
+            mOtaStage = OTA_ERROR;
+            std::string b = trDyn("The update could not be installed. The system was not changed.");
+            if (!err.empty()) b += "\n" + std::string(trDyn(err.c_str()));
+            otaSetDialog("System Update", b, std::vector<std::string>{"OK"}, 0, 0);
+            return;
+        }
+        if (st == nanoseam::UpdateStageState::Ready) {
+            if (!nanoseam::updateFinish()) {
+                ALOGI("NanoMenu: system update ready - restarting into it");
+                mOtaStage = OTA_RESTARTING;
+                otaSetDialog("System Update", trDyn("Restarting to finish the update...\nDo not turn off the power."),
+                             std::vector<std::string>(), /*info*/0, 0);
+                prepareShutdown("reboot");   // the menu's own Restart path: games save, then the reboot
+                return;
+            }
             ALOGI("NanoMenu: OTA staged - releasing DRM + exiting to hand the panel to the flasher");
             drmStop();   // clean DROP_MASTER on the render thread (app-launch handoff pattern)
             // From here the flasher stops the framework, so nothing can suspend the device; drop the
             // named wakelock so it does not outlive this process.
             if (mOtaWakeLockHeld) {
-                int wl = open("/sys/power/wake_unlock", O_WRONLY | O_CLOEXEC);
-                if (wl >= 0) { ssize_t n = write(wl, "nano_ota", 8); (void)n; close(wl); }
+                nanoseam::updateHoldAwake(false);
                 mOtaWakeLockHeld = false;
             }
             _exit(0);
         }
-        int pct = property_get_int32("sys.gammaos.ota.stageprog", 0);
-        if (pct < 0) pct = 0;
-        if (pct > 100) pct = 100;
         mPs3DlgBody = otaPreparingBody(pct);
         mDisplayDirty = true;
         return;
@@ -697,7 +721,7 @@ bool NanoMenu::otaDialogAccept() {
                 otaSetDialog("System Update", otaDownloadingBody(0),
                              std::vector<std::string>(), /*info*/0, 0);
                 std::thread([this, myGen, info]() {
-                    bool ok = nano::otaDownloadAndStage(info,
+                    bool ok = nanoseam::updateDownload(info,
                         [this](int p, const char* /*phase*/) { mOtaProgress.store(p); });
                     std::lock_guard<std::mutex> lk(mOtaMutex);
                     if (myGen != mOtaGen) return;   // superseded or cancelled
@@ -719,7 +743,7 @@ bool NanoMenu::otaDialogAccept() {
             return true;
         case OTA_BROWSE_CONFIRM:
             if (mPs3DlgSel == 1) {   // "Install": hand the private copy (never the original) to the flasher
-                otaStartFlash(nano::kOtaPackageDir);   // pre-stage + "Preparing" screen
+                otaStartFlash(nanoseam::updatePackageDir());   // pre-stage + "Preparing" screen
             } else {                 // "Cancel": go back to the package list
                 otaBrowseShowList();
             }
@@ -740,22 +764,15 @@ bool NanoMenu::otaDialogAccept() {
 // progress (sys.gammaos.ota.stageprog) so the panel is NEVER black. When the flasher signals it is
 // staged + ready to take the panel (sys.gammaos.ota.staged=1), the OTA_PREPARING tick releases DRM
 // (drmStop, mirroring the app-launch handoff) and exits, and the flasher takes over with its own
-// progress - no black gap, no surfaceflinger restart.
+// progress - no black gap, no surfaceflinger restart. The properties and their order are the
+// firmware Updater's (platform/firmware/Updater.cpp, updateStage); Linux hands the file to
+// thimsy-session instead (platform/linux/Updater.cpp).
 void NanoMenu::otaStartFlash(const char* pkg) {
     const char* theme = mNdsTheme ? "dsi" : (mPs3Xmb ? "ps3" : "");
-    property_set("sys.gammaos.ota.theme", theme);
-    property_set("sys.gammaos.ota.package", pkg ? pkg : "");
-    property_set("sys.gammaos.ota.autoinstall", "1");
-    property_set("sys.gammaos.ota.stageprog", "0");
-    property_set("sys.gammaos.ota.staged", "");
-    sync();
     mOtaStage = OTA_PREPARING;
     otaSetDialog("System Update", otaPreparingBody(0),
                  std::vector<std::string>(), /*info*/0, 0);
-    // Set the trigger LAST (after the theme/package/autoinstall props above are set): an init rule
-    // (on property:sys.gammaos.ota.prestage=1) starts gammaos-ota while nano is still alive. The
-    // flasher stages without touching the display and waits for nano to release DRM before drawing.
-    property_set("sys.gammaos.ota.prestage", "1");
+    nanoseam::updateStage(theme, pkg);
     ALOGI("NanoMenu: OTA prepare (theme='%s' pkg='%s') - flasher pre-staging in background",
           theme, pkg ? pkg : "");
 }

@@ -264,7 +264,7 @@ New interfaces, sized from the inventories:
   - This needs the G7D-2/3 owner decision to allow edits to NanoMenu.h.
   - On Linux, DRM buffer import becomes a Display method on dma-buf, and EglWraps goes away.
 - Notifications: the list and dismiss, today `dumpsys notification` and `cmd notification snooze`.
-- Ota: firmware keeps the GammaOS flow. Linux reports Unsupported until Thimsy has an update channel.
+- Ota: firmware keeps the GammaOS flow. *Replaced 2026-12-08 (CU-UPDATER):* Linux installs an A/B update file from storage media through the Updater seam (`nano/platform/seams/Updater.h`, `linux/docs/update.md`); the online check stays off on both builds (OA-16).
 - Prefs: a key-value store for the 232 Nano-private keys (class 1a) and the 35 scratch keys (class 4).
   - Android: property_* on persist.gammaos.nano.*. Linux: ConfigStore.
   - Class-4 scratch state should become in-process state where only one process uses it. [inferred: most class-4 keys are written and read by Nano alone, per the props report]
@@ -365,7 +365,7 @@ Step 6. Area interfaces, one area per landing, all AS and verbatim. Sizes are sh
   | 6f | Network leftovers | 3: Wi-Fi configure (NanoMenuSettings 621), BT discoverable (16252, 16262) | |
   | 6g | UsbPort/Typec | 3 gammaos-net usb sites plus the MTP sysfs and configfs (NanoMenuMtp 75-420), NanoMenu 4039-4040 | Unsupported; lifts the Step 1 mask |
   | 6h | Notifications | 2 | |
-  | 6i | Ota | 6 | Unsupported |
+  | 6i | Ota | 6 | Updater seam, A/B update file (CU-UPDATER; replaces Unsupported) |
 
 - Each landing is about 1-5 files and 2-45 sites. Each is tested by host E2E asserting platform events, plus the ratchet dropping.
 

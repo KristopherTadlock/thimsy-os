@@ -28,9 +28,9 @@
   },
   "android_paths": {
     "/config": 7,
-    "/data": 332,
+    "/data": 330,
     "/mnt": 66,
-    "/sdcard": 35,
+    "/sdcard": 33,
     "/storage": 155,
     "/system": 98,
     "/vendor": 2
