@@ -115313,6 +115313,130 @@ index 00000000000..dc56b9a4c14
 +std::unique_ptr<nanoplat::ExternalPads> createExternalPads();
 +
 +}  // namespace nanofirmware
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/FileOps.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/FileOps.cpp
+new file mode 100644
+index 00000000000..2dca2d3c6f2
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/FileOps.cpp
+@@ -0,0 +1,118 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The firmware FileOps (platform/seams/FileOps.h; CU-HTTP-SEAM): the programs NanoMenuEsdeMenu.cpp's
++// theme installer ran through esdeRunProc before the seam, with the same arguments:
++//
++//   /system/bin/mkdir -p DIR          /system/bin/rm -rf PATH          /system/bin/mv FROM TO
++//   /system/bin/chown [-R] system:system PATH                          /system/bin/restorecon [-R] PATH
++//
++// Each runs by fork and execv (no shell), its stdout and stderr appended to Options::diagLog (the
++// installer passes its /data/local/tmp/esde_dl.log), and the call returns whether it exited 0. Nano's
++// own process creates nothing here, so the files get the programs' SELinux contexts as before. The
++// installer moves onto this file in wave 3 (ESDE-THEMES); until then nothing calls it.
++
++#define LOG_TAG "GammaOSNano"
++
++#include "platform/seams/FileOps.h"
++
++#include <errno.h>
++#include <fcntl.h>
++#include <string.h>
++#include <sys/types.h>
++#include <sys/wait.h>
++#include <unistd.h>
++
++#include <string>
++#include <vector>
++
++#include <log/log.h>
++
++namespace nanoseam {
++namespace fileops {
++
++namespace {
++
++// fork/exec argv, stdout and stderr to `log` (or /dev/null); the exit status, -1 on a spawn failure
++// or an abnormal end. Failures are logged, as esdeRunProc logged them.
++int run(const std::vector<std::string>& argv, const std::string& log) {
++    std::vector<char*> cargv;
++    cargv.reserve(argv.size() + 1);
++    for (const std::string& s : argv) cargv.push_back(const_cast<char*>(s.c_str()));
++    cargv.push_back(nullptr);
++    const char* out = log.empty() ? "/dev/null" : log.c_str();
++    const int flags = log.empty() ? O_WRONLY : (O_WRONLY | O_CREAT | O_APPEND);
++    const pid_t pid = fork();
++    if (pid < 0) {
++        ALOGE("fileops: fork failed: %s", strerror(errno));
++        return -1;
++    }
++    if (pid == 0) {
++        const int fd = open(out, flags, 0644);
++        if (fd >= 0) {
++            dup2(fd, STDOUT_FILENO);
++            dup2(fd, STDERR_FILENO);
++            if (fd > STDERR_FILENO) close(fd);
++        }
++        execv(cargv[0], cargv.data());
++        _exit(127);
++    }
++    int status = 0;
++    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
++    }
++    const int rc = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
++    if (rc != 0) ALOGW("fileops: '%s' exited rc=%d", argv.empty() ? "?" : argv[0].c_str(), rc);
++    return rc;
++}
++
++}  // namespace
++
++bool makeDirs(const std::string& path, const Options& opt) {
++    if (path.empty()) return false;
++    return run({"/system/bin/mkdir", "-p", path}, opt.diagLog) == 0;
++}
++
++bool removeTree(const std::string& path, const Options& opt) {
++    if (!removablePath(path)) {
++        ALOGW("fileops: refused to remove '%s'", path.c_str());
++        return false;
++    }
++    return run({"/system/bin/rm", "-rf", path}, opt.diagLog) == 0;
++}
++
++bool moveTo(const std::string& from, const std::string& to, const Options& opt) {
++    if (from.empty() || to.empty()) return false;
++    return run({"/system/bin/mv", from, to}, opt.diagLog) == 0;
++}
++
++bool fixOwnership(const std::string& path, Owner owner, bool recursive, const Options& opt) {
++    if (path.empty()) return false;
++    bool ok = true;
++    if (owner == Owner::System) {
++        std::vector<std::string> chown = {"/system/bin/chown"};
++        if (recursive) chown.push_back("-R");
++        chown.push_back("system:system");
++        chown.push_back(path);
++        ok = run(chown, opt.diagLog) == 0;
++    }
++    std::vector<std::string> label = {"/system/bin/restorecon"};
++    if (recursive) label.push_back("-R");
++    label.push_back(path);
++    return run(label, opt.diagLog) == 0 && ok;
++}
++
++}  // namespace fileops
++}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/GamePause.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/GamePause.cpp
 new file mode 100644
 index 00000000000..261d20ce123
@@ -115985,6 +116109,364 @@ index 00000000000..ec304c48cae
 +std::unique_ptr<nanoplat::GamePause> createGamePause();
 +
 +}  // namespace nanofirmware
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Http.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Http.cpp
+new file mode 100644
+index 00000000000..3cf0b161367
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Http.cpp
+@@ -0,0 +1,352 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The firmware Http (platform/seams/Http.h; CU-HTTP-SEAM): the fetch commands Nano's shared code ran
++// before the seam, with the same programs and the same arguments in the same order:
++//
++//   NanoHls.cpp curlText        /system/bin/curl -s -L --max-time 15 -A gammaos-nano-iptv URL
++//   NanoHls.cpp segment pipe    /system/bin/curl -s -L --max-time N [--http0.9 -H Icy-MetaData: 0]
++//                                 -A gammaos-nano-iptv URL
++//   NanoIcyDemux.cpp probe      /system/bin/curl -s -L --max-time 8 --http0.9 -H Icy-MetaData: 0
++//                                 -r 0-8191 -A gammaos-nano-radio URL
++//   NanoMenuIptv/Radio index    /system/bin/curl -s -L --max-time 30 -A gammaos-nano-<x> -o DST URL
++//   NanoMenuSetupWizard lookup  curl -s --max-time 6 URL              (followRedirects false)
++//   NanoMenuPS3Menu clock       curl -sI --max-time 8 URL              (headOnly, followRedirects false)
++//   NanoMenuEsdeMenu themes     /system/bin/gammaos-net download URL DST   (systemNetwork)
++//
++// The sites ran curl through popen with the words shell-quoted ("... 2>/dev/null"); here the same
++// words go to execv without the shell, stdout to a pipe and stderr to /dev/null (or the diagnostics
++// file). The shell only split the words, so curl sees the same argument vector; the setup and clock
++// sites' bare "curl" was /system/bin/curl on Android's PATH. The callers move onto this file in
++// wave 3 (ESDE-THEMES, MEDIA-APPS, SETUP-PACKINS); until then nothing calls it.
++
++#define LOG_TAG "GammaOSNano"
++
++#include "platform/seams/Http.h"
++
++#include <errno.h>
++#include <fcntl.h>
++#include <poll.h>
++#include <signal.h>
++#include <string.h>
++#include <sys/stat.h>
++#include <sys/types.h>
++#include <sys/wait.h>
++#include <unistd.h>
++
++#include <string>
++#include <vector>
++
++#include <log/log.h>
++
++namespace nanoseam {
++namespace http {
++
++namespace {
++
++constexpr const char* kCurl = "/system/bin/curl";
++constexpr const char* kNetHelper = "/system/bin/gammaos-net";
++constexpr int kPollMs = 100;  // how often a running program is checked for a cancel
++
++// curl's words for `r`, in the order the fetch sites wrote them. `outPath` non-empty adds -o.
++std::vector<std::string> curlArgv(const Request& r, const std::string& outPath) {
++    std::vector<std::string> a = {kCurl, r.headOnly ? "-sI" : "-s"};
++    if (r.followRedirects) a.push_back("-L");
++    if (r.timeoutSec > 0) {
++        a.push_back("--max-time");
++        a.push_back(std::to_string(r.timeoutSec));
++    }
++    if (r.acceptIcy) a.push_back("--http0.9");
++    for (const std::string& h : r.headers) {
++        a.push_back("-H");
++        a.push_back(h);
++    }
++    if (r.rangeFirst >= 0) {
++        a.push_back("-r");
++        a.push_back(std::to_string(r.rangeFirst) + "-" + (r.rangeLast >= 0 ? std::to_string(r.rangeLast) : ""));
++    }
++    if (!r.userAgent.empty()) {
++        a.push_back("-A");
++        a.push_back(r.userAgent);
++    }
++    if (!outPath.empty()) {
++        a.push_back("-o");
++        a.push_back(outPath);
++    }
++    a.push_back(r.url);
++    return a;
++}
++
++struct Child {
++    pid_t pid = -1;
++    int out = -1;  // the read end of the program's stdout, or -1
++};
++
++// Starts argv[0] with argv. pipeOut: its stdout to a pipe (Child::out); otherwise to the
++// diagnostics file (or /dev/null). stderr to the diagnostics file (or /dev/null), as "2>/dev/null"
++// did. Only async-signal-safe calls between fork and exec.
++bool spawn(const std::vector<std::string>& argv, bool pipeOut, const std::string& diagLog, Child* c) {
++    std::vector<char*> cargv;
++    cargv.reserve(argv.size() + 1);
++    for (const std::string& s : argv) cargv.push_back(const_cast<char*>(s.c_str()));
++    cargv.push_back(nullptr);
++    int fds[2] = {-1, -1};
++    if (pipeOut && pipe2(fds, O_CLOEXEC) != 0) {
++        ALOGE("http: pipe failed: %s", strerror(errno));
++        return false;
++    }
++    const char* errPath = diagLog.empty() ? "/dev/null" : diagLog.c_str();
++    const int errFlags = diagLog.empty() ? O_WRONLY : (O_WRONLY | O_CREAT | O_APPEND);
++    const pid_t pid = fork();
++    if (pid < 0) {
++        ALOGE("http: fork failed: %s", strerror(errno));
++        if (fds[0] >= 0) close(fds[0]);
++        if (fds[1] >= 0) close(fds[1]);
++        return false;
++    }
++    if (pid == 0) {
++        const int err = open(errPath, errFlags, 0644);
++        if (pipeOut) {
++            dup2(fds[1], STDOUT_FILENO);
++        } else if (err >= 0) {
++            dup2(err, STDOUT_FILENO);
++        }
++        if (err >= 0) {
++            dup2(err, STDERR_FILENO);
++            if (err > STDERR_FILENO) close(err);
++        }
++        execv(cargv[0], cargv.data());
++        _exit(127);
++    }
++    if (pipeOut) close(fds[1]);
++    c->pid = pid;
++    c->out = pipeOut ? fds[0] : -1;
++    return true;
++}
++
++// Waits for the program and returns its exit status (-1 when it did not exit normally). early: the
++// caller stopped reading (cancel, cap), so the program is told to stop first; closing the pipe
++// alone, as pclose did, would leave an idle stream's curl waiting for its next write.
++int finish(Child* c, bool early) {
++    if (c->out >= 0) {
++        close(c->out);
++        c->out = -1;
++    }
++    if (c->pid <= 0) return -1;
++    if (early) kill(c->pid, SIGTERM);
++    int status = 0;
++    while (waitpid(c->pid, &status, 0) < 0 && errno == EINTR) {
++    }
++    c->pid = -1;
++    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
++}
++
++// Reads the program's stdout to `sink` until it ends, the sink refuses, the cap is passed or
++// `cancel` says stop. Fills the response's bytes, transportCode and status (not httpCode).
++template <class Sink>
++void pump(Child* c, Sink&& sink, int64_t maxBytes, const CancelFn& cancel, Response* r) {
++    bool cancelled = false, capped = false;
++    std::vector<char> buf(65536);
++    while (true) {
++        if (cancel && cancel()) {
++            cancelled = true;
++            break;
++        }
++        struct pollfd p = {c->out, POLLIN, 0};
++        const int pr = poll(&p, 1, kPollMs);
++        if (pr < 0 && errno != EINTR) break;
++        if (pr <= 0) continue;
++        const ssize_t n = read(c->out, buf.data(), buf.size());
++        if (n < 0) {
++            if (errno == EINTR || errno == EAGAIN) continue;
++            break;
++        }
++        if (n == 0) break;  // the program closed its stdout: it is ending
++        size_t take = static_cast<size_t>(n);
++        if (maxBytes >= 0 && r->bytes + static_cast<int64_t>(take) > maxBytes) {
++            take = static_cast<size_t>(maxBytes - r->bytes);
++            capped = true;
++        }
++        if (take > 0 && !sink(buf.data(), take)) {
++            cancelled = true;
++            break;
++        }
++        r->bytes += static_cast<int64_t>(take);
++        if (capped) break;
++    }
++    r->transportCode = finish(c, cancelled || capped);
++    r->status = cancelled ? Status::Cancelled : capped ? Status::CapReached : statusForCurlCode(r->transportCode);
++}
++
++// The headers curl -I printed, into the response (the last answer's, after any redirect).
++void parseHeaders(const std::string& text, Response* r) {
++    size_t pos = 0;
++    while (pos < text.size()) {
++        size_t nl = text.find('\n', pos);
++        if (nl == std::string::npos) nl = text.size();
++        addHeaderLine(text.substr(pos, nl - pos), &r->headers, &r->httpCode);
++        pos = nl + 1;
++    }
++    if (r->status == Status::Ok && r->httpCode >= 400) r->status = Status::HttpError;
++}
++
++int64_t fileSize(const std::string& path) {
++    struct stat st;
++    return stat(path.c_str(), &st) == 0 ? static_cast<int64_t>(st.st_size) : -1;
++}
++
++// The scheme and host of a URL, for the log: a playlist URL the user typed may carry a token.
++std::string urlHost(const std::string& url) {
++    const size_t s = url.find("://");
++    const size_t e = s == std::string::npos ? std::string::npos : url.find_first_of("/?#", s + 3);
++    return e == std::string::npos ? url.substr(0, 64) : url.substr(0, e);
++}
++
++// Waits for a program that writes `path` itself (or `partPath` first, then renames it), reporting
++// the file's size as progress, and stops it on a cancel or when the file passes maxBytes. With
++// neither a cancel nor a cap nor a progress callback it waits as the theme installer's helper did
++// (one blocking waitpid).
++void watchFile(Child* c, const std::string& path, const std::string& partPath, const ProgressFn& progress,
++               const CancelFn& cancel, int64_t maxBytes, Response* r) {
++    bool cancelled = false, capped = false;
++    if (c->out < 0 && !cancel && !progress && maxBytes < 0) {
++        r->transportCode = finish(c, false);
++    } else {
++        int64_t last = -1;
++        while (true) {
++            if (c->out >= 0) {  // curl -o: drain its (silent) stdout as the popen sites did
++                struct pollfd p = {c->out, POLLIN, 0};
++                if (poll(&p, 1, kPollMs) > 0) {
++                    char drain[256];
++                    const ssize_t n = read(c->out, drain, sizeof drain);
++                    if (n == 0) break;
++                    if (n < 0 && errno != EINTR && errno != EAGAIN) break;
++                }
++            } else {
++                int status = 0;
++                const pid_t w = waitpid(c->pid, &status, WNOHANG);
++                if (w == c->pid) {
++                    c->pid = -1;
++                    r->transportCode = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
++                    break;
++                }
++                if (w < 0 && errno != EINTR) break;
++                usleep(kPollMs * 1000);
++            }
++            int64_t size = fileSize(path);
++            if (!partPath.empty()) {
++                const int64_t part = fileSize(partPath);
++                if (part > size) size = part;
++            }
++            if (progress && size >= 0 && size != last) progress(size, -1);
++            last = size;
++            if (maxBytes >= 0 && size > maxBytes) {
++                capped = true;
++                break;
++            }
++            if (cancel && cancel()) {
++                cancelled = true;
++                break;
++            }
++        }
++        if (c->pid > 0) r->transportCode = finish(c, cancelled || capped);
++        if (c->out >= 0) {
++            close(c->out);
++            c->out = -1;
++        }
++    }
++    if (cancelled || capped) {
++        unlink(path.c_str());
++        if (!partPath.empty()) unlink(partPath.c_str());
++        r->status = cancelled ? Status::Cancelled : Status::CapReached;
++        r->bytes = 0;
++        return;
++    }
++    const int64_t size = fileSize(path);
++    r->bytes = size > 0 ? size : 0;
++    if (maxBytes >= 0 && size > maxBytes) {  // the program finished between two looks
++        unlink(path.c_str());
++        r->status = Status::CapReached;
++        r->bytes = 0;
++        return;
++    }
++    if (progress && size >= 0) progress(size, size);
++    r->status = statusForCurlCode(r->transportCode);
++}
++
++}  // namespace
++
++Response get(const Request& req, std::string* body, int64_t maxBytes, const CancelFn& cancel) {
++    Response r;
++    if (body) body->clear();
++    if (!urlAllowed(req.url) || maxBytes < 0) {
++        r.status = Status::BadRequest;
++        return r;
++    }
++    Child c;
++    if (!spawn(curlArgv(req, ""), true, req.diagLog, &c)) return r;
++    std::string text;
++    pump(&c, [&](const char* d, size_t n) { text.append(d, n); return true; },
++         req.headOnly ? -1 : maxBytes, cancel, &r);
++    if (req.headOnly) {
++        parseHeaders(text, &r);
++        r.bytes = 0;
++    } else if (body) {
++        body->swap(text);
++    }
++    if (!r.ok()) ALOGW("http: get %s: %s (rc %d)", urlHost(req.url).c_str(), statusName(r.status), r.transportCode);
++    return r;
++}
++
++Response stream(const Request& req, const ChunkFn& onChunk, int64_t maxBytes, const CancelFn& cancel) {
++    Response r;
++    if (!urlAllowed(req.url) || req.headOnly || !onChunk) {
++        r.status = Status::BadRequest;
++        return r;
++    }
++    Child c;
++    if (!spawn(curlArgv(req, ""), true, req.diagLog, &c)) return r;
++    pump(&c, onChunk, maxBytes, cancel, &r);
++    return r;
++}
++
++Response download(const Request& req, const std::string& path, const ProgressFn& progress,
++                  const CancelFn& cancel, int64_t maxBytes) {
++    Response r;
++    if (!urlAllowed(req.url) || req.headOnly || path.empty()) {
++        r.status = Status::BadRequest;
++        return r;
++    }
++    Child c;
++    if (req.systemNetwork) {
++        // The theme installer's fetch: the framework helper (an app_process with a validated network
++        // and the Wi-Fi proxy), stdout and stderr to the diagnostics file as esdeRunProc's were. It
++        // writes `path`.part and renames it itself. Its exit status is not curl's.
++        if (!spawn({kNetHelper, "download", req.url, path}, false, req.diagLog, &c)) return r;
++        watchFile(&c, path, path + ".part", progress, cancel, maxBytes, &r);
++        if (r.status != Status::Cancelled && r.status != Status::CapReached) {
++            r.status = r.transportCode == 0 ? Status::Ok : Status::Network;
++        }
++    } else {
++        if (!spawn(curlArgv(req, path), true, req.diagLog, &c)) return r;
++        watchFile(&c, path, "", progress, cancel, maxBytes, &r);
++    }
++    if (!r.ok()) ALOGW("http: download %s: %s (rc %d)", urlHost(req.url).c_str(), statusName(r.status), r.transportCode);
++    return r;
++}
++
++}  // namespace http
++}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/InputPolicy.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/InputPolicy.cpp
 new file mode 100644
 index 00000000000..060013906d9
@@ -118256,6 +118738,340 @@ index 00000000000..b912f0d818f
 +
 +}  // namespace firmware
 +}  // namespace nanoplat
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/FileOps.h b/frameworks/base/cmds/gammaos-nano/platform/seams/FileOps.h
+new file mode 100644
+index 00000000000..4c3a9e538a8
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/seams/FileOps.h
+@@ -0,0 +1,86 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// FileOps: the folder work around a download (OA-4 migration step 4; CU-HTTP-SEAM,
++// docs/linux/IMPLEMENTATION.md B.10): make a folder and its parents, remove a tree, move a file or
++// folder into place, and give it the owner and label the platform's readers expect. All block; call
++// them from a worker thread. Each returns true on success.
++//
++// Each platform:
++//   Android (platform/firmware/FileOps.cpp): the programs Nano ran before, with the same arguments:
++//     /system/bin/mkdir -p, /system/bin/rm -rf, /system/bin/mv, /system/bin/chown and
++//     /system/bin/restorecon. Their output goes to Options::diagLog.
++//   Linux (platform/linux/FileOps.cpp) and the host (platform/host/FileOps.cpp): the system calls
++//     (mkdir, nftw and unlink/rmdir without following links, rename). fixOwnership does nothing:
++//     there is no SELinux, and the files Nano makes already have the owner its readers run as.
++#pragma once
++
++#include <string>
++
++namespace nanoseam {
++namespace fileops {
++
++struct Options {
++    // A file the operation's diagnostics are appended to ("" none). Android: the programs' output;
++    // Linux and the host: one line for a failure.
++    std::string diagLog;
++};
++
++// Who should own what fixOwnership is given.
++enum class Owner {
++    System,     // Android: system:system, as the bundled ES-DE themes; Linux: unchanged
++    Unchanged,  // only the label (Android: restorecon); Linux: nothing
++};
++
++// `path` and every missing parent, as mkdir -p. true when `path` is a folder afterwards.
++bool makeDirs(const std::string& path, const Options& opt = {});
++
++// `path` and everything under it, as rm -rf: links are removed, never followed; a missing path is
++// a success. Refused (false, nothing removed) unless removablePath(path).
++bool removeTree(const std::string& path, const Options& opt = {});
++
++// Moves `from` to `to` on the same file system. A file replaces a file `to`. A folder needs `to`
++// to be missing (Android's mv would move a folder into an existing one; Linux's rename refuses a
++// folder that is not empty), so callers remove `to` first, as the theme installer does.
++bool moveTo(const std::string& from, const std::string& to, const Options& opt = {});
++
++// Gives `path` (and, with recursive, everything under it) the owner and label of the platform's
++// own files of that kind. Android: chown [-R] system:system (Owner::System), then restorecon [-R].
++// Linux and the host: nothing, true.
++bool fixOwnership(const std::string& path, Owner owner, bool recursive, const Options& opt = {});
++
++// --- shared rules ---------------------------------------------------------------------------------
++
++// A path removeTree accepts: absolute, not "/" (nor only slashes and dots), and without a ".."
++// component, so a bad name from a list can never reach the root or climb out of its folder.
++inline bool removablePath(const std::string& path) {
++    if (path.size() < 2 || path[0] != '/') return false;
++    bool named = false;
++    size_t i = 0;
++    while (i < path.size()) {
++        while (i < path.size() && path[i] == '/') i++;
++        size_t j = i;
++        while (j < path.size() && path[j] != '/') j++;
++        const std::string part = path.substr(i, j - i);
++        if (part == "..") return false;
++        if (!part.empty() && part != ".") named = true;
++        i = j;
++    }
++    return named;
++}
++
++}  // namespace fileops
++}  // namespace nanoseam
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/Http.h b/frameworks/base/cmds/gammaos-nano/platform/seams/Http.h
+new file mode 100644
+index 00000000000..3ceb91ed0fb
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/seams/Http.h
+@@ -0,0 +1,236 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// Http: Nano's HTTP and HTTPS fetches (OA-4 migration step 4, docs/linux/ARCHITECTURE-AUDIT.md;
++// CU-HTTP-SEAM, docs/linux/IMPLEMENTATION.md B.10). Three ways to fetch, all blocking:
++//
++//   get       the body into memory, with a byte cap the caller must give (lists, playlists, JSON);
++//   stream    the body in chunks to a callback, with an optional cap (HLS segments, endless radio);
++//   download  the body into a file, replaced only when the whole body arrived (theme zips, lists).
++//
++// Every function blocks until the transfer ends: call it from a worker thread, never from the
++// render or input thread. Nothing here runs per frame, and nothing is read while no fetch runs.
++//
++// Each platform:
++//   Android (platform/firmware/Http.cpp): the commands Nano ran before, with the same program and
++//     the same arguments: /system/bin/curl for get and stream and for a download, and
++//     /system/bin/gammaos-net download for a download with Request::systemNetwork. The proxy is
++//     the system's (gammaos-net follows the Wi-Fi network's proxy; curl uses none).
++//   Linux (platform/linux/Http.cpp): libcurl, TLS verified against the image's CA bundle, the
++//     proxy from persist.thimsy.net.proxy (read at each fetch's start).
++//   Host (platform/host/Http.cpp): libcurl to loopback addresses only. A URL to any other host is
++//     sent to the local fixture server named by THIMSY_HTTP_FIXTURE, or fails (Status::Network).
++#pragma once
++
++#include <stddef.h>
++#include <stdint.h>
++
++#include <functional>
++#include <string>
++#include <utility>
++#include <vector>
++
++namespace nanoseam {
++namespace http {
++
++// Longest URL accepted (Nano's fetch sites refused 4000 and more before the seam).
++constexpr size_t kMaxUrlLength = 4000;
++
++enum class Status {
++    Ok,          // the transfer completed; the answer was below 400 (Android: see httpCode)
++    Cancelled,   // the cancel callback or the chunk callback asked to stop
++    CapReached,  // more body than the cap: what fitted under the cap was delivered
++    HttpError,   // the server answered 400 or more (the body was still delivered, as curl does)
++    Timeout,     // Request::timeoutSec passed
++    Tls,         // the TLS handshake or the certificate check failed
++    Network,     // name lookup, connect, reset, proxy, or a protocol error
++    BadRequest,  // the URL or an argument was refused before anything was sent
++    Io,          // the local file could not be written or put in place
++};
++
++struct Request {
++    std::string url;                   // http:// or https:// only (urlAllowed)
++    std::string userAgent;             // "" sends the curl program's default ("curl/<version>")
++    std::vector<std::string> headers;  // extra request headers, "Name: value"
++    int timeoutSec = 30;               // the whole transfer (curl --max-time); 0: no limit
++    bool followRedirects = true;       // follow 3xx answers (curl -L)
++    bool acceptIcy = false;            // a Shoutcast "ICY 200 OK" answer is read as body (curl --http0.9)
++    int64_t rangeFirst = -1;           // >= 0: ask for bytes rangeFirst..rangeLast (curl -r)
++    int64_t rangeLast = -1;            // -1 with rangeFirst >= 0: to the end
++    bool headOnly = false;             // HEAD: no body, Response::headers filled (get only)
++    // Android: a download goes through the system's network helper (gammaos-net), which uses the
++    // validated network and the Wi-Fi proxy. Linux and the host: no difference. download only.
++    bool systemNetwork = false;
++    // A file the transfer's diagnostics are appended to ("" none). Android: the helper programs'
++    // output; Linux and the host: one line for a failed transfer.
++    std::string diagLog;
++};
++
++struct Response {
++    Status status = Status::Network;
++    // The last answer's status code; 0 when there was none. Android knows it only for headOnly
++    // (curl prints the status line); its other fetches report 0, and an error page counts as Ok,
++    // as the curl program without --fail does. Callers check the content, as they did before.
++    int httpCode = 0;
++    // The transport's own code: libcurl's CURLcode on Linux and the host, the program's exit
++    // status on Android (-1 when it did not exit normally). curl's exit codes and CURLcode share
++    // their numbers.
++    int transportCode = -1;
++    int64_t bytes = 0;  // body bytes delivered to the caller (written, for a download)
++    // The final answer's headers, in order (names as sent). Linux and the host fill them for every
++    // fetch, Android for headOnly only.
++    std::vector<std::pair<std::string, std::string>> headers;
++
++    bool ok() const { return status == Status::Ok; }
++    // The first header named `name` (case-insensitive), or "".
++    std::string header(const std::string& name) const;
++};
++
++// true: stop the transfer now. Polled at least every 250 ms on Android and on every progress tick
++// of libcurl (about once a second while nothing arrives, more often while data flows).
++using CancelFn = std::function<bool()>;
++// A piece of the body. Return false to stop (Status::Cancelled).
++using ChunkFn = std::function<bool(const char* data, size_t len)>;
++// Bytes received so far and the total, -1 when the server did not say. Called on the fetching
++// thread; keep it short (store into an atomic).
++using ProgressFn = std::function<void(int64_t done, int64_t total)>;
++
++// The body into *body (replaced). maxBytes must be >= 0: a longer body stops at maxBytes with
++// Status::CapReached. With headOnly the body stays empty and Response::headers is filled.
++Response get(const Request& req, std::string* body, int64_t maxBytes, const CancelFn& cancel = {});
++
++// The body to onChunk, piece by piece. maxBytes < 0: no cap; otherwise at most maxBytes are
++// delivered, then Status::CapReached.
++Response stream(const Request& req, const ChunkFn& onChunk, int64_t maxBytes,
++                const CancelFn& cancel = {});
++
++// The body into the file `path`. Linux and the host write `path`.part and rename it over `path`
++// only on Status::Ok; on any failure `path` is left as it was and the part file removed. Android
++// writes as its programs do (curl -o and gammaos-net download write `path` themselves); on a
++// cancel or a cap Nano removes `path`. maxBytes < 0: no cap.
++Response download(const Request& req, const std::string& path, const ProgressFn& progress = {},
++                  const CancelFn& cancel = {}, int64_t maxBytes = -1);
++
++// --- shared rules (the same on every platform) ---------------------------------------------------
++
++// A URL the seam accepts: http:// or https:// (lower case, as before), shorter than kMaxUrlLength,
++// with no single quote and no control character. The quote rule is the shell quoting's of the
++// fetch sites before the seam; keeping it keeps the URLs both builds accept the same.
++inline bool urlAllowed(const std::string& url) {
++    if (url.empty() || url.size() >= kMaxUrlLength) return false;
++    if (url.compare(0, 7, "http://") != 0 && url.compare(0, 8, "https://") != 0) return false;
++    for (char c : url) {
++        const unsigned char u = static_cast<unsigned char>(c);
++        if (c == '\'' || u < 0x20 || u == 0x7f) return false;
++    }
++    return true;
++}
++
++// The status for a curl exit code or a CURLcode (the same numbers), when nothing else decided it.
++inline Status statusForCurlCode(int code) {
++    switch (code) {
++        case 0:
++            return Status::Ok;
++        case 3:  // URL malformed
++            return Status::BadRequest;
++        case 23:  // write error: the receiving side refused the data
++            return Status::Io;
++        case 28:  // operation timed out
++            return Status::Timeout;
++        case 42:  // aborted by a callback
++            return Status::Cancelled;
++        case 63:  // maximum file size exceeded
++            return Status::CapReached;
++        case 35:  // SSL connect error
++        case 53:  // SSL engine not found
++        case 54:  // SSL engine set failed
++        case 58:  // local certificate problem
++        case 59:  // SSL cipher
++        case 60:  // peer certificate failed verification
++        case 64:  // use SSL failed
++        case 66:  // SSL engine init failed
++        case 77:  // CA bundle unreadable
++        case 80:  // SSL shutdown failed
++        case 82:  // CRL file unreadable
++        case 83:  // issuer check failed
++        case 90:  // pinned public key mismatch
++        case 91:  // invalid certificate status
++        case 98:  // client certificate required
++            return Status::Tls;
++        default:
++            return Status::Network;
++    }
++}
++
++inline const char* statusName(Status s) {
++    switch (s) {
++        case Status::Ok: return "ok";
++        case Status::Cancelled: return "cancelled";
++        case Status::CapReached: return "cap";
++        case Status::HttpError: return "http-error";
++        case Status::Timeout: return "timeout";
++        case Status::Tls: return "tls";
++        case Status::Network: return "network";
++        case Status::BadRequest: return "bad-request";
++        case Status::Io: return "io";
++    }
++    return "?";
++}
++
++inline std::string Response::header(const std::string& name) const {
++    for (const auto& h : headers) {
++        if (h.first.size() != name.size()) continue;
++        bool same = true;
++        for (size_t i = 0; i < name.size() && same; i++) {
++            char a = h.first[i], b = name[i];
++            if (a >= 'A' && a <= 'Z') a = static_cast<char>(a - 'A' + 'a');
++            if (b >= 'A' && b <= 'Z') b = static_cast<char>(b - 'A' + 'a');
++            same = a == b;
++        }
++        if (same) return h.second;
++    }
++    return std::string();
++}
++
++// Adds one header line (a raw line of the answer, CR LF stripped or not) to *headers: a status line
++// ("HTTP/1.1 200 OK", "ICY 200 OK") starts a new answer (the earlier one was a redirect or a 100)
++// and sets *httpCode; a blank line is ignored; "Name: value" is added with the value trimmed.
++inline void addHeaderLine(std::string line, std::vector<std::pair<std::string, std::string>>* headers,
++                          int* httpCode) {
++    while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
++    if (line.empty()) return;
++    if (line.compare(0, 5, "HTTP/") == 0 || line.compare(0, 4, "ICY ") == 0) {
++        headers->clear();
++        const size_t sp = line.find(' ');
++        int code = 0;
++        for (size_t i = sp == std::string::npos ? line.size() : sp + 1;
++             i < line.size() && line[i] >= '0' && line[i] <= '9' && code < 1000; i++) {
++            code = code * 10 + (line[i] - '0');
++        }
++        if (httpCode) *httpCode = code;
++        return;
++    }
++    const size_t colon = line.find(':');
++    if (colon == std::string::npos || colon == 0) return;
++    size_t v = colon + 1;
++    while (v < line.size() && (line[v] == ' ' || line[v] == '\t')) v++;
++    size_t e = line.size();
++    while (e > v && (line[e - 1] == ' ' || line[e - 1] == '\t')) e--;
++    headers->emplace_back(line.substr(0, colon), line.substr(v, e - v));
++}
++
++}  // namespace http
++}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/README.md b/frameworks/base/cmds/gammaos-nano/platform/seams/README.md
 new file mode 100644
 index 00000000000..c51fd14f0c2
