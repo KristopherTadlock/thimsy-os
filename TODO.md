@@ -1072,6 +1072,18 @@ The catch-up plan's wave 1 package REG-BUILD (DECISIONS.md CU-REG-BUILD-1 to 11)
 - [ ] Phase 0, `ro.thimsy.kernel`: `thimsy-prop get ro.thimsy.kernel` equals `uname -r` on each family.
 - [ ] Release builds: `linux/build.sh` with `THIMSY_RELEASE` ("test 48") and a tag; System Information then shows "Thimsy <tag version> test 48" and "Commit <7 hex>" as on Android (PARITY.md section 3).
 
+### Catch-up EQ: GammaEQ, the speaker EQ, as an alsa-lib plugin (2026-12-08): written, uncompiled
+
+The catch-up plan's wave 2 package EQ (DECISIONS.md CU-EQ-1 to 9; FEATURE-GAPS S-15; PARITY.md PA-150): `linux/src/thimsy-eq` (an alsa-lib extplug, Apache-2.0, compiling `nano/GammaEqDsp.h`), `linux/package/thimsy-eq` with the marker `speaker-eq`, `configs/fragments/features/eq.fragment`, `/etc/alsa/conf.d/30-eq.conf`, the session's Jack module (`sys.thimsy.audio.headphones`, `THIMSY_AUDIO_EQ`) and `nano/platform/linux/settings.d/eq.inc` (the 51 keys, gated by `Cap::SpeakerEq`). Nothing was compiled (OA-36). Android is unchanged.
+
+- [ ] Build check (OA-36): `make -C linux/src/thimsy-eq check` (`eq_test`, `extplug_test` with alsa-lib's headers, the Python checks); `make -C linux/src/thimsy-session check` (`jack_test`, the E2E `JackSense`); Nano's platform tests (`settings_eq_test`); the image build of `thimsy-eq` (CMake, `-DPIC`, `-z nodelete`, `GammaEqDsp.h` unpacked from the nano tarball). If `eq_test` finds samples off by more than one step, compare `src/EqChain.cpp` with `tests/gen_golden.py` stage by stage before changing either.
+- [ ] Phase 0, the cost (CU-EQ-4): `make -C linux/src/thimsy-eq bench` on an ARC (A55) and on an H700 unit; every stage on, the chain should stay well under 10 % of a 512-frame period (a guess, no Android figure). Then play a game with the EQ on and off: no added xruns, and `top` shows the audio thread's share. If it is too high on the H700, NEON loops for the stages, the samples unchanged.
+- [ ] Phase 0, the jack (CU-EQ-9): on each family, `cat /sys/class/extcon/*/state` with a plug in and out, and `evtest` on the codec's jack node (`capabilities/sw`); `thimsy-prop get sys.thimsy.audio.headphones` follows the plug within half a second with Enable EQ on. The ARC's rk817 is expected to have the input switch (`rk817_ext Headphones`), not an extcon (guess).
+- [ ] Phase 0, by ear: the same EQ settings on Android and on Linux on one unit (a Cube once a Linux image runs there, else an ARC against its Android firmware) sound the same on the speaker; with headphones in and Speaker Only on, no EQ; on HDMI, no EQ.
+- [ ] Golden vectors against Android (CU-EQ-7): on the Cube, a debug build of DrasticRunner's sink fed `tests/golden/gammaeq-48k.txt`'s input with each case's keys, its output saved and compared with the file (at most one step of rounding apart where clang fuses multiply-adds). If Android differs by more, the vectors follow Android.
+- [ ] armhf: a 32-bit copy of the plugin in `/usr/lib32/alsa-lib` (a guessed path) once the 32-bit userland exists; the Jack module then gives armhf games `plugin` by itself.
+- [ ] S-15/preview is MENU-A's: Audio Preview through `nanoplat::Audio`'s stream factory, which plays through this plugin.
+
 ### Non-root Nano on Linux and Android (nonroot_nano_plan.md): not started (follows OA-14, 2026-11-26)
 - **Goal:** Nano runs below root on both builds, with privileged work behind the platform layer (OA-4): `thimsy-session` on Linux; init services, NanoNetBridge and a small root helper on Android.
 - **Today:** Nano is root on both.
