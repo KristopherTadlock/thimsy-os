@@ -1,0 +1,5 @@
+# SESSION-POWER (docs/linux/DECISIONS.md CU-SESSION-POWER): thimsy-session's
+# Sounds module plays Charging Sounds and Screen Lock Sounds (the AOSP sounds in
+# /usr/share/thimsy/sounds) with aplay, on ALSA's "default" dmix. alsa-utils
+# itself is userland's (the mixer and alsactl); this adds its player only.
+BR2_PACKAGE_ALSA_UTILS_APLAY=y

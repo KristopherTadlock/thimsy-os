@@ -195,6 +195,18 @@ class Services {
     // the nodes to mask and the directories to hide. Both empty for no jail (fake hardware, or no
     // shared "/" and no eMMC: jailDirsFor).
     virtual void launchJail(std::vector<std::string>* /*mask*/, std::vector<std::string>* /*dirs*/) {}
+
+    // The screen after a sleep (SESSION-POWER's PlugWake, DECISIONS.md CU-SESSION-POWER-9). Not pure
+    // virtual, so a test's fake need not have them:
+    // - wakeScreen: a doze ends with the screen on, as the power key ends it; nothing otherwise.
+    // - keepScreenOff: called from a PostWake step ranked below sleeprank::kWakeBacklight, this wake
+    //   leaves the backlight off (its level kept for the next wake), and once the wake's steps are
+    //   done the device sleeps again: a doze while something holds one, else a suspend. Nothing at
+    //   other times.
+    // - screenKeptOff: true from keepScreenOff until the backlight is lit again.
+    virtual void wakeScreen(const std::string& /*why*/) {}
+    virtual void keepScreenOff(const std::string& /*why*/) {}
+    virtual bool screenKeptOff() const { return false; }
 };
 
 class ModuleHost;
@@ -246,6 +258,11 @@ class Context {
     void launchEnded();
     // The jail a launch's children get (Services::launchJail); both cleared first.
     void launchJail(std::vector<std::string>* mask, std::vector<std::string>* dirs);
+
+    // The screen after a sleep (Services::wakeScreen, keepScreenOff, screenKeptOff).
+    void wakeScreen(const std::string& why);
+    void keepScreenOff(const std::string& why);
+    bool screenKeptOff() const;
 
  private:
     friend class ModuleHost;

@@ -6,19 +6,27 @@
 // CLOCK_MONOTONIC stamps and the loop's clock.
 //
 //   power  short press (released before longPressMs): sleep.
-//          long press (held for longPressMs): power off when Nano is not running (FlipBase's
-//          pwrkeyd idea), else the long press goes to Nano (its power menu). The action fires when
-//          the time is reached, while the key is still held; the release then does nothing.
+//          long press (held for longPressMs): goes to Nano (its power menu) when Nano is running;
+//          nothing when it is not. The action fires when the time is reached, while the key is
+//          still held; the release then does nothing. Longer holds are PowerWatch's (OA-17, 7 s
+//          orderly shutdown, core/PowerWatch.h), which replaced the immediate power-off at 3 s
+//          with Nano not running (FlipBase's pwrkeyd idea) in SESSION-POWER.
 //          After a resume, power events stamped within resumeIgnoreMs of it are dropped, and a
 //          release whose press was not seen is ignored: the press that woke the device must not
 //          put it back to sleep.
-//   volume a press or autorepeat of KEY_VOLUMEUP/DOWN is one step.
+//   volume a press or autorepeat of KEY_VOLUMEUP/DOWN is one step. With the function button held
+//          (padd's sys.thimsy.padd.fn, KeyContext::fnHeld) it is a brightness step instead (C-9b,
+//          OA-69 Q14), or nothing when Nano's own menu is in front and steps the brightness itself
+//          (KeyContext::nanoHandlesFn): never a volume step.
 //   lid    SW_LID closing is a sleep. Opening is LidOpen: after a suspend the kernel has already
 //          woken the device, so the session acts on it only while it dozes (the scraper keeps the
 //          device up, so nothing else would light the screen).
 //   quit   every button of the combo (device.json pad.hotkey.quit_combo, default BTN_MODE +
 //          BTN_START) held on the Thimsy Gamepad while a game runs: quit the game. It fires once
 //          until one of the combo's buttons is released.
+//
+// The brightness chord's step and the volume mirror (Nano's shared bar, Y-2b) are small pure rules
+// kept here with the keys that use them.
 #pragma once
 
 #include <set>
@@ -41,10 +49,11 @@ struct KeyEvent {
 
 enum class KeyAction {
     Sleep,
-    PowerOff,
     PowerLongPress,  // Nano is running: a long press for its power menu
     VolumeUp,
     VolumeDown,
+    BrightnessUp,    // function + Volume Up (C-9b)
+    BrightnessDown,  // function + Volume Down
     QuitGame,
     LidOpen,  // SW_LID went from closed to open
 };
@@ -60,6 +69,13 @@ struct KeyConfig {
 struct KeyContext {
     bool nanoRunning = false;
     bool gameRunning = false;
+    // The function button is held (padd's sys.thimsy.padd.fn is "1"): the volume keys step the
+    // brightness. Read only for volume key events.
+    bool fnHeld = false;
+    // Nano's own menu is in front (Nano runs, and no game does or the Quick Menu is shown over one):
+    // Nano reads the volume keys too and steps the brightness itself on function + Volume, as on
+    // Android, so the session does nothing with that chord.
+    bool nanoHandlesFn = false;
 };
 
 class KeyMachine {
@@ -77,7 +93,9 @@ class KeyMachine {
     bool powerHeld() const { return powerDown_; }
 
  private:
-    KeyAction longAction(const KeyContext& ctx) const;
+    // The long press's action, if any (Nano running: its power menu).
+    void longAction(const KeyContext& ctx, std::vector<KeyAction>* out) const;
+    void volumeKey(int dir, const KeyContext& ctx, std::vector<KeyAction>* out) const;
 
     KeyConfig config_;
     bool powerDown_ = false;
@@ -88,6 +106,38 @@ class KeyMachine {
     std::set<int> padHeld_;
     bool comboLatched_ = false;
 };
+
+// ---- Function + Volume: brightness (C-9b) ------------------------------------------------------
+
+// Nano's brightness level is 1-255 (persist.gammaos.nano.brightness, the record both Nano and the
+// session keep); Android's brightness keys step it by 26, about a tenth (NanoMenu::adjustBrightness).
+constexpr int kBrightnessMin = 1;
+constexpr int kBrightnessMax = 255;
+constexpr int kAndroidBrightnessStep = 26;
+
+// The step for device.json's power.brightness_steps (the number of steps from the lowest to the
+// highest level): 255 / steps rounded, at least 1. 0 or less (not given): Android's step.
+int brightnessStepFor(int steps);
+// level moved one step up (dir > 0) or down, kept to 1-255. A level out of range is clamped first.
+int stepBrightness(int level, int dir, int step);
+// The brightness verb's percentage for a level: rounded, at least 1 (the chord never turns the
+// backlight off).
+int brightnessPercent(int level);
+// A level from the backlight's raw value and its max_brightness, as Nano scales them; -1 when max
+// is not positive.
+int brightnessLevelFromRaw(long long raw, long long max);
+
+// ---- The volume mirror (Y-2b) -----------------------------------------------------------------
+
+// Nano's volume bar reads the index and range Android's PhoneWindowManager publishes
+// (persist.gammaos.nano.volume and persist.gammaos.nano.volmax). The session's level is 0-100 in
+// steps of 5, so the index is level / 5 out of 20.
+constexpr int kVolumeMirrorMax = 20;
+struct VolumeMirror {
+    int index = 0;
+    int max = kVolumeMirrorMax;
+};
+VolumeMirror volumeMirrorOf(int level);
 
 }  // namespace session
 }  // namespace thimsy

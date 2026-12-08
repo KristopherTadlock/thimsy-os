@@ -201,6 +201,10 @@ void Context::launchJail(std::vector<std::string>* mask, std::vector<std::string
     services().launchJail(mask, dirs);
 }
 
+void Context::wakeScreen(const std::string& why) { services().wakeScreen(name_ + ": " + why); }
+void Context::keepScreenOff(const std::string& why) { services().keepScreenOff(name_ + ": " + why); }
+bool Context::screenKeptOff() const { return services().screenKeptOff(); }
+
 // ---- ModuleHost --------------------------------------------------------------------------------
 
 ModuleHost::ModuleHost(std::vector<std::unique_ptr<Module>> modules) {

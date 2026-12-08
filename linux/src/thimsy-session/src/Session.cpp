@@ -4,6 +4,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/input-event-codes.h>
 #include <signal.h>
 #include <string.h>
 #include <sys/epoll.h>
@@ -17,6 +18,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <functional>
 #include <map>
 #include <memory>
 #include <set>
@@ -27,6 +29,7 @@
 #include "core/KeyMachine.h"
 #include "core/Module.h"
 #include "core/NanoJail.h"
+#include "core/PowerWatch.h"
 #include "core/Requests.h"
 #include "core/SleepPlan.h"
 #include "core/Supervisor.h"
@@ -85,6 +88,26 @@ constexpr const char* kKeyVolumesSerial = "sys.thimsy.volumes.serial";
 constexpr const char* kKeyHudVolume = "sys.thimsy.hud.volume";
 constexpr const char* kKeyPowerLong = "sys.thimsy.key.power_long";
 constexpr const char* kKeyAudioVolume = "persist.thimsy.audio.volume";
+// SESSION-POWER (DECISIONS.md CU-SESSION-POWER).
+// Set first by every shutdown the session runs (OA-17), before the game is closed.
+constexpr const char* kKeyShutdownStarted = "sys.thimsy.shutdown_started";
+// Nano's own flag, which its shutdown sets before it saves and closes a game: a shutdown under way.
+constexpr const char* kKeyNanoShutdownStarted = "sys.gammaos.shutdown_started";
+// thimsy-padd's function button state (PADD-CHORDS, C-9b): "1" while held.
+constexpr const char* kKeyPaddFn = "sys.thimsy.padd.fn";
+// The Quick Menu raised over a game (padd mirrors it, overlay.md 4.2): Nano's menu is in front.
+constexpr const char* kKeyShowOverlay = "sys.gammaos.nano.show_overlay";
+// Nano's brightness record (1-255), which its own brightness bar reads and writes.
+constexpr const char* kKeyNanoBrightness = "persist.gammaos.nano.brightness";
+// The index and range Nano's volume bar reads (Y-2b), as PhoneWindowManager publishes them.
+constexpr const char* kKeyNanoVolume = "persist.gammaos.nano.volume";
+constexpr const char* kKeyNanoVolmax = "persist.gammaos.nano.volmax";
+// The volume and brightness keys persist this long after the last press or repeat (flushPersist).
+constexpr Ms kPersistRestMs = 1000;
+// The longest the orderly shutdown waits for the game to end: the quit's SIGKILL comes at 3 s.
+constexpr Ms kGameCloseWaitMs = 4000;
+// Fake hardware: where the emergency power-off is recorded instead of done.
+constexpr const char* kEmergencyMarker = "/run/thimsy/session/emergency";
 
 enum Tag : uint64_t { kTagSignal = 1, kTagInotify, kTagUevent, kTagEvdev, kTagPaddPidfd, kTagGamePidfd, kTagModuleFd };
 uint64_t tag(Tag t, int fd) { return (static_cast<uint64_t>(t) << 32) | static_cast<uint32_t>(fd); }
@@ -119,6 +142,7 @@ class Session : public Services {
         pc.mediaRwDir = "/mnt/media_rw";
         pc.nanoRunsAsNano = kNanoRunsAsNano;
         vols_ = VolumeManager(pc);
+        closeGame_ = [this](int pgid) { runSup(sup_.quitGame(monoNow(), pgid)); };
     }
     ~Session() override;
 
@@ -148,6 +172,9 @@ class Session : public Services {
     bool watchFd(int fd) override;
     void unwatchFd(int fd) override;
     void launchJail(std::vector<std::string>* mask, std::vector<std::string>* dirs) override;
+    void wakeScreen(const std::string& why) override;
+    void keepScreenOff(const std::string& why) override;
+    bool screenKeptOff() const override { return screenDark_ || keepDark_; }
 
  private:
     enum class Role { Nano, Padd, Scrape, Fsck, Deferred, Tool, Module };
@@ -201,8 +228,15 @@ class Session : public Services {
     void finishDozeIfFree();
     void execStep(const Step& s);
     void stepVolume(int dir);
+    void writeVolumeMirror();
+    void stepBrightnessKey(int dir);
+    void flushPersist(Ms now, bool all);
     std::string setBrightness(int percent);
-    void power(Verb v);
+    void power(Verb v, const std::string& why = "requested");
+    void finishShutdown();
+    void forceShutdown();
+    bool shutdownUnderway();
+    void runPowerWatch(Ms now);
     pid_t spawnChild(SpawnSpec spec, Role role, int job = 0);
 
     Options opts_;
@@ -243,9 +277,32 @@ class Session : public Services {
     KeyConfig keyConfig_;
     int volumeLevel_ = 60;
     Ms persistVolumeAt_ = kNever;
+    // Function + Volume's level (C-9b), kept until the keys rest (persistBrightnessAt_); -1: none.
+    int pendingBrightness_ = -1;
+    Ms persistBrightnessAt_ = kNever;
     uint64_t volumesSerial_ = 0;
     uint64_t powerLongCount_ = 0;
     std::string savedBrightness_;
+    // SESSION-POWER. The long Power hold (core/PowerWatch.h, OA-17).
+    PowerWatch powerWatch_;
+    pid_t guardPid_ = 0;                // the forked 60 s guard (a device only)
+    bool emergencyDone_ = false;
+    // The orderly shutdown waiting for the game to end (power()), and the verb it ends in.
+    Verb shutdownVerb_ = Verb::PowerOff;
+    bool shutdownWaiting_ = false;
+    Ms shutdownWaitUntil_ = kNever;
+    Ms shutdownPollAt_ = kNever;
+    // The "close game" hook point of the shutdown (OA-17): STAGE-2 wires it to the stage's ladder.
+    // Until then the game's process group gets SIGCONT and SIGTERM, and SIGKILL 3 s later.
+    std::function<void(int pgid)> closeGame_;
+    // Function + Volume (C-9b): the brightness step (device.json power.brightness_steps).
+    int brightnessStep_ = kAndroidBrightnessStep;
+    // A wake kept dark (PlugWake, Services::keepScreenOff): keepDark_ while the wake runs,
+    // screenDark_ while the backlight stays off with savedBrightness_ kept, sleepAgain_ until the
+    // device sleeps again.
+    bool keepDark_ = false;
+    bool screenDark_ = false;
+    bool sleepAgain_ = false;
     bool quit_ = false;
     bool sleeping_ = false;
     // A sleep asked for while the scraper runs (W37-screen, SleepPlan.h's doze): the screen is off
@@ -411,6 +468,24 @@ void Session::launchJail(std::vector<std::string>* mask, std::vector<std::string
     *dirs = jailDirsFor(rootShared_, !mask->empty());
 }
 
+// A module's plug change (PlugWake): a doze ends with the screen on.
+void Session::wakeScreen(const std::string& why) {
+    if (!dozing_) return;
+    log("doze: " + why + " wakes the screen");
+    wakeFromDoze();
+}
+
+// From a wake step before the backlight comes back: this wake stays dark, and the device sleeps
+// again once it is over (sleepAgain_, in tick()).
+void Session::keepScreenOff(const std::string& why) {
+    if (!sleeping_) {
+        log("keep the screen off asked outside a wake (" + why + "): nothing done");
+        return;
+    }
+    if (!keepDark_) log("wake: the screen stays off (" + why + ")");
+    keepDark_ = true;
+}
+
 // Before Nano starts, so their environment contributions reach the first Nano. A module's start must
 // be quick (core/Module.h).
 void Session::startModules() {
@@ -465,6 +540,18 @@ void Session::loadDeviceFacts() {
     }
     int64_t v = 0;
     if (parseInt64(store_->get(kKeyAudioVolume), &v) && v >= 0 && v <= 100) volumeLevel_ = static_cast<int>(v);
+    // Nano's volume bar starts from the level the session keeps (Y-2b).
+    writeVolumeMirror();
+    // Function + Volume's step (C-9b): device.json's step count, else Android's step.
+    const json::Value& steps = dj["power"]["brightness_steps"];
+    brightnessStep_ = brightnessStepFor(steps.isInt() ? static_cast<int>(steps.asInt()) : 0);
+    // The power chip's own long-press cut-off (a Phase 0 fact per device): at or under the 7 s hold
+    // the orderly shutdown never gets its turn.
+    const json::Value& cutoff = dj["power"]["pmic_cutoff_ms"];
+    if (cutoff.isInt() && cutoff.asInt() > 0 && cutoff.asInt() <= powerWatch_.config().orderlyMs) {
+        log("device.json power.pmic_cutoff_ms " + std::to_string(cutoff.asInt()) +
+            ": the power chip cuts the power before the 7 s hold's orderly shutdown");
+    }
 }
 
 // External Display > Audio Output (core/AudioRoute.h): the card for the Nano about to start, and so
@@ -1099,12 +1186,13 @@ void Session::onKeyActions(const std::vector<KeyAction>& acts) {
                     doSleep();
                 }
                 break;
-            case KeyAction::PowerOff: power(Verb::PowerOff); break;
             case KeyAction::PowerLongPress:
                 store_->set(kKeyPowerLong, std::to_string(++powerLongCount_));
                 break;
             case KeyAction::VolumeUp: stepVolume(+1); break;
             case KeyAction::VolumeDown: stepVolume(-1); break;
+            case KeyAction::BrightnessUp: stepBrightnessKey(+1); break;
+            case KeyAction::BrightnessDown: stepBrightnessKey(-1); break;
             case KeyAction::QuitGame: runSup(sup_.quitGame(monoNow(), gamePgid())); break;
             case KeyAction::LidOpen:
                 // Opening the lid wakes the screen, as on Android. After a suspend the kernel has
@@ -1127,7 +1215,69 @@ void Session::stepVolume(int dir) {
     s.logFile = P(std::string(kLogDir) + "/session-tools.log");
     s.newSession = false;
     spawnChild(s, Role::Tool);
-    persistVolumeAt_ = monoNow() + 1500;  // persisted once the keys rest: the file is fsynced
+    // Persisted once the keys rest (flushPersist): the file is fsynced, and a held key repeats.
+    // 1 s, under Nano's 1.5 s volume bar: its next burst reads the mirror already written.
+    persistVolumeAt_ = monoNow() + kPersistRestMs;
+}
+
+// Nano's volume bar reads the index and range Android's PhoneWindowManager publishes at each volume
+// key (Y-2b): the session's level / 5 out of 20. Written at start and once the keys rest
+// (flushPersist), only when they change: persist is fsynced, and a held key repeats.
+void Session::writeVolumeMirror() {
+    const VolumeMirror m = volumeMirrorOf(volumeLevel_);
+    const std::string index = std::to_string(m.index);
+    const std::string max = std::to_string(m.max);
+    if (store_->get(kKeyNanoVolmax) != max) store_->set(kKeyNanoVolmax, max);
+    if (store_->get(kKeyNanoVolume) != index) store_->set(kKeyNanoVolume, index);
+}
+
+// Function + Volume (C-9b): one step of Nano's brightness level (1-255), through the brightness
+// verb, and the level kept in Nano's own record so its bar and its next start agree.
+void Session::stepBrightnessKey(int dir) {
+    int level = pendingBrightness_;   // a step not yet persisted is the latest
+    int64_t v = 0;
+    if (level < 0 && parseInt64(store_->get(kKeyNanoBrightness), &v) && v >= kBrightnessMin && v <= kBrightnessMax) {
+        level = static_cast<int>(v);
+    }
+    if (level < 0) {
+        const std::string bl = sysfs_.backlight();
+        std::string rawText, maxText;
+        int64_t raw = 0, max = 0;
+        if (!bl.empty() && sysfs_.readLine(bl + "/brightness", &rawText) &&
+            sysfs_.readLine(bl + "/max_brightness", &maxText) && parseInt64(rawText, &raw) && parseInt64(maxText, &max)) {
+            level = brightnessLevelFromRaw(raw, max);
+        }
+    }
+    if (level < 0) level = (kBrightnessMin + kBrightnessMax) / 2;
+
+    const int next = session::stepBrightness(level, dir, brightnessStep_);
+    const std::string result = setBrightness(brightnessPercent(next));
+    if (result != "ok") {
+        log("brightness key: " + result);
+        return;
+    }
+    // Kept in Nano's record once the keys rest (flushPersist), as the volume is.
+    pendingBrightness_ = next;
+    persistBrightnessAt_ = monoNow() + kPersistRestMs;
+}
+
+// The persist writes the volume and brightness keys put off until the keys rest: those due at now,
+// or all of them (a shutdown). Each is an fsynced replace of the persist file, so never per repeat.
+void Session::flushPersist(Ms now, bool all) {
+    if (all || now >= persistVolumeAt_) {
+        if (persistVolumeAt_ != kNever) {
+            store_->set(kKeyAudioVolume, std::to_string(volumeLevel_));
+            writeVolumeMirror();
+        }
+        persistVolumeAt_ = kNever;
+    }
+    if (all || now >= persistBrightnessAt_) {
+        if (pendingBrightness_ >= 0 && std::to_string(pendingBrightness_) != store_->get(kKeyNanoBrightness)) {
+            store_->set(kKeyNanoBrightness, std::to_string(pendingBrightness_));
+        }
+        pendingBrightness_ = -1;
+        persistBrightnessAt_ = kNever;
+    }
 }
 
 std::string Session::setBrightness(int percent) {
@@ -1145,15 +1295,94 @@ std::string Session::setBrightness(int percent) {
     return "ok";
 }
 
-void Session::power(Verb v) {
+// Every power-off and reboot the session runs (OA-17, CU-SESSION-POWER): the shutdown flag first,
+// then the game closed through the "close game" hook point (closeGame_; STAGE-2 wires the stage's
+// ladder there) and waited for, at most kGameCloseWaitMs, then sync and BusyBox poweroff or reboot
+// (init then runs rcK). Nothing is started again from the first step on.
+void Session::power(Verb v, const std::string& why) {
     const char* what = v == Verb::Reboot ? "reboot" : "poweroff";
     if (sup_.shuttingDown()) return;
     sup_.shutdown();
-    kmsg(std::string(what) + " requested");
+    store_->set(kKeyShutdownStarted, "1");
+    kmsg(std::string(what) + " requested" + (why == "requested" ? std::string() : " (" + why + ")"));
+    shutdownVerb_ = v;
+    const int pg = gamePgid();
+    if (pg > 0 && closeGame_) {
+        log("closing the game (group " + std::to_string(pg) + ") before the " + what);
+        closeGame_(pg);
+        const Ms now = monoNow();
+        shutdownWaiting_ = true;
+        shutdownWaitUntil_ = now + kGameCloseWaitMs;
+        shutdownPollAt_ = now + 100;
+        return;
+    }
+    finishShutdown();
+}
+
+void Session::finishShutdown() {
+    shutdownWaiting_ = false;
+    shutdownWaitUntil_ = kNever;
+    shutdownPollAt_ = kNever;
+    const char* what = shutdownVerb_ == Verb::Reboot ? "reboot" : "poweroff";
+    flushPersist(monoNow(), /*all=*/true);   // a level stepped in the last second is kept
+    sync();   // the card first: a shutdown that stalls later has lost nothing written so far
     SpawnSpec s;
     s.argv = {tool(what)};
     s.logFile = P(std::string(kLogDir) + "/session-tools.log");
     spawnChild(s, Role::Tool);
+}
+
+// 12 s into a hold and no shutdown under way (OA-17): power off at once, without the game's wait.
+void Session::forceShutdown() {
+    if (!sup_.shuttingDown()) sup_.shutdown();
+    store_->set(kKeyShutdownStarted, "1");
+    kmsg("power held 12 s and no shutdown under way: powering off now");
+    shutdownVerb_ = Verb::PowerOff;
+    finishShutdown();
+}
+
+// A shutdown is under way: the session's (it stops restarting things from its first step), its flag,
+// or Nano's (sys.gammaos.shutdown_started, set before Nano saves and closes a game).
+bool Session::shutdownUnderway() {
+    if (sup_.shuttingDown() || store_->get(kKeyShutdownStarted) == "1") return true;
+    const std::string nano = store_->get(kKeyNanoShutdownStarted);
+    return nano == "1" || nano == "true";
+}
+
+// The long Power hold (core/PowerWatch.h): only when its deadline is due, so nothing is read while
+// the key is up.
+void Session::runPowerWatch(Ms now) {
+    if (now < powerWatch_.nextDeadline()) return;
+    const KeyState physical = opts_.fakeHw ? KeyState::Unknown : powerKeyState(evdev_.fds());
+    for (PowerStep st : powerWatch_.onTick(now, physical, shutdownUnderway())) {
+        log(std::string("power hold: ") + toString(st));
+        switch (st) {
+            case PowerStep::Orderly:
+                power(Verb::PowerOff, "power held 7 s");
+                break;
+            case PowerStep::Forced:
+                forceShutdown();
+                break;
+            case PowerStep::Guard:
+                if (opts_.fakeHw) {
+                    log("power hold: an emergency power-off follows in 60 s if the shutdown has not ended");
+                } else if (guardPid_ <= 0) {
+                    guardPid_ = startShutdownGuard(powerWatch_.config().emergencyMs, false);
+                    if (guardPid_ < 0) log("cannot fork the shutdown guard: the session's own deadline stays");
+                }
+                break;
+            case PowerStep::Emergency:
+                if (emergencyDone_) break;
+                emergencyDone_ = true;
+                kmsg("a shutdown under way for 60 s has not ended: emergency power-off");
+                if (opts_.fakeHw) {
+                    writeFileAtomic(P(kEmergencyMarker), "1\n", {0644, false});
+                } else {
+                    emergencyPowerOff(false);
+                }
+                break;
+        }
+    }
 }
 
 void Session::execStep(const Step& s) {
@@ -1177,6 +1406,9 @@ void Session::execStep(const Step& s) {
             break;
         }
         case StepKind::BacklightOff: {
+            // The last wake was kept dark (keepScreenOff): the backlight is off already and
+            // savedBrightness_ still holds the level the next real wake gives back.
+            if (screenDark_) break;
             std::string bl = sysfs_.backlight();
             savedBrightness_.clear();
             if (!bl.empty() && sysfs_.readLine(bl + "/brightness", &savedBrightness_)) sysfs_.write(bl + "/brightness", "0");
@@ -1186,8 +1418,13 @@ void Session::execStep(const Step& s) {
             break;
         }
         case StepKind::BacklightRestore: {
+            if (keepDark_) {   // this wake stays dark (keepScreenOff); the level stays saved
+                screenDark_ = true;
+                break;
+            }
             std::string bl = sysfs_.backlight();
             if (!bl.empty() && !savedBrightness_.empty()) sysfs_.write(bl + "/brightness", savedBrightness_);
+            screenDark_ = false;
             break;
         }
         case StepKind::Sync: sync(); break;
@@ -1289,12 +1526,17 @@ void Session::runSleep(const SleepPlan& plan) {
     }
     if (!suspends) log("sleep: the kernel offers no sleep state; waking at once");
     keys_.noteResumed(monoNow());
+    powerWatch_.noteResumed(monoNow());
     for (const Step& s : plan.wake) {
         log("wake: " + describe(s));
         execStep(s);
     }
     kmsg("awake");
     sleeping_ = false;
+    if (keepDark_) {   // a module kept this wake dark: the device sleeps again from the loop
+        keepDark_ = false;
+        sleepAgain_ = true;
+    }
 }
 
 void Session::handleRequest(const Request& req, bool wantsAnswer) {
@@ -1491,11 +1733,25 @@ void Session::tick() {
     ctx.nanoRunning = sup_.nanoRunning();
     ctx.gameRunning = gamePgid() > 0;
     onKeyActions(keys_.onTick(now, ctx));
+    runPowerWatch(now);
     runSup(sup_.onTick(now));
-    if (now >= persistVolumeAt_) {
-        persistVolumeAt_ = kNever;
-        store_->set(kKeyAudioVolume, std::to_string(volumeLevel_));
+    if (shutdownWaiting_ && now >= shutdownPollAt_) {
+        if (gamePgid() <= 0) {
+            log("the game has ended: going on with the shutdown");
+            finishShutdown();
+        } else if (now >= shutdownWaitUntil_) {
+            log("the game did not end in time: going on with the shutdown");
+            finishShutdown();
+        } else {
+            shutdownPollAt_ = now + 100;
+        }
     }
+    if (sleepAgain_ && !sleeping_) {
+        sleepAgain_ = false;
+        log("sleeping again after a wake kept dark");
+        doSleep();
+    }
+    flushPersist(now, /*all=*/false);
     if (gamePollPid_ > 0 && now >= gamePollAt_) {
         if (alive(gamePollPid_)) {
             gamePollAt_ = now + 1000;
@@ -1514,7 +1770,10 @@ int Session::loop() {
         Ms now = monoNow();
         Ms deadline = earliest(earliest(keys_.nextDeadline(), sup_.nextDeadline()),
                                earliest(persistVolumeAt_, gamePollAt_));
+        deadline = earliest(deadline, persistBrightnessAt_);
         deadline = earliest(deadline, modules_.nextDeadline());
+        deadline = earliest(deadline, earliest(powerWatch_.nextDeadline(), shutdownPollAt_));
+        if (sleepAgain_) deadline = now;
         int timeout = deadline == kNever ? 60000 : static_cast<int>(std::max<Ms>(0, std::min<Ms>(deadline - now, 60000)));
         struct epoll_event evs[16];
         int n = epoll_wait(epfd_, evs, 16, timeout);
@@ -1566,6 +1825,18 @@ int Session::loop() {
                         KeyContext ctx;
                         ctx.nanoRunning = sup_.nanoRunning();
                         ctx.gameRunning = gamePgid() > 0;
+                        if (ev.source == KeyEvent::Source::Keys && ev.type == EV_KEY) {
+                            // The long hold's watch sees every press and release (not the repeats).
+                            if (ev.code == KEY_POWER && (ev.value == 0 || ev.value == 1)) {
+                                powerWatch_.onKey(ev.value == 1, ev.time);
+                            }
+                            // Function + Volume (C-9b): read only for a volume key.
+                            if (ev.code == KEY_VOLUMEUP || ev.code == KEY_VOLUMEDOWN) {
+                                ctx.fnHeld = store_->get(kKeyPaddFn) == "1";
+                                ctx.nanoHandlesFn =
+                                    ctx.nanoRunning && (!ctx.gameRunning || store_->get(kKeyShowOverlay) == "1");
+                            }
+                        }
                         onKeyActions(keys_.onEvent(ev, ctx));
                     }
                     break;

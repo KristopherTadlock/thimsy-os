@@ -1012,5 +1012,82 @@ class SafeModeBoot(PersistKeys, SessionCase):
         wait_for(lambda: self.ran("reboot"), what="the reboot")
 
 
+class SessionPower(SessionCase):
+    """SESSION-POWER (DECISIONS.md CU-SESSION-POWER): the low-battery notice for Nano's banner, the
+    volume mirror Nano's bar reads (Y-2b), function + Volume stepping the brightness over a game
+    (C-9b), and the 7 s Power hold's orderly shutdown with the game closed first (OA-17). The steps
+    run in order; the last one shuts the session down."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        # A battery at 15 %, discharging: the Battery module warns once at its start.
+        d = "/sys/class/power_supply/battery"
+        r.write(d + "/type", "Battery\n")
+        r.write(d + "/present", "1\n")
+        r.write(d + "/capacity", "15\n")
+        r.write(d + "/status", "Discharging\n")
+        r.write("/sys/class/power_supply/ac/type", "Mains\n")
+        r.write("/sys/class/power_supply/ac/online", "0\n")
+
+    def test_01_a_low_battery_is_a_notice_for_nanos_banner(self):
+        wait_for(lambda: self.prop("sys.gammaos.prompt.toast") == "1", what="the banner generation")
+        toast = json.loads(self.r.read("/storage/.config/thimsy/data/system/nano_prompt/toast.json"))
+        self.assertEqual(toast, {"v": 1, "gen": 1, "kind": "notice", "key": "battery_low", "arg": "15",
+                                 "duration_ms": 4000})
+        self.assertIn("Battery: notice battery_low 15", self.log())
+
+    def test_02_the_volume_mirror_follows_the_keys(self):
+        persist = lambda: self.r.read("/storage/.config/thimsy/persist.props")
+        # At start: the session's level (60 by default) as Nano's index out of 20.
+        wait_for(lambda: "persist.gammaos.nano.volume=12" in persist(), what="the mirror at start")
+        self.assertIn("persist.gammaos.nano.volmax=20", persist())
+        self.keys("event1", "KEY_VOLUMEUP 1\nKEY_VOLUMEUP 0\n")
+        wait_for(lambda: "persist.gammaos.nano.volume=13" in persist(), what="the mirror after a key")
+
+    def test_03_function_and_volume_step_the_brightness_over_a_game(self):
+        game = subprocess.Popen(["sleep", "60"], start_new_session=True)
+        try:
+            self.set_prop("sys.thimsy.game.pid", str(game.pid))
+            self.set_prop("sys.thimsy.padd.fn", "1")
+            amixer = len(self.ran("amixer"))
+
+            self.keys("event1", "KEY_VOLUMEUP 1\nKEY_VOLUMEUP 0\n")
+            # 100 of 255 is level 100; one step of 26 is 126, 49 %, 125 of 255.
+            wait_for(lambda: self.r.read("/sys/class/backlight/backlight/brightness").strip() == "125",
+                     what="the brightness step")
+
+            wait_for(lambda: "persist.gammaos.nano.brightness=126" in
+                     self.r.read("/storage/.config/thimsy/persist.props"), what="Nano's brightness record")
+            self.assertEqual(len(self.ran("amixer")), amixer)   # the volume did not move
+            self.set_prop("sys.thimsy.padd.fn", "0")
+            self.keys("event1", "KEY_VOLUMEDOWN 1\nKEY_VOLUMEDOWN 0\n")
+            wait_for(lambda: len(self.ran("amixer")) == amixer + 1, what="the volume again")
+        finally:
+            self.set_prop("sys.thimsy.padd.fn", "0")
+            if game.poll() is None:
+                game.kill()
+                game.wait()
+
+    def test_04_holding_power_seven_seconds_shuts_down_in_order(self):
+        game = subprocess.Popen(["sleep", "60"], start_new_session=True)
+        try:
+            self.set_prop("sys.thimsy.game.pid", str(game.pid))
+            self.keys("event0", "KEY_POWER 1\n")
+            wait_for(lambda: "power hold: orderly" in self.log(), timeout=12, what="the 7 s hold")
+            self.assertEqual(self.prop("sys.thimsy.shutdown_started"), "1")
+            # The game is closed first, then the power-off.
+            game.wait(timeout=10)
+            wait_for(lambda: self.ran("poweroff"), what="poweroff")
+            log = self.log()
+            self.assertLess(log.index("closing the game"), log.index("going on with the shutdown"))
+            self.assertIn("thimsy-session: poweroff requested (power held 7 s)", self.r.read("/dev/kmsg"))
+            wait_for(lambda: "power hold: guard" in self.log(), what="the 60 s guard")
+            self.keys("event0", "KEY_POWER 0\n")
+        finally:
+            if game.poll() is None:
+                game.kill()
+                game.wait()
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
