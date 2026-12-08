@@ -11,16 +11,25 @@ written 2026-12-08 by the catch-up package PLANE-MENU, `overlay.md` 11.1) puts t
 pause gate while the Quick Menu or the button map is up, and talks to the overlay over
 `/run/thimsy/overlay.sock`. The overlay's side of that socket is OVERLAY-NANO's.
 
+The **display extras** (written 2026-12-08 by the catch-up package PLANE-DISPLAY, `overlay.md` 11.2;
+`DECISIONS.md` CU-PLANE-DISPLAY) act at a query or a mode set, never on a frame: with
+`THIMSY_OUTPUT` naming a connector (docked) the game sees only that connector; the CTM and
+GAMMA_LUT Nano writes to `/run/thimsy/colour` go on the game's CRTC at its first mode set, and again
+when the file changes; Refresh Rate Lock (`persist.gammaos.refresh.lock` and `.rate`, read once per
+launch) sets a game's mode at the locked rate where the connector offers it; a plane another CRTC
+shows is never the menu's (the docked ARC's Cluster0 on VP0); and the hook sends the `grid` and
+`target` lines.
+
 | Part | Files | What |
 |---|---|---|
 | Core (pure, host-tested) | `src/core/fbtable.*`, `src/core/shadestate.*` | the game's framebuffers by id (ids are reused, so a stale import is never served); the shader path per launch (S1, S2, none), when a flip is shaded, the re-shade while the game is paused, the 10 s free, the `shader` line for overlay.sock |
 | Core: the menu | `src/core/menu.*`, `src/core/menu_plane.*`, `src/core/menu_proto.*` | the path picker (a: a plane over the game; b: RK3326's cursor plane; c: a quad in the game's last pass; d: Nano's frame on the primary, then the game's put back) with its demotion counter (3 refusals of the menu plane); the menu plane picked from the planes' own data; the release bookkeeping, `shown` and `hidden`, the gate, the solo-commit timer, (d)'s put-back time limit and the heartbeat watchdog on an injected clock; every overlay.sock line |
 | Real functions | `src/shell/real.c` | `RTLD_NEXT` lookups, and `dlsym` itself so libraries loaded with `dlopen` reach the hook |
-| Interposers | `src/shell/interpose.c` | `drmModePageFlip`, `drmModeSetCrtc`, `drmModeAtomicCommit` (with `drmModeAtomicAddProperty` and `drmModeAtomicFree` to find the primary plane's `FB_ID`), `eglSwapBuffers`; record-only `gbm_create_device`, `gbm_device_destroy`, `eglTerminate`, `drmModeAddFB`, `drmModeAddFB2`, `drmModeAddFB2WithModifiers`, `drmModeRmFB`, `drmModeCloseFB`. The gate waits at the top of the swap and the flips |
+| Interposers | `src/shell/interpose.c` | the display extras: `drmModeGetResources`, `drmModeGetConnector` and `drmModeGetConnectorCurrent` (the output filter), the colour and Refresh Rate Lock at `drmModeSetCrtc` and at an atomic modeset commit (its `MODE_ID` too); `drmModePageFlip`, `drmModeSetCrtc`, `drmModeAtomicCommit` (with `drmModeAtomicAddProperty` and `drmModeAtomicFree` to find the primary plane's `FB_ID`), `eglSwapBuffers`; record-only `gbm_create_device`, `gbm_device_destroy`, `eglTerminate`, `drmModeAddFB`, `drmModeAddFB2`, `drmModeAddFB2WithModifiers`, `drmModeRmFB`, `drmModeCloseFB`. The gate waits at the top of the swap and the flips |
 | The shader pass | `src/shell/shade_pass.c` | the hook's surfaceless GLES context on the game's display, framebuffer import by dma-buf, three scanout buffers on the game's GBM device (or dumb buffers), path S1 at the flip, path S2 at the swap with the game's GL state saved and restored |
 | The menu's KMS side | `src/shell/menu_kms.c` | dumb buffers and `ADDFB2`, VOP2's linear set, Nano's AFBC buffers imported, the universal-planes and atomic caps set at the first summon, the legacy flip turned into an atomic commit while the menu changes, the menu added to an atomic game's commit, blocking event-free solo commits, `drmModeSetPlane` and a vblank for (b), the primary taken over and put back for (d), the frozen frame, the mode set, the core's events as lines |
 | Path (c) | `src/shell/menu_quad.c` | one blended quad of the menu buffer in the game's context at its swap (after S2), or in S1's scanout buffer after the shader, with every GL state it touches put back |
-| The hook's thread | `src/shell/hook.c` | inotify on the store, compiles in a shared context, the re-shade while paused (an atomic solo commit where the cap is set), freeing; the overlay's connect (once a second while it is absent), its lines, the watchdog and the solo commits |
+| The hook's thread | `src/shell/hook.c` | inotify on the store and on the colour file (applied again on a change), the `target` line, compiles in a shared context, the re-shade while paused (an atomic solo commit where the cap is set), freeing; the overlay's connect (once a second while it is absent), its lines, the watchdog and the solo commits |
 | The pixel grid's worker | `src/shell/grid_worker.c` | a second thread at normal priority that runs the shared tracker on the profiles path S1 reads back, and hands the locks back; the flip never waits for it |
 | overlay.sock | `src/shell/overlay_link.c` | the client: connects from the hook's thread, checks the server's uid, sends and receives lines with their dma-buf fds, and re-sends the last `shader`, `grid`, `target` and `path` lines after every connect |
 
@@ -50,11 +59,27 @@ one definition is `src/core/menu_proto.h`; both ends follow it.
 | hook → overlay | `path <a\|b\|c\|d\|none> <reason>` | how the menu reaches the screen; Nano renders (a), (b) in the buffers' alpha, (c) premultiplied, (d) opaque |
 | hook → overlay | `frozen <format> <modifier> <w> <h> <pitch> <offset>` + 1 fd | path (d)'s paused frame (shaded when a shader is on) |
 | hook → overlay | `shader <status> <reason>` | the global shader's state: `sys.gammaos.shader.status`, `sys.thimsy.shader.reason` |
-| hook → overlay | `grid <state>` | the pixel grid's locks (`pg_format_state`'s text) while `crop.debug` is on: `sys.gammaos.shader.crop.state`. Written with `tp_proto_grid` |
-| hook → overlay | `target <surface\|composition>` | a custom preset's resolved target: `sys.gammaos.shader.custom.target_now`. Written with `tp_proto_target` |
+| hook → overlay | `grid <state>` | the pixel grid's locks (`pg_format_state`'s text) while `crop.debug` is on: `sys.gammaos.shader.crop.state`. Sent by the grid's worker at each lock change (PLANE-DISPLAY) |
+| hook → overlay | `target <surface\|composition>` | a custom preset's resolved target: `sys.gammaos.shader.custom.target_now`. Sent by the hook's thread while a custom type is chosen, when it changes (PLANE-DISPLAY; the menu's Apply To, else surface until the hook reads a bundle's own target) |
 
 `THIMSY_MENU_PATH=a|b|c|d` forces a path (device checks Z2 and Z10). `THIMSY_PLANE_DEBUG=1` logs
-to the game's stderr.
+to the game's stderr. `THIMSY_OUTPUT=<connector>` (docked, from the launcher) is the only
+connector the game sees; `THIMSY_COLOUR_FILE` moves the colour file (the tests).
+
+## The colour file
+
+`/run/thimsy/colour`, written by Nano's Linux Display (DISPLAY-2), replaced by rename; text
+(`DECISIONS.md` CU-PLANE-DISPLAY-2):
+
+```
+thimsy-colour 1
+output panel                      optional: the output it was made for (a connector, or panel)
+ctm <m0> ... <m8>                 or `ctm none`: struct drm_color_ctm, S31.32 sign-magnitude
+gamma_lut <n>                     or `gamma_lut none`; then n lines `<red> <green> <blue>`, 0 to 65535
+```
+
+A property the file does not name is left as the CRTC has it; `none` clears it. GAMMA_LUT is
+resampled to the CRTC's `GAMMA_LUT_SIZE`.
 
 ## Tests
 
@@ -66,7 +91,11 @@ to the game's stderr.
   every call and report misuse), with the test as the game and as the overlay on a real socket:
   hidden pass-through byte for byte, the converted flip, the gate and solo commits, the watchdog,
   the demotion, a process name starting with X, path (b), (d)'s put-back, the mode set, Cluster0's
-  AFBC set, and the video reinit with a shader on.
+  AFBC set, and the video reinit with a shader on; and PLANE-DISPLAY's scenarios: the output filter
+  (and an unplugged or unnamed output), the colour on a legacy and an atomic game (and a change
+  during the game), Refresh Rate Lock (taken, not offered, off), the docked menu plane (and
+  Cluster0 busy on the other CRTC), and the `target` line. The fake KMS has connectors, the CRTCs'
+  colour and mode properties, and property blobs for them.
 
 Builds are paused (OA-36): the C is written, not compiled.
 
@@ -75,4 +104,5 @@ Builds are paused (OA-36): the C is written, not compiled.
 Before O2 goes past its host tests (`overlay.md` 12): **Z0** (the plane dump), **Z1** (the
 two-plane commit and each family's alpha form), **Z2** (the legacy flip turned atomic), **Z5** (a
 game on Cluster0 with the menu on Esmart0), **Z8** (the gate and the solo commits over a paused
-game, RK3326's win2) and **Z9** (summon latency).
+game, RK3326's win2) and **Z9** (summon latency). PLANE-DISPLAY adds Z0's docked dump and the
+display checks in `TODO.md` ("Catch-up PLANE-DISPLAY").
