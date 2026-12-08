@@ -28,6 +28,26 @@
  *   reinit          a global shader on, the game destroys its GBM device and terminates its EGL
  *                   display and starts again: nothing of the old device is used, and the new one is
  *                   shaded
+ *
+ * PLANE-DISPLAY's display extras (DECISIONS.md CU-PLANE-DISPLAY):
+ *   output_filter   THIMSY_OUTPUT=HDMI-A-1: the game's resources list only the TV's connector, the
+ *                   panel's reads disconnected, the CRTCs are as they were, and the filter itself
+ *                   never probes
+ *   output_gone     THIMSY_OUTPUT names a connector that is unplugged, or nothing is named: every
+ *                   connector shows, untouched
+ *   colour          the colour file's CTM and GAMMA_LUT (resampled to GAMMA_LUT_SIZE) on the CRTC
+ *                   after the game's first SetCrtc, once; a change during the game applied again;
+ *                   a file for another output left alone; the hook's blobs given back
+ *   colour_atomic   an atomic game's first modeset commit carries the colour and Refresh Rate
+ *                   Lock's MODE_ID; a later commit repeating the game's MODE_ID gets the locked one
+ *   refresh_lock    Refresh Rate Lock on at 50 Hz: the game's 60 Hz SetCrtc becomes the
+ *                   connector's 50 Hz mode
+ *   refresh_missing the locked rate is not offered, or the lock is off: the game's mode stays
+ *   docked          the docked ARC: the game on VP0 (HDMI), the panel's VP1 off: the menu on
+ *                   Cluster0 for VP0 at the TV's size, Nano allocating the AFBC set
+ *   docked_busy     Cluster0 still shown by the other CRTC: never taken, path (c)
+ *   target          a custom preset: `target composition`, and `target surface` after Apply To
+ *                   changes, on overlay.sock
  */
 #define _GNU_SOURCE
 
@@ -291,6 +311,63 @@ static void dev_arc(void) {
     fk_add_plane(&p);
 }
 
+/* The ARC docked (overlay.md 4.3): VP0 (index 0) drives HDMI-A-1 at 1920x1080 with Smart0 its
+ * primary; VP1 (index 1, the panel's) is off; Cluster0 (AFBC only) may serve either. */
+#define VP1 45u
+
+static void dev_arc_docked(int cluster0_on_vp1) {
+    fk_plane p;
+    fk_reset("rockchip");
+    fk_add_crtc(CRTC, 1920, 1080, 60);
+    fk_add_crtc(VP1, 640, 480, 60);
+    p = plane(31, 1, 1, 1); /* Smart0 */
+    p.zpos = 1;
+    p.zpos_max = 3;
+    p.crtc_id = CRTC;
+    fk_add_plane(&p);
+    p = plane(41, 1, 1, 1); /* Esmart0, VP1's primary */
+    p.possible_crtcs = 2u;
+    p.zpos = 1;
+    p.zpos_max = 3;
+    p.zpos_value = 1;
+    fk_add_plane(&p);
+    p = plane(51, 0, 0, 0); /* Cluster0 */
+    p.possible_crtcs = 3u;
+    p.argb_afbc = 1;
+    p.zpos = 1;
+    p.zpos_max = 3;
+    p.zpos_value = 3;
+    p.blend = 1;
+    fk_add_plane(&p);
+    if (cluster0_on_vp1) fk_set_plane_fb(51, VP1, 263); /* the panel still shows something on it */
+}
+
+/* The panel (DSI-1) and the TV (HDMI-A-1), each with its modes. The game_start helper's SetCrtc
+ * names connector 70. */
+static void add_outputs(int hdmi_connected) {
+    fk_add_connector(70, DRM_MODE_CONNECTOR_DSI, 1, 1);
+    fk_add_connector_mode(70, 640, 480, 60, 1);
+    fk_add_connector_mode(70, 640, 480, 50, 0);
+    fk_add_connector(71, DRM_MODE_CONNECTOR_HDMIA, 1, hdmi_connected);
+    fk_add_connector_mode(71, 1920, 1080, 60, 1);
+    fk_add_connector_mode(71, 1920, 1080, 50, 0);
+}
+
+static void write_file(const char* name, const char* text) {
+    char path[600], tmp[620];
+    FILE* f;
+    snprintf(path, sizeof(path), "%s/%s", s_dir, name);
+    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    f = fopen(tmp, "w");
+    if (f == NULL) {
+        fprintf(stderr, "cannot write %s: %s\n", tmp, strerror(errno));
+        return;
+    }
+    fputs(text, f);
+    fclose(f);
+    if (rename(tmp, path) != 0) fprintf(stderr, "cannot rename %s: %s\n", tmp, strerror(errno));
+}
+
 /* ---- The game --------------------------------------------------------------------------------- */
 
 typedef struct {
@@ -303,6 +380,27 @@ typedef struct {
     uint32_t flags;
     pthread_t thread;
 } game;
+
+static void game_buffers(game* g, uint32_t w, uint32_t h) {
+    int i;
+    memset(g, 0, sizeof(*g));
+    g->fd = 10; /* the fake device answers any fd */
+    g->w = w;
+    g->h = h;
+    g->gbm = gbm_create_device(g->fd);
+    for (i = 0; i < 2; i++) {
+        struct drm_mode_create_dumb cd;
+        uint32_t handles[4] = {0, 0, 0, 0}, pitches[4] = {0, 0, 0, 0}, offsets[4] = {0, 0, 0, 0};
+        memset(&cd, 0, sizeof(cd));
+        cd.width = w;
+        cd.height = h;
+        cd.bpp = 32;
+        drmIoctl(g->fd, DRM_IOCTL_MODE_CREATE_DUMB, &cd);
+        handles[0] = cd.handle;
+        pitches[0] = cd.pitch;
+        drmModeAddFB2(g->fd, w, h, DRM_FORMAT_XRGB8888, handles, pitches, offsets, &g->fbs[i], 0);
+    }
+}
 
 static void game_start(game* g, uint32_t w, uint32_t h) {
     drmModeModeInfo mode;
@@ -682,6 +780,278 @@ static void scenario_reinit(void) {
     }
 }
 
+/* ---- PLANE-DISPLAY ------------------------------------------------------------------------------ */
+
+static void scenario_output_filter(void) {
+    drmModeResPtr res;
+    drmModeConnectorPtr c;
+    setenv("THIMSY_OUTPUT", "HDMI-A-1", 1);
+    dev_arc_docked(0);
+    add_outputs(1);
+    res = drmModeGetResources(10);
+    CHECK(res != NULL && res->count_connectors == 1 && res->connectors[0] == 71,
+          "docked: only HDMI-A-1 is listed (%d connectors)", res ? res->count_connectors : -1);
+    CHECK(res != NULL && res->count_crtcs == 2 && res->crtcs[0] == CRTC && res->crtcs[1] == VP1,
+          "the CRTCs are left as they are (the game's encoder pick and the menu's CRTC index read them)");
+    drmModeFreeResources(res);
+    CHECK(fk_connector_probes() == 0, "the filter reads the connectors without a probe");
+    c = drmModeGetConnector(10, 70);
+    CHECK(c != NULL && c->connection == DRM_MODE_DISCONNECTED && c->count_modes == 0 && c->encoder_id == 0,
+          "the panel's connector reads disconnected, with no modes");
+    drmModeFreeConnector(c);
+    c = drmModeGetConnectorCurrent(10, 70);
+    CHECK(c != NULL && c->connection == DRM_MODE_DISCONNECTED, "the same without a probe");
+    drmModeFreeConnector(c);
+    c = drmModeGetConnector(10, 71);
+    CHECK(c != NULL && c->connection == DRM_MODE_CONNECTED && c->count_modes == 2, "the TV's connector as it is");
+    drmModeFreeConnector(c);
+    CHECK(fk_connector_probes() == 2, "only the game's own calls probed");
+    no_violations();
+}
+
+static void scenario_output_gone(void) {
+    drmModeResPtr res;
+    drmModeConnectorPtr c;
+    setenv("THIMSY_OUTPUT", "HDMI-A-1", 1);
+    dev_arc_docked(0);
+    add_outputs(0); /* the TV went between the launch and the game's start */
+    res = drmModeGetResources(10);
+    CHECK(res != NULL && res->count_connectors == 2, "an unplugged output hides nothing (%d)", res ? res->count_connectors : -1);
+    drmModeFreeResources(res);
+    c = drmModeGetConnector(10, 70);
+    CHECK(c != NULL && c->connection == DRM_MODE_CONNECTED && c->count_modes == 2, "the panel shows: the game lights it");
+    drmModeFreeConnector(c);
+    no_violations();
+}
+
+static void scenario_output_none(void) {
+    drmModeResPtr res;
+    drmModeConnectorPtr c;
+    unsetenv("THIMSY_OUTPUT");
+    dev_arc_docked(0);
+    add_outputs(1);
+    fk_log_clear();
+    res = drmModeGetResources(10);
+    CHECK(res != NULL && res->count_connectors == 2, "no THIMSY_OUTPUT: every connector");
+    drmModeFreeResources(res);
+    c = drmModeGetConnector(10, 70);
+    CHECK(c != NULL && c->connection == DRM_MODE_CONNECTED, "untouched");
+    drmModeFreeConnector(c);
+    CHECK(fk_log_count("getconnector-current") == 0, "and not even read: '%s'", fk_log());
+    no_violations();
+}
+
+#define CTM_ONE 0x100000000ull /* 1.0 in S31.32 */
+
+static void scenario_colour(void) {
+    game g;
+    uint64_t m[9];
+    uint16_t lut[3 * 8];
+    int i, n, sets, applied;
+    write_file("colour",
+               "thimsy-colour 1\n"
+               "# Night Light, as Nano's Linux Display would write it\n"
+               "output panel\n"
+               "ctm 0x100000000 0 0 0 0xc0000000 0 0 0 0x80000000\n"
+               "gamma_lut 2\n"
+               "0 0 0\n"
+               "65535 65535 65535\n");
+    dev_h700();
+    fk_crtc_colour(CRTC, 4);
+    add_outputs(1);
+    game_start(&g, 640, 480);
+    CHECK(fk_crtc_ctm(CRTC, m) && m[0] == CTM_ONE && m[4] == 0xc0000000ull && m[8] == 0x80000000ull,
+          "the CTM is on the game's CRTC after its first mode set:\n%s", fk_log());
+    n = fk_crtc_gamma(CRTC, lut, 8);
+    CHECK(n == 4 && lut[0] == 0 && lut[3] == 21845 && lut[6] == 43690 && lut[9] == 65535 && lut[10] == 65535,
+          "the curve resampled to GAMMA_LUT_SIZE 4 (%d entries: %u %u %u %u)", n, lut[0], lut[3], lut[6], lut[9]);
+    sets = fk_log_count("setprop");
+    CHECK(sets == 2 && log_find("setprop", 0, "refused", NULL) < 0, "two property sets, both taken:\n%s", fk_log());
+    CHECK(fk_blobs_live() == 0, "the hook's blobs are given back once the CRTC holds them");
+    for (i = 0; i < 3; i++) game_flip(&g, i, EVENT);
+    {
+        drmModeModeInfo mode;
+        uint32_t conn = 70;
+        memset(&mode, 0, sizeof(mode));
+        mode.hdisplay = 640;
+        mode.vdisplay = 480;
+        mode.vrefresh = 60;
+        drmModeSetCrtc(g.fd, CRTC, g.fbs[1], 0, 0, &conn, 1, &mode);
+    }
+    CHECK(fk_log_count("setprop") == sets, "a later mode set adds nothing");
+
+    /* Made for the TV: left alone while the game is on the panel. */
+    write_file("colour", "thimsy-colour 1\noutput HDMI-A-1\nctm none\n");
+    sleep_ms(300);
+    CHECK(fk_log_count("setprop") == sets && fk_crtc_ctm(CRTC, m), "a file for another output is not applied");
+
+    /* Night Light off during the game: applied again on the hook's thread. */
+    write_file("colour", "thimsy-colour 1\nctm none\n");
+    for (i = 0, applied = 0; i < 40 && !applied; i++) {
+        sleep_ms(25);
+        applied = !fk_crtc_ctm(CRTC, m);
+    }
+    CHECK(applied, "the CTM cleared within a second of the change:\n%s", fk_log());
+    CHECK(fk_crtc_gamma(CRTC, lut, 8) == 4, "the curve, which the file no longer names, stays");
+    sets = fk_log_count("setprop");
+    write_file("colour", "thimsy-colour 1\nctm none\n"); /* the same text again */
+    sleep_ms(300);
+    CHECK(fk_log_count("setprop") == sets, "the same colour is not set twice");
+    CHECK(fk_blobs_live() == 0, "no blob left behind");
+    no_violations();
+}
+
+static void scenario_colour_atomic(void) {
+    game g;
+    drmModeConnectorPtr c;
+    drmModeAtomicReqPtr req;
+    drmModeModeInfo mode;
+    uint32_t mblob = 0;
+    uint64_t m[9];
+    int r, line;
+    write_file("persist.props", "persist.gammaos.refresh.lock=1\npersist.gammaos.refresh.rate=50\n");
+    write_file("colour", "thimsy-colour 1\nctm 0x80000000 0 0 0 0x80000000 0 0 0 0x80000000\n");
+    dev_h700();
+    fk_crtc_colour(CRTC, 0);
+    add_outputs(1);
+    drmSetClientCap(10, DRM_CLIENT_CAP_ATOMIC, 1); /* the game is an atomic one */
+    game_buffers(&g, 640, 480);
+    c = drmModeGetConnector(g.fd, 70); /* the game picks the panel's preferred mode */
+    CHECK(c != NULL && c->count_modes == 2 && c->modes[0].vrefresh == 60, "the panel's 60 Hz mode");
+    if (c == NULL || c->count_modes < 1) return;
+    mode = c->modes[0];
+    drmModeFreeConnector(c);
+    drmModeCreatePropertyBlob(g.fd, &mode, sizeof(mode), &mblob);
+    fk_log_clear();
+    req = drmModeAtomicAlloc();
+    drmModeAtomicAddProperty(req, CRTC, FK_PROP_MODE_ID, mblob);
+    drmModeAtomicAddProperty(req, CRTC, FK_PROP_ACTIVE, 1);
+    drmModeAtomicAddProperty(req, 30, FK_PROP_FB_ID, g.fbs[0]);
+    drmModeAtomicAddProperty(req, 30, FK_PROP_CRTC_ID, CRTC);
+    r = drmModeAtomicCommit(g.fd, req, DRM_MODE_ATOMIC_ALLOW_MODESET, NULL);
+    drmModeAtomicFree(req);
+    line = log_find("atomic", 0, "40.CTM=", "40.MODE_ID=");
+    CHECK(r == 0 && line >= 0, "one modeset commit with the colour and the mode:\n%s", fk_log());
+    CHECK(fk_crtc_vrefresh(CRTC) == 50, "Refresh Rate Lock: 50 Hz (%u)", fk_crtc_vrefresh(CRTC));
+    CHECK(fk_crtc_ctm(CRTC, m) && m[0] == 0x80000000ull, "the CTM with it");
+    CHECK(fk_blobs_live() == 2, "the game's mode blob and the hook's locked one stay; the colour's went (%d)",
+          fk_blobs_live());
+    /* The game's next commit repeats its own MODE_ID with no ALLOW_MODESET. */
+    req = drmModeAtomicAlloc();
+    drmModeAtomicAddProperty(req, CRTC, FK_PROP_MODE_ID, mblob);
+    drmModeAtomicAddProperty(req, 30, FK_PROP_FB_ID, g.fbs[1]);
+    r = drmModeAtomicCommit(g.fd, req, DRM_MODE_ATOMIC_NONBLOCK, NULL);
+    drmModeAtomicFree(req);
+    CHECK(r == 0 && fk_crtc_vrefresh(CRTC) == 50 && fk_plane_fb(30) == g.fbs[1],
+          "the locked mode is named again, so the kernel sees no mode change:\n%s", fk_log());
+    CHECK(log_find("atomic", 0, "flags=0x200 ", "40.CTM=") < 0, "the colour only in the first mode set");
+    no_violations();
+}
+
+static void scenario_refresh_lock(void) {
+    game g;
+    write_file("persist.props", "persist.gammaos.refresh.lock=1\npersist.gammaos.refresh.rate=50\n");
+    dev_h700();
+    add_outputs(1);
+    game_start(&g, 640, 480);
+    CHECK(log_find("setcrtc", 0, "640x480 @50", NULL) >= 0 && fk_crtc_vrefresh(CRTC) == 50,
+          "the game's 60 Hz mode set at the panel's 50 Hz mode:\n%s", fk_log());
+    CHECK(fk_connector_probes() == 0, "the connector read without a probe");
+    game_flip(&g, 1, EVENT);
+    {
+        drmModeModeInfo mode; /* the game sets its 60 Hz mode again (a video reinit) */
+        uint32_t conn = 70;
+        memset(&mode, 0, sizeof(mode));
+        mode.hdisplay = 640;
+        mode.vdisplay = 480;
+        mode.vrefresh = 60;
+        CHECK(drmModeSetCrtc(g.fd, CRTC, g.fbs[1], 0, 0, &conn, 1, &mode) == 0, "the mode set again");
+    }
+    CHECK(log_find("setcrtc", 0, "640x480 @60", NULL) < 0, "never the game's 60 Hz:\n%s", fk_log());
+    no_violations();
+}
+
+static void scenario_refresh_missing(void) {
+    game g;
+    /* 75 Hz is not offered: the game's mode stays. (The lock off is every other scenario.) */
+    write_file("persist.props", "persist.gammaos.refresh.lock=1\npersist.gammaos.refresh.rate=75\n");
+    dev_h700();
+    add_outputs(1);
+    game_start(&g, 640, 480);
+    CHECK(log_find("setcrtc", 0, "640x480 @60", NULL) >= 0 && fk_crtc_vrefresh(CRTC) == 60,
+          "no 75 Hz mode: 60 Hz as the game asked:\n%s", fk_log());
+    no_violations();
+}
+
+static void scenario_refresh_off(void) {
+    game g;
+    write_file("persist.props", "persist.gammaos.refresh.lock=0\npersist.gammaos.refresh.rate=50\n");
+    dev_h700();
+    add_outputs(1);
+    fk_log_clear();
+    game_start(&g, 640, 480);
+    CHECK(fk_crtc_vrefresh(CRTC) == 60 && fk_log_count("getconnector-current") == 0,
+          "the lock off: the rate is not honoured and no connector is read:\n%s", fk_log());
+    no_violations();
+}
+
+static void scenario_docked(void) {
+    overlay o;
+    game g;
+    int fds[3], i, atomic;
+    char line[256];
+    setenv("THIMSY_OUTPUT", "HDMI-A-1", 1);
+    dev_arc_docked(0);
+    add_outputs(1);
+    CHECK(connect_game(&o, &g, 1920, 1080), "connected on the TV");
+    CHECK(ov_expect(&o, "alloc 0 3 0x34325241 1920 1080 premult 0x800000000000071", 1000),
+          "Cluster0 for VP0, at the TV's size: Nano allocates: '%s'", s_got);
+    for (i = 0; i < 3; i++) {
+        fds[i] = memfd_create("nano-afbc", MFD_CLOEXEC);
+        if (fds[i] >= 0 && ftruncate(fds[i], 4096) != 0) fprintf(stderr, "ftruncate: %s\n", strerror(errno));
+    }
+    snprintf(line, sizeof(line), "buffers 0 3 0x34325241 0x%llx 1920 1080 7680 premult", (unsigned long long)FK_AFBC_MOD);
+    ov_send_fds(&o, line, fds, 3);
+    for (i = 0; i < 3; i++) close(fds[i]);
+    sleep_ms(100);
+    ov_send(&o, "pause on");
+    ov_send(&o, "frame 0");
+    ov_send(&o, "show");
+    CHECK(ov_expect(&o, "shown", 1000), "shown");
+    atomic = log_find("atomic", 0, "51.CRTC_ID=40", "51.CRTC_W=1920");
+    CHECK(atomic >= 0 && strstr(fk_log_line(atomic), "51.zpos=3") && strstr(fk_log_line(atomic), "31.zpos=0"),
+          "on Cluster0 above Smart0 on VP0, full TV size: '%s'", atomic >= 0 ? fk_log_line(atomic) : fk_log());
+    CHECK(fk_plane_crtc(41) == 0, "VP1's primary untouched");
+    no_violations();
+}
+
+static void scenario_docked_busy(void) {
+    overlay o;
+    game g;
+    dev_arc_docked(1);
+    CHECK(connect_game(&o, &g, 1920, 1080), "connected");
+    CHECK(ov_expect(&o, "path c ", 1000), "Cluster0 is the panel's now: no plane for VP0, path (c): '%s'", s_got);
+    CHECK(strstr(s_skipped, "alloc") == NULL, "no AFBC set asked for: '%s'", s_skipped);
+    ov_send(&o, "pause on");
+    CHECK(ov_expect(&o, "path ", 1000) && strstr(s_got, "plane 51") == NULL, "never on Cluster0: '%s'", s_got);
+    CHECK(fk_plane_crtc(51) == VP1, "Cluster0 stays with VP1");
+    no_violations();
+}
+
+static void scenario_target(void) {
+    overlay o;
+    game g;
+    write_file("persist.props", "persist.gammaos.shader.enable=1\npersist.gammaos.shader.type=custom-gl\n"
+                                "persist.gammaos.shader.custom.target=composition\n");
+    dev_h700();
+    CHECK(connect_game(&o, &g, 640, 480), "connected");
+    CHECK(ov_expect(&o, "target composition", 1000), "the custom preset's target, Apply To's: '%s'", s_got);
+    write_file("persist.props", "persist.gammaos.shader.enable=1\npersist.gammaos.shader.type=custom-gl\n"
+                                "persist.gammaos.shader.custom.target=surface\n");
+    CHECK(ov_expect(&o, "target surface", 1500), "and again when it changes: '%s'", s_got);
+    no_violations();
+}
+
 /* ---- Running them ----------------------------------------------------------------------------- */
 
 typedef struct {
@@ -694,6 +1064,12 @@ static const scenario kScenarios[] = {
     {"demotion", scenario_demotion}, {"x_name", scenario_x_name}, {"path_b", scenario_path_b},
     {"path_d", scenario_path_d},   {"modeset", scenario_modeset}, {"afbc", scenario_afbc},
     {"reinit", scenario_reinit},
+    {"output_filter", scenario_output_filter}, {"output_gone", scenario_output_gone},
+    {"output_none", scenario_output_none},     {"colour", scenario_colour},
+    {"colour_atomic", scenario_colour_atomic}, {"refresh_lock", scenario_refresh_lock},
+    {"refresh_missing", scenario_refresh_missing}, {"refresh_off", scenario_refresh_off},
+    {"docked", scenario_docked},               {"docked_busy", scenario_docked_busy},
+    {"target", scenario_target},
 };
 
 int main(int argc, char** argv) {
@@ -711,7 +1087,7 @@ int main(int argc, char** argv) {
         run++;
         pid = fork();
         if (pid == 0) {
-            char run_dir[600], persist[600];
+            char run_dir[600], persist[600], colour[600];
             snprintf(s_dir, sizeof(s_dir), "%s/%s", base, kScenarios[i].name);
             mkdir(s_dir, 0700);
             snprintf(run_dir, sizeof(run_dir), "%s/run", s_dir);
@@ -719,6 +1095,8 @@ int main(int argc, char** argv) {
             snprintf(persist, sizeof(persist), "%s/persist.props", s_dir);
             setenv("THIMSY_RUN_DIR", run_dir, 1);
             setenv("THIMSY_PERSIST_FILE", persist, 1);
+            snprintf(colour, sizeof(colour), "%s/colour", s_dir);
+            setenv("THIMSY_COLOUR_FILE", colour, 1);
             alarm(30);
             kScenarios[i].run();
             fprintf(stderr, "%s: %d checks, %d failed\n", kScenarios[i].name, s_tests, s_failed);

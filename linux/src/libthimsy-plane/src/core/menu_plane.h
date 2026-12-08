@@ -9,7 +9,10 @@
  *
  *   - the game's plane is the CRTC's primary, or the plane an atomic game put its framebuffer on;
  *   - the menu plane is another plane of that CRTC (possible_crtcs) that takes ARGB8888, linear
- *     (the hook's dumb buffers) or ARM AFBC only (VOP2's Cluster0: Nano allocates the buffers);
+ *     (the hook's dumb buffers) or ARM AFBC only (VOP2's Cluster0: Nano allocates the buffers),
+ *     and that no other CRTC is showing now: a plane shared between CRTCs is free for the game's
+ *     only while the other is off (the docked ARC: Cluster0 on VP0, the HDMI CRTC, while the
+ *     panel's VP1 is off; PLANE-DISPLAY);
  *   - it must sit above the game's plane: its zpos is set to its maximum, the game plane's to its
  *     minimum where that is mutable; with no zpos property on either, the driver's fixed order
  *     puts overlay and cursor planes above the primary (RK3326's VOP, win0 < win1 < win2);
@@ -92,6 +95,12 @@ typedef struct {
     uint64_t alpha_value;
     char reason[96];
 } tp_plane_pick;
+
+/* A plane another CRTC is showing now (its CRTC_ID is set and is not crtc_id): never the menu's,
+ * which would take it from that CRTC's picture. */
+static inline int tp_plane_busy_elsewhere(const tp_plane_info* p, uint32_t crtc_id) {
+    return p->crtc_id != 0 && p->crtc_id != crtc_id;
+}
 
 /* Picks the menu plane for the CRTC at crtc_index (crtc_id is its object id). driver is
  * drmGetVersion's name ("rockchip", "sun4i-drm", "meson", "msm"), or NULL. */

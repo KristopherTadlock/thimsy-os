@@ -60,9 +60,38 @@ typedef struct {
     int refuse;
 } plane_t;
 
+#define MAX_GAMMA 4096
+
 typedef struct {
     uint32_t id, w, h, vrefresh;
+    int colour;          /* has CTM, GAMMA_LUT and GAMMA_LUT_SIZE */
+    uint32_t gamma_size;
+    int has_ctm;
+    uint64_t ctm[9];
+    int gamma_n;
+    uint16_t gamma[MAX_GAMMA * 3];
 } crtc_t;
+
+/* Connectors (PLANE-DISPLAY's output filter and Refresh Rate Lock). */
+#define MAX_CONNS 4
+#define MAX_CONN_MODES 8
+
+typedef struct {
+    uint32_t id, type, type_id;
+    int connected;
+    int nmodes;
+    drmModeModeInfo modes[MAX_CONN_MODES];
+} conn_t;
+
+/* Blobs made by drmModeCreatePropertyBlob; ids USER_BLOB_BASE + index. */
+#define MAX_BLOBS 64
+#define USER_BLOB_BASE 2000u
+
+typedef struct {
+    int live;
+    uint32_t len;
+    unsigned char* data;
+} ublob_t;
 
 typedef struct {
     int live;
@@ -79,6 +108,10 @@ static int s_ncrtcs;
 static fb_t s_fbs[MAX_FBS];
 static unsigned char s_handles[MAX_HANDLES]; /* 1: open; handle n is index n (0 unused) */
 static int s_cap_atomic, s_cap_universal;
+static conn_t s_conns[MAX_CONNS];
+static int s_nconns;
+static int s_probes;
+static ublob_t s_blobs[MAX_BLOBS];
 
 /* ---- The log and the violations --------------------------------------------------------------- */
 
@@ -203,6 +236,14 @@ void fk_reset(const char* driver) {
     memset(s_handles, 0, sizeof(s_handles));
     s_nplanes = s_ncrtcs = 0;
     s_cap_atomic = s_cap_universal = 0;
+    memset(s_conns, 0, sizeof(s_conns));
+    s_nconns = 0;
+    s_probes = 0;
+    {
+        int i;
+        for (i = 0; i < MAX_BLOBS; i++) free(s_blobs[i].data);
+        memset(s_blobs, 0, sizeof(s_blobs));
+    }
     pthread_mutex_unlock(&s_lock);
     fk_log_clear();
 }
@@ -210,6 +251,7 @@ void fk_reset(const char* driver) {
 void fk_add_crtc(uint32_t id, uint32_t w, uint32_t h, uint32_t vrefresh) {
     pthread_mutex_lock(&s_lock);
     if (s_ncrtcs < MAX_CRTCS) {
+        memset(&s_crtcs[s_ncrtcs], 0, sizeof(s_crtcs[s_ncrtcs]));
         s_crtcs[s_ncrtcs].id = id;
         s_crtcs[s_ncrtcs].w = w;
         s_crtcs[s_ncrtcs].h = h;
@@ -340,6 +382,173 @@ int fk_fbs_live(void) {
     for (i = 0; i < MAX_FBS; i++) n += s_fbs[i].live;
     pthread_mutex_unlock(&s_lock);
     return n;
+}
+
+/* ---- Connectors, blobs and the CRTCs' properties ------------------------------------------------- */
+
+static conn_t* conn_by_id(uint32_t id) {
+    int i;
+    for (i = 0; i < s_nconns; i++)
+        if (s_conns[i].id == id) return &s_conns[i];
+    return NULL;
+}
+
+void fk_add_connector(uint32_t id, uint32_t type, uint32_t type_id, int connected) {
+    pthread_mutex_lock(&s_lock);
+    if (s_nconns < MAX_CONNS) {
+        conn_t* c = &s_conns[s_nconns++];
+        memset(c, 0, sizeof(*c));
+        c->id = id;
+        c->type = type;
+        c->type_id = type_id;
+        c->connected = connected;
+    }
+    pthread_mutex_unlock(&s_lock);
+}
+
+void fk_add_connector_mode(uint32_t id, uint32_t w, uint32_t h, uint32_t vrefresh, int preferred) {
+    conn_t* c;
+    pthread_mutex_lock(&s_lock);
+    c = conn_by_id(id);
+    if (c != NULL && c->nmodes < MAX_CONN_MODES) {
+        drmModeModeInfo* m = &c->modes[c->nmodes++];
+        memset(m, 0, sizeof(*m));
+        m->hdisplay = (uint16_t)w;
+        m->hsync_start = (uint16_t)(w + 16);
+        m->hsync_end = (uint16_t)(w + 64);
+        m->htotal = (uint16_t)(w + 160);
+        m->vdisplay = (uint16_t)h;
+        m->vsync_start = (uint16_t)(h + 3);
+        m->vsync_end = (uint16_t)(h + 8);
+        m->vtotal = (uint16_t)(h + 45);
+        m->vrefresh = vrefresh;
+        m->clock = (uint32_t)((uint64_t)m->htotal * m->vtotal * vrefresh / 1000u);
+        m->flags = DRM_MODE_FLAG_PHSYNC | DRM_MODE_FLAG_PVSYNC;
+        m->type = DRM_MODE_TYPE_DRIVER | (preferred ? DRM_MODE_TYPE_PREFERRED : 0);
+        snprintf(m->name, sizeof(m->name), "%ux%u", w, h);
+    }
+    pthread_mutex_unlock(&s_lock);
+}
+
+void fk_set_connector_connected(uint32_t id, int connected) {
+    conn_t* c;
+    pthread_mutex_lock(&s_lock);
+    c = conn_by_id(id);
+    if (c != NULL) c->connected = connected;
+    pthread_mutex_unlock(&s_lock);
+}
+
+int fk_connector_probes(void) { return s_probes; }
+
+void fk_crtc_colour(uint32_t crtc_id, uint32_t gamma_size) {
+    int i;
+    pthread_mutex_lock(&s_lock);
+    for (i = 0; i < s_ncrtcs; i++) {
+        if (s_crtcs[i].id != crtc_id) continue;
+        s_crtcs[i].colour = 1;
+        s_crtcs[i].gamma_size = gamma_size;
+    }
+    pthread_mutex_unlock(&s_lock);
+}
+
+static crtc_t* crtc_by_id(uint32_t id);
+
+int fk_crtc_ctm(uint32_t crtc_id, uint64_t m[9]) {
+    crtc_t* c;
+    int set = 0;
+    pthread_mutex_lock(&s_lock);
+    c = crtc_by_id(crtc_id);
+    if (c != NULL && c->has_ctm) {
+        memcpy(m, c->ctm, sizeof(c->ctm));
+        set = 1;
+    }
+    pthread_mutex_unlock(&s_lock);
+    return set;
+}
+
+int fk_crtc_gamma(uint32_t crtc_id, uint16_t* rgb, int cap) {
+    crtc_t* c;
+    int n = 0;
+    pthread_mutex_lock(&s_lock);
+    c = crtc_by_id(crtc_id);
+    if (c != NULL) {
+        n = c->gamma_n;
+        memcpy(rgb, c->gamma, sizeof(uint16_t) * 3u * (size_t)(n < cap ? n : cap));
+    }
+    pthread_mutex_unlock(&s_lock);
+    return n;
+}
+
+uint32_t fk_crtc_vrefresh(uint32_t crtc_id) {
+    crtc_t* c;
+    uint32_t v = 0;
+    pthread_mutex_lock(&s_lock);
+    c = crtc_by_id(crtc_id);
+    if (c != NULL) v = c->vrefresh;
+    pthread_mutex_unlock(&s_lock);
+    return v;
+}
+
+int fk_blobs_live(void) {
+    int i, n = 0;
+    pthread_mutex_lock(&s_lock);
+    for (i = 0; i < MAX_BLOBS; i++) n += s_blobs[i].live;
+    pthread_mutex_unlock(&s_lock);
+    return n;
+}
+
+/* With s_lock held: a live user blob, or NULL. */
+static ublob_t* blob_by_id(uint64_t id) {
+    if (id < USER_BLOB_BASE || id >= USER_BLOB_BASE + MAX_BLOBS) return NULL;
+    return s_blobs[id - USER_BLOB_BASE].live ? &s_blobs[id - USER_BLOB_BASE] : NULL;
+}
+
+/* With s_lock held: whether a CRTC takes prop = v (flags: the commit's; 0 for a property set). */
+static int crtc_item_ok(const crtc_t* c, uint32_t prop, uint64_t v, uint32_t flags) {
+    const ublob_t* b = v != 0 ? blob_by_id(v) : NULL;
+    if (prop == FK_PROP_CTM) return c->colour && (v == 0 || (b != NULL && b->len == sizeof(uint64_t) * 9u));
+    if (prop == FK_PROP_GAMMA_LUT) {
+        if (!c->colour) return 0;
+        if (v == 0) return 1;
+        if (b == NULL || b->len == 0 || b->len % 8u != 0 || b->len / 8u > MAX_GAMMA) return 0;
+        return c->gamma_size == 0 || b->len / 8u == c->gamma_size; /* vop2 wants exactly its size */
+    }
+    if (prop == FK_PROP_MODE_ID) {
+        drmModeModeInfo m;
+        if (v == 0) return (flags & DRM_MODE_ATOMIC_ALLOW_MODESET) != 0;
+        if (b == NULL || b->len != sizeof(m)) return 0;
+        memcpy(&m, b->data, sizeof(m));
+        /* A change of mode needs ALLOW_MODESET (drm_atomic_helper_check_modeset). */
+        if ((m.hdisplay != c->w || m.vdisplay != c->h || m.vrefresh != c->vrefresh) &&
+            !(flags & DRM_MODE_ATOMIC_ALLOW_MODESET))
+            return 0;
+        return 1;
+    }
+    return prop == FK_PROP_ACTIVE;
+}
+
+/* With s_lock held, after crtc_item_ok. */
+static void crtc_item_apply(crtc_t* c, uint32_t prop, uint64_t v) {
+    const ublob_t* b = v != 0 ? blob_by_id(v) : NULL;
+    if (prop == FK_PROP_CTM) {
+        c->has_ctm = b != NULL;
+        if (b != NULL) memcpy(c->ctm, b->data, sizeof(c->ctm));
+    } else if (prop == FK_PROP_GAMMA_LUT) {
+        uint32_t i;
+        c->gamma_n = b != NULL ? (int)(b->len / 8u) : 0;
+        for (i = 0; b != NULL && i < b->len / 8u; i++) {
+            const struct drm_color_lut* e = (const struct drm_color_lut*)(const void*)(b->data + i * 8u);
+            c->gamma[i * 3u] = e->red;
+            c->gamma[i * 3u + 1] = e->green;
+            c->gamma[i * 3u + 2] = e->blue;
+        }
+    } else if (prop == FK_PROP_MODE_ID && b != NULL) {
+        drmModeModeInfo m;
+        memcpy(&m, b->data, sizeof(m));
+        c->w = m.hdisplay;
+        c->h = m.vdisplay;
+        c->vrefresh = m.vrefresh;
+    }
 }
 
 /* With s_lock held. */
@@ -495,8 +704,51 @@ drmModeResPtr drmModeGetResources(int fd) {
     r->count_crtcs = s_ncrtcs;
     r->crtcs = (uint32_t*)calloc((size_t)(s_ncrtcs ? s_ncrtcs : 1), sizeof(uint32_t));
     for (i = 0; i < s_ncrtcs && r->crtcs; i++) r->crtcs[i] = s_crtcs[i].id;
+    r->connectors = (uint32_t*)calloc((size_t)(s_nconns ? s_nconns : 1), sizeof(uint32_t));
+    for (i = 0; i < s_nconns && r->connectors; i++) r->connectors[r->count_connectors++] = s_conns[i].id;
     pthread_mutex_unlock(&s_lock);
     return r;
+}
+
+static drmModeConnectorPtr get_connector(uint32_t id, int probe) {
+    drmModeConnectorPtr c = NULL;
+    conn_t* k;
+    pthread_mutex_lock(&s_lock);
+    if (probe) s_probes++;
+    k = conn_by_id(id);
+    if (k != NULL && (c = (drmModeConnectorPtr)calloc(1, sizeof(*c))) != NULL) {
+        c->connector_id = k->id;
+        c->connector_type = k->type;
+        c->connector_type_id = k->type_id;
+        c->connection = k->connected ? DRM_MODE_CONNECTED : DRM_MODE_DISCONNECTED;
+        c->count_modes = k->connected ? k->nmodes : 0;
+        c->modes = (drmModeModeInfoPtr)calloc((size_t)(k->nmodes ? k->nmodes : 1), sizeof(drmModeModeInfo));
+        if (c->modes != NULL && k->nmodes) memcpy(c->modes, k->modes, sizeof(drmModeModeInfo) * (size_t)k->nmodes);
+        c->encoders = (uint32_t*)calloc(1, sizeof(uint32_t));
+        c->count_encoders = 0;
+    }
+    pthread_mutex_unlock(&s_lock);
+    if (c != NULL) fk_logf("%s id=%u", probe ? "getconnector" : "getconnector-current", id);
+    return c;
+}
+
+drmModeConnectorPtr drmModeGetConnector(int fd, uint32_t connector_id) {
+    (void)fd;
+    return get_connector(connector_id, 1);
+}
+
+drmModeConnectorPtr drmModeGetConnectorCurrent(int fd, uint32_t connector_id) {
+    (void)fd;
+    return get_connector(connector_id, 0);
+}
+
+void drmModeFreeConnector(drmModeConnectorPtr c) {
+    if (c == NULL) return;
+    free(c->modes);
+    free(c->encoders);
+    free(c->props);
+    free(c->prop_values);
+    free(c);
 }
 
 void drmModeFreeResources(drmModeResPtr r) {
@@ -595,7 +847,31 @@ drmModeObjectPropertiesPtr drmModeObjectGetProperties(int fd, uint32_t object_id
     if (o == NULL) return NULL;
     o->props = (uint32_t*)calloc(P_COUNT, sizeof(uint32_t));
     o->prop_values = (uint64_t*)calloc(P_COUNT, sizeof(uint64_t));
-    if (o->props == NULL || o->prop_values == NULL || object_type != DRM_MODE_OBJECT_PLANE) return o;
+    if (o->props == NULL || o->prop_values == NULL) return o;
+    if (object_type == DRM_MODE_OBJECT_CRTC) {
+        crtc_t* c;
+        pthread_mutex_lock(&s_lock);
+        c = crtc_by_id(object_id);
+        if (c != NULL && s_cap_atomic) { /* DRM_MODE_PROP_ATOMIC: atomic clients only */
+            o->props[o->count_props] = FK_PROP_MODE_ID;
+            o->prop_values[o->count_props++] = 0;
+            o->props[o->count_props] = FK_PROP_ACTIVE;
+            o->prop_values[o->count_props++] = 1;
+        }
+        if (c != NULL && c->colour) {
+            o->props[o->count_props] = FK_PROP_CTM;
+            o->prop_values[o->count_props++] = 0;
+            o->props[o->count_props] = FK_PROP_GAMMA_LUT;
+            o->prop_values[o->count_props++] = 0;
+            if (c->gamma_size) {
+                o->props[o->count_props] = FK_PROP_GAMMA_LUT_SIZE;
+                o->prop_values[o->count_props++] = c->gamma_size;
+            }
+        }
+        pthread_mutex_unlock(&s_lock);
+        return o;
+    }
+    if (object_type != DRM_MODE_OBJECT_PLANE) return o;
     pthread_mutex_lock(&s_lock);
     p = plane_by_id(object_id);
     if (p) {
@@ -631,6 +907,24 @@ drmModePropertyPtr drmModeGetProperty(int fd, uint32_t id) {
     int k = (int)id;
     plane_t* zp = NULL;
     (void)fd;
+    if (id >= FK_PROP_CTM && id <= FK_PROP_ACTIVE) {
+        static const char* const kCrtcNames[5] = {"CTM", "GAMMA_LUT", "GAMMA_LUT_SIZE", "MODE_ID", "ACTIVE"};
+        p = (drmModePropertyPtr)calloc(1, sizeof(*p));
+        if (p == NULL) return NULL;
+        p->prop_id = id;
+        snprintf(p->name, sizeof(p->name), "%s", kCrtcNames[id - FK_PROP_CTM]);
+        if (id == FK_PROP_CTM || id == FK_PROP_GAMMA_LUT) {
+            p->flags = DRM_MODE_PROP_BLOB;
+        } else if (id == FK_PROP_MODE_ID) {
+            p->flags = DRM_MODE_PROP_BLOB | DRM_MODE_PROP_ATOMIC;
+        } else {
+            p->flags = DRM_MODE_PROP_RANGE | (id == FK_PROP_ACTIVE ? DRM_MODE_PROP_ATOMIC : DRM_MODE_PROP_IMMUTABLE);
+            p->values = (uint64_t*)calloc(2, sizeof(uint64_t));
+            p->count_values = p->values ? 2 : 0;
+            if (p->values) p->values[1] = id == FK_PROP_ACTIVE ? 1 : 0xffffffffu;
+        }
+        return p;
+    }
     if (id >= P_ZPOS_BASE && id < P_ZPOS_BASE + MAX_PLANES) {
         pthread_mutex_lock(&s_lock);
         if ((int)(id - P_ZPOS_BASE) < s_nplanes) zp = &s_planes[id - P_ZPOS_BASE];
@@ -695,6 +989,25 @@ drmModePropertyBlobPtr drmModeGetPropertyBlob(int fd, uint32_t blob_id) {
     size_t len;
     (void)fd;
     pthread_mutex_lock(&s_lock);
+    {
+        const ublob_t* u = blob_by_id(blob_id);
+        if (u != NULL) { /* one drmModeCreatePropertyBlob made */
+            b = (drmModePropertyBlobPtr)calloc(1, sizeof(*b));
+            data = (unsigned char*)malloc(u->len ? u->len : 1);
+            if (b == NULL || data == NULL) {
+                free(b);
+                free(data);
+                pthread_mutex_unlock(&s_lock);
+                return NULL;
+            }
+            memcpy(data, u->data, u->len);
+            b->id = blob_id;
+            b->length = u->len;
+            b->data = data;
+            pthread_mutex_unlock(&s_lock);
+            return b;
+        }
+    }
     if (blob_id >= BLOB_BASE && (int)(blob_id - BLOB_BASE) < s_nplanes) p = &s_planes[blob_id - BLOB_BASE];
     if (p == NULL) {
         pthread_mutex_unlock(&s_lock);
@@ -739,6 +1052,65 @@ void drmModeFreePropertyBlob(drmModePropertyBlobPtr b) {
     if (b == NULL) return;
     free(b->data);
     free(b);
+}
+
+int drmModeCreatePropertyBlob(int fd, const void* data, size_t size, uint32_t* id) {
+    int i;
+    (void)fd;
+    if (data == NULL || size == 0 || id == NULL) return -EINVAL;
+    pthread_mutex_lock(&s_lock);
+    for (i = 0; i < MAX_BLOBS; i++) {
+        if (s_blobs[i].live) continue;
+        s_blobs[i].data = (unsigned char*)malloc(size);
+        if (s_blobs[i].data == NULL) break;
+        memcpy(s_blobs[i].data, data, size);
+        s_blobs[i].len = (uint32_t)size;
+        s_blobs[i].live = 1;
+        *id = USER_BLOB_BASE + (uint32_t)i;
+        break;
+    }
+    pthread_mutex_unlock(&s_lock);
+    if (i == MAX_BLOBS) return -ENOSPC;
+    fk_logf("createblob id=%u len=%zu", *id, size);
+    return 0;
+}
+
+int drmModeDestroyPropertyBlob(int fd, uint32_t id) {
+    ublob_t* b;
+    (void)fd;
+    pthread_mutex_lock(&s_lock);
+    b = blob_by_id(id);
+    if (b != NULL) {
+        free(b->data);
+        memset(b, 0, sizeof(*b));
+    }
+    pthread_mutex_unlock(&s_lock);
+    if (b == NULL) {
+        fk_violation("destroyed blob %u, which does not exist", id);
+        return -ENOENT;
+    }
+    fk_logf("destroyblob id=%u", id);
+    return 0;
+}
+
+int drmModeObjectSetProperty(int fd, uint32_t object_id, uint32_t object_type, uint32_t property_id, uint64_t value) {
+    crtc_t* c;
+    int ok = 0;
+    (void)fd;
+    pthread_mutex_lock(&s_lock);
+    c = object_type == DRM_MODE_OBJECT_CRTC ? crtc_by_id(object_id) : NULL;
+    /* A legacy property set is a blocking commit of that one property: never a mode change. */
+    if (c != NULL && property_id != FK_PROP_MODE_ID && crtc_item_ok(c, property_id, value, 0)) {
+        crtc_item_apply(c, property_id, value);
+        ok = 1;
+    }
+    pthread_mutex_unlock(&s_lock);
+    fk_logf("setprop obj=%u %s=%llu%s", object_id,
+            property_id >= FK_PROP_CTM && property_id <= FK_PROP_ACTIVE
+                ? (property_id == FK_PROP_CTM ? "CTM" : property_id == FK_PROP_GAMMA_LUT ? "GAMMA_LUT" : "other")
+                : "?",
+            (unsigned long long)value, ok ? "" : " refused");
+    return ok ? 0 : -EINVAL;
 }
 
 /* ---- Framebuffers ----------------------------------------------------------------------------- */
@@ -890,6 +1262,24 @@ void drmModeAtomicFree(drmModeAtomicReqPtr req) {
     free(req);
 }
 
+/* augment's items appended to base's, in order (libdrm's drmModeAtomicMerge). */
+int drmModeAtomicMerge(drmModeAtomicReqPtr base, const drmModeAtomicReqPtr augment) {
+    int i;
+    if (base == NULL) return -EINVAL;
+    if (augment == NULL) return 0;
+    for (i = 0; i < augment->count; i++) {
+        if (base->count == base->cap) {
+            const int cap = base->cap ? base->cap * 2 : 16;
+            item_t* n = (item_t*)realloc(base->items, sizeof(item_t) * (size_t)cap);
+            if (n == NULL) return -ENOMEM;
+            base->items = n;
+            base->cap = cap;
+        }
+        base->items[base->count++] = augment->items[i];
+    }
+    return 0;
+}
+
 int drmModeAtomicAddProperty(drmModeAtomicReqPtr req, uint32_t object_id, uint32_t property_id, uint64_t value) {
     if (req == NULL) return -EINVAL;
     if (req->count == req->cap) {
@@ -915,6 +1305,8 @@ static int item_cmp(const void* a, const void* b) {
 }
 
 static const char* prop_name(uint32_t id) {
+    static const char* const kCrtcNames[5] = {"CTM", "GAMMA_LUT", "GAMMA_LUT_SIZE", "MODE_ID", "ACTIVE"};
+    if (id >= FK_PROP_CTM && id <= FK_PROP_ACTIVE) return kCrtcNames[id - FK_PROP_CTM];
     if (id >= P_ZPOS_BASE && id < P_ZPOS_BASE + MAX_PLANES) return "zpos";
     if (id >= 1 && id < P_ZPOS) return kNames[id];
     return "?";
@@ -959,6 +1351,11 @@ int drmModeAtomicCommit(int fd, const drmModeAtomicReqPtr req, uint32_t flags, v
     for (i = 0; i < n && !bad; i++) {
         plane_t* p = plane_by_id(items[i].obj);
         const int slot = prop_slot(items[i].prop);
+        crtc_t* c = crtc_by_id(items[i].obj);
+        if (c != NULL) { /* a CRTC's property: colour, mode, active */
+            if (!crtc_item_ok(c, items[i].prop, items[i].value, flags)) bad = 1;
+            continue;
+        }
         if (p == NULL || slot < 0) continue;
         if (slot == P_FB_ID && items[i].value != 0 && !fb_live((uint32_t)items[i].value)) bad = 1;
         if (slot == P_FB_ID && items[i].value != 0 && p->refuse) bad = 1;
@@ -968,7 +1365,9 @@ int drmModeAtomicCommit(int fd, const drmModeAtomicReqPtr req, uint32_t flags, v
         for (i = 0; i < n; i++) {
             plane_t* p = plane_by_id(items[i].obj);
             const int slot = prop_slot(items[i].prop);
-            if (p != NULL && slot > 0) p->val[slot] = items[i].value;
+            crtc_t* c = crtc_by_id(items[i].obj);
+            if (c != NULL) crtc_item_apply(c, items[i].prop, items[i].value);
+            else if (p != NULL && slot > 0) p->val[slot] = items[i].value;
         }
     }
     pthread_mutex_unlock(&s_lock);
@@ -1003,7 +1402,8 @@ int drmModeSetCrtc(int fd, uint32_t crtc_id, uint32_t buffer_id, uint32_t x, uin
     (void)y;
     (void)connectors;
     (void)count;
-    fk_logf("setcrtc crtc=%u fb=%u %ux%u", crtc_id, buffer_id, mode ? mode->hdisplay : 0, mode ? mode->vdisplay : 0);
+    fk_logf("setcrtc crtc=%u fb=%u %ux%u @%u", crtc_id, buffer_id, mode ? mode->hdisplay : 0, mode ? mode->vdisplay : 0,
+            mode ? mode->vrefresh : 0);
     pthread_mutex_lock(&s_lock);
     c = crtc_by_id(crtc_id);
     p = primary_of(crtc_id);

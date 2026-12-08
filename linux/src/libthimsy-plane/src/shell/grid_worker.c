@@ -113,6 +113,9 @@ static void* worker_main(void* arg) {
             char state[160];
             pg_format_state(&s_w.tracker->x.lock, &s_w.tracker->y.lock, 0, 0, state, sizeof(state));
             fprintf(stderr, "libthimsy-plane: pixel grid %s\n", state);
+            /* And on overlay.sock, which the overlay mirrors in sys.gammaos.shader.crop.state
+             * (PLANE-DISPLAY; Android's publishState). Kept, so a later overlay learns it. */
+            tp_overlay_send_grid(state);
         }
     }
     return NULL;

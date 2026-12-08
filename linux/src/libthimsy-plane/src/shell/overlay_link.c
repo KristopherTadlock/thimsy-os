@@ -6,7 +6,8 @@
  * The hook is the client; `nano --overlay` serves the socket. Only the hook's thread connects,
  * retrying once a second while the overlay is absent and the game has attached (2A.2: off the
  * game's thread), and only it reads. Any thread may send (the frame path's `shader` line, the
- * pixel grid's worker's `grid` line, the menu's lines): a send never blocks, and a line the overlay
+ * pixel grid's worker's `grid` line, the watch thread's `target` line, the menu's lines): a send
+ * never blocks, and a line the overlay
  * is not there to take is dropped, except the last `shader`, `grid`, `target` and `path` lines,
  * which are kept and sent again after every connect so a respawned overlay learns them.
  *
@@ -115,6 +116,23 @@ void tp_overlay_send(const char* line) {
     keep_locked(line);
     send_locked(line, NULL, 0);
     pthread_mutex_unlock(&s_link_lock);
+}
+
+/* The pixel grid's worker sends `grid` on each lock change while crop.debug is on, the watch thread
+ * `target` when a custom preset's resolved target changes (PLANE-DISPLAY). Both are kept lines, so
+ * an overlay that connects later, or comes back, still learns the last of each. */
+void tp_overlay_send_grid(const char* state) {
+    char line[TP_PROTO_LINE_MAX];
+    if (state == NULL) return;
+    if (tp_proto_grid(line, sizeof(line), state) <= 0) return;
+    tp_overlay_send(line);
+}
+
+void tp_overlay_send_target(const char* target) {
+    char line[TP_PROTO_LINE_MAX];
+    if (target == NULL) return;
+    if (tp_proto_target(line, sizeof(line), target) <= 0) return;
+    tp_overlay_send(line);
 }
 
 int tp_overlay_send_fds(const char* line, const int* fds, int n) {
