@@ -99,10 +99,10 @@ registration requests from other devices cannot be accepted.
 | `confirmInbound(mac, variant, accept)` | accept: `Network::btConfirmInbound` (gammaos-net `confirm <mac> accept`); reject: `gammaos-net bt confirm <mac> reject` | `sys.thimsy.bt.inbound_reply` |
 | `pairWithPin(mac, pin)` | `Network::btWizPair` (gammaos-net `bt pair`) | `Network::btWizPair`, through the agent |
 
-The wizard still runs gammaos-net's discoverable and reject commands itself (NanoMenuPS3Menu.cpp's
-`btWizStartReceive`, `btWizStopReceive` and the receive screen's No). The shell gate refuses them on
-Linux, so until MENU-A moves those three call sites onto the seam, the handheld is not discoverable
-on Linux and a refused request waits out the agent's minute.
+The wizard calls the seam for its discoverable window and its refusal (NanoMenuPS3Menu.cpp's
+`btWizStartReceive`, `btWizStopReceive` and the receive screen's No; MENU-A, CU-MENU-A-4), so the
+handheld is discoverable on Linux for the window's 120 s and a No answers the agent at once. On
+Android the firmware runs gammaos-net's commands as the wizard did before.
 
 ## Across a sleep
 
