@@ -1,0 +1,48 @@
+# ESDE-STORE (CU-ESDE-STORE-6, G2): the Cube's card in store mode. Its ES-DE files (from
+# linux/tests/fixtures/card/android-cube) name the card /storage/00000000-0000-0000-0000-000000000001,
+# the Thimsy Android build's mount-order id, which is not mounted here; the card is the jail's drive
+# 1234-ABCD. The host's StorePaths finds the Cube's id in the card's own files (no card.json) and reads
+# those paths as the card is mounted here, through the shared callers: the collection reader, the
+# ROMDirectory re-root, and the names.json reader and its save's prune.
+# At boot nothing is rewritten. A game added to the collection keeps its Cube lines as written (one
+# resolves on the card, one is a game that is not there). A title edited rewrites names.json: the Cube
+# entry for Crash Bandicoot is kept (found on the card, not pruned) and written as the card is named
+# here (OA-64 A30).
+# TODO(G10): the key sequences are first guesses at the XMB's layout (the Game column with 3DO first,
+# the game's options on Y, Add to Collection two rows up from the top, the dialog's second row, Edit
+# Title, the keyboard's confirm on START); fix them from the first run's captures and events.
+{"boot": {"props": {"persist.gammaos.nano.theme": "xmb", "persist.gammaos.nano.grab_input": "1", "persist.gammaos.nano.esde.dir": "/storage/1234-ABCD/ES-DE", "persist.gammaos.scraper.dir": "/storage/1234-ABCD/ES-DE/nano"}, "volumes": [{"id": "1234-ABCD", "kind": "sd", "state": "mounted", "boot_disk": true}], "files": {"/storage/1234-ABCD/ES-DE/settings/es_settings.xml": "<?xml version=\"1.0\"?>\n<string name=\"ROMDirectory\" value=\"/storage/00000000-0000-0000-0000-000000000001/ROMs\" />\n<string name=\"CollectionSystemsCustom\" value=\"road trip\" />\n<string name=\"MediaDirectory\" value=\"\" />\n<string name=\"Scraper\" value=\"screenscraper\" />\n<string name=\"ScraperRegion\" value=\"eu\" />\n<bool name=\"ScrapeVideos\" value=\"true\" />\n<bool name=\"InputTouchOverlay\" value=\"false\" />\n", "/storage/1234-ABCD/ES-DE/collections/custom-road trip.cfg": "%ROMPATH%/psx/Crash Bandicoot (USA).chd\n/storage/00000000-0000-0000-0000-000000000001/Homebrew/demo.nes\n/storage/00000000-0000-0000-0000-000000000001/ROMs/n64/Mario Kart 64 (USA).z64\n", "/storage/1234-ABCD/ES-DE/nano/names.json": "{\n  \"version\": 1,\n  \"items\": [\n    {\"rom\": \"/storage/00000000-0000-0000-0000-000000000001/ROMs/psx/Crash Bandicoot (USA).chd\", \"name\": \"Crash Bandicoot\"},\n    {\"rom\": \"/data/media/0/ROMs/nes/Thimsy Pack-in.nes\", \"name\": \"Pack-in Game\"}\n  ]\n}\n", "/storage/1234-ABCD/ROMs/psx/Crash Bandicoot (USA).chd": "not a real ROM\n", "/storage/1234-ABCD/ROMs/n64/Mario Kart 64 (USA).z64": "not a real ROM\n", "/storage/1234-ABCD/ROMs/3do/Gex (USA).chd": "not a real ROM\n"}}}
+{"expect": {"present_count_at_least": 5}, "within_ms": 30000}
+{"wait_ms": 1000, "note": "the store's lists are read"}
+{"expect_file": {"path": "/storage/1234-ABCD/ES-DE/collections/custom-road trip.cfg", "contains": "/storage/00000000-0000-0000-0000-000000000001/ROMs/n64/Mario Kart 64 (USA).z64"}, "note": "nothing rewritten at boot"}
+{"expect_file": {"path": "/storage/1234-ABCD/ES-DE/nano/names.json", "contains": "/storage/00000000-0000-0000-0000-000000000001/ROMs/psx/Crash Bandicoot (USA).chd"}}
+{"expect_file": {"path": "/storage/1234-ABCD/ES-DE/settings/es_settings.xml", "contains": "value=\"/storage/00000000-0000-0000-0000-000000000001/ROMs\""}, "note": "ROMDirectory is kept as the Cube wrote it (CU-ESDE-STORE-7)"}
+{"press": "DPAD_RIGHT", "note": "TODO(G10): to the Game column"}
+{"wait_ms": 300}
+{"press": "A", "note": "TODO(G10): the first system, 3DO"}
+{"wait_ms": 500}
+{"press": "Y", "note": "TODO(G10): Gex's options"}
+{"wait_ms": 400}
+{"press": "DPAD_UP", "note": "TODO(G10): up from the top wraps to Hide Game, then Add to Collection"}
+{"press": "DPAD_UP"}
+{"wait_ms": 300}
+{"press": "A", "note": "Add to Collection: New Collection..., then road trip"}
+{"wait_ms": 400}
+{"press": "DPAD_DOWN"}
+{"wait_ms": 300}
+{"press": "A"}
+{"expect_file": {"path": "/storage/1234-ABCD/ES-DE/collections/custom-road trip.cfg", "contains": "Gex (USA).chd"}, "within_ms": 5000, "note": "the collection was saved"}
+{"expect_file": {"path": "/storage/1234-ABCD/ES-DE/collections/custom-road trip.cfg", "contains": "/storage/00000000-0000-0000-0000-000000000001/ROMs/n64/Mario Kart 64 (USA).z64"}, "note": "the Cube line found on the card is kept as written"}
+{"expect_file": {"path": "/storage/1234-ABCD/ES-DE/collections/custom-road trip.cfg", "contains": "/storage/00000000-0000-0000-0000-000000000001/Homebrew/demo.nes"}, "note": "a Cube line for a game that is not there is kept too"}
+{"expect_file": {"path": "/storage/1234-ABCD/ES-DE/collections/custom-road trip.cfg", "contains": "%ROMPATH%/psx/Crash Bandicoot (USA).chd"}}
+{"press": "Y", "note": "TODO(G10): Gex's options again"}
+{"wait_ms": 400}
+{"press": "DPAD_DOWN", "note": "TODO(G10): to Edit Title"}
+{"wait_ms": 300}
+{"press": "A", "note": "Edit Title: the keyboard opens with the game's name"}
+{"wait_ms": 500}
+{"press": "START", "note": "TODO(G10): the keyboard's confirm; the name as it is becomes Gex's title"}
+{"expect_file": {"path": "/storage/1234-ABCD/ES-DE/nano/names.json", "contains": "Gex (USA).chd"}, "within_ms": 5000, "note": "names.json was saved"}
+{"expect_file": {"path": "/storage/1234-ABCD/ES-DE/nano/names.json", "contains": "/storage/1234-ABCD/ROMs/psx/Crash Bandicoot (USA).chd"}, "note": "the Cube entry was found on the card (not pruned) and is written as the card is named here"}
+{"expect_file": {"path": "/storage/1234-ABCD/ES-DE/nano/names.json", "contains": "Crash Bandicoot\""}}
+{"quit": true, "within_ms": 10000}

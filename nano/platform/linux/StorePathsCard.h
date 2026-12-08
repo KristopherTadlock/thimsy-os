@@ -27,8 +27,11 @@
 //   - A path is moved onto a card only when its id is not mounted here and is one of the aliases of
 //     the card the file holding it is on. A mounted id means itself; an unknown one is a missing
 //     volume (2.3), so nothing is made under it.
-//   - The aliases are read once per card and kept: read again when the card's mount, its card.json
-//     or its es_settings.xml changes (a stat each). Nothing here runs per frame.
+//   - The aliases are read once per card and kept. Each lookup stats the card's root, card.json and
+//     es_settings.xml. The whole card is read again only when its mount or card.json changed. When
+//     only es_settings.xml changed (Nano itself rewrites it: a collection saved, a scraper key, the
+//     ROMDirectory), only that file is scanned and its new ids are added; the ids kept stay, as the
+//     files they came from are still on the card. Nothing here runs per frame.
 #pragma once
 
 #include <ctype.h>
@@ -160,17 +163,42 @@ inline std::vector<std::string> scanCardPrefixes(const std::string& cardRoot, co
     return ids;
 }
 
-// The card's aliases (the rules above), without its own id `cardId`.
-inline std::vector<std::string> readCardAliases(const std::string& cardRoot, const std::string& cardId,
-                                                const std::string& esdeDir) {
-    std::vector<std::string> ids;
-    std::string text;
-    if (!(readSmallFile(cardRoot + cardJsonRel(), 1024 * 1024, &text) && aliasesFromCardJson(text, &ids)))
-        ids = scanCardPrefixes(cardRoot, esdeDir);
+// The ids of `ids` that are not `cardId` (the card's own id is never an alias).
+inline std::vector<std::string> withoutOwnId(const std::vector<std::string>& ids, const std::string& cardId) {
     std::vector<std::string> out;
     for (const std::string& id : ids)
         if (!nanoseam::storepaths::sameVolumeId(id, cardId)) out.push_back(id);
     return out;
+}
+
+// The card's aliases (the rules above), without its own id `cardId`. *fromCardJson (when given) says
+// whether they came from card.json rather than the scan.
+inline std::vector<std::string> readCardAliases(const std::string& cardRoot, const std::string& cardId,
+                                                const std::string& esdeDir, bool* fromCardJson = nullptr) {
+    std::vector<std::string> ids;
+    std::string text;
+    const bool json = readSmallFile(cardRoot + cardJsonRel(), 1024 * 1024, &text) && aliasesFromCardJson(text, &ids);
+    if (!json) ids = scanCardPrefixes(cardRoot, esdeDir);
+    if (fromCardJson) *fromCardJson = json;
+    return withoutOwnId(ids, cardId);
+}
+
+// The Cube ids in `esdeDir`'s es_settings.xml alone, without `cardId`: what the scan adds when only
+// that file changed.
+inline std::vector<std::string> scanSettingsFile(const std::string& esdeDir, const std::string& cardId) {
+    std::vector<std::string> ids;
+    int budget = 1;
+    scanFile(esdeDir + "/settings/es_settings.xml", &ids, &budget);
+    return withoutOwnId(ids, cardId);
+}
+
+// `more` added to `ids`, each id once.
+inline void mergeIds(std::vector<std::string>* ids, const std::vector<std::string>& more) {
+    for (const std::string& id : more) {
+        bool have = false;
+        for (const std::string& o : *ids) have = have || nanoseam::storepaths::sameVolumeId(o, id);
+        if (!have) ids->push_back(id);
+    }
 }
 
 // A file's modification time and size in one number (wrapping); 0 when it is not there.
@@ -181,25 +209,47 @@ inline unsigned long long fileStamp(const std::string& path) {
            + (unsigned long long)st.st_size + 1ULL;
 }
 
-// The aliases of each card asked about, read again when its mount, card.json or es_settings.xml
-// changed. Any thread.
+// The aliases of each card asked about. The card is read again when its mount or card.json changed;
+// when only es_settings.xml changed, that file alone is scanned and its new ids added (nothing when
+// the aliases came from card.json, which wins over the scan). Any thread.
 class AliasCache {
  public:
     std::vector<std::string> get(const std::string& cardRoot, const std::string& cardId, const std::string& esdeDir) {
         struct stat st;
         const long long dev = stat(cardRoot.c_str(), &st) == 0 ? (long long)st.st_dev : -1;
-        const unsigned long long stamp =
-                fileStamp(cardRoot + cardJsonRel()) * 7ULL + fileStamp(esdeDir + "/settings/es_settings.xml");
+        const unsigned long long cardStamp = fileStamp(cardRoot + cardJsonRel());
+        const unsigned long long settingsStamp = fileStamp(esdeDir + "/settings/es_settings.xml");
         const std::string key = cardRoot + "\n" + esdeDir;
+        bool scanSettings = false;
         {
             std::lock_guard<std::mutex> lock(mu_);
             auto it = byCard_.find(key);
-            if (it != byCard_.end() && it->second.dev == dev && it->second.stamp == stamp) return it->second.ids;
+            if (it != byCard_.end() && it->second.dev == dev && it->second.cardStamp == cardStamp) {
+                Entry& e = it->second;
+                if (e.settingsStamp == settingsStamp) return e.ids;
+                if (e.fromCardJson) {   // the scan is not used: nothing to read
+                    e.settingsStamp = settingsStamp;
+                    return e.ids;
+                }
+                scanSettings = true;
+            }
+        }
+        if (scanSettings) {
+            const std::vector<std::string> more = scanSettingsFile(esdeDir, cardId);   // outside the lock
+            std::lock_guard<std::mutex> lock(mu_);
+            auto it = byCard_.find(key);
+            if (it != byCard_.end() && it->second.dev == dev && it->second.cardStamp == cardStamp) {
+                mergeIds(&it->second.ids, more);
+                it->second.settingsStamp = settingsStamp;
+                return it->second.ids;
+            }
+            // Read again by another thread meanwhile (another mount or card.json): read the whole card.
         }
         Entry e;
         e.dev = dev;
-        e.stamp = stamp;
-        e.ids = readCardAliases(cardRoot, cardId, esdeDir);   // outside the lock: it reads files
+        e.cardStamp = cardStamp;
+        e.settingsStamp = settingsStamp;
+        e.ids = readCardAliases(cardRoot, cardId, esdeDir, &e.fromCardJson);   // outside the lock: it reads files
         std::lock_guard<std::mutex> lock(mu_);
         byCard_[key] = e;
         return e.ids;
@@ -213,7 +263,9 @@ class AliasCache {
  private:
     struct Entry {
         long long dev = -1;
-        unsigned long long stamp = 0;
+        unsigned long long cardStamp = 0;       // card.json's (0: not there)
+        unsigned long long settingsStamp = 0;   // es_settings.xml's
+        bool fromCardJson = false;
         std::vector<std::string> ids;
     };
     std::mutex mu_;

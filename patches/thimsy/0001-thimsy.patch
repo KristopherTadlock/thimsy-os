@@ -30331,10 +30331,10 @@ index 00000000000..1039fcc3b63
 +    "%EMULATOR_RETROARCH% %EXTRA_CONFIGFILE%=%EXTERNALDATA%/Android/data/%ANDROIDPACKAGE%/files/retroarch.cfg %EXTRA_LIBRETRO%=%INTERNALDATA%/%ANDROIDPACKAGE%/cores/{core}_libretro_android.so %EXTRA_ROM%=%ROM%";
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEsdeStore.cpp b/frameworks/base/cmds/gammaos-nano/NanoEsdeStore.cpp
 new file mode 100644
-index 00000000000..80ed2dbbdfd
+index 00000000000..810c06090aa
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEsdeStore.cpp
-@@ -0,0 +1,1847 @@
+@@ -0,0 +1,1850 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -31411,8 +31411,11 @@ index 00000000000..80ed2dbbdfd
 +    if (!esdeStoreMode()) {
 +        // No store yet: the platform's default one (CU-ESDE-STORE-1, G1), looked for every two seconds
 +        // at the home, used as it is, as Move ES-DE to microSD's "use as it is" does (esdeUseCard),
-+        // without its notice. Android names none, so it stays on internal storage until a move or
-+        // setup's choice; Linux names the boot card's games drive's ES-DE folder once it is mounted.
++        // without its notice. Android names none and says so once (hasDefaultStore), so it returns
++        // here before any clock read and stays on internal storage until a move or setup's choice
++        // (CU-ESDE-STORE-9); Linux names the boot card's games drive's ES-DE folder once it is mounted.
++        static const bool kHasDefaultStore = nanoseam::hasDefaultStore();
++        if (!kHasDefaultStore) return;
 +        static int64_t sDefaultStoreMs = 0;
 +        const int64_t now = (int64_t)uptimeMillis();
 +        if (mFileJobKind != 0 || (sDefaultStoreMs != 0 && now - sDefaultStoreMs < 2000)) return;
@@ -117957,10 +117960,10 @@ index 00000000000..37f2c1eb537
 +}  // namespace nanofirmware
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/StorePaths.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/StorePaths.cpp
 new file mode 100644
-index 00000000000..f0fecf3bd7e
+index 00000000000..eb84c90c1d1
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/StorePaths.cpp
-@@ -0,0 +1,36 @@
+@@ -0,0 +1,39 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -117979,8 +117982,9 @@ index 00000000000..f0fecf3bd7e
 +
 +// The firmware StorePaths (platform/seams/StorePaths.h; CU-ESDE-STORE): what the shared code did
 +// before the seam. Android has no default store (the ES-DE folder stays on internal storage until
-+// Move ES-DE to microSD or setup's Keep ES-DE on the microSD card), reads no card.json, and every
-+// path means itself. Reading card.json's aliases on Android is the floor's (LIBRARY-FORMAT 7,
++// Move ES-DE to microSD or setup's Keep ES-DE on the microSD card) and says so once
++// (hasDefaultStore), so the per-frame tick adds nothing while no store is set. It reads no
++// card.json, and every path means itself. Reading card.json's aliases on Android is the floor's (LIBRARY-FORMAT 7,
 +// PARITY PA-62), not this change's.
 +
 +#include "platform/seams/StorePaths.h"
@@ -117989,6 +117993,8 @@ index 00000000000..f0fecf3bd7e
 +#include <vector>
 +
 +namespace nanoseam {
++
++bool hasDefaultStore() { return false; }
 +
 +std::string defaultStoreDir() { return std::string(); }
 +
@@ -118413,10 +118419,10 @@ index 00000000000..c51fd14f0c2
 +  files instead.
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/StorePaths.h b/frameworks/base/cmds/gammaos-nano/platform/seams/StorePaths.h
 new file mode 100644
-index 00000000000..08d769b4e79
+index 00000000000..245df0f73ae
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/StorePaths.h
-@@ -0,0 +1,161 @@
+@@ -0,0 +1,169 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -118448,8 +118454,10 @@ index 00000000000..08d769b4e79
 +//   The host (platform/host/StorePaths.cpp): Linux's alias rules over the host's scripted drives; no
 +//     default store (a scenario sets persist.gammaos.nano.esde.dir in its config).
 +//
-+// All three are safe on any thread. defaultStoreDir() may make a folder; the others read files only
-+// the first time a card's aliases are asked for after it was mounted (then from memory), so callers
++// All three are safe on any thread. hasDefaultStore() is a constant. defaultStoreDir() may make a
++// folder. The others return at once for a path on the file's own card or on no card; for a path
++// under another id they stat the card's root, card.json and es_settings.xml on each lookup, and read
++// the card's files only when its mount or one of those files changed (StorePathsCard.h). So callers
 +// may use them per item while loading a file, never per frame.
 +#pragma once
 +
@@ -118461,10 +118469,16 @@ index 00000000000..08d769b4e79
 +
 +namespace nanoseam {
 +
++// G1. Whether this platform can ever name a default store: a constant, asked once. false lets the
++// shared tick skip the whole default-store branch, so a platform without one (Android, the host) pays
++// nothing per frame while no store is set (CU-ESDE-STORE-9). Android: false. Linux: true. The host:
++// false.
++bool hasDefaultStore();
++
 +// G1. The ES-DE folder Nano should use as its store when none is set yet
 +// (persist.gammaos.nano.esde.dir empty): made if it is missing, "" when the platform has none or
 +// its drive is not in. The caller (NanoEsdeStore.cpp's esdeStoreTick, every two seconds at the home
-+// while no store is set) then uses it as Move ES-DE to microSD's "use as it is" does (esdeUseCard).
++// while no store is set, only where hasDefaultStore()) then uses it as Move ES-DE to microSD's "use as it is" does (esdeUseCard).
 +// Android: always "". Linux: <boot card's games drive>/ES-DE once that drive is mounted and Nano can
 +// write to it; never a second card (G17), never the data partition.
 +std::string defaultStoreDir();

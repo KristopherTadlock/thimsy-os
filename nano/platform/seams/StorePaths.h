@@ -29,8 +29,10 @@
 //   The host (platform/host/StorePaths.cpp): Linux's alias rules over the host's scripted drives; no
 //     default store (a scenario sets persist.gammaos.nano.esde.dir in its config).
 //
-// All three are safe on any thread. defaultStoreDir() may make a folder; the others read files only
-// the first time a card's aliases are asked for after it was mounted (then from memory), so callers
+// All three are safe on any thread. hasDefaultStore() is a constant. defaultStoreDir() may make a
+// folder. The others return at once for a path on the file's own card or on no card; for a path
+// under another id they stat the card's root, card.json and es_settings.xml on each lookup, and read
+// the card's files only when its mount or one of those files changed (StorePathsCard.h). So callers
 // may use them per item while loading a file, never per frame.
 #pragma once
 
@@ -42,10 +44,16 @@
 
 namespace nanoseam {
 
+// G1. Whether this platform can ever name a default store: a constant, asked once. false lets the
+// shared tick skip the whole default-store branch, so a platform without one (Android, the host) pays
+// nothing per frame while no store is set (CU-ESDE-STORE-9). Android: false. Linux: true. The host:
+// false.
+bool hasDefaultStore();
+
 // G1. The ES-DE folder Nano should use as its store when none is set yet
 // (persist.gammaos.nano.esde.dir empty): made if it is missing, "" when the platform has none or
 // its drive is not in. The caller (NanoEsdeStore.cpp's esdeStoreTick, every two seconds at the home
-// while no store is set) then uses it as Move ES-DE to microSD's "use as it is" does (esdeUseCard).
+// while no store is set, only where hasDefaultStore()) then uses it as Move ES-DE to microSD's "use as it is" does (esdeUseCard).
 // Android: always "". Linux: <boot card's games drive>/ES-DE once that drive is mounted and Nano can
 // write to it; never a second card (G17), never the data partition.
 std::string defaultStoreDir();

@@ -16,8 +16,9 @@
 
 // The firmware StorePaths (platform/seams/StorePaths.h; CU-ESDE-STORE): what the shared code did
 // before the seam. Android has no default store (the ES-DE folder stays on internal storage until
-// Move ES-DE to microSD or setup's Keep ES-DE on the microSD card), reads no card.json, and every
-// path means itself. Reading card.json's aliases on Android is the floor's (LIBRARY-FORMAT 7,
+// Move ES-DE to microSD or setup's Keep ES-DE on the microSD card) and says so once
+// (hasDefaultStore), so the per-frame tick adds nothing while no store is set. It reads no
+// card.json, and every path means itself. Reading card.json's aliases on Android is the floor's (LIBRARY-FORMAT 7,
 // PARITY PA-62), not this change's.
 
 #include "platform/seams/StorePaths.h"
@@ -26,6 +27,8 @@
 #include <vector>
 
 namespace nanoseam {
+
+bool hasDefaultStore() { return false; }
 
 std::string defaultStoreDir() { return std::string(); }
 

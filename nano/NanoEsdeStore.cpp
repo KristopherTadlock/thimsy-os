@@ -1074,8 +1074,11 @@ void NanoMenu::esdeStoreTick() {
     if (!esdeStoreMode()) {
         // No store yet: the platform's default one (CU-ESDE-STORE-1, G1), looked for every two seconds
         // at the home, used as it is, as Move ES-DE to microSD's "use as it is" does (esdeUseCard),
-        // without its notice. Android names none, so it stays on internal storage until a move or
-        // setup's choice; Linux names the boot card's games drive's ES-DE folder once it is mounted.
+        // without its notice. Android names none and says so once (hasDefaultStore), so it returns
+        // here before any clock read and stays on internal storage until a move or setup's choice
+        // (CU-ESDE-STORE-9); Linux names the boot card's games drive's ES-DE folder once it is mounted.
+        static const bool kHasDefaultStore = nanoseam::hasDefaultStore();
+        if (!kHasDefaultStore) return;
         static int64_t sDefaultStoreMs = 0;
         const int64_t now = (int64_t)uptimeMillis();
         if (mFileJobKind != 0 || (sDefaultStoreMs != 0 && now - sDefaultStoreMs < 2000)) return;

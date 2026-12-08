@@ -15,7 +15,7 @@
  */
 
 // Linux's StorePaths (platform/seams/StorePaths.h; CU-ESDE-STORE):
-//   - defaultStoreDir(): the boot card's games drive's ES-DE folder, made when missing
+//   - hasDefaultStore(): true. defaultStoreDir(): the boot card's games drive's ES-DE folder, made when missing
 //     (Volumes.cpp's defaultStoreFolder; gap G1, decision I44).
 //   - cardAliases() and canonicalStorePath(): a card's aliases from its emulator_config/card.json,
 //     else the Cube prefixes in its own files, and the Cube's paths moved onto the card as it is
@@ -54,6 +54,8 @@ std::string storeDir() {
 }
 
 }  // namespace
+
+bool hasDefaultStore() { return true; }
 
 std::string defaultStoreDir() {
     nanoplat::Volumes* volumes = nanoplat::get().volumes.get();

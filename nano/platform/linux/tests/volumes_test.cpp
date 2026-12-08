@@ -18,7 +18,8 @@
 // the files in data/ are the session's own output, see data/README), and the answers given from it
 // on a scratch /storage, with the property store's serial key driving the re-reads. Since
 // CU-ESDE-STORE also the default store (G1: the boot card's games drive) and a card's aliases
-// (G2: StorePathsCard.h and the seam's shared rules), over linux/tests/fixtures/card's cards.
+// (G2: StorePathsCard.h and the seam's shared rules), over linux/tests/fixtures/card's cards, and
+// the seam's Linux file (StorePaths.cpp) over an installed platform's Volumes.
 
 #include "Volumes.h"
 
@@ -30,6 +31,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -848,4 +850,98 @@ TEST_F(VolumesTest, CardJsonAliasesAndTheirChanges) {
     // A card.json of another version is not read: the scan stands in (the Cube's id in es_settings.xml).
     writeText(card + "/emulator_config/card.json", "{\"version\": 2, \"aliases\": []}\n");
     EXPECT_EQ(canon(storage + "/" + kCube + "/ROMs"), card + "/ROMs");
+}
+
+// Nano rewrites es_settings.xml itself (a collection saved, a scraper key, ROMDirectory): only that
+// file is scanned again and its new ids are added; the ids found before stay, and the rest of the
+// card (collections, nano/*.json, emulator_config) is not read again. card.json changing reads the
+// whole card again, and with card.json's aliases an es_settings.xml change reads nothing.
+TEST(CardAliases, ASettingsChangeScansOnlyThatFile) {
+    compat_test::ScratchDir dir;
+    const std::string card = dir / "9602-C755", esde = card + "/ES-DE";
+    copyTree(cardFixtures() + "/android-cube", card);
+    nanolinux::storecard::AliasCache cache;
+    const std::string two = "00000000-0000-0000-0000-000000000002", three = "00000000-0000-0000-0000-000000000003";
+    std::vector<std::string> want = {kCube};
+    EXPECT_EQ(cache.get(card, "9602-C755", esde), want);
+    // A new id in names.json alone: not read while nothing the cache stats changed.
+    writeText(esde + "/nano/names.json",
+              "{\"version\": 1, \"items\": [{\"rom\": \"/storage/" + two + "/x.nes\", \"name\": \"X\"}]}\n");
+    EXPECT_EQ(cache.get(card, "9602-C755", esde), want);
+    // es_settings.xml rewritten without the Cube's id and with another: that id is added, the Cube's is
+    // kept, and names.json's is still not read.
+    writeText(esde + "/settings/es_settings.xml",
+              "<?xml version=\"1.0\"?>\n<string name=\"ROMDirectory\" value=\"/storage/" + three + "/ROMs\" />\n"
+              "<string name=\"CollectionSystemsCustom\" value=\"\" />\n");
+    want = {kCube, three};
+    EXPECT_EQ(cache.get(card, "9602-C755", esde), want);
+    // card.json made: the whole card is read again, and card.json's aliases are the card's.
+    writeText(card + "/emulator_config/card.json",
+              "{\"version\": 1, \"aliases\": [{\"id\": \"" + two + "\", \"kind\": \"android-index\"}]}\n");
+    want = {two};
+    EXPECT_EQ(cache.get(card, "9602-C755", esde), want);
+    writeText(esde + "/settings/es_settings.xml",
+              "<string name=\"ROMDirectory\" value=\"/storage/" + kCube + "/ROMs\" />\n");
+    EXPECT_EQ(cache.get(card, "9602-C755", esde), want);
+}
+
+namespace {
+
+// The process's platform for the seam's Linux file (StorePaths.cpp reads nanoplat::get().volumes):
+// installed once (install() takes one platform per process), its volumes set by each test.
+nanoplat::Platform& seamPlatform() {
+    static nanoplat::Platform* platform = [] {
+        std::unique_ptr<nanoplat::Platform> owned(new nanoplat::Platform());
+        nanoplat::Platform* raw = owned.get();
+        nanoplat::install(std::move(owned));
+        return raw;
+    }();
+    return *platform;
+}
+
+// Takes the test's Volumes out of the platform at the end of the test, even after a failed ASSERT:
+// they hold the test's isMount, which names the fixture.
+struct SeamVolumesReset {
+    ~SeamVolumesReset() { seamPlatform().volumes.reset(); }
+};
+
+}  // namespace
+
+// The seam's Linux file (StorePaths.cpp): Linux can name a default store, and it is the boot card's
+// games drive's ES-DE folder, made when missing; nothing without the platform's Volumes. A path on
+// the file's own card, on no card, or read from a file on no card comes back at once, and so does
+// one whose card is not mounted. (Its card lookups use the device's /storage, so the aliases
+// themselves, and the store's folder they read from persist.gammaos.nano.esde.dir, are tested
+// above through StorePathsCard.h with a scratch root.)
+TEST_F(VolumesTest, TheSeamsLinuxFile) {
+    nanoplat::Platform& platform = seamPlatform();
+    SeamVolumesReset resetAtEnd;
+    platform.volumes.reset();
+    EXPECT_TRUE(nanoseam::hasDefaultStore());
+    EXPECT_EQ(nanoseam::defaultStoreDir(), "");
+    const std::string cube = "/storage/" + kCube + "/ROMs/psx/Crash Bandicoot (USA).chd";
+    EXPECT_EQ(nanoseam::canonicalStorePath(cube, "/storage/9602-C755/ES-DE"), cube);
+    EXPECT_TRUE(nanoseam::cardAliases("/storage/9602-C755").empty());
+
+    const std::string boot = drive("BBBB-0003"), slot2 = drive("AAAA-0002");
+    platform.volumes = make();
+    publish({entry("AAAA-0002", "mounted", slot2, "sd"), entry("BBBB-0003", "mounted", boot, "sd", true)});
+    EXPECT_EQ(nanoseam::defaultStoreDir(), boot + "/ES-DE");
+    EXPECT_TRUE(isDir(boot + "/ES-DE"));
+    EXPECT_FALSE(isDir(slot2 + "/ES-DE"));
+    EXPECT_EQ(nanoseam::defaultStoreDir(), boot + "/ES-DE");   // there already: named again
+
+    const std::string own = "/storage/BBBB-0003/ROMs/psx/Crash Bandicoot (USA).chd";
+    EXPECT_EQ(nanoseam::canonicalStorePath(own, "/storage/BBBB-0003/ES-DE"), own);
+    EXPECT_EQ(nanoseam::canonicalStorePath(own, "/storage/bbbb-0003/ES-DE/nano"), own);   // ids ignore case
+    EXPECT_EQ(nanoseam::canonicalStorePath("/data/media/0/ROMs/nes/x.nes", "/storage/BBBB-0003/ES-DE"),
+              "/data/media/0/ROMs/nes/x.nes");
+    EXPECT_EQ(nanoseam::canonicalStorePath(cube, "/data/system/nano_scrape"), cube);
+    EXPECT_EQ(nanoseam::canonicalStorePath(cube, "/storage/9602-C755/ES-DE"), cube);   // that card is not in
+    EXPECT_EQ(nanoseam::canonicalStorePath("", "/storage/BBBB-0003/ES-DE"), "");
+    EXPECT_TRUE(nanoseam::cardAliases("/storage/9602-C755").empty());
+    EXPECT_TRUE(nanoseam::cardAliases("/storage/emulated/0").empty());
+
+    publish({entry("AAAA-0002", "mounted", slot2, "sd")});
+    EXPECT_EQ(nanoseam::defaultStoreDir(), "");   // the boot card's drive is out: no default
 }
