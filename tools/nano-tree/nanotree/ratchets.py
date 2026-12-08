@@ -36,14 +36,20 @@ def shared_sources(nano_dir: str, cfg: Upstream) -> List[str]:
 
 
 def feature_files(nano_dir: str) -> List[str]:
-    """The files behind Nano's CMake feature switches (nano/cmake/features.cmake). The Linux build
-    turns every switch off (linux/package/thimsy-nano/thimsy-nano.mk), so they are not compiled there."""
-    path = os.path.join(nano_dir, "cmake", "features.cmake")
-    if not os.path.isfile(path):
-        return []
+    """The files behind Nano's CMake feature switches (nano/cmake/features.cmake and, since
+    CU-REG-NANO, one file per switch in nano/cmake/features.d/). The Linux build turns every switch
+    off (linux/package/thimsy-nano/thimsy-nano.mk), so they are not compiled there."""
+    cmake = os.path.join(nano_dir, "cmake")
+    paths = [os.path.join(cmake, "features.cmake")]
+    frag_dir = os.path.join(cmake, "features.d")
+    if os.path.isdir(frag_dir):
+        paths += [os.path.join(frag_dir, n) for n in sorted(os.listdir(frag_dir)) if n.endswith(".cmake")]
     out: List[str] = []
-    for m in re.finditer(r"set\(NANO_FEATURE_FILES_\w+\s+([^)]*)\)", _read(path)):
-        out.extend(x.strip('"') for x in m.group(1).split() if x.strip('"'))
+    for path in paths:
+        if not os.path.isfile(path):
+            continue
+        for m in re.finditer(r"set\(NANO_FEATURE_FILES_\w+\s+([^)]*)\)", _read(path)):
+            out.extend(x.strip('"') for x in m.group(1).split() if x.strip('"'))
     return out
 
 

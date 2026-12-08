@@ -22,7 +22,8 @@
 # and the display's KMS binding (display/DisplayKms.cpp) need libdrm, GBM and EGL headers, and
 # AudioAlsa.cpp alsa-lib's: they are not built here (G10 runs -fsyntax-only on them); the
 # kernel's DRM uapi headers (drm.h, drm_mode.h) are found in PLAT_DRM_UAPI, after the system's own
-# include directories.
+# include directories. Tests added since the catch-up's registries (CU-REG-NANO) are registered in
+# mk.d/<package>.mk, which this file includes.
 #
 #   nice -n 19 make -f nano/platform/linux/tests/platform.mk -j1 check
 #
@@ -104,6 +105,8 @@ PLAT_SRCS_linuxplatform_test += ExternalPads.cpp
 PLAT_TESTS += hwdecode_test primeframe_test
 PLAT_SRCS_hwdecode_test := media/HwDecode.cpp
 PLAT_SRCS_primeframe_test := media/PrimeFrame.cpp
+# CU-REG-NANO: each work package's tests, from a file of its own (mk.d/README.md), in name order.
+include $(sort $(wildcard $(PLAT_TEST_DIR)/mk.d/*.mk))
 PLAT_TEST_BINS := $(PLAT_TESTS:%=$(PLAT_O)/test/%)
 # volumes_test reads thimsy-session's own volumes.json files from data/.
 PLAT_TEST_DEFS := -DPLAT_TEST_DATA_DIR='"$(PLAT_TEST_DIR)/data"'

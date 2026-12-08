@@ -18,7 +18,8 @@
 // property store: Nano's preferences round-trip, Android's settings tables and the keys another
 // Android process acts on are unsupported, an unknown key fails closed, the Wi-Fi and Bluetooth
 // switches go through the system actions, and no capability is claimed that Linux does not
-// implement.
+// implement; every capability has a Linux rule (CU-REG-NANO). The fragment tables' own tests are
+// settings_reg_nano_test.cpp and the rules' detection capabilities_test.cpp.
 
 #include "Capabilities.h"
 #include "Settings.h"
@@ -105,7 +106,7 @@ TEST_F(LinuxSettingsTest, AndroidSettingsTablesAreUnsupported) {
         {SettingSource::kSecure, "ui_night_mode", "1"},
         {SettingSource::kSecure, "location_mode", "0"},
         {SettingSource::kSystem, "accelerometer_rotation", "0"},
-        {SettingSource::kSystem, "time_12_24", "12"},
+        {SettingSource::kSystem, "screen_brightness_mode", "0"},
     };
     for (const Row& r : rows) {
         EXPECT_FALSE(settings->supports(r.source, r.key)) << r.key;
@@ -285,9 +286,9 @@ TEST_F(LinuxSettingsTest, DeviceNameIsReadNotWritten) {
     // Only as a property: no system table holds it.
     EXPECT_FALSE(nanolinux::settings::isReadOnlySetting(SettingSource::kSystem, "ro.product.model"));
     EXPECT_FALSE(settings->supports(SettingSource::kSystem, "ro.product.model"));
-    // The About rows Linux does not provide stay hidden.
-    const char* hidden[] = {"ro.build.version.release", "ro.build.display.id", "ro.lineage.version",
-                            "ro.gammaos.kernel.version", "gsm.version.baseband"};
+    // The About rows Linux does not provide stay hidden (Build Number and Kernel Version read Linux's
+    // own: settings_reg_nano_test).
+    const char* hidden[] = {"ro.build.version.release", "ro.lineage.version", "gsm.version.baseband"};
     for (const char* key : hidden) {
         EXPECT_FALSE(nanolinux::settings::isReadOnlySetting(SettingSource::kProp, key)) << key;
         EXPECT_FALSE(settings->supports(SettingSource::kProp, key)) << key;
@@ -372,13 +373,22 @@ TEST(LinuxSettingsTable, IsSortedUniqueAndNanosOwn) {
 }
 
 TEST(LinuxCapabilities, ClaimsNothingLinuxDoesNotImplement) {
+    // A fresh store: no device key and no runtime key is set.
+    ScratchDir dir;
+    std::string err;
+    ASSERT_TRUE(nanocompat::init(compat_test::storeOptions(dir), &err)) << err;
     // W26-shaders: no plane hook and no built-in bundles here, so the global shaders are not shipped
-    // (linuxplatform_test covers them shipped).
+    // (linuxplatform_test covers them shipped). No marker file and no family hook either
+    // (CU-REG-NANO; capabilities_test covers them).
     setenv("THIMSY_PLANE_LIB", "/nonexistent/libthimsy-plane.so", 1);
     setenv("THIMSY_SHADERS_DIR", "/nonexistent/builtin", 1);
+    setenv("THIMSY_FEATURES_DIR", "/nonexistent/features", 1);
+    setenv("THIMSY_FAMILY_DIR", "/nonexistent/family", 1);
     std::unique_ptr<nanoplat::Capabilities> caps = nanolinux::caps::create();
     unsetenv("THIMSY_PLANE_LIB");
     unsetenv("THIMSY_SHADERS_DIR");
+    unsetenv("THIMSY_FEATURES_DIR");
+    unsetenv("THIMSY_FAMILY_DIR");
     ASSERT_TRUE(caps != nullptr);
     for (int i = 0; i < static_cast<int>(nanoplat::Cap::Count); ++i) {
         const nanoplat::Cap cap = static_cast<nanoplat::Cap>(i);
@@ -393,6 +403,52 @@ TEST(LinuxCapabilities, ClaimsNothingLinuxDoesNotImplement) {
     EXPECT_FALSE(caps->has(nanoplat::Cap::FactoryReset));
     EXPECT_FALSE(caps->has(nanoplat::Cap::RebootRecovery));
     EXPECT_FALSE(caps->has(nanoplat::Cap::OtaUpdate));   // OA-16
+    // The catch-up's row gates (CU-REG-NANO): hidden on Linux until their packages land.
+    EXPECT_FALSE(caps->has(nanoplat::Cap::Notifications));       // Q-16
+    EXPECT_FALSE(caps->has(nanoplat::Cap::Applications));        // E-21, until APPS
+    EXPECT_FALSE(caps->has(nanoplat::Cap::CpuProfiles));         // S-4, until SESSION-SYS
+    EXPECT_FALSE(caps->has(nanoplat::Cap::AppButtonMappings));   // C-4g: never
+}
+
+// CU-REG-NANO: every capability has exactly one Linux rule, in Cap order, with a source and an
+// owner, so Linux's answer is written down for each (the table's static_assert checks the count).
+TEST(LinuxCapabilities, EveryCapHasALinuxRule) {
+    using nanolinux::caps::Source;
+    EXPECT_EQ(nanolinux::caps::ruleCount(), static_cast<size_t>(nanoplat::Cap::Count));
+    for (int i = 0; i < static_cast<int>(nanoplat::Cap::Count); ++i) {
+        const nanoplat::Cap cap = static_cast<nanoplat::Cap>(i);
+        const nanolinux::caps::Rule* rule = nanolinux::caps::ruleFor(cap);
+        ASSERT_TRUE(rule != nullptr) << "Cap " << i;
+        EXPECT_EQ(static_cast<int>(rule->cap), i);
+        EXPECT_NE(rule->first.source, Source::None) << "Cap " << i;
+        EXPECT_TRUE(rule->owner != nullptr && *rule->owner) << "Cap " << i;
+        for (const nanolinux::caps::Condition* c : {&rule->first, &rule->second}) {
+            const bool named = c->source == Source::Define || c->source == Source::Marker ||
+                               c->source == Source::DeviceFlag || c->source == Source::DeviceCount ||
+                               c->source == Source::RuntimeKey || c->source == Source::HookAction;
+            EXPECT_EQ(named, c->name != nullptr && *c->name) << "Cap " << i;
+            if (c->source == Source::Marker) {
+                EXPECT_NE(nanolinux::caps::markerPath(c->name), "") << c->name;
+            }
+            if (c->source == Source::RuntimeKey) {
+                EXPECT_EQ(std::string(c->name).rfind("sys.thimsy.", 0), 0u) << c->name;
+            }
+            if (c->source == Source::Define) {
+                EXPECT_EQ(std::string(c->name).rfind("NANO_FEATURE_", 0), 0u) << c->name;
+            }
+            EXPECT_STRNE(nanolinux::caps::sourceName(c->source), "?");
+        }
+    }
+    EXPECT_TRUE(nanolinux::caps::ruleFor(nanoplat::Cap::Count) == nullptr);
+    // The rules the plan names (linux-catchup-plan-v2, REG-NANO).
+    EXPECT_STREQ(nanolinux::caps::ruleFor(nanoplat::Cap::DualScreen)->first.name, "sys.thimsy.display.dual");
+    EXPECT_STREQ(nanolinux::caps::ruleFor(nanoplat::Cap::QuickResume)->first.name, "quick-resume");
+    EXPECT_STREQ(nanolinux::caps::ruleFor(nanoplat::Cap::BluetoothAudio)->first.name, "bluetooth-audio");
+    EXPECT_STREQ(nanolinux::caps::ruleFor(nanoplat::Cap::KeepRunning)->first.name, "keep-running");
+    EXPECT_STREQ(nanolinux::caps::ruleFor(nanoplat::Cap::CpuProfiles)->first.name, "perf-max");
+    EXPECT_STREQ(nanolinux::caps::ruleFor(nanoplat::Cap::Mtp)->first.name, "sys.thimsy.usb.supported");
+    EXPECT_EQ(nanolinux::caps::ruleFor(nanoplat::Cap::Notifications)->first.source, Source::Never);
+    EXPECT_EQ(nanolinux::caps::ruleFor(nanoplat::Cap::AppButtonMappings)->first.source, Source::Never);
 }
 
 }  // namespace

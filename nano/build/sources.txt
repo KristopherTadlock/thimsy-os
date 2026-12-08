@@ -158,36 +158,36 @@ NanoMenuDrm.cpp
 [firmware]
 # main.cpp: reaches binder/ProcessState.h (not stubbed: Android's entry point (main.cpp) starts the binder thread pool; Linux has its own main); jni.h (not stubbed: the JNI shim of drastic-nano's runner (the DS player, not on Linux v1) and main.cpp's)
 main.cpp
-# platform/firmware/Platform.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
-platform/firmware/Platform.cpp
-# platform/firmware/Display.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
-platform/firmware/Display.cpp
-# platform/firmware/Launcher.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
-platform/firmware/Launcher.cpp
 # platform/firmware/Audio.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/Audio.cpp
-# platform/firmware/Volumes.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
-platform/firmware/Volumes.cpp
-# platform/firmware/Power.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
-platform/firmware/Power.cpp
-# platform/firmware/SystemActions.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
-platform/firmware/SystemActions.cpp
-# platform/firmware/InputPolicy.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
-platform/firmware/InputPolicy.cpp
-# platform/firmware/Network.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
-platform/firmware/Network.cpp
 # platform/firmware/Boot.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/Boot.cpp
 # platform/firmware/Capabilities.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/Capabilities.cpp
-# platform/firmware/Settings.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
-platform/firmware/Settings.cpp
+# platform/firmware/Display.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
+platform/firmware/Display.cpp
 # platform/firmware/Emulators.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/Emulators.cpp
-# platform/firmware/GamePause.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
-platform/firmware/GamePause.cpp
 # platform/firmware/ExternalPads.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/ExternalPads.cpp
+# platform/firmware/GamePause.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
+platform/firmware/GamePause.cpp
+# platform/firmware/InputPolicy.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
+platform/firmware/InputPolicy.cpp
+# platform/firmware/Launcher.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
+platform/firmware/Launcher.cpp
+# platform/firmware/Network.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
+platform/firmware/Network.cpp
+# platform/firmware/Platform.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
+platform/firmware/Platform.cpp
+# platform/firmware/Power.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
+platform/firmware/Power.cpp
+# platform/firmware/Settings.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
+platform/firmware/Settings.cpp
+# platform/firmware/SystemActions.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
+platform/firmware/SystemActions.cpp
+# platform/firmware/Volumes.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
+platform/firmware/Volumes.cpp
 # NanoMenuDrmBuffers.cpp: the AHardwareBuffer render-target back end (G9a); Linux links platform/linux/display/DrmBuffersGbm.cpp instead
 NanoMenuDrmBuffers.cpp
 # NanoMenuRgbFollow.cpp: reaches GammaRgbProcess.h (a header outside Nano's folder (upstream.json siblings): v1 has neither Shares nor RGB follow on Linux)

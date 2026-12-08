@@ -13,8 +13,9 @@
 # limitations under the License.
 
 # Nano's host build with g++ 9.4 and make, no CMake (docs/linux/IMPLEMENTATION.md C.3, D.1). Reads
-# nano/build/sources.txt and nano/build/unit-closure.txt (awk turns them into make variables) and
-# builds out of tree under O, so nothing is written next to the sources. Run it as
+# nano/build/sources.txt with its sources.d/*.txt fragments and nano/build/unit-closure.txt (awk
+# turns them into make variables) and builds out of tree under O, so nothing is written next to
+# the sources. Run it as
 #
 #   nice -n 19 make -C nano/test/host -j1 check-compat check-unit-0
 #
@@ -65,6 +66,8 @@ GTEST ?= standin
 NANO_DATA ?= $(wildcard $(REPO)/work/nano-composed)
 CXX ?= g++
 SOURCES_TXT := $(NANO)/build/sources.txt
+# sources.txt's fragments (CU-REG-NANO): paths added to its hand sections, read after it in name order.
+SOURCES_D := $(sort $(wildcard $(NANO)/build/sources.d/*.txt))
 CLOSURE_TXT := $(NANO)/build/unit-closure.txt
 
 .PHONY: check check-unit-0 check-unit syntax-core headless check-headless-0 list-unit clean host-guard check-stubs
@@ -78,12 +81,16 @@ include $(NANO)/compat/stubs/stubs.mk
 # sources.txt: SRC_<section> (dashes become underscores). unit-closure.txt: UNIT_PROGRAMS, UNIT0_PROGRAMS
 # (no outside headers), UNIT_SRCS_<program>, UNIT_NEEDS_<program> (headers) and UNIT_ASSETS_<program>
 # (asset folders).
-$(O)/lists.mk: $(SOURCES_TXT) $(CLOSURE_TXT) $(HOST_DIR)/Makefile
+$(O)/lists.mk: $(SOURCES_TXT) $(SOURCES_D) $(CLOSURE_TXT) $(HOST_DIR)/Makefile
 	@mkdir -p $(@D)
 	@awk '/^[ \t]*(#|$$)/ { next } \
 	  /^\[[a-z0-9-]+\][ \t]*$$/ { s = $$0; sub(/^\[/, "", s); sub(/\][ \t]*$$/, "", s); gsub(/-/, "_", s); \
 	    print "SRC_" s " :="; next } \
 	  { gsub(/[ \t]/, ""); print "SRC_" s " += " $$0 }' $(SOURCES_TXT) >$@.new
+	@if [ -n "$(SOURCES_D)" ]; then awk 'FNR == 1 { s = "" } \
+	  /^[ \t]*(#|$$)/ { next } \
+	  /^\[[a-z0-9-]+\][ \t]*$$/ { s = $$0; sub(/^\[/, "", s); sub(/\][ \t]*$$/, "", s); gsub(/-/, "_", s); next } \
+	  s != "" { gsub(/[ \t]/, ""); print "SRC_" s " += " $$0 }' $(SOURCES_D) >>$@.new; fi
 	@awk -F '\t' '/^#/ || NF < 3 { next } \
 	  { srcs = ($$2 == "-") ? "" : $$2; needs = ""; assets = ""; n = split(($$3 == "-") ? "" : $$3, w, " "); \
 	    for (i = 1; i <= n; i++) if (w[i] ~ /^@/) assets = assets " " substr(w[i], 2); else needs = needs " " w[i]; \

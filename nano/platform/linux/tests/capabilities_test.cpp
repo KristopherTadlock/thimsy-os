@@ -1,0 +1,171 @@
+/*
+ * Copyright (C) 2026 The Thimsy OS Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// The Linux capabilities' detection rules (Capabilities.h; CU-REG-NANO) on a scratch property store,
+// a scratch features folder and a scratch family hook: a marker file, a device flag, a device count,
+// a runtime key (followed as it changes, without a new object), the family hook's actions line, a
+// two-condition rule, and the rules that never turn on.
+
+#include "Capabilities.h"
+#include "Settings.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/stat.h>
+
+#include <memory>
+#include <string>
+
+#include <cutils/properties.h>
+
+#include "compat_test_util.h"
+
+using compat_test::ScratchDir;
+using nanoplat::Cap;
+
+namespace {
+
+bool touch(const std::string& path, const char* text = "") {
+    FILE* f = fopen(path.c_str(), "w");
+    if (f == nullptr) return false;
+    fputs(text, f);
+    fclose(f);
+    return true;
+}
+
+class CapabilityRulesTest : public ::testing::Test {
+ protected:
+    void SetUp() override {
+        std::string err;
+        ASSERT_TRUE(nanocompat::init(compat_test::storeOptions(dir), &err)) << err;
+        features = dir / "features";
+        family = dir / "family";
+        ASSERT_EQ(mkdir(features.c_str(), 0700), 0);
+        ASSERT_EQ(mkdir(family.c_str(), 0700), 0);
+        setenv("THIMSY_FEATURES_DIR", features.c_str(), 1);
+        setenv("THIMSY_FAMILY_DIR", family.c_str(), 1);
+        setenv("THIMSY_PLANE_LIB", "/nonexistent/libthimsy-plane.so", 1);
+        setenv("THIMSY_SHADERS_DIR", "/nonexistent/builtin", 1);
+    }
+    void TearDown() override {
+        unsetenv("THIMSY_FEATURES_DIR");
+        unsetenv("THIMSY_FAMILY_DIR");
+        unsetenv("THIMSY_PLANE_LIB");
+        unsetenv("THIMSY_SHADERS_DIR");
+    }
+
+    ScratchDir dir;
+    std::string features;
+    std::string family;
+};
+
+TEST_F(CapabilityRulesTest, MarkerFiles) {
+    EXPECT_FALSE(nanolinux::caps::create()->has(Cap::QuickResume));
+    ASSERT_TRUE(touch(features + "/quick-resume"));
+    ASSERT_TRUE(touch(features + "/keep-running"));
+    std::unique_ptr<nanoplat::Capabilities> caps = nanolinux::caps::create();
+    EXPECT_TRUE(caps->has(Cap::QuickResume));
+    EXPECT_TRUE(caps->has(Cap::KeepRunning));
+    EXPECT_FALSE(caps->has(Cap::BluetoothAudio));   // its own marker
+    // Read once, when made: a marker installed later needs a new object (a new image).
+    ASSERT_TRUE(touch(features + "/bluetooth-audio"));
+    EXPECT_FALSE(caps->has(Cap::BluetoothAudio));
+    EXPECT_TRUE(nanolinux::caps::create()->has(Cap::BluetoothAudio));
+    EXPECT_EQ(nanolinux::caps::markerPath("quick-resume"), features + "/quick-resume");
+    EXPECT_EQ(nanolinux::caps::markerPath("../etc"), "");
+    EXPECT_EQ(nanolinux::caps::markerPath(""), "");
+}
+
+TEST_F(CapabilityRulesTest, DeviceKeys) {
+    // An ro.* key is set once (as thimsy-prop boot sets it), so the "no" answers use keys of their own.
+    ASSERT_EQ(property_set("ro.thimsy.device.accelerometer", "false"), 0);
+    std::unique_ptr<nanoplat::Capabilities> before = nanolinux::caps::create();
+    EXPECT_FALSE(before->has(Cap::Accelerometer));   // a flag that is false
+    EXPECT_FALSE(before->has(Cap::Fan));             // a flag that is not set
+    EXPECT_FALSE(before->has(Cap::DualStack));
+    ASSERT_EQ(property_set("ro.thimsy.device.fan", "true"), 0);   // as thimsy-prop boot writes a flag
+    ASSERT_EQ(property_set("ro.thimsy.device.panels", "2"), 0);
+    ASSERT_EQ(property_set("ro.thimsy.device.leds", "1"), 0);
+    std::unique_ptr<nanoplat::Capabilities> caps = nanolinux::caps::create();
+    EXPECT_TRUE(caps->has(Cap::Fan));
+    EXPECT_TRUE(caps->has(Cap::DualStack));
+    EXPECT_TRUE(caps->has(Cap::Leds));
+    // Two conditions: RGB Follow Screen also needs its marker.
+    EXPECT_FALSE(caps->has(Cap::LedFollow));
+    ASSERT_TRUE(touch(features + "/led-follow"));
+    EXPECT_TRUE(nanolinux::caps::create()->has(Cap::LedFollow));
+    // Show Touches needs a touchscreen as well as TOUCH-VIZ's marker.
+    ASSERT_TRUE(touch(features + "/touch-viz"));
+    EXPECT_FALSE(nanolinux::caps::create()->has(Cap::TouchViz));
+    ASSERT_EQ(property_set("ro.thimsy.device.touch", "true"), 0);
+    EXPECT_TRUE(nanolinux::caps::create()->has(Cap::TouchViz));
+}
+
+TEST_F(CapabilityRulesTest, RuntimeKeysAreFollowed) {
+    std::unique_ptr<nanoplat::Capabilities> caps = nanolinux::caps::create();
+    EXPECT_FALSE(caps->has(Cap::Mtp));
+    EXPECT_FALSE(caps->has(Cap::DualScreen));
+    ASSERT_EQ(property_set("sys.thimsy.usb.supported", "1"), 0);
+    EXPECT_TRUE(caps->has(Cap::Mtp));   // the same object: the observer saw the write
+    ASSERT_EQ(property_set("sys.thimsy.display.dual", "1"), 0);
+    EXPECT_TRUE(caps->has(Cap::DualScreen));
+    ASSERT_EQ(property_set("sys.thimsy.display.dual", "0"), 0);
+    EXPECT_FALSE(caps->has(Cap::DualScreen));
+    // A runtime key already set when the object is made.
+    EXPECT_TRUE(nanolinux::caps::create()->has(Cap::Mtp));
+}
+
+TEST_F(CapabilityRulesTest, FamilyHookActions) {
+    ASSERT_EQ(property_set("ro.thimsy.family", "rk3566"), 0);
+    ASSERT_EQ(mkdir((family + "/rk3566").c_str(), 0700), 0);
+    // Today's hook has fixedperf-on/off but no perf-<mode> actions: no Performance Mode.
+    ASSERT_TRUE(touch(family + "/rk3566/hook",
+                      "#!/bin/sh\n# thimsy-hook-actions: boot deferred fixedperf-on fixedperf-off\n"));
+    EXPECT_FALSE(nanolinux::caps::familyHookOffers("perf-max"));
+    EXPECT_FALSE(nanolinux::caps::create()->has(Cap::CpuProfiles));
+    ASSERT_TRUE(touch(family + "/rk3566/hook",
+                      "#!/bin/sh\n# The family hook.\n# thimsy-hook-actions: boot perf-stock perf-max perf-powersave\n"));
+    EXPECT_TRUE(nanolinux::caps::familyHookOffers("perf-max"));
+    EXPECT_FALSE(nanolinux::caps::familyHookOffers("perf-ma"));   // whole words only
+    EXPECT_TRUE(nanolinux::caps::create()->has(Cap::CpuProfiles));
+}
+
+TEST_F(CapabilityRulesTest, AFamilyThatIsNotAPlainNameIsNeverFollowed) {
+    ASSERT_EQ(mkdir((family + "/rk3566").c_str(), 0700), 0);
+    ASSERT_TRUE(touch(family + "/rk3566/hook", "#!/bin/sh\n# thimsy-hook-actions: perf-max\n"));
+    ASSERT_EQ(property_set("ro.thimsy.family", "../family/rk3566"), 0);   // set once, as an ro.* key is
+    EXPECT_FALSE(nanolinux::caps::familyHookOffers("perf-max"));
+    EXPECT_FALSE(nanolinux::caps::create()->has(Cap::CpuProfiles));
+}
+
+TEST_F(CapabilityRulesTest, NeverAndDefines) {
+    for (const char* m : {"notifications", "applications", "factory-reset"}) ASSERT_TRUE(touch(features + "/" + m));
+    std::unique_ptr<nanoplat::Capabilities> caps = nanolinux::caps::create();
+    EXPECT_FALSE(caps->has(Cap::Notifications));       // Never: no marker turns it on
+    EXPECT_FALSE(caps->has(Cap::AppButtonMappings));
+    EXPECT_TRUE(caps->has(Cap::FactoryReset));         // its marker
+    EXPECT_FALSE(caps->has(Cap::Applications));        // a runtime key, not a marker
+    // This test program is built without the feature defines.
+    EXPECT_FALSE(caps->has(Cap::MediaPlayback));
+    EXPECT_FALSE(caps->has(Cap::ArchiveBrowsing));
+    EXPECT_FALSE(caps->has(Cap::ManualViewer));
+    EXPECT_FALSE(caps->has(Cap::ResetRadios));
+    EXPECT_FALSE(caps->has(Cap::AirplaneMode));
+    EXPECT_TRUE(caps->has(Cap::ShaderStatusEveryCustomType));
+    EXPECT_FALSE(caps->has(Cap::Count));
+}
+
+}  // namespace

@@ -735,9 +735,45 @@ def outside_only(use: Use) -> bool:
 
 # ---- prefs.json --------------------------------------------------------------------------------
 
-def load_table(path: str) -> dict:
+# The table's fragments (CU-REG-NANO): tools/nano-tree/prefs.d/<package>.json, each {"rows": [...]}
+# in prefs.json's row form, so work packages that run side by side never edit prefs.json. They are
+# read after the base file, in name order; a fragment row replaces the row with the same match.
+FRAGMENT_DIR = "prefs.d"
+
+
+def merge_rows(rows: List[dict], extra: List[dict]) -> List[dict]:
+    """ROWS with EXTRA's rows added: each replaces the row of ROWS with the same match, else it is
+    appended (a second fragment row for one match is kept, and check_table reports it)."""
+    base = {id(r) for r in rows}
+    out = list(rows)
+    for r in extra:
+        m = r.get("match")
+        for i, old in enumerate(out):
+            if old.get("match") == m and id(old) in base:
+                out[i] = r
+                break
+        else:
+            out.append(r)
+    return out
+
+
+def load_table(path: str, fragments: bool = True) -> dict:
+    """prefs.json, with the rows of prefs.d/*.json beside it merged in (merge_rows) unless FRAGMENTS
+    is false."""
     with open(path, "r", encoding="utf-8") as f:
-        return json.load(f)
+        table = json.load(f)
+    if not fragments:
+        return table
+    d = os.path.join(os.path.dirname(os.path.abspath(path)), FRAGMENT_DIR)
+    extra: List[dict] = []
+    if os.path.isdir(d):
+        for name in sorted(os.listdir(d)):
+            if not name.endswith(".json"):
+                continue
+            with open(os.path.join(d, name), "r", encoding="utf-8") as f:
+                extra.extend(json.load(f).get("rows", []))
+    table["rows"] = merge_rows(table.get("rows", []), extra)
+    return table
 
 
 def is_glob(match: str) -> bool:

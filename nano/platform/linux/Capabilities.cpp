@@ -14,16 +14,26 @@
  * limitations under the License.
  */
 
-// The Linux nanoplat::Capabilities (Capabilities.h). The switch has no default, so a capability
-// added to NanoPlatform.h does not compile here until Linux's answer is written down.
+// The Linux nanoplat::Capabilities (Capabilities.h): one rule per capability (CU-REG-NANO). The
+// table is in Cap order and has a row for every capability (a static_assert and settings_test's
+// EveryCapHasALinuxRule check it), so a capability added to NanoPlatform.h does not compile here
+// until Linux's rule is written down.
 
 #include "Capabilities.h"
 
+#include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <memory>
 #include <string>
+#include <string_view>
+#include <vector>
+
+#include <cutils/properties.h>
+#include <nanocompat/nanocompat.h>
 
 namespace nanolinux {
 namespace caps {
@@ -42,60 +52,294 @@ bool globalShadersShipped() {
 
 namespace {
 
+using nanoplat::Cap;
+
+// The feature defines nano/cmake/features.d sets when a feature is built (CU-REG-NANO).
+#ifdef NANO_FEATURE_MEDIA
+constexpr bool kFeatureMedia = true;
+#else
+constexpr bool kFeatureMedia = false;
+#endif
+#ifdef NANO_FEATURE_ARCHIVE
+constexpr bool kFeatureArchive = true;
+#else
+constexpr bool kFeatureArchive = false;
+#endif
+#ifdef NANO_FEATURE_PDF
+constexpr bool kFeaturePdf = true;
+#else
+constexpr bool kFeaturePdf = false;
+#endif
+#ifdef NANO_FEATURE_RESET_RADIOS
+constexpr bool kFeatureResetRadios = true;
+#else
+constexpr bool kFeatureResetRadios = false;
+#endif
+#ifdef NANO_FEATURE_AIRPLANE
+constexpr bool kFeatureAirplane = true;
+#else
+constexpr bool kFeatureAirplane = false;
+#endif
+
+constexpr Condition kNone{Source::None, "", false};
+constexpr Condition never() { return Condition{Source::Never, "", false}; }
+constexpr Condition always() { return Condition{Source::Always, "", false}; }
+constexpr Condition define(const char* name, bool on) { return Condition{Source::Define, name, on}; }
+constexpr Condition marker(const char* name) { return Condition{Source::Marker, name, false}; }
+constexpr Condition deviceFlag(const char* name) { return Condition{Source::DeviceFlag, name, false}; }
+constexpr Condition deviceCount(const char* name) { return Condition{Source::DeviceCount, name, false}; }
+constexpr Condition runtimeKey(const char* key) { return Condition{Source::RuntimeKey, key, false}; }
+constexpr Condition hookAction(const char* action) { return Condition{Source::HookAction, action, false}; }
+constexpr Condition shaders() { return Condition{Source::Shaders, "", false}; }
+
+// The rules, in Cap order. `owner` names the catch-up package that installs the marker, writes the
+// key or sets the define (or says why Linux never offers it); docs/linux/IMPLEMENTATION.md "Catch-up
+// registries" has the same table.
+constexpr Rule kRules[] = {
+    // Android's own apps, services and boot modes: Linux has no counterpart to offer.
+    {Cap::OverlayApps, never(), kNone, "no Android apps run beside Nano"},
+    {Cap::DualStack, deviceCount("panels"), kNone, "DUAL-PANEL: device.json panels of 2 or more"},
+    {Cap::SystemSettingsApp, never(), kNone, "Nano's menus are the only settings"},
+    {Cap::FactoryReset, marker("factory-reset"), kNone, "SESSION-SYS: the FactoryReset module and S00base's wipe"},
+    // The Reset Options row runs Android's cmd wifi and bluetooth_manager; Linux's radios are
+    // SystemActions', behind SEAM-SYS's Radios seam.
+    {Cap::ResetRadios, define("NANO_FEATURE_RESET_RADIOS", kFeatureResetRadios), kNone, "SEAM-SYS: the Radios seam"},
+    {Cap::RebootRecovery, never(), kNone, "no recovery system (updates are A/B: UPDATER)"},
+    {Cap::RebootSafeMode, marker("safe-mode"), kNone, "SESSION-SYS: the one-boot safe mode"},
+    {Cap::RebootAndroid, never(), kNone, "no Android home"},
+    {Cap::OtaUpdate, marker("ota-update"), kNone, "UPDATER: thimsy-update (OA-16)"},
+    {Cap::Mtp, runtimeKey("sys.thimsy.usb.supported"), kNone, "MTP-A: the session's USB gadget"},
+    {Cap::TypecRole, runtimeKey("sys.thimsy.usb.typec"), kNone, "TYPEC: a Type-C port whose role the session sets"},
+    {Cap::MediaPlayback, define("NANO_FEATURE_MEDIA", kFeatureMedia), kNone, "MEDIA-CORE: NANO_WITH_MEDIA (OA-24)"},
+    {Cap::CpuProfiles, hookAction("perf-max"), kNone, "SESSION-SYS: the family hook's perf-<mode> actions"},
+    {Cap::Dnd, never(), kNone, "no notification service"},
+    {Cap::LocationToggle, never(), kNone, "no location service"},
+    {Cap::DarkTheme, never(), kNone, "Nano's themes carry their own dark variants"},
+    {Cap::ImeSelect, never(), kNone, "Nano's keyboard is the only one"},
+    {Cap::Notifications, never(), kNone, "no notification service (Q-16)"},
+    {Cap::ArchiveBrowsing, define("NANO_FEATURE_ARCHIVE", kFeatureArchive), kNone, "ARCHIVE: NANO_WITH_ARCHIVE"},
+    {Cap::ManualViewer, define("NANO_FEATURE_PDF", kFeaturePdf), kNone, "PDF: NANO_WITH_PDF"},
+    // Hidden rather than store-only until the runner and the hook ship (W26-shaders, OA-4 R3/R4).
+    {Cap::GlobalShaders, shaders(), kNone, "SHADER-PKG: libthimsy-plane and the built-in bundles"},
+    // The runner publishes sys.gammaos.shader.status for every custom type.
+    {Cap::ShaderStatusEveryCustomType, always(), kNone, "the one runner publishes the status for every type"},
+    // No custom preset runs until thimsy-shaderc and the session's compile runner ship (SH3).
+    {Cap::CustomShaders, marker("custom-shaders"), kNone, "SHADER-CUSTOM: thimsy-shaderc (SH3, OA-82 Q3)"},
+    // The catch-up's capabilities.
+    {Cap::Applications, runtimeKey("sys.thimsy.apps.listed"), kNone, "APPS: the list is not empty"},
+    {Cap::Fan, deviceFlag("fan"), kNone, "SESSION-SYS: device.json's fan block"},
+    {Cap::Leds, deviceFlag("leds"), kNone, "RGB-LED: device.json's leds block"},
+    {Cap::LedFollow, deviceFlag("leds"), marker("led-follow"), "RGB-FOLLOW: the plane hook's sampling"},
+    {Cap::Accelerometer, deviceFlag("accelerometer"), kNone, "IIO-ACCEL: device.json's sensors block"},
+    {Cap::SlideSwitch, deviceFlag("slide"), marker("pad-actions"), "PADD-ACTIONS: padd acts on the slide"},
+    {Cap::DisplayColour, runtimeKey("sys.thimsy.display.colour"), kNone, "DISPLAY-2: the CRTC has the colour properties"},
+    {Cap::MonitorModes, marker("monitor-modes"), kNone, "MONITOR-MODES"},
+    {Cap::MirrorMode, runtimeKey("sys.thimsy.display.mirror"), kNone, "MIRROR: a mirror path on this device"},
+    {Cap::NetworkShares, marker("network-shares"), kNone, "SHARES: SMB and NFS mounts"},
+    {Cap::NetworkSharesFuse, marker("network-shares-fuse"), kNone, "WEBDAV: thimsy-sharefs"},
+    {Cap::Syncthing, marker("syncthing"), kNone, "SYNCTHING"},
+    {Cap::Swap, marker("swap"), kNone, "SESSION-SYS: D15swap"},
+    {Cap::SpeakerEq, marker("speaker-eq"), kNone, "EQ: the ALSA plugin"},
+    {Cap::AirplaneMode, define("NANO_FEATURE_AIRPLANE", kFeatureAirplane), kNone, "SEAM-SYS: persist.thimsy.airplane"},
+    {Cap::WebBrowser, marker("web-browser"), kNone, "BROWSER"},
+    {Cap::ScreenMap, marker("screen-map"), kNone, "SCREENMAP"},
+    {Cap::MouseMode, marker("mouse-mode"), kNone, "PADD-MOUSE"},
+    {Cap::CpuQuickMenu, marker("cpu-quick-menu"), kNone, "RESCUE"},
+    {Cap::ChargingSounds, marker("charging-sounds"), kNone, "SESSION-POWER"},
+    {Cap::LockSounds, marker("lock-sounds"), kNone, "SESSION-POWER, after the Cube check"},
+    {Cap::MultiVolume, marker("multi-volume"), kNone, "AUDIO-BT: a volume per output"},
+    {Cap::Bfi, marker("bfi"), kNone, "BFI: the plane hook's black frames"},
+    {Cap::RefreshLock, marker("refresh-lock"), kNone, "no package yet"},
+    {Cap::UsbDebugging, marker("usb-debugging"), kNone, "MTP-B: the adbd package"},
+    {Cap::UsbRoleSwitch, runtimeKey("sys.thimsy.usb.role_switch"), kNone, "MTP-B: the controller's role switch"},
+    {Cap::TouchViz, deviceFlag("touch"), marker("touch-viz"), "TOUCH-VIZ, on touch devices"},
+    {Cap::ExternalDisplay, runtimeKey("sys.thimsy.display.external"), kNone, "DISP-OUT: Nano on the external output"},
+    {Cap::StayAwake, marker("stay-awake"), kNone, "IDLE"},
+    {Cap::ScreenSaver, marker("screen-saver"), kNone, "IDLE, after the Cube check (OQ-IDLE)"},
+    {Cap::PadTransforms, marker("pad-transforms"), kNone, "PADD-XFORM"},
+    {Cap::PadActions, marker("pad-actions"), kNone, "PADD-ACTIONS"},
+    {Cap::DualScreen, runtimeKey("sys.thimsy.display.dual"), kNone, "DUAL-1: the Leases module works here"},
+    {Cap::QuickResume, marker("quick-resume"), kNone, "STAGE-2: thimsy-stage's record and relaunch"},
+    {Cap::BluetoothAudio, marker("bluetooth-audio"), kNone, "AUDIO-BT: bluez-alsa, inside the Bluetooth pack"},
+    {Cap::KeepRunning, marker("keep-running"), kNone, "KEEPRUN"},
+    {Cap::AppButtonMappings, never(), kNone, "LineageParts is an Android app (Nano's Button and Axis Remap instead)"},
+};
+constexpr size_t kRuleCount = sizeof(kRules) / sizeof(kRules[0]);
+static_assert(kRuleCount == static_cast<size_t>(Cap::Count), "every capability needs a Linux rule");
+
+constexpr bool rulesInCapOrder() {
+    for (size_t i = 0; i < kRuleCount; ++i) {
+        if (static_cast<size_t>(kRules[i].cap) != i) return false;
+    }
+    return true;
+}
+static_assert(rulesInCapOrder(), "kRules must be in Cap order");
+
+bool truthy(std::string_view v) {
+    return v == "1" || v == "true" || v == "yes" || v == "on";
+}
+
+std::string getProp(const char* key) {
+    char v[PROPERTY_VALUE_MAX] = {};
+    property_get(key, v, "");
+    return v;
+}
+
+bool validName(const std::string& name) {
+    if (name.empty()) return false;
+    for (char c : name) {
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_')) return false;
+    }
+    return true;
+}
+
+std::string family() {
+    std::string f;
+    if (FILE* file = fopen("/run/thimsy/family", "re")) {
+        char buf[64] = {};
+        if (fgets(buf, sizeof buf, file)) f = buf;
+        fclose(file);
+        while (!f.empty() && (f.back() == '\n' || f.back() == ' ' || f.back() == '\r')) f.pop_back();
+    }
+    if (f.empty()) f = getProp("ro.thimsy.family");
+    if (f.empty() || f.find('/') != std::string::npos || f[0] == '.') return "";
+    return f;
+}
+
+// A condition that does not change while Nano runs (every source but RuntimeKey).
+bool evalFixed(const Condition& c) {
+    switch (c.source) {
+    case Source::None:
+    case Source::Always:
+        return true;
+    case Source::Never:
+        return false;
+    case Source::Define:
+        return c.defined;
+    case Source::Marker: {
+        const std::string path = markerPath(c.name);
+        return !path.empty() && access(path.c_str(), F_OK) == 0;
+    }
+    case Source::DeviceFlag:
+        return truthy(getProp((std::string("ro.thimsy.device.") + c.name).c_str()));
+    case Source::DeviceCount: {
+        const std::string v = getProp((std::string("ro.thimsy.device.") + c.name).c_str());
+        return !v.empty() && atoi(v.c_str()) >= 2;
+    }
+    case Source::HookAction:
+        return familyHookOffers(c.name);
+    case Source::Shaders:
+        return globalShadersShipped();
+    case Source::RuntimeKey:
+        return false;   // never fixed: kept by an observer
+    }
+    return false;
+}
+
 class LinuxCapabilities : public nanoplat::Capabilities {
  public:
-    // Read once: what the image ships does not change while Nano runs.
-    const bool shadersShipped = globalShadersShipped();
-
-    bool has(nanoplat::Cap cap) const override {
-        using nanoplat::Cap;
-        switch (cap) {
-        // Android's own apps, services and boot modes: Linux has no counterpart to offer.
-        case Cap::OverlayApps:         // no Android apps run beside Nano
-        case Cap::SystemSettingsApp:   // Nano's menus are the only settings
-        case Cap::RebootRecovery:      // no recovery system
-        case Cap::RebootSafeMode:      // no safe mode
-        case Cap::RebootAndroid:       // no Android home
-        case Cap::Notifications:       // no notification service
-        case Cap::ImeSelect:           // Nano's keyboard is the only one
-        case Cap::Dnd:
-        case Cap::LocationToggle:
-        case Cap::DarkTheme:           // Nano's themes carry their own dark variants
-            return false;
-        // Linux could have these and does not yet; each turns true with its native implementation.
-        case Cap::DualStack:           // the second panel is not driven yet
-        case Cap::FactoryReset:        // nothing wipes the user's data yet (Android's is a property
-                                       // its framework acts on)
-        case Cap::ResetRadios:         // the Reset Options row runs Android's cmd wifi and
-                                       // bluetooth_manager; Linux's radios are SystemActions'
-        case Cap::OtaUpdate:           // off until Thimsy has its own update channel (OA-16)
-        case Cap::Mtp:                 // no USB gadget yet
-        case Cap::TypecRole:           // Nano's view of /sys/class/typec is masked (step 1)
-        case Cap::MediaPlayback:       // the media decode interface has not landed (OA-24)
-        case Cap::CpuProfiles:         // the family hooks do not act on fixedperf yet
-        case Cap::ArchiveBrowsing:     // NANO_WITH_ARCHIVE is off on Linux until OA-16's libraries
-        case Cap::ManualViewer:        // NANO_WITH_PDF likewise
-            return false;
-        // The global shaders (W26-shaders, OA-70). Hidden rather than store-only until the runner
-        // and the hook ship (OA-4 R3/R4).
-        case Cap::GlobalShaders:
-            return shadersShipped;
-        // The runner publishes sys.gammaos.shader.status for every custom type.
-        case Cap::ShaderStatusEveryCustomType:
-            return true;
-        // No custom preset runs until thimsy-shaderc and the session's compile runner ship
-        // (global-shaders.md 5.3, phase SH3): nothing publishes sys.thimsy.shader.bundle, so the
-        // hook refuses every custom type. Their rows stay hidden until then (OA-4 R3/R4).
-        case Cap::CustomShaders:
-            return false;
-        case Cap::Count:
-            return false;
+    LinuxCapabilities() {
+        for (size_t i = 0; i < kRuleCount; ++i) {
+            const Condition* conds[2] = {&kRules[i].first, &kRules[i].second};
+            for (int k = 0; k < 2; ++k) {
+                const Condition& c = *conds[k];
+                if (c.source != Source::RuntimeKey) {
+                    state_[i][k].store(evalFixed(c), std::memory_order_relaxed);
+                    continue;
+                }
+                std::atomic<bool>* slot = &state_[i][k];
+                // Registered before the first read, so a write in between is not lost: the observer
+                // stores the value written, the read below the value in the store.
+                observers_.push_back(nanocompat::addPropertyObserver(
+                    c.name, [slot](std::string_view, std::string_view value) {
+                        slot->store(truthy(value), std::memory_order_relaxed);
+                    }));
+                slot->store(truthy(getProp(c.name)), std::memory_order_relaxed);
+            }
         }
-        return false;
     }
+
+    ~LinuxCapabilities() override {
+        for (int id : observers_) nanocompat::removePropertyObserver(id);
+    }
+
+    LinuxCapabilities(const LinuxCapabilities&) = delete;
+    LinuxCapabilities& operator=(const LinuxCapabilities&) = delete;
+
+    // Two atomic loads: no key or file is read here (the menus ask while they draw).
+    bool has(Cap cap) const override {
+        const size_t i = static_cast<size_t>(cap);
+        if (i >= kRuleCount) return false;
+        return state_[i][0].load(std::memory_order_relaxed) && state_[i][1].load(std::memory_order_relaxed);
+    }
+
+ private:
+    std::atomic<bool> state_[kRuleCount][2];
+    std::vector<int> observers_;
 };
 
 }  // namespace
+
+const Rule* ruleFor(nanoplat::Cap cap) {
+    const size_t i = static_cast<size_t>(cap);
+    return i < kRuleCount ? &kRules[i] : nullptr;
+}
+
+size_t ruleCount() {
+    return kRuleCount;
+}
+
+const char* sourceName(Source source) {
+    switch (source) {
+    case Source::None: return "none";
+    case Source::Never: return "never";
+    case Source::Always: return "always";
+    case Source::Define: return "feature define";
+    case Source::Marker: return "marker";
+    case Source::DeviceFlag: return "device flag";
+    case Source::DeviceCount: return "device count";
+    case Source::RuntimeKey: return "runtime key";
+    case Source::HookAction: return "hook action";
+    case Source::Shaders: return "shaders shipped";
+    }
+    return "?";
+}
+
+std::string markerPath(const std::string& name) {
+    if (!validName(name)) return "";
+    const char* dir = getenv("THIMSY_FEATURES_DIR");
+    return std::string(dir && *dir ? dir : "/usr/share/thimsy/features") + "/" + name;
+}
+
+bool familyHookOffers(const std::string& action) {
+    const std::string f = family();
+    if (f.empty() || action.empty()) return false;
+    const char* dir = getenv("THIMSY_FAMILY_DIR");
+    const std::string hook = std::string(dir && *dir ? dir : "/usr/share/thimsy/family") + "/" + f + "/hook";
+    FILE* file = fopen(hook.c_str(), "re");
+    if (file == nullptr) return false;
+    static constexpr char kTag[] = "# thimsy-hook-actions:";
+    bool found = false;
+    char line[512];
+    // The line is in the hook's header comment: the first 64 lines are enough.
+    for (int n = 0; n < 64 && !found && fgets(line, sizeof line, file); ++n) {
+        if (strncmp(line, kTag, sizeof(kTag) - 1) != 0) continue;
+        const char* p = line + sizeof(kTag) - 1;
+        while (*p) {
+            while (*p == ' ' || *p == '\t') ++p;
+            const char* end = p;
+            while (*end && *end != ' ' && *end != '\t' && *end != '\n' && *end != '\r') ++end;
+            if (end > p && action.compare(0, std::string::npos, p, static_cast<size_t>(end - p)) == 0) {
+                found = true;
+                break;
+            }
+            if (*end == '\n' || *end == '\r' || *end == '\0') break;
+            p = end;
+        }
+    }
+    fclose(file);
+    return found;
+}
 
 std::unique_ptr<nanoplat::Capabilities> create() {
     return std::unique_ptr<nanoplat::Capabilities>(new LinuxCapabilities);

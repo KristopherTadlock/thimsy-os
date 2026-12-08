@@ -143,19 +143,142 @@ constexpr const char* kSessionSettings[] = {
 // runner inside libthimsy-plane does, so they are supported once the image ships it (the answer
 // Cap::GlobalShaders gives, read once when the settings are made). Until then they stay unsupported,
 // as every key another Android process acts on (OA-4 R3/R4). Kept in the property store, as is.
+// BP Grace Frames (persist.gammaos.shader.bp_grace_frames) is not one of them: it is SurfaceFlinger's
+// GPU back-pressure window after the shader is turned off, which has no Linux counterpart
+// (global-shaders.md 6.1), so its row stays hidden (Q-15-testoverlay, CU-REG-NANO).
+constexpr const char kBpGraceFramesKey[] = "persist.gammaos.shader.bp_grace_frames";
 bool isGlobalShaderKey(const std::string& key) {
-    return key.compare(0, sizeof(GS_KEY_PREFIX) - 1, GS_KEY_PREFIX) == 0 && key.size() > sizeof(GS_KEY_PREFIX) - 1;
+    return key.compare(0, sizeof(GS_KEY_PREFIX) - 1, GS_KEY_PREFIX) == 0 && key.size() > sizeof(GS_KEY_PREFIX) - 1 &&
+           key != kBpGraceFramesKey;
 }
 
 // Read-only system state a settings row shows and Linux provides: About Device > Device Name's
 // ro.product.model, which thimsy-prop boot writes from the device's description (libthimsy). Read
-// through the store; a write is refused. The other About rows name what Linux does not have
-// (ro.build.version.release, ro.build.display.id, ro.lineage.version, ro.gammaos.kernel.version,
-// gsm.version.baseband: Android's and LineageOS's versions, the firmware's build and kernel strings,
-// the modem's), so they stay hidden.
+// through the store; a write is refused. Build Number and Kernel Version read Linux's own build and
+// kernel (settings.d/reg-nano.inc, CU-REG-NANO). The other About rows name what Linux does not have
+// (ro.build.version.release, ro.lineage.version, gsm.version.baseband: Android's and LineageOS's
+// versions and the modem's), so they stay hidden.
 constexpr const char* kReadOnly[] = {
     "ro.product.model",
 };
+
+// The fragment tables (CU-REG-NANO; docs/linux/IMPLEMENTATION.md "Catch-up registries"): each work
+// package adds its settings in a file of its own, settings.d/<package>.inc, one X-macro row per
+// setting (settings.d/README.md):
+//   THIMSY_SETTING(kind, key, linuxKey, encoding)
+//   THIMSY_SETTING_IF(cap, kind, key, linuxKey, encoding)   supported only while Platform::has(cap)
+// kind: Prop (a property, read and written), PropReadOnly (read, a write refused), PropPrefix (every
+// key under the prefix `key`, kept as is), Global, Secure or System (Android's settings tables).
+// linuxKey: the property it is kept in; "" keeps a Prop key under its own name (Global, Secure and
+// System rows must name one). encoding: how the stored value reads (fragmentProblems lists a row
+// that breaks these rules). The rows of every fragment are sorted once, at first use, so the files'
+// order does not matter; a key may have one row in all the tables and fragments together.
+enum class RowKind { Prop, PropReadOnly, PropPrefix, Global, Secure, System };
+enum class Encoding {
+    AsIs,          // the stored value, as is
+    // Android's system time_12_24 ("12" or "24") over Nano's persist.gammaos.nano.clock12 ("1" is
+    // 12-hour): reads "12" or "24"; takes "12" or "24", and a toggle's "1"/"true" (Use 24-Hour
+    // Format on: "24") or "0"/"false" ("12").
+    Clock12,
+    // About Device > Build Number: the image's version and commit, "<version> (<commit>)" (linuxKey
+    // is the version's key; the commit is ro.thimsy.build.commit). Read-only.
+    BuildNumber,
+};
+struct FragmentRow {
+    RowKind kind;
+    const char* key;        // nullptr: the end of the table
+    const char* linuxKey;
+    Encoding encoding;
+    nanoplat::Cap gate;     // Cap::Count: no capability needed
+};
+constexpr const char kBuildCommitKey[] = "ro.thimsy.build.commit";
+
+#define THIMSY_SETTING(kind, key, linuxKey, encoding) \
+    {RowKind::kind, key, linuxKey, Encoding::encoding, nanoplat::Cap::Count},
+#define THIMSY_SETTING_IF(cap, kind, key, linuxKey, encoding) \
+    {RowKind::kind, key, linuxKey, Encoding::encoding, nanoplat::Cap::cap},
+// The catch-up plan's fragment names. A new fragment is named here too (test_registries.py fails on
+// a settings.d file this list does not name).
+constexpr FragmentRow kFragmentRows[] = {
+#if __has_include("settings.d/reg-nano.inc")
+#include "settings.d/reg-nano.inc"
+#endif
+#if __has_include("settings.d/actions.inc")
+#include "settings.d/actions.inc"
+#endif
+#if __has_include("settings.d/bfi.inc")
+#include "settings.d/bfi.inc"
+#endif
+#if __has_include("settings.d/chords.inc")
+#include "settings.d/chords.inc"
+#endif
+#if __has_include("settings.d/colour.inc")
+#include "settings.d/colour.inc"
+#endif
+#if __has_include("settings.d/display.inc")
+#include "settings.d/display.inc"
+#endif
+#if __has_include("settings.d/doze.inc")
+#include "settings.d/doze.inc"
+#endif
+#if __has_include("settings.d/eq.inc")
+#include "settings.d/eq.inc"
+#endif
+#if __has_include("settings.d/idle.inc")
+#include "settings.d/idle.inc"
+#endif
+#if __has_include("settings.d/mouse.inc")
+#include "settings.d/mouse.inc"
+#endif
+#if __has_include("settings.d/multivolume.inc")
+#include "settings.d/multivolume.inc"
+#endif
+#if __has_include("settings.d/orientation.inc")
+#include "settings.d/orientation.inc"
+#endif
+#if __has_include("settings.d/orientation-home.inc")
+#include "settings.d/orientation-home.inc"
+#endif
+#if __has_include("settings.d/overlayhome.inc")
+#include "settings.d/overlayhome.inc"
+#endif
+#if __has_include("settings.d/pspclock.inc")
+#include "settings.d/pspclock.inc"
+#endif
+#if __has_include("settings.d/rescue.inc")
+#include "settings.d/rescue.inc"
+#endif
+#if __has_include("settings.d/rgb.inc")
+#include "settings.d/rgb.inc"
+#endif
+#if __has_include("settings.d/router.inc")
+#include "settings.d/router.inc"
+#endif
+#if __has_include("settings.d/session-sys.inc")
+#include "settings.d/session-sys.inc"
+#endif
+#if __has_include("settings.d/shares.inc")
+#include "settings.d/shares.inc"
+#endif
+#if __has_include("settings.d/sounds.inc")
+#include "settings.d/sounds.inc"
+#endif
+#if __has_include("settings.d/sys.inc")
+#include "settings.d/sys.inc"
+#endif
+#if __has_include("settings.d/touchviz.inc")
+#include "settings.d/touchviz.inc"
+#endif
+#if __has_include("settings.d/usb.inc")
+#include "settings.d/usb.inc"
+#endif
+#if __has_include("settings.d/xform.inc")
+#include "settings.d/xform.inc"
+#endif
+    {RowKind::Prop, nullptr, nullptr, Encoding::AsIs, nanoplat::Cap::Count},   // the end
+};
+#undef THIMSY_SETTING
+#undef THIMSY_SETTING_IF
 
 // The system settings Linux implements itself, each kept as a property Nano reads.
 struct NativeSetting {
@@ -227,48 +350,253 @@ const char* sourceName(SettingSource source) {
     return "?";
 }
 
-// The property (source, key) is kept in, or "" when Linux does not support it. `shaders`: the image
-// ships the global shaders' runner (W26-shaders).
-std::string storeKeyFor(SettingSource source, const std::string& key, bool shaders) {
-    if (key.empty()) return "";
+// The base tables' read-only keys (kReadOnly), apart from the fragments'.
+bool inReadOnlyTable(const std::string& key) {
+    for (const char* k : kReadOnly) {
+        if (key == k) return true;
+    }
+    return false;
+}
+
+// The base tables' system settings (kNative), apart from the fragments'.
+const char* nativeTableKey(SettingSource source, const std::string& key) {
+    for (const NativeSetting& n : kNative) {
+        if (n.source == source && key == n.key) return n.storeKey;
+    }
+    return nullptr;
+}
+
+// Whether (source, key) has a row in Settings.cpp's own tables (not the fragments').
+bool inBaseTables(SettingSource source, const std::string& key) {
     if (source == SettingSource::kProp)
-        return (isNanoPreference(key) || isPaddSetting(key) || isSessionSetting(key) ||
-                isReadOnlySetting(source, key) || (shaders && isGlobalShaderKey(key)))
-                       ? key
-                       : std::string();
-    return nativeStoreKey(source, key);
+        return isNanoPreference(key) || isPaddSetting(key) || isSessionSetting(key) || inReadOnlyTable(key);
+    return nativeTableKey(source, key) != nullptr || radioFor(source, key) != nullptr;
+}
+
+SettingSource rowSource(RowKind kind) {
+    switch (kind) {
+    case RowKind::Prop:
+    case RowKind::PropReadOnly:
+    case RowKind::PropPrefix:
+        return SettingSource::kProp;
+    case RowKind::Global:
+        return SettingSource::kGlobal;
+    case RowKind::Secure:
+        return SettingSource::kSecure;
+    case RowKind::System:
+        return SettingSource::kSystem;
+    }
+    return SettingSource::kNone;
+}
+
+// Orders fragment rows by (source, key).
+int compareRow(const FragmentRow* r, SettingSource source, const char* key) {
+    const int a = static_cast<int>(rowSource(r->kind));
+    const int b = static_cast<int>(source);
+    if (a != b) return a < b ? -1 : 1;
+    return strcmp(r->key, key);
+}
+
+bool rowLess(const FragmentRow* a, const FragmentRow* b) {
+    return compareRow(a, rowSource(b->kind), b->key) < 0;
+}
+
+// Why a fragment row breaks the rules (FragmentRow's comment), or "" when it keeps them.
+std::string rowProblem(const FragmentRow& r) {
+    const std::string where = std::string(sourceName(rowSource(r.kind))) + " " + r.key;
+    const bool hasLinuxKey = r.linuxKey != nullptr && *r.linuxKey;
+    if (!*r.key) return "a settings.d row with no key";
+    if ((r.kind == RowKind::Global || r.kind == RowKind::Secure || r.kind == RowKind::System) && !hasLinuxKey)
+        return where + ": an Android settings table's row names no property to keep it in";
+    if (r.kind == RowKind::PropPrefix) {
+        const size_t n = strlen(r.key);
+        if (r.key[n - 1] != '.') return where + ": a prefix row's key must end in '.'";
+        if (hasLinuxKey || r.encoding != Encoding::AsIs) return where + ": a prefix row keeps its keys as they are";
+    }
+    if (r.encoding == Encoding::BuildNumber && r.kind != RowKind::PropReadOnly)
+        return where + ": BuildNumber is read-only (PropReadOnly)";
+    if (r.kind != RowKind::PropPrefix && inBaseTables(rowSource(r.kind), r.key))
+        return where + ": already in Settings.cpp's own tables";
+    return "";
+}
+
+// The fragment rows, indexed once at first use (CU-REG-NANO): order-independent lookups.
+struct FragmentIndex {
+    std::vector<const FragmentRow*> exact;      // sorted by (source, key); one row per setting
+    std::vector<const FragmentRow*> prefixes;   // PropPrefix rows, the longest prefix first
+    std::vector<std::string> problems;          // rows left out, and why
+};
+
+FragmentIndex buildIndex() {
+    FragmentIndex idx;
+    for (const FragmentRow& r : kFragmentRows) {
+        if (r.key == nullptr) break;
+        const std::string why = rowProblem(r);
+        if (!why.empty()) {
+            idx.problems.push_back(why);
+            continue;
+        }
+        (r.kind == RowKind::PropPrefix ? idx.prefixes : idx.exact).push_back(&r);
+    }
+    std::stable_sort(idx.exact.begin(), idx.exact.end(), rowLess);
+    std::vector<const FragmentRow*> unique;
+    for (const FragmentRow* r : idx.exact) {
+        if (!unique.empty() && compareRow(unique.back(), rowSource(r->kind), r->key) == 0) {
+            idx.problems.push_back(std::string(sourceName(rowSource(r->kind))) + " " + r->key +
+                                   ": more than one settings.d row (the first is kept)");
+            continue;
+        }
+        unique.push_back(r);
+    }
+    idx.exact.swap(unique);
+    std::stable_sort(idx.prefixes.begin(), idx.prefixes.end(),
+                     [](const FragmentRow* a, const FragmentRow* b) { return strlen(a->key) > strlen(b->key); });
+    for (size_t i = 1; i < idx.prefixes.size(); ++i) {
+        if (strcmp(idx.prefixes[i - 1]->key, idx.prefixes[i]->key) == 0)
+            idx.problems.push_back(std::string("prop ") + idx.prefixes[i]->key + ": more than one prefix row");
+    }
+    for (const std::string& p : idx.problems) ALOGW("settings: %s", p.c_str());
+    return idx;
+}
+
+const FragmentIndex& fragmentIndex() {
+    static const FragmentIndex idx = buildIndex();
+    return idx;
+}
+
+// The fragment row for (source, key), or nullptr. An exact row wins over a prefix row.
+const FragmentRow* fragmentFor(SettingSource source, const std::string& key) {
+    if (key.empty()) return nullptr;
+    const FragmentIndex& idx = fragmentIndex();
+    auto it = std::lower_bound(idx.exact.begin(), idx.exact.end(), key,
+                               [source](const FragmentRow* r, const std::string& k) {
+                                   return compareRow(r, source, k.c_str()) < 0;
+                               });
+    if (it != idx.exact.end() && compareRow(*it, source, key.c_str()) == 0) return *it;
+    if (source != SettingSource::kProp) return nullptr;
+    for (const FragmentRow* r : idx.prefixes) {
+        const size_t n = strlen(r->key);
+        if (key.size() > n && key.compare(0, n, r->key) == 0) return r;
+    }
+    return nullptr;
+}
+
+std::string getProp(const char* key) {
+    char buf[PROPERTY_VALUE_MAX] = {};
+    property_get(key, buf, "");
+    return buf;
+}
+
+// The value a row shows for `stored` (what its property holds; "" when unset).
+std::string decode(Encoding encoding, const std::string& stored, const std::string& def) {
+    switch (encoding) {
+    case Encoding::AsIs:
+        return stored.empty() ? def : stored;
+    case Encoding::Clock12:
+        if (stored == "1") return "12";
+        if (stored == "0") return "24";
+        return def;
+    case Encoding::BuildNumber: {
+        if (stored.empty()) return def;
+        const std::string commit = getProp(kBuildCommitKey);
+        return commit.empty() ? stored : stored + " (" + commit + ")";
+    }
+    }
+    return def;
+}
+
+// What to store for a row's `value`; false when the encoding does not take it.
+bool encode(Encoding encoding, const std::string& value, std::string* out) {
+    switch (encoding) {
+    case Encoding::AsIs:
+        *out = value;
+        return true;
+    case Encoding::Clock12:
+        if (value == "12" || value == "0" || value == "false") {
+            *out = "1";
+            return true;
+        }
+        if (value == "24" || value == "1" || value == "true") {
+            *out = "0";
+            return true;
+        }
+        return false;
+    case Encoding::BuildNumber:
+        return false;
+    }
+    return false;
+}
+
+// Where and how (source, key) is kept: `store` is "" when Linux does not support it.
+struct Resolved {
+    std::string store;
+    Encoding encoding = Encoding::AsIs;
+    bool readOnly = false;
+};
+
+// `shaders`: the image ships the global shaders' runner (W26-shaders). `caps` answers a fragment
+// row's gate; nullptr supports no gated row.
+Resolved resolve(SettingSource source, const std::string& key, bool shaders, const nanoplat::Capabilities* caps) {
+    Resolved r;
+    if (key.empty()) return r;
+    if (source == SettingSource::kProp) {
+        if (inBaseTables(source, key) || (shaders && isGlobalShaderKey(key))) {
+            r.store = key;
+            r.readOnly = inReadOnlyTable(key);
+            return r;
+        }
+    } else if (const char* native = nativeTableKey(source, key)) {
+        r.store = native;
+        return r;
+    }
+    const FragmentRow* f = fragmentFor(source, key);
+    if (f == nullptr) return r;
+    if (f->gate != nanoplat::Cap::Count && (caps == nullptr || !caps->has(f->gate))) return r;
+    r.store = (f->linuxKey != nullptr && *f->linuxKey) ? f->linuxKey : key;
+    r.encoding = f->encoding;
+    r.readOnly = f->kind == RowKind::PropReadOnly;
+    return r;
 }
 
 class LinuxSettings : public nanoplat::Settings {
  public:
     explicit LinuxSettings(nanoplat::SystemActions* radios)
-        : radios_(radios), shaders_(nanolinux::caps::globalShadersShipped()) {}
+        : radios_(radios), shaders_(nanolinux::caps::globalShadersShipped()), caps_(nanolinux::caps::create()) {}
 
     bool supports(SettingSource source, const std::string& key) const override {
-        return radio(source, key) != nullptr || !storeKeyFor(source, key, shaders_).empty();
+        return radio(source, key) != nullptr || !resolve(source, key, shaders_, caps_.get()).store.empty();
     }
 
     std::string read(SettingSource source, const std::string& key, const std::string& def) override {
         if (const RadioSetting* r = radio(source, key)) return propIs(r->switchKey, "1") ? "1" : "0";
-        const std::string store = storeKeyFor(source, key, shaders_);
-        if (store.empty()) return def;
-        char buf[PROPERTY_VALUE_MAX] = {};
-        property_get(store.c_str(), buf, def.c_str());
-        return buf;
+        const Resolved r = resolve(source, key, shaders_, caps_.get());
+        if (r.store.empty()) return def;
+        if (r.encoding == Encoding::AsIs) {
+            char buf[PROPERTY_VALUE_MAX] = {};
+            property_get(r.store.c_str(), buf, def.c_str());
+            return buf;
+        }
+        return decode(r.encoding, getProp(r.store.c_str()), def);
     }
 
     bool write(SettingSource source, const std::string& key, const std::string& value) override {
-        if (isReadOnlySetting(source, key)) {
+        if (const RadioSetting* r = radio(source, key)) return switchRadio(*r, value);
+        const Resolved r = resolve(source, key, shaders_, caps_.get());
+        if (r.readOnly || (r.store.empty() && isReadOnlySetting(source, key))) {
             refusedOnce(source, key, "is read-only");
             return false;
         }
-        if (const RadioSetting* r = radio(source, key)) return switchRadio(*r, value);
-        const std::string store = storeKeyFor(source, key, shaders_);
-        if (store.empty()) {
+        if (r.store.empty()) {
             refusedOnce(source, key, "is not supported on Linux");
             return false;
         }
-        if (property_set(store.c_str(), value.c_str()) != 0) {
+        std::string stored;
+        if (!encode(r.encoding, value, &stored)) {
+            ALOGW("settings: %s %s: not a value it takes (%zu bytes); the write does nothing", sourceName(source),
+                  key.c_str(), value.size());
+            return false;
+        }
+        if (property_set(r.store.c_str(), stored.c_str()) != 0) {
             ALOGW("settings: %s %s: the store refused the value (%zu bytes)", sourceName(source), key.c_str(),
                   value.size());
             return false;
@@ -317,6 +645,8 @@ class LinuxSettings : public nanoplat::Settings {
 
     nanoplat::SystemActions* const radios_;  // the platform's; may be null (then no radio is supported)
     const bool shaders_;  // the image ships the global shaders' runner: their keys are supported (W26-shaders)
+    // Answers the fragment rows' gates (CU-REG-NANO): Linux's own rules, read when made.
+    const std::unique_ptr<nanoplat::Capabilities> caps_;
     std::mutex mu_;
     std::set<std::string> refused_;  // guarded by mu_: the settings already logged
 };
@@ -349,17 +679,28 @@ std::vector<std::string> sessionSettings() {
 
 bool isReadOnlySetting(nanoplat::SettingSource source, const std::string& key) {
     if (source != nanoplat::SettingSource::kProp) return false;
-    for (const char* k : kReadOnly) {
-        if (key == k) return true;
-    }
-    return false;
+    if (inReadOnlyTable(key)) return true;
+    const FragmentRow* f = fragmentFor(source, key);
+    return f != nullptr && f->kind == RowKind::PropReadOnly;
 }
 
 std::string nativeStoreKey(nanoplat::SettingSource source, const std::string& key) {
-    for (const NativeSetting& n : kNative) {
-        if (n.source == source && key == n.key) return n.storeKey;
-    }
-    return "";
+    if (source == nanoplat::SettingSource::kProp || source == nanoplat::SettingSource::kNone) return "";
+    if (const char* native = nativeTableKey(source, key)) return native;
+    const FragmentRow* f = fragmentFor(source, key);
+    return f != nullptr ? f->linuxKey : "";
+}
+
+std::vector<std::string> fragmentSettings() {
+    std::vector<std::string> out;
+    for (const FragmentRow* r : fragmentIndex().exact)
+        out.push_back(std::string(sourceName(rowSource(r->kind))) + " " + r->key);
+    for (const FragmentRow* r : fragmentIndex().prefixes) out.push_back(std::string("prop ") + r->key + "*");
+    return out;
+}
+
+std::vector<std::string> fragmentProblems() {
+    return fragmentIndex().problems;
 }
 
 std::unique_ptr<nanoplat::Settings> create(nanoplat::SystemActions* radios) {

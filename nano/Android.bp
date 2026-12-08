@@ -47,21 +47,11 @@ cc_binary {
         "main.cpp",
         "NanoBootSequence.cpp",            // main()'s boot steps, shared with the Linux main
         "NanoPlatform.cpp",                // the platform seam: install() and get()
-        "platform/firmware/Platform.cpp",  // the firmware platform (createPlatform)
-        "platform/firmware/Display.cpp",   // the firmware platform's Display (G7-display)
-        "platform/firmware/Launcher.cpp",  // the firmware platform's Launcher (G7-launch-b)
-        "platform/firmware/Audio.cpp",     // the firmware Audio: NanoAudio's AAudio output (G7-audio)
-        "platform/firmware/Volumes.cpp",   // the firmware Volumes (G7-volumes)
-        "platform/firmware/Power.cpp",     // the firmware platform's Power (G7-power)
-        "platform/firmware/SystemActions.cpp", // the firmware platform's SystemActions (G7-power)
-        "platform/firmware/InputPolicy.cpp", // the firmware platform's InputPolicy (G7-input)
-        "platform/firmware/Network.cpp",   // the firmware platform's Network (G7-net)
-        "platform/firmware/Boot.cpp",      // the firmware platform's Boot (W6-boot)
-        "platform/firmware/Capabilities.cpp", // the firmware platform's Capabilities (W6-caps)
-        "platform/firmware/Settings.cpp",  // the firmware platform's Settings: the settings dispatcher (W6-caps)
-        "platform/firmware/Emulators.cpp", // the firmware platform's Emulators (W8-EMU)
-        "platform/firmware/GamePause.cpp", // the firmware platform's GamePause (W28-android-pause)
-        "platform/firmware/ExternalPads.cpp", // the firmware platform's ExternalPads (W31-external-controllers)
+        // The firmware platform (B.6): createPlatform (Platform.cpp), each area's implementation
+        // (Display, Launcher, Audio, Volumes, Power, SystemActions, InputPolicy, Network, Boot,
+        // Capabilities, Settings, Emulators, GamePause, ExternalPads) and each seam's
+        // (nano/platform/seams/README.md). A glob, so a new seam adds no line here (CU-REG-NANO).
+        "platform/firmware/*.cpp",
         "NanoMenu.cpp",
         "NanoLaunchCommit.cpp",            // the launch handshake's writes (G7-launch-a)
         "NanoMenuDrm.cpp",

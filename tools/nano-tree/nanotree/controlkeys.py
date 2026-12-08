@@ -106,9 +106,46 @@ def derive(nano_dir: str, patch_bytes: bytes, prefix: str, props: Set[str]) -> D
     return {k: sorted(v) for k, v in sorted(found.items())}
 
 
-def load_table(path: str) -> dict:
+# The table's fragments (CU-REG-NANO): tools/nano-tree/control-keys.d/<package>.json, each
+# {"rows": [...]} in control-keys.json's row form, read after the base file in name order; a fragment
+# row replaces the row with the same match. Their C++ rows are nano/platform/linux/controlkeys.d/
+# <package>.inc, where a fragment row replaces kControlRows' rows with the same key and value.
+FRAGMENT_DIR = "control-keys.d"
+
+
+def merge_rows(rows: List[dict], extra: List[dict]) -> List[dict]:
+    """ROWS with EXTRA's rows added: each replaces the row of ROWS with the same match, else it is
+    appended (a second fragment row for one match is kept, and check_table reports it)."""
+    base = {id(r) for r in rows}
+    out = list(rows)
+    for r in extra:
+        m = r.get("match")
+        for i, old in enumerate(out):
+            if old.get("match") == m and id(old) in base:
+                out[i] = r
+                break
+        else:
+            out.append(r)
+    return out
+
+
+def load_table(path: str, fragments: bool = True) -> dict:
+    """control-keys.json, with the rows of control-keys.d/*.json beside it merged in (merge_rows)
+    unless FRAGMENTS is false."""
     with open(path, "r", encoding="utf-8") as f:
-        return json.load(f)
+        table = json.load(f)
+    if not fragments:
+        return table
+    d = os.path.join(os.path.dirname(os.path.abspath(path)), FRAGMENT_DIR)
+    extra: List[dict] = []
+    if os.path.isdir(d):
+        for name in sorted(os.listdir(d)):
+            if not name.endswith(".json"):
+                continue
+            with open(os.path.join(d, name), "r", encoding="utf-8") as f:
+                extra.extend(json.load(f).get("rows", []))
+    table["rows"] = merge_rows(table.get("rows", []), extra)
+    return table
 
 
 def is_glob(match: str) -> bool:
@@ -190,6 +227,38 @@ def cpp_rows(cpp_text: str) -> List[Tuple[str, str, str, str, str]]:
             raise ValueError("can't read this ControlKeys.cpp row: %s" % s)
         out.append(m.groups())
     return out
+
+
+def cpp_fragment_rows(inc_text: str) -> List[Tuple[str, str, str, str, str]]:
+    """The (key, value, action, arg, reset) rows of a controlkeys.d/*.inc file: every line that starts
+    with '{' (comment lines and blank lines are skipped)."""
+    out = []
+    for line in inc_text.splitlines():
+        s = line.strip()
+        if not s.startswith("{"):
+            continue
+        m = CPP_ROW.match(line)
+        if not m:
+            raise ValueError("can't read this controlkeys.d row: %s" % s)
+        out.append(m.groups())
+    return out
+
+
+def _wild(v: str) -> bool:
+    return v in ("", "*")
+
+
+def effective_cpp_rows(base: List[Tuple[str, str, str, str, str]],
+                       fragments: List[Tuple[str, str, str, str, str]]) -> List[Tuple[str, str, str, str, str]]:
+    """The rows ControlKeys.cpp acts on: BASE less every row a fragment row replaces (the same key and
+    value, a wildcard matching a wildcard), then the fragment rows (ControlKeys.cpp's activeRows)."""
+    def same(a, b):
+        if a[0] != b[0]:
+            return False
+        if _wild(a[1]) or _wild(b[1]):
+            return _wild(a[1]) and _wild(b[1])
+        return a[1] == b[1]
+    return [r for r in base if not any(same(r, f) for f in fragments)] + list(fragments)
 
 
 def expected_cpp_rows(table: dict) -> List[Tuple[str, str, str, str, str]]:
