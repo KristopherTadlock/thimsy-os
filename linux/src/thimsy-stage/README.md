@@ -33,7 +33,9 @@ What it does:
   game: the hook's gate does it (the overlay drives the gate), and RetroArch also gets
   `PAUSE_TOGGLE` when `GET_STATUS` says `PLAYING`, and gets it back at the resume only when the
   stage toggled it and it is still `PAUSED` (`nano/NanoRetroArchCmd.h`, the rule Android's
-  `retroarch_cmd` driver uses, by include path only). Reason `sleep` (the session's
+  `retroarch_cmd` driver uses, by include path only). RetroArch 1.22.2 writes its
+  `GET_STATUS CONTENTLESS` answer with no newline; the stage takes it as a whole answer
+  (CU-STAGE-CORE-12). Reason `sleep` (the session's
   `freeze sleep`) is the cgroup freezer; `thaw sleep` leaves `menu` in place.
 - **Keeps the overlay alive.** A crashed overlay is started again after 1 s, 2 s, then 4 s; the
   5th crash within a minute gives up and sets `sys.thimsy.overlay.path=none`, so padd's hotkey tap

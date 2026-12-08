@@ -13,7 +13,9 @@ kills the fake game itself and writes "populated 0" into cgroup.events, as the k
 
 The fake game (this file, run with --game) records every signal and RetroArch command it gets in a
 log, answers GET_STATUS like RetroArch 1.22.2 on stdout, and pauses and quits on PAUSE_TOGGLE and
-QUIT. No root is needed.
+QUIT. In "ra-contentless" mode its first answer is RetroArch's "GET_STATUS CONTENTLESS", which has
+no newline (command_get_status in command.c), and later answers are PLAYING or PAUSED. No root is
+needed (the cgroup.freeze failure test skips as root, where a read-only file can still be written).
 
 Run by `make e2e` (THIMSY_STAGE_BIN names the binary). Python 3.9+ (os.pidfd_open,
 socket.send_fds), standard library only, Linux only.
@@ -36,7 +38,7 @@ BIN = os.environ.get("THIMSY_STAGE_BIN", "")
 
 # --- the fake game -------------------------------------------------------------------------------
 
-def fake_game(log_path: str, retroarch: bool, ignore_term: bool) -> None:
+def fake_game(log_path: str, retroarch: bool, ignore_term: bool, contentless_first: bool = False) -> None:
     def note(line: str) -> None:
         with open(log_path, "a") as f:
             f.write(line + "\n")
@@ -56,7 +58,11 @@ def fake_game(log_path: str, retroarch: bool, ignore_term: bool) -> None:
     for line in sys.stdin:
         cmd = line.strip()
         note("cmd " + cmd)
-        if cmd == "GET_STATUS":
+        if cmd == "GET_STATUS" and contentless_first:
+            contentless_first = False
+            sys.stdout.write("GET_STATUS CONTENTLESS")   # no newline, as RetroArch 1.22.2
+            sys.stdout.flush()
+        elif cmd == "GET_STATUS":
             sys.stdout.write("GET_STATUS %s snes,game,crc32=0\n" % ("PAUSED" if paused else "PLAYING"))
             sys.stdout.flush()
         elif cmd == "PAUSE_TOGGLE":
@@ -96,9 +102,11 @@ def write_in_place(path: str, text: str) -> None:
 
 
 class Stage:
-    def __init__(self, test: unittest.TestCase, retroarch=False, ignore_term=False, overlay=True):
+    def __init__(self, test: unittest.TestCase, retroarch=False, ignore_term=False, overlay=True,
+                 contentless_first=False):
         self.test = test
         self.retroarch = retroarch
+        self.contentless_first = contentless_first
         self.ignore_term = ignore_term
         self.tmp = tempfile.TemporaryDirectory(prefix="thimsy-stage-e2e-")
         d = self.tmp.name
@@ -119,10 +127,10 @@ class Stage:
         self.launch = os.path.join(d, "launch.json")
         with open(self.launch, "w") as f:
             json.dump(launch, f)
-        overlay = os.path.join(d, "overlay.sh")
-        with open(overlay, "w") as f:
+        overlay_script = os.path.join(d, "overlay.sh")
+        with open(overlay_script, "w") as f:
             f.write("#!/bin/sh\necho $$ >> '%s'\nexec sleep 1000\n" % self.overlay_pids)
-        os.chmod(overlay, 0o755)
+        os.chmod(overlay_script, 0o755)
 
         self.chan, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
         env = dict(os.environ)
@@ -130,7 +138,7 @@ class Stage:
         env["THIMSY_PERSIST_FILE"] = os.path.join(d, "persist.props")
         args = [BIN, "--display", "kms", "--def", launch["definition"], "--output", "DSI-1",
                 "--channel-fd", str(child.fileno()), "--cgroup", self.cg, "--launch", self.launch,
-                "--overlay", overlay if overlay else "none", "--sock", self.sock,
+                "--overlay", overlay_script if overlay else "none", "--sock", self.sock,
                 "--log-dir", self.log_dir, "--no-uevents", "--verbose"]
         self.stderr = open(os.path.join(d, "stage.log"), "w")
         self.proc = subprocess.Popen(args, pass_fds=(child.fileno(),), env=env, stderr=self.stderr)
@@ -163,9 +171,10 @@ class Stage:
             self.test.assertEqual(names, ["stderr"])
         stdin = got.get("stdin", subprocess.DEVNULL)
         stdout = got.get("stdout", got["stderr"])
+        mode = ("ra-contentless" if self.contentless_first else "ra") if self.retroarch else "sdl"
         self.game = subprocess.Popen(
             [sys.executable, "-B", os.path.abspath(__file__), "--game", self.game_log,
-             "ra" if self.retroarch else "sdl", "ignore" if self.ignore_term else "obey"],
+             mode, "ignore" if self.ignore_term else "obey"],
             stdin=stdin, stdout=stdout, stderr=got["stderr"], start_new_session=True)
         for fd in fds:
             os.close(fd)
@@ -290,6 +299,24 @@ class StageE2E(unittest.TestCase):
         self.assertEqual(msg, "thawed sleep")
         self.assertEqual(read_text(os.path.join(s.cg, "cgroup.freeze")).strip(), "0")
 
+    def test_an_unanswered_thaw_failure_does_not_fail_a_later_freeze(self):
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            self.skipTest("root writes a read-only file")
+        s = self.start(ignore_term=True)
+        s.spawn()
+        freeze = os.path.join(s.cg, "cgroup.freeze")
+        s.send("freeze sleep")
+        msg, _ = s.recv()
+        self.assertEqual(msg, "frozen sleep")
+        os.chmod(freeze, 0o444)
+        self.assertEqual(s.verb("close"), "ok")   # the close thaws: that write fails, with no answer
+        wait_for(lambda: "thaw failed" in read_text(s.stderr.name), what="the failed thaw")
+        os.chmod(freeze, 0o644)
+        s.send("freeze sleep")
+        msg, _ = s.recv()
+        self.assertEqual(msg, "frozen sleep")
+        self.assertEqual(read_text(freeze).strip(), "1")
+
     def test_freeze_is_refused_on_stage_sock(self):
         s = self.start()
         s.spawn()
@@ -330,6 +357,19 @@ class StageE2E(unittest.TestCase):
         wait_for(lambda: s.game_events().count("cmd PAUSE_TOGGLE") == 2, what="PAUSE_TOGGLE back")
         self.assertEqual(s.game_events().count("cmd GET_STATUS"), 2)
 
+    def test_retroarch_contentless_with_no_newline_still_counts_as_an_answer(self):
+        s = self.start(retroarch=True, contentless_first=True)
+        s.spawn()
+        self.assertEqual(s.verb("pause"), "ok")   # answered CONTENTLESS with no newline: no toggle
+        wait_for(lambda: "RetroArch CONTENTLESS: not toggled" in read_text(s.stderr.name),
+                 what="the CONTENTLESS answer")
+        self.assertNotIn("cmd PAUSE_TOGGLE", s.game_events())
+        self.assertEqual(s.verb("resume"), "ok")
+        self.assertEqual(s.verb("pause"), "ok")   # now PLAYING: the answer is neither glued nor late
+        wait_for(lambda: "cmd PAUSE_TOGGLE" in s.game_events(), what="PAUSE_TOGGLE")
+        self.assertEqual(s.game_events().count("cmd GET_STATUS"), 2)
+        wait_for(lambda: "toggled=1" in s.verb("status"), what="toggled=1")
+
     def test_retroarch_closes_with_quit(self):
         s = self.start(retroarch=True)
         s.spawn()
@@ -359,6 +399,7 @@ class StageE2E(unittest.TestCase):
             os.close(fd)
         s.send("spawn-failed no such definition")
         self.assertEqual(s.wait_exit(), 1)
+        self.assertEqual(s.overlay_pid_list(), [])   # --overlay none: no overlay was started
 
     def test_path_none_is_logged_as_a_miss(self):
         s = self.start()
@@ -371,6 +412,7 @@ class StageE2E(unittest.TestCase):
 
 if __name__ == "__main__":
     if len(sys.argv) >= 5 and sys.argv[1] == "--game":
-        fake_game(sys.argv[2], sys.argv[3] == "ra", sys.argv[4] == "ignore")
+        fake_game(sys.argv[2], sys.argv[3] in ("ra", "ra-contentless"), sys.argv[4] == "ignore",
+                  sys.argv[3] == "ra-contentless")
         sys.exit(0)
     unittest.main()

@@ -83,6 +83,7 @@ class Stage {
     void closeConn(int fd);
     void gameLog(const char* data, size_t len);
     void handleRaLine(const std::string& line);
+    void takeContentless();
 
     Options opts_;
     std::unique_ptr<StageCore> core_;
@@ -106,7 +107,7 @@ class Stage {
     pid_t gamePid_ = 0;
     pid_t overlayPid_ = 0;
     std::string raBuf_;
-    std::string freezeErr_;   // the last cgroup.freeze write's failure, for the channel's answer
+    std::string freezeErr_;   // the latest cgroup.freeze write's failure (empty: it worked), for the channel's answer
     bool exit_ = false;
     int exitStatus_ = 0;
 };
@@ -348,6 +349,9 @@ void Stage::act(const Act& a, std::deque<Act>* more) {
             break;
         }
         case ActKind::CgroupFreeze: {
+            // freezeErr_ describes the latest write only: an old failure (say the close's thaw,
+            // which has no answer) must not turn a later write that worked into a failed answer.
+            freezeErr_.clear();
             std::string err;
             if (!cgroup_->freeze(a.num != 0, &err)) {
                 log(std::string(a.num ? "freeze" : "thaw") + " failed: " + err);
@@ -626,6 +630,20 @@ void Stage::handleRaLine(const std::string& line) {
     gameLog("\n", 1);
 }
 
+// RetroArch 1.22.2 answers GET_STATUS with no content loaded as "GET_STATUS CONTENTLESS" with no
+// '\n' (command_get_status in command.c); its PLAYING and PAUSED answers end in '\n'. A bare
+// CONTENTLESS at the head of the buffer is taken as a whole line, so it counts as an answer and the
+// next reply is not glued onto it. A '\n' right after it (a RetroArch that adds one) goes with it.
+void Stage::takeContentless() {
+    static const std::string kContentless = "GET_STATUS CONTENTLESS";
+    while (!exit_ && raBuf_.compare(0, kContentless.size(), kContentless) == 0) {
+        size_t cut = kContentless.size();
+        if (cut < raBuf_.size() && raBuf_[cut] == '\n') cut++;
+        raBuf_.erase(0, cut);
+        handleRaLine(kContentless);
+    }
+}
+
 void Stage::onRaOut() {
     char buf[4096];
     for (;;) {
@@ -640,11 +658,15 @@ void Stage::onRaOut() {
             return;
         }
         raBuf_.append(buf, static_cast<size_t>(n));
+        takeContentless();
+        if (exit_) return;
         size_t nl;
         while ((nl = raBuf_.find('\n')) != std::string::npos) {
             std::string line = raBuf_.substr(0, nl);
             raBuf_.erase(0, nl + 1);
             handleRaLine(line);
+            if (exit_) return;
+            takeContentless();
             if (exit_) return;
         }
         if (raBuf_.size() > kMaxLine) {   // a line with no end: logged as it is
