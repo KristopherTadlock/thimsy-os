@@ -247,6 +247,7 @@
     {"match": "persist.gammaos.gamepad.merge_external", "class": "D", "note": "Merge Controllers (NanoPadMerge.h, OA-77 F3; on unless set to 0; name proposed): the built-in controls and one external controller are player 1 together, in every display mode. gammapad reads it on Android, thimsy-padd on Linux. The one row is in the External Controllers sub-section, reached from Quick Menu > Controller and Gamepad Settings > Controllers. It replaces OA-76's merge.docked and merge.handheld (never shipped) and persist.gammaos.gamepad.merge, which gammapad only logged and nothing reads any more. Device only: how this unit is played."},
     {"match": "persist.gammaos.gamepad.hide_source", "class": "D", "note": "Pad hardware: this unit's capture devices, remaps and motor (plan §1.6)."},
     {"match": "persist.gammaos.gamepad.cal_axis%d", "class": "D", "note": "Pad hardware: this unit's capture devices, remaps and motor (plan §1.6)."},
+    {"match": "persist.gammaos.gamepad.cal_axis", "class": "D", "note": "The cal_axis<N> keys' prefix (NanoPadTransform.h kCalAxisPrefix): the same keys as the row above. Pad hardware: device only."},
     {"match": "persist.gammaos.gamepad.browser_pkgs", "class": "D", "note": "Android packages gammapad treats as browsers."},
     {"match": "persist.gammaos.gamepad.config_version", "class": "R", "note": "Bumped on every gamepad.* write so gammapad reloads (NanoMenuSettingsTree.cpp:920-930)."},
     {"match": "persist.gammaos.gamepad.full_reload", "class": "R", "note": "A one-shot request to gammapad."},
