@@ -15,6 +15,12 @@ apk  ARMSX2-2.9.2.apk  name=ARMSX2 PS2 emulator  package=com.armsx2  url=https:/
 # Azahar 2126.2 (Nintendo 3DS), vanilla build. GPL-3.0.
 apk  azahar-2126.2.apk  name=Azahar 3DS emulator  package=org.azahar_emu.azahar  url=https://github.com/azahar-emu/azahar/releases/download/2126.2/azahar-android-vanilla-2126.2.apk  sha256=b511d1d38012c5ab0dfdb4479335059bb89ef17acfbf0ba45e79107ed4185ba3  source=https://github.com/azahar-emu/azahar/tree/2126.2
 
+# Joey64 0.2.14 (Nintendo 64), an extra choice beside M64Plus FZ, which stays the default. GPL-3.0-or-later
+# (its core is a GPLv2+ fork of Mupen64Plus-Next). arm64-v8a only, Android 10+. Fetched from the project's own
+# GitHub release (not mirrored). It updates itself from that repository, so the pin goes stale; see
+# OWNER_DECISIONS_45.md joey64-3.
+apk  Joey64-0.2.14.apk  name=Joey64 N64 emulator  package=com.joeysretro.joey64  url=https://github.com/JoeysRetroHandhelds/Joey64/releases/download/v0.2.14/Joey64-0.2.14.apk  sha256=1dc821c8acbb0167d43b88c5f109a9180d77ad8af557d4806e8b34f2f7db2ab1  source=https://github.com/JoeysRetroHandhelds/Joey64/tree/v0.2.14
+
 # WatermelonDS 0.8.0.rc3 (Nintendo DS), a melonDS fork. GPL-3.0.
 apk  WatermelonDS-0.8.0.rc3.apk  name=WatermelonDS DS emulator  package=me.magnum.melondualds  url=https://github.com/SapphireRhodonite/WatermelonDS/releases/download/0.8.0.rc3/WatermelonDS-0.8.0.rc3.apk  sha256=275b16222b9ea7bb7e36f660b7d3d80b535a3707910578fba19ec35259f08456  source=https://github.com/SapphireRhodonite/WatermelonDS/tree/0.8.0.rc3
 

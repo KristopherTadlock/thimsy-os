@@ -97,6 +97,7 @@
 "Install from the microSD card": "Εγκατάσταση από την κάρτα microSD"
 "Install polkit (pkexec), or add a udev rule for the device's download mode yourself, then try again.": "Εγκαταστήστε το polkit (pkexec) ή προσθέστε μόνοι σας έναν κανόνα udev για τη λειτουργία λήψης της συσκευής και δοκιμάστε ξανά."
 "Installing Thimsy": "Εγκατάσταση του Thimsy"
+"Joey64": "Joey64"
 "Keeps your data. Only when the RG Cube already runs GammaOS Next 1.2 or a Thimsy build.": "Διατηρεί τα δεδομένα σας. Μόνο αν το RG Cube εκτελεί ήδη το GammaOS Next 1.2 ή μια έκδοση Thimsy."
 "Keeps your data. Only when the device already runs a compatible Thimsy or GammaOS build.": "Διατηρεί τα δεδομένα σας. Μόνο αν η συσκευή εκτελεί ήδη μια συμβατή έκδοση Thimsy ή GammaOS."
 "Light": "Ελαφρύ"

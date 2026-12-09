@@ -243,6 +243,7 @@ linked below.
 | Dolphin | GameCube, Wii | 2609-197 (development build) | GPL-2.0+ | https://github.com/dolphin-emu/dolphin/tree/41799046d68b2e5ea7cfde91f122320a472b7a61 |
 | ARMSX2 | PlayStation 2 | 2.9.2 | GPL-3.0 | https://github.com/ARMSX2/ARMSX2/tree/2.9.2 |
 | Azahar | Nintendo 3DS | 2126.2 | GPL-3.0 | https://github.com/azahar-emu/azahar/tree/2126.2 |
+| Joey64 | Nintendo 64 (an extra choice; M64Plus FZ stays the default) | 0.2.14 | GPL-3.0+ | https://github.com/JoeysRetroHandhelds/Joey64/tree/v0.2.14 |
 | WatermelonDS | Nintendo DS | 0.8.0.rc3 | GPL-3.0 | https://github.com/SapphireRhodonite/WatermelonDS/tree/0.8.0.rc3 |
 | SeedlessDS | Nintendo DS | 1.0.1 | GPL-3.0+ | https://github.com/SapphireRhodonite/SeedlessDS/tree/1.0.1 |
 | hakuX | Xbox | 1.3.0 at `a7cdb5a` with four fixes (built from source) | GPL-3.0+ | https://github.com/rfandango/hakuX/tree/a7cdb5a975e31730d488c47f6f10440b16c1e6f4 |

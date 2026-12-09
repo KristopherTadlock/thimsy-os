@@ -118829,10 +118829,10 @@ index 1246c65ae29..65ae1dea538 100644
  }
 \ No newline at end of file
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/daijishou/Nintendo64.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/daijishou/Nintendo64.json
-index 549394df775..819c9ee9637 100644
+index 549394df775..85fde18228f 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/daijishou/Nintendo64.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/daijishou/Nintendo64.json
-@@ -153,6 +153,36 @@
+@@ -153,6 +153,46 @@
        "killPackageProcesses": true,
        "killPackageProcessesWarning": true,
        "extra": ""
@@ -118866,16 +118866,26 @@ index 549394df775..819c9ee9637 100644
 +      "killPackageProcesses": false,
 +      "killPackageProcessesWarning": true,
 +      "extra": ""
++    },
++    {
++      "name": "n64 - Joey64",
++      "uniqueId": "n64.com.joeysretro.joey64",
++      "description": "Supported extensions: n64, v64, z64, zip, 7z.",
++      "acceptedFilenameRegex": "^(.*)\\.(?:n64|v64|z64|zip|7z)$",
++      "amStartArguments": "-n com.joeysretro.joey64/com.joeysretro.joey64.MainActivity\n -a android.intent.action.VIEW\n -d {file.uri}",
++      "killPackageProcesses": false,
++      "killPackageProcessesWarning": true,
++      "extra": ""
      }
    ]
  }
 \ No newline at end of file
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/daijishou/Nintendo64DD.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/daijishou/Nintendo64DD.json
 new file mode 100644
-index 00000000000..b46a3531340
+index 00000000000..ced9b4a54aa
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/daijishou/Nintendo64DD.json
-@@ -0,0 +1,62 @@
+@@ -0,0 +1,72 @@
 +{
 +  "databaseVersion": 14,
 +  "revisionNumber": 1,
@@ -118932,6 +118942,16 @@ index 00000000000..b46a3531340
 +      "description": "Supported extensions: bin, d64, n64, ndd, u1, v64, z64, 7z, zip.",
 +      "acceptedFilenameRegex": "^(.*)\\.(?:bin|d64|n64|ndd|u1|v64|z64|7z|zip)$",
 +      "amStartArguments": "-n org.mupen64plusae.v3.alpha/paulscode.android.mupen64plusae.SplashActivity\n -a android.intent.action.VIEW\n -d {file.uri}",
++      "killPackageProcesses": false,
++      "killPackageProcessesWarning": true,
++      "extra": ""
++    },
++    {
++      "name": "n64dd - Joey64",
++      "uniqueId": "n64dd.com.joeysretro.joey64",
++      "description": "Supported extensions: ndd, d64, zip, 7z.",
++      "acceptedFilenameRegex": "^(.*)\\.(?:ndd|d64|zip|7z)$",
++      "amStartArguments": "-n com.joeysretro.joey64/com.joeysretro.joey64.MainActivity\n -a android.intent.action.VIEW\n -d {file.uri}",
 +      "killPackageProcesses": false,
 +      "killPackageProcessesWarning": true,
 +      "extra": ""
