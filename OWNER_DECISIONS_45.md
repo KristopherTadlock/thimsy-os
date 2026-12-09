@@ -630,12 +630,58 @@ The rule: holding Back for three seconds always returns to Nano's menu. Nano com
 - To change: drop `s.panelPkg` in `nanoBackHoldGoHome` to leave the panel app alone.
 
 ### backhold-6: the fallback if Nano does not answer
-- Chosen here: 1.5 s after the raise, no `home_ack` means the request is sent again; 1.5 s later the input gate is opened, what is on top (not the system's, not kept) is stopped and Nano is raised again. A game still running 4 s after the ESC is not stopped (a slow save would be cut); Nano stays in front and the request is repeated. The request number is taken above any `home_ack` / `go_home` still in the properties. Another key down while Back is held cancels the 3 s stage, like the long press. The ESC goes 1.2 s after the stops (0.3 s if none), and not at all if the 0.5 s exit's ESC got through in the last 12 s. All on a thread of its own so a blocked policy handler does not stop it. Linux has no PhoneWindowManager: its Nano reads Back itself, see backhold-7.
+- Chosen here: 1.5 s after the raise, no `home_ack` means the request is sent again; 1.5 s later the input gate is opened, what is on top (not the system's, not kept) is stopped and Nano is raised again. A game that drew a window and is still running 4 s after the ESC is not stopped (a slow save would be cut); Nano stays in front and the request is repeated, unless a game was launched since (launchhang-4). A game that never drew a window 10 s after its start is stopped by the hold, with no ESC (launchhang-4). The request number is taken above any `home_ack` / `go_home` still in the properties. Another key down while Back is held cancels the 3 s stage, like the long press. The ESC goes 1.2 s after the stops (0.3 s if none), and not at all if the 0.5 s exit's ESC got through in the last 12 s. All on a thread of its own so a blocked policy handler does not stop it. Linux has no PhoneWindowManager: its Nano reads Back itself, see backhold-7.
 - To change: `ThimsyBackHold.CHECK_MS`, `ESC_GRACE_MS`, `fallbackFor`; `nanoBackHoldVerify`.
 
 ### backhold-7: not done, and Linux
 - Not done: nano-rescue (a separate process reading evdev) does not watch Back; it is the only watcher that survives a stuck system_server. Needs its own design (it only holds a 2 s function-button watch today). A stuck system_server is therefore not covered by the 3 s hold.
 - Linux: no code from this branch. The decision (`ThimsyBackHold.plan`, the steps and the fallbacks) is pure and should be mirrored as a header in nanoplat for Thimsy Base's Nano, whose Back hold would stop the app it started, close Nano's own dialogs and show the launcher; there is no PhoneWindowManager, no Dual Screen and no ESC gate there. Same wording for Keep Running in Background.
+
+
+## launchhang: a hung or leftover app never blocks the next launch (owner report, 2026-12-09; TODO.md, "A hung launch never blocks the next one (build 50)")
+
+Owner: after a RetroArch game failed to start (a broken auto save state of a Sega CD game), "no retroarch games are working right now" and "I have to force close retroarch to get another game to work". The log of build 49 shows the first launch's activity record with no window and no process output, Back held 3 s answered with the ESC and "still saving or ignored the ESC ... left alone", and the next game's start delivered into that same dead record (`pause timeout`, the 10 s `PendingStartActivityUids` delay) until RetroArch was force closed. Not run on a device (TODO.md).
+
+### launchhang-1: the old app is closed by one rule, from what it is and whether it ever drew a window
+- Found: `overlayLaunchCommand` closed only the overlay's own record (`mOverlayPausedPkg`). The Back hold, Home and a go-home clear it, so after them a launch closed nothing and `am start` landed in the old activity record. The DraStic hand-off already fell back to the framework's `launch_app`; the launch did not.
+- Chosen here (NanoLaunchGuard.h `decide`, host-tested; `overlayCloseRunningApp` runs it):
+  - the same live session is resumed, not killed (the plain app's resume shortcut in `overlayLaunchPackage` stays; a game chosen again still relaunches with its resume state, as before);
+  - RetroArch or DraStic that is running and drew a window (or whose start Nano cannot judge): ESC, wait up to 10 s for it to save and quit (unchanged: a slow save is never cut), then force-stop;
+  - an app Nano launched that drew no window 20 s after its start (`win_drawn_pkg` never set): force-stopped at once, no ESC wait, kept or not if it is the same package (it cannot be started over its own dead record);
+  - a plain app: force-stopped, as before;
+  - Keep Running in Background and foreground-service apps of another package: left running, the launch does not wait on them.
+  - With no record in the overlay, the framework's `launch_app` is used when it names another package, or RetroArch/DraStic itself, or an app that never drew (`useLaunchedApp`). Never the Dual Screen app, never for a command that starts nothing (a move between screens), never a kept app's warm start.
+- To change: `NanoLaunchGuard.h` `decide` and `useLaunchedApp`; the 20 s of "never drew" (RetroArch's first frame is 9 to 12 s with the caches in place, so 10 s was too close) is `kNeverDrewMs` (and `ThimsyBackHold.NEVER_DREW_MS`).
+
+### launchhang-2: the ESC wait stays 10 s for a game that drew
+- The task asked for about 1 to 2 s. Not done: the owner rule is that a game that responds is asked to save and not cut, and a slow save (a big state, a slow card) takes longer than 2 s. The fix for the report is the "never drew" rule above, which stops the hung instance at once. A game that drew a window and then hangs is still waited for up to 10 s, then stopped.
+- To change: `nanolaunchguard::kEscWaitMs` (2000 gives the 2 s).
+
+### launchhang-3: a start that draws no window in 30 s is given up
+- Chosen here: system_server writes `sys.gammaos.nano.win_drawn_pkg=<package>` when the app Nano launched draws its first window (`ActivityRecord.onFirstWindowDrawn`, once per activity record, only for `launch_app`). Nano clears it before every cold start, and `overlayPoll` (in its 300 ms launch check) gives up a watched start whose app has not drawn 30 s after the `am start` command (the time counts from that command, not from the pick: the old app's ESC wait before it is not used up) (`startFailed`): the app is stopped, the launch signals clear, Nano stays up as the launcher and says "The game did not start" (or "The app did not start") and "It was stopped. You can try again." The overlay no longer drops onto an app on the foreground package alone: a hung record is the resumed activity too, so a watched start must have drawn (`launchReady`).
+- Not watched: a warm start (the app's process already runs), the DS player's host (drasticsf), a command that starts nothing.
+- The property is `win_drawn_pkg`, not `app_drawn`: `app_drawn` is the existing "0"/"1" flag that `ActivityMetricsLogger` writes for the Quick Resume hand-off, and the two meanings must not share a name.
+- Warm is decided by three signs (a Keep Running app, the app in front, a process of it); a cold start with none of them is watched.
+- ASSUMPTION, not measured: that a core draws its first window before or early in its content load. RetroArch may queue its first buffer only after the load, in which case a very heavy load shows no window for a long time. The 30 s (up from 12 s) is a guess for that reason; the log line "launch dismiss (... N ms after the start command)" gives the real time to set it from.
+- To change: `kStartWatchMs` (30 s), `overlayLaunchFailed`, the check in `overlayPoll`. A heavy core that takes longer than that to draw its first window is stopped by mistake: raise `kStartWatchMs` (it is not per core).
+
+### launchhang-4: Back held stops a game that never drew a window
+- Chosen here: `ThimsyBackHold.plan` puts RetroArch or DraStic that Nano launched, with no window drawn 20 s after the start, in `stop` and not in the ESC step ("still saving" does not describe an app that never ran). The ESC and the 4 s grace stay for every game that drew a window or whose start Nano did not record, and a kept app is never stopped. The 4 s check no longer raises Nano again over a game that was launched since the hold (the launch time changed): that repeated request ended the owner's next launch and hid its overlay.
+- To change: `ThimsyBackHold.neverDrew` / `escCheckStillCurrent`; `nanoBackHoldGoHome`, `nanoBackHoldEscCheck`.
+
+### launchhang-5: Dual Screen panel app
+- Chosen here: `panelLaunch` no longer force-stops the panel's old app blindly; the same rule applies (kept apps and foreground services stay running, the others stop). The panel app is never ESC-closed. Not changed: the Control Center's bottom-app path (`ccLaunchBottomApp`, a multi-panel device) still force-stops its previous app, and boot Quick Resume does not use this path.
+
+### launchhang-6: the broken save state itself (not done)
+- RetroArch loading a damaged auto state is RetroArch's. A check in Nano would be a size heuristic (a state far smaller than the last one) that can set aside a valid resume point; the machinery exists (`NanoDiscs` `swapState` sets a state aside) but a false positive loses a game's progress, so it is a follow-up for the owner: pick the rule (for example, set aside an empty file, or one under a tenth of the size of the last good one for that game) before it is built. The guard makes a bad state a recoverable event: the launch is given up at 30 s (or sooner by the user's next launch or Back hold), the next game starts.
+
+### launchhang-7: Linux
+- NanoLaunchGuard.h is pure C++ (no Android calls) and goes to the Linux build through nanoplat like NanoDiscs.h (OA-4). Thimsy Base spawns the game itself, so the signals are its own: the child's first frame (or a ready file) stands for `win_drawn_pkg`, and `decide` and `startFailed` apply as they are, with the old instance's process group in place of `am force-stop`. The Back hold's rule (`neverDrew`) is Java here; Linux's hold (backhold-7) is to mirror `ThimsyBackHold.plan` with it. Not done from this branch.
+
+### Checks done here
+- Host tests: `LaunchGuard.*` (NanoLaunchGuard_test.cpp, 11 cases) through tests/unit/test_nano_units.py `test_launch_guard`; test_back_hold.py (never-drew plan, a game that drew, an unknown start, a kept app, the ESC check over a newer launch); `LaunchHangWiring` pins the wiring (the fallback to `launch_app`, the guard in the close, the cold start's signals before `am start`, the poll's give-up, the failed launch's order, the translations, the panel rule, the system_server hook).
+- Not run: an AOSP build, a compile of Nano or system_server for the device (the guard header is compiled and run on the host with -Wall -Wextra -Werror), anything on a Cube.
+- Unproven: that `onFirstWindowDrawn` fires for every app Nano launches (if it does not for some app, that app would be stopped at 30 s); the 30 s for the slowest cores, and the premise behind the never-drew rules that a core draws a window early in its load (not measured); that ESC reaches the old game when Nano stands in front of it after a Back hold left it (the Back hold's own ESC relies on the same focus; if not, that game is waited for 10 s and stopped unsaved); that the stuck process is a hung main thread and not something a force-stop does not clear; an app that draws a window and then hangs (the ESC wait and the 10 s hold cover it, as before).
 
 
 ## review49: three review rounds over the build 49 work (2026-12-08)

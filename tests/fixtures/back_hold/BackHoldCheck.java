@@ -8,6 +8,7 @@ import java.util.Set;
  * Drives ThimsyBackHold from the command line (tests/unit/test_back_hold.py):
  *   plan main=<pkg|-> panel=<pkg|-> launched=<0|1> launch=<pkg|-> drastic=<0|1> keep=<a,b|->
  *   never <pkg|->     escapp <pkg>     up <seq> <ack|->     fallback <failed>     delay <0|1>
+ *   esccheck <startAtHold|-> <startNow|->     (plan also takes drawn=<pkg|-> start=<ms> now=<ms>)
  */
 public final class BackHoldCheck {
     private static String val(String s) {
@@ -28,6 +29,9 @@ public final class BackHoldCheck {
                         case "launched": s.appLaunched = v.equals("1"); break;
                         case "launch": s.launchApp = v.equals("-") ? "" : v; break;
                         case "drastic": s.drasticSession = v.equals("1"); break;
+                        case "drawn": s.drawnPkg = v.equals("-") ? "" : v; break;
+                        case "start": s.launchStartMs = Long.parseLong(v); break;
+                        case "now": s.nowMs = Long.parseLong(v); break;
                         case "keep": if (!v.equals("-")) keep.addAll(Arrays.asList(v.split(","))); break;
                         default: throw new IllegalArgumentException(k);
                     }
@@ -38,6 +42,7 @@ public final class BackHoldCheck {
                         + " steps=" + p.steps.toString().replace(" ", ""));
                 break;
             }
+            case "esccheck": System.out.println(ThimsyBackHold.escCheckStillCurrent(val(args[1]), val(args[2]))); break;
             case "never": System.out.println(ThimsyBackHold.isNever(val(args[1]))); break;
             case "escapp": System.out.println(ThimsyBackHold.isEscApp(args[1])); break;
             case "up": System.out.println(ThimsyBackHold.nanoUp(Long.parseLong(args[1]), val(args[2]))); break;

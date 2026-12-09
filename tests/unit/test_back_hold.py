@@ -65,9 +65,10 @@ class BackHoldPlan(util.TestCase):
                                        "com.android.server.policy.BackHoldCheck", *args]))
         return proc.stdout.strip()
 
-    def plan(self, main="-", panel="-", launched=0, launch="-", drastic=0, keep="-"):
+    def plan(self, main="-", panel="-", launched=0, launch="-", drastic=0, keep="-", drawn="-", start=0, now=0):
         out = self.run_check("plan", f"main={main}", f"panel={panel}", f"launched={launched}",
-                             f"launch={launch}", f"drastic={drastic}", f"keep={keep}")
+                             f"launch={launch}", f"drastic={drastic}", f"keep={keep}", f"drawn={drawn}",
+                             f"start={start}", f"now={now}")
         fields = dict(f.split("=", 1) for f in out.split(" "))
         steps = [int(x) for x in fields["steps"].strip("[]").split(",") if x]
         return {"esc": fields["esc"], "stop": [x for x in fields["stop"].split(",") if x],
@@ -163,6 +164,43 @@ class BackHoldPlan(util.TestCase):
         keys = arrangement.shipped_text(util.slurp(arrangement.PATCH, text=True), POLICY_REL + "ThimsyDeviceKeys.java")
         self.assertIn("static final long FUNCTION_HOLD_MS = 3000;", keys)
         self.assertIn("static final long HOLD_MS = 3000;", self.helper)
+
+
+    # ---- launchhang (2026-12-09): a game that never drew a window is stopped, not "left saving" ----
+
+    def test_a_game_that_never_drew_a_window_is_stopped_not_given_an_esc(self):
+        # Nano started RetroArch 25 s ago and no window was drawn: nothing to save, nobody to answer the ESC.
+        p = self.plan(main=RA, launched=1, launch=RA, start=100000, now=125000)
+        self.assertEqual((p["esc"], p["stop"]), ("", [RA]))
+        self.assertEqual(p["steps"], [CLEAR, DIALOGS, RAISE, STOP, WATCH])   # no ESC step, so the signals clear too
+        # Exactly at the limit; a second short of it is still starting and gets the ESC as before.
+        self.assertEqual(self.plan(main=RA, launched=1, launch=RA, start=100000, now=120000)["stop"], [RA])
+        self.assertEqual(self.plan(main=RA, launched=1, launch=RA, start=100000, now=119000)["esc"], RA)
+
+    def test_a_game_that_drew_or_whose_start_is_unknown_still_gets_its_esc(self):
+        # It drew a window: a slow save is never cut (owner rule: no data loss).
+        p = self.plan(main=RA, launched=1, launch=RA, drawn=RA, start=100000, now=900000)
+        self.assertEqual((p["esc"], p["stop"]), (RA, []))
+        # Started another way (no start time): the old behaviour.
+        p = self.plan(main=RA, launched=1, launch=RA, start=0, now=900000)
+        self.assertEqual((p["esc"], p["stop"]), (RA, []))
+        # Another app's window drawing does not stand in for the game's (the property names the game's own).
+        p = self.plan(main=RA, launched=1, launch=RA, drawn=PSP, start=100000, now=900000)
+        self.assertEqual(p["stop"], [RA])
+        # A different package than the one Nano launched is judged by the old rules.
+        p = self.plan(main=RA, launched=1, launch=PSP, start=100000, now=900000)
+        self.assertEqual(p["esc"], RA)
+
+    def test_a_kept_app_is_not_stopped_even_when_it_never_drew(self):
+        p = self.plan(main=PSP, launched=1, launch=PSP, keep=PSP, start=100000, now=900000)
+        self.assertEqual((p["keep"], p["stop"], p["esc"]), ([PSP], [], ""))
+
+    def test_the_esc_check_does_not_repeat_the_request_over_a_newer_launch(self):
+        self.assertEqual(self.run_check("esccheck", "5000", "5000"), "true")
+        self.assertEqual(self.run_check("esccheck", "-", "-"), "true")
+        self.assertEqual(self.run_check("esccheck", "5000", "9000"), "false")   # a game was launched since
+        self.assertEqual(self.run_check("esccheck", "-", "9000"), "false")
+
 
 
 class BackHoldWiring(util.TestCase):
@@ -313,3 +351,26 @@ class BackHoldWiring(util.TestCase):
         self.assertIn("overlayCancelAppOsk();", hide)
         cancel = arrangement.block(overlay, "void NanoMenu::overlayCancelAppOsk() {", "\n}\n")
         self.assertIn('("cancel:" + id)', cancel)
+
+    def test_launchhang_wiring_in_the_policy(self):
+        pm = self.pm()
+        body = self.go_home()
+        # The state the plan judges by: the drawn package, the start time and the clock, read before the plan.
+        for text in ('s.drawnPkg = nanoProp("sys.gammaos.nano.win_drawn_pkg");',
+                     'nanoProp("sys.gammaos.nano.launch_start_ms")',
+                     "s.nowMs = android.os.SystemClock.elapsedRealtime();"):
+            self.assertIn(text, body)
+            self.assertLess(body.index(text), body.index("ThimsyBackHold.plan("))
+        # A hold that ends the launch clears its drawn/start signals with the others (not while an ESC
+        # waits: the ESC check compares the start time).
+        clear = arrangement.block(body, "case ThimsyBackHold.STEP_CLEAR_LAUNCH", "case ThimsyBackHold.STEP_CLOSE_DIALOGS")
+        self.assertIn("if (!plan.hasEsc()) {", clear)
+        self.assertLess(clear.index("if (!plan.hasEsc()) {"), clear.index('"sys.gammaos.nano.win_drawn_pkg", ""'))
+        self.assertLess(clear.index("if (!plan.hasEsc()) {"), clear.index('"sys.gammaos.nano.launch_start_ms", ""'))
+        # The ESC check gets the start time the hold saw, and leaves a newer launch alone before it raises.
+        self.assertIn("nanoBackHoldEscCheck(escPkg, startAtHold)", body)
+        esc = arrangement.block(pm, "    private void nanoBackHoldEscCheck(", "\n    /**")
+        self.assertIn("ThimsyBackHold.escCheckStillCurrent(startAtHold", esc)
+        self.assertLess(esc.index("escCheckStillCurrent"), esc.index("nanoBackHoldRaise();"))
+        self.assertNotIn("nanoStopPackage(", esc)   # a responsive slow save is still never cut
+
