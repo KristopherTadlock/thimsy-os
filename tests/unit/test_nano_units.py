@@ -1305,7 +1305,7 @@ class ArcadeRemapWiring(util.TestCase):
         added = SdAdoptWiring.added(patch, "NanoMenuOverlay.cpp")
         self.assertEqual(added.count("nanohotkeys::arcadeRemap("), 1)
         self.assertNotIn("nanohotkeys::arcadeRemap(coreSo, romPath)", overlay)
-        worker = overlay[overlay.index("    std::thread([this, old, oldFromProps, startsApp, pkg, amCmd, dualMonitor, arcadeCore, arcadeRom, discIndex]() {"):]
+        worker = overlay[overlay.index("    std::thread([this, old, oldFromProps, startsApp, pkg, amCmd, dualMonitor, arcadeCore, arcadeRom, discIndex,"):]
         close = worker.index("        overlayCloseRunningApp(old, pkg, oldFromProps);\n")
         remap = worker.index("        if (!arcadeCore.empty()) nanohotkeys::arcadeRemap(arcadeCore, arcadeRom);\n"
                              "        emuSettingsSyncLaunch(pkg);")
@@ -1326,7 +1326,7 @@ class ArcadeRemapWiring(util.TestCase):
         there, over the one written before the launch."""
         patch = util.slurp(PATCH, text=True)
         overlay = section_new_side(patch, f"{NANO}/NanoMenuOverlay.cpp")
-        worker = overlay[overlay.index("    std::thread([this, old, oldFromProps, startsApp, pkg, amCmd, dualMonitor, arcadeCore, arcadeRom, discIndex]() {"):]
+        worker = overlay[overlay.index("    std::thread([this, old, oldFromProps, startsApp, pkg, amCmd, dualMonitor, arcadeCore, arcadeRom, discIndex,"):]
         close = worker.index("        overlayCloseRunningApp(old, pkg, oldFromProps);\n")
         write = worker.index("        if (!discIndex.path.empty()) {\n"
                              "            const int err = discSettle(discIndex, true);   // its resume point too (discSettle)\n")
@@ -1365,7 +1365,7 @@ class ArcadeRemapWiring(util.TestCase):
         self.assertLess(launch.index("nanodiscs::stateDiscOf("), launch.index("discSettle(w, false)"))
         self.assertLess(launch.index("nanodiscs::stateDiscOf("), launch.index("discWriteIndex(w)"))
         overlay = section_new_side(patch, f"{NANO}/NanoMenuOverlay.cpp")
-        worker = overlay[overlay.index("    std::thread([this, old, oldFromProps, startsApp, pkg, amCmd, dualMonitor, arcadeCore, arcadeRom, discIndex]() {"):]
+        worker = overlay[overlay.index("    std::thread([this, old, oldFromProps, startsApp, pkg, amCmd, dualMonitor, arcadeCore, arcadeRom, discIndex,"):]
         self.assertLess(worker.index("overlayCloseRunningApp(old, pkg, oldFromProps);"), worker.index("discSettle(discIndex, true)"))
         menu = section_new_side(patch, f"{NANO}/NanoMenu.cpp")
         self.assertNotIn("discSettle", menu)   # Quick Resume
@@ -1726,6 +1726,26 @@ class LaunchHangWiring(util.TestCase):
         cls.patch = util.slurp(PATCH, text=True)
         cls.overlay = section_new_side(cls.patch, f"{NANO}/NanoMenuOverlay.cpp")
 
+    def test_review50_a_back_hold_during_the_close_starts_nothing(self):
+        """Back held 3 s while the worker closes the old app (an ESC save waits up to 10 s) ends the launch:
+        the worker starts nothing behind Nano's menu, and moves no save state."""
+        o = self.overlay
+        self.assertIn("mGoHomeCount.fetch_add(1);", o)
+        worker = o[o.index("    std::thread([this, old, oldFromProps, startsApp, pkg, amCmd, dualMonitor, arcadeCore, arcadeRom, discIndex,"):]
+        close = worker.index("overlayCloseRunningApp(old, pkg, oldFromProps);")
+        check = worker.index("if (mGoHomeCount.load() != goHomeAtStart) {")
+        self.assertLess(close, check)
+        self.assertLess(check, worker.index("discSettle(discIndex, true)"))
+        self.assertLess(check, worker.index("system(finalCmd.c_str());"))
+        self.assertIn('property_set("sys.gammaos.nano.killing", "0");\n            return;', worker[check:check + 1600])
+        # Once more right before the start, and the launch is marked for the Back hold's 4 s repeat.
+        start = worker.index("system(finalCmd.c_str());")
+        self.assertGreater(worker.rindex("if (mGoHomeCount.load() != goHomeAtStart) {", 0, start), check)
+        self.assertIn('property_set("sys.gammaos.nano.launch_begun", ', o)
+        # A launch begun after the cancelled one owns the shared signals and killing: never cleared under it.
+        self.assertIn("const uint32_t launchGen = mLaunchGen.fetch_add(1) + 1;", o)
+        self.assertEqual(worker[:start].count("if (mLaunchGen.load() != launchGen) return;"), 2)
+
     def test_the_launch_closes_what_the_framework_says_runs_before_it_starts(self):
         o = self.overlay
         at = o.index("    std::string old = mOverlayPausedPkg;\n    bool oldFromProps = false;\n")
@@ -1850,6 +1870,14 @@ class SearchReturnWiring(util.TestCase):
 
     def side(self, rel):
         return section_new_side(self.patch, f"{NANO}/{rel}")
+
+    def test_review50_the_parked_overlay_leaves_the_place_for_its_raise_as_the_home(self):
+        search = self.side("NanoMenuSearch.cpp")
+        read = SdAdoptWiring.body(search, "void NanoMenu::returnPlaceReadProp()")
+        self.assertLess(read.index("if (mOverlayMode && !mOverlayWallpaper) return;"),
+                        read.index('property_set("sys.gammaos.nano.return_game", "");'))
+        prep = SdAdoptWiring.body(self.side("NanoMenuOverlay.cpp"), "void NanoMenu::overlayPrepareXmb(int summon)")
+        self.assertIn("if (mOverlayWallpaper) returnPlaceReadProp();", prep)
 
     def test_the_search_notes_the_game_and_the_commit_points_record_it(self):
         search = self.side("NanoMenuSearch.cpp")

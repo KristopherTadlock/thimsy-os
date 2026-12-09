@@ -61,7 +61,7 @@ class WifiPassword(util.TestCase):
         self.assertNotIn("(void)runCmd(cmdline", add)
         self.assertIn('std::string out = runCmd(cmdline, 30);', add)
         self.assertIn('out.find("Connection failed")', add)
-        self.assertIn("wifiAwaitOutcome(gen, ssidCapture, security, cmdFailed, force ? std::string() : cmdline, false);", add)
+        self.assertIn("wifiAwaitOutcome(gen, ssidCapture, security, cmdFailed, force ? std::string() : cmdline, false, wasSaved);", add)
         # The key is never logged (the command line carries it).
         self.assertNotIn("ALOGI(\"%s\", cmdline", add)
         self.assertNotRegex(add, r"ALOG\w\([^;]*cmdline")
@@ -70,19 +70,24 @@ class WifiPassword(util.TestCase):
         settings = self.src("NanoMenuSettings.cpp")
         add = body(settings, "void NanoMenu::addAndConnectWifi(")
         self.assertLess(add.index("wifiAttemptBegin(ssid, security, wizard)"),
-                        add.index("nanowifi::passwordRefused(security, password)"))
+                        add.index("androidRefusesKey(security, password)"))
+        # review50: on Android both paths quote the key: the shared rule, then a 64-digit raw key and
+        # a length in characters (not UTF-8 bytes) are refused too.
+        refuse = body(settings, "static bool androidRefusesKey(")
+        self.assertIn("if (nanowifi::passwordRefused(security, pw)) return true;", refuse)
+        self.assertIn("chars > 63", refuse)
         self.assertIn("wifiAttemptPublish(gen, false, nanowifi::Fail::BadPassword, false);", add)
-        self.assertLess(add.index("passwordRefused"), add.index("cmd wifi connect-network"))
-        self.assertIn("nanowifi::passwordRefused(mPs3WizSecTok, mPs3WizKey)", settings)
+        self.assertLess(add.index("androidRefusesKey"), add.index("cmd wifi connect-network"))
+        self.assertIn("androidRefusesKey(mPs3WizSecTok, mPs3WizKey)", settings)
 
     def test_every_connect_path_ends_in_an_outcome(self):
         settings = self.src("NanoMenuSettings.cpp")
         saved = body(settings, "void NanoMenu::connectToSavedWifi(")
         self.assertIn("wifiAttemptBegin(std::string(), nanowifi::kSecWpa2, wizard)", saved)
         self.assertIn("wifiAttemptPublish(gen, true, nanowifi::Fail::None, false);", saved)
-        self.assertIn("wifiAwaitOutcome(gen, ssid, security, true, std::string(), true);", saved)
+        self.assertIn("wifiAwaitOutcome(gen, ssid, security, true, std::string(), true, /*keepProfile=*/true);", saved)
         self.assertIn("wifiAttemptBegin(mPs3WizSsid, mPs3WizSecTok, true)", settings)
-        self.assertIn("wifiAwaitOutcome(gen, ssidCapture, secCapture, false, std::string(), true);", settings)
+        self.assertIn("wifiAwaitOutcome(gen, ssidCapture, secCapture, false, std::string(), true, wasSaved);", settings)
         # The old watch and its loose matcher are gone.
         for gone in ("wifiConnectWatch", "wifiDumpWrongPassword"):
             for rel in ("NanoMenuSettings.cpp", "NanoMenu.h", "NanoMenuInput.cpp", "NanoMenuPS3Menu.cpp"):
@@ -91,7 +96,11 @@ class WifiPassword(util.TestCase):
     def test_the_watch_reads_only_the_networks_own_entry_and_ends(self):
         settings = self.src("NanoMenuSettings.cpp")
         wait = body(settings, "void NanoMenu::wifiAwaitOutcome(")
-        self.assertIn("nanowifi::parseDump(runCmd(\"dumpsys wifi 2>/dev/null\"), ssid)", wait)
+        # review50: only WifiConfigManager's list, filtered on the device, without the shared lock.
+        self.assertIn("runCmdUnlocked(\"dumpsys wifi 2>/dev/null | sed -n '/Configured networks Begin/,/Configured networks End/p'\", 8)", wait)
+        self.assertIn("nanowifi::parseDump(", wait)
+        # A network saved before the attempt is never forgotten (Android resets "ever connected" with a new key).
+        self.assertIn("if (!keepProfile && o.block.found && nanowifi::shouldForget(v.fail, o.block.everConnected))", wait)
         self.assertIn("if (mWifiAttemptGen.load() != gen) return;", wait)          # a newer attempt took over
         self.assertIn("nanowifi::classify(o)", wait)
         self.assertIn("nanowifi::shouldForget(v.fail, o.block.everConnected)", wait)
@@ -160,8 +169,12 @@ class WifiPassword(util.TestCase):
         # One look after the helper still waits ~10 s for a join or a reason before a timeout verdict.
         self.assertIn("wifiSteadyMs() - lookStartMs >= 10000", watch)
         # A stale worker never forgets a newer attempt's profile or re-adds an old key over it.
-        forget = watch.index('cmd wifi forget-network')
-        self.assertIn("if (mWifiAttemptGen.load() != gen) return;", watch[:forget][-300:])
+        # review50: checked under the helper lock, right before the forget runs, so a newer attempt's
+        # connect (which takes the same lock) cannot come between the check and the forget.
+        forget = watch.index("(void)runCmdUnlocked(cmd, 3);")
+        before = watch[:forget][-300:]
+        self.assertIn("std::lock_guard<std::mutex> lk(netHelperMutex());", before)
+        self.assertLess(before.index("netHelperMutex()"), before.index("if (mWifiAttemptGen.load() != gen) return;"))
         retry = watch.index("(void)runCmd(retryCmd, 30);")
         self.assertIn("if (mWifiAttemptGen.load() != gen) return;", watch[:retry][-200:])
 

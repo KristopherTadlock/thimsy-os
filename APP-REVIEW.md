@@ -42,7 +42,7 @@ Removing a system app is a `PRODUCT_PACKAGES` change in `device/phh/treble` / `v
 ## Clear use (keep)
 
 **Installed by setup:**
-- **emulators:** RetroArch, PPSSPP, Flycast, M64Plus FZ, Dolphin, ARMSX2, Azahar, WatermelonDS, hakuX, Vita3K, ScummVM, YabaSanshiro 2 (listed in setup but its APK is not mirrored yet, yaba2-3);
+- **emulators:** RetroArch, PPSSPP, Flycast, M64Plus FZ, Dolphin, ARMSX2, Azahar, WatermelonDS, hakuX, Vita3K, ScummVM, YabaSanshiro 2 (built from its GPL source by tools/yabasanshiro2 and mirrored as app-mirror-2, yaba2-3);
 - **pack-in game:** Shattered Pixel Dungeon;
 - **apps:** Aurora Store (apps without Google), Brave (browser), Magisk (root, modules).
 

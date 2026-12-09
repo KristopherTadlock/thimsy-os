@@ -1446,8 +1446,10 @@ Multi-Disc (.m3u)** (on by default) hides the disc files the playlist names.
   the game list); picking its disc again puts it back and resumes it. One
   resume point is kept for each disc. Memory card saves are not touched.
   Quick Resume and Recently Played keep resuming what is there.
-  Nano reads which disc a resume point is on from the resume point itself;
-  one it cannot tell is set aside and the disc starts fresh, never resumed.
+  Nano reads which disc a resume point is on from the resume point itself
+  when the core stores the disc's file name there; otherwise the disc Nano
+  recorded at its last pick decides, and one with no recorded disc either is
+  set aside and the disc starts fresh, never resumed.
 - **RetroArch** (a core that opens `.m3u`, such as Beetle PSX HW, PCSX
   ReARMed or Beetle Saturn) still gets the `.m3u`, so the game can change
   disc. Nano writes RetroArch's disc index file beside it before the launch
@@ -1932,7 +1934,11 @@ them. It writes to `out/yabasanshiro2/`:
   which the GPL requires alongside the APK. Unpacked in a checkout of the
   Thimsy commit that made it, it builds again (`docker compose run --rm -e
   SOURCE_DIR=<its folder> yabasanshiro2`; libchdr, libpng and Gradle's
-  dependencies are still downloaded). `...-cmake-deps-source.tar.xz` holds the
+  dependencies are still downloaded). The thimsy1 tarball was made before
+  `mirror-cmake-deps.sh` was added to the folder, so its `tools/yabasanshiro2`
+  lacks only that file and `build.sh`'s check that the folders match stops;
+  copy the checkout's `mirror-cmake-deps.sh` into the unpacked
+  `tools/yabasanshiro2` first (review50). `...-cmake-deps-source.tar.xz` holds the
   source of those two downloads (libchdr at the commit the project's CMake pins,
   libpng 1.6.37 with its pinned sha256; written by
   `tools/yabasanshiro2/mirror-cmake-deps.sh`), so the mirror keeps the source of
