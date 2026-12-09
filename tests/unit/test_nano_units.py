@@ -188,9 +188,9 @@ class HostTests(util.TestCase):
         return self.build_and_run_sources(name, ENGINE_HEADERS + MULTI_HEADERS.get(name, ()), helpers, test,
                                           ["-lcrypto", "-lz"])
 
-    def build_and_run_plain(self, name):
+    def build_and_run_plain(self, name, libs=()):
         headers, helpers, test = PLAIN[name]
-        return self.build_and_run_sources(name, headers, helpers, test, [])
+        return self.build_and_run_sources(name, headers, helpers, test, list(libs))
 
     def build_and_run_sources(self, name, headers, helpers, test, libs, data=(), deprecated=(), env_extra=None):
         """The program NAME of HEADERS, HELPERS and TEST, linked with LIBS. DATA: folders of Nano's
@@ -437,7 +437,7 @@ class HostTests(util.TestCase):
         retroarch.cfg and others; Nano's own record of the last disc, one key for every spelling of a
         path, capped, with the time of each; the disc the chooser starts on (the newer of RetroArch's file
         and Nano's record)."""
-        proc = self.build_and_run_plain("discs")
+        proc = self.build_and_run_plain("discs", ["-lz"])   # the states are RZIP (zlib)
         for name in ("Discs.PlaylistByExtension", "Discs.ExtensionListsAcceptTheFile", "Discs.ParsesEveryKindOfLine",
                      "Discs.KeepsThePlaylistsPrefix", "Discs.AnEmptyOrOneDiscPlaylist", "Discs.ReadsThePlaylistFile",
                      "Discs.SaveFolderAsRetroArchRedirectsIt", "Discs.DiscIndexFileRoundTrip",
@@ -446,7 +446,10 @@ class HostTests(util.TestCase):
                      "Discs.RecordIsCapped", "Discs.RecordFile", "Discs.PreselectTheNewerOfRetroArchAndNano",
                      "Discs.RecordKeepsWhenEachDiscWasRecorded", "Discs.StateFolderAndPaths",
                      "Discs.StashNamesKeepAutoLast", "Discs.StateDiscFromRecordAndDiscIndexFile",
+                     "Discs.StateContentOfRzipAndOfOtherFiles", "Discs.StateContentIsBounded",
+                     "Discs.StateNamesItsDiscByTheDiscFilePath", "Discs.StateFileDiscReadsTheFile",
                      "Discs.StatePlanTable", "Discs.SwapStateRenamesAndNeverDeletes",
+                     "Discs.SwapStateTrustsWhatTheStateHolds", "Discs.SwapStateDoesNotRestoreAStashHoldingAnotherDisc", "Discs.SwapStateNeverOverwritesARelabelledOrAPutAsideState",
                      "Discs.RecordKeepsTheStateDiscAcrossDiscWrites", "Discs.PickerRowsAreAFingertipTall",
                      "Discs.PickerWindowFollowsTheSelection"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
@@ -1328,10 +1331,18 @@ class ArcadeRemapWiring(util.TestCase):
         xmb = section_new_side(patch, f"{NANO}/NanoMenuXmb.cpp")
         settle = SdAdoptWiring.body(xmb, "int NanoMenu::discSettle(const DiscIndexWrite& w, bool afterClose)")
         self.assertLess(settle.index("discWriteIndex(w)"), settle.index("nanodiscs::swapState("))
-        self.assertIn("nanodiscs::swapState(w.statePath, stateDisc, w.disc)", settle)
+        # The states are read first: what a state's own content names beats the record and the file times.
+        self.assertIn("nanodiscs::swapState(w.statePath, stateDisc, w.disc, &w.discs)", settle)
+        self.assertIn("state says disc %d, record said disc %d", settle)
+        self.assertIn("stateDisc = s.stateUsed;", settle)
         self.assertIn("t > w.writtenTime", settle)
         launch = SdAdoptWiring.body(xmb, "bool NanoMenu::discLaunchFile(")
         self.assertIn("nanodiscs::stateDiscOf(", launch)
+        # No guess from the state's age: the call takes no state time, and the overlay path (which records
+        # the disc before the game closes) reads the state's own content.
+        self.assertNotIn("stateTime", launch)
+        self.assertIn("nanodiscs::stateFileDisc(w.statePath, asCore)", launch)
+        self.assertLess(launch.index("nanodiscs::stateFileDisc("), launch.index("discWriteIndex(w)"))
         # Read before the disc index file is rewritten, which would make its index the launch's.
         self.assertLess(launch.index("nanodiscs::stateDiscOf("), launch.index("discSettle(w, false)"))
         self.assertLess(launch.index("nanodiscs::stateDiscOf("), launch.index("discWriteIndex(w)"))

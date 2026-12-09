@@ -1426,6 +1426,8 @@ Multi-Disc (.m3u)** (on by default) hides the disc files the playlist names.
   the game list); picking its disc again puts it back and resumes it. One
   resume point is kept for each disc. Memory card saves are not touched.
   Quick Resume and Recently Played keep resuming what is there.
+  Nano reads which disc a resume point is on from the resume point itself;
+  one it cannot tell is set aside and the disc starts fresh, never resumed.
 - **RetroArch** (a core that opens `.m3u`, such as Beetle PSX HW, PCSX
   ReARMed or Beetle Saturn) still gets the `.m3u`, so the game can change
   disc. Nano writes RetroArch's disc index file beside it before the launch
