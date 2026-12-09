@@ -46,6 +46,7 @@ PROGRAMS = {
     "scrapeplan": ("NanoScrapePlan.h", None, "test/unit/NanoScrapePlan_test.cpp"),
     "movegate": ("NanoMoveGate.h", None, "test/unit/NanoMoveGate_test.cpp"),
     "moveapp": ("NanoMoveApp.h", None, "test/unit/NanoMoveApp_test.cpp"),
+    "wifiresult": ("NanoWifiResult.h", None, "test/unit/NanoWifiResult_test.cpp"),
 }
 # Programs of several sources: the helpers (as Soong builds Nano, -Wextra on top) and the test.
 # NanoBiosUtil needs the BIOS catalogue, which needs OpenSSL and zlib (the host's OpenSSL 3 calls
@@ -720,6 +721,27 @@ class HostTests(util.TestCase):
                      "MoveGate.ALaunchWaitsForTheCardToMount", "MoveGate.TheCardWaitEndsAfter15Seconds",
                      "MoveGate.NoCardExpectedNoWait"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_wifi_result(self):
+        """Item wifipw (owner reports 2026-12-08), all of test/unit/NanoWifiResult_test.cpp: the reason Android
+        gives for a saved network in `dumpsys wifi` (that network's own entry only, never a counter row or
+        another network), the verdict from what the watch saw (connected wins; a reason ends the wait; 25 s
+        for a new network, 45 s for one that connected before; not found when it is not in the scan
+        results), what is forgotten and what asks for the password again, the words, the keys Android
+        refuses before a try, wpa_supplicant's events for the Linux build, and the Wireless Debugging
+        switch's network check."""
+        proc = self.build_and_run("wifiresult")
+        for name in ("AWrongPasswordIsRead", "EveryReasonAndroidGivesMapsToOneCause", "AnEnabledNetworkHasNoReason",
+                     "ANetworkMissingFromTheDumpIsNotFound", "AnotherNetworksFailureIsNotThisOnes",
+                     "ACounterRowAloneIsNoReason", "AScanResultOrStatusLineIsNoEntry", "TheSecondCopyOfANetworkIsRead",
+                     "ANameWithQuotesAndSpacesIsMatchedWhole", "ConnectedWinsOverAStaleReason",
+                     "AReasonEndsTheWaitAtOnce", "NothingYetKeepsWaiting", "ASilentSystemTimesOut",
+                     "ANetworkOutOfRangeIsNotFoundAtTheEnd", "ARefusedConnectCommandIsCouldNotConnect",
+                     "ANetworkThatConnectedBeforeGetsTheLongerWait", "ThePageNeverWaitsForever",
+                     "OnlyANewNetworkWithAWrongKeyIsForgotten", "OnlyAKeyProblemAsksForThePasswordAgain",
+                     "EveryFailureHasItsOwnWords", "APasswordAndroidWouldRefuseIsCaughtBeforeTheTry",
+                     "WpaSupplicantEventsMapToTheSameCauses", "WirelessDebuggingNeedsANetworkToTurnOn"):
+            self.assertIn("[       OK ] WifiResult." + name + "\n", proc.stdout)
 
     def test_gtest_stand_in_reports_failures(self):
         gxx = shutil.which("g++")

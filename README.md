@@ -124,6 +124,20 @@ trusts one access point: another router or Wi-Fi band asks again. SystemUI
 and Seedvault are never started in Nano mode, and Android backup runs in
 Android mode only. Android mode is unchanged.
 
+A wrong Wi-Fi password is now said so. Joining a network from Settings > Wi-Fi,
+the Internet Connection wizard or the first-boot setup shows what happened:
+"Wrong password" (and asks for the password again), "Network not found",
+"Connection timed out" or "Could not connect". In the wizard the Save page says
+"Connecting... Please wait..." until the network is joined, then shows the
+result (before, it said "Save completed" at once, whatever the outcome); OK on a
+failure goes back to the password with what you typed kept, or tries again.
+Back works throughout. A new network that is refused its password is not left
+saved. A WPA2 password under 8 characters is refused at once. The Developer
+Options switch Wireless Debugging does not turn on without a joined Wi-Fi
+network (as Android's own switch): it stays Off and says "Please connect to a
+Wi-Fi network". Not tried on a Cube yet (TODO.md, "Wi-Fi connect results and
+Wireless Debugging without a network").
+
 Since build 45 Nano also shows, in Nano mode:
 - **An app asking for a USB device** (Dolphin with a GameCube adapter, for
   example): a pop-up with the app's name, its package and the device. Allow
