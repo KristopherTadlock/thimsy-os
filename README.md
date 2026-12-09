@@ -824,6 +824,12 @@ It also changes Nano:
   Anbernic button, Close Game / Close App, or the app closing), the
   ES-DE theme returns to its home screen, with any Quick Menu, settings
   screen, Applications or ES-DE menu left open before the launch closed.
+- **Back to the searched game:** a game launched from the search returns to its
+  own system's game list with that game selected and in view (ES-DE, XMB, DSi and
+  Minima), however the game ends (it closes, Back is held, Home), not to the place
+  the cursor was before the search. If a rescan removed the game, the system's list
+  shows from the top. Launches from a system list, Recently Played, Favorites and
+  Collections return to that list as before.
 - **Browser controls:** with Brave, or [Fulguris](https://github.com/Slion/Fulguris)
   if it is installed, in front, gammapad turns the controller into a mouse and
   the browser's keyboard shortcuts, and the browser's own controller support
@@ -1179,7 +1185,8 @@ It also changes Nano:
   an app from the boot home: it hands off like every other launch instead of
   starting the app behind the home, which kept the screen and the controls.
 - **The first game after boot:** the Anbernic button opens the Quick Menu and
-  holding Back returns to the game list it was launched from. The overlay home,
+  holding Back returns to the game list it was launched from (for a game launched
+  from the search, the list of the game's own system, with the game selected). The overlay home,
   which starts at that first launch, reset the hand-off signal
   (`service.bootanim.exit`) the framework reads as "the app has taken over", and
   it now restores the system and game the launch came from.

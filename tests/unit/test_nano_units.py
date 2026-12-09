@@ -47,6 +47,7 @@ PROGRAMS = {
     "movegate": ("NanoMoveGate.h", None, "test/unit/NanoMoveGate_test.cpp"),
     "moveapp": ("NanoMoveApp.h", None, "test/unit/NanoMoveApp_test.cpp"),
     "launchguard": ("NanoLaunchGuard.h", None, "test/unit/NanoLaunchGuard_test.cpp"),
+    "returnplace": ("NanoReturnPlace.h", None, "test/unit/NanoReturnPlace_test.cpp"),
     "wifiresult": ("NanoWifiResult.h", None, "test/unit/NanoWifiResult_test.cpp"),
 }
 # Programs of several sources: the helpers (as Soong builds Nano, -Wextra on top) and the test.
@@ -685,6 +686,23 @@ class HostTests(util.TestCase):
                      "LaunchGuard.TheDualScreenPanelAppIsNeverEscClosedAndKeepsItsRule", "LaunchGuard.WhatTheOldAppDrew",
                      "LaunchGuard.TheLaunchedAppIsUsedOnlyWhereTheOverlayHasNoRecord",
                      "LaunchGuard.AStuckLaunchIsGivenUpAfterTwelveSeconds", "LaunchGuard.TheOverlayDropsOnlyOnAnAppThatDrew"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_return_place(self):
+        """Item searchret (2026-12-09): finding a launched game again in the current lists (NanoReturnPlace, a
+        header only, shared with the Linux build): the exact path in its own system, the same file under
+        another spelling, a playlist (.m3u) like any game, the system id keeping a same-named file in two
+        systems apart, a game gone from its system giving the system's top, a system gone giving nothing, a
+        Recently Played hit (no system id) searching every system but never guessing, and the one-shot
+        property's encode and decode with malformed input refused."""
+        proc = self.build_and_run("returnplace")
+        for name in ("ReturnPlace.TheExactPathInItsOwnSystem", "ReturnPlace.AMultiDiscPlaylistIsAGameLikeAny",
+                     "ReturnPlace.AnotherSpellingOfTheSameFile", "ReturnPlace.ASystemIdKeepsTheSameNameInTwoSystemsApart",
+                     "ReturnPlace.TheGameGoneFromItsSystemFallsBackToTheSystemTop",
+                     "ReturnPlace.TheGameIsNeverFoundInAnotherSystem", "ReturnPlace.TheSystemGoneMeansNothingToDo",
+                     "ReturnPlace.NoSystemIdSearchesEverySystemButNeverGuesses", "ReturnPlace.AnEmptySystemListsNothing",
+                     "ReturnPlace.TheExactPathBeatsAnEarlierSameFile", "ReturnPlace.EncodeDecodeRoundTrip",
+                     "ReturnPlace.MalformedInputIsRefused"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_display_target(self):
@@ -1810,6 +1828,91 @@ class LaunchHangWiring(util.TestCase):
         # Only when it changes: a second window of the same app is not another write.
         self.assertIn('!packageName.equals(android.os.SystemProperties.get("sys.gammaos.nano.win_drawn_pkg", ""))', hook)
 
+
+
+class SearchReturnWiring(util.TestCase):
+    """Item searchret: a game launched from the global search returns to its own system's list with the game
+    selected (source pins; the lookup itself is host-tested in test_return_place)."""
+
+    def setUp(self):
+        self.patch = util.slurp(PATCH, text=True)
+
+    def side(self, rel):
+        return section_new_side(self.patch, f"{NANO}/{rel}")
+
+    def test_the_search_notes_the_game_and_the_commit_points_record_it(self):
+        search = self.side("NanoMenuSearch.cpp")
+        act = SdAdoptWiring.body(search, "void NanoMenu::gsearchActivate()")
+        self.assertEqual(act.count("mLaunchSearchRom = "), 2)   # a ROM hit and a Recently Played hit
+        for kind in ("case PS3_RECENT:", "case PS3_ROM:"):
+            part = act[act.index(kind):]
+            self.assertLess(part.index("mLaunchSearchRom = "), part.index("launchXmbGame();"))
+        xmb = self.side("NanoMenuXmb.cpp")
+        self.assertEqual(xmb.count("noteLaunchPlace("), 3)   # a recent entry, DraStic Nano, the common tail
+        self.assertIn("noteLaunchPlace(-1, re.romPath);", xmb)
+        overlay = self.side("NanoMenuOverlay.cpp")
+        self.assertIn("noteLaunchPlace(fromRecent ? -1 : mXmbSystemIndex, romPath);", overlay)
+        # A cancelled disc picker records nothing: the note is made only after discGate has answered.
+        self.assertLess(overlay.index("if (discGate(romPath"), overlay.index("noteLaunchPlace("))
+
+    def test_a_refused_or_cancelled_launch_leaves_no_note_armed(self):
+        search = self.side("NanoMenuSearch.cpp")
+        act = SdAdoptWiring.body(search, "void NanoMenu::gsearchActivate()")
+        self.assertEqual(act.count("searchLaunchNoteSettle();"), 2)
+        self.assertIn("void NanoMenu::searchLaunchNoteSettle()", search)
+        # The disc picker's cancel sites drop the note too.
+        for rel in ("NanoMenu.cpp", "NanoMenuPS3Menu.cpp", "NanoMenuSystem.cpp", "NanoMenuXmb.cpp"):
+            self.assertIn("mLaunchSearchRom.clear();", self.side(rel), rel)
+        # The overlay: refusals after the note drop it, the SurfaceFlinger DraStic branch moves the menu.
+        overlay = self.side("NanoMenuOverlay.cpp")
+        self.assertGreaterEqual(overlay.count("mReturnPlaceRom.clear(); mReturnPlaceSys.clear();"), 2)
+        sf = overlay[overlay.index("overlay launch -> drastic-nano (SF host)"):]
+        self.assertLess(sf.index("returnPlaceApply(false);"), sf.index("overlayLaunchCommand("))
+
+    def test_the_menu_moves_onto_the_game_as_the_hand_off_starts(self):
+        for rel in ("NanoMenuInput.cpp", "NanoMenu.cpp", "NanoMenuOverlay.cpp"):
+            text = self.side(rel)
+            # The DraStic park keeps the process, so the one-shot property is not written there.
+            call = "returnPlaceApply(!drasticParkEnabled());" if rel == "NanoMenu.cpp" else "returnPlaceApply(true);"
+            self.assertIn(call, text, rel)
+            self.assertLess(text.index(call), text.index("ndsSaveReturnPath();"), rel)
+            self.assertLess(text.index(call), text.index("esdeSaveReturnPath();"), rel)
+        # The resident overlay keeps its process: moved, never persisted.
+        self.assertIn("returnPlaceApply(false);", self.side("NanoMenuOverlay.cpp"))
+
+    def test_the_place_is_looked_up_by_path_and_never_picks_another_game(self):
+        search = self.side("NanoMenuSearch.cpp")
+        apply_ = SdAdoptWiring.body(search, "void NanoMenu::returnPlaceApply(bool persist)")
+        self.assertIn("nanoreturnplace::resolve(", apply_)
+        self.assertIn("Kind::None) return;", apply_)
+        self.assertIn("if (!persist || mEsdeTheme || mNdsTheme) return;", apply_)   # ES-DE and DSi keep their own
+        self.assertIn('property_set("sys.gammaos.nano.return_game"', apply_)
+        place = SdAdoptWiring.body(search, "bool NanoMenu::placeMenuOnGame(int sysIdx, int gameIdx)")
+        self.assertIn("if (mEsdeTheme) {", place)
+        self.assertIn("mEsdeInGamelist = true;", place)
+        self.assertIn("buildRomSubmenu(sysIdx, lvl);", place)
+        self.assertIn("mListWrapSnap = true;", place)
+        tick = SdAdoptWiring.body(search, "void NanoMenu::returnPlaceTick()")
+        self.assertLess(tick.index("if (mReturnWant.empty()) return;"), tick.index("uptimeMillis()"))   # free when idle
+        self.assertIn("mLastPressMs > mReturnWantMs", tick)   # never once the user has moved
+        self.assertIn("returnPlaceTick();", self.side("NanoMenuInput.cpp"))
+        self.assertIn("returnPlaceReadProp();", self.side("NanoMenuPS3Menu.cpp"))
+
+    def test_the_legacy_carousel_returns_to_the_launched_game_not_the_one_under_the_cursor(self):
+        xmb = self.side("NanoMenuXmb.cpp")
+        self.assertNotIn("if (!mSearchActive && mXmbSystemIndex >= 0) {", xmb)
+        at = xmb.index("// Save return state (the legacy carousel)")
+        block = xmb[at:at + 700]
+        self.assertIn('snprintf(buf, sizeof(buf), "%d", sysIdx);', block)
+        self.assertNotIn("mXmbSystemIndex", block)
+
+    def test_the_helper_is_pure_and_built_into_nano(self):
+        header = arrangement.shipped_text(self.patch, f"{NANO}/NanoReturnPlace.h")
+        self.assertIsNotNone(header)
+        self.assertIsNotNone(arrangement.shipped_text(self.patch, f"{NANO}/test/unit/NanoReturnPlace_test.cpp"))
+        self.assertIn('#include "NanoReturnPlace.h"', SdAdoptWiring.added(self.patch, "NanoMenu.h"))
+        for banned in ("property_", "android/", "utils/", "cutils/", "ALOG"):
+            self.assertNotIn(banned, header)
 
 
 def section_new_side(patch, rel):

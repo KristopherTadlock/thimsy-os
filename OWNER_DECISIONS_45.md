@@ -879,3 +879,48 @@ The reports: "entering a wrong password for a wifi network gives no feedback tha
 ### wifipw-8: not done, and not proven
 - Not done: the Wi-Fi radio being off gives "Connection timed out" (the radio's state is not looked at before the wait); EAP networks (the wizard still sends them as WPA2, as before).
 - Not proven: nothing here was run on a Cube. Whether Android resets a network's disable reason when `connect-network` re-adds it (a stale reason would read as an instant failure), the exact `dumpsys wifi` text on this build (the parser follows `WifiConfiguration#toString`), and the timing of the 3-failure case are device checks (TODO.md).
+
+## searchret: a game launched from the search returns to its own system's list (owner request, 2026-12-09; TODO.md, "Return to the searched game")
+
+Owner: "When launching a game from the search list, returning to the nano menu should return to the position of that game. For example, launching a playstation game should return to the playstation playlist with that game selected."
+
+Found: nothing moved the home's cursors to a searched game. The menu came back to wherever the cursor was before the search was opened (ES-DE: its system and game; DSi: the saved card chain; XMB and Minima: the open lists). The legacy carousel (`persist.gammaos.nano.xmb_mode`) had a real bug: it saved the system under the cursor before the search with the search hit's game number, a wrong game.
+
+### searchret-1: the return rule for a global-search launch
+- Chosen here: after the game ends (it closes, Back is held 3 s, or Home), the menu shows the game's own system and its game list with that game selected and in view, in ES-DE, XMB, DSi and Minima. It applies to both kinds of game hit in the search, a game in a system and a game found through its Recently Played entry.
+- Done when the hand-off to the game begins (the end of the launch fade, or the overlay starting the app), not at the key press, so the menu does not jump during the fade. The three hand-off sites call `returnPlaceApply` right before `ndsSaveReturnPath` / `esdeSaveReturnPath`; the resident overlay calls it after the launch is committed.
+- To change: `NanoMenu::returnPlaceApply`, `placeMenuOnGame` (NanoMenuSearch.cpp). To go back to the old behaviour, stop setting `mLaunchSearchRom` in `gsearchActivate`.
+
+### searchret-2: the search stays closed, and its last text is kept
+- Chosen here: the search is closed by the launch (as before) and the system list shows. The last query is still filled in the next time the search is opened (existing behaviour, `mGSearchQuery` is not cleared).
+- To change: clear `mGSearchQuery` in `gsearchActivate`.
+
+### searchret-3: a game that is gone, a system that is gone
+- The game is looked up again by its system id and its path at the moment of the hand-off (`nanoreturnplace::resolve`, NanoReturnPlace.h): the exact path first, then the same file under another spelling of its folder (`sameFile`). Never another game.
+- The game is gone from its system (a rescan, a hide): the system's list with its top selected. The system is gone or turned off, or has no tile in the theme: the menu is left where it is.
+- After a restart of Nano (XMB, Minima) the game is looked up by its scraper key, and while the library is still loading the system's top is shown until the game appears (up to 20 s, never once a key is pressed).
+- To change: `nanoreturnplace::resolve`.
+
+### searchret-4: launches from Recently Played, Favorites, Collections and the system list are not changed
+- Found: a launch from a list returns to that list: in the DSi chain the level is saved by identity, ES-DE keeps its cursor, XMB and Minima keep the open stack in the resident overlay. That is the list the user came from, so it stays. Only a global-search launch is moved. The search does not list games "from collections", only systems, Recently Played and apps, so there is no collection case.
+- To change: set `mLaunchSearchRom` for the other launch routes too (`ps3XmbSelect`, the option menu's Start, `esdeSelect`).
+
+### searchret-5: XMB and Minima after a restart of Nano (the DRM home)
+- Found: unlike ES-DE (`sys.gammaos.nano.esde_return`) and DSi (`sys.gammaos.nano.nds_return`), XMB and Minima save nothing, so after a hand-off that exits Nano (the default, `persist.gammaos.nano.overlay_home` off) they came back to the Startup Menu target or the Game category's top. This was not measured on a Cube. Even a plain list launch probably did not return to its list there.
+- Chosen here: only a search launch writes a one-shot property, `sys.gammaos.nano.return_game` = `<system id>|<scraper key>`, read and cleared at the next start (`returnPlaceReadProp`), then applied by `returnPlaceTick` (one empty-string test a frame while nothing is pending). Plain list launches are not included, so nothing changes for them.
+- To change: write the same property for every game launch in `noteLaunchPlace` (make `mReturnPlaceRom` unconditional), which would also give XMB and Minima the return to the list on plain list launches.
+
+### searchret-6: the legacy carousel
+- Chosen here: `launchXmbGame` saves the launched game (its system and game) for the legacy carousel's return (`xmb_return_sys`, `xmb_return_game`), not the cursor's system with the hit's game number. A plain list launch writes the same numbers as before.
+- Not done: the legacy `launchSelectedAppShortcut` search path still writes -1 (a Recently Played return), as before.
+
+### searchret-7: multi-disc games, Dual Screen, Quick Resume
+- A multi-disc game is the playlist (.m3u) entry in its system, found like any game. The place is recorded where the launch is committed, after the disc picker has answered, so a cancelled picker leaves nothing behind; the note of the search survives the picker (it is the ROM path, compared at the commit).
+- Dual Screen: games have no panel launch (only apps do); a game from the search goes through the same launch. This change touches no pause or focus code, so the overlay on the second screen still never pauses the game.
+- Quick Resume (`NanoMenu.cpp` matches the ROM to a system and game for the legacy carousel only) is not changed: ES-DE, DSi, XMB and Minima come back to their default place after a Quick Resumed game, as before.
+
+### searchret-8: Linux (Thimsy Base)
+- Shared: NanoReturnPlace.h is pure (no Android calls) with its own host test (`test/unit/NanoReturnPlace_test.cpp`, 12 cases), for Linux's Nano through nanoplat. Linux gets the wiring (`placeMenuOnGame`, the property or file for the restart) when it takes these files; behaviour should match: system list, game selected.
+
+### searchret-9: not proven
+- Nothing was built or run on a Cube. The C++ in NanoMenuSearch.cpp (`placeMenuOnGame` and the rest) was checked by reading and by source pins, not compiled; the first AOSP build will compile it. How each theme scrolls the list to the selection (XMB column, Minima list, DSi carousel, ES-DE game list) was set the way the existing restores do (`ndsRestoreReturnPath`, `esdeApplyReturn`, `applyBootToTarget`) and has to be seen on the device.

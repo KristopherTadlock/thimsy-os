@@ -1285,6 +1285,19 @@ A RetroArch game that hangs on start (a broken auto save state, bad content or a
 - [ ] 12. The owner's sequence once more: after a failed start and its notice, press Back held and Home a few times; the menu stays up, nothing relaunches the broken game.
 - Follow-up (launchhang-6): setting aside a damaged auto save state is not done; decide the rule first.
 - Linux: thimsy-os-linux needs the same guard (NanoLaunchGuard.h is shared, the signals are the child's first frame); not done from this branch.
+### Return to the searched game (owner request 2026-12-09, item searchret): done, not tried on the Cube
+A game launched from the search returns to its own system's game list with that game selected (OWNER_DECISIONS_45.md searchret-1..9). Not compiled or run on a Cube yet.
+- [ ] 1. In each theme (ES-DE, XMB, DSi, Minima): with the cursor on another system, search a PlayStation game and launch it. Close the game: the menu shows PlayStation's list with that game selected and in view. Repeat with Back held 3 s, and with Home.
+- [ ] 2. A game of a system other than the one the cursor was on, and one from far down a long list (it is scrolled into view, not just selected).
+- [ ] 3. A game found through its Recently Played hit in the search: the same return to its system's list.
+- [ ] 4. A game removed by a rescan between the launch and the return (delete the file on the card with the game running, or remove the system's folder): the system's list, top selected; with the system removed, the menu is where it was; never another game.
+- [ ] 5. A multi-disc game (.m3u): the same return to the playlist entry; cancelling the disc picker leaves the menu where it was.
+- [ ] 6. The restart cases: the default (DRM) home, Nano exits at launch, for XMB, Minima, DSi and ES-DE; and the resident overlay (the first game after boot, or `persist.gammaos.nano.overlay_home` on). While the library is still loading after a restart, the system's top shows first and the game takes over.
+- [ ] 7. Unchanged: a launch from the system's list, from Recently Played, Favorites and a Collection returns to that list as before. The search text is still filled in the next time the search is opened.
+- [ ] 8. Dual Screen: a game from the search with the search or overlay on the second screen: the game is not paused by it; the return as in 1.
+- [ ] 9. Baseline to note: does XMB or Minima return to the list after a plain list launch in the default home (probably not; searchret-5)?
+- [ ] 10. The legacy carousel (`persist.gammaos.nano.xmb_mode`): a search launch returns to the launched game, not the game of the same number in the system under the old cursor.
+- Linux: NanoReturnPlace.h is shared (nanoplat); the wiring is not done from this branch.
 ### Wi-Fi connect results and Wireless Debugging without a network (owner reports 2026-12-08, item wifipw): done, not tried on the Cube
 A wrong Wi-Fi password is now said so on every screen that connects, and the Wireless Debugging switch says when it needs a Wi-Fi network (OWNER_DECISIONS_45.md wifipw-1..8). Nothing was run on a Cube; the code was not compiled (no AOSP build, by rule). Device checks:
 - [ ] 1. Settings > Wi-Fi, a WPA2 network never joined, wrong password (8 or more characters): "Wrong password. The network was not saved." (or "Wrong password: <name>" if it had connected before), the password prompt opens again for that network, `cmd wifi list-networks` no longer lists the new profile. `dumpsys wifi` before the forget shows `mNetworkSelectionDisableReason NETWORK_SELECTION_DISABLED_BY_WRONG_PASSWORD`; check the text matches what `nanowifi::parseDump` reads (keep the dump in the log).
