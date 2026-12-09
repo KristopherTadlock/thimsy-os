@@ -5,7 +5,7 @@
 - **Kept:**
   - DualStackControl and SecondaryHome (dual-screen devices);
   - Glimpse (the one gallery for full-Android mode; Nano has its own viewer);
-  - Brave (default browser, installed by setup); Fulguris instead on devices with 1.3 GB of RAM or less;
+  - Brave (default browser, installed by setup, first-run prompts answered by mods/16-brave-first-run.sh); Fulguris instead on devices with 1.3 GB of RAM or less;
   - Eleven, MusicFX, Etar, Contacts, LocalContactsBackup, Recorder, Profiles.
 
 Built image `out/target/product/tdgsi_arm64_ab` (system, product, system_ext) plus the apps setup installs (`gammaos/apps.list`, `mods/added-apps.txt`, Magisk via `customization.sh`), as of 2026-11-12. The RG Cube has no camera, no cellular modem or SIM, no NFC and no GPS.

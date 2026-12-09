@@ -998,6 +998,57 @@ class OfflineMods(ModCase):
         self.assertFails(self.run_mod("05"), "build.prop is a symbolic link")
         self.assertEqual(util.slurp(outside), prop)
 
+    # --- 16: Brave's first launch
+
+    def with_brave(self, nano):
+        """A tree as 15-update-apps.sh leaves it: Brave listed (1.4.4) or installed by setup.sh (1.2)."""
+        self.build(nano)
+        if nano:
+            with open(f"{self.system}/etc/gammaos/apps.list", "a") as f:
+                f.write("Brave|com.brave.browser|/system/etc/Brave_1.99.55_arm64.apk|minmem:1300000|\n")
+        else:
+            path = f"{self.system}/bin/setup.sh"
+            text = util.slurp(path, text=True).replace(
+                'echo "Installing Aurora Store."',
+                'echo "Installing Brave."\npm install /system/etc/Brave_1.99.55_arm64.apk\n\n'
+                'echo "Installing Aurora Store."', 1)
+            with open(path, "w") as f:
+                f.write(text)
+
+    def test_16_brave_first_run_nano(self):
+        self.with_brave(True)
+        self.assertOk(self.run_mod("16"))
+        self.assertIn("|com.brave.browser|/system/etc/Brave_1.99.55_arm64.apk|minmem:1300000|post_brave",
+                      util.slurp(f"{self.system}/etc/gammaos/apps.list", text=True))
+        setup = self.setup_sh()
+        self.assertIn(util.slurp(f"{util.MODS}/brave-first-run.hook", text=True), setup)
+        # The functions come before the configuration step, where apps.list's hooks are looked up.
+        self.assertLess(setup.index("post_brave() {"), setup.index('step "Starting configuration'))
+        before = util.manifest(self.system)
+        self.assertOk(self.run_mod("16"))
+        self.assertEqual(util.manifest(self.system), before)
+        self.assertEqual(setup.count("post_brave() {"), 1)
+
+    def test_16_brave_first_run_12(self):
+        self.with_brave(False)
+        self.assertOk(self.run_mod("16"))
+        setup = self.setup_sh()
+        self.assertEqual(setup.count("brave_first_run() {"), 1)
+        # After Brave's install, before permissions are granted.
+        self.assertLess(setup.index("pm install /system/etc/Brave_1.99.55_arm64.apk"),
+                        setup.index("brave_first_run() {"))
+        self.assertLess(setup.index("\nbrave_first_run\n"), setup.index('echo "Granting permissions to applications."'))
+        before = util.manifest(self.system)
+        self.assertOk(self.run_mod("16"))
+        self.assertEqual(util.manifest(self.system), before)
+
+    def test_16_needs_brave(self):
+        for nano in (True, False):
+            self.build(nano)
+            before = util.manifest(self.system)
+            self.assertFails(self.run_mod("16"), "run 15-update-apps.sh first")
+            self.assertEqual(util.manifest(self.system), before)
+
     # --- idempotence
 
     def test_second_run_changes_nothing(self):
