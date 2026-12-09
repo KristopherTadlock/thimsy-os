@@ -46,6 +46,7 @@ PROGRAMS = {
     "scrapeplan": ("NanoScrapePlan.h", None, "test/unit/NanoScrapePlan_test.cpp"),
     "movegate": ("NanoMoveGate.h", None, "test/unit/NanoMoveGate_test.cpp"),
     "moveapp": ("NanoMoveApp.h", None, "test/unit/NanoMoveApp_test.cpp"),
+    "launchguard": ("NanoLaunchGuard.h", None, "test/unit/NanoLaunchGuard_test.cpp"),
 }
 # Programs of several sources: the helpers (as Soong builds Nano, -Wextra on top) and the test.
 # NanoBiosUtil needs the BIOS catalogue, which needs OpenSSL and zlib (the host's OpenSSL 3 calls
@@ -669,6 +670,22 @@ class HostTests(util.TestCase):
                      "MoveApp.HandOverAfterTheRecordsChanged"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
+    def test_launch_guard(self):
+        """Item launchhang (2026-12-09): what a launch does about the app that runs (NanoLaunchGuard, a header
+        only, shared with the Linux build): the same live session is resumed, a different game of a responsive
+        emulator is asked to save first, an instance that never drew a window is stopped at once, a kept app
+        does not block another launch, a plain app is stopped, the Dual Screen panel app follows the keep rule,
+        and a launch that draws no window in 30 s is given up."""
+        proc = self.build_and_run("launchguard")
+        for name in ("LaunchGuard.NothingRunningNothingToDo", "LaunchGuard.TheSameLiveSessionIsResumedNotKilled",
+                     "LaunchGuard.ADifferentGameOfTheRunningEmulatorSavesFirst",
+                     "LaunchGuard.AnInstanceThatNeverDrewAWindowIsStoppedAtOnce",
+                     "LaunchGuard.KeepRunningAppsDoNotBlockAnotherLaunch", "LaunchGuard.AStandaloneAppIsStoppedUnlessKept",
+                     "LaunchGuard.TheDualScreenPanelAppIsNeverEscClosedAndKeepsItsRule", "LaunchGuard.WhatTheOldAppDrew",
+                     "LaunchGuard.TheLaunchedAppIsUsedOnlyWhereTheOverlayHasNoRecord",
+                     "LaunchGuard.AStuckLaunchIsGivenUpAfterTwelveSeconds", "LaunchGuard.TheOverlayDropsOnlyOnAnAppThatDrew"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
     def test_display_target(self):
         """The display Nano draws on (NanoDisplayTarget): a monitor as display 0 takes over, a second
         screen is another panel, and with the panel as dual screen mode's main screen the monitor is
@@ -1245,8 +1262,8 @@ class ArcadeRemapWiring(util.TestCase):
         added = SdAdoptWiring.added(patch, "NanoMenuOverlay.cpp")
         self.assertEqual(added.count("nanohotkeys::arcadeRemap("), 1)
         self.assertNotIn("nanohotkeys::arcadeRemap(coreSo, romPath)", overlay)
-        worker = overlay[overlay.index("    std::thread([this, old, pkg, amCmd, dualMonitor, arcadeCore, arcadeRom, discIndex]() {"):]
-        close = worker.index("        overlayCloseRunningApp(old, pkg);\n")
+        worker = overlay[overlay.index("    std::thread([this, old, oldFromProps, startsApp, pkg, amCmd, dualMonitor, arcadeCore, arcadeRom, discIndex]() {"):]
+        close = worker.index("        overlayCloseRunningApp(old, pkg, oldFromProps);\n")
         remap = worker.index("        if (!arcadeCore.empty()) nanohotkeys::arcadeRemap(arcadeCore, arcadeRom);\n"
                              "        emuSettingsSyncLaunch(pkg);")
         self.assertLess(close, remap)
@@ -1266,8 +1283,8 @@ class ArcadeRemapWiring(util.TestCase):
         there, over the one written before the launch."""
         patch = util.slurp(PATCH, text=True)
         overlay = section_new_side(patch, f"{NANO}/NanoMenuOverlay.cpp")
-        worker = overlay[overlay.index("    std::thread([this, old, pkg, amCmd, dualMonitor, arcadeCore, arcadeRom, discIndex]() {"):]
-        close = worker.index("        overlayCloseRunningApp(old, pkg);\n")
+        worker = overlay[overlay.index("    std::thread([this, old, oldFromProps, startsApp, pkg, amCmd, dualMonitor, arcadeCore, arcadeRom, discIndex]() {"):]
+        close = worker.index("        overlayCloseRunningApp(old, pkg, oldFromProps);\n")
         write = worker.index("        if (!discIndex.path.empty()) {\n"
                              "            const int err = discSettle(discIndex, true);   // its resume point too (discSettle)\n")
         start = worker.index("am start")
@@ -1297,8 +1314,8 @@ class ArcadeRemapWiring(util.TestCase):
         self.assertLess(launch.index("nanodiscs::stateDiscOf("), launch.index("discSettle(w, false)"))
         self.assertLess(launch.index("nanodiscs::stateDiscOf("), launch.index("discWriteIndex(w)"))
         overlay = section_new_side(patch, f"{NANO}/NanoMenuOverlay.cpp")
-        worker = overlay[overlay.index("    std::thread([this, old, pkg, amCmd, dualMonitor, arcadeCore, arcadeRom, discIndex]() {"):]
-        self.assertLess(worker.index("overlayCloseRunningApp(old, pkg);"), worker.index("discSettle(discIndex, true)"))
+        worker = overlay[overlay.index("    std::thread([this, old, oldFromProps, startsApp, pkg, amCmd, dualMonitor, arcadeCore, arcadeRom, discIndex]() {"):]
+        self.assertLess(worker.index("overlayCloseRunningApp(old, pkg, oldFromProps);"), worker.index("discSettle(discIndex, true)"))
         menu = section_new_side(patch, f"{NANO}/NanoMenu.cpp")
         self.assertNotIn("discSettle", menu)   # Quick Resume
         self.assertNotIn("swapState", menu)
@@ -1646,6 +1663,131 @@ class GamelistWriterWiring(util.TestCase):
         self.assertIn("    const status_t r = readyToRunSetup();\n", ready)
         self.assertIn("    if (r != NO_ERROR && mTypecThreadStarted) {\n", ready)
         self.assertIn("        _exit(1);\n", ready)
+
+
+class LaunchHangWiring(util.TestCase):
+    """Item launchhang (2026-12-09): a leftover or hung instance of an app never blocks the next launch,
+    and a launch that draws no window is given up. The decision itself (NanoLaunchGuard) is host-tested
+    in HostTests.test_launch_guard; these pin where Nano, system_server and the Back hold use it."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.patch = util.slurp(PATCH, text=True)
+        cls.overlay = section_new_side(cls.patch, f"{NANO}/NanoMenuOverlay.cpp")
+
+    def test_the_launch_closes_what_the_framework_says_runs_before_it_starts(self):
+        o = self.overlay
+        at = o.index("    std::string old = mOverlayPausedPkg;\n    bool oldFromProps = false;\n")
+        fallback = o[at:o.index("    mOverlayLaunchWatch = false;   // set by the worker", at)]
+        # The overlay has no record: the framework's launch_app, under the guard's own rule.
+        self.assertIn('GetProperty("sys.gammaos.nano.launch_app", "")', fallback)
+        self.assertIn("nanolaunchguard::useLaunchedApp(la, property_get_bool(\"sys.gammaos.nano.app_launched\", false), pkg,", fallback)
+        self.assertIn("mPanelApp, startsApp, drew)", fallback)   # never the second screen's app, never a non-start
+        self.assertIn("old = la;\n            oldFromProps = true;", fallback)
+        self.assertIn("la != \"com.gammaos.drasticsf\"", fallback)
+        # The worker closes it (as the overlay's own old app) before anything starts.
+        self.assertIn("        overlayCloseRunningApp(old, pkg, oldFromProps);\n", o)
+
+    def test_the_close_is_the_guards_decision(self):
+        o = self.overlay
+        close = o[o.index("void NanoMenu::overlayCloseRunningApp("):o.index("void NanoMenu::overlayLaunchFailed(")]
+        self.assertIn("const guard::Decision d = guard::decide(in);", close)
+        self.assertIn("in.old.drew = guard::drewFrom(old,", close)
+        self.assertIn('"sys.gammaos.nano.win_drawn_pkg"', close)
+        self.assertIn('"sys.gammaos.nano.launch_start_ms"', close)
+        # The kept apps and the never-drew ones are decided before any ESC is sent.
+        self.assertLess(close.index("case guard::Step::LeaveRunning:"), close.index("sys.gammaos.nano.overlay_esc"))
+        self.assertLess(close.index("case guard::Step::ForceStopNow:"), close.index("sys.gammaos.nano.overlay_esc"))
+        force = close[close.index("case guard::Step::ForceStopNow:"):close.index("case guard::Step::EscThenForceStop:")]
+        self.assertIn('am force-stop %s', force)
+        self.assertNotIn("overlay_esc", force)   # nothing to save: no ESC wait
+        # The ESC wait is the decision's bound, a game that responds is still asked to save.
+        self.assertIn("i < d.escWaitMs / 100", close)
+        # With no process of a framework-named app nothing is waited for and no ESC can go astray.
+        self.assertIn("in.old.running = !oldPids.empty() || !fromProps;", close)
+
+    def test_a_cold_start_is_watched_and_the_signals_are_set_before_the_start(self):
+        o = self.overlay
+        cold = o.index("        const bool cold = startsApp")
+        self.assertIn('pkg != "com.gammaos.drasticsf"', o[cold:cold + 200])
+        sets = o[cold:o.index("mOverlayLaunchStartedMs = uptimeMillis();", cold) + 50]
+        self.assertLess(sets.index('"sys.gammaos.nano.win_drawn_pkg", cold ? "" : pkg.c_str()'), sets.index('"sys.gammaos.nano.launch_app"'))
+        self.assertLess(sets.index('"sys.gammaos.nano.launch_start_ms"'), sets.index('"sys.gammaos.nano.launch_app"'))
+        self.assertIn("mOverlayLaunchWatch = cold;", sets)
+        # Warm by any of three signs: a kept app, the app in front, a process of it (one missed lookup is not "cold").
+        self.assertIn("!backgroundHas(pkg) && overlayResolveForegroundPkg() != pkg &&", o[cold:cold + 400])
+        # The watch is set before the time, and the time is 0 until the start command (the old app closing is not counted).
+        self.assertLess(sets.index("mOverlayLaunchWatch = cold;"), sets.index("mOverlayLaunchStartedMs = uptimeMillis();"))
+        self.assertIn("    mOverlayLaunchStartedMs = 0;", o)
+        # Armed false with the launch (a DraStic hand-off and Back held end it too), true only from the worker.
+        self.assertIn("    mOverlayLaunchWatch = false;   // set by the worker when this is a cold start of an app (below)\n"
+                      "    mOverlayLaunchStartedMs = 0;   // set by the worker at the start command: until then the old app is closing\n"
+                      "    mOverlayLaunchPending = true;", o)
+        self.assertIn("        mOverlayLaunchWatch = false;   // the DS player takes the panel itself", o)
+
+    def test_the_menu_gives_up_a_launch_that_draws_no_window(self):
+        o = self.overlay
+        start = o.index("            // launchhang: a cold start is watched")
+        ceiling = o.index("(startedAt > 0 ? sinceStart > ceiling : el > 45000)", start)
+        poll = o[start:ceiling + 60]
+        self.assertIn('GetProperty("sys.gammaos.nano.win_drawn_pkg", "") == mOverlayLaunchTarget', poll)
+        self.assertIn("nanolaunchguard::launchReady(watching, drawn,", poll)
+        self.assertLess(poll.index("nanolaunchguard::startFailed(watching, drawn, switchInProgress,"),
+                        poll.index("overlayLaunchFailed(mOverlayLaunchTarget);"))
+        # Not dismissed onto nothing at 12 s, and the 12 s / the give-up count from the start command,
+        # not from the hand-off (an ESC wait of 10 s before it must not use them up).
+        self.assertIn("const int64_t ceiling = (watching && !drawn) ? 90000 : 12000;", poll)
+        self.assertIn("const int64_t sinceStart = startedAt > 0 ? now - startedAt : 0;", poll)
+        self.assertIn("if (startedAt > 0 && nanolaunchguard::startFailed(", poll)
+        at = o.index("void NanoMenu::overlayLaunchFailed(")
+        failed = o[at:o.index("    mDisplayDirty = true;\n}\n", at)]
+        # The signals clear before the stop (it cannot start the app again), then the menu is the launcher and says so.
+        self.assertLess(failed.index('"sys.gammaos.nano.app_launched", "0"'), failed.index("am force-stop"))
+        self.assertLess(failed.index("am force-stop"), failed.index('overlayStayAsLauncher("launch failed")'))
+        self.assertLess(failed.index('overlayStayAsLauncher("launch failed")'), failed.index("showXmbMessage("))
+        self.assertIn('trDyn(game ? "The game did not start" : "The app did not start")', failed)
+        self.assertIn('trDyn("It was stopped. You can try again.")', failed)
+        self.assertIn("mOverlayLaunchPending = false;", failed)
+
+    def test_the_strings_are_translated(self):
+        import json
+        for key in ("The game did not start", "The app did not start", "It was stopped. You can try again."):
+            for lang in ("ar", "da", "de", "el", "es", "fi", "fr", "he", "it", "ja", "ko", "nb", "nl", "pl", "pt",
+                         "ru", "sv", "th", "tr", "zh-cn", "zh-tw"):
+                rel = f"{NANO}/ps3xmb/i18n/{lang}.json"
+                side = section_new_side(self.patch, rel)   # the keys are appended: they are in the patch's hunk
+                self.assertIn(json.dumps(key) + ": ", side, f"{lang}: {key}")
+
+    def test_the_panels_old_app_follows_the_keep_rule(self):
+        o = self.overlay
+        panel = o[o.index("    const std::string oldPanel = "):o.index("    panelAppAdopt(pkg);", o.index("    const std::string oldPanel = "))]
+        self.assertIn("in.old.onPanel = true;", panel)
+        self.assertIn("backgroundHas(oldPanel) || overlayHasForegroundService(oldPanel)", panel)
+        self.assertIn("== nanolaunchguard::Step::ForceStopNow", panel)
+        # The blind stop in front of the start is gone.
+        self.assertNotIn('c += "am force-stop " + nanolaunch::shellQuote(mPanelApp)', o)
+
+    def test_the_guard_is_built_into_nano_and_unit_tested(self):
+        header = arrangement.shipped_text(self.patch, f"{NANO}/NanoLaunchGuard.h")
+        test = arrangement.shipped_text(self.patch, f"{NANO}/test/unit/NanoLaunchGuard_test.cpp")
+        self.assertIsNotNone(header)
+        self.assertIsNotNone(test)
+        menu = SdAdoptWiring.added(self.patch, "NanoMenu.h")
+        self.assertIn('#include "NanoLaunchGuard.h"', menu)
+        # No Android calls in it: Nano's Linux build shares it (nanoplat).
+        for banned in ("property_", "android/", "utils/", "cutils/", "ALOG"):
+            self.assertNotIn(banned, header)
+
+    def test_system_server_writes_the_drawn_signal_once_per_activity_for_nanos_app_only(self):
+        hook = arrangement.section_post(self.patch, "frameworks/base/services/core/java/com/android/server/wm/ActivityRecord.java")
+        self.assertIsNotNone(hook)
+        at = hook.index("    void onFirstWindowDrawn(WindowState win) {")
+        hook = hook[at:hook.index("// stop tracking", at)]
+        self.assertIn('android.os.SystemProperties.get("sys.gammaos.nano.launch_app", ""))', hook)
+        self.assertIn('android.os.SystemProperties.set("sys.gammaos.nano.win_drawn_pkg", packageName);', hook)
+        # Only when it changes: a second window of the same app is not another write.
+        self.assertIn('!packageName.equals(android.os.SystemProperties.get("sys.gammaos.nano.win_drawn_pkg", ""))', hook)
+
 
 
 def section_new_side(patch, rel):
