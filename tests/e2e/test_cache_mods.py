@@ -81,6 +81,10 @@ class CacheMods(ModCase):
                          "c4ff5faf1c3828e6b438d10ca76b49be605604c4ebe055b2ebcc612106f0b997")
         self.assertIn("cmd role add-role-holder --user 0 android.app.role.BROWSER com.brave.browser", self.setup_sh())
         self.assertEqual(self.shim_calls("curl"), [])
+        # Mod 16 then gives Brave its first-run hook (15's replace left Brave with none).
+        self.assertOk(self.run_mod("16"))
+        self.assertIn("Brave|com.brave.browser|/system/etc/Brave_1.99.55_arm64.apk|minmem:1300000|post_brave", self.apps())
+        self.assertIn("brave_first_run() {", self.setup_sh())
 
     def test_40_45_46_added_apps(self):
         self.seed("apps", "scummvm")

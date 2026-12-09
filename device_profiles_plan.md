@@ -225,7 +225,7 @@ core for a platform):
 | **Winlator** (PC) | | | | ● | LGPL-2.1. Adreno via Turnip; Mali through Vortek, slower |
 | **GameNative** (PC, Steam library) | | | | ● | GPL-3.0 |
 | Aurora Store, Shattered Pixel Dungeon | ● | ● | ● | ● | |
-| Brave / Fulguris | Fulguris | by RAM (today's 1.3 GB rule) | Brave | Brave | |
+| Brave / Fulguris | Fulguris | by RAM (today's 1.3 GB rule) | Brave (first-run prompts answered, mods/16-brave-first-run.sh) | Brave | |
 | Android Games helper | ● | ● | ● | ● | |
 
 **GPU driver packs** (GPU family layer, Large and Ultra only):

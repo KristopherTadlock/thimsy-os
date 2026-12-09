@@ -11,6 +11,7 @@
 #   Magisk 30.6          the boot image is patched with this version; the app
 #                        can update itself and the boot image after setup
 #
+# (mods/16-brave-first-run.sh answers Brave's first-run prompts.)
 # Brave is made the default browser on a fresh setup, so a choice made later
 # survives setup re-running on a Nano/Android switch. Setup skips Brave on
 # devices with 1.3 GB of RAM or less; on the 1.4.4 base those get Fulguris

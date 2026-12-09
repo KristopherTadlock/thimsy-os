@@ -74,6 +74,17 @@ so a browser chosen later stays chosen. Setup skips Brave on devices with
 1.3 GB of RAM or less; on the 1.4.4 base they get Fulguris, a lighter browser,
 as their default instead (the `maxmem:` condition in `apps.list`).
 
+A fresh Brave opens straight to a usable browser: setup (`mods/16-brave-first-run.sh`,
+set out in `mods/brave-first-run.hook`) answers its welcome and onboarding pages, the
+crash-report choice (usage and crash reports off; Brave's own privacy-preserving P3A analytics and stats ping stay at Brave's defaults, switchable in Brave Settings > Privacy and security), the rating and Rewards promos, and Android's
+notification dialog (denied), and blocks sites asking for notifications, location,
+microphone or camera by default. It does so only for a Brave that has never run, so an
+update or a setup re-run keeps a used profile. The user can still allow notifications in
+Android Settings > Apps > Brave, and a site's permissions in Brave's site settings.
+Safe Browsing, HTTPS upgrades and Shields are untouched. To get a prompt back, remove its
+line from the hook (`OWNER_DECISIONS_45.md`, brave-1 to brave-4). Android only: not on the
+Linux build.
+
 Aurora Store comes from IzzyOnDroid, which only keeps recent versions, so its
 link in `mods/15-update-apps.sh` will need updating for later builds.
 Magisk stays at 30.6, the version the boot image is patched with, and

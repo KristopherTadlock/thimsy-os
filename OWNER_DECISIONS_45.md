@@ -687,3 +687,37 @@ The rule: holding Back for three seconds always returns to Nano's menu. Nano com
 - "Overwrite on SD Card" went ahead when Nano's gamelist writes had not finished: it asks again.
 - Discs: the overlay's early write of the disc index file now updates Nano's record with it (a launch that never ran left Nano's write to be taken for RetroArch's, which could set a disc's real resume point aside under another disc's name, over that disc's); RetroArch's rewrite at the close is told by the disc it names or the nanosecond time; a state that cannot be set aside is not launched over from the home (the disc starts on its own).
 - Left: m3u-8's rule for entries from build 48 and earlier (a state at least as new as the disc index file is on that file's disc) is wrong in the reported bug's own pattern when that session auto-saved: the wrong disc can keep loading, nothing is lost. Owner to decide whether such entries count as unknown (set aside as `.nano-prev`).
+
+## brave: Brave starts without its first-run prompts (owner request, 2026-12-09; TODO.md, "Brave's first launch")
+
+Owner: "The brave browser prompts the user a few times on a fresh install. Can we configure the browser before hand to deny all of those prompts so the user can immediately start browsing the first time brave is launched?" Code: `mods/16-brave-first-run.sh` (puts it in setup) and `mods/brave-first-run.hook` (the setup code, with the key names). Nothing here ran on a Cube: the key names come from a used Brave 1.99.55 profile and brave-core's `OnboardingPrefManager`, so the first device check may find a prompt still shown (TODO.md says what to write down).
+
+### brave-1: no welcome or onboarding pages; Chromium usage and crash reports off (Brave P3A and stats stay on)
+- Chosen: setup writes Brave's Android preferences (`shared_prefs/com.brave.browser_preferences.xml`) before Brave's first launch with the welcome/onboarding flags answered (`first_run_flow`, `onboarding`, `onboarding_v2`, `p3a_onboarding`, `p3a_crash_reporting_message_shown`) and `Chrome.Privacy.UsageAndCrashReportingPermittedByUser` false. No "Consent To Send Stats" file is made, so Chromium usage and crash uploads stay off. Brave's own P3A analytics and stats ping live in `Local State`, which setup does not write (a partial file could not be checked for merging), so they stay at Brave's defaults (on) with the P3A notice marked seen. Setup does not hide that: the user turns them off in Brave Settings > Privacy and security.
+- To change: delete the matching line from the seed in `mods/brave-first-run.hook`, or set the usage line to `true` to opt in, and rebuild. On a device: Brave Settings > Privacy and security.
+
+### brave-2: notifications are denied by Android, and can be allowed later
+- Chosen: setup runs `pm revoke` and `pm set-permission-flags ... user-fixed` for Brave's POST_NOTIFICATIONS, so Android's notification dialog never shows. Brave's own reminder notifications (`one_time_notification`, `dormant_users_notification`, `brave_stats_notification`) are answered off too.
+- To change: Android Settings > Apps > Brave > Notifications turns them on (the flag does not lock that switch). To get the Android dialog back, delete the two `pm` lines in `brave_first_run` and rebuild.
+
+### brave-3: sites cannot ask for notifications, location, microphone or camera
+- Chosen: a minimal `app_chrome/Default/Preferences` blocks those four site permissions by default (value 2), so no site prompt appears. Brave's site settings still let the user allow a site. It is written only when that file does not exist, and it is a separate function (`brave_site_defaults`), so it can be dropped alone.
+- To change: delete the `brave_site_defaults` call (or set a value to 3 to ask again), rebuild. On a device: Brave Settings > Site settings.
+
+### brave-4: the retention, rating, Rewards and search-widget promos are pushed out
+- Chosen: `rate` is answered, and `next_rate_date`, `next_rewards_onboarding_modal_date` and `rewards_onboarding_icon_timing` are set to 1 January 2100 (a fixed value, not the clock: the device clock at setup may be wrong). The search-widget and data-saving promos are answered off. What the dates and the `brave_default_*` counters exactly do is read from key names only.
+- To change: delete those lines from the seed. Brave News, VPN, Wallet and the web-discovery card have no known key to answer, so they are not seeded; if one shows on the first device check, its key is added then.
+
+### brave-5: only a Brave that has never run is seeded
+- Chosen: the hook does nothing when Brave's preferences file or its `Local State` exists, so a setup re-run (a Nano/Android switch), an update over the top, and a used profile keep their bookmarks, settings and any permission the user allowed. A wipe of Brave's data seeds it again at the next setup run only, not at the next launch.
+- To change: nothing needed; to force it on a used Brave, clear Brave's data and run setup again.
+
+### brave-6: Safe Browsing, HTTPS upgrades and Shields are not touched
+- Chosen: no key for them is in the seed, and the seed has no account, sync or personal key. Brave's own defaults stay (blocking on).
+
+### brave-7: the default browser stays as `mods/15-update-apps.sh` sets it
+- Chosen: setup already makes Brave the browser role holder on a fresh setup, so Brave's "make Brave default" dialog should not show; nothing new is claimed here. If the device test shows it anyway, a `--no-default-browser-check` command-line step is the next thing to try (not used now: a global file read by every Chromium app).
+- Command-line flags (`/data/local/tmp/chrome-command-line`, `--disable-fre`) are held back for the same reason; policies and managed configuration need a device-policy controller, which the Cube has none of.
+
+### brave-8: Linux parity is not applicable
+- Brave is an Android app; the Linux build has its own browser story (linux plans) and no Brave. Fulguris (low-memory devices) is not seeded either: it has no such prompts to answer.
