@@ -14,6 +14,7 @@ emulators:
   - { id: armsx2, name: ARMSX2, systems: "PlayStation 2", requires: { android_api: 33, armv82: true } }
   - { id: hakux, name: hakuX, systems: "Xbox", requires: { vulkan: true } }
   - { id: vita3k, name: Vita3K, systems: "PS Vita", requires: { vulkan: true } }
+  - { id: yabasanshiro2, name: YabaSanshiro 2, systems: "Saturn" }
   - { id: scummvm, name: ScummVM, systems: "Point-and-click adventures" }
 apps:
   - { id: aurora-store, name: Aurora Store }

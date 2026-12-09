@@ -56,7 +56,10 @@ Still to do: build, confirm the image (section 4), commit with the patch.
 ### 1.5 Checked and fine
 
 RetroArch, PPSSPP (including its `flash0` fonts), Flycast, Aurora Store, Brave, Magisk, Dolphin,
-ARMSX2, Azahar, WatermelonDS, Vita3K, hakuX (GPL-3.0, an xemu fork), ScummVM, Shattered Pixel
+ARMSX2, Azahar, WatermelonDS, Vita3K, hakuX (GPL-3.0, an xemu fork), YabaSanshiro 2 (GPL-2.0-or-later source, built by
+`tools/yabasanshiro2`; its Google, Firebase and AndroidX libraries are proprietary or Apache-licensed
+binaries linked into the free app; its icons and art are in the GPL
+source tree and not separately licensed, to confirm), ScummVM, Shattered Pixel
 Dungeon, malisx2 (MIT, Mesa-based), the bundled ROMs and their art (`mods/rom-licenses`), the
 Colorful (Simplified) theme apart from Gilroy, Akrobat and Font Awesome, the RetroArch XMB icons
 Nano copies (CC BY). DraStic's `nds_firmware_modified.bin` is a generated settings stub (149
