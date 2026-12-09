@@ -22,6 +22,7 @@ PROMPT = NANO + "NanoMenuPrompt.cpp"
 HEADER = NANO + "NanoMenu.h"
 PLAN = NANO + "NanoSuspendPlan.h"
 IME = "packages/apps/ShaderControl/java/com/gammaos/shadercontrol/NanoImeService.java"
+IME_CHOICE = "packages/apps/ShaderControl/java/com/gammaos/shadercontrol/NanoImeChoice.java"
 
 
 class DualFocus(dual.Sections):
@@ -138,6 +139,51 @@ class DualFocus(dual.Sections):
         self.assertIn("selectDefaultIme();", tick)
         self.assertIn("panelAppTick", self.left(OVERLAY))
         self.assertIn("    imeAwayTick();\n    panelTouchSync();", self.left(OVERLAY))
+
+    def test_the_switch_does_not_depend_on_the_enabled_list(self):
+        """Live 2026-12-09 (build 49): getEnabledInputMethodList() in the service came back without LatinIME,
+        so nothing switched and Nano's 1-px keyboard stayed current under Brave's address bar."""
+        ime = self.left(IME)
+        away = ime[ime.index("    private void switchAway() {"):ime.index("    private static boolean write(")]
+        # Enabled list first, then every installed one, each failure logged with the list sizes.
+        self.assertLess(away.index("imm.getEnabledInputMethodList()"), away.index("imm.getInputMethodList()"))
+        self.assertIn('"no other keyboard found: list sizes "', away)
+        self.assertIn("switchInputMethod(id);", away)
+        # An exception or a service still alive after 500 ms is a second try, then Nano's.
+        self.assertIn("SWITCH_CHECK_MS = 500", ime)
+        self.assertIn("switchToNextInputMethod(false)", away)
+        self.assertIn("if (threw) {", away)   # the next-keyboard switch only after a refused one, not a late one
+        self.assertIn('PROP + "ime_need_switch"', away)
+        self.assertIn('PROP + "ime_other"', away)
+        self.assertIn("mMain.removeCallbacks(mSwitchCheck);   // the switch took", ime)
+        # The restore direction never asks the service's lists: Nano does it as root with "ime enable; ime set".
+        self.assertNotIn("getEnabledInputMethodList", ime[ime.index("public void onFinishInputView"):ime.index("    private boolean fieldOnSecondScreen")])
+        self.assertIn("NanoImeChoice.choose(getPackageName(), cands)", ime)
+        self.assertIn("class NanoImeChoice", self.left(IME_CHOICE))
+
+    def test_nano_switches_as_root_when_the_service_could_not(self):
+        text = self.left(OVERLAY)
+        fb = dual.function(text, "void NanoMenu::imeFallbackTick() {")
+        for part in ('"sys.gammaos.nano.ime_need_switch"', 'property_set("sys.gammaos.nano.ime_need_switch", "");',
+                     "mPanelApp.empty()", "mPanelApp != need", "mOskOverApp", "mImeFallbackTries >= 3",
+                     "grep -m1 mCurMethodId", "com.gammaos.shadercontrol", "ime list -s", "pickOtherIme(list, hint)",
+                     "selectIme(id);"):
+            self.assertIn(part, fb)
+        # The restore may have run during the lookups: rechecked before and after the switch.
+        self.assertEqual(fb.count('property_get_bool("sys.gammaos.nano.ime_away", false)'), 2)
+        self.assertLess(fb.index("selectIme(id);"), fb.rindex("selectDefaultIme();"))
+        pick = dual.function(text, "static std::string pickOtherIme(const std::string& listOut, const std::string& hint) {")
+        self.assertIn('rfind("com.gammaos.shadercontrol/", 0) == 0', pick)
+        self.assertIn('find("latin")', pick)
+        # Only while the second screen's keyboard is in use; the tick still ends it when the app is gone.
+        tick = dual.function(text, "void NanoMenu::imeAwayTick() {")
+        self.assertLess(tick.index("imeFallbackTick();"), tick.index("selectDefaultIme();"))
+        self.assertLess(tick.index('property_get_bool("sys.gammaos.nano.ime_away", false)'), tick.index("imeFallbackTick();"))
+        for part in ('property_set("sys.gammaos.nano.ime_need_switch", "");', "mImeFallbackTries = 0;"):
+            self.assertIn(part, tick)
+        header = self.left(HEADER)
+        for decl in ("void imeFallbackTick();", "int mImeFallbackTries = 0;"):
+            self.assertIn(decl, header)
 
     def test_header_declares_what_the_overlay_uses(self):
         header = self.left(HEADER)
