@@ -9086,7 +9086,7 @@ index 00000000000..5d320e97068
 +#endif // GAMMAOS_NANO_BIDI_H
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.cpp b/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.cpp
 new file mode 100644
-index 00000000000..47cebbfe961
+index 00000000000..f1553f4369a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.cpp
 @@ -0,0 +1,1245 @@
@@ -9136,7 +9136,7 @@ index 00000000000..47cebbfe961
 +    // Required
 +    {"ps2", SEC_REQUIRED, true, "PlayStation 2", "ARMSX2", "", "Any other PS2 BIOS that ARMSX2 accepts is installed too."},
 +    {"vita", SEC_REQUIRED, true, "PS Vita", "Vita3K", "", "Free download from Sony, any version 3.60 or later."},
-+    {"saturn", SEC_REQUIRED, true, "Saturn", "YabaSanshiro, Beetle Saturn", "", "Beetle Saturn needs the BIOS of the game's region."},
++    {"saturn", SEC_REQUIRED, true, "Saturn", "Beetle Saturn", "", "Beetle Saturn needs the BIOS of the game's region."},
 +    {"3do", SEC_REQUIRED, true, "3DO", "Opera", "", ""},
 +    {"lynx", SEC_REQUIRED, false, "Atari Lynx", "Beetle Lynx", "", ""},
 +    {"coleco", SEC_REQUIRED, false, "ColecoVision", "GearColeco", "", ""},
@@ -9230,8 +9230,8 @@ index 00000000000..47cebbfe961
 +    File{"vita", "PSVUPDAT.PUP", "System software", MATCH_PUP, 0, 0, "", "", REC_ALL, {S(SLOT_VITA3K, "")}},
 +    File{"vita", "PSP2UPDAT.PUP", "Font package", MATCH_PUP, 0, 0, "", "", REC_ALL, {S(SLOT_VITA3K, "")}},
 +
-+    // Saturn: YabaSanshiro reads saturn_bios.bin, then sega_101.bin, then mpr-17933.bin; Beetle
-+    // Saturn sega_101.bin (Japan) and mpr-17933.bin (USA, Europe).
++    // Saturn: Beetle Saturn reads sega_101.bin (Japan) and mpr-17933.bin (USA, Europe). saturn_bios.bin
++    // (Japan v1.00) was the YabaSanshiro core's file; it is still copied for Japan, as a spare name.
 +    F("saturn", "mpr-17933.bin", "USA / Europe", 524288, "faa8ea183a6d7bbe5d4e03bb1332519800d3fbc3", "3240872c70984b6cbfda1586cab68dbe", REC_USA | REC_EUR, RA("")),
 +    F("saturn", "sega_101.bin", "Japan", 524288, "df94c5b4d47eb3cc404d88b33a8fda237eaf4720", "85ec9ca47d8f6807718151cbcca8b964", REC_JPN, RA("")),
 +    F("saturn", "saturn_bios.bin", "Japan v1.00", 524288, "2b8cb4f87580683eb4d760e4ed210813d667f0a2", "af5828fdff51384f99b3c4926be27762", 0, RA("", SLOTF_SATURN_SEL)),
@@ -10337,7 +10337,7 @@ index 00000000000..47cebbfe961
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.h b/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.h
 new file mode 100644
-index 00000000000..28b1c27cdff
+index 00000000000..7b1b56d19b5
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.h
 @@ -0,0 +1,208 @@
@@ -10415,7 +10415,7 @@ index 00000000000..28b1c27cdff
 +
 +// Slot flags.
 +enum {
-+    SLOTF_SATURN_SEL = 1,   // YabaSanshiro's saturn_bios.bin: only for Japan, or when no other Saturn BIOS is there
++    SLOTF_SATURN_SEL = 1,   // the saturn_bios.bin spare name: only for Japan, or when no other Saturn BIOS is there
 +    SLOTF_SELECT = 2,       // the emulator has one selection (ARMSX2 bios pref): recommended region first
 +    SLOTF_IF_ABSENT = 4,    // name-matched: install only when the target does not exist
 +    SLOTF_PREF_64DD = 8,    // M64Plus FZ: set japanIdlPath64dd when empty
@@ -10434,7 +10434,7 @@ index 00000000000..28b1c27cdff
 +    int section;
 +    bool listed;            // shown in the setup / Install Your Own BIOS Files dialog
 +    const char* system;     // "Saturn"
-+    const char* emulators;  // "YabaSanshiro, Beetle Saturn"
++    const char* emulators;  // "Beetle Saturn"
 +    const char* qualifier;  // "" or e.g. "Famicom Disk System games"
 +    const char* note;       // "" or a short note shown in the row
 +};
@@ -12802,7 +12802,7 @@ index 00000000000..09d8083bbe6
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.cpp b/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.cpp
 new file mode 100644
-index 00000000000..6f7d1125d6c
+index 00000000000..38e85e8ceea
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.cpp
 @@ -0,0 +1,1394 @@
@@ -13608,7 +13608,7 @@ index 00000000000..6f7d1125d6c
 +            if (!pk.installed(slotPackage(s.kind))) { notInstalled.insert(slotAppName(s.kind)); continue; }
 +            const std::string b = base(s.kind);
 +            if (b.empty()) { noFolder.insert(slotAppName(s.kind)); continue; }
-+            if (s.flags & SLOTF_SATURN_SEL) {   // YabaSanshiro's own file: Japan, or no other Saturn BIOS there
++            if (s.flags & SLOTF_SATURN_SEL) {   // The spare saturn_bios.bin: Japan, or no other Saturn BIOS there
 +                bool other = pathExists(b + "/mpr-17933.bin") || pathExists(b + "/sega_101.bin");
 +                for (const auto& o : matches) if (o.name == "mpr-17933.bin" || o.name == "sega_101.bin") other = true;
 +                if (region != REGION_JPN && other) continue;
@@ -39019,7 +39019,7 @@ index dcd7bbaf475..d8766881fe3 100644
 +
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenu.h b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
-index 88e7cae6699..85fa6e37333 100644
+index 88e7cae6699..67cf5e56a7a 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 @@ -20,6 +20,7 @@
@@ -40879,7 +40879,7 @@ index 88e7cae6699..85fa6e37333 100644
 +    struct BiosDialogFile { std::string name, sha1, desc; };            // one version of a file
 +    struct BiosDialogRow {                                                // one line of the dialog
 +        bool required = false; std::string qualifier;                     // "" or e.g. "Famicom Disk System games"
-+        std::string system, emulators;                                    // "Saturn", "YabaSanshiro, Beetle Saturn"
++        std::string system, emulators;                                    // "Saturn", "Beetle Saturn"
 +        std::vector<BiosDialogFile> recommended;                          // shown in the row (1..n files)
 +        std::vector<BiosDialogFile> alternates;                           // the Alternates dialog (empty = no link)
 +        std::string note;                                                 // e.g. "Free download from Sony, ..."
@@ -76765,7 +76765,7 @@ index 0fa4e98c671..d3fa5769b5a 100644
  
  }  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
-index a0824b29e6e..bb9fd6ee668 100644
+index a0824b29e6e..80982a49149 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
 @@ -27,6 +27,7 @@
@@ -79439,7 +79439,7 @@ index a0824b29e6e..bb9fd6ee668 100644
 +
 +// Whether a RetroArch core opens the playlist itself (its accepted extensions have the playlist's):
 +// the system's list while the game uses the system's own core, else the emulator catalog's player
-+// for that core (the system's platform first). A core that does not (YabaSanshiro, Opera) is
++// for that core (the system's platform first). A core that does not (Opera) is
 +// handed the chosen disc's own file.
 +bool NanoMenu::raCoreTakesM3u(const std::string& coreSo, int sysIdx, bool ownEmulator, const std::string& m3u) {
 +    if (coreSo.empty()) return false;
@@ -101494,10 +101494,10 @@ index 00000000000..f15b2eb84ca
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/buttonmap/retropad.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/buttonmap/retropad.json
 new file mode 100644
-index 00000000000..72911691fa7
+index 00000000000..cb70d5107ef
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/buttonmap/retropad.json
-@@ -0,0 +1,948 @@
+@@ -0,0 +1,931 @@
 +{
 +  "version": 1,
 +  "note": "RetroArch core -> console buttons, per RetroPad id (button_map_overlay_plan.md 3.1, each core's source at the shipped version). Values are anchor ids of the console's drawing (controllers.json), or the console's own name for a control the drawing lacks. RetroPad b/a/y/x are bottom/right/left/top. up/down/left/right go to the drawing's d-pad unless 'dpad' says otherwise (an anchor such as stick-l, or '' for none). lstick/rstick expand to <anchor>:up/down/left/right; l_x+ ... r_y- name one half. 'library' is the core's library_name, the folder RetroArch keeps its overrides, remaps and options in.",
@@ -101831,23 +101831,6 @@ index 00000000000..72911691fa7
 +          }
 +        }
 +      ]
-+    },
-+    "yabasanshiro": {
-+      "library": "YabaSanshiro",
-+      "systems": [
-+        "saturn"
-+      ],
-+      "map": {
-+        "b": "btn-a",
-+        "a": "btn-b",
-+        "y": "btn-x",
-+        "x": "btn-y",
-+        "l": "btn-c",
-+        "r": "btn-z",
-+        "l2": "btn-l",
-+        "r2": "btn-r",
-+        "start": "btn-start"
-+      }
 +    },
 +    "mednafen_saturn": {
 +      "library": "Beetle Saturn",
@@ -202919,7 +202902,7 @@ index 00000000000..b844376cf65
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoDiscs_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDiscs_test.cpp
 new file mode 100644
-index 00000000000..c4d88dc0216
+index 00000000000..acea3bc5453
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDiscs_test.cpp
 @@ -0,0 +1,487 @@
@@ -202982,7 +202965,7 @@ index 00000000000..c4d88dc0216
 +    EXPECT_TRUE(nanodiscs::extsAccept(".cue,.chd,.m3u", "/x/Game.m3u"));
 +    EXPECT_TRUE(nanodiscs::extsAccept("cue, M3U ,chd", "/x/Game.m3u"));
 +    EXPECT_FALSE(nanodiscs::extsAccept(".cue,.chd,.m3u", "/x/Game.m3u8"));   // m3u8 is its own extension
-+    EXPECT_FALSE(nanodiscs::extsAccept(".bin,.ccd,.chd,.cue,.iso", "/x/Game.m3u"));   // YabaSanshiro
++    EXPECT_FALSE(nanodiscs::extsAccept(".bin,.ccd,.chd,.cue,.iso", "/x/Game.m3u"));   // the Opera core
 +    EXPECT_FALSE(nanodiscs::extsAccept("", "/x/Game.m3u"));
 +    EXPECT_FALSE(nanodiscs::extsAccept(".m3u", "/x/m3u"));
 +}
@@ -212654,7 +212637,7 @@ index 00000000000..22d7bd863d9
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoSystemsHeal_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSystemsHeal_test.cpp
 new file mode 100644
-index 00000000000..d73958bbc37
+index 00000000000..f6407f450c7
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSystemsHeal_test.cpp
 @@ -0,0 +1,623 @@
@@ -212742,7 +212725,7 @@ index 00000000000..d73958bbc37
 +        core("gba", "mgba_libretro_android.so"),        app("n64"),
 +        app("nds"),                                     core("genesis", "genesis_plus_gx_libretro_android.so"),
 +        core("psx", "mednafen_psx_hw_libretro_android.so"), core("pico8", "fake08_libretro_android.so"),
-+        core("saturn", "yabasanshiro_libretro_android.so"), app("gc"),
++        core("saturn", "mednafen_saturn_libretro_android.so"), app("gc"),
 +    };
 +}
 +
@@ -212754,7 +212737,7 @@ index 00000000000..d73958bbc37
 +            "sameboy_libretro_android.so", "gpsp_libretro_android.so",     "mgba_libretro_android.so",
 +            "genesis_plus_gx_libretro_android.so", "pcsx_rearmed_libretro_android.so",
 +            "mednafen_psx_hw_libretro_android.so", "mednafen_ngp_libretro_android.so",
-+            "fake08_libretro_android.so",  "yabasanshiro_libretro_android.so",
++            "fake08_libretro_android.so",  "mednafen_saturn_libretro_android.so",
 +            "mednafen_wswan_libretro_android.so",
 +        };
 +        if (asked) asked->push_back(so);
@@ -213049,7 +213032,7 @@ index 00000000000..d73958bbc37
 +    EXPECT_FALSE(sameSystem(core("neogeo", "fbneo_libretro_android.so"), catalogMade("neogeocd", "NGCD", "neogeocd")));
 +    EXPECT_FALSE(sameSystem(catalogMade("naomi", "NAOMI", "naomi"), catalogMade("naomi2", "NAOMI2", "naomi2")));
 +    EXPECT_FALSE(sameSystem(catalogMade("naomi", "NAOMI", "naomi"), catalogMade("atomiswave", "AW", "atomiswave")));
-+    EXPECT_FALSE(sameSystem(catalogMade("stv", "STV", "stv"), core("saturn", "yabasanshiro_libretro_android.so")));
++    EXPECT_FALSE(sameSystem(catalogMade("stv", "STV", "stv"), core("saturn", "mednafen_saturn_libretro_android.so")));
 +    EXPECT_FALSE(sameSystem(catalogMade("stv", "STV", "stv"), core("arcade", "mamearcade_libretro_android.so")));
 +    EXPECT_FALSE(sameSystem(catalogMade("cps1", "CPS1", "cps1"), catalogMade("cps2", "CPS2", "cps2")));
 +    // ES-DE's other folder names for the same boards.

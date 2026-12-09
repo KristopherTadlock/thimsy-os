@@ -648,7 +648,7 @@ Phases 1-3 give the user's menu behaviour with any common pad. Phase 4 makes pro
 5. **Primary controller:** add "Primary follows last used" and/or "Built-in only" options, or keep the single rule (most recently connected external)?
 6. **X-input pads with Nintendo print** (8BitDo in X mode): accept Xbox labels, or offer "This controller is labelled like Nintendo" in the Controllers screen?
 7. **GameCube:** geometry (A bottom, recommended) or Nintendo label positions (A right)?
-8. **Saturn:** make Yaba Sanshiro and Beetle Saturn match the Genesis 6-button rule through core remaps (recommended), or keep each core's default?
+8. **Saturn** (2026-12-09: the YabaSanshiro core is removed, so only Beetle Saturn is left, plus the YabaSanshiro 2 app, whose own button layout is untested): make Yaba Sanshiro and Beetle Saturn match the Genesis 6-button rule through core remaps (recommended), or keep each core's default?
 9. **Existing installs:** should provisioning correct SeedlessDS's and DraStic's A/B (and Dolphin/Azahar's missing binds) on existing setups, or only fresh ones?
 10. **Emulator menus:** should ABXY Swap also drive RetroArch's `menu_swap_ok_cancel_buttons` and PPSSPP's confirm button? Not covered by decision 2; the plan leaves them unchanged.
 11. **Other handhelds' layouts:** confirm the §4.2 table (only the Cube is verified).

@@ -217,7 +217,7 @@ Request: a disc picker for multi-disc games and a hotkey to change discs. The ow
 - To change: `NanoMenu::discWriteIndex` and `NanoMenu::discLdciPath` (NanoMenuXmb.cpp); `nanodiscs::ldciText`, `nanodiscs::saveFolder` and `nanodiscs::preselect` (NanoDiscs.cpp).
 
 ### m3u-5: apps that can't open `.m3u` get the chosen disc's own file, and Nano remembers it
-- Chosen: standalone emulators (Flycast, ARMSX2, Dolphin and every other app) and RetroArch cores whose file types leave `.m3u` out (YabaSanshiro, Opera) are handed the chosen disc's own file. Nano records the disc of every launch from the picker in `/data/system/nano_discs.json` (with the time, at most 500 playlists), and the next picker preselects it. Under Emulator Support their Disc Swap shows as Not available: none has a disc swap a key can reach.
+- Chosen: standalone emulators (Flycast, ARMSX2, Dolphin and every other app) and RetroArch cores whose file types leave `.m3u` out (the YabaSanshiro core, which build 50 removes: see yaba2; and Opera) are handed the chosen disc's own file. Nano records the disc of every launch from the picker in `/data/system/nano_discs.json` (with the time, at most 500 playlists), and the next picker preselects it. Under Emulator Support their Disc Swap shows as Not available: none has a disc swap a key can reach.
 - To change: `NanoMenu::discLaunchFile`, `NanoMenu::raCoreTakesM3u` and `kDiscRecordFile` (NanoMenuXmb.cpp); `nanodiscs::writeRecord` / `nanodiscs::kMaxRecords` (NanoDiscs.cpp, NanoDiscs.h); each emulator's `disc_next` in mods/hotkeys/*.json (`{"driver": "none"}`).
 
 ### m3u-6: Page Up and Page Down are bound only where RetroArch has no disc key
@@ -721,3 +721,44 @@ Owner: "The brave browser prompts the user a few times on a fresh install. Can w
 
 ### brave-8: Linux parity is not applicable
 - Brave is an Android app; the Linux build has its own browser story (linux plans) and no Brave. Fulguris (low-memory devices) is not seeded either: it has no such prompts to answer.
+## yaba2: YabaSanshiro 2 added, the YabaSanshiro core removed, Beetle Saturn the default (owner, 2026-12-09)
+
+Request: "add yaba sanshiro 2 to the thimsy install and remove the yabasanshiro core. make the beetle saturn core the default emulator". Done in the data and tests; nothing was run on a device and nothing was downloaded.
+
+### yaba2-1: the YabaSanshiro core is removed
+- Gone from `mods/retroarch-cores.txt` and its lock, `mods/esde-emulators.txt`, `mods/nano-systems.txt`, the installer profiles, the installer's protocol sample, the i18n files, Nano's button map (`retropad.json`) and the Nano and BIOS text. The build deletes any core file not in the list (`10-update-emulators.sh`), so an updated Cube loses `yabasanshiro_libretro_android.so`. ES-DE's own emulator table (upstream's) still names the core; the shipped-core check keeps it from showing.
+- Saves and states of the core do not carry to Beetle Saturn (memory cards and state formats differ). They stay in RetroArch's folders, unused.
+- To change: put `D - yabasanshiro` and the lock line back, and the profile row.
+
+### yaba2-2: Beetle Saturn is the default for Saturn and Saturn JP
+- `retroarch-cores.txt` marks `mednafen_saturn` as the default core; Nano's Saturn system plays `saturn.ra64.mednafen_saturn`; ES-DE's saturn and saturnjp default is Beetle Saturn; the Heavy and Medium profiles list it as the default (Light has no Saturn). It opens `.m3u`, so the disc picker and Disc Swap work for it (README, m3u-5).
+- Beetle Saturn needs the BIOS of the game's region (sega_101.bin for Japan, mpr-17933.bin for USA and Europe), as BIOS.md says; Setup's BIOS installer already handles them. No core options are shipped (RetroArch's defaults), as for the other cores here.
+- A user whose per-system or per-game choice was the YabaSanshiro core: on a fresh install the core is gone and Beetle Saturn is the default. On an UPDATED Cube nothing deletes the old core file (updates keep user data, and the build only prunes the cores of its own seed tree), so the old core stays installed, a saved Saturn system or per-game choice keeps using it, Nano's stale-core repair does not move it (it only acts when the core is missing), and the core has no button map any more. Only a new game system seed or choosing Beetle Saturn by hand switches such a Cube. A retired-core cleanup (delete the file on startup and repoint Saturn to Beetle Saturn) needs Nano C++ and is a follow-up, not done. Not tried on a device.
+- To change: set another core as `D -` and edit the three lines named in yaba2-1's list.
+
+### yaba2-8: Saturn games the new default cannot open are not listed
+- Nano takes the Saturn list's file types from the player. Beetle Saturn opens `.ccd .chd .cue .m3u .toc`; the old core also took `.bin .iso .mds .zip`. After the change, Saturn games kept as `.iso`, `.bin`, `.mds` or `.zip` no longer show in Nano's Saturn list (they still show in ES-DE, which lists by its own rules, and YabaSanshiro 2 can open them). Beetle could not start them anyway. Convert them to `.chd` or `.cue` (`.bin` with a `.cue` is listed through the `.cue`).
+- To change: give the saturn line in `nano-systems.txt` its own file types (needs the script to accept `exts=` beside `player=`, not supported now).
+
+### yaba2-3: YabaSanshiro 2 is offered as an alternative, not installed yet (needs the owner)
+- To be added to the Heavy and Medium profiles' emulator lists (not default) when the APK line is live. Nano already has its player (`saturn.org.devmiyax.yabasanshioro2`, the base's Saturn catalog, with the extra "o" in the package; free build, launches `org.uoyabause.android.Yabause` with the game in `org.uoyabause.android.FileNameUri`) and ES-DE already lists "Yaba Sanshiro 2 (Standalone)" for saturn and saturnjp, so the app appears in the chooser once it is installed. No hotkeys profile: the fallback applies (quit by closing the app).
+- The project publishes no APK (the website lists Google Play, the App Store and source tarballs, version 1.20.55, GPL without a version; devmiyax's GitHub repository is not reachable). So `mods/added-apps.txt` carries the line commented out, with the placeholders `<VERSION>`, `<MIRROR-RELEASE>` and `<SHA256-OF-THE-MIRRORED-APK>`: no hash is invented. The installer profiles therefore do NOT list it yet (a row would make Setup claim an app no build installs); add `- { id: yabasanshiro2, name: YabaSanshiro 2, systems: "Saturn" }` to the emulators of heavy.yaml and medium.yaml and the resolve sample when the line goes live (`test_saturn_emulators.py` requires the rows exactly when the line is live; the translation strings are already in place). `THIMSY_RELEASE_CHECK=1` makes `tests/unit/test_saturn_emulators.py` fail with a clear message until the line is filled in.
+- The owner has to: build the free app from the source tarball (or supply an APK), mirror it with its source tarball and licence in this repo's releases as hakuX and Vita3K are, fill in the line, and confirm the GPL version. The paid Pro build is never mirrored.
+- Unverified: whether the app takes a path or a content URI in `FileNameUri` (ES-DE and two third-party launchers pass a content URI, the base's Daijisho entry a path), where it keeps its BIOS, and its controller layout (ABXY Swap and positions are to be tested like every pad, controller-position rule).
+- To change: drop the profile rows; or turn it into the default by editing `nano-systems.txt` and `esde-emulators.txt`.
+
+### yaba2-4: weak devices (owner to decide)
+- Saturn was on the YabaSanshiro core because Beetle Saturn is heavy for the T820 (`device_profiles_plan.md`). With Beetle Saturn the default on every profile, some Saturn games may run slowly on Medium devices. YabaSanshiro 2 is the lighter alternative. Not measured.
+- To change: give Medium its own default (the profile row and `nano-systems.txt` are per build today, so this needs a device-profile step).
+
+### yaba2-5: the `saturn_bios.bin` spare
+- Setup's BIOS installer still copies Japan v1.00 as `saturn_bios.bin` into RetroArch's system folder (the YabaSanshiro core's name). Beetle Saturn does not read it, YabaSanshiro 2 does not look there. Kept, to avoid changing the BIOS code without a build; the text says it is a spare.
+- To change: remove the `saturn_bios.bin` row in `NanoBiosCatalog.cpp`, the `SLOTF_SATURN_SEL` flag and its test.
+
+### yaba2-6: Saturn m3u playlists (follow-up, not done)
+- The 16 playlists held back (cube-m3u playlists) included the Saturn games, because the core could not open `.m3u`. Beetle Saturn can, so they can now be made. Not generated here.
+- To change: say so and they are made for the Cube like the PS1 and Sega CD ones.
+
+### yaba2-7: left as is
+- The pixel grid data (`tools/pixel_grid/native_resolutions.*`) still has the YabaSanshiro core's rows: they are measurements, not a list of shipped cores. The older plans (button_map_overlay_plan.md, linux_handheld_plan.md) still name the core as history.
+- Linux (Thimsy Base): its own Saturn core question is open; YabaSanshiro 2 is an Android app only.

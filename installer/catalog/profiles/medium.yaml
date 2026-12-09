@@ -22,7 +22,7 @@ cores:
   - { id: snes9x, system: "SNES", default: true }
   - { id: genesis_plus_gx, system: "Mega Drive / Genesis, Master System, Game Gear", default: true }
   - { id: picodrive, system: "32X", default: true }
-  - { id: yabasanshiro, system: "Saturn", default: true }
+  - { id: mednafen_saturn, system: "Saturn", default: true }
   - { id: pcsx_rearmed, system: "PlayStation" }
   - { id: mednafen_psx_hw, system: "PlayStation (Beetle PSX HW, needs a BIOS)", default: true }
   - { id: fbneo, system: "Arcade (CPS, Neo Geo)", default: true }

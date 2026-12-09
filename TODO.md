@@ -50,6 +50,14 @@ Built 2026-11-21 from the plan docs in this folder, each checked against the REA
     - geometry test image and cost measurement (§13).
   - The plan's status line ("not implemented") is stale and should be updated.
 
+## Saturn: Beetle Saturn default, YabaSanshiro 2 (owner request 2026-12-09, OWNER_DECISIONS_45.md yaba2): done in the data, not tried on the Cube
+
+- [ ] 1. A fresh install (Heavy and Medium): Saturn and Saturn JP in ES-DE show Beetle Saturn as the emulator, and Nano's Saturn system starts a game on Beetle Saturn (RetroArch, core mednafen_saturn). The BIOS installer's Saturn row lists only Beetle Saturn.
+- [ ] 2. An updated Cube that had the YabaSanshiro core chosen (per system or per game): the old core file is NOT removed on an update (yaba2-2), so the Saturn game still starts on the old core unless the system is switched to Beetle Saturn by hand: check that, and that the old core still runs. (A fresh install has no old core.) Its old saves and states are not there (they were the core's).
+- [ ] 3. A Saturn `.m3u` (made by hand): the picker shows the discs, the game starts on Beetle Saturn, and Disc Swap works.
+- [ ] 4. YabaSanshiro 2: only once the APK line in `mods/added-apps.txt` is filled in and the profile rows are added (yaba2-3). Then it is installed, appears in the Saturn chooser as "Yaba Sanshiro 2 (Standalone)" and in Nano's Saturn alternatives, and starts a Saturn game. Check whether it opens the game given as a content URI (ES-DE) and as a path (Nano), where it asks for a BIOS, ABXY Swap and button positions, and that Back held 3 s returns to Nano.
+- [ ] 5. Beetle Saturn speed on a Medium (T820) device: a 3D game in full speed? If not, YabaSanshiro 2 is the fallback (yaba2-4).
+
 ## Storage
 
 ### Move Emulator Files to microSD (build 43, owner report from test 42): done, not tried on the Cube
@@ -687,7 +695,7 @@ A game listed as its `.m3u` playlist now asks which disc to start on every launc
 - [ ] 6. A swap cut short: press Anbernic + left and open the Quick Menu at once; close it: the tray is closed again (the rest of the keys went once the game was back), and one disc change happened, not two.
 - [ ] 7. The remembered disc: quit on disc 2, start again from Nano: the picker has disc 2 selected. Quick Resume and the Recently Played text list start the game without asking.
 - [ ] 8. A user's own key stays: set Disc Next to another key in RetroArch's own settings, save the config, start the game from Nano: `retroarch.cfg` keeps that key.
-- [ ] 9. Flycast, a Dreamcast `.m3u`: the chosen disc starts, and Emulator Support's Flycast row lists Disc Swap under Not available. Start again: the disc chosen last is selected. The same with a Sega Saturn `.m3u` on YabaSanshiro, if one is set up.
+- [ ] 9. Flycast, a Dreamcast `.m3u`: the chosen disc starts, and Emulator Support's Flycast row lists Disc Swap under Not available. Start again: the disc chosen last is selected. The same with a Sega Saturn `.m3u` on Beetle Saturn (opens the `.m3u`, so Disc Swap works there), if one is set up.
 - [ ] 10. A one-disc `.m3u` starts as before, with no picker. With Group Multi-Disc (.m3u) on, the disc files the playlist names are not listed on their own.
 
 ### Multi-disc games: resume point and touch picker (owner 2026-12-08, branch `discstate48`): done, not tried on the Cube

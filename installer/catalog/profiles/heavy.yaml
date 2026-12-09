@@ -33,8 +33,7 @@ cores:
   - { id: mednafen_vb, system: "Virtual Boy", default: true }
   - { id: genesis_plus_gx, system: "Mega Drive / Genesis, Master System, Game Gear", default: true }
   - { id: picodrive, system: "32X", default: true }
-  - { id: yabasanshiro, system: "Saturn", default: true }
-  - { id: mednafen_saturn, system: "Saturn (accurate)" }
+  - { id: mednafen_saturn, system: "Saturn", default: true }
   - { id: flycast, system: "Dreamcast (RetroArch)" }
   - { id: pcsx_rearmed, system: "PlayStation" }
   - { id: swanstation, system: "PlayStation (upscaling)" }

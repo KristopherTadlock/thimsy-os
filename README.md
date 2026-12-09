@@ -1417,8 +1417,8 @@ Multi-Disc (.m3u)** (on by default) hides the disc files the playlist names.
   disc. Nano writes RetroArch's disc index file beside it before the launch
   (`<playlist name>.ldci`, with the chosen disc), and RetroArch's Change to
   Last Used Disc, on as shipped, starts the core on that disc.
-- **Emulators that can't open `.m3u`** (Flycast, ARMSX2, the YabaSanshiro and
-  Opera cores, any emulator whose file types leave `.m3u` out) and every
+- **Emulators that can't open `.m3u`** (Flycast, ARMSX2, YabaSanshiro 2, the Opera
+  core, any emulator whose file types leave `.m3u` out) and every
   standalone emulator get the chosen disc's own file. Nano remembers the
   choice for the next launch.
 - **Next disc in a game:** Anbernic + the left face button (printed Y on the

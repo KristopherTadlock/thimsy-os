@@ -14,8 +14,8 @@ pcengine      Beetle PCE FAST
 pcenginecd    Beetle PCE FAST
 tg16          Beetle PCE FAST
 tg-cd         Beetle PCE FAST
-saturn        YabaSanshiro
-saturnjp      YabaSanshiro
+saturn        Beetle Saturn
+saturnjp      Beetle Saturn
 atarilynx     Beetle Lynx
 colecovision  Gearcoleco
 pico8         Fake-08

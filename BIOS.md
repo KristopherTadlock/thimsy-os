@@ -32,7 +32,7 @@ Thimsy OS looks through the whole folder, copies everything it recognises to the
 - Thimsy OS only touches an emulator when at least one file for it was newly installed in this run: only then does it stop the app, change its settings (ARMSX2's BIOS choice, M64Plus FZ's 64DD IPL, ScummVM's extra path, Vita3K's first-run flag), set ownership or labels, or create its folders. A folder with nothing recognised changes nothing at all.
 - An emulator app that isn't installed is skipped and reported as not installed.
 - Before copying, the free space on each drive is checked (each file rounded up to the drive's block size, plus 8 MB spare). Files for a drive without room are skipped with a message; files for other drives still install.
-- Where an emulator uses one file of several (ARMSX2's BIOS, YabaSanshiro's `saturn_bios.bin`), the version for your region is chosen from the system language: Japanese selects Japan; English (US) and other languages of the Americas select USA; European languages select Europe; others select USA. All matched versions are installed anyway. ARMSX2's choice is only set when it has none or its file is gone.
+- Where an emulator uses one file of several (ARMSX2's BIOS, and the Saturn's Japan file), the version for your region is chosen from the system language: Japanese selects Japan; English (US) and other languages of the Americas select USA; European languages select Europe; others select USA. All matched versions are installed anyway. ARMSX2's choice is only set when it has none or its file is gone.
 - **PS Vita:** Vita3K installs its firmware itself. Thimsy OS copies the package into Vita3K's folder, marks Vita3K's first-run setup as done, starts Vita3K and asks it to install the package (about a minute; Vita3K's window shows meanwhile), then closes it. This is skipped when the firmware is already installed, or when there isn't room for about three times the package size.
 - What was installed where is remembered in `/data/system/nano_bios/installed.json`. After **Move Emulator Files to microSD**, files that are now missing where an emulator looks are copied again from a copy that is still there (most move with their emulator's folder anyway).
 - After **Move Emulator Files to microSD**, Dolphin's `GC` folder is a link to the card's `emulator_config/dolphin/GC`: its files (IPL, DSP ROMs) are installed in the card's folder. With that card out, Dolphin is reported as having no folder set up: run the install again once the card is back. (A reinstall started by a move stays pending and is tried again at the next start.)
@@ -58,7 +58,7 @@ The setup step and Game Settings > Install Your Own BIOS Files list these (the f
 |---|---|---|---|
 | Required | PlayStation 2 | ARMSX2 | `ps2-0230a-20080220.bin`, `ps2-0230e-20080220.bin`, `ps2-0230j-20080220.bin`, `ps2-0220a-20060210.bin`, `ps2-0200a-20040614.bin`, `ps2-0200e-20040614.bin`, `ps2-0160a-20020207.bin`, `ps2-0100j-20000117.bin` |
 | Required | PS Vita | Vita3K | `PSVUPDAT.PUP`, `PSP2UPDAT.PUP` |
-| Required | Saturn | YabaSanshiro, Beetle Saturn | `mpr-17933.bin`, `sega_101.bin`, `saturn_bios.bin` |
+| Required | Saturn | Beetle Saturn | `mpr-17933.bin`, `sega_101.bin`, `saturn_bios.bin` |
 | Required | 3DO | Opera | `panafz10.bin`, `panafz1.bin`, `panafz1j.bin`, `goldstar.bin`, `sanyotry.bin`, `panafz10e-anvil.bin` |
 | Required for Sega CD games | Sega CD | Genesis Plus GX, PicoDrive | `bios_CD_U.bin`, `bios_CD_E.bin`, `bios_CD_J.bin` |
 | Required for CD games | TurboGrafx-16 / PC Engine | Beetle PCE Fast | `syscard3.pce`, `syscard2.pce`, `syscard1.pce`, `gexpress.pce` |
@@ -864,13 +864,13 @@ Emulators: MAME4droid 2024 (not included; install it yourself). Required (not li
 
 ### Saturn
 
-Emulators: YabaSanshiro, Beetle Saturn. Required. Beetle Saturn needs the BIOS of the game's region.
+Emulators: Beetle Saturn (the default Saturn core). Required: Beetle Saturn needs the BIOS of the game's region. YabaSanshiro 2, the optional standalone app, is not fed from here: it runs without a BIOS file, or uses one chosen in its own settings (where that folder is, is not verified).
 
 | File | Size | SHA-1 / check | MD5 | Listed | How | Installed to |
 |---|---|---|---|---|---|---|
 | `mpr-17933.bin` USA / Europe | 512 KB | `faa8ea183a6d7bbe5d4e03bb1332519800d3fbc3` | `3240872c70984b6cbfda1586cab68dbe` | yes | Put it anywhere in the folder you pick (any name) | RetroArch `system/mpr-17933.bin` |
 | `sega_101.bin` Japan | 512 KB | `df94c5b4d47eb3cc404d88b33a8fda237eaf4720` | `85ec9ca47d8f6807718151cbcca8b964` | yes | Put it anywhere in the folder you pick (any name) | RetroArch `system/sega_101.bin` |
-| `saturn_bios.bin` Japan v1.00 | 512 KB | `2b8cb4f87580683eb4d760e4ed210813d667f0a2` | `af5828fdff51384f99b3c4926be27762` | yes | Put it anywhere in the folder you pick (any name) | RetroArch `system/saturn_bios.bin` (only for Japan, or when no other Saturn BIOS is there) |
+| `saturn_bios.bin` Japan v1.00 | 512 KB | `2b8cb4f87580683eb4d760e4ed210813d667f0a2` | `af5828fdff51384f99b3c4926be27762` | yes | Put it anywhere in the folder you pick (any name) | RetroArch `system/saturn_bios.bin` (only for Japan, or when no other Saturn BIOS is there; Beetle Saturn does not read this name, it is kept as a spare for the YabaSanshiro core's old name, see OWNER_DECISIONS_45.md yaba2-5) |
 
 ### ScummVM
 
