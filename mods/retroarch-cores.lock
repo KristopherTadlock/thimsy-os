@@ -14,7 +14,6 @@ mupen64plus_next_gles3_libretro_android.so.zip  9ea1a1fcb11b18342c150e28a558c4b6
 mednafen_vb_libretro_android.so.zip  e79f0961db4784a09715ffdb09a4c61658dbef8d7da6f06a9959c833a4c31d1d  https://buildbot.libretro.com/nightly/android/latest/arm64-v8a/mednafen_vb_libretro_android.so.zip
 genesis_plus_gx_libretro_android.so.zip  49c54ff4eb1efec5b0d13406b2d5abcca6201fb11455593cef3568902dc56744  https://buildbot.libretro.com/nightly/android/latest/arm64-v8a/genesis_plus_gx_libretro_android.so.zip
 picodrive_libretro_android.so.zip  f3a4ef7481248be62aff67660eb0808acc760ba34ffd4342a5f30ff8301ae0ee  https://buildbot.libretro.com/nightly/android/latest/arm64-v8a/picodrive_libretro_android.so.zip
-yabasanshiro_libretro_android.so.zip  b077cc9357b07a0e1af949212cefd448b74f4ebadbb61ea5fb696db2b8afcb8d  https://buildbot.libretro.com/nightly/android/latest/arm64-v8a/yabasanshiro_libretro_android.so.zip
 mednafen_saturn_libretro_android.so.zip  14fb98746d5a3795b0a4ec26410f80d3c21e90680d09b090a00e9b73f9350bb3  https://buildbot.libretro.com/nightly/android/latest/arm64-v8a/mednafen_saturn_libretro_android.so.zip
 flycast_libretro_android.so.zip  84cd78a52213a5ed66df513687c44cdda7809b02e0f50e5cd466e9fbbedb8fdc  https://buildbot.libretro.com/nightly/android/latest/arm64-v8a/flycast_libretro_android.so.zip
 pcsx_rearmed_libretro_android.so.zip  40013c22f1285a505d9c6179864f6aab031351bfe7dfaa0233f8cfec7d4f9df2  https://buildbot.libretro.com/nightly/android/latest/arm64-v8a/pcsx_rearmed_libretro_android.so.zip

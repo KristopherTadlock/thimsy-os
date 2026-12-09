@@ -77,7 +77,7 @@ Which of these Thimsy ships today **[C, `mods/nano-systems.txt`, `mods/retroarch
 | NES PAL (incl. Dendy) / SNES PAL | 50.007 [C, fceumm libretro.c:138; snes9x libretro.cpp:1153; I for Mesen, the shipped NES default] | 50 | exact | -0.01% speed, no judder | 20% off: judders (10 repeated frames a second) |
 | Mega Drive / Master System PAL | 49.70 [C, gpgx libretro.c:3162] | 50 | exact | +0.60% (10 cents) | judders |
 | PlayStation PAL | 49.76 progressive, 50.00 interlaced [I; Beetle switches between them, bpsx.c:7064-7065, C] | 50 | exact | +0.48% | judders |
-| Saturn PAL | 49.92 [C for Beetle Saturn, bss.c:1794; U for yabasanshiro, the shipped default] | 50 | exact | +0.16% | judders |
+| Saturn PAL | 49.92 [C for Beetle Saturn, bss.c:1794, now the shipped default] | 50 | exact | +0.16% | judders |
 | N64 / Dreamcast / GameCube / Wii / PS2 PAL | 50.0 [C for mupen64plus-next and Flycast; I for Dolphin, PCSX2] | 50 | exact | 0%; standalones gain too | judders |
 | **Amiga PAL** | 49.920 [C, puae libretro-core.h:281]; 50.000 interlaced [C arithmetic] | 50 | exact | +0.16% | judders |
 | C64 PAL | 50.12 [C, vice c64.h:35-40] | 50 | exact | -0.25% | judders |
