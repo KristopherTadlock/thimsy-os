@@ -45,19 +45,23 @@ apk  hakuX-1.3.0-a7cdb5a-thimsy1.apk  name=hakuX Xbox emulator  package=com.rfan
 # build is mirrored in this repo's releases.
 apk  vita3k-0.2.1.apk  name=Vita3K PS Vita emulator  package=org.vita3k.emulator  url=https://github.com/KristopherTadlock/thimsy-os/releases/download/app-mirror-1/vita3k-0.2.1-build4277.apk  sha256=75d2f4fc7261c99979060944c8775cd2ad361a2bbe8ac31d92a6e8df6dd84976  source=https://github.com/Vita3K/Vita3K/tree/2f68c1bf0d44753eddc8263b6a4dd23fcd928f22
 
-# YabaSanshiro 2 (Sega Saturn), the free build of devmiyax's emulator, an
-# alternative to the default Beetle Saturn core (nano-systems.txt). GPL (the
-# website says "GNU GPL" without a version; the source is on
-# https://www.yabasanshiro.com/download). NOT INSTALLED YET: the project
-# publishes no APK to download (only Google Play, the App Store and source
-# tarballs), so this line stays commented out until the APK is built from that
-# source or supplied, and mirrored in this repo's releases with its source
-# tarball and licence, like hakuX and Vita3K above. To switch it on:
-# replace <VERSION>, <MIRROR-RELEASE> and the sha256 of the mirrored file,
-# remove the "# " at the start, and keep the package spelled yabasanshioro2
-# (with the extra "o"; the paid Pro build is .pro and must never be mirrored).
-# tests/unit/test_saturn_emulators.py fails a release check while it is off.
-# apk  YabaSanshiro2-<VERSION>.apk  name=YabaSanshiro 2 Saturn emulator  package=org.devmiyax.yabasanshioro2  url=https://github.com/KristopherTadlock/thimsy-os/releases/download/<MIRROR-RELEASE>/YabaSanshiro2-<VERSION>.apk  sha256=<SHA256-OF-THE-MIRRORED-APK>  source=https://www.yabasanshiro.com/download
+# YabaSanshiro 2 1.20.55 (Sega Saturn), the free build of devMiyax's emulator
+# (package org.devmiyax.yabasanshioro2, with the extra "o"; the paid Pro build
+# is .pro and must never be mirrored), an alternative to the default Beetle
+# Saturn core (nano-systems.txt). GPL (the source files say version 2 or any
+# later; https://www.yabasanshiro.com/download).
+# Thimsy build 1: its author publishes no APK (only Google Play, the App
+# Store and the GPL source), so it is built from that source by
+# tools/yabasanshiro2 (release variant, arm64-v8a, with the edits in
+# tools/yabasanshiro2/patches) and mirrored in this repo's releases with its
+# -source.tar.xz, -build-manifest.json and licence, as hakuX is. The source
+# has its cloud, ad and purchase keys removed, so those features do nothing.
+# SIGNED WITH A THROWAWAY DEBUG KEY made in the build container, not this
+# project's key: the owner can re-sign the mirrored APK with the project key
+# (README: "YabaSanshiro 2 from source"), which changes the sha256 below, and
+# a copy installed from the first key must then be uninstalled before the
+# re-signed one installs.
+apk  YabaSanshiro2-1.20.55-thimsy1.apk  name=YabaSanshiro 2 Saturn emulator  package=org.devmiyax.yabasanshioro2  url=https://github.com/KristopherTadlock/thimsy-os/releases/download/app-mirror-2/YabaSanshiro2-1.20.55-thimsy1.apk  sha256=47f266b8d6f655263412574b3857d13c27620a4a6fff971e252d8f36235c7475  source=https://github.com/KristopherTadlock/thimsy-os/releases/download/app-mirror-2/YabaSanshiro2-1.20.55-thimsy1-source.tar.xz
 
 # ScummVM 2026.3.0 (point-and-click adventure games). GPL-3.0-or-later.
 # 2026.4.0 has no Android build yet.

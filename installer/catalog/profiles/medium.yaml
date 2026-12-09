@@ -9,6 +9,7 @@ emulators:
   - { id: m64plus-fz, name: M64Plus FZ, systems: "Nintendo 64" }
   - { id: joey64, name: Joey64, systems: "Nintendo 64" }
   - { id: watermelonds, name: WatermelonDS, systems: "Nintendo DS" }
+  - { id: yabasanshiro2, name: YabaSanshiro 2, systems: "Saturn" }
   - { id: scummvm, name: ScummVM, systems: "Point-and-click adventures" }
 apps:
   - { id: aurora-store, name: Aurora Store }

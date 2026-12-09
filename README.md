@@ -247,8 +247,20 @@ linked below.
 | WatermelonDS | Nintendo DS | 0.8.0.rc3 | GPL-3.0 | https://github.com/SapphireRhodonite/WatermelonDS/tree/0.8.0.rc3 |
 | SeedlessDS | Nintendo DS | 1.0.1 | GPL-3.0+ | https://github.com/SapphireRhodonite/SeedlessDS/tree/1.0.1 |
 | hakuX | Xbox | 1.3.0 at `a7cdb5a` with four fixes (built from source) | GPL-3.0+ | https://github.com/rfandango/hakuX/tree/a7cdb5a975e31730d488c47f6f10440b16c1e6f4 |
+| YabaSanshiro 2 | Saturn (an alternative to the default Beetle Saturn core) | 1.20.55, the free build (built from source) | GPL-2.0+ | https://www.yabasanshiro.com/download |
 | Vita3K | PS Vita | 0.2.1 (build 4277, mirrored) | GPL-2.0 | https://github.com/Vita3K/Vita3K/tree/2f68c1bf0d44753eddc8263b6a4dd23fcd928f22 |
 | ScummVM | Adventure games | 2026.3.0 | GPL-3.0+ | https://github.com/scummvm/scummvm/tree/v2026.3.0 |
+
+YabaSanshiro 2 (package `org.devmiyax.yabasanshioro2`, the free build) is
+installed on the Heavy and Medium profiles as an alternative for the Saturn:
+Beetle Saturn stays the default (Nano's Saturn chooser lists it as "Yaba
+Sanshiro 2 (Standalone)"). Its author publishes no APK to download (the
+website offers Google Play, the App Store and the GPL source), so Thimsy
+builds it from that source with `tools/yabasanshiro2` (see "YabaSanshiro 2
+from source") and mirrors the APK, its source and its licence in this
+repo's `app-mirror-2` release. That APK is signed with a throwaway key, not
+Thimsy's. The free app lists only a few games of its own; Nano starts a game
+by file, which it is not known to limit (not checked on a device).
 
 The [MaliSX2](https://github.com/bmdhacks/malisx2/tree/v0.6.1) 0.6.1 Vulkan
 driver (MIT) is the default Vulkan driver in ARMSX2 and Dolphin (owner's
@@ -1867,6 +1879,68 @@ keeps `keys/`, `key.properties` and keystores out of git. To ship a build:
 4. Update the emulator table and the hakuX paragraph above, and the APK name
    in `tests/e2e/test_offline_mods.py`. Bump `THIMSY_BUILD` in
    `tools/hakux/build.sh` before the next patch set.
+
+### YabaSanshiro 2 from source
+
+`tools/yabasanshiro2` builds the YabaSanshiro 2 APK in `mods/added-apps.txt`
+in Docker, the way `tools/hakux` builds hakuX:
+
+```sh
+docker compose run --rm yabasanshiro2
+```
+
+devMiyax publishes YabaSanshiro 2 only on Google Play and the App Store,
+plus its GPL source for the Android and iOS apps at
+https://www.yabasanshiro.com/download. `tools/yabasanshiro2/build.sh` fetches
+that source tarball (`yabasanshiro-src-1.20.55.tar.gz`, checked against its
+sha256), unpacks it in a new folder, applies the edits in
+`tools/yabasanshiro2/patches` (`series` says why each is needed), and builds
+the free build (package `org.devmiyax.yabasanshioro2`, Gradle's `release`
+variant, minified; the paid Pro build, `.pro`, is never built or mirrored) in
+the container: the project's own CMake build for the native core (arm64-v8a
+only, the devMiyax SH-2 dynarec), then its Gradle build with Gradle 8.13, AGP
+8.12.3 and Java 17. The source leaves out its two submodules, so `oboe`
+(1.10.0) and `rcheevos` (v12.5.0) come from their repositories at pinned
+commits, and the project's CMake downloads libchdr (a pinned commit of
+devmiyax/libchdr) and libpng 1.6.37 (sha256-pinned); the mirrored build's
+`-build-manifest.json` lists all of it. The build runs nothing downloaded
+that is not an Android SDK/NDK tool (`sdkmanager`, checked), Gradle (checked
+against Gradle's published sha256) or the project's own build files; the
+distribution's `gradle-wrapper.jar` is not the jar Gradle publishes for 8.13,
+so it is never run.
+
+The distribution has its keys removed (the Firebase, ad and OAuth values are
+the placeholder `REPLACE_WITH_YOUR_OWN_VALUE`), so this build has no cloud
+sign-in, cloud saves, ads or purchases; the emulator itself needs none of
+them. It writes to `out/yabasanshiro2/`:
+
+- `YabaSanshiro2-<version>-thimsy<N>.apk`, signed with a **throwaway debug
+  key** made inside the container (`work/yabasanshiro2/debugkey.jks`), not
+  Thimsy's. To ship it under Thimsy's key, re-sign it as the owner
+  (`apksigner sign --ks keys/<keystore> ...`): that changes its sha256, which
+  `mods/added-apps.txt` pins, and an installed copy from the first key can't
+  be updated by it (uninstall first, which deletes its data);
+- `...-source.tar.xz`: the source it was built from (the distribution as
+  patched, `oboe`, `rcheevos`, the licence texts and `tools/yabasanshiro2`),
+  which the GPL requires alongside the APK. Unpacked in a checkout of the
+  Thimsy commit that made it, it builds again (`docker compose run --rm -e
+  SOURCE_DIR=<its folder> yabasanshiro2`; libchdr, libpng and Gradle's
+  dependencies are still downloaded). `...-cmake-deps-source.tar.xz` holds the
+  source of those two downloads (libchdr at the commit the project's CMake pins,
+  libpng 1.6.37 with its pinned sha256; written by
+  `tools/yabasanshiro2/mirror-cmake-deps.sh`), so the mirror keeps the source of
+  everything linked in. The rebuilt APK has the same native
+  core, code and files as the mirrored one except `resources.arsc`, which
+  differs from build to build, so the APK itself is not byte-identical and
+  the mirrored file's sha256 (in the manifest) is the one that counts;
+- `...-build-manifest.json`: every source revision, patch, tool and output
+  sha256, and what the APK declares;
+- `YabaSanshiro2-LICENSE.txt` (the distribution's GPL texts) and `SHA256SUMS`.
+
+To mirror a build: upload those files to a release of this repo (`app-mirror-2`
+has the first), then put the APK's file name, `url` and `sha256` in its line in
+`mods/added-apps.txt` (`source=` is the mirrored source tarball) and bump
+`THIMSY_BUILD` in `tools/yabasanshiro2/build.sh` before the next patch set.
 
 ### Dolphin from source
 

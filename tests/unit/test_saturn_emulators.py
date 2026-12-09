@@ -135,8 +135,8 @@ class Saturn(util.TestCase):
             self.assertNotRegex(text(path), r"(?im)^saturn(jp)?\s.*yaba\s*sanshiro\s*2", path)
 
     def test_release_needs_the_yabasanshiro2_apk(self):
-        """The project publishes no APK, so added-apps.txt keeps the line commented out until the
-        owner mirrors one. A release check (THIMSY_RELEASE_CHECK=1) fails until it is filled in."""
+        """The project publishes no APK, so Thimsy builds one (tools/yabasanshiro2) and mirrors it; the
+        line in added-apps.txt must be live. A release check (THIMSY_RELEASE_CHECK=1) fails without it."""
         if os.environ.get("THIMSY_RELEASE_CHECK") != "1":
             self.skipTest("set THIMSY_RELEASE_CHECK=1 to require the YabaSanshiro 2 APK line")
         body = text(f"{M}/added-apps.txt")

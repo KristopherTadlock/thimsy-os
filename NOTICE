@@ -109,6 +109,20 @@ On the 1.4.4 base, Nano's emulator catalog (/system/etc/nano_xmb/daijishou)
 is Daijishou's platform data (https://github.com/TapiocaFox/Daijishou),
 Copyright (c) 2022 TapiocaFox (Yves Chen), MIT License.
 
+The build downloads YabaSanshiro 2 1.20.55 (the free build, Sega Saturn emulator)
+from this project's mirror release (mods/added-apps.txt): Thimsy built it from
+the GPL source devMiyax publishes (https://www.yabasanshiro.com/download),
+Copyright 2019 devMiyax and the YabaSanshiro and Yabause authors, under the
+GNU General Public License version 2 or, at your option, any later version
+(the source's headers; the distribution's LICENSE is the GPLv3 text and
+yabause/COPYING.txt the GPLv2 text). The corresponding source, with Thimsy's
+build files and edits (tools/yabasanshiro2), the licence texts and a build
+manifest are in the same release. The APK also contains oboe (Apache License
+2.0, Google), rcheevos (MIT, RetroAchievements), libchdr and libpng (their
+own licenses) and Google, Firebase and AndroidX libraries under their
+licenses. The cloud, ad and purchase keys are removed from the source and the
+APK is signed with a throwaway key, not Thimsy's.
+
 The build downloads PanVK from Mesa 26.3.0-devel (git 795ca7ff3e), built and
 packaged by panvk-kbase-android 26.3.1
 (https://github.com/zenithblue-oss/panvk-kbase-android/tree/panvk-kbase-v26.3.1),
