@@ -97,6 +97,7 @@
 "Install from the microSD card": "Zainstaluj z karty microSD"
 "Install polkit (pkexec), or add a udev rule for the device's download mode yourself, then try again.": "Zainstaluj polkit (pkexec) lub samodzielnie dodaj regułę udev dla trybu pobierania urządzenia, a następnie spróbuj ponownie."
 "Installing Thimsy": "Instalowanie Thimsy"
+"Joey64": "Joey64"
 "Keeps your data. Only when the RG Cube already runs GammaOS Next 1.2 or a Thimsy build.": "Zachowuje Twoje dane. Tylko gdy na RG Cube działa już GammaOS Next 1.2 lub kompilacja Thimsy."
 "Keeps your data. Only when the device already runs a compatible Thimsy or GammaOS build.": "Zachowuje Twoje dane. Tylko gdy na urządzeniu działa już zgodna kompilacja Thimsy lub GammaOS."
 "Light": "Lekki"

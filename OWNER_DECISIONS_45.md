@@ -879,3 +879,38 @@ The reports: "entering a wrong password for a wifi network gives no feedback tha
 ### wifipw-8: not done, and not proven
 - Not done: the Wi-Fi radio being off gives "Connection timed out" (the radio's state is not looked at before the wait); EAP networks (the wizard still sends them as WPA2, as before).
 - Not proven: nothing here was run on a Cube. Whether Android resets a network's disable reason when `connect-network` re-adds it (a stale reason would read as an instant failure), the exact `dumpsys wifi` text on this build (the parser follows `WifiConfiguration#toString`), and the timing of the 3-failure case are device checks (TODO.md).
+
+## joey64: Joey64 added as an extra Nintendo 64 emulator (owner request, 2026-12-09; TODO.md, "Joey64")
+
+Request: "include joey64 n64 emulator in thimsy install. Don't change the default emulator". Done in the data and tests; nothing was run on a device, no build was made.
+
+### joey64-1: what it is, and its licence
+- Joey64 (package `com.joeysretro.joey64`, by the Joey's Retro Handhelds project) is an Android N64 emulator for handhelds: its own host around a fork of Mupen64Plus-Next (parallel-RDP Vulkan or GLideN64), rollback netplay, RetroAchievements, 64DD, and RetroArch-compatible saves. The project calls it early. arm64-v8a only, Android 10 or newer.
+- Licence: GPL-3.0-or-later (the core GPLv2+, with GNU lightning under LGPLv3+). Redistribution is allowed, so it is listed in README.md's table with its source link. No ROMs or BIOS come with it.
+- To change: nothing to decide; this is the facts.
+
+### joey64-2: the default N64 emulator is unchanged
+- Still M64Plus FZ in Nano (`mods/nano-systems.txt` n64 line), in ES-DE (`mods/esde-emulators.txt` n64 and n64dd), and first in the Heavy and Medium profiles. Joey64 is a second row after it, and a second player in Nano's Nintendo 64 and Nintendo 64DD lists (`n64.com.joeysretro.joey64`, `n64dd.com.joeysretro.joey64`, content URI of the game, `com.joeysretro.joey64/.MainActivity`, action VIEW), so it shows in the emulator chooser and is never the default.
+- ES-DE: not added. ES-DE's own emulator table (the generated `NanoEsdeEmulators.inc`) has no Joey64, and the file says not to hand-edit it. The ES-DE home therefore does not offer Joey64; Nano's chooser does. If ES-DE gains an entry upstream, the next regeneration picks it up.
+- Light profile: not added (Light has no N64 standalone either). Medium and Heavy only.
+- To change: swap the default by editing the n64 and n64dd lines named above, and the order of the two profile rows.
+
+### joey64-3: how it is installed, and the pin
+- `mods/added-apps.txt` has an `apk` line that fetches the project's own GitHub release `v0.2.14` (`Joey64-0.2.14.apk`, 53,556,106 bytes) with the pinned SHA-256 `1dc821c8...2ab1`. It is not mirrored. The hash matches the digest GitHub's API reports for the asset, and the APK's manifest names `com.joeysretro.joey64` and `com.joeysretro.joey64.MainActivity` with the VIEW action.
+- Joey64 updates itself from its repository (Settings > About), and releases come almost daily (0.2.13 and 0.2.14 are a day apart). The pinned file will go stale; a user who updates in the app is not broken by it, but a fresh install gets 0.2.14 until the line is changed.
+- Not checked: the APK's signing certificate (no apksigner here; the file has no v1 signature, so only the v2/v3 block signs it).
+- To change: bump the version, URL, hash and `source=` in the line (get the hash from the release page's digest, then confirm with `sha256sum`). To drop it, comment the line and the two profile rows.
+
+### joey64-4: 64DD and the BIOS
+- Cartridges need no BIOS. 64DD wants the Japan v1.2 IPL; Joey64 reads it from a folder chosen once in its own settings (Settings > Library > BIOS > 64DD BIOS), so Setup's BIOS installer does not copy it there (BIOS.md says so).
+- To change: teach the BIOS installer a Joey64 slot (needs its data folder to be known), as for M64Plus FZ.
+
+### joey64-5: controls and hotkeys
+- `mods/hotkeys/joey64.json`: only quit (exit) is universal. Joey64 has its own hotkeys (Select, then R1 save state, L1 load state, R2 fast-forward, L2 rewind, Start quit); HOTKEYS.md lists them.
+- Joey64's own button names A as the bottom face button and B as the left one. The controller-position rule (ABXY Swap on every pad) needs a check on the Cube; nothing here changes Joey64's mapping.
+- To change: the file above.
+
+### joey64-6: not proven
+- It was never run on the Cube or any H700 device. Its tested-device list names Mali G52, G57 and G610 devices, not the Cube; it wants Vulkan.
+- Whether Nano's `{file.uri}` gives Joey64 a readable content URI (it cannot open `file://` and asks for no storage permission) is unproven; the other content-URI players use the same template.
+- The installer's resolve sample (`resolve-rg-cube-heavy.jsonl`) got the new row but its download and disk sizes were not recalculated.

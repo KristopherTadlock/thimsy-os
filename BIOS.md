@@ -669,7 +669,7 @@ Emulators: Azahar. Optional (not listed in setup). From your own 3DS. Not needed
 
 ### Nintendo 64
 
-Emulators: M64Plus FZ, Mupen64Plus. Required for 64DD disks (not listed in setup).
+Emulators: M64Plus FZ, Mupen64Plus, Joey64. Required for 64DD disks (not listed in setup). Cartridges need no BIOS. Joey64 is not given the IPL by setup: pick the folder that holds it once in Joey64 (Settings > Library > BIOS > 64DD BIOS); it recognises the file by its MD5 below, and also accepts the optional USA prototype (`37c36e4286d36892a9fc70eafe4104be`) and development (`aad37b1492886b892f1821f37fd3ae34`) IPLs.
 
 | File | Size | SHA-1 / check | MD5 | Listed | How | Installed to |
 |---|---|---|---|---|---|---|
@@ -1109,6 +1109,7 @@ hakuX's core needs no BIOS, MCPX ROM or hard disk image (its README). It reads t
 | Flycast | Flycast's home folder/data (by default Internal storage/Android/data/com.flycast.emulator/files/data) | microSD card/emulator_config/flycast/data |
 | DraStic | DraStic's system folder (by default its app folder, files/DraStic/system) | microSD card/emulator_config/drastic/system |
 | M64Plus FZ | Internal storage/Android/data/org.mupen64plusae.v3.fzurita/files (and its 64DD IPL setting) | unchanged |
+| Joey64 | Not touched by setup; its 64DD BIOS folder is set in Joey64 itself | unchanged |
 | PPSSPP | PPSSPP's memory stick/PSP/flash0/font | microSD card/emulator_config/ppsspp/PSP/flash0/font |
 | ScummVM | ScummVM's extra path (if unset: its app folder, files/extra, set as the extra path) | unchanged |
 | Azahar | Azahar's folder (only when one has been chosen in Azahar) | microSD card/emulator_config/azahar |

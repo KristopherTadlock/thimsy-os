@@ -248,6 +248,7 @@ Bindings come from each emulator's source code at the shipped version.
 | DraStic (app, if installed) | — | — | — | — | `exit` (Esc) | — | Not shipped; its keymap is left alone |
 | Dolphin 2609-197 | F2 (selected slot) | F4 | F6 (toggle) | — | `exit` | — | `Config/Hotkeys.ini` `[Hotkeys]`, bound to `` `Android/0/Virtual:F2` `` and so on. Dolphin only maps keys a device reports in `hasKeys`, so the virtual keyboard reports F1–F12 (`EventHub.cpp`) |
 | M64Plus FZ | — | — | — | — | `exit` | — | Hotkeys live in private controller profiles and need long holds |
+| Joey64 0.2.14 | — | — | — | — | `exit` | — | Its own hotkeys: press Select, then R1 save, L1 load, R2 fast-forward, L2 rewind, Start quit. Not tried on a device |
 | hakuX | — | — | — | — | `exit` | — | Save states only from its in-game menu; no fast forward |
 | Vita3K | — | — | — | — | `exit` | — | No save states or fast forward |
 | Any other app | — | — | — | — | `exit` | — | `fallback.json` |

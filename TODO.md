@@ -58,6 +58,16 @@ Built 2026-11-21 from the plan docs in this folder, each checked against the REA
 - [ ] 4. YabaSanshiro 2: only once the APK line in `mods/added-apps.txt` is filled in and the profile rows are added (yaba2-3). Then it is installed, appears in the Saturn chooser as "Yaba Sanshiro 2 (Standalone)" and in Nano's Saturn alternatives, and starts a Saturn game. Check whether it opens the game given as a content URI (ES-DE) and as a path (Nano), where it asks for a BIOS, ABXY Swap and button positions, and that Back held 3 s returns to Nano.
 - [ ] 5. Beetle Saturn speed on a Medium (T820) device: a 3D game in full speed? If not, YabaSanshiro 2 is the fallback (yaba2-4).
 
+## Joey64 (extra N64 emulator, owner request 2026-12-09, OWNER_DECISIONS_45.md joey64): done in the data, not tried on the Cube
+
+- [ ] 1. A fresh Medium or Heavy install: Joey64 is installed (and its sha256 check passes in setup). Light does not get it.
+- [ ] 2. Nano's Nintendo 64 system: the default player is still M64Plus FZ, and the player chooser lists Joey64 (also for Nintendo 64DD).
+- [ ] 3. Start a N64 game from the chooser with Joey64: it opens the game (a content URI, no storage permission asked), plays at speed on the Cube, and the A/B/X/Y mapping follows the controller-position rule (its own A is the bottom button).
+- [ ] 4. Quit: the Nano quit hotkey and Joey64's own Select + Start return to Nano; Back hold brings Nano forward.
+- [ ] 5. Saves and states are named after the ROM file (shared with RetroArch Mupen64Plus-Next); a game started from Joey64 and again from Nano keeps its save.
+- [ ] 6. ES-DE home: N64 still starts M64Plus FZ (Joey64 is not offered there, joey64-2).
+- [ ] 7. 64DD: set the IPL folder once in Joey64 and start an `.ndd`.
+
 ## Storage
 
 ### Move Emulator Files to microSD (build 43, owner report from test 42): done, not tried on the Cube

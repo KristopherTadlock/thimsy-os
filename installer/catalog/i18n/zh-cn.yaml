@@ -97,6 +97,7 @@
 "Install from the microSD card": "从 microSD 卡安装"
 "Install polkit (pkexec), or add a udev rule for the device's download mode yourself, then try again.": "请安装 polkit（pkexec），或自行为设备的下载模式添加 udev 规则，然后重试。"
 "Installing Thimsy": "正在安装 Thimsy"
+"Joey64": "Joey64"
 "Keeps your data. Only when the RG Cube already runs GammaOS Next 1.2 or a Thimsy build.": "保留你的数据。仅适用于 RG Cube 已在运行 GammaOS Next 1.2 或 Thimsy 版本的情况。"
 "Keeps your data. Only when the device already runs a compatible Thimsy or GammaOS build.": "保留你的数据。仅适用于设备已在运行兼容的 Thimsy 或 GammaOS 版本的情况。"
 "Light": "轻量"
