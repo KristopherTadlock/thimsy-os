@@ -994,9 +994,8 @@ Found: nothing moved the home's cursors to a searched game. The menu came back t
 - Done when the hand-off to the game begins (the end of the launch fade, or the overlay starting the app), not at the key press, so the menu does not jump during the fade. The three hand-off sites call `returnPlaceApply` right before `ndsSaveReturnPath` / `esdeSaveReturnPath`; the resident overlay calls it after the launch is committed.
 - To change: `NanoMenu::returnPlaceApply`, `placeMenuOnGame` (NanoMenuSearch.cpp). To go back to the old behaviour, stop setting `mLaunchSearchRom` in `gsearchActivate`.
 
-### searchret-2: the search stays closed, and its last text is kept
-- Chosen here: the search is closed by the launch (as before) and the system list shows. The last query is still filled in the next time the search is opened (existing behaviour, `mGSearchQuery` is not cleared).
-- To change: clear `mGSearchQuery` in `gsearchActivate`.
+### searchret-2: the search stays closed
+- Chosen here: the search is closed by the launch (as before) and the system list shows. (Changed by searchhome-4: the last query is no longer filled in the next time the search is opened; it opens empty, on the home view.)
 
 ### searchret-3: a game that is gone, a system that is gone
 - The game is looked up again by its system id and its path at the moment of the hand-off (`nanoreturnplace::resolve`, NanoReturnPlace.h): the exact path first, then the same file under another spelling of its folder (`sameFile`). Never another game.
@@ -1095,6 +1094,70 @@ Request: "The azahar nand files and the vita3k games files/nand need to be kept 
 - Parity: the decision is for both builds. Thimsy Base keeps Azahar's and Vita3K's folders in its own data area, not on the card, when it keeps emulator settings there; the table and plan are shared code (NanoEmuSync, nanoplat). Nothing of the bring-back is needed on Linux (no earlier build moved them).
 - To change: the table in NanoEmuSync.cpp (shared with Linux through nanoplat).
 - Not proven: nothing was compiled for the device or run on a Cube. Unproven: that the copy engine writes under `/data/media/0/Android/data/org.vita3k.emulator/files` and `/data/media/0/azahar` as intended (the owner is set to the parent folder's and the label by `restorecon` afterwards), the renames, that Vita3K starts on its default `pref-path` and that Azahar opens `Internal storage/azahar` through the grant with its NAND and saves intact, that a settings sync of the card's old `config.yml` or `shared_prefs` (still naming the card's folder) does not put the card's folder back before the bring-back runs (the bring-back runs the same sync-then-move order as adoption; after it the app's copy goes to the card), the time of a big copy, and how the quiet look's size limit reads for these groups. Host tests cover the table, the plan and the choice of the folder; the rest is read from the code and pinned by tests/unit/test_internal_only.py.
+## searchhome: the search opens full screen on the recent games and the favorites (owner request, 2026-12-10; TODO.md, "Search home")
+
+Owner: "The search menu should display your ten most recently played games at the top, and then should display your favorites below that. Typing any input into the search bar will clear both areas and search results will appear as normal." And: "Hitting search will take you to this menu, in full screen, with the search bar highlighted".
+
+Found: Search (Select, or the Search Games row of a game's options) opened only the keyboard; the results view appeared after Enter and was never drawn live. The view is one function in every theme (`renderGlobalSearch`: Minima, DSi, and XMB / ES-DE, which share the XMB look). It already covers the whole screen; the keyboard is what pops up over it.
+
+Owner changes, 2026-12-10, later the same day: (1) the Recently Played area shows FIVE games, not ten; (2) a sixth row "See more..." opens a full-screen menu of all recently played games by time, Back returns with the cursor on "See more..."; (3) Recently Played is sorted by time, newest first, every other presentation (Favorites, the typed results) alphabetically; (4) the new label "See more..." is translated. They are searchhome-1, -2, -3 and -11 below.
+
+### searchhome-1: what the view shows while the search bar is empty
+- Chosen here: a "Recently Played" section, the five games played most recently (newest first; changed from ten by the owner, 2026-12-10), then a "Favorites" section. Every row shows the game's name and its system's name, in the theme's own row style, a fingertip tall (`nanodiscs::pickerRowPitch`, as the disc picker; the DSi list's pitch is worked out in its 256x192 units from the same rule). The section titles are the strings Nano already had in all 21 languages ("Recently Played", "Favorites").
+- A recent whose file is gone is left out before counting (five rows show whenever five playable games exist); a game played twice under two spellings of its path shows once (`hiddenKey`); a recent that is a standalone app (no ROM path) is left out: the owner asked for games, so it takes no one of the five slots.
+- To change: `nanosearchhome::build` (NanoSearchHome.h, host-tested), the limit `kMaxRecent`.
+
+### searchhome-2: the favorites, their order, and a game in both sections
+- Chosen here: the favorites are the same list the Favorites page shows (`mXmbFavorites`), all of them (no limit), sorted ALPHABETICALLY by the name the row shows, case-insensitive (`nanosearchhome::compareNames`: ASCII letters folded, then bytes, so it is locale-independent and the same on every device; equal names keep the order they were added; a name that starts with an accented letter sorts after the plain ones; owner rule 2026-12-10: only Recently Played is by time). Before the owner change they were in the Favorites page's order (the order added, newest last). a favorite shows when it resolves to a game in a system (the Favorites page's own test, so a favorite on a system that is turned off still shows, as it does there; the ES-DE `<favorite>` flags are not a list and not used). The home is scrolled like the results.
+- A game that is both recent and a favorite is shown in both sections, because the owner asked for the favorites "below that", whole.
+- To change: the order, the `std::stable_sort` of `fav` in `nanosearchhome::build` (remove it for the Favorites page's order); the duplicate, skip a favorite whose key is in the recents in `nanosearchhome::build`.
+
+### searchhome-3: typing clears both, deleting restores them
+- Chosen here: while the keyboard is open the view follows its text every frame (`gsearchSync`): the first character replaces both sections with the normal results (one build per change, the same build Enter used to do), and deleting back to nothing (or only spaces) shows the two sections again. Enter closes the keyboard and puts the focus on the first result (or leaves it on the bar when there is none); Back closes the keyboard and keeps the text.
+- The home is built when the view opens and again only when the recents or favorites change under it (a cheap signature, compared each frame while the home shows): a game just played, a favorite toggled, a rescan finished. Nothing is rebuilt per frame; the rows are laid out once (`gsearchRebuildRows`), so scrolling a long favorites list costs the visible rows only.
+- Typing is debounced: the results are built once the text has sat still for 200 ms (one search per burst of keys); emptying the bar shows the home at once. The home refresh keeps the selected row (by section, name and system) and the scroll, and runs at most twice a second, so a rescan counting up cannot reset the user's place or cost a build per frame.
+- The typed results are ALPHABETICAL by name within each section (Games, Music, Photos, Videos, IPTV stay grouped, in that order), by the same `compareNames`. They already were sorted by name, but with the C library's `strcasecmp`; they now use the shared locale-independent compare. The Games hits that come from the Recently Played list are plain games here: no longer floated first, they sit among the others by name (the old "Recently Played" sub text on them is kept so one can tell them from the ROM list's entry of the same game; a game that is both recent and in a system's list still shows twice, as before). Over 250 game hits the best-matching 250 (a name that starts with the query first) are kept, then sorted by name.
+- To change: `gsearchSync` (the 200 and 500 ms); the typed results' order, the two comparators in `gsearchBuild`.
+
+### searchhome-4: the view opens empty, the last query is no longer filled in
+- Chosen here: Search opens the view with an EMPTY query (the home shows). This reverses searchret-2's "the last query is filled in the next time". Search text typed before is not offered again.
+- To change: set `mGSearchQuery` to the old text in `gsearchOpen` and call `gsearchBuild` (the home then does not show on open).
+
+### searchhome-5: the bar is highlighted on open; keys
+- Chosen here: the view opens with the search bar highlighted and the keyboard closed (the owner said "highlighted", not typing). On the bar: A opens the keyboard (Select while the view is up still closes it, Back closes it); Down goes into the list; in the list Up from the first row returns to the bar; A launches the selected row; Back closes the view. A physical keyboard key does not open the keyboard (not done).
+- The keyboard shows its own "Search: ..." line over the lower part as before; the bar above shows the same text with a caret.
+- To change: open the keyboard at once by calling `gsearchOpenKeyboard()` at the end of `gsearchOpen`.
+
+### searchhome-6: touch
+- Chosen here: tap the bar (the whole header band in DSi) for the keyboard; the list drags to scroll as the results always did (the selection follows the drag, a row per row of drag; DSi scrolls whole rows); a tap on a row launches it; rows are a fingertip tall; the hint bar's OK on the bar opens the keyboard. A swipe right in Minima closes the view, as before. No clear (x) button on the bar: delete with the keyboard.
+- No search button was added on any home; the ways in are the Select button and the Search Games row (as before).
+
+### searchhome-7: launching from the home
+- Chosen here: a recent opens as a Recently Played search hit and a favorite as a game hit, through `gsearchActivate` exactly as a search result: the return-to-the-game's-list note (searchret), the disc picker for an .m3u, the overlay launch, the launch busy rules. The view closes first.
+
+### searchhome-8: Dual Screen and the other rules
+- This change draws where the view already drew (the touch panel of a two-screen device, the main screen otherwise) and touches no pause, focus or Quick Menu code: the second screen's apps, the Quick Menu and the 3 s Back hold behave as before. On a two-screen device the view's own controller handling is the existing one (the view is the touch panel's); not changed here.
+- Closing the view from anywhere else (overlay raise, Home, the Applications view) also closes the view's keyboard.
+
+### searchhome-9: Linux (Thimsy Base)
+- Shared: NanoSearchHome.h is pure (no Android calls) with its own host test (`test/unit/NanoSearchHome_test.cpp`, 24 cases), for Linux's Nano through nanoplat. Linux gets the view (the bar, the sections, the sync) when it takes these files; behaviour should match.
+
+### searchhome-10: not proven
+- Nothing was built or run on a Cube. The C++ was checked by reading and by source pins, not compiled (no AOSP build, by rule); the first AOSP build compiles it.
+- The layout numbers (bar height, list start below the bar, the DSi row pitch in its units, whether the keyboard hides the list's lower rows) have to be seen on a device in each theme. The list is not shortened above the single-panel keyboard; the bar stays visible above it and the keyboard covers the lower rows while it is open.
+- Typing builds the results after a 200 ms pause (not per key). The first character loads the music, photo, video and IPTV caches if they were not yet (one stall, as the first search always had); the H700 time of one build on a large library is not measured.
+- The "See more..." list and its Back behaviour, the sixth row in each theme (the drawn row, the DSi / Minima / XMB tap zones, the cursor returning to the row), the 21 translations (read by no native speaker; Android's wording where it exists) and the alphabetical typed results were checked by host tests and source pins only.
+- Every favorite is looked up in the game lists when the home is built (once per open and per change), as the Favorites page does; a library of many thousands of games with hundreds of favorites was not timed.
+
+### searchhome-11: "See more..." and the full recents list (owner change, 2026-12-10)
+- Chosen here: when more than five playable recent games exist (missing files and repeats not counted, as for the five), the Recently Played area ends with a sixth row "See more..." (a plain row in the theme's style, no text on its right). A on it, or a tap, opens the view's second list in the same theme and the same row style, pitch, drag scroll and touch rules: the title "Recently Played" (XMB and ES-DE; Minima and DSi show the "Recently Played" section header as the home does), then EVERY playable recent game (`kMaxRecent` does not apply; Nano keeps at most 50, `mXmbRecentMax`), newest first, with the cursor on the newest. A row launches exactly as a home row (`gsearchActivate`: the return place, the disc picker, the overlay launch). No Favorites and no "See more..." row in it.
+- With five or fewer playable recent games there is no "See more..." row: there is nothing more to show, so a row that opens the same list would only confuse.
+- Back (pad Back, the DSi on-screen Back, a Minima swipe right) from that list returns to the search home with the cursor on "See more..." (`gsearchBack`); from the home it closes the view as before. Select, the 3 s Back hold, a theme change, the overlay raise and every other close still close the whole view (`gsearchClose` forgets the list). Typing any character in the list shows the normal results (both home areas are cleared, the "See more..." list too); deleting the text shows the home, not the long list. The list refreshes like the home does (a game just played moves to the top, the cursor keeps its game).
+- "By time" is the order of `mXmbRecent`, which Nano keeps newest first (a played game is moved to the front, the file is saved in that order). The entries carry no time stamp of their own, so there is nothing else to sort by.
+- The bar stays on the list as on the home (tap it to type). The label is the new string "See more..." (three ASCII dots as written by the owner), in all 21 language files, in sorted position, using Android's own wording for "See more" (Settings `see_more`, in Fi and Th the Contacts / Settings variant that reads as a plain "see more") with the dots added; there was no existing key to reuse ("More" is a different, shorter label).
+- Cost: nothing per frame. The list is built once on opening it (and on a refresh), the rows are the same laid-out rows; the sort of the favorites is one `stable_sort` of the favorites at home build.
+- To change: the limit `kMaxRecent` (NanoSearchHome.h); to show the row always, drop the `play.size() > shown` test in `nanosearchhome::build`; to make Back close everything, use `gsearchClose` instead of `gsearchBack` in `ps3XmbBack`.
+
 
 ## review50: three review rounds over the build 50 work (2026-12-09)
 Review of everything merged since test 49 (`9c5476c`) up to `7344708` (imefix49, brave49, yaba49, mainscr49, launchhang49, wifipw48, joey64, statefix49, yaba2apk49, searchret49), three rounds, each finding checked against the code before it was fixed. Fixed (with host tests or source pins):
