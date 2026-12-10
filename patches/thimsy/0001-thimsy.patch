@@ -242275,10 +242275,10 @@ index 00000000000..79050369411
 +}  // namespace android::renderengine::skia::pixelgrid::record
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.cpp b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.cpp
 new file mode 100644
-index 00000000000..542f218d6e1
+index 00000000000..760d5b30bfe
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.cpp
-@@ -0,0 +1,2995 @@
+@@ -0,0 +1,3001 @@
 +/*
 + * Copyright 2026 The Thimsy OS Project
 + *
@@ -244312,7 +244312,13 @@ index 00000000000..542f218d6e1
 +    *against = c.rho < mT.rhoAgainst;
 +    mFrame.rho = c.rho;
 +    mFrame.offGrid = c.offGrid;
-+    if (c.rho < mT.rhoHold || std::abs(c.phaseError) > mT.holdPhaseTolerance) {
++    // Nearest steps sit on texel boundaries: at a scale such as 2.5 (256 on 640) every other one is
++    // rounded half a texel the same way, which moves the measured phase by up to 0.5 / s cycles with
++    // the content (0.2 at 2.5). The lock holds through that, and still drops a grid a texel off.
++    const double phaseTolerance = g.type == GridType::Plateau
++            ? std::max(mT.holdPhaseTolerance, 0.55 / g.s)
++            : mT.holdPhaseTolerance;
++    if (c.rho < mT.rhoHold || std::abs(c.phaseError) > phaseTolerance) {
 +        mRefineFactor = 0;
 +        return false;
 +    }
@@ -245862,10 +245868,10 @@ index 00000000000..89f989a937a
 +} // namespace android::renderengine::skia::pixelgrid
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid_test.cpp b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid_test.cpp
 new file mode 100644
-index 00000000000..2a5d04c4515
+index 00000000000..e5006ad0656
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid_test.cpp
-@@ -0,0 +1,2487 @@
+@@ -0,0 +1,2505 @@
 +/*
 + * Copyright 2026 The Thimsy OS Project
 + *
@@ -248346,6 +248352,24 @@ index 00000000000..2a5d04c4515
 +    };
 +    for (int i = 0; i < 30; i++) {
 +        const Profiles p = profilesOf(g.frame(2110 + i));
++        t.push(p.x, p.y, (10 + i) * kFrameNs);
++        EXPECT_EQ(lockText(t), "256x224") << "frame " << i;
++    }
++}
++
++TEST(ThimsyPixelGrid, NearestAtTwoAndAHalfHoldsTheLock) {
++    // 256 wide on a 640-wide screen (SNES, NES, Mega Drive H32 on a 4:3 device): nearest steps every
++    // 2 and 3 texels, so the measured phase moves by up to 0.2 of a pixel with the content. Build 49
++    // dropped the lock on every third frame.
++    Game g = game(256, 224, Scale::Nearest, 640, 480);
++    g.fw = 640;
++    g.fh = 480;
++    g.vx = 0;
++    g.vy = 0;
++    PixelGridTracker t;
++    ASSERT_LE(runUntilLocked(t, g, 2200, 6), 2);
++    for (int i = 0; i < 30; i++) {
++        const Profiles p = profilesOf(g.frame(2210 + i));
 +        t.push(p.x, p.y, (10 + i) * kFrameNs);
 +        EXPECT_EQ(lockText(t), "256x224") << "frame " << i;
 +    }
