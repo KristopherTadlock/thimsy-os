@@ -1,0 +1,65 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Thimsy OS
+Date: Wed, 9 Dec 2026 12:00:00 +0000
+Subject: [PATCH] android: Thimsy's save and load state keys (F2, F4)
+
+hakuX took no key for its save states: only its in-game menu (Back) saves
+and loads them. Thimsy's global hotkeys inject keys from a virtual keyboard
+(F2 save, F4 load), which hakuX ignored, as that device is not a game
+controller.
+
+NativeCoreActivity.dispatchKeyEvent now takes F2 and F4 from a device that
+is not a game controller: F2 saves state slot 1 and F4 loads it (when it
+exists), as the menu's Save state and Load state do, only while states are
+available and no menu or controls editor is open.
+---
+ .../rfandango/haku_x/NativeCoreActivity.kt    | 26 +++++++++++++++++++
+ 1 file changed, 26 insertions(+)
+
+diff --git a/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt b/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt
+index bc52c10..37a9c78 100644
+--- a/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt
++++ b/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt
+@@ -1029,6 +1029,9 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+       }
+       return true
+     }
++    if (thimsyStateKey(event)) {
++      return true
++    }
+     /* A controller's keys go to its player through its mapping, before SDL
+      * (which reads none with the router); its guide button, unbound, opens
+      * the menu. */
+@@ -1044,6 +1047,29 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+     return super.dispatchKeyEvent(event)
+   }
+ 
++  /**
++   * Thimsy's global hotkeys, from the virtual keyboard it injects (not a game
++   * controller, so the router above never takes its keys): F2 saves state
++   * slot 1 and F4 loads it, as the menu's Save state and Load state do. Only
++   * while the game runs in push-buffer mode (nativeStatesAvailable), with no
++   * menu and no controls editor open: the same states the menu offers. The
++   * key's release is taken too, so the game and SDL never see it.
++   */
++  private fun thimsyStateKey(event: KeyEvent): Boolean {
++    if (event.keyCode != KeyEvent.KEYCODE_F2 && event.keyCode != KeyEvent.KEYCODE_F4) return false
++    if (Controllers.isGameController(event.device)) return false
++    if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 &&
++      menuDialogs == 0 && editorBar == null && nativeStatesAvailable()
++    ) {
++      if (event.keyCode == KeyEvent.KEYCODE_F2) {
++        saveStates.save(1)
++      } else if (saveStates.state(1).exists()) {
++        saveStates.load(1)
++      }
++    }
++    return true
++  }
++
+   /* A controller's sticks, triggers and hat, likewise. */
+   override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+     if (editorBar == null && router?.onMotion(event) == true) {
+-- 
+2.37.2.windows.2
+

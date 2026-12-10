@@ -8,3 +8,4 @@
 0003-xdvdfs-deep-tables.patch       https://github.com/rfandango/hakuX/pull/47 (pwnedbygary/hakuX 14c11e565a8aab37944bed090d8df638e6893ad4): disc files found however deep a directory's table goes (trimmed ISOs)
 0004-mm-contig-leak.patch           https://github.com/faux123/hakuX/commit/7464936119370dfa79f8b220d2b937ece811e7d1: contiguous allocations no longer leak pages (SvC Chaos gray screen)
 0005-density-keeps-the-game.patch   thimsy: a game is not closed by a change of the display (another density on a monitor) or of the controllers
+0006-keyboard-state-keys.patch      thimsy: Thimsy's global hotkeys: F2 saves state slot 1 and F4 loads it (from the virtual keyboard it injects)
