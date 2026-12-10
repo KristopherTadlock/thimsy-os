@@ -862,9 +862,15 @@ Cube (1:1) toasts are in the black bars, on most other screens they're over the 
   axis's lock changes, it is checked again on up to 6 frames (ending on the first that finds the lock's own
   grid), and a coarser grid a fresh estimate finds decisively on 2 of them replaces it. Only coarser: a
   correct fine lock on blocky frames stays (`BlockyFramesKeepTheFinerLock`).
+- **Nearest at 2.5** (`AxisTracker::evaluateLock`): 256 wide on a 640-wide screen (SNES, NES, Mega Drive
+  H32 on a 4:3 device) lost its horizontal lock on every third frame, with or without a toast (119 drops in
+  360 frames on build 49): nearest steps every 2 and 3 texels round every other boundary half a texel the same
+  way, so the measured phase moves by up to 0.5 / s cycles (0.2) with the content, past the hold check's
+  0.15. A plateau lock now holds to max(0.15, 0.55 / s) (0.22 at 2.5); a grid a texel off is still dropped
+  (0.4 at 2.5, 0.33 at 3). Other scales measured stay under 0.011. Test: `NearestAtTwoAndAHalfHoldsTheLock`.
 - **Results** (host, 14 synthetic cases: the Cube's bars, a full-screen picture, a 640x480 screen; toast
   after the lock and from the first frame): build 49 left 7 and 9 locks wrong; now none, back within 4
-  frames, except SNES at 2.5x on 640x480 (238-268 frames: the fine tries' rate limit, open). The capture
+  frames. The capture
   table and the crop sweep are identical to build 49; cost the same as build 49 on every bench content type.
   Tests: `ToastInTheBarLeavesTheLockAlone`, `ToastOverThePictureSnapsBack`, `LockMadeOnAToastIsReplaced`,
   `ToastOverAFullScreenPictureIsReplaced`, `DarkEdgeKeepsTheLock` (the first four fail on build 49).
