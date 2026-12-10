@@ -275,7 +275,8 @@ class QuickMenuScreen(dual.Sections):
         proc = units.HostTests.build_and_run(self, "displaytarget")
         for name in ("DisplayTarget.TheCpuMenuGoesOnTheScreenThatShows",
                      "DisplayTarget.TheCpuMenuGoesWhereNanosQuickMenuIs",
-                     "DisplayTarget.TheCpuMenuIsNeverPutOnABlankedScreen"):
+                     "DisplayTarget.TheCpuMenuIsNeverPutOnABlankedScreen",
+                     "DisplayTarget.UiOnThePanel", "DisplayTarget.ThePadNeverDrivesTheSecondScreen"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
         proc = units.HostTests.build_and_run(self, "usbguard")
         self.assertIn("[       OK ] UsbGuard.ADockOrMonitorChangeIsADisplayChange\n", proc.stdout)

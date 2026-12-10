@@ -55,7 +55,7 @@ public final class TaskMoveCheck {
 
     /** Two screens' task display areas, top of each list last, and a presentation on either. */
     static final class Screens {
-        GammaosInputMode mode = GammaosInputMode.of(SECOND, "");
+        GammaosInputMode mode = GammaosInputMode.of(SECOND);
         final List<Task> main = new ArrayList<>();
         final List<Task> second = new ArrayList<>();
         boolean presentationOnSecond;
@@ -155,7 +155,7 @@ public final class TaskMoveCheck {
     }
 
     static void displays() {
-        final GammaosInputMode dual = GammaosInputMode.of(SECOND, "");
+        final GammaosInputMode dual = GammaosInputMode.of(SECOND);
         check("main to second", GammaosTaskMove.displayRefusal(dual, MAIN, SECOND), null);
         check("second to main", GammaosTaskMove.displayRefusal(dual, SECOND, MAIN), null);
         check("same screen", GammaosTaskMove.displayRefusal(dual, MAIN, MAIN), GammaosTaskMove.BAD_DISPLAY);
@@ -164,9 +164,6 @@ public final class TaskMoveCheck {
         check("regular mode", GammaosTaskMove.displayRefusal(GammaosInputMode.REGULAR_MODE, MAIN, SECOND),
                 GammaosTaskMove.NOT_DUAL);
         check("no mode", GammaosTaskMove.displayRefusal(null, MAIN, SECOND), GammaosTaskMove.NOT_DUAL);
-        // Controller Focus on the second screen changes nothing about the move's displays.
-        check("controller focus", GammaosTaskMove.displayRefusal(GammaosInputMode.of(SECOND, "3"), SECOND, MAIN),
-                null);
     }
 
     static void rules() {

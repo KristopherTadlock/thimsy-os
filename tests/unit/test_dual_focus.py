@@ -279,3 +279,64 @@ class DualFocusReview49(dual.Sections):
         self.assertIn("if (pkgUid != uid) {", body)
         self.assertIn('args.put("app_pkg", appPkg);', body)
         self.assertNotIn('args.put("app_pkg", packageName);', body)
+
+
+class ControllerNeverOnTheSecondScreen(dual.Sections):
+    """Owner rule 2026-12-10 (ctlfocus): in Dual Screen the controller never has focus on the second
+    screen. The framework sends the pad to the main screen only (test_input_mode.py, test_dual_screen.py);
+    this pins Nano's side: a UI the pad would drive never draws on the second screen, there is no
+    Controller Focus row, and the Quick Menu, Back hold and the keyboard on the second screen are kept."""
+
+    def test_only_a_touch_only_ui_goes_to_the_second_screen(self):
+        raw = dual.function(self.left(OVERLAY), "bool NanoMenu::panelUiRaw(bool* overGame) const {")
+        # Touch-only is what the raise decided (nanosuspend::raiseTreatment, no per-frame property read).
+        self.assertIn("s.touchOnly = mDualTouchOnly;", raw)
+        self.assertNotIn("dockNotice", raw)   # the dock notice is no exception: it draws on the main screen
+        self.assertNotIn("property_get", raw)
+        self.assertNotIn("GetBoolProperty", raw)
+        self.assertNotIn("dualGameOnMain()", raw)
+        target = self.left(NANO + "NanoDisplayTarget.cpp")
+        self.assertIn("if (!s.touchOnly) return false;", target)
+        self.assertNotIn("dockNotice", target)
+        # The pure decision sits before every other rule.
+        body = dual.function(target, "bool uiOnPanel(const UiState& s) {")
+        self.assertLess(body.index("!s.touchOnly"), body.index("s.overGame"))
+        self.assertIn("bool touchOnly = false;", self.left(NANO + "NanoDisplayTarget.h"))
+
+    def test_the_panel_ui_is_touch_only_so_the_pad_never_drives_it(self):
+        # Over a game the raise sets mDualTouchOnly for the touch-only kinds only; the controller view
+        # (ButtonMap) takes the pad and so draws on the main screen.
+        plan = self.left(PLAN)
+        kind = dual.function(plan, "inline bool dualTouchOnlyKind(RaiseKind kind)")
+        self.assertNotIn("ButtonMap", kind)
+        self.assertIn("if (mDualTouchOnly) overlayMenuRaised(nanosuspend::RaiseKind::ButtonMap);",
+                      dual.function(self.left(NANO + "NanoMenuButtonMap.cpp"),
+                                    "bool NanoMenu::bmapChordKey(int fd, int code, int value) {"))
+        # And the pad is ignored for it (the Anbernic / Back chords stay Nano's, as before).
+        self.assertIn("mDualTouchOnly && !mKeyReplayTouch && !touchEv && nanosuspend::isPadEvent(ev.type, ev.code)",
+                      self.left(INPUT))
+
+    def test_no_controller_focus_row_or_setting(self):
+        for name in ("NanoMenuPS3Menu.cpp", "NanoMenuMonitorMode.cpp", "NanoMenu.h", "NanoMenuOverlay.cpp"):
+            text = self.left(NANO + name)
+            self.assertNotIn('"Controller Focus"', text, name)
+            self.assertNotIn("persist.gammaos.display.ctrl_focus", text, name)
+            self.assertNotIn("sys.gammaos.display.controller", text, name)
+        self.assertNotIn("controllerFocusValue", self.left(NANO + "NanoScreenChoice.h"))
+        # Switch Screen still only glows the main screen (it stays the stub it was; ctlfocus-4).
+        swap = dual.function(self.left(OVERLAY), "void NanoMenu::screenSwap() {")
+        self.assertIn("nanoscreen::kControllerDisplay", swap)
+
+    def test_the_quick_menu_and_back_hold_do_not_need_pad_focus_on_the_second_screen(self):
+        pwm = self.left(dual.REL_PWM)
+        # The chord is read by PhoneWindowManager and Nano from the device's own keys, not from a
+        # display's focus, and the Back hold does not ask for a second screen's key target.
+        self.assertIn('nanoSummonQuickMenu("Anbernic button");', pwm)
+        self.assertNotIn("mNanoBackDisplayId", pwm)
+        self.assertNotIn("mNanoChordDisplayId", pwm)
+
+    def test_the_second_screens_keyboard_stays_touch_only(self):
+        owner = self.left(dual.SERVER + "wm/GammaosImeOwner.java")
+        self.assertIn("static int afterUserAction(int owner, boolean dual, int displayId, boolean eligible,", owner)
+        self.assertNotIn("controllerDisplay", owner)
+        self.assertIn('gammaosImeUserAction(displayId, "touch");', self.left(dual.REL_WMS))

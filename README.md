@@ -2578,7 +2578,9 @@ combination never run on an RG Cube.
 
 In Dual Screen mode both screens stay on. With the monitor as main screen
 (the default), games run on the monitor and Nano's menus show on the Cube's
-screen. Main Screen and Controller Focus (below) change that.
+screen. Main Screen (below) changes that. The controller never has focus on
+the second screen, whichever it is: buttons, sticks and keyboards go to the
+main screen only, and the second screen is for touch.
 - **Where apps open:** on the monitor, or on the Cube's screen while a game
   runs on the monitor. An app's options in Applications offer **Open on
   Monitor** and **Open on Built-in Screen**, and Nano remembers the choice for
@@ -2615,7 +2617,8 @@ screen. Main Screen and Controller Focus (below) change that.
   screen's own focus; the controller's buttons and sticks (Back included) go
   to the main screen's game whichever screen you touched last. Only a new
   app on the main screen, a change of the main screen (Main Screen, below)
-  or Controller Focus moves it. Outside Dual Screen (the Cube's screen
+  moves it. There is no setting that gives the controller to the other
+  screen. Outside Dual Screen (the Cube's screen
   alone, Mirror, Docked) Android's own rules apply, unchanged. The
   other screen is for touch: its app has its own focus and its keyboard shows
   there, so you can use a browser there while the game keeps every button
@@ -2630,11 +2633,10 @@ screen. Main Screen and Controller Focus (below) change that.
   an app started in the background with no screen of its own opens on the
   Cube's screen, not over the game. A text
   field in an app on the second screen (the browser's address bar) opens
-  Android's own touch keyboard there, not Nano's keyboard. To use that app
-  with the controller while the game runs, use
-  Controller Focus (below): Move to Main Screen is for the home or an app
-  on the main screen, not a game (Quick Menu > Second Screen App > Move to
-  Main Screen; the two apps swap). A USB or Bluetooth keyboard counts as the controller for
+  Android's own touch keyboard there, not Nano's keyboard. That app is for
+  touch only: to use it with the controller, move it to the main screen
+  (Quick Menu > Second Screen App > Move to Main Screen; the two apps swap;
+  for the home or an app on the main screen, not a game). A USB or Bluetooth keyboard counts as the controller for
   now: its keys go to the main screen's game too, so type into the other
   screen's app with the on-screen keyboard. A button pressed while the main
   screen's game is starting waits for it, and touches on the other screen
@@ -2644,7 +2646,7 @@ screen. Main Screen and Controller Focus (below) change that.
   Screen (below) swaps the screens from the menu.
 - **Keyboard:** one screen at a time has the keyboard. It is the screen you
   last touched (or clicked with a mouse), the screen where an app last came
-  to the front, or the screen Controller Focus last moved to. Tap a text
+  to the front. Tap a text
   field in the Cube's app and the keyboard opens there, while the game on
   the monitor keeps the controller. A game or app that comes to the front on
   the other screen takes the keyboard; tap the field again to get it back.
@@ -2662,8 +2664,8 @@ screen. Main Screen and Controller Focus (below) change that.
   - With the Cube's screen main, Nano works there as on a handheld, with
     touch. The monitor is the second screen: it shows only the app moved
     there (black with none), has no touch and no mouse pointer, and Nano
-    draws nothing on it. Controller Focus > Top Screen drives its app with
-    the controller, and Quick Menu > Second Screen App (Back, Close, Move to
+    draws nothing on it. Its app is for touch only (the controller never
+    goes there), and Quick Menu > Second Screen App (Back, Close, Move to
     Main Screen) works for it. Apps open on the Cube's screen then; Open on
     Monitor and Open on Built-in Screen apply while the monitor is main.
   - A swap is refused while a game Nano started would restart on the new
@@ -2677,21 +2679,18 @@ screen. Main Screen and Controller Focus (below) change that.
     Nano says "The built-in screen is the main screen". Leaving Dual Screen
     or unplugging puts the game on display 0 as before (on the monitor in
     Docked); the app on the monitor closes.
-- **Controller Focus** (same place, same rule): **Main Screen** (the
-  default, the rule above), **Top Screen** or **Bottom Screen**. Top is the
-  monitor and Bottom the Cube's screen, as in the DSi home's top and bottom
-  screens, whichever of them is main. While a game or app Nano started is in
-  front, the controller (pads, the built-in controls, keyboards) goes to the
-  app on the chosen screen. With no app there it goes to the main screen; an
-  emulator's second screen alone is no app. Nano's home and menus always
-  take the controller. Back (a pad's B or the Cube's Back button) goes to the
-  app that has the controller. Home and Recents stay with the main screen,
-  and touch always goes to the screen you touch. A button or stick held while the
-  controller moves, or when Dual Screen ends, is let go in the app it was
-  pressed in.
+- **No Controller Focus** (removed 2026-12-10): the controller (pads, the
+  built-in controls, keyboards) never goes to the second screen, whichever
+  screen that is, and nothing is "focused" there for it. An old Controller
+  Focus setting is cleared the first time Nano starts, and does nothing
+  before that. Nano's own menus follow the same rule: over a game on the main
+  screen the Quick Menu and Applications are touch-only on the second
+  screen (above); with nothing running on the main screen (the home), and for
+  the controller view, they show on the main screen, where the buttons work.
+  The one exception is the dock notice (the dock needs its own charger), which
+  still shows on the Cube's screen and also closes with Cross or Circle.
 - **Keys:** the Anbernic button always opens the menu over the game, and Back
-  goes to the game (with Controller Focus, to the app that has the
-  controller). Quick Menu > Second Screen App > Back goes back in the
+  goes to the game, never to the second screen's app. Quick Menu > Second Screen App > Back goes back in the
   Cube's app; Close closes it.
 - **Switching over a game:** a switch to Dual Screen (from Docked, Mirror or
   the Cube's screen alone) and a monitor plugged in during Dual Screen no

@@ -6,7 +6,7 @@ box. The toast "Games get <the combo>" fits the XMB clock bar without scrolling.
 "Swap Screens comes later" (dual_screen_43_plan.md 4.3), and Output Resolution's description, its
 "(native)" entry and its Auto row (auto_native_resolution_plan.md; the choices in the PS3 side panel).
 And the dock notices (item docknotice, NanoMenuMtp.cpp's renderDockNotice) fit the centred message box
-on one line each, in every language, with the line that says how to close them (item docknotice2). So do External Display's Main Screen and Controller Focus
+on one line each, in every language, with the line that says how to close them (item docknotice2). So does External Display's Main Screen
 (item dualscreen2): their descriptions in 4 lines, their choices in the side panel, and what Nano says
 about the main screen in the message box. So do Move to Other Screen's messages (dual_screen_43_plan.md
 section 6), one line each in the message box.
@@ -103,14 +103,12 @@ OLD = ("Off: the controller reaches apps as a plain gamepad, with no browser con
        "%1$s + this button closes the game and returns to the menu, as holding the %1$s button or Start + "
        "Select for 3 seconds does. The emulator saves first where it can. Off by default.",
        "Games get Start + Select")
-# External Display's Main Screen and Controller Focus (item dualscreen2, NanoMenuMonitorMode.cpp): the
+# External Display's Main Screen (item dualscreen2, NanoMenuMonitorMode.cpp; its Controller Focus is gone): the
 # descriptions, the choices of both side panels, and the messages (showXmbMessage, one line each; the
 # refusals are in NanoScreenChoice.h's mainRefusalMessage).
 REL_CHOICE = NANO + "/NanoScreenChoice.h"
 MAIN_DESC = ("The screen for games, the home and the controller in Dual Screen. The built-in screen shows for "
              "15 s; choose Keep to keep it.")
-FOCUS_DESC = ("Where the controller goes in Dual Screen. Top Screen is the monitor, Bottom Screen the built-in "
-              "screen. Touch goes to the screen you touch.")
 MAIN_CHOICES = ("Monitor", "Built-in Screen", "Main Screen", "Top Screen", "Bottom Screen")
 MAIN_MESSAGES = ("The built-in screen is the main screen", "Make the monitor the main screen first",
                  "Close the game to change the main screen")
@@ -457,7 +455,7 @@ class Fit(util.TestCase):
     def check_screen(self, exe, work, w, h):
         g = desc_geometry(w, h)
         cases = []
-        for key in (DESC, DESC_OFF, HOTKEYS, SWAP_DESC, MON_DESC, MAIN_DESC, FOCUS_DESC, ARC_DESC, NEO_DESC):
+        for key in (DESC, DESC_OFF, HOTKEYS, SWAP_DESC, MON_DESC, MAIN_DESC, ARC_DESC, NEO_DESC):
             for lang, text in self.texts(key):
                 cases.append((lang, key[:12], self.widest(text, g["em"])))
         px = raster(g["em"])
@@ -497,7 +495,7 @@ def message_geometry(w, h):
 
 
 class MainScreen(util.TestCase):
-    """Main Screen and Controller Focus (item dualscreen2): Nano uses the strings, every language
+    """Main Screen (item dualscreen2): Nano uses the strings, every language
     translates them, and the choices and messages fit (the descriptions are in Fit)."""
 
     @classmethod
@@ -508,7 +506,7 @@ class MainScreen(util.TestCase):
 
     def test_nano_uses_them(self):
         monitor = literals(monaudio.added(self.sections[REL_MONMODE]))
-        for key in (MAIN_DESC, FOCUS_DESC) + MAIN_MESSAGES + MAIN_KEEP:
+        for key in (MAIN_DESC,) + MAIN_MESSAGES + MAIN_KEEP:
             self.assertIn(key, monitor)
         choice = literals(monaudio.added(self.sections[REL_CHOICE]))
         for key in MAIN_REFUSALS:
@@ -516,7 +514,7 @@ class MainScreen(util.TestCase):
 
     def test_every_language_translates_them(self):
         conv = re.compile(r"%(?:[0-9]+\$)?[sd]")
-        keys = (MAIN_DESC, FOCUS_DESC, "Main Screen", "Controller Focus") + MAIN_MESSAGES + MAIN_REFUSALS + MAIN_KEEP
+        keys = (MAIN_DESC, "Main Screen") + MAIN_MESSAGES + MAIN_REFUSALS + MAIN_KEEP
         for key in keys:
             found = translations(self.sections, key)
             self.assertEqual(len(found), 21, key)

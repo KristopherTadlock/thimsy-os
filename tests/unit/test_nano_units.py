@@ -651,14 +651,16 @@ class HostTests(util.TestCase):
         """Dual screen mode: Controller Screen is gone (only its old setting's name is left, cleared
         at boot), where an app opens, and Second Screen App > Back injects Back for the second
         screen's display (dual_screen_43_plan.md 4.3, 4.4). External Display's Main Screen and
-        Controller Focus show only in Dual Screen with a monitor in, and what Main Screen asks
+        Controller Focus is gone (ctlfocus-1: the controller never has focus on the second screen; the pure
+        answer is screenchoice's controllerDisplayFor); Main Screen shows only in Dual Screen with a monitor in, and what it asks
         system_server and says back (item dualscreen2)."""
         proc = self.build_and_run("screenchoice")
         for name in ("ScreenChoice.ControllerScreenIsGone", "ScreenChoice.WhereAnAppOpens",
                      "ScreenChoice.NoticeChangesEachTime", "ScreenChoice.BackNamesTheSecondScreen",
                      "ScreenChoice.DualScreenRowsNeedDualScreenAndAMonitor",
                      "ScreenChoice.MainScreenAsksSystemServer", "ScreenChoice.RefusalsHaveTheirOwnWords",
-                     "ScreenChoice.ControllerFocusValues"):
+                     "ScreenChoice.TheControllerNeverGoesToTheSecondScreen",
+                     "ScreenChoice.TheNoticeNamesTheMainScreen"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_move_app(self):
