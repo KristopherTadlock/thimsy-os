@@ -1049,6 +1049,34 @@ class OfflineMods(ModCase):
             self.assertFails(self.run_mod("16"), "run 15-update-apps.sh first")
             self.assertEqual(util.manifest(self.system), before)
 
+    # --- 49: Joey64's first launch
+
+    JOEY64_APP = "Joey64 N64 emulator|com.joeysretro.joey64|/system/etc/Joey64-0.2.14.apk||"
+
+    def test_49_joey64_first_run_nano(self):
+        self.build(True)
+        with open(f"{self.system}/etc/gammaos/apps.list", "a") as f:
+            f.write(self.JOEY64_APP + "\n")
+        self.assertOk(self.run_mod("49"))
+        self.assertIn(self.JOEY64_APP + "post_joey64", util.slurp(f"{self.system}/etc/gammaos/apps.list", text=True))
+        setup = self.setup_sh()
+        self.assertIn(util.slurp(f"{util.MODS}/joey64-first-run.hook", text=True), setup)
+        self.assertLess(setup.index("post_joey64() {"), setup.index('step "Starting configuration'))
+        before = util.manifest(self.system)
+        self.assertOk(self.run_mod("49"))
+        self.assertEqual(util.manifest(self.system), before)
+        self.assertEqual(setup.count("post_joey64() {"), 1)
+
+    def test_49_joey64_needs_the_app_and_the_nano_base(self):
+        self.build(True)
+        before = util.manifest(self.system)
+        self.assertFails(self.run_mod("49"), "run 40-added-apps.sh first")
+        self.assertEqual(util.manifest(self.system), before)
+        self.build(False)
+        before = util.manifest(self.system)
+        self.assertOk(self.run_mod("49"))
+        self.assertEqual(util.manifest(self.system), before)
+
     # --- idempotence
 
     def test_second_run_changes_nothing(self):

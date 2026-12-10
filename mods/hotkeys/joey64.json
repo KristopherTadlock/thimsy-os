@@ -2,13 +2,13 @@
   "id": "joey64",
   "name": "Joey64",
   "packages": ["com.joeysretro.joey64"],
-  "note": "Joey64 has its own hotkeys (Select, then R1 save state, L1 load state, R2 fast-forward, L2 rewind, Start quit), so only quit is universal.",
+  "note": "Setup gives a new Joey64 its hotkeys on F2 (save), F4 (load), F6 (fast-forward) and F8 (quit), pressed on their own. A Joey64 you have already used keeps its own hotkeys, so these do nothing there until you set them in Joey64's Controls > Hotkeys. Quit saves the game, then closes Joey64.",
   "actions": {
-    "save_state": {"driver": "none"},
-    "load_state": {"driver": "none"},
-    "fast_forward": {"driver": "none"},
+    "save_state": {"driver": "key", "key": "F2"},
+    "load_state": {"driver": "key", "key": "F4"},
+    "fast_forward": {"driver": "key_toggle", "key": "F6"},
     "rewind": {"driver": "none"},
-    "quit": {"driver": "exit"},
+    "quit": {"driver": "key", "key": "F8", "then": "exit", "timeout_ms": 5000},
     "disc_next": {"driver": "none"}
   }
 }

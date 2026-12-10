@@ -7,8 +7,8 @@ emulators:
   - { id: retroarch, name: RetroArch, systems: "Classic consoles, handhelds, PlayStation, Saturn, arcade" }
   - { id: flycast, name: Flycast, systems: "Dreamcast" }
   - { id: ppsspp, name: PPSSPP, systems: "PSP" }
-  - { id: m64plus-fz, name: M64Plus FZ, systems: "Nintendo 64" }
   - { id: joey64, name: Joey64, systems: "Nintendo 64" }
+  - { id: m64plus-fz, name: M64Plus FZ, systems: "Nintendo 64" }
   - { id: watermelonds, name: WatermelonDS, systems: "Nintendo DS" }
   - { id: azahar, name: Azahar, systems: "Nintendo 3DS", requires: { vulkan: true } }
   - { id: dolphin, name: Dolphin, systems: "GameCube, Wii", requires: { vulkan: true } }
@@ -31,7 +31,6 @@ cores:
   - { id: fceumm, system: "NES (odd cartridges)" }
   - { id: snes9x, system: "SNES", default: true }
   - { id: bsnes, system: "SNES (cycle-accurate)" }
-  - { id: mupen64plus_next_gles3, system: "Nintendo 64 (RetroArch)" }
   - { id: mednafen_vb, system: "Virtual Boy", default: true }
   - { id: genesis_plus_gx, system: "Mega Drive / Genesis, Master System, Game Gear", default: true }
   - { id: picodrive, system: "32X", default: true }

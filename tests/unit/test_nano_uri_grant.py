@@ -132,6 +132,14 @@ class UriGrantArgs(util.TestCase):
                           ("com.rfandango.haku_x", "primary:ROMs/xbox"),
                           ("org.azahar_emu.azahar", "primary:3DS/sdmc")])
 
+    def test_joey64_folders(self):
+        """Joey64's first-run hook (mods/joey64-first-run.hook) asks for its ROMs folder and its data folder on the card."""
+        self.assertEqual(self.parse("com.joeysretro.joey64|primary|ROMs/n64",
+                                    f"com.joeysretro.joey64|{CUBE}|emulator_config/joey64",
+                                    f"com.joeysretro.joey64|{CUBE}|DCIM"),
+                         [("com.joeysretro.joey64", "primary:ROMs/n64"),
+                          ("com.joeysretro.joey64", f"{CUBE}:emulator_config/joey64"), None])
+
     def test_drive_with_a_long_uuid(self):
         uuid = "0123456789abcdef0123456789ABCDEF"
         self.assertEqual(self.parse(f"com.rfandango.haku_x|{uuid}|ROMs/xbox"),

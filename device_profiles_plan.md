@@ -189,7 +189,7 @@ core for a platform):
 | mgba | ● | ● D | ● D | ● D |
 | snes9x | ● D | ● D | ● D | ● |
 | bsnes | | | ● | ● D |
-| mupen64plus_next_gles3 | ● D (N64) | ● | ● | ● |
+| mupen64plus_next_gles3 (removed 2026-12-10, joey64def-2: Joey64 is the N64 default) | | | | |
 | genesis_plus_gx, picodrive | ● D | ● D | ● D | ● D |
 | yabasanshiro (removed, yaba2-1) | | | | |
 | mednafen_saturn (Saturn default, yaba2-2) | | ● D | ● D | ● D |
@@ -259,7 +259,7 @@ question Q3). Large is exactly today's `nano-systems.txt`.
 | SNES | snes9x | snes9x | snes9x | bsnes, snes9x |
 | Game Boy / Color | sameboy | sameboy | sameboy | sameboy |
 | Game Boy Advance | gpsp, mgba | mgba | mgba | mgba |
-| Nintendo 64 | mupen64plus_next | M64Plus FZ | M64Plus FZ | M64Plus FZ |
+| Nintendo 64 | none (the core was removed, joey64def-2) | Joey64, M64Plus FZ | Joey64, M64Plus FZ | Joey64, M64Plus FZ |
 | Nintendo DS | SeedlessDS | SeedlessDS | WatermelonDS | WatermelonDS |
 | Genesis / Master System / Game Gear / Sega CD | genesis_plus_gx | genesis_plus_gx | genesis_plus_gx | genesis_plus_gx |
 | 32X | picodrive | picodrive | picodrive | picodrive |

@@ -25,7 +25,7 @@ D - snes9x                   # 2.9 MB
 bsnes                  # 6.1 MB  cycle-accurate, heavy
 
 # --- Nintendo - Nintendo 64
-mupen64plus_next_gles3   # 6.9 MB  the M64Plus FZ app is the default
+# No N64 core: Joey64 (default) and the M64Plus FZ app play N64. mupen64plus_next_gles3 was dropped (OWNER_DECISIONS_45.md joey64def-2).
 
 # --- Nintendo - Virtual Boy
 D - mednafen_vb              # 0.3 MB

@@ -112,7 +112,6 @@
 "Neo Geo Pocket": "Neo Geo Pocket"
 "Nintendo 3DS": "Nintendo 3DS"
 "Nintendo 64": "Nintendo 64"
-"Nintendo 64 (RetroArch)": "Nintendo 64 (RetroArch)"
 "Nintendo DS": "Nintendo DS"
 "On the very first boot the screen may stay blank for up to a minute. This is normal; wait for the boot screen to appear.": "En el primer arranque, la pantalla puede quedarse sin imagen hasta un minuto. Es normal; espera a que aparezca la pantalla de arranque."
 "On the {device}, open Settings, About and tap Build number seven times. Then, in Settings, Developer options, turn on USB debugging and OEM unlocking. Connect the {device} to this computer while it's on; it restarts into fastboot mode for the installation.": "En el {device}, abre Ajustes, Información del teléfono y toca Número de compilación siete veces. Después, en Ajustes, Opciones para desarrolladores, activa Depuración por USB y Desbloqueo de OEM. Conecta el {device} a este ordenador mientras está encendido; se reinicia en modo fastboot para la instalación."

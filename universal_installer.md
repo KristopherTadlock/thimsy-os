@@ -270,7 +270,7 @@ column):
 id: medium
 extends: light
 retroarch:
-  cores: [beetle_psx_hw, doublecherrygb, gpsp, mupen64plus_next, fceumm]
+  cores: [beetle_psx_hw, doublecherrygb, gpsp, fceumm]   # mupen64plus_next removed, joey64def-2
   defaults: { psx: beetle_psx_hw }
 apps:
   add: [ppsspp, flycast, watermelonds, brave]

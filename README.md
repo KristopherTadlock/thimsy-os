@@ -85,6 +85,20 @@ Safe Browsing, HTTPS upgrades and Shields are untouched. To get a prompt back, r
 line from the hook (`OWNER_DECISIONS_45.md`, brave-1 to brave-4). Android only: not on the
 Linux build.
 
+Joey64 is the default Nintendo 64 emulator on a fresh install (Nano's N64 system, the
+chooser lists M64Plus FZ beside it); there is no RetroArch N64 core any more. Setup
+(`mods/49-joey64-first-run.sh`, set out in `mods/joey64-first-run.hook`) gives a Joey64 that
+has never run its controller setup by position (N64 A on the bottom button, B on the left,
+so ABXY Swap moves it like every other app), its hotkeys on F2, F4, F6 and F8 (the keys
+Universal Hotkeys press, and Joey64's own quit moved off Select + Start, which is
+Thimsy's combo), the N64 ROMs folder (`ROMs/n64`) and, when a microSD card is in, its data
+folder (saves, states, screenshots) in `emulator_config/joey64` on the card. Without a card
+Joey64 asks where to keep its data once. Nano also keeps Joey64's small settings files on
+the card (`emulator_config/joey64/app`, Keep Emulator Files on microSD). A Joey64 already
+used keeps everything it has, and an updated Cube keeps its saved N64 emulator
+(M64Plus FZ) and the old RetroArch core file. Decisions and unproven points:
+`OWNER_DECISIONS_45.md`, joey64def-1 to joey64def-8. Android only: not on the Linux build.
+
 Aurora Store comes from IzzyOnDroid, which only keeps recent versions, so its
 link in `mods/15-update-apps.sh` will need updating for later builds.
 Magisk stays at 30.6, the version the boot image is patched with, and
@@ -243,7 +257,7 @@ linked below.
 | Dolphin | GameCube, Wii | 2609-197 (development build) | GPL-2.0+ | https://github.com/dolphin-emu/dolphin/tree/41799046d68b2e5ea7cfde91f122320a472b7a61 |
 | ARMSX2 | PlayStation 2 | 2.9.2 | GPL-3.0 | https://github.com/ARMSX2/ARMSX2/tree/2.9.2 |
 | Azahar | Nintendo 3DS | 2126.2 | GPL-3.0 | https://github.com/azahar-emu/azahar/tree/2126.2 |
-| Joey64 | Nintendo 64 (an extra choice; M64Plus FZ stays the default) | 0.2.14 | GPL-3.0+ | https://github.com/JoeysRetroHandhelds/Joey64/tree/v0.2.14 |
+| Joey64 | Nintendo 64 (the default; M64Plus FZ stays as a choice) | 0.2.14 | GPL-3.0+ | https://github.com/JoeysRetroHandhelds/Joey64/tree/v0.2.14 |
 | WatermelonDS | Nintendo DS | 0.8.0.rc3 | GPL-3.0 | https://github.com/SapphireRhodonite/WatermelonDS/tree/0.8.0.rc3 |
 | SeedlessDS | Nintendo DS | 1.0.1 | GPL-3.0+ | https://github.com/SapphireRhodonite/SeedlessDS/tree/1.0.1 |
 | hakuX | Xbox | 1.3.0 at `a7cdb5a` with four fixes (built from source) | GPL-3.0+ | https://github.com/rfandango/hakuX/tree/a7cdb5a975e31730d488c47f6f10440b16c1e6f4 |
