@@ -108,7 +108,7 @@ class RomSeedGlue(util.TestCase):
 
 class RomSeedGrantList(util.TestCase):
     def test_every_writer_that_needs_a_grant_is_in_the_grant_list(self):
-        """NanoUriGrant.APPS holds exactly the apps Nano gives folders: hakuX, ScummVM and the writers with a grant;
+        """NanoUriGrant.APPS holds exactly the apps Nano gives folders: hakuX, ScummVM, Joey64 (its first-run hook) and the writers with a grant;
         RetroArch (a path) is not in it. Dolphin is, so a tree URI in its ISOPath is readable."""
         patch = util.slurp(arrangement.PATCH, text=True)
         (engine,) = shipped(self, "NanoRomSeed.cpp")
@@ -122,7 +122,7 @@ class RomSeedGrantList(util.TestCase):
         self.assertEqual({"com.armsx2", "org.dolphinemu.dolphinemu", "org.azahar_emu.azahar", "me.magnum.melondualds",
                           "com.seedlessds.app"}, needs)
         self.assertTrue(needs <= apps, needs - apps)
-        self.assertEqual({"com.rfandango.haku_x", "org.scummvm.scummvm"} | needs, apps)
+        self.assertEqual({"com.rfandango.haku_x", "org.scummvm.scummvm", "com.joeysretro.joey64"} | needs, apps)
 
 
 class RomSeedBuildAndDocs(util.TestCase):

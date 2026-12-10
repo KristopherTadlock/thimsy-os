@@ -973,17 +973,11 @@ It also changes Nano:
   profiles it keeps in its app folder stay there), PPSSPP, Flycast, DraStic
   if you install it (its whole system folder), M64Plus FZ (its game data,
   which it copies in and out around each game), ARMSX2 (its data folder,
-  without the BIOS, caches, resources and logs) and ScummVM (its saves).
+  without the BIOS, caches, resources and logs; one on the card in its own
+  app folder is merged in, see below) and ScummVM (its saves).
   Vita3K and Azahar are not moved: their whole user folder stays on internal
   storage, as hakuX's hard disk does below (the paragraph after this list). They reach the card by plain folder
   paths, which GammaOS's MediaProvider allows every app. SeedlessDS only takes a
-  without the BIOS, caches, resources and logs; one on the card in its own
-  app folder is merged in, see below), ScummVM (its saves), Vita3K (its whole memory card and
-  system, installed games included) and Azahar (its own folders: `config`,
-  `sdmc`, `nand`, `sysdata`, `cheats`, `states`, `load`, `dump` and the like,
-  not its caches, logs and shader caches, and not games kept in its folder).
-  They reach the card by plain folder
-  paths, which GammaOS's MediaProvider allows every app. Azahar only takes a
   folder picked in Android's folder picker, so Nano gives it the card's folder
   that way, through system_server. Dolphin (`Config`, `GameSettings`,
   `StateSaves`, `GC`, `Wii`, `Load`, `ResourcePacks`, `ScreenShots`, `GBA`) and hakuX (its save states: `files/native/states`) have no setting
