@@ -992,7 +992,10 @@ It also changes Nano:
   the hard disk is copied to internal storage and checked, then `native` becomes
   a real folder with a link for `states`. The copy on the card is left where it
   is and never deleted by Nano: delete `emulator_config/hakux/native/hdd` once
-  hakuX runs well. With the card out nothing changes until it is back. The
+  hakuX runs well. hakuX not started yet, with a hard disk on the card: `native`
+  links to the card's folder until the disk is copied in (so a copy left out for
+  want of room leaves hakuX on the card's disk, not on a blank one). With the
+  card out nothing changes until it is back (the move says so). The
   table of such folders is `emusync::internalOnly` (NanoEmuSync.cpp); Thimsy Base
   has no hakuX. Azahar and Vita3K are the same, but whole: each has one user
   folder it cannot split (Azahar's `CITRA_DIRECTORY`, Android's folder picker's
@@ -1014,9 +1017,14 @@ It also changes Nano:
   Azahar given `Internal storage/azahar` through the folder picker's grant. A
   folder there that already holds something of the emulator's is never replaced:
   the copy goes to the same name with `-from-microsd` after it, and if that is
-  taken too nothing is copied. The copy on the card is left and never deleted by
+  taken too nothing is copied. The emulator then uses the `-from-microsd`
+  folder: the move says so and where its own folder is (kept as it was), and
+  after a game this is only offered, never done by itself. The copy on the card is left and never deleted by
   Nano; delete it yourself once the emulator runs well. With the card out nothing
-  changes until it is back. A big Vita3K folder (games) takes a while: the move
+  changes until it is back (the move says so). Only an adoption's settings sync
+  takes the folder setting (`pref-path`, `CITRA_DIRECTORY`) from the card's copy;
+  the syncs after it keep the emulator's own, so nothing switches its folder
+  without the move saying so. A big Vita3K folder (games) takes a while: the move
   shows its progress, and after a game only a folder under 64 MB comes back by
   itself (the rest is offered in Move Emulator Files to microSD). An Azahar folder
   you picked on the card yourself (its 3DS games folder, say) stays where it is.
@@ -1111,9 +1119,12 @@ It also changes Nano:
   Settings that name the folders of a card that is out (a copy of the card
   with another volume id, or the card this one replaced) are pointed at this
   card, as are the links Dolphin and hakuX use and the settings files on the
-  card. Only the microSD slot's card is adopted, never a USB drive.
+  card. Vita3K's and Azahar's folder, and the link of a hakuX folder an earlier
+  build moved whole, only when this card holds their data (their own folders,
+  or hakuX's hard disk): else they keep naming the card that is out, and come
+  back from it when it is in again. Only the microSD slot's card is adopted, never a USB drive.
 - Folders the restored settings name as picked in Android's folder picker are
-  given back to hakuX, Azahar, SeedlessDS, WatermelonDS and ScummVM through
+  given back to hakuX, Azahar, SeedlessDS, WatermelonDS, ScummVM, ARMSX2, Dolphin and Joey64 through
   system_server, which gives these apps any folder but a volume's root, other
   apps' `Android` folders, `DCIM`, `Pictures`, `Movies`, `Recordings`,
   `Documents` and `Nano Backup`.
@@ -2779,11 +2790,12 @@ main screen only, and the second screen is for touch.
     game, exactly as on a single screen, and the controller drives them (it
     never has focus on the monitor).
     Pop-ups, the home's menus and settings stay on the Cube's screen. Apps
-    open on the monitor when you chose Open on Monitor for them, or beside a
-    game when a mouse is connected; with no mouse they open on the Cube's screen.
-    Controller Focus > Top Screen drives the second screen's app with the
-    controller, and Quick Menu > Second Screen App (Back, Close, Move to
-    Main Screen) works for it. Open on Monitor and Open on Built-in Screen
+    and Android Settings open on the monitor only when you chose Open on
+    Monitor for them, mouse or not: Android's own mouse pointer stays on the
+    Cube's screen, so nothing could operate an app on the monitor (only
+    Nano's menus, which draw their own cursor, follow the mouse there).
+    Quick Menu > Second Screen App (Back, Close, Move to Main Screen) works
+    for it. Open on Monitor and Open on Built-in Screen
     mean what they say with either screen main. With a mouse on the monitor,
     the pointer is Nano's cursor there while a menu is up; Android's own
     pointer for apps on the monitor is not proven.

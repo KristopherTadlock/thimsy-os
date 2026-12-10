@@ -68,7 +68,11 @@ class RomSeedGlue(util.TestCase):
         self.assertIn("nanohakux::packageRunning(pkg)", glue)
         self.assertIn("shared ? sdReadFile(p, out) : sdReadPrefs(p, out)", glue)
         self.assertIn("sdWriteAppFile(p, updated)", glue)
-        self.assertIn("nanora::raEditFile(p,", glue)
+        self.assertIn("nanora::raEditFile(target,", glue)
+        # review51: Dolphin's Config linked to the card by Keep Emulator Files on microSD is followed, only
+        # to a card's emulator_config.
+        self.assertIn("const std::string r = nanora::raRawPath(real);", glue)   # /storage/<card> links too
+        self.assertIn('if (r.compare(0, 14, "/mnt/media_rw/") != 0 || r.find("/emulator_config/") == std::string::npos)', glue)
         self.assertIn("nanora::RaConfigLock lock;", glue)
         self.assertIn("sdUriGrant(pkg.c_str(), f.volume, f.rel)", glue)
         # The edit goes in only while the file is still as read.

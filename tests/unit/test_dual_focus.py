@@ -217,7 +217,11 @@ class DualFocusReview49(dual.Sections):
             self.assertIn("setprop sys.gammaos.nano.touch_hold -1", block)
             self.assertIn("setprop sys.gammaos.nano.touch_only 0", block)
         disp = self.left("frameworks/native/services/inputflinger/dispatcher/InputDispatcher.cpp")
-        self.assertIn('gammaos::nanoTouchHoldDrops(isFromSource(motionEntry->source, AINPUT_SOURCE_TOUCHSCREEN),', disp)
+        self.assertIn('if (gammaos::nanoTouchHoldDrops(isFromSource(motionEntry->source,\n'
+                      '                                                             AINPUT_SOURCE_TOUCHSCREEN),', disp)
+        # review51: a mouse is Nano's too while it holds a screen (its clicks also reached the game).
+        self.assertIn('gammaos::nanoTouchHoldDropsMouse(\n'
+                      '                            isFromSource(motionEntry->source, AINPUT_SOURCE_MOUSE) ||', disp)
         pwm = self.left("frameworks/base/services/core/java/com/android/server/policy/PhoneWindowManager.java")
         self.assertIn('"1".equals(SystemProperties.get("sys.gammaos.nano.touch_only", "0"))', pwm)
 

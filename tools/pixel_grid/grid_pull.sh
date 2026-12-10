@@ -7,12 +7,17 @@
 # On the device (adb root, userdebug): setprop sys.gammaos.shader.crop.record on, play, then
 # setprop sys.gammaos.shader.crop.record off. A layer's file is closed at its next analysed frame
 # after that, or when the layer goes away; a reboot also ends recording. Recordings need either a
-# custom preset or Sharpen Pixels (crop.reconstruct) on, as only then does Pass A run. All layers
-# together stop at 2 GiB per time recording is switched on. The files stay in /data/misc/wmtrace
-# (mode 0700 system) until removed, as root: rm /data/misc/wmtrace/thimsy_grid_*.tgr
+# custom preset or Sharpen Pixels (crop.reconstruct) on, as only then does Pass A run. All recordings
+# in the folder together stop at 2 GiB (switching it on again counts what is already there). The files
+# stay in /data/misc/wmtrace until removed (0777 on a userdebug build, init.rc; SELinux lets SurfaceFlinger,
+# dumpstate, Traceur and system_server in), and every bugreport zips that folder:
+# pass --delete (after OUTDIR FILTERS) to remove them from the device once they are pulled, or as
+# root: rm /data/misc/wmtrace/thimsy_grid_*.tgr
 set -euo pipefail
-OUT=${1:?usage: grid_pull.sh OUTDIR FILTERS}
-FILTERS=${2:?usage: grid_pull.sh OUTDIR FILTERS}
+OUT=${1:?usage: grid_pull.sh OUTDIR FILTERS [--delete]}
+FILTERS=${2:?usage: grid_pull.sh OUTDIR FILTERS [--delete]}
+DELETE=0
+case "${3:-}" in --delete) DELETE=1 ;; "") ;; *) echo "usage: grid_pull.sh OUTDIR FILTERS [--delete]" >&2; exit 1 ;; esac
 HERE="$(cd "$(dirname "$0")" && pwd)"
 mkdir -p "$OUT"
 # The directory is root/system only.
@@ -20,8 +25,19 @@ mkdir -p "$OUT"
 [ "$(adb shell id -u | tr -d '\r')" = 0 ] || { echo "adb isn't root: can't read /data/misc/wmtrace" >&2; exit 1; }
 LIST=$(adb shell 'ls /data/misc/wmtrace/' | tr -d '\r') || { echo "can't list /data/misc/wmtrace" >&2; exit 1; }
 for name in $LIST; do
-  case "$name" in thimsy_grid_*.tgr) adb pull "/data/misc/wmtrace/$name" "$OUT/" >/dev/null ;; esac
+  case "$name" in
+    thimsy_grid_*.tgr)
+      adb pull "/data/misc/wmtrace/$name" "$OUT/" >/dev/null
+      # Deleted only once its copy is here at the device's size.
+      if [ "$DELETE" = 1 ]; then
+        want=$(adb shell stat -c %s "/data/misc/wmtrace/$name" | tr -d '\r')
+        have=$(wc -c < "$OUT/$name" | tr -d ' ')
+        if [ -n "$want" ] && [ "$want" = "$have" ]; then adb shell rm "/data/misc/wmtrace/$name"
+        else echo "kept $name on the device (pulled $have of $want bytes)" >&2; fi
+      fi ;;
+  esac
 done
+[ "$DELETE" = 1 ] || echo "the recordings stay on the device (bugreports include them); --delete removes them after pulling" >&2
 BIN="$OUT/grid_replay"
 g++ -std=c++17 -O2 -ffp-contract=off -iquote "$FILTERS" -I "$FILTERS" "$HERE/grid_replay.cpp" \
     "$FILTERS/ThimsyPixelGrid.cpp" -o "$BIN"

@@ -23,10 +23,12 @@
 #    Select+X stats, Back (alone) the pause menu, Select+L2 rewind (off until Rewind is turned on in Joey64:
 #    it costs memory and work every frame).
 # 2. Folders and first-run questions: files/datastore/launcher_settings.preferences_pb (an androidx DataStore
-#    Preferences file, a protobuf: map<string, Value>; Value is 1 bool, 4 string or 5 string set).
+#    Preferences file, a protobuf: map<string, Value>; Value is 1 bool, 5 string or 6 string set, as
+#    androidx.datastore.preferences.PreferencesProto numbers them).
 #    rom_folders      the N64 ROMs folder, ROMs/n64 on internal storage, given to Joey64 as if picked in Android's
 #                     folder picker (NanoNetBridge's uri_grant, as for hakuX: mods/47-hakux-folder.sh)
-#    data_folder      with a microSD card in at setup: emulator_config/joey64 on the card, given the same way.
+#    data_folder      with a microSD card in at setup: emulator_config/joey64 on the card, given the same way,
+#                     and the same URI in shared_prefs/data_folder.xml ("tree"), which is what Joey64 reads.
 #                     Joey64 keeps its saves, states, screenshots, cheats, covers and BIOS folder there, and a
 #                     copy of its settings. data_asked is set with it, so the "where should Joey64 keep saves"
 #                     question is not asked. With no card in, neither is set: Joey64 asks once, and the user can
@@ -79,8 +81,8 @@ joey64_pb_put() {
     joey64_byte 18; joey64_varint $vs
     case $kind in
         bool) joey64_byte 8; joey64_byte 1 ;;
-        str) joey64_byte 34; joey64_varint $n; printf '%s' "$s" ;;
-        set) joey64_byte 42; joey64_varint $inner; joey64_byte 10; joey64_varint $n; printf '%s' "$s" ;;
+        str) joey64_byte 42; joey64_varint $n; printf '%s' "$s" ;;   # field 5, string
+        set) joey64_byte 50; joey64_varint $inner; joey64_byte 10; joey64_varint $n; printf '%s' "$s" ;;   # field 6, a StringSet
     esac
 }
 
@@ -189,6 +191,13 @@ joey64_first_run() {
     [ -e "$ds" ] && return 0
     u=$(stat -c %u "$app") && g=$(stat -c %g "$app") || return 1
     files=$app/files
+    # Root never writes through a link the app's own folder holds: a folder the app could have made a link
+    # (a run that quit before its DataStore) leaves the profile to Joey64 (review51).
+    local p
+    for p in "$app" "$files" "$files/controls" "$files/controls/all.json" "$files/controls/hotkeys.json" \
+        "$files/controls/toggleface.done" "$files/datastore" "$app/shared_prefs" "$app/shared_prefs/data_folder.xml"; do
+        [ -L "$p" ] && { step "warning: $p is a link; Joey64's first run is left to it."; return 0; }
+    done
     echo "Answering Joey64's first-run questions."
     [ -d "$files" ] || made_files=1
     mkdir -p "$files/controls" || return 1
@@ -219,11 +228,23 @@ joey64_first_run() {
         chown "$u:$g" "$files/datastore/launcher_settings.preferences_pb" 2>/dev/null
         chmod 660 "$files/datastore/launcher_settings.preferences_pb"
         [ "$made_ds" = 1 ] && { chown "$u:$g" "$files/datastore" 2>/dev/null; chmod 771 "$files/datastore"; }
+        # The folder Joey64 really keeps its data in is its SharedPreferences data_folder.xml, key "tree"
+        # (DataFolders.treeUri, 0.2.14); the DataStore's data_folder is only its copy, and data_asked skips the
+        # question that would set it. Both, as Joey64's own Data folder picker writes them (DataFolderMove).
+        if [ -n "$data_uri" ] && [ ! -e "$app/shared_prefs/data_folder.xml" ]; then
+            [ -d "$app/shared_prefs" ] || { mkdir -p "$app/shared_prefs" && chown "$u:$g" "$app/shared_prefs" 2>/dev/null &&
+                chmod 771 "$app/shared_prefs"; }
+            printf "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n    <string name=\"tree\">%s</string>\n</map>\n" \
+                "$data_uri" >"$app/shared_prefs/data_folder.xml"
+            chown "$u:$g" "$app/shared_prefs/data_folder.xml" 2>/dev/null
+            chmod 660 "$app/shared_prefs/data_folder.xml"
+            restorecon -R "$app/shared_prefs" 2>/dev/null
+        fi
     fi
     # Joey64's own owner on what this made, as an app's files need.
-    chown -R "$u:$g" "$files/controls" 2>/dev/null
+    chown -hR "$u:$g" "$files/controls" 2>/dev/null
     chmod 771 "$files/controls"
-    chmod 660 "$files/controls"/* 2>/dev/null
+    find "$files/controls" -maxdepth 1 -type f -exec chmod 660 {} + 2>/dev/null
     [ "$made_files" = 1 ] && { chown "$u:$g" "$files" 2>/dev/null; chmod 771 "$files"; }
     restorecon -R "$files" 2>/dev/null
     return 0

@@ -83,9 +83,9 @@ def decode_preferences(data):
         (vfield, v), = list(fields(parts[2]))
         if vfield == 1:
             out[key] = bool(v)
-        elif vfield == 4:
+        elif vfield == 5:   # PreferencesProto.Value: string = 5, string_set = 6 (4 is long)
             out[key] = v.decode()
-        elif vfield == 5:
+        elif vfield == 6:
             out[key] = {s.decode() for f, s in fields(v) if f == 1}
         else:
             raise AssertionError(f"value field {vfield}")
@@ -383,8 +383,47 @@ class FirstRun(util.TestCase):
         self.assertEqual(s["rom_folders"], {ROMS_URI})
         self.assertTrue(s["import_asked"])
         self.assertEqual(set(s), {"rom_folders", "import_asked"})   # Joey64 still asks where to keep saves
+        self.assertFalse(os.path.exists(f"{box.app}/shared_prefs/data_folder.xml"))   # its own storage until it asks
         self.assertTrue(os.path.isdir(f"{box.root}/sdcard/ROMs/n64"))
         self.assertEqual(os.stat(f"{box.files}/datastore/launcher_settings.preferences_pb").st_mode & 0o777, 0o660)
+
+    def test_androidx_reads_the_settings_file_as_joey64_types_it(self):
+        """The file parsed by androidx DataStore's own PreferencesProto (the prebuilt jar Joey64's version is
+        built against): rom_folders a string set, data_folder a string, the answers booleans. The decoder above
+        is only this test's reading; review51 found the hook and it agreeing on the wrong field numbers."""
+        jar = os.path.join(util.AOSP, "prebuilts/sdk/current/androidx/m2repository/androidx/datastore/"
+                           "datastore-preferences-core-jvm/1.1.0-beta01/datastore-preferences-core-jvm-1.1.0-beta01.jar")
+        if not os.path.isfile(jar):
+            self.skipTest(f"no {jar} (set AOSP to the GammaOS tree)")
+        javac, java = util.java_tools()
+        if not (javac and java):
+            self.skipTest("no javac on PATH, in JAVA_HOME or in the AOSP tree's prebuilts")
+        box = self.box("1234-ABCD")
+        box.run()
+        work = self.path("pbcheck")
+        os.makedirs(work, exist_ok=True)
+        with open(f"{work}/PbCheck.java", "w") as f:
+            f.write("""import androidx.datastore.preferences.PreferencesProto.*;
+import java.io.FileInputStream;
+import java.util.Map;
+import java.util.TreeMap;
+public class PbCheck {
+    public static void main(String[] a) throws Exception {
+        PreferenceMap m = PreferenceMap.parseFrom(new FileInputStream(a[0]));
+        for (Map.Entry<String, Value> e : new TreeMap<>(m.getPreferencesMap()).entrySet())
+            System.out.println(e.getKey() + " " + e.getValue().getValueCase() + " " +
+                (e.getValue().getValueCase() == Value.ValueCase.STRING_SET
+                    ? e.getValue().getStringSet().getStringsList().toString() : ""));
+    }
+}
+""")
+        self.assertOk(util.run([javac, "-nowarn", "-cp", jar, "-d", work, f"{work}/PbCheck.java"], timeout=300))
+        proc = self.assertOk(util.run([java, "-cp", f"{work}:{jar}", "PbCheck",
+                                       f"{box.files}/datastore/launcher_settings.preferences_pb"]))
+        kinds = {l.split(" ")[0]: l.split(" ")[1] for l in proc.stdout.splitlines()}
+        self.assertEqual(kinds, {"data_asked": "BOOLEAN", "data_folder": "STRING", "import_asked": "BOOLEAN",
+                                 "rom_folders": "STRING_SET"})
+        self.assertIn("primary%3AROMs%2Fn64]", proc.stdout)
 
     def test_with_a_card_the_data_folder_is_on_the_card(self):
         for card in ("1234-ABCD", "00000000-0000-0000-0000-000000000003"):   # the long form needs a 2-byte length
@@ -399,6 +438,40 @@ class FirstRun(util.TestCase):
                 self.assertTrue(s["import_asked"])
                 self.assertNotIn("setup_done", s)          # the RetroAchievements sign-in is still offered
                 self.assertTrue(os.path.isdir(f"{box.root}/storage/{card}/emulator_config/joey64"))
+
+    def test_with_a_card_joey64_really_uses_the_cards_folder(self):
+        """Joey64 0.2.14 keeps its data where shared_prefs/data_folder.xml's "tree" says (DataFolders.treeUri); the
+        DataStore's data_folder is only its copy, and data_asked skips the question that sets it (review51)."""
+        card = "1234-ABCD"
+        box = self.box(card)
+        box.run()
+        xml = text(f"{box.app}/shared_prefs/data_folder.xml")
+        uri = f"content://com.android.externalstorage.documents/tree/{card}%3Aemulator_config%2Fjoey64"
+        self.assertIn(f'<string name="tree">{uri}</string>', xml)
+        self.assertTrue(xml.startswith("<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>"))
+        self.assertEqual(box.settings()["data_folder"], uri)
+        st, mine = os.stat(f"{box.app}/shared_prefs/data_folder.xml"), os.stat(box.app)
+        self.assertEqual((st.st_uid, st.st_gid), (mine.st_uid, mine.st_gid))
+        self.assertEqual(st.st_mode & 0o777, 0o660)
+        self.assertEqual(os.stat(f"{box.app}/shared_prefs").st_mode & 0o777, 0o771)
+
+    def test_a_card_whose_grant_fails_writes_no_data_folder_file(self):
+        box = self.box("1234-ABCD")
+        box.grant = "fail"
+        box.run()
+        self.assertFalse(os.path.exists(f"{box.app}/shared_prefs/data_folder.xml"))
+
+    def test_a_link_in_the_apps_folders_is_never_written_through(self):
+        """Root never writes through a link Joey64's folder holds (review51): the first run is left to Joey64."""
+        box = self.box()
+        os.makedirs(f"{box.files}")
+        outside = self.path("outside")
+        os.makedirs(outside)
+        os.symlink(outside, f"{box.files}/controls")
+        box.run()
+        self.assertEqual(os.listdir(outside), [])
+        self.assertFalse(os.path.exists(f"{box.files}/datastore"))
+        self.assertTrue(any("is a link" in c for c in box.calls()))
 
     def test_a_long_card_id_goes_in_an_argument_file(self):
         """The command property holds 91 characters: the Cube's UUID card makes the argument too long, so the command

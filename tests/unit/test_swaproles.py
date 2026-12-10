@@ -47,7 +47,7 @@ class SwapRoles(dual.Sections):
                    "bool NanoMenu::panelUiRaw(bool* overGame) const {"):
             self.assertIn("secondIsMonitor()", dual.function(ov, fn))
 
-    def test_a_menu_over_a_game_goes_to_the_monitor_and_never_pauses_the_game(self):
+    def test_a_menu_over_a_game_goes_to_the_monitor_only_with_a_mouse(self):
         ov = self.left(OVERLAY)
         game = dual.function(ov, "bool NanoMenu::dualGameOnMain() const {")
         self.assertIn("if (secondIsMonitor()) return monitorMenuPlace() == nanoroles::MenuPlace::SecondTouchOnly;", game)
@@ -67,7 +67,7 @@ class SwapRoles(dual.Sections):
         # The raise ends it on hide.
         self.assertIn("mSecondPadRaise = false;", dual.function(ov, "void NanoMenu::overlayHide() {"))
 
-    def test_a_mouse_going_ends_the_touch_only_menu_and_the_game_still_runs(self):
+    def test_a_mouse_going_ends_the_touch_only_menu_and_the_game_pauses(self):
         rec = dual.function(self.left(OVERLAY), "void NanoMenu::overlayTouchOnlyReconcile() {")
         self.assertIn("(secondIsMonitor() ? !pointerPresent() : mTouchInputOff == 1)", rec)
         self.assertIn("!menuOnMonitor && nanosuspend::raiseSuspends(mRaiseKind, mRaiseFocus.kind)", rec)
@@ -76,6 +76,10 @@ class SwapRoles(dual.Sections):
         pointer = dual.function(self.left(OVERLAY), "bool NanoMenu::pointerPresent() const {")
         self.assertIn("if (now - mPointerCheckMs < 1000) return mPointerPresent;", pointer)
         self.assertIn("has(rel, REL_X) && has(rel, REL_Y) && has(key, BTN_LEFT)", pointer)
+        # review51: gammapad's own uinput devices (its browser mode's virtual mouse) are no mouse.
+        self.assertIn('ioctl(fd, EVIOCGPHYS(sizeof(phys) - 1), phys) >= 0 && strncmp(phys, "gammapad-", 9) == 0) continue;',
+                      pointer)
+        self.assertLess(pointer.index("EVIOCGPHYS"), pointer.index("has(rel, REL_X)"))
         self.assertIn('nm->second == "virtual_gamepad"', pointer)
         # Nothing asks it unless the monitor is the second screen.
         header = self.left(HEADER)
@@ -85,12 +89,15 @@ class SwapRoles(dual.Sections):
     def test_apps_open_on_the_second_screen_by_the_roles(self):
         ov = self.left(OVERLAY)
         wanted = dual.function(ov, "bool NanoMenu::panelOpenWanted(const std::string& pkg) {")
-        self.assertIn("nanoroles::openOnSecond(screenMonitorHas(pkg), screenPanelHas(pkg), gameOnMonitor(),", wanted)
+        # review51: an Android app goes to a monitor second screen only when chosen for it (Android's mouse
+        # pointer stays on display 0, so nothing could operate it there).
+        self.assertIn("nanoroles::openOnSecond(screenMonitorHas(pkg), screenPanelHas(pkg), gameOnMonitor(), false);", wanted)
+        self.assertNotIn("secondOperableNow()", wanted.split("\n", 1)[1].replace("use secondOperableNow().", ""))
         self.assertIn("return nanoscreen::openOnPanel(screenPanelHas(pkg), screenMonitorHas(pkg), gameOnMonitor());", wanted)
         launch = dual.function(ov, "bool NanoMenu::panelLaunch(const std::string& pkg, bool settings, bool always) {")
         self.assertIn("const int disp = secondDisplayId();", launch)
         self.assertNotIn("const int disp = (int)mSecondaryAppliedLayerStacks[0];", launch)
-        self.assertIn("if (settings && secondIsMonitor() && !secondOperableNow() && !always) return false;", launch)
+        self.assertIn("if (settings && secondIsMonitor() && !always) return false;", launch)
         disp = dual.function(ov, "int NanoMenu::secondDisplayId() const {")
         self.assertIn('property_get_int32("sys.gammaos.display.second", -1)', disp)
 

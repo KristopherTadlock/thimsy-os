@@ -1000,12 +1000,13 @@ class EmuSyncLocalKeys(util.TestCase):
         repair = loop[loop.index("if (!emusync::hasLocalKeys(it.pkg, rel)) continue;"):loop.index("struct File {")]
         self.assertIn("if (sdPkgRunning(it.pkg) || !sdAppPathSafe(appRoot, a)) continue;", repair)
         self.assertIn("nanobios::appFileWrite(a, emusync::dropLocalKeys(it.pkg, rel, ta), run)", repair)
-        self.assertIn("std::string t = emusync::dropLocalKeys(it.pkg, rel, emusync::repoint(cardText, cardId, sdVolumeAbsent));",
+        self.assertIn("std::string t = emusync::dropLocalKeys(it.pkg, rel, sdRepointFor(it.pkg, cardText, cardId));",
                       loop)
-        self.assertIn("emusync::dropLocalKeys(it.pkg, rel, ta)\n                        == emusync::dropLocalKeys(it.pkg, rel, "
-                      "emusync::repoint(cardText, cardId, sdVolumeAbsent))", loop)
+        self.assertIn("std::string tc = sdRepointFor(it.pkg, cardText, cardId);", loop)
+        self.assertIn("if (emusync::dropLocalKeys(it.pkg, rel, ta) == emusync::dropLocalKeys(it.pkg, rel, tc)) "
+                      "act = emusync::Act::None;", loop)
         self.assertNotIn("ta == emusync::repoint(", loop)
-        into = loop[loop.index("std::string t = emusync::dropLocalKeys(it.pkg, rel, emusync::repoint("):]
+        into = loop[loop.index("std::string t = emusync::dropLocalKeys(it.pkg, rel, sdRepointFor("):]
         keep = into.index("t = emusync::keepLocalKeys(it.pkg, rel, t, appNow);")
         self.assertLess(into.index("!emusync::staleLocalKey(it.pkg, rel, appNow,"), keep)
 
