@@ -50,6 +50,15 @@ Built 2026-11-21 from the plan docs in this folder, each checked against the REA
     - geometry test image and cost measurement (§13).
   - The plan's status line ("not implemented") is stale and should be updated.
 
+## Text hairlines at 1440p (owner report 2026-12-10, OWNER_DECISIONS_45.md text): fixed in the code, not tried on a device
+
+- [ ] 1. Developer Options (the screen of the report) at 2560x1440: take an adb screencap and look at it 1:1. There must be no thin outlines around glyph cells: check the area just left of the S in "USB Debugging", the area under the e of "Debugging", and the highlighted white pill (where a hairline would be dark). The text should read as sharp as or sharper than before (65 to 128 px text is no longer magnified, text-3).
+- [ ] 2. The same screen at 1080p and at 720x720: still no hairlines, and the text looks the same as before.
+- [ ] 3. The other themes at 1440p (XMB, DSi, Minima, ES-DE) and the keyboard, dialogs and setup wizard: no hairlines, nothing missing or clipped, layout (label widths, centring, the emoji in a name) unmoved.
+- [ ] 4a. Before the screencap, run `adb logcat -d | grep "glyph atlas recycled"` and note whether it appears (it decides whether the cause in text-1 is the right one). Also open a menu with a zoom or pulse animation at 1440p and check the logcat/CPU for a burst of glyph work or repeated recycles (text-3 cost, not measured).
+- [ ] 4. Dual Screen with a monitor beside the panel: text on both screens sharp, no flicker as the atlas recycles (logcat "NanoMenu: glyph atlas recycled" should stay rare; if it fires every few seconds, the larger text fills the atlas, text-3).
+- [ ] 5. The shadow behind text looks even (whole-pixel offset, text-4); if a size looks too thin or thick, say which.
+
 ## Saturn: Beetle Saturn default, YabaSanshiro 2 (owner request 2026-12-09, OWNER_DECISIONS_45.md yaba2): done in the data, not tried on the Cube
 
 - [ ] 1. A fresh install (Heavy and Medium): Saturn and Saturn JP in ES-DE show Beetle Saturn as the emulator, and Nano's Saturn system starts a game on Beetle Saturn (RetroArch, core mednafen_saturn). The BIOS installer's Saturn row lists only Beetle Saturn.
