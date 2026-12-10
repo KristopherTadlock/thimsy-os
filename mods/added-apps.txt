@@ -50,18 +50,21 @@ apk  vita3k-0.2.1.apk  name=Vita3K PS Vita emulator  package=org.vita3k.emulator
 # is .pro and must never be mirrored), an alternative to the default Beetle
 # Saturn core (nano-systems.txt). GPL (the source files say version 2 or any
 # later; https://www.yabasanshiro.com/download).
-# Thimsy build 1: its author publishes no APK (only Google Play, the App
+# Thimsy build 2: its author publishes no APK (only Google Play, the App
 # Store and the GPL source), so it is built from that source by
 # tools/yabasanshiro2 (release variant, arm64-v8a, with the edits in
 # tools/yabasanshiro2/patches) and mirrored in this repo's releases with its
 # -source.tar.xz, -build-manifest.json and licence, as hakuX is. The source
 # has its cloud, ad and purchase keys removed, so those features do nothing.
+# Build 1 died as it started (the ads SDK refuses the placeholder app ID);
+# build 2 gives it an ID that belongs to no account (patches/0004), signed
+# with the same throwaway key, so it updates build 1 in place.
 # SIGNED WITH A THROWAWAY DEBUG KEY made in the build container, not this
 # project's key: the owner can re-sign the mirrored APK with the project key
 # (README: "YabaSanshiro 2 from source"), which changes the sha256 below, and
 # a copy installed from the first key must then be uninstalled before the
 # re-signed one installs.
-apk  YabaSanshiro2-1.20.55-thimsy1.apk  name=YabaSanshiro 2 Saturn emulator  package=org.devmiyax.yabasanshioro2  url=https://github.com/KristopherTadlock/thimsy-os/releases/download/app-mirror-2/YabaSanshiro2-1.20.55-thimsy1.apk  sha256=47f266b8d6f655263412574b3857d13c27620a4a6fff971e252d8f36235c7475  source=https://github.com/KristopherTadlock/thimsy-os/releases/download/app-mirror-2/YabaSanshiro2-1.20.55-thimsy1-source.tar.xz
+apk  YabaSanshiro2-1.20.55-thimsy2.apk  name=YabaSanshiro 2 Saturn emulator  package=org.devmiyax.yabasanshioro2  url=https://github.com/KristopherTadlock/thimsy-os/releases/download/app-mirror-2/YabaSanshiro2-1.20.55-thimsy2.apk  sha256=ec5e57ff997ab538e6f91e68c2cda8cc17f15360fee8694a87af1f79df597d94  source=https://github.com/KristopherTadlock/thimsy-os/releases/download/app-mirror-2/YabaSanshiro2-1.20.55-thimsy2-source.tar.xz
 
 # ScummVM 2026.3.0 (point-and-click adventure games). GPL-3.0-or-later.
 # 2026.4.0 has no Android build yet.

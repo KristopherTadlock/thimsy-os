@@ -39,7 +39,7 @@ YABA_VERSION=1.20.55
 YABA_URL=https://d1t36rsydvwkyk.cloudfront.net/yabasanshiro-src-1.20.55.tar.gz
 YABA_SHA256=94915a227d9f770b1a3bd1cf3dc739df1e28a7f19343c796b2726f4a3ae4523f
 # Bump when the patch set or the build recipe changes, so each build has its own file name.
-THIMSY_BUILD=1
+THIMSY_BUILD=2
 # path in the source, repository, commit, tag: the submodules .gitmodules
 # names, at the newest releases that built (the official history that says
 # which revision devMiyax uses was not reachable).
@@ -182,6 +182,9 @@ libs="$(unzip -Z1 "$OUT/$name.apk")"
 grep -qx "lib/$ABI/libyabause_native.so" <<<"$libs" || { echo "the APK has no native core" >&2; exit 1; }
 tree="$("$bt/aapt2" dump xmltree --file AndroidManifest.xml "$OUT/$name.apk")"
 grep -q 'org.uoyabause.android.Yabause"' <<<"$tree" || { echo "the APK has no org.uoyabause.android.Yabause activity" >&2; exit 1; }
+# The Mobile Ads SDK refuses a placeholder app ID as the process starts (patches/0004).
+"$bt/aapt2" dump resources "$OUT/$name.apk" | grep -A2 'string/ad_app_id' | grep -q '"ca-app-pub-[0-9]\{16\}~[0-9]\{10\}"' \
+  || { echo "the APK's ad_app_id is not of the form ca-app-pub-<16 digits>~<10 digits>: the app would die at start" >&2; exit 1; }
 "$bt/apksigner" verify --print-certs "$OUT/$name.apk" | grep -E "^(Verified using v2|Signer #1 certificate (DN|SHA-256))"
 # The licence texts the mirror release carries beside the APK: the tree's LICENSE (GPLv3 text) and
 # yabause/COPYING.txt (GPLv2 text; the source headers say version 2 or, at your option, any later).
