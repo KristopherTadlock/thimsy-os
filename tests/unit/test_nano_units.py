@@ -43,6 +43,7 @@ PROGRAMS = {
     "textwrap": ("NanoTextWrap.h", "NanoTextWrap.cpp", "test/unit/NanoTextWrap_test.cpp"),
     "screenchoice": ("NanoScreenChoice.h", None, "test/unit/NanoScreenChoice_test.cpp"),
     "displaytarget": ("NanoDisplayTarget.h", "NanoDisplayTarget.cpp", "test/unit/NanoDisplayTarget_test.cpp"),
+    "screenroles": ("NanoScreenRoles.h", None, "test/unit/NanoScreenRoles_test.cpp"),
     "scrapeplan": ("NanoScrapePlan.h", None, "test/unit/NanoScrapePlan_test.cpp"),
     "movegate": ("NanoMoveGate.h", None, "test/unit/NanoMoveGate_test.cpp"),
     "moveapp": ("NanoMoveApp.h", None, "test/unit/NanoMoveApp_test.cpp"),
@@ -721,6 +722,29 @@ class HostTests(util.TestCase):
         for name in ("DisplayTarget.DualScreenPanelBesideTheMonitor", "DisplayTarget.DualScreenPanelAsTheMainScreen",
                      "DisplayTarget.DualScreenWaitsForThePanel", "DisplayTarget.PanelForADockNotice",
                      "DisplayTarget.ALaunchWaitsForTheArrangement"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_swapped_second_screen(self):
+        """Dual Screen with the built-in screen as the main screen (swaproles49): the monitor beside it
+        is the second screen and takes Nano's surfaces (the second screen is the panel beside a monitor,
+        or the monitor beside the panel), the CPU Quick Menu follows Nano's UI there, and the built-in
+        touchscreen is the game's while the UI is on the monitor; the roles (NanoScreenRoles.h): a menu
+        over a game is touch-only with a mouse, with the controller and no pause without one; an app
+        opens beside a game only where the second screen can be operated; pop-ups and the home stay on
+        the main screen."""
+        proc = self.build_and_run("displaytarget")
+        for name in ("DisplayTarget.SecondScreenIsThePanelBesideAMonitorAndTheMonitorBesideThePanelWhileItIsMain",
+                     "DisplayTarget.TheCpuQuickMenuGoesToTheMonitorWhileNanosUiIsThereAsTheSecondScreen",
+                     "DisplayTarget.TheBuiltInTouchscreenIsTheGamesWhileTheUiIsOnTheMonitorAsTheSecondScreen"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+        proc = self.build_and_run("screenroles")
+        for name in ("ScreenRoles.AMouseMakesTheMenuTouchOnlyOnTheMonitor",
+                     "ScreenRoles.WithNoMouseTheMenuStaysOnTheMainScreenAsOnASingleScreen",
+                     "ScreenRoles.TheSecondScreenIsOperableWhenItIsTheTouchscreenOrAMouseIsThere",
+                     "ScreenRoles.AnAppOpensWhereChosenElseBesideAGameOnlyWhereItCanBeOperated",
+                     "ScreenRoles.ThePanelAsTheSecondScreenIsTheUsualRuleThroughOpenOnSecond",
+                     "ScreenRoles.PopUpsAndTheHomeStayOnTheMainScreenWhenTheSecondIsAMonitor",
+                     "ScreenRoles.TheBuiltInTouchscreenIsTheGamesWhileTheMenuIsOnTheMonitor"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_scrape_plan(self):
