@@ -132,6 +132,25 @@ class UriGrantArgs(util.TestCase):
                           ("com.rfandango.haku_x", "primary:ROMs/xbox"),
                           ("org.azahar_emu.azahar", "primary:3DS/sdmc")])
 
+    def test_armsx2_gets_the_system_folders_nano_seeds_it_with(self):
+        """Item romseed49: ARMSX2 lists a folder of its game list only while the system holds a grant for
+        it (romsAccessible), so Nano gives it the PS2 system folder as if picked in the folder picker. A system
+        folder's name may hold spaces; the ROMs root and the protected folders stay refused."""
+        self.assertEqual(self.parse("com.armsx2|primary|Roms/Sony Playstation 2",
+                                    f"com.armsx2|{CARD}|Roms/Sony Playstation 2"),
+                         [("com.armsx2", "primary:Roms/Sony Playstation 2"),
+                          ("com.armsx2", f"{CARD}:Roms/Sony Playstation 2")])
+        self.assertEqual(self.parse("org.dolphinemu.dolphinemu|primary|Roms/Nintendo GameCube"),
+                         [("org.dolphinemu.dolphinemu", "primary:Roms/Nintendo GameCube")])
+        self.assertEqual(self.parse("org.dolphinemu.dolphinemu|primary|", "org.dolphinemu.dolphinemu|primary|DCIM"),
+                         [None, None])
+        refused = ["com.armsx2|primary|", "com.armsx2|primary|Android/data/other.app", "com.armsx2|primary|DCIM",
+                   f"com.armsx2|{CARD}|Nano Backup/x", "com.armsx2|primary|Roms/a|b"]
+        self.assertEqual(self.parse(*refused), [None] * len(refused))
+        # Only the apps Nano seeds a folder for: not the others whose settings it edits without one.
+        for pkg in ("com.retroarch.aarch64", "org.ppsspp.ppsspp", "com.flycast.emulator"):
+            self.assertEqual(self.parse(f"{pkg}|primary|Roms/gc"), [None], pkg)
+
     def test_drive_with_a_long_uuid(self):
         uuid = "0123456789abcdef0123456789ABCDEF"
         self.assertEqual(self.parse(f"com.rfandango.haku_x|{uuid}|ROMs/xbox"),

@@ -429,6 +429,23 @@ Magisk module for an ES-DE theme download error on some devices
 (`MAGISK_ES-DE_fix.zip`) is copied to `/sdcard/Download`; install it in
 Magisk only if theme downloads fail with "Failed to lock file".
 
+Each emulator's own ROM folders follow the ROMs folder of ES-DE. When ES-DE's
+ROM directory changes (picked in ES-DE's settings), a ROMs folder is imported in
+Game Systems, or the ES-DE card's systems are imported, Nano adds each system's
+folder to the ROM folders of the emulator that plays the system: ARMSX2's game
+folders, Dolphin's game paths (GameCube and Wii folders), RetroArch's file
+browser start folder (the ROMs folder), Azahar's game folder, WatermelonDS's and
+SeedlessDS's ROM folders (only when its file already lists folders). The system folders are looked for in ES-DE's ROM directory as well as in Nano's usual places. Opening such an emulator directly lists the games, and
+its per-game settings can be changed in the emulator's own menus without adding
+folders by hand. Nano only adds: a folder you named in an emulator stays, a
+RetroArch or Azahar folder you set is not changed, nothing is added twice, a folder you
+remove in an emulator is not added back (Nano keeps a record of what it offered),
+an emulator that is running is left until it closes, and a settings file is copied
+once to `Nano Backup/emulator-seed/<app>/` before its first edit. A settings
+file that does not exist yet (the emulator never ran) is never created: the
+folders go in after its first start. PPSSPP, Flycast, Joey64, YabaSanshiro 2 and
+M64Plus FZ are not seeded yet (see OWNER_DECISIONS_45.md, romseed).
+
 Without `ESDE_APK`, the 1.2 build has no game frontend: the home is
 Trebuchet, and games start from RetroArch and the emulator apps.
 

@@ -1442,3 +1442,16 @@ OWNER_DECISIONS_45.md review50. Device checks beyond each feature's own list:
 - [ ] 3. The bottom screen's list (ES-DE, monitor main, no game): a flick keeps scrolling and the next tap selects; with the media viewer open on the monitor (X), a tap on the bottom screen's selected game starts nothing.
 - [ ] 4. Wi-Fi: Manage > Change Password on the home network with a typo. Pass: "Wrong password", the network stays in the list with its settings; the right key then joins. Wireless Debugging while a saved network is connecting: the menu answers at once.
 - [ ] 5. Search return: launch a game from the search on a fresh boot (XMB), hold Back 3 s. Pass: the menu lands on that game in its system list; after the next ordinary game it lands as usual, not on the old search hit.
+
+### ROM folders seeded in the emulators (owner request 2026-12-10, item romseed49): done, host-tested only, not tried on the Cube
+Each emulator's own ROM folder list gets the folders of the systems it plays when the ROMs folder is picked or imported (OWNER_DECISIONS_45.md romseed-1..7). Not compiled or run on a Cube yet.
+- [ ] 1. Pick a new ROMs folder in ES-DE (or browse to one in Game Systems > ES-DE), then open ARMSX2 directly: its game list shows the PS2 games and the setup wizard does not come back. Check `Nano Backup/emulator-seed/com.armsx2/ARMSX2.xml.bak` is the file as it was.
+- [ ] 2. Dolphin directly: GameCube and Wii games listed (Dolphin is given a folder grant). Close and start Dolphin twice: the folders are still in Settings > Paths (it drops a folder it cannot see). If they vanish, Dolphin wants plain paths: change its writer to a path.
+- [ ] 3. RetroArch: Load Content opens at the ROMs folder. A browser directory you set before stays as it was.
+- [ ] 4. Azahar, WatermelonDS (confirm its settings file name in the log: "romseed: ... left alone" means no file) and SeedlessDS lists show the games; an Azahar game folder you set before is unchanged.
+- [ ] 5. Folders you added in ARMSX2 and Dolphin before stay, in their places, and nothing is added twice after a second pick of the same folder.
+- [ ] 6. An emulator running while the folder is picked (ARMSX2 open behind Nano): its settings are not touched; close it and the folder is there after the home shows again.
+- [ ] 7. Card removed: no folder of that card is seeded; the card put back: it is. A fresh install (emulator never started): no settings file is created, the folders go in after its first start.
+- [ ] 7b. Remove a seeded folder in Dolphin or ARMSX2, reboot: it does not come back (record `/data/system/nano_romseed_offered.txt`). Pick a ROM folder that is outside Nano's usual places (for example `<card>/Games`) with PS2 folder inside: ARMSX2 gets it.
+- [ ] 8. Per-game settings: long-press a game in ARMSX2's or Dolphin's own list and change a setting; it keeps working when started from Nano.
+- Linux: NanoRomSeed is pure and shareable (nanoplat); the wiring is not done from this branch.
