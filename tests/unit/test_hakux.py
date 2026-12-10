@@ -154,6 +154,7 @@ def patch_lines(name, sign):
 MANIFEST = "android/app/src/main/AndroidManifest.xml"
 CORE_ACTIVITY = "android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt"
 DENSITY = "0005-density-keeps-the-game.patch"
+STATE_KEYS = "0006-keyboard-state-keys.patch"
 
 
 class HakuxThimsyPatches(util.TestCase):
@@ -164,7 +165,7 @@ class HakuxThimsyPatches(util.TestCase):
         return [name for name, source in series() if source.startswith("thimsy: ")]
 
     def test_own_patches_name_no_person(self):
-        self.assertEqual(self.own(), [DENSITY])
+        self.assertEqual(self.own(), [DENSITY, STATE_KEYS])
         for name in self.own():
             head = util.slurp(os.path.join(PATCHES, name), text=True).split("\n---\n", 1)[0]
             self.assertTrue(head.startswith("From " + "0" * 40 + " "), name)
@@ -194,6 +195,52 @@ class HakuxThimsyPatches(util.TestCase):
         self.assertIn("import android.content.res.Configuration", added)
         self.assertIn("  override fun onConfigurationChanged(newConfig: Configuration) {\n"
                       "    super.onConfigurationChanged(newConfig)\n", added)
+
+
+class HakuxHotkeys(util.TestCase):
+    """Thimsy's global hotkeys in hakuX. Its game activity takes no key for save states (only its menu,
+    Back), and ignores the virtual keyboard Thimsy injects (not a game controller), so patch 0006 takes
+    F2 and F4 there and mods/hotkeys/hakux.json sends them. Nothing here ran on a device."""
+
+    def profile(self):
+        with open(os.path.join(util.MODS, "hotkeys", "hakux.json"), encoding="utf-8") as f:
+            return json.load(f)
+
+    def test_profile_sends_the_keys_the_patch_takes(self):
+        actions = self.profile()["actions"]
+        self.assertEqual(actions["save_state"], {"driver": "key", "key": "F2"})
+        self.assertEqual(actions["load_state"], {"driver": "key", "key": "F4"})
+        # The same keys as the other emulators' profiles (the Anbernic chords stay the same).
+        with open(os.path.join(util.MODS, "hotkeys", "armsx2.json"), encoding="utf-8") as f:
+            other = json.load(f)["actions"]
+        self.assertEqual(actions["save_state"], other["save_state"])
+        self.assertEqual(actions["load_state"], other["load_state"])
+
+    def test_actions_hakux_cannot_do_stay_none(self):
+        """No fast forward, rewind or disc swap exists in hakuX's source; quit is its own Exit (a force stop)."""
+        actions = self.profile()["actions"]
+        for name in ("fast_forward", "rewind", "disc_next"):
+            self.assertEqual(actions[name], {"driver": "none"}, name)
+        self.assertEqual(actions["quit"], {"driver": "exit"})
+
+    def test_patch_takes_f2_and_f4_from_a_non_controller(self):
+        added = "\n".join(patch_lines(STATE_KEYS, "+")[CORE_ACTIVITY])
+        self.assertIn("KeyEvent.KEYCODE_F2", added)
+        self.assertIn("KeyEvent.KEYCODE_F4", added)
+        self.assertIn("Controllers.isGameController(event.device)) return false", added)
+        # Only where the menu would offer the states, and not under a menu or the controls editor.
+        for need in ("nativeStatesAvailable()", "menuDialogs == 0", "editorBar == null",
+                     "saveStates.save(1)", "saveStates.state(1).exists()", "saveStates.load(1)"):
+            self.assertIn(need, added)
+        # Taken before the router and SDL, in dispatchKeyEvent.
+        self.assertIn("    if (thimsyStateKey(event)) {\n      return true\n    }\n", added)
+
+    def test_the_build_name_has_the_patch(self):
+        """The patch ships in a build that is not built yet (a new THIMSY_BUILD would need a mirrored build)."""
+        readme = util.slurp(os.path.join(util.ROOT, "README.md"), text=True)
+        self.assertIn(f"(`thimsy{thimsy_build()}`, not built or mirrored yet)", readme)
+        self.assertIn("F2 saves state slot 1", readme)
+        self.assertIn(f"thimsy{thimsy_build()} build", util.slurp(os.path.join(util.ROOT, "HOTKEYS.md"), text=True))
 
 
 class HakuxGpuDriver(util.TestCase):

@@ -678,6 +678,15 @@ The stock panvk-kbase-android 26.3.1 shows no picture on the Cube. Build 44 ship
 - [ ] 5. The Game Driver slot (PANVK.md's open item): Developer options > Graphics Driver Preferences, pick a Vulkan app (PPSSPP with its Vulkan backend) and choose Game Driver. It shows a picture, and `adb shell "su -c 'cat /proc/$(pidof org.ppsspp.ppsspp)/maps'" | grep -i -E "panfrost|PanVKDriver"` shows the driver package. Then back to Default.
 - [ ] 6. Longer play (PANVK.md's open item): 20 minutes of a hakuX game on PanVK; note rendering errors, stalls and crashes.
 
+### hakuX global hotkeys (owner report 2026-12-10, OWNER_DECISIONS_45.md hakuxkeys): done in the data and a hakuX patch, not tried on the Cube
+hakuX had no save or load on the Universal Hotkeys. `mods/hotkeys/hakux.json` now sends F2 and F4, which patch `0006-keyboard-state-keys.patch` (the next hakuX build, thimsy2, not built or mirrored yet) takes as save and load of state slot 1. Needs the thimsy2 APK built, mirrored and its line in `mods/added-apps.txt` updated.
+- [ ] 1. With the thimsy2 APK, in a hakuX game that has Save state in its menu (Back): Anbernic + R1 shows hakuX's "saved" message for slot 1; Anbernic + L1 relaunches hakuX into it.
+- [ ] 2. At hakuX's boot (before the game runs in push-buffer mode) Anbernic + R1 and + L1 do nothing and do not close the game.
+- [ ] 3. With hakuX's menu open (Back), Anbernic + R1 does nothing.
+- [ ] 4. Anbernic + the other buttons (R2, L2, the left face button) do nothing and do not leak into the game; no chord key (F2, F4, F10) reaches the game as a button press.
+- [ ] 5. The Quit chord closes hakuX; a 3 s Back hold returns to Nano; a short Back opens hakuX's menu.
+- [ ] 6. Load slot 1 with no save: nothing happens. The thimsy1 APK: both chords do nothing.
+
 ### hakuX starts with PanVK (build 45; owner 2026-12-06): done, not tried on the Cube
 On both bases (1.4.4 and 1.2), `mods/47-hakux-folder.sh` makes Thimsy's PanVK build 8 hakuX's Vulkan driver at first boot on a Mali GPU: setup unpacks `Mesa-PanVK-26.3.1-thimsy8.zip` into hakuX's `files/gpu_driver`, as hakuX's GPU driver screen does, and puts that zip and `malisx2-0.6.1.zip` in the screen's list (`Android/data/com.rfandango.haku_x/files/gpu_drivers`). hakuX itself is not changed. Decisions gpudef-hakux-1 to 4 in OWNER_DECISIONS_45.md.
 - [ ] 1. Fresh install: open hakuX, Settings > Graphics > GPU driver. The PanVK (thimsy8) entry is selected, and the MaliSX2 0.6.1 entry and System driver are in the list (hakuX names each entry from its zip's meta.json, which was not read here, so the names may differ). If PanVK says "Its package isn't on this phone anymore" or MaliSX2 is missing, send `adb shell "su -c 'ls -lnZ /data/media/0/Android/data/com.rfandango.haku_x/files/gpu_drivers /data/data/com.rfandango.haku_x/files/gpu_driver'"` and `adb shell "su -c 'cat /data/data/org.lineageos.setupwizard/files/gammaos_setup.log'"`.

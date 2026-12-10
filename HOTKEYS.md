@@ -249,7 +249,7 @@ Bindings come from each emulator's source code at the shipped version.
 | Dolphin 2609-197 | F2 (selected slot) | F4 | F6 (toggle) | — | `exit` | — | `Config/Hotkeys.ini` `[Hotkeys]`, bound to `` `Android/0/Virtual:F2` `` and so on. Dolphin only maps keys a device reports in `hasKeys`, so the virtual keyboard reports F1–F12 (`EventHub.cpp`) |
 | M64Plus FZ | — | — | — | — | `exit` | — | Hotkeys live in private controller profiles and need long holds |
 | Joey64 0.2.14 | — | — | — | — | `exit` | — | Its own hotkeys: press Select, then R1 save, L1 load, R2 fast-forward, L2 rewind, Start quit. Not tried on a device |
-| hakuX | — | — | — | — | `exit` | — | Save states only from its in-game menu; no fast forward |
+| hakuX (thimsy2 build) | F2 (slot 1) | F4 (slot 1) | — | — | `exit` (force stop; hakuX has no save on exit) | — | Thimsy's hakuX patch `0006-keyboard-state-keys.patch`: F2 and F4 from the injected virtual keyboard run the menu's Save state and Load state on slot 1, only while the game runs in push-buffer mode (the menu has Save state then) and no menu or controls editor is open. The earlier thimsy1 build ignores both keys. Other slots, and the in-game menu (Back), as before. hakuX has no fast forward, rewind, disc swap or reset |
 | Vita3K | — | — | — | — | `exit` | — | No save states or fast forward |
 | Any other app | — | — | — | — | `exit` | — | `fallback.json` |
 

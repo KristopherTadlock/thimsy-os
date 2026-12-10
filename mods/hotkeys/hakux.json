@@ -2,10 +2,10 @@
   "id": "hakux",
   "name": "hakuX",
   "packages": ["com.rfandango.haku_x"],
-  "note": "hakuX saves states from its in-game menu (Back) and has no fast forward.",
+  "note": "hakuX: save and load use state slot 1 (F2 and F4: its thimsy2 build takes them); its menu (Back) has all 10 slots. No fast forward, rewind or disc swap.",
   "actions": {
-    "save_state": {"driver": "none"},
-    "load_state": {"driver": "none"},
+    "save_state": {"driver": "key", "key": "F2"},
+    "load_state": {"driver": "key", "key": "F4"},
     "fast_forward": {"driver": "none"},
     "rewind": {"driver": "none"},
     "quit": {"driver": "exit"},

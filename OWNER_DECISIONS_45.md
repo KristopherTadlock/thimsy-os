@@ -993,3 +993,23 @@ Review of everything merged since test 49 (`9c5476c`) up to `7344708` (imefix49,
 - **A launch over a game the Back hold left saving** (launchhang): a different app's launch within about 10 s also ESCs and then force-stops the saving game (NanoLaunchGuard `useLaunchedApp`, intended by its test); a save longer than that is cut. Limit it to the same package or a game that never drew?
 - **The launch watch** wants a window from exactly the launched package: an app whose first activity hands off to another package is stopped after 30 s.
 - **Nano's keyboard fallback** may enable an installed keyboard the user never enabled (Android's consent warning skipped) when no system keyboard is enabled.
+
+## hakuxkeys: hakuX's global hotkeys (owner report 2026-12-10: "global hotkeys are not setup correctly for hakux")
+Found by reading hakuX's source at a7cdb5a (nothing ran on a device). hakuX's game activity has no key, intent or broadcast for save, load, menu, exit, screenshot, speed or reset. Back opens its in-game menu (Save state and Load state are in it only while the game runs in push-buffer mode; Exit to library is a force stop with no save). It also ignores a virtual keyboard's keys (not a game controller), which is what Thimsy injects. So the profile had `none` for save and load, and Anbernic + R1 and + L1 did nothing in hakuX.
+
+### hakuxkeys-1: save and load use state slot 1, on F2 and F4, taken by a hakuX patch
+- Chosen: `tools/hakux/patches/0006-keyboard-state-keys.patch` (Thimsy's own, in the thimsy2 build, not built or mirrored yet): `NativeCoreActivity.dispatchKeyEvent` takes F2 (save slot 1) and F4 (load slot 1 if it exists) from a device that is not a game controller, only while `nativeStatesAvailable()` is true and no menu or controls editor is open; the same code the menu's Save state and Load state run. `mods/hotkeys/hakux.json` sends F2 and F4 (as every other emulator's profile), so the chords are the Universal ones. Until the thimsy2 APK is installed (thimsy1 ignores both keys) the two chords do nothing, as before.
+- Slot 1 only: the chord has no slot choice (Thimsy has no slot actions; the menu has all 10).
+- To change: another slot is the `1` in `saveStates.save(1)` and `load(1)` in the patch; a different key is the profile's `key` and the patch's keycodes.
+
+### hakuxkeys-2: no menu action, no fast forward, rewind or disc swap
+- hakuX has none of them (no speed, rewind, tray or disc code anywhere in its source), so they stay `none`: "Not available" in Nano's hotkey table. A "menu" action is not added: Back (a short press, which Nano passes on release) already opens hakuX's menu.
+- To change: if hakuX gains a speed option, give `fast_forward` a key in the patch and the profile.
+
+### hakuxkeys-3: quit stays `exit` (a force stop, no autosave)
+- hakuX's own Exit is `finish` plus killing its process: the same as Thimsy's stop, so nothing is lost that hakuX's menu would keep, and there is no Back-hold conflict (ThimsyBackHold's Esc games are RetroArch and DraStic only). It does not save first.
+- To change: an autosave on quit would be a save slot written by the patch before exit (a driver `key` F2 then `exit`, as ARMSX2 does with F8).
+
+### hakuxkeys-4: not used
+- The `debug.hakux.state` property (`save:<slot>` / `load:<slot>`, polled every 500 ms in the shipped hakuX, no debug build needed) would work with the thimsy1 APK, but needs a new setprop driver in system_server, an SELinux grant not checked here, and a changed value per press. A blind key sequence through the menu was rejected: with states unavailable the fourth item is Exit to library, so Enter would close the game.
+- Not proven: that the injected key reaches hakuX's `dispatchKeyEvent` (owner decision 43 saw an injected Back reach it), that `nativeStatesAvailable()` is true in each game state, and that a load (it relaunches hakuX with the state) works under Thimsy's overlay.
