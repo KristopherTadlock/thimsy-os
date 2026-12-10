@@ -48,6 +48,7 @@ PROGRAMS = {
     "moveapp": ("NanoMoveApp.h", None, "test/unit/NanoMoveApp_test.cpp"),
     "launchguard": ("NanoLaunchGuard.h", None, "test/unit/NanoLaunchGuard_test.cpp"),
     "returnplace": ("NanoReturnPlace.h", None, "test/unit/NanoReturnPlace_test.cpp"),
+    "searchhome": ("NanoSearchHome.h", None, "test/unit/NanoSearchHome_test.cpp"),
     "wifiresult": ("NanoWifiResult.h", None, "test/unit/NanoWifiResult_test.cpp"),
 }
 # Programs of several sources: the helpers (as Soong builds Nano, -Wextra on top) and the test.
@@ -707,6 +708,27 @@ class HostTests(util.TestCase):
                      "ReturnPlace.TheExactPathBeatsAnEarlierSameFile", "ReturnPlace.EncodeDecodeRoundTrip",
                      "ReturnPlace.MalformedInputIsRefused"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_search_home(self):
+        """Item searchhome (2026-12-10): the rows of the search view's home (NanoSearchHome, a header only,
+        shared with the Linux build): five recents newest first, a sixth "See more..." row only when more
+        playable games exist, a game whose file is gone skipped before counting, a repeated game once, the
+        full "See more..." list newest first, then every favorite ALPHABETICAL (case-insensitive), a game in
+        both sections shown in both."""
+        proc = self.build_and_run("searchhome")
+        for name in ("NothingInNothingOut", "TheLimitIsFive", "FewerThanFiveRecentsAllShownNewestFirstAndNoSeeMore",
+                     "ExactlyFiveRecentsShowNoSeeMore", "OnlyTheFiveNewestRecentsAreShownThenSeeMoreAsTheSixthRow",
+                     "SixPlayableRecentsShowSeeMore", "SeeMoreComesBeforeTheFavorites",
+                     "AMissingGameIsSkippedBeforeCounting", "SeeMoreCountsOnlyPlayableGames",
+                     "ARepeatedRecentKeyShowsOnceTheNewestWins", "TheRepeatedKeyDoesNotUseUpARecentSlot",
+                     "TheSeeMoreListHoldsEveryPlayableRecentNewestFirst", "TheSeeMoreListHasNoSeeMoreRowAndNoFavorites",
+                     "FavoritesComeAfterTheRecentsAlphabetically", "FavoritesAreSortedByNameNotByTheOrderGiven",
+                     "FavoritesWithTheSameNameKeepTheOrderGiven", "TheSortDoesNotTouchTheRecents",
+                     "CompareNamesIsCaseInsensitiveAndLocaleFree", "FavoritesAreNotLimited",
+                     "AGameInBothSectionsShowsInBoth", "ARepeatedFavoriteKeyShowsOnce",
+                     "AFavoriteWhoseSystemIsGoneIsLeftOut", "ARecentKeyAndAFavoriteKeyDoNotCountAsRepeats",
+                     "TheRecentLimitCanBeChanged"):
+            self.assertIn("[       OK ] SearchHome." + name + "\n", proc.stdout)
 
     def test_display_target(self):
         """The display Nano draws on (NanoDisplayTarget): a monitor as display 0 takes over, a second
@@ -1952,6 +1974,203 @@ class SearchReturnWiring(util.TestCase):
         self.assertIn('#include "NanoReturnPlace.h"', SdAdoptWiring.added(self.patch, "NanoMenu.h"))
         for banned in ("property_", "android/", "utils/", "cutils/", "ALOG"):
             self.assertNotIn(banned, header)
+
+
+class SearchHomeWiring(util.TestCase):
+    """Item searchhome: Search opens the view full screen with the bar highlighted; an empty query shows the five
+    recent games (and "See more...") then the favorites; the first typed character shows the results (source pins; the choosing of
+    the rows is host-tested in test_search_home)."""
+
+    def setUp(self):
+        self.patch = util.slurp(PATCH, text=True)
+        self.search = section_new_side(self.patch, f"{NANO}/NanoMenuSearch.cpp")
+
+    def side(self, rel):
+        return section_new_side(self.patch, f"{NANO}/{rel}")
+
+    def test_the_helper_is_pure_and_built_into_nano(self):
+        header = arrangement.shipped_text(self.patch, f"{NANO}/NanoSearchHome.h")
+        self.assertIsNotNone(header)
+        self.assertIsNotNone(arrangement.shipped_text(self.patch, f"{NANO}/test/unit/NanoSearchHome_test.cpp"))
+        self.assertIn('#include "NanoSearchHome.h"', SdAdoptWiring.added(self.patch, "NanoMenu.h"))
+        for banned in ("property_", "android/", "utils/", "cutils/", "ALOG"):
+            self.assertNotIn(banned, header)
+        self.assertIn("constexpr size_t kMaxRecent = 5;", header)
+
+    def test_opening_shows_the_home_with_the_bar_focused_and_no_keyboard_and_an_empty_query(self):
+        body = SdAdoptWiring.body(self.search, "void NanoMenu::gsearchOpen()")
+        self.assertIn("mGSearchQuery.clear();", body)
+        self.assertIn("mGSearchOnBar = true;", body)
+        self.assertIn("gsearchBuildHome();", body)
+        self.assertNotIn("openOskForPassword", body)
+        self.assertLess(body.index("gsearchBuildHome();"), body.index("mGSearchActive = true;"))
+        # the Minima Applications bar still keeps its own search
+        self.assertIn("minimaAppGridOpenSearch(); return;", body)
+
+    def test_the_keyboard_opens_from_the_bar_by_a_or_a_tap(self):
+        body = SdAdoptWiring.body(self.search, "void NanoMenu::gsearchOpenKeyboard()")
+        self.assertIn('openOskForPassword("Search"', body)
+        self.assertIn("mOskQuery = mGSearchQuery;", body)
+        sel = SdAdoptWiring.body(self.side("NanoMenuPS3Menu.cpp"), "void NanoMenu::ps3XmbSelect()")
+        self.assertIn("if (mGSearchOnBar) gsearchOpenKeyboard(); else gsearchActivate();", sel)
+        render = SdAdoptWiring.body(self.search, "void NanoMenu::renderGlobalSearch()")
+        self.assertGreaterEqual(render.count("gsearchOpenKeyboard();"), 3)   # the bar's tap in Minima, DSi, XMB/ES-DE
+        self.assertIn("gsearchOpenKeyboard();", SdAdoptWiring.body(self.search, "void NanoMenu::gsearchTouch()"))
+
+    def test_typing_replaces_the_home_with_results_and_clearing_brings_it_back(self):
+        sync = SdAdoptWiring.body(self.search, "void NanoMenu::gsearchSync()")
+        self.assertIn('mOskPasswordPrompt == "Search"', sync)
+        self.assertIn("!mOsk.closing", sync)   # the cleared text of a closing keyboard is never read
+        self.assertIn("if (blank || nowMs - mGSearchPendingAtMs >= 200) gsearchBuild(mOskQuery);", sync)
+        self.assertIn("gsearchBuildHome(true);", sync)   # a refresh keeps the user's place
+        build = SdAdoptWiring.body(self.search, "void NanoMenu::gsearchBuild(const std::string& q)")
+        empty = build[build.index("if (query.empty()) {"):build.index("mGSearchHome = false;")]
+        self.assertIn("gsearchBuildHome();", empty)
+        self.assertNotIn("mGSearchActive = false", empty)   # an empty query is the home, not "no search"
+        self.assertIn("if (!mGSearchActive) { mGSearchActive = true; mGSearchAnim = 0.0f; }", build)
+        self.assertEqual(SdAdoptWiring.body(self.search, "void NanoMenu::renderGlobalSearch()").count("gsearchSync();"), 1)
+
+    def test_the_home_is_built_from_the_helper_and_launches_like_a_search_hit(self):
+        home = SdAdoptWiring.body(self.search, "void NanoMenu::gsearchBuildHome(bool keepPlace)")
+        self.assertIn("nanosearchhome::build(rec, fav)", home)
+        self.assertIn("x.exists = false;", home)   # a standalone app is not a game
+        self.assertIn("gr.kind = PS3_RECENT;", home)
+        self.assertIn("gr.kind = PS3_ROM;", home)
+        self.assertIn("romFileExists(r.romPath)", home)
+        self.assertIn("collectionResolveRom(path, &s, &r)", home)
+        self.assertIn("hiddenKey(", home)
+        self.assertNotIn("std::stable_sort", home)   # the helper's order is the order
+        self.assertIn("constexpr int kSecRecent = 5, kSecFavorite = 6;", self.search)
+        self.assertIn('"Recently Played", "Favorites" };', self.search)
+
+    def test_the_home_is_not_rebuilt_every_frame(self):
+        render = SdAdoptWiring.body(self.search, "void NanoMenu::renderGlobalSearch()")
+        for banned in ("gsearchBuildHome()", "gsearchBuild(", "gsearchRebuildRows()", "romFileExists", "collectionResolveRom"):
+            self.assertNotIn(banned, render)
+        sig = SdAdoptWiring.body(self.search, "size_t NanoMenu::gsearchHomeSignature() const")
+        self.assertNotIn("for (const auto& r : mXmbRecent", sig)   # a few reads, not a walk of the recents
+        sync = SdAdoptWiring.body(self.search, "void NanoMenu::gsearchSync()")
+        self.assertIn("nowMs - mGSearchHomeBuiltMs >= 500 && gsearchHomeSignature() != mGSearchHomeSig", sync)
+
+    def test_the_rows_are_built_once_and_read_by_all_three_themes(self):
+        rebuild = SdAdoptWiring.body(self.search, "void NanoMenu::gsearchRebuildRows()")
+        self.assertIn("mGSearchRowOf.assign(", rebuild)
+        for fn in ("int NanoMenu::gsearchVisRow(int resultIdx) const", "int NanoMenu::gsearchTotalVisRows() const",
+                   "int NanoMenu::gsearchResultAtVisRow(int target) const"):
+            self.assertNotIn("for (", SdAdoptWiring.body(self.search, fn))   # no walk of the results per call
+        render = SdAdoptWiring.body(self.search, "void NanoMenu::renderGlobalSearch()")
+        self.assertNotIn("std::vector<VRow>", render)
+        self.assertGreaterEqual(render.count("mGSearchRows[rr]"), 3)
+
+    def test_rows_are_a_fingertip_tall_in_every_theme_and_the_hit_test_matches(self):
+        render = SdAdoptWiring.body(self.search, "void NanoMenu::renderGlobalSearch()")
+        self.assertEqual(render.count("nanodiscs::pickerRowPitch(W, H)"), 2)   # Minima and XMB / ES-DE
+        self.assertIn("ndsPitchFor(W, H)", render)   # the DSi list's pitch, in DS units, from the same rule
+        self.assertIn("pickerRowPitch(w, h) / scale", self.search)
+        touch = SdAdoptWiring.body(self.search, "void NanoMenu::gsearchTouch()")
+        self.assertIn("ndsPitchFor(mWidth, mHeight)", touch)
+        self.assertNotIn("kNdsPitch", self.search)
+        self.assertNotIn("kNdsBtnH", self.search)
+
+    def test_up_and_down_move_between_the_bar_and_the_list(self):
+        move = SdAdoptWiring.body(self.search, "void NanoMenu::gsearchMove(int dir)")
+        self.assertIn("mGSearchOnBar = false; mGSearchSel = 0;", move)
+        self.assertIn("if (dir < 0 && mGSearchSel <= 0) { mGSearchOnBar = true; return; }", move)
+
+    def test_closing_the_view_closes_its_keyboard_and_forgets_the_state(self):
+        close = SdAdoptWiring.body(self.search, "void NanoMenu::gsearchClose()")
+        self.assertIn('mOskPasswordPrompt == "Search"', close)
+        for forgot in ("mGSearchHome = false;", "mGSearchOnBar = true;", "mGSearchBuiltQuery.clear();",
+                       "mGSearchRows.clear();"):
+            self.assertIn(forgot, close)
+
+    def test_see_more_is_the_sixth_row_and_opens_the_full_recents_list(self):
+        """Owner 2026-12-10: five recents, then "See more..." (only when there are more), which opens a list of
+        every recent game in the same view; Back returns to the home on that row."""
+        home = SdAdoptWiring.body(self.search, "void NanoMenu::gsearchBuildHome(bool keepPlace)")
+        self.assertIn("mGSearchMore ? nanosearchhome::buildAllRecents(rec)", home)
+        self.assertIn("nanosearchhome::Section::SeeMore", home)
+        self.assertIn("gr.kind = kKindSeeMore;", home)
+        self.assertIn('trDyn("See more...")', home)
+        self.assertIn("constexpr int kKindSeeMore = -7;", self.search)
+        act = SdAdoptWiring.body(self.search, "void NanoMenu::gsearchActivate()")
+        see = act[:act.index("switch (r.kind)")]
+        self.assertIn("if (r.kind == kKindSeeMore)", see)
+        self.assertIn("mGSearchMore = true;", see)
+        self.assertIn("gsearchBuildHome();", see)
+        self.assertNotIn("gsearchClose();", see)   # the view stays up
+        back = SdAdoptWiring.body(self.search, "void NanoMenu::gsearchBack()")
+        self.assertIn("mGSearchMore = false;", back)
+        self.assertIn("mGSearchResults[i].kind == kKindSeeMore) { mGSearchSel = i; break; }", back)   # the cursor on the row
+        self.assertIn("gsearchClose();", back)   # Back anywhere else closes the view
+        self.assertIn("void gsearchBack();", self.side("NanoMenu.h"))
+
+    def test_back_from_every_theme_goes_through_gsearchback(self):
+        self.assertIn("if (mGSearchActive) { gsearchBack(); return; }", self.side("NanoMenuPS3Menu.cpp"))   # XMB, ES-DE, pad and touch Back
+        render = SdAdoptWiring.body(self.search, "void NanoMenu::renderGlobalSearch()")
+        self.assertIn("dir > 0 && mGSearchActive) { gsearchBack();", render)   # Minima: swipe right
+        touch = SdAdoptWiring.body(self.search, "void NanoMenu::gsearchTouch()")
+        self.assertIn("if (bar < 0) gsearchBack();", touch)   # DSi: the Back bar
+        # a forced close (Back held 3 s, a theme change, the overlay going away) still closes everything
+        for fn in ("void NanoMenu::gsearchClose()",):
+            self.assertIn("mGSearchMore = false;", SdAdoptWiring.body(self.search, fn))
+
+    def test_typing_clears_the_see_more_list_too_and_opening_starts_at_the_home(self):
+        build = SdAdoptWiring.body(self.search, "void NanoMenu::gsearchBuild(const std::string& q)")
+        self.assertLess(build.index("mGSearchHome = false;"), build.index("mGSearchMore = false;"))
+        self.assertLess(build.index("mGSearchMore = false;"), build.index("const size_t kMaxPerSection"))
+        self.assertIn("mGSearchMore = false;", SdAdoptWiring.body(self.search, "void NanoMenu::gsearchOpen()"))
+
+    def test_see_more_row_is_drawn_and_tapped_like_the_other_rows_in_every_theme(self):
+        render = SdAdoptWiring.body(self.search, "void NanoMenu::renderGlobalSearch()")
+        # one tap handler per theme reaches gsearchActivate for any row, the See more row included
+        self.assertGreaterEqual(render.count("gsearchActivate();"), 3)
+        self.assertIn("r.kind == kKindSeeMore ? std::string()", render)   # Minima: no section name on an action row
+        self.assertIn("mGSearchMore ? trDyn(\"Recently Played\")", render)   # the XMB / ES-DE title
+        for banned in ("gsearchBuildHome()", "gsearchBuild(", "gsearchRebuildRows()"):
+            self.assertNotIn(banned, render)
+
+    def test_only_recently_played_is_by_time_everything_else_is_alphabetical(self):
+        header = arrangement.shipped_text(self.patch, f"{NANO}/NanoSearchHome.h")
+        self.assertIn("inline int compareNames(", header)
+        self.assertIn("std::stable_sort(fav.begin(), fav.end()", header)
+        build = SdAdoptWiring.body(self.search, "void NanoMenu::gsearchBuild(const std::string& q)")
+        self.assertNotIn("strcasecmp(a.label", build)   # the locale-dependent compare is gone from the sorts
+        self.assertEqual(build.count("nanosearchhome::compareNames(a.label, b.label) < 0"), 2)
+        final = build[build.index("// Stable order:"):]
+        self.assertIn("if (a.section != b.section) return a.section < b.section;", final)
+        self.assertIn("nanosearchhome::compareNames(a.label, b.label) < 0", final)
+        # the typed results do not float the recents first: they are collected in the Games section and sorted
+        self.assertNotIn("recent", final.lower().replace("recently", ""))
+        home = SdAdoptWiring.body(self.search, "void NanoMenu::gsearchBuildHome(bool keepPlace)")
+        self.assertIn("x.name = ", home)   # the Favorites are sorted by the name the row shows
+
+    def test_see_more_is_translated_in_all_languages(self):
+        import json
+        patch_langs = []
+        for lang in ("ar", "da", "de", "el", "es", "fi", "fr", "he", "it", "ja", "ko", "nb", "nl", "pl", "pt",
+                     "ru", "sv", "th", "tr", "zh-cn", "zh-tw"):
+            added = section_new_side(self.patch, f"{NANO}/ps3xmb/i18n/{lang}.json")
+            line = next((ln for ln in added.splitlines() if ln.startswith(' "See more...": ')), None)
+            self.assertIsNotNone(line, lang)
+            value = json.loads("{" + line.strip().rstrip(",") + "}")["See more..."]
+            self.assertTrue(value.endswith("..."), lang)
+            self.assertGreater(len(value), 3, lang)
+            patch_langs.append(lang)
+        self.assertEqual(len(patch_langs), 21)
+
+    def test_the_headings_are_translated_in_all_languages(self):
+        import json
+        for lang in ("ar", "da", "de", "el", "es", "fi", "fr", "he", "it", "ja", "ko", "nb", "nl", "pl", "pt",
+                     "ru", "sv", "th", "tr", "zh-cn", "zh-tw"):
+            # The three keys are ones Nano already had, so the patch does not touch them: the AOSP tree's copy.
+            path = os.path.join(util.AOSP, f"{NANO}/ps3xmb/i18n/{lang}.json")
+            if not os.path.isfile(path):
+                self.skipTest("the AOSP tree ($AOSP) has no Nano i18n files")
+            with open(path, encoding="utf-8") as fh:
+                table = json.load(fh)
+            for key in ("Recently Played", "Favorites", "Search"):
+                self.assertIn(key, table, f"{lang}: {key}")
 
 
 def section_new_side(patch, rel):

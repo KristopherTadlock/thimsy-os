@@ -600,8 +600,9 @@ It also changes Nano:
     miximage, fan art and the rest) and **Browse Files...** for a PNG or JPEG
     anywhere on the device, the card or a share. The picked cover shows at
     once, in every theme, in place of the theme's scraped cover or miximage.
-  - **Search Games** opens the keyboard over the game's options, which stay
-    open behind it until a result is chosen.
+  - **Search Games** opens the search (the recent games and favorites, the bar
+    highlighted) over the game's options, which stay open behind it until a
+    result is chosen.
   - **Information** shows where the game's file is, as ES-DE's metadata editor
     does: its path in the system folder and the system, `subfolder/Game.zip
     [SNES]`.
@@ -842,6 +843,17 @@ It also changes Nano:
   Anbernic button, Close Game / Close App, or the app closing), the
   ES-DE theme returns to its home screen, with any Quick Menu, settings
   screen, Applications or ES-DE menu left open before the launch closed.
+- **Search home:** Search (Select, or Search Games in a game's options) opens the
+  search full screen with the search bar highlighted and the keyboard closed. While the
+  bar is empty it lists the five games played most recently (Recently Played, newest
+  first), then your favorites below them (A to Z), each with its system; a game is launched
+  from either list like a search result. With more than five recent games a sixth row,
+  "See more...", opens a full-screen list of every recently played game, newest first;
+  Back from it returns to the search with the cursor on "See more...". A to type (or touch
+  the bar), and the first letter replaces the lists with the search results (A to Z within
+  Games, Music, Photos, Videos and IPTV); deleting the text brings them back. Down enters
+  the list, Up on the first row goes back to the bar, Back closes. The search opens empty;
+  the last text is no longer filled in.
 - **Back to the searched game:** a game launched from the search returns to its
   own system's game list with that game selected and in view (ES-DE, XMB, DSi and
   Minima), however the game ends (it closes, Back is held, Home), not to the place
