@@ -199,7 +199,7 @@ class Wiring(util.TestCase):
         readme = util.slurp(os.path.join(util.ROOT, "README.md"), text=True)
         filters = audio.added(self.sections[FILTERS + "/README.md"])
         for prop in ("persist.gammaos.shader.crop.reconstruct", "persist.gammaos.shader.crop.debug",
-                     "sys.gammaos.shader.crop.state"):
+                     "sys.gammaos.shader.crop.state", "sys.gammaos.shader.crop.record"):
             with self.subTest(prop=prop):
                 self.assertIn(f'"{prop}"', scaler)
                 self.assertIn(prop, readme.replace("\n  ", ""))

@@ -241816,7 +241816,7 @@ index 313dc2e87a1..00e3d4d8ec7 100644
  
  // Parse a .slangp preset file into a GammaSlangPreset.
 diff --git a/frameworks/native/libs/renderengine/skia/filters/README.md b/frameworks/native/libs/renderengine/skia/filters/README.md
-index 6707406..c034774 100644
+index 6707406864c..89882025d2e 100644
 --- a/frameworks/native/libs/renderengine/skia/filters/README.md
 +++ b/frameworks/native/libs/renderengine/skia/filters/README.md
 @@ -128,7 +128,7 @@ build dynamic UI sliders.
@@ -241828,7 +241828,7 @@ index 6707406..c034774 100644
  | `persist.gammaos.shader.custom.preset` | string | Path to .slangp file |
  | `persist.gammaos.shader.custom.res_scale` | string | Downscale factor: `1/2`, `1/3`, `1/4`, or decimal |
  | `persist.gammaos.shader.debug` | bool | Dump SkSL to `.shader_debug_sksl` |
-@@ -136,6 +136,168 @@ build dynamic UI sliders.
+@@ -136,6 +136,180 @@ build dynamic UI sliders.
  | `persist.gammaos.shader.lcd3x.*` | float | LCD3x parameters |
  | `persist.gammaos.shader.lcd-shader.*` | float | LCD-shader parameters |
  | `persist.gammaos.shader.blur-fill.*` | float | Blur-fill parameters |
@@ -241840,6 +241840,7 @@ index 6707406..c034774 100644
 +| `persist.gammaos.shader.custom.fold` | string | `on` (the default) or `off`: a custom preset on the game has its last output evaluated in the composition (SkSL and GL chains) instead of drawn into an output surface and copied; `off` for a GPU whose driver mishandles the combined program |
 +| `sys.gammaos.shader.custom.target_now` | string | The custom preset's target as SurfaceFlinger resolved it (`surface` or `composition`), for Nano |
 +| `persist.gammaos.shader.crop.debug` | bool | Logs 4:3 and 8:7 Cropped's grid locks to `sys.gammaos.shader.crop.state` |
++| `sys.gammaos.shader.crop.record` | string | `on` (userdebug): records every frame the grid worker analyses, and its locks, to `/data/misc/wmtrace/thimsy_grid_<layer>_<date>_<time>.tgr` for replay on the host (`ThimsyGridRecord.h`, `tools/pixel_grid/grid_replay.cpp`); `off` (the default) |
 +
 +## 4:3 Cropped (`4x3-cropped`) and 8:7 Cropped (`8x7-cropped`)
 +
@@ -241899,7 +241900,17 @@ index 6707406..c034774 100644
 +   picture moves or resizes on 2 distinct frames (content outside the lock, or a native pixel of
 +   the lock empty at both ends): then straight to a grid those frames confirmed, or to its own
 +   grid on the new span when that still fits, with no bilinear frame. A repeated frame confirms
-+   only its own frame's grid. Bob
++   only its own frame's grid. On-screen notifications drawn into the game's buffer (a toast such
++   as RetroArch's save-state message) may move a lock while they're up, but it comes back once
++   they close: a small detached island at one end of the content that pulls it off the frame's
++   centre (pictures are centred) is left out of the span, so a toast in a black bar never
++   touches the lock; content a native pixel inside the lock at one end only is a move after a
++   second (dark scenery at an edge comes back), and at once when the content is centred again
++   and the lock isn't (something that widened it went away). A lock made while the other axis
++   had none, or with a toast up, is suspect: when a toast in a bar comes or goes, or the other
++   axis's lock changes, it is checked again on up to 6 frames, and a coarser grid a fresh
++   estimate finds decisively on 2 of them replaces it (a toast's text can lock a finer grid that
++   every later frame fits too). Bob
 +   deinterlacing (the vertical phase alternating by half a pixel) forces the vertical axis
 +   unlocked for a second after it stops.
 +3. **Pass B** (when an axis is locked): rebuilds the native image, `n_x x n_y`, in one pass, from
@@ -241957,6 +241968,7 @@ index 6707406..c034774 100644
 +|---|---|---|
 +| `persist.gammaos.shader.crop.reconstruct` | `off` (default), `on` (`auto` too) | `off`: plain bilinear on both axes, a small buffer's texel sharpening included, and no detection |
 +| `persist.gammaos.shader.crop.debug` | bool | Logs every lock change and publishes it in `sys.gammaos.shader.crop.state`, for example `x=320/2.250/bilinear y=unlocked(bob)`, or `x=off y=off` while the layer is drawn without the filter's sharpening |
++| `sys.gammaos.shader.crop.record` | `off` (default), `on` | Records the session for replay on the host: each analysed frame's Pass A readback exactly as the worker received it, its time, generation and orientation, and the locks the tracker published after it, one file per layer and session in `/data/misc/wmtrace` (userdebug builds only; SurfaceFlinger's trace directory, readable as root). Not persistent: a reboot ends it. Records only while Pass A runs (Sharpen Pixels or a custom preset). A frame is about 23 KB, or 115 KB when Pass A read the raw lines; a file stops at 1 GiB, and all layers together at 2 GiB per time recording is switched on. Costs nothing while off. `adb pull` the files and run `grid_replay FILE.tgr --states` (see the tool's header) |
 +
 +Sharp bilinear steps a little softer than one texel (Sonic 2's rows through RetroArch ramp over
 +1.08 to 1.12 texels) still fit: the steps check also tries ramps up to 0.08 texel wider each side,
@@ -241997,7 +242009,7 @@ index 6707406..c034774 100644
  
  ## SELinux Policy
  
-@@ -162,6 +324,9 @@ frameworks/native/libs/renderengine/
+@@ -162,6 +336,9 @@ frameworks/native/libs/renderengine/
          ├── GammaLcdShader.cpp/.h       # built-in LCD + response time
          ├── GammaBlurFill.cpp/.h        # built-in background blur
          ├── GammaCustomShader.cpp/.h    # .slangp transpiler + runner
@@ -242007,12 +242019,266 @@ index 6707406..c034774 100644
          └── README.md                   # this file
  
  frameworks/native/services/surfaceflinger/
+diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyGridRecord.h b/frameworks/native/libs/renderengine/skia/filters/ThimsyGridRecord.h
+new file mode 100644
+index 00000000000..79050369411
+--- /dev/null
++++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyGridRecord.h
+@@ -0,0 +1,248 @@
++#pragma once
++
++// A recording of what the pixel-grid worker sees, frame by frame, for replaying a device session on
++// the host (tools/pixel_grid/grid_replay.cpp): each analysed frame's Pass A readback exactly as the
++// worker received it (half-float RGBA, before unpackProfiles), the frame's time, buffer generation and
++// orientation, and the locks the tracker published after it. Replaying the bytes through the same
++// unpackProfiles and PixelGridTracker reproduces the device's decisions, transitions, loading
++// screens and notifications included, which a few screenshots can't.
++//
++// ThimsySurfaceScaler writes it on the worker thread while sys.gammaos.shader.crop.record is on
++// (userdebug: /data/misc/wmtrace, which SurfaceFlinger may write). Header-only so the host tools
++// build it with no Android code.
++//
++// Format, little-endian, every field written on its own (no struct padding):
++//   file:  "TGR1", u32 version (1), i32 layer id, u32 reserved (0)
++//   frame: "FRM1", u32 bytes that follow in this record,
++//          i64 timeNs, u32 generation, i32 width, i32 height, i32 rows, u32 rowBytes, u8 turned,
++//          u8 unpacked (unpackProfiles succeeded), u16 flags (bit 0: the tracker was reset before
++//          this frame, as for a new buffer; the rest 0), u32 pixel bytes, the pixels,
++//          then the horizontal and the vertical lock: u8 locked, u8 bob, u8 type, u8 smooth,
++//          i32 n, f64 s, f64 origin, f64 ramp.
++// A reader skips a record with another tag by its byte count. A recording switched on while the
++// layer was already analysed starts with a tracker that has history; its replay can only match from
++// the first frame with the reset flag on.
++
++#include <cstdint>
++#include <cstdio>
++#include <cstring>
++#include <string>
++#include <vector>
++
++#include "ThimsyPixelGrid.h"
++
++namespace android::renderengine::skia::pixelgrid::record {
++
++constexpr uint32_t kVersion = 1;
++// A recording stops growing here. A frame is about 23 KB, or about 115 KB when Pass A read the raw
++// lines (at 60 fps up to about 7 MB a second): 1 GiB is 2.5 minutes of the worst case.
++constexpr uint64_t kMaxBytes = 1024ull * 1024 * 1024;
++// No frame record is near this; a reader stops at a record claiming more (a corrupt file).
++constexpr uint32_t kMaxRecordBytes = 16u * 1024 * 1024;
++
++struct Frame {
++    int64_t timeNs = 0;
++    uint32_t generation = 0;
++    int32_t width = 0;
++    int32_t height = 0;
++    int32_t rows = 0;
++    uint32_t rowBytes = 0;
++    bool turned = false;
++    bool unpacked = false;
++    bool reset = false;  // the tracker was reset before this frame
++    std::vector<uint8_t> pixels;
++    AxisLock x, y;
++};
++
++namespace detail {
++
++class Out {
++public:
++    void u8(uint8_t v) { put(&v, 1); }
++    void u16(uint16_t v) { put(&v, 2); }
++    void u32(uint32_t v) { put(&v, 4); }
++    void i32(int32_t v) { put(&v, 4); }
++    void i64(int64_t v) { put(&v, 8); }
++    void f64(double v) { put(&v, 8); }
++    void bytes(const void* p, size_t n) { put(p, n); }
++    void lock(const AxisLock& l) {
++        u8(l.locked ? 1 : 0);
++        u8(l.bob ? 1 : 0);
++        u8(static_cast<uint8_t>(l.grid.type));
++        u8(l.grid.smooth ? 1 : 0);
++        i32(l.grid.n);
++        f64(l.grid.s);
++        f64(l.grid.origin);
++        f64(l.grid.ramp);
++    }
++    const std::vector<uint8_t>& data() const { return mData; }
++
++private:
++    void put(const void* p, size_t n) {
++        const uint8_t* b = static_cast<const uint8_t*>(p);
++        mData.insert(mData.end(), b, b + n);
++    }
++    std::vector<uint8_t> mData;
++};
++
++class In {
++public:
++    In(const uint8_t* p, size_t n) : mP(p), mEnd(p + n) {}
++    bool ok() const { return mOk; }
++    uint8_t u8() { uint8_t v = 0; get(&v, 1); return v; }
++    uint16_t u16() { uint16_t v = 0; get(&v, 2); return v; }
++    uint32_t u32() { uint32_t v = 0; get(&v, 4); return v; }
++    int32_t i32() { int32_t v = 0; get(&v, 4); return v; }
++    int64_t i64() { int64_t v = 0; get(&v, 8); return v; }
++    double f64() { double v = 0; get(&v, 8); return v; }
++    bool bytes(std::vector<uint8_t>& out, size_t n) {
++        if (static_cast<size_t>(mEnd - mP) < n) return mOk = false;
++        out.assign(mP, mP + n);
++        mP += n;
++        return true;
++    }
++    AxisLock lock() {
++        AxisLock l;
++        l.locked = u8() != 0;
++        l.bob = u8() != 0;
++        l.grid.type = static_cast<GridType>(u8());
++        l.grid.smooth = u8() != 0;
++        l.grid.n = i32();
++        l.grid.s = f64();
++        l.grid.origin = f64();
++        l.grid.ramp = f64();
++        return l;
++    }
++
++private:
++    void get(void* v, size_t n) {
++        if (static_cast<size_t>(mEnd - mP) < n) { mOk = false; return; }
++        std::memcpy(v, mP, n);
++        mP += n;
++    }
++    const uint8_t* mP;
++    const uint8_t* mEnd;
++    bool mOk = true;
++};
++
++}  // namespace detail
++
++// Appends frames to one recording file. Not thread-safe: one writer per layer, on the worker thread.
++class Writer {
++public:
++    ~Writer() { close(); }
++
++    // False when the file can't be made (no such directory, no permission).
++    bool open(const std::string& path, int32_t layerId) {
++        close();
++        mFile = std::fopen(path.c_str(), "wb");
++        if (!mFile) return false;
++        // Unbuffered: a frame goes out in a few large writes, and closing (perhaps on another
++        // thread, when the layer is forgotten) has nothing left to flush.
++        std::setvbuf(mFile, nullptr, _IONBF, 0);
++        detail::Out o;
++        o.bytes("TGR1", 4);
++        o.u32(kVersion);
++        o.i32(layerId);
++        o.u32(0);
++        return put(o.data());
++    }
++    bool isOpen() const { return mFile != nullptr; }
++    bool full() const { return mBytes >= kMaxBytes; }
++    uint64_t bytes() const { return mBytes; }
++
++    // False once the file is full or a write failed (the file is then closed).
++    bool write(const Frame& f) {
++        if (!mFile || full()) return false;
++        // The fields before and after the pixels, written around them (no copy of the pixels).
++        detail::Out before;
++        before.i64(f.timeNs);
++        before.u32(f.generation);
++        before.i32(f.width);
++        before.i32(f.height);
++        before.i32(f.rows);
++        before.u32(f.rowBytes);
++        before.u8(f.turned ? 1 : 0);
++        before.u8(f.unpacked ? 1 : 0);
++        before.u16(f.reset ? 1 : 0);
++        before.u32(static_cast<uint32_t>(f.pixels.size()));
++        detail::Out after;
++        after.lock(f.x);
++        after.lock(f.y);
++        detail::Out head;
++        head.bytes("FRM1", 4);
++        head.u32(static_cast<uint32_t>(before.data().size() + f.pixels.size() +
++                                       after.data().size()));
++        return put(head.data()) && put(before.data()) && put(f.pixels.data(), f.pixels.size()) &&
++                put(after.data());
++    }
++
++    void close() {
++        if (mFile) std::fclose(mFile);
++        mFile = nullptr;
++    }
++
++private:
++    bool put(const std::vector<uint8_t>& d) { return put(d.data(), d.size()); }
++    bool put(const void* p, size_t n) {
++        if (n > 0 && std::fwrite(p, 1, n, mFile) != n) {
++            close();
++            return false;
++        }
++        mBytes += n;
++        return true;
++    }
++    std::FILE* mFile = nullptr;
++    uint64_t mBytes = 0;
++};
++
++// Reads a recording. readHeader first, then readFrame until it returns false (the end, or a
++// truncated last record, which is dropped).
++class Reader {
++public:
++    explicit Reader(std::FILE* f) : mFile(f) {}
++
++    bool readHeader(int32_t* layerId, uint32_t* version) {
++        uint8_t h[16];
++        if (std::fread(h, 1, sizeof(h), mFile) != sizeof(h) || std::memcmp(h, "TGR1", 4) != 0) {
++            return false;
++        }
++        detail::In in(h + 4, 12);
++        *version = in.u32();
++        *layerId = in.i32();
++        return in.ok();
++    }
++
++    bool readFrame(Frame* f) {
++        for (;;) {
++            uint8_t h[8];
++            if (std::fread(h, 1, sizeof(h), mFile) != sizeof(h)) return false;
++            uint32_t n = 0;
++            std::memcpy(&n, h + 4, 4);
++            if (n > kMaxRecordBytes) return false;
++            std::vector<uint8_t> body(n);
++            if (n > 0 && std::fread(body.data(), 1, n, mFile) != n) return false;
++            if (std::memcmp(h, "FRM1", 4) != 0) continue;  // a record this reader doesn't know
++            detail::In in(body.data(), body.size());
++            f->timeNs = in.i64();
++            f->generation = in.u32();
++            f->width = in.i32();
++            f->height = in.i32();
++            f->rows = in.i32();
++            f->rowBytes = in.u32();
++            f->turned = in.u8() != 0;
++            f->unpacked = in.u8() != 0;
++            f->reset = (in.u16() & 1) != 0;
++            const uint32_t pixelBytes = in.u32();
++            if (!in.ok() || !in.bytes(f->pixels, pixelBytes)) return false;
++            f->x = in.lock();
++            f->y = in.lock();
++            return in.ok();
++        }
++    }
++
++private:
++    std::FILE* mFile;
++};
++
++}  // namespace android::renderengine::skia::pixelgrid::record
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.cpp b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.cpp
 new file mode 100644
-index 0000000..82fa058
+index 00000000000..542f218d6e1
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.cpp
-@@ -0,0 +1,2902 @@
+@@ -0,0 +1,2995 @@
 +/*
 + * Copyright 2026 The Thimsy OS Project
 + *
@@ -243959,6 +244225,7 @@ index 0000000..82fa058
 +void AxisTracker::lockTo(const Grid& g) {
 +    mLock.locked = true;
 +    mLock.grid = g;
++    mLockSpan = mMeasured;
 +    mHoldCount = 0;
 +    mLastAgainst = false;
 +    mCandidateFrames = 0;
@@ -243968,6 +244235,8 @@ index 0000000..82fa058
 +    mRefineFrames = 0;
 +    mSpanChanges = 0;
 +    mMovedFits = false;
++    mShrinkSince = -1;
++    mVerifyFrames = 0;
 +}
 +
 +void AxisTracker::unlock() {
@@ -243979,6 +244248,7 @@ index 0000000..82fa058
 +    mRefineFrames = 0;
 +    mSpanChanges = 0;
 +    mMovedFits = false;
++    mShrinkSince = -1;
 +}
 +
 +bool AxisTracker::fineLock() const {
@@ -244103,9 +244373,35 @@ index 0000000..82fa058
 +    mBobUntil = now + mT.bobHoldNs;
 +}
 +
++// An on-screen notification in a black bar (RetroArch's toasts below the picture on the Cube's 1:1
++// screen): a small detached island at one end of the content (mainBlock) that pulls the content off
++// the frame's centre. Pictures are centred, so such an island is left out of the span: it neither
++// widens a lock nor gets into the first one. A detached part of a centred picture (a HUD below a
++// black gap) keeps the content centred and stays; while locked, so does an island inside the lock.
++// A toast drawn over the picture (other screens) can't be told apart here: the snap-back
++// (snapBackNs) restores the lock once it closes.
++Span AxisTracker::withoutOverlay(const AxisProfile& p, Span s) const {
++    if (s.empty()) return s;
++    const Span m = mainBlock(p, s, mT);
++    if (m.empty() || m == s) return s;
++    const double c = p.size() / 2.0;
++    const double offMain = std::abs((m.start + m.end) / 2.0 - c);
++    const double offAll = std::abs((s.start + s.end) / 2.0 - c);
++    if (offMain + 2.0 >= offAll) return s;
++    if (mLock.locked) {
++        const Grid& g = mLock.grid;
++        if (m.start > s.start && s.start >= g.origin - 1.0) return s;
++        if (m.end < s.end && s.end <= g.end() + 1.0) return s;
++    }
++    return m;
++}
++
 +bool AxisTracker::push(const AxisProfile& p, int64_t now) {
 +    const AxisLock before = mLock;
-+    const Span measured = findSpan(p, mT);
++    const Span raw = findSpan(p, mT);
++    const Span measured = withoutOverlay(p, raw);
++    mOverlay = !(measured == raw);
++    mMeasured = measured;
 +    const bool duplicate = mHavePrev && !measured.empty() && isDuplicate(p, mPrev, measured, mT);
 +    // Kept for the duplicate test, without the raw lines (it doesn't read them).
 +    mPrev.e = p.e;
@@ -244185,7 +244481,28 @@ index 0000000..82fa058
 +        const Span content = linesGrid(g, mT) ? mainBlock(p, measured, mT) : measured;
 +        const bool outside = content.start < g.origin - 1.0 || content.end > g.end() + 1.0;
 +        const bool shrunk = content.start >= g.origin + g.s && content.end <= g.end() - g.s;
-+        moved = outside || shrunk;
++        // Inside the lock, or inside the span it was locked on, at one end only: a move once it has
++        // lasted snapBackNs (see Tuning).
++        const bool lockSpanShrunk = !mLockSpan.empty() &&
++                (measured.start >= mLockSpan.start + g.s || measured.end <= mLockSpan.end - g.s);
++        const bool oneEnd = !outside && !shrunk &&
++                (content.start >= g.origin + g.s || content.end <= g.end() - g.s ||
++                 lockSpanShrunk);
++        if (!oneEnd) {
++            mShrinkSince = -1;
++        } else if (mShrinkSince < 0) {
++            mShrinkSince = now;
++        }
++        // Fast: pictures are centred, so a lock off the frame's centre (widened by something at one
++        // end) whose content is centred again lost what widened it: a move at once (2 frames, as
++        // any move). Dark scenery at one edge leaves a centred lock and off-centre content: it
++        // waits snapBackNs.
++        const double mid = p.size() / 2.0;
++        const bool contentCentred = std::abs((measured.start + measured.end) / 2.0 - mid) <= 1.5;
++        const bool lockCentred = std::abs((g.origin + g.end()) / 2.0 - mid) <= 2.0;
++        const bool snapBack = oneEnd &&
++                ((contentCentred && !lockCentred) || now - mShrinkSince >= mT.snapBackNs);
++        moved = outside || shrunk || snapBack;
 +        lockGood = evaluateLock(p, moved ? measured : mUnion, fineTurn, &against);
 +        mSpanChanges = moved ? mSpanChanges + 1 : 0;
 +        mMovedFits = false;
@@ -244307,7 +244624,39 @@ index 0000000..82fa058
 +    } else if (mCandidateFrames >= need) {
 +        lockTo(mCandidate);
 +    }
++    if (mVerify > 0) {
++        mVerify--;
++        if (mLock.locked && lockGood && !moved && !(mLock != before)) verifyLock(p, fineTurn);
++    }
 +    return mLock != before;
++}
++
++// A held lock checked again (verify): a fresh estimate's coarser decisive grid, found on lockFrames
++// checked frames in a row, replaces it.
++void AxisTracker::verifyLock(const AxisProfile& p, bool fineTurn) {
++    const AxisFrame v = estimate(p, mUnion, mT, fineTurn);
++    if (v.evidence == Evidence::Grid && sameGrid(v.grid, mLock.grid, mT)) {
++        mVerify = 0;
++        mVerifyFrames = 0;
++        return;
++    }
++    const bool coarser = v.evidence == Evidence::Grid && v.confidence == Confidence::Decisive &&
++            !v.edgeFar && v.grid.n > 0 && v.grid.n < mLock.grid.n;
++    if (!coarser) {
++        mVerifyFrames = 0;
++        return;
++    }
++    if (mVerifyFrames > 0 && sameGrid(mVerifyGrid, v.grid, mT)) {
++        mVerifyFrames++;
++    } else {
++        mVerifyGrid = v.grid;
++        mVerifyFrames = 1;
++    }
++    if (mVerifyFrames >= mT.lockFrames) {
++        const Grid g = mVerifyGrid;
++        lockTo(g);
++        mVerify = 0;
++    }
 +}
 +
 +PixelGridTracker::PixelGridTracker(const Tuning& tuning) : mX(false, tuning), mY(true, tuning) {}
@@ -244320,8 +244669,18 @@ index 0000000..82fa058
 +
 +bool PixelGridTracker::push(const AxisProfile& horizontal, const AxisProfile& vertical,
 +                            int64_t timeNs) {
++    const bool ox = mX.overlay(), oy = mY.overlay();
 +    const bool x = mX.push(horizontal, timeNs);
 +    const bool y = mY.push(vertical, timeNs);
++    // A lock made while the other axis had none, or with a notification up, may be on the
++    // notification's text: it's checked again when a notification in a bar comes or goes, or when
++    // the other axis's lock changes (Tuning::verifyFrames).
++    const bool overlay = mX.overlay() || mY.overlay();
++    if (x && mX.lock().locked) mX.setSuspect(!mY.lock().locked || overlay);
++    if (y && mY.lock().locked) mY.setSuspect(!mX.lock().locked || overlay);
++    const bool overlayChanged = mX.overlay() != ox || mY.overlay() != oy;
++    if (mX.lock().locked && (overlayChanged || (y && mX.suspect()))) mX.verify();
++    if (mY.lock().locked && (overlayChanged || (x && mY.suspect()))) mY.verify();
 +    return x || y;
 +}
 +
@@ -244917,10 +245276,10 @@ index 0000000..82fa058
 +} // namespace android::renderengine::skia::pixelgrid
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.h b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.h
 new file mode 100644
-index 0000000..e06705b
+index 00000000000..89f989a937a
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.h
-@@ -0,0 +1,546 @@
+@@ -0,0 +1,580 @@
 +/*
 + * Copyright 2026 The Thimsy OS Project
 + *
@@ -245001,6 +245360,19 @@ index 0000000..e06705b
 +    int bobPairs = 4;
 +    double bobTolerance = 0.15;           // cycles away from 1/2
 +    int64_t bobHoldNs = 1'000'000'000;
++    // A lock whose content has stayed at least a native pixel inside it at one end for this long
++    // counts as moved: content that widened it and went away (an on-screen notification in the
++    // black bar) no longer holds its count or grid, so it snaps back to the picture. Both ends
++    // shrunk is a move at once; one end waits this long, as dark scenery at one edge may come back.
++    int64_t snapBackNs = 1'000'000'000;
++    // A held lock is checked again on up to this many distinct frames when an on-screen notification
++    // in a bar comes or goes, and when the other axis's lock changes while this one is suspect (made
++    // while the other axis had no lock, or with a notification up): a coarser grid that a fresh
++    // estimate finds decisively on lockFrames of them replaces it; one that finds the lock's own
++    // grid ends the check, not the suspicion (a notification over the picture can't be seen, and
++    // may still be up). A finer grid always explains a picture's edges too, so the lock's own check
++    // holds one locked on a notification's text.
++    int verifyFrames = 6;
 +};
 +
 +// One axis of Pass A's output. Index j is texel column j (horizontal axis) or row j (vertical).
@@ -245186,6 +245558,12 @@ index 0000000..e06705b
 +
 +    // One analysed frame. Returns true when the lock changed.
 +    bool push(const AxisProfile& profile, int64_t timeNs);
++    // Check the held lock again on the next verifyFrames distinct frames (see Tuning).
++    void verify() { mVerify = mT.verifyFrames; }
++    bool suspect() const { return mSuspect; }
++    void setSuspect(bool s) { mSuspect = s; }
++    // Whether this frame's content had a notification in a bar left out (withoutOverlay).
++    bool overlay() const { return mOverlay; }
 +    void reset();
 +
 +    // Whether the next frames' profiles should have the raw lines: a lock under exactBelow is
@@ -245224,6 +245602,21 @@ index 0000000..e06705b
 +    // The last distinct frame's picture moved or resized, and the lock still fits it: mMovedGrid
 +    // is the lock's grid with its bounds moved to that frame's span.
 +    bool mMovedFits = false;
++    // Since when the content has been inside the lock, or inside the span it was locked on, at
++    // one end only (snapBackNs), or -1. mMeasured: this frame's span, for lockTo; mLockSpan: the
++    // span when the lock was made. A lock made while something else was on screen (an
++    // on-screen notification, even one an exact fit left out) is found again once that's gone.
++    int64_t mShrinkSince = -1;
++    // The frame's content without an on-screen notification in a black bar (see the .cpp).
++    Span withoutOverlay(const AxisProfile& p, Span s) const;
++    void verifyLock(const AxisProfile& p, bool fineTurn);
++    bool mOverlay = false;
++    bool mSuspect = false;
++    int mVerify = 0;        // distinct frames left to check the lock on
++    int mVerifyFrames = 0;  // frames a coarser decisive grid was found on, in a row
++    Grid mVerifyGrid;
++    Span mMeasured;
++    Span mLockSpan;
 +    Grid mMovedGrid;
 +
 +    // Acquisition
@@ -245469,10 +245862,10 @@ index 0000000..e06705b
 +} // namespace android::renderengine::skia::pixelgrid
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid_test.cpp b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid_test.cpp
 new file mode 100644
-index 0000000..defca27
+index 00000000000..2a5d04c4515
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid_test.cpp
-@@ -0,0 +1,2385 @@
+@@ -0,0 +1,2487 @@
 +/*
 + * Copyright 2026 The Thimsy OS Project
 + *
@@ -247856,14 +248249,116 @@ index 0000000..defca27
 +    EXPECT_LT(ms, 15.0);
 +}
 +
++// On-screen notifications (RetroArch's "Auto-loading save state ... succeeded"): a box of small text,
++// in the black bar under the picture on the Cube's 1:1 screen, over the picture on others. The grid
++// may move while one is up, but must come back to the game's once it closes.
++void drawToast(Frame& f, uint32_t seed, bool top = false) {
++    std::mt19937 rng(seed);
++    std::bernoulli_distribution ink(0.35);
++    const int h = 22, x0 = f.w / 60, x1 = f.w * 2 / 3;
++    const int y0 = top ? f.h / 30 : f.h - f.h / 30 - h, y1 = y0 + h;
++    for (int y = y0; y < y1; y++)
++        for (int x = x0; x < x1; x++) {
++            const bool border = y == y0 || y == y1 - 1 || x == x0 || x == x1 - 1;
++            const bool text = y > y0 + 5 && y < y1 - 5 && x > x0 + 28 && ink(rng);
++            f.set(x, y, border ? Rgb{0.35f, 0.35f, 0.35f}
++                               : text ? Rgb{0.92f, 0.92f, 0.92f} : Rgb{0.08f, 0.08f, 0.08f});
++        }
++}
++
++std::string lockText(const PixelGridTracker& t) {
++    auto axis = [](const AxisLock& l) {
++        return l.locked ? std::to_string(l.grid.n) : std::string("-");
++    };
++    return axis(t.horizontal()) + "x" + axis(t.vertical());
++}
++
++// Runs g with a toast on frames [on, off) and returns the first frame from `off` on where both locks
++// are the game's (nw x nh) and stay so to `end`, or -1.
++int toastRecovery(const Game& g, int on, int off, int end, bool top, std::vector<std::string>* log) {
++    PixelGridTracker t;
++    int back = -1;
++    for (int i = 0; i < end; i++) {
++        Frame f = g.frame(10 + i);
++        if (i >= on && i < off) drawToast(f, 1000 + i / 30, top);
++        const Profiles p = profilesOf(f);
++        t.push(p.x, p.y, i * kFrameNs);
++        const bool right = t.horizontal().locked && t.horizontal().grid.n == g.nw &&
++                t.vertical().locked && t.vertical().grid.n == g.nh;
++        if (log) log->push_back(lockText(t));
++        if (i >= off) {
++            if (right && back < 0) back = i - off;
++            if (!right) back = -1;
++        }
++    }
++    return back;
++}
++
++TEST(ThimsyPixelGrid, ToastInTheBarLeavesTheLockAlone) {
++    // Lynx on the Cube: 720x459 between bars. The toast in the bottom bar is a detached island that
++    // pulls the content off the frame's centre: left out of the span, it never touches the lock.
++    const Game g = game(160, 102, Scale::Nearest, 720, 459);
++    std::vector<std::string> log;
++    EXPECT_EQ(toastRecovery(g, 20, 80, 90, false, &log), 0);
++    for (int i = 20; i < 90; i++) EXPECT_EQ(log[i], "160x102") << "frame " << i;
++}
++
++TEST(ThimsyPixelGrid, ToastOverThePictureSnapsBack) {
++    // Game Boy Color on the Cube: 720x648, so the toast overlaps the picture's bottom and widens the
++    // vertical lock. Once it closes the content is centred again and the lock isn't: back at once.
++    const Game g = game(160, 144, Scale::Nearest, 720, 648);
++    const int back = toastRecovery(g, 20, 80, 100, false, nullptr);
++    EXPECT_GE(back, 0);
++    EXPECT_LE(back, 6);
++}
++
++TEST(ThimsyPixelGrid, LockMadeOnAToastIsReplaced) {
++    // A toast from the first frame (a save state loaded at launch): the horizontal lock forms on its
++    // text (a finer grid, which every later frame also fits). When the toast in the bar goes, the
++    // lock is checked again and the game's coarser grid replaces it.
++    const Game g = game(256, 224, Scale::Nearest, 720, 540);
++    const int back = toastRecovery(g, 0, 60, 80, false, nullptr);
++    EXPECT_GE(back, 0);
++    EXPECT_LE(back, 6);
++}
++
++TEST(ThimsyPixelGrid, ToastOverAFullScreenPictureIsReplaced) {
++    // The picture fills the frame, the toast is over its top from the first frame: no bar, no span
++    // change. The horizontal lock made while the vertical had none is suspect, and is checked again
++    // when the vertical locks after the toast.
++    Game g = game(240, 160, Scale::Sharp, 720, 720);
++    const int back = toastRecovery(g, 0, 60, 80, true, nullptr);
++    EXPECT_GE(back, 0);
++    EXPECT_LE(back, 6);
++}
++
++TEST(ThimsyPixelGrid, DarkEdgeKeepsTheLock) {
++    // Dark scenery at one edge for half a second (a centred lock, off-centre content): not a toast
++    // closing, so the lock waits snapBackNs and is never moved.
++    Game g = game(256, 224, Scale::Nearest, 720, 540);
++    PixelGridTracker t;
++    ASSERT_LE(runUntilLocked(t, g, 2100, 6), 2);
++    g.art = [](int w, int h, uint32_t seed) {
++        Native n = pixelArt(w, h, seed);
++        for (int y = h - 40; y < h; y++)
++            for (int x = 0; x < w; x++) n.at(x, y) = Rgb{};
++        return n;
++    };
++    for (int i = 0; i < 30; i++) {
++        const Profiles p = profilesOf(g.frame(2110 + i));
++        t.push(p.x, p.y, (10 + i) * kFrameNs);
++        EXPECT_EQ(lockText(t), "256x224") << "frame " << i;
++    }
++}
++
 +} // namespace
 +} // namespace android::renderengine::skia::pixelgrid
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsySurfaceScaler.cpp b/frameworks/native/libs/renderengine/skia/filters/ThimsySurfaceScaler.cpp
 new file mode 100644
-index 0000000..f36993e
+index 00000000000..b2e81e0a8f8
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsySurfaceScaler.cpp
-@@ -0,0 +1,1105 @@
+@@ -0,0 +1,1197 @@
 +#define ATRACE_TAG ATRACE_TAG_GRAPHICS
 +
 +#include "ThimsySurfaceScaler.h"
@@ -247895,9 +248390,11 @@ index 0000000..f36993e
 +#include <algorithm>
 +#include <atomic>
 +#include <chrono>
++#include <cerrno>
 +#include <cmath>
 +#include <condition_variable>
 +#include <cstring>
++#include <ctime>
 +#include <deque>
 +#include <memory>
 +#include <mutex>
@@ -247906,6 +248403,7 @@ index 0000000..f36993e
 +#include <unordered_map>
 +#include <vector>
 +
++#include "ThimsyGridRecord.h"
 +#include "ThimsyPixelGrid.h"
 +
 +namespace android {
@@ -248194,6 +248692,15 @@ index 0000000..f36993e
 +};
 +
 +std::atomic<bool> gDebug{false};
++// sys.gammaos.shader.crop.record on: the worker records what it analyses (ThimsyGridRecord.h). Not
++// persistent, so a reboot ends it. gRecordSession counts the times it was switched on: a layer's
++// recording belongs to one session, and the next one starts a new file. gRecordBytes: what all the
++// layers wrote in this session, stopped at kRecordBudget so a recording left on can't fill /data
++// (SurfaceFlinger may create and write files there, but not delete them).
++std::atomic<bool> gRecord{false};
++std::atomic<uint32_t> gRecordSession{0};
++std::atomic<uint64_t> gRecordBytes{0};
++constexpr uint64_t kRecordBudget = 2ull * 1024 * 1024 * 1024;
 +
 +// Skia's asynchronous readback fell back to a synchronous readPixels on the RenderEngine thread
 +// (it had no GPU transfer buffer): grid detection stops for good, so no frame waits on it again.
@@ -248216,6 +248723,12 @@ index 0000000..f36993e
 +                base::GetProperty("persist.gammaos.shader.crop.reconstruct", "off");
 +        sSettings.reconstruct = reconstruct == "on" || reconstruct == "auto";
 +        sSettings.debug = base::GetBoolProperty("persist.gammaos.shader.crop.debug", false);
++        const bool record = base::GetProperty("sys.gammaos.shader.crop.record", "off") == "on";
++        if (record && !gRecord) {
++            gRecordBytes = 0;
++            gRecordSession++;
++        }
++        gRecord = record;
 +        sSettings.fold = base::GetProperty("persist.gammaos.shader.custom.fold", "on") != "off";
 +        gDebug = sSettings.debug;
 +    }
@@ -248257,6 +248770,13 @@ index 0000000..f36993e
 +    // Worker thread only.
 +    PixelGridTracker tracker;
 +    uint32_t trackerGeneration = 0;
++    // The recording of this layer's frames while sys.gammaos.shader.crop.record is on, for the
++    // session recordSession; closed at the layer's next analysed frame once recording is off or a
++    // new session began, or when the layer is forgotten. recordDone: it failed to open, filled up
++    // or used up the session's budget, so this session records no more of the layer.
++    std::unique_ptr<record::Writer> recorder;
++    uint32_t recordSession = 0;
++    bool recordDone = false;
 +
 +    // Published by the worker.
 +    std::mutex mutex;
@@ -248354,24 +248874,91 @@ index 0000000..f36993e
 +        ATRACE_NAME("ThimsyPixelGrid");
 +        Analysis& a = *job.analysis;
 +        AxisProfile horizontal, vertical;
-+        if (!unpackProfiles(reinterpret_cast<const uint16_t*>(job.pixels.data()), job.rowBytes,
-+                            job.width, job.height, &horizontal, &vertical, (job.rows - 4) / 2)) {
++        const bool unpacked =
++                unpackProfiles(reinterpret_cast<const uint16_t*>(job.pixels.data()), job.rowBytes,
++                               job.width, job.height, &horizontal, &vertical, (job.rows - 4) / 2);
++        bool reset = false;
++        if (unpacked) {
++            if (job.generation != a.trackerGeneration) {
++                a.tracker.setTurned(job.turned);
++                a.tracker.reset();
++                a.trackerGeneration = job.generation;
++                reset = true;
++            }
++            a.tracker.push(horizontal, vertical, job.timeNs);
++            a.wantLines = a.tracker.wantsLines();
++            {
++                std::lock_guard lock(a.mutex);
++                a.generation = job.generation;
++                a.x = a.tracker.horizontal();
++                a.y = a.tracker.vertical();
++            }
++            publishState(a);
++        }
++        const uint32_t session = gRecordSession;
++        if (a.recordSession != session || !gRecord) {
++            a.recorder.reset();
++            a.recordDone = false;
++            a.recordSession = session;
++        }
++        if (gRecord) recordFrame(a, job, unpacked, reset);
++    }
++
++    // Appends the job (the readback as received) and the locks it led to to the layer's
++    // recording, /data/misc/wmtrace/thimsy_grid_<layer>_<date>_<time>_s<session>.tgr, opened with
++    // the layer's first frame of the session.
++    static void recordFrame(Analysis& a, Job& job, bool unpacked, bool reset) {
++        if (a.recordDone) return;
++        if (gRecordBytes >= kRecordBudget) {
++            ALOGI("ThimsySurfaceScaler: recording budget used up, layer %d not recorded further",
++                  a.layerId.load());
++            a.recorder.reset();
++            a.recordDone = true;
 +            return;
 +        }
-+        if (job.generation != a.trackerGeneration) {
-+            a.tracker.setTurned(job.turned);
-+            a.tracker.reset();
-+            a.trackerGeneration = job.generation;
++        if (!a.recorder) {
++            char stamp[32] = "";
++            const time_t now = time(nullptr);
++            struct tm tmNow {};
++            localtime_r(&now, &tmNow);
++            strftime(stamp, sizeof(stamp), "%Y%m%d_%H%M%S", &tmNow);
++            const std::string path = "/data/misc/wmtrace/thimsy_grid_" +
++                    std::to_string(a.layerId.load()) + "_" + stamp + "_s" +
++                    std::to_string(a.recordSession) + ".tgr";
++            auto w = std::make_unique<record::Writer>();
++            if (!w->open(path, a.layerId.load())) {
++                ALOGW("ThimsySurfaceScaler: can't record to %s (%s)", path.c_str(),
++                      strerror(errno));
++                a.recordDone = true;
++                return;
++            }
++            ALOGI("ThimsySurfaceScaler: recording layer %d to %s", a.layerId.load(), path.c_str());
++            a.recorder = std::move(w);
 +        }
-+        a.tracker.push(horizontal, vertical, job.timeNs);
-+        a.wantLines = a.tracker.wantsLines();
-+        {
-+            std::lock_guard lock(a.mutex);
-+            a.generation = job.generation;
-+            a.x = a.tracker.horizontal();
-+            a.y = a.tracker.vertical();
++        record::Frame f;
++        f.timeNs = job.timeNs;
++        f.generation = job.generation;
++        f.width = job.width;
++        f.height = job.height;
++        f.rows = job.rows;
++        f.rowBytes = static_cast<uint32_t>(job.rowBytes);
++        f.turned = job.turned;
++        f.unpacked = unpacked;
++        f.reset = reset;
++        f.pixels = std::move(job.pixels);  // the job ends here
++        // The tracker's own locks (this thread's), exactly what a replay must reproduce.
++        f.x = a.tracker.horizontal();
++        f.y = a.tracker.vertical();
++        const uint64_t before = a.recorder->bytes();
++        const bool written = a.recorder->write(f);
++        gRecordBytes += a.recorder->bytes() - before;
++        if (!written) {
++            ALOGI("ThimsySurfaceScaler: recording of layer %d stopped at %llu bytes%s",
++                  a.layerId.load(), static_cast<unsigned long long>(a.recorder->bytes()),
++                  a.recorder->full() ? " (full)" : " (write failed)");
++            a.recorder.reset();
++            a.recordDone = true;
 +        }
-+        publishState(a);
 +    }
 +
 +    std::mutex mMutex;
@@ -248971,7 +249558,7 @@ index 0000000..f36993e
 +} // namespace android
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsySurfaceScaler.h b/frameworks/native/libs/renderengine/skia/filters/ThimsySurfaceScaler.h
 new file mode 100644
-index 0000000..1238799
+index 00000000000..1238799a3c6
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsySurfaceScaler.h
 @@ -0,0 +1,99 @@

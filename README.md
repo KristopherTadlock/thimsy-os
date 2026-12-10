@@ -740,7 +740,12 @@ It also changes Nano:
   (`off`, the default) no detection runs at all, and
   `persist.gammaos.shader.crop.debug=1` logs what it locks to in
   `sys.gammaos.shader.crop.state` (for example `x=320/2.250/bilinear
-  y=240/2.250/bilinear`, or `x=off y=off` while the filter isn't applied). Only the game is filtered, with no extra frame copy;
+  y=240/2.250/bilinear`, or `x=off y=off` while the filter isn't applied).
+  An on-screen notification drawn into the game's picture (a save-state
+  message) may move the grid while it's up; it comes back within a few frames
+  once it closes. On userdebug builds, as root,
+  `sys.gammaos.shader.crop.record=on` records what the detection sees, for
+  replay on a PC (`tools/pixel_grid/grid_pull.sh`). Only the game is filtered, with no extra frame copy;
   menus, overlays and touch controls drawn as their own layers, and the
   emulator's own launcher, settings and pause screens, stay as they are. The
   filter follows the emulator's game view (an Android SurfaceView); an
