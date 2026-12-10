@@ -49,6 +49,7 @@ PROGRAMS = {
     "launchguard": ("NanoLaunchGuard.h", None, "test/unit/NanoLaunchGuard_test.cpp"),
     "returnplace": ("NanoReturnPlace.h", None, "test/unit/NanoReturnPlace_test.cpp"),
     "wifiresult": ("NanoWifiResult.h", None, "test/unit/NanoWifiResult_test.cpp"),
+    "glyphpack": ("NanoGlyphPack.h", None, "test/unit/NanoGlyphPack_test.cpp"),
 }
 # Programs of several sources: the helpers (as Soong builds Nano, -Wextra on top) and the test.
 # NanoBiosUtil needs the BIOS catalogue, which needs OpenSSL and zlib (the host's OpenSSL 3 calls
@@ -780,6 +781,22 @@ class HostTests(util.TestCase):
                      "EveryFailureHasItsOwnWords", "APasswordAndroidWouldRefuseIsCaughtBeforeTheTry",
                      "WpaSupplicantEventsMapToTheSameCauses", "WirelessDebuggingNeedsANetworkToTurnOn"):
             self.assertIn("[       OK ] WifiResult." + name + "\n", proc.stdout)
+
+    def test_glyph_pack(self):
+        """Item text (2026-12-10, hairlines around menu glyphs at 1440p): the glyph atlas arithmetic (NanoGlyphPack, a
+        header only): the transparent ring around each bitmap, the UVs of the bitmap inside it, blocks that never
+        overlap (including a one-texel glyph and row wraps), a full atlas, raster size and magnification of regular
+        and colour glyphs, and whole-pixel snapping of glyphs and shadow offsets."""
+        proc = self.build_and_run("glyphpack")
+        for name in ("TheBlockIsTheBitmapPlusARingOnEverySide", "UvsCoverTheBitmapNotTheRing",
+                     "NoTwoGlyphsShareATexelEvenAcrossRowsAndASingleTexelGlyph",
+                     "AGlyphThatDoesNotFitTheRowStartsTheNextOneBelowTheTallestBlock",
+                     "AFullAtlasAndAnOversizedGlyphDoNotFit", "AGlyphAtTheFirstSlotStartsInTheCorner",
+                     "RasterSizeIsTheNearestWholeSizeWithinTheCap",
+                     "RegularTextIsDrawnOneToOneUpToTheCapAndScaledOnlyBeyondIt",
+                     "ColourGlyphsStayOnTheMasterStrike", "SnappingGoesToTheNearestPixelEdge",
+                     "ShadowOffsetsAreWholePixelsOfAtLeastOne"):
+            self.assertIn("[       OK ] GlyphPack." + name + "\n", proc.stdout)
 
     def test_gtest_stand_in_reports_failures(self):
         gxx = shutil.which("g++")
@@ -1967,3 +1984,60 @@ def section_new_side(patch, rel):
         elif inside and hunk and line[:1] in (" ", "+"):
             out.append(line[1:])
     return "\n".join(out)
+
+
+class GlyphAtlasWiring(util.TestCase):
+    """Item text (2026-12-10): the menu's glyph atlas is wired to NanoGlyphPack (source pins on the new side of
+    the patch's NanoMenuRender.cpp section; the arithmetic is host-tested in test_glyph_pack)."""
+
+    def setUp(self):
+        self.patch = util.slurp(PATCH, text=True)
+        self.render = section_new_side(self.patch, f"{NANO}/NanoMenuRender.cpp")
+
+    def test_a_glyph_is_packed_with_its_ring_and_the_uvs_cover_the_bitmap_only(self):
+        r = self.render
+        self.assertEqual(r.count("nanoglyph::pack(mAtlasCurX, mAtlasCurY, mAtlasRowH, bw, bh, mAtlasW, mAtlasH)"), 1)
+        self.assertIn("slot.blockX, slot.blockY,", r)
+        self.assertIn("slot.blockW, slot.blockH, GL_RGBA", r)   # the ring is uploaded with the glyph
+        self.assertIn("nanoglyph::uv(slot, bw, bh, mAtlasW, mAtlasH)", r)
+        self.assertIn("mAtlasCurX = slot.nextX;", r)
+        self.assertIn("mAtlasRowH = slot.rowH;", r)
+        # No bitmap-only upload and no 1-texel-gap packing left over.
+        self.assertNotIn("bw, bh, GL_RGBA", r)
+        self.assertNotIn("mAtlasCurX += bw + 1", r)
+        self.assertNotIn("(float)mAtlasCurX / mAtlasW", r)
+
+    def test_the_atlas_starts_in_the_corner_after_init_and_after_a_recycle(self):
+        self.assertEqual(self.render.count("mAtlasCurX = 0;"), 2)   # initFont and resetGlyphAtlas
+        self.assertEqual(self.render.count("mAtlasCurY = 0;"), 2)
+        self.assertNotIn("mAtlasCurX = 1;", self.render)
+
+    def test_drawing_and_measuring_share_the_raster_and_magnification_rules(self):
+        r = self.render
+        # drawText, drawTextGlow and measureText.
+        self.assertEqual(r.count("nanoglyph::rasterPx(displayEm, nanoglyph::kMonoRasterMax)"), 3)
+        self.assertNotIn("rasterPx > mFontSize", r)
+        self.assertNotIn("displayEm > (float)mFontSize", r)
+        # drawText and drawTextGlow, and measureText's mono width.
+        self.assertEqual(r.count("nanoglyph::monoResidual(displayEm, nanoglyph::kMonoRasterMax)"), 3)
+        self.assertEqual(r.count("nanoglyph::colorResidual(displayEm, mFontSize)"), 2)
+        self.assertEqual(r.count("nanoglyph::snapPx(gx); gy = nanoglyph::snapPx(gy);"), 2)
+        self.assertIn("nanoglyph::colorMeasureResidual(displayEm, mFontSize)", r)
+        self.assertNotIn("strResidual", r)
+
+    def test_ensureglyph_clamps_to_the_cap_not_the_master(self):
+        r = self.render
+        self.assertIn("if (rasterPx > nanoglyph::kMonoRasterMax) rasterPx = nanoglyph::kMonoRasterMax;", r)
+        self.assertNotIn("if (rasterPx > mFontSize)", r)
+        self.assertIn("if (fracEm > (float)nanoglyph::kMonoRasterMax + 0.5f) fracEm = 0.0f;", r)
+
+    def test_the_shadow_offset_is_whole_pixels(self):
+        self.assertIn("float off = nanoglyph::wholeOffset(fmaxf(1.0f, scale * 0.4f) * mTextOutlineWidthMul);", self.render)
+
+    def test_the_helper_is_pure_and_in_the_patch(self):
+        header = arrangement.shipped_text(self.patch, f"{NANO}/NanoGlyphPack.h")
+        self.assertIsNotNone(header)
+        self.assertIsNotNone(arrangement.shipped_text(self.patch, f"{NANO}/test/unit/NanoGlyphPack_test.cpp"))
+        self.assertIn('#include "NanoGlyphPack.h"', self.render)
+        for banned in ("GLES", "glTex", "android/", "utils/", "ALOG"):
+            self.assertNotIn(banned, header)
