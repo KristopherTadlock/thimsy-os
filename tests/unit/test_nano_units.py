@@ -88,6 +88,8 @@ READERS_HEADERS = ("NanoAppFiles.h", "NanoBiosCatalog.h", "NanoBiosUtil.h", "Nan
 READERS_DATA = ("ps3xmb/controllers", "ps3xmb/buttonmap", "test/fixtures/buttonmap")
 # Programs of several sources that need only the C++ library: their headers, helpers and test.
 PLAIN = {
+    # Emulators' ROM folders seeded from Nano's system folders (NanoRomSeed, item romseed49; pure).
+    "romseed": (("NanoRomSeed.h",), ("NanoRomSeed.cpp",), "test/unit/NanoRomSeed_test.cpp"),
     "sdadopt": (("NanoJson.h", "NanoSdAdopt.h", "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h"),
                 ("NanoJson.cpp", "NanoSdAdopt.cpp"), "test/unit/NanoSdAdopt_test.cpp"),
     "prompt": (("NanoJson.h", "NanoTextWrap.h", "NanoPrompt.h"), ("NanoJson.cpp", "NanoTextWrap.cpp", "NanoPrompt.cpp"),
@@ -342,6 +344,25 @@ class HostTests(util.TestCase):
                      "SdVolume.SameVolume", "SdVolume.AFakeRootsCard", "SdCardPlace.AFolderOnTheCardIsLeftThere",
                      "SdCardPlace.AFakeRootsCard", "AzaharMove.OnlyItsOwnFolders",
                      "AzaharMove.GameExtensions"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_romseed(self):
+        """Item romseed49 (all of test/unit/NanoRomSeed_test.cpp): which folders each emulator is seeded with
+        (a system's folders on a mounted volume, each once, internal storage first; RetroArch one start
+        folder), and what each settings file becomes: ARMSX2's romsDirs list, Dolphin's ISOPaths, RetroArch's
+        file browser folder, Azahar's game folder, WatermelonDS's and SeedlessDS's folder sets. The user's
+        entries stay byte for byte, nothing is added twice, a single folder setting the user has is not
+        changed, and a file that is not what it should be is left alone. The sync grants first, copies the
+        original once, writes only while the emulator is not running and never creates a settings file."""
+        proc = self.build_and_run_plain("romseed")
+        for name in ("RomSeedFolders.SpellingsOfOneFolder", "RomSeedFolders.RefusedPlaces",
+                     "RomSeedPlan.FoldersOfTheSystemsEachEmulatorPlays", "RomSeedPlan.RetroArchGetsTheRomsFolderOrTheOneTheyShare",
+                     "RomSeedArmsx2.AddsToTheListAndKeepsTheUsersFolders", "RomSeedArmsx2.NoListYet",
+                     "RomSeedDolphin.AppendsAfterTheUsersPaths", "RomSeedDolphin.GapsAndLineEnds",
+                     "RomSeedRetroarch.StartFolderOnlyWhileUnset", "RomSeedAzahar.GameFolderOnlyWhileEmpty",
+                     "RomSeedSets.WatermelonAndSeedless", "RomSeedSync.SeedsGrantsBacksUpAndIsIdempotent",
+                     "RomSeedSync.AnEmulatorThatRunsIsLeftAndTriedAgain", "RomSeedSync.NothingIsWrittenWhenAStepFails",
+                     "RomSeedSync.NotInstalledNoFileAndBadFiles"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_sdadopt(self):
