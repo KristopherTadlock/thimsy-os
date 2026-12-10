@@ -5,9 +5,16 @@ Measured on 2026-12-01 on the RG Cube (Thimsy build 43, kernel 5.4.233).
 ## The problem
 
 Game Settings > Move Emulator Files to microSD puts each emulator's data in
-`emulator_config/<emulator>` on the card. For hakuX that is its whole
-`native` folder: the emulated hard disk, save states and caches. The data is
+`emulator_config/<emulator>` on the card. For hakuX that was its whole
+`native` folder: the emulated hard disk, save states and caches. The data was
 on the card on purpose, so other installs and devices share it.
+
+Owner decision hakuxhdd-1 (2026-12-10): hakuX's hard disk stays on internal storage
+even with the files on the card. Only `native/states` is linked to the
+card now; `native` and `native/hdd` are real folders on internal storage (an
+earlier build's whole-folder link is replaced after the hard disk is copied
+back and checked). The paragraph below is why: the card was the cause of the
+hang.
 
 With hakuX's hard disk on the card, Fable hangs on its first boot, on every
 GPU driver. With the hard disk on internal storage it boots. Fable fills its

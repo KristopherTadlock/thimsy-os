@@ -256,7 +256,8 @@ class HostTests(util.TestCase):
         Item sdmovegate: the bytes the modal shows end at the total, and a big file counts as it is
         written (a slow card is seen before its one file ends)."""
         proc = self.build_and_run_multi("filejob")
-        for name in ("FileJob.MoveKeepsTheCardsCopyAndBacksUpTheOriginal", "FileJob.SpaceCheckStopsBeforeAnythingIsCopied",
+        for name in ("FileJob.MoveKeepsTheCardsCopyAndBacksUpTheOriginal", "FileJob.ACopyThatKeepsItsSourceStillRelocatesItsGroup",
+                     "FileJob.ACopyThatKeepsItsSourceIsNotPointedAtWhenCancelled", "FileJob.SpaceCheckStopsBeforeAnythingIsCopied",
                      "EmuMove.NoRoomForOneEmulatorMovesTheOthers", "EmuMove.TheNextEmulatorStillGetsTheRoomOneLeft",
                      "EmuMove.WithoutGroupsApartNoRoomStillStopsEverything", "EmuMove.NoRoomForAnyLeavesEverythingAsItWas",
                      "EmuMove.AnUnreadableEmulatorFolderLeavesTheOthersToMove",
@@ -634,7 +635,11 @@ class HostTests(util.TestCase):
                      "EmuSync.MergeByIdReadsTheListAsJson", "EmuSync.OnlyThisDevicesLayoutsAreKept",
                      "EmuSync.ABrokenCardCopyNeverEmptiesTheAppsLayouts",
                      "EmuSync.DolphinsSysVersionNeverComesFromTheCard", "EmuSync.DolphinKeepsItsOwnSysVersionThroughASync",
-                     "EmuSync.ASysVersionWithNoSysFolderIsStale"):
+                     "EmuSync.ASysVersionWithNoSysFolderIsStale",
+                     "EmuSyncInternalOnly.HakuxHardDiskStaysInternalAndStatesFollowTheCard",
+                     "EmuSyncInternalOnly.EveryEntryHasItsFoldersAndNoName",
+                     "EmuSyncInternalOnly.PlanForAFolderThatIsALink",
+                     "EmuSyncInternalOnly.PlanForARealFolderAndAFreshInstall"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_textwrap(self):

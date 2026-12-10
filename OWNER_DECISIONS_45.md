@@ -972,6 +972,41 @@ Found: nothing moved the home's cursors to a searched game. The menu came back t
 ### searchret-9: not proven
 - Nothing was built or run on a Cube. The C++ in NanoMenuSearch.cpp (`placeMenuOnGame` and the rest) was checked by reading and by source pins, not compiled; the first AOSP build will compile it. How each theme scrolls the list to the selection (XMB column, Minima list, DSi carousel, ES-DE game list) was set the way the existing restores do (`ndsRestoreReturnPath`, `esdeApplyReturn`, `applyBootToTarget`) and has to be seen on the device.
 
+## hakuxhdd: hakuX's hard disk stays on internal storage with the files on the card (owner request, 2026-12-10; TODO.md, "hakuX's hard disk on internal storage")
+Request: "The hakux hard disk images need to be on internal storage, even when the store emulator settings on sd card is checked". Nothing was built or run on a Cube.
+
+### hakuxhdd-1: what stays internal, and how (an inverted link)
+- Found: hakuX has no setting for a disk path and no qcow2 file of its own (qcow2 is only its disk import and export). Its virtual Xbox hard disk is the folder `files/native/hdd` (`Partition2` is C:, `Partition3`-`5` the cache drives; `eeprom.bin` and the raw partition files sit beside them), written all the time. Move Emulator Files and the adoption linked the whole `files/native` folder to `<card>/emulator_config/hakux/native`. A card (FAT, exFAT, NTFS) cannot hold a link back to internal storage, so "link `native`, leave `hdd` internal" is not possible.
+- Chosen here: invert it. `native` is a real folder on internal storage with `hdd` real inside it, and each part that follows the card is a link of its own: today only `states` (the save states). One table, `emusync::internalOnly()` in NanoEmuSync.cpp: per emulator the package, the folder under `/data/data/<pkg>`, the names that stay internal (`hdd`, `hdd-*` and `.restore*`, the folders hakuX's disk import and backup restore make there) and the names that are linked (`states`). Anything new hakuX makes in `native` lands on internal storage, which loses nothing. Settings (`shared_prefs`, `controllers.json`) and everything else still follow the card through the existing sync. The EEPROM is in `hdd/`, so it stays with the disk.
+- To change: the table (`internalOnly`) in NanoEmuSync.cpp. Add a name to `linked` to make another part follow the card. Only the decision is table-driven: NanoSdMove.cpp reads the table for hakuX only and its paths and steps are hakuX's (`kHakuxNative`, `kHakuxFiles`, `hakuxSwap`), so another emulator needs its row and the same steps written there.
+
+### hakuxhdd-2: an install whose folder an earlier build moved whole to the card (migration)
+- Chosen here: Setup, Move Emulator Files to microSD and the look after a game find `native` as a link and copy the card's `hdd` to `files/native.hdd-new` on internal storage with the copy engine (every byte count checked, the room on internal storage checked first, the hakuX app closed), then check the two trees (the same names and file sizes), give the copy to hakuX's user and label it, build the new folder beside the link (`native.split`: the copy as `hdd`, and a link for `states` to the card's own `states` folder, made empty when the card has none), and trade the new folder with the link in one step (renameat2 RENAME_EXCHANGE, so there is never a moment without `native`; where it is not offered, two renames, and a stop between them is finished at the next look by `hakuxRecover`). Every other child of the card's folder (not only `states`) gets a link to the card, and every internal-only name the card holds (`hdd`, `hdd-*`, `.restore*`) is copied too; a card folder that cannot be read, or a child that cannot be looked at, changes nothing (an unreadable disk is never read as no disk). A `native.nanomove` left by an earlier stopped move is put back (as `native`, or its `hdd` into a real `native` that has none). Before the link goes, nothing changes; a copy that fails or is stopped is removed and the link stays.
+- The card's `emulator_config/hakux/native/hdd` is never deleted by Nano: delete it by hand once hakuX runs well. The card's other children of `native` stay in use through their own links.
+- A big hard disk is not copied without a word after a game: the look after a game moves at most 64 MB silently (sdmovegate-1) and offers the rest in a notice ("hakuX: ... of new files. Move them with Game Settings > Move Emulator Files to microSD"; the wording is the shared one). With the card holding no `hdd` the new folder is made at once, with no copy.
+- To change: `hakuxSwap`, `hakuxFinish` and the hakuX block of `emuMoveStart` in NanoSdMove.cpp; `planSplit` in NanoEmuSync.cpp for which cases copy and swap.
+
+### hakuxhdd-3: the card is out
+- Chosen here: nothing changes while a card is out. An old whole-folder link stays as it was (hakuX has the same missing folder it had, nothing is replaced by an empty disk that would hide the card's), and the new layout needs no card for its hard disk: only the `states` link dangles. The links' form (the card's own mount or `/storage`) is kept in step before each start for `native` (until it is migrated) and `native/states`.
+- To change: `planSplit` (`linkTargetThere`); `emuCardLinks`.
+
+### hakuxhdd-4: Move Emulator Files to microSD
+- Chosen here: the action links `native/states` and copies a hard disk the card has into internal storage when hakuX has none, and never moves `hdd` to the card. Run again it repairs a half-done state (a leftover copy is removed and made again; `native.split` is finished).
+- To change: the hakux block of `emuMoveStart`.
+
+### hakuxhdd-5: a card from another device or an older build holds a hard disk
+- Chosen here: when this device has no `hdd` of its own (hakuX not started yet, or a fresh install), the card's `hdd` is copied into internal storage on adoption. This device's own `hdd` is never replaced or merged. A hard disk now stays with the device: saves in `hdd/Partition1/UDATA` no longer follow the card from one device to another (the save states do).
+- To change: `wantCopy` in the hakux block of `emuMoveStart`.
+
+### hakuxhdd-6: the Xbox dashboard (BIOS installer)
+- Chosen here: the installer's hakuX C: drive (`files/native/hdd/Partition2`) is always the internal path; its listing says "unchanged" for the card (BIOS.md). The old folder link is followed as before until it is migrated.
+- To change: `SLOT_HAKUX_C` in NanoBiosCatalog.cpp.
+
+### hakuxhdd-7: Linux (Thimsy Base) and not proven
+- Thimsy Base has no hakuX (OWNER_DECISIONS_44: hakuX's dashboard and links are Android only), so nothing is carried. The table and the plan are pure code (NanoEmuSync, host tested) and can be used by nanoplat if another emulator needs it.
+- To change: the table in NanoEmuSync.cpp (shared with Linux through nanoplat when another emulator needs it).
+- Not proven: nothing was compiled for the device or run on a Cube. Unproven: that the copy engine writes the copy under `/data/data/com.rfandango.haku_x/files` as intended (the owner and the SELinux label are set afterwards by Nano), the renames on the device's filesystem, that hakuX starts on the new folder, the timing of the copy, and that `hdd-*` / `.restore*` are the only other folders hakuX makes in `native` (they were read from its source, not seen). Host tests cover the table, the plan and the engine's `relocate` flag; the rest is read from the code and pinned by tests/unit/test_hakux_hdd.py.
+
 ## review50: three review rounds over the build 50 work (2026-12-09)
 Review of everything merged since test 49 (`9c5476c`) up to `7344708` (imefix49, brave49, yaba49, mainscr49, launchhang49, wifipw48, joey64, statefix49, yaba2apk49, searchret49), three rounds, each finding checked against the code before it was fixed. Fixed (with host tests or source pins):
 - The build: `NanoMenuSettings.cpp` did not compile (`wifiAwaitOutcome`'s unused `security`, -Werror).

@@ -936,9 +936,21 @@ It also changes Nano:
   paths, which GammaOS's MediaProvider allows every app. Azahar only takes a
   folder picked in Android's folder picker, so Nano gives it the card's folder
   that way, through system_server. Dolphin (`Config`, `GameSettings`,
-  `StateSaves`, `GC`, `Wii`, `Load`, `ResourcePacks`, `ScreenShots`, `GBA`) and hakuX (its `native` folder: hard disk, save
-  states, caches) have no setting for these folders, so each moved folder is
-  replaced by a link to the card; apps reach `Android/data` and their own
+  `StateSaves`, `GC`, `Wii`, `Load`, `ResourcePacks`, `ScreenShots`, `GBA`) and hakuX (its save states: `files/native/states`) have no setting
+  for these folders, so each moved folder is
+  replaced by a link to the card. hakuX's hard disk stays on internal storage
+  (`files/native/hdd`, its virtual Xbox disk with C: and the cache drives, the
+  EEPROM beside it, and the folders its disk import and backup restore make):
+  it is written all the time, which a card does slowly, and a card pulled out
+  would damage it. So `native` itself is a real folder, and only `states` in it
+  is a link to the card. A hakuX folder an earlier build moved whole to the card
+  (`native` was one link) is changed by Setup and Move Emulator Files to microSD:
+  the hard disk is copied to internal storage and checked, then `native` becomes
+  a real folder with a link for `states`. The copy on the card is left where it
+  is and never deleted by Nano: delete `emulator_config/hakux/native/hdd` once
+  hakuX runs well. With the card out nothing changes until it is back. The
+  table of such folders is `emusync::internalOnly` (NanoEmuSync.cpp); Thimsy Base
+  has no hakuX. Apps reach `Android/data` and their own
   folder directly here, not through FUSE, so they follow it. The links name
   the card's own mount (`/mnt/media_rw/<card>`), not `/storage/<card>`:
   Thimsy mounts a card's files with group `sdcard_rw`, and ProcessList gives
