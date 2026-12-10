@@ -97,7 +97,7 @@ public final class InputModeCheck {
     }
 
     static Model dualWithBrowser() {
-        final Model m = new Model(GammaosInputMode.of(SECOND, ""));
+        final Model m = new Model(GammaosInputMode.of(SECOND));
         m.focusedApp.put(MAIN, "game");
         m.focusedApp.put(SECOND, "browser");
         m.focusPass();
@@ -106,32 +106,35 @@ public final class InputModeCheck {
 
     public static void main(String[] args) {
         // The mode itself.
-        final GammaosInputMode regular = GammaosInputMode.of(NONE, null);
-        final GammaosInputMode dual = GammaosInputMode.of(SECOND, "");
+        final GammaosInputMode regular = GammaosInputMode.of(NONE);
+        final GammaosInputMode dual = GammaosInputMode.of(SECOND);
         check("no second screen is regular", regular.isDualScreen(), false);
         check("regular is the shared regular mode", regular == GammaosInputMode.REGULAR_MODE, true);
-        check("display 0 as the second is regular", GammaosInputMode.of(MAIN, "0").isDualScreen(),
+        check("display 0 as the second is regular", GammaosInputMode.of(MAIN).isDualScreen(),
                 false);
         check("a second screen is dual", dual.isDualScreen(), true);
         check("main", dual.mainDisplayId, MAIN);
         check("second", dual.secondDisplayId, SECOND);
-        check("Controller Focus: main", dual.controllerFocusDisplayId, NONE);
-        check("Controller Focus: the second screen",
-                GammaosInputMode.of(SECOND, " 3 ").controllerFocusDisplayId, SECOND);
-        check("Controller Focus: another display", GammaosInputMode.of(SECOND, "5")
-                .controllerFocusDisplayId, NONE);
-        check("Controller Focus: junk", GammaosInputMode.of(SECOND, "top").controllerFocusDisplayId,
-                NONE);
-        check("equal modes", dual.equals(GammaosInputMode.of(SECOND, null)), true);
-        check("Controller Focus makes another mode", dual.equals(GammaosInputMode.of(SECOND, "3")),
-                false);
-        check("toString", dual.toString(), "DUAL_SCREEN main=0 second=3 controllerFocus=-1");
+        check("equal modes", dual.equals(GammaosInputMode.of(SECOND)), true);
+        check("another second screen is another mode", dual.equals(GammaosInputMode.of(5)), false);
+        check("toString", dual.toString(), "DUAL_SCREEN main=0 second=3");
+        // Owner rule 2026-12-10: the controller never has focus on the second screen. The mode holds
+        // no controller owner but the main screen, and controllerDisplay is the main screen in dual
+        // screen mode whatever display is top focused, the top focused one in regular mode (stock).
+        for (int topFocused : new int[] {MAIN, SECOND, 5, NONE}) {
+            check("dual: the controller's display, top " + topFocused,
+                    dual.controllerDisplay(topFocused), MAIN);
+        }
+        check("regular: the controller follows the top focus (stock)",
+                regular.controllerDisplay(SECOND), SECOND);
+        check("the controller's display is never the second screen",
+                dual.controllerDisplay(SECOND) != dual.secondDisplayId, true);
         check("toString regular", regular.toString(), "REGULAR");
 
         // Publishing: regular until WindowManager's first pass; true only on a change.
         check("current before any pass", GammaosInputMode.current(), "REGULAR");
         check("publish dual", GammaosInputMode.publish(dual), true);
-        check("publish it again", GammaosInputMode.publish(GammaosInputMode.of(SECOND, "")), false);
+        check("publish it again", GammaosInputMode.publish(GammaosInputMode.of(SECOND)), false);
         check("current", GammaosInputMode.current().isDualScreen(), true);
         check("publish regular", GammaosInputMode.publish(regular), true);
         check("current again", GammaosInputMode.current().isDualScreen(), false);
@@ -213,13 +216,13 @@ public final class InputModeCheck {
         check("dual: after a key naming the second screen", m.controller(), "game");
         check("dual: the main screen stays top", m.top, MAIN);
         check("dual: no input sync for a key naming the second screen", m.syncs, 0);
-        // Controller Focus on the second screen: every key is stamped with it, and the policy
-        // never asks to move that screen to the top (review: a blocking input sync per key).
-        final Model held = dualWithBrowser();
-        held.mode = GammaosInputMode.of(SECOND, "3");
-        for (int i = 0; i < 4; i++) held.keyNaming(SECOND);
-        check("Controller Focus: no input sync per key", held.syncs, 0);
-        check("Controller Focus: the main screen stays top", held.top, MAIN);
+        // Keys naming the second screen (a device stamped it, or an injected one) never move it to the
+        // top, and the controller's next key still reaches the main screen's app.
+        final Model stamped = dualWithBrowser();
+        for (int i = 0; i < 4; i++) stamped.keyNaming(SECOND);
+        check("a stamped key: no input sync per key", stamped.syncs, 0);
+        check("a stamped key: the main screen stays top", stamped.top, MAIN);
+        check("a stamped key: the controller stays with the game", stamped.controller(), "game");
         m.top = SECOND;   // anything else that moved the top focus (a transition, a stale pass)
         check("dual: even with the second screen top focused", m.controller(), "game");
         // The main screen's own app changes the owner.
@@ -242,9 +245,9 @@ public final class InputModeCheck {
 
         // The monitor going (dual screen ends): the next pass is regular, stock again.
         m = dualWithBrowser();
-        m.mode = GammaosInputMode.of(NONE, "3");
+        m.mode = GammaosInputMode.of(NONE);
         m.focusPass();
-        check("dual ended: no Controller Focus is left", m.mode.controllerFocusDisplayId, NONE);
+        check("dual ended: regular again", m.mode.isDualScreen(), false);
         check("dual ended: the main screen's app", m.controller(), "game");
 
         System.out.println(checks + " checks, " + failures + " failed");

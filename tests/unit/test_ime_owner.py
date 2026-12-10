@@ -4,8 +4,8 @@ client: each app took the keyboard back as soon as it was deactivated, about a t
 second, and both main threads starved (the game's input ran up to 71 s late, the panel's app froze).
 
 Now only the screen that owns the IME lets its focused window in (GammaosImeOwner, used by
-WindowManagerService.hasInputMethodClientFocus). A touch, a window gaining focus and a Controller
-Focus change move the owner; a restart IMMS caused never does. The owner's decisions run on the host,
+WindowManagerService.hasInputMethodClientFocus). A touch and a window gaining focus
+move the owner (Controller Focus, which also did, was removed 2026-12-10); a restart IMMS caused never does. The owner's decisions run on the host,
 compiled from the file the patch creates, with a model of IMMS and its clients that loops with the
 old rule and settles with the new one. The rest reads the patch's sections.
 """
@@ -144,7 +144,7 @@ public class ImeOwnerCheck {
         check("a new second screen with a focus there", GammaosImeOwner.afterFocusPass(
                 GammaosImeOwner.NONE, true, true, SECOND, false, true), SECOND);
 
-        // A touch or Controller Focus: only onto the main or second screen, with a focused window.
+        // A touch: only onto the main or second screen, with a focused window.
         check("touch on the panel", GammaosImeOwner.afterUserAction(
                 GammaosImeOwner.NONE, true, SECOND, true, true), SECOND);
         check("touch on the main screen", GammaosImeOwner.afterUserAction(
@@ -160,12 +160,6 @@ public class ImeOwnerCheck {
         check("touch outside dual screen mode is skipped",
                 GammaosImeOwner.touchMatters(false, GammaosImeOwner.NONE, 0), false);
 
-        // Controller Focus (sys.gammaos.display.controller).
-        check("held on the second screen", GammaosImeOwner.controllerDisplay("3", SECOND), SECOND);
-        check("main screen", GammaosImeOwner.controllerDisplay("-1", SECOND), GammaosImeOwner.MAIN);
-        check("stale value", GammaosImeOwner.controllerDisplay("2", SECOND), GammaosImeOwner.MAIN);
-        check("empty", GammaosImeOwner.controllerDisplay("", SECOND), GammaosImeOwner.MAIN);
-        check("no second screen", GammaosImeOwner.controllerDisplay("3", -1), GammaosImeOwner.MAIN);
 
         // The display that may be the client.
         check("owner usable", GammaosImeOwner.imeDisplay(SECOND, true, 0), SECOND);
@@ -207,12 +201,11 @@ public class ImeOwnerCheck {
         check("tap settles", m.run(10000), 0);
         check("tap: Brave is the client", m.cur.name, "Brave");
 
-        // Controller Focus back to the main screen.
-        m.owner = GammaosImeOwner.afterUserAction(m.owner, true,
-                GammaosImeOwner.controllerDisplay("-1", SECOND), true, true);
+        // A touch back on the main screen (Controller Focus is gone: only a touch moves the owner).
+        m.owner = GammaosImeOwner.afterUserAction(m.owner, true, GammaosImeOwner.MAIN, true, true);
         m.restartAgain(m.game);
-        check("controller focus settles", m.run(10000), 0);
-        check("controller focus: RetroArch is the client", m.cur.name, "RetroArch");
+        check("touch back settles", m.run(10000), 0);
+        check("touch back: RetroArch is the client", m.cur.name, "RetroArch");
 
         // Restarts of the client that is not the owner, however many, change nothing.
         final int switches = m.switches;
@@ -289,7 +282,7 @@ class Wiring(dual.Sections):
         # The focused app starts input itself: no restart from a focus pass.
         self.assertNotIn("gammaosStartInputAgain", fp)
 
-    def test_a_touch_and_controller_focus_move_the_owner(self):
+    def test_only_a_touch_moves_the_owner(self):
         dc = self.left(REL_DC)
         self.assertIn("if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {\n"
                       "            mWmService.gammaosImeTouch(getDisplayId(), event.getX(), event.getY());", dc)
@@ -304,10 +297,10 @@ class Wiring(dual.Sections):
         self.assertIn("ime.getTouchableRegion(touchable);", touch)
         self.assertIn("if (touchable.contains((int) x, (int) y)) return;", touch)
         self.assertLess(touch.index("if (touchable.contains"), touch.index("gammaosImeUserAction(displayId"))
-        self.assertRegex(wms, r'final String cv = SystemProperties\.get\("sys\.gammaos\.display\.controller", ""\);\n'
-                              r"\s*if \(!cv\.equals\(mLastGammaosController\)\) \{\n(?:\s*[^\n]*\n){3,8}"
-                              r"\s*gammaosImeUserAction\(GammaosImeOwner\.controllerDisplay\(cv,\n"
-                              r'\s*mGammaosImeSecondId\), "controller focus"\);')
+        # Controller Focus no longer moves the owner (ctlfocus-1): the poll and the method are gone.
+        for gone in ("sys.gammaos.display.controller", "mLastGammaosController", "controllerDisplay",
+                     "controller focus"):
+            self.assertNotIn(gone, wms)
 
     def test_the_new_owner_restarts_through_the_stock_path(self):
         wms = self.left(REL_WMS)
