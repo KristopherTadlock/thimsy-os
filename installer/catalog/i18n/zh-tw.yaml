@@ -112,7 +112,6 @@
 "Neo Geo Pocket": "Neo Geo Pocket"
 "Nintendo 3DS": "Nintendo 3DS"
 "Nintendo 64": "Nintendo 64"
-"Nintendo 64 (RetroArch)": "Nintendo 64 (RetroArch)"
 "Nintendo DS": "Nintendo DS"
 "On the very first boot the screen may stay blank for up to a minute. This is normal; wait for the boot screen to appear.": "第一次啟動時，螢幕可能會維持空白長達一分鐘。這是正常的，請等待開機畫面出現。"
 "On the {device}, open Settings, About and tap Build number seven times. Then, in Settings, Developer options, turn on USB debugging and OEM unlocking. Connect the {device} to this computer while it's on; it restarts into fastboot mode for the installation.": "在 {device} 上開啟「設定」>「關於」，連續輕觸「版本號碼」七次。接著在「設定」>「開發人員選項」中開啟「USB 偵錯」和「OEM 解鎖」。在開機狀態下將 {device} 連接到這台電腦；它會重新啟動進入 fastboot 模式進行安裝。"

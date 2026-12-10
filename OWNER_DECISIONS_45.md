@@ -903,7 +903,7 @@ Request: "include joey64 n64 emulator in thimsy install. Don't change the defaul
 - Licence: GPL-3.0-or-later (the core GPLv2+, with GNU lightning under LGPLv3+). Redistribution is allowed, so it is listed in README.md's table with its source link. No ROMs or BIOS come with it.
 - To change: nothing to decide; this is the facts.
 
-### joey64-2: the default N64 emulator is unchanged
+### joey64-2: the default N64 emulator is unchanged (superseded by joey64def-1, 2026-12-10)
 - Still M64Plus FZ in Nano (`mods/nano-systems.txt` n64 line), in ES-DE (`mods/esde-emulators.txt` n64 and n64dd), and first in the Heavy and Medium profiles. Joey64 is a second row after it, and a second player in Nano's Nintendo 64 and Nintendo 64DD lists (`n64.com.joeysretro.joey64`, `n64dd.com.joeysretro.joey64`, content URI of the game, `com.joeysretro.joey64/.MainActivity`, action VIEW), so it shows in the emulator chooser and is never the default.
 - ES-DE: not added. ES-DE's own emulator table (the generated `NanoEsdeEmulators.inc`) has no Joey64, and the file says not to hand-edit it. The ES-DE home therefore does not offer Joey64; Nano's chooser does. If ES-DE gains an entry upstream, the next regeneration picks it up.
 - Light profile: not added (Light has no N64 standalone either). Medium and Heavy only.
@@ -919,7 +919,7 @@ Request: "include joey64 n64 emulator in thimsy install. Don't change the defaul
 - Cartridges need no BIOS. 64DD wants the Japan v1.2 IPL; Joey64 reads it from a folder chosen once in its own settings (Settings > Library > BIOS > 64DD BIOS), so Setup's BIOS installer does not copy it there (BIOS.md says so).
 - To change: teach the BIOS installer a Joey64 slot (needs its data folder to be known), as for M64Plus FZ.
 
-### joey64-5: controls and hotkeys
+### joey64-5: controls and hotkeys (superseded by joey64def-4 and joey64def-5, 2026-12-10)
 - `mods/hotkeys/joey64.json`: only quit (exit) is universal. Joey64 has its own hotkeys (Select, then R1 save state, L1 load state, R2 fast-forward, L2 rewind, Start quit); HOTKEYS.md lists them.
 - Joey64's own button names A as the bottom face button and B as the left one. The controller-position rule (ABXY Swap on every pad) needs a check on the Cube; nothing here changes Joey64's mapping.
 - To change: the file above.
@@ -928,6 +928,61 @@ Request: "include joey64 n64 emulator in thimsy install. Don't change the defaul
 - It was never run on the Cube or any H700 device. Its tested-device list names Mali G52, G57 and G610 devices, not the Cube; it wants Vulkan.
 - Whether Nano's `{file.uri}` gives Joey64 a readable content URI (it cannot open `file://` and asks for no storage permission) is unproven; the other content-URI players use the same template.
 - The installer's resolve sample (`resolve-rg-cube-heavy.jsonl`) got the new row but its download and disk sizes were not recalculated.
+## joey64def: Joey64 is the default N64 emulator, the RetroArch N64 core is removed (owner request, 2026-12-10; TODO.md, "Joey64 as the default")
+
+Request: "make joey64 the default emulator. Remove the n64 retroarch core. Add support for joey64 controller mapping, global hotkeys, storing settings on the sd card, ect." Done in the data, the Nano patch and the tests. Nothing was run on a device, no build was made, no Nano compile was tried. Everything about how Joey64 behaves comes from reading its public source (main branch, and the shipped 0.2.14 files), not from running it.
+
+### joey64def-1: Joey64 is the default Nintendo 64 emulator
+- `mods/nano-systems.txt` n64 line: `package=com.joeysretro.joey64`, `-n com.joeysretro.joey64/com.joeysretro.joey64.MainActivity -a android.intent.action.VIEW -d {file.uri}` (Joey64 opens a content URI, not a path; Nano adds the read grant), `exts=.n64,.v64,.z64,.ndd,.d64,.zip,.7z`. `.bin` and `.u1` are no longer listed for the N64 system (Joey64 does not open them); M64Plus FZ can still open them from the chooser.
+- Nano's catalogue: Joey64 is the first player of Nintendo 64 and of Nintendo 64DD (`ps3xmb/daijishou`). The first-launch fallback table in `NanoMenuXmb.cpp` has the same N64 row. `defaultSystemFor` knows `joey64` as an N64 emulator.
+- Installer: Medium and Heavy list Joey64 before M64Plus FZ. Light has no N64 emulator and still gets none; nothing was added there.
+- M64Plus FZ stays installed, in the profiles, in Nano's chooser, in the hotkey profile list and in Move Emulator Files. It is only no longer first.
+- Existing Cubes: Nano copies `nano_systems.json` into place only on a fresh setup (`FRESH_SETUP=1`, `mods/50-nano.sh`). An updated Cube keeps its saved N64 player (M64Plus FZ) and every per-system or per-game choice. Only fresh installs get Joey64 as the default. To switch an updated Cube: Game Systems editor, or the per-system emulator choice, then pick Joey64. A Nano change that moves the saved player would be needed to do it for them (not done: it would override a choice the owner may have made).
+- To change: the n64 line and the two profile rows.
+
+### joey64def-2: the RetroArch N64 core is removed
+- Removed: `mupen64plus_next_gles3` from `mods/retroarch-cores.txt` and `mods/retroarch-cores.lock`, the Heavy profile row "Nintendo 64 (RetroArch)" and its 22 translation strings, the resolve sample's row, the `retropad.json` button-map entry, the RetroArch players of Nintendo64DD (the mupen64plus_next and parallel_n64 players; M64Plus FZ, Mupen64Plus AE and Joey64 remain), and two host tests that named it.
+- No other N64 RetroArch core was installed (no parallel_n64, no gopher64 core), so none was removed.
+- Left as upstream data: the base Daijisho Nintendo64.json still lists the RetroArch players, and the generated ES-DE table keeps its Mupen64Plus-Next rows (`NanoEsdeEmulators.inc`). Nano hides a core that is not shipped, as it does for YabaSanshiro (yaba2-7).
+- Existing Cubes keep the old core file after an update (as yaba2-2 says): `mods/10-update-emulators.sh` prunes only the build's own seed tree. A game still set to that core keeps working on it. There is no cheap safe retire step without Nano C++ (delete the file at start and repoint a saved choice); not done.
+- Linux (Thimsy Base) is not touched: it has no Joey64 (an arm64 Android app), and `linux_handheld_plan.md` still plans a `mupen64plus_next` core or the standalone mupen64plus there. The removal is Android only.
+- To change: put the core line, lock line, Heavy row and strings back (git history of this change).
+
+### joey64def-3: ES-DE
+- Not changed: ES-DE has no Joey64 entry, its emulator table is generated from ES-DE's own files (`tools/gen_esde_emulators.py`, "do not hand-edit") and the build refuses a label ES-DE does not have (`scripts/esde_config.py`). `mods/esde-emulators.txt` therefore still names M64Plus FZ for n64 and n64dd, with a comment saying why. That file is read only by the 1.2 base's ES-DE app; on the 1.4.4 build Nano's own systems list decides the default, and that is Joey64.
+- Consequence, still open: ES-DE reading the card's gamelists gets no `alternativeEmulator` for Joey64 (Nano has no ES-DE label for it) and falls back to its own default, Mupen64Plus-Next, whose core is no longer shipped. So where the real ES-DE app launches N64 games (the 1.2 base), they do not open in Joey64. A test (`test_joey64.py`) pins that these two lines are the deliberate exception.
+- To change: extend the generator and `esde_config.py` with a Thimsy extras source (a Joey64 row: action VIEW, content URI of the game, key `pkg:com.joeysretro.joey64`), and check that ES-DE 3.5.0 accepts a custom emulator row. Not looked at.
+
+### joey64def-4: controller mapping
+- What Joey64 does: each of four players has a controller (the built-in pad, none, or a named pad) and a button for each N64 control, in `files/controls/all.json`. A pad it does not know gets the position rule (A on the bottom face button, B on the left, Z on L2, L and R on L1 and R1, C buttons on the right stick). A pad it knows by vendor and product id gets that pad's table.
+- The problem: Joey64 knows `484b:1101`, the Cube's own pad, as the "Anbernic RG477M", whose codes are Nintendo-labelled, so on the Cube its first-run Auto map puts N64 A on BUTTON_B, the physical right button, because Thimsy's key layout already sends the bottom button as BUTTON_A. It also swaps A/B and X/Y once on that pad unless `toggleface.done` exists.
+- The fix: `mods/joey64-first-run.hook` (mod `49-joey64-first-run.sh`, Joey64's post-install hook, Nano base only) writes player 1's setup by position and the marker file, only for a Joey64 that has never been used: A on BUTTON_A (bottom), B on BUTTON_X (left), Z on L2, Start, L on L1, R on R1, D-pad on the D-pad, C buttons on the right stick. ABXY Swap is the existing Thimsy setting that swaps BUTTON_A/B and X/Y before an app sees them, so it moves Joey64's buttons like every other app's; Joey64 has no rule of its own for it, and nothing here adds one.
+- Updated Cubes and used Joey64 profiles are not touched: change the mapping in Joey64's Controls page.
+- Not done: a Nano button-map reader for Joey64 (`readJoey64`, the way `readM64PlusFz` reads M64Plus FZ). The files are plain JSON and the format is known, so it can be written, but it needs Nano C++ and host fixtures; without it the button map says Joey64's controls are not mapped.
+- To change: the JSON in the hook.
+
+### joey64def-5: global hotkeys
+- What Joey64 does: one hotkey button (Select), then R1 save, L1 load, D-pad slots and volume, R2 fast-forward, L2 rewind, X stats, Start quit; Back alone opens its pause menu. It matches by key code only, one key per action, and each action can be set to need no hotkey button.
+- What Thimsy does: `mods/hotkeys/joey64.json` now presses F2 (save), F4 (load), F6 (fast-forward, a toggle) and F8 (quit, then exits Joey64 after 5 s if still running) on its virtual keyboard, like the ARMSX2 and Azahar profiles. The first-run hook sets those four as "alone" hotkeys. Rewind and next disc stay `none`: rewind records every frame (the no-performance-regression rule), so it is off in Joey64 until the owner turns it on, and there is no disc swap in N64.
+- Clash: Thimsy's Start + Select combo is also Joey64's own Select + Start quit, so every combo press would have quit Joey64 to its library. The seed moves Quit to F8 and sets `quitTo` to Exit (back to Nano), so the combo does nothing in Joey64. The cost: Joey64's own Select + R1, Select + L1 and Select + R2 no longer save, load or fast-forward on a seeded Joey64 (the F keys do), because each Joey64 action has one key.
+- Joey64 has no hotkey settings file Nano's provisioning can edit (`provision` knows ini, retroarch_cfg, xml_prefs and two others; Joey64's is JSON), so the hotkeys are seeded once instead. A Joey64 you have already used keeps its own hotkeys, and the Thimsy hotkeys then do nothing in it until you set F2, F4, F6 and F8 in Joey64's Controls > Hotkeys.
+- To change: the hook's `hotkeys.json` and the profile file.
+
+### joey64def-6: settings on the SD card
+- Joey64 keeps its settings in its private folder: small JSON files in `files/` (controls, video, audio, emulation, onscreen, savesettings), a launcher DataStore file and SharedPreferences. Its saves, states, screenshots, cheats, box art and BIOS folder go in a "data folder" it asks for on first launch (an Android folder-picker grant), and it keeps a copy of its settings there too.
+- Done: (1) Nano's Keep Emulator Files on microSD (`NanoEmuSync`) now keeps the JSON settings folders and `shared_prefs` in `emulator_config/joey64/app` on the card, like the other emulators: the card's copy wins on a reinstall or a new card. The launcher DataStore file is left out: it holds folder grants that belong to one install. (2) On a fresh install with a card in, the hook makes `emulator_config/joey64` on the card, gives it to Joey64 as its data folder through Nano's `uri_grant` (as hakuX gets its folder), and marks the question answered, so saves, states and screenshots go to the card and nothing asks. Without a card, Joey64 asks once and the card folder can be picked later. (3) The N64 ROMs folder (`ROMs/n64`) is given the same way, and the import-saves offer is marked answered.
+- Not done: Move Emulator Files to microSD does not know Joey64 (it would need `NanoSdMove`, `NanoMoveGate` and `NanoCardGroups` entries; Joey64 uses the folder-picker grant and no storage permission). The RetroAchievements sign-in is still offered once, because it needs the user's account.
+- Two safeguards in the hook: the card is the microSD slot's (its raw mount sits on an MMC disk, as Nano's `sdIsSlot` decides), never a USB drive, which would lose the saves when pulled; and a card named by a 36-character UUID makes the grant command longer than the command property holds, so the hook sends the argument in a file in `/data/system` that the command names, as Nano does. `NanoUriGrant.APPS` (system_server's allowlist) now lists Joey64: without it every grant was refused.
+- Unproven: that a grant made by system_server counts as a persisted grant for Joey64; the DataStore file name and keys of 0.2.14 (read from main); that Joey64 starts normally when `data_folder` is already set.
+
+### joey64def-7: Linux
+- Thimsy Base has no Joey64 (an Android app). The Linux N64 question (standalone mupen64plus or a core) is unchanged and open.
+
+### joey64def-8: not proven, and not done
+- Never run on the Cube. Whether F2/F4/F6/F8 injected from the virtual keyboard reach Joey64's hotkey handler while a game runs; whether Joey64 shows the gammapad virtual pad as player 1's built-in pad or asks which player it is; whether the Cube's own pad ever sets `abxy_mode` (Joey64 reads it as a layout toggle; not found anywhere in Thimsy's patch).
+- Not done: the Nano button-map reader, the retire step for the old core file, moving an updated Cube's saved N64 player, Move Emulator Files support, an ES-DE entry, BIOS seeding (the 64DD IPL still needs one pick in Joey64, joey64-4), recalculating the sizes in the installer sample (the removed core was about 7 MB uncompressed).
+- Performance of Joey64 on the Cube / H700 is untested; the no-performance-regression rule applies to the emulator choice, so compare it with M64Plus FZ on a few games before this ships.
+
 ## searchret: a game launched from the search returns to its own system's list (owner request, 2026-12-09; TODO.md, "Return to the searched game")
 
 Owner: "When launching a game from the search list, returning to the nano menu should return to the position of that game. For example, launching a playstation game should return to the playstation playlist with that game selected."

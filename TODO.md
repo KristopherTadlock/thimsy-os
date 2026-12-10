@@ -67,15 +67,20 @@ Built 2026-11-21 from the plan docs in this folder, each checked against the REA
 - [ ] 4. YabaSanshiro 2 (built from source, throwaway-key signed, line live in `mods/added-apps.txt`, yaba2-3; the mirror release `app-mirror-2` must exist first): it installs (check the manifest installs on the device at all: its data filter uses a placeholder scheme and host), appears in the Saturn chooser as "Yaba Sanshiro 2 (Standalone)" and in Nano's Saturn alternatives, starts without crashing (the Firebase, ad and crash-reporting keys are placeholders), and starts a Saturn game. Check whether it opens the game given as a content URI (ES-DE) and as a path (Nano; UNTESTED which it takes), where it asks for a BIOS (and whether the BIOS installer's files serve it), whether it can read the game on /sdcard without a manual All files access grant (Nano's PACK_IN_EMULATORS and CARD_EMULATORS do not list it, yaba2-3), whether the free app's 3-game list limit blocks a launch by file, ABXY Swap and button positions, and that Back held 3 s returns to Nano.
 - [ ] 5. Beetle Saturn speed on a Medium (T820) device: a 3D game in full speed? If not, YabaSanshiro 2 is the fallback (yaba2-4).
 
-## Joey64 (extra N64 emulator, owner request 2026-12-09, OWNER_DECISIONS_45.md joey64): done in the data, not tried on the Cube
+## Joey64 as the default N64 emulator (owner request 2026-12-10, OWNER_DECISIONS_45.md joey64def): done in the data and the Nano patch, not tried on the Cube
 
-- [ ] 1. A fresh Medium or Heavy install: Joey64 is installed (and its sha256 check passes in setup). Light does not get it.
-- [ ] 2. Nano's Nintendo 64 system: the default player is still M64Plus FZ, and the player chooser lists Joey64 (also for Nintendo 64DD).
-- [ ] 3. Start a N64 game from the chooser with Joey64: it opens the game (a content URI, no storage permission asked), plays at speed on the Cube, and the A/B/X/Y mapping follows the controller-position rule (its own A is the bottom button).
-- [ ] 4. Quit: the Nano quit hotkey and Joey64's own Select + Start return to Nano; Back hold brings Nano forward.
-- [ ] 5. Saves and states are named after the ROM file (shared with RetroArch Mupen64Plus-Next); a game started from Joey64 and again from Nano keeps its save.
-- [ ] 6. ES-DE home: N64 still starts M64Plus FZ (Joey64 is not offered there, joey64-2).
-- [ ] 7. 64DD: set the IPL folder once in Joey64 and start an `.ndd`.
+- [ ] 1. A fresh Medium or Heavy install: Joey64 is installed (its sha256 check passes in setup); Light does not get it. No RetroArch Mupen64Plus-Next core is installed (`/data/.../cores` has no mupen64plus_next).
+- [ ] 2. Nano's Nintendo 64 system on a fresh install: the default player is Joey64, and the chooser lists M64Plus FZ too (also for Nintendo 64DD). A `.z64`, `.n64`, `.v64` and `.ndd` game all start in Joey64 (a content URI, no storage permission asked).
+- [ ] 3. First launch of Joey64 on a fresh install: no ROM-folder question, the N64 folder (`ROMs/n64`) lists the games; with a microSD card in at setup, no data-folder question and saves, states and screenshots land in `emulator_config/joey64` on the card, nothing new in internal storage. Without a card, it asks once. Only the RetroAchievements sign-in is offered (joey64def-6).
+- [ ] 4. Controller mapping: N64 A is the bottom button, B the left, Z on L2, C buttons on the right stick, with Controller Enable (gammapad) off and on. Turn ABXY Swap on: A/B and X/Y swap in Joey64 as in other apps. Joey64 treats the gammapad pad as player 1 and does not ask which player it is. Joey64's own Controls page shows the same mapping (joey64def-4).
+- [ ] 5. Hotkeys in a game: Anbernic + R1 saves, + L1 loads, + R2 toggles fast-forward (F2, F4, F6 reach Joey64); Start + Select combo does NOT quit Joey64; the quit hotkey saves and returns to Nano; Back hold 3 s brings Nano forward; Joey64's own Select + D-pad slot and volume still work and Back opens its pause menu (joey64def-5).
+- [ ] 6. A Joey64 that was used before the update (or an updated Cube) keeps its own settings and its saved N64 emulator; M64Plus FZ stays selectable and still plays. The old RetroArch core file may remain on an updated Cube and still works for a game set to it (joey64def-1, -2).
+- [ ] 7. Settings on the card: with Keep Emulator Files on microSD on, `emulator_config/joey64/app` has `shared_prefs` and `files/controls` after a game; change a Joey64 setting, see it on the card; reinstall Joey64, see the card's copy come back.
+- [ ] 8. Saves and states are named after the ROM file (shared with RetroArch Mupen64Plus-Next); a game started from Joey64's own library and from Nano keeps its save.
+- [ ] 9. ES-DE home (1.2 base only): N64 still starts M64Plus FZ (Joey64 is not offered there, joey64def-3).
+- [ ] 10. 64DD: set the IPL folder once in Joey64 and start an `.ndd`.
+- [ ] 11. Speed on the Cube and an H700 device against M64Plus FZ on a few games (no-performance-regression rule).
+- [ ] 12. The Nano button map in a Joey64 game says it is not mapped (no reader yet, joey64def-4); the Nano C++ changes (`NanoEmuSync`, `NanoMenuXmb`, `NanoButtonMap`) compile and the host tests pass when a Nano build is next made.
 
 ## Storage
 

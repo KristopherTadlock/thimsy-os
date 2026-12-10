@@ -270,7 +270,7 @@ Turning on `network_cmd_enable` only for this isn't worth a listening UDP port, 
 | mesen | B | A | Turbo B | Turbo A | (FDS) Next disk | (FDS) Switch side | (VS) Coin 1 | (VS) Coin 2 | (Famicom) Mic | — | Start | Select | LS→D |
 | fceumm | B | A | Turbo B* | Turbo A* | (FDS) Disk side | (FDS) Insert/eject | — | (VS) Coin | A+B | Turbo A+B | Start | Select | LS→D |
 | snes9x, bsnes | B | A | Y | X | L | R | — | — | — | — | Start | Select | LS→D |
-| mupen64plus_next | A | C-Right (with R2 held) | B | C-Up (with R2) | L | R | Z | hold: C-button mode | — | — | Start | — | LS stick, RS C buttons |
+| mupen64plus_next (core removed 2026-12-10, joey64def-2: history only) | A | C-Right (with R2 held) | B | C-Up (with R2) | L | R | Z | hold: C-button mode | — | — | Start | — | LS stick, RS C buttons |
 | mednafen_vb | B | A | — | Low battery | L | R | Right D-pad Up | Right D-pad Left | Right D-pad Down | Right D-pad Right | Start | Select | RS right D-pad |
 | genesis_plus_gx (MD) | B | C | A | Y (6B) | X (6B) | Z (6B) | — | — | — | — | Start | Mode (6B) | LS→D |
 | genesis_plus_gx (SMS/GG) | 1 | 2 | — | — | — | — | — | — | — | — | Start/Pause | — | LS→D |

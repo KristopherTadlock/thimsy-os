@@ -247,8 +247,8 @@ Bindings come from each emulator's source code at the shipped version.
 | ScummVM | — | — | Ctrl+F (SCUMM games) | — | Ctrl+Q, then `exit` | — | Built-in ScummVM keys |
 | DraStic (app, if installed) | — | — | — | — | `exit` (Esc) | — | Not shipped; its keymap is left alone |
 | Dolphin 2609-197 | F2 (selected slot) | F4 | F6 (toggle) | — | `exit` | — | `Config/Hotkeys.ini` `[Hotkeys]`, bound to `` `Android/0/Virtual:F2` `` and so on. Dolphin only maps keys a device reports in `hasKeys`, so the virtual keyboard reports F1–F12 (`EventHub.cpp`) |
-| M64Plus FZ | — | — | — | — | `exit` | — | Hotkeys live in private controller profiles and need long holds |
-| Joey64 0.2.14 | — | — | — | — | `exit` | — | Its own hotkeys: press Select, then R1 save, L1 load, R2 fast-forward, L2 rewind, Start quit. Not tried on a device |
+| M64Plus FZ | — | — | — | — | `exit` | — | Hotkeys live in private controller profiles and need long holds. No longer the default N64 emulator (Joey64 is) |
+| Joey64 0.2.14 (default N64) | F2 | F4 | F6 (toggle) | — | F8, then `exit` (saves, closes Joey64) | — | Joey64 matches hotkeys by key code, one key per action. Setup seeds F2, F4, F6 and F8 as hotkeys that need no hotkey button (`mods/joey64-first-run.hook`), and moves Quit off Select + Start, which is Thimsy's own combo. A Joey64 you already used keeps its own hotkeys: set the four keys in its Controls > Hotkeys. Its other hotkeys (Select + D-pad slots and volume) are unchanged. Rewind stays off. Not tried on a device |
 | hakuX | — | — | — | — | `exit` | — | Save states only from its in-game menu; no fast forward |
 | Vita3K | — | — | — | — | `exit` | — | No save states or fast forward |
 | Any other app | — | — | — | — | `exit` | — | `fallback.json` |

@@ -6,8 +6,8 @@ emulators:
   - { id: retroarch, name: RetroArch, systems: "Classic consoles, handhelds, PlayStation, Saturn, arcade" }
   - { id: flycast, name: Flycast, systems: "Dreamcast" }
   - { id: ppsspp, name: PPSSPP, systems: "PSP" }
-  - { id: m64plus-fz, name: M64Plus FZ, systems: "Nintendo 64" }
   - { id: joey64, name: Joey64, systems: "Nintendo 64" }
+  - { id: m64plus-fz, name: M64Plus FZ, systems: "Nintendo 64" }
   - { id: watermelonds, name: WatermelonDS, systems: "Nintendo DS" }
   - { id: yabasanshiro2, name: YabaSanshiro 2, systems: "Saturn" }
   - { id: scummvm, name: ScummVM, systems: "Point-and-click adventures" }

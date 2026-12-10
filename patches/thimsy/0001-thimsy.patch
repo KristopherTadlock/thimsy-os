@@ -18608,7 +18608,7 @@ index 410da3d52d9..b99ce1ded39 100644
          char mode[PROPERTY_VALUE_MAX] = {0};
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
 new file mode 100644
-index 00000000000..271e237d1b7
+index 00000000000..a23685bbc6f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
 @@ -0,0 +1,1639 @@
@@ -19339,7 +19339,7 @@ index 00000000000..271e237d1b7
 +    static const std::pair<const char*, const char*> kFirst[] = {
 +        {"ppsspp", "psp"}, {"dolphin", "gc"}, {"azahar", "n3ds"}, {"flycast", "dreamcast"}, {"armsx2", "ps2"},
 +        {"vita3k", "vita"}, {"watermelonds", "nds"}, {"seedlessds", "nds"}, {"drastic", "nds"},
-+        {"drastic-nano", "nds"}, {"mupen64plus-fz", "n64"}, {"scummvm", "scummvm"}, {"hakux", "xbox"},
++        {"drastic-nano", "nds"}, {"mupen64plus-fz", "n64"}, {"joey64", "n64"}, {"scummvm", "scummvm"}, {"hakux", "xbox"},
 +    };
 +    for (const auto& f : kFirst) if (emulator == f.first) return f.second;
 +    return std::string();
@@ -28595,10 +28595,10 @@ index 00000000000..b4d3af25e1f
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEmuSync.cpp b/frameworks/base/cmds/gammaos-nano/NanoEmuSync.cpp
 new file mode 100644
-index 00000000000..687d6b7122a
+index 00000000000..7611955dc98
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEmuSync.cpp
-@@ -0,0 +1,652 @@
+@@ -0,0 +1,662 @@
 +// GammaOS Nano: emulator settings in app-private folders, kept in step with the microSD card.
 +//
 +// Move Emulator Files to microSD points each emulator at its folder on the card where it has a
@@ -28646,6 +28646,16 @@ index 00000000000..687d6b7122a
 +        {"ppsspp", "org.ppsspp.ppsspp", false, "shared_prefs", {}},
 +        {"m64plus", "org.mupen64plusae.v3.fzurita", false, "shared_prefs", {}},
 +        {"m64plus", "org.mupen64plusae.v3.fzurita", false, "files/Profiles", {}},   // controller and emulation profiles
++        // Joey64 keeps its settings as small JSON files in files/ and its launcher's in shared_prefs. Its
++        // launcher settings (files/datastore) name folders by a picked-folder grant that belongs to this
++        // install, so they are not copied: a reinstall asks for its folders again, or Thimsy's setup gives them.
++        {"joey64", "com.joeysretro.joey64", false, "shared_prefs", {}},
++        {"joey64", "com.joeysretro.joey64", false, "files/controls", {}},     // controller setup and hotkeys
++        {"joey64", "com.joeysretro.joey64", false, "files/video", {}},
++        {"joey64", "com.joeysretro.joey64", false, "files/audio", {}},
++        {"joey64", "com.joeysretro.joey64", false, "files/emulation", {}},
++        {"joey64", "com.joeysretro.joey64", false, "files/onscreen", {}},
++        {"joey64", "com.joeysretro.joey64", false, "files/savesettings", {}},
 +        {"dolphin", "org.dolphinemu.dolphinemu", false, "shared_prefs", {}},
 +        {"armsx2", "com.armsx2", false, "shared_prefs", {}},
 +        {"scummvm", "org.scummvm.scummvm", false, "shared_prefs", {}},
@@ -79685,7 +79695,7 @@ index 0fa4e98c671..d3fa5769b5a 100644
  
  }  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
-index a0824b29e6e..8742ece7665 100644
+index a0824b29e6e..819dc5d0b67 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
 @@ -27,6 +27,7 @@
@@ -79791,6 +79801,19 @@ index a0824b29e6e..8742ece7665 100644
      ALOGI("NanoMenu: mupen direct launch md5=%s crc=%s name='%s' good='%s'", md5.c_str(), crc.c_str(),
            hname.c_str(), good.c_str());
      return true;
+@@ -244,9 +244,9 @@ static const SystemDef kXmbSystemDefs[] = {
+     {"Game Boy Advance","GBA",  "gba",          "gpsp_libretro_android.so",                  "", "",
+      0.36f, 0.25f, 0.63f, ".gba"},
+     {"Nintendo 64",     "N64",  "n64",          "",
+-     "org.mupen64plusae.v3.fzurita",
+-     "-n org.mupen64plusae.v3.fzurita/paulscode.android.mupen64plusae.SplashActivity -a android.intent.action.VIEW -d {file.uri}",
+-     0.00f, 0.60f, 0.00f, ".bin,.n64,.ndd,.u1,.v64,.z64"},
++     "com.joeysretro.joey64",
++     "-n com.joeysretro.joey64/com.joeysretro.joey64.MainActivity -a android.intent.action.VIEW -d {file.uri}",
++     0.00f, 0.60f, 0.00f, ".n64,.v64,.z64,.ndd,.d64,.zip,.7z"},
+     {"Nintendo DS",     "NDS",  "nds",          "",
+      "com.dsemu.drastic",
+      "-n com.dsemu.drastic/.DraSticActivity -a android.intent.action.VIEW -d {file.uri} --activity-clear-task --activity-clear-top",
 @@ -262,7 +262,7 @@ static const SystemDef kXmbSystemDefs[] = {
      {"PSP",             "PSP",  "psp",          "",
       "org.ppsspp.ppsspp",
@@ -83618,7 +83641,7 @@ index 00000000000..6615196a6a0
 +}  // namespace nanomove
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMoveGate.h b/frameworks/base/cmds/gammaos-nano/NanoMoveGate.h
 new file mode 100644
-index 00000000000..45cda392bc0
+index 00000000000..09296ba5f45
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMoveGate.h
 @@ -0,0 +1,152 @@
@@ -83674,7 +83697,7 @@ index 00000000000..45cda392bc0
 +        "com.retroarch.aarch64", "org.ppsspp.ppsspp", "com.flycast.emulator", "com.dsemu.drastic",
 +        "org.mupen64plusae.v3.fzurita", "com.armsx2", "org.scummvm.scummvm", "org.vita3k.emulator",
 +        "org.dolphinemu.dolphinemu", "org.azahar_emu.azahar", "com.rfandango.haku_x", "com.seedlessds.app",
-+        "me.magnum.melondualds", "com.gammaos.drasticsf"};
++        "me.magnum.melondualds", "com.gammaos.drasticsf", "com.joeysretro.joey64"};
 +    return kPkgs;
 +}
 +
@@ -106498,10 +106521,10 @@ index 00000000000..f15b2eb84ca
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/buttonmap/retropad.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/buttonmap/retropad.json
 new file mode 100644
-index 00000000000..cb70d5107ef
+index 00000000000..9acd1cb1961
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/buttonmap/retropad.json
-@@ -0,0 +1,931 @@
+@@ -0,0 +1,909 @@
 +{
 +  "version": 1,
 +  "note": "RetroArch core -> console buttons, per RetroPad id (button_map_overlay_plan.md 3.1, each core's source at the shipped version). Values are anchor ids of the console's drawing (controllers.json), or the console's own name for a control the drawing lacks. RetroPad b/a/y/x are bottom/right/left/top. up/down/left/right go to the drawing's d-pad unless 'dpad' says otherwise (an anchor such as stick-l, or '' for none). lstick/rstick expand to <anchor>:up/down/left/right; l_x+ ... r_y- name one half. 'library' is the core's library_name, the folder RetroArch keeps its overrides, remaps and options in.",
@@ -106680,28 +106703,6 @@ index 00000000000..cb70d5107ef
 +        "r": "btn-r",
 +        "start": "btn-start",
 +        "select": "btn-select"
-+      }
-+    },
-+    "mupen64plus_next_gles3": {
-+      "library": "Mupen64Plus-Next",
-+      "systems": [
-+        "n64"
-+      ],
-+      "map": {
-+        "b": "btn-a",
-+        "y": "btn-b",
-+        "a": "C-Right (hold R2)",
-+        "x": "C-Up (hold R2)",
-+        "l": "btn-l",
-+        "r": "btn-r",
-+        "l2": "btn-z",
-+        "r2": "C-button mode (hold)",
-+        "start": "btn-start",
-+        "lstick": "stick-l",
-+        "r_x+": "c-right",
-+        "r_x-": "c-left",
-+        "r_y+": "c-down",
-+        "r_y-": "c-up"
 +      }
 +    },
 +    "mednafen_vb": {
@@ -122243,10 +122244,27 @@ index 1246c65ae29..65ae1dea538 100644
  }
 \ No newline at end of file
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/daijishou/Nintendo64.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/daijishou/Nintendo64.json
-index 549394df775..85fde18228f 100644
+index 549394df775..9b7568efa4d 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/daijishou/Nintendo64.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/daijishou/Nintendo64.json
-@@ -153,6 +153,46 @@
+@@ -24,6 +24,16 @@
+     "extra": ""
+   },
+   "playerList": [
++    {
++      "name": "n64 - Joey64",
++      "uniqueId": "n64.com.joeysretro.joey64",
++      "description": "Supported extensions: n64, v64, z64, zip, 7z.",
++      "acceptedFilenameRegex": "^(.*)\\.(?:n64|v64|z64|zip|7z)$",
++      "amStartArguments": "-n com.joeysretro.joey64/com.joeysretro.joey64.MainActivity\n -a android.intent.action.VIEW\n -d {file.uri}",
++      "killPackageProcesses": false,
++      "killPackageProcessesWarning": true,
++      "extra": ""
++    },
+     {
+       "name": "n64 - org.mupen64plusae.v3.fzurita",
+       "uniqueId": "n64.org.mupen64plusae.v3.fzurita",
+@@ -153,6 +163,36 @@
        "killPackageProcesses": true,
        "killPackageProcessesWarning": true,
        "extra": ""
@@ -122280,26 +122298,16 @@ index 549394df775..85fde18228f 100644
 +      "killPackageProcesses": false,
 +      "killPackageProcessesWarning": true,
 +      "extra": ""
-+    },
-+    {
-+      "name": "n64 - Joey64",
-+      "uniqueId": "n64.com.joeysretro.joey64",
-+      "description": "Supported extensions: n64, v64, z64, zip, 7z.",
-+      "acceptedFilenameRegex": "^(.*)\\.(?:n64|v64|z64|zip|7z)$",
-+      "amStartArguments": "-n com.joeysretro.joey64/com.joeysretro.joey64.MainActivity\n -a android.intent.action.VIEW\n -d {file.uri}",
-+      "killPackageProcesses": false,
-+      "killPackageProcessesWarning": true,
-+      "extra": ""
      }
    ]
  }
 \ No newline at end of file
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/daijishou/Nintendo64DD.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/daijishou/Nintendo64DD.json
 new file mode 100644
-index 00000000000..ced9b4a54aa
+index 00000000000..bedd7cac50a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/daijishou/Nintendo64DD.json
-@@ -0,0 +1,72 @@
+@@ -0,0 +1,52 @@
 +{
 +  "databaseVersion": 14,
 +  "revisionNumber": 1,
@@ -122321,22 +122329,12 @@ index 00000000000..ced9b4a54aa
 +  },
 +  "playerList": [
 +    {
-+      "name": "n64dd - RetroArch 64 - mupen64plus_next_gles3",
-+      "uniqueId": "n64dd.ra64.mupen64plus_next_gles3",
-+      "description": "Supported extensions: n64, v64, z64, ndd, bin, u1.",
-+      "acceptedFilenameRegex": "^(.*)\\.(?:n64|v64|z64|ndd|bin|u1)$",
-+      "amStartArguments": "-n com.retroarch.aarch64/com.retroarch.browser.retroactivity.RetroActivityFuture\n -e ROM {file.path}\n -e LIBRETRO mupen64plus_next_gles3\n -e CONFIGFILE /storage/emulated/0/Android/data/com.retroarch.aarch64/files/retroarch.cfg",
-+      "killPackageProcesses": true,
-+      "killPackageProcessesWarning": true,
-+      "extra": ""
-+    },
-+    {
-+      "name": "n64dd - RetroArch 64 - parallel_n64",
-+      "uniqueId": "n64dd.ra64.parallel_n64",
-+      "description": "Supported extensions: n64, v64, z64, bin, u1, ndd.",
-+      "acceptedFilenameRegex": "^(.*)\\.(?:n64|v64|z64|bin|u1|ndd)$",
-+      "amStartArguments": "-n com.retroarch.aarch64/com.retroarch.browser.retroactivity.RetroActivityFuture\n -e ROM {file.path}\n -e LIBRETRO parallel_n64\n -e CONFIGFILE /storage/emulated/0/Android/data/com.retroarch.aarch64/files/retroarch.cfg",
-+      "killPackageProcesses": true,
++      "name": "n64dd - Joey64",
++      "uniqueId": "n64dd.com.joeysretro.joey64",
++      "description": "Supported extensions: ndd, d64, zip, 7z.",
++      "acceptedFilenameRegex": "^(.*)\\.(?:ndd|d64|zip|7z)$",
++      "amStartArguments": "-n com.joeysretro.joey64/com.joeysretro.joey64.MainActivity\n -a android.intent.action.VIEW\n -d {file.uri}",
++      "killPackageProcesses": false,
 +      "killPackageProcessesWarning": true,
 +      "extra": ""
 +    },
@@ -122356,16 +122354,6 @@ index 00000000000..ced9b4a54aa
 +      "description": "Supported extensions: bin, d64, n64, ndd, u1, v64, z64, 7z, zip.",
 +      "acceptedFilenameRegex": "^(.*)\\.(?:bin|d64|n64|ndd|u1|v64|z64|7z|zip)$",
 +      "amStartArguments": "-n org.mupen64plusae.v3.alpha/paulscode.android.mupen64plusae.SplashActivity\n -a android.intent.action.VIEW\n -d {file.uri}",
-+      "killPackageProcesses": false,
-+      "killPackageProcessesWarning": true,
-+      "extra": ""
-+    },
-+    {
-+      "name": "n64dd - Joey64",
-+      "uniqueId": "n64dd.com.joeysretro.joey64",
-+      "description": "Supported extensions: ndd, d64, zip, 7z.",
-+      "acceptedFilenameRegex": "^(.*)\\.(?:ndd|d64|zip|7z)$",
-+      "amStartArguments": "-n com.joeysretro.joey64/com.joeysretro.joey64.MainActivity\n -a android.intent.action.VIEW\n -d {file.uri}",
 +      "killPackageProcesses": false,
 +      "killPackageProcessesWarning": true,
 +      "extra": ""
@@ -204157,10 +204145,10 @@ index 00000000000..a064121d604
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
 new file mode 100644
-index 00000000000..a463c79dff4
+index 00000000000..159de6f4552
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
-@@ -0,0 +1,2077 @@
+@@ -0,0 +1,2073 @@
 +// The button map's per-emulator readers on fixture trees laid out like the device (T1, T2), and
 +// build()'s rows through the pad model. Each fixture is an excerpt of a shipped config (RetroArch's
 +// payload) or written from the emulator's format at the shipped version (button_map_overlay_plan.md §3).
@@ -204647,11 +204635,7 @@ index 00000000000..a463c79dff4
 +    EXPECT_EQ("B", m["btn-1"]);
 +    EXPECT_EQ("A", m["btn-2"]);
 +    EXPECT_EQ(0u, m.count("btn-mode"));
-+    // N64 on mupen64plus: the right stick is the C buttons.
-+    m = rows(build(env("retroarch/shipped"), game("retroarch", "n64", "mupen64plus_next_gles3"), pad, cat()), pad);
-+    EXPECT_EQ("Right stick Up", m["c-up"]);
-+    EXPECT_EQ("L2", m["btn-z"]);
-+    EXPECT_EQ("A", m["C-Right (hold R2)"]);
++    // (No N64 RetroArch core is shipped any more: Joey64 and M64Plus FZ are the Nintendo 64 emulators.)
 +}
 +
 +// Beetle WonderSwan (libretro.c update_input): landscape X1-X4 on the D-pad, Y1-Y4 on R2/R1/L2/L1;
@@ -205373,7 +205357,7 @@ index 00000000000..a463c79dff4
 +        {"seedless", {"seedlessds"}}, {"hakux", {"hakux"}}};
 +    const std::vector<std::pair<std::string, std::string>> raCores = {
 +        {"snes9x", "snes"}, {"mgba", "gba"}, {"mesen", "nes"}, {"genesis_plus_gx", "genesis"},
-+        {"mednafen_psx_hw", "psx"}, {"mupen64plus_next_gles3", "n64"}, {"fbneo", "arcade"}};
++        {"mednafen_psx_hw", "psx"}, {"fbneo", "arcade"}};
 +    int checked = 0;
 +    auto check = [&](const std::string& what, const std::string& text) {
 +        if (text.empty()) return;
@@ -209629,7 +209613,7 @@ index 00000000000..4679657526f
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuSync_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuSync_test.cpp
 new file mode 100644
-index 00000000000..37b40273669
+index 00000000000..3825c1db836
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuSync_test.cpp
 @@ -0,0 +1,711 @@
@@ -209767,7 +209751,7 @@ index 00000000000..37b40273669
 +    std::set<std::string> emus;
 +    for (const auto& it : emusync::items()) emus.insert(it.emu);
 +    for (const char* e : {"retroarch", "ppsspp", "m64plus", "dolphin", "armsx2", "scummvm", "vita3k", "azahar",
-+                          "watermelonds", "seedlessds", "hakux", "drastic"})
++                          "watermelonds", "seedlessds", "hakux", "drastic", "joey64"})
 +        EXPECT_TRUE(emus.count(e)) << e;
 +}
 +
@@ -213089,7 +213073,7 @@ index 00000000000..d1621ede567
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoLaunch_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLaunch_test.cpp
 new file mode 100644
-index 00000000000..07499bdf363
+index 00000000000..1acbd1e2efd
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLaunch_test.cpp
 @@ -0,0 +1,937 @@
@@ -213307,7 +213291,7 @@ index 00000000000..07499bdf363
 +// Standalone (non-RetroArch-core) templates: the ones a system's launchIntent carries.
 +std::vector<Template> bundledTemplates() {
 +    std::vector<Template> out = {
-+        {"kXmbSystemDefs N64", "-n org.mupen64plusae.v3.fzurita/paulscode.android.mupen64plusae.SplashActivity -a android.intent.action.VIEW -d {file.uri}"},
++        {"kXmbSystemDefs N64", "-n com.joeysretro.joey64/com.joeysretro.joey64.MainActivity -a android.intent.action.VIEW -d {file.uri}"},
 +        {"kXmbSystemDefs NDS", "-n com.dsemu.drastic/.DraSticActivity -a android.intent.action.VIEW -d {file.uri} --activity-clear-task --activity-clear-top"},
 +        {"kXmbSystemDefs PSP", "-n org.ppsspp.ppsspp/.PpssppActivity -a android.intent.action.VIEW -d {file.uri} -t application/octet-stream --activity-clear-task --activity-clear-top"},
 +        {"kXmbSystemDefs DC", "-n com.flycast.emulator/com.flycast.emulator.MainActivity -a android.intent.action.VIEW -d {file.uri}"},
@@ -233163,7 +233147,7 @@ index 00000000000..00ed5e9be7f
 +    }
 +}
 diff --git a/frameworks/base/services/core/java/com/android/server/gammaos/NanoNetBridge.java b/frameworks/base/services/core/java/com/android/server/gammaos/NanoNetBridge.java
-index b91d1046e25..0939d2f77b3 100644
+index b91d1046e25..0995ae359af 100644
 --- a/frameworks/base/services/core/java/com/android/server/gammaos/NanoNetBridge.java
 +++ b/frameworks/base/services/core/java/com/android/server/gammaos/NanoNetBridge.java
 @@ -31,18 +31,29 @@ import android.content.BroadcastReceiver;
@@ -233200,7 +233184,7 @@ index b91d1046e25..0939d2f77b3 100644
          }
      };
  
-+    // "<package>|<volume>|<path>" (NanoUriGrant.parse: hakuX, Azahar, SeedlessDS, WatermelonDS and
++    // "<package>|<volume>|<path>" (NanoUriGrant.parse: hakuX, Azahar, SeedlessDS, WatermelonDS, Joey64 and
 +    // ScummVM, any folder but a volume's root and the protected ones, the app's own Android
 +    // folders included): uri_grant
 +    // gives the package the folder as if the user had picked it in the system folder picker, for
@@ -233559,10 +233543,10 @@ index 00000000000..c9c8e9951b1
 +}
 diff --git a/frameworks/base/services/core/java/com/android/server/gammaos/NanoUriGrant.java b/frameworks/base/services/core/java/com/android/server/gammaos/NanoUriGrant.java
 new file mode 100644
-index 00000000000..e408068f9c8
+index 00000000000..4ab3b6dc1bb
 --- /dev/null
 +++ b/frameworks/base/services/core/java/com/android/server/gammaos/NanoUriGrant.java
-@@ -0,0 +1,207 @@
+@@ -0,0 +1,208 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -233594,12 +233578,13 @@ index 00000000000..e408068f9c8
 +    /**
 +     * The apps Nano gives folders as if picked in the system folder picker: hakuX its ROM folders,
 +     * Azahar and SeedlessDS their own, WatermelonDS and ScummVM the folders their settings name, ARMSX2
-+     * the system folder Nano seeds its game list with (NanoRomSeed: it lists a folder only while the
-+     * system holds a grant for it).
++     * and Dolphin the system folders Nano seeds their game lists with (NanoRomSeed: ARMSX2 lists a
++     * folder only while the system holds a grant for it), Joey64 its ROMs folder and its data folder
++     * (its first-run hook, mods/joey64-first-run.hook).
 +     */
 +    private static final String[] APPS = {
 +        "com.rfandango.haku_x", "org.azahar_emu.azahar", "com.seedlessds.app", "me.magnum.melondualds",
-+        "org.scummvm.scummvm", "com.armsx2", "org.dolphinemu.dolphinemu"
++        "org.scummvm.scummvm", "com.armsx2", "org.dolphinemu.dolphinemu", "com.joeysretro.joey64"
 +    };
 +    /**
 +     * Top-level folders never given: Android (but the app's own folders in it: other apps' files

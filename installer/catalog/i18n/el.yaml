@@ -112,7 +112,6 @@
 "Neo Geo Pocket": "Neo Geo Pocket"
 "Nintendo 3DS": "Nintendo 3DS"
 "Nintendo 64": "Nintendo 64"
-"Nintendo 64 (RetroArch)": "Nintendo 64 (RetroArch)"
 "Nintendo DS": "Nintendo DS"
 "On the very first boot the screen may stay blank for up to a minute. This is normal; wait for the boot screen to appear.": "Στην πολύ πρώτη εκκίνηση η οθόνη μπορεί να μείνει κενή έως και ένα λεπτό. Αυτό είναι φυσιολογικό· περιμένετε να εμφανιστεί η οθόνη εκκίνησης."
 "On the {device}, open Settings, About and tap Build number seven times. Then, in Settings, Developer options, turn on USB debugging and OEM unlocking. Connect the {device} to this computer while it's on; it restarts into fastboot mode for the installation.": "Στο {device}, ανοίξτε Ρυθμίσεις, Σχετικά με το τηλέφωνο και πατήστε επτά φορές τον Αριθμό έκδοσης. Έπειτα, στις Ρυθμίσεις, Επιλογές για προγραμματιστές, ενεργοποιήστε τον Εντοπισμό σφαλμάτων USB και το Ξεκλείδωμα OEM. Συνδέστε το {device} σε αυτόν τον υπολογιστή ενώ είναι ενεργοποιημένο· επανεκκινεί σε λειτουργία fastboot για την εγκατάσταση."

@@ -112,7 +112,6 @@
 "Neo Geo Pocket": "Neo Geo Pocket"
 "Nintendo 3DS": "Nintendo 3DS"
 "Nintendo 64": "Nintendo 64"
-"Nintendo 64 (RetroArch)": "Nintendo 64 (RetroArch)"
 "Nintendo DS": "Nintendo DS"
 "On the very first boot the screen may stay blank for up to a minute. This is normal; wait for the boot screen to appear.": "İlk açılışta ekran bir dakikaya kadar boş kalabilir. Bu normaldir; açılış ekranının görünmesini bekleyin."
 "On the {device}, open Settings, About and tap Build number seven times. Then, in Settings, Developer options, turn on USB debugging and OEM unlocking. Connect the {device} to this computer while it's on; it restarts into fastboot mode for the installation.": "{device} cihazında Ayarlar, Hakkında'yı açın ve Derleme numarasına yedi kez dokunun. Ardından Ayarlar, Geliştirici seçenekleri'nde USB hata ayıklama ve OEM kilit açma seçeneklerini açın. {device} açıkken bu bilgisayara bağlayın; kurulum için fastboot moduna yeniden başlar."
