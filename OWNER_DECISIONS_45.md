@@ -992,3 +992,45 @@ Review of everything merged since test 49 (`9c5476c`) up to `7344708` (imefix49,
 - **A launch over a game the Back hold left saving** (launchhang): a different app's launch within about 10 s also ESCs and then force-stops the saving game (NanoLaunchGuard `useLaunchedApp`, intended by its test); a save longer than that is cut. Limit it to the same package or a game that never drew?
 - **The launch watch** wants a window from exactly the launched package: an app whose first activity hands off to another package is stopped after 30 s.
 - **Nano's keyboard fallback** may enable an installed keyboard the user never enabled (Android's consent warning skipped) when no system keyboard is enabled.
+
+## swaproles: the built-in screen as the main screen swaps the roles properly (owner report, 2026-12-10; TODO.md, "Built-in screen as the main screen (swaproles)")
+
+The report: "Making the bottom screen the main screen doesn't swap roles properly. The game moves to the bottom screen, but the quick menu stays on the bottom screen and pauses, and apps launch on the bottom screen. When the game closed the top screen is just now blank." Found in the Cube's log of 2026-12-10 (swaproles_evidence.log): after the swap Nano logged `UI on the monitor`, `dual screen off`, `overlay: suspending com.retroarch.aarch64`, `shown (translucent live-app + scrim, drop_input=1)`: it treated the swapped arrangement as a single screen. system_server was already right (it names the monitor as the second screen); Nano had only the usual arrangement (the monitor main, the Cube's screen second) built in. Not run on a device.
+
+### swaproles-1: one rule for the roles, whichever physical screen holds them
+- Chosen here: the MAIN screen (display 0) runs the game, owns the controller and shows Nano's home; the SECOND screen takes Nano's menus over a game, the apps opened beside a game and Nano's backdrop when idle. With the built-in screen main, Nano now makes the same second-screen surfaces on the monitor that it makes on the Cube's screen when the monitor is main (`nanodisplay::secondScreen`, `followDisplay0` and the start-up in NanoMenu.cpp; only while system_server says the built-in screen is the main screen, `sys.gammaos.display.main_now` = panel). `mDualPanel` is on then and `secondIsMonitor()` (`mDualPanel && !mTargetMonitor`) tells the two arrangements apart; every new branch is behind it, so the usual arrangement runs the same code as before. `mMonitorSecond` stays for the moment before system_server names the arrangement.
+- To change: `nanodisplay::secondScreen` (NanoDisplayTarget.cpp), the gate in `followDisplay0`.
+
+### swaproles-2: the menu over a game, and a monitor with no mouse (OWNER DECIDED 2026-12-10)
+- The monitor has no touchscreen, so a menu on it can be operated only by a mouse. Chosen by whether a mouse is connected (`nanoroles::menuPlaceOnMonitor`, NanoScreenRoles.h; the mouse is looked for once a second at most, an input device with relative X and Y and a left button):
+  - **A mouse is connected:** the Quick Menu, Applications and power-hold menu are on the monitor, touch-only as on the Cube's screen: the game keeps running and keeps the controller (no drop_input), Nano does not read the pad for the menu. Apps open beside the game on the monitor.
+  - **No mouse (the owner's choice, `kMenuPlaceWithoutPointer = MenuPlace::MainSingle`):** the menu stays on the Cube's screen over the game and the game is PAUSED, exactly as on a single screen; the pad drives it and the controller never has focus on the second screen. The Quick Menu is always reachable.
+- Consequence the owner accepted: without a mouse, apps also open on the built-in screen (not beside the game on the monitor), and the menus pause the game. The owner chose this over symmetric behaviour (the menu on the monitor with the controller and the game running, `MenuPlace::SecondPad`). With a mouse connected the monitor takes the menus and apps, and the game is not paused. Unplugging the mouse with the menu up moves the menu to the Cube's screen and pauses the game.
+- The SecondPad code (`secondPadMenu`, `mSecondPadRaise`, `secondPadMenuEnds`, the `secondPad` argument of `raiseTreatment`) is left in place but unreachable, with its tests: it is one constant away from being used again and removing it unbuilt was not worth the risk.
+- To change: `kMenuPlaceWithoutPointer` (NanoScreenRoles.h).
+
+### swaproles-3: apps opened from Nano
+- Chosen here: an app opens on the second screen when Open on Monitor was chosen for it (with the built-in screen main, the monitor is the second screen), and otherwise beside a game when the second screen can be operated: a mouse connected for the monitor; the Cube's screen always can. Otherwise, and with no game running, it opens on the main screen as always. Why: an app on a monitor with no mouse would have nothing to operate it (the controller belongs to the main screen). Android Settings from Nano follows the same rule. An app moved by Move to Other Screen goes where the move says.
+- With no mouse on the monitor, apps therefore still open on the Cube's screen unless Open on Monitor was chosen for them (Search and the Applications menu included). To open them on the monitor without a mouse, choose Open on Monitor for the app, which is honoured as chosen.
+- To change: `nanoroles::openOnSecond` (NanoScreenRoles.h), `NanoMenu::panelOpenWanted` and `panelLaunch` (NanoMenuOverlay.cpp). The display an app starts on is `secondDisplayId()`: `sys.gammaos.display.second` while the monitor is the second screen.
+
+### swaproles-4: Open on Monitor / Open on Built-in Screen mean the screens, not the roles
+- The choices are stored per physical screen as before (`screen_monitor_pkgs`, `screen_panel_pkgs`); the roles map onto them (monitor = second while the built-in screen is main). The rows show whenever the second screen exists.
+- To change: `panelOpenWanted`.
+
+### swaproles-5: the second screen is never blank: Nano's backdrop
+- Chosen here: the monitor, as the second screen, shows Nano's backdrop (the wave or the wallpaper) while nothing else is there, whichever theme, and again after a game closes. The themes' own second screens (the DSi carousel, the Minima boxart panel, the ES-DE game list, the keyboard) are drawn for the Cube's touch panel and could not be touched on a monitor, so they stay off it (`esdeSplit` is for a monitor main screen only). The pass is laid out by the surface's own size, so 2560x1440 works as 720x720 does; it is drawn every other frame (the monitor is some 20 times the pixels), the wave advancing by two frames. Unproven on the Cube: the frame cost at 2560x1440 against the last build (TODO.md).
+- To change: the `secondIsMonitor()` branch of the second pass (NanoMenuRender.cpp), `skipMonitorSecond`.
+
+### swaproles-6: the touchscreen and pop-ups
+- Chosen here: the built-in touchscreen belongs to the game on the main screen: while Nano's UI is on the monitor its touches are ignored (`nanodisplay::touchRoute` with `secondIsMonitor`), and the CPU Quick Menu (nano-rescue) goes to the monitor with the UI (`rescuePlace`). Pop-ups, the home's menus and settings stay on the Cube's screen, with the controller and touch (`nanoroles::promptOnSecond`, `homeUiOnSecond`): only a menu over a game goes to the monitor.
+- To change: `touchRoute`, `promptToSecond`, `panelUiRaw`.
+
+### swaproles-7: if the mouse goes while a menu is up
+- Chosen here: a touch-only menu on the monitor ends when the mouse is gone (as when Touch Input turns off on the Cube's screen): the menu moves to the Cube's screen and the game pauses, as on a single screen (swaproles-2: the controller never operates a menu on the monitor).
+
+### swaproles-8: Linux
+- No Dual Screen on Linux: nothing to match. The decisions are in a shared header (NanoScreenRoles.h) with host tests, for nanoplat to use if Dual Screen ever comes.
+
+### swaproles-9: not proven, known gaps
+- Not run on a device. The framework side (LogicalDisplayMapper, GammaosInputMode) was read, not changed: a mouse pointer reaching an app on a monitor display, and Android's own mouse focus moving between displays, are unproven. drastic-nano (the DS player) still draws no bottom screen on the monitor with the built-in screen main (its own display choice, as before).

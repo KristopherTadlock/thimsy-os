@@ -29,7 +29,7 @@ class DualFocus(dual.Sections):
     def test_the_decision_lives_in_the_shared_header(self):
         plan = self.left(PLAN)
         self.assertIn("inline Treatment raiseTreatment(RaiseKind kind, nanofocus::FocusKind focus, bool dualOverGame,\n"
-                      "                                bool promptFromMainApp = true)", plan)
+                      "                                bool promptFromMainApp = true, bool secondPad = false)", plan)
         # Review 49 (owner, 2026-12-08): a pop-up the main screen's app did not ask for is touch-only too.
         self.assertIn("(kind == RaiseKind::Prompt && !promptFromMainApp)", plan)
         self.assertIn("inline bool isPadEvent(int type, int code)", plan)
@@ -43,7 +43,7 @@ class DualFocus(dual.Sections):
 
     def test_overlay_show_asks_the_decision_before_it_drops_input_or_freezes(self):
         show = dual.function(self.left(OVERLAY), "void NanoMenu::overlayShow() {")
-        self.assertIn("nanosuspend::raiseTreatment(kind, mRaiseFocus.kind, dualGameOnMain(), !mPromptToSecond)", show)
+        self.assertIn("nanosuspend::raiseTreatment(kind, mRaiseFocus.kind, dualGameOnMain(), !mPromptToSecond, secondPad)", show)
         # Review 49: the panel's surfaces are made before the decision (a parked overlay has none yet).
         self.assertLess(show.index("if (mDualPanel && mSecondaryEglSurfaces.empty()) setupSecondaryEglSurfaces();"),
                         show.index("nanosuspend::raiseTreatment("))
@@ -64,7 +64,7 @@ class DualFocus(dual.Sections):
         self.assertIn("overlayMenuRaised(nanosuspend::raiseKindForSummon(overlayraise::kSummonQuickMenu))",
                       self.left(PROMPT))
         raised = dual.function(text, "void NanoMenu::overlayMenuRaised(nanosuspend::RaiseKind kind) {")
-        self.assertIn("nanosuspend::raiseTreatment(kind, mRaiseFocus.kind, dualGameOnMain())", raised)
+        self.assertIn("nanosuspend::raiseTreatment(kind, mRaiseFocus.kind, dualGameOnMain(), true, secondPad)", raised)
         # Over a touch-only menu a menu that needs the pad (the controller view) takes the pad back.
         self.assertIn('if (mDualTouchOnly) property_set("sys.gammaos.nano.drop_input", "1");', raised)
         # A refused move re-freezes the app only for a menu that froze it.
@@ -72,7 +72,10 @@ class DualFocus(dual.Sections):
 
     def test_touch_only_needs_the_second_screen_to_show_the_menu(self):
         text = self.left(OVERLAY)
-        game = dual.function(text, "bool NanoMenu::dualGameOnMain() const {")
+        # dualGameOnMain keeps the touch input check; what it shares with the pad-on-the-monitor menu is in
+        # dualGameBehind (swaproles49).
+        game = (dual.function(text, "bool NanoMenu::dualGameOnMain() const {") +
+                dual.function(text, "bool NanoMenu::dualGameBehind() const {"))
         for cond in ("!mDualPanel", "mSecondaryEglSurfaces.empty()", "mPromptStandalone", "mPromptRaise", "mOskOverApp",
                      "gameOnMonitor()", "mOverlayPausedPkg != mPanelApp",
                      'persist.gammaos.nano.touch_input'):
@@ -200,7 +203,7 @@ class DualFocusReview49(dual.Sections):
 
     def test_a_touch_only_menu_holds_the_panels_touches(self):
         sync = dual.function(self.left(OVERLAY), "void NanoMenu::panelTouchSync() {")
-        self.assertIn("if (mDualTouchOnly && uiOnPanel && !mSecondaryAppliedLayerStacks.empty() &&", sync)
+        self.assertIn("if (mDualTouchOnly && uiOnPanel && secondDisp >= 0)", sync)
         self.assertIn('property_set("sys.gammaos.nano.touch_hold", std::to_string(hold).c_str());', sync)
         self.assertIn('property_set("sys.gammaos.nano.touch_only", touchOnly ? "1" : "0");', sync)
         rec = dual.function(self.left(OVERLAY), "void NanoMenu::overlayTouchOnlyReconcile() {")
@@ -235,7 +238,7 @@ class DualFocusReview49(dual.Sections):
         self.assertIn('return req.appPkg != android::base::GetProperty("sys.gammaos.gamepad.fg_pkg", "");', to2)
         self.assertIn("if (req.appPkg.empty()) return true;", to2)
         self.assertIn("persist.gammaos.nano.touch_input", to2)
-        game = dual.function(ov, "bool NanoMenu::dualGameOnMain() const {")
+        game = dual.function(ov, "bool NanoMenu::dualGameBehind() const {")
         self.assertIn("((mPromptStandalone || mPromptRaise) && !mPromptToSecond)", game)
         prompt = self.left(PROMPT)
         self.assertLess(prompt.index("mPromptToSecond = promptToSecond(req);"), prompt.index("mPromptRaise = true;"))

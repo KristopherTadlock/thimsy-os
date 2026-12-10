@@ -78,7 +78,7 @@ class PanelTouch(dual.Sections):
         route = dual.function(ps3, "nanodisplay::TouchRoute NanoMenu::touchRouteNow() const {")
         for need in ("mPanelZonesLive", "mDualPanel", "mPanelApp.empty()", "!mSecondaryCreatedSize.empty()",
                      "!mPromptUp", "!dockNoticeShowing()", "!mPs3DlgActive", "!mPs3OptActive", "!quickMenuOpen()",
-                     "nanodisplay::touchRoute(mTargetMonitor, mUiOnPanel, zones)"):
+                     "nanodisplay::touchRoute(mTargetMonitor, mUiOnPanel, zones, secondIsMonitor())"):
             self.assertIn(need, route)
         render = self.left(RENDER)
         # The panel's zones live in their own set (swapped in while drawing): a mouse click on the monitor

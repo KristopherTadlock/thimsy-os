@@ -2659,13 +2659,26 @@ screen. Main Screen and Controller Focus (below) change that.
   app on the Cube's screen moves to the monitor. It runs as a trial: Keep This
   Main Screen? shows on the Cube's screen, and after 15 s the monitor is the
   main screen again unless you choose Keep. Monitor swaps back at once.
-  - With the Cube's screen main, Nano works there as on a handheld, with
-    touch. The monitor is the second screen: it shows only the app moved
-    there (black with none), has no touch and no mouse pointer, and Nano
-    draws nothing on it. Controller Focus > Top Screen drives its app with
-    the controller, and Quick Menu > Second Screen App (Back, Close, Move to
-    Main Screen) works for it. Apps open on the Cube's screen then; Open on
-    Monitor and Open on Built-in Screen apply while the monitor is main.
+  - With the Cube's screen main, the roles are the same as with the monitor
+    main, with the screens exchanged: the game, Nano's home and the controller
+    are on the Cube's screen (with its touch), and the monitor is the second
+    screen. The monitor has no touchscreen, so it is operated only by a
+    mouse. Nano shows its backdrop (the wave or your wallpaper) on it while
+    nothing else is there, also after a game closes. With a mouse connected,
+    the Quick Menu, Applications and the power-hold menu over a game go to
+    the monitor, touch-only, and the game is not paused (it keeps the
+    controller). With no mouse they stay on the Cube's screen and pause the
+    game, exactly as on a single screen, and the controller drives them (it
+    never has focus on the monitor).
+    Pop-ups, the home's menus and settings stay on the Cube's screen. Apps
+    open on the monitor when you chose Open on Monitor for them, or beside a
+    game when a mouse is connected; with no mouse they open on the Cube's screen.
+    Controller Focus > Top Screen drives the second screen's app with the
+    controller, and Quick Menu > Second Screen App (Back, Close, Move to
+    Main Screen) works for it. Open on Monitor and Open on Built-in Screen
+    mean what they say with either screen main. With a mouse on the monitor,
+    the pointer is Nano's cursor there while a menu is up; Android's own
+    pointer for apps on the monitor is not proven.
   - A swap is refused while a game Nano started would restart on the new
     screen (an app in Android Games whose manifest doesn't say it is a
     game), while the DS player runs, while an emulator shows its second

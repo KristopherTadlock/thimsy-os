@@ -116,6 +116,13 @@ class Programs(util.TestCase):
                            "DualFocus.DualScreenWithNoGameIsAsBefore",
                            "DualFocus.OnlyThePadIsIgnoredNotTheChordTheTouchOrTheKeysThatReachTheQuickMenuAndHome")
 
+    def test_second_pad_treatment(self):
+        """The monitor as the second screen with no mouse (swaproles49): the menu over a game is on it with
+        the controller and the game is not paused; any other raise is as before."""
+        self.expect_passed(self.run_program("suspendplan"),
+                           "SecondPad.TheMenuIsOnTheMonitorWithTheControllerAndTheGameKeepsRunning",
+                           "SecondPad.EverythingElseIsAsBefore")
+
     def test_heartbeat(self):
         self.run_program("rescueshm")
 
