@@ -1167,3 +1167,33 @@ The report: "Making the bottom screen the main screen doesn't swap roles properl
 
 ### swaproles-9: not proven, known gaps
 - Not run on a device. The framework side (LogicalDisplayMapper, GammaosInputMode) was read, not changed: a mouse pointer reaching an app on a monitor display, and Android's own mouse focus moving between displays, are unproven. drastic-nano (the DS player) still draws no bottom screen on the monitor with the built-in screen main (its own display choice, as before).
+## armsx2cfg: ARMSX2's settings kept in emulator_config/armsx2 on the card (owner report, 2026-12-10; TODO.md, "ARMSX2's settings on the microSD card (build 50)")
+Report: "The settings for armsx2 are not being persisted correctly on the sd card". Read from the owner's Cube log and card listing (nothing was run): with the SD option on, ARMSX2's data folder (`systemDir`) was `<card>/Android/data/com.armsx2/files`, its own per-app folder on the card, not `<card>/emulator_config/armsx2`. Android deletes that folder with the app (uninstall, Clear data), so those settings were not kept. `emulator_config/armsx2` held an older twin (its `armsx2-settings.json` from 2026-12-07, its `recent_games.json` from 2026-11-22) while the newest settings were in the app folder. Move Emulator Files could not repair it: sdmove-1 counted a folder on the card as already there and left it. Not settled by the evidence: whether ARMSX2 chose that folder itself (a reinstall or Clear data with a card in, which is ARMSX2's default) or re-wrote `systemDir` after an earlier move; the fix below is right either way.
+
+### armsx2cfg-1: ARMSX2's own folder on the card is merged into emulator_config, not left there
+- Plan: sdmove-1 (a folder on the card stays where it is). That holds for a folder the user chose; it is wrong for `<card>/Android/data/com.armsx2`, which is not a place for settings.
+- Chosen: for ARMSX2 only, a data folder that is `Android/data/com.armsx2` (or inside it) on the card in use (any spelling, any case) is merged into `emulator_config/armsx2` and ARMSX2 is pointed there (`systemDir`). A folder the user chose elsewhere on the card still stays (sdmove-1). When no folder is chosen at all (`systemDir` empty, after a reinstall or Clear data) and the card holds `Android/data/com.armsx2/files` with files in it, that folder is the source rather than the internal default (which holds only the BIOS and logs; anything else there would stay). Other emulators are unchanged (PPSSPP, Flycast and Vita3K may have the same gap; not checked).
+- To change: the `twin` test in the ARMSX2 block of `emuMoveStart` (NanoSdMove.cpp) and `sdIsAppPrivateFolder` (NanoAppFiles.cpp).
+
+### armsx2cfg-2: the merge, newest file wins, nothing is deleted
+- Chosen: a copy, not a move. Each file is copied when the card's copy of it is missing or older (by modification time); an equal or newer card file stays. A card file a newer one replaces first goes to Nano Backup (`emulator_config/armsx2/<same path>`; one already there is never overwritten: the file is saved beside it as `<name>.nanosave1`, `.nanosave2`, ... so a second merge cannot lose what the first kept; and if it cannot be saved the card file is left as it is). Nothing in ARMSX2's own folder is deleted or changed, and nothing on the card is deleted. Left out: `bios` (stays internal, as the BIOS installer puts it), `cache` and `logs`. `resources` is copied (the card copy must stand alone). Game files by extension are left out as in any ARMSX2 move.
+- To change: the twin branch in `emuMoveStart`; `Pair::replaceOlder`, `saveReplaced` and `relocate` in NanoFileJob.
+
+### armsx2cfg-3: paths in ARMSX2's settings follow
+- Chosen: after the merge, full paths under the old folder in `PCSX2-Android.ini` and `inis/PCSX2.ini` follow to the new one, now also the resources folder (`armsx2RewriteIni`'s `resourcesFollow`), and the same for strings in `armsx2-settings.json` that are the old folder or start with it plus `/` (plain or with escaped slashes; `armsx2RewriteJson`). The BIOS path keeps pointing at internal storage as before. Relative entries need nothing.
+- To change: `sdArmsx2IniFollow` (NanoSdMove.cpp).
+
+### armsx2cfg-4: the old folder is kept
+- Chosen: the old `Android/data/com.armsx2/files` on the card is left whole, so the owner's data is in two places (the memory cards and states twice) until they delete it; the log says so (`sdmove: ARMSX2 now uses ... its old folder ... was kept`). Android removes it with the app anyway. A stale `emulator_config/armsx2` twin needs nothing: its files are older and are replaced (and backed up), the rest stay.
+- To change: nothing to switch off; deleting the old folder is done by the owner.
+
+### armsx2cfg-5: when it is looked at
+- Chosen: no new trigger. The merge is part of Move Emulator Files and of the quiet look Nano takes after each game and when a card is adopted, which already run `emuMoveStart`. Once `systemDir` is in `emulator_config` nothing is left to do and the look does nothing. So if ARMSX2 is left on its own folder (a reinstall), the first game after it runs there and the look after that game merges and points it back; nothing is lost either way. Not done before a launch: a merge copies files and cannot wait in a launch.
+- To change: call `emuMoveStart` from `emuSettingsSyncLaunch` (it would hold the launch for the copy).
+
+### armsx2cfg-6: no card, and no Android folder grant
+- Chosen: with the card out nothing is changed (ARMSX2's `systemDir` keeps naming the card; what ARMSX2 does with a missing folder was not checked). A different card is handled by the existing settings sync, which points a copied `ARMSX2.xml` at the card in use. No folder grant through Android is made for ARMSX2: it takes a plain path and is in the card groups (`sys.gammaos.card_groups.com.armsx2=1`).
+- To change: set `systemDir` to `appdef::kArmsx2DefDir` when the card is out (an internal copy of the settings then starts and a merge back needs a rule for which is newer).
+
+### armsx2cfg-7: not proven
+- Nothing was built or run on a Cube. What the host tests and source pins cover: the folder test, both rewrites, and the merge and the pointing in the copy engine. The log line `sdmove: ARMSX2's folder ... is merged into` / `ARMSX2 now uses` shows it on the device; a later "systemDir" other than `emulator_config/armsx2` after a game means ARMSX2 itself re-writes it (then another design is needed, such as an app-side change).

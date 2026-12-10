@@ -932,6 +932,13 @@ It also changes Nano:
   Vita3K and Azahar are not moved: their whole user folder stays on internal
   storage, as hakuX's hard disk does below (the paragraph after this list). They reach the card by plain folder
   paths, which GammaOS's MediaProvider allows every app. SeedlessDS only takes a
+  without the BIOS, caches, resources and logs; one on the card in its own
+  app folder is merged in, see below), ScummVM (its saves), Vita3K (its whole memory card and
+  system, installed games included) and Azahar (its own folders: `config`,
+  `sdmc`, `nand`, `sysdata`, `cheats`, `states`, `load`, `dump` and the like,
+  not its caches, logs and shader caches, and not games kept in its folder).
+  They reach the card by plain folder
+  paths, which GammaOS's MediaProvider allows every app. Azahar only takes a
   folder picked in Android's folder picker, so Nano gives it the card's folder
   that way, through system_server. Dolphin (`Config`, `GameSettings`,
   `StateSaves`, `GC`, `Wii`, `Load`, `ResourcePacks`, `ScreenShots`, `GBA`) and hakuX (its save states: `files/native/states`) have no setting
@@ -1112,6 +1119,16 @@ It also changes Nano:
 - Flycast's `emu.cfg` and ARMSX2's `PCSX2-Android.ini` and `inis/PCSX2.ini`
   folders set by full path follow the move. ARMSX2's BIOS stays in its app
   folder, where ARMSX2 itself points it.
+- ARMSX2 keeps all of its data in one folder, `emulator_config/armsx2` on the
+  card (its settings, `armsx2-settings.json`, game settings, input profiles,
+  memory cards, states, covers, cheats, patches, shaders, textures and
+  resources). Started with a card in and no folder chosen, ARMSX2 makes its own
+  folder on the card instead (`Android/data/com.armsx2/files`), which Android
+  deletes with the app and which holds the newest settings. Move Emulator Files,
+  and the look Nano takes after each game, merge that folder into
+  `emulator_config/armsx2` (the newer file of each pair wins; the file it
+  replaces goes to Nano Backup), point ARMSX2 at it and leave the old folder
+  untouched, to delete when you are sure. Its BIOS, caches and logs stay out.
 - The universal hotkeys are bound where the emulators look after the move:
   PPSSPP's `controls.ini` on its memory stick, Flycast's mappings in its new home,
   and Dolphin's `Hotkeys.ini` on the card itself rather than through the link to it.

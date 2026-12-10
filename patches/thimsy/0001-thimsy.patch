@@ -5506,10 +5506,10 @@ index 00000000000..669ac292159
 +}  // namespace nanoabxy
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoAppFiles.cpp b/frameworks/base/cmds/gammaos-nano/NanoAppFiles.cpp
 new file mode 100644
-index 00000000000..bee7c19eb86
+index 00000000000..9255eb18083
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoAppFiles.cpp
-@@ -0,0 +1,634 @@
+@@ -0,0 +1,679 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -5648,6 +5648,16 @@ index 00000000000..bee7c19eb86
 +    for (auto& ch : a) ch = (char)tolower((unsigned char)ch);   // a card is FAT
 +    for (auto& ch : b) ch = (char)tolower((unsigned char)ch);
 +    return sdUnder(a, b) ? kSdMovedBefore : kSdLeftOnCard;
++}
++
++bool sdIsAppPrivateFolder(const std::string& path, const std::string& sd, const std::string& pkg, const std::string& root) {
++    if (path.empty() || pkg.empty() || sd.empty() || !sdSameVolume(path, sd, root)) return false;
++    std::string p = path;
++    if (p.compare(0, strlen(appdef::kExternalStorageTree), appdef::kExternalStorageTree) == 0) p = storageTreeDir(p);
++    std::string a = sdCanon(p), b = sdCanon(sd + "/Android/data/" + pkg);
++    for (auto& ch : a) ch = (char)tolower((unsigned char)ch);   // a card is FAT
++    for (auto& ch : b) ch = (char)tolower((unsigned char)ch);
++    return sdUnder(a, b);
 +}
 +
 +std::vector<std::pair<std::string, std::string>> azaharMoveParts(const std::string& from, const std::string& to) {
@@ -6081,7 +6091,41 @@ index 00000000000..bee7c19eb86
 +    return changed ? joinLines(lines) : cfg;
 +}
 +
-+std::string armsx2RewriteIni(const std::string& ini, const std::string& from, const std::string& to, const std::string& bios) {
++std::string armsx2RewriteJson(const std::string& json, const std::string& from, const std::string& to) {
++    if (from.empty() || to.empty() || from == to) return json;
++    // Android's JSON writer may write "/" as a backslash and a slash: both spellings are looked for.
++    const std::string slash = std::string(1, '\\') + "/";
++    auto escaped = [&](const std::string& s) {
++        std::string e;
++        for (char c : s) e += c == '/' ? slash : std::string(1, c);
++        return e;
++    };
++    std::string out = json;
++    const std::pair<std::string, std::string> spellings[] = {{from, to}, {escaped(from), escaped(to)}};
++    for (const auto& sp : spellings) {
++        const bool plain = sp.first == from;
++        std::string r;
++        size_t pos = 0;
++        for (;;) {
++            const size_t at = out.find(sp.first, pos);
++            if (at == std::string::npos) break;
++            const size_t end = at + sp.first.size();
++            // A string's start (so not part of a longer path), and its end or a folder boundary.
++            const bool starts = at > 0 && out[at - 1] == '"';
++            const bool ends = end < out.size()
++                              && (out[end] == '"' || (plain ? out[end] == '/' : out.compare(end, 2, slash) == 0));
++            r.append(out, pos, at - pos);
++            r += starts && ends ? sp.second : sp.first;
++            pos = end;
++        }
++        r.append(out, pos, std::string::npos);
++        out = r;
++    }
++    return out;
++}
++
++std::string armsx2RewriteIni(const std::string& ini, const std::string& from, const std::string& to, const std::string& bios,
++                             bool resourcesFollow) {
 +    static const char* const kStay[] = {"bios", "cache", "resources", "logs"};
 +    std::vector<std::string> lines = textLines(ini);
 +    bool changed = false, inFolders = false;
@@ -6102,7 +6146,8 @@ index 00000000000..bee7c19eb86
 +            const std::string rest = d.substr(from.size());
 +            const std::string top = rest.empty() ? rest : rest.substr(1, rest.find('/', 1) - 1);   // its first folder
 +            bool stays = false;
-+            for (const char* s : kStay) stays = stays || strcasecmp(top.c_str(), s) == 0;
++            for (const char* s : kStay)
++                stays = stays || (strcasecmp(top.c_str(), s) == 0 && !(resourcesFollow && !strcmp(s, "resources")));
 +            if (!stays) nv = to + rest;
 +        }
 +        if (nv.empty() || nv == value) continue;
@@ -6146,10 +6191,10 @@ index 00000000000..bee7c19eb86
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoAppFiles.h b/frameworks/base/cmds/gammaos-nano/NanoAppFiles.h
 new file mode 100644
-index 00000000000..777f91b9fc0
+index 00000000000..8b4f6a8be42
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoAppFiles.h
-@@ -0,0 +1,138 @@
+@@ -0,0 +1,151 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -6226,6 +6271,12 @@ index 00000000000..777f91b9fc0
 +// sdVolumeOf, and any case.
 +enum SdPlace { kSdElsewhere = 0, kSdMovedBefore, kSdLeftOnCard };
 +SdPlace sdCardPlace(const std::string& from, const std::string& sd, const std::string& root = std::string());
++// `path` is pkg's own app folder on the card sd (<card>/Android/data/<pkg>, or inside it), in any
++// spelling and any case. Android deletes it with the app (uninstall, Clear data), so it is not a
++// place emulator settings are kept: sdCardPlace calls it left on the card, but ARMSX2's is merged into
++// emulator_config instead.
++bool sdIsAppPrivateFolder(const std::string& path, const std::string& sd, const std::string& pkg,
++                          const std::string& root = std::string());
 +
 +// ---- Move Emulator Files to microSD ----
 +// Azahar's own folders in its user folder (CITRA_DIRECTORY), as Azahar names them, each a pair
@@ -6280,7 +6331,14 @@ index 00000000000..777f91b9fc0
 +// folders the move leaves (bios, cache, resources, logs): an absolute [Folders] entry under `from`
 +// follows the folder (a relative one already does); Bios, which stays, is set to `bios` when it is
 +// relative or was under `from`.
-+std::string armsx2RewriteIni(const std::string& ini, const std::string& from, const std::string& to, const std::string& bios);
++// resourcesFollow: the resources folder moved too (a merge from ARMSX2's own folder on the card copies it),
++// so its absolute entry follows like the others.
++std::string armsx2RewriteIni(const std::string& ini, const std::string& from, const std::string& to, const std::string& bios,
++                             bool resourcesFollow = false);
++// ARMSX2's armsx2-settings.json after its data folder moved from `from` to `to`: every string that
++// is `from` or starts with `from` + "/" (written plain, or with Android's escaped slashes) follows.
++// Unchanged when none is. Nothing else in the text is touched.
++std::string armsx2RewriteJson(const std::string& json, const std::string& from, const std::string& to);
 +
 +// The same, read from the app's files under root ("" on the device). Paths as the app writes them.
 +std::string ppssppMemstickAt(const std::string& root);   // "" = a folder picked through Android
@@ -33141,10 +33199,10 @@ index 812afc70f7b..c31d15827c8 100644
  };
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoFileJob.cpp b/frameworks/base/cmds/gammaos-nano/NanoFileJob.cpp
 new file mode 100644
-index 00000000000..033b48b8c13
+index 00000000000..2c66ab122da
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoFileJob.cpp
-@@ -0,0 +1,1129 @@
+@@ -0,0 +1,1154 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -33925,7 +33983,31 @@ index 00000000000..033b48b8c13
 +            result = 1;
 +        } else {
 +            ensureDirs(dirOf(dst));
-+            if (copyFd(in, dst, exists ? COPY_REPLACE : COPY_NEW, wio)) {
++            bool kept = true;   // a file this replaces is kept first (saveReplaced); else it stays as it is
++            if (checkAge && pr.saveReplaced && !pr.backup.empty()) {
++                const std::string bak0 = join(pr.backup, it.rel);
++                ensureDirs(dirOf(bak0));
++                // An earlier backup is never overwritten: the file goes beside it under the next free
++                // name (a.sav, a.sav.nanosave1, ...), so a second merge cannot lose what the first kept.
++                std::string bak;
++                for (int k = 0; k < 100 && bak.empty(); k++) {
++                    const std::string cand = k == 0 ? bak0 : bak0 + ".nanosave" + std::to_string(k);
++                    struct stat bst;
++                    if (lstat(cand.c_str(), &bst) != 0) bak = cand;
++                }
++                kept = false;
++                if (bak.empty()) {
++                    err = EEXIST;   // no free name: the card file stays as it is
++                } else {
++                    const int old = open(dst.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
++                    kept = old >= 0 && copyFd(old, bak, COPY_NEW | COPY_FSYNC, wio);
++                    if (!kept) err = errno;
++                    if (old >= 0) close(old);
++                }
++            }
++            if (!kept) {
++                result = 2;
++            } else if (copyFd(in, dst, exists ? COPY_REPLACE : COPY_NEW, wio)) {
 +                result = 0;
 +                it.created = !exists;
 +            } else {
@@ -34085,6 +34167,7 @@ index 00000000000..033b48b8c13
 +    const bool anyGroupLeft = std::any_of(pairs.begin(), pairs.end(), [&](const Pair& p) { return !groupOut(p.group); });
 +    bool clean = !cancelled() && (h.groupsApart ? anyGroupLeft : c.fail == 0);
 +    if (h.groupsApart && !cancelled() && !anyGroupLeft) res.allGroupsOut = true;
++    // (a pair only to be pointed at, relocate, goes through the same steps; its originals stay: skipped())
 +    const bool anyMove = std::any_of(pairs.begin(), pairs.end(), [](const Pair& p) { return p.move || p.relocate; });
 +    if (clean && anyMove) {
 +        // Everything copied on its drive before any original goes: one flush per destination drive,
@@ -34276,10 +34359,10 @@ index 00000000000..033b48b8c13
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoFileJob.h b/frameworks/base/cmds/gammaos-nano/NanoFileJob.h
 new file mode 100644
-index 00000000000..708294d2c46
+index 00000000000..e2c380c399f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoFileJob.h
-@@ -0,0 +1,161 @@
+@@ -0,0 +1,166 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -34334,6 +34417,11 @@ index 00000000000..708294d2c46
 +    std::vector<std::string> skipExts;   // files under src left out by extension, any case, no dot (games)
 +    int group = -1;
 +    std::string linkTo;                  // a move: a link to here replaces src (its program has no setting for it)
++    // (relocate, above, also serves a program's own twin of a folder merged in with replaceOlder: the
++    // originals stay where they are and the group's program is pointed at the copy.)
++    // With replaceOlder, not a move: a destination file a newer source replaces goes to backup first
++    // (the same relative path; one already there is kept), and is left alone if that fails.
++    bool saveReplaced = false;
 +    std::string srcRoot;                 // set: src must really be inside this folder (sdSourceRoot) when the job runs
 +    uint64_t spare = 0;                  // free bytes the destination's drive must keep after the copy (0: the usual 8 MB); internal storage, which the system itself needs
 +};
@@ -91903,10 +91991,10 @@ index 00000000000..a57e0a10a3d
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp b/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp
 new file mode 100644
-index 00000000000..40485609ef2
+index 00000000000..bcdd704e029
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp
-@@ -0,0 +1,4032 @@
+@@ -0,0 +1,4068 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -93837,16 +93925,38 @@ index 00000000000..40485609ef2
 +        std::string prefs;
 +        if (sdReadPrefs(kArmsx2Prefs, &prefs)) {
 +            bool chosen = false;
-+            const std::string from = armsx2SystemDirFrom(prefs, &chosen);
++            std::string from = armsx2SystemDirFrom(prefs, &chosen);
 +            const std::string to = card + "/armsx2";
-+            if (from[0] == '/' && from != to && (!chosen || sdExists(from)) && !onThisCard(kGroupArmsx2, from)) {
++            // No folder chosen (after a reinstall or Clear data): ARMSX2 starts in its own folder on the
++            // card when one is in, which is where its newest data is. That folder is the source then, not
++            // the internal default (which holds only the BIOS and logs).
++            if (!chosen) {
++                const std::string cardOwn = sd + "/Android/data/" + kArmsx2Pkg + "/files";
++                if (sdExists(cardOwn) && sdHasFiles(cardOwn, {"bios", "cache", "logs"})) from = cardOwn;
++            }
++            // Its own folder on the card (Android/data/com.armsx2/files, where ARMSX2 puts its data when it
++            // starts with no folder chosen and a card is in) is not a place for settings: Android deletes
++            // it with the app. Unlike the other folders on the card it is not left there (armsx2cfg-1).
++            const bool twin = from[0] == '/' && sdIsAppPrivateFolder(from, sd, kArmsx2Pkg);
++            if (from[0] == '/' && from != to && (!chosen || sdExists(from)) && (twin || !onThisCard(kGroupArmsx2, from))) {
 +                FileCopyPair p{rawStoragePath(from), to};
-+                p.move = true; p.backup = backup + "/armsx2"; p.group = kGroupArmsx2;
-+                p.skipDirs = {"bios", "cache", "resources", "logs"};
++                p.backup = backup + "/armsx2"; p.group = kGroupArmsx2;
 +                p.skipExts = sdGameExts("armsx2");
++                if (twin) {
++                    // Merged into the card's copy, the newest file of each winning, the one it replaces kept
++                    // in Nano Backup; ARMSX2 is pointed at the card's copy and nothing here is deleted.
++                    p.replaceOlder = p.saveReplaced = p.relocate = true;
++                    p.skipDirs = {"bios", "cache", "logs"};
++                    ALOGI("sdmove: ARMSX2's folder %s on the card is merged into %s (newest files win; it is kept)",
++                          from.c_str(), to.c_str());
++                } else {
++                    p.move = true;
++                    p.skipDirs = {"bios", "cache", "resources", "logs"};
++                }
 +                pairs.push_back(p);
 +                mSdMoveEmuDirs["armsx2"] = to;
 +                mSdMoveEmuDirs["armsx2-from"] = from;
++                if (twin) mSdMoveEmuDirs["armsx2-twin"] = "1";
 +                mFileJobStopPkgs.push_back(kArmsx2Pkg);
 +            }
 +        }
@@ -95329,19 +95439,30 @@ index 00000000000..40485609ef2
 +
 +// ARMSX2's settings name a folder by full path only when one was chosen; the BIOS stays in its app
 +// folder (ARMSX2 sets that path itself when it starts).
++// From ARMSX2's own folder on the card ("armsx2-twin") its resources came along, so they follow too, and
++// armsx2-settings.json (which may name folders by full path) follows with the inis.
 +static void sdArmsx2IniFollow(const std::map<std::string, std::string>& dirs) {
 +    const std::string from = sdEmuDir(dirs, "armsx2-from"), to = sdEmuDir(dirs, "armsx2");
 +    if (from.empty() || to.empty()) return;
++    const bool twin = !sdEmuDir(dirs, "armsx2-twin").empty();
 +    const std::string bios = std::string(appdef::kArmsx2DefDir) + "/bios";
 +    for (const char* ini : kArmsx2IniFiles) {
 +        const int err = nanora::raEditFile(to + ini, [&](std::string* t) {
-+            const std::string n = armsx2RewriteIni(*t, from, to, bios);
++            const std::string n = armsx2RewriteIni(*t, from, to, bios, twin);
 +            if (n == *t) return false;
 +            *t = n;
 +            return true;
 +        });
 +        if (err && err != ENOENT) ALOGW("sdmove: ARMSX2's %s: %s", ini + 1, strerror(err));
 +    }
++    if (!twin) return;
++    const int err = nanora::raEditFile(to + "/armsx2-settings.json", [&](std::string* t) {
++        const std::string n = armsx2RewriteJson(*t, from, to);
++        if (n == *t) return false;
++        *t = n;
++        return true;
++    });
++    if (err && err != ENOENT) ALOGW("sdmove: ARMSX2's armsx2-settings.json: %s", strerror(err));
 +}
 +
 +// Worker thread, after a clean copy: points a group's emulator at its folder on the card.
@@ -95435,6 +95556,9 @@ index 00000000000..40485609ef2
 +            sdReadPrefs(kArmsx2Prefs, &prefs);
 +            if (!sdPrefsSet(&prefs, "systemDir", it->second) || !sdWriteAppFile(kArmsx2Prefs, prefs)) return false;
 +            sdArmsx2IniFollow(mSdMoveEmuDirs);
++            if (!sdEmuDir(mSdMoveEmuDirs, "armsx2-twin").empty())
++                ALOGI("sdmove: ARMSX2 now uses %s; its old folder %s on the card was kept (delete it when sure)",
++                      it->second.c_str(), sdEmuDir(mSdMoveEmuDirs, "armsx2-from").c_str());
 +            return true;
 +        }
 +        case kGroupScummvm: {
@@ -190670,10 +190794,10 @@ index 00000000000..1efbe19cbad
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/e2e/NanoFileJob_e2e_test.cpp b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoFileJob_e2e_test.cpp
 new file mode 100644
-index 00000000000..f3152864431
+index 00000000000..a9e2ec991ce
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoFileJob_e2e_test.cpp
-@@ -0,0 +1,1382 @@
+@@ -0,0 +1,1457 @@
 +// The copy engine end to end on a scratch tree: folder copies and microSD moves (nanofilejob::run)
 +// and the File Explorer's copy / move / delete. `m gammaos_nano_filejob_tests`.
 +
@@ -190921,6 +191045,81 @@ index 00000000000..f3152864431
 +  p.replaceOlder = true;
 +  run({p}, testHooks());
 +  EXPECT_EQ("AAAA", get(card + "/a.sav"));
++}
++
++// A program's own twin of its folder, merged into the card's copy and the program pointed at it
++// (ARMSX2's folder in Android/data on the card): the newest file wins, what it replaces is kept,
++// nothing of the original is deleted.
++TEST_F(FileJob, MergeNewestKeepsWhatItReplacesAndDeletesNothing) {
++  put(card + "/a.sav", "old");
++  struct timespec ts[2] = {{1000, 0}, {1000, 0}};
++  utimensat(AT_FDCWD, (card + "/a.sav").c_str(), ts, 0);
++  put(card + "/sub/b.sav", "card's newer");   // made now: newer than the original's
++  struct timespec past[2] = {{500, 0}, {500, 0}};
++  utimensat(AT_FDCWD, (src + "/sub/b.sav").c_str(), past, 0);
++  put(card + "/only-on-card.txt", "x");
++  Pair p{src, card};
++  p.replaceOlder = true;
++  p.saveReplaced = true;
++  p.relocate = true;
++  p.backup = backup;
++  p.group = 7;
++  int relocated = 0;
++  Hooks h = testHooks();
++  h.relocate = [&](int group) { EXPECT_EQ(7, group); relocated++; return true; };
++  const Result r = run({p}, h);
++  EXPECT_TRUE(r.committed);
++  EXPECT_EQ(1, relocated);
++  EXPECT_TRUE(r.failedGroups.empty());
++  EXPECT_EQ("AAAA", get(card + "/a.sav"));                  // the newer original won
++  EXPECT_EQ("old", get(backup + "/a.sav"));                 // and the file it replaced is kept
++  EXPECT_EQ("card's newer", get(card + "/sub/b.sav"));      // the card's newer one stays
++  EXPECT_FALSE(exists(backup + "/sub/b.sav"));
++  EXPECT_EQ("c=1\n", get(card + "/sub/deeper/c.cfg"));      // one only the original had is copied
++  EXPECT_EQ("x", get(card + "/only-on-card.txt"));          // one only the card had stays
++  EXPECT_EQ("AAAA", get(src + "/a.sav"));                   // the originals are all still there
++  EXPECT_EQ(std::string(10000, 'b'), get(src + "/sub/b.sav"));
++  EXPECT_EQ("c=1\n", get(src + "/sub/deeper/c.cfg"));
++}
++
++TEST_F(FileJob, MergeNewestAnEarlierBackupIsKeptAndEqualAgesChangeNothing) {
++  put(card + "/a.sav", "old");
++  struct timespec ts[2] = {{1000, 0}, {1000, 0}};
++  utimensat(AT_FDCWD, (card + "/a.sav").c_str(), ts, 0);
++  put(backup + "/a.sav", "an earlier backup");
++  Pair p{src, card};
++  p.replaceOlder = true;
++  p.saveReplaced = true;
++  p.backup = backup;
++  run({p}, testHooks());
++  EXPECT_EQ("AAAA", get(card + "/a.sav"));
++  EXPECT_EQ("an earlier backup", get(backup + "/a.sav"));   // never overwritten
++  EXPECT_EQ("old", get(backup + "/a.sav.nanosave1"));       // the replaced file is kept beside it
++  // The same files again: nothing is newer, nothing replaced.
++  struct timespec same[2] = {{2000, 0}, {2000, 0}};
++  utimensat(AT_FDCWD, (src + "/a.sav").c_str(), same, 0);
++  utimensat(AT_FDCWD, (card + "/a.sav").c_str(), same, 0);
++  put(card + "/a.sav", "edited");
++  utimensat(AT_FDCWD, (card + "/a.sav").c_str(), same, 0);
++  const Result r = run({p}, testHooks());
++  EXPECT_EQ("edited", get(card + "/a.sav"));
++  EXPECT_EQ(0, r.counters.fail);
++}
++
++TEST_F(FileJob, MergeNewestStaysAsItWasWhenThePointingFails) {
++  Pair p{src, card};
++  p.replaceOlder = true;
++  p.saveReplaced = true;
++  p.relocate = true;
++  p.backup = backup;
++  p.group = 7;
++  Hooks h = testHooks();
++  h.relocate = [](int) { return false; };
++  const Result r = run({p}, h);
++  ASSERT_EQ(1u, r.failedGroups.size());
++  EXPECT_EQ(0, countFiles(card));                            // what this job copied there is taken back
++  EXPECT_EQ("AAAA", get(src + "/a.sav"));
++  EXPECT_EQ(std::string(10000, 'b'), get(src + "/sub/b.sav"));
 +}
 +
 +// ---- rolls back ----
@@ -198946,10 +199145,10 @@ index 00000000000..951c97497b6
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoAppFiles_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoAppFiles_test.cpp
 new file mode 100644
-index 00000000000..f1aab60aa26
+index 00000000000..76ae3e46627
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoAppFiles_test.cpp
-@@ -0,0 +1,557 @@
+@@ -0,0 +1,616 @@
 +// The microSD move's source allowlist (audit H4) and the emulator settings parsers it reads.
 +
 +#include <gtest/gtest.h>
@@ -199396,6 +199595,65 @@ index 00000000000..f1aab60aa26
 +  // A BIOS folder of the user's own stays theirs.
 +  EXPECT_EQ("[Folders]\nBios = /storage/emulated/0/BIOS\n",
 +            armsx2RewriteIni("[Folders]\nBios = /storage/emulated/0/BIOS\n", from, to, bios));
++}
++
++// ARMSX2's own folder on the card (<card>/Android/data/com.armsx2/files): Android deletes it with the app,
++// so the move merges it into emulator_config instead of leaving it there (armsx2cfg-1).
++TEST(Armsx2Twin, AppPrivateFolderOnTheCard) {
++  const std::string cube = "00000000-0000-0000-0000-000000000001", sd = "/storage/" + cube;
++  const std::string tree = "content://com.android.externalstorage.documents/tree/";
++  for (const std::string& p : {sd + "/Android/data/com.armsx2/files", sd + "/Android/data/com.armsx2",
++                               "/mnt/media_rw/" + cube + "/Android/data/com.armsx2/files/memcards",
++                               sd + "/android/DATA/COM.ARMSX2/files",   // FAT: any case
++                               "/storage/" + cube + "/Android/data/com.armsx2/files/"})
++    EXPECT_TRUE(sdIsAppPrivateFolder(p, sd, "com.armsx2")) << p;
++  for (const std::string& p : {sd + "/emulator_config/armsx2", sd + "/Android/data/com.armsx22/files",
++                               sd + "/Android/data/org.ppsspp.ppsspp/files", sd + "/Android/data/com.armsx2.evil",
++                               sd + "/Android/obb/com.armsx2", sd + "/Android/data", sd,
++                               std::string("/storage/emulated/0/Android/data/com.armsx2/files"),   // internal storage: not this card
++                               std::string("/storage/5E6F-7A8B/Android/data/com.armsx2/files"),    // another card
++                               std::string()})
++    EXPECT_FALSE(sdIsAppPrivateFolder(p, sd, "com.armsx2")) << p;
++  EXPECT_FALSE(sdIsAppPrivateFolder(sd + "/Android/data/com.armsx2/files", sd, ""));
++  // sdCardPlace still says "left on the card" for it: only the move's ARMSX2 block treats it otherwise.
++  EXPECT_EQ(kSdLeftOnCard, sdCardPlace(sd + "/Android/data/com.armsx2/files", sd));
++  (void)tree;
++}
++
++TEST(Armsx2Twin, ItsFilesAreAllowedAsASource) {
++  const std::string cube = "00000000-0000-0000-0000-000000000001";
++  EXPECT_EQ("/mnt/media_rw/" + cube + "/Android/data/com.armsx2",
++            sdSourceRoot("/storage/" + cube + "/Android/data/com.armsx2/files", "com.armsx2"));
++}
++
++TEST(Armsx2Twin, RewriteIniWithResourcesFollowing) {
++  const std::string from = "/storage/c/Android/data/com.armsx2/files", to = "/storage/c/emulator_config/armsx2";
++  const std::string bios = "/storage/emulated/0/Android/data/com.armsx2/files/bios";
++  const std::string ini = "[Folders]\nBios = " + bios + "\nUserResources = " + from + "/resources\nCache = " + from + "/cache\n";
++  EXPECT_EQ("[Folders]\nBios = " + bios + "\nUserResources = " + from + "/resources\nCache = " + from + "/cache\n",
++            armsx2RewriteIni(ini, from, to, bios));   // as before: resources stay
++  EXPECT_EQ("[Folders]\nBios = " + bios + "\nUserResources = " + to + "/resources\nCache = " + from + "/cache\n",
++            armsx2RewriteIni(ini, from, to, bios, true));
++}
++
++TEST(Armsx2Twin, RewriteJsonFollowsOnlyWholeStrings) {
++  const std::string from = "/storage/c/Android/data/com.armsx2/files", to = "/storage/c/emulator_config/armsx2";
++  const std::string bs(1, '\\');
++  // A string that is the folder or inside it follows; a longer name, a note that only mentions it, other keys do not.
++  EXPECT_EQ("{\"a\":\"" + to + "\",\"b\":\"" + to + "/memcards/x.ps2\",\"c\":3}",
++            armsx2RewriteJson("{\"a\":\"" + from + "\",\"b\":\"" + from + "/memcards/x.ps2\",\"c\":3}", from, to));
++  const std::string keep = "{\"d\":\"" + from + "2/x\",\"e\":\"see " + from + "/x\",\"f\":\"/other/" + from + "\"}";
++  EXPECT_EQ(keep, armsx2RewriteJson(keep, from, to));
++  // Android's JSON writer escapes the slashes.
++  auto esc = [&](std::string s) {
++    std::string o;
++    for (char c : s) o += c == '/' ? bs + "/" : std::string(1, c);
++    return o;
++  };
++  EXPECT_EQ("{\"a\":\"" + esc(to) + esc("/covers") + "\"}", armsx2RewriteJson("{\"a\":\"" + esc(from) + esc("/covers") + "\"}", from, to));
++  EXPECT_EQ("", armsx2RewriteJson("", from, to));
++  EXPECT_EQ("{\"a\":1}", armsx2RewriteJson("{\"a\":1}", from, from));
++  EXPECT_EQ("{\"a\":\"" + from + "\"}", armsx2RewriteJson("{\"a\":\"" + from + "\"}", "", to));
 +}
 +
 +// ---- Move Emulator Files: a folder on the card already, Azahar's own folders, games ----
