@@ -167,11 +167,13 @@ class DualFocus(dual.Sections):
         for part in ('"sys.gammaos.nano.ime_need_switch"', 'property_set("sys.gammaos.nano.ime_need_switch", "");',
                      "mPanelApp.empty()", "mPanelApp != need", "mOskOverApp", "mImeFallbackTries >= 3",
                      "grep -m1 mCurMethodId", "com.gammaos.shadercontrol", "ime list -s", "pickOtherIme(list, hint)",
-                     "selectIme(id);"):
+                     "selectImeNow(id);"):
             self.assertIn(part, fb)
         # The restore may have run during the lookups: rechecked before and after the switch.
         self.assertEqual(fb.count('property_get_bool("sys.gammaos.nano.ime_away", false)'), 2)
-        self.assertLess(fb.index("selectIme(id);"), fb.rindex("selectDefaultIme();"))
+        # review50: the switch runs on this thread, so the second check really comes after it.
+        self.assertNotIn("selectIme(id);", fb)
+        self.assertLess(fb.index("selectImeNow(id);"), fb.rindex("selectDefaultIme();"))
         pick = dual.function(text, "static std::string pickOtherIme(const std::string& listOut, const std::string& hint) {")
         self.assertIn('rfind("com.gammaos.shadercontrol/", 0) == 0', pick)
         self.assertIn('find("latin")', pick)

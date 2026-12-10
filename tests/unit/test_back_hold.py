@@ -368,9 +368,12 @@ class BackHoldWiring(util.TestCase):
         self.assertLess(clear.index("if (!plan.hasEsc()) {"), clear.index('"sys.gammaos.nano.win_drawn_pkg", ""'))
         self.assertLess(clear.index("if (!plan.hasEsc()) {"), clear.index('"sys.gammaos.nano.launch_start_ms", ""'))
         # The ESC check gets the start time the hold saw, and leaves a newer launch alone before it raises.
-        self.assertIn("nanoBackHoldEscCheck(escPkg, startAtHold)", body)
+        self.assertIn("nanoBackHoldEscCheck(escPkg, startAtHold, begunAtHold)", body)
         esc = arrangement.block(pm, "    private void nanoBackHoldEscCheck(", "\n    /**")
         self.assertIn("ThimsyBackHold.escCheckStillCurrent(startAtHold", esc)
+        # review50: a launch Nano began after the hold (before launch_start_ms is written) is left alone too.
+        self.assertIn('ThimsyBackHold.escCheckStillCurrent(begunAtHold, nanoProp("sys.gammaos.nano.launch_begun"))', esc)
+        self.assertLess(esc.index("escCheckStillCurrent(begunAtHold"), esc.index('"sys.gammaos.drastic_nano.session"'))
         self.assertLess(esc.index("escCheckStillCurrent"), esc.index("nanoBackHoldRaise();"))
         self.assertNotIn("nanoStopPackage(", esc)   # a responsive slow save is still never cut
 

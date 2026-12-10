@@ -92,6 +92,18 @@ class PanelTouch(dual.Sections):
         self.assertIn("mPanelZonesLive = false;", dual.function(self.left(OVERLAY),
                                                                  "void NanoMenu::releaseSecondarySurfaces() {"))
 
+    def test_review50_only_the_es_de_home_itself_routes_to_the_panel(self):
+        """A full-screen Nano screen on the monitor (a player, the media viewer, the manual, the button map,
+        a Nano menu) keeps the panel's list from taking a tap behind it; the panel's set runs its fling."""
+        route = dual.function(self.left(PS3), "nanodisplay::TouchRoute NanoMenu::touchRouteNow() const {")
+        for need in ("mPs3Stack.empty()", "!ndsInModal()", "!bmapActive()", "!mPdfActive", "!mEsdeViewerActive",
+                     "!mEsdeInfoActive", "mMenuState != MENU_WIFI"):
+            self.assertIn(need, route)
+        render = self.left(RENDER)
+        swap = render.index("std::swap(mTouch, mTouchPanel);   // draw into the panel's own zone set")
+        tick = render.index("if (mTouch.tick(mFrameDt * 1000.0f, (int64_t)uptimeMillis())) mDisplayDirty = true;", swap)
+        self.assertLess(tick, render.index("mTouch.beginFrame();", swap))
+
     def test_touch_maps_to_the_panels_size_and_skips_the_monitors_rotation(self):
         ps3 = self.left(PS3)
         size = dual.function(ps3, "bool NanoMenu::touchSpaceSize(float& w, float& h) const {")
