@@ -9086,7 +9086,7 @@ index 00000000000..5d320e97068
 +#endif // GAMMAOS_NANO_BIDI_H
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.cpp b/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.cpp
 new file mode 100644
-index 00000000000..f1553f4369a
+index 00000000000..db9342be46c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.cpp
 @@ -0,0 +1,1245 @@
@@ -10020,12 +10020,12 @@ index 00000000000..f1553f4369a
 +        case SLOT_MUPEN: return "unchanged";
 +        case SLOT_PPSSPP_FONT: return "microSD card/emulator_config/ppsspp/PSP/flash0/font";
 +        case SLOT_SCUMMVM: return "unchanged";
-+        case SLOT_AZAHAR: return "microSD card/emulator_config/azahar";
++        case SLOT_AZAHAR: return "unchanged (Azahar's folder stays on internal storage)";
 +        case SLOT_HAKUX: return "unchanged";
-+        case SLOT_VITA3K: return "microSD card/emulator_config/vita3k (moves with Vita3K's memory card)";
++        case SLOT_VITA3K: return "unchanged (Vita3K's folder stays on internal storage)";
 +        case SLOT_SEEDLESSDS: return "unchanged";
 +        case SLOT_MAME4DROID: return "unchanged";
-+        case SLOT_HAKUX_C: return "microSD card/emulator_config/hakux/native/hdd/Partition2";
++        case SLOT_HAKUX_C: return "unchanged";   // hakuX's hard disk stays on internal storage (hakuxhdd-1)
 +        default: return "";
 +    }
 +}
@@ -28534,10 +28534,10 @@ index 00000000000..b4d3af25e1f
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEmuSync.cpp b/frameworks/base/cmds/gammaos-nano/NanoEmuSync.cpp
 new file mode 100644
-index 00000000000..80f1082cfe8
+index 00000000000..687d6b7122a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEmuSync.cpp
-@@ -0,0 +1,564 @@
+@@ -0,0 +1,652 @@
 +// GammaOS Nano: emulator settings in app-private folders, kept in step with the microSD card.
 +//
 +// Move Emulator Files to microSD points each emulator at its folder on the card where it has a
@@ -28607,6 +28607,94 @@ index 00000000000..80f1082cfe8
 +        {"drastic", "com.dsemu.drastic", false, "shared_prefs", {}},
 +    };
 +    return kItems;
++}
++
++const std::vector<InternalOnly>& internalOnly() {
++    static const std::vector<InternalOnly> kTable = {
++        // hakuX: HddStore.root is files/native/hdd (Partition<n> folders, the EEPROM beside them);
++        // hdd-* and .restore* are folders its disk import and backup restore make there. The save
++        // states (states/<game>/slotN.hxs) follow the card.
++        {"hakux", "com.rfandango.haku_x", "files/native", {"hdd", "hdd-*", ".restore*"}, {"states"}},
++        // Azahar and Vita3K keep everything in one user folder they cannot split (internalonly-1): all
++        // of it stays on internal storage, and the settings files follow the card (items).
++        {"azahar", "org.azahar_emu.azahar", "", {"*"}, {}, true},
++        {"vita3k", "org.vita3k.emulator", "", {"*"}, {}, true},
++    };
++    return kTable;
++}
++
++const InternalOnly* internalOnlyFor(const std::string& pkg) {
++    for (const auto& t : internalOnly()) if (!t.whole && pkg == t.pkg) return &t;
++    return nullptr;
++}
++
++const InternalOnly* wholeInternalFor(const std::string& pkg) {
++    for (const auto& t : internalOnly()) if (t.whole && pkg == t.pkg) return &t;
++    return nullptr;
++}
++
++bool staysInternal(const InternalOnly& it, const std::string& name) {
++    for (const auto& p : it.internal) {
++        if (!p.empty() && p.back() == '*') {
++            if (name.compare(0, p.size() - 1, p, 0, p.size() - 1) == 0) return true;
++        } else if (name == p) {
++            return true;
++        }
++    }
++    return false;
++}
++
++std::vector<std::string> internalNames(const InternalOnly& it) {
++    std::vector<std::string> out;
++    for (const auto& p : it.internal) if (!p.empty() && p.back() != '*') out.push_back(p);
++    return out;
++}
++
++SplitPlan planSplit(const SplitState& s) {
++    SplitPlan p;
++    if (s.folderLink) {
++        if (s.leftover) { p.leftoverFirst = true; return p; }   // its files reach the card first
++        if (!s.linkTargetThere) return p;                       // the card is out: as it is, nothing lost
++        p.copyFromCard = s.wantCopy;
++        p.swapLink = true;
++        return p;
++    }
++    if (s.folderDir) {
++        p.linkRest = true;
++        p.copyFromCard = s.wantCopy;
++        return p;
++    }
++    if (s.parentThere && s.mayMake) {
++        p.makeFolder = true;
++        p.linkRest = true;
++        p.copyFromCard = s.wantCopy;
++    }
++    return p;
++}
++
++WholePlan planWhole(const WholeState& s) {
++    WholePlan p;
++    switch (s.at) {
++        case DataAt::MovedToCard:
++            if (!s.cardThere) p.cardOut = true;   // the card is out: as it is, nothing lost
++            else if (s.hasFiles) p.copyBack = true;
++            else p.pointOnly = true;              // nothing to bring back, but the emulator must not keep filling the card
++            break;
++        case DataAt::OwnCardFolder:
++            p.leftOnCard = true;                  // the user's own choice: never moved
++            break;
++        default:
++            break;
++    }
++    return p;
++}
++
++std::string wholeReturnFolder(const std::string& base, Spot atBase, Spot atFallback, bool* usable) {
++    *usable = true;
++    if (atBase != Spot::Holds) return base;
++    if (atFallback != Spot::Holds) return base + kReturnSuffix;
++    *usable = false;
++    return std::string();
 +}
 +
 +std::string appPath(const Item& it) {
@@ -29104,10 +29192,10 @@ index 00000000000..80f1082cfe8
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEmuSync.h b/frameworks/base/cmds/gammaos-nano/NanoEmuSync.h
 new file mode 100644
-index 00000000000..2ba0970e602
+index 00000000000..71bc3108c59
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEmuSync.h
-@@ -0,0 +1,167 @@
+@@ -0,0 +1,246 @@
 +// The emulator settings that live in an app's private folder (Android preferences, button maps,
 +// ScummVM's scummvm.ini, Vita3K's config.yml, WatermelonDS's layouts, RetroArch's controller
 +// profiles), kept in step with a copy on the microSD card (NanoEmuSync.cpp has why and how). No
@@ -29272,6 +29360,85 @@ index 00000000000..2ba0970e602
 +// profiles, hundreds unpacked within a minute): those of the minute (and the next) holding at least
 +// minCount of mtimes (seconds), by index. What the user added or changed is outside it.
 +std::vector<size_t> unpackedTogether(const std::vector<int64_t>& mtimes, size_t minCount = 50);
++
++// Parts of an emulator's folder that stay on internal storage when its files follow the microSD card.
++// hakuX's `native` folder holds its virtual Xbox hard disk (hdd: C: and the cache drives, the EEPROM),
++// written all the time (the card is slow at that, and pulling it out damages the disk), beside its
++// save states, which follow the card. A card cannot hold a link back to internal storage, so the
++// folder itself stays on internal storage and each part that follows the card is a link of its own
++// (the `linked` ones). A name ending in * is a prefix. One table holds what stays and what follows (the
++// decision); the moving itself (NanoSdMove: paths, copy, swap) is written for hakuX only, so another
++// emulator needs its row here and the same steps there.
++//
++// Two kinds. A split one (hakuX): the folder stays on internal storage, `internal` names what never
++// goes to the card and `linked` what follows it. A whole one (`whole`: Azahar, Vita3K): the emulator
++// has ONE user folder it cannot split (Azahar's CITRA_DIRECTORY holds nand, sdmc, sysdata and the
++// installed games, updates and saves; Vita3K's pref-path holds ux0 with its games, and ur0, vd0, os0,
++// sa0, pd0, vs0), so all of it stays on internal storage: the move to the card neither moves nor
++// re-points it, and only the small settings files (items) follow the card. Its internal is "*" (every
++// name), linked is empty, and folder is "" (its settings name the folder, not a fixed path).
++struct InternalOnly {
++    const char* emu;                       // its folder under <card>/emulator_config
++    const char* pkg;
++    const char* folder;                    // under /data/data/<pkg> (a split one)
++    std::vector<std::string> internal;     // children that never go to the card
++    std::vector<std::string> linked;       // children that follow the card, each as a link
++    bool whole = false;                    // all of the user folder stays internal
++};
++const std::vector<InternalOnly>& internalOnly();
++const InternalOnly* internalOnlyFor(const std::string& pkg);   // null: none of its folder stays internal, or it is a whole one
++const InternalOnly* wholeInternalFor(const std::string& pkg);  // null: not a whole-folder one (Azahar and Vita3K are)
++// name (a child of the folder) is one of it.internal.
++bool staysInternal(const InternalOnly& it, const std::string& name);
++// The exact names of it.internal (those without *): the ones that can be copied in or out by name.
++std::vector<std::string> internalNames(const InternalOnly& it);
++
++// What Nano finds when it looks at such a folder, and what it then does (planSplit).
++struct SplitState {
++    bool folderLink = false;       // the folder is a link (an earlier build moved all of it to the card)
++    bool folderDir = false;        // a real folder
++    bool parentThere = false;      // the app's files folder exists (the folder can be made)
++    bool mayMake = false;          // setup may make a folder that is not there (not the look after a game)
++    bool leftover = false;         // <folder>.nanomove: an earlier move that stopped part way
++    bool linkTargetThere = false;  // for a link: the card folder it names can be read
++    bool wantCopy = false;         // the card has an internal-only child the internal folder lacks
++};
++struct SplitPlan {
++    bool leftoverFirst = false;    // finish the earlier move first, nothing else yet
++    bool makeFolder = false;       // make the folder (as the app's)
++    bool linkRest = false;         // link the children that follow the card
++    bool copyFromCard = false;     // copy the internal-only children from the card to internal storage
++    bool swapLink = false;         // replace the link on the folder with a real folder (after the copy)
++};
++SplitPlan planSplit(const SplitState& s);
++
++// A whole-folder one's user folder as Nano finds it, and what it then does (planWhole).
++enum class DataAt {
++    Unset,          // its settings name no folder (never started, or one it manages itself)
++    Internal,       // on internal storage, or anywhere that is not the card: as it should be
++    MovedToCard,    // in <card>/emulator_config: an earlier build's move put it there
++    OwnCardFolder,  // a folder the user picked on the card (a games folder): never touched
++};
++struct WholeState {
++    DataAt at = DataAt::Unset;
++    bool cardThere = false;   // the card is in and the folder its settings name can be read there
++    bool hasFiles = false;    // that folder holds something to copy
++};
++struct WholePlan {
++    bool copyBack = false;      // copy it to internal storage, then point the emulator there
++    bool pointOnly = false;     // on the card but empty (or none of the emulator's own folders): nothing to copy, point it at internal storage
++    bool cardOut = false;       // it is on the card and the card cannot be read: nothing changes (said so)
++    bool leftOnCard = false;    // the user's own card folder: stays, as before
++};
++WholePlan planWhole(const WholeState& s);
++
++// What is at a folder (for choosing where the copy goes).
++enum class Spot { Absent, Empty, Holds };
++// Where a whole-folder emulator's files return to on internal storage: base when nothing of the
++// emulator's is there (atBase is not Holds), else base + kReturnSuffix when nothing is there. usable
++// false: both hold something, nothing is copied (what is already there is never replaced).
++inline constexpr const char* kReturnSuffix = "-from-microsd";
++std::string wholeReturnFolder(const std::string& base, Spot atBase, Spot atFallback, bool* usable);
 +
 +}  // namespace emusync
 +}  // namespace android
@@ -32974,10 +33141,10 @@ index 812afc70f7b..c31d15827c8 100644
  };
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoFileJob.cpp b/frameworks/base/cmds/gammaos-nano/NanoFileJob.cpp
 new file mode 100644
-index 00000000000..fb9961b55d0
+index 00000000000..033b48b8c13
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoFileJob.cpp
-@@ -0,0 +1,1126 @@
+@@ -0,0 +1,1129 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -33550,7 +33717,7 @@ index 00000000000..fb9961b55d0
 +    {
 +        struct Drive { std::string path; uint64_t avail = 0, cluster = 4096; bool known = false; };
 +        // An overwrite needs only what it adds, but its copy sits beside the old file until the rename.
-+        struct Need { uint64_t want = 0, peak = 0; };
++        struct Need { uint64_t want = 0, peak = 0, spare = 0; };
 +        std::map<dev_t, Drive> drives;
 +        std::map<dev_t, Need> total;   // what the groups kept need
 +        std::set<std::string> newDirs, counted;
@@ -33626,6 +33793,7 @@ index 00000000000..fb9961b55d0
 +                const Drive& d = drive(pl.dev, pl.parent);
 +                if (!d.known) continue;
 +                Need& n = need[pl.dev];
++                n.spare = std::max(n.spare, pr.spare);
 +                const uint64_t size = ((uint64_t)sst.st_size + d.cluster - 1) / d.cluster * d.cluster;
 +                if (exists && S_ISREG(dstSt.st_mode)) {
 +                    const uint64_t old = ((uint64_t)dstSt.st_size + d.cluster - 1) / d.cluster * d.cluster;
@@ -33642,10 +33810,11 @@ index 00000000000..fb9961b55d0
 +                const Drive& d = drives[kv.first];
 +                if (!d.known) continue;
 +                const Need& t = total[kv.first];
-+                const uint64_t want = 8ull * 1024 * 1024 + t.want + kv.second.want + std::max(t.peak, kv.second.peak);
++                const uint64_t margin = std::max<uint64_t>(8ull * 1024 * 1024, std::max(t.spare, kv.second.spare));
++                const uint64_t want = margin + t.want + kv.second.want + std::max(t.peak, kv.second.peak);
 +                if (want > d.avail) {
 +                    // What it needs, and what the parts kept so far leave of the drive.
-+                    const uint64_t kept = 8ull * 1024 * 1024 + t.want + t.peak;
++                    const uint64_t kept = margin + t.want + t.peak;
 +                    lack = {part, kGroupNoRoom, h.groupsApart ? kv.second.want + kv.second.peak : want,
 +                            h.groupsApart ? d.avail - std::min(d.avail, kept) : d.avail};
 +                    if (h.groupsApart)
@@ -33667,6 +33836,7 @@ index 00000000000..fb9961b55d0
 +            for (const auto& kv : need) {
 +                total[kv.first].want += kv.second.want;
 +                total[kv.first].peak = std::max(total[kv.first].peak, kv.second.peak);
++                total[kv.first].spare = std::max(total[kv.first].spare, kv.second.spare);
 +            }
 +            newDirs.insert(dirs.begin(), dirs.end());
 +            counted.insert(files.begin(), files.end());
@@ -33915,7 +34085,7 @@ index 00000000000..fb9961b55d0
 +    const bool anyGroupLeft = std::any_of(pairs.begin(), pairs.end(), [&](const Pair& p) { return !groupOut(p.group); });
 +    bool clean = !cancelled() && (h.groupsApart ? anyGroupLeft : c.fail == 0);
 +    if (h.groupsApart && !cancelled() && !anyGroupLeft) res.allGroupsOut = true;
-+    const bool anyMove = std::any_of(pairs.begin(), pairs.end(), [](const Pair& p) { return p.move; });
++    const bool anyMove = std::any_of(pairs.begin(), pairs.end(), [](const Pair& p) { return p.move || p.relocate; });
 +    if (clean && anyMove) {
 +        // Everything copied on its drive before any original goes: one flush per destination drive,
 +        // and a write error it reports fails the move (the originals all stay).
@@ -34106,10 +34276,10 @@ index 00000000000..fb9961b55d0
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoFileJob.h b/frameworks/base/cmds/gammaos-nano/NanoFileJob.h
 new file mode 100644
-index 00000000000..cc9d5e1e1d2
+index 00000000000..708294d2c46
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoFileJob.h
-@@ -0,0 +1,159 @@
+@@ -0,0 +1,161 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -34155,6 +34325,7 @@ index 00000000000..cc9d5e1e1d2
 +    bool replaceOlder = false;
 +    bool required = false;
 +    bool move = false;
++    bool relocate = false;               // a copy that keeps its source, whose group is still pointed at the copy (relocate) once all copied
 +    bool overwrite = false;
 +    std::string backup;
 +    std::vector<std::string> merged;
@@ -34164,6 +34335,7 @@ index 00000000000..cc9d5e1e1d2
 +    int group = -1;
 +    std::string linkTo;                  // a move: a link to here replaces src (its program has no setting for it)
 +    std::string srcRoot;                 // set: src must really be inside this folder (sdSourceRoot) when the job runs
++    uint64_t spare = 0;                  // free bytes the destination's drive must keep after the copy (0: the usual 8 MB); internal storage, which the system itself needs
 +};
 +
 +// sameJob: the card's copy came from this move. dstSize: the card's copy's size when it was kept,
@@ -58672,7 +58844,7 @@ index c6999092cc9..be2d5aa5c61 100644
      // at-size (grid snap) instead of a blurry fractional downscale of the master.
      float sizePx = 11.0f * sc;
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Data.h b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Data.h
-index 166225b4864..ef02ae86fc6 100644
+index 166225b4864..c42010c36be 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Data.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Data.h
 @@ -46,6 +46,18 @@ namespace android {
@@ -58710,7 +58882,7 @@ index 166225b4864..ef02ae86fc6 100644
    {"DraStic Data Folder",62,"Where the DS core keeps your saves, save states and shader overrides. Default is drastic-nano on internal storage; pick any folder on internal storage, the SD card, removable media or a network share and DS games will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default Folder to reset.","Default",1,nullptr,0},
    {"DraStic Cheats Folder",62,"Where you can add your own DS cheat databases (usrcheat.dat files). Every file in this folder is merged with the built-in cheats when a DS game starts, and the in-game Cheats page can show built-in and custom cheats separately. Default is the cheats folder inside the DraStic data folder. Pick Use Default Folder to reset.","Default",1,nullptr,0},
 +  {"Move ES-DE to microSD",62,"Moves your ES-DE folder and everything Nano keeps about your games (gamelists, collections, favourites, hidden games, titles, box art and other media) to the ES-DE folder on the microSD card, which then holds the only copy. A device running ES-DE can use the card as it is. Files already on the card are kept.",nullptr,1,nullptr,0},
-+  {"Move Emulator Files to microSD",62,"Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's installed games go with its saves, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.",nullptr,1,nullptr,0},
++  {"Move Emulator Files to microSD",62,"Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.",nullptr,1,nullptr,0},
 +  {"Keep Emulator Files on microSD",22,"Keeps your emulators' settings, button maps, saves and save states on the microSD card and in step with it: what you change on the card reaches the emulators, and a reinstalled Thimsy or a new card gets them without asking. Turning it on moves the emulator files the card has no copy of.","Off",0,nullptr,0},
 +  {"Install Your Own BIOS Files",62,"Thimsy doesn't include BIOS files. Pick a folder with BIOS and firmware files dumped from your own consoles, and Thimsy copies each file it recognises, whatever its name, to the emulators that need it. Most systems work without them. Nothing already installed is overwritten.",nullptr,1,nullptr,0},
    {"Boxart Scraper",25,"Downloads box art and background art for your games and replaces the game icons.",nullptr,0,PS3CH(kScraperSettingsCh)},
@@ -91731,10 +91903,10 @@ index 00000000000..a57e0a10a3d
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp b/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp
 new file mode 100644
-index 00000000000..702265ccc73
+index 00000000000..40485609ef2
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp
-@@ -0,0 +1,3489 @@
+@@ -0,0 +1,4032 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -91764,7 +91936,8 @@ index 00000000000..702265ccc73
 +//                                        Nano's favourites/hidden games/titles/metadata in its
 +//                                        gamelists, its collections, its covers and fan art
 +//   <card>/emulator_config/<emulator>    each emulator's settings, saves and states. Dolphin and hakuX
-+//                                        have no setting for their folders: links to the card replace them.
++//                                        have no setting for their folders: links to the card replace them (hakuX's hard
++//                                        disk stays on internal storage: only its save states are linked).
 +
 +#define LOG_TAG "NanoMenu"
 +
@@ -91791,6 +91964,7 @@ index 00000000000..702265ccc73
 +#include <string.h>
 +#include <sys/file.h>
 +#include <sys/stat.h>
++#include <sys/statvfs.h>
 +#include <sys/sysmacros.h>
 +#include <limits.h>
 +#include <poll.h>
@@ -93147,12 +93321,357 @@ index 00000000000..702265ccc73
 +    if (sd.empty()) { photoShowBanner(trDyn("Insert a microSD card first.")); return; }
 +    mSdMoveRoot = sd;
 +    // Short enough for a 640x480 screen's dialog.
-+    const std::string body = trDyn("Moves emulator settings, saves and states to the microSD card, with Vita3K's installed "
-+                                   "games. Saves kept beside the games stay there. Nothing is overwritten.");
++    const std::string body = trDyn("Moves emulator settings, saves and states to the microSD card. Vita3K, Azahar and hakuX's "
++                                   "hard disk stay on internal storage. Saves kept beside the games stay there. "
++                                   "Nothing is overwritten.");
 +    openConfirmDialog(64, "Move Emulator Files to microSD", body, "Move");
 +}
 +
 +static bool sdAppMkdirs(const std::string& appRoot, const std::string& dir, std::string* made);
++
++// ---------------------------------------------------------------------------
++// hakuX's hard disk stays on internal storage (hakuxhdd-1..6). Its `native` folder holds the virtual
++// Xbox hard disk (hdd), written all the time, and the save states. With the files on the card, the
++// folder itself is a real folder on internal storage and only the parts that follow the card are
++// links (emusync::internalOnly: states). An earlier build made the whole folder a link to the card:
++// that one is replaced by a real folder holding a copy of the hard disk (the card's copy stays,
++// never deleted by Nano) and a link for each part that follows the card.
++// ---------------------------------------------------------------------------
++static const char kHakuxFiles[] = "/data/data/com.rfandango.haku_x/files";
++static const char kHakuxSplit[] = "/data/data/com.rfandango.haku_x/files/native.split";
++
++// <folder>.<name>-new: where a child is copied to before it takes its place.
++static std::string hakuxCopyName(const std::string& name) { return std::string(kHakuxNative) + "." + name + "-new"; }
++
++static std::string hakuxLinkTarget() {
++    char buf[PATH_MAX];
++    const ssize_t n = readlink(kHakuxNative, buf, sizeof buf - 1);
++    if (n <= 0) return std::string();
++    buf[n] = 0;
++    return buf;
++}
++
++// A swap that stopped between taking the link away and putting the new folder in its place: the new
++// folder (complete, it was built beside) takes the place.
++static void hakuxRecover() {
++    struct stat st;
++    if (lstat(kHakuxNative, &st) != 0 && lstat(kHakuxSplit, &st) == 0 && S_ISDIR(st.st_mode)
++        && rename(kHakuxSplit, kHakuxNative) == 0)
++        ALOGW("sdmove: hakuX's folder was left half changed; finished");
++}
++
++// An earlier build's move that stopped part way left native.nanomove (the folder as it was, on
++// internal storage). No `native` at all: it is put back as the folder. A real `native` beside it: each
++// internal-only child (the hard disk) that the folder lacks is moved back in from it. Nothing is
++// deleted or copied over; what is left in it stays for the owner.
++static void hakuxRestoreLeftover(const emusync::InternalOnly& t) {
++    const std::string aside = std::string(kHakuxNative) + ".nanomove";
++    struct stat st;
++    if (lstat(aside.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) return;
++    if (lstat(kHakuxNative, &st) != 0) {
++        if (rename(aside.c_str(), kHakuxNative) == 0) {
++            ALOGW("sdmove: hakuX's folder left by an earlier move was put back");
++            runArgv({"/system/bin/restorecon", "-R", kHakuxNative}, nullptr, 120000);
++        }
++        return;
++    }
++    if (S_ISLNK(st.st_mode) || !S_ISDIR(st.st_mode)) return;   // a link: the plan finishes that move first
++    std::vector<std::string> kids;
++    if (DIR* d = opendir(aside.c_str())) {
++        while (dirent* e = readdir(d)) {
++            const std::string n = e->d_name;
++            if (n != "." && n != ".." && emusync::staysInternal(t, n)) kids.push_back(n);
++        }
++        closedir(d);
++    }
++    for (const auto& n : kids) {
++        const std::string into = std::string(kHakuxNative) + "/" + n;
++        if (lstat(into.c_str(), &st) == 0) continue;   // hakuX made its own: the old one stays where it is
++        if (rename((aside + "/" + n).c_str(), into.c_str()) == 0) {
++            ALOGW("sdmove: hakuX's %s left by an earlier move was put back", n.c_str());
++            runArgv({"/system/bin/restorecon", "-R", into}, nullptr, 120000);
++        }
++    }
++}
++
++// Both folders hold the same names, and every file the same size (the copy engine checked each
++// file's bytes as it wrote it; this catches a whole file or folder missing).
++static bool sdTreeSame(const std::string& a, const std::string& b) {
++    struct stat sa, sb;
++    if (lstat(a.c_str(), &sa) != 0 || lstat(b.c_str(), &sb) != 0) return false;
++    if (S_ISDIR(sa.st_mode) != S_ISDIR(sb.st_mode)) return false;
++    if (!S_ISDIR(sa.st_mode)) return S_ISLNK(sa.st_mode) || sa.st_size == sb.st_size;
++    std::set<std::string> na, nb;
++    for (int side = 0; side < 2; side++) {
++        DIR* d = opendir((side == 0 ? a : b).c_str());
++        if (!d) return false;
++        while (dirent* e = readdir(d)) {
++            const std::string n = e->d_name;
++            if (n == "." || n == "..") continue;
++            (side == 0 ? na : nb).insert(n);
++        }
++        closedir(d);
++    }
++    if (na != nb) return false;
++    for (const auto& n : na) if (!sdTreeSame(a + "/" + n, b + "/" + n)) return false;
++    return true;
++}
++
++// path and everything under it given to uid:gid (links themselves, never what they point at).
++static void sdChownTree(const std::string& path, uid_t uid, gid_t gid) {
++    if (lchown(path.c_str(), uid, gid) != 0) ALOGW("sdmove: chown %s failed", path.c_str());
++    struct stat st;
++    if (lstat(path.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) return;
++    std::vector<std::string> names;
++    if (DIR* d = opendir(path.c_str())) {
++        while (dirent* e = readdir(d)) {
++            const std::string n = e->d_name;
++            if (n != "." && n != "..") names.push_back(n);
++        }
++        closedir(d);
++    }
++    for (const auto& n : names) sdChownTree(path + "/" + n, uid, gid);
++}
++
++// The old whole-folder link (to linkTarget, a folder on the card) replaced by a real folder: each of
++// names (the internal-only children) taken from its copy <folder>.<name>-new on internal storage, and
++// a link to the card's folder of each child that follows the card. Built beside the link
++// (native.split) and put in its place with two renames, so a stop in between is finished by
++// hakuxRecover. The card's folder is never changed (but for an empty one made for a link). false:
++// the link is as it was.
++static bool hakuxSwap(const std::string& linkTarget, const std::vector<std::string>& names,
++                      const emusync::InternalOnly& t) {
++    struct stat ls, ps, st;
++    if (lstat(kHakuxNative, &ls) != 0 || !S_ISLNK(ls.st_mode) || lstat(kHakuxFiles, &ps) != 0 || linkTarget.empty()
++        || stat(kHakuxNative, &st) != 0 || !S_ISDIR(st.st_mode))
++        return false;
++    for (const auto& n : names) {
++        if (!sdTreeSame(linkTarget + "/" + n, hakuxCopyName(n))) {
++            ALOGW("sdmove: hakuX's %s: the copy on internal storage is not the card's; the link stays", n.c_str());
++            return false;
++        }
++    }
++    // Every child of the card's folder gets a place: the internal-only ones are the copies made beside
++    // (a missing copy stops the swap), all the others (states, and anything hakuX or an earlier build
++    // put there) stay reachable as a link to the card. A folder that cannot be read changes nothing.
++    std::vector<std::string> cardKids;
++    if (DIR* d = opendir(linkTarget.c_str())) {
++        while (dirent* e = readdir(d)) {
++            const std::string n = e->d_name;
++            if (n != "." && n != "..") cardKids.push_back(n);
++        }
++        closedir(d);
++    } else {
++        ALOGW("sdmove: hakuX's card folder cannot be read; the link stays");
++        return false;
++    }
++    std::vector<std::string> links;
++    for (const auto& n : cardKids) {
++        if (!emusync::staysInternal(t, n)) { links.push_back(n); continue; }
++        if (std::find(names.begin(), names.end(), n) == names.end()) {
++            ALOGW("sdmove: hakuX's %s on the card has no copy yet; the link stays", n.c_str());
++            return false;
++        }
++    }
++    for (const auto& l : t.linked)
++        if (std::find(links.begin(), links.end(), l) == links.end()) links.push_back(l);
++    nanofilejob::treeRemove(kHakuxSplit);   // an earlier try's
++    if (mkdir(kHakuxSplit, 0771) != 0) return false;
++    bool ok = lchown(kHakuxSplit, ps.st_uid, ps.st_gid) == 0;
++    for (const auto& n : names) {
++        if (!ok) break;
++        sdChownTree(hakuxCopyName(n), ps.st_uid, ps.st_gid);
++        ok = rename(hakuxCopyName(n).c_str(), (std::string(kHakuxSplit) + "/" + n).c_str()) == 0;
++    }
++    for (const auto& l : links) {
++        if (!ok) break;
++        struct stat lst;
++        if (lstat((linkTarget + "/" + l).c_str(), &lst) != 0) sdMkdirs(linkTarget + "/" + l);   // a link to nothing would break the app's first start
++        const std::string at = std::string(kHakuxSplit) + "/" + l;
++        ok = symlink((linkTarget + "/" + l).c_str(), at.c_str()) == 0 && lchown(at.c_str(), ps.st_uid, ps.st_gid) == 0;
++    }
++    if (ok) runArgv({"/system/bin/restorecon", "-R", kHakuxSplit}, nullptr, 120000);
++    // One step: the new folder and the link trade places (renameat2 RENAME_EXCHANGE), so there is no
++    // moment without a `native`; the link, now at native.split, is then taken away.
++    if (ok && syscall(SYS_renameat2, AT_FDCWD, kHakuxSplit, AT_FDCWD, kHakuxNative, 2 /* RENAME_EXCHANGE */) == 0) {
++        unlink(kHakuxSplit);
++        ALOGI("sdmove: hakuX's hard disk is on internal storage; the copy on the card (%s) is not deleted", linkTarget.c_str());
++        return true;
++    }
++    // Where the exchange is not offered: the old two steps (hakuxRecover finishes a stop between them).
++    if (!ok || unlink(kHakuxNative) != 0) {
++        ALOGW("sdmove: hakuX's folder could not be split: %s", strerror(errno));
++        // What was built goes back to where it was copied (the copies stay for the next try).
++        for (const auto& n : names) rename((std::string(kHakuxSplit) + "/" + n).c_str(), hakuxCopyName(n).c_str());
++        for (const auto& l : links) unlink((std::string(kHakuxSplit) + "/" + l).c_str());
++        rmdir(kHakuxSplit);
++        return false;
++    }
++    if (rename(kHakuxSplit, kHakuxNative) != 0) {
++        ALOGW("sdmove: hakuX's new folder could not take its place: %s", strerror(errno));
++        if (symlink(linkTarget.c_str(), kHakuxNative) == 0) lchown(kHakuxNative, ls.st_uid, ls.st_gid);
++        else hakuxRecover();   // not even the link: the new folder is put there now
++        runArgv({"/system/bin/restorecon", kHakuxNative}, nullptr, 15000);
++        return lstat(kHakuxNative, &st) == 0 && S_ISDIR(st.st_mode);
++    }
++    ALOGI("sdmove: hakuX's hard disk is on internal storage; the copy on the card (%s) is not deleted", linkTarget.c_str());
++    return true;
++}
++
++// After the copy (a clean job: fileJobRelocate) or at once when there is nothing to copy: the copies
++// <folder>.<name>-new take their place. A link: the swap above. A real folder (a card of another
++// device, or hakuX not started yet): each copy becomes the folder's child that is not there.
++static bool hakuxFinish() {
++    const emusync::InternalOnly* t = emusync::internalOnlyFor(kHakuxPkg);
++    if (!t) return true;
++    std::vector<std::string> copies;
++    struct stat st;
++    // Every <folder>.<name>-new beside the folder whose name stays internal (hdd, and any hdd-* or
++    // .restore* the card held).
++    if (DIR* d = opendir(kHakuxFiles)) {
++        const std::string pre = "native.", suf = "-new";
++        while (dirent* e = readdir(d)) {
++            const std::string f = e->d_name;
++            if (f.size() <= pre.size() + suf.size() || f.compare(0, pre.size(), pre) != 0
++                || f.compare(f.size() - suf.size(), suf.size(), suf) != 0)
++                continue;
++            const std::string n = f.substr(pre.size(), f.size() - pre.size() - suf.size());
++            if (emusync::staysInternal(*t, n) && lstat(hakuxCopyName(n).c_str(), &st) == 0 && S_ISDIR(st.st_mode))
++                copies.push_back(n);
++        }
++        closedir(d);
++    }
++    if (copies.empty()) return true;
++    if (lstat(kHakuxNative, &st) == 0 && S_ISLNK(st.st_mode)) return hakuxSwap(hakuxLinkTarget(), copies, *t);
++    struct stat ps;
++    if (lstat(kHakuxFiles, &ps) != 0 || lstat(kHakuxNative, &st) != 0 || !S_ISDIR(st.st_mode)) return false;
++    bool ok = true;
++    for (const auto& n : copies) {
++        const std::string into = std::string(kHakuxNative) + "/" + n;
++        if (lstat(into.c_str(), &st) == 0) continue;   // hakuX made its own meanwhile: kept; the copy is not used
++        sdChownTree(hakuxCopyName(n), ps.st_uid, ps.st_gid);
++        if (rename(hakuxCopyName(n).c_str(), into.c_str()) != 0) { ok = false; continue; }
++        runArgv({"/system/bin/restorecon", "-R", into}, nullptr, 120000);
++    }
++    return ok;
++}
++
++// ---------------------------------------------------------------------------
++// Azahar and Vita3K keep their whole user folder on internal storage (emusync::internalOnly, whole:
++// internalonly-1..). The move to the card no longer moves or re-points it. A folder an earlier build
++// moved to <card>/emulator_config (the emulator's settings name it there) is copied back: each part
++// to <name>.nano-new beside its place (the copy engine checks every file's bytes and the room on
++// internal storage), compared with the card's, renamed into place, and only then is the emulator
++// pointed at it. The card's copy is never deleted.
++// ---------------------------------------------------------------------------
++static const char kBackCopy[] = ".nano-new";
++// Where Azahar's folders come back to on internal storage (its own spelling of a folder picked through Android).
++static const char kAzaharBackBase[] = "/storage/emulated/0/azahar";
++
++// What is at path: nothing, an empty folder, or something (a file, a folder with files, or what cannot be looked at).
++static emusync::Spot sdSpot(const std::string& path) {
++    struct stat st;
++    if (lstat(path.c_str(), &st) != 0) return emusync::Spot::Absent;
++    if (!S_ISDIR(st.st_mode)) return emusync::Spot::Holds;
++    DIR* d = opendir(path.c_str());
++    if (!d) return emusync::Spot::Holds;   // not looked at: never replaced
++    bool any = false;
++    while (dirent* e = readdir(d)) {
++        if (strcmp(e->d_name, ".") != 0 && strcmp(e->d_name, "..") != 0) { any = true; break; }
++    }
++    closedir(d);
++    return any ? emusync::Spot::Holds : emusync::Spot::Empty;
++}
++
++// Azahar's folder dir (a real path) as a place for its folders to come back to: Holds when one of its
++// own (azaharMoveParts: nand, sdmc, ...) is already in it; a folder with only games in it is fine
++// (Empty here: nothing of Azahar's own is there).
++static emusync::Spot sdAzaharSpot(const std::string& dir) {
++    const emusync::Spot self = sdSpot(dir);
++    if (self != emusync::Spot::Holds) return self;
++    for (const auto& part : azaharMoveParts(std::string(), dir))   // no folder to read: just the names
++        if (sdSpot(part.second) == emusync::Spot::Holds) return emusync::Spot::Holds;
++    return emusync::Spot::Empty;
++}
++
++// The copy dest + ".nano-new" (made by a return) can take dest's place: it is the card's folder (from)
++// byte for byte, and dest is not there, or an empty folder. No copy there: true (nothing to do, or an
++// earlier try already did it).
++static bool sdCopyReady(const std::string& from, const std::string& dest) {
++    const std::string copy = dest + kBackCopy;
++    struct stat st;
++    if (lstat(copy.c_str(), &st) != 0) return true;
++    if (!sdTreeSame(from, copy)) {
++        ALOGW("sdmove: the copy of %s on internal storage is not the card's; the emulator stays on the card", from.c_str());
++        return false;
++    }
++    if (lstat(dest.c_str(), &st) == 0 && (!S_ISDIR(st.st_mode) || sdSpot(dest) == emusync::Spot::Holds)) {
++        ALOGW("sdmove: %s is not empty; the copy of the card's folder is not put there", dest.c_str());
++        return false;
++    }
++    return true;
++}
++
++// The copy put in dest's place (never replaces what is at dest, but an empty folder). verified: the
++// caller has already run sdCopyReady (a big tree is compared once).
++static bool sdPutCopyInPlace(const std::string& from, const std::string& dest, uid_t uid, gid_t gid, bool verified = false) {
++    const std::string copy = dest + kBackCopy;
++    struct stat st;
++    if (lstat(copy.c_str(), &st) != 0) return true;
++    if (!verified && !sdCopyReady(from, dest)) return false;
++    if (lstat(dest.c_str(), &st) == 0 && rmdir(dest.c_str()) != 0) {
++        ALOGW("sdmove: %s is not empty; the copy of the card's folder is not put there", dest.c_str());
++        return false;
++    }
++    sdChownTree(copy, uid, gid);
++    if (rename(copy.c_str(), dest.c_str()) != 0) {
++        ALOGW("sdmove: %s could not be put in place: %s", copy.c_str(), strerror(errno));
++        return false;
++    }
++    runArgv({"/system/bin/restorecon", "-R", dest}, nullptr, 120000);
++    return true;
++}
++
++// Internal storage is also the system's own: a bring-back keeps at least this much of it free (1 GB,
++// or 5% of the partition when that is more). The copy engine refuses a copy that would go below it.
++static uint64_t sdInternalSpare() {
++    struct statvfs sv;
++    uint64_t spare = 1024ull * 1024 * 1024;
++    if (statvfs("/data/media/0", &sv) == 0) spare = std::max<uint64_t>(spare, (uint64_t)sv.f_blocks * sv.f_frsize / 20);
++    return spare;
++}
++
++// Vita3K is pointed at its folder on internal storage.
++static bool sdVita3kPointAt(const std::string& folder) {
++    std::string cfg;
++    if (!nanobios::appFileRead(kVita3kConfig, &cfg)) return false;
++    ALOGI("sdmove: Vita3K is on internal storage (%s); anything on the card is not deleted", folder.c_str());
++    return sdWriteAppFile(kVita3kConfig, vita3kSetPrefPath(cfg, folder));
++}
++
++// Azahar is pointed at its folder on internal storage (/storage/emulated/0/...), made when it is not
++// there, as if picked through Android (the same grant as before).
++static bool sdAzaharPointAt(const std::string& folder) {
++    const std::string prefix = "/storage/emulated/0/";
++    if (folder.compare(0, prefix.size(), prefix) != 0) return false;
++    const std::string dest = rawStoragePath(folder);
++    struct stat st, ps;
++    if (lstat(dest.c_str(), &st) != 0) {
++        sdMkdirs(dest);
++        if (lstat(dest.substr(0, dest.find_last_of('/')).c_str(), &ps) == 0) lchown(dest.c_str(), ps.st_uid, ps.st_gid);
++        runArgv({"/system/bin/restorecon", dest}, nullptr, 15000);
++    }
++    const std::string rel = folder.substr(prefix.size());
++    if (!sdUriGrant(kAzaharPkg, "primary", rel)) return false;
++    std::string prefs;
++    sdReadPrefs(kAzaharPrefs, &prefs);
++    sdPrefsRemove(&prefs, "LIME3DS_DIRECTORY");   // a different one asks to update the folder
++    ALOGI("sdmove: Azahar is on internal storage (%s); anything on the card is not deleted", folder.c_str());
++    return sdPrefsSet(&prefs, "CITRA_DIRECTORY", azaharTreeUri("primary", rel)) && sdWriteAppFile(kAzaharPrefs, prefs);
++}
++
++// The groups whose files a move brings back to internal storage (their text says so).
++static bool sdReturnGroup(int group) { return group == kGroupVita3k || group == kGroupAzahar; }
 +
 +void NanoMenu::emuMoveStart() {
 +    mEmuMoveBusy = false;
@@ -93349,44 +93868,109 @@ index 00000000000..702265ccc73
 +        }
 +    }
 +
-+    if (packageInstalled(kVita3kPkg)) {   // its memory card and system: saves, firmware and installed games
++    // Vita3K and Azahar: their whole user folder stays on internal storage (emusync::internalOnly,
++    // whole), so nothing of theirs is moved to the card, and their settings do not point there. One an
++    // earlier build moved to <card>/emulator_config (their settings name it there) is copied back to
++    // internal storage (sdPutCopyInPlace, then the group's relocate step points the emulator at it);
++    // the card's copy stays. A folder the user picked on the card (Azahar's Roms folder) stays too.
++    // Their small settings files still follow the card (emusync::items).
++    auto wholeAt = [&](const std::string& from) {
++        if (from.empty() || from[0] != '/') return emusync::DataAt::Unset;
++        const SdPlace place = sdCardPlace(from, sd);
++        return place == kSdMovedBefore ? emusync::DataAt::MovedToCard
++               : place == kSdLeftOnCard ? emusync::DataAt::OwnCardFolder : emusync::DataAt::Internal;
++    };
++    if (packageInstalled(kVita3kPkg) && emusync::wholeInternalFor(kVita3kPkg)) {
 +        std::string cfg;
 +        if (nanobios::appFileRead(kVita3kConfig, &cfg)) {
-+            std::string from = vita3kPrefPath(cfg);
-+            const bool chosen = !from.empty() && from != kVita3kDefPref;
-+            if (from.empty()) from = kVita3kDefPref;
-+            const std::string to = card + "/vita3k";
-+            if (from[0] == '/' && from != to && (!chosen || sdExists(from)) && !onThisCard(kGroupVita3k, from)) {
-+                FileCopyPair p{rawStoragePath(from), to};
-+                p.move = true; p.backup = backup + "/vita3k"; p.group = kGroupVita3k;
-+                pairs.push_back(p);
-+                mSdMoveEmuDirs["vita3k"] = to;
-+                mFileJobStopPkgs.push_back(kVita3kPkg);
++            const std::string from = vita3kPrefPath(cfg);
++            emusync::WholeState ws;
++            ws.at = wholeAt(from);
++            if (ws.at == emusync::DataAt::OwnCardFolder) onThisCard(kGroupVita3k, from);   // logged, said once
++            if (ws.at == emusync::DataAt::MovedToCard) {
++                ws.cardThere = sdExists(from);
++                ws.hasFiles = ws.cardThere && sdSpot(rawStoragePath(from)) == emusync::Spot::Holds;
++            }
++            const emusync::WholePlan wp = emusync::planWhole(ws);
++            if (wp.cardOut) ALOGW("sdmove: Vita3K's folder is on the microSD card (%s) and cannot be read; left as it is", from.c_str());
++            if (wp.copyBack) {
++                bool usable = false;
++                const std::string base = kVita3kDefPref;
++                const std::string target = emusync::wholeReturnFolder(
++                    base, sdSpot(rawStoragePath(base)), sdSpot(rawStoragePath(base + emusync::kReturnSuffix)), &usable);
++                if (!usable) {
++                    ALOGW("sdmove: Vita3K's folder on the card is not copied back: %s and %s%s are not empty", base.c_str(),
++                          base.c_str(), emusync::kReturnSuffix);
++                    sdMoveNotice(trDyn("Vita3K's files on the microSD card were not copied back: its folder on internal storage is not empty. They stay on the card."));
++                } else {
++                    const std::string copy = rawStoragePath(target) + kBackCopy;
++                    nanofilejob::treeRemove(copy);   // an earlier try's: copied again whole
++                    FileCopyPair p{rawStoragePath(from), copy};
++                    p.relocate = true;   // the card's copy stays; the emulator is pointed at the copy once all is there
++                    p.spare = sdInternalSpare();
++                    p.group = kGroupVita3k;
++                    pairs.push_back(p);
++                    mSdMoveEmuDirs["vita3k"] = target;
++                    mSdMoveEmuDirs["vita3k-from"] = rawStoragePath(from);
++                    mFileJobStopPkgs.push_back(kVita3kPkg);
++                }
++            }
++            if (wp.pointOnly && (!mSdMoveQuiet || !sdPkgRunning(kVita3kPkg))) {
++                // Its folder on the card holds nothing: no copy, but Vita3K must not keep filling the card.
++                sdStopIfRunning(kVita3kPkg);
++                if (!sdVita3kPointAt(kVita3kDefPref))
++                    sdMoveNotice(trDyn("Vita3K's folder could not be set to internal storage. It stays on the microSD card."));
 +            }
 +        }
 +    }
 +
-+    if (packageInstalled(kAzaharPkg)) {   // its own folders (azaharMoveParts): not its games, caches and logs
++    if (packageInstalled(kAzaharPkg) && emusync::wholeInternalFor(kAzaharPkg)) {
 +        std::string prefs, uri;
 +        sdReadPrefs(kAzaharPrefs, &prefs);
 +        const std::string from = azaharDir(prefs, &uri);
-+        const std::string volume = sd.substr(sd.find_last_of('/') + 1);
-+        if (!from.empty() && sdExists(from) && uri != azaharTreeUri(volume, "emulator_config/azahar")
-+            && !onThisCard(kGroupAzahar, from)) {
-+            if (sdTooBroad(from, false)) {   // refused below as a whole: its parts' names could be anyone's
-+                FileCopyPair p{rawStoragePath(from), card + "/azahar"};
-+                p.move = true; p.group = kGroupAzahar;
-+                pairs.push_back(p);
++        emusync::WholeState ws;
++        ws.at = wholeAt(from);
++        if (ws.at == emusync::DataAt::OwnCardFolder) onThisCard(kGroupAzahar, from);   // logged, said once
++        std::vector<std::pair<std::string, std::string>> have;   // the card's parts (azaharMoveParts) that exist
++        if (ws.at == emusync::DataAt::MovedToCard) {
++            ws.cardThere = sdExists(from);
++            if (ws.cardThere)
++                for (const auto& part : azaharMoveParts(rawStoragePath(from), std::string("/x")))
++                    if (sdSpot(part.first) != emusync::Spot::Absent) have.push_back(part);
++            ws.hasFiles = !have.empty();
++        }
++        const emusync::WholePlan wp = emusync::planWhole(ws);
++        if (wp.cardOut) ALOGW("sdmove: Azahar's folder is on the microSD card (%s) and cannot be read; left as it is", from.c_str());
++        if (wp.copyBack) {
++            bool usable = false;
++            const std::string base = std::string(kAzaharBackBase);
++            const std::string target = emusync::wholeReturnFolder(
++                base, sdAzaharSpot(rawStoragePath(base)), sdAzaharSpot(rawStoragePath(base + emusync::kReturnSuffix)), &usable);
++            if (!usable) {
++                ALOGW("sdmove: Azahar's folders on the card are not copied back: %s and %s%s hold Azahar's folders already",
++                      base.c_str(), base.c_str(), emusync::kReturnSuffix);
++                sdMoveNotice(trDyn("Azahar's files on the microSD card were not copied back: its folder on internal storage already has Azahar's folders. They stay on the card."));
++            } else {
++                for (const auto& part : have) {   // part.first: on the card; the name is the part's own
++                    const std::string name = part.second.substr(part.second.find_last_of('/') + 1);
++                    const std::string copy = rawStoragePath(target) + "/" + name + kBackCopy;
++                    nanofilejob::treeRemove(copy);   // an earlier try's: copied again whole
++                    FileCopyPair p{part.first, copy};
++                    p.relocate = true;
++                    p.spare = sdInternalSpare();
++                    p.group = kGroupAzahar;
++                    pairs.push_back(p);
++                }
++                mSdMoveEmuDirs["azahar"] = target;
++                mSdMoveEmuDirs["azahar-from"] = rawStoragePath(from);
++                mFileJobStopPkgs.push_back(kAzaharPkg);
 +            }
-+            for (const auto& part : azaharMoveParts(rawStoragePath(from), card + "/azahar")) {
-+                FileCopyPair p{part.first, part.second};
-+                p.move = true; p.backup = backup + "/azahar" + part.second.substr(part.second.find_last_of('/'));
-+                p.group = kGroupAzahar;
-+                p.skipExts = sdGameExts("azahar");
-+                pairs.push_back(p);
-+            }
-+            mSdMoveEmuDirs["azahar"] = card + "/azahar";
-+            mFileJobStopPkgs.push_back(kAzaharPkg);
++        }
++        if (wp.pointOnly && (!mSdMoveQuiet || !sdPkgRunning(kAzaharPkg))) {
++            // None of Azahar's own folders are on the card: no copy, but it must not keep filling the card.
++            sdStopIfRunning(kAzaharPkg);
++            if (!sdAzaharPointAt(kAzaharBackBase))
++                sdMoveNotice(trDyn("Azahar's folder could not be set to internal storage. It stays on the microSD card."));
 +        }
 +    }
 +
@@ -93463,21 +94047,85 @@ index 00000000000..702265ccc73
 +                            backup + "/dolphin/" + part, kGroupDolphin) || any;
 +        if (any) mFileJobStopPkgs.push_back(kDolphinPkg);
 +    }
-+    // hakuX never started (a reinstall): its files folder is made so the link to the card is there
-+    // when it first starts.
-+    if (packageInstalled(kHakuxPkg) && mSdMoveAuto && !mSdMoveQuiet && lstat(kHakuxNative, &st) != 0) {
-+        std::string made;
-+        const std::string root = "/data/data/com.rfandango.haku_x", files = root + "/files";
-+        if (sdAppMkdirs(root, files, &made) && !made.empty()) runArgv({"/system/bin/restorecon", "-R", made}, nullptr, 60000);
-+    }
-+    if (packageInstalled(kHakuxPkg)
-+        && ((lstat(kHakuxNative, &st) == 0 && S_ISDIR(st.st_mode))
-+            || (mSdMoveAuto && !mSdMoveQuiet && lstat(kHakuxNative, &st) != 0
-+                && lstat("/data/data/com.rfandango.haku_x/files", &st) == 0 && S_ISDIR(st.st_mode))
-+            || access((std::string(kHakuxNative) + ".nanomove").c_str(), F_OK) == 0)) {
-+        // The whole folder: its hard disk, save states and caches move between its parts by renaming.
-+        if (addLinked(kHakuxNative, card + "/hakux/native", backup + "/hakux/native", kGroupHakux))
-+            mFileJobStopPkgs.push_back(kHakuxPkg);
++    // hakuX: its hard disk (native/hdd) stays on internal storage; only what follows the card is
++    // linked (emusync::internalOnly, hakuxhdd-1). hakuX never started (a reinstall): its folder is made
++    // so the links to the card are there when it first starts.
++    if (packageInstalled(kHakuxPkg)) {
++        const emusync::InternalOnly* split = emusync::internalOnlyFor(kHakuxPkg);
++        const std::string cardNative = card + "/hakux/native";
++        hakuxRecover();
++        if (split) hakuxRestoreLeftover(*split);
++        emusync::SplitState ss;
++        const bool nat = lstat(kHakuxNative, &st) == 0;
++        ss.folderLink = nat && S_ISLNK(st.st_mode);
++        ss.folderDir = nat && S_ISDIR(st.st_mode);
++        ss.parentThere = lstat(kHakuxFiles, &st) == 0 && S_ISDIR(st.st_mode);
++        ss.mayMake = mSdMoveAuto && !mSdMoveQuiet;
++        ss.leftover = access((std::string(kHakuxNative) + ".nanomove").c_str(), F_OK) == 0;
++        // Where the card keeps its copy: through the old link, or its own folder.
++        std::string cardFrom = cardNative;
++        if (ss.folderLink) {
++            cardFrom = hakuxLinkTarget();
++            ss.linkTargetThere = !cardFrom.empty() && stat(kHakuxNative, &st) == 0 && S_ISDIR(st.st_mode);
++        }
++        // The internal-only children the card has and internal storage lacks (a copy from an earlier
++        // build, or another device's card).
++        std::vector<std::string> copyNames;
++        if (split && !cardFrom.empty() && (!ss.folderLink || ss.linkTargetThere)) {
++            // Every child of the card's folder that stays internal (hdd, and any hdd-* or .restore*).
++            // A folder that cannot be read, or a child that cannot be looked at (not just "is not
++            // there"), counts as the card being out: nothing is replaced.
++            std::vector<std::string> kids;
++            if (DIR* d = opendir(cardFrom.c_str())) {
++                while (dirent* e = readdir(d)) {
++                    const std::string n = e->d_name;
++                    if (n != "." && n != ".." && emusync::staysInternal(*split, n)) kids.push_back(n);
++                }
++                closedir(d);
++            } else if (ss.folderLink || errno != ENOENT) {
++                ss.linkTargetThere = false;
++            }
++            for (const auto& n : kids) {
++                if (lstat((cardFrom + "/" + n).c_str(), &st) != 0) { ss.linkTargetThere = false; break; }
++                if (!S_ISDIR(st.st_mode)) continue;
++                if (!ss.folderLink && lstat((std::string(kHakuxNative) + "/" + n).c_str(), &st) == 0) continue;
++                copyNames.push_back(n);
++            }
++            if (!ss.linkTargetThere && ss.folderLink) copyNames.clear();
++            ss.wantCopy = !copyNames.empty();
++        }
++        const emusync::SplitPlan sp = emusync::planSplit(ss);
++        bool any = false;
++        if (sp.leftoverFirst) {   // an earlier move's files reach the card first (the link stays)
++            any = addLinked(kHakuxNative, cardNative, backup + "/hakux/native", kGroupHakux);
++        } else if (split) {
++            if (sp.makeFolder) {
++                std::string made;
++                if (sdAppMkdirs("/data/data/com.rfandango.haku_x", kHakuxNative, &made) && !made.empty())
++                    runArgv({"/system/bin/restorecon", "-R", made}, nullptr, 60000);
++            }
++            if (sp.copyFromCard) {
++                for (const auto& n : copyNames) {
++                    nanofilejob::treeRemove(hakuxCopyName(n));   // an earlier try's: copied again whole
++                    FileCopyPair p{cardFrom + "/" + n, hakuxCopyName(n)};
++                    p.relocate = true;   // the card's copy stays; the folder is pointed at the copy when all is there
++                    p.group = kGroupHakux;
++                    pairs.push_back(p);
++                    any = true;
++                }
++            } else if (sp.swapLink) {   // nothing of the disk on the card: a real folder at once
++                if (!mSdMoveQuiet || !sdPkgRunning(kHakuxPkg)) {
++                    sdStopIfRunning(kHakuxPkg);
++                    hakuxSwap(cardFrom, {}, *split);
++                }
++            }
++            if (sp.linkRest) {
++                for (const auto& l : split->linked)
++                    any = addLinked(std::string(kHakuxNative) + "/" + l, cardNative + "/" + l,
++                                    backup + "/hakux/native/" + l, kGroupHakux) || any;
++            }
++        }
++        if (any) mFileJobStopPkgs.push_back(kHakuxPkg);
 +    }
 +
 +    if (mSdMoveQuiet) {
@@ -93520,22 +94168,35 @@ index 00000000000..702265ccc73
 +        std::vector<int> offered;
 +        nanomovegate::quietGroupsKept(groupBytes, cap, &offered);
 +        if (!offered.empty()) {
-+            uint64_t bytes = 0;
-+            std::string names;
++            // New files are offered for moving to the card; Vita3K's and Azahar's own folders are still
++            // there from an earlier build and are offered for coming back (their words).
++            uint64_t bytes[2] = {0, 0};
++            std::string names[2];
 +            for (int g : offered) {
 +                keep.erase(g);
 +                offeredList += (offeredList.empty() ? "" : ",") + std::to_string(g);
-+                if (names.find(groupName(g)) == std::string::npos)
-+                    names += (names.empty() ? "" : ", ") + std::string(groupName(g));
++                const int k = sdReturnGroup(g) ? 1 : 0;
++                if (names[k].find(groupName(g)) == std::string::npos)
++                    names[k] += (names[k].empty() ? "" : ", ") + std::string(groupName(g));
 +                for (const auto& p : pairs)   // its whole size, for the notice (once a boot)
-+                    if (p.group == g) bytes += sdTreeBytes(p.src, p.skipDirs, p.skipExts, UINT64_MAX / 2);
++                    if (p.group == g) bytes[k] += sdTreeBytes(p.src, p.skipDirs, p.skipExts, UINT64_MAX / 2);
 +            }
 +            property_set(kEmuSdOfferedProp, offeredList.c_str());
-+            ALOGW("sdmove: after a game: %s has %llu bytes of new files: offered, not moved", names.c_str(),
-+                  (unsigned long long)bytes);
-+            char line1[256];
-+            snprintf(line1, sizeof(line1), trDyn("%s: %s of new files"), names.c_str(), nanofilejob::sizeText(bytes).c_str());
-+            showXmbMessage(line1, trDyn("Move them with Game Settings > Move Emulator Files to microSD."), 480);
++            if (!names[0].empty()) {
++                ALOGW("sdmove: after a game: %s has %llu bytes of new files: offered, not moved", names[0].c_str(),
++                      (unsigned long long)bytes[0]);
++                char line1[256];
++                snprintf(line1, sizeof(line1), trDyn("%s: %s of new files"), names[0].c_str(), nanofilejob::sizeText(bytes[0]).c_str());
++                showXmbMessage(line1, trDyn("Move them with Game Settings > Move Emulator Files to microSD."), 480);
++            }
++            if (!names[1].empty()) {
++                ALOGW("sdmove: after a game: %s has %llu bytes on the microSD card from an earlier move: offered, not copied back",
++                      names[1].c_str(), (unsigned long long)bytes[1]);
++                char line1[256];
++                snprintf(line1, sizeof(line1), trDyn("%s: %s are still on the microSD card"), names[1].c_str(),
++                         nanofilejob::sizeText(bytes[1]).c_str());
++                showXmbMessage(line1, trDyn("Bring them back with Game Settings > Move Emulator Files to microSD."), 480);
++            }
 +        }
 +        for (const auto& gp : kGroupPkg) {
 +            if (keep.count(gp.first)) continue;
@@ -94144,9 +94805,14 @@ index 00000000000..702265ccc73
 +    const LinkDir dolphin{"/data/media/0/Android/data/org.dolphinemu.dolphinemu", kDolphinUserDir, kDolphinPkg};
 +    for (const char* part : {"Config", "GameSettings", "StateSaves", "GC", "Wii", "Load", "ResourcePacks", "ScreenShots", "GBA"})
 +        links.push_back({dolphin, part});
++    // hakuX: the whole-folder link of an earlier build (until its hard disk is copied to internal
++    // storage), and the links of the parts that follow the card (hakuxhdd-1).
 +    const std::string hakux = kHakuxNative;
-+    links.push_back({{"/data/data/com.rfandango.haku_x", hakux.substr(0, hakux.find_last_of('/')), kHakuxPkg},
-+                     hakux.substr(hakux.find_last_of('/') + 1)});
++    const LinkDir hakuxApp{"/data/data/com.rfandango.haku_x", hakux.substr(0, hakux.find_last_of('/')), kHakuxPkg};
++    links.push_back({hakuxApp, hakux.substr(hakux.find_last_of('/') + 1)});
++    if (const emusync::InternalOnly* split = emusync::internalOnlyFor(kHakuxPkg))
++        for (const auto& part : split->linked)
++            links.push_back({{hakuxApp.appRoot, hakux, kHakuxPkg}, part});
 +    const std::string under = "/storage/" + id + "/emulator_config/";
 +    for (const auto& l : links) {
 +        const std::string path = l.first.dir + "/" + l.second;
@@ -94780,27 +95446,44 @@ index 00000000000..702265ccc73
 +            if (!nanobios::appFileRead(kScummvmIni, &ini)) return false;
 +            return sdWriteAppFile(kScummvmIni, scummvmSetSavePath(ini, mSdMoveEmuDirs["scummvm-from"], it->second));
 +        }
-+        case kGroupVita3k: {
++        case kGroupVita3k: {   // the copy of its folder on internal storage takes its place, and it is pointed there
 +            auto it = mSdMoveEmuDirs.find("vita3k");
 +            if (it == mSdMoveEmuDirs.end()) return true;
 +            sdStopIfRunning("org.vita3k.emulator");
-+            sdMkdirs(it->second);
-+            std::string cfg;
-+            if (!nanobios::appFileRead(kVita3kConfig, &cfg)) return false;
-+            return sdWriteAppFile(kVita3kConfig, vita3kSetPrefPath(cfg, it->second));
++            const std::string dest = rawStoragePath(it->second);
++            struct stat ps;
++            if (lstat(dest.substr(0, dest.find_last_of('/')).c_str(), &ps) != 0) return false;
++            if (!sdPutCopyInPlace(sdEmuDir(mSdMoveEmuDirs, "vita3k-from"), dest, ps.st_uid, ps.st_gid)) return false;
++            return sdVita3kPointAt(it->second);
 +        }
-+        case kGroupAzahar: {   // only uses a folder picked through Android: given it as if picked
++        case kGroupAzahar: {   // each folder's copy takes its place; Azahar is given the folder as if picked, as before
 +            auto it = mSdMoveEmuDirs.find("azahar");
 +            if (it == mSdMoveEmuDirs.end()) return true;
 +            sdStopIfRunning("org.azahar_emu.azahar");
-+            sdMkdirs(it->second);
-+            const std::string volume = mSdMoveRoot.substr(mSdMoveRoot.find_last_of('/') + 1);
-+            if (!sdUriGrant(kAzaharPkg, volume, "emulator_config/azahar")) return false;
-+            std::string prefs;
-+            sdReadPrefs(kAzaharPrefs, &prefs);
-+            sdPrefsRemove(&prefs, "LIME3DS_DIRECTORY");   // a different one asks to update the folder
-+            return sdPrefsSet(&prefs, "CITRA_DIRECTORY", azaharTreeUri(volume, "emulator_config/azahar"))
-+                   && sdWriteAppFile(kAzaharPrefs, prefs);
++            const std::string dest = rawStoragePath(it->second);
++            struct stat ps, own;
++            if (lstat(dest.substr(0, dest.find_last_of('/')).c_str(), &ps) != 0) return false;
++            // The folder itself (made for the copies when it was not there) belongs to the storage's owner.
++            if (lstat(dest.c_str(), &own) == 0 && (own.st_uid != ps.st_uid || own.st_gid != ps.st_gid))
++                lchown(dest.c_str(), ps.st_uid, ps.st_gid);
++            const std::string from = sdEmuDir(mSdMoveEmuDirs, "azahar-from");
++            const auto parts = azaharMoveParts(from, dest);   // the card's own spelling of each name
++            // All or none: every part is checked before any is renamed, and one that fails to rename
++            // puts the earlier ones back, so a failed try leaves only the copies (the next try removes them).
++            for (const auto& part : parts)
++                if (!sdCopyReady(part.first, part.second)) return false;
++            std::vector<std::pair<std::string, std::string>> done;   // dest, its copy
++            for (const auto& part : parts) {
++                struct stat cs;
++                const std::string copy = part.second + kBackCopy;
++                const bool hadCopy = lstat(copy.c_str(), &cs) == 0;
++                if (!sdPutCopyInPlace(part.first, part.second, ps.st_uid, ps.st_gid, true)) {
++                    for (const auto& d : done) rename(d.first.c_str(), d.second.c_str());
++                    return false;
++                }
++                if (hadCopy) done.emplace_back(part.second, copy);
++            }
++            return sdAzaharPointAt(it->second);
 +        }
 +        case kGroupSeedless: {   // a folder of its own only as one picked through Android, like Azahar
 +            auto it = mSdMoveEmuDirs.find("seedlessds");
@@ -94815,6 +95498,9 @@ index 00000000000..702265ccc73
 +                   && sdPrefsSet(&prefs, "_SaveFolder", azaharTreeUri(volume, "emulator_config/seedlessds"))
 +                   && sdWriteAppFile(kSeedlessPrefs, prefs);
 +        }
++        case kGroupHakux:   // its hard disk copy takes its place (hakuxhdd-2); the links of the rest follow
++            sdStopIfRunning(kHakuxPkg);
++            return hakuxFinish();
 +    }
 +    return true;
 +}
@@ -94829,6 +95515,7 @@ index 00000000000..702265ccc73
 +static std::vector<std::string> emuMoveSummary(const std::vector<nanofilejob::GroupProblem>& problems,
 +                                               const std::vector<int>& leftOnCard, bool withLeft) {
 +    const int kLeftOnCard = 0;   // not a GroupWhy
++    const int kBack = 100;       // kBack + a GroupWhy: a folder coming back to internal storage (Azahar, Vita3K) that did not
 +    struct Reason { int why; std::vector<std::string> names; uint64_t need, avail; };
 +    std::vector<Reason> reasons;   // in the order first met
 +    auto add = [&](int why, const std::string& name, uint64_t need, uint64_t avail) {
@@ -94843,7 +95530,8 @@ index 00000000000..702265ccc73
 +    bool cardFull = false;
 +    for (const auto& p : problems) {
 +        cardFull = cardFull || p.why == nanofilejob::kGroupCardFull;
-+        add(p.why == nanofilejob::kGroupCardFull ? (int)nanofilejob::kGroupCopyFailed : p.why, groupName(p.group), p.need, p.avail);
++        add((p.why == nanofilejob::kGroupCardFull ? (int)nanofilejob::kGroupCopyFailed : p.why) + (sdReturnGroup(p.group) ? kBack : 0),
++            groupName(p.group), p.need, p.avail);
 +    }
 +    if (withLeft)
 +        for (int g : leftOnCard) add(kLeftOnCard, groupName(g), 0, 0);
@@ -94855,6 +95543,23 @@ index 00000000000..702265ccc73
 +        for (const auto& n : r.names) names += (names.empty() ? "" : ", ") + n;
 +        const std::string need = nanofilejob::sizeText(r.need), avail = nanofilejob::sizeText(r.avail);
 +        char msg[600];
++        if (r.why > kBack) {   // their folders stay on the card as they were, in use there (internalonly-3)
++            const int w = r.why - kBack;
++            if (w == nanofilejob::kGroupNoRoom)
++                snprintf(msg, sizeof(msg), one ? trDyn("%s was not brought back to internal storage: it needs %s and only %s is left. It stays on the microSD card.")
++                                               : trDyn("%s were not brought back to internal storage: there is not enough room (%s needed, %s left). They stay on the microSD card."),
++                         names.c_str(), need.c_str(), avail.c_str());
++            else if (w == nanofilejob::kGroupNotSet)
++                snprintf(msg, sizeof(msg), one ? trDyn("%s could not be set to use internal storage. It stays on the microSD card.")
++                                               : trDyn("%s could not be set to use internal storage. They stay on the microSD card."),
++                         names.c_str());
++            else
++                snprintf(msg, sizeof(msg), one ? trDyn("%s was not brought back to internal storage: some of its files could not be read or copied. It stays on the microSD card.")
++                                               : trDyn("%s were not brought back to internal storage: some of their files could not be read or copied. They stay on the microSD card."),
++                         names.c_str());
++            lines.push_back(msg);
++            continue;
++        }
 +        if (r.why == nanofilejob::kGroupNoRoom && one)
 +            snprintf(msg, sizeof(msg), trDyn("%s was not moved: it needs %s and only %s is left on the microSD card."),
 +                     names.c_str(), need.c_str(), avail.c_str());
@@ -95027,6 +95732,16 @@ index 00000000000..702265ccc73
 +        const bool raFailed = std::find(mFileJobFailedGroups.begin(), mFileJobFailedGroups.end(), kGroupRetroArch)
 +                              != mFileJobFailedGroups.end();
 +        if (mSdMoveRaIncluded && !raFailed) retroarchFolderFinish();
++        // Vita3K and Azahar brought back to internal storage (internalonly-3): the card's copy is kept, and said so.
++        for (const char* key : {"vita3k", "azahar"}) {
++            const int g = strcmp(key, "vita3k") == 0 ? kGroupVita3k : kGroupAzahar;
++            if (!mSdMoveEmuDirs.count(key) || std::find(mFileJobFailedGroups.begin(), mFileJobFailedGroups.end(), g) != mFileJobFailedGroups.end())
++                continue;
++            char msg[400];
++            snprintf(msg, sizeof(msg), trDyn("%s's files are on internal storage now. The copy on the microSD card was kept; delete it yourself when you do not need it."),
++                     groupName(g));
++            sdMoveNotice(msg);
++        }
 +        // BIOS files installed before land where the emulators now look (only if any were installed).
 +        if (access(kBiosManifestPath, F_OK) == 0) biosReinstallFromManifest();
 +    }
@@ -189955,10 +190670,10 @@ index 00000000000..1efbe19cbad
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/e2e/NanoFileJob_e2e_test.cpp b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoFileJob_e2e_test.cpp
 new file mode 100644
-index 00000000000..bf58d134264
+index 00000000000..f3152864431
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoFileJob_e2e_test.cpp
-@@ -0,0 +1,1344 @@
+@@ -0,0 +1,1382 @@
 +// The copy engine end to end on a scratch tree: folder copies and microSD moves (nanofilejob::run)
 +// and the File Explorer's copy / move / delete. `m gammaos_nano_filejob_tests`.
 +
@@ -190114,6 +190829,44 @@ index 00000000000..bf58d134264
 +  EXPECT_EQ(6, r.conflicts[0].dstSize);
 +  EXPECT_EQ(std::string(10000, 'b'), get(card + "/sub/b.sav"));
 +  EXPECT_FALSE(exists(src));   // emptied and pruned
++}
++
++// hakuX's hard disk (hakuxhdd-2): a copy that keeps its source (relocate, not move) still has its
++// group pointed at the copy once everything copied, and takes nothing from the source; one that
++// fails is rolled back and the group is never pointed at it.
++TEST_F(FileJob, ACopyThatKeepsItsSourceStillRelocatesItsGroup) {
++  int relocated = 0;
++  Hooks h = testHooks();
++  h.relocate = [&](int group) {
++    EXPECT_EQ(7, group);
++    EXPECT_EQ("AAAA", get(card + "/a.sav"));   // the copy is whole before the program is pointed at it
++    relocated++;
++    return true;
++  };
++  Pair p{src, card};
++  p.relocate = true;
++  p.group = 7;
++  const Result r = run({p}, h);
++  EXPECT_EQ(1, relocated);
++  EXPECT_EQ(0, r.counters.fail);
++  EXPECT_EQ("AAAA", get(src + "/a.sav"));   // the source stays, nothing set aside or backed up
++  EXPECT_EQ(std::string(10000, 'b'), get(src + "/sub/b.sav"));
++  EXPECT_EQ(std::string(10000, 'b'), get(card + "/sub/b.sav"));
++  EXPECT_TRUE(r.conflicts.empty());
++}
++
++TEST_F(FileJob, ACopyThatKeepsItsSourceIsNotPointedAtWhenCancelled) {
++  int relocated = 0;
++  Hooks h = testHooks();
++  h.cancelled = [] { return true; };
++  h.relocate = [&](int) { relocated++; return true; };
++  Pair p{src, card};
++  p.relocate = true;
++  p.group = 7;
++  run({p}, h);
++  EXPECT_EQ(0, relocated);
++  EXPECT_EQ("AAAA", get(src + "/a.sav"));
++  EXPECT_FALSE(exists(card + "/a.sav"));   // what it made is gone again
 +}
 +
 +// The bytes the modal shows (Move Emulator Files' bar, and the slow card's notice): every file the
@@ -207358,10 +208111,10 @@ index 00000000000..4679657526f
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuSync_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuSync_test.cpp
 new file mode 100644
-index 00000000000..fce6b4c0e7a
+index 00000000000..37b40273669
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuSync_test.cpp
-@@ -0,0 +1,548 @@
+@@ -0,0 +1,711 @@
 +#include <gtest/gtest.h>
 +
 +#include <algorithm>
@@ -207909,6 +208662,169 @@ index 00000000000..fce6b4c0e7a
 +    EXPECT_FALSE(emusync::staleLocalKey(kDolphinPkg, kDolphinPrefs, prefs, there));   // Dolphin unpacked it
 +    EXPECT_FALSE(emusync::staleLocalKey(kDolphinPkg, kDolphinPrefs, "<map />\n", none));   // will unpack it
 +    EXPECT_FALSE(emusync::staleLocalKey("org.ppsspp.ppsspp", kDolphinPrefs, prefs, none));
++}
++
++// hakuX's hard disk stays on internal storage (hakuxhdd-1): the table and the plan for its folder.
++TEST(EmuSyncInternalOnly, HakuxHardDiskStaysInternalAndStatesFollowTheCard) {
++    const emusync::InternalOnly* t = emusync::internalOnlyFor("com.rfandango.haku_x");
++    ASSERT_NE(t, nullptr);
++    EXPECT_STREQ("files/native", t->folder);
++    EXPECT_TRUE(emusync::staysInternal(*t, "hdd"));
++    EXPECT_TRUE(emusync::staysInternal(*t, "hdd-2"));      // a prefix entry
++    EXPECT_TRUE(emusync::staysInternal(*t, ".restore"));
++    EXPECT_TRUE(emusync::staysInternal(*t, ".restore-old-1"));
++    EXPECT_FALSE(emusync::staysInternal(*t, "states"));
++    EXPECT_FALSE(emusync::staysInternal(*t, "hd"));        // not a prefix match of "hdd"
++    EXPECT_EQ(std::vector<std::string>{"hdd"}, emusync::internalNames(*t));
++    EXPECT_EQ(std::vector<std::string>{"states"}, t->linked);
++    for (const auto& l : t->linked) EXPECT_FALSE(emusync::staysInternal(*t, l)) << l;   // never both
++    EXPECT_EQ(emusync::internalOnlyFor("org.ppsspp.ppsspp"), nullptr);
++}
++
++TEST(EmuSyncInternalOnly, EveryEntryHasItsFoldersAndNoName) {
++    for (const auto& t : emusync::internalOnly()) {
++        EXPECT_TRUE(t.emu[0] && t.pkg[0]);
++        EXPECT_FALSE(t.internal.empty()) << t.pkg;
++        if (t.whole) {   // its settings name the folder: no fixed one, nothing linked, everything internal
++            EXPECT_STREQ("", t.folder) << t.pkg;
++            EXPECT_TRUE(t.linked.empty()) << t.pkg;
++            EXPECT_TRUE(emusync::staysInternal(t, "anything")) << t.pkg;
++            continue;
++        }
++        EXPECT_TRUE(t.folder[0]) << t.pkg;
++        EXPECT_NE(std::string(t.folder).front(), '/') << t.pkg;   // under /data/data/<pkg>
++    }
++}
++
++TEST(EmuSyncInternalOnly, PlanForAFolderThatIsALink) {
++    emusync::SplitState s;
++    s.folderLink = true;
++    s.linkTargetThere = true;
++    s.wantCopy = true;
++    auto p = emusync::planSplit(s);   // an earlier build's whole-folder link: copy the disk, then swap
++    EXPECT_TRUE(p.copyFromCard);
++    EXPECT_TRUE(p.swapLink);
++    EXPECT_FALSE(p.linkRest);         // the card already holds the states: the swap links them
++    s.wantCopy = false;               // no disk on the card: a real folder at once
++    p = emusync::planSplit(s);
++    EXPECT_FALSE(p.copyFromCard);
++    EXPECT_TRUE(p.swapLink);
++    s.linkTargetThere = false;        // the card is out (or the link dangles): nothing changes
++    p = emusync::planSplit(s);
++    EXPECT_FALSE(p.swapLink || p.copyFromCard || p.linkRest || p.makeFolder);
++    s.linkTargetThere = true;
++    s.leftover = true;                // an earlier move stopped part way: it finishes first
++    p = emusync::planSplit(s);
++    EXPECT_TRUE(p.leftoverFirst);
++    EXPECT_FALSE(p.swapLink || p.copyFromCard);
++}
++
++TEST(EmuSyncInternalOnly, PlanForARealFolderAndAFreshInstall) {
++    emusync::SplitState s;
++    s.folderDir = true;
++    auto p = emusync::planSplit(s);   // only the parts that follow the card are linked
++    EXPECT_TRUE(p.linkRest);
++    EXPECT_FALSE(p.copyFromCard || p.swapLink || p.makeFolder);
++    s.wantCopy = true;                // the card has a disk this folder lacks (another device's card)
++    EXPECT_TRUE(emusync::planSplit(s).copyFromCard);
++    s = emusync::SplitState();        // not there yet
++    s.parentThere = true;
++    EXPECT_FALSE(emusync::planSplit(s).makeFolder);   // the look after a game never makes it
++    s.mayMake = true;
++    p = emusync::planSplit(s);
++    EXPECT_TRUE(p.makeFolder);
++    EXPECT_TRUE(p.linkRest);
++    EXPECT_FALSE(p.swapLink);
++    s.parentThere = false;            // hakuX not even installed as a folder yet
++    p = emusync::planSplit(s);
++    EXPECT_FALSE(p.makeFolder || p.linkRest);
++}
++
++// Azahar's and Vita3K's whole user folder stays on internal storage (internalonly-1).
++TEST(EmuSyncInternalOnly, AzaharAndVita3kKeepAllOfTheirUserFolderInternal) {
++    for (const char* pkg : {"org.azahar_emu.azahar", "org.vita3k.emulator"}) {
++        const emusync::InternalOnly* t = emusync::wholeInternalFor(pkg);
++        ASSERT_NE(t, nullptr) << pkg;
++        EXPECT_TRUE(t->whole);
++        EXPECT_TRUE(emusync::staysInternal(*t, "nand")) << pkg;
++        EXPECT_TRUE(emusync::staysInternal(*t, "ux0")) << pkg;
++        EXPECT_TRUE(t->linked.empty());
++        EXPECT_EQ(emusync::internalOnlyFor(pkg), nullptr) << pkg;   // not a split one
++    }
++    EXPECT_STREQ("azahar", emusync::wholeInternalFor("org.azahar_emu.azahar")->emu);
++    EXPECT_STREQ("vita3k", emusync::wholeInternalFor("org.vita3k.emulator")->emu);
++    EXPECT_EQ(emusync::wholeInternalFor("com.rfandango.haku_x"), nullptr);   // hakuX is split
++    EXPECT_NE(emusync::internalOnlyFor("com.rfandango.haku_x"), nullptr);
++    EXPECT_EQ(emusync::wholeInternalFor("org.ppsspp.ppsspp"), nullptr);
++}
++
++TEST(EmuSyncInternalOnly, TheirSettingsFilesStillFollowTheCard) {
++    // Only the folder stays: the small settings are still kept in step (settings on the card holds).
++    std::set<std::string> kept;
++    for (const auto& it : emusync::items())
++        if (std::string(it.pkg) == "org.azahar_emu.azahar" || std::string(it.pkg) == "org.vita3k.emulator")
++            kept.insert(std::string(it.emu) + ":" + it.rel);
++    EXPECT_TRUE(kept.count("azahar:shared_prefs"));
++    EXPECT_TRUE(kept.count("vita3k:shared_prefs"));
++    EXPECT_TRUE(kept.count("vita3k:config.yml"));
++    for (const auto& k : kept) {   // no item carries the data folders themselves
++        EXPECT_EQ(k.find("nand"), std::string::npos) << k;
++        EXPECT_EQ(k.find("sdmc"), std::string::npos) << k;
++        EXPECT_EQ(k.find("ux0"), std::string::npos) << k;
++        EXPECT_EQ(k.find("vita/"), std::string::npos) << k;
++    }
++}
++
++TEST(EmuSyncInternalOnly, PlanWholeBringsAnEarlierMoveBackOnlyWithTheCardIn) {
++    emusync::WholeState s;
++    s.at = emusync::DataAt::MovedToCard;
++    s.cardThere = true;
++    s.hasFiles = true;
++    auto p = emusync::planWhole(s);
++    EXPECT_TRUE(p.copyBack);
++    EXPECT_FALSE(p.cardOut || p.leftOnCard);
++    s.cardThere = false;   // the card is out: nothing changes, and it is said
++    p = emusync::planWhole(s);
++    EXPECT_FALSE(p.copyBack);
++    EXPECT_TRUE(p.cardOut);
++    s.cardThere = true;
++    s.hasFiles = false;    // nothing there to bring back: only the emulator's setting moves off the card
++    p = emusync::planWhole(s);
++    EXPECT_FALSE(p.copyBack || p.cardOut || p.leftOnCard);
++    EXPECT_TRUE(p.pointOnly);
++    s.cardThere = false;   // the card is out: nothing changes, not even the setting
++    p = emusync::planWhole(s);
++    EXPECT_FALSE(p.pointOnly);
++    EXPECT_TRUE(p.cardOut);
++}
++
++TEST(EmuSyncInternalOnly, PlanWholeLeavesTheUsersOwnFoldersAndInternalOnesAlone) {
++    emusync::WholeState s;
++    s.cardThere = true;
++    s.hasFiles = true;
++    s.at = emusync::DataAt::OwnCardFolder;   // Azahar pointed at the card's Roms/Nintendo 3DS
++    auto p = emusync::planWhole(s);
++    EXPECT_TRUE(p.leftOnCard);
++    EXPECT_FALSE(p.copyBack || p.cardOut || p.pointOnly);
++    for (auto at : {emusync::DataAt::Internal, emusync::DataAt::Unset}) {
++        s.at = at;
++        p = emusync::planWhole(s);
++        EXPECT_FALSE(p.copyBack || p.cardOut || p.leftOnCard || p.pointOnly);   // a fresh install: nothing to do
++    }
++}
++
++TEST(EmuSyncInternalOnly, ReturnFolderNeverReplacesWhatIsThere) {
++    bool usable = false;
++    using emusync::Spot;
++    EXPECT_EQ("/s/azahar", emusync::wholeReturnFolder("/s/azahar", Spot::Absent, Spot::Absent, &usable));
++    EXPECT_TRUE(usable);
++    EXPECT_EQ("/s/azahar", emusync::wholeReturnFolder("/s/azahar", Spot::Empty, Spot::Holds, &usable));
++    EXPECT_TRUE(usable);
++    EXPECT_EQ("/s/azahar-from-microsd", emusync::wholeReturnFolder("/s/azahar", Spot::Holds, Spot::Absent, &usable));
++    EXPECT_TRUE(usable);
++    EXPECT_EQ("/s/azahar-from-microsd", emusync::wholeReturnFolder("/s/azahar", Spot::Holds, Spot::Empty, &usable));
++    EXPECT_EQ("", emusync::wholeReturnFolder("/s/azahar", Spot::Holds, Spot::Holds, &usable));   // refuse
++    EXPECT_FALSE(usable);
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeSystemName_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeSystemName_test.cpp
 new file mode 100644
