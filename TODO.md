@@ -1533,3 +1533,11 @@ Each emulator's own ROM folder list gets the folders of the systems it plays whe
 - [ ] 7b. Remove a seeded folder in Dolphin or ARMSX2, reboot: it does not come back (record `/data/system/nano_romseed_offered.txt`). Pick a ROM folder that is outside Nano's usual places (for example `<card>/Games`) with PS2 folder inside: ARMSX2 gets it.
 - [ ] 8. Per-game settings: long-press a game in ARMSX2's or Dolphin's own list and change a setting; it keeps working when started from Nano.
 - Linux: NanoRomSeed is pure and shareable (nanoplat); the wiring is not done from this branch.
+## Brand name (owner request 2026-12-10; OWNER_DECISIONS_45 brand-1..7)
+- [ ] 1. The name Windows shows: connect the Cube over USB (MTP) and start a long copy; the "is busy" text should name Thimsy. Defensive fix in `mods/05-version.sh` (rewrites GammaOS ro.product model/name, resets a GammaOS device_name once); cause unproven. If it still says GammaOS: `adb shell getprop | grep -i gamma` and `adb shell settings get global device_name`, send the output (brand-5).
+- [ ] 2. Settings > About phone and Nano's System Information: the model and name say Thimsy, nowhere GammaOS.
+- [ ] 3. Nano's menus in a few languages (for example German, Japanese, Russian): no "GammaOS" anywhere in the menus, dialogs and toasts (the installer's upstream references are kept on purpose, brand-2).
+- [ ] 4. Boot sequence on the Cube: power on and watch. Pass: the bootloader picture (Thimsy logo on midnight blue, no cube), then Android's boot animation when booting full Android (the logo fades in, stays), then Nano's boot screen; no cube anywhere.
+- [ ] 5. Settings > Handheld settings (full Android): the entry's icon is the Thimsy logo, readable at its size, and tinted like the other entries (light and dark theme). If it is too detailed to read, say so (brand-6).
+- [ ] 6. Look through the launcher icons of GammaEQ, GammaShares and the other prebuilt apps for a leftover cube (brand-7).
+- [ ] 7. MTP friendly name (brand-8): connect to a Windows PC that cached "GammaOS Next" for this device; the name becomes Thimsy and the manufacturer in the device properties reads Thimsy (was "unknown") (reconnect once; if it still shows the old name, uninstall the device in Device Manager once).

@@ -173,10 +173,16 @@ index 37a6694e144..84ff3c809ae 100644
 +# compiles everything again before zygote on the first boot (about 23 s, screen dark).
 +PRODUCT_ENABLE_UFFD_GC := true
 diff --git a/device/phh/treble/lineage_arm64_bvN.mk b/device/phh/treble/lineage_arm64_bvN.mk
-index f02820f12bd..c1b44fb52ed 100644
+index f02820f12bd..6afb49da0ef 100644
 --- a/device/phh/treble/lineage_arm64_bvN.mk
 +++ b/device/phh/treble/lineage_arm64_bvN.mk
-@@ -14,11 +14,6 @@ PRODUCT_MODEL := GammaOS Next Lite
+@@ -9,16 +9,11 @@ PRODUCT_NAME := lineage_arm64_bvN
+ PRODUCT_DEVICE := tdgsi_arm64_ab
+ PRODUCT_BRAND := google
+ PRODUCT_SYSTEM_BRAND := google
+-PRODUCT_MODEL := GammaOS Next Lite
++PRODUCT_MODEL := Thimsy
+ 
  # Overwrite the inherited "emulator" characteristics
  PRODUCT_CHARACTERISTICS := device
  
@@ -189,7 +195,7 @@ index f02820f12bd..c1b44fb52ed 100644
  # added in the ATV product, so the non-TV images shipped without it). The framework secondary-home
  # resolver (ActivityTaskManagerService.getSecondaryHomeIntent) launches this component on a
 diff --git a/device/phh/treble/lineage_tv_arm64_bvN.mk b/device/phh/treble/lineage_tv_arm64_bvN.mk
-index 54b6f0aca13..70beaadd698 100644
+index 54b6f0aca13..dff79c23f74 100644
 --- a/device/phh/treble/lineage_tv_arm64_bvN.mk
 +++ b/device/phh/treble/lineage_tv_arm64_bvN.mk
 @@ -28,11 +28,9 @@ PRODUCT_PACKAGES += \
@@ -259,6 +265,15 @@ index 54b6f0aca13..70beaadd698 100644
  PRODUCT_EXTRA_VNDK_VERSIONS += 28 29
  
  # ===== Lineage (minimal, ATV only) =====
+@@ -316,7 +299,7 @@ PRODUCT_NAME := lineage_tv_arm64_bvN
+ PRODUCT_DEVICE := tdgsi_arm64_ab
+ PRODUCT_BRAND := google
+ PRODUCT_SYSTEM_BRAND := google
+-PRODUCT_MODEL := GammaOS Core
++PRODUCT_MODEL := Thimsy
+ 
+ PRODUCT_CHARACTERISTICS := tv
+ 
 diff --git a/device/phh/treble/overrides/Android.mk b/device/phh/treble/overrides/Android.mk
 index 813d66bc4d2..0ed222e2f72 100644
 --- a/device/phh/treble/overrides/Android.mk
@@ -124458,7 +124473,7 @@ index 20b108caa40..48622b684a0 100644
  }
 \ No newline at end of file
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
-index 41460c4134e..8f649ad745d 100644
+index 41460c4134e..93e5e63c98b 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 @@ -22,6 +22,7 @@
@@ -124639,12 +124654,13 @@ index 41460c4134e..8f649ad745d 100644
   "GBA Cart": "خرطوشة GBA",
   "GBA Cart: put the .gba file, named like the game, in": "خرطوشة GBA: ضع ملف ‎.gba‎ بنفس اسم اللعبة في",
   "GMT+00:00 Casablanca": "GMT+00:00 الدار البيضاء",
-@@ -695,8 +711,28 @@
+@@ -695,9 +711,28 @@
   "Gamepad Settings": "إعدادات لوحة التحكم",
   "Gamma": "Gamma",
   "GammaEQ": "GammaEQ",
 - "GammaOS": "GammaOS",
 - "GammaOS Toolbox": "صندوق أدوات GammaOS",
+- "GammaOSNano": "GammaOS Nano",
 + "It could record audio through this device.": "قد يسجّل الصوت عبر هذا الجهاز.",
 + "It turns on by itself when the battery is at %d%%.": "يتم تفعيله تلقائيًا عندما تصل البطارية إلى %d%%.",
 + "Just Games": "الألعاب فقط",
@@ -124667,10 +124683,10 @@ index 41460c4134e..8f649ad745d 100644
 + "The password must be 8 to 63 characters": "يجب أن تتكون كلمة المرور من 8 إلى 63 حرفًا",
 + "Thimsy": "Thimsy",
 + "Thimsy Toolbox": "صندوق أدوات Thimsy",
-  "GammaOSNano": "GammaOS Nano",
   "GammaRGB": "GammaRGB",
   "Gives the bottom screen the same calibration as the top screen.": "يمنح الشاشة السفلية نفس معايرة الشاشة العلوية.",
-@@ -774,9 +810,7 @@
+  "Global Shaders": "المرشحات العامة",
+@@ -774,9 +809,7 @@
   "How quickly the midrange protector recovers (ms).": "مدى سرعة تعافي حامي النطاق المتوسط (ms).",
   "How quickly the midrange protector responds (ms).": "مدى سرعة استجابة حامي النطاق المتوسط (ms).",
   "Human Interface Device": "جهاز الواجهة البشرية",
@@ -124680,7 +124696,7 @@ index 41460c4134e..8f649ad745d 100644
   "IP Address": "عنوان IP",
   "IP Address Setting": "إعداد عنوان IP",
   "IPTV": "IPTV",
-@@ -890,7 +924,7 @@
+@@ -890,7 +923,7 @@
   "Manage Bluetooth® Devices": "إدارة أجهزة Bluetooth®",
   "Manage Bluetooth® devices.": "إدارة أجهزة Bluetooth®.",
   "Manage apps from full Android Settings": "إدارة التطبيقات من إعدادات Android الكاملة",
@@ -124689,7 +124705,7 @@ index 41460c4134e..8f649ad745d 100644
   "Manages internal memory cards for use with PlayStation® and PlayStation®2 format software.": "إدارة بطاقات الذاكرة الداخلية للاستخدام مع برامج تنسيق PlayStation® و PlayStation®2.",
   "Manual": "يدوي",
   "Map the D-Pad to the analog stick.": "تعيين D-Pad على عصا التحكم التناظرية.",
-@@ -1142,7 +1176,7 @@
+@@ -1142,7 +1175,7 @@
   "Register New Device": "تسجيل جهاز جديد",
   "Register PlayStation® Vita": "تسجيل PlayStation® Vita",
   "Register PlayStation®Vita": "تسجيل PlayStation®Vita",
@@ -124698,7 +124714,7 @@ index 41460c4134e..8f649ad745d 100644
   "Register a BD remote control for use with the PS3\" system.\n\nPress the START button and ENTER button of the BD remote control you want to register at the same time, and hold down until the screen changes.": "سجل جهاز تحكم عن بعد BD للاستخدام مع نظام PS3.\n\nاضغط على زري START و ENTER الخاصين بجهاز التحكم عن بعد BD الذي تريد تسجيله في نفس الوقت، واستمر بالضغط حتى تتغير الشاشة.",
   "Register a device (such as a PS Vita or a PSP\" system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "سجل جهازا (مثل PS Vita أو نظام PSP) ليتم استخدامه للتشغيل عن بعد مع هذا النظام. اختر هذا الخيار لتسجيل جهاز للتشغيل عن بعد إذا كنت تستخدمه للمرة الأولى.\n\nأدخل الرقم التالي على الجهاز البعيد:\n\n12345678",
   "Register a device (such as a PS Vita or a PSP™ system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "سجل جهازاً (مثل PS Vita أو نظام PSP™) ليتم استخدامه للتشغيل عن بعد مع هذا النظام. اختر هذا الخيار لتسجيل جهاز للتشغيل عن بعد إذا كنت تستخدمه للمرة الأولى.\n\nأدخل الرقم التالي على الجهاز البعيد:\n\n12345678",
-@@ -1185,7 +1219,7 @@
+@@ -1185,7 +1218,7 @@
   "Restore": "استعادة",
   "Restore Default Settings": "استعادة الإعدادات الافتراضية",
   "Restore Defaults": "استعادة الإعدادات الافتراضية",
@@ -124707,7 +124723,7 @@ index 41460c4134e..8f649ad745d 100644
   "Restore PS3\" System": "استعادة نظام PS3",
   "Restores the system software to its default settings.\n\nAll system settings will be restored to their default values.\nDo you want to continue?": "استعادة برنامج النظام إلى إعداداته الافتراضية.\n\nسيتم استعادة جميع إعدادات النظام إلى قيمها الافتراضية.\nهل تريد المتابعة؟",
   "Resume": "استئناف",
-@@ -1222,7 +1256,7 @@
+@@ -1222,7 +1255,7 @@
   "Save failed": "فشل الحفظ",
   "Save to Slot %d": "الحفظ في الفتحة %d",
   "Saved": "محفوظ",
@@ -124716,7 +124732,7 @@ index 41460c4134e..8f649ad745d 100644
   "Saved Data Utility (PS2)": "أداة البيانات المحفوظة (PS2)",
   "Saved Data Utility (minis/PSP™)": "أداة البيانات المحفوظة (minis/PSP™)",
   "Saved slot %d": "تم الحفظ في الفتحة %d",
-@@ -1240,7 +1274,7 @@
+@@ -1240,7 +1273,7 @@
   "Scanning for devices...": "جاري البحث عن أجهزة...",
   "Scanning...": "جاري المسح...",
   "Scanning...\nPlease wait.": "جاري المسح...\nيرجى الانتظار.",
@@ -124725,7 +124741,7 @@ index 41460c4134e..8f649ad745d 100644
   "Scene Search": "البحث عن المشاهد",
   "Scrape All Systems": "استخراج كل الأنظمة",
   "Scrape Region": "منطقة الاستخراج",
-@@ -1451,10 +1485,9 @@
+@@ -1451,10 +1484,9 @@
   "System Language": "لغة النظام",
   "System Name": "اسم النظام",
   "System Settings": "إعدادات النظام",
@@ -124737,7 +124753,7 @@ index 41460c4134e..8f649ad745d 100644
   "Target SDK": "SDK المستهدف",
   "Target package (e.g. com.dsemu.drastic)": "الحزمة الهدف (مثل com.dsemu.drastic)",
   "Targets": "الأهداف",
-@@ -1463,7 +1496,7 @@
+@@ -1463,7 +1495,7 @@
   "Testing the Internet connection.": "جاري اختبار الاتصال بالإنترنت.",
   "Testing...": "جاري الاختبار...",
   "Tests the Internet connection and displays the results.": "يختبر الاتصال بالإنترنت ويعرض النتائج.",
@@ -124746,7 +124762,7 @@ index 41460c4134e..8f649ad745d 100644
   "Tests the Internet connection and displays the results.\n\nObtain IP Address    Succeeded\nInternet Connection  Succeeded\nPlayStation\"Network  Succeeded\nNAT Type             Type 2\nUPnP                 Available\nConnection Speed (Download)  85.4 Mbps\nConnection Speed (Upload)    24.7 Mbps": "يختبر الاتصال بالإنترنت ويعرض النتائج.\n\nالحصول على عنوان IP    نجح\nالاتصال بالإنترنت    نجح\nشبكة PlayStation     نجح\nنوع NAT             النوع 2\nUPnP                 متاح\nسرعة الاتصال (التنزيل)  85.4 ميجابت/ثانية\nسرعة الاتصال (التحميل)    24.7 ميجابت/ثانية",
   "Tests the image from a camera that is connected to the system using a USB cable. You can adjust settings to reduce flickering for some cameras.": "يختبر الصورة من كاميرا متصلة بالنظام باستخدام كابل USB. يمكنك ضبط الإعدادات لتقليل الوميض لبعض الكاميرات.",
   "Tests the image from a camera that is connected to the system using a USB cable. You can adjust settings to reduce flickering for some cameras.\n\nNo camera is currently connected.": "يختبر الصورة من كاميرا موصولة بالنظام باستخدام كابل USB. يمكنك ضبط الإعدادات لتقليل الوميض لبعض الكاميرات.\n\nلا توجد كاميرا موصولة حاليا.",
-@@ -1501,7 +1534,7 @@
+@@ -1501,7 +1533,7 @@
   "Track": "المسار",
   "Track No.": "رقم المسار",
   "Tracks": "المسارات",
@@ -124755,7 +124771,7 @@ index 41460c4134e..8f649ad745d 100644
   "Transfers data that is saved on one PS3\" system to another PS3\" system. You can use this feature when replacing the PS3\" system that you usually use with another PS3\" system.": "نقل البيانات المحفوظة على نظام PS3 إلى نظام PS3 آخر. يمكنك استخدام هذه الميزة عند استبدال نظام PS3 الذي تستخدمه عادة بنظام PS3 آخر.",
   "Transition Animation Scale": "مقياس رسوم الانتقال المتحركة",
   "Triangle: Control Panel": "Triangle: لوحة التحكم",
-@@ -1510,6 +1543,9 @@
+@@ -1510,6 +1542,9 @@
   "Turn Bluetooth On": "تشغيل Bluetooth",
   "Turn Off System Automatically After Background Download": "إيقاف النظام تلقائياً بعد التنزيل في الخلفية",
   "Turn off Always use System Time for RTC to use a custom clock": "أوقف \"استخدام وقت النظام دائمًا للساعة\" لاستخدام ساعة مخصصة",
@@ -124765,7 +124781,7 @@ index 41460c4134e..8f649ad745d 100644
   "Turn on the power of the connected device.": "شغل الجهاز المتصل.",
   "Type": "النوع",
   "UPnP": "UPnP",
-@@ -1517,6 +1553,8 @@
+@@ -1517,6 +1552,8 @@
   "USB Controller Switch": "مفتاح جهاز تحكم USB",
   "USB Debugging": "تصحيح USB",
   "USB Headset": "سماعة رأس USB",
@@ -124774,7 +124790,7 @@ index 41460c4134e..8f649ad745d 100644
   "UTC": "UTC",
   "Ultra Low Power Saving": "توفير الطاقة فائق الانخفاض",
   "Unavailable": "غير متاح",
-@@ -1530,7 +1568,7 @@
+@@ -1530,7 +1567,7 @@
   "Unpair failed": "فشل إلغاء الاقتران",
   "Unregister All": "إلغاء تسجيل الكل",
   "Up/Down  Adjust     Left/Right  Field     Cross  Enter     Circle  Back": "أعلى/أسفل  ضبط     يسار/يمين  الحقل     Cross  إدخال     Circle  رجوع",
@@ -124783,7 +124799,7 @@ index 41460c4134e..8f649ad745d 100644
   "Update via Internet": "التحديث عبر الإنترنت",
   "Update via Storage Media": "التحديث عبر وسائط التخزين",
   "Updated": "تاريخ التحديث",
-@@ -1585,7 +1623,9 @@
+@@ -1585,7 +1622,9 @@
   "Watch": "مشاهدة",
   "Wearable": "جهاز قابل للارتداء",
   "White": "أبيض",
@@ -124793,7 +124809,7 @@ index 41460c4134e..8f649ad745d 100644
   "Widen the stereo image.": "توسيع صورة الاستريو.",
   "Widener Amount": "مقدار الموسّع",
   "Widener Centre": "مركز الموسّع",
-@@ -1597,7 +1637,9 @@
+@@ -1597,7 +1636,9 @@
   "Wired Connection": "الاتصال السلكي",
   "Wireless": "لاسلكي",
   "Wireless (Wi-Fi)": "لاسلكي (Wi-Fi)",
@@ -124803,7 +124819,7 @@ index 41460c4134e..8f649ad745d 100644
   "Y Pb/Cb Pr/Cr Super-White (HDMI)": "Y Pb/Cb Pr/Cr Super-White (HDMI)",
   "Yellow": "أصفر",
   "Yes": "نعم",
-@@ -1619,9 +1661,9 @@
+@@ -1619,9 +1660,9 @@
   "results": "نتائج",
   "unlocked": "مفتوح",
   "Home Theme": "مظهر الشاشة الرئيسية",
@@ -124815,7 +124831,7 @@ index 41460c4134e..8f649ad745d 100644
   "1 day": "يوم واحد",
   "1 hour": "ساعة واحدة",
   "Accept folders this device offers without asking.": "قبول المجلدات التي يعرضها هذا الجهاز دون سؤال.",
-@@ -1899,5 +1941,2052 @@
+@@ -1899,5 +1940,2052 @@
   "save states": "حالات حفظ",
   "file": "ملف",
   "files": "ملفات",
@@ -126871,10 +126887,10 @@ index 41460c4134e..8f649ad745d 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
 new file mode 100644
-index 00000000000..d5d4a4d978b
+index 00000000000..012217bed5b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
-@@ -0,0 +1,3992 @@
+@@ -0,0 +1,3991 @@
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (På pause)",
@@ -129848,7 +129864,6 @@ index 00000000000..d5d4a4d978b
 + "Game Data Utility": "Værktøj til spildata",
 + "GammaEQ": "GammaEQ",
 + "Thimsy XMB": "Thimsy XMB",
-+ "GammaOSNano": "GammaOSNano",
 + "GammaRGB": "GammaRGB",
 + "Global Discovery": "Global opdagelse",
 + "Global State": "Global tilstand",
@@ -130868,7 +130883,7 @@ index 00000000000..d5d4a4d978b
 + "It was stopped. You can try again.": "Den blev stoppet. Du kan prøve igen."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
-index 807f860d69d..6bcb98a3043 100644
+index 807f860d69d..600236cabb4 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 @@ -22,6 +22,7 @@
@@ -131049,12 +131064,13 @@ index 807f860d69d..6bcb98a3043 100644
   "GBA Cart": "GBA-Modul",
   "GBA Cart: put the .gba file, named like the game, in": "GBA-Modul: Lege die .gba-Datei mit dem Namen des Spiels hier ab:",
   "GMT+00:00 Casablanca": "GMT+00:00 Casablanca",
-@@ -694,8 +710,28 @@
+@@ -694,9 +710,28 @@
   "Gamepad Settings": "Gamepad-Einstellungen",
   "Gamma": "Gamma",
   "GammaEQ": "GammaEQ",
 - "GammaOS": "GammaOS",
 - "GammaOS Toolbox": "GammaOS-Werkzeugkasten",
+- "GammaOSNano": "GammaOSNano",
 + "It could record audio through this device.": "Sie könnte über dieses Gerät Audio aufnehmen.",
 + "It turns on by itself when the battery is at %d%%.": "Er schaltet sich bei einem Akkustand von %d%% von selbst ein.",
 + "Just Games": "Nur Spiele",
@@ -131077,10 +131093,10 @@ index 807f860d69d..6bcb98a3043 100644
 + "The password must be 8 to 63 characters": "Das Passwort muss 8 bis 63 Zeichen lang sein",
 + "Thimsy": "Thimsy",
 + "Thimsy Toolbox": "Thimsy-Werkzeugkasten",
-  "GammaOSNano": "GammaOSNano",
   "GammaRGB": "GammaRGB",
   "Gives the bottom screen the same calibration as the top screen.": "Übernimmt die Kalibrierung des oberen Bildschirms für den unteren.",
-@@ -773,9 +809,7 @@
+  "Global Shaders": "Globale Shader",
+@@ -773,9 +808,7 @@
   "How quickly the midrange protector recovers (ms).": "Wie schnell sich der Mittenschutz erholt (ms).",
   "How quickly the midrange protector responds (ms).": "Wie schnell der Mittenschutz reagiert (ms).",
   "Human Interface Device": "Human Interface Device",
@@ -131090,7 +131106,7 @@ index 807f860d69d..6bcb98a3043 100644
   "IP Address": "IP-Adresse",
   "IP Address Setting": "IP-Adresseinstellung",
   "IPTV": "IPTV",
-@@ -889,7 +923,7 @@
+@@ -889,7 +922,7 @@
   "Manage Bluetooth® Devices": "Bluetooth®-Geräte verwalten",
   "Manage Bluetooth® devices.": "Verwalten Sie Bluetooth®-Geräte.",
   "Manage apps from full Android Settings": "Verwalten Sie Apps über die vollständigen Android-Einstellungen.",
@@ -131099,7 +131115,7 @@ index 807f860d69d..6bcb98a3043 100644
   "Manages internal memory cards for use with PlayStation® and PlayStation®2 format software.": "Verwaltet interne Speicherkarten zur Verwendung mit PlayStation® und PlayStation®2 Format-Software.",
   "Manual": "Manuell",
   "Map the D-Pad to the analog stick.": "Ordnen Sie das D-Pad dem Analog-Stick zu.",
-@@ -1140,7 +1174,7 @@
+@@ -1140,7 +1173,7 @@
   "Register Device": "Gerät registrieren",
   "Register New Device": "Neues Gerät registrieren",
   "Register PlayStation®Vita": "PlayStation®Vita registrieren",
@@ -131108,7 +131124,7 @@ index 807f860d69d..6bcb98a3043 100644
   "Register a BD remote control for use with the PS3\" system.\n\nPress the START button and ENTER button of the BD remote control you want to register at the same time, and hold down until the screen changes.": "Registrieren Sie eine BD-Fernbedienung zur Verwendung mit dem PS3\"-System.\n\nDrücken Sie die START-Taste und ENTER-Taste der BD-Fernbedienung, die Sie registrieren möchten, gleichzeitig und halten Sie die Tasten gedrückt, bis sich der Bildschirm ändert.",
   "Register a device (such as a PS Vita or a PSP\" system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "Registrieren Sie ein Gerät (z. B. ein PS Vita oder ein PSP\"-System) zur Verwendung für Remote-Play mit diesem System. Wählen Sie diese Option, um ein Gerät für Remote-Play zu registrieren, wenn Sie es zum ersten Mal verwenden.\n\nGeben Sie die folgende Nummer auf dem Remote-Gerät ein:\n\n12345678",
   "Register a device (such as a PS Vita or a PSP™ system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "Registrieren Sie ein Gerät (z. B. ein PS Vita oder ein PSP™-System) zur Verwendung für die Fernwiedergabe mit diesem System. Wählen Sie diese Option, um ein Gerät zur Fernwiedergabe zu registrieren, wenn Sie es zum ersten Mal verwenden.\n\nGeben Sie die folgende Nummer auf dem Ferngerät ein:\n\n12345678",
-@@ -1183,7 +1217,7 @@
+@@ -1183,7 +1216,7 @@
   "Restore": "Wiederherstellen",
   "Restore Default Settings": "Standardeinstellungen wiederherstellen",
   "Restore Defaults": "Standardwerte wiederherstellen",
@@ -131117,7 +131133,7 @@ index 807f860d69d..6bcb98a3043 100644
   "Restore PS3\" System": "PS3\"-System wiederherstellen",
   "Restores the system software to its default settings.\n\nAll system settings will be restored to their default values.\nDo you want to continue?": "Stellt die Systemsoftware auf ihre Standardeinstellungen zurück.\n\nAlle Systemeinstellungen werden auf ihre Standardwerte zurückgesetzt.\nMöchten Sie fortfahren?",
   "Resume": "Fortsetzen",
-@@ -1220,7 +1254,7 @@
+@@ -1220,7 +1253,7 @@
   "Save failed": "Speichern fehlgeschlagen",
   "Save to Slot %d": "In Speicherplatz %d speichern",
   "Saved": "Gespeichert",
@@ -131126,7 +131142,7 @@ index 807f860d69d..6bcb98a3043 100644
   "Saved Data Utility (PS2)": "Speicherdaten-Dienstprogramm (PS2)",
   "Saved Data Utility (minis/PSP™)": "Speicherdaten-Dienstprogramm (minis/PSP™)",
   "Saved slot %d": "Speicherplatz %d gespeichert",
-@@ -1238,7 +1272,7 @@
+@@ -1238,7 +1271,7 @@
   "Scanning for devices...": "Suche nach Geräten...",
   "Scanning...": "Suche...",
   "Scanning...\nPlease wait.": "Scanvorgang wird durchgeführt...\nBitte warten Sie.",
@@ -131135,7 +131151,7 @@ index 807f860d69d..6bcb98a3043 100644
   "Scene Search": "Szenensuche",
   "Scrape All Systems": "Alle Systeme scrapen",
   "Scrape Region": "Scrape-Region",
-@@ -1449,10 +1483,9 @@
+@@ -1449,10 +1482,9 @@
   "System Language": "Systemsprache",
   "System Name": "Systemname",
   "System Settings": "Systemeinstellungen",
@@ -131147,7 +131163,7 @@ index 807f860d69d..6bcb98a3043 100644
   "Target SDK": "Ziel-SDK",
   "Target package (e.g. com.dsemu.drastic)": "Zielpaket (z. B. com.dsemu.drastic)",
   "Targets": "Ziele",
-@@ -1461,7 +1494,7 @@
+@@ -1461,7 +1493,7 @@
   "Testing the Internet connection.": "Internetverbindung wird getestet.",
   "Testing...": "Wird getestet...",
   "Tests the Internet connection and displays the results.": "Testet die Internetverbindung und zeigt die Ergebnisse an.",
@@ -131156,7 +131172,7 @@ index 807f860d69d..6bcb98a3043 100644
   "Tests the Internet connection and displays the results.\n\nObtain IP Address    Succeeded\nInternet Connection  Succeeded\nPlayStation\"Network  Succeeded\nNAT Type             Type 2\nUPnP                 Available\nConnection Speed (Download)  85.4 Mbps\nConnection Speed (Upload)    24.7 Mbps": "Testet die Internetverbindung und zeigt die Ergebnisse an.\n\nIP-Adresse abrufen       Erfolgreich\nInternetverbindung       Erfolgreich\nPlayStation\"Network      Erfolgreich\nNAT-Typ                  Typ 2\nUPnP                     Verfügbar\nVerbindungsgeschwindigkeit (Download)  85,4 Mbps\nVerbindungsgeschwindigkeit (Upload)    24,7 Mbps",
   "Tests the image from a camera that is connected to the system using a USB cable. You can adjust settings to reduce flickering for some cameras.": "Testet das Bild von einer Kamera, die über ein USB-Kabel mit dem System verbunden ist. Sie können Einstellungen anpassen, um das Flimmern bei einigen Kameras zu reduzieren.",
   "Tests the image from a camera that is connected to the system using a USB cable. You can adjust settings to reduce flickering for some cameras.\n\nNo camera is currently connected.": "Testet das Bild einer Kamera, die über ein USB-Kabel mit dem System verbunden ist. Sie können Einstellungen anpassen, um das Flackern einiger Kameras zu reduzieren.\n\nEs ist derzeit keine Kamera angeschlossen.",
-@@ -1499,7 +1532,7 @@
+@@ -1499,7 +1531,7 @@
   "Track": "Spur",
   "Track No.": "Titelnr.",
   "Tracks": "Titelanzahl",
@@ -131165,7 +131181,7 @@ index 807f860d69d..6bcb98a3043 100644
   "Transfers data that is saved on one PS3\" system to another PS3\" system. You can use this feature when replacing the PS3\" system that you usually use with another PS3\" system.": "Überträgt Daten, die auf einem PS3\"-System gespeichert sind, auf ein anderes PS3\"-System. Sie können diese Funktion verwenden, wenn Sie das PS3\"-System, das Sie normalerweise verwenden, durch ein anderes PS3\"-System ersetzen.",
   "Transition Animation Scale": "Übergangs-Animationsskalierung",
   "Triangle: Control Panel": "Triangle: Systemsteuerung",
-@@ -1508,6 +1541,9 @@
+@@ -1508,6 +1540,9 @@
   "Turn Bluetooth On": "Bluetooth einschalten",
   "Turn Off System Automatically After Background Download": "System nach dem Herunterladen im Hintergrund automatisch ausschalten",
   "Turn off Always use System Time for RTC to use a custom clock": "Schalte „Immer Geräte-Zeit für RTC verwenden“ aus, um eine eigene Uhrzeit zu nutzen",
@@ -131175,7 +131191,7 @@ index 807f860d69d..6bcb98a3043 100644
   "Turn on the power of the connected device.": "Schalten Sie das angeschlossene Gerät ein.",
   "Type": "Typ",
   "UPnP": "UPnP",
-@@ -1515,6 +1551,8 @@
+@@ -1515,6 +1550,8 @@
   "USB Controller Switch": "USB-Controller-Schalter",
   "USB Debugging": "USB-Debugging",
   "USB Headset": "USB-Headset",
@@ -131184,7 +131200,7 @@ index 807f860d69d..6bcb98a3043 100644
   "UTC": "UTC",
   "Ultra Low Power Saving": "Ultra-Stromsparung",
   "Unavailable": "Nicht verfügbar",
-@@ -1528,7 +1566,7 @@
+@@ -1528,7 +1565,7 @@
   "Unpair failed": "Entkoppeln fehlgeschlagen",
   "Unregister All": "Alle Registrierungen aufheben",
   "Up/Down  Adjust     Left/Right  Field     Cross  Enter     Circle  Back": "Nach oben/Unten  Anpassen     Links/Rechts  Feld     Cross  Eingabe     Circle  Zurück",
@@ -131193,7 +131209,7 @@ index 807f860d69d..6bcb98a3043 100644
   "Update via Internet": "Über das Internet aktualisieren",
   "Update via Storage Media": "Über Speichermedium aktualisieren",
   "Updated": "Aktualisiert",
-@@ -1583,7 +1621,9 @@
+@@ -1583,7 +1620,9 @@
   "Watch": "Ansehen",
   "Wearable": "Tragbar",
   "White": "Weiß",
@@ -131203,7 +131219,7 @@ index 807f860d69d..6bcb98a3043 100644
   "Widen the stereo image.": "Verbreitern Sie das Stereobild.",
   "Widener Amount": "Verbreiterer-Stärke",
   "Widener Centre": "Verbreiterer-Mitte",
-@@ -1595,7 +1635,9 @@
+@@ -1595,7 +1634,9 @@
   "Wired Connection": "Kabelgebundene Verbindung",
   "Wireless": "Drahtlos",
   "Wireless (Wi-Fi)": "Drahtlos (WLAN)",
@@ -131213,7 +131229,7 @@ index 807f860d69d..6bcb98a3043 100644
   "Y Pb/Cb Pr/Cr Super-White (HDMI)": "Y Pb/Cb Pr/Cr Super-White (HDMI)",
   "Yellow": "Gelb",
   "Yes": "Ja",
-@@ -1617,9 +1659,9 @@
+@@ -1617,9 +1658,9 @@
   "results": "Ergebnisse",
   "unlocked": "freigeschaltet",
   "Home Theme": "Startbildschirm-Design",
@@ -131225,7 +131241,7 @@ index 807f860d69d..6bcb98a3043 100644
   "1 day": "1 Tag",
   "1 hour": "1 Stunde",
   "Accept folders this device offers without asking.": "Von diesem Gerät angebotene Ordner ohne Nachfrage annehmen.",
-@@ -1897,5 +1939,2054 @@
+@@ -1897,5 +1938,2054 @@
   "save states": "Spielstände",
   "file": "Datei",
   "files": "Dateien",
@@ -133283,10 +133299,10 @@ index 807f860d69d..6bcb98a3043 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
 new file mode 100644
-index 00000000000..fd11f02e062
+index 00000000000..36a3a22ca66
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
-@@ -0,0 +1,3992 @@
+@@ -0,0 +1,3991 @@
 +{
 + "   (Live)": "   (Ζωντανά)",
 + "   (Paused)": "   (Σε παύση)",
@@ -136260,7 +136276,6 @@ index 00000000000..fd11f02e062
 + "Game Data Utility": "Βοηθητικό πρόγραμμα δεδομένων παιχνιδιών",
 + "GammaEQ": "GammaEQ",
 + "Thimsy XMB": "Thimsy XMB",
-+ "GammaOSNano": "GammaOSNano",
 + "GammaRGB": "GammaRGB",
 + "Global Discovery": "Καθολικός εντοπισμός",
 + "Global State": "Καθολική κατάσταση",
@@ -137280,7 +137295,7 @@ index 00000000000..fd11f02e062
 + "It was stopped. You can try again.": "Διακόπηκε. Μπορείτε να δοκιμάσετε ξανά."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
-index 8735fdbe40f..7138f86eac8 100644
+index 8735fdbe40f..22adf041eaa 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 @@ -22,6 +22,7 @@
@@ -137461,12 +137476,13 @@ index 8735fdbe40f..7138f86eac8 100644
   "GBA Cart": "Cartucho GBA",
   "GBA Cart: put the .gba file, named like the game, in": "Cartucho GBA: coloca el archivo .gba, con el mismo nombre que el juego, en",
   "GMT+00:00 Casablanca": "GMT+00:00 Casablanca",
-@@ -698,8 +714,28 @@
+@@ -698,9 +714,28 @@
   "Gamepad Settings": "Configuración de mando",
   "Gamma": "Gamma",
   "GammaEQ": "GammaEQ",
 - "GammaOS": "GammaOS",
 - "GammaOS Toolbox": "Caja de herramientas de GammaOS",
+- "GammaOSNano": "GammaOS Nano",
 + "It could record audio through this device.": "Podría grabar audio a través de este dispositivo.",
 + "It turns on by itself when the battery is at %d%%.": "Se activa automáticamente cuando la batería llega al %d%%.",
 + "Just Games": "Solo juegos",
@@ -137489,10 +137505,10 @@ index 8735fdbe40f..7138f86eac8 100644
 + "The password must be 8 to 63 characters": "La contraseña debe tener entre 8 y 63 caracteres",
 + "Thimsy": "Thimsy",
 + "Thimsy Toolbox": "Caja de herramientas de Thimsy",
-  "GammaOSNano": "GammaOS Nano",
   "GammaRGB": "GammaRGB",
   "Gives the bottom screen the same calibration as the top screen.": "Da a la pantalla inferior la misma calibración que la superior.",
-@@ -784,9 +820,7 @@
+  "Global Shaders": "Shaders globales",
+@@ -784,9 +819,7 @@
   "How quickly the midrange protector recovers (ms).": "Con qué rapidez se recupera el protector de medios (ms).",
   "How quickly the midrange protector responds (ms).": "Con qué rapidez responde el protector de medios (ms).",
   "Human Interface Device": "Dispositivo de interfaz humana",
@@ -137502,7 +137518,7 @@ index 8735fdbe40f..7138f86eac8 100644
   "IP Address": "Dirección IP",
   "IP Address Setting": "Configuración de dirección IP",
   "IPTV": "IPTV",
-@@ -900,7 +934,7 @@
+@@ -900,7 +933,7 @@
   "Manage Bluetooth® Devices": "Administrar dispositivos Bluetooth®",
   "Manage Bluetooth® devices.": "Administra dispositivos Bluetooth®.",
   "Manage apps from full Android Settings": "Administra las aplicaciones desde la Configuración completa de Android",
@@ -137511,7 +137527,7 @@ index 8735fdbe40f..7138f86eac8 100644
   "Manages internal memory cards for use with PlayStation® and PlayStation®2 format software.": "Administra tarjetas de memoria interna para usar con software en formato PlayStation® y PlayStation®2.",
   "Manual": "Manual",
   "Map the D-Pad to the analog stick.": "Asigna la cruceta al stick analógico.",
-@@ -1151,7 +1185,7 @@
+@@ -1151,7 +1184,7 @@
   "Register Device": "Registrar dispositivo",
   "Register New Device": "Registrar nuevo dispositivo",
   "Register PlayStation®Vita": "Registrar PlayStation®Vita",
@@ -137520,7 +137536,7 @@ index 8735fdbe40f..7138f86eac8 100644
   "Register a BD remote control for use with the PS3\" system.\n\nPress the START button and ENTER button of the BD remote control you want to register at the same time, and hold down until the screen changes.": "Registra un mando a distancia BD para usarlo con el sistema PS3\".\n\nPresiona simultáneamente el botón START y el botón ENTER del mando a distancia BD que quieras registrar, y mantén presionado hasta que la pantalla cambie.",
   "Register a device (such as a PS Vita or a PSP\" system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "Registra un dispositivo (como PS Vita o un sistema PSP\") para usarlo en juego remoto con este sistema. Selecciona esta opción para registrar un dispositivo para juego remoto si lo usas por primera vez.\n\nIntroduce el siguiente número en el dispositivo remoto:\n\n12345678",
   "Register a device (such as a PS Vita or a PSP™ system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "Registra un dispositivo (como un PS Vita o un sistema PSP™) para usar en juego remoto con este sistema. Selecciona esta opción para registrar un dispositivo para juego remoto si lo utilizas por primera vez.\n\nIntroduce el siguiente número en el dispositivo remoto:\n\n12345678",
-@@ -1194,7 +1228,7 @@
+@@ -1194,7 +1227,7 @@
   "Restore": "Restaurar",
   "Restore Default Settings": "Restaurar configuración predeterminada",
   "Restore Defaults": "Restaurar valores por defecto",
@@ -137529,7 +137545,7 @@ index 8735fdbe40f..7138f86eac8 100644
   "Restore PS3\" System": "Restaurar sistema PS3\"",
   "Restores the system software to its default settings.\n\nAll system settings will be restored to their default values.\nDo you want to continue?": "Restaura el software del sistema a su configuración predeterminada.\n\nTodos los ajustes del sistema se restaurarán a sus valores predeterminados.\n¿Desea continuar?",
   "Resume": "Reanudar",
-@@ -1231,7 +1265,7 @@
+@@ -1231,7 +1264,7 @@
   "Save failed": "Error al guardar",
   "Save to Slot %d": "Guardar en ranura %d",
   "Saved": "Guardado",
@@ -137538,7 +137554,7 @@ index 8735fdbe40f..7138f86eac8 100644
   "Saved Data Utility (PS2)": "Utilidad de datos guardados (PS2)",
   "Saved Data Utility (minis/PSP™)": "Utilidad de datos guardados (minis/PSP™)",
   "Saved slot %d": "Ranura %d guardada",
-@@ -1249,7 +1283,7 @@
+@@ -1249,7 +1282,7 @@
   "Scanning for devices...": "Buscando dispositivos...",
   "Scanning...": "Escaneando...",
   "Scanning...\nPlease wait.": "Escaneando...\nPor favor, espere.",
@@ -137547,7 +137563,7 @@ index 8735fdbe40f..7138f86eac8 100644
   "Scene Search": "Búsqueda de escenas",
   "Scrape All Systems": "Rastrear todos los sistemas",
   "Scrape Region": "Región de rastreo",
-@@ -1460,10 +1494,9 @@
+@@ -1460,10 +1493,9 @@
   "System Language": "Idioma del sistema",
   "System Name": "Nombre del sistema",
   "System Settings": "Configuración del sistema",
@@ -137559,7 +137575,7 @@ index 8735fdbe40f..7138f86eac8 100644
   "Target SDK": "SDK de destino",
   "Target package (e.g. com.dsemu.drastic)": "Paquete destino (por ejemplo, com.dsemu.drastic)",
   "Targets": "Objetivos",
-@@ -1472,7 +1505,7 @@
+@@ -1472,7 +1504,7 @@
   "Testing the Internet connection.": "Probando la conexión a Internet.",
   "Testing...": "Probando...",
   "Tests the Internet connection and displays the results.": "Prueba la conexión a Internet y muestra los resultados.",
@@ -137568,7 +137584,7 @@ index 8735fdbe40f..7138f86eac8 100644
   "Tests the Internet connection and displays the results.\n\nObtain IP Address    Succeeded\nInternet Connection  Succeeded\nPlayStation\"Network  Succeeded\nNAT Type             Type 2\nUPnP                 Available\nConnection Speed (Download)  85.4 Mbps\nConnection Speed (Upload)    24.7 Mbps": "Prueba la conexión a Internet y muestra los resultados.\n\nObtener dirección IP      Correcto\nConexión a Internet       Correcto\nRed PlayStation\"          Correcto\nTipo de NAT               Tipo 2\nUPnP                      Disponible\nVelocidad de conexión (Descarga)  85,4 Mbps\nVelocidad de conexión (Subida)    24,7 Mbps",
   "Tests the image from a camera that is connected to the system using a USB cable. You can adjust settings to reduce flickering for some cameras.": "Prueba la imagen de una cámara conectada al sistema mediante un cable USB. Puedes ajustar la configuración para reducir el parpadeo de algunas cámaras.",
   "Tests the image from a camera that is connected to the system using a USB cable. You can adjust settings to reduce flickering for some cameras.\n\nNo camera is currently connected.": "Prueba la imagen de una cámara conectada al sistema mediante un cable USB. Puede ajustar la configuración para reducir el parpadeo en algunas cámaras.\n\nNo hay cámara conectada actualmente.",
-@@ -1511,7 +1544,7 @@
+@@ -1511,7 +1543,7 @@
   "Track": "Pista",
   "Track No.": "Nº de pista",
   "Tracks": "Pistas",
@@ -137577,7 +137593,7 @@ index 8735fdbe40f..7138f86eac8 100644
   "Transfers data that is saved on one PS3\" system to another PS3\" system. You can use this feature when replacing the PS3\" system that you usually use with another PS3\" system.": "Transfiere datos guardados en un sistema PS3\" a otro sistema PS3\". Puede usar esta función cuando reemplace el sistema PS3\" que generalmente usa con otro sistema PS3\".",
   "Transition Animation Scale": "Escala de animación de transición",
   "Triangle: Control Panel": "Triangle: Panel de control",
-@@ -1521,6 +1554,9 @@
+@@ -1521,6 +1553,9 @@
   "Turn Bluetooth On": "Activar Bluetooth",
   "Turn Off System Automatically After Background Download": "Apagar el sistema automáticamente después de la descarga en segundo plano",
   "Turn off Always use System Time for RTC to use a custom clock": "Desactiva «Siempre usar la hora del sistema» para usar un reloj personalizado",
@@ -137587,7 +137603,7 @@ index 8735fdbe40f..7138f86eac8 100644
   "Turn on the power of the connected device.": "Encienda el dispositivo conectado.",
   "Type": "Tipo",
   "UPnP": "UPnP",
-@@ -1528,6 +1564,8 @@
+@@ -1528,6 +1563,8 @@
   "USB Controller Switch": "Cambio de control USB",
   "USB Debugging": "Depuración USB",
   "USB Headset": "Auriculares USB",
@@ -137596,7 +137612,7 @@ index 8735fdbe40f..7138f86eac8 100644
   "UTC": "UTC",
   "Ultra Low Power Saving": "Ahorro de energía ultra bajo",
   "Unavailable": "No disponible",
-@@ -1541,7 +1579,7 @@
+@@ -1541,7 +1578,7 @@
   "Unpair failed": "Error al desemparejar",
   "Unregister All": "Dar de baja todos",
   "Up/Down  Adjust     Left/Right  Field     Cross  Enter     Circle  Back": "Arriba/Abajo  Ajustar     Izq/Der  Campo     Cross  Aceptar     Circle  Atrás",
@@ -137605,7 +137621,7 @@ index 8735fdbe40f..7138f86eac8 100644
   "Update via Internet": "Actualizar a través de Internet",
   "Update via Storage Media": "Actualizar a través de medio de almacenamiento",
   "Updated": "Actualizado",
-@@ -1597,7 +1635,9 @@
+@@ -1597,7 +1634,9 @@
   "Watch": "Ver",
   "Wearable": "Dispositivo ponible",
   "White": "Blanco",
@@ -137615,7 +137631,7 @@ index 8735fdbe40f..7138f86eac8 100644
   "Widen the stereo image.": "Ensancha la imagen estéreo.",
   "Widener Amount": "Cantidad del ensanchador",
   "Widener Centre": "Centro del ensanchador",
-@@ -1609,7 +1649,9 @@
+@@ -1609,7 +1648,9 @@
   "Wired Connection": "Conexión por cable",
   "Wireless": "Inalámbrico",
   "Wireless (Wi-Fi)": "Inalámbrico (Wi-Fi)",
@@ -137625,7 +137641,7 @@ index 8735fdbe40f..7138f86eac8 100644
   "Y Pb/Cb Pr/Cr Super-White (HDMI)": "Y Pb/Cb Pr/Cr superblanco (HDMI)",
   "Yellow": "Amarillo",
   "Yes": "Sí",
-@@ -1631,9 +1673,9 @@
+@@ -1631,9 +1672,9 @@
   "results": "resultados",
   "unlocked": "desbloqueado",
   "Home Theme": "Tema de inicio",
@@ -137637,7 +137653,7 @@ index 8735fdbe40f..7138f86eac8 100644
   "1 day": "1 día",
   "1 hour": "1 hora",
   "Accept folders this device offers without asking.": "Aceptar sin preguntar las carpetas que ofrezca este dispositivo.",
-@@ -1911,5 +1953,2040 @@
+@@ -1911,5 +1952,2040 @@
   "save states": "estados",
   "file": "archivo",
   "files": "archivos",
@@ -139681,10 +139697,10 @@ index 8735fdbe40f..7138f86eac8 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
 new file mode 100644
-index 00000000000..7d08b675a51
+index 00000000000..9a9a2d601e3
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
-@@ -0,0 +1,3992 @@
+@@ -0,0 +1,3991 @@
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (Tauolla)",
@@ -142658,7 +142674,6 @@ index 00000000000..7d08b675a51
 + "Game Data Utility": "Pelitietojen työkalu",
 + "GammaEQ": "GammaEQ",
 + "Thimsy XMB": "Thimsy XMB",
-+ "GammaOSNano": "GammaOSNano",
 + "GammaRGB": "GammaRGB",
 + "Global Discovery": "Yleinen löytäminen",
 + "Global State": "Yleinen tila",
@@ -143678,7 +143693,7 @@ index 00000000000..7d08b675a51
 + "It was stopped. You can try again.": "Se pysäytettiin. Voit yrittää uudelleen."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
-index 0ced4d0cba7..215f3bd4641 100644
+index 0ced4d0cba7..d37a1fc8160 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 @@ -22,6 +22,7 @@
@@ -143859,12 +143874,13 @@ index 0ced4d0cba7..215f3bd4641 100644
   "GBA Cart": "Cartouche GBA",
   "GBA Cart: put the .gba file, named like the game, in": "Cartouche GBA : placez le fichier .gba, nommé comme le jeu, dans",
   "GMT+00:00 Casablanca": "GMT+00:00 Casablanca",
-@@ -694,8 +710,28 @@
+@@ -694,9 +710,28 @@
   "Gamepad Settings": "Paramètres du gamepad",
   "Gamma": "Gamma",
   "GammaEQ": "GammaEQ",
 - "GammaOS": "GammaOS",
 - "GammaOS Toolbox": "Boîte à outils GammaOS",
+- "GammaOSNano": "GammaOSNano",
 + "It could record audio through this device.": "Elle pourrait enregistrer du son via cet appareil.",
 + "It turns on by itself when the battery is at %d%%.": "Il s'active automatiquement lorsque la batterie atteint %d%%.",
 + "Just Games": "Jeux uniquement",
@@ -143887,10 +143903,10 @@ index 0ced4d0cba7..215f3bd4641 100644
 + "The password must be 8 to 63 characters": "Le mot de passe doit comporter de 8 à 63 caractères",
 + "Thimsy": "Thimsy",
 + "Thimsy Toolbox": "Boîte à outils Thimsy",
-  "GammaOSNano": "GammaOSNano",
   "GammaRGB": "GammaRGB",
   "Gives the bottom screen the same calibration as the top screen.": "Donne à l'écran inférieur la même calibration que l'écran supérieur.",
-@@ -773,9 +809,7 @@
+  "Global Shaders": "Shaders globaux",
+@@ -773,9 +808,7 @@
   "How quickly the midrange protector recovers (ms).": "Vitesse de récupération du protecteur de médiums (ms).",
   "How quickly the midrange protector responds (ms).": "Vitesse de réponse du protecteur de médiums (ms).",
   "Human Interface Device": "Appareil d'interface humaine",
@@ -143900,7 +143916,7 @@ index 0ced4d0cba7..215f3bd4641 100644
   "IP Address": "Adresse IP",
   "IP Address Setting": "Paramètre d'adresse IP",
   "IPTV": "IPTV",
-@@ -889,7 +923,7 @@
+@@ -889,7 +922,7 @@
   "Manage Bluetooth® Devices": "Gérer les appareils Bluetooth®",
   "Manage Bluetooth® devices.": "Gérer les appareils Bluetooth®.",
   "Manage apps from full Android Settings": "Gérer les applications depuis les paramètres Android complets",
@@ -143909,7 +143925,7 @@ index 0ced4d0cba7..215f3bd4641 100644
   "Manages internal memory cards for use with PlayStation® and PlayStation®2 format software.": "Gère les cartes mémoire internes pour une utilisation avec les logiciels au format PlayStation® et PlayStation®2.",
   "Manual": "Manuel",
   "Map the D-Pad to the analog stick.": "Mappe le D-Pad vers le stick analogique.",
-@@ -1140,7 +1174,7 @@
+@@ -1140,7 +1173,7 @@
   "Register Device": "Enregistrer l'appareil",
   "Register New Device": "Enregistrer un nouvel appareil",
   "Register PlayStation®Vita": "Enregistrer PlayStation®Vita",
@@ -143918,7 +143934,7 @@ index 0ced4d0cba7..215f3bd4641 100644
   "Register a BD remote control for use with the PS3\" system.\n\nPress the START button and ENTER button of the BD remote control you want to register at the same time, and hold down until the screen changes.": "Enregistrez une télécommande Blu-ray pour l'utiliser avec le système PS3\" .\n\nAppuyez simultanément sur le bouton START et le bouton ENTER de la télécommande Blu-ray que vous souhaitez enregistrer et maintenez enfoncé jusqu'à ce que l'écran change.",
   "Register a device (such as a PS Vita or a PSP\" system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "Enregistrez un appareil (tel qu'un PS Vita ou un système PSP\" ) à utiliser pour le jeu à distance avec ce système. Sélectionnez cette option pour enregistrer un appareil pour le jeu à distance si vous l'utilisez pour la première fois.\n\nEntrez le numéro suivant sur l'appareil distant :\n\n12345678",
   "Register a device (such as a PS Vita or a PSP™ system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "Enregistrez un appareil (comme un PS Vita ou un système PSP™) à utiliser pour le remote play avec ce système. Sélectionnez cette option pour enregistrer un appareil pour le remote play si vous l'utilisez pour la première fois.\n\nEntrez le numéro suivant sur l'appareil distant:\n\n12345678",
-@@ -1183,8 +1217,8 @@
+@@ -1183,8 +1216,8 @@
   "Restore": "Restaurer",
   "Restore Default Settings": "Restaurer les paramètres par défaut",
   "Restore Defaults": "Rétablir les paramètres par défaut",
@@ -143929,7 +143945,7 @@ index 0ced4d0cba7..215f3bd4641 100644
   "Restores the system software to its default settings.\n\nAll system settings will be restored to their default values.\nDo you want to continue?": "Restaure le logiciel système à ses paramètres par défaut.\n\nTous les paramètres système seront restaurés à leurs valeurs par défaut.\nVoulez-vous continuer ?",
   "Resume": "Reprendre",
   "Resume Audio Player": "Reprendre le lecteur audio",
-@@ -1220,7 +1254,7 @@
+@@ -1220,7 +1253,7 @@
   "Save failed": "Sauvegarde échouée",
   "Save to Slot %d": "Enregistrer dans l'emplacement %d",
   "Saved": "Sauvegardé",
@@ -143938,7 +143954,7 @@ index 0ced4d0cba7..215f3bd4641 100644
   "Saved Data Utility (PS2)": "Utilitaire de données sauvegardées (PS2)",
   "Saved Data Utility (minis/PSP™)": "Utilitaire de données sauvegardées (minis/PSP™)",
   "Saved slot %d": "Emplacement %d enregistré",
-@@ -1238,7 +1272,7 @@
+@@ -1238,7 +1271,7 @@
   "Scanning for devices...": "Recherche d'appareils...",
   "Scanning...": "Analyse...",
   "Scanning...\nPlease wait.": "Analyse en cours...\nVeuillez patienter.",
@@ -143947,7 +143963,7 @@ index 0ced4d0cba7..215f3bd4641 100644
   "Scene Search": "Recherche de scène",
   "Scrape All Systems": "Récupérer tous les systèmes",
   "Scrape Region": "Région de récupération",
-@@ -1449,10 +1483,9 @@
+@@ -1449,10 +1482,9 @@
   "System Language": "Langue du système",
   "System Name": "Nom du système",
   "System Settings": "Paramètres système",
@@ -143959,7 +143975,7 @@ index 0ced4d0cba7..215f3bd4641 100644
   "Target SDK": "SDK cible",
   "Target package (e.g. com.dsemu.drastic)": "Paquet cible (par exemple com.dsemu.drastic)",
   "Targets": "Cibles",
-@@ -1461,7 +1494,7 @@
+@@ -1461,7 +1493,7 @@
   "Testing the Internet connection.": "Test de la connexion Internet en cours.",
   "Testing...": "Test...",
   "Tests the Internet connection and displays the results.": "Teste la connexion Internet et affiche les résultats.",
@@ -143968,7 +143984,7 @@ index 0ced4d0cba7..215f3bd4641 100644
   "Tests the Internet connection and displays the results.\n\nObtain IP Address    Succeeded\nInternet Connection  Succeeded\nPlayStation\"Network  Succeeded\nNAT Type             Type 2\nUPnP                 Available\nConnection Speed (Download)  85.4 Mbps\nConnection Speed (Upload)    24.7 Mbps": "Teste la connexion Internet et affiche les résultats.\n\nObtention de l'adresse IP    Réussie\nConnexion Internet  Réussie\nRéseau PlayStation\"  Réussie\nType de NAT             Type 2\nUPnP                 Disponible\nVitesse de connexion (téléchargement)  85,4 Mbps\nVitesse de connexion (téléversement)    24,7 Mbps",
   "Tests the image from a camera that is connected to the system using a USB cable. You can adjust settings to reduce flickering for some cameras.": "Teste l'image d'une caméra connectée au système à l'aide d'un câble USB. Vous pouvez ajuster les paramètres pour réduire le scintillement de certaines caméras.",
   "Tests the image from a camera that is connected to the system using a USB cable. You can adjust settings to reduce flickering for some cameras.\n\nNo camera is currently connected.": "Teste l'image d'une caméra connectée au système via un câble USB. Vous pouvez ajuster les paramètres pour réduire le scintillement de certaines caméras.\n\nAucune caméra n'est actuellement connectée.",
-@@ -1499,7 +1532,7 @@
+@@ -1499,7 +1531,7 @@
   "Track": "Piste",
   "Track No.": "N° de piste",
   "Tracks": "Pistes",
@@ -143977,7 +143993,7 @@ index 0ced4d0cba7..215f3bd4641 100644
   "Transfers data that is saved on one PS3\" system to another PS3\" system. You can use this feature when replacing the PS3\" system that you usually use with another PS3\" system.": "Transfère les données enregistrées sur un système PS3\" à un autre système PS3\" . Vous pouvez utiliser cette fonctionnalité lorsque vous remplacez le système PS3\" que vous utilisez habituellement par un autre système PS3\" .",
   "Transition Animation Scale": "Échelle d'animation de transition",
   "Triangle: Control Panel": "Triangle : Panneau de contrôle",
-@@ -1508,6 +1541,9 @@
+@@ -1508,6 +1540,9 @@
   "Turn Bluetooth On": "Activer Bluetooth",
   "Turn Off System Automatically After Background Download": "Désactiver automatiquement le système après un téléchargement en arrière-plan",
   "Turn off Always use System Time for RTC to use a custom clock": "Désactivez « Toujours utiliser l'heure système » pour utiliser une horloge personnalisée",
@@ -143987,7 +144003,7 @@ index 0ced4d0cba7..215f3bd4641 100644
   "Turn on the power of the connected device.": "Activez l'alimentation de l'appareil connecté.",
   "Type": "Type",
   "UPnP": "UPnP",
-@@ -1515,6 +1551,8 @@
+@@ -1515,6 +1550,8 @@
   "USB Controller Switch": "Commutateur de contrôleur USB",
   "USB Debugging": "Débogage USB",
   "USB Headset": "Casque USB",
@@ -143996,7 +144012,7 @@ index 0ced4d0cba7..215f3bd4641 100644
   "UTC": "UTC",
   "Ultra Low Power Saving": "Économie d'énergie ultra basse",
   "Unavailable": "Indisponible",
-@@ -1528,7 +1566,7 @@
+@@ -1528,7 +1565,7 @@
   "Unpair failed": "Échec de la dissociation",
   "Unregister All": "Tout désenregistrer",
   "Up/Down  Adjust     Left/Right  Field     Cross  Enter     Circle  Back": "Haut/Bas  Ajuster     Gauche/Droite  Champ     Cross  Entrée     Circle  Retour",
@@ -144005,7 +144021,7 @@ index 0ced4d0cba7..215f3bd4641 100644
   "Update via Internet": "Mettre à jour via Internet",
   "Update via Storage Media": "Mettre à jour via support de stockage",
   "Updated": "Mis à jour",
-@@ -1583,7 +1621,9 @@
+@@ -1583,7 +1620,9 @@
   "Watch": "Regarder",
   "Wearable": "Appareil portable",
   "White": "Blanc",
@@ -144015,7 +144031,7 @@ index 0ced4d0cba7..215f3bd4641 100644
   "Widen the stereo image.": "Élargir l'image stéréo.",
   "Widener Amount": "Quantité de l'élargisseur",
   "Widener Centre": "Centre de l'élargisseur",
-@@ -1595,7 +1635,9 @@
+@@ -1595,7 +1634,9 @@
   "Wired Connection": "Connexion filaire",
   "Wireless": "Sans fil",
   "Wireless (Wi-Fi)": "Sans fil (Wi-Fi)",
@@ -144025,7 +144041,7 @@ index 0ced4d0cba7..215f3bd4641 100644
   "Y Pb/Cb Pr/Cr Super-White (HDMI)": "Y Pb/Cb Pr/Cr Super-White (HDMI)",
   "Yellow": "Jaune",
   "Yes": "Oui",
-@@ -1617,9 +1659,9 @@
+@@ -1617,9 +1658,9 @@
   "results": "résultats",
   "unlocked": "débloqué",
   "Home Theme": "Thème de l'accueil",
@@ -144037,7 +144053,7 @@ index 0ced4d0cba7..215f3bd4641 100644
   "1 day": "1 jour",
   "1 hour": "1 heure",
   "Accept folders this device offers without asking.": "Accepter sans demander les dossiers proposés par cet appareil.",
-@@ -1897,5 +1939,2054 @@
+@@ -1897,5 +1938,2054 @@
   "save states": "états",
   "file": "fichier",
   "files": "fichiers",
@@ -146095,10 +146111,10 @@ index 0ced4d0cba7..215f3bd4641 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
 new file mode 100644
-index 00000000000..806548a8984
+index 00000000000..356fbbc2472
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
-@@ -0,0 +1,3992 @@
+@@ -0,0 +1,3991 @@
 +{
 + "   (Live)": "   (חי)",
 + "   (Paused)": "   (מושהה)",
@@ -149072,7 +149088,6 @@ index 00000000000..806548a8984
 + "Game Data Utility": "כלי נתוני משחקים",
 + "GammaEQ": "GammaEQ",
 + "Thimsy XMB": "Thimsy XMB",
-+ "GammaOSNano": "GammaOSNano",
 + "GammaRGB": "GammaRGB",
 + "Global Discovery": "גילוי גלובלי",
 + "Global State": "מצב גלובלי",
@@ -150092,7 +150107,7 @@ index 00000000000..806548a8984
 + "It was stopped. You can try again.": "היא נעצרה. אפשר לנסות שוב."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
-index fabc43cd0d8..4480ef4e44a 100644
+index fabc43cd0d8..effa1e64f87 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 @@ -22,6 +22,7 @@
@@ -150273,12 +150288,13 @@ index fabc43cd0d8..4480ef4e44a 100644
   "GBA Cart": "Cartuccia GBA",
   "GBA Cart: put the .gba file, named like the game, in": "Cartuccia GBA: metti il file .gba, con lo stesso nome del gioco, in",
   "GMT+00:00 Casablanca": "GMT+00:00 Casablanca",
-@@ -697,8 +713,28 @@
+@@ -697,9 +713,28 @@
   "Gamepad Settings": "Impostazioni Gamepad",
   "Gamma": "Gamma",
   "GammaEQ": "GammaEQ",
 - "GammaOS": "GammaOS",
 - "GammaOS Toolbox": "Toolbox GammaOS",
+- "GammaOSNano": "GammaOSNano",
 + "It could record audio through this device.": "Potrebbe registrare audio tramite questo dispositivo.",
 + "It turns on by itself when the battery is at %d%%.": "Si attiva da solo quando la batteria è al %d%%.",
 + "Just Games": "Solo giochi",
@@ -150301,10 +150317,10 @@ index fabc43cd0d8..4480ef4e44a 100644
 + "The password must be 8 to 63 characters": "La password deve contenere da 8 a 63 caratteri",
 + "Thimsy": "Thimsy",
 + "Thimsy Toolbox": "Toolbox Thimsy",
-  "GammaOSNano": "GammaOSNano",
   "GammaRGB": "GammaRGB",
   "Gives the bottom screen the same calibration as the top screen.": "Dà allo schermo inferiore la stessa calibrazione di quello superiore.",
-@@ -779,9 +815,7 @@
+  "Global Shaders": "Shader globali",
+@@ -779,9 +814,7 @@
   "How quickly the midrange protector recovers (ms).": "Con quale rapidità la protezione dei medi si ripristina (ms).",
   "How quickly the midrange protector responds (ms).": "Con quale rapidità la protezione dei medi risponde (ms).",
   "Human Interface Device": "Dispositivo interfaccia umana",
@@ -150314,7 +150330,7 @@ index fabc43cd0d8..4480ef4e44a 100644
   "IP Address": "Indirizzo IP",
   "IP Address Setting": "Impostazione indirizzo IP",
   "IPTV": "IPTV",
-@@ -895,7 +929,7 @@
+@@ -895,7 +928,7 @@
   "Manage Bluetooth® Devices": "Gestisci Dispositivi Bluetooth®",
   "Manage Bluetooth® devices.": "Gestisci i dispositivi Bluetooth®.",
   "Manage apps from full Android Settings": "Gestisci le app dalle impostazioni complete di Android",
@@ -150323,7 +150339,7 @@ index fabc43cd0d8..4480ef4e44a 100644
   "Manages internal memory cards for use with PlayStation® and PlayStation®2 format software.": "Gestisce le schede di memoria interne per l'uso con software in formato PlayStation® e PlayStation®2.",
   "Manual": "Manuale",
   "Map the D-Pad to the analog stick.": "Mappa il D-Pad al joystick analogico.",
-@@ -1146,7 +1180,7 @@
+@@ -1146,7 +1179,7 @@
   "Register Device": "Registra dispositivo",
   "Register New Device": "Registra nuovo dispositivo",
   "Register PlayStation®Vita": "Registra PlayStation®Vita",
@@ -150332,7 +150348,7 @@ index fabc43cd0d8..4480ef4e44a 100644
   "Register a BD remote control for use with the PS3\" system.\n\nPress the START button and ENTER button of the BD remote control you want to register at the same time, and hold down until the screen changes.": "Registra un telecomando BD per l'uso con il sistema PS3\".\n\nPremi il pulsante START e il pulsante ENTER del telecomando BD che desideri registrare contemporaneamente e tieni premuto finche lo schermo non cambia.",
   "Register a device (such as a PS Vita or a PSP\" system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "Registra un dispositivo (come un PS Vita o un sistema PSP\") da utilizzare per il remote play con questo sistema. Seleziona questa opzione per registrare un dispositivo per il remote play se lo utilizzi per la prima volta.\n\nInserisci il numero seguente sul dispositivo remoto:\n\n12345678",
   "Register a device (such as a PS Vita or a PSP™ system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "Registra un dispositivo (come un PS Vita o un sistema PSP™) da utilizzare per il gioco remoto con questo sistema. Seleziona questa opzione per registrare un dispositivo per il gioco remoto se lo utilizzi per la prima volta.\n\nInserisci il seguente numero nel dispositivo remoto:\n\n12345678",
-@@ -1189,7 +1223,7 @@
+@@ -1189,7 +1222,7 @@
   "Restore": "Ripristina",
   "Restore Default Settings": "Ripristina impostazioni predefinite",
   "Restore Defaults": "Ripristina impostazioni predefinite",
@@ -150341,7 +150357,7 @@ index fabc43cd0d8..4480ef4e44a 100644
   "Restore PS3\" System": "Ripristina sistema PS3\"",
   "Restores the system software to its default settings.\n\nAll system settings will be restored to their default values.\nDo you want to continue?": "Ripristina il software di sistema alle impostazioni predefinite.\n\nTutte le impostazioni di sistema verranno ripristinate ai loro valori predefiniti.\nDesideri continuare?",
   "Resume": "Riprendi",
-@@ -1226,7 +1260,7 @@
+@@ -1226,7 +1259,7 @@
   "Save failed": "Salvataggio fallito",
   "Save to Slot %d": "Salva nello slot %d",
   "Saved": "Salvato",
@@ -150350,7 +150366,7 @@ index fabc43cd0d8..4480ef4e44a 100644
   "Saved Data Utility (PS2)": "Utilità Dati Salvati (PS2)",
   "Saved Data Utility (minis/PSP™)": "Utilità Dati Salvati (minis/PSP™)",
   "Saved slot %d": "Slot %d salvato",
-@@ -1244,7 +1278,7 @@
+@@ -1244,7 +1277,7 @@
   "Scanning for devices...": "Scansione dei dispositivi in corso...",
   "Scanning...": "Scansione in corso...",
   "Scanning...\nPlease wait.": "Scansione in corso...\nAttendi.",
@@ -150359,7 +150375,7 @@ index fabc43cd0d8..4480ef4e44a 100644
   "Scene Search": "Ricerca scena",
   "Scrape All Systems": "Elabora tutti i sistemi",
   "Scrape Region": "Regione scraper",
-@@ -1455,10 +1489,9 @@
+@@ -1455,10 +1488,9 @@
   "System Language": "Lingua Sistema",
   "System Name": "Nome Sistema",
   "System Settings": "Impostazioni Sistema",
@@ -150371,7 +150387,7 @@ index fabc43cd0d8..4480ef4e44a 100644
   "Target SDK": "SDK di destinazione",
   "Target package (e.g. com.dsemu.drastic)": "Pacchetto di destinazione (ad es. com.dsemu.drastic)",
   "Targets": "Destinazioni",
-@@ -1467,7 +1500,7 @@
+@@ -1467,7 +1499,7 @@
   "Testing the Internet connection.": "Verifica della connessione Internet in corso.",
   "Testing...": "Verifica in corso...",
   "Tests the Internet connection and displays the results.": "Verifica la connessione Internet e visualizza i risultati.",
@@ -150380,7 +150396,7 @@ index fabc43cd0d8..4480ef4e44a 100644
   "Tests the Internet connection and displays the results.\n\nObtain IP Address    Succeeded\nInternet Connection  Succeeded\nPlayStation\"Network  Succeeded\nNAT Type             Type 2\nUPnP                 Available\nConnection Speed (Download)  85.4 Mbps\nConnection Speed (Upload)    24.7 Mbps": "Verifica la connessione Internet e visualizza i risultati.\n\nOttieni indirizzo IP  Riuscito\nConnessione Internet  Riuscito\nPlayStation\"Network   Riuscito\nTipo NAT             Tipo 2\nUPnP                 Disponibile\nVelocita' connessione (Download)  85,4 Mbps\nVelocita' connessione (Upload)    24,7 Mbps",
   "Tests the image from a camera that is connected to the system using a USB cable. You can adjust settings to reduce flickering for some cameras.": "Verifica l'immagine da una fotocamera collegata al sistema tramite un cavo USB. Puoi regolare le impostazioni per ridurre lo sfarfallio per alcune fotocamere.",
   "Tests the image from a camera that is connected to the system using a USB cable. You can adjust settings to reduce flickering for some cameras.\n\nNo camera is currently connected.": "Verifica l'immagine da una fotocamera collegata al sistema tramite un cavo USB. Puoi regolare le impostazioni per ridurre lo sfarfallio per alcune fotocamere.\n\nNessuna fotocamera e' attualmente collegata.",
-@@ -1505,7 +1538,7 @@
+@@ -1505,7 +1537,7 @@
   "Track": "Traccia",
   "Track No.": "N. traccia",
   "Tracks": "Tracce",
@@ -150389,7 +150405,7 @@ index fabc43cd0d8..4480ef4e44a 100644
   "Transfers data that is saved on one PS3\" system to another PS3\" system. You can use this feature when replacing the PS3\" system that you usually use with another PS3\" system.": "Trasferisce i dati salvati su un sistema PS3\" a un altro sistema PS3\". Puoi utilizzare questa funzione quando sostituisci il sistema PS3\" che di solito utilizzi con un altro sistema PS3\".",
   "Transition Animation Scale": "Scala animazione transizione",
   "Triangle: Control Panel": "Triangle: Pannello di controllo",
-@@ -1514,6 +1547,9 @@
+@@ -1514,6 +1546,9 @@
   "Turn Bluetooth On": "Accendi Bluetooth",
   "Turn Off System Automatically After Background Download": "Spegni Sistema Automaticamente Dopo Download in Background",
   "Turn off Always use System Time for RTC to use a custom clock": "Disattiva «Usa sempre la Data di Sistema per l'RTC» per usare una data personalizzata",
@@ -150399,7 +150415,7 @@ index fabc43cd0d8..4480ef4e44a 100644
   "Turn on the power of the connected device.": "Accendi l'alimentazione del dispositivo collegato.",
   "Type": "Tipo",
   "UPnP": "UPnP",
-@@ -1521,6 +1557,8 @@
+@@ -1521,6 +1556,8 @@
   "USB Controller Switch": "Cambio controller USB",
   "USB Debugging": "Debug USB",
   "USB Headset": "Cuffia USB",
@@ -150408,7 +150424,7 @@ index fabc43cd0d8..4480ef4e44a 100644
   "UTC": "UTC",
   "Ultra Low Power Saving": "Risparmio energia ultra basso",
   "Unavailable": "Non disponibile",
-@@ -1534,7 +1572,7 @@
+@@ -1534,7 +1571,7 @@
   "Unpair failed": "Disaccoppiamento non riuscito",
   "Unregister All": "Annulla registrazione di tutto",
   "Up/Down  Adjust     Left/Right  Field     Cross  Enter     Circle  Back": "Su/Giù  Regola     Sinistra/Destra  Campo     Cross  Invio     Circle  Indietro",
@@ -150417,7 +150433,7 @@ index fabc43cd0d8..4480ef4e44a 100644
   "Update via Internet": "Aggiorna tramite Internet",
   "Update via Storage Media": "Aggiorna tramite supporto di archiviazione",
   "Updated": "Aggiornato",
-@@ -1590,7 +1628,9 @@
+@@ -1590,7 +1627,9 @@
   "Watch": "Guarda",
   "Wearable": "Indossabile",
   "White": "Bianco",
@@ -150427,7 +150443,7 @@ index fabc43cd0d8..4480ef4e44a 100644
   "Widen the stereo image.": "Allarga l'immagine stereo.",
   "Widener Amount": "Quantità allargatore",
   "Widener Centre": "Centro allargatore",
-@@ -1602,7 +1642,9 @@
+@@ -1602,7 +1641,9 @@
   "Wired Connection": "Connessione cablata",
   "Wireless": "Wireless",
   "Wireless (Wi-Fi)": "Wireless (Wi-Fi)",
@@ -150437,7 +150453,7 @@ index fabc43cd0d8..4480ef4e44a 100644
   "Y Pb/Cb Pr/Cr Super-White (HDMI)": "Y Pb/Cb Pr/Cr Super-White (HDMI)",
   "Yellow": "Giallo",
   "Yes": "Sì",
-@@ -1624,9 +1666,9 @@
+@@ -1624,9 +1665,9 @@
   "results": "risultati",
   "unlocked": "sbloccato",
   "Home Theme": "Tema della Home",
@@ -150449,7 +150465,7 @@ index fabc43cd0d8..4480ef4e44a 100644
   "1 day": "1 giorno",
   "1 hour": "1 ora",
   "Accept folders this device offers without asking.": "Accetta senza chiedere le cartelle offerte da questo dispositivo.",
-@@ -1904,5 +1946,2047 @@
+@@ -1904,5 +1945,2047 @@
   "save states": "stati",
   "file": "file",
   "files": "file",
@@ -152499,7 +152515,7 @@ index fabc43cd0d8..4480ef4e44a 100644
 + "It was stopped. You can try again.": "È stato interrotto. Puoi riprovare."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
-index 727476b8ab2..9629bdcaeee 100644
+index 727476b8ab2..07454bc4ec9 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 @@ -22,6 +22,7 @@
@@ -152680,12 +152696,13 @@ index 727476b8ab2..9629bdcaeee 100644
   "GBA Cart": "GBAカートリッジ",
   "GBA Cart: put the .gba file, named like the game, in": "GBAカートリッジ：ゲームと同じ名前の .gba ファイルを次の場所に置いてください",
   "GMT+00:00 Casablanca": "GMT+00:00 カサブランカ",
-@@ -694,8 +710,28 @@
+@@ -694,9 +710,28 @@
   "Gamepad Settings": "ゲームパッド設定",
   "Gamma": "ガンマ",
   "GammaEQ": "GammaEQ",
 - "GammaOS": "GammaOS",
 - "GammaOS Toolbox": "GammaOS ツールボックス",
+- "GammaOSNano": "GammaOS Nano",
 + "It could record audio through this device.": "このデバイスで音声を録音できるようになります。",
 + "It turns on by itself when the battery is at %d%%.": "電池残量が %d%% になると自動的に ON になります。",
 + "Just Games": "ゲームのみ",
@@ -152708,10 +152725,10 @@ index 727476b8ab2..9629bdcaeee 100644
 + "The password must be 8 to 63 characters": "パスワードは8～63文字にしてください",
 + "Thimsy": "Thimsy",
 + "Thimsy Toolbox": "Thimsy ツールボックス",
-  "GammaOSNano": "GammaOS Nano",
   "GammaRGB": "GammaRGB",
   "Gives the bottom screen the same calibration as the top screen.": "下画面に上画面と同じ調整を適用します。",
-@@ -773,9 +809,7 @@
+  "Global Shaders": "グローバルシェーダー",
+@@ -773,9 +808,7 @@
   "How quickly the midrange protector recovers (ms).": "中音プロテクターが回復する速さ (ms)。",
   "How quickly the midrange protector responds (ms).": "中音プロテクターが反応する速さ (ms)。",
   "Human Interface Device": "ヒューマンインターフェイスデバイス",
@@ -152721,7 +152738,7 @@ index 727476b8ab2..9629bdcaeee 100644
   "IP Address": "IP アドレス",
   "IP Address Setting": "IP アドレス設定",
   "IPTV": "IPTV",
-@@ -889,7 +923,7 @@
+@@ -889,7 +922,7 @@
   "Manage Bluetooth® Devices": "Bluetooth® デバイスを管理",
   "Manage Bluetooth® devices.": "Bluetooth® デバイスを管理します。",
   "Manage apps from full Android Settings": "完全な Android 設定でアプリを管理します。",
@@ -152730,7 +152747,7 @@ index 727476b8ab2..9629bdcaeee 100644
   "Manages internal memory cards for use with PlayStation® and PlayStation®2 format software.": "PlayStation® および PlayStation®2 形式のソフトウェアで使用する内部メモリーカードを管理します。",
   "Manual": "手動",
   "Map the D-Pad to the analog stick.": "十字キーをアナログスティックにマップします。",
-@@ -1140,7 +1174,7 @@
+@@ -1140,7 +1173,7 @@
   "Register Device": "デバイスを登録",
   "Register New Device": "新しいデバイスを登録",
   "Register PlayStation®Vita": "PlayStation®Vita を登録",
@@ -152739,7 +152756,7 @@ index 727476b8ab2..9629bdcaeee 100644
   "Register a BD remote control for use with the PS3\" system.\n\nPress the START button and ENTER button of the BD remote control you want to register at the same time, and hold down until the screen changes.": "PS3 システムで使用する BD リモコンを登録します。\n\n登録する BD リモコンの START ボタンと ENTER ボタンを同時に押して、画面が変わるまで押し続けてください。",
   "Register a device (such as a PS Vita or a PSP\" system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "このシステムでリモートプレイに使用するデバイス(PS Vita や PSP システムなど)を登録します。初めてリモートプレイに使用する場合は、このオプションを選択してデバイスを登録してください。\n\nリモートデバイスに次の番号を入力してください:\n\n12345678",
   "Register a device (such as a PS Vita or a PSP™ system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "このシステムでリモートプレイに使用するデバイス (PS Vita や PSP™ システムなど) を登録します。初めてデバイスを使用する場合は、このオプションを選択してリモートプレイ用のデバイスを登録します。\n\nリモートデバイスで以下の番号を入力してください:\n\n12345678",
-@@ -1183,7 +1217,7 @@
+@@ -1183,7 +1216,7 @@
   "Restore": "復元",
   "Restore Default Settings": "デフォルト設定を復元",
   "Restore Defaults": "デフォルトに復元",
@@ -152748,7 +152765,7 @@ index 727476b8ab2..9629bdcaeee 100644
   "Restore PS3\" System": "PS3 システムを復元",
   "Restores the system software to its default settings.\n\nAll system settings will be restored to their default values.\nDo you want to continue?": "システムソフトウェアをデフォルト設定に復元します。\n\nすべてのシステム設定がデフォルト値に復元されます。\n続行しますか?",
   "Resume": "再開",
-@@ -1220,7 +1254,7 @@
+@@ -1220,7 +1253,7 @@
   "Save failed": "保存失敗",
   "Save to Slot %d": "スロット%dに保存",
   "Saved": "保存完了",
@@ -152757,7 +152774,7 @@ index 727476b8ab2..9629bdcaeee 100644
   "Saved Data Utility (PS2)": "セーブデータ ユーティリティ (PS2)",
   "Saved Data Utility (minis/PSP™)": "セーブデータ ユーティリティ (minis/PSP™)",
   "Saved slot %d": "スロット%dに保存しました",
-@@ -1238,7 +1272,7 @@
+@@ -1238,7 +1271,7 @@
   "Scanning for devices...": "デバイスをスキャン中...",
   "Scanning...": "スキャン中...",
   "Scanning...\nPlease wait.": "スキャン中...\nお待ちください。",
@@ -152766,7 +152783,7 @@ index 727476b8ab2..9629bdcaeee 100644
   "Scene Search": "シーンサーチ",
   "Scrape All Systems": "すべてのシステムをスクレイプ",
   "Scrape Region": "スクレイプ地域",
-@@ -1449,10 +1483,9 @@
+@@ -1449,10 +1482,9 @@
   "System Language": "システム言語",
   "System Name": "システム名",
   "System Settings": "システム設定",
@@ -152778,7 +152795,7 @@ index 727476b8ab2..9629bdcaeee 100644
   "Target SDK": "ターゲット SDK",
   "Target package (e.g. com.dsemu.drastic)": "ターゲットパッケージ(例:com.dsemu.drastic)",
   "Targets": "対象",
-@@ -1461,7 +1494,7 @@
+@@ -1461,7 +1493,7 @@
   "Testing the Internet connection.": "インターネット接続をテストしています。",
   "Testing...": "テスト中...",
   "Tests the Internet connection and displays the results.": "インターネット接続をテストして結果を表示します。",
@@ -152787,7 +152804,7 @@ index 727476b8ab2..9629bdcaeee 100644
   "Tests the Internet connection and displays the results.\n\nObtain IP Address    Succeeded\nInternet Connection  Succeeded\nPlayStation\"Network  Succeeded\nNAT Type             Type 2\nUPnP                 Available\nConnection Speed (Download)  85.4 Mbps\nConnection Speed (Upload)    24.7 Mbps": "インターネット接続をテストして結果を表示します。\n\nIP アドレスを取得    成功\nインターネット接続  成功\nPlayStation Network  成功\nNAT タイプ         タイプ 2\nUPnP                利用可能\n接続速度(ダウンロード)  85.4 Mbps\n接続速度(アップロード)    24.7 Mbps",
   "Tests the image from a camera that is connected to the system using a USB cable. You can adjust settings to reduce flickering for some cameras.": "USB ケーブルを使用してシステムに接続されているカメラからの画像をテストします。一部のカメラのちらつきを減らすために設定を調整できます。",
   "Tests the image from a camera that is connected to the system using a USB cable. You can adjust settings to reduce flickering for some cameras.\n\nNo camera is currently connected.": "USB ケーブルでシステムに接続されたカメラからの画像をテストします。一部のカメラのちらつきを軽減するために設定を調整できます。\n\n現在、カメラは接続されていません。",
-@@ -1499,7 +1532,7 @@
+@@ -1499,7 +1531,7 @@
   "Track": "トラック",
   "Track No.": "トラック番号",
   "Tracks": "トラック",
@@ -152796,7 +152813,7 @@ index 727476b8ab2..9629bdcaeee 100644
   "Transfers data that is saved on one PS3\" system to another PS3\" system. You can use this feature when replacing the PS3\" system that you usually use with another PS3\" system.": "ある PS3 システムに保存されたデータを別の PS3 システムに転送します。通常使用している PS3 システムを別の PS3 システムに置き換えるときにこの機能を使用できます。",
   "Transition Animation Scale": "遷移アニメーションスケール",
   "Triangle: Control Panel": "Triangle: コントロールパネル",
-@@ -1508,6 +1541,9 @@
+@@ -1508,6 +1540,9 @@
   "Turn Bluetooth On": "Bluetooth をオン",
   "Turn Off System Automatically After Background Download": "バックグラウンドダウンロード後にシステムを自動的にオフにする",
   "Turn off Always use System Time for RTC to use a custom clock": "カスタム時計を使うには「常にシステム時刻をRTCとして使用」をオフにしてください",
@@ -152806,7 +152823,7 @@ index 727476b8ab2..9629bdcaeee 100644
   "Turn on the power of the connected device.": "接続されたデバイスの電源をオンにしてください。",
   "Type": "タイプ",
   "UPnP": "UPnP",
-@@ -1515,6 +1551,8 @@
+@@ -1515,6 +1550,8 @@
   "USB Controller Switch": "USB コントローラスイッチ",
   "USB Debugging": "USB デバッグ",
   "USB Headset": "USB ヘッドセット",
@@ -152815,7 +152832,7 @@ index 727476b8ab2..9629bdcaeee 100644
   "UTC": "UTC",
   "Ultra Low Power Saving": "ウルトラ省電力",
   "Unavailable": "利用不可",
-@@ -1528,7 +1566,7 @@
+@@ -1528,7 +1565,7 @@
   "Unpair failed": "ペアリング解除に失敗しました",
   "Unregister All": "すべて登録解除",
   "Up/Down  Adjust     Left/Right  Field     Cross  Enter     Circle  Back": "上/下  調整     左/右  項目     Cross  決定     Circle  戻る",
@@ -152824,7 +152841,7 @@ index 727476b8ab2..9629bdcaeee 100644
   "Update via Internet": "インターネット経由で更新",
   "Update via Storage Media": "ストレージメディア経由で更新",
   "Updated": "更新日",
-@@ -1583,7 +1621,9 @@
+@@ -1583,7 +1620,9 @@
   "Watch": "視聴",
   "Wearable": "ウェアラブル",
   "White": "白",
@@ -152834,7 +152851,7 @@ index 727476b8ab2..9629bdcaeee 100644
   "Widen the stereo image.": "ステレオイメージを拡張します。",
   "Widener Amount": "ワイドナー量",
   "Widener Centre": "ワイドナー中心",
-@@ -1595,7 +1635,9 @@
+@@ -1595,7 +1634,9 @@
   "Wired Connection": "有線接続",
   "Wireless": "ワイヤレス",
   "Wireless (Wi-Fi)": "無線 (Wi-Fi)",
@@ -152844,7 +152861,7 @@ index 727476b8ab2..9629bdcaeee 100644
   "Y Pb/Cb Pr/Cr Super-White (HDMI)": "Y Pb/Cb Pr/Cr Super-White (HDMI)",
   "Yellow": "黄色",
   "Yes": "はい",
-@@ -1617,9 +1659,9 @@
+@@ -1617,9 +1658,9 @@
   "results": "件",
   "unlocked": "解除済み",
   "Home Theme": "ホームテーマ",
@@ -152856,7 +152873,7 @@ index 727476b8ab2..9629bdcaeee 100644
   "1 day": "1日",
   "1 hour": "1時間",
   "Accept folders this device offers without asking.": "このデバイスが提供するフォルダーを確認なしで受け入れます。",
-@@ -1897,5 +1939,2054 @@
+@@ -1897,5 +1938,2054 @@
   "save states": "ステート",
   "file": "ファイル",
   "files": "ファイル",
@@ -154913,7 +154930,7 @@ index 727476b8ab2..9629bdcaeee 100644
 + "It was stopped. You can try again.": "停止しました。もう一度お試しください。"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
-index 88e9a1716f1..59840db1fbf 100644
+index 88e9a1716f1..df392040888 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 @@ -22,6 +22,7 @@
@@ -155094,12 +155111,13 @@ index 88e9a1716f1..59840db1fbf 100644
   "GBA Cart": "GBA 카트리지",
   "GBA Cart: put the .gba file, named like the game, in": "GBA 카트리지: 게임과 같은 이름의 .gba 파일을 다음 위치에 넣으세요",
   "GMT+00:00 Casablanca": "GMT+00:00 Casablanca",
-@@ -694,8 +710,28 @@
+@@ -694,9 +710,28 @@
   "Gamepad Settings": "게임패드 설정",
   "Gamma": "감마",
   "GammaEQ": "GammaEQ",
 - "GammaOS": "GammaOS",
 - "GammaOS Toolbox": "GammaOS 도구상자",
+- "GammaOSNano": "GammaOSNano",
 + "It could record audio through this device.": "이 기기를 통해 오디오를 녹음할 수 있습니다.",
 + "It turns on by itself when the battery is at %d%%.": "배터리가 %d%%가 되면 자동으로 켜집니다.",
 + "Just Games": "게임만",
@@ -155122,10 +155140,10 @@ index 88e9a1716f1..59840db1fbf 100644
 + "The password must be 8 to 63 characters": "비밀번호는 8~63자여야 합니다",
 + "Thimsy": "Thimsy",
 + "Thimsy Toolbox": "Thimsy 도구상자",
-  "GammaOSNano": "GammaOSNano",
   "GammaRGB": "GammaRGB",
   "Gives the bottom screen the same calibration as the top screen.": "아래 화면에 위 화면과 같은 보정을 적용합니다.",
-@@ -773,9 +809,7 @@
+  "Global Shaders": "전역 셰이더",
+@@ -773,9 +808,7 @@
   "How quickly the midrange protector recovers (ms).": "중역 보호기가 회복되는 속도입니다 (ms).",
   "How quickly the midrange protector responds (ms).": "중역 보호기가 반응하는 속도입니다 (ms).",
   "Human Interface Device": "휴먼 인터페이스 장치",
@@ -155135,7 +155153,7 @@ index 88e9a1716f1..59840db1fbf 100644
   "IP Address": "IP 주소",
   "IP Address Setting": "IP 주소 설정",
   "IPTV": "IPTV",
-@@ -889,7 +923,7 @@
+@@ -889,7 +922,7 @@
   "Manage Bluetooth® Devices": "Bluetooth® 기기 관리",
   "Manage Bluetooth® devices.": "Bluetooth® 기기를 관리합니다.",
   "Manage apps from full Android Settings": "전체 Android 설정에서 앱 관리",
@@ -155144,7 +155162,7 @@ index 88e9a1716f1..59840db1fbf 100644
   "Manages internal memory cards for use with PlayStation® and PlayStation®2 format software.": "PlayStation® 및 PlayStation®2 형식 소프트웨어 사용을 위한 내부 메모리 카드를 관리합니다.",
   "Manual": "수동",
   "Map the D-Pad to the analog stick.": "D-Pad를 아날로그 스틱으로 매핑합니다.",
-@@ -1140,7 +1174,7 @@
+@@ -1140,7 +1173,7 @@
   "Register Device": "기기 등록",
   "Register New Device": "새 기기 등록",
   "Register PlayStation®Vita": "PlayStation®Vita 등록",
@@ -155153,7 +155171,7 @@ index 88e9a1716f1..59840db1fbf 100644
   "Register a BD remote control for use with the PS3\" system.\n\nPress the START button and ENTER button of the BD remote control you want to register at the same time, and hold down until the screen changes.": "PS3\" 시스템에서 사용할 BD 리모컨을 등록합니다.\n\n등록하려는 BD 리모컨의 START 버튼과 ENTER 버튼을 동시에 누르고 화면이 변할 때까지 누르고 있으세요.",
   "Register a device (such as a PS Vita or a PSP\" system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "이 시스템에서 리모트 플레이에 사용할 기기 (예: PS Vita 또는 PSP\" 시스템)를 등록하세요. 처음 사용하는 경우 이 옵션을 선택하여 리모트 플레이 기기를 등록하세요.\n\n원격 기기에 다음 번호를 입력하세요:\n\n12345678",
   "Register a device (such as a PS Vita or a PSP™ system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "이 시스템에서 리모트 플레이에 사용할 기기 (예: PS Vita 또는 PSP™ 시스템)를 등록하세요. 처음 사용하는 경우 이 옵션을 선택하여 리모트 플레이 기기를 등록하세요.\n\n원격 기기에 다음 번호를 입력하세요:\n\n12345678",
-@@ -1183,7 +1217,7 @@
+@@ -1183,7 +1216,7 @@
   "Restore": "복원",
   "Restore Default Settings": "기본 설정 복원",
   "Restore Defaults": "기본값 복원",
@@ -155162,7 +155180,7 @@ index 88e9a1716f1..59840db1fbf 100644
   "Restore PS3\" System": "PS3\" 시스템 복원",
   "Restores the system software to its default settings.\n\nAll system settings will be restored to their default values.\nDo you want to continue?": "시스템 소프트웨어를 기본 설정으로 복원합니다.\n\n모든 시스템 설정이 기본값으로 복원됩니다.\n계속하시겠습니까?",
   "Resume": "계속하기",
-@@ -1220,7 +1254,7 @@
+@@ -1220,7 +1253,7 @@
   "Save failed": "저장 실패",
   "Save to Slot %d": "슬롯 %d에 저장",
   "Saved": "저장됨",
@@ -155171,7 +155189,7 @@ index 88e9a1716f1..59840db1fbf 100644
   "Saved Data Utility (PS2)": "저장 데이터 유틸리티 (PS2)",
   "Saved Data Utility (minis/PSP™)": "저장 데이터 유틸리티 (minis/PSP™)",
   "Saved slot %d": "슬롯 %d에 저장됨",
-@@ -1238,7 +1272,7 @@
+@@ -1238,7 +1271,7 @@
   "Scanning for devices...": "기기 검색 중...",
   "Scanning...": "스캔 중...",
   "Scanning...\nPlease wait.": "스캔 중입니다...\n잠시 기다려주세요.",
@@ -155180,7 +155198,7 @@ index 88e9a1716f1..59840db1fbf 100644
   "Scene Search": "장면 검색",
   "Scrape All Systems": "모든 시스템 스크랩",
   "Scrape Region": "스크랩 지역",
-@@ -1449,10 +1483,9 @@
+@@ -1449,10 +1482,9 @@
   "System Language": "시스템 언어",
   "System Name": "시스템 이름",
   "System Settings": "시스템 설정",
@@ -155192,7 +155210,7 @@ index 88e9a1716f1..59840db1fbf 100644
   "Target SDK": "대상 SDK",
   "Target package (e.g. com.dsemu.drastic)": "대상 패키지 (예: com.dsemu.drastic)",
   "Targets": "대상",
-@@ -1461,7 +1494,7 @@
+@@ -1461,7 +1493,7 @@
   "Testing the Internet connection.": "인터넷 연결을 테스트하는 중입니다.",
   "Testing...": "테스트 중...",
   "Tests the Internet connection and displays the results.": "인터넷 연결을 테스트하고 결과를 표시합니다.",
@@ -155201,7 +155219,7 @@ index 88e9a1716f1..59840db1fbf 100644
   "Tests the Internet connection and displays the results.\n\nObtain IP Address    Succeeded\nInternet Connection  Succeeded\nPlayStation\"Network  Succeeded\nNAT Type             Type 2\nUPnP                 Available\nConnection Speed (Download)  85.4 Mbps\nConnection Speed (Upload)    24.7 Mbps": "인터넷 연결을 테스트하고 결과를 표시합니다.\n\nIP 주소 획득    성공\n인터넷 연결  성공\nPlayStation\"Network  성공\nNAT 유형             Type 2\nUPnP                 사용 가능\n연결 속도 (다운로드)  85.4 Mbps\n연결 속도 (업로드)    24.7 Mbps",
   "Tests the image from a camera that is connected to the system using a USB cable. You can adjust settings to reduce flickering for some cameras.": "USB 케이블을 사용하여 시스템에 연결된 카메라의 이미지를 테스트합니다. 일부 카메라의 깜빡거림을 줄이기 위해 설정을 조정할 수 있습니다.",
   "Tests the image from a camera that is connected to the system using a USB cable. You can adjust settings to reduce flickering for some cameras.\n\nNo camera is currently connected.": "USB 케이블을 사용하여 시스템에 연결된 카메라의 이미지를 테스트합니다. 일부 카메라의 깜박임을 줄이기 위해 설정을 조정할 수 있습니다.\n\n현재 연결된 카메라가 없습니다.",
-@@ -1499,7 +1532,7 @@
+@@ -1499,7 +1531,7 @@
   "Track": "트랙",
   "Track No.": "트랙 번호",
   "Tracks": "트랙",
@@ -155210,7 +155228,7 @@ index 88e9a1716f1..59840db1fbf 100644
   "Transfers data that is saved on one PS3\" system to another PS3\" system. You can use this feature when replacing the PS3\" system that you usually use with another PS3\" system.": "한 PS3\" 시스템에 저장된 데이터를 다른 PS3\" 시스템으로 전송합니다. 일반적으로 사용하는 PS3\" 시스템을 다른 PS3\" 시스템으로 교체할 때 이 기능을 사용할 수 있습니다.",
   "Transition Animation Scale": "전환 애니메이션 스케일",
   "Triangle: Control Panel": "Triangle: 제어판",
-@@ -1508,6 +1541,9 @@
+@@ -1508,6 +1540,9 @@
   "Turn Bluetooth On": "Bluetooth 켜기",
   "Turn Off System Automatically After Background Download": "백그라운드 다운로드 후 자동으로 시스템 끄기",
   "Turn off Always use System Time for RTC to use a custom clock": "사용자 지정 시계를 쓰려면 'RTC에 항상 시스템 시간 사용'을 끄세요",
@@ -155220,7 +155238,7 @@ index 88e9a1716f1..59840db1fbf 100644
   "Turn on the power of the connected device.": "연결된 장치의 전원을 켜세요.",
   "Type": "유형",
   "UPnP": "UPnP",
-@@ -1515,6 +1551,8 @@
+@@ -1515,6 +1550,8 @@
   "USB Controller Switch": "USB 컨트롤러 전환",
   "USB Debugging": "USB 디버깅",
   "USB Headset": "USB 헤드셋",
@@ -155229,7 +155247,7 @@ index 88e9a1716f1..59840db1fbf 100644
   "UTC": "UTC",
   "Ultra Low Power Saving": "초저전력 절약",
   "Unavailable": "사용할 수 없음",
-@@ -1528,7 +1566,7 @@
+@@ -1528,7 +1565,7 @@
   "Unpair failed": "페어링 해제 실패",
   "Unregister All": "모두 등록 해제",
   "Up/Down  Adjust     Left/Right  Field     Cross  Enter     Circle  Back": "위/아래  조정     왼쪽/오른쪽  필드     Cross  결정     Circle  뒤로",
@@ -155238,7 +155256,7 @@ index 88e9a1716f1..59840db1fbf 100644
   "Update via Internet": "인터넷을 통해 업데이트",
   "Update via Storage Media": "저장 매체를 통해 업데이트",
   "Updated": "업데이트일",
-@@ -1583,7 +1621,9 @@
+@@ -1583,7 +1620,9 @@
   "Watch": "시청",
   "Wearable": "웨어러블",
   "White": "흰색",
@@ -155248,7 +155266,7 @@ index 88e9a1716f1..59840db1fbf 100644
   "Widen the stereo image.": "스테레오 이미지를 확장합니다.",
   "Widener Amount": "확장기 양",
   "Widener Centre": "확장기 중심",
-@@ -1595,7 +1635,9 @@
+@@ -1595,7 +1634,9 @@
   "Wired Connection": "유선 연결",
   "Wireless": "무선",
   "Wireless (Wi-Fi)": "무선 (Wi-Fi)",
@@ -155258,7 +155276,7 @@ index 88e9a1716f1..59840db1fbf 100644
   "Y Pb/Cb Pr/Cr Super-White (HDMI)": "Y Pb/Cb Pr/Cr 슈퍼 화이트 (HDMI)",
   "Yellow": "노란색",
   "Yes": "예",
-@@ -1617,9 +1659,9 @@
+@@ -1617,9 +1658,9 @@
   "results": "결과",
   "unlocked": "잠금 해제됨",
   "Home Theme": "홈 테마",
@@ -155270,7 +155288,7 @@ index 88e9a1716f1..59840db1fbf 100644
   "1 day": "1일",
   "1 hour": "1시간",
   "Accept folders this device offers without asking.": "이 기기가 제공하는 폴더를 묻지 않고 수락합니다.",
-@@ -1897,5 +1939,2054 @@
+@@ -1897,5 +1938,2054 @@
   "save states": "상태 저장",
   "file": "파일",
   "files": "파일",
@@ -157328,10 +157346,10 @@ index 88e9a1716f1..59840db1fbf 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
 new file mode 100644
-index 00000000000..30ce6eccee3
+index 00000000000..de728f50af8
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
-@@ -0,0 +1,3992 @@
+@@ -0,0 +1,3991 @@
 +{
 + "   (Live)": "   (live)",
 + "   (Paused)": "   (pauset)",
@@ -160305,7 +160323,6 @@ index 00000000000..30ce6eccee3
 + "Game Data Utility": "Verktøy for spilldata",
 + "GammaEQ": "GammaEQ",
 + "Thimsy XMB": "Thimsy XMB",
-+ "GammaOSNano": "GammaOSNano",
 + "GammaRGB": "GammaRGB",
 + "Global Discovery": "Global oppdagelse",
 + "Global State": "Global tilstand",
@@ -161325,7 +161342,7 @@ index 00000000000..30ce6eccee3
 + "It was stopped. You can try again.": "Den ble stoppet. Du kan prøve igjen."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
-index 4b29a41811b..82fff4fbb26 100644
+index 4b29a41811b..addd2265540 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 @@ -22,6 +22,7 @@
@@ -161506,12 +161523,13 @@ index 4b29a41811b..82fff4fbb26 100644
   "GBA Cart": "GBA-cartridge",
   "GBA Cart: put the .gba file, named like the game, in": "GBA-cartridge: zet het .gba-bestand, met dezelfde naam als de game, in",
   "GMT+00:00 Casablanca": "GMT+00:00 Casablanca",
-@@ -694,8 +710,28 @@
+@@ -694,9 +710,28 @@
   "Gamepad Settings": "Gamepad-instellingen",
   "Gamma": "Gamma",
   "GammaEQ": "GammaEQ",
 - "GammaOS": "GammaOS",
 - "GammaOS Toolbox": "GammaOS Toolbox",
+- "GammaOSNano": "GammaOS Nano",
 + "It could record audio through this device.": "Ze kan via dit apparaat audio opnemen.",
 + "It turns on by itself when the battery is at %d%%.": "Het gaat vanzelf aan als de batterij op %d%% staat.",
 + "Just Games": "Alleen games",
@@ -161534,10 +161552,10 @@ index 4b29a41811b..82fff4fbb26 100644
 + "The password must be 8 to 63 characters": "Het wachtwoord moet 8 tot 63 tekens lang zijn",
 + "Thimsy": "Thimsy",
 + "Thimsy Toolbox": "Thimsy Toolbox",
-  "GammaOSNano": "GammaOS Nano",
   "GammaRGB": "GammaRGB",
   "Gives the bottom screen the same calibration as the top screen.": "Geeft het onderste scherm dezelfde kalibratie als het bovenste.",
-@@ -773,9 +809,7 @@
+  "Global Shaders": "Globale shaders",
+@@ -773,9 +808,7 @@
   "How quickly the midrange protector recovers (ms).": "Hoe snel de Mid-beschermer herstelt (ms).",
   "How quickly the midrange protector responds (ms).": "Hoe snel de Mid-beschermer reageert (ms).",
   "Human Interface Device": "Human Interface Device",
@@ -161547,7 +161565,7 @@ index 4b29a41811b..82fff4fbb26 100644
   "IP Address": "IP-adres",
   "IP Address Setting": "IP-adresinstelling",
   "IPTV": "IPTV",
-@@ -889,7 +923,7 @@
+@@ -889,7 +922,7 @@
   "Manage Bluetooth® Devices": "Bluetooth®-apparaten beheren",
   "Manage Bluetooth® devices.": "Beheer Bluetooth®-apparaten.",
   "Manage apps from full Android Settings": "Beheer apps via de volledige Android-instellingen",
@@ -161556,7 +161574,7 @@ index 4b29a41811b..82fff4fbb26 100644
   "Manages internal memory cards for use with PlayStation® and PlayStation®2 format software.": "Beheert interne geheugenkaarten voor gebruik met PlayStation® en PlayStation®2-software.",
   "Manual": "Handmatig",
   "Map the D-Pad to the analog stick.": "Wijs D-Pad toe aan de analoge stick.",
-@@ -1140,7 +1174,7 @@
+@@ -1140,7 +1173,7 @@
   "Register Device": "Apparaat registreren",
   "Register New Device": "Nieuw apparaat registreren",
   "Register PlayStation®Vita": "PlayStation®Vita registreren",
@@ -161565,7 +161583,7 @@ index 4b29a41811b..82fff4fbb26 100644
   "Register a BD remote control for use with the PS3\" system.\n\nPress the START button and ENTER button of the BD remote control you want to register at the same time, and hold down until the screen changes.": "Registreer een BD-afstandsbediening voor gebruik met het PS3\"-systeem.\n\nDruk tegelijkertijd op de START- en ENTER-knop van de BD-afstandsbediening die u wilt registreren en houd ingedrukt totdat het scherm verandert.",
   "Register a device (such as a PS Vita or a PSP\" system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "Registreer een apparaat (zoals een PS Vita of een PSP\"-systeem) voor remote play met dit systeem. Selecteer deze optie om een apparaat voor remote play te registreren als u het voor het eerst gebruikt.\n\nVoer het volgende nummer op het remote apparaat in:\n\n12345678",
   "Register a device (such as a PS Vita or a PSP™ system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "Registreer een apparaat (zoals een PS Vita of een PSP™-systeem) voor Remote Play met dit systeem. Selecteer deze optie om een apparaat voor Remote Play te registreren wanneer u dit voor het eerst gebruikt.\n\nVoer het volgende nummer in op het afstandsbedieningsapparaat:\n\n12345678",
-@@ -1183,7 +1217,7 @@
+@@ -1183,7 +1216,7 @@
   "Restore": "Herstellen",
   "Restore Default Settings": "Standaardinstellingen herstellen",
   "Restore Defaults": "Standaardinstellingen herstellen",
@@ -161574,7 +161592,7 @@ index 4b29a41811b..82fff4fbb26 100644
   "Restore PS3\" System": "PS3\"-systeem herstellen",
   "Restores the system software to its default settings.\n\nAll system settings will be restored to their default values.\nDo you want to continue?": "Herstelt de systeemsoftware naar de standaardinstellingen.\n\nAlle systeeminstellingen worden naar hun standaardwaarden hersteld.\nWilt u doorgaan?",
   "Resume": "Hervatten",
-@@ -1220,7 +1254,7 @@
+@@ -1220,7 +1253,7 @@
   "Save failed": "Opslaan mislukt",
   "Save to Slot %d": "Opslaan in slot %d",
   "Saved": "Opgeslagen",
@@ -161583,7 +161601,7 @@ index 4b29a41811b..82fff4fbb26 100644
   "Saved Data Utility (PS2)": "Hulpprogramma opgeslagen gegevens (PS2)",
   "Saved Data Utility (minis/PSP™)": "Hulpprogramma opgeslagen gegevens (minis/PSP™)",
   "Saved slot %d": "Slot %d opgeslagen",
-@@ -1238,7 +1272,7 @@
+@@ -1238,7 +1271,7 @@
   "Scanning for devices...": "Scannen naar apparaten...",
   "Scanning...": "Scannen...",
   "Scanning...\nPlease wait.": "Scannen...\nEven geduld.",
@@ -161592,7 +161610,7 @@ index 4b29a41811b..82fff4fbb26 100644
   "Scene Search": "Scènezoeken",
   "Scrape All Systems": "Alle systemen scrapen",
   "Scrape Region": "Scrape-regio",
-@@ -1449,10 +1483,9 @@
+@@ -1449,10 +1482,9 @@
   "System Language": "Systeemtaal",
   "System Name": "Systeemnaam",
   "System Settings": "Systeeminstellingen",
@@ -161604,7 +161622,7 @@ index 4b29a41811b..82fff4fbb26 100644
   "Target SDK": "Doel-SDK",
   "Target package (e.g. com.dsemu.drastic)": "Doelpakket (bijv. com.dsemu.drastic)",
   "Targets": "Doelen",
-@@ -1461,7 +1494,7 @@
+@@ -1461,7 +1493,7 @@
   "Testing the Internet connection.": "De internetverbinding wordt getest.",
   "Testing...": "Testen...",
   "Tests the Internet connection and displays the results.": "Test de internetverbinding en geeft de resultaten weer.",
@@ -161613,7 +161631,7 @@ index 4b29a41811b..82fff4fbb26 100644
   "Tests the Internet connection and displays the results.\n\nObtain IP Address    Succeeded\nInternet Connection  Succeeded\nPlayStation\"Network  Succeeded\nNAT Type             Type 2\nUPnP                 Available\nConnection Speed (Download)  85.4 Mbps\nConnection Speed (Upload)    24.7 Mbps": "Test de internetverbinding en geef de resultaten weer.\n\nIP-adres ophalen      Geslaagd\nInternetverbinding    Geslaagd\nPlayStation\"Netwerk   Geslaagd\nNAT-type             Type 2\nUPnP                  Beschikbaar\nVerbindingssnelheid (Download)  85,4 Mbps\nVerbindingssnelheid (Upload)    24,7 Mbps",
   "Tests the image from a camera that is connected to the system using a USB cable. You can adjust settings to reduce flickering for some cameras.": "Test de afbeelding van een camera die via een USB-kabel op het systeem is aangesloten. U kunt instellingen aanpassen om flikkering voor bepaalde camera's te verminderen.",
   "Tests the image from a camera that is connected to the system using a USB cable. You can adjust settings to reduce flickering for some cameras.\n\nNo camera is currently connected.": "Test de afbeelding van een camera die via een USB-kabel met het systeem is verbonden. U kunt instellingen aanpassen om flikkering voor bepaalde camera's te verminderen.\n\nEr is momenteel geen camera aangesloten.",
-@@ -1499,7 +1532,7 @@
+@@ -1499,7 +1531,7 @@
   "Track": "Spoor",
   "Track No.": "Tracknr.",
   "Tracks": "Sporen",
@@ -161622,7 +161640,7 @@ index 4b29a41811b..82fff4fbb26 100644
   "Transfers data that is saved on one PS3\" system to another PS3\" system. You can use this feature when replacing the PS3\" system that you usually use with another PS3\" system.": "Brengt gegevens over die op een PS3\"-systeem zijn opgeslagen naar een ander PS3\"-systeem. U kunt deze functie gebruiken wanneer u het PS3\"-systeem dat u meestal gebruikt, vervangt door een ander PS3\"-systeem.",
   "Transition Animation Scale": "Overgangsanimatieschaal",
   "Triangle: Control Panel": "Triangle: Bedieningspaneel",
-@@ -1508,6 +1541,9 @@
+@@ -1508,6 +1540,9 @@
   "Turn Bluetooth On": "Bluetooth inschakelen",
   "Turn Off System Automatically After Background Download": "Systeem automatisch uitschakelen na achtergronddownload",
   "Turn off Always use System Time for RTC to use a custom clock": "Zet 'Altijd systeemtijd gebruiken voor RTC' uit om een aangepaste klok te gebruiken",
@@ -161632,7 +161650,7 @@ index 4b29a41811b..82fff4fbb26 100644
   "Turn on the power of the connected device.": "Schakel de stroom van het aangesloten apparaat in.",
   "Type": "Type",
   "UPnP": "UPnP",
-@@ -1515,6 +1551,8 @@
+@@ -1515,6 +1550,8 @@
   "USB Controller Switch": "USB-controllerschakelaar",
   "USB Debugging": "USB-foutopsporing",
   "USB Headset": "USB-headset",
@@ -161641,7 +161659,7 @@ index 4b29a41811b..82fff4fbb26 100644
   "UTC": "UTC",
   "Ultra Low Power Saving": "Ultralage stroombesparingsmodus",
   "Unavailable": "Niet beschikbaar",
-@@ -1528,7 +1566,7 @@
+@@ -1528,7 +1565,7 @@
   "Unpair failed": "Koppeling verbreken mislukt",
   "Unregister All": "Alles afmelden",
   "Up/Down  Adjust     Left/Right  Field     Cross  Enter     Circle  Back": "Omhoog/Omlaag  Aanpassen     Links/Rechts  Veld     Cross  Bevestigen     Circle  Terug",
@@ -161650,7 +161668,7 @@ index 4b29a41811b..82fff4fbb26 100644
   "Update via Internet": "Update via internet",
   "Update via Storage Media": "Update via opslagmedia",
   "Updated": "Bijgewerkt",
-@@ -1583,7 +1621,9 @@
+@@ -1583,7 +1620,9 @@
   "Watch": "Bekijken",
   "Wearable": "Draagbaar",
   "White": "Wit",
@@ -161660,7 +161678,7 @@ index 4b29a41811b..82fff4fbb26 100644
   "Widen the stereo image.": "Verbreed het stereobeeld.",
   "Widener Amount": "Verbreder-hoeveelheid",
   "Widener Centre": "Verbreder-midden",
-@@ -1595,7 +1635,9 @@
+@@ -1595,7 +1634,9 @@
   "Wired Connection": "Bedrade verbinding",
   "Wireless": "Draadloos",
   "Wireless (Wi-Fi)": "Draadloos (Wi-Fi)",
@@ -161670,7 +161688,7 @@ index 4b29a41811b..82fff4fbb26 100644
   "Y Pb/Cb Pr/Cr Super-White (HDMI)": "Y Pb/Cb Pr/Cr Super-White (HDMI)",
   "Yellow": "Geel",
   "Yes": "Ja",
-@@ -1617,9 +1659,9 @@
+@@ -1617,9 +1658,9 @@
   "results": "resultaten",
   "unlocked": "ontgrendeld",
   "Home Theme": "Startschermthema",
@@ -161682,7 +161700,7 @@ index 4b29a41811b..82fff4fbb26 100644
   "1 day": "1 dag",
   "1 hour": "1 uur",
   "Accept folders this device offers without asking.": "Mappen die dit apparaat aanbiedt zonder te vragen accepteren.",
-@@ -1897,5 +1939,2054 @@
+@@ -1897,5 +1938,2054 @@
   "save states": "savestates",
   "file": "bestand",
   "files": "bestanden",
@@ -163739,7 +163757,7 @@ index 4b29a41811b..82fff4fbb26 100644
 + "It was stopped. You can try again.": "Hij is gestopt. Je kunt het opnieuw proberen."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
-index 15afaff1086..73301163443 100644
+index 15afaff1086..f80d2565743 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 @@ -22,6 +22,7 @@
@@ -163920,12 +163938,13 @@ index 15afaff1086..73301163443 100644
   "GBA Cart": "Kartridż GBA",
   "GBA Cart: put the .gba file, named like the game, in": "Kartridż GBA: umieść plik .gba o nazwie gry w",
   "GMT+00:00 Casablanca": "GMT+00:00 Casablanca",
-@@ -694,8 +710,28 @@
+@@ -694,9 +710,28 @@
   "Gamepad Settings": "Ustawienia pada",
   "Gamma": "Gamma",
   "GammaEQ": "GammaEQ",
 - "GammaOS": "GammaOS",
 - "GammaOS Toolbox": "Skrzynka narzędziowa GammaOS",
+- "GammaOSNano": "GammaOSNano",
 + "It could record audio through this device.": "Może nagrywać dźwięk przez to urządzenie.",
 + "It turns on by itself when the battery is at %d%%.": "Włącza się samo, gdy bateria spadnie do %d%%.",
 + "Just Games": "Tylko gry",
@@ -163948,10 +163967,10 @@ index 15afaff1086..73301163443 100644
 + "The password must be 8 to 63 characters": "Hasło musi mieć od 8 do 63 znaków",
 + "Thimsy": "Thimsy",
 + "Thimsy Toolbox": "Skrzynka narzędziowa Thimsy",
-  "GammaOSNano": "GammaOSNano",
   "GammaRGB": "GammaRGB",
   "Gives the bottom screen the same calibration as the top screen.": "Nadaje dolnemu ekranowi taką samą kalibrację jak górnemu.",
-@@ -773,9 +809,7 @@
+  "Global Shaders": "Shadery globalne",
+@@ -773,9 +808,7 @@
   "How quickly the midrange protector recovers (ms).": "Jak szybko ochrona średnich tonów wraca do normy (ms).",
   "How quickly the midrange protector responds (ms).": "Jak szybko ochrona średnich tonów reaguje (ms).",
   "Human Interface Device": "Human Interface Device",
@@ -163961,7 +163980,7 @@ index 15afaff1086..73301163443 100644
   "IP Address": "Adres IP",
   "IP Address Setting": "Ustawienie Adresu IP",
   "IPTV": "IPTV",
-@@ -889,7 +923,7 @@
+@@ -889,7 +922,7 @@
   "Manage Bluetooth® Devices": "Zarządzaj urządzeniami Bluetooth®",
   "Manage Bluetooth® devices.": "Zarządzaj urządzeniami Bluetooth®.",
   "Manage apps from full Android Settings": "Zarządzaj aplikacjami w pełnych ustawieniach Androida",
@@ -163970,7 +163989,7 @@ index 15afaff1086..73301163443 100644
   "Manages internal memory cards for use with PlayStation® and PlayStation®2 format software.": "Zarządza kartami pamięci wewnętrznej do użytku z oprogramowaniem formatu PlayStation® i PlayStation®2.",
   "Manual": "Ręcznie",
   "Map the D-Pad to the analog stick.": "Mapuj D-Pad na analogowy joystyk.",
-@@ -1140,7 +1174,7 @@
+@@ -1140,7 +1173,7 @@
   "Register Device": "Zarejestruj Urządzenie",
   "Register New Device": "Zarejestruj Nowe Urządzenie",
   "Register PlayStation®Vita": "Zarejestruj PlayStation®Vita",
@@ -163979,7 +163998,7 @@ index 15afaff1086..73301163443 100644
   "Register a BD remote control for use with the PS3\" system.\n\nPress the START button and ENTER button of the BD remote control you want to register at the same time, and hold down until the screen changes.": "Zarejestuj pilot BD do uzytku z systemem PS3.\n\nNacisnij jednoczesnie przyciski START i ENTER pilota BD, ktory chcesz zarejestrowac, i przytrzymaj, az ekran sie zmieni.",
   "Register a device (such as a PS Vita or a PSP\" system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "Zarejestuj urzadzenie (takie jak PS Vita lub system PSP) do zdalnej gry z tym systemem. Wybierz ta opcje, aby zarejestrowac urzadzenie do zdalnej gry, jesli uzywasz go po raz pierwszy.\n\nWpisz nastepujacy numer na urzadzeniu zdalnym:\n\n12345678",
   "Register a device (such as a PS Vita or a PSP™ system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "Zarejestruj urządzenie (takie jak PS Vita lub system PSP™) do użytku zdalnej gry z tym systemem. Wybierz tę opcję, aby zarejestrować urządzenie do zdalnej gry, jeśli używasz go po raz pierwszy.\n\nWprowadź następujący numer na urządzeniu zdalnym:\n\n12345678",
-@@ -1180,10 +1214,10 @@
+@@ -1180,10 +1213,10 @@
   "Restart Game": "Uruchom ponownie grę",
   "Restart to apply changes": "Uruchom ponownie, aby zastosować zmiany",
   "Restarting...": "Ponowne uruchamianie...",
@@ -163992,7 +164011,7 @@ index 15afaff1086..73301163443 100644
   "Restore PS3\" System": "Przywroc System PS3",
   "Restores the system software to its default settings.\n\nAll system settings will be restored to their default values.\nDo you want to continue?": "Przywraca oprogramowanie systemowe do ustawien domyslnych.\n\nWszystkie ustawienia systemowe zostana przywrocone do wartosci domyslnych.\nCzy chcesz kontynuowac?",
   "Resume": "Wznów",
-@@ -1220,7 +1254,7 @@
+@@ -1220,7 +1253,7 @@
   "Save failed": "Błąd zapisywania",
   "Save to Slot %d": "Zapisz w slocie %d",
   "Saved": "Zapisane",
@@ -164001,7 +164020,7 @@ index 15afaff1086..73301163443 100644
   "Saved Data Utility (PS2)": "Narzędzie zapisanych danych (PS2)",
   "Saved Data Utility (minis/PSP™)": "Narzędzie zapisanych danych (minis/PSP™)",
   "Saved slot %d": "Zapisano slot %d",
-@@ -1238,7 +1272,7 @@
+@@ -1238,7 +1271,7 @@
   "Scanning for devices...": "Skanowanie w poszukiwaniu urządzeń...",
   "Scanning...": "Skanowanie...",
   "Scanning...\nPlease wait.": "Skanowanie...\nProsze czekaj.",
@@ -164010,7 +164029,7 @@ index 15afaff1086..73301163443 100644
   "Scene Search": "Wyszukiwanie scen",
   "Scrape All Systems": "Pobierz dla wszystkich systemów",
   "Scrape Region": "Region pobierania",
-@@ -1449,10 +1483,9 @@
+@@ -1449,10 +1482,9 @@
   "System Language": "Język systemu",
   "System Name": "Nazwa systemu",
   "System Settings": "Ustawienia systemu",
@@ -164022,7 +164041,7 @@ index 15afaff1086..73301163443 100644
   "Target SDK": "Docelowy SDK",
   "Target package (e.g. com.dsemu.drastic)": "Pakiet docelowy (np. com.dsemu.drastic)",
   "Targets": "Cele",
-@@ -1461,7 +1494,7 @@
+@@ -1461,7 +1493,7 @@
   "Testing the Internet connection.": "Testowanie połączenia internetowego.",
   "Testing...": "Testowanie...",
   "Tests the Internet connection and displays the results.": "Testuje połączenie internetowe i wyświetla wyniki.",
@@ -164031,7 +164050,7 @@ index 15afaff1086..73301163443 100644
   "Tests the Internet connection and displays the results.\n\nObtain IP Address    Succeeded\nInternet Connection  Succeeded\nPlayStation\"Network  Succeeded\nNAT Type             Type 2\nUPnP                 Available\nConnection Speed (Download)  85.4 Mbps\nConnection Speed (Upload)    24.7 Mbps": "Testuje polaczenie z Internetem i wyswietla wyniki.\n\nUzyskaj Adres IP      Powodzenie\nPolaczenie Internet    Powodzenie\nSiec PlayStation      Powodzenie\nTyp NAT              Typ 2\nUPnP                 Dostepne\nPredkosc Polaczenia (Pobieranie)  85,4 Mbps\nPredkosc Polaczenia (Wysylanie)    24,7 Mbps",
   "Tests the image from a camera that is connected to the system using a USB cable. You can adjust settings to reduce flickering for some cameras.": "Testuje obraz z aparatu podłączonego do systemu za pomocą kabla USB. Możesz dostosować ustawienia, aby zmniejszyć migotanie dla niektórych aparatów.",
   "Tests the image from a camera that is connected to the system using a USB cable. You can adjust settings to reduce flickering for some cameras.\n\nNo camera is currently connected.": "Testuje obraz z aparatu podlaczonego do systemu za pomoca kabla USB. Mozesz dostosowac ustawienia, aby zmniejszyc migotanie dla niektórych aparatów.\n\nZaden aparat nie jest aktualnie podlaczony.",
-@@ -1499,7 +1532,7 @@
+@@ -1499,7 +1531,7 @@
   "Track": "Ścieżka",
   "Track No.": "Nr ścieżki",
   "Tracks": "Ścieżki",
@@ -164040,7 +164059,7 @@ index 15afaff1086..73301163443 100644
   "Transfers data that is saved on one PS3\" system to another PS3\" system. You can use this feature when replacing the PS3\" system that you usually use with another PS3\" system.": "Przenosi dane zapisane na jednym systemie PS3 na inny system PS3. Mozesz uzyc tej funkcji podczas zamiany systemu PS3, ktorego zwykle uzywasz, na inny system PS3.",
   "Transition Animation Scale": "Skala animacji przejścia",
   "Triangle: Control Panel": "Triangle: Panel sterowania",
-@@ -1508,6 +1541,9 @@
+@@ -1508,6 +1540,9 @@
   "Turn Bluetooth On": "Wlacz Bluetooth",
   "Turn Off System Automatically After Background Download": "Automatycznie wyłącz system po pobraniu w tle",
   "Turn off Always use System Time for RTC to use a custom clock": "Wyłącz „Zawsze używaj czasu systemowego dla RTC”, aby użyć własnego zegara",
@@ -164050,7 +164069,7 @@ index 15afaff1086..73301163443 100644
   "Turn on the power of the connected device.": "Wlacz zasilanie podlaczonego urzadzenia.",
   "Type": "Typ",
   "UPnP": "UPnP",
-@@ -1515,6 +1551,8 @@
+@@ -1515,6 +1550,8 @@
   "USB Controller Switch": "Przełącznik USB kontrolera",
   "USB Debugging": "Debugowanie USB",
   "USB Headset": "Sluchawki USB",
@@ -164059,7 +164078,7 @@ index 15afaff1086..73301163443 100644
   "UTC": "UTC",
   "Ultra Low Power Saving": "Ultra niskie oszczędzanie energii",
   "Unavailable": "Niedostępne",
-@@ -1528,7 +1566,7 @@
+@@ -1528,7 +1565,7 @@
   "Unpair failed": "Usuwanie parowania nie powiodło się",
   "Unregister All": "Wyrejestruj Wszystko",
   "Up/Down  Adjust     Left/Right  Field     Cross  Enter     Circle  Back": "Góra/Dół  Dostosuj     Lewo/Prawo  Pole     Cross  Zatwierdź     Circle  Wstecz",
@@ -164068,7 +164087,7 @@ index 15afaff1086..73301163443 100644
   "Update via Internet": "Aktualizuj przez Internet",
   "Update via Storage Media": "Aktualizuj poprzez Nosnik Pamieciowy",
   "Updated": "Zaktualizowano",
-@@ -1583,7 +1621,9 @@
+@@ -1583,7 +1620,9 @@
   "Watch": "Oglądaj",
   "Wearable": "Urządzenie do noszenia",
   "White": "Bialy",
@@ -164078,7 +164097,7 @@ index 15afaff1086..73301163443 100644
   "Widen the stereo image.": "Poszerz obraz stereo.",
   "Widener Amount": "Poszerz. ilość",
   "Widener Centre": "Poszerz. środek",
-@@ -1595,7 +1635,9 @@
+@@ -1595,7 +1634,9 @@
   "Wired Connection": "Polaczenie Przewodowe",
   "Wireless": "Bezprzewodowe",
   "Wireless (Wi-Fi)": "Bezprzewodowe (Wi-Fi)",
@@ -164088,7 +164107,7 @@ index 15afaff1086..73301163443 100644
   "Y Pb/Cb Pr/Cr Super-White (HDMI)": "Y Pb/Cb Pr/Cr Super-White (HDMI)",
   "Yellow": "Żółty",
   "Yes": "Tak",
-@@ -1617,9 +1659,9 @@
+@@ -1617,9 +1658,9 @@
   "results": "wyniki",
   "unlocked": "odblokowane",
   "Home Theme": "Motyw ekranu głównego",
@@ -164100,7 +164119,7 @@ index 15afaff1086..73301163443 100644
   "1 day": "1 dzień",
   "1 hour": "1 godzina",
   "Accept folders this device offers without asking.": "Akceptuj foldery oferowane przez to urządzenie bez pytania.",
-@@ -1897,5 +1939,2054 @@
+@@ -1897,5 +1938,2054 @@
   "save states": "stanów gry",
   "file": "plik",
   "files": "plików",
@@ -166157,7 +166176,7 @@ index 15afaff1086..73301163443 100644
 + "It was stopped. You can try again.": "Została zatrzymana. Możesz spróbować ponownie."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
-index 319c4a507b1..9ba46d12126 100644
+index 319c4a507b1..6d3b447bebe 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 @@ -22,6 +22,7 @@
@@ -166338,12 +166357,13 @@ index 319c4a507b1..9ba46d12126 100644
   "GBA Cart": "Cartucho GBA",
   "GBA Cart: put the .gba file, named like the game, in": "Cartucho GBA: coloque o arquivo .gba, com o mesmo nome do jogo, em",
   "GMT+00:00 Casablanca": "GMT+00:00 Casablanca",
-@@ -694,8 +710,28 @@
+@@ -694,9 +710,28 @@
   "Gamepad Settings": "Configurações de Controle",
   "Gamma": "Gama",
   "GammaEQ": "GammaEQ",
 - "GammaOS": "GammaOS",
 - "GammaOS Toolbox": "Caixa de Ferramentas GammaOS",
+- "GammaOSNano": "GammaOSNano",
 + "It could record audio through this device.": "Pode gravar áudio através deste dispositivo.",
 + "It turns on by itself when the battery is at %d%%.": "Ativa-se automaticamente quando a bateria chega aos %d%%.",
 + "Just Games": "Só jogos",
@@ -166366,10 +166386,10 @@ index 319c4a507b1..9ba46d12126 100644
 + "The password must be 8 to 63 characters": "A senha deve ter de 8 a 63 caracteres",
 + "Thimsy": "Thimsy",
 + "Thimsy Toolbox": "Caixa de Ferramentas Thimsy",
-  "GammaOSNano": "GammaOSNano",
   "GammaRGB": "GammaRGB",
   "Gives the bottom screen the same calibration as the top screen.": "Dá à tela inferior a mesma calibração da tela superior.",
-@@ -773,9 +809,7 @@
+  "Global Shaders": "Shaders Globais",
+@@ -773,9 +808,7 @@
   "How quickly the midrange protector recovers (ms).": "Com que rapidez o protetor de médios se recupera (ms).",
   "How quickly the midrange protector responds (ms).": "Com que rapidez o protetor de médios responde (ms).",
   "Human Interface Device": "Dispositivo de Interface Humana",
@@ -166379,7 +166399,7 @@ index 319c4a507b1..9ba46d12126 100644
   "IP Address": "Endereço IP",
   "IP Address Setting": "Configuração de Endereço IP",
   "IPTV": "IPTV",
-@@ -889,7 +923,7 @@
+@@ -889,7 +922,7 @@
   "Manage Bluetooth® Devices": "Gerenciar Dispositivos Bluetooth®",
   "Manage Bluetooth® devices.": "Gerenciar dispositivos Bluetooth®.",
   "Manage apps from full Android Settings": "Gerenciar apps nas configurações completas do Android",
@@ -166388,7 +166408,7 @@ index 319c4a507b1..9ba46d12126 100644
   "Manages internal memory cards for use with PlayStation® and PlayStation®2 format software.": "Gerencia os cartões de memória interna para uso com software no formato PlayStation® e PlayStation®2.",
   "Manual": "Manual",
   "Map the D-Pad to the analog stick.": "Mapeia o D-Pad para o comando analógico.",
-@@ -1140,7 +1174,7 @@
+@@ -1140,7 +1173,7 @@
   "Register Device": "Registrar Dispositivo",
   "Register New Device": "Registrar Novo Dispositivo",
   "Register PlayStation®Vita": "Registrar PlayStation®Vita",
@@ -166397,7 +166417,7 @@ index 319c4a507b1..9ba46d12126 100644
   "Register a BD remote control for use with the PS3\" system.\n\nPress the START button and ENTER button of the BD remote control you want to register at the same time, and hold down until the screen changes.": "Registre um controle remoto BD para uso com o sistema PS3\".\n\nPressione os botões START e ENTER do controle remoto BD que deseja registrar ao mesmo tempo e segure até a tela mudar.",
   "Register a device (such as a PS Vita or a PSP\" system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "Registre um dispositivo (como um PS Vita ou um sistema PSP\") para ser usado para reprodução remota com este sistema. Selecione esta opção para registrar um dispositivo para reprodução remota se estiver usando pela primeira vez.\n\nDigite o seguinte número no dispositivo remoto:\n\n12345678",
   "Register a device (such as a PS Vita or a PSP™ system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "Registar um dispositivo (como um PS Vita ou sistema PSP™) para ser utilizado para jogo remoto com este sistema. Selecione esta opção para registar um dispositivo para jogo remoto se o estiver a utilizar pela primeira vez.\n\nIntroduza o seguinte número no dispositivo remoto:\n\n12345678",
-@@ -1183,7 +1217,7 @@
+@@ -1183,7 +1216,7 @@
   "Restore": "Restaurar",
   "Restore Default Settings": "Restaurar Configurações Padrão",
   "Restore Defaults": "Restaurar Predefinições",
@@ -166406,7 +166426,7 @@ index 319c4a507b1..9ba46d12126 100644
   "Restore PS3\" System": "Restaurar Sistema PS3\"",
   "Restores the system software to its default settings.\n\nAll system settings will be restored to their default values.\nDo you want to continue?": "Restaura o software do sistema para suas configurações padrão.\n\nTodas as configurações do sistema serão restauradas para seus valores padrão.\nDeseja continuar?",
   "Resume": "Retomar",
-@@ -1220,7 +1254,7 @@
+@@ -1220,7 +1253,7 @@
   "Save failed": "Falha ao guardar",
   "Save to Slot %d": "Salvar no slot %d",
   "Saved": "Guardado",
@@ -166415,7 +166435,7 @@ index 319c4a507b1..9ba46d12126 100644
   "Saved Data Utility (PS2)": "Utilitário de Dados Guardados (PS2)",
   "Saved Data Utility (minis/PSP™)": "Utilitário de Dados Guardados (minis/PSP™)",
   "Saved slot %d": "Slot %d salvo",
-@@ -1238,7 +1272,7 @@
+@@ -1238,7 +1271,7 @@
   "Scanning for devices...": "Procurando dispositivos...",
   "Scanning...": "Verificando...",
   "Scanning...\nPlease wait.": "Verificando...\nPor favor, aguarde.",
@@ -166424,7 +166444,7 @@ index 319c4a507b1..9ba46d12126 100644
   "Scene Search": "Busca de Cena",
   "Scrape All Systems": "Coletar Artes de Todos os Sistemas",
   "Scrape Region": "Região de Coleta",
-@@ -1449,10 +1483,9 @@
+@@ -1449,10 +1482,9 @@
   "System Language": "Idioma do Sistema",
   "System Name": "Nome do Sistema",
   "System Settings": "Definições do Sistema",
@@ -166436,7 +166456,7 @@ index 319c4a507b1..9ba46d12126 100644
   "Target SDK": "SDK de destino",
   "Target package (e.g. com.dsemu.drastic)": "Pacote de destino (por exemplo, com.dsemu.drastic)",
   "Targets": "Alvos",
-@@ -1461,7 +1494,7 @@
+@@ -1461,7 +1493,7 @@
   "Testing the Internet connection.": "Testando a conexão com a Internet.",
   "Testing...": "Testando...",
   "Tests the Internet connection and displays the results.": "Testa a ligação à Internet e apresenta os resultados.",
@@ -166445,7 +166465,7 @@ index 319c4a507b1..9ba46d12126 100644
   "Tests the Internet connection and displays the results.\n\nObtain IP Address    Succeeded\nInternet Connection  Succeeded\nPlayStation\"Network  Succeeded\nNAT Type             Type 2\nUPnP                 Available\nConnection Speed (Download)  85.4 Mbps\nConnection Speed (Upload)    24.7 Mbps": "Testa a conexão com a Internet e exibe os resultados.\n\nObter Endereço IP    Bem-sucedido\nConexão com Internet  Bem-sucedido\nRede PlayStation\"    Bem-sucedido\nTipo NAT             Tipo 2\nUPnP                 Disponível\nVelocidade da Conexão (Download)  85,4 Mbps\nVelocidade da Conexão (Upload)    24,7 Mbps",
   "Tests the image from a camera that is connected to the system using a USB cable. You can adjust settings to reduce flickering for some cameras.": "Testa a imagem de uma câmera ligada ao sistema através de um cabo USB. Pode ajustar as definições para reduzir a cintilação para algumas câmeras.",
   "Tests the image from a camera that is connected to the system using a USB cable. You can adjust settings to reduce flickering for some cameras.\n\nNo camera is currently connected.": "Testa a imagem de uma câmera conectada ao sistema usando um cabo USB. Você pode ajustar as configurações para reduzir a cintilação de algumas câmeras.\n\nNenhuma câmera está conectada no momento.",
-@@ -1499,7 +1532,7 @@
+@@ -1499,7 +1531,7 @@
   "Track": "Faixa",
   "Track No.": "Nº da Faixa",
   "Tracks": "Faixas",
@@ -166454,7 +166474,7 @@ index 319c4a507b1..9ba46d12126 100644
   "Transfers data that is saved on one PS3\" system to another PS3\" system. You can use this feature when replacing the PS3\" system that you usually use with another PS3\" system.": "Transfere dados salvos em um sistema PS3\" para outro sistema PS3\". Você pode usar este recurso ao substituir o sistema PS3\" que você normalmente usa por outro sistema PS3\".",
   "Transition Animation Scale": "Escala de Animação de Transição",
   "Triangle: Control Panel": "Triangle: Painel de controle",
-@@ -1508,6 +1541,9 @@
+@@ -1508,6 +1540,9 @@
   "Turn Bluetooth On": "Ligar Bluetooth",
   "Turn Off System Automatically After Background Download": "Desligar o Sistema Automaticamente Após Transferência em Segundo Plano",
   "Turn off Always use System Time for RTC to use a custom clock": "Desative \"Sempre usar a hora do sistema para o RTC\" para usar um relógio personalizado",
@@ -166464,7 +166484,7 @@ index 319c4a507b1..9ba46d12126 100644
   "Turn on the power of the connected device.": "Ligue a energia do dispositivo conectado.",
   "Type": "Tipo",
   "UPnP": "UPnP",
-@@ -1515,6 +1551,8 @@
+@@ -1515,6 +1550,8 @@
   "USB Controller Switch": "Comutador de Controle USB",
   "USB Debugging": "Depuração USB",
   "USB Headset": "Fone de Ouvido USB",
@@ -166473,7 +166493,7 @@ index 319c4a507b1..9ba46d12126 100644
   "UTC": "UTC",
   "Ultra Low Power Saving": "Poupança Ultra Baixa de Energia",
   "Unavailable": "Indisponível",
-@@ -1528,7 +1566,7 @@
+@@ -1528,7 +1565,7 @@
   "Unpair failed": "Falha ao desemparelhar",
   "Unregister All": "Cancelar o Registro de Todos",
   "Up/Down  Adjust     Left/Right  Field     Cross  Enter     Circle  Back": "Cima/Baixo  Ajustar     Esquerda/Direita  Campo     Cross  Confirmar     Circle  Voltar",
@@ -166482,7 +166502,7 @@ index 319c4a507b1..9ba46d12126 100644
   "Update via Internet": "Atualizar via Internet",
   "Update via Storage Media": "Atualizar via Mídia de Armazenamento",
   "Updated": "Atualizado",
-@@ -1583,7 +1621,9 @@
+@@ -1583,7 +1620,9 @@
   "Watch": "Assistir",
   "Wearable": "Vestível",
   "White": "Branco",
@@ -166492,7 +166512,7 @@ index 319c4a507b1..9ba46d12126 100644
   "Widen the stereo image.": "Amplia a imagem estéreo.",
   "Widener Amount": "Quantidade do Ampliador",
   "Widener Centre": "Centro do Ampliador",
-@@ -1595,7 +1635,9 @@
+@@ -1595,7 +1634,9 @@
   "Wired Connection": "Conexão com Fio",
   "Wireless": "Sem Fio",
   "Wireless (Wi-Fi)": "Sem Fio (Wi-Fi)",
@@ -166502,7 +166522,7 @@ index 319c4a507b1..9ba46d12126 100644
   "Y Pb/Cb Pr/Cr Super-White (HDMI)": "Y Pb/Cb Pr/Cr Super-White (HDMI)",
   "Yellow": "Amarelo",
   "Yes": "Sim",
-@@ -1617,9 +1659,9 @@
+@@ -1617,9 +1658,9 @@
   "results": "resultados",
   "unlocked": "desbloqueado",
   "Home Theme": "Tema do início",
@@ -166514,7 +166534,7 @@ index 319c4a507b1..9ba46d12126 100644
   "1 day": "1 dia",
   "1 hour": "1 hora",
   "Accept folders this device offers without asking.": "Aceitar sem perguntar as pastas que este dispositivo oferecer.",
-@@ -1897,5 +1939,2054 @@
+@@ -1897,5 +1938,2054 @@
   "save states": "estados",
   "file": "arquivo",
   "files": "arquivos",
@@ -168571,7 +168591,7 @@ index 319c4a507b1..9ba46d12126 100644
 + "It was stopped. You can try again.": "Foi interrompido. Você pode tentar de novo."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
-index 82805fed7da..f5e867678f4 100644
+index 82805fed7da..11b9be03553 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 @@ -22,6 +22,7 @@
@@ -168752,12 +168772,13 @@ index 82805fed7da..f5e867678f4 100644
   "GBA Cart": "Картридж GBA",
   "GBA Cart: put the .gba file, named like the game, in": "Картридж GBA: положите файл .gba с именем игры в",
   "GMT+00:00 Casablanca": "GMT+00:00 Касабланка",
-@@ -694,8 +710,28 @@
+@@ -694,9 +710,28 @@
   "Gamepad Settings": "Параметры геймпада",
   "Gamma": "Гамма",
   "GammaEQ": "GammaEQ",
 - "GammaOS": "GammaOS",
 - "GammaOS Toolbox": "Инструментарий GammaOS",
+- "GammaOSNano": "GammaOS Nano",
 + "It could record audio through this device.": "Оно сможет записывать звук через это устройство.",
 + "It turns on by itself when the battery is at %d%%.": "Включается сам, когда заряд батареи достигает %d%%.",
 + "Just Games": "Только игры",
@@ -168780,10 +168801,10 @@ index 82805fed7da..f5e867678f4 100644
 + "The password must be 8 to 63 characters": "Пароль должен содержать от 8 до 63 символов",
 + "Thimsy": "Thimsy",
 + "Thimsy Toolbox": "Инструментарий Thimsy",
-  "GammaOSNano": "GammaOS Nano",
   "GammaRGB": "GammaRGB",
   "Gives the bottom screen the same calibration as the top screen.": "Применяет к нижнему экрану ту же калибровку, что и к верхнему.",
-@@ -773,9 +809,7 @@
+  "Global Shaders": "Глобальные шейдеры",
+@@ -773,9 +808,7 @@
   "How quickly the midrange protector recovers (ms).": "Как быстро восстанавливается защита средних (ms).",
   "How quickly the midrange protector responds (ms).": "Как быстро срабатывает защита средних (ms).",
   "Human Interface Device": "Устройство интерфейса пользователя (HID)",
@@ -168793,7 +168814,7 @@ index 82805fed7da..f5e867678f4 100644
   "IP Address": "IP-адрес",
   "IP Address Setting": "Параметры IP-адреса",
   "IPTV": "IPTV",
-@@ -889,7 +923,7 @@
+@@ -889,7 +922,7 @@
   "Manage Bluetooth® Devices": "Управление устройствами Bluetooth®",
   "Manage Bluetooth® devices.": "Управляйте устройствами Bluetooth®.",
   "Manage apps from full Android Settings": "Управление приложениями через полные настройки Android",
@@ -168802,7 +168823,7 @@ index 82805fed7da..f5e867678f4 100644
   "Manages internal memory cards for use with PlayStation® and PlayStation®2 format software.": "Управляет встроенными картами памяти для использования с программным обеспечением формата PlayStation® и PlayStation®2.",
   "Manual": "Вручную",
   "Map the D-Pad to the analog stick.": "Назначить D-Pad на аналоговый стик.",
-@@ -1140,7 +1174,7 @@
+@@ -1140,7 +1173,7 @@
   "Register Device": "Зарегистрировать устройство",
   "Register New Device": "Зарегистрировать новое устройство",
   "Register PlayStation®Vita": "Зарегистрировать PlayStation®Vita",
@@ -168811,7 +168832,7 @@ index 82805fed7da..f5e867678f4 100644
   "Register a BD remote control for use with the PS3\" system.\n\nPress the START button and ENTER button of the BD remote control you want to register at the same time, and hold down until the screen changes.": "Зарегистрируйте пульт BD для использования с системой PS3.\n\nНажмите кнопку START и кнопку ENTER пульта BD, который вы хотите зарегистрировать, одновременно и удерживайте, пока экран не изменится.",
   "Register a device (such as a PS Vita or a PSP\" system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "Зарегистрируйте устройство (такое как PS Vita или система PSP) для использования в удаленной игре с этой системой. Выберите этот вариант для регистрации устройства для удаленной игры, если вы используете его впервые.\n\nВведите следующий номер на удаленном устройстве:\n\n12345678",
   "Register a device (such as a PS Vita or a PSP™ system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "Зарегистрируйте устройство (такое как PS Vita или система PSP™) для использования удалённой игры с этой системой. Выберите этот параметр, чтобы зарегистрировать устройство для удалённой игры, если вы используете его в первый раз.\n\nВведите следующий номер на удалённом устройстве:\n\n12345678",
-@@ -1183,7 +1217,7 @@
+@@ -1183,7 +1216,7 @@
   "Restore": "Восстановить",
   "Restore Default Settings": "Восстановить параметры по умолчанию",
   "Restore Defaults": "Восстановить значения по умолчанию",
@@ -168820,7 +168841,7 @@ index 82805fed7da..f5e867678f4 100644
   "Restore PS3\" System": "Восстановить систему PS3",
   "Restores the system software to its default settings.\n\nAll system settings will be restored to their default values.\nDo you want to continue?": "Восстанавливает системное программное обеспечение до параметров по умолчанию.\n\nВсе параметры системы будут восстановлены до своих значений по умолчанию.\nВы хотите продолжить?",
   "Resume": "Продолжить",
-@@ -1220,7 +1254,7 @@
+@@ -1220,7 +1253,7 @@
   "Save failed": "Ошибка сохранения",
   "Save to Slot %d": "Сохранить в слот %d",
   "Saved": "Сохранено",
@@ -168829,7 +168850,7 @@ index 82805fed7da..f5e867678f4 100644
   "Saved Data Utility (PS2)": "Утилита сохранённых данных (PS2)",
   "Saved Data Utility (minis/PSP™)": "Утилита сохранённых данных (minis/PSP™)",
   "Saved slot %d": "Слот %d сохранён",
-@@ -1238,7 +1272,7 @@
+@@ -1238,7 +1271,7 @@
   "Scanning for devices...": "Сканирование устройств...",
   "Scanning...": "Сканирование...",
   "Scanning...\nPlease wait.": "Сканирование...\nПодождите.",
@@ -168838,7 +168859,7 @@ index 82805fed7da..f5e867678f4 100644
   "Scene Search": "Поиск сцены",
   "Scrape All Systems": "Скрапинг всех систем",
   "Scrape Region": "Регион скрапинга",
-@@ -1449,10 +1483,9 @@
+@@ -1449,10 +1482,9 @@
   "System Language": "Язык системы",
   "System Name": "Имя системы",
   "System Settings": "Параметры системы",
@@ -168850,7 +168871,7 @@ index 82805fed7da..f5e867678f4 100644
   "Target SDK": "Целевой SDK",
   "Target package (e.g. com.dsemu.drastic)": "Целевой пакет (например com.dsemu.drastic)",
   "Targets": "Цели",
-@@ -1461,7 +1494,7 @@
+@@ -1461,7 +1493,7 @@
   "Testing the Internet connection.": "Проверка подключения к Интернету.",
   "Testing...": "Проверка...",
   "Tests the Internet connection and displays the results.": "Проверяет подключение к Интернету и отображает результаты.",
@@ -168859,7 +168880,7 @@ index 82805fed7da..f5e867678f4 100644
   "Tests the Internet connection and displays the results.\n\nObtain IP Address    Succeeded\nInternet Connection  Succeeded\nPlayStation\"Network  Succeeded\nNAT Type             Type 2\nUPnP                 Available\nConnection Speed (Download)  85.4 Mbps\nConnection Speed (Upload)    24.7 Mbps": "Проверяет подключение в Интернет и отображает результаты.\n\nПолучить IP-адрес       Успешно\nПодключение в Интернет  Успешно\nСеть PlayStation        Успешно\nТип NAT                 Тип 2\nUPnP                    Доступно\nСкорость соединения (загрузка)  85.4 Мбит/с\nСкорость соединения (выгрузка)  24.7 Мбит/с",
   "Tests the image from a camera that is connected to the system using a USB cable. You can adjust settings to reduce flickering for some cameras.": "Проверяет изображение с камеры, подключённой к системе с помощью кабеля USB. Вы можете отрегулировать параметры, чтобы уменьшить мерцание для некоторых камер.",
   "Tests the image from a camera that is connected to the system using a USB cable. You can adjust settings to reduce flickering for some cameras.\n\nNo camera is currently connected.": "Проверяет изображение с камеры, подключенной к системе через кабель USB. Вы можете отрегулировать параметры, чтобы уменьшить мерцание для некоторых камер.\n\nВ настоящее время камера не подключена.",
-@@ -1499,7 +1532,7 @@
+@@ -1499,7 +1531,7 @@
   "Track": "Дорожка",
   "Track No.": "Трек №",
   "Tracks": "Дорожки",
@@ -168868,7 +168889,7 @@ index 82805fed7da..f5e867678f4 100644
   "Transfers data that is saved on one PS3\" system to another PS3\" system. You can use this feature when replacing the PS3\" system that you usually use with another PS3\" system.": "Передает данные, сохраненные на одной системе PS3, на другую систему PS3. Вы можете использовать эту функцию при замене обычно используемой системы PS3 на другую систему PS3.",
   "Transition Animation Scale": "Масштаб анимации переходов",
   "Triangle: Control Panel": "Triangle: Панель управления",
-@@ -1508,6 +1541,9 @@
+@@ -1508,6 +1540,9 @@
   "Turn Bluetooth On": "Включить Bluetooth",
   "Turn Off System Automatically After Background Download": "Автоматически отключать систему после фоновой загрузки",
   "Turn off Always use System Time for RTC to use a custom clock": "Выключите «Всегда использовать системное время для RTC», чтобы задать свои часы",
@@ -168878,7 +168899,7 @@ index 82805fed7da..f5e867678f4 100644
   "Turn on the power of the connected device.": "Включите питание подключенного устройства.",
   "Type": "Тип",
   "UPnP": "UPnP",
-@@ -1515,6 +1551,8 @@
+@@ -1515,6 +1550,8 @@
   "USB Controller Switch": "Переключатель USB-контроллера",
   "USB Debugging": "Отладка USB",
   "USB Headset": "USB-наушники",
@@ -168887,7 +168908,7 @@ index 82805fed7da..f5e867678f4 100644
   "UTC": "UTC",
   "Ultra Low Power Saving": "Ультра-низкое энергосбережение",
   "Unavailable": "Недоступно",
-@@ -1528,7 +1566,7 @@
+@@ -1528,7 +1565,7 @@
   "Unpair failed": "Отвязка не удалась",
   "Unregister All": "Отменить регистрацию всех",
   "Up/Down  Adjust     Left/Right  Field     Cross  Enter     Circle  Back": "Вверх/Вниз  Изменить     Влево/Вправо  Поле     Cross  Ввод     Circle  Назад",
@@ -168896,7 +168917,7 @@ index 82805fed7da..f5e867678f4 100644
   "Update via Internet": "Обновить через Интернет",
   "Update via Storage Media": "Обновить через носитель",
   "Updated": "Обновлено",
-@@ -1583,7 +1621,9 @@
+@@ -1583,7 +1620,9 @@
   "Watch": "Смотреть",
   "Wearable": "Носимое устройство",
   "White": "Белый",
@@ -168906,7 +168927,7 @@ index 82805fed7da..f5e867678f4 100644
   "Widen the stereo image.": "Расширяет стереообраз.",
   "Widener Amount": "Расшир. степень",
   "Widener Centre": "Расшир. центр",
-@@ -1595,7 +1635,9 @@
+@@ -1595,7 +1634,9 @@
   "Wired Connection": "Проводное подключение",
   "Wireless": "Беспроводной",
   "Wireless (Wi-Fi)": "Беспроводное (Wi-Fi)",
@@ -168916,7 +168937,7 @@ index 82805fed7da..f5e867678f4 100644
   "Y Pb/Cb Pr/Cr Super-White (HDMI)": "Y Pb/Cb Pr/Cr Super-White (HDMI)",
   "Yellow": "Жёлтый",
   "Yes": "Да",
-@@ -1617,9 +1659,9 @@
+@@ -1617,9 +1658,9 @@
   "results": "результаты",
   "unlocked": "разблокировано",
   "Home Theme": "Тема главного экрана",
@@ -168928,7 +168949,7 @@ index 82805fed7da..f5e867678f4 100644
   "1 day": "1 день",
   "1 hour": "1 час",
   "Accept folders this device offers without asking.": "Принимать папки, предлагаемые этим устройством, без подтверждения.",
-@@ -1897,5 +1939,2054 @@
+@@ -1897,5 +1938,2054 @@
   "save states": "состояний",
   "file": "файл",
   "files": "файлов",
@@ -170986,10 +171007,10 @@ index 82805fed7da..f5e867678f4 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
 new file mode 100644
-index 00000000000..cdb07b4fc15
+index 00000000000..9448530d385
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
-@@ -0,0 +1,3992 @@
+@@ -0,0 +1,3991 @@
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (Pausad)",
@@ -173963,7 +173984,6 @@ index 00000000000..cdb07b4fc15
 + "Game Data Utility": "Verktyg för speldata",
 + "GammaEQ": "GammaEQ",
 + "Thimsy XMB": "Thimsy XMB",
-+ "GammaOSNano": "GammaOSNano",
 + "GammaRGB": "GammaRGB",
 + "Global Discovery": "Global upptäckt",
 + "Global State": "Globalt tillstånd",
@@ -174984,10 +175004,10 @@ index 00000000000..cdb07b4fc15
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
 new file mode 100644
-index 00000000000..2dda54842f5
+index 00000000000..0c4650aa3b5
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
-@@ -0,0 +1,3992 @@
+@@ -0,0 +1,3991 @@
 +{
 + "   (Live)": "   (สด)",
 + "   (Paused)": "   (หยุดชั่วคราว)",
@@ -177961,7 +177981,6 @@ index 00000000000..2dda54842f5
 + "Game Data Utility": "ยูทิลิตีข้อมูลเกม",
 + "GammaEQ": "GammaEQ",
 + "Thimsy XMB": "Thimsy XMB",
-+ "GammaOSNano": "GammaOSNano",
 + "GammaRGB": "GammaRGB",
 + "Global Discovery": "การค้นหาทั่วโลก",
 + "Global State": "สถานะส่วนกลาง",
@@ -178981,7 +179000,7 @@ index 00000000000..2dda54842f5
 + "It was stopped. You can try again.": "หยุดการทำงานแล้ว คุณลองใหม่ได้"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
-index 858e735ad3e..0f2307688c1 100644
+index 858e735ad3e..5fbc3cfb4b5 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 @@ -22,6 +22,7 @@
@@ -179162,12 +179181,13 @@ index 858e735ad3e..0f2307688c1 100644
   "GBA Cart": "GBA kartuşu",
   "GBA Cart: put the .gba file, named like the game, in": "GBA kartuşu: oyunla aynı adı taşıyan .gba dosyasını şuraya koyun:",
   "GMT+00:00 Casablanca": "GMT+00:00 Casablanca",
-@@ -694,8 +710,28 @@
+@@ -694,9 +710,28 @@
   "Gamepad Settings": "Kumanda Ayarları",
   "Gamma": "Gama",
   "GammaEQ": "GammaEQ",
 - "GammaOS": "GammaOS",
 - "GammaOS Toolbox": "GammaOS Araç Kutusu",
+- "GammaOSNano": "GammaOSNano",
 + "It could record audio through this device.": "Bu cihaz üzerinden ses kaydedebilir.",
 + "It turns on by itself when the battery is at %d%%.": "Pil %%%d seviyesine düştüğünde kendiliğinden açılır.",
 + "Just Games": "Yalnızca oyunlar",
@@ -179190,10 +179210,10 @@ index 858e735ad3e..0f2307688c1 100644
 + "The password must be 8 to 63 characters": "Şifre 8 ile 63 karakter arasında olmalıdır",
 + "Thimsy": "Thimsy",
 + "Thimsy Toolbox": "Thimsy Araç Kutusu",
-  "GammaOSNano": "GammaOSNano",
   "GammaRGB": "GammaRGB",
   "Gives the bottom screen the same calibration as the top screen.": "Alt ekrana üst ekranla aynı kalibrasyonu verir.",
-@@ -773,9 +809,7 @@
+  "Global Shaders": "Genel Gölgelendiriciler",
+@@ -773,9 +808,7 @@
   "How quickly the midrange protector recovers (ms).": "Orta bant koruyucunun toparlanma hızı (ms).",
   "How quickly the midrange protector responds (ms).": "Orta bant koruyucunun tepki hızı (ms).",
   "Human Interface Device": "İnsan Arayüzü Cihazı",
@@ -179203,7 +179223,7 @@ index 858e735ad3e..0f2307688c1 100644
   "IP Address": "IP Adresi",
   "IP Address Setting": "IP Adresi Ayarı",
   "IPTV": "IPTV",
-@@ -889,7 +923,7 @@
+@@ -889,7 +922,7 @@
   "Manage Bluetooth® Devices": "Bluetooth® Cihazlarını Yönet",
   "Manage Bluetooth® devices.": "Bluetooth® cihazlarını yönet.",
   "Manage apps from full Android Settings": "Uygulamaları tam Android Ayarları'ndan yönet",
@@ -179212,7 +179232,7 @@ index 858e735ad3e..0f2307688c1 100644
   "Manages internal memory cards for use with PlayStation® and PlayStation®2 format software.": "PlayStation® ve PlayStation®2 biçimi yazılımı ile kullanılmak üzere iç hafıza kartlarını yönetir.",
   "Manual": "Manuel",
   "Map the D-Pad to the analog stick.": "D-Tuş'u analog çubuğa eşle.",
-@@ -1140,7 +1174,7 @@
+@@ -1140,7 +1173,7 @@
   "Register Device": "Cihazı Kaydet",
   "Register New Device": "Yeni Cihaz Kaydet",
   "Register PlayStation®Vita": "PlayStation®Vita Kaydettir",
@@ -179221,7 +179241,7 @@ index 858e735ad3e..0f2307688c1 100644
   "Register a BD remote control for use with the PS3\" system.\n\nPress the START button and ENTER button of the BD remote control you want to register at the same time, and hold down until the screen changes.": "PS3\" sistemi ile kullanmak üzere bir BD uzaktan kumandasını kaydedin.\n\nKaydettirmek istediğiniz BD uzaktan kumandasının START düğmesine ve ENTER düğmesine aynı anda basın ve ekran değişene kadar basılı tutun.",
   "Register a device (such as a PS Vita or a PSP\" system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "Bu sistem ile uzaktan oynatma için kullanılacak bir cihazı (PS Vita veya PSP\" sistemi gibi) kaydedin. İlk kez kullanıyorsanız uzaktan oynatma için bir cihazı kaydetmek için bu seçeneği seçin.\n\nUzak cihazda aşağıdaki numarayı girin:\n\n12345678",
   "Register a device (such as a PS Vita or a PSP™ system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "Bu sistem ile uzaktan oynama için kullanılacak bir cihazı (PS Vita veya PSP™ sistemi gibi) kaydettir. İlk kez kullanıyorsanız bir cihazı uzaktan oynama için kaydetmek için bu seçeneği seçin.\n\nUzak cihaza aşağıdaki numarayı girin:\n\n12345678",
-@@ -1183,7 +1217,7 @@
+@@ -1183,7 +1216,7 @@
   "Restore": "Geri Yükle",
   "Restore Default Settings": "Varsayılan Ayarları Geri Yükle",
   "Restore Defaults": "Varsayılanları Geri Yükle",
@@ -179230,7 +179250,7 @@ index 858e735ad3e..0f2307688c1 100644
   "Restore PS3\" System": "PS3\" Sistemini Geri Yükle",
   "Restores the system software to its default settings.\n\nAll system settings will be restored to their default values.\nDo you want to continue?": "Sistem yazılımını varsayılan ayarlarına geri yükler.\n\nTüm sistem ayarları varsayılan değerlerine geri yüklenecektir.\nDevam etmek istiyor musunuz?",
   "Resume": "Devam Et",
-@@ -1220,7 +1254,7 @@
+@@ -1220,7 +1253,7 @@
   "Save failed": "Kaydetme başarısız",
   "Save to Slot %d": "%d. yuvaya kaydet",
   "Saved": "Kaydedildi",
@@ -179239,7 +179259,7 @@ index 858e735ad3e..0f2307688c1 100644
   "Saved Data Utility (PS2)": "Kaydedilmiş Veri Yardımcısı (PS2)",
   "Saved Data Utility (minis/PSP™)": "Kaydedilmiş Veri Yardımcısı (minis/PSP™)",
   "Saved slot %d": "%d. yuva kaydedildi",
-@@ -1238,7 +1272,7 @@
+@@ -1238,7 +1271,7 @@
   "Scanning for devices...": "Cihazlar taranıyor...",
   "Scanning...": "Taranıyor...",
   "Scanning...\nPlease wait.": "Taraniyor...\nLütfen bekleyin.",
@@ -179248,7 +179268,7 @@ index 858e735ad3e..0f2307688c1 100644
   "Scene Search": "Sahne Arama",
   "Scrape All Systems": "Tüm Sistemleri Tara",
   "Scrape Region": "Tarama Bölgesi",
-@@ -1449,10 +1483,9 @@
+@@ -1449,10 +1482,9 @@
   "System Language": "Sistem Dili",
   "System Name": "Sistem Adı",
   "System Settings": "Sistem Ayarları",
@@ -179260,7 +179280,7 @@ index 858e735ad3e..0f2307688c1 100644
   "Target SDK": "Hedef SDK",
   "Target package (e.g. com.dsemu.drastic)": "Hedef paketi (örn. com.dsemu.drastic)",
   "Targets": "Hedefler",
-@@ -1461,7 +1494,7 @@
+@@ -1461,7 +1493,7 @@
   "Testing the Internet connection.": "İnternet bağlantısı test ediliyor.",
   "Testing...": "Test ediliyor...",
   "Tests the Internet connection and displays the results.": "İnternet bağlantısını test eder ve sonuçları görüntüler.",
@@ -179269,7 +179289,7 @@ index 858e735ad3e..0f2307688c1 100644
   "Tests the Internet connection and displays the results.\n\nObtain IP Address    Succeeded\nInternet Connection  Succeeded\nPlayStation\"Network  Succeeded\nNAT Type             Type 2\nUPnP                 Available\nConnection Speed (Download)  85.4 Mbps\nConnection Speed (Upload)    24.7 Mbps": "İnternet bağlantısını test eder ve sonuçları gösterir.\n\nIP Adresi Alın       Başarılı\nİnternet Bağlantısı  Başarılı\nPlayStation\"Ağı      Başarılı\nNAT Türü             Tür 2\nUPnP                 Kullanılabilir\nBağlantı Hızı (İndirme)    85.4 Mbps\nBağlantı Hızı (Yükleme)    24.7 Mbps",
   "Tests the image from a camera that is connected to the system using a USB cable. You can adjust settings to reduce flickering for some cameras.": "USB kablosu kullanılarak sisteme bağlı bir kameradan görüntüyü test eder. Bazı kameralar için titreşimi azaltmak üzere ayarları ayarlayabilirsiniz.",
   "Tests the image from a camera that is connected to the system using a USB cable. You can adjust settings to reduce flickering for some cameras.\n\nNo camera is currently connected.": "USB kablosu kullanılarak sisteme bağlı bir kameradan görüntüyü test eder. Bazı kameralar için titreşimi azaltmak üzere ayarları ayarlayabilirsiniz.\n\nŞu anda hiçbir kamera bağlı değildir.",
-@@ -1499,7 +1532,7 @@
+@@ -1499,7 +1531,7 @@
   "Track": "Parça",
   "Track No.": "Parça No.",
   "Tracks": "Parçalar",
@@ -179278,7 +179298,7 @@ index 858e735ad3e..0f2307688c1 100644
   "Transfers data that is saved on one PS3\" system to another PS3\" system. You can use this feature when replacing the PS3\" system that you usually use with another PS3\" system.": "Bir PS3\" sistemi üzerinde kaydedilen verileri başka bir PS3\" sistemine aktarır. Genellikle kullandığınız PS3\" sistemini başka bir PS3\" sistemiyle değiştirirken bu özelliği kullanabilirsiniz.",
   "Transition Animation Scale": "Geçiş Animasyonu Ölçeği",
   "Triangle: Control Panel": "Triangle: Kontrol Paneli",
-@@ -1508,6 +1541,9 @@
+@@ -1508,6 +1540,9 @@
   "Turn Bluetooth On": "Bluetooth'u Aç",
   "Turn Off System Automatically After Background Download": "Arka Plan İndirmesinden Sonra Sistemi Otomatik Olarak Kapat",
   "Turn off Always use System Time for RTC to use a custom clock": "Özel saat kullanmak için \"RTC için her zaman sistem saatini kullan\" ayarını kapatın",
@@ -179288,7 +179308,7 @@ index 858e735ad3e..0f2307688c1 100644
   "Turn on the power of the connected device.": "Bağlı cihazın gücünü açın.",
   "Type": "Tür",
   "UPnP": "UPnP",
-@@ -1515,6 +1551,8 @@
+@@ -1515,6 +1550,8 @@
   "USB Controller Switch": "USB Kumanda Değiştiricisi",
   "USB Debugging": "USB Hata Ayıklaması",
   "USB Headset": "USB Kulaklık",
@@ -179297,7 +179317,7 @@ index 858e735ad3e..0f2307688c1 100644
   "UTC": "UTC",
   "Ultra Low Power Saving": "Ultra Düşük Güç Tasarrufu",
   "Unavailable": "Kullanılamıyor",
-@@ -1528,7 +1566,7 @@
+@@ -1528,7 +1565,7 @@
   "Unpair failed": "Eşleşmeyi kaldırma başarısız",
   "Unregister All": "Tümünün Kaydını Sil",
   "Up/Down  Adjust     Left/Right  Field     Cross  Enter     Circle  Back": "Yukarı/Aşağı  Ayarla     Sol/Sağ  Alan     Cross  Gir     Circle  Geri",
@@ -179306,7 +179326,7 @@ index 858e735ad3e..0f2307688c1 100644
   "Update via Internet": "İnternet Aracılığıyla Güncelle",
   "Update via Storage Media": "Depolama Ortamı Aracılığıyla Güncelle",
   "Updated": "Güncellendi",
-@@ -1583,7 +1621,9 @@
+@@ -1583,7 +1620,9 @@
   "Watch": "İzle",
   "Wearable": "Giyilebilir",
   "White": "Beyaz",
@@ -179316,7 +179336,7 @@ index 858e735ad3e..0f2307688c1 100644
   "Widen the stereo image.": "Stereo görüntüyü genişletir.",
   "Widener Amount": "Genişletici Miktarı",
   "Widener Centre": "Genişletici Merkez",
-@@ -1595,7 +1635,9 @@
+@@ -1595,7 +1634,9 @@
   "Wired Connection": "Kablolu Bağlantı",
   "Wireless": "Kablosuz",
   "Wireless (Wi-Fi)": "Kablosuz (Wi-Fi)",
@@ -179326,7 +179346,7 @@ index 858e735ad3e..0f2307688c1 100644
   "Y Pb/Cb Pr/Cr Super-White (HDMI)": "Y Pb/Cb Pr/Cr Super-White (HDMI)",
   "Yellow": "Sarı",
   "Yes": "Evet",
-@@ -1617,9 +1659,9 @@
+@@ -1617,9 +1658,9 @@
   "results": "sonuç",
   "unlocked": "açıldı",
   "Home Theme": "Ana Ekran Teması",
@@ -179338,7 +179358,7 @@ index 858e735ad3e..0f2307688c1 100644
   "1 day": "1 gün",
   "1 hour": "1 saat",
   "Accept folders this device offers without asking.": "Bu cihazın sunduğu klasörleri sormadan kabul et.",
-@@ -1897,5 +1939,2054 @@
+@@ -1897,5 +1938,2054 @@
   "save states": "durum kaydı",
   "file": "dosya",
   "files": "dosya",
@@ -181395,7 +181415,7 @@ index 858e735ad3e..0f2307688c1 100644
 + "It was stopped. You can try again.": "Durduruldu. Tekrar deneyebilirsiniz."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
-index cfdda019e0b..496e641545d 100644
+index cfdda019e0b..6813537b4ce 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 @@ -22,6 +22,7 @@
@@ -181577,12 +181597,13 @@ index cfdda019e0b..496e641545d 100644
   "GBA Cart": "GBA 卡带",
   "GBA Cart: put the .gba file, named like the game, in": "GBA 卡带：请将与游戏同名的 .gba 文件放到",
   "GMT+00:00 Casablanca": "GMT+00:00 卡萨布兰卡",
-@@ -699,8 +715,28 @@
+@@ -699,9 +715,28 @@
   "Gamepad Settings": "游戏手柄设置",
   "Gamma": "Gamma",
   "GammaEQ": "GammaEQ",
 - "GammaOS": "GammaOS",
 - "GammaOS Toolbox": "GammaOS工具箱",
+- "GammaOSNano": "GammaOSNano",
 + "It could record audio through this device.": "它可以通过此设备录音。",
 + "It turns on by itself when the battery is at %d%%.": "电量降至 %d%% 时会自动开启。",
 + "Just Games": "仅游戏",
@@ -181605,10 +181626,10 @@ index cfdda019e0b..496e641545d 100644
 + "The password must be 8 to 63 characters": "密码必须为 8 到 63 个字符",
 + "Thimsy": "Thimsy",
 + "Thimsy Toolbox": "Thimsy工具箱",
-  "GammaOSNano": "GammaOSNano",
   "GammaRGB": "GammaRGB",
   "Gives the bottom screen the same calibration as the top screen.": "让下屏幕使用与上屏幕相同的校准。",
-@@ -786,9 +822,7 @@
+  "Global Shaders": "全局着色器",
+@@ -786,9 +821,7 @@
   "How quickly the midrange protector recovers (ms).": "中频保护器的恢复速度(ms)。",
   "How quickly the midrange protector responds (ms).": "中频保护器的响应速度(ms)。",
   "Human Interface Device": "人机界面设备",
@@ -181618,7 +181639,7 @@ index cfdda019e0b..496e641545d 100644
   "IP Address": "IP地址",
   "IP Address Setting": "IP地址设置",
   "IPTV": "IPTV",
-@@ -902,7 +936,7 @@
+@@ -902,7 +935,7 @@
   "Manage Bluetooth® Devices": "管理Bluetooth®设备",
   "Manage Bluetooth® devices.": "管理Bluetooth®设备。",
   "Manage apps from full Android Settings": "在完整的Android设置中管理应用",
@@ -181627,7 +181648,7 @@ index cfdda019e0b..496e641545d 100644
   "Manages internal memory cards for use with PlayStation® and PlayStation®2 format software.": "管理用于PlayStation®和PlayStation®2格式软件的内存卡。",
   "Manual": "手动",
   "Map the D-Pad to the analog stick.": "将D-Pad映射到模拟摇杆。",
-@@ -1153,7 +1187,7 @@
+@@ -1153,7 +1186,7 @@
   "Register Device": "注册设备",
   "Register New Device": "注册新设备",
   "Register PlayStation®Vita": "注册PlayStation®Vita",
@@ -181636,7 +181657,7 @@ index cfdda019e0b..496e641545d 100644
   "Register a BD remote control for use with the PS3\" system.\n\nPress the START button and ENTER button of the BD remote control you want to register at the same time, and hold down until the screen changes.": "注册BD遥控器以与PS3系统配合使用。\n\n同时按下要注册的BD遥控器的START按钮和ENTER按钮，并按住直到屏幕改变。",
   "Register a device (such as a PS Vita or a PSP\" system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "注册要与此系统进行远程游戏的设备(如PS Vita或PSP系统)。如果首次使用，请选择此选项以注册用于远程游戏的设备。\n\n在远程设备上输入以下号码:\n\n12345678",
   "Register a device (such as a PS Vita or a PSP™ system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "注册设备(如PS Vita或PSP™系统)以与该系统一起用于远程游玩。如果第一次使用,请选择此选项来注册远程游玩设备。\n\n在远程设备上输入以下号码:\n\n12345678",
-@@ -1196,7 +1230,7 @@
+@@ -1196,7 +1229,7 @@
   "Restore": "恢复",
   "Restore Default Settings": "恢复默认设置",
   "Restore Defaults": "恢复默认值",
@@ -181645,7 +181666,7 @@ index cfdda019e0b..496e641545d 100644
   "Restore PS3\" System": "恢复PS3系统",
   "Restores the system software to its default settings.\n\nAll system settings will be restored to their default values.\nDo you want to continue?": "将系统软件恢复为默认设置。\n\n所有系统设置将恢复为默认值。\n您要继续吗？",
   "Resume": "继续",
-@@ -1233,7 +1267,7 @@
+@@ -1233,7 +1266,7 @@
   "Save failed": "保存失败",
   "Save to Slot %d": "保存到存档位%d",
   "Saved": "已保存",
@@ -181654,7 +181675,7 @@ index cfdda019e0b..496e641545d 100644
   "Saved Data Utility (PS2)": "保存数据实用程序(PS2)",
   "Saved Data Utility (minis/PSP™)": "保存数据实用程序(minis/PSP™)",
   "Saved slot %d": "存档位%d已保存",
-@@ -1251,7 +1285,7 @@
+@@ -1251,7 +1284,7 @@
   "Scanning for devices...": "正在扫描设备...",
   "Scanning...": "正在扫描...",
   "Scanning...\nPlease wait.": "正在扫描...\n请稍候。",
@@ -181663,7 +181684,7 @@ index cfdda019e0b..496e641545d 100644
   "Scene Search": "场景搜索",
   "Scrape All Systems": "刮削所有系统",
   "Scrape Region": "刮削地区",
-@@ -1462,10 +1496,9 @@
+@@ -1462,10 +1495,9 @@
   "System Language": "系统语言",
   "System Name": "系统名称",
   "System Settings": "系统设置",
@@ -181675,7 +181696,7 @@ index cfdda019e0b..496e641545d 100644
   "Target SDK": "目标 SDK",
   "Target package (e.g. com.dsemu.drastic)": "目标包(如com.dsemu.drastic)",
   "Targets": "目标",
-@@ -1474,7 +1507,7 @@
+@@ -1474,7 +1506,7 @@
   "Testing the Internet connection.": "正在测试互联网连接。",
   "Testing...": "正在测试...",
   "Tests the Internet connection and displays the results.": "测试互联网连接并显示结果。",
@@ -181684,7 +181705,7 @@ index cfdda019e0b..496e641545d 100644
   "Tests the Internet connection and displays the results.\n\nObtain IP Address    Succeeded\nInternet Connection  Succeeded\nPlayStation\"Network  Succeeded\nNAT Type             Type 2\nUPnP                 Available\nConnection Speed (Download)  85.4 Mbps\nConnection Speed (Upload)    24.7 Mbps": "测试互联网连接并显示结果。\n\n获取IP地址      成功\n互联网连接    成功\nPlayStation网络  成功\nNAT类型          类型2\nUPnP             可用\n连接速度(下载)  85.4 Mbps\n连接速度(上传)  24.7 Mbps",
   "Tests the image from a camera that is connected to the system using a USB cable. You can adjust settings to reduce flickering for some cameras.": "测试使用USB电缆连接到系统的摄像头的图像。您可以调整设置以减少某些摄像头的闪烁。",
   "Tests the image from a camera that is connected to the system using a USB cable. You can adjust settings to reduce flickering for some cameras.\n\nNo camera is currently connected.": "测试使用USB电缆连接到系统的摄像头的图像。您可以调整设置以减少某些摄像头的闪烁。\n\n当前未连接任何摄像头。",
-@@ -1513,7 +1546,7 @@
+@@ -1513,7 +1545,7 @@
   "Track": "曲目",
   "Track No.": "曲目编号",
   "Tracks": "曲目数",
@@ -181693,7 +181714,7 @@ index cfdda019e0b..496e641545d 100644
   "Transfers data that is saved on one PS3\" system to another PS3\" system. You can use this feature when replacing the PS3\" system that you usually use with another PS3\" system.": "将保存在一个PS3系统上的数据传输到另一个PS3系统。当使用另一个PS3系统替换您经常使用的PS3系统时，您可以使用此功能。",
   "Transition Animation Scale": "过渡动画比例",
   "Triangle: Control Panel": "Triangle: 控制面板",
-@@ -1523,6 +1556,9 @@
+@@ -1523,6 +1555,9 @@
   "Turn Bluetooth On": "打开Bluetooth",
   "Turn Off System Automatically After Background Download": "后台下载后自动关闭系统",
   "Turn off Always use System Time for RTC to use a custom clock": "关闭“强制系统时间作为实时时钟”后才能使用自定义时钟",
@@ -181703,7 +181724,7 @@ index cfdda019e0b..496e641545d 100644
   "Turn on the power of the connected device.": "打开连接设备的电源。",
   "Type": "类型",
   "UPnP": "UPnP",
-@@ -1530,6 +1566,8 @@
+@@ -1530,6 +1565,8 @@
   "USB Controller Switch": "USB控制器切换",
   "USB Debugging": "USB调试",
   "USB Headset": "USB耳机",
@@ -181712,7 +181733,7 @@ index cfdda019e0b..496e641545d 100644
   "UTC": "UTC",
   "Ultra Low Power Saving": "超低功耗省电",
   "Unavailable": "不可用",
-@@ -1543,7 +1581,7 @@
+@@ -1543,7 +1580,7 @@
   "Unpair failed": "取消配对失败",
   "Unregister All": "全部注销",
   "Up/Down  Adjust     Left/Right  Field     Cross  Enter     Circle  Back": "上/下  调整     左/右  字段     Cross  确认     Circle  返回",
@@ -181721,7 +181742,7 @@ index cfdda019e0b..496e641545d 100644
   "Update via Internet": "通过互联网更新",
   "Update via Storage Media": "通过存储媒体更新",
   "Updated": "更新日期",
-@@ -1599,7 +1637,9 @@
+@@ -1599,7 +1636,9 @@
   "Watch": "观看",
   "Wearable": "可穿戴",
   "White": "白色",
@@ -181731,7 +181752,7 @@ index cfdda019e0b..496e641545d 100644
   "Widen the stereo image.": "展宽立体声声像。",
   "Widener Amount": "展宽量",
   "Widener Centre": "展宽中心",
-@@ -1611,7 +1651,9 @@
+@@ -1611,7 +1650,9 @@
   "Wired Connection": "有线连接",
   "Wireless": "无线",
   "Wireless (Wi-Fi)": "无线(Wi-Fi)",
@@ -181741,7 +181762,7 @@ index cfdda019e0b..496e641545d 100644
   "Y Pb/Cb Pr/Cr Super-White (HDMI)": "Y Pb/Cb Pr/Cr 超白(HDMI)",
   "Yellow": "黄色",
   "Yes": "是",
-@@ -1633,9 +1675,9 @@
+@@ -1633,9 +1674,9 @@
   "results": "条结果",
   "unlocked": "已解锁",
   "Home Theme": "主界面主题",
@@ -181753,7 +181774,7 @@ index cfdda019e0b..496e641545d 100644
   "1 day": "1 天",
   "1 hour": "1 小时",
   "Accept folders this device offers without asking.": "不经询问直接接受此设备提供的文件夹。",
-@@ -1913,5 +1955,2038 @@
+@@ -1913,5 +1954,2038 @@
   "save states": "个即时存档",
   "file": "个文件",
   "files": "个文件",
@@ -183794,7 +183815,7 @@ index cfdda019e0b..496e641545d 100644
 + "It was stopped. You can try again.": "已将其停止。你可以再试一次。"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
-index dfca5685285..dc0288f2ed2 100644
+index dfca5685285..e0e3d799e59 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 @@ -22,6 +22,7 @@
@@ -183976,12 +183997,13 @@ index dfca5685285..dc0288f2ed2 100644
   "GBA Cart": "GBA 卡匣",
   "GBA Cart: put the .gba file, named like the game, in": "GBA 卡匣：請將與遊戲同名的 .gba 檔案放到",
   "GMT+00:00 Casablanca": "GMT+00:00 卡薩布蘭卡",
-@@ -699,8 +715,28 @@
+@@ -699,9 +715,28 @@
   "Gamepad Settings": "遊戲控制器設定",
   "Gamma": "Gamma",
   "GammaEQ": "GammaEQ",
 - "GammaOS": "GammaOS",
 - "GammaOS Toolbox": "GammaOS 工具箱",
+- "GammaOSNano": "GammaOS Nano",
 + "It could record audio through this device.": "它可透過此裝置錄音。",
 + "It turns on by itself when the battery is at %d%%.": "電量降至 %d%% 時會自動開啟。",
 + "Just Games": "僅遊戲",
@@ -184004,10 +184026,10 @@ index dfca5685285..dc0288f2ed2 100644
 + "The password must be 8 to 63 characters": "密碼必須為 8 到 63 個字元",
 + "Thimsy": "Thimsy",
 + "Thimsy Toolbox": "Thimsy 工具箱",
-  "GammaOSNano": "GammaOS Nano",
   "GammaRGB": "GammaRGB",
   "Gives the bottom screen the same calibration as the top screen.": "讓下螢幕使用與上螢幕相同的校準。",
-@@ -786,9 +822,7 @@
+  "Global Shaders": "全域著色器",
+@@ -786,9 +821,7 @@
   "How quickly the midrange protector recovers (ms).": "中頻保護器恢復的速度（ms）。",
   "How quickly the midrange protector responds (ms).": "中頻保護器反應的速度（ms）。",
   "Human Interface Device": "人性化介面裝置",
@@ -184017,7 +184039,7 @@ index dfca5685285..dc0288f2ed2 100644
   "IP Address": "IP 位址",
   "IP Address Setting": "IP 位址設定",
   "IPTV": "IPTV",
-@@ -902,7 +936,7 @@
+@@ -902,7 +935,7 @@
   "Manage Bluetooth® Devices": "管理 Bluetooth® 裝置",
   "Manage Bluetooth® devices.": "管理 Bluetooth® 裝置。",
   "Manage apps from full Android Settings": "從完整的 Android 設定管理應用程式",
@@ -184026,7 +184048,7 @@ index dfca5685285..dc0288f2ed2 100644
   "Manages internal memory cards for use with PlayStation® and PlayStation®2 format software.": "管理供 PlayStation® 和 PlayStation®2 格式軟體使用的內部記憶卡。",
   "Manual": "手動",
   "Map the D-Pad to the analog stick.": "將方向鍵對應至類比搖桿。",
-@@ -1153,7 +1187,7 @@
+@@ -1153,7 +1186,7 @@
   "Register Device": "註冊裝置",
   "Register New Device": "註冊新裝置",
   "Register PlayStation®Vita": "登錄 PlayStation®Vita",
@@ -184035,7 +184057,7 @@ index dfca5685285..dc0288f2ed2 100644
   "Register a BD remote control for use with the PS3\" system.\n\nPress the START button and ENTER button of the BD remote control you want to register at the same time, and hold down until the screen changes.": "為了與 PS3\" 系統搭配使用而註冊 BD 遠端控制器。\n\n同時按要註冊的 BD 遠端控制器的 START 按鈕和 ENTER 按鈕，並按住直到螢幕變化。",
   "Register a device (such as a PS Vita or a PSP\" system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "註冊要與此系統搭配使用進行遠端遊玩的裝置（例如 PS Vita 或 PSP\" 系統）。如果第一次使用，選擇此選項以為遠端遊玩註冊裝置。\n\n在遠端裝置上輸入下列編號：\n\n12345678",
   "Register a device (such as a PS Vita or a PSP™ system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "登錄要與此系統搭配用於遠端操作的裝置（例如 PS Vita 或 PSP™ 系統）。若第一次使用，請選取此選項以為遠端操作登錄裝置。\n\n在遠端裝置上輸入下列號碼：\n\n12345678",
-@@ -1196,7 +1230,7 @@
+@@ -1196,7 +1229,7 @@
   "Restore": "還原",
   "Restore Default Settings": "還原預設設定",
   "Restore Defaults": "還原預設值",
@@ -184044,7 +184066,7 @@ index dfca5685285..dc0288f2ed2 100644
   "Restore PS3\" System": "還原 PS3\" 系統",
   "Restores the system software to its default settings.\n\nAll system settings will be restored to their default values.\nDo you want to continue?": "將系統軟體還原為預設設定。\n\n所有系統設定將還原為預設值。\n您要繼續嗎？",
   "Resume": "繼續",
-@@ -1233,7 +1267,7 @@
+@@ -1233,7 +1266,7 @@
   "Save failed": "儲存失敗",
   "Save to Slot %d": "儲存至存檔格%d",
   "Saved": "已儲存",
@@ -184053,7 +184075,7 @@ index dfca5685285..dc0288f2ed2 100644
   "Saved Data Utility (PS2)": "儲存資料工具（PS2）",
   "Saved Data Utility (minis/PSP™)": "儲存資料工具（minis/PSP™）",
   "Saved slot %d": "存檔格%d已儲存",
-@@ -1251,7 +1285,7 @@
+@@ -1251,7 +1284,7 @@
   "Scanning for devices...": "掃描裝置中...",
   "Scanning...": "掃描中...",
   "Scanning...\nPlease wait.": "掃描中...\n請稍候。",
@@ -184062,7 +184084,7 @@ index dfca5685285..dc0288f2ed2 100644
   "Scene Search": "場景搜尋",
   "Scrape All Systems": "擷取所有系統",
   "Scrape Region": "擷取地區",
-@@ -1462,10 +1496,9 @@
+@@ -1462,10 +1495,9 @@
   "System Language": "系統語言",
   "System Name": "系統名稱",
   "System Settings": "系統設定",
@@ -184074,7 +184096,7 @@ index dfca5685285..dc0288f2ed2 100644
   "Target SDK": "目標 SDK",
   "Target package (e.g. com.dsemu.drastic)": "目標套件（例如 com.dsemu.drastic）",
   "Targets": "目標",
-@@ -1474,7 +1507,7 @@
+@@ -1474,7 +1506,7 @@
   "Testing the Internet connection.": "正在測試網際網路連線。",
   "Testing...": "測試中...",
   "Tests the Internet connection and displays the results.": "測試網際網路連線並顯示結果。",
@@ -184083,7 +184105,7 @@ index dfca5685285..dc0288f2ed2 100644
   "Tests the Internet connection and displays the results.\n\nObtain IP Address    Succeeded\nInternet Connection  Succeeded\nPlayStation\"Network  Succeeded\nNAT Type             Type 2\nUPnP                 Available\nConnection Speed (Download)  85.4 Mbps\nConnection Speed (Upload)    24.7 Mbps": "測試網際網路連線並顯示結果。\n\n取得 IP 位址          成功\n網際網路連線          成功\nPlayStation\"Network    成功\nNAT 類型              類型 2\nUPnP                  可用\n連線速度（下載）  85.4 Mbps\n連線速度（上傳）  24.7 Mbps",
   "Tests the image from a camera that is connected to the system using a USB cable. You can adjust settings to reduce flickering for some cameras.": "測試使用 USB 連接線連線至系統的相機影像。您可以調整設定以減少某些相機的閃爍。",
   "Tests the image from a camera that is connected to the system using a USB cable. You can adjust settings to reduce flickering for some cameras.\n\nNo camera is currently connected.": "測試使用 USB 線連接至系統的攝影機的影像。您可以調整設定以減少某些攝影機的閃爍。\n\n目前未連接攝影機。",
-@@ -1513,7 +1546,7 @@
+@@ -1513,7 +1545,7 @@
   "Track": "曲目",
   "Track No.": "曲目編號",
   "Tracks": "曲目",
@@ -184092,7 +184114,7 @@ index dfca5685285..dc0288f2ed2 100644
   "Transfers data that is saved on one PS3\" system to another PS3\" system. You can use this feature when replacing the PS3\" system that you usually use with another PS3\" system.": "將儲存在一個 PS3\" 系統上的資料傳輸到另一個 PS3\" 系統。當您將通常使用的 PS3\" 系統更換為另一個 PS3\" 系統時，可以使用此功能。",
   "Transition Animation Scale": "轉換動畫比例",
   "Triangle: Control Panel": "Triangle: 控制面板",
-@@ -1523,6 +1556,9 @@
+@@ -1523,6 +1555,9 @@
   "Turn Bluetooth On": "開啟 Bluetooth",
   "Turn Off System Automatically After Background Download": "背景下載後自動關閉系統",
   "Turn off Always use System Time for RTC to use a custom clock": "關閉「強制系統時間作為即時時鐘」後才能使用自訂時鐘",
@@ -184102,7 +184124,7 @@ index dfca5685285..dc0288f2ed2 100644
   "Turn on the power of the connected device.": "開啟已連線裝置的電源。",
   "Type": "類型",
   "UPnP": "UPnP",
-@@ -1530,6 +1566,8 @@
+@@ -1530,6 +1565,8 @@
   "USB Controller Switch": "USB 控制器切換",
   "USB Debugging": "USB 偵錯",
   "USB Headset": "USB 耳機",
@@ -184111,7 +184133,7 @@ index dfca5685285..dc0288f2ed2 100644
   "UTC": "UTC",
   "Ultra Low Power Saving": "超省電",
   "Unavailable": "無法使用",
-@@ -1543,7 +1581,7 @@
+@@ -1543,7 +1580,7 @@
   "Unpair failed": "取消配對失敗",
   "Unregister All": "全部註銷",
   "Up/Down  Adjust     Left/Right  Field     Cross  Enter     Circle  Back": "上/下  調整     左/右  欄位     Cross  確認     Circle  返回",
@@ -184120,7 +184142,7 @@ index dfca5685285..dc0288f2ed2 100644
   "Update via Internet": "透過網際網路更新",
   "Update via Storage Media": "透過儲存媒體更新",
   "Updated": "更新日期",
-@@ -1599,7 +1637,9 @@
+@@ -1599,7 +1636,9 @@
   "Watch": "觀看",
   "Wearable": "穿戴式裝置",
   "White": "白色",
@@ -184130,7 +184152,7 @@ index dfca5685285..dc0288f2ed2 100644
   "Widen the stereo image.": "加寬立體聲聲場。",
   "Widener Amount": "加寬量",
   "Widener Centre": "加寬中心",
-@@ -1611,7 +1651,9 @@
+@@ -1611,7 +1650,9 @@
   "Wired Connection": "有線連線",
   "Wireless": "無線",
   "Wireless (Wi-Fi)": "無線（Wi-Fi）",
@@ -184140,7 +184162,7 @@ index dfca5685285..dc0288f2ed2 100644
   "Y Pb/Cb Pr/Cr Super-White (HDMI)": "Y Pb/Cb Pr/Cr Super-White (HDMI)",
   "Yellow": "黃色",
   "Yes": "是",
-@@ -1633,9 +1675,9 @@
+@@ -1633,9 +1674,9 @@
   "results": "個結果",
   "unlocked": "已解鎖",
   "Home Theme": "主介面主題",
@@ -184152,7 +184174,7 @@ index dfca5685285..dc0288f2ed2 100644
   "1 day": "1 天",
   "1 hour": "1 小時",
   "Accept folders this device offers without asking.": "不經詢問直接接受此裝置提供的資料夾。",
-@@ -1913,5 +1955,2038 @@
+@@ -1913,5 +1954,2038 @@
   "save states": "個即時存檔",
   "file": "個檔案",
   "files": "個檔案",
@@ -225027,10 +225049,25 @@ index c2632458435..c483c8627b5 100644
          /** Called when external ringer mode is evaluated, returns the new internal ringer mode */
          int onSetRingerModeExternal(int ringerModeOld, int ringerModeNew, String caller,
 diff --git a/frameworks/base/media/java/android/mtp/MtpDatabase.java b/frameworks/base/media/java/android/mtp/MtpDatabase.java
-index 20d711cf4c5..f04e9dff9fe 100755
+index 20d711cf4c5..59969cd5164 100755
 --- a/frameworks/base/media/java/android/mtp/MtpDatabase.java
 +++ b/frameworks/base/media/java/android/mtp/MtpDatabase.java
-@@ -66,6 +66,9 @@ import java.util.HashMap;
+@@ -33,12 +33,14 @@ import android.media.MediaFormat;
+ import android.media.ThumbnailUtils;
+ import android.net.Uri;
+ import android.os.BatteryManager;
++import android.os.Build;
+ import android.os.Bundle;
+ import android.os.RemoteException;
+ import android.os.SystemProperties;
+ import android.os.storage.StorageVolume;
+ import android.provider.MediaStore;
+ import android.provider.MediaStore.Files;
++import android.provider.Settings;
+ import android.system.ErrnoException;
+ import android.system.Os;
+ import android.system.OsConstants;
+@@ -66,6 +68,9 @@ import java.util.HashMap;
  import java.util.List;
  import java.util.Locale;
  import java.util.Objects;
@@ -225040,7 +225077,7 @@ index 20d711cf4c5..f04e9dff9fe 100755
  import java.util.concurrent.atomic.AtomicBoolean;
  import java.util.stream.IntStream;
  
-@@ -111,6 +114,12 @@ public class MtpDatabase implements AutoCloseable {
+@@ -111,6 +116,12 @@ public class MtpDatabase implements AutoCloseable {
      private static final String PATH_WHERE = Files.FileColumns.DATA + "=?";
      private static final String NO_MEDIA = ".nomedia";
  
@@ -225053,7 +225090,7 @@ index 20d711cf4c5..f04e9dff9fe 100755
      static {
          System.loadLibrary("media_jni");
      }
-@@ -439,13 +448,19 @@ public class MtpDatabase implements AutoCloseable {
+@@ -439,13 +450,19 @@ public class MtpDatabase implements AutoCloseable {
          }
          // Add the new file to MediaProvider
          if (succeeded) {
@@ -225075,7 +225112,7 @@ index 20d711cf4c5..f04e9dff9fe 100755
      }
  
      @VisibleForNative
-@@ -588,8 +603,9 @@ public class MtpDatabase implements AutoCloseable {
+@@ -588,8 +605,9 @@ public class MtpDatabase implements AutoCloseable {
              return MtpConstants.RESPONSE_GENERAL_ERROR;
          }
  
@@ -225087,7 +225124,7 @@ index 20d711cf4c5..f04e9dff9fe 100755
          return MtpConstants.RESPONSE_OK;
      }
  
-@@ -626,8 +642,13 @@ public class MtpDatabase implements AutoCloseable {
+@@ -626,8 +644,13 @@ public class MtpDatabase implements AutoCloseable {
          Path path = newParentObj.getPath().resolve(name);
          Path oldPath = oldParentObj.getPath().resolve(name);
  
@@ -225103,7 +225140,7 @@ index 20d711cf4c5..f04e9dff9fe 100755
      }
  
      @VisibleForNative
-@@ -651,17 +672,68 @@ public class MtpDatabase implements AutoCloseable {
+@@ -651,17 +674,68 @@ public class MtpDatabase implements AutoCloseable {
              return;
          }
  
@@ -225177,7 +225214,53 @@ index 20d711cf4c5..f04e9dff9fe 100755
          }
      }
  
-@@ -790,6 +862,7 @@ public class MtpDatabase implements AutoCloseable {
+@@ -677,6 +751,26 @@ public class MtpDatabase implements AutoCloseable {
+         }
+     }
+ 
++    /** Thimsy: the MTP friendly name. A stored name wins unless it is empty or still says GammaOS. */
++    @VisibleForTesting
++    static String chooseFriendlyName(String stored, String deviceName, String model) {
++        if (usableName(stored)) {
++            return stored;
++        }
++        if (usableName(deviceName)) {
++            return deviceName;
++        }
++        if (usableName(model)) {
++            return model;
++        }
++        return "Thimsy";
++    }
++
++    private static boolean usableName(String name) {
++        return name != null && !name.trim().isEmpty()
++                && !name.toLowerCase(Locale.ROOT).matches("(?s).*gamma\\s?os.*");
++    }
++
+     @VisibleForNative
+     private int getDeviceProperty(int property, long[] outIntValue, char[] outStringValue) {
+         int length;
+@@ -687,6 +781,18 @@ public class MtpDatabase implements AutoCloseable {
+             case MtpConstants.DEVICE_PROPERTY_DEVICE_FRIENDLY_NAME:
+                 // writable string properties kept in shared preferences
+                 value = mDeviceProperties.getString(Integer.toString(property), "");
++                if (property == MtpConstants.DEVICE_PROPERTY_DEVICE_FRIENDLY_NAME) {
++                    // Thimsy: report the device name so a host that cached an old name (GammaOS Next)
++                    // shows the current one.
++                    String deviceName = null;
++                    try {
++                        deviceName = Settings.Global.getString(mContext.getContentResolver(),
++                                Settings.Global.DEVICE_NAME);
++                    } catch (RuntimeException ex) {
++                        Log.w(TAG, "device_name unavailable", ex);
++                    }
++                    value = chooseFriendlyName(value, deviceName, Build.MODEL);
++                }
+                 length = value.length();
+                 if (length > 255) {
+                     length = 255;
+@@ -790,6 +896,7 @@ public class MtpDatabase implements AutoCloseable {
  
      @VisibleForNative
      private int openFilePath(String path, boolean transcode) {
@@ -225185,7 +225268,7 @@ index 20d711cf4c5..f04e9dff9fe 100755
          Uri uri = MediaStore.scanFile(mContext.getContentResolver(), new File(path));
          if (uri == null) {
              Log.i(TAG, "Failed to obtain URI for openFile with transcode support: " + path);
-@@ -957,12 +1030,28 @@ public class MtpDatabase implements AutoCloseable {
+@@ -957,12 +1064,28 @@ public class MtpDatabase implements AutoCloseable {
          }
          if (!mManager.endRemoveObject(obj, success))
              Log.e(TAG, "Failed to end remove object");
@@ -225216,7 +225299,7 @@ index 20d711cf4c5..f04e9dff9fe 100755
          try {
              // Delete the object(s) from MediaProvider, but ignore errors.
              if (isDir) {
-@@ -979,7 +1068,7 @@ public class MtpDatabase implements AutoCloseable {
+@@ -979,7 +1102,7 @@ public class MtpDatabase implements AutoCloseable {
              if (mMediaProvider.delete(objectsUri, PATH_WHERE, whereArgs) == 0) {
                  Log.i(TAG, "MediaProvider didn't delete " + path);
              }
@@ -262576,6 +262659,37 @@ index 9de76a1b398..ed889b0719e 100644
      <string name="secondary_display_toggle_label">Enable secondary display routing</string>
      <string name="secondary_display_toggle_summary">When enabled, selected apps will be launched on the secondary display (if one is present and trusted). This uses persist.gammaos.secondary_display.enabled.</string>
      <string name="apps_section_title">Apps routed to the secondary display</string>
+diff --git a/packages/apps/Settings/res/drawable/ic_gammaos_toolbox.xml b/packages/apps/Settings/res/drawable/ic_gammaos_toolbox.xml
+index 0408655691e..153bd167f24 100644
+--- a/packages/apps/Settings/res/drawable/ic_gammaos_toolbox.xml
++++ b/packages/apps/Settings/res/drawable/ic_gammaos_toolbox.xml
+@@ -1,6 +1,7 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <!--
+-     GammaOS "G" logo
++     Thimsy logo, drawn from installer/app/tool/thimsy.svg by
++     tools/branding/make_vector_icon.py. Do not edit by hand.
+      SPDX-License-Identifier: Apache-2.0
+ -->
+ <vector xmlns:android="http://schemas.android.com/apk/res/android"
+@@ -9,13 +10,8 @@
+     android:viewportWidth="24"
+     android:viewportHeight="24"
+     android:tint="?android:attr/colorControlNormal">
+-    <group
+-        android:pivotX="12"
+-        android:pivotY="12"
+-        android:rotation="270">
+-        <path
+-            android:fillColor="@android:color/white"
+-            android:fillType="evenOdd"
+-            android:pathData="M 6.06,1.49 C 6.02,1.49 5.98,1.51 5.96,1.55 L 0.02,11.94 C 0,11.98 0,12.02 0.02,12.06 L 5.96,22.45 C 5.98,22.49 6.02,22.51 6.06,22.51 H 17.94 C 17.98,22.51 18.02,22.49 18.04,22.45 L 19.23,20.37 C 19.25,20.34 19.25,20.3 19.23,20.26 L 13.29,9.87 C 13.27,9.83 13.23,9.81 13.19,9.81 H 10.81 C 10.77,9.81 10.73,9.83 10.71,9.87 L 9.53,11.94 C 9.51,11.98 9.51,12.02 9.53,12.06 L 13,18.13 H 8.5 L 5,12 L 8.5,5.87 H 15.5 L 20.22,14.13 C 20.24,14.17 20.28,14.19 20.32,14.19 H 22.7 C 22.74,14.19 22.77,14.17 22.79,14.13 L 23.98,12.06 C 24,12.02 24,11.98 23.98,11.94 L 18.04,1.55 C 18.02,1.51 17.98,1.49 17.94,1.49 H 6.06 Z M 14.47,20.26 L 13.29,18.18 L 9.82,12.11 H 11.94 L 17.75,22.29 H 6.12 L 0.31,12.11 H 2.43 L 7.15,20.37 C 7.17,20.41 7.21,20.43 7.25,20.43 H 14.38 C 14.42,20.43 14.45,20.41 14.47,20.37 C 14.49,20.34 14.49,20.3 14.47,20.26 Z M 11.94,11.89 H 9.82 L 10.88,10.03 H 13 L 11.94,11.89 Z M 12.13,12 L 13.19,10.14 L 19,20.32 L 17.94,22.17 L 12.13,12 Z M 2.43,11.89 H 0.31 L 6.12,1.71 H 17.75 L 16.69,3.57 H 7.25 C 7.21,3.57 7.17,3.59 7.15,3.63 L 2.43,11.89 Z M 16.88,3.68 L 17.94,1.83 L 23.76,12 L 22.7,13.86 L 16.88,3.68 Z M 16.69,3.79 L 22.5,13.97 H 20.38 L 15.66,5.71 C 15.64,5.67 15.61,5.65 15.57,5.65 H 8.5 L 7.44,3.79 H 16.69 Z M 7.25,3.91 L 8.31,5.76 L 4.77,11.94 C 4.75,11.98 4.75,12.02 4.77,12.06 L 8.31,18.24 L 7.25,20.09 L 2.62,12 L 7.25,3.91 Z M 7.44,20.21 L 8.5,18.35 H 13.12 L 14.18,20.21 H 7.44 Z"/>
+-    </group>
++    <path
++        android:fillColor="@android:color/white"
++        android:fillType="evenOdd"
++        android:pathData="M 6.25,21.17 L 6.39,20.76 L 6.49,20.59 L 6.73,20.35 L 6.9,20.27 L 6.99,20.25 L 7.22,20.27 L 7.35,20.36 L 7.39,20.44 L 7.39,20.51 L 7.37,20.57 L 7.18,20.72 L 7.16,20.76 L 7.16,20.97 L 7.28,21.13 L 7.45,21.15 L 7.87,20.93 L 7.9,20.59 L 7.94,20.49 L 8.06,20.35 L 8.26,20.25 L 8.41,20.25 L 8.46,20.19 L 8.48,19.92 L 8.51,19.9 L 8.55,19.17 L 8.66,18.64 L 8.45,18.36 L 8.45,18.2 L 8.63,17.93 L 8.61,17.52 L 8.74,17.06 L 8.89,16.77 L 8.89,16.73 L 9.26,16.01 L 9.26,15.93 L 9.01,15.72 L 8.82,15.34 L 8.76,15.13 L 8.74,14.83 L 8.55,14.54 L 8.38,14.21 L 8.23,13.81 L 8.15,13.47 L 8,13.35 L 7.92,13.22 L 7.87,13.07 L 7.87,12.97 L 7.92,12.84 L 8.09,12.63 L 8.09,12.32 L 8.15,12.19 L 8.33,12.05 L 8.64,11.99 L 9.65,10.92 L 9.91,10.75 L 10.11,10.54 L 10.29,10.44 L 10.29,10.41 L 10.2,10.31 L 10.16,10.31 L 10.09,10.37 L 9.84,10.52 L 9.71,10.43 L 9.44,10.45 L 9.41,10.39 L 9.49,10.3 L 9.54,10.21 L 9.54,10.13 L 9.46,10.08 L 9.3,10.06 L 9.02,9.89 L 8.85,9.72 L 8.77,9.81 L 8.67,9.72 L 8.62,9.76 L 8.54,9.76 L 8.45,9.9 L 8.46,10.11 L 8.39,10.14 L 8.25,9.98 L 8.17,9.75 L 8.17,9.5 L 8.23,9.33 L 8.2,9.28 L 8.12,9.3 L 7.91,9.43 L 7.68,9.64 L 7.62,9.6 L 7.64,9.46 L 7.75,9.23 L 7.96,8.95 L 7.8,8.94 L 7.61,9.01 L 7.58,8.97 L 7.6,8.91 L 7.74,8.78 L 7.91,8.69 L 8.1,8.67 L 8.13,8.64 L 8.09,8.51 L 8.09,8.33 L 8.11,8.28 L 8.18,8.23 L 8.41,8.25 L 8.45,8.09 L 8.51,7.97 L 8.48,7.82 L 8.36,7.48 L 8.25,7.09 L 7.48,4.71 L 7.48,4.44 L 7.62,4.1 L 7.73,3.95 L 8.22,3.48 L 8.6,3.23 L 9.1,2.98 L 9.48,2.85 L 9.78,2.79 L 9.93,2.79 L 9.94,2.76 L 10.28,2.79 L 10.53,2.89 L 10.69,3.05 L 12.29,5.26 L 12.66,5.71 L 12.83,5.75 L 12.93,5.81 L 13.09,5.97 L 13.19,6.14 L 13.26,6.17 L 13.36,6.1 L 13.53,5.82 L 13.55,5.72 L 13.53,5.53 L 13.58,5.5 L 13.66,5.57 L 13.74,5.78 L 13.74,6.03 L 13.68,6.18 L 13.68,6.27 L 14.02,6.29 L 14.07,6.35 L 14.05,6.38 L 13.9,6.42 L 13.86,6.48 L 14.05,6.57 L 14.29,6.81 L 14.25,6.88 L 13.77,6.78 L 13.61,6.79 L 13.63,6.88 L 13.72,6.96 L 13.8,7.13 L 13.82,7.36 L 13.79,7.39 L 13.71,7.39 L 13.66,7.5 L 13.66,7.61 L 13.57,8.01 L 13.57,8.28 L 13.53,8.47 L 13.56,8.52 L 13.63,8.43 L 13.63,8.36 L 13.72,8.18 L 13.97,7.95 L 14.01,7.82 L 14.11,7.67 L 14.28,7.56 L 14.55,7.51 L 15.27,6.79 L 15.59,6.37 L 15.59,6.03 L 15.63,5.82 L 15.69,5.64 L 15.74,5.59 L 15.74,5.51 L 15.65,5.4 L 15.61,5.3 L 15.61,5.11 L 15.67,4.98 L 15.85,4.84 L 16.18,4.87 L 16.22,4.83 L 16.24,3.18 L 16.26,3.16 L 16.26,2.36 L 16.28,2.25 L 16.49,1.68 L 16.74,1.18 L 16.92,1 L 17.07,1.02 L 17.16,1.12 L 17.27,1.37 L 17.44,1.89 L 17.52,2.29 L 17.52,2.5 L 17.5,2.52 L 17.44,3.16 L 17.37,3.47 L 17.29,4.29 L 17.27,4.31 L 17.27,4.44 L 17.21,4.75 L 17.21,4.92 L 17.24,4.95 L 17.45,4.93 L 17.57,4.97 L 17.69,5.09 L 17.73,5.17 L 17.75,5.28 L 17.73,5.44 L 17.67,5.55 L 17.55,5.63 L 17.48,5.72 L 17.5,5.78 L 17.46,5.95 L 17.48,6.33 L 17.37,6.52 L 17.35,6.73 L 17.29,6.86 L 17.15,6.99 L 17.03,7.06 L 16.95,7.29 L 16.86,7.39 L 16.67,7.47 L 16.48,7.47 L 16.4,7.43 L 16.29,7.43 L 15.8,8.22 L 15.42,8.7 L 15.42,8.85 L 15.46,9.02 L 15.46,9.29 L 15.42,9.46 L 15.26,9.68 L 15.05,9.76 L 14.93,9.92 L 14.82,10.02 L 14.71,10.06 L 14.53,10.08 L 14.05,10.59 L 13.7,11.05 L 13.66,11.16 L 13.66,11.87 L 13.68,11.89 L 13.68,12.02 L 13.8,12.52 L 14.07,13.13 L 14.07,13.28 L 14.03,13.36 L 13.9,13.5 L 13.53,13.74 L 13.51,13.89 L 13.74,14.17 L 14.05,14.78 L 14.47,15.42 L 14.47,15.55 L 14.43,15.64 L 14.29,15.78 L 14.29,15.87 L 14.66,16.6 L 14.85,17.04 L 14.93,17.32 L 14.95,17.55 L 14.98,17.57 L 14.95,17.88 L 15.21,18.28 L 15.19,18.43 L 15.02,18.64 L 15.15,18.97 L 15.23,19.31 L 15.27,19.67 L 15.29,19.69 L 15.29,19.83 L 15.31,19.86 L 15.31,20.01 L 15.33,20.03 L 15.33,20.17 L 15.4,20.49 L 15.47,20.56 L 15.62,20.56 L 15.85,20.67 L 15.92,20.74 L 16.01,20.89 L 16.05,21.05 L 16.05,21.27 L 16.29,21.42 L 16.48,21.51 L 16.61,21.49 L 16.66,21.43 L 16.72,21.28 L 16.68,21.07 L 16.49,20.93 L 16.51,20.76 L 16.67,20.65 L 16.92,20.63 L 17,20.65 L 17.22,20.77 L 17.41,21.01 L 17.52,21.22 L 17.6,21.5 L 17.62,21.96 L 17.58,22.17 L 17.48,22.42 L 17.39,22.55 L 17.11,22.81 L 16.82,22.94 L 16.5,23 L 15.98,23 L 15.66,22.91 L 15.3,22.71 L 15.05,22.76 L 14.78,22.75 L 14.51,22.68 L 14.32,22.6 L 14.2,22.48 L 14.07,22.13 L 14.09,21.68 L 13.99,21.56 L 13.91,21.33 L 13.91,21.22 L 13.97,21.01 L 14.2,20.78 L 14.18,20.66 L 14.03,20.36 L 13.8,20.03 L 13.59,19.63 L 13.51,19.33 L 13.46,19.06 L 13.44,19.03 L 13.22,18.96 L 13.15,18.89 L 13.11,18.79 L 13.11,18.51 L 13.09,18.47 L 12.84,18.22 L 12.62,17.88 L 12.41,17.47 L 12.21,17.15 L 11.92,16.87 L 11.77,16.76 L 11.69,16.76 L 11.32,17.13 L 11.11,17.42 L 10.84,17.99 L 10.69,18.2 L 10.51,18.39 L 10.51,18.7 L 10.46,18.79 L 10.37,18.86 L 10.24,18.9 L 10.21,18.95 L 10.19,19.29 L 10.1,19.56 L 9.83,20.05 L 9.68,20.39 L 9.68,20.42 L 9.92,20.64 L 9.98,20.74 L 10,21.07 L 9.93,21.22 L 9.83,21.35 L 9.87,21.56 L 9.85,21.81 L 9.75,22.02 L 9.72,22.13 L 9.61,22.24 L 9.3,22.35 L 9.02,22.37 L 9,22.39 L 8.79,22.39 L 8.67,22.35 L 8.56,22.35 L 8.16,22.53 L 7.86,22.6 L 7.53,22.62 L 7.51,22.6 L 7.13,22.58 L 6.79,22.45 L 6.55,22.25 L 6.34,21.91 L 6.25,21.61 Z M 16.94,1.19 L 16.68,1.66 L 16.43,2.32 L 16.39,5.01 L 16.33,5.08 L 16.25,5.08 L 16.06,5.02 L 15.89,5.02 L 15.78,5.13 L 15.8,5.32 L 15.87,5.4 L 16.07,5.49 L 15.86,5.68 L 15.82,5.76 L 15.74,6.14 L 15.74,6.29 L 15.76,6.3 L 15.74,6.48 L 15.38,6.91 L 14.61,7.68 L 14.36,7.71 L 14.18,7.86 L 14.07,8.09 L 13.84,8.28 L 13.76,8.58 L 13.14,9.2 L 13.09,9.17 L 13.11,9.12 L 13.11,8.91 L 13.13,8.85 L 13.3,8.66 L 13.38,8.45 L 13.43,7.88 L 13.53,7.38 L 13.53,7.25 L 13.49,7.22 L 13.26,7.37 L 13.23,7.34 L 13.21,7.21 L 13.15,7.06 L 13.22,7.01 L 13.26,7.01 L 13.64,7.14 L 13.66,7.09 L 13.57,6.96 L 13.46,6.84 L 13.37,6.8 L 13.32,6.73 L 13.37,6.67 L 13.47,6.67 L 13.49,6.65 L 13.91,6.66 L 13.81,6.59 L 13.62,6.55 L 13.47,6.55 L 13.45,6.52 L 13.47,6.47 L 13.57,6.41 L 13.56,6.38 L 13.47,6.38 L 13.45,6.35 L 13.59,6.1 L 13.6,5.98 L 13.26,6.36 L 13.12,6.42 L 13.09,6.39 L 13.05,6.18 L 12.76,5.9 L 12.57,5.88 L 12.48,5.78 L 10.63,3.24 L 10.45,3.04 L 10.34,2.98 L 10.18,2.94 L 9.91,2.94 L 9.48,3.02 L 8.94,3.23 L 8.35,3.59 L 8.06,3.84 L 7.79,4.14 L 7.64,4.44 L 7.64,4.73 L 7.94,5.57 L 7.94,5.64 L 8.17,6.29 L 8.17,6.35 L 8.68,7.88 L 8.68,8.01 L 8.61,8.11 L 8.59,8.22 L 8.61,8.24 L 8.63,8.47 L 8.6,8.5 L 8.52,8.5 L 8.33,8.42 L 8.25,8.45 L 8.28,8.56 L 8.36,8.68 L 8.36,8.74 L 8.33,8.78 L 8.08,8.78 L 8.05,8.81 L 8.18,8.84 L 8.25,8.89 L 8.18,8.98 L 8.08,9.03 L 7.9,9.21 L 7.87,9.29 L 7.91,9.3 L 7.99,9.24 L 8.24,9.13 L 8.45,9.13 L 8.48,9.17 L 8.36,9.31 L 8.28,9.54 L 8.28,9.73 L 8.33,9.82 L 8.4,9.5 L 8.44,9.47 L 8.47,9.53 L 8.55,9.42 L 8.71,9.28 L 8.74,9.31 L 8.73,9.49 L 8.79,9.45 L 8.85,9.45 L 9.15,9.79 L 9.28,9.87 L 9.44,9.93 L 9.63,9.93 L 9.68,9.98 L 9.67,10.27 L 9.77,10.19 L 9.84,10.06 L 9.87,10.09 L 9.89,10.31 L 9.97,10.22 L 10.03,10.22 L 10.08,10.13 L 10.14,10.1 L 10.28,10.2 L 10.6,10.33 L 10.63,10.41 L 10.47,10.56 L 10.2,10.69 L 10.07,10.83 L 9.76,11.04 L 8.71,12.16 L 8.67,12.18 L 8.47,12.18 L 8.33,12.24 L 8.25,12.34 L 8.23,12.42 L 8.25,12.7 L 8.09,12.88 L 8.05,12.99 L 8.05,13.07 L 8.09,13.18 L 8.32,13.41 L 8.38,13.72 L 8.51,14.08 L 8.72,14.5 L 8.91,14.8 L 8.93,15.15 L 8.97,15.28 L 9.16,15.64 L 9.25,15.71 L 9.3,15.71 L 9.45,15.87 L 9.47,15.97 L 9.34,16.18 L 8.89,17.15 L 8.78,17.5 L 8.78,17.72 L 8.82,17.84 L 8.82,17.95 L 8.61,18.24 L 8.63,18.36 L 8.84,18.58 L 8.72,19.17 L 8.61,20.39 L 8.56,20.43 L 8.29,20.41 L 8.14,20.5 L 8.05,20.68 L 8.05,20.87 L 8.09,20.99 L 7.8,21.17 L 7.59,21.28 L 7.45,21.32 L 7.28,21.32 L 7.2,21.28 L 7.06,21.14 L 7.01,21.05 L 6.99,20.76 L 7.06,20.61 L 7.18,20.49 L 7.11,20.41 L 6.92,20.43 L 6.82,20.5 L 6.62,20.7 L 6.51,20.89 L 6.4,21.28 L 6.4,21.5 L 6.45,21.71 L 6.62,22.06 L 6.82,22.26 L 7,22.37 L 7.43,22.45 L 7.89,22.43 L 8.14,22.37 L 8.56,22.16 L 8.79,22.22 L 9.08,22.22 L 9.51,22.12 L 9.58,22.04 L 9.6,21.94 L 9.7,21.73 L 9.7,21.54 L 9.64,21.37 L 9.64,21.28 L 9.79,21.14 L 9.83,21.05 L 9.83,20.82 L 9.79,20.74 L 9.69,20.65 L 9.53,20.56 L 9.47,20.49 L 9.62,20.09 L 9.85,19.71 L 9.95,19.48 L 10.04,19.17 L 10.04,18.87 L 10.06,18.81 L 10.11,18.75 L 10.28,18.71 L 10.33,18.66 L 10.36,18.58 L 10.33,18.28 L 10.63,18.01 L 10.76,17.8 L 10.94,17.38 L 11.17,17.04 L 11.48,16.72 L 11.69,16.55 L 11.79,16.57 L 12,16.72 L 12.33,17.04 L 12.6,17.47 L 12.92,18.05 L 13.28,18.43 L 13.25,18.53 L 13.28,18.76 L 13.35,18.84 L 13.58,18.88 L 13.63,18.95 L 13.68,19.31 L 13.78,19.65 L 14.22,20.36 L 14.41,20.8 L 14.41,20.84 L 14.33,20.92 L 14.19,21 L 14.11,21.1 L 14.07,21.2 L 14.07,21.35 L 14.11,21.45 L 14.29,21.62 L 14.29,21.75 L 14.24,21.86 L 14.24,22.11 L 14.33,22.27 L 14.33,22.36 L 14.42,22.47 L 14.67,22.56 L 14.94,22.58 L 14.97,22.6 L 15.07,22.6 L 15.24,22.53 L 15.34,22.53 L 15.75,22.76 L 15.95,22.83 L 16.29,22.85 L 16.31,22.83 L 16.5,22.83 L 16.52,22.81 L 16.73,22.79 L 17.05,22.66 L 17.27,22.44 L 17.39,22.21 L 17.46,21.96 L 17.44,21.52 L 17.31,21.16 L 17.11,20.9 L 16.92,20.79 L 16.75,20.79 L 16.7,20.82 L 16.7,20.87 L 16.8,20.95 L 16.87,21.07 L 16.89,21.18 L 16.87,21.39 L 16.8,21.52 L 16.65,21.65 L 16.46,21.67 L 16.29,21.61 L 16.14,21.51 L 15.91,21.4 L 15.86,21.35 L 15.88,21.03 L 15.84,20.91 L 15.7,20.77 L 15.6,20.73 L 15.32,20.75 L 15.27,20.68 L 15.19,20.3 L 15.15,19.83 L 15.13,19.82 L 15.06,19.33 L 14.98,18.99 L 14.83,18.64 L 14.83,18.56 L 15.04,18.33 L 14.98,18.2 L 14.79,17.97 L 14.81,17.57 L 14.79,17.55 L 14.77,17.34 L 14.66,17.02 L 14.24,16.16 L 14.24,16.12 L 14.07,15.82 L 14.07,15.76 L 14.29,15.55 L 14.31,15.47 L 13.89,14.81 L 13.57,14.21 L 13.36,13.97 L 13.32,13.89 L 13.32,13.79 L 13.4,13.62 L 13.46,13.57 L 13.71,13.44 L 13.91,13.24 L 13.91,13.18 L 13.78,12.93 L 13.59,12.4 L 13.51,12 L 13.48,11.16 L 13.55,10.97 L 13.91,10.51 L 14.42,9.93 L 14.63,9.91 L 14.74,9.87 L 14.94,9.61 L 15.11,9.57 L 15.23,9.46 L 15.29,9.29 L 15.29,8.97 L 15.23,8.76 L 15.25,8.64 L 15.67,8.11 L 16.22,7.21 L 16.29,7.16 L 16.4,7.26 L 16.48,7.3 L 16.67,7.3 L 16.75,7.26 L 16.85,7.15 L 16.87,6.98 L 17.05,6.87 L 17.16,6.75 L 17.21,6.66 L 17.21,6.5 L 17.31,6.3 L 17.33,6.2 L 17.29,6.07 L 17.29,5.95 L 17.33,5.87 L 17.33,5.74 L 17.27,5.57 L 17.34,5.52 L 17.47,5.5 L 17.56,5.4 L 17.58,5.26 L 17.56,5.19 L 17.45,5.1 L 17.05,5.12 L 17.01,5.09 L 17.01,4.92 L 17.03,4.9 L 17.03,4.78 L 17.06,4.75 L 17.06,4.63 L 17.12,4.31 L 17.18,3.66 L 17.21,3.64 L 17.29,2.88 L 17.33,2.72 L 17.33,2.57 L 17.35,2.55 L 17.35,2.27 L 17.27,1.89 L 17.08,1.33 L 17.01,1.2 Z M 16.94,1.51 L 17.01,1.56 L 17.08,1.75 L 17.18,2.15 L 17.23,2.44 L 17.21,2.46 L 17.18,2.78 L 17.16,2.8 L 17.12,3.26 L 17.1,3.28 L 17.1,3.41 L 17.03,3.72 L 17.03,3.87 L 17.01,3.89 L 17.01,4.04 L 16.87,5.07 L 16.82,5.12 L 16.75,5.12 L 16.72,5.09 L 16.72,4.88 L 16.74,4.86 L 16.74,4.58 L 16.76,4.56 L 16.8,3.76 L 16.83,3.74 L 16.83,3.49 L 16.85,3.47 L 16.87,2.74 L 16.85,2.74 L 16.85,2.84 L 16.83,2.86 L 16.78,3.45 L 16.76,3.47 L 16.68,5.05 L 16.63,5.1 L 16.56,5.1 L 16.51,5.03 L 16.51,4.81 L 16.53,4.8 L 16.53,3.64 L 16.55,3.62 L 16.55,2.48 L 16.57,2.46 L 16.57,2.32 L 16.66,2.06 L 16.89,1.56 Z M 9.91,3.1 L 10.22,3.1 L 10.32,3.14 L 10.44,3.26 L 10.44,3.35 L 10.48,3.43 L 10.55,3.46 L 10.65,3.56 L 10.74,3.68 L 10.74,3.72 L 10.86,3.87 L 10.76,3.97 L 10.8,4.03 L 10.85,4.03 L 10.91,3.96 L 10.97,3.99 L 11.05,4.12 L 11.03,4.27 L 11.08,4.32 L 11.16,4.32 L 11.26,4.4 L 11.32,4.58 L 11.51,4.73 L 12.33,5.89 L 12.28,5.94 L 11.97,6 L 11.63,6.11 L 10.87,6.42 L 10.14,6.82 L 9.59,7.2 L 9.53,7.2 L 9.47,7.15 L 9.37,6.94 L 9.16,6.41 L 9.07,6.27 L 9.03,6.14 L 9.03,6.01 L 8.89,5.87 L 8.99,5.74 L 8.99,5.57 L 8.94,5.52 L 8.79,5.5 L 8.74,5.42 L 8.74,5.39 L 8.59,5.24 L 8.7,5.07 L 8.7,4.98 L 8.6,4.87 L 8.52,4.87 L 8.46,4.81 L 8.46,4.75 L 8.36,4.67 L 8.4,4.35 L 8.31,4.24 L 8.26,4.24 L 8.21,4.19 L 8.17,4.04 L 8.21,3.95 L 8.37,3.8 L 8.85,3.46 L 9.32,3.25 Z M 10.24,3.34 L 10.23,3.41 L 10.3,3.44 L 10.33,3.39 L 10.28,3.34 Z M 9.99,3.4 L 9.98,3.47 L 10.05,3.48 L 10.06,3.43 Z M 9.69,3.5 L 9.68,3.53 L 9.71,3.57 L 9.77,3.56 L 9.74,3.5 Z M 9.38,3.61 L 9.34,3.66 L 9.4,3.71 L 9.45,3.66 Z M 10.53,3.63 L 10.51,3.7 L 10.53,3.73 L 10.6,3.73 L 10.61,3.68 Z M 10.26,3.69 L 10.25,3.74 L 10.3,3.8 L 10.36,3.74 L 10.32,3.69 Z M 10.03,3.73 L 10,3.79 L 10.07,3.84 L 10.1,3.79 Z M 9.08,3.75 L 9.03,3.81 L 9.03,3.85 L 9.06,3.88 L 9.13,3.88 L 9.14,3.79 Z M 9.71,3.86 L 9.68,3.91 L 9.74,3.96 L 9.79,3.94 L 9.79,3.89 Z M 8.79,3.93 L 8.74,3.95 L 8.74,4.04 L 8.81,4.09 L 8.86,4.04 L 8.86,3.97 Z M 10.52,3.96 L 10.51,4.04 L 10.6,4.07 L 10.61,3.99 L 10.57,3.96 Z M 9.38,4.01 L 9.34,4.06 L 9.4,4.11 L 9.44,4.11 L 9.47,4.04 L 9.44,4.01 Z M 10.3,4.07 L 10.27,4.1 L 10.32,4.13 L 10.33,4.1 Z M 8.47,4.09 L 8.45,4.14 L 8.46,4.22 L 8.54,4.3 L 8.59,4.27 L 8.61,4.17 L 8.56,4.09 Z M 10.03,4.09 L 10.02,4.17 L 10.05,4.2 L 10.11,4.2 L 10.13,4.12 L 10.09,4.09 Z M 9.08,4.16 L 9.05,4.19 L 9.05,4.27 L 9.1,4.3 L 9.16,4.25 L 9.16,4.19 Z M 9.71,4.24 L 9.7,4.31 L 9.78,4.34 L 9.81,4.29 L 9.79,4.25 Z M 10.79,4.24 L 10.76,4.27 L 10.78,4.33 L 10.83,4.36 L 10.87,4.34 L 10.88,4.29 L 10.83,4.24 Z M 8.79,4.32 L 8.74,4.37 L 8.76,4.46 L 8.79,4.49 L 8.85,4.49 L 8.89,4.46 L 8.89,4.37 Z M 10.43,4.34 L 10.42,4.42 L 10.45,4.45 L 10.52,4.45 L 10.52,4.37 L 10.49,4.34 Z M 9.4,4.39 L 9.37,4.46 L 9.42,4.51 L 9.46,4.51 L 9.49,4.44 L 9.44,4.39 Z M 10.07,4.47 L 10.04,4.5 L 10.06,4.54 L 10.14,4.57 L 10.17,4.5 L 10.14,4.47 Z M 8.45,4.49 L 8.48,4.67 L 8.54,4.74 L 8.58,4.74 L 8.66,4.65 L 8.63,4.54 L 8.58,4.49 Z M 11.1,4.49 L 11.05,4.56 L 11.1,4.64 L 11.16,4.64 L 11.17,4.54 Z M 9.08,4.55 L 9.05,4.58 L 9.07,4.67 L 9.1,4.7 L 9.17,4.7 L 9.2,4.65 L 9.18,4.58 L 9.15,4.55 Z M 10.79,4.57 L 10.76,4.6 L 10.76,4.67 L 10.83,4.72 L 10.88,4.65 L 10.85,4.59 Z M 9.74,4.61 L 9.7,4.67 L 9.78,4.72 L 9.81,4.65 Z M 10.43,4.7 L 10.42,4.78 L 10.45,4.81 L 10.52,4.81 L 10.52,4.73 L 10.49,4.7 Z M 8.81,4.72 L 8.78,4.75 L 8.78,4.9 L 8.85,4.93 L 8.91,4.9 L 8.93,4.8 L 8.9,4.74 Z M 9.42,4.76 L 9.37,4.83 L 9.46,4.93 L 9.52,4.88 L 9.52,4.81 L 9.46,4.76 Z M 11.39,4.81 L 11.37,4.83 L 11.41,4.91 L 11.48,4.91 L 11.49,4.83 L 11.46,4.81 Z M 10.09,4.84 L 10.06,4.88 L 10.08,4.94 L 10.16,4.95 L 10.19,4.9 L 10.14,4.84 Z M 11.1,4.84 L 11.09,4.92 L 11.14,4.97 L 11.18,4.97 L 11.22,4.9 L 11.16,4.84 Z M 10.79,4.93 L 10.76,4.96 L 10.76,5.03 L 10.79,5.06 L 10.85,5.06 L 10.88,5.01 L 10.85,4.95 Z M 9.08,4.95 L 9.07,5.05 L 9.09,5.09 L 9.13,5.12 L 9.19,5.12 L 9.22,5.01 L 9.17,4.95 Z M 9.74,5.02 L 9.72,5.09 L 9.76,5.12 L 9.82,5.12 L 9.85,5.09 L 9.82,5.02 Z M 10.45,5.08 L 10.42,5.15 L 10.49,5.18 L 10.52,5.11 Z M 8.83,5.1 L 8.78,5.13 L 8.78,5.28 L 8.81,5.35 L 8.9,5.37 L 8.95,5.34 L 8.97,5.24 L 8.95,5.17 Z M 9.44,5.16 L 9.39,5.19 L 9.39,5.3 L 9.42,5.33 L 9.51,5.33 L 9.54,5.24 L 9.51,5.18 Z M 15.98,5.16 L 16.12,5.16 L 16.23,5.2 L 16.48,5.22 L 16.5,5.25 L 17.38,5.25 L 17.41,5.32 L 17.34,5.37 L 17.24,5.4 L 16.52,5.4 L 16,5.29 L 15.94,5.24 Z M 10.11,5.22 L 10.06,5.3 L 10.09,5.35 L 10.16,5.35 L 10.19,5.28 Z M 9.13,5.35 L 9.07,5.4 L 9.07,5.47 L 9.17,5.56 L 9.24,5.51 L 9.24,5.4 L 9.19,5.35 Z M 9.76,5.4 L 9.72,5.49 L 9.78,5.54 L 9.82,5.54 L 9.85,5.51 L 9.85,5.42 Z M 16.38,5.54 L 16.49,5.61 L 16.53,5.7 L 16.55,5.84 L 16.64,6.03 L 16.59,6.09 L 16.44,6.09 L 16.32,5.99 L 16.25,5.88 L 16.18,5.9 L 16.15,5.95 L 16.24,6.05 L 16.28,6.18 L 16.24,6.48 L 16.3,6.56 L 16.37,6.81 L 16.31,6.88 L 16.16,6.87 L 16.13,6.89 L 16.15,6.91 L 16.15,7.02 L 16.11,7.11 L 15.56,7.97 L 15.23,8.41 L 14.86,8.8 L 14.8,8.82 L 14.68,8.68 L 14.6,8.49 L 14.54,8.26 L 14.54,8.09 L 14.62,7.95 L 14.87,7.63 L 15.48,7.02 L 15.78,6.64 L 15.87,6.55 L 15.92,6.54 L 15.92,6.45 L 15.88,6.35 L 15.88,6.07 L 15.94,5.82 L 15.99,5.74 L 16.08,5.67 Z M 16.86,5.56 L 17,5.58 L 17.13,5.65 L 17.18,5.72 L 17.18,5.87 L 17.12,5.97 L 17.12,6.03 L 17.18,6.14 L 17.18,6.27 L 17.08,6.43 L 17.06,6.64 L 16.92,6.76 L 16.82,6.7 L 16.52,6.67 L 16.43,6.58 L 16.43,6.52 L 16.48,6.44 L 16.86,6.42 L 16.89,6.39 L 16.86,6.36 L 16.73,6.36 L 16.71,6.34 L 16.48,6.34 L 16.43,6.29 L 16.46,6.24 L 16.67,6.19 L 16.84,5.98 L 16.92,5.98 L 16.95,5.95 L 16.94,5.92 L 16.75,5.9 L 16.68,5.82 L 16.66,5.76 L 16.66,5.66 L 16.75,5.58 Z M 9.44,5.58 L 9.39,5.66 L 9.41,5.72 L 9.51,5.75 L 9.56,5.66 L 9.51,5.58 Z M 9.15,5.75 L 9.11,5.78 L 9.11,5.93 L 9.15,5.96 L 9.21,5.96 L 9.26,5.91 L 9.26,5.82 L 9.23,5.77 Z M 12.38,6.04 L 12.66,6.04 L 12.76,6.11 L 12.9,6.29 L 12.9,6.41 L 12.87,6.44 L 12.78,6.4 L 12.47,6.42 L 12.22,6.49 L 11.56,6.72 L 10.79,7.1 L 10.37,7.35 L 9.99,7.62 L 9.82,7.71 L 9.67,7.71 L 9.55,7.53 L 9.48,7.53 L 9.38,7.62 L 9.34,7.59 L 9.61,7.35 L 9.99,7.07 L 10.68,6.65 L 11.46,6.29 L 11.98,6.13 L 12.07,6.13 Z M 12.59,6.59 L 12.78,6.59 L 12.86,6.64 L 12.82,6.71 L 12.89,6.76 L 13.16,6.8 L 13.28,6.88 L 13.24,6.9 L 12.93,6.88 L 12.86,6.91 L 13.02,7.13 L 12.94,7.19 L 13.02,7.38 L 12.99,7.45 L 12.7,7.16 L 12.43,7.03 L 12.11,6.95 L 11.95,6.83 L 12.05,6.74 Z M 8.49,6.63 L 8.59,6.73 L 8.63,6.89 L 8.93,7.65 L 8.93,7.74 L 8.87,7.79 L 8.8,7.74 L 8.53,6.91 L 8.53,6.86 L 8.46,6.71 Z M 11.56,7.01 L 11.65,7.03 L 11.87,7.29 L 11.93,7.44 L 11.98,7.68 L 12.01,7.61 L 12.01,7.47 L 11.95,7.23 L 11.91,7.17 L 11.94,7.12 L 12,7.12 L 12.15,7.2 L 12.2,7.2 L 12.24,7.14 L 12.45,7.18 L 12.57,7.24 L 12.69,7.38 L 12.75,7.63 L 12.75,8.26 L 12.9,8.64 L 12.94,8.83 L 12.94,9.02 L 12.86,9.31 L 12.67,9.6 L 12.36,9.91 L 12.07,10.12 L 11.9,10.2 L 11.67,10.27 L 11.27,10.27 L 11.25,10.25 L 11.04,10.25 L 10.57,10.14 L 10.24,9.95 L 9.93,9.66 L 9.86,9.66 L 9.78,9.74 L 9.55,9.79 L 9.44,9.76 L 9.19,9.61 L 9.05,9.46 L 8.76,8.97 L 8.55,8.74 L 8.53,8.68 L 8.6,8.65 L 8.73,8.69 L 9,8.71 L 9.38,8.8 L 9.57,8.9 L 9.86,9.26 L 9.97,9.32 L 10.03,9.32 L 10.04,9.27 L 9.92,8.99 L 9.92,8.91 L 10.06,8.53 L 10.06,8.24 L 9.95,7.9 L 10.16,7.73 L 10.6,7.43 L 10.7,7.39 L 10.77,7.33 L 10.95,7.3 L 11.11,7.44 L 11.2,7.61 L 11.22,7.72 L 11.2,8.11 L 11.23,8.12 L 11.51,7.84 L 11.6,7.65 L 11.68,7.55 L 11.68,7.47 L 11.74,7.36 L 11.74,7.29 L 11.7,7.21 L 11.53,7.04 Z M 11.33,7.03 L 11.41,7.03 L 11.47,7.09 L 11.53,7.44 L 11.47,7.74 L 11.39,7.9 L 11.31,7.98 L 11.28,7.95 L 11.32,7.78 L 11.3,7.5 L 11.24,7.36 L 11.11,7.21 L 11.11,7.17 L 11.23,7.07 Z M 13.33,7.49 L 13.38,7.52 L 13.38,7.59 L 13.34,7.67 L 13.3,7.88 L 13.25,8.36 L 13.17,8.6 L 13.08,8.67 L 13.02,8.62 L 12.98,8.39 L 13.09,8.28 L 13.07,8.11 L 13.17,7.88 L 13.12,7.89 L 13.02,7.99 L 12.93,8.14 L 12.9,8.11 L 12.9,7.95 L 12.96,7.84 Z M 12.3,7.71 L 12.08,7.9 L 11.87,8.18 L 11.88,8.23 L 11.98,8.23 L 12.01,8.26 L 12.03,8.36 L 12.13,8.5 L 12.22,8.5 L 12.27,8.45 L 12.27,8.24 L 12.21,8.13 L 12.14,8.09 L 12.14,8.03 L 12.3,7.85 L 12.41,7.78 L 12.4,7.73 Z M 14.4,7.87 L 14.47,7.9 L 14.41,8.01 L 14.43,8.43 L 14.49,8.64 L 14.64,8.95 L 14.72,9.08 L 14.86,9.22 L 14.94,9.26 L 15.06,9.19 L 15.08,9.06 L 15.11,9.03 L 15.15,9.06 L 15.13,9.29 L 14.97,9.45 L 14.76,9.43 L 14.52,9.29 L 14.52,9.35 L 14.56,9.44 L 14.7,9.6 L 14.7,9.65 L 14.63,9.72 L 14.53,9.72 L 14.42,9.68 L 14.14,9.4 L 14.03,9.19 L 13.93,8.76 L 13.93,8.53 L 13.97,8.39 L 14.02,8.34 L 14.09,8.36 L 14.11,8.56 L 14.15,8.61 L 14.18,8.6 L 14.2,8.56 L 14.22,8.13 L 14.31,7.95 Z M 9.78,8.02 L 9.84,8.02 L 9.87,8.05 L 9.93,8.22 L 9.93,8.49 L 9.91,8.52 L 9.82,8.44 L 9.79,8.49 L 9.77,8.85 L 9.81,9.02 L 9.78,9.05 L 9.7,8.95 L 9.64,8.74 L 9.51,8.59 L 9.43,8.56 L 9.43,8.51 L 9.39,8.47 L 9.45,8.33 Z M 10.49,8.17 L 10.33,8.3 L 10.33,8.34 L 10.41,8.35 L 10.47,8.32 L 10.53,8.32 L 10.75,8.37 L 10.78,8.45 L 10.71,8.58 L 10.74,8.7 L 10.85,8.86 L 10.95,8.84 L 10.99,8.79 L 10.97,8.47 L 11,8.44 L 11.14,8.44 L 11.2,8.41 L 11.2,8.36 L 10.66,8.19 Z M 11.79,8.75 L 11.71,8.78 L 11.62,8.87 L 11.84,8.86 L 11.89,8.91 L 11.89,8.97 L 11.92,9.01 L 11.95,8.97 L 11.95,8.87 L 11.88,8.78 Z M 13.75,8.84 L 13.82,8.89 L 13.82,8.97 L 13.91,9.25 L 14.03,9.5 L 14.24,9.75 L 14.24,9.83 L 13.66,10.51 L 13.35,10.9 L 13.32,10.87 L 13.32,10.66 L 13.28,10.68 L 13.17,11.07 L 13.17,11.35 L 13.23,11.41 L 13.23,11.48 L 13.16,11.51 L 12.94,11.27 L 12.82,10.97 L 12.73,10.53 L 12.75,9.96 L 12.86,9.71 L 12.98,9.56 L 13.08,9.47 L 13.2,9.45 L 13.51,9.08 Z M 8.9,8.9 L 8.91,8.95 L 9,9.03 L 9.13,9.09 L 9.28,9.11 L 9.34,9.21 L 9.37,9.35 L 9.44,9.43 L 9.47,9.42 L 9.47,9.33 L 9.6,9.25 L 9.58,9.19 L 9.46,9.07 L 9.32,8.98 Z M 11.1,9.47 L 11.03,9.54 L 11.06,9.61 L 11.12,9.59 L 11.36,9.68 L 11.65,9.68 L 11.73,9.66 L 11.89,9.56 L 11.38,9.59 L 11.23,9.55 L 11.14,9.47 Z M 12.61,9.89 L 12.67,9.92 L 12.64,10.13 L 12.62,10.15 L 12.64,10.66 L 12.77,11.12 L 12.94,11.43 L 13.08,11.57 L 13.22,11.63 L 13.31,11.53 L 13.36,11.56 L 13.36,11.75 L 13.38,11.77 L 13.38,11.96 L 13.4,11.98 L 13.43,12.21 L 13.57,12.72 L 13.74,13.07 L 13.74,13.13 L 13.71,13.17 L 13.16,13.25 L 12.51,13.46 L 12.36,13.48 L 12.29,13.39 L 12.25,13.22 L 12.16,12.59 L 12.14,12.57 L 12.12,12.19 L 12.1,12.17 L 12.1,11.89 L 12.08,11.87 L 12.08,10.95 L 12.1,10.93 L 12.1,10.78 L 12.27,10.51 L 12.37,10.11 Z M 12.2,10.29 L 12.23,10.32 L 12.1,10.61 L 11.76,10.97 L 11.68,11.1 L 11.66,11.2 L 11.69,11.21 L 11.94,10.96 L 11.99,10.99 L 11.99,11.64 L 12.01,12.27 L 12.03,12.29 L 12.1,12.93 L 12.23,13.56 L 12.28,13.61 L 12.38,13.61 L 12.89,13.44 L 13.16,13.4 L 13.19,13.43 L 13.19,13.62 L 13.08,13.75 L 12.99,13.8 L 12.83,13.84 L 12.79,13.81 L 12.79,13.72 L 12.76,13.71 L 12.51,13.94 L 12.3,14.03 L 12.22,14.03 L 12.11,14.07 L 11.79,14.09 L 11.52,14.03 L 11.47,13.97 L 11.64,13.79 L 11.59,13.78 L 11.27,13.94 L 11.04,14.11 L 10.85,14.2 L 10.68,14.22 L 10.32,14.11 L 10.23,14.04 L 10.23,13.94 L 10.28,13.86 L 10.68,13.88 L 10.76,13.81 L 10.8,13.45 L 10.82,13.43 L 10.82,13.28 L 10.84,13.26 L 10.84,13.05 L 10.86,13.03 L 10.86,12.36 L 10.84,12.34 L 10.86,11.33 L 10.91,11.28 L 10.95,11.28 L 11.08,11.38 L 11.15,11.39 L 11.15,11.33 L 11.11,11.25 L 11,11.11 L 10.77,11 L 10.63,10.89 L 10.61,10.7 L 10.69,10.55 L 10.8,10.43 L 10.89,10.41 L 10.94,10.47 L 10.86,10.66 L 10.86,10.82 L 11.2,11.18 L 11.3,11.41 L 11.34,11.66 L 11.38,11.7 L 11.43,11.62 L 11.45,11.39 L 11.6,10.95 L 11.95,10.64 Z M 11.21,10.48 L 11.54,10.52 L 11.56,10.54 L 11.77,10.52 L 11.8,10.55 L 11.53,10.82 L 11.45,10.97 L 11.4,11.12 L 11.36,11.17 L 11.3,11.14 L 11.22,10.99 L 11.03,10.8 L 11.06,10.73 L 11.12,10.73 L 11.15,10.7 L 11.17,10.51 Z M 10.43,10.69 L 10.51,10.72 L 10.51,10.82 L 10.54,10.95 L 10.78,11.16 L 10.78,11.45 L 10.76,11.48 L 10.78,13.03 L 10.76,13.05 L 10.76,13.26 L 10.74,13.28 L 10.71,13.56 L 10.67,13.7 L 10.6,13.75 L 9.93,13.73 L 9.9,13.68 L 10,13.41 L 10.1,12.88 L 10.1,12.59 L 10.13,12.57 L 10.1,11.43 L 10.13,11.41 L 10.15,11.07 L 10.23,10.8 Z M 10.01,11.09 L 10.04,11.12 L 10.04,11.27 L 10,11.45 L 10,11.98 L 9.97,12.01 L 9.89,11.9 L 9.85,11.96 L 9.87,12.15 L 9.93,12.32 L 9.93,12.44 L 9.9,12.5 L 9.67,12.73 L 9.57,12.81 L 9.53,12.81 L 9.3,12.66 L 8.83,12.45 L 8.8,12.38 L 8.97,12.15 L 9.6,11.45 L 9.91,11.15 Z M 11.38,11.88 L 11.28,11.96 L 11.28,12.13 L 11.33,12.2 L 11.39,12.2 L 11.45,12.15 L 11.45,12.02 L 11.47,12 L 11.45,11.94 Z M 8.49,12.35 L 8.56,12.35 L 8.64,12.49 L 9.23,12.81 L 9.58,13.11 L 9.55,13.19 L 9.46,13.19 L 9.32,13.12 L 9.26,13.13 L 9.45,13.35 L 9.45,13.43 L 9.42,13.46 L 8.98,13.29 L 8.37,13.17 L 8.23,13.07 L 8.25,12.95 L 8.39,12.81 L 8.45,12.81 L 8.52,12.85 L 8.57,12.84 L 8.57,12.8 L 8.48,12.72 L 8.4,12.55 L 8.4,12.44 Z M 9.93,12.75 L 10,12.78 L 9.95,13.11 L 9.83,13.56 L 9.72,13.76 L 9.72,13.85 L 9.82,13.94 L 10.01,14.03 L 10.13,14.19 L 10.15,14.27 L 10.07,14.39 L 9.99,14.39 L 9.91,14.34 L 9.57,14.36 L 9.52,14.29 L 9.47,14.1 L 9.45,13.72 L 9.62,13.58 L 9.64,13.39 L 9.75,13.26 L 9.77,13.2 L 9.77,13.09 L 9.72,12.97 Z M 11.36,12.85 L 11.3,12.93 L 11.28,13.03 L 11.3,13.09 L 11.36,13.14 L 11.39,13.14 L 11.45,13.09 L 11.39,13.03 L 11.39,12.97 L 11.45,12.88 L 11.41,12.85 Z M 8.56,13.37 L 9.13,13.52 L 9.24,13.62 L 9.34,14.25 L 9.39,14.33 L 9.39,14.4 L 9.46,14.51 L 9.57,14.53 L 9.71,14.49 L 9.86,14.49 L 9.93,14.54 L 9.92,14.65 L 9.82,14.7 L 9.79,14.75 L 9.79,14.88 L 9.38,15.52 L 9.32,15.52 L 9.24,15.44 L 9.11,15.19 L 9.07,15.07 L 9.07,14.8 L 9.05,14.73 L 8.84,14.4 L 8.63,13.94 L 8.51,13.43 Z M 13.01,13.88 L 13.12,13.88 L 13.15,13.91 L 13.1,13.98 L 12.74,14.09 L 12.55,14.18 L 11.97,14.32 L 11.59,14.36 L 11.56,14.39 L 11.38,14.39 L 11.36,14.41 L 10.83,14.41 L 10.72,14.39 L 10.69,14.35 L 10.79,14.3 L 10.89,14.3 L 11.04,14.26 L 11.63,14.24 L 11.65,14.22 L 11.82,14.22 L 12.15,14.16 L 12.61,14.03 Z M 9.67,14.07 L 9.66,14.14 L 9.69,14.18 L 9.78,14.18 L 9.81,14.14 L 9.76,14.09 Z M 13.1,14.07 L 13.22,14.09 L 13.38,14.27 L 13.7,14.88 L 14.01,15.36 L 13.98,15.4 L 13.54,15.4 L 13.35,15.43 L 13.12,15.52 L 12.7,15.75 L 12.24,15.96 L 11.69,16.09 L 11.02,16.06 L 10.72,15.98 L 10.03,15.69 L 9.76,15.63 L 9.61,15.63 L 9.58,15.59 L 9.64,15.44 L 9.87,15.09 L 10.15,14.58 L 10.3,14.41 L 10.43,14.41 L 10.48,14.48 L 10.42,14.8 L 10.45,14.99 L 10.48,14.96 L 10.54,14.73 L 10.61,14.6 L 10.72,14.49 L 11.56,14.47 L 11.59,14.45 L 11.71,14.45 L 12.26,14.34 L 12.63,14.22 L 12.76,14.22 L 12.84,14.29 L 13,14.71 L 13.06,14.74 L 13.07,14.58 L 12.96,14.22 L 12.96,14.14 Z M 13.62,15.6 L 13.71,15.6 L 13.8,15.7 L 14.22,16.54 L 14.22,16.58 L 14.37,16.86 L 14.54,17.25 L 14.6,17.5 L 14.6,17.84 L 14.56,18.01 L 14.52,18.07 L 14.52,18.13 L 14.55,18.17 L 14.67,18.12 L 14.79,18.26 L 14.79,18.33 L 14.71,18.4 L 14.51,18.52 L 14.21,18.63 L 13.9,18.69 L 13.58,18.69 L 13.48,18.64 L 13.46,18.51 L 13.52,18.46 L 13.79,18.42 L 13.86,18.36 L 13.54,18.27 L 13.37,18.19 L 13.11,17.95 L 12.82,17.44 L 12.85,17.41 L 12.89,17.41 L 12.93,17.45 L 12.98,17.44 L 12.9,17.29 L 12.12,16.52 L 12.15,16.47 L 12.24,16.49 L 12.37,16.48 L 12.3,16.4 L 11.99,16.25 L 12.07,16.19 L 12.28,16.15 L 12.55,16.04 L 13.2,15.71 Z M 9.82,15.86 L 10.18,15.96 L 10.79,16.24 L 11.12,16.34 L 11.17,16.41 L 10.9,16.6 L 11.06,16.61 L 11.23,16.57 L 11.26,16.62 L 10.74,17.23 L 10.69,17.32 L 10.71,17.42 L 10.46,17.88 L 10.26,18.08 L 10.14,18.14 L 10.11,18.12 L 10.01,18.12 L 9.93,18.19 L 9.69,18.25 L 9.66,18.28 L 9.69,18.34 L 10.09,18.35 L 10.15,18.41 L 10.15,18.51 L 10.03,18.59 L 9.82,18.59 L 9.8,18.61 L 9.44,18.59 L 9.15,18.5 L 9.02,18.44 L 8.84,18.3 L 8.84,18.24 L 8.94,18.1 L 9.08,18.17 L 9.14,18.16 L 9.14,18.11 L 9.03,17.93 L 8.99,17.75 L 8.99,17.5 L 9.03,17.32 L 9.16,17 L 9.72,15.93 Z M 9.04,18.69 L 9.44,18.8 L 9.82,18.82 L 9.85,18.85 L 9.85,19.1 L 9.81,19.31 L 9.7,19.58 L 9.49,19.92 L 9.37,20.21 L 9.29,20.47 L 9.2,20.89 L 9.15,20.94 L 8.96,20.96 L 8.89,20.91 L 8.89,20.87 L 8.76,20.64 L 8.76,20.51 L 8.82,20.19 L 8.82,20.01 L 8.84,19.98 L 8.93,19.04 L 8.97,18.83 Z M 14.57,18.69 L 14.63,18.69 L 14.7,18.79 L 14.85,19.27 L 14.95,19.82 L 15,20.19 L 15.06,20.44 L 15.06,20.55 L 15.15,20.82 L 15.13,20.95 L 15.06,21.01 L 14.98,21.22 L 14.91,21.29 L 14.76,21.28 L 14.7,21.2 L 14.68,21.05 L 14.47,20.47 L 14.29,20.09 L 14.09,19.82 L 13.95,19.52 L 13.84,19.12 L 13.84,18.95 L 13.9,18.9 L 14.23,18.84 Z M 8.33,20.6 L 8.45,20.6 L 8.54,20.65 L 8.66,20.76 L 8.8,21.1 L 8.85,21.15 L 8.92,21.15 L 9,21.11 L 9.13,21.11 L 9.38,21 L 9.45,20.91 L 9.41,20.8 L 9.44,20.73 L 9.53,20.73 L 9.62,20.8 L 9.66,20.87 L 9.66,20.97 L 9.62,21.05 L 9.42,21.21 L 9.2,21.33 L 9.23,21.38 L 9.4,21.36 L 9.47,21.41 L 9.52,21.68 L 9.45,21.86 L 9.38,21.95 L 9.19,22.01 L 8.94,22.03 L 8.91,22 L 8.93,21.94 L 8.9,21.9 L 8.75,21.9 L 8.54,21.97 L 8.03,22.2 L 7.83,22.22 L 7.8,22.24 L 7.49,22.24 L 7.47,22.22 L 7.26,22.2 L 7.05,22.1 L 6.97,22.1 L 6.78,21.94 L 6.66,21.71 L 6.62,21.54 L 6.62,21.18 L 6.68,20.93 L 6.79,20.77 L 6.85,20.82 L 6.83,20.93 L 6.87,21.14 L 6.99,21.35 L 7.13,21.47 L 7.26,21.53 L 7.36,21.53 L 7.45,21.47 L 7.68,21.47 L 7.85,21.51 L 7.79,21.37 L 7.85,21.32 L 8.22,21.13 L 8.37,21.11 L 8.52,21.17 L 8.55,21.16 L 8.55,21.1 L 8.44,20.96 L 8.29,20.94 L 8.23,20.89 L 8.21,20.72 Z M 15.45,20.92 L 15.62,20.94 L 15.69,21.01 L 15.71,21.16 L 15.64,21.28 L 15.51,21.28 L 15.41,21.34 L 15.31,21.43 L 15.29,21.52 L 15.49,21.44 L 15.66,21.44 L 16,21.61 L 16.15,21.75 L 15.99,21.89 L 16,21.93 L 16.23,21.84 L 16.36,21.84 L 16.38,21.82 L 16.46,21.82 L 16.53,21.89 L 16.51,21.94 L 16.54,21.97 L 16.65,21.9 L 16.95,21.6 L 17.03,21.37 L 17.03,21.18 L 17.09,21.15 L 17.16,21.25 L 17.25,21.45 L 17.27,21.89 L 17.18,22.19 L 17.08,22.36 L 17,22.43 L 16.9,22.47 L 16.87,22.44 L 16.91,22.36 L 16.88,22.35 L 16.71,22.49 L 16.44,22.62 L 16.08,22.64 L 15.75,22.56 L 15.51,22.41 L 15.16,22.26 L 15.01,22.26 L 14.98,22.29 L 15,22.36 L 14.94,22.41 L 14.57,22.33 L 14.49,22.25 L 14.49,22.19 L 14.45,22.13 L 14.43,21.89 L 14.47,21.77 L 14.53,21.72 L 14.65,21.72 L 14.7,21.66 L 14.65,21.61 L 14.4,21.49 L 14.29,21.37 L 14.24,21.27 L 14.26,21.18 L 14.38,21.06 L 14.44,21.04 L 14.49,21.1 L 14.49,21.16 L 14.45,21.22 L 14.55,21.34 L 14.67,21.4 L 14.91,21.44 L 14.99,21.55 L 15.08,21.45 L 15.13,21.25 L 15.21,21.1 L 15.3,21 Z" />
+ </vector>
 diff --git a/packages/apps/Settings/res/values-af/gammaos_toolbox_strings.xml b/packages/apps/Settings/res/values-af/gammaos_toolbox_strings.xml
 index ce4eebdf658..dd5af05e798 100644
 --- a/packages/apps/Settings/res/values-af/gammaos_toolbox_strings.xml
@@ -268527,6 +268641,30 @@ index 00000000000..86a8e4a0af7
 +        assertEquals("/", ThimsyStorageDenylist.normalize("/../.."));
 +    }
 +}
+diff --git a/packages/services/Mtp/src/com/android/mtp/MtpService.java b/packages/services/Mtp/src/com/android/mtp/MtpService.java
+index 7301f4d70ab..d6962f52a19 100644
+--- a/packages/services/Mtp/src/com/android/mtp/MtpService.java
++++ b/packages/services/Mtp/src/com/android/mtp/MtpService.java
+@@ -55,6 +55,10 @@ public class MtpService extends Service {
+     private static final String TAG = "MtpService";
+     private static final boolean LOGD = false;
+ 
++    // Thimsy: the manufacturer the MTP DeviceInfo reports (Build.MANUFACTURER is "unknown" on the Cube and
++    // other things read it, so only the MTP string is set here); the model stays Build.MODEL.
++    static final String MTP_MANUFACTURER = "Thimsy";
++
+     // We restrict PTP to these subdirectories
+     private static final String[] PTP_DIRECTORIES = new String[] {
+         Environment.DIRECTORY_DCIM,
+@@ -197,7 +201,7 @@ public class MtpService extends Service {
+ 
+             final MtpServer server =
+                     new MtpServer(database, fd, mPtpMode,
+-                            new OnServerTerminated(), Build.MANUFACTURER,
++                            new OnServerTerminated(), MTP_MANUFACTURER,
+                             Build.MODEL, "1.0");
+             database.setServer(server);
+             sServerHolder = new ServerHolder(server, database);
 diff --git a/system/core/healthd/Android.bp b/system/core/healthd/Android.bp
 index 2425c87741a..781ecf983fc 100644
 --- a/system/core/healthd/Android.bp

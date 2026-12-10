@@ -1302,3 +1302,48 @@ Found by reading hakuX's source at a7cdb5a (nothing ran on a device). hakuX's ga
 ### hakuxkeys-4: not used
 - The `debug.hakux.state` property (`save:<slot>` / `load:<slot>`, polled every 500 ms in the shipped hakuX, no debug build needed) would work with the thimsy1 APK, but needs a new setprop driver in system_server, an SELinux grant not checked here, and a changed value per press. A blind key sequence through the menu was rejected: with states unavailable the fourth item is Exit to library, so Enter would close the game.
 - Not proven: that the injected key reaches hakuX's `dispatchKeyEvent` (owner decision 43 saw an injected Back reach it), that `nativeStatesAvailable()` is true in each game state, and that a load (it relaunches hakuX with the state) works under Thimsy's overlay.
+## brand: Thimsy's name in every text a user reads (owner request 2026-12-10: "gamma os next is busy ... should say thimsy"; TODO.md, "Brand name")
+Strings audit (Nano, i18n in 21 languages, Settings and framework resources, product models, installer). Almost everything was already Thimsy; what changed, and what was kept on purpose:
+
+### brand-1: what changed
+- NOT the fix for the MTP "is busy" text (see brand-5): the Cube's own makefile (`lineage_arm64_bgN.mk`) already said Thimsy before this work. Housekeeping only: the product model of the two other makefiles (`lineage_arm64_bvN.mk` "GammaOS Next Lite", `lineage_tv_arm64_bvN.mk` "GammaOS Core") is now "Thimsy", like `lineage_arm64_bgN.mk` (the Cube's). Build.MODEL is what Android shows as the device name and what Windows shows for the MTP device ("<model> is busy").
+- The unused translation key `GammaOSNano` is removed from all 21 `ps3xmb/i18n/*.json` (nothing looked it up: "GammaOSNano" in the code is only a surface and log tag). Seven of those files are added whole by the patch (da, el, fi, he, nb, sv, th), the other 14 get the line removed.
+- `tests/unit/test_branding.py` scans the patch's added lines (Nano string literals, resource XML text, i18n keys and values, PRODUCT_MODEL) and the installer's yaml, arb, engine and app sources; it fails on the old patch (key present, bvN models GammaOS).
+- **To change:** none needed; to allow another upstream mention, add the whole literal to `INTERNAL_EXACT`/`INTERNAL_PATTERNS` (whole-literal matches only, so a sentence that merely contains an allowed word fails) or the phrase to `UPSTREAM` in that test.
+
+### brand-2: kept on purpose (factual upstream references in the installer; OWNER QUESTION: does "no user-facing prompt says GammaOS" cover the PC installer? Not reworded: 21 translated yaml files, Rust, device yaml, arb and Dart tests would change together)
+- "Built from the official GammaOS Next 1.2 release ... GammaOS's GitHub page", the catalog entry "GammaOS Next 1.2 (Full) for the RG Cube" and its download file names (`RG_Cube_GammaOS_Next_Full_v1.2...`): they are the firmware the installer downloads.
+- "Unlock with GammaOS's own steps", "the UnlockBootloader tool / web unlock tool from GammaOS Next's installation guide", "GammaOS's guide warns ...", the UnisocTools driver hint and the guide links: the unlock is GammaOS's procedure, not Thimsy's.
+- "Already runs GammaOS or Thimsy ...", "Only when the RG Cube already runs GammaOS Next 1.2 or a Thimsy build", "compatible Thimsy or GammaOS build", and the arb keys `journeyUpdateNote`, `unlockGuidedSubtitle` (in 21 languages): they say what firmware the device runs now, which is what decides whether an update is possible.
+- Also kept: ATTRIBUTION.md, NOTICE, `drastic-nano/NOTICE`, licence headers ("Copyright ... GammaOS"), the README's "based on GammaOS Next 1.4.4", OWNER_DECISIONS and plan documents (history).
+- **To change:** reword the English key and value together in `installer/catalog/i18n/*.yaml` (all 21 files), the device yaml and `engine/crates/thimsy-engine/src/{drivers,flash,resolve}.rs`, and the arb values; update the two Dart tests that assert the text.
+
+### brand-3: identifiers and developer-only text left alone
+- Properties (`persist.gammaos.*`), packages (`com.gammaos.*`), classes, SELinux types, file names, log and surface tags (`GammaOSNano`), URLs, intent actions: tools and saved settings depend on them.
+- Developer-only text: SurfaceFlinger layer name "GammaOS black backdrop", MediaSession tag "GammaOS Nano", shell-command help, the old row ids `/GammaOS Toolbox` and `/Saved Data Utility (GammaOS)` that Nano maps to the new names, input device names "GammaOS Virtual ..." (matched, not shown).
+- **To change:** rename them together with every user of them (a settings migration for the properties).
+
+### brand-4: feature names (owner decision)
+- Gamma-EQ, GammaEQ, GammaRGB, GammaShares are names of features, shown in Nano's menus and the Settings; not renamed. **To change:** rename the i18n keys in 21 files and the code together.
+
+### brand-5: the name Windows shows ("Gamma OS Next is busy"): source not proven, defensive fix added
+- Cause still unproven (no device access). The Cube's makefile already said Thimsy, so Build.MODEL from the build is not it. Likely: a `ro.product.*model/name` line in the base GammaOS image's build.prop, or `Settings.Global.device_name` kept in userdata by an older install.
+- Added (unverified on a device): `mods/05-version.sh` now rewrites every `ro.product.[*.]model` and `ro.product.[*.]name` line whose value says GammaOS to `Thimsy` (vendor/odm models such as RGCUBE are left alone), and adds a first-boot step that resets `device_name` to `Thimsy` only when it says GammaOS (a name the user chose stays). Tested on sample build.prop text in `tests/unit/test_branding.py`.
+- If Windows still says GammaOS after this: `adb shell getprop | grep -i gamma` and `adb shell settings get global device_name`, send the output. **To change:** remove the sed line and the setup step from `mods/05-version.sh`.
+
+### brand-6: the cube logo is replaced by the Thimsy logo (owner request 2026-12-10: "remove the gamma OS cube logo and replace it with a thimsy logo")
+- Already Thimsy before this change: the bootloader's boot picture (`scripts/bootlogo.py`, picture 4 of `logo.img` and the same in `fbootlogo.img`), Nano's own boot screen (`bootscreen/NanoBootArt.cpp`), Android's boot animation (`mods/bootanimation/bootanimation.zip` from `tools/bootanimation/make_bootanimation.py`) and the installer's app icons (`installer/app/tool/make_icons.py`). All are drawn from `installer/app/tool/thimsy.svg`.
+- New: the Settings > Handheld settings entry icon (`packages/apps/Settings/res/drawable/ic_gammaos_toolbox.xml`) was GammaOS's cube "G" and is now the Thimsy logo, generated from the SVG by `tools/branding/make_vector_icon.py` (white, tinted like every Settings icon, scaled into the 24x24 viewport with a 1 unit margin, no rotation). The file keeps its old name because `res/xml/handheld_dashboard_fragment.xml` refers to it.
+- `tests/unit/test_logo_assets.py` checks the animation zip (layout, 960x960 palette PNGs, same pixels as a fresh drawing from the SVG, not GammaOS's tar), the boot picture (720x720 24-bit BMP, only picture 4 changes) and the Settings icon (generated from the SVG, in the patch, the cube path removed).
+- **To change:** use another logo by replacing `installer/app/tool/thimsy.svg` (one path of M/L/Z lines) and rerunning the three tools; for a simpler look at 24 dp, give `make_vector_icon.py` a smaller-detail SVG.
+
+### brand-7: cube art that this repo cannot rebuild or does not ship
+- `ps3xmb/boot/{logo,footer,blur}_white.png` (cube and "GammaOS" wordmark) sit in the Nano tree but nothing installs or reads them (ASSETS.md). A patch cannot delete a binary; delete them from the tree when it is next refreshed. **To change:** say so and they are removed from the AOSP copy.
+- The logo partition's pictures 1-3 (charging screens) and the fastboot logo's stock picture are Anbernic's, not GammaOS's; the signed U-Boot and the kernel hold no cube. Nothing to rebuild.
+- Prebuilt APKs from GammaOS (GammaEQ, GammaShares and any other) carry their own launcher icons inside the APK. Not checked (needs the APKs unpacked or the device). **To change:** if one shows a cube, either replace that app or rebuild it from source with the Thimsy icon.
+- Not verified on a device: see TODO.md "Brand name" checks 4-6.
+
+### brand-8: MTP friendly name (owner finding 2026-12-10: the PC still said "Gamma OS Next is busy")
+- The Cube already reports Thimsy as model, device name and Bluetooth name, but its MTP friendly name was empty, so Windows kept the name it cached for this device (same USB IDs and serial) from GammaOS Next. `MtpDatabase.getDeviceProperty` now answers the friendly name with the device name (Settings device_name, then Build.MODEL, then "Thimsy") when the stored value is empty or still says GammaOS; a name the host sets that does not say GammaOS is kept; the sync partner is untouched.
+- The MTP manufacturer string is now "Thimsy" too (owner request 2026-12-10). `MtpService` (packages/services/Mtp) passed Build.MANUFACTURER, which is "unknown" on the Cube; it now passes the constant `MTP_MANUFACTURER` = "Thimsy". Only the MTP DeviceInfo changes: ro.product.manufacturer / Build.MANUFACTURER are untouched (other things read them), and the model (Build.MODEL), version and serial are as before. **To change:** edit `MTP_MANUFACTURER` in MtpService.java (or pass Build.MANUFACTURER again to report the system value).
+- **To change:** drop the override in `getDeviceProperty` to report only what the host stored.
