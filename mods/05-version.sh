@@ -8,6 +8,11 @@
 # THIMSY_COMMIT (scripts/build.sh sets it from git: "373a8f8", or "373a8f8-dirty"
 # with uncommitted changes) is recorded as ro.thimsy.commit for System Information.
 #
+# The device's model and product names (ro.product.*model, *name) that still say GammaOS are
+# rewritten to Thimsy: Build.MODEL is the name Windows shows for the MTP device ("... is busy").
+# A device name an older install left in userdata (Settings.Global.device_name) that says
+# GammaOS is reset to Thimsy once by a first-boot step; a name the user chose is left alone.
+#
 # Usage: 05-version.sh SYSTEM_DIR CACHE_DIR
 set -euo pipefail
 
@@ -34,6 +39,7 @@ sed -i -E \
   -e "s/^(ro\.lineage(\.display)?\.version)=GammaOS_Next_(Full_)?v[0-9.]+$/\1=$VERSION/" \
   -e "s/^ro\.build\.user=.*/ro.build.user=gammaos/" \
   -e "s/^ro\.build\.host=.*/ro.build.host=localhost/" \
+  -e "/^ro\.product\.([a-z_]+\.)?(model|name)=.*[Gg][Aa][Mm][Mm][Aa] ?[Oo][Ss]/s/=.*/=Thimsy/" \
   -e "/^ro\.thimsy\.version=/d" \
   -e "/^ro\.thimsy\.release=/d" \
   -e "/^ro\.thimsy\.commit=/d" \
@@ -43,4 +49,14 @@ echo "ro.thimsy.version=$THIMSY" >>"$work/build.prop"
 [[ -z "$COMMIT" ]] || echo "ro.thimsy.commit=$COMMIT" >>"$work/build.prop"
 write_through "$work/build.prop" "$PROP"
 rm -rf "$work"
+steps="$(mktemp)"
+trap 'rm -f "$steps"' EXIT
+cat >"$steps" <<'EOF'
+# Name an older install left in userdata: GammaOS becomes Thimsy; a name the user chose stays.
+if nsenter -t 1 -m -- settings get global device_name 2>/dev/null | grep -qi 'gamma *os'; then
+    nsenter -t 1 -m -- settings put global device_name Thimsy
+fi
+
+EOF
+add_setup_steps "$1" "$steps"
 echo "version: $VERSION (ro.thimsy.version=$THIMSY${RELEASE:+, ro.thimsy.release=$RELEASE}${COMMIT:+, ro.thimsy.commit=$COMMIT})"

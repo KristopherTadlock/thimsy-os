@@ -1442,3 +1442,12 @@ OWNER_DECISIONS_45.md review50. Device checks beyond each feature's own list:
 - [ ] 3. The bottom screen's list (ES-DE, monitor main, no game): a flick keeps scrolling and the next tap selects; with the media viewer open on the monitor (X), a tap on the bottom screen's selected game starts nothing.
 - [ ] 4. Wi-Fi: Manage > Change Password on the home network with a typo. Pass: "Wrong password", the network stays in the list with its settings; the right key then joins. Wireless Debugging while a saved network is connecting: the menu answers at once.
 - [ ] 5. Search return: launch a game from the search on a fresh boot (XMB), hold Back 3 s. Pass: the menu lands on that game in its system list; after the next ordinary game it lands as usual, not on the old search hit.
+
+## Brand name (owner request 2026-12-10; OWNER_DECISIONS_45 brand-1..7)
+- [ ] 1. The name Windows shows: connect the Cube over USB (MTP) and start a long copy; the "is busy" text should name Thimsy. Defensive fix in `mods/05-version.sh` (rewrites GammaOS ro.product model/name, resets a GammaOS device_name once); cause unproven. If it still says GammaOS: `adb shell getprop | grep -i gamma` and `adb shell settings get global device_name`, send the output (brand-5).
+- [ ] 2. Settings > About phone and Nano's System Information: the model and name say Thimsy, nowhere GammaOS.
+- [ ] 3. Nano's menus in a few languages (for example German, Japanese, Russian): no "GammaOS" anywhere in the menus, dialogs and toasts (the installer's upstream references are kept on purpose, brand-2).
+- [ ] 4. Boot sequence on the Cube: power on and watch. Pass: the bootloader picture (Thimsy logo on midnight blue, no cube), then Android's boot animation when booting full Android (the logo fades in, stays), then Nano's boot screen; no cube anywhere.
+- [ ] 5. Settings > Handheld settings (full Android): the entry's icon is the Thimsy logo, readable at its size, and tinted like the other entries (light and dark theme). If it is too detailed to read, say so (brand-6).
+- [ ] 6. Look through the launcher icons of GammaEQ, GammaShares and the other prebuilt apps for a leftover cube (brand-7).
+- [ ] 7. MTP friendly name (brand-8): connect to a Windows PC that cached "GammaOS Next" for this device; the name becomes Thimsy and the manufacturer in the device properties reads Thimsy (was "unknown") (reconnect once; if it still shows the old name, uninstall the device in Device Manager once).

@@ -2097,6 +2097,10 @@ and its Java check the same way. Tests skip when what they need is missing.
   the vector logo and Android's Roboto, at the screen's own size, so they look
   the same and stay sharp on any screen, 640x480 included. The charging
   pictures and the fastboot logo are Anbernic's.
+- **Settings > Handheld settings** (full Android) shows the Thimsy logo as its icon, in place of
+  GammaOS's cube "G". `tools/branding/make_vector_icon.py` draws it from the same vector logo:
+  `python3 tools/branding/make_vector_icon.py installer/app/tool/thimsy.svg
+  packages/apps/Settings/res/drawable/ic_gammaos_toolbox.xml` (the file keeps its old name).
 - **Android's boot animation**, shown when the console boots into full
   Android, is the Thimsy logo fading in on the same midnight blue, in place
   of GammaOS's cube (`mods/58-bootanimation.sh`). It is drawn from the vector
