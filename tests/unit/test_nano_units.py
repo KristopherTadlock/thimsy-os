@@ -639,7 +639,12 @@ class HostTests(util.TestCase):
                      "EmuSyncInternalOnly.HakuxHardDiskStaysInternalAndStatesFollowTheCard",
                      "EmuSyncInternalOnly.EveryEntryHasItsFoldersAndNoName",
                      "EmuSyncInternalOnly.PlanForAFolderThatIsALink",
-                     "EmuSyncInternalOnly.PlanForARealFolderAndAFreshInstall"):
+                     "EmuSyncInternalOnly.PlanForARealFolderAndAFreshInstall",
+                     "EmuSyncInternalOnly.AzaharAndVita3kKeepAllOfTheirUserFolderInternal",
+                     "EmuSyncInternalOnly.TheirSettingsFilesStillFollowTheCard",
+                     "EmuSyncInternalOnly.PlanWholeBringsAnEarlierMoveBackOnlyWithTheCardIn",
+                     "EmuSyncInternalOnly.PlanWholeLeavesTheUsersOwnFoldersAndInternalOnesAlone",
+                     "EmuSyncInternalOnly.ReturnFolderNeverReplacesWhatIsThere"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_textwrap(self):

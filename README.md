@@ -928,12 +928,10 @@ It also changes Nano:
   profiles it keeps in its app folder stay there), PPSSPP, Flycast, DraStic
   if you install it (its whole system folder), M64Plus FZ (its game data,
   which it copies in and out around each game), ARMSX2 (its data folder,
-  without the BIOS, caches, resources and logs), ScummVM (its saves), Vita3K (its whole memory card and
-  system, installed games included) and Azahar (its own folders: `config`,
-  `sdmc`, `nand`, `sysdata`, `cheats`, `states`, `load`, `dump` and the like,
-  not its caches, logs and shader caches, and not games kept in its folder).
-  They reach the card by plain folder
-  paths, which GammaOS's MediaProvider allows every app. Azahar only takes a
+  without the BIOS, caches, resources and logs) and ScummVM (its saves).
+  Vita3K and Azahar are not moved: their whole user folder stays on internal
+  storage, as hakuX's hard disk does below (the paragraph after this list). They reach the card by plain folder
+  paths, which GammaOS's MediaProvider allows every app. SeedlessDS only takes a
   folder picked in Android's folder picker, so Nano gives it the card's folder
   that way, through system_server. Dolphin (`Config`, `GameSettings`,
   `StateSaves`, `GC`, `Wii`, `Load`, `ResourcePacks`, `ScreenShots`, `GBA`) and hakuX (its save states: `files/native/states`) have no setting
@@ -950,7 +948,33 @@ It also changes Nano:
   is and never deleted by Nano: delete `emulator_config/hakux/native/hdd` once
   hakuX runs well. With the card out nothing changes until it is back. The
   table of such folders is `emusync::internalOnly` (NanoEmuSync.cpp); Thimsy Base
-  has no hakuX. Apps reach `Android/data` and their own
+  has no hakuX. Azahar and Vita3K are the same, but whole: each has one user
+  folder it cannot split (Azahar's `CITRA_DIRECTORY`, Android's folder picker's
+  choice, holds `nand`, the virtual SD card `sdmc` with the installed titles,
+  updates, DLC and saves, `sysdata`, `config` and the rest; Vita3K's `pref-path`
+  holds `ux0` with its installed games and saves, and `ur0`, `vd0`, `os0`, `sa0`,
+  `pd0`, `vs0` and the other system partitions). All of it stays on internal
+  storage when the SD-card option is on: neither Setup nor Move Emulator Files to
+  microSD moves it or points the emulator at the card (their entries in the
+  table are of the whole kind). Only their small settings files follow the card
+  as before (`shared_prefs` for both, Vita3K's `config.yml`). A folder an earlier
+  build moved to the card (`emulator_config/azahar`, `emulator_config/vita3k`) is
+  brought back by Setup and Move Emulator Files to microSD with the card in:
+  each folder is copied to internal storage beside its place (checked file by
+  file, and the room on internal storage first; with too little room the
+  emulator stays on the card and the move says so), compared with the card's,
+  renamed into place, and only then the emulator is pointed at it: Vita3K's
+  `pref-path` back at its default `Android/data/org.vita3k.emulator/files/vita`,
+  Azahar given `Internal storage/azahar` through the folder picker's grant. A
+  folder there that already holds something of the emulator's is never replaced:
+  the copy goes to the same name with `-from-microsd` after it, and if that is
+  taken too nothing is copied. The copy on the card is left and never deleted by
+  Nano; delete it yourself once the emulator runs well. With the card out nothing
+  changes until it is back. A big Vita3K folder (games) takes a while: the move
+  shows its progress, and after a game only a folder under 64 MB comes back by
+  itself (the rest is offered in Move Emulator Files to microSD). An Azahar folder
+  you picked on the card yourself (its 3DS games folder, say) stays where it is.
+  Apps reach `Android/data` and their own
   folder directly here, not through FUSE, so they follow it. The links name
   the card's own mount (`/mnt/media_rw/<card>`), not `/storage/<card>`:
   Thimsy mounts a card's files with group `sdcard_rw`, and ProcessList gives
@@ -980,9 +1004,10 @@ It also changes Nano:
   saves and states in its app folder or a folder of their own, they move to
   `emulator_config/seedlessds`, given to it like Azahar's folder. An emulator
   that keeps its files on the card needs the card in to start.
-- The move never copies games: Azahar's 3DS games, PSP disc images in
+- The move never copies games: PSP disc images in
   PPSSPP's `PSP` folder, ARMSX2's disc images and DS games found among an
-  emulator's files stay where they are. An emulator whose folder is on the
+  emulator's files stay where they are (Azahar's and Vita3K's installed games are
+  in the folders that stay on internal storage). An emulator whose folder is on the
   card already (its 3DS games folder, say) keeps using it there. An emulator
   that cannot move (no room for it on the card, a folder that cannot be read,
   a file that does not copy) is left as it was, and the others still move; the
