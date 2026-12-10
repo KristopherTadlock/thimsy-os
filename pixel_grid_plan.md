@@ -839,3 +839,38 @@ build must confirm `SkShader::makeWithWorkingColorSpace` in this Skia.
 
 **Next (designed, not started)**: `pixel_grid_frame_plan.md`: frame-anchored grids from a table of
 known native sizes (`tools/pixel_grid/native_resolutions.csv`), durable aspect ratios.
+
+## 18. On-screen notifications and the grid recording (2026-12-09)
+
+Testing build 49 on the Cube (a two-hour run of random RetroArch games): RetroArch's toasts ("Auto-loading
+save state ... succeeded") were the main cause of wrong counts; with notifications off 9 of 10 games locked
+true. Owner rule: a toast may move the grid while it's up, but it must come back when the toast closes; on the
+Cube (1:1) toasts are in the black bars, on most other screens they're over the picture.
+
+- **Toast in a bar** (`AxisTracker::withoutOverlay`): a small detached island at one end of the content
+  (`mainBlock`) that pulls it off the frame's centre is left out of the span. Pictures are centred, so a
+  detached part of a centred picture (a HUD under a black gap) stays; while locked, so does an island inside
+  the lock.
+- **Snap-back** (`Tuning::snapBackNs`): content at least a native pixel inside the lock (or inside the span
+  it was locked on) at one end only is a move after a second, as dark scenery at one edge may come back; at
+  once (the usual 2 frames) when the content is centred and the lock isn't. Before, only both ends shrunk
+  was a move, so a lock a toast widened stayed wide for good (the span union only grows).
+- **Re-check of suspect locks** (`Tuning::verifyFrames`, `AxisTracker::verifyLock`): a toast's text can lock
+  a finer grid (SNES 464/1.552 for 256/2.812, GBA 480/1.5, WonderSwan 496/1.452), which every later frame
+  also fits: coherence rates a finer grid higher, so the lock's own check never drops it. A lock made while
+  the other axis had none, or with a toast up, is suspect; when a toast in a bar comes or goes, or the other
+  axis's lock changes, it is checked again on up to 6 frames (ending on the first that finds the lock's own
+  grid), and a coarser grid a fresh estimate finds decisively on 2 of them replaces it. Only coarser: a
+  correct fine lock on blocky frames stays (`BlockyFramesKeepTheFinerLock`).
+- **Results** (host, 14 synthetic cases: the Cube's bars, a full-screen picture, a 640x480 screen; toast
+  after the lock and from the first frame): build 49 left 7 and 9 locks wrong; now none, back within 4
+  frames, except SNES at 2.5x on 640x480 (238-268 frames: the fine tries' rate limit, open). The capture
+  table and the crop sweep are identical to build 49; cost the same as build 49 on every bench content type.
+  Tests: `ToastInTheBarLeavesTheLockAlone`, `ToastOverThePictureSnapsBack`, `LockMadeOnAToastIsReplaced`,
+  `ToastOverAFullScreenPictureIsReplaced`, `DarkEdgeKeepsTheLock` (the first four fail on build 49).
+
+**Grid recording** (`ThimsyGridRecord.h`, `sys.gammaos.shader.crop.record`, userdebug): every frame the
+worker analyses (Pass A's readback as received, time, generation, orientation) and the locks it published,
+to `/data/misc/wmtrace/thimsy_grid_*.tgr`; `tools/pixel_grid/grid_pull.sh` pulls them and
+`tools/pixel_grid/grid_replay.cpp` replays them through any copy of the grid code, so a fix can be judged on
+the frames the Cube really saw. Not compiled for Android yet.
