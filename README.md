@@ -1926,7 +1926,9 @@ so it is never run.
 The distribution has its keys removed (the Firebase, ad and OAuth values are
 the placeholder `REPLACE_WITH_YOUR_OWN_VALUE`), so this build has no cloud
 sign-in, cloud saves, ads or purchases; the emulator itself needs none of
-them. It writes to `out/yabasanshiro2/`:
+them. The ads SDK refuses the placeholder app ID as the app starts (thimsy1
+died before its first screen), so `patches/0004` gives it an ID of the right
+form that belongs to no account; with no Google Play services no ad loads. It writes to `out/yabasanshiro2/`:
 
 - `YabaSanshiro2-<version>-thimsy<N>.apk`, signed with a **throwaway debug
   key** made inside the container (`work/yabasanshiro2/debugkey.jks`), not
@@ -1956,7 +1958,7 @@ them. It writes to `out/yabasanshiro2/`:
 - `YabaSanshiro2-LICENSE.txt` (the distribution's GPL texts) and `SHA256SUMS`.
 
 To mirror a build: upload those files to a release of this repo (`app-mirror-2`
-has the first), then put the APK's file name, `url` and `sha256` in its line in
+has thimsy1 and thimsy2, and a `SHA256SUMS` listing both), then put the APK's file name, `url` and `sha256` in its line in
 `mods/added-apps.txt` (`source=` is the mirrored source tarball) and bump
 `THIMSY_BUILD` in `tools/yabasanshiro2/build.sh` before the next patch set.
 
