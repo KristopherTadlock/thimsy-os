@@ -29,7 +29,8 @@ class Sync(util.TestCase):
         if not gxx:
             self.skipTest("g++ isn't on PATH")
         patch = util.slurp(units.PATCH, text=True)
-        rels = ("NanoHotkeys.h", "NanoHotkeys.cpp", "NanoHotkeyCombo.h", "NanoJson.h", "NanoJson.cpp")
+        rels = ("NanoHotkeys.h", "NanoHotkeys.cpp", "NanoHotkeyCombo.h", "NanoJson.h", "NanoJson.cpp",
+                "NanoProvisionFile.h", "NanoProvisionFile.cpp")
         work = self.path("src")
         os.makedirs(work)
         for rel, text in zip(rels, units.nano_sources(rels, patch)):
@@ -41,7 +42,8 @@ class Sync(util.TestCase):
         stubs = os.path.join(FIXTURE, "stubs")
         self.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Werror", "-I", stubs, "-I", units.GTEST, "-I", work,
                                 os.path.join(FIXTURE, "ra_combo_test.cpp"), os.path.join(work, "NanoHotkeys.cpp"),
-                                os.path.join(work, "NanoJson.cpp"), "-o", exe], timeout=300))
+                                os.path.join(work, "NanoJson.cpp"),
+                                os.path.join(work, "NanoProvisionFile.cpp"), "-o", exe], timeout=300))
         cfgs = self.path("cfgs")
         os.makedirs(cfgs)
         proc = self.assertOk(util.run([exe], env=dict(os.environ, THIMSY_WORK=os.path.realpath(cfgs))))

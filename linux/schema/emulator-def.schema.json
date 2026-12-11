@@ -120,6 +120,16 @@
     "slug": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$"},
     "system": {"type": "string", "pattern": "^[a-z0-9_.-]{1,64}$"},
     "path": {"type": "string", "pattern": "^/[^\\u0000-\\u001f{}]*$"},
+    "rotation_settings": {
+      "type": "object",
+      "propertyNames": {"type": "string", "pattern": "^[A-Za-z0-9_.-]([A-Za-z0-9_. -]{0,62}[A-Za-z0-9_.-])?$"},
+      "additionalProperties": {
+        "type": "object",
+        "propertyNames": {"type": "string", "pattern": "^[A-Za-z0-9_.-]{1,64}$"},
+        "additionalProperties": {"type": "string", "pattern": "^[^\\u0000-\\u001f]*$"}
+      },
+      "description": "Ini sections, each with its settings and their values: {\"<section>\": {\"<key>\": \"<value>\"}}. At most 16 settings a rotation."
+    },
     "template_path": {"type": "string", "pattern": "^(/|\\{(card|home)\\}/?)[^\\u0000-\\u001f]*$"},
     "token": {"type": "string", "minLength": 1, "pattern": "^[^\\u0000-\\u001f]*$"},
     "linux_entry": {
@@ -145,9 +155,21 @@
           "additionalProperties": false,
           "properties": {
             "mode": {"enum": ["none", "sdl", "hook", "config"]},
-            "keys": {"type": "array", "maxItems": 32, "items": {"type": "string", "minLength": 1}, "description": "With mode config: the settings keys a portrait panel's rotation is written to."}
+            "file": {"type": "string", "pattern": "^(/|\\{(home|config)\\})[^\\u0000-\\u001f]*$", "description": "With mode config: the ini file the values go in ({config} when absent)."},
+            "values": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["0", "90", "180", "270"],
+              "properties": {
+                "0": {"$ref": "#/definitions/rotation_settings"},
+                "90": {"$ref": "#/definitions/rotation_settings"},
+                "180": {"$ref": "#/definitions/rotation_settings"},
+                "270": {"$ref": "#/definitions/rotation_settings"}
+              },
+              "description": "With mode config: the settings written before each launch for its rotation (0 docked or on a landscape panel, else the panel's: counter-clockwise degrees, as video_rotation and launch.json's rotation). Set whatever they were (the panel's turn is not the user's); the file and its folder are made when missing. Image definitions only (W40-D2e)."
+            }
           },
-          "description": "How a portrait panel is turned for this game."
+          "description": "How a portrait panel is turned for this game: none, sdl (Thimsy's SDL turns the window), hook, or config (the emulator's own rotation setting; Thimsy's SDL is then told not to turn it)."
         },
         "first_frame_timeout_s": {"type": "integer", "minimum": 1, "maximum": 300, "description": "The stage's wait for the game's first frame (default 20)."},
         "close": {

@@ -78,6 +78,7 @@
 #pragma once
 
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -87,6 +88,7 @@
 
 #include "ControlKeys.h"
 #include "NanoEmuDefs.h"
+#include "NanoJson.h"
 #include "NanoPlatform.h"
 #include "thimsy/padd_protocol.h"
 
@@ -111,6 +113,9 @@ extern const char kLaunchVerb[];
 // 4.17) and the autoconfig folder the append config names (prepareAutoconfig).
 extern const char kLaunchJsonFile[];
 extern const char kAppendFile[];
+// Thimsy's SDL turns the picture for the panel unless this is 0 (the SDL patch): set for a config
+// rotation, whose emulator turns its own picture (W40-D2e).
+extern const char kSdlRotateVar[];
 extern const char kAutoconfigDir[];
 // Where the retroarch-joypad-autoconfig package installs the udev profiles for common pads (P-56).
 // Defined here, not in Launcher.cpp: Options' default constructor names it, and code that builds an
@@ -150,6 +155,9 @@ struct Options {
     // Sends a thimsy-session request; empty: controlkeys::sessionRequest (the one sequence every
     // request of Nano's shares).
     std::function<void(const std::string& verb)> sessionRequest;
+    // The lock every provisioning run takes before it writes an emulator's settings ("": the
+    // hotkeys' and RetroArch's, nanora::kRaConfigLock), held while a config rotation is written.
+    std::string provisionLock;
 };
 
 // RetroArch's Android package: a package launch of it, or of no package (launch_app "", which Nano
@@ -241,6 +249,10 @@ struct LaunchPlan {
     int firstFrameTimeoutS = 20;
     std::string exitKey;
     std::string rotationMode = "none";
+    // A config rotation (W40-D2e): the emulator's settings file (filled) and the settings for each
+    // launch rotation, written before the game starts (applyRotationSettings).
+    std::string rotationFile;
+    std::map<int, std::vector<android::nanoemudefs::RotationSetting>> rotationValues;
     bool sdl = false;                 // an SDL program
     bool retroarch = false;           // RetroArch: the append config is written
     std::string rom;                  // the content ("" for none)
@@ -331,6 +343,18 @@ bool prepareAutoconfig(const std::string& dir, const std::string& shippedDir, co
 std::string launchJson(const LaunchPlan& plan, const GameFacts& facts, const std::vector<EnvVar>& variables);
 // launch.json's rotation: 0 while docked, else the panel's (90, 180 or 270; anything else is 0).
 int launchRotation(const GameFacts& facts);
+
+// A config rotation's settings (W40-D2e, DECISIONS.md CU-W40-D2-7): the plan's values for
+// `rotation` (launchRotation's degrees) as provision rules, one ini set rule a section in the
+// definition's order (nanoprovision::iniSetRule). None for any other mode or a rotation the
+// definition does not name.
+std::vector<android::njson::Value> rotationRules(const LaunchPlan& plan, int rotation);
+// Writes them into the plan's settings file before the game starts, with the provisioning lock at
+// lockPath held: the file's folder is made when missing (the emulator's first start), the file too,
+// and each value is set whatever it was, since the panel's turn is not the user's to change. The
+// shared writer leaves a file reached through a link alone. False with *error when nothing could be
+// written; the launch goes on (the picture is then turned wrong, not lost).
+bool applyRotationSettings(const LaunchPlan& plan, int rotation, const std::string& lockPath, std::string* error);
 
 // ---- Running emulators and RetroArch's files ----
 
