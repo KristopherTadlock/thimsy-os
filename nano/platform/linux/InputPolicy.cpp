@@ -26,8 +26,10 @@
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <sys/un.h>
+#include <time.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <memory>
 #include <string>
 #include <utility>
@@ -54,26 +56,98 @@ std::string prop(const char* key) {
     return v;
 }
 
-bool interceptOn() {
-    char v[PROPERTY_VALUE_MAX] = {};
-    property_get(kInterceptKey, v, "");
-    return strcmp(v, "1") == 0;
+// One request on the tap connection (padd_settings.d/router.inc): one packet, never blocking.
+bool request(int fd, const char* text) {
+    const size_t n = strlen(text);
+    return send(fd, text, n, MSG_NOSIGNAL | MSG_DONTWAIT) == static_cast<ssize_t>(n);
 }
 
 }  // namespace
 
-LinuxInputPolicy::LinuxInputPolicy(Options options) : options_(std::move(options)) {
-    if (interceptOn()) {
-        ALOGW("%s was left on by an earlier Nano: giving the pad back", kInterceptKey);
-        property_set(kInterceptKey, "0");
-    }
+namespace {
+std::atomic<LinuxInputPolicy*> gActive{nullptr};
+
+int64_t monotonicMs() {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return static_cast<int64_t>(ts.tv_sec) * 1000 + ts.tv_nsec / 1000000;
 }
+}  // namespace
+
+LinuxInputPolicy::LinuxInputPolicy(Options options) : options_(std::move(options)) {}
 
 LinuxInputPolicy::~LinuxInputPolicy() {
+    LinuxInputPolicy* self = this;
+    gActive.compare_exchange_strong(self, nullptr);
     std::lock_guard<std::mutex> lock(mu_);
-    if (silenced_) property_set(kInterceptKey, "0");
     silenced_ = false;
-    closeTapLocked();
+    closeTapLocked();  // a closed connection gives its lease back at once
+}
+
+LinuxInputPolicy* active() { return gActive.load(); }
+
+void LinuxInputPolicy::standby(bool on) {
+    std::lock_guard<std::mutex> lock(mu_);
+    standby_ = on;
+    if (silenced_) return;  // the lease's connection: silenceGamePad(false) decides
+    if (!on) {
+        closeTapLocked();
+        return;
+    }
+    if (tap_ >= 0) return;
+    const int64_t now = monotonicMs();
+    if (lastStandbyTryMs_ != 0 && now - lastStandbyTryMs_ < kStandbyRetryMs) return;
+    lastStandbyTryMs_ = now;
+    tap_ = connectTap();
+    if (tap_ >= 0) ALOGI("standby: connected to %s (no lease)", options_.tapPath.c_str());
+}
+
+bool LinuxInputPolicy::drainLocked() {
+    bool summoned = false;
+    unsigned char buf[kMaxPacket];
+    for (;;) {
+        ssize_t n = recv(tap_, buf, sizeof buf, MSG_DONTWAIT);
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0) {
+            if (errno != EAGAIN && errno != EWOULDBLOCK) closeTapLocked();
+            break;
+        }
+        if (n == 0) {
+            closeTapLocked();  // padd exited: the next standby() or silence connects again
+            break;
+        }
+        for (size_t off = 0; off + kRecordSize <= static_cast<size_t>(n); off += kRecordSize) {
+            uint16_t type;
+            memcpy(&type, &buf[off], sizeof type);
+            if (type == kTapSummonRecord) summoned = true;
+        }
+    }
+    return summoned;
+}
+
+size_t LinuxInputPolicy::readStandby() {
+    std::lock_guard<std::mutex> lock(mu_);
+    if (silenced_ || tap_ < 0) return 0;
+    // padd gives every connected client a lease with a summon (overlay.md 4.4). Read while the pad
+    // is not silenced, a summon's lease is one Nano did not take (the menu came up touch-only, or
+    // not at all): given back at once, so the game keeps its pad.
+    if (drainLocked() && tap_ >= 0) {
+        ALOGI("standby: a summon's lease not taken: given back");
+        if (!request(tap_, kTapLeaseOff)) closeTapLocked();
+    }
+    return 0;
+}
+
+int LinuxInputPolicy::leaseTap() const {
+    int fd = connectTap();
+    if (fd < 0) return -1;
+    if (!request(fd, kTapLeaseOn)) {
+        const int e = errno;
+        close(fd);
+        errno = e;
+        return -1;
+    }
+    return fd;
 }
 
 int LinuxInputPolicy::connectTap() const {
@@ -117,22 +191,39 @@ void LinuxInputPolicy::silenceGamePad(bool on) {
     std::lock_guard<std::mutex> lock(mu_);
     if (on == silenced_) return;
     if (on) {
-        // The tap first, so the first batch padd sends it after the switch is not missed.
-        int fd = connectTap();
+        // The standby connection, when there is one: what waited on it was sent before the menu
+        // took the pad (a summon's record, a batch padd sent with a summon's lease), and is
+        // dropped, as the overlay's show drains the device nodes on Android. Then the lease, asked
+        // again: padd's summon may have given it already, and asking twice holds one.
+        if (tap_ >= 0) {
+            drainLocked();
+            if (tap_ >= 0 && request(tap_, kTapLeaseOn)) {
+                silenced_ = true;
+                ALOGI("silenceGamePad: on (padd's intercept lease; the menu reads %s)", options_.tapPath.c_str());
+                return;
+            }
+            closeTapLocked();
+        }
+        // Connected first, then the lease asked on the same connection, so the first batch padd
+        // sends once intercept is on is not missed.
+        int fd = leaseTap();
         if (fd < 0) {
             ALOGW("silenceGamePad: padd's tap %s: %s; leaving the pad to the game", options_.tapPath.c_str(),
                   strerror(errno));
             return;
         }
         tap_ = fd;
-        property_set(kInterceptKey, "1");
         silenced_ = true;
-        ALOGI("silenceGamePad: on (padd intercept; the menu reads %s)", options_.tapPath.c_str());
+        ALOGI("silenceGamePad: on (padd's intercept lease; the menu reads %s)", options_.tapPath.c_str());
     } else {
-        property_set(kInterceptKey, "0");
+        // The lease given back. The connection is closed (which alone would give it back too),
+        // unless it stays as the standby connection.
+        bool sent = tap_ >= 0 && request(tap_, kTapLeaseOff);
+        if (tap_ >= 0 && !sent)
+            ALOGW("silenceGamePad: %s: %s; closing it gives the lease back", options_.tapPath.c_str(), strerror(errno));
         silenced_ = false;
-        closeTapLocked();
-        ALOGI("silenceGamePad: off");
+        if (!standby_ || !sent) closeTapLocked();
+        ALOGI("silenceGamePad: off%s", tap_ >= 0 ? " (the connection kept for standby)" : "");
     }
 }
 
@@ -150,9 +241,9 @@ size_t LinuxInputPolicy::readTap(std::vector<struct input_event>* out, std::vect
     std::lock_guard<std::mutex> lock(mu_);
     if (!silenced_) return 0;
     if (tap_ < 0) {
-        tap_ = connectTap();  // padd restarted: its new tap, still under the key we set
+        tap_ = leaseTap();  // padd restarted: its new tap, and the lease asked again there
         if (tap_ < 0) return 0;
-        ALOGI("readTap: reconnected to %s", options_.tapPath.c_str());
+        ALOGI("readTap: reconnected to %s, intercept asked again", options_.tapPath.c_str());
     }
     size_t added = 0;
     std::vector<unsigned char> buf(kMaxPacket);
@@ -173,7 +264,7 @@ size_t LinuxInputPolicy::readTap(std::vector<struct input_event>* out, std::vect
         }
         struct timeval now;
         gettimeofday(&now, nullptr);
-        int player = 0;  // the packet's pad record says whose it is
+        int player = 0;  // the packet's pad record says whose it is; 0: a keyboard's (no pad state)
         for (size_t off = 0; off + kRecordSize <= static_cast<size_t>(n); off += kRecordSize) {
             uint16_t type, code;
             int32_t value;
@@ -206,7 +297,11 @@ size_t LinuxInputPolicy::readTap(std::vector<struct input_event>* out, std::vect
 }
 
 std::unique_ptr<LinuxInputPolicy> create(Options options) {
-    return std::unique_ptr<LinuxInputPolicy>(new LinuxInputPolicy(std::move(options)));
+    // The newest one made is the one the platform's seams reach (MenuFeed.cpp): LinuxPlatform makes
+    // one, and a test makes its own.
+    std::unique_ptr<LinuxInputPolicy> p(new LinuxInputPolicy(std::move(options)));
+    gActive.store(p.get());
+    return p;
 }
 
 }  // namespace input

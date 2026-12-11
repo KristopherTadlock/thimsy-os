@@ -20,29 +20,30 @@
 // padd already keeps the pad's source nodes from everyone else. So deviceOpened and deviceClosing
 // do nothing.
 //
-// silenceGamePad is padd's intercept (G3a, linux/src/thimsy-padd/src/io/Control.h):
-//   on:  connects to padd's tap (SOCK_SEQPACKET, /run/thimsy/padd-tap.sock), then sets
-//        sys.thimsy.padd.intercept to "1". padd then releases every held button and centres every
-//        axis on its pad, forwards nothing to it, and sends the pad's events to the tap instead: one
-//        packet per batch of 8-byte {type, code, value} records ending in SYN_REPORT. When the tap
-//        can't be reached, the key is left alone: a game that keeps the pad is better than a menu
-//        that gets no input.
-//   off: sets the key to "0", then closes the tap.
+// silenceGamePad is padd's intercept, a lease held on a tap connection (padd's core/Router.h; overlay.md
+// section 8, guard 3; DECISIONS.md CU-PADD-ROUTER-8, CU-W40-D3-1):
+//   on:  connects to padd's tap (SOCK_SEQPACKET, /run/thimsy/padd-tap.sock) and sends "intercept on"
+//        (kTapLeaseOn, one packet). padd then releases every held button and centres every axis on
+//        its pad and on every external pad's mirror, forwards nothing to them, grabs the keyboards,
+//        and sends all their events to the tap instead: one packet per batch of 8-byte
+//        {type, code, value} records ending in SYN_REPORT. When the tap can't be reached, nothing is
+//        silenced: a game that keeps the pad is better than a menu that gets no input.
+//   off: sends "intercept off" (kTapLeaseOff), then closes the connection, or keeps it as the
+//        standby connection (standby()). A closed connection gives its lease back at once too, so a
+//        Nano that dies while silenced gives the pad back.
+// sys.thimsy.padd.intercept is only padd's mirror of its state: Nano never writes it.
 // While silenced, the menu's input from every pad arrives only on the tap (docs/linux/controls.md
-// 4.8: thimsy-padd silences Thimsy Gamepad and every external pad's mirror): readTap() turns its
-// packets into struct input_event records, as Nano's evdev loop reads them. Each packet starts with
-// a pad record (type kTapPadRecord, code the player number: 1 is the built-in pad; value the pad's
-// code family, nano/NanoPadStandard.h's PadCodes), which readTap consumes: it reads the packet's face
-// buttons by their print, and its top and left buttons at their positions, through nano/NanoAbxy.h
-// with that pad's own state and family (setCodes, unswapTagged), as Nano's evdev loop reads each device, and says which player each
-// event came from. A summon record (type kTapSummonRecord, overlay.md 4.2) is passed through as an
-// event of that type for the overlay's summon handler. Reading the tap in
-// that loop is not done yet: it needs an edit to NanoMenuInput.cpp's pollInput outside the grab
-// (G7-input's report and DECISIONS.md give the follow-up), and no Linux code path turns silencing on
-// before the Quick Menu over a running game exists.
-//
-// A "1" left by an earlier Nano that died while silenced would keep every game without the pad, so
-// create() clears it.
+// 4.8): readTap() (the menu feed, nanoseam::readMenuFeed) turns its packets into struct input_event records, as
+// Nano's evdev loop reads them, and pollInput reads them after the device nodes. Each packet starts
+// with a pad record (type kTapPadRecord, code the player number: 1 is the built-in pad, 0 a grabbed
+// keyboard, padd's kTapKeyboardPlayer; value the pad's code family, nano/NanoPadStandard.h's
+// PadCodes), which readTap consumes:
+// a pad's face buttons are read by their print, and its top and left buttons at their positions,
+// through nano/NanoAbxy.h with that pad's own state and family (setCodes, unswapTagged), as Nano's
+// evdev loop reads each device; a keyboard's keys are passed as read, with no pad state. A summon
+// record (type kTapSummonRecord, overlay.md 4.2: padd's hotkey layer, which keeps the function
+// button from the menu, saw a summon chord while the menu was shown) is passed through as an event of
+// that type (nanoseam::kMenuSummonEvent, seams/MenuFeed.h) for pollInput's summon handler.
 //
 // digitizerMount (W40-C10) reads the device keys thimsy-prop writes from device.json's touch block
 // (kTouchKey and the three below) and turns them into the mounting with nanotouch::mountFromDevice:
@@ -69,6 +70,8 @@ namespace input {
 using thimsy::padd::kDefaultTapPath;
 using thimsy::padd::kInterceptKey;
 using thimsy::padd::kTapPadRecord;
+using thimsy::padd::kTapLeaseOff;
+using thimsy::padd::kTapLeaseOn;
 using thimsy::padd::kTapSummonRecord;
 
 // The device keys (docs/linux/IMPLEMENTATION.md B.9, "Device keys").
@@ -96,27 +99,46 @@ class LinuxInputPolicy : public nanoplat::InputPolicy {
 
     // Whether silenceGamePad(true) took effect and silenceGamePad(false) has not been called since.
     bool silenced() const;
-    // The tap's socket while silenced, for poll() (POLLIN); -1 otherwise, and after padd closed it.
+    // The tap's socket while silenced, or the standby connection; -1 when neither, and after padd
+    // closed it.
     int tapFd() const;
     // Appends the events of every packet waiting on the tap, stamped with the time they were read,
     // and returns how many it appended; never blocks. A record cut short at a packet's end is
     // dropped. Pad records are consumed: players, when given, gets each appended event's player
-    // (0 for a packet without a pad record, from an older padd; its face buttons are passed as
-    // read). When padd closes the tap (it exited), the socket is closed and the next call tries to
-    // reconnect, so a restarted padd's tap is picked up while still silenced.
+    // (0 for a keyboard's packet, or one without a pad record: its keys are passed as read). When
+    // padd closes the tap (it exited), the socket is closed and the next call tries to reconnect and
+    // asks for the lease again, so a restarted padd's tap is picked up while still silenced.
     size_t readTap(std::vector<struct input_event>* out, std::vector<int>* players = nullptr);
 
+    // The standby connection (nanoseam::menuFeedStandby, CU-W40-D3-1): on, the tap is kept connected
+    // with no lease while the pad is the game's (tried again at most once a second while padd is not
+    // there), so padd's summon gives this Nano the lease at the chord itself (overlay.md 4.4); off,
+    // it is closed. silenceGamePad(false) keeps the lease's connection as the standby one.
+    void standby(bool on);
+    // While not silenced: reads and drops what waits on the standby connection; a summon's record
+    // among it is a lease padd gave that this Nano did not take, which is given back at once.
+    // Returns 0 (no events). Never blocks.
+    size_t readStandby();
+
  private:
+    static constexpr int64_t kStandbyRetryMs = 1000;
+    bool drainLocked();  // reads and drops every waiting packet; true when a summon record was among them
     int connectTap() const;  // a connected, non-blocking socket, or -1 (errno set)
+    int leaseTap() const;    // connectTap, then "intercept on" sent on it; -1 (errno set) if either fails
     void closeTapLocked();
 
     const Options options_;
     mutable std::mutex mu_;
     bool silenced_ = false;  // guarded by mu_
+    bool standby_ = false;   // guarded by mu_
+    int64_t lastStandbyTryMs_ = 0;  // guarded by mu_
     int tap_ = -1;           // guarded by mu_
 };
 
+// Made by create; the newest one made is active() until it is destroyed (the platform's own, which
+// LinuxPlatform makes; the seams in MenuFeed.cpp reach it there).
 std::unique_ptr<LinuxInputPolicy> create(Options options = Options());
+LinuxInputPolicy* active();
 
 }  // namespace input
 }  // namespace nanolinux
