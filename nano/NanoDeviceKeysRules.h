@@ -1,9 +1,10 @@
 // The function button's tap and hold (HOTKEYS.md, Devices): what a press of it does when let go, and
-// what holding it on its own does. Header only and plain C++, with none of NanoDeviceKeys.cpp's table
+// what holding it on its own does; Back's release; whether the button is the system's. Header only and plain C++, with none of NanoDeviceKeys.cpp's table
 // reading, so Nano, drastic-nano, the host tests and Linux's thimsy-padd (its hotkey layer,
 // docs/linux/controls.md 6) share one copy; ThimsyDeviceKeys.java (PhoneWindowManager) follows the
-// same rules, held to the same cases (test/fixtures/devkeys/cases.json, function_release and
-// function_hold). NanoDeviceKeys.h includes it.
+// same rules, held to the same cases (test/fixtures/devkeys/cases.json, function_release,
+// function_hold and back_release). NanoDeviceKeys.h includes it. backRelease and functionToSystem
+// moved here from NanoDeviceKeys.h (CU-W40-C4-1), so padd no longer writes them again.
 #pragma once
 
 namespace android {
@@ -34,6 +35,26 @@ inline FunctionHold functionHold(bool home, bool hotkeys) {
     if (home) return FunctionHold::Home;
     return hotkeys ? FunctionHold::Quit : FunctionHold::Nothing;
 }
+
+// What a Back key does when it is let go (it acts on release, never on press). used: another key
+// went down while it was held. Where Back doubles as the function button, a tap is Back, a hold of
+// 1 to 3 s the Quick Menu, and a longer hold was the hold to quit; elsewhere anything short of the
+// 10 s recovery hold is Back. ThimsyDeviceKeys.backRelease is the same.
+enum class BackRelease { Nothing, Back, QuickMenu };
+constexpr long kSharedBackTapMs = 1000;
+constexpr long kSharedBackMenuMs = 3000;
+inline BackRelease backRelease(bool sharedBack, bool used, long heldMs) {
+    if (used || heldMs < 0) return BackRelease::Nothing;
+    if (sharedBack) {
+        if (heldMs < kSharedBackTapMs) return BackRelease::Back;
+        return heldMs < kSharedBackMenuMs ? BackRelease::QuickMenu : BackRelease::Nothing;
+    }
+    return heldMs < kRecoveryHoldMs ? BackRelease::Back : BackRelease::Nothing;
+}
+
+// The function button is the system's rather than the app's: Toolbox's "Anbernic Button Opens Quick
+// Menu" is on (switchOn), or the key is HOME, which can't be given to an app (never on Linux).
+inline bool functionToSystem(bool home, bool switchOn) { return home || switchOn; }
 
 }  // namespace devkeys
 }  // namespace android

@@ -346,3 +346,114 @@ TEST(RouterLease, ASummonWithNoTapClientLetsASequenceGoOn) {
     a.router->tick(1160 * kMs);
     EXPECT_TRUE(a.host.called("keys KEY_PAGEDOWN 1"));
 }
+
+// ---- Back held 3 s (nano/NanoBackHold.h; ThimsyBackHold on Android, DECISIONS.md CU-W40-C4-2) ----
+
+namespace {
+
+// The test device with a Back button (tests/traces/back-device.json), a game under a stage, Nano's
+// menu over it and one tap client (the overlay).
+struct BackDev {
+    LeaseHost host;
+    std::unique_ptr<Router> router;
+    int keys = -1;
+
+    BackDev() {
+        host.store = {{pp::kOverlayPathKey, "a"}, {pp::kStagePidKey, "100"}};
+        PadSpec spec;
+        std::string err;
+        EXPECT_TRUE(loadPadSpec(padd_test::linuxDir() + "/src/thimsy-padd/tests/traces/back-device.json", &spec, &err))
+            << err;
+        router.reset(new Router(spec, &host));
+        keys = router->spec().sourceIndex("keys");
+        std::vector<std::optional<SourceCaps>> caps(router->spec().sources.size());
+        SourceCaps k;
+        k.keys = {BTN_SOUTH, BTN_EAST, BTN_TR, BTN_SELECT, BTN_START, KEY_BACK};
+        caps[keys] = k;
+        SourceCaps h;
+        h.keys = {BTN_BACK};
+        caps[router->spec().sourceIndex("home")] = h;
+        router->begin(0);
+        router->attachPad(caps);
+        router->padReady("event9", 0);
+        router->tapConnected(7, 0);
+        host.calls.clear();
+    }
+    void back(int value, int64_t ms) {
+        SourceEvent e;
+        e.source = keys;
+        e.type = EV_KEY;
+        e.code = KEY_BACK;
+        e.value = value;
+        router->padEvent(e, ms * kMs);
+        SourceEvent syn;
+        syn.source = keys;
+        syn.type = EV_SYN;
+        syn.code = SYN_REPORT;
+        router->padEvent(syn, ms * kMs);
+    }
+};
+
+}  // namespace
+
+TEST(RouterBackHold, HeldThreeSecondsTheOverlayComesUpAndIsAskedToGoHome) {
+    BackDev d;
+    d.host.store[pp::kHomeAckKey] = "4";  // an answer an earlier request left: the new number is above it
+    d.back(1, 1000);
+    d.router->tick(1500 * kMs);  // the long press: the game's quit
+    d.host.calls.clear();
+    d.router->tick(4000 * kMs);
+    EXPECT_TRUE(d.router->intercept());
+    EXPECT_TRUE(d.router->leased(7));
+    EXPECT_EQ(d.host.store[pp::kShowOverlayKey], "1");
+    EXPECT_EQ(d.host.store[pp::kGoHomeKey], "5");
+    EXPECT_LT(d.host.at("set sys.gammaos.nano.show_overlay=1"), d.host.at("set sys.gammaos.nano.go_home=5"));
+    EXPECT_FALSE(d.host.called("stage close"));  // the long press already quit it
+    EXPECT_EQ(d.router->nextDeadlineNs(), 5500 * kMs);  // the check that Nano answered
+    // The overlay answers: nothing more.
+    d.host.store[pp::kHomeAckKey] = "5";
+    d.host.calls.clear();
+    d.router->tick(5500 * kMs);
+    EXPECT_EQ(d.host.calls, std::vector<std::string>{});
+}
+
+TEST(RouterBackHold, WithTheMenuShownItQuitsTheGameBehindIt) {
+    BackDev d;
+    ASSERT_TRUE(d.router->tapRequest(7, pp::kTapLeaseOn, 10 * kMs));  // the menu is up
+    d.host.calls.clear();
+    d.back(1, 1000);
+    d.router->tick(4000 * kMs);
+    EXPECT_EQ(d.host.store[pp::kGoHomeKey], "1");
+    EXPECT_TRUE(d.host.called("stage close"));  // ESC and STOP: the profile's quit
+    EXPECT_LT(d.host.at("set sys.gammaos.nano.go_home=1"), d.host.at("stage close"));
+}
+
+TEST(RouterBackHold, UnansweredItAsksAgainThenRecovers) {
+    BackDev d;
+    d.back(1, 0);
+    d.router->tick(3000 * kMs);
+    EXPECT_EQ(d.host.store[pp::kGoHomeKey], "1");
+    d.host.calls.clear();
+    d.router->tick(4500 * kMs);  // no answer: asked again, with a new number
+    EXPECT_EQ(d.host.store[pp::kGoHomeKey], "2");
+    EXPECT_TRUE(d.router->intercept());
+    EXPECT_FALSE(d.host.called("stage overlay-reset"));
+    EXPECT_EQ(d.router->nextDeadlineNs(), 6000 * kMs);
+    d.host.calls.clear();
+    d.router->tick(6000 * kMs);  // still none: the pad back to the game, the overlay reset
+    EXPECT_FALSE(d.router->intercept());
+    EXPECT_EQ(d.router->leases(), 0u);
+    EXPECT_TRUE(d.host.called("stage overlay-reset"));
+    EXPECT_NE(d.router->nextDeadlineNs(), 6000 * kMs);  // nothing more to check
+}
+
+TEST(RouterBackHold, WithNoNanoMenuOverTheGameQuittingItIsWhatBringsNanoBack) {
+    BackDev d;
+    d.host.store[pp::kOverlayPathKey] = "none";
+    d.router->applySettings(10 * kMs);
+    d.back(1, 2000);
+    d.router->tick(5000 * kMs);  // the long press quit it at 2.5 s; the 3 s hold asks nothing more
+    EXPECT_FALSE(d.host.called("set sys.gammaos.nano.go_home=1"));
+    EXPECT_EQ(std::count(d.host.calls.begin(), d.host.calls.end(), "stage close"), 1);
+    EXPECT_FALSE(d.router->intercept());
+}
