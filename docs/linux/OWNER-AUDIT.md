@@ -91,7 +91,8 @@ After the list: an appendix of open questions that have a recommendation but no 
 
 **A9. A folder you chose inside an emulator is copied onto the card before Nano points the emulator at the card.** ATTENTION
 - **Answered (`DECISIONS.md` OA-64, 2026-11-29):** changed. Moving files to an SD card is explicit, through the menus; nothing copies a user-chosen folder on its own. Otherwise merge where possible; the card always wins (per_device_config_plan.md §2.7).
-- Decided: with a card in use, if an emulator's storage key names a folder you set yourself (ScummVM `savepath`, Vita3K `pref-path`, Eden or Azahar storage), files the card's folder lacks are copied there from your folder first; a file both hold stays as the card has it; your folder is left alone; Settings says so once.
+- Decided: with a card in use, if an emulator's storage key names a folder you set yourself (ScummVM `savepath`, Eden storage), files the card's folder lacks are copied there from your folder first; a file both hold stays as the card has it; your folder is left alone; Settings says so once.
+- Changed at W39-SYNC035B (nano-144 internalonly-1, internalonly-6): Vita3K's `pref-path` and Azahar's storage are off this list, because their folders never go to the card now.
 - Why: never drop your files and never make clash copies.
 - You would notice: a one-time notice, and your saves appear on the card.
 - Sources: DECISIONS.md OA-55 review findings 4 (l.1335); per_device_config_plan.md §2.7 (l.246), §10 item 4 (l.686); LIBRARY-FORMAT.md 4.15, §10 (l.718); TODO.md l.372.
