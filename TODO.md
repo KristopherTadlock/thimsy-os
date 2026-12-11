@@ -1158,7 +1158,7 @@ The merge brought nano-144 from 112f3fd to 20cd092f (95 commits: build 45 to tes
 
 ### nano-144 merge to 035bd163 (W39-SYNC035B, 2026-12-10): Linux parity left open
 The merge brought nano-144 from 20cd092f to 035bd163 (69 commits: build 49 to 51 and review51) into nano/ and kept the fork's seams (DECISIONS.md CU-SYNC035B-1 to CU-SYNC035B-9). nano-144 is the authority (owner, 2026-12-11): each item below is nano-144's own behavior that Linux does not match yet.
-- [ ] Owner: ES-DE's alternative-emulator labels. nano-144 writes `<altemulator>` and `<alternativeEmulator>`; `linux-next` removed them under OA-55 Q5 (CU-SYNC035B-4). Say which wins; if nano-144, port its `NanoEsdeStore` and `NanoSdMove` code back.
+- [x] Owner: ES-DE's alternative-emulator labels. The owner kept them removed (2026-12-11): OA-55 Q5 stands, on both builds (CU-SYNC035B-4).
 - [ ] Owner: Saturn on weak devices (yaba2-4). Linux keeps YabaSanshiro where Beetle Saturn is hidden (CU-SYNC035B-6).
 - [ ] Dual Screen focus and swapped roles (dualfocus48, swaproles49): the decisions are shared, but the touch and mouse holds (`sys.gammaos.nano.touch_hold`, `mouse_hold`, `touch_only`) are read by Android's InputDispatcher and PhoneWindowManager. Linux has no reader; padd or the compositor would need one.
 - [ ] Launch guard (nanolaunchguard): on Linux nothing writes `win_drawn_pkg` or answers `go_home`, so `drewFrom` answers No after 20 s (a force-stop with no save) and `startFailed` gives up after 30 s. It is latent while the overlay's launch still goes through `am start`; before Linux launches through it, give the guard a Linux signal (the stage's first frame) or make `drewFrom` answer Unknown there (overlay.md section 8).
