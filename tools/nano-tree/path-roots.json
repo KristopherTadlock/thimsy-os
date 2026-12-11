@@ -31,7 +31,7 @@
     {"root": "/dev/block", "disposition": "not-reached",
      "note": "Never created on the Linux root (no /dev/block/by-name), and thimsy-session binds /dev/null over the eMMC nodes in Nano's namespace (B.5): NanoScreenCal's baseparameter write finds no node."},
     {"root": "/dev/*", "disposition": "kernel",
-     "note": "Device nodes (dri, input, snd, null, kmsg, urandom, dma_heap): devtmpfs and mdev."},
+     "note": "Device nodes (dri, input, snd, null, kmsg, urandom, dma_heap): devtmpfs and mdev. /dev/nano (NanoRescueShm.h's heartbeat folder, which Android's init makes) is a link thimsy-session makes at each start to /run/thimsy/nano, since /dev is devtmpfs (overlay.md 8.1, D13c)."},
     {"root": "/lib", "disposition": "not-a-path",
      "note": "A suffix: <apk>/lib/arm64 in main.cpp's drastic warm-up."},
     {"root": "/metadata", "disposition": "not-reached",

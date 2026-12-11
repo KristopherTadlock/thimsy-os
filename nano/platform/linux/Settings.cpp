@@ -62,9 +62,9 @@ constexpr const char kShownPanel[] = "panel";
 // CTM, so they are settings.d/colour.inc's rows, behind Cap::DisplayColour (DISPLAY-2),
 // screencal.* (the RK356x display controller,
 // baseparameter and the Rockchip composer), browser_pkg (an Android app), emu_sd (moves Android
-// emulators' files), pspclock.freezeapp and pspclock.liveapp (the app under the clock), rescue.always
-// (System Settings > CPU Quick Menu: nano-rescue, an Android binary; Linux's CPU Quick Menu is a
-// design only, docs/linux/overlay.md 8.1, so the row stays hidden here until it is built).
+// emulators' files) and pspclock.freezeapp and pspclock.liveapp (the app under the clock).
+// rescue.always (System Settings > CPU Quick Menu) is in: thimsy-rescue, Linux's CPU Quick Menu
+// (docs/linux/overlay.md 8.1), reads it from the same store, as Android's nano-rescue does (D13c).
 constexpr const char* kNanoPreferences[] = {
     "persist.gammaos.nano.battpct",
     "persist.gammaos.nano.boot_sound",
@@ -101,6 +101,7 @@ constexpr const char* kNanoPreferences[] = {
     "persist.gammaos.nano.quick_resume",
     "persist.gammaos.nano.radio",
     "persist.gammaos.nano.radio.url",
+    "persist.gammaos.nano.rescue.always",
     "persist.gammaos.nano.rom.m3u_group",
     "persist.gammaos.nano.rom.recursive",
     "persist.gammaos.nano.rom.show_display_names",

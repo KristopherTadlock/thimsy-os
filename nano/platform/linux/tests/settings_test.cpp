@@ -88,6 +88,16 @@ TEST_F(LinuxSettingsTest, NanoPreferenceRoundTrips) {
     EXPECT_TRUE(settings->supports(SettingSource::kProp, "persist.sys.locale"));
 }
 
+// System Settings > CPU Quick Menu (D13c): thimsy-rescue reads the key from the same store, so the
+// row shows and its value is kept as is.
+TEST_F(LinuxSettingsTest, CpuQuickMenuIsKeptForThimsyRescue) {
+    const std::string key = "persist.gammaos.nano.rescue.always";
+    EXPECT_TRUE(settings->supports(SettingSource::kProp, key));
+    EXPECT_TRUE(settings->write(SettingSource::kProp, key, "1"));
+    EXPECT_EQ(prop(key.c_str()), "1");
+    EXPECT_EQ(settings->read(SettingSource::kProp, key, "0"), "1");
+}
+
 TEST_F(LinuxSettingsTest, AValueTheStoreRefusesFails) {
     const std::string key = "persist.gammaos.nano.system_name";
     EXPECT_FALSE(settings->write(SettingSource::kProp, key, std::string(200, 'x')));   // over 91 bytes
@@ -226,8 +236,6 @@ TEST_F(LinuxSettingsTest, KeysAnotherAndroidProcessActsOnAreUnsupported) {
                                                      // shipped here: GlobalShaderKeysOnceShipped)
         "persist.gammaos.rotate.enabled",            // WindowManager
         "persist.gammaos.rgb.effect",                // the RGB light service
-        "persist.gammaos.nano.rescue.always",        // nano-rescue's CPU Quick Menu, an Android binary:
-                                                     // hidden until Linux's (overlay.md 8.1) is built
         "persist.gammaos.display.ctrl_focus",        // Controller Focus (LogicalDisplayMapper)
         "persist.gammaos.hotkeys.disc",              // the Disc Swap Button (PhoneWindowManager): hidden
                                                      // until padd's disc chord reads it (CU-SYNC144-4)
