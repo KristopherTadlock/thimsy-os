@@ -43,6 +43,11 @@
 //
 // A "1" left by an earlier Nano that died while silenced would keep every game without the pad, so
 // create() clears it.
+//
+// digitizerMount (W40-C10) reads the device keys thimsy-prop writes from device.json's touch block
+// (kTouchKey and the three below) and turns them into the mounting with nanotouch::mountFromDevice:
+// the block's swap_xy / invert_x / invert_y when any is written, else a turn back by the panel's
+// rotation.
 #pragma once
 
 #include <linux/input.h>
@@ -66,6 +71,12 @@ using thimsy::padd::kInterceptKey;
 using thimsy::padd::kTapPadRecord;
 using thimsy::padd::kTapSummonRecord;
 
+// The device keys (docs/linux/IMPLEMENTATION.md B.9, "Device keys").
+constexpr const char kTouchKey[] = "ro.thimsy.device.touch";
+constexpr const char kTouchSwapKey[] = "ro.thimsy.device.touch.swap_xy";
+constexpr const char kTouchInvertXKey[] = "ro.thimsy.device.touch.invert_x";
+constexpr const char kTouchInvertYKey[] = "ro.thimsy.device.touch.invert_y";
+
 struct Options {
     std::string tapPath = kDefaultTapPath;
 };
@@ -80,6 +91,8 @@ class LinuxInputPolicy : public nanoplat::InputPolicy {
     void deviceOpened(int, const char*, Opened) override {}
     void deviceClosing(int) override {}
     void silenceGamePad(bool on) override;
+    // device.json's touch block through thimsy-prop's device keys (nanotouch::mountFromDevice).
+    nanotouch::DigitizerMount digitizerMount() override;
 
     // Whether silenceGamePad(true) took effect and silenceGamePad(false) has not been called since.
     bool silenced() const;

@@ -46,6 +46,7 @@
 #include "NanoMenuSettingsTree.h"
 #include "NanoOsk.h"
 #include "NanoTouch.h"
+#include "NanoTouchMount.h"   // the touchscreen's mounting for the DRM-direct home (W40-C10)
 #include "NanoDisplayTarget.h"   // touchRoute, where the touchscreen's touches go
 #include "NanoAudio.h"
 #include "NanoTsDemux.h"
@@ -6881,6 +6882,7 @@ private:
     bool  touchMapRaw(int rawX, int rawY, float& px, float& py);  // raw -> logical px
     bool  mOskTouchTuneRead = false;
     bool  mOskTouchSwap = false, mOskTouchFlipX = false, mOskTouchFlipY = false;
+    nanotouch::DigitizerMount mDigitizerMount;   // the platform's, for the DRM-direct home (W40-C10)
     // Touch gesture state shared by the media players' and Minima's hit-testers. Positions are
     // in logical pixels (post swap/flip), matching touchMapRaw's output.
     bool    mXmbTouchTracking = false;   // a finger-down gesture is being followed

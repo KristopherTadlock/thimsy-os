@@ -134,6 +134,39 @@ TEST_F(InputPolicyTest, DevicesAreLeftAlone) {
     close(fds[1]);
 }
 
+// The touchscreen's mounting for the DRM-direct home (W40-C10) comes from thimsy-prop's device keys
+// for device.json's touch block. ro.* keys are written once, so one case per test.
+TEST(LinuxInputPolicyKeys, TouchKeys) {
+    EXPECT_STREQ(kTouchKey, "ro.thimsy.device.touch");
+    EXPECT_STREQ(kTouchSwapKey, "ro.thimsy.device.touch.swap_xy");
+    EXPECT_STREQ(kTouchInvertXKey, "ro.thimsy.device.touch.invert_x");
+    EXPECT_STREQ(kTouchInvertYKey, "ro.thimsy.device.touch.invert_y");
+}
+
+TEST_F(InputPolicyTest, NoTouchscreenNoMount) {
+    EXPECT_FALSE(make()->digitizerMount().known);
+}
+
+TEST_F(InputPolicyTest, ATouchscreenWithoutFlagsTurnsWithThePanel) {
+    property_set(kTouchKey, "1");
+    const nanotouch::DigitizerMount m = make()->digitizerMount();
+    EXPECT_TRUE(m.known);
+    EXPECT_TRUE(m.turnWithPanel);
+    EXPECT_FALSE(m.swap || m.flipX || m.flipY);
+}
+
+TEST_F(InputPolicyTest, TheTouchBlocksFlagsAreTheCalibration) {
+    property_set(kTouchKey, "1");
+    property_set(kTouchSwapKey, "true");
+    property_set(kTouchInvertYKey, "false");
+    const nanotouch::DigitizerMount m = make()->digitizerMount();
+    EXPECT_TRUE(m.known);
+    EXPECT_FALSE(m.turnWithPanel);
+    EXPECT_TRUE(m.swap);
+    EXPECT_FALSE(m.flipX);
+    EXPECT_FALSE(m.flipY);
+}
+
 TEST_F(InputPolicyTest, CreateClearsAStaleIntercept) {
     property_set(kInterceptKey, "1");
     std::unique_ptr<LinuxInputPolicy> p = make();

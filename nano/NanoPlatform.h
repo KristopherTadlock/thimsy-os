@@ -44,6 +44,7 @@
 #include <set>         // Launcher::runningEmulators (W37-arcade)
 
 #include "NanoWifiResult.h"  // Network::wifiNetState (nano-144 wifipw48)
+#include "NanoTouchMount.h"  // InputPolicy::digitizerMount (W40-C10)
 
 namespace android {
 struct LaunchTuple;  // NanoLaunchCommit.h (G7-launch-b)
@@ -567,6 +568,14 @@ class InputPolicy {
     // intercept; the menu then reads the pad from padd's tap). The firmware silences per device in
     // deviceOpened and its home exits on a launch, so its version does nothing.
     virtual void silenceGamePad(bool on) = 0;
+
+    // Render thread, once, at the first touch. How the built-in touchscreen sits against the
+    // picture when Nano draws straight to the panel (DRM-direct; nano/NanoTouchMount.h, W40-C10).
+    // NanoMenu::touchMapRaw applies it when none of the user's osk_touch calibration props is on.
+    // The firmware's is not known: nano-144's DRM-direct home uses the osk_touch props alone.
+    // Linux's comes from device.json's touch block, else the panel's rotation
+    // (nanotouch::mountFromDevice). The host's is not known.
+    virtual nanotouch::DigitizerMount digitizerMount() = 0;
 };
 // --- end InputPolicy -----------------------------------------------------------------------------
 
