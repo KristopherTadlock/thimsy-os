@@ -7,7 +7,8 @@
  * re-shades the last frame while the game is not flipping, and frees the shader's resources 10 s
  * after it went off. For the menu plane it connects to overlay.sock once the game has attached
  * (retrying once a second while the overlay is absent), reads the overlay's lines, makes the
- * menu's solo commits and runs the heartbeat watchdog. While the menu is hidden and the overlay
+ * menu's solo commits and runs the heartbeat watchdog. It also connects to rescue.sock, the CPU
+ * Quick Menu's (overlay.md 8.1), and reads its lines. While the menu is hidden and both links are
  * connected it sleeps in poll() with no timeout of its own.
  *
  * For the display extras (PLANE-DISPLAY) it also watches the colour file Nano's Linux Display
@@ -228,8 +229,9 @@ static void* thread_main(void* arg) {
         if (w.colour < 0) tp_log("cannot watch %s: a colour change during the game waits for its next mode set", colour_file);
     }
     for (;;) {
-        struct pollfd pfd[3];
-        int timeout_ms, n, npfd = 2, ofd;
+        struct pollfd pfd[4];
+        int timeout_ms, n, npfd = 2, ofd, rfd, oi = -1, ri = -1;
+        int rescue_connectable;
         int64_t now;
         char want[sizeof(tp_g.wanted_dir)];
         pfd[0].fd = ifd;
@@ -238,10 +240,17 @@ static void* thread_main(void* arg) {
         pfd[1].events = POLLIN;
         ofd = tp_overlay_fd();
         if (ofd >= 0) {
-            pfd[2].fd = ofd;
-            pfd[2].events = POLLIN;
-            pfd[2].revents = 0;
-            npfd = 3;
+            oi = npfd++;
+            pfd[oi].fd = ofd;
+            pfd[oi].events = POLLIN;
+            pfd[oi].revents = 0;
+        }
+        rfd = tp_rescue_fd();
+        if (rfd >= 0) {
+            ri = npfd++;
+            pfd[ri].fd = rfd;
+            pfd[ri].events = POLLIN;
+            pfd[ri].revents = 0;
         }
         /* Tick at the menu's cap while a re-shade or a free may be due. Otherwise sleep until a
          * file the runner reads changes or the frame path asks for a compile; with no inotify
@@ -255,6 +264,13 @@ static void* thread_main(void* arg) {
         now = tp_now_ns();
         wake_by(&timeout_ms, menu_next, now);
         if (tp_g.attached && ofd < 0 && !tp_menu_live()) wake_by(&timeout_ms, tp_overlay_next_try(), now);
+        rescue_connectable = 0;
+        if (rfd < 0 && tp_g.attached && tp_rescue_wanted()) {
+            pthread_mutex_lock(&tp_g.lock);
+            rescue_connectable = tp_menu_rescue_may_connect_locked();
+            pthread_mutex_unlock(&tp_g.lock);
+        }
+        if (rescue_connectable) wake_by(&timeout_ms, tp_rescue_next_try(), now);
         n = poll(pfd, (nfds_t)npfd, timeout_ms);
         if (n < 0 && errno != EINTR) break;
         if (n > 0 && (pfd[0].revents & POLLIN)) {
@@ -276,9 +292,26 @@ static void* thread_main(void* arg) {
             }
         }
         now = tp_now_ns();
-        if (npfd == 3 && n > 0 && (pfd[2].revents & (POLLIN | POLLHUP | POLLERR))) tp_overlay_read(now);
+        if (oi >= 0 && n > 0 && (pfd[oi].revents & (POLLIN | POLLHUP | POLLERR))) tp_overlay_read(now);
+        if (ri >= 0 && n > 0 && (pfd[ri].revents & (POLLIN | POLLHUP | POLLERR))) tp_rescue_read(now);
         /* A new connection only once the menu is down, so a set is never replaced on screen. */
         if (tp_g.attached && tp_overlay_fd() < 0 && !tp_menu_live()) tp_overlay_try_connect(now);
+        /* rescue.sock: again after a mode change or a new display (a new `hello`); a new link only
+         * once the last link's buffers are off screen and freed. */
+        if (tp_rescue_wanted()) {
+            int hang_up;
+            pthread_mutex_lock(&tp_g.lock);
+            hang_up = tp_menu_rescue_wants_hang_up_locked();
+            pthread_mutex_unlock(&tp_g.lock);
+            if (hang_up) tp_rescue_hang_up(now);
+            rescue_connectable = 0;
+            if (tp_rescue_fd() < 0 && tp_g.attached) {
+                pthread_mutex_lock(&tp_g.lock);
+                rescue_connectable = tp_menu_rescue_may_connect_locked();
+                pthread_mutex_unlock(&tp_g.lock);
+            }
+            if (rescue_connectable) tp_rescue_try_connect(now);
+        }
 
         /* A compile the frame path asked for. */
         pthread_mutex_lock(&tp_g.lock);

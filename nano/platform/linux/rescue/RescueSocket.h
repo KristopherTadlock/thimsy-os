@@ -20,7 +20,7 @@
 // /run/thimsy/rescue.sock and the hook connects to it at attach, beside overlay.sock.
 //
 // The wire (SOCK_SEQPACKET, one ASCII message per packet, a trailing newline ignored; the hook's
-// side is libthimsy-plane's core/rescue_proto.h, D13b):
+// side is libthimsy-plane's core/menu_proto.h and shell/rescue_link.c, W40-D13b):
 //   hook -> rescue  hello <w> <h> <rot>         at connect: the menu buffer's size in panel pixels
 //                                                (the game's mode) and the clockwise turn from the
 //                                                menu's picture to the panel (0, 90, 180, 270)
