@@ -1,0 +1,7 @@
+# USB-TRANSFER (CU-W40-D8-2): who sets up USB file transfer. The UsbTransfer seam's Linux side (the
+# session owns the gadget) and the host's fake; the firmware's, platform/firmware/UsbTransfer.cpp,
+# is compiled by Android.bp's glob.
+[linux]
+platform/linux/UsbTransfer.cpp
+[host]
+platform/host/UsbTransfer.cpp

@@ -29,6 +29,7 @@
 #include "platform/seams/FactoryReset.h"
 #include "platform/seams/PerfMode.h"
 #include "platform/seams/Radios.h"
+#include "platform/seams/UsbTransfer.h"
 
 using namespace nanohost;
 using headless_test::TmpDir;
@@ -56,11 +57,13 @@ TEST(FakeSys, RecordsEveryCall) {
     nanoseam::sysclock::setTimeZoneManually("Etc/GMT-1");
     nanoseam::sysclock::setAutoTimeZone("");
     nanoseam::sysclock::setTimeZone("Europe/Berlin");
+    EXPECT_FALSE(nanoseam::usbtransfer::nanoSetsGadget());   // no gadget on the host, as Linux
+    nanoseam::usbtransfer::ensureOn();
 
     const std::vector<std::string> want = {
         "perf powersave", "perf max wait", "factory-reset", "radios reset", "airplane on", "airplane off",
         "time set 1767225600000", "time sync", "time sync", "zone manual Etc/GMT-1", "zone auto ",
-        "zone Europe/Berlin",
+        "zone Europe/Berlin", "usb transfer on",
     };
     EXPECT_EQ(sysRecord(), want);
     const std::string text = headless_test::readFile(events);

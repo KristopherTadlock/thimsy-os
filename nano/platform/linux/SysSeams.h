@@ -52,6 +52,8 @@ std::string perfVerb(nanoseam::perf::Mode mode);       // "perf:stock", "perf:ma
 constexpr const char kFactoryResetVerb[] = "factory-reset";
 std::string setTimeVerb(long long epochMs);            // "set-time:<epochMs>"
 constexpr const char kSyncTimeVerb[] = "sync-time";
+// USB file transfer (UsbTransfer.cpp; mtp_plan.md 4.2): have it up; idempotent, never cuts a connection.
+constexpr const char kUsbTransferOnVerb[] = "usb:transfer:on";
 
 // What a test replaces. Each empty or null member is the real one.
 struct Hooks {

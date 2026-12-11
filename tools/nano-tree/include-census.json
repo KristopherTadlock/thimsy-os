@@ -935,6 +935,7 @@
     "nano:NanoUsbGuard.h",
     "nano:NanoWriteBuffer.h",
     "nano:platform/seams/DeviceInfo.h",
+    "nano:platform/seams/UsbTransfer.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/Log.h",
     "stub:compat/stubs/include/binder/IServiceManager.h",
@@ -2555,6 +2556,11 @@
     "shim:compat/include/cutils/properties.h"
    ]
   },
+  "platform/firmware/UsbTransfer.cpp": {
+   "includes": [
+    "nano:platform/seams/UsbTransfer.h"
+   ]
+  },
   "platform/firmware/Volumes.cpp": {
    "includes": [
     "nano:NanoPlatform.h",
@@ -2957,6 +2963,12 @@
   "platform/host/Updater.cpp": {
    "includes": [
     "nano:platform/seams/Updater.h"
+   ]
+  },
+  "platform/host/UsbTransfer.cpp": {
+   "includes": [
+    "nano:platform/host/FakeSys.h",
+    "nano:platform/seams/UsbTransfer.h"
    ]
   },
   "platform/host/WifiConfig.cpp": {
@@ -3473,6 +3485,13 @@
    "includes": [
     "nano:NanoOtaCheck.h",
     "nano:platform/seams/Updater.h"
+   ]
+  },
+  "platform/linux/UsbTransfer.cpp": {
+   "includes": [
+    "nano:platform/linux/SysSeams.h",
+    "nano:platform/seams/UsbTransfer.h",
+    "shim:compat/include/log/log.h"
    ]
   },
   "platform/linux/Volumes.cpp": {
@@ -4276,6 +4295,15 @@
    "includes": [
     "missing:UpdaterLinux.h",
     "missing:compat_test_util.h",
+    "shim:compat/include/cutils/properties.h"
+   ]
+  },
+  "platform/linux/tests/usb_transfer_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "missing:SysSeams.h",
+    "missing:compat_test_util.h",
+    "nano:platform/seams/UsbTransfer.h",
     "shim:compat/include/cutils/properties.h"
    ]
   },
@@ -5144,6 +5172,7 @@
     "nano:platform/seams/FactoryReset.h",
     "nano:platform/seams/PerfMode.h",
     "nano:platform/seams/Radios.h",
+    "nano:platform/seams/UsbTransfer.h",
     "nano:test/host/headless/tests/headless_test_util.h"
    ]
   },
@@ -5182,6 +5211,7 @@
     "nano:platform/seams/FactoryReset.h",
     "nano:platform/seams/PerfMode.h",
     "nano:platform/seams/Radios.h",
+    "nano:platform/seams/UsbTransfer.h",
     "nano:test/host/headless/tests/headless_test_util.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/nanocompat/nanocompat.h"
@@ -8651,6 +8681,12 @@
    ],
    "needs": {}
   },
+  "platform/firmware/UsbTransfer.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {}
+  },
   "platform/firmware/Volumes.cpp": {
    "modules": [
     "gammaos-nano"
@@ -9713,6 +9749,7 @@
    "platform/firmware/SyncthingPaths.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/SystemActions.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Updater.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/UsbTransfer.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Volumes.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/WifiConfig.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "NanoMenuDrmBuffers.cpp": "the AHardwareBuffer render-target back end (G9a); Linux links platform/linux/display/DrmBuffersGbm.cpp instead",
