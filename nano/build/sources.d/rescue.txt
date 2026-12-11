@@ -1,0 +1,7 @@
+# W40-D13a (CU-W40-D13-1): thimsy-rescue's Linux files, the CPU Quick Menu's Env, Actions and
+# rescue.sock back end. rescue_main.cpp is thimsy-rescue's main, kept out of nano_platform_linux as
+# main_linux.cpp is (nano/CMakeLists.txt, NANO_LINUX_RESCUE_MAIN).
+[linux]
+platform/linux/rescue/RescueLinux.cpp
+platform/linux/rescue/RescueSocket.cpp
+platform/linux/rescue/rescue_main.cpp

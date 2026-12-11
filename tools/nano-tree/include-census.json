@@ -3624,6 +3624,46 @@
     "nano:platform/linux/media/PrimeFrame.h"
    ]
   },
+  "platform/linux/rescue/RescueLinux.cpp": {
+   "includes": [
+    "missing:ControlKeys.h",
+    "missing:GamePause.h",
+    "missing:rescue/RescueLinux.h",
+    "nano:NanoJson.h",
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/log/log.h"
+   ]
+  },
+  "platform/linux/rescue/RescueLinux.h": {
+   "includes": [
+    "libthimsy:thimsy/padd_protocol.h",
+    "nano:NanoRescueCore.h",
+    "nano:NanoRescueShm.h"
+   ]
+  },
+  "platform/linux/rescue/RescueSocket.cpp": {
+   "includes": [
+    "missing:rescue/RescueSocket.h",
+    "shim:compat/include/log/log.h"
+   ]
+  },
+  "platform/linux/rescue/RescueSocket.h": {
+   "includes": [
+    "nano:NanoRescueAsyncSurface.h"
+   ]
+  },
+  "platform/linux/rescue/rescue_main.cpp": {
+   "includes": [
+    "missing:InputPolicy.h",
+    "missing:rescue/RescueLinux.h",
+    "missing:rescue/RescueSocket.h",
+    "nano:NanoCpuRaster.h",
+    "nano:NanoDeviceKeys.h",
+    "nano:NanoRescueAsyncSurface.h",
+    "nano:NanoRescueInput.h",
+    "shim:compat/include/log/log.h"
+   ]
+  },
   "platform/linux/tests/ac3frame_test.cpp": {
    "includes": [
     "android:media/Ac3Frame.h",
@@ -3867,6 +3907,16 @@
    "includes": [
     "android:media/PrimeFrame.h",
     "gtest:gtest/gtest.h"
+   ]
+  },
+  "platform/linux/tests/rescue_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "missing:rescue/RescueLinux.h",
+    "missing:rescue/RescueSocket.h",
+    "nano:NanoCpuRaster.h",
+    "nano:NanoRescueCore.h",
+    "nano:NanoRescueShm.h"
    ]
   },
   "platform/linux/tests/settings_colour_test.cpp": {

@@ -582,6 +582,7 @@ class Sections(Base):
         # One list per fact (Principle 5): no Nano .cpp is named in the CMake files, except the
         # platform sections' fixed entry points and the feature table.
         allowed = {"platform/linux/main_linux.cpp", "platform/linux/ShellGate.cpp",
+                   "platform/linux/rescue/rescue_main.cpp",
                    "platform/linux/display/DrmBuffersGbm.cpp", "platform/linux/display/EglWraps.cpp",
                    "test/host/headless/main_headless.cpp", "test/host/glstub/glue.c"}
         args = " ".join(a for c in self.cmds for a in c.args)      # code only, comments left out
@@ -626,8 +627,8 @@ class Targets(Base):
 
     def test_installs(self):
         installed = [c.args[1] for c in self.cmds if c.name == "install" and c.args[:1] == ["TARGETS"]]
-        self.assertEqual(sorted(installed), ["thimsy-nano", "thimsy-nano-scrape"])
-        # thimsy-session starts them from /usr/bin (Session.h).
+        self.assertEqual(sorted(installed), ["thimsy-nano", "thimsy-nano-scrape", "thimsy-rescue"])
+        # thimsy-session starts the first two from /usr/bin (Session.h); the stage starts thimsy-rescue.
         session_h = _read(os.path.join(ROOT, "linux", "src", "thimsy-session", "src", "Session.h"))
         self.assertIn('"/usr/bin/thimsy-nano"', session_h)
         self.assertIn('"/usr/bin/thimsy-nano-scrape"', session_h)
@@ -637,7 +638,8 @@ class Targets(Base):
 
     def test_guarded_targets_check_their_entry_points(self):
         # Targets whose sources other steps write fail at configure with a message, not at link.
-        for var in ("NANO_LINUX_MAIN", "NANO_LINUX_DRM_BUFFERS", "NANO_LINUX_EGL_WRAPS", "NANO_HOST_MAIN"):
+        for var in ("NANO_LINUX_MAIN", "NANO_LINUX_DRM_BUFFERS", "NANO_LINUX_EGL_WRAPS", "NANO_HOST_MAIN",
+                    "NANO_LINUX_RESCUE_MAIN"):
             self.assertRegex(self.text, r"if\(NOT %s IN_LIST NANO_SRC_(linux|host)\)" % var)
         self.assertIn('if(NANO_LINUX_SHELLGATE IN_LIST NANO_SRC_linux)', self.text)
         self.assertIn('NOT EXISTS "${NANO_DIR}/${NANO_GLSTUB_GLUE}"', self.text)
@@ -646,6 +648,7 @@ class Targets(Base):
         groups = [c.args for c in self.cmds if c.name == "nano_link_group"]
         self.assertIn(["thimsy-nano", "nano_platform_linux", "nano_core"], groups)
         self.assertIn(["nano-headless", "nano_platform_host", "nano_core"], groups)
+        self.assertIn(["thimsy-rescue", "nano_platform_linux", "nano_core"], groups)
 
     def test_stub_generation_covers_dropped_and_left_out_files(self):
         self.assertEqual(cmake_set(self.cmds, "NANO_STUBGEN_FROM"), ["${NANO_SRC_dropped_linux}", "${NANO_LEFT_OUT}"])
@@ -679,10 +682,12 @@ class LinuxPlatform(Base):
             self.assertIn(path[0], self.src["linux"], "%s (%s) is not in [linux]" % (var, path[0]))
 
     def test_platform_library_sources(self):
-        # set(_plat ${NANO_SRC_linux} ${NANO_SRC_drm}) minus the main and the shell gate.
-        self.assertIn('list(REMOVE_ITEM _plat "${NANO_LINUX_MAIN}" "${NANO_LINUX_SHELLGATE}")', self.text)
+        # set(_plat ${NANO_SRC_linux} ${NANO_SRC_drm}) minus the mains and the shell gate.
+        self.assertIn('list(REMOVE_ITEM _plat "${NANO_LINUX_MAIN}" "${NANO_LINUX_SHELLGATE}" '
+                      '"${NANO_LINUX_RESCUE_MAIN}")', self.text)
         plat = [p for p in self.src["linux"] + self.src["drm"]
-                if p not in ("platform/linux/main_linux.cpp", "platform/linux/ShellGate.cpp")]
+                if p not in ("platform/linux/main_linux.cpp", "platform/linux/ShellGate.cpp",
+                             "platform/linux/rescue/rescue_main.cpp")]
         for p in ("platform/linux/display/DrmBuffersGbm.cpp", "platform/linux/display/EglWraps.cpp",
                   "platform/linux/ControlKeys.cpp", "platform/linux/LinuxPlatform.cpp", "NanoMenuDrm.cpp"):
             self.assertIn(p, plat)
