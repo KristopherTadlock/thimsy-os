@@ -127,7 +127,7 @@ as before. An unnumbered module request is answered with its prefix (`perf:ok`).
 | `sys.thimsy.volumes.serial` | session | Bumped after each write of `volumes.json`. |
 | `sys.thimsy.usb.supported` | session (`Usb` module) | `1` when `device.json` has a `usb.gadget` block, its UDC exists and the gadget was made at start; `0` otherwise (USB file transfer, below). |
 | `sys.thimsy.usb.state` | session (`Usb` module) | `unplugged`, `charger`, `connecting`, `connected` or `failed:<bind\|responder\|start>`; empty when unsupported. |
-| `sys.thimsy.usb.responder` | session (`Usb` module) | The running `umtprd`'s pid, empty when none runs. Nano's transfer watch (D8e) reads its threads. |
+| `sys.thimsy.usb.responder` | session (`Usb` module) | The running `umtprd`'s pid, empty when none runs. Nano's transfer watch reads its `io_thread`'s byte count while `state` reads `connected` (W40-D8e, OA-81). |
 | `sys.thimsy.usb.serial` | session (`Usb` module) | Bumped when a connection ends (unplug, sleep, the responder's end): the next one is a fresh connection. |
 | `sys.thimsy.boot.reason` | `S00base`, from the kernel command line's `thimsy.boot_reason=` | `charger` when a charger switched the device on (U-Boot's `boot.cmd`); unset on every other boot. The `Charge` module reads it at its start (Charge screen, below). |
 | `sys.thimsy.charge.state` | the `Charge` module | `charging` while the charge screen runs, then `boot` (Power held, or the screen could not run: Nano started) or `poweroff` (the charger stayed out). A session started again in the same boot does not show the screen again once it is `boot` or `poweroff`. |
@@ -1237,8 +1237,8 @@ Responder (`umtprd`) and the UDC's bind. Its rules are pure code in `src/core/Us
   `/run/fake-hw/usb.log`. The responder is the tool directory's `umtprd`. While
   `/run/fake-hw/usb-busy` exists, a slot's release is busy.
 
-Not in this step (D8e): Nano's transfer watch (OA-81) and its check of
-`umtprd`'s thread names, and the write buffer (`mtp_plan.md` 4.8). `umtprd` runs as root in Nano's
+Nano's transfer watch (W40-D8e, CU-W40-D8-5) reads the byte count of `umtprd`'s `io_thread`
+from `/proc/<responder>/task`, so Nano's idle sleep waits while files move (OA-81). `umtprd` runs as root in Nano's
 jail until OA-27. Guesses until M0 (the ARC on the bench): the extcon line names, `/usr/sbin/umtprd`,
 the 2 s bind window, the 2 s release window (it holds the session's loop that long at most), and that the slot binds reach the responder through the jail's slave
 namespace.

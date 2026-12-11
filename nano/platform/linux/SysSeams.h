@@ -54,6 +54,9 @@ std::string setTimeVerb(long long epochMs);            // "set-time:<epochMs>"
 constexpr const char kSyncTimeVerb[] = "sync-time";
 // USB file transfer (UsbTransfer.cpp; mtp_plan.md 4.2): have it up; idempotent, never cuts a connection.
 constexpr const char kUsbTransferOnVerb[] = "usb:transfer:on";
+// The session's USB state and its umtprd's pid (linux/docs/session.md, USB file transfer).
+constexpr const char kUsbStateKey[] = "sys.thimsy.usb.state";
+constexpr const char kUsbResponderKey[] = "sys.thimsy.usb.responder";
 
 // What a test replaces. Each empty or null member is the real one.
 struct Hooks {

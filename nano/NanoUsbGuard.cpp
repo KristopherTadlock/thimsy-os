@@ -143,10 +143,14 @@ bool isMtpThread(const char* comm) {
                     strcmp(comm, "MtpUsbRd") == 0);
 }
 
+bool isResponderThread(const char* comm) {
+    return comm && strcmp(comm, "io_thread") == 0;
+}
+
 void MtpCount::update(int pid, bool read, const std::vector<ThreadIo>& threads) {
     std::vector<ThreadIo> mtp;
     for (const ThreadIo& t : threads)
-        if (isMtpThread(t.comm.c_str()) && t.rchar >= 0 && t.wchar >= 0) mtp.push_back(t);
+        if (counts_(t.comm.c_str()) && t.rchar >= 0 && t.wchar >= 0) mtp.push_back(t);
     if (pid <= 0 || !read) {   // nothing to measure: unknown until a look reads the threads again
         pid_ = 0;
         last_.clear();
