@@ -24,9 +24,11 @@
 #include <stdlib.h>
 #include <sys/stat.h>
 
+#include <algorithm>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -188,6 +190,10 @@ class LinuxEmulators : public nanoplat::Emulators {
     bool shippedLabelPicks() override { return false; }   // no Linux build has shipped (OA-55 Q5)
 
     std::vector<nanoplat::CoreOptions> coreOptions() override { return coreOptionsFor(defs(), facts_, root_); }
+
+    std::optional<std::vector<nanoplat::PadActionApp>> padActionApps() override {
+        return padActionAppsFor(defs(), facts_, root_);
+    }
 
  private:
     const std::vector<emudefs::Definition>& defs() const {
@@ -398,6 +404,19 @@ bool coreHiddenOn(const std::vector<emudefs::Definition>& defs, const std::strin
         }
     }
     return named;
+}
+
+std::vector<nanoplat::PadActionApp> padActionAppsFor(const std::vector<emudefs::Definition>& defs,
+                                                     const emudefs::DeviceFacts& facts, const std::string& root) {
+    std::vector<nanoplat::PadActionApp> out;
+    for (const emudefs::Definition& def : defs) {
+        if (!emudefs::installed(def, root) || !emudefs::visibleOn(def, facts)) continue;
+        out.push_back({def.id, def.name.empty() ? def.id : def.name});
+    }
+    std::stable_sort(out.begin(), out.end(), [](const nanoplat::PadActionApp& a, const nanoplat::PadActionApp& b) {
+        return lower(a.label) < lower(b.label);
+    });
+    return out;
 }
 
 const char kUserDefinitionsDir[] = "/storage/.config/thimsy/emulators";

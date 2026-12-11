@@ -22,6 +22,7 @@
 #pragma once
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -34,6 +35,8 @@ struct FakeEmulatorsConfig {
     std::vector<std::string> apps;                   // packages that can run
     std::vector<nanoplat::SystemEmulator> defaults;  // imageDefaults(), as listed
     std::vector<nanoplat::CoreOptions> coreOptions;  // coreOptions(), as listed
+    // padActionApps(), as listed; unset: nullopt, the firmware's answer (Nano lists the apps).
+    std::optional<std::vector<nanoplat::PadActionApp>> padActionApps;
 };
 
 std::unique_ptr<nanoplat::Emulators> makeFakeEmulators(FakeEmulatorsConfig config);
