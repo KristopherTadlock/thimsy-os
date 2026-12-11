@@ -104,6 +104,9 @@ class FirmwareCapabilities : public nanoplat::Capabilities {
         case Cap::KeepRunning:
         case Cap::AppButtonMappings:   // LineageParts' button mapping editor
         case Cap::BatterySaver:        // Android's own battery saver (global low_power)
+        case Cap::PadActionActivity:   // gammapad launches the activity
+        case Cap::PadActionLaunch:     // gammapad launches the app, runs the command
+        case Cap::PerAppPadActions:    // the app in front's rules
             return true;
         case Cap::Count:
             return false;

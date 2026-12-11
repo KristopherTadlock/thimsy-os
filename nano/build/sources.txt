@@ -455,6 +455,7 @@ test/unit/NanoOtaVersion_test.cpp
 test/unit/NanoOverlayPause_test.cpp
 test/unit/NanoOverlayRaise_test.cpp
 test/unit/NanoOwnedFiles_test.cpp
+test/unit/NanoPadActions_test.cpp
 test/unit/NanoPadLights_test.cpp
 test/unit/NanoPadMerge_test.cpp
 test/unit/NanoPadStandard_test.cpp

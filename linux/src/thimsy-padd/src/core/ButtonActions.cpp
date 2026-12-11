@@ -1,0 +1,176 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Thimsy OS contributors
+#include "core/ButtonActions.h"
+
+#include <linux/input.h>
+
+#include <utility>
+
+#include "NanoPadTransform.h"
+#include "thimsy/padd_protocol.h"
+
+namespace padd {
+
+namespace pa = android::padactions;
+namespace pp = thimsy::padd;
+namespace bm = android::bmap;
+namespace px = android::padxform;
+
+namespace {
+int64_t toMs(int64_t ns) { return ns / 1000000; }
+}  // namespace
+
+bm::PadCodes ButtonActions::codesOf(int controller) const {
+    auto it = codes_.find(controller);
+    return it == codes_.end() ? bm::PadCodes::Standard : it->second;
+}
+
+uint16_t ButtonActions::ruleCode(int controller, uint16_t code) const {
+    if (code < BTN_MISC) return code;
+    return static_cast<uint16_t>(px::ruleFromStandard(bm::toStandard(codesOf(controller), code, /*alts=*/true)));
+}
+
+uint16_t ButtonActions::deviceCode(int controller, uint16_t rule) const {
+    if (rule < BTN_MISC) return rule;
+    const int standard = px::standardFromRule(rule);
+    const bm::Phys p = bm::standardPhysOf(standard);
+    if (p == bm::Phys::kCount) return static_cast<uint16_t>(standard);
+    return static_cast<uint16_t>(bm::evdevOf(codesOf(controller), p));
+}
+
+void ButtonActions::setRules(std::map<int, pa::Rule> rules) {
+    rules_ = std::move(rules);
+    for (auto& [controller, p] : presses_) {
+        (void)controller;
+        p.setRules(rules_);
+    }
+}
+
+void ButtonActions::readRules(const Getter& get, const std::string& definition) {
+    setRules(pa::effectiveRules(get, definition));
+}
+
+void ButtonActions::setIntercept(bool on) {
+    if (on == intercept_) return;
+    intercept_ = on;
+    if (on) {
+        for (auto& [controller, p] : presses_) {
+            (void)controller;
+            p.clear();
+        }
+    }
+}
+
+std::set<uint16_t> ButtonActions::keys(int controller, const std::vector<KeyEdge>& edges, int64_t nowNs,
+                                       std::vector<std::pair<int, Fired>>* fired, std::vector<KeyEdge>* rest) {
+    std::set<uint16_t> withhold;
+    auto found = presses_.find(controller);
+    if (found == presses_.end()) {
+        found = presses_.emplace(controller, pa::Presses()).first;
+        found->second.setRules(rules_);
+    }
+    pa::Presses& presses = found->second;
+    for (const KeyEdge& e : edges) {
+        const uint16_t code = ruleCode(controller, e.code);
+        const bool taken = e.down ? (!intercept_ && !exempt_.count(e.code) && e.code != BTN_MODE && presses.hasRule(code))
+                                  : presses.held(code);
+        if (!taken) {
+            rest->push_back(e);
+            continue;
+        }
+        const int64_t ms = toMs(nowNs);
+        for (Fired& f : e.down ? presses.press(code, ms) : presses.release(code, ms)) {
+            fired->emplace_back(controller, std::move(f));
+        }
+        if (e.down) withhold.insert(e.code);
+    }
+    return withhold;
+}
+
+void ButtonActions::keysGone(int controller, const std::set<uint16_t>& codes) {
+    auto it = presses_.find(controller);
+    if (it == presses_.end()) return;
+    for (uint16_t c : codes) it->second.forget(ruleCode(controller, c));
+}
+
+void ButtonActions::tick(int64_t nowNs, std::vector<std::pair<int, Fired>>* fired) {
+    for (auto& [controller, p] : presses_) {
+        for (Fired& f : p.tick(toMs(nowNs))) fired->emplace_back(controller, std::move(f));
+    }
+}
+
+int64_t ButtonActions::nextDeadlineNs() const {
+    int64_t next = -1;
+    for (const auto& [controller, p] : presses_) {
+        (void)controller;
+        const int64_t at = p.nextDeadline();
+        if (at >= 0 && (next < 0 || at < next)) next = at;
+    }
+    return next < 0 ? -1 : next * 1000000;
+}
+
+bool ButtonActions::propAllowed(const std::string& key) {
+    // Android's gammaos keys: the persist or sys namespace, then "gammaos" (CU-W40-D5-4). Checked by
+    // name part, so no key prefix is spelled here (the settings inventory lists keys, not checks).
+    const size_t dot = key.find('.');
+    if (dot == std::string::npos) return false;
+    const std::string ns = key.substr(0, dot);
+    if (ns != "persist" && ns != "sys") return false;
+    const size_t next = key.find('.', dot + 1);
+    if (next == std::string::npos || key.compare(dot + 1, next - dot - 1, "gammaos") != 0) return false;
+    if (next + 1 >= key.size()) return false;
+    for (char c : key) {
+        const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' ||
+                        c == '_' || c == '-';
+        if (!ok) return false;
+    }
+    return key.back() != '.';
+}
+
+std::vector<ActionStep> ButtonActions::plan(int controller, const std::string& spec, const Getter& get) {
+    std::vector<ActionStep> out;
+    const pa::Action a = pa::parseAction(spec);
+    ActionStep s;
+    s.controller = controller;
+    switch (a.type) {
+        case pa::Type::None:
+            return out;
+        case pa::Type::Key:
+            if (a.key <= 0 || a.key > KEY_MAX) {
+                s.value = "key action without a key: " + spec;
+                break;
+            }
+            s.kind = a.key < BTN_MISC ? ActionStep::Kind::KeyTap : ActionStep::Kind::PadTap;
+            s.code = static_cast<uint16_t>(a.key);
+            break;
+        case pa::Type::DpadSwap: {
+            // Nano's DPAD/Analog Swap tile writes both keys to one value; on is both on.
+            const bool on = get(px::kAnalogToDpadKey) == "1" && get(px::kDpadToAnalogKey) == "1";
+            const std::string v = on ? "0" : "1";
+            out.push_back(ActionStep{ActionStep::Kind::Set, controller, 0, px::kAnalogToDpadKey, v});
+            out.push_back(ActionStep{ActionStep::Kind::Set, controller, 0, px::kDpadToAnalogKey, v});
+            return out;
+        }
+        case pa::Type::Prop:
+            if (!propAllowed(a.name)) {
+                s.value = "set property refused (not a gammaos key): " + a.name;
+                break;
+            }
+            s.kind = ActionStep::Kind::Set;
+            s.key = a.name;
+            s.value = a.value;
+            break;
+        case pa::Type::App:
+        case pa::Type::Activity:
+        case pa::Type::Shell:
+            s.value = "not carried out on Linux yet (CU-W40-D5-3): " + spec;
+            break;
+        case pa::Type::Unknown:
+            s.value = "unknown action: " + spec;
+            break;
+    }
+    out.push_back(s);
+    return out;
+}
+
+}  // namespace padd

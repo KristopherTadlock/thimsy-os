@@ -102,6 +102,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoArcadeRemap.h"      // Game Options > Arcade Layout
 #include "NanoButtonMapArcade.h"
 #include "NanoPadMerge.h"
+#include "NanoPadActions.h"    // Custom Button Actions: the rules' keys and reader, shared with thimsy-padd (C-4e)
 #include "NanoPadRemap.h"      // Button Remap and Axis Remap: the values' one parser and writer (C-4a, CU-MENU-A-5)
 #include "NanoSettingRows.h"   // listOptionsShown: Screen Orientation's choices (W40-D4b)
 #include "NanoMenuSysRules.h"  // Daylight Saving's zone, Set Manually's instant, Restore Default Settings (CU-MENU-A)
@@ -1437,14 +1438,24 @@ enum {
 // Whether an action row (a QA_ code) naming a platform feature has it here (CU-REG-NANO): Quick
 // Menu > Notifications lists the system's notifications (Cap::Notifications, Q-16); Quick Menu >
 // Device > Performance Mode picks the CPU and GPU profile (Cap::CpuProfiles, S-4); Gamepad Settings
-// > Button Mapping > Edit Button Mappings (App) opens LineageParts (Cap::AppButtonMappings, C-4g).
-// gpAct and the Quick Menu's builders leave out a row this answers false for.
+// > Button Mapping > Edit Button Mappings (App) opens LineageParts (Cap::AppButtonMappings, C-4g);
+// Custom Button Actions needs the pad daemon to carry them out (Cap::PadActions), Per-App Actions a
+// list of what can be in front (Cap::PerAppPadActions), and an action's Launch Activity, Launch App
+// and Run Shell Command their platform half (Cap::PadActionActivity, Cap::PadActionLaunch; C-4e,
+// C-4f, DECISIONS.md CU-W40-D5-3). gpAct, the action type list and the Quick Menu's builders leave
+// out a row this answers false for.
 static bool ps3QuickActionAvailable(int qa) {
     const nanoplat::Platform& platform = nanoplat::get();
     switch (qa) {
     case QA_NOTIFICATIONS: return platform.has(nanoplat::Cap::Notifications);
     case QA_PERFORMANCE:   return platform.has(nanoplat::Cap::CpuProfiles);
     case QA_LAUNCH_REMAP:  return platform.has(nanoplat::Cap::AppButtonMappings);
+    case QA_ACTION_MENU:   return platform.has(nanoplat::Cap::PadActions);
+    case QA_ACTION_PERAPP_MENU:
+        return platform.has(nanoplat::Cap::PadActions) && platform.has(nanoplat::Cap::PerAppPadActions);
+    case QA_ACTION_TYPE_ACT: return platform.has(nanoplat::Cap::PadActionActivity);
+    case QA_ACTION_TYPE_APP:
+    case QA_ACTION_TYPE_SH:  return platform.has(nanoplat::Cap::PadActionLaunch);
     default:               return true;
     }
 }
@@ -4815,30 +4826,20 @@ void NanoMenu::buildAxisBtnSubmenu(Ps3Level& out) {
 // --- Custom button-action editor -------------------------------------------
 // A capture-based flow (press the button, then bind its short/long press to an
 // action). Rules are stored as act_count + actN_code/hold/s/l (global scope) or
-// paN_act_count + paN_actM_* (per-app scope); the gammapad daemon consumes them.
+// paN_act_count + paN_actM_* (per-app scope); the gammapad daemon consumes them,
+// and thimsy-padd on Linux. The keys and the reader are NanoPadActions.h's, which
+// both read (docs/linux/controls.md 11.11).
 namespace {
-struct NanoActRule { int code = 0; int hold = 0; std::string s; std::string l; };
+using NanoActRule = android::padactions::Rule;
+
+std::string actProp(const std::string& key) {
+    char val[PROPERTY_VALUE_MAX];
+    property_get(key.c_str(), val, "");
+    return val;
+}
 
 std::vector<NanoActRule> actLoadRules(const std::string& prefix) {
-    std::vector<NanoActRule> out;
-    char key[96], val[PROPERTY_VALUE_MAX];
-    snprintf(key, sizeof(key), "%sact_count", prefix.c_str());
-    property_get(key, val, "0");
-    int n = atoi(val);
-    for (int i = 0; i < n && i < 64; i++) {
-        NanoActRule r;
-        snprintf(key, sizeof(key), "%sact%d_code", prefix.c_str(), i);
-        property_get(key, val, "0"); r.code = atoi(val);
-        if (r.code <= 0) continue;
-        snprintf(key, sizeof(key), "%sact%d_hold", prefix.c_str(), i);
-        property_get(key, val, "0"); r.hold = atoi(val);
-        snprintf(key, sizeof(key), "%sact%d_s", prefix.c_str(), i);
-        property_get(key, val, ""); r.s = val;
-        snprintf(key, sizeof(key), "%sact%d_l", prefix.c_str(), i);
-        property_get(key, val, ""); r.l = val;
-        out.push_back(r);
-    }
-    return out;
+    return android::padactions::loadRules(actProp, prefix);
 }
 
 void actStoreRules(const std::string& prefix, const std::vector<NanoActRule>& rules) {
@@ -4914,6 +4915,8 @@ const GpKey kActionKeys[] = {
 } // namespace
 
 std::string NanoMenu::actScopePrefix() {
+    // The same prefixes as NanoPadActions.h's scopePrefix (NanoPadActions_test); written out here so
+    // the settings inventory finds the family's keys (tools/nano-tree/nanotree/prefs.py).
     if (mActionScopePkg.empty() || mActionScopePa < 0)
         return "persist.gammaos.gamepad.";
     return "persist.gammaos.gamepad.pa" + std::to_string(mActionScopePa) + "_";
@@ -5067,7 +5070,8 @@ void NanoMenu::buildActionEdit(Ps3Level& out) {
 void NanoMenu::buildActionTypeMenu(Ps3Level& out) {
     out.items.clear(); out.sel = 0; out.screenKind = 0;
     out.title = mActionEditSlot == 0 ? "Short Press Action" : "Long Press Action";
-    auto row = [&](const std::string& label, int qa){ Ps3Item it; it.kind = PS3_QUICK; it.a = qa;
+    auto row = [&](const std::string& label, int qa){ if (!ps3QuickActionAvailable(qa)) return;
+        Ps3Item it; it.kind = PS3_QUICK; it.a = qa;
         it.label = label; it.iconTex = iconTexForIcon(74); it.nmapTex = nmapForIcon(74);
         it.iconR = it.iconG = it.iconB = 1.0f; out.items.push_back(it); };
     row("Button / Key (pick from list)", QA_ACTION_TYPE_KEYLIST);

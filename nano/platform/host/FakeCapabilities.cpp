@@ -118,6 +118,9 @@ const char* capName(nanoplat::Cap cap) {
     case Cap::KeepRunning: return "KeepRunning";
     case Cap::AppButtonMappings: return "AppButtonMappings";
     case Cap::BatterySaver: return "BatterySaver";
+    case Cap::PadActionActivity: return "PadActionActivity";
+    case Cap::PadActionLaunch: return "PadActionLaunch";
+    case Cap::PerAppPadActions: return "PerAppPadActions";
     case Cap::Count: return "";
     }
     return "";

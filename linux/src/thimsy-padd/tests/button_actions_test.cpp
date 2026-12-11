@@ -1,0 +1,266 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Thimsy OS contributors
+//
+// Custom Button Actions (core/ButtonActions.h; DECISIONS.md CU-W40-D5-1 to -4): which presses the rules
+// take, when the actions fire, the steps each type takes, and the rules read from the store with
+// Nano's own model (nano/NanoPadActions.h). tests/traces/button-actions.trace runs the same through
+// the daemon's Router.
+#include "core/ButtonActions.h"
+
+#include <linux/input.h>
+
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "gtest/gtest.h"
+#include "NanoPadTransform.h"
+
+using namespace padd;
+namespace pa = android::padactions;
+namespace bm = android::bmap;
+
+namespace {
+
+constexpr int kPad = -1;  // Chords::kBuiltIn: Thimsy Gamepad
+constexpr int kP2 = 2;    // a mirror
+constexpr int64_t kMs = 1000000;
+
+KeyEdge down(uint16_t code) { return KeyEdge{code, true}; }
+KeyEdge up(uint16_t code) { return KeyEdge{code, false}; }
+
+pa::Rule rule(int code, const std::string& s, const std::string& l = "", int hold = 0) {
+    pa::Rule r;
+    r.code = code;
+    r.s = s;
+    r.l = l;
+    r.hold = hold;
+    return r;
+}
+
+struct Run {
+    std::set<uint16_t> kept;
+    std::vector<std::pair<int, pa::Presses::Fired>> fired;
+    std::vector<KeyEdge> rest;
+};
+
+Run keys(ButtonActions& b, int controller, const std::vector<KeyEdge>& edges, int64_t ms) {
+    Run r;
+    r.kept = b.keys(controller, edges, ms * kMs, &r.fired, &r.rest);
+    return r;
+}
+
+std::map<std::string, std::string> store;
+std::string getStore(const std::string& k) {
+    auto it = store.find(k);
+    return it == store.end() ? std::string() : it->second;
+}
+
+}  // namespace
+
+TEST(ButtonActionsTest, ARuleWithoutALongActionFiresAtThePress) {
+    ButtonActions b;
+    b.setRules({{BTN_TL, rule(BTN_TL, "key=115")}});
+    Run r = keys(b, kPad, {down(BTN_TL)}, 10);
+    EXPECT_EQ(r.kept, std::set<uint16_t>{BTN_TL});
+    ASSERT_EQ(r.fired.size(), 1u);
+    EXPECT_EQ(r.fired[0].first, kPad);
+    EXPECT_EQ(r.fired[0].second.spec, "key=115");
+    EXPECT_FALSE(r.fired[0].second.longPress);
+    EXPECT_TRUE(r.rest.empty());
+    r = keys(b, kPad, {up(BTN_TL)}, 20);
+    EXPECT_TRUE(r.fired.empty());  // its release does nothing more
+    EXPECT_TRUE(r.rest.empty());   // and is the action's too
+}
+
+TEST(ButtonActionsTest, AShortPressBeforeTheHoldAndALongOneAtIt) {
+    ButtonActions b;
+    b.setRules({{BTN_TL, rule(BTN_TL, "key=115", "key=114", 300)}});
+    Run r = keys(b, kPad, {down(BTN_TL)}, 0);
+    EXPECT_TRUE(r.fired.empty());
+    EXPECT_EQ(b.nextDeadlineNs(), 300 * kMs);
+    r = keys(b, kPad, {up(BTN_TL)}, 299);
+    ASSERT_EQ(r.fired.size(), 1u);
+    EXPECT_EQ(r.fired[0].second.spec, "key=115");
+    EXPECT_EQ(b.nextDeadlineNs(), -1);
+
+    keys(b, kPad, {down(BTN_TL)}, 1000);
+    std::vector<std::pair<int, pa::Presses::Fired>> due;
+    b.tick(1299 * kMs, &due);
+    EXPECT_TRUE(due.empty());
+    b.tick(1300 * kMs, &due);
+    ASSERT_EQ(due.size(), 1u);
+    EXPECT_TRUE(due[0].second.longPress);
+    EXPECT_EQ(due[0].second.spec, "key=114");
+    r = keys(b, kPad, {up(BTN_TL)}, 1400);
+    EXPECT_TRUE(r.fired.empty());  // the long press has fired: the release does nothing
+}
+
+TEST(ButtonActionsTest, AHoldOfZeroIsTheEditorsDefault) {
+    ButtonActions b;
+    b.setRules({{BTN_TL, rule(BTN_TL, "", "dpadswap=")}});
+    keys(b, kPad, {down(BTN_TL)}, 0);
+    EXPECT_EQ(b.nextDeadlineNs(), pa::kDefaultHoldMs * kMs);
+    // Only a long action: a short press fires nothing.
+    Run r = keys(b, kPad, {up(BTN_TL)}, 100);
+    EXPECT_TRUE(r.fired.empty());
+}
+
+TEST(ButtonActionsTest, ButtonsWithoutARuleGoOnAsTheyCame) {
+    ButtonActions b;
+    b.setRules({{BTN_TL, rule(BTN_TL, "key=115")}});
+    Run r = keys(b, kPad, {down(BTN_SOUTH), down(BTN_TL)}, 0);
+    EXPECT_EQ(r.kept, std::set<uint16_t>{BTN_TL});
+    ASSERT_EQ(r.rest.size(), 1u);
+    EXPECT_EQ(r.rest[0], down(BTN_SOUTH));
+}
+
+TEST(ButtonActionsTest, TheFunctionButtonIsNeverTaken) {
+    ButtonActions b;
+    b.setRules({{BTN_MODE, rule(BTN_MODE, "key=115")}, {BTN_TR2, rule(BTN_TR2, "key=114")}});
+    b.setExempt({BTN_TR2});  // device.json's pad.hotkey.button
+    Run r = keys(b, kPad, {down(BTN_MODE), down(BTN_TR2)}, 0);
+    EXPECT_TRUE(r.kept.empty());
+    EXPECT_TRUE(r.fired.empty());
+    EXPECT_EQ(r.rest.size(), 2u);
+}
+
+TEST(ButtonActionsTest, TheMenuTakesNewPressesAndForgetsHeldOnes) {
+    ButtonActions b;
+    b.setRules({{BTN_TL, rule(BTN_TL, "key=115", "key=114")}});
+    keys(b, kPad, {down(BTN_TL)}, 0);
+    b.setIntercept(true);
+    std::vector<std::pair<int, pa::Presses::Fired>> due;
+    b.tick(10000 * kMs, &due);
+    EXPECT_TRUE(due.empty());  // forgotten: no long press fires under the menu
+    Run r = keys(b, kPad, {up(BTN_TL), down(BTN_TL)}, 10001);
+    EXPECT_TRUE(r.fired.empty());
+    EXPECT_TRUE(r.kept.empty());
+    EXPECT_EQ(r.rest.size(), 2u);  // the menu's
+    b.setIntercept(false);
+    r = keys(b, kPad, {up(BTN_TL)}, 10002);  // that press was the menu's: so is its release
+    EXPECT_EQ(r.rest.size(), 1u);
+}
+
+TEST(ButtonActionsTest, EachControllerHasItsOwnPresses) {
+    ButtonActions b;
+    b.setRules({{BTN_TL, rule(BTN_TL, "key=115", "key=114", 100)}});
+    keys(b, kPad, {down(BTN_TL)}, 0);
+    keys(b, kP2, {down(BTN_TL)}, 50);
+    std::vector<std::pair<int, pa::Presses::Fired>> due;
+    b.tick(100 * kMs, &due);
+    ASSERT_EQ(due.size(), 1u);
+    EXPECT_EQ(due[0].first, kPad);
+    b.controllerGone(kP2);
+    due.clear();
+    b.tick(1000 * kMs, &due);
+    EXPECT_TRUE(due.empty());  // the mirror went: its press is forgotten
+}
+
+TEST(ButtonActionsTest, KeysGoneAreForgottenWithoutFiring) {
+    ButtonActions b;
+    b.setRules({{BTN_TL, rule(BTN_TL, "key=115", "key=114", 100)}});
+    keys(b, kPad, {down(BTN_TL)}, 0);
+    b.keysGone(kPad, {BTN_TL});
+    std::vector<std::pair<int, pa::Presses::Fired>> due;
+    b.tick(1000 * kMs, &due);
+    EXPECT_TRUE(due.empty());
+}
+
+TEST(ButtonActionsTest, RulesNameGammapadsCodesOnEveryPad) {
+    // gammapad's space crosses gamepad.rst's top and left buttons (NanoPadTransform.h): Nano's list
+    // names 0x133 "X (West)", the left button, which Thimsy Gamepad sends as BTN_WEST (0x134).
+    ButtonActions b;
+    b.setRules({{0x133, rule(0x133, "key=115")}});
+    Run r = keys(b, kPad, {down(BTN_WEST)}, 0);
+    EXPECT_EQ(r.kept, std::set<uint16_t>{BTN_WEST});
+    ASSERT_EQ(r.fired.size(), 1u);
+    EXPECT_EQ(r.fired[0].second.code, 0x133);
+    // An xpad pad sends its left button as BTN_X (0x133): the same rule.
+    b.setControllerCodes(kP2, bm::PadCodes::XInput);
+    r = keys(b, kP2, {down(BTN_X)}, 0);
+    EXPECT_EQ(r.kept, std::set<uint16_t>{BTN_X});
+    ASSERT_EQ(r.fired.size(), 1u);
+    // And a tap of "X (West)" goes out in each pad's own code for the left button.
+    EXPECT_EQ(b.deviceCode(kPad, 0x133), BTN_WEST);
+    EXPECT_EQ(b.deviceCode(kP2, 0x133), BTN_X);
+    // Keyboard keys are taken as they are.
+    EXPECT_EQ(b.ruleCode(kPad, KEY_VOLUMEUP), KEY_VOLUMEUP);
+    EXPECT_EQ(b.deviceCode(kPad, KEY_VOLUMEUP), KEY_VOLUMEUP);
+}
+
+TEST(ButtonActionsTest, TheStepsEachActionTakes) {
+    store.clear();
+    auto plan = [](const std::string& spec) { return ButtonActions::plan(kPad, spec, getStore); };
+    EXPECT_TRUE(plan("").empty());
+    std::vector<ActionStep> s = plan("key=115");
+    ASSERT_EQ(s.size(), 1u);
+    EXPECT_EQ(s[0].kind, ActionStep::Kind::KeyTap);
+    EXPECT_EQ(s[0].code, KEY_VOLUMEUP);
+    s = plan("key=304");
+    ASSERT_EQ(s.size(), 1u);
+    EXPECT_EQ(s[0].kind, ActionStep::Kind::PadTap);
+    EXPECT_EQ(s[0].code, 304);
+    EXPECT_EQ(plan("key=")[0].kind, ActionStep::Kind::Note);
+    EXPECT_EQ(plan("key=99999")[0].kind, ActionStep::Kind::Note);
+
+    // DPAD/Analog Swap turns both keys over together.
+    s = plan("dpadswap=");
+    ASSERT_EQ(s.size(), 2u);
+    EXPECT_EQ(s[0], (ActionStep{ActionStep::Kind::Set, kPad, 0, android::padxform::kAnalogToDpadKey, "1"}));
+    EXPECT_EQ(s[1], (ActionStep{ActionStep::Kind::Set, kPad, 0, android::padxform::kDpadToAnalogKey, "1"}));
+    store[android::padxform::kAnalogToDpadKey] = "1";
+    store[android::padxform::kDpadToAnalogKey] = "1";
+    EXPECT_EQ(plan("dpadswap=")[0].value, "0");
+    store[android::padxform::kDpadToAnalogKey] = "0";  // half on: the tile's next press turns both on
+    EXPECT_EQ(plan("dpadswap=")[0].value, "1");
+
+    s = plan("prop=persist.gammaos.hotkeys.enable=0");
+    ASSERT_EQ(s.size(), 1u);
+    EXPECT_EQ(s[0], (ActionStep{ActionStep::Kind::Set, kPad, 0, "persist.gammaos.hotkeys.enable", "0"}));
+    EXPECT_EQ(plan("prop=sys.powerctl=reboot")[0].kind, ActionStep::Kind::Note);
+    EXPECT_EQ(plan("prop=persist.thimsy.safe_mode_next=1")[0].kind, ActionStep::Kind::Note);
+
+    for (const char* spec : {"app=retroarch", "act=com.a/.B", "sh=echo hi", "teleport=1"}) {
+        s = plan(spec);
+        ASSERT_EQ(s.size(), 1u) << spec;
+        EXPECT_EQ(s[0].kind, ActionStep::Kind::Note) << spec;
+    }
+}
+
+TEST(ButtonActionsTest, WhichPropertiesSetPropertyMayWrite) {
+    EXPECT_TRUE(ButtonActions::propAllowed("persist.gammaos.gamepad.invert_left"));
+    EXPECT_TRUE(ButtonActions::propAllowed("sys.gammaos.nano.dosleep"));
+    EXPECT_FALSE(ButtonActions::propAllowed("persist.gammaos."));
+    EXPECT_FALSE(ButtonActions::propAllowed("sys.thimsy.padd.intercept"));
+    EXPECT_FALSE(ButtonActions::propAllowed("persist.thimsy.safe_mode_next"));
+    EXPECT_FALSE(ButtonActions::propAllowed("ro.thimsy.device.slide"));
+    EXPECT_FALSE(ButtonActions::propAllowed("persist.gammaos.a b"));
+    EXPECT_FALSE(ButtonActions::propAllowed(""));
+}
+
+TEST(ButtonActionsTest, TheRulesFromTheStoreForTheDefinitionInFront) {
+    store.clear();
+    store["persist.gammaos.gamepad.act_count"] = "2";
+    store["persist.gammaos.gamepad.act0_code"] = "310";
+    store["persist.gammaos.gamepad.act0_s"] = "key=115";
+    store["persist.gammaos.gamepad.act1_code"] = "311";
+    store["persist.gammaos.gamepad.act1_s"] = "key=114";
+    store["persist.gammaos.gamepad.pa_count"] = "1";
+    store["persist.gammaos.gamepad.pa0_pkg"] = "ppsspp";
+    store["persist.gammaos.gamepad.pa0_act_count"] = "1";
+    store["persist.gammaos.gamepad.pa0_act0_code"] = "311";
+    store["persist.gammaos.gamepad.pa0_act0_l"] = "dpadswap=";
+    ButtonActions b;
+    b.readRules(getStore, "");
+    ASSERT_EQ(b.rules().size(), 2u);
+    EXPECT_EQ(b.rules().at(311).s, "key=114");
+    b.readRules(getStore, "ppsspp");
+    ASSERT_EQ(b.rules().size(), 2u);
+    EXPECT_EQ(b.rules().at(310).s, "key=115");  // the global rule stays
+    EXPECT_EQ(b.rules().at(311).s, "");         // ppsspp's own takes R1's place
+    EXPECT_EQ(b.rules().at(311).l, "dpadswap=");
+    b.readRules(getStore, "retroarch");
+    EXPECT_EQ(b.rules().at(311).s, "key=114");
+}

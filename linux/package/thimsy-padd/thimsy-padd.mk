@@ -31,7 +31,7 @@ THIMSY_PADD_CONF_OPTS = -DTHIMSY_BUILD_TESTS=OFF -DTHIMSY_NANO_DIR=$(@D)/nano-sh
 # Apache-2.0 OR MIT (decision I5).
 THIMSY_PADD_NANO_HEADERS = NanoHotkeyCombo.h NanoDeviceKeysRules.h NanoPadStandard.h NanoButtonMap.h \
 	NanoPadMerge.h NanoRumbleRoute.h NanoPadLights.h NanoPadTransform.h NanoPadRemap.h NanoBackHold.h \
-	NanoTwoFingerTap.h
+	NanoTwoFingerTap.h NanoPadActions.h
 define THIMSY_PADD_NANO_HEADERS_UNPACK
 	mkdir -p $(@D)/nano-shared
 	$(TAR) -xzf $(or $(THIMSY_SRC_DIR),$(DL_DIR)/thimsy-src)/nano-$(THIMSY_GIT_SHA).tar.gz \
@@ -39,5 +39,15 @@ define THIMSY_PADD_NANO_HEADERS_UNPACK
 		$(addprefix nano-$(THIMSY_GIT_SHA)/,$(THIMSY_PADD_NANO_HEADERS) LICENSE)
 endef
 THIMSY_PADD_POST_RSYNC_HOOKS += THIMSY_PADD_NANO_HEADERS_UNPACK
+
+# The feature marker Nano's Linux capabilities read (nano/platform/linux/
+# Capabilities.h: /usr/share/thimsy/features/<name>): Cap::PadActions shows
+# Gamepad Settings > Button Mapping > Custom Button Actions, which padd carries
+# out (PADD-ACTIONS; docs/linux/DECISIONS.md CU-W40-D5-1).
+define THIMSY_PADD_INSTALL_MARKER
+	$(INSTALL) -d -m 0755 $(TARGET_DIR)/usr/share/thimsy/features
+	touch $(TARGET_DIR)/usr/share/thimsy/features/pad-actions
+endef
+THIMSY_PADD_POST_INSTALL_TARGET_HOOKS += THIMSY_PADD_INSTALL_MARKER
 
 $(eval $(cmake-package))
