@@ -980,10 +980,11 @@ class Options(Base):
             mk = _read(os.path.join(PACKAGES, pkg, pkg + ".mk"))
             files = re.search(r"^%s_LICENSE_FILES\s*=\s*(.*)$" % pkg.upper().replace("-", "_"), mk, re.M).group(1)
             for f in files.split():
-                # nano-shared/ is what padd's recipe unpacks from the nano tarball (Nano's shared
-                # rule headers and nano/LICENSE), so its files are nano/'s.
+                # nano-shared/ is what padd's and the session's recipes unpack from the nano tarball
+                # (Nano's shared rule headers, the session's nano/shade compile contract, and
+                # nano/LICENSE), so its files are nano/'s.
                 if f.startswith("nano-shared/"):
-                    self.assertEqual(pkg, "thimsy-padd")
+                    self.assertIn(pkg, ("thimsy-padd", "thimsy-session"))
                     self.assertTrue(os.path.isfile(os.path.join(NANO, f[len("nano-shared/"):])), "%s: %s" % (pkg, f))
                     continue
                 self.assertTrue(os.path.isfile(os.path.join(d, f)), "%s: %s" % (pkg, f))

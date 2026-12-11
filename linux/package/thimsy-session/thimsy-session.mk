@@ -22,9 +22,30 @@
 THIMSY_SESSION_VERSION = $(or $(THIMSY_GIT_SHA),dev)
 THIMSY_SESSION_SITE = $(BR2_EXTERNAL_THIMSY_PATH)/src/thimsy-session
 THIMSY_SESSION_SITE_METHOD = local
-THIMSY_SESSION_LICENSE = MIT
-THIMSY_SESSION_LICENSE_FILES = LICENSE
+# The ShaderCompile module compiles nano/shade's ShadeCompile.h (below), which
+# is dual-licensed Apache-2.0 OR MIT (decision I5), so legal-info saves
+# nano/LICENSE beside the session's own.
+THIMSY_SESSION_LICENSE = MIT, Apache-2.0 or MIT (nano/shade: the shader compile contract)
+THIMSY_SESSION_LICENSE_FILES = LICENSE nano-shared/LICENSE
 THIMSY_SESSION_DEPENDENCIES = libthimsy
-THIMSY_SESSION_CONF_OPTS = -DTHIMSY_BUILD_TESTS=OFF
+THIMSY_SESSION_CONF_OPTS = -DTHIMSY_BUILD_TESTS=OFF -DTHIMSY_NANO_DIR=$(@D)/nano-shared
+
+# nano/shade's compile contract (ShadeCompile.h and the headers it includes:
+# GlobalShaderModel.h, GlobalShaderParams.inc, ShadeBundle.h; SHADER-CUSTOM,
+# W40-D6b), header only, from the nano tarball linux/build.sh writes, as
+# thimsy-padd takes Nano's rule headers, so nothing untracked reaches the image.
+THIMSY_SESSION_NANO_HEADERS = shade/ShadeCompile.h shade/GlobalShaderModel.h \
+	shade/GlobalShaderParams.inc shade/ShadeBundle.h
+define THIMSY_SESSION_NANO_HEADERS_UNPACK
+	@test -n "$(THIMSY_GIT_SHA)" || { \
+		echo "thimsy-session: THIMSY_GIT_SHA is not set; build through linux/build.sh," \
+			"which writes the nano tarball"; exit 1; }
+	rm -rf $(@D)/nano-shared
+	mkdir -p $(@D)/nano-shared
+	$(TAR) -xzf $(or $(THIMSY_SRC_DIR),$(DL_DIR)/thimsy-src)/nano-$(THIMSY_GIT_SHA).tar.gz \
+		-C $(@D)/nano-shared --strip-components=1 \
+		$(addprefix nano-$(THIMSY_GIT_SHA)/,$(THIMSY_SESSION_NANO_HEADERS) LICENSE)
+endef
+THIMSY_SESSION_POST_RSYNC_HOOKS += THIMSY_SESSION_NANO_HEADERS_UNPACK
 
 $(eval $(cmake-package))

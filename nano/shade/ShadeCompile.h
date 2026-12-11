@@ -29,7 +29,8 @@
 //
 // C++17, header-only, no global state and no platform headers: every file, property and process
 // goes through ShadeIo, so the tests drive it with a fake (nano/test/unit/ShadeCompile_test.cpp).
-// Only Nano includes it; the runners read the published values (libthimsy-shade's settings.c).
+// Nano includes it; thimsy-session includes it for the linuxsession contract alone (its ShaderCompile
+// module, CU-W40-D6-2); the runners read the published values (libthimsy-shade's settings.c).
 #ifndef THIMSY_SHADE_COMPILE_H
 #define THIMSY_SHADE_COMPILE_H
 
@@ -329,6 +330,172 @@ inline Outcome interpret(const CompileEnd& end, const std::string& statusText) {
 inline gs_target_resolved effectiveTarget(const std::string& menuText, gs_target_resolved own) {
     return gs_target_resolve_own(gs_custom_target_parse(menuText.c_str()), own);
 }
+
+// ---- Linux: the spawn's contract with thimsy-session (linux/docs/session.md "Shader compiles") ----
+//
+// Nano's Linux nanoplat writes kJobFile (jobText) and asks the session for the verb kVerb. The
+// session reads the job, adds what it alone decides (the cache, the user files, the status file and
+// every limit: linuxJob), runs shaderc in its own cgroup as Nano's user with its stderr in
+// kStderrFile, answers the request at the start, and at the end writes kResultKey (resultValue). The job's id ties the
+// result to the job, so an old result is never read as a new one. Both sides include this header,
+// so the paths and the formats are written once.
+namespace linuxsession {
+
+constexpr const char kVerb[] = "shaderc";
+constexpr const char kRunDir[] = "/run/thimsy/shaderc";
+constexpr const char kJobFile[] = "/run/thimsy/shaderc/job";
+constexpr const char kStatusFile[] = "/run/thimsy/shaderc/status";
+constexpr const char kStderrFile[] = "/run/thimsy/shaderc/stderr";
+constexpr const char kResultKey[] = "sys.thimsy.shaderc.result";
+constexpr const char kCacheDir[] = "/storage/.cache/thimsy/shaders";
+// GammaShader as Nano names it (the path links resolve it on Linux).
+constexpr const char kUserDir[] = "/data/media/0/GammaShader";
+constexpr const char kBinary[] = "/usr/bin/thimsy-shaderc";
+constexpr size_t kMaxRoots = 16;
+
+inline bool cleanPath_(const std::string& p) {
+    return !p.empty() && p[0] == '/' && p.find('\n') == std::string::npos && p.find('\0') == std::string::npos &&
+           p.size() < SB_PATH_MAX;
+}
+
+// The job file: "id <n>", "preset <path>", one "root <path>" each, then "builtin-dir <path>" and
+// "panel <w>x<h>" when set. Only what Nano chooses; "" when a path is not absolute or holds a
+// newline.
+inline std::string jobText(const CompileJob& j, unsigned long id) {
+    if (!cleanPath_(j.preset)) return "";
+    std::string t = "id " + std::to_string(id) + "\npreset " + j.preset + "\n";
+    for (const std::string& r : j.roots) {
+        if (!cleanPath_(r)) return "";
+        t += "root " + r + "\n";
+    }
+    if (!j.builtinDir.empty()) {
+        if (!cleanPath_(j.builtinDir)) return "";
+        t += "builtin-dir " + j.builtinDir + "\n";
+    }
+    if (j.panelW > 0 && j.panelH > 0) t += "panel " + std::to_string(j.panelW) + "x" + std::to_string(j.panelH) + "\n";
+    return t;
+}
+
+inline bool number_(const std::string& t, unsigned long* out) {
+    if (t.empty() || t.size() > 9) return false;
+    unsigned long v = 0;
+    for (char c : t) {
+        if (c < '0' || c > '9') return false;
+        v = v * 10 + (unsigned long)(c - '0');
+    }
+    *out = v;
+    return true;
+}
+
+// Reads a job file into *j (preset, roots, builtinDir, panel; the rest untouched) and *id. false with
+// *why for anything else: an unknown or repeated line, a relative path, no id or no preset, more
+// than kMaxRoots roots, a bad panel.
+inline bool jobParse(const std::string& text, CompileJob* j, unsigned long* id, std::string* why) {
+    bool haveId = false, havePreset = false, haveBuiltin = false, havePanel = false;
+    auto fail = [why](const std::string& text) {
+        *why = text;
+        return false;
+    };
+    size_t s = 0;
+    std::vector<std::string> roots;
+    while (s < text.size()) {
+        size_t e = text.find('\n', s);
+        if (e == std::string::npos) e = text.size();
+        const std::string line = text.substr(s, e - s);
+        s = e + 1;
+        if (line.empty()) continue;
+        const size_t sp = line.find(' ');
+        const std::string word = line.substr(0, sp);
+        const std::string value = sp == std::string::npos ? std::string() : line.substr(sp + 1);
+        if (word == "id" && !haveId) {
+            if (!number_(value, id)) return fail("bad id");
+            haveId = true;
+        } else if (word == "preset" && !havePreset) {
+            if (!cleanPath_(value)) return fail("bad preset path");
+            j->preset = value;
+            havePreset = true;
+        } else if (word == "root") {
+            if (!cleanPath_(value)) return fail("bad root");
+            if (roots.size() >= kMaxRoots) return fail("too many roots");
+            roots.push_back(value);
+        } else if (word == "builtin-dir" && !haveBuiltin) {
+            if (!cleanPath_(value)) return fail("bad builtin-dir");
+            j->builtinDir = value;
+            haveBuiltin = true;
+        } else if (word == "panel" && !havePanel) {
+            const size_t x = value.find('x');
+            unsigned long w = 0, h = 0;
+            if (x == std::string::npos || !number_(value.substr(0, x), &w) || !number_(value.substr(x + 1), &h) ||
+                w == 0 || h == 0 || w > 16384 || h > 16384)
+                return fail("bad panel");
+            j->panelW = (int)w;
+            j->panelH = (int)h;
+            havePanel = true;
+        } else {
+            return fail("unknown line: " + word);
+        }
+    }
+    if (!haveId) return fail("no id");
+    if (!havePreset) return fail("no preset");
+    j->roots = roots;
+    return true;
+}
+
+// The whole job the session runs: Nano's choices from the job file, the rest fixed here.
+inline CompileJob linuxJob(const CompileJob& fromNano, const std::string& binary, unsigned long long ramBytes) {
+    CompileJob j;
+    j.binary = binary;
+    j.preset = fromNano.preset;
+    j.roots = fromNano.roots;
+    j.builtinDir = fromNano.builtinDir;
+    j.panelW = fromNano.panelW;
+    j.panelH = fromNano.panelH;
+    j.cacheDir = kCacheDir;
+    j.metaPath = std::string(kUserDir) + "/" GS_PARAM_META_FILE;
+    j.statusPath = kStatusFile;
+    j.memoryMb = memoryLimitMb(ramBytes);
+    j.timeoutMs = kTimeoutMs;
+    j.nice = kNice;
+    return j;
+}
+
+inline const char* endedName_(Ended how) {
+    switch (how) {
+        case Ended::Exited: return "exited";
+        case Ended::Signalled: return "signalled";
+        case Ended::TimedOut: return "timed_out";
+        case Ended::OutOfMemory: return "out_of_memory";
+        case Ended::NotStarted: return "not_started";
+    }
+    return "not_started";
+}
+
+// sys.thimsy.shaderc.result: "<id> <exited|signalled|timed_out|out_of_memory|not_started> <code>".
+inline std::string resultValue(unsigned long id, const CompileEnd& e) {
+    return std::to_string(id) + " " + endedName_(e.how) + " " + std::to_string(e.code < 0 ? 0 : e.code);
+}
+
+// The id and how it ended (stderrTail untouched); false for anything else.
+inline bool resultParse(const std::string& v, unsigned long* id, CompileEnd* e) {
+    const size_t a = v.find(' ');
+    if (a == std::string::npos) return false;
+    const size_t b = v.find(' ', a + 1);
+    if (b == std::string::npos) return false;
+    unsigned long code = 0;
+    if (!number_(v.substr(0, a), id) || !number_(v.substr(b + 1), &code)) return false;
+    const std::string how = v.substr(a + 1, b - a - 1);
+    const Ended all[] = {Ended::Exited, Ended::Signalled, Ended::TimedOut, Ended::OutOfMemory, Ended::NotStarted};
+    for (Ended x : all) {
+        if (how == endedName_(x)) {
+            e->how = x;
+            e->code = (int)code;
+            return true;
+        }
+    }
+    return false;
+}
+
+}  // namespace linuxsession
 
 // ---- The launcher: the moments, one compile at a time ------------------------------------------
 

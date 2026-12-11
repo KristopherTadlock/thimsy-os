@@ -22,6 +22,12 @@
 // interface files the kernel would provide (cgroup.events reads "populated 0"), and removed with
 // their files. Nothing is mounted. The E2E and launch_test drive it.
 //
+// A helper's own cgroup (SHADER-CUSTOM, modules/ShaderCompile.h): <mount>/thimsy/<name>, beside the
+// launches, made for one run with memory.max when the kernel has the memory controller. That needs
+// "+memory" in the root's and thimsy/'s cgroup.subtree_control, which the session writes then (the
+// launches get the controller too, unused). memory.swap.max is set to 0 with it, so swap does not
+// stretch the limit. Without the controller the helper's caller watches the process's RSS instead.
+//
 // Not per frame: every call here runs at a launch's start or end, at a sleep or a wake, or on the
 // cleanup timer while a launch's processes die.
 #pragma once
@@ -82,6 +88,19 @@ class CgroupTree {
     bool removeLaunch(int n, std::string* err) const;
     // The n of every launch-<n> under base(), ascending: left by an earlier session, or still dying.
     std::vector<int> launches() const;
+
+    // <base>/<name>: a cgroup outside the launches (name is not launch-<n>).
+    std::string helperDir(const std::string& name) const { return base() + "/" + name; }
+    // Makes helperDir(name) (an old one, empty, is removed first) with memory.max = memoryMax bytes
+    // when the memory controller is there: *limited says whether it was set. False (with *err) when
+    // the directory cannot be made; a controller that cannot be enabled only leaves *limited false.
+    // Fake: the controller is there when <mount>/cgroup.controllers names memory; memory.max and
+    // memory.events ("oom_kill 0") are made as files.
+    bool makeHelper(const std::string& name, unsigned long long memoryMax, bool* limited, std::string* err);
+    // memory.events' oom_kill count of dir; -1 when unreadable.
+    long oomKills(const std::string& dir) const;
+    // rmdir of one cgroup without children (fake: with its files). True when it is gone.
+    bool removeDir(const std::string& dir, std::string* err) const;
 
     // In a forked child before exec, as root: moves the calling process into the cgroup whose
     // cgroup.procs path is given (writes "0"). Async-signal-safe (open, write, close only).
