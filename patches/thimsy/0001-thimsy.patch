@@ -59189,10 +59189,10 @@ index 00000000000..50cc0b36cd8
 +
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuMtp.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuMtp.cpp
-index 8c9eff8851b..1e9f67c66b8 100644
+index 8c9eff8851b..ff7931e5184 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuMtp.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuMtp.cpp
-@@ -1,30 +1,83 @@
+@@ -1,30 +1,84 @@
 -// GammaOS Nano: the "MTP active" screen.
 +// GammaOS Nano: the USB mode, kept up in the background. Thimsy always uses File Transfer (MTP); the
 +// mode setters stay for the other modes the code supports (usbModeProp picks the mode).
@@ -59262,6 +59262,7 @@ index 8c9eff8851b..1e9f67c66b8 100644
 +#include "NanoUsbGuard.h"
 +#include "NanoWriteBuffer.h"
 +#include "platform/seams/DeviceInfo.h"   // writeBufferMounts (CU-W40-C1)
++#include "platform/seams/UsbTransfer.h"  // who sets the gadget up (CU-W40-D8-2)
  
 +#include <binder/IServiceManager.h>
 +#include <cutils/properties.h>
@@ -59290,7 +59291,7 @@ index 8c9eff8851b..1e9f67c66b8 100644
  
  namespace android {
  
-@@ -52,29 +105,37 @@ bool writeSmallFile(const char* path, const char* val) {
+@@ -52,29 +106,37 @@ bool writeSmallFile(const char* path, const char* val) {
      return n == (ssize_t)strlen(val);
  }
  
@@ -59338,7 +59339,7 @@ index 8c9eff8851b..1e9f67c66b8 100644
          std::string p = std::string("/config/usb_gadget/g1/configs/b.1/") + e->d_name;
          char tgt[256]; ssize_t n = readlink(p.c_str(), tgt, sizeof(tgt) - 1);
          if (n > 0) { tgt[n] = 0; if (strstr(tgt, "ffs.mtp")) { linked = true; break; } }
-@@ -83,24 +144,326 @@ bool mtpFunctionLinked() {
+@@ -83,24 +145,326 @@ bool mtpFunctionLinked() {
      return linked;
  }
  
@@ -59677,7 +59678,7 @@ index 8c9eff8851b..1e9f67c66b8 100644
      if (pid <= 0) return;
      char p[64], v[16];
      snprintf(p, sizeof p, "/proc/%d/oom_score_adj", pid);
-@@ -108,183 +471,1100 @@ void mtpSetMediaModuleAdj(int pid, int adj) {
+@@ -108,183 +472,1107 @@ void mtpSetMediaModuleAdj(int pid, int adj) {
      writeSmallFile(p, v);
  }
  
@@ -59752,6 +59753,9 @@ index 8c9eff8851b..1e9f67c66b8 100644
 +// USB Settings: store the mode (usbModeTick applies it at once when a computer is connected).
 +void NanoMenu::setUsbMode(const std::string& mode) {
 +    const std::string m = mode.empty() ? std::string("none") : mode;
++    // Where the platform owns the gadget (Linux: thimsy-session), File Transfer is asked of it; it
++    // keeps a connection that is up (platform/seams/UsbTransfer.h).
++    if (!nanoseam::usbtransfer::nanoSetsGadget() && m == "mtp") nanoseam::usbtransfer::ensureOn();
 +    property_set("persist.gammaos.nano.usb_mode", m.c_str());
 +    mUsbLastApplyMs = 0;   // apply it now, not after a failed attempt's back-off
 +    if (m == "mtp")
@@ -60479,6 +60483,10 @@ index 8c9eff8851b..1e9f67c66b8 100644
 +    mUsbLastPollMs = now;
 +    // The dock notice on screen (noticeTick sets it), and the panel for it.
 +    dockNoticeTick();
++    // Where the platform sets the gadget up (Linux: thimsy-session's gadget and umtprd, mtp_plan.md
++    // 4.2), nothing below runs: no gammaos-net, no MtpService wait, no /proc search for its host, so
++    // a gadget bound there is never mistaken for Android's (platform/seams/UsbTransfer.h).
++    if (!nanoseam::usbtransfer::nanoSetsGadget()) return;
 +    // During boot the mode is applied (in the background, usbApplyAsync) once system_server's USB
 +    // service is up: before that the helper, a Java process, only failed and retried, taking CPU
 +    // from the boot. Looked for only with a cable in.
@@ -143660,6 +143668,42 @@ index 00000000000..91f57846f31
 +}
 +
 +}  // namespace nanoseam
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/UsbTransfer.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/UsbTransfer.cpp
+new file mode 100644
+index 00000000000..e9f038c2789
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/UsbTransfer.cpp
+@@ -0,0 +1,30 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The firmware's UsbTransfer (platform/seams/UsbTransfer.h): Nano sets the gadget up itself, as
++// before (NanoMenuMtp.cpp's usbModeTick).
++
++#include "platform/seams/UsbTransfer.h"
++
++namespace nanoseam {
++namespace usbtransfer {
++
++bool nanoSetsGadget() { return true; }
++
++void ensureOn() {}
++
++}  // namespace usbtransfer
++}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Volumes.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Volumes.cpp
 new file mode 100644
 index 00000000000..f3ca4fc2156
@@ -146269,6 +146313,56 @@ index 00000000000..ee5aeb5c96d
 +// thread, on change only). False when the hold could not be taken.
 +bool updateHoldAwake(bool hold);
 +
++}  // namespace nanoseam
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/UsbTransfer.h b/frameworks/base/cmds/gammaos-nano/platform/seams/UsbTransfer.h
+new file mode 100644
+index 00000000000..9bd8cb2b622
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/seams/UsbTransfer.h
+@@ -0,0 +1,44 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// UsbTransfer: who sets up USB file transfer to a computer (MTP; mtp_plan.md 4.1, stage M3;
++// docs/linux/DECISIONS.md CU-W40-D8-2). File Transfer is always on, as nano-144 has it (usbModeProp
++// answers "mtp"; the Charge Only row is gone): a computer plugged in sees the storage, and the
++// Settings row "File Transfer (MTP)" only makes sure it is up.
++//
++//   firmware  Nano sets the gadget up itself, unchanged: usbModeTick's apply (gammaos-net and
++//             Android's MtpService), its watchdog and the MTP host's pinning. ensureOn is not called.
++//   linux     thimsy-session owns the gadget and the responder (umtprd; mtp_plan.md 4.2), so Nano
++//             applies nothing and never runs Android's commands or its /proc search there.
++//             ensureOn sends the session's idempotent usb:transfer:on, which never cuts a computer's
++//             connection.
++//   host      as Linux; ensureOn is recorded (platform/host/FakeSys.h: "usb transfer on").
++//
++// Both: any thread; neither blocks.
++#pragma once
++
++namespace nanoseam {
++namespace usbtransfer {
++
++// Whether Nano itself sets the USB gadget up (NanoMenuMtp.cpp's usbModeTick and setUsbMode).
++bool nanoSetsGadget();
++
++// The user chose File Transfer (MTP): where the platform owns the gadget, ask it to have file
++// transfer up. A connection already up is kept.
++void ensureOn();
++
++}  // namespace usbtransfer
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/WifiConfig.h b/frameworks/base/cmds/gammaos-nano/platform/seams/WifiConfig.h
 new file mode 100644

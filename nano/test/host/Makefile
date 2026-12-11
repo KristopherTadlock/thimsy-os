@@ -366,12 +366,14 @@ HL_PLATFORM_SRCS += platform/host/FakeExternalPads.cpp
 # W40-D3c: the host's menu feed (CU-W40-D3-6); HostPlatform installs it.
 HL_TESTS += fake_menufeed_test
 HL_PLATFORM_SRCS += platform/host/FakeMenuFeed.cpp
-# The system seams (SEAM-SYS): fake_sys_test links the host's fakes and firmware_sys_test the
+# The system seams (SEAM-SYS, and USB-TRANSFER's UsbTransfer): fake_sys_test links the host's fakes and firmware_sys_test the
 # firmware's, which define the same functions, so neither set is in HL_PLATFORM_SRCS; the firmware's
 # run their commands through the record-only shell gate.
 HL_TESTS += fake_sys_test firmware_sys_test
-hl_extra_fake_sys_test := $(patsubst %,$(HL_O)/obj/platform/host/%.o,FakePerfMode FakeFactoryReset FakeRadios FakeClock)
-hl_extra_firmware_sys_test := $(patsubst %,$(HL_O)/obj/platform/firmware/%.o,PerfMode FactoryReset Radios Clock)
+hl_extra_fake_sys_test := $(patsubst %,$(HL_O)/obj/platform/host/%.o,FakePerfMode FakeFactoryReset FakeRadios FakeClock \
+	UsbTransfer)
+hl_extra_firmware_sys_test := $(patsubst %,$(HL_O)/obj/platform/firmware/%.o,PerfMode FactoryReset Radios Clock \
+	UsbTransfer)
 # Apps and Keyboards (CU-W40-C1): fake_appskb_test links the host's (they record through
 # FakePerfMode.cpp's sysRecord), firmware_appskb_test the firmware's (NanoLaunch.cpp's shellQuote;
 # the test defines NanoSdMove.cpp's runArgv).
