@@ -21,9 +21,10 @@
 # ldacbt is installed. (linux/tools/lint_packages.py allows these two
 # variables in this recipe only.)
 #
-# TODO(G10): the version is the last release when this was written; read the
-# archive at the first download, and LDACBT_LICENSE_FILES with it (the
-# archive's LICENSE, Apache-2.0, and libldac's NOTICE).
+# TODO(G10): the version is the last release when this was written; check it
+# for a newer one. The archive was read on 2026-12-11 (W40-A4): its LICENSE is
+# Apache-2.0, and libldac has no NOTICE, only a LICENSE with the same text, so
+# LDACBT_LICENSE_FILES names the top one.
 LDACBT_VERSION = 2.0.2.3
 LDACBT_SOURCE = ldacBT-$(LDACBT_VERSION).tar.gz
 LDACBT_SITE = https://github.com/EHfive/ldacBT/releases/download/v$(LDACBT_VERSION)

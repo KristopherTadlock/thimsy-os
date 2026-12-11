@@ -1,12 +1,14 @@
-# TODO(G10): the hashes are filled in at the first download, which is not
-# allowed now. With BR2_DOWNLOAD_FORCE_CHECK_HASHES the build refuses these
-# files until then, and linux/tools/lint_packages.py reports the package as
-# pending. One line per file:
-# sha256  <hash>  roboto-unhinted.zip
-# sha256  <hash>  03_NotoSansCJK-OTC.zip
+# Hashed from the downloads on 2026-12-11 (linux/tools/pin_hashes.py), except
+# noto-emoji's archive and licence. TODO(G10): those two get their hashes at
+# the first Buildroot download: GitHub's source-archive URLs could not be
+# fetched when the rest were (DECISIONS.md CU-W40-A4-1). With
+# BR2_DOWNLOAD_FORCE_CHECK_HASHES the build refuses them until then, and
+# linux/tools/lint_packages.py reports the package as pending.
+sha256  70f64c718510a601fbcf752aafe644314dacaeb85474dc689c89787c4a72a728  roboto-unhinted.zip
+sha256  528f4e1b25ff3badb0321b38d015d954c4c0de926c7830ef50e4a1948f6a3eed  03_NotoSansCJK-OTC.zip
 # sha256  <hash>  noto-emoji-2.047.tar.gz
-# sha256  <hash>  NotoNaskhArabic-v2.018.zip
-# sha256  <hash>  NotoSansThai-v2.002.zip
-# sha256  <hash>  NotoSansHebrew-v3.001.zip
-# sha256  <hash>  roboto/LICENSE
+sha256  2c31163d27204aede92cc7843574fd0922fc51f7a8c7a9be2a3d46816b50b8a8  NotoNaskhArabic-v2.018.zip
+sha256  af889cc673fc714060ce5e4e088fbad32aa4c0571a19958efeaff128a22da485  NotoSansThai-v2.002.zip
+sha256  df0a71814b4e63644cf40fcc4529111b61266b7a2dafbe95068b29a7520cc3cb  NotoSansHebrew-v3.001.zip
+sha256  c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4  roboto/LICENSE
 # sha256  <hash>  noto-emoji/fonts/LICENSE
