@@ -46,6 +46,7 @@
 #include "NanoSdMove.h"
 #include "NanoMenuUtils.h"
 #include "NanoRaConfig.h"
+#include "platform/seams/FileOps.h"
 
 #include <cutils/properties.h>
 #include <utils/SystemClock.h>
@@ -364,6 +365,15 @@ int runArgv(const std::vector<std::string>& args, std::string* out, int timeoutM
         usleep(20000);
     }
     return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+}
+
+// Gives `path` (and everything under it, with recursive) the SELinux label of where it now is, as
+// nano-144's restorecon calls did, through the platform's FileOps (OA-4; W39-SYNC035B): Android runs
+// /system/bin/restorecon [-R] with the same timeout; Linux has no labels and does nothing.
+static void sdRelabel(const std::string& path, bool recursive, int timeoutMs) {
+    nanoseam::fileops::Options o;
+    o.timeoutMs = timeoutMs;
+    (void)nanoseam::fileops::fixOwnership(path, nanoseam::fileops::Owner::Unchanged, recursive, o);
 }
 
 // Replaces a file in an app's private folder: owned like its folder, the old file's mode, the
@@ -1395,7 +1405,7 @@ static void hakuxRestoreLeftover(const emusync::InternalOnly& t) {
     if (lstat(kHakuxNative, &st) != 0) {
         if (rename(aside.c_str(), kHakuxNative) == 0) {
             ALOGW("sdmove: hakuX's folder left by an earlier move was put back");
-            runArgv({"/system/bin/restorecon", "-R", kHakuxNative}, nullptr, 120000);
+            sdRelabel(kHakuxNative, true, 120000);
         }
         return;
     }
@@ -1413,7 +1423,7 @@ static void hakuxRestoreLeftover(const emusync::InternalOnly& t) {
         if (lstat(into.c_str(), &st) == 0) continue;   // hakuX made its own: the old one stays where it is
         if (rename((aside + "/" + n).c_str(), into.c_str()) == 0) {
             ALOGW("sdmove: hakuX's %s left by an earlier move was put back", n.c_str());
-            runArgv({"/system/bin/restorecon", "-R", into}, nullptr, 120000);
+            sdRelabel(into, true, 120000);
         }
     }
 }
@@ -1440,7 +1450,7 @@ static void hakuxRelabel(const emusync::InternalOnly& t) {
         const ssize_t hn = lgetxattr(p.c_str(), "security.selinux", have, sizeof have - 1);
         if (hn == wn && memcmp(want, have, (size_t)wn) == 0) continue;
         ALOGW("sdmove: hakuX's %s was not labelled as its folder (a move stopped part way); labelled now", n.c_str());
-        runArgv({"/system/bin/restorecon", "-R", p}, nullptr, 120000);
+        sdRelabel(p, true, 120000);
     }
 }
 
@@ -1578,7 +1588,7 @@ static bool hakuxSwap(const std::string& linkTarget, const std::vector<std::stri
         ok = symlinkat((linkTarget + "/" + l).c_str(), split.fd, l.c_str()) == 0
              && fchownat(split.fd, l.c_str(), ps.st_uid, ps.st_gid, AT_SYMLINK_NOFOLLOW) == 0;
     }
-    if (ok) runArgv({"/system/bin/restorecon", "-R", kHakuxSplit}, nullptr, 120000);
+    if (ok) sdRelabel(kHakuxSplit, true, 120000);
     // One step: the new folder and the link trade places (renameat2 RENAME_EXCHANGE), so there is no
     // moment without a `native`; the link, now at native.split, is then taken away.
     if (ok && syscall(SYS_renameat2, files.fd, kSplitName, files.fd, kNativeName, 2 /* RENAME_EXCHANGE */) == 0) {
@@ -1602,7 +1612,7 @@ static bool hakuxSwap(const std::string& linkTarget, const std::vector<std::stri
         if (symlinkat(linkTarget.c_str(), files.fd, kNativeName) == 0)
             fchownat(files.fd, kNativeName, ls.st_uid, ls.st_gid, AT_SYMLINK_NOFOLLOW);
         else hakuxRecover();   // not even the link: the new folder is put there now
-        runArgv({"/system/bin/restorecon", kHakuxNative}, nullptr, 15000);
+        sdRelabel(kHakuxNative, false, 15000);
         return lstat(kHakuxNative, &st) == 0 && S_ISDIR(st.st_mode);
     }
     ALOGI("sdmove: hakuX's hard disk is on internal storage; the copy on the card (%s) is not deleted", linkTarget.c_str());
@@ -1648,7 +1658,7 @@ static bool hakuxFinish() {
         if (fstatat(native.fd, n.c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0) continue;   // hakuX made its own meanwhile: kept; the copy is not used
         sdChownTree(hakuxCopyName(n), ps.st_uid, ps.st_gid);
         if (renameat(files.fd, ("native." + n + "-new").c_str(), native.fd, n.c_str()) != 0) { ok = false; continue; }
-        runArgv({"/system/bin/restorecon", "-R", into}, nullptr, 120000);
+        sdRelabel(into, true, 120000);
     }
     return ok;
 }
@@ -1725,7 +1735,7 @@ static bool sdPutCopyInPlace(const std::string& from, const std::string& dest, u
         ALOGW("sdmove: %s could not be put in place: %s", copy.c_str(), strerror(errno));
         return false;
     }
-    runArgv({"/system/bin/restorecon", "-R", dest}, nullptr, 120000);
+    sdRelabel(dest, true, 120000);
     return true;
 }
 
@@ -1757,7 +1767,7 @@ static bool sdAzaharGrantAt(const std::string& folder) {
     if (lstat(dest.c_str(), &st) != 0) {
         sdMkdirs(dest);
         if (lstat(dest.substr(0, dest.find_last_of('/')).c_str(), &ps) == 0) lchown(dest.c_str(), ps.st_uid, ps.st_gid);
-        runArgv({"/system/bin/restorecon", dest}, nullptr, 15000);
+        sdRelabel(dest, false, 15000);
     }
     return sdUriGrant(kAzaharPkg, "primary", folder.substr(prefix.size()));
 }
@@ -2274,11 +2284,11 @@ void NanoMenu::emuMoveStart() {
             if (sdAppMkdirs("/data/data/com.rfandango.haku_x", kHakuxFiles, &made) && lstat(kHakuxFiles, &fs) == 0
                 && symlink(target.c_str(), kHakuxNative) == 0) {
                 if (lchown(kHakuxNative, fs.st_uid, fs.st_gid) != 0) ALOGW("sdmove: chown %s failed", kHakuxNative);
-                runArgv({"/system/bin/restorecon", kHakuxNative}, nullptr, 15000);
+                sdRelabel(kHakuxNative, false, 15000);
                 ALOGI("sdmove: hakuX never started: its folder links to the card's (%s) until the hard disk is copied in",
                       target.c_str());
             }
-            if (!made.empty()) runArgv({"/system/bin/restorecon", "-R", made}, nullptr, 60000);
+            if (!made.empty()) sdRelabel(made, true, 60000);
         }
         emusync::SplitState ss;
         const bool nat = lstat(kHakuxNative, &st) == 0;
@@ -2334,7 +2344,7 @@ void NanoMenu::emuMoveStart() {
             if (sp.makeFolder) {
                 std::string made;
                 folderOk = sdAppMkdirs("/data/data/com.rfandango.haku_x", kHakuxNative, &made);
-                if (folderOk && !made.empty()) runArgv({"/system/bin/restorecon", "-R", made}, nullptr, 60000);
+                if (folderOk && !made.empty()) sdRelabel(made, true, 60000);
                 if (!folderOk) ALOGW("sdmove: hakuX's folder %s could not be made; left as it is", kHakuxNative);
             }
             if (folderOk && sp.copyFromCard) {
@@ -2982,7 +2992,7 @@ int NanoMenu::emuSettingsSync(const std::string& card, const std::string& onlyPk
                     std::string made;
                     // Labelled as the app's at once (a launch may end this process before the sync ends).
                     ok = sdAppMkdirs(appRoot, f.a.substr(0, f.a.find_last_of('/')), &made);
-                    if (!made.empty()) runArgv({"/system/bin/restorecon", "-R", made}, nullptr, 60000);
+                    if (!made.empty()) sdRelabel(made, true, 60000);
                     ok = ok && sdAppPathSafe(appRoot, f.a) && sdSyncStamp(f.a) == f.sa && nanobios::appFileWrite(f.a, t, run);
                     if (ok) {
                         restoredFiles++;
@@ -3194,7 +3204,7 @@ static void emuCardLinks(const std::string& id,
         }
         if (fchownat(dfd, l.second.c_str(), pst.st_uid, pst.st_gid, AT_SYMLINK_NOFOLLOW) != 0)
             ALOGW("emusync: chown %s failed", path.c_str());
-        runArgv({"/system/bin/restorecon", path}, nullptr, 15000);
+        sdRelabel(path, false, 15000);
         ALOGI("emusync: %s now links to %s", path.c_str(), n.c_str());
     }
 }

@@ -138,7 +138,7 @@ class HakuxHdd(util.TestCase):
         self.assertIn("if (split) hakuxRelabel(*split);", block)
         relabel = text[text.index("static void hakuxRelabel("):text.index("static bool sdTreeSame(")]
         self.assertIn('lgetxattr(kHakuxNative, "security.selinux"', relabel)
-        self.assertIn('runArgv({"/system/bin/restorecon", "-R", p}', relabel)
+        self.assertIn("sdRelabel(p, true, 120000);", relabel)   # W39-SYNC035B: restorecon through FileOps
         self.assertIn("std::vector<std::string> removeFirst;", self.added(JOB_H))
         self.assertIn("for (const auto& r : pr.removeFirst) {", self.added(JOB_CPP))
 

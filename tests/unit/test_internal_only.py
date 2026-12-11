@@ -78,7 +78,7 @@ class InternalOnly(util.TestCase):
         self.assertLess(put.index("sdSpot(dest) == emusync::Spot::Holds"), put.index("rmdir(dest.c_str())"))
         self.assertLess(put.index("rmdir(dest.c_str())"), put.index("rename(copy.c_str(), dest.c_str())"))
         self.assertLess(put.index("sdChownTree(copy"), put.index("rename(copy.c_str(), dest.c_str())"))
-        self.assertIn("restorecon", put)
+        self.assertIn("sdRelabel(dest, true, 120000);", put)   # restorecon, through FileOps (W39-SYNC035B)
         self.assertNotIn("unlink(from", put)
         self.assertNotIn("sdRemoveTree(from", put)
 

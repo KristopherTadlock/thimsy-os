@@ -37,6 +37,10 @@ struct Options {
     // A file the operation's diagnostics are appended to ("" none). Android: the programs' output;
     // Linux and the host: one line for a failure.
     std::string diagLog;
+    // Android: how long a program may run, in milliseconds, before it is killed and the call fails
+    // (0: as long as it takes). NanoSdMove's relabels give nano-144's restorecon timeouts. Linux and
+    // the host do their work in the process and ignore it.
+    int timeoutMs = 0;
 };
 
 // Who should own what fixOwnership is given.

@@ -32,6 +32,11 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <string.h>
+#include <time.h>
+#include <sched.h>
+#include <signal.h>
+#include <stdint.h>
+#include <sys/resource.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -46,9 +51,12 @@ namespace fileops {
 
 namespace {
 
-// fork/exec argv, stdout and stderr to `log` (or /dev/null); the exit status, -1 on a spawn failure
-// or an abnormal end. Failures are logged, as esdeRunProc logged them.
-int run(const std::vector<std::string>& argv, const std::string& log) {
+// fork/exec argv, stdout and stderr to `log` (or /dev/null); the exit status, -1 on a spawn failure,
+// an abnormal end or a program still running after timeoutMs (> 0; then it is killed). The child
+// runs at the normal priority, as NanoSdMove's runArgv ran nano-144's restorecon: a caller on the
+// render thread's real-time priority would otherwise stall system_server. Failures are logged, as
+// esdeRunProc logged them.
+int run(const std::vector<std::string>& argv, const std::string& log, int timeoutMs = 0) {
     std::vector<char*> cargv;
     cargv.reserve(argv.size() + 1);
     for (const std::string& s : argv) cargv.push_back(const_cast<char*>(s.c_str()));
@@ -60,7 +68,10 @@ int run(const std::vector<std::string>& argv, const std::string& log) {
         ALOGE("fileops: fork failed: %s", strerror(errno));
         return -1;
     }
-    if (pid == 0) {
+    if (pid == 0) {   // only async-signal-safe calls here
+        const sched_param sp = {};
+        sched_setscheduler(0, SCHED_OTHER, &sp);
+        setpriority(PRIO_PROCESS, 0, 0);
         const int fd = open(out, flags, 0644);
         if (fd >= 0) {
             dup2(fd, STDOUT_FILENO);
@@ -71,7 +82,28 @@ int run(const std::vector<std::string>& argv, const std::string& log) {
         _exit(127);
     }
     int status = 0;
-    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+    if (timeoutMs > 0) {
+        struct timespec ts;
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        const int64_t end = (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000 + timeoutMs;
+        for (;;) {
+            const pid_t r = waitpid(pid, &status, WNOHANG);
+            if (r == pid) break;
+            if (r < 0 && errno != EINTR) return -1;
+            clock_gettime(CLOCK_MONOTONIC, &ts);
+            if ((int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000 >= end) {
+                kill(pid, SIGKILL);
+                while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+                }
+                ALOGW("fileops: '%s' still running after %d ms, stopped", argv.empty() ? "?" : argv[0].c_str(),
+                      timeoutMs);
+                return -1;
+            }
+            usleep(20000);
+        }
+    } else {
+        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+        }
     }
     const int rc = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
     if (rc != 0) ALOGW("fileops: '%s' exited rc=%d", argv.empty() ? "?" : argv[0].c_str(), rc);
@@ -111,7 +143,7 @@ bool fixOwnership(const std::string& path, Owner owner, bool recursive, const Op
     std::vector<std::string> label = {"/system/bin/restorecon"};
     if (recursive) label.push_back("-R");
     label.push_back(path);
-    return run(label, opt.diagLog) == 0 && ok;
+    return run(label, opt.diagLog, opt.timeoutMs) == 0 && ok;
 }
 
 }  // namespace fileops

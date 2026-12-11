@@ -47,9 +47,9 @@ UNWRAPPED_OK = ("fork", "vfork")
 # NanoMenuEsdeMenu.cpp's esdeRunProc is gone: the theme downloader runs on Http, FileOps and nanoarc
 # (CU-ESDE-THEMES), so it starts no program on Linux.
 EXEC_SITES: Dict[str, str] = {
-    "NanoSdMove.cpp": "runArgv (and the BIOS RunFn callbacks): /system/bin/am, restorecon, logcat and pidof "
+    "NanoSdMove.cpp": "runArgv (and the BIOS RunFn callbacks): /system/bin/am, appops, logcat and pidof "
                       "<package> refused (ENOENT, the child _exit(127)s); every caller ignores or only logs "
-                      "restorecon's result",
+                      "their result. Its relabels go through FileOps (W39-SYNC035B), which does nothing on Linux",
 }
 
 # The gate's temporary allow-list (ShellGate.cpp kAllow): call site -> why it may still run on Linux.
