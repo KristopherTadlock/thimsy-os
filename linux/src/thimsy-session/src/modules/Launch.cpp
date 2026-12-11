@@ -227,6 +227,10 @@ void overlayEnvironment(const GameInfo& game, bool withStage, const std::functio
         const std::string lib = armhf ? kSdlLib32 : kSdlLib;
         if (exists(lib)) env->prepend("LD_PRELOAD", lib);   // ahead of the hook and of a bundled SDL2
     }
+    // ORIENT D4d (CU-W40-D4-4): a definition whose rotation mode is "hook" is turned by the plane
+    // hook's copy (libthimsy-plane core/turn.h), for a port whose own SDL cannot be replaced. Only
+    // with the hook in the game; the hook turns only on a portrait panel.
+    if (field("rotation_mode") == kRotationModeHook && field("hook") != "none") env->set(kTurnCopyVar, "1");
 }
 
 std::vector<std::string> mergeGameEnvironment(const Spec& spec, const Env& session) {

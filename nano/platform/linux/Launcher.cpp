@@ -961,6 +961,12 @@ bool planFor(const nanoplat::LaunchRequest& request, const std::vector<emudefs::
         plan->rotationValues = entry->rotation.values;
         if (entry->sdl) plan->env.emplace_back(kSdlRotateVar, "0");
     }
+    if (entry->rotation.mode == "hook" && entry->sdl) {
+        // ORIENT D4d (CU-W40-D4-4): the plane hook turns this game's frames (the session's
+        // THIMSY_TURN_COPY from launch.json's rotation_mode), so a Thimsy SDL that does get loaded
+        // must not turn them as well.
+        plan->env.emplace_back(kSdlRotateVar, "0");
+    }
     if (!entry->cwd.empty()) {
         std::string why;
         if (!emudefs::expand(entry->cwd, vars, &plan->cwd, &why)) {

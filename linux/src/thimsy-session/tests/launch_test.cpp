@@ -605,6 +605,38 @@ TEST(LaunchSpec, TheGamesEnvironment) {
     Env h;
     launch::overlayEnvironment(w, true, exists, &h);
     EXPECT_EQ(h.size(), 0u);
+    // ORIENT D4d (CU-W40-D4-4): rotation_mode hook asks the hook for its turned copy, only with the hook in.
+    EXPECT_FALSE(e.has(launch::kTurnCopyVar));
+    GameInfo t = g;
+    t.extra["rotation_mode"] = "hook";
+    Env te;
+    launch::overlayEnvironment(t, true, exists, &te);
+    EXPECT_EQ(te.get("THIMSY_TURN_COPY"), "1");
+    t.extra["hook"] = "linked";
+    Env tl;
+    launch::overlayEnvironment(t, true, exists, &tl);
+    EXPECT_EQ(tl.get("THIMSY_TURN_COPY"), "1");
+    t.extra["hook"] = "none";
+    Env tn;
+    launch::overlayEnvironment(t, true, exists, &tn);
+    EXPECT_FALSE(tn.has("THIMSY_TURN_COPY"));
+    t.extra["hook"] = "preload";
+    t.extra["rotation_mode"] = "sdl";
+    Env ts;
+    launch::overlayEnvironment(t, true, exists, &ts);
+    EXPECT_FALSE(ts.has("THIMSY_TURN_COPY"));
+    t.extra["rotation_mode"] = "hook";
+    t.display = "wayland";
+    Env tw;
+    launch::overlayEnvironment(t, true, exists, &tw);
+    EXPECT_FALSE(tw.has("THIMSY_TURN_COPY"));
+    // From launch.json as Nano writes it: rotation_mode reaches the environment through GameInfo::extra.
+    launch::Spec hs;
+    ASSERT_TRUE(launch::parseSpec(R"({"definition": "p", "kind": "port", "argv": ["/a"], "rotation": 90,
+        "rotation_mode": "hook"})", &hs, &err));
+    Env he;
+    launch::overlayEnvironment(launch::gameInfoOf(hs), true, exists, &he);
+    EXPECT_EQ(he.get("THIMSY_TURN_COPY"), "1");
     // The session's values win, LD_PRELOAD joins with the session's first.
     Env session;
     session.set("ALSA_CARD", "1");
