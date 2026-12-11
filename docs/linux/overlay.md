@@ -514,10 +514,10 @@ The router runs only while the menu is hidden, when the game is the only reader 
 
 | Gesture (the menu is shown) | Linux | v1 |
 |---|---|---|
-| Hotkey tapped (released under 3 s) | padd sends summon 1 on the tap. The overlay treats summon 1 while shown as "close": it resumes the game from any depth | yes |
+| Hotkey tapped (released under 3 s) | padd sends summon 1 on the tap. Nano reads it as nano-144's evdev path reads the function button's release (CU-W40-D3-2): the Quick Menu opens or closes (a dialog opened from it closes first), and a pop-up yields to it | yes |
 | Hotkey held 3 s | nothing. Hold-quit is off while the menu is shown, so a hold never kills a game from behind a hung menu | yes |
 | Hotkey held 10 s | **the emergency.** padd's own timer, never the overlay: padd drops every intercept lease, sends `overlay-reset` on `stage.sock` and logs it. The stage then does what its heartbeat watchdog does (section 8, guard 2). The game keeps running | yes |
-| Hotkey + any button | nothing; the button goes to the overlay on the tap as a normal press. Router chords are off while shown. **Except Select:** padd toggles the global shader, as while hidden, and does not pass Select's press to the overlay, because Android's Nano also toggles over its own menu (`global-shaders.md` 8) | yes |
+| Hotkey + any button | nothing; the button goes to the overlay on the tap as a normal press. Hotkeys are off while shown. **Except Select:** padd toggles the global shader, as while hidden, and does not pass Select's press to the overlay, because Android's Nano also toggles over its own menu (`global-shaders.md` 8). **And Start and the Button Map Button:** summons 2 and 3 on the tap, which Nano reads as nano-144 reads Anbernic + Start (the Applications view opens or closes) and Anbernic + the Button Map Button (the button map opens or closes), with nano-144's guards: a pop-up, a dock notice, the controller test and calibration and the colour picker take them first (CU-W40-D3-2) | yes |
 | Power held | as while hidden (Quick Menu > Power; OA-17) | yes |
 
 So a user with a hung menu has one safe action, a 10 s hold, which never closes the game. The hotkey's press and release never reach the overlay as navigation; only the tap's summon record does.

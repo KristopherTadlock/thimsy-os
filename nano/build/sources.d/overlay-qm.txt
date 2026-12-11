@@ -1,0 +1,7 @@
+# OVERLAY-QM (CU-W40-D3-1): the menu feed seam's Linux implementation (padd's tap, through the
+# platform's input policy) and the host's (none yet). Its firmware file is Android.bp's
+# platform/firmware/*.cpp glob; the header is nano/platform/seams/MenuFeed.h.
+[linux]
+platform/linux/MenuFeed.cpp
+[host]
+platform/host/FakeMenuFeed.cpp

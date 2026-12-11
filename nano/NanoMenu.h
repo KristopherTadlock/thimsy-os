@@ -103,7 +103,7 @@ class SurfaceComposerClient;
 class SurfaceControl;
 class GraphicBuffer;
 struct NanoBmapUi;   // NanoMenuButtonMap.cpp
-namespace bmap { struct MenuFocus; }
+namespace bmap { struct MenuFocus; struct DeviceId; }
 namespace typec { struct View; }   // NanoTypec.h
 
 // FrameFlag (the "something to draw" flag that wakes the render loop) is in NanoFrameFlag.h.
@@ -2378,6 +2378,19 @@ private:
     void ssReleaseTaken(const ::input_event& ev);
     void inputEventsLost(int fd);
     bool nextInputEvent(int fd, ::input_event& ev);
+    // The platform's menu feed (platform/seams/MenuFeed.h, CU-W40-D3-1): where the menu's input comes
+    // from while the game's pad is silenced (Linux: padd's tap). menuFeedPoll keeps the silence in
+    // step with sys.gammaos.nano.drop_input, every site that writes it included, and reads the feed's
+    // events into mMenuFeed; pollInput reads them as one more device, mMenuFeedFd, after the device
+    // nodes. -1 where the platform has none (Android reads the nodes under drop_input).
+    void menuFeedPoll();
+    // A summon on the feed (nanoseam::kMenuSummonEvent, NanoOverlayRaise.h's kSummon*): padd's
+    // hotkey layer keeps the function button from the menu and sends its chords instead; each is
+    // handled as nano-144's evdev path handles the button (CU-W40-D3-2).
+    void menuSummon(int which);
+    bool mGamePadSilenced = false;
+    int mMenuFeedFd = -1;
+    std::deque<::input_event> mMenuFeed;
     void quickMenuButtonReleased();
     // Anbernic + Start: the Applications view (buildAppSubmenu) as the only level, and closing it
     // returns to where it was opened from (mAppsReturn).
@@ -3772,6 +3785,9 @@ private:
     void bmapOpenOverApp();
     void bmapClose(bool resumeApp = true);           // over an app the map alone was up: resume it
     bool bmapChordKey(int fd, int code, int value);  // the chords in the menus; true = taken
+    // bmapChordKey's open, once its button matched: code is the chord's button (its release is
+    // swallowed; 0: none to swallow), dev the device it came from, notAnbernic a pair's chord.
+    void bmapOpenForChord(int code, const bmap::DeviceId& dev, bool notAnbernic);
     bool screenChordKey(int fd, int code);           // the Switch Screen Button on this pad
     bool bmapKey(int fd, int type, int code, int value);   // while open: every key; true = taken
     int padModelCode(int fd, int code) const;
