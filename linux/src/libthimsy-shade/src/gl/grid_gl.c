@@ -736,7 +736,7 @@ int ts_grid_collect(ts_grid* g, pg_profile* horizontal, pg_profile* vertical, ui
 
 static int same_axis(const pg_recon_axis* a, const pg_recon_axis* b) {
     return a->mode == b->mode && a->s == b->s && a->origin == b->origin && a->lo == b->lo && a->hi == b->hi &&
-           a->size == b->size;
+           a->size == b->size && a->type == b->type && a->ramp == b->ramp && a->smooth == b->smooth;
 }
 
 /* An axis's tap table (pg_axis_taps, pg_pack_taps) as an RGBA16F texture r->size x PG_TAP_ROWS, made
