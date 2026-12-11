@@ -18,3 +18,8 @@
 {"persist.gammaos.performance_mode", "stock", Action::Session, "perf:stock", ""},
 {"persist.gammaos.performance_mode", "max", Action::Session, "perf:max", ""},
 {"persist.gammaos.performance_mode", "powersave", Action::Session, "perf:powersave", ""},
+
+// The legacy power screen's Safe Mode (NanoMenuInput.cpp) writes nano_action=safemode itself, where
+// the Quick Menu's goes through Power.cpp; both are the session's one-boot safe mode (SESSION-SYS's
+// SafeMode module, CU-W40-C8-4). Recovery and Android stay refused.
+{"service.bootanim.nano_action", "safemode", Action::Session, "reboot:safe", ""},

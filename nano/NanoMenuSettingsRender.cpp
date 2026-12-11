@@ -20,6 +20,7 @@
 #include "NanoMenuSettingsTree.h"
 #include "NanoMenuShaders.h"
 #include "NanoI18n.h"
+#include "NanoSettingRows.h"   // a toggle's on value (CU-W40-C8-1)
 
 namespace android {
 
@@ -132,7 +133,7 @@ void NanoMenu::renderSettingsTree() {
             }
             case SettingNodeType::kToggle: {
                 std::string val = getSettingsCachedValue(nodeIdx);
-                bool isOn = (val == "1" || val == "true");
+                bool isOn = settingrows::toggleIsOn(node.key, val);   // CU-W40-C8-1
                 std::string pillStr = std::string("[ ") + (isOn ? trDyn("On") : trDyn("Off")) + " ]";
                 const char* pill = pillStr.c_str();
                 float pScale = rowScale * 0.85f;
@@ -169,7 +170,7 @@ void NanoMenu::renderSettingsTree() {
             }
             case SettingNodeType::kList: {
                 std::string val = getSettingsCachedValue(nodeIdx);
-                auto opts = parseListOptions(node.options);
+                auto opts = parseListOptions(settingsListOptions(node));   // CU-W40-C8-3
                 std::string display = val;
                 for (const auto& o : opts) {
                     if (o.value == val) { display = trDyn(o.label.c_str()); break; }

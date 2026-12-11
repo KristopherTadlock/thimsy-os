@@ -1412,6 +1412,7 @@
     "nano:NanoMenu.h",
     "nano:NanoMenuSettingsTree.h",
     "nano:NanoMenuShaders.h",
+    "nano:NanoSettingRows.h",
     "shim:compat/include/log/log.h"
    ]
   },
@@ -1423,6 +1424,7 @@
     "nano:NanoMenuStrings.h",
     "nano:NanoPadMerge.h",
     "nano:NanoPlatform.h",
+    "nano:NanoSettingRows.h",
     "nano:platform/seams/FactoryReset.h",
     "nano:platform/seams/Radios.h",
     "shim:compat/include/android-base/properties.h",
@@ -5347,6 +5349,12 @@
     "nano:NanoSearchHome.h"
    ]
   },
+  "test/unit/NanoSettingRows_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoSettingRows.h"
+   ]
+  },
   "test/unit/NanoStorageUse_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -8870,6 +8878,12 @@
    "needs": {}
   },
   "test/unit/NanoSearchHome_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoSettingRows_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

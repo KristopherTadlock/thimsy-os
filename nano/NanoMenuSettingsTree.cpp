@@ -37,8 +37,9 @@
 #include "NanoI18n.h"
 #include "NanoPlatform.h"   // the settings dispatcher's stores and the capabilities (W6-caps, W26-shaders)
 #include "NanoPadMerge.h"   // Merge Controllers: its one key (External Controllers, OA-77)
+#include "NanoSettingRows.h"   // what a row stores and does (CU-W40-C8-1 to 3)
 #include "platform/seams/FactoryReset.h"   // Factory Reset (CU-MENU-A-3)
-#include "platform/seams/Radios.h"         // Reset Wi-Fi & Bluetooth (CU-MENU-A-3)
+#include "platform/seams/Radios.h"         // Reset Wi-Fi & Bluetooth (CU-MENU-A-3), Airplane Mode (CU-W40-C8-2)
 
 namespace android {
 
@@ -1124,6 +1125,14 @@ void writeSettingValue(SettingSource src, const std::string& key,
     }
 }
 
+std::string settingsListOptions(const SettingNode& n) {
+    const nanoplat::Platform& platform = nanoplat::get();
+    settingrows::ListCaps caps;
+    caps.dualScreen = platform.has(nanoplat::Cap::DualScreen);
+    caps.mirrorMode = platform.has(nanoplat::Cap::MirrorMode);
+    return settingrows::listOptionsShown(n.key, n.options, caps);
+}
+
 bool settingSupported(SettingSource src, const std::string& key) {
     return nanoplat::get().settings->supports(platformSource(src), key);
 }
@@ -1167,23 +1176,29 @@ void NanoMenu::settingsToggleValue(int nodeIdx) {
     if (nodeIdx < 0 || nodeIdx >= (int)mSettingsNodes.size()) return;
     const auto& n = mSettingsNodes[nodeIdx];
     std::string cur = getSettingsCachedValue(nodeIdx);
-    bool isOn = (cur == "1" || cur == "true");
-    std::string newVal;
-    if (n.defaultVal == "true" || n.defaultVal == "false") {
-        newVal = isOn ? "false" : "true";
-    } else {
-        newVal = isOn ? "0" : "1";
-    }
+    const bool isOn = settingrows::toggleIsOn(n.key, cur);
+    const settingrows::ToggleValues values = settingrows::toggleValues(n.key, n.defaultVal);
+    const std::string newVal = isOn ? values.off : values.on;
+    const settingrows::ToggleEffect effect = settingrows::toggleEffect(n.key);
     // Wireless Debugging turns on only on a joined Wi-Fi network (as Android's own switch): with
     // none, nothing is written and the switch stays Off; the notice says why.
     if (adbWifiRefused(n.key.c_str(), newVal)) {
         mDisplayDirty = true;
         return;
     }
-    writeSettingValue(n.source, n.key, newVal);
+    // Use 24-Hour Format sets the clock's format as Setup's Time Format does: Nano's clocks, the XMB's
+    // Time Format row and the system's time_12_24 (PARITY PA-85, CU-W40-C8-1).
+    if (effect == settingrows::ToggleEffect::TimeFormat) applyTimeFormat(newVal == values.off);
+    else writeSettingValue(n.source, n.key, newVal);
     {
         std::lock_guard<std::mutex> lk(mSettingsValueMutex);
         mSettingsValueCache[nodeIdx] = newVal;
+    }
+    // Airplane Mode turns the radios off and back as the Quick Menu's toggle does, off the render
+    // thread (PARITY PA-89, CU-W40-C8-2).
+    if (effect == settingrows::ToggleEffect::AirplaneMode) {
+        const bool on = !isOn;
+        std::thread([on] { nanoseam::radios::setAirplaneMode(on); }).detach();
     }
     // ROM scan-behaviour toggles: re-scan the library (the recursion / .m3u
     // grouping is baked into each system's cache; a stale cache would keep the old
@@ -1203,7 +1218,7 @@ void NanoMenu::settingsToggleValue(int nodeIdx) {
 void NanoMenu::settingsCycleListValue(int nodeIdx, int direction) {
     if (nodeIdx < 0 || nodeIdx >= (int)mSettingsNodes.size()) return;
     const auto& n = mSettingsNodes[nodeIdx];
-    auto opts = parseListOptions(n.options);
+    auto opts = parseListOptions(settingsListOptions(n));
     if (opts.empty()) return;
     std::string cur = getSettingsCachedValue(nodeIdx);
     int curIdx = -1;
