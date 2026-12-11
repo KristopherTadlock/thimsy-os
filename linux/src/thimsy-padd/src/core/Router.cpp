@@ -774,12 +774,11 @@ void Router::runButtonActions() {
         for (const ActionStep& s : ButtonActions::plan(controller, f.spec, get)) {
             switch (s.kind) {
                 case ActionStep::Kind::KeyTap:
-                    // A keyboard key, on Thimsy Keys, as the hotkey router taps its keys. Thimsy Keys
-                    // has no system or media keys yet (Volume, Power, Back, Home...): those are noted
-                    // (CU-W40-D5-1; TODO.md W40-D5b).
-                    if (!hot_.tapKey(s.code, now_, &hotOut_)) {
+                    // A key on Thimsy Keys, as the hotkey router taps its keys: the router's and the
+                    // editor's Keys & Media list (CU-W40-D5-7). The session reads the system keys there.
+                    if (!hot_.tapKey(s.code, now_, &hotOut_, ButtonActions::tapKeys())) {
                         host_->route("button action: key " + std::to_string(s.code) +
-                                     " is not on Thimsy Keys yet (CU-W40-D5-1)");
+                                     " is not on Thimsy Keys (CU-W40-D5-7)");
                     }
                     break;
                 case ActionStep::Kind::PadTap: {

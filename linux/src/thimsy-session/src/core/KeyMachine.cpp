@@ -18,6 +18,7 @@ const char* toString(KeyAction a) {
         case KeyAction::VolumeDown: return "volume-down";
         case KeyAction::BrightnessUp: return "brightness-up";
         case KeyAction::BrightnessDown: return "brightness-down";
+        case KeyAction::SleepKey: return "sleep-key";
         case KeyAction::LidOpen: return "lid-open";
     }
     return "?";
@@ -81,6 +82,15 @@ std::vector<KeyAction> KeyMachine::onEvent(const KeyEvent& ev, const KeyContext&
             return out;
         case KEY_VOLUMEDOWN:
             if (ev.value == 1 || ev.value == 2) volumeKey(-1, ctx, &out);
+            return out;
+        case KEY_SLEEP:
+            if (ev.value == 1) out.push_back(KeyAction::SleepKey);
+            return out;
+        case KEY_BRIGHTNESSUP:
+            if (ev.value == 1 || ev.value == 2) out.push_back(KeyAction::BrightnessUp);
+            return out;
+        case KEY_BRIGHTNESSDOWN:
+            if (ev.value == 1 || ev.value == 2) out.push_back(KeyAction::BrightnessDown);
             return out;
         default:
             return out;

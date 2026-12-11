@@ -1219,6 +1219,10 @@ void Session::onKeyActions(const std::vector<KeyAction>& acts) {
                     doSleep();
                 }
                 break;
+            case KeyAction::SleepKey:
+                // KEY_SLEEP (a button action's Sleep, CU-W40-D5-7): a sleep, never a wake.
+                if (!dozing_) doSleep();
+                break;
             case KeyAction::PowerLongPress:
                 store_->set(kKeyPowerLong, std::to_string(++powerLongCount_));
                 break;

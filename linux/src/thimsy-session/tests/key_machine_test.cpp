@@ -152,6 +152,29 @@ TEST(KeyMachine, VolumeKeysStepOnPressAndRepeat) {
     EXPECT_EQ(a[0], KeyAction::VolumeDown);
 }
 
+TEST(KeyMachine, TheSleepKeySleepsAndTheBrightnessKeysStep) {
+    // A button action's Sleep and Brightness keys on padd's Thimsy Keys (CU-W40-D5-7).
+    KeyMachine km;
+    KeyContext c;
+    c.nanoRunning = true;
+    std::vector<KeyAction> a = km.onEvent(key(KEY_SLEEP, 1, 0), c);
+    ASSERT_EQ(a.size(), 1u);
+    EXPECT_EQ(a[0], KeyAction::SleepKey);
+    EXPECT_TRUE(km.onEvent(key(KEY_SLEEP, 0, 100), c).empty());
+    a = km.onEvent(key(KEY_BRIGHTNESSUP, 1, 200), c);
+    ASSERT_EQ(a.size(), 1u);
+    EXPECT_EQ(a[0], KeyAction::BrightnessUp);
+    a = km.onEvent(key(KEY_BRIGHTNESSUP, 2, 500), c);  // autorepeat: another step
+    ASSERT_EQ(a.size(), 1u);
+    EXPECT_TRUE(km.onEvent(key(KEY_BRIGHTNESSUP, 0, 600), c).empty());
+    // Nano's menu in front: still the session's (Nano reads no brightness keys).
+    c.nanoHandlesFn = true;
+    a = km.onEvent(key(KEY_BRIGHTNESSDOWN, 1, 700), c);
+    ASSERT_EQ(a.size(), 1u);
+    EXPECT_EQ(a[0], KeyAction::BrightnessDown);
+    EXPECT_STREQ(toString(KeyAction::SleepKey), "sleep-key");
+}
+
 TEST(KeyMachine, ClosingTheLidSleepsOncePerClose) {
     KeyMachine km;
     KeyContext c = ctx(true, true);
