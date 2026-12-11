@@ -59,6 +59,7 @@ NanoShareConfig.cpp
 NanoSyncthing.cpp
 NanoMenuSyncthing.cpp
 NanoMenuPS3Menu.cpp
+NanoShadeCompile.cpp
 NanoMenuMinima.cpp
 NanoEsdeTheme.cpp
 NanoEsdeSystemName.cpp
@@ -226,6 +227,8 @@ platform/firmware/Power.cpp
 platform/firmware/Radios.cpp
 # platform/firmware/Settings.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/Settings.cpp
+# platform/firmware/ShaderCompile.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
+platform/firmware/ShaderCompile.cpp
 # platform/firmware/ShareSecrets.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/ShareSecrets.cpp
 # platform/firmware/StorePaths.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)

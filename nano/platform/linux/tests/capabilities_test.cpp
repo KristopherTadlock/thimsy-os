@@ -102,6 +102,25 @@ TEST_F(CapabilityRulesTest, PadActionsMarker) {
     EXPECT_FALSE(caps->has(Cap::PadActionActivity));   // Android activities
 }
 
+// W40-D6c: thimsy-shaderc's marker shows the Custom shader types, with the runner (Global Shaders'
+// rule) there too, since a custom bundle is drawn by it (CU-W40-D6-3).
+TEST_F(CapabilityRulesTest, CustomShadersMarker) {
+    ASSERT_TRUE(touch(features + "/custom-shaders"));
+    EXPECT_FALSE(nanolinux::caps::create()->has(Cap::CustomShaders));   // no runner (SetUp's paths)
+    const std::string lib = dir.path() + "/libthimsy-plane.so";
+    const std::string builtin = dir.path() + "/builtin";
+    ASSERT_TRUE(touch(lib));
+    ASSERT_EQ(mkdir(builtin.c_str(), 0700), 0);
+    ASSERT_EQ(mkdir((builtin + "/crt-simple").c_str(), 0700), 0);
+    ASSERT_TRUE(touch(builtin + "/crt-simple/manifest"));
+    setenv("THIMSY_PLANE_LIB", lib.c_str(), 1);
+    setenv("THIMSY_SHADERS_DIR", builtin.c_str(), 1);
+    EXPECT_TRUE(nanolinux::caps::create()->has(Cap::GlobalShaders));
+    EXPECT_TRUE(nanolinux::caps::create()->has(Cap::CustomShaders));
+    ASSERT_EQ(unlink((features + "/custom-shaders").c_str()), 0);
+    EXPECT_FALSE(nanolinux::caps::create()->has(Cap::CustomShaders));   // the runner alone
+}
+
 TEST_F(CapabilityRulesTest, DeviceKeys) {
     // An ro.* key is set once (as thimsy-prop boot sets it), so the "no" answers use keys of their own.
     ASSERT_EQ(property_set("ro.thimsy.device.accelerometer", "false"), 0);

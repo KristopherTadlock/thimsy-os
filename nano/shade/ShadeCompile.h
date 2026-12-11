@@ -124,6 +124,13 @@ class ShadeIo {
     // Starts the compile; its end comes back through ShadeLauncher::ended. false: not started (the
     // launcher then treats it as Ended::NotStarted at once).
     virtual bool spawn(const CompileJob& job) = 0;
+    // A spawner that learns of the end by looking (Linux: the session's result key) reports it
+    // here, once: true with *out set when the compile spawn started has ended. ShadeDriver asks on
+    // each tick while one runs. A spawner that calls ShadeLauncher::ended itself keeps the default.
+    virtual bool pollEnd(CompileEnd* out) {
+        (void)out;
+        return false;
+    }
 };
 
 // Where things are on this build, and what the device is.
@@ -676,6 +683,148 @@ class ShadeLauncher {
     bool running_ = false;
     bool pending_ = false;
     std::string lastWhy_;
+};
+
+// ---- The driver: the moments by observation (W40-D6c) -------------------------------------------
+
+// The four keys a moment is read from. Nano has more than one writer of them (the Global Shaders
+// rows, the Control Center, the Quick Menu's shader toggle, the settings tree, the in-game hotkey),
+// and the overlay and the home are separate processes, so the moments are found by comparing two
+// readings rather than by asking each writer to report one.
+struct ShadeKeys {
+    std::string enable;  // persist.gammaos.shader.enable
+    std::string type;    // persist.gammaos.shader.type
+    std::string preset;  // kPresetKey
+    std::string target;  // kMenuTargetKey
+    bool operator==(const ShadeKeys& o) const {
+        return enable == o.enable && type == o.type && preset == o.preset && target == o.target;
+    }
+};
+
+inline ShadeKeys readKeys(ShadeIo& io) {
+    ShadeKeys k;
+    k.enable = io.getProperty("persist.gammaos.shader.enable");
+    k.type = io.getProperty("persist.gammaos.shader.type");
+    k.preset = io.getProperty(kPresetKey);
+    k.target = io.getProperty(kMenuTargetKey);
+    return k;
+}
+
+inline gs_type keysType_(const ShadeKeys& k) { return gs_current_type(k.enable.c_str(), k.type.c_str()); }
+inline bool keysCustomOn(const ShadeKeys& k) { return gs_type_is_custom(keysType_(k)) != 0; }
+
+// The moment between two readings; before null: the first reading (the process started). false
+// when nothing a compile depends on changed. One moment covers a reading where several keys
+// changed: a new preset (whose target Nano clears at the same time) looks the bundle up and
+// publishes with the target as it is then, so it covers a target change too.
+//   first reading    custom on: Boot; off: TypeDisabled (clears a key an earlier Nano published)
+//   on -> off        TypeDisabled
+//   off -> on        TypeEnabled, and from one custom type to another (each takes its own preset
+//                    extension, so the lookup is made again)
+//   the preset       PresetPicked
+//   the target alone TargetChanged
+inline bool momentBetween(const ShadeKeys* before, const ShadeKeys& now, Moment* out) {
+    const bool on = keysCustomOn(now);
+    if (before == nullptr) {
+        *out = on ? Moment::Boot : Moment::TypeDisabled;
+        return true;
+    }
+    const bool wasOn = keysCustomOn(*before);
+    if (!on) {
+        if (!wasOn) return false;
+        *out = Moment::TypeDisabled;
+        return true;
+    }
+    if (!wasOn || keysType_(*before) != keysType_(now)) {
+        *out = Moment::TypeEnabled;
+        return true;
+    }
+    if (before->preset != now.preset) {
+        *out = Moment::PresetPicked;
+        return true;
+    }
+    if (before->target != now.target) {
+        *out = Moment::TargetChanged;
+        return true;
+    }
+    return false;
+}
+
+// What Nano's Custom Shader row shows from the launcher: the compile status while it is not ok,
+// and with a failure the first line of .shader_error (slang design 10). "" status: no compile
+// status (Nano then shows the runner's, sys.gammaos.shader.status).
+struct ShadeShown {
+    std::string compile;    // kCompileKey's value
+    std::string errorLine;  // .shader_error's first line, at most kErrorLineMax bytes
+    bool operator==(const ShadeShown& o) const { return compile == o.compile && errorLine == o.errorLine; }
+};
+
+constexpr size_t kErrorLineMax = 120;
+
+inline std::string firstLine(const std::string& text, size_t max) {
+    size_t n = text.find('\n');
+    if (n == std::string::npos) n = text.size();
+    std::string line = text.substr(0, n);
+    while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t')) line.pop_back();
+    if (line.size() > max) {
+        line.resize(max);
+        // A UTF-8 character the cut left incomplete goes too.
+        size_t k = line.size();
+        while (k > 0 && (static_cast<unsigned char>(line[k - 1]) & 0xC0) == 0x80) k--;
+        if (k > 0) {
+            const unsigned char lead = static_cast<unsigned char>(line[k - 1]);
+            const size_t need = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : lead >= 0xC0 ? 2 : 1;
+            if (line.size() - (k - 1) < need) line.resize(k - 1);
+        }
+    }
+    return line;
+}
+
+// Drives a ShadeLauncher from readings of the keys: Nano calls tick() at a low rate (Linux: every
+// 500 ms, off Nano's render loop) from one process at a time. Single-threaded: tick() and shown()
+// are called from the same thread.
+class ShadeDriver {
+ public:
+    ShadeDriver(ShadeIo& io, ShadeConfig cfg) : io_(io), userDir_(cfg.userDir), launcher_(io, std::move(cfg)) {}
+
+    // Collects an ended compile, then acts on what changed since the last reading. true when what
+    // Nano shows (shown()) changed.
+    bool tick() {
+        CompileEnd end;
+        if (launcher_.running() && io_.pollEnd(&end)) {
+            launcher_.ended(end);
+            ends_++;
+        }
+        const ShadeKeys now = readKeys(io_);
+        Moment m;
+        if (momentBetween(have_ ? &last_ : nullptr, now, &m)) launcher_.moment(m, keysCustomOn(now));
+        last_ = now;
+        have_ = true;
+        ShadeShown s;
+        s.compile = io_.getProperty(kCompileKey);
+        const gs_status st = gs_status_parse(s.compile.c_str());
+        if (!s.compile.empty() && gs_status_is_failure(st)) {
+            std::string text;
+            if (io_.readFile(joinPath_(userDir_, kErrorFile), &text)) s.errorLine = firstLine(text, kErrorLineMax);
+        }
+        if (s == shown_) return false;
+        shown_ = s;
+        return true;
+    }
+
+    const ShadeShown& shown() const { return shown_; }
+    // Compiles that ended so far: Nano looks for the new preset's parameters again after one.
+    unsigned long ends() const { return ends_; }
+    ShadeLauncher& launcher() { return launcher_; }
+
+ private:
+    ShadeIo& io_;
+    std::string userDir_;
+    ShadeLauncher launcher_;
+    ShadeKeys last_;
+    bool have_ = false;
+    ShadeShown shown_;
+    unsigned long ends_ = 0;
 };
 
 }  // namespace shade

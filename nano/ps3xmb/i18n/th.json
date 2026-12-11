@@ -3990,5 +3990,7 @@
  "The game list changed. Select the game again.": "รายการเกมเปลี่ยนไป เลือกเกมอีกครั้ง",
  "The game did not start": "เกมไม่เริ่มทำงาน",
  "The app did not start": "แอปไม่เริ่มทำงาน",
- "It was stopped. You can try again.": "หยุดการทำงานแล้ว คุณลองใหม่ได้"
+ "It was stopped. You can try again.": "หยุดการทำงานแล้ว คุณลองใหม่ได้",
+ "Incompatible (this device)": "เข้ากันไม่ได้ (อุปกรณ์นี้)",
+ "Native pixels not available on this GPU": "ไม่สามารถใช้พิกเซลดั้งเดิมบน GPU นี้"
 }

@@ -3990,5 +3990,7 @@
  "The game list changed. Select the game again.": "רשימת המשחקים השתנתה. בחר שוב את המשחק.",
  "The game did not start": "המשחק לא הופעל",
  "The app did not start": "האפליקציה לא הופעלה",
- "It was stopped. You can try again.": "היא נעצרה. אפשר לנסות שוב."
+ "It was stopped. You can try again.": "היא נעצרה. אפשר לנסות שוב.",
+ "Incompatible (this device)": "לא תואם (מכשיר זה)",
+ "Native pixels not available on this GPU": "פיקסלים מקוריים אינם זמינים במעבד הגרפי הזה"
 }
