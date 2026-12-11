@@ -47,6 +47,7 @@ deadline), `hold_ms` (`press`), `device` (`press`: the node, default the first d
 | `expect_no_shell` | list of command prefixes | fails if any shell command so far starts with one |
 | `expect_shader` | `{"enabled": bool, "type": name\|"off"\|"unknown", "params": {suffix: number}, "orientation": "auto"\|"vertical"\|"horizontal"}` | waits until libthimsy-shade's runner reads these from the jail's store: `thimsy-shade-settings` (`make -C linux/src/libthimsy-shade tools`), named by `THIMSY_SHADE_SETTINGS`, on `persist.props` and the run dir |
 | `press` | key name or code | key down, `hold_ms` (default 80), key up, each followed by `SYN_REPORT` |
+| `feed` | list of `{"summon": 1\|2\|3}`, `{"press": key, "hold_ms": N}`, `{"event": [type, code, value]}` | writes the events into the menu feed (`nano/platform/host/FakeMenuFeed.h`), padd's tap on Linux: a summon record (type 0xF5, code the summon: 1 Quick Menu, 2 Applications, 3 button map), a key down and up each followed by `SYN_REPORT`, or any event. Nano reads them only while it holds the game's input (`drop_input`); before that they are dropped, as Linux's standby read drops them |
 | `barrier` | bool | turns the frame barrier on (each present then waits for a grant) or off |
 | `frames` | N | grants N presents and waits until they happened (barrier on) |
 | `capture` | file name | the next present is written to `<jail>/run/thimsy/headless/<name>` (binary PPM, top row first) |
@@ -91,6 +92,12 @@ Nano process whose fields equal the given ones, e.g. `{"ev": "grab", "on": true}
   (the jail shares the host's network). Each fetch is an `http` event (`fn`, `url`, `to`, `status`
   as `Http.h`'s `statusName`, `code`, `bytes`), each FileOps call a `fileops` event (`fn`, `path`,
   `ok`, and `to`, `owner`, `recursive` where they apply).
+- `overlay`: true starts nano-headless as `--overlay`, the instance Linux's stage starts over a game
+  (W40-D3c, CU-W40-D3-6): no splash (the fake display's `start` event says `"overlay": true` and it
+  hands nothing to a child), and the menu goes through the overlay layer seam
+  (`nano/platform/host/FakeOverlayLayer.h`, `overlay` events). Drive it with `set_prop` as padd
+  does (`sys.gammaos.nano.qs_summon`, `show_overlay`) and give it keys with `feed`, as padd's tap
+  gives them on Linux, where padd holds the pads (`press` writes to the fake pads instead).
 
 Key names: `DPAD_UP`, `DPAD_DOWN`, `DPAD_LEFT`, `DPAD_RIGHT` (the arrow keys, which Nano navigates
 by), `A` (`BTN_SOUTH`), `B` (`BTN_EAST`), `X` (`BTN_WEST`), `Y` (`BTN_NORTH`), `L`, `R`, `L2`, `R2`,
@@ -121,8 +128,12 @@ The runner talks to `nano-headless` through `/run/thimsy/headless/` (`nano/platf
   core, rom, system, intent, trigger: the fake launcher), `launch_quit`, `setting` (op `put` or
   `refused`, source, key, value: the fake settings dispatcher, `nano/platform/host/FakeSettings.h`),
   `http` (fn, url, to, status, code, bytes: `nano/platform/host/Http.cpp`), `fileops` (fn, path, ok,
-  ...: `nano/platform/host/FileOps.cpp`).
-- `ctl`, a FIFO: `barrier on|off`, `grant N`, `capture PATH`, `ping [TOKEN]`, `quit`.
+  ...: `nano/platform/host/FileOps.cpp`), `overlay` (op `create`, `frame`, `show`, `hide`, `opaque`,
+  `gate`, `destroy`, applied, ...: `nano/platform/host/FakeOverlayLayer.h`), `pause` (op, ...:
+  `FakeGamePause`), `input` (op `silence` or `standby`, on: the fake input policy and menu feed),
+  `feed` (type, code, value: each event written into the menu feed).
+- `ctl`, a FIFO: `barrier on|off`, `grant N`, `capture PATH`, `ping [TOKEN]`, `quit`, `feed TYPE
+  CODE VALUE` (decimal or 0x hex: one event into the menu feed, `FakeMenuFeed.h`).
 
 ## Scenarios here
 
@@ -137,9 +148,10 @@ The runner talks to `nano-headless` through `/run/thimsy/headless/` (`nano/platf
 | `global_shaders_linux.jsonl` | the same menu with Linux's Caps: no custom types, the star row selected, the row after 8:7 Cropped is Parameters and picks no custom type |
 | `esde_theme_download.jsonl` | CU-ESDE-THEMES: the ES-DE menu's THEME DOWNLOADER on the seams: the list and a set's zip from the HTTP fixture (`boot.http`), the master zip a 404 so the main one is used, the zip unpacked by nanoarc, the set moved into `/data/system/nano_esde_themes` (the image's `/data` link) with the owner fix-up asked for, the staging folder gone, no Android program run |
 | `esde_store_cube_card.jsonl` | CU-ESDE-STORE: the Cube's card (its files name it `/storage/00000000-...-000000000001`) in store mode on drive 1234-ABCD: nothing rewritten at boot; after a game is added to a collection its Cube lines are kept as written; after a title edit `names.json` keeps the Cube entry, found on the card and written as the card is named here |
+| `overlay_quick_menu.jsonl` | W40-D3c: the `--overlay` instance: no splash, the layer made at start; a summon as padd writes it raises it (a first frame, then a show that is not stale, the game paused, its pad silenced); Back on the menu feed closes it (a hide, the game resumed, the pad let go) and the instance stays parked |
 | `menu_a_seams.jsonl` | CU-MENU-A: at start the performance mode a per-game override parked comes back through the PerfMode seam (a `sys` event `perf max`, `persist.gammaos.performance_mode` in `persist.props`, no setclock script), and a calibrating key left at 1 is cleared; no key presses |
 
-The key sequences of `launch_game`, `launch_recent_fallback`, `setting_persisted`, the two `global_shaders` scenarios, `esde_store_cube_card` and `esde_theme_download` are first guesses at the XMB's layout,
+The key sequences of `launch_game`, `launch_recent_fallback`, `setting_persisted`, the two `global_shaders` scenarios, `esde_store_cube_card`, `esde_theme_download` and `overlay_quick_menu` are first guesses at the XMB's layout,
 marked `TODO(G10)`: they are fixed from the first run's captures and events.
 
 ### Android command strings (to rewrite in OA-4 migration steps 3 and 6)

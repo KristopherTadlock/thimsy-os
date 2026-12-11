@@ -363,6 +363,9 @@ HL_PLATFORM_SRCS += platform/host/FakeEmulators.cpp
 HL_PLATFORM_SRCS += platform/host/FakeGamePause.cpp
 # The fake external controllers (W31-external-controllers).
 HL_PLATFORM_SRCS += platform/host/FakeExternalPads.cpp
+# W40-D3c: the host's menu feed (CU-W40-D3-6); HostPlatform installs it.
+HL_TESTS += fake_menufeed_test
+HL_PLATFORM_SRCS += platform/host/FakeMenuFeed.cpp
 # The system seams (SEAM-SYS): fake_sys_test links the host's fakes and firmware_sys_test the
 # firmware's, which define the same functions, so neither set is in HL_PLATFORM_SRCS; the firmware's
 # run their commands through the record-only shell gate.

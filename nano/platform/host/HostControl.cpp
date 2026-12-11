@@ -48,6 +48,7 @@ uint64_t gGrants = 0;
 bool gQuitting = false;
 std::string gCapturePath;
 std::function<void()> gQuitHandler;
+std::function<bool(uint16_t, uint16_t, int32_t)> gFeedHandler;   // guarded by gFrameMu
 int64_t gNextVblankUs = 0;    // the pacer's next deadline (render thread only)
 
 int64_t monotonicUs() {
@@ -271,6 +272,27 @@ void setQuitHandler(std::function<void()> handler) {
     gQuitHandler = std::move(handler);
 }
 
+void setFeedHandler(std::function<bool(uint16_t, uint16_t, int32_t)> handler) {
+    std::lock_guard<std::mutex> lk(gFrameMu);
+    gFeedHandler = std::move(handler);
+}
+
+namespace {
+
+// One whole number of "feed": decimal or 0x hex, within [lo, hi].
+bool feedNumber(std::string_view w, long long lo, long long hi, long long* out) {
+    if (w.empty()) return false;
+    const std::string a(w);
+    char* end = nullptr;
+    errno = 0;
+    const long long v = strtoll(a.c_str(), &end, 0);
+    if (errno != 0 || end == nullptr || *end != '\0' || v < lo || v > hi) return false;
+    *out = v;
+    return true;
+}
+
+}  // namespace
+
 bool handleControl(std::string_view raw) {
     std::string_view line = trim(raw);
     std::string_view cmd = line.substr(0, line.find(' '));
@@ -309,6 +331,28 @@ bool handleControl(std::string_view raw) {
         if (handler) handler();
         return true;
     }
+    if (cmd == "feed" && !arg.empty()) {
+        std::string_view w[3];
+        std::string_view rest = arg;
+        int n = 0;
+        while (!rest.empty() && n < 4) {
+            const size_t sp = rest.find(' ');
+            if (n < 3) w[n] = rest.substr(0, sp);
+            n++;
+            rest = sp == std::string_view::npos ? std::string_view() : trim(rest.substr(sp));
+        }
+        long long type = 0, code = 0, value = 0;
+        std::function<bool(uint16_t, uint16_t, int32_t)> handler;
+        {
+            std::lock_guard<std::mutex> lk(gFrameMu);
+            handler = gFeedHandler;
+        }
+        if (n == 3 && handler && feedNumber(w[0], 0, 0xffff, &type) && feedNumber(w[1], 0, 0xffff, &code) &&
+            feedNumber(w[2], INT32_MIN, INT32_MAX, &value) &&
+            handler((uint16_t)type, (uint16_t)code, (int32_t)value)) {
+            return true;
+        }
+    }
     event("control_error", "\"line\":" + jsonQuote(line));
     return false;
 }
@@ -332,6 +376,7 @@ void resetForTest() {
     gQuitting = false;
     gCapturePath.clear();
     gQuitHandler = nullptr;
+    gFeedHandler = nullptr;
     gNextVblankUs = 0;
     gFrameCv.notify_all();
 }

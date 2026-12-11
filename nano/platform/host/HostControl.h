@@ -26,6 +26,8 @@
 //              capture PATH     write the next presented frame to PATH (binary PPM, top row first)
 //              ping [TOKEN]     answer with {"ev":"pong","token":TOKEN,"presents":N}
 //              quit             ask Nano to exit (the quit handler) and open the barrier for good
+//              feed T C V       one event (type, code, value: decimal, or 0x hex) into the menu feed,
+//                               the overlay's stand-in for padd's tap (FakeMenuFeed.h, CU-W40-D3-6)
 //
 // No dependency beyond libc and the C++ library, so the small host tests link it alone.
 #pragma once
@@ -94,9 +96,12 @@ bool startControl(const std::string& fifoPath, std::string* err = nullptr);
 bool handleControl(std::string_view line);
 // Called on "quit". main_headless sets it to ask NanoMenu's thread to exit.
 void setQuitHandler(std::function<void()> handler);
+// Called on "feed T C V" with the event; false from it is a control error. The host platform sets it
+// (FakeMenuFeed.cpp's installMenuFeed); without one, "feed" is a control error.
+void setFeedHandler(std::function<bool(uint16_t type, uint16_t code, int32_t value)> handler);
 
 // Puts the module back to its initial state (tests only): closes the event file, clears counters,
-// the barrier, captures and the quit handler. Does not stop a control thread.
+// the barrier, captures, the quit handler and the feed handler. Does not stop a control thread.
 void resetForTest();
 
 }  // namespace nanohost

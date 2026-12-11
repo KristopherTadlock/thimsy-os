@@ -54,6 +54,7 @@ std::unique_ptr<HostDrm> createHostDrm();
 struct DisplayRecord {
     int starts = 0, releases = 0, reacquires = 0;
     int width = 0, height = 0;  // the size the last start was given
+    bool overlay = false;       // the last start was the overlay's (no scanout; W40-D3c)
     std::vector<bool> panelAsks;  // askPanelForNotice's values, in order
 };
 

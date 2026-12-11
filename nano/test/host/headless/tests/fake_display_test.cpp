@@ -83,7 +83,7 @@ TEST(FakeDisplay, RecordsAndHandsOff) {
     EXPECT_EQ(displayRecord().starts, 0);
 
     // The panel is always taken, as on Linux, whatever the firmware's SurfaceFlinger rule says.
-    EXPECT_EQ(d->startScanout(5, true, alwaysSf), -1);
+    EXPECT_EQ(d->startScanout(5, false, alwaysSf), -1);
     DisplayRecord r = displayRecord();
     EXPECT_EQ(r.starts, 1);
     EXPECT_EQ(r.width, 640);
@@ -107,6 +107,30 @@ TEST(FakeDisplay, RecordsAndHandsOff) {
     EXPECT_NE(text.find("\"op\":\"release\""), std::string::npos);
     EXPECT_NE(text.find("\"op\":\"reacquire\",\"ok\":false"), std::string::npos);
     EXPECT_NE(text.find("\"op\":\"reacquire\",\"ok\":true"), std::string::npos);
+    ASSERT_TRUE(openEvents(""));
+}
+
+// `nano-headless --overlay` (W40-D3c, CU-W40-D3-6), as Linux's Display: no splash, the panel is
+// the game's, and there is nothing to hand to a child.
+TEST(FakeDisplay, OverlayLeavesThePanelToTheGame) {
+    headless_test::TmpDir dir;
+    const std::string events = dir / "events.jsonl";
+    ASSERT_TRUE(openEvents(events));
+    Log log;
+    std::unique_ptr<nanoplat::Display> d = createFakeDisplay(std::unique_ptr<HostDrm>(new RecordingDrm(&log)));
+    ASSERT_TRUE(d != nullptr);
+    EXPECT_EQ(d->startScanout(-1, true, alwaysSf), -1);
+    const DisplayRecord r = displayRecord();
+    EXPECT_EQ(r.starts, 1);
+    EXPECT_TRUE(r.overlay);
+    EXPECT_EQ(r.width, 0);
+    EXPECT_FALSE(d->releaseForChild());
+    EXPECT_FALSE(d->reacquire());
+    EXPECT_EQ(displayRecord().releases, 0);
+    EXPECT_EQ(log.joined(), "");  // the panel was never touched
+    const std::string text = headless_test::readFile(events);
+    EXPECT_NE(text.find("\"op\":\"start\",\"overlay\":true"), std::string::npos);
+    EXPECT_NE(text.find("\"op\":\"release\",\"overlay\":true,\"ok\":false"), std::string::npos);
     ASSERT_TRUE(openEvents(""));
 }
 

@@ -25,11 +25,10 @@
 // teardown calls it). present() swaps the caller's surface as render() did before (the GL stub's
 // eglSwapBuffers). These rules are tested in test/host/headless/tests/fake_overlaylayer_test.cpp.
 //
-// TODO(OVERLAY-NANO): no scenario reads these events yet. nano-headless leaves out the --overlay instance
-// (main_headless.cpp), so no host scenario can raise the overlay. When OVERLAY-NANO brings `--overlay`
-// to the host, add the scenario overlay.md section 11 names for O2: a debug summon gives one create
-// (at start), one first frame, then one show with "stale": false; Back gives one hide; the game
-// pause's events (FakeGamePause) pair with them.
+// The scenario overlay.md section 11 names for O2 is test/host/scenarios/overlay_quick_menu.jsonl
+// (W40-D3c, CU-W40-D3-6): `nano-headless --overlay` (main_headless.cpp) makes the layer at start, a
+// summon gives one first frame and then one show with "stale": false, Back on the menu feed
+// (FakeMenuFeed.h) gives one hide, and the game pause's events (FakeGamePause) pair with them.
 #pragma once
 
 #include "platform/seams/OverlayLayer.h"
