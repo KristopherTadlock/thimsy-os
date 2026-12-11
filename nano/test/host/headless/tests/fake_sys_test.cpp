@@ -58,6 +58,7 @@ TEST(FakeSys, RecordsEveryCall) {
     nanoseam::sysclock::setAutoTimeZone("");
     nanoseam::sysclock::setTimeZone("Europe/Berlin");
     EXPECT_FALSE(nanoseam::usbtransfer::nanoSetsGadget());   // no gadget on the host, as Linux
+    EXPECT_EQ(nanoseam::usbtransfer::responderPid(), 0);     // and no responder
     nanoseam::usbtransfer::ensureOn();
 
     const std::vector<std::string> want = {

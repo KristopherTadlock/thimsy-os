@@ -159,6 +159,7 @@ TEST_F(FirmwareSysTest, SetFromInternetWithoutADateHeader) {
 // and ensureOn runs nothing.
 TEST_F(FirmwareSysTest, UsbTransferIsNanosOwn) {
     EXPECT_TRUE(nanoseam::usbtransfer::nanoSetsGadget());
+    EXPECT_EQ(nanoseam::usbtransfer::responderPid(), 0);   // Nano finds Android's MTP host itself
     nanoseam::usbtransfer::ensureOn();
     EXPECT_EQ(log().find("gammaos-net"), std::string::npos);
 }

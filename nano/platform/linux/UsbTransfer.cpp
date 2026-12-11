@@ -19,12 +19,18 @@
 // umtprd for each connection, so Nano applies nothing. The Settings row asks the session's
 // usb:transfer:on, which is idempotent: a connection already up is kept, one that failed is tried
 // again now. Cap::Mtp, which shows the row, is the session's sys.thimsy.usb.supported
-// (Capabilities.cpp).
+// (Capabilities.cpp). The transfer watch measures the session's umtprd (responderPid; OA-81,
+// mtp_plan.md 4.6) while the session says a computer is connected, so a pid left in the key after
+// the computer went is not measured.
 
 #define LOG_TAG "ThimsyUsbTransfer"
 
 #include "platform/seams/UsbTransfer.h"
 
+#include <stdlib.h>
+#include <string.h>
+
+#include <cutils/properties.h>
 #include <log/log.h>
 
 #include "SysSeams.h"
@@ -37,6 +43,16 @@ bool nanoSetsGadget() { return false; }
 void ensureOn() {
     ALOGI("file transfer: asking the session to have it up");
     nanolinux::sysseams::request(nanolinux::sysseams::kUsbTransferOnVerb);
+}
+
+int responderPid() {
+    char v[PROPERTY_VALUE_MAX] = {};
+    property_get(nanolinux::sysseams::kUsbStateKey, v, "");
+    if (strcmp(v, "connected") != 0) return 0;
+    property_get(nanolinux::sysseams::kUsbResponderKey, v, "");
+    char* end = nullptr;
+    const long pid = strtol(v, &end, 10);
+    return (end != v && *end == 0 && pid > 0 && pid < (1L << 22)) ? (int)pid : 0;
 }
 
 }  // namespace usbtransfer

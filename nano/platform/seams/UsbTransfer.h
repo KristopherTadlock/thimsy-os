@@ -27,7 +27,15 @@
 //             connection.
 //   host      as Linux; ensureOn is recorded (platform/host/FakeSys.h: "usb transfer on").
 //
-// Both: any thread; neither blocks.
+// The transfer watch (NanoMenuMtp.cpp's mtpActivityTick, OA-81; mtp_plan.md 4.6): Nano's idle
+// sleep waits while files move, by the same rule on both builds (usbguard::Activity).
+//
+//   firmware  responderPid is never called: Nano finds Android's MTP host itself (mtpFindHost).
+//   linux     the session's umtprd: sys.thimsy.usb.responder while sys.thimsy.usb.state reads
+//             connected, else 0. Its io_thread is measured (usbguard::isResponderThread).
+//   host      0: no responder.
+//
+// All: any thread; none blocks.
 #pragma once
 
 namespace nanoseam {
@@ -39,6 +47,10 @@ bool nanoSetsGadget();
 // The user chose File Transfer (MTP): where the platform owns the gadget, ask it to have file
 // transfer up. A connection already up is kept.
 void ensureOn();
+
+// Where the platform runs the MTP responder itself (nanoSetsGadget false): its pid while a computer
+// is connected and the responder runs, else 0.
+int responderPid();
 
 }  // namespace usbtransfer
 }  // namespace nanoseam

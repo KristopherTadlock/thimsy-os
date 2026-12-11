@@ -687,6 +687,35 @@ TEST(UsbGuard, OnlyMtpsThreadsCount) {
     EXPECT_EQ(c.moved(), -1);
 }
 
+// Linux's umtprd (mtp_plan.md 4.6, OA-81): its io_thread moves the data, its other threads a few
+// bytes; the same Activity rule then says when files move.
+TEST(UsbGuard, TheResponderCountsItsIoThreadOnly) {
+    EXPECT_TRUE(usbguard::isResponderThread("io_thread"));
+    EXPECT_FALSE(usbguard::isResponderThread("umtprd"));          // ep0
+    EXPECT_FALSE(usbguard::isResponderThread("msgqueue_thread"));  // the session's mount: messages
+    EXPECT_FALSE(usbguard::isResponderThread("inotify_thread"));
+    EXPECT_FALSE(usbguard::isResponderThread("MtpServer"));        // Android's names are not umtprd's
+    EXPECT_FALSE(usbguard::isResponderThread(""));
+    EXPECT_FALSE(usbguard::isResponderThread(nullptr));
+    usbguard::MtpCount c(usbguard::isResponderThread);
+    usbguard::Activity a;
+    c.update(300, true, {threadIo(300, "umtprd", 10, 10), threadIo(301, "io_thread", 4096, 4096),
+                         threadIo(302, "msgqueue_thread", 64, 0)});
+    EXPECT_EQ(c.moved(), 0);
+    EXPECT_FALSE(a.update(true, 300, c.moved(), 0));
+    // A copy to the handheld: the endpoint reads and the file writes, a MiB a second each.
+    c.update(300, true, {threadIo(300, "umtprd", 20, 20), threadIo(301, "io_thread", 4096 + kMiB, 4096 + kMiB),
+                         threadIo(302, "msgqueue_thread", 128, 0)});
+    EXPECT_EQ(c.moved(), 2 * kMiB);
+    EXPECT_EQ(c.written(), kMiB);
+    EXPECT_TRUE(a.update(true, 300, c.moved(), 1000));
+    // Android's names count nothing here.
+    usbguard::MtpCount d(usbguard::isResponderThread);
+    d.update(300, true, {threadIo(310, "AsyncIO work", 0, 0)});
+    d.update(300, true, {threadIo(310, "AsyncIO work", 0, 8 * kMiB)});
+    EXPECT_EQ(d.moved(), 0);
+}
+
 TEST(UsbGuard, AppsStorageTrafficIsNoTransfer) {
     // The MTP host's process is also the FUSE daemon: an app loading ROMs at 20 MiB/s through it,
     // with File Transfer up, neither keeps the Cube awake, nor holds the card scans, nor arms the

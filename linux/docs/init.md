@@ -63,6 +63,12 @@ kernel -> /init (FlipBase's: proc, sys, devtmpfs, splash) -> busybox init
   ::shutdown:  rcK
 ```
 
+S00base also sets the kernel's write buffer before the data partition is
+mounted: `vm.dirty_bytes` 33554432 and `vm.dirty_background_bytes` 16777216,
+nano-144's boot values (`mtp_plan.md` 4.8, wbuf-6; DECISIONS.md CU-W40-D8-5).
+The Nano that holds the USB-C lock scales it while something is written. A
+kernel without the files is a warning.
+
 `rcS` writes `thimsy: rcS done` to `/dev/kmsg` when it ends (the QEMU test's
 first marker, E.9). Each stage leaves a breadcrumb in `/run/thimsy/boot/`
 (`s00-mounts`, `s00-done`, `s01-done`, `s03-done`, `s04-done`, `rcs-done`,
