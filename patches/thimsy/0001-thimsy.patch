@@ -27207,6 +27207,75 @@ index 00000000000..98fcd50d50c
 +
 +}  // namespace bmap
 +}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoCanvasTurn.h b/frameworks/base/cmds/gammaos-nano/NanoCanvasTurn.h
+new file mode 100644
+index 00000000000..9977a9a2667
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoCanvasTurn.h
+@@ -0,0 +1,63 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// A canvas Nano draws turned (ORIENT, W40-D4a; DECISIONS.md CU-W40-D4-1): a layer whose pixels reach
++// the screen at a quarter turn, as the Linux overlay's do (the plane hook shows its buffers at the
++// game's mode, the panel's own, so a 480x640 portrait panel gets a 480x640 canvas). Nano lays the
++// Quick Menu out on the turned size, landscape, and draws it turned into the canvas, as the
++// DRM-direct home draws its panel (drmBuildInstallMatrix). The arithmetic is here, shared by the
++// render paths (NanoMenuDrm.cpp, the host's DrmHost.cpp) and the tests.
++
++#pragma once
++
++namespace android {
++namespace canvasturn {
++
++// A turn in degrees as 0, 90, 180 or 270; anything else is no turn.
++inline int normalized(int deg) {
++    const int d = ((deg % 360) + 360) % 360;
++    return (d % 90) == 0 ? d : 0;
++}
++
++// The layout's size on a canvas turned by deg: 90 and 270 swap the sides.
++inline void layoutSize(int deg, int canvasW, int canvasH, int* w, int* h) {
++    const int d = normalized(deg);
++    const bool swap = d == 90 || d == 270;
++    *w = swap ? canvasH : canvasW;
++    *h = swap ? canvasW : canvasH;
++}
++
++// The matrix a turned canvas is drawn with, from the DRM-direct home's install matrix for the same
++// turn (column-major mat2, drmBuildInstallMatrix): that matrix writes a frame the scanout reads top
++// row first, so it holds a y-flip, where a canvas shows upright as a GL frame does (the Linux plane
++// copies it into the menu buffer upside down, OverlayPlaneEgl.cpp finish). So the same matrix less that flip:
++// row 1 negated. The picture on the panel is then the home's.
++inline void canvasMatrix(const float install[4], float out[4]) {
++    out[0] = install[0];
++    out[1] = -install[1];
++    out[2] = install[2];
++    out[3] = -install[3];
++}
++
++// The fragment-space turn the full-screen effects sample with on a turned canvas (NanoMenuEffects.cpp):
++// 90 and 270 swap X and Y, as on the DRM-direct home.
++inline bool swapsAxes(int deg) {
++    const int d = normalized(deg);
++    return d == 90 || d == 270;
++}
++
++}  // namespace canvasturn
++}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoCloseLabel.h b/frameworks/base/cmds/gammaos-nano/NanoCloseLabel.h
 new file mode 100644
 index 00000000000..05eaf2057a4
@@ -43244,7 +43313,7 @@ index 00000000000..4e5660e3ae0
 +}  // namespace mediafetch
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp
-index dcd7bbaf475..bb9a000b449 100644
+index dcd7bbaf475..6038b4c7815 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp
 @@ -19,6 +19,7 @@
@@ -43263,7 +43332,7 @@ index dcd7bbaf475..bb9a000b449 100644
  #include <sched.h>
  #include <pthread.h>
  #include <sys/resource.h>
-@@ -63,10 +65,13 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
+@@ -63,11 +65,15 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
  
  #include <GLES2/gl2.h>
  #include <GLES2/gl2ext.h>
@@ -43275,9 +43344,11 @@ index dcd7bbaf475..bb9a000b449 100644
 +#include "NanoAbxy.h"
 +#include "NanoDeviceKeys.h"
  #include "NanoMenuDrm.h"
++#include "NanoCanvasTurn.h"
  // Shared utility functions (path helpers, containsInsensitive)
  #include "NanoMenuUtils.h"
-@@ -75,6 +80,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
+ 
+@@ -75,6 +81,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
  #include <aidl/android/hardware/light/HwLight.h>
  
  #include "LibretroRunner.h"
@@ -43285,7 +43356,7 @@ index dcd7bbaf475..bb9a000b449 100644
  #include "DrasticRunner.h"
  #include <aidl/android/hardware/light/HwLightState.h>
  #include <aidl/android/hardware/light/LightType.h>
-@@ -84,13 +90,23 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
+@@ -84,13 +91,23 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
  #include <android/hardware/light/2.0/ILight.h>
  
  #include "NanoMenu.h"
@@ -43309,7 +43380,7 @@ index dcd7bbaf475..bb9a000b449 100644
  
  extern int gEarlyDrmFd;
  
-@@ -135,7 +151,7 @@ NanoMenu::NanoMenu()
+@@ -135,7 +152,7 @@ NanoMenu::NanoMenu()
        mMenuScrollTop(0),
        mStickYTriggered(false),
        mStickXTriggered(false),
@@ -43318,7 +43389,7 @@ index dcd7bbaf475..bb9a000b449 100644
        mBrightness(128), mMaxBrightness(255),
        mShowBrightnessBar(false), mBrightnessBarTimer(0),
        mVolume(10), mMaxVolume(15),
-@@ -217,7 +233,7 @@ NanoMenu::NanoMenu()
+@@ -217,7 +234,7 @@ NanoMenu::NanoMenu()
      }
      // Load Quick Resume toggle from persistent property
      mQuickResumeEnabled = android::base::GetBoolProperty(
@@ -43327,7 +43398,7 @@ index dcd7bbaf475..bb9a000b449 100644
  }
  
  void NanoMenu::initSurfaceFlingerPath() {
-@@ -240,18 +256,9 @@ void NanoMenu::initSurfaceFlingerPath() {
+@@ -240,18 +257,9 @@ void NanoMenu::initSurfaceFlingerPath() {
          return;
      }
  
@@ -43349,7 +43420,7 @@ index dcd7bbaf475..bb9a000b449 100644
  
      mDisplayToken = SurfaceComposerClient::getPhysicalDisplayToken(chosenId);
      if (mDisplayToken == nullptr) {
-@@ -280,7 +287,8 @@ void NanoMenu::initSurfaceFlingerPath() {
+@@ -280,7 +288,8 @@ void NanoMenu::initSurfaceFlingerPath() {
      SurfaceComposerClient::Transaction t;
      Rect forcedRes(0, 0, resolution.width, resolution.height);
      Rect physRes(0, 0, displayMode.resolution.width, displayMode.resolution.height);
@@ -43359,7 +43430,7 @@ index dcd7bbaf475..bb9a000b449 100644
      t.setLayer(control, 0x40000001);
      t.setLayerStack(control, chosenLayerStack);
      t.apply();
-@@ -290,7 +298,7 @@ void NanoMenu::initSurfaceFlingerPath() {
+@@ -290,7 +299,7 @@ void NanoMenu::initSurfaceFlingerPath() {
      // for the full rationale (phase-bistable dequeue pacing under the SF client
      // composite).
      if (mOverlayMode) s->setMaxDequeuedBufferCount(3);
@@ -43368,7 +43439,7 @@ index dcd7bbaf475..bb9a000b449 100644
      EGLSurface sfSurface = eglCreateWindowSurface(mDisplay, config, s.get(), nullptr);
      eglMakeCurrent(mDisplay, sfSurface, sfSurface, mContext);
      // Overlay: don't vsync-block in eglSwapBuffers. SurfaceFlinger latches on
-@@ -326,6 +334,10 @@ NanoMenu::~NanoMenu() {
+@@ -326,6 +335,10 @@ NanoMenu::~NanoMenu() {
      // codec first so the wedged worker unblocks and the join finishes), so this only turns a
      // spurious abort into a clean, if slightly slow, exit; it is never reset (we are exiting).
      mVidTeardownExempt.store(true, std::memory_order_relaxed);
@@ -43379,7 +43450,7 @@ index dcd7bbaf475..bb9a000b449 100644
      // Background workers that are only cleaned up "before the next operation" (a Wi-Fi
      // rescan detaches the previous scan thread, a net test joins the previous one, etc.)
      // are left JOINABLE for the rest of the session once used. This home instance exits
-@@ -432,12 +444,31 @@ static bool nanoForceSfPath() {
+@@ -432,12 +445,31 @@ static bool nanoForceSfPath() {
             strstr(platform, "sharkl") != nullptr;
  }
  
@@ -43411,7 +43482,7 @@ index dcd7bbaf475..bb9a000b449 100644
      // Release any stale "nano_music" kernel wakelock left behind by a previous nano
      // instance that died (LMK / watchdog / crash) while holding it for screen-off
      // playback. Named /sys/power/wake_lock entries persist past process death, and a
-@@ -456,7 +487,9 @@ status_t NanoMenu::readyToRun() {
+@@ -456,7 +488,9 @@ status_t NanoMenu::readyToRun() {
          wl = open("/sys/power/wake_unlock", O_WRONLY | O_CLOEXEC);
          if (wl >= 0) { ssize_t n = write(wl, "nano_ota", 8); (void)n; close(wl); }
          property_set("sys.gammaos.nano.ota_busy", "0");
@@ -43421,7 +43492,7 @@ index dcd7bbaf475..bb9a000b449 100644
  
      // On non-Qualcomm SoCs, main() already grabbed DRM master early.
      // On Qualcomm, gEarlyDrmFd is -1 (grab deferred to after skip_nano).
-@@ -466,96 +499,13 @@ status_t NanoMenu::readyToRun() {
+@@ -466,96 +500,13 @@ status_t NanoMenu::readyToRun() {
          ALOGI("GammaOS Nano: using early DRM master fd=%d from main()", earlyDrmFd);
      }
  
@@ -43473,7 +43544,12 @@ index dcd7bbaf475..bb9a000b449 100644
 -                }
 -            }
 -        }
--    }
++    // GammaOS Nano: whether this boot is Nano's or the platform's own boot screen's, through the
++    // platform's Boot (NanoPlatform.h); when it is not Nano's, the platform hands the display over
++    // and ends the process.
++    if (!nanoplat::get().boot->nanoOwnsBootScreen()) {
++        nanoplat::get().boot->handOverBootScreen(earlyDrmFd, mOverlayMode);
+     }
 -
 -    if (!decided) {
 -        // Slow path: wait up to 10 s for persist props, then read.
@@ -43496,12 +43572,7 @@ index dcd7bbaf475..bb9a000b449 100644
 -                  "starting bootanim", skip);
 -            fileBootanim = true;
 -        }
-+    // GammaOS Nano: whether this boot is Nano's or the platform's own boot screen's, through the
-+    // platform's Boot (NanoPlatform.h); when it is not Nano's, the platform hands the display over
-+    // and ends the process.
-+    if (!nanoplat::get().boot->nanoOwnsBootScreen()) {
-+        nanoplat::get().boot->handOverBootScreen(earlyDrmFd, mOverlayMode);
-     }
+-    }
 -
 -    if (fileBootanim) {
 -        if (earlyDrmFd >= 0) {
@@ -43524,7 +43595,7 @@ index dcd7bbaf475..bb9a000b449 100644
  
      // GammaOS: Detect drastic QR fast-path early so subsequent init
      // stages can skip heavy work (particle/fx/XMB shader compiles,
-@@ -574,35 +524,9 @@ status_t NanoMenu::readyToRun() {
+@@ -574,35 +525,9 @@ status_t NanoMenu::readyToRun() {
      //      qr_core distinguishes drastic QR from libretro QR (which
      //      stores a full core .so path).
      //
@@ -43563,7 +43634,7 @@ index dcd7bbaf475..bb9a000b449 100644
      {
          char smoke[PROPERTY_VALUE_MAX] = {};
          property_get("persist.gammaos.nano.drastic_smoke", smoke, "0");
-@@ -620,7 +544,7 @@ status_t NanoMenu::readyToRun() {
+@@ -620,7 +545,7 @@ status_t NanoMenu::readyToRun() {
          // the launch_app/launch_intent props: it runs at every boot and setting
          // launch_intent would make RootWindowContainer auto-launch an app on boot
          // (the user only wants quick-resume to launch, and only when they set it).
@@ -43572,7 +43643,7 @@ index dcd7bbaf475..bb9a000b449 100644
          if (sDrasticQrFastPath) {
              ALOGW("NanoMenu: drastic QR fast-path ACTIVE "
                    "(smoke=%d qr_primed=%d), skipping heavy init",
-@@ -635,39 +559,23 @@ status_t NanoMenu::readyToRun() {
+@@ -635,39 +560,23 @@ status_t NanoMenu::readyToRun() {
          }
      }
  
@@ -43629,7 +43700,7 @@ index dcd7bbaf475..bb9a000b449 100644
      tlog("drmEarlySplash done");
  
      // Diagnostic: write DRM splash result to file (logcat overflows)
-@@ -688,7 +596,7 @@ status_t NanoMenu::readyToRun() {
+@@ -688,7 +597,7 @@ status_t NanoMenu::readyToRun() {
      // so it can be running alongside us with the same z-layer.
      //
      // CRITICAL: only the HOME nano may do this. The resident OVERLAY process also
@@ -43638,7 +43709,7 @@ index dcd7bbaf475..bb9a000b449 100644
      // service.bootanim.exit and EXITS when it flips to 1 (it reads that as the
      // app-handoff signal). If the overlay set it, the home nano would exit into a
      // blank screen the moment the overlay service starts. The overlay is not the
-@@ -712,6 +620,9 @@ status_t NanoMenu::readyToRun() {
+@@ -712,6 +621,9 @@ status_t NanoMenu::readyToRun() {
              mWidth = (int)prim.w;
              mHeight = (int)prim.h;
          }
@@ -43648,7 +43719,7 @@ index dcd7bbaf475..bb9a000b449 100644
  
          EGLDisplay display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
          eglInitialize(display, nullptr, nullptr);
-@@ -831,7 +742,7 @@ status_t NanoMenu::readyToRun() {
+@@ -831,7 +743,7 @@ status_t NanoMenu::readyToRun() {
                  eglTerminate(display);
                  display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
                  eglInitialize(display, nullptr, nullptr);
@@ -43657,7 +43728,7 @@ index dcd7bbaf475..bb9a000b449 100644
              }
              if (config == nullptr) {
                  ALOGE("NanoMenu: EGL config still null after polling %dms, "
-@@ -892,7 +803,49 @@ status_t NanoMenu::readyToRun() {
+@@ -892,7 +804,49 @@ status_t NanoMenu::readyToRun() {
          initXmbSystems();
          loadXmbRecent();
          loadCollections();
@@ -43708,7 +43779,7 @@ index dcd7bbaf475..bb9a000b449 100644
      }
      openInputDevices();
      if (!sDrasticQrFastPath) {
-@@ -1051,6 +1004,30 @@ status_t NanoMenu::readyToRun() {
+@@ -1051,6 +1005,33 @@ status_t NanoMenu::readyToRun() {
      // Initialise Settings column items (WiFi + Bluetooth entries).
      initSettingsItems();
  
@@ -43727,9 +43798,12 @@ index dcd7bbaf475..bb9a000b449 100644
 +        nanoseam::overlaylayer::Created made;
 +        if (nanoseam::overlaylayer::create(spec, &made)) {
 +            if (made.window == nullptr && made.width > 0 && made.height > 0) {
-+                mWidth = made.width;
-+                mHeight = made.height;
-+                ALOGD("NanoMenu: overlay layer with its own targets, %dx%d (no SurfaceFlinger)", mWidth, mHeight);
++                // A turned layer (ORIENT): the Quick Menu is laid out on the turned size and drawn
++                // turned into the layer's targets, as the DRM-direct home draws its panel.
++                canvasturn::layoutSize(made.turnDeg, made.width, made.height, &mWidth, &mHeight);
++                nanoSetCanvasTurn(made.turnDeg, made.width, made.height);
++                ALOGD("NanoMenu: overlay layer with its own targets, %dx%d turned %d (laid out %dx%d, no SurfaceFlinger)",
++                      made.width, made.height, made.turnDeg, mWidth, mHeight);
 +                return NO_ERROR;
 +            }
 +            nanoseam::overlaylayer::destroy();   // a layer with a window is the SurfaceFlinger path's
@@ -43739,7 +43813,7 @@ index dcd7bbaf475..bb9a000b449 100644
      // Deferred SF surface creation: on the non-DRM path, all GL init
      // was done on a headless pbuffer while SF was starting up. Now
      // create the real SF surface and switch EGL to it.
-@@ -1088,18 +1065,14 @@ status_t NanoMenu::readyToRun() {
+@@ -1088,18 +1069,14 @@ status_t NanoMenu::readyToRun() {
          }
          if (ids.empty()) { ALOGE("No displays found"); return NAME_NOT_FOUND; }
  
@@ -43766,7 +43840,7 @@ index dcd7bbaf475..bb9a000b449 100644
  
          mDisplayToken = SurfaceComposerClient::getPhysicalDisplayToken(chosenId);
          if (mDisplayToken == nullptr) return NAME_NOT_FOUND;
-@@ -1116,42 +1089,60 @@ status_t NanoMenu::readyToRun() {
+@@ -1116,42 +1093,60 @@ status_t NanoMenu::readyToRun() {
              return NO_INIT;
  
          ui::Size resolution = displayMode.resolution;
@@ -43861,7 +43935,7 @@ index dcd7bbaf475..bb9a000b449 100644
              t.show(control);
              char dsActive[PROPERTY_VALUE_MAX] = {};
              property_get("sys.gammaos.dualstack.active", dsActive, "0");
-@@ -1159,29 +1150,10 @@ status_t NanoMenu::readyToRun() {
+@@ -1159,29 +1154,10 @@ status_t NanoMenu::readyToRun() {
                  property_set("sys.gammaos.dualstack.active", "0");
                  property_set("sys.gammaos.nano.clear_forced_size", "1");
              }
@@ -43894,7 +43968,7 @@ index dcd7bbaf475..bb9a000b449 100644
          EGLConfig config = getEglConfig(mDisplay, mOverlayMode);
          EGLSurface sfSurface = eglCreateWindowSurface(mDisplay, config, s.get(), nullptr);
          eglMakeCurrent(mDisplay, sfSurface, sfSurface, mContext);
-@@ -1238,19 +1210,12 @@ void NanoMenu::perfHintReport() {
+@@ -1238,19 +1214,12 @@ void NanoMenu::perfHintReport() {
              (APerformanceHintSession*)mHintSession, workNs);
  }
  
@@ -43919,7 +43993,7 @@ index dcd7bbaf475..bb9a000b449 100644
  }
  
  // Re-apply the user's persisted performance mode (used on wake to restore whatever
-@@ -1261,6 +1226,15 @@ void NanoMenu::nanoRestorePerfClock() {
+@@ -1261,6 +1230,15 @@ void NanoMenu::nanoRestorePerfClock() {
      nanoApplyPerfClock(mode);
  }
  
@@ -43935,7 +44009,7 @@ index dcd7bbaf475..bb9a000b449 100644
  // drastic-nano parks the user's global performance mode in persist.gammaos.drastic.perf_restore
  // while a game with a per-game mode runs and restores it at exit. The home repeats the restore
  // whenever it takes over (a fresh start after session_done, a crashed or killed session, a
-@@ -1295,8 +1269,29 @@ void NanoMenu::mouseModeHomeGuard() {
+@@ -1295,8 +1273,29 @@ void NanoMenu::mouseModeHomeGuard() {
      ALOGI("NanoMenu: mouse mode switched off, the home is the foreground again");
  }
  
@@ -43965,7 +44039,7 @@ index dcd7bbaf475..bb9a000b449 100644
      drasticPerfRestoreCheck();
  
      // GammaOS: Real-time boost for the render thread.
-@@ -1464,38 +1459,15 @@ bool NanoMenu::threadLoop() {
+@@ -1464,38 +1463,15 @@ bool NanoMenu::threadLoop() {
  
      // readyToRun() sets service.bootanim.exit=1 to kill the vendor bootanim.
      // Reset it here so our own exit check (further below) doesn't immediately
@@ -44013,7 +44087,7 @@ index dcd7bbaf475..bb9a000b449 100644
  
      // Initialize locale from system property
      nanoInitLocaleFromSystem();
-@@ -1538,10 +1510,9 @@ bool NanoMenu::threadLoop() {
+@@ -1538,10 +1514,9 @@ bool NanoMenu::threadLoop() {
          }
      }
  
@@ -44026,7 +44100,7 @@ index dcd7bbaf475..bb9a000b449 100644
      mXmbMode = android::base::GetBoolProperty(
              "persist.gammaos.nano.xmb_mode", false);
      // PS3 XMB layout (NanoMenuPS3Menu.cpp). Dev-gated during build-up; takes
-@@ -1549,11 +1520,11 @@ bool NanoMenu::threadLoop() {
+@@ -1549,11 +1524,11 @@ bool NanoMenu::threadLoop() {
      mPs3Xmb = android::base::GetBoolProperty(
              "persist.gammaos.nano.ps3xmb", true);   // default on when the prop is unset
      // DSi System Menu theme: an optional home theme that takes priority over the PS3
@@ -44041,7 +44115,7 @@ index dcd7bbaf475..bb9a000b449 100644
      // The separate persist.gammaos.nano.minima bool is still honoured as a fallback so a device already
      // toggled to Minima stays there across the enum migration.
      int homeTheme = android::base::GetIntProperty("persist.gammaos.nano.ndstheme", 0);
-@@ -1597,38 +1568,7 @@ bool NanoMenu::threadLoop() {
+@@ -1597,38 +1572,7 @@ bool NanoMenu::threadLoop() {
              "persist.gammaos.nano.ps3xmb.controlcenter", false);
      ALOGI("NanoMenu: persist read quick_resume=%d xmb_mode=%d ps3xmb=%d nds=%d",
            mQuickResumeEnabled ? 1 : 0, mXmbMode ? 1 : 0, mPs3Xmb ? 1 : 0, mNdsTheme ? 1 : 0);
@@ -44081,7 +44155,7 @@ index dcd7bbaf475..bb9a000b449 100644
      // Re-read wallpaper effect (constructor ran before persist props loaded)
      {
          char wallpaper[PROPERTY_VALUE_MAX] = {};
-@@ -1741,7 +1681,8 @@ bool NanoMenu::threadLoop() {
+@@ -1741,7 +1685,8 @@ bool NanoMenu::threadLoop() {
          // window) and hand off to the DrasticSf host activity, which renders the real
          // preview through SurfaceFlinger. This does not depend on the (persist, factory-
          // reset-clearable) backend/gate props being set. No effect on DRM-direct SoCs.
@@ -44091,7 +44165,7 @@ index dcd7bbaf475..bb9a000b449 100644
          bool splashHandoff = nanoForceSfPath() || (dnGate && (dnBackend == "sf" || dnBackend == "auto"));
          void maybeNanoScreenshot();   // defined in NanoMenuRender.cpp
          if (splashHandoff) {
-@@ -1782,7 +1723,7 @@ bool NanoMenu::threadLoop() {
+@@ -1782,7 +1727,7 @@ bool NanoMenu::threadLoop() {
              // caption). Mirrors the in-process DRM preview's dual-panel split.
              bool splashDual = (sDrmActive && sDrmZeroCopy && sAhbTargetSecondary.glFbo != 0);
              if (haveCore) {
@@ -44100,7 +44174,7 @@ index dcd7bbaf475..bb9a000b449 100644
                  previewDs->initSurface(mWidth, mHeight, /*dualDisplay=*/splashDual);
                  previewDs->setRotationMatrix(sDrmRotMat);
              }
-@@ -1837,7 +1778,9 @@ bool NanoMenu::threadLoop() {
+@@ -1837,7 +1782,9 @@ bool NanoMenu::threadLoop() {
                      const bool isTouch = (itn != mInputFdNames.end()
                                            && itn->second == touchDev);
                      while (read(fd, &drain_ev, sizeof(drain_ev)) == sizeof(drain_ev)) {
@@ -44110,7 +44184,7 @@ index dcd7bbaf475..bb9a000b449 100644
                          if (isTouch) {
                              // Bottom digitizer -> DS touchscreen.
                              if (ie.type == EV_ABS) {
-@@ -1870,14 +1813,15 @@ bool NanoMenu::threadLoop() {
+@@ -1870,14 +1817,15 @@ bool NanoMenu::threadLoop() {
                              continue;
                          }
                          // Gamepad -> DS buttons (Nintendo face layout, same mapping as
@@ -44128,7 +44202,7 @@ index dcd7bbaf475..bb9a000b449 100644
                              case BTN_SOUTH:  bit(DrasticRunner::kDsBtnA);      break;
                              case BTN_EAST:   bit(DrasticRunner::kDsBtnB);      break;
                              case BTN_NORTH:  bit(DrasticRunner::kDsBtnX);      break;
-@@ -1909,6 +1853,7 @@ bool NanoMenu::threadLoop() {
+@@ -1909,6 +1857,7 @@ bool NanoMenu::threadLoop() {
                          }
                      }
                  }
@@ -44136,7 +44210,27 @@ index dcd7bbaf475..bb9a000b449 100644
                  // Recompute the DS stylus position when a touch frame closed. Map the
                  // raw digitizer (its real ABS range) to DS coords 0..255 x 0..191,
                  // applying the CC's per-panel swap/flip calibration.
-@@ -2051,29 +1996,30 @@ bool NanoMenu::threadLoop() {
+@@ -1997,8 +1946,7 @@ bool NanoMenu::threadLoop() {
+                     drawSplashOverlay();
+                     // Pass 2: primary panel (top DS screen).
+                     drmFrameBegin();
+-                    if (sDrmGlRotation && sDrmZeroCopy) glViewport(0, 0, sAhbTarget.w, sAhbTarget.h);
+-                    else                                glViewport(0, 0, mWidth, mHeight);
++                    nanoTargetViewport(mWidth, mHeight);
+                     glClearColor(0.05f, 0.05f, 0.10f, 1.0f);   // dark-blue QR backdrop, never pure black
+                     glClear(GL_COLOR_BUFFER_BIT);
+                     if (showingGame) previewDs->renderTopScreen(dsSat, dsGrad);
+@@ -2009,8 +1957,7 @@ bool NanoMenu::threadLoop() {
+                     // sAhbTarget is only valid on the DRM zero-copy path; gate on sDrmZeroCopy
+                     // so a force-SF self-rotate (sDrmGlRotation=true, no AHB) does not collapse
+                     // the viewport to 0x0. See the note in NanoMenuRender.cpp render().
+-                    if (sDrmGlRotation && sDrmZeroCopy) glViewport(0, 0, sAhbTarget.w, sAhbTarget.h);
+-                    else                                glViewport(0, 0, mWidth, mHeight);
++                    nanoTargetViewport(mWidth, mHeight);
+                     glClearColor(0.05f, 0.05f, 0.10f, 1.0f);   // dark-blue behind the DS, never pure black on a miss
+                     glClear(GL_COLOR_BUFFER_BIT);
+                     if (showingGame) {
+@@ -2051,29 +1998,30 @@ bool NanoMenu::threadLoop() {
                  // normal SF launch (the mDrasticNanoPending block ~3352). It fires
                  // start_sf and the overlay stays up as the SF panel keeper; the exit
                  // flow drops DRM master and the DRM-boot-path waits for app_launched.
@@ -44178,7 +44272,7 @@ index dcd7bbaf475..bb9a000b449 100644
  
              bool hasDualDisplay = (sDrmActive && sDrmZeroCopy &&
                                      sAhbTargetSecondary.glFbo != 0);
-@@ -2399,9 +2345,7 @@ bool NanoMenu::threadLoop() {
+@@ -2399,9 +2347,7 @@ bool NanoMenu::threadLoop() {
                          if (t >= 1.0f) {
                              ALOGI("drastic QR: fade-out complete, "
                                    "exiting preview");
@@ -44189,7 +44283,7 @@ index dcd7bbaf475..bb9a000b449 100644
                              mExitRequested = true;
                              break;
                          }
-@@ -2423,12 +2367,14 @@ bool NanoMenu::threadLoop() {
+@@ -2423,12 +2369,14 @@ bool NanoMenu::threadLoop() {
                  for (int fd : mInputFds) {
                      struct input_event ev;
                      while (read(fd, &ev, sizeof(ev)) == sizeof(ev)) {
@@ -44205,7 +44299,7 @@ index dcd7bbaf475..bb9a000b449 100644
                                  if (pressed && !backWasDown) {
                                      backPressStartMs =
                                              elapsedRealtime();
-@@ -2457,10 +2403,10 @@ bool NanoMenu::threadLoop() {
+@@ -2457,10 +2405,10 @@ bool NanoMenu::threadLoop() {
                                  if (pressed) dsBtnMask |=  mask;
                                  else         dsBtnMask &= ~mask;
                              };
@@ -44220,7 +44314,7 @@ index dcd7bbaf475..bb9a000b449 100644
                              case BTN_SOUTH:   bit(DrasticRunner::kDsBtnA);     break;
                              case BTN_EAST:    bit(DrasticRunner::kDsBtnB);     break;
                              case BTN_NORTH:   bit(DrasticRunner::kDsBtnX);     break;
-@@ -2497,6 +2443,7 @@ bool NanoMenu::threadLoop() {
+@@ -2497,6 +2445,7 @@ bool NanoMenu::threadLoop() {
                      }
                      if (qrCancelled) break;
                  }
@@ -44228,7 +44322,7 @@ index dcd7bbaf475..bb9a000b449 100644
                  if (qrCancelled) break;
  
                  // Long-press BACK (3s) exits to XMB. Checked every
-@@ -3011,8 +2958,7 @@ if (sRingPrimedCount >= 2) {
+@@ -3011,8 +2960,7 @@ if (sRingPrimedCount >= 2) {
                                  "sys.gammaos.drastic_nano.qr_resume", "1");
                              property_set(
                                  "sys.gammaos.drastic_nano.start", "1");
@@ -44238,7 +44332,7 @@ index dcd7bbaf475..bb9a000b449 100644
                              mExitRequested = true;
                              break;
                          }
-@@ -3064,15 +3010,11 @@ if (sRingPrimedCount >= 2) {
+@@ -3064,15 +3012,11 @@ if (sRingPrimedCount >= 2) {
                                        "LAUNCHER", src);
                              }
                          }
@@ -44259,7 +44353,7 @@ index dcd7bbaf475..bb9a000b449 100644
                          // mXmbSystems is empty under the fast path so
                          // we can't compute a precise return position;
                          // default to recently-played (sys=-1).
-@@ -3080,10 +3022,9 @@ if (sRingPrimedCount >= 2) {
+@@ -3080,10 +3024,9 @@ if (sRingPrimedCount >= 2) {
                                  "sys.gammaos.nano.xmb_return_sys", "-1");
                          property_set(
                                  "sys.gammaos.nano.xmb_return_game", "0");
@@ -44273,7 +44367,7 @@ index dcd7bbaf475..bb9a000b449 100644
                          // Fire both the direct do_launch trigger and
                          // the legacy nano_retroarch property. The
                          // direct trigger is the primary mechanism;
-@@ -3099,12 +3040,10 @@ if (sRingPrimedCount >= 2) {
+@@ -3099,12 +3042,10 @@ if (sRingPrimedCount >= 2) {
                          // it=1 when DraSticEmuActivity reports drawn.
                          property_set(
                                  "sys.gammaos.nano.app_drawn", "0");
@@ -44290,7 +44384,7 @@ index dcd7bbaf475..bb9a000b449 100644
                          nanoDropReclaimableCaches();   // hand the launching app the dentry/inode cache RAM
                          // Hold off setting service.bootanim.nano_retroarch
                          // until drastic's game window is actually drawn.
-@@ -3284,6 +3223,11 @@ if (sRingPrimedCount >= 2) {
+@@ -3284,6 +3225,11 @@ if (sRingPrimedCount >= 2) {
                  ALOGW("Quick Resume: qr_core=drastic reached libretro "
                        "branch unexpectedly (sDrasticQrFastPath=%d) -- "
                        "skipping libretro launch", sDrasticQrFastPath ? 1 : 0);
@@ -44302,7 +44396,7 @@ index dcd7bbaf475..bb9a000b449 100644
              } else if (!qrRom.empty() && !qrCore.empty()) {
                  // GammaOS: Ensure rotation uniforms are set for the QR screens.
                  // The QR path runs before render(), which uploads the matrix
-@@ -3515,10 +3459,9 @@ if (sRingPrimedCount >= 2) {
+@@ -3515,10 +3461,9 @@ if (sRingPrimedCount >= 2) {
                              nativeLaunch = true;
  
                              // Set properties for RetroArch handoff
@@ -44316,7 +44410,7 @@ index dcd7bbaf475..bb9a000b449 100644
                              property_set("sys.gammaos.nano.cache_ready", "0");
                              property_set("sys.gammaos.nano.cache_op", "populate");
  
-@@ -3580,12 +3523,14 @@ if (sRingPrimedCount >= 2) {
+@@ -3580,12 +3525,14 @@ if (sRingPrimedCount >= 2) {
                                  for (int fd : mInputFds) {
                                      struct input_event ev;
                                      while (read(fd, &ev, sizeof(ev)) == sizeof(ev)) {
@@ -44332,7 +44426,7 @@ index dcd7bbaf475..bb9a000b449 100644
                                                  if (pressed && !backWasDown) {
                                                      backPressStartMs =
                                                              elapsedRealtime();
-@@ -3607,7 +3552,8 @@ if (sRingPrimedCount >= 2) {
+@@ -3607,7 +3554,8 @@ if (sRingPrimedCount >= 2) {
                                                  backWasDown = pressed;
                                                  continue;
                                              }
@@ -44342,7 +44436,7 @@ index dcd7bbaf475..bb9a000b449 100644
                                              case BTN_A:      runner.setButton(0, RETRO_DEVICE_ID_JOYPAD_A, pressed); break;
                                              case BTN_B:      runner.setButton(0, RETRO_DEVICE_ID_JOYPAD_B, pressed); break;
                                              case BTN_X:      runner.setButton(0, RETRO_DEVICE_ID_JOYPAD_X, pressed); break;
-@@ -3649,6 +3595,7 @@ if (sRingPrimedCount >= 2) {
+@@ -3649,6 +3597,7 @@ if (sRingPrimedCount >= 2) {
                                      }
                                      if (qrCancelled) break;
                                  }
@@ -44350,7 +44444,7 @@ index dcd7bbaf475..bb9a000b449 100644
  
                                  // Long-press BACK (3s) exits to XMB -- but only before the
                                  // handoff has fired. Once do_launch is out and RetroArch is
-@@ -3706,7 +3653,7 @@ if (sRingPrimedCount >= 2) {
+@@ -3706,7 +3655,7 @@ if (sRingPrimedCount >= 2) {
                                      if (!handoffFired) {
                                          if (handoffStorageWaitMs == 0)
                                              handoffStorageWaitMs = elapsedRealtime();
@@ -44359,7 +44453,7 @@ index dcd7bbaf475..bb9a000b449 100644
                                          // Bounded: after 30s of storage never
                                          // reporting ready, hand off anyway. The
                                          // relaunch monitor in SystemServer holds
-@@ -3732,6 +3679,14 @@ if (sRingPrimedCount >= 2) {
+@@ -3732,6 +3681,14 @@ if (sRingPrimedCount >= 2) {
                                              // bypass the slow init property-trigger chain.
                                              ALOGI("Quick Resume: handoff to RetroArch, "
                                                    "holding preview until app_drawn");
@@ -44374,7 +44468,7 @@ index dcd7bbaf475..bb9a000b449 100644
                                              handoffFade = true;
                                              // Clear app_drawn so a stale =1 from a previous boot
                                              // cannot make us exit before RetroArch actually draws.
-@@ -3739,25 +3694,28 @@ if (sRingPrimedCount >= 2) {
+@@ -3739,25 +3696,28 @@ if (sRingPrimedCount >= 2) {
                                              // Mark handoff done so respawned NanoMenu instances
                                              // skip QR (sys prop: auto-clears on reboot, survives
                                              // respawn) and open the startHomeOnTaskDisplayArea gate.
@@ -44412,7 +44506,20 @@ index dcd7bbaf475..bb9a000b449 100644
                                              // Snapshot state + SRAM NOW so RetroArch resumes from
                                              // the correct auto-state; the in-process core keeps
                                              // running (not shut down) so the preview stays live.
-@@ -3892,10 +3850,9 @@ if (sRingPrimedCount >= 2) {
+@@ -3809,11 +3769,7 @@ if (sRingPrimedCount >= 2) {
+                                 // Text overlay -- fades naturally as saturation
+                                 // approaches 1.0 (textAlpha -> 0). Game is
+                                 // always playable underneath.
+-                                if (sDrmGlRotation && sDrmZeroCopy) {
+-                                    glViewport(0, 0, sAhbTarget.w, sAhbTarget.h);
+-                                } else {
+-                                    glViewport(0, 0, mWidth, mHeight);
+-                                }
++                                nanoTargetViewport(mWidth, mHeight);
+                                 glEnable(GL_BLEND);
+                                 glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+                                 const char* msg = trDyn("Quick Resuming...");
+@@ -3892,10 +3848,9 @@ if (sRingPrimedCount >= 2) {
                      // Fallback: normal RetroArch APK launch (only if native
                      // didn't launch and user didn't cancel)
                      if (!nativeLaunch && !qrCancelled) {
@@ -44426,7 +44533,7 @@ index dcd7bbaf475..bb9a000b449 100644
                          property_set("sys.gammaos.nano.cache_ready", "0");
                          property_set("sys.gammaos.nano.cache_op", "populate");
                          // Set return navigation to matching system/game
-@@ -3905,7 +3862,7 @@ if (sRingPrimedCount >= 2) {
+@@ -3905,7 +3860,7 @@ if (sRingPrimedCount >= 2) {
                            snprintf(buf, sizeof(buf), "%d", returnGameIdx);
                            property_set("sys.gammaos.nano.xmb_return_game", buf);
                          }
@@ -44435,7 +44542,7 @@ index dcd7bbaf475..bb9a000b449 100644
  
                          // Never exit frame-less. This branch used to set the
                          // launch props and quit immediately: the panel stayed
-@@ -3967,7 +3924,7 @@ if (sRingPrimedCount >= 2) {
+@@ -3967,7 +3922,7 @@ if (sRingPrimedCount >= 2) {
                                      // conditions already true at entry) does not present
                                      // an undefined (black) SF window buffer.
                                      if (frame > 0 && bc[0] == '1'
@@ -44444,7 +44551,7 @@ index dcd7bbaf475..bb9a000b449 100644
                                          break;
                                  }
                                  // Drain input; the splash is inert.
-@@ -3976,7 +3933,9 @@ if (sRingPrimedCount >= 2) {
+@@ -3976,7 +3931,9 @@ if (sRingPrimedCount >= 2) {
                                      if (fd < 0) continue;
                                      while (read(fd, &iev, sizeof(iev)) ==
                                             (ssize_t)sizeof(iev)) { }
@@ -44454,7 +44561,20 @@ index dcd7bbaf475..bb9a000b449 100644
                                  drmFrameBegin();
                                  // Dark-blue loading backdrop (matches the exit
                                  // "Loading..." splash) instead of pure black, so a
-@@ -4026,12 +3985,17 @@ if (sRingPrimedCount >= 2) {
+@@ -3985,11 +3942,7 @@ if (sRingPrimedCount >= 2) {
+                                 // even in the edge case where the text does not draw.
+                                 glClearColor(0.05f, 0.05f, 0.10f, 1.0f);
+                                 glClear(GL_COLOR_BUFFER_BIT);
+-                                if (sDrmGlRotation && sDrmZeroCopy) {
+-                                    glViewport(0, 0, sAhbTarget.w, sAhbTarget.h);
+-                                } else {
+-                                    glViewport(0, 0, mWidth, mHeight);
+-                                }
++                                nanoTargetViewport(mWidth, mHeight);
+                                 glEnable(GL_BLEND);
+                                 glBlendFunc(GL_SRC_ALPHA,
+                                             GL_ONE_MINUS_SRC_ALPHA);
+@@ -4026,12 +3979,17 @@ if (sRingPrimedCount >= 2) {
                          // init action-queue latency, and the legacy
                          // nano_retroarch prop keeps its init side effects
                          // (bootanim exit).
@@ -44477,7 +44597,7 @@ index dcd7bbaf475..bb9a000b449 100644
                          mExitRequested = true;
                      }
              } else {
-@@ -4045,6 +4009,7 @@ if (sRingPrimedCount >= 2) {
+@@ -4045,6 +4003,7 @@ if (sRingPrimedCount >= 2) {
      bool stockClocksApplied = false;
      int64_t bootCompletedDetectedMs = 0;
      while (!exitPending() && !mExitRequested) {
@@ -44485,7 +44605,7 @@ index dcd7bbaf475..bb9a000b449 100644
          // Render-thread liveness for the watchdog. Bump the heartbeat once per loop
          // iteration (not only inside render()). EVERY intentional render-thread park
          // below - the overlay screen-off idle poll, the hidden-overlay prop-wait, the
-@@ -4057,7 +4022,11 @@ if (sRingPrimedCount >= 2) {
+@@ -4057,7 +4016,11 @@ if (sRingPrimedCount >= 2) {
          // (This is the structural fix for the overlay audio dying ~8s into sleep:
          // the screen-off park at ~3455 used to skip render() and freeze the heartbeat.)
          mRenderHeartbeat.fetch_add(1, std::memory_order_relaxed);
@@ -44497,7 +44617,7 @@ index dcd7bbaf475..bb9a000b449 100644
  
          // GammaOS hardware-rotate (force-SF): SurfaceFlinger is pinned at ROTATION_0 for nano's
          // layer (DisplayRotation forces the angle from sys.gammaos.rotate.state whenever nano is
-@@ -4156,6 +4125,7 @@ if (sRingPrimedCount >= 2) {
+@@ -4156,6 +4119,7 @@ if (sRingPrimedCount >= 2) {
                  // cannot swap, and that alone turned a 2.5 s RetroArch launch into 13 s of
                  // thrash. overlayGpuUnpark rebuilds it before the next raise.
                  if (!mOverlayGpuParked) overlayGpuPark();
@@ -44505,7 +44625,7 @@ index dcd7bbaf475..bb9a000b449 100644
                  // KEY_ALL_APPLICATIONS: toggle the Control Center visible over ANY running app. Drained here
                  // (before the controlCenterActive() gate) so it works from every park sub-case, including a
                  // dual-stack app where the CC is otherwise inactive - toggling it on flips controlCenterActive()
-@@ -4340,7 +4310,10 @@ if (sRingPrimedCount >= 2) {
+@@ -4340,7 +4304,10 @@ if (sRingPrimedCount >= 2) {
                          property_set("sys.gammaos.nano.cc.active", "1");
                      // Seed the idle timer on the activation edge so a freshly shown CC does not instantly
                      // auto-sleep. mCcActiveSeeded is cleared on teardown, so it re-arms per activation.
@@ -44517,7 +44637,7 @@ index dcd7bbaf475..bb9a000b449 100644
                      // System IME up on the bottom panel: on a dual-screen device the soft keyboard is pinned
                      // to display 0, exactly where the CC renders, so the CC occludes it. HIDE the CC and stop
                      // rendering it while the keyboard is shown so it appears and is touchable (drop_input is
-@@ -4392,6 +4365,7 @@ if (sRingPrimedCount >= 2) {
+@@ -4392,6 +4359,7 @@ if (sRingPrimedCount >= 2) {
                      if (ccIdleMs > 0 && !mCcSleeping && mCcSleepDir >= 0 && (ccNowMs - mCcLastTouchMs) >= ccIdleMs) {
                          ccBeginSleep();
                      }
@@ -44525,7 +44645,7 @@ index dcd7bbaf475..bb9a000b449 100644
                      renderControlCenterFrame();
                      // Focus ring over the TOP app: here the CC pins the controller to the top, so a focus
                      // change fires a top-panel ring. The CC just rendered the bottom; present the ring on
-@@ -4444,6 +4418,9 @@ if (sRingPrimedCount >= 2) {
+@@ -4444,6 +4412,9 @@ if (sRingPrimedCount >= 2) {
                                                // summoned over). Reached only when a higher-priority gate in
                                                // controlCenterActive() (app_launched=0) trips, never mid-session.
                  hideControlCenterLayer();
@@ -44535,7 +44655,7 @@ index dcd7bbaf475..bb9a000b449 100644
                  // Hidden overlay: block on the show_overlay trigger instead of
                  // spin-polling at 30Hz. A spin-poll wakes this thread 30x/sec
                  // even with nothing to do, and while a 3D game is foreground
-@@ -4486,11 +4463,32 @@ if (sRingPrimedCount >= 2) {
+@@ -4486,11 +4457,32 @@ if (sRingPrimedCount >= 2) {
                      static unsigned sParkOrientCounter = 0;
                      if ((sParkOrientCounter++ & 3u) == 0) orientationTick();
                  }
@@ -44569,7 +44689,7 @@ index dcd7bbaf475..bb9a000b449 100644
              overlayUpdateSurfaceSize();
          }
  
-@@ -4502,7 +4500,7 @@ if (sRingPrimedCount >= 2) {
+@@ -4502,7 +4494,7 @@ if (sRingPrimedCount >= 2) {
          // Its own prop: sys.gammaos.nano.launch_rom is the quick-resume hand-off
          // nano itself sets for every libretro launch, and reading that here sent
          // every RetroArch game into drastic-nano.
@@ -44578,7 +44698,7 @@ index dcd7bbaf475..bb9a000b449 100644
              char lr[PROPERTY_VALUE_MAX] = {};
              property_get("sys.gammaos.nano.drastic_launch_rom", lr, "");
              if (lr[0]) {
-@@ -4555,8 +4553,11 @@ if (sRingPrimedCount >= 2) {
+@@ -4555,8 +4547,11 @@ if (sRingPrimedCount >= 2) {
              // renders its SF layer. Opt-in via the backend property; the
              // dual-display RG DS and every DRM-direct default keep
              // backend=auto/drm and take the unchanged handshake below.
@@ -44591,7 +44711,7 @@ index dcd7bbaf475..bb9a000b449 100644
                  ALOGW("drastic nano: SF mode -- launching DrasticSf via launch_app");
                  // Launch the DrasticSf host activity through the SAME path a
                  // normal app (e.g. the store) uses: set launch_app and let the
-@@ -4575,16 +4576,15 @@ if (sRingPrimedCount >= 2) {
+@@ -4575,16 +4570,15 @@ if (sRingPrimedCount >= 2) {
                  // ROM so RootWindowContainer does a plain generic LAUNCHER start
                  // of DrasticSf -- otherwise it relaunches stock DraStic from the
                  // stale intent file (the "original drastic launches" bug).
@@ -44617,7 +44737,7 @@ index dcd7bbaf475..bb9a000b449 100644
                  mDrasticNanoPending = false;
                  // Drive the SAME graceful DRM->SurfaceFlinger handoff a normal app
                  // launch uses, but kick it off directly. A button-press launch sets
-@@ -4615,7 +4615,7 @@ if (sRingPrimedCount >= 2) {
+@@ -4615,7 +4609,7 @@ if (sRingPrimedCount >= 2) {
              // fade->mExitRequested handoff never run, and the occlusion guard below is
              // not reached. A fixed 260ms here used to cut the DSi card lift short.
              if (mLaunchFadeStart == 0) mLaunchFadeStart = uptimeMillis();
@@ -44626,7 +44746,7 @@ index dcd7bbaf475..bb9a000b449 100644
                  render();
                  mRenderHeartbeat.fetch_add(1, std::memory_order_relaxed);
                  continue;
-@@ -4623,7 +4623,9 @@ if (sRingPrimedCount >= 2) {
+@@ -4623,7 +4617,9 @@ if (sRingPrimedCount >= 2) {
              // DSi theme: persist the carousel nav path so the fresh return process comes back
              // to the launched card (pollInput does this for every other launch; this path
              // exits below without ever reaching it).
@@ -44636,7 +44756,7 @@ index dcd7bbaf475..bb9a000b449 100644
              // Clear the stale stock-DraStic launch state the standalone XMB launch
              // path set (launch_app=com.dsemu.drastic + launch_intent=file). This
              // DRM-direct path runs the drastic-nano BINARY via start=1 and never uses
-@@ -4631,11 +4633,12 @@ if (sRingPrimedCount >= 2) {
+@@ -4631,11 +4627,12 @@ if (sRingPrimedCount >= 2) {
              // auto-launch STOCK DraStic in the background ("normal drastic runs on
              // wake"). Mirror the SF branch above. (RootWindowContainer also guards on
              // drastic_nano.session, so this is defense in depth.)
@@ -44654,7 +44774,7 @@ index dcd7bbaf475..bb9a000b449 100644
              // setDrasticNanoRomPath() already wrote the ROM file; pull the trigger.
              // Resident home: park in-process for the session and come back on
              // the same menu state (no cold start after the game).
-@@ -4731,6 +4734,11 @@ if (sRingPrimedCount >= 2) {
+@@ -4731,6 +4728,11 @@ if (sRingPrimedCount >= 2) {
              if (!sAlPi) sAlPi = __system_property_find("sys.gammaos.nano.app_launched");
              if (sAlPi) { uint32_t s = __system_property_serial(sAlPi); if (s != sAlSer) { sAlSer = s; sAlVal = property_get_bool("sys.gammaos.nano.app_launched", false); } }
              else sAlVal = false;
@@ -44666,7 +44786,7 @@ index dcd7bbaf475..bb9a000b449 100644
              if (!sSoPi) sSoPi = __system_property_find("sys.gammaos.nano.show_overlay");
              if (sSoPi) { uint32_t s = __system_property_serial(sSoPi); if (s != sSoSer) { sSoSer = s; sSoVal = property_get_bool("sys.gammaos.nano.show_overlay", false); } }
              else sSoVal = false;
-@@ -4825,6 +4833,11 @@ if (sRingPrimedCount >= 2) {
+@@ -4825,6 +4827,11 @@ if (sRingPrimedCount >= 2) {
                  // Parked (occluded by the foreground app): render() is skipped, so
                  // keep the watchdog heartbeat alive or it aborts this process after 8s.
                  mRenderHeartbeat.fetch_add(1, std::memory_order_relaxed);
@@ -44678,7 +44798,7 @@ index dcd7bbaf475..bb9a000b449 100644
                  // Occluded by a foreground app. If the music player was minimized into the
                  // background, free any Canyon/Globe visualizer GL now (a leave fade may have
                  // been interrupted mid-ramp before musicTick could free it), so the vis GL
-@@ -4835,12 +4848,19 @@ if (sRingPrimedCount >= 2) {
+@@ -4835,12 +4842,19 @@ if (sRingPrimedCount >= 2) {
                  // a foreground app). Idempotent.
                  videoHardFree();
                  scraperFreeBoxart();   // never let scraped cover textures linger behind an app
@@ -44699,7 +44819,7 @@ index dcd7bbaf475..bb9a000b449 100644
          checkInputHotplug();
          // Offer the "Run on primary screen" prompt when system_server has flagged a dual-screen
          // app. Self-guards to the home root with no other modal up and no app foreground.
-@@ -4863,7 +4883,17 @@ if (sRingPrimedCount >= 2) {
+@@ -4863,7 +4877,17 @@ if (sRingPrimedCount >= 2) {
              mLaunchPending = false;
              mShowLaunchBusy = false;
              mLaunchBusyTimer = 0;
@@ -44718,7 +44838,7 @@ index dcd7bbaf475..bb9a000b449 100644
          }
  
          // Adaptive framerate:
-@@ -4908,10 +4938,10 @@ if (sRingPrimedCount >= 2) {
+@@ -4908,10 +4932,10 @@ if (sRingPrimedCount >= 2) {
          bool ps3Settled = mPs3Xmb && !mPs3CatAnimActive
                         && mPs3ItemAnimStart < 0.0f && mPs3SubAnimStart < 0.0f
                         && mOverlayEnterStart < 0.0f
@@ -44731,7 +44851,7 @@ index dcd7bbaf475..bb9a000b449 100644
                         && !pspClockActive
                         && !ps3bg::themeFading();
          int frameTimeUs;
-@@ -4944,6 +4974,7 @@ if (sRingPrimedCount >= 2) {
+@@ -4944,6 +4968,7 @@ if (sRingPrimedCount >= 2) {
          } else {
              frameTimeUs = 100000; // 10fps idle
          }
@@ -44739,7 +44859,7 @@ index dcd7bbaf475..bb9a000b449 100644
          // Measure real frame delta for animations
          {
              struct timespec ts;
-@@ -5046,15 +5077,14 @@ if (sRingPrimedCount >= 2) {
+@@ -5046,15 +5071,14 @@ if (sRingPrimedCount >= 2) {
              // user's mode when it returns (the framework drives display standby for the
              // overlay, but not the CPU clocks). Also fully close the home audio: the DSi
              // menu_ambiance BGM must NOT keep playing behind a dark screen, and a merely
@@ -44759,7 +44879,7 @@ index dcd7bbaf475..bb9a000b449 100644
              }
              else if (!screenOff && sOvlPwrSave) { property_set("sys.gammaos.nano.screenoff", "0"); nanoRestorePerfClock(); sOvlPwrSave = false; }
              // The framework drives suspend for the overlay; release the BT bluesleep
-@@ -5079,13 +5109,7 @@ if (sRingPrimedCount >= 2) {
+@@ -5079,13 +5103,7 @@ if (sRingPrimedCount >= 2) {
                      if (wl >= 0) { ssize_t n = write(wl, "nano_music", 10); (void)n; close(wl); }
                      sOvlAudioWake = true;
                  }
@@ -44774,7 +44894,7 @@ index dcd7bbaf475..bb9a000b449 100644
                  usleep(1000000);   // 1Hz while playing screen-off (catch end-of-track promptly)
                  continue;
              }
-@@ -5095,6 +5119,7 @@ if (sRingPrimedCount >= 2) {
+@@ -5095,6 +5113,7 @@ if (sRingPrimedCount >= 2) {
                  sOvlAudioWake = false;
              }
              if (screenOff) {
@@ -44782,7 +44902,7 @@ index dcd7bbaf475..bb9a000b449 100644
                  usleep(250000);   // 4Hz idle poll while the panel is off (no audio)
                  continue;
              }
-@@ -5119,17 +5144,14 @@ if (sRingPrimedCount >= 2) {
+@@ -5119,17 +5138,14 @@ if (sRingPrimedCount >= 2) {
              static bool sSfPwrSave = false;
              if (screenOff && !sSfPwrSave) {
                  // Fully close nano's home audio behind the dark panel. Stopping the
@@ -44804,7 +44924,7 @@ index dcd7bbaf475..bb9a000b449 100644
              }
              else if (!screenOff && sSfPwrSave) { property_set("sys.gammaos.nano.screenoff", "0"); nanoRestorePerfClock(); sSfPwrSave = false; }
              // Release the BT bluesleep wakelock (BT off) on framework-driven screen-off
-@@ -5145,12 +5167,7 @@ if (sRingPrimedCount >= 2) {
+@@ -5145,12 +5161,7 @@ if (sRingPrimedCount >= 2) {
                      if (wl >= 0) { ssize_t n = write(wl, "nano_music", 10); (void)n; close(wl); }
                      sSfAudioWake = true;
                  }
@@ -44818,7 +44938,7 @@ index dcd7bbaf475..bb9a000b449 100644
                  usleep(1000000);   // 1Hz while playing screen-off (catch end-of-track)
                  continue;
              }
-@@ -5162,10 +5179,14 @@ if (sRingPrimedCount >= 2) {
+@@ -5162,10 +5173,14 @@ if (sRingPrimedCount >= 2) {
              if (screenOff) {
                  // The screen stays on during a system update: wake it again (see otaScreenOffTick).
                  if (mOtaFlowActive) otaScreenOffTick();
@@ -44833,7 +44953,7 @@ index dcd7bbaf475..bb9a000b449 100644
  
          // GammaOS: DSi theme idle. The DSi home has no continuous animation once the
          // carousel has landed, yet the loop above paces it like the XMB wave (60 fps,
-@@ -5176,9 +5197,12 @@ if (sRingPrimedCount >= 2) {
+@@ -5176,9 +5191,12 @@ if (sRingPrimedCount >= 2) {
          // identical frames. When nothing on either panel is in motion and there has
          // been no input for 1.5 s, skip the render and the present (the scanout keeps
          // the last frame), wait on the input fds so a press wakes the loop at once,
@@ -44849,7 +44969,7 @@ index dcd7bbaf475..bb9a000b449 100644
          bool ndsIdleSkip = false;
          {
              static int64_t sNdsLastDrawMs = 0;
-@@ -5204,53 +5228,113 @@ if (sRingPrimedCount >= 2) {
+@@ -5204,53 +5222,113 @@ if (sRingPrimedCount >= 2) {
              const bool esdeQuiet = mEsdeTheme && !mNdsTheme && !mMinimaTheme && !mEsdeWantsFastFrame
                  && !mPs3OptActive && !mPs3OptClosing;
              const bool ndsSettled = (ndsQuiet || minimaQuiet || esdeQuiet) && mPs3Xmb && !mOverlayMode && sNdsIdleRedrawMs > 0
@@ -44942,16 +45062,16 @@ index dcd7bbaf475..bb9a000b449 100644
 +                if (mEsdeTheme) {   // a theme dropped on the card (it polls every 1.5 s; no GL)
 +                    esdeSdcardThemesTick();
 +                    waitMs = std::min<int64_t>(waitMs, 1500);
-                 }
--                if (mInotifyFd >= 0) { pfds[nf].fd = mInotifyFd; pfds[nf].events = POLLIN; pfds[nf].revents = 0; nf++; }
--                if (nf > 0) poll(pfds, nf, (int)waitMs);
--                else usleep((useconds_t)(waitMs * 1000));
++                }
 +                if (ambiance) waitMs = std::min<int64_t>(waitMs, 50);
 +                if (!mMpQueue.empty() && mMusicPlayer.isPlaying()) {   // wake for mpAutoAdvance at the track's end
 +                    const double dur = mMusicPlayer.duration(), left = dur - mMusicPlayer.position();
 +                    if (dur > 0.0 && left > -1.0)
 +                        waitMs = std::min<int64_t>(waitMs, std::max<int64_t>(20, (int64_t)(left * 1000.0) + 20));
-+                }
+                 }
+-                if (mInotifyFd >= 0) { pfds[nf].fd = mInotifyFd; pfds[nf].events = POLLIN; pfds[nf].revents = 0; nf++; }
+-                if (nf > 0) poll(pfds, nf, (int)waitMs);
+-                else usleep((useconds_t)(waitMs * 1000));
 +                if (!mStorageReady) waitMs = std::min<int64_t>(waitMs, 100);   // its poll
 +                if (mPowerHoldMs != 0)   // the 7 s power-hold shutdown (powerHoldTick)
 +                    waitMs = std::min<int64_t>(waitMs, std::max<int64_t>(1, 7000 - (nowMs - mPowerHoldMs)));
@@ -44990,7 +45110,7 @@ index dcd7bbaf475..bb9a000b449 100644
              ndsSfxPreload(NDS_SFX_LAUNCH);
          }
  
-@@ -5315,7 +5399,11 @@ if (sRingPrimedCount >= 2) {
+@@ -5315,7 +5393,11 @@ if (sRingPrimedCount >= 2) {
              int64_t frameStartUs = mLastFrameNs / 1000LL;
              int64_t elapsedUs = nowUs - frameStartUs;
              int64_t remainUs = (int64_t)frameTimeUs - elapsedUs;
@@ -45003,7 +45123,7 @@ index dcd7bbaf475..bb9a000b449 100644
          }
  
          // Check every ~0.5s if an external trigger requested exit
-@@ -5324,13 +5412,13 @@ if (sRingPrimedCount >= 2) {
+@@ -5324,13 +5406,13 @@ if (sRingPrimedCount >= 2) {
          if (++exitCheckCounter >= exitCheckInterval) {
              exitCheckCounter = 0;
              // Test hook: sys.gammaos.nano.direct_test=<wav> plays that file through the direct
@@ -45019,7 +45139,7 @@ index dcd7bbaf475..bb9a000b449 100644
                  }
              }
              // GammaOS Nano orientation: publish the foreground-aware orientation
-@@ -5406,7 +5494,7 @@ if (sRingPrimedCount >= 2) {
+@@ -5406,7 +5488,7 @@ if (sRingPrimedCount >= 2) {
                      // skipped while the setup wizard runs (below), so applyBrightness ran here every
                      // tick for the whole wizard: each call forked a shell on the render thread that
                      // ran a Java `settings put` (measured 4 forks a second, 70 to 100 ms frames, the
@@ -45028,7 +45148,7 @@ index dcd7bbaf475..bb9a000b449 100644
                      // already asserted by the first call; a changed value re-asserts through it.
                      static int sBootAssertedValue = -1;
                      if (sBootAssertedValue != mBrightness) {
-@@ -5525,7 +5613,12 @@ if (sRingPrimedCount >= 2) {
+@@ -5525,7 +5607,12 @@ if (sRingPrimedCount >= 2) {
                          // into view; otherwise keep the cursor where it was.
                          if (!mPs3Stack.empty() && mPs3Stack.back().title == "Applications") {
                              int keep = mPs3Stack.back().sel;
@@ -45041,7 +45161,7 @@ index dcd7bbaf475..bb9a000b449 100644
                              int n = (int)mPs3Stack.back().items.size();
                              int target = -1;
                              if (!newPkg.empty())
-@@ -5546,6 +5639,7 @@ if (sRingPrimedCount >= 2) {
+@@ -5546,6 +5633,7 @@ if (sRingPrimedCount >= 2) {
                              else if (n <= 0) mPs3Stack.back().sel = 0;
                              else { if (keep < 0) keep = 0; if (keep > n - 1) keep = n - 1;
                                     mPs3Stack.back().sel = keep; }
@@ -45049,7 +45169,7 @@ index dcd7bbaf475..bb9a000b449 100644
                          }
                          // Legacy (non-ps3xmb) Applications list: same jump-to-new-app, else clamp.
                          if (mMenuState == MENU_APPS) {
-@@ -5585,26 +5679,12 @@ if (sRingPrimedCount >= 2) {
+@@ -5585,26 +5673,12 @@ if (sRingPrimedCount >= 2) {
              if (sDrmActive && sDrmZeroCopy && drmSuspendCycleDetected()) {
                  ALOGW("NanoMenu DRM: resumed from suspend, re-committing the modeset");
                  drmResumeRecommit();
@@ -45081,7 +45201,7 @@ index dcd7bbaf475..bb9a000b449 100644
              // GammaOS: Defensive recovery for the secondary (wallpaper-only)
              // displays. After exiting a DualStack app, DualStackController
              // tears down its forced tall size via clearForcedDisplaySize,
-@@ -5618,7 +5698,12 @@ if (sRingPrimedCount >= 2) {
+@@ -5618,7 +5692,12 @@ if (sRingPrimedCount >= 2) {
              // secondary display states each ~0.5s and re-apply ROTATION_0
              // whenever the rotation drifts. Cheap: bounded by the number of
              // secondary displays (typically one).
@@ -45095,7 +45215,7 @@ index dcd7bbaf475..bb9a000b449 100644
                  const sp<IBinder>& token = mSecondaryDisplayTokens[i];
                  if (token == nullptr) continue;
                  ui::DisplayState state;
-@@ -5680,6 +5765,7 @@ if (sRingPrimedCount >= 2) {
+@@ -5680,6 +5759,7 @@ if (sRingPrimedCount >= 2) {
                      property_get("sys.boot_completed", val, "0");
                      if (!strcmp(val, "1")) {
                          mXmbBootCompleted = true;
@@ -45103,7 +45223,7 @@ index dcd7bbaf475..bb9a000b449 100644
                          // During the first-run setup wizard the device is under heavy memory
                          // pressure (RetroArch/ROM extraction). Defer the initial ROM scan, which
                          // reads and caches every share, until setup finishes. finishSetupWizard()
-@@ -5701,6 +5787,7 @@ if (sRingPrimedCount >= 2) {
+@@ -5701,6 +5781,7 @@ if (sRingPrimedCount >= 2) {
                              auto& sys = mXmbSystems[i];
                              auto& res = mBgScanResults[i];
                              if (!sys.enabled) continue;   // disabled systems are never scanned
@@ -45111,7 +45231,7 @@ index dcd7bbaf475..bb9a000b449 100644
                              // Guard: don't replace with fewer ROMs when storage
                              // is partially mounted. Two checks:
                              // 1. Path count: if fewer source dirs, storage not ready
-@@ -5830,6 +5917,13 @@ if (sRingPrimedCount >= 2) {
+@@ -5830,6 +5911,13 @@ if (sRingPrimedCount >= 2) {
                  // the media drains below) because a scrape runs while the user is
                  // deep in the Settings submenu with the progress modal up.
                  scraperDrainResults();
@@ -45125,7 +45245,7 @@ index dcd7bbaf475..bb9a000b449 100644
  
                  // IPTV: rebuild the open channel-groups screen when the background fetch/
                  // parse finishes. Must run every frame (not only at the settled XMB root)
-@@ -5854,9 +5948,12 @@ if (sRingPrimedCount >= 2) {
+@@ -5854,9 +5942,12 @@ if (sRingPrimedCount >= 2) {
                      // !mSetupWizardActive: never walk the ROM tree during setup (competes with
                      // setup.sh extraction I/O). Already unreachable in setup because the initial
                      // scan is deferred (mXmbSystems empty), but gate explicitly to survive refactors.
@@ -45140,7 +45260,7 @@ index dcd7bbaf475..bb9a000b449 100644
                          forceRescanAllSystems();
                      }
                  }
-@@ -5890,7 +5987,7 @@ if (sRingPrimedCount >= 2) {
+@@ -5890,7 +5981,7 @@ if (sRingPrimedCount >= 2) {
                  if (mPs3Xmb && mPs3Stack.empty()
                      && !mVidActive && !mMpActive && !mPvActive
                      && !mPs3DlgActive && !mOskActive && !mPs3WizActive
@@ -45149,7 +45269,7 @@ index dcd7bbaf475..bb9a000b449 100644
                      && animSettledOrNonXmbTheme) {
                      // During the SetupWizard (esp. INSTALLING, while setup.sh extracts ~1.3GB of ROMs on a
                      // ~1GB device) do NOT drain scan results / rebuild the XMB columns / kick library scans:
-@@ -5899,10 +5996,13 @@ if (sRingPrimedCount >= 2) {
+@@ -5899,10 +5990,13 @@ if (sRingPrimedCount >= 2) {
                      // re-runs loadInstalledApps() + mPs3CatsStale + forceRescanAllSystems() when setup ends,
                      // so all content is discovered/loaded then instead of during the memory-critical window.
                      // The reload waits out a running scan thread (it reads
@@ -45167,7 +45287,7 @@ index dcd7bbaf475..bb9a000b449 100644
                          && systemsConfigStamp() != mSystemsCfgStamp) {
                          ALOGI("NanoMenu: nano_systems.json changed externally, reloading");
                          {
-@@ -5934,8 +6034,9 @@ if (sRingPrimedCount >= 2) {
+@@ -5934,8 +6028,9 @@ if (sRingPrimedCount >= 2) {
                      // Mouse mode must not survive an app's exit or crash into the home.
                      mouseModeHomeGuard();
                      // A scan deferred because external storage was not mounted yet
@@ -45179,7 +45299,7 @@ index dcd7bbaf475..bb9a000b449 100644
                          musicScanAsync();
                      if (mMusicLoaded && !mMusicScanRunning
                          && musicConfigStamp() != mMusicCfgStamp) {
-@@ -5944,7 +6045,7 @@ if (sRingPrimedCount >= 2) {
+@@ -5944,7 +6039,7 @@ if (sRingPrimedCount >= 2) {
                      }
                      // Photo library: same drain / pending-retry / external-reload as music.
                      photoDrainScanResults();
@@ -45188,7 +45308,7 @@ index dcd7bbaf475..bb9a000b449 100644
                          photoScanAsync();
                      if (mPhotoLoaded && !mPhotoScanRunning
                          && photoConfigStamp() != mPhotoCfgStamp) {
-@@ -5953,7 +6054,7 @@ if (sRingPrimedCount >= 2) {
+@@ -5953,7 +6048,7 @@ if (sRingPrimedCount >= 2) {
                      }
                      // Video library: same drain / pending-retry / external-reload as music.
                      videoDrainScanResults();
@@ -45197,7 +45317,7 @@ index dcd7bbaf475..bb9a000b449 100644
                          videoScanAsync();
                      if (mVideoLoaded && !mVideoScanRunning
                          && videoConfigStamp() != mVideoCfgStamp) {
-@@ -5967,6 +6068,7 @@ if (sRingPrimedCount >= 2) {
+@@ -5967,6 +6062,7 @@ if (sRingPrimedCount >= 2) {
                          mMusicCatsStale = false;
                          mPhotoCatsStale = false;
                          mVideoCatsStale = false;
@@ -45205,7 +45325,7 @@ index dcd7bbaf475..bb9a000b449 100644
                      }
                  }
              }
-@@ -5991,11 +6093,13 @@ if (sRingPrimedCount >= 2) {
+@@ -5991,11 +6087,13 @@ if (sRingPrimedCount >= 2) {
      // We only do this when mExitRequested is set -- that way the
      // bootanim.exit "die quietly" path at the start of threadLoop also
      // exits cleanly without disturbing DRM state.
@@ -45219,7 +45339,7 @@ index dcd7bbaf475..bb9a000b449 100644
          drmStop();
          if (!mDrmBootPath) {
              setupSecondaryEglSurfaces();
-@@ -6004,13 +6108,12 @@ if (sRingPrimedCount >= 2) {
+@@ -6004,13 +6102,12 @@ if (sRingPrimedCount >= 2) {
  
      // Only re-apply performance clocks when launching an app (not on bootanim.exit)
      // Run in background — setclock_max.sh has a 20s retry loop that must not block exit.
@@ -45238,7 +45358,7 @@ index dcd7bbaf475..bb9a000b449 100644
      }
  
      // Transition: grab input devices. drop_input was already set in handleSelect()
-@@ -6067,7 +6170,9 @@ if (sRingPrimedCount >= 2) {
+@@ -6067,13 +6164,11 @@ if (sRingPrimedCount >= 2) {
              for (int wait = 0; wait < 600; wait++) {
                  for (int fd : mInputFds) {
                      while (read(fd, &drain_ev, sizeof(drain_ev)) == sizeof(drain_ev)) {}
@@ -45246,9 +45366,16 @@ index dcd7bbaf475..bb9a000b449 100644
                  }
 +                touchResync(-1, true);
                  drmFrameBegin();
-                 if (sDrmGlRotation && sDrmZeroCopy) {
-                     glViewport(0, 0, sAhbTarget.w, sAhbTarget.h);
-@@ -6102,6 +6207,11 @@ if (sRingPrimedCount >= 2) {
+-                if (sDrmGlRotation && sDrmZeroCopy) {
+-                    glViewport(0, 0, sAhbTarget.w, sAhbTarget.h);
+-                } else {
+-                    glViewport(0, 0, mWidth, mHeight);
+-                }
++                nanoTargetViewport(mWidth, mHeight);
+                 glClearColor(0.05f, 0.05f, 0.10f, 1.0f);
+                 glClear(GL_COLOR_BUFFER_BIT);
+                 glEnable(GL_BLEND);
+@@ -6102,6 +6197,11 @@ if (sRingPrimedCount >= 2) {
          }
      }
  
@@ -45260,7 +45387,7 @@ index dcd7bbaf475..bb9a000b449 100644
      // GammaOS: tear down secondary wallpaper EGL surfaces / SurfaceControls
      // BEFORE eglTerminate. The destructor (~NanoMenu) was previously doing
      // this cleanup, but by then eglTerminate had already invalidated the
-@@ -6150,6 +6260,9 @@ if (sRingPrimedCount >= 2) {
+@@ -6150,6 +6250,9 @@ if (sRingPrimedCount >= 2) {
      eglDestroySurface(mDisplay, mSurface);
      mFlingerSurface.clear();
      mFlingerSurfaceControl.clear();
@@ -45270,7 +45397,7 @@ index dcd7bbaf475..bb9a000b449 100644
      eglTerminate(mDisplay);
      eglReleaseThread();
      // Ensure the PSP live-app capture worker is fully out of its binder call before
-@@ -6157,7 +6270,140 @@ if (sRingPrimedCount >= 2) {
+@@ -6157,7 +6260,140 @@ if (sRingPrimedCount >= 2) {
      // stopProcess() is the residual hazard). Bounded wait (listener wait is bounded);
      // worst case covers one callback+fence timeout. No-op if the worker never ran.
      pspClockStopCaptureWorker(1300);
@@ -49786,7 +49913,7 @@ index 62e77314ccd..b634b113953 100644
      property_set("sys.gammaos.nano.menu_active", "1");
      property_set("sys.gammaos.nano.drop_input", "0");
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.cpp
-index cecc918f549..3def634e5ec 100644
+index cecc918f549..cc779bd7bb7 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.cpp
 @@ -25,6 +25,7 @@
@@ -49797,7 +49924,15 @@ index cecc918f549..3def634e5ec 100644
  #include <sys/mman.h>
  #include <poll.h>
  #include <string.h>
-@@ -359,6 +360,16 @@ int sRingPrimedCount = 0;
+@@ -52,6 +53,7 @@
+ 
+ // Include NanoMenuDrm.h BEFORE arm_neon.h so GAMMAOS_NANO_HAVE_NEON is defined
+ #include "NanoMenuDrm.h"
++#include "NanoCanvasTurn.h"
+ 
+ #if GAMMAOS_NANO_HAVE_NEON
+ #include <arm_neon.h>
+@@ -359,6 +361,16 @@ int sRingPrimedCount = 0;
  int sDrmPrimaryIdx = 0;
  int64_t sDrmRescanDeadlineNs = 0;
  
@@ -49814,7 +49949,7 @@ index cecc918f549..3def634e5ec 100644
  // ---------------------------------------------------------------------------
  // EGL setup
  // ---------------------------------------------------------------------------
-@@ -427,13 +438,19 @@ bool drmCreateDumbBuffer(int fd, uint32_t w, uint32_t h, DrmBuffer* out) {
+@@ -427,13 +439,19 @@ bool drmCreateDumbBuffer(int fd, uint32_t w, uint32_t h, DrmBuffer* out) {
      create.width = w; create.height = h; create.bpp = 32;
      if (ioctl(fd, DRM_IOCTL_MODE_CREATE_DUMB, &create) != 0) return false;
  
@@ -49836,7 +49971,7 @@ index cecc918f549..3def634e5ec 100644
  
      // Fill with dark background so the display isn't garbage on first scanout
      uint32_t* px = (uint32_t*)mapped;
-@@ -444,7 +461,7 @@ bool drmCreateDumbBuffer(int fd, uint32_t w, uint32_t h, DrmBuffer* out) {
+@@ -444,7 +462,7 @@ bool drmCreateDumbBuffer(int fd, uint32_t w, uint32_t h, DrmBuffer* out) {
      fbCmd.pitch = create.pitch; fbCmd.bpp = 32; fbCmd.depth = 24;
      fbCmd.handle = create.handle;
      if (ioctl(fd, DRM_IOCTL_MODE_ADDFB, &fbCmd) != 0) {
@@ -49845,7 +49980,7 @@ index cecc918f549..3def634e5ec 100644
      }
      out->handle = create.handle;
      out->fbId = fbCmd.fb_id;
-@@ -600,6 +617,256 @@ static int drmAtomicModesetFallback(int fd, uint32_t crtcId, uint32_t connId,
+@@ -600,6 +618,256 @@ static int drmAtomicModesetFallback(int fd, uint32_t crtcId, uint32_t connId,
      return ioctl(fd, DRM_IOCTL_MODE_ATOMIC, &atomic);
  }
  
@@ -50102,7 +50237,7 @@ index cecc918f549..3def634e5ec 100644
  // Try to bring up a single DRM CRTC with the given connector. Returns true
  // if the CRTC was added to sDrmDisplays. Non-blocking: if the mode is not
  // valid (display not ready), returns false immediately -- caller can retry
-@@ -609,55 +876,86 @@ bool drmTryAddDisplay(int fd, uint32_t crtcId, uint32_t connId, const char* stag
+@@ -609,55 +877,86 @@ bool drmTryAddDisplay(int fd, uint32_t crtcId, uint32_t connId, const char* stag
      crtc.crtc_id = crtcId;
      ioctl(fd, DRM_IOCTL_MODE_GETCRTC, &crtc);
  
@@ -50221,7 +50356,7 @@ index cecc918f549..3def634e5ec 100644
      }
  
      int64_t now = systemTime(SYSTEM_TIME_MONOTONIC) / 1000000LL;
-@@ -674,8 +972,8 @@ bool drmTryAddDisplay(int fd, uint32_t crtcId, uint32_t connId, const char* stag
+@@ -674,8 +973,8 @@ bool drmTryAddDisplay(int fd, uint32_t crtcId, uint32_t connId, const char* stag
      }
  
      if (ret != 0) {
@@ -50232,7 +50367,7 @@ index cecc918f549..3def634e5ec 100644
          return false;
      }
  
-@@ -690,6 +988,122 @@ bool drmTryAddDisplay(int fd, uint32_t crtcId, uint32_t connId, const char* stag
+@@ -690,6 +989,122 @@ bool drmTryAddDisplay(int fd, uint32_t crtcId, uint32_t connId, const char* stag
      return true;
  }
  
@@ -50355,7 +50490,7 @@ index cecc918f549..3def634e5ec 100644
  // Re-probe DRM CRTCs that weren't ready at drmEarlySplash() time. Called
  // periodically from the main loop so a slow-to-come-up display can be
  // brought in without blocking the fast path. Bounded by sDrmRescanDeadlineNs
-@@ -807,7 +1221,18 @@ void drmEarlySplash(int existingFd) {
+@@ -807,7 +1222,18 @@ void drmEarlySplash(int existingFd) {
      // Enumerate CRTCs independently -- a slow display does NOT hold back a
      // fast one. Any CRTC that isn't ready here is retried by drmRescanDisplays().
      int attempted = 0, addedCount = 0;
@@ -50375,7 +50510,7 @@ index cecc918f549..3def634e5ec 100644
          attempted++;
          uint32_t connId = (c < numConns) ? connectors[c] : 0;
          if (drmTryAddDisplay(fd, crtcs[c], connId, "splash")) addedCount++;
-@@ -830,6 +1255,8 @@ void drmEarlySplash(int existingFd) {
+@@ -830,6 +1256,8 @@ void drmEarlySplash(int existingFd) {
      // This is a bounded window: if a panel hasn't come up by then, it is
      // either broken or never going to, so we stop spending ioctls on it.
      sDrmRescanDeadlineNs = systemTime(SYSTEM_TIME_MONOTONIC) + 5000000000LL;
@@ -50384,7 +50519,7 @@ index cecc918f549..3def634e5ec 100644
  
      // GammaOS: Read persist.gammaos.nano.primary_display to choose which
      // enumerated CRTC receives the XMB/menu AHB. All other displays receive
-@@ -892,202 +1319,19 @@ void drmEarlySplash(int existingFd) {
+@@ -892,202 +1320,19 @@ void drmEarlySplash(int existingFd) {
                    sDrmFlipH ? 1 : 0, sDrmFlipV ? 1 : 0);
          }
      }
@@ -50594,7 +50729,46 @@ index cecc918f549..3def634e5ec 100644
  // Set up fast GPU->DRM rendering via AHardwareBuffer.
  // GPU renders into an AHB-backed FBO, then we lock the AHB for CPU read
  // (fast, no driver format conversion) and memcpy to DRM dumb buffer.
-@@ -2165,6 +2409,11 @@ void drmFlipRingSlot(int idx, bool skipNonPrimary) {
+@@ -1373,6 +1618,38 @@ void nanoSetOverlayRenderRotation(int rot) {
+     sDrmGlRotation = (rot & 3) != 0;
+ }
+ 
++// A canvas Nano draws turned (NanoCanvasTurn.h, ORIENT W40-D4a).
++static int sCanvasTurnDeg = 0;
++static int sCanvasW = 0;
++static int sCanvasH = 0;
++
++void nanoSetCanvasTurn(int deg, int canvasW, int canvasH) {
++    if (sDrmActive) return;   // the DRM-direct home turns by its install matrix already
++    const int d = android::canvasturn::normalized(deg);
++    sCanvasTurnDeg = d;
++    sCanvasW = canvasW;
++    sCanvasH = canvasH;
++    if (d == 0) return;
++    float install[4];
++    drmBuildInstallMatrix(install, d);
++    android::canvasturn::canvasMatrix(install, sDrmRotMat);
++    sDrmGlRotation = true;
++}
++
++int nanoTargetTurnDeg() { return sDrmActive ? sDrmRotationDeg : sCanvasTurnDeg; }
++
++bool nanoTargetTurned() { return (sDrmActive && sDrmGlRotation) || sCanvasTurnDeg != 0; }
++
++void nanoTargetViewport(int logicalW, int logicalH) {
++    if (sDrmGlRotation && sDrmZeroCopy) {
++        glViewport(0, 0, sAhbTarget.w, sAhbTarget.h);
++    } else if (sCanvasTurnDeg != 0 && sCanvasW > 0 && sCanvasH > 0) {
++        glViewport(0, 0, sCanvasW, sCanvasH);
++    } else {
++        glViewport(0, 0, logicalW, logicalH);
++    }
++}
++
+ // ---------------------------------------------------------------------------
+ // Rendering helpers
+ // ---------------------------------------------------------------------------
+@@ -2165,6 +2442,11 @@ void drmFlipRingSlot(int idx, bool skipNonPrimary) {
          }
      }
  
@@ -50606,7 +50780,7 @@ index cecc918f549..3def634e5ec 100644
      // Frame-sync mode: delay the SECONDARY CRTC's flip by one refresh so
      // its logical content matches what the PRIMARY CRTC is showing at
      // the same wall-clock moment.
-@@ -3070,6 +3319,11 @@ void drmPushFrame(uint32_t glWidth, uint32_t glHeight) {
+@@ -3070,6 +3352,11 @@ void drmPushFrame(uint32_t glWidth, uint32_t glHeight) {
  
      int64_t tCopy = verbose ? (systemTime(SYSTEM_TIME_MONOTONIC) / 1000LL) : 0;
  
@@ -50619,7 +50793,7 @@ index cecc918f549..3def634e5ec 100644
      for (auto& d : sDrmDisplays) {
          int idx = 1 - d.activeBuffer;
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.h b/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.h
-index 599bb83a06f..269554b9fcf 100644
+index 599bb83a06f..48ac35c921f 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuDrm.h
 @@ -238,6 +238,30 @@ extern int sRingPrimedCount;
@@ -50653,6 +50827,25 @@ index 599bb83a06f..269554b9fcf 100644
  // ---------------------------------------------------------------------------
  // DRM function declarations
  // ---------------------------------------------------------------------------
+@@ -334,6 +358,18 @@ void drmBuildInstallMatrix(float out[4], int degrees = -1);
+ // Rotate nano's own SF-overlay rendering to follow the logical display rotation (0..3). No-op
+ // DRM-direct. See the definition in NanoMenuDrm.cpp.
+ void nanoSetOverlayRenderRotation(int rot);
++// A canvas Nano draws turned (NanoCanvasTurn.h; the Linux overlay over a portrait panel, ORIENT): its
++// turn (0, 90, 180, 270) and its size. A turn sets sDrmRotMat to the home's install matrix for it
++// (less the scanout y-flip) and sDrmGlRotation; 0 leaves the matrix alone. No-op DRM-direct.
++void nanoSetCanvasTurn(int deg, int canvasW, int canvasH);
++// The turn of what Nano draws into: the DRM-direct panel's install rotation, else a turned canvas's
++// (0 when neither turns).
++int nanoTargetTurnDeg();
++// Whether what Nano draws into is turned: the DRM-direct home's GL rotation, or a turned canvas.
++bool nanoTargetTurned();
++// The frame's viewport: the target's own size when it is turned (the DRM zero-copy AHB, a turned
++// canvas), else the layout's (logicalW x logicalH).
++void nanoTargetViewport(int logicalW, int logicalH);
+ // Re-commit the modeset + reset flip bookkeeping after a kernel
+ // suspend/resume cycle (resume re-enables the CRTCs with no planes; every
+ // legacy page flip then EBUSYs forever). Call once at the wake point, on
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuDrmBuffers.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuDrmBuffers.cpp
 new file mode 100644
 index 00000000000..237880f8876
@@ -50975,6 +51168,49 @@ index 00000000000..00290e36aba
 +} // namespace android
 +
 +#endif // GAMMAOS_NANO_MENU_DRM_BUFFERS_H
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuEffects.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuEffects.cpp
+index d7a8e265ed8..4f9833f3ca1 100644
+--- a/frameworks/base/cmds/gammaos-nano/NanoMenuEffects.cpp
++++ b/frameworks/base/cmds/gammaos-nano/NanoMenuEffects.cpp
+@@ -27,6 +27,7 @@
+ 
+ #include "NanoMenu.h"
+ #include "NanoMenuDrm.h"
++#include "NanoCanvasTurn.h"
+ #include "NanoMenuPS3.h"
+ #include "NanoMenuPS3Bg.h"
+ 
+@@ -211,8 +212,10 @@ void NanoMenu::renderEffect() {
+     // the DRM PRIME Y-flip and the user panel flips (XOR: two negations cancel).
+     bool fxRotXFlip = false, fxRotYFlip = false;
+     float coordSwap;
+-    if (sDrmActive) {
+-        coordSwap = (sDrmRotationDeg == 90 || sDrmRotationDeg == 270) ? 1.0f : 0.0f;
++    if (sDrmActive || nanoTargetTurnDeg() != 0) {
++        // DRM-direct, or a turned canvas (the Linux overlay, ORIENT): the target's own turn. The
++        // canvas's matrix leaves out the home's scanout y-flip, and so does sDrmYFlipForPrime there.
++        coordSwap = canvasturn::swapsAxes(nanoTargetTurnDeg()) ? 1.0f : 0.0f;
+     } else {
+         // coordSwap alone rotates the sampling by -90 (device-verified: that renders the effect
+         // upside-down at the 90 self-rotation), so the +90 case (q==1) needs the extra half-turn
+@@ -309,7 +312,7 @@ void NanoMenu::renderEffect() {
+             if (!(mRenderingPanel == 0 && drawTopVideoWallpaper()))
+                 drawWallpaperFill(mRenderingPanel);
+             ps3bg::render(mWidth, mHeight, mFrameDt, sDrmRotMat,
+-                          sDrmActive && sDrmGlRotation, false);
++                          nanoTargetTurned(), false);
+             // ps3bg built the work texture as the bare gradient (the wave is off with a wallpaper). Paint the
+             // wallpaper into it so the glass icons, the frosted submenu/dialog backdrops and the PSP clock
+             // lens + glow all sample the wallpaper instead of the gradient (matches what is on the panel).
+@@ -318,7 +321,7 @@ void NanoMenu::renderEffect() {
+             // Wave on -> the cloth wave composites (over any wallpaper, which stays hidden until the wave is
+             // turned off). Wave off with no wallpaper -> just the calm per-month gradient.
+             ps3bg::render(mWidth, mHeight, mFrameDt, sDrmRotMat,
+-                          sDrmActive && sDrmGlRotation);
++                          nanoTargetTurned());
+         }
+     }
+ }
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuEsdeMenu.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuEsdeMenu.cpp
 index 2d621760914..e09f26f4431 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuEsdeMenu.cpp
@@ -69291,7 +69527,7 @@ index a778ea7da0d..6a8c7d99089 100644
  // aspect bucket so the Test Controller / Calibration buttons get the identical glass
  // relight as the console icons (bevelFromRGBA), refracting the live XMB wave. round =
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Menu.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Menu.cpp
-index c6a8e9c9dc1..57c863972c7 100644
+index c6a8e9c9dc1..6886da5549c 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Menu.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Menu.cpp
 @@ -25,7 +25,11 @@
@@ -74915,7 +75151,7 @@ index c6a8e9c9dc1..57c863972c7 100644
  bool NanoMenu::touchMapRaw(int rawX, int rawY, float& px, float& py) {
      // Mouse clicks arrive already in logical-pixel space (the cursor is accumulated from
      // EV_REL), so bypass the digitizer range/rotation mapping and hand back the cursor
-@@ -12584,9 +14155,42 @@ bool NanoMenu::touchMapRaw(int rawX, int rawY, float& px, float& py) {
+@@ -12584,9 +14155,44 @@ bool NanoMenu::touchMapRaw(int rawX, int rawY, float& px, float& py) {
      if (mTouchMaxX <= mTouchMinX || mTouchMaxY <= mTouchMinY || rawX < 0) return false;
      float nx = (float)(rawX - mTouchMinX) / (float)(mTouchMaxX - mTouchMinX);
      float ny = (float)(rawY - mTouchMinY) / (float)(mTouchMaxY - mTouchMinY);
@@ -74939,7 +75175,9 @@ index c6a8e9c9dc1..57c863972c7 100644
 +        mDigitizerMount = nanoplat::get().input->digitizerMount();
 +        mOskTouchTuneRead = true;
 +    }
-+    if (!sDrmActive) {
++    // A turned canvas (the Linux overlay over a portrait panel, ORIENT) is drawn as the DRM-direct
++    // home draws its panel, so its touch is the home's too: the platform's mounting at that turn.
++    if (!sDrmActive && nanoTargetTurnDeg() == 0) {
 +        if (mTouchDevRot < 0) {
 +            char v[PROPERTY_VALUE_MAX] = {};
 +            int rot = 0;
@@ -74955,13 +75193,13 @@ index c6a8e9c9dc1..57c863972c7 100644
 +        }
 +        nanotouch::turnBack(mTouchDevRot, nx, ny);   // the inverse rotation of the mounting
 +    } else if (!mOskTouchSwap && !mOskTouchFlipX && !mOskTouchFlipY) {
-+        nanotouch::apply(mDigitizerMount, sDrmRotationDeg, nx, ny);   // the platform's mounting
++        nanotouch::apply(mDigitizerMount, nanoTargetTurnDeg(), nx, ny);   // the platform's mounting
 +    }
 +    nanotouch::calibrate(mOskTouchSwap, mOskTouchFlipX, mOskTouchFlipY, nx, ny);
      // Follow a runtime display rotation (e.g. force_orientation=portrait over a
      // landscape-native panel) in the SF-composited overlay: the digitizer keeps
      // reporting panel-native axes while mWidth/mHeight become the rotated logical
-@@ -12602,7 +14206,10 @@ bool NanoMenu::touchMapRaw(int rawX, int rawY, float& px, float& py) {
+@@ -12602,7 +14208,10 @@ bool NanoMenu::touchMapRaw(int rawX, int rawY, float& px, float& py) {
      // an app" bug (launching an app hands the home to the mOverlayMode=true overlay
      // instance, which already un-rotated). So also un-rotate whenever nano is self-
      // rotating in force-SF (sDrmGlRotation && !sDrmActive), not just in overlay mode.
@@ -74973,7 +75211,7 @@ index c6a8e9c9dc1..57c863972c7 100644
          // Un-rotate the touch by the INVERSE of the current display rotation, exactly
          // like the framework's TouchInputMapper::computeInputTransforms() Step 3
          // (`toRotationFlags(-mViewport.orientation)`). mOverlayRotation is the LOGICAL
-@@ -12616,17 +14223,14 @@ bool NanoMenu::touchMapRaw(int rawX, int rawY, float& px, float& py) {
+@@ -12616,17 +14225,14 @@ bool NanoMenu::touchMapRaw(int rawX, int rawY, float& px, float& py) {
          // analog of TouchInputMapper Step 2). Hence: apply inverse(rotation), NOT the
          // rotation itself (that was the 180-inverted first pass). ROTATION_0 = identity
          // (the validated landscape case), ROTATION_180 is its own inverse.
@@ -74996,7 +75234,7 @@ index c6a8e9c9dc1..57c863972c7 100644
      return true;
  }
  // Slot-0 (primary finger) convenience wrapper.
-@@ -12634,530 +14238,278 @@ bool NanoMenu::touchLogicalPx(float& px, float& py) {
+@@ -12634,530 +14240,278 @@ bool NanoMenu::touchLogicalPx(float& px, float& py) {
      return touchMapRaw(mTouchRawX, mTouchRawY, px, py);
  }
  
@@ -75757,7 +75995,7 @@ index c6a8e9c9dc1..57c863972c7 100644
  }
  
  void NanoMenu::xmbOptEnter() {
-@@ -13260,7 +14612,7 @@ void NanoMenu::xmbOptApplySub(const Ps3OptSub& sr) {
+@@ -13260,7 +14614,7 @@ void NanoMenu::xmbOptApplySub(const Ps3OptSub& sr) {
  // been closed by the caller, so the dialog draws over the home column.
  void NanoMenu::mediaDeleteConfirm(const std::string& title, const std::string& body) {
      mPs3DlgOptions.clear(); mPs3DlgSwatch.clear();
@@ -75766,7 +76004,7 @@ index c6a8e9c9dc1..57c863972c7 100644
      mPs3DlgIllust = 0; mPs3DlgNotice.clear(); mPs3DlgRomInfo = false;
      mPs3DlgTitle = title; mPs3DlgBody = body;
      mPs3DlgOptions.push_back("Cancel"); mPs3DlgSwatch.push_back(-1);
-@@ -13277,11 +14629,11 @@ void NanoMenu::mediaDeleteConfirm(const std::string& title, const std::string& b
+@@ -13277,11 +14631,11 @@ void NanoMenu::mediaDeleteConfirm(const std::string& title, const std::string& b
  void NanoMenu::mediaCopyToClipboard(const std::string& name) {
      feOpen();   // enter the File Explorer at the storage roots (mFeClipPath already set by the caller)
      mPs3DlgOptions.clear(); mPs3DlgSwatch.clear();
@@ -75781,7 +76019,7 @@ index c6a8e9c9dc1..57c863972c7 100644
      mPs3DlgSel = 0; mPs3DlgOrigSel = 0;
      mPs3DlgIconTex = 0; mPs3DlgIconNmap = 0; mPs3DlgIconR = mPs3DlgIconG = mPs3DlgIconB = 1.0f;
      mPs3DlgActive = true; mPs3DlgAnim = 0.0f; mPs3DlgBlurValid = false;
-@@ -13294,6 +14646,8 @@ void NanoMenu::xmbOptAction(const std::string& act) {
+@@ -13294,6 +14648,8 @@ void NanoMenu::xmbOptAction(const std::string& act) {
      if (act == "rmvideofolder") { videoRemoveFolder(mPs3OptCtxA); return; }
      if (act == "rmphotofolder") { photoRemoveFolder(mPs3OptCtxA); return; }
      if (act == "rmscansrc")     { gsOpenRemoveScanSourceConfirm(mPs3OptCtxA); return; }
@@ -75790,7 +76028,7 @@ index c6a8e9c9dc1..57c863972c7 100644
      if (act == "togpin") {
          // Toggle the focused app in the Pinned Apps list. The package was captured in the option
          // context (mPs3OptCtxPayload) when the menu opened. Guard on the app kind + a non-empty pkg.
-@@ -13313,6 +14667,11 @@ void NanoMenu::xmbOptAction(const std::string& act) {
+@@ -13313,6 +14669,11 @@ void NanoMenu::xmbOptAction(const std::string& act) {
          mDisplayDirty = true;
          return;
      }
@@ -75802,7 +76040,7 @@ index c6a8e9c9dc1..57c863972c7 100644
      if (act == "hidegame") {
          std::string romPath, name = mPs3OptCtxLabel;
          if (mPs3OptCtxKind == PS3_ROM && mPs3OptCtxA >= 0 && mPs3OptCtxA < (int)mXmbSystems.size()
-@@ -13322,8 +14681,8 @@ void NanoMenu::xmbOptAction(const std::string& act) {
+@@ -13322,8 +14683,8 @@ void NanoMenu::xmbOptAction(const std::string& act) {
              romPath = mXmbRecent[mPs3OptCtxA].romPath;
          if (romPath.empty()) return;
          hideGame(romPath);
@@ -75813,7 +76051,7 @@ index c6a8e9c9dc1..57c863972c7 100644
          return;
      }
      if (act == "togfav") {
-@@ -13333,11 +14692,18 @@ void NanoMenu::xmbOptAction(const std::string& act) {
+@@ -13333,11 +14694,18 @@ void NanoMenu::xmbOptAction(const std::string& act) {
          if (mPs3OptCtxKind == PS3_ROM && mPs3OptCtxA >= 0 && mPs3OptCtxA < (int)mXmbSystems.size()
              && mPs3OptCtxB >= 0 && mPs3OptCtxB < (int)mXmbSystems[mPs3OptCtxA].roms.size())
              romPath = mXmbSystems[mPs3OptCtxA].roms[mPs3OptCtxB];
@@ -75833,7 +76071,7 @@ index c6a8e9c9dc1..57c863972c7 100644
          // If we just un-starred a game while viewing the Favorites list itself, rebuild it in place
          // so the row disappears immediately (title is set only by buildFavoritesSubmenu).
          if (wasFav && !mPs3Stack.empty() && mPs3Stack.back().title == "Favorites") {
-@@ -13357,8 +14723,11 @@ void NanoMenu::xmbOptAction(const std::string& act) {
+@@ -13357,8 +14725,11 @@ void NanoMenu::xmbOptAction(const std::string& act) {
          if (mPs3OptCtxKind == PS3_ROM && mPs3OptCtxA >= 0 && mPs3OptCtxA < (int)mXmbSystems.size()
              && mPs3OptCtxB >= 0 && mPs3OptCtxB < (int)mXmbSystems[mPs3OptCtxA].roms.size())
              romPath = mXmbSystems[mPs3OptCtxA].roms[mPs3OptCtxB];
@@ -75846,7 +76084,7 @@ index c6a8e9c9dc1..57c863972c7 100644
          if (romPath.empty()) return;
          if (act == "addcol") { openAddToCollectionDialog(romPath); return; }
          // rmcol: remove from the collection whose game list we are viewing, then rebuild it in place.
-@@ -13384,8 +14753,18 @@ void NanoMenu::xmbOptAction(const std::string& act) {
+@@ -13384,8 +14755,18 @@ void NanoMenu::xmbOptAction(const std::string& act) {
          int ci = mPs3OptCtxA;
          if (ci < 0 || ci >= (int)mXmbCollections.size()) return;
          std::string cur = mXmbCollections[ci].name;
@@ -75867,7 +76105,7 @@ index c6a8e9c9dc1..57c863972c7 100644
              mXmbCollections[ci].name = name;
              saveCollections();
              if (!mPs3Stack.empty() && !mPs3Stack.back().items.empty()
-@@ -13460,8 +14839,7 @@ void NanoMenu::xmbOptAction(const std::string& act) {
+@@ -13460,8 +14841,7 @@ void NanoMenu::xmbOptAction(const std::string& act) {
              title = pick(pick(m.title, t.title), fname);
              auto row = [&](const char* label, const std::string& v) {
                  if (v.empty()) return;
@@ -75877,7 +76115,7 @@ index c6a8e9c9dc1..57c863972c7 100644
              };
              row("Title",  pick(m.title, t.title));
              row("Artist", pick(m.artist, t.artist));
-@@ -13474,7 +14852,7 @@ void NanoMenu::xmbOptAction(const std::string& act) {
+@@ -13474,7 +14854,7 @@ void NanoMenu::xmbOptAction(const std::string& act) {
                  snprintf(b, sizeof(b), "%d:%02d", s / 60, s % 60); row("Playing Time", b); }
              row("Format", pick(m.codec, t.codec));
              if (m.sampleRate > 0) { char b[24]; snprintf(b, sizeof(b), "%d Hz", m.sampleRate); row("Sample Rate", b); }
@@ -75886,7 +76124,7 @@ index c6a8e9c9dc1..57c863972c7 100644
              if (m.bitRate > 0)    { char b[24]; snprintf(b, sizeof(b), "%d kbps", m.bitRate / 1000); row("Bitrate", b); }
              row("File", fname);
              if (body.empty()) body = "No information is available.";
-@@ -13511,7 +14889,7 @@ void NanoMenu::xmbOptAction(const std::string& act) {
+@@ -13511,7 +14891,7 @@ void NanoMenu::xmbOptAction(const std::string& act) {
              body = mPs3OptCtxDesc.empty() ? std::string("No information is available.") : mPs3OptCtxDesc;
          }
          mPs3DlgOptions.clear(); mPs3DlgSwatch.clear();
@@ -75895,7 +76133,7 @@ index c6a8e9c9dc1..57c863972c7 100644
          mPs3DlgIllust = 0; mPs3DlgNotice.clear(); mPs3DlgRomInfo = false; mPs3DlgAppInfo = false;
          mPs3DlgTitle = title;
          mPs3DlgBody  = body;
-@@ -13547,8 +14925,8 @@ void NanoMenu::xmbOptAction(const std::string& act) {
+@@ -13547,8 +14927,8 @@ void NanoMenu::xmbOptAction(const std::string& act) {
          mPs3DlgKind = 0; mPs3DlgType = 1; mPs3DlgThemeKey = 31; mPs3DlgBinding = nullptr;
          mPs3DlgSlider = false; mPs3DlgAppInfo = false; mPs3DlgRomInfo = false;
          mPs3DlgIllust = 0; mPs3DlgNotice.clear();
@@ -75906,7 +76144,7 @@ index c6a8e9c9dc1..57c863972c7 100644
          mPs3DlgBody  = "This application will be uninstalled.";
          mPs3DlgOptions.push_back("Cancel");    mPs3DlgSwatch.push_back(-1);
          mPs3DlgOptions.push_back("Uninstall"); mPs3DlgSwatch.push_back(-1);
-@@ -13584,6 +14962,30 @@ void NanoMenu::xmbOptAction(const std::string& act) {
+@@ -13584,6 +14964,30 @@ void NanoMenu::xmbOptAction(const std::string& act) {
          }
          return;
      }
@@ -75937,7 +76175,7 @@ index c6a8e9c9dc1..57c863972c7 100644
      if (act == "romrename") {
          // Per-game title override. Resolve the focused ROM path + current display name
          // exactly the way "rominfo" does, then open the OSK prefilled with the current
-@@ -13640,6 +15042,16 @@ void NanoMenu::xmbOptAction(const std::string& act) {
+@@ -13640,6 +15044,16 @@ void NanoMenu::xmbOptAction(const std::string& act) {
              // tops, not open stack levels), with the highlight kept on the renamed game:
              // the new title re-sorts the list, so its old index points at another game.
              if (owner >= 0) rebuildOpenRomLevels(owner, romPath);
@@ -75954,7 +76192,7 @@ index c6a8e9c9dc1..57c863972c7 100644
              // Also rebuild an open Recently Played list in place (it is not sysIdx-tagged;
              // identify it by its first item being a PS3_RECENT row).
              for (auto& lvl : mPs3Stack) {
-@@ -13765,7 +15177,10 @@ void NanoMenu::xmbOptAction(const std::string& act) {
+@@ -13765,7 +15179,10 @@ void NanoMenu::xmbOptAction(const std::string& act) {
          if (mPs3DlgBoxTex) { glDeleteTextures(1, &mPs3DlgBoxTex); mPs3DlgBoxTex = 0; }
          mPs3DlgFanW = mPs3DlgFanH = 0; mPs3DlgBoxW = mPs3DlgBoxH = 0;
  
@@ -75966,7 +76204,7 @@ index c6a8e9c9dc1..57c863972c7 100644
          bool rich = se && (!se->box.empty() || !se->fan.empty() ||
                             !se->synopsis.empty() || !se->genre.empty() ||
                             !se->developer.empty() || !se->publisher.empty() ||
-@@ -13773,7 +15188,7 @@ void NanoMenu::xmbOptAction(const std::string& act) {
+@@ -13773,7 +15190,7 @@ void NanoMenu::xmbOptAction(const std::string& act) {
                             !se->releaseDate.empty());
  
          mPs3DlgOptions.clear(); mPs3DlgSwatch.clear();
@@ -75975,7 +76213,7 @@ index c6a8e9c9dc1..57c863972c7 100644
          mPs3DlgIllust = 0; mPs3DlgNotice.clear();
          mPs3DlgTitle = name.empty() ? std::string("Information") : name;
          mPs3DlgSel = 0; mPs3DlgOrigSel = 0;
-@@ -13809,8 +15224,7 @@ void NanoMenu::xmbOptAction(const std::string& act) {
+@@ -13809,8 +15226,7 @@ void NanoMenu::xmbOptAction(const std::string& act) {
              std::string body;
              auto row = [&](const char* label, const std::string& v) {
                  if (v.empty()) return;
@@ -75985,7 +76223,7 @@ index c6a8e9c9dc1..57c863972c7 100644
              };
              row("Title", name);
              row("File Name", fname);
-@@ -13829,6 +15243,10 @@ void NanoMenu::xmbOptAction(const std::string& act) {
+@@ -13829,6 +15245,10 @@ void NanoMenu::xmbOptAction(const std::string& act) {
          mPs3DlgGameInfo = true; mPs3DlgHelp = false; mNdsInfoPage = 0;   // DSi: route to the top-screen info page (a real game, not the help page)
          return;
      }
@@ -75996,7 +76234,7 @@ index c6a8e9c9dc1..57c863972c7 100644
      if (act == "start") {
          // Same as pressing Cross on the focused game/app.
          if (mPs3OptCtxKind == PS3_ROM) {
-@@ -13845,17 +15263,19 @@ void NanoMenu::xmbOptAction(const std::string& act) {
+@@ -13845,17 +15265,19 @@ void NanoMenu::xmbOptAction(const std::string& act) {
          }
          if (mPs3OptCtxKind == PS3_APP || mPs3OptCtxKind == PS3_LAUNCH_PKG) {
              if (mPs3OptCtxPayload.empty()) return;
@@ -76021,7 +76259,7 @@ index c6a8e9c9dc1..57c863972c7 100644
              mWaitForRelease = true;
          }
          return;
-@@ -13922,7 +15342,7 @@ void NanoMenu::xmbOptAction(const std::string& act) {
+@@ -13922,7 +15344,7 @@ void NanoMenu::xmbOptAction(const std::string& act) {
          if (mPs3OptCtxA >= 0 && mPs3OptCtxA < (int)mMusicPlaylists.size()) {
              mMusicDelPlIdx = mPs3OptCtxA;
              // Reuse the exact media Cancel/Delete confirm styling; only the routing key differs.
@@ -76030,7 +76268,7 @@ index c6a8e9c9dc1..57c863972c7 100644
                                 "This removes the playlist. Your music files are not deleted.");
              mPs3DlgThemeKey = 46;   // override 43 (file-unlink path) -> the playlist path
          }
-@@ -13937,7 +15357,7 @@ void NanoMenu::xmbOptAction(const std::string& act) {
+@@ -13937,7 +15359,7 @@ void NanoMenu::xmbOptAction(const std::string& act) {
      if (act == "vdelpl") {   // Delete Video Playlist: Cancel/Delete confirm (themeKey 47)
          if (mPs3OptCtxA >= 0 && mPs3OptCtxA < (int)mVideoPlaylists.size()) {
              mVideoDelPlIdx = mPs3OptCtxA;
@@ -76039,7 +76277,7 @@ index c6a8e9c9dc1..57c863972c7 100644
                                 "This removes the playlist. Your video files are not deleted.");
              mPs3DlgThemeKey = 47;
          }
-@@ -13954,7 +15374,7 @@ void NanoMenu::xmbOptAction(const std::string& act) {
+@@ -13954,7 +15376,7 @@ void NanoMenu::xmbOptAction(const std::string& act) {
      if (act == "pdelpl") {   // Delete Photo Playlist: Cancel/Delete confirm (themeKey 48)
          if (mPs3OptCtxA >= 0 && mPs3OptCtxA < (int)mPhotoPlaylists.size()) {
              mPhotoDelPlIdx = mPs3OptCtxA;
@@ -76048,7 +76286,7 @@ index c6a8e9c9dc1..57c863972c7 100644
                                 "This removes the playlist. Your photo files are not deleted.");
              mPs3DlgThemeKey = 48;
          }
-@@ -13999,7 +15419,7 @@ void NanoMenu::xmbOptAction(const std::string& act) {
+@@ -13999,7 +15421,7 @@ void NanoMenu::xmbOptAction(const std::string& act) {
      if (act == "vdelete") {   // real: Cancel/Delete confirm -> unlink + rescan (applyThemeSetting case 43)
          if (mPs3OptCtxA >= 0 && mPs3OptCtxA < (int)mVideos.size()) {
              mMediaDelPaths.assign(1, mVideos[mPs3OptCtxA].file); mMediaDelLib = 0;
@@ -76057,7 +76295,7 @@ index c6a8e9c9dc1..57c863972c7 100644
                                 "This permanently deletes the video file from storage.");
          }
          return;
-@@ -14021,8 +15441,7 @@ void NanoMenu::xmbOptAction(const std::string& act) {
+@@ -14021,8 +15443,7 @@ void NanoMenu::xmbOptAction(const std::string& act) {
              std::string ac = v.acodec.empty() ? "-" : v.acodec;
              body.clear();
              auto row = [&](const char* label, const std::string& val) {
@@ -76067,7 +76305,7 @@ index c6a8e9c9dc1..57c863972c7 100644
              };
              // File name + directory split from the absolute path.
              std::string fname = v.file, dir = "/";
-@@ -14042,7 +15461,7 @@ void NanoMenu::xmbOptAction(const std::string& act) {
+@@ -14042,7 +15463,7 @@ void NanoMenu::xmbOptAction(const std::string& act) {
              row("Path", dir);
          }
          mPs3DlgOptions.clear(); mPs3DlgSwatch.clear();
@@ -76076,7 +76314,7 @@ index c6a8e9c9dc1..57c863972c7 100644
          mPs3DlgIllust = 0; mPs3DlgNotice.clear(); mPs3DlgRomInfo = false;
          mPs3DlgTitle = title; mPs3DlgBody = body;
          mPs3DlgSel = 0; mPs3DlgOrigSel = 0;
-@@ -14079,7 +15498,7 @@ void NanoMenu::xmbOptAction(const std::string& act) {
+@@ -14079,7 +15500,7 @@ void NanoMenu::xmbOptAction(const std::string& act) {
      if (act == "pgdelete") {   // real: Cancel/Delete confirm -> unlink + rescan (applyThemeSetting case 43)
          if (mPs3OptCtxA >= 0 && mPs3OptCtxA < (int)mPhotos.size()) {
              mMediaDelPaths.assign(1, mPhotos[mPs3OptCtxA].file); mMediaDelLib = 1;
@@ -76085,7 +76323,7 @@ index c6a8e9c9dc1..57c863972c7 100644
                                 "This permanently deletes the photo from storage.");
          }
          return;
-@@ -14094,12 +15513,13 @@ void NanoMenu::xmbOptAction(const std::string& act) {
+@@ -14094,12 +15515,13 @@ void NanoMenu::xmbOptAction(const std::string& act) {
                  if (pi >= 0 && pi < (int)mPhotos.size()) mMediaDelPaths.push_back(mPhotos[pi].file);
              if (!mMediaDelPaths.empty()) {
                  mMediaDelLib = 1;
@@ -76103,7 +76341,7 @@ index c6a8e9c9dc1..57c863972c7 100644
                  mediaDeleteConfirm(title, body);
              }
          }
-@@ -14111,13 +15531,15 @@ void NanoMenu::xmbOptAction(const std::string& act) {
+@@ -14111,13 +15533,15 @@ void NanoMenu::xmbOptAction(const std::string& act) {
          if (mPs3OptCtxA >= 0 && mPs3OptCtxA < (int)mPhotos.size()) {
              const PhotoItem& p = mPhotos[mPs3OptCtxA];
              std::string dim = (p.w && p.h) ? (std::to_string(p.w) + " x " + std::to_string(p.h)) : std::string("-");
@@ -76124,7 +76362,7 @@ index c6a8e9c9dc1..57c863972c7 100644
          mPs3DlgIllust = 0; mPs3DlgNotice.clear();
          mPs3DlgTitle = title; mPs3DlgBody = body;
          mPs3DlgSel = 0; mPs3DlgOrigSel = 0;
-@@ -14132,13 +15554,14 @@ void NanoMenu::xmbOptAction(const std::string& act) {
+@@ -14132,13 +15556,14 @@ void NanoMenu::xmbOptAction(const std::string& act) {
          if (mPs3OptCtxA >= 0 && mPs3OptCtxA < (int)groups.size()) {
              const PhotoGroup& g = groups[mPs3OptCtxA];
              int64_t total = 0; for (int i : g.idx) total += mPhotos[i].sz;
@@ -76144,7 +76382,7 @@ index c6a8e9c9dc1..57c863972c7 100644
          mPs3DlgIllust = 0; mPs3DlgNotice.clear();
          mPs3DlgTitle = title; mPs3DlgBody = body;
          mPs3DlgSel = 0; mPs3DlgOrigSel = 0;
-@@ -14191,6 +15614,9 @@ void NanoMenu::renderXmbOpt() {
+@@ -14191,6 +15616,9 @@ void NanoMenu::renderXmbOpt() {
      const float pWDev    = (float)mWidth - pLeftDev;
      const float pTopDev  = ps3::gFrameY;
      const float pHDev    = ps3::gFrameH;
@@ -76154,7 +76392,7 @@ index c6a8e9c9dc1..57c863972c7 100644
  
      // Frosted-glass backdrop behind the panel. Over a scraped ROM's fanart (the visible
      // background) do NOT blur - let the fanart show through the gradient scrim below, the
-@@ -14257,6 +15683,8 @@ void NanoMenu::renderXmbOpt() {
+@@ -14257,6 +15685,8 @@ void NanoMenu::renderXmbOpt() {
          const float availW = (float)mWidth - txDev - ps3::devS(24.0f) - (rowHasSub ? ps3::devS(46.0f) : 0.0f);
          const float lblWfull = measureText(txt, fs);
          const float rowHDev = ps3::devS(SP_ITEM_PITCH);
@@ -76163,7 +76401,7 @@ index c6a8e9c9dc1..57c863972c7 100644
          auto drawShadowMain = [&]() {
              drawText(txt, txDev + so[0], ty + so[1], fs, 0.0f, 0.0f, 0.0f, 0.35f * ap * (subOpen ? 0.5f : 1.0f));
              drawText(txt, txDev, ty, fs, 1.0f, 1.0f, 1.0f, a2);
-@@ -14314,6 +15742,12 @@ void NanoMenu::renderXmbOpt() {
+@@ -14314,6 +15744,12 @@ void NanoMenu::renderXmbOpt() {
          for (int j = 0; j < (int)sub.size(); j++) {
              bool ssel = (j == mPs3OptSubSel);
              float cyDev = ps3::devY(syV);
@@ -76176,7 +76414,7 @@ index c6a8e9c9dc1..57c863972c7 100644
              float fs = ps3::fontScale((ssel ? 26.0f : 22.0f) * fb);
              float ty = cyDev - 0.45f * ps3::emPx(fs);
              const char* txt = trDyn(sub[j].label.c_str());
-@@ -14353,6 +15787,7 @@ void NanoMenu::renderPs3Dialog() {
+@@ -14353,6 +15789,7 @@ void NanoMenu::renderPs3Dialog() {
          ap = mPs3DlgCloseAnim;
      }
      { ps3::LayoutParams lp; lp.panelW = mWidth; lp.panelH = mHeight; lp.uiScale = mPs3UiScale; ps3::layoutCompute(lp); }
@@ -76184,7 +76422,7 @@ index c6a8e9c9dc1..57c863972c7 100644
  
      // Fullscreen message dialogs (System Update, ...) sit on a blurred backdrop
      // that keeps ANIMATING (re-captured every frame, like the web). Side-panel
-@@ -14426,6 +15861,8 @@ void NanoMenu::renderPs3Dialog() {
+@@ -14426,6 +15863,8 @@ void NanoMenu::renderPs3Dialog() {
          const float pWDev    = (float)mWidth - pLeftDev;   // fade extends to the screen's right edge
          const float pTopDev  = ps3::gFrameY;
          const float pHDev    = ps3::gFrameH;
@@ -76193,7 +76431,7 @@ index c6a8e9c9dc1..57c863972c7 100644
          // (0) Cheap background blur behind the panel: reuse the wave frosted-glass
          //     (the 1/8-res Gaussian already used by fullscreen dialogs) but draw it
          //     ONLY over the panel region, so content under the scrim reads as frosted.
-@@ -14483,6 +15920,7 @@ void NanoMenu::renderPs3Dialog() {
+@@ -14483,6 +15922,7 @@ void NanoMenu::renderPs3Dialog() {
          drawQuad(trkL, trkY - trkH * 0.5f, trkW * frac, trkH, 1.0f, 1.0f, 1.0f, 0.95f * ap);    // fill
          float kb = ps3::devS(16.0f);
          drawQuad(trkL + trkW * frac - kb * 0.5f, trkY - kb * 0.5f, kb, kb, 1.0f, 1.0f, 1.0f, ap); // knob
@@ -76201,7 +76439,7 @@ index c6a8e9c9dc1..57c863972c7 100644
          // min / max end labels under the track
          float efs = ps3::fontScale(15.0f * fb);
          float ey  = ps3::devY(SP_LIST_TOP_Y + 84.0f) - 0.45f * ps3::emPx(efs);
-@@ -14528,13 +15966,27 @@ void NanoMenu::renderPs3Dialog() {
+@@ -14528,13 +15968,27 @@ void NanoMenu::renderPs3Dialog() {
                  continue;
              }
              float fs = ps3::fontScale((sel ? 26.0f : 22.0f) * fb);
@@ -76232,7 +76470,7 @@ index c6a8e9c9dc1..57c863972c7 100644
          // (4) Up/down scroll arrows at the text x when items scroll off-window.
          float arrFs = ps3::fontScale(20.0f * fb);
          if (firstVis > 0) {
-@@ -14580,31 +16032,9 @@ void NanoMenu::renderPs3Dialog() {
+@@ -14580,31 +16034,9 @@ void NanoMenu::renderPs3Dialog() {
          float maxW = DS((VW - 400.0f) * ps3::LAYOUT_FIT);   // body wrap width (device px); narrowed to the actual column in the App Information branch below
  
          // Word-wrap helper (mirrors web wrapLines: split '\n', keep blank lines,
@@ -76266,7 +76504,7 @@ index c6a8e9c9dc1..57c863972c7 100644
          };
  
          // ---- ROM Information faint fanart backdrop (behind the title/dividers) ----
-@@ -14727,6 +16157,7 @@ void NanoMenu::renderPs3Dialog() {
+@@ -14727,6 +16159,7 @@ void NanoMenu::renderPs3Dialog() {
                  if (mPs3RomInfoScroll > maxScroll) mPs3RomInfoScroll = maxScroll;   // clamp (input only +'d)
                  int first = mPs3RomInfoScroll;
                  int last  = first + maxVis; if (last > total) last = total;
@@ -76274,7 +76512,7 @@ index c6a8e9c9dc1..57c863972c7 100644
                  float ly = firstY;
                  for (int i = first; i < last; i++) {
                      if (!lines[i].empty()) ps3DlgText(lines[i].c_str(), XC(metaX), Y(ly), synFs, 0.92f, 0.92f, 0.92f, ap, 0);
-@@ -14767,6 +16198,7 @@ void NanoMenu::renderPs3Dialog() {
+@@ -14767,6 +16200,7 @@ void NanoMenu::renderPs3Dialog() {
              if (mPs3AppInfoScroll < 0) mPs3AppInfoScroll = 0;
              if (mPs3AppInfoScroll > maxScroll) mPs3AppInfoScroll = maxScroll;
              int first = mPs3AppInfoScroll, last = first + maxVis; if (last > total) last = total;
@@ -76282,7 +76520,7 @@ index c6a8e9c9dc1..57c863972c7 100644
              float ty = topY;
              for (int i = first; i < last; i++) {
                  if (!lines[i].empty())
-@@ -14784,29 +16216,51 @@ void NanoMenu::renderPs3Dialog() {
+@@ -14784,29 +16218,51 @@ void NanoMenu::renderPs3Dialog() {
              float ty = Y(centerCY) - (float)((int)lines.size() - 1) * lh * 0.5f;
              for (auto& ln : lines) { if (!ln.empty()) ps3DlgText(ln.c_str(), XC(VW * 0.5f), ty, fs, 0.95f, 0.95f, 0.95f, ap, 1); ty += lh; }
          } else if (mPs3DlgType == 1) {          // chooser
@@ -76342,7 +76580,7 @@ index c6a8e9c9dc1..57c863972c7 100644
          } else if (mPs3DlgType == 2) {          // chooser_illust
              float fs = FS(24.0f);
              std::vector<std::string> bodyLines = wrap(dlgBody, fs);
-@@ -14816,6 +16270,11 @@ void NanoMenu::renderPs3Dialog() {
+@@ -14816,6 +16272,11 @@ void NanoMenu::renderPs3Dialog() {
              const float optTopV = innerTop + 220.0f, optSpacingV = 42.0f;
              for (int i = 0; i < n; i++)
                  ps3DlgOption(mPs3DlgOptions[i].c_str(), optX, Y(optTopV + i * optSpacingV), i == mPs3DlgSel, true, ap, S);
@@ -76354,7 +76592,7 @@ index c6a8e9c9dc1..57c863972c7 100644
              float illYV = innerTop + 220.0f + (float)(n > 3 ? n : 3) * optSpacingV + 100.0f;
              if (mPs3DlgIllust) ps3DlgIllustration(mPs3DlgIllust, XC(VW * 0.5f), Y(illYV), DS(240.0f), ap);
              if (!mPs3DlgNotice.empty()) ps3DlgText(mPs3DlgNotice.c_str(), XC(VW * 0.5f), Y(innerBot - 22.0f), FS(22.0f), 1.0f, 1.0f, 1.0f, 0.85f * ap, 1);
-@@ -14834,6 +16293,11 @@ void NanoMenu::renderPs3Dialog() {
+@@ -14834,6 +16295,11 @@ void NanoMenu::renderPs3Dialog() {
              float byv = ty + DS(30.0f);
              for (int i = 0; i < 2; i++)
                  ps3DlgOption(labels[i], bxc + (float)i * DS(220.0f), byv, i == mPs3DlgSel, false, ap, S);
@@ -76366,7 +76604,7 @@ index c6a8e9c9dc1..57c863972c7 100644
          }
  
          // ---- footer button hints ----
-@@ -14844,17 +16308,17 @@ void NanoMenu::renderPs3Dialog() {
+@@ -14844,17 +16310,17 @@ void NanoMenu::renderPs3Dialog() {
              // non-interactive: no "OK" footer hint. Every other type-0 info dialog
              // (System Information, network status, OTA up-to-date/error, App/ROM Info)
              // keeps it as the dismiss affordance.
@@ -76390,7 +76628,7 @@ index c6a8e9c9dc1..57c863972c7 100644
          }
      }
  }
-@@ -14869,7 +16333,6 @@ namespace {
+@@ -14869,7 +16335,6 @@ namespace {
  enum WizScr {
      WS_NONE = 0,
      WS_INTRO, WS_METHOD, WS_CONN,
@@ -76398,7 +76636,7 @@ index c6a8e9c9dc1..57c863972c7 100644
      WS_EASY_WIRED_CHECK,                                  // Easy + Wired
      WS_WIRED_OPMODE, WS_WIRED_SPEED,                      // Custom + Wired
      WS_IP, WS_IP_ADDR, WS_IP_SUBNET, WS_IP_ROUTER, WS_IP_PDNS, WS_IP_SDNS,
-@@ -14894,7 +16357,7 @@ enum WizScr {
+@@ -14894,7 +16359,7 @@ enum WizScr {
      // the real gammaos-net bt scan/pair/connect/disconnect/unpair), BD Remote
      // Control Registration, and Audio Device Settings.
      WS_BT_MANAGE, WS_BT_REGISTER_INFO, WS_BT_SCANNING, WS_BT_DEVICE_LIST,
@@ -76407,7 +76645,7 @@ index c6a8e9c9dc1..57c863972c7 100644
      WS_BT_DEVICE_OPTS, WS_BT_CONNECTING, WS_BT_DISCONNECTING,
      WS_BT_DELETE_CONFIRM, WS_BT_DELETING, WS_BT_INFO,
      WS_BT_BD_REMOTE,
-@@ -14910,9 +16373,9 @@ enum WizScr {
+@@ -14910,9 +16375,9 @@ enum WizScr {
  enum WizMngAct { WMNG_CONNECT = 0, WMNG_CHANGE_PW, WMNG_FORGET };
  static const char* wizMngLabel(int a) {
      switch (a) {
@@ -76420,7 +76658,7 @@ index c6a8e9c9dc1..57c863972c7 100644
      }
      return "";
  }
-@@ -14930,18 +16393,15 @@ static std::vector<int> wizManageActs(int security, bool connected) {
+@@ -14930,18 +16395,15 @@ static std::vector<int> wizManageActs(int security, bool connected) {
  // other major classes we may actually see).
  static const char* btTypeLabel(int cod) {
      switch (cod & 0x1F00) {
@@ -76448,7 +76686,7 @@ index c6a8e9c9dc1..57c863972c7 100644
  // Build the pass-key instruction shown while pairing. gammaos-net publishes the
  // system-generated code in sys.gammaos.bt.passkey and the SSP variant in
  // sys.gammaos.bt.pk_variant (2=numeric compare, 4=display passkey, 5=display PIN).
-@@ -14954,10 +16414,10 @@ static std::string btPasskeyLine() {
+@@ -14954,10 +16416,10 @@ static std::string btPasskeyLine() {
      if (!pk[0]) return std::string();
      int variant = property_get_int32("sys.gammaos.bt.pk_variant", -1);
      if (variant == 4 || variant == 5)   // DISPLAY_PASSKEY / DISPLAY_PIN
@@ -76462,7 +76700,7 @@ index c6a8e9c9dc1..57c863972c7 100644
  }
  // The five WS_BT_* progress screens whose advance is gated on a background op
  // completing (mBtWizBusy) rather than a fixed dwell.
-@@ -14972,7 +16432,7 @@ enum WizField { WF_SSID = 0, WF_WEP_KEY, WF_WPA_KEY, WF_IP_ADDR, WF_IP_SUBNET,
+@@ -14972,7 +16434,7 @@ enum WizField { WF_SSID = 0, WF_WEP_KEY, WF_WPA_KEY, WF_IP_ADDR, WF_IP_SUBNET,
                  WF_IP_ROUTER, WF_IP_PDNS, WF_IP_SDNS, WF_DNS_PDNS, WF_DNS_SDNS,
                  WF_MTU, WF_PROXY_ADDR, WF_PROXY_PORT, WF_PPPOE_USER, WF_PPPOE_PASS,
                  WF_DHCP_HOST, WF_EAP_USER, WF_EAP_PASS,
@@ -76471,7 +76709,7 @@ index c6a8e9c9dc1..57c863972c7 100644
  struct WizDesc {
      int kind = WK_INFO;
      const char* title = "Internet Connection Settings";
-@@ -14998,10 +16458,6 @@ static void wizDesc(int id, WizDesc& d) {
+@@ -14998,10 +16460,6 @@ static void wizDesc(int id, WizDesc& d) {
          d.opts[0] = "Easy"; d.opts[1] = "Custom"; break;
      case WS_CONN: d.kind = WK_CHOOSER; d.body = "Select a connection method.";
          d.opts[0] = "Wireless"; d.opts[1] = "Wired Connection"; break;
@@ -76482,7 +76720,7 @@ index c6a8e9c9dc1..57c863972c7 100644
  
      // ---- Wired connection (Easy: auto-detect; Custom: pick op-mode) ----
      case WS_EASY_WIRED_CHECK: d.kind = WK_PROGRESS;
-@@ -15119,7 +16575,12 @@ static void wizDesc(int id, WizDesc& d) {
+@@ -15119,7 +16577,12 @@ static void wizDesc(int id, WizDesc& d) {
      case WS_BT_DEVICE_LIST: d.kind = WK_SCANLIST; d.title = "Register Bluetooth® Device";
          d.body = "Select the Bluetooth® device to register."; break;
      case WS_BT_PASSKEY: d.kind = WK_TEXT; d.title = "Register Bluetooth® Device";
@@ -76496,7 +76734,7 @@ index c6a8e9c9dc1..57c863972c7 100644
      case WS_BT_REGISTERING: d.kind = WK_PROGRESS; d.title = "Register Bluetooth® Device";
          d.body = "Registering...\nPlease wait."; d.autoNext = WS_BT_REGISTER_DONE; break;
      case WS_BT_REGISTER_DONE: d.kind = WK_RESULT; d.title = "Register Bluetooth® Device";
-@@ -15164,6 +16625,7 @@ void NanoMenu::startNetWizard() {
+@@ -15164,6 +16627,7 @@ void NanoMenu::startNetWizard() {
      mPs3WizStack.clear();
      mPs3WizSsid.clear(); mPs3WizKey.clear(); mPs3WizSecLabel.clear(); mPs3WizSecTok = 0;
      mPs3WizChangePwOnly = false;
@@ -76504,7 +76742,7 @@ index c6a8e9c9dc1..57c863972c7 100644
      mPs3WizConn = mPs3WizWlanMode = "";
      mPs3WizMethod = "Easy";   // Easy/Custom chooser removed: the whole flow takes the Easy path
      mPs3WizIpMode = "Automatic"; mPs3WizDnsMode = "Automatic"; mPs3WizMtuMode = "Automatic";
-@@ -15178,18 +16640,87 @@ void NanoMenu::startNetWizard() {
+@@ -15178,18 +16642,87 @@ void NanoMenu::startNetWizard() {
      wizEnter(WS_INTRO, 1);
  }
  
@@ -76604,7 +76842,7 @@ index c6a8e9c9dc1..57c863972c7 100644
  }
  
  // Launch the Date and Time wizard reusing the net-wizard UI machinery. mode 0 =
-@@ -15243,7 +16774,9 @@ void NanoMenu::btWizStartReceive() {
+@@ -15243,7 +16776,9 @@ void NanoMenu::btWizStartReceive() {
      property_set("sys.gammaos.bt.inbound", "");
      property_set("sys.gammaos.bt.passkey", "");   // no stale passkey from a prior request
      property_set("sys.gammaos.bt.inbound_open", "1");
@@ -76615,7 +76853,7 @@ index c6a8e9c9dc1..57c863972c7 100644
  }
  
  void NanoMenu::btWizStopReceive() {
-@@ -15253,10 +16786,105 @@ void NanoMenu::btWizStopReceive() {
+@@ -15253,10 +16788,105 @@ void NanoMenu::btWizStopReceive() {
      // while BT is off (or mid radio-off toggle) makes the BluetoothManagerService
      // reconcile the radio back on - never run it during a turn-off.
      if (mBtWizRadioOn)
@@ -76722,7 +76960,7 @@ index c6a8e9c9dc1..57c863972c7 100644
      mPs3WizId = id;
      mPs3WizSel = 0;
      mPs3WizScroll = 0;
-@@ -15269,10 +16897,26 @@ void NanoMenu::wizEnter(int id, int dir) {
+@@ -15269,10 +16899,26 @@ void NanoMenu::wizEnter(int id, int dir) {
      mPs3WizSlideStart = mEffectTime;
      mPs3WizScreenStart = mEffectTime;
      WizDesc d; wizDesc(id, d);
@@ -76752,7 +76990,7 @@ index c6a8e9c9dc1..57c863972c7 100644
      // Accessory: Bluetooth wizard side effects (the real gammaos-net bt backend on
      // background threads; the busy-progress screens advance when the op completes).
      if (id == WS_BT_MANAGE)      { btWizRefreshBondedAsync(); btWizStopReceive(); }  // chooser + leave receive mode
-@@ -15280,7 +16924,10 @@ void NanoMenu::wizEnter(int id, int dir) {
+@@ -15280,7 +16926,10 @@ void NanoMenu::wizEnter(int id, int dir) {
          std::lock_guard<std::mutex> lk(mBtWizMutex); mBtWizScan.clear(); mBtWizPin.clear();
      }
      if (id == WS_BT_SCANNING)      btWizScanAsync();                    // real inquiry -> device list (accumulates)
@@ -76764,7 +77002,7 @@ index c6a8e9c9dc1..57c863972c7 100644
      if (id == WS_BT_CONNECTING)    btWizConnectAsync(mBtWizSelAddr);    // real profile connect
      if (id == WS_BT_DISCONNECTING) btWizDisconnectAsync(mBtWizSelAddr); // real profile disconnect
      if (id == WS_BT_DELETING)      btWizUnpairAsync(mBtWizSelAddr);     // real removeBond
-@@ -15289,50 +16936,21 @@ void NanoMenu::wizEnter(int id, int dir) {
+@@ -15289,50 +16938,21 @@ void NanoMenu::wizEnter(int id, int dir) {
          btWizStopReceive();
          btWizInboundAcceptAsync(mBtWizSelAddr, mBtWizInVariant);
      }
@@ -76827,7 +77065,7 @@ index c6a8e9c9dc1..57c863972c7 100644
          }).detach();
          // auto_time_zone is now on; the Olson tz captures DST automatically and the
          // "Daylight Saving" row reflects it live (drawPs3Clock -> mPs3DstNow).
-@@ -15340,23 +16958,13 @@ void NanoMenu::wizEnter(int id, int dir) {
+@@ -15340,23 +16960,13 @@ void NanoMenu::wizEnter(int id, int dir) {
      // Date and Time: Set Manually -> disable network time so the manual instant
      // sticks, parse the staged YYYY/MM/DD + HH:MM into epoch millis, set the clock.
      if (id == WS_DT_SM_DONE) {
@@ -76856,7 +77094,7 @@ index c6a8e9c9dc1..57c863972c7 100644
          }).detach();
      }
      // Defer the OSK open to the render loop (renderNetWizard) so a chained text
-@@ -15384,7 +16992,7 @@ void NanoMenu::wizOpenTextField(int field) {
+@@ -15384,7 +16994,7 @@ void NanoMenu::wizOpenTextField(int field) {
      case WF_DHCP_HOST: cur = &mPs3WizDhcpHost; break;
      case WF_EAP_USER: cur = &mPs3WizEapUser; break;   case WF_EAP_PASS: cur = &mPs3WizEapPass; break;
      case WF_DT_DATE: cur = &mPs3DtDate; break;        case WF_DT_TIME: cur = &mPs3DtTime; break;
@@ -76865,7 +77103,7 @@ index c6a8e9c9dc1..57c863972c7 100644
      }
      mOskQuery = cur ? *cur : "";
      openOskForPassword(prompt, [this, field](const std::string& val) {
-@@ -15402,6 +17010,14 @@ void NanoMenu::wizOpenTextField(int field) {
+@@ -15402,6 +17012,14 @@ void NanoMenu::wizOpenTextField(int field) {
          case WF_EAP_USER: mPs3WizEapUser = val; break;   case WF_EAP_PASS: mPs3WizEapPass = val; break;
          case WF_DT_DATE: mPs3DtDate = val; break;        case WF_DT_TIME: mPs3DtTime = val; break;
          case WF_BT_PIN: mBtWizPin = val.empty() ? "0000" : val; break;   // default PIN 0000
@@ -76880,7 +77118,7 @@ index c6a8e9c9dc1..57c863972c7 100644
          }
          // Optional fields (secondary DNS, the BT PIN which defaults to 0000) may be
          // left blank; everything else treats an empty submit as a cancel.
-@@ -15411,6 +17027,13 @@ void NanoMenu::wizOpenTextField(int field) {
+@@ -15411,6 +17029,13 @@ void NanoMenu::wizOpenTextField(int field) {
          std::string err = validateWizField(field, val);
          if (!err.empty()) { mPs3WizFieldError = err; mPs3WizPendingTextField = field; return; }
          mPs3WizFieldError.clear();
@@ -76894,7 +77132,7 @@ index c6a8e9c9dc1..57c863972c7 100644
          int nxt = wizNextScreen(mPs3WizId, 0);
          if (nxt == WS_NONE) { mPs3WizExit = 1; mPs3WizActive = false; }
          else { mPs3WizStack.push_back(mPs3WizId); wizEnter(nxt, 1); }
-@@ -15444,11 +17067,11 @@ std::string NanoMenu::validateWizField(int field, const std::string& val) {
+@@ -15444,11 +17069,11 @@ std::string NanoMenu::validateWizField(int field, const std::string& val) {
          if (!(val.size() == 10 && val[4] == '/' && val[7] == '/' &&
                sscanf(val.c_str(), "%d/%d/%d", &Y, &Mo, &D) == 3 &&
                Y >= 1970 && Y <= 2099 && Mo >= 1 && Mo <= 12))
@@ -76908,7 +77146,7 @@ index c6a8e9c9dc1..57c863972c7 100644
          return "";
      }
      case WF_DT_TIME: {
-@@ -15456,29 +17079,39 @@ std::string NanoMenu::validateWizField(int field, const std::string& val) {
+@@ -15456,29 +17081,39 @@ std::string NanoMenu::validateWizField(int field, const std::string& val) {
          if (!(val.size() == 5 && val[2] == ':' &&
                sscanf(val.c_str(), "%d:%d", &h, &mi) == 2 &&
                h >= 0 && h <= 23 && mi >= 0 && mi <= 59))
@@ -76954,7 +77192,7 @@ index c6a8e9c9dc1..57c863972c7 100644
          return "";
      }
      default: return "";   // SSID, keys, proxy host, EAP, PPPoE, DHCP host: free text
-@@ -15488,6 +17121,11 @@ std::string NanoMenu::validateWizField(int field, const std::string& val) {
+@@ -15488,6 +17123,11 @@ std::string NanoMenu::validateWizField(int field, const std::string& val) {
  void NanoMenu::wizConfirm() {
      WizDesc d; wizDesc(mPs3WizId, d);
      if (d.kind == WK_TEXT || d.kind == WK_PROGRESS) return;   // OSK owns text; progress auto-advances
@@ -76966,7 +77204,7 @@ index c6a8e9c9dc1..57c863972c7 100644
      // ---- Accessory: Bluetooth wizard selects ----
      if (mPs3WizId == WS_BT_MANAGE) {          // dynamic: [Turn On] | Register / Receive + bonded + Turn Off
          if (!mBtWizRadioOn) {                 // radio off: only "Turn Bluetooth On"
-@@ -15508,12 +17146,21 @@ void NanoMenu::wizConfirm() {
+@@ -15508,12 +17148,21 @@ void NanoMenu::wizConfirm() {
          }
          return;
      }
@@ -76989,7 +77227,7 @@ index c6a8e9c9dc1..57c863972c7 100644
              wizEnter(WS_BT_INBOUND_WAIT, -1);   // re-arm receive (btWizStartReceive clears the prop)
          }
          return;
-@@ -15534,7 +17181,8 @@ void NanoMenu::wizConfirm() {
+@@ -15534,7 +17183,8 @@ void NanoMenu::wizConfirm() {
          // connect it, or delete it and register fresh - matching Android's behaviour
          // when you pick an already-paired device from "pair new device".
          if (scan[mPs3WizSel].bonded) { wizEnter(WS_BT_DEVICE_OPTS, 1); return; }
@@ -76999,7 +77237,7 @@ index c6a8e9c9dc1..57c863972c7 100644
          return;
      }
      if (mPs3WizId == WS_BT_REGISTER_DONE) {   // loop back to the Manage root (BD remote closes)
-@@ -15564,9 +17212,13 @@ void NanoMenu::wizConfirm() {
+@@ -15564,9 +17214,13 @@ void NanoMenu::wizConfirm() {
          int act = acts[mPs3WizSel];
          if (act == WMNG_CONNECT) {
              mPs3WizChangePwOnly = false;
@@ -77015,7 +77253,7 @@ index c6a8e9c9dc1..57c863972c7 100644
          } else if (act == WMNG_CHANGE_PW) {
              // Enter a new key, then jump straight to WS_SAVE (addAndConnectWifi) so the
              // saved profile is overwritten and reconnected with the new key. The saved
-@@ -15574,11 +17226,13 @@ void NanoMenu::wizConfirm() {
+@@ -15574,11 +17228,13 @@ void NanoMenu::wizConfirm() {
              // Review walk a brand-new network takes (mPs3WizChangePwOnly routes the key
              // screen to WS_SAVE in wizNextScreen).
              mPs3WizChangePwOnly = true;
@@ -77029,7 +77267,7 @@ index c6a8e9c9dc1..57c863972c7 100644
              if (netId >= 0) forgetWifiNetwork(netId);           // remove + async rescan
              wizBack();                                          // back to the AP list (refreshes on the rescan)
          }
-@@ -15613,6 +17267,7 @@ void NanoMenu::wizConfirm() {
+@@ -15613,6 +17269,7 @@ void NanoMenu::wizConfirm() {
          // Mirror web wlan_ap_list.onSelect: open/OWE need no key; WEP -> WEP key;
          // everything else -> WPA key (then Easy: advanced? / Custom: IP setting).
          mPs3WizChangePwOnly = false;   // brand-new network walks the full flow, not the change-pw shortcut
@@ -77037,7 +77275,7 @@ index c6a8e9c9dc1..57c863972c7 100644
          int nxt;
          if (ap.security == 0 || ap.security == 4) nxt = (mPs3WizMethod == "Easy") ? WS_EASY_ADV : WS_IP;
          else if (ap.security == 1)                nxt = WS_WEP_KEY;
-@@ -15634,13 +17289,26 @@ void NanoMenu::wizBack() {
+@@ -15634,13 +17291,26 @@ void NanoMenu::wizBack() {
      if (mPs3WizId == WS_DT_SVI_DONE || mPs3WizId == WS_DT_SM_DONE) {
          mPs3WizExit = 1; mPs3WizActive = false; return;
      }
@@ -77065,7 +77303,7 @@ index c6a8e9c9dc1..57c863972c7 100644
          if (mPs3WizStack.empty()) { mPs3WizExit = -1; mPs3WizActive = false; return; }
          prev = mPs3WizStack.back(); mPs3WizStack.pop_back();
      }
-@@ -15788,6 +17456,8 @@ int NanoMenu::wizNextScreen(int id, int sel) {
+@@ -15788,6 +17458,8 @@ int NanoMenu::wizNextScreen(int id, int sel) {
      // ---- Accessory: Bluetooth ----
      case WS_BT_REGISTER_INFO: return WS_BT_SCANNING;
      case WS_BT_PASSKEY:       return WS_BT_REGISTERING;
@@ -77074,7 +77312,7 @@ index c6a8e9c9dc1..57c863972c7 100644
      case WS_BT_BD_REMOTE:     return WS_BT_SCANNING;
      case WS_BT_DEVICE_OPTS:
          return (sel == 0) ? WS_BT_CONNECTING
-@@ -15825,6 +17495,10 @@ void NanoMenu::renderNetWizard() {
+@@ -15825,6 +17497,10 @@ void NanoMenu::renderNetWizard() {
  
      WizDesc d; wizDesc(mPs3WizId, d);
  
@@ -77085,7 +77323,7 @@ index c6a8e9c9dc1..57c863972c7 100644
      // Auto-advance for the timed progress screens (scan / wired check).
      if (d.kind == WK_PROGRESS && d.autoMs > 0 &&
          (mEffectTime - mPs3WizScreenStart) * 1000.0f >= (float)d.autoMs) {
-@@ -15844,6 +17518,45 @@ void NanoMenu::renderNetWizard() {
+@@ -15844,6 +17520,45 @@ void NanoMenu::renderNetWizard() {
              wizDesc(mPs3WizId, d);
          }
      }
@@ -77131,7 +77369,7 @@ index c6a8e9c9dc1..57c863972c7 100644
      // The receive screen advances when the BondStateMachine patch publishes a
      // remote-initiated pairing request to sys.gammaos.bt.inbound.
      if (mPs3WizId == WS_BT_INBOUND_WAIT) {
-@@ -15982,6 +17695,10 @@ void NanoMenu::renderNetWizard() {
+@@ -15982,6 +17697,10 @@ void NanoMenu::renderNetWizard() {
      drawQuad(ps3::gFrameX, Y(innerBot), ps3::gFrameW, divLw, 1, 1, 1, 0.55f * ap);
  
      const float bodyCx = XC(VW * 0.5f) + slidePx;
@@ -77142,7 +77380,7 @@ index c6a8e9c9dc1..57c863972c7 100644
  
      if (mPs3WizId == WS_BT_INFO) {
          // Information panel for a registered device (key/value rows).
-@@ -16025,9 +17742,12 @@ void NanoMenu::renderNetWizard() {
+@@ -16025,9 +17744,12 @@ void NanoMenu::renderNetWizard() {
      } else if (d.kind == WK_INFO || d.kind == WK_RESULT) {
          float fs = FS(26.0f), lh = DS(36.0f);
          std::string body = d.body;
@@ -77157,7 +77395,7 @@ index c6a8e9c9dc1..57c863972c7 100644
          if (mPs3WizId == WS_BT_REGISTER_DONE && !mBtWizOpOk) {
              body = "The device could not be registered.\nMake sure the device is in pairing mode and try again.";
              ok = false;
-@@ -16035,7 +17755,7 @@ void NanoMenu::renderNetWizard() {
+@@ -16035,7 +17757,7 @@ void NanoMenu::renderNetWizard() {
          std::vector<std::string> lines = wrap(body, fs);
          float cy = (innerTop + innerBot) * 0.5f;
          float ty = Y(cy) - (float)((int)lines.size() - 1) * lh * 0.5f;
@@ -77166,7 +77404,7 @@ index c6a8e9c9dc1..57c863972c7 100644
              float r = DS(26.0f), ccx = bodyCx, ccy = ty - DS(58.0f);
              if (ok) {
                  ps3StrokeRing(ccx, ccy, r, r, DS(3.0f), 0.45f, 0.9f, 0.45f, ap);
-@@ -16063,7 +17783,7 @@ void NanoMenu::renderNetWizard() {
+@@ -16063,7 +17785,7 @@ void NanoMenu::renderNetWizard() {
                  { std::lock_guard<std::mutex> lk(mBtWizMutex);
                    for (auto& b : mBtWizBonded) {
                        std::string lbl = b.name.empty() ? b.address : b.name;
@@ -77175,7 +77413,7 @@ index c6a8e9c9dc1..57c863972c7 100644
                        opts.push_back(lbl);
                    } }
                  opts.push_back("Turn Bluetooth Off");
-@@ -16074,7 +17794,7 @@ void NanoMenu::renderNetWizard() {
+@@ -16074,7 +17796,7 @@ void NanoMenu::renderNetWizard() {
              float dt = mEffectTime - mBtWizManageRefreshT; if (dt < 0.0f) dt += 500.0f;
              if (dt > 2.0f) { btWizRefreshBondedAsync(); mBtWizManageRefreshT = mEffectTime; }
          } else if (mPs3WizId == WS_BT_DEVICE_OPTS) {
@@ -77184,7 +77422,7 @@ index c6a8e9c9dc1..57c863972c7 100644
              for (int i = 0; i < 8 && d.opts[i]; i++) opts.push_back(d.opts[i]);
          } else if (mPs3WizId == WS_MANAGE) {
              body = mPs3WizSsid;                                  // the saved network name as the prompt
-@@ -16101,22 +17821,34 @@ void NanoMenu::renderNetWizard() {
+@@ -16101,22 +17823,34 @@ void NanoMenu::renderNetWizard() {
          int first = 0; if (n > vis) { first = mPs3WizSel - vis / 2; if (first < 0) first = 0; if (first > n - vis) first = n - vis; }
          for (int i = first; i < n && i < first + vis; i++)
              ps3DlgOption(opts[i].c_str(), bodyCx, Y(optTopV + (i - first) * sp2), i == mPs3WizSel, false, ap, S);
@@ -77222,7 +77460,7 @@ index c6a8e9c9dc1..57c863972c7 100644
      } else if (d.kind == WK_PROGRESS) {
          float fs = FS(26.0f), lh = DS(36.0f);
          std::vector<std::string> lines = wrap(d.body, fs);
-@@ -16154,6 +17886,11 @@ void NanoMenu::renderNetWizard() {
+@@ -16154,6 +17888,11 @@ void NanoMenu::renderNetWizard() {
          int first = mPs3WizSel - vis / 2; if (first < 0) first = 0; if (n <= vis) first = 0; else if (first > n - vis) first = n - vis;
          if (n == 0)
              ps3DlgText(themeButtonText(trDyn("No devices found. Press Triangle to scan again.")).c_str(), bodyCx, Y(top + 30.0f), FS(22.0f), 0.9f, 0.9f, 0.9f, ap, 1);
@@ -77234,7 +77472,7 @@ index c6a8e9c9dc1..57c863972c7 100644
          for (int i = first; i < n && i < first + vis; i++) {
              float ry = Y(top + (i - first) * pitch);
              bool sel = (i == mPs3WizSel);
-@@ -16189,6 +17926,11 @@ void NanoMenu::renderNetWizard() {
+@@ -16189,6 +17928,11 @@ void NanoMenu::renderNetWizard() {
                                                     : trDyn("No networks found. Press Triangle to rescan.");
              ps3DlgText(themeButtonText(empt).c_str(), bodyCx, Y(top + 30.0f), FS(22.0f), 0.9f, 0.9f, 0.9f, ap, 1);
          }
@@ -77246,7 +77484,7 @@ index c6a8e9c9dc1..57c863972c7 100644
          for (int i = first; i < n && i < first + vis; i++) {
              float ry = Y(top + (i - first) * pitch);
              bool sel = (i == mPs3WizSel);
-@@ -16288,19 +18030,26 @@ void NanoMenu::renderNetWizard() {
+@@ -16288,19 +18032,26 @@ void NanoMenu::renderNetWizard() {
      if (d.kind == WK_TEXT) {
          // OSK draws its own hints.
      } else if (mPs3WizId == WS_BT_INBOUND_WAIT) {
@@ -77277,7 +77515,7 @@ index c6a8e9c9dc1..57c863972c7 100644
          // Search badge: route through drawFaceGlyph(3) so it follows the Button
          // Prompts theme (letters "X" / PlayStation triangle) and gets the same ring
          // + anti-aliasing as the Enter/Cancel badges (was a hand-rolled raw square).
-@@ -16313,13 +18062,39 @@ void NanoMenu::renderNetWizard() {
+@@ -16313,13 +18064,39 @@ void NanoMenu::renderNetWizard() {
              float groupW = glyphR * 2.0f + gap + tw, left = s3 - groupW * 0.5f, gcx = left + glyphR;
              drawFaceGlyph(3, gcx, hintY, glyphR, lw, ap);
              drawText(searchTxt, left + glyphR * 2.0f + gap, hintY - 0.45f * 16.0f * fs, fs, 1, 1, 1, 0.95f * ap);
@@ -77319,7 +77557,7 @@ index c6a8e9c9dc1..57c863972c7 100644
  // ===========================================================================
  // DSi-theme WiFi/Bluetooth setup-wizard painter. renderNetWizard() runs the shared state
  // machine then delegates here when mNdsTheme. Draws the DSi System Menu visual language
-@@ -16374,13 +18149,15 @@ void NanoMenu::renderNdsNetWizardBody(float rx, float ry, float rw, float rh) {
+@@ -16374,13 +18151,15 @@ void NanoMenu::renderNdsNetWizardBody(float rx, float ry, float rw, float rh) {
  
      // ---- text helpers (DS coords) ----
      auto textCenter = [&](const char* s, float dsY, float px, float r, float g, float b){
@@ -77336,7 +77574,7 @@ index c6a8e9c9dc1..57c863972c7 100644
          float fs = fsFor(px); float tw = measureText(s, fs);
          drawText(s, X(dsX) - tw, Y(dsY), fs, r, g, b, 1.0f);
      };
-@@ -16420,6 +18197,14 @@ void NanoMenu::renderNdsNetWizardBody(float rx, float ry, float rw, float rh) {
+@@ -16420,6 +18199,14 @@ void NanoMenu::renderNdsNetWizardBody(float rx, float ry, float rw, float rh) {
      { std::string title = trDyn(d.title);
        drawText(title.c_str(), X(6.0f), Y(4.0f), fsFor(13.0f), 0.984f, 0.984f, 0.984f, 1.0f); }
      for (float xx = X(2.0f); xx < X(254.0f); xx += S(4.0f)) drawQuad(xx, Y(21.0f), fmaxf(1.0f, S(2.0f)), el, 0.510f, 0.510f, 0.510f, 1.0f);
@@ -77351,7 +77589,7 @@ index c6a8e9c9dc1..57c863972c7 100644
  
      // ---- shared glossy list renderer (choosers + scan lists) ----
      // labels[i] in a glossy button (selected = favColour blue); optional rightDetail draws a per-row
-@@ -16434,14 +18219,23 @@ void NanoMenu::renderNdsNetWizardBody(float rx, float ry, float rw, float rh) {
+@@ -16434,14 +18221,23 @@ void NanoMenu::renderNdsNetWizardBody(float rx, float ry, float rw, float rh) {
          WizListGeom g = wizListGeom(n, mPs3WizSel);          // shared with ndsWizTouch (hit-rects match)
          const bool  leftAlign = (bool)rightDetail;           // scan lists: name left-aligned, detail on the right
          const float rightReserve = leftAlign ? 48.0f : 0.0f; // DS px kept clear for signal bars / device type
@@ -77376,7 +77614,7 @@ index c6a8e9c9dc1..57c863972c7 100644
              if (leftAlign) {                                                  // name left, clipped clear of the detail
                  float lx = X(g.LB_X + 10.0f), lmax = S(g.LB_W - 10.0f - rightReserve);
                  float lw = measureText(lbl.c_str(), fs);
-@@ -16458,7 +18252,19 @@ void NanoMenu::renderNdsNetWizardBody(float rx, float ry, float rw, float rh) {
+@@ -16458,7 +18254,19 @@ void NanoMenu::renderNdsNetWizardBody(float rx, float ry, float rw, float rh) {
          if (g.scrolling) {
              float thumbFrac = (float)g.fitRows / (float)n;
              float scrollFrac = (n > g.fitRows) ? (float)g.first / (float)(n - g.fitRows) : 0.0f;
@@ -77397,7 +77635,7 @@ index c6a8e9c9dc1..57c863972c7 100644
          }
      };
  
-@@ -16499,12 +18305,15 @@ void NanoMenu::renderNdsNetWizardBody(float rx, float ry, float rw, float rh) {
+@@ -16499,12 +18307,15 @@ void NanoMenu::renderNdsNetWizardBody(float rx, float ry, float rw, float rh) {
          drawRoundedRect(X(128.0f + 2.0f),  Y(py), S(pw), S(ph), S(2.0f), 0.99f, 0.88f, 0.29f, 1.0f);
      } else if (d.kind == WK_INFO || d.kind == WK_RESULT) {
          std::string body = d.body;
@@ -77416,7 +77654,7 @@ index c6a8e9c9dc1..57c863972c7 100644
              float r = S(11.0f), mcx = cx, mcy = Y(startY - 24.0f);
              if (ok) {
                  ps3StrokeRing(mcx, mcy, r, r, S(2.0f), 0.45f, 0.90f, 0.45f, 1.0f);
-@@ -16528,13 +18337,13 @@ void NanoMenu::renderNdsNetWizardBody(float rx, float ry, float rw, float rh) {
+@@ -16528,13 +18339,13 @@ void NanoMenu::renderNdsNetWizardBody(float rx, float ry, float rw, float rh) {
                  opts.push_back("Register New Device");
                  opts.push_back("Receive Registration Request");
                  { std::lock_guard<std::mutex> lk(mBtWizMutex);
@@ -77432,7 +77670,7 @@ index c6a8e9c9dc1..57c863972c7 100644
              for (int i = 0; i < 8 && d.opts[i]; i++) opts.push_back(d.opts[i]);
          } else if (id == WS_MANAGE) {
              body = mPs3WizSsid;                                  // the saved network name as the prompt
-@@ -16551,20 +18360,28 @@ void NanoMenu::renderNdsNetWizardBody(float rx, float ry, float rw, float rh) {
+@@ -16551,20 +18362,28 @@ void NanoMenu::renderNdsNetWizardBody(float rx, float ry, float rw, float rh) {
      } else if (d.kind == WK_CONFIRM) {
          std::string cbody = d.body;
          if (id == WS_BT_INBOUND_CONFIRM) {
@@ -77467,7 +77705,7 @@ index c6a8e9c9dc1..57c863972c7 100644
      } else if (d.kind == WK_PROGRESS) {
          auto lines = wrapDs(trDyn(d.body), 12.0f, 224.0f);
          centeredBlock(lines, 118.0f, 15.0f, 12.0f, 0.93f, 0.93f, 0.93f);
-@@ -16583,12 +18400,15 @@ void NanoMenu::renderNdsNetWizardBody(float rx, float ry, float rw, float rh) {
+@@ -16583,12 +18402,15 @@ void NanoMenu::renderNdsNetWizardBody(float rx, float ry, float rw, float rh) {
      } else if (d.kind == WK_SCANLIST && id == WS_BT_DEVICE_LIST) {
          std::vector<BtDevEntry> devs; { std::lock_guard<std::mutex> lk(mBtWizMutex); devs = mBtWizScan; }
          if (d.body[0]) textCenter(trDyn(d.body), 30.0f, 12.0f, 0.93f, 0.93f, 0.93f);
@@ -77485,7 +77723,7 @@ index c6a8e9c9dc1..57c863972c7 100644
                  float fs = fsFor(11.0f), tw = measureText(t.c_str(), fs);
                  float ic = (i == mPs3WizSel) ? 0.90f : 0.30f;
                  drawText(t.c_str(), X(LB_X + LB_W - 6.0f) - tw, rowDevY + S(8.0f), fs, ic, ic, ic, 1.0f);
-@@ -16603,6 +18423,7 @@ void NanoMenu::renderNdsNetWizardBody(float rx, float ry, float rw, float rh) {
+@@ -16603,6 +18425,7 @@ void NanoMenu::renderNdsNetWizardBody(float rx, float ry, float rw, float rh) {
                        : mWifiScanInProgress ? trDyn("Searching for networks...")
                                              : trDyn("No networks found. Press X to rescan."),
                         100.0f, 12.0f, 0.85f, 0.85f, 0.85f);
@@ -77493,7 +77731,7 @@ index c6a8e9c9dc1..57c863972c7 100644
          }
          else {
              std::vector<std::string> labels; for (auto& e : aps) labels.push_back(e.ssid);
-@@ -16682,10 +18503,28 @@ void NanoMenu::renderNdsNetWizardBody(float rx, float ry, float rw, float rh) {
+@@ -16682,10 +18505,28 @@ void NanoMenu::renderNdsNetWizardBody(float rx, float ry, float rw, float rh) {
            for (int b = 0; b < NB; b++) { float t = (float)b / (float)(NB - 1); float c = 0.349f * (1.0f - t) + 0.188f * t;
                drawQuad(rx, Y(172.0f) + (float)b * bandH, rw, bandH + 0.6f, c, c, c, 1.0f); }
            drawQuad(rx, Y(186.0f), rw, Y(192.0f) - Y(186.0f), 0.188f, 0.188f, 0.188f, 1.0f); }
@@ -77523,7 +77761,7 @@ index c6a8e9c9dc1..57c863972c7 100644
      }
  
      mTextOutlineMode = ndsPrevOutline;
-@@ -16699,7 +18538,6 @@ void NanoMenu::renderNdsNetWizardBody(float rx, float ry, float rw, float rh) {
+@@ -16699,7 +18540,6 @@ void NanoMenu::renderNdsNetWizardBody(float rx, float ry, float rw, float rh) {
  // shared wizListGeom(), and the per-kind row count matches wizNav, so a tapped index lines up with
  // what wizConfirm reads.
  void NanoMenu::ndsWizTouch() {
@@ -77531,7 +77769,7 @@ index c6a8e9c9dc1..57c863972c7 100644
      if (mOskActive)     { mTouchWasDown = mTouchDown; return; }   // OSK owns the panel on WK_TEXT
      if (!mOverlayMode && mLaunchFadeStart > 0) { mTouchWasDown = mTouchDown; return; }  // frozen during launch
  
-@@ -16712,10 +18550,19 @@ void NanoMenu::ndsWizTouch() {
+@@ -16712,10 +18552,19 @@ void NanoMenu::ndsWizTouch() {
      float dsY = mapped ? (py - offY) / scale : mNdsTouchDownY;
  
      bool down = mTouchDown, downEdge = down && !mTouchWasDown, upEdge = !down && mTouchWasDown;
@@ -77555,7 +77793,7 @@ index c6a8e9c9dc1..57c863972c7 100644
          WizDesc d; wizDesc(mPs3WizId, d);
          const int id = mPs3WizId;
          // Row count per kind, identical to wizNav so the tapped index matches wizConfirm's read.
-@@ -16737,8 +18584,9 @@ void NanoMenu::ndsWizTouch() {
+@@ -16737,8 +18586,9 @@ void NanoMenu::ndsWizTouch() {
          }
          bool acted = false;
          if (ty >= 170.0f) {                                                // bottom bar
@@ -77567,7 +77805,7 @@ index c6a8e9c9dc1..57c863972c7 100644
                  if (d.kind == WK_PROGRESS) { /* progress has no OK */ }
                  else if (d.kind == WK_SCANLIST && n == 0) { wizRescan(); acted = true; }
                  else { wizConfirm(); acted = true; }
-@@ -16763,7 +18611,17 @@ void NanoMenu::ndsWizTouch() {
+@@ -16763,7 +18613,17 @@ void NanoMenu::ndsWizTouch() {
          }
          // WK_PROGRESS body: no-op (only the Back bar above is live).
          if (acted) mDisplayDirty = true;
@@ -77585,7 +77823,7 @@ index c6a8e9c9dc1..57c863972c7 100644
      mTouchWasDown = mTouchDown;
  }
  
-@@ -16772,7 +18630,7 @@ void NanoMenu::ndsWizTouch() {
+@@ -16772,7 +18632,7 @@ void NanoMenu::ndsWizTouch() {
  // machine then delegates here when mMinimaTheme (the parallel of renderNdsNetWizardBody for DSi).
  // Draws the NextUI/Minima visual language: a flat black (or Background Colour) canvas, an accent
  // title, white rows on black with a white selected capsule, and an A/B/Y face-glyph legend. Nav +
@@ -77594,7 +77832,7 @@ index c6a8e9c9dc1..57c863972c7 100644
  // the DSi painter (not in NanoMenuMinima.cpp) so the WS_*/WizKind/WizDesc machinery is visible.
  // Constants mirror NanoMenuMinima.cpp's MIN_* (file-local there).
  // ===========================================================================
-@@ -16785,8 +18643,7 @@ struct MinimaWizGeom {
+@@ -16785,8 +18645,7 @@ struct MinimaWizGeom {
      int   visRows = 1, first = 0, n = 0;
      float rowY(int i) const { return listTop + (float)(i - first) * rowH; }
  };
@@ -77604,7 +77842,7 @@ index c6a8e9c9dc1..57c863972c7 100644
  static MinimaWizGeom minimaWizGeomCalc(float rx, float ry, float rw, float rh, int n, int sel,
                                         float listTopOverride = -1.0f) {
      MinimaWizGeom g;
-@@ -16801,7 +18658,7 @@ static MinimaWizGeom minimaWizGeomCalc(float rx, float ry, float rw, float rh, i
+@@ -16801,7 +18660,7 @@ static MinimaWizGeom minimaWizGeomCalc(float rx, float ry, float rw, float rh, i
      g.bodyBot   = g.footerTop - g.btnMg;
      g.listLeft  = rx + g.pad + g.btnMg;
      // The list starts below the (dynamic) prompt band the painter measured; the default keeps a
@@ -77613,7 +77851,7 @@ index c6a8e9c9dc1..57c863972c7 100644
      g.listTop   = (listTopOverride >= 0.0f) ? listTopOverride : (g.headerBot + g.rowH * 1.15f);
      g.listBot   = g.footerTop - g.btnMg;
      g.n = n;
-@@ -16830,9 +18687,9 @@ void NanoMenu::renderMinimaNetWizardBody(float rx, float ry, float rw, float rh)
+@@ -16830,9 +18689,9 @@ void NanoMenu::renderMinimaNetWizardBody(float rx, float ry, float rw, float rh)
      const float fsRow  = (MW_FONT   * sc) / (float)FONT_CHAR_H;
      const float fsHint = (MW_FONT_S * sc) / (float)FONT_CHAR_H;
  
@@ -77626,7 +77864,7 @@ index c6a8e9c9dc1..57c863972c7 100644
      auto wrap = [&](const std::string& text, float fs, float maxW){
          std::vector<std::string> out; std::string para;
          auto flush = [&](const std::string& p){
-@@ -16857,8 +18714,20 @@ void NanoMenu::renderMinimaNetWizardBody(float rx, float ry, float rw, float rh)
+@@ -16857,8 +18716,20 @@ void NanoMenu::renderMinimaNetWizardBody(float rx, float ry, float rw, float rh)
        drawText(title.c_str(), rx + pad + g.btnMg + btnPad, ty, (18.0f * sc) / (float)FONT_CHAR_H, ar, ag, ab, 1.0f); }
      drawQuad(rx + pad, g.headerBot, rw - pad * 2.0f, fmaxf(1.0f, 1.5f * sc), ar, ag, ab, 0.45f);
  
@@ -77649,7 +77887,7 @@ index c6a8e9c9dc1..57c863972c7 100644
      auto drawPromptBand = [&](const std::string& body) -> float {
          float top = g.headerBot + pad * 0.6f;
          if (!body.empty()) {
-@@ -16867,7 +18736,6 @@ void NanoMenu::renderMinimaNetWizardBody(float rx, float ry, float rw, float rh)
+@@ -16867,7 +18738,6 @@ void NanoMenu::renderMinimaNetWizardBody(float rx, float ry, float rw, float rh)
              for (auto& ln : pl) { if (!ln.empty()) tCenter(ln.c_str(), top, fsHint, 0.85f, 0.85f, 0.88f); top += lh; }
              top += pad * 0.4f;
          }
@@ -77657,7 +77895,7 @@ index c6a8e9c9dc1..57c863972c7 100644
          return top;
      };
      // ---- Minima capsule list (choosers + scan lists), NextUI style: LEFT-aligned rows, the selected
-@@ -16880,10 +18748,24 @@ void NanoMenu::renderMinimaNetWizardBody(float rx, float ry, float rw, float rh)
+@@ -16880,10 +18750,24 @@ void NanoMenu::renderMinimaNetWizardBody(float rx, float ry, float rw, float rh)
          MinimaWizGeom lg = minimaWizGeomCalc(rx, ry, rw, rh, n, mPs3WizSel, listTop);
          const float rightReserve = fullWidth ? 46.0f * sc : 0.0f;
          const float rowRight = rx + rw - pad;
@@ -77683,7 +77921,7 @@ index c6a8e9c9dc1..57c863972c7 100644
              float lmax = (rowRight - lg.listLeft) - btnPad * 2.0f - rightReserve;
              float tw = measureText(lbl.c_str(), fs); if (tw > lmax && lmax > 0.0f) fs *= lmax / tw;
              if (sel) {
-@@ -16928,12 +18810,15 @@ void NanoMenu::renderMinimaNetWizardBody(float rx, float ry, float rw, float rh)
+@@ -16928,12 +18812,15 @@ void NanoMenu::renderMinimaNetWizardBody(float rx, float ry, float rw, float rh)
          drawRoundedRect(cx + rowH * 0.12f, byTop + bh - rowH * 0.5f, rowH * 0.48f, rowH * 0.22f, rowH * 0.08f, ar, ag, ab, 1.0f);
      } else if (d.kind == WK_INFO || d.kind == WK_RESULT) {
          std::string body = d.body;
@@ -77702,7 +77940,7 @@ index c6a8e9c9dc1..57c863972c7 100644
              float r = rowH * 0.45f, mcx = cx, mcy = startY - rowH * 0.9f, lw = fmaxf(2.0f, 2.0f * sc);
              if (ok) {
                  ps3StrokeRing(mcx, mcy, r, r, lw, 0.45f, 0.90f, 0.45f, 1.0f);
-@@ -16956,13 +18841,13 @@ void NanoMenu::renderMinimaNetWizardBody(float rx, float ry, float rw, float rh)
+@@ -16956,13 +18843,13 @@ void NanoMenu::renderMinimaNetWizardBody(float rx, float ry, float rw, float rh)
              if (!mBtWizRadioOn) { opts.push_back("Turn Bluetooth On"); }
              else {
                  opts.push_back("Register New Device"); opts.push_back("Receive Registration Request");
@@ -77718,7 +77956,7 @@ index c6a8e9c9dc1..57c863972c7 100644
              for (int i = 0; i < 8 && d.opts[i]; i++) opts.push_back(d.opts[i]);
          } else if (id == WS_MANAGE) {
              body = mPs3WizSsid; bool connected = false;
-@@ -16974,10 +18859,13 @@ void NanoMenu::renderMinimaNetWizardBody(float rx, float ry, float rw, float rh)
+@@ -16974,10 +18861,13 @@ void NanoMenu::renderMinimaNetWizardBody(float rx, float ry, float rw, float rh)
      } else if (d.kind == WK_CONFIRM) {
          std::string cbody = d.body;
          if (id == WS_BT_INBOUND_CONFIRM) {
@@ -77735,7 +77973,7 @@ index c6a8e9c9dc1..57c863972c7 100644
          auto lines = wrap(trDyn(cbody.c_str()), fsRow, rw - pad * 3.0f);
          centeredBlock(lines, g.bodyTop + (g.bodyBot - g.bodyTop) * 0.32f, rowH * 0.9f, fsRow, 0.90f, 0.90f, 0.92f);
          float pillH = rowH, by = g.footerTop - rowH - g.btnMg;
-@@ -16986,6 +18874,16 @@ void NanoMenu::renderMinimaNetWizardBody(float rx, float ry, float rw, float rh)
+@@ -16986,6 +18876,16 @@ void NanoMenu::renderMinimaNetWizardBody(float rx, float ry, float rw, float rh)
          float x0 = cx - (wY + wN + gap) * 0.5f; bool s0 = (mPs3WizSel == 0);
          drawRoundedRect(x0, by, wY, pillH, pillH * 0.5f, s0 ? ar : 0.16f, s0 ? ag : 0.16f, s0 ? ab : 0.18f, 1.0f);
          drawRoundedRect(x0 + wY + gap, by, wN, pillH, pillH * 0.5f, !s0 ? ar : 0.16f, !s0 ? ag : 0.16f, !s0 ? ab : 0.18f, 1.0f);
@@ -77752,7 +77990,7 @@ index c6a8e9c9dc1..57c863972c7 100644
          float ty = by + (pillH - MW_FONT * sc) * 0.5f, c0 = s0 ? atc : 0.9f, c1 = !s0 ? atc : 0.9f;
          drawText(yy, x0 + (wY - measureText(yy, fsRow)) * 0.5f, ty, fsRow, c0, c0, c0, 1.0f);
          drawText(nn, x0 + wY + gap + (wN - measureText(nn, fsRow)) * 0.5f, ty, fsRow, c1, c1, c1, 1.0f);
-@@ -17000,12 +18898,15 @@ void NanoMenu::renderMinimaNetWizardBody(float rx, float ry, float rw, float rh)
+@@ -17000,12 +18900,15 @@ void NanoMenu::renderMinimaNetWizardBody(float rx, float ry, float rw, float rh)
      } else if (d.kind == WK_SCANLIST && id == WS_BT_DEVICE_LIST) {
          std::vector<BtDevEntry> devs; { std::lock_guard<std::mutex> lk(mBtWizMutex); devs = mBtWizScan; }
          float listTop = drawPromptBand(d.body);
@@ -77771,7 +78009,7 @@ index c6a8e9c9dc1..57c863972c7 100644
                  bool sel = (i == mPs3WizSel); float ic = sel ? 0.20f : 0.55f;   // dark on the white pill, dim otherwise
                  float ty = lg.rowY(i) + (rowH - MW_FONT_S * sc) * 0.5f;
                  tRight(t.c_str(), rx + rw - pad - 6.0f * sc, ty, fsHint, ic, ic, ic);
-@@ -17020,6 +18921,8 @@ void NanoMenu::renderMinimaNetWizardBody(float rx, float ry, float rw, float rh)
+@@ -17020,6 +18923,8 @@ void NanoMenu::renderMinimaNetWizardBody(float rx, float ry, float rw, float rh)
                     : mWifiScanInProgress ? trDyn("Searching for networks...")
                                           : trDyn("No networks found. Press A to rescan."),
                      (listTop + g.bodyBot) * 0.5f, fsRow, 0.85f, 0.85f, 0.85f);
@@ -77780,7 +78018,7 @@ index c6a8e9c9dc1..57c863972c7 100644
          }
          else {
              std::vector<std::string> labels; for (auto& e : aps) labels.push_back(e.ssid);
-@@ -17077,86 +18980,24 @@ void NanoMenu::renderMinimaNetWizardBody(float rx, float ry, float rw, float rh)
+@@ -17077,86 +18982,24 @@ void NanoMenu::renderMinimaNetWizardBody(float rx, float ry, float rw, float rh)
      // ---- footer legend (skipped for WK_TEXT: the OSK owns the panel) ----
      if (d.kind != WK_TEXT) {
          const float ph = rowH, py = g.footerTop, gap = 5.0f * sc, glyphR = MW_FONT_S * sc * 0.70f, lw = fmaxf(1.5f, 2.0f * sc);
@@ -77872,7 +78110,7 @@ index c6a8e9c9dc1..57c863972c7 100644
  // ===========================================================================
  // Time Zone 3D-globe selector (1:1 web tzglobe screen, index.html 9344-9355,
  // 9728-9735, 9794-9820, 10394-10421). Shared by the XMB Date and Time -> Time
-@@ -17178,6 +19019,15 @@ float NanoMenu::ps3TzFadeAlpha() {
+@@ -17178,6 +19021,15 @@ float NanoMenu::ps3TzFadeAlpha() {
  // it opens already showing that location (web initGlobe sets tzGlobe lon/lat =
  // target = the selected zone, then renderGlobe; the fade only cross-fades the
  // composite, not the rotation).
@@ -77888,7 +78126,7 @@ index c6a8e9c9dc1..57c863972c7 100644
  void NanoMenu::beginTzGlobeFade() {
      // Warm up first: the globe textures load on the render thread on the first
      // render (GL has no context here on the input thread), which spikes one frame.
-@@ -17201,11 +19051,18 @@ void NanoMenu::openTimezoneGlobe() {
+@@ -17201,11 +19053,18 @@ void NanoMenu::openTimezoneGlobe() {
  }
  
  void NanoMenu::closeTimezoneGlobe(bool apply) {
@@ -77911,7 +78149,7 @@ index c6a8e9c9dc1..57c863972c7 100644
          ALOGI("ps3menu: timezone set to %s", mTzEntries[mTzSelected].id.c_str());
      } else if (!apply) {
          // Cancel: revert the highlighted zone to the one that was applied when the
-@@ -17237,6 +19094,7 @@ void NanoMenu::tzGlobeNav(int dir) {
+@@ -17237,6 +19096,7 @@ void NanoMenu::tzGlobeNav(int dir) {
      int n = (int)mTzEntries.size();
      if (n <= 0) return;
      mTzSelected = (mTzSelected + dir + n) % n;
@@ -77919,7 +78157,7 @@ index c6a8e9c9dc1..57c863972c7 100644
      const TimezoneEntry& z = mTzEntries[mTzSelected];
      ps3globe::setTarget(z.lon * (float)M_PI / 180.0f, z.lat * (float)M_PI / 180.0f);
  }
-@@ -17368,6 +19226,11 @@ void NanoMenu::renderLanguageList(const char* title, float alpha) {
+@@ -17368,6 +19228,11 @@ void NanoMenu::renderLanguageList(const char* title, float alpha) {
          if (firstVis > n - visibleCount) firstVis = n - visibleCount;
          lastVis = firstVis + visibleCount - 1;
      }
@@ -77931,7 +78169,7 @@ index c6a8e9c9dc1..57c863972c7 100644
      for (int i = firstVis; i <= lastVis; i++) {
          const LocaleInfo& info = nanoGetLocaleInfo((NanoLocale)i);
          ps3DlgOption(info.nativeName, XC(VW * 0.5f),
-@@ -17384,8 +19247,9 @@ void NanoMenu::renderLanguageList(const char* title, float alpha) {
+@@ -17384,8 +19249,9 @@ void NanoMenu::renderLanguageList(const char* title, float alpha) {
  
      // Footer hints (X Enter / O Cancel).
      float hintY = Y(909.0f);
@@ -77943,7 +78181,7 @@ index c6a8e9c9dc1..57c863972c7 100644
  
      mTextOutlineMode = savedMode;
      mTextOutlineRatio = savedRatio;
-@@ -17453,6 +19317,26 @@ void NanoMenu::renderTimezoneGlobe() {
+@@ -17453,6 +19319,26 @@ void NanoMenu::renderTimezoneGlobe() {
      // Caption "Select a time zone." (web XCF(V.W*0.04), yT+56, 24px, left).
      ps3DlgText("Select a time zone.", XC(VW * 0.04f), Y(innerTop + 56.0f), FS(24.0f),
                 1, 1, 1, 0.95f * ap, 0);
@@ -77970,7 +78208,7 @@ index c6a8e9c9dc1..57c863972c7 100644
  
      // Right-aligned scrolling zone list "GMT+hh:mm  City" (web drawWizTzGlobe).
      const float rxDev = XC(VW * 0.965f);
-@@ -17487,6 +19371,11 @@ void NanoMenu::renderTimezoneGlobe() {
+@@ -17487,6 +19373,11 @@ void NanoMenu::renderTimezoneGlobe() {
      };
  
      int last = first + vis; if (last > n) last = n;
@@ -77982,7 +78220,7 @@ index c6a8e9c9dc1..57c863972c7 100644
      for (int i = first; i < last; i++) {
          float midDev = Y(topV + (float)(i - first) * pitchV);
          bool sel = (i == mTzSelected);
-@@ -17502,8 +19391,9 @@ void NanoMenu::renderTimezoneGlobe() {
+@@ -17502,8 +19393,9 @@ void NanoMenu::renderTimezoneGlobe() {
  
      // Footer hints: Enter (select) / Cancel (back), same slots as the wizard.
      float hintY = Y(909.0f);
@@ -80184,7 +80422,7 @@ index 92188cbb3b8..200a33be0ea 100644
          out.items.push_back(std::move(it));
      }
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuRender.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuRender.cpp
-index b0e278f3bc0..0a579d84560 100644
+index b0e278f3bc0..be86a8afdce 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuRender.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuRender.cpp
 @@ -32,6 +32,8 @@
@@ -82410,7 +82648,7 @@ index b0e278f3bc0..0a579d84560 100644
 +// next target in this context; the make-current below keeps that binding).
 +void NanoMenu::renderParkedBanner() {
 +    eglMakeCurrent(mDisplay, mSurface, mSurface, mContext);
-+    glViewport(0, 0, mWidth, mHeight);
++    nanoTargetViewport(mWidth, mHeight);   // a turned canvas's own size (ORIENT)
 +    {   // the overlay's own rotation, as the focus ring does
 +        const GLuint progs[] = {mShaderProgram, mTextProgram, mParticleProgram, mFxProgram, mXmbProgram};
 +        const GLint  locs[]  = {mLocRotation, mTextLocRotation, mParticleLocRotation, mFxLocRotation, mXmbLocRotation};
@@ -82710,7 +82948,23 @@ index b0e278f3bc0..0a579d84560 100644
          maybeNanoScreenshotSecondary();   // debug capture of the DRM bottom (AHB) panel
      }
  
-@@ -6024,7 +6846,8 @@ void NanoMenu::render() {
+@@ -6011,12 +6833,9 @@ void NanoMenu::render() {
+     // sDrmGlRotation alone would collapse the viewport to glViewport(0,0,0,0) - every
+     // primitive clipped away while glClear still paints (the "wallpaper blanks to blue /
+     // overlay icons vanish but scrim stays" rotation bug). Require sDrmZeroCopy so the
+-    // SF-overlay self-rotate renders into the full mWidth x mHeight surface.
+-    if (sDrmGlRotation && sDrmZeroCopy) {
+-        glViewport(0, 0, sAhbTarget.w, sAhbTarget.h);
+-    } else {
+-        glViewport(0, 0, mWidth, mHeight);
+-    }
++    // SF-overlay self-rotate renders into the full mWidth x mHeight surface. nanoTargetViewport keeps
++    // that rule; a turned canvas (the Linux overlay over a portrait panel, ORIENT) takes its own size.
++    nanoTargetViewport(mWidth, mHeight);
+     uploadRotationMatrices();
+     // Overlay: show the FULL PS3 WALLPAPER (opaque) ONLY in launcher/no-app state
+     // (mOverlayWallpaper). When there is a LIVE APP behind us (the in-game overlay),
+@@ -6024,7 +6843,8 @@ void NanoMenu::render() {
      // always sees the dimmed running app, never the wallpaper (user request). The
      // scrim is dark but the live app stays visible (persist.gammaos.nano.overlay.dim
      // default 0.90 = 90% black, 10% app showing through - user request).
@@ -82720,7 +82974,7 @@ index b0e278f3bc0..0a579d84560 100644
      if (mOverlayMode && !ovWallpaper) {
          // In-game XMB top level: clear to a BLACK scrim baked into the alpha
          // channel (0,0,0, dim). SurfaceFlinger shows the LIVE app at (1-dim)
-@@ -6054,6 +6877,10 @@ void NanoMenu::render() {
+@@ -6054,6 +6874,10 @@ void NanoMenu::render() {
              // and the clock's own backdrop-blur darken (ramps with clockReveal) fades the game
              // gently into the scrim as the disc drops in (user: no black on summon).
              ovScrim = 0.0f;
@@ -82731,7 +82985,16 @@ index b0e278f3bc0..0a579d84560 100644
          } else if (mPs3Xmb && mPspClockEnabled && mPspClockReveal > 0.0f) {
              float clkReveal = (mPspClockReveal - 0.3f) / 0.7f;
              if (clkReveal < 0.0f) clkReveal = 0.0f;
-@@ -6115,7 +6942,7 @@ void NanoMenu::render() {
+@@ -6101,7 +6925,7 @@ void NanoMenu::render() {
+             if (mPs3Xmb && mCurrentEffect != 22) {
+                 ps3::layoutComputeNative(mWidth, mHeight);
+                 ps3bg::render(mWidth, mHeight, mFrameDt, sDrmRotMat,
+-                              sDrmActive && sDrmGlRotation, /*compositeToScreen=*/false);
++                              nanoTargetTurned(), /*compositeToScreen=*/false);
+             }
+         } else {
+             // Scrim over a live app: render the wave OFFSCREEN only (never
+@@ -6115,10 +6939,10 @@ void NanoMenu::render() {
              static int sOvWave = -1;
              if (sOvWave < 0) sOvWave = property_get_bool("persist.gammaos.nano.overlay.wave", true) ? 1 : 0;
              bool mpWavesVis = (mMpActive && mMpVis == 0);
@@ -82739,8 +83002,12 @@ index b0e278f3bc0..0a579d84560 100644
 +            if (overlayraise::scrimWave(sOvWave != 0, mpWavesVis, bmapOverAppOnly() || mPromptStandalone)) {
                  ps3::layoutComputeNative(mWidth, mHeight);
                  ps3bg::render(mWidth, mHeight, mFrameDt, sDrmRotMat,
-                               sDrmActive && sDrmGlRotation, /*compositeToScreen=*/mpWavesVis);
-@@ -6130,11 +6957,11 @@ void NanoMenu::render() {
+-                              sDrmActive && sDrmGlRotation, /*compositeToScreen=*/mpWavesVis);
++                              nanoTargetTurned(), /*compositeToScreen=*/mpWavesVis);
+             }
+         }
+         // Standard chrome blend (separate-alpha in overlay so opaque white chrome
+@@ -6130,11 +6954,11 @@ void NanoMenu::render() {
          // ES-DE has no wave) - and a theme with no background element should show the dark clear, not
          // a wave. Skipping renderEffect() there avoids loading the 85-keyframe wave (~21 MB) and its
          // cold-GPU render-thread stall for a wallpaper that cannot be seen. Keep it on any frame that
@@ -82754,7 +83021,16 @@ index b0e278f3bc0..0a579d84560 100644
                                    && mPs3Stack.empty()
                                    && (mEsdeMenuActive || mEsdeMenuClosing
                                        || (!ndsInModal() && !mOskActive));
-@@ -6181,31 +7008,39 @@ void NanoMenu::render() {
+@@ -6168,7 +6992,7 @@ void NanoMenu::render() {
+         if (mPs3Xmb && mCurrentEffect != 22 && !visCovers && !setupBlankDual) {
+             ps3::layoutComputeNative(mWidth, mHeight);
+             ps3bg::render(mWidth, mHeight, mFrameDt, sDrmRotMat,
+-                          sDrmActive && sDrmGlRotation, /*compositeToScreen=*/mpWavesVis);
++                          nanoTargetTurned(), /*compositeToScreen=*/mpWavesVis);
+         }
+     }
+ 
+@@ -6181,31 +7005,39 @@ void NanoMenu::render() {
      // overlays), so the OSK/IME must render on the PRIMARY instead of the (now blank) bottom panel -
      // otherwise Wi-Fi password / System Name entry would have no visible keyboard. Force it onto the
      // primary for the whole of setup.
@@ -82808,7 +83084,7 @@ index b0e278f3bc0..0a579d84560 100644
          // a media player, or the in-game scrim overlay); stopped otherwise.
          // Also silence the home BGM the instant a launch begins (the home launch fade, or an
          // overlay launch) so it does not bleed into the game/app (user: stop the bgm when we
-@@ -6214,7 +7049,7 @@ void NanoMenu::render() {
+@@ -6214,7 +7046,7 @@ void NanoMenu::render() {
          // app_launched is the LIVE "a nano app is running" signal; mOverlayWallpaper is only
          // re-evaluated on overlay show, so after a launch FROM the overlay it stays stale-true
          // and the ambiance would keep playing over the game. Gate on app_launched directly.
@@ -82817,7 +83093,7 @@ index b0e278f3bc0..0a579d84560 100644
                          && !(mOverlayMode && !mOverlayWallpaper)
                          && mLaunchFadeStart == 0 && !mOverlayLaunchPending
                          && !property_get_bool("sys.gammaos.nano.app_launched", false)
-@@ -6224,28 +7059,17 @@ void NanoMenu::render() {
+@@ -6224,28 +7056,17 @@ void NanoMenu::render() {
                          && property_get_bool("persist.gammaos.nano.nds.ambiance", true));
          // PS3 XMB theme: hold card0 open through the pre-boot-complete window so nav SFX are audible
          // in the early menu (self-gates to !mNdsTheme; the DSi hold is ndsAmbianceTick above). Runs
@@ -82850,7 +83126,7 @@ index b0e278f3bc0..0a579d84560 100644
              // GammaOS: PSP Go slide clock summoned (slide-close) in a non-XMB theme. Render via the
              // XMB path for the summon's duration so drawPspClock (inside renderPs3Xmb, which also
              // fills the wave FBO/workTex + rotation the clock's glass samples) runs; the full-screen
-@@ -6263,12 +7087,12 @@ void NanoMenu::render() {
+@@ -6263,12 +7084,12 @@ void NanoMenu::render() {
              // used) - see drawPspClockThemeBackdrop.
              drawPspClockThemeBackdrop();
              renderPs3Xmb();
@@ -82865,7 +83141,7 @@ index b0e278f3bc0..0a579d84560 100644
              // On a true dual-panel device (RG DS) the DSi TOP screen fills the primary
              // panel and the carousel renders onto the secondary panel via the secondary
              // passes (DRM AHB above / SF EGL below). Detect a live secondary render target.
-@@ -6279,6 +7103,7 @@ void NanoMenu::render() {
+@@ -6279,6 +7100,7 @@ void NanoMenu::render() {
              appInfoTick();   // App Information submenu: renderPs3Xmb (which normally ticks it) is
                               // skipped in this theme, so drive the async framework fill here too -
                               // otherwise an app's Information hangs forever on "Loading...".
@@ -82873,7 +83149,7 @@ index b0e278f3bc0..0a579d84560 100644
              fbTick();        // File Explorer / folder browser: adopt a directory listing the worker
                               // finished (same reason as appInfoTick - without this the browser is
                               // stuck on "Loading..." forever in the DSi theme).
-@@ -6302,10 +7127,10 @@ void NanoMenu::render() {
+@@ -6302,10 +7124,10 @@ void NanoMenu::render() {
                  if (mPs3WizActive) renderNetWizard();
                  if (mGSearchActive) renderGlobalSearch();
              }
@@ -82886,7 +83162,7 @@ index b0e278f3bc0..0a579d84560 100644
              // Minima home + its own modals. The option menu / list+slider choosers render as a Minima
              // side panel; confirm/message dialogs as a Minima dialog. Other modals (tz/lang pickers,
              // net wizard, global search, game info / boxart page, photo grid) still use the XMB chrome
-@@ -6332,12 +7157,13 @@ void NanoMenu::render() {
+@@ -6332,12 +7154,13 @@ void NanoMenu::render() {
              // OSK is on the bottom (oskOnSecondary true) so the top keeps the old behaviour.
              const bool minOtherModal = ndsInModal() && !minSidePanel && !minInfoPage && !minDialog
                                         && !minSearch && (!mOskActive || (mPs3WizActive && !oskOnSecondary))
@@ -82901,7 +83177,7 @@ index b0e278f3bc0..0a579d84560 100644
                  fbTick();    // File Explorer / folder browser: adopt a finished directory listing
                               // (renderPs3Xmb, which normally ticks this, is skipped for the Minima
                               // home - without it the browser is stuck on "Loading..." forever).
-@@ -6352,10 +7178,10 @@ void NanoMenu::render() {
+@@ -6352,10 +7175,10 @@ void NanoMenu::render() {
                  else if (minDialog)  renderMinimaDialog(0.0f, 0.0f, (float)mWidth, (float)mHeight);
                  else if (minSearch)  renderGlobalSearch();   // Minima-styled results overlay (see renderGlobalSearch)
              }
@@ -82914,7 +83190,7 @@ index b0e278f3bc0..0a579d84560 100644
              // ES-DE theme engine home (renderEsde). renderPs3Xmb is skipped for the home,
              // so pump the shared per-frame lifecycle ticks here exactly as DSi/Minima do,
              // or App Info / File Explorer / bulk-add would hang on "Loading...". Modals
-@@ -6365,10 +7191,12 @@ void NanoMenu::render() {
+@@ -6365,10 +7188,12 @@ void NanoMenu::render() {
                  esdeDlTick();            // join a finished downloader worker
                  scraperArtTick();
                  appInfoTick();
@@ -82927,7 +83203,7 @@ index b0e278f3bc0..0a579d84560 100644
                  renderEsde();
                  renderEsdeMenu();
              } else {
-@@ -6377,19 +7205,26 @@ void NanoMenu::render() {
+@@ -6377,19 +7202,26 @@ void NanoMenu::render() {
                  // unskinned modals above - fall back to the shared XMB chrome to draw them. Without
                  // this the quick menu opened but rendered nothing over the ES-DE home.
                  const bool esdeNativeMenu = !mPs3Stack.empty();
@@ -82957,7 +83233,7 @@ index b0e278f3bc0..0a579d84560 100644
                  }
              }
          } else {
-@@ -6402,41 +7237,19 @@ void NanoMenu::render() {
+@@ -6402,41 +7234,19 @@ void NanoMenu::render() {
          else if (mGpCalibActive) renderGamepadCalib();
          else if (mGpCaptureActive) renderGamepadCapture();
          else if (mCpActive) renderColorPicker();
@@ -83007,7 +83283,7 @@ index b0e278f3bc0..0a579d84560 100644
      } else if (mXmbMode) {
          renderXmb();
          if (mMenuState == MENU_WIFI) renderWifiScreen();
-@@ -6707,6 +7520,17 @@ void NanoMenu::render() {
+@@ -6707,6 +7517,17 @@ void NanoMenu::render() {
      }
      } // close drasticActive-else wrapper
  
@@ -83025,7 +83301,7 @@ index b0e278f3bc0..0a579d84560 100644
      // Mouse cursor overlay: drawn last (over the XMB, dialogs, OSK and scrims) while blend is
      // still enabled and before the screenshot capture, so it sits on top of everything and is
      // captured in the sys.gammaos.nano.shot PPM. Self-hides after a few idle seconds.
-@@ -6921,24 +7745,42 @@ if (sRingPrimedCount >= 2) {
+@@ -6921,24 +7742,42 @@ if (sRingPrimedCount >= 2) {
          // Scrim mode (a live app behind us) is deliberately left translucent so the
          // dimmed app keeps showing through. The surface never changes between the two,
          // so the switch is seamless and the overlay stays warm/instant.
@@ -83073,7 +83349,7 @@ index b0e278f3bc0..0a579d84560 100644
          // Restart path (returning from game): readyToRun() saw boot
          // already complete and skipped DRM splash, so the drmStop()
          // branch above never runs. Set up secondary EGL surfaces here
-@@ -6989,8 +7831,11 @@ if (sRingPrimedCount >= 2) {
+@@ -6989,8 +7828,11 @@ if (sRingPrimedCount >= 2) {
      // instant the overlay is dismissed (show_overlay=0, also forced by overlayHide) so the opaque
      // RGBX surface never covers the running game's bottom screen. Toggle only on change.
      if (mOverlayMode && !mSecondaryWallpaperControls.empty()) {
@@ -83087,7 +83363,7 @@ index b0e278f3bc0..0a579d84560 100644
              SurfaceComposerClient::Transaction t;
              for (const auto& sc : mSecondaryWallpaperControls) {
                  if (wantShown) t.show(sc); else t.hide(sc);
-@@ -7010,7 +7855,7 @@ if (sRingPrimedCount >= 2) {
+@@ -7010,7 +7852,7 @@ if (sRingPrimedCount >= 2) {
      // it self-adjusts: identity (1x) on a normal 640x480 canvas, 2x under a 640x960 dualstack canvas,
      // and reverts automatically when dualstack ends. Re-issue the transaction only when the logical
      // height changes; poll cheaply (~every 15 frames) since the tall size only toggles on app changes.
@@ -83096,7 +83372,7 @@ index b0e278f3bc0..0a579d84560 100644
          static int sDsCoverCtr = 0;
          if ((sDsCoverCtr++ % 15) == 0) {
              for (size_t i = 0; i < mSecondaryWallpaperControls.size()
-@@ -7055,12 +7900,32 @@ if (sRingPrimedCount >= 2) {
+@@ -7055,12 +7897,32 @@ if (sRingPrimedCount >= 2) {
      // GammaOS: Render wallpaper (or bottom DS screen when drastic QR
      // is active) to secondary display(s). Switch to each secondary
      // EGL surface, render, swap.
@@ -83132,7 +83408,7 @@ index b0e278f3bc0..0a579d84560 100644
          if (setupBlankDual) {
              // Dual-screen SetupWizard: the bottom panel is fully released - keep it BLACK (the opaque
              // clear above) and draw NOTHING. Every setup dialog (the Wi-Fi/Bluetooth net wizard, the
-@@ -7072,15 +7937,16 @@ if (sRingPrimedCount >= 2) {
+@@ -7072,15 +7934,16 @@ if (sRingPrimedCount >= 2) {
              drastic->renderBottomScreen(sDrasticSaturation, sDrasticGradient);
              drawDrasticQrOverlay(mWidth, mHeight,
                                   sDrasticSaturation, sDrasticGradient);
@@ -83158,7 +83434,7 @@ index b0e278f3bc0..0a579d84560 100644
              // DSi theme dual-panel: a live secondary always shows the carousel (never the PS3
              // wave), independent of the primary's stacking mode (same resolution as primary).
              // During first-run setup, show the DSi setup backdrop instead of the home carousel
-@@ -7090,7 +7956,8 @@ if (sRingPrimedCount >= 2) {
+@@ -7090,7 +7953,8 @@ if (sRingPrimedCount >= 2) {
              if (i == 0 && mPs3WizActive) renderNetWizard();       // WiFi/BT setup wizard on the bottom panel
              if (i == 0 && mGSearchActive) renderGlobalSearch();   // global search results on the bottom panel
              if (i == 0) renderOsk();   // DSi keyboard/OSK on the bottom touch panel (self-gates on mOskActive)
@@ -83168,7 +83444,7 @@ index b0e278f3bc0..0a579d84560 100644
              // Minima live secondary (the RG DS bottom): the category + boxart panel, NOT the PS3 wave.
              // This is the pass that runs in overlay mode and after returning from an app (the DRM
              // secondary above is skipped once HWC owns the display), so it fixes the bottom showing
-@@ -7099,31 +7966,57 @@ if (sRingPrimedCount >= 2) {
+@@ -7099,31 +7963,57 @@ if (sRingPrimedCount >= 2) {
              if (i == 0 && mPs3WizActive) renderNetWizard();
              if (i == 0 && mGSearchActive) renderGlobalSearch();
              if (i == 0) renderOsk();
@@ -142135,10 +142411,10 @@ index 00000000000..07fee835faf
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/OverlayLayer.h b/frameworks/base/cmds/gammaos-nano/platform/seams/OverlayLayer.h
 new file mode 100644
-index 00000000000..687898403a9
+index 00000000000..b7effd409f1
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/OverlayLayer.h
-@@ -0,0 +1,231 @@
+@@ -0,0 +1,236 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -142225,6 +142501,11 @@ index 00000000000..687898403a9
 +                             // CU-OVERLAY-SEAM-3). Null elsewhere.
 +    int width = 0;           // the layer's size (Linux: the game's CRTC, the TV's when docked)
 +    int height = 0;
++    int turnDeg = 0;         // the quarter turn (0, 90, 180, 270) the layer's pixels reach the screen
++                             // at: Nano lays out on the turned size and draws turned, as the DRM-direct
++                             // home draws its panel (NanoCanvasTurn.h). Linux: the panel's rotation,
++                             // since the hook's buffers are at the panel's own mode (ORIENT). Android
++                             // and the host: 0 (SurfaceFlinger turns the layer).
 +};
 +
 +// Whether this platform can make the layer at all. Android: true. Linux: true only in
@@ -259323,6 +259604,127 @@ index 00000000000..7d880a79b3f
 +    };
 +    EXPECT_EQ("Münze mit Select, dann START", translate("Insert a coin with Select, then press Start", tr));
 +    EXPECT_EQ("Core remap: x.rmp", translate("Core remap: x.rmp", nullptr));
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoCanvasTurn_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoCanvasTurn_test.cpp
+new file mode 100644
+index 00000000000..974fb03bcf3
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoCanvasTurn_test.cpp
+@@ -0,0 +1,115 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// nano/NanoCanvasTurn.h: a canvas Nano draws turned, the Linux overlay over a portrait panel
++// (ORIENT, W40-D4a).
++
++#include "NanoCanvasTurn.h"
++
++#include <gtest/gtest.h>
++
++namespace ct = android::canvasturn;
++
++namespace {
++
++// drmBuildInstallMatrix's cases with no user flips (NanoMenuDrm.cpp): the rotated cases, and the
++// 0-degree install's PRIME y-flip.
++void install(int deg, float out[4]) {
++    switch (deg) {
++        case 90:  out[0] = 0.0f;  out[1] = -1.0f; out[2] = 1.0f;  out[3] = 0.0f;  break;
++        case 180: out[0] = -1.0f; out[1] = 0.0f;  out[2] = 0.0f;  out[3] = -1.0f; break;
++        case 270: out[0] = 0.0f;  out[1] = 1.0f;  out[2] = -1.0f; out[3] = 0.0f;  break;
++        default:  out[0] = 1.0f;  out[1] = -0.0f; out[2] = 0.0f;  out[3] = -1.0f; break;
++    }
++}
++
++struct Ndc {
++    float x, y;
++};
++
++// A column-major mat2 on a point, as the vertex shaders apply uRotation.
++Ndc times(const float m[4], Ndc p) { return {m[0] * p.x + m[2] * p.y, m[1] * p.x + m[3] * p.y}; }
++
++// The plane's copy into the menu buffer (OverlayPlaneEgl.cpp finish): upside down.
++Ndc copied(Ndc p) { return {p.x, -p.y}; }
++
++}  // namespace
++
++TEST(CanvasTurn, Normalized) {
++    EXPECT_EQ(ct::normalized(0), 0);
++    EXPECT_EQ(ct::normalized(90), 90);
++    EXPECT_EQ(ct::normalized(180), 180);
++    EXPECT_EQ(ct::normalized(270), 270);
++    EXPECT_EQ(ct::normalized(360), 0);
++    EXPECT_EQ(ct::normalized(-90), 270);
++    EXPECT_EQ(ct::normalized(45), 0);
++    EXPECT_EQ(ct::normalized(450), 90);
++}
++
++TEST(CanvasTurn, LayoutSizeIsLandscapeOnAPortraitCanvas) {
++    int w = 0, h = 0;
++    ct::layoutSize(90, 480, 640, &w, &h);
++    EXPECT_EQ(w, 640);
++    EXPECT_EQ(h, 480);
++    ct::layoutSize(270, 480, 640, &w, &h);
++    EXPECT_EQ(w, 640);
++    EXPECT_EQ(h, 480);
++    ct::layoutSize(180, 640, 480, &w, &h);
++    EXPECT_EQ(w, 640);
++    EXPECT_EQ(h, 480);
++    ct::layoutSize(0, 1920, 1080, &w, &h);  // a TV: never turned
++    EXPECT_EQ(w, 1920);
++    EXPECT_EQ(h, 1080);
++    ct::layoutSize(33, 480, 640, &w, &h);  // not a turn
++    EXPECT_EQ(w, 480);
++    EXPECT_EQ(h, 640);
++}
++
++// The point of the matrix: after the plane's upside-down copy, every point lands in the menu buffer
++// where the DRM-direct home puts it on the same panel, so the Quick Menu over a game on the panel
++// faces the way the home does.
++TEST(CanvasTurn, TheCopiedCanvasIsTheHomesPicture) {
++    const Ndc points[] = {{0.0f, 0.0f}, {1.0f, 0.0f}, {0.0f, 1.0f}, {-0.5f, 0.75f}, {0.25f, -1.0f}};
++    for (int deg : {0, 90, 180, 270}) {
++        float home[4], canvas[4];
++        install(deg, home);
++        ct::canvasMatrix(home, canvas);
++        for (const Ndc& p : points) {
++            const Ndc a = times(home, p);
++            const Ndc b = copied(times(canvas, p));
++            EXPECT_FLOAT_EQ(a.x, b.x) << deg;
++            EXPECT_FLOAT_EQ(a.y, b.y) << deg;
++        }
++    }
++}
++
++// At no turn the canvas matrix is the identity the overlay has always drawn with.
++TEST(CanvasTurn, NoTurnIsTheIdentity) {
++    float home[4], canvas[4];
++    install(0, home);
++    ct::canvasMatrix(home, canvas);
++    EXPECT_FLOAT_EQ(canvas[0], 1.0f);
++    EXPECT_FLOAT_EQ(canvas[1], 0.0f);
++    EXPECT_FLOAT_EQ(canvas[2], 0.0f);
++    EXPECT_FLOAT_EQ(canvas[3], 1.0f);
++}
++
++TEST(CanvasTurn, SwapsAxes) {
++    EXPECT_FALSE(ct::swapsAxes(0));
++    EXPECT_TRUE(ct::swapsAxes(90));
++    EXPECT_FALSE(ct::swapsAxes(180));
++    EXPECT_TRUE(ct::swapsAxes(270));
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoCatalog_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoCatalog_test.cpp
 new file mode 100644

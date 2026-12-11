@@ -408,6 +408,7 @@ test/unit/NanoButtonMapArcade_test.cpp
 test/unit/NanoButtonMapNano_test.cpp
 test/unit/NanoButtonMapReaders_test.cpp
 test/unit/NanoButtonMap_test.cpp
+test/unit/NanoCanvasTurn_test.cpp
 test/unit/NanoCatalog_test.cpp
 test/unit/NanoCloseLabel_test.cpp
 test/unit/NanoConfirm_test.cpp

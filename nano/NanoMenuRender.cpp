@@ -5972,7 +5972,7 @@ void NanoMenu::bannerLayerRelease(bool hide) {
 // next target in this context; the make-current below keeps that binding).
 void NanoMenu::renderParkedBanner() {
     eglMakeCurrent(mDisplay, mSurface, mSurface, mContext);
-    glViewport(0, 0, mWidth, mHeight);
+    nanoTargetViewport(mWidth, mHeight);   // a turned canvas's own size (ORIENT)
     {   // the overlay's own rotation, as the focus ring does
         const GLuint progs[] = {mShaderProgram, mTextProgram, mParticleProgram, mFxProgram, mXmbProgram};
         const GLint  locs[]  = {mLocRotation, mTextLocRotation, mParticleLocRotation, mFxLocRotation, mXmbLocRotation};
@@ -6833,12 +6833,9 @@ void NanoMenu::render() {
     // sDrmGlRotation alone would collapse the viewport to glViewport(0,0,0,0) - every
     // primitive clipped away while glClear still paints (the "wallpaper blanks to blue /
     // overlay icons vanish but scrim stays" rotation bug). Require sDrmZeroCopy so the
-    // SF-overlay self-rotate renders into the full mWidth x mHeight surface.
-    if (sDrmGlRotation && sDrmZeroCopy) {
-        glViewport(0, 0, sAhbTarget.w, sAhbTarget.h);
-    } else {
-        glViewport(0, 0, mWidth, mHeight);
-    }
+    // SF-overlay self-rotate renders into the full mWidth x mHeight surface. nanoTargetViewport keeps
+    // that rule; a turned canvas (the Linux overlay over a portrait panel, ORIENT) takes its own size.
+    nanoTargetViewport(mWidth, mHeight);
     uploadRotationMatrices();
     // Overlay: show the FULL PS3 WALLPAPER (opaque) ONLY in launcher/no-app state
     // (mOverlayWallpaper). When there is a LIVE APP behind us (the in-game overlay),
@@ -6928,7 +6925,7 @@ void NanoMenu::render() {
             if (mPs3Xmb && mCurrentEffect != 22) {
                 ps3::layoutComputeNative(mWidth, mHeight);
                 ps3bg::render(mWidth, mHeight, mFrameDt, sDrmRotMat,
-                              sDrmActive && sDrmGlRotation, /*compositeToScreen=*/false);
+                              nanoTargetTurned(), /*compositeToScreen=*/false);
             }
         } else {
             // Scrim over a live app: render the wave OFFSCREEN only (never
@@ -6945,7 +6942,7 @@ void NanoMenu::render() {
             if (overlayraise::scrimWave(sOvWave != 0, mpWavesVis, bmapOverAppOnly() || mPromptStandalone)) {
                 ps3::layoutComputeNative(mWidth, mHeight);
                 ps3bg::render(mWidth, mHeight, mFrameDt, sDrmRotMat,
-                              sDrmActive && sDrmGlRotation, /*compositeToScreen=*/mpWavesVis);
+                              nanoTargetTurned(), /*compositeToScreen=*/mpWavesVis);
             }
         }
         // Standard chrome blend (separate-alpha in overlay so opaque white chrome
@@ -6995,7 +6992,7 @@ void NanoMenu::render() {
         if (mPs3Xmb && mCurrentEffect != 22 && !visCovers && !setupBlankDual) {
             ps3::layoutComputeNative(mWidth, mHeight);
             ps3bg::render(mWidth, mHeight, mFrameDt, sDrmRotMat,
-                          sDrmActive && sDrmGlRotation, /*compositeToScreen=*/mpWavesVis);
+                          nanoTargetTurned(), /*compositeToScreen=*/mpWavesVis);
         }
     }
 

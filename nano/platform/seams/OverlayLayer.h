@@ -84,6 +84,11 @@ struct Created {
                              // CU-OVERLAY-SEAM-3). Null elsewhere.
     int width = 0;           // the layer's size (Linux: the game's CRTC, the TV's when docked)
     int height = 0;
+    int turnDeg = 0;         // the quarter turn (0, 90, 180, 270) the layer's pixels reach the screen
+                             // at: Nano lays out on the turned size and draws turned, as the DRM-direct
+                             // home draws its panel (NanoCanvasTurn.h). Linux: the panel's rotation,
+                             // since the hook's buffers are at the panel's own mode (ORIENT). Android
+                             // and the host: 0 (SurfaceFlinger turns the layer).
 };
 
 // Whether this platform can make the layer at all. Android: true. Linux: true only in
