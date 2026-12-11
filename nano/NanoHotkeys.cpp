@@ -544,9 +544,10 @@ void mameProfilesOnce(const std::set<std::string>& skip, const RaFiles& ra, cons
 
 }  // namespace
 
-std::vector<Profile> loadProfiles() {
+std::vector<Profile> loadProfilesFrom(const std::vector<std::string>& dirs) {
     std::map<std::string, Profile> byId;
-    for (const char* dir : kDirs) {
+    for (const std::string& folder : dirs) {
+        const char* dir = folder.c_str();
         DIR* d = opendir(dir);
         if (!d) continue;
         std::vector<std::string> names;
@@ -584,6 +585,7 @@ Host nanoHost() {
     h.arcadeDirs = {"/data/system/nano_xmb/buttonmap/arcade", "/system/etc/nano_xmb/buttonmap/arcade"};
     h.choicesFile = nanoarcade::kChoicesFile;
     h.sidecar = nanoowned::kOwnedFile;
+    h.profileDirs = {kDirs[0], kDirs[1]};
     return h;
 }
 
@@ -602,7 +604,7 @@ void provisionWith(const Host& host, const std::string& skipPkg) {
     if (!skipPkg.empty()) skip.insert(skipPkg);
     const RaFiles ra = filesOf(host);
     const std::string& raConfig = ra.launchCfg;
-    const std::vector<Profile> profiles = loadProfiles();
+    const std::vector<Profile> profiles = loadProfilesFrom(host.profileDirs);
     if (ra.ready) {
         raComboSyncLocked(skip, ra, profiles);     // also with hotkeys off: that puts RetroArch's back
         mameProfilesOnce(skip, ra, host.sidecar);  // not a hotkey: with hotkeys off too
@@ -682,7 +684,7 @@ void raComboSyncWith(const Host& host) {
     if (lock < 0) return;
     if (flock(lock, LOCK_EX) != 0) { close(lock); return; }
     const RaFiles ra = filesOf(host);
-    if (ra.ready) raComboSyncLocked(runningOf(host), ra, loadProfiles());
+    if (ra.ready) raComboSyncLocked(runningOf(host), ra, loadProfilesFrom(host.profileDirs));
     close(lock);
 }
 

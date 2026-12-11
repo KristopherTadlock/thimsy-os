@@ -20,7 +20,10 @@ struct Profile {
     njson::Value json;
 };
 
-// The built-in profiles, with a user file of the same id replacing a built-in one.
+// The profiles in dirs, in order: a later folder's file with the same id replaces an earlier one's.
+std::vector<Profile> loadProfilesFrom(const std::vector<std::string>& dirs);
+// The built-in profiles, with a user file of the same id replacing a built-in one: loadProfilesFrom
+// the platform's folders (nano/platform/seams/HotkeyPaths.h; NanoHotkeysRun.cpp).
 std::vector<Profile> loadProfiles();
 
 // RetroArch's settings files as this platform's launches use them (nanoplat::RetroArchFiles).
@@ -49,9 +52,11 @@ struct Host {
     std::vector<std::string> arcadeDirs;  // the arcade tables: the first that has the core's table, else the last
     std::string choicesFile;              // Game Options > Arcade Layout (nanoarcade::kChoicesFile)
     std::string sidecar;                  // the ownership sidecar (nanoowned::kOwnedFile)
+    std::vector<std::string> profileDirs; // the hotkey profiles' folders (loadProfilesFrom)
 };
 // A Host with Nano's own files: the lock, the arcade tables in /data/system/nano_xmb (to try a table
-// on a device) then /system/etc/nano_xmb, the choices file and the sidecar. running and files unset.
+// on a device) then /system/etc/nano_xmb, the choices file, the sidecar and Android's hotkey profile
+// folders (NanoHotkeysRun.cpp puts the platform's in their place). running and files unset.
 Host nanoHost();
 
 // Applies every profile's provision rules, except for the profiles of skipPkg (the app running now,

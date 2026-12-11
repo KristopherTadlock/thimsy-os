@@ -531,7 +531,8 @@
   "NanoHotkeysRun.cpp": {
    "includes": [
     "nano:NanoHotkeys.h",
-    "nano:NanoPlatform.h"
+    "nano:NanoPlatform.h",
+    "nano:platform/seams/HotkeyPaths.h"
    ]
   },
   "NanoI18n.cpp": {
@@ -2283,6 +2284,11 @@
     "nano:NanoPlatform.h"
    ]
   },
+  "platform/firmware/HotkeyPaths.cpp": {
+   "includes": [
+    "nano:platform/seams/HotkeyPaths.h"
+   ]
+  },
   "platform/firmware/Http.cpp": {
    "includes": [
     "nano:platform/seams/Http.h",
@@ -2768,6 +2774,11 @@
     "shim:compat/include/nanocompat/nanocompat.h"
    ]
   },
+  "platform/host/HotkeyPaths.cpp": {
+   "includes": [
+    "nano:platform/seams/HotkeyPaths.h"
+   ]
+  },
   "platform/host/Http.cpp": {
    "includes": [
     "nano:platform/host/HostControl.h",
@@ -3009,6 +3020,14 @@
   "platform/linux/GamePause.h": {
    "includes": [
     "nano:NanoPlatform.h"
+   ]
+  },
+  "platform/linux/HotkeyPaths.cpp": {
+   "includes": [
+    "nano:NanoEmuDefs.h",
+    "nano:platform/linux/HotkeyPaths.h",
+    "nano:platform/seams/HotkeyPaths.h",
+    "shim:compat/include/cutils/properties.h"
    ]
   },
   "platform/linux/Http.cpp": {
@@ -3660,6 +3679,14 @@
    "includes": [
     "missing:GamePause.h",
     "missing:compat_test_util.h"
+   ]
+  },
+  "platform/linux/tests/hotkeypaths_test.cpp": {
+   "includes": [
+    "missing:HotkeyPaths.h",
+    "missing:compat_test_util.h",
+    "nano:platform/seams/HotkeyPaths.h",
+    "shim:compat/include/cutils/properties.h"
    ]
   },
   "platform/linux/tests/http_test.cpp": {
@@ -8005,6 +8032,12 @@
     ]
    }
   },
+  "platform/firmware/HotkeyPaths.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {}
+  },
   "platform/firmware/Http.cpp": {
    "modules": [
     "gammaos-nano"
@@ -9145,6 +9178,7 @@
    "platform/firmware/FactoryReset.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/FileOps.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/GamePause.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/HotkeyPaths.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Http.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/InputPolicy.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Keyboards.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
