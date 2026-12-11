@@ -195,8 +195,10 @@ void hide(void* const* /*also*/, size_t /*alsoCount*/) {
     }
 }
 
-// The crop is not the hook's: its plane shows the whole menu buffer, transparent around a banner
-// (TODO(OVERLAY-QM): banners over a game on Linux). The visibility goes as show() and hide().
+// The crop is not the hook's: its plane (or path (c)'s quad) shows the whole menu buffer, which the
+// parked banner clears transparent around the banner, so the picture is Android's (CU-W40-D3-4: no
+// banner-sized plane, the cost of a whole transparent plane for a banner's 2 to 4 s is Z6's device
+// check). The visibility goes as show() and hide().
 void setCrop(int /*left*/, int /*top*/, int /*right*/, int /*bottom*/, Visibility vis) {
     pumpPlane();
     std::lock_guard<std::mutex> lock(gMu);
