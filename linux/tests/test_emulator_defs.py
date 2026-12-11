@@ -279,10 +279,25 @@ class DefaultsTest(unittest.TestCase):
     def setUpClass(cls):
         cls.defs = definitions()
 
+    # nano-144's yaba2-2: Beetle Saturn is the Saturn default wherever the device shows it (W39-SYNC035B).
+    BEETLE_SATURN = ("rk3588", "sm8250", "sm8550", "sm8650", "sm8750")
+
     def test_every_family_gets_the_light_defaults(self):
         for family, ram in list(FAMILIES.items()) + [("", 0)]:
             with self.subTest(family=family or "unknown"):
-                self.assertEqual(image_defaults(self.defs, family, ram), self.LIGHT)
+                want = dict(self.LIGHT)
+                if family in self.BEETLE_SATURN:
+                    want["saturn"] = "core:mednafen_saturn"
+                self.assertEqual(image_defaults(self.defs, family, ram), want)
+
+    def test_beetle_saturn_default_matches_where_it_shows(self):
+        """The saturn default's families are mednafen-saturn.json's own, so the default is never a hidden core."""
+        shown = self.defs["mednafen-saturn"]["devices"]["families"]
+        specific = [e for e in self.defs["retroarch"]["defaults"] if e["system"] == "saturn" and "devices" in e]
+        self.assertEqual(len(specific), 1)
+        self.assertEqual(specific[0]["core"], "mednafen_saturn")
+        self.assertEqual(sorted(specific[0]["devices"]["families"]), sorted(shown))
+        self.assertEqual(sorted(shown), sorted(self.BEETLE_SATURN))
 
     def test_nanos_built_in_systems_all_have_one(self):
         built_in = re.findall(r'^\s*\{"[^"]+",\s*"[^"]+",\s*"([a-z0-9]+)",', NANO_XMB.read_text(encoding="utf-8"),
