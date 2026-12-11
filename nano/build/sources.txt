@@ -462,6 +462,7 @@ test/unit/NanoStorageUse_test.cpp
 test/unit/NanoSysInfo_test.cpp
 test/unit/NanoSystemsHeal_test.cpp
 test/unit/NanoTextWrap_test.cpp
+test/unit/NanoTouchMount_test.cpp
 test/unit/NanoTouch_test.cpp
 test/unit/NanoTypec_test.cpp
 test/unit/NanoUsbGuard_test.cpp

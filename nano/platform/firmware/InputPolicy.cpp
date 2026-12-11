@@ -85,6 +85,9 @@ class FirmwareInputPolicy : public nanoplat::InputPolicy {
     // The firmware silences each device as it opens it (deviceOpened), and its home exits on a
     // launch, so the menu is never up over a running game here.
     void silenceGamePad(bool) override {}
+
+    // nano-144's DRM-direct home is calibrated by the osk_touch props alone (touchMapRaw).
+    nanotouch::DigitizerMount digitizerMount() override { return nanotouch::DigitizerMount(); }
 };
 
 }  // namespace

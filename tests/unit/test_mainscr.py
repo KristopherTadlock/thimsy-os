@@ -113,7 +113,7 @@ class PanelTouch(dual.Sections):
         self.assertIn("if (!panelSpace && (mOverlayMode || (sDrmGlRotation && !sDrmActive))) {", mapper)
         self.assertIn("px = nx * spaceW;", mapper)
         # The digitizer's own mounting is still turned back (it is the built-in panel's).
-        self.assertIn("switch (mTouchDevRot) {", mapper)
+        self.assertIn("nanotouch::turnBack(mTouchDevRot, nx, ny);", mapper)   # nano/NanoTouchMount.h (W40-C10)
         zones = dual.function(self.left(INPUT), "void NanoMenu::touchZonesFrame() {")
         self.assertIn("touchSpaceSize(spaceW, spaceH);", zones)
         self.assertIn("TouchZones& tz = touchZonesForInput();", zones)

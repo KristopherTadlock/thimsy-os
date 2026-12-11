@@ -72,6 +72,9 @@ class FakeInput : public nanoplat::InputPolicy {
         }
         event("input", std::string("\"op\":\"silence\",\"on\":") + (on ? "true" : "false"));
     }
+
+    // The host draws no panel of its own: no mounting, as the firmware.
+    nanotouch::DigitizerMount digitizerMount() override { return nanotouch::DigitizerMount(); }
 };
 
 }  // namespace
