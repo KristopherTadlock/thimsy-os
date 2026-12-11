@@ -117,7 +117,7 @@ the game's own project. [PACK-IN-GAMES.txt](PACK-IN-GAMES.txt) and
 | Barlow Semi Condensed Medium and SemiBold, in place of Akrobat (ES-DE's default face) | `/system/etc/nano_xmb/fonts/akrobat-regular.ttf`, `akrobat-semibold.ttf`, with `Barlow-OFL.txt` (`mods/50-nano.sh`) | Copyright 2017 The Barlow Project Authors (Jeremy Tribby) | https://github.com/jpt/barlow/tree/1.422 | SIL Open Font License 1.1 |
 | Minima theme sounds | `ps3xmb/audio/minima_{cursor,ok,back,drill,error}.wav` | GammaOS (TheGammaSqueeze) | https://github.com/TheGammaSqueeze/GammaOSNext | Apache-2.0 |
 | "Retro Arcade Game Music" (the GammaEQ preview loop) | `ps3xmb/audio/preview.wav`, and `preview_fast.wav` in GammaEQ | original_soundtrack (Viacheslav Starostin) | https://pixabay.com/music/upbeat-retro-arcade-game-music-408074/ | Pixabay Content License |
-| "Computer Startup Sound Effect" (the ES-DE home's startup sound) | `/system/etc/nano_xmb/audio/esde_boot.mp3` (`mods/57-boot-sound.sh`) | Dragon Studio | https://pixabay.com/sound-effects/film-special-effects-computer-startup-sound-effect-312870/ | Pixabay Content License |
+| "Computer Startup Sound Effect" (the ES-DE home's startup sound) | `/system/etc/nano_xmb/audio/esde_boot.mp3` (`scripts/boot_sound.sh`, for both builds) | Dragon Studio | https://pixabay.com/sound-effects/film-special-effects-computer-startup-sound-effect-312870/ | Pixabay Content License |
 | Daijishou platform definitions (data, not art) | `ps3xmb/daijishou/*.json` | Copyright (c) 2022 TapiocaFox (Yves Chen) | https://github.com/TapiocaFox/Daijishou | MIT |
 
 The Pixabay Content License allows use in a product such as this one without

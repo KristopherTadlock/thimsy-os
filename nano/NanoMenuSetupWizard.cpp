@@ -45,6 +45,7 @@
 #include "NanoMenuUtils.h" // isQrRomStorageReady() - external-storage readiness gate
 #include "NanoMenuPS3Globe.h" // ps3globe::setTarget - aim the globe at the found zone
 #include "NanoPlatform.h"
+#include "NanoSetupTzLookup.h"   // the time zone lookup on the Http seam (W40-D9a)
 #include "platform/seams/Keyboards.h"   // ime reset (CU-W40-C1)
 
 namespace android {
@@ -369,7 +370,7 @@ int NanoMenu::tzRowFor(const std::string& id, int stdOffMin) {
 }
 
 // Online at the time zone step: set the clock from the internet and look the zone up from the
-// connection's IP address (ipapi.co, then ip-api.com), off the render thread.
+// connection's IP address (ipapi.co, then ip-api.com; NanoSetupTzLookup.h), off the render thread.
 void NanoMenu::tzAutoDetectAsync() {
     int st = mTzAutoState.load();
     if (st == 1 || st == 2) return;   // running, or found: once per setup; a failure tries again
@@ -383,28 +384,13 @@ void NanoMenu::tzAutoDetectAsync() {
             usleep(250 * 1000);
         }
         mTzAutoClockSet = setClockFromInternet();
-        auto fetch = [](const char* cmd) {
-            std::string out;
-            if (FILE* f = popen(cmd, "r")) {
-                char buf[128] = {};
-                if (fgets(buf, sizeof(buf), f)) out = buf;
-                pclose(f);
-            }
-            while (!out.empty() && (out.back() == '\n' || out.back() == '\r' || out.back() == ' ')) out.pop_back();
-            // An Olson id ("America/Los_Angeles"); anything else is an error page.
-            if (out.find('/') == std::string::npos || out.size() > 48) return std::string();
-            for (char c : out)
-                if (!isalnum((unsigned char)c) && c != '/' && c != '_' && c != '-' && c != '+') return std::string();
-            return out;
-        };
         std::string id;
         for (int attempt = 0; attempt < 2 && id.empty(); attempt++) {
             if (attempt) {
                 if (!setupOnline()) break;
                 usleep(1500 * 1000);   // DNS can lag a fresh connection by a moment
             }
-            id = fetch("curl -s --max-time 6 https://ipapi.co/timezone/ 2>/dev/null");
-            if (id.empty()) id = fetch("curl -s --max-time 6 'http://ip-api.com/line/?fields=timezone' 2>/dev/null");
+            id = tzlookup::lookup();   // ipapi.co, then ip-api.com, through the Http seam
         }
         if (id.empty()) { mTzAutoState = 3; return; }
         mTzAutoOffMin = tzStandardOffset(id);
