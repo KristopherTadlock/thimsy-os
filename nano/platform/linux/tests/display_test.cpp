@@ -103,6 +103,7 @@ class FakeKms : public Kms {
         return r_->overlayPlanes;
     }
     void rememberInstallMatrix() override { r_->calls.push_back("matrix"); }
+    void rebuildMatrix() override { r_->calls.push_back("rebuild"); }
     void stop() override {
         r_->calls.push_back("stop");
         r_->active = false;
@@ -531,7 +532,7 @@ TEST_F(DisplayTest, AnOutputLostAtTheTakeBackTurnsToThePanel) {
     rec.calls.clear();
     rec.outputLights = false;  // unplugged while the child ran: the re-splash lit the panels
     ASSERT_TRUE(d->reacquire());
-    EXPECT_EQ(rec.joined(), "takeBack onOutput orientation rot=180");
+    EXPECT_EQ(rec.joined(), "takeBack onOutput orientation rot=180 rebuild");  // the panel's matrix again
     EXPECT_EQ(propOr("sys.thimsy.display.shown"), "panel");
     EXPECT_EQ(propOr("sys.gammaos.display.arranged", ""), "");
 }
@@ -551,6 +552,96 @@ TEST_F(DisplayTest, OnThePanelForADockNotice) {
     d->askPanelForNotice(false);
     EXPECT_EQ(propOr("sys.thimsy.display.panel_notice", ""), "");
     EXPECT_EQ(propOr("sys.gammaos.display.arranged"), "mirror");
+}
+
+// --- The live retarget (W40-D7c, CU-W40-D7-3) ------------------------------------------------------
+
+TEST_F(DisplayTest, ANewOutputIsFollowedInPlace) {
+    property_set("ro.thimsy.device.panel.rotation", "90");
+    property_set("ro.thimsy.device.panel.rotation_source", "device-json");
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    EXPECT_FALSE(followRoute());  // nothing named since
+    EXPECT_FALSE(routePending());
+    // Docked: the session names the monitor. Nano gives the panel up and takes the monitor, unturned,
+    // with the matrix built again for it.
+    rec.calls.clear();
+    property_set("sys.thimsy.display.docked", "1");
+    property_set("sys.thimsy.display.output", "HDMI-A-1");
+    EXPECT_TRUE(routePending());
+    EXPECT_TRUE(followRoute());
+    EXPECT_EQ(rec.joined(), "finish flips planes matrix stop use(HDMI-A-1) takeBack onOutput rot=0 rebuild");
+    EXPECT_EQ(propOr("sys.thimsy.display.shown"), "HDMI-A-1");
+    EXPECT_EQ(propOr("sys.gammaos.display.arranged"), "docked");
+    EXPECT_FALSE(routePending());
+    EXPECT_FALSE(followRoute());
+    // Unplugged: the panel again, at its rotation.
+    rec.calls.clear();
+    property_set("sys.thimsy.display.docked", "0");
+    property_set("sys.thimsy.display.output", "panel");
+    EXPECT_TRUE(followRoute());
+    EXPECT_EQ(rec.joined(), "finish flips planes matrix stop takeBack rot=90 rebuild");
+    EXPECT_EQ(rec.output, "");
+    EXPECT_EQ(propOr("sys.thimsy.display.shown"), "panel");
+    EXPECT_EQ(propOr("sys.gammaos.display.arranged", ""), "");
+}
+
+TEST_F(DisplayTest, TheSameOutputNamedAgainMovesNothing) {
+    property_set("sys.thimsy.display.output", "HDMI-A-1");
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    rec.calls.clear();
+    property_set("sys.thimsy.display.output", "panel");
+    property_set("sys.thimsy.display.output", "HDMI-A-1");  // back before a frame ran
+    EXPECT_FALSE(followRoute());
+    EXPECT_EQ(rec.joined(), "");
+}
+
+TEST_F(DisplayTest, AMoveWaitsForTheWake) {
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    property_set("sys.thimsy.power.state", "sleeping");
+    property_set("sys.thimsy.display.output", "HDMI-A-1");
+    EXPECT_FALSE(routePending());  // no frames kept coming while asleep
+    EXPECT_FALSE(followRoute());
+    property_set("sys.thimsy.power.state", "awake");
+    EXPECT_TRUE(routePending());
+    EXPECT_TRUE(followRoute());
+    EXPECT_EQ(propOr("sys.thimsy.display.shown"), "HDMI-A-1");
+}
+
+TEST_F(DisplayTest, ADockDuringAGameIsLitAtTheTakeBack) {
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    ASSERT_TRUE(d->releaseForChild());
+    property_set("sys.thimsy.display.output", "HDMI-A-1");
+    EXPECT_FALSE(followRoute());  // the child holds the card
+    rec.calls.clear();
+    ASSERT_TRUE(d->reacquire());
+    EXPECT_EQ(rec.joined(), "use(HDMI-A-1) takeBack onOutput rot=0 rebuild");
+    EXPECT_EQ(propOr("sys.thimsy.display.shown"), "HDMI-A-1");
+    EXPECT_FALSE(followRoute());
+}
+
+TEST_F(DisplayTest, AMonitorThatDoesNotLightIsNotTriedAgain) {
+    rec.orientation = "Right Side Up";
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    rec.outputLights = false;
+    property_set("sys.thimsy.display.output", "HDMI-A-1");
+    EXPECT_TRUE(followRoute());
+    EXPECT_EQ(propOr("sys.thimsy.display.shown"), "panel");
+    rec.calls.clear();
+    EXPECT_FALSE(followRoute());  // until the session names another output
+    EXPECT_EQ(rec.joined(), "");
+}
+
+TEST_F(DisplayTest, TheOverlayProcessNeverMoves) {
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, true, nullptr);
+    property_set("sys.thimsy.display.output", "HDMI-A-1");
+    EXPECT_FALSE(followRoute());
+    EXPECT_EQ(rec.joined(), "");
 }
 
 TEST_F(DisplayTest, AnAskWithoutDockingArrangesNothing) {

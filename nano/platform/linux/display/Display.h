@@ -38,10 +38,11 @@
 //   platform's pick) and turns every other CRTC off, the panel's included. A monitor is never turned
 //   (rotation 0, no panel flips), and Nano lays its home out at the monitor's size, since readyToRun
 //   takes its size from the lit display. When the connector cannot be lit (gone, no mode, refused),
-//   the splash lights the panels instead and Nano says so. A change of output while Nano runs is
-//   the session's: it starts Nano again (restart-nano), and the new Nano re-splashes on the named
-//   connector; the size and layout are fixed at readyToRun, so a live retarget in the same process
-//   would draw the home at the old size (DECISIONS.md CU-DISP-OUT-3).
+//   the splash lights the panels instead and Nano says so. A change of output while Nano runs at its
+//   home is followed in place (followRoute below; W40-D7c, DECISIONS.md CU-W40-D7-3, replacing
+//   CU-DISP-OUT-3's restart): the display is given up and taken back as around a game, the take-back
+//   lights the connector the session names now, and the shared NanoMenu takes the new size
+//   (monitorOutputTick), as Android moves its home to a monitor in the same process.
 // - What Nano shows, published after each splash: sys.thimsy.display.shown (the connector name, or
 //   "panel"; cleared as startScanout begins, so an earlier Nano's value is never read as this one's),
 //   which the session compares with what it named, and sys.gammaos.display.arranged, the
@@ -51,7 +52,7 @@
 // - panelAskedForNotice, askPanelForNotice (the dock notices, W37-screen, D-10): the ask is kept in
 //   the process and in sys.thimsy.display.panel_notice ("1" or ""), so a Nano started again reads
 //   an ask an earlier one left. The session's DisplayRoute names the panel while the ask stands and
-//   the monitor again once it is given back; Nano follows by a restart, as for any output change.
+//   the monitor again once it is given back; Nano follows in place, as for any output change.
 // - The colour and the refresh lock (DISPLAY-2): "The colour" and "The refresh lock" below. The
 //   lock is read at startScanout and reacquire and handed to Kms before the splash.
 //
@@ -87,6 +88,7 @@
 
 #include "NanoDisplayColour.h"  // DISPLAY-2: the colour's composition
 #include "NanoPlatform.h"
+#include "thimsy/padd_protocol.h"  // the session's power-state key
 
 namespace nanolinux {
 namespace display {
@@ -110,6 +112,10 @@ class Kms {
     // ("HDMI-A-1"), or "" for the panels (sDrmPlatformOutput, sDrmOutputConnector; DISP-OUT).
     virtual void useOutput(const std::string& connector) = 0;
     virtual bool onOutput() const = 0;           // drmOnPlatformOutput(): the named output is lit
+    // The GL matrix again (sDrmRotMat, sDrmGlRotation) for what the last take-back lit, from the
+    // rotation and the home turn set since: the take-back puts back the matrix of the screen Nano
+    // left, which is wrong when it moved between a turned panel and a monitor (W40-D7c).
+    virtual void rebuildMatrix() = 0;
 
     // DISPLAY-2: the colour ("The colour" below), the refresh lock and the frame hook.
     struct LitCrtc {
@@ -144,6 +150,19 @@ struct Options {
 };
 
 std::unique_ptr<nanoplat::Display> create(std::unique_ptr<Kms> kms, const Options& options = Options());
+
+// The live retarget (W40-D7c, MONITOR-MODES; DECISIONS.md CU-W40-D7-3). Render thread, each frame
+// the home draws (the MonitorModes seam's renderTick). When the session has named another output
+// (sys.thimsy.display.output) since this display last lit one, and the home's display is up: gives
+// the display up and takes it back on the output named now, then true, for the caller to take the
+// new size. Nothing while the device sleeps (sys.thimsy.power.state "sleeping": the move waits for
+// the wake), in the overlay process, while a child holds the card (the take-back reads the output
+// itself) or when the display is not up. A key's change only raises a flag and wakes the render loop;
+// with none, this costs one atomic load.
+bool followRoute();
+// Whether followRoute has a move waiting (the render loop keeps a frame coming for it).
+bool routePending();
+using thimsy::padd::kPowerStateKey;  // the session's: "sleeping", "awake"
 
 // The rotation contract's sources, as degrees (0, 90, 180, 270) in device.json's convention, or -1
 // when the text names no rotation. *(guess, checked on the ARC in G10: Nano's sDrmRotationDeg, from

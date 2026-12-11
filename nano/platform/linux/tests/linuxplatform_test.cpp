@@ -46,6 +46,7 @@ class NoKms : public nanolinux::display::Kms {
     void waitForFlips() override {}
     int disableOverlayPlanes() override { return 0; }
     void rememberInstallMatrix() override {}
+    void rebuildMatrix() override {}
     void stop() override {}
     bool takeBack(int) override { return false; }
     void useOutput(const std::string&) override {}
