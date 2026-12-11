@@ -76,6 +76,8 @@ CONFIG_RE = re.compile(r"^\s*(?:menu)?config\s+(BR2_[A-Za-z0-9_]+)\s*$")
 SOURCE_RE = re.compile(r'^\s*source\s+"\$BR2_EXTERNAL_THIMSY_PATH/([^"]+)"\s*$')
 GITHUB_RE = re.compile(r"^\$\(call github,([^,]+),([^,]+),")
 FULL_COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
+# A hash file's line for a file whose hash waits for its first download (pin_hashes.py fills it).
+PLACEHOLDER_RE = re.compile(r"^#\s*sha256\s+<hash>\s+(\S+)\s*$", re.M)
 
 
 class Report:
@@ -92,12 +94,14 @@ class Report:
 
 
 class Recipe:
-    """The variables a .mk file sets (first value of each), its defines and its eval line."""
+    """The variables a .mk file sets (first value of each, and every value in values), its
+    defines and its eval line."""
 
     def __init__(self, path: Path) -> None:
         self.path = path
         self.lines = path.read_text(encoding="utf-8").split("\n")
         self.vars: Dict[str, str] = {}
+        self.values: Dict[str, List[str]] = {}
         self.defines: List[str] = []
         self.evals: List[str] = []
         self.assigned: List[Tuple[int, str]] = []
@@ -138,6 +142,7 @@ class Recipe:
                 name, value = mo.group(1), re.sub(r"\s+", " ", mo.group(3)).strip()
                 self.assigned.append((n, name))
                 self.vars.setdefault(name, value)
+                self.values.setdefault(name, []).append(value)
 
 
 def package_dirs(linux: Path) -> List[Path]:
@@ -167,6 +172,15 @@ def check_header(rep: Report, rel: str, recipe: Recipe, name: str) -> None:
     want = [HEADER_SEP, "#", "# " + name, "#", HEADER_SEP, ""]
     if recipe.lines[:6] != want:
         rep.error("%s: must start with Buildroot's header block naming %s" % (rel, name))
+
+
+def hash_files(d: Path, name: str) -> List[Path]:
+    """A package's hash files: <pkg>.hash, or one <version>/<pkg>.hash for each version the
+    recipe can pick. Buildroot reads a version folder's file in place of the package
+    folder's (CU-W40-A4-2; to confirm in the pinned tree, G10)."""
+    versioned = sorted(p for p in d.glob("*/%s.hash" % name) if p.is_file())
+    top = d / (name + ".hash")
+    return versioned + ([top] if top.is_file() else [])
 
 
 def check_hash_file(rep: Report, rel: str, path: Path) -> int:
@@ -290,25 +304,35 @@ def lint(linux: Path = LINUX, repo: Optional[Path] = REPO, rep: Optional[Report]
             rep.error("%s: a build.sh tarball package needs _SITE_METHOD = file (legal-info "
                       "saves no source for a local site)" % rel_mk)
 
-        hash_path = d / (name + ".hash")
+        hashes = hash_files(d, name)
         if method == "local" or is_repo_tarball:
-            if hash_path.is_file():
+            if hashes:
                 rep.error("%s: a %s package takes no .hash file here"
                           % (rel_mk, "local" if method == "local" else "build.sh tarball"))
-        elif not hash_path.is_file():
+        elif not hashes:
             if is_core and "TODO" in version:
                 pass  # reported with the core's commit below
             else:
                 rep.error("%s/%s/%s.hash is missing" % (base, name, name))
         else:
-            # A "# sha256  <hash>  <file>" line is a file whose hash waits for its first download.
-            placeholders = re.findall(r"^#\s*sha256\s+<hash>\s+(\S+)",
-                                      hash_path.read_text(encoding="utf-8"), re.M)
-            if check_hash_file(rep, "%s/%s/%s.hash" % (base, name, name), hash_path) == 0:
-                rep.wait("%s: %s.hash has no hash yet (needs the first download)" % (name, name))
-            elif placeholders:
-                rep.wait("%s: %s.hash has no hash yet for %s (needs the first download)"
-                         % (name, name, ", ".join(placeholders)))
+            versions = set(recipe.values.get(prefix + "_VERSION", []))
+            in_folders = [p for p in hashes if p.parent != d]
+            if in_folders and (d / (name + ".hash")).is_file():
+                rep.error("%s/%s/%s.hash: Buildroot does not read it beside version folders' "
+                          "hash files; keep one or the other" % (base, name, name))
+            for p in in_folders:
+                if p.parent.name not in versions:
+                    rep.error("%s/%s/%s/%s.hash: %s is not a %s_VERSION of the recipe"
+                              % (base, name, p.parent.name, name, p.parent.name, prefix))
+            for p in hashes:
+                rel = p.relative_to(d.parent).as_posix()
+                shown = p.relative_to(d).as_posix()
+                placeholders = PLACEHOLDER_RE.findall(p.read_text(encoding="utf-8"))
+                if check_hash_file(rep, "%s/%s" % (base, rel), p) == 0:
+                    rep.wait("%s: %s has no hash yet (needs the first download)" % (name, shown))
+                elif placeholders:
+                    rep.wait("%s: %s has no hash yet for %s (needs the first download)"
+                             % (name, shown, ", ".join(placeholders)))
         # A build.sh tarball package's other downloads (build.sh appends these lines).
         extra = d / "extra-downloads.hash"
         if extra.is_file():

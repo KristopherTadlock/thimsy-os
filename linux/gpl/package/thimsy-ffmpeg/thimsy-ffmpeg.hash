@@ -4,10 +4,10 @@
 # CU-MEDIA-CORE). ffmpeg.org publishes a signature (ffmpeg-9.0.tar.xz.asc), not a
 # hash: check the signature at the first download (TODO.md).
 sha256  7f607a00dd0d28a729d5a4811205812eef01cf6ef6155025febb6f36a9062d52  ffmpeg-9.0.tar.xz
-# TODO(G10): the patch and the licence files get their hashes at the first
-# download, which is not allowed now (nothing is fetched to hash it). With
-# BR2_DOWNLOAD_FORCE_CHECK_HASHES the build refuses them until then. One line
-# per file:
-# sha256  <hash>  0001-v4l2-request.patch
+# The patch: hashed from its download on 2026-12-11 (linux/tools/pin_hashes.py).
+sha256  afd04c202c27081c355d8d34b58a52c4141de26433007e27ed6e0d2093d10d3c  0001-v4l2-request.patch
+# TODO(G10): the licence files get their hashes at the first download of the
+# tarball, which could not be fetched here (DECISIONS.md CU-W40-A4-1). With
+# BR2_DOWNLOAD_FORCE_CHECK_HASHES the build refuses them until then:
 # sha256  <hash>  LICENSE.md
 # sha256  <hash>  COPYING.LGPLv2.1

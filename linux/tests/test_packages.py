@@ -31,6 +31,7 @@ import assets_allowlist as aa  # noqa: E402
 import bt_pack  # noqa: E402
 import check_rcs  # noqa: E402
 import lint_packages as lp  # noqa: E402
+import pin_hashes  # noqa: E402
 
 E3_PACKAGES = ["libthimsy", "thimsy-nano", "thimsy-data", "thimsy-session", "thimsy-padd",
                "thimsy-fonts", "thimsy-gpu-pack", "retroarch", "ppsspp", "scummvm"]
@@ -345,6 +346,25 @@ class ScratchLint(unittest.TestCase):
         self.assertIn("sha256 hash must be 64", errors)
         self.assertIn("thimsy-qux: thimsy-qux.hash has no hash yet", "\n".join(rep.pending))
 
+    def test_version_folders_hash_files(self):
+        """A recipe with two versions keeps a hash file per version (CU-W40-A4-2)."""
+        mk = self.MK.format(name="thimsy-bar", P="THIMSY_BAR").replace(
+            "THIMSY_BAR_VERSION = 1.0\n",
+            "ifeq ($(BR2_X),y)\nTHIMSY_BAR_VERSION = 1.0\nelse\nTHIMSY_BAR_VERSION = 2.0\nendif\n")
+        self.add("thimsy-bar", mk=mk, hash_text=None)
+        good = "sha256  %s  bar.tar.gz\n" % ("1" * 64)
+        self.write("linux/package/thimsy-bar/1.0/thimsy-bar.hash", good)
+        self.write("linux/package/thimsy-bar/2.0/thimsy-bar.hash", good + "# sha256  <hash>  COPYING\n")
+        rep = self.lint()
+        self.assertEqual(rep.errors, [])
+        self.assertEqual(rep.pending, ["thimsy-bar: 2.0/thimsy-bar.hash has no hash yet for COPYING "
+                                       "(needs the first download)"])
+        self.write("linux/package/thimsy-bar/3.0/thimsy-bar.hash", good)
+        self.write("linux/package/thimsy-bar/thimsy-bar.hash", good)
+        errors = "\n".join(self.lint().errors)
+        self.assertIn("3.0 is not a THIMSY_BAR_VERSION", errors)
+        self.assertIn("does not read it beside version folders", errors)
+
     def test_local_and_tarball_sites_take_no_hash(self):
         mk = self.MK.format(name="thimsy-bar", P="THIMSY_BAR").replace(
             "THIMSY_BAR_SITE = https://example.org",
@@ -426,6 +446,91 @@ class ScratchLint(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE_ASSETS, "ASSETS.md, nano/Android.bp or tools/nano-tree are not in this tree")
+class PinHashes(unittest.TestCase):
+    """linux/tools/pin_hashes.py fills the hash files' placeholders from a download (W40-A4)."""
+
+    MK = ScratchLint.MK
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="thimsy-pin-"))
+        self.addCleanup(shutil.rmtree, str(self.dir), True)
+        self.linux = self.dir / "linux"
+        self.dl = self.dir / "dl"
+        self.build = self.dir / "build"
+        self.dl.mkdir()
+
+    def write(self, rel, text):
+        p = self.dir / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf-8")
+        return p
+
+    def package(self, name, hash_text, folder=""):
+        P = lp.prefix_of(name)
+        self.write("linux/package/%s/Config.in" % name, 'config BR2_PACKAGE_%s\n\tbool "x"\n' % P)
+        self.write("linux/package/%s/%s.mk" % (name, name), self.MK.format(name=name, P=P))
+        return self.write("linux/package/%s/%s%s.hash" % (name, folder, name), hash_text)
+
+    def run_tool(self, *extra):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            rc = pin_hashes.main(["--dl", str(self.dl), "--build", str(self.build),
+                                  "--linux", str(self.linux)] + list(extra))
+        return rc, out.getvalue()
+
+    @staticmethod
+    def digest(text):
+        import hashlib
+        return hashlib.sha256(text.encode()).hexdigest()
+
+    def test_fills_downloads_and_licence_files(self):
+        h = self.package("thimsy-foo", "# TODO(G10): wait for the download.\n"
+                         "# One line per file:\n"
+                         "# sha256  <hash>  foo-1.0.tar.gz\n"
+                         "# sha256  <hash>  sub/COPYING\n")
+        self.write("dl/thimsy-foo/foo-1.0.tar.gz", "archive")
+        self.write("build/thimsy-foo-1.0/sub/COPYING", "licence")
+        rc, out = self.run_tool()
+        self.assertEqual(rc, 0, out)
+        lines = h.read_text(encoding="utf-8").splitlines()
+        self.assertTrue(lines[0].startswith("# Hashed from the downloads on "), lines)
+        self.assertNotIn("TODO(G10)", h.read_text(encoding="utf-8"))
+        self.assertIn("sha256  %s  foo-1.0.tar.gz" % self.digest("archive"), lines)
+        self.assertIn("sha256  %s  sub/COPYING" % self.digest("licence"), lines)
+        self.assertEqual(lp.lint(self.linux, None).pending, [])
+
+    def test_a_missing_file_stays_and_the_todo_with_it(self):
+        h = self.package("thimsy-foo", "# TODO(G10): wait.\n# sha256  <hash>  foo-1.0.tar.gz\n"
+                         "# sha256  <hash>  COPYING\n")
+        self.write("dl/thimsy-foo/foo-1.0.tar.gz", "archive")
+        rc, out = self.run_tool()
+        self.assertEqual(rc, 0)
+        text = h.read_text(encoding="utf-8")
+        self.assertIn("TODO(G10)", text)
+        self.assertIn("# sha256  <hash>  COPYING", text)
+        self.assertIn("still waiting: COPYING", out)
+        self.assertIn("check its wording", out)
+
+    def test_version_folder_takes_its_own_build_folder(self):
+        h = self.package("thimsy-foo", "# sha256  <hash>  COPYING\n", folder="1.0/")
+        self.write("build/thimsy-foo-1.0/COPYING", "one")
+        self.write("build/thimsy-foo-2.0/COPYING", "two")
+        self.assertEqual(self.run_tool()[0], 0)
+        self.assertEqual(h.read_text(encoding="utf-8").strip(),
+                         "sha256  %s  COPYING" % self.digest("one"))
+
+    def test_check_finds_a_mismatch_and_dry_run_writes_nothing(self):
+        h = self.package("thimsy-foo", "sha256  %s  foo-1.0.tar.gz\n# sha256  <hash>  COPYING\n"
+                         % ("0" * 64))
+        self.write("dl/foo-1.0.tar.gz", "archive")
+        self.write("build/thimsy-foo-1.0/COPYING", "licence")
+        before = h.read_text(encoding="utf-8")
+        rc, out = self.run_tool("--check", "-n")
+        self.assertEqual(rc, 1)
+        self.assertIn("foo-1.0.tar.gz does not match", out)
+        self.assertEqual(h.read_text(encoding="utf-8"), before)
+
+
 class AssetAllowlist(unittest.TestCase):
     """OA-64 A45 (replacing decision I38's KEEP-only list): thimsy-data installs everything
     committed, except an original ASSETS.md records a replacement for, which the replacement
