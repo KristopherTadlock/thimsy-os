@@ -27,6 +27,7 @@
 
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
@@ -174,6 +175,34 @@ TEST_F(DefinitionsTest, AStandaloneRunsWhenItsProgramIsInstalled) {
     EXPECT_FALSE(emus->appInstalled("org.scummvm.scummvm"));    // no definition
     // OA-22: a device the definition is not for does not show it.
     EXPECT_FALSE(make({"rk3326", 1024})->appInstalled("org.ppsspp.ppsspp"));
+}
+
+// W40-D5b (CU-W40-D5-6): Per-App Actions offers the definitions that run here, by id (what padd
+// matches sys.thimsy.game.definition against), sorted by name.
+TEST_F(DefinitionsTest, PerAppActionsOffersTheDefinitionsThatRunHere) {
+    for (const auto& d : {std::make_pair("retroarch", kRetroarchDef), std::make_pair("ppsspp", kPpssppDef),
+                          std::make_pair("scummvm", kScummvmDef), std::make_pair("drastic", kDrasticDef)})
+        define(emudefs::kImageDir, d.first, d.second);
+    install("/usr/bin/retroarch");
+    install("/usr/bin/ppsspp");
+    install("/usr/share/drastic/drastic-run");   // ScummVM is defined, not installed
+    std::optional<std::vector<nanoplat::PadActionApp>> apps = make({"rk3566", 1024})->padActionApps();
+    ASSERT_TRUE(apps.has_value());
+    std::vector<std::string> got;
+    for (const nanoplat::PadActionApp& a : *apps) got.push_back(a.id + "=" + a.label);
+    EXPECT_EQ(got, (std::vector<std::string>{"drastic=DraStic", "ppsspp=PPSSPP", "retroarch=RetroArch"}));
+    // OA-22: PPSSPP's devices block leaves rk3326 out.
+    got.clear();
+    apps = make({"rk3326", 1024})->padActionApps();
+    ASSERT_TRUE(apps.has_value());
+    for (const nanoplat::PadActionApp& a : *apps) got.push_back(a.id);
+    EXPECT_EQ(got, (std::vector<std::string>{"drastic", "retroarch"}));
+}
+
+TEST_F(EmulatorsTest, PerAppActionsWithNoDefinitionsIsAnEmptyList) {
+    std::optional<std::vector<nanoplat::PadActionApp>> apps = emus->padActionApps();
+    ASSERT_TRUE(apps.has_value());   // Linux lists its own, never Android's packages
+    EXPECT_TRUE(apps->empty());
 }
 
 TEST_F(DefinitionsTest, SafeModeSetsTheUsersDefinitionsAside) {
