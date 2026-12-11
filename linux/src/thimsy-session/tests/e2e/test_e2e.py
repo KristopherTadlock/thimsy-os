@@ -1443,6 +1443,10 @@ class BluetoothAcrossASleep(SessionCase):
         r.tool("bluetoothctl")
 
     def sleep_once(self, n: int) -> None:
+        if n > 1:
+            # A Power press within a second of a wake is the wake's own and is dropped
+            # (KeyMachine's resumeIgnoreMs); the previous test woke the device just now.
+            time.sleep(1.2)
         self.keys("event0", "KEY_POWER 1 0\nKEY_POWER 0 200\n")
         wait_for(lambda: self.log().count("sleep: suspend") >= n, what="sleep %d" % n)
         wait_for(lambda: self.prop("sys.thimsy.power.state") == "awake", what="awake %d" % n)

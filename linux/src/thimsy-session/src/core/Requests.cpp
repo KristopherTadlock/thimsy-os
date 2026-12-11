@@ -127,13 +127,16 @@ int VerbTable::match(std::string_view body, std::string* name, std::string* arg)
     for (const Entry& e : entries_) {
         const std::string& p = e.prefix;
         if (body.size() < p.size() || body.compare(0, p.size(), p) != 0) continue;
-        const bool fits = body.size() == p.size() || p.back() == ':' || body[p.size()] == ':';
+        // A prefix ending in ':' or '-' is open ("perf:fixed-" takes "perf:fixed-on"); a bare word
+        // takes itself or itself and ':' ("launch" takes "launch:now", never "launcher").
+        const bool open = p.back() == ':' || p.back() == '-';
+        const bool fits = body.size() == p.size() || open || body[p.size()] == ':';
         if (!fits) continue;
         if (!best || p.size() > best->prefix.size()) best = &e;
     }
     if (!best) return -1;
     std::string_view rest = body.substr(best->prefix.size());
-    if (best->prefix.back() != ':' && !rest.empty() && rest.front() == ':') rest.remove_prefix(1);
+    if (best->prefix.back() != ':' && best->prefix.back() != '-' && !rest.empty() && rest.front() == ':') rest.remove_prefix(1);
     if (name) *name = best->prefix;
     if (arg) *arg = std::string(rest);
     return best->owner;

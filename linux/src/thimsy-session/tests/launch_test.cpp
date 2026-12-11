@@ -963,6 +963,7 @@ TEST_F(LaunchTest, LeftoversAtStartAndTheSessionStopping) {
     // An earlier session's launch-7, and its keys.
     CgroupTree t(services.root() + "/sys/fs/cgroup", true);
     std::string err;
+    ASSERT_TRUE(t.ensureMounted("", &err)) << err;   // the fake tree's folder, as the session makes it
     ASSERT_TRUE(t.makeLaunch(7, false, 0, 0, &err)) << err;
     services.store().set("sys.thimsy.stage.pid", "999999");
     services.store().set("sys.thimsy.game.definition", "old");

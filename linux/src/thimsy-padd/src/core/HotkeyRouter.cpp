@@ -235,8 +235,10 @@ const HotkeyProfile& HotkeyProfiles::builtIn() {
         f.name = "Other apps";
         f.packages = {"*"};
         f.fallback = true;
+        HotkeyAction none;
+        none.driverName = "none";  // as fallback.json spells it, for the log
         for (const char* a : {"save_state", "load_state", "fast_forward", "rewind", "disc_next"}) {
-            f.actions[a] = HotkeyAction();  // none
+            f.actions[a] = none;
         }
         HotkeyAction quit;
         quit.driver = HotkeyAction::Driver::Exit;

@@ -49,7 +49,7 @@ static char s_dir[256];
 static void path_of(char* out, size_t size, const char* name) { snprintf(out, size, "%s/%s", s_dir, name); }
 
 static void write_text(const char* name, const char* text) {
-    char p[512], tmp[512];
+    char p[512], tmp[520];
     FILE* f;
     path_of(p, sizeof(p), name);
     snprintf(tmp, sizeof(tmp), "%s.tmp", p);

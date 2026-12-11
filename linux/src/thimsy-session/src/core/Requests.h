@@ -65,7 +65,8 @@ class VerbTable {
     // allowed: the built-in reboot takes no argument, so it refuses those bodies.
     bool add(std::string_view prefix, int owner, std::string* err = nullptr);
     // The owner of the longest prefix that matches body, or -1; *name gets the prefix and *arg the
-    // rest.
+    // rest. A prefix ending in ':' or '-' matches any body that starts with it; any other matches
+    // the same word, or the word and ':' with the argument after it.
     int match(std::string_view body, std::string* name, std::string* arg) const;
     bool empty() const { return entries_.empty(); }
     std::vector<std::string> prefixes() const;
