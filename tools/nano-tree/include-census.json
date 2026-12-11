@@ -1781,6 +1781,7 @@
     "nano:NanoScraper.h",
     "nano:NanoSdAdopt.h",
     "nano:NanoSdMove.h",
+    "nano:platform/seams/FileOps.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h",
     "shim:compat/include/utils/SystemClock.h"
@@ -3204,6 +3205,7 @@
     "nano:platform/linux/actions/Network.h",
     "nano:platform/linux/actions/SystemActions.h",
     "nano:platform/linux/actions/WpaCtrl.h",
+    "nano:platform/linux/actions/WpaJoinEvents.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
    ]
@@ -3237,6 +3239,11 @@
   "platform/linux/actions/WpaCtrl.cpp": {
    "includes": [
     "nano:platform/linux/actions/WpaCtrl.h"
+   ]
+  },
+  "platform/linux/actions/WpaJoinEvents.h": {
+   "includes": [
+    "nano:NanoWifiResult.h"
    ]
   },
   "platform/linux/display/Display.cpp": {
