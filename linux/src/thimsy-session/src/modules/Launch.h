@@ -20,11 +20,13 @@
 //      every module's contribution, this module's overlay.md 4.2 variables among them). It writes
 //      sys.thimsy.game.pid and answers "spawned <pid>" with the game's pidfd; at the game's exit it
 //      sends "exited <pid> code|signal <n>".
-//   4. A sleep asks the stage for "freeze sleep" (a sleep step before the game's SIGSTOP) and
+//   4. A power-off or reboot asks the stage to "close" (Module::closeGame, STAGE-2): its ladder lets
+//      the game save before the kill.
+//   5. A sleep asks the stage for "freeze sleep" (a sleep step before the game's SIGSTOP) and
 //      "thaw sleep" (after the wake), each with a 500 ms wait for the answer; without one the
 //      module freezes or thaws the game's cgroup itself, and a stage that answered neither is
 //      taken as hung: the launch is ended (overlay.md 8, guard 4).
-//   5. When the stage exits (or, with no stage, the game), the module writes cgroup.kill on the
+//   6. When the stage exits (or, with no stage, the game), the module writes cgroup.kill on the
 //      launch, waits for the cgroup to empty (the game's DRM fd closes with it), removes the
 //      cgroups, clears the keys and lets Nano come back.
 //
@@ -186,9 +188,18 @@ std::vector<std::string> stageArgv(const std::string& program, const Spec& spec,
 //                      in that order) | frozen sleep | freeze-failed sleep <why> | thawed sleep |
 //                      thaw-failed sleep <why>
 //   session -> stage   spawned <pid> (with the game's pidfd, or none) | spawn-failed <why> |
-//                      exited <pid> code <n> | exited <pid> signal <n> | freeze sleep | thaw sleep
+//                      exited <pid> code <n> | exited <pid> signal <n> | freeze sleep | thaw sleep |
+//                      close | close now (the session's power-off or reboot, Module::closeGame)
 
 constexpr int kChannelVersion = 1;
+// The session closes the game (STAGE-2, W40-D1): the stage's ladder, or Close Game's kill at once.
+constexpr const char* kCloseVerb = "close";
+constexpr const char* kCloseNowVerb = "close now";
+// How long a power-off waits once the stage has the close: thimsy-stage's ladder (src/core/Ladder.h:
+// graceMs 3000, then termMs 3000, then cgroup.kill) and a second for the cgroup to empty; a second
+// for "close now"'s kill alone.
+constexpr Ms kStageCloseWaitMs = 7000;
+constexpr Ms kStageCloseNowWaitMs = 1000;
 
 enum class ChanKind { Hello, Spawn, Frozen, FreezeFailed, Thawed, ThawFailed, Invalid };
 

@@ -190,7 +190,9 @@ TEST(Evdev, FakeNodesCarryTextEvents) {
     Sysfs s(t.root());
     Evdev ev(s, true);
     EXPECT_TRUE(ev.scan());
-    ASSERT_EQ(ev.fds().size(), 2u);  // the power key and the Thimsy pad; not touch, not the pad's source
+    // The power key only: not touch, not the pad's source, and not the Thimsy pad (padd's; the
+    // session's quit combo there went with STAGE-2, W40-D1).
+    ASSERT_EQ(ev.fds().size(), 1u);
     EXPECT_FALSE(ev.scan());
 
     int w = open((t.root() + "/dev/input/event0").c_str(), O_WRONLY | O_NONBLOCK);
@@ -212,11 +214,10 @@ TEST(Evdev, FakeNodesCarryTextEvents) {
     EXPECT_EQ(out[1].time, 53100);
     EXPECT_EQ(out[2].code, KEY_VOLUMEUP);
     EXPECT_EQ(out[2].time, 50000);
-    EXPECT_EQ(out[0].source, KeyEvent::Source::Keys);
 
     unlink((t.root() + "/dev/input/event0").c_str());
     EXPECT_TRUE(ev.scan());
-    EXPECT_EQ(ev.fds().size(), 1u);
+    EXPECT_TRUE(ev.fds().empty());
 }
 
 TEST(Netlink, TextUevents) {
