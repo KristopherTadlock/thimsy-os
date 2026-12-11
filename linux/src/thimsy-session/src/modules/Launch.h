@@ -72,6 +72,8 @@ constexpr const char* kShippedDefinitions = "/usr/share/thimsy/emulators";
 constexpr const char* kGroupFile = "/etc/group";
 constexpr const char* kCgroupMount = "/sys/fs/cgroup";
 constexpr const char* kOverlaySock = "/run/thimsy/overlay.sock";
+// thimsy-rescue's socket, which the plane hook connects to beside overlay.sock (overlay.md 8.1, D13c).
+constexpr const char* kRescueSock = "/run/thimsy/rescue.sock";
 // The plane hook (libthimsy-plane) and Thimsy's SDL2, for LD_PRELOAD (overlay.md 4.2, 3.3). The
 // 32-bit copies: TODO(PLANE-MENU, SDL-PATCH) the armhf packages fix their install paths; these are
 // the expected multilib places. Each is added only when the file is there.

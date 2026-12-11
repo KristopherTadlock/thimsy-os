@@ -160,7 +160,12 @@ void LinuxActions::thawDirect(const nfocus::Focus&, int) { mOpt.stageVerb("resum
 void LinuxActions::power(bool reboot) { mOpt.sessionRequest(reboot ? "reboot" : "poweroff"); }
 void LinuxActions::restartOverlay() { mOpt.stageVerb("overlay-reset"); }
 void LinuxActions::setDropInput(bool on) { mOpt.dropInput(on); }
-void LinuxActions::setRescueActive(bool on) { mOpt.setProp(kRescueActiveKey, on ? "1" : "0"); }
+void LinuxActions::setRescueActive(bool on) {
+    mOpt.setProp(kRescueActiveKey, on ? "1" : "0");
+    // The stage holds the overlay's restart while it is 1 (D13c); Linux has no property watch to tell
+    // it, so it is told on stage.sock too. A stage that cannot be reached has nothing to restart.
+    mOpt.stageVerb(on ? "rescue-active 1" : "rescue-active 0");
+}
 void LinuxActions::log(const std::string& line) { mOpt.log(line); }
 
 int64_t MonoClock::nowMs() {

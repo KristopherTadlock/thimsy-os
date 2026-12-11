@@ -20,6 +20,8 @@ const char* toString(ActKind k) {
         case ActKind::CgroupFreeze: return "cgroup-freeze";
         case ActKind::StartOverlay: return "start-overlay";
         case ActKind::SignalOverlay: return "signal-overlay";
+        case ActKind::StartRescue: return "start-rescue";
+        case ActKind::SignalRescue: return "signal-rescue";
         case ActKind::SetKey: return "set-key";
         case ActKind::ChannelSend: return "channel-send";
         case ActKind::Log: return "log";
@@ -45,6 +47,7 @@ StageCore::StageCore(StageConfig config, StageSetup setup)
       ladder_(config_.ladder, setup_.launch.retroarch(), setup_.haveCgroup),
       runState_(config_.runState, setup_.launch.retroarch()),
       overlay_(config_.respawn),
+      rescue_(config_.respawn),
       watchdog_(config_.heartbeatMs),
       unplug_(setup_.watchOutput, config_.unplugMs) {}
 
@@ -56,6 +59,11 @@ Acts StageCore::start(Ms now) {
     out.push_back(Act::setKey(kKeyStageDisplay, setup_.display));
     // overlay.md 4.4 step 4: the overlay first, parked, then the game.
     if (setup_.overlay) append(&out, startOverlay(now));
+    if (rescueOn()) {
+        // A key left at 1 (a stage that was killed with the CPU menu up) would keep the overlay down.
+        out.push_back(Act::setKey(kKeyRescueActive, "0"));
+        append(&out, startRescue(now));
+    }
     out.push_back(Act::spawnGame());
     return out;
 }
@@ -65,13 +73,41 @@ Acts StageCore::startOverlay(Ms now) {
     return {Act::startOverlay()};
 }
 
+Acts StageCore::startRescue(Ms now) {
+    rescue_.starting(now);
+    return {Act::startRescue()};
+}
+
+bool StageCore::childrenGone() const {
+    return !overlay_.running() && !overlay_.isStarting() && !rescue_.running() && !rescue_.isStarting();
+}
+
+bool StageCore::stopChildren(Ms now, Acts* out) {
+    bool any = false;
+    if (overlay_.running()) {
+        out->push_back(Act::log("the launch is over: SIGTERM to the overlay"));
+        out->push_back(Act::signalOverlay(SIGTERM));
+        any = true;
+    }
+    if (rescue_.running()) {
+        out->push_back(Act::log("the launch is over: SIGTERM to thimsy-rescue"));
+        out->push_back(Act::signalRescue(SIGTERM));
+        any = true;
+    }
+    if (any) {
+        overlayStopAt_ = now + config_.overlayStopMs;
+        exitAt_ = now + 2 * config_.overlayStopMs;
+    }
+    return any;
+}
+
 Acts StageCore::overlayStarted(Ms now, int pid) {
     if (done_) return {};
     overlay_.started(now, pid);
     if (pid > 0 && stopping_) {   // started while the launch ended (finish waited for the fork)
-        overlayStopAt_ = now + config_.overlayStopMs;
-        exitAt_ = now + 2 * config_.overlayStopMs;
-        return {Act::log("the launch is over: SIGTERM to the overlay"), Act::signalOverlay(SIGTERM)};
+        Acts out;
+        stopChildren(now, &out);
+        return out;
     }
     if (pid > 0) return {Act::log("overlay started, pid " + std::to_string(pid))};
     Acts out{Act::log("the overlay could not be started")};
@@ -81,7 +117,7 @@ Acts StageCore::overlayStarted(Ms now, int pid) {
         out.push_back(Act::setKey(kKeyOverlayPath, "none"));
         path_ = "none";
     }
-    if (stopping_) append(&out, exitNow());
+    if (stopping_ && childrenGone()) append(&out, exitNow());
     return out;
 }
 
@@ -91,7 +127,7 @@ Acts StageCore::overlayExited(Ms now) {
     killPending_ = false;
     if (stopping_) {
         overlay_.exited(now, false);
-        return exitNow();
+        return childrenGone() ? exitNow() : Acts();
     }
     Acts out;
     watchdog_.disarm();
@@ -120,6 +156,57 @@ Acts StageCore::resetOverlay(Ms now, const std::string& why) {
         out.push_back(Act::signalOverlay(SIGKILL));
     }
     return out;
+}
+
+Acts StageCore::rescueStarted(Ms now, int pid) {
+    if (done_) return {};
+    rescue_.started(now, pid);
+    if (pid > 0 && stopping_) {   // started while the launch ended (finish waited for the fork)
+        Acts out;
+        stopChildren(now, &out);
+        return out;
+    }
+    if (pid > 0) return {Act::log("thimsy-rescue started, pid " + std::to_string(pid))};
+    Acts out{Act::log("thimsy-rescue could not be started")};
+    if (rescue_.gaveUp()) {
+        out.push_back(Act::log("thimsy-rescue failed 5 times in a minute: not started again; only the overlay's "
+                               "Quick Menu is left"));
+    }
+    if (stopping_ && childrenGone()) append(&out, exitNow());
+    return out;
+}
+
+Acts StageCore::rescueExited(Ms now) {
+    if (done_) return {};
+    // A rescue that died with its menu up left rescue_active at 1: nothing else clears it, and the
+    // overlay never raises while it is set.
+    Acts out;
+    if (rescueActive_) {
+        out.push_back(Act::log("thimsy-rescue exited with its menu up: rescue_active is cleared"));
+        out.push_back(Act::setKey(kKeyRescueActive, "0"));
+        append(&out, setRescueActive(false));
+    }
+    if (stopping_) {
+        rescue_.exited(now, false);
+        if (childrenGone()) append(&out, exitNow());
+        return out;
+    }
+    if (rescue_.exited(now, false)) {
+        out.push_back(Act::log("thimsy-rescue exited; started again in " + std::to_string(rescue_.restartAt() - now) +
+                               " ms"));
+    } else if (rescue_.gaveUp()) {
+        out.push_back(Act::log("thimsy-rescue exited 5 times in a minute: not started again; only the overlay's "
+                               "Quick Menu is left"));
+    }
+    return out;
+}
+
+Acts StageCore::setRescueActive(bool on) {
+    if (on == rescueActive_) return {};
+    rescueActive_ = on;
+    overlay_.hold(on);
+    return {Act::log(on ? "the CPU Quick Menu is up: the overlay's restart waits for it"
+                        : "the CPU Quick Menu is down")};
 }
 
 Acts StageCore::gameSpawned(Ms now, int pid) {
@@ -200,15 +287,10 @@ Acts StageCore::finish(Ms now, int status) {
     runState_.dropHolds(false);
     watchdog_.disarm();
     overlay_.stop();
+    rescue_.stop();
     Acts out;
-    if (overlay_.running()) {
-        out.push_back(Act::log("the launch is over: SIGTERM to the overlay"));
-        out.push_back(Act::signalOverlay(SIGTERM));
-        overlayStopAt_ = now + config_.overlayStopMs;
-        exitAt_ = now + 2 * config_.overlayStopMs;
-        return out;
-    }
-    if (overlay_.isStarting()) {   // its fork result is still to come (overlayStarted)
+    if (stopChildren(now, &out)) return out;
+    if (!childrenGone()) {   // a fork's result is still to come (overlayStarted, rescueStarted)
         exitAt_ = now + config_.overlayStopMs;
         return out;
     }
@@ -221,8 +303,14 @@ Acts StageCore::exitNow() {
     done_ = true;
     overlayStopAt_ = kNever;
     exitAt_ = kNever;
-    return {Act::setKey(kKeyStageDisplay, ""), Act::log("stage exits, status " + std::to_string(exitStatus_)),
-            Act::exit(exitStatus_)};
+    Acts out{Act::setKey(kKeyStageDisplay, "")};
+    if (rescueActive_) {   // the stage stopped waiting for the rescue to exit
+        rescueActive_ = false;
+        out.push_back(Act::setKey(kKeyRescueActive, "0"));
+    }
+    out.push_back(Act::log("stage exits, status " + std::to_string(exitStatus_)));
+    out.push_back(Act::exit(exitStatus_));
+    return out;
 }
 
 StageCore::Answer StageCore::verb(Ms now, const Verb& v, bool fromChannel) {
@@ -269,6 +357,9 @@ StageCore::Answer StageCore::verb(Ms now, const Verb& v, bool fromChannel) {
             break;
         case VerbKind::OverlayReset:
             a.acts = resetOverlay(now, "overlay-reset");
+            break;
+        case VerbKind::RescueActive:
+            a.acts = setRescueActive(v.arg == "1");
             break;
         case VerbKind::Path:
             if (v.arg != path_) {
@@ -348,6 +439,10 @@ Acts StageCore::onTick(Ms now) {
                 out.push_back(Act::log("the overlay ignored SIGTERM: SIGKILL"));
                 out.push_back(Act::signalOverlay(SIGKILL));
             }
+            if (rescue_.running()) {
+                out.push_back(Act::log("thimsy-rescue ignored SIGTERM: SIGKILL"));
+                out.push_back(Act::signalRescue(SIGKILL));
+            }
         }
         if (now >= exitAt_) append(&out, exitNow());
         return out;
@@ -361,6 +456,7 @@ Acts StageCore::onTick(Ms now) {
     append(&out, runState_.onTick(now));
     if (watchdog_.due(now)) append(&out, resetOverlay(now, "no heartbeat for 2 s while the menu is shown"));
     if (overlay_.due(now)) append(&out, startOverlay(now));
+    if (rescue_.due(now)) append(&out, startRescue(now));
     if (unplug_.fire(now)) {
         out.push_back(Act::log("the game's output has been disconnected for 2 s: closing the game"));
         append(&out, close(now));
@@ -375,6 +471,7 @@ Ms StageCore::nextDeadline() const {
     d = earliest(d, runState_.nextDeadline());
     d = earliest(d, watchdog_.nextDeadline());
     d = earliest(d, overlay_.nextDeadline());
+    d = earliest(d, rescue_.nextDeadline());
     d = earliest(d, unplug_.nextDeadline());
     return d;
 }
@@ -389,6 +486,11 @@ std::string StageCore::status() const {
     s += std::string(" ladder=") + toString(ladder_.step());
     s += " overlay=" + std::to_string(overlay_.pid());
     if (overlay_.gaveUp()) s += " overlay-gave-up=1";
+    if (rescueOn()) {
+        s += " rescue=" + std::to_string(rescue_.pid());
+        if (rescue_.gaveUp()) s += " rescue-gave-up=1";
+        if (rescueActive_) s += " rescue-active=1";
+    }
     s += " path=" + path_;
     s += std::string(" heartbeat=") + (watchdog_.armed() ? "armed" : "off");
     return s;

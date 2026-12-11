@@ -16,11 +16,13 @@ void usage(FILE* f) {
     fprintf(f,
             "usage: thimsy-stage --display kms --def ID [--output CONNECTOR] [--rotation DEG]\n"
             "                    [--channel-fd N] [--cgroup DIR] [--launch FILE] [--overlay CMD|none]\n"
-            "                    [--sock PATH] [--sock-fd N] [--overlay-sock PATH] [--sysfs DIR]\n"
-            "                    [--log-dir DIR] [--no-uevents] [--verbose]\n"
+            "                    [--rescue CMD|none] [--sock PATH] [--sock-fd N] [--overlay-sock PATH]\n"
+            "                    [--sysfs DIR] [--log-dir DIR] [--no-uevents] [--verbose]\n"
             "  --channel-fd N  the launch channel (default 3)\n"
             "  --cgroup DIR    the game's cgroup (default: the sibling `game` of /proc/self/cgroup's `stage`)\n"
             "  --overlay CMD   the overlay's command line (default \"/usr/bin/thimsy-nano --overlay\")\n"
+            "  --rescue CMD    the CPU Quick Menu's command line (default \"/usr/bin/thimsy-rescue\"; only with\n"
+            "                  the overlay)\n"
             "  --sock-fd N     serve stage.sock on a listening socket the session bound\n");
 }
 
@@ -73,6 +75,8 @@ int main(int argc, char** argv) {
             ok = value(&o.launchFile);
         } else if (a == "--overlay") {
             ok = value(&o.overlayCmd);
+        } else if (a == "--rescue") {
+            ok = value(&o.rescueCmd);
         } else if (a == "--sock") {
             ok = value(&o.sockPath);
         } else if (a == "--sock-fd") {

@@ -331,3 +331,168 @@ TEST(StageCore, ARefusedVerbIsAnswered) {
     Running r(false);
     EXPECT_EQ(r.reply(0, "dance").compare(0, 6, "error "), 0);
 }
+
+// RESCUE (overlay.md 8.1, D13c): thimsy-rescue beside the overlay.
+namespace {
+
+StageSetup withRescue(bool overlay = true) {
+    StageSetup s = setupFor(false, overlay);
+    s.rescue = true;
+    return s;
+}
+
+// A stage at t=0 with the overlay as pid 50, thimsy-rescue as pid 70 and the game as pid 100.
+struct Rescued {
+    Rescued() : r(false, withRescue(), true) { r.core.rescueStarted(0, 70); }
+    Running r;
+};
+
+}  // namespace
+
+TEST(StageCore, TheRescueStartsBesideTheOverlayAndClearsAStaleKey) {
+    StageCore c(StageConfig(), withRescue());
+    Acts a = c.start(0);
+    const int overlay = indexOf(a, ActKind::StartOverlay);
+    const int rescue = indexOf(a, ActKind::StartRescue);
+    const int spawn = indexOf(a, ActKind::SpawnGame);
+    ASSERT_GE(rescue, 0);
+    EXPECT_LT(overlay, rescue);
+    EXPECT_LT(rescue, spawn);
+    ASSERT_EQ(count(a, ActKind::SetKey, kKeyRescueActive), 1);
+    EXPECT_EQ(a[indexOf(a, ActKind::SetKey, kKeyRescueActive)].value, "0");
+    EXPECT_EQ(a[indexOf(a, ActKind::SetKey)].text, kKeyStageDisplay);   // still the first key
+}
+
+TEST(StageCore, NoRescueWithoutTheOverlayOrWhenTheLaunchHasNone) {
+    StageCore none(StageConfig(), setupFor(false));
+    EXPECT_EQ(count(none.start(0), ActKind::StartRescue), 0);
+    StageCore noOverlay(StageConfig(), withRescue(false));
+    Acts a = noOverlay.start(0);
+    EXPECT_EQ(count(a, ActKind::StartRescue), 0);
+    EXPECT_EQ(count(a, ActKind::SetKey, kKeyRescueActive), 0);
+}
+
+TEST(StageCore, TheOverlaysRestartWaitsWhileTheCpuMenuIsUp) {
+    Rescued x;
+    Running& r = x.r;
+    EXPECT_EQ(r.reply(0, "rescue-active 1"), "ok");
+    EXPECT_TRUE(r.core.rescueActive());
+    r.core.overlayExited(100);                         // a crash: due at 1100, held
+    EXPECT_EQ(count(r.core.onTick(1100), ActKind::StartOverlay), 0);
+    EXPECT_EQ(count(r.core.onTick(60000), ActKind::StartOverlay), 0);
+    EXPECT_EQ(r.core.nextDeadline(), kNever);          // no timer while it waits
+    r.verb(60500, "rescue-active 0");
+    EXPECT_FALSE(r.core.rescueActive());
+    EXPECT_EQ(count(r.core.onTick(60500), ActKind::StartOverlay), 1);
+}
+
+TEST(StageCore, AKillTheRescueAskedForAlsoWaitsForItsMenuToClose) {
+    Rescued x;
+    Running& r = x.r;
+    r.verb(0, "rescue-active 1");
+    Acts a = r.verb(10, "overlay-reset");                // Actions::restartOverlay
+    EXPECT_EQ(count(a, ActKind::SignalOverlay, SIGKILL), 1);
+    r.core.overlayExited(20);
+    EXPECT_EQ(count(r.core.onTick(20), ActKind::StartOverlay), 0);
+    r.verb(5000, "rescue-active 0");
+    EXPECT_EQ(count(r.core.onTick(5000), ActKind::StartOverlay), 1);
+}
+
+TEST(StageCore, ARescueThatDiesWithItsMenuUpClearsTheKeyAndTheHold) {
+    Rescued x;
+    Running& r = x.r;
+    r.verb(0, "rescue-active 1");
+    r.core.overlayExited(10);                           // held
+    Acts a = r.core.rescueExited(500);
+    ASSERT_EQ(count(a, ActKind::SetKey, kKeyRescueActive), 1);
+    EXPECT_EQ(a[indexOf(a, ActKind::SetKey, kKeyRescueActive)].value, "0");
+    EXPECT_FALSE(r.core.rescueActive());
+    a = r.core.onTick(1010);
+    EXPECT_EQ(count(a, ActKind::StartOverlay), 1);      // the overlay's restart goes on
+    EXPECT_EQ(count(a, ActKind::StartRescue), 0);       // the rescue's comes 1 s after its exit
+    EXPECT_EQ(count(r.core.onTick(1500), ActKind::StartRescue), 1);
+}
+
+TEST(StageCore, ARescueThatExitsWithItsMenuDownLeavesTheKey) {
+    Rescued x;
+    Acts a = x.r.core.rescueExited(500);
+    EXPECT_EQ(count(a, ActKind::SetKey), 0);
+    EXPECT_EQ(count(x.r.core.onTick(1500), ActKind::StartRescue), 1);
+}
+
+TEST(StageCore, ARescueThatKeepsCrashingIsGivenUpAndTheOverlayStays) {
+    Rescued x;
+    Running& r = x.r;
+    Ms t = 1000;
+    for (int i = 0; i < 5; ++i) {
+        r.core.rescueExited(t);
+        if (i < 4) {
+            t = r.core.rescue().restartAt();
+            ASSERT_EQ(count(r.core.onTick(t), ActKind::StartRescue), 1) << i;
+            r.core.rescueStarted(t, 80 + i);
+            t += 100;
+        }
+    }
+    EXPECT_TRUE(r.core.rescue().gaveUp());
+    EXPECT_EQ(count(r.core.onTick(t + 100000), ActKind::StartRescue), 0);
+    EXPECT_EQ(r.core.overlay().pid(), 50);
+    EXPECT_EQ(r.core.path(), "unknown");                // the GPU menu's path is untouched
+    EXPECT_NE(r.reply(t, "status").find("rescue-gave-up=1"), std::string::npos);
+}
+
+TEST(StageCore, TheLaunchsEndStopsBothAndWaitsForBoth) {
+    Rescued x;
+    Running& r = x.r;
+    Acts a = r.core.cgroupEmptied(0);
+    EXPECT_EQ(count(a, ActKind::SignalOverlay, SIGTERM), 1);
+    EXPECT_EQ(count(a, ActKind::SignalRescue, SIGTERM), 1);
+    EXPECT_EQ(count(r.core.overlayExited(100), ActKind::Exit), 0);
+    EXPECT_EQ(count(r.core.onTick(200), ActKind::StartRescue), 0);   // nothing restarts now
+    a = r.core.rescueExited(300);
+    EXPECT_EQ(count(a, ActKind::Exit, kExitDone), 1);
+}
+
+TEST(StageCore, ARescueThatIgnoresSigtermIsKilledAndTheKeyIsClearedAtTheExit) {
+    Rescued x;
+    Running& r = x.r;
+    r.verb(0, "rescue-active 1");
+    r.core.cgroupEmptied(0);
+    r.core.overlayExited(10);
+    Acts a = r.core.onTick(1000);
+    EXPECT_EQ(count(a, ActKind::SignalRescue, SIGKILL), 1);
+    a = r.core.onTick(2000);                            // its exit never showed
+    ASSERT_EQ(count(a, ActKind::Exit), 1);
+    EXPECT_EQ(count(a, ActKind::SetKey, kKeyRescueActive), 1);
+}
+
+TEST(StageCore, ARescueForkThatEndsAfterTheLaunchIsStopped) {
+    StageCore c(StageConfig(), withRescue());
+    c.start(0);
+    c.overlayStarted(0, 50);
+    c.gameSpawned(0, 100);
+    Acts a = c.cgroupEmptied(10);                       // the rescue's fork result is still to come
+    EXPECT_EQ(count(a, ActKind::SignalRescue), 0);
+    EXPECT_EQ(count(a, ActKind::Exit), 0);
+    a = c.rescueStarted(20, 70);
+    EXPECT_EQ(count(a, ActKind::SignalRescue, SIGTERM), 1);
+    c.overlayExited(30);
+    EXPECT_EQ(count(c.rescueExited(40), ActKind::Exit), 1);
+}
+
+TEST(StageCore, RescueActiveTakesOnlyZeroOrOne) {
+    Running r(false);
+    EXPECT_EQ(r.reply(0, "rescue-active").compare(0, 6, "error "), 0);
+    EXPECT_EQ(r.reply(0, "rescue-active 2").compare(0, 6, "error "), 0);
+    EXPECT_EQ(r.reply(0, "rescue-active 1"), "ok");
+    EXPECT_EQ(r.reply(0, "rescue-active 0"), "ok");
+}
+
+TEST(StageCore, StatusNamesTheRescue) {
+    Rescued x;
+    x.r.verb(0, "rescue-active 1");
+    const std::string s = x.r.reply(10, "status");
+    EXPECT_NE(s.find("rescue=70"), std::string::npos) << s;
+    EXPECT_NE(s.find("rescue-active=1"), std::string::npos) << s;
+    Running plain(false);
+    EXPECT_EQ(plain.reply(10, "status").find("rescue="), std::string::npos);
+}

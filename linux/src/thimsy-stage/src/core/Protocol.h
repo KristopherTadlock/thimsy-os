@@ -15,6 +15,8 @@
 //   heartbeat                 the overlay's, every 500 ms while the menu is shown (guard 2)
 //   heartbeat off             the menu is hidden: the watchdog stops
 //   overlay-reset             padd's 10 s emergency: as the watchdog firing; the game keeps running
+//   rescue-active <0|1>       thimsy-rescue's CPU Quick Menu is up (1) or down (0), as it sets
+//                             sys.gammaos.nano.rescue_active: the overlay's restart waits while it is up
 //   path <a|b|c|d|none> [why] how the menu reaches the screen (2A.4), as the hook told the overlay
 //   status                    one line of state, for logs and tests
 //
@@ -61,6 +63,7 @@ enum class VerbKind {
     Heartbeat,
     HeartbeatOff,
     OverlayReset,
+    RescueActive,  // arg: "0" or "1"
     Path,
     Status,
     FreezeSleep,  // the launch channel only
@@ -73,7 +76,8 @@ const char* toString(VerbKind k);
 struct Verb {
     VerbKind kind = VerbKind::Invalid;
     unsigned reason = 0;   // Pause, Resume
-    std::string arg;       // Ra: the command; Path: the path letter or "none"; Invalid: why
+    std::string arg;       // Ra: the command; Path: the path letter or "none";
+                           // RescueActive: "0" or "1"; Invalid: why
     std::string why;       // Path: the reason the hook gave ("" when none)
 };
 

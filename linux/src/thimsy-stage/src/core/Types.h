@@ -31,6 +31,8 @@ enum class ActKind {
     CgroupFreeze,   // num: 1 freeze, 0 thaw (the game cgroup's cgroup.freeze)
     StartOverlay,   // fork `nano --overlay` (parked)
     SignalOverlay,  // num: the signal, to the overlay's process group
+    StartRescue,    // fork `thimsy-rescue` (overlay.md 8.1, RESCUE)
+    SignalRescue,   // num: the signal, to thimsy-rescue's process group
     SetKey,         // text: the key, value: its value ("" removes it)
     ChannelSend,    // text: a packet to the session on the launch channel
     Log,            // text: one line for the stage's log
@@ -54,6 +56,8 @@ struct Act {
     static Act cgroupFreeze(bool on) { return Act{ActKind::CgroupFreeze, on ? 1 : 0, {}, {}}; }
     static Act startOverlay() { return Act{ActKind::StartOverlay, 0, {}, {}}; }
     static Act signalOverlay(int sig) { return Act{ActKind::SignalOverlay, sig, {}, {}}; }
+    static Act startRescue() { return Act{ActKind::StartRescue, 0, {}, {}}; }
+    static Act signalRescue(int sig) { return Act{ActKind::SignalRescue, sig, {}, {}}; }
     static Act setKey(std::string key, std::string value) {
         return Act{ActKind::SetKey, 0, std::move(key), std::move(value)};
     }

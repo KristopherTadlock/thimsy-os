@@ -106,6 +106,7 @@ class Stage {
     bool ownSocketFile_ = false;
     pid_t gamePid_ = 0;
     pid_t overlayPid_ = 0;
+    pid_t rescuePid_ = 0;
     std::string raBuf_;
     std::string freezeErr_;   // the latest cgroup.freeze write's failure (empty: it worked), for the channel's answer
     bool exit_ = false;
@@ -204,7 +205,7 @@ bool Stage::setUp() {
             "): the close kills the game's process group instead");
     }
 
-    // The store, for sys.thimsy.stage.display and sys.thimsy.overlay.path.
+    // The store, for sys.thimsy.stage.display, sys.thimsy.overlay.path and rescue_active.
     std::string serr;
     store_ = ConfigStore::open(ConfigStore::defaultRoots(), &serr);
     if (!store_) log("the config store did not open: " + serr);
@@ -267,6 +268,7 @@ bool Stage::setUp() {
     setup.launch = launch_;
     setup.haveCgroup = haveCgroup;
     setup.overlay = opts_.overlayCmd != "none" && !opts_.overlayCmd.empty();
+    setup.rescue = opts_.rescueCmd != "none" && !opts_.rescueCmd.empty();
     setup.watchOutput = ueventFd_ >= 0;
     setup.display = opts_.display;
     core_.reset(new StageCore(StageConfig(), std::move(setup)));
@@ -374,6 +376,23 @@ void Stage::act(const Act& a, std::deque<Act>* more) {
         }
         case ActKind::SignalOverlay:
             signalGroup(overlayPid_, a.num, "overlay");
+            break;
+        case ActKind::StartRescue: {
+            // overlay.md 8.1: it reaches the stage by THIMSY_STAGE_SOCK and serves rescue.sock, whose
+            // path the session gives the game (THIMSY_RESCUE_SOCK).
+            ChildSpec spec;
+            spec.argv = splitWords(opts_.rescueCmd);
+            spec.env = {std::string(kStageSockEnv) + "=" + sockPath_};
+            spec.logFile = opts_.logDir + "/rescue.log";
+            std::string err;
+            pid_t pid = spawnChild(spec, &err);
+            if (pid < 0) log("thimsy-rescue: " + err);
+            rescuePid_ = pid > 0 ? pid : 0;
+            follow(core_->rescueStarted(monotonicMs(), pid));
+            break;
+        }
+        case ActKind::SignalRescue:
+            signalGroup(rescuePid_, a.num, "thimsy-rescue");
             break;
         case ActKind::SetKey:
             if (!store_) {
@@ -586,6 +605,12 @@ void Stage::onSignal() {
                                          : "code " + std::to_string(WEXITSTATUS(st))) + ")");
                     overlayPid_ = 0;
                     execute(core_->overlayExited(now));
+                } else if (p == rescuePid_) {
+                    log("thimsy-rescue " + std::to_string(p) + " exited (" +
+                        (WIFSIGNALED(st) ? "signal " + std::to_string(WTERMSIG(st))
+                                         : "code " + std::to_string(WEXITSTATUS(st))) + ")");
+                    rescuePid_ = 0;
+                    execute(core_->rescueExited(now));
                 }
             }
         } else if (si.ssi_signo == SIGTERM || si.ssi_signo == SIGINT) {

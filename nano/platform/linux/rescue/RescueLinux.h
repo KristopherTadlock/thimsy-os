@@ -28,7 +28,7 @@
 //            session's `poweroff` and `reboot`; restartOverlay: `overlay-reset`; setDropInput: the
 //            intercept lease on thimsy-rescue's own tap connection (a callback, the main's input);
 //            setRescueActive: sys.gammaos.nano.rescue_active (the overlay leaves the raise to the
-//            CPU menu, the stage holds the overlay's respawn); clearSummon: nothing (padd's
+//            CPU menu) and the stage's `rescue-active` (it holds the overlay's respawn); clearSummon: nothing (padd's
 //            summons are records, not held keys); raiseHome: nothing (no overlay home on Linux).
 //
 // Everything outside the process is behind Options' functions, so the host tests run the whole
