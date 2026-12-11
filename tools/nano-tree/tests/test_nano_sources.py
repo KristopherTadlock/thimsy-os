@@ -134,6 +134,15 @@ class AgainstAndroidBp(unittest.TestCase):
     def test_scrape(self):
         self.assertEqual(sorted(self.src["scrape"]), sorted(self.module_srcs("gammaos-nano-scrape")))
 
+    def test_rescue(self):
+        """[rescue] is nano-rescue's srcs less its Android main (rescue/), what [core] holds and what
+        is the firmware's alone (the binder suspend client): thimsy-rescue's shared files
+        (CU-W40-D13-1)."""
+        want = [p for p in self.module_srcs("nano-rescue")
+                if not p.startswith("rescue/") and p not in self.src["core"] and p not in self.src["firmware"]]
+        self.assertTrue(want)
+        self.assertEqual(sorted(self.src["rescue"]), sorted(want))
+
     def test_test_unit(self):
         """[test-unit]'s production files are gammaos_nano_unit_tests' (no more, no fewer), and its
         tests are test/unit/*_test.cpp without drastic-nano's."""

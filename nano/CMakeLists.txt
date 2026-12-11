@@ -29,11 +29,14 @@
 #                                 NANO_WITH_MEDIA (CU-IMG)
 #   nano_stubs           static   compat/stubs/src/*.cpp (B.4's layer-2 stubs; G4)
 #   nano_core            static   [core], minus the files a feature switch leaves out (cmake/features.cmake)
-#   nano_platform_linux  static   [linux] minus main_linux.cpp and ShellGate.cpp, plus [drm]   (G9)
+#   nano_platform_linux  static   [linux] minus main_linux.cpp, ShellGate.cpp and rescue_main.cpp,
+#                                 plus [drm]                                                     (G9)
 #   nano_shellgate       static   platform/linux/ShellGate.cpp (the --wrap targets, B.5)        (G9)
 #   nano_platform_host   static   [host] minus main_headless.cpp                                (G5)
 #   nano_glstub          static   test/host/glstub/glue.c (the hand-written part)               (G5)
 #   thimsy-nano          exe      main_linux.cpp, the generated [dropped-linux] stubs           (G9)
+#   nano_rescue          static   [rescue] (nano-rescue's shared core)                    (W40-D13a)
+#   thimsy-rescue        exe      platform/linux/rescue/rescue_main.cpp                   (W40-D13a)
 #   thimsy-nano-scrape   exe      [scrape]
 #   nano-headless        exe      main_headless.cpp, the generated stubs and GL stub            (G5)
 #   nano_unit_tests      custom   one program per test/unit/*_test.cpp (unit-closure.txt), CTest
@@ -161,6 +164,7 @@ set(NANO_STUBGEN_FROM ${NANO_SRC_dropped_linux} ${NANO_LEFT_OUT})
 # The fixed parts of the platform sections (G9's and G5's files).
 set(NANO_LINUX_MAIN "platform/linux/main_linux.cpp")
 set(NANO_LINUX_SHELLGATE "platform/linux/ShellGate.cpp")
+set(NANO_LINUX_RESCUE_MAIN "platform/linux/rescue/rescue_main.cpp")
 set(NANO_LINUX_DRM_BUFFERS "platform/linux/display/DrmBuffersGbm.cpp")
 set(NANO_LINUX_EGL_WRAPS "platform/linux/display/EglWraps.cpp")
 set(NANO_LINUX_WRAPS_FILE "${NANO_DIR}/platform/linux/linker-wraps.txt")
@@ -442,7 +446,7 @@ if(NANO_BUILD_LINUX)
     nano_dep_standard(alsa REQUIRED)
 
     set(_plat ${NANO_SRC_linux} ${NANO_SRC_drm})
-    list(REMOVE_ITEM _plat "${NANO_LINUX_MAIN}" "${NANO_LINUX_SHELLGATE}")
+    list(REMOVE_ITEM _plat "${NANO_LINUX_MAIN}" "${NANO_LINUX_SHELLGATE}" "${NANO_LINUX_RESCUE_MAIN}")
     list(TRANSFORM _plat PREPEND "${NANO_DIR}/")
     if(NANO_WITH_MEDIA)
         list(APPEND _plat ${NANO_COMPAT_MEDIA_SOURCES})
@@ -466,6 +470,21 @@ if(NANO_BUILD_LINUX)
     nano_link_group(thimsy-nano nano_platform_linux nano_core)
     nano_wrap(thimsy-nano ${NANO_LINUX_WRAPS})
     install(TARGETS thimsy-nano RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+
+    # thimsy-rescue (RESCUE, CU-W40-D13-1): the CPU Quick Menu, [rescue] (nano-rescue's shared core)
+    # over the platform's rescue/ files. Its code calls no EGL, GLES or GBM, so a GPU the game
+    # wedged cannot stop it; the archives give it only the objects it reaches.
+    if(NOT NANO_LINUX_RESCUE_MAIN IN_LIST NANO_SRC_linux)
+        message(FATAL_ERROR "nano: sources.txt's [linux] lacks ${NANO_LINUX_RESCUE_MAIN} (W40-D13a)")
+    endif()
+    set(_rescue ${NANO_SRC_rescue})
+    list(TRANSFORM _rescue PREPEND "${NANO_DIR}/")
+    add_library(nano_rescue STATIC ${_rescue})
+    target_link_libraries(nano_rescue PUBLIC nano_core PRIVATE nano_flags)
+    add_executable(thimsy-rescue "${NANO_DIR}/${NANO_LINUX_RESCUE_MAIN}")
+    target_link_libraries(thimsy-rescue PRIVATE nano_rescue nano_flags)
+    nano_link_group(thimsy-rescue nano_platform_linux nano_core)
+    install(TARGETS thimsy-rescue RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 endif()
 
 # --- the host: nano_platform_host, nano_glstub and nano-headless (G5) -------------------------------
@@ -657,7 +676,7 @@ endif()
 # --- summary ---------------------------------------------------------------------------------------
 set(_built "nano_compat nano_stubs")
 foreach(_t nano_core nano_platform_linux nano_shellgate nano_platform_host nano_glstub thimsy-nano
-           thimsy-nano-scrape nano-headless nano_unit_tests)
+           thimsy-rescue thimsy-nano-scrape nano-headless nano_unit_tests)
     if(TARGET ${_t})
         string(APPEND _built " ${_t}")
     endif()

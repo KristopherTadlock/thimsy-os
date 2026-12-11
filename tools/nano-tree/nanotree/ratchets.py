@@ -54,15 +54,15 @@ def feature_files(nano_dir: str) -> List[str]:
 
 
 def linux_shared_sources(nano_dir: str) -> List[str]:
-    """The shared files the Linux build compiles: nano/build/sources.txt's [core], [drm] and [scrape]
-    (less the feature-switch files, all off on Linux), then every top-level nano/*.h and *.inc. Never
+    """The shared files the Linux build compiles: nano/build/sources.txt's [core], [drm], [scrape] and
+    [rescue] (less the feature-switch files, all off on Linux), then every top-level nano/*.h and *.inc. Never
     platform/** (each platform's own implementation) or compat/ (the shim layer)."""
     from .sources import SourceList
     sl = SourceList.load(os.path.join(nano_dir, "build", "sources.txt"))
     skip = set(feature_files(nano_dir))
     out: List[str] = []
     seen: Set[str] = set()
-    for section in ("core", "drm", "scrape"):
+    for section in ("core", "drm", "scrape", "rescue"):
         for f in sl[section]:
             if f in skip or f in seen or f.startswith((PLATFORM_DIR, "compat/")):
                 continue
