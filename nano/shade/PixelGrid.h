@@ -11,8 +11,9 @@
  *
  * A port of Android's ThimsyPixelGrid (frameworks/native/libs/renderengine/skia/filters/
  * ThimsyPixelGrid.cpp and .h in patches/thimsy/0001-thimsy.patch, nano-144 ad08f59d, 2b90598d,
- * ed72365b, and 3ba12d96: grids from 1.1 to 1.5 texels per pixel through the exact fit of raw lines,
- * pixel_grid_plan.md section 16), with the same rules, tuning and arithmetic, step for step, and
+ * ed72365b, 3ba12d96: grids from 1.1 to 1.5 texels per pixel through the exact fit of raw lines,
+ * pixel_grid_plan.md section 16, and builds 49 and 50: sharp grids, fractions of coarse grids, the
+ * art-grid check, overlays, snap-back and the verified lock), with the same rules, tuning and arithmetic, step for step, and
  * Android's crop geometry (gammaCropScale, ThimsySurfaceFilter.h). Until Android's SurfaceFlinger moves to this copy at its
  * next AOSP window (SA1), its C++ is the reference: a host test runs both on the same synthetic
  * frames and requires the same locks after every frame (linux/src/libthimsy-shade/tests/
@@ -96,6 +97,17 @@ typedef struct {
     int bob_pairs;
     double bob_tolerance;      /* cycles away from 1/2 */
     int64_t bob_hold_ns;
+    /* A lock whose content has stayed at least a native pixel inside it at one end for this long
+     * counts as moved: content that widened it and went away (an on-screen notification in the black
+     * bar) no longer holds its count or grid, so it snaps back to the picture. Both ends shrunk is a
+     * move at once; one end waits this long, as dark scenery at one edge may come back. */
+    int64_t snap_back_ns;
+    /* A held lock is checked again on up to this many distinct frames when an on-screen notification
+     * in a bar comes or goes, and when the other axis's lock changes while this one is suspect (made
+     * while the other axis had no lock, or with a notification up): a coarser grid that a fresh
+     * estimate finds decisively on lock_frames of them replaces it; one that finds the lock's own grid
+     * ends the check, not the suspicion. */
+    int verify_frames;
 } pg_tuning;
 
 /* Android's Tuning defaults. */
@@ -164,7 +176,14 @@ typedef struct {
 
 typedef enum {
     PG_BILINEAR = 0, /* piecewise linear between the native centres */
-    PG_PLATEAU = 1   /* nearest or sharp bilinear: flat with steps at the native boundaries */
+    PG_PLATEAU = 1,  /* nearest or sharp bilinear: flat with steps at the native boundaries */
+    /* Sharp bilinear, exactly: flat, with each step a ramp `ramp` texels wide centred on its boundary
+     * (linear, or a smoothstep when `smooth`). Area coverage of the nearest picture (sharp-
+     * shimmerless; RetroArch's sharp bilinear at whole scales) is a linear ramp 1 texel wide, an
+     * integer prescale with nearest then bilinear (PCSX2's Bilinear (Sharp), a picture doubled by an
+     * emulator's internal resolution) one prescaled pixel wide, s / M; PPSSPP's UpscaleSharpBilinear a
+     * smoothstep 1 texel wide. Only the exact fit finds it (the fine stage). */
+    PG_SHARP = 2
 } pg_grid_type;
 
 /* Native pixel k covers [origin + k*s, origin + (k + 1)*s), k = 0 .. n - 1. */
@@ -173,6 +192,8 @@ typedef struct {
     double origin;
     int n;
     pg_grid_type type;
+    double ramp; /* PG_SHARP: the steps' width, in texels (< s) */
+    int smooth;  /* PG_SHARP: smoothstep ramps */
 } pg_grid;
 
 typedef enum { PG_EVIDENCE_NONE = 0, PG_EVIDENCE_UNSTABLE, PG_EVIDENCE_GRID } pg_evidence;
@@ -220,6 +241,9 @@ typedef struct {
     double w;
 } pg_edge_end;
 
+/* The coarse stage's frequencies at most: 16 peaks of each event kind's spectrum and their mirrors. */
+#define PG_MAX_GRID_FREQS 64
+
 typedef struct {
     pg_events plateau;
     pg_events bilinear;
@@ -234,6 +258,10 @@ typedef struct {
     double fit_values[PG_EXACT_LINES][PG_MAX_LEN];
     double fit_scratch[5 * PG_MAX_LEN + 16];
     int fit_k[PG_MAX_LEN];
+    /* The coarse stage's grids whose phase runs straight through the span (estimate's `phased`): two
+     * per frequency tried at most. */
+    pg_grid phased[2 * PG_MAX_GRID_FREQS];
+    int phased_count;
 } pg_workspace;
 
 /* The measured span: first to last index that is not a bar (black, or uniform with the colour of the
@@ -339,6 +367,19 @@ typedef struct {
     int phase_count;
     int64_t bob_until;
 
+    /* Since when the content has been inside the lock, or inside the span it was locked on, at one
+     * end only (snap_back_ns), or -1. measured: this frame's span, for lock_to; lock_span: the span when
+     * the lock was made. */
+    int64_t shrink_since;
+    pg_span measured;
+    pg_span lock_span;
+    /* This frame's content had a notification in a bar left out (withoutOverlay). */
+    int overlay;
+    int suspect;
+    int verify;        /* distinct frames left to check the lock on */
+    int verify_frames; /* frames a coarser decisive grid was found on, in a row */
+    pg_grid verify_grid;
+
     /* Grids under exact_below: after PG_FINE_TRIES_BEFORE_SPACING tries that found none, a try waits
      * PG_FINE_EVERY - 1 distinct frames with candidates, and after PG_FINE_TRIES_BEFORE_BACKOFF,
      * PG_FINE_BACKOFF_EVERY - 1. A frame without the raw lines tries nothing and doesn't count.
@@ -358,6 +399,8 @@ void pg_axis_tracker_init(pg_axis_tracker* a, int vertical, const pg_tuning* tun
 void pg_axis_tracker_reset(pg_axis_tracker* a);
 /* One analysed frame. Returns 1 when the lock changed. */
 int pg_axis_tracker_push(pg_axis_tracker* a, const pg_profile* p, int64_t time_ns, pg_workspace* ws);
+/* Check the held lock again on the next verify_frames distinct frames (verify; see pg_tuning). */
+void pg_axis_tracker_verify(pg_axis_tracker* a);
 /* Whether the next frames' profiles should have the raw lines (wantsLines): a lock under exact_below
  * is checked on them on every frame, and grids under it are tried on the frames given to them. Pass A
  * reads them only then. */
@@ -409,7 +452,8 @@ typedef struct {
 } pg_tap_run;
 
 /* Native pixel k of a bilinear grid under exact_below texels per pixel, where a knot's segments often
- * hold one texel centre each and no two taps rebuild it (exactTaps): `count` contiguous texels in
+ * hold one texel centre each and no two taps rebuild it (or of a sharp grid, with no flat texel in
+ * every pixel) (exactTaps): `count` contiguous texels in
  * [lo, hi), inside the grid, whose weights rebuild it exactly from a frame scaled from the grid, the
  * window with the least noise; summing to 1. At the grid's ends, where the texture clamp leaves too
  * few texels, the nearest to exact (*exact says which; exact may be NULL). */
@@ -468,22 +512,27 @@ typedef struct {
     int texel; /* the texel baseline */
 } pg_resample_axis;
 
-/* Pass B's uniforms for one texel axis: native pixel k (mode 1 plateau, 2 bilinear, 3 bilinear under
- * exact_below texels per pixel, from the tap tables) or texel lo + k (mode 0), from the texels in
- * [lo, hi). */
+/* Pass B's uniforms for one texel axis: native pixel k (mode 1 plateau, or sharp with a flat texel in
+ * every pixel; 2 bilinear; 3 bilinear under exact_below texels per pixel, or sharp without, from the
+ * tap tables) or texel lo + k (mode 0), from the texels in [lo, hi). `type`, `ramp` and `smooth` are
+ * the lock's model, for the tables. */
 typedef struct {
     int mode;
     double s, origin;
     int lo, hi;
     int size; /* pixels along this axis */
+    pg_grid_type type;
+    double ramp;
+    int smooth;
 } pg_recon_axis;
 
 /* Pass B's uniforms for one axis of lock (origin relative to the region [lo, hi)). */
 pg_recon_axis pg_recon_axis_of(const pg_axis_lock* lock, int lo, int hi);
 
 /* Every pixel of one Pass B axis (r->size of them, into out, which holds cap): texel lo + k (mode 0),
- * the native centre's texel (1, plateau), pg_native_taps (2, bilinear from exact_below texels per
- * pixel), pg_exact_taps (3, bilinear under it) (axisTaps). When either axis is mode 3, Pass B reads
+ * the native centre's texel (1, plateau, or sharp with a flat texel in every pixel), pg_native_taps
+ * (2, bilinear from exact_below texels per pixel), pg_exact_taps (3, bilinear under it, or sharp
+ * without, on the lock's model) (axisTaps). When either axis is mode 3, Pass B reads
  * both axes' taps from tables. Returns r->size, or 0 when it is over cap or not positive. */
 int pg_axis_taps(const pg_recon_axis* r, pg_tap_run* out, int cap, pg_tap_cache* cache);
 

@@ -8,15 +8,15 @@
 // for the raw lines must be the same, bit for bit. Then the planning functions (planResample,
 // planNative, nativeTaps, sharpCoordinate, layerRegion, uprightOf, formatState), the exact fit and
 // Pass B's tap tables (exactTaps, exactTapCount, axisTaps, tapCount, packTaps, floatToHalf) on the
-// same inputs. nano-144 3ba12d96 (grids from 1.1 to 1.5 texels per pixel) brought the fine cases.
+// same inputs. nano-144 3ba12d96 (grids from 1.1 to 1.5 texels per pixel) brought the fine cases;
+// builds 49 and 50 the sharp grids, fractions, grids inside a wider union, overlays and snap-back,
+// and the verified lock (its overlay and suspect flags are compared after every frame too).
 //
 // The Makefile (make check) extracts ThimsyPixelGrid.h, ThimsyPixelGrid.cpp and
 // ThimsyPixelGrid_test.cpp from patches/thimsy/0001-thimsy.patch, turns the Android tests into unused
 // functions (pixel_grid_body.cpp, as tests/unit/test_thimsy_pixel_grid.py does for its reference
 // dump) so only their frame generator is used, and links this file with the C++ reference and the C
 // object PixelGrid.c compiled as C11. Both are built with the same flags and -ffp-contract=off.
-//
-// Written, not yet compiled (OA-36).
 
 #include "pixel_grid_body.cpp"
 
@@ -46,15 +46,27 @@ void toC(const AxisProfile& a, pg_profile* p) {
         p->lines[i] = a.lines[i];
 }
 
+pg_grid_type toC(GridType t) {
+    return t == GridType::Plateau ? PG_PLATEAU : t == GridType::Sharp ? PG_SHARP : PG_BILINEAR;
+}
+
+pg_grid toC(const Grid& g) {
+    pg_grid c;
+    c.s = g.s;
+    c.origin = g.origin;
+    c.n = g.n;
+    c.type = toC(g.type);
+    c.ramp = g.ramp;
+    c.smooth = g.smooth ? 1 : 0;
+    return c;
+}
+
 pg_axis_lock toC(const AxisLock& l) {
     pg_axis_lock c;
     pg_axis_lock_init(&c);
     c.locked = l.locked;
     c.bob = l.bob;
-    c.grid.s = l.grid.s;
-    c.grid.origin = l.grid.origin;
-    c.grid.n = l.grid.n;
-    c.grid.type = l.grid.type == GridType::Plateau ? PG_PLATEAU : PG_BILINEAR;
+    c.grid = toC(l.grid);
     return c;
 }
 
@@ -79,8 +91,8 @@ pg_rect toC(const Rect& r) {
 }
 
 bool same(const Grid& a, const pg_grid& b) {
-    return a.s == b.s && a.origin == b.origin && a.n == b.n &&
-           (a.type == GridType::Plateau) == (b.type == PG_PLATEAU);
+    return a.s == b.s && a.origin == b.origin && a.n == b.n && toC(a.type) == b.type && a.ramp == b.ramp &&
+           a.smooth == (b.smooth != 0);
 }
 
 bool same(const AxisLock& a, const pg_axis_lock& b) {
@@ -109,18 +121,20 @@ bool same(const AxisProfile& a, const pg_profile& b) {
     return true;
 }
 
-std::string describe(const AxisLock& l) {
-    char buf[128];
-    std::snprintf(buf, sizeof(buf), "locked=%d bob=%d s=%.17g o=%.17g n=%d %s", l.locked, l.bob, l.grid.s,
-                  l.grid.origin, l.grid.n, l.grid.type == GridType::Plateau ? "plateau" : "bilinear");
-    return buf;
+const char* typeName(pg_grid_type t) {
+    return t == PG_PLATEAU ? "plateau" : t == PG_SHARP ? "sharp" : "bilinear";
 }
 
 std::string describe(const pg_axis_lock& l) {
-    char buf[128];
-    std::snprintf(buf, sizeof(buf), "locked=%d bob=%d s=%.17g o=%.17g n=%d %s", l.locked, l.bob, l.grid.s,
-                  l.grid.origin, l.grid.n, l.grid.type == PG_PLATEAU ? "plateau" : "bilinear");
+    char buf[160];
+    std::snprintf(buf, sizeof(buf), "locked=%d bob=%d s=%.17g o=%.17g n=%d %s ramp=%.17g%s", l.locked, l.bob,
+                  l.grid.s, l.grid.origin, l.grid.n, typeName(l.grid.type), l.grid.ramp,
+                  l.grid.smooth ? " smooth" : "");
     return buf;
+}
+
+std::string describe(const AxisLock& l) {
+    return describe(toC(l));
 }
 
 // --- Both trackers side by side ------------------------------------------------------------------
@@ -151,6 +165,9 @@ struct Pair {
     CBuffer<float> ly{cAllocN<float>(PG_LINES_LEN)};
     CBuffer<pg_workspace> ws{cAlloc<pg_workspace>()};
     int frames = 0;
+    // What the frames reached (on the C++ side, which the C side then matched): a sharp lock, a
+    // notification left out of a span (overlay), a suspect lock.
+    int sharpFrames = 0, overlayFrames = 0, suspectFrames = 0;
     // Pass A reads the raw lines only when the tracker asked for them, two frames before (Pass A of
     // a frame is drawn before the worker has the frame before it), as Android's pushAsked models.
     bool onlyAsked = false;
@@ -222,6 +239,20 @@ struct Pair {
         if (cpp.horizontalTracker().phaseHistory() != static_cast<size_t>(c->x.phase_count) ||
             cpp.verticalTracker().phaseHistory() != static_cast<size_t>(c->y.phase_count))
             ok = false;
+        // nano-144 builds 49 and 50: the notification in a bar and the suspicion verifyLock follows.
+        if (cpp.horizontalTracker().overlay() != (c->x.overlay != 0) ||
+            cpp.verticalTracker().overlay() != (c->y.overlay != 0) ||
+            cpp.horizontalTracker().suspect() != (c->x.suspect != 0) ||
+            cpp.verticalTracker().suspect() != (c->y.suspect != 0))
+            ok = false;
+        for (const AxisLock* l : {&cpp.horizontal(), &cpp.vertical()})
+            if (l->locked && l->grid.type == GridType::Sharp) {
+                sharpFrames++;
+                break;
+            }
+        overlayFrames += cpp.horizontalTracker().overlay() || cpp.verticalTracker().overlay();
+        suspectFrames += (cpp.horizontal().locked && cpp.horizontalTracker().suspect()) ||
+                         (cpp.vertical().locked && cpp.verticalTracker().suspect());
         if (cpp.horizontalTracker().wantsLines() != (pg_axis_tracker_wants_lines(&c->x) != 0) ||
             cpp.verticalTracker().wantsLines() != (pg_axis_tracker_wants_lines(&c->y) != 0) ||
             cpp.wantsLines() != (pg_tracker_wants_lines(c.get()) != 0))
@@ -255,7 +286,7 @@ TEST(PixelGridParity, EveryScaleAndMethod) {
     };
     const Size2 sizes[] = {{320, 240}, {256, 224}, {320, 224}, {384, 224}, {160, 144},
                             {240, 160}, {90, 68},   {450, 338}, {640, 480}, {512, 448}};
-    for (Scale m : {Scale::Bilinear, Scale::Nearest, Scale::Sharp}) {
+    for (Scale m : {Scale::Bilinear, Scale::Nearest, Scale::Sharp, Scale::SharpSmooth, Scale::Prescale}) {
         for (const Size2& n : sizes) {
             Pair pair;
             int64_t now = 0;
@@ -464,6 +495,210 @@ TEST(PixelGridParity, SmoothContentAndFineHolds) {
     run(coarse, g, 7000, 12, 1, &now, "coarse asked");
 }
 
+// --- nano-144 builds 49 and 50: sharp grids, fractions, the snap-back and verifyLock ---------------
+
+// Pushes `count` frames made by `frame` (each made after the one before it was pushed, so it may read
+// the trackers' state), from *now on, one frame time apart.
+bool runFrames(Pair& pair, const std::function<Frame(int)>& frame, int count, int64_t* now, const std::string& name) {
+    for (int i = 0; i < count; i++) {
+        *now += kFrameNs;
+        if (!pair.push(frame(i), *now, name + " frame " + std::to_string(i))) return false;
+    }
+    return true;
+}
+
+// Sharp bilinear under 2 texels per pixel, as area coverage, PPSSPP's smoothstep and PCSX2's prescale
+// (Android's SharpBilinearLocks): the exact fit's sharp round.
+TEST(PixelGridParity, SharpGrids) {
+    struct Case {
+        int nw, nh;
+        double vw, vh;
+    };
+    int sharp = 0;
+    for (const Case c : {Case{512, 448, 720, 540}, Case{480, 272, 720, 408}, Case{320, 240, 720, 540}}) {
+        for (Scale m : {Scale::Sharp, Scale::SharpSmooth, Scale::Prescale}) {
+            const std::string label = std::string("sharp grid ") + name(m) + " " + std::to_string(c.nw) + "x" +
+                                      std::to_string(c.nh);
+            const double vx = (720 - c.vw) / 2, vy = (720 - c.vh) / 2;
+            Pair pair;
+            int64_t now = 0;
+            runFrames(pair, [&](int i) {
+                Frame f = blank(720, 720);
+                draw(f, pixelArt(c.nw, c.nh, 8400 + c.nw + i), m, vx, vy, c.vw, c.vh);
+                return f;
+            }, 5, &now, label);
+            sharp += pair.sharpFrames;
+        }
+    }
+    EXPECT_GT(sharp, 0);
+}
+
+// A picture doubled with nearest, then bilinear (Android's DoubledThenBilinearLocksTheArtOrTheInternal
+// Grid): the fractions of the coarse stage's phased grids, and the art-grid check.
+TEST(PixelGridParity, DoubledPicturesAndFractions) {
+    int sharp = 0;
+    for (bool detail : {false, true}) {
+        Pair pair;
+        int64_t now = 0;
+        runFrames(pair, [&](int i) {
+            Native n = pixelArt(512, 480, 8300 + i, 2);
+            if (detail) {
+                const Native fine = pixelArt(512, 480, 8350 + i);
+                for (int y = 200; y < 280; y++)
+                    for (int x = 0; x < 512; x++) n.at(x, y) = fine.at(x, y);
+            }
+            Frame f = blank(720, 720);
+            draw(f, n, Scale::Bilinear, 0, 90, 720, 540);
+            return f;
+        }, 6, &now, detail ? "doubled with detail" : "doubled");
+        sharp += pair.sharpFrames;
+    }
+    EXPECT_GT(sharp, 0);
+    // Sharp frames softened by a tenth on each side (Android's SoftFramesNeverLockAWrongGrid): a
+    // fraction of the coarse grid fits nearly as well, and is refused (kFractionContrast).
+    for (int nw : {320, 256}) {
+        const Game soft = game(nw, 224, Scale::Sharp);
+        Pair pair;
+        int64_t now = 0;
+        runFrames(pair, [&](int i) { return blurColumns(blurRows(soft.frame(9100 + nw + i), 0.1), 0.1); }, 4, &now,
+                  "soft sharp " + std::to_string(nw));
+    }
+}
+
+// Grids found inside a span union wider than the picture (a full-screen menu first): a coarse grid
+// takes the picture's bounds, the fine stage runs on the frame's own content (mainBlock), and a fine
+// lock holds on the union.
+TEST(PixelGridParity, GridsInsideAWiderUnion) {
+    for (Scale m : {Scale::Bilinear, Scale::Nearest}) {
+        Pair pair;
+        pair.onlyAsked = true;
+        int64_t now = 0;
+        runFrames(pair, [&](int i) {
+            Frame f = blank(720, 720);
+            drawMenu(f, 8500 + i, 0, 40, 720, 640);
+            return f;
+        }, 12, &now, "menu");
+        const Game g = game(256, 200, m, 720, 450);
+        runFrames(pair, [&](int i) { return g.frame(8600 + i); }, 6, &now, std::string("coarse in the union ") + name(m));
+    }
+    for (double vy : {108.0, 112.5}) {
+        Pair pair;
+        pair.onlyAsked = true;
+        int64_t now = 0;
+        const std::string label = "fine in the union at " + std::to_string(vy);
+        runFrames(pair, [&](int i) {
+            Frame f = blank(720, 720);
+            drawMenu(f, 8000 + i, 0, 40, 720, 640);
+            return f;
+        }, 12, &now, label + " menu");
+        runFrames(pair, [&](int i) {
+            Frame f = blank(720, 720);
+            draw(f, pixelArt(512, 448, 8200 + i), Scale::Bilinear, 0, vy, 720, 504);
+            return f;
+        }, 24, &now, label);
+    }
+    // An overlay icon outside the picture, above it (ARMSX2's pause icon): a detached island, left out
+    // of the span off the centre (withoutOverlay); icons above and below keep the content centred, and
+    // a fine lock's content is its main block.
+    for (bool both : {false, true}) {
+        Pair icon;
+        int64_t now = 0;
+        runFrames(icon, [&](int i) {
+            Frame f = blank(720, 720);
+            draw(f, pixelArt(512, 448, 8700 + i), Scale::Bilinear, 0, 108, 720, 504);
+            if (i >= 6) drawMenu(f, 8750 + i, 640, 40, 40, 40);
+            if (both && i >= 6) drawMenu(f, 8780 + i, 640, 640, 40, 40);
+            return f;
+        }, 12, &now, both ? "icons above and below" : "icon above");
+    }
+    // Icons above and below from the first frame, so the span the fine lock was made on holds them;
+    // once they go the content is inside that span at both ends, a move after snapBackNs (the clock
+    // jumps past it).
+    Pair icons;
+    int64_t now = 0;
+    for (int i = 0; i < 14; i++) {
+        Frame f = blank(720, 720);
+        draw(f, pixelArt(512, 448, 8700 + i), Scale::Bilinear, 0, 108, 720, 504);
+        if (i < 8) {
+            drawMenu(f, 8750 + i, 640, 40, 40, 40);
+            drawMenu(f, 8780 + i, 640, 640, 40, 40);
+        }
+        now += i == 10 ? 1100000000 : kFrameNs;
+        if (!icons.push(f, now, "icons from the start frame " + std::to_string(i))) break;
+    }
+}
+
+// On-screen notifications (Android's toast tests): in the bar (withoutOverlay leaves it out), over the
+// picture (the snap-back), from the first frame (verifyLock replaces the lock made on its text), over
+// a full-screen picture (a suspect lock checked when the other axis locks); and dark scenery at one
+// edge (the snap-back waits), and nearest at 2.5 (the hold's phase tolerance).
+TEST(PixelGridParity, ToastsAndSnapBack) {
+    struct Case {
+        const char* label;
+        Game g;
+        int on, off, end;
+        bool top;
+    };
+    const Case cases[] = {
+            {"toast in the bar", game(160, 102, Scale::Nearest, 720, 459), 20, 80, 90, false},
+            {"toast over the picture", game(160, 144, Scale::Nearest, 720, 648), 20, 80, 100, false},
+            {"lock made on a toast", game(256, 224, Scale::Nearest, 720, 540), 0, 60, 80, false},
+            {"toast over a full screen", game(240, 160, Scale::Sharp, 720, 720), 0, 60, 80, true},
+    };
+    int overlay = 0, suspect = 0;
+    for (const Case& c : cases) {
+        Pair pair;
+        int64_t now = 0;
+        runFrames(pair, [&](int i) {
+            Frame f = c.g.frame(10 + i);
+            if (i >= c.on && i < c.off) drawToast(f, 1000 + i / 30, c.top);
+            return f;
+        }, c.end, &now, c.label);
+        overlay += pair.overlayFrames;
+        suspect += pair.suspectFrames;
+    }
+    EXPECT_GT(overlay, 0);
+    EXPECT_GT(suspect, 0);
+
+    Game dark = game(256, 224, Scale::Nearest, 720, 540);
+    Pair edge;
+    int64_t now = 0;
+    run(edge, dark, 2100, 4, 1, &now, "dark edge locks");
+    dark.art = [](int w, int h, uint32_t seed) {
+        Native n = pixelArt(w, h, seed);
+        for (int y = h - 40; y < h; y++)
+            for (int x = 0; x < w; x++) n.at(x, y) = Rgb{};
+        return n;
+    };
+    run(edge, dark, 2110, 30, 1, &now, "dark edge");
+
+    Game half = game(256, 224, Scale::Nearest, 640, 480);
+    half.fw = 640;
+    half.fh = 480;
+    half.vx = 0;
+    half.vy = 0;
+    Pair two;
+    now = 0;
+    run(two, half, 2200, 34, 1, &now, "nearest at 2.5");
+}
+
+TEST(PixelGridParity, SameGrid) {
+    const Tuning t;
+    pg_tuning tun;
+    pg_tuning_default(&tun);
+    std::vector<Grid> grids;
+    for (GridType type : {GridType::Bilinear, GridType::Plateau, GridType::Sharp})
+        for (double s : {1.40625, 1.41, 2.8125})
+            for (double origin : {0.0, 0.1, 0.5})
+                for (double ramp : {0.0, 1.0, 1.015, 1.03, 1.40625})
+                    for (bool smooth : {false, true}) grids.push_back(Grid{s, origin, 256, type, ramp, smooth});
+    for (const Grid& a : grids)
+        for (const Grid& b : grids) {
+            const pg_grid ca = toC(a), cb = toC(b);
+            EXPECT_EQ(sameGrid(a, b, t), pg_same_grid(&ca, &cb, &tun) != 0);
+        }
+}
+
 bool same(const ExactFit& a, const pg_exact& b) {
     return a.ok == (b.ok != 0) && a.measured == (b.measured != 0) && a.rms == b.rms && a.contrast == b.contrast &&
            a.origin == b.origin && a.s == b.s && a.spacingContrast == b.spacing_contrast;
@@ -480,7 +715,7 @@ TEST(PixelGridParity, ExactFit) {
     const Tuning t;
     pg_tuning tun;
     pg_tuning_default(&tun);
-    for (Scale m : {Scale::Bilinear, Scale::Nearest}) {
+    for (Scale m : {Scale::Bilinear, Scale::Nearest, Scale::Sharp, Scale::Prescale}) {
         Frame f = blank(720, 720);
         draw(f, pixelArt(512, 448, 4242), m, 0, 90, 720, 540);
         const Profiles p = profilesOf(f);
@@ -494,14 +729,13 @@ TEST(PixelGridParity, ExactFit) {
             const double natural = axis == 0 ? 720.0 / 512 : 540.0 / 448;
             for (double sp : {natural, natural * 1.002, 1.25, 1.125})
                 for (double origin : {0.0, 0.3, 90.0})
-                    for (GridType type : {GridType::Bilinear, GridType::Plateau})
+                    for (const Grid& model : {Grid{0, 0, 0, GridType::Bilinear}, Grid{0, 0, 0, GridType::Plateau},
+                                              Grid{0, 0, 0, GridType::Sharp, 1.0, false},
+                                              Grid{0, 0, 0, GridType::Sharp, 1.0, true},
+                                              Grid{0, 0, 0, GridType::Sharp, 0.5 * sp, false}})
                         for (int search : {1, 0, -1}) {
-                            const Grid g{sp, origin, 0, type};
-                            pg_grid cg;
-                            cg.s = sp;
-                            cg.origin = origin;
-                            cg.n = 0;
-                            cg.type = type == GridType::Plateau ? PG_PLATEAU : PG_BILINEAR;
+                            const Grid g{sp, origin, 0, model.type, model.ramp, model.smooth};
+                            const pg_grid cg = toC(g);
                             const ExactFit e = exactFit(a, s, g, t, search);
                             const pg_exact ce = pg_exact_fit(b, cs, &cg, &tun, search, ws.get());
                             EXPECT_TRUE(same(e, ce)) << "exact fit axis " << axis << " s=" << sp << " origin="
@@ -510,6 +744,8 @@ TEST(PixelGridParity, ExactFit) {
         }
     }
 }
+
+bool same(const ReconAxis& a, const pg_recon_axis& b);
 
 TEST(PixelGridParity, TapTables) {
     CBuffer<pg_tap_cache> cache{cAlloc<pg_tap_cache>()};
@@ -543,7 +779,7 @@ TEST(PixelGridParity, TapTables) {
                 r.lo = 0;
                 r.hi = 720;
                 r.size = mode == 0 ? 720 : n;
-                pg_recon_axis cr;
+                pg_recon_axis cr{};
                 cr.mode = mode;
                 cr.s = s;
                 cr.origin = origin;
@@ -567,16 +803,66 @@ TEST(PixelGridParity, TapTables) {
             }
         }
     }
-    // reconAxis: bilinear under exactBelow reads the tables (mode 3).
-    for (double s : {1.125, 1.40625, 1.5, 2.25})
-        for (GridType type : {GridType::Bilinear, GridType::Plateau}) {
-            const AxisLock l = locked(static_cast<int>(720 / s), s, 0, type);
-            const pg_axis_lock cl = toC(l);
-            const ReconAxis r = reconAxis(l, 0, 720);
-            const pg_recon_axis cr = pg_recon_axis_of(&cl, 0, 720);
-            EXPECT_TRUE(r.mode == cr.mode && r.s == cr.s && r.origin == cr.origin && r.size == cr.size)
-                    << "recon axis s=" << s;
-        }
+    // reconAxis: bilinear under exactBelow reads the tables (mode 3), and a sharp grid without a flat
+    // texel in every pixel.
+    for (double s : {1.125, 1.40625, 1.5, 2.25, 2.8125})
+        for (GridType type : {GridType::Bilinear, GridType::Plateau, GridType::Sharp})
+            for (double ramp : {1.0, 0.5 * s}) {
+                AxisLock l = locked(static_cast<int>(720 / s), s, 0, type);
+                if (type == GridType::Sharp) {
+                    l.grid.ramp = ramp;
+                    l.grid.smooth = ramp == 1.0 && s < 2.0;
+                }
+                const pg_axis_lock cl = toC(l);
+                const ReconAxis r = reconAxis(l, 0, 720);
+                const pg_recon_axis cr = pg_recon_axis_of(&cl, 0, 720);
+                EXPECT_TRUE(r.mode == cr.mode && r.s == cr.s && r.origin == cr.origin && r.size == cr.size &&
+                            toC(r.type) == cr.type && r.ramp == cr.ramp && r.smooth == (cr.smooth != 0))
+                        << "recon axis s=" << s;
+            }
+    // Sharp grids (Android's PassBRebuildsSharpGrids): exactTaps, exactTapCount and the axis's taps in
+    // mode 3, as reconAxis gives them; mode 1 where every pixel has a flat texel.
+    for (Scale m : {Scale::Sharp, Scale::SharpSmooth, Scale::Prescale})
+        for (int nw : {512, 480, 400, 320, 256})
+            for (double origin : {0.0, 0.5, 90.0}) {
+                const double s = 720.0 / nw;
+                const int n = static_cast<int>(std::floor((720.0 - origin) / s));
+                const Grid g = sharpGrid(m, s, origin, n);
+                const pg_grid cg = toC(g);
+                EXPECT_EQ(exactTapCount(g, 0, 720), pg_exact_tap_count(&cg, 0, 720, cache.get()))
+                        << "sharp s=" << s;
+                for (int count = 2; count <= kMaxTaps; count++)
+                    for (int k = 0; k < n; k += 29) {
+                        bool exact = false;
+                        int cexact = 0;
+                        const TapRun r = exactTaps(g, k, 0, 720, count, &exact);
+                        const pg_tap_run cr = pg_exact_taps(&cg, k, 0, 720, count, &cexact);
+                        bool ok = r.first == cr.first && static_cast<int>(r.weight.size()) == cr.count &&
+                                  exact == (cexact != 0);
+                        for (int i = 0; ok && i < cr.count; i++) ok = r.weight[i] == cr.weight[i];
+                        EXPECT_TRUE(ok) << "sharp exact taps s=" << s << " k=" << k << " count=" << count;
+                    }
+                AxisLock l;
+                l.locked = true;
+                l.grid = g;
+                const pg_axis_lock cl = toC(l);
+                const ReconAxis r = reconAxis(l, 0, 720);
+                const pg_recon_axis cr = pg_recon_axis_of(&cl, 0, 720);
+                EXPECT_TRUE(same(r, cr)) << "sharp recon axis s=" << s;
+                const std::vector<TapRun> taps = axisTaps(r);
+                const int got = pg_axis_taps(&cr, runs.data(), PG_MAX_LEN, cache.get());
+                ASSERT_EQ(got, r.size);
+                bool ok = true;
+                for (int k = 0; ok && k < got; k++) {
+                    ok = taps[k].first == runs[k].first && static_cast<int>(taps[k].weight.size()) == runs[k].count;
+                    for (int i = 0; ok && i < runs[k].count; i++) ok = taps[k].weight[i] == runs[k].weight[i];
+                }
+                EXPECT_TRUE(ok) << "sharp axis taps " << name(m) << " s=" << s << " mode=" << r.mode;
+                const std::vector<uint16_t> packed = packTaps(taps);
+                std::vector<uint16_t> cpacked(static_cast<size_t>(got) * PG_TAP_ROWS * 4);
+                pg_pack_taps(runs.data(), got, cpacked.data());
+                EXPECT_TRUE(packed == cpacked) << "sharp packed taps s=" << s;
+            }
     // floatToHalf on every half's value, between them and outside the range.
     for (uint32_t h = 0; h <= 0xffff; h += 3) {
         const float v = halfToFloat(static_cast<uint16_t>(h));
@@ -595,7 +881,8 @@ bool same(const ResampleAxis& a, const pg_resample_axis& b) {
 }
 
 bool same(const ReconAxis& a, const pg_recon_axis& b) {
-    return a.mode == b.mode && a.s == b.s && a.origin == b.origin && a.lo == b.lo && a.hi == b.hi && a.size == b.size;
+    return a.mode == b.mode && a.s == b.s && a.origin == b.origin && a.lo == b.lo && a.hi == b.hi &&
+           a.size == b.size && toC(a.type) == b.type && a.ramp == b.ramp && a.smooth == (b.smooth != 0);
 }
 
 bool same(const Affine& a, const pg_affine& b) {
@@ -646,10 +933,16 @@ TEST(PixelGridParity, Planning) {
     AxisLock lx = locked(320, 2.25, 0, GridType::Bilinear);
     AxisLock ly = locked(240, 2.25, 90, GridType::Plateau);
     AxisLock small = locked(160, 4.5, 0.5, GridType::Plateau);
+    AxisLock sx;
+    sx.locked = true;
+    sx.grid = sharpGrid(Scale::Sharp, 720.0 / 512, 0, 512);
+    AxisLock sy;
+    sy.locked = true;
+    sy.grid = sharpGrid(Scale::Prescale, 2.25, 90, 240);
     const struct {
         const AxisLock* x;
         const AxisLock* y;
-    } locks[] = {{&lx, &ly}, {&none, &ly}, {&lx, &none}, {&none, &none}, {&small, &ly}};
+    } locks[] = {{&lx, &ly}, {&none, &ly}, {&lx, &none}, {&none, &none}, {&small, &ly}, {&sx, &sy}};
     const double scales[][2] = {{1, 1}, {k43, k43}, {k43, 4.0 / 3.0}, {5.0 / 6.0, 1.0}};
     const Rect bounds[] = {Rect{0, 0, 720, 720}, Rect{0, 0, 320, 240}, Rect{10, 20, 700, 600}};
     int planned = 0, cases = 0;
@@ -727,7 +1020,13 @@ TEST(PixelGridParity, StateTextAndHalves) {
     AxisLock bob;
     bob.bob = true;
     AxisLock none;
-    const AxisLock* all[] = {&a, &bob, &none};
+    AxisLock sharp;
+    sharp.locked = true;
+    sharp.grid = sharpGrid(Scale::SharpSmooth, 1.5, 0, 480);
+    AxisLock prescale;
+    prescale.locked = true;
+    prescale.grid = sharpGrid(Scale::Prescale, 720.0 / 256, 0, 256);
+    const AxisLock* all[] = {&a, &bob, &none, &sharp, &prescale};
     for (const AxisLock* x : all)
         for (const AxisLock* y : all)
             for (int texel = 0; texel < 4; texel++) {
