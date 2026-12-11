@@ -1856,6 +1856,8 @@ class LaunchHangWiring(util.TestCase):
     def setUpClass(cls):
         cls.patch = util.slurp(PATCH, text=True)
         cls.overlay = section_new_side(cls.patch, f"{NANO}/NanoMenuOverlay.cpp")
+        # The guard's facts, Android's side of platform/seams/LaunchWatch.h (CU-W40-C3-1).
+        cls.watch = section_new_side(cls.patch, f"{NANO}/platform/firmware/LaunchWatch.cpp")
 
     def test_review50_a_back_hold_during_the_close_starts_nothing(self):
         """Back held 3 s while the worker closes the old app (an ESC save waits up to 10 s) ends the launch:
@@ -1895,8 +1897,12 @@ class LaunchHangWiring(util.TestCase):
         close = o[o.index("void NanoMenu::overlayCloseRunningApp("):o.index("void NanoMenu::overlayLaunchFailed(")]
         self.assertIn("const guard::Decision d = guard::decide(in);", close)
         self.assertIn("in.old.drew = guard::drewFrom(old,", close)
-        self.assertIn('"sys.gammaos.nano.win_drawn_pkg"', close)
-        self.assertIn('"sys.gammaos.nano.launch_start_ms"', close)
+        # The facts come through the seam; Android's side reads system_server's keys (CU-W40-C3-1).
+        self.assertIn("nanoseam::launchwatch::current();", close)
+        self.assertIn("drewFrom(old, watch.app, watch.drawn, watch.startMs,", close)
+        self.assertIn('"sys.gammaos.nano.launch_app"', self.watch)
+        self.assertIn('"sys.gammaos.nano.win_drawn_pkg"', self.watch)
+        self.assertIn('"sys.gammaos.nano.launch_start_ms"', self.watch)
         # The kept apps and the never-drew ones are decided before any ESC is sent.
         self.assertLess(close.index("case guard::Step::LeaveRunning:"), close.index("sys.gammaos.nano.overlay_esc"))
         self.assertLess(close.index("case guard::Step::ForceStopNow:"), close.index("sys.gammaos.nano.overlay_esc"))
@@ -1932,7 +1938,8 @@ class LaunchHangWiring(util.TestCase):
         start = o.index("            // launchhang: a cold start is watched")
         ceiling = o.index("(startedAt > 0 ? sinceStart > ceiling : el > 45000)", start)
         poll = o[start:ceiling + 60]
-        self.assertIn('GetProperty("sys.gammaos.nano.win_drawn_pkg", "") == mOverlayLaunchTarget', poll)
+        self.assertIn("nanoseam::launchwatch::drawn() == mOverlayLaunchTarget", poll)
+        self.assertIn('GetProperty("sys.gammaos.nano.win_drawn_pkg", "")', self.watch)   # Android's drawn()
         self.assertIn("nanolaunchguard::launchReady(watching, drawn,", poll)
         self.assertLess(poll.index("nanolaunchguard::startFailed(watching, drawn, switchInProgress,"),
                         poll.index("overlayLaunchFailed(mOverlayLaunchTarget);"))

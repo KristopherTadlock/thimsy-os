@@ -204,6 +204,8 @@ platform/firmware/Http.cpp
 platform/firmware/InputPolicy.cpp
 # platform/firmware/Keyboards.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/Keyboards.cpp
+# platform/firmware/LaunchWatch.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
+platform/firmware/LaunchWatch.cpp
 # platform/firmware/Launcher.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/Launcher.cpp
 # platform/firmware/MenuFeed.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)

@@ -1042,6 +1042,7 @@
     "nano:NanoSdMove.h",
     "nano:platform/seams/Apps.h",
     "nano:platform/seams/Keyboards.h",
+    "nano:platform/seams/LaunchWatch.h",
     "nano:platform/seams/OverlayLayer.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/sys/system_properties.h",
@@ -2337,6 +2338,12 @@
     "shim:compat/include/log/log.h"
    ]
   },
+  "platform/firmware/LaunchWatch.cpp": {
+   "includes": [
+    "nano:platform/seams/LaunchWatch.h",
+    "shim:compat/include/android-base/properties.h"
+   ]
+  },
   "platform/firmware/Launcher.cpp": {
    "includes": [
     "nano:NanoLaunchCommit.h",
@@ -2830,6 +2837,12 @@
     "nano:platform/seams/Keyboards.h"
    ]
   },
+  "platform/host/LaunchWatch.cpp": {
+   "includes": [
+    "nano:platform/seams/LaunchWatch.h",
+    "shim:compat/include/android-base/properties.h"
+   ]
+  },
   "platform/host/Pdf.cpp": {
    "includes": [
     "nano:platform/seams/Pdf.h"
@@ -3099,6 +3112,13 @@
   "platform/linux/Keyboards.cpp": {
    "includes": [
     "nano:platform/seams/Keyboards.h"
+   ]
+  },
+  "platform/linux/LaunchWatch.cpp": {
+   "includes": [
+    "libthimsy:thimsy/padd_protocol.h",
+    "nano:platform/seams/LaunchWatch.h",
+    "shim:compat/include/android-base/properties.h"
    ]
   },
   "platform/linux/Launcher.cpp": {
@@ -3814,6 +3834,15 @@
     "nano:NanoJson.h",
     "nano:NanoLaunchCommit.h",
     "nano:NanoPlatform.h",
+    "shim:compat/include/cutils/properties.h"
+   ]
+  },
+  "platform/linux/tests/launchwatch_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "missing:compat_test_util.h",
+    "nano:NanoLaunchGuard.h",
+    "nano:platform/seams/LaunchWatch.h",
     "shim:compat/include/cutils/properties.h"
    ]
   },
@@ -8197,6 +8226,12 @@
    ],
    "needs": {}
   },
+  "platform/firmware/LaunchWatch.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {}
+  },
   "platform/firmware/Launcher.cpp": {
    "modules": [
     "gammaos-nano"
@@ -9342,6 +9377,7 @@
    "platform/firmware/Http.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/InputPolicy.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Keyboards.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/LaunchWatch.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Launcher.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/MenuFeed.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Network.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
