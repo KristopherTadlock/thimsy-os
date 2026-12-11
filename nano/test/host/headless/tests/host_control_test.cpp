@@ -21,7 +21,9 @@
 
 #include <atomic>
 #include <chrono>
+#include <functional>
 #include <thread>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -160,6 +162,33 @@ TEST_F(HostControlTest, ControlLines) {
     EXPECT_EQ(count("\"token\":\"abc\""), 1u);
     EXPECT_EQ(count("\"ev\":\"control_error\""), 4u);
     setBarrier(false);
+}
+
+// `feed T C V` (W40-D3c, CU-W40-D3-6): handed to the feed handler (FakeMenuFeed.h) as numbers,
+// decimal or 0x hex; a control_error without a handler or with a bad line.
+TEST_F(HostControlTest, FeedLines) {
+    EXPECT_FALSE(handleControl("feed 1 2 3"));  // no handler yet
+    std::vector<std::vector<long long>> got;
+    setFeedHandler([&](uint16_t t, uint16_t c, int32_t v) {
+        got.push_back({t, c, v});
+        return true;
+    });
+    EXPECT_TRUE(handleControl("feed 0xF5 1 1"));
+    EXPECT_TRUE(handleControl("  feed 1 304 0  "));
+    EXPECT_TRUE(handleControl("feed 3 0 -32768"));
+    EXPECT_FALSE(handleControl("feed 1 304"));
+    EXPECT_FALSE(handleControl("feed 1 304 1 9"));
+    EXPECT_FALSE(handleControl("feed 70000 1 1"));
+    EXPECT_FALSE(handleControl("feed x 1 1"));
+    ASSERT_EQ(got.size(), 3u);
+    EXPECT_EQ(got[0], (std::vector<long long>{0xF5, 1, 1}));
+    EXPECT_EQ(got[1], (std::vector<long long>{1, 304, 0}));
+    EXPECT_EQ(got[2], (std::vector<long long>{3, 0, -32768}));
+    setFeedHandler([](uint16_t, uint16_t, int32_t) { return false; });
+    EXPECT_FALSE(handleControl("feed 1 2 3"));  // the handler refused it
+    EXPECT_EQ(count("\"ev\":\"control_error\""), 6u);
+    resetForTest();
+    EXPECT_FALSE(handleControl("feed 1 2 3"));  // the reset cleared the handler
 }
 
 TEST_F(HostControlTest, ControlFifo) {
