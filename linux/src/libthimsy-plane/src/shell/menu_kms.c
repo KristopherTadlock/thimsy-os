@@ -317,7 +317,7 @@ static int read_mode(void) {
     drmModeCrtcPtr c;
     int changed;
     if (!fd_ok() || tp_g.crtc_id == 0) return 0;
-    c = drmModeGetCrtc(tp_g.drm_fd, tp_g.crtc_id);
+    c = tp_real_get_crtc(tp_g.drm_fd, tp_g.crtc_id);
     if (c != NULL) {
         if (c->mode_valid) {
             w = c->mode.hdisplay;

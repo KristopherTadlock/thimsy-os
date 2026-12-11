@@ -399,7 +399,7 @@ void tp_shade_compile_on_thread(const char* dir) {
         snprintf(s_failed_dir, sizeof(s_failed_dir), "%s", dir);
         /* parse_fail, or unsupported for a bundle format this build does not know (5.2). */
         tp_g.shade.status = load_status == GS_STATUS_UNSUPPORTED ? GS_STATUS_UNSUPPORTED : GS_STATUS_PARSE_FAIL;
-        snprintf(tp_g.shade.reason, sizeof(tp_g.shade.reason), "%s", err);
+        snprintf(tp_g.shade.reason, sizeof(tp_g.shade.reason), "%.*s", (int)sizeof(tp_g.shade.reason) - 1, err);
         report_locked();
         pthread_mutex_unlock(&tp_g.lock);
         return;
@@ -426,7 +426,7 @@ void tp_shade_compile_on_thread(const char* dir) {
         snprintf(s_failed_dir, sizeof(s_failed_dir), "%s", dir);
         /* compile_fail, or unsupported: no GLSL ES variant this context runs (4.7). */
         tp_g.shade.status = create_status == GS_STATUS_UNSUPPORTED ? GS_STATUS_UNSUPPORTED : GS_STATUS_COMPILE_FAIL;
-        snprintf(tp_g.shade.reason, sizeof(tp_g.shade.reason), "%s", err);
+        snprintf(tp_g.shade.reason, sizeof(tp_g.shade.reason), "%.*s", (int)sizeof(tp_g.shade.reason) - 1, err);
     } else {
         bury_chain(tp_g.pending_chain);
         tp_g.pending_chain = chain;
@@ -595,6 +595,7 @@ static uint32_t bpp_of(uint32_t format) {
 }
 
 static void free_scanout(tp_scanout* s) {
+    if (s->tex) glDeleteTextures(1, &s->tex);
     if (s->fbo) glDeleteFramebuffers(1, &s->fbo);
     if (s->renderbuffer) glDeleteRenderbuffers(1, &s->renderbuffer);
     if (s->image != EGL_NO_IMAGE_KHR && p_eglDestroyImageKHR) p_eglDestroyImageKHR(tp_g.dpy, s->image);
@@ -767,7 +768,7 @@ static void plane_mode(int fd, uint32_t plane, int* w, int* h) {
         }
         pl = drmModeGetPlane(fd, plane);
         if (pl) {
-            drmModeCrtcPtr crtc = pl->crtc_id ? drmModeGetCrtc(fd, pl->crtc_id) : NULL;
+            drmModeCrtcPtr crtc = pl->crtc_id ? tp_real_get_crtc(fd, pl->crtc_id) : NULL;
             if (crtc) {
                 if (crtc->mode_valid) {
                     s_mode_w = crtc->mode.hdisplay;
@@ -814,6 +815,9 @@ static int plan_geometry_locked(int fd, const tp_fb* fb, int advance, scp_geomet
         return 1;
     }
     if (!gs_type_is_custom(tp_g.settings.type) || tp_g.settings.test_overlay) return 0;
+    /* A turned game (ORIENT D4c): the shader draws the whole landscape frame, and the turn places
+     * it (tp_turn_frame_locked sets the plane's rectangle for the turned buffer). */
+    if (tp_g.turn_deg != 0) return 0;
     if ((tp_g.plane_rect_mask & 0xffu) != 0xffu) return 0;
     src.x = (int)(tp_g.plane_rect[0] >> 16);
     src.y = (int)(tp_g.plane_rect[1] >> 16);
@@ -853,12 +857,18 @@ static void set_rect_out(const scp_geometry* g) {
 
 /* ---- Path S1 ---------------------------------------------------------------------------------- */
 
+/* The shader's rotation for the game's frame. A game the hook turns (ORIENT D4c) draws its picture
+ * upright in a landscape buffer, so the shader sees it unturned, and the turn comes after it. */
+static int frame_rotation(void) {
+    return ts_shader_rotation(tp_g.panel_rotation - tp_g.turn_deg, tp_g.plane_rotation);
+}
+
 static void fill_frame(ts_frame* f, unsigned int tex, int sw, int sh, int advance) {
     memset(f, 0, sizeof(*f));
     f->source_tex = tex;
     f->source_w = sw;
     f->source_h = sh;
-    f->rotation = ts_shader_rotation(tp_g.panel_rotation, tp_g.plane_rotation);
+    f->rotation = frame_rotation();
     if (f->rotation < 0) f->rotation = 0;
     f->param_values = tp_g.param_values;
     f->frame_count = tp_g.shade.frame_count;
@@ -893,7 +903,7 @@ static void grid_note_off(const ts_grid* grid, int had, int y_up) {
 static int grid_draw_locked(ts_grid** gridp, int* unavailable, const ts_gl_caps* caps, ts_chain* chain, int w, int h,
                             int y_up, GLuint tex, GLuint target_fbo, int advance, ts_run_result* rr) {
     const ts_grid_mode mode = ts_grid_mode_of(&tp_g.settings);
-    int rotation = ts_shader_rotation(tp_g.panel_rotation, tp_g.plane_rotation);
+    int rotation = frame_rotation();
     pg_axis_lock lx, ly;
     ts_grid_plan plan;
     ts_grid* grid;
@@ -1106,6 +1116,246 @@ uint32_t tp_shade_s1_locked(int fd, uint32_t fb_id, int advance) {
             tp_shade_demote(&tp_g.shade, TP_PATH_S2, "GL error in the shader pass");
             return 0;
     }
+}
+
+/* ---- The turned copy (ORIENT D4c; core/turn.h) ------------------------------------------------- */
+
+/* One full-screen triangle; each fragment samples the game's frame where the turn puts it. GLES 2
+ * so it runs in either context version. */
+static const char kTurnVs[] =
+    "attribute vec2 aPos;\n"
+    "void main() { gl_Position = vec4(aPos, 0.0, 1.0); }\n";
+static const char kTurnFs[] =
+    "#ifdef GL_FRAGMENT_PRECISION_HIGH\n"
+    "precision highp float;\n"
+    "#else\n"
+    "precision mediump float;\n"
+    "#endif\n"
+    "uniform sampler2D uTex;\n"
+    "uniform mat3 uM;\n"
+    "void main() { gl_FragColor = texture2D(uTex, (uM * vec3(gl_FragCoord.xy, 1.0)).xy); }\n";
+static const GLfloat kTurnTri[6] = {-1.0f, -1.0f, 3.0f, -1.0f, -1.0f, 3.0f};
+static int s_turn_logged_fail;
+
+static GLuint turn_shader(GLenum type, const char* text) {
+    GLuint sh = glCreateShader(type);
+    GLint ok = 0;
+    if (sh == 0) return 0;
+    glShaderSource(sh, 1, &text, NULL);
+    glCompileShader(sh);
+    glGetShaderiv(sh, GL_COMPILE_STATUS, &ok);
+    if (!ok) {
+        glDeleteShader(sh);
+        return 0;
+    }
+    return sh;
+}
+
+/* The copy's program, made at its first use in the frame context (current). */
+static int turn_program_locked(void) {
+    GLuint vs, fs, prog;
+    GLint ok = 0;
+    if (tp_g.turn_program) return 1;
+    vs = turn_shader(GL_VERTEX_SHADER, kTurnVs);
+    fs = turn_shader(GL_FRAGMENT_SHADER, kTurnFs);
+    prog = vs && fs ? glCreateProgram() : 0;
+    if (prog) {
+        glAttachShader(prog, vs);
+        glAttachShader(prog, fs);
+        glBindAttribLocation(prog, 0, "aPos");
+        glLinkProgram(prog);
+        glGetProgramiv(prog, GL_LINK_STATUS, &ok);
+    }
+    if (vs) glDeleteShader(vs);
+    if (fs) glDeleteShader(fs);
+    if (!ok) {
+        if (prog) glDeleteProgram(prog);
+        return 0;
+    }
+    tp_g.turn_program = prog;
+    tp_g.turn_u_tex = glGetUniformLocation(prog, "uTex");
+    tp_g.turn_u_m = glGetUniformLocation(prog, "uM");
+    return 1;
+}
+
+/* The turn's buffers go the way the shader's do (free_ring): one on screen waits for the next flip. */
+static void turn_free_ring(int keep_on_screen) {
+    int i;
+    for (i = 0; i < tp_g.turn_ring_count; i++) {
+        if (keep_on_screen && s_retired_count < TP_RING) {
+            s_retired[s_retired_count++] = tp_g.turn_ring[i];
+            s_retired_at = tp_now_ns();
+        } else
+            free_scanout(&tp_g.turn_ring[i]);
+        memset(&tp_g.turn_ring[i], 0, sizeof(tp_g.turn_ring[i]));
+    }
+    tp_g.turn_ring_count = 0;
+}
+
+/* Three scanout buffers of w x h (the real mode's shape) in the source's format and modifier. */
+static int turn_ensure_ring(int fd, const tp_fb* like, uint32_t w, uint32_t h) {
+    const uint64_t mod = like->has_modifier ? like->modifier : DRM_FORMAT_MOD_INVALID;
+    int i;
+    if (tp_g.turn_ring_count == TP_RING && tp_g.turn_w == w && tp_g.turn_h == h && tp_g.turn_format == like->format &&
+        tp_g.turn_modifier == mod)
+        return 1;
+    turn_free_ring(tp_g.turn_ring_count > 0);
+    for (i = 0; i < TP_RING; i++) {
+        if (!make_scanout(fd, like, w, h, &tp_g.turn_ring[i])) {
+            turn_free_ring(0);
+            return 0;
+        }
+        tp_g.turn_ring_count++;
+    }
+    tp_g.turn_w = w;
+    tp_g.turn_h = h;
+    tp_g.turn_format = like->format;
+    tp_g.turn_modifier = mod;
+    tp_g.turn_ring_next = 0;
+    return 1;
+}
+
+/* The shader's scanout buffer behind fb_id, when it is one: its texture (made at first use) and a
+ * framebuffer record describing it for the turn's ring. */
+static GLuint shade_ring_texture(uint32_t fb_id, tp_fb* like) {
+    int i;
+    for (i = 0; i < tp_g.ring_count; i++) {
+        tp_scanout* s = &tp_g.ring[i];
+        if (s->fb_id != fb_id) continue;
+        if (s->tex == 0 && s->image != EGL_NO_IMAGE_KHR) {
+            glGenTextures(1, &s->tex);
+            glBindTexture(GL_TEXTURE_2D, s->tex);
+            p_glEGLImageTargetTexture2DOES(GL_TEXTURE_2D, (GLeglImageOES)s->image);
+            glBindTexture(GL_TEXTURE_2D, 0);
+        }
+        memset(like, 0, sizeof(*like));
+        like->fb_id = fb_id;
+        like->width = tp_g.ring_w;
+        like->height = tp_g.ring_h;
+        like->format = tp_g.ring_format;
+        like->has_modifier = tp_g.ring_modifier != DRM_FORMAT_MOD_INVALID;
+        like->modifier = tp_g.ring_modifier;
+        return s->tex;
+    }
+    return 0;
+}
+
+static uint32_t turn_failed_locked(const char* why) {
+    tp_g.turn_failed = 1;
+    if (!s_turn_logged_fail) tp_log("turned copy: %s; the game's frames go out unturned", why);
+    s_turn_logged_fail = 1;
+    return 0;
+}
+
+void tp_turn_refused_locked(const char* what) {
+    if (tp_g.turn_deg == 0 || tp_g.turn_failed) return;
+    turn_failed_locked(what);
+}
+
+/* The plane's rectangle for the turned buffer (atomic games, 7.2's mechanism): the game's own turned,
+ * when the game has set all of it; otherwise nothing, and the plane keeps the mode-sized rectangle a
+ * full-screen frame has. */
+static void turn_rect_locked(int fd, const tp_fb* src) {
+    int mode_w = 0, mode_h = 0;
+    uint32_t game_w, game_h;
+    tp_g.rect_rewrite = 0;
+    if ((tp_g.plane_rect_mask & 0xffu) != 0xffu) return;
+    if (tp_g.have_setcrtc) {
+        mode_w = tp_g.setcrtc_mode.hdisplay;
+        mode_h = tp_g.setcrtc_mode.vdisplay;
+    } else {
+        plane_mode(fd, tp_g.plane_rect_plane, &mode_w, &mode_h);
+    }
+    if (mode_w <= 0 || mode_h <= 0) return;
+    game_w = tp_turn_swaps(tp_g.turn_deg) ? (uint32_t)mode_h : (uint32_t)mode_w;
+    game_h = tp_turn_swaps(tp_g.turn_deg) ? (uint32_t)mode_w : (uint32_t)mode_h;
+    tp_turn_rect(tp_g.turn_deg, src->width, src->height, game_w, game_h, tp_g.plane_rect, tp_g.rect_out);
+    tp_g.rect_rewrite = 1;
+}
+
+uint32_t tp_turn_frame_locked(int fd, uint32_t fb_id) {
+    egl_saved sv;
+    tp_fb like;
+    tp_fb* fb;
+    tp_scanout* out;
+    GLuint tex;
+    uint32_t w, h;
+    float m[9];
+    if (tp_g.turn_deg == 0 || tp_g.turn_failed) return 0;
+    if (!ensure_context()) return turn_failed_locked("no GLES context with dma-buf import");
+    if (!make_current(&sv)) return turn_failed_locked("cannot make the hook's context current");
+    if (s_retired_count && tp_g.shade.last_flip_ns > s_retired_at) free_retired();
+    tex = shade_ring_texture(fb_id, &like);
+    fb = tex ? &like : NULL;
+    if (fb == NULL) {
+        fb = tp_fbtable_find(&tp_g.fbs, fb_id);
+        if (fb == NULL) fb = lookup_fb(fd, fb_id);
+        tex = fb ? fb_texture(fd, fb) : 0;
+    }
+    if (fb == NULL || tex == 0) {
+        restore_current(&sv);
+        return turn_failed_locked("the game's framebuffer cannot be imported");
+    }
+    w = tp_turn_swaps(tp_g.turn_deg) ? fb->height : fb->width;
+    h = tp_turn_swaps(tp_g.turn_deg) ? fb->width : fb->height;
+    if (!turn_program_locked() || !turn_ensure_ring(fd, fb, w, h)) {
+        restore_current(&sv);
+        return turn_failed_locked(tp_g.turn_program ? "no scanout buffer the plane accepts" : "the copy's program did not build");
+    }
+    out = &tp_g.turn_ring[tp_g.turn_ring_next];
+    tp_g.turn_ring_next = (tp_g.turn_ring_next + 1) % tp_g.turn_ring_count;
+    tp_turn_uv(tp_g.turn_deg, w, h, m);
+    /* Everything the draw uses is set here: the shader's runner may have left its own state. */
+    glBindFramebuffer(GL_FRAMEBUFFER, out->fbo);
+    glViewport(0, 0, (GLsizei)w, (GLsizei)h);
+    glDisable(GL_BLEND);
+    glDisable(GL_SCISSOR_TEST);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_STENCIL_TEST);
+    glDisable(GL_CULL_FACE);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    if (tp_g.caps.gles_major >= 3) {
+        glBindVertexArray(0);
+        glBindSampler(0, 0);
+    }
+    glUseProgram(tp_g.turn_program);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST); /* one texel per pixel */
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glUniform1i(tp_g.turn_u_tex, 0);
+    glUniformMatrix3fv(tp_g.turn_u_m, 1, GL_FALSE, m);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, kTurnTri);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glDisableVertexAttribArray(0);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    if (glGetError() != GL_NO_ERROR) {
+        glFlush();
+        restore_current(&sv);
+        return turn_failed_locked("GL error in the copy");
+    }
+    glFlush(); /* no CPU wait: the dma-buf's implicit fences order the scanout after the draw */
+    restore_current(&sv);
+    turn_rect_locked(fd, fb);
+    if (tp_g.turn_frames++ == 0)
+        tp_log("turned copy: %ux%u frames shown turned %d degrees on %ux%u", fb->width, fb->height, tp_g.turn_deg, w, h);
+    return out->fb_id;
+}
+
+/* The turn's GL objects and buffers, with the shader's (tp_shade_free_locked); gl says whether the
+ * frame context is current. */
+static void turn_free_locked(int gl) {
+    int i;
+    if (gl && tp_g.turn_program) glDeleteProgram(tp_g.turn_program);
+    tp_g.turn_program = 0;
+    if (!gl)
+        for (i = 0; i < tp_g.turn_ring_count; i++) tp_g.turn_ring[i].renderbuffer = tp_g.turn_ring[i].fbo = tp_g.turn_ring[i].tex = 0;
+    turn_free_ring(0);
 }
 
 /* ---- Path S2 ---------------------------------------------------------------------------------- */
@@ -1448,8 +1698,8 @@ void tp_shade_free_locked(void) {
             ts_chain_forget(s_dead_chains[i]);
             s_dead_chains[i] = NULL;
         }
-        for (i = 0; i < tp_g.ring_count; i++) tp_g.ring[i].renderbuffer = tp_g.ring[i].fbo = 0;
-        for (i = 0; i < s_retired_count; i++) s_retired[i].renderbuffer = s_retired[i].fbo = 0;
+        for (i = 0; i < tp_g.ring_count; i++) tp_g.ring[i].renderbuffer = tp_g.ring[i].fbo = tp_g.ring[i].tex = 0;
+        for (i = 0; i < s_retired_count; i++) s_retired[i].renderbuffer = s_retired[i].fbo = s_retired[i].tex = 0;
     }
     for (i = 0; i < TP_FB_MAX; i++) {
         if (tp_g.fbs.fbs[i].in_use && tp_g.fbs.fbs[i].cookie) {
@@ -1461,6 +1711,7 @@ void tp_shade_free_locked(void) {
     s_dead_texture_count = 0;
     free_retired();
     free_ring(0);
+    turn_free_locked(gl);
     if (gl) restore_current(&sv);
     tp_g.chain = tp_g.pending_chain = NULL;
     tp_g.grid = NULL;
