@@ -16,8 +16,8 @@
 //   combo_other_buttons  the pad buttons (Android keycodes) whose being held keeps the combo from
 //                      arming: each held, then the combo pressed
 //   chords            the rules Android keeps in ThimsyHotkeyController, by position
-//   back_release      Back let go after held (devkeys::backRelease, which padd writes again as
-//                     core/Chords.h's backRelease): the rule itself, and Back through the layer
+//   back_release      Back let go after held (devkeys::backRelease, nano/NanoDeviceKeysRules.h,
+//                     the one copy Android's Nano and padd compile): the rule, and Back through the layer
 // And Merge Controllers, player numbers and the External Controllers sub-section's reassignments:
 // nano/test/fixtures/players/cases.json through the Router;
 // and the drivers' code families (OA-76 Q10): nano/test/fixtures/padcodes/drivers.json through the
@@ -85,6 +85,7 @@ std::string fmt(const ChordAction& a) {
         case ChordAction::Kind::Back: return "back";
         case ChordAction::Kind::Function: return "fn";
         case ChordAction::Kind::Menu: return "menu";
+        case ChordAction::Kind::GoHome: return "go-home";
     }
     return "?";
 }
@@ -407,8 +408,8 @@ TEST(SharedCases, Chords) {
     EXPECT_GE(run, 20);
 }
 
-// Back's release: the rule padd writes again from HOTKEYS.md (core/Chords.h's backRelease, since
-// devkeys::backRelease is defined beside the device table's reader), held to every case; then Back
+// Back's release: devkeys::backRelease (nano/NanoDeviceKeysRules.h, the copy Nano compiles too, since
+// W40-C4), held to every case; then Back
 // through the layer. Where Back doubles as the function button (fallback "back") it is the function
 // button with its own tap: back is a Back sent, quick_menu a summon 1. A plain Back has the
 // long-press exit at kLongBackMs, which runs first in a longer hold (PhoneWindowManager's long press

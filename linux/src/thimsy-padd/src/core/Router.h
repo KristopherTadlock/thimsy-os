@@ -321,6 +321,11 @@ class Router {
     bool storeSwap();
     bool stickClicks() const;
     void runActions();
+    // Back held 3 s: backhold::plan's steps (the overlay up, go_home sent, the game quit), and the
+    // watch on its answer: kCheckMs later, unanswered, the request once more, then the recovery.
+    void goHome(bool quitSent);
+    void sendGoHome();
+    void checkGoHome();
     // Intercept on or off (the leases decide): the host first, then every device lets go in one
     // batch, the hotkey layer and the router hear it, then the mirror key.
     void setIntercept(bool on);
@@ -379,6 +384,11 @@ class Router {
     HotkeyRouter hot_;
     std::vector<HotkeyOut> hotOut_;
     bool asleep_ = false;  // sys.thimsy.power.state is "sleeping"
+    // Back held 3 s: the last go_home number sent, when its answer is checked (-1: none due), and how
+    // many checks found none.
+    long long goHomeSeq_ = 0;
+    int64_t goHomeCheckAt_ = -1;
+    int goHomeFails_ = 0;
 };
 
 }  // namespace padd

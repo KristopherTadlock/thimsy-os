@@ -51,22 +51,9 @@ struct Map {
     std::string functionPrompt() const;
 };
 
-// What a Back key does when it is let go (it acts on release, never on press). used: another key
-// went down while it was held. Where Back doubles as the function button, a tap is Back, a hold of
-// 1 to 3 s the Quick Menu, and a longer hold was the hold to quit; elsewhere anything short of the
-// 10 s recovery hold (kRecoveryHoldMs, NanoDeviceKeysRules.h) is Back. ThimsyDeviceKeys.backRelease
-// is the same.
-enum class BackRelease { Nothing, Back, QuickMenu };
-constexpr long kSharedBackTapMs = 1000;
-constexpr long kSharedBackMenuMs = 3000;
-BackRelease backRelease(bool sharedBack, bool used, long heldMs);
-
-// The function button's tap and hold (functionRelease, functionHold, kFunctionHoldMs) are in
-// NanoDeviceKeysRules.h, which thimsy-padd shares on Linux.
-
-// The function button is the system's rather than the app's: Toolbox's "Anbernic Button Opens Quick
-// Menu" is on (switchOn), or the key is HOME, which can't be given to an app.
-inline bool functionToSystem(bool home, bool switchOn) { return home || switchOn; }
+// Back's release (backRelease, BackRelease, kSharedBackTapMs, kSharedBackMenuMs), the function
+// button's tap and hold (functionRelease, functionHold, kFunctionHoldMs) and whether the button is the
+// system's (functionToSystem) are in NanoDeviceKeysRules.h, which thimsy-padd shares on Linux.
 
 // Kiosk Mode takes Start's ES-DE menu away, which leaves the Quick Menu, raised by the function
 // button, as the way to every setting. So it holds only while the button opens the Quick Menu

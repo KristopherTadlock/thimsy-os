@@ -306,6 +306,9 @@ inline bool isWatched(std::string_view key) {
 inline constexpr const char* kSummonKey = "sys.gammaos.nano.qs_summon";      // 1, 2 or 3
 inline constexpr const char* kShowOverlayKey = "sys.gammaos.nano.show_overlay";
 inline constexpr const char* kButtonMapDeviceKey = "sys.gammaos.nano.bmap_dev";  // "vid:pid::name"
+// Back held 3 s (nano/NanoBackHold.h): padd's request, a number; the overlay answers it in home_ack.
+inline constexpr const char* kGoHomeKey = "sys.gammaos.nano.go_home";
+inline constexpr const char* kHomeAckKey = "sys.gammaos.nano.home_ack";
 // The session's request; padd asks "quit-game" until the stage's own close exists.
 inline constexpr const char* kSessionRequestKey = "sys.thimsy.session.request";
 
