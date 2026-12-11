@@ -291,6 +291,15 @@ class Router {
 
     // ---- settings and time ----
 
+    // ---- the touchscreen (core/TouchTap.h) ----
+
+    // A two-finger tap ended on the touchscreen: over a game, with the menu not shown and able to
+    // reach the game, and persist.gammaos.nano.two_finger_quickmenu on, the Quick Menu opens as the
+    // function button opens it (a summon 1 from the built-in controller). True when it did.
+    bool twoFingerTap(int64_t nowNs);
+    // The switch as the last applySettings read it: the host watches the touchscreens only while on.
+    bool twoFingerTapOn() const { return chords_.config().twoFingerTap; }
+
     // Reads every setting from the store and applies it (any watched key changed).
     void applySettings(int64_t nowNs);
     // Moves time on: a hold that reached its time acts, a tap's key is let go, a sequence goes on.
