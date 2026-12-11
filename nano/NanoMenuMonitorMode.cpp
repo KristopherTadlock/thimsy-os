@@ -30,13 +30,14 @@
 // Over a running game the rows are dimmed and do nothing: a new size can restart an emulator, and
 // any change blanks the monitor for a second or more.
 //
-// In Dual Screen with a monitor in, also Main Screen and Controller Focus (dual_screen_43_plan.md
+// In Dual Screen with a monitor in, also Main Screen (dual_screen_43_plan.md
 // section 5). Main Screen asks system_server (`cmd display gammaos-main`) to make the built-in
 // screen display 0: the game, the home and the controller move there, and the monitor becomes the
 // second screen. That runs as a trial, held in system_server like a resolution's: Keep This Main
-// Screen? on the new main screen, and the monitor is main again after 15 s unless kept. The monitor
-// is the default, so going back to it needs no trial. Controller Focus is a plain setting
-// (persist.gammaos.display.ctrl_focus) that LogicalDisplayMapper and InputDispatcher read.
+// Screen? on the new main screen (the cursor on Keep: the prompt is always visible, and a second press
+// of A must not undo the swap), and the monitor is main again after 15 s unless kept. The monitor
+// is the default, so going back to it needs no trial. There is no Controller Focus: the controller
+// never has focus on the second screen (owner rule 2026-12-10).
 
 #define LOG_TAG "NanoMenu"
 
@@ -426,7 +427,7 @@ bool NanoMenu::monitorModeDlgGuard() {
     return true;
 }
 
-// ---- Main Screen and Controller Focus (Dual Screen with a monitor) ----
+// ---- Main Screen (Dual Screen with a monitor) ----
 
 std::string NanoMenu::mainScreenNow() {
     char v[PROPERTY_VALUE_MAX] = {};
@@ -443,7 +444,7 @@ std::string NanoMenu::mainScreenSig() {
     return std::to_string(property_get_int32("sys.gammaos.display.second", -1)) + "|" + mainScreenNow();
 }
 
-// Main Screen (what is display 0 now) and Controller Focus, after the three modes.
+// Main Screen (what is display 0 now), after the three modes.
 void NanoMenu::mainScreenRows(Ps3Level& out, int qa) {
     Ps3Item it;
     it.label = trDyn("Main Screen");
@@ -453,11 +454,6 @@ void NanoMenu::mainScreenRows(Ps3Level& out, int qa) {
     it.kind = PS3_QUICK; it.a = qa;
     it.iconTex = iconTexForIcon(kIcon); it.nmapTex = nmapForIcon(kIcon); it.iconR = it.iconG = it.iconB = 1.0f;
     out.items.push_back(it);
-    // Hidden where the platform does not support the setting (W6-caps; Linux, FEATURE-GAPS D-9): then
-    // the last row is Main Screen, whose description stays its own.
-    if (gpLeaf(out, "Controller Focus", nullptr, kIcon))
-        out.items.back().desc = "Where the controller goes in Dual Screen. Top Screen is the monitor, Bottom Screen the "
-                                "built-in screen. Touch goes to the screen you touch.";
 }
 
 // Main Screen (theme key 71): Monitor or Built-in Screen, the cursor on the one that is main now.
@@ -569,14 +565,30 @@ void NanoMenu::mainScreenTick() {
         }
     }
     if (!mMainTrialOpen) return;
-    if (!mPs3DlgActive || mPs3DlgThemeKey != kKeyMainTrial) {   // another dialog took its place: not kept
+    if (!mPs3DlgActive || mPs3DlgThemeKey != kKeyMainTrial) {
+        // Gone with no answer (the overlay or a menu reset closed it): asked again, so the trial stays
+        // up for its whole countdown. Another dialog in its place: not kept. Not while the Quick Menu (or
+        // a menu from it) is open: the dialog would cover it, so it waits until that menu closes.
+        if (nanoscreen::mainTrialDeferAsk(mPs3DlgActive, quickMenuOpen() || !mPs3Stack.empty(),
+                                          mMainTrialEndMs - now))
+            return;
+        if (nanoscreen::mainTrialAskAgain(mPs3DlgActive, mMainTrialReasks, mMainTrialEndMs - now, kGuardMs)) {
+            mMainTrialReasks++;
+            ALOGI("main screen: the dialog went without an answer, asked again (%d)", mMainTrialReasks);
+            mainScreenAsk(mMainTrialEndMs);
+            return;
+        }
+        ALOGI("main screen: answer revert via dialog-gone (dialog active %d, key %d, %ld ms left)",
+              mPs3DlgActive ? 1 : 0, mPs3DlgThemeKey, mMainTrialEndMs - now);
         mMainTrialOpen = false;
         mainScreenRevert();
         return;
     }
-    if (now - mMainTrialShownMs < kGuardMs) mPs3DlgSel = kRevert;
+    if (now - mMainTrialShownMs < kGuardMs) mPs3DlgSel = nanoscreen::mainTrialDefaultSel();
     if (now >= mMainTrialEndMs) {
+        mMainAnswerWhy = "timeout";
         closePs3Dialog(false);   // not kept in time: Revert
+        mMainAnswerWhy = nullptr;
         return;
     }
     mainScreenBody(now);
@@ -595,9 +607,12 @@ void NanoMenu::mainScreenResult(int call, bool ok, const std::string& out, long 
                 const long end = doneMs + 1000L * std::min(std::max(secs - 1, 1), kTrialSecs);
                 // Something else is up, or too little time is left to answer: the trial is not kept.
                 if (mPs3DlgActive || end - (long)android::uptimeMillis() <= kGuardMs) {
+                    ALOGI("main screen: answer revert via no-room (dialog active %d, %ld ms left)",
+                          mPs3DlgActive ? 1 : 0, end - (long)android::uptimeMillis());
                     mainScreenRevert();
                     return;
                 }
+                mMainTrialReasks = 0;
                 mainScreenAsk(end);
                 return;
             }
@@ -626,7 +641,9 @@ void NanoMenu::mainScreenAsk(long endMs) {
     mPs3DlgTitle = "Keep This Main Screen?";
     mPs3DlgOptions.push_back("Keep");   mPs3DlgSwatch.push_back(-1);
     mPs3DlgOptions.push_back("Revert"); mPs3DlgSwatch.push_back(-1);
-    mPs3DlgSel = kRevert; mPs3DlgOrigSel = kRevert;
+    // On Keep, not Revert: the next ordinary press of A or tap must not undo the swap (see
+    // nanoscreen::mainTrialDefaultSel). B and the countdown still revert.
+    mPs3DlgSel = nanoscreen::mainTrialDefaultSel(); mPs3DlgOrigSel = nanoscreen::mainTrialDefaultSel();
     mPs3DlgIconTex = 0; mPs3DlgIconNmap = nmapForIcon(kIcon);
     mPs3DlgIconR = mPs3DlgIconG = mPs3DlgIconB = 1.0f;
     mPs3DlgActive = true; mPs3DlgAnim = 0.0f; mPs3DlgClosing = false; mPs3DlgBlurValid = false;
@@ -652,7 +669,13 @@ void NanoMenu::mainScreenBody(long nowMs) {
 void NanoMenu::mainScreenAnswer(bool keep) {
     if (!mMainTrialOpen) return;
     mMainTrialOpen = false;
-    if (keep && (long)android::uptimeMillis() < mMainTrialEndMs && mainScreenCall(MSC_KEEP, "keep")) return;
+    // Who answered, for the next device run: how long after the dialog opened, and whether a finger
+    // was on the screen (a tap) or not (a pad press, Back).
+    const long nowMs = (long)android::uptimeMillis();
+    ALOGI("main screen: answer %s via %s (sel %d, %ld ms after it opened, %ld ms left, last touch %ld ms ago)",
+          keep ? "keep" : "revert", mMainAnswerWhy ? mMainAnswerWhy : "pad-touch-or-back", mPs3DlgSel,
+          nowMs - mMainTrialShownMs, mMainTrialEndMs - nowMs, nowMs - (long)mTouchLastEvMs);
+    if (keep && nowMs < mMainTrialEndMs && mainScreenCall(MSC_KEEP, "keep")) return;
     mainScreenRevert();
 }
 
@@ -663,7 +686,7 @@ void NanoMenu::mainScreenRevert() {
 bool NanoMenu::mainScreenDlgGuard() {
     if (!mMainTrialOpen || !mPs3DlgActive || mPs3DlgThemeKey != kKeyMainTrial) return false;
     if ((long)android::uptimeMillis() - mMainTrialShownMs >= kGuardMs) return false;
-    mPs3DlgSel = kRevert;
+    mPs3DlgSel = nanoscreen::mainTrialDefaultSel();   // an early press is dropped, the cursor stays on Keep
     return true;
 }
 

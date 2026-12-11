@@ -28,7 +28,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
@@ -45,6 +47,7 @@ namespace android {
 bool nanoNetBridgeCmd(const char* verb, const std::string& arg);          // NanoMenuSettings.cpp
 std::string runCmd(const std::string& cmdline, int timeoutSecs = 3);        // NanoMenuSettings.cpp
 std::string runCmdUnlocked(const std::string& cmdline, int timeoutSecs);    // NanoMenuSettings.cpp
+std::mutex& netHelperMutex();                                               // NanoMenuSettings.cpp
 std::string shellQuote(const std::string& s);                               // NanoMenuSettings.cpp
 
 namespace {
@@ -634,8 +637,10 @@ class FirmwareNetwork : public nanoplat::Network {
         return ok;
     }
 
-    // addAndConnectWifi(): the command, then its worker (which then refreshes the list).
-    void joinWifi(const std::string& ssid, int security, const std::string& password, bool force) override {
+    // addAndConnectWifi(): starts the connect (nano-144 wifipw48: connect-network only starts the
+    // attempt, it waits 0.5 s and says "Connection initiated" or "Connection failed"; the outcome is
+    // read by NanoMenu::wifiAwaitOutcome).
+    bool joinWifi(const std::string& ssid, int security, const std::string& password, bool force) override {
         // cmd wifi connect-network SSID <security> <password>
         // Accepts: open, owe, wpa2, wpa3, wep per WifiShellCommand#connectNetwork.
         const char* secTok = "open";
@@ -651,7 +656,6 @@ class FirmwareNetwork : public nanoplat::Network {
         if (security != 0 && security != 4) {
             cmdline += " " + shellQuote(password);
         }
-        std::string ssidCapture = ssid;
         // Don't tear down a working link: if we are already associated with this
         // SSID, skip the (disruptive) reconnect. connect-network re-creates the
         // profile and re-associates, which briefly drops an otherwise-good
@@ -659,35 +663,11 @@ class FirmwareNetwork : public nanoplat::Network {
         // force==true (an explicit "Change Password") always overwrites, even
         // while connected, so a deliberate key change is not silently dropped.
         std::string st = runCmd("cmd wifi status 2>/dev/null");
-        if (force || connectedSsidFromStatus(st) != ssidCapture) {
-            (void)runCmd(cmdline, 30);   // cmd wifi connect-network blocks until the association resolves
-        }
-        // Verify the association instead of firing a scan right away. A scan kicked
-        // while the supplicant is still associating can abort the association on a
-        // flaky driver - exactly the first-boot setup-wizard window - which left the
-        // user "saved" but never actually connected (the wizard would still show
-        // "Save completed" and offer the connectivity test). Poll the live SSID for
-        // ~12s; if nothing associated and it was not a wrong-password failure
-        // (wifiConnectWatch owns that re-prompt), retry the connect once for the
-        // flaky first-boot case, then re-poll. Refresh from cached results at the end
-        // (no start-scan) so the (Connected) marker updates without disturbing the link.
-        bool connected = false;
-        for (int i = 0; i < 24; i++) {
-            usleep(500 * 1000);
-            std::string s = runCmd("cmd wifi status 2>/dev/null");
-            if (connectedSsidFromStatus(s) == ssidCapture) { connected = true; break; }
-        }
-        if (!connected && !force) {
-            std::string dump = runCmd("dumpsys wifi 2>/dev/null");
-            if (!wifiDumpWrongPassword(dump, ssidCapture)) {
-                (void)runCmd(cmdline, 30);   // cmd wifi connect-network blocks until the association resolves                      // silent no-association: one retry
-                for (int i = 0; i < 20; i++) {
-                    usleep(500 * 1000);
-                    std::string s = runCmd("cmd wifi status 2>/dev/null");
-                    if (connectedSsidFromStatus(s) == ssidCapture) break;
-                }
-            }
-        }
+        if (!force && connectedSsidFromStatus(st) == ssid) return false;
+        // The line it prints never holds the key, so it is safe to log.
+        std::string out = runCmd(cmdline, 30);
+        ALOGI("wifi connect-network: %.100s", out.c_str());
+        return out.find("Connection failed") != std::string::npos;
     }
 
     // wifiConnectWatch(): one poll.
@@ -697,6 +677,45 @@ class FirmwareNetwork : public nanoplat::Network {
         std::string dump = runCmd("dumpsys wifi 2>/dev/null");
         if (wifiDumpWrongPassword(dump, ssid)) return JoinCheck::WrongPassword;
         return JoinCheck::Pending;
+    }
+
+    // nano-144 review50: only WifiConfigManager's network list (it comes after the logs and metrics,
+    // past runCmd's 256 KB on a device up for a while), and without the shared helper lock: a read
+    // that the render path's helper calls must not wait behind.
+    nanowifi::NetBlock wifiNetState(const std::string& ssid) override {
+        return nanowifi::parseDump(
+                runCmdUnlocked("dumpsys wifi 2>/dev/null | sed -n '/Configured networks Begin/,/Configured networks End/p'", 8),
+                ssid);
+    }
+
+    // nano-144 review50: without the shared lock (a worker's gammaos-net connect holds it for up to
+    // 30 s, and this runs on the input thread: the switch froze Nano), bounded to 2 s.
+    // nano-144 review50's forget, as it was: the check and `cmd wifi forget-network` under the shared
+    // helper lock, which the connect's runCmd takes too.
+    bool forgetFailedJoin(int savedNetId, const std::function<bool()>& stillCurrent) override {
+        if (savedNetId < 0) return false;
+        char cmd[96];
+        snprintf(cmd, sizeof(cmd), "cmd wifi forget-network %d 2>&1", savedNetId);
+        std::lock_guard<std::mutex> lk(netHelperMutex());
+        if (!stillCurrent()) return false;
+        (void)runCmdUnlocked(cmd, 3);
+        return true;
+    }
+
+    std::string wifiConnectedSsidNow() override {
+        return connectedSsidFromStatus(runCmdUnlocked("cmd wifi status 2>/dev/null", 2));
+    }
+
+    // nano-144 review50: a key Android refuses on this build's two paths (cmd wifi connect-network and
+    // gammaos-net wifi configure both put the key in quotes, as an ASCII passphrase):
+    // nanowifi::passwordRefused, and beyond it a 64-digit raw key (66 with the quotes, over Android's
+    // 65) and a length Android counts in characters, not UTF-8 bytes.
+    bool wifiRefusesKey(int security, const std::string& pw) override {
+        if (nanowifi::passwordRefused(security, pw)) return true;
+        if (security != nanowifi::kSecWpa2 && security != nanowifi::kSecWpa3) return false;
+        size_t chars = 0;
+        for (unsigned char c : pw) if ((c & 0xC0) != 0x80) chars++;
+        return chars < (security == nanowifi::kSecWpa2 ? 8u : 1u) || chars > 63;
     }
 
     bool wifiRadioEnabled() override {

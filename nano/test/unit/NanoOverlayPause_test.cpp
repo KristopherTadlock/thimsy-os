@@ -1023,3 +1023,148 @@ TEST(OverlayPauseQueue, ALetRunHoldsPairIsNotSkipped) {
     drain(q, w);
     EXPECT_EQ(d.calls, (std::vector<std::string>{"choice g", "engage appctl g"}));
 }
+
+// ---- Dual Screen over a game: the menus are touch-only (nano-144 dualfocus48, owner decisions D1, R1, R2;
+// ported from NanoSuspendPlan_test.cpp at W39-SYNC035B) ----
+
+namespace {
+const RaiseKind kAllKinds[] = {RaiseKind::QuickMenu, RaiseKind::Applications, RaiseKind::ButtonMap,
+                               RaiseKind::PowerHold, RaiseKind::Keyboard, RaiseKind::Prompt, RaiseKind::Toast,
+                               RaiseKind::ControlCenter, RaiseKind::Clock};
+const FocusKind kAllFocus[] = {FocusKind::None, FocusKind::App, FocusKind::Game, FocusKind::NativeGame};
+}  // namespace
+
+TEST(DualFocus, ASingleScreenIsExactlyWhatItAlwaysWas) {
+    // Every raise kind over every focus: the input is dropped, Nano reads the pad, and the user-summoned
+    // raises hold what has focus (raiseKindHolds), as before this change.
+    for (RaiseKind k : kAllKinds) {
+        for (FocusKind f : kAllFocus) {
+            const Treatment t = raiseTreatment(k, f, false);
+            EXPECT_EQ(t.freeze, f != FocusKind::None && raiseKindHolds(k));
+            EXPECT_TRUE(t.dropInput);
+            EXPECT_TRUE(t.readPad);
+        }
+    }
+}
+
+TEST(DualFocus, OverAGameTheQuickMenuApplicationsAndPowerHoldAreTouchOnly) {
+    for (RaiseKind k : {RaiseKind::QuickMenu, RaiseKind::Applications, RaiseKind::PowerHold}) {
+        for (FocusKind f : {FocusKind::App, FocusKind::Game, FocusKind::NativeGame}) {
+            const Treatment t = raiseTreatment(k, f, true);
+            EXPECT_FALSE(t.freeze);      // R2: the overlay does not pause the game
+            EXPECT_FALSE(t.dropInput);   // the game keeps the controller
+            EXPECT_FALSE(t.readPad);     // Nano does not read the pad for the menu
+        }
+    }
+}
+
+TEST(DualFocus, TheControllerViewTheKeyboardAndPopUpsKeepTheirPadOverAGame) {
+    // The controller view is the pad's own screen, the game's own text field is typed with the pad, and a
+    // pop-up is answered with it: they are as on a single screen.
+    for (RaiseKind k : {RaiseKind::Keyboard, RaiseKind::Prompt, RaiseKind::Toast,
+                        RaiseKind::ControlCenter, RaiseKind::Clock}) {
+        for (FocusKind f : kAllFocus) {
+            const Treatment t = raiseTreatment(k, f, true);
+            const Treatment single = raiseTreatment(k, f, false);
+            EXPECT_EQ(t.freeze, single.freeze);
+            EXPECT_EQ(t.dropInput, single.dropInput);
+            EXPECT_EQ(t.readPad, single.readPad);
+        }
+    }
+    // The map still takes the pad, but over a game in Dual Screen it does not pause it (R2).
+    for (FocusKind f : kAllFocus) {
+        const Treatment t = raiseTreatment(RaiseKind::ButtonMap, f, true);
+        const Treatment single = raiseTreatment(RaiseKind::ButtonMap, f, false);
+        EXPECT_FALSE(t.freeze);
+        EXPECT_EQ(t.dropInput, single.dropInput);
+        EXPECT_EQ(t.readPad, single.readPad);
+    }
+    EXPECT_TRUE(raiseTreatment(RaiseKind::ButtonMap, FocusKind::Game, false).freeze);   // a single screen is as before
+    EXPECT_FALSE(raiseTreatment(RaiseKind::Keyboard, FocusKind::Game, true).freeze);   // the keyboard never did
+}
+
+TEST(DualFocus, APopUpTheGameDidNotAskForIsTouchOnlyOnTheSecondScreen) {
+    // Owner, 2026-12-08: in Dual Screen over a game a pop-up goes to the second screen for touch and never
+    // takes the controller, unless the game on the main screen asked for it (its own USB permission):
+    // that one is as on a single screen (above). A single screen is unchanged either way.
+    for (FocusKind f : kAllFocus) {
+        if (f == FocusKind::None) continue;
+        const Treatment t = raiseTreatment(RaiseKind::Prompt, f, true, false);
+        EXPECT_FALSE(t.freeze);
+        EXPECT_FALSE(t.dropInput);
+        EXPECT_FALSE(t.readPad);
+        const Treatment own = raiseTreatment(RaiseKind::Prompt, f, true, true);
+        const Treatment single = raiseTreatment(RaiseKind::Prompt, f, false, false);
+        EXPECT_EQ(own.dropInput, raiseTreatment(RaiseKind::Prompt, f, false).dropInput);
+        EXPECT_EQ(own.readPad, raiseTreatment(RaiseKind::Prompt, f, false).readPad);
+        EXPECT_TRUE(single.dropInput);
+        EXPECT_TRUE(single.readPad);
+    }
+    // Only pop-ups: the keyboard and the controller view ignore it.
+    EXPECT_TRUE(raiseTreatment(RaiseKind::Keyboard, FocusKind::Game, true, false).readPad);
+    EXPECT_TRUE(raiseTreatment(RaiseKind::ButtonMap, FocusKind::Game, true, false).readPad);
+    // At the home (nothing with focus) Nano reads the pad as before.
+    EXPECT_TRUE(raiseTreatment(RaiseKind::Prompt, FocusKind::None, true, false).readPad);
+}
+
+TEST(DualFocus, DualScreenWithNoGameIsAsBefore) {
+    // No app with focus: the menu is Nano's home (nothing to leave the pad to), so Nano reads the pad and
+    // nothing freezes. Reaching the Quick Menu never depends on a touch alone (R1).
+    for (RaiseKind k : kAllKinds) {
+        const Treatment t = raiseTreatment(k, FocusKind::None, true);
+        EXPECT_FALSE(t.freeze);
+        EXPECT_TRUE(t.dropInput);
+        EXPECT_TRUE(t.readPad);
+    }
+}
+
+TEST(DualFocus, OnlyThePadIsIgnoredNotTheChordTheTouchOrTheKeysThatReachTheQuickMenuAndHome) {
+    constexpr int EV_KEY_ = 1, EV_ABS_ = 3, EV_REL_ = 2;
+    // The pad: face and shoulder buttons, Start, Select, thumbs, d-pad as keys, buttons or a hat, sticks.
+    for (int code : {0x130, 0x131, 0x133, 0x134, 0x136, 0x137, 0x13a, 0x13b, 0x13d, 0x13e, 0x220, 0x223, 0x2c0, 0x2e7,
+                     103, 105, 106, 108, 28})
+        EXPECT_TRUE(isPadEvent(EV_KEY_, code)) << code;
+    for (int code : {0, 1, 2, 3, 4, 5, 9, 10, 0x10, 0x11}) EXPECT_TRUE(isPadEvent(EV_ABS_, code)) << code;
+    // The Anbernic or Home function button (BTN_MODE, F10), Back, Power, Volume: the chord to the Quick Menu
+    // and to Home, and the system keys.
+    for (int code : {0x13c, 68 /*KEY_F10*/, 158 /*KEY_BACK*/, 116 /*KEY_POWER*/, 114, 115, 30 /*KEY_A*/, 0x14a /*BTN_TOUCH*/,
+                     0x110 /*BTN_LEFT*/, 0x111})
+        EXPECT_FALSE(isPadEvent(EV_KEY_, code)) << code;
+    // The touchscreen's axes, a mouse and a sync are never the pad.
+    for (int code : {0x2f /*ABS_MT_SLOT*/, 0x35, 0x36, 0x39}) EXPECT_FALSE(isPadEvent(EV_ABS_, code)) << code;
+    EXPECT_FALSE(isPadEvent(EV_REL_, 0));
+    EXPECT_FALSE(isPadEvent(0, 0));
+}
+
+// ---- The monitor as the second screen, with no mouse (swaproles49) ----
+
+TEST(SecondPad, TheMenuIsOnTheMonitorWithTheControllerAndTheGameKeepsRunning) {
+    for (RaiseKind k : {RaiseKind::QuickMenu, RaiseKind::Applications, RaiseKind::PowerHold}) {
+        for (FocusKind f : {FocusKind::App, FocusKind::Game, FocusKind::NativeGame}) {
+            const Treatment t = raiseTreatment(k, f, false, true, true);
+            EXPECT_FALSE(t.freeze);      // the game is never paused in Dual Screen (R2)
+            EXPECT_TRUE(t.dropInput);    // the game does not read the controller meanwhile
+            EXPECT_TRUE(t.readPad);      // Nano does: nothing else could operate the menu (R1)
+        }
+    }
+    // The controller view over a game still does not pause it.
+    EXPECT_FALSE(raiseTreatment(RaiseKind::ButtonMap, FocusKind::Game, false, true, true).freeze);
+}
+
+TEST(SecondPad, EverythingElseIsAsBefore) {
+    // A raise without the flag is what it always was, for every kind and focus.
+    for (RaiseKind k : kAllKinds)
+        for (FocusKind f : kAllFocus)
+            for (bool dual : {false, true}) {
+                const Treatment a = raiseTreatment(k, f, dual);
+                const Treatment b = raiseTreatment(k, f, dual, true, false);
+                EXPECT_EQ(a.freeze, b.freeze);
+                EXPECT_EQ(a.dropInput, b.dropInput);
+                EXPECT_EQ(a.readPad, b.readPad);
+            }
+    // With no game (no focus) the home is Nano's: nothing freezes either way.
+    EXPECT_FALSE(raiseTreatment(RaiseKind::QuickMenu, FocusKind::None, false, true, true).freeze);
+    // A keyboard or a pop-up alone keeps what it had: not the second-pad menu.
+    EXPECT_EQ(raiseTreatment(RaiseKind::Keyboard, FocusKind::Game, false).freeze,
+              raiseTreatment(RaiseKind::Keyboard, FocusKind::Game, false, true, true).freeze);
+}

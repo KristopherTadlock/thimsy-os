@@ -1964,7 +1964,7 @@ IRQ_LOCK_CAVES = [(0x328d4, 0x328f4), (0x32a10, 0x32a24)]
 # The release's modules with fix F: all_modes (MOD-Y1-E with fix F, build 43's) and recovery's plain one.
 RELEASE_F_SHA256 = "47ad1bd2a3b43483278be1da1edb7075824f5470976b734b797eb51494efc20e"
 # MOD-Y1-E with fix F and EDID1440 (the monitor's own 2560x1440, build 44 test): the all_modes default.
-RELEASE_EDID1440_SHA256 = "807b35cb96f1264de0e036aaf24f5a7423cc9442027121f5abfa8465282ecf4e"
+RELEASE_EDID1440_SHA256 = "a26a8f8229cbcd793eb754946ab34176a5a35e5c7dd874c4d28384ea67e62d9e"
 PLAIN_F_SHA256 = "ffa6102f671fc91bd6391e6752ab687a8ce2fc0b964ac7f214b348295f34730c"
 # What a fake module's bl words at 0x37528 and 0x37924 call in the model (+4 MB and -32 KB away).
 MUTEX_LOCK, MUTEX_UNLOCK = 0x37528 + 0x400000, 0x37924 - 0x8000

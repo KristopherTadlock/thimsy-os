@@ -138,6 +138,16 @@ SdPlace sdCardPlace(const std::string& from, const std::string& sd, const std::s
     return sdUnder(a, b) ? kSdMovedBefore : kSdLeftOnCard;
 }
 
+bool sdIsAppPrivateFolder(const std::string& path, const std::string& sd, const std::string& pkg, const std::string& root) {
+    if (path.empty() || pkg.empty() || sd.empty() || !sdSameVolume(path, sd, root)) return false;
+    std::string p = path;
+    if (p.compare(0, strlen(appdef::kExternalStorageTree), appdef::kExternalStorageTree) == 0) p = storageTreeDir(p);
+    std::string a = sdCanon(p), b = sdCanon(sd + "/Android/data/" + pkg);
+    for (auto& ch : a) ch = (char)tolower((unsigned char)ch);   // a card is FAT
+    for (auto& ch : b) ch = (char)tolower((unsigned char)ch);
+    return sdUnder(a, b);
+}
+
 std::vector<std::pair<std::string, std::string>> azaharMoveParts(const std::string& from, const std::string& to) {
     // common_paths.h's CONFIG_DIR, SDMC_DIR, NAND_DIR, SYSDATA_DIR, CHEATS_DIR, DLL_DIR, DUMP_DIR,
     // LOAD_DIR, STATES_DIR and ICONS_DIR; gpu_drivers is the Android app's (GpuDriverHelper).
@@ -569,7 +579,41 @@ std::string flycastRewriteCfg(const std::string& cfg, const std::vector<std::pai
     return changed ? joinLines(lines) : cfg;
 }
 
-std::string armsx2RewriteIni(const std::string& ini, const std::string& from, const std::string& to, const std::string& bios) {
+std::string armsx2RewriteJson(const std::string& json, const std::string& from, const std::string& to) {
+    if (from.empty() || to.empty() || from == to) return json;
+    // Android's JSON writer may write "/" as a backslash and a slash: both spellings are looked for.
+    const std::string slash = std::string(1, '\\') + "/";
+    auto escaped = [&](const std::string& s) {
+        std::string e;
+        for (char c : s) e += c == '/' ? slash : std::string(1, c);
+        return e;
+    };
+    std::string out = json;
+    const std::pair<std::string, std::string> spellings[] = {{from, to}, {escaped(from), escaped(to)}};
+    for (const auto& sp : spellings) {
+        const bool plain = sp.first == from;
+        std::string r;
+        size_t pos = 0;
+        for (;;) {
+            const size_t at = out.find(sp.first, pos);
+            if (at == std::string::npos) break;
+            const size_t end = at + sp.first.size();
+            // A string's start (so not part of a longer path), and its end or a folder boundary.
+            const bool starts = at > 0 && out[at - 1] == '"';
+            const bool ends = end < out.size()
+                              && (out[end] == '"' || (plain ? out[end] == '/' : out.compare(end, 2, slash) == 0));
+            r.append(out, pos, at - pos);
+            r += starts && ends ? sp.second : sp.first;
+            pos = end;
+        }
+        r.append(out, pos, std::string::npos);
+        out = r;
+    }
+    return out;
+}
+
+std::string armsx2RewriteIni(const std::string& ini, const std::string& from, const std::string& to, const std::string& bios,
+                             bool resourcesFollow) {
     static const char* const kStay[] = {"bios", "cache", "resources", "logs"};
     std::vector<std::string> lines = textLines(ini);
     bool changed = false, inFolders = false;
@@ -590,7 +634,8 @@ std::string armsx2RewriteIni(const std::string& ini, const std::string& from, co
             const std::string rest = d.substr(from.size());
             const std::string top = rest.empty() ? rest : rest.substr(1, rest.find('/', 1) - 1);   // its first folder
             bool stays = false;
-            for (const char* s : kStay) stays = stays || strcasecmp(top.c_str(), s) == 0;
+            for (const char* s : kStay)
+                stays = stays || (strcasecmp(top.c_str(), s) == 0 && !(resourcesFollow && !strcmp(s, "resources")));
             if (!stays) nv = to + rest;
         }
         if (nv.empty() || nv == value) continue;

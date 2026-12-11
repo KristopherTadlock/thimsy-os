@@ -460,7 +460,7 @@ void NanoMenu::cancelPendingLaunch() {
     // stays (Circle stops the move there, and the launch then starts).
     if (!mEmuWaitShown) mLaunchQueued = QueuedLaunch();
     mLaunchPending = false;
-    if (mDiscLaunch.chosen >= 0) mDiscLaunch = DiscLaunch();   // a disc chooser's answer waiting with it
+    if (mDiscLaunch.chosen >= 0) { mDiscLaunch = DiscLaunch(); mLaunchSearchRom.clear(); }   // a disc chooser's answer waiting with it
     mShowLaunchBusy = false;
     mLaunchBusyTimer = 0;
 }

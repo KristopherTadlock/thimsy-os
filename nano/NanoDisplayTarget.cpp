@@ -68,6 +68,17 @@ Choice choose(const std::vector<Display>& displays, int primaryPort, bool dualMo
     return c;
 }
 
+SecondScreen secondScreen(const Choice& c, bool panelIsMain) {
+    SecondScreen s;
+    if (c.monitor) {
+        s.index = c.second;
+    } else if (panelIsMain && c.second < 0 && c.secondMonitor >= 0) {
+        s.index = c.secondMonitor;
+        s.monitor = true;
+    }
+    return s;
+}
+
 LayerPlace rescuePlace(const std::vector<Display>& displays, const Choice& c, bool placed, uint32_t placedStack,
                        bool uiOnPanel) {
     LayerPlace p;
@@ -82,6 +93,15 @@ LayerPlace rescuePlace(const std::vector<Display>& displays, const Choice& c, bo
         const Display& s = displays[c.second];
         if (s.hasLayerStack && s.layerStack != kBlankLayerStack) {
             p.display = c.second;
+            p.layerStack = s.layerStack;
+            return p;
+        }
+    }
+    // The built-in screen as the main screen: the monitor beside it takes Nano's UI over a game.
+    if (uiOnPanel && !c.monitor && c.second < 0 && c.secondMonitor >= 0 && c.secondMonitor < (int)displays.size()) {
+        const Display& s = displays[c.secondMonitor];
+        if (s.hasLayerStack && s.layerStack != kBlankLayerStack) {
+            p.display = c.secondMonitor;
             p.layerStack = s.layerStack;
             return p;
         }
@@ -106,9 +126,16 @@ bool isMonitor(bool external, bool connectorConnected, bool hasProductInfo, bool
 }
 
 bool uiOnPanel(const UiState& s) {
+    if (!s.touchOnly) return false;   // the pad never drives a UI on the second screen
     if (s.overGame) return true;
     if (s.media) return false;
     return s.menu || s.settingsOpen;
+}
+
+TouchRoute touchRoute(bool targetMonitor, bool uiOnPanel, bool panelZonesLive, bool secondIsMonitor) {
+    if (!targetMonitor && secondIsMonitor && uiOnPanel) return TouchRoute::kIgnore;   // the UI is on the monitor
+    if (!targetMonitor || uiOnPanel) return TouchRoute::kPrimary;   // the screen the UI is on
+    return panelZonesLive ? TouchRoute::kPanel : TouchRoute::kIgnore;
 }
 
 bool panelForNotice(bool noticeUp, bool homeInFront, bool dockedMode, bool panelsOff, bool asked) {

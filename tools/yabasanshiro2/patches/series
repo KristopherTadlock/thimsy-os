@@ -1,0 +1,5 @@
+# file  reason. A .patch file is applied with patch -p1, a .sh file is run with the source's top folder as its argument, in this order.
+0001-only-official-maven-repositories.sh  Gradle may fetch only from google() and mavenCentral(): drops jcenter() (closed) and oss.sonatype.org snapshots from the app's repositories
+0002-memory-ww_check-without-the-cache.sh  memory.c calls ww_check() in the build without SH-2 cache emulation but defines it only with it: clang 16+ (the NDK's) refuses; an empty definition there
+0003-libpng-needs-cmake-policy-0057.sh  the project's libpng 1.6.37 build fails to configure with the NDK's toolchain file unless CMake policy CMP0057 is on; passed to it
+0004-ad-app-id-that-starts.sh  the distribution's AdMob app ID is a placeholder, which the Mobile Ads SDK refuses as the process starts ("Invalid application ID": the app died before its first screen); an ID of the right form that belongs to no account

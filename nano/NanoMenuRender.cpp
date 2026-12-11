@@ -78,6 +78,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "DrasticRunner.h"
 #include "NanoMenu.h"
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
+#include "NanoGlyphPack.h"    // glyph atlas packing, raster size and pixel snapping (host-tested)
 #include "NanoPlatform.h"  // nanoplat::get().boot: startupPreloadStart's settings check
 #include "NanoMenuStrings.h"  // NanoLocale / LocaleInfo / nanoGetLocaleInfo (DSi language picker)
 #include "NanoMenuDrm.h"
@@ -1118,6 +1119,9 @@ bool NanoMenu::ndsPlayerActive() const {
 bool NanoMenu::ndsDlgIsSidePanel() const {
     if (mPs3DlgSlider) return true;
     if (mPs3DlgKind == 1) return true;
+    // The disc picker is always a list, whatever its names: a game of two discs with short names
+    // would otherwise be a pair of Yes / No style buttons.
+    if (mPs3DlgKind == 0 && mPs3DlgThemeKey == kDlgDiscChoice) return true;
     if (otaInBrowse()) return true;   // OTA package browser: always the DSi vertical list (a single
                                       // long "systest.zip (1.67 GB)" label overflows a modal button)
     if ((int)mPs3DlgOptions.size() > 3) return true;   // long option list -> list style, not buttons
@@ -1995,7 +1999,9 @@ void NanoMenu::renderNdsSidePanel(float rx, float ry, float rw, float rh) {
         for (int i = 0; i < n; i++) {
             float rowY = top0 + ((float)i - mNdsSubScroll) * pitch;
             if (rowY + bh < listTop - 1.0f || rowY > listBot + 1.0f) continue;
-            if (tz) mTouch.tap(TouchRect{X(bx), Y(rowY), S(bw), S(bh)}.clippedTo(listBox), [this, rowPick, optSrc, i, real = rows[i].real]() {
+            // The tap zone is the row's whole pitch (the 8 units between the glossy buttons are
+            // part of the row above or below), so a finger between two buttons still picks one.
+            if (tz) mTouch.tap(TouchRect{X(bx), Y(rowY - (pitch - bh) * 0.5f), S(bw), S(pitch)}.clippedTo(listBox), [this, rowPick, optSrc, i, real = rows[i].real]() {
                 if (!rowPick(i, real)) return;
                 if (optSrc) xmbOptEnter(); else ps3XmbSelect();
             });
@@ -4851,8 +4857,10 @@ void NanoMenu::initFonts() {
     const bool roomy = sysinfo(&si) == 0 && (unsigned long long)si.totalram * si.mem_unit >= (2ULL << 30) * 9 / 10;
     mAtlasW = roomy ? 2048 : 1024;
     mAtlasH = 2048;
-    mAtlasCurX = 1; // start at 1 to avoid bleeding from edge
-    mAtlasCurY = 1;
+    // Packing starts in the corner: every glyph carries its own transparent ring (see
+    // nanoglyph::pack), so the atlas edge needs no spare texel of its own.
+    mAtlasCurX = 0;
+    mAtlasCurY = 0;
     mAtlasRowH = 0;
     glGenTextures(1, &mGlyphAtlasTex);
     glBindTexture(GL_TEXTURE_2D, mGlyphAtlasTex);
@@ -4921,8 +4929,10 @@ void NanoMenu::setGlyphAtlasAA(bool /*on*/) {
 // fills mid-frame. The visible working set (the menu plus an open keyboard) is a
 // few hundred glyphs and packs into a small corner of the 2048x2048 atlas, so a
 // recycle reclaims all the space taken by glyphs from screens no longer shown.
-// The texture itself is not cleared: stale pixels are simply never referenced
-// again once their cache entries are gone, and new packs overwrite them.
+// The texture itself is not cleared, so old glyph pixels stay in it. They are NOT harmless on their
+// own: GL_LINEAR reads one texel past a glyph's bitmap whenever its quad is not on whole pixels, and
+// that texel could be an old glyph's. Every pack therefore writes the glyph's transparent ring too
+// (ensureGlyph), which overwrites exactly the texels a sample can reach; nothing else is ever read.
 // A pass for another panel: its glyphs may recycle the atlas once too, unless recycling has gone on
 // frame after frame (both panels' glyphs never fit: each would re-rasterize the other's every frame).
 void NanoMenu::glyphPanelPass() {
@@ -4943,8 +4953,8 @@ void NanoMenu::resetGlyphAtlas() {
     }
     mGlyphCache.clear();
     mTextWidthCache.clear();   // widths reference glyph advances we just dropped
-    mAtlasCurX = 1;
-    mAtlasCurY = 1;
+    mAtlasCurX = 0;
+    mAtlasCurY = 0;
     mAtlasRowH = 0;
 }
 
@@ -4972,11 +4982,13 @@ int NanoMenu::esdeFontFace(const std::string& path) {
 
 const GlyphInfo* NanoMenu::ensureGlyph(uint32_t cp, int rasterPx, int preferFace, float fracEm) {
     if (rasterPx < 6) rasterPx = 6;
-    if (rasterPx > mFontSize) rasterPx = mFontSize;   // upscale beyond the master in drawText
+    // Regular glyphs rasterise at their own size up to kMonoRasterMax (so text of 65..128 px is drawn
+    // 1:1 on whole pixels, not magnified from a 64 px strike); drawText upscales only beyond that.
+    if (rasterPx > nanoglyph::kMonoRasterMax) rasterPx = nanoglyph::kMonoRasterMax;
     if (preferFace < 0 || preferFace >= mFtNumFaces) preferFace = -1;
     // ES-DE renders glyphs at the FRACTIONAL em (FT_Set_Char_Size), only meaningful for a non-upscaled
-    // mono glyph; drop it once the raster is clamped to the master (upscale/color take the integer path).
-    if (fracEm > (float)mFontSize + 0.5f) fracEm = 0.0f;
+    // mono glyph; drop it once the raster is clamped to the cap (upscale/color take the integer path).
+    if (fracEm > (float)nanoglyph::kMonoRasterMax + 0.5f) fracEm = 0.0f;
     const bool useFrac = (fracEm > 1.0f);
     // Fast path: already cached at this raster size (mono), or as a color strike
     // (cached once under mFontSize regardless of the requested size).
@@ -5087,15 +5099,14 @@ const GlyphInfo* NanoMenu::ensureGlyph(uint32_t cp, int rasterPx, int preferFace
     bool isColor = (bmp->pixel_mode == FT_PIXEL_MODE_BGRA);
 
     // Pack into atlas (row-based, simple packer)
+    nanoglyph::Slot slot;
     if (bw > 0 && bh > 0) {
-        // 2px gutters (was 1) so the first couple of mip levels do not bleed
-        // neighbouring glyphs into the home-XMB anti-aliased minification path.
-        if (mAtlasCurX + bw + 2 > mAtlasW) {
-            mAtlasCurX = 1;
-            mAtlasCurY += mAtlasRowH + 2;
-            mAtlasRowH = 0;
-        }
-        if (mAtlasCurY + bh + 2 > mAtlasH) {
+        // Each glyph owns a block: its bitmap plus a ring of transparent texels (nanoglyph::pack).
+        // GL_LINEAR reads one texel past the bitmap whenever a quad is not on whole pixels
+        // (magnified text, a shadow copy at a fractional offset); the ring makes that texel
+        // transparent whatever the atlas held before (a neighbour, or a glyph from before a recycle).
+        slot = nanoglyph::pack(mAtlasCurX, mAtlasCurY, mAtlasRowH, bw, bh, mAtlasW, mAtlasH);
+        if (!slot.fits) {
             // Atlas full. Returning nullptr without caching would make the next
             // frame re-run FT_Load_Glyph for this glyph again (an on-demand read
             // of the lz4-compressed font off EROFS), and so on every frame for
@@ -5118,11 +5129,14 @@ const GlyphInfo* NanoMenu::ensureGlyph(uint32_t cp, int rasterPx, int preferFace
             return nullptr;
         }
 
-        // Convert to RGBA
-        std::vector<uint8_t> rgba(bw * bh * 4, 0);
+        // Convert to RGBA into the whole block. The ring is white with alpha 0 (the atlas's clear
+        // colour: RGB stays 255 so only coverage falls off at an edge, no dark fringe).
+        const int blockW = slot.blockW;
+        std::vector<uint8_t> rgba((size_t)blockW * slot.blockH * 4, 255);
+        for (size_t i = 3; i < rgba.size(); i += 4) rgba[i] = 0;
         for (int y = 0; y < bh; y++) {
             for (int x = 0; x < bw; x++) {
-                int di = (y * bw + x) * 4;
+                int di = ((y + nanoglyph::kRing) * blockW + (x + nanoglyph::kRing)) * 4;
                 if (isColor) {
                     int si = y * bmp->pitch + x * 4;
                     rgba[di + 0] = bmp->buffer[si + 2]; // B->R
@@ -5139,18 +5153,19 @@ const GlyphInfo* NanoMenu::ensureGlyph(uint32_t cp, int rasterPx, int preferFace
             }
         }
         glBindTexture(GL_TEXTURE_2D, mGlyphAtlasTex);
-        glTexSubImage2D(GL_TEXTURE_2D, 0, mAtlasCurX, mAtlasCurY,
-                        bw, bh, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
+        glTexSubImage2D(GL_TEXTURE_2D, 0, slot.blockX, slot.blockY,
+                        slot.blockW, slot.blockH, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
         // No mip regen: per-size glyphs are sampled 1:1 with GL_LINEAR (mipmaps
         // unused now), so rebuilding the chain per glyph pack would be wasted work.
     }
 
     GlyphInfo info = {};
     if (bw > 0 && bh > 0) {
-        info.u0 = (float)mAtlasCurX / mAtlasW;
-        info.v0 = (float)mAtlasCurY / mAtlasH;
-        info.u1 = (float)(mAtlasCurX + bw) / mAtlasW;
-        info.v1 = (float)(mAtlasCurY + bh) / mAtlasH;
+        const nanoglyph::Uv rect = nanoglyph::uv(slot, bw, bh, mAtlasW, mAtlasH);   // the bitmap, not the ring
+        info.u0 = rect.u0;
+        info.v0 = rect.v0;
+        info.u1 = rect.u1;
+        info.v1 = rect.v1;
     }
     info.bmpW = bw;
     info.bmpH = bh;
@@ -5174,8 +5189,9 @@ const GlyphInfo* NanoMenu::ensureGlyph(uint32_t cp, int rasterPx, int preferFace
     GlyphInfo* stored = &res.first->second;
 
     if (bw > 0 && bh > 0) {
-        mAtlasCurX += bw + 1;
-        if (bh + 1 > mAtlasRowH) mAtlasRowH = bh + 1;
+        mAtlasCurX = slot.nextX;
+        mAtlasCurY = slot.nextY;
+        mAtlasRowH = slot.rowH;
     }
     return stored;
 }
@@ -5211,14 +5227,15 @@ float NanoMenu::measureText(const char* str, float scale, int preferFace) {
     str = textForDisplay(str);   // Arabic shaping / bidi (width = visual form's width)
     scale *= ps3::gFontScale;   // user Font Size (kept in lockstep with drawText so widths track)
     // Match drawText's per-size layout: glyphs are rasterized at the integer
-    // display pixel size and (for mono <= the master) drawn 1:1, so the summed
-    // advances are already the device-px width. strResidual covers the upscaled
-    // case (text bigger than the master atlas size).
+    // display pixel size and (for regular glyphs up to kMonoRasterMax) drawn 1:1, so the summed
+    // advances are already the device-px width. The residuals cover the upscaled case: regular glyphs
+    // beyond kMonoRasterMax, colour glyphs beyond the master strike size.
     float displayEm = (float)FONT_CHAR_H * scale;
-    int rasterPx = (int)lroundf(displayEm);
-    if (rasterPx < 6) rasterPx = 6;
-    if (rasterPx > mFontSize) rasterPx = mFontSize;
-    float strResidual = (displayEm > (float)mFontSize) ? (displayEm / (float)mFontSize) : 1.0f;
+    // Raster size and magnification share one rule (nanoglyph, host-tested): regular text is drawn 1:1
+    // up to kMonoRasterMax, so it sits on whole pixels instead of being magnified from a 64 px strike.
+    const int rasterPx = nanoglyph::rasterPx(displayEm, nanoglyph::kMonoRasterMax);
+    const float monoRes = nanoglyph::monoResidual(displayEm, nanoglyph::kMonoRasterMax);
+    const float colorRes = nanoglyph::colorMeasureResidual(displayEm, mFontSize);
     // Width cache keyed by raster size + string (advances now differ per size).
     // drawList measures every visible label AND value every frame, so this keeps
     // the UTF-8 decode + per-glyph walk off the steady-state path.
@@ -5233,8 +5250,8 @@ float NanoMenu::measureText(const char* str, float scale, int preferFace) {
     key += (char)(preferFace + 1);         // ES-DE theme font advances differ; separate slot per face
     key += str;
     auto cached = mTextWidthCache.find(key);
-    if (cached != mTextWidthCache.end()) return cached->second * strResidual;
-    float unit = 0.0f;
+    if (cached != mTextWidthCache.end()) return cached->second.first * monoRes + cached->second.second * colorRes;
+    float unit = 0.0f, colorUnit = 0.0f;
     bool missing = false;
     for (const char* p = str; *p; ) {
         uint32_t cp;
@@ -5246,16 +5263,16 @@ float NanoMenu::measureText(const char* str, float scale, int preferFace) {
         else if ((b0 & 0xF8) == 0xF0) { cp = ((b0 & 0x07) << 18) | ((p[1] & 0x3F) << 12) | ((p[2] & 0x3F) << 6) | (p[3] & 0x3F); p += 4; }
         else { p++; continue; }
         const GlyphInfo* gi = ensureGlyph(cp, rasterPx, preferFace, mEsdeTheme ? displayEm : 0.0f);
-        if (gi) unit += gi->advance * gi->scaleW;
+        if (gi) { if (gi->color) colorUnit += gi->advance * gi->scaleW; else unit += gi->advance * gi->scaleW; }
         else missing = true;
     }
-    if (missing) return unit * strResidual;   // a glyph the full atlas had no room for: measured again later
+    if (missing) return unit * monoRes + colorUnit * colorRes;  // a glyph the full atlas had no room for: measured again later
     // Copy, not move: moving out of the reusable buffer would surrender the
     // capacity this reuse exists to keep. The map owns a string either way, so
     // this is the same allocation the old std::move paid - it has simply moved
     // off the hit path onto the miss path, which is where a cache should pay it.
-    mTextWidthCache.emplace(key, unit);
-    return unit * strResidual;
+    mTextWidthCache.emplace(key, std::make_pair(unit, colorUnit));
+    return unit * monoRes + colorUnit * colorRes;
 }
 
 // 5x capacity: 4 shadow passes + 1 main pass batched into one draw
@@ -5327,12 +5344,14 @@ void NanoMenu::drawText(const char* str, float px, float py, float scale,
     // 1:1 (for mono text at/below the master) so strokes are crisp and evenly
     // scaled instead of a fractional downscale of the 64px master atlas.
     float displayEm = (float)FONT_CHAR_H * scale;   // device-px em height
-    int rasterPx = (int)lroundf(displayEm);
-    if (rasterPx < 6) rasterPx = 6;
-    if (rasterPx > mFontSize) rasterPx = mFontSize;
+    // Raster size and magnification share one rule (nanoglyph, host-tested): regular text is drawn 1:1
+    // up to kMonoRasterMax, so it sits on whole pixels instead of being magnified from a 64 px strike.
+    const int rasterPx = nanoglyph::rasterPx(displayEm, nanoglyph::kMonoRasterMax);
     float invW = 2.0f / mWidth, invH = 2.0f / mHeight;
     float baseline = py + displayEm * 0.8f;
-    float off = fmaxf(1.0f, scale * 0.4f) * mTextOutlineWidthMul;
+    // Whole pixels, so every shadow/outline copy lands on the same texel grid as the main glyph (a copy
+    // at a fractional offset is sampled between texels: a soft shadow that reads past the bitmap edge).
+    float off = nanoglyph::wholeOffset(fmaxf(1.0f, scale * 0.4f) * mTextOutlineWidthMul);
     // Pixel offset in NDC
     float offX = off * invW;
     float offY = off * invH;
@@ -5363,8 +5382,8 @@ void NanoMenu::drawText(const char* str, float px, float py, float scale,
             const GlyphInfo& gi = *git;
             // residual = 1.0 for crisp 1:1 mono at its rasterized size; > 1 only when
             // the text is bigger than the master (upscaled) or a color emoji strike.
-            float residual = (gi.color || displayEm > (float)mFontSize)
-                           ? (displayEm / (float)mFontSize) : 1.0f;
+            float residual = gi.color ? nanoglyph::colorResidual(displayEm, mFontSize)
+                                      : nanoglyph::monoResidual(displayEm, nanoglyph::kMonoRasterMax);
             if (gi.bmpW == 0 || gi.bmpH == 0) {
                 curX += gi.advance * gi.scaleW * residual;
                 continue;
@@ -5378,7 +5397,7 @@ void NanoMenu::drawText(const char* str, float px, float py, float scale,
             // bitmap maps pixel-for-pixel (no sub-pixel blur). The pen advance stays
             // fractional (even spacing); only the blit origin snaps. Upscaled/color
             // glyphs keep sub-pixel positions (smooth).
-            if (residual == 1.0f) { gx = floorf(gx + 0.5f); gy = floorf(gy + 0.5f); }
+            if (residual == 1.0f) { gx = nanoglyph::snapPx(gx); gy = nanoglyph::snapPx(gy); }
 
             GlyphPos& gp = glyphs[nGlyphs];
             gp.x0 = gx * invW - 1.0f;
@@ -5498,9 +5517,9 @@ void NanoMenu::drawTextGlow(const char* str, float px, float py, float scale,
     str = textForDisplay(str);   // Arabic shaping / bidi reordering
     scale *= ps3::gFontScale;   // user Font Size (keep the glowing active label in step with inactive ones)
     float displayEm = (float)FONT_CHAR_H * scale;
-    int rasterPx = (int)lroundf(displayEm);
-    if (rasterPx < 6) rasterPx = 6;
-    if (rasterPx > mFontSize) rasterPx = mFontSize;
+    // Raster size and magnification share one rule (nanoglyph, host-tested): regular text is drawn 1:1
+    // up to kMonoRasterMax, so it sits on whole pixels instead of being magnified from a 64 px strike.
+    const int rasterPx = nanoglyph::rasterPx(displayEm, nanoglyph::kMonoRasterMax);
     float invW = 2.0f / mWidth, invH = 2.0f / mHeight;
     // Pass 1: resolve glyphs ONCE (the expensive UTF-8 decode + cache lookup).
     const GlyphInfo* gl[TEXT_MAX_CHARS];
@@ -5564,8 +5583,8 @@ void NanoMenu::drawTextGlow(const char* str, float px, float py, float scale,
         bool isCenter = (taps[t].dx == 0.0f && taps[t].dy == 0.0f);
         for (int i = 0; i < nG; i++) {
             const GlyphInfo& gi = *gl[i];
-            float residual = (gi.color || displayEm > (float)mFontSize)
-                           ? (displayEm / (float)mFontSize) : 1.0f;
+            float residual = gi.color ? nanoglyph::colorResidual(displayEm, mFontSize)
+                                      : nanoglyph::monoResidual(displayEm, nanoglyph::kMonoRasterMax);
             if (gi.bmpW == 0 || gi.bmpH == 0) { curX += gi.advance * gi.scaleW * residual; continue; }
             float gw = gi.bmpW * gi.scaleW * residual;
             float gh = gi.bmpH * gi.scaleH * residual;
@@ -5573,7 +5592,7 @@ void NanoMenu::drawTextGlow(const char* str, float px, float py, float scale,
             float gy = baseline - gi.bearingY * gi.scaleH * residual;
             // Snap the crisp centre copy (the actual active label) to the grid;
             // halo copies stay sub-pixel so the glow stays smooth.
-            if (isCenter && residual == 1.0f) { gx = floorf(gx + 0.5f); gy = floorf(gy + 0.5f); }
+            if (isCenter && residual == 1.0f) { gx = nanoglyph::snapPx(gx); gy = nanoglyph::snapPx(gy); }
             if (n >= TEXT_BUF_QUADS) flush();
             float qx0 = gx * invW - 1.0f;
             float qy0 = 1.0f - (gy + gh) * invH;
@@ -6981,7 +7000,11 @@ void NanoMenu::render() {
     // overlays), so the OSK/IME must render on the PRIMARY instead of the (now blank) bottom panel -
     // otherwise Wi-Fi password / System Name entry would have no visible keyboard. Force it onto the
     // primary for the whole of setup.
-    const bool oskOnSecondary = mPs3Xmb && !setupBlankDual &&
+    // Not in Dual Screen mode (dualfocus48): the secondary surface there is the second screen's UI
+    // surface, which the keyboard shares with the menu (it is swapped in as mSurface while the UI is on
+    // the panel), so the keyboard draws in the main pass on whichever screen the UI is on. Counting it
+    // as the DSi bottom screen left the keyboard drawn nowhere.
+    const bool oskOnSecondary = mPs3Xmb && !setupBlankDual && !mDualPanel &&
         (sAhbTargetSecondary.glFbo != 0 || !mSecondaryEglSurfaces.empty());
     mOskOnSecondary = oskOnSecondary;   // the touch dispatch keeps oskTouchFrame for it
 
@@ -7174,9 +7197,12 @@ void NanoMenu::render() {
                 // unskinned modals above - fall back to the shared XMB chrome to draw them. Without
                 // this the quick menu opened but rendered nothing over the ES-DE home.
                 const bool esdeNativeMenu = !mPs3Stack.empty();
-                const bool esdeOtherModal = (ndsInModal() &&
+                // The disc picker has its own ES-DE skin (renderEsdeDiscList), drawn over the home.
+                const bool esdeDiscList = dlgIsDiscList() && !esdeNativeMenu && !mPs3OptActive && !mPs3OptClosing
+                                          && !mOskActive && !mPs3WizActive && !mGSearchActive;
+                const bool esdeOtherModal = !esdeDiscList && ((ndsInModal() &&
                                             (!mOskActive || (mPs3WizActive && !oskOnSecondary)))
-                                            || esdeNativeMenu;
+                                            || esdeNativeMenu);
                 if (esdeOtherModal) {
                     renderPs3Xmb();
                 } else {
@@ -7190,6 +7216,7 @@ void NanoMenu::render() {
                     // renderEsde() plus any active system<->gamelist transition; on a cold boot,
                     // once the boot screen has shown (the first draw loads the theme, a stall).
                     if (!bootScreenDefersHome()) renderEsdeHome();
+                    if (esdeDiscList) renderEsdeDiscList();
                 }
             }
         } else {
@@ -7868,7 +7895,14 @@ if (sRingPrimedCount >= 2) {
     // Dual screen: the panel's own size for the pass (the RG DS's two panels share one), and nothing
     // while the UI itself is on the panel (the monitor keeps its last frame).
     const int primaryW = mWidth, primaryH = mHeight;
-    for (size_t i = 0; !ndsSecondaryHidden && !setupInstalling && !panelsOff() && !mUiOnPanel
+    bool panelZones = false;   // the panel pass below registered touch zones (touchRouteNow)
+    // The monitor as the second screen is drawn at half the frame rate while it shows only the backdrop: it
+    // is many times the Cube's own panel in pixels, and the frame it keeps between draws is the same
+    // (swaproles49, no added per-frame cost beyond the usual arrangement). Every frame while a layer is
+    // being revealed over it (mPanelRevealPending) so it never shows a stale one.
+    static uint32_t sMonitorSecondFrame = 0;
+    const bool skipMonitorSecond = secondIsMonitor() && !mPanelRevealPending && ((sMonitorSecondFrame++ & 1u) != 0);
+    for (size_t i = 0; !ndsSecondaryHidden && !setupInstalling && !panelsOff() && !mUiOnPanel && !skipMonitorSecond
                        && !(mDualPanel && !mPanelApp.empty()) && i < mSecondaryEglSurfaces.size(); i++) {
         if (eglMakeCurrent(mDisplay, mSecondaryEglSurfaces[i], mSecondaryEglSurfaces[i], mContext) == EGL_FALSE) {
             ALOGW("NanoMenu: secondary %zu eglMakeCurrent failed: 0x%x", i, eglGetError());
@@ -7895,6 +7929,15 @@ if (sRingPrimedCount >= 2) {
             drastic->renderBottomScreen(sDrasticSaturation, sDrasticGradient);
             drawDrasticQrOverlay(mWidth, mHeight,
                                  sDrasticSaturation, sDrasticGradient);
+        } else if (secondIsMonitor()) {
+            // The monitor as the second screen (the built-in screen is the main screen, swaproles49): Nano's
+            // backdrop, whichever theme. The themes' second screens are touch screens drawn for the Cube's own
+            // panel (carousel, game list, keyboard), and nothing could touch them on a monitor. Laid out
+            // by the surface's own size, so any resolution. Drawn every other frame, so it advances by two.
+            const float dtKept = mFrameDt;
+            if (!mPanelRevealPending) mFrameDt = dtKept * 2.0f;
+            renderPanelBackdrop();
+            mFrameDt = dtKept;
         } else if (mNdsTheme) {
             // DSi theme dual-panel: a live secondary always shows the carousel (never the PS3
             // wave), independent of the primary's stacking mode (same resolution as primary).
@@ -7918,6 +7961,17 @@ if (sRingPrimedCount >= 2) {
         } else if (mEsdeTheme) {
             // ES-DE live secondary: a plain themed backdrop, not the PS3 wave (mirrors the
             // DRM secondary branch). A themed bottom view is a follow-up.
+            // Beside a monitor the game list's zones are the touch zones of the panel's own screen. The
+            // monitor's stay live for a mouse; the panel's own set answers the touchscreen (below, after
+            // the loop), made in the panel's size.
+            if (i == 0 && mTargetMonitor && esdeSplit()) {
+                std::swap(mTouch, mTouchPanel);   // draw into the panel's own zone set; the monitor's stay for a mouse
+                // review50: the panel's set moves its fling on as the monitor's does above (a flick of the
+                // panel's list stopped dead, and the stale fling then ate the next tap).
+                if (mTouch.tick(mFrameDt * 1000.0f, (int64_t)uptimeMillis())) mDisplayDirty = true;
+                mTouch.beginFrame();
+                panelZones = true;
+            }
             renderEsdeSecondary();
             if (i == 0 && mPs3WizActive) renderNetWizard();
             if (i == 0 && mGSearchActive) renderGlobalSearch();
@@ -7946,6 +8000,10 @@ if (sRingPrimedCount >= 2) {
         mHeight = primaryH;
     }
     mRenderingPanel = 0;   // back to the primary/top panel
+    // The panel's zones answer the panel's touches from now on; none drawn this frame, none live (the
+    // route in NanoDisplayTarget.h follows what was drawn, so a stale flag cannot keep a dead zone set).
+    if (panelZones) { mTouch.endFrame(); std::swap(mTouch, mTouchPanel); }
+    mPanelZonesLive = panelZones;
     // Switch back to primary
     if (!mSecondaryEglSurfaces.empty()) {
         eglMakeCurrent(mDisplay, mSurface, mSurface, mContext);

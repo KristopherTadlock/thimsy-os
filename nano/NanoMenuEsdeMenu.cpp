@@ -803,6 +803,98 @@ void NanoMenu::renderEsdeMenu() {
         esdeDrawHelp(mEsdeHelpElem, mEsdeHelpGamelist, mEsdeHelpPrimary, /*menuOverlayPass=*/true);
 }
 
+// The disc picker of a multi-disc game in the ES-DE menu's own look (the same panel, title bar, selector
+// bar and separators as renderEsdeMenu), over the ES-DE home. Rows are a fingertip tall
+// (nanodiscs::pickerRowPitch): a tap picks one, a drag over the list moves the selection (the same
+// zones every other theme's picker uses), a tap off the panel is Back. The backdrop is a plain dim, not
+// the ES-DE menu's per-frame blur capture: no added cost per frame.
+void NanoMenu::renderEsdeDiscList() {
+    setUiBlend();
+    float dt = mFrameDt; if (dt < 0.0f) dt = 0.0f; if (dt > 0.1f) dt = 0.1f;
+    float a;
+    if (mPs3DlgActive) {
+        mPs3DlgClosing = false;
+        mPs3DlgAnim += (1.0f - mPs3DlgAnim) * (1.0f - expf(-14.0f * dt));
+        if (mPs3DlgAnim > 0.999f) mPs3DlgAnim = 1.0f;
+        a = mPs3DlgAnim;
+    } else {
+        mPs3DlgCloseAnim -= mPs3DlgCloseAnim * (1.0f - expf(-14.0f * dt));
+        if (mPs3DlgCloseAnim < 0.02f) { mPs3DlgCloseAnim = 0.0f; mPs3DlgClosing = false; return; }
+        a = mPs3DlgCloseAnim;
+    }
+    if (a < 0.999f) mDisplayDirty = true;
+    const int n = (int)mPs3DlgOptions.size();
+    if (n <= 0) return;
+    int sel = std::max(0, std::min(mPs3DlgSel, n - 1));
+
+    const float W = (float)mWidth, H = (float)mHeight;
+    const bool vertical = H > W;
+    const float unit = std::min(W, H);
+    drawQuad(0.0f, 0.0f, W, H, 0.0f, 0.0f, 0.0f, 0.55f * a);
+
+    // Panel geometry as renderEsdeMenu's, with rows as tall as a fingertip needs.
+    const float menuW = std::min(H * 1.05f, W * (vertical ? 0.94f : 0.90f));
+    const float titleH = unit * 0.11f;
+    const float rowH = std::max(unit * 0.062f, nanodiscs::pickerRowPitch(mWidth, mHeight));
+    const float footerH = unit * 0.03f;
+    const float maxH = H * (vertical ? 0.70f : 0.80f);
+    const int maxFit = nanodiscs::pickerVisibleRows(maxH - titleH - footerH, rowH, 1);
+    const int shown = std::min(n, maxFit);
+    const float menuH = titleH + (float)shown * rowH + footerH;
+    const float menuX = (W - menuW) * 0.5f;
+    const float menuY = std::max(0.0f, (H - menuH) * 0.5f) + (1.0f - a) * unit * 0.03f;
+    const EsdeMenuCol mc = esdeMenuColors();
+    const float cPrim = mc.prim;
+    const float rad = unit * 0.028f;
+    drawRoundedRect(menuX, menuY, menuW, menuH, rad, mc.frame[0], mc.frame[1], mc.frame[2], a);
+
+    // Title: the game.
+    const std::string title = mPs3DlgTitle.empty() ? std::string(trDyn("Choose a disc")) : mPs3DlgTitle;
+    float titleSc = (unit * 0.045f) / (float)FONT_CHAR_H;
+    float tw = measureText(title.c_str(), titleSc);
+    const float titleMaxW = menuW * 0.9f;
+    if (tw > titleMaxW) { titleSc *= titleMaxW / tw; tw = titleMaxW; }
+    drawText(title.c_str(), menuX + (menuW - tw) * 0.5f, menuY + (titleH - unit * 0.045f) * 0.5f, titleSc,
+             mc.title, mc.title, mc.title, a);
+
+    const int first = nanodiscs::pickerFirstRow(n, sel, shown);
+    const float listY = menuY + titleH;
+    const bool touchList = mRenderingPanel == 0 && mPs3DlgActive && !(mLaunchFadeStart > 0 && !mOverlayMode);
+    if (touchList) {
+        // A tap off the panel is Back; the panel is opaque; a drag moves the selection a row per
+        // row's height; a tap on a row picks it.
+        mTouch.block({0.0f, 0.0f, W, H}, [this]() { if (mPs3DlgActive) { ps3XmbBack(); mDisplayDirty = true; } });
+        mTouch.block({menuX, menuY, menuW, menuH});
+        mTouch.scroll({menuX, listY, menuW, rowH * (float)shown}, TouchZones::kUpDown, rowH,
+                      [this](int dir) { return xmbDlgTouchStep(0, 1, dir); });
+        for (int r = 0; r < shown; r++) xmbDlgTouchRow({menuX, listY + (float)r * rowH, menuW, rowH}, first + r);
+    }
+
+    const float rowSc0 = (unit * 0.033f) / (float)FONT_CHAR_H;
+    const float glyphH = unit * 0.033f;
+    const float padX = menuW * 0.05f;
+    for (int r = 0; r < shown; r++) {
+        const int i = first + r;
+        const float ry = listY + (float)r * rowH;
+        const bool cur = (i == sel);
+        if (cur) drawQuad(menuX, ry, menuW, rowH, mc.sel[0], mc.sel[1], mc.sel[2], a);   // ES-DE's selector bar
+        const float lc = cPrim < 0.45f ? (cur ? 0.10f : cPrim) : (cur ? 0.95f : 0.55f);
+        const char* lbl = mPs3DlgOptions[i].c_str();
+        float rowSc = rowSc0, w = measureText(lbl, rowSc);
+        const float room = menuW - 2.0f * padX;
+        if (w > room) { rowSc *= room / w; w = room; }   // a long name shrinks to the panel
+        drawText(lbl, menuX + padX, ry + (rowH - glyphH * (rowSc / rowSc0)) * 0.5f, rowSc, lc, lc, lc, a);
+    }
+    // ES-DE's separator at every row boundary.
+    const float sepH = std::max(1.0f, unit * 0.0014f);
+    for (int r = 0; r <= shown; r++) drawQuad(menuX, listY + (float)r * rowH, menuW, sepH, mc.sep[0], mc.sep[1], mc.sep[2], a);
+    if (n > shown) {   // more discs than rows: where the list goes on
+        const float ix = menuX + menuW - padX * 0.5f;
+        if (first > 0) drawText("^", ix, listY + rowH * 0.1f, rowSc0, 0.7f, 0.7f, 0.7f, a);
+        if (first + shown < n) drawText("v", ix, listY + (float)(shown - 1) * rowH + rowH * 0.1f, rowSc0, 0.7f, 0.7f, 0.7f, a);
+    }
+}
+
 // Build the ES-DE menu help prompts (icon id, label) for the currently-focused row, in the exact
 // left-to-right ORDER ES-DE's HelpComponent renders them (it draws getHelpPrompts in vector order,
 // with no priority sort - unlike the view/home bar, which esdeDrawHelp reorders to match the

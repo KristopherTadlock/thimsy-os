@@ -392,6 +392,7 @@
   },
   "NanoDiscs.cpp": {
    "includes": [
+    "lib:zlib:zlib.h",
     "nano:NanoDiscs.h",
     "nano:NanoJson.h"
    ]
@@ -642,12 +643,14 @@
     "nano:NanoBiosWorker.h",
     "nano:NanoConfirm.h",
     "nano:NanoDiscs.h",
+    "nano:NanoDisplayTarget.h",
     "nano:NanoEsdeTheme.h",
     "nano:NanoFileJob.h",
     "nano:NanoFocus.h",
     "nano:NanoFrameFlag.h",
     "nano:NanoHotkeyCombo.h",
     "nano:NanoJson.h",
+    "nano:NanoLaunchGuard.h",
     "nano:NanoMenuSettingsTree.h",
     "nano:NanoMonitorMode.h",
     "nano:NanoMoveGate.h",
@@ -656,15 +659,20 @@
     "nano:NanoOverlayPause.h",
     "nano:NanoPrompt.h",
     "nano:NanoRescueShm.h",
+    "nano:NanoReturnPlace.h",
     "nano:NanoScrapePlan.h",
     "nano:NanoScrapeQueue.h",
     "nano:NanoScraper.h",
+    "nano:NanoScreenRoles.h",
+    "nano:NanoSearchHome.h",
     "nano:NanoSyncthing.h",
     "nano:NanoSystemsHeal.h",
     "nano:NanoThreadPriority.h",
     "nano:NanoTouch.h",
     "nano:NanoTsDemux.h",
     "nano:NanoUsbGuard.h",
+    "nano:NanoWifiResult.h",
+    "nano:NanoWriteBuffer.h",
     "shim:compat/include/sys/system_properties.h",
     "shim:compat/include/utils/Thread.h",
     "stub:compat/stubs/include/android/looper.h",
@@ -901,6 +909,7 @@
     "nano:NanoPlatform.h",
     "nano:NanoTypec.h",
     "nano:NanoUsbGuard.h",
+    "nano:NanoWriteBuffer.h",
     "shim:compat/include/cutils/properties.h",
     "stub:compat/stubs/include/binder/IServiceManager.h",
     "stub:compat/stubs/include/utils/String16.h"
@@ -1278,6 +1287,7 @@
     "lib:libpng:png.h",
     "nano:DrasticRunner.h",
     "nano:NanoDisplayTargetSf.h",
+    "nano:NanoGlyphPack.h",
     "nano:NanoI18n.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuDrm.h",
@@ -1317,6 +1327,21 @@
     "stub:compat/stubs/include/android/hardware_buffer.h"
    ]
   },
+  "NanoMenuRomSeed.cpp": {
+   "includes": [
+    "nano:NanoAppFiles.h",
+    "nano:NanoHakuxSetup.h",
+    "nano:NanoMenu.h",
+    "nano:NanoMenuUtils.h",
+    "nano:NanoRaConfig.h",
+    "nano:NanoRomSeed.h",
+    "nano:NanoSdAdopt.h",
+    "nano:NanoSdMove.h",
+    "nano:NanoSystemsHeal.h",
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/utils/Log.h"
+   ]
+  },
   "NanoMenuScraper.cpp": {
    "includes": [
     "nano:NanoI18n.h",
@@ -1335,6 +1360,7 @@
   "NanoMenuSearch.cpp": {
    "includes": [
     "nano:NanoBidi.h",
+    "nano:NanoDiscs.h",
     "nano:NanoI18n.h",
     "nano:NanoLaunchCommit.h",
     "nano:NanoMenu.h",
@@ -1618,6 +1644,11 @@
     "shim:compat/include/log/log.h"
    ]
   },
+  "NanoPlatform.h": {
+   "includes": [
+    "nano:NanoWifiResult.h"
+   ]
+  },
   "NanoPrompt.cpp": {
    "includes": [
     "nano:NanoJson.h",
@@ -1664,6 +1695,11 @@
     "nano:NanoConfirm.h",
     "nano:NanoFocus.h",
     "nano:NanoGpuStall.h"
+   ]
+  },
+  "NanoRomSeed.cpp": {
+   "includes": [
+    "nano:NanoRomSeed.h"
    ]
   },
   "NanoScrapeQueue.cpp": {
@@ -1745,6 +1781,7 @@
     "nano:NanoScraper.h",
     "nano:NanoSdAdopt.h",
     "nano:NanoSdMove.h",
+    "nano:platform/seams/FileOps.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h",
     "shim:compat/include/utils/SystemClock.h"
@@ -1884,6 +1921,11 @@
     "stub:compat/stubs/include/media/NdkMediaDataSource.h",
     "stub:compat/stubs/include/media/NdkMediaExtractor.h",
     "stub:compat/stubs/include/media/NdkMediaFormat.h"
+   ]
+  },
+  "NanoWriteBuffer.cpp": {
+   "includes": [
+    "nano:NanoWriteBuffer.h"
    ]
   },
   "bootscreen/NanoBootArt.cpp": {
@@ -3163,6 +3205,7 @@
     "nano:platform/linux/actions/Network.h",
     "nano:platform/linux/actions/SystemActions.h",
     "nano:platform/linux/actions/WpaCtrl.h",
+    "nano:platform/linux/actions/WpaJoinEvents.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
    ]
@@ -3196,6 +3239,11 @@
   "platform/linux/actions/WpaCtrl.cpp": {
    "includes": [
     "nano:platform/linux/actions/WpaCtrl.h"
+   ]
+  },
+  "platform/linux/actions/WpaJoinEvents.h": {
+   "includes": [
+    "nano:NanoWifiResult.h"
    ]
   },
   "platform/linux/display/Display.cpp": {
@@ -4861,6 +4909,7 @@
   "test/unit/NanoDiscs_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
+    "lib:zlib:zlib.h",
     "nano:NanoDiscs.h",
     "nano:NanoJson.h",
     "nano:test/unit/nano_test_fs.h"
@@ -4927,6 +4976,12 @@
     "nano:NanoFrameFlag.h"
    ]
   },
+  "test/unit/NanoGlyphPack_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoGlyphPack.h"
+   ]
+  },
   "test/unit/NanoGpuStall_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -4971,6 +5026,12 @@
     "gtest:gtest/gtest.h",
     "nano:NanoLaunch.h",
     "nano:test/unit/nano_test_fs.h"
+   ]
+  },
+  "test/unit/NanoLaunchGuard_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoLaunchGuard.h"
    ]
   },
   "test/unit/NanoLaunch_test.cpp": {
@@ -5141,6 +5202,18 @@
     "nano:NanoRetroArchCmd.h"
    ]
   },
+  "test/unit/NanoReturnPlace_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoReturnPlace.h"
+   ]
+  },
+  "test/unit/NanoRomSeed_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoRomSeed.h"
+   ]
+  },
   "test/unit/NanoRumbleRoute_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -5159,6 +5232,12 @@
     "nano:NanoScreenChoice.h"
    ]
   },
+  "test/unit/NanoScreenRoles_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoScreenRoles.h"
+   ]
+  },
   "test/unit/NanoScummvmList_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -5172,6 +5251,12 @@
     "nano:NanoJson.h",
     "nano:NanoSdAdopt.h",
     "nano:test/unit/nano_test_fs.h"
+   ]
+  },
+  "test/unit/NanoSearchHome_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoSearchHome.h"
    ]
   },
   "test/unit/NanoStorageUse_test.cpp": {
@@ -5222,6 +5307,18 @@
    "includes": [
     "gtest:gtest/gtest.h",
     "nano:NanoUtf8Case.h"
+   ]
+  },
+  "test/unit/NanoWifiResult_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoWifiResult.h"
+   ]
+  },
+  "test/unit/NanoWriteBuffer_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoWriteBuffer.h"
    ]
   },
   "test/unit/OverlayLayer_test.cpp": {
@@ -5810,7 +5907,11 @@
     "gammaos-nano",
     "gammaos_nano_unit_tests"
    ],
-   "needs": {}
+   "needs": {
+    "lib:zlib": [
+     "zlib.h"
+    ]
+   }
   },
   "NanoDisplayTarget.cpp": {
    "modules": [
@@ -6934,6 +7035,27 @@
     ]
    }
   },
+  "NanoMenuRomSeed.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {
+    "lib:egl": [
+     "EGL/egl.h"
+    ],
+    "lib:freetype": [
+     "ft2build.h"
+    ],
+    "lib:gles": [
+     "GLES2/gl2.h"
+    ],
+    "stub": [
+     "android/looper.h",
+     "android/sensor.h",
+     "binder/IBinder.h"
+    ]
+   }
+  },
   "NanoMenuScraper.cpp": {
    "modules": [
     "gammaos-nano"
@@ -7338,6 +7460,13 @@
    ],
    "needs": {}
   },
+  "NanoRomSeed.cpp": {
+   "modules": [
+    "gammaos-nano",
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "NanoScrapeQueue.cpp": {
    "modules": [
     "gammaos-nano",
@@ -7555,6 +7684,13 @@
      "media/NdkMediaFormat.h"
     ]
    }
+  },
+  "NanoWriteBuffer.cpp": {
+   "modules": [
+    "gammaos-nano",
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
   },
   "bootscreen/NanoBootArt.cpp": {
    "modules": [
@@ -8314,7 +8450,11 @@
    "modules": [
     "gammaos_nano_unit_tests"
    ],
-   "needs": {}
+   "needs": {
+    "lib:zlib": [
+     "zlib.h"
+    ]
+   }
   },
   "test/unit/NanoDisplayColour_test.cpp": {
    "modules": [
@@ -8378,6 +8518,12 @@
    ],
    "needs": {}
   },
+  "test/unit/NanoGlyphPack_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoGpuStall_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
@@ -8416,6 +8562,12 @@
    "needs": {}
   },
   "test/unit/NanoLaunchDisk_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoLaunchGuard_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],
@@ -8569,6 +8721,18 @@
    ],
    "needs": {}
   },
+  "test/unit/NanoReturnPlace_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoRomSeed_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoRumbleRoute_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
@@ -8587,6 +8751,12 @@
    ],
    "needs": {}
   },
+  "test/unit/NanoScreenRoles_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoScummvmList_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
@@ -8594,6 +8764,12 @@
    "needs": {}
   },
   "test/unit/NanoSdAdopt_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoSearchHome_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],
@@ -8642,6 +8818,18 @@
    "needs": {}
   },
   "test/unit/NanoUtf8Case_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoWifiResult_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoWriteBuffer_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],
@@ -8769,6 +8957,8 @@
    "NanoHakuxSetup.cpp": "",
    "NanoScummvmList.cpp": "",
    "NanoMenuHakux.cpp": "",
+   "NanoRomSeed.cpp": "",
+   "NanoMenuRomSeed.cpp": "",
    "NanoRaConfig.cpp": "",
    "NanoOwnedFiles.cpp": "",
    "NanoArcadeRemap.cpp": "",
@@ -8781,6 +8971,7 @@
    "NanoMenuMtp.cpp": "",
    "NanoTypec.cpp": "",
    "NanoUsbGuard.cpp": "",
+   "NanoWriteBuffer.cpp": "",
    "NanoEmuSync.cpp": "",
    "NanoTextWrap.cpp": "",
    "NanoPrompt.cpp": "",

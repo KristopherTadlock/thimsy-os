@@ -46,6 +46,7 @@
 #include "NanoMenuSettingsTree.h"
 #include "NanoOsk.h"
 #include "NanoTouch.h"
+#include "NanoDisplayTarget.h"   // touchRoute, where the touchscreen's touches go
 #include "NanoAudio.h"
 #include "NanoTsDemux.h"
 #include "NanoAviDemux.h"
@@ -61,15 +62,21 @@
 #include "NanoBiosWorker.h"  // BIOS installer worker state
 #include "NanoFileJob.h"     // copy engine (folder copies, microSD moves)
 #include "NanoMoveGate.h"    // what waits while emulator files move
+#include "NanoWifiResult.h"  // how a Wi-Fi connect attempt ended (wrong password, not found, timeout)
 #include "NanoMonitorMode.h" // a monitor's output modes (External Display > Output Resolution)
 #include "NanoOverlayPause.h" // the game's pause under the overlays (OA-69 Q4, OA-71)
 #include "NanoConfirm.h"     // the No / Yes behind Close Game / Close App
 #include "NanoFocus.h"       // who has focus when the overlay is raised
 #include "NanoRescueShm.h"   // the heartbeat nano-rescue watches
+#include "NanoScreenRoles.h"  // the built-in screen as the main screen: where the menus and apps go
 #include "NanoPrompt.h"      // Nano mode's pop-ups: the request, the press rule, the layout
 #include "NanoHotkeyCombo.h" // the hotkey combo (Start + Select by default)
 #include "NanoUsbGuard.h"    // the USB link to a computer kept steady under a file transfer
+#include "NanoWriteBuffer.h" // the kernel's write buffer sized for the storage being written
 #include "NanoDiscs.h"       // multi-disc games: an .m3u's discs and the disc a launch starts on
+#include "NanoLaunchGuard.h" // what a launch does about the app that runs, and a launch that never drew
+#include "NanoReturnPlace.h" // find a launched ROM again in the lists, so the menu returns to its game
+#include "NanoSearchHome.h"  // the search view's home: the five recent games (+ See more...), then the favorites
 
 #include <ft2build.h>
 #include FT_FREETYPE_H
@@ -387,6 +394,7 @@ private:
 
     virtual bool        threadLoop();
     virtual status_t    readyToRun();
+    status_t readyToRunSetup();   // readyToRun's work; a failure there ends the process once the USB-C thread runs
     virtual void        onFirstRef();
     virtual void        binderDied(const wp<IBinder>& who);
 
@@ -496,6 +504,10 @@ private:
     // Render thread (NanoMenuHakux.cpp): hakuX's games folders kept to the Xbox system's ROM folders
     // (nanohakux::sync), after a systems save and when the home starts, as the RetroArch heal is.
     void hakuxFoldersFollow();
+    // Render thread (NanoMenuRomSeed.cpp): each emulator's own ROM folder setting seeded with the folders of
+    // the systems it plays (nanoromseed::sync), when ES-DE's ROM folder changes, a ROMs folder or the ES-DE
+    // card's systems are imported, the home starts or a game closes. Adds only; see NanoRomSeed.h.
+    void romSeedFollow();
     // Render thread: gives systems saved with Nano's own table the build's cores, and catalog-made
     // systems whose player cannot run one that can, once RetroArch's cores can be read
     // (nanosys::staleCoreRepairs, nanosys::playerRepair). Once per config: a healed one says so
@@ -550,6 +562,10 @@ private:
     // withExternal false: only the folders it was given and its default folders on internal storage,
     // none found on the volumes mounted now (systemsView: an answer that does not hang on a mount).
     std::vector<std::string> buildScanCandidates(const XmbSystem& sys, bool withExternal = true);
+    // buildScanCandidates plus <romsRoot>/<each folder name of the system> that exists there (ES-DE's
+    // ROM folder; a system whose scan sources the user chose is left to them): what the emulators'
+    // own ROM folders are seeded from (NanoMenuRomSeed.cpp).
+    std::vector<std::string> romSeedCandidates(const XmbSystem& sys, const std::string& romsRoot);
     // DE cache path for a system's ROM list, keyed on the stable id.
     std::string xmbCachePath(const XmbSystem& sys) const {
         return "/data/system/nano_xmb_cache/" + sys.id + ".list";
@@ -715,10 +731,34 @@ private:
     void handleWifiScreenDown();
     void handleWifiScreenX();            // manual rescan
     void handleWifiScreenY();            // forget / remove the selected saved network
-    void connectToSavedWifi(int savedNetId);
+    void connectToSavedWifi(int savedNetId, bool wizard = false);
+    // WIZARD: the attempt belongs to the Internet Connection wizard's Save page, which shows the
+    // outcome itself (the Wi-Fi list's message and password prompt are left alone).
     void addAndConnectWifi(const std::string& ssid, int security,
-                           const std::string& password, bool force = false);
+                           const std::string& password, bool force = false, bool wizard = false);
     void connectWithWizardSettings();   // applies the wizard's static IP/DNS/MTU/proxy
+    // ---- the outcome of a Wi-Fi connect attempt (NanoWifiResult.h) ----
+    // An attempt is begun on the input thread (wifiAttemptBegin) and ended by its worker thread
+    // (wifiAttemptPublish): connected, or failed with a reason. Only the attempt that is still the
+    // latest may publish, so a slow older worker never overwrites a newer attempt. The Wi-Fi list
+    // takes the outcome on the input thread (wifiAttemptApply, once a frame: one atomic read when
+    // nothing is new); the wizard's Save page reads it while it draws.
+    enum WifiAttemptState { WAS_IDLE = 0, WAS_PENDING, WAS_CONNECTED, WAS_FAILED };
+    int  wifiAttemptBegin(const std::string& ssid, int security, bool wizard);
+    void wifiAttemptPublish(int gen, bool connected, nanowifi::Fail fail, bool forgotten);
+    void wifiAttemptApply();
+    // Look at the attempt until it connects, fails or runs out of time, then publish it. Runs on the
+    // calling worker thread. CONNECTCMDFAILED: the platform refused to start the connect
+    // (Network::joinWifi). RETRY: run once more after 12 s of silence (null or empty: never).
+    // FINALLOOK: look once and give a verdict whatever it finds (a helper already waited).
+    void wifiAwaitOutcome(int gen, const std::string& ssid, int security, bool connectCmdFailed,
+                          const std::function<void()>* retry, bool finalLook, bool keepProfile = false);
+    // The Save page's view of the attempt (state, and for a failure its reason and words).
+    int  wifiAttemptView(nanowifi::Fail* fail, bool* forgotten, std::string* ssid);
+    bool wifiConnectedNow();   // joined to a Wi-Fi network (the cached state, then a live look)
+    // Wireless Debugging: true (and the notice is shown) when the switch may not turn on because no
+    // Wi-Fi network is joined. KEY is the setting's key, VAL the value about to be written.
+    bool adbWifiRefused(const char* key, const std::string& val);
     void forgetWifiNetwork(int savedNetId);
     // Manage dialog for an already-saved network: Connect / Change Password /
     // Forget (Disconnect when connected). Opened from handleWifiScreenSelect
@@ -730,11 +770,6 @@ private:
     void wifiManageClose();
     bool wifiTouchStep(int dir);        // a drag along the Wi-Fi list moves the selection
     void renderWifiManage();            // themed overlay (XMB dark panel / DSi glossy card)
-    // Watch a connect attempt and surface a clear "wrong password" result instead
-    // of an endless silent retry. Runs on a detached thread. On a wrong-password
-    // outcome for a secure network it shows a clear message and arms
-    // mWifiRepromptPending so the WiFi screen re-opens the password OSK.
-    void wifiConnectWatch(const std::string& ssid, int security);
     void toggleWifiRadio(bool on);
     bool wifiRadioEnabled();   // live Wi-Fi radio state (for the Internet Connection toggle)
     // Network Settings dialogs backed by the live system state:
@@ -1063,6 +1098,7 @@ private:
     // the moment anything but the map is to be drawn.
     bool mOverlayXmbDeferred = false;
     void overlayPrepareXmb(int summon);
+    void overlayReloadFlags();        // favourites and hidden games the home changed (put off while gamelists are written)
     void overlayPageOutSelf();        // push this process's anonymous pages to zram (parked overlay)
     static void nanoDropReclaimableCaches();   // free the kernel dentry/inode caches (app launch hand-off)
     // Apply the mode-dependent presentation state (layer opaque flag + EGL swap
@@ -1129,16 +1165,11 @@ private:
     bool resizeFlingerSurface(int w, int h);
     int64_t mDisplayFollowMs = 0;
     bool mTargetMonitor = false;
-    bool mPanelRaisePending = false;   // dual screen: the Quick Menu comes up on the panel (parked loop)
     bool mDisplayShown = true;         // followDisplay0's last look found the screens on
     // The parked loop's last look: SurfaceFlinger's displays and the display mode (empty: none yet
-    // since the overlay was last shown); the displays before the screens last went off, and since
-    // when they are on again.
+    // since the overlay was last shown).
     std::vector<uint64_t> mParkIds;
     std::string mParkMode;
-    std::vector<uint64_t> mParkSleepIds;
-    int64_t mParkScreensOnMs = 0;
-    int64_t mPanelRaiseArmMs = 0;
     // Dual screen (persist.gammaos.display.mode=dual, NanoDisplayTarget.h): the panel stays on beside
     // the monitor target as Nano's second screen. Nano's UI moves onto it while a menu is open at the
     // home, and whenever the overlay is up over a game (uiToPanel swaps mSurface and its size with the
@@ -1146,7 +1177,27 @@ private:
     bool mDualPanel = false;
     uint64_t mDualPanelId = 0;     // its physical display id
     bool mMonitorSecond = false;   // dual screen with the panel as main screen: the monitor is the second (followDisplay0)
+    // Dual screen with the built-in screen as the main screen (swaproles49): the monitor is the second
+    // screen and takes its surfaces (mDualPanel is on, mTargetMonitor off). The roles are the usual ones
+    // (NanoScreenRoles.h), but a monitor has no touchscreen: only a mouse operates it.
+    bool secondIsMonitor() const { return mDualPanel && !mTargetMonitor; }
+    bool pointerPresent() const;                 // a mouse is connected (looked at once a second at most)
+    mutable int64_t mPointerCheckMs = -100000;
+    mutable bool mPointerPresent = false;
+    nanoroles::MenuPlace monitorMenuPlace() const { return nanoroles::menuPlaceOnMonitor(pointerPresent()); }
+    bool secondOperableNow() const { return nanoroles::secondOperable(secondIsMonitor(), pointerPresent()); }
+    int secondDisplayId() const;                 // the second screen's display id (-1: not known yet)
+    bool secondPadMenu() const;                  // a menu over a game on the monitor with the controller (unreachable now: owner chose MainSingle)
+    bool mSecondPadRaise = false;                // the raise up now is one (the game is not paused)
     bool mUiOnPanel = false;
+    // The panel's own pass registered touch zones in its last frame (the ES-DE game list beside the
+    // monitor's system view): its touches are Nano's, mapped to the panel's size (touchRouteNow).
+    // Cleared whenever the panel stops drawing them or its surfaces go.
+    bool mPanelZonesLive = false;
+    bool mTouchRouted = true;      // false while touch is ignored: a contact is read afresh when it is taken again
+    int64_t mTouchIgnoreLogMs = 0; // the "touch ignored" line is logged once a second at most
+    nanodisplay::TouchRoute touchRouteNow() const;
+    bool touchSpaceSize(float& w, float& h) const;   // the size touches map to: the panel's or the main pass's
     bool panelsOff() const { return mTargetMonitor && !mDualPanel; }   // the panels are off for a monitor
     // The overlay is drawn over a running app, which shows through (not on the panel beside it).
     bool overAppScrim() const { return mOverlayMode && !mOverlayWallpaper && !mUiOnPanel; }
@@ -1212,6 +1263,9 @@ private:
     bool screenMonitorHas(const std::string& pkg);
     void screenChoiceSet(const std::string& pkg, int which);   // 0 default, 1 built-in screen, 2 monitor
     int mPanelTouchDisp = -2;            // last value written to sys.gammaos.nano.touch_display
+    int mPanelTouchHold = -2;            // last value written to sys.gammaos.nano.touch_hold
+    int mPanelMouseHold = -1;            // last value written to sys.gammaos.nano.mouse_hold
+    int mTouchOnlyProp = -1;             // last value written to sys.gammaos.nano.touch_only
     uint32_t mFocusNoticeCount = 0;
     // True on a physical dual-screen device (e.g. RG DS): physical display count > 1, cached.
     bool hasSecondaryDisplay();
@@ -1262,6 +1316,32 @@ private:
     bool romLaunchActive() const;
     bool overlayAppToReturnTo() const;
     void overlayStayAsLauncher(const char* why);
+    // Dual Screen over a game on the main screen (dualfocus48, D1/R2): the Quick Menu, the Applications
+    // view and the power-hold menu are touch-only on the second screen. The game keeps running, keeps
+    // the controller (no drop_input) and Nano ignores the pad for them (NanoOverlayPause.h raiseTreatment).
+    // overlayTouchOnlyReconcile gives the pad back (and holds the game as a single screen does) the moment the
+    // second screen cannot show the menu, or the menu is the home with no game behind it, so the Quick
+    // Menu is never left out of reach (R1).
+    bool dualGameOnMain() const;
+    bool dualGameBehind() const;   // the part of it that does not depend on the second screen's input
+    void overlayMenuRaised(overlaypause::RaiseKind kind);   // a menu the user summoned is up on a layer already up
+    void overlayTouchOnlyReconcile();
+    void imeAwayTick();   // gives the Nano keyboard back after the second screen's keyboard
+    void imeFallbackTick();   // switches to the other keyboard as root when the service could not
+    int mImeFallbackTries = 0;
+    bool mDualTouchOnly = false;      // the overlay is up touch-only (no pad, no drop_input, no freeze)
+    bool mBmapOverTouchOnly = false;  // the controller view was opened over a touch-only Quick Menu
+    // Dual Screen: the pop-up up now goes to the second screen for touch (not the main screen's app's
+    // own request; NanoOverlayPause.h raiseTreatment's promptFromMainApp). promptToSecond decides it.
+    bool mPromptToSecond = false;
+    bool promptToSecond(const nanoprompt::Request& req) const;
+    int64_t mTouchOnlySinceMs = 0;
+    overlaypause::RaiseKind mRaiseKind = overlaypause::RaiseKind::PowerHold;   // this raise's kind
+    int64_t mImeAwayCheckMs = 0;
+    // Back held 3 s (PhoneWindowManager's go_home request): Nano's menu on top with nothing open on it.
+    void overlayGoHomeStep();         // the request seen: close everything now, or once the layer is up
+    void overlayGoToLauncher();       // every pop-up, keyboard, dialog and menu closed, the app thawed
+    void overlayCancelAppOsk();       // answers an app's keyboard request with a cancel
     nanofocus::Focus mRaiseFocus;     // this raise's focus (the Close row, the pause, Close)
     int mRaiseNativePid = 0;          // the drastic-nano pid while it has focus
     // Close Game / Close App (PLAN.md section 2): the row (overlayCloseChosen), the confirmation (No
@@ -1324,10 +1404,15 @@ private:
                               const std::string& arcadeCore = std::string(),
                               const std::string& arcadeRom = std::string(),
                               const DiscIndexWrite& discIndex = DiscIndexWrite());
-    // held: overlayGameRelease() said Nano had paused `old`; its pause is abandoned around the exit,
-    // or, for an app kept running (Keep Running in Background, a foreground service), resumed and
-    // waited for (GamePause::resumeKept) before the next app starts.
-    void overlayCloseRunningApp(const std::string& old, const std::string& next = "", bool held = false);   // ESC + wait / force-stop the app under the overlay
+    // The app under the overlay before another launch takes the screen (NanoLaunchGuard decides: resume,
+    // ESC + wait then force-stop, force-stop at once, or leave it running). FROM_PROPS: OLD is the app the
+    // framework says is running, not the overlay's own record (it may be gone: nothing is waited for).
+    // HELD: overlayGameRelease() said Nano had paused `old`; its pause is abandoned around the exit, or,
+    // for an app kept running (Keep Running in Background, a foreground service), resumed and waited for
+    // (GamePause::resumeKept) before the next app starts.
+    void overlayCloseRunningApp(const std::string& old, const std::string& next = "", bool fromProps = false,
+                                bool held = false);
+    void overlayLaunchFailed(const std::string& pkg);   // a launch that drew no window: stopped, said, menu back
     // Launch the currently selected XMB game/ROM from the overlay (resolves the
     // emulator package for the selected system/recent entry, then reuses
     // overlayLaunchPackage). Routed from ps3XmbSelect's PS3_ROM/PS3_RECENT cases
@@ -1358,7 +1443,16 @@ private:
     // overlay layer up (occluding the dying old app / blank) until the new app is
     // resumed, so the user never sees the old frame or black between the two.
     bool mOverlayLaunchPending = false;
+    // launchhang: the launch in progress is a cold start of an app (a warm one has drawn already), so it
+    // is given up if no window is drawn kStartWatchMs after its start command (overlayLaunchFailed).
+    std::atomic<bool> mOverlayLaunchWatch{false};
+    std::atomic<int64_t> mOverlayLaunchStartedMs{0};   // uptimeMillis() of that start command
     bool mOverlayCloseKilling = false;   // Close set sys.gammaos.nano.killing (overlayCloseFocusedApp)
+    bool mGoHomePending = false;         // a go_home request is not answered yet
+    std::string mGoHomeSeq;              // its number, which home_ack answers
+    std::atomic<uint32_t> mLaunchGen{0};     // review50: overlayLaunchCommand's launches; only the newest one's worker clears shared signals
+    std::atomic<uint32_t> mGoHomeCount{0};   // go_home requests seen (review50: a launch worker started before one starts nothing)
+    int64_t mGoHomeStartMs = 0;          // when it was seen (it is dropped after 5 s)
     std::string mOverlayLaunchTarget;
     int64_t mOverlayLaunchStartMs = 0;
     int64_t mOverlayLaunchLastCheckMs = 0;
@@ -1656,6 +1750,23 @@ private:
     // buildCollectionsSubmenu / buildCollectionSubmenu take Ps3Level& and MUST be declared after the
     // Ps3Level struct (see the note by buildRecentSubmenu) - they are, below.
     bool collectionResolveRom(const std::string& romPath, int* sysIdx, int* romIdx);
+    // Item searchret: a game launched from the global search returns to its own system's game list with
+    // that game selected, in every home theme. gsearchActivate notes the ROM; the launch's commit point
+    // (noteLaunchPlace) turns it into a pending place; returnPlaceApply moves the menu there when the
+    // hand-off starts (so there is no jump during the fade) and, in the home that restarts after the
+    // game, hands the place on in a one-shot property (XMB and Minima; ES-DE and DSi keep their own).
+    std::string mLaunchSearchRom;      // the ROM path the search just activated ("" = not from the search)
+    std::string mReturnPlaceSys;       // pending: the launched game's system id ("" = any, a Recently Played hit)
+    std::string mReturnPlaceRom;       // pending: its ROM path ("" = nothing to do)
+    std::string mReturnWant;           // restored at start: "<system id>|<cacheKey>" (XMB, Minima), "" = none
+    int64_t     mReturnWantMs = 0;     // uptime ms it was read
+    bool        mReturnWantSysDone = false;   // the system list is shown while the game is still loading
+    void noteLaunchPlace(int sysIdx, const std::string& romPath);
+    void searchLaunchNoteSettle();
+    void returnPlaceApply(bool persist);
+    bool placeMenuOnGame(int sysIdx, int gameIdx);
+    void returnPlaceReadProp();
+    void returnPlaceTick();
     int  collectionCreate(const std::string& name);     // create empty, returns index (or existing match)
     void collectionAddRom(int colIdx, const std::string& romPath);
     void collectionRemoveRom(int colIdx, const std::string& romPath);
@@ -1695,6 +1806,10 @@ private:
     // Multi-disc games (NanoDiscs.h): launching an .m3u of two or more discs asks which disc to start
     // (theme key kDlgDiscChoice), the last one played chosen first; the answer runs the launch again.
     static constexpr int kDlgDiscChoice = 80;
+    // The disc chooser is up (or closing): the one generic dialog every theme draws as a touch list
+    // (rows a fingertip tall, nanodiscs::pickerRowPitch; a drag scrolls, a tap picks).
+    bool dlgIsDiscList() const { return (mPs3DlgActive || mPs3DlgClosing) && mPs3DlgKind == 0 && mPs3DlgThemeKey == kDlgDiscChoice; }
+    void renderEsdeDiscList();   // ES-DE: the chooser in the ES-DE menu's own look, over the home
     struct DiscLaunch {
         std::string rom;               // the playlist the chooser is for ("" = none)
         int sys = -2, game = -1;       // the selection it launches (mXmbSystemIndex, mXmbGameIndex)
@@ -1714,6 +1829,10 @@ private:
                         std::string* file,    // false (said on screen) when the disc's file is missing
                         DiscIndexWrite* again = nullptr);   // the disc index file to write after the app closes
     static int discWriteIndex(const DiscIndexWrite& w);   // 0, or the errno
+    std::string discStatePath(const std::string& m3u, const std::string& coreSo);   // the playlist's auto save state
+    // The disc index file and the resume point for a picker launch (afterClose: the overlay's, once
+    // the game under it is closed); 0, or the errno of the disc index file.
+    int discSettle(const DiscIndexWrite& w, bool afterClose);
     void unhideGame(const std::string& key);           // persists, rescans so it returns
     bool dropHiddenRecents();                          // true when Recently Played lost an entry
     void refreshListsAfterHide();                      // re-filter systems + rebuild open levels
@@ -2237,6 +2356,12 @@ private:
     // Touch zones (NanoTouch.h): what the last frame drew that takes touch. Screens that register
     // their inputs get touch through touchZonesFrame instead of a hit-tester of their own.
     TouchZones mTouch;
+    // The panel's own game list zones (beside a monitor), kept apart: a mouse click on the monitor still
+    // hits mTouch's zones, the touchscreen hits these. The panel pass swaps them in while it draws.
+    TouchZones mTouchPanel;
+    TouchZones& touchZonesForInput() {
+        return (!mTouchFromPointer && touchRouteNow() == nanodisplay::TouchRoute::kPanel) ? mTouchPanel : mTouch;
+    }
     void touchZonesFrame();
     void touchPressButton(uint16_t code);   // as if the button was pressed and let go
     // A help prompt (an ES-DE help id: "a", "b", "x", "y", "start", "back", "l", "r", "lt", "rt",
@@ -3244,8 +3369,9 @@ private:
                       float r, float g, float b, float a, int align);  // align 0 left,1 centre,2 right
     void   ps3DlgOption(const char* label, float cxDev, float baselineDev,
                         bool sel, bool leftAlign, float ap, float baseScale,
-                        bool translate = true);   // translate=false keeps native
+                        bool translate = true,    // translate=false keeps native
                                                   // names verbatim (language list)
+                        float maxWDev = 0.0f);    // > 0: a longer label is shrunk to this width
     TouchRect ps3DlgHint(float slotCxDev, bool cross, const char* label,   // returns where it drew
                          float yDev, float baseScale, float ap);
     // Like ps3DlgHint but selects the button glyph: 0 = cross (X)/Confirm,
@@ -3858,13 +3984,13 @@ private:
     bool mMonTrialOpen = false;                      // the Keep This Resolution? dialog is up
     long mMonTrialShownMs = 0, mMonTrialEndMs = 0;
     std::string mMonTrialNow, mMonTrialBack;         // its two modes, as the dialog says them
-    // External Display > Main Screen and Controller Focus, shown in Dual Screen with a monitor
+    // External Display > Main Screen, shown in Dual Screen with a monitor
     // (NanoMenuMonitorMode.cpp). One `cmd display gammaos-main` call at a time, on a thread of its
     // own; system_server holds the trial of the built-in screen as main screen. Theme keys: 71 the
     // Main Screen chooser, 72 Keep This Main Screen?.
     enum MainScreenCall { MSC_NONE, MSC_TRY, MSC_KEEP, MSC_REVERT };
     bool mainScreenRowsShown();                      // Dual Screen with a monitor in (nanoscreen::dualScreenRowsShown)
-    void mainScreenRows(Ps3Level& out, int qa);      // Main Screen (action qa), then Controller Focus
+    void mainScreenRows(Ps3Level& out, int qa);      // Main Screen (action qa)
     std::string mainScreenSig();                     // what those rows depend on: the second screen and the main one
     std::string mainScreenNow();                     // sys.gammaos.display.main_now: monitor, panel or ""
     void mainScreenOpen();                           // the Main Screen row: its chooser (theme key 71)
@@ -3875,8 +4001,10 @@ private:
     void mainScreenAsk(long endMs);                  // Keep This Main Screen? (theme key 72), until endMs
     void mainScreenBody(long nowMs);
     void mainScreenAnswer(bool keep);                // its answer; B, a close and the timeout revert
+    int mMainTrialReasks = 0;                        // times the dialog went without an answer and was asked again
+    const char* mMainAnswerWhy = nullptr;            // who answers, for the log: "timeout" from the countdown
     void mainScreenRevert();
-    bool mainScreenDlgGuard();                       // its first moments: input ignored, the cursor on Revert
+    bool mainScreenDlgGuard();                       // its first moments: input ignored, the cursor on Keep
     std::mutex mMainMutex;
     int mMainCall = MSC_NONE;                        // the call running (render thread only)
     bool mMainDone = false;                          // its result is in (under mMainMutex)
@@ -4144,7 +4272,7 @@ private:
     struct BiosDialogFile { std::string name, sha1, desc; };            // one version of a file
     struct BiosDialogRow {                                                // one line of the dialog
         bool required = false; std::string qualifier;                     // "" or e.g. "Famicom Disk System games"
-        std::string system, emulators;                                    // "Saturn", "YabaSanshiro, Beetle Saturn"
+        std::string system, emulators;                                    // "Saturn", "Beetle Saturn"
         std::vector<BiosDialogFile> recommended;                          // shown in the row (1..n files)
         std::vector<BiosDialogFile> alternates;                           // the Alternates dialog (empty = no link)
         std::string note;                                                 // e.g. "Free download from Sony, ..."
@@ -4518,7 +4646,7 @@ private:
     bool esdeArtDest(const std::string& rom, int sysIdx, nanoscraper::ArtDest* d);
     void esdeGamelistSet(const std::string& rom, const char* field, const std::string& value);   // "" removes it
     void esdeGamelistTick();                   // per frame: write the edits that are due
-    bool esdeGamelistFlush();
+    bool esdeGamelistFlush(bool evenDuringMtp = false);   // hands them to the gamelist writer, never waits
     void esdeStoreLoadFlags(std::vector<std::string>* favs, std::map<std::string, std::string>* hidden);
     void esdeStoreSaveFlag(const char* field, const std::map<std::string, std::string>& now,
                            std::map<std::string, std::string>& synced);
@@ -4583,7 +4711,7 @@ private:
     std::string mEsdeSweepRoots, mEsdeStoreId;
     void esdeStoreSweep();
     void esdeStoreSweepBuild();
-    void esdeNoteWrite(const std::string& path);   // a file Nano wrote: not a change made elsewhere
+    void esdeNoteWrite(const std::string& path, const long long* stamp = nullptr);   // a file Nano wrote: not a change made elsewhere
     void esdeStoreRefresh(int kinds);
     struct EsdePlaces {
         std::vector<std::string> level;                            // each open level's focused entry (esdePlaceKey)
@@ -4631,6 +4759,41 @@ private:
     std::unordered_map<std::string, EsdeRoots> mEsdeRootsCache;   // by system id
     std::map<std::string, std::map<std::string, std::map<std::string, std::string>>> mEsdeGlPending;
     int64_t mEsdeGlDueMs = 0;
+    // The gamelist writer (NanoEsdeStore.cpp): a thread of its own writes each flush's edits, one batch
+    // at a time in order, so a card a computer is copying to never holds the render thread.
+    struct EsdeGlWriter;
+    std::shared_ptr<EsdeGlWriter> mEsdeGlWriter;
+    // A claim of the play journal (nano_esde_played.txt.<pid>.<n>): its files, its lines by the gamelist
+    // they are written to, and the lines of games in no folder yet. The files go once the gamelists have them.
+    struct EsdePlayedClaim {
+        std::vector<std::string> files;
+        std::map<std::string, std::string> lines;
+        std::string waiting;
+    };
+    struct EsdeGlFlight { uint64_t seq = 0; std::vector<EsdePlayedClaim> claims; };
+    std::vector<EsdePlayedClaim> mEsdeGlClaims;   // the claims whose edits wait in mEsdeGlPending
+    std::vector<EsdeGlFlight> mEsdeGlFlights;     // the batches handed to the writer, not taken back yet
+    uint64_t mEsdeGlSeq = 0;
+    bool mEsdeGlHeldLogged = false;               // the edits wait for a computer's copy (logged once)
+    int64_t mEsdeGlHeldSinceMs = 0;               // since when edits wait for it (0: none wait)
+    int64_t mEsdePlayedHeldSinceMs = 0;           // since when the plays wait for it in the journal (0: they don't)
+    // How long edits and plays wait for a computer's copy at most. mtp_writing says a computer writes to
+    // any storage, not only the ES-DE folder's, and stays up while a stopped file is watched: it can
+    // last for hours. The writer is off the render thread, so writing anyway costs only time on the card.
+    static constexpr int64_t kEsdeMtpHoldMaxMs = 60000;
+    bool esdeMtpHold(int64_t* sinceMs) const;     // wait for the copy now? (*sinceMs: when the wait began)
+    int mEsdeRefreshDeferred = 0;                 // esdeStoreRefresh kinds put off while the writer was busy
+    int mEsdeReloadDeferred = 0;                  // esdeStoreReload put off then: 1, 2 with a rescan
+    bool mEsdeFlagsReloadDeferred = false;        // the overlay's favourites and hidden games re-read, put off
+    bool mEsdePlayedOrphansDue = true;            // claims a Nano that died left: looked for (start, overlay raise)
+    uint64_t mEsdePlayedClaimN = 0;
+    static constexpr int kEsdeDrainMs = 5000;     // a move waits this long for the writer at most
+    bool esdeGamelistBusy() const;                // edits waiting or being written: the gamelists are not read
+    void esdeGamelistAdoptWrites();
+    bool esdeGamelistDrain(int maxMs);            // everything written now, waited for up to maxMs
+    void esdeGamelistDropPending();
+    void esdePlayedFinish(EsdePlayedClaim& c, const std::set<std::string>* failed);
+    void esdePlayedAdoptOrphans();
     std::map<std::string, std::string> mEsdeStoreFavs, mEsdeStoreHidden;   // what the gamelists hold (hiddenKey -> path)
     std::unordered_map<std::string, std::string> mEsdeStoreNames;          // the titles they hold
     std::set<std::string> mEsdeCollectionFiles;                            // the collection files read
@@ -4733,7 +4896,7 @@ private:
     std::string usbMode() const;           // persist.gammaos.nano.usb_mode: mtp (default), ptp, rndis or none
     void setUsbMode(const std::string& mode);
     void usbModeTick();
-    void typecStart();   // the USB-C port's power role for a monitor (NanoTypec.cpp), on its own thread
+    void typecStart();   // the USB-C port's power role for a monitor (NanoTypec.cpp), on its own thread, from readyToRun
     void typecTick();
     // The power-role swap for a dock with its own charger (NanoTypec.cpp swapStep), only with the dock
     // device tree's stage 1c (use-pdhub-c2c on the PD controller, build.sh PR_SWAP=1).
@@ -4798,6 +4961,16 @@ private:
     usbguard::Writing mMtpWriting;         // a computer writing to storage: card scans wait
     int mMtpWritingShown = -1;             // what sys.gammaos.nano.mtp_writing says (-1 not set by this process)
     bool mtpWritingNow() const;            // sys.gammaos.nano.mtp_writing: any Nano process's card scans wait
+    // The kernel's write buffer sized for the storage being written (NanoWriteBuffer.h), on a thread of
+    // its own (nano-wbuf) that the process holding the USB-C lock starts: only it writes the sysctls.
+    void writeBufferStart();
+    void writeBufferLoop();
+    bool mWbufStarted = false;             // the USB-C thread only
+    std::mutex mWbufLock;                  // guards mWbufBusy
+    std::vector<writebuf::BusyMark> mWbufBusy;   // each storage device's last busy look, for the stall watch
+    // The storage a copy goes to is busy (the devices of the files the host received in the last 15 s,
+    // else any storage device): usbguard::storagePending.
+    bool mtpStorageBusy(const std::vector<usbguard::OpenFile>& files, int64_t nowMs);
     usbguard::DeviceRole mUsbRole;         // the gadget only on a steady USB device port (never docked)
     std::atomic<bool> mUsbRoleOk{false};   // what it said last (the apply worker stops when it turns false)
     bool mUsbNoGadget = false;             // the port is the USB host or has no gadget (logged once)
@@ -5819,7 +5992,7 @@ private:
     // is freed on close so an idle launcher holds no search state. Reuses the OSK for
     // the query and each section's existing open/launch path to activate a result.
     struct GSearchResult {
-        int section = 0;          // 0 Games, 1 Music, 2 Photo, 3 Video
+        int section = 0;          // 0 Games, 1 Music, 2 Photo, 3 Video, 4 IPTV; 5 Recently Played, 6 Favorites (the home view)
         std::string label;        // primary display text
         std::string sub;          // secondary text (system / artist+album / date / codec)
         int kind = 0;             // dispatch kind (PS3_ROM / PS3_RECENT / PS3_APP / PS3_MUSIC_TRACK / PS3_VIDEO_FILE / PS3_PHOTO)
@@ -5832,7 +6005,31 @@ private:
     int mGSearchSel = 0;          // selected result index (into mGSearchResults)
     int mGSearchScrollRow = 0;    // first visible visual row (results + section headers)
     float mGSearchAnim = 0.0f;    // open ease
-    void gsearchOpen();           // Select pressed on the home XMB: open the query OSK
+    // Item searchhome (owner, 2026-12-10): Search opens this view full screen with the search bar
+    // highlighted. While the query is empty the list is the HOME: the five games played most recently
+    // (section 5, newest first) and, when there are more, a sixth "See more..." row, then the favorites
+    // (section 6, alphabetical). "See more..." opens the same view's second list (mGSearchMore): every
+    // recently played game, newest first; Back returns to the home on the "See more..." row. The first
+    // typed character replaces the lists with the normal results (alphabetical by section); deleting the
+    // query brings the home back. The home is built once on open and again only when the recents or
+    // favorites change (gsearchSync compares a cheap signature).
+    bool mGSearchOnBar = true;            // focus: the search bar (true) or the list (false)
+    bool mGSearchHome = false;            // the list shows the home (empty query), not results
+    bool mGSearchMore = false;            // ...and it is the "See more..." list (all recents), with mGSearchHome set
+    std::string mGSearchBuiltQuery;       // the query the list was last built from
+    size_t mGSearchHomeSig = 0;           // recents/favorites signature the home was built from
+    std::string mGSearchPendingQuery;     // typed text waiting out the 200 ms debounce
+    int64_t mGSearchPendingAtMs = 0;      // when that text last changed (uptimeMillis)
+    int64_t mGSearchHomeBuiltMs = 0;      // when the home was last built (a refresh waits 500 ms)
+    void gsearchBuildHome(bool keepPlace = false);   // fill the list with the home sections
+    size_t gsearchHomeSignature() const;  // cheap: sizes and the ends of the recents and favorites
+    void gsearchSync();                   // once a frame: follow the keyboard's text, refresh a stale home
+    void gsearchOpenKeyboard();           // A / a tap on the bar: the keyboard, filled with the query
+    void gsearchBack();                   // Back: from the "See more..." list to the home (cursor on "See more..."), else close the view
+    std::vector<int> mGSearchRows;        // visual rows, built once per build: a result index, or -(section+1) for a header
+    std::vector<int> mGSearchRowOf;       // result index -> its visual row
+    void gsearchRebuildRows();            // fill mGSearchRows / mGSearchRowOf from mGSearchResults
+    void gsearchOpen();           // Select pressed on the home XMB: open the search view (bar highlighted)
     void gsearchBuild(const std::string& q);  // run the search, populate results
     void gsearchClose();
     void gsearchMove(int dir);    // up/down through results
@@ -6386,11 +6583,24 @@ private:
     int  mWifiManageSecurity = 0;        // 0=open,1=wep,2=wpa2,3=wpa3,4=owe
     bool mWifiManageConnected = false;
     std::vector<int> mWifiManageActions; // WifiManageAction values, in display order
-    // Auto re-prompt after a wrong-password failure: wifiConnectWatch (detached)
-    // sets these and pollInput (main input thread) pops the password OSK.
+    // Auto re-prompt after a wrong-password failure: wifiAttemptApply (input thread) sets these
+    // from the attempt's outcome and the input loop pops the password OSK.
     std::atomic<bool> mWifiRepromptPending{false};
     std::string mWifiRepromptSsid;
     int  mWifiRepromptSecurity = 2;
+    // The latest connect attempt (see wifiAttemptBegin). The strings and the failure are guarded by
+    // mWifiAttemptMutex; the state and the generation are atomics.
+    std::atomic<int> mWifiAttemptState{WAS_IDLE};
+    std::atomic<int> mWifiAttemptGen{0};
+    std::atomic<bool> mWifiAttemptFresh{false};   // a final outcome the input thread has not applied yet
+    std::atomic<int64_t> mWifiAttemptStartMs{0};
+    std::mutex mWifiAttemptMutex;
+    std::string mWifiAttemptSsid;
+    int  mWifiAttemptSecurity = 0;
+    bool mWifiAttemptWizard = false;
+    bool mWifiAttemptForgotten = false;
+    nanowifi::Fail mWifiAttemptFail = nanowifi::Fail::None;
+    int  mPs3WizSavedNetId = -1;   // the Save page reconnects this saved network (Connect), not a new key
     // Internet Connection Test (Network Settings dialog): an async thread runs the
     // connectivity checks and publishes progressive result text here; renderPs3Dialog
     // copies it into the dialog body each frame while mPs3NetTestLive is set.
@@ -6449,6 +6659,12 @@ private:
     void startDateTimeWizard(int mode);   // 0 = Set via Internet, 1 = Set Manually (reuses net-wizard UI)
     void wizEnter(int id, int dir);       // push/go to a screen
     void wizConfirm();                    // X / Enter
+    // The Internet Connection wizard's Save page shows how the connect really ended
+    // (PHASE: 0 connecting, 1 connected / saved, 2 failed), not "Save completed" at once.
+    struct WizSavePage { int phase = 1; std::string body; bool ok = true; nanowifi::Fail fail = nanowifi::Fail::None; };
+    WizSavePage wizSavePage();
+    bool wizSavePending();                // on the Save page and the connect has not ended yet
+    void wizSaveRetry(nanowifi::Fail fail);   // OK on a failed Save page
     void wizBack();                       // O / Back
     void wizNav(int dir, bool horizontal);// Up/Down/Left/Right
     void wizOpenTextField(int field);     // open the OSK for a value field
@@ -6710,7 +6926,9 @@ private:
     std::unordered_map<uint64_t, GlyphInfo> mGlyphCache;
     // Scale-independent text widths keyed by string (see measureText). Never
     // invalidated: the font size is fixed at init and glyphs only get added.
-    std::unordered_map<std::string, float> mTextWidthCache;
+    // Value: {summed advance of the regular glyphs, summed advance of the colour (emoji) glyphs}, each
+    // scaled at the end by its own magnification (they differ once text is over the master size).
+    std::unordered_map<std::string, std::pair<float, float>> mTextWidthCache;
     // Logical UTF-8 -> visual (Arabic-shaped / bidi-reordered) strings for
     // textForDisplay. Only strings whose bytes can carry RTL or zero-width
     // codepoints land here. Cleared wholesale past a size backstop because

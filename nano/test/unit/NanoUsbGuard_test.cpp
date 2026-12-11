@@ -2,6 +2,7 @@
 
 #include "NanoUsbGuard.h"
 
+#include <algorithm>
 #include <utility>
 #include <vector>
 
@@ -284,6 +285,226 @@ TEST(UsbGuard, ASlowCardIsNoStall) {
         EXPECT_FALSE(slow.needsDetail(bytes));
         EXPECT_FALSE(look(slow, t, bytes, {file(7, 40 * kMiB, 60000)})) << t;
     }
+}
+
+TEST(UsbGuard, ACardThrottledCopyIsNotToldAsStopped) {
+    // Test 48: GBs to the nearly full card at 6.6 MB/s, about 950 MB dirty. The card throttles the
+    // writer (balance_dirty_pages): the host's threads move 8 MiB, then sit a second or more in write()
+    // with nothing counted. Each pause is a watch (the Cube kept awake), but nothing stopped: a thread
+    // waits on the card or the file grows. No reset and no "stopped" or "busy" notice, for 5 minutes.
+    usbguard::Stall s;
+    int64_t bytes = 0;
+    EXPECT_FALSE(look(s, 0, bytes, {}));
+    for (int64_t t = 1000; t <= 5000; t += 1000) EXPECT_FALSE(look(s, t, bytes += 8 * kMiB, {}));
+    EXPECT_TRUE(s.armed());
+    int64_t t = 5000, size = 40 * kMiB;
+    int watches = 0, pauses = 0;
+    while (t < 5000 + 300000) {
+        EXPECT_FALSE(look(s, t += 1000, bytes += 8 * kMiB, {})) << t;   // the write() returned
+        EXPECT_FALSE(s.takeStopNotice()) << t;
+        EXPECT_FALSE(s.takeBusyNotice()) << t;
+        size += 8 * kMiB;
+        // Then 1 to 3 quiet looks; every 15th pause is 40 s long (the card's long stalls of device
+        // evidence 2) with only the kernel's writeback to show for it.
+        const int quiet = ++pauses % 15 == 0 ? 40 : 1 + pauses % 3;
+        for (int i = 0; i < quiet; i++) {
+            const bool wasWatching = s.watching();
+            const bool cardBusy = quiet > 3 || i % 2 == 0;
+            if (!cardBusy) size += 4096;   // a page of the file copied in, inside the long write()
+            EXPECT_FALSE(look(s, t += 1000, bytes, {file(7, size, 200), file(9, 4096, 600000)}, cardBusy)) << t;
+            EXPECT_FALSE(s.takeStopNotice()) << t;
+            EXPECT_FALSE(s.takeBusyNotice()) << t;
+            if (s.watching() && !wasWatching) watches++;
+        }
+    }
+    EXPECT_TRUE(s.armed());
+    EXPECT_EQ(watches, pauses);   // each pause logged "stopped" before
+    EXPECT_GT(pauses, 40);
+}
+
+TEST(UsbGuard, AStopIsToldOnce) {
+    usbguard::Stall s;
+    const int64_t bytes = copyThenStop(s);   // the watch starts at 6 s
+    const int64_t quiet = 6000;
+    EXPECT_FALSE(s.takeStopNotice());
+    int notices = 0;
+    int64_t t = 7000;
+    // The file stays the same size, the card idle, the computer quiet: told kStallNoticeMs in.
+    for (; t <= 14000; t += 1000) {
+        EXPECT_FALSE(look(s, t, bytes, {file(7, 40 * kMiB, t - 5000)})) << t;
+        const bool n = s.takeStopNotice();
+        if (n) EXPECT_EQ(t, quiet + usbguard::kStallNoticeMs);
+        notices += n;
+    }
+    EXPECT_EQ(notices, 1);
+    // The card's writeback flickers once (another app's write): the count starts again, but it is
+    // the same stop, not told again.
+    EXPECT_FALSE(look(s, t, bytes, {file(7, 40 * kMiB, t - 5000)}, true));
+    notices += s.takeStopNotice();
+    const int64_t flicker = t;
+    bool reset = false;
+    for (t += 1000; t <= flicker + usbguard::kStallMs && !reset; t += 1000) {
+        reset = look(s, t, bytes, {file(7, 40 * kMiB, t - 5000)});
+        notices += s.takeStopNotice();
+        EXPECT_EQ(reset, t == flicker + usbguard::kStallMs) << t;
+    }
+    EXPECT_TRUE(reset);
+    EXPECT_EQ(notices, 1);
+    EXPECT_FALSE(s.watching());
+    EXPECT_FALSE(s.takeStopNotice());
+    EXPECT_FALSE(s.takeBusyNotice());   // the card was idle: only the stop was told
+}
+
+TEST(UsbGuard, AStopAfterABigBacklogIsToldWhenTheCardIsDone) {
+    // The computer stops while the card still has a big backlog to write (950 MB at card speed is
+    // about 2.5 minutes): no stop is told or reset until the card goes idle, then the notice 5 s
+    // later and the reset 25 s later. Meanwhile, a minute into the watch, that the card is still busy.
+    usbguard::Stall s;
+    const int64_t bytes = copyThenStop(s);   // the watch starts at 6 s
+    int64_t t = 7000, busyAt = 0;
+    for (; t <= 156000; t += 1000) {
+        EXPECT_FALSE(look(s, t, bytes, {file(7, 40 * kMiB, t - 5000)}, true)) << t;
+        EXPECT_FALSE(s.takeStopNotice()) << t;
+        if (s.takeBusyNotice()) {
+            EXPECT_EQ(busyAt, 0) << t;
+            busyAt = t;
+        }
+    }
+    EXPECT_EQ(busyAt, 6000 + usbguard::kStallBusyNoticeMs);
+    const int64_t idle = t - 1000;   // the last look with the card busy
+    int64_t noticeAt = 0, resetAt = 0;
+    for (; t <= idle + 2 * usbguard::kStallMs && !resetAt; t += 1000) {
+        if (look(s, t, bytes, {file(7, 40 * kMiB, t - 5000)})) resetAt = t;
+        if (s.takeStopNotice()) {
+            EXPECT_EQ(noticeAt, 0) << t;
+            noticeAt = t;
+        }
+    }
+    EXPECT_EQ(noticeAt, idle + usbguard::kStallNoticeMs);
+    EXPECT_EQ(resetAt, idle + usbguard::kStallMs);
+}
+
+TEST(UsbGuard, AStopTheCardKeepsBusyIsToldOnceAsBusy) {
+    // The computer stops, and the card never goes idle: a hung card with MtpServer in D, or another
+    // writer keeping the system-wide writeback over kPendingKb. Never told as stopped, never reset,
+    // but the watch keeps the Cube awake for as long as it lasts: told once, a minute in, that the
+    // file is half received and the card still busy, so the log says why.
+    usbguard::Stall s;
+    const int64_t bytes = copyThenStop(s);   // the watch starts at 6 s
+    int64_t busyAt = 0;
+    for (int64_t t = 7000; t <= 6000 + 10 * 60000; t += 1000) {
+        EXPECT_FALSE(look(s, t, bytes, {file(7, 40 * kMiB, t - 5000)}, true)) << t;
+        EXPECT_FALSE(s.takeStopNotice()) << t;
+        if (s.takeBusyNotice()) {
+            EXPECT_EQ(busyAt, 0) << t;
+            busyAt = t;
+        }
+        EXPECT_TRUE(s.watching()) << t;
+    }
+    EXPECT_EQ(busyAt, 6000 + usbguard::kStallBusyNoticeMs);
+    // A copy the card crawls through: the file grows a page every 30 s, the card busy between. It
+    // is moving, so no "busy" notice however long it lasts.
+    usbguard::Stall crawl;
+    int64_t size = 40 * kMiB;
+    const int64_t b = copyThenStop(crawl);
+    for (int64_t t = 7000; t <= 6000 + 10 * 60000; t += 1000) {
+        if (t % 30000 == 0) size += 4096;
+        EXPECT_FALSE(look(crawl, t, b, {file(7, size, 200)}, true)) << t;
+        EXPECT_FALSE(crawl.takeStopNotice()) << t;
+        EXPECT_FALSE(crawl.takeBusyNotice()) << t;
+        EXPECT_TRUE(crawl.watching()) << t;
+    }
+}
+
+TEST(UsbGuard, ASlowCopyUnderASmallWriteBufferIsNoStall) {
+    // The write buffer scaled down to 4 MB for a slow card (NanoWriteBuffer.h): the kernel's backlog
+    // stays under kPendingKb, and MTP's thread is not in D at the looks (it waits between them), yet
+    // the card works through what it took all along: busy at the write buffer's looks. The file
+    // grows a page every 40 s, slower than kStallMs. Never told as stopped, never reset.
+    usbguard::Stall s;
+    const int64_t bytes = copyThenStop(s);
+    int64_t size = 40 * kMiB;
+    for (int64_t t = 7000; t <= 6000 + 5 * 60000; t += 1000) {
+        if (t % 40000 == 0) size += 4096;
+        const bool pending = usbguard::storagePending(false, 2000, true);
+        EXPECT_FALSE(look(s, t, bytes, {file(7, size, 200)}, pending)) << t;
+        EXPECT_FALSE(s.takeStopNotice()) << t;
+        EXPECT_TRUE(s.watching()) << t;
+    }
+    // Without the card's own busy, the small backlog alone said idle: told as stopped and reset,
+    // though the card was still writing.
+    usbguard::Stall before;
+    const int64_t b = copyThenStop(before);
+    size = 40 * kMiB;
+    bool reset = false, told = false;
+    for (int64_t t = 7000; t <= 6000 + 5 * 60000 && !reset; t += 1000) {
+        if (t % 40000 == 0) size += 4096;
+        reset = look(before, t, b, {file(7, size, 200)}, usbguard::storagePending(false, 2000, false));
+        told = told || before.takeStopNotice();
+    }
+    EXPECT_TRUE(told);
+    EXPECT_TRUE(reset);
+    // What counts as pending: an MTP thread in D, kPendingKb or more to write back, or the storage busy.
+    EXPECT_TRUE(usbguard::storagePending(true, 0, false));
+    EXPECT_TRUE(usbguard::storagePending(false, usbguard::kPendingKb, false));
+    EXPECT_FALSE(usbguard::storagePending(false, usbguard::kPendingKb - 1, false));
+    EXPECT_FALSE(usbguard::storagePending(false, -1, false));
+    EXPECT_TRUE(usbguard::storagePending(false, -1, true));
+}
+
+TEST(UsbGuard, AStopIsResetThoughOtherStorageIsBusy) {
+    // A copy to the card (device 2) stops for good, while internal storage (device 1) is busy all
+    // along (an app update, a game's shader cache, dex2oat). The storage busy the stall watch asks
+    // about is the copy's own (Stall::copyDevs): the watched file's card, however long ago the file
+    // was last written. Internal storage's writes do not hold the reset off.
+    auto onDev = [](usbguard::OpenFile f, uint64_t dev) {
+        f.dev = dev;
+        return f;
+    };
+    // writebuf::storageBusy with only internal storage busy: a listed device, or any with none listed.
+    auto internalBusy = [](const std::vector<uint64_t>& devs) {
+        return devs.empty() || std::find(devs.begin(), devs.end(), 1u) != devs.end();
+    };
+    // An update's writes to internal storage with the buffer scaled up for it: 24 MB to write back.
+    constexpr int64_t kInternalBacklogKb = 24 * 1024;
+    usbguard::Stall s;
+    int64_t bytes = 0;
+    EXPECT_FALSE(look(s, 0, bytes, {}));
+    for (int64_t t = 1000; t <= 5000; t += 1000) EXPECT_FALSE(look(s, t, bytes += 8 * kMiB, {})) << t;
+    bytes += 100;
+    auto files = [&](int64_t t) {
+        return std::vector<usbguard::OpenFile>{onDev(file(7, 40 * kMiB, t - 5100), 2),
+                                               onDev(file(9, 4096, 600000), 1)};   // another app's, all along
+    };
+    // The first quiet look: no watch yet, so the devices of the files written lately (what it watches).
+    EXPECT_EQ(s.copyDevs(files(6000)), std::vector<uint64_t>{2});
+    EXPECT_FALSE(look(s, 6000, bytes, files(6000), internalBusy(s.copyDevs(files(6000)))));
+    ASSERT_TRUE(s.watching());
+    int64_t t = 7000;
+    bool aged = false;
+    for (; t < 6000 + usbguard::kStallMs; t += 1000) {
+        const std::vector<usbguard::OpenFile> f = files(t);
+        EXPECT_EQ(s.copyDevs(f), std::vector<uint64_t>{2}) << t;
+        // By the files' age alone no device was left 15 s in, and then any storage counted.
+        aged = aged || f[0].ageMs > usbguard::kStallFreshMs;
+        // Internal storage's writes keep the whole system's backlog over kPendingKb all along.
+        const bool pending = usbguard::storagePending(false, kInternalBacklogKb, internalBusy(s.copyDevs(f)),
+                                                      !s.copyDevs(f).empty());
+        EXPECT_FALSE(pending) << t;
+        EXPECT_FALSE(look(s, t, bytes, f, pending)) << t;
+    }
+    EXPECT_TRUE(aged);
+    EXPECT_TRUE(look(s, t, bytes, files(t),
+                     usbguard::storagePending(false, kInternalBacklogKb, internalBusy(s.copyDevs(files(t))),
+                                              !s.copyDevs(files(t)).empty())));
+    // No file known (a create in flight): no device, so any storage device's busy keeps the watch
+    // armed for the next file; nothing half received, so nothing is reset either way.
+    // The whole system's backlog counts only then: internal storage's writes keep it over kPendingKb.
+    EXPECT_FALSE(usbguard::storagePending(false, kInternalBacklogKb, false, true));
+    EXPECT_TRUE(usbguard::storagePending(false, kInternalBacklogKb, false, false));
+    usbguard::Stall n;
+    EXPECT_TRUE(n.copyDevs({}).empty());
+    EXPECT_TRUE(n.copyDevs({onDev(file(9, 4096, 600000), 1)}).empty());
 }
 
 TEST(UsbGuard, AFinishedCopyIsNoStall) {

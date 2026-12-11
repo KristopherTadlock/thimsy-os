@@ -88,7 +88,7 @@ std::vector<SysCore> thimsyBundled() {
         core("gba", "mgba_libretro_android.so"),        app("n64"),
         app("nds"),                                     core("genesis", "genesis_plus_gx_libretro_android.so"),
         core("psx", "mednafen_psx_hw_libretro_android.so"), core("pico8", "fake08_libretro_android.so"),
-        core("saturn", "yabasanshiro_libretro_android.so"), app("gc"),
+        core("saturn", "mednafen_saturn_libretro_android.so"), app("gc"),
     };
 }
 
@@ -100,7 +100,7 @@ std::function<bool(const std::string&)> thimsyCores(std::vector<std::string>* as
             "sameboy_libretro_android.so", "gpsp_libretro_android.so",     "mgba_libretro_android.so",
             "genesis_plus_gx_libretro_android.so", "pcsx_rearmed_libretro_android.so",
             "mednafen_psx_hw_libretro_android.so", "mednafen_ngp_libretro_android.so",
-            "fake08_libretro_android.so",  "yabasanshiro_libretro_android.so",
+            "fake08_libretro_android.so",  "mednafen_saturn_libretro_android.so",
             "mednafen_wswan_libretro_android.so",
         };
         if (asked) asked->push_back(so);
@@ -423,7 +423,7 @@ TEST(NanoSystemsHeal, ArcadeBoardsAreSystemsOfTheirOwn) {
     EXPECT_FALSE(sameSystem(core("neogeo", "fbneo_libretro_android.so"), catalogMade("neogeocd", "NGCD", "neogeocd")));
     EXPECT_FALSE(sameSystem(catalogMade("naomi", "NAOMI", "naomi"), catalogMade("naomi2", "NAOMI2", "naomi2")));
     EXPECT_FALSE(sameSystem(catalogMade("naomi", "NAOMI", "naomi"), catalogMade("atomiswave", "AW", "atomiswave")));
-    EXPECT_FALSE(sameSystem(catalogMade("stv", "STV", "stv"), core("saturn", "yabasanshiro_libretro_android.so")));
+    EXPECT_FALSE(sameSystem(catalogMade("stv", "STV", "stv"), core("saturn", "mednafen_saturn_libretro_android.so")));
     EXPECT_FALSE(sameSystem(catalogMade("stv", "STV", "stv"), core("arcade", "mamearcade_libretro_android.so")));
     EXPECT_FALSE(sameSystem(catalogMade("cps1", "CPS1", "cps1"), catalogMade("cps2", "CPS2", "cps2")));
     // ES-DE's other folder names for the same boards.

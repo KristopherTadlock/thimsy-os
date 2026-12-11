@@ -51,6 +51,7 @@
 #include "stb_image.h"     // stbi_load for the cinfo hover background JPEG (impl lives in NanoMenuPS3Icons.cpp)
 #include <utils/SystemClock.h>  // android::uptimeMillis() for touch-gesture timing (long-press, tap, velocity)
 
+#include <chrono>
 #include <ctype.h>
 #include <math.h>
 #include <stdio.h>
@@ -862,6 +863,7 @@ void NanoMenu::initPs3Menu() {
     // DSi theme: after an app exit this is a fresh process, so replay the saved nav path to
     // return to the exact card we launched from (one-shot; no-op when the prop is empty).
     ndsRestoreReturnPath();
+    returnPlaceReadProp();   // XMB and Minima: the place a search launch left (item searchret)
 }
 
 // Theme Settings appearance rows that only affect one home theme are hidden in the others,
@@ -6452,7 +6454,10 @@ bool NanoMenu::tryOpenSearchEngineChooser() {
 void NanoMenu::ps3XmbSelect() {
     xmbCancelTouchScroll();       // settle any inertial glide before activating
     ps3Sfx(PS3_SFX_OK);           // PS3 XMB: normal OK/enter sound on activate (no-op on the DSi theme)
-    if (mGSearchActive) { gsearchActivate(); return; }   // launch / open the selected result
+    if (mGSearchActive) {   // A on the search bar opens the keyboard; on a row it launches / opens that result
+        if (mGSearchOnBar) gsearchOpenKeyboard(); else gsearchActivate();
+        return;
+    }
     if (mVidActive) {   // video player: Go To enter / Scene seek / panel activate / play-pause
         if (mVidOpenInProgress.load(std::memory_order_relaxed)) return;   // opening: only Back (cancel) is live
         if (mVidDlgActive) { vidDlgActivate(); return; }     // modal: OK / Yes-No confirm
@@ -7737,7 +7742,7 @@ void NanoMenu::ps3XmbBack() {
               (int)mMpActive, (int)mPvActive, (int)mPs3BrightSlider, (int)mGSearchActive,
               (int)overlayAtTopLevel());
     }
-    if (mGSearchActive) { gsearchClose(); return; }   // close the global search overlay
+    if (mGSearchActive) { gsearchBack(); return; }   // close the global search overlay (from "See more...": back to the home)
     if (mVidActive) {   // video player: cascade Go To -> Scene Search -> submenu -> panel -> close
         if (mVidOpenInProgress.load(std::memory_order_relaxed)) {   // opening: Back cancels the in-flight open
             mVidOpenCancelReq = true; mVidStepActive = false; return;
@@ -10215,6 +10220,8 @@ static const Ps3SettingBinding kPs3Bindings[] = {
      "0:Peek Behind,1:Follow Tilt,2:Invert X Only,3:Invert Y Only"},
     // Developer Options
     {"USB Debugging", SettingSource::kGlobal, "adb_enabled", "0", "0:Off,1:On"},
+    // Wi-Fi adb (pairing and the "Allow wireless debugging on this network?" pop-up are Android's and Nano's own).
+    {"Wireless Debugging", SettingSource::kGlobal, "adb_wifi_enabled", "0", "0:Off,1:On"},
     {"Stay Awake While Charging", SettingSource::kGlobal, "stay_on_while_plugged_in", "0", "0:Off,7:On"},
     {"Show Touches", SettingSource::kSystem, "show_touches", "0", "0:Off,1:On"},
     {"Pointer Location", SettingSource::kSystem, "pointer_location", "0", "0:Off,1:On"},
@@ -10267,10 +10274,6 @@ static const Ps3SettingBinding kPs3Bindings[] = {
     // monitor is connected, and at each connect).
     {"Audio Output", SettingSource::kProp, "persist.gammaos.display.audio", "monitor",
      "monitor:Monitor,speakers:Built-in Speakers"},
-    // External Display in Dual Screen with a monitor: where the controller goes (LogicalDisplayMapper
-    // resolves top, the monitor, and bottom, the built-in screen, to a display for InputDispatcher).
-    {"Controller Focus", SettingSource::kProp, "persist.gammaos.display.ctrl_focus", "main",
-     "main:Main Screen,top:Top Screen,bottom:Bottom Screen"},
     {"Global Sensitivity", SettingSource::kProp, "persist.gammaos.gamepad.global_sensitivity", "0",
      "-3:-50%,-2:-25%,-1:-10%,0:Off,1:+10%,2:+25%,3:+50%"},
     {"PWM Enable", SettingSource::kProp, "persist.gammaos.gamepad.pwm_enable", "1", "0:Off,1:On"},
@@ -11441,7 +11444,7 @@ void NanoMenu::ps3DlgText(const char* s, float cxDev, float baselineDev, float f
 // midDev is the vertical CENTRE of the text (web uses textBaseline='middle').
 void NanoMenu::ps3DlgOption(const char* label, float cxDev, float midDev,
                             bool sel, bool leftAlign, float ap, float baseScale,
-                            bool translate) {
+                            bool translate, float maxWDev) {
     if (!label || !*label) return;
     if (translate) label = trDyn(label);
     // Same small-panel readability boost the dialog body uses, so chooser
@@ -11449,6 +11452,10 @@ void NanoMenu::ps3DlgOption(const char* label, float cxDev, float midDev,
     baseScale *= ps3DlgFontBoost();
     float fs = baseScale * (sel ? 28.0f : 24.0f) / 16.0f;
     float w = measureText(label, fs);
+    if (maxWDev > 0.0f && w > maxWDev) {   // a long name (a disc's file name) shrinks to the room, not off the screen
+        fs *= std::max(0.55f, maxWDev / w);
+        w = measureText(label, fs);
+    }
     float x = leftAlign ? cxDev : (cxDev - w * 0.5f);
     float topY = midDev - 0.45f * 16.0f * fs;
     if (sel) {
@@ -12137,7 +12144,7 @@ void NanoMenu::shaderRebuildOpenLevel() {
 
 // Settings > Display Settings > External Display (and the Quick Menu's): what a monitor does
 // (GammaosScreenArrangement.MODE_PROP), one mode of three, the active one starred; in Dual Screen
-// with a monitor in, Main Screen and Controller Focus; while a monitor is listed, its Output
+// with a monitor in, Main Screen; while a monitor is listed, its Output
 // Resolution; Audio Output; Forget Monitor Resolutions (NanoMenuMonitorMode.cpp).
 void NanoMenu::buildExternalDisplaySubmenu(Ps3Level& out) {
     out = Ps3Level{}; out.sel = 0; out.title = "External Display"; out.screenKind = EXT_DISPLAY;
@@ -13117,7 +13124,13 @@ void NanoMenu::closePs3Dialog(bool apply) {
                 mDisplayDirty = true;
             } else {
                 std::vector<SettingListOption> opts = parseListOptions(ps3BindingOptions(b));
-                if (mPs3DlgSel >= 0 && mPs3DlgSel < (int)opts.size()) {
+                if (mPs3DlgSel >= 0 && mPs3DlgSel < (int)opts.size()
+                        && adbWifiRefused(b->key, opts[mPs3DlgSel].value)) {
+                    // Wireless Debugging with no Wi-Fi network: nothing is written, the switch stays
+                    // Off, and the notice (shown by adbWifiRefused) says why.
+                    mPs3BindCache.erase(b->label);
+                    mDisplayDirty = true;
+                } else if (mPs3DlgSel >= 0 && mPs3DlgSel < (int)opts.size()) {
                     const std::string v = opts[mPs3DlgSel].value;
                     hotkeyTakeButton(b, v);
                     writeSettingValue(b->source, b->key, v);
@@ -13411,7 +13424,7 @@ void NanoMenu::closePs3Dialog(bool apply) {
             if (mPs3DlgThemeKey == 67) emuSdForeignChoice(0);     // Back: not now
             if (mPs3DlgThemeKey == 70) monitorModeAnswer(false);  // Back or a close: Revert
             if (mPs3DlgThemeKey == 72) mainScreenAnswer(false);   // the same for the main screen
-            if (mPs3DlgThemeKey == kDlgDiscChoice) mDiscLaunch = DiscLaunch();   // Back: no launch
+            if (mPs3DlgThemeKey == kDlgDiscChoice) { mDiscLaunch = DiscLaunch(); mLaunchSearchRom.clear(); }   // Back: no launch
         }
     }
     if (mPs3NetTestLive) { stopNetTest(); mPs3NetTestLive = false; }
@@ -14105,6 +14118,34 @@ void NanoMenu::xmbOptCloseSub() {
 // so it is correct on both the DRM rotated/flipped panels and the SF back-end). Fills
 // (px,py) in the logical mWidth x mHeight space and returns false when no touch has
 // been seen yet. Reused by the XMB, dialog and media-player touch handlers.
+// Where the touchscreen's touches go now (NanoDisplayTarget.h touchRoute). The panel's zones count
+// only while its pass can still draw them: Dual Screen on, no app of its own up, its surface there.
+nanodisplay::TouchRoute NanoMenu::touchRouteNow() const {
+    const bool zones = mPanelZonesLive && mDualPanel && mPanelApp.empty() && !mSecondaryCreatedSize.empty() &&
+                       !mPromptUp && !dockNoticeShowing() &&   // those are drawn on the monitor in its size
+                       !mPs3DlgActive && !mPs3OptActive && !quickMenuOpen() &&   // so are dialogs, option lists, the Quick Menu
+                       // review50: and every full-screen Nano screen over the ES-DE home on the monitor (players,
+                       // media viewer, game information, manual, button map, PSP clock, keyboard, Wi-Fi, a Nano
+                       // menu): the panel's game list must not take a tap behind them (a tap on the selected game
+                       // started it behind the viewer). Only the ES-DE home itself, as its touch branch requires.
+                       mPs3Stack.empty() && !ndsInModal() && !bmapActive() && !(mPspClockOn || mPspClockReveal > 0.0f) &&
+                       !mPdfActive && !mEsdeViewerActive && !mEsdeInfoActive && mMenuState != MENU_WIFI;
+    return nanodisplay::touchRoute(mTargetMonitor, mUiOnPanel, zones, secondIsMonitor());
+}
+
+// The size touches map to. Beside a monitor, a touch on the panel's own game list (kPanel) is in the
+// panel's size, not the monitor's: the panel pass registered its zones at that size. True then.
+bool NanoMenu::touchSpaceSize(float& w, float& h) const {
+    if (!mTouchFromPointer && touchRouteNow() == nanodisplay::TouchRoute::kPanel) {   // a mouse is in the monitor's space
+        w = (float)mSecondaryCreatedSize[0].first;
+        h = (float)mSecondaryCreatedSize[0].second;
+        return true;
+    }
+    w = (float)mWidth;
+    h = (float)mHeight;
+    return false;
+}
+
 bool NanoMenu::touchMapRaw(int rawX, int rawY, float& px, float& py) {
     // Mouse clicks arrive already in logical-pixel space (the cursor is accumulated from
     // EV_REL), so bypass the digitizer range/rotation mapping and hand back the cursor
@@ -14169,7 +14210,10 @@ bool NanoMenu::touchMapRaw(int rawX, int rawY, float& px, float& py) {
     // an app" bug (launching an app hands the home to the mOverlayMode=true overlay
     // instance, which already un-rotated). So also un-rotate whenever nano is self-
     // rotating in force-SF (sDrmGlRotation && !sDrmActive), not just in overlay mode.
-    if (mOverlayMode || (sDrmGlRotation && !sDrmActive)) {
+    // The panel's own pass beside a monitor is upright, the monitor's rotation is not its: skipped.
+    float spaceW = 0.0f, spaceH = 0.0f;
+    const bool panelSpace = touchSpaceSize(spaceW, spaceH);
+    if (!panelSpace && (mOverlayMode || (sDrmGlRotation && !sDrmActive))) {
         // Un-rotate the touch by the INVERSE of the current display rotation, exactly
         // like the framework's TouchInputMapper::computeInputTransforms() Step 3
         // (`toRotationFlags(-mViewport.orientation)`). mOverlayRotation is the LOGICAL
@@ -14192,8 +14236,8 @@ bool NanoMenu::touchMapRaw(int rawX, int rawY, float& px, float& py) {
     }
     if (nx < 0.0f) nx = 0.0f; else if (nx > 1.0f) nx = 1.0f;
     if (ny < 0.0f) ny = 0.0f; else if (ny > 1.0f) ny = 1.0f;
-    px = nx * (float)mWidth;
-    py = ny * (float)mHeight;
+    px = nx * spaceW;
+    py = ny * spaceH;
     return true;
 }
 // Slot-0 (primary finger) convenience wrapper.
@@ -16180,9 +16224,12 @@ void NanoMenu::renderPs3Dialog() {
             for (auto& ln : lines) { if (!ln.empty()) ps3DlgText(ln.c_str(), XC(VW * 0.5f), ty, fs, 0.95f, 0.95f, 0.95f, ap, 1); ty += lh; }
         } else if (mPs3DlgType == 1) {          // chooser
             float fs = FS(24.0f), bodyLhV = 32.0f;          // bodyLhV: line pitch in virtual px
-            const float optSpacingV = 46.0f;
+            // The disc picker's rows are a fingertip tall and start right under the title: the
+            // 46 px rows of the other choosers are about 3 mm on the Cube's panel. Nothing else changes.
+            const bool discList = dlgIsDiscList();
+            const float optSpacingV = discList ? std::max(46.0f, nanodiscs::pickerRowPitch(mWidth, mHeight) / DS(1.0f)) : 46.0f;
             // Body room above up to three options; a longer body steps the text down to fit it.
-            const float bodyMaxHV = innerBot - 40.0f - optSpacingV * (float)std::min(n, 3) - 22.0f - (innerTop + 105.0f);
+            const float bodyMaxHV = innerBot - 40.0f - 46.0f * (float)std::min(n, 3) - 22.0f - (innerTop + 105.0f);
             std::vector<std::string> bodyLines = wrapTextToFit(dlgBody, fs, bodyLhV, maxW, bodyMaxHV,
                                                                fmaxf(fs * 0.55f, 11.0f / (float)FONT_CHAR_H));
             float byV = innerTop + 105.0f;                  // virtual y of the body block
@@ -16193,23 +16240,34 @@ void NanoMenu::renderPs3Dialog() {
             float optTopV = fmaxf(innerTop + 305.0f, byV + 22.0f);
             float availH = innerBot - optTopV - 40.0f;
             int visibleCount = (int)(availH / optSpacingV); if (visibleCount < 3) visibleCount = 3;
+            if (discList) {
+                optTopV = innerTop + 24.0f + optSpacingV * 0.5f;    // the first row's top just under the divider
+                availH = innerBot - 40.0f - (optTopV - optSpacingV * 0.5f);
+                visibleCount = nanodiscs::pickerVisibleRows(availH, optSpacingV, 2);
+            }
             int firstVis = 0, lastVis = n - 1;
             if (n > visibleCount) {
-                firstVis = mPs3DlgSel - visibleCount / 2;
+                firstVis = discList ? nanodiscs::pickerFirstRow(n, mPs3DlgSel, visibleCount) : mPs3DlgSel - visibleCount / 2;
                 if (firstVis < 0) firstVis = 0;
                 if (firstVis > n - visibleCount) firstVis = n - visibleCount;
                 lastVis = firstVis + visibleCount - 1;
             }
             for (int i = firstVis; i <= lastVis; i++)
                 ps3DlgOption(mPs3DlgOptions[i].c_str(), XC(VW * 0.5f), Y(optTopV + (i - firstVis) * optSpacingV),
-                             i == mPs3DlgSel, false, ap, S);
+                             i == mPs3DlgSel, false, ap, S, true, discList ? ps3::gFrameW * 0.84f : 0.0f);
             {
                 const float rowTop = Y(optTopV) - DS(optSpacingV) * 0.5f;
                 xmbDlgTouchList({ps3::gFrameX, rowTop, ps3::gFrameW, DS(optSpacingV) * (float)(lastVis - firstVis + 1)},
                                 ps3::gFrameX, ps3::gFrameW, rowTop, DS(optSpacingV), firstVis, lastVis);
             }
-            if (firstVis > 0)    ps3DlgText("▲", XC(VW * 0.5f), Y(optTopV - 18.0f), FS(20.0f), 1.0f, 1.0f, 1.0f, 0.5f * ap, 1);
-            if (lastVis < n - 1) ps3DlgText("▼", XC(VW * 0.5f), Y(optTopV + visibleCount * optSpacingV + 6.0f), FS(20.0f), 1.0f, 1.0f, 1.0f, 0.5f * ap, 1);
+            // More rows than fit: arrows over the first and last row's side for the picker (its rows touch
+            // the divider and the bottom), above and below the list for the other choosers.
+            const float arX = discList ? XC(VW - 90.0f) : XC(VW * 0.5f);
+            const float upV = discList ? optTopV - 10.0f : optTopV - 18.0f;
+            const float dnV = discList ? optTopV + (float)(visibleCount - 1) * optSpacingV + 10.0f
+                                       : optTopV + visibleCount * optSpacingV + 6.0f;
+            if (firstVis > 0)    ps3DlgText("▲", arX, Y(upV), FS(20.0f), 1.0f, 1.0f, 1.0f, 0.5f * ap, 1);
+            if (lastVis < n - 1) ps3DlgText("▼", arX, Y(dnV), FS(20.0f), 1.0f, 1.0f, 1.0f, 0.5f * ap, 1);
         } else if (mPs3DlgType == 2) {          // chooser_illust
             float fs = FS(24.0f);
             std::vector<std::string> bodyLines = wrap(dlgBody, fs);
@@ -16574,6 +16632,7 @@ void NanoMenu::startNetWizard() {
     mPs3WizStack.clear();
     mPs3WizSsid.clear(); mPs3WizKey.clear(); mPs3WizSecLabel.clear(); mPs3WizSecTok = 0;
     mPs3WizChangePwOnly = false;
+    mPs3WizSavedNetId = -1;
     mPs3WizConn = mPs3WizWlanMode = "";
     mPs3WizMethod = "Easy";   // Easy/Custom chooser removed: the whole flow takes the Easy path
     mPs3WizIpMode = "Automatic"; mPs3WizDnsMode = "Automatic"; mPs3WizMtuMode = "Automatic";
@@ -16737,18 +16796,89 @@ void NanoMenu::btWizStopReceive() {
         std::thread([]() { nanoseam::btpair::setDiscoverable(0); }).detach();
 }
 
+// A Wi-Fi connect (not a wired save) is what the Save page waits for.
+static bool wizSaveIsWifi(const std::string& conn, const std::string& ssid) {
+    return conn == "Wireless" && !ssid.empty();
+}
+
+bool NanoMenu::wizSavePending() {
+    return mPs3WizId == WS_SAVE && wizSavePage().phase == 0;
+}
+
+// What the Save page says. The connect runs on a worker (addAndConnectWifi and its kin) and
+// publishes how it ended; until then the page says it is connecting, and a failure is said with its
+// reason and what OK does next (the password again for a refused key, a new try otherwise).
+// While the screen waits for the first boot to finish (mPs3WizBootDeferred) the work has not
+// started, and the page only waits. The page never waits for ever: past nanowifi::kPageHardLimitMs
+// (longer than any watch) it reads as a timeout, whatever the worker does.
+NanoMenu::WizSavePage NanoMenu::wizSavePage() {
+    WizSavePage p;
+    if (!wizSaveIsWifi(mPs3WizConn, mPs3WizSsid)) {
+        p.body = trDyn("Internet connection settings have been completed.\n\nSave completed.");
+        return p;
+    }
+    nanowifi::Fail fail = nanowifi::Fail::None;
+    bool forgotten = false;
+    const int st = wifiAttemptView(&fail, &forgotten, nullptr);
+    if (st == WAS_CONNECTED) {
+        p.body = mPs3WizSavedNetId >= 0
+            ? std::string(trDyn("Connected")) + "\n\n" + mPs3WizSsid
+            : std::string(trDyn("Internet connection settings have been completed.\n\nSave completed."));
+        return p;
+    }
+    if (st != WAS_FAILED) {
+        const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count();
+        if (mPs3WizBootDeferred == WS_SAVE || !nanowifi::pageExpired(now - mWifiAttemptStartMs.load())) {
+            p.phase = 0;
+            p.ok = false;
+            p.body = std::string(trDyn("Connecting...")) + "\n\n" + trDyn("Please wait...");
+            mDisplayDirty = true;   // the page ends by itself at the hard limit: keep it drawn
+            return p;
+        }
+        fail = nanowifi::Fail::Timeout;
+    }
+    p.phase = 2;
+    p.ok = false;
+    p.fail = fail;
+    p.body = std::string(trDyn(nanowifi::messageFor(fail, forgotten))) + "\n" + mPs3WizSsid
+           + "\n\n" + trDyn(nanowifi::nextStepFor(fail));
+    return p;
+}
+
+// OK on a failed Save page. A refused key goes back to the key screen with what was typed kept,
+// and the next Save sends the profile again (the change-password shortcut skips the advanced
+// walk; the wizard's other settings are kept). Anything else tries again where it is.
+void NanoMenu::wizSaveRetry(nanowifi::Fail fail) {
+    if (nanowifi::shouldReprompt(fail) && mPs3WizSecTok != 0 && mPs3WizSecTok != 4) {
+        mPs3WizSavedNetId = -1;     // a saved network's refused key is changed like any other
+        mPs3WizChangePwOnly = true;
+        const int key = (mPs3WizSecTok == 1) ? WS_WEP_KEY : WS_WPA_KEY;
+        // This page is left for good: Back from the key screen must not send the wrong key again.
+        if (!mPs3WizStack.empty() && mPs3WizStack.back() == key) mPs3WizStack.pop_back();
+        wizEnter(key, -1);
+        return;
+    }
+    wizEnter(WS_SAVE, 0);
+}
+
 // The Wi-Fi work a network wizard screen starts: the scan, the connect, the connectivity test.
 void NanoMenu::wizStartNetWork(int id) {
     if (id == WS_SCANNING) startWifiScanAsync();
     if (id == WS_SAVE) {                                       // real connect (Wi-Fi only)
         if (mPs3WizConn == "Wireless" && !mPs3WizSsid.empty()) {
-            // Apply the advanced settings (static IP/DNS/MTU/proxy) via the
-            // gammaos-net WifiManager helper when the user chose any manual
-            // option; otherwise the quick cmd-wifi association (DHCP) is enough.
-            bool custom = (mPs3WizIpMode == "Manual") || (mPs3WizDnsMode == "Manual")
-                       || (mPs3WizMtuMode == "Manual") || (mPs3WizProxyMode == "Use");
-            if (custom) connectWithWizardSettings();
-            else addAndConnectWifi(mPs3WizSsid, mPs3WizSecTok, mPs3WizKey);
+            // Connect on a saved network (Manage > Connect): its saved key, no new profile.
+            if (mPs3WizSavedNetId >= 0) {
+                connectToSavedWifi(mPs3WizSavedNetId, true);
+            } else {
+                // Apply the advanced settings (static IP/DNS/MTU/proxy) via the
+                // gammaos-net WifiManager helper when the user chose any manual
+                // option; otherwise the quick cmd-wifi association (DHCP) is enough.
+                bool custom = (mPs3WizIpMode == "Manual") || (mPs3WizDnsMode == "Manual")
+                           || (mPs3WizMtuMode == "Manual") || (mPs3WizProxyMode == "Use");
+                if (custom) connectWithWizardSettings();
+                else addAndConnectWifi(mPs3WizSsid, mPs3WizSecTok, mPs3WizKey, false, true);
+            }
         }
     }
     if (id == WS_TEST_RUN) startNetTest();                     // real connectivity test
@@ -16784,6 +16914,10 @@ void NanoMenu::wizEnter(int id, int dir) {
     // The real scan, connect and test. Before sys.boot_completed (the first boot, still setting up)
     // Wi-Fi can't do them yet: the screen waits and starts its work when it can (renderNetWizard).
     const bool netWork = id == WS_SCANNING || id == WS_SAVE || id == WS_TEST_RUN;
+    // The Save page starts connecting: whatever an earlier attempt left (a result, a worker still
+    // running) is not this page's. A first boot still waiting starts the work later and the page
+    // only waits (the connect functions begin their own attempt).
+    if (id == WS_SAVE) wifiAttemptBegin(mPs3WizSsid, mPs3WizSecTok, true);
     mPs3WizBootDeferred = netWork && !property_get_bool("sys.boot_completed", false) ? id : 0;
     if (!mPs3WizBootDeferred) wizStartNetWork(id);
     else if (id == WS_TEST_RUN) {
@@ -16994,6 +17128,11 @@ std::string NanoMenu::validateWizField(int field, const std::string& val) {
 void NanoMenu::wizConfirm() {
     WizDesc d; wizDesc(mPs3WizId, d);
     if (d.kind == WK_TEXT || d.kind == WK_PROGRESS) return;   // OSK owns text; progress auto-advances
+    if (mPs3WizId == WS_SAVE) {              // the Save page: wait for the connect; a failure tries again
+        const WizSavePage sp = wizSavePage();
+        if (sp.phase == 0) return;           // still connecting (Back works)
+        if (sp.phase == 2) { wizSaveRetry(sp.fail); return; }
+    }
     // ---- Accessory: Bluetooth wizard selects ----
     if (mPs3WizId == WS_BT_MANAGE) {          // dynamic: [Turn On] | Register / Receive + bonded + Turn Off
         if (!mBtWizRadioOn) {                 // radio off: only "Turn Bluetooth On"
@@ -17080,9 +17219,13 @@ void NanoMenu::wizConfirm() {
         int act = acts[mPs3WizSel];
         if (act == WMNG_CONNECT) {
             mPs3WizChangePwOnly = false;
-            if (netId >= 0) connectToSavedWifi(netId);          // reconnect with the saved key
             mPs3WizStack.push_back(mPs3WizId);
-            wizEnter(WS_TEST_CONFIRM, 1);                       // offer the connection test for feedback
+            if (netId >= 0) {                                   // reconnect with the saved key: the Save page shows how it ended
+                mPs3WizSavedNetId = netId;
+                wizEnter(WS_SAVE, 1);
+            } else {
+                wizEnter(WS_TEST_CONFIRM, 1);                   // offer the connection test for feedback
+            }
         } else if (act == WMNG_CHANGE_PW) {
             // Enter a new key, then jump straight to WS_SAVE (addAndConnectWifi) so the
             // saved profile is overwritten and reconnected with the new key. The saved
@@ -17090,11 +17233,13 @@ void NanoMenu::wizConfirm() {
             // Review walk a brand-new network takes (mPs3WizChangePwOnly routes the key
             // screen to WS_SAVE in wizNextScreen).
             mPs3WizChangePwOnly = true;
+            mPs3WizSavedNetId = -1;
             int nxt = (mPs3WizSecTok == 1) ? WS_WEP_KEY : WS_WPA_KEY;
             mPs3WizStack.push_back(mPs3WizId);
             wizEnter(nxt, 1);
         } else {                                                // WMNG_FORGET
             mPs3WizChangePwOnly = false;
+            mPs3WizSavedNetId = -1;
             if (netId >= 0) forgetWifiNetwork(netId);           // remove + async rescan
             wizBack();                                          // back to the AP list (refreshes on the rescan)
         }
@@ -17129,6 +17274,7 @@ void NanoMenu::wizConfirm() {
         // Mirror web wlan_ap_list.onSelect: open/OWE need no key; WEP -> WEP key;
         // everything else -> WPA key (then Easy: advanced? / Custom: IP setting).
         mPs3WizChangePwOnly = false;   // brand-new network walks the full flow, not the change-pw shortcut
+        mPs3WizSavedNetId = -1;
         int nxt;
         if (ap.security == 0 || ap.security == 4) nxt = (mPs3WizMethod == "Easy") ? WS_EASY_ADV : WS_IP;
         else if (ap.security == 1)                nxt = WS_WEP_KEY;
@@ -17165,7 +17311,11 @@ void NanoMenu::wizBack() {
     // skipping them empties the stack, close rather than re-entering a progress.
     for (;;) {
         WizDesc pd; wizDesc(prev, pd);
-        if (pd.kind != WK_PROGRESS && pd.kind != WK_TEST) break;
+        // The Save page that ended in a join is not re-entered going back (entering it would
+        // connect again, e.g. Manage > Connect, then Back from the connection-test prompt).
+        const bool joinedSave = prev == WS_SAVE && mPs3WizId != WS_SAVE
+                && wifiAttemptView(nullptr, nullptr, nullptr) == WAS_CONNECTED;
+        if (pd.kind != WK_PROGRESS && pd.kind != WK_TEST && !joinedSave) break;
         if (mPs3WizStack.empty()) { mPs3WizExit = -1; mPs3WizActive = false; return; }
         prev = mPs3WizStack.back(); mPs3WizStack.pop_back();
     }
@@ -17599,9 +17749,12 @@ void NanoMenu::renderNetWizard() {
     } else if (d.kind == WK_INFO || d.kind == WK_RESULT) {
         float fs = FS(26.0f), lh = DS(36.0f);
         std::string body = d.body;
-        if (mPs3WizId == WS_SAVE) body = "Internet connection settings have been completed.\n\nSave completed.";
+        bool ok = true, pending = false;
+        if (mPs3WizId == WS_SAVE) {          // how the connect really ended (or is still going)
+            const WizSavePage sp = wizSavePage();
+            body = sp.body; ok = sp.ok; pending = sp.phase == 0;
+        }
         // Bluetooth register result reflects the real pairing outcome.
-        bool ok = true;
         if (mPs3WizId == WS_BT_REGISTER_DONE && !mBtWizOpOk) {
             body = "The device could not be registered.\nMake sure the device is in pairing mode and try again.";
             ok = false;
@@ -17609,7 +17762,7 @@ void NanoMenu::renderNetWizard() {
         std::vector<std::string> lines = wrap(body, fs);
         float cy = (innerTop + innerBot) * 0.5f;
         float ty = Y(cy) - (float)((int)lines.size() - 1) * lh * 0.5f;
-        if (d.kind == WK_RESULT) {   // status mark clear ABOVE the text block
+        if (d.kind == WK_RESULT && !pending) {   // status mark clear ABOVE the text block
             float r = DS(26.0f), ccx = bodyCx, ccy = ty - DS(58.0f);
             if (ok) {
                 ps3StrokeRing(ccx, ccy, r, r, DS(3.0f), 0.45f, 0.9f, 0.45f, ap);
@@ -17886,6 +18039,9 @@ void NanoMenu::renderNetWizard() {
     } else if (mPs3WizId == WS_BT_INBOUND_WAIT) {
         const TouchRect cancel = ps3DlgHint(cancelCX, false, "Cancel", hintY, S, ap);   // back out of receive mode
         if (wizTouch) touchButtonZone(BTN_EAST, cancel);
+    } else if (mPs3WizId == WS_SAVE && wizSavePending()) {
+        const TouchRect cancel = ps3DlgHint(cancelCX, false, "Cancel", hintY, S, ap);   // connecting: Back only
+        if (wizTouch) touchButtonZone(BTN_EAST, cancel);
     } else if (d.kind == WK_PROGRESS) {
         // no input
     } else if (d.kind == WK_RESULT || mPs3WizId == WS_BT_INFO || (d.kind == WK_TEST && !mPs3NetTestActive)) {
@@ -18156,12 +18312,15 @@ void NanoMenu::renderNdsNetWizardBody(float rx, float ry, float rw, float rh) {
         drawRoundedRect(X(128.0f + 2.0f),  Y(py), S(pw), S(ph), S(2.0f), 0.99f, 0.88f, 0.29f, 1.0f);
     } else if (d.kind == WK_INFO || d.kind == WK_RESULT) {
         std::string body = d.body;
-        if (id == WS_SAVE) body = "Internet connection settings have been completed.\n\nSave completed.";
-        bool ok = true;
+        bool ok = true, pending = false;
+        if (id == WS_SAVE) {                 // how the connect really ended (or is still going)
+            const WizSavePage sp = wizSavePage();
+            body = sp.body; ok = sp.ok; pending = sp.phase == 0;
+        }
         if (id == WS_BT_REGISTER_DONE && !mBtWizOpOk) { body = "The device could not be registered.\nMake sure the device is in pairing mode and try again."; ok = false; }
         auto lines = wrapDs(trDyn(body.c_str()), 12.0f, 224.0f);
         float startY = centeredBlock(lines, 104.0f, 15.0f, 12.0f, 0.93f, 0.93f, 0.93f);
-        if (d.kind == WK_RESULT) {                                     // status mark above the text
+        if (d.kind == WK_RESULT && !pending) {                         // status mark above the text
             float r = S(11.0f), mcx = cx, mcy = Y(startY - 24.0f);
             if (ok) {
                 ps3StrokeRing(mcx, mcy, r, r, S(2.0f), 0.45f, 0.90f, 0.45f, 1.0f);
@@ -18351,7 +18510,7 @@ void NanoMenu::renderNdsNetWizardBody(float rx, float ry, float rw, float rh) {
           for (int b = 0; b < NB; b++) { float t = (float)b / (float)(NB - 1); float c = 0.349f * (1.0f - t) + 0.188f * t;
               drawQuad(rx, Y(172.0f) + (float)b * bandH, rw, bandH + 0.6f, c, c, c, 1.0f); }
           drawQuad(rx, Y(186.0f), rw, Y(192.0f) - Y(186.0f), 0.188f, 0.188f, 0.188f, 1.0f); }
-        const char* rightLbl = (d.kind == WK_PROGRESS) ? nullptr : "OK";
+        const char* rightLbl = (d.kind == WK_PROGRESS || (id == WS_SAVE && wizSavePending())) ? nullptr : "OK";
         textLeft("Back", 8.0f, 176.0f, 11.0f, 0.90f, 0.90f, 0.90f);
         if (d.kind == WK_SCANLIST) textCenter("Search", 176.0f, 11.0f, 0.90f, 0.90f, 0.90f);  // centre tap = rescan
         if (rightLbl) textRight(rightLbl, 248.0f, 176.0f, 11.0f, 0.90f, 0.90f, 0.90f);
@@ -18658,12 +18817,15 @@ void NanoMenu::renderMinimaNetWizardBody(float rx, float ry, float rw, float rh)
         drawRoundedRect(cx + rowH * 0.12f, byTop + bh - rowH * 0.5f, rowH * 0.48f, rowH * 0.22f, rowH * 0.08f, ar, ag, ab, 1.0f);
     } else if (d.kind == WK_INFO || d.kind == WK_RESULT) {
         std::string body = d.body;
-        if (id == WS_SAVE) body = "Internet connection settings have been completed.\n\nSave completed.";
-        bool ok = true;
+        bool ok = true, pending = false;
+        if (id == WS_SAVE) {                 // how the connect really ended (or is still going)
+            const WizSavePage sp = wizSavePage();
+            body = sp.body; ok = sp.ok; pending = sp.phase == 0;
+        }
         if (id == WS_BT_REGISTER_DONE && !mBtWizOpOk) { body = "The device could not be registered.\nMake sure the device is in pairing mode and try again."; ok = false; }
         auto lines = wrap(trDyn(body.c_str()), fsRow, rw - pad * 3.0f);
         float startY = centeredBlock(lines, (g.bodyTop + g.bodyBot) * 0.5f, rowH * 0.9f, fsRow, 0.90f, 0.90f, 0.92f);
-        if (d.kind == WK_RESULT) {
+        if (d.kind == WK_RESULT && !pending) {
             float r = rowH * 0.45f, mcx = cx, mcy = startY - rowH * 0.9f, lw = fmaxf(2.0f, 2.0f * sc);
             if (ok) {
                 ps3StrokeRing(mcx, mcy, r, r, lw, 0.45f, 0.90f, 0.45f, 1.0f);
@@ -18836,7 +18998,7 @@ void NanoMenu::renderMinimaNetWizardBody(float rx, float ry, float rw, float rh)
             drawText(lbl, gcx + glyphR + gap, py + (ph - MW_FONT_S * sc) * 0.5f, fsHint, atc, atc, atc, 1.0f);
         };
         legend(1, "Back", 0, BTN_EAST);                                // B Back (left)
-        if (d.kind != WK_PROGRESS) legend(0, "OK", 1, BTN_SOUTH);      // A OK (right)
+        if (d.kind != WK_PROGRESS && !(id == WS_SAVE && wizSavePending())) legend(0, "OK", 1, BTN_SOUTH);   // A OK (right)
         if (d.kind == WK_SCANLIST) legend(3, "Search", 2, BTN_NORTH);  // X Search (centre) - rescan is BTN_NORTH (X), not Y
     }
 

@@ -71,6 +71,19 @@ services:
       # Its sources, Gradle's cache and the native build go in work/dolphin.
       - work:/workspaces/thimsy-os/work
     command: ["tools/dolphin/build.sh"]
+  # YabaSanshiro 2 from source (tools/yabasanshiro2/build.sh): docker compose run --rm yabasanshiro2
+  yabasanshiro2:
+    build: tools/yabasanshiro2
+    image: thimsy-os-nano-yabasanshiro2
+    security_opt: ["label=disable"]
+    stop_grace_period: 1m
+    working_dir: /workspaces/thimsy-os
+    entrypoint: ["bash", ".devcontainer/as-owner.sh"]
+    volumes:
+      - .:/workspaces/thimsy-os
+      # Its sources, native build and Gradle's cache go in work/yabasanshiro2.
+      - work:/workspaces/thimsy-os/work
+    command: ["tools/yabasanshiro2/build.sh"]
 volumes:
   work:
     name: thimsy-os-nano-work

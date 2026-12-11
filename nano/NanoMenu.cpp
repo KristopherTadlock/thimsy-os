@@ -441,7 +441,20 @@ static bool nanoForceSfPath() {
            strstr(platform, "sharkl") != nullptr;
 }
 
+// A start that fails (no EGL, no display from SurfaceFlinger) leaves the process up with no render loop:
+// main() sits in joinThreadPool. The USB-C thread readyToRunSetup started early would keep the USB-C
+// lock in a Nano that shows nothing, and the other Nano could not take the USB port, MTP and the dock
+// over. Such a start ends the process instead (init starts it again).
 status_t NanoMenu::readyToRun() {
+    const status_t r = readyToRunSetup();
+    if (r != NO_ERROR && mTypecThreadStarted) {
+        ALOGE("NanoMenu: start failed (%d) with the USB-C thread running; exiting to free the USB-C lock", (int)r);
+        _exit(1);
+    }
+    return r;
+}
+
+status_t NanoMenu::readyToRunSetup() {
     int64_t t0 = systemTime(SYSTEM_TIME_MONOTONIC) / 1000000LL;
     auto tlog = [&](const char*) {
         t0 = systemTime(SYSTEM_TIME_MONOTONIC) / 1000000LL;
@@ -542,6 +555,14 @@ status_t NanoMenu::readyToRun() {
             property_set("sys.gammaos.nano.launch_intent", "file");
         }
     }
+
+    // The USB-C thread before the startup reads below (the systems, the scrape index, the ES-DE gamelists
+    // and collections), which can wait minutes on a card a computer is copying to: a Nano restarted
+    // mid-copy takes the nano_mtp wakelock, mtp_active, mtp_writing and the stall watch over within a
+    // second or two, not once those reads are done (test 48: 2 min 16 s without them). It needs nothing
+    // they set up (properties, sysfs, /proc and atomics). The render loop's call stays for a start that
+    // skips this one; the DS Quick Resume path reaches neither (it exits at its hand-off).
+    if (!sDrasticQrFastPath) typecStart();
 
     // Font/icon/systems file reads and the ES-DE theme parse run on workers from here, overlapping
     // the DRM splash and EGL bring-up below; initFonts / initIconTextures / ensureEsdeTheme take
@@ -811,9 +832,17 @@ status_t NanoMenu::readyToRun() {
         char cs[PROPERTY_VALUE_MAX] = {};
         if (property_get(nanoscreen::kOldCtrlScreenProp, cs, "") > 0)
             property_set(nanoscreen::kOldCtrlScreenProp, "");
+        // Controller Focus is gone too (owner rule 2026-12-10: the controller never has focus on
+        // the second screen): a persisted "top" or "bottom" is cleared, and does nothing before it
+        // is, as nothing reads it.
+        if (property_get(nanoscreen::kOldCtrlFocusProp, cs, "") > 0)
+            property_set(nanoscreen::kOldCtrlFocusProp, "");
+        if (property_get(nanoscreen::kOldCtrlFocusLiveProp, cs, "") > 0)
+            property_set(nanoscreen::kOldCtrlFocusLiveProp, "");
         std::thread([]() { nanohotkeys::provision(""); }).detach();
         retroarchHealStart(false);   // the home starts at boot and after every game
         hakuxFoldersFollow();
+        romSeedFollow();
     }
     openInputDevices();
     if (!sDrasticQrFastPath) {
@@ -1037,7 +1066,10 @@ status_t NanoMenu::readyToRun() {
         const nanodisplay::Choice choice = nanodisplay::sfChoose(ids);
         const PhysicalDisplayId chosenId = ids[choice.target];
         mTargetMonitor = choice.monitor;
-        setDualPanel(choice.monitor && choice.second >= 0, choice.second >= 0 ? ids[choice.second].value : 0);
+        // The second screen: the panel beside a monitor, or the monitor beside the built-in screen while
+        // that is the main screen (nanodisplay::secondScreen).
+        const nanodisplay::SecondScreen sec = nanodisplay::secondScreen(choice, mainScreenNow() == "panel");
+        setDualPanel(sec.index >= 0, sec.index >= 0 ? ids[sec.index].value : 0);
 
         mDisplayToken = SurfaceComposerClient::getPhysicalDisplayToken(chosenId);
         if (mDisplayToken == nullptr) return NAME_NOT_FOUND;
@@ -4426,13 +4458,8 @@ if (sRingPrimedCount >= 2) {
                     if ((sParkOrientCounter++ & 3u) == 0) orientationTick();
                 }
                 // Dual screen: a monitor plugged in or out behind the game, checked about once a
-                // second. Plugged in (a display SurfaceFlinger did not list, while the screens are
-                // on), or dual screen switched on with a monitor in use, the game goes to the monitor
-                // and the Quick Menu comes up on the Cube's screen, which nothing else would draw:
-                // once the panel is on beside the monitor, within 10 s, as the framework would raise
-                // it (no DS session, no relaunch). Never for a wake: a monitor listed before the
-                // screens went off and back within 15 s of them coming on (its link can drop in sleep)
-                // is not a plug-in.
+                // second, and the displays followed. Nothing is raised for it (owner, 2026-12-08: no
+                // Quick Menu by itself on a plug-in; the game keeps the controller, NanoInputMode.h).
                 {
                     static unsigned sParkDisplayCounter = 0;
                     if ((sParkDisplayCounter++ & 3u) == 0) {   // ~1 s
@@ -4441,45 +4468,11 @@ if (sRingPrimedCount >= 2) {
                             ids.push_back(id.value);
                         const std::string mode =
                                 android::base::GetProperty("persist.gammaos.display.mode", "docked");
-                        const int64_t now = uptimeMillis();
-                        if (!mDisplayShown) {
-                            if (mParkSleepIds.empty()) mParkSleepIds = mParkIds.empty() ? ids : mParkIds;
-                            mParkScreensOnMs = 0;
-                        } else if (mParkScreensOnMs == 0) {
-                            mParkScreensOnMs = now;
-                        } else if (now - mParkScreensOnMs > 15000) {
-                            mParkSleepIds.clear();
-                        }
-                        auto listed = [](const std::vector<uint64_t>& v, uint64_t id) {
-                            return std::find(v.begin(), v.end(), id) != v.end();
-                        };
-                        bool plugged = false;
-                        for (uint64_t id : ids)
-                            if (!listed(mParkIds, id) && !listed(mParkSleepIds, id)) plugged = true;
-                        const bool first = mParkMode.empty();
-                        if (!first && mode == "dual" && mDisplayShown &&
-                            (plugged || (mParkMode != "dual" && nanodisplay::monitorListed()))) {
-                            mPanelRaisePending = true;
-                            mPanelRaiseArmMs = now;
-                        }
-                        if (ids.size() < mParkIds.size() || mode != "dual" || now - mPanelRaiseArmMs > 10000)
-                            mPanelRaisePending = false;
                         mParkIds = std::move(ids);
                         mParkMode = mode;
                     }
                     if ((sParkDisplayCounter & 3u) == 1 && (mDualPanel || mParkMode == "dual")) {   // the same pass
                         followDisplay0();
-                        if (!mDisplayShown) mPanelRaisePending = false;   // asleep: never on the wake
-                        if (mPanelRaisePending && mDualPanel) {
-                            mPanelRaisePending = false;
-                            if (gameOnMonitor() &&
-                                !property_get_bool("sys.gammaos.drastic_nano.session", false) &&
-                                !property_get_bool("sys.gammaos.nano.killing", false)) {
-                                ALOGI("NanoMenu: monitor plugged in behind the game: Quick Menu on the panel");
-                                property_set("sys.gammaos.nano.qs_summon", "1");
-                                property_set("sys.gammaos.nano.show_overlay", "1");
-                            }
-                        }
                     }
                 }
                 panelAppTick();   // dual screen: the panel's app exiting while a game runs
@@ -4624,6 +4617,7 @@ if (sRingPrimedCount >= 2) {
             // DSi theme: persist the carousel nav path so the fresh return process comes back
             // to the launched card (pollInput does this for every other launch; this path
             // exits below without ever reaching it).
+            returnPlaceApply(!drasticParkEnabled());   // a search hit: the menu first moves onto the launched game; no one-shot property when Nano stays resident (the park), it would go stale (item searchret)
             if (mNdsTheme && mPs3Xmb) ndsSaveReturnPath();
             if (mEsdeTheme || mEsdeSettingsMinima) esdeSaveReturnPath();
             // Clear the stale stock-DraStic launch state the standalone XMB launch
@@ -4737,7 +4731,7 @@ if (sRingPrimedCount >= 2) {
             // Back at the home after a game or app: the overlay stays the home until reboot, so hakuX's
             // folders follow a card put in meanwhile here, as the home's start does.
             static bool sAlPrev = false;
-            if (mOverlayMode && sAlPrev && !sAlVal) hakuxFoldersFollow();
+            if (mOverlayMode && sAlPrev && !sAlVal) { hakuxFoldersFollow(); romSeedFollow(); }
             sAlPrev = sAlVal;
             if (!sSoPi) sSoPi = __system_property_find("sys.gammaos.nano.show_overlay");
             if (sSoPi) { uint32_t s = __system_property_serial(sSoPi); if (s != sSoSer) { sSoSer = s; sSoVal = property_get_bool("sys.gammaos.nano.show_overlay", false); } }
@@ -4893,7 +4887,7 @@ if (sRingPrimedCount >= 2) {
                 && !keyHeld(BTN_SOUTH) && !keyHeld(KEY_ENTER))
                 mLaunchFadeStart = uptimeMillis();
         } else if (!mLaunchPending && mDiscLaunch.chosen >= 0) {
-            mDiscLaunch = DiscLaunch();   // the chooser's waiting launch was cancelled (a move, Back, a message)
+            mDiscLaunch = DiscLaunch(); mLaunchSearchRom.clear();   // the chooser's waiting launch was cancelled (a move, Back, a message)
         }
 
         // Adaptive framerate:
@@ -5996,10 +5990,13 @@ if (sRingPrimedCount >= 2) {
                     // re-runs loadInstalledApps() + mPs3CatsStale + forceRescanAllSystems() when setup ends,
                     // so all content is discovered/loaded then instead of during the memory-critical window.
                     // The reload waits out a running scan thread (it reads
-                    // mXmbSystems unlocked); the stamp stays unequal so the
-                    // next tick retries. Pending scan results are dropped: they
-                    // are indexed against the pre-reload systems vector.
-                    if (!mBgScanThreadRunning
+                    // mXmbSystems unlocked) and Nano's own gamelist edits (it
+                    // reads the gamelists: until they are written, the lists
+                    // would come back as before them); the stamp stays unequal
+                    // so the next tick retries. Pending scan results are
+                    // dropped: they are indexed against the pre-reload systems
+                    // vector.
+                    if (!mBgScanThreadRunning && !esdeGamelistBusy()
                         && systemsConfigStamp() != mSystemsCfgStamp) {
                         ALOGI("NanoMenu: nano_systems.json changed externally, reloading");
                         {
@@ -6105,7 +6102,9 @@ if (sRingPrimedCount >= 2) {
 
     // Only re-apply performance clocks when launching an app (not on bootanim.exit)
     // Run in background — setclock_max.sh has a 20s retry loop that must not block exit.
-    if (mExitRequested) esdeGamelistFlush();   // edits not yet written to the ES-DE folder
+    // Edits not yet written to the ES-DE folder: to the gamelist writer now (even while a computer writes to
+    // the card), written while the app starts, and waited for below before the process goes.
+    if (mExitRequested) esdeGamelistFlush(true);
     if (mExitRequested) {
         ALOGI("NanoMenu: re-applying performance mode (background)");
         nanoRestorePerfClock();   // validates the property against the shipped scripts
@@ -6201,6 +6200,11 @@ if (sRingPrimedCount >= 2) {
             }
         }
     }
+
+    // The gamelist edits handed over above, written before the process goes. A card a computer is copying
+    // to can hold one write for half a minute: after 10 s it is given up (the gamelist stays as it was, the
+    // plays it carried stay claimed for the next Nano to count) rather than keep the exiting home around.
+    if (mExitRequested) esdeGamelistDrain(10000);
 
     // GammaOS: tear down secondary wallpaper EGL surfaces / SurfaceControls
     // BEFORE eglTerminate. The destructor (~NanoMenu) was previously doing

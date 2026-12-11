@@ -19,22 +19,12 @@
   },
   "playerList": [
     {
-      "name": "n64dd - RetroArch 64 - mupen64plus_next_gles3",
-      "uniqueId": "n64dd.ra64.mupen64plus_next_gles3",
-      "description": "Supported extensions: n64, v64, z64, ndd, bin, u1.",
-      "acceptedFilenameRegex": "^(.*)\\.(?:n64|v64|z64|ndd|bin|u1)$",
-      "amStartArguments": "-n com.retroarch.aarch64/com.retroarch.browser.retroactivity.RetroActivityFuture\n -e ROM {file.path}\n -e LIBRETRO mupen64plus_next_gles3\n -e CONFIGFILE /storage/emulated/0/Android/data/com.retroarch.aarch64/files/retroarch.cfg",
-      "killPackageProcesses": true,
-      "killPackageProcessesWarning": true,
-      "extra": ""
-    },
-    {
-      "name": "n64dd - RetroArch 64 - parallel_n64",
-      "uniqueId": "n64dd.ra64.parallel_n64",
-      "description": "Supported extensions: n64, v64, z64, bin, u1, ndd.",
-      "acceptedFilenameRegex": "^(.*)\\.(?:n64|v64|z64|bin|u1|ndd)$",
-      "amStartArguments": "-n com.retroarch.aarch64/com.retroarch.browser.retroactivity.RetroActivityFuture\n -e ROM {file.path}\n -e LIBRETRO parallel_n64\n -e CONFIGFILE /storage/emulated/0/Android/data/com.retroarch.aarch64/files/retroarch.cfg",
-      "killPackageProcesses": true,
+      "name": "n64dd - Joey64",
+      "uniqueId": "n64dd.com.joeysretro.joey64",
+      "description": "Supported extensions: ndd, d64, zip, 7z.",
+      "acceptedFilenameRegex": "^(.*)\\.(?:ndd|d64|zip|7z)$",
+      "amStartArguments": "-n com.joeysretro.joey64/com.joeysretro.joey64.MainActivity\n -a android.intent.action.VIEW\n -d {file.uri}",
+      "killPackageProcesses": false,
       "killPackageProcessesWarning": true,
       "extra": ""
     },

@@ -15,27 +15,29 @@
     "Lowered by DEVINFO (CU-DEVINFO): the Control Center's GPU, thermal and battery nodes and System Information's /data moved behind platform/seams/DeviceInfo.h, and the Control Center's Wi-Fi read goes through the settings dispatcher, so device_literals[fde60000] 4 to 0, [gpu-thermal] 1 to 0, [soc-thermal] 1 to 0, android_paths[/data] 333 to 332, spawners[popen] 25 to 24 and android_tool_literals[total] 140 to 139. Its review fix moved the Wi-Fi tap from `svc wifi` to nanoplat::SystemActions::setWifiEnabled (CU-DEVINFO-7), so android_tool_literals[total] 139 to 137.",
     "Lowered by MENU-A (CU-MENU-A): the menus' setclock scripts, Reset Wi-Fi & Bluetooth and Factory Reset, the Quick Menu's Airplane Mode, Date and Time (Set Manually, Daylight Saving, Set via Internet and its curl, the globe's setprop) and the Bluetooth wizard's discoverable and refusal moved onto platform/seams/ (PerfMode, Radios, FactoryReset, Clock, BtPairing), and the EQ preview onto nanoplat::Audio, so spawners[system] 72 to 53, spawners[popen] 24 to 23, android_tool_literals[total] 137 to 119, android_includes[total] 107 to 106 (aaudio/AAudio.h) and android_paths[/vendor] 2 to 0.",
     "Lowered by ESDE-THEMES (CU-ESDE-THEMES): the theme downloader runs on Http, FileOps and nanoarc instead of esdeRunProc's /system/bin programs (mkdir, rm, unzip, mv, chown, restorecon, gammaos-net), so spawners[execv] 2 to 1, spawners[fork] 2 to 1, android_tool_literals[total] 137 to 133, android_paths[/data] 330 to 325 and android_paths[/system] 98 to 80.",
-    "Lowered at the wave 3 merge (DECISIONS.md CU-WAVE3-6): the merged packages' own lowerings combined (MENU-A, MEDIA-APPS, SYNCTHING, ESDE-THEMES and the rest each lowered from the same base), then lowered once more with --lower: popen 18, android_tool_literals 114, android_includes 105."
+    "Lowered at the wave 3 merge (DECISIONS.md CU-WAVE3-6): the merged packages' own lowerings combined (MENU-A, MEDIA-APPS, SYNCTHING, ESDE-THEMES and the rest each lowered from the same base), then lowered once more with --lower: popen 18, android_tool_literals 114, android_includes 105.",
+    "Raised once at the W39-SYNC035B merge of nano-144 (20cd092f to 035bd163) into linux-next: nano-144's own new code (NanoRomSeed and its menu, NanoSdMove's haku_x folders and restorecon calls, the MTP write buffer roots, the ES-DE played-file sweep, the launch guard's force-stops and the keyboard picker's ime and input_method reads in NanoMenuOverlay) added spawners[system] 53 to 55, spawners[popen] 18 to 20, android_tool_literals[total] 114 to 130, android_paths[/data] 319 to 334, android_paths[/sdcard] 31 to 32, android_paths[/storage] 151 to 160, android_paths[/mnt] 63 to 69, android_paths[/system] 79 to 89. Nothing the merge resolution wrote raised them; they shrink again as that code moves behind nanoplat (OA-4).",
+    "Lowered after the W39-SYNC035B merge: NanoSdMove's thirteen restorecon calls go through nanoseam::fileops::fixOwnership (Owner::Unchanged, with nano-144's timeouts in the new Options::timeoutMs), so android_tool_literals[total] 130 to 117 and android_paths[/system] 89 to 76."
   ],
   "spawners": {
     "execv": 1,
     "fork": 1,
-    "popen": 18,
-    "system": 53
+    "popen": 20,
+    "system": 55
   },
   "android_tool_literals": {
-    "total": 114
+    "total": 117
   },
   "android_includes": {
     "total": 105
   },
   "android_paths": {
     "/config": 7,
-    "/data": 319,
-    "/mnt": 63,
-    "/sdcard": 31,
-    "/storage": 151,
-    "/system": 79
+    "/data": 334,
+    "/mnt": 69,
+    "/sdcard": 32,
+    "/storage": 160,
+    "/system": 76
   },
   "device_literals": {
     "baseparameter": 7,

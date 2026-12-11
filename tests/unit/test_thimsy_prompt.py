@@ -409,7 +409,7 @@ class Patch(util.TestCase):
         self.assertIn('cancelNanoIds(nanoIds, "accessory detached");', usb)
         self.assertIn('cancelNanoAsks(null, uid, "app gone");', usb)
         self.assertIn('if (cancelNow) prompt.cancel(id, "gone while asking");', usb)
-        self.assertIn('args.put("app_pkg", packageName);', usb)
+        self.assertIn('args.put("app_pkg", appPkg);', usb)
         # D13: a device plugged in opens no app and grants no default in Nano mode.
         # The first thing resolveActivity does: before the default app's grant and launch and the dialogs.
         group = self.post(USBGROUP)
@@ -537,7 +537,9 @@ class Patch(util.TestCase):
         self.assertIn("renderBanner();       // an app's toast", rend)
         self.assertIn("bannerParkedTick();", self.added(f"{NANO}/NanoMenu.cpp"))
         ov = self.added(f"{NANO}/NanoMenuOverlay.cpp")
-        self.assertIn("!mOverlayWallpaper && !mPromptStandalone && !mPromptRaise;", ov)
+        # (dualfocus48: the game's keyboard alone stays on the main screen too)
+        # (review 49: a pop-up that is not the main screen's app's own goes to the second screen)
+        self.assertIn("((!mPromptStandalone && !mPromptRaise) || mPromptToSecond) && !mOskOverApp;", ov)
         self.assertIn("bannerLayerRelease(false);", ov)
 
     def test_a_usb_deny_answers_only_its_own_key(self):
@@ -608,7 +610,7 @@ class Patch(util.TestCase):
         parked = post[post.index("propEdge(mScreenSwapEdge);"):]
         self.assertLess(parked.index("promptPark();"), parked.index("continue;"))
         self.assertIn("if (pid == me && handoff && !mPromptHandedOff && !mOverlayMode) {", self.added(f"{NANO}/NanoMenuPrompt.cpp"))
-        self.assertEqual(ov.count("mPromptSwallowUp.clear();"), 2)   # overlayShow and overlayHide
+        self.assertEqual(ov.count("mPromptSwallowUp.clear();"), 3)   # overlayShow, overlayHide and overlayGoToLauncher (Back held 3 s)
         self.assertIn("mPromptSwallowUp.clear();", inp)                 # inputEventsLost
         prompt = self.added(f"{NANO}/NanoMenuPrompt.cpp")
         self.assertIn("if (type == EV_KEY && (code == KEY_POWER || code == KEY_VOLUMEUP || code == KEY_VOLUMEDOWN)) return false;",

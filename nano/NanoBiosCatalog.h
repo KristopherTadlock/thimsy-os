@@ -72,7 +72,7 @@ enum SlotKind {
 
 // Slot flags.
 enum {
-    SLOTF_SATURN_SEL = 1,   // YabaSanshiro's saturn_bios.bin: only for Japan, or when no other Saturn BIOS is there
+    SLOTF_SATURN_SEL = 1,   // the saturn_bios.bin spare name: only for Japan, or when no other Saturn BIOS is there
     SLOTF_SELECT = 2,       // the emulator has one selection (ARMSX2 bios pref): recommended region first
     SLOTF_IF_ABSENT = 4,    // name-matched: install only when the target does not exist
     SLOTF_PREF_64DD = 8,    // M64Plus FZ: set japanIdlPath64dd when empty
@@ -91,7 +91,7 @@ struct Row {
     int section;
     bool listed;            // shown in the setup / Install Your Own BIOS Files dialog
     const char* system;     // "Saturn"
-    const char* emulators;  // "YabaSanshiro, Beetle Saturn"
+    const char* emulators;  // "Beetle Saturn"
     const char* qualifier;  // "" or e.g. "Famicom Disk System games"
     const char* note;       // "" or a short note shown in the row
 };

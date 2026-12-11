@@ -73,10 +73,11 @@ LINUX_CORES: Dict[str, Tuple[str, Optional[str]]] = {
     "mednafen_lynx": ("https://github.com/libretro/beetle-lynx-libretro", "mednafen_lynx_libretro_android.so.zip"),
     "fake08": ("https://github.com/jtothebell/fake-08", "fake08_libretro_android.so.zip"),
     "opera": ("https://github.com/libretro/opera-libretro", "opera_libretro_android.so.zip"),
-    "yabasanshiro": ("https://github.com/libretro/yabause", "yabasanshiro_libretro_android.so.zip"),
-    # The same source as Android's mupen64plus_next_gles3 (plan 6.2's alias).
-    "mupen64plus_next": ("https://github.com/libretro/mupen64plus-libretro-nx",
-                         "mupen64plus_next_gles3_libretro_android.so.zip"),
+    # Android dropped this core at yaba49 (Beetle Saturn is its Saturn core); the Linux image keeps it (W39-SYNC035B).
+    "yabasanshiro": ("https://github.com/libretro/yabause", None),
+    # The same source as Android's mupen64plus_next_gles3 (plan 6.2's alias); Android dropped that core at
+    # joey64def49 (Joey64 plays N64 there), the Linux image keeps it (W39-SYNC035B).
+    "mupen64plus_next": ("https://github.com/libretro/mupen64plus-libretro-nx", None),
     "melondsds": ("https://github.com/JesseTG/melonds-ds", None),
     "flycast": ("https://github.com/flyinghead/flycast", "flycast_libretro_android.so.zip"),
     # Android's other cores (CU-CORES, Q-20); DoubleCherryGB keeps the buildbot's capitals.

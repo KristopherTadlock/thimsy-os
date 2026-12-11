@@ -751,7 +751,14 @@ public:
     }
 
     void restartOverlay() override { setProp("ctl.restart", "gammaos-nano-overlay"); }
-    void setDropInput(bool on) override { setProp("sys.gammaos.nano.drop_input", on ? "1" : "0"); }
+    void setDropInput(bool on) override {
+        setProp("sys.gammaos.nano.drop_input", on ? "1" : "0");
+        // Input given back to the app: a touch-only menu's holds go too (a wedged overlay left them).
+        if (!on) {
+            setProp("sys.gammaos.nano.touch_hold", "-1");
+            setProp("sys.gammaos.nano.touch_only", "0");
+        }
+    }
     void setRescueActive(bool on) override { setProp("sys.gammaos.nano.rescue_active", on ? "1" : "0"); }
     void clearSummon(bool overlayToo) override {
         setProp("sys.gammaos.nano.qs_summon", "0");

@@ -6,7 +6,9 @@
 #include <stdio.h>
 #include <sys/stat.h>
 #include <time.h>
+#include <zlib.h>
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -36,6 +38,46 @@ std::string readFile(const std::string& path) {
     return out;
 }
 
+// A state as RetroArch writes it (RZIP): the header and the content in zlib chunks of chunkSize bytes.
+std::string rzip(const std::string& content, size_t chunkSize = 131072) {
+    auto le = [](std::string* s, unsigned long long v, int bytes) {
+        for (int i = 0; i < bytes; i++) s->push_back((char)((v >> (8 * i)) & 0xff));
+    };
+    std::string out("#RZIPv\x01#", 8);
+    le(&out, chunkSize, 4);
+    le(&out, content.size(), 8);
+    for (size_t pos = 0; pos < content.size(); pos += chunkSize) {
+        const size_t n = std::min(chunkSize, content.size() - pos);
+        std::string z(compressBound((uLong)n), '\0');
+        uLongf zl = (uLongf)z.size();
+        compress2((Bytef*)&z[0], &zl, (const Bytef*)content.data() + pos, (uLong)n, 6);
+        le(&out, zl, 4);
+        out.append(z.data(), zl);
+    }
+    return out;
+}
+
+// A core's state in miniature: a header, the path strings given (NUL ended, as a core stores them) at
+// the offsets given, and padding that does not compress to nothing.
+std::string fakeState(const std::vector<std::pair<size_t, std::string>>& strings, size_t size = 600000) {
+    std::string s(size, '\0');
+    unsigned x = 12345;
+    for (size_t i = 0; i < size; i++) { x = x * 1103515245u + 12345u; if ((x >> 16) % 7 == 0) s[i] = (char)(x >> 20); }
+    for (const auto& p : strings) {
+        for (size_t i = 0; i < p.second.size(); i++) s[p.first + i] = p.second[i];
+        s[p.first + p.second.size()] = '\0';
+        if (p.first > 0) s[p.first - 1] = '\0';
+    }
+    return s;
+}
+
+const char* kFolder = "/storage/0000-0001/Roms/Sony Playstation/FF7/";
+std::vector<nanodiscs::Disc> ff7() {
+    return nanodiscs::parsePlaylist("FF7 (Disc 1).chd\nFF7 (Disc 2).chd\nFF7 (Disc 3).chd\n",
+                                    "/sdcard/Roms/Sony Playstation/FF7/FF7.m3u");
+}
+std::string discFile(int n) { return std::string(kFolder) + "FF7 (Disc " + std::to_string(n) + ").chd"; }
+
 std::vector<std::string> paths(const std::vector<nanodiscs::Disc>& discs) {
     std::vector<std::string> out;
     for (const auto& d : discs) out.push_back(d.path);
@@ -56,7 +98,7 @@ TEST(Discs, ExtensionListsAcceptTheFile) {
     EXPECT_TRUE(nanodiscs::extsAccept(".cue,.chd,.m3u", "/x/Game.m3u"));
     EXPECT_TRUE(nanodiscs::extsAccept("cue, M3U ,chd", "/x/Game.m3u"));
     EXPECT_FALSE(nanodiscs::extsAccept(".cue,.chd,.m3u", "/x/Game.m3u8"));   // m3u8 is its own extension
-    EXPECT_FALSE(nanodiscs::extsAccept(".bin,.ccd,.chd,.cue,.iso", "/x/Game.m3u"));   // YabaSanshiro
+    EXPECT_FALSE(nanodiscs::extsAccept(".bin,.ccd,.chd,.cue,.iso", "/x/Game.m3u"));   // the Opera core
     EXPECT_FALSE(nanodiscs::extsAccept("", "/x/Game.m3u"));
     EXPECT_FALSE(nanodiscs::extsAccept(".m3u", "/x/m3u"));
 }
@@ -315,4 +357,413 @@ TEST(Discs, RecordKeepsWhenEachDiscWasRecorded) {
     EXPECT_LE(now.time, (long long)time(nullptr));
     ASSERT_TRUE(nanodiscs::writeRecord(file, "/sdcard/ROMs/psx/A.m3u", 0, 1234));
     EXPECT_EQ(nanodiscs::readRecordEntry(file, "/sdcard/ROMs/psx/A.m3u").time, 1234);
+}
+
+// ---- The resume point (auto save state) against the disc chosen ----
+
+TEST(Discs, StateFolderAndPaths) {
+    nanodiscs::SaveDir dir;
+    dir.defaultDir = "/storage/emulated/0/RetroArch/states";
+    dir.sortByCore = false;
+    const std::string content = "/sdcard/ROMs/psx/FF7.m3u";
+    // The cfg's own values for the state keys; the save keys are not read.
+    nanodiscs::readStateSettings("savefile_directory = \"/x\"\nsavestates_in_content_dir = \"true\"\n", &dir);
+    EXPECT_TRUE(dir.inContentDir);
+    EXPECT_EQ(dir.savefileDirectory, "default");
+    EXPECT_EQ(nanodiscs::statePath(nanodiscs::saveFolder(dir, content), content), "/sdcard/ROMs/psx/FF7.state.auto");
+    dir = nanodiscs::SaveDir();
+    dir.defaultDir = "/storage/emulated/0/RetroArch/states";
+    dir.sortByCore = false;
+    nanodiscs::readStateSettings("savestate_directory = \"/sdcard/st\"\nsort_savestates_by_content_enable = \"true\"\n", &dir);
+    EXPECT_EQ(nanodiscs::statePath(nanodiscs::saveFolder(dir, content), content), "/sdcard/st/psx/FF7.state.auto");
+    nanodiscs::readStateSettings("sort_savestates_enable = \"true\"\n", &dir);
+    EXPECT_EQ(nanodiscs::saveFolder(dir, content), "");   // sorting by core with no library name: not known
+    dir.library = "SwanStation";
+    EXPECT_EQ(nanodiscs::statePath(nanodiscs::saveFolder(dir, content), content), "/sdcard/st/psx/SwanStation/FF7.state.auto");
+    EXPECT_EQ(nanodiscs::statePath("", content), "");
+}
+
+TEST(Discs, StashNamesKeepAutoLast) {
+    EXPECT_EQ(nanodiscs::stashPath("/r/FF7.state.auto", 0), "/r/FF7.nano-disc1.state.auto");
+    EXPECT_EQ(nanodiscs::stashPath("/r/FF7.state.auto", 2), "/r/FF7.nano-disc3.state.auto");
+    EXPECT_EQ(nanodiscs::stashPath("/r/FF7.state.auto", -1), "/r/FF7.nano-prev.state.auto");
+    EXPECT_EQ(nanodiscs::stashPath("/r/FF7.state1", 0), "");
+}
+
+TEST(Discs, StateDiscFromRecordAndDiscIndexFile) {
+    nanodiscs::Recorded r;
+    // An entry with no recorded state disc is unknown, whatever the files' times: the owner's FF7 disc 1
+    // session was taken for disc 2's by a state newer than the disc index file (the SwanStation core
+    // does not keep that file on the disc it runs, so the age proves nothing).
+    EXPECT_EQ(nanodiscs::stateDiscOf(r, 1, 5000), -1);
+    EXPECT_EQ(nanodiscs::stateDiscOf(r, 0, 5000), -1);
+    EXPECT_EQ(nanodiscs::stateDiscOf(r, -1, 5000), -1);
+    r.stateDisc = 0;
+    r.ldciTime = 1000;
+    EXPECT_EQ(nanodiscs::stateDiscOf(r, 1, 1000), 0);    // the file as Nano wrote it (disc 2 launch): the state stands
+    EXPECT_EQ(nanodiscs::stateDiscOf(r, 1, 900), 0);
+    EXPECT_EQ(nanodiscs::stateDiscOf(r, 2, 1001), 2);    // RetroArch rewrote it: the game ended on disc 3
+    EXPECT_EQ(nanodiscs::stateDiscOf(r, -1, 5000), 0);   // unreadable file
+    r.ldciTime = 0;                                       // no time noted: nothing to tell a rewrite by
+    EXPECT_EQ(nanodiscs::stateDiscOf(r, 2, 5000), 0);
+}
+
+TEST(Discs, StateContentOfRzipAndOfOtherFiles) {
+    const std::string content = fakeState({{232, "hello"}}, 400000);
+    EXPECT_EQ(nanodiscs::stateContent(rzip(content)), content);
+    EXPECT_EQ(nanodiscs::stateContent(rzip(content, 4096)), content);   // many small chunks
+    EXPECT_EQ(nanodiscs::stateContent(content), content);               // not RZIP: the bytes as they are
+    EXPECT_EQ(nanodiscs::stateContent("#RZIPv"), "#RZIPv");             // short: as it is
+    EXPECT_EQ(nanodiscs::stateContent(""), "");
+    // Corrupt: a chunk that is no zlib stream ends it, with what was good before it.
+    std::string bad = rzip(content, 100000);
+    bad[24] ^= 0x55; bad[25] ^= 0x55;                                   // the first chunk's stream
+    EXPECT_TRUE(nanodiscs::stateContent(bad).size() < content.size());
+    // Cut in the middle of a chunk: what inflated so far, and no crash.
+    const std::string whole = rzip(content, 100000);
+    EXPECT_TRUE(nanodiscs::stateContent(whole.substr(0, whole.size() / 2)).size() <= content.size());
+}
+
+TEST(Discs, StateContentIsBounded) {
+    // A state far past the scan limit (many chunks of zeros inflate to a lot): never more than the limit.
+    const std::string big(3 * nanodiscs::kStateScanBytes, '\0');
+    const std::string z = rzip(big, 1u << 20);
+    EXPECT_EQ(nanodiscs::stateContent(z).size(), nanodiscs::kStateScanBytes);
+    EXPECT_EQ(nanodiscs::stateContent(big).size(), nanodiscs::kStateScanBytes);
+    // A chunk claiming a size past the file is read as far as it goes.
+    std::string cut = rzip(fakeState({}, 300000), 300000);
+    cut[20] = (char)0xff; cut[21] = (char)0xff; cut[22] = (char)0xff; cut[23] = 0x7f;
+    EXPECT_TRUE(nanodiscs::stateContent(cut).size() <= nanodiscs::kStateScanBytes);
+}
+
+TEST(Discs, StateNamesItsDiscByTheDiscFilePath) {
+    const auto discs = ff7();
+    // The disc 1 session: the media path and the core's own copy both name disc 1 (the owner's states).
+    EXPECT_EQ(nanodiscs::stateContentDisc(fakeState({{232, discFile(1)}, {4000, discFile(1)}}), discs), 0);
+    // The playlist's session: its path first, the disc really run later (the core's own copy).
+    const std::string m3u = std::string(kFolder) + "FF7.m3u";
+    EXPECT_EQ(nanodiscs::stateContentDisc(fakeState({{232, m3u}, {5000, discFile(3)}}), discs), 2);
+    // The record says disc 2, the state says disc 1: disc 1 (put aside for a pick of 2, fresh start).
+    EXPECT_EQ(nanodiscs::stateContentDisc(fakeState({{232, discFile(1)}}), discs), 0);
+    // Another spelling of the folder: the file name settles it.
+    EXPECT_EQ(nanodiscs::stateContentDisc(fakeState({{300, "/sdcard/Roms/Sony Playstation/FF7/FF7 (Disc 2).chd"}}), discs), 1);
+    // Unknown: the playlist's path alone, nothing path-like, another game's discs, a bare name with no folder.
+    EXPECT_EQ(nanodiscs::stateContentDisc(fakeState({{232, m3u}}), discs), -1);
+    EXPECT_EQ(nanodiscs::stateContentDisc(fakeState({}), discs), -1);
+    EXPECT_EQ(nanodiscs::stateContentDisc(fakeState({{232, "/storage/x/Other Game (Disc 1).chd"}}), discs), -1);
+    EXPECT_EQ(nanodiscs::stateContentDisc(fakeState({{232, "FF7 (Disc 1).chd"}}), discs), -1);
+    EXPECT_EQ(nanodiscs::stateContentDisc("", discs), -1);
+    // Two discs named: cannot tell.
+    EXPECT_EQ(nanodiscs::stateContentDisc(fakeState({{232, discFile(1)}, {4000, discFile(2)}}), discs), -1);
+    // A text that merely ends with a disc's name is no match (the whole name after the last '/').
+    EXPECT_EQ(nanodiscs::stateContentDisc(fakeState({{232, std::string(kFolder) + "old FF7 (Disc 1).chd"}}), discs), -1);
+    // Two discs of one file name (the same file twice in a playlist): never a guess.
+    const auto twice = nanodiscs::parsePlaylist("a/X.chd\nb/X.chd\n", "/sdcard/g.m3u");
+    EXPECT_EQ(nanodiscs::stateContentDisc(fakeState({{232, "/storage/v/a/X.chd"}}), twice), -1);
+}
+
+TEST(Discs, StateFileDiscReadsTheFile) {
+    nanotest::TempDir dir("discs");
+    const auto discs = ff7();
+    const std::string f = dir / "FF7.state.auto";
+    ASSERT_TRUE(writeFile(f, rzip(fakeState({{232, discFile(2)}}))));
+    EXPECT_EQ(nanodiscs::stateFileDisc(f, discs), 1);
+    ASSERT_TRUE(writeFile(f, "not a state at all"));                 // short, not RZIP
+    EXPECT_EQ(nanodiscs::stateFileDisc(f, discs), -1);
+    ASSERT_TRUE(writeFile(f, ""));
+    EXPECT_EQ(nanodiscs::stateFileDisc(f, discs), -1);
+    EXPECT_EQ(nanodiscs::stateFileDisc(dir / "none.state.auto", discs), -1);
+    EXPECT_EQ(nanodiscs::stateFileDisc(f, {}), -1);
+    EXPECT_EQ(nanodiscs::stateFileDisc(dir.path(), discs), -1);       // a folder
+}
+
+TEST(Discs, StatePlanTable) {
+    using S = nanodiscs::StateStep;
+    // No resume point: nothing changes (a put aside one of the chosen disc comes back).
+    EXPECT_EQ(nanodiscs::planState(false, -1, 1, false), S::None);
+    EXPECT_EQ(nanodiscs::planState(false, -1, 1, true), S::RestoreOwn);
+    // The same disc resumes; an unknown disc never counts as the same.
+    EXPECT_EQ(nanodiscs::planState(true, 1, 1, false), S::Resume);
+    EXPECT_EQ(nanodiscs::planState(true, 1, 1, true), S::Resume);
+    EXPECT_EQ(nanodiscs::planState(true, -1, 1, false), S::StashThenFresh);
+    // Another disc: aside, fresh; or the chosen disc's own comes back.
+    EXPECT_EQ(nanodiscs::planState(true, 0, 1, false), S::StashThenFresh);
+    EXPECT_EQ(nanodiscs::planState(true, 0, 1, true), S::StashThenRestore);
+    EXPECT_EQ(nanodiscs::planState(true, -1, 1, true), S::StashThenRestore);
+}
+
+TEST(Discs, SwapStateRenamesAndNeverDeletes) {
+    nanotest::TempDir dir("discs");
+    const std::string a = dir / "FF7.state.auto";
+    const auto exists = [](const std::string& p) { struct stat st; return stat(p.c_str(), &st) == 0; };
+    // The owner's case: disc 1's resume point, disc 2 picked.
+    ASSERT_TRUE(writeFile(a, "disc1 state"));
+    ASSERT_TRUE(writeFile(a + ".png", "disc1 thumb"));
+    nanodiscs::StateSwap s = nanodiscs::swapState(a, 0, 1);
+    EXPECT_TRUE(s.ok);
+    EXPECT_EQ(s.step, nanodiscs::StateStep::StashThenFresh);
+    EXPECT_EQ(s.stashedAs, 0);
+    EXPECT_FALSE(exists(a));
+    EXPECT_FALSE(exists(a + ".png"));
+    EXPECT_EQ(readFile(dir / "FF7.nano-disc1.state.auto"), "disc1 state");
+    EXPECT_EQ(readFile(dir / "FF7.nano-disc1.state.auto.png"), "disc1 thumb");
+    // RetroArch closes and saves disc 2's. Picking disc 2 again resumes it, nothing moves.
+    ASSERT_TRUE(writeFile(a, "disc2 state"));
+    s = nanodiscs::swapState(a, 1, 1);
+    EXPECT_EQ(s.step, nanodiscs::StateStep::Resume);
+    EXPECT_EQ(readFile(a), "disc2 state");
+    // Picking disc 1 again: disc 2's goes aside, disc 1's comes back.
+    s = nanodiscs::swapState(a, 1, 0);
+    EXPECT_TRUE(s.ok);
+    EXPECT_TRUE(s.restored);
+    EXPECT_EQ(readFile(a), "disc1 state");
+    EXPECT_EQ(readFile(a + ".png"), "disc1 thumb");
+    EXPECT_EQ(readFile(dir / "FF7.nano-disc2.state.auto"), "disc2 state");
+    EXPECT_FALSE(exists(dir / "FF7.nano-disc1.state.auto"));
+    // An unknown disc: aside as "prev" (an older prev is replaced), never put back.
+    s = nanodiscs::swapState(a, -1, 2);
+    EXPECT_EQ(s.stashedAs, -1);
+    EXPECT_EQ(readFile(dir / "FF7.nano-prev.state.auto"), "disc1 state");
+    EXPECT_FALSE(exists(a));
+    // No state and none put aside for the chosen disc: nothing happens.
+    s = nanodiscs::swapState(a, 2, 2);
+    EXPECT_EQ(s.step, nanodiscs::StateStep::None);
+    EXPECT_TRUE(s.ok);
+    EXPECT_FALSE(exists(a));
+    // A put aside state comes back with no current one.
+    s = nanodiscs::swapState(a, 2, 1);
+    EXPECT_EQ(s.step, nanodiscs::StateStep::RestoreOwn);
+    EXPECT_EQ(readFile(a), "disc2 state");
+    // A path that is no auto state is left alone.
+    EXPECT_EQ(nanodiscs::swapState(dir / "x.state1", 0, 1).step, nanodiscs::StateStep::None);
+}
+
+TEST(Discs, SwapStateTrustsWhatTheStateHolds) {
+    nanotest::TempDir dir("discs");
+    const auto discs = ff7();
+    const std::string a = dir / "FF7.state.auto";
+    const auto exists = [](const std::string& p) { struct stat st; return stat(p.c_str(), &st) == 0; };
+    const std::string s1 = rzip(fakeState({{232, discFile(1)}}));
+    const std::string s2 = rzip(fakeState({{232, discFile(2)}}));
+    const std::string s3 = rzip(fakeState({{232, discFile(3)}}));
+    // The owner's case: the record says disc 2 (a guess), the state holds disc 1. Disc 2 is picked: the
+    // state is disc 1's, put aside under disc 1, and disc 2 starts fresh (it is not resumed).
+    ASSERT_TRUE(writeFile(a, s1));
+    nanodiscs::StateSwap s = nanodiscs::swapState(a, 1, 1, &discs);
+    EXPECT_EQ(s.realDisc, 0);
+    EXPECT_EQ(s.stateUsed, 0);
+    EXPECT_EQ(s.step, nanodiscs::StateStep::StashThenFresh);
+    EXPECT_EQ(s.stashedAs, 0);
+    EXPECT_FALSE(exists(a));
+    EXPECT_EQ(readFile(dir / "FF7.nano-disc1.state.auto"), s1);
+    // A state that names nothing recognizable and no recorded disc: unknown, put aside as prev, never
+    // resumed.
+    ASSERT_TRUE(writeFile(a, rzip(fakeState({}))));
+    s = nanodiscs::swapState(a, -1, 1, &discs);
+    EXPECT_EQ(s.realDisc, -1);
+    EXPECT_EQ(s.step, nanodiscs::StateStep::StashThenFresh);
+    EXPECT_EQ(s.stashedAs, -1);
+    EXPECT_TRUE(exists(dir / "FF7.nano-prev.state.auto"));
+    // The playlist's own path in the state: not recognizable, the record's disc stands (a resume).
+    ASSERT_TRUE(writeFile(a, rzip(fakeState({{232, std::string(kFolder) + "FF7.m3u"}}))));
+    s = nanodiscs::swapState(a, 1, 1, &discs);
+    EXPECT_EQ(s.step, nanodiscs::StateStep::Resume);
+    EXPECT_EQ(s.stateUsed, 1);
+    // A state that is corrupt or too short is unknown too: the record's disc stands, as before.
+    ASSERT_TRUE(writeFile(a, "#RZIPv"));
+    s = nanodiscs::swapState(a, 1, 1, &discs);
+    EXPECT_EQ(s.realDisc, -1);
+    EXPECT_EQ(s.step, nanodiscs::StateStep::Resume);
+    // The state is right: the same disc resumes.
+    ASSERT_TRUE(writeFile(a, s2));
+    s = nanodiscs::swapState(a, 1, 1, &discs);
+    EXPECT_EQ(s.step, nanodiscs::StateStep::Resume);
+    EXPECT_EQ(s.realDisc, 1);
+    // Picks round trip, every disc resuming its own (disc 2 -> disc 3 -> disc 2).
+    s = nanodiscs::swapState(a, 1, 2, &discs);
+    EXPECT_EQ(s.stashedAs, 1);
+    ASSERT_TRUE(writeFile(a, s3));
+    s = nanodiscs::swapState(a, 2, 1, &discs);
+    EXPECT_TRUE(s.restored);
+    EXPECT_EQ(readFile(a), s2);
+    EXPECT_EQ(readFile(dir / "FF7.nano-disc3.state.auto"), s3);
+}
+
+TEST(Discs, SwapStateDoesNotRestoreAStashHoldingAnotherDisc) {
+    nanotest::TempDir dir("discs");
+    const auto discs = ff7();
+    const std::string a = dir / "FF7.state.auto";
+    const auto exists = [](const std::string& p) { struct stat st; return stat(p.c_str(), &st) == 0; };
+    const std::string s1 = rzip(fakeState({{232, discFile(1)}}));
+    const std::string s3 = rzip(fakeState({{232, discFile(3)}}));
+    // The owner's legacy stash: named for disc 2, holds disc 1. Picking disc 2 with no current state
+    // must not bring it back: it goes under disc 1's name, and disc 2 starts fresh.
+    ASSERT_TRUE(writeFile(dir / "FF7.nano-disc2.state.auto", s1));
+    ASSERT_TRUE(writeFile(dir / "FF7.nano-disc2.state.auto.png", "thumb"));
+    nanodiscs::StateSwap s = nanodiscs::swapState(a, -1, 1, &discs);
+    EXPECT_TRUE(s.ok);
+    EXPECT_EQ(s.relabelledTo, 0);
+    EXPECT_FALSE(s.restored);
+    EXPECT_EQ(s.step, nanodiscs::StateStep::None);
+    EXPECT_FALSE(exists(a));
+    EXPECT_FALSE(exists(dir / "FF7.nano-disc2.state.auto"));
+    EXPECT_EQ(readFile(dir / "FF7.nano-disc1.state.auto"), s1);
+    EXPECT_EQ(readFile(dir / "FF7.nano-disc1.state.auto.png"), "thumb");
+    // With disc 1's place taken, the mislabelled one is kept as the unknown one instead (nothing deleted
+    // but an older unknown one, as always), and the chosen disc's other state is untouched.
+    ASSERT_TRUE(writeFile(dir / "FF7.nano-disc2.state.auto", s3));   // holds disc 3
+    ASSERT_TRUE(writeFile(dir / "FF7.nano-disc3.state.auto", s3));   // disc 3's place is taken
+    s = nanodiscs::swapState(a, -1, 1, &discs);
+    EXPECT_EQ(s.relabelledTo, -1);
+    EXPECT_EQ(readFile(dir / "FF7.nano-prev.state.auto"), s3);
+    EXPECT_FALSE(exists(dir / "FF7.nano-disc2.state.auto"));
+    // A stash that holds its own disc is restored as before; one that names nothing keeps its label.
+    ASSERT_TRUE(writeFile(dir / "FF7.nano-disc2.state.auto", rzip(fakeState({{232, discFile(2)}}))));
+    s = nanodiscs::swapState(a, -1, 1, &discs);
+    EXPECT_TRUE(s.restored);
+    EXPECT_EQ(s.relabelledTo, -2);
+    ASSERT_TRUE(writeFile(a, rzip(fakeState({}))));
+    s = nanodiscs::swapState(a, -1, 0, &discs);   // unknown current one: aside, disc 1's comes back
+    EXPECT_TRUE(s.restored);
+    EXPECT_EQ(s.stashedAs, -1);
+    // Without discs given nothing is read: the labels are taken as they are.
+    ASSERT_TRUE(writeFile(dir / "FF7.nano-disc2.state.auto", s1));
+    std::remove(a.c_str());
+    s = nanodiscs::swapState(a, -1, 1);
+    EXPECT_TRUE(s.restored);
+    EXPECT_EQ(s.relabelledTo, -2);
+}
+
+TEST(Discs, SwapStateNeverOverwritesARelabelledOrAPutAsideState) {
+    nanotest::TempDir dir("discs");
+    const auto discs = ff7();
+    const std::string a = dir / "FF7.state.auto";
+    const auto exists = [](const std::string& p) { struct stat st; return stat(p.c_str(), &st) == 0; };
+    const std::string s1 = rzip(fakeState({{232, discFile(1)}}));
+    const std::string s1b = rzip(fakeState({{232, discFile(1)}, {900, "other"}}));
+    const std::string s3 = rzip(fakeState({{232, discFile(3)}}));
+    // The state holds disc 1 and the stash named for disc 2 also holds disc 1: the stash must not take
+    // disc 1's place (the state is about to), so it goes to the unknown place; both survive.
+    ASSERT_TRUE(writeFile(a, s1));
+    ASSERT_TRUE(writeFile(dir / "FF7.nano-disc2.state.auto", s1b));
+    nanodiscs::StateSwap s = nanodiscs::swapState(a, -1, 1, &discs);
+    EXPECT_TRUE(s.ok);
+    EXPECT_EQ(s.relabelledTo, -1);
+    EXPECT_EQ(readFile(dir / "FF7.nano-prev.state.auto"), s1b);
+    EXPECT_EQ(readFile(dir / "FF7.nano-disc1.state.auto"), s1);
+    // An unknown state in the way and the unknown place taken as well: the stash stays where it is and
+    // is not restored; nothing is overwritten except what the unknown state itself replaces.
+    std::remove((dir / "FF7.nano-disc1.state.auto").c_str());
+    ASSERT_TRUE(writeFile(dir / "FF7.nano-disc2.state.auto", s3));
+    ASSERT_TRUE(writeFile(dir / "FF7.nano-disc3.state.auto", s3));
+    ASSERT_TRUE(writeFile(a, rzip(fakeState({}))));   // names nothing: unknown
+    s = nanodiscs::swapState(a, -1, 1, &discs);
+    EXPECT_TRUE(s.ok);
+    EXPECT_FALSE(s.restored);
+    EXPECT_EQ(s.relabelledTo, -2);
+    EXPECT_TRUE(exists(dir / "FF7.nano-disc2.state.auto"));
+    EXPECT_EQ(readFile(dir / "FF7.nano-disc2.state.auto"), s3);
+    // review50: the unknown state goes to the unknown place, which held the disc 1 state relabelled
+    // above: that one moves to disc 1's own place (free again), never replaced.
+    EXPECT_EQ(s.stashedAs, -1);
+    EXPECT_EQ(readFile(dir / "FF7.nano-prev.state.auto"), rzip(fakeState({})));
+    EXPECT_EQ(readFile(dir / "FF7.nano-disc1.state.auto"), s1b);
+}
+
+TEST(Discs, SwapStateMovesAStateOfAnotherDiscOutOfThePlaceItTakes) {
+    nanotest::TempDir dir("discs");
+    const auto discs = ff7();
+    const std::string a = dir / "FF7.state.auto";
+    const std::string s1 = rzip(fakeState({{232, discFile(1)}}));
+    const std::string s1old = rzip(fakeState({{232, discFile(1)}, {700, "older"}}));
+    const std::string s2 = rzip(fakeState({{232, discFile(2)}}));
+    const std::string s3 = rzip(fakeState({{232, discFile(3)}}));
+    // The state is disc 1's; disc 1's place holds a state of disc 2 (wrongly named), and disc 2's place
+    // is taken: it goes to a numbered unknown place, the state to disc 1's place, disc 3 starts fresh.
+    ASSERT_TRUE(writeFile(a, s1));
+    ASSERT_TRUE(writeFile(dir / "FF7.nano-disc1.state.auto", s2));
+    ASSERT_TRUE(writeFile(dir / "FF7.nano-disc2.state.auto", s2 + "x"));
+    ASSERT_TRUE(writeFile(dir / "FF7.nano-prev.state.auto", s3));
+    nanodiscs::StateSwap s = nanodiscs::swapState(a, -1, 2, &discs);
+    EXPECT_TRUE(s.ok);
+    EXPECT_EQ(s.stashedAs, 0);
+    EXPECT_EQ(readFile(dir / "FF7.nano-disc1.state.auto"), s1);
+    EXPECT_EQ(readFile(dir / "FF7.nano-prev2.state.auto"), s2);
+    EXPECT_EQ(readFile(dir / "FF7.nano-prev.state.auto"), s3);
+    EXPECT_EQ(readFile(dir / "FF7.nano-disc2.state.auto"), s2 + "x");
+    // The place taken holds a state of the chosen disc, whose own place is free: it goes there and is
+    // put back, so the chosen disc resumes.
+    {
+        nanotest::TempDir d2("discs");
+        const std::string a2 = d2 / "FF7.state.auto";
+        ASSERT_TRUE(writeFile(a2, s1));
+        ASSERT_TRUE(writeFile(d2 / "FF7.nano-disc1.state.auto", s3));
+        nanodiscs::StateSwap t = nanodiscs::swapState(a2, -1, 2, &discs);
+        EXPECT_TRUE(t.ok);
+        EXPECT_TRUE(t.restored);
+        EXPECT_EQ(t.step, nanodiscs::StateStep::StashThenRestore);
+        EXPECT_EQ(readFile(a2), s3);
+        EXPECT_EQ(readFile(d2 / "FF7.nano-disc1.state.auto"), s1);
+    }
+    // An older state of the same disc is still replaced (one resume point per disc).
+    ASSERT_TRUE(writeFile(a, s1old));
+    s = nanodiscs::swapState(a, -1, 2, &discs);
+    EXPECT_TRUE(s.ok);
+    EXPECT_EQ(readFile(dir / "FF7.nano-disc1.state.auto"), s1old);
+}
+
+TEST(Discs, RecordKeepsTheStateDiscAcrossDiscWrites) {
+    std::string rec = nanodiscs::withDisc("", "/sdcard/ROMs/psx/A.m3u", 1, 100, 0, 5000);
+    nanodiscs::Recorded r = nanodiscs::recordedEntry(rec, "/sdcard/ROMs/psx/A.m3u");
+    EXPECT_EQ(r.stateDisc, 0);
+    EXPECT_EQ(r.ldciTime, 5000);
+    // The disc written alone (a launch not yet settled) keeps both.
+    rec = nanodiscs::withDisc(rec, "/sdcard/ROMs/psx/A.m3u", 2, 200);
+    r = nanodiscs::recordedEntry(rec, "/sdcard/ROMs/psx/A.m3u");
+    EXPECT_EQ(r.disc, 2);
+    EXPECT_EQ(r.stateDisc, 0);
+    EXPECT_EQ(r.ldciTime, 5000);
+    // Set again.
+    rec = nanodiscs::withDisc(rec, "/sdcard/ROMs/psx/A.m3u", 2, 300, 2, 6000);
+    r = nanodiscs::recordedEntry(rec, "/sdcard/ROMs/psx/A.m3u");
+    EXPECT_EQ(r.stateDisc, 2);
+    EXPECT_EQ(r.ldciTime, 6000);
+    // An entry written before these existed has none.
+    EXPECT_EQ(nanodiscs::recordedEntry(nanodiscs::withDisc("", "/a/B.m3u", 1, 5, -1, 0), "/a/B.m3u").stateDisc, -1);
+}
+
+// ---- The picker as a touch list ----
+
+TEST(Discs, PickerRowsAreAFingertipTall) {
+    // The Cube's 720 x 720 panel: 90 px, about 9 mm; the shorter side counts, never the longer.
+    EXPECT_EQ(nanodiscs::pickerRowPitch(720, 720), 90.0f);
+    EXPECT_EQ(nanodiscs::pickerRowPitch(1280, 720), 90.0f);
+    EXPECT_EQ(nanodiscs::pickerRowPitch(720, 1280), 90.0f);
+    // A small screen keeps at least 44 px, a big external display stops at 112 px.
+    EXPECT_EQ(nanodiscs::pickerRowPitch(320, 240), 44.0f);
+    EXPECT_EQ(nanodiscs::pickerRowPitch(640, 480), 60.0f);
+    EXPECT_EQ(nanodiscs::pickerRowPitch(1920, 1080), 112.0f);
+    EXPECT_EQ(nanodiscs::pickerRowPitch(3840, 2160), 112.0f);
+}
+
+TEST(Discs, PickerWindowFollowsTheSelection) {
+    EXPECT_EQ(nanodiscs::pickerVisibleRows(450.0f, 90.0f), 5);
+    EXPECT_EQ(nanodiscs::pickerVisibleRows(100.0f, 90.0f, 2), 2);   // never fewer than asked
+    EXPECT_EQ(nanodiscs::pickerVisibleRows(100.0f, 0.0f, 3), 3);
+    // Everything fits: no scrolling.
+    EXPECT_EQ(nanodiscs::pickerFirstRow(3, 2, 4), 0);
+    // Six discs, four rows: the selection in the middle, the window held inside the list.
+    EXPECT_EQ(nanodiscs::pickerFirstRow(6, 0, 4), 0);
+    EXPECT_EQ(nanodiscs::pickerFirstRow(6, 1, 4), 0);
+    EXPECT_EQ(nanodiscs::pickerFirstRow(6, 3, 4), 1);
+    EXPECT_EQ(nanodiscs::pickerFirstRow(6, 5, 4), 2);
+    // Every disc is reachable from the first to the last: the selection is always in the window.
+    for (int n = 1; n <= 9; n++)
+        for (int vis = 1; vis <= 6; vis++)
+            for (int sel = 0; sel < n; sel++) {
+                const int f = nanodiscs::pickerFirstRow(n, sel, vis);
+                EXPECT_GE(f, 0);
+                EXPECT_LE(f + std::min(n, vis), n);
+                EXPECT_TRUE(sel >= f && sel < f + std::min(n, vis)) << n << " " << vis << " " << sel;
+            }
 }

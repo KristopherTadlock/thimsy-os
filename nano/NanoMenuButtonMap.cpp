@@ -492,6 +492,10 @@ bool NanoMenu::bmapChordKey(int fd, int code, int value) {
     }
     ui->open = true;
     ui->overApp = false;
+    // Opened in place over a touch-only Quick Menu (Dual Screen): the controller view is the pad's own
+    // screen, so Nano takes the pad back for it (the game is not paused) and the menu is no longer touch-only.
+    mBmapOverTouchOnly = mDualTouchOnly;
+    if (mDualTouchOnly) overlayMenuRaised(overlaypause::RaiseKind::ButtonMap);
     ui->fdPads.clear();
     ui->absRange.clear();
     ui->stickX = ui->stickY = 0;
@@ -517,6 +521,13 @@ void NanoMenu::bmapClose(bool resumeApp) {
         overlayResume();
     }
     ui->overApp = false;
+    // Back to the touch-only Quick Menu or Applications view it was opened over (Dual Screen over a
+    // game): the game gets the pad back, as before the controller view took it.
+    if (mBmapOverTouchOnly && mOverlayMode && mOverlayShown && !mOverlayWallpaper) {
+        if (applicationsViewOpen()) overlayMenuRaised(overlaypause::RaiseKind::Applications);
+        else if (quickMenuOpen()) overlayMenuRaised(overlaypause::RaiseKind::QuickMenu);
+    }
+    mBmapOverTouchOnly = false;
 }
 
 namespace {

@@ -10,6 +10,7 @@
 #include "NanoMenuPS3.h"
 #include "NanoMenuUtils.h"   // setLaunchRomPath for the Applications launch
 #include "NanoLaunchCommit.h"   // commitLaunch: the launch handshake's writes
+#include "NanoDiscs.h"       // nanodiscs::pickerRowPitch: rows a fingertip tall
 
 #include <algorithm>
 #include <string.h>
@@ -22,47 +23,230 @@
 namespace android {
 
 namespace {
-const char* kSectionName[5] = { "Games", "Music", "Photos", "Videos", "IPTV" };
+// Sections 0-4 are the search results; 5 and 6 are the home view shown while the query is empty.
+const char* kSectionName[7] = { "Games", "Music", "Photos", "Videos", "IPTV", "Recently Played", "Favorites" };
+constexpr int kSecRecent = 5, kSecFavorite = 6;
+// The kind of the "See more..." row (the sixth row of the home's Recently Played area): not a game, it
+// opens the list of every recently played game. No PS3_* item kind is negative.
+constexpr int kKindSeeMore = -7;
 // case-insensitive substring match
 bool ciContains(const std::string& hay, const std::string& needle) {
     if (needle.empty()) return false;
     return strcasestr(hay.c_str(), needle.c_str()) != nullptr;
 }
-// DSi-theme search list layout, in DS 256x192 units. Shared by renderGlobalSearch's DSi branch
-// and gsearchTouch so the drawn rows and the tap hit-test stay in lockstep. The list always
-// scrolls from kNdsListTop (whole-row scroll via mGSearchScrollRow); item rows are glossy
-// buttons, section headers are thin labels between them.
+// DSi-theme search list layout, in DS 256x192 units. Shared by renderGlobalSearch's DSi branch,
+// gsearchTouch and gsearchTouchScroll so the drawn rows and the tap hit-test stay in lockstep. The
+// list always scrolls from kNdsListTop (whole-row scroll via mGSearchScrollRow); item rows are glossy
+// buttons, section headers are thin labels between them. A row is at least a fingertip tall
+// (nanodiscs::pickerRowPitch, as the disc picker), so the pitch is worked out from the panel size.
 constexpr float kNdsListTop = 30.0f, kNdsListBot = 166.0f;
-constexpr float kNdsPitch = 21.0f, kNdsBtnH = 18.0f;
 constexpr float kNdsBx = 12.0f, kNdsBw = 230.0f;
-inline int kNdsFitRows() { return (int)((kNdsListBot - kNdsListTop) / kNdsPitch); }
+constexpr float kNdsBarH = 23.0f;   // the header band is the search bar (tap it for the keyboard)
+inline float ndsScaleFor(int w, int h) {
+    float scale = (float)h / 192.0f;
+    if (256.0f * scale > (float)w + 0.5f) scale = (float)w / 256.0f;
+    return scale;
+}
+inline float ndsPitchFor(int w, int h) {
+    const float scale = ndsScaleFor(w, h);
+    if (scale < 1e-3f) return 21.0f;
+    return std::max(21.0f, nanodiscs::pickerRowPitch(w, h) / scale);
+}
+inline float ndsBtnHFor(float pitch) { return pitch - 3.0f; }
+inline int ndsFitRowsFor(int w, int h) { return (int)((kNdsListBot - kNdsListTop) / ndsPitchFor(w, h)); }
 }
 
-// Select pressed on the home XMB: open the query keyboard (plaintext). The submit
-// callback builds the results and shows the overlay.
+// Search: open the search view full screen with the search bar highlighted. The query starts EMPTY
+// (item searchhome-4: the last query is no longer filled in), so the view shows the home: the five
+// games played most recently (and "See more..."), then the favorites. No keyboard yet: A / Select / a tap on the bar opens it.
 void NanoMenu::gsearchOpen() {
     if (minimaAppGridActive() && !ndsInModal()) { minimaAppGridOpenSearch(); return; }   // Minima Applications: its own search bar
-    openOskForPassword("Search", [this](const std::string& v) { gsearchBuild(v); });
+    mGSearchQuery.clear();
+    mGSearchBuiltQuery.clear();
+    mGSearchOnBar = true;
+    mGSearchAnim = 0.0f;
+    mGSearchMore = false;   // always the home, never a left-over "See more..." list
+    gsearchBuildHome();
+    mGSearchActive = true;
+    mDisplayDirty = true;
+}
+
+// The search bar was chosen (A on it, a tap on it): the keyboard, filled with what the bar holds.
+// What is typed shows at once (gsearchSync follows the keyboard's text every frame); Enter moves
+// onto the results, Back closes the keyboard and keeps the text.
+void NanoMenu::gsearchOpenKeyboard() {
+    if (!mGSearchActive || mOskActive) return;
+    mGSearchOnBar = true;
+    openOskForPassword("Search", [this](const std::string& v) {
+        if (!mGSearchActive) return;
+        if (v != mGSearchBuiltQuery) gsearchBuild(v);
+        mGSearchOnBar = mGSearchHome || mGSearchResults.empty();   // Enter: on to the results
+    });
     mOskPasswordMode = false;
     mOskPlaintext = true;
-    mOskQuery = mGSearchQuery;        // prefill with the last query for quick re-search
+    mOskQuery = mGSearchQuery;
     mOsk.caret = (int)mOskQuery.size();
+    // mGSearchBuiltQuery is left alone: text typed and closed with Back before the 200 ms debounce built
+    // it differs from it, so gsearchSync (or Enter) builds it now instead of keeping the old list.
+    mDisplayDirty = true;
 }
 
 void NanoMenu::gsearchClose() {
+    // The view's own keyboard goes with it (the view can be closed from elsewhere while it is open).
+    if (mOskActive && !mOsk.closing && !mOskOverApp && mOskPasswordPrompt == "Search") {
+        mOskPasswordCallback = nullptr;
+        if (mOsk.miniOpen) closeOsk();   // an accent popup closes first, then the keyboard
+        closeOsk();
+    }
     mGSearchActive = false;
+    mGSearchHome = false;
+    mGSearchMore = false;
+    mGSearchOnBar = true;
+    mGSearchBuiltQuery.clear();
     mGSearchResults.clear();
     mGSearchResults.shrink_to_fit();   // release the backing store (no idle cost)
+    mGSearchRows.clear(); mGSearchRows.shrink_to_fit();
+    mGSearchRowOf.clear(); mGSearchRowOf.shrink_to_fit();
     mGSearchSel = 0;
     mGSearchScrollRow = 0;
     mGSearchAnim = 0.0f;
 }
 
+// Once a frame while the view is up (renderGlobalSearch calls it). While the search keyboard is open the
+// results follow what is typed: the first character clears the home and shows the results, deleting back
+// to nothing shows the home again. While the home is showing, it is rebuilt if the recents or the
+// favorites changed under it (a game was just played, a favorite toggled, a rescan finished). Idle cost:
+// a string compare, or the signature's few integer reads.
+void NanoMenu::gsearchSync() {
+    if (!mGSearchActive) return;
+    const int64_t nowMs = (int64_t)uptimeMillis();
+    if (mOskActive && !mOsk.closing && mOskPasswordPrompt == "Search") {
+        if (mOskQuery != mGSearchBuiltQuery) {
+            // Typing is debounced: the results are built once the text has sat still for 200 ms, so a
+            // burst of keys costs one search, not one per key. Emptying the bar shows the home at once
+            // (that is cheap and it is what the user expects to see).
+            bool blank = true;
+            for (char c : mOskQuery) if (c != ' ' && c != '	') { blank = false; break; }
+            if (mOskQuery != mGSearchPendingQuery) { mGSearchPendingQuery = mOskQuery; mGSearchPendingAtMs = nowMs; }
+            mGSearchQuery = mOskQuery;   // the bar shows the text right away
+            if (blank || nowMs - mGSearchPendingAtMs >= 200) gsearchBuild(mOskQuery);
+            else mDisplayDirty = true;   // come back in a frame to check the clock
+        }
+        return;
+    }
+    // Text typed and closed with Back before the debounce built it (the keyboard's Back runs no callback):
+    // the list follows the bar now, so what is on screen is what the bar says (review51).
+    if (mGSearchQuery != mGSearchBuiltQuery) {
+        gsearchBuild(mGSearchQuery);
+        return;
+    }
+    // A stale home is refreshed at most twice a second, and it keeps the user's place (gsearchBuildHome(true)).
+    if (mGSearchHome && nowMs - mGSearchHomeBuiltMs >= 500 && gsearchHomeSignature() != mGSearchHomeSig)
+        gsearchBuildHome(true);
+}
+
+// What the home is built from, as one number: the sizes, and the first recent and the last favorite
+// (a played game goes to the front, a favorite is appended). Cheap enough for every frame.
+size_t NanoMenu::gsearchHomeSignature() const {
+    size_t h = mXmbRecent.size() * 1000003u + mXmbFavorites.size();
+    for (const auto& s : mXmbSystems) h = h * 31u + s.roms.size();
+    if (!mXmbRecent.empty()) h = h * 31u + std::hash<std::string>()(mXmbRecent.front().romPath);
+    if (!mXmbFavorites.empty()) h = h * 31u + std::hash<std::string>()(mXmbFavorites.back());
+    return h;
+}
+
+// The home view (item searchhome): "Recently Played" = the games played most recently (five, newest
+// first, a game whose file is gone left out) with a sixth "See more..." row when there are more, then
+// "Favorites" = the favorites, alphabetical by name. With mGSearchMore set the list is instead the "See more..."
+// list: every recently played game, newest first, no Favorites. The choosing is NanoSearchHome.h
+// (host-tested); this converts the lists and makes the rows. A recent opens as a PS3_RECENT row and a
+// favorite as a PS3_ROM row, so gsearchActivate launches them exactly as it launches a search hit (the
+// return-to-the-game's-list note, the disc picker for an m3u). The "See more..." row is kKindSeeMore.
+void NanoMenu::gsearchBuildHome(bool keepPlace) {
+    // keepPlace (a refresh under the user's hands): remember the selected row and the scroll so they stay.
+    int keepSection = -1; std::string keepLabel, keepSub;
+    const int keepScroll = mGSearchScrollRow;
+    if (keepPlace && mGSearchHome && !mGSearchOnBar && mGSearchSel >= 0 && mGSearchSel < (int)mGSearchResults.size()) {
+        const GSearchResult& g = mGSearchResults[mGSearchSel];
+        keepSection = g.section; keepLabel = g.label; keepSub = g.sub;
+    }
+    mGSearchHomeBuiltMs = (int64_t)uptimeMillis();
+    mGSearchResults.clear();
+    mGSearchSel = 0;
+    mGSearchScrollRow = 0;
+    mGSearchHome = true;
+    mGSearchHomeSig = gsearchHomeSignature();
+
+    std::vector<nanosearchhome::Recent> rec;
+    rec.reserve(mXmbRecent.size());
+    for (const XmbRecentEntry& r : mXmbRecent) {
+        nanosearchhome::Recent x;
+        if (r.romPath.empty()) { x.key = "app:" + r.launchPkg; x.exists = false; }   // a standalone app is not a game: left out
+        else { x.key = hiddenKey(r.romPath); x.exists = romFileExists(r.romPath); }
+        rec.push_back(std::move(x));
+    }
+    std::vector<nanosearchhome::Fav> fav;
+    std::vector<std::pair<int, int>> favAt;   // where each favorite lives: system, game
+    fav.reserve(mXmbFavorites.size());
+    favAt.reserve(mXmbFavorites.size());
+    for (const std::string& path : mXmbFavorites) {
+        int s = -1, r = -1;
+        nanosearchhome::Fav x;
+        x.key = hiddenKey(path);
+        x.resolved = collectionResolveRom(path, &s, &r);   // the same test the Favorites page uses
+        if (x.resolved && s >= 0 && s < (int)mXmbSystems.size()) {   // the name the section is sorted by (what the row shows)
+            const XmbSystem& fs = mXmbSystems[s];
+            x.name = (r >= 0 && r < (int)fs.displayNames.size()) ? fs.displayNames[r] : path;
+        }
+        fav.push_back(std::move(x));
+        favAt.push_back({s, r});
+    }
+
+    // The "See more..." list has no Favorites and no "See more..." row: a plain list of every recent game.
+    const std::vector<nanosearchhome::Row> homeRows = mGSearchMore ? nanosearchhome::buildAllRecents(rec)
+                                                                  : nanosearchhome::build(rec, fav);
+    for (const nanosearchhome::Row& row : homeRows) {
+        GSearchResult gr;
+        if (row.section == nanosearchhome::Section::SeeMore) {
+            gr.section = kSecRecent; gr.kind = kKindSeeMore;
+            gr.label = trDyn("See more...");   // no sub text: the row is an action, not a game
+        } else if (row.section == nanosearchhome::Section::Recent) {
+            const XmbRecentEntry& r = mXmbRecent[row.src];
+            gr.section = kSecRecent; gr.label = r.displayName; gr.kind = PS3_RECENT; gr.a = (int)row.src;
+            gr.sub = r.systemName;
+            for (const XmbSystem& sys : mXmbSystems) {   // the system's full name, as buildRecentSubmenu finds its icon
+                if (sys.shortname == r.systemName || (!r.romDir.empty() && sys.romDir == r.romDir)) { gr.sub = sys.name; break; }
+            }
+        } else {
+            const int s = favAt[row.src].first, r = favAt[row.src].second;
+            const XmbSystem& sys = mXmbSystems[s];
+            gr.section = kSecFavorite; gr.kind = PS3_ROM; gr.a = s; gr.b = r;
+            gr.label = (r >= 0 && r < (int)sys.displayNames.size()) ? sys.displayNames[r] : mXmbFavorites[row.src];
+            gr.sub = sys.name;
+        }
+        mGSearchResults.push_back(std::move(gr));
+    }
+    if (keepPlace) {
+        mGSearchScrollRow = keepScroll;   // the render clamps it to the new length
+        if (keepSection >= 0) {
+            for (int i = 0; i < (int)mGSearchResults.size(); i++) {
+                const GSearchResult& g = mGSearchResults[i];
+                if (g.section == keepSection && g.label == keepLabel && g.sub == keepSub) { mGSearchSel = i; break; }
+            }
+        }
+    }
+    gsearchRebuildRows();
+    mDisplayDirty = true;
+}
+
 // Run the search across every section. Each section is lazily ensured-loaded first so
 // the libraries are parsed on demand (the same as visiting the section). Results are
-// grouped by section and sorted by label within a section.
+// grouped by section and sorted ALPHABETICALLY by label within a section (owner, 2026-12-10: only the
+// Recently Played lists are by time). The old "Recently Played" hits are plain games here: they sit among the
+// others by name, never first. An empty query is not a search: it is the home (gsearchBuildHome).
 void NanoMenu::gsearchBuild(const std::string& q) {
     mGSearchQuery = q;
+    mGSearchBuiltQuery = q;
     mGSearchResults.clear();
     mGSearchSel = 0;
     mGSearchScrollRow = 0;
@@ -70,11 +254,17 @@ void NanoMenu::gsearchBuild(const std::string& q) {
     // trim surrounding whitespace
     while (!query.empty() && (query.front() == ' ' || query.front() == '\t')) query.erase(query.begin());
     while (!query.empty() && (query.back() == ' ' || query.back() == '\t')) query.pop_back();
-    if (query.empty()) { mGSearchActive = false; return; }
+    if (query.empty()) {
+        gsearchBuildHome();
+        if (!mGSearchActive) { mGSearchActive = true; mGSearchAnim = 0.0f; }
+        return;
+    }
+    mGSearchHome = false;
+    mGSearchMore = false;   // typing anything clears both home areas, the "See more..." list too
 
     const size_t kMaxPerSection = 80;   // bound the per-section result count
 
-    // --- Games: recents, then ROMs per system, then installed apps ---------
+    // --- Games: recents, ROMs per system, installed apps (collected in that order, shown alphabetically) ---
     // Every match is collected first and only then trimmed, ranked by how well it matches
     // (a label that STARTS with the query beats one that merely contains it). The old loop
     // stopped at the cap in system order, so with a large library a common word filled the
@@ -116,7 +306,7 @@ void NanoMenu::gsearchBuild(const std::string& q) {
             [&](const GSearchResult& a, const GSearchResult& b) {
                 const bool pa = startsWithQuery(a.label), pb = startsWithQuery(b.label);
                 if (pa != pb) return pa;
-                return strcasecmp(a.label.c_str(), b.label.c_str()) < 0;
+                return nanosearchhome::compareNames(a.label, b.label) < 0;
             });
         games.resize(kMaxGames);
     }
@@ -188,56 +378,86 @@ void NanoMenu::gsearchBuild(const std::string& q) {
         }
     }
 
-    // Stable order: by section, then label (case-insensitive). std::stable_sort keeps
-    // the within-section discovery order for equal labels.
+    // Stable order: by section, then label alphabetically (case-insensitive, locale-independent:
+    // nanosearchhome::compareNames). std::stable_sort keeps the within-section discovery order for equal
+    // labels.
     std::stable_sort(mGSearchResults.begin(), mGSearchResults.end(),
         [](const GSearchResult& a, const GSearchResult& b) {
             if (a.section != b.section) return a.section < b.section;
-            return strcasecmp(a.label.c_str(), b.label.c_str()) < 0;
+            return nanosearchhome::compareNames(a.label, b.label) < 0;
         });
 
-    mGSearchActive = true;
-    mGSearchAnim = 0.0f;
+    gsearchRebuildRows();
+    if (!mGSearchActive) { mGSearchActive = true; mGSearchAnim = 0.0f; }   // typing into an open view must not restart its fade-in
+}
+
+// The visual rows, built once when the list is (not per frame): one header row before each section's
+// first result, then a row per result. Drawing, scrolling and the touch hit-test all read this.
+void NanoMenu::gsearchRebuildRows() {
+    mGSearchRows.clear();
+    mGSearchRowOf.assign(mGSearchResults.size(), 0);
+    mGSearchRows.reserve(mGSearchResults.size() + 8);
+    int prevSection = -1;
+    for (int k = 0; k < (int)mGSearchResults.size(); k++) {
+        if (mGSearchResults[k].section != prevSection) {
+            prevSection = mGSearchResults[k].section;
+            mGSearchRows.push_back(-(prevSection + 1));
+        }
+        mGSearchRowOf[k] = (int)mGSearchRows.size();
+        mGSearchRows.push_back(k);
+    }
 }
 
 // Visual row of a result (each section is preceded by one header row).
 int NanoMenu::gsearchVisRow(int resultIdx) const {
-    int row = 0, prevSection = -1;
-    for (int k = 0; k < (int)mGSearchResults.size(); k++) {
-        if (mGSearchResults[k].section != prevSection) { prevSection = mGSearchResults[k].section; row++; }
-        if (k == resultIdx) return row;   // this item's row
-        row++;
-    }
-    return row;
+    if (resultIdx >= 0 && resultIdx < (int)mGSearchRowOf.size()) return mGSearchRowOf[resultIdx];
+    return (int)mGSearchRows.size();
 }
 
-// Total visual rows = one header per section + one row per result. Mirrors gsearchVisRow's numbering.
-int NanoMenu::gsearchTotalVisRows() const {
-    int row = 0, prevSection = -1;
-    for (const auto& g : mGSearchResults) { if (g.section != prevSection) { prevSection = g.section; row++; } row++; }
-    return row;
-}
+// Total visual rows = one header per section + one row per result.
+int NanoMenu::gsearchTotalVisRows() const { return (int)mGSearchRows.size(); }
 
 // Inverse of gsearchVisRow: the result index at visual row `target`, or -1 if that row is a
-// section header or out of range. Header rows sit at the section-change position (row before the
-// first item of each section), exactly as gsearchVisRow / renderGlobalSearch lay them out.
+// section header or out of range.
 int NanoMenu::gsearchResultAtVisRow(int target) const {
-    int row = 0, prevSection = -1;
-    for (int k = 0; k < (int)mGSearchResults.size(); k++) {
-        if (mGSearchResults[k].section != prevSection) {
-            prevSection = mGSearchResults[k].section;
-            if (row == target) return -1;   // this row is the section header
-            row++;
-        }
-        if (row == target) return k;        // this row is item k
-        row++;
-    }
-    return -1;
+    if (target < 0 || target >= (int)mGSearchRows.size()) return -1;
+    return mGSearchRows[target] >= 0 ? mGSearchRows[target] : -1;
 }
 
+// Back (and a swipe right in Minima, the DSi "Back" button). From the "See more..." list it goes back to the
+// home with the cursor on the "See more..." row (owner, 2026-12-10); from anywhere else it closes the view.
+// The view itself is the same in every theme, so is this.
+void NanoMenu::gsearchBack() {
+    if (mGSearchActive && mGSearchHome && mGSearchMore) {
+        mGSearchMore = false;
+        mGSearchOnBar = false;
+        gsearchBuildHome();
+        for (int i = 0; i < (int)mGSearchResults.size(); i++)
+            if (mGSearchResults[i].kind == kKindSeeMore) { mGSearchSel = i; break; }
+        mDisplayDirty = true;
+        return;
+    }
+    gsearchClose();
+}
+
+// Up / Down. The search bar is above the list: Down from it enters the list at the first row, Up from the
+// first row returns to it (item searchhome-5).
 void NanoMenu::gsearchMove(int dir) {
     int n = (int)mGSearchResults.size();
-    if (n == 0) return;
+    if (mGSearchOnBar) {
+        if (dir > 0 && n > 0) {
+            mGSearchOnBar = false; mGSearchSel = 0;
+            if (mNdsTheme) {   // DSi keeps the touch-scrolled view: enter at the first row on screen, not the top
+                for (int vr = mGSearchScrollRow; vr < (int)mGSearchRows.size(); vr++) {
+                    const int ri = gsearchResultAtVisRow(vr);
+                    if (ri >= 0) { mGSearchSel = ri; break; }
+                }
+            }
+        }
+        return;
+    }
+    if (n == 0) { mGSearchOnBar = true; return; }
+    if (dir < 0 && mGSearchSel <= 0) { mGSearchOnBar = true; return; }
     mGSearchSel += dir;
     if (mGSearchSel < 0) mGSearchSel = 0;
     if (mGSearchSel >= n) mGSearchSel = n - 1;
@@ -252,19 +472,30 @@ void NanoMenu::gsearchLeaveGameOptions() {
 void NanoMenu::gsearchActivate() {
     if (mGSearchSel < 0 || mGSearchSel >= (int)mGSearchResults.size()) return;
     GSearchResult r = mGSearchResults[mGSearchSel];   // copy: gsearchClose clears the vector
+    if (r.kind == kKindSeeMore) {   // "See more..." (pad A / Select, a tap): the list of every recent game
+        mGSearchMore = true;
+        mGSearchOnBar = false;
+        gsearchBuildHome();   // the cursor starts on the newest game
+        mDisplayDirty = true;
+        return;
+    }
     switch (r.kind) {
         case PS3_RECENT: {
             gsearchClose(); gsearchLeaveGameOptions();
             mXmbSystemIndex = -1; mXmbGameIndex = r.a; mSearchActive = false;
-            if (mOverlayMode) { overlayLaunchGame(); return; }
-            launchXmbGame();
+            // Item searchret: this launch came from the search, so the menu returns to the game's own list.
+            mLaunchSearchRom = (r.a >= 0 && r.a < (int)mXmbRecent.size()) ? mXmbRecent[r.a].romPath : std::string();
+            if (mOverlayMode) overlayLaunchGame(); else launchXmbGame();
+            searchLaunchNoteSettle();
             return;
         }
         case PS3_ROM: {
             gsearchClose(); gsearchLeaveGameOptions();
             mXmbSystemIndex = r.a; mXmbGameIndex = r.b; mSearchActive = false;
-            if (mOverlayMode) { overlayLaunchGame(); return; }
-            launchXmbGame();
+            mLaunchSearchRom = (r.a >= 0 && r.a < (int)mXmbSystems.size() && r.b >= 0 && r.b < (int)mXmbSystems[r.a].roms.size())
+                    ? mXmbSystems[r.a].roms[r.b] : std::string();
+            if (mOverlayMode) overlayLaunchGame(); else launchXmbGame();
+            searchLaunchNoteSettle();
             return;
         }
         case PS3_APP: {
@@ -325,10 +556,14 @@ void NanoMenu::gsearchActivate() {
     }
 }
 
-// Full-screen categorized results overlay. Models renderPhotoGrid: a dark scrim over
-// the live wave, a title + query line, then section headers and result rows with the
-// selected row highlighted, and a hint bar. Scrolls when the list overflows.
+// Full-screen search view (item searchhome): a dark scrim over the live wave, the search bar at the top
+// (highlighted while it has the focus), then the list below it: the home (Recently Played, then
+// Favorites) while the query is empty, the categorized results once something is typed. The selected row
+// is highlighted and the list scrolls when it overflows. Rows are at least a fingertip tall
+// (nanodiscs::pickerRowPitch, as the disc picker). Everything the list draws comes from the rows built
+// once in gsearchBuild / gsearchBuildHome; nothing is rebuilt here.
 void NanoMenu::renderGlobalSearch() {
+    gsearchSync();   // follow the keyboard's text; refresh a home whose recents or favorites changed
     int W = mWidth, H = mHeight;
     float dt = mFrameDt; if (dt < 0.0f) dt = 0.0f; if (dt > 0.1f) dt = 0.1f;
     mGSearchAnim += (1.0f - mGSearchAnim) * (1.0f - expf(-13.0f * dt));
@@ -336,10 +571,16 @@ void NanoMenu::renderGlobalSearch() {
     float a = mGSearchAnim;
     float slide = (1.0f - a) * 24.0f;
     float ts = fmaxf(1.0f, (float)H / 768.0f);
+    const bool onBar = mGSearchOnBar;
+    const bool blink = fmodf(mEffectTime, 1.0f) < 0.6f;   // the bar's caret while the keyboard is open
+    const bool barPlaceholder = mGSearchQuery.empty();
+    std::string barText = barPlaceholder ? std::string(trDyn("Search")) : mGSearchQuery;
+    if (mOskActive && !mOsk.closing && blink && !barPlaceholder) barText += "|";
 
-    // Minima theme: a flat black results list in the Minima language - the query in the accent + a
-    // result count, then each hit as a white row (selected in a white capsule) with its section/sub in
-    // the accent on the right. Nav stays on the shared gsearch* handlers (mGSearchSel).
+    // Minima theme: a flat black list in the Minima language - the search bar (a capsule, the accent ring
+    // while it has the focus), then each hit as a white row (selected in a white capsule) with its
+    // section/sub in the accent on the right. The home view adds a small accent header per section.
+    // Nav stays on the shared gsearch* handlers (mGSearchSel).
     if (mMinimaTheme) {
         setUiBlend();
         const int prevOutline = mTextOutlineMode; mTextOutlineMode = 2;
@@ -347,32 +588,55 @@ void NanoMenu::renderGlobalSearch() {
         float ar, ag, ab; minimaAccent(ar, ag, ab);
         const float rw = (float)W, rh = (float)H;
         const float sc = rh / 336.0f;
-        const float pad = 10.0f * sc, rowH = 30.0f * sc, btnPad = 12.0f * sc;
+        const float pad = 10.0f * sc, btnPad = 12.0f * sc;
+        const float rowH = fmaxf(30.0f * sc, nanodiscs::pickerRowPitch(W, H));   // a fingertip tall
         drawQuad(0.0f, 0.0f, rw, rh, 0.0f, 0.0f, 0.0f, 0.96f * a);
-        // Touch: the results cover the home; a swipe right closes them, as Back does.
+        // Touch: the results cover the home; a swipe right closes them (or leaves "See more..."), as Back does.
         const bool touchRes = mRenderingPanel == 0 && mGSearchActive && !mOskActive && !(mLaunchFadeStart > 0 && !mOverlayMode);
         if (touchRes) {
             mTouch.block({0.0f, 0.0f, rw, rh});
             mTouch.swipe({0.0f, 0.0f, rw, rh}, [this](int axis, int dir) {
-                if (axis == TouchZones::kAcross && dir > 0 && mGSearchActive) { gsearchClose(); mDisplayDirty = true; }
+                if (axis == TouchZones::kAcross && dir > 0 && mGSearchActive) { gsearchBack(); mDisplayDirty = true; }
             });
         }
-        std::string hdr = std::string("\"") + mGSearchQuery + "\"";
-        drawText(hdr.c_str(), pad + btnPad + slide, pad, (18.0f * sc) / kF, ar, ag, ab, a);
+        // The search bar.
+        const float barY = pad, barH = rowH, barW = rw - 2.0f * pad, ring = fmaxf(1.5f, 2.0f * sc);
+        drawRoundedRect(pad + slide, barY, barW, barH, barH * 0.5f,
+                        onBar ? ar : 0.30f, onBar ? ag : 0.30f, onBar ? ab : 0.33f, a);
+        drawRoundedRect(pad + slide + ring, barY + ring, barW - 2.0f * ring, barH - 2.0f * ring, (barH - 2.0f * ring) * 0.5f, 0.06f, 0.06f, 0.07f, a);
+        if (touchRes)
+            mTouch.tap({pad + slide, barY, barW, barH}, [this]() { gsearchOpenKeyboard(); mDisplayDirty = true; });
         int nres = (int)mGSearchResults.size();
-        { char c[48]; snprintf(c, sizeof(c), "%d %s", nres, nres == 1 ? trDyn("result") : trDyn("results"));
-          float cfs = (13.0f * sc) / kF, cw = measureText(c, cfs);
-          drawText(c, rw - pad - cw, pad + 3.0f * sc, cfs, 0.6f, 0.6f, 0.65f, a); }
-        const float listTop = pad + rowH * 1.15f, listBot = rh - pad;
+        float cntW = 0.0f;
+        if (!mGSearchHome && !barPlaceholder) {
+            char c[48]; snprintf(c, sizeof(c), "%d %s", nres, nres == 1 ? trDyn("result") : trDyn("results"));
+            float cfs = (13.0f * sc) / kF; cntW = measureText(c, cfs);
+            drawText(c, rw - pad - btnPad - cntW, barY + (barH - 13.0f * sc) * 0.5f, cfs, 0.6f, 0.6f, 0.65f, a);
+            cntW += 10.0f * sc;
+        }
+        { float fs = (18.0f * sc) / kF, tw = measureText(barText.c_str(), fs);
+          const float maxW = barW - 2.0f * btnPad - cntW;
+          if (tw > maxW && maxW > 1.0f) fs *= maxW / tw;
+          if (barPlaceholder) drawText(barText.c_str(), pad + btnPad + slide, barY + (barH - 18.0f * sc) * 0.5f, fs, 0.5f, 0.5f, 0.55f, a);
+          else drawText(barText.c_str(), pad + btnPad + slide, barY + (barH - 18.0f * sc) * 0.5f, fs, ar, ag, ab, a); }
+        const float listTop = barY + barH + pad * 0.8f, listBot = rh - pad;
         if (nres == 0) {
-            char msg[192]; snprintf(msg, sizeof(msg), "%s \"%s\"", trDyn("No results for"), mGSearchQuery.c_str());
-            float fs = (15.0f * sc) / kF, mw = measureText(msg, fs);
-            if (mw > rw * 0.9f && mw > 1.0f) { fs *= rw * 0.9f / mw; mw = measureText(msg, fs); }
-            drawText(msg, rw * 0.5f - mw * 0.5f, rh * 0.45f, fs, 0.6f, 0.6f, 0.6f, a);
+            if (!mGSearchHome) {
+                char msg[192]; snprintf(msg, sizeof(msg), "%s \"%s\"", trDyn("No results for"), mGSearchQuery.c_str());
+                float fs = (15.0f * sc) / kF, mw = measureText(msg, fs);
+                if (mw > rw * 0.9f && mw > 1.0f) { fs *= rw * 0.9f / mw; mw = measureText(msg, fs); }
+                drawText(msg, rw * 0.5f - mw * 0.5f, rh * 0.5f, fs, 0.6f, 0.6f, 0.6f, a);
+            }
         } else {
+            // The home shows its section headers; ordinary results are as they always were here (rows only).
+            const bool hdrs = mGSearchHome;
+            const int nrows = hdrs ? (int)mGSearchRows.size() : nres;
             int sel = mGSearchSel; if (sel < 0) sel = 0; if (sel >= nres) sel = nres - 1;
             int visRows = (int)fmaxf(1.0f, floorf((listBot - listTop) / rowH));
-            int top = sel - visRows / 2; if (top > nres - visRows) top = nres - visRows; if (top < 0) top = 0;
+            int selRow = hdrs ? mGSearchRowOf[sel] : sel;
+            int top = onBar ? 0 : selRow - visRows / 2;
+            if (top > nrows - visRows) top = nrows - visRows;
+            if (top < 0) top = 0;
             const float fsR = (16.0f * sc) / kF;
             if (touchRes)   // a drag moves the selection a row per row; a row's tap opens that result
                 mTouch.scroll({0.0f, listTop, rw, (float)visRows * rowH}, TouchZones::kUpDown, rowH, [this, nres](int dir) {
@@ -381,41 +645,51 @@ void NanoMenu::renderGlobalSearch() {
                     mDisplayDirty = true;
                     return true;
                 });
-            for (int i = top; i < nres && i < top + visRows; i++) {
+            for (int rr = top; rr < nrows && rr < top + visRows; rr++) {
+                const int i = hdrs ? mGSearchRows[rr] : rr;
+                float rowY = listTop + (float)(rr - top) * rowH + slide;
+                if (i < 0) {   // a section header of the home view
+                    const int sec = -i - 1;
+                    drawText(trDyn(kSectionName[(sec >= 0 && sec < 7) ? sec : 0]), pad + btnPad + slide,
+                             rowY + (rowH - 14.0f * sc) * 0.5f, (14.0f * sc) / kF, ar, ag, ab, 0.9f * a);
+                    continue;
+                }
                 const auto& r = mGSearchResults[i];
-                float rowY = listTop + (float)(i - top) * rowH + slide;
                 if (touchRes)
                     mTouch.tap({pad + slide, rowY, rw - 2.0f * pad, rowH}, [this, i, nres]() {
                         if (!mGSearchActive || (int)mGSearchResults.size() != nres) return;
+                        mGSearchOnBar = false;
                         mGSearchSel = i;
                         gsearchActivate();
                         mDisplayDirty = true;
                     });
                 float ty = rowY + (rowH - 16.0f * sc) * 0.5f;
-                std::string subv = r.sub.empty() ? std::string(trDyn(kSectionName[(r.section >= 0 && r.section < 5) ? r.section : 0]))
+                std::string subv = r.kind == kKindSeeMore ? std::string()   // an action row: no text on the right
+                                 : r.sub.empty() ? std::string(trDyn(kSectionName[(r.section >= 0 && r.section < 7) ? r.section : 0]))
                                                  : r.sub;
                 float subFs = fsR * 0.8f, subW = measureText(subv.c_str(), subFs);
                 float lblMaxW = rw - 2.0f * pad - btnPad * 2.0f - subW - 14.0f * sc;
                 std::string lbl = r.label;
                 float fs = fsR, tw = measureText(lbl.c_str(), fs);
                 if (tw > lblMaxW && lblMaxW > 0.0f) { fs *= lblMaxW / tw; tw = measureText(lbl.c_str(), fs); }
-                if (i == sel) {
+                if (i == sel && !onBar) {
                     float pillH = rowH * 0.86f, pillW = fminf(tw + btnPad * 2.0f, rw - 2.0f * pad);
                     drawRoundedRect(pad + slide, rowY + rowH * 0.07f, pillW, pillH, pillH * 0.5f, 1.0f, 1.0f, 1.0f, a);
                     drawText(lbl.c_str(), pad + btnPad + slide, ty, fs, 0.0f, 0.0f, 0.0f, a);
                 } else {
                     drawText(lbl.c_str(), pad + btnPad + slide, ty, fs, 1.0f, 1.0f, 1.0f, a);
                 }
-                drawText(subv.c_str(), rw - pad - subW, ty, subFs, ar, ag, ab, 0.85f * a);
+                if (!subv.empty()) drawText(subv.c_str(), rw - pad - subW, ty, subFs, ar, ag, ab, 0.85f * a);
             }
         }
         mTextOutlineMode = prevOutline;
         return;
     }
 
-    // DSi theme: render the results as the DSi System-Settings-style dark glossy list on the bottom
+    // DSi theme: render the view as the DSi System-Settings-style dark glossy list on the bottom
     // screen (matching renderNdsPickerList / renderNdsSidePanel) instead of the XMB dark overlay, so
-    // search fits the DSi look when that theme is selected. Header band = query + result count; each
+    // search fits the DSi look when that theme is selected. Header band = the search bar (a dark field,
+    // a blue ring while it has the focus; tap it for the keyboard) with the result count; each
     // result is a glossy button (label left, section/subtitle right); section names are thin blue
     // dividers between them. Whole-row scroll via mGSearchScrollRow; tap handling is gsearchTouch.
     if (mNdsTheme) {
@@ -423,77 +697,90 @@ void NanoMenu::renderGlobalSearch() {
         const float kFontH = 16.0f;                                   // DS glyph cell height (FONT_CHAR_H)
         const bool ndsPrevFont = mNdsFontPref; mNdsFontPref = true;
         const int  ndsPrevOutline = mTextOutlineMode; mTextOutlineMode = 2;   // DSi text is flat
-        float scale = (float)H / 192.0f;
-        if (256.0f * scale > (float)W + 0.5f) scale = (float)W / 256.0f;
+        const float scale = ndsScaleFor(W, H);
         const float offY = ((float)H - 192.0f * scale) * 0.5f;
         const float cx = (float)W * 0.5f;
         auto Y = [&](float d){ return offY + d * scale; };
         auto S = [&](float v){ return v * scale; };
         auto X = [&](float d){ return cx + (d - 128.0f) * scale; };
         const float lh = fmaxf(1.0f, S(1.0f));
+        const float pitch = ndsPitchFor(W, H), btnH = ndsBtnHFor(pitch);   // rows a fingertip tall
         const int nres = (int)mGSearchResults.size();
 
         // background: #383838 scanline field + darker #303030 header band (renderNdsPickerList parity)
         drawQuad(0, 0, (float)W, (float)H, 0.220f, 0.220f, 0.220f, 1.0f);
         for (float yy = 0; yy < (float)H; yy += S(2.0f)) drawQuad(0, yy, (float)W, lh, 0.255f, 0.255f, 0.255f, 1.0f);
-        drawQuad(0, 0, (float)W, Y(23.0f), 0.188f, 0.188f, 0.188f, 1.0f);
-        for (float yy = 0; yy < Y(23.0f); yy += S(2.0f)) drawQuad(0, yy, (float)W, lh, 0.220f, 0.220f, 0.220f, 1.0f);
+        drawQuad(0, 0, (float)W, Y(kNdsBarH), 0.188f, 0.188f, 0.188f, 1.0f);
+        for (float yy = 0; yy < Y(kNdsBarH); yy += S(2.0f)) drawQuad(0, yy, (float)W, lh, 0.220f, 0.220f, 0.220f, 1.0f);
 
-        // header: query (left, shrunk to fit) + result count (right, blue)
-        { float fs = S(13.0f) / kFontH;
-          char q[96]; snprintf(q, sizeof(q), "\"%s\"", mGSearchQuery.c_str());
-          float qmaxW = X(178.0f) - X(6.0f), qw = measureText(q, fs);
+        // header: the search bar (query or "Search", shrunk to fit) + result count (right, blue)
+        { const float bx = X(6.0f), by = Y(3.0f), bw = X(250.0f) - X(6.0f), bh = Y(20.0f) - Y(3.0f), ring = fmaxf(1.0f, S(1.5f));
+          if (onBar) drawRoundedRect(bx - ring, by - ring, bw + 2.0f * ring, bh + 2.0f * ring, S(5.0f), 0.45f, 0.70f, 1.0f, 1.0f);
+          drawRoundedRect(bx, by, bw, bh, S(4.0f), 0.118f, 0.118f, 0.118f, 1.0f);
+          float cntW = 0.0f;
+          if (!mGSearchHome && !barPlaceholder) {
+              char c[48]; snprintf(c, sizeof(c), "%d %s", nres, nres == 1 ? trDyn("result") : trDyn("results"));
+              float cfs = S(11.0f) / kFontH; cntW = measureText(c, cfs);
+              drawText(c, X(246.0f) - cntW, Y(6.0f), cfs, 0.62f, 0.78f, 1.0f, 1.0f);
+              cntW += S(6.0f);
+          }
+          float fs = S(13.0f) / kFontH;
+          const float qmaxW = bw - S(10.0f) - cntW, qw = measureText(barText.c_str(), fs);
           if (qw > qmaxW && qw > 1.0f) fs *= qmaxW / qw;
-          drawText(q, X(6.0f), Y(4.0f), fs, 0.984f, 0.984f, 0.984f, 1.0f);
-          char c[48]; snprintf(c, sizeof(c), "%d %s", nres, nres == 1 ? trDyn("result") : trDyn("results"));
-          float cfs = S(11.0f) / kFontH, cw = measureText(c, cfs);
-          drawText(c, X(250.0f) - cw, Y(5.0f), cfs, 0.62f, 0.78f, 1.0f, 1.0f); }
-        for (float xx = X(2.0f); xx < X(254.0f); xx += S(4.0f)) drawQuad(xx, Y(21.0f), fmaxf(1.0f, S(2.0f)), lh, 0.510f, 0.510f, 0.510f, 1.0f);
-        // The results cover the home: a drag scrolls them, a tap on a result opens it, Back and OK
-        // press their buttons.
+          if (barPlaceholder) drawText(barText.c_str(), X(10.0f), Y(5.0f), fs, 0.50f, 0.50f, 0.50f, 1.0f);
+          else drawText(barText.c_str(), X(10.0f), Y(5.0f), fs, 0.984f, 0.984f, 0.984f, 1.0f); }
+        for (float xx = X(2.0f); xx < X(254.0f); xx += S(4.0f)) drawQuad(xx, Y(kNdsBarH - 1.5f), fmaxf(1.0f, S(2.0f)), lh, 0.510f, 0.510f, 0.510f, 1.0f);
+        // The view covers the home: a tap on the bar opens the keyboard, a drag scrolls the list, a tap on a
+        // result opens it, Back and OK press their buttons.
         const bool tz = ndsZonesLive() && !mOskActive;
-        if (tz) mTouch.block({0.0f, 0.0f, (float)W, (float)H});
+        if (tz) {
+            mTouch.block({0.0f, 0.0f, (float)W, (float)H});
+            mTouch.tap({0.0f, 0.0f, (float)W, Y(kNdsBarH)}, [this]() { gsearchOpenKeyboard(); mDisplayDirty = true; });
+        }
 
         if (nres == 0) {
-            char msg[160]; snprintf(msg, sizeof(msg), "%s \"%s\"", trDyn("No results for"), mGSearchQuery.c_str());
-            float fs = S(13.0f) / kFontH, mw = measureText(msg, fs);
-            if (mw > S(236.0f) && mw > 1.0f) fs *= S(236.0f) / mw, mw = measureText(msg, fs);
-            drawText(msg, cx - mw * 0.5f, Y(92.0f), fs, 0.70f, 0.70f, 0.70f, 1.0f);
+            if (!mGSearchHome) {
+                char msg[160]; snprintf(msg, sizeof(msg), "%s \"%s\"", trDyn("No results for"), mGSearchQuery.c_str());
+                float fs = S(13.0f) / kFontH, mw = measureText(msg, fs);
+                if (mw > S(236.0f) && mw > 1.0f) fs *= S(236.0f) / mw, mw = measureText(msg, fs);
+                drawText(msg, cx - mw * 0.5f, Y(92.0f), fs, 0.70f, 0.70f, 0.70f, 1.0f);
+            }
         } else {
-            const int fitRows = kNdsFitRows();
+            const int fitRows = ndsFitRowsFor(W, H);
             const int totalRows = gsearchTotalVisRows();
             // keep the selected item's visual row (and its section header) in view; whole-row scroll
-            int selVis = gsearchVisRow(mGSearchSel);
-            if (selVis < mGSearchScrollRow + 1) mGSearchScrollRow = selVis - 1;
-            if (selVis > mGSearchScrollRow + fitRows - 1) mGSearchScrollRow = selVis - fitRows + 1;
+            if (!onBar) {
+                int selVis = gsearchVisRow(mGSearchSel);
+                if (selVis < mGSearchScrollRow + 1) mGSearchScrollRow = selVis - 1;
+                if (selVis > mGSearchScrollRow + fitRows - 1) mGSearchScrollRow = selVis - fitRows + 1;
+            }
             int maxScroll = totalRows - fitRows; if (maxScroll < 0) maxScroll = 0;
             if (mGSearchScrollRow > maxScroll) mGSearchScrollRow = maxScroll;
             if (mGSearchScrollRow < 0) mGSearchScrollRow = 0;
 
             if (tz && maxScroll > 0)
                 mTouch.scroll({X(kNdsBx), Y(kNdsListTop), S(kNdsBw), Y(kNdsListBot) - Y(kNdsListTop)}, TouchZones::kUpDown,
-                              S(kNdsPitch), [this](int dir) { return gsearchTouchScroll(dir); });
+                              S(pitch), [this](int dir) { return gsearchTouchScroll(dir); });
             for (int vi = 0; vi < fitRows; vi++) {
                 int rr = mGSearchScrollRow + vi;
                 if (rr < 0 || rr >= totalRows) continue;
-                float rowY = kNdsListTop + (float)vi * kNdsPitch;
+                float rowY = kNdsListTop + (float)vi * pitch;
                 int ridx = gsearchResultAtVisRow(rr);
                 if (ridx < 0) {                                        // a section header row
-                    int below = gsearchResultAtVisRow(rr + 1);
-                    int sec = (below >= 0 && below < nres) ? mGSearchResults[below].section : -1;
-                    if (sec >= 0 && sec < 5) {
+                    const int sec = -mGSearchRows[rr] - 1;
+                    if (sec >= 0 && sec < 7) {
                         float fs = S(10.0f) / kFontH;
-                        drawText(trDyn(kSectionName[sec]), X(kNdsBx + 2.0f), Y(rowY + 5.0f), fs, 0.55f, 0.75f, 1.0f, 1.0f);
+                        drawText(trDyn(kSectionName[sec]), X(kNdsBx + 2.0f), Y(rowY + (pitch - 4.0f) * 0.5f - 2.0f), fs, 0.55f, 0.75f, 1.0f, 1.0f);
                     }
-                    drawQuad(X(kNdsBx), Y(rowY + kNdsPitch - 4.0f), S(kNdsBw), lh, 0.45f, 0.45f, 0.45f, 1.0f);
+                    drawQuad(X(kNdsBx), Y(rowY + pitch - 4.0f), S(kNdsBw), lh, 0.45f, 0.45f, 0.45f, 1.0f);
                     continue;
                 }
                 const GSearchResult& g = mGSearchResults[ridx];
-                bool sel = (ridx == mGSearchSel);
-                drawNdsGlossyBtn(X(kNdsBx), Y(rowY), S(kNdsBw), S(kNdsBtnH), S(4.0f), sel);
-                if (tz) mTouch.tap({X(kNdsBx), Y(rowY), S(kNdsBw), S(kNdsBtnH)}, [this, ridx]() {
+                bool sel = (ridx == mGSearchSel) && !onBar;
+                drawNdsGlossyBtn(X(kNdsBx), Y(rowY), S(kNdsBw), S(btnH), S(4.0f), sel);
+                if (tz) mTouch.tap({X(kNdsBx), Y(rowY), S(kNdsBw), S(btnH)}, [this, ridx]() {
                     if (!mGSearchActive || mOskActive || ridx >= (int)mGSearchResults.size()) return;
-                    mGSearchSel = ridx; gsearchActivate(); mDisplayDirty = true;
+                    mGSearchOnBar = false; mGSearchSel = ridx; gsearchActivate(); mDisplayDirty = true;
                 });
                 float ic = sel ? 1.0f : 0.157f;                        // white on blue sel / #282828 idle
                 float subc = sel ? 0.85f : 0.42f;
@@ -503,9 +790,10 @@ void NanoMenu::renderGlobalSearch() {
                 float labMaxW = S(kNdsBw - 16.0f) - (subw > 0.0f ? subw + S(10.0f) : 0.0f);
                 float lw = measureText(g.label.c_str(), fs);
                 if (lw > labMaxW && lw > 1.0f) fs *= labMaxW / lw;
-                drawText(g.label.c_str(), X(kNdsBx + 8.0f), Y(rowY + 5.0f), fs, ic, ic, ic, 1.0f);
+                const float textY = rowY + (btnH - 12.0f) * 0.5f;      // centred in the button
+                drawText(g.label.c_str(), X(kNdsBx + 8.0f), Y(textY), fs, ic, ic, ic, 1.0f);
                 if (subw > 0.0f)
-                    drawText(g.sub.c_str(), X(kNdsBx + kNdsBw - 8.0f) - subw, Y(rowY + 6.0f), sfs, subc, subc, subc, 1.0f);
+                    drawText(g.sub.c_str(), X(kNdsBx + kNdsBw - 8.0f) - subw, Y(textY + 1.0f), sfs, subc, subc, subc, 1.0f);
             }
             // right-edge scrollbar when the list overflows (DSi track + thumb)
             if (totalRows > fitRows) {
@@ -517,7 +805,7 @@ void NanoMenu::renderGlobalSearch() {
             }
         }
 
-        // bottom hint bar (Back / OK), identical to renderNdsPickerList.
+        // bottom hint bar (Back / OK), identical to renderNdsPickerList. OK is A: on the bar it opens the keyboard.
         drawQuad(0, Y(171.0f), (float)W, lh, 0.443f, 0.443f, 0.443f, 1.0f);
         { const int NB = 14; float bandH = (Y(186.0f) - Y(172.0f)) / (float)NB;
           for (int b = 0; b < NB; b++) { float t = (float)b / (float)(NB - 1); float c = 0.349f * (1.0f - t) + 0.188f * t;
@@ -525,7 +813,7 @@ void NanoMenu::renderGlobalSearch() {
           drawQuad(0, Y(186.0f), (float)W, Y(192.0f) - Y(186.0f), 0.188f, 0.188f, 0.188f, 1.0f); }
         { float fs = S(11.0f) / kFontH;
           drawText(trDyn("Back"), X(8.0f), Y(176.0f), fs, 0.898f, 0.898f, 0.898f, 1.0f);
-          if (nres > 0) { float tw = measureText(trDyn("OK"), fs); drawText(trDyn("OK"), X(248.0f) - tw, Y(176.0f), fs, 0.898f, 0.898f, 0.898f, 1.0f);
+          if (nres > 0 || onBar) { float tw = measureText(trDyn("OK"), fs); drawText(trDyn("OK"), X(248.0f) - tw, Y(176.0f), fs, 0.898f, 0.898f, 0.898f, 1.0f);
               if (tz) touchButtonZone(BTN_SOUTH, {X(240.0f) - tw, Y(171.0f), X(256.0f) - X(240.0f) + tw, Y(192.0f) - Y(171.0f)}); }
           if (tz) {
               const float bw0 = measureText(trDyn("Back"), fs);
@@ -538,51 +826,60 @@ void NanoMenu::renderGlobalSearch() {
         return;
     }
 
+    // XMB and ES-DE (ES-DE falls through to this too): the scrim, the title, the search bar (a ring in the
+    // accent while it has the focus), then the list.
     drawQuad(0, 0, (float)W, (float)H, 0.04f, 0.05f, 0.06f, 0.90f * a);
-    // Touch: the results cover the home; a drag moves the selection a row per row, a result's tap
-    // opens it, the hint bar presses its buttons.
+    // Touch: the view covers the home; a tap on the bar opens the keyboard, a drag moves the selection a
+    // row per row, a result's tap opens it, the hint bar presses its buttons.
     const bool tz = mRenderingPanel == 0 && mGSearchActive && !mOskActive && !(mLaunchFadeStart > 0 && !mOverlayMode);
     if (tz) mTouch.block({0.0f, 0.0f, (float)W, (float)H});
 
     float margin = W * 0.06f;
-    drawText(trDyn("Search Results"), margin, 34.0f * ts + slide, 1.7f * ts, 1.0f, 1.0f, 1.0f, a);
-    char info[160];
     int n = (int)mGSearchResults.size();
-    if (n == 0)
-        snprintf(info, sizeof(info), "%s \"%s\"", trDyn("No results for"), mGSearchQuery.c_str());
-    else
-        snprintf(info, sizeof(info), "\"%s\"   %d %s", mGSearchQuery.c_str(), n, n == 1 ? trDyn("result") : trDyn("results"));
-    drawText(info, margin, 84.0f * ts + slide, 1.0f * ts, 0.75f, 0.85f, 0.95f, a);
+    drawText(mGSearchMore ? trDyn("Recently Played") : mGSearchHome || mGSearchQuery.empty() ? trDyn("Search") : trDyn("Search Results"),
+             margin, 22.0f * ts + slide, 1.5f * ts, 1.0f, 1.0f, 1.0f, a);
 
-    // Build the flat visual-row list (header rows + item rows). Cheap: results capped.
-    struct VRow { bool header; int section; int resultIdx; };
-    std::vector<VRow> rows;
-    rows.reserve(n + 4);
-    int prevSection = -1;
-    for (int i = 0; i < n; i++) {
-        if (mGSearchResults[i].section != prevSection) {
-            prevSection = mGSearchResults[i].section;
-            rows.push_back({ true, prevSection, -1 });
+    const float rowH = fmaxf(30.0f * ts, nanodiscs::pickerRowPitch(W, H));   // a fingertip tall
+    {   // the search bar
+        const float barY = 66.0f * ts + slide, barW = (float)W - 2.0f * margin, ring = fmaxf(1.5f, 2.0f * ts), rad = rowH * 0.25f;
+        if (onBar) drawRoundedRect(margin, barY, barW, rowH, rad, 0.55f, 0.78f, 1.0f, a);
+        else       drawRoundedRect(margin, barY, barW, rowH, rad, 0.30f, 0.35f, 0.45f, 0.8f * a);
+        drawRoundedRect(margin + ring, barY + ring, barW - 2.0f * ring, rowH - 2.0f * ring, rad, 0.07f, 0.09f, 0.12f, 0.95f * a);
+        if (tz) mTouch.tap({margin, barY, barW, rowH}, [this]() { gsearchOpenKeyboard(); mDisplayDirty = true; });
+        float cntW = 0.0f;
+        if (!mGSearchHome && !barPlaceholder) {
+            char c[48]; snprintf(c, sizeof(c), "%d %s", n, n == 1 ? trDyn("result") : trDyn("results"));
+            cntW = measureText(c, 0.85f * ts);
+            drawText(c, margin + barW - 14.0f * ts - cntW, barY + (rowH - 16.0f * 0.85f * ts) * 0.5f, 0.85f * ts, 0.62f, 0.72f, 0.82f, a);
+            cntW += 16.0f * ts;
         }
-        rows.push_back({ false, mGSearchResults[i].section, i });
+        float fs = 1.0f * ts, tw = measureText(barText.c_str(), fs);
+        const float maxW = barW - 28.0f * ts - cntW;
+        if (tw > maxW && maxW > 1.0f) fs *= maxW / tw;
+        const float tyb = barY + (rowH - 16.0f * fs) * 0.5f;
+        if (barPlaceholder) drawText(barText.c_str(), margin + 14.0f * ts, tyb, fs, 0.55f, 0.60f, 0.68f, a);
+        else drawText(barText.c_str(), margin + 14.0f * ts, tyb, fs, 0.75f, 0.85f, 0.95f, a);
+    }
+    if (n == 0 && !mGSearchHome) {
+        char info[160];
+        snprintf(info, sizeof(info), "%s \"%s\"", trDyn("No results for"), mGSearchQuery.c_str());
+        drawText(info, margin, 66.0f * ts + rowH + 18.0f * ts + slide, 1.0f * ts, 0.75f, 0.85f, 0.95f, a);
     }
 
-    float top = 132.0f * ts + slide;
-    float rowH = 30.0f * ts;
+    float top = 66.0f * ts + rowH + 12.0f * ts + slide;
     float hintSpace = 64.0f * ts;
     int visRows = (int)((H - top - hintSpace) / rowH);
     if (visRows < 1) visRows = 1;
+    const int totalRows = (int)mGSearchRows.size();
 
     // Keep the selected item's visual row in view.
-    int selVis = -1;
-    for (int rr = 0; rr < (int)rows.size(); rr++)
-        if (!rows[rr].header && rows[rr].resultIdx == mGSearchSel) { selVis = rr; break; }
-    if (selVis >= 0) {
+    if (!onBar && n > 0 && mGSearchSel >= 0 && mGSearchSel < n) {
+        const int selVis = mGSearchRowOf[mGSearchSel];
         if (selVis < mGSearchScrollRow + 1) mGSearchScrollRow = selVis - 1;          // keep the header above visible
         if (selVis >= mGSearchScrollRow + visRows) mGSearchScrollRow = selVis - visRows + 1;
     }
     if (mGSearchScrollRow < 0) mGSearchScrollRow = 0;
-    int maxScroll = (int)rows.size() - visRows; if (maxScroll < 0) maxScroll = 0;
+    int maxScroll = totalRows - visRows; if (maxScroll < 0) maxScroll = 0;
     if (mGSearchScrollRow > maxScroll) mGSearchScrollRow = maxScroll;
 
     if (tz && n > 0)
@@ -596,38 +893,42 @@ void NanoMenu::renderGlobalSearch() {
     float pulse = 0.5f + 0.5f * cosf(mEffectTime * 2.0f * 3.14159f / 1.5f);
     for (int vi = 0; vi < visRows; vi++) {
         int rr = mGSearchScrollRow + vi;
-        if (rr < 0 || rr >= (int)rows.size()) continue;
+        if (rr < 0 || rr >= totalRows) continue;
         float y = top + vi * rowH;
-        const VRow& vr = rows[rr];
-        if (vr.header) {
-            drawText(trDyn(kSectionName[vr.section]), margin, y + rowH * 0.18f, 0.92f * ts, 0.55f, 0.78f, 1.0f, a);
+        const int ri = mGSearchRows[rr];
+        if (ri < 0) {   // a section header
+            const int sec = -ri - 1;
+            drawText(trDyn(kSectionName[(sec >= 0 && sec < 7) ? sec : 0]), margin, y + (rowH - 16.0f * 0.92f * ts) * 0.5f,
+                     0.92f * ts, 0.55f, 0.78f, 1.0f, a);
             continue;
         }
-        const GSearchResult& g = mGSearchResults[vr.resultIdx];
-        bool sel = (vr.resultIdx == mGSearchSel);
+        const GSearchResult& g = mGSearchResults[ri];
+        bool sel = (ri == mGSearchSel) && !onBar;
         float ix = margin + 26.0f * ts;   // indent items under their header
         if (tz)
-            mTouch.tap({margin, y - 1.0f * ts, (float)W - margin * 2.0f, rowH}, [this, ridx = vr.resultIdx, n]() {
+            mTouch.tap({margin, y, (float)W - margin * 2.0f, rowH}, [this, ridx = ri, n]() {
                 if (!mGSearchActive || (int)mGSearchResults.size() != n) return;
+                mGSearchOnBar = false;
                 mGSearchSel = ridx;
                 gsearchActivate();
                 mDisplayDirty = true;
             });
         if (sel) {
             float ga = (0.30f + 0.12f * pulse) * a;
-            drawQuad(margin, y - 1.0f * ts, (float)W - margin * 2.0f, rowH, 0.85f, 0.90f, 1.0f, ga);
+            drawQuad(margin, y, (float)W - margin * 2.0f, rowH, 0.85f, 0.90f, 1.0f, ga);
         }
         float lr = sel ? 1.0f : 0.92f, lg = sel ? 1.0f : 0.92f, lb = sel ? 1.0f : 0.92f;
-        drawText(g.label.c_str(), ix, y + rowH * 0.16f, 0.95f * ts, lr, lg, lb, a);
+        drawText(g.label.c_str(), ix, y + (rowH - 16.0f * 0.95f * ts) * 0.5f, 0.95f * ts, lr, lg, lb, a);
         if (!g.sub.empty()) {
             float sw = measureText(g.sub.c_str(), 0.78f * ts);
-            drawText(g.sub.c_str(), (float)W - margin - sw, y + rowH * 0.22f, 0.78f * ts,
+            drawText(g.sub.c_str(), (float)W - margin - sw, y + (rowH - 16.0f * 0.78f * ts) * 0.5f, 0.78f * ts,
                      0.62f, 0.70f, 0.80f, a);
         }
     }
 
-    // hint bar
-    const char* hint = (n > 0) ? trDyn("Enter  Select       Back  Cancel") : trDyn("Back  Cancel");
+    // hint bar: on the bar A opens the keyboard, so the hint shows even with no rows
+    const bool canPick = n > 0 || onBar;
+    const char* hint = canPick ? trDyn("Enter  Select       Back  Cancel") : trDyn("Back  Cancel");
     float hs = 0.85f * ts;
     float hw = measureText(hint, hs);
     const float hx = (W - hw) * 0.5f, hy = H - hintSpace + 22.0f * ts;
@@ -636,7 +937,7 @@ void NanoMenu::renderGlobalSearch() {
         const float hh = 16.0f * hs;   // the glyph cell height (FONT_CHAR_H)
         const std::string h = hint;
         const size_t gap = h.find("   ");
-        if (n == 0) {
+        if (!canPick) {
             touchButtonZone(BTN_EAST, {hx, hy, hw, hh});
         } else if (gap == std::string::npos) {
             touchHintPairZone({hx, hy, hw, hh}, BTN_SOUTH, BTN_EAST);
@@ -655,14 +956,15 @@ void NanoMenu::renderGlobalSearch() {
 
 // DSi theme: the results scrolled one row by a drag. renderGlobalSearch keeps the selection between
 // the second and the last visible row, so a selection the scroll leaves behind moves to the nearest
-// result still in view.
+// result still in view. With the search bar focused there is no selection to keep: the list just scrolls.
 bool NanoMenu::gsearchTouchScroll(int dir) {
     if (!mGSearchActive || mOskActive) return false;
-    const int fitRows = kNdsFitRows(), totalRows = gsearchTotalVisRows(), nres = (int)mGSearchResults.size();
+    const int fitRows = ndsFitRowsFor(mWidth, mHeight), totalRows = gsearchTotalVisRows(), nres = (int)mGSearchResults.size();
     const int maxScroll = (totalRows > fitRows) ? (totalRows - fitRows) : 0;
     const int ns = mGSearchScrollRow + dir;
     if (ns < 0 || ns > maxScroll) return false;
     mGSearchScrollRow = ns;
+    if (mGSearchOnBar) { mDisplayDirty = true; return true; }
     const int selVis = gsearchVisRow(mGSearchSel);
     if (selVis < ns + 1 || selVis > ns + fitRows - 1) {
         for (int k = 0; k < fitRows - 1; k++) {
@@ -674,22 +976,23 @@ bool NanoMenu::gsearchTouchScroll(int dir) {
     return true;
 }
 
-// DSi theme: touch the results list. Tap a result row to select + activate it, drag the list to
-// scroll it, tap the bottom-left "Back" to cancel. Mirrors renderGlobalSearch's DSi layout (the
-// shared kNds* constants) so the tapped row maps to exactly the result the renderer drew. Only
-// dispatched in the DSi theme once the query keyboard has closed (mGSearchActive && !mOskActive).
+// DSi theme: touch the view on a device with a second panel. Tap the bar (the header band) for the keyboard,
+// tap a result row to select + activate it, drag the list to scroll it, tap the bottom-left "Back" to cancel.
+// Mirrors renderGlobalSearch's DSi layout (the shared kNds* constants and the pitch helper) so the tapped
+// row maps to exactly the result the renderer drew. Only dispatched in the DSi theme once the query
+// keyboard has closed (mGSearchActive && !mOskActive).
 void NanoMenu::gsearchTouch() {
     if (!mOverlayMode && mLaunchFadeStart > 0) { mTouchWasDown = mTouchDown; return; }  // frozen during launch
     float px, py; bool mapped = touchMapRaw(mTouchRawX, mTouchRawY, px, py);
-    float scale = (float)mHeight / 192.0f;
-    if (256.0f * scale > (float)mWidth + 0.5f) scale = (float)mWidth / 256.0f;
+    float scale = ndsScaleFor(mWidth, mHeight);
     if (scale < 1e-3f) { mTouchWasDown = mTouchDown; return; }
     float offY = ((float)mHeight - 192.0f * scale) * 0.5f;
     float dsX = mapped ? 128.0f + (px - (float)mWidth * 0.5f) / scale : mNdsTouchDownX;
     float dsY = mapped ? (py - offY) / scale : mNdsTouchDownY;
 
+    const float pitch = ndsPitchFor(mWidth, mHeight), btnH = ndsBtnHFor(pitch);
     const int totalRows = gsearchTotalVisRows();
-    const int fitRows = kNdsFitRows();
+    const int fitRows = ndsFitRowsFor(mWidth, mHeight);
     const int maxScroll = (totalRows > fitRows) ? (totalRows - fitRows) : 0;
     bool down = mTouchDown, downEdge = down && !mTouchWasDown, upEdge = !down && mTouchWasDown;
 
@@ -699,7 +1002,8 @@ void NanoMenu::gsearchTouch() {
         if (const int bar = ndsBarHit(dsX, dsY, true)) {     // the Back / OK bar is a press (touchPress)
             touchPress([this, bar]() {
                 if (!mGSearchActive) return;
-                if (bar < 0) gsearchClose();                 // "Back" cancels
+                if (bar < 0) gsearchBack();                  // "Back" cancels (or leaves "See more...")
+                else if (mGSearchOnBar) gsearchOpenKeyboard();   // "OK" on the bar: the keyboard
                 else if (mGSearchSel >= 0 && mGSearchSel < (int)mGSearchResults.size()) {
                     gsearchActivate();                       // "OK" opens the selected result
                     if (mWaitForRelease && !mOverlayMode && mLaunchFadeStart == 0) mLaunchFadeStart = uptimeMillis();
@@ -710,18 +1014,21 @@ void NanoMenu::gsearchTouch() {
     } else if (down && mapped) {
         if (fabsf(dsY - mNdsTouchDownY) > kNdsTouchSlopDs || fabsf(dsX - mNdsTouchDownX) > kNdsTouchSlopDs) mNdsTouchMoved = true;
         if (mNdsTouchMoved && maxScroll > 0) {               // drag to scroll (whole-row)
-            int ns = mNdsSubDownSel + (int)lroundf((mNdsTouchDownY - dsY) / kNdsPitch);
+            int ns = mNdsSubDownSel + (int)lroundf((mNdsTouchDownY - dsY) / pitch);
             if (ns < 0) ns = 0; if (ns > maxScroll) ns = maxScroll;
             if (ns != mGSearchScrollRow) { mGSearchScrollRow = ns; mDisplayDirty = true; }
         }
     } else if (upEdge && !mNdsTouchMoved) {                  // a TAP
-        if (mNdsTouchDownY >= kNdsListTop && mNdsTouchDownY <= kNdsListBot &&
+        if (mNdsTouchDownY < kNdsBarH) {                     // the search bar
+            gsearchOpenKeyboard();
+        } else if (mNdsTouchDownY >= kNdsListTop && mNdsTouchDownY <= kNdsListBot &&
             mNdsTouchDownX >= kNdsBx && mNdsTouchDownX <= kNdsBx + kNdsBw) {
-            int vi = (int)floorf((mNdsTouchDownY - kNdsListTop) / kNdsPitch);
-            float rowY = kNdsListTop + (float)vi * kNdsPitch;   // reject taps in the inter-row gap
-            if (vi >= 0 && vi < fitRows && mNdsTouchDownY <= rowY + kNdsBtnH) {
+            int vi = (int)floorf((mNdsTouchDownY - kNdsListTop) / pitch);
+            float rowY = kNdsListTop + (float)vi * pitch;   // reject taps in the inter-row gap
+            if (vi >= 0 && vi < fitRows && mNdsTouchDownY <= rowY + btnH) {
                 int ridx = gsearchResultAtVisRow(mGSearchScrollRow + vi);   // -1 for a section header
                 if (ridx >= 0 && ridx < (int)mGSearchResults.size()) {
+                    mGSearchOnBar = false;
                     mGSearchSel = ridx;
                     gsearchActivate();   // select + launch/open (clears the search state itself)
                     // A touch tap has no select-key release, so stamp the launch fade here (as
@@ -733,6 +1040,163 @@ void NanoMenu::gsearchTouch() {
         }
     }
     mTouchWasDown = mTouchDown;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Item searchret (owner, 2026-12-09): after a game launched from the search, the menu shows that
+// game's own system list with the game selected (in every theme), not where the cursor was before
+// the search. The lookup is NanoReturnPlace.h (host-tested); this is the wiring.
+// ---------------------------------------------------------------------------------------------
+
+// The launch of ROMPATH is committed (it will start: the file exists, a disc was chosen). If it came
+// from a search hit, remember where it lives for returnPlaceApply. Every commit clears the note, so a
+// later launch of another game never inherits it. SYSIDX is -1 for a Recently Played entry.
+void NanoMenu::noteLaunchPlace(int sysIdx, const std::string& romPath) {
+    const bool fromSearch = !mLaunchSearchRom.empty() && mLaunchSearchRom == romPath;
+    mLaunchSearchRom.clear();
+    mReturnPlaceRom.clear();
+    mReturnPlaceSys.clear();
+    if (!fromSearch) return;
+    mReturnPlaceRom = romPath;
+    if (sysIdx >= 0 && sysIdx < (int)mXmbSystems.size()) mReturnPlaceSys = mXmbSystems[sysIdx].id;
+}
+
+// Right after the search handed a hit to the launch: unless the launch is still waiting on something
+// (a disc chooser, "launching shortly") the note was either taken by noteLaunchPlace or the launch
+// was refused, so it must not stay armed for a later launch of the same ROM from somewhere else.
+void NanoMenu::searchLaunchNoteSettle() {
+    if (mDiscLaunch.rom.empty() && !mLaunchPending) mLaunchSearchRom.clear();
+}
+
+// Move the menu onto the game: its system's list with it selected and in view. False when it cannot
+// (the system has no tile in this theme, the menu is not built), and then nothing has been changed.
+bool NanoMenu::placeMenuOnGame(int sysIdx, int gameIdx) {
+    if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return false;
+    const int nRoms = (int)mXmbSystems[sysIdx].roms.size();
+    if (gameIdx < 0 || gameIdx >= std::max(1, nRoms)) return false;
+    if (mEsdeTheme) {
+        // ES-DE: the system in the carousel, its game list open, the game selected (the same state
+        // esdeApplyReturn restores), the camera snapped so it does not slide there.
+        for (int i = 0; i < (int)mEsdeSysList.size(); i++) {
+            if (mEsdeSysList[i] != sysIdx) continue;
+            mEsdeSysSel = i;
+            mEsdeInGamelist = true;
+            mEsdeGameSel = gameIdx;
+            mEsdeCamCursor = -1;
+            mEsdeGridCursor = -1; mEsdeGridScroll = 0.0f;
+            mEsdeOtherViewAnim = EsdeViewAnim();
+            mEsdeGridAnimDur = 0.0f; mEsdeGridTransFactor = 1.0f;
+            mDisplayDirty = true;
+            return true;
+        }
+        return false;
+    }
+    if (!mPs3Xmb || !mPs3MenuBuilt) return false;
+    // XMB, DSi and Minima: the Game category, the system's tile, and its game list pushed with the
+    // game selected (as the Startup Menu target does, applyBootToTarget).
+    int game = -1;
+    for (size_t i = 0; i < mPs3Cats.size(); i++) if (mPs3Cats[i].name == "Game") { game = (int)i; break; }
+    if (game < 0) return false;
+    int tile = -1;
+    for (size_t j = 0; j < mPs3Cats[game].items.size(); j++) {
+        const Ps3Item& gi = mPs3Cats[game].items[j];
+        if (gi.kind == PS3_SYSTEM && gi.a == sysIdx) { tile = (int)j; break; }
+    }
+    if (tile < 0) return false;
+    Ps3Level lvl;
+    buildRomSubmenu(sysIdx, lvl);
+    int sel = 0;
+    for (int i = 0; i < (int)lvl.items.size(); i++) {
+        const Ps3Item& it = lvl.items[i];
+        if (it.kind == PS3_ROM && it.b == gameIdx) { sel = i; break; }
+    }
+    lvl.sel = sel;
+    mPs3CatIdx = game;
+    mPs3ItemIdx = tile;
+    if (game < (int)mPs3CatItemSel.size()) mPs3CatItemSel[game] = tile;
+    mPs3Stack.clear();
+    mPs3Stack.push_back(lvl);
+    mNdsAtRoot = false;
+    // Settle at once, nothing animates across lists (the end of ndsRestoreReturnPath).
+    mPs3DlgActive = mPs3OptActive = mPs3DlgClosing = mPs3OptClosing = false;
+    mPs3SubAnimStart = -1.0f; mPs3SubAnim = 0.0f; mPs3SubDir = 0;
+    mPs3ItemAnimStart = -1.0f; mPs3AnimItem = (float)sel;
+    mNdsCamera = (float)sel;
+    mNdsScrubbing = false; mNdsFlingVel = 0.0f; mNdsFastScroll = false;
+    mListWrapSnap = true;
+    mXmbGameScrollTop = 0;
+    mDisplayDirty = true;
+    return true;
+}
+
+// The hand-off to the launched game begins (the launch fade has ended, or the overlay is starting the
+// app): if the game came from a search hit, move the menu onto it, so every way back (the game closing,
+// Back held, Home) finds it there. PERSIST is true where this process exits and a fresh one is the home
+// after the game: ES-DE and DSi save their own place right after this call (esdeSaveReturnPath,
+// ndsSaveReturnPath); XMB and Minima have none, so the place goes in a one-shot property that
+// returnPlaceTick applies. The hit is looked up again by path, so a game that a rescan removed gives
+// its system's top, a system that is gone changes nothing, and never another game.
+void NanoMenu::returnPlaceApply(bool persist) {
+    if (mReturnPlaceRom.empty()) return;
+    const std::string rom = mReturnPlaceRom, sysId = mReturnPlaceSys;
+    mReturnPlaceRom.clear(); mReturnPlaceSys.clear();
+    const nanoreturnplace::Place p = nanoreturnplace::resolve(
+            mXmbSystems, sysId, rom, [](const std::string& a, const std::string& b) { return sameFile(a, b); });
+    if (p.kind == nanoreturnplace::Kind::None) return;
+    if (!placeMenuOnGame(p.sys, p.game)) return;
+    if (!persist || mEsdeTheme || mNdsTheme) return;
+    // The property carries the system's own id and the game's scraper key, as the ES-DE return does.
+    std::string v = nanoreturnplace::encode(mXmbSystems[p.sys].id,
+            p.kind == nanoreturnplace::Kind::SystemOnly ? std::string("-")
+                                                        : nanoscraper::cacheKey(mXmbSystems[p.sys].roms[p.game]));
+    if (v.empty() || v.size() >= PROPERTY_VALUE_MAX) return;
+    property_set("sys.gammaos.nano.return_game", v.c_str());
+}
+
+// Once, at the start of a fresh home process: take the one-shot returnPlaceApply left. The ES-DE and DSi
+// homes restore their own, and the property is cleared for them too, so it never outlives one start.
+void NanoMenu::returnPlaceReadProp() {
+    // review50: the resident overlay builds its menu while it warms behind the game it launched with: it
+    // takes the place only when it is raised as the home (overlayPrepareXmb), so the 20 s window starts
+    // there and a Quick Menu raise meanwhile is never moved to the game list.
+    if (mOverlayMode && !mOverlayWallpaper) return;
+    char v[PROPERTY_VALUE_MAX] = {0};
+    property_get("sys.gammaos.nano.return_game", v, "");
+    if (!v[0]) return;
+    property_set("sys.gammaos.nano.return_game", "");
+    if (mEsdeTheme || mNdsTheme) return;
+    mReturnWant = v;
+    mReturnWantMs = (int64_t)uptimeMillis();
+    mReturnWantSysDone = false;
+}
+
+// One empty-string test a frame when nothing is pending. The library can still be loading at start, so
+// the place is retried for a while, and never once the user has pressed a key.
+void NanoMenu::returnPlaceTick() {
+    if (mReturnWant.empty()) return;
+    const int64_t now = (int64_t)uptimeMillis();
+    if (now - mReturnWantMs > nanoreturnplace::kRetryMs || mLastPressMs > mReturnWantMs) { mReturnWant.clear(); return; }
+    std::string id, key;
+    if (!nanoreturnplace::decode(mReturnWant, &id, &key)) { mReturnWant.clear(); return; }
+    if (mXmbSystems.empty() || !mPs3MenuBuilt) return;
+    // The keys of one system's games, built only for the system the id names.
+    int sysIdx = -1;
+    for (size_t s = 0; s < mXmbSystems.size(); s++) if (mXmbSystems[s].id == id) { sysIdx = (int)s; break; }
+    if (sysIdx < 0) return;    // not in the library yet (or gone: the retry limit ends it)
+    int game = -1;
+    if (key != "-") {
+        const auto& roms = mXmbSystems[sysIdx].roms;
+        for (int r = 0; r < (int)roms.size(); r++)
+            if (nanoscraper::cacheKey(roms[r]) == key) { game = r; break; }
+    }
+    if (game < 0) {
+        // The system is there, the game not (yet): show the system's top once and keep looking.
+        if (!mReturnWantSysDone && placeMenuOnGame(sysIdx, 0)) mReturnWantSysDone = true;
+        if (key == "-") mReturnWant.clear();
+        return;
+    }
+    placeMenuOnGame(sysIdx, game);
+    mReturnWant.clear();
 }
 
 }  // namespace android

@@ -118,7 +118,8 @@ bool isVolumeId(const std::string& s);
 std::string repoint(const std::string& text, const std::string& id, const std::function<bool(const std::string&)>& absent);
 
 // The external storage folder grants text names (content://com.android.externalstorage.documents/
-// tree/<volume>%3A<path>, or ScummVM's /saf/<volume>%3A<path>): {volume, path}, path decoded.
+// tree/<volume>%3A<path>, or ScummVM's /saf/<volume>%3A<path>): {volume, path}, path decoded. Also
+// in a JSON string, slashes escaped as "\/" (ARMSX2's romsDirs).
 std::vector<std::pair<std::string, std::string>> treeUris(const std::string& text);
 
 // scummvm.ini as it goes into ScummVM when the card's copy wins over a ScummVM copy that changed too
@@ -162,6 +163,85 @@ bool cardListBroken(const Item& it, const std::string& card, const std::string& 
 // profiles, hundreds unpacked within a minute): those of the minute (and the next) holding at least
 // minCount of mtimes (seconds), by index. What the user added or changed is outside it.
 std::vector<size_t> unpackedTogether(const std::vector<int64_t>& mtimes, size_t minCount = 50);
+
+// Parts of an emulator's folder that stay on internal storage when its files follow the microSD card.
+// hakuX's `native` folder holds its virtual Xbox hard disk (hdd: C: and the cache drives, the EEPROM),
+// written all the time (the card is slow at that, and pulling it out damages the disk), beside its
+// save states, which follow the card. A card cannot hold a link back to internal storage, so the
+// folder itself stays on internal storage and each part that follows the card is a link of its own
+// (the `linked` ones). A name ending in * is a prefix. One table holds what stays and what follows (the
+// decision); the moving itself (NanoSdMove: paths, copy, swap) is written for hakuX only, so another
+// emulator needs its row here and the same steps there.
+//
+// Two kinds. A split one (hakuX): the folder stays on internal storage, `internal` names what never
+// goes to the card and `linked` what follows it. A whole one (`whole`: Azahar, Vita3K): the emulator
+// has ONE user folder it cannot split (Azahar's CITRA_DIRECTORY holds nand, sdmc, sysdata and the
+// installed games, updates and saves; Vita3K's pref-path holds ux0 with its games, and ur0, vd0, os0,
+// sa0, pd0, vs0), so all of it stays on internal storage: the move to the card neither moves nor
+// re-points it, and only the small settings files (items) follow the card. Its internal is "*" (every
+// name), linked is empty, and folder is "" (its settings name the folder, not a fixed path).
+struct InternalOnly {
+    const char* emu;                       // its folder under <card>/emulator_config
+    const char* pkg;
+    const char* folder;                    // under /data/data/<pkg> (a split one)
+    std::vector<std::string> internal;     // children that never go to the card
+    std::vector<std::string> linked;       // children that follow the card, each as a link
+    bool whole = false;                    // all of the user folder stays internal
+};
+const std::vector<InternalOnly>& internalOnly();
+const InternalOnly* internalOnlyFor(const std::string& pkg);   // null: none of its folder stays internal, or it is a whole one
+const InternalOnly* wholeInternalFor(const std::string& pkg);  // null: not a whole-folder one (Azahar and Vita3K are)
+// name (a child of the folder) is one of it.internal.
+bool staysInternal(const InternalOnly& it, const std::string& name);
+// The exact names of it.internal (those without *): the ones that can be copied in or out by name.
+std::vector<std::string> internalNames(const InternalOnly& it);
+
+// What Nano finds when it looks at such a folder, and what it then does (planSplit).
+struct SplitState {
+    bool folderLink = false;       // the folder is a link (an earlier build moved all of it to the card)
+    bool folderDir = false;        // a real folder
+    bool parentThere = false;      // the app's own folder exists (files, if hakuX never started, and the folder can be made in it)
+    bool mayMake = false;          // setup may make a folder that is not there (not the look after a game)
+    bool leftover = false;         // <folder>.nanomove: an earlier move that stopped part way
+    bool linkTargetThere = false;  // for a link: the card folder it names can be read
+    bool wantCopy = false;         // the card has an internal-only child the internal folder lacks
+};
+struct SplitPlan {
+    bool leftoverFirst = false;    // finish the earlier move first, nothing else yet
+    bool makeFolder = false;       // make the folder (as the app's)
+    bool linkRest = false;         // link the children that follow the card
+    bool copyFromCard = false;     // copy the internal-only children from the card to internal storage
+    bool swapLink = false;         // replace the link on the folder with a real folder (after the copy)
+};
+SplitPlan planSplit(const SplitState& s);
+
+// A whole-folder one's user folder as Nano finds it, and what it then does (planWhole).
+enum class DataAt {
+    Unset,          // its settings name no folder (never started, or one it manages itself)
+    Internal,       // on internal storage, or anywhere that is not the card: as it should be
+    MovedToCard,    // in <card>/emulator_config: an earlier build's move put it there
+    OwnCardFolder,  // a folder the user picked on the card (a games folder): never touched
+};
+struct WholeState {
+    DataAt at = DataAt::Unset;
+    bool cardThere = false;   // the card is in and the folder its settings name can be read there
+    bool hasFiles = false;    // that folder holds something to copy
+};
+struct WholePlan {
+    bool copyBack = false;      // copy it to internal storage, then point the emulator there
+    bool pointOnly = false;     // on the card but empty (or none of the emulator's own folders): nothing to copy, point it at internal storage
+    bool cardOut = false;       // it is on the card and the card cannot be read: nothing changes (said so)
+    bool leftOnCard = false;    // the user's own card folder: stays, as before
+};
+WholePlan planWhole(const WholeState& s);
+
+// What is at a folder (for choosing where the copy goes).
+enum class Spot { Absent, Empty, Holds };
+// Where a whole-folder emulator's files return to on internal storage: base when nothing of the
+// emulator's is there (atBase is not Holds), else base + kReturnSuffix when nothing is there. usable
+// false: both hold something, nothing is copied (what is already there is never replaced).
+inline constexpr const char* kReturnSuffix = "-from-microsd";
+std::string wholeReturnFolder(const std::string& base, Spot atBase, Spot atFallback, bool* usable);
 
 }  // namespace emusync
 }  // namespace android

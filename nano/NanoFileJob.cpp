@@ -83,11 +83,6 @@ int openSource(const std::string& path) {
     return fd;
 }
 
-bool isTempName(const char* name) {   // copyFd's
-    const size_t n = strlen(name), k = sizeof(".nanocopy") - 1;
-    return n > k && strcmp(name + n - k, ".nanocopy") == 0;
-}
-
 // Two destinations that may be one file on a card that ignores case (FAT, exFAT) share this.
 std::string sameFileKey(std::string p) {
     for (auto& ch : p) ch = (unsigned char)ch >= 0x80 ? '\x80' : (char)tolower((unsigned char)ch);
@@ -220,6 +215,11 @@ bool treeCopyRec(const std::string& src, const std::string& dst, const std::stri
 }
 
 }  // namespace
+
+bool isTempName(const char* name) {   // copyFd's
+    const size_t n = strlen(name), k = sizeof(".nanocopy") - 1;
+    return n > k && strcmp(name + n - k, ".nanocopy") == 0;
+}
 
 std::string sizeText(uint64_t bytes) {
     char buf[32];
@@ -395,6 +395,8 @@ bool treeMove(const std::string& src, const std::string& dst, const CopyIo* io) 
     return ok;
 }
 
+bool treeRemoveAt(int dfd, const char* name) { return removeTreeAt(dfd, name); }
+
 bool treeRemove(const std::string& p) {
     const std::string real = realParent(p);
     const int pfd = openNoFollow(dirOf(real), O_PATH | O_DIRECTORY);
@@ -412,6 +414,19 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
     auto rawPath = [&](const std::string& p) { return h.rawPath ? h.rawPath(p) : p; };
     const CopyIo* io = &h.io;
     io->noReplaceUnsupported = false;
+
+    // An earlier try's leftovers go first (Pair::removeFirst), so the room check counts without them.
+    for (const auto& pr : pairs) {
+        for (const auto& r : pr.removeFirst) {
+            const int pfd = openNoFollow(dirOf(r), O_PATH | O_DIRECTORY);
+            struct stat st;
+            if (pfd >= 0 && fstatat(pfd, nameOf(r).c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0) {
+                if (removeTreeAt(pfd, nameOf(r).c_str())) ALOGI("ps3menu: move: an earlier try's %s removed", r.c_str());
+                else ALOGW("ps3menu: move: an earlier try's %s could not be removed", r.c_str());
+            }
+            if (pfd >= 0) close(pfd);
+        }
+    }
 
     // Every regular file (relative path) first, so the modal can show a total. A folder or file that
     // is there but cannot be read (a card pulled mid-copy), a required source that is missing, or a
@@ -570,7 +585,7 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
     {
         struct Drive { std::string path; uint64_t avail = 0, cluster = 4096; bool known = false; };
         // An overwrite needs only what it adds, but its copy sits beside the old file until the rename.
-        struct Need { uint64_t want = 0, peak = 0; };
+        struct Need { uint64_t want = 0, peak = 0, spare = 0; };
         std::map<dev_t, Drive> drives;
         std::map<dev_t, Need> total;   // what the groups kept need
         std::set<std::string> newDirs, counted;
@@ -646,6 +661,7 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
                 const Drive& d = drive(pl.dev, pl.parent);
                 if (!d.known) continue;
                 Need& n = need[pl.dev];
+                n.spare = std::max(n.spare, pr.spare);
                 const uint64_t size = ((uint64_t)sst.st_size + d.cluster - 1) / d.cluster * d.cluster;
                 if (exists && S_ISREG(dstSt.st_mode)) {
                     const uint64_t old = ((uint64_t)dstSt.st_size + d.cluster - 1) / d.cluster * d.cluster;
@@ -662,10 +678,11 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
                 const Drive& d = drives[kv.first];
                 if (!d.known) continue;
                 const Need& t = total[kv.first];
-                const uint64_t want = 8ull * 1024 * 1024 + t.want + kv.second.want + std::max(t.peak, kv.second.peak);
+                const uint64_t margin = std::max<uint64_t>(8ull * 1024 * 1024, std::max(t.spare, kv.second.spare));
+                const uint64_t want = margin + t.want + kv.second.want + std::max(t.peak, kv.second.peak);
                 if (want > d.avail) {
                     // What it needs, and what the parts kept so far leave of the drive.
-                    const uint64_t kept = 8ull * 1024 * 1024 + t.want + t.peak;
+                    const uint64_t kept = margin + t.want + t.peak;
                     lack = {part, kGroupNoRoom, h.groupsApart ? kv.second.want + kv.second.peak : want,
                             h.groupsApart ? d.avail - std::min(d.avail, kept) : d.avail};
                     if (h.groupsApart)
@@ -687,6 +704,7 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
             for (const auto& kv : need) {
                 total[kv.first].want += kv.second.want;
                 total[kv.first].peak = std::max(total[kv.first].peak, kv.second.peak);
+                total[kv.first].spare = std::max(total[kv.first].spare, kv.second.spare);
             }
             newDirs.insert(dirs.begin(), dirs.end());
             counted.insert(files.begin(), files.end());
@@ -775,7 +793,31 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
             result = 1;
         } else {
             ensureDirs(dirOf(dst));
-            if (copyFd(in, dst, exists ? COPY_REPLACE : COPY_NEW, wio)) {
+            bool kept = true;   // a file this replaces is kept first (saveReplaced); else it stays as it is
+            if (checkAge && pr.saveReplaced && !pr.backup.empty()) {
+                const std::string bak0 = join(pr.backup, it.rel);
+                ensureDirs(dirOf(bak0));
+                // An earlier backup is never overwritten: the file goes beside it under the next free
+                // name (a.sav, a.sav.nanosave1, ...), so a second merge cannot lose what the first kept.
+                std::string bak;
+                for (int k = 0; k < 100 && bak.empty(); k++) {
+                    const std::string cand = k == 0 ? bak0 : bak0 + ".nanosave" + std::to_string(k);
+                    struct stat bst;
+                    if (lstat(cand.c_str(), &bst) != 0) bak = cand;
+                }
+                kept = false;
+                if (bak.empty()) {
+                    err = EEXIST;   // no free name: the card file stays as it is
+                } else {
+                    const int old = open(dst.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+                    kept = old >= 0 && copyFd(old, bak, COPY_NEW | COPY_FSYNC, wio);
+                    if (!kept) err = errno;
+                    if (old >= 0) close(old);
+                }
+            }
+            if (!kept) {
+                result = 2;
+            } else if (copyFd(in, dst, exists ? COPY_REPLACE : COPY_NEW, wio)) {
                 result = 0;
                 it.created = !exists;
             } else {
@@ -935,7 +977,8 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
     const bool anyGroupLeft = std::any_of(pairs.begin(), pairs.end(), [&](const Pair& p) { return !groupOut(p.group); });
     bool clean = !cancelled() && (h.groupsApart ? anyGroupLeft : c.fail == 0);
     if (h.groupsApart && !cancelled() && !anyGroupLeft) res.allGroupsOut = true;
-    const bool anyMove = std::any_of(pairs.begin(), pairs.end(), [](const Pair& p) { return p.move; });
+    // (a pair only to be pointed at, relocate, goes through the same steps; its originals stay: skipped())
+    const bool anyMove = std::any_of(pairs.begin(), pairs.end(), [](const Pair& p) { return p.move || p.relocate; });
     if (clean && anyMove) {
         // Everything copied on its drive before any original goes: one flush per destination drive,
         // and a write error it reports fails the move (the originals all stay).

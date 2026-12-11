@@ -882,6 +882,7 @@ The owner's rules are used as written (native mode at the rate nearest 60 Hz, na
 - Cost: an app started outside Nano (adb, another launcher) does not count as Nano's, so Controller Focus does nothing over it.
 - Not chosen: Nano holding `drop_input` whenever its home or menus are up in Dual Screen. That touches every home and menu path, and a crash would leave the pads dropped until the 10 s Back escape.
 - To change: `gammaosNanoAppInFront` (InputDispatcher.cpp).
+- Build 48 (dualfocus): in Dual Screen over a game Nano's Quick Menu and Applications are touch-only and never hold `drop_input` (the game keeps the controller); `drop_input` is still held for Nano's menus in the home, on a single screen, and for the controller view, the game's keyboard and pop-ups. See OWNER_DECISIONS_45.md, dualfocus-1 and -2.
 
 ### fix-ds-review1-2: an app on the held screen, not a window alone
 - Review finding: an emulator's second screen (an Azahar or WatermelonDS presentation) is a focused window with no focused app. Controller Focus sent the controller there, and the game got nothing.

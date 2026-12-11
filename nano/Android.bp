@@ -139,6 +139,8 @@ cc_binary {
         "NanoHakuxSetup.cpp",    // hakuX's games folder, set up for it (host-tested)
         "NanoScummvmList.cpp",   // ScummVM's games, as its own game list has them (host-tested)
         "NanoMenuHakux.cpp",
+        "NanoRomSeed.cpp",       // emulators' ROM folders seeded from the system folders (host-tested)
+        "NanoMenuRomSeed.cpp",
         "NanoRaConfig.cpp",      // RetroArch folders + config rewrite (host-tested)
         "NanoOwnedFiles.cpp",    // what Nano wrote on its own: migrations, owned files (host-tested)
         "NanoArcadeRemap.cpp",   // Thimsy's per-game arcade remaps at launch (host-tested)
@@ -151,6 +153,7 @@ cc_binary {
         "NanoMenuMtp.cpp",
         "NanoTypec.cpp",         // the USB-C port's power role for a monitor (host-tested)
         "NanoUsbGuard.cpp",      // the USB link to a computer kept steady under a file transfer (host-tested)
+        "NanoWriteBuffer.cpp",   // the kernel's write buffer sized for the storage being written (host-tested)
         "NanoEmuSync.cpp",       // emulator settings in app folders kept in step with the card (host-tested)
         "NanoTextWrap.cpp",      // line breaks of wrapped text: CJK, Thai, the description cap (host-tested)
         "NanoPrompt.cpp",        // Nano mode's pop-ups: request, press rule, layout (host-tested)
@@ -862,10 +865,12 @@ cc_test_host {
         "NanoHotkeys.cpp",
         "NanoSystemsHeal.cpp",
         "NanoHakuxSetup.cpp",
+        "NanoRomSeed.cpp",
         "NanoScummvmList.cpp",
         "NanoDisplayTarget.cpp",
         "NanoTypec.cpp",
         "NanoUsbGuard.cpp",
+        "NanoWriteBuffer.cpp",
         "NanoMonitorMode.cpp",
         "NanoEmuSync.cpp",
         "NanoManual.cpp",

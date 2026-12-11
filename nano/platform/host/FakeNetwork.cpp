@@ -20,6 +20,7 @@
 
 #include <mutex>
 #include <set>
+#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -134,11 +135,11 @@ class FakeNetwork : public nanoplat::Network {
         return false;
     }
 
-    void joinWifi(const std::string& ssid, int security, const std::string& password, bool force) override {
+    bool joinWifi(const std::string& ssid, int security, const std::string& password, bool force) override {
         record("wifi join " + ssid + " " + std::to_string(security) + (force ? " force" : ""));
         std::lock_guard<std::mutex> l(mu_);
-        if (!c_.wifiOn) return;
-        if (!force && c_.connected == ssid && connectedNet()) return;
+        if (!c_.wifiOn) return true;
+        if (!force && c_.connected == ssid && connectedNet()) return false;
         FakeWifiNet* n = find(ssid);
         if (!n) {
             c_.networks.push_back(FakeWifiNet());
@@ -156,6 +157,38 @@ class FakeNetwork : public nanoplat::Network {
         } else if (n->inRange) {
             wrongKey_.insert(ssid);
         }
+        return false;
+    }
+
+    nanowifi::NetBlock wifiNetState(const std::string& ssid) override {
+        std::lock_guard<std::mutex> l(mu_);
+        nanowifi::NetBlock b;
+        const FakeWifiNet* n = find(ssid);
+        if (!n || n->savedId < 0) return b;
+        b.found = true;
+        b.everConnected = !wrongKey_.count(ssid);
+        if (wrongKey_.count(ssid)) b.reason = nanowifi::Fail::WrongPassword;
+        return b;
+    }
+
+    // As the platforms: the check and the forget under the lock joinWifi takes.
+    bool forgetFailedJoin(int savedNetId, const std::function<bool()>& stillCurrent) override {
+        if (savedNetId < 0) return false;
+        std::lock_guard<std::mutex> l(mu_);
+        if (!stillCurrent()) return false;
+        for (FakeWifiNet& n : c_.networks)
+            if (n.savedId == savedNetId) n.savedId = -1;
+        record("wifi forget-failed " + std::to_string(savedNetId));
+        return true;
+    }
+
+    std::string wifiConnectedSsidNow() override {
+        std::lock_guard<std::mutex> l(mu_);
+        return c_.wifiOn && connectedNet() ? c_.connected : std::string();
+    }
+
+    bool wifiRefusesKey(int security, const std::string& password) override {
+        return nanowifi::passwordRefused(security, password);
     }
 
     JoinCheck checkWifiJoin(const std::string& ssid) override {

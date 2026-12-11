@@ -123,6 +123,40 @@ bool Ctrl::request(const std::string& command, std::string* reply, int timeoutMs
     }
 }
 
+bool Ctrl::receive(std::string* msg, int timeoutMs, std::string* err) {
+    if (fd_ < 0) {
+        if (err) *err = "not open";
+        return false;
+    }
+    const long long deadline = monotonicMs() + std::max(0, timeoutMs);
+    for (;;) {
+        const long long left = deadline - monotonicMs();
+        if (left <= 0) {
+            if (err) *err = "timeout";
+            return false;
+        }
+        struct pollfd p = {fd_, POLLIN, 0};
+        const int r = poll(&p, 1, (int)left);
+        if (r < 0 && errno == EINTR) continue;
+        if (r < 0) {
+            if (err) *err = std::string("poll: ") + strerror(errno);
+            return false;
+        }
+        if (r == 0) continue;
+        char buf[4096];
+        ssize_t n;
+        do {
+            n = recv(fd_, buf, sizeof(buf), 0);
+        } while (n < 0 && errno == EINTR);
+        if (n < 0) {
+            if (err) *err = std::string("recv: ") + strerror(errno);
+            return false;
+        }
+        msg->assign(buf, (size_t)n);
+        return true;
+    }
+}
+
 void Ctrl::close() {
     if (fd_ >= 0) ::close(fd_);
     fd_ = -1;

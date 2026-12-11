@@ -178,28 +178,6 @@
         "select": "btn-select"
       }
     },
-    "mupen64plus_next_gles3": {
-      "library": "Mupen64Plus-Next",
-      "systems": [
-        "n64"
-      ],
-      "map": {
-        "b": "btn-a",
-        "y": "btn-b",
-        "a": "C-Right (hold R2)",
-        "x": "C-Up (hold R2)",
-        "l": "btn-l",
-        "r": "btn-r",
-        "l2": "btn-z",
-        "r2": "C-button mode (hold)",
-        "start": "btn-start",
-        "lstick": "stick-l",
-        "r_x+": "c-right",
-        "r_x-": "c-left",
-        "r_y+": "c-down",
-        "r_y-": "c-up"
-      }
-    },
     "mednafen_vb": {
       "library": "Beetle VB",
       "systems": [
@@ -331,23 +309,6 @@
           }
         }
       ]
-    },
-    "yabasanshiro": {
-      "library": "YabaSanshiro",
-      "systems": [
-        "saturn"
-      ],
-      "map": {
-        "b": "btn-a",
-        "a": "btn-b",
-        "y": "btn-x",
-        "x": "btn-y",
-        "l": "btn-c",
-        "r": "btn-z",
-        "l2": "btn-l",
-        "r2": "btn-r",
-        "start": "btn-start"
-      }
     },
     "mednafen_saturn": {
       "library": "Beetle Saturn",

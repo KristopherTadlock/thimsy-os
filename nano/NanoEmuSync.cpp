@@ -45,6 +45,16 @@ const std::vector<Item>& items() {
         {"ppsspp", "org.ppsspp.ppsspp", false, "shared_prefs", {}},
         {"m64plus", "org.mupen64plusae.v3.fzurita", false, "shared_prefs", {}},
         {"m64plus", "org.mupen64plusae.v3.fzurita", false, "files/Profiles", {}},   // controller and emulation profiles
+        // Joey64 keeps its settings as small JSON files in files/ and its launcher's in shared_prefs. Its
+        // launcher settings (files/datastore) name folders by a picked-folder grant that belongs to this
+        // install, so they are not copied: a reinstall asks for its folders again, or Thimsy's setup gives them.
+        {"joey64", "com.joeysretro.joey64", false, "shared_prefs", {}},
+        {"joey64", "com.joeysretro.joey64", false, "files/controls", {}},     // controller setup and hotkeys
+        {"joey64", "com.joeysretro.joey64", false, "files/video", {}},
+        {"joey64", "com.joeysretro.joey64", false, "files/audio", {}},
+        {"joey64", "com.joeysretro.joey64", false, "files/emulation", {}},
+        {"joey64", "com.joeysretro.joey64", false, "files/onscreen", {}},
+        {"joey64", "com.joeysretro.joey64", false, "files/savesettings", {}},
         {"dolphin", "org.dolphinemu.dolphinemu", false, "shared_prefs", {}},
         {"armsx2", "com.armsx2", false, "shared_prefs", {}},
         {"scummvm", "org.scummvm.scummvm", false, "shared_prefs", {}},
@@ -67,6 +77,94 @@ const std::vector<Item>& items() {
         {"drastic", "com.dsemu.drastic", false, "shared_prefs", {}},
     };
     return kItems;
+}
+
+const std::vector<InternalOnly>& internalOnly() {
+    static const std::vector<InternalOnly> kTable = {
+        // hakuX: HddStore.root is files/native/hdd (Partition<n> folders, the EEPROM beside them);
+        // hdd-* and .restore* are folders its disk import and backup restore make there. The save
+        // states (states/<game>/slotN.hxs) follow the card.
+        {"hakux", "com.rfandango.haku_x", "files/native", {"hdd", "hdd-*", ".restore*"}, {"states"}},
+        // Azahar and Vita3K keep everything in one user folder they cannot split (internalonly-1): all
+        // of it stays on internal storage, and the settings files follow the card (items).
+        {"azahar", "org.azahar_emu.azahar", "", {"*"}, {}, true},
+        {"vita3k", "org.vita3k.emulator", "", {"*"}, {}, true},
+    };
+    return kTable;
+}
+
+const InternalOnly* internalOnlyFor(const std::string& pkg) {
+    for (const auto& t : internalOnly()) if (!t.whole && pkg == t.pkg) return &t;
+    return nullptr;
+}
+
+const InternalOnly* wholeInternalFor(const std::string& pkg) {
+    for (const auto& t : internalOnly()) if (t.whole && pkg == t.pkg) return &t;
+    return nullptr;
+}
+
+bool staysInternal(const InternalOnly& it, const std::string& name) {
+    for (const auto& p : it.internal) {
+        if (!p.empty() && p.back() == '*') {
+            if (name.compare(0, p.size() - 1, p, 0, p.size() - 1) == 0) return true;
+        } else if (name == p) {
+            return true;
+        }
+    }
+    return false;
+}
+
+std::vector<std::string> internalNames(const InternalOnly& it) {
+    std::vector<std::string> out;
+    for (const auto& p : it.internal) if (!p.empty() && p.back() != '*') out.push_back(p);
+    return out;
+}
+
+SplitPlan planSplit(const SplitState& s) {
+    SplitPlan p;
+    if (s.folderLink) {
+        if (s.leftover) { p.leftoverFirst = true; return p; }   // its files reach the card first
+        if (!s.linkTargetThere) return p;                       // the card is out: as it is, nothing lost
+        p.copyFromCard = s.wantCopy;
+        p.swapLink = true;
+        return p;
+    }
+    if (s.folderDir) {
+        p.linkRest = true;
+        p.copyFromCard = s.wantCopy;
+        return p;
+    }
+    if (s.parentThere && s.mayMake) {
+        p.makeFolder = true;
+        p.linkRest = true;
+        p.copyFromCard = s.wantCopy;
+    }
+    return p;
+}
+
+WholePlan planWhole(const WholeState& s) {
+    WholePlan p;
+    switch (s.at) {
+        case DataAt::MovedToCard:
+            if (!s.cardThere) p.cardOut = true;   // the card is out: as it is, nothing lost
+            else if (s.hasFiles) p.copyBack = true;
+            else p.pointOnly = true;              // nothing to bring back, but the emulator must not keep filling the card
+            break;
+        case DataAt::OwnCardFolder:
+            p.leftOnCard = true;                  // the user's own choice: never moved
+            break;
+        default:
+            break;
+    }
+    return p;
+}
+
+std::string wholeReturnFolder(const std::string& base, Spot atBase, Spot atFallback, bool* usable) {
+    *usable = true;
+    if (atBase != Spot::Holds) return base;
+    if (atFallback != Spot::Holds) return base + kReturnSuffix;
+    *usable = false;
+    return std::string();
 }
 
 std::string appPath(const Item& it) {
@@ -324,10 +422,14 @@ static std::string uriDecode(const std::string& s) {
     return out;
 }
 
-std::vector<std::pair<std::string, std::string>> treeUris(const std::string& text) {
+std::vector<std::pair<std::string, std::string>> treeUris(const std::string& rawText) {
     // A grant's tree id, encoded: after content://.../tree/ (a document below it, ".../document/...",
     // names it again), or after ScummVM's /saf/ in its paths (Uri.encode leaves !'()* as they are).
     static const char* const kStarts[] = {"content://com.android.externalstorage.documents/tree/", "/saf/"};
+    // A JSON string in the settings (ARMSX2's romsDirs, written by org.json) escapes every slash as
+    // "\/", which would hide its grants: read with those as plain slashes.
+    std::string text = rawText;
+    for (size_t at = text.find("\\/"); at != std::string::npos; at = text.find("\\/", at)) text.erase(at, 1);
     std::vector<std::pair<std::string, std::string>> out;
     for (const char* start : kStarts) {
         const size_t n = strlen(start);

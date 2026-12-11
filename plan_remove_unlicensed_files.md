@@ -42,6 +42,7 @@ Still to do: build, confirm the image (section 4), commit with the patch.
 | J | Daijisho 1.5.0 | closed app, free on Play; its GitHub (TapiocaFox/Daijishou) licenses platform files and wallpapers (MIT), not the app | `apps.list` `Daijisho`, `setup.sh` `post_daijisho` (also sets it as home in full-Android mode), `mods/35-daijisho.sh` |
 | K | The rest of `ps3xmb/` | XMB icons (`icons`, `icons_ui`, `audioplayer`, `videoplayer`, `photoviewer`, `systemstatus`), `wave/*.bin`, `textures`, `gradients`, `normalmaps`, `canyon`, `backgrounds/cinfo-bg-photogallery.jpg`, `globe/earth_*.png` (likely NASA Blue Marble, public domain), the other sounds (`app_launch`, `boot_chime`, `menu_enter`, `nav_blip`, `preview`, `settings_*`, `touch_continue`, `minima_*`) | `frameworks/base/cmds/gammaos-nano/ps3xmb/**`, `Android.bp` `prebuilt_etc` modules `nano_xmb_*` |
 | L | DSi System Menu theme | `menu_ambiance.wav` is used as the DSi home BGM; `ps3xmb/nds/*` holds the "DSVec" fonts (`dsvec.ttf`, `dsvecnum.ttf`) and sprites. Recreation or rip? | `ps3xmb/audio/menu_ambiance.wav`, `ps3xmb/nds`, `NanoMenuPS3Boot.cpp` (`menu_ambiance` around lines 514-575) |
+| M0 | YabaSanshiro 2 (free build, installed from the `app-mirror-2` release) | GPL-2.0-or-later source (the project ships LICENSE as GPLv3 text and yabause/COPYING.txt as GPLv2; v1.20.55 from yabasanshiro.com/download); no APK is published, so Thimsy builds the free app from the official source (`tools/yabasanshiro2`, throw-away debug key) and mirrors the APK with its corresponding source and licence. The paid Pro build is never built or mirrored (OWNER_DECISIONS_45.md yaba2-3) | `mods/added-apps.txt`, `tools/yabasanshiro2/`, `installer/catalog/profiles/*.yaml` |
 | M | Anbernic vendor, kernel, bootloader; Unisoc blobs | from Anbernic's firmware, no explicit licence; normal custom-ROM practice | the PAC (`scripts/build.sh`, `work/`) |
 | N | Nano's GPL parts | `NanoAc3.h` wraps the vendored liba52 ("a52dec 0.7.4, GPL-2", in its header and the `Android.bp` comment) to decode AC-3 audio; `NanoOskKanji.h`, the on-screen keyboard's kanji table, is "derived from SKK-JISYO, which is GPL-licensed" (its header). Nano is Apache-2.0 (GammaOS Next's licence, `LICENSE`). What does shipping both in Nano require of the Android build, and may the Kanji table stay? It also matters for `linux_handheld_plan.md`, which keeps Nano Apache-2.0 (§3.3, decision 6) and can drop AC-3 there (risk 11) | `frameworks/base/cmds/gammaos-nano/NanoAc3.h`, the `liba52_nano` library in its `Android.bp`, `NanoOskKanji.h` |
 
@@ -55,7 +56,10 @@ Still to do: build, confirm the image (section 4), commit with the patch.
 ### 1.5 Checked and fine
 
 RetroArch, PPSSPP (including its `flash0` fonts), Flycast, Aurora Store, Brave, Magisk, Dolphin,
-ARMSX2, Azahar, WatermelonDS, Vita3K, hakuX (GPL-3.0, an xemu fork), ScummVM, Shattered Pixel
+ARMSX2, Azahar, Joey64 (GPL-3.0+, fetched from its own GitHub release), WatermelonDS, Vita3K, hakuX (GPL-3.0, an xemu fork), YabaSanshiro 2 (GPL-2.0-or-later source, built by
+`tools/yabasanshiro2`; its Google, Firebase and AndroidX libraries are proprietary or Apache-licensed
+binaries linked into the free app; its icons and art are in the GPL
+source tree and not separately licensed, to confirm), ScummVM, Shattered Pixel
 Dungeon, malisx2 (MIT, Mesa-based), the bundled ROMs and their art (`mods/rom-licenses`), the
 Colorful (Simplified) theme apart from Gilroy, Akrobat and Font Awesome, the RetroArch XMB icons
 Nano copies (CC BY). DraStic's `nds_firmware_modified.bin` is a generated settings stub (149

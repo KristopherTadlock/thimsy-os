@@ -734,7 +734,7 @@ std::string defaultSystemFor(const std::string& emulator) {
     static const std::pair<const char*, const char*> kFirst[] = {
         {"ppsspp", "psp"}, {"dolphin", "gc"}, {"azahar", "n3ds"}, {"flycast", "dreamcast"}, {"armsx2", "ps2"},
         {"vita3k", "vita"}, {"watermelonds", "nds"}, {"seedlessds", "nds"}, {"drastic", "nds"},
-        {"drastic-nano", "nds"}, {"mupen64plus-fz", "n64"}, {"scummvm", "scummvm"}, {"hakux", "xbox"},
+        {"drastic-nano", "nds"}, {"mupen64plus-fz", "n64"}, {"joey64", "n64"}, {"scummvm", "scummvm"}, {"hakux", "xbox"},
         {"portmaster", "ports"},
     };
     for (const auto& f : kFirst) if (emulator == f.first) return f.second;

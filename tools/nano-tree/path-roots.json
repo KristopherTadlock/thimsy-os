@@ -40,6 +40,8 @@
      "note": "A directory of the Linux root (the file explorer compares parents with it)."},
     {"root": "/mnt/media_rw", "disposition": "link", "linux": "/run/thimsy/media_rw",
      "note": "thimsy-session makes <id> -> /storage/<id> there for each mounted drive (the root is read-only)."},
+    {"root": "/mnt/expand", "disposition": "not-reached",
+     "note": "Android's adopted-storage mount root. NanoMenuMtp's write buffer (nano-144 writebuf) lists the drives under it to size their write-back; nothing on Linux makes it, so the loop finds none (W39-SYNC035B)."},
     {"root": "/mnt/pass_through", "disposition": "not-reached",
      "note": "Android's FUSE pass-through view of storage. NanoUsbGuard's isStoragePath (nano-144) counts a path under it as storage; nothing on Linux makes one, so no Linux path matches it."},
     {"root": "/mnt/sdcard", "disposition": "not-reached",

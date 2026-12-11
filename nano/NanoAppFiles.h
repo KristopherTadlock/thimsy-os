@@ -74,6 +74,12 @@ bool sdSameVolume(const std::string& a, const std::string& b, const std::string&
 // sdVolumeOf, and any case.
 enum SdPlace { kSdElsewhere = 0, kSdMovedBefore, kSdLeftOnCard };
 SdPlace sdCardPlace(const std::string& from, const std::string& sd, const std::string& root = std::string());
+// `path` is pkg's own app folder on the card sd (<card>/Android/data/<pkg>, or inside it), in any
+// spelling and any case. Android deletes it with the app (uninstall, Clear data), so it is not a
+// place emulator settings are kept: sdCardPlace calls it left on the card, but ARMSX2's is merged into
+// emulator_config instead.
+bool sdIsAppPrivateFolder(const std::string& path, const std::string& sd, const std::string& pkg,
+                          const std::string& root = std::string());
 
 // ---- Move Emulator Files to microSD ----
 // Azahar's own folders in its user folder (CITRA_DIRECTORY), as Azahar names them, each a pair
@@ -128,7 +134,14 @@ std::string flycastRewriteCfg(const std::string& cfg, const std::vector<std::pai
 // folders the move leaves (bios, cache, resources, logs): an absolute [Folders] entry under `from`
 // follows the folder (a relative one already does); Bios, which stays, is set to `bios` when it is
 // relative or was under `from`.
-std::string armsx2RewriteIni(const std::string& ini, const std::string& from, const std::string& to, const std::string& bios);
+// resourcesFollow: the resources folder moved too (a merge from ARMSX2's own folder on the card copies it),
+// so its absolute entry follows like the others.
+std::string armsx2RewriteIni(const std::string& ini, const std::string& from, const std::string& to, const std::string& bios,
+                             bool resourcesFollow = false);
+// ARMSX2's armsx2-settings.json after its data folder moved from `from` to `to`: every string that
+// is `from` or starts with `from` + "/" (written plain, or with Android's escaped slashes) follows.
+// Unchanged when none is. Nothing else in the text is touched.
+std::string armsx2RewriteJson(const std::string& json, const std::string& from, const std::string& to);
 
 // The same, read from the app's files under root ("" on the device). Paths as the app writes them.
 std::string ppssppMemstickAt(const std::string& root);   // "" = a folder picked through Android

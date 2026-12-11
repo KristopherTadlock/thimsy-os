@@ -17,12 +17,17 @@
 #include "NanoDiscs.h"
 
 #include <ctype.h>
+#include <errno.h>
 #include <fcntl.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+#include <zlib.h>
+
+#include <map>
 
 #include "NanoJson.h"
 
@@ -214,6 +219,258 @@ std::string saveFolder(const SaveDir& in, const std::string& contentPath) {
     return dir;
 }
 
+void readStateSettings(const std::string& cfgText, SaveDir* out) {
+    size_t p = 0;
+    while (p < cfgText.size()) {
+        size_t q = cfgText.find('\n', p);
+        if (q == std::string::npos) q = cfgText.size();
+        const std::string line = trim(cfgText.substr(p, q - p));
+        p = q + 1;
+        const size_t eq = line.find('=');
+        if (line.empty() || line[0] == '#' || eq == std::string::npos) continue;
+        const std::string key = trim(line.substr(0, eq));
+        std::string value = trim(line.substr(eq + 1));
+        if (value.size() >= 2 && value.front() == '"' && value.back() == '"') value = value.substr(1, value.size() - 2);
+        if (key == "savestate_directory") out->savefileDirectory = value;
+        else if (key == "sort_savestates_enable") out->sortByCore = value == "true";
+        else if (key == "sort_savestates_by_content_enable") out->sortByContent = value == "true";
+        else if (key == "savestates_in_content_dir") out->inContentDir = value == "true";
+    }
+}
+
+std::string statePath(const std::string& folder, const std::string& contentPath) {
+    const std::string name = stem(contentPath);
+    if (folder.empty() || name.empty()) return std::string();
+    return folder + "/" + name + ".state.auto";
+}
+
+std::string stashPath(const std::string& autoPath, int disc) {
+    static const std::string kSuffix = ".state.auto";
+    if (autoPath.size() <= kSuffix.size() ||
+        autoPath.compare(autoPath.size() - kSuffix.size(), kSuffix.size(), kSuffix) != 0)
+        return std::string();
+    // ".auto" stays last: the game list scan skips ".auto" and ".state*" files, any other ending would
+    // show up as a game.
+    return autoPath.substr(0, autoPath.size() - kSuffix.size()) +
+           (disc >= 0 ? ".nano-disc" + std::to_string(disc + 1) : std::string(".nano-prev")) + kSuffix;
+}
+
+int stateDiscOf(const Recorded& recorded, int ldciIndex, long long ldciTime) {
+    // No recorded state disc (an entry from before it was kept, or a state seen with none recorded): not
+    // known. Never guessed from the state's age against the disc index file's (see the header).
+    if (recorded.stateDisc < 0) return -1;
+    if (ldciIndex >= 0 && recorded.ldciTime > 0 && ldciTime > recorded.ldciTime) return ldciIndex;
+    return recorded.stateDisc;
+}
+
+// ---- The disc a state was really made on ----
+
+namespace {
+
+uint32_t le32(const unsigned char* p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+long long nowMillis() {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+}  // namespace
+
+std::string stateContent(const std::string& file) {
+    const unsigned char* d = (const unsigned char*)file.data();
+    const size_t n = file.size();
+    if (n < 20 || memcmp(d, "#RZIPv", 6) != 0 || d[6] != 1 || d[7] != '#')
+        return file.substr(0, kStateScanBytes);   // not RZIP: the file as it is
+    std::string out;
+    const long long deadline = nowMillis() + kStateScanMillis;
+    size_t pos = 20;
+    unsigned char buf[32768];
+    while (pos + 4 <= n && out.size() < kStateScanBytes && nowMillis() < deadline) {
+        const size_t clen = le32(d + pos);
+        pos += 4;
+        if (clen == 0) break;
+        const size_t avail = std::min(clen, n - pos);   // a cut last chunk: what there is
+        z_stream zs;
+        memset(&zs, 0, sizeof(zs));
+        if (inflateInit(&zs) != Z_OK) break;
+        zs.next_in = const_cast<unsigned char*>(d + pos);
+        zs.avail_in = (uInt)avail;
+        int rc;
+        do {
+            zs.next_out = buf;
+            zs.avail_out = sizeof(buf);
+            rc = inflate(&zs, Z_NO_FLUSH);
+            const size_t got = sizeof(buf) - zs.avail_out;
+            out.append((const char*)buf, std::min(got, kStateScanBytes - out.size()));
+        } while (rc == Z_OK && out.size() < kStateScanBytes);
+        inflateEnd(&zs);
+        if (rc != Z_STREAM_END || avail < clen) break;   // corrupt, cut or enough: what was inflated stands
+        pos += avail;
+    }
+    return out;
+}
+
+int stateContentDisc(const std::string& content, const std::vector<Disc>& discs) {
+    std::map<std::string, int> byName;   // a disc's file name -> its index, -2 when two share it
+    for (size_t i = 0; i < discs.size(); i++) {
+        const std::string name = lower(baseName(discs[i].path));
+        if (name.empty()) continue;
+        auto it = byName.find(name);
+        if (it == byName.end()) byName[name] = (int)i;
+        else it->second = -2;
+    }
+    // Only a run as long as some disc's name is looked up: most runs of binary data are not.
+    std::vector<bool> nameLen(4097, false);
+    for (const auto& kv : byName) if (kv.first.size() < nameLen.size()) nameLen[kv.first.size()] = true;
+    int found = -1;
+    const size_t n = content.size();
+    size_t i = 0;
+    while (i < n) {
+        const unsigned char c = (unsigned char)content[i];
+        if (c < 0x20 || c == 0x7f) { i++; continue; }
+        // A run of text bytes (UTF-8 names included) ends at a control byte such as the string's NUL.
+        size_t j = i, slash = std::string::npos;
+        while (j < n) {
+            const unsigned char x = (unsigned char)content[j];
+            if (x < 0x20 || x == 0x7f) break;
+            if (x == '/') slash = j;
+            j++;
+        }
+        if (slash != std::string::npos && j - slash - 1 < nameLen.size() && nameLen[j - slash - 1]) {
+            const auto it = byName.find(lower(content.substr(slash + 1, j - slash - 1)));
+            if (it != byName.end()) {
+                if (it->second < 0) return -1;   // two discs of one name: cannot tell
+                if (found >= 0 && found != it->second) return -1;   // two discs named: cannot tell
+                found = it->second;
+            }
+        }
+        i = j;
+    }
+    return found;
+}
+
+int stateFileDisc(const std::string& path, const std::vector<Disc>& discs) {
+    if (path.empty() || discs.empty()) return -1;
+    const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+    if (fd < 0) return -1;
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0) {
+        close(fd);
+        return -1;
+    }
+    std::string bytes;
+    char buf[32768];
+    ssize_t r;
+    while (bytes.size() < kStateScanBytes && (r = read(fd, buf, std::min(sizeof(buf), kStateScanBytes - bytes.size()))) > 0)
+        bytes.append(buf, (size_t)r);
+    close(fd);
+    return stateContentDisc(stateContent(bytes), discs);
+}
+
+StateStep planState(bool autoExists, int stateDisc, int chosen, bool chosenStashed) {
+    if (!autoExists) return chosenStashed ? StateStep::RestoreOwn : StateStep::None;
+    if (stateDisc >= 0 && stateDisc == chosen) return StateStep::Resume;
+    return chosenStashed ? StateStep::StashThenRestore : StateStep::StashThenFresh;
+}
+
+static bool fileExists(const std::string& p) {
+    struct stat st;
+    return stat(p.c_str(), &st) == 0 && S_ISREG(st.st_mode);
+}
+
+// Renames from -> to, and the thumbnail beside it when there is one. The state first: a failure
+// leaves the thumbnail alone.
+static bool moveState(const std::string& from, const std::string& to) {
+    if (rename(from.c_str(), to.c_str()) != 0) return false;
+    if (fileExists(from + ".png")) rename((from + ".png").c_str(), (to + ".png").c_str());
+    return true;
+}
+
+// A free unknown place for a state that has to leave its place: "<name>.nano-prev<N>.state.auto", N 2..99
+// (".auto" last, as stashPath's); "" when none is free. Never put back, like ".nano-prev".
+static std::string freePrevPath(const std::string& autoPath) {
+    static const std::string kSuffix = ".state.auto";
+    const std::string prev = stashPath(autoPath, -1);
+    if (prev.empty()) return std::string();
+    const std::string base = prev.substr(0, prev.size() - kSuffix.size());
+    for (int n = 2; n < 100; n++) {
+        const std::string p = base + std::to_string(n) + kSuffix;
+        if (!fileExists(p)) return p;
+    }
+    return std::string();
+}
+
+StateSwap swapState(const std::string& autoPath, int stateDisc, int chosen, const std::vector<Disc>* discs) {
+    StateSwap r;
+    const std::string own = stashPath(autoPath, chosen);
+    if (autoPath.empty() || own.empty() || chosen < 0) return r;
+    // What the states really hold, where that can be read: it replaces what the record said.
+    if (discs && fileExists(autoPath)) {
+        r.realDisc = stateFileDisc(autoPath, *discs);
+        if (r.realDisc >= 0) stateDisc = r.realDisc;
+    }
+    // The put aside state of the chosen disc must hold that disc: one that verifiably holds another (a
+    // state wrongly named before) is kept under the disc it holds, or as the unknown one when that
+    // place is taken, and the chosen disc starts fresh. Never onto a place that is in use, and never onto
+    // the place the current state is about to be put aside to: when no such place is free, the state stays
+    // where it is (not restored), so nothing is overwritten.
+    bool ownUsable = fileExists(own);
+    if (discs && ownUsable) {
+        const int held = stateFileDisc(own, *discs);
+        if (held >= 0 && held != chosen) {
+            ownUsable = false;
+            const bool autoStashes = fileExists(autoPath) && stateDisc != chosen;
+            const std::string autoDest = autoStashes ? stashPath(autoPath, stateDisc) : std::string();
+            const std::string right = stashPath(autoPath, held);
+            const std::string prev = stashPath(autoPath, -1);
+            const bool rightFree = !right.empty() && !fileExists(right) && right != autoDest;
+            const bool prevFree = !prev.empty() && !fileExists(prev) && prev != autoDest;
+            if (rightFree || prevFree) {
+                if (!moveState(own, rightFree ? right : prev)) {
+                    // review50: the step is still said, so a resume point of another disc that is left in
+                    // place counts as not set aside (the caller then never launches over it).
+                    r.step = planState(fileExists(autoPath), stateDisc, chosen, false);
+                    r.ok = false;
+                    return r;
+                }
+                r.relabelledTo = rightFree ? held : -1;
+            }
+        }
+    }
+    r.stateUsed = stateDisc;
+    r.step = planState(fileExists(autoPath), stateDisc, chosen, ownUsable);
+    if (r.step == StateStep::StashThenFresh || r.step == StateStep::StashThenRestore) {
+        const std::string dest = stashPath(autoPath, stateDisc);   // -1: the unknown one
+        // review50: the place may hold a state that verifiably holds another disc (one relabelled to the
+        // unknown place by an earlier pick, or one wrongly named): the rename would replace it, losing a
+        // real resume point. It is moved out of the way first, to the place of the disc it holds or else
+        // to a free numbered unknown place; only a state of the same disc, or one that names nothing, is
+        // replaced (an older one for the same disc, as before).
+        if (discs && fileExists(dest)) {
+            const int there = stateFileDisc(dest, *discs);
+            if (there >= 0 && there != stateDisc) {
+                std::string to = stashPath(autoPath, there);
+                if (to == dest || fileExists(to)) to = freePrevPath(autoPath);
+                if (to.empty()) { errno = EEXIST; r.ok = false; return r; }
+                if (!moveState(dest, to)) { r.ok = false; return r; }
+                // It held the chosen disc and went to that disc's free place: it is the chosen disc's state
+                // now, and is put back below (the disc resumes), as a stash of that disc would be.
+                if (to == own) r.step = StateStep::StashThenRestore;
+            }
+        }
+        if (!moveState(autoPath, dest)) { r.ok = false; return r; }
+        r.stashedAs = stateDisc >= 0 ? stateDisc : -1;
+    }
+    if (r.step == StateStep::RestoreOwn || r.step == StateStep::StashThenRestore) {
+        if (!moveState(own, autoPath)) r.ok = false;
+        else r.restored = true;
+    }
+    return r;
+}
+
 std::string ldciPath(const std::string& folder, const std::string& contentPath) {
     const std::string name = stem(contentPath);
     if (folder.empty() || name.empty()) return std::string();
@@ -284,6 +541,9 @@ Recorded recordedEntry(const std::string& recordText, const std::string& m3uPath
         out.disc = n;
         const njson::Value* t = e.find("time");
         if (t && t->isNumber() && t->num > 0 && t->num < 1e15) out.time = (long long)t->num;
+        out.stateDisc = e.getInt("sd", -1);
+        const njson::Value* lt = e.find("lt");
+        if (lt && lt->isNumber() && lt->num > 0 && lt->num < 1e15) out.ldciTime = (long long)lt->num;
         return out;
     }
     return out;
@@ -293,19 +553,32 @@ int recordedDisc(const std::string& recordText, const std::string& m3uPath) {
     return recordedEntry(recordText, m3uPath).disc;
 }
 
-std::string withDisc(const std::string& recordText, const std::string& m3uPath, int index, long long time) {
+std::string withDisc(const std::string& recordText, const std::string& m3uPath, int index, long long time,
+                     int stateDisc, long long ldciTime) {
     njson::Value root;
     if (recordText.empty() || !njson::parse(recordText, &root) || !root.isObject()) root = njson::Value::makeObject();
     njson::Value& discs = root.set("discs");
     if (!discs.isArray()) discs = njson::Value::makeArray();
     const std::string key = recordKey(m3uPath);
     std::vector<njson::Value> kept;
+    int sd = stateDisc;
+    long long lt = ldciTime;
+    for (auto& e : discs.arr)   // what the entry has now, for what is to be kept
+        if (e.isObject() && e.getString("m3u") == key) {
+            if (sd == (int)kKeep) sd = e.getInt("sd", -1);
+            const njson::Value* o = e.find("lt");
+            if (lt == kKeep) lt = o && o->isNumber() ? (long long)o->num : 0;
+        }
+    if (sd == (int)kKeep) sd = -1;
+    if (lt == kKeep) lt = 0;
     for (auto& e : discs.arr)
         if (e.isObject() && !e.getString("m3u").empty() && e.getString("m3u") != key) kept.push_back(std::move(e));
     njson::Value e = njson::Value::makeObject();
     e.set("m3u") = njson::Value::makeString(key);
     e.set("disc") = njson::Value::makeNumber(index < 0 ? 0 : index);
     if (time > 0) e.set("time") = njson::Value::makeNumber((double)time);
+    if (sd >= 0) e.set("sd") = njson::Value::makeNumber(sd);
+    if (lt > 0) e.set("lt") = njson::Value::makeNumber((double)lt);
     kept.push_back(std::move(e));
     if (kept.size() > kMaxRecords) kept.erase(kept.begin(), kept.begin() + (kept.size() - kMaxRecords));
     discs.arr = std::move(kept);
@@ -322,10 +595,12 @@ int readRecord(const std::string& recordFile, const std::string& m3uPath) {
     return readRecordEntry(recordFile, m3uPath).disc;
 }
 
-bool writeRecord(const std::string& recordFile, const std::string& m3uPath, int index, long long time) {
+bool writeRecord(const std::string& recordFile, const std::string& m3uPath, int index, long long time,
+                 int stateDisc, long long ldciTime) {
     std::string text;
     readSmall(recordFile, kMaxSmallFile, &text);   // none yet, or unreadable: a new record
-    const std::string next = withDisc(text, m3uPath, index, time < 0 ? (long long)::time(nullptr) : time);
+    const std::string next = withDisc(text, m3uPath, index, time < 0 ? (long long)::time(nullptr) : time, stateDisc,
+                                   ldciTime);
     const std::string tmp = recordFile + ".tmp";
     const int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (fd < 0) return false;

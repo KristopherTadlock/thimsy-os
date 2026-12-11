@@ -449,7 +449,6 @@ keep	nano_xmb/wave/wave_seq2.bin	ASSETS.md:98 REPLACE, shipped until replaced (O
 #   /system/product/fonts/Lato-* (ASSETS.md:187 KEEP)
 #   /system/product/fonts/Rubik-* (ASSETS.md:187 KEEP)
 #   /system/product/media/audio/** (ASSETS.md:188 KEEP)
-#   /system/product/media/bootanimation.zip (ASSETS.md:173 ASK)
 #   MAGISK_ES-DE_fix.zip (ASSETS.md:164 KEEP)
 #   external/roboto-fonts/Roboto-Regular.ttf (ASSETS.md:171 KEEP)
 #   gammaos/utils/battery_*.png (ASSETS.md:186 KEEP)
@@ -458,4 +457,3 @@ keep	nano_xmb/wave/wave_seq2.bin	ASSETS.md:98 REPLACE, shipped until replaced (O
 #   mods/console-pictures/images/*.webp (ASSETS.md:163 KEEP)
 #   packages/apps/GammaEQ/res/raw/preview_fast.wav (ASSETS.md:185 KEEP)
 #   scripts/bootlogo.py (ASSETS.md:170 ASK)
-#   vendor/lineage/bootanimation/bootanimation.tar (ASSETS.md:173 ASK)

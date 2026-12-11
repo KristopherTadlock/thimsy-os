@@ -15,6 +15,12 @@ apk  ARMSX2-2.9.2.apk  name=ARMSX2 PS2 emulator  package=com.armsx2  url=https:/
 # Azahar 2126.2 (Nintendo 3DS), vanilla build. GPL-3.0.
 apk  azahar-2126.2.apk  name=Azahar 3DS emulator  package=org.azahar_emu.azahar  url=https://github.com/azahar-emu/azahar/releases/download/2126.2/azahar-android-vanilla-2126.2.apk  sha256=b511d1d38012c5ab0dfdb4479335059bb89ef17acfbf0ba45e79107ed4185ba3  source=https://github.com/azahar-emu/azahar/tree/2126.2
 
+# Joey64 0.2.14 (Nintendo 64), the default N64 emulator (M64Plus FZ stays installed as a choice). GPL-3.0-or-later
+# (its core is a GPLv2+ fork of Mupen64Plus-Next). arm64-v8a only, Android 10+. Fetched from the project's own
+# GitHub release (not mirrored). It updates itself from that repository, so the pin goes stale; see
+# OWNER_DECISIONS_45.md joey64-3.
+apk  Joey64-0.2.14.apk  name=Joey64 N64 emulator  package=com.joeysretro.joey64  url=https://github.com/JoeysRetroHandhelds/Joey64/releases/download/v0.2.14/Joey64-0.2.14.apk  sha256=1dc821c8acbb0167d43b88c5f109a9180d77ad8af557d4806e8b34f2f7db2ab1  source=https://github.com/JoeysRetroHandhelds/Joey64/tree/v0.2.14
+
 # WatermelonDS 0.8.0.rc3 (Nintendo DS), a melonDS fork. GPL-3.0.
 apk  WatermelonDS-0.8.0.rc3.apk  name=WatermelonDS DS emulator  package=me.magnum.melondualds  url=https://github.com/SapphireRhodonite/WatermelonDS/releases/download/0.8.0.rc3/WatermelonDS-0.8.0.rc3.apk  sha256=275b16222b9ea7bb7e36f660b7d3d80b535a3707910578fba19ec35259f08456  source=https://github.com/SapphireRhodonite/WatermelonDS/tree/0.8.0.rc3
 
@@ -38,6 +44,27 @@ apk  hakuX-1.3.0-a7cdb5a-thimsy1.apk  name=hakuX Xbox emulator  package=com.rfan
 # Vita3K only publishes a rolling "continuous" Android build, so this exact
 # build is mirrored in this repo's releases.
 apk  vita3k-0.2.1.apk  name=Vita3K PS Vita emulator  package=org.vita3k.emulator  url=https://github.com/KristopherTadlock/thimsy-os/releases/download/app-mirror-1/vita3k-0.2.1-build4277.apk  sha256=75d2f4fc7261c99979060944c8775cd2ad361a2bbe8ac31d92a6e8df6dd84976  source=https://github.com/Vita3K/Vita3K/tree/2f68c1bf0d44753eddc8263b6a4dd23fcd928f22
+
+# YabaSanshiro 2 1.20.55 (Sega Saturn), the free build of devMiyax's emulator
+# (package org.devmiyax.yabasanshioro2, with the extra "o"; the paid Pro build
+# is .pro and must never be mirrored), an alternative to the default Beetle
+# Saturn core (nano-systems.txt). GPL (the source files say version 2 or any
+# later; https://www.yabasanshiro.com/download).
+# Thimsy build 2: its author publishes no APK (only Google Play, the App
+# Store and the GPL source), so it is built from that source by
+# tools/yabasanshiro2 (release variant, arm64-v8a, with the edits in
+# tools/yabasanshiro2/patches) and mirrored in this repo's releases with its
+# -source.tar.xz, -build-manifest.json and licence, as hakuX is. The source
+# has its cloud, ad and purchase keys removed, so those features do nothing.
+# Build 1 died as it started (the ads SDK refuses the placeholder app ID);
+# build 2 gives it an ID that belongs to no account (patches/0004), signed
+# with the same throwaway key, so it updates build 1 in place.
+# SIGNED WITH A THROWAWAY DEBUG KEY made in the build container, not this
+# project's key: the owner can re-sign the mirrored APK with the project key
+# (README: "YabaSanshiro 2 from source"), which changes the sha256 below, and
+# a copy installed from the first key must then be uninstalled before the
+# re-signed one installs.
+apk  YabaSanshiro2-1.20.55-thimsy2.apk  name=YabaSanshiro 2 Saturn emulator  package=org.devmiyax.yabasanshioro2  url=https://github.com/KristopherTadlock/thimsy-os/releases/download/app-mirror-2/YabaSanshiro2-1.20.55-thimsy2.apk  sha256=ec5e57ff997ab538e6f91e68c2cda8cc17f15360fee8694a87af1f79df597d94  source=https://github.com/KristopherTadlock/thimsy-os/releases/download/app-mirror-2/YabaSanshiro2-1.20.55-thimsy2-source.tar.xz
 
 # ScummVM 2026.3.0 (point-and-click adventure games). GPL-3.0-or-later.
 # 2026.4.0 has no Android build yet.

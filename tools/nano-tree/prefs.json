@@ -358,6 +358,7 @@
     {"match": "global:airplane_mode_on", "class": "D", "note": "Android system state behind Settings, not a pref (plan §6.3)."},
     {"match": "global:zen_mode", "class": "D", "note": "Android system state behind Settings, not a pref (plan §6.3)."},
     {"match": "global:adb_enabled", "class": "D", "note": "Android system state behind Settings, not a pref (plan §6.3)."},
+    {"match": "global:adb_wifi_enabled", "class": "D", "note": "Android system state behind Settings, not a pref (plan §6.3): Wireless Debugging, which nano-144 (wifipw48) lets on only with a network joined."},
     {"match": "global:stay_on_while_plugged_in", "class": "D", "note": "Android system state behind Settings, not a pref (plan §6.3)."},
     {"match": "global:animator_duration_scale", "class": "D", "note": "Android system state behind Settings, not a pref (plan §6.3)."},
     {"match": "global:transition_animation_scale", "class": "D", "note": "Android system state behind Settings, not a pref (plan §6.3)."},

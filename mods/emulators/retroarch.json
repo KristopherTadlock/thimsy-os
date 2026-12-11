@@ -67,10 +67,12 @@
     {"system": "wonderswancolor", "core": "mednafen_wswan"},
     {"system": "pico8", "core": "fake08"},
     {"system": "3do", "core": "opera"},
-    {"system": "saturn", "core": "yabasanshiro"}
+    {"system": "saturn", "core": "yabasanshiro"},
+    {"system": "saturn", "core": "mednafen_saturn", "devices": {"families": ["rk3588", "sm8250", "sm8550", "sm8650", "sm8750"]}}
   ],
   "notes": [
     "defaults are OA-67's light defaults (CU-CORES-2), the image's default per system on every Linux device; nds is DraStic's (drastic.json), psp PPSSPP's, scummvm ScummVM's and ports PortMaster's. The systems list every system a shipped core opens, defaults or not.",
+    "saturn follows nano-144's yaba2-2 (Beetle Saturn is the Saturn default) wherever mednafen-saturn.json shows Beetle Saturn: the strong families. Everywhere else the light yabasanshiro core stays the default until the owner settles weak devices (yaba2-4); the families list here is mednafen-saturn.json's devices block, kept equal by test_emulator_defs.py (W39-SYNC035B).",
     "Phase 0 measurements may add a device-specific default here (CU-CORES-3): gpsp for gba on rk3326 if mgba is short of full speed there.",
     "{append} is the per-launch append config LAUNCH-NANO writes in /run/thimsy (LIBRARY-FORMAT.md 4.17); it sets system_directory to the bios target.",
     "The hook is linked into RetroArch's drm_ctx (docs/linux/overlay.md); the rotation is the hook's final pass."

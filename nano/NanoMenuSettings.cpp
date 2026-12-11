@@ -54,17 +54,14 @@
 
 namespace android {
 
-namespace {
-
 // Serialize framework shell-outs so the HUD poll thread and the
 // XMB Settings threads don't pile up concurrent `cmd wifi` forks
-// (each one briefly holds a WifiService binder reply slot).
+// (each one briefly holds a WifiService binder reply slot). The firmware's
+// Network::forgetFailedJoin takes it too (review50).
 std::mutex& netHelperMutex() {
     static std::mutex m;
     return m;
 }
-
-}  // namespace
 
 // Thin popen() wrapper. gammaos-nano runs as root, so `cmd wifi` /
 // `cmd bluetooth_manager` / `dumpsys bluetooth_manager` pass their
@@ -527,7 +524,7 @@ void NanoMenu::startWifiScanAsync() {
     mWifiScanThread = std::thread([this]() { wifiScanThreadFunc(); });
 }
 
-void NanoMenu::connectToSavedWifi(int savedNetId) {
+void NanoMenu::connectToSavedWifi(int savedNetId, bool wizard) {
     // AOSP Android 14's `cmd wifi` has no "connect to saved network by
     // ID" subcommand. Kicking a scan and hoping auto-join picks the
     // right network doesn't actually switch between two saved networks
@@ -543,19 +540,38 @@ void NanoMenu::connectToSavedWifi(int savedNetId) {
     // same 35s so it remains visible throughout the full
     // disconnect-scan-connect-maybe-retry cycle (cross-band switches
     // on congested 5 GHz need 20-25s end-to-end).
+    //
+    // The outcome is published (wifiAttemptPublish): the Wi-Fi list says why a switch failed (a
+    // saved key that was refused, a network out of range), and the wizard's Save page shows it.
+    const int gen = wifiAttemptBegin(std::string(), nanowifi::kSecWpa2, wizard);
     mWifiStatusMsg = trDyn("Connecting...");
     mWifiStatusMsgUntilMs = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now().time_since_epoch()).count() + 35000;
     mDisplayDirty = true;
-    std::thread([this, savedNetId]() {
+    std::thread([this, savedNetId, gen]() {
+        // The saved network's name and security, to read why it failed.
+        std::string ssid;
+        int security = nanowifi::kSecWpa2;
+        for (const auto& e : nanoplat::get().net->wifiLists().saved) {
+            if (e.savedNetId == savedNetId) { ssid = e.ssid; security = e.security; break; }
+        }
+        {   // the outcome names the network (the Wi-Fi list's message and password prompt)
+            std::lock_guard<std::mutex> lk(mWifiAttemptMutex);
+            if (mWifiAttemptGen.load() == gen) { mWifiAttemptSsid = ssid; mWifiAttemptSecurity = security; }
+        }
         bool ok = nanoplat::get().net->connectSavedWifi(savedNetId);
         // Stop showing "Connecting..." the moment the helper returns.
         // Without this the HUD ran out the full 35s budget regardless
         // of how fast the real switch landed, so the UI looked frozen
         // long after the switch had already completed.
         if (ok) {
-            mWifiStatusMsg.clear();
-            mWifiStatusMsgUntilMs = 0;
+            wifiAttemptPublish(gen, true, nanowifi::Fail::None, false);
+        } else if (ssid.empty()) {
+            wifiAttemptPublish(gen, false, nanowifi::Fail::Unknown, false);
+        } else {
+            // One look at why (the helper already waited its 30 s): the saved key refused, the
+            // network out of range, or nothing heard.
+            wifiAwaitOutcome(gen, ssid, security, true, nullptr, true, /*keepProfile=*/true);
         }
         // Rebuild the list immediately so the connected marker and
         // selection land before the follow-up scan fires. refreshWifiList
@@ -566,19 +582,52 @@ void NanoMenu::connectToSavedWifi(int savedNetId) {
     }).detach();
 }
 
+// The SSID has a saved Wi-Fi profile now that has connected before (read before a connect: a wrong key
+// then never forgets it). A saved network that never connected (an earlier try timed out) is not kept,
+// so it is never left saved with a bad key (wifipw-4). The platform's record (Network::wifiNetState).
+static bool wifiSavedNow(const std::string& ssid) {
+    const nanowifi::NetBlock b = nanoplat::get().net->wifiNetState(ssid);
+    return b.found && b.everConnected;
+}
+
 void NanoMenu::addAndConnectWifi(const std::string& ssid, int security,
-                                 const std::string& password, bool force) {
+                                 const std::string& password, bool force, bool wizard) {
+    const int gen = wifiAttemptBegin(ssid, security, wizard);
+    // A key the platform would refuse before it ever tried the network (a WPA2 key under 8
+    // characters; review50: Network::wifiRefusesKey) is said at once, and the password asked for
+    // again, instead of a connect that can only fail.
+    if (nanoplat::get().net->wifiRefusesKey(security, password)) {
+        wifiAttemptPublish(gen, false, nanowifi::Fail::BadPassword, false);
+        return;
+    }
     mWifiStatusMsg = trDyn("Connecting...");
     mWifiStatusMsgUntilMs = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now().time_since_epoch()).count() + 22000;
     mDisplayDirty = true;
-    std::thread([this, ssid, security, password, force]() {
-        nanoplat::get().net->joinWifi(ssid, security, password, force);
+    std::thread([this, ssid, security, password, force, gen]() {
+        // review50: a network saved before this attempt (Change Password, a re-entered key) keeps its
+        // profile when the new key is refused: Android resets "ever connected" with the new key, so
+        // the classifier alone would forget a network joined for months, with its settings.
+        const bool wasSaved = wifiSavedNow(ssid);
+        // The platform saves the network and starts the connect (Network::joinWifi; it leaves a
+        // working link to this network alone unless force, an explicit "Change Password").
+        const bool cmdFailed = nanoplat::get().net->joinWifi(ssid, security, password, force);
+        // Verify the association instead of firing a scan right away. A scan kicked
+        // while the supplicant is still associating can abort the association on a
+        // flaky driver - exactly the first-boot setup-wizard window - which left the
+        // user "saved" but never actually connected (the wizard would still show
+        // "Save completed" and offer the connectivity test). wifiAwaitOutcome polls the live
+        // SSID and the platform's reason for the network; if nothing associated and no reason came
+        // (a silent no-association), it starts the connect once more after 12 s - the flaky
+        // first-boot case. Refresh from cached results at the end (no start-scan) so the
+        // (Connected) marker updates without disturbing the link.
+        std::function<void()> retry;
+        if (!force) retry = [ssid, security, password]() {
+            (void)nanoplat::get().net->joinWifi(ssid, security, password, false);
+        };
+        wifiAwaitOutcome(gen, ssid, security, cmdFailed, retry ? &retry : nullptr, false, wasSaved);
         refreshWifiList();
     }).detach();
-    // Watch the outcome so a wrong password produces a clear message + re-prompt
-    // rather than an endless silent retry (secure networks only).
-    if (security != 0 && security != 4) wifiConnectWatch(ssid, security);
 }
 
 // Apply the Internet Connection wizard's advanced settings (static IP, DNS, proxy, MTU) and join the
@@ -607,9 +656,19 @@ void NanoMenu::connectWithWizardSettings() {
     mWifiStatusMsgUntilMs = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now().time_since_epoch()).count() + 20000;
     mDisplayDirty = true;
-    std::thread([this, ssid, security, key, ip]() {
+    // The same outcome as the plain connect (the wizard's Save page waits for it, nano-144
+    // wifipw48): the platform applies the settings and associates; the look afterwards says
+    // whether the network came up and, if not, why.
+    const int gen = wifiAttemptBegin(ssid, security, true);
+    if (nanoplat::get().net->wifiRefusesKey(security, key)) {
+        wifiAttemptPublish(gen, false, nanowifi::Fail::BadPassword, false);
+        return;
+    }
+    std::thread([this, ssid, security, key, ip, gen]() {
+        const bool wasSaved = wifiSavedNow(ssid);   // review50: as addAndConnectWifi
         // static-IP apply + associate + DHCP (the firmware's command has its 30 s limit)
         (void)nanoseam::wificonfig::joinWifiWithConfig(ssid, security, key, ip);
+        wifiAwaitOutcome(gen, ssid, security, false, nullptr, true, wasSaved);
         startWifiScanAsync();
     }).detach();
 }
@@ -675,7 +734,7 @@ void NanoMenu::handleWifiScreenSelect() {
         // can Connect / Change Password / Forget. This replaces the old "reconnect
         // with the saved key" behaviour, which had no way to correct a wrong saved
         // password -- the framework just silently retried the bad key. See
-        // wifiConnectWatch for the wrong-password surfacing.
+        // wifiAwaitOutcome for the wrong-password surfacing.
         openWifiManage(e);
         return;
     }
@@ -744,30 +803,185 @@ void NanoMenu::handleWifiScreenY() {
 // Wi-Fi manage dialog (saved-network Connect / Change Password / Forget)
 // ---------------------------------------------------------------------------
 
-void NanoMenu::wifiConnectWatch(const std::string& ssid, int security) {
-    // Only secure networks can fail on a wrong password.
-    if (security == 0 || security == 4) return;
-    std::thread([this, ssid, security]() {
-        // Poll ~16s for either a successful association to `ssid` or a
-        // wrong-password disable. `cmd wifi status` gives the live SSID;
-        // `dumpsys wifi` exposes the per-network disable reason.
-        for (int i = 0; i < 32; i++) {
-            usleep(500 * 1000);
-            const nanoplat::Network::JoinCheck check = nanoplat::get().net->checkWifiJoin(ssid);
-            if (check == nanoplat::Network::JoinCheck::Connected) return;  // connected: generic flow clears the HUD
-            if (check == nanoplat::Network::JoinCheck::WrongPassword) {
-                int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
-                        std::chrono::steady_clock::now().time_since_epoch()).count();
-                mWifiStatusMsg = std::string(trDyn("Wrong password")) + ": " + ssid;
-                mWifiStatusMsgUntilMs = now + 9000;
-                mWifiRepromptSsid = ssid;
-                mWifiRepromptSecurity = security;
-                mWifiRepromptPending.store(true);
-                mDisplayDirty = true;
-                return;
+// ---------------------------------------------------------------------------
+// The outcome of a connect attempt (NanoWifiResult.h)
+// ---------------------------------------------------------------------------
+
+static int64_t wifiSteadyMs() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+// Start an attempt: the latest one is the only one whose outcome counts, and anything left from
+// the one before (a password prompt still armed, a result not yet shown) goes.
+int NanoMenu::wifiAttemptBegin(const std::string& ssid, int security, bool wizard) {
+    std::lock_guard<std::mutex> lk(mWifiAttemptMutex);
+    mWifiAttemptSsid = ssid;
+    mWifiAttemptSecurity = security;
+    mWifiAttemptWizard = wizard;
+    mWifiAttemptForgotten = false;
+    mWifiAttemptFail = nanowifi::Fail::None;
+    mWifiAttemptState.store(WAS_PENDING);
+    mWifiAttemptFresh.store(false);
+    mWifiRepromptPending.store(false);
+    mWifiAttemptStartMs.store(wifiSteadyMs());
+    const int gen = mWifiAttemptGen.load() + 1;
+    mWifiAttemptGen.store(gen);
+    return gen;
+}
+
+void NanoMenu::wifiAttemptPublish(int gen, bool connected, nanowifi::Fail fail, bool forgotten) {
+    {
+        std::lock_guard<std::mutex> lk(mWifiAttemptMutex);
+        if (mWifiAttemptGen.load() != gen) return;   // a newer attempt began: this one is history
+        mWifiAttemptFail = fail;
+        mWifiAttemptForgotten = forgotten;
+        mWifiAttemptState.store(connected ? WAS_CONNECTED : WAS_FAILED);
+    }
+    mWifiAttemptFresh.store(true);
+    mDisplayDirty = true;
+}
+
+// The Wi-Fi list takes a finished attempt's outcome here, on the input thread (the worker never
+// touches the list's message or the password prompt itself). The wizard's Save page draws its own
+// outcome, so an attempt that began there is left to it.
+void NanoMenu::wifiAttemptApply() {
+    if (!mWifiAttemptFresh.load(std::memory_order_relaxed)) return;
+    if (!mWifiAttemptFresh.exchange(false)) return;
+    std::string ssid;
+    int security, state;
+    bool wizard, forgotten;
+    nanowifi::Fail fail;
+    {
+        std::lock_guard<std::mutex> lk(mWifiAttemptMutex);
+        ssid = mWifiAttemptSsid;
+        security = mWifiAttemptSecurity;
+        wizard = mWifiAttemptWizard;
+        forgotten = mWifiAttemptForgotten;
+        fail = mWifiAttemptFail;
+        state = mWifiAttemptState.load();
+    }
+    if (wizard) return;
+    if (state == WAS_CONNECTED) {
+        mWifiStatusMsg.clear();   // "Connecting..." is over
+        mWifiStatusMsgUntilMs = 0;
+        mDisplayDirty = true;
+        return;
+    }
+    if (state != WAS_FAILED) return;
+    std::string msg = trDyn(nanowifi::messageFor(fail, forgotten));
+    if (!forgotten && !ssid.empty()) msg += ": " + ssid;
+    mWifiStatusMsg = msg;
+    mWifiStatusMsgUntilMs = wifiSteadyMs() + 9000;
+    // Ask for the password again, with the network's name kept, when the list is what the user is
+    // looking at (a prompt armed for later would pop up out of nowhere).
+    if (nanowifi::shouldReprompt(fail) && mMenuState == MENU_WIFI && !ssid.empty()) {
+        mWifiRepromptSsid = ssid;
+        mWifiRepromptSecurity = security;
+        mWifiRepromptPending.store(true);
+    }
+    mDisplayDirty = true;
+}
+
+int NanoMenu::wifiAttemptView(nanowifi::Fail* fail, bool* forgotten, std::string* ssid) {
+    std::lock_guard<std::mutex> lk(mWifiAttemptMutex);
+    if (fail) *fail = mWifiAttemptFail;
+    if (forgotten) *forgotten = mWifiAttemptForgotten;
+    if (ssid) *ssid = mWifiAttemptSsid;
+    return mWifiAttemptState.load();
+}
+
+// Look at the attempt until it connects, fails or runs out of time, and publish how it ended.
+// Once a second: the platform's connected network (is the link up on this network) and its record
+// of the network (Network::wifiNetState: why it is disabled). Android decides a wrong key at once for
+// a network that never connected, and after three failures for one that did, so the wait is longer
+// for that one (nanowifi::budgetMs). At the end of the wait the scan results say whether the network was ever
+// in range. A network that never connected and was refused its key is forgotten, so no bad key is
+// left saved. FINALLOOK: one look, then a verdict whatever it finds (the helper already waited).
+void NanoMenu::wifiAwaitOutcome(int gen, const std::string& ssid, int /*security*/, bool connectCmdFailed,
+                                const std::function<void()>* retry, bool finalLook, bool keepProfile) {
+    using nanowifi::Fail;
+    bool retried = retry == nullptr || !*retry;
+    const int64_t lookStartMs = wifiSteadyMs();
+    for (;;) {
+        if (mWifiAttemptGen.load() != gen) return;   // a newer attempt took over: nothing to say
+        const int64_t elapsed = wifiSteadyMs() - mWifiAttemptStartMs.load();
+        nanowifi::Observation o;
+        o.connectCmdFailed = connectCmdFailed;
+        o.connected = nanoplat::get().net->wifiListRadio().connectedSsid == ssid;
+        // review50: the platform reads its record without the shared helper lock
+        // (Network::wifiNetState): a read that the render path's helper calls must not wait behind.
+        if (!o.connected) o.block = nanoplat::get().net->wifiNetState(ssid);
+        o.elapsedMs = elapsed;
+        if (finalLook) {
+            // The helper may return before Android has reported a refused key or finished a slow
+            // association, so the verdict waits a short grace period (10 s) for the connection or
+            // a reason; only then does the wait count as run out.
+            o.elapsedMs = (wifiSteadyMs() - lookStartMs >= 10000)
+                    ? std::max<int64_t>(elapsed, nanowifi::budgetMs(o.block.everConnected)) : 0;
+        }
+        if (!o.connected && o.block.reason == Fail::None
+                && o.elapsedMs >= nanowifi::budgetMs(o.block.everConnected)) {
+            const auto scanned = nanoplat::get().net->wifiLists().scanned;
+            if (!scanned.empty()) {
+                o.visible = 0;
+                for (const auto& s : scanned) if (s.ssid == ssid) { o.visible = 1; break; }
             }
         }
-    }).detach();
+        const nanowifi::Verdict v = nanowifi::classify(o);
+        if (v.state == nanowifi::Verdict::Connected) {
+            wifiAttemptPublish(gen, true, Fail::None, false);
+            return;
+        }
+        if (v.state == nanowifi::Verdict::Failed) {
+            bool forgotten = false;
+            if (!keepProfile && o.block.found && nanowifi::shouldForget(v.fail, o.block.everConnected)) {
+                for (const auto& e : nanoplat::get().net->wifiLists().saved) {
+                    if (e.ssid != ssid || e.savedNetId < 0) continue;
+                    // review50: the check and the forget under the lock the platform's joins take, so
+                    // a newer attempt's connect cannot slip between them and lose its profile.
+                    forgotten = nanoplat::get().net->forgetFailedJoin(
+                            e.savedNetId, [this, gen] { return mWifiAttemptGen.load() == gen; });
+                    if (!forgotten) return;   // a newer attempt took over: nothing to say
+                    break;
+                }
+            }
+            ALOGW("wifi connect to \"%s\" failed: %s%s", ssid.c_str(), nanowifi::messageFor(v.fail, false),
+                  forgotten ? " (profile removed)" : "");
+            wifiAttemptPublish(gen, false, v.fail, forgotten);
+            return;
+        }
+        if (!retried && elapsed >= 12000) {   // a silent no-association: one more try
+            retried = true;
+            if (mWifiAttemptGen.load() != gen) return;   // never re-add an old key over a newer attempt's
+            (*retry)();
+        }
+        usleep(1000 * 1000);
+    }
+}
+
+// Joined to a Wi-Fi network: the cached state the status poll keeps, then one live look (the cache
+// lags a connection made a moment ago).
+bool NanoMenu::wifiConnectedNow() {
+    {
+        std::lock_guard<std::mutex> lk(mNetStateMutex);
+        if (mWifiLevel == kWifiLevel_Connected) return true;
+    }
+    // review50: without the shared lock (a worker's gammaos-net connect holds it for up to 30 s, and
+    // this runs on the input thread: the switch froze Nano), bounded to 2 s.
+    return !nanoplat::get().net->wifiConnectedSsidNow().empty();
+}
+
+// Wireless Debugging may turn on only on a joined network. Android's own switch refuses the same
+// way (WirelessDebuggingEnabler: a toast "Please connect to a Wi-Fi network", the switch back
+// Off, nothing written), and AdbDebuggingManager would write the setting back to 0 on its own
+// otherwise, with no word. So nothing is written here, the switch stays as it was, and the notice
+// says why. Turning it off is always allowed.
+bool NanoMenu::adbWifiRefused(const char* key, const std::string& val) {
+    if (strcmp(key, "adb_wifi_enabled") != 0 || val != "1") return false;
+    if (nanowifi::adbWifiToggleAllowed(true, wifiConnectedNow())) return false;
+    showXmbMessage(trDyn("Please connect to a Wi-Fi network"), std::string(), 240);
+    return true;
 }
 
 void NanoMenu::openWifiManage(const WifiNetEntry& e) {
@@ -828,8 +1042,7 @@ void NanoMenu::wifiManageActivate() {
     switch (action) {
     case WMA_CONNECT:
         if (netId >= 0) {
-            connectToSavedWifi(netId);
-            wifiConnectWatch(ssid, security);   // surface a wrong saved password
+            connectToSavedWifi(netId);   // publishes how it ended (a refused saved key shows and re-prompts)
         }
         break;
     case WMA_CHANGE_PW: {
