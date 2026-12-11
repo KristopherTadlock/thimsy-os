@@ -45,6 +45,7 @@ NanoMameProfiles_test	NanoJson.cpp NanoRaConfig.cpp NanoOwnedFiles.cpp	-
 NanoManual_test	NanoManual.cpp	-
 NanoMenuUtils_test	NanoJson.cpp NanoRaConfig.cpp NanoOwnedFiles.cpp	-
 NanoMonitorMode_test	NanoMonitorMode.cpp	-
+NanoMonitorPolicy_test	NanoMonitorPolicy.cpp	-
 NanoMonitor_test	-	-
 NanoMoveApp_test	-	-
 NanoMoveGate_test	-	-
