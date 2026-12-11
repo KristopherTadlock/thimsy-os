@@ -128,6 +128,17 @@ class TestD30Net(NetCase):
         self.assertEqual(d[0][d[0].index("-s") + 1], "/" + DHCP_SCRIPT)
         self.assertIn("wpa_cli failed", self.w.boot_log())
 
+    def test_the_image_hostname_only_while_the_kernel_has_none(self) -> None:
+        # W40-C9: thimsy-session's SystemName sets the name from System Name before rcD runs.
+        self.props(**{"persist.thimsy.wifi.enabled": "0"})
+        self.w.write("etc/hostname", "thimsy\n")
+        self.w.write("proc/sys/kernel/hostname", "(none)\n")
+        self.w.run(D30, "start")
+        self.assertEqual(self.args_of("hostname"), [["-F", "/etc/hostname"]])
+        self.w.write("proc/sys/kernel/hostname", "kris-s-pad\n")
+        self.w.run(D30, "start")
+        self.assertEqual(len(self.args_of("hostname")), 1)
+
     def test_stop_ends_wpa_cli_udhcpc_and_wpa_supplicant(self) -> None:
         self.w.write("run/thimsy/net/active", "ip=dhcp\n")
         for f in ("wpa_cli", "udhcpc", "wpa_supplicant"):

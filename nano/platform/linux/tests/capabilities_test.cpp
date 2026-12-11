@@ -156,6 +156,7 @@ TEST_F(CapabilityRulesTest, NeverAndDefines) {
     std::unique_ptr<nanoplat::Capabilities> caps = nanolinux::caps::create();
     EXPECT_FALSE(caps->has(Cap::Notifications));       // Never: no marker turns it on
     EXPECT_FALSE(caps->has(Cap::AppButtonMappings));
+    EXPECT_FALSE(caps->has(Cap::BatterySaver));        // W40-C9: Android's alone
     EXPECT_TRUE(caps->has(Cap::FactoryReset));         // its marker
     EXPECT_FALSE(caps->has(Cap::Applications));        // a runtime key, not a marker
     // This test program is built without the feature defines.
