@@ -16,6 +16,7 @@ NanoButtonMapArcade_test	NanoButtonMapArcade.cpp	-
 NanoButtonMapNano_test	NanoJson.cpp NanoBiosCatalog.cpp NanoEsdeSystemName.cpp NanoAppFiles.cpp NanoBiosUtil.cpp NanoDeviceKeys.cpp NanoButtonMap.cpp NanoButtonMapReaders.cpp NanoButtonMapArcade.cpp NanoSystemsHeal.cpp	@ps3xmb openssl/evp.h openssl/sha.h zlib.h
 NanoButtonMapReaders_test	NanoJson.cpp NanoBiosCatalog.cpp NanoEsdeSystemName.cpp NanoAppFiles.cpp NanoBiosUtil.cpp NanoButtonMap.cpp NanoButtonMapReaders.cpp NanoButtonMapArcade.cpp NanoSystemsHeal.cpp	@ps3xmb openssl/evp.h openssl/sha.h zlib.h
 NanoButtonMap_test	NanoJson.cpp NanoBiosCatalog.cpp NanoEsdeSystemName.cpp NanoAppFiles.cpp NanoBiosUtil.cpp NanoDeviceKeys.cpp NanoButtonMap.cpp NanoButtonMapReaders.cpp NanoButtonMapArcade.cpp NanoSystemsHeal.cpp	@ps3xmb openssl/evp.h openssl/sha.h zlib.h
+NanoCanvasTurn_test	-	-
 NanoCatalog_test	NanoJson.cpp NanoEsdeSystemName.cpp NanoLaunch.cpp NanoSystemsHeal.cpp	@ps3xmb
 NanoCloseLabel_test	-	-
 NanoConfirm_test	-	-

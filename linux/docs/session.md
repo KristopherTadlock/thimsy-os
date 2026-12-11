@@ -148,6 +148,7 @@ as before. An unnumbered module request is answered with its prefix (`perf:ok`).
 | `sys.thimsy.display.hdmi` | session (`DisplayRoute`) | `1` while any HDMI connector reads connected, at once (also during a game: the stage's unplug watch reads the connector's own sysfs status for an external `--output`). |
 | `sys.thimsy.display.external` | session (`DisplayRoute`) | `1` when device.json lists an output: Nano's `Cap::ExternalDisplay` (the External Display rows and the mode key). |
 | `sys.thimsy.display.shown` | Nano (its Linux Display) | What Nano shows on now (a connector name or `panel`), written after each splash and cleared as its scanout begins. |
+| `sys.thimsy.display.rotation` | Nano (its Linux Display) | The turn in degrees of its picture on what it shows on: the panel's rotation, 0 on an output; written after each splash. The overlay draws the Quick Menu turned by it (ORIENT, CU-W40-D4-1). |
 | `sys.thimsy.display.panel_notice` | Nano (its Linux Display) | `1` while Nano asks for the built-in screen for a dock notice (FEATURE-GAPS D-10). |
 | `sys.gammaos.display.arranged` | Nano (its Linux Display) | Android's key, which Nano's `dockArrangeWaiting` reads: `docked` on the monitor, `mirror` on the panel for a dock notice while docked, else empty. |
 | `ro.thimsy.audio.volume_control` | `device.json` props | The ALSA control the volume keys set (default `Master`). |

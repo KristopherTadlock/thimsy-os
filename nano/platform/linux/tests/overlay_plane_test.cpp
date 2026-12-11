@@ -886,11 +886,14 @@ TEST_F(PlaneTest, TheSeamInTheOverlayProcess) {
     ol::Spec spec;
     spec.width = 1920;   // readyToRun's guess: the layer's own size wins
     spec.height = 1080;
+    // ORIENT (W40-D4a): the buffers are at the portrait panel's mode; the home published its turn.
+    property_set("sys.thimsy.display.rotation", "270");
     ol::Created made;
     ASSERT_TRUE(ol::create(spec, &made));
     EXPECT_EQ(made.window, nullptr);   // Nano draws into the plane's canvas
     EXPECT_EQ(made.width, 480);
     EXPECT_EQ(made.height, 640);
+    EXPECT_EQ(made.turnDeg, 270);      // Nano lays out 640x480 and draws turned
     EXPECT_TRUE(ol::ready());
     EXPECT_EQ(gpu.count("import "), 3);
 

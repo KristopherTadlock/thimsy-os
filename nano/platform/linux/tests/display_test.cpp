@@ -162,6 +162,11 @@ TEST(LinuxDisplayRotation, Sources) {
     EXPECT_EQ(rotationFromDegrees("0"), 0);
     EXPECT_EQ(rotationFromDegrees("45"), -1);
     EXPECT_EQ(rotationFromDegrees(""), -1);
+    EXPECT_EQ(rotationFromSfOrientation("ORIENTATION_90"), 90);
+    EXPECT_EQ(rotationFromSfOrientation("ORIENTATION_180\n"), 180);
+    EXPECT_EQ(rotationFromSfOrientation("ORIENTATION_270"), 270);
+    EXPECT_EQ(rotationFromSfOrientation("ORIENTATION_0"), 0);
+    EXPECT_EQ(rotationFromSfOrientation("sideways"), 0);  // as drmEarlySplash reads it
 }
 
 TEST(LinuxDisplayCreate, NeedsKms) { EXPECT_TRUE(create(nullptr) == nullptr); }
@@ -402,6 +407,28 @@ TEST_F(DisplayTest, NoOutputNamedShowsOnThePanel) {
     EXPECT_EQ(rec.joined(), "splash(-1) orientation rot=90");  // no output asked for, none read
     EXPECT_EQ(propOr("sys.thimsy.display.shown"), "panel");
     EXPECT_EQ(propOr("sys.gammaos.display.arranged", ""), "");  // no monitor in the arrangement
+}
+
+// ORIENT (W40-D4a): the overlay process turns the Quick Menu by what Nano publishes.
+TEST_F(DisplayTest, TheRotationIsPublishedForTheOverlay) {
+    rec.orientation = "Right Side Up";
+    make()->startScanout(-1, false, nullptr);
+    EXPECT_EQ(propOr("sys.thimsy.display.rotation"), "90");
+}
+
+TEST_F(DisplayTest, TheSurfaceFlingerRotationIsPublished) {
+    property_set("ro.surface_flinger.primary_display_orientation", "ORIENTATION_270");
+    make()->startScanout(-1, false, nullptr);
+    EXPECT_EQ(propOr("sys.thimsy.display.rotation"), "270");
+}
+
+TEST_F(DisplayTest, AnOutputPublishesNoRotation) {
+    property_set("sys.thimsy.display.output", "HDMI-A-1");
+    property_set("sys.thimsy.display.docked", "1");
+    property_set("sys.thimsy.display.rotation", "90");  // an earlier Nano's, on the panel
+    rec.orientation = "Right Side Up";
+    make()->startScanout(-1, false, nullptr);
+    EXPECT_EQ(propOr("sys.thimsy.display.rotation"), "0");
 }
 
 // An earlier Nano's value is cleared before the splash, so the session never takes it for this one's.

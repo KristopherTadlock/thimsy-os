@@ -27,6 +27,7 @@
 //     a relayout carried from this launch's earlier overlay (sys.thimsy.overlay.layout), else the size
 //     predicted from the output (DisplayOverlayPlane.h predictSize; Q-1-docked: the TV's mode when
 //     docked). There is no window: Nano draws into the canvas, which stays bound over its pbuffer.
+//     The turn is the panel's rotation the home published (ORIENT, NanoCanvasTurn.h).
 //     The game pause gets the layer's gate (LinuxGamePause::setGate, overlay.md 2A.8);
 //   - show, hide (and setCrop's visibility), the gate: `show`, `hide`, `pause on`, `pause off`, in
 //     order with the frames; the heartbeat runs while the menu is shown or the gate holds;
@@ -43,6 +44,7 @@
 
 #include <EGL/egl.h>
 
+#include <cstdlib>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -52,6 +54,7 @@
 #include <log/log.h>
 
 #include "GamePause.h"
+#include "NanoCanvasTurn.h"
 #include "NanoPlatform.h"
 #include "display/Display.h"
 #include "display/DisplayOverlayPlane.h"
@@ -161,7 +164,11 @@ bool create(const Spec& spec, Created* out) {
     }
     out->width = size.w;
     out->height = size.h;
-    ALOGI("overlay layer: made, %dx%d, drawn into the plane's canvas", size.w, size.h);
+    // ORIENT (W40-D4a): the buffers are at the game's mode, the panel's own, so the Quick Menu is drawn
+    // turned by the panel's rotation, as the home is (Display.h kRotationKey; 0 on an output).
+    out->turnDeg = android::canvasturn::normalized(atoi(storeValue(nanolinux::display::kRotationKey).c_str()));
+    ALOGI("overlay layer: made, %dx%d, drawn into the plane's canvas turned %d degrees", size.w, size.h,
+          out->turnDeg);
     handGateToGamePause(gamePauseGate());
     return true;
 }

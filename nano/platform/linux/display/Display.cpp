@@ -360,6 +360,10 @@ class LinuxDisplay : public nanoplat::Display {
     // dockArrangeWaiting reads (nanodisplay::arrangedAsAsked).
     void publish() {
         setProp(kShownKey, onOutput_ ? output_ : std::string(kPanelOutput));
+        // The turn applyRotation gave (drmEarlySplash's own from the SurfaceFlinger property).
+        int deg = 0;
+        if (!onOutput_) deg = rotation_ >= 0 ? rotation_ : rotationFromSfOrientation(prop(kSfOrientationKey));
+        setProp(kRotationKey, std::to_string(deg < 0 ? 0 : deg));
         std::string arranged;
         if (onOutput_) {
             arranged = "docked";
@@ -600,6 +604,15 @@ int rotationFromFbcon(const std::string& text) {
     if (t == "2") return 180;
     if (t == "3") return 270;
     return -1;
+}
+
+int rotationFromSfOrientation(const std::string& text) {
+    // drmEarlySplash's reading (NanoMenuDrm.cpp): any other value is 0 there.
+    const std::string t = trimmed(text);
+    if (t == "ORIENTATION_90") return 90;
+    if (t == "ORIENTATION_180") return 180;
+    if (t == "ORIENTATION_270") return 270;
+    return 0;
 }
 
 int rotationFromDegrees(const std::string& text) {

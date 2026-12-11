@@ -600,6 +600,7 @@
     "nano:NanoBacklight.h",
     "nano:NanoBootChime.h",
     "nano:NanoBtStable.h",
+    "nano:NanoCanvasTurn.h",
     "nano:NanoDeviceKeys.h",
     "nano:NanoDisplayTargetSf.h",
     "nano:NanoHotkeys.h",
@@ -745,6 +746,7 @@
     "lib:libdrm:drm.h",
     "lib:libdrm:drm_fourcc.h",
     "lib:libdrm:drm_mode.h",
+    "nano:NanoCanvasTurn.h",
     "nano:NanoMenuDrm.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/Log.h",
@@ -800,6 +802,7 @@
   "NanoMenuEffects.cpp": {
    "includes": [
     "lib:gles:GLES2/gl2.h",
+    "nano:NanoCanvasTurn.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuDrm.h",
     "nano:NanoMenuPS3.h",
@@ -2528,6 +2531,7 @@
   },
   "platform/host/DrmHost.cpp": {
    "includes": [
+    "nano:NanoCanvasTurn.h",
     "nano:NanoMenuDrm.h",
     "nano:platform/host/HostControl.h",
     "shim:compat/include/cutils/properties.h",
@@ -3148,6 +3152,7 @@
   "platform/linux/OverlayLayer.cpp": {
    "includes": [
     "lib:egl:EGL/egl.h",
+    "nano:NanoCanvasTurn.h",
     "nano:NanoPlatform.h",
     "nano:platform/linux/GamePause.h",
     "nano:platform/linux/display/Display.h",
@@ -5037,6 +5042,12 @@
     "nano:NanoSystemsHeal.h",
     "nano:test/unit/nano_test_fs.h",
     "nano:test/unit/nano_test_util.h"
+   ]
+  },
+  "test/unit/NanoCanvasTurn_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoCanvasTurn.h"
    ]
   },
   "test/unit/NanoCatalog_test.cpp": {
@@ -8632,6 +8643,12 @@
    }
   },
   "test/unit/NanoButtonMap_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoCanvasTurn_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],
