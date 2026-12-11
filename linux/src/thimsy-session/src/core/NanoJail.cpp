@@ -62,7 +62,7 @@ std::vector<std::string> planJail(const std::string& devDir, const std::vector<s
 }
 
 const std::vector<std::string>& jailDirMasks() {
-    static const std::vector<std::string> dirs = {"/sys/class/typec"};
+    static const std::vector<std::string> dirs = {"/sys/class/typec", "/sys/kernel/config"};
     return dirs;
 }
 

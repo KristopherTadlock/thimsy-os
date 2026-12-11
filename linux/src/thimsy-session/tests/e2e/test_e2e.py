@@ -395,7 +395,7 @@ class BootDrivesKeysAndRequests(SessionCase):
         self.assertEqual(self.r.read("/run/thimsy/session/jail.plan").split(),
                          ["/dev/mmcblk0", "/dev/mmcblk0boot0", "/dev/mmcblk0p1"])
         # Android's USB-C role flipper must not find a port (NanoJail.h, audit defect 4).
-        self.assertEqual(self.r.read("/run/thimsy/session/jail.dirs").split(), ["/sys/class/typec"])
+        self.assertEqual(self.r.read("/run/thimsy/session/jail.dirs").split(), ["/sys/class/typec", "/sys/kernel/config"])
         self.assertIn("thimsy-session: nano started", self.r.read("/dev/kmsg"))
         v = self.volumes()
         self.assertEqual(v, {"version": 1, "volumes": []})
@@ -589,7 +589,7 @@ class LateEmmc(SessionCase):
         wait_for(lambda: self.ran("thimsy-nano"), what="Nano")
         wait_for(lambda: os.path.exists(self.r.p("/run/thimsy/session/jail.plan")), what="the first plan")
         self.assertEqual(self.r.read("/run/thimsy/session/jail.plan").split(), [])
-        self.assertEqual(self.r.read("/run/thimsy/session/jail.dirs").split(), ["/sys/class/typec"])
+        self.assertEqual(self.r.read("/run/thimsy/session/jail.dirs").split(), ["/sys/class/typec", "/sys/kernel/config"])
         time.sleep(0.3)
         self.assertEqual(len(self.ran("thimsy-nano")), 1)
         for n, data in self.saved.items():
@@ -1047,6 +1047,86 @@ class Leds(SessionCase):
         wait_for(lambda: self.prop("sys.thimsy.session.done") == "1:ok", what="leds:refresh answered")
         self.set_prop("sys.thimsy.session.request", "2:leds:dance")
         wait_for(lambda: self.prop("sys.thimsy.session.done").startswith("2:error:"), what="a bad leds verb")
+        self.assertIsNone(self.proc.poll())
+
+
+class UsbTransfer(SessionCase):
+    """USB file transfer (W40-D8c; modules/Usb.h, mtp_plan.md M4): on a device whose device.json has
+    a usb.gadget block and whose UDC exists, the Usb module makes the configfs gadget at start, and
+    after Nano's first frame a computer on the cable gets a config, umtprd (the tool directory's, on
+    fake hardware) and the UDC's bind; the UDC's state makes it connected, and unplugging ends it.
+    On fake hardware the binds and the queue's messages are lines in /run/fake-hw/usb.log."""
+
+    GADGET = "/sys/kernel/config/usb_gadget/thimsy"
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        dj = json.loads(json.dumps(DEVICE_JSON))
+        dj["model"] = "Anbernic RG ARC-D"
+        dj["usb"] = {"gadget": {"udc": "fcc00000.usb", "role": "peripheral", "cable": "extcon",
+                                "max_speed": "high-speed"}}
+        r.write("/usr/share/thimsy/device.json", json.dumps(dj))
+        r.write("/sys/class/udc/fcc00000.usb/state", "not attached\n")
+        r.write("/sys/class/extcon/extcon0/state", "USB=0\nUSB-HOST=0\nSDP=0\nCDP=0\nDCP=0\n")
+        r.write("/run/thimsy/unit-serial", "c3d9b8674f4b94f6\n")
+        r.write("/run/thimsy/props/sys.thimsy.nano.first_frame", "1")
+        r.tool("umtprd", LONG_RUNNING)
+
+    def cable(self, state: str) -> None:
+        self.r.write("/sys/class/extcon/extcon0/state", state)
+        msg = "change@/devices/fake/extcon0\nACTION=change\nSUBSYSTEM=extcon\n\n"
+        fd = os.open(self.r.p("/run/fake-hw/uevent"), os.O_WRONLY | os.O_NONBLOCK)
+        os.write(fd, msg.encode())
+        os.close(fd)
+
+    def gadget(self, rel: str) -> str:
+        return self.r.read(self.GADGET + "/" + rel).strip()
+
+    def test_a_computer_connects_and_unplugs(self):
+        wait_for(lambda: self.prop("sys.thimsy.usb.supported") == "1", what="file transfer supported")
+        wait_for(lambda: self.prop("sys.thimsy.usb.state") == "unplugged", what="unplugged")
+        self.assertEqual(self.gadget("idVendor"), "0x1d6b")
+        self.assertEqual(self.gadget("idProduct"), "0x0100")
+        self.assertEqual(self.gadget("strings/0x409/manufacturer"), "Thimsy")
+        self.assertEqual(self.gadget("strings/0x409/product"), "Anbernic RG ARC-D")
+        self.assertRegex(self.gadget("strings/0x409/serialnumber"), r"^[0-9A-F]{16}$")
+        self.assertEqual(self.gadget("max_speed"), "high-speed")
+        self.assertTrue(os.path.islink(self.r.p(self.GADGET + "/configs/c.1/ffs.mtp")))
+        self.assertEqual(self.ran("umtprd"), [])
+        # A charger is not a computer.
+        self.cable("USB=0\nDCP=1\n")
+        wait_for(lambda: self.prop("sys.thimsy.usb.state") == "charger", what="a charger")
+        self.assertEqual(self.ran("umtprd"), [])
+        # A computer: a config, the responder and the UDC's bind.
+        self.cable("USB=1\nSDP=1\n")
+        wait_for(lambda: self.ran("umtprd"), what="umtprd started")
+        self.assertEqual(self.ran("umtprd")[0], "umtprd -conf " + self.r.p("/run/thimsy/usb/umtprd.conf"))
+        conf = self.r.read("/run/thimsy/usb/umtprd.conf")
+        self.assertIn("loop_on_disconnect 0\n", conf)
+        self.assertIn('manufacturer "Thimsy"\n', conf)
+        self.assertIn("usb_max_packet_size 0x200\n", conf)
+        self.assertNotIn("sync_when_close", conf)
+        self.assertEqual(conf.count("storage "), 16)
+        wait_for(lambda: self.gadget("UDC") == "fcc00000.usb", what="the UDC bound")
+        pid = int(self.r.read("/run/thimsy/usb/umtprd.pid").strip())
+        self.assertEqual(self.prop("sys.thimsy.usb.responder"), str(pid))
+        self.assertEqual(self.prop("sys.thimsy.usb.state"), "connecting")
+        # The host configures the device.
+        self.r.write("/sys/class/udc/fcc00000.usb/state", "configured\n")
+        wait_for(lambda: self.prop("sys.thimsy.usb.state") == "connected", what="connected")
+        self.set_prop("sys.thimsy.session.request", "1:usb:transfer:on")
+        wait_for(lambda: self.prop("sys.thimsy.session.done") == "1:ok", what="usb:transfer:on answered")
+        self.assertEqual(len(self.ran("umtprd")), 1)   # a connection that is up is kept
+        # Unplugged: unbound, the responder stopped, and the next connection gets a new serial.
+        self.r.write("/sys/class/udc/fcc00000.usb/state", "not attached\n")
+        self.cable("USB=0\nSDP=0\n")
+        wait_for(lambda: self.prop("sys.thimsy.usb.state") == "unplugged", what="unplugged again")
+        self.assertEqual(self.prop("sys.thimsy.usb.responder"), "")
+        self.assertEqual(self.gadget("UDC"), "")
+        self.assertEqual(self.prop("sys.thimsy.usb.serial"), "1")
+        wait_for(lambda: not os.path.exists(self.r.p("/run/thimsy/usb/umtprd.pid")), what="the pid file gone")
+        self.set_prop("sys.thimsy.session.request", "2:usb:transfer:off")
+        wait_for(lambda: self.prop("sys.thimsy.session.done").startswith("2:error:"), what="a bad usb verb")
         self.assertIsNone(self.proc.poll())
 
 

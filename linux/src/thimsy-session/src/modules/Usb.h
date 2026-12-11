@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Thimsy OS contributors
+//
+// The Usb module: USB file transfer on Linux (MTP-A; mtp_plan.md stage M4; W40-D8c; linux/docs/
+// session.md "Usb"; DECISIONS.md CU-W40-D8-3). The handheld is the USB device and uMTP-Responder
+// (umtprd) answers the computer; the session owns the gadget and the responder, since Nano may not
+// write configfs (OA-27). core/UsbGadget.h has the rules, io/UsbIo.h the system calls.
+//
+//   - Supported (sys.thimsy.usb.supported=1, which shows Nano's File Transfer row through
+//     Cap::Mtp) when device.json has a usable usb.gadget block, its UDC exists and the gadget,
+//     FunctionFS and the slots' folder could be made at the session's start. Otherwise 0, with the
+//     reason in the log, and nothing else happens.
+//   - Always on, as nano-144 (CU-W40-D8-2): after Nano's first frame (sys.thimsy.nano.first_frame,
+//     latched), a computer on the cable (an extcon uevent, or the UDC's state for cable "udc") gets
+//     a connection: the slots' drives bound, umtprd.conf rendered, umtprd started, the UDC bound
+//     (core/UsbGadget.h). Unplug, a charger, sleep (a step before the sync) or the session's stop
+//     end it: unbind, SIGTERM, the binds detached, sys.thimsy.usb.serial bumped.
+//   - Nano's request usb:transfer:on (the File Transfer row): "ok", keeping a connection that is up
+//     and trying a failed one again now; "error:unsupported" where the gadget is not.
+//   - The drives: at each sys.thimsy.volumes.serial the module reads volumes.json and moves the slot
+//     table (core/UsbGadget.h SlotTable). While a connection runs, a drive that went is unmounted on
+//     the computer ("unmount:<slot name>", once the UDC is configured) and its bind detached; a new
+//     one is bound and mounted ("mount:<slot name>"). A message the queue refuses (EAGAIN) is sent
+//     again at the next look at the UDC (every second while a connection runs).
+//   - Publishes sys.thimsy.usb.state, sys.thimsy.usb.responder (umtprd's pid while it runs for a
+//     connection; Nano's transfer watch, OA-81, reads its byte count) and sys.thimsy.usb.serial.
+//
+// Nothing per frame: a timer only while a connection is up or coming up (the UDC's state, once a
+// second), during a bind's retries and a back-off, or always once a second for cable "udc".
+#pragma once
+
+#include <array>
+#include <memory>
+#include <string>
+
+#include "core/Module.h"
+#include "core/UsbGadget.h"
+#include "io/UsbIo.h"
+
+namespace thimsy {
+namespace session {
+
+class UsbModule : public Module {
+ public:
+    UsbModule() = default;
+    explicit UsbModule(std::unique_ptr<usb::UsbIo> io) : io_(std::move(io)) {}
+
+    static constexpr int kSleepRank = sleeprank::kBacklight + 50;   // after the backlight, before the sync
+    static constexpr int kWakeRank = sleeprank::kWakeWifi + 60;
+    static constexpr const char* kStepOff = "end-connection";
+    static constexpr const char* kStepOn = "read-cable";
+
+    const char* name() const override { return "Usb"; }
+    void declare(Declarations& d) override;
+    bool start(Context& ctx) override;
+    void stop(Context& ctx) override;
+    std::string onRequest(Context& ctx, const Request& r) override;
+    void onUevent(Context& ctx, const Uevent& ev) override;
+    void onKeyChanged(Context& ctx, const std::string& key, const std::string& value) override;
+    void onTimer(Context& ctx, int id) override;
+    void onSleepStep(Context& ctx, SleepPhase phase, const std::string& id) override;
+
+    // For the tests.
+    const usb::Connection& connection() const { return conn_; }
+    const usb::SlotTable& slotTable() const { return table_; }
+
+ private:
+    static constexpr int kTick = 1;
+
+    void readCable(Context& ctx);
+    void readDrives(Context& ctx);
+    void run(Context& ctx);
+    void startResponder(Context& ctx);
+    void detachAll();
+    void flush(Context& ctx);
+    void publish(Context& ctx);
+
+    std::unique_ptr<usb::UsbIo> io_;
+    usb::Gadget gadget_;
+    usb::Connection conn_;
+    usb::SlotTable table_;
+    usb::SlotSync sync_;
+    std::array<uint64_t, usb::kSlotCount> bound_{};   // the filling bound on each slot's folder (0: none)
+    pid_t pid_ = 0;                                    // the responder this module started last
+    bool noExtconLogged_ = false;
+};
+
+std::unique_ptr<Module> makeUsbModule();
+
+}  // namespace session
+}  // namespace thimsy
