@@ -88,11 +88,18 @@ int tp_menu_take_events(tp_menu* m, tp_menu_ev* out, int cap) {
     return n;
 }
 
+static int is_rescue_slot(int idx) { return idx >= TP_MENU_RESCUE_FIRST && idx < TP_MENU_SLOTS; }
+
+/* A buffer goes back to the one who draws into it: the overlay hears `release`; thimsy-rescue
+ * paints its two in turn and needs no line. */
 static void release(tp_menu* m, int idx) {
-    if (idx < 0 || idx >= TP_MENU_BUFS || m->buf[idx] == TP_BUF_ABSENT) return;
+    if (idx < 0 || idx >= TP_MENU_SLOTS || m->buf[idx] == TP_BUF_ABSENT) return;
     m->buf[idx] = TP_BUF_FREE;
-    ev(m, TP_EV_RELEASE, idx);
+    if (!is_rescue_slot(idx)) ev(m, TP_EV_RELEASE, idx);
 }
+
+/* thimsy-rescue's buffer is still on screen after its hide or its loss: it comes down. */
+static int rescue_left(const tp_menu* m) { return !m->rescue && is_rescue_slot(m->plane); }
 
 int tp_menu_gate(const tp_menu* m) { return m->pause_on && m->path != TP_MP_NONE; }
 
@@ -126,7 +133,7 @@ void tp_menu_use(tp_menu* m, int first) {
     if (m->active_first == first) return;
     m->active_first = first;
     m->config_gen++;
-    if (m->ready >= 0 && (m->ready < first || m->ready >= first + TP_MENU_SET_SIZE)) {
+    if (m->ready >= 0 && m->ready < TP_MENU_BUFS && (m->ready < first || m->ready >= first + TP_MENU_SET_SIZE)) {
         release(m, m->ready); /* drawn for the other set's plane */
         m->ready = -1;
     }
@@ -174,7 +181,8 @@ static void repick(tp_menu* m) {
         snprintf(m->reported_reason, sizeof(m->reported_reason), "%s", m->reason);
         ev(m, TP_EV_PATH, (int)m->path);
     }
-    if (p != was && p == TP_MP_D && m->pause_on) ev(m, TP_EV_FROZEN, 0); /* after `path`: Nano renders opaque */
+    if (p != was && p == TP_MP_D && m->pause_on && !m->rescue)
+        ev(m, TP_EV_FROZEN, 0); /* after `path`: Nano renders opaque */
     ensure_set(m);
     sync_gate(m);
 }
@@ -185,7 +193,7 @@ void tp_menu_init(tp_menu* m) {
     memset(m, 0, sizeof(*m));
     m->path = TP_MP_NONE;
     m->reported = (tp_menu_path)-1;
-    m->ready = m->plane = m->inflight_old = -1;
+    m->ready = m->plane = m->inflight_old = m->rescue_ready = -1;
     m->frame_period_ns = DEFAULT_PERIOD_NS;
     m->facts.atomic_ok = m->facts.universal_ok = 1; /* not tried yet */
     m->facts.set0_linear = 1;
@@ -201,8 +209,8 @@ void tp_menu_new_config(tp_menu* m) { m->config_gen++; }
 
 void tp_menu_display_gone(tp_menu* m) {
     int i;
-    for (i = 0; i < TP_MENU_BUFS; i++) m->buf[i] = TP_BUF_ABSENT;
-    m->ready = m->plane = m->inflight_old = -1;
+    for (i = 0; i < TP_MENU_SLOTS; i++) m->buf[i] = TP_BUF_ABSENT;
+    m->ready = m->plane = m->inflight_old = m->rescue_ready = -1;
     m->inflight = 0;
     m->inflight_answer = 0;
     m->putback_fails = 0;
@@ -273,6 +281,10 @@ void tp_menu_connected(tp_menu* m, int64_t now) {
 
 void tp_menu_lost(tp_menu* m) {
     m->connected = 0;
+    if (m->rescue) { /* the stage killed a stuck overlay: the CPU menu stays */
+        m->ov_shown = m->ov_pause = 0;
+        return;
+    }
     take_down(m);
     sync_gate(m);
 }
@@ -284,6 +296,10 @@ void tp_menu_heartbeat(tp_menu* m, int64_t now) { m->alive_ns = now; }
 void tp_menu_frame(tp_menu* m, int idx, int64_t now) {
     m->alive_ns = now;
     if (idx < 0 || idx >= TP_MENU_BUFS || m->buf[idx] == TP_BUF_ABSENT) return;
+    if (m->rescue) { /* the CPU menu owns the screen: Nano may draw into it again */
+        if (m->buf[idx] == TP_BUF_FREE) ev(m, TP_EV_RELEASE, idx);
+        return;
+    }
     if (idx < m->active_first || idx >= m->active_first + TP_MENU_SET_SIZE) {
         if (m->buf[idx] == TP_BUF_FREE) ev(m, TP_EV_RELEASE, idx); /* drawn for a set no longer used */
         return;
@@ -297,6 +313,10 @@ void tp_menu_frame(tp_menu* m, int idx, int64_t now) {
 void tp_menu_show(tp_menu* m, int64_t now) {
     m->alive_ns = now;
     if (!m->connected) return;
+    if (m->rescue) {
+        m->ov_shown = 1;
+        return;
+    }
     m->want_shown = 1;
     m->shown_sent = 0;
     m->hide_pending = 0;
@@ -309,6 +329,11 @@ void tp_menu_show(tp_menu* m, int64_t now) {
 
 void tp_menu_hide(tp_menu* m, int64_t now) {
     m->alive_ns = now;
+    if (m->rescue) { /* nothing of the overlay's is on screen; a hide lifts its pause too */
+        m->ov_shown = m->ov_pause = 0;
+        ev(m, TP_EV_HIDDEN, 0);
+        return;
+    }
     m->want_shown = 0;
     m->shown_sent = 0;
     if (m->ready >= 0) {
@@ -327,6 +352,10 @@ void tp_menu_hide(tp_menu* m, int64_t now) {
 
 void tp_menu_pause(tp_menu* m, int on, int64_t now) {
     m->alive_ns = now;
+    if (m->rescue) {
+        m->ov_pause = on;
+        return;
+    }
     if (on) {
         m->lift_wanted = 0;
         if (!m->pause_on) {
@@ -342,7 +371,104 @@ void tp_menu_pause(tp_menu* m, int on, int64_t now) {
 }
 
 void tp_menu_frozen_changed(tp_menu* m) {
-    if (m->path == TP_MP_D && m->pause_on) ev(m, TP_EV_FROZEN, 0);
+    if (m->path == TP_MP_D && m->pause_on && !m->rescue) ev(m, TP_EV_FROZEN, 0);
+}
+
+/* ---- The CPU Quick Menu ----------------------------------------------------------------------- */
+
+void tp_menu_rescue_connected(tp_menu* m) { m->rescue_connected = 1; }
+
+void tp_menu_rescue_made(tp_menu* m) {
+    int i;
+    for (i = TP_MENU_RESCUE_FIRST; i < TP_MENU_SLOTS; i++) m->buf[i] = TP_BUF_FREE;
+    m->rescue_ready = -1;
+    if (is_rescue_slot(m->ready)) m->ready = -1;
+}
+
+void tp_menu_rescue_dropped(tp_menu* m) {
+    int i;
+    for (i = TP_MENU_RESCUE_FIRST; i < TP_MENU_SLOTS; i++) m->buf[i] = TP_BUF_ABSENT;
+    m->rescue_ready = -1;
+    if (is_rescue_slot(m->ready)) m->ready = -1;
+    if (is_rescue_slot(m->plane)) m->plane = -1;
+    if (is_rescue_slot(m->inflight_old)) m->inflight_old = -1;
+}
+
+int tp_menu_rescue_on_screen(const tp_menu* m) {
+    return is_rescue_slot(m->plane) || (m->inflight && is_rescue_slot(m->inflight_old));
+}
+
+void tp_menu_rescue_frame(tp_menu* m, int idx) {
+    int slot;
+    if (idx < 0 || idx >= TP_RESCUE_BUFS) return;
+    slot = TP_MENU_RESCUE_FIRST + idx;
+    if (m->buf[slot] == TP_BUF_HELD) {
+        /* Painted in the buffer on screen (the rescue paints its two in turn and did not wait):
+         * the plane scans it out as it is. */
+        if (m->plane == slot && !m->inflight) ev(m, TP_EV_PRESENTED, idx);
+        return;
+    }
+    if (m->buf[slot] != TP_BUF_FREE) return;
+    m->buf[slot] = TP_BUF_READY;
+    if (!m->rescue) { /* its first frame comes before its `show` */
+        if (m->rescue_ready >= 0) release(m, m->rescue_ready);
+        m->rescue_ready = slot;
+        return;
+    }
+    if (m->ready >= 0) release(m, m->ready); /* superseded before it was put out */
+    m->ready = slot;
+}
+
+void tp_menu_rescue_show(tp_menu* m, int64_t now) {
+    (void)now;
+    if (!m->rescue_connected || m->rescue) return;
+    m->ov_shown = m->want_shown && m->connected;
+    m->ov_pause = m->pause_on && !m->lift_wanted && m->connected;
+    if (m->ready >= 0) release(m, m->ready); /* the overlay's frame not yet put out */
+    m->ready = m->rescue_ready;
+    m->rescue_ready = -1;
+    if (m->hide_pending) { /* the overlay's menu will not come back under this one */
+        m->hide_pending = 0;
+        ev(m, TP_EV_HIDDEN, 0);
+    }
+    m->rescue = 1;
+    m->want_shown = 1;
+    m->shown_sent = 1; /* `shown` is the overlay's line, and the overlay did not ask */
+    m->lift_wanted = 0;
+    m->pause_on = 1;   /* nano-144's CPU menu suspends the app: here the gate (2A.5) */
+    m->config_gen++;   /* its XBGR8888 on the plane, not the overlay's format: TEST_ONLY first */
+    repick(m);
+    sync_gate(m);
+}
+
+void tp_menu_rescue_hide(tp_menu* m, int64_t now) {
+    const int shown = m->ov_shown && m->connected, paused = m->ov_pause && m->connected;
+    if (!m->rescue) return;
+    m->rescue = 0;
+    m->ov_shown = m->ov_pause = 0;
+    if (is_rescue_slot(m->ready)) {
+        release(m, m->ready);
+        m->ready = -1;
+    }
+    m->want_shown = shown;
+    m->shown_sent = 0;
+    m->hide_pending = 0;
+    m->alive_ns = now; /* the overlay's watchdog starts again from now */
+    m->config_gen++;   /* the overlay's format again */
+    if (paused) {
+        repick(m);
+        if (m->path == TP_MP_D) ev(m, TP_EV_FROZEN, 0); /* Nano renders over the game again */
+    } else {
+        lift(m); /* (d): after the put-back */
+    }
+    sync_gate(m);
+}
+
+void tp_menu_rescue_lost(tp_menu* m, int64_t now) {
+    tp_menu_rescue_hide(m, now);
+    if (m->rescue_ready >= 0) release(m, m->rescue_ready);
+    m->rescue_ready = -1;
+    m->rescue_connected = 0;
 }
 
 /* ---- Commits ---------------------------------------------------------------------------------- */
@@ -371,7 +497,7 @@ void tp_menu_plan_game(tp_menu* m, tp_menu_plan* p) {
         p->mech = TP_MECH_PLANE;
         p->idx = m->ready;
         p->test_first = m->tested_gen != m->config_gen;
-    } else if (!m->want_shown && m->plane >= 0) {
+    } else if ((!m->want_shown || rescue_left(m)) && m->plane >= 0) {
         p->touch = 1;
         p->mech = TP_MECH_PLANE;
     }
@@ -395,7 +521,7 @@ void tp_menu_plan_solo(tp_menu* m, int64_t now, tp_menu_plan* p) {
         p->mech = mech_of(m->path);
         p->idx = m->ready;
         p->test_first = m->tested_gen != m->config_gen;
-    } else if ((!m->want_shown || m->lift_wanted) && m->plane >= 0) {
+    } else if ((!m->want_shown || m->lift_wanted || rescue_left(m)) && m->plane >= 0) {
         p->touch = 1;
         p->mech = mech_of(m->path);
         p->put_back = p->mech == TP_MECH_PRIMARY;
@@ -416,7 +542,7 @@ void tp_menu_committed(tp_menu* m, const tp_menu_plan* p, int ok, int blocking, 
     if (game) m->last_game_ns = now;
     if (!ok) return;
     complete_inflight(m); /* the kernel took this commit, so the one before it is complete */
-    if (game && m->pause_on && m->path == TP_MP_D) ev(m, TP_EV_FROZEN, 0); /* a flip that beat the gate */
+    if (game && m->pause_on && m->path == TP_MP_D && !m->rescue) ev(m, TP_EV_FROZEN, 0); /* a flip that beat the gate */
     if (p == NULL || !p->touch) return;
     m->putback_fails = 0;
     old = m->plane;
@@ -427,6 +553,7 @@ void tp_menu_committed(tp_menu* m, const tp_menu_plan* p, int ok, int blocking, 
     }
     m->plane = p->idx;
     m->plane_mech = p->mech;
+    if (is_rescue_slot(p->idx)) ev(m, TP_EV_PRESENTED, p->idx - TP_MENU_RESCUE_FIRST);
     if (p->idx >= 0 && m->want_shown && !m->shown_sent) {
         answer = TP_EV_SHOWN;
         m->shown_sent = 1;
@@ -481,7 +608,7 @@ int tp_menu_solo_failed(tp_menu* m, const tp_menu_plan* p, int64_t now) {
 /* ---- Path (c) --------------------------------------------------------------------------------- */
 
 int tp_menu_quad_idx(const tp_menu* m) {
-    if (m->path != TP_MP_C || !m->want_shown) return -1;
+    if (m->path != TP_MP_C || !m->want_shown || m->rescue) return -1; /* the CPU menu never draws with GL */
     return m->ready >= 0 ? m->ready : m->plane;
 }
 
@@ -517,7 +644,7 @@ static void sooner(int64_t* next, int64_t t) {
 
 int tp_menu_tick(tp_menu* m, int64_t now, int64_t* next_ns) {
     int fired = 0;
-    const int armed = m->connected && (m->want_shown || m->pause_on);
+    const int armed = m->connected && (m->want_shown || m->pause_on) && !m->rescue;
     int64_t next = 0;
     if (armed && now - m->alive_ns >= TP_MENU_HEARTBEAT_NS) {
         fired = 1;
@@ -529,7 +656,7 @@ int tp_menu_tick(tp_menu* m, int64_t now, int64_t* next_ns) {
     if (m->hide_pending && m->plane >= 0 && m->plane_mech == TP_MECH_QUAD && m->last_game_ns != 0 &&
         now - m->last_game_ns >= TP_MENU_SILENT_PERIODS * m->frame_period_ns)
         tp_menu_quad_drawn(m, -1); /* (c) and no swap since the hide: nothing more of ours is drawn */
-    if (m->connected && (m->want_shown || m->pause_on)) sooner(&next, m->alive_ns + TP_MENU_HEARTBEAT_NS);
+    if (m->connected && (m->want_shown || m->pause_on) && !m->rescue) sooner(&next, m->alive_ns + TP_MENU_HEARTBEAT_NS);
     if (m->inflight) sooner(&next, m->inflight_ns + INFLIGHT_SETTLE_PERIODS * m->frame_period_ns);
     if (m->hide_pending && m->plane_mech == TP_MECH_QUAD)
         sooner(&next, (m->last_game_ns ? m->last_game_ns : now) + TP_MENU_SILENT_PERIODS * m->frame_period_ns);
@@ -539,7 +666,7 @@ int tp_menu_tick(tp_menu* m, int64_t now, int64_t* next_ns) {
         if (p.touch) {
             sooner(&next, now);
         } else if ((m->path == TP_MP_A || m->path == TP_MP_D) &&
-                   ((m->want_shown && m->ready >= 0) || (!m->want_shown && m->plane >= 0))) {
+                   ((m->want_shown && m->ready >= 0) || ((!m->want_shown || rescue_left(m)) && m->plane >= 0))) {
             /* waiting for the game to go silent */
             sooner(&next, m->last_game_ns + TP_MENU_SILENT_PERIODS * m->frame_period_ns);
         }

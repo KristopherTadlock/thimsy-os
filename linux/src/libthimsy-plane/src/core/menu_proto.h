@@ -60,6 +60,26 @@
  *
  * The hook re-sends its last `shader`, `grid`, `target` and `path` lines after every connect, so a
  * respawned overlay learns them.
+ *
+ * rescue.sock (the CPU Quick Menu, overlay.md 8.1; W40-D13): the same rules (SOCK_SEQPACKET, one
+ * ASCII line per message, fds as SCM_RIGHTS), with thimsy-rescue as the server. Its other end is
+ * nano/platform/linux/rescue/RescueSocket.h.
+ *
+ * hook -> rescue
+ *   hello <w> <h> <rot>        at connect: the menu buffer's size in panel pixels (the game's mode)
+ *                              and the clockwise turn from the menu's picture to the panel
+ *   buffers <w> <h> <stride>   + 2 fds   the answer to `alloc`: two linear dumb buffers in
+ *                              XBGR8888 (NanoCpuRaster's RGBX bytes), stride in bytes
+ *   presented <idx>            the commit that put buffer idx on screen returned
+ *
+ * rescue -> hook
+ *   alloc                      make the two buffers (once per connection)
+ *   frame <idx>                buffer idx (0 or 1) is painted
+ *   show | hide                the CPU menu over the game, the game held by the gate (2A.5), or the
+ *                              game again
+ *
+ * A new connection is a display change for thimsy-rescue, so the hook reconnects when the game's
+ * mode changes or its display is torn down.
  */
 #ifndef THIMSY_PLANE_MENU_PROTO_H
 #define THIMSY_PLANE_MENU_PROTO_H
@@ -144,6 +164,28 @@ int tp_proto_grid(char* out, size_t cap, const char* state);
 int tp_proto_target(char* out, size_t cap, const char* target);
 
 const char* tp_alpha_name(tp_alpha_form a);
+
+/* ---- rescue.sock -------------------------------------------------------------------------------- */
+
+#define TP_RESCUE_BUFS 2
+#define TP_RESCUE_FORMAT 0x34324258u /* DRM_FORMAT_XBGR8888 ('XB24'): R, G, B, X in memory */
+
+typedef enum { TP_RMSG_UNKNOWN = 0, TP_RMSG_ALLOC, TP_RMSG_FRAME, TP_RMSG_SHOW, TP_RMSG_HIDE } tp_rmsg_kind;
+
+typedef struct {
+    tp_rmsg_kind kind;
+    int idx; /* frame: 0 or 1 */
+} tp_rmsg;
+
+/* One message from thimsy-rescue, as tp_proto_parse reads overlay.sock's: 1 for a well-formed line,
+ * 0 for anything else (m->kind TP_RMSG_UNKNOWN). */
+int tp_rescue_parse(const char* line, size_t len, tp_rmsg* m);
+
+/* The hook's lines to thimsy-rescue, with a trailing newline. rot is 0, 90, 180 or 270 (any other
+ * value is written as 0). */
+int tp_rescue_hello(char* out, size_t cap, uint32_t w, uint32_t h, int rot);
+int tp_rescue_buffers(char* out, size_t cap, uint32_t w, uint32_t h, uint32_t stride);
+int tp_rescue_presented(char* out, size_t cap, int idx);
 
 /* The first word of a line ("shader", "path", ...), for the sticky lines kept across reconnects:
  * copies at most cap - 1 bytes into out. */
