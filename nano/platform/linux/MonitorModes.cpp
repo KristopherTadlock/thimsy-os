@@ -1,0 +1,364 @@
+/*
+ * Copyright (C) 2026 The Thimsy OS Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// Linux's monitor modes (MonitorModes.h; CU-W40-D7-2) and its side of the MonitorModes seam
+// (platform/seams/MonitorModes.h).
+
+#define LOG_TAG "ThimsyMonitorModes"
+
+#include "MonitorModes.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+#include <atomic>
+#include <sstream>
+
+#include <cutils/properties.h>
+#include <log/log.h>
+
+#include "NanoPlatform.h"
+#include "platform/seams/MonitorModes.h"
+
+namespace nanolinux {
+namespace monitormodes {
+
+using android::monpolicy::Mode;
+
+float exactHz(const DrmMode& m) {
+    const uint64_t frame = (uint64_t)m.htotal * m.vtotal;
+    if (m.clockKhz == 0 || frame == 0) return (float)m.vrefresh;
+    return (float)((double)m.clockKhz * 1000.0 / (double)frame);
+}
+
+std::string edidPath(const std::string& connector) { return "/sys/class/drm/card0-" + connector + "/edid"; }
+
+std::string formatSession(const std::map<std::string, Mode>& modes) {
+    std::string out;
+    for (const auto& e : modes) {
+        if (e.first.empty() || e.first.find_first_of(" \t\n") != std::string::npos) continue;
+        out += e.first + " " + android::monpolicy::text(e.second) + "\n";
+    }
+    return out;
+}
+
+std::map<std::string, Mode> parseSession(const std::string& text) {
+    std::map<std::string, Mode> out;
+    std::istringstream in(text);
+    std::string line;
+    while (std::getline(in, line)) {
+        std::istringstream f(line);
+        std::string id, mode, extra;
+        Mode m;
+        if (f >> id >> mode && !(f >> extra) && android::monpolicy::parse(mode, &m)) out[id] = m;
+    }
+    return out;
+}
+
+namespace {
+
+std::string hex(const std::vector<uint8_t>& bytes, size_t n) {
+    static const char kDigits[] = "0123456789abcdef";
+    std::string out;
+    for (size_t i = 0; i < n && i < bytes.size(); i++) {
+        out += kDigits[bytes[i] >> 4];
+        out += kDigits[bytes[i] & 15];
+    }
+    return out;
+}
+
+class RealEnv : public Env {
+ public:
+    int64_t nowMs() override {
+        struct timespec ts;
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+    }
+    bool readFile(const std::string& path, std::string* out) override {
+        FILE* f = fopen(path.c_str(), "rbe");
+        if (f == nullptr) return false;
+        out->clear();
+        char buf[4096];
+        size_t n;
+        while ((n = fread(buf, 1, sizeof(buf), f)) > 0) out->append(buf, n);
+        const bool ok = !ferror(f);
+        fclose(f);
+        return ok;
+    }
+    bool writeFile(const std::string& path, const std::string& text) override {
+        makeParent(path);
+        const std::string tmp = path + ".tmp";
+        const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+        if (fd < 0) {
+            ALOGW("%s: %s", tmp.c_str(), strerror(errno));
+            return false;
+        }
+        size_t done = 0;
+        while (done < text.size()) {
+            const ssize_t w = ::write(fd, text.data() + done, text.size() - done);
+            if (w < 0 && errno == EINTR) continue;
+            if (w <= 0) break;
+            done += (size_t)w;
+        }
+        const bool ok = done == text.size() && ::fsync(fd) == 0;
+        ::close(fd);
+        if (!ok || ::rename(tmp.c_str(), path.c_str()) != 0) {
+            ALOGW("%s: not written: %s", path.c_str(), strerror(errno));
+            ::unlink(tmp.c_str());
+            return false;
+        }
+        return true;
+    }
+    void removeFile(const std::string& path) override { ::unlink(path.c_str()); }
+    void setProp(const char* key, const std::string& value) override { property_set(key, value.c_str()); }
+    std::string prop(const char* key) override {
+        char v[PROPERTY_VALUE_MAX] = {};
+        property_get(key, v, "");
+        return v;
+    }
+
+ private:
+    static void makeParent(const std::string& path) {
+        for (size_t i = 1; i < path.size(); i++) {
+            if (path[i] != '/') continue;
+            ::mkdir(path.substr(0, i).c_str(), 0755);   // EEXIST for the folders already there
+        }
+    }
+};
+
+}  // namespace
+
+Env* Env::real() {
+    static RealEnv env;
+    return &env;
+}
+
+// What the shared Holder needs of Linux.
+class Output::HolderPlatform : public android::monhold::Platform {
+ public:
+    explicit HolderPlatform(Env* env) : env_(env) {}
+    int64_t nowMs() override { return env_->nowMs(); }
+    std::string readStore() override {
+        std::string text;
+        return env_->readFile(kStoreFile, &text) ? text : std::string();
+    }
+    void writeStore(const std::string& text) override {
+        if (text.empty()) {
+            env_->removeFile(kStoreFile);
+        } else {
+            env_->writeFile(kStoreFile, text);
+        }
+    }
+    void publish(const std::string& value) override { env_->setProp(kMonitorModeProp, value); }
+    void apply() override { applyAsked = true; }
+    // ro.gammaos.display.uhd as nano-144's SystemProperties.getBoolean reads it.
+    bool uhd() override {
+        const std::string v = env_->prop(kUhdProp);
+        return v == "1" || v == "y" || v == "yes" || v == "on" || v == "true";
+    }
+    bool dual() override { return false; }   // no Dual Screen on Linux (DISP-OUT: Docked only)
+
+    std::atomic<bool> applyAsked{false};
+
+ private:
+    Env* env_;
+};
+
+Output::Output(Env* env) : env_(env), platform_(new HolderPlatform(env)), holder_(new android::monhold::Holder(platform_.get())) {}
+
+Output::~Output() = default;
+
+int Output::pick(const std::string& connector, const std::vector<DrmMode>& modes) {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (!started_) {
+        started_ = true;
+        std::string running;
+        const bool crashed = env_->readFile(kRunningFile, &running);
+        if (crashed) ALOGW("the Nano before this one ended without its exit path; its applying marks count");
+        env_->writeFile(kRunningFile, "1\n");
+        holder_->start(!crashed);
+        std::string session;
+        if (env_->readFile(kSessionFile, &session)) holder_->setSessionModes(parseSession(session));
+    }
+    const bool uhd = platform_->uhd();
+    android::monhold::Monitor m;
+    drmIndex_.clear();
+    for (size_t i = 0; i < modes.size(); i++) {
+        const DrmMode& d = modes[i];
+        // Android's display lists progressive modes only; a size nano-144 leaves out is never held.
+        if (d.interlaced || !android::monpolicy::listed((int)d.width, (int)d.height, uhd)) continue;
+        Mode mode;
+        mode.width = (int)d.width;
+        mode.height = (int)d.height;
+        mode.hz = exactHz(d);
+        if (d.preferred && m.atConnect < 0) m.atConnect = (int)m.modes.size();
+        m.modes.push_back(mode);
+        drmIndex_.push_back((int)i);
+    }
+    std::string edid;
+    android::monpolicy::Edid facts;
+    std::string id = "none";
+    if (env_->readFile(edidPath(connector), &edid) && !edid.empty()) {
+        if (android::monpolicy::parseEdid((const uint8_t*)edid.data(), edid.size(), &facts)) {
+            m.key = android::monpolicy::monitorKey(facts);
+            // The EDID is read from the connector itself, so its preferred mode is this monitor's.
+            m.nativeWidth = facts.width;
+            m.nativeHeight = facts.height;
+        }
+        id = m.key.empty() ? hex(android::monpolicy::sha256(edid), 8) : m.key;
+    }
+    m.uniqueId = connector + ":" + id;
+    if (!connected_ || m.uniqueId != uniqueId_ || m.modes.size() != lastModes_.size() ||
+        !std::equal(m.modes.begin(), m.modes.end(), lastModes_.begin())) {
+        ALOGI("monitor %s: %zu of %zu modes listed, key %s", m.uniqueId.c_str(), m.modes.size(), modes.size(),
+              m.key.empty() ? "none" : m.key.c_str());
+        holder_->connected(m);
+        connected_ = true;
+        uniqueId_ = m.uniqueId;
+        lastModes_ = m.modes;
+    }
+    picked_ = holder_->heldIndex();
+    if (picked_ < 0 || picked_ >= (int)drmIndex_.size()) {
+        picked_ = -1;
+        return -1;
+    }
+    return drmIndex_[(size_t)picked_];
+}
+
+void Output::lit(bool onOutput) {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (!started_ || !connected_) return;
+    // Not lit: the monitor stays known, at no mode of its own (a trial then fails its verify and goes
+    // back; Nano is on the panels until the session starts it again).
+    lit_ = onOutput;
+    holder_->activeChanged(onOutput ? picked_ : -1);
+}
+
+bool Output::command(const std::string& verb, const std::string& args, std::string* out) {
+    if (verb == "gammaos-main") {
+        *out = "Error: there is no Dual Screen on this device\n";
+        return false;
+    }
+    if (verb != "gammaos-monitor-mode") {
+        *out = "Error: unknown command " + verb + "\n";
+        return false;
+    }
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (!started_) {
+            // The overlay (it never splashes), or a home whose splash named no output.
+            *out = "Error: no monitor\n";
+            return false;
+        }
+    }
+    int status = 1;
+    *out = holder_->command(args, &status);   // try waits on the render thread: no lock of ours held
+    std::lock_guard<std::mutex> lk(mu_);
+    saveSessionLocked();
+    return status == 0;
+}
+
+bool Output::tick() {
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (!started_) return false;
+    }
+    holder_->tick();
+    if (!platform_->applyAsked.exchange(false)) return false;
+    // nano-144 applies the choice after every verb, and SurfaceFlinger ignores a mode the display
+    // already runs at; a re-splash would blank the monitor, so the same lit mode is not set again.
+    std::lock_guard<std::mutex> lk(mu_);
+    return !(lit_ && picked_ >= 0 && holder_->heldIndex() == picked_);
+}
+
+bool Output::busy() {
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (!started_) return false;
+    }
+    return platform_->applyAsked.load() || holder_->timersPending();
+}
+
+void Output::panels() {
+    std::lock_guard<std::mutex> lk(mu_);
+    std::string session;
+    if (env_->readFile(kSessionFile, &session)) {
+        ALOGI("Nano starts on the panels: the modes kept until unplugged go");
+        env_->removeFile(kSessionFile);
+    }
+}
+
+void Output::cleanExit() {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (started_) env_->removeFile(kRunningFile);
+}
+
+void Output::saveSessionLocked() {
+    const std::string text = formatSession(holder_->sessionModes());
+    std::string before;
+    const bool had = env_->readFile(kSessionFile, &before);
+    if (had && before == text) return;
+    if (text.empty()) {
+        if (had) env_->removeFile(kSessionFile);
+    } else {
+        env_->writeFile(kSessionFile, text);
+    }
+}
+
+Output& output() {
+    static Output* o = [] {
+        Output* made = new Output(Env::real());   // never deleted: the exit path and threads use it
+        std::atexit([] { output().cleanExit(); });
+        return made;
+    }();
+    return *o;
+}
+
+}  // namespace monitormodes
+}  // namespace nanolinux
+
+// The seam (platform/seams/MonitorModes.h).
+namespace nanoseam {
+namespace monitormodes {
+
+bool displayCommand(const char* verb, const std::string& args, std::string* out) {
+    return nanolinux::monitormodes::output().command(verb, args, out);
+}
+
+bool renderTick() {
+    if (!nanolinux::monitormodes::output().tick()) return false;
+    // The re-splash: as around a game (releaseForChild, reacquire), whose take-back asks the pick again.
+    nanoplat::Display* display = nanoplat::get().display.get();
+    if (display == nullptr) return false;
+    ALOGI("monitor mode: splashing again at the held mode");
+    if (!display->releaseForChild()) return false;
+    for (int i = 0; i < 3; i++) {
+        if (display->reacquire()) return true;
+    }
+    ALOGE("monitor mode: the screen could not be taken back");
+    return true;   // the size may have changed all the same
+}
+
+bool busy() { return nanolinux::monitormodes::output().busy(); }
+
+}  // namespace monitormodes
+}  // namespace nanoseam

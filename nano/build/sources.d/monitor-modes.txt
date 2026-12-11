@@ -1,0 +1,7 @@
+# MONITOR-MODES (CU-W40-D7-2): Linux's held monitor mode (the home Nano holds it; the shared
+# NanoMonitorHolder and NanoMonitorPolicy are [core]) and the host's MonitorModes. The firmware's twin,
+# platform/firmware/MonitorModes.cpp, is compiled by Android.bp's glob.
+[linux]
+platform/linux/MonitorModes.cpp
+[host]
+platform/host/MonitorModes.cpp

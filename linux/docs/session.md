@@ -152,6 +152,7 @@ as before. An unnumbered module request is answered with its prefix (`perf:ok`).
 | `sys.thimsy.display.shown` | Nano (its Linux Display) | What Nano shows on now (a connector name or `panel`), written after each splash and cleared as its scanout begins. |
 | `sys.thimsy.display.rotation` | Nano (its Linux Display) | The turn in degrees of its picture on what it shows on: the panel's rotation, 0 on an output; written after each splash. The overlay draws the Quick Menu turned by it (ORIENT, CU-W40-D4-1). |
 | `sys.thimsy.display.panel_notice` | Nano (its Linux Display) | `1` while Nano asks for the built-in screen for a dock notice (FEATURE-GAPS D-10). |
+| `sys.gammaos.display.monitor_mode` | Nano (the home, `platform/linux/MonitorModes.cpp`) | Android's key: the mode Nano holds the monitor at and why, `WxH@HZ;auto`, `;user` or `;trial`; empty with no monitor. Output Resolution's rows show while it is set (CU-W40-D7-2). |
 | `sys.gammaos.display.arranged` | Nano (its Linux Display) | Android's key, which Nano's `dockArrangeWaiting` reads: `docked` on the monitor, `mirror` on the panel for a dock notice while docked, else empty. |
 | `ro.thimsy.audio.volume_control` | `device.json` props | The ALSA control the volume keys set (default `Master`). |
 
@@ -322,8 +323,9 @@ connectors after a drm uevent (`HOTPLUG=1`, a connector added or removed) has se
 `outputs.poll_ms` is given (a device whose HDMI sends no uevent). Nothing runs per frame.
 
 Nano's Linux Display (`nano/platform/linux/display/Display.h`) reads `.output` at each start, lights
-that connector alone at its preferred mode up to 1920x1080 (MONITOR-MODES brings the resolution
-rows), unturned, and lays the home out at its size; it writes `sys.thimsy.display.shown` and
+that connector alone at the mode it holds for the monitor (W40-D7b: nano-144's Auto, or the one
+chosen in Output Resolution, kept in `/storage/.config/thimsy/display/monitor-modes`; a change
+re-lights the connector in the same Nano, CU-W40-D7-2), unturned, and lays the home out at its size; it writes `sys.thimsy.display.shown` and
 `sys.gammaos.display.arranged`. When what Nano shows differs from `.output` while Nano runs at its
 home (no game, awake, its display up: `sys.gammaos.nano.drm_active` `1`), the module asks for
 `restart-nano`, once per output: a Nano that cannot light the monitor shows the panel and is not

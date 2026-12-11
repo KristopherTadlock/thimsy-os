@@ -106,6 +106,7 @@ cc_binary {
         "NanoDisplayTarget.cpp",   // the display Nano draws on: one screen at a time (host-tested)
         "NanoMonitorMode.cpp",     // a monitor's output modes as the framework reports them (host-tested)
         "NanoMonitorPolicy.cpp",   // the rules a monitor's mode is held by, where Nano holds it (Linux; host-tested)
+        "NanoMonitorHolder.cpp",   // nano-144's monitor-mode verbs, where Nano holds the mode (Linux; host-tested)
         "NanoMenuMonitorMode.cpp", // External Display > Output Resolution, Forget Monitor Resolutions
         "NanoMenuSetupWizard.cpp",
         "NanoMenuStrings.cpp",
@@ -877,6 +878,7 @@ cc_test_host {
         "NanoWriteBuffer.cpp",
         "NanoMonitorMode.cpp",
         "NanoMonitorPolicy.cpp",
+        "NanoMonitorHolder.cpp",
         "NanoEmuSync.cpp",
         "NanoManual.cpp",
         "NanoTextWrap.cpp",
