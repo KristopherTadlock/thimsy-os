@@ -370,6 +370,82 @@ static drmModeConnectorPtr hide_connector(drmModeConnectorPtr c) {
     return c;
 }
 
+/* ---- The turned copy's landscape view (ORIENT D4c, core/turn.h) ---- */
+
+static pthread_once_t s_turn_once = PTHREAD_ONCE_INIT;
+
+static void turn_read(void) {
+    tp_g.turn_deg = tp_turn_degrees(getenv("THIMSY_TURN_COPY"), tp_panel_rotation(getenv("THIMSY_PANEL_ROTATION")));
+    if (tp_g.turn_deg != 0) tp_log("turned copy: on, %d degrees", tp_g.turn_deg);
+}
+
+void tp_turn_init(void) { pthread_once(&s_turn_once, turn_read); }
+
+/* Whether the game is shown a landscape panel: a quarter turn, outside a forked child. The view
+ * stays for the whole process, even after a failed copy, because the game sized its buffers by it. */
+static int view_turned(void) {
+    tp_turn_init();
+    return !tp_g.forked && tp_turn_swaps(tp_g.turn_deg);
+}
+
+/* A mode as the game sees it, or back as the kernel knows it: the same swap both ways. The totals
+ * swap with the sizes, so the refresh rate the game works out from them is the mode's own. */
+static void turn_mode(drmModeModeInfo* m) {
+    char name[sizeof(m->name) + 1];
+    char turned[sizeof(m->name)];
+    uint16_t t;
+#define TP_SWAP(a, b) (t = m->a, m->a = m->b, m->b = t)
+    TP_SWAP(hdisplay, vdisplay);
+    TP_SWAP(hsync_start, vsync_start);
+    TP_SWAP(hsync_end, vsync_end);
+    TP_SWAP(htotal, vtotal);
+#undef TP_SWAP
+    memcpy(name, m->name, sizeof(m->name));
+    name[sizeof(m->name)] = '\0';
+    if (tp_turn_mode_name(name, turned, sizeof(turned))) memcpy(m->name, turned, sizeof(turned));
+}
+
+static drmModeConnectorPtr turn_connector(drmModeConnectorPtr c) {
+    int i;
+    uint32_t t;
+    if (c == NULL || !view_turned()) return c;
+    for (i = 0; i < c->count_modes; i++) turn_mode(&c->modes[i]);
+    t = c->mmWidth;
+    c->mmWidth = c->mmHeight;
+    c->mmHeight = t;
+    return c;
+}
+
+TP_EXPORT drmModeCrtcPtr drmModeGetCrtc(int fd, uint32_t crtc_id) {
+    drmModeCrtcPtr c;
+    uint32_t t;
+    tp_real_resolve();
+    if (tp_real.drmModeGetCrtc == NULL) {
+        errno = ENOSYS;
+        return NULL;
+    }
+    c = tp_real.drmModeGetCrtc(fd, crtc_id);
+    if (c == NULL || !view_turned()) return c;
+    if (c->mode_valid) turn_mode(&c->mode);
+    t = c->width;
+    c->width = c->height;
+    c->height = t;
+    return c;
+}
+
+/* A MODE_ID blob an atomic game makes from a mode it read: the kernel gets the real mode. Any other
+ * blob, and every blob the hook makes itself (tp_real_create_blob), goes as it is. */
+TP_EXPORT int drmModeCreatePropertyBlob(int fd, const void* data, size_t size, uint32_t* id) {
+    drmModeModeInfo m;
+    tp_real_resolve();
+    if (tp_real.drmModeCreatePropertyBlob == NULL) return -ENOSYS;
+    if (data == NULL || size != sizeof(m) || !view_turned())
+        return tp_real.drmModeCreatePropertyBlob(fd, data, size, id);
+    memcpy(&m, data, sizeof(m));
+    turn_mode(&m);
+    return tp_real.drmModeCreatePropertyBlob(fd, &m, sizeof(m), id);
+}
+
 TP_EXPORT drmModeResPtr drmModeGetResources(int fd) {
     drmModeResPtr res;
     tp_real_resolve();
@@ -393,7 +469,7 @@ TP_EXPORT drmModeConnectorPtr drmModeGetConnector(int fd, uint32_t connector_id)
         errno = ENOSYS;
         return NULL;
     }
-    return hide_connector(tp_real.drmModeGetConnector(fd, connector_id));
+    return turn_connector(hide_connector(tp_real.drmModeGetConnector(fd, connector_id)));
 }
 
 TP_EXPORT drmModeConnectorPtr drmModeGetConnectorCurrent(int fd, uint32_t connector_id) {
@@ -402,7 +478,7 @@ TP_EXPORT drmModeConnectorPtr drmModeGetConnectorCurrent(int fd, uint32_t connec
         errno = ENOSYS;
         return NULL;
     }
-    return hide_connector(tp_real.drmModeGetConnectorCurrent(fd, connector_id));
+    return turn_connector(hide_connector(tp_real.drmModeGetConnectorCurrent(fd, connector_id)));
 }
 
 /* ---- The colour (D-3, S-1/kms-colour) ---- */
@@ -615,7 +691,7 @@ static int colour_plan_make_locked(int fd, uint32_t crtc, colour_plan* p) {
             if (!near_value(v, i % 4 == 0 ? 1.0 : 0.0)) identity = 0;
             m.matrix[i] = to_s3132(v);
         }
-        p->set_ctm = identity || drmModeCreatePropertyBlob(fd, &m, sizeof(m), &p->ctm_blob) == 0;
+        p->set_ctm = identity || tp_real_create_blob(fd, &m, sizeof(m), &p->ctm_blob) == 0;
     } else if (!matrix_id) {
         tp_log("CRTC %u has no CTM: the colour file's matrix (Saturation, Reading Mode) is not applied", (unsigned)crtc);
     }
@@ -632,7 +708,7 @@ static int colour_plan_make_locked(int fd, uint32_t crtc, colour_plan* p) {
                     l[i].blue = ramp_entry(i, n, g[2]);
                     l[i].reserved = 0;
                 }
-                p->set_gamma = drmModeCreatePropertyBlob(fd, l, sizeof(*l) * (size_t)n, &p->gamma_blob) == 0;
+                p->set_gamma = tp_real_create_blob(fd, l, sizeof(*l) * (size_t)n, &p->gamma_blob) == 0;
                 free(l);
             }
         }
@@ -876,7 +952,7 @@ static uint32_t mode_blob_for_locked(int fd, uint64_t game_blob, int modeset) {
     if (s_modemap.fd == fd && s_modemap.game_blob == game_blob && memcmp(&s_modemap.game_mode, &want, sizeof(want)) == 0)
         return s_modemap.our_blob;
     modemap_forget_locked();
-    if (locked_mode_locked(fd, NULL, 0, &want, &out) && drmModeCreatePropertyBlob(fd, &out, sizeof(out), &id) != 0) id = 0;
+    if (locked_mode_locked(fd, NULL, 0, &want, &out) && tp_real_create_blob(fd, &out, sizeof(out), &id) != 0) id = 0;
     s_modemap.fd = fd;
     s_modemap.game_blob = game_blob;
     s_modemap.game_mode = want;
@@ -961,12 +1037,31 @@ static void display_forget_locked(void) {
 
 /* ---- The flips -------------------------------------------------------------------------------- */
 
-/* With tp_g.lock held: the scanout buffer to show instead of fb_id, or 0 to pass through. */
+/* Whether the last shade_for shaded, and whether it turned: a refused buffer is then put down to the
+ * part that made it (frame_refused_locked). */
+static int s_frame_shaded, s_frame_turned;
+
+/* With tp_g.lock held: the scanout buffer to show instead of fb_id, or 0 to pass through. The
+ * shader's buffer, then, for a game the hook turns (ORIENT D4c), that buffer or the game's own
+ * turned into the turn's. */
 static uint32_t shade_for(int fd, uint32_t fb_id) {
-    if (!(tp_shade_on_fast() || tp_g.shade.resources_live)) return 0;
-    if (!tp_shade_refresh_locked()) return 0;
-    if (tp_shade_flip_action(&tp_g.shade, &tp_g.settings, tp_g.dpy != EGL_NO_DISPLAY, 1) != TP_DO_SHADE) return 0;
-    return tp_shade_s1_locked(fd, fb_id, 1);
+    uint32_t out = 0, turned;
+    s_frame_shaded = s_frame_turned = 0;
+    if ((tp_shade_on_fast() || tp_g.shade.resources_live) && tp_shade_refresh_locked() &&
+        tp_shade_flip_action(&tp_g.shade, &tp_g.settings, tp_g.dpy != EGL_NO_DISPLAY, 1) == TP_DO_SHADE)
+        out = tp_shade_s1_locked(fd, fb_id, 1);
+    s_frame_shaded = out != 0;
+    if (tp_g.turn_deg == 0) return out;
+    turned = tp_turn_frame_locked(fd, out ? out : fb_id);
+    if (turned == 0) return out; /* the copy failed (logged): the shaded frame, or the game's, unturned */
+    s_frame_turned = 1;
+    return turned;
+}
+
+/* The kernel refused a buffer shade_for made; the game's own call went through instead. */
+static void frame_refused_locked(const char* what) {
+    if (s_frame_shaded) tp_shade_demote(&tp_g.shade, TP_PATH_S2, what);
+    if (s_frame_turned) tp_turn_refused_locked(what);
 }
 
 TP_EXPORT int drmModePageFlip(int fd, uint32_t crtc_id, uint32_t fb_id, uint32_t flags, void* user_data) {
@@ -1000,7 +1095,7 @@ TP_EXPORT int drmModePageFlip(int fd, uint32_t crtc_id, uint32_t fb_id, uint32_t
         if (r != 0) {
             /* The game's own call, unchanged: it never sees an error it would not have got. */
             r = tp_real.drmModePageFlip(fd, crtc_id, fb_id, flags, user_data);
-            if (r == 0) tp_shade_demote(&tp_g.shade, TP_PATH_S2, "the shaded page flip was refused");
+            if (r == 0) frame_refused_locked("the shaded page flip was refused");
             out_fb = 0;
         }
     } else {
@@ -1043,10 +1138,17 @@ TP_EXPORT int drmModeSetCrtc(int fd, uint32_t crtc_id, uint32_t buffer_id, uint3
     uint32_t out_fb = 0;
     int r, live, modeset, mode_changed;
     drmModeModeInfoPtr game_mode = mode;
-    drmModeModeInfo locked;
+    drmModeModeInfo locked, real_mode;
     tp_real_resolve();
     if (tp_real.drmModeSetCrtc == NULL) return -ENOSYS;
     if (tp_g.forked) return tp_real.drmModeSetCrtc(fd, crtc_id, buffer_id, x, y, connectors, count, mode);
+    /* A turned game names a mode from its landscape view: the kernel, and everything below, get the
+     * real one (ORIENT D4c). */
+    if (mode != NULL && view_turned()) {
+        real_mode = *mode;
+        turn_mode(&real_mode);
+        mode = game_mode = &real_mode;
+    }
     tp_hook_start();
     if (buffer_id != 0) tp_menu_gate_wait(); /* a game that shows its frames by set-CRTC */
     pthread_mutex_lock(&tp_g.lock);
@@ -1092,7 +1194,7 @@ TP_EXPORT int drmModeSetCrtc(int fd, uint32_t crtc_id, uint32_t buffer_id, uint3
         r = setcrtc_real(fd, crtc_id, out_fb, x, y, connectors, count, mode, game_mode);
         if (r != 0) {
             r = setcrtc_real(fd, crtc_id, buffer_id, x, y, connectors, count, mode, game_mode);
-            if (r == 0) tp_shade_demote(&tp_g.shade, TP_PATH_S2, "the shaded mode set was refused");
+            if (r == 0) frame_refused_locked("the shaded mode set was refused");
             out_fb = 0;
         }
     } else {
@@ -1323,7 +1425,7 @@ static int commit_frame_locked(int fd, drmModeAtomicReqPtr req, uint32_t flags, 
              * rectangle back when the plane holds the shaded buffer's. */
             *rect_put = -1;
             r = commit_game_locked(fd, req, flags, user_data, plane, rect_put);
-            if (r == 0) tp_shade_demote(&tp_g.shade, TP_PATH_S2, "the shaded atomic commit was refused");
+            if (r == 0) frame_refused_locked("the shaded atomic commit was refused");
             *out_fb = 0;
         }
         return r;

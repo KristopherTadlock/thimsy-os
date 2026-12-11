@@ -47,7 +47,7 @@ extern "C" {
 #define TP_MOD_INVALID 0x00ffffffffffffffull
 /* drm_fourcc.h: DRM_FORMAT_MOD_VENDOR_ARM is 0x08, and an ARM modifier whose type nibble (bits 52
  * to 55) is 0 is AFBC. */
-#define TP_MOD_IS_AFBC(m) ((((m) >> 56) == 0x08ull) && ((((m) >> 52) & 0xfull) == 0ull))
+#define TP_MOD_IS_AFBC(m) (((((uint64_t)(m)) >> 56) == 0x08ull) && (((((uint64_t)(m)) >> 52) & 0xfull) == 0ull))
 
 #define TP_PLANE_MODS 8
 

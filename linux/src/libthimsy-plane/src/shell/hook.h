@@ -30,6 +30,7 @@
 #include "core/menu_plane.h"
 #include "core/menu_proto.h"
 #include "core/shadestate.h"
+#include "core/turn.h"
 
 /* The library is built with -fvisibility=hidden: only the interposers, dlsym and the thimsy_plane_*
  * API (thimsy/plane.h) carry this. */
@@ -59,6 +60,10 @@ typedef struct {
     drmModeResPtr (*drmModeGetResources)(int);
     drmModeConnectorPtr (*drmModeGetConnector)(int, uint32_t);
     drmModeConnectorPtr (*drmModeGetConnectorCurrent)(int, uint32_t);
+    /* The turned copy's landscape view (ORIENT D4c, interpose.c): the hook's own calls go here, so
+     * they see the real modes. */
+    drmModeCrtcPtr (*drmModeGetCrtc)(int, uint32_t);
+    int (*drmModeCreatePropertyBlob)(int, const void*, size_t, uint32_t*);
 } tp_real_fns;
 
 extern tp_real_fns tp_real;
@@ -67,6 +72,11 @@ extern tp_real_fns tp_real;
  * hook that is only linked, which libc and the libraries may precede in the search order, by handle
  * from libc, libdrm, GBM and EGL). Safe to call from any interposer; idempotent. */
 void tp_real_resolve(void);
+
+/* The hook's own drmModeGetCrtc and drmModeCreatePropertyBlob: the real ones, past the turned
+ * copy's landscape view (NULL, or -ENOSYS, when libdrm lacks them). */
+drmModeCrtcPtr tp_real_get_crtc(int fd, uint32_t crtc_id);
+int tp_real_create_blob(int fd, const void* data, size_t size, uint32_t* id);
 
 /* For the dlsym interposer: this library's replacement for name, or NULL when it has none. */
 void* tp_interposer_for(const char* name);
@@ -85,6 +95,7 @@ typedef struct {
     uint32_t fb_id;
     EGLImageKHR image;
     unsigned int renderbuffer, fbo; /* GLuint, in the hook's frame context */
+    unsigned int tex;               /* the same image as a texture, made when the turned copy reads it */
 } tp_scanout;
 
 /* ---- The menu plane's shell state (menu_kms.c, menu_quad.c) -------------------------------------- */
@@ -183,6 +194,18 @@ typedef struct {
     uint64_t rect_out[8];
     int rect_on_plane;
 
+    /* The turned copy (ORIENT D4c, core/turn.h; shade_pass.c). turn_deg is read once, before the
+     * game's first query (tp_turn_init); the rest lives in the frame context. */
+    int turn_deg;               /* 0 off; 90, 180 or 270: the hook turns the game's frames */
+    int turn_failed;            /* the copy failed: the game's frames pass through, sideways (logged) */
+    tp_scanout turn_ring[TP_RING];
+    int turn_ring_count, turn_ring_next;
+    uint32_t turn_w, turn_h, turn_format;
+    uint64_t turn_modifier;
+    unsigned int turn_program;  /* GLuint */
+    int turn_u_tex, turn_u_m;   /* its uniforms */
+    int turn_frames;            /* frames turned, for the log's first line */
+
     /* The shader. */
     tp_shade_state shade;
     pthread_mutex_t settings_lock;
@@ -265,6 +288,16 @@ uint32_t tp_shade_s1_locked(int fd, uint32_t fb_id, int advance);
 
 /* Path S2, in the game's context at its eglSwapBuffers (tp_g.lock held). */
 void tp_shade_s2_locked(EGLDisplay dpy, EGLSurface surface);
+
+/* The turned copy (ORIENT D4c). tp_turn_init reads THIMSY_TURN_COPY and THIMSY_PANEL_ROTATION once
+ * (any thread, idempotent). tp_turn_frame_locked draws fb_id (the game's framebuffer, or one of the
+ * shader's scanout buffers) turned into one of the turn's own scanout buffers and returns that
+ * buffer's id; 0 to show fb_id as it is (the copy failed: logged once, and the game is left
+ * sideways from then on). It also sets the plane's rectangle for atomic games (rect_rewrite).
+ * tp_turn_refused_locked: the kernel refused a turned buffer; the turn stops for this game. */
+void tp_turn_init(void);
+uint32_t tp_turn_frame_locked(int fd, uint32_t fb_id);
+void tp_turn_refused_locked(const char* what);
 
 /* Frees the context, the chains, the imports and the scanout buffers (tp_g.lock held). */
 void tp_shade_free_locked(void);
