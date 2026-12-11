@@ -1,0 +1,22 @@
+{
+  "id": "retroarch",
+  "definitions": ["retroarch", "bsnes", "doublecherrygb", "gpsp", "mednafen-psx-hw", "mednafen-saturn", "swanstation"],
+  "actions": {
+    "menu": {"driver": "retroarch_cmd", "command": "MENU_TOGGLE"}
+  },
+  "provision": [
+    {
+      "file": "/storage/.config/retroarch/retroarch.cfg",
+      "format": "retroarch_cfg",
+      "mode": "add",
+      "values": {
+        "input_save_state": "f2",
+        "input_load_state": "f4",
+        "input_toggle_fast_forward": "space",
+        "input_rewind": "r",
+        "input_disk_eject_toggle": "pageup",
+        "input_disk_next": "pagedown"
+      }
+    }
+  ]
+}

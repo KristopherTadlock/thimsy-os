@@ -1,0 +1,17 @@
+{
+  "id": "ppsspp",
+  "definitions": ["ppsspp"],
+  "actions": {
+    "menu": {"driver": "key", "key": "ESCAPE"}
+  },
+  "provision": [
+    {
+      "file": "/storage/.config/ppsspp/PSP/SYSTEM/controls.ini",
+      "format": "ini",
+      "section": "ControlMapping",
+      "mode": "append",
+      "separator": ",",
+      "values": {"Save State": "1-132,0-132", "Load State": "1-134,0-134", "Fast-forward": "1-136,0-136", "Rewind": "1-137,0-137"}
+    }
+  ]
+}

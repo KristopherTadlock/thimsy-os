@@ -2,3 +2,7 @@
 # /usr/share/thimsy/emulators/, which Nano reads to know the image's emulators
 # and how to start them. Every tier.
 BR2_PACKAGE_THIMSY_EMULATORS=y
+# The universal hotkey profiles for Linux (CU-W40-D2-1): mods/hotkeys with
+# mods/hotkeys/linux's changes, in /usr/share/thimsy/hotkeys/, which padd's
+# hotkey router and Nano read. Every tier.
+BR2_PACKAGE_THIMSY_HOTKEYS=y

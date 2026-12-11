@@ -97,6 +97,7 @@ struct HotkeyProfile {
     std::string id;
     std::string name;
     std::vector<std::string> packages;
+    std::vector<std::string> definitions;  // the emulator definitions it serves besides its own id
     bool fallback = false;  // "packages" holds "*"
     std::map<std::string, HotkeyAction> actions;
     std::string file;       // where it came from ("" for the built-in one)
@@ -114,7 +115,9 @@ class HotkeyProfiles {
     size_t size() const { return profiles_.size(); }
     // By id; nullptr when none.
     const HotkeyProfile* find(const std::string& id) const;
-    // The game's: by its definition's id, else the "*" profile, else the built-in fallback.
+    // The game's: the profile whose id is its definition's id, else one that lists the definition in
+    // "definitions" (mods/hotkeys/linux/, merged at build time by linux/tools/hotkey_profiles.py),
+    // else the "*" profile, else the built-in fallback.
     const HotkeyProfile& forDefinition(const std::string& definition) const;
     // fallback.json's actions: quit is exit, the other five none.
     static const HotkeyProfile& builtIn();
@@ -128,6 +131,7 @@ class HotkeyProfiles {
 // must give Nano the same ones (TODO.md, PADD-ROUTER).
 constexpr const char* kUserHotkeyDir = "/storage/.config/thimsy/hotkeys";
 constexpr const char* kShippedHotkeyDir = "/usr/share/thimsy/hotkeys";
+// Nano reads the same folders (nano/platform/linux/HotkeyPaths.h), the later one winning there.
 std::vector<std::string> hotkeyProfileDirs(bool safeMode);
 // Every *.json in each folder, in name order; a file that cannot be read or parsed is left out with
 // a warning.

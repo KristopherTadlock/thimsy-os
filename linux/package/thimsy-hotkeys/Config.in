@@ -1,0 +1,9 @@
+config BR2_PACKAGE_THIMSY_HOTKEYS
+	bool "thimsy-hotkeys"
+	help
+	  The universal hotkey profiles for Linux: the shared profiles
+	  (mods/hotkeys/*.json) with Linux's changes
+	  (mods/hotkeys/linux/*.json), built by tools/hotkey_profiles.py
+	  into /usr/share/thimsy/hotkeys/, which thimsy-padd's hotkey
+	  router and Nano read (docs/linux/DECISIONS.md CU-W40-D2-1).
+	  Apache-2.0.
