@@ -100,7 +100,7 @@ struct UiState {
     bool menu = false;          // the Quick Menu, Applications, the button map or the ES-DE menu
     bool settingsOpen = false;  // inside Nano's settings (past the Settings category itself)
     // The UI would be touch-only there: it ignores the pad (NanoMenu::mDualTouchOnly, set when a game
-    // or app on the main screen keeps the controller; NanoSuspendPlan.h raiseTreatment).
+    // or app on the main screen keeps the controller; NanoOverlayPause.h raiseTreatment).
     bool touchOnly = false;
 };
 
