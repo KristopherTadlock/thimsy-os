@@ -525,7 +525,8 @@
   },
   "NanoHotkeys.h": {
    "includes": [
-    "nano:NanoJson.h"
+    "nano:NanoJson.h",
+    "nano:NanoRaConfig.h"
    ]
   },
   "NanoHotkeysRun.cpp": {

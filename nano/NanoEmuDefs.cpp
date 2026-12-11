@@ -752,8 +752,7 @@ std::string coreFromPath(const std::string& coreSo) {
     return ok ? name : std::string();
 }
 
-std::vector<std::string> parseCoreInfoExtensions(const std::string& infoText) {
-    std::vector<std::string> out;
+bool coreInfoValue(const std::string& infoText, const std::string& key, std::string* value) {
     size_t pos = 0;
     while (pos < infoText.size()) {
         size_t end = infoText.find('\n', pos);
@@ -763,32 +762,40 @@ std::vector<std::string> parseCoreInfoExtensions(const std::string& infoText) {
         while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t')) line.pop_back();
         size_t b = 0;
         while (b < line.size() && (line[b] == ' ' || line[b] == '\t')) b++;
-        if (line.compare(b, 20, "supported_extensions") != 0) continue;
-        size_t eq = line.find('=', b + 20);
+        if (line.compare(b, key.size(), key) != 0) continue;
+        size_t eq = line.find('=', b + key.size());
         if (eq == std::string::npos) continue;
         bool onlySpace = true;
-        for (size_t i = b + 20; i < eq; i++) onlySpace = onlySpace && (line[i] == ' ' || line[i] == '\t');
+        for (size_t i = b + key.size(); i < eq; i++) onlySpace = onlySpace && (line[i] == ' ' || line[i] == '\t');
         if (!onlySpace) continue;   // supported_extensions_foo = ...
         std::string v = line.substr(eq + 1);
         size_t vb = 0;
         while (vb < v.size() && (v[vb] == ' ' || v[vb] == '\t')) vb++;
         v = v.substr(vb);
         if (v.size() >= 2 && v.front() == '"' && v.back() == '"') v = v.substr(1, v.size() - 2);
-        std::set<std::string> seen;
-        size_t p = 0;
-        while (p <= v.size()) {
-            size_t bar = v.find('|', p);
-            if (bar == std::string::npos) bar = v.size();
-            std::string e = lower(v.substr(p, bar - p));
-            while (!e.empty() && e.back() == ' ') e.pop_back();
-            while (!e.empty() && e.front() == ' ') e.erase(0, 1);
-            if (!e.empty()) {
-                if (e[0] != '.') e = "." + e;
-                if (validExtension(e) && seen.insert(e).second) out.push_back(e);
-            }
-            p = bar + 1;
+        *value = v;
+        return true;
+    }
+    return false;
+}
+
+std::vector<std::string> parseCoreInfoExtensions(const std::string& infoText) {
+    std::vector<std::string> out;
+    std::string v;
+    if (!coreInfoValue(infoText, "supported_extensions", &v)) return out;
+    std::set<std::string> seen;
+    size_t p = 0;
+    while (p <= v.size()) {
+        size_t bar = v.find('|', p);
+        if (bar == std::string::npos) bar = v.size();
+        std::string e = lower(v.substr(p, bar - p));
+        while (!e.empty() && e.back() == ' ') e.pop_back();
+        while (!e.empty() && e.front() == ' ') e.erase(0, 1);
+        if (!e.empty()) {
+            if (e[0] != '.') e = "." + e;
+            if (validExtension(e) && seen.insert(e).second) out.push_back(e);
         }
-        break;
+        p = bar + 1;
     }
     return out;
 }

@@ -44,6 +44,7 @@ class FirmwareEmulators : public Emulators {
     bool appInstalled(const std::string& pkg) override;
     std::vector<SystemEmulator> imageDefaults() override { return {}; }
     bool shippedLabelPicks() override { return true; }   // shipped builds did, in store mode
+    std::vector<CoreOptions> coreOptions() override { return {}; }   // the cores keep their defaults
 };
 
 // True when the RetroArch libretro core .so for a system is present on disk. RetroArch keeps its

@@ -42,6 +42,7 @@
 #include <functional>  // Audio (G7-audio)
 #include <vector>      // Volumes (G7-volumes)
 #include <set>         // Launcher::runningEmulators (W37-arcade)
+#include <utility>     // Emulators::coreOptions (W40-D2d)
 
 #include "NanoWifiResult.h"  // Network::wifiNetState (nano-144 wifipw48)
 #include "NanoTouchMount.h"  // InputPolicy::digitizerMount (W40-C10)
@@ -782,6 +783,14 @@ struct SystemEmulator {
     std::string intent;   // the app's am start template ({file.uri} and the rest); "" for a core
 };
 
+// One core's option values for this device (W40-D2d, CU-CORES-4), which the hotkey provisioning
+// writes into RetroArch's options file for the core only where the key is unset (NanoHotkeys.h
+// Host::coreOptions, nanora::CoreOptions).
+struct CoreOptions {
+    std::string library;   // the core's library_name, which names its options folder and file
+    std::vector<std::pair<std::string, std::string>> options;   // key, value
+};
+
 class Emulators {
  public:
     virtual ~Emulators() = default;
@@ -798,6 +807,9 @@ class Emulators {
     // first start of a build with per-device picks imports them once (OA-55 Q5). False where no
     // build has shipped (Linux, the host).
     virtual bool shippedLabelPicks() = 0;
+    // The core options this device's image sets, each core once (W40-D2d): Linux's from the image
+    // definitions' core_options (CU-CORES-4); none on the firmware, whose cores keep their defaults.
+    virtual std::vector<CoreOptions> coreOptions() = 0;
 };
 // --- end Emulators -------------------------------------------------------------------------------
 // --- GamePause (W28-android-pause, W35) ----------------------------------------------------------
