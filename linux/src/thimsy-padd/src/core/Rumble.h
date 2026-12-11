@@ -85,7 +85,7 @@ class Rumble {
     void tick(int64_t nowNs, std::vector<VibCommand>* out);
     // The next time the output can change by itself; -1 when nothing is pending.
     int64_t nextDeadlineNs() const;
-    // Stops everything (intercept, shutdown); effects stay uploaded.
+    // Stops everything (shutdown); effects stay uploaded. Intercept stops nothing (CU-W40-D17-1).
     void stopAll(int64_t nowNs, std::vector<VibCommand>* out);
     // The command playing now, with what is left of its time (off when nothing plays or it ran out):
     // sent again when the motor's level changes mid-rumble.

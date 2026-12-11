@@ -54,7 +54,7 @@ What it does for every pad, the built-in one and each mirror alike:
   every lease and sends the stage `overlay-reset`. A tap client's `key <code>` is tapped on Thimsy
   Keys for the game, intercept on or off.
 - **Force feedback**: the built-in pad's goes to the vibrator node; a mirror's goes, whole, to its
-  own pad. Rumble stops when intercept goes on.
+  own pad. Rumble is left playing when intercept goes on, as on nano-144 (DECISIONS.md CU-W40-D17-1).
 - **Players**: Thimsy Gamepad is 1, each external pad the lowest free number when it comes, kept
   until it goes (`sys.thimsy.padd.player.<N>`; OA-77: assigned once, nobody promoted or renumbered).
   Every pad's id (a handle never given to another pad while padd runs) and number is in
