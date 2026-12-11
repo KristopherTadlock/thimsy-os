@@ -169,7 +169,7 @@
               "description": "With mode config: the settings written before each launch for its rotation (0 docked or on a landscape panel, else the panel's: counter-clockwise degrees, as video_rotation and launch.json's rotation). Set whatever they were (the panel's turn is not the user's); the file and its folder are made when missing. Image definitions only (W40-D2e)."
             }
           },
-          "description": "How a portrait panel is turned for this game: none, sdl (Thimsy's SDL turns the window), hook, or config (the emulator's own rotation setting; Thimsy's SDL is then told not to turn it)."
+          "description": "How a portrait panel is turned for this game: none, sdl (Thimsy's SDL turns the window), hook (the plane hook turns each frame with one copy: a port whose own SDL cannot be replaced; launch.json's rotation_mode hook makes the session set THIMSY_TURN_COPY=1), or config (the emulator's own rotation setting; Thimsy's SDL is then told not to turn it)."
         },
         "first_frame_timeout_s": {"type": "integer", "minimum": 1, "maximum": 300, "description": "The stage's wait for the game's first frame (default 20)."},
         "close": {

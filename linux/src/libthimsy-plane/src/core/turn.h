@@ -12,9 +12,9 @@
  *     is swapped again before the kernel sees it.
  *   - At each flip the game's landscape frame is drawn turned into one of the hook's scanout
  *     buffers at the panel's real size, and that buffer is flipped instead: one copy per frame,
- *     question Q16's cost, measured by check Z6 and shown in Game Settings.
+ *     question Q16's cost, measured by check Z6.
  *
- * The session asks for it with THIMSY_TURN_COPY=1 (the definition's `sdl: bundled`); the turn is the
+ * The session asks for it with THIMSY_TURN_COPY=1 (a definition whose rotation mode is `hook`); the turn is the
  * panel's own rotation (THIMSY_PANEL_ROTATION, tp_panel_rotation). This file is the pure part: no
  * libdrm, EGL or GL. Every space is y-down in memory order, as shade_core.h's geometry. */
 #ifndef THIMSY_PLANE_TURN_H
