@@ -455,3 +455,81 @@ TEST(UsbConnection, ALongConnectionResetsTheBackOff) {
     k.take();
     EXPECT_EQ(k.c.nextDeadline(), t + kBindFirstMs + kSteadyMs + retryDelay(1));
 }
+
+// ---- What a session that restarts finds (W40-D8d) ------------------------------------------------
+
+TEST(UsbKept, RenderAndParse) {
+    SlotTable t;
+    Drive card{"9602-C755", "/storage/9602-C755", "sd", true, false};
+    Drive stick{"AAAA-0001", "/storage/AAAA-0001", "usb", false, true};
+    t.update({card, stick});
+    std::array<uint64_t, kSlotCount> bound{}, have{};
+    bound[0] = t.at(0).gen;
+    bound[5] = t.at(5).gen;
+    have[0] = bound[0];       // shown
+    have[2] = 77;             // a drive no longer bound, still shown
+    const std::string text = renderKept(t, bound, have);
+    EXPECT_EQ(text,
+              "0\t1\tsame\t0\t9602-C755\t/storage/9602-C755\n"
+              "2\t0\tstale\t0\t-\t-\n"
+              "5\t1\tnone\t1\tAAAA-0001\t/storage/AAAA-0001\n");
+    const std::vector<KeptSlot> k = parseKept(text);
+    ASSERT_EQ(k.size(), 3u);
+    EXPECT_EQ(k[0].slot, 0u);
+    EXPECT_TRUE(k[0].bound);
+    EXPECT_EQ(k[0].shown, KeptSlot::Shown::Same);
+    EXPECT_EQ(k[0].id, "9602-C755");
+    EXPECT_FALSE(k[1].bound);
+    EXPECT_EQ(k[1].shown, KeptSlot::Shown::Stale);
+    EXPECT_TRUE(k[2].readOnly);
+    EXPECT_EQ(k[2].shown, KeptSlot::Shown::None);
+    EXPECT_EQ(k[2].path, "/storage/AAAA-0001");
+}
+
+TEST(UsbKept, BadLinesAreLeftOut) {
+    const std::vector<KeptSlot> k = parseKept(
+        "16\t1\tsame\t0\tX\t/storage/X\n"          // no such slot
+        "1\t1\tsame\t0\tX\t/data/X\n"              // outside /storage
+        "1\t1\tsame\t0\tX\t/storage/../etc\n"      // climbs out
+        "1\t2\tsame\t0\tX\t/storage/X\n"           // bound is 0 or 1
+        "1\t1\tmaybe\t0\tX\t/storage/X\n"          // shown is none, same or stale
+        "2\t0\tnone\t0\t-\t-\n"                    // nothing to keep
+        "x\t1\tsame\t0\tX\t/storage/X\n"
+        "3\t1\tsame\t0\tX\n"                       // a field short
+        "4\t1\tsame\t0\tY\t/storage/Y");           // no newline at the end: still a line
+    ASSERT_EQ(k.size(), 1u);
+    EXPECT_EQ(k[0].slot, 4u);
+    EXPECT_EQ(k[0].id, "Y");
+}
+
+TEST(UsbKept, SeedGivesNewGenerationsAndSlotOfFindsTheDrive) {
+    SlotTable t;
+    const uint64_t g = t.seed(5, "AAAA-0001", "/storage/AAAA-0001", false);
+    EXPECT_NE(g, 0u);
+    EXPECT_EQ(t.slotOf("AAAA-0001"), 5u);
+    EXPECT_EQ(t.slotOf("nope"), kSlotCount);
+    // A drive that is still mounted keeps the seeded slot.
+    Drive stick{"AAAA-0001", "/storage/AAAA-0001", "usb", false, false};
+    Drive other{"BBBB-0002", "/storage/BBBB-0002", "usb", false, false};
+    const std::vector<SlotTable::Change> c = t.update({other, stick});
+    ASSERT_EQ(c.size(), 1u);
+    EXPECT_EQ(c[0].slot, 6u);
+    EXPECT_EQ(t.at(5).gen, g);
+}
+
+TEST(UsbConnection, AnAdoptedConnectionIsUp) {
+    Connection c(true);
+    c.adopt(4242, 1000);
+    EXPECT_EQ(c.responder(), 4242);
+    EXPECT_TRUE(c.take().empty());
+    EXPECT_EQ(c.state(), "connecting");
+    c.setUdcState("configured", 1000);
+    EXPECT_EQ(c.state(), "connected");
+    c.setCable(Cable::Sdp, 1000);
+    EXPECT_TRUE(c.take().empty());   // kept
+    c.setCable(Cable::None, 1100);
+    EXPECT_EQ(c.take(), (std::vector<Act>{Act::Unbind, Act::StopResponder, Act::BumpSerial}));
+    Connection unsupported(false);
+    unsupported.adopt(4242, 1000);
+    EXPECT_EQ(unsupported.responder(), 0);
+}

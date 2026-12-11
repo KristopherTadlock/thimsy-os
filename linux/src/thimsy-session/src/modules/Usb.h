@@ -32,6 +32,7 @@
 #include <array>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "core/Module.h"
 #include "core/UsbGadget.h"
@@ -59,6 +60,8 @@ class UsbModule : public Module {
     void onKeyChanged(Context& ctx, const std::string& key, const std::string& value) override;
     void onTimer(Context& ctx, int id) override;
     void onSleepStep(Context& ctx, SleepPhase phase, const std::string& id) override;
+    void onFdReady(Context& ctx, int fd, int id) override;
+    std::string releaseDrive(Context& ctx, const std::string& id) override;
 
     // For the tests.
     const usb::Connection& connection() const { return conn_; }
@@ -66,9 +69,14 @@ class UsbModule : public Module {
 
  private:
     static constexpr int kTick = 1;
+    static constexpr int kAdoptedExit = 1;   // watchFd id: the adopted umtprd's pidfd
 
     void readCable(Context& ctx);
     void readDrives(Context& ctx);
+    void applyDrives(Context& ctx);
+    void adopt(Context& ctx, pid_t pid);
+    void responderEnded(Context& ctx, pid_t pid, const std::string& how);
+    void closeExitFd(Context& ctx);
     void run(Context& ctx);
     void startResponder(Context& ctx);
     void detachAll();
@@ -81,7 +89,10 @@ class UsbModule : public Module {
     usb::SlotTable table_;
     usb::SlotSync sync_;
     std::array<uint64_t, usb::kSlotCount> bound_{};   // the filling bound on each slot's folder (0: none)
-    pid_t pid_ = 0;                                    // the responder this module started last
+    pid_t pid_ = 0;                                    // the responder this module started (or adopted) last
+    std::vector<usb::Drive> drives_;                   // volumes.json's mounted drives, as last read
+    int exitFd_ = -1;                                  // the adopted responder's pidfd
+    std::string kept_;                                 // what writeKept wrote last
     bool noExtconLogged_ = false;
 };
 

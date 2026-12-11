@@ -2,6 +2,8 @@
 // Copyright (c) 2026 Thimsy OS contributors
 #include "modules/Usb.h"
 
+#include <unistd.h>
+
 #include <algorithm>
 #include <utility>
 #include <vector>
@@ -32,7 +34,9 @@ bool UsbModule::start(Context& ctx) {
         why = "no UDC " + gadget_.udc;
         supported = false;
     }
-    if (supported) {
+    // A connection a session before left whole is taken over; anything less is cleared.
+    const pid_t live = supported ? io_->liveConnection(gadget_.udc) : 0;
+    if (supported && live <= 0) {
         io_->clearLeftover();
         const std::string model = ctx.device()["model"].asString();
         if (!io_->prepare(gadget_, confString(model), serialFor(io_->unitSerial()), &why)) {
@@ -48,12 +52,88 @@ bool UsbModule::start(Context& ctx) {
         ctx.store().set(kResponderKey, "");
         return true;
     }
+    if (live > 0) adopt(ctx, live);
     readDrives(ctx);
     readCable(ctx);
     // A session that starts again after Nano's first frame does not wait for another.
     if (ctx.store().get(kFirstFrameKey) == "1") conn_.setReady(ctx.now());
     run(ctx);
     return true;
+}
+
+void UsbModule::adopt(Context& ctx, pid_t pid) {
+    // The slots as the last session kept them; volumes.json is read right after and changes them
+    // as for any change (unmount: and detach for a drive that went, bind and mount: for a new one).
+    std::array<uint64_t, kSlotCount> have{};
+    kept_ = io_->readKept();   // so the first change writes the file again
+    for (const KeptSlot& k : parseKept(kept_)) {
+        if (k.bound) bound_[k.slot] = table_.seed(k.slot, k.id, k.path, k.readOnly);
+        if (k.shown == KeptSlot::Shown::Same) have[k.slot] = bound_[k.slot];
+        if (k.shown == KeptSlot::Shown::Stale) have[k.slot] = SlotSync::kStale;
+    }
+    sync_.adopt(have, bound_);
+    conn_.adopt(pid, ctx.now());
+    conn_.setUdcState(io_->udcState(gadget_.udc), ctx.now());
+    pid_ = pid;
+    exitFd_ = io_->watchExit(pid);
+    if (exitFd_ >= 0 && !ctx.watchFd(exitFd_, kAdoptedExit)) {
+        close(exitFd_);
+        exitFd_ = -1;
+    }
+    if (exitFd_ < 0) ctx.log("cannot watch the adopted umtprd's end");
+    ctx.log("adopted umtprd " + std::to_string(pid) + " and its connection");
+}
+
+void UsbModule::onFdReady(Context& ctx, int fd, int id) {
+    if (id != kAdoptedExit || fd != exitFd_) return;
+    const pid_t pid = pid_;
+    closeExitFd(ctx);
+    responderEnded(ctx, pid, "ended");
+}
+
+void UsbModule::closeExitFd(Context& ctx) {
+    if (exitFd_ < 0) return;
+    ctx.unwatchFd(exitFd_);
+    close(exitFd_);
+    exitFd_ = -1;
+}
+
+void UsbModule::responderEnded(Context& ctx, pid_t pid, const std::string& how) {
+    ctx.log("umtprd " + std::to_string(pid) + " " + how);
+    if (pid == pid_) pid_ = 0;
+    conn_.exited(pid, ctx.now());
+    run(ctx);
+}
+
+std::string UsbModule::releaseDrive(Context& ctx, const std::string& id) {
+    if (!conn_.supported() || pid_ <= 0) return "";
+    const size_t slot = table_.slotOf(id);
+    if (slot >= kSlotCount || bound_[slot] == 0) return "";
+    // The computer is told first (once it has configured the device), then the bind goes with a
+    // plain umount, retried while umtprd still has a file of the drive open (mtp_plan.md 4.4).
+    const uint64_t gen = bound_[slot];
+    bound_[slot] = 0;
+    sync_.want(bound_);
+    if (conn_.configured()) flush(ctx);
+    ReleaseResult r = io_->releaseSlot(slot);
+    for (Ms waited = 0; r == ReleaseResult::Busy && waited < kReleaseWindowMs; waited += kReleaseRetryMs) {
+        io_->pause(kReleaseRetryMs);
+        r = io_->releaseSlot(slot);
+    }
+    if (r != ReleaseResult::Ok) {
+        // Still bound: the computer gets the drive back (mount: after the unmount: in the queue).
+        bound_[slot] = gen;
+        sync_.want(bound_);
+        if (conn_.configured()) flush(ctx);
+        run(ctx);
+        ctx.log(std::string("eject of ") + id + ": its MTP slot is " + (r == ReleaseResult::Busy ? "busy" : "stuck"));
+        return r == ReleaseResult::Busy ? "busy: a computer is copying a file on it" : "its file transfer slot could not be detached";
+    }
+    // The table lets the drive go now; a failed eject brings it back with the next volumes.json.
+    drives_.erase(std::remove_if(drives_.begin(), drives_.end(), [&](const Drive& d) { return d.id == id; }), drives_.end());
+    applyDrives(ctx);
+    run(ctx);
+    return "";
 }
 
 void UsbModule::stop(Context& ctx) {
@@ -125,8 +205,13 @@ void UsbModule::readDrives(Context& ctx) {
     std::string text;
     json::Value doc;
     if (!readFile(ctx.path(kVolumesJson), &text) || !json::parse(text, &doc)) return;
+    drives_ = mountedDrives(doc);
+    applyDrives(ctx);
+}
+
+void UsbModule::applyDrives(Context& ctx) {
     std::vector<std::string> unplaced;
-    const std::vector<SlotTable::Change> changes = table_.update(mountedDrives(doc), &unplaced);
+    const std::vector<SlotTable::Change> changes = table_.update(drives_, &unplaced);
     for (const std::string& id : unplaced) ctx.log("drive " + id + " is not offered: every slot of its kind is full");
     if (pid_ <= 0) return;   // no connection: the next one binds from the table
     // Emptyings first: the computer is told, then the bind is detached (lazily: the drive may be gone).
@@ -169,10 +254,7 @@ void UsbModule::startResponder(Context& ctx) {
     info.version = ctx.store().get(kBuildVersionKey);
     Context* c = &ctx;
     pid_ = io_->startResponder(renderConf(info, filled), [this, c](pid_t pid, int status) {
-        c->log("umtprd " + std::to_string(pid) + " exited " + std::to_string(exitCodeOf(status)));
-        if (pid == pid_) pid_ = 0;
-        conn_.exited(pid, c->now());
-        run(*c);
+        responderEnded(*c, pid, "exited " + std::to_string(exitCodeOf(status)));
     });
     if (pid_ > 0) ctx.log("umtprd " + std::to_string(pid_) + " started");
     conn_.started(pid_, ctx.now());
@@ -215,6 +297,7 @@ void UsbModule::run(Context& ctx) {
                 case Act::StopResponder:
                     io_->stopResponder(pid_);
                     pid_ = 0;
+                    closeExitFd(ctx);   // an adopted one: its end needs no news
                     break;
                 case Act::BumpSerial: {
                     int64_t n = 0;
@@ -227,6 +310,12 @@ void UsbModule::run(Context& ctx) {
     }
     if (!conn_.active() && pid_ <= 0) detachAll();
     if (conn_.configured()) flush(ctx);
+    // What a session that restarts needs to take the connection over.
+    const std::string kept = pid_ > 0 ? renderKept(table_, bound_, sync_.have()) : "";
+    if (kept != kept_) {
+        io_->writeKept(kept);
+        kept_ = kept;
+    }
     publish(ctx);
     Ms next = conn_.nextDeadline();
     if (conn_.supported() && (conn_.active() || gadget_.cable == "udc")) next = std::min(next, ctx.now() + kPollMs);
