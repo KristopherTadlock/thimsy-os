@@ -20,6 +20,7 @@
 
 #include <mutex>
 #include <set>
+#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -168,6 +169,17 @@ class FakeNetwork : public nanoplat::Network {
         b.everConnected = !wrongKey_.count(ssid);
         if (wrongKey_.count(ssid)) b.reason = nanowifi::Fail::WrongPassword;
         return b;
+    }
+
+    // As the platforms: the check and the forget under the lock joinWifi takes.
+    bool forgetFailedJoin(int savedNetId, const std::function<bool()>& stillCurrent) override {
+        if (savedNetId < 0) return false;
+        std::lock_guard<std::mutex> l(mu_);
+        if (!stillCurrent()) return false;
+        for (FakeWifiNet& n : c_.networks)
+            if (n.savedId == savedNetId) n.savedId = -1;
+        record("wifi forget-failed " + std::to_string(savedNetId));
+        return true;
     }
 
     std::string wifiConnectedSsidNow() override {

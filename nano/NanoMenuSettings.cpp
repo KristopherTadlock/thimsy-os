@@ -54,17 +54,14 @@
 
 namespace android {
 
-namespace {
-
 // Serialize framework shell-outs so the HUD poll thread and the
 // XMB Settings threads don't pile up concurrent `cmd wifi` forks
-// (each one briefly holds a WifiService binder reply slot).
+// (each one briefly holds a WifiService binder reply slot). The firmware's
+// Network::forgetFailedJoin takes it too (review50).
 std::mutex& netHelperMutex() {
     static std::mutex m;
     return m;
 }
-
-}  // namespace
 
 // Thin popen() wrapper. gammaos-nano runs as root, so `cmd wifi` /
 // `cmd bluetooth_manager` / `dumpsys bluetooth_manager` pass their
@@ -941,13 +938,11 @@ void NanoMenu::wifiAwaitOutcome(int gen, const std::string& ssid, int /*security
             if (!keepProfile && o.block.found && nanowifi::shouldForget(v.fail, o.block.everConnected)) {
                 for (const auto& e : nanoplat::get().net->wifiLists().saved) {
                     if (e.ssid != ssid || e.savedNetId < 0) continue;
-                    // A newer attempt may have re-added this name meanwhile: leave its profile be.
-                    // review50 held the shared helper lock across this check and the forget; the
-                    // platform's forget takes that lock itself (the firmware's runCmd), so the check
-                    // is made just before it instead (W39-SYNC035B).
-                    if (mWifiAttemptGen.load() != gen) return;
-                    nanoplat::get().actions->forgetWifiNetwork(e.savedNetId);
-                    forgotten = true;
+                    // review50: the check and the forget under the lock the platform's joins take, so
+                    // a newer attempt's connect cannot slip between them and lose its profile.
+                    forgotten = nanoplat::get().net->forgetFailedJoin(
+                            e.savedNetId, [this, gen] { return mWifiAttemptGen.load() == gen; });
+                    if (!forgotten) return;   // a newer attempt took over: nothing to say
                     break;
                 }
             }

@@ -28,7 +28,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
@@ -45,6 +47,7 @@ namespace android {
 bool nanoNetBridgeCmd(const char* verb, const std::string& arg);          // NanoMenuSettings.cpp
 std::string runCmd(const std::string& cmdline, int timeoutSecs = 3);        // NanoMenuSettings.cpp
 std::string runCmdUnlocked(const std::string& cmdline, int timeoutSecs);    // NanoMenuSettings.cpp
+std::mutex& netHelperMutex();                                               // NanoMenuSettings.cpp
 std::string shellQuote(const std::string& s);                               // NanoMenuSettings.cpp
 
 namespace {
@@ -687,6 +690,18 @@ class FirmwareNetwork : public nanoplat::Network {
 
     // nano-144 review50: without the shared lock (a worker's gammaos-net connect holds it for up to
     // 30 s, and this runs on the input thread: the switch froze Nano), bounded to 2 s.
+    // nano-144 review50's forget, as it was: the check and `cmd wifi forget-network` under the shared
+    // helper lock, which the connect's runCmd takes too.
+    bool forgetFailedJoin(int savedNetId, const std::function<bool()>& stillCurrent) override {
+        if (savedNetId < 0) return false;
+        char cmd[96];
+        snprintf(cmd, sizeof(cmd), "cmd wifi forget-network %d 2>&1", savedNetId);
+        std::lock_guard<std::mutex> lk(netHelperMutex());
+        if (!stillCurrent()) return false;
+        (void)runCmdUnlocked(cmd, 3);
+        return true;
+    }
+
     std::string wifiConnectedSsidNow() override {
         return connectedSsidFromStatus(runCmdUnlocked("cmd wifi status 2>/dev/null", 2));
     }

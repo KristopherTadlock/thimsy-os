@@ -32,6 +32,11 @@ class Ctrl {
     // newline included). false and *err on a send or receive failure or the timeout.
     bool request(const std::string& command, std::string* reply, int timeoutMs, std::string* err);
 
+    // One message the daemon sent unasked (an event, "<3>CTRL-EVENT-..." once ATTACH was sent on this
+    // socket), waiting up to `timeoutMs`. false when none came in time (*err "timeout") or on a
+    // receive failure.
+    bool receive(std::string* msg, int timeoutMs, std::string* err);
+
     void close();
     bool isOpen() const { return fd_ >= 0; }
 

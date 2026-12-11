@@ -110,10 +110,11 @@ class WifiPassword(util.TestCase):
         self.assertIn("nanowifi::parseDump(", state)
         # A network saved before the attempt is never forgotten (Android resets "ever connected" with a new key).
         self.assertIn("if (!keepProfile && o.block.found && nanowifi::shouldForget(v.fail, o.block.everConnected))", wait)
-        self.assertIn("if (mWifiAttemptGen.load() != gen) return;", wait)          # a newer attempt took over
+        self.assertIn("[this, gen] { return mWifiAttemptGen.load() == gen; }", wait)   # a newer attempt took over
+        self.assertIn("if (!forgotten) return;", wait)
         self.assertIn("nanowifi::classify(o)", wait)
         self.assertIn("nanowifi::shouldForget(v.fail, o.block.everConnected)", wait)
-        self.assertIn("actions->forgetWifiNetwork(e.savedNetId);", wait)
+        self.assertIn("nanoplat::get().net->forgetFailedJoin(", wait)
         self.assertIn("wifiAttemptPublish(gen, true, Fail::None, false);", wait)
         self.assertIn("wifiAttemptPublish(gen, false, v.fail, forgotten);", wait)
         self.assertIn("net->wifiLists().scanned", wait)                           # not found = not in the scan
@@ -178,10 +179,13 @@ class WifiPassword(util.TestCase):
         # One look after the helper still waits ~10 s for a join or a reason before a timeout verdict.
         self.assertIn("wifiSteadyMs() - lookStartMs >= 10000", watch)
         # A stale worker never forgets a newer attempt's profile or re-adds an old key over it.
-        # W39-SYNC035B: the generation is checked right before the platform's forget (review50's helper
-        # lock is not held across it: the firmware's forget takes that lock itself).
-        forget = watch.index("actions->forgetWifiNetwork(e.savedNetId);")
-        self.assertIn("if (mWifiAttemptGen.load() != gen) return;", watch[:forget][-200:])
+        # review50: the generation is checked inside the platform's forget, under the lock its joins take
+        # (firmware: netHelperMutex; Linux: the join lock), so the check and the forget are one step.
+        forget = watch.index("nanoplat::get().net->forgetFailedJoin(")
+        self.assertIn("e.savedNetId, [this, gen] { return mWifiAttemptGen.load() == gen; });", watch[forget:forget + 200])
+        fw = body(self.src("platform/firmware/Network.cpp"), "    bool forgetFailedJoin(")
+        self.assertIn("std::lock_guard<std::mutex> lk(netHelperMutex());", fw)
+        self.assertLess(fw.index("if (!stillCurrent()) return false;"), fw.index("runCmdUnlocked(cmd, 3);"))
         retry = watch.index("(*retry)();")
         self.assertIn("if (mWifiAttemptGen.load() != gen) return;", watch[:retry][-200:])
 

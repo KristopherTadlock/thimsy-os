@@ -470,9 +470,15 @@ class Network {
     // wifiAwaitOutcome() and wifiSavedNow() (nano-144 wifipw48, review50): the platform's record of
     // the saved network `ssid` (NanoWifiResult.h): whether it has one, why it is disabled now, and
     // whether it ever connected. Read without the shared helper lock: the render path's helper calls
-    // must not wait behind it. Linux keeps no "ever connected", so it says so of every saved network
-    // (nothing saved is forgotten for a refused key there).
+    // must not wait behind it. The firmware reads `dumpsys wifi`; Linux keeps its own record of the
+    // networks that connected (wpa_supplicant has none) and reads the cause of a failure from
+    // wpa_supplicant's events (nano-144 wifipw-7, nanowifi::failFromWpaEvent).
     virtual nanowifi::NetBlock wifiNetState(const std::string& ssid) = 0;
+    // wifiAwaitOutcome() (nano-144 review50): forgets the saved network savedNetId after a failed join,
+    // but only if stillCurrent() says so when it is asked, under the lock the platform's joins take,
+    // so a newer attempt's join (which may re-add the name) cannot slip between the check and the
+    // forget. True when it was forgotten.
+    virtual bool forgetFailedJoin(int savedNetId, const std::function<bool()>& stillCurrent) = 0;
     // wifiConnectedNow(): one live look at the connected network's SSID ("" for none), without the
     // shared helper lock and bounded to about 2 s (review50: it runs on the input thread).
     virtual std::string wifiConnectedSsidNow() = 0;

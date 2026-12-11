@@ -97,6 +97,17 @@ class FakeWpaD {
             if (c.compare(0, prefix.size(), prefix) == 0) n++;
         return n;
     }
+    // Sends an event ("<3>CTRL-EVENT-...") to the client that sent ATTACH last; false when none did.
+    bool push(const std::string& event) {
+        std::lock_guard<std::mutex> l(mu_);
+        if (!attached_) return false;
+        return sendto(fd_, event.data(), event.size(), 0, (struct sockaddr*)&attachedTo_, attachedLen_) ==
+               (ssize_t)event.size();
+    }
+    bool attached() {
+        std::lock_guard<std::mutex> l(mu_);
+        return attached_;
+    }
 
  private:
     void loop() {
@@ -112,6 +123,12 @@ class FakeWpaD {
             {
                 std::lock_guard<std::mutex> l(mu_);
                 commands_.push_back(cmd);
+                if (cmd == "ATTACH") {
+                    attached_ = true;
+                    attachedTo_ = from;
+                    attachedLen_ = len;
+                }
+                if (cmd == "DETACH") attached_ = false;
             }
             std::string reply = answer_(cmd);
             if (reply.empty()) reply = "OK\n";
@@ -127,6 +144,9 @@ class FakeWpaD {
     std::thread thread_;
     std::mutex mu_;
     std::vector<std::string> commands_;
+    bool attached_ = false;            // guarded by mu_, as the two below
+    struct sockaddr_un attachedTo_ {};
+    socklen_t attachedLen_ = 0;
 };
 
 const char kListHeader[] = "network id / ssid / bssid / flags\n";
@@ -464,6 +484,97 @@ TEST_F(NetworkTest, WrongPasswordIsNotRetried) {
     EXPECT_EQ(slept, 12000);
     EXPECT_EQ(n->checkWifiJoin("Home"), Network::JoinCheck::WrongPassword);
     EXPECT_EQ(n->checkWifiJoin("Other"), Network::JoinCheck::Pending);
+}
+
+// nano-144 wifipw-7: the cause of a failed join comes from wpa_supplicant's events, as wifiNetState's
+// reason (the shared watch ends at once on it). "Not found" counts from the third scan in a row.
+TEST_F(NetworkTest, JoinFailureCauseFromEvents) {
+    FakeWpaD wpa(sock(), [&](const std::string& c) -> std::string {
+        if (c == "LIST_NETWORKS") return std::string(kListHeader) + "0\tHome\tany\t\n";
+        if (c == "STATUS") return "wpa_state=SCANNING\n";
+        return "";
+    });
+    ASSERT_TRUE(wpa.ok());
+    auto n = make();
+    n->joinWifi("Home", 2, "password1", false);
+    ASSERT_TRUE(wpa.attached());
+    auto reasonSoon = [&](nanowifi::Fail want) {
+        for (int i = 0; i < 100; i++) {
+            if (n->wifiNetState("Home").reason == want) return true;
+            usleep(10000);
+        }
+        return false;
+    };
+    ASSERT_TRUE(wpa.push("<3>CTRL-EVENT-NETWORK-NOT-FOUND"));
+    ASSERT_TRUE(wpa.push("<3>CTRL-EVENT-NETWORK-NOT-FOUND"));
+    usleep(100000);
+    EXPECT_EQ(n->wifiNetState("Home").reason, nanowifi::Fail::None);   // two scans: not yet
+    ASSERT_TRUE(wpa.push("<3>CTRL-EVENT-NETWORK-NOT-FOUND"));
+    EXPECT_TRUE(reasonSoon(nanowifi::Fail::NotFound));
+    EXPECT_EQ(n->wifiNetState("Other").reason, nanowifi::Fail::None);   // not the join's network
+
+    // A new join starts again; the network disabled for no address is "no address".
+    n->joinWifi("Home", 2, "password1", true);
+    ASSERT_TRUE(wpa.push("<3>CTRL-EVENT-SSID-TEMP-DISABLED id=0 ssid=\"Other\" auth_failures=1 duration=10 reason=WRONG_KEY"));
+    ASSERT_TRUE(wpa.push("<3>CTRL-EVENT-SSID-TEMP-DISABLED id=0 ssid=\"Home\" auth_failures=1 duration=10 reason=NO_IP"));
+    EXPECT_TRUE(reasonSoon(nanowifi::Fail::Dhcp));
+
+    // Rejections, then the network disabled for them: the access point refused the device.
+    n->joinWifi("Home", 2, "password1", true);
+    ASSERT_TRUE(wpa.push("<3>CTRL-EVENT-ASSOC-REJECT bssid=00:11:22:33:44:55 status_code=17"));
+    ASSERT_TRUE(wpa.push("<3>CTRL-EVENT-SSID-TEMP-DISABLED id=0 ssid=\"Home\" auth_failures=1 duration=10 reason=CONN_FAILED"));
+    EXPECT_TRUE(reasonSoon(nanowifi::Fail::AssocRejected));
+}
+
+// nano-144 wifiSavedNow: a refused key forgets only a network that never connected. Linux keeps the
+// record wpa_supplicant lacks; a device with none yet counts every saved network as connected.
+TEST_F(NetworkTest, EverConnectedRecord) {
+    std::atomic<bool> haveCafe{false};
+    std::atomic<bool> connected{false};
+    FakeWpaD wpa(sock(), [&](const std::string& c) -> std::string {
+        if (c == "LIST_NETWORKS")
+            return std::string(kListHeader) + "0\tHome\tany\t\n" + (haveCafe ? "1\tCafe\tany\t\n" : "");
+        if (c == "ADD_NETWORK") {
+            haveCafe = true;
+            return "1\n";
+        }
+        if (c == "STATUS") return connected ? "wpa_state=COMPLETED\nssid=Cafe\nid=1\n" : "wpa_state=SCANNING\n";
+        return "";
+    });
+    ASSERT_TRUE(wpa.ok());
+    auto n = make();
+    // No record yet: Home, saved before, counts as connected, and the record is written.
+    EXPECT_TRUE(n->wifiNetState("Home").everConnected);
+    std::string text;
+    if (FILE* f = fopen((root_ + o.netConfDir + "/connected").c_str(), "r")) {
+        char buf[256];
+        size_t n;
+        while ((n = fread(buf, 1, sizeof(buf), f)) > 0) text.append(buf, n);
+        fclose(f);
+    }
+    EXPECT_EQ(text, nanolinux::net::hexOf("Home") + "\n");
+    // A new network that does not connect never did.
+    n->joinWifi("Cafe", 2, "password1", false);
+    EXPECT_TRUE(n->wifiNetState("Cafe").found);
+    EXPECT_FALSE(n->wifiNetState("Cafe").everConnected);
+    // Once it connects, it did, and a new Network (Nano started again) reads that back.
+    connected = true;
+    n->joinWifi("Cafe", 2, "password1", true);
+    EXPECT_TRUE(n->wifiNetState("Cafe").everConnected);
+    EXPECT_TRUE(make()->wifiNetState("Cafe").everConnected);
+}
+
+// nano-144 review50: the forget after a failed join asks first, under the join lock.
+TEST_F(NetworkTest, ForgetFailedJoinAsksFirst) {
+    FakeWpaD wpa(sock(), [&](const std::string&) -> std::string { return ""; });
+    ASSERT_TRUE(wpa.ok());
+    auto n = make();
+    EXPECT_FALSE(n->forgetFailedJoin(3, [] { return false; }));   // a newer attempt took over
+    EXPECT_EQ(wpa.count("REMOVE_NETWORK"), 0);
+    EXPECT_TRUE(n->forgetFailedJoin(3, [] { return true; }));
+    EXPECT_EQ(wpa.count("REMOVE_NETWORK 3"), 1);
+    EXPECT_EQ(wpa.count("SAVE_CONFIG"), 1);
+    EXPECT_FALSE(n->forgetFailedJoin(-1, [] { return true; }));
 }
 
 TEST_F(NetworkTest, AddressesRouteAndDns) {

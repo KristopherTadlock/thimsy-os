@@ -37,9 +37,12 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <utility>
@@ -50,6 +53,7 @@
 
 #include "SystemActions.h"  // validMac
 #include "WpaCtrl.h"
+#include "WpaJoinEvents.h"
 
 namespace nanolinux {
 namespace net {
@@ -62,6 +66,7 @@ constexpr int kConnectWaitMs = 25000;   // a saved network's SELECT_NETWORK to C
 constexpr int kJoinWaitMs = 12000;      // a join's first wait (the firmware's ~12 s), then its retry's
 constexpr int kJoinRetryWaitMs = 10000;
 constexpr int kPollStepMs = 500;
+constexpr int kWatchMs = 90000;         // how long a join's events are read (the watch's 70 s page limit, and more)
 constexpr int kBtQuickMs = 3000;        // show, devices, info
 constexpr int kBtRemoveMs = 4000;       // on the menu's input thread
 constexpr int kBtConnectMs = 20000;
@@ -486,6 +491,7 @@ class LinuxNetwork : public nanoplat::Network {
     // Stops a probe that is still running and waits for it (its waits are 200 ms slices; a name
     // lookup in progress is the resolver's own).
     ~LinuxNetwork() override {
+        stopWatch();
         probe_.stop = true;
         std::thread t;
         {
@@ -514,6 +520,7 @@ class LinuxNetwork : public nanoplat::Network {
                     } else if (!ssid.empty()) {
                         wifiLevel = kWifiLevel_Connected;
                         wifiSsid = ssid;
+                        markConnected(ssid);
                         std::string sig;
                         const std::string rssi =
                                 w.request("SIGNAL_POLL", &sig) && !isFail(sig) ? get(keyValues(sig), "RSSI") : "";
@@ -594,8 +601,11 @@ class LinuxNetwork : public nanoplat::Network {
 
     bool connectSavedWifi(int savedNetId) override {
         if (savedNetId < 0) return false;
+        std::lock_guard<std::mutex> joining(joinMu_);
         Wpa w(o_);
         const std::string id = std::to_string(savedNetId);
+        for (const Wpa::Saved& s : w.listNetworks())
+            if (s.id == savedNetId) { startWatch(s.ssid); break; }
         if (!w.ok("SELECT_NETWORK " + id)) {
             ALOGW("Wi-Fi connect %d: SELECT_NETWORK failed", savedNetId);
             return false;
@@ -605,6 +615,7 @@ class LinuxNetwork : public nanoplat::Network {
             o_.sleep(kPollStepMs);
             const Wpa::Status st = w.status();
             connected = st.completed() && get(st.kv, "id") == id;
+            if (connected) markConnected(st.ssid());
         }
         // SELECT_NETWORK disabled every other network; they stay saved and enabled.
         (void)w.ok("ENABLE_NETWORK all");
@@ -644,6 +655,9 @@ class LinuxNetwork : public nanoplat::Network {
     bool join(const std::string& ssid, int security, const std::string& password, bool force,
               const std::string* idStr) {
         if (ssid.empty()) return false;
+        // nano-144 review50: a join holds the lock forgetFailedJoin takes, as Android's connect holds
+        // the shared helper lock.
+        std::lock_guard<std::mutex> joining(joinMu_);
         Wpa w(o_);
         if (!w.present()) {
             ALOGW("Wi-Fi join: wpa_supplicant is not running");
@@ -667,6 +681,8 @@ class LinuxNetwork : public nanoplat::Network {
         // A network added anew is automatic, as a new Android network is: settings left for its SSID by
         // a network forgotten since are removed (the wizard's join wrote fresh ones and passes idStr).
         if (added && idStr == nullptr) removeSettings(hexOf(ssid));
+        // A profile made anew has never connected, as an Android network added again (wifiSavedNow).
+        if (added) forgetConnected(ssid);
         const std::string set = "SET_NETWORK " + std::to_string(id) + " ";
         std::vector<std::pair<std::string, std::string>> fieldsToSet = {{"ssid", hexOf(ssid)}};
         switch (security) {
@@ -704,12 +720,14 @@ class LinuxNetwork : public nanoplat::Network {
             }
         }
         const std::string select = "SELECT_NETWORK " + std::to_string(id);
+        startWatch(ssid);
         (void)w.ok(select);
         bool connected = waitFor(w, ssid, kJoinWaitMs);
         if (!connected && !force && !tempDisabled(w, ssid)) {   // no association, and the key was not refused
             (void)w.ok(select);
             connected = waitFor(w, ssid, kJoinRetryWaitMs);
         }
+        if (connected) markConnected(ssid);
         (void)w.ok("ENABLE_NETWORK all");
         if (!w.ok("SAVE_CONFIG")) ALOGW("Wi-Fi join: SAVE_CONFIG failed");
         ALOGI("Wi-Fi join: network %d %s", id, connected ? "connected" : "not connected");
@@ -722,19 +740,37 @@ class LinuxNetwork : public nanoplat::Network {
         return tempDisabled(w, ssid) ? JoinCheck::WrongPassword : JoinCheck::Pending;
     }
 
-    // nano-144's wifiAwaitOutcome reads this (W39-SYNC035B). wpa_supplicant keeps no "ever connected", so
-    // a saved network says it did: a refused key never forgets a saved network here (as before the
-    // sync), and the longer wait applies. A temporarily disabled network after a refused key is the
-    // wrong password, as checkWifiJoin reads it.
+    // nano-144's wifiAwaitOutcome reads this, as it reads `dumpsys wifi` on Android (W39-SYNC035B):
+    //   found: wpa_supplicant has the network saved;
+    //   everConnected: Nano's record of the networks seen connected (wpa_supplicant keeps none), so a
+    //     refused key forgets a network that never connected and keeps one that did, as on Android;
+    //   reason: the cause from wpa_supplicant's events since the join began (wifipw-7, WpaJoinTally),
+    //     else a temporarily disabled network after a refused key, as checkWifiJoin reads it.
     nanowifi::NetBlock wifiNetState(const std::string& ssid) override {
         nanowifi::NetBlock b;
         if (ssid.empty()) return b;
-        for (const nanoplat::WifiNetEntry& e : wifiLists().saved)
-            if (e.ssid == ssid) { b.found = true; break; }
-        b.everConnected = b.found;
         Wpa w(o_);
-        if (b.found && tempDisabled(w, ssid)) b.reason = nanowifi::Fail::WrongPassword;
+        for (const Wpa::Saved& s : w.listNetworks())
+            if (s.ssid == ssid) { b.found = true; break; }
+        if (!b.found) return b;
+        b.everConnected = everConnected(w, ssid);
+        b.reason = watchFail(ssid);
+        if (b.reason == nanowifi::Fail::None && tempDisabled(w, ssid)) b.reason = nanowifi::Fail::WrongPassword;
         return b;
+    }
+
+    // nano-144 review50: the check and the forget under the lock every join holds.
+    bool forgetFailedJoin(int savedNetId, const std::function<bool()>& stillCurrent) override {
+        if (savedNetId < 0) return false;
+        std::lock_guard<std::mutex> joining(joinMu_);
+        if (!stillCurrent()) return false;
+        Wpa w(o_);
+        if (!w.ok("REMOVE_NETWORK " + std::to_string(savedNetId))) {
+            ALOGW("Wi-Fi: forget network %d after a failed join: refused", savedNetId);
+            return false;
+        }
+        if (!w.ok("SAVE_CONFIG")) ALOGW("Wi-Fi: forget network %d: removed, not saved", savedNetId);
+        return true;
     }
 
     std::string wifiConnectedSsidNow() override {
@@ -851,6 +887,132 @@ class LinuxNetwork : public nanoplat::Network {
     bool btWizUnpair(const std::string& a) override { return btSimple("remove", a, kBtQuickMs); }
 
  private:
+    // --- "ever connected" (nano-144 wifiSavedNow): netConfDir/connected, one hex SSID a line ---------
+
+    std::string connectedPath() const { return o_.root + o_.netConfDir + "/connected"; }
+
+    // Read once. A device that has no record yet (updated from a build without it) takes every network
+    // saved now as connected: none was forgotten for a refused key before, so none is now either.
+    void loadConnected(Wpa* w) {
+        if (connected_.loaded) return;
+        std::string text;
+        if (readFile(connectedPath(), &text)) {
+            size_t p = 0;
+            while (p < text.size()) {
+                size_t e = text.find('\n', p);
+                if (e == std::string::npos) e = text.size();
+                const std::string line = trim(text.substr(p, e - p));
+                if (!line.empty()) connected_.hex.insert(line);
+                p = e + 1;
+            }
+            connected_.loaded = true;
+            return;
+        }
+        if (w == nullptr || !w->present()) return;   // read again when wpa_supplicant answers
+        for (const Wpa::Saved& s : w->listNetworks()) connected_.hex.insert(hexOf(s.ssid));
+        connected_.loaded = true;
+        saveConnected();
+    }
+
+    void saveConnected() {
+        std::string text;
+        for (const std::string& h : connected_.hex) text += h + "\n";
+        const std::string dir = o_.root + o_.netConfDir;
+        const std::string path = connectedPath(), tmp = path + ".tmp";
+        if (!makeDirs(dir)) return;
+        const int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+        if (fd < 0) return;
+        bool ok = writeAll(fd, text) && fsync(fd) == 0;
+        if (close(fd) != 0) ok = false;
+        if (!ok || rename(tmp.c_str(), path.c_str()) != 0) {
+            ALOGW("Wi-Fi: cannot write %s", path.c_str());
+            unlink(tmp.c_str());
+        }
+    }
+
+    bool everConnected(Wpa& w, const std::string& ssid) {
+        std::lock_guard<std::mutex> l(connected_.mu);
+        loadConnected(&w);
+        return connected_.hex.count(hexOf(ssid)) > 0;
+    }
+
+    void markConnected(const std::string& ssid) {
+        if (ssid.empty()) return;
+        std::lock_guard<std::mutex> l(connected_.mu);
+        if (!connected_.loaded) {
+            Wpa w(o_);
+            loadConnected(&w);
+        }
+        if (connected_.hex.insert(hexOf(ssid)).second) saveConnected();
+    }
+
+    void forgetConnected(const std::string& ssid) {
+        std::lock_guard<std::mutex> l(connected_.mu);
+        loadConnected(nullptr);
+        if (connected_.hex.erase(hexOf(ssid)) > 0) saveConnected();
+    }
+
+    // --- the join's events (nano-144 wifipw-7) ---------------------------------------------------
+
+    // Listens to wpa_supplicant's events for a join to `ssid`, on its own thread, for kWatchMs or
+    // until the next join: the attempt's cause (WpaJoinTally) is what wifiNetState reports.
+    void startWatch(const std::string& ssid) {
+        stopWatch();
+        std::lock_guard<std::mutex> l(watch_.mu);
+        watch_.tally = WpaJoinTally(ssid);
+        const std::vector<std::string> socks = wpa::sockets(o_.root + o_.wpaDir);
+        if (socks.empty()) return;
+        auto ctrl = std::make_shared<wpa::Ctrl>();
+        std::string err, reply;
+        if (!ctrl->open(socks.front(), o_.root + o_.wpaLocalDir, &err) ||
+            !ctrl->request("ATTACH", &reply, o_.wpaReplyMs, &err) || !wpa::isOk(reply)) {
+            ALOGW("Wi-Fi: wpa_supplicant's events not read (%s); the cause of a failure is the timeout's",
+                  err.empty() ? trim(reply).c_str() : err.c_str());
+            return;
+        }
+        watch_.stop = false;
+        watch_.worker = std::thread([this, ctrl] {
+            const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(kWatchMs);
+            while (!watch_.stop.load() && std::chrono::steady_clock::now() < until) {
+                std::string msg, err;
+                if (!ctrl->receive(&msg, 200, &err)) {
+                    if (err == "timeout") continue;
+                    break;
+                }
+                std::string line = trim(msg);
+                if (!line.empty() && line[0] == '<') {
+                    const size_t gt = line.find('>');
+                    if (gt != std::string::npos) line.erase(0, gt + 1);
+                }
+                std::string evSsid;
+                const size_t q = line.find(" ssid=\"");
+                if (q != std::string::npos) {
+                    const size_t e = line.find('"', q + 7);
+                    if (e != std::string::npos) evSsid = decodeWpaText(line.substr(q + 7, e - q - 7));
+                }
+                std::lock_guard<std::mutex> g(watch_.mu);
+                watch_.tally.add(line, evSsid);
+            }
+            std::string reply, err;
+            (void)ctrl->request("DETACH", &reply, 500, &err);
+        });
+    }
+
+    void stopWatch() {
+        std::thread t;
+        {
+            std::lock_guard<std::mutex> l(watch_.mu);
+            watch_.stop = true;
+            t = std::move(watch_.worker);
+        }
+        if (t.joinable()) t.join();
+    }
+
+    nanowifi::Fail watchFail(const std::string& ssid) {
+        std::lock_guard<std::mutex> l(watch_.mu);
+        return watch_.tally.ssid() == ssid ? watch_.tally.fail() : nanowifi::Fail::None;
+    }
+
     bool waitFor(Wpa& w, const std::string& ssid, int ms) {
         for (int waited = 0; waited < ms; waited += kPollStepMs) {
             o_.sleep(kPollStepMs);
@@ -1143,10 +1305,27 @@ class LinuxNetwork : public nanoplat::Network {
         std::atomic<bool> stop{false};
     };
 
+    // Nano's record of the networks seen connected (everConnected).
+    struct Connected {
+        std::mutex mu;
+        bool loaded = false;           // guarded by mu, as hex
+        std::set<std::string> hex;     // hexOf(ssid)
+    };
+    // The events of the latest join (startWatch).
+    struct Watch {
+        std::mutex mu;
+        std::thread worker;            // guarded by mu
+        std::atomic<bool> stop{false};
+        WpaJoinTally tally;            // guarded by mu
+    };
+
     Options o_;
     std::mutex mu_;
     long long btSkipUntil_ = 0;   // guarded by mu_
     Probe probe_;
+    std::mutex joinMu_;           // held by every join, and by forgetFailedJoin (review50)
+    Connected connected_;
+    Watch watch_;
 };
 
 int hexValue(char c) {
