@@ -86,8 +86,8 @@ the verb instead (`quit-game:error:no game`). Values follow the store's limit of
 | Verb | Does | Answer |
 |---|---|---|
 | `sleep` | Sleep now (below), or doze while the scraper runs. | `ok`, written before the device sleeps |
-| `poweroff`, `reboot` | The orderly shutdown (OA-17, SESSION-POWER): sets `sys.thimsy.shutdown_started=1`, stops restarting anything, closes a running game (its group gets SIGCONT and SIGTERM, SIGKILL 3 s later; STAGE-2 puts the stage's close there) and waits for it at most 4 s, syncs, then runs BusyBox `poweroff` or `reboot` (init then runs `rcK`). | `ok`, written first |
-| `quit-game` | The running game's process group (`sys.thimsy.game.pid`): SIGCONT and SIGTERM, then SIGKILL after 3 s. | `error:no game` when none runs |
+| `poweroff`, `reboot` | The orderly shutdown (OA-17, SESSION-POWER): sets `sys.thimsy.shutdown_started=1`, stops restarting anything, closes a running game and waits for it: under a stage, the stage's `close` on the launch channel (its ladder: QUIT or SIGTERM, SIGTERM 3 s later, `cgroup.kill` 3 s after that), waited for at most 7 s (STAGE-2, W40-D1); with no stage, SIGCONT and SIGTERM to its group, SIGKILL 3 s later, waited for at most 4 s. Then it syncs, then runs BusyBox `poweroff` or `reboot` (init then runs `rcK`). | `ok`, written first |
+| `quit-game` | The running game's process group (`sys.thimsy.game.pid`): SIGCONT and SIGTERM, then SIGKILL after 3 s. The fallback where no stage runs or its channel takes nothing (padd's profile quit, PADD-ROUTER). | `error:no game` when none runs |
 | `launch` | Starts the launch `/run/thimsy/launch.json` describes, once Nano has exited (Launches, below; the Launch module's verb). | `ok` once the stage (or, with no stage, the game) runs; `error:...` when the file or its definition is refused, a launch already runs, or Nano does not exit within 5 s. Nano has exited by then; the answer is for the log and for other requesters |
 | `eject:<id>` | Unmounts a mounted drive fully (`umount`, never a remount: plan 7.3); `state` becomes `ejected`. | `error:...` when there is no such mounted drive or it is busy |
 | `scrape` | Starts `thimsy-nano-scrape` unless it runs (as `sys.gammaos.nano.scrape_run` does). | `ok` |
@@ -145,7 +145,7 @@ as before. An unnumbered module request is answered with its prefix (`perf:ok`).
 | `persist.thimsy.audio.route` | the owner or a family default (no menu row) | `launch`: next-launch routing instead of the routing PCM (Sound card, below); unset or `live`: the routing PCM. Read at each Nano start and each launch. |
 | `sys.thimsy.display.docked` | session (`DisplayRoute`, Docked output below) | `1` while Nano's output is the monitor (also while Nano is on the panel for a dock notice), `0` otherwise; held while a game runs. Only then does Audio Output's `monitor` give Nano the HDMI card (Sound card, below; W38-audio-7). |
 | `sys.thimsy.display.output` | session (`DisplayRoute`) | The DRM connector Nano shows on, `HDMI-A-1`, or `panel`; held while a game runs. Nano reads it at each start. |
-| `sys.thimsy.display.hdmi` | session (`DisplayRoute`) | `1` while any HDMI connector reads connected, at once (also during a game: STAGE-2's unplug ladder reads it). |
+| `sys.thimsy.display.hdmi` | session (`DisplayRoute`) | `1` while any HDMI connector reads connected, at once (also during a game: the stage's unplug watch reads the connector's own sysfs status for an external `--output`). |
 | `sys.thimsy.display.external` | session (`DisplayRoute`) | `1` when device.json lists an output: Nano's `Cap::ExternalDisplay` (the External Display rows and the mode key). |
 | `sys.thimsy.display.shown` | Nano (its Linux Display) | What Nano shows on now (a connector name or `panel`), written after each splash and cleared as its scanout begins. |
 | `sys.thimsy.display.panel_notice` | Nano (its Linux Display) | `1` while Nano asks for the built-in screen for a dock notice (FEATURE-GAPS D-10). |
@@ -163,7 +163,7 @@ Nano's own Reboot and Power Off (the last step of its shutdown, `Power::powerAct
 ### At start
 
 1. Opens the store, reads `device.json` (`power.mem_sleep`, `power.brightness_steps`,
-   `power.pmic_cutoff_ms`, `pad.hotkey.quit_combo`,
+   `power.pmic_cutoff_ms`,
    `audio.card_index`, `audio.hdmi_card_index`, `audio.hdmi_card`), writes the volume mirror for
    Nano's bar, reads the family (`/run/thimsy/family`, else `ro.thimsy.family`, else the only
    family directory) and the boot disk from `/run/thimsy/bootdisk`, which `S00base` wrote. Reads the
@@ -339,8 +339,8 @@ deferred services wait for the Nano that follows it.
 ### Keys
 
 The session reads every input node whose capabilities include `KEY_POWER`, a volume key or `SW_LID`,
-except gamepads (padd grabs their sources), and the `Thimsy Gamepad` itself (without a grab) for the
-quit hotkey. Nodes appearing later (padd's pad, a USB keyboard) are picked up from their uevents.
+except gamepads (padd grabs their sources; the `Thimsy Gamepad` is padd's too, since the quit combo
+went with STAGE-2). Nodes appearing later (padd's pad, a USB keyboard) are picked up from their uevents.
 
 | Input | Does |
 |---|---|
@@ -353,7 +353,7 @@ quit hotkey. Nodes appearing later (padd's pad, a USB keyboard) are picked up fr
 | Volume up or down (and autorepeat) | The level moves by 5 (0 to 100): `amixer -q -c <audio.card_index> sset <control> <level>%`, `sys.thimsy.hud.volume` at each step; the mirror for Nano's bar (`persist.gammaos.nano.volume`, `volmax`) and `persist.thimsy.audio.volume` (with Multi-Volume on, the output's own key) once the keys rest (1 s after the last press or repeat: each persist write is fsynced). The built-in card, also while Nano plays on HDMI: an HDMI card has no volume control, and the TV's own volume applies. On a Bluetooth sink, bluez-alsa's control (Volume per output, above). |
 | Function + Volume (`sys.thimsy.padd.fn` is `1`) | A game in front (or no Nano): Nano's brightness level moves one step (26 of 255, or 255 / `device.json` `power.brightness_steps`; 1 to 255), the backlight follows as the `brightness` request sets it, and the level is kept in `persist.gammaos.nano.brightness` once the keys rest (1 s). Nano's menu in front (no game, or the Quick Menu raised): nothing, since Nano steps it itself. The volume never moves while the function button is held. |
 | Lid closed (`SW_LID` 1) | Sleep. Opened (`SW_LID` 0): after a suspend the kernel has already woken the device; during a doze the session wakes it (below). |
-| Quit combo on the Thimsy Gamepad (`BTN_MODE` + `BTN_START` by default) while a game runs | Quit the game, as the `quit-game` request. Once per hold. Since PADD-CHORDS padd withholds the function button from a game the session started (`sys.thimsy.game.pid`, C-7a), so this combo no longer sees `BTN_MODE`; padd's 3 s hold sends the same `quit-game` (with no stage; under a stage, the stage's `close`: PADD-ROUTER, `controls.md` 11.10). STAGE-2 removes the combo (`docs/linux/controls.md` 6.3, 11.9). *Since PADD-ROUTER padd runs the hotkey actions and the profile's menu action itself; the interim below lasts until OVERLAY-NANO publishes `sys.thimsy.overlay.path` and PROVISION ships the Linux profiles.* Before PADD-ROUTER, until OVERLAY-NANO published `sys.thimsy.overlay.path`, a session-launched game gets neither Nano's Quick Menu nor its own menu from the function button: the button (`BTN_MODE`) is withheld, and its tap is a `<seq>:menu` request nothing reads yet. Function + Start and the button map open nothing, and the hotkeys (save, load, fast-forward, rewind and the rest) are withheld and only logged ("no router yet"). Only the 3 s hold (`quit-game`) and function + Select (the shader switch) work. Before PADD-CHORDS the button and its chords reached such a game as plain keys, so a game or emulator that reads the guide button itself loses it in this interim. RetroArch's own menu was never on it through padd: padd's autoconfig (`Mappings.cpp`) maps no `input_menu_toggle_btn`. (CU-PADD-CHORDS-7) |
+| Quit combo on the Thimsy Gamepad | *Removed (STAGE-2, W40-D1; OA-69 Q3).* The session no longer reads the Thimsy Gamepad, and `device.json`'s `pad.hotkey.quit_combo` is no longer read. padd's 3 s hold of the function button runs the profile's quit: the stage's `close`, or the session's `quit-game` with no stage (PADD-ROUTER, `controls.md` 11.10). (CU-W40-D1-3) |
 
 ### Sleep
 
@@ -1109,7 +1109,7 @@ builds in `~/.cache/thimsy/thimsy-session` (with libthimsy's sources), behind th
 as libthimsy's Makefile, and runs:
 
 - the core and I/O tests (`tests/*_test.cpp`, the GoogleTest stand-in, ASan and UBSan): the key
-  machine with a fake clock (2.9 s and 3.1 s presses, the wake press, the quit combo, the lid closing
+  machine with a fake clock (2.9 s and 3.1 s presses, the wake press, the lid closing
   and opening, function + Volume, the brightness step and the volume mirror), the Power hold's watch
   (`power_watch_test.cpp`: 7 s, 12 s, 60 s, a missed release, a shutdown Nano started, a suspend),
   SESSION-POWER's modules over a fake `power_supply` tree (`battery_test.cpp`, `plug_wake_test.cpp`,

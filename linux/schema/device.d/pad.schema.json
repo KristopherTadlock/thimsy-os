@@ -135,6 +135,7 @@
           "description": "back: the device has no function button, and back doubles as it (HOTKEYS.md, Devices without a function or Back button): back + a button is the chord, a tap is Back, a hold of 1 to 3 s the Quick Menu, 3 s the hold to quit."
         },
         "quit_combo": {
+          "description": "Not read since STAGE-2 (W40-D1, DECISIONS.md CU-W40-D1-3): the session's MODE + Start quit combo is gone, and the function button's 3 s hold quits (padd). Kept so device files that still have it validate.",
           "type": "array",
           "items": {
             "$ref": "#/definitions/pad_button"

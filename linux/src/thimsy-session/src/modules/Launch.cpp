@@ -486,6 +486,7 @@ class LaunchModule : public Module {
     void onTimer(Context& ctx, int id) override;
     void onFdReady(Context& ctx, int fd, int id) override;
     void onLaunchReady(Context& ctx) override;
+    Ms closeGame(Context& ctx, bool now) override;
     void gameEnvironment(Context& ctx, const GameInfo& game, Env& env) override;
     void onSleepStep(Context& ctx, SleepPhase phase, const std::string& id) override;
 
@@ -1017,6 +1018,20 @@ void LaunchModule::gameExited(Context& ctx, pid_t pid, int st) {
         endLaunch(ctx, "the game ended");
     }
     // With a stage, the stage ends the launch: it kills the game's cgroup and exits.
+}
+
+// The session closes the game (a power-off or reboot): the stage's close ladder (STAGE-2, W40-D1).
+// Only a launch the stage runs and whose channel is open; otherwise the session signals the game.
+Ms LaunchModule::closeGame(Context& ctx, bool now) {
+    if (phase_ != Phase::Starting && phase_ != Phase::Running) return 0;
+    if (!a_.withStage || a_.stagePid <= 0 || a_.channel < 0) return 0;
+    const char* verb = now ? kCloseNowVerb : kCloseVerb;
+    if (!sendPacket(a_.channel, verb)) {
+        ctx.log(std::string("the launch channel took no \"") + verb + "\": the session closes the game itself");
+        return 0;
+    }
+    ctx.log(std::string("asked the stage to ") + verb + " launch " + std::to_string(a_.n));
+    return now ? kStageCloseNowWaitMs : kStageCloseWaitMs;
 }
 
 void LaunchModule::killLaunch(Context& ctx) {

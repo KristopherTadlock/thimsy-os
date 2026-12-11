@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Thimsy OS contributors
 //
 // The system keys (IMPLEMENTATION F.1, plan 5.2): the power key, the volume keys, the lid switch and
-// the quit hotkey. Pure: events and "now" come in, actions go out; time is the events' own
+// nothing else. Pure: events and "now" come in, actions go out; time is the events' own
 // CLOCK_MONOTONIC stamps and the loop's clock.
 //
 //   power  short press (released before longPressMs): sleep.
@@ -21,26 +21,22 @@
 //   lid    SW_LID closing is a sleep. Opening is LidOpen: after a suspend the kernel has already
 //          woken the device, so the session acts on it only while it dozes (the scraper keeps the
 //          device up, so nothing else would light the screen).
-//   quit   every button of the combo (device.json pad.hotkey.quit_combo, default BTN_MODE +
-//          BTN_START) held on the Thimsy Gamepad while a game runs: quit the game. It fires once
-//          until one of the combo's buttons is released.
+//
+// The MODE + Start quit combo on the Thimsy Gamepad is gone (STAGE-2, W40-D1; OA-69 Q3): thimsy-padd's
+// 3 s hold of the function button runs the profile's quit, the stage's close (PADD-ROUTER).
 //
 // The brightness chord's step and the volume mirror (Nano's shared bar, Y-2b) are small pure rules
 // kept here with the keys that use them.
 #pragma once
 
-#include <set>
 #include <vector>
 
-#include "core/InputCodes.h"
 #include "core/Types.h"
 
 namespace thimsy {
 namespace session {
 
 struct KeyEvent {
-    enum class Source { Keys, Pad };
-    Source source = Source::Keys;
     int type = 0;
     int code = 0;
     int value = 0;  // 0 release, 1 press, 2 autorepeat; for EV_SW 1 closed, 0 open
@@ -54,7 +50,6 @@ enum class KeyAction {
     VolumeDown,
     BrightnessUp,    // function + Volume Up (C-9b)
     BrightnessDown,  // function + Volume Down
-    QuitGame,
     LidOpen,  // SW_LID went from closed to open
 };
 
@@ -63,7 +58,6 @@ const char* toString(KeyAction a);
 struct KeyConfig {
     Ms longPressMs = 3000;
     Ms resumeIgnoreMs = 1000;
-    std::vector<InputCode> quitCombo;  // empty: BTN_MODE + BTN_START
 };
 
 struct KeyContext {
@@ -103,8 +97,6 @@ class KeyMachine {
     Ms pressAt_ = 0;
     Ms resumedAt_ = -1;
     bool lidClosed_ = false;
-    std::set<int> padHeld_;
-    bool comboLatched_ = false;
 };
 
 // ---- Function + Volume: brightness (C-9b) ------------------------------------------------------

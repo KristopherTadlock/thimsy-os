@@ -304,6 +304,13 @@ class Module {
     virtual void onFdReady(Context&, int /*fd*/, int /*id*/) {}
     // Nano, which it held for a launch (Context::holdNanoForLaunch), has gone: the card is free.
     virtual void onLaunchReady(Context&) {}
+    // The session closes the running game before a power-off or reboot (Session::power, OA-17). When
+    // this module takes the close over, it returns how long the session should wait for the game to
+    // end: the Launch module sends it to the launch's thimsy-stage, whose close ladder lets the game
+    // save (QUIT or SIGTERM, then SIGTERM, then cgroup.kill; STAGE-2, W40-D1). `now`: Close Game's
+    // cgroup.kill at once, with no save. 0 (the default): not taken, and the session signals the
+    // game's group itself (Supervisor::quitGame).
+    virtual Ms closeGame(Context&, bool /*now*/) { return 0; }
 
     // Adds to the environment of each Nano the session starts (after the GPU pack's environment;
     // the session's ALSA_CARD is set after the modules, unless a contribution set one).
@@ -366,6 +373,8 @@ class ModuleHost {
     void fdReady(int fd);
     // Supervisor's BeginLaunch: the holding module's onLaunchReady.
     void launchReady();
+    // Module::closeGame on each running module in turn, until one takes it: its wait, or 0.
+    Ms closeGame(bool now);
 
     // The running modules' sleep steps (SleepContext::moduleSteps).
     std::vector<ModuleStep> sleepSteps() const;

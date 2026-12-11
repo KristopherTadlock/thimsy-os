@@ -501,10 +501,10 @@ class BootDrivesKeysAndRequests(SessionCase):
                 self.assertNotEqual(f.read().split(") ")[1][0], "T")  # running, not stopped
             self.keys("event2", "SW_LID 0\n")
 
-            # The quit hotkey on the Thimsy Gamepad ends the game.
-            self.keys("event3", "BTN_MODE 1\nBTN_START 1\n")
+            # The quit-game request ends the game (the MODE + Start combo went with STAGE-2: padd's
+            # 3 s hold quits now, W40-D1).
+            self.set_prop("sys.thimsy.session.request", "60:quit-game")
             game.wait(timeout=10)
-            self.keys("event3", "BTN_START 0\nBTN_MODE 0\n")
         finally:
             if game.poll() is None:
                 game.kill()
