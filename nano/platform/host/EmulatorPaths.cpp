@@ -79,4 +79,10 @@ void biosLayout(android::nanobios::Layout* /*layout*/) {}
 
 std::string biosManifestDir() { return android::nanobios::Layout().manifestDir; }
 
+// As Linux: the host seeds nothing, and RetroArch's "default" folders put files beside the content.
+bool romSeedInstalled(const std::string& /*package*/) { return false; }
+std::string romSeedSettingsFile(const std::string& /*package*/) { return std::string(); }
+std::string retroarchDefaultSaveDir() { return std::string(); }
+std::string retroarchDefaultStateDir() { return std::string(); }
+
 }  // namespace nanoseam

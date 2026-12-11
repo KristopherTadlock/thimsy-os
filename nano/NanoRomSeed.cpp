@@ -15,6 +15,7 @@
  */
 
 #include "NanoRomSeed.h"
+#include "NanoStorageNames.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -350,7 +351,7 @@ bool folderOf(const std::string& path, Folder* out) {
     while (p.size() > 1 && p.back() == '/') p.pop_back();
     if (p.empty() || p[0] != '/' || p.find("//") != std::string::npos) return false;
     std::string volume, rest;
-    for (const char* pre : {"/data/media/0/", "/sdcard/", "/storage/emulated/0/", "/storage/self/primary/"}) {
+    for (const char* pre : nanostorage::kInternalNamesWithSelf) {
         if (startsWith(p, pre)) {
             volume = "primary";
             rest = p.substr(strlen(pre));
@@ -358,7 +359,7 @@ bool folderOf(const std::string& path, Folder* out) {
         }
     }
     if (volume.empty()) {
-        for (const char* pre : {"/storage/", "/mnt/media_rw/"}) {
+        for (const char* pre : {nanostorage::kVolumes, nanostorage::kVolumesRaw}) {
             if (!startsWith(p, pre)) continue;
             const size_t sl = p.find('/', strlen(pre));
             if (sl == std::string::npos) return false;
@@ -375,7 +376,8 @@ bool folderOf(const std::string& path, Folder* out) {
 }
 
 std::string folderPath(const Folder& f) {
-    return (f.volume == "primary" ? std::string("/storage/emulated/0/") : "/storage/" + f.volume + "/") + f.rel;
+    return (f.volume == "primary" ? std::string(nanostorage::kInternalStorage)
+                                  : nanostorage::kVolumes + f.volume + "/") + f.rel;
 }
 
 std::string folderUri(const Folder& f) { return std::string(kTree) + pctEncode(f.volume + ":" + f.rel); }
@@ -620,16 +622,12 @@ Result mergeSeedless(std::string* text, const std::vector<std::string>& values, 
 
 const std::vector<Writer>& writers() {
     static const std::vector<Writer> kWriters = {
-        {"com.armsx2", "/data/data/com.armsx2/shared_prefs/ARMSX2.xml", true, false, true, mergeArmsx2},
-        {"org.dolphinemu.dolphinemu",
-         "/data/media/0/Android/data/org.dolphinemu.dolphinemu/files/Config/Dolphin.ini", true, true, true, mergeDolphin},
-        {kRetroarchPkg, "", false, true, false, mergeRetroarch},
-        {"org.azahar_emu.azahar", "/data/data/org.azahar_emu.azahar/shared_prefs/org.azahar_emu.azahar_preferences.xml",
-         true, false, true, mergeAzahar},
-        {"me.magnum.melondualds", "/data/data/me.magnum.melondualds/shared_prefs/me.magnum.melondualds_preferences.xml",
-         true, false, true, mergeWatermelon},
-        {"com.seedlessds.app", "/data/data/com.seedlessds.app/shared_prefs/rom_library.xml", true, false, true,
-         mergeSeedless},
+        {"com.armsx2", true, false, true, mergeArmsx2},
+        {"org.dolphinemu.dolphinemu", true, true, true, mergeDolphin},
+        {kRetroarchPkg, false, true, false, mergeRetroarch},
+        {"org.azahar_emu.azahar", true, false, true, mergeAzahar},
+        {"me.magnum.melondualds", true, false, true, mergeWatermelon},
+        {"com.seedlessds.app", true, false, true, mergeSeedless},
     };
     return kWriters;
 }
@@ -716,7 +714,7 @@ std::vector<Report> sync(const Env& env, const std::vector<Seed>& seeds) {
             reports.push_back(r);
         };
         if (!env.installed(seed.pkg)) { done(Outcome::kNotInstalled, ""); continue; }
-        const std::string file = w->file[0] ? env.root + w->file : env.fileOf(seed.pkg);
+        const std::string file = env.fileOf ? env.fileOf(seed.pkg) : std::string();
         if (file.empty()) { done(Outcome::kLater, "no settings file yet"); continue; }
         std::string text;
         if (!env.read(file, w->shared, &text)) { done(Outcome::kLater, "no settings file yet"); continue; }

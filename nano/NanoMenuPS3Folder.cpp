@@ -18,6 +18,7 @@
 #include "NanoAppFiles.h"  // sdCanon, sdUnder
 #include "NanoLaunch.h"    // shellQuote
 #include "NanoRaConfig.h"
+#include "platform/seams/Apps.h"            // the RetroArch stop and grant (CU-W40-C1)
 #include "platform/seams/EmulatorPaths.h"   // ScummVM's list (CU-EMU-DEFS)
 #include "NanoSdMove.h"       // sdStopIfRunning
 #include "NanoSystemsHeal.h"   // iconFileUsed (OA-56)
@@ -957,7 +958,7 @@ void NanoMenu::fileCopyThreadFunc(std::vector<FileCopyPair> pairs) {
                 held = heldNow;
                 usleep(100000);
             }
-            if (isRetroArchRunning()) system("am force-stop com.retroarch.aarch64 >/dev/null 2>&1");
+            if (isRetroArchRunning()) nanoseam::apps::forceStop("com.retroarch.aarch64");
         }
         return !stopPkgs.empty();
     };
@@ -1279,7 +1280,7 @@ void NanoMenu::retroarchFolderFinish() {
     property_set("persist.gammaos.retroarch.dir", to.c_str());
     retroarchConfigFile();   // published for the next home-screen launch
     // Folders outside internal storage need RetroArch's all-files access.
-    if (!to.empty()) system("appops set --uid com.retroarch.aarch64 MANAGE_EXTERNAL_STORAGE allow >/dev/null 2>&1");
+    if (!to.empty()) nanoseam::apps::allowAllFilesAccess("com.retroarch.aarch64");
     // RetroArch's next sessions are checked: one that cannot read its config saves its internal defaults.
     if (!to.empty()) {
         property_set(nanora::kRaHealMtimeProp, std::to_string(raConfigsMtime(to)).c_str());

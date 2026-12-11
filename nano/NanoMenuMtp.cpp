@@ -52,6 +52,7 @@
 #include "NanoTypec.h"
 #include "NanoUsbGuard.h"
 #include "NanoWriteBuffer.h"
+#include "platform/seams/DeviceInfo.h"   // writeBufferMounts (CU-W40-C1)
 
 #include <binder/IServiceManager.h>
 #include <cutils/properties.h>
@@ -336,9 +337,9 @@ struct WbufDisk {
     std::string where, name, stat, parentStat, inflight;
 };
 
-// The storage devices: the one behind /data (internal storage), and every volume vold mounts below
-// /mnt/media_rw (an SD card, a USB drive: public volumes) or /mnt/expand (a card adopted as internal
-// storage, which is still the card), on any device: nothing names mmcblk1 or sda. Each by the st_dev
+// The storage devices: the device's own storage, then every card or drive, as the platform lists their
+// mounts (DeviceInfo.h writeBufferMounts; Android: /data, then every volume vold mounts below
+// /mnt/media_rw or /mnt/expand), on any device: nothing names mmcblk1 or sda. Each by the st_dev
 // of its mount's root, so a dm device behind /data (metadata encryption) is measured as itself (its
 // stat has io_ticks) and a card as its partition. A mount with no block device (FUSE, tmpfs: major
 // 0, such as a mount point vold made but has not mounted yet) is left out. Only stat() of mount roots
@@ -375,16 +376,8 @@ std::vector<WbufDisk> wbufFindDisks() {
         if (access((std::string(sys) + "/partition").c_str(), F_OK) == 0) d.parentStat = std::string(sys) + "/../stat";
         out.push_back(d);
     };
-    add("/data", writebuf::Kind::Internal);
-    for (const char* root : {"/mnt/media_rw", "/mnt/expand"}) {
-        DIR* dir = opendir(root);
-        if (!dir) continue;
-        while (dirent* e = readdir(dir)) {
-            if (e->d_name[0] == '.') continue;
-            add(std::string(root) + "/" + e->d_name, writebuf::Kind::Removable);
-        }
-        closedir(dir);
-    }
+    for (const nanoseam::deviceinfo::BlockMount& m : nanoseam::deviceinfo::writeBufferMounts())
+        add(m.path, m.removable ? writebuf::Kind::Removable : writebuf::Kind::Internal);
     return out;
 }
 

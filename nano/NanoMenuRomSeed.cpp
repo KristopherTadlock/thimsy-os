@@ -52,6 +52,8 @@
 #include "NanoSdAdopt.h"
 #include "NanoSdMove.h"
 #include "NanoSystemsHeal.h"
+#include "NanoPlatform.h"                     // Volumes::rawRoot: whether a card is in
+#include "platform/seams/EmulatorPaths.h"     // romSeedInstalled, romSeedSettingsFile (CU-W40-C1)
 
 namespace android {
 
@@ -215,10 +217,13 @@ void NanoMenu::romSeedFollow() {
                 }
                 const std::vector<nanoromseed::Seed> seeds = nanoromseed::plan(
                     req.romsRoot, systems,
-                    [](const std::string& v) { return v == "primary" || dirThere("/mnt/media_rw/" + v); },
+                    [](const std::string& v) {
+                        nanoplat::Volumes* vols = nanoplat::get().volumes.get();
+                        return v == "primary" || (vols != nullptr && dirThere(vols->rawRoot(v)));
+                    },
                     [](const std::string& p) { return dirThere(p); });
                 nanoromseed::Env env;
-                env.installed = [](const std::string& pkg) { return dirThere("/data/data/" + pkg); };
+                env.installed = [](const std::string& pkg) { return nanoseam::romSeedInstalled(pkg); };
                 env.running = [](const std::string& pkg) { return nanohakux::packageRunning(pkg); };
                 env.read = [](const std::string& p, bool shared, std::string* out) {
                     return shared ? sdReadFile(p, out) : sdReadPrefs(p, out);
@@ -264,7 +269,8 @@ void NanoMenu::romSeedFollow() {
                 env.grant = [](const std::string& pkg, const nanoromseed::Folder& f) {
                     return sdUriGrant(pkg.c_str(), f.volume, f.rel);
                 };
-                env.fileOf = [](const std::string&) {
+                env.fileOf = [](const std::string& pkg) {
+                    if (pkg != nanoromseed::kRetroarchPkg) return nanoseam::romSeedSettingsFile(pkg);
                     char dir[PROPERTY_VALUE_MAX] = {};
                     property_get(nanora::kRaDirProp, dir, "");
                     return nanora::raRawPath(nanora::raLaunchConfigNow(dir, nullptr));

@@ -1,0 +1,59 @@
+/*
+ * Copyright (C) 2026 The Thimsy OS Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// The host's Apps and Keyboards (CU-W40-C1; platform/host/Apps.cpp, Keyboards.cpp): what they record
+// in sysRecord() (FakeSys.h) and that they run no command.
+
+#include <string>
+#include <vector>
+
+#include <gtest/gtest.h>
+
+#include "headless_test_util.h"
+#include "platform/host/FakeSys.h"
+#include "platform/host/HostControl.h"
+#include "platform/seams/Apps.h"
+#include "platform/seams/Keyboards.h"
+
+using namespace nanohost;
+using headless_test::TmpDir;
+
+TEST(FakeAppsKeyboards, RecordsEveryCall) {
+    TmpDir dir;
+    resetForTest();
+    clearSysRecord();
+    const std::string events = dir / "events.jsonl";
+    ASSERT_TRUE(openEvents(events));
+
+    nanoseam::apps::forceStop("com.retroarch.aarch64");
+    EXPECT_EQ(nanoseam::apps::forceStopWithin("org.ppsspp.ppsspp", 15000), 0);
+    nanoseam::apps::allowAllFilesAccess("com.flycast.emulator");
+    EXPECT_TRUE(nanoseam::keyboards::select("com.example/.Ime"));
+    EXPECT_EQ(nanoseam::keyboards::currentLine(), "");
+    EXPECT_EQ(nanoseam::keyboards::enabledList(), "");
+    nanoseam::keyboards::reset();
+
+    const std::vector<std::string> want = {
+        "forceStop com.retroarch.aarch64", "forceStopWithin org.ppsspp.ppsspp",
+        "allowAllFilesAccess com.flycast.emulator", "keyboard select com.example/.Ime", "keyboard reset",
+    };
+    EXPECT_EQ(sysRecord(), want);
+    const std::string text = headless_test::readFile(events);
+    EXPECT_NE(text.find("\"call\":\"forceStop com.retroarch.aarch64\""), std::string::npos);
+    EXPECT_EQ(text.find("\"ev\":\"shell\""), std::string::npos);
+    clearSysRecord();
+    resetForTest();
+}

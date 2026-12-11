@@ -103,5 +103,10 @@ nanoseam::deviceinfo::SystemLines systemLines();
 std::vector<nanoseam::deviceinfo::StoragePlace> storagePlaces(const std::string& dataDir,
                                                               const std::string& gamesRoot);
 
+// The write buffer's mounts (CU-W40-C1): {storageDir, not removable}, then every entry of storageDir
+// not starting with '.', by name, each removable. The data partition's own folders share its device
+// and the caller keeps one mount per device, so only the drives mounted there count.
+std::vector<nanoseam::deviceinfo::BlockMount> writeBufferMounts(const std::string& storageDir);
+
 }  // namespace deviceinfo
 }  // namespace nanolinux

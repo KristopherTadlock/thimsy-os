@@ -15,6 +15,7 @@
  */
 
 #include "NanoLaunch.h"
+#include "NanoStorageNames.h"
 
 #include <cerrno>
 #include <cstring>
@@ -80,9 +81,15 @@ static bool startsWith(const std::string& s, const char* p) {
     return s.compare(0, strlen(p), p) == 0;
 }
 
+// `path` with the prefix `from` (which it starts with) changed to `to`.
+static std::string respelled(const std::string& path, const char* from, const char* to) {
+    return to + path.substr(strlen(from));
+}
+
 std::string appVisiblePath(const std::string& path) {
-    if (startsWith(path, "/data/media/0/")) return "/sdcard/" + path.substr(14);
-    if (startsWith(path, "/mnt/media_rw/")) return "/storage/" + path.substr(14);
+    using namespace nanostorage;
+    if (startsWith(path, kInternalRaw)) return respelled(path, kInternalRaw, kInternalApp);
+    if (startsWith(path, kVolumesRaw)) return respelled(path, kVolumesRaw, kVolumes);
     return path;
 }
 
@@ -98,16 +105,15 @@ void safTree(const std::string& fullRomPath, const std::string& fallbackRomDir,
     std::string work;
     bool external = false;
     bool haveDir = false;
-    if (startsWith(fullRomPath, "/data/media/0/")) {
-        work = fullRomPath.substr(strlen("/data/media/0/"));
-    } else if (startsWith(fullRomPath, "/sdcard/")) {
-        work = fullRomPath.substr(strlen("/sdcard/"));
-    } else if (startsWith(fullRomPath, "/storage/emulated/0/")) {
-        work = fullRomPath.substr(strlen("/storage/emulated/0/"));
-    } else if (startsWith(fullRomPath, "/mnt/media_rw/")) {
-        work = fullRomPath.substr(strlen("/mnt/media_rw/")); external = true;
-    } else if (startsWith(fullRomPath, "/storage/")) {
-        work = fullRomPath.substr(strlen("/storage/")); external = true;
+    const char* internal = nullptr;
+    for (const char* p : nanostorage::kInternalNames)
+        if (!internal && startsWith(fullRomPath, p)) internal = p;
+    if (internal) {
+        work = fullRomPath.substr(strlen(internal));
+    } else if (startsWith(fullRomPath, nanostorage::kVolumesRaw)) {
+        work = fullRomPath.substr(strlen(nanostorage::kVolumesRaw)); external = true;
+    } else if (startsWith(fullRomPath, nanostorage::kVolumes)) {
+        work = fullRomPath.substr(strlen(nanostorage::kVolumes)); external = true;
     } else if (!fallbackRomDir.empty()) {
         relDirPath = "ROMs/" + fallbackRomDir; haveDir = true;
     } else {
@@ -153,9 +159,9 @@ std::string safContentUri(const std::string& fullRomPath, const std::string& fal
 }
 
 size_t volumePrefixLength(const std::string& path) {
-    for (const char* p : {"/data/media/0/", "/sdcard/", "/storage/emulated/0/"})
+    for (const char* p : nanostorage::kInternalNames)
         if (startsWith(path, p)) return strlen(p);
-    for (const char* p : {"/storage/", "/mnt/media_rw/"}) {
+    for (const char* p : {nanostorage::kVolumes, nanostorage::kVolumesRaw}) {
         if (!startsWith(path, p)) continue;
         const size_t vol = strlen(p), sl = path.find('/', vol);
         if (sl == std::string::npos || sl == vol) return 0;
@@ -259,9 +265,10 @@ bool usesFileContent(const std::string& tmpl, const std::string& extraArgs) {
 }
 
 std::string storagePath(const std::string& path) {
-    if (startsWith(path, "/sdcard/")) return "/storage/emulated/0/" + path.substr(8);
-    if (startsWith(path, "/data/media/0/")) return "/storage/emulated/0/" + path.substr(14);
-    if (startsWith(path, "/mnt/media_rw/")) return "/storage/" + path.substr(14);
+    using namespace nanostorage;
+    if (startsWith(path, kInternalApp)) return respelled(path, kInternalApp, kInternalStorage);
+    if (startsWith(path, kInternalRaw)) return respelled(path, kInternalRaw, kInternalStorage);
+    if (startsWith(path, kVolumesRaw)) return respelled(path, kVolumesRaw, kVolumes);
     return path;
 }
 

@@ -45,6 +45,7 @@
 #include "NanoMenuUtils.h" // isQrRomStorageReady() - external-storage readiness gate
 #include "NanoMenuPS3Globe.h" // ps3globe::setTarget - aim the globe at the found zone
 #include "NanoPlatform.h"
+#include "platform/seams/Keyboards.h"   // ime reset (CU-W40-C1)
 
 namespace android {
 
@@ -207,7 +208,7 @@ void NanoMenu::finishSetupWizard() {
         // bypasses it, so normal Android would otherwise boot with no IME enabled).
         // Also show the OSK even when a controller is misdetected as a hardware keyboard.
         system("settings put secure show_ime_with_hard_keyboard 1 2>/dev/null");
-        system("ime reset 2>/dev/null");
+        nanoseam::keyboards::reset();
         selectDefaultIme();   // after the reset, which would undo it
         // Disable lockscreen (no swipe to unlock).
         system("locksettings clear --old \"\" 2>/dev/null");

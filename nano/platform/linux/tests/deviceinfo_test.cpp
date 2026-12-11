@@ -32,6 +32,7 @@
 
 using nanolinux::deviceinfo::GpuBlock;
 using nanolinux::deviceinfo::Nodes;
+using nanoseam::deviceinfo::BlockMount;
 using nanoseam::deviceinfo::BatteryReading;
 using nanoseam::deviceinfo::GpuReading;
 using nanoseam::deviceinfo::StoragePlace;
@@ -281,4 +282,24 @@ TEST_F(DeviceInfoTest, StoragePlacesAreTheDataPartitionAndAMountedGamesDrive) {
     ASSERT_EQ(p.size(), 2u);
     EXPECT_STREQ(p[1].heading, "Games");
     EXPECT_EQ(p[1].path, "/proc");
+}
+
+// The MTP write buffer's mounts (CU-W40-C1): the data partition first, then each folder of it by name,
+// removable; dot entries are not looked at, and a missing folder leaves the data partition alone.
+TEST_F(DeviceInfoTest, WriteBufferMountsAreTheDataPartitionThenItsFolders) {
+    const std::string data = dir_ / "storage";
+    mkdirs(data + "/9602-C755");
+    mkdirs(data + "/.config");
+    mkdirs(data + "/1A2B-3C4D");
+    std::vector<BlockMount> m = nanolinux::deviceinfo::writeBufferMounts(data);
+    ASSERT_EQ(m.size(), 3u);
+    EXPECT_EQ(m[0].path, data);
+    EXPECT_FALSE(m[0].removable);
+    EXPECT_EQ(m[1].path, data + "/1A2B-3C4D");
+    EXPECT_TRUE(m[1].removable);
+    EXPECT_EQ(m[2].path, data + "/9602-C755");
+    EXPECT_TRUE(m[2].removable);
+    m = nanolinux::deviceinfo::writeBufferMounts(dir_ / "missing");
+    ASSERT_EQ(m.size(), 1u);
+    EXPECT_FALSE(m[0].removable);
 }
