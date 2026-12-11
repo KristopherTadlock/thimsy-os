@@ -419,7 +419,7 @@ TEST_F(LauncherTest, CommitWritesTheHandshakeInOrder) {
         seen.push_back(std::string(k) + "=" + std::string(v));
     });
     std::unique_ptr<LinuxLauncher> l = make();
-    EXPECT_FALSE(l->nanoExitsOnLaunch());
+    EXPECT_TRUE(l->nanoExitsOnLaunch());
     l->commit(LaunchTuple()
                       .romPath("")
                       .game("snes", "/r/a.sfc", "/c/x.so")

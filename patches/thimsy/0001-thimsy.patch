@@ -58761,7 +58761,7 @@ index 00000000000..3e5127e8966
 +
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuMtp.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuMtp.cpp
-index 8c9eff8851b..0d063f3b23c 100644
+index 8c9eff8851b..59ef25ebe80 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuMtp.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuMtp.cpp
 @@ -1,30 +1,82 @@
@@ -59256,7 +59256,7 @@ index 8c9eff8851b..0d063f3b23c 100644
      if (pid <= 0) return;
      char p[64], v[16];
      snprintf(p, sizeof p, "/proc/%d/oom_score_adj", pid);
-@@ -108,183 +478,1097 @@ void mtpSetMediaModuleAdj(int pid, int adj) {
+@@ -108,183 +478,1100 @@ void mtpSetMediaModuleAdj(int pid, int adj) {
      writeSmallFile(p, v);
  }
  
@@ -59814,7 +59814,8 @@ index 8c9eff8851b..0d063f3b23c 100644
 +// property, so the home and the overlay acting as it give the same answer and never undo each other;
 +// one left over from a Nano that stopped is cleared here too. The platform keeps and carries out the
 +// ask (NanoPlatform.h Display::panelAskedForNotice and askPanelForNotice: the firmware's property;
-+// Linux's Nano drives only the panel today, so the notice is already there).
++// Linux's is kept in sys.thimsy.display.panel_notice, and thimsy-session starts Nano again on the panel
++// while it stands, CU-DISP-OUT-8).
 +void NanoMenu::dockNoticeTick() {
 +    char up[PROPERTY_VALUE_MAX] = {}, mode[PROPERTY_VALUE_MAX] = {};
 +    property_get(typec::kNoticeUpProp, up, "");
@@ -59953,8 +59954,10 @@ index 8c9eff8851b..0d063f3b23c 100644
 +// to a second later, and a game started in between would open on display 0 while it is still the
 +// Cube's 720x720 panel, then change size and density as display 0 becomes the monitor (review44
 +// round 1). A mode switch is waited for the same way. At most nanodisplay::kArrangeWaitMs each time;
-+// nothing to wait for with no monitor (sys.gammaos.display.arranged empty). On Linux nothing writes
-+// it: Nano's own KMS display arranges the screens when it acts, so a launch never waits there.
++// nothing to wait for with no monitor (sys.gammaos.display.arranged empty). On Linux, Nano's own
++// display writes it after each splash (docked on the monitor, mirror on the panel while docked and
++// asked), so a launch that gave the panel back waits there too, until Nano is started again on the
++// monitor or the wait runs out (CU-DISP-OUT-8, -11).
 +bool NanoMenu::dockArrangeWaiting() const {
 +    char mode[PROPERTY_VALUE_MAX] = {}, arranged[PROPERTY_VALUE_MAX] = {};
 +    property_get("persist.gammaos.display.mode", mode, "docked");
@@ -101945,10 +101948,10 @@ index 00000000000..1dca69e253c
 +}  // namespace nanoplat
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPlatform.h b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
 new file mode 100644
-index 00000000000..d8255e2cb16
+index 00000000000..9ed46be1353
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
-@@ -0,0 +1,942 @@
+@@ -0,0 +1,945 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -102020,9 +102023,11 @@ index 00000000000..d8255e2cb16
 +    // held, or -1; sDrmActive (NanoMenuDrm.h) tells whether the panel is Nano's.
 +    virtual int startScanout(int earlyDrmFd, bool overlayMode, bool (*forceSfPath)()) = 0;
 +
-+    // The hand-off to a child process that becomes DRM master itself (a game), and back, for a
-+    // platform where Nano keeps running while the child runs (Linux). The firmware's home exits on
-+    // a launch instead, so its versions do nothing and return false.
++    // The hand-off to a child process that becomes DRM master itself (a game), and back. Only
++    // Linux's launch test switch uses it (THIMSY_LAUNCH_FORK=1, where Nano forks the game itself);
++    // by then threadLoop's exit path has usually stopped the display, so releaseForChild returns
++    // false. Linux's default launch hands over to thimsy-session and Nano exits, and the
++    // firmware's home exits on a launch, so the firmware's versions do nothing and return false.
 +    // releaseForChild: finishes the GPU's work, waits for the flip in flight, disables Nano's
 +    // overlay planes, frees the scanout ring and drops master; false when the panel was not Nano's.
 +    // reacquire: takes master back (retrying while the child's file is still being closed),
@@ -102039,10 +102044,11 @@ index 00000000000..d8255e2cb16
 +    // The firmware's is the system property nanodisplay::kPanelNoticeProp, which system_server's
 +    // screen arrangement applies; the home and the overlay acting as the home read the same property
 +    // back, so neither undoes the other's ask, and an ask left by a Nano that stopped is seen and
-+    // cleared. Linux's keeps the ask in the process: Nano's KMS display drives only the built-in panel
-+    // today (no monitor output until Linux docking is designed), so the panel already shows the
-+    // notice and nothing else changes; once Nano drives a monitor, its ask lights the panel's
-+    // connector beside it. The host's keeps the ask and records each one.
++    // cleared. Linux's keeps the ask in the process and in sys.thimsy.display.panel_notice, which a
++    // Nano started again reads back: Nano draws one screen at a time there, so while the ask stands
++    // and the device is docked, thimsy-session starts Nano again on the panel, and on the monitor
++    // once it is given back (DECISIONS.md CU-DISP-OUT-8, -11). The host's keeps the ask and records
++    // each one.
 +    virtual bool panelAskedForNotice() = 0;
 +    virtual void askPanelForNotice(bool want) = 0;
 +};
@@ -102091,11 +102097,11 @@ index 00000000000..d8255e2cb16
 + public:
 +    virtual ~Launcher() = default;
 +
-+    // Whether a launched game runs only once Nano has exited: the firmware's true (Android starts
-+    // the activity, and the panel is freed, as the home exits); Linux's false (Nano hands the panel
-+    // to the child). The value states the intended contract, not today's behaviour: nothing reads
-+    // it yet, Nano's launch sites still exit after a launch on every platform, and until threadLoop
-+    // polls the child the Linux launcher holds the game until Nano's menu has ended.
++    // Whether a launched game runs only once Nano has exited: true on both platforms. The
++    // firmware's home exits as Android starts the activity; Linux's Nano hands the launch to
++    // thimsy-session and exits (REV4-1; overlay.md 3.1 rejected a resident home), and even its
++    // fork test switch starts the game as Nano leaves. Nothing reads it yet; Nano's launch sites
++    // exit after a launch on every platform. The host's fake is scripted.
 +    virtual bool nanoExitsOnLaunch() const = 0;
 +
 +    // commitLaunch(): one call site's handshake writes, in its order, on the calling thread.
@@ -104856,10 +104862,10 @@ index 00000000000..add38969faf
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRescueCore.cpp b/frameworks/base/cmds/gammaos-nano/NanoRescueCore.cpp
 new file mode 100644
-index 00000000000..2cde9abf5c4
+index 00000000000..08b8c75ed67
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRescueCore.cpp
-@@ -0,0 +1,400 @@
+@@ -0,0 +1,404 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -105162,6 +105168,10 @@ index 00000000000..2cde9abf5c4
 +        close(false);
 +        return;
 +    }
++    // The overlay's heartbeat before the kill: freeing the app's GPU context can let the overlay
++    // draw again at once, even before terminate() returns, and a frame counted into the snapshot
++    // would never read as its recovery (the overlay restarted 5 s later for nothing).
++    const nanorescue::Snapshot hb = mEnv.heartbeat();
 +    const CallResult r = mActions.terminate(f, mNativePid);
 +    if (r == CallResult::Refused) {
 +        // An explicit no is final: nothing is killed another way. Back to the menu (Resume, Restart).
@@ -105182,8 +105192,8 @@ index 00000000000..2cde9abf5c4
 +        }
 +    }
 +    mSuspended = false;
-+    // Watch the overlay come back: killing the app frees its GPU context.
-+    const nanorescue::Snapshot hb = mEnv.heartbeat();
++    // Watch the overlay come back, from the heartbeat before the kill: killing the app frees its GPU
++    // context.
 +    mRecoverFrame = hb.frameSeq;
 +    mRecoverProgress = hb.progressSeq;
 +    mRecoverPid = hb.pid;
@@ -135341,7 +135351,7 @@ index 00000000000..b162074abf6
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/FileOps.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/FileOps.cpp
 new file mode 100644
-index 00000000000..db14808ea35
+index 00000000000..542ca11f152
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/FileOps.cpp
 @@ -0,0 +1,150 @@
@@ -135370,7 +135380,7 @@ index 00000000000..db14808ea35
 +// Each runs by fork and execv (no shell), its stdout and stderr appended to Options::diagLog (the
 +// installer passes its /data/local/tmp/esde_dl.log), and the call returns whether it exited 0. Nano's
 +// own process creates nothing here, so the files get the programs' SELinux contexts as before. The
-+// installer moves onto this file in wave 3 (ESDE-THEMES); until then nothing calls it.
++// theme installer (NanoEsdeThemeDownload.h, from NanoMenuEsdeMenu.cpp) calls it since ESDE-THEMES.
 +
 +#define LOG_TAG "GammaOSNano"
 +
@@ -136169,10 +136179,10 @@ index 00000000000..ec304c48cae
 +}  // namespace nanofirmware
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Http.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Http.cpp
 new file mode 100644
-index 00000000000..987d8c56f04
+index 00000000000..4aa6d74b980
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Http.cpp
-@@ -0,0 +1,359 @@
+@@ -0,0 +1,366 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -136190,23 +136200,30 @@ index 00000000000..987d8c56f04
 + */
 +
 +// The firmware Http (platform/seams/Http.h; CU-HTTP-SEAM): the fetch commands Nano's shared code ran
-+// before the seam, with the same programs and the same arguments in the same order:
++// before the seam, with the same programs and the same arguments in the same order. Today's callers
++// and the command each one ran:
 +//
-+//   NanoHls.cpp curlText        /system/bin/curl -s -L --max-time 15 -A gammaos-nano-iptv URL
-+//   NanoHls.cpp segment pipe    /system/bin/curl -s -L --max-time N [--http0.9 -H Icy-MetaData: 0]
-+//                                 -A gammaos-nano-iptv URL
-+//   NanoIcyDemux.cpp probe      /system/bin/curl -s -L --max-time 8 --http0.9 -H Icy-MetaData: 0
-+//                                 -r 0-8191 -A gammaos-nano-radio URL
-+//   NanoMenuIptv/Radio index    /system/bin/curl -s -L --max-time 30 -A gammaos-nano-<x> -o DST URL
-+//   NanoMenuSetupWizard lookup  curl -s --max-time 6 URL              (followRedirects false)
-+//   NanoMenuPS3Menu clock       curl -sI --max-time 8 URL              (headOnly, followRedirects false)
-+//   NanoMenuEsdeMenu themes     /system/bin/gammaos-net download URL DST   (systemNetwork)
++//   NanoHls.cpp fetchText          /system/bin/curl -s -L --max-time 15 -A gammaos-nano-iptv URL
++//   NanoHls.cpp appendBytes        /system/bin/curl -s -L --max-time N [--http0.9 -H Icy-MetaData: 0]
++//                                    -A gammaos-nano-iptv URL
++//   NanoIcyDemux.cpp probe         /system/bin/curl -s -L --max-time 8 --http0.9 -H Icy-MetaData: 0
++//                                    -r 0-8191 -A gammaos-nano-radio URL
++//   NanoMenuIptv/Radio list        /system/bin/curl -s -L --max-time 30 -A gammaos-nano-<x> -o DST URL
++//                                    (NanoMediaFetch.h's fetchList)
++//   NanoMenuEsdeMenu themes        /system/bin/gammaos-net download URL DST   (systemNetwork)
++//
++// The table also keeps the two shapes it was written for whose sites have not moved onto the seam:
++//
++//   NanoMenuSetupWizard lookup     curl -s --max-time 6 URL              (followRedirects false)
++//   NanoMenuPS3Menu clock          curl -sI --max-time 8 URL              (headOnly, followRedirects false)
++//
++// The setup wizard's time-zone lookup still runs curl through popen, and the clock's is the Clock
++// seam's own (platform/firmware/Clock.cpp, platform/seams/Clock.h).
 +//
 +// The sites ran curl through popen with the words shell-quoted ("... 2>/dev/null"); here the same
 +// words go to execv without the shell, stdout to a pipe and stderr to /dev/null (or the diagnostics
 +// file). The shell only split the words, so curl sees the same argument vector; the setup and clock
-+// sites' bare "curl" was /system/bin/curl on Android's PATH. The callers move onto this file in
-+// wave 3 (ESDE-THEMES, MEDIA-APPS, SETUP-PACKINS); until then nothing calls it.
++// sites' bare "curl" was /system/bin/curl on Android's PATH.
 +
 +#define LOG_TAG "GammaOSNano"
 +

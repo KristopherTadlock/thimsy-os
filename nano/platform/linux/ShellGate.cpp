@@ -163,10 +163,10 @@ void shapeInto(char* out, size_t cap, const char* w0, const char* w1) {
 
 // ---------------------------------------------------------------------------- refusal registry
 // Every refusal is counted and its shape logged once, in Nano's log. Exec refusals happen in a forked
-// child, whose stderr is often not Nano's log (runArgv sends it to /dev/null, esdeRunProc to a side
-// file), so a child never logs: it records the shape as not yet logged, and the process that made the
-// registry (the owner: Nano itself) logs every such shape through ALOG on its next gate call
-// (system(), popen(), pclose()) or refusalCount()/refusedShapes() (flushPending()).
+// child, whose stderr is often not Nano's log (runArgv sends it to /dev/null), so a child never logs:
+// it records the shape as not yet logged, and the process that made the registry (the owner: Nano
+// itself) logs every such shape through ALOG on its next gate call (system(), popen(), pclose()) or
+// refusalCount()/refusedShapes() (flushPending()).
 //
 // The registry lives in a shared anonymous mapping made before main (no fork has happened yet), so a
 // child's count and shapes reach the owner. Updates take a spin lock in that mapping whose word is the
