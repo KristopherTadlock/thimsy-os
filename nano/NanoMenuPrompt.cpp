@@ -49,6 +49,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 
 #include "NanoOverlayRaise.h"   // kSummonQuickMenu, for a pop-up that yields to the Quick Menu
 #include "NanoOverlayPause.h"   // which raises hold the game (overlaypause::raiseHolds)
+#include "platform/seams/OverlayLayer.h"   // whether the overlay has its layer (CU-OVERLAY-SEAM, CU-W40-D3-4)
 
 namespace android {
 
@@ -134,7 +135,9 @@ const char* NanoMenu::promptBusyReason() {
     if (mOverlayMode) {
         if (mOverlayLaunchPending) return "app launching";
         if (property_get_bool("sys.gammaos.nano.killing", false)) return "app closing";
-        if (!mOverlayShown && mFlingerSurfaceControl == nullptr) return "no layer";
+        // The overlay layer seam's own word (CU-W40-D3-4): Linux's plane-hook layer has no
+        // SurfaceControl, and a pop-up over a game raises it like Android's.
+        if (!mOverlayShown && !nanoseam::overlaylayer::ready()) return "no layer";
     } else if (mExitRequested || mWaitForRelease || mLaunchFadeStart > 0) {
         return "app launching";
     }

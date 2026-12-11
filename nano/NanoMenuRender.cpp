@@ -5932,8 +5932,13 @@ void NanoMenu::hideTopFocusRing() {
 // about every 250 ms.
 void NanoMenu::bannerParkedTick() {
     if (!mOverlayMode || mOverlayShown) return;
-    const bool show = mBanner.up && mPromptOwner && mDisplayShown && mFlingerSurfaceControl != nullptr &&
-                      !property_get_bool("sys.gammaos.drastic_nano.session", false);
+    // The layer is the overlay layer seam's (CU-OVERLAY-SEAM): ready() is the layer's own word that it
+    // exists, on every platform (Android: the same SurfaceControl as mFlingerSurfaceControl in overlay
+    // mode; Linux: the plane hook's layer, which has no SurfaceControl, CU-W40-D3-4). Asked last: on
+    // Linux it also binds the layer's next target, which the banner's frame then draws into.
+    const bool show = mBanner.up && mPromptOwner && mDisplayShown &&
+                      !property_get_bool("sys.gammaos.drastic_nano.session", false) &&
+                      nanoseam::overlaylayer::ready();
     // mUiOnPanel follows only as Nano draws (dualPanelTick): parked after a menu over the game, it
     // still says the panel. The parked layer is the monitor's: the UI's surface goes back to it (the
     // next raise puts the UI where it belongs again).
@@ -5954,7 +5959,7 @@ void NanoMenu::bannerParkedTick() {
 // The parked layer stops being the banner's: its crop goes (the overlay and the focus ring draw the
 // whole layer), hidden too when hide is set. Nothing when the banner does not have it.
 void NanoMenu::bannerLayerRelease(bool hide) {
-    if (mBannerLayerShown && mFlingerSurfaceControl != nullptr) {
+    if (mBannerLayerShown && nanoseam::overlaylayer::ready()) {
         nanoseam::overlaylayer::setCrop(0, 0, 0, 0,   // empty: no crop
                                         hide ? nanoseam::overlaylayer::Visibility::Hide
                                              : nanoseam::overlaylayer::Visibility::Keep);
@@ -5963,6 +5968,8 @@ void NanoMenu::bannerLayerRelease(bool hide) {
     mBannerDrawnGen = 0;
 }
 
+// Called from bannerParkedTick only, just after the seam's ready() (which, on Linux, bound the layer's
+// next target in this context; the make-current below keeps that binding).
 void NanoMenu::renderParkedBanner() {
     eglMakeCurrent(mDisplay, mSurface, mSurface, mContext);
     glViewport(0, 0, mWidth, mHeight);
