@@ -42,6 +42,7 @@ ChordConfig chordConfigFrom(const std::function<std::string(const std::string&)>
     c.quitButton = button(pp::kHotkeyQuitKey, Phys::kCount);
     c.quitHold = hkcombo::boolValue(prop(pp::kHotkeyQuitHoldKey), true);
     c.buttonMap = button(pp::kHotkeyButtonMapKey, Phys::South);
+    c.disc = button(pp::kHotkeyDiscKey, Phys::West);
     c.combo = hkcombo::resolve(prop(pp::kHotkeyComboKey), prop(pp::kHotkeyStartSelectKey), stickClicks);
     c.bindings = hkcombo::boolValue(prop(pp::kBindingsKey), true);
     c.swap = hkcombo::boolValue(prop(pp::kSwapKey), false);
@@ -199,7 +200,13 @@ Phys Chords::seenAs(uint16_t code) const {
     return cfg_.swap ? bmap::swappedPhys(p) : p;
 }
 
+bool Chords::isDiscButton(uint16_t code) const {
+    const Phys p = bmap::standardPhysOf(code);  // before the swap: ABXY Swap never moves it
+    return p != Phys::kCount && p == cfg_.disc;
+}
+
 bool Chords::isHotkeyButton(uint16_t code) const {
+    if (isDiscButton(code)) return true;
     const Phys game = seenAs(code);
     if (game == Phys::kCount) return false;
     for (Phys b : {cfg_.save, cfg_.load, cfg_.fastForward, cfg_.rewind, cfg_.quitButton}) {
@@ -230,6 +237,16 @@ void Chords::summon(int which, int controller, std::vector<ChordAction>* out) {
 }
 
 void Chords::runHotkey(int controller, uint16_t code, int64_t now, std::vector<ChordAction>* out) {
+    // The Disc Swap Button first, by position before the swap, as nano-144's nanoHotkey checks it
+    // ahead of the hotkey buttons (HOTKEYS.md, Disc swap).
+    if (isDiscButton(code)) {
+        ChordAction a;
+        a.kind = ChordAction::Kind::Hotkey;
+        a.controller = controller;
+        a.hotkey = "disc_next";
+        out->push_back(a);
+        return;
+    }
     // By the position games see (after ABXY Swap), as Android matches the keycode gammapad gives.
     const Phys game = seenAs(code);
     if (game == Phys::kCount) return;
