@@ -77760,7 +77760,7 @@ index 978adceb21e..c4e35e514bf 100644
                  float lw = measureText(listStr.c_str(), valueScale);
                  drawText(listStr.c_str(), rightEdge - lw, y + rowH * 0.22f,
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuSettingsTree.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuSettingsTree.cpp
-index 6ea6d3295dd..08b599b4d63 100644
+index 6ea6d3295dd..7c1f0278b3d 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuSettingsTree.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuSettingsTree.cpp
 @@ -34,6 +34,7 @@
@@ -77888,7 +77888,7 @@ index 6ea6d3295dd..08b599b4d63 100644
          break;
      }
      default:
-@@ -1007,6 +1014,12 @@ void NanoMenu::settingsToggleValue(int nodeIdx) {
+@@ -1007,11 +1014,25 @@ void NanoMenu::settingsToggleValue(int nodeIdx) {
      } else {
          newVal = isOn ? "0" : "1";
      }
@@ -77901,7 +77901,20 @@ index 6ea6d3295dd..08b599b4d63 100644
      writeSettingValue(n.source, n.key, newVal);
      {
          std::lock_guard<std::mutex> lk(mSettingsValueMutex);
-@@ -1115,17 +1128,9 @@ void NanoMenu::handleSettingsTreeSelect() {
+         mSettingsValueCache[nodeIdx] = newVal;
+     }
++    // Airplane Mode: the write above only stores airplane_mode_on, which turns no radio (that needs
++    // the connectivity service's broadcast). Run the same command the Quick Menu's Airplane Mode
++    // runs, off the render thread, so this row turns the radios off and back too.
++    if (n.key == "airplane_mode_on") {
++        const char* cmd = isOn ? "cmd connectivity airplane-mode disable 2>/dev/null"
++                               : "cmd connectivity airplane-mode enable 2>/dev/null";
++        std::thread([cmd] { system(cmd); }).detach();
++    }
+     // ROM scan-behaviour toggles: re-scan the library (the recursion / .m3u
+     // grouping is baked into each system's cache; a stale cache would keep the old
+     // grouping). Same effect as the XMB-theme commit in closePs3Dialog.
+@@ -1115,17 +1136,9 @@ void NanoMenu::handleSettingsTreeSelect() {
          } else if (node.id == "factory_reset") {
              property_set("sys.gammaos.nano.factory_reset", "1");
          } else if (node.id == "usb_mtp") {
