@@ -3990,5 +3990,7 @@
  "The game list changed. Select the game again.": "Oyun listesi değişti. Oyunu yeniden seçin.",
  "The game did not start": "Oyun başlamadı",
  "The app did not start": "Uygulama başlamadı",
- "It was stopped. You can try again.": "Durduruldu. Tekrar deneyebilirsiniz."
+ "It was stopped. You can try again.": "Durduruldu. Tekrar deneyebilirsiniz.",
+ "Incompatible (this device)": "Uyumsuz (bu cihaz)",
+ "Native pixels not available on this GPU": "Bu GPU'da yerel pikseller kullanılamıyor"
 }

@@ -1,0 +1,8 @@
+# SHADER-CUSTOM (W40-D6c, CU-W40-D6-3): the shader compile seam's Linux implementation (the
+# session's spawner, platform/linux/ShaderCompileIo.h) and the host's (Linux's files with no
+# compiler, platform/linux/ShaderCompileFiles.h). The firmware's is Android.bp's platform/firmware/
+# *.cpp glob; the header is nano/platform/seams/ShaderCompile.h. NanoShadeCompile.cpp is [core].
+[linux]
+platform/linux/ShaderCompile.cpp
+[host]
+platform/host/ShaderCompile.cpp

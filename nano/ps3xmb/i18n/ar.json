@@ -3990,5 +3990,7 @@
  "The game list changed. Select the game again.": "تغيّرت قائمة الألعاب. اختر اللعبة مرة أخرى.",
  "The game did not start": "لم تبدأ اللعبة",
  "The app did not start": "لم يبدأ التطبيق",
- "It was stopped. You can try again.": "تم إيقافه. يمكنك المحاولة مرة أخرى."
+ "It was stopped. You can try again.": "تم إيقافه. يمكنك المحاولة مرة أخرى.",
+ "Incompatible (this device)": "غير متوافق (هذا الجهاز)",
+ "Native pixels not available on this GPU": "البكسلات الأصلية غير متاحة على وحدة معالجة الرسومات هذه"
 }

@@ -5447,6 +5447,9 @@ if (sRingPrimedCount >= 2) {
                     ALOGI("GammaOS Nano: storage is now accessible");
                 }
             }
+            // Custom global shaders: the compile driver's thread, once storage (GammaShader, the cache,
+            // the browser's roots) is there (Linux; once per process; W40-D6c).
+            if (mStorageReady) shaderCompileStart();
 
             // GammaOS Nano: the Display Settings brightness row writes nano's own backlight level
             // (persist.gammaos.nano.brightness), because nano drives the panel itself and only

@@ -3990,5 +3990,7 @@
  "The game list changed. Select the game again.": "Список игр изменился. Выберите игру ещё раз.",
  "The game did not start": "Игра не запустилась",
  "The app did not start": "Приложение не запустилось",
- "It was stopped. You can try again.": "Оно остановлено. Можно попробовать снова."
+ "It was stopped. You can try again.": "Оно остановлено. Можно попробовать снова.",
+ "Incompatible (this device)": "Несовместимо (это устройство)",
+ "Native pixels not available on this GPU": "Исходные пиксели недоступны на этом GPU"
 }

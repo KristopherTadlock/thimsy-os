@@ -3990,5 +3990,7 @@
  "The game list changed. Select the game again.": "La liste des jeux a changé. Sélectionnez à nouveau le jeu.",
  "The game did not start": "Le jeu ne s'est pas lancé",
  "The app did not start": "L'application ne s'est pas lancée",
- "It was stopped. You can try again.": "Elle a été arrêtée. Vous pouvez réessayer."
+ "It was stopped. You can try again.": "Elle a été arrêtée. Vous pouvez réessayer.",
+ "Incompatible (this device)": "Incompatible (cet appareil)",
+ "Native pixels not available on this GPU": "Pixels natifs non disponibles sur ce GPU"
 }

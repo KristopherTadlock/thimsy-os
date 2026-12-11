@@ -3990,5 +3990,7 @@
  "The game list changed. Select the game again.": "遊戲清單已變更。請重新選擇遊戲。",
  "The game did not start": "遊戲未能啟動",
  "The app did not start": "應用程式未能啟動",
- "It was stopped. You can try again.": "已將其停止。你可以再試一次。"
+ "It was stopped. You can try again.": "已將其停止。你可以再試一次。",
+ "Incompatible (this device)": "不相容（此裝置）",
+ "Native pixels not available on this GPU": "此 GPU 不支援原生像素"
 }

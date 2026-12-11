@@ -3990,5 +3990,7 @@
  "The game list changed. Select the game again.": "게임 목록이 바뀌었습니다. 게임을 다시 선택하세요.",
  "The game did not start": "게임이 시작되지 않았습니다",
  "The app did not start": "앱이 시작되지 않았습니다",
- "It was stopped. You can try again.": "중지되었습니다. 다시 시도할 수 있습니다."
+ "It was stopped. You can try again.": "중지되었습니다. 다시 시도할 수 있습니다.",
+ "Incompatible (this device)": "호환되지 않음 (이 기기)",
+ "Native pixels not available on this GPU": "이 GPU에서는 원본 픽셀을 사용할 수 없습니다"
 }
