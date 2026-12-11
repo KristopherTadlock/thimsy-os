@@ -53,6 +53,7 @@
 #include "NanoUsbGuard.h"
 #include "NanoWriteBuffer.h"
 #include "platform/seams/DeviceInfo.h"   // writeBufferMounts (CU-W40-C1)
+#include "platform/seams/WriteBuffer.h"   // setting the cap (CU-W40-D8-6)
 #include "platform/seams/UsbTransfer.h"  // who sets the gadget up (CU-W40-D8-2)
 
 #include <binder/IServiceManager.h>
@@ -326,11 +327,6 @@ bool mtpStoragePending(bool threadWaiting, bool storageBusy, bool devsKnown) {
     return usbguard::storagePending(threadWaiting, kb, storageBusy, devsKnown);
 }
 
-// The write buffer's sysctls. Writing a *_bytes one sets its *_ratio to 0, so Android's 20 % and
-// 10 % of RAM are gone while Thimsy runs (gammaos-nano.rc writes them at boot too).
-constexpr const char* kDirtyBytes = "/proc/sys/vm/dirty_bytes";
-constexpr const char* kDirtyBackgroundBytes = "/proc/sys/vm/dirty_background_bytes";
-
 // A storage device the write buffer is sized for: its number (st_dev), where it is mounted, its
 // kind, its name below /sys/dev/block, its stat file (and its disk's, for a partition) and its
 // inflight file.
@@ -403,17 +399,10 @@ void wbufReadInflight(const std::string& path, writebuf::DiskStat& out) {
     if (!path.empty() && readProcFile(path.c_str(), buf, sizeof buf)) writebuf::parseInflight(buf, out);
 }
 
-// The write buffer's cap: vm.dirty_bytes, and half of it before the kernel writes back. The one that
-// must stay the smaller goes first (the background part when the cap goes down, the limit when it
-// goes up), so the background part is never over the limit between the two writes.
-bool wbufSetCap(int64_t cap, int64_t was) {
-    char limit[32], background[32];
-    snprintf(limit, sizeof limit, "%lld", (long long)cap);
-    snprintf(background, sizeof background, "%lld", (long long)(cap / 2));
-    if (was >= 0 && cap < was)
-        return writeSmallFile(kDirtyBackgroundBytes, background) && writeSmallFile(kDirtyBytes, limit);
-    return writeSmallFile(kDirtyBytes, limit) && writeSmallFile(kDirtyBackgroundBytes, background);
-}
+// The write buffer's cap: vm.dirty_bytes, and half of it before the kernel writes back, set by the
+// platform (platform/seams/WriteBuffer.h: Android writes both itself, in NanoWriteBufferCap.h's order;
+// Linux asks the session, which runs as root).
+bool wbufSetCap(int64_t cap, int64_t was) { return nanoseam::writebuffer::setCap(cap, was); }
 
 // The storage files the MTP host has open for writing (the file a computer sends goes there), looked
 // at below FUSE only (usbguard::storageLookPath): a stat of a FUSE file could wait on a stuck FUSE
@@ -1469,14 +1458,15 @@ void NanoMenu::writeBufferLoop() {
                 ctl.writeFailed();   // tried again at the next look
                 if (!failTold)
                     ALOGW("write buffer: cannot write %s or %s (%lld MB); the kernel's buffer stays as it is",
-                          kDirtyBytes, kDirtyBackgroundBytes, (long long)(step.cap / writebuf::kMiB));
+                          writebuf::kDirtyBytes, writebuf::kDirtyBackgroundBytes,
+                          (long long)(step.cap / writebuf::kMiB));
                 failTold = true;
             }
         } else if (written >= 0) {
             // Set by someone else since (init's write of the idle cap when the other Nano process
             // stops, gammaos-nano.rc): written again at the next look. Nothing else writes it.
-            char cur[32];
-            if (readProcFile(kDirtyBytes, cur, sizeof cur) && strtoll(cur, nullptr, 10) != written) {
+            const int64_t cur = nanoseam::writebuffer::currentCap();
+            if (cur >= 0 && cur != written) {
                 ctl.writeFailed();
                 written = -1;
             }
