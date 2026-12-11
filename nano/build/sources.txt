@@ -110,6 +110,8 @@ NanoAppFiles.cpp
 NanoHakuxSetup.cpp
 NanoScummvmList.cpp
 NanoMenuHakux.cpp
+NanoRomSeed.cpp
+NanoMenuRomSeed.cpp
 NanoRaConfig.cpp
 NanoOwnedFiles.cpp
 NanoArcadeRemap.cpp
@@ -122,6 +124,7 @@ NanoBiosWorker.cpp
 NanoMenuMtp.cpp
 NanoTypec.cpp
 NanoUsbGuard.cpp
+NanoWriteBuffer.cpp
 NanoEmuSync.cpp
 NanoTextWrap.cpp
 NanoPrompt.cpp
@@ -372,9 +375,11 @@ NanoHotkeys.cpp
 NanoSystemsHeal.cpp
 NanoHakuxSetup.cpp
 NanoScummvmList.cpp
+NanoRomSeed.cpp
 NanoDisplayTarget.cpp
 NanoTypec.cpp
 NanoUsbGuard.cpp
+NanoWriteBuffer.cpp
 NanoMonitorMode.cpp
 NanoEmuSync.cpp
 NanoManual.cpp
@@ -407,6 +412,7 @@ test/unit/NanoEsdeThemeFallback_test.cpp
 test/unit/NanoEsdeTheme_test.cpp
 test/unit/NanoFocus_test.cpp
 test/unit/NanoFrameFlag_test.cpp
+test/unit/NanoGlyphPack_test.cpp
 test/unit/NanoGpuStall_test.cpp
 test/unit/NanoHakuxSetup_test.cpp
 test/unit/NanoHotkeyCombo_test.cpp
@@ -414,6 +420,7 @@ test/unit/NanoI18n_test.cpp
 test/unit/NanoIdlePolicy_test.cpp
 test/unit/NanoJson_test.cpp
 test/unit/NanoLaunchDisk_test.cpp
+test/unit/NanoLaunchGuard_test.cpp
 test/unit/NanoLaunch_test.cpp
 test/unit/NanoMameProfiles_test.cpp
 test/unit/NanoManual_test.cpp
@@ -437,11 +444,15 @@ test/unit/NanoRescueMenu_test.cpp
 test/unit/NanoRescueProcs_test.cpp
 test/unit/NanoRescueShm_test.cpp
 test/unit/NanoRetroArchCmd_test.cpp
+test/unit/NanoReturnPlace_test.cpp
+test/unit/NanoRomSeed_test.cpp
 test/unit/NanoRumbleRoute_test.cpp
 test/unit/NanoScrapePlan_test.cpp
 test/unit/NanoScreenChoice_test.cpp
+test/unit/NanoScreenRoles_test.cpp
 test/unit/NanoScummvmList_test.cpp
 test/unit/NanoSdAdopt_test.cpp
+test/unit/NanoSearchHome_test.cpp
 test/unit/NanoStorageUse_test.cpp
 test/unit/NanoSysInfo_test.cpp
 test/unit/NanoSystemsHeal_test.cpp
@@ -450,3 +461,5 @@ test/unit/NanoTouch_test.cpp
 test/unit/NanoTypec_test.cpp
 test/unit/NanoUsbGuard_test.cpp
 test/unit/NanoUtf8Case_test.cpp
+test/unit/NanoWifiResult_test.cpp
+test/unit/NanoWriteBuffer_test.cpp

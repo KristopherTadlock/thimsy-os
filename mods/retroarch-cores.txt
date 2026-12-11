@@ -25,7 +25,7 @@ D - snes9x                   # 2.9 MB
 bsnes                  # 6.1 MB  cycle-accurate, heavy
 
 # --- Nintendo - Nintendo 64
-mupen64plus_next_gles3   # 6.9 MB  the M64Plus FZ app is the default
+# No N64 core: Joey64 (default) and the M64Plus FZ app play N64. mupen64plus_next_gles3 was dropped (OWNER_DECISIONS_45.md joey64def-2).
 
 # --- Nintendo - Virtual Boy
 D - mednafen_vb              # 0.3 MB
@@ -37,8 +37,7 @@ D - genesis_plus_gx          # 12.7 MB
 D - picodrive                # 1.7 MB  only 32X core
 
 # --- Sega - Saturn
-D - yabasanshiro             # 1.9 MB
-mednafen_saturn        # 7.2 MB  heavy for the T820
+D - mednafen_saturn        # 7.2 MB  Beetle Saturn; opens .m3u disc lists
 
 # --- Sega - Dreamcast / NAOMI
 flycast                  # 37.9 MB  the Flycast app is the default

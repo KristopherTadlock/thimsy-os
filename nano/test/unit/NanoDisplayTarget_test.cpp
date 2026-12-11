@@ -168,6 +168,7 @@ TEST(DisplayTarget, MirrorKeepsThePanel) {
 
 TEST(DisplayTarget, UiOnThePanel) {
     UiState s;
+    s.touchOnly = true;           // the UI ignores the pad (a game on the main screen keeps it)
     EXPECT_FALSE(uiOnPanel(s));   // the home: the monitor
     s.menu = true;
     EXPECT_TRUE(uiOnPanel(s));
@@ -178,6 +179,25 @@ TEST(DisplayTarget, UiOnThePanel) {
     EXPECT_FALSE(uiOnPanel(s));
     s.overGame = true;            // over a game: the panel, the game keeps the monitor
     EXPECT_TRUE(uiOnPanel(s));
+}
+
+// Owner rule 2026-12-10: the controller never has focus on the second screen. A UI the pad would drive
+// never draws there: the home's menus, settings, and the controller view stay on the main screen.
+TEST(DisplayTarget, ThePadNeverDrivesTheSecondScreen) {
+    UiState s;                    // touchOnly is false: the UI takes the pad
+    s.menu = true;
+    EXPECT_FALSE(uiOnPanel(s));   // Quick Menu / Applications / the ES-DE menu at the home
+    s.menu = false;
+    s.settingsOpen = true;
+    EXPECT_FALSE(uiOnPanel(s));
+    s.overGame = true;            // over a game, but with the pad (the controller view)
+    EXPECT_FALSE(uiOnPanel(s));
+    s.touchOnly = true;           // the same UI, touch-only: the panel
+    EXPECT_TRUE(uiOnPanel(s));
+    // The dock notice is no exception: the pad closes it, so it is not drawn on the second screen.
+    UiState n;
+    n.menu = true;
+    EXPECT_FALSE(uiOnPanel(n));
 }
 
 TEST(DisplayTarget, ScreensOff) {
@@ -312,11 +332,15 @@ TEST(DisplayTarget, TheCpuMenuGoesWhereNanosQuickMenuIs) {
     p = rescuePlace(mirror, choose(mirror, 0), true, 0, true);
     EXPECT_EQ(0, p.display);
     EXPECT_EQ(0u, p.layerStack);
-    // Dual screen with the panel as the main screen: the panel, the main screen.
+    // Dual screen with the panel as the main screen: the panel, the main screen, while Nano's UI is there;
+    // with the UI on the monitor beside it (swaproles49: the second screen) the CPU menu is there too.
     const std::vector<Display> panelMain{panel(1, 0, 0), monitor(2, 1, 2)};
-    p = rescuePlace(panelMain, choose(panelMain, 0, true), true, 0, true);
+    p = rescuePlace(panelMain, choose(panelMain, 0, true), true, 0, false);
     EXPECT_EQ(0, p.display);
     EXPECT_EQ(0u, p.layerStack);
+    p = rescuePlace(panelMain, choose(panelMain, 0, true), true, 0, true);
+    EXPECT_EQ(1, p.display);
+    EXPECT_EQ(2u, p.layerStack);
 }
 
 TEST(DisplayTarget, TheCpuMenuIsNeverPutOnABlankedScreen) {
@@ -341,4 +365,75 @@ TEST(DisplayTarget, TheCpuMenuIsNeverPutOnABlankedScreen) {
     p = rescuePlace({}, choose({}, 0), false, 0);
     EXPECT_FALSE(p.keep);
     EXPECT_EQ(-1, p.display);
+}
+
+// Where the touchscreen's touches go beside a monitor (mainscr 2026-12-09): the bottom screen's
+// games list was dead because every touch was dropped whenever the UI was not on the panel.
+TEST(DisplayTarget, TouchRouteBesideAMonitor) {
+    using namespace android::nanodisplay;
+    // The monitor is the main screen, the UI on the monitor, the panel draws no zones: ignored (the
+    // panel is off, or its own app takes the touch).
+    EXPECT_EQ(TouchRoute::kIgnore, touchRoute(true, false, false));
+    // The same, the panel drawing its zones (the ES-DE games list): Nano's, in the panel's size.
+    EXPECT_EQ(TouchRoute::kPanel, touchRoute(true, false, true));
+    // The UI on the panel: the usual path, whatever the zone flag says.
+    EXPECT_EQ(TouchRoute::kPrimary, touchRoute(true, true, false));
+    EXPECT_EQ(TouchRoute::kPrimary, touchRoute(true, true, true));
+    // The panel is the main screen (or alone): its touch is the UI's.
+    EXPECT_EQ(TouchRoute::kPrimary, touchRoute(false, false, false));
+    EXPECT_EQ(TouchRoute::kPrimary, touchRoute(false, false, true));
+}
+
+// The built-in screen as the main screen (swaproles49, owner report 2026-12-10): the monitor beside it is
+// the second screen, the roles the same with the screens exchanged.
+TEST(DisplayTarget, SecondScreenIsThePanelBesideAMonitorAndTheMonitorBesideThePanelWhileItIsMain) {
+    // The usual arrangement: the monitor is the main screen, the panel the second.
+    const Choice usual = choose({panel(1, 0, 3), monitor(2, 1, 0)}, 0, true);
+    SecondScreen s = secondScreen(usual, false);
+    EXPECT_EQ(0, s.index);
+    EXPECT_FALSE(s.monitor);
+    EXPECT_EQ(0, secondScreen(usual, true).index);   // main_now says what it says; the choice rules
+    // Swapped: the panel is display 0, the monitor the second screen (a monitor has no touchscreen).
+    const Choice swapped = choose({panel(1, 0, 0), monitor(2, 1, 3)}, 0, true);
+    s = secondScreen(swapped, true);
+    EXPECT_EQ(1, s.index);
+    EXPECT_TRUE(s.monitor);
+    // system_server not saying the panel is the main screen (a monitor passing through at a plug-in):
+    // no second screen yet.
+    EXPECT_EQ(-1, secondScreen(swapped, false).index);
+    // Docked and mirror: never one.
+    EXPECT_EQ(-1, secondScreen(choose({panel(1, 0, 0), monitor(2, 1, 3)}, 0), true).index);
+    // No monitor: none.
+    EXPECT_EQ(-1, secondScreen(choose({panel(1, 0, 0)}, 0, true), true).index);
+}
+
+TEST(DisplayTarget, TheCpuQuickMenuGoesToTheMonitorWhileNanosUiIsThereAsTheSecondScreen) {
+    const std::vector<Display> ds = {panel(1, 0, 0), monitor(2, 1, 3)};
+    const Choice c = choose(ds, 0, true);
+    // Nano's UI on the monitor beside the panel: the CPU Quick Menu goes there too.
+    LayerPlace p = rescuePlace(ds, c, true, 0, true);
+    EXPECT_EQ(1, p.display);
+    EXPECT_EQ(3u, p.layerStack);
+    // Not while the UI is on the main screen.
+    p = rescuePlace(ds, c, true, 0, false);
+    EXPECT_EQ(0, p.display);
+    // The monitor blanked: stays with the main screen.
+    std::vector<Display> blanked = ds;
+    blanked[1].layerStack = kBlankLayerStack;
+    p = rescuePlace(blanked, choose(blanked, 0, true), true, 0, true);
+    EXPECT_NE(1, p.display);
+}
+
+TEST(DisplayTarget, TheBuiltInTouchscreenIsTheGamesWhileTheUiIsOnTheMonitorAsTheSecondScreen) {
+    // The panel is the main screen, the UI on the monitor beside it: the touchscreen's touches are not Nano's.
+    EXPECT_EQ(TouchRoute::kIgnore, touchRoute(false, true, false, true));
+    EXPECT_EQ(TouchRoute::kIgnore, touchRoute(false, true, true, true));
+    // The UI on the main screen: Nano's, as always.
+    EXPECT_EQ(TouchRoute::kPrimary, touchRoute(false, false, false, true));
+    // The usual arrangement does not pass the flag: unchanged for every input.
+    for (bool ui : {false, true})
+        for (bool zones : {false, true}) {
+            EXPECT_EQ(TouchRoute::kPrimary, touchRoute(false, ui, zones));
+            EXPECT_EQ(touchRoute(true, ui, zones), touchRoute(true, ui, zones, false));
+        }
 }

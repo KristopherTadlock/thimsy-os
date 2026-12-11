@@ -13,7 +13,8 @@
 # Nano's own icons, icon=retroarch:<name> one in /system/etc/nano_xmb/icons_retroarch.
 #
 # The first 15 are Nano's own systems, in its order, with this project's
-# default emulators. The N64, PSP and Dreamcast intents are Nano's own.
+# default emulators. The N64 default is Joey64 (it opens a content URI); M64Plus FZ stays
+# installed and selectable. The N64, PSP and Dreamcast intents are Nano's own.
 # PS Vita isn't listed: its player passes each game's title ID, which Nano
 # can't, so those games start from the Vita3K app.
 
@@ -22,7 +23,7 @@ snes          name=SNES               short=SNES  icon=builtin:1   player=snes.r
 gb            name=Game Boy           short=GB    icon=builtin:2   player=gb.ra64.sameboy
 gbc           name=Game Boy Color     short=GBC   icon=builtin:3   player=gbc.ra64.sameboy
 gba           name=Game Boy Advance   short=GBA   icon=builtin:4   player=gba.ra64.mgba
-n64           name=Nintendo 64        short=N64   icon=builtin:5   package=org.mupen64plusae.v3.fzurita  intent=-n org.mupen64plusae.v3.fzurita/paulscode.android.mupen64plusae.SplashActivity -a android.intent.action.VIEW -d {file.uri}  exts=.bin,.n64,.ndd,.u1,.v64,.z64
+n64           name=Nintendo 64        short=N64   icon=builtin:5   package=com.joeysretro.joey64  intent=-n com.joeysretro.joey64/com.joeysretro.joey64.MainActivity -a android.intent.action.VIEW -d {file.uri}  exts=.n64,.v64,.z64,.ndd,.d64,.zip,.7z
 nds           name=Nintendo DS        short=NDS   icon=builtin:6   player=nds.me.magnum.melondualds
 genesis       name=Genesis            short=GEN   icon=builtin:7   player=genesis.ra64.genesis_plus_gx
 mastersystem  name=Master System      short=SMS   icon=builtin:8   player=master.ra64.genesis_plus_gx
@@ -38,7 +39,7 @@ wii           name=Wii                short=Wii   icon=retroarch:Nintendo_-_Wii 
 n3ds          name=Nintendo 3DS       short=3DS   icon=retroarch:Nintendo_-_Nintendo_3DS  player=3ds.azahar.vanilla
 xbox          name=Xbox               short=XBOX  icon=retroarch:Microsoft_-_Xbox  player=xbox.com.rfandango.haku_x
 ps2           name=PlayStation 2      short=PS2   icon=retroarch:Sony_-_PlayStation_2  package=com.armsx2  intent=-n com.armsx2/.MainActivity -a android.intent.action.VIEW -d {file.uri} --activity-clear-task --activity-clear-top  exts=.iso,.chd,.gz,.mdf,.bin,.ciso,.cso,.img
-saturn        name=Saturn             short=SAT   icon=retroarch:Sega_-_Saturn  player=saturn.ra64.yabasanshiro
+saturn        name=Saturn             short=SAT   icon=retroarch:Sega_-_Saturn  player=saturn.ra64.mednafen_saturn
 segacd        name=Sega CD            short=SCD   icon=retroarch:Sega_-_Mega-CD_-_Sega_CD  player=segacd.ra64.genesis_plus_gx
 sega32x       name=32X                short=32X   icon=retroarch:Sega_-_32X  player=sega32x.ra64.picodrive
 pcengine      name=TurboGrafx-16      short=TG16  icon=retroarch:NEC_-_PC_Engine_-_TurboGrafx_16  player=tg16.ra64.mednafen_pce_fast

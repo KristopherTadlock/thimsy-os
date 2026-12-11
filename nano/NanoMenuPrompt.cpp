@@ -122,6 +122,10 @@ const char* NanoMenu::promptBusyReason() {
     if (property_get_bool("sys.gammaos.nano.rescue_active", false)) return "CPU Quick Menu";
     if (mSetupWizardActive) return "first setup";
     if (mOskActive || mOskOverApp) return "keyboard";
+    // A touch-only menu over a game (Dual Screen: Applications, the power-hold menu; the Quick Menu waits
+    // below): pop-ups wait for it as for the Quick Menu, so the game's own one is not drawn on the second
+    // screen without the pad.
+    if (mOverlayMode && mOverlayShown && mDualTouchOnly && !mPromptUp) return "touch-only menu";
     if (mOtaFlowActive) return "system update";
     if (property_get_bool("sys.gammaos.drastic_nano.session", false)) return "drastic-nano";
     char ss[PROPERTY_VALUE_MAX] = {};
@@ -152,12 +156,10 @@ void NanoMenu::promptYield(const char* why) {
     if (mPromptStandalone) {
         mPromptStandalone = false;
         if (mOverlayXmbDeferred) overlayPrepareXmb(0);
-        // The menu holds the game as a raise for it does (GamePause, W34-1/W35-1: nano-144's suspend).
-        if (overlaypause::raiseHolds(property_get_bool(overlaypause::kSettingKey, overlaypause::kSettingDefault),
-                                     mOverlayWallpaper,
-                                     overlaypause::raiseKindForSummon(overlayraise::kSummonQuickMenu),
-                                     mRaiseFocus.kind))
-            overlayGameHold(overlaypause::kReasonMenu, true);
+        // The menu holds the game as a raise for it does (GamePause, W34-1/W35-1: nano-144's suspend,
+        // by the setting: overlaypause::raiseHolds); in Dual Screen over a game the Quick Menu is
+        // touch-only instead. Both in overlayMenuRaised.
+        if (!mOverlayWallpaper) overlayMenuRaised(overlaypause::raiseKindForSummon(overlayraise::kSummonQuickMenu));
     }
     promptClose();
 }
@@ -295,6 +297,7 @@ void NanoMenu::promptOpen(const nanoprompt::Request& req, int64_t seq) {
     mPromptFrames = 0;
     mPromptLayoutValid = false;
     mPromptOtherScreen = false;
+    mPromptToSecond = promptToSecond(req);
     mPromptUp = true;
     // Over an app with the overlay parked: raise the layer for the pop-up alone, as the keyboard over
     // an app does (no XMB behind it). drop_input keeps the app from the controller meanwhile.
@@ -323,6 +326,7 @@ void NanoMenu::promptOpen(const nanoprompt::Request& req, int64_t seq) {
 void NanoMenu::promptClose() {
     if (!mPromptUp) return;
     mPromptUp = false;
+    mPromptToSecond = false;
     mPromptLayoutValid = false;
     mDisplayDirty = true;
     if (mPromptStandalone) {
@@ -358,6 +362,7 @@ void NanoMenu::promptOnOverlayHidden() {
     promptReply(nanoprompt::replyAnswer(d.req.id, d.seq, d.req.nonce, d.shownMs, false, d.pressMs, false));
     mPromptLast = d;
     mPromptUp = false;
+    mPromptToSecond = false;
     mPromptLayoutValid = false;
 }
 

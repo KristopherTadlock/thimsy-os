@@ -21,7 +21,7 @@ NanoCloseLabel_test	-	-
 NanoConfirm_test	-	-
 NanoCpuRaster_test	NanoCpuRaster.cpp	-
 NanoDeviceKeys_test	NanoJson.cpp NanoDeviceKeys.cpp	-
-NanoDiscs_test	NanoJson.cpp NanoDiscs.cpp	-
+NanoDiscs_test	NanoJson.cpp NanoDiscs.cpp	zlib.h
 NanoDisplayColour_test	-	-
 NanoDisplayTarget_test	NanoDisplayTarget.cpp	-
 NanoEmuSync_test	NanoEmuSync.cpp	-
@@ -30,6 +30,7 @@ NanoEsdeThemeFallback_test	-	-
 NanoEsdeTheme_test	NanoEsdeTheme.cpp	@nano_esde_themes tinyxml2.h ziparchive/zip_archive.h
 NanoFocus_test	-	-
 NanoFrameFlag_test	-	-
+NanoGlyphPack_test	-	-
 NanoGpuStall_test	-	-
 NanoHakuxSetup_test	NanoBiosCatalog.cpp NanoAppFiles.cpp NanoBiosUtil.cpp NanoHakuxSetup.cpp	openssl/md5.h openssl/sha.h zlib.h
 NanoHotkeyCombo_test	NanoJson.cpp	-
@@ -37,6 +38,7 @@ NanoI18n_test	NanoJson.cpp NanoI18n.cpp	-
 NanoIdlePolicy_test	-	-
 NanoJson_test	NanoJson.cpp	-
 NanoLaunchDisk_test	NanoLaunch.cpp	-
+NanoLaunchGuard_test	-	-
 NanoLaunch_test	NanoJson.cpp NanoLaunch.cpp	@ps3xmb
 NanoMameProfiles_test	NanoJson.cpp NanoRaConfig.cpp NanoOwnedFiles.cpp	-
 NanoManual_test	NanoManual.cpp	-
@@ -60,11 +62,15 @@ NanoRescueMenu_test	-	-
 NanoRescueProcs_test	-	-
 NanoRescueShm_test	-	-
 NanoRetroArchCmd_test	-	-
+NanoReturnPlace_test	-	-
+NanoRomSeed_test	NanoRomSeed.cpp	-
 NanoRumbleRoute_test	-	-
 NanoScrapePlan_test	-	-
 NanoScreenChoice_test	-	-
+NanoScreenRoles_test	-	-
 NanoScummvmList_test	NanoScummvmList.cpp	-
 NanoSdAdopt_test	NanoJson.cpp NanoSdAdopt.cpp	-
+NanoSearchHome_test	-	-
 NanoStorageUse_test	-	-
 NanoSysInfo_test	-	-
 NanoSystemsHeal_test	NanoJson.cpp NanoEsdeSystemName.cpp NanoSystemsHeal.cpp	-
@@ -73,7 +79,9 @@ NanoTouch_test	NanoTouch.cpp	-
 NanoTypec_test	NanoTypec.cpp	-
 NanoUsbGuard_test	NanoUsbGuard.cpp	-
 NanoUtf8Case_test	NanoUtf8Case.cpp	-
-NanoEmuDefs_test	NanoJson.cpp NanoDiscs.cpp NanoEmuDefs.cpp	-
+NanoWifiResult_test	-	-
+NanoWriteBuffer_test	NanoWriteBuffer.cpp	-
+NanoEmuDefs_test	NanoJson.cpp NanoDiscs.cpp NanoEmuDefs.cpp	zlib.h
 esde_theme_download_test	NanoJson.cpp NanoLaunch.cpp	-
 menu_a_clock_test	-	-
 menu_a_remap_test	-	-

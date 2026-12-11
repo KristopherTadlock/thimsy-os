@@ -555,7 +555,10 @@ bool appFileWrite(const std::string& path, const std::string& text, const RunFn&
         close(dfd);
         return false;
     }
-    const std::string tmp = name + ".nanotmp";
+    // Named for this thread: two writers of one file (romseed's worker and the settings sync) never
+    // share a temporary, which one could rename over the file half written (review51).
+    // It still ends in .nanotmp, which the settings sync never copies (emusync's skipped names).
+    const std::string tmp = name + "." + std::to_string(getpid()) + "-" + std::to_string(gettid()) + ".nanotmp";
     unlinkat(dfd, tmp.c_str(), 0);
     const int fd = openat(dfd, tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (fd < 0) { close(dfd); return false; }

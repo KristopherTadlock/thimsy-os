@@ -1,7 +1,7 @@
 // Dual screen mode: which screen an app opens on, the second screen's app, and External Display's
-// Main Screen and Controller Focus. The controller stays on the main screen (display 0), unless
-// Controller Focus holds it on the top or the bottom screen; the second screen is for touch
-// (dual_screen_43_plan.md 4.1).
+// Main Screen. The controller stays on the main screen (display 0) and never has focus on the
+// second screen: that screen is for touch (dual_screen_43_plan.md 4.1; owner rule 2026-12-10, which
+// removed Controller Focus).
 #pragma once
 
 #include <cstdint>
@@ -11,6 +11,10 @@ namespace nanoscreen {
 
 // Controller Screen (Monitor / Built-in Screen / Last Touched) is gone: Nano clears what it left.
 inline constexpr const char* kOldCtrlScreenProp = "persist.gammaos.nano.ctrl_screen";
+// Controller Focus (Main Screen / Top Screen / Bottom Screen) is gone too: nothing reads these two any
+// more, and Nano clears what it left so no stale "top" or "bottom" lingers in the property store.
+inline constexpr const char* kOldCtrlFocusProp = "persist.gammaos.display.ctrl_focus";
+inline constexpr const char* kOldCtrlFocusLiveProp = "sys.gammaos.display.controller";
 
 // An app opens on the screen chosen for it; otherwise on the monitor, unless a game runs there.
 inline bool openOnPanel(bool chosePanel, bool choseMonitor, bool gameOnMonitor) {
@@ -19,7 +23,8 @@ inline bool openOnPanel(bool chosePanel, bool choseMonitor, bool gameOnMonitor) 
     return gameOnMonitor;
 }
 
-// sys.gammaos.nano.focus.notice: a new value each time, naming the screen that has the controller.
+// sys.gammaos.nano.focus.notice: a new value each time, naming the screen that has the controller
+// (always the main screen, display 0).
 inline std::string noticeValue(uint32_t count, int displayId) {
     return std::to_string(count) + ":" + std::to_string(displayId);
 }
@@ -30,7 +35,7 @@ inline std::string backCommand(int displayId) {
     return "input -d " + std::to_string(displayId) + " keyevent 4 2>/dev/null";
 }
 
-// External Display's Main Screen and Controller Focus rows show only in Dual Screen with a monitor
+// External Display's Main Screen row shows only in Dual Screen with a monitor
 // in: the mode chosen, and a second screen system_server arranged (sys.gammaos.display.second).
 inline bool dualScreenRowsShown(const std::string& mode, int secondDisplay) {
     return mode == "dual" && secondDisplay > 0;
@@ -56,6 +61,31 @@ inline int mainTrialSeconds(const std::string& out) {
     return secs;
 }
 
+// Keep This Main Screen? opens with the cursor on Keep (0), unlike Keep This Resolution?, which opens
+// on Revert (1): the prompt is on the built-in screen, which is always visible, so a Keep never leaves
+// anyone without a screen, and the countdown still hands the monitor back unless it is answered. With
+// the cursor on Revert, the next ordinary press of A or tap (2 s after the one that chose the row)
+// answered Revert and the screen "immediately reverted" (mainscr, 2026-12-09).
+inline constexpr int kMainTrialKeep = 0, kMainTrialRevert = 1;
+inline constexpr int mainTrialDefaultSel() { return kMainTrialKeep; }
+
+// How many times the dialog may go without an answer (something closed it) and be asked again before
+// the trial is given up as not kept.
+inline constexpr int kMainTrialMaxReasks = 3;
+
+// The dialog is gone without an answer: ask again while the trial has more than the guard's time left
+// and the dialog is not another one's (not a different dialog in its place), else the trial is not kept.
+inline bool mainTrialAskAgain(bool dialogActive, int reasks, long msLeft, long guardMs) {
+    return !dialogActive && reasks < kMainTrialMaxReasks && msLeft > guardMs;
+}
+
+// The dialog is gone because the Quick Menu (or a menu opened from it) is up over it: it is not asked
+// again on top of that menu (the Quick Menu is never covered or hidden), only after the menu closes, and
+// the countdown keeps running meanwhile (when it ends the trial is not kept).
+inline bool mainTrialDeferAsk(bool dialogActive, bool menuOpen, long msLeft) {
+    return !dialogActive && menuOpen && msLeft > 0;
+}
+
 // What Nano says when system_server refused a swap ("Error: REASON",
 // GammaosScreenArrangement.swapRefusal): a key of the i18n files.
 inline const char* mainRefusalMessage(const std::string& out) {
@@ -67,10 +97,12 @@ inline const char* mainRefusalMessage(const std::string& out) {
     return "The main screen could not be changed";
 }
 
-// Controller Focus's values (persist.gammaos.display.ctrl_focus), as LogicalDisplayMapper reads
-// them: main, top (the monitor) or bottom (the built-in screen); anything else is main.
-inline std::string controllerFocusValue(const std::string& v) {
-    return v == "top" || v == "bottom" ? v : "main";
+// Where the controller goes in Dual Screen: always the main screen, whatever a property says (owner
+// rule 2026-12-10: the controller never has focus on the second screen). The one answer Nano's own
+// pad handling asks, so a stale persist.gammaos.display.ctrl_focus ("top", "bottom") has no effect.
+inline constexpr int kControllerDisplay = 0;
+inline constexpr int controllerDisplayFor(const char* /*staleCtrlFocus*/, int /*secondDisplay*/) {
+    return kControllerDisplay;
 }
 
 }  // namespace nanoscreen

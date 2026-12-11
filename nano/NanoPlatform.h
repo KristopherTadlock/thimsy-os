@@ -43,6 +43,8 @@
 #include <vector>      // Volumes (G7-volumes)
 #include <set>         // Launcher::runningEmulators (W37-arcade)
 
+#include "NanoWifiResult.h"  // Network::wifiNetState (nano-144 wifipw48)
+
 namespace android {
 struct LaunchTuple;  // NanoLaunchCommit.h (G7-launch-b)
 }  // namespace android
@@ -454,12 +456,30 @@ class Network {
     // it connected.
     virtual bool connectSavedWifi(int savedNetId) = 0;
     // addAndConnectWifi(): saves (or, with force, overwrites) the network `ssid` with `security`
-    // (WifiNetEntry's) and `password` (ignored for open and OWE), connects unless it is already
-    // the connected one (force: always), and waits about 12 s for it, retrying once.
-    virtual void joinWifi(const std::string& ssid, int security, const std::string& password, bool force) = 0;
-    // wifiConnectWatch(): one look at a connect to `ssid` in progress.
+    // (WifiNetEntry's) and `password` (ignored for open and OWE), and starts connecting unless it is
+    // already the connected one (force: always). True when the platform refused to start it (the
+    // firmware: connect-network said "Connection failed"). The firmware's connect only starts the
+    // attempt (nano-144 wifipw48); Linux's waits about 12 s for it. Either way the menu then reads
+    // the outcome itself (NanoMenu::wifiAwaitOutcome, wifiNetState) and asks once more for a silent
+    // no-association.
+    virtual bool joinWifi(const std::string& ssid, int security, const std::string& password, bool force) = 0;
+    // One look at a connect to `ssid` in progress (wifiConnectWatch's, before nano-144's
+    // wifiAwaitOutcome took its place: kept for the platforms' tests).
     enum class JoinCheck { Pending, Connected, WrongPassword };
     virtual JoinCheck checkWifiJoin(const std::string& ssid) = 0;
+    // wifiAwaitOutcome() and wifiSavedNow() (nano-144 wifipw48, review50): the platform's record of
+    // the saved network `ssid` (NanoWifiResult.h): whether it has one, why it is disabled now, and
+    // whether it ever connected. Read without the shared helper lock: the render path's helper calls
+    // must not wait behind it. Linux keeps no "ever connected", so it says so of every saved network
+    // (nothing saved is forgotten for a refused key there).
+    virtual nanowifi::NetBlock wifiNetState(const std::string& ssid) = 0;
+    // wifiConnectedNow(): one live look at the connected network's SSID ("" for none), without the
+    // shared helper lock and bounded to about 2 s (review50: it runs on the input thread).
+    virtual std::string wifiConnectedSsidNow() = 0;
+    // A key the platform refuses before it ever tries the network (nano-144 review50): the shared
+    // rule (nanowifi::passwordRefused) and, on the firmware, Android's own limits (a 64-digit raw key,
+    // a length counted in characters). The menu says so at once and asks for the password again.
+    virtual bool wifiRefusesKey(int security, const std::string& password) = 0;
     // wifiRadioEnabled(): the radio is on.
     virtual bool wifiRadioEnabled() = 0;
     // buildNetStatusBody(): the interface's IPv4 address, and, when `connected`, the default

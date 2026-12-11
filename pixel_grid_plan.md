@@ -801,3 +801,82 @@ picture keeps a finer lock made on an earlier screen (Atari Lynx locked 320 x 26
 on the Cube. Nothing was compiled for Android; the host tests pass (`ThimsyPixelGrid_test.cpp`,
 84 tests, and `dump_reference.cpp` builds and writes all five cases: build 47's Pass B for the
 coarse ones, the tables for a fine one and a fine-by-coarse one).
+
+## 17. Fixes after testing build 48 on the Cube (2026-12-07)
+
+Found playing Tekken 3, Crash, Symphony of the Night, Dragon Ball Z Budokai 3 and PPSSPP on the Cube
+(captures kept with the work). Host-tested only: 89 tests pass, and no AOSP build or Cube run yet.
+
+- **Wide spans** (Tekken 3): the union of spans seen since the last reset only grew, so one wide frame
+  kept the fine stage from locking. The fine stage now uses the frame's own content span (`findSpan`), with
+  `mainBlock` trimming detached islands (an ARMSX2 pause icon: at most 1/8 of the rest and 16 black rows
+  apart). A coarse grid on a union wider than the frame on both sides is placed again on the measured span.
+- **Sharp bilinear** (`GridType::Sharp`, `Grid::ramp`, `Grid::smooth`): emulators set to sharp bilinear
+  (RetroArch sharp-bilinear-simple and sharp-shimmerless, PCSX2/ARMSX2 Bilinear (Sharp), PPSSPP
+  UpscaleSharpBilinear) integer-prescale and then ramp between texels: sharp-shimmerless over one screen
+  pixel (linear), PPSSPP over one (a centred smoothstep), PCSX2 over s/M with M the smallest integer
+  prescale covering the window (only M = 2, 360 lines and up on the Cube, is modelled: 224/240-line output
+  prescales by 3 or 4 and does not lock its true grid), RetroArch's sharp-bilinear-simple over s/floor(s)
+  (plain bilinear under 2 texels per pixel; review 49). Three ramp variants are screened, but only when the plateau and bilinear screens leave more than 0.4/255
+  unexplained (smooth content never reaches them). Pass B uses mode 1 when `s - ramp >= 1`, else the exact
+  tap tables. `sameAxis` compares the model. The state string prints `n/s/sharp(ramp[,smooth])`.
+- **2x-upscaled 2D** (Symphony of the Night at 2x): the grid at twice the native spacing is checked against
+  the fine one, so the lock keeps the low apparent resolution. Fractions of a failed coarse peak (s/m) are
+  kept as hints only when the coarse grid fits at least 12 times worse, and only as bilinear.
+- **Candidate rule**: a frame with fine candidates but no exact evidence doesn't reset a lines-only
+  candidate unless the lines decisively contradict it.
+- **Cost** (host, no added cost over build 48): smooth 3D content 3.62 ms against 3.62 ms (8 alternating
+  runs pinned to one core); coarse, fine-lock and 2x PS2 frames the same; the sharp 512x448 acquisition
+  frame 7.5 ms (build 48 never locks it).
+
+**Composition fold** (also build 49): a custom preset's last output is evaluated in the composition
+(`ThimsySurfaceScaler` Pass C) instead of drawn into an output surface and copied, for the SkSL (`custom`)
+and GL (`custom-gl`) chains: `NativeShader::fold`, `GammaCustomShader::applyNativeFolded`,
+`GammaGLSLShaderChain::applyNativeFolded` and `outputSerial` (a folded GL output is good only while the
+chain's textures are the ones it sampled). `persist.gammaos.shader.custom.fold=off` keeps the copy path;
+Vulkan presets keep it. Design and reasoning: `pixel_grid_frame_plan.md` §11. Not compiled: the first
+build must confirm `SkShader::makeWithWorkingColorSpace` in this Skia.
+
+**Next (designed, not started)**: `pixel_grid_frame_plan.md`: frame-anchored grids from a table of
+known native sizes (`tools/pixel_grid/native_resolutions.csv`), durable aspect ratios.
+
+## 18. On-screen notifications and the grid recording (2026-12-09)
+
+Testing build 49 on the Cube (a two-hour run of random RetroArch games): RetroArch's toasts ("Auto-loading
+save state ... succeeded") were the main cause of wrong counts; with notifications off 9 of 10 games locked
+true. Owner rule: a toast may move the grid while it's up, but it must come back when the toast closes; on the
+Cube (1:1) toasts are in the black bars, on most other screens they're over the picture.
+
+- **Toast in a bar** (`AxisTracker::withoutOverlay`): a small detached island at one end of the content
+  (`mainBlock`) that pulls it off the frame's centre is left out of the span. Pictures are centred, so a
+  detached part of a centred picture (a HUD under a black gap) stays; while locked, so does an island inside
+  the lock.
+- **Snap-back** (`Tuning::snapBackNs`): content at least a native pixel inside the lock (or inside the span
+  it was locked on) at one end only is a move after a second, as dark scenery at one edge may come back; at
+  once (the usual 2 frames) when the content is centred and the lock isn't. Before, only both ends shrunk
+  was a move, so a lock a toast widened stayed wide for good (the span union only grows).
+- **Re-check of suspect locks** (`Tuning::verifyFrames`, `AxisTracker::verifyLock`): a toast's text can lock
+  a finer grid (SNES 464/1.552 for 256/2.812, GBA 480/1.5, WonderSwan 496/1.452), which every later frame
+  also fits: coherence rates a finer grid higher, so the lock's own check never drops it. A lock made while
+  the other axis had none, or with a toast up, is suspect; when a toast in a bar comes or goes, or the other
+  axis's lock changes, it is checked again on up to 6 frames (ending on the first that finds the lock's own
+  grid), and a coarser grid a fresh estimate finds decisively on 2 of them replaces it. Only coarser: a
+  correct fine lock on blocky frames stays (`BlockyFramesKeepTheFinerLock`).
+- **Nearest at 2.5** (`AxisTracker::evaluateLock`): 256 wide on a 640-wide screen (SNES, NES, Mega Drive
+  H32 on a 4:3 device) lost its horizontal lock on every third frame, with or without a toast (119 drops in
+  360 frames on build 49): nearest steps every 2 and 3 texels round every other boundary half a texel the same
+  way, so the measured phase moves by up to 0.5 / s cycles (0.2) with the content, past the hold check's
+  0.15. A plateau lock now holds to max(0.15, 0.55 / s) (0.22 at 2.5); a grid a texel off is still dropped
+  (0.4 at 2.5, 0.33 at 3). Other scales measured stay under 0.011. Test: `NearestAtTwoAndAHalfHoldsTheLock`.
+- **Results** (host, 14 synthetic cases: the Cube's bars, a full-screen picture, a 640x480 screen; toast
+  after the lock and from the first frame): build 49 left 7 and 9 locks wrong; now none, back within 4
+  frames. The capture
+  table and the crop sweep are identical to build 49; cost the same as build 49 on every bench content type.
+  Tests: `ToastInTheBarLeavesTheLockAlone`, `ToastOverThePictureSnapsBack`, `LockMadeOnAToastIsReplaced`,
+  `ToastOverAFullScreenPictureIsReplaced`, `DarkEdgeKeepsTheLock` (the first four fail on build 49).
+
+**Grid recording** (`ThimsyGridRecord.h`, `sys.gammaos.shader.crop.record`, userdebug): every frame the
+worker analyses (Pass A's readback as received, time, generation, orientation) and the locks it published,
+to `/data/misc/wmtrace/thimsy_grid_*.tgr`; `tools/pixel_grid/grid_pull.sh` pulls them and
+`tools/pixel_grid/grid_replay.cpp` replays them through any copy of the grid code, so a fix can be judged on
+the frames the Cube really saw. Not compiled for Android yet.

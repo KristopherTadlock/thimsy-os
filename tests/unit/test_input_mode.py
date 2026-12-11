@@ -40,9 +40,8 @@ FIXTURE = os.path.join(util.TESTS, "fixtures", "input_mode", "InputModeCheck.jav
 GTEST = os.path.join(util.TESTS, "fixtures", "nano_gtest")
 GTEST_NAMES = (
     "RegularUntilWindowManagerSaysDual", "DualNeedsASecondScreenApartFromTheMain",
-    "ControllerFocusNamesOnlyTheSecondScreen", "PackedWordRoundTrips",
-    "TheControllerIsDeviceKeysAndNonPointerMotion", "TheMainScreenOwnsTheController",
-    "ControllerFocusHoldsItOnlyOverAnAppWithAnAppThere",
+    "PackedWordRoundTrips",
+    "TheControllerIsDeviceKeysAndNonPointerMotion", "TheControllerIsNeverOnTheSecondScreen",
     "NoDisplayMeansTheMainScreenInDualWhateverIsTopFocused", "ATapIsComparedOnItsOwnScreenInDual",
     "ATouchOnTheOtherScreenNeverPrunesTheControllersQueue", "AKeyWaitsForItsOwnScreenOnlyInDual",
     "AnInjectedKeyForADisplayKeepsItInDual", "ATopFocusChangeNeverCancelsTheMainScreensKeysInDual",
@@ -126,10 +125,15 @@ class OneSourceOfTruth(Sections):
         self.assertIn("enum class InputMode : int32_t { kRegular = 0, kDualScreen = 1 };", h)
         self.assertIn("public static final int NO_DISPLAY = -1;", java)
         self.assertIn("constexpr int32_t kNoDisplay = -1;", h)
-        # Controller Focus is read where the arrangement writes it.
-        sa = self.added(dual.REL_SA)
-        prop = re.search(r'CONTROLLER_PROP = "([^"]+)";', sa).group(1)
-        self.assertIn(f'public static final String CONTROLLER_PROP = "{prop}";', java)
+        # Controller Focus is gone (ctlfocus-1): nothing names a second-screen controller owner.
+        for text in (java, h):
+            self.assertNotIn("CONTROLLER_PROP", text)
+            self.assertNotIn("controllerFocus", text)
+            self.assertNotIn("Focus holds", text)
+        self.assertNotIn("held = ", h)
+        self.assertIn("public int controllerDisplay(int topFocusedDisplayId) {", java)
+        self.assertIn("return isDualScreen() ? mainDisplayId : topFocusedDisplayId;", java)
+        self.assertNotIn("controllerDisplay(", h)
         # The dispatcher checks the header's values against Android's.
         d = self.added(dual.REL_DISPATCHER)
         for line in ("static_assert(gammaos::kNoDisplay == ADISPLAY_ID_NONE);",
@@ -144,31 +148,39 @@ class OneSourceOfTruth(Sections):
                         rwc.index("int forcedFocusDisplayId = INVALID_DISPLAY;"))
         self.assertIn("if (GammaosInputMode.publish(mode)) {", rwc)
         self.assertRegex(rwc, r"mWmService\.mInputManager\.setGammaosInputMode\(mode\.mode, mode\.mainDisplayId,\n"
-                              r"\s*mode\.secondDisplayId, mode\.controllerFocusDisplayId\);")
-        # Between passes too: a display added or removed, its dual screen flags, Controller Focus.
+                              r"\s*mode\.secondDisplayId\);")
+        self.assertIn("GammaosInputMode.of(\n                second != null ? second.getDisplayId() : INVALID_DISPLAY);", rwc)
+        self.assertNotIn("CONTROLLER_PROP", rwc)
+        # Between passes too: a display added or removed, its dual screen flags.
         self.assertEqual(rwc.count("            gammaosUpdateInputModeLocked();\n"), 2)
         self.assertIn("mRootWindowContainer.gammaosUpdateInputModeLocked();", self.added(dual.REL_DC))
         self.assertRegex(self.added(dual.REL_WMS), r"synchronized \(mGlobalLock\) \{\n"
                                                    r"\s*mRoot\.gammaosUpdateInputModeLocked\(\);")
 
     def test_the_push_reaches_the_dispatcher(self):
-        self.assertIn("mNative.setGammaosInputMode(mode, mainDisplayId, secondDisplayId, controllerFocusDisplayId);",
-                      self.added(REL_IMS))
+        self.assertIn("mNative.setGammaosInputMode(mode, mainDisplayId, secondDisplayId);", self.added(REL_IMS))
         nims = self.added(REL_NIMS)
-        self.assertIn("void setGammaosInputMode(int mode, int mainDisplayId, int secondDisplayId,", nims)
-        self.assertIn("public native void setGammaosInputMode(int mode, int mainDisplayId, int secondDisplayId,",
+        self.assertIn("void setGammaosInputMode(int mode, int mainDisplayId, int secondDisplayId);", nims)
+        self.assertIn("public native void setGammaosInputMode(int mode, int mainDisplayId, int secondDisplayId);",
                       nims)
         jni = self.added(REL_JNI)
-        self.assertIn('{"setGammaosInputMode", "(IIII)V", (void*)nativeSetGammaosInputMode},', jni)
+        self.assertIn('{"setGammaosInputMode", "(III)V", (void*)nativeSetGammaosInputMode},', jni)
         self.assertIn("im->getInputManager()->getDispatcher().setGammaosInputMode(mode, mainDisplayId,", jni)
-        self.assertIn("virtual void setGammaosInputMode(int32_t mode, int32_t mainDisplayId, int32_t secondDisplayId,",
+        self.assertIn("virtual void setGammaosInputMode(int32_t mode, int32_t mainDisplayId,\n"
+                      "                                     int32_t secondDisplayId) = 0;",
                       self.added(REL_INTERFACE))
-        self.assertIn("int32_t controllerFocusDisplayId) override;", self.added(REL_DISPATCHER_H))
+        self.assertIn("int32_t secondDisplayId) override;", self.added(REL_DISPATCHER_H))
+        for text in (nims, jni, self.added(REL_INTERFACE), self.added(REL_DISPATCHER_H), self.added(REL_IMS)):
+            self.assertNotIn("controllerFocusDisplayId", text)
         d = self.left(dual.REL_DISPATCHER)
         self.assertIn("sGammaosInputMode.exchange(gammaos::packInputMode(s), std::memory_order_acq_rel);", d)
-        # The dispatcher reads no property of its own for the mode or Controller Focus.
+        # The dispatcher reads no property of its own for the mode, and none for a controller owner.
         for prop in ('"sys.gammaos.display.second"', '"sys.gammaos.display.controller"'):
             self.assertNotIn(prop, d)
+        self.assertNotIn("gammaosControllerTarget", d)
+        self.assertNotIn("gammaosNanoAppInFront", d)
+        self.assertNotIn("mGammaosKeyTargets", d)
+        self.assertNotIn("mGammaosStickTargets", d)
         self.assertEqual(d.count("gammaos::InputModeState gammaosInputMode() {"), 1)
 
 
@@ -235,12 +247,12 @@ class EveryPathAsks(Sections):
         for name in DISPATCHER_TESTS:
             self.assertIn(f"TEST_F(InputDispatcherThimsyDualScreenTest, {name}) {{", t)
         # The pushed mode outlives each dispatcher, so every case ends in regular mode.
-        self.assertIn("mDispatcher->setGammaosInputMode(/*mode=*/0, ADISPLAY_ID_DEFAULT, ADISPLAY_ID_NONE,", t)
+        self.assertIn("mDispatcher->setGammaosInputMode(/*mode=*/0, ADISPLAY_ID_DEFAULT, ADISPLAY_ID_NONE);", t)
 
 
 class SecondScreen(Sections):
     """WindowManager's second screen is the one DisplayManager names (review: on a two-panel
-    device z-order picked another panel than the monitor Controller Focus and Nano name)."""
+    device z-order picked another panel than the monitor Nano names)."""
 
     def test_window_manager_takes_display_managers_pick(self):
         java = self.new(REL_MODE_JAVA)
@@ -256,12 +268,14 @@ class SecondScreen(Sections):
         self.assertIn("return gammaosUpdateInputModeLocked(gammaosSecondScreenLocked(dc));", rwc)
 
     def test_display_manager_tells_window_manager_at_once(self):
-        """Controller Focus and the second screen reach the dispatcher when LogicalDisplayMapper
+        """The second screen reaches the dispatcher when LogicalDisplayMapper
         publishes them, off the display lock; the WindowManager poll is only a fallback."""
         ldm = self.added(dual.REL_LDM)
         self.assertIn("mHandler.post(LogicalDisplayMapper::gammaosTellWindowManager);", ldm)
         self.assertIn("if (wm != null) wm.gammaosUpdateInputMode();", ldm)
-        self.assertEqual(ldm.count("tellWindowManager = true;"), 2)
+        self.assertEqual(ldm.count("tellWindowManager = true;"), 1)
+        self.assertNotIn("CONTROLLER_PROP", ldm)
+        self.assertNotIn("controllerDisplay", ldm)
         self.assertIn("public abstract void gammaosUpdateInputMode();", self.added(REL_WMI))
         self.assertRegex(self.added(dual.REL_WMS), r"public void gammaosUpdateInputMode\(\) \{\n"
                                                    r"\s*synchronized \(mGlobalLock\) \{\n"

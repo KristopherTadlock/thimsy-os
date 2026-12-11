@@ -123,6 +123,92 @@ inline bool raiseHolds(bool settingOn, bool wallpaper, RaiseKind kind, nanofocus
     return settingOn && !wallpaper && focus != nanofocus::FocusKind::None && raiseKindHolds(kind);
 }
 
+// Whether the mouse is Nano's under a touch-only raise of this kind (sys.gammaos.nano.mouse_hold): a menu
+// the user summoned or the keyboard they type with, which Nano's cursor operates. Not a pop-up, toast or
+// clock that came by itself: a game driven by a mouse keeps it (nothing takes the game's controller).
+// (nano-144 dualfocus48, from NanoSuspendPlan.h; W39-SYNC035B.)
+inline bool raiseTakesMouse(RaiseKind kind) {
+    switch (kind) {
+    case RaiseKind::QuickMenu:
+    case RaiseKind::Applications:
+    case RaiseKind::ButtonMap:
+    case RaiseKind::PowerHold:
+    case RaiseKind::Keyboard:
+    case RaiseKind::ControlCenter:
+        return true;
+    default:
+        return false;
+    }
+}
+
+// What an overlay raise does to the app with focus, to its input and to Nano's own reading of the pad
+// (nano-144 dualfocus48, owner decisions D1 and R2; ported from NanoSuspendPlan.h, W39-SYNC035B). Single
+// screen (and a Dual Screen with no game on the main screen) is what it always was: the raise drops the
+// app's input, Nano reads the pad, and the user-summoned menus hold the game (freeze: the caller still
+// gates it on the setting and the wallpaper, raiseHolds, and holds through GamePause, kReasonMenu). In
+// Dual Screen over a game on the main screen the Quick Menu, the Applications view and the power-hold
+// menu are touch-only on the second screen: the game keeps running, keeps the controller (no drop of its
+// input), and Nano does not read the pad for them. The keyboard for the game's own text field, the
+// controller view (it is the pad's own screen) and pop-ups need the pad, so they are as on a single screen.
+struct Treatment {
+    bool freeze = false;     // the raise holds the app with focus (kReasonMenu, gated by raiseHolds)
+    bool dropInput = true;   // the app's input is dropped while the overlay is up
+    bool readPad = true;     // Nano acts on the pad (d-pad, sticks and buttons) for the overlay
+};
+
+// A raise of this kind is touch-only on the second screen when a game runs on the main screen.
+inline bool dualTouchOnlyKind(RaiseKind kind) {
+    return kind == RaiseKind::QuickMenu || kind == RaiseKind::Applications || kind == RaiseKind::PowerHold;
+}
+
+// dualOverGame: Dual Screen, the second screen can show Nano's UI, and a game or app runs on the main
+// screen (NanoMenu::dualGameOnMain). promptFromMainApp: a pop-up (RaiseKind::Prompt) the main screen's
+// app asked for (an emulator's USB permission). Owner, 2026-12-08: in Dual Screen pop-ups go to the
+// second screen, touch-only, and never take the controller, unless they come from the game itself:
+// then they stay on the main screen and take it.
+//
+// secondPad (swaproles49; unreachable since the owner chose the single screen menu for no mouse,
+// swaproles-2, so production always passes false): the built-in screen is the main screen and the second
+// screen is a monitor with no mouse. The game keeps running (no hold) but does not read the controller
+// while the menu is up (dropInput), and Nano reads it.
+inline Treatment raiseTreatment(RaiseKind kind, nanofocus::FocusKind focus, bool dualOverGame,
+                                bool promptFromMainApp = true, bool secondPad = false) {
+    Treatment t;
+    const bool touchOnlyKind =
+            dualTouchOnlyKind(kind) || (kind == RaiseKind::Prompt && !promptFromMainApp);
+    if (dualOverGame && focus != nanofocus::FocusKind::None && touchOnlyKind) {
+        t.freeze = false;
+        t.dropInput = false;
+        t.readPad = false;
+        return t;
+    }
+    t.freeze = focus != nanofocus::FocusKind::None && raiseKindHolds(kind);
+    // The controller view still takes the pad, but in Dual Screen over a game it does not hold it: the
+    // overlay never pauses the game there (owner rule R2).
+    if ((dualOverGame || secondPad) && kind == RaiseKind::ButtonMap) t.freeze = false;
+    if (secondPad && focus != nanofocus::FocusKind::None && dualTouchOnlyKind(kind)) t.freeze = false;
+    return t;
+}
+
+// A pad event, by Linux input type and code: a gamepad or d-pad button, a trigger-happy button, a
+// stick, trigger or hat axis, or an arrow or Enter key (the d-pad of a device that reports keys).
+// Not the Anbernic or Home function button (BTN_MODE, F10), Back, Power, Volume, the touchscreen, a
+// mouse or a physical keyboard's letters: those stay Nano's while a touch-only menu is up, so the
+// button chord still reaches the Quick Menu and Home (owner rule R1).
+inline bool isPadEvent(int type, int code) {
+    constexpr int kEvKey = 1, kEvAbs = 3;
+    if (type == kEvKey) {
+        if (code >= 0x130 && code <= 0x13e) return code != 0x13c;   // BTN_SOUTH..BTN_THUMBR, not BTN_MODE
+        if (code >= 0x220 && code <= 0x223) return true;            // BTN_DPAD_*
+        if (code >= 0x2c0 && code <= 0x2e7) return true;            // BTN_TRIGGER_HAPPY*
+        return code == 103 || code == 105 || code == 106 || code == 108 || code == 28;   // arrows, Enter
+    }
+    if (type == kEvAbs) {
+        return (code >= 0 && code <= 5) || code == 9 || code == 10 || code == 0x10 || code == 0x11;
+    }
+    return false;
+}
+
 // Things the overlay does while the game is held, and what each needs first (PLAN.md section 1.4).
 enum class Action {
     Hide,                  // the overlay goes away (Back, Resume, the function button)

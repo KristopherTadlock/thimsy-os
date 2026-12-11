@@ -446,6 +446,65 @@ TEST(Armsx2Ini, FoldersFollowTheMoveButTheBiosStays) {
             armsx2RewriteIni("[Folders]\nBios = /storage/emulated/0/BIOS\n", from, to, bios));
 }
 
+// ARMSX2's own folder on the card (<card>/Android/data/com.armsx2/files): Android deletes it with the app,
+// so the move merges it into emulator_config instead of leaving it there (armsx2cfg-1).
+TEST(Armsx2Twin, AppPrivateFolderOnTheCard) {
+  const std::string cube = "00000000-0000-0000-0000-000000000001", sd = "/storage/" + cube;
+  const std::string tree = "content://com.android.externalstorage.documents/tree/";
+  for (const std::string& p : {sd + "/Android/data/com.armsx2/files", sd + "/Android/data/com.armsx2",
+                               "/mnt/media_rw/" + cube + "/Android/data/com.armsx2/files/memcards",
+                               sd + "/android/DATA/COM.ARMSX2/files",   // FAT: any case
+                               "/storage/" + cube + "/Android/data/com.armsx2/files/"})
+    EXPECT_TRUE(sdIsAppPrivateFolder(p, sd, "com.armsx2")) << p;
+  for (const std::string& p : {sd + "/emulator_config/armsx2", sd + "/Android/data/com.armsx22/files",
+                               sd + "/Android/data/org.ppsspp.ppsspp/files", sd + "/Android/data/com.armsx2.evil",
+                               sd + "/Android/obb/com.armsx2", sd + "/Android/data", sd,
+                               std::string("/storage/emulated/0/Android/data/com.armsx2/files"),   // internal storage: not this card
+                               std::string("/storage/5E6F-7A8B/Android/data/com.armsx2/files"),    // another card
+                               std::string()})
+    EXPECT_FALSE(sdIsAppPrivateFolder(p, sd, "com.armsx2")) << p;
+  EXPECT_FALSE(sdIsAppPrivateFolder(sd + "/Android/data/com.armsx2/files", sd, ""));
+  // sdCardPlace still says "left on the card" for it: only the move's ARMSX2 block treats it otherwise.
+  EXPECT_EQ(kSdLeftOnCard, sdCardPlace(sd + "/Android/data/com.armsx2/files", sd));
+  (void)tree;
+}
+
+TEST(Armsx2Twin, ItsFilesAreAllowedAsASource) {
+  const std::string cube = "00000000-0000-0000-0000-000000000001";
+  EXPECT_EQ("/mnt/media_rw/" + cube + "/Android/data/com.armsx2",
+            sdSourceRoot("/storage/" + cube + "/Android/data/com.armsx2/files", "com.armsx2"));
+}
+
+TEST(Armsx2Twin, RewriteIniWithResourcesFollowing) {
+  const std::string from = "/storage/c/Android/data/com.armsx2/files", to = "/storage/c/emulator_config/armsx2";
+  const std::string bios = "/storage/emulated/0/Android/data/com.armsx2/files/bios";
+  const std::string ini = "[Folders]\nBios = " + bios + "\nUserResources = " + from + "/resources\nCache = " + from + "/cache\n";
+  EXPECT_EQ("[Folders]\nBios = " + bios + "\nUserResources = " + from + "/resources\nCache = " + from + "/cache\n",
+            armsx2RewriteIni(ini, from, to, bios));   // as before: resources stay
+  EXPECT_EQ("[Folders]\nBios = " + bios + "\nUserResources = " + to + "/resources\nCache = " + from + "/cache\n",
+            armsx2RewriteIni(ini, from, to, bios, true));
+}
+
+TEST(Armsx2Twin, RewriteJsonFollowsOnlyWholeStrings) {
+  const std::string from = "/storage/c/Android/data/com.armsx2/files", to = "/storage/c/emulator_config/armsx2";
+  const std::string bs(1, '\\');
+  // A string that is the folder or inside it follows; a longer name, a note that only mentions it, other keys do not.
+  EXPECT_EQ("{\"a\":\"" + to + "\",\"b\":\"" + to + "/memcards/x.ps2\",\"c\":3}",
+            armsx2RewriteJson("{\"a\":\"" + from + "\",\"b\":\"" + from + "/memcards/x.ps2\",\"c\":3}", from, to));
+  const std::string keep = "{\"d\":\"" + from + "2/x\",\"e\":\"see " + from + "/x\",\"f\":\"/other/" + from + "\"}";
+  EXPECT_EQ(keep, armsx2RewriteJson(keep, from, to));
+  // Android's JSON writer escapes the slashes.
+  auto esc = [&](std::string s) {
+    std::string o;
+    for (char c : s) o += c == '/' ? bs + "/" : std::string(1, c);
+    return o;
+  };
+  EXPECT_EQ("{\"a\":\"" + esc(to) + esc("/covers") + "\"}", armsx2RewriteJson("{\"a\":\"" + esc(from) + esc("/covers") + "\"}", from, to));
+  EXPECT_EQ("", armsx2RewriteJson("", from, to));
+  EXPECT_EQ("{\"a\":1}", armsx2RewriteJson("{\"a\":1}", from, from));
+  EXPECT_EQ("{\"a\":\"" + from + "\"}", armsx2RewriteJson("{\"a\":\"" + from + "\"}", "", to));
+}
+
 // ---- Move Emulator Files: a folder on the card already, Azahar's own folders, games ----
 
 TEST(SdVolume, EverySpellingOfACard) {

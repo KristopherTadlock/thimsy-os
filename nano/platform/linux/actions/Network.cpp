@@ -612,8 +612,8 @@ class LinuxNetwork : public nanoplat::Network {
         return connected;
     }
 
-    void joinWifi(const std::string& ssid, int security, const std::string& password, bool force) override {
-        (void)join(ssid, security, password, force, nullptr);
+    bool joinWifi(const std::string& ssid, int security, const std::string& password, bool force) override {
+        return !join(ssid, security, password, force, nullptr);
     }
 
     // The WifiConfig seam's join (joinWithConfig): the settings saved for the SSID first (wpa-action
@@ -720,6 +720,31 @@ class LinuxNetwork : public nanoplat::Network {
         Wpa w(o_);
         if (w.status().ssid() == ssid && !ssid.empty()) return JoinCheck::Connected;
         return tempDisabled(w, ssid) ? JoinCheck::WrongPassword : JoinCheck::Pending;
+    }
+
+    // nano-144's wifiAwaitOutcome reads this (W39-SYNC035B). wpa_supplicant keeps no "ever connected", so
+    // a saved network says it did: a refused key never forgets a saved network here (as before the
+    // sync), and the longer wait applies. A temporarily disabled network after a refused key is the
+    // wrong password, as checkWifiJoin reads it.
+    nanowifi::NetBlock wifiNetState(const std::string& ssid) override {
+        nanowifi::NetBlock b;
+        if (ssid.empty()) return b;
+        for (const nanoplat::WifiNetEntry& e : wifiLists().saved)
+            if (e.ssid == ssid) { b.found = true; break; }
+        b.everConnected = b.found;
+        Wpa w(o_);
+        if (b.found && tempDisabled(w, ssid)) b.reason = nanowifi::Fail::WrongPassword;
+        return b;
+    }
+
+    std::string wifiConnectedSsidNow() override {
+        Wpa w(o_);
+        return w.status().ssid();
+    }
+
+    // wpa_supplicant takes a raw 64-digit key: the shared rule alone (nano-144 review50).
+    bool wifiRefusesKey(int security, const std::string& pw) override {
+        return nanowifi::passwordRefused(security, pw);
     }
 
     bool wifiRadioEnabled() override {

@@ -110,6 +110,24 @@ class Programs(util.TestCase):
                            "OverlayPauseWorker.CloseKillsFrozenWithoutAThawFirst",
                            "OverlayPauseWorker.ASuspendWithNoAnswerStillGetsItsResume")
 
+    def test_dual_screen_touch_only_decision(self):
+        """Dual Screen over a game (dualfocus48, D1, R1, R2): the Quick Menu, Applications and power-hold menus are
+        touch-only, so they neither freeze the game nor drop its input nor read the pad; a single screen and a
+        Dual Screen with no game are as before; the map, the keyboard and pop-ups keep the pad; only the pad is
+        ignored, never the chord, the touch or the system keys."""
+        self.expect_passed(self.run_program("overlaypause"), "DualFocus.ASingleScreenIsExactlyWhatItAlwaysWas",
+                           "DualFocus.OverAGameTheQuickMenuApplicationsAndPowerHoldAreTouchOnly",
+                           "DualFocus.TheControllerViewTheKeyboardAndPopUpsKeepTheirPadOverAGame",
+                           "DualFocus.DualScreenWithNoGameIsAsBefore",
+                           "DualFocus.OnlyThePadIsIgnoredNotTheChordTheTouchOrTheKeysThatReachTheQuickMenuAndHome")
+
+    def test_second_pad_treatment(self):
+        """The monitor as the second screen with no mouse (swaproles49): the menu over a game is on it with
+        the controller and the game is not paused; any other raise is as before."""
+        self.expect_passed(self.run_program("overlaypause"),
+                           "SecondPad.TheMenuIsOnTheMonitorWithTheControllerAndTheGameKeepsRunning",
+                           "SecondPad.EverythingElseIsAsBefore")
+
     def test_heartbeat(self):
         self.run_program("rescueshm")
 
@@ -269,7 +287,8 @@ class QuickMenuScreen(dual.Sections):
         proc = units.HostTests.build_and_run(self, "displaytarget")
         for name in ("DisplayTarget.TheCpuMenuGoesOnTheScreenThatShows",
                      "DisplayTarget.TheCpuMenuGoesWhereNanosQuickMenuIs",
-                     "DisplayTarget.TheCpuMenuIsNeverPutOnABlankedScreen"):
+                     "DisplayTarget.TheCpuMenuIsNeverPutOnABlankedScreen",
+                     "DisplayTarget.UiOnThePanel", "DisplayTarget.ThePadNeverDrivesTheSecondScreen"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
         proc = units.HostTests.build_and_run(self, "usbguard")
         self.assertIn("[       OK ] UsbGuard.ADockOrMonitorChangeIsADisplayChange\n", proc.stdout)

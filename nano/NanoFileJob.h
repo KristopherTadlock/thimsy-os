@@ -43,6 +43,7 @@ struct Pair {
     bool replaceOlder = false;
     bool required = false;
     bool move = false;
+    bool relocate = false;               // a copy that keeps its source, whose group is still pointed at the copy (relocate) once all copied
     bool overwrite = false;
     std::string backup;
     std::vector<std::string> merged;
@@ -51,7 +52,17 @@ struct Pair {
     std::vector<std::string> skipExts;   // files under src left out by extension, any case, no dot (games)
     int group = -1;
     std::string linkTo;                  // a move: a link to here replaces src (its program has no setting for it)
+    // (relocate, above, also serves a program's own twin of a folder merged in with replaceOlder: the
+    // originals stay where they are and the group's program is pointed at the copy.)
+    // With replaceOlder, not a move: a destination file a newer source replaces goes to backup first
+    // (the same relative path; one already there is kept), and is left alone if that fails.
+    bool saveReplaced = false;
     std::string srcRoot;                 // set: src must really be inside this folder (sdSourceRoot) when the job runs
+    uint64_t spare = 0;                  // free bytes the destination's drive must keep after the copy (0: the usual 8 MB); internal storage, which the system itself needs
+    // An earlier try's leftovers (its copy, which a power cut can leave at many GB), removed on the
+    // job's thread before anything is counted, never through a link anywhere in their path: the
+    // planning runs on the render thread, which must not wait for that.
+    std::vector<std::string> removeFirst;
 };
 
 // sameJob: the card's copy came from this move. dstSize: the card's copy's size when it was kept,
@@ -138,6 +149,9 @@ enum CopyMode {
 // also flushed. errno on failure (ENOSPC: the destination filled up).
 bool copyFd(int in, const std::string& dst, int flags, const CopyIo* io = nullptr);
 bool copyFile(const std::string& src, const std::string& dst, int flags, const CopyIo* io = nullptr);   // a link fails
+// copyFd's temporary name (<name>.nanocopy): a regular file with it is never copied by run() (the copy
+// of an interrupted copy), so a check that a copy is complete leaves it out too.
+bool isTempName(const char* name);
 // Opens a path whose every part is a real folder: a link anywhere fails (ELOOP / ENOTDIR).
 int openNoFollow(const std::string& path, int flags);
 bool unlinkNoFollow(const std::string& path, int flags);
@@ -154,6 +168,9 @@ bool treeCopy(const std::string& src, const std::string& dst, const CopyIo* io =
 // The same, then what was copied is deleted from src (never through a link; what was left out stays).
 bool treeMove(const std::string& src, const std::string& dst, const CopyIo* io = nullptr);
 bool treeRemove(const std::string& p);   // never through a link
+// name in the folder dfd and everything under it, removed by descriptor (never through a link): for
+// a folder an app owns, which could put a link in the place of one of its parts meanwhile.
+bool treeRemoveAt(int dfd, const char* name);
 
 }  // namespace nanofilejob
 }  // namespace android

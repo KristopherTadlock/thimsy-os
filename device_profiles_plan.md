@@ -189,10 +189,10 @@ core for a platform):
 | mgba | ● | ● D | ● D | ● D |
 | snes9x | ● D | ● D | ● D | ● |
 | bsnes | | | ● | ● D |
-| mupen64plus_next_gles3 | ● D (N64) | ● | ● | ● |
+| mupen64plus_next_gles3 (removed 2026-12-10, joey64def-2: Joey64 is the N64 default) | | | | |
 | genesis_plus_gx, picodrive | ● D | ● D | ● D | ● D |
-| yabasanshiro | | ● D | ● D | ● |
-| mednafen_saturn | | | ● | ● D |
+| yabasanshiro (removed, yaba2-1) | | | | |
+| mednafen_saturn (Saturn default, yaba2-2) | | ● D | ● D | ● D |
 | flycast (core) | | | ● | ● |
 | pcsx_rearmed | ● D | ● D | ● | ● |
 | swanstation | | ● | ● | ● |
@@ -225,7 +225,7 @@ core for a platform):
 | **Winlator** (PC) | | | | ● | LGPL-2.1. Adreno via Turnip; Mali through Vortek, slower |
 | **GameNative** (PC, Steam library) | | | | ● | GPL-3.0 |
 | Aurora Store, Shattered Pixel Dungeon | ● | ● | ● | ● | |
-| Brave / Fulguris | Fulguris | by RAM (today's 1.3 GB rule) | Brave | Brave | |
+| Brave / Fulguris | Fulguris | by RAM (today's 1.3 GB rule) | Brave (first-run prompts answered, mods/16-brave-first-run.sh) | Brave | |
 | Android Games helper | ● | ● | ● | ● | |
 
 **GPU driver packs** (GPU family layer, Large and Ultra only):
@@ -259,14 +259,14 @@ question Q3). Large is exactly today's `nano-systems.txt`.
 | SNES | snes9x | snes9x | snes9x | bsnes, snes9x |
 | Game Boy / Color | sameboy | sameboy | sameboy | sameboy |
 | Game Boy Advance | gpsp, mgba | mgba | mgba | mgba |
-| Nintendo 64 | mupen64plus_next | M64Plus FZ | M64Plus FZ | M64Plus FZ |
+| Nintendo 64 | none (the core was removed, joey64def-2) | Joey64, M64Plus FZ | Joey64, M64Plus FZ | Joey64, M64Plus FZ |
 | Nintendo DS | SeedlessDS | SeedlessDS | WatermelonDS | WatermelonDS |
 | Genesis / Master System / Game Gear / Sega CD | genesis_plus_gx | genesis_plus_gx | genesis_plus_gx | genesis_plus_gx |
 | 32X | picodrive | picodrive | picodrive | picodrive |
 | PlayStation | pcsx_rearmed | pcsx_rearmed | mednafen_psx_hw | mednafen_psx_hw |
 | PSP | PPSSPP | PPSSPP | PPSSPP | PPSSPP |
 | Dreamcast | – | Flycast | Flycast | Flycast |
-| Saturn | – | yabasanshiro | yabasanshiro | mednafen_saturn, yabasanshiro |
+| Saturn | – | mednafen_saturn, YabaSanshiro 2 (app) | mednafen_saturn, YabaSanshiro 2 (app) | mednafen_saturn, YabaSanshiro 2 (app) |
 | 3DO | – | opera | opera | opera |
 | GameCube / Wii | – | – | Dolphin | Dolphin |
 | Nintendo 3DS | – | – | Azahar | Azahar |
@@ -288,8 +288,9 @@ emulators):
 - **PowerVR GE8300 (A133P).** N64: try `mupen64plus_next` with GLideN64 off.
   - This may need `parallel_n64` as a Small-only core. Measure before adding it.
 - **Mali Valhall gen 1 (T820, G99, A527).** Today's tested values stay as they are.
-  - Saturn stays on `yabasanshiro`, because `mednafen_saturn` is "heavy for the T820" per
-    `retroarch-cores.txt`.
+  - Saturn was on `yabasanshiro` because `mednafen_saturn` is heavy for the T820; the owner
+    (2026-12-09) removed that core and made Beetle Saturn the default everywhere (OWNER_DECISIONS_45.md
+    yaba2-2). YabaSanshiro 2, the lighter standalone app, is the alternative for the T820 (yaba2-4).
 - **Adreno.** Dolphin and ARMSX2 get Turnip selected.
   - On Ultra, Eden uses Turnip, or the system driver on 8 Elite class chips, per upstream.
 
@@ -459,7 +460,7 @@ default  nes   mesen
 default  gba   mgba
 default  nds   seedlessds  watermelonds
 default  psx   pcsx_rearmed
-default  saturn yabasanshiro
+default  saturn mednafen_saturn
 editable apps defaults
 ```
 

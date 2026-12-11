@@ -825,7 +825,7 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
             if (!isInstalled(slotPackage(s.kind))) { notInstalled.insert(slotAppName(s.kind)); continue; }
             const std::string b = base(s.kind);
             if (b.empty()) { noFolder.insert(slotAppName(s.kind)); continue; }
-            if (s.flags & SLOTF_SATURN_SEL) {   // YabaSanshiro's own file: Japan, or no other Saturn BIOS there
+            if (s.flags & SLOTF_SATURN_SEL) {   // The spare saturn_bios.bin: Japan, or no other Saturn BIOS there
                 bool other = pathExists(b + "/mpr-17933.bin") || pathExists(b + "/sega_101.bin");
                 for (const auto& o : matches) if (o.name == "mpr-17933.bin" || o.name == "sega_101.bin") other = true;
                 if (region != REGION_JPN && other) continue;

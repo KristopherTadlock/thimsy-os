@@ -1542,18 +1542,21 @@ void NanoMenu::touchZonesFrame() {
     const bool down = mTouchDown, downEdge = down && !mTouchWasDown, upEdge = !down && mTouchWasDown;
     mTouchWasDown = mTouchDown;
     const int64_t now = android::uptimeMillis();
-    const float unit = (float)std::min(mWidth, mHeight);
-    mTouch.setSlop(touchSlopPx());
-    mTouch.setSwipeMin(unit * 0.08f);
+    float spaceW, spaceH;
+    touchSpaceSize(spaceW, spaceH);   // the panel's size for a touch on its own game list beside a monitor
+    TouchZones& tz = touchZonesForInput();
+    const float unit = std::min(spaceW, spaceH);
+    tz.setSlop(std::max(10.0f, unit / 60.0f));   // as touchSlopPx, at that size
+    tz.setSwipeMin(unit * 0.08f);
     if (downEdge) {
-        mTouch.down(px, py, now);
+        tz.down(px, py, now);
         TouchZones::Action act;
-        if (mTouch.takeFired(act)) touchPress(std::move(act));
+        if (tz.takeFired(act)) touchPress(std::move(act));
     } else if (down) {
-        mTouch.move(px, py, now);
+        tz.move(px, py, now);
     } else if (upEdge) {
-        mTouch.move(px, py, now);
-        mTouch.up(now);
+        tz.move(px, py, now);
+        tz.up(now);
     } else {
         return;
     }
@@ -1983,6 +1986,7 @@ bool NanoMenu::multiTouchFrame() {
 // A second finger landed: what the first finger pressed, grabbed or dragged is let go without acting.
 void NanoMenu::touchGestureAbort() {
     mTouch.cancel();
+    mTouchPanel.cancel();
     mTouchPressAct = nullptr;
     // The DSi carousel and lists (the dual-screen bottom panel): a carousel or scrollbar pill the finger
     // moved goes back; the deferred presses (back, arrows, track jumps) are dropped.
@@ -2606,9 +2610,11 @@ void NanoMenu::ndsSidePanelTouch() {
     } else if (upEdge) {
         if (!mNdsTouchMoved && mNdsTouchDownY >= listTop && mNdsTouchDownY <= listBot &&
                    mNdsTouchDownX >= bx && mNdsTouchDownX <= bx + bw && n > 0) {
-            int i = (int)floorf((mNdsTouchDownY - top0) / pitch + scroll);
-            float rowY = top0 + ((float)i - scroll) * pitch;
-            if (i >= 0 && i < n && mNdsTouchDownY >= rowY && mNdsTouchDownY <= rowY + bh) {
+            // A row's whole pitch (half the gap above and below its button) picks it, as on the
+            // single panel (renderNdsSidePanel).
+            const float gap = (pitch - bh) * 0.5f;
+            int i = (int)floorf((mNdsTouchDownY + gap - top0) / pitch + scroll);
+            if (i >= 0 && i < n) {
                 if (optSrc && !subOpen) { mPs3OptSel = realIdx[i]; xmbOptEnter(); }
                 else if (optSrc && subOpen) { mPs3OptSubSel = i; xmbOptEnter(); }
                 else { mPs3DlgSel = i; ps3XmbSelect(); }   // confirm/apply the chosen option
@@ -2844,6 +2850,7 @@ void NanoMenu::pollInput() {
         (int64_t)uptimeMillis() - mLaunchFadeStart >= launchFadeHoldMs() && !launchHeldByFinger()) {
         // DSi theme: persist the carousel nav path so the fresh return process comes back to
         // the exact launched card (once, right before we hand off).
+        returnPlaceApply(true);   // a search hit: the menu first moves onto the launched game (item searchret)
         if (mNdsTheme && mPs3Xmb) ndsSaveReturnPath();
         if (mEsdeTheme || mEsdeSettingsMinima) esdeSaveReturnPath();   // the same for the ES-DE home's system and game
         // SF-composited home: the app start was deferred so its window could not cover the
@@ -2854,10 +2861,14 @@ void NanoMenu::pollInput() {
         }
         mExitRequested = true;
     }
-    // Deferred wrong-password re-prompt: wifiConnectWatch (a detached watch thread)
-    // arms mWifiRepromptPending when a just-tried key was rejected. Consume it here
-    // on the input thread so opening the password OSK is main-thread-safe, and only
-    // while the user is still on the Wi-Fi screen with nothing else in front.
+    // A finished Wi-Fi connect attempt's outcome (a message, and for a refused key the re-prompt
+    // below) is taken here, on the input thread. One atomic read a frame when nothing is new.
+    wifiAttemptApply();
+    returnPlaceTick();   // item searchret: one empty-string test a frame when nothing is pending
+    // Deferred wrong-password re-prompt: wifiAttemptApply arms mWifiRepromptPending when a
+    // just-tried key was rejected. Consume it here on the input thread so opening the password
+    // OSK is main-thread-safe, and only while the user is still on the Wi-Fi screen with nothing
+    // else in front.
     if (mWifiRepromptPending.load(std::memory_order_relaxed)
         && mMenuState == MENU_WIFI && !mOskActive && !mWifiManageActive) {
         mWifiRepromptPending.store(false, std::memory_order_relaxed);
@@ -3013,7 +3024,7 @@ void NanoMenu::pollInput() {
             // Select); "search:<query>" runs the search directly (bypasses the OSK so
             // the categorized results overlay can be verified headlessly).
             else if (!strcmp(navbuf, "search")) { if (mPs3Xmb) gsearchOpen(); }
-            else if (!strncmp(navbuf, "search:", 7)) { if (mPs3Xmb) gsearchBuild(std::string(navbuf + 7)); }
+            else if (!strncmp(navbuf, "search:", 7)) { if (mPs3Xmb) { gsearchBuild(std::string(navbuf + 7)); mGSearchOnBar = mGSearchHome || mGSearchResults.empty(); } }
             // Video playback scripting: "vidplay:<substr>" opens the first library video whose
             // path contains <substr> directly in the player (bypasses column navigation so the
             // .ts/demuxer A/V path can be verified headlessly without resume-position drift).
@@ -3285,7 +3296,11 @@ void NanoMenu::pollInput() {
             // A Nano pop-up takes every key while it is up, power and volume aside, and the releases of
             // the presses it took (NanoMenuPrompt.cpp). The device's function and Back buttons read as
             // KEY_F10 and KEY_BACK, as below.
-            if (!touchEv && (mPromptUp || !mPromptSwallowUp.empty())) {
+            // Not the pad under a touch-only pop-up on the second screen (Dual Screen over a game): the game
+            // has the pad, and the pad gate below drops it for Nano.
+            // A press with the Anbernic button held is a chord and still the pop-up's to swallow.
+            if (!touchEv && (mPromptUp || !mPromptSwallowUp.empty()) &&
+                !(mDualTouchOnly && !mKeyReplayTouch && !mAnbernicHeld && overlaypause::isPadEvent(ev.type, ev.code))) {
                 int pc = ev.code;
                 if (ev.type == EV_KEY && pc != KEY_F10 && devkeys::isFunctionCode(pc)) pc = KEY_F10;
                 else if (ev.type == EV_KEY && pc != KEY_BACK && devkeys::current().isBack(pc)) pc = KEY_BACK;
@@ -3390,7 +3405,9 @@ void NanoMenu::pollInput() {
                     continue;
                 }
             }
-            if (!mKeyReplaying) {
+            // Not under a touch-only menu (Dual Screen over a game): Start, Select and the hotkey combo are
+            // the game's there, which has them (no drop_input); taken here they would also close Nano's menu.
+            if (!mKeyReplaying && !mDualTouchOnly) {
                 if (pairIdx >= 0 && (pairLive(pairIdx) || mPairHeld[pairIdx])) {
                     if (pairButtonKey(ev.code, ev.value)) continue;
                 } else if (pairAnyHeld() && ev.value != 0
@@ -3399,6 +3416,15 @@ void NanoMenu::pollInput() {
                     pairMarkUsed(-1);
                 }
             }
+            // A touch-only menu over a game in Dual Screen (dualfocus48, D1): the pad belongs to the game,
+            // which has it (no drop_input), so Nano does not act on it for the menu. Past the chords above, so
+            // the Anbernic and Home function button and its chords, Back, Power and Volume, the touchscreen
+            // and a mouse still work: the Quick Menu stays reachable by the button and by touch (R1); Start +
+            // Select are the game's here (review 49: the pair handling above is skipped). Keys
+            // Nano's own touch zones replay (mKeyReplayTouch) are not the pad; a pad press held back for a chord and
+            // replayed is.
+            if (mDualTouchOnly && !mKeyReplayTouch && !touchEv && overlaypause::isPadEvent(ev.type, ev.code))
+                continue;
             // Touchscreen -> OSK. Read straight from the shared evdev stream:
             // BTN_TOUCH gates finger down/up, ABS_MT_POSITION_X/Y carry the
             // position (digitizer range read lazily via EVIOCGABS), and
@@ -3412,12 +3438,28 @@ void NanoMenu::pollInput() {
                 if (mTouchInputOff < 0)
                     mTouchInputOff = android::base::GetBoolProperty("persist.gammaos.nano.touch_input", true) ? 0 : 1;
                 if (mTouchInputOff) continue;   // Touch Input off: drop the touchscreen (a mouse still clicks)
-                // The panel is off, or not showing the UI. In dual screen mode its own app takes the
-                // touch itself (sys.gammaos.nano.touch_display).
-                if (mTargetMonitor && !mUiOnPanel) {
+                // With a monitor as the main screen the touchscreen is the panel's. Nano takes its touch
+                // when the UI is on it, or when Nano's own pass draws touch zones on it (the ES-DE game
+                // list beside the monitor's system view). Otherwise the panel is off, or its own app
+                // takes the touch itself (sys.gammaos.nano.touch_display). mainscr: this used to drop
+                // every touch whenever the UI was not on the panel, the game list included.
+                if (touchRouteNow() == nanodisplay::TouchRoute::kIgnore) {
                     if (!mPanelApp.empty() && ev.type == EV_KEY && ev.code == BTN_TOUCH && ev.value == 1)
                         mLastInputMs = android::uptimeMillis();
+                    // Once a second at most: the panel draws Nano's own screen but its touch is dropped.
+                    const int64_t nowMs = android::uptimeMillis();
+                    if (ev.type == EV_KEY && ev.code == BTN_TOUCH && ev.value == 1 && mPanelApp.empty() &&
+                        mDualPanel && nowMs - mTouchIgnoreLogMs >= 1000) {
+                        mTouchIgnoreLogMs = nowMs;
+                        ALOGI("touch: ignored on the panel (monitor main, UI not on the panel, zones live=%d)",
+                              mPanelZonesLive ? 1 : 0);
+                    }
+                    mTouchRouted = false;   // its contacts are read afresh when touch is taken again
                     continue;
+                }
+                if (!mTouchRouted) {   // touch was ignored until now: a contact down meanwhile is read from the device
+                    mTouchRouted = true;
+                    touchResync(-1);
                 }
                 if (!touchPanel(fd).direct) continue;   // a pad's touchpad
                 mTouchLastEvMs = mLastInputMs = android::uptimeMillis();   // a drag keeps the full frame rate
@@ -3471,6 +3513,13 @@ void NanoMenu::pollInput() {
             // hit-test. nano already opens+grabs any plugged-in mouse, so these events already
             // arrive here; without this they fall through unhandled. Standard relative mice use
             // EV_REL (absolute pointers report ABS_X/Y and go through the stick path).
+            // A touch-only pop-up, toast or clock that came by itself over a game (Dual Screen): the mouse
+            // stays the game's (sys.gammaos.nano.mouse_hold 0, panelTouchSync), so Nano does not read it
+            // too; a click would otherwise answer the pop-up and click the game (review51).
+            if (mOverlayMode && mDualTouchOnly && !overlaypause::raiseTakesMouse(mRaiseKind) &&
+                (ev.type == EV_REL ||
+                 (ev.type == EV_KEY && (ev.code == BTN_LEFT || ev.code == BTN_RIGHT || ev.code == BTN_MIDDLE))))
+                continue;
             if (ev.type == EV_REL) {
                 if (ev.code == REL_X || ev.code == REL_Y) {
                     if (ev.code == REL_X) mCursorX += (float)ev.value;

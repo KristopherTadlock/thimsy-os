@@ -52,15 +52,27 @@
 #include <cutils/properties.h>
 #include <dirent.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <log/log.h>
+#include <pthread.h>
+#include <sched.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <tinyxml2.h>
 #include <unistd.h>
 #include <utils/SystemClock.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cerrno>
+#include <chrono>
+#include <condition_variable>
+#include <cstring>
 #include <ctime>
+#include <deque>
+#include <mutex>
+#include <thread>
 
 namespace android {
 
@@ -77,8 +89,19 @@ static void esdeMkdirs(const std::string& dir) {
             ::mkdir(dir.substr(0, i).c_str(), 0775);
 }
 
-static bool esdeWriteAtomic(const std::string& path, const std::string& text) {
-    esdeMkdirs(path.substr(0, path.find_last_of('/')));
+// under: a folder that must be there already, only the folders below it are made (a gamelist written
+// for a card that went out, or whose ES-DE folder was deleted, never makes that folder again).
+static bool esdeWriteAtomic(const std::string& path, const std::string& text, const std::string& under = std::string()) {
+    const std::string parent = path.substr(0, path.find_last_of('/'));
+    if (under.empty()) {
+        esdeMkdirs(parent);
+    } else {
+        if (parent.compare(0, under.size(), under) != 0 || (parent.size() > under.size() && parent[under.size()] != '/')
+            || access(under.c_str(), F_OK) != 0)
+            return false;
+        for (size_t i = under.size() + 1; i <= parent.size(); i++)
+            if (i == parent.size() || parent[i] == '/') ::mkdir(parent.substr(0, i).c_str(), 0775);
+    }
     const std::string tmp = path + ".nanotmp";
     const int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0664);
     if (fd < 0) return false;
@@ -184,8 +207,7 @@ bool NanoMenu::esdeStoreFollowCard() {
     property_get("persist.gammaos.scraper.dir", sc, "");
     if (std::string(sc) == dir + "/nano") property_set("persist.gammaos.scraper.dir", (found[0] + "/nano").c_str());
     property_set(kEsdeDirProp, found[0].c_str());
-    mEsdeGlPending.clear();   // edits for the card that went
-    mEsdeGlDueMs = 0;
+    esdeGamelistDropPending();   // edits for the card that went
     mEsdeFollowPending = true;   // esdeStoreTick reads the new one
     ALOGI("esde: %s is out; using the ES-DE folder on the card that is in, %s", dir.c_str(), found[0].c_str());
     return true;
@@ -360,110 +382,308 @@ void NanoMenu::esdeGamelistSet(const std::string& rom, const char* field, const 
     if (mEsdeGlDueMs == 0) mEsdeGlDueMs = (int64_t)uptimeMillis() + 800;
 }
 
+// ---------------------------------------------------------------------------
+// The gamelist writer: one thread (nano-glwrite) writes the edits, never the render thread. On a card
+// a computer is copying to, creating, syncing and renaming a file waits behind the copy's own writes
+// (test 48: half a minute in one open(), and the render watchdog ended Nano). Each flush hands what
+// waits to it as one batch; batches are written one at a time, in the order handed over, each once
+// (a "\x01+N" count and an only-if edit cannot be applied twice), and the render thread takes what
+// was written each frame (esdeGamelistAdoptWrites). What reads the gamelists waits while edits wait
+// or are being written (esdeGamelistBusy): the files are older than Nano's lists until then.
+// ---------------------------------------------------------------------------
+
+using EsdeGlEdits = std::map<std::string, std::map<std::string, std::string>>;   // <path> -> field -> value
+
+// One gamelist read, edited and written back, on the writer's thread (no NanoMenu state). esdeDir: the
+// ES-DE folder the edits were made for, which must still be there (a card swapped meanwhile).
+// *stamp: the written file's esdeStamp, taken here, so the render thread need not look at the card.
+static bool esdeGamelistApplyFile(const std::string& esdeDir, const std::string& path, const EsdeGlEdits& edits,
+                                  long long* stamp) {
+    if (access(esdeDir.c_str(), F_OK) != 0) {
+        ALOGW("esde: %s is not there; %s not written", esdeDir.c_str(), path.c_str());
+        return false;
+    }
+    tinyxml2::XMLDocument doc;
+    const tinyxml2::XMLError loaded = doc.LoadFile(path.c_str());
+    // tinyxml2 says "not found" for any file it could not open: only a missing one is new.
+    struct stat gst;
+    bool exists = loaded != tinyxml2::XML_ERROR_FILE_NOT_FOUND || stat(path.c_str(), &gst) == 0 || errno != ENOENT;
+    if (loaded == tinyxml2::XML_ERROR_EMPTY_DOCUMENT && stat(path.c_str(), &gst) == 0 && gst.st_size == 0) exists = false;
+    if (exists && loaded != tinyxml2::XML_SUCCESS) {
+        ALOGW("esde: %s cannot be read; left as it is", path.c_str());   // never replace a gamelist we cannot read
+        return false;
+    }
+    if (!exists) doc.Clear();
+    tinyxml2::XMLElement* root = doc.FirstChildElement("gameList");
+    if (!root) {
+        if (exists) { ALOGW("esde: %s has no gameList; left as it is", path.c_str()); return false; }
+        doc.InsertEndChild(doc.NewDeclaration());
+        root = doc.NewElement("gameList");
+        doc.InsertEndChild(root);
+    }
+    std::unordered_map<std::string, tinyxml2::XMLElement*> games;   // by path, lowercase (the card ignores case)
+    for (tinyxml2::XMLElement* g = root->FirstChildElement("game"); g; g = g->NextSiblingElement("game")) {
+        const tinyxml2::XMLElement* pe = g->FirstChildElement("path");
+        std::string p = pe && pe->GetText() ? pe->GetText() : "";
+        while (p.compare(0, 2, "./") == 0) p.erase(0, 2);
+        if (!p.empty()) games.emplace(esdeLower(p), g);
+    }
+    for (const auto& edit : edits) {
+        // Games only: Nano writes no emulator label, the game's <altemulator> or the gamelist's
+        // <alternativeEmulator> (OA-55 Q5); those are the ES-DE app's own.
+        tinyxml2::XMLElement* g = nullptr;
+        auto gi = games.find(esdeLower(edit.first));
+        if (edit.second.count(kGamelistRemove)) {
+            if (gi != games.end()) { root->DeleteChild(gi->second); games.erase(gi); }
+            continue;
+        }
+        if (gi != games.end()) {
+            g = gi->second;
+        } else {
+            const bool anySet = std::any_of(edit.second.begin(), edit.second.end(),
+                                            [](const auto& kv) { return !kv.second.empty(); });
+            if (!anySet) continue;   // clearing a field of a game that has no entry
+            g = doc.NewElement("game");
+            tinyxml2::XMLElement* pe = doc.NewElement("path");
+            pe->SetText(("./" + edit.first).c_str());
+            g->InsertEndChild(pe);
+            root->InsertEndChild(g);
+            games.emplace(esdeLower(edit.first), g);
+        }
+        for (const auto& kv : edit.second) {
+            tinyxml2::XMLElement* c = g->FirstChildElement(kv.first.c_str());
+            if (kv.second.empty()) {
+                if (c) g->DeleteChild(c);
+                continue;
+            }
+            std::string v = kv.second;
+            if (!v.empty() && v[0] == kGamelistIfEmpty) {
+                if (c && c->GetText() && *c->GetText()) continue;
+                v.erase(0, 1);
+            }
+            if (!v.empty() && v[0] == kGamelistIfLater) {
+                if (c && c->GetText() && strcmp(c->GetText(), v.c_str() + 1) >= 0) continue;
+                v.erase(0, 1);
+            }
+            if (v.compare(0, 2, "\x01+") == 0) {
+                const char* t = c ? c->GetText() : nullptr;
+                v = std::to_string((t ? atol(t) : 0) + atol(v.c_str() + 2));
+            }
+            if (!c) {
+                c = doc.NewElement(kv.first.c_str());
+                g->InsertEndChild(c);
+            }
+            c->SetText(v.c_str());
+        }
+    }
+    tinyxml2::XMLPrinter printer;
+    doc.Print(&printer);
+    if (!esdeWriteAtomic(path, std::string(printer.CStr(), printer.CStrSize() > 0 ? printer.CStrSize() - 1 : 0), esdeDir)) {
+        ALOGW("esde: writing %s failed", path.c_str());
+        return false;
+    }
+    *stamp = esdeStamp(path);
+    return true;
+}
+
+struct NanoMenu::EsdeGlWriter {
+    struct Batch { uint64_t seq = 0; std::string esdeDir; std::map<std::string, EsdeGlEdits> files; };
+    struct Done { uint64_t seq = 0; std::vector<std::pair<std::string, long long>> written; std::set<std::string> failed; };
+    // Shared with the thread: a write the card holds at exit is let go (detached), and what it uses
+    // stays until it ends.
+    struct State {
+        std::mutex mu;
+        std::condition_variable cv, doneCv;
+        std::deque<Batch> queue;
+        std::vector<Done> done;
+        bool stop = false, writing = false;
+    };
+    std::shared_ptr<State> st = std::make_shared<State>();
+    std::thread th;
+
+    EsdeGlWriter() { th = std::thread([s = st] { run(s); }); }
+    ~EsdeGlWriter() {
+        bool writing;
+        size_t left;
+        {
+            std::lock_guard<std::mutex> lk(st->mu);
+            st->stop = true;
+            writing = st->writing;
+            left = st->queue.size();
+        }
+        st->cv.notify_all();
+        st->doneCv.notify_all();
+        if (left) ALOGW("esde: %zu gamelist batch(es) not written: Nano is exiting", left);
+        if (!th.joinable()) return;
+        if (writing) th.detach();   // stuck in the card: the process is going, the gamelist stays as it was
+        else th.join();
+    }
+    void submit(Batch&& b) {
+        { std::lock_guard<std::mutex> lk(st->mu); st->queue.push_back(std::move(b)); }
+        st->cv.notify_all();
+    }
+    void take(std::vector<Done>* out) {
+        std::lock_guard<std::mutex> lk(st->mu);
+        for (auto& d : st->done) out->push_back(std::move(d));
+        st->done.clear();
+    }
+    // Waits up to ms for every batch handed over to be written: true when none is left.
+    bool waitIdle(int ms) {
+        std::unique_lock<std::mutex> lk(st->mu);
+        st->doneCv.wait_for(lk, std::chrono::milliseconds(ms > 0 ? ms : 0),
+                            [&] { return st->stop || (st->queue.empty() && !st->writing); });
+        return st->queue.empty() && !st->writing;
+    }
+    static void run(std::shared_ptr<State> s) {
+        pthread_setname_np(pthread_self(), "nano-glwrite");
+        // Created from the render thread, so it would inherit SCHED_FIFO and nice -20.
+        const pid_t self = (pid_t)syscall(SYS_gettid);
+        sched_param sp{};
+        sched_setscheduler(self, SCHED_OTHER, &sp);
+        setpriority(PRIO_PROCESS, (id_t)self, 0);
+        for (;;) {
+            Batch b;
+            {
+                std::unique_lock<std::mutex> lk(s->mu);
+                s->cv.wait(lk, [&] { return s->stop || !s->queue.empty(); });
+                if (s->stop) return;
+                b = std::move(s->queue.front());
+                s->queue.pop_front();
+                s->writing = true;
+            }
+            Done d;
+            d.seq = b.seq;
+            for (const auto& f : b.files) {
+                long long stamp = -1;
+                if (esdeGamelistApplyFile(b.esdeDir, f.first, f.second, &stamp)) d.written.emplace_back(f.first, stamp);
+                else d.failed.insert(f.first);
+            }
+            {
+                std::lock_guard<std::mutex> lk(s->mu);
+                s->done.push_back(std::move(d));
+                s->writing = false;
+            }
+            s->doneCv.notify_all();
+            FrameFlag::wake();   // esdeGamelistAdoptWrites takes it on the next frame
+        }
+    }
+};
+
+// Edits waiting or being written: what reads the gamelists waits for them.
+bool NanoMenu::esdeGamelistBusy() const {
+    return !mEsdeGlPending.empty() || !mEsdeGlFlights.empty();
+}
+
 void NanoMenu::esdeGamelistTick() {
+    esdeGamelistAdoptWrites();   // under a move too: what the writer finished
     if (mFileJobKind != 0) return;   // a move may be switching Nano to the card
     if (mEsdeGlDueMs != 0 && (int64_t)uptimeMillis() >= mEsdeGlDueMs) esdeGamelistFlush();
     esdeStoreTick();
 }
 
-bool NanoMenu::esdeGamelistFlush() {
+// Whether what goes to the card waits for a computer's copy now: while one writes over MTP, for up to
+// kEsdeMtpHoldMaxMs from *sinceMs (set here when the wait begins, cleared when no computer writes).
+// mtp_writing does not say which storage the copy goes to, and stays up while a stopped transfer is
+// watched, so the wait has an end: while edits wait the gamelists are not read (esdeGamelistBusy), and
+// edits held in memory are lost if Nano dies.
+bool NanoMenu::esdeMtpHold(int64_t* sinceMs) const {
+    if (!mtpWritingNow()) {
+        *sinceMs = 0;
+        return false;
+    }
+    const int64_t now = (int64_t)uptimeMillis();
+    if (*sinceMs == 0) *sinceMs = now;
+    return now - *sinceMs < kEsdeMtpHoldMaxMs;
+}
+
+// The edits waiting, handed to the writer as one batch, never waited for here. While a computer writes
+// to storage they stay in mEsdeGlPending, where later edits join them, and are looked at again every
+// two seconds, for up to a minute (esdeMtpHold): the card is left to the copy, and the render thread's
+// own lookups there do not queue behind Nano's writes. evenDuringMtp: handed over all the same (the
+// home exiting, a move, the overlay parking, which does not tick, a play count, which looked first).
+// The plays the edits came from (mEsdeGlClaims) go with them.
+bool NanoMenu::esdeGamelistFlush(bool evenDuringMtp) {
     mEsdeGlDueMs = 0;
     if (mEsdeGlPending.empty()) return true;
     if (!esdeStoreReady()) {
         photoShowBanner(trDyn("The microSD card with your ES-DE folder is not in. The change was not saved."));
-        mEsdeGlPending.clear();
+        esdeGamelistDropPending();
         return false;
     }
-    bool allOk = true;
-    for (auto& file : mEsdeGlPending) {
-        const std::string& path = file.first;
-        tinyxml2::XMLDocument doc;
-        const tinyxml2::XMLError loaded = doc.LoadFile(path.c_str());
-        // tinyxml2 says "not found" for any file it could not open: only a missing one is new.
-        struct stat gst;
-        bool exists = loaded != tinyxml2::XML_ERROR_FILE_NOT_FOUND || stat(path.c_str(), &gst) == 0 || errno != ENOENT;
-        if (loaded == tinyxml2::XML_ERROR_EMPTY_DOCUMENT && stat(path.c_str(), &gst) == 0 && gst.st_size == 0) exists = false;
-        if (exists && loaded != tinyxml2::XML_SUCCESS) {
-            ALOGW("esde: %s cannot be read; left as it is", path.c_str());   // never replace a gamelist we cannot read
-            allOk = false;
-            continue;
-        }
-        if (!exists) doc.Clear();
-        tinyxml2::XMLElement* root = doc.FirstChildElement("gameList");
-        if (!root) {
-            if (exists) { ALOGW("esde: %s has no gameList; left as it is", path.c_str()); allOk = false; continue; }
-            doc.InsertEndChild(doc.NewDeclaration());
-            root = doc.NewElement("gameList");
-            doc.InsertEndChild(root);
-        }
-        std::unordered_map<std::string, tinyxml2::XMLElement*> games;   // by path, lowercase (the card ignores case)
-        for (tinyxml2::XMLElement* g = root->FirstChildElement("game"); g; g = g->NextSiblingElement("game")) {
-            const tinyxml2::XMLElement* pe = g->FirstChildElement("path");
-            std::string p = pe && pe->GetText() ? pe->GetText() : "";
-            while (p.compare(0, 2, "./") == 0) p.erase(0, 2);
-            if (!p.empty()) games.emplace(esdeLower(p), g);
-        }
-        // Games only: Nano writes no emulator label, the game's <altemulator> or the gamelist's
-        // <alternativeEmulator> (OA-55 Q5); those are the ES-DE app's own.
-        for (auto& edit : file.second) {
-            tinyxml2::XMLElement* g = nullptr;
-            auto gi = games.find(esdeLower(edit.first));
-            if (edit.second.count(kGamelistRemove)) {
-                if (gi != games.end()) { root->DeleteChild(gi->second); games.erase(gi); }
-                continue;
-            }
-            if (gi != games.end()) {
-                g = gi->second;
-            } else {
-                const bool anySet = std::any_of(edit.second.begin(), edit.second.end(),
-                                                [](const auto& kv) { return !kv.second.empty(); });
-                if (!anySet) continue;   // clearing a field of a game that has no entry
-                g = doc.NewElement("game");
-                tinyxml2::XMLElement* pe = doc.NewElement("path");
-                pe->SetText(("./" + edit.first).c_str());
-                g->InsertEndChild(pe);
-                root->InsertEndChild(g);
-                games.emplace(esdeLower(edit.first), g);
-            }
-            for (const auto& kv : edit.second) {
-                tinyxml2::XMLElement* c = g->FirstChildElement(kv.first.c_str());
-                if (kv.second.empty()) {
-                    if (c) g->DeleteChild(c);
-                    continue;
-                }
-                std::string v = kv.second;
-                if (!v.empty() && v[0] == kGamelistIfEmpty) {
-                    if (c && c->GetText() && *c->GetText()) continue;
-                    v.erase(0, 1);
-                }
-                if (!v.empty() && v[0] == kGamelistIfLater) {
-                    if (c && c->GetText() && strcmp(c->GetText(), v.c_str() + 1) >= 0) continue;
-                    v.erase(0, 1);
-                }
-                if (v.compare(0, 2, "\x01+") == 0) {
-                    const char* t = c ? c->GetText() : nullptr;
-                    v = std::to_string((t ? atol(t) : 0) + atol(v.c_str() + 2));
-                }
-                if (!c) {
-                    c = doc.NewElement(kv.first.c_str());
-                    g->InsertEndChild(c);
-                }
-                c->SetText(v.c_str());
-            }
-        }
-        tinyxml2::XMLPrinter printer;
-        doc.Print(&printer);
-        if (!esdeWriteAtomic(path, std::string(printer.CStr(), printer.CStrSize() > 0 ? printer.CStrSize() - 1 : 0))) {
-            ALOGW("esde: writing %s failed", path.c_str());
-            allOk = false;
-            continue;
-        }
-        esdeNoteWrite(path);
-        mEsdeGamelistStamp.clear();   // the theme reads them again
+    if (!evenDuringMtp && esdeMtpHold(&mEsdeGlHeldSinceMs)) {
+        if (!mEsdeGlHeldLogged) ALOGI("esde: a computer is writing to storage; the gamelist edits wait (a minute at most)");
+        mEsdeGlHeldLogged = true;
+        mEsdeGlDueMs = (int64_t)uptimeMillis() + 2000;   // esdeGamelistTick looks again
+        return true;
     }
+    if (mEsdeGlHeldSinceMs != 0 && !evenDuringMtp)   // esdeMtpHold cleared it if the copy had ended
+        ALOGI("esde: the computer is still writing after a minute; the gamelist edits are written now");
+    mEsdeGlHeldSinceMs = 0;   // the next edits wait their own minute
+    mEsdeGlHeldLogged = false;
+    if (!mEsdeGlWriter) mEsdeGlWriter = std::make_shared<EsdeGlWriter>();
+    EsdeGlWriter::Batch b;
+    b.seq = ++mEsdeGlSeq;
+    b.esdeDir = esdeDataDir();
+    b.files.swap(mEsdeGlPending);
+    EsdeGlFlight f;
+    f.seq = b.seq;
+    f.claims.swap(mEsdeGlClaims);
+    mEsdeGlFlights.push_back(std::move(f));
+    mEsdeGlWriter->submit(std::move(b));
+    return true;
+}
+
+// What the writer finished (render thread, each frame while a batch is out): the sweep told the files
+// are Nano's own, with the stamps the writer took; the theme told to read them again; the plays the
+// batches came from done with.
+void NanoMenu::esdeGamelistAdoptWrites() {
+    if (mEsdeGlFlights.empty() || !mEsdeGlWriter) return;
+    std::vector<EsdeGlWriter::Done> got;
+    mEsdeGlWriter->take(&got);
+    bool failed = false;
+    for (auto& d : got) {
+        for (const auto& w : d.written) esdeNoteWrite(w.first, &w.second);
+        if (!d.written.empty()) mEsdeGamelistStamp.clear();   // the theme reads them again
+        failed = failed || !d.failed.empty();
+        for (auto it = mEsdeGlFlights.begin(); it != mEsdeGlFlights.end(); ++it) {
+            if (it->seq != d.seq) continue;
+            for (auto& c : it->claims) esdePlayedFinish(c, &d.failed);
+            mEsdeGlFlights.erase(it);
+            break;
+        }
+    }
+    if (failed) photoShowBanner(trDyn("Some ES-DE gamelists could not be updated."));
+}
+
+// Every edit written before going on (the home exiting, a move): handed over even while a computer
+// writes to the card, and waited for up to maxMs, the watchdog told the render thread is alive. False
+// when a batch is still being written then: it is left to finish, and the plays it carries stay
+// claimed for the next start to count (esdePlayedAdoptOrphans).
+bool NanoMenu::esdeGamelistDrain(int maxMs) {
+    esdeGamelistFlush(true);
+    if (mEsdeGlFlights.empty()) return true;
+    const int64_t until = (int64_t)uptimeMillis() + maxMs;
+    bool idle = mEsdeGlWriter->waitIdle(0);
+    for (int64_t now = (int64_t)uptimeMillis(); !idle && now < until; now = (int64_t)uptimeMillis()) {
+        mRenderHeartbeat.fetch_add(1, std::memory_order_relaxed);
+        idle = mEsdeGlWriter->waitIdle((int)std::min<int64_t>(250, until - now));
+    }
+    esdeGamelistAdoptWrites();
+    if (!idle)
+        ALOGW("esde: %zu gamelist batch(es) still being written after %d ms; left to finish", mEsdeGlFlights.size(),
+              maxMs);
+    return idle;
+}
+
+// Edits for a card that is out or was swapped for another: dropped. The plays they came from wait for
+// the card to be back (kEsdePlayedWaitFile).
+void NanoMenu::esdeGamelistDropPending() {
     mEsdeGlPending.clear();
-    if (!allOk) photoShowBanner(trDyn("Some ES-DE gamelists could not be updated."));
-    return allOk;
+    mEsdeGlDueMs = 0;
+    mEsdeGlHeldSinceMs = 0;
+    mEsdeGlHeldLogged = false;
+    for (auto& c : mEsdeGlClaims) esdePlayedFinish(c, nullptr);
+    mEsdeGlClaims.clear();
 }
 
 // ---------------------------------------------------------------------------
@@ -955,29 +1175,126 @@ void NanoMenu::esdeGamelistPlayed(const std::string& rom) {
 // The games started since: their play counts and times. Taken by renaming the file, so of the two Nano
 // processes only one counts them. A game in no system folder yet (its system is still being read or
 // scanned) waits in kEsdePlayedWaitFile and is tried again after the next reload (mEsdePlayedRetry).
+// The claimed files (kEsdePlayedFile.<pid>.<n>) stay until the gamelists have the plays: a Nano that
+// dies while they are being written leaves them for the next one to count (esdePlayedAdoptOrphans).
 static const char* const kEsdePlayedWaitFile = "/data/system/nano_esde_played.wait";
 
-void NanoMenu::esdeStorePlayedTick() {
-    const bool retry = mEsdePlayedRetry && access(kEsdePlayedWaitFile, F_OK) == 0;
-    if ((!retry && access(kEsdePlayedFile, F_OK) != 0) || !esdeStoreReady()) return;
-    mEsdePlayedRetry = false;
-    std::string text;
-    for (const char* file : {kEsdePlayedWaitFile, kEsdePlayedFile}) {   // the older first
-        if (file == kEsdePlayedWaitFile && !retry) continue;
-        const std::string mine = std::string(file) + "." + std::to_string(getpid());
-        if (rename(file, mine.c_str()) != 0) continue;
-        std::string t;
-        esdeReadFile(mine, &t);
-        unlink(mine.c_str());
-        text += t;
-        if (!text.empty() && text.back() != '\n') text += '\n';
-    }
-    const time_t old = time(nullptr) - 30 * 86400;   // a game still in no folder after a month is not kept
+// A month ago, as the journal's times are written: older plays of games still in no folder are dropped.
+static std::string esdePlayedCutoff() {
+    const time_t old = time(nullptr) - 30 * 86400;
     struct tm lt;
     localtime_r(&old, &lt);
     char cutoff[32];
     strftime(cutoff, sizeof(cutoff), "%Y%m%dT%H%M%S", &lt);
-    std::string waiting;
+    return cutoff;
+}
+
+static bool esdeAppendFile(const char* file, const std::string& text) {
+    if (text.empty()) return true;
+    const int fd = open(file, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+    const bool ok = fd >= 0 && write(fd, text.data(), text.size()) == (ssize_t)text.size();
+    if (fd >= 0) close(fd);
+    if (!ok) ALOGW("esde: %s not written", file);
+    return ok;
+}
+
+// A claim of the journal done with: the plays whose gamelist was not written (failed: those gamelists;
+// nullptr: none was) wait in kEsdePlayedWaitFile with the games in no folder, for the next reload (a
+// month at most), then the claimed files go.
+void NanoMenu::esdePlayedFinish(EsdePlayedClaim& c, const std::set<std::string>* failed) {
+    std::string waiting = c.waiting;
+    const std::string cutoff = esdePlayedCutoff();
+    for (const auto& kv : c.lines) {
+        if (failed && !failed->count(kv.first)) continue;
+        for (size_t p = 0; p < kv.second.size();) {
+            size_t nl = kv.second.find('\n', p);
+            if (nl == std::string::npos) nl = kv.second.size();
+            const std::string l = kv.second.substr(p, nl - p);
+            p = nl + 1;
+            const size_t tab = l.find('\t');
+            if (tab != std::string::npos && l.substr(tab + 1) >= cutoff) waiting += l + "\n";
+        }
+    }
+    if (!esdeAppendFile(kEsdePlayedWaitFile, waiting)) return;   // the claims stay: counted by the next start
+    for (const auto& f : c.files) unlink(f.c_str());
+    c.files.clear();
+}
+
+// Is pid a Nano (this binary), still running? Taken as yes when it cannot be told.
+static bool esdeNanoAlive(int pid, const std::string& selfExe) {
+    char exe[PATH_MAX];
+    const ssize_t n = readlink(("/proc/" + std::to_string(pid) + "/exe").c_str(), exe, sizeof(exe) - 1);
+    if (n < 0) return errno != ENOENT;
+    return selfExe.empty() || std::string(exe, (size_t)n) == selfExe;
+}
+
+// Claims of the journal a Nano that died left (killed while their plays were being written to the
+// gamelists): back into the journal, counted now. A live Nano's claims are its own; one named with this
+// process's id that it does not hold is from before a reboot. At the first look and at each overlay
+// raise (the home that hands over to the overlay exits; its claims wait for it).
+void NanoMenu::esdePlayedAdoptOrphans() {
+    std::set<std::string> mine;
+    for (const auto& c : mEsdeGlClaims) mine.insert(c.files.begin(), c.files.end());
+    for (const auto& f : mEsdeGlFlights)
+        for (const auto& c : f.claims) mine.insert(c.files.begin(), c.files.end());
+    std::string selfExe;
+    char exe[PATH_MAX];
+    const ssize_t n = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
+    if (n > 0) selfExe.assign(exe, (size_t)n);
+    std::vector<std::string> orphans;
+    if (DIR* d = opendir("/data/system")) {
+        while (dirent* e = readdir(d)) {
+            const std::string name = e->d_name;
+            for (const char* prefix : {"nano_esde_played.txt.", "nano_esde_played.wait."}) {
+                const size_t pl = strlen(prefix);
+                if (name.compare(0, pl, prefix) != 0 || name.size() == pl || !isdigit((unsigned char)name[pl])) continue;
+                const int pid = atoi(name.c_str() + pl);
+                const std::string path = "/data/system/" + name;
+                if (pid == getpid() ? !mine.count(path) : !esdeNanoAlive(pid, selfExe)) orphans.push_back(path);
+            }
+        }
+        closedir(d);
+    }
+    for (const auto& o : orphans) {
+        // Taken by renaming it too: the other Nano may be looking at the same files.
+        const std::string taken = std::string(kEsdePlayedFile) + "." + std::to_string(getpid()) + "a";
+        if (rename(o.c_str(), taken.c_str()) != 0) continue;
+        std::string t;
+        if (!esdeReadFile(taken, &t)) continue;
+        if (!t.empty() && t.back() != '\n') t += '\n';
+        if (!esdeAppendFile(kEsdePlayedFile, t)) continue;
+        unlink(taken.c_str());
+        ALOGI("esde: plays a Nano that stopped had taken (%s) are counted again", o.c_str());
+    }
+}
+
+void NanoMenu::esdeStorePlayedTick() {
+    if (mEsdePlayedOrphansDue) {
+        mEsdePlayedOrphansDue = false;
+        esdePlayedAdoptOrphans();
+    }
+    const bool retry = mEsdePlayedRetry && access(kEsdePlayedWaitFile, F_OK) == 0;
+    if ((!retry && access(kEsdePlayedFile, F_OK) != 0) || !esdeStoreReady()) return;
+    // A computer writing to storage: the plays wait in the journal (internal storage) until it is done,
+    // or a minute at most (esdeMtpHold), then go to the writer all the same.
+    if (esdeMtpHold(&mEsdePlayedHeldSinceMs)) return;
+    mEsdePlayedHeldSinceMs = 0;   // the next plays wait their own minute
+    mEsdePlayedRetry = false;
+    EsdePlayedClaim claim;
+    std::string text;
+    for (const char* file : {kEsdePlayedWaitFile, kEsdePlayedFile}) {   // the older first
+        if (file == kEsdePlayedWaitFile && !retry) continue;
+        // Named apart from any earlier claim still being written (a rename would replace it).
+        const std::string mine =
+            std::string(file) + "." + std::to_string(getpid()) + "." + std::to_string(++mEsdePlayedClaimN);
+        if (rename(file, mine.c_str()) != 0) continue;
+        claim.files.push_back(mine);
+        std::string t;
+        esdeReadFile(mine, &t);
+        text += t;
+        if (!text.empty() && text.back() != '\n') text += '\n';
+    }
+    const std::string cutoff = esdePlayedCutoff();   // a game still in no folder after a month is not kept
     for (size_t p = 0; p < text.size();) {
         size_t nl = text.find('\n', p);
         if (nl == std::string::npos) nl = text.size();
@@ -988,19 +1305,21 @@ void NanoMenu::esdeStorePlayedTick() {
         const std::string rom = l.substr(0, tab), when = l.substr(tab + 1);
         std::string gl, rel;
         if (!esdeRomRef(rom, &gl, &rel, nullptr)) {
-            if (when >= cutoff) waiting += l + "\n";
+            if (when >= cutoff) claim.waiting += l + "\n";
             continue;
         }
         esdeGamelistSet(rom, "playcount", kGamelistInc);
         esdeGamelistSet(rom, "lastplayed", std::string(1, kGamelistIfLater) + when);
+        claim.lines[gl] += l + "\n";
     }
-    if (!waiting.empty()) {
-        const int fd = open(kEsdePlayedWaitFile, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
-        if (fd < 0 || write(fd, waiting.data(), waiting.size()) != (ssize_t)waiting.size())
-            ALOGW("esde: %s not written", kEsdePlayedWaitFile);
-        if (fd >= 0) close(fd);
+    if (claim.lines.empty()) {   // nothing for the gamelists
+        esdePlayedFinish(claim, nullptr);
+        return;
     }
-    esdeGamelistFlush();   // before anything reads <lastplayed> (Recently Played)
+    mEsdeGlClaims.push_back(std::move(claim));
+    // To the writer now (no computer is writing, or the plays waited their minute, above); what reads
+    // <lastplayed> (Recently Played) waits for it (esdeGamelistBusy).
+    esdeGamelistFlush(true);
 }
 
 void NanoMenu::esdeGamelistRemove(const std::string& rom) {
@@ -1098,11 +1417,23 @@ void NanoMenu::esdeStoreTick() {
         mEsdePlayedCheckMs = (int64_t)uptimeMillis();
         if (!property_get_bool("sys.gammaos.nano.app_launched", false)) esdeStorePlayedTick();
     }
-    if (mEsdeFollowPending) {   // another card's ES-DE folder: everything from it
+    // What follows reads the gamelists: not while Nano's own edits wait for them or are being written,
+    // which would read as before them (favourites, hidden games and titles back as they were, Recently
+    // Played without the game just played). A later tick does it, and what was put off meanwhile.
+    if (esdeGamelistBusy()) return;
+    if (mEsdeFollowPending || mEsdeReloadDeferred) {   // another card's ES-DE folder: everything from it
+        const bool rescan = mEsdeFollowPending || mEsdeReloadDeferred > 1;
         mEsdeFollowPending = false;
-        esdeStoreReload(true);
+        mEsdeReloadDeferred = 0;
+        esdeStoreReload(rescan);
         return;
     }
+    if (mEsdeRefreshDeferred) {
+        const int kinds = mEsdeRefreshDeferred;
+        mEsdeRefreshDeferred = 0;
+        esdeStoreRefresh(kinds);
+    }
+    if (mEsdeFlagsReloadDeferred) overlayReloadFlags();
     if (mEsdeAdoptLater && esdeStoreReady() && !mEsdeSystemsAdopted) {   // the card's systems changed elsewhere
         mEsdeAdoptLater = false;
         esdeStoreRefresh(kSwSystems);
@@ -1134,6 +1465,7 @@ void NanoMenu::esdeStoreTick() {
         && !mBgScanAgain) {   // the systems esdeAddCardSystems added are scanned: their games are known now
         mEsdeReloadAfterScan = false;
         esdeStoreRefresh(kSwGamelist | kSwCollections);
+        romSeedFollow();   // the card's systems are imported and scanned: their emulators' ROM folders (NanoRomSeed.h)
         return;
     }
     if (ok == mEsdeStoreWasOk) {
@@ -1148,16 +1480,18 @@ void NanoMenu::esdeStoreTick() {
 // Everything read from the ES-DE folder, read again (the card came back, another card, or Nano moved
 // there). rescan: games hidden while it was out come back to the lists, another card's games show.
 void NanoMenu::esdeStoreReload(bool rescan) {
-    const EsdePlaces places = esdePlacesTake();
     mEsdeStoreCheckedMs = 0;
     const bool ok = esdeStoreReady();
     if (ok) {
-        esdeGamelistFlush();   // edits made just before are in what is read
-        esdeMkdirs(esdeDataDir() + "/downloaded_media");   // where the media lookups and downloads go
-    } else {
-        mEsdeGlPending.clear();
-        mEsdeGlDueMs = 0;
+        esdeGamelistFlush();   // edits made just before are in what is read: once written (esdeStoreTick)
+        if (esdeGamelistBusy()) {
+            mEsdeReloadDeferred = std::max(mEsdeReloadDeferred, rescan ? 2 : 1);
+            return;
+        }
     }
+    const EsdePlaces places = esdePlacesTake();
+    if (ok) esdeMkdirs(esdeDataDir() + "/downloaded_media");   // where the media lookups and downloads go
+    else esdeGamelistDropPending();
     mEsdeStoreWasOk = ok;
     mEsdeStoreSeen = true;
     mEsdeStoreId = ok ? esdeStoreIdentity() : std::string();
@@ -1259,12 +1593,14 @@ void NanoMenu::esdeStoreSweepBuild() {
 }
 
 // A file Nano wrote: not a change made elsewhere. A new one in a folder looked at is looked at too.
-void NanoMenu::esdeNoteWrite(const std::string& path) {
+// stamp: its esdeStamp taken already (the gamelist writer's), else it is looked at here.
+void NanoMenu::esdeNoteWrite(const std::string& path, const long long* stamp) {
+    auto stampNow = [&] { return stamp ? *stamp : esdeStamp(path); };
     for (auto& it : mEsdeSweep)
-        if (it.path == path) { it.stamp = esdeStamp(path); return; }
+        if (it.path == path) { it.stamp = stampNow(); return; }
     const std::string parent = path.substr(0, path.find_last_of('/'));
     for (const auto& it : mEsdeSweep)
-        if (it.path == parent && it.kind != kSwRoms) { mEsdeSweep.push_back({path, it.kind, esdeStamp(path)}); return; }
+        if (it.path == parent && it.kind != kSwRoms) { mEsdeSweep.push_back({path, it.kind, stampNow()}); return; }
 }
 
 // Every two seconds while the home is up (not under a game): another card, or a file changed.
@@ -1272,7 +1608,10 @@ void NanoMenu::esdeStoreSweep() {
     const int64_t now = (int64_t)uptimeMillis();
     if (now - mEsdeSweepMs < 2000) return;
     mEsdeSweepMs = now;
-    if (mEsdeGlDueMs != 0 || property_get_bool("sys.gammaos.nano.app_launched", false)) return;
+    // Not while Nano's own edits wait or are being written (its own writes would look like another's),
+    // nor while a computer writes to the card: its folders change with every file copied, and each look
+    // (a stat per file, a folder listing per changed system) waits behind the copy. Looked at once it is done.
+    if (esdeGamelistBusy() || mtpWritingNow() || property_get_bool("sys.gammaos.nano.app_launched", false)) return;
     const std::string id = esdeStoreIdentity();
     if (id != mEsdeStoreId) {
         ALOGI("esde: the ES-DE folder is now %s", esdeDataDir().c_str());
@@ -1309,7 +1648,10 @@ void NanoMenu::esdeStoreSweep() {
 // What changed, read again, and the lists showing it rebuilt.
 void NanoMenu::esdeStoreRefresh(int kinds) {
     if (!esdeStoreReady()) return;
-    esdeGamelistFlush();
+    if (esdeGamelistBusy()) {   // Nano's own edits are not in the files yet: once written (esdeStoreTick)
+        mEsdeRefreshDeferred |= kinds;
+        return;
+    }
     const EsdePlaces places = esdePlacesTake();
     if (kinds & kSwSystems) {
         esdeStoreAdoptSystems();
@@ -1822,6 +2164,7 @@ void NanoMenu::esdeStoreApplySettings() {
     const std::string romDir = esdeRomDirectory();
     if (!romDir.empty() && esdeSettingsGet("ROMDirectory").empty() && esdeAppPath(romDir) == romDir)
         esdeSettingsSet("ROMDirectory", romDir);
+    romSeedFollow();   // ES-DE's ROM folder may have changed: the emulators' own ROM folders follow (NanoRomSeed.h)
 }
 
 // Nano's values of the settings ES-DE has too: es_settings.xml key -> value, tag.

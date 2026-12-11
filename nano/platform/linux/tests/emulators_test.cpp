@@ -401,7 +401,7 @@ TEST_F(DefinitionsTest, ACoreItsDefinitionHidesIsNotInstalledThere) {
     define(emudefs::kImageDir, "mednafen-saturn", kSaturnDef);
     define(emudefs::kImageDir, "doublecherrygb", kDoubleCherryDef);
     mkdirs(root + "/usr/lib/libretro");
-    for (const char* core : {"mednafen_saturn", "DoubleCherryGB", "yabasanshiro"})
+    for (const char* core : {"mednafen_saturn", "DoubleCherryGB", "opera"})
         writeText(root + "/usr/lib/libretro/" + core + "_libretro.so", "\x7f" "ELF");
     // OA-22: shown on the strong families, hidden on the others; an unknown family hides nothing.
     EXPECT_TRUE(make({"rk3588", 8192})->coreInstalled("mednafen_saturn_libretro_android.so"));
@@ -410,7 +410,7 @@ TEST_F(DefinitionsTest, ACoreItsDefinitionHidesIsNotInstalledThere) {
                                                        "mednafen_saturn_libretro_android.so"));
     EXPECT_TRUE(make({"", 0})->coreInstalled("mednafen_saturn_libretro_android.so"));
     // A core no definition names is never hidden.
-    EXPECT_TRUE(make({"h700", 1024})->coreInstalled("yabasanshiro_libretro_android.so"));
+    EXPECT_TRUE(make({"h700", 1024})->coreInstalled("opera_libretro_android.so"));
     // The buildbot's capitals: Android's pick names DoubleCherryGB; its definition names it in lower case.
     EXPECT_TRUE(make({"h700", 1024})->coreInstalled("DoubleCherryGB_libretro_android.so"));
     EXPECT_FALSE(make({"tst", 1024})->coreInstalled("DoubleCherryGB_libretro_android.so"));

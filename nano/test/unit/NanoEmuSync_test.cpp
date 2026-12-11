@@ -132,7 +132,7 @@ TEST(EmuSync, EveryShippedEmulatorKeepsItsAppSettings) {
     std::set<std::string> emus;
     for (const auto& it : emusync::items()) emus.insert(it.emu);
     for (const char* e : {"retroarch", "ppsspp", "m64plus", "dolphin", "armsx2", "scummvm", "vita3k", "azahar",
-                          "watermelonds", "seedlessds", "hakux", "drastic"})
+                          "watermelonds", "seedlessds", "hakux", "drastic", "joey64"})
         EXPECT_TRUE(emus.count(e)) << e;
 }
 
@@ -447,6 +447,14 @@ TEST(EmuSync, FolderGrantsInSettings) {
     ASSERT_EQ(s.size(), 2u);
     EXPECT_EQ(s[0], std::make_pair(std::string("primary"), std::string("ROMs/scummvm")));
     EXPECT_EQ(s[1], std::make_pair(std::string("1A2B-3C4D"), std::string("saves")));
+    // ARMSX2's romsDirs: a JSON list inside its preferences, every slash escaped as org.json writes it.
+    const auto j = emusync::treeUris(
+        "<string name=\"romsDirs\">[&quot;content:\\/\\/com.android.externalstorage.documents\\/tree\\/"
+        "1A2B-3C4D%3AROMs%2Fps2&quot;,&quot;content:\\/\\/com.android.externalstorage.documents\\/tree\\/"
+        "primary%3AROMs%2Fps2&quot;]</string>");
+    ASSERT_EQ(j.size(), 2u);
+    EXPECT_EQ(j[0], std::make_pair(std::string("1A2B-3C4D"), std::string("ROMs/ps2")));
+    EXPECT_EQ(j[1], std::make_pair(std::string("primary"), std::string("ROMs/ps2")));
 }
 
 TEST(EmuSync, ProfilesAnAppUnpackedAreLeftOut) {
@@ -545,4 +553,171 @@ TEST(EmuSync, ASysVersionWithNoSysFolderIsStale) {
     EXPECT_FALSE(emusync::staleLocalKey(kDolphinPkg, kDolphinPrefs, prefs, there));   // Dolphin unpacked it
     EXPECT_FALSE(emusync::staleLocalKey(kDolphinPkg, kDolphinPrefs, "<map />\n", none));   // will unpack it
     EXPECT_FALSE(emusync::staleLocalKey("org.ppsspp.ppsspp", kDolphinPrefs, prefs, none));
+}
+
+// hakuX's hard disk stays on internal storage (hakuxhdd-1): the table and the plan for its folder.
+TEST(EmuSyncInternalOnly, HakuxHardDiskStaysInternalAndStatesFollowTheCard) {
+    const emusync::InternalOnly* t = emusync::internalOnlyFor("com.rfandango.haku_x");
+    ASSERT_NE(t, nullptr);
+    EXPECT_STREQ("files/native", t->folder);
+    EXPECT_TRUE(emusync::staysInternal(*t, "hdd"));
+    EXPECT_TRUE(emusync::staysInternal(*t, "hdd-2"));      // a prefix entry
+    EXPECT_TRUE(emusync::staysInternal(*t, ".restore"));
+    EXPECT_TRUE(emusync::staysInternal(*t, ".restore-old-1"));
+    EXPECT_FALSE(emusync::staysInternal(*t, "states"));
+    EXPECT_FALSE(emusync::staysInternal(*t, "hd"));        // not a prefix match of "hdd"
+    EXPECT_EQ(std::vector<std::string>{"hdd"}, emusync::internalNames(*t));
+    EXPECT_EQ(std::vector<std::string>{"states"}, t->linked);
+    for (const auto& l : t->linked) EXPECT_FALSE(emusync::staysInternal(*t, l)) << l;   // never both
+    EXPECT_EQ(emusync::internalOnlyFor("org.ppsspp.ppsspp"), nullptr);
+}
+
+TEST(EmuSyncInternalOnly, EveryEntryHasItsFoldersAndNoName) {
+    for (const auto& t : emusync::internalOnly()) {
+        EXPECT_TRUE(t.emu[0] && t.pkg[0]);
+        EXPECT_FALSE(t.internal.empty()) << t.pkg;
+        if (t.whole) {   // its settings name the folder: no fixed one, nothing linked, everything internal
+            EXPECT_STREQ("", t.folder) << t.pkg;
+            EXPECT_TRUE(t.linked.empty()) << t.pkg;
+            EXPECT_TRUE(emusync::staysInternal(t, "anything")) << t.pkg;
+            continue;
+        }
+        EXPECT_TRUE(t.folder[0]) << t.pkg;
+        EXPECT_NE(std::string(t.folder).front(), '/') << t.pkg;   // under /data/data/<pkg>
+    }
+}
+
+TEST(EmuSyncInternalOnly, PlanForAFolderThatIsALink) {
+    emusync::SplitState s;
+    s.folderLink = true;
+    s.linkTargetThere = true;
+    s.wantCopy = true;
+    auto p = emusync::planSplit(s);   // an earlier build's whole-folder link: copy the disk, then swap
+    EXPECT_TRUE(p.copyFromCard);
+    EXPECT_TRUE(p.swapLink);
+    EXPECT_FALSE(p.linkRest);         // the card already holds the states: the swap links them
+    s.wantCopy = false;               // no disk on the card: a real folder at once
+    p = emusync::planSplit(s);
+    EXPECT_FALSE(p.copyFromCard);
+    EXPECT_TRUE(p.swapLink);
+    s.linkTargetThere = false;        // the card is out (or the link dangles): nothing changes
+    p = emusync::planSplit(s);
+    EXPECT_FALSE(p.swapLink || p.copyFromCard || p.linkRest || p.makeFolder);
+    s.linkTargetThere = true;
+    s.leftover = true;                // an earlier move stopped part way: it finishes first
+    p = emusync::planSplit(s);
+    EXPECT_TRUE(p.leftoverFirst);
+    EXPECT_FALSE(p.swapLink || p.copyFromCard);
+}
+
+TEST(EmuSyncInternalOnly, PlanForARealFolderAndAFreshInstall) {
+    emusync::SplitState s;
+    s.folderDir = true;
+    auto p = emusync::planSplit(s);   // only the parts that follow the card are linked
+    EXPECT_TRUE(p.linkRest);
+    EXPECT_FALSE(p.copyFromCard || p.swapLink || p.makeFolder);
+    s.wantCopy = true;                // the card has a disk this folder lacks (another device's card)
+    EXPECT_TRUE(emusync::planSplit(s).copyFromCard);
+    s = emusync::SplitState();        // not there yet, nor its files folder (never started: test 50 made both)
+    s.parentThere = true;
+    EXPECT_FALSE(emusync::planSplit(s).makeFolder);   // the look after a game never makes it
+    s.mayMake = true;
+    p = emusync::planSplit(s);
+    EXPECT_TRUE(p.makeFolder);
+    EXPECT_TRUE(p.linkRest);
+    EXPECT_FALSE(p.swapLink);
+    s.wantCopy = true;                // the card's disk is copied in before hakuX makes a blank one
+    p = emusync::planSplit(s);
+    EXPECT_TRUE(p.makeFolder && p.copyFromCard);
+    s.wantCopy = false;
+    s.parentThere = false;            // hakuX not even installed as a folder yet
+    p = emusync::planSplit(s);
+    EXPECT_FALSE(p.makeFolder || p.linkRest);
+}
+
+// Azahar's and Vita3K's whole user folder stays on internal storage (internalonly-1).
+TEST(EmuSyncInternalOnly, AzaharAndVita3kKeepAllOfTheirUserFolderInternal) {
+    for (const char* pkg : {"org.azahar_emu.azahar", "org.vita3k.emulator"}) {
+        const emusync::InternalOnly* t = emusync::wholeInternalFor(pkg);
+        ASSERT_NE(t, nullptr) << pkg;
+        EXPECT_TRUE(t->whole);
+        EXPECT_TRUE(emusync::staysInternal(*t, "nand")) << pkg;
+        EXPECT_TRUE(emusync::staysInternal(*t, "ux0")) << pkg;
+        EXPECT_TRUE(t->linked.empty());
+        EXPECT_EQ(emusync::internalOnlyFor(pkg), nullptr) << pkg;   // not a split one
+    }
+    EXPECT_STREQ("azahar", emusync::wholeInternalFor("org.azahar_emu.azahar")->emu);
+    EXPECT_STREQ("vita3k", emusync::wholeInternalFor("org.vita3k.emulator")->emu);
+    EXPECT_EQ(emusync::wholeInternalFor("com.rfandango.haku_x"), nullptr);   // hakuX is split
+    EXPECT_NE(emusync::internalOnlyFor("com.rfandango.haku_x"), nullptr);
+    EXPECT_EQ(emusync::wholeInternalFor("org.ppsspp.ppsspp"), nullptr);
+}
+
+TEST(EmuSyncInternalOnly, TheirSettingsFilesStillFollowTheCard) {
+    // Only the folder stays: the small settings are still kept in step (settings on the card holds).
+    std::set<std::string> kept;
+    for (const auto& it : emusync::items())
+        if (std::string(it.pkg) == "org.azahar_emu.azahar" || std::string(it.pkg) == "org.vita3k.emulator")
+            kept.insert(std::string(it.emu) + ":" + it.rel);
+    EXPECT_TRUE(kept.count("azahar:shared_prefs"));
+    EXPECT_TRUE(kept.count("vita3k:shared_prefs"));
+    EXPECT_TRUE(kept.count("vita3k:config.yml"));
+    for (const auto& k : kept) {   // no item carries the data folders themselves
+        EXPECT_EQ(k.find("nand"), std::string::npos) << k;
+        EXPECT_EQ(k.find("sdmc"), std::string::npos) << k;
+        EXPECT_EQ(k.find("ux0"), std::string::npos) << k;
+        EXPECT_EQ(k.find("vita/"), std::string::npos) << k;
+    }
+}
+
+TEST(EmuSyncInternalOnly, PlanWholeBringsAnEarlierMoveBackOnlyWithTheCardIn) {
+    emusync::WholeState s;
+    s.at = emusync::DataAt::MovedToCard;
+    s.cardThere = true;
+    s.hasFiles = true;
+    auto p = emusync::planWhole(s);
+    EXPECT_TRUE(p.copyBack);
+    EXPECT_FALSE(p.cardOut || p.leftOnCard);
+    s.cardThere = false;   // the card is out: nothing changes, and it is said
+    p = emusync::planWhole(s);
+    EXPECT_FALSE(p.copyBack);
+    EXPECT_TRUE(p.cardOut);
+    s.cardThere = true;
+    s.hasFiles = false;    // nothing there to bring back: only the emulator's setting moves off the card
+    p = emusync::planWhole(s);
+    EXPECT_FALSE(p.copyBack || p.cardOut || p.leftOnCard);
+    EXPECT_TRUE(p.pointOnly);
+    s.cardThere = false;   // the card is out: nothing changes, not even the setting
+    p = emusync::planWhole(s);
+    EXPECT_FALSE(p.pointOnly);
+    EXPECT_TRUE(p.cardOut);
+}
+
+TEST(EmuSyncInternalOnly, PlanWholeLeavesTheUsersOwnFoldersAndInternalOnesAlone) {
+    emusync::WholeState s;
+    s.cardThere = true;
+    s.hasFiles = true;
+    s.at = emusync::DataAt::OwnCardFolder;   // Azahar pointed at the card's Roms/Nintendo 3DS
+    auto p = emusync::planWhole(s);
+    EXPECT_TRUE(p.leftOnCard);
+    EXPECT_FALSE(p.copyBack || p.cardOut || p.pointOnly);
+    for (auto at : {emusync::DataAt::Internal, emusync::DataAt::Unset}) {
+        s.at = at;
+        p = emusync::planWhole(s);
+        EXPECT_FALSE(p.copyBack || p.cardOut || p.leftOnCard || p.pointOnly);   // a fresh install: nothing to do
+    }
+}
+
+TEST(EmuSyncInternalOnly, ReturnFolderNeverReplacesWhatIsThere) {
+    bool usable = false;
+    using emusync::Spot;
+    EXPECT_EQ("/s/azahar", emusync::wholeReturnFolder("/s/azahar", Spot::Absent, Spot::Absent, &usable));
+    EXPECT_TRUE(usable);
+    EXPECT_EQ("/s/azahar", emusync::wholeReturnFolder("/s/azahar", Spot::Empty, Spot::Holds, &usable));
+    EXPECT_TRUE(usable);
+    EXPECT_EQ("/s/azahar-from-microsd", emusync::wholeReturnFolder("/s/azahar", Spot::Holds, Spot::Absent, &usable));
+    EXPECT_TRUE(usable);
+    EXPECT_EQ("/s/azahar-from-microsd", emusync::wholeReturnFolder("/s/azahar", Spot::Holds, Spot::Empty, &usable));
+    EXPECT_EQ("", emusync::wholeReturnFolder("/s/azahar", Spot::Holds, Spot::Holds, &usable));   // refuse
+    EXPECT_FALSE(usable);
 }

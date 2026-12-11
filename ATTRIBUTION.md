@@ -194,3 +194,7 @@ name the systems they stand for:
 - the console product photos, screens and marks in Colorful's system pictures (for example
   `ps2.webp` shows a Sony TV, a PlayStation 2 and its boot screen);
 - the PlayStation, Xbox and Nintendo face-button glyphs in ES-DE's help icons.
+
+## Logo
+
+The Thimsy logo (`installer/app/tool/thimsy.svg`) is Thimsy's own. It replaces GammaOS's cube "G" in the boot animation, the bootloader's boot picture, Nano's boot screen, the installer's icons and the Settings > Handheld settings icon. Nothing of GammaOS's mark is drawn or shipped in those places.

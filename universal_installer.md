@@ -248,7 +248,7 @@ overrides a hardware constraint.
 | | Light | Medium | Heavy |
 |---|---|---|---|
 | Aimed at | Small download, older or weaker devices, classic systems | Midrange devices (default) | Capable devices (T820 and up) |
-| RetroArch cores | One per system up to PS1: SameBoy, mGBA, Mesen, Snes9x, Genesis Plus GX, PicoDrive, PCSX ReARMed, FBNeo | Today's `retroarch-cores.txt` set, including Beetle PSX HW, DoubleCherryGB, gpSP, Mupen64Plus-Next | Medium plus bsnes, wider arcade, accuracy cores |
+| RetroArch cores | One per system up to PS1: SameBoy, mGBA, Mesen, Snes9x, Genesis Plus GX, PicoDrive, PCSX ReARMed, FBNeo | Today's `retroarch-cores.txt` set, including Beetle PSX HW, DoubleCherryGB, gpSP | Medium plus bsnes, wider arcade, accuracy cores |
 | Standalone emulators | ScummVM | + PPSSPP, Flycast, WatermelonDS, the N64 app | + Dolphin, Azahar, ARMSX2, Vita3K, hakuX |
 | Home | Nano, Minima theme, fewer animations | Nano, ES-DE theme (Colorful, Simplified) | Same as Medium, richer art preloaded |
 | Emulator defaults | Native resolution, no shaders, run-ahead and rewind off | Per-device tested resolution and renderer | Higher internal resolution only where the device pack says it's tested |
@@ -270,7 +270,7 @@ column):
 id: medium
 extends: light
 retroarch:
-  cores: [beetle_psx_hw, doublecherrygb, gpsp, mupen64plus_next, fceumm]
+  cores: [beetle_psx_hw, doublecherrygb, gpsp, fceumm]   # mupen64plus_next removed, joey64def-2
   defaults: { psx: beetle_psx_hw }
 apps:
   add: [ppsspp, flycast, watermelonds, brave]

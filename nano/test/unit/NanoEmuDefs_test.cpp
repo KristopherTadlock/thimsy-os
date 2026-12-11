@@ -355,7 +355,7 @@ TEST(NanoEmuDefs, ReadsACoresExtensionsFromItsInfoFile) {
     ASSERT_TRUE(mkdirs(root + "/usr/share/libretro/info"));
     ASSERT_TRUE(writeFile(root + "/usr/share/libretro/info/pcsx_rearmed_libretro.info",
                           "supported_extensions = \"bin|cue|img|mdf|pbp|toc|cbn|m3u|chd|iso|exe\"\n"));
-    ASSERT_TRUE(writeFile(root + "/usr/share/libretro/info/yabasanshiro_libretro.info",
+    ASSERT_TRUE(writeFile(root + "/usr/share/libretro/info/discsonly_libretro.info",
                           "supported_extensions = \"cue|iso|mds|ccd|zip|chd\"\n"));
     defs::Definition ra;
     std::string error;
@@ -365,7 +365,8 @@ TEST(NanoEmuDefs, ReadsACoresExtensionsFromItsInfoFile) {
     // any other gets the chosen disc's own file.
     const std::string pcsx = defs::joinExtensions(defs::extensionsFor(ra, "pcsx_rearmed_libretro_android.so", root));
     EXPECT_TRUE(nanodiscs::extsAccept(pcsx, "/storage/roms/psx/Game.m3u"));
-    const std::string yaba = defs::joinExtensions(defs::extensionsFor(ra, "yabasanshiro_libretro_android.so", root));
+    // discsonly: a test core whose info lists no .m3u (Android dropped YabaSanshiro at yaba49).
+    const std::string yaba = defs::joinExtensions(defs::extensionsFor(ra, "discsonly_libretro_android.so", root));
     EXPECT_FALSE(yaba.empty());
     EXPECT_FALSE(nanodiscs::extsAccept(yaba, "/storage/roms/saturn/Game.m3u"));
     EXPECT_TRUE(nanodiscs::extsAccept(yaba, "/storage/roms/saturn/Game (Disc 1).cue"));

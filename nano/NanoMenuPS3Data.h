@@ -94,7 +94,7 @@ static const Ps3DataItem kGameSettingsCh[] = {
   {"DraStic Data Folder",62,nanoseam::kDrasticDataFolderDesc,"Default",1,nullptr,0},
   {"DraStic Cheats Folder",62,nanoseam::kDrasticCheatsFolderDesc,"Default",1,nullptr,0},
   {"Move ES-DE to microSD",62,"Moves your ES-DE folder and everything Nano keeps about your games (gamelists, collections, favourites, hidden games, titles, box art and other media) to the ES-DE folder on the microSD card, which then holds the only copy. A device running ES-DE can use the card as it is. Files already on the card are kept.",nullptr,1,nullptr,0},
-  {"Move Emulator Files to microSD",62,"Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's installed games go with its saves, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.",nullptr,1,nullptr,0},
+  {"Move Emulator Files to microSD",62,"Moves your emulators' settings, saves and save states to emulator_config on the microSD card and sets each emulator to use them there. Vita3K's and Azahar's folders (their games, system and saves) and hakuX's hard disk stay on internal storage, and WatermelonDS keeps its saves beside the games. Files already on the card are kept.",nullptr,1,nullptr,0},
   {"Keep Emulator Files on microSD",22,"Keeps your emulators' settings, button maps, saves and save states on the microSD card and in step with it: what you change on the card reaches the emulators, and a reinstalled Thimsy or a new card gets them without asking. Turning it on moves the emulator files the card has no copy of.","Off",0,nullptr,0},
   {"Install Your Own BIOS Files",62,"Thimsy doesn't include BIOS files. Pick a folder with BIOS and firmware files dumped from your own consoles, and Thimsy copies each file it recognises, whatever its name, to the emulators that need it. Most systems work without them. Nothing already installed is overwritten.",nullptr,1,nullptr,0},
   {"Boxart Scraper",25,"Downloads box art and background art for your games and replaces the game icons.",nullptr,0,PS3CH(kScraperSettingsCh)},
@@ -340,6 +340,7 @@ static const Ps3DataItem kNetworkSettingsCh[] = {
 };
 static const Ps3DataItem kDevOptionsCh[] = {
   {"USB Debugging",22,"Enable debug mode when a USB device is connected.","Off",1,nullptr,0},
+  {"Wireless Debugging",22,"Allow debugging over Wi-Fi on a network you allow. On this build any computer on that network can connect without pairing: turn it off on public Wi-Fi.","Off",1,nullptr,0},
   {"Stay Awake While Charging",22,"The screen will never sleep while charging.","Off",1,nullptr,0},
   {"Show Touches",22,"Show visual feedback for taps on the screen.","Off",1,nullptr,0},
   {"Pointer Location",22,"Show the pointer position and touch data on screen.","Off",1,nullptr,0},

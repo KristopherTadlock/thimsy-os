@@ -155,6 +155,63 @@ TEST_F(FileJob, MoveKeepsTheCardsCopyAndBacksUpTheOriginal) {
   EXPECT_FALSE(exists(src));   // emptied and pruned
 }
 
+// hakuX's hard disk (hakuxhdd-2): a copy that keeps its source (relocate, not move) still has its
+// group pointed at the copy once everything copied, and takes nothing from the source; one that
+// fails is rolled back and the group is never pointed at it.
+TEST_F(FileJob, ACopyThatKeepsItsSourceStillRelocatesItsGroup) {
+  int relocated = 0;
+  Hooks h = testHooks();
+  h.relocate = [&](int group) {
+    EXPECT_EQ(7, group);
+    EXPECT_EQ("AAAA", get(card + "/a.sav"));   // the copy is whole before the program is pointed at it
+    relocated++;
+    return true;
+  };
+  Pair p{src, card};
+  p.relocate = true;
+  p.group = 7;
+  const Result r = run({p}, h);
+  EXPECT_EQ(1, relocated);
+  EXPECT_EQ(0, r.counters.fail);
+  EXPECT_EQ("AAAA", get(src + "/a.sav"));   // the source stays, nothing set aside or backed up
+  EXPECT_EQ(std::string(10000, 'b'), get(src + "/sub/b.sav"));
+  EXPECT_EQ(std::string(10000, 'b'), get(card + "/sub/b.sav"));
+  EXPECT_TRUE(r.conflicts.empty());
+}
+
+// An earlier try's copy (removeFirst) goes on the job's thread before the copy, whole, and never
+// through a link: a link in its place is removed itself, not what it points at.
+TEST_F(FileJob, AnEarlierTrysCopyIsRemovedFirst) {
+  const std::string copy = root + "/internal/vita.nano-new";
+  put(copy + "/stale/old.bin", "old");
+  put(copy + "/a.sav", "an older a");
+  Pair p{src, copy};
+  p.relocate = true;
+  p.group = 7;
+  p.removeFirst = {copy, root + "/internal/linked.nano-new", root + "/internal/none.nano-new"};
+  ASSERT_EQ(0, symlink(outside.c_str(), (root + "/internal/linked.nano-new").c_str()));
+  const Result r = run({p}, testHooks());
+  EXPECT_EQ(0, r.counters.fail);
+  EXPECT_EQ("AAAA", get(copy + "/a.sav"));   // copied again, not kept from the earlier try
+  EXPECT_FALSE(exists(copy + "/stale"));
+  EXPECT_FALSE(exists(root + "/internal/linked.nano-new"));
+  EXPECT_EQ("psk=hunter2\n", get(outside + "/secret.conf"));
+}
+
+TEST_F(FileJob, ACopyThatKeepsItsSourceIsNotPointedAtWhenCancelled) {
+  int relocated = 0;
+  Hooks h = testHooks();
+  h.cancelled = [] { return true; };
+  h.relocate = [&](int) { relocated++; return true; };
+  Pair p{src, card};
+  p.relocate = true;
+  p.group = 7;
+  run({p}, h);
+  EXPECT_EQ(0, relocated);
+  EXPECT_EQ("AAAA", get(src + "/a.sav"));
+  EXPECT_FALSE(exists(card + "/a.sav"));   // what it made is gone again
+}
+
 // The bytes the modal shows (Move Emulator Files' bar, and the slow card's notice): every file the
 // job takes counts, the ones already there whole, and the count ends at the total.
 TEST_F(FileJob, MoveCountsItsBytes) {
@@ -207,6 +264,81 @@ TEST_F(FileJob, ReplaceOlderOnlyReplacesWithANewerFile) {
   p.replaceOlder = true;
   run({p}, testHooks());
   EXPECT_EQ("AAAA", get(card + "/a.sav"));
+}
+
+// A program's own twin of its folder, merged into the card's copy and the program pointed at it
+// (ARMSX2's folder in Android/data on the card): the newest file wins, what it replaces is kept,
+// nothing of the original is deleted.
+TEST_F(FileJob, MergeNewestKeepsWhatItReplacesAndDeletesNothing) {
+  put(card + "/a.sav", "old");
+  struct timespec ts[2] = {{1000, 0}, {1000, 0}};
+  utimensat(AT_FDCWD, (card + "/a.sav").c_str(), ts, 0);
+  put(card + "/sub/b.sav", "card's newer");   // made now: newer than the original's
+  struct timespec past[2] = {{500, 0}, {500, 0}};
+  utimensat(AT_FDCWD, (src + "/sub/b.sav").c_str(), past, 0);
+  put(card + "/only-on-card.txt", "x");
+  Pair p{src, card};
+  p.replaceOlder = true;
+  p.saveReplaced = true;
+  p.relocate = true;
+  p.backup = backup;
+  p.group = 7;
+  int relocated = 0;
+  Hooks h = testHooks();
+  h.relocate = [&](int group) { EXPECT_EQ(7, group); relocated++; return true; };
+  const Result r = run({p}, h);
+  EXPECT_TRUE(r.committed);
+  EXPECT_EQ(1, relocated);
+  EXPECT_TRUE(r.failedGroups.empty());
+  EXPECT_EQ("AAAA", get(card + "/a.sav"));                  // the newer original won
+  EXPECT_EQ("old", get(backup + "/a.sav"));                 // and the file it replaced is kept
+  EXPECT_EQ("card's newer", get(card + "/sub/b.sav"));      // the card's newer one stays
+  EXPECT_FALSE(exists(backup + "/sub/b.sav"));
+  EXPECT_EQ("c=1\n", get(card + "/sub/deeper/c.cfg"));      // one only the original had is copied
+  EXPECT_EQ("x", get(card + "/only-on-card.txt"));          // one only the card had stays
+  EXPECT_EQ("AAAA", get(src + "/a.sav"));                   // the originals are all still there
+  EXPECT_EQ(std::string(10000, 'b'), get(src + "/sub/b.sav"));
+  EXPECT_EQ("c=1\n", get(src + "/sub/deeper/c.cfg"));
+}
+
+TEST_F(FileJob, MergeNewestAnEarlierBackupIsKeptAndEqualAgesChangeNothing) {
+  put(card + "/a.sav", "old");
+  struct timespec ts[2] = {{1000, 0}, {1000, 0}};
+  utimensat(AT_FDCWD, (card + "/a.sav").c_str(), ts, 0);
+  put(backup + "/a.sav", "an earlier backup");
+  Pair p{src, card};
+  p.replaceOlder = true;
+  p.saveReplaced = true;
+  p.backup = backup;
+  run({p}, testHooks());
+  EXPECT_EQ("AAAA", get(card + "/a.sav"));
+  EXPECT_EQ("an earlier backup", get(backup + "/a.sav"));   // never overwritten
+  EXPECT_EQ("old", get(backup + "/a.sav.nanosave1"));       // the replaced file is kept beside it
+  // The same files again: nothing is newer, nothing replaced.
+  struct timespec same[2] = {{2000, 0}, {2000, 0}};
+  utimensat(AT_FDCWD, (src + "/a.sav").c_str(), same, 0);
+  utimensat(AT_FDCWD, (card + "/a.sav").c_str(), same, 0);
+  put(card + "/a.sav", "edited");
+  utimensat(AT_FDCWD, (card + "/a.sav").c_str(), same, 0);
+  const Result r = run({p}, testHooks());
+  EXPECT_EQ("edited", get(card + "/a.sav"));
+  EXPECT_EQ(0, r.counters.fail);
+}
+
+TEST_F(FileJob, MergeNewestStaysAsItWasWhenThePointingFails) {
+  Pair p{src, card};
+  p.replaceOlder = true;
+  p.saveReplaced = true;
+  p.relocate = true;
+  p.backup = backup;
+  p.group = 7;
+  Hooks h = testHooks();
+  h.relocate = [](int) { return false; };
+  const Result r = run({p}, h);
+  ASSERT_EQ(1u, r.failedGroups.size());
+  EXPECT_EQ(0, countFiles(card));                            // what this job copied there is taken back
+  EXPECT_EQ("AAAA", get(src + "/a.sav"));
+  EXPECT_EQ(std::string(10000, 'b'), get(src + "/sub/b.sav"));
 }
 
 // ---- rolls back ----
@@ -676,6 +808,10 @@ TEST_F(FileJob, LeftoverTempFilesInTheSourceAreJunk) {
     EXPECT_TRUE(isDir(c + "/only")) << threads;
     EXPECT_EQ("partial", get(src + "/s/f5.nanocopy")) << threads;   // a copy deletes nothing
   }
+  // The name test a check of a finished copy shares (sdTreeSame leaves out what run() never copies).
+  EXPECT_TRUE(isTempName("a.sav.nanocopy"));
+  EXPECT_FALSE(isTempName(".nanocopy"));
+  EXPECT_FALSE(isTempName("a.nanocopy.sav"));
   for (int threads : {1, 4}) {
     TempDir t{"filejob_junk_move"};
     const std::string s = realDir(t) + "/emu", c = realDir(t) + "/card";

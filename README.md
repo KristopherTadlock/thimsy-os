@@ -74,6 +74,31 @@ so a browser chosen later stays chosen. Setup skips Brave on devices with
 1.3 GB of RAM or less; on the 1.4.4 base they get Fulguris, a lighter browser,
 as their default instead (the `maxmem:` condition in `apps.list`).
 
+A fresh Brave opens straight to a usable browser: setup (`mods/16-brave-first-run.sh`,
+set out in `mods/brave-first-run.hook`) answers its welcome and onboarding pages, the
+crash-report choice (usage and crash reports off; Brave's own privacy-preserving P3A analytics and stats ping stay at Brave's defaults, switchable in Brave Settings > Privacy and security), the rating and Rewards promos, and Android's
+notification dialog (denied), and blocks sites asking for notifications, location,
+microphone or camera by default. It does so only for a Brave that has never run, so an
+update or a setup re-run keeps a used profile. The user can still allow notifications in
+Android Settings > Apps > Brave, and a site's permissions in Brave's site settings.
+Safe Browsing, HTTPS upgrades and Shields are untouched. To get a prompt back, remove its
+line from the hook (`OWNER_DECISIONS_45.md`, brave-1 to brave-4). Android only: not on the
+Linux build.
+
+Joey64 is the default Nintendo 64 emulator on a fresh install (Nano's N64 system, the
+chooser lists M64Plus FZ beside it); there is no RetroArch N64 core any more. Setup
+(`mods/49-joey64-first-run.sh`, set out in `mods/joey64-first-run.hook`) gives a Joey64 that
+has never run its controller setup by position (N64 A on the bottom button, B on the left,
+so ABXY Swap moves it like every other app), its hotkeys on F2, F4, F6 and F8 (the keys
+Universal Hotkeys press, and Joey64's own quit moved off Select + Start, which is
+Thimsy's combo), the N64 ROMs folder (`ROMs/n64`) and, when a microSD card is in, its data
+folder (saves, states, screenshots) in `emulator_config/joey64` on the card. Without a card
+Joey64 asks where to keep its data once. Nano also keeps Joey64's small settings files on
+the card (`emulator_config/joey64/app`, Keep Emulator Files on microSD). A Joey64 already
+used keeps everything it has, and an updated Cube keeps its saved N64 emulator
+(M64Plus FZ) and the old RetroArch core file. Decisions and unproven points:
+`OWNER_DECISIONS_45.md`, joey64def-1 to joey64def-8. Android only: not on the Linux build.
+
 Aurora Store comes from IzzyOnDroid, which only keeps recent versions, so its
 link in `mods/15-update-apps.sh` will need updating for later builds.
 Magisk stays at 30.6, the version the boot image is patched with, and
@@ -124,6 +149,20 @@ trusts one access point: another router or Wi-Fi band asks again. SystemUI
 and Seedvault are never started in Nano mode, and Android backup runs in
 Android mode only. Android mode is unchanged.
 
+A wrong Wi-Fi password is now said so. Joining a network from Settings > Wi-Fi,
+the Internet Connection wizard or the first-boot setup shows what happened:
+"Wrong password" (and asks for the password again), "Network not found",
+"Connection timed out" or "Could not connect". In the wizard the Save page says
+"Connecting... Please wait..." until the network is joined, then shows the
+result (before, it said "Save completed" at once, whatever the outcome); OK on a
+failure goes back to the password with what you typed kept, or tries again.
+Back works throughout. A new network that is refused its password is not left
+saved. A WPA2 password under 8 characters is refused at once. The Developer
+Options switch Wireless Debugging does not turn on without a joined Wi-Fi
+network (as Android's own switch): it stays Off and says "Please connect to a
+Wi-Fi network". Not tried on a Cube yet (TODO.md, "Wi-Fi connect results and
+Wireless Debugging without a network").
+
 Since build 45 Nano also shows, in Nano mode:
 - **An app asking for a USB device** (Dolphin with a GameCube adapter, for
   example): a pop-up with the app's name, its package and the device. Allow
@@ -155,8 +194,10 @@ Since build 45 Nano also shows, in Nano mode:
 Over an app the Quick Menu stays above every pop-up and banner: the Anbernic
 button still opens it (pressed on its own), and a pop-up waits until it is
 closed (its time keeps running). At the home, where the Quick Menu is the XMB's
-first column, pop-ups and banners don't wait for it. In Dual Screen a pop-up or a banner over a game shows on the
-main screen, beside the game that holds the controller. Lock screen shortcuts, Wallpaper & style and the
+first column, pop-ups and banners don't wait for it. In Dual Screen a pop-up the game on the main screen asked for itself (an
+emulator's USB permission) shows on the main screen and is answered with the controller; every other
+pop-up shows on the Cube's screen and is answered by touch, and the game keeps the controller. A banner
+over a game shows on the main screen. Lock screen shortcuts, Wallpaper & style and the
 Volume-down + Power screenshot still do nothing in Nano mode. `setprop
 persist.gammaos.prompt.enable 0` turns the pop-ups off; every request is then
 denied, and no banners show.
@@ -216,11 +257,24 @@ linked below.
 | Dolphin | GameCube, Wii | 2609-197 (development build) | GPL-2.0+ | https://github.com/dolphin-emu/dolphin/tree/41799046d68b2e5ea7cfde91f122320a472b7a61 |
 | ARMSX2 | PlayStation 2 | 2.9.2 | GPL-3.0 | https://github.com/ARMSX2/ARMSX2/tree/2.9.2 |
 | Azahar | Nintendo 3DS | 2126.2 | GPL-3.0 | https://github.com/azahar-emu/azahar/tree/2126.2 |
+| Joey64 | Nintendo 64 (the default; M64Plus FZ stays as a choice) | 0.2.14 | GPL-3.0+ | https://github.com/JoeysRetroHandhelds/Joey64/tree/v0.2.14 |
 | WatermelonDS | Nintendo DS | 0.8.0.rc3 | GPL-3.0 | https://github.com/SapphireRhodonite/WatermelonDS/tree/0.8.0.rc3 |
 | SeedlessDS | Nintendo DS | 1.0.1 | GPL-3.0+ | https://github.com/SapphireRhodonite/SeedlessDS/tree/1.0.1 |
 | hakuX | Xbox | 1.3.0 at `a7cdb5a` with four fixes (built from source) | GPL-3.0+ | https://github.com/rfandango/hakuX/tree/a7cdb5a975e31730d488c47f6f10440b16c1e6f4 |
+| YabaSanshiro 2 | Saturn (an alternative to the default Beetle Saturn core) | 1.20.55, the free build (built from source) | GPL-2.0+ | https://www.yabasanshiro.com/download |
 | Vita3K | PS Vita | 0.2.1 (build 4277, mirrored) | GPL-2.0 | https://github.com/Vita3K/Vita3K/tree/2f68c1bf0d44753eddc8263b6a4dd23fcd928f22 |
 | ScummVM | Adventure games | 2026.3.0 | GPL-3.0+ | https://github.com/scummvm/scummvm/tree/v2026.3.0 |
+
+YabaSanshiro 2 (package `org.devmiyax.yabasanshioro2`, the free build) is
+installed on the Heavy and Medium profiles as an alternative for the Saturn:
+Beetle Saturn stays the default (Nano's Saturn chooser lists it as "Yaba
+Sanshiro 2 (Standalone)"). Its author publishes no APK to download (the
+website offers Google Play, the App Store and the GPL source), so Thimsy
+builds it from that source with `tools/yabasanshiro2` (see "YabaSanshiro 2
+from source") and mirrors the APK, its source and its licence in this
+repo's `app-mirror-2` release. That APK is signed with a throwaway key, not
+Thimsy's. The free app lists only a few games of its own; Nano starts a game
+by file, which it is not known to limit (not checked on a device).
 
 The [MaliSX2](https://github.com/bmdhacks/malisx2/tree/v0.6.1) 0.6.1 Vulkan
 driver (MIT) is the default Vulkan driver in ARMSX2 and Dolphin (owner's
@@ -305,6 +359,8 @@ build (`thimsy2`, not built or mirrored yet): a game is no longer closed when
 the display changes under it. A monitor has its own density (284 dpi at
 1440p), and a new density made hakuX's game screen again, which ended the
 game (a game moved to a monitor, or a monitor's new mode).
+The same build takes Thimsy's save and load state keys: F2 saves state slot 1
+and F4 loads it (the keys Thimsy's hotkeys inject), as hakuX's menu does.
 
 It is the release variant, built by `tools/hakux` (see "hakuX from source"),
 signed with this project's key and mirrored in this repo's `app-mirror-1`
@@ -388,6 +444,23 @@ ES-DE's first start still runs its setup screens; choose the default folders
 Magisk module for an ES-DE theme download error on some devices
 (`MAGISK_ES-DE_fix.zip`) is copied to `/sdcard/Download`; install it in
 Magisk only if theme downloads fail with "Failed to lock file".
+
+Each emulator's own ROM folders follow the ROMs folder of ES-DE. When ES-DE's
+ROM directory changes (picked in ES-DE's settings), a ROMs folder is imported in
+Game Systems, or the ES-DE card's systems are imported, Nano adds each system's
+folder to the ROM folders of the emulator that plays the system: ARMSX2's game
+folders, Dolphin's game paths (GameCube and Wii folders), RetroArch's file
+browser start folder (the ROMs folder), Azahar's game folder, WatermelonDS's and
+SeedlessDS's ROM folders (only when its file already lists folders). The system folders are looked for in ES-DE's ROM directory as well as in Nano's usual places. Opening such an emulator directly lists the games, and
+its per-game settings can be changed in the emulator's own menus without adding
+folders by hand. Nano only adds: a folder you named in an emulator stays, a
+RetroArch or Azahar folder you set is not changed, nothing is added twice, a folder you
+remove in an emulator is not added back (Nano keeps a record of what it offered),
+an emulator that is running is left until it closes, and a settings file is copied
+once to `Nano Backup/emulator-seed/<app>/` before its first edit. A settings
+file that does not exist yet (the emulator never ran) is never created: the
+folders go in after its first start. PPSSPP, Flycast, Joey64, YabaSanshiro 2 and
+M64Plus FZ are not seeded yet (see OWNER_DECISIONS_45.md, romseed).
 
 Without `ESDE_APK`, the 1.2 build has no game frontend: the home is
 Trebuchet, and games start from RetroArch and the emulator apps.
@@ -561,8 +634,9 @@ It also changes Nano:
     miximage, fan art and the rest) and **Browse Files...** for a PNG or JPEG
     anywhere on the device, the card or a share. The picked cover shows at
     once, in every theme, in place of the theme's scraped cover or miximage.
-  - **Search Games** opens the keyboard over the game's options, which stay
-    open behind it until a result is chosen.
+  - **Search Games** opens the search (the recent games and favorites, the bar
+    highlighted) over the game's options, which stay open behind it until a
+    result is chosen.
   - **Information** shows where the game's file is, as ES-DE's metadata editor
     does: its path in the system folder and the system, `subfolder/Game.zip
     [SNES]`.
@@ -701,7 +775,12 @@ It also changes Nano:
   (`off`, the default) no detection runs at all, and
   `persist.gammaos.shader.crop.debug=1` logs what it locks to in
   `sys.gammaos.shader.crop.state` (for example `x=320/2.250/bilinear
-  y=240/2.250/bilinear`, or `x=off y=off` while the filter isn't applied). Only the game is filtered, with no extra frame copy;
+  y=240/2.250/bilinear`, or `x=off y=off` while the filter isn't applied).
+  An on-screen notification drawn into the game's picture (a save-state
+  message) may move the grid while it's up; it comes back within a few frames
+  once it closes. On userdebug builds, as root,
+  `sys.gammaos.shader.crop.record=on` records what the detection sees, for
+  replay on a PC (`tools/pixel_grid/grid_pull.sh`). Only the game is filtered, with no extra frame copy;
   menus, overlays and touch controls drawn as their own layers, and the
   emulator's own launcher, settings and pause screens, stay as they are. The
   filter follows the emulator's game view (an Android SurfaceView); an
@@ -787,10 +866,34 @@ It also changes Nano:
   A or a tap starts the app, X or holding a tile opens its options, Y pins
   it, and a drag scrolls, flinging when let go. The XMB and DSi themes, and
   ES-DE with the XMB Settings Theme, keep their lists.
+- **Back held 3 s always returns to Nano's menu:** from any state: over a game
+  or app, with a dialog or keyboard open, in Dual Screen, with Nano's own pop-up,
+  keyboard or Quick Menu up. Nano comes to the front and what was over it closes.
+  The game or app is stopped (RetroArch and DraStic save first) unless Keep
+  Running in Background or a running service keeps it, and then it stays running
+  behind Nano. If Nano does not come up, the request is repeated and the screens
+  recovered. See HOTKEYS.md.
 - **Back to the ES-DE home:** when a game or app exits (holding Back or the
   Anbernic button, Close Game / Close App, or the app closing), the
   ES-DE theme returns to its home screen, with any Quick Menu, settings
   screen, Applications or ES-DE menu left open before the launch closed.
+- **Search home:** Search (Select, or Search Games in a game's options) opens the
+  search full screen with the search bar highlighted and the keyboard closed. While the
+  bar is empty it lists the five games played most recently (Recently Played, newest
+  first), then your favorites below them (A to Z), each with its system; a game is launched
+  from either list like a search result. With more than five recent games a sixth row,
+  "See more...", opens a full-screen list of every recently played game, newest first;
+  Back from it returns to the search with the cursor on "See more...". A to type (or touch
+  the bar), and the first letter replaces the lists with the search results (A to Z within
+  Games, Music, Photos, Videos and IPTV); deleting the text brings them back. Down enters
+  the list, Up on the first row goes back to the bar, Back closes. The search opens empty;
+  the last text is no longer filled in.
+- **Back to the searched game:** a game launched from the search returns to its
+  own system's game list with that game selected and in view (ES-DE, XMB, DSi and
+  Minima), however the game ends (it closes, Back is held, Home), not to the place
+  the cursor was before the search. If a rescan removed the game, the system's list
+  shows from the top. Launches from a system list, Recently Played, Favorites and
+  Collections return to that list as before.
 - **Browser controls:** with Brave, or [Fulguris](https://github.com/Slion/Fulguris)
   if it is installed, in front, gammapad turns the controller into a mouse and
   the browser's keyboard shortcuts, and the browser's own controller support
@@ -871,17 +974,62 @@ It also changes Nano:
   profiles it keeps in its app folder stay there), PPSSPP, Flycast, DraStic
   if you install it (its whole system folder), M64Plus FZ (its game data,
   which it copies in and out around each game), ARMSX2 (its data folder,
-  without the BIOS, caches, resources and logs), ScummVM (its saves), Vita3K (its whole memory card and
-  system, installed games included) and Azahar (its own folders: `config`,
-  `sdmc`, `nand`, `sysdata`, `cheats`, `states`, `load`, `dump` and the like,
-  not its caches, logs and shader caches, and not games kept in its folder).
-  They reach the card by plain folder
-  paths, which GammaOS's MediaProvider allows every app. Azahar only takes a
+  without the BIOS, caches, resources and logs; one on the card in its own
+  app folder is merged in, see below) and ScummVM (its saves).
+  Vita3K and Azahar are not moved: their whole user folder stays on internal
+  storage, as hakuX's hard disk does below (the paragraph after this list). They reach the card by plain folder
+  paths, which GammaOS's MediaProvider allows every app. SeedlessDS only takes a
   folder picked in Android's folder picker, so Nano gives it the card's folder
   that way, through system_server. Dolphin (`Config`, `GameSettings`,
-  `StateSaves`, `GC`, `Wii`, `Load`, `ResourcePacks`, `ScreenShots`, `GBA`) and hakuX (its `native` folder: hard disk, save
-  states, caches) have no setting for these folders, so each moved folder is
-  replaced by a link to the card; apps reach `Android/data` and their own
+  `StateSaves`, `GC`, `Wii`, `Load`, `ResourcePacks`, `ScreenShots`, `GBA`) and hakuX (its save states: `files/native/states`) have no setting
+  for these folders, so each moved folder is
+  replaced by a link to the card. hakuX's hard disk stays on internal storage
+  (`files/native/hdd`, its virtual Xbox disk with C: and the cache drives, the
+  EEPROM beside it, and the folders its disk import and backup restore make):
+  it is written all the time, which a card does slowly, and a card pulled out
+  would damage it. So `native` itself is a real folder, and only `states` in it
+  is a link to the card. A hakuX folder an earlier build moved whole to the card
+  (`native` was one link) is changed by Setup and Move Emulator Files to microSD:
+  the hard disk is copied to internal storage and checked, then `native` becomes
+  a real folder with a link for `states`. The copy on the card is left where it
+  is and never deleted by Nano: delete `emulator_config/hakux/native/hdd` once
+  hakuX runs well. hakuX not started yet, with a hard disk on the card: `native`
+  links to the card's folder until the disk is copied in (so a copy left out for
+  want of room leaves hakuX on the card's disk, not on a blank one). With the
+  card out nothing changes until it is back (the move says so). The
+  table of such folders is `emusync::internalOnly` (NanoEmuSync.cpp); Thimsy Base
+  has no hakuX. Azahar and Vita3K are the same, but whole: each has one user
+  folder it cannot split (Azahar's `CITRA_DIRECTORY`, Android's folder picker's
+  choice, holds `nand`, the virtual SD card `sdmc` with the installed titles,
+  updates, DLC and saves, `sysdata`, `config` and the rest; Vita3K's `pref-path`
+  holds `ux0` with its installed games and saves, and `ur0`, `vd0`, `os0`, `sa0`,
+  `pd0`, `vs0` and the other system partitions). All of it stays on internal
+  storage when the SD-card option is on: neither Setup nor Move Emulator Files to
+  microSD moves it or points the emulator at the card (their entries in the
+  table are of the whole kind). Only their small settings files follow the card
+  as before (`shared_prefs` for both, Vita3K's `config.yml`). A folder an earlier
+  build moved to the card (`emulator_config/azahar`, `emulator_config/vita3k`) is
+  brought back by Setup and Move Emulator Files to microSD with the card in:
+  each folder is copied to internal storage beside its place (checked file by
+  file, and the room on internal storage first; with too little room the
+  emulator stays on the card and the move says so), compared with the card's,
+  renamed into place, and only then the emulator is pointed at it: Vita3K's
+  `pref-path` back at its default `Android/data/org.vita3k.emulator/files/vita`,
+  Azahar given `Internal storage/azahar` through the folder picker's grant. A
+  folder there that already holds something of the emulator's is never replaced:
+  the copy goes to the same name with `-from-microsd` after it, and if that is
+  taken too nothing is copied. The emulator then uses the `-from-microsd`
+  folder: the move says so and where its own folder is (kept as it was), and
+  after a game this is only offered, never done by itself. The copy on the card is left and never deleted by
+  Nano; delete it yourself once the emulator runs well. With the card out nothing
+  changes until it is back (the move says so). Only an adoption's settings sync
+  takes the folder setting (`pref-path`, `CITRA_DIRECTORY`) from the card's copy;
+  the syncs after it keep the emulator's own, so nothing switches its folder
+  without the move saying so. A big Vita3K folder (games) takes a while: the move
+  shows its progress, and after a game only a folder under 64 MB comes back by
+  itself (the rest is offered in Move Emulator Files to microSD). An Azahar folder
+  you picked on the card yourself (its 3DS games folder, say) stays where it is.
+  Apps reach `Android/data` and their own
   folder directly here, not through FUSE, so they follow it. The links name
   the card's own mount (`/mnt/media_rw/<card>`), not `/storage/<card>`:
   Thimsy mounts a card's files with group `sdcard_rw`, and ProcessList gives
@@ -911,9 +1059,10 @@ It also changes Nano:
   saves and states in its app folder or a folder of their own, they move to
   `emulator_config/seedlessds`, given to it like Azahar's folder. An emulator
   that keeps its files on the card needs the card in to start.
-- The move never copies games: Azahar's 3DS games, PSP disc images in
+- The move never copies games: PSP disc images in
   PPSSPP's `PSP` folder, ARMSX2's disc images and DS games found among an
-  emulator's files stay where they are. An emulator whose folder is on the
+  emulator's files stay where they are (Azahar's and Vita3K's installed games are
+  in the folders that stay on internal storage). An emulator whose folder is on the
   card already (its 3DS games folder, say) keeps using it there. An emulator
   that cannot move (no room for it on the card, a folder that cannot be read,
   a file that does not copy) is left as it was, and the others still move; the
@@ -971,9 +1120,12 @@ It also changes Nano:
   Settings that name the folders of a card that is out (a copy of the card
   with another volume id, or the card this one replaced) are pointed at this
   card, as are the links Dolphin and hakuX use and the settings files on the
-  card. Only the microSD slot's card is adopted, never a USB drive.
+  card. Vita3K's and Azahar's folder, and the link of a hakuX folder an earlier
+  build moved whole, only when this card holds their data (their own folders,
+  or hakuX's hard disk): else they keep naming the card that is out, and come
+  back from it when it is in again. Only the microSD slot's card is adopted, never a USB drive.
 - Folders the restored settings name as picked in Android's folder picker are
-  given back to hakuX, Azahar, SeedlessDS, WatermelonDS and ScummVM through
+  given back to hakuX, Azahar, SeedlessDS, WatermelonDS, ScummVM, ARMSX2, Dolphin and Joey64 through
   system_server, which gives these apps any folder but a volume's root, other
   apps' `Android` folders, `DCIM`, `Pictures`, `Movies`, `Recordings`,
   `Documents` and `Nano Backup`.
@@ -1018,6 +1170,16 @@ It also changes Nano:
 - Flycast's `emu.cfg` and ARMSX2's `PCSX2-Android.ini` and `inis/PCSX2.ini`
   folders set by full path follow the move. ARMSX2's BIOS stays in its app
   folder, where ARMSX2 itself points it.
+- ARMSX2 keeps all of its data in one folder, `emulator_config/armsx2` on the
+  card (its settings, `armsx2-settings.json`, game settings, input profiles,
+  memory cards, states, covers, cheats, patches, shaders, textures and
+  resources). Started with a card in and no folder chosen, ARMSX2 makes its own
+  folder on the card instead (`Android/data/com.armsx2/files`), which Android
+  deletes with the app and which holds the newest settings. Move Emulator Files,
+  and the look Nano takes after each game, merge that folder into
+  `emulator_config/armsx2` (the newer file of each pair wins; the file it
+  replaces goes to Nano Backup), point ARMSX2 at it and leave the old folder
+  untouched, to delete when you are sure. Its BIOS, caches and logs stay out.
 - The universal hotkeys are bound where the emulators look after the move:
   PPSSPP's `controls.ini` on its memory stick, Flycast's mappings in its new home,
   and Dolphin's `Hotkeys.ini` on the card itself rather than through the link to it.
@@ -1146,7 +1308,8 @@ It also changes Nano:
   an app from the boot home: it hands off like every other launch instead of
   starting the app behind the home, which kept the screen and the controls.
 - **The first game after boot:** the Anbernic button opens the Quick Menu and
-  holding Back returns to the game list it was launched from. The overlay home,
+  holding Back returns to the game list it was launched from (for a game launched
+  from the search, the list of the game's own system, with the game selected). The overlay home,
   which starts at that first launch, reset the hand-off signal
   (`service.bootanim.exit`) the framework reads as "the app has taken over", and
   it now restores the system and game the launch came from.
@@ -1385,14 +1548,27 @@ Multi-Disc (.m3u)** (on by default) hides the disc files the playlist names.
   more discs asks which disc to start, in every theme, with the disc played
   last selected, so A goes straight on. A playlist that names one disc, or
   none, starts as before. Quick Resume and the Recently Played
-  text list start the game without asking.
+  text list start the game without asking. The list looks like the theme's
+  own lists (XMB, DSi, Minima, ES-DE), has rows a fingertip tall and apart:
+  a tap starts that disc, a drag scrolls the list.
+- **Resume points:** RetroArch's auto save state (the resume point, when
+  Auto Load State is on) remembers the disc it was made on. If you pick
+  another disc, that disc starts fresh and the old resume point is kept
+  beside it as `<name>.nano-disc<N>.state.auto` (never deleted, hidden from
+  the game list); picking its disc again puts it back and resumes it. One
+  resume point is kept for each disc. Memory card saves are not touched.
+  Quick Resume and Recently Played keep resuming what is there.
+  Nano reads which disc a resume point is on from the resume point itself
+  when the core stores the disc's file name there; otherwise the disc Nano
+  recorded at its last pick decides, and one with no recorded disc either is
+  set aside and the disc starts fresh, never resumed.
 - **RetroArch** (a core that opens `.m3u`, such as Beetle PSX HW, PCSX
   ReARMed or Beetle Saturn) still gets the `.m3u`, so the game can change
   disc. Nano writes RetroArch's disc index file beside it before the launch
   (`<playlist name>.ldci`, with the chosen disc), and RetroArch's Change to
   Last Used Disc, on as shipped, starts the core on that disc.
-- **Emulators that can't open `.m3u`** (Flycast, ARMSX2, the YabaSanshiro and
-  Opera cores, any emulator whose file types leave `.m3u` out) and every
+- **Emulators that can't open `.m3u`** (Flycast, ARMSX2, YabaSanshiro 2, the Opera
+  core, any emulator whose file types leave `.m3u` out) and every
   standalone emulator get the chosen disc's own file. Nano remembers the
   choice for the next launch.
 - **Next disc in a game:** Anbernic + the left face button (printed Y on the
@@ -1486,7 +1662,7 @@ system partition, and writes `out/RG_Cube_Thimsy_OS_v1.0.pac`
   the mode table's own timing again (59.93 Hz, 297 MHz: build 43's module,
   `TABLE1440_SHA256` in `scripts/sprd_drm.py`, `47ad1bd2...`). Unset, the
   default, follows `EDID1440`, which is on by default in build 44
-  (`807b35cb...`): a 2560x1440 at 59 to 61 Hz that the monitor's EDID lists is
+  (`a26a8f82...`): a 2560x1440 at 59 to 61 Hz that the monitor's EDID lists is
   used instead, when the Cube can drive it. It has not run on an RG Cube yet
   (TODO.md, 1440p from the EDID (build 44 test)). It is the default, so the
   build keeps the release's name, with or without `EDID_1440=0`.
@@ -1562,7 +1738,7 @@ The tools it uses:
   the rest: the interrupt guard, the hot-plug fix, fix E and fix F. Each copy
   must be, byte for byte, the module `RELEASE_SHA256` in
   `scripts/sprd_drm.py` pins (MOD-Y1-E with fix F and EDID1440,
-  `807b35cb...`, for `vendor_dlkm` with `SYSTEM_IMG`; the plain module,
+  `a26a8f82...`, for `vendor_dlkm` with `SYSTEM_IMG`; the plain module,
   `ffa6102f...`, for recovery and for `vendor_dlkm` without it), or the build
   stops. `EDID_1440=0` gives `vendor_dlkm` build 43's module instead
   (`47ad1bd2...`, `TABLE1440_SHA256`: 2560x1440 always at the table's 59.93
@@ -1825,6 +2001,74 @@ keeps `keys/`, `key.properties` and keystores out of git. To ship a build:
    in `tests/e2e/test_offline_mods.py`. Bump `THIMSY_BUILD` in
    `tools/hakux/build.sh` before the next patch set.
 
+### YabaSanshiro 2 from source
+
+`tools/yabasanshiro2` builds the YabaSanshiro 2 APK in `mods/added-apps.txt`
+in Docker, the way `tools/hakux` builds hakuX:
+
+```sh
+docker compose run --rm yabasanshiro2
+```
+
+devMiyax publishes YabaSanshiro 2 only on Google Play and the App Store,
+plus its GPL source for the Android and iOS apps at
+https://www.yabasanshiro.com/download. `tools/yabasanshiro2/build.sh` fetches
+that source tarball (`yabasanshiro-src-1.20.55.tar.gz`, checked against its
+sha256), unpacks it in a new folder, applies the edits in
+`tools/yabasanshiro2/patches` (`series` says why each is needed), and builds
+the free build (package `org.devmiyax.yabasanshioro2`, Gradle's `release`
+variant, minified; the paid Pro build, `.pro`, is never built or mirrored) in
+the container: the project's own CMake build for the native core (arm64-v8a
+only, the devMiyax SH-2 dynarec), then its Gradle build with Gradle 8.13, AGP
+8.12.3 and Java 17. The source leaves out its two submodules, so `oboe`
+(1.10.0) and `rcheevos` (v12.5.0) come from their repositories at pinned
+commits, and the project's CMake downloads libchdr (a pinned commit of
+devmiyax/libchdr) and libpng 1.6.37 (sha256-pinned); the mirrored build's
+`-build-manifest.json` lists all of it. The build runs nothing downloaded
+that is not an Android SDK/NDK tool (`sdkmanager`, checked), Gradle (checked
+against Gradle's published sha256) or the project's own build files; the
+distribution's `gradle-wrapper.jar` is not the jar Gradle publishes for 8.13,
+so it is never run.
+
+The distribution has its keys removed (the Firebase, ad and OAuth values are
+the placeholder `REPLACE_WITH_YOUR_OWN_VALUE`), so this build has no cloud
+sign-in, cloud saves, ads or purchases; the emulator itself needs none of
+them. The ads SDK refuses the placeholder app ID as the app starts (thimsy1
+died before its first screen), so `patches/0004` gives it an ID of the right
+form that belongs to no account; with no Google Play services no ad loads. It writes to `out/yabasanshiro2/`:
+
+- `YabaSanshiro2-<version>-thimsy<N>.apk`, signed with a **throwaway debug
+  key** made inside the container (`work/yabasanshiro2/debugkey.jks`), not
+  Thimsy's. To ship it under Thimsy's key, re-sign it as the owner
+  (`apksigner sign --ks keys/<keystore> ...`): that changes its sha256, which
+  `mods/added-apps.txt` pins, and an installed copy from the first key can't
+  be updated by it (uninstall first, which deletes its data);
+- `...-source.tar.xz`: the source it was built from (the distribution as
+  patched, `oboe`, `rcheevos`, the licence texts and `tools/yabasanshiro2`),
+  which the GPL requires alongside the APK. Unpacked in a checkout of the
+  Thimsy commit that made it, it builds again (`docker compose run --rm -e
+  SOURCE_DIR=<its folder> yabasanshiro2`; libchdr, libpng and Gradle's
+  dependencies are still downloaded). The thimsy1 tarball was made before
+  `mirror-cmake-deps.sh` was added to the folder, so its `tools/yabasanshiro2`
+  lacks only that file and `build.sh`'s check that the folders match stops;
+  copy the checkout's `mirror-cmake-deps.sh` into the unpacked
+  `tools/yabasanshiro2` first (review50). `...-cmake-deps-source.tar.xz` holds the
+  source of those two downloads (libchdr at the commit the project's CMake pins,
+  libpng 1.6.37 with its pinned sha256; written by
+  `tools/yabasanshiro2/mirror-cmake-deps.sh`), so the mirror keeps the source of
+  everything linked in. The rebuilt APK has the same native
+  core, code and files as the mirrored one except `resources.arsc`, which
+  differs from build to build, so the APK itself is not byte-identical and
+  the mirrored file's sha256 (in the manifest) is the one that counts;
+- `...-build-manifest.json`: every source revision, patch, tool and output
+  sha256, and what the APK declares;
+- `YabaSanshiro2-LICENSE.txt` (the distribution's GPL texts) and `SHA256SUMS`.
+
+To mirror a build: upload those files to a release of this repo (`app-mirror-2`
+has thimsy1 and thimsy2, and a `SHA256SUMS` listing both), then put the APK's file name, `url` and `sha256` in its line in
+`mods/added-apps.txt` (`source=` is the mirrored source tarball) and bump
+`THIMSY_BUILD` in `tools/yabasanshiro2/build.sh` before the next patch set.
+
 ### Dolphin from source
 
 `tools/dolphin` builds Dolphin's Android app in Docker, for arm64-v8a only.
@@ -1960,6 +2204,10 @@ and its Java check the same way. Tests skip when what they need is missing.
   the vector logo and Android's Roboto, at the screen's own size, so they look
   the same and stay sharp on any screen, 640x480 included. The charging
   pictures and the fastboot logo are Anbernic's.
+- **Settings > Handheld settings** (full Android) shows the Thimsy logo as its icon, in place of
+  GammaOS's cube "G". `tools/branding/make_vector_icon.py` draws it from the same vector logo:
+  `python3 tools/branding/make_vector_icon.py installer/app/tool/thimsy.svg
+  packages/apps/Settings/res/drawable/ic_gammaos_toolbox.xml` (the file keeps its old name).
 - **Android's boot animation**, shown when the console boots into full
   Android, is the Thimsy logo fading in on the same midnight blue, in place
   of GammaOS's cube (`mods/58-bootanimation.sh`). It is drawn from the vector
@@ -2203,7 +2451,7 @@ The patched driver (`scripts/sprd_drm.py`):
 - treats a missing buffer as RGB instead of crashing.
 
 The build ships test 42's driver, MOD-Y1-E (`6eefac58...`), with fix F
-(`47ad1bd2...`) and, for the build 44 test, EDID1440 (`807b35cb...`; the
+(`47ad1bd2...`) and, for the build 44 test, EDID1440 (`a26a8f82...`; the
 build switch `EDID_1440=0` leaves it out). On an RG Cube the same driver without fix E (MOD-Y1) showed
 4K at 60 Hz 4:2:0 with correct colours (T3, below), and with fix E a sleep
 and wake with a monitor attached at 1080p60 (eleven times), an unplug and a
@@ -2443,7 +2691,9 @@ combination never run on an RG Cube.
 
 In Dual Screen mode both screens stay on. With the monitor as main screen
 (the default), games run on the monitor and Nano's menus show on the Cube's
-screen. Main Screen and Controller Focus (below) change that.
+screen. Main Screen (below) changes that. The controller never has focus on
+the second screen, whichever it is: buttons, sticks and keyboards go to the
+main screen only, and the second screen is for touch.
 - **Where apps open:** on the monitor, or on the Cube's screen while a game
   runs on the monitor. An app's options in Applications offer **Open on
   Monitor** and **Open on Built-in Screen**, and Nano remembers the choice for
@@ -2480,14 +2730,26 @@ screen. Main Screen and Controller Focus (below) change that.
   screen's own focus; the controller's buttons and sticks (Back included) go
   to the main screen's game whichever screen you touched last. Only a new
   app on the main screen, a change of the main screen (Main Screen, below)
-  or Controller Focus moves it. Outside Dual Screen (the Cube's screen
+  moves it. There is no setting that gives the controller to the other
+  screen. Outside Dual Screen (the Cube's screen
   alone, Mirror, Docked) Android's own rules apply, unchanged. The
   other screen is for touch: its app has its own focus and its keyboard shows
   there, so you can use a browser there while the game keeps every button
-  press. To use that app with the controller while the game runs, use
-  Controller Focus (below): Move to Main Screen is for the home or an app
-  on the main screen, not a game (Quick Menu > Second Screen App > Move to
-  Main Screen; the two apps swap). A USB or Bluetooth keyboard counts as the controller for
+  press. The Quick Menu and Applications are touch-only on the second screen
+  while a game runs on the main screen: the game keeps running and keeps the
+  controller (it isn't paused or frozen), and Nano doesn't read the buttons
+  for the menu. The Anbernic button still opens the Quick Menu (Anbernic +
+  Start opens Applications); a tap on the menu reaches only the menu, not the
+  app under it. Close the game from the menu, or hold Back 3 s, to get Nano's
+  own controller menus back. Plugging a monitor in never opens the Quick Menu
+  by itself. An app on the Cube's screen can't pull the game over to it, and
+  an app started in the background with no screen of its own opens on the
+  Cube's screen, not over the game. A text
+  field in an app on the second screen (the browser's address bar) opens
+  Android's own touch keyboard there, not Nano's keyboard. That app is for
+  touch only: to use it with the controller, move it to the main screen
+  (Quick Menu > Second Screen App > Move to Main Screen; the two apps swap;
+  for the home or an app on the main screen, not a game). A USB or Bluetooth keyboard counts as the controller for
   now: its keys go to the main screen's game too, so type into the other
   screen's app with the on-screen keyboard. A button pressed while the main
   screen's game is starting waits for it, and touches on the other screen
@@ -2497,7 +2759,7 @@ screen. Main Screen and Controller Focus (below) change that.
   Screen (below) swaps the screens from the menu.
 - **Keyboard:** one screen at a time has the keyboard. It is the screen you
   last touched (or clicked with a mouse), the screen where an app last came
-  to the front, or the screen Controller Focus last moved to. Tap a text
+  to the front. Tap a text
   field in the Cube's app and the keyboard opens there, while the game on
   the monitor keeps the controller. A game or app that comes to the front on
   the other screen takes the keyboard; tap the field again to get it back.
@@ -2515,10 +2777,31 @@ screen. Main Screen and Controller Focus (below) change that.
   - With the Cube's screen main, Nano works there as on a handheld, with
     touch. The monitor is the second screen: it shows only the app moved
     there (black with none), has no touch and no mouse pointer, and Nano
-    draws nothing on it. Controller Focus > Top Screen drives its app with
-    the controller, and Quick Menu > Second Screen App (Back, Close, Move to
+    draws nothing on it. Its app is for touch only (the controller never
+    goes there), and Quick Menu > Second Screen App (Back, Close, Move to
     Main Screen) works for it. Apps open on the Cube's screen then; Open on
     Monitor and Open on Built-in Screen apply while the monitor is main.
+  - With the Cube's screen main, the roles are the same as with the monitor
+    main, with the screens exchanged: the game, Nano's home and the controller
+    are on the Cube's screen (with its touch), and the monitor is the second
+    screen. The monitor has no touchscreen, so it is operated only by a
+    mouse. Nano shows its backdrop (the wave or your wallpaper) on it while
+    nothing else is there, also after a game closes. With a mouse connected,
+    the Quick Menu, Applications and the power-hold menu over a game go to
+    the monitor, touch-only, and the game is not paused (it keeps the
+    controller). With no mouse they stay on the Cube's screen and pause the
+    game, exactly as on a single screen, and the controller drives them (it
+    never has focus on the monitor).
+    Pop-ups, the home's menus and settings stay on the Cube's screen. Apps
+    and Android Settings open on the monitor only when you chose Open on
+    Monitor for them, mouse or not: Android's own mouse pointer stays on the
+    Cube's screen, so nothing could operate an app on the monitor (only
+    Nano's menus, which draw their own cursor, follow the mouse there).
+    Quick Menu > Second Screen App (Back, Close, Move to Main Screen) works
+    for it. Open on Monitor and Open on Built-in Screen
+    mean what they say with either screen main. With a mouse on the monitor,
+    the pointer is Nano's cursor there while a menu is up; Android's own
+    pointer for apps on the monitor is not proven.
   - A swap is refused while a game Nano started would restart on the new
     screen (an app in Android Games whose manifest doesn't say it is a
     game), while the DS player runs, while an emulator shows its second
@@ -2530,28 +2813,27 @@ screen. Main Screen and Controller Focus (below) change that.
     Nano says "The built-in screen is the main screen". Leaving Dual Screen
     or unplugging puts the game on display 0 as before (on the monitor in
     Docked); the app on the monitor closes.
-- **Controller Focus** (same place, same rule): **Main Screen** (the
-  default, the rule above), **Top Screen** or **Bottom Screen**. Top is the
-  monitor and Bottom the Cube's screen, as in the DSi home's top and bottom
-  screens, whichever of them is main. While a game or app Nano started is in
-  front, the controller (pads, the built-in controls, keyboards) goes to the
-  app on the chosen screen. With no app there it goes to the main screen; an
-  emulator's second screen alone is no app. Nano's home and menus always
-  take the controller. Back (a pad's B or the Cube's Back button) goes to the
-  app that has the controller. Home and Recents stay with the main screen,
-  and touch always goes to the screen you touch. A button or stick held while the
-  controller moves, or when Dual Screen ends, is let go in the app it was
-  pressed in.
+- **No Controller Focus** (removed 2026-12-10): the controller (pads, the
+  built-in controls, keyboards) never goes to the second screen, whichever
+  screen that is, and nothing is "focused" there for it. An old Controller
+  Focus setting is cleared the first time Nano starts, and does nothing
+  before that. Nano's own menus follow the same rule: over a game on the main
+  screen the Quick Menu and Applications are touch-only on the second
+  screen (above); with nothing running on the main screen (the home), and for
+  the controller view, they show on the main screen, where the buttons work.
+  The one exception is the dock notice (the dock needs its own charger), which
+  still shows on the Cube's screen and also closes with Cross or Circle.
 - **Keys:** the Anbernic button always opens the menu over the game, and Back
-  goes to the game (with Controller Focus, to the app that has the
-  controller). Quick Menu > Second Screen App > Back goes back in the
+  goes to the game, never to the second screen's app. Quick Menu > Second Screen App > Back goes back in the
   Cube's app; Close closes it.
 - **Switching over a game:** a switch to Dual Screen (from Docked, Mirror or
   the Cube's screen alone) and a monitor plugged in during Dual Screen no
   longer close the game. From Docked it keeps running on the monitor with its
   controller. A game that moves to the other screen gets that screen's size;
-  one that can't change size starts again, as before. The Cube's screen comes
-  on with Nano's menus. It takes about 0.7 s to come on, and the monitor's picture
+  one that can't change size starts again, as before. A switch made from the
+  Quick Menu leaves Nano's menus on the Cube's screen; a monitor plugged in
+  during a game no longer opens the Quick Menu by itself (review 49), so the
+  Cube's screen can stay dark until you press the Anbernic button. It takes about 0.7 s to come on, and the monitor's picture
   holds for that time. Switching back to Docked holds it for about 0.4 s. If
   a game closes while the Quick Menu is open, Back stays on Nano's home
   instead of showing the game's last frame. At 120 Hz the monitor still

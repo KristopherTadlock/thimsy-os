@@ -34,32 +34,34 @@ class DockerSetup(util.TestCase):
         text = compose()
         # arcadewrap (tools/arcade-core-wrap) builds in the hakuX image.
         self.assertEqual(re.findall(r"^    build: (\S+)$", text, re.M),
-                         [".devcontainer", "tools/hakux", "tools/hakux", "tools/dolphin"])
-        self.assertEqual(text.count('entrypoint: ["bash", ".devcontainer/as-owner.sh"]'), 4)
+                         [".devcontainer", "tools/hakux", "tools/hakux", "tools/dolphin", "tools/yabasanshiro2"])
+        self.assertEqual(text.count('entrypoint: ["bash", ".devcontainer/as-owner.sh"]'), 5)
         self.assertEqual(devcontainer()["build"]["dockerfile"], "Dockerfile")
         self.assertIn("--privileged", devcontainer()["runArgs"])
         # The build loop-mounts images; hakux, arcadewrap and dolphin, unprivileged, need SELinux labels
         # off to read the checkout.
         build, rest = text.split("\n  hakux:\n")
         hakux, rest = rest.split("\n  arcadewrap:\n")
-        arcadewrap, dolphin = rest.split("\n  dolphin:\n")
+        arcadewrap, rest = rest.split("\n  dolphin:\n")
+        dolphin, yabasanshiro2 = rest.split("\n  yabasanshiro2:\n")
         self.assertIn('\n    security_opt: ["label=disable"]\n', arcadewrap)
         self.assertNotIn("privileged: true", arcadewrap)
         self.assertIn("    image: thimsy-os-nano-hakux\n", arcadewrap)
         self.assertIn("\n    privileged: true\n", build)
-        for service in (hakux, dolphin):
+        for service in (hakux, dolphin, yabasanshiro2):
             self.assertNotIn("privileged: true", service)
             self.assertIn('\n    security_opt: ["label=disable"]\n', service)
         # docker stop gives the build time to clean up.
-        for service in (build, hakux, dolphin):
+        for service in (build, hakux, dolphin, yabasanshiro2):
             self.assertRegex(service, r"\n    stop_grace_period: \d+m\n")
 
     def test_images(self):
         for path in (os.path.join(DEV, "Dockerfile"), os.path.join(util.ROOT, "tools", "hakux", "Dockerfile"),
-                     os.path.join(util.ROOT, "tools", "dolphin", "Dockerfile")):
+                     os.path.join(util.ROOT, "tools", "dolphin", "Dockerfile"),
+                     os.path.join(util.ROOT, "tools", "yabasanshiro2", "Dockerfile")):
             text = util.slurp(path, text=True)
             # Google's Android tools are x86-64 only.
-            self.assertRegex(text, r"(?m)^FROM --platform=linux/amd64 ubuntu:\d+\.\d+$", path)
+            self.assertRegex(text, r"(?m)^FROM --platform=linux/amd64 ubuntu:\d+\.\d+(@sha256:[0-9a-f]{64})?$", path)
             # A failed download in a pipe fails the build.
             self.assertIn('SHELL ["/bin/bash", "-o", "pipefail", "-c"]', text, path)
 

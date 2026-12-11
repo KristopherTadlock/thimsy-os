@@ -761,6 +761,8 @@ void NanoMenu::buildSettingsTree() {
                "0:Off,0.5:0.5x,1.0:1x,1.5:1.5x,2.0:2x");
         b.toggle("usb_debug", "USB Debugging",
                  SettingSource::kGlobal, "adb_enabled", "0");
+        b.toggle("wifi_debug", "Wireless Debugging",
+                 SettingSource::kGlobal, "adb_wifi_enabled", "0");
       b.endCategory();
 
       b.beginCategory("sys_reset", "Reset Options");
@@ -1171,6 +1173,12 @@ void NanoMenu::settingsToggleValue(int nodeIdx) {
         newVal = isOn ? "false" : "true";
     } else {
         newVal = isOn ? "0" : "1";
+    }
+    // Wireless Debugging turns on only on a joined Wi-Fi network (as Android's own switch): with
+    // none, nothing is written and the switch stays Off; the notice says why.
+    if (adbWifiRefused(n.key.c_str(), newVal)) {
+        mDisplayDirty = true;
+        return;
     }
     writeSettingValue(n.source, n.key, newVal);
     {

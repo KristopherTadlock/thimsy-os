@@ -789,7 +789,11 @@ void NanoMenu::renderMinimaSidePanel(float rx, float ry, float rw, float rh) {
     // Scale the option-list row pitch + pill with the user font size (matches the home list) so the
     // options are not crowded at a large font. fg 1.0 = unchanged.
     const float lfg = (mUserFontScale > 0.05f) ? mUserFontScale : 1.0f;
-    const float listRowH = rowH * lfg;
+    // The disc picker's rows are a fingertip tall (nanodiscs::pickerRowPitch) and the pill is drawn at the
+    // usual height inside, so the touch row is bigger and the rows are apart; other lists are as before.
+    const float pillRowH = rowH * lfg;
+    const float listRowH = (!optSrc && dlgIsDiscList()) ? fmaxf(pillRowH, nanodiscs::pickerRowPitch((int)rw, (int)rh))
+                                                         : pillRowH;
     float panelW = fminf(rw * 0.60f, rw - pad * 2.0f);
     float px = rx + rw - panelW + (1.0f - ap) * panelW;             // slide in from the right
     drawQuad(px, ry, panelW, rh, 0.05f, 0.05f, 0.06f, 0.98f * ap);  // dark panel
@@ -866,8 +870,8 @@ void NanoMenu::renderMinimaSidePanel(float rx, float ry, float rw, float rh) {
             if (tw > maxW && maxW > 0.0f) { fs *= maxW / tw; tw = measureText(rows[i].c_str(), fs); }
             const float c = (i == sel) ? 0.0f : 1.0f;
             if (i == sel) {
-                float pillH = listRowH * 0.86f, pillW = fminf(tw + iconW + iconGap + btnPad * 2.0f, px + panelW - pad - listLeft);
-                drawRoundedRect(listLeft, rowY + listRowH * 0.07f, pillW, pillH, pillH * 0.5f, 1.0f, 1.0f, 1.0f, ap);
+                float pillH = pillRowH * 0.86f, pillW = fminf(tw + iconW + iconGap + btnPad * 2.0f, px + panelW - pad - listLeft);
+                drawRoundedRect(listLeft, rowY + (listRowH - pillH) * 0.5f, pillW, pillH, pillH * 0.5f, 1.0f, 1.0f, 1.0f, ap);
             }
             if (rowIcon) drawIconTex(rowIcon, listLeft + btnPad, rowY + (listRowH - iconW) * 0.5f, iconW, iconW, c, c, c, ap);
             drawText(rows[i].c_str(), listLeft + btnPad + iconW + iconGap, ty, fs, c, c, c, ap);

@@ -58,6 +58,17 @@ struct Choice {
 
 Choice choose(const std::vector<Display>& displays, int primaryPort, bool dualMode = false);
 
+// The display Nano's second-screen surfaces go on (swaproles49). Beside a monitor target it is the
+// panel (c.second). With the built-in screen as the main screen (panelIsMain: system_server's
+// sys.gammaos.display.main_now is "panel") it is the monitor beside it (c.secondMonitor): the roles are
+// the same, only the screens are exchanged. index -1: no second screen to draw on; monitor: it is the
+// monitor, which has no touchscreen.
+struct SecondScreen {
+    int index = -1;
+    bool monitor = false;
+};
+SecondScreen secondScreen(const Choice& c, bool panelIsMain);
+
 // A display SurfaceFlinger reports is a monitor, as system_server decides it
 // (GammaosScreenArrangement.externalIsMonitor): one the composer calls external while a DisplayPort
 // or HDMI connector has a monitor, and, on a device with two panels (where the composer calls the
@@ -79,6 +90,8 @@ struct LayerPlace {
 };
 LayerPlace rescuePlace(const std::vector<Display>& displays, const Choice& c, bool placed, uint32_t placedStack,
                        bool uiOnPanel = false);
+// uiOnPanel also covers the swapped arrangement (swaproles49): the panel is the target and Nano's UI is
+// up on the monitor beside it (c.secondMonitor), so the CPU Quick Menu goes there too.
 
 // Dual screen mode: what Nano shows, for where its UI draws.
 struct UiState {
@@ -86,11 +99,30 @@ struct UiState {
     bool media = false;         // a video, photo, PDF, music or ES-DE media viewer is up
     bool menu = false;          // the Quick Menu, Applications, the button map or the ES-DE menu
     bool settingsOpen = false;  // inside Nano's settings (past the Settings category itself)
+    // The UI would be touch-only there: it ignores the pad (NanoMenu::mDualTouchOnly, set when a game
+    // or app on the main screen keeps the controller; NanoSuspendPlan.h raiseTreatment).
+    bool touchOnly = false;
 };
 
 // The UI draws on the panel beside the monitor: over a game always (the game keeps the monitor),
-// else for the menus and settings; media and the home stay on the monitor.
+// else for the menus and settings; media and the home stay on the monitor. Owner rule 2026-12-10:
+// the controller never has focus on the second screen, so only a UI that ignores the pad (touchOnly)
+// draws there, with the dock notice excepted. A menu that needs the pad (the home's Quick Menu and
+// settings, with nothing on the main screen; the controller view) draws on the main screen as it
+// does on a single screen.
 bool uiOnPanel(const UiState& s);
+
+// Where a touchscreen's touches go (mainscr, 2026-12-09). With the monitor as the main screen the
+// built-in screen is a touchscreen beside it. Its touches are Nano's when the UI is on it (kPrimary,
+// the usual path), or when Nano's own pass draws touch zones on it while the UI stays on the monitor
+// (kPanel: the ES-DE game list beside the monitor's system view). Otherwise the panel is off or shows
+// another app, which takes the touch itself (kIgnore). panelZonesLive is what the panel pass really
+// registered in its last frame, so the route follows what is drawn and heals itself.
+// secondIsMonitor (swaproles49): the built-in screen is the main screen and the monitor the second. The
+// touchscreen is the main screen's then, so with Nano's UI on the monitor (which has no touchscreen)
+// its touches go to the game on the main screen: kIgnore.
+enum class TouchRoute { kIgnore, kPrimary, kPanel };
+TouchRoute touchRoute(bool targetMonitor, bool uiOnPanel, bool panelZonesLive, bool secondIsMonitor = false);
 
 // The dock notices (build 44, item docknotice2) show on the Cube's own screen. Docked with a monitor
 // as display 0 the panel is off, so Nano asks system_server for it: kPanelNoticeProp "1" makes docked

@@ -25,6 +25,16 @@
   },
   "playerList": [
     {
+      "name": "n64 - Joey64",
+      "uniqueId": "n64.com.joeysretro.joey64",
+      "description": "Supported extensions: n64, v64, z64, zip, 7z.",
+      "acceptedFilenameRegex": "^(.*)\\.(?:n64|v64|z64|zip|7z)$",
+      "amStartArguments": "-n com.joeysretro.joey64/com.joeysretro.joey64.MainActivity\n -a android.intent.action.VIEW\n -d {file.uri}",
+      "killPackageProcesses": false,
+      "killPackageProcessesWarning": true,
+      "extra": ""
+    },
+    {
       "name": "n64 - org.mupen64plusae.v3.fzurita",
       "uniqueId": "n64.org.mupen64plusae.v3.fzurita",
       "description": "Supported extensions: bin, n64, ndd, u1, v64, z64.",

@@ -2673,7 +2673,8 @@ void NanoMenu::esdeDocForAspect() {
 
 bool NanoMenu::esdeSplit() const {
     // Not under a player on the monitor: the theme's video would take its decoder.
-    return mDualPanel && !mUiOnPanel && !mSecondaryEglSurfaces.empty() && mPanelApp.empty() &&
+    // Only beside a monitor: a monitor as the second screen has no touchscreen for the game list.
+    return mDualPanel && mTargetMonitor && !mUiOnPanel && !mSecondaryEglSurfaces.empty() && mPanelApp.empty() &&
            !ndsPlayerActive();
 }
 

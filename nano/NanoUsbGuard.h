@@ -156,6 +156,8 @@ inline const char* screenOffClock(bool mtpActive, const char* userMode) {
 }
 
 constexpr int64_t kStallMs = 25000;                // a file received with no progress this long, the computer quiet: stuck
+constexpr int64_t kStallNoticeMs = 5000;           // a watched file with no progress this long: the transfer stopped (said once)
+constexpr int64_t kStallBusyNoticeMs = 60000;      // a watched file the same size this long, the card still busy (said once)
 constexpr int64_t kStallQuietBytes = 64 * 1024;    // the host moving less than this in a look is quiet (a computer's polls)
 constexpr int64_t kStallFreshMs = 15000;           // a file being received was written this recently when the flow stopped
 constexpr int64_t kStallRetryMs = 120000;          // at most one reset in this long
@@ -166,6 +168,7 @@ struct OpenFile {
     uint64_t key = 0;
     int64_t size = 0;
     int64_t ageMs = 0;   // since it was last written
+    uint64_t dev = 0;    // the storage it is on (st_dev), for storagePending
 };
 
 // One look (about once a second) for the stuck-transfer watchdog.
@@ -173,7 +176,7 @@ struct StallLook {
     bool up = false;               // File Transfer up with a computer, the host found
     int64_t bytes = -1;            // MTP's count (MtpCount::moved, -1 unreadable)
     bool detail = false;           // pendingIo and files were read (Stall::needsDetail asked for them)
-    bool pendingIo = false;        // an MTP thread waits on storage (state D), or the kernel still writes back
+    bool pendingIo = false;        // the storage still takes the copy (storagePending)
     std::vector<OpenFile> files;   // the storage files the host has open for writing (the other work's
                                    // in its process too: only the ones open when MTP's flow stopped are watched)
 };
@@ -190,6 +193,15 @@ struct StallLook {
 // writeback) is no ended transfer: the watchdog stays armed for the next file. Any byte of progress
 // starts the count again. Then one reset, and none until files move
 // again (and at most one per kStallRetryMs).
+//
+// The watch starts on the first quiet look, before anything says the transfer stopped: a copy the
+// card throttles parks the host's threads for a second or more between bursts, and each park is a
+// watch (it keeps the Cube awake, which is wanted). So the stop is told (takeStopNotice) only after
+// kStallNoticeMs with no progress at all, and once per watch: test 48 logged "stopped" 6+ times a
+// minute through a slow copy that never stopped. A stop the card's writeback (or another writer's:
+// pendingIo is system-wide) keeps busy is neither told nor reset, yet the watch keeps the Cube
+// awake; so a file that stays the same size for kStallBusyNoticeMs is told too, once per watch
+// (takeBusyNotice), and the log says why the Cube stays awake.
 class Stall {
 public:
     // This look needs pendingIo and files: a transfer moved and the host is quiet now.
@@ -198,13 +210,44 @@ public:
     bool update(const StallLook& look, int64_t nowMs);
     bool armed() const { return armed_; }
     bool watching() const { return !watch_.empty(); }   // a file is being received, and stopped
+    // Once per watch: the watched file made no progress for kStallNoticeMs (the computer quiet, the
+    // file the same size, the card idle). For the log; the reset is update()'s.
+    bool takeStopNotice() { const bool n = notice_; notice_ = false; return n; }
+    // Once per watch: the watched file kept its size for kStallBusyNoticeMs, but the card stayed
+    // busy all along (pendingIo), so it is not counted as stopped. For the log.
+    bool takeBusyNotice() { const bool n = busyNotice_; busyNotice_ = false; return n; }
+    // The storage devices the stopped copy goes to, for storagePending's storage busy: the watched
+    // files' while a stop is watched, however long ago they were last written; else the devices of
+    // the files written in the last kStallFreshMs (what a new watch takes). Empty: no file known.
+    // Not the files' age alone: a file that really stopped is older than kStallFreshMs 15 s into the
+    // stop, and then any storage device counted, so another app's writes to internal storage could
+    // hold off the reset of a stuck copy to the card for as long as they went on.
+    std::vector<uint64_t> copyDevs(const std::vector<OpenFile>& files) const;
 
 private:
+    void unwatch();
     void disarm();
     bool armed_ = false;
-    int64_t bytes_ = -1, lastMs_ = 0, quietMs_ = 0, resetMs_ = 0;
+    bool told_ = false, notice_ = false;   // this watch's stop was told; a notice not taken yet
+    bool busyTold_ = false, busyNotice_ = false;   // the same for the card still busy
+    int64_t bytes_ = -1, lastMs_ = 0, quietMs_ = 0, grewMs_ = 0, resetMs_ = 0;   // grewMs_: a watched file last grew
     std::vector<OpenFile> watch_;   // the files being received when the flow stopped
 };
+
+// The storage still taking a copy (StallLook::pendingIo): an MTP thread waits on it (state D), the
+// kernel still has kPendingKb or more to write back, or the device the copy goes to is busy
+// (storageBusy: io_ticks over half the time, or requests in flight for half a second, at the write
+// buffer's last looks; NanoWriteBuffer.h). The last is for the scaled write buffer: with the cap at
+// 4 MB for a slow card, the backlog is under kPendingKb while the card still works through what it
+// took, and MTP's thread is seen in D only at some looks. Without it a slow copy could be told as
+// stopped, and reset, while the card was still writing it. DEVS_KNOWN: the copy's own devices are
+// known (Stall::copyDevs not empty), and storageBusy is theirs: the backlog, which is the whole
+// system's, then does not count, or another app's writes to internal storage (an update, dex2oat,
+// with the buffer scaled up to 32-64 MB for it) would hold off the reset of a stuck copy to the card
+// for as long as they went on. A card still writing its own backlog is busy itself.
+inline bool storagePending(bool threadWaiting, int64_t pendingKb, bool storageBusy, bool devsKnown = false) {
+    return threadWaiting || storageBusy || (!devsKnown && pendingKb >= kPendingKb);
+}
 
 // MTP in use, for the nano_mtp wakelock, sys.gammaos.nano.mtp_active (the screen timeout) and the
 // clocks: files moving (Activity), or a transfer that stopped with a file half received, watched for

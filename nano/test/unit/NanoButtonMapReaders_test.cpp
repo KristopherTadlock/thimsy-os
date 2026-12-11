@@ -484,11 +484,7 @@ TEST(ButtonMapRetroArch, CoreOptionsAndSystems) {
     EXPECT_EQ("B", m["btn-1"]);
     EXPECT_EQ("A", m["btn-2"]);
     EXPECT_EQ(0u, m.count("btn-mode"));
-    // N64 on mupen64plus: the right stick is the C buttons.
-    m = rows(build(env("retroarch/shipped"), game("retroarch", "n64", "mupen64plus_next_gles3"), pad, cat()), pad);
-    EXPECT_EQ("Right stick Up", m["c-up"]);
-    EXPECT_EQ("L2", m["btn-z"]);
-    EXPECT_EQ("A", m["C-Right (hold R2)"]);
+    // (No N64 RetroArch core is shipped any more: Joey64 and M64Plus FZ are the Nintendo 64 emulators.)
 }
 
 // Beetle WonderSwan (libretro.c update_input): landscape X1-X4 on the D-pad, Y1-Y4 on R2/R1/L2/L1;
@@ -1210,7 +1206,7 @@ TEST(ButtonMapRead, EveryReaderTextIsTranslatable) {
         {"seedless", {"seedlessds"}}, {"hakux", {"hakux"}}};
     const std::vector<std::pair<std::string, std::string>> raCores = {
         {"snes9x", "snes"}, {"mgba", "gba"}, {"mesen", "nes"}, {"genesis_plus_gx", "genesis"},
-        {"mednafen_psx_hw", "psx"}, {"mupen64plus_next_gles3", "n64"}, {"fbneo", "arcade"}};
+        {"mednafen_psx_hw", "psx"}, {"fbneo", "arcade"}};
     int checked = 0;
     auto check = [&](const std::string& what, const std::string& text) {
         if (text.empty()) return;

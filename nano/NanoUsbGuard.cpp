@@ -44,6 +44,7 @@
 
 #include "NanoUsbGuard.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 
@@ -206,10 +207,29 @@ bool Stall::needsDetail(int64_t bytes) const {
     return armed_ && bytes_ >= 0 && bytes >= bytes_ && bytes - bytes_ < kStallQuietBytes;
 }
 
+std::vector<uint64_t> Stall::copyDevs(const std::vector<OpenFile>& files) const {
+    std::vector<uint64_t> out;
+    auto add = [&out](uint64_t dev) {
+        if (dev != 0 && std::find(out.begin(), out.end(), dev) == out.end()) out.push_back(dev);
+    };
+    if (!watch_.empty()) {
+        for (const OpenFile& w : watch_) add(w.dev);
+    } else {
+        for (const OpenFile& f : files)
+            if (f.ageMs <= kStallFreshMs) add(f.dev);
+    }
+    return out;
+}
+
+void Stall::unwatch() {
+    quietMs_ = grewMs_ = 0;
+    watch_.clear();
+    told_ = notice_ = busyTold_ = busyNotice_ = false;
+}
+
 void Stall::disarm() {
     armed_ = false;
-    quietMs_ = 0;
-    watch_.clear();
+    unwatch();
 }
 
 bool Stall::update(const StallLook& look, int64_t nowMs) {
@@ -226,20 +246,17 @@ bool Stall::update(const StallLook& look, int64_t nowMs) {
     }
     if (gap || moved < 0) {
         // Looks far apart (a suspended SoC, a stalled thread): nothing is known about the time between.
-        quietMs_ = 0;
-        watch_.clear();
+        unwatch();
         return false;
     }
     if (moved * 1000 >= kActiveBytesPerSec * dt) {   // files are moving
         armed_ = true;
-        quietMs_ = 0;
-        watch_.clear();
+        unwatch();
         return false;
     }
     if (!armed_) return false;
     if (moved >= kStallQuietBytes || !look.detail) {   // slow, but still moving
-        quietMs_ = 0;
-        watch_.clear();
+        unwatch();
         return false;
     }
     if (quietMs_ == 0) {
@@ -257,11 +274,12 @@ bool Stall::update(const StallLook& look, int64_t nowMs) {
             disarm();
             return false;
         }
-        quietMs_ = nowMs;
+        quietMs_ = grewMs_ = nowMs;
         return false;
     }
     // A thread still waiting on the card, or the kernel still writing back: the card is slow, not stuck.
     bool progress = look.pendingIo;
+    bool grew = false;
     for (OpenFile& w : watch_) {
         const OpenFile* now = nullptr;
         for (const OpenFile& f : look.files)
@@ -272,13 +290,20 @@ bool Stall::update(const StallLook& look, int64_t nowMs) {
         }
         if (now->size != w.size) {   // any byte is progress
             w.size = now->size;
-            progress = true;
+            grew = true;
         }
     }
-    if (progress) {
+    if (grew) grewMs_ = nowMs;
+    if (progress || grew) {
         quietMs_ = nowMs;
+        // Only the card busy, the file not a byte bigger for a minute: told once, as the stop is
+        // not (a hung card, or another writer keeping the writeback up, holds the watch for good).
+        if (!grew && !busyTold_ && nowMs - grewMs_ >= kStallBusyNoticeMs) busyTold_ = busyNotice_ = true;
         return false;
     }
+    // Told once per watch: a flicker of the card's writeback inside a real stop starts the count
+    // again, but is no new stop.
+    if (!told_ && nowMs - quietMs_ >= kStallNoticeMs) told_ = notice_ = true;
     if (nowMs - quietMs_ < kStallMs) return false;
     const bool again = resetMs_ != 0 && nowMs >= resetMs_ && nowMs - resetMs_ < kStallRetryMs;
     disarm();

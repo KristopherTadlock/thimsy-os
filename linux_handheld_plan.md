@@ -693,7 +693,7 @@ Checked 2026-11-24 against each project's release assets.
 
 **Recipes and the GPU.** Buildroot upstream packages none of RetroArch, the libretro cores, PPSSPP, ScummVM, mupen64plus, melonDS or Flycast, so each is a short `.mk` file of Thimsy's own: about 10 to 15 cores and 4 to 5 standalones for v1 (section 3.2; open question 23). Panfrost gives GLES 3.1 on both the RK3566's Mali-G52 and the H700's Mali-G31. PanVK, Mesa's Vulkan driver, refuses Bifrost GPUs unless `PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1` is set, so emulators with a Vulkan backend (PPSSPP, Flycast) default to GLES on RK3566 and H700.
 
-**Mapping to package profiles.** `device_profiles_plan.md` already recommends **Small** for the H700 and for RK3568-class chips. Small has no Dreamcast and no standalone N64 emulator (N64 is the `mupen64plus_next` core), and names SeedlessDS as the DS default. So:
+**Mapping to package profiles.** `device_profiles_plan.md` already recommends **Small** for the H700 and for RK3568-class chips. Small has no Dreamcast and no standalone N64 emulator (N64 is the `mupen64plus_next` core) (on Linux; Android's `mupen64plus_next` core was removed on 2026-12-10, `OWNER_DECISIONS_45.md` joey64def-2, and does not decide this), and names SeedlessDS as the DS default. So:
 
 - RK3566 and H700 Linux images are profile **Small**, with a `linux` column for substitutions: DS default is the melonDS DS core, since SeedlessDS is Android only.
 - On the 2 GB RK3566 devices, **Medium** is offered; that is where Flycast and PPSSPP's heavier defaults sit. Small on Linux does not gain Flycast (decision 12, decided autonomously 2026-11-25): Dreamcast stays on the 2 GB Medium image, so `device_profiles_plan.md` §5 needs no change for it.

@@ -44,7 +44,7 @@ const std::vector<Row> kRows = {
     // Required
     {"ps2", SEC_REQUIRED, true, "PlayStation 2", "ARMSX2", "", "Any other PS2 BIOS that ARMSX2 accepts is installed too."},
     {"vita", SEC_REQUIRED, true, "PS Vita", "Vita3K", "", "Free download from Sony, any version 3.60 or later."},
-    {"saturn", SEC_REQUIRED, true, "Saturn", "YabaSanshiro, Beetle Saturn", "", "Beetle Saturn needs the BIOS of the game's region."},
+    {"saturn", SEC_REQUIRED, true, "Saturn", "Beetle Saturn", "", "Beetle Saturn needs the BIOS of the game's region."},
     {"3do", SEC_REQUIRED, true, "3DO", "Opera", "", ""},
     {"lynx", SEC_REQUIRED, false, "Atari Lynx", "Beetle Lynx", "", ""},
     {"coleco", SEC_REQUIRED, false, "ColecoVision", "GearColeco", "", ""},
@@ -138,8 +138,8 @@ const std::vector<File> kFiles = {
     File{"vita", "PSVUPDAT.PUP", "System software", MATCH_PUP, 0, 0, "", "", REC_ALL, {S(SLOT_VITA3K, "")}},
     File{"vita", "PSP2UPDAT.PUP", "Font package", MATCH_PUP, 0, 0, "", "", REC_ALL, {S(SLOT_VITA3K, "")}},
 
-    // Saturn: YabaSanshiro reads saturn_bios.bin, then sega_101.bin, then mpr-17933.bin; Beetle
-    // Saturn sega_101.bin (Japan) and mpr-17933.bin (USA, Europe).
+    // Saturn: Beetle Saturn reads sega_101.bin (Japan) and mpr-17933.bin (USA, Europe). saturn_bios.bin
+    // (Japan v1.00) was the YabaSanshiro core's file; it is still copied for Japan, as a spare name.
     F("saturn", "mpr-17933.bin", "USA / Europe", 524288, "faa8ea183a6d7bbe5d4e03bb1332519800d3fbc3", "3240872c70984b6cbfda1586cab68dbe", REC_USA | REC_EUR, RA("")),
     F("saturn", "sega_101.bin", "Japan", 524288, "df94c5b4d47eb3cc404d88b33a8fda237eaf4720", "85ec9ca47d8f6807718151cbcca8b964", REC_JPN, RA("")),
     F("saturn", "saturn_bios.bin", "Japan v1.00", 524288, "2b8cb4f87580683eb4d760e4ed210813d667f0a2", "af5828fdff51384f99b3c4926be27762", 0, RA("", SLOTF_SATURN_SEL)),
@@ -928,12 +928,12 @@ const char* slotWhereMoved(int kind) {
         case SLOT_MUPEN: return "unchanged";
         case SLOT_PPSSPP_FONT: return "microSD card/emulator_config/ppsspp/PSP/flash0/font";
         case SLOT_SCUMMVM: return "unchanged";
-        case SLOT_AZAHAR: return "microSD card/emulator_config/azahar";
+        case SLOT_AZAHAR: return "unchanged (Azahar's folder stays on internal storage)";
         case SLOT_HAKUX: return "unchanged";
-        case SLOT_VITA3K: return "microSD card/emulator_config/vita3k (moves with Vita3K's memory card)";
+        case SLOT_VITA3K: return "unchanged (Vita3K's folder stays on internal storage)";
         case SLOT_SEEDLESSDS: return "unchanged";
         case SLOT_MAME4DROID: return "unchanged";
-        case SLOT_HAKUX_C: return "microSD card/emulator_config/hakux/native/hdd/Partition2";
+        case SLOT_HAKUX_C: return "unchanged";   // hakuX's hard disk stays on internal storage (hakuxhdd-1)
         default: return "";
     }
 }

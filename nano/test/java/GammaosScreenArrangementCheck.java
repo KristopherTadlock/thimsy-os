@@ -190,17 +190,6 @@ public final class GammaosScreenArrangementCheck {
         check("main: a trial of the panel", true, GammaosScreenArrangement.wantMainPanel("monitor", "panel"));
         check("main: other values are the monitor", false, GammaosScreenArrangement.mainIsPanel("Panel"));
 
-        // Controller Focus: main is display 0; top is the monitor, bottom the built-in screen.
-        check("focus main", -1, GammaosScreenArrangement.controllerDisplay("main", 3, false));
-        check("focus unset", -1, GammaosScreenArrangement.controllerDisplay("", 3, false));
-        check("focus top, monitor main", -1, GammaosScreenArrangement.controllerDisplay("top", 3, false));
-        check("focus bottom, monitor main", 3, GammaosScreenArrangement.controllerDisplay("bottom", 3, false));
-        check("focus top, panel main", 3, GammaosScreenArrangement.controllerDisplay("top", 3, true));
-        check("focus bottom, panel main", -1, GammaosScreenArrangement.controllerDisplay("bottom", 3, true));
-        check("focus bottom, no second screen", -1,
-                GammaosScreenArrangement.controllerDisplay("bottom", -1, false));
-        check("focus unknown value", -1, GammaosScreenArrangement.controllerDisplay("left", 3, false));
-
         // A swap of the main screen is refused while it would break something.
         check("swap: allowed", null, GammaosScreenArrangement.swapRefusal(true, false, false, false,
                 Long.MAX_VALUE));

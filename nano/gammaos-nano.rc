@@ -259,15 +259,39 @@ on property:init.svc.gammaos-nano=running
 # home's sys.gammaos.nano.own_timeout, set while it runs the screen timeout itself, and for
 # sys.gammaos.nano.adb_usb_pause (adbd's USB side waits while it is 1), which only the instance
 # holding the USB-C lock sets: either may hold it, and the other one's stop clearing it is said again
-# by the holder within a tick (NanoMenuMtp.cpp adbUsbTick).
+# by the holder within a tick (NanoMenuMtp.cpp adbUsbTick). The same for the kernel's write buffer,
+# which only the holder scales: the idle 32 MB again (as at post-fs-data below), so a cap scaled
+# down for a slow card is not left for a whole game when no Nano takes the lock over; a live holder
+# sees its cap changed at its next look and writes it again (NanoMenuMtp.cpp writeBufferLoop). And
+# a touch-only menu's hold on the panel's touches and the function button (dualfocus48;
+# NanoMenuOverlay.cpp panelTouchSync): a Nano that stopped with one up must not leave the panel's
+# app without touch or the game without the function button. (A crashed overlay is restarted, not
+# stopped: the new instance writes both again at its first look, and drop_input at its start.)
 on property:init.svc.gammaos-nano=stopped
     setprop sys.gammaos.nano.screen_hold 0
     setprop sys.gammaos.nano.own_timeout 0
     setprop sys.gammaos.nano.adb_usb_pause 0
+    write /proc/sys/vm/dirty_bytes 33554432
+    write /proc/sys/vm/dirty_background_bytes 16777216
+    setprop sys.gammaos.nano.touch_hold -1
+    setprop sys.gammaos.nano.touch_only 0
+    setprop sys.gammaos.nano.mouse_hold 0
+
+# A crashed overlay is restarted, not stopped: its holds go with it so the game keeps its touches and mouse
+# until the new process writes them (review51).
+on property:init.svc.gammaos-nano-overlay=restarting
+    setprop sys.gammaos.nano.touch_hold -1
+    setprop sys.gammaos.nano.touch_only 0
+    setprop sys.gammaos.nano.mouse_hold 0
 
 on property:init.svc.gammaos-nano-overlay=stopped
     setprop sys.gammaos.nano.overlay.screen_hold 0
     setprop sys.gammaos.nano.adb_usb_pause 0
+    write /proc/sys/vm/dirty_bytes 33554432
+    write /proc/sys/vm/dirty_background_bytes 16777216
+    setprop sys.gammaos.nano.touch_hold -1
+    setprop sys.gammaos.nano.touch_only 0
+    setprop sys.gammaos.nano.mouse_hold 0
 
 on property:apexd.status=ready
     start joypad_uevent_fixup
@@ -276,6 +300,20 @@ on property:sys.boot_completed=1
     start nano-seedrng-save
     start joypad_uevent_fixup
     start thimsy-dexopt
+
+# The kernel's write buffer: 32 MB before writes wait, 16 MB before it writes back, instead of
+# Android's 20 % and 10 % of RAM (about 1.2 GB on the RG Cube). A computer's copy to a slow SD card
+# filled that much, and every other write to the card waited behind it: saves took 19 s on average
+# and up to 75 s, and Nano froze (test 48). Set here so it holds before Nano runs and while no Nano
+# holds the USB-C lock; that Nano scales it while something is written and sets 32 MB again when
+# writing ends and at its start (NanoWriteBuffer.h, NanoMenuMtp.cpp writeBufferLoop). Writing the
+# *_bytes files sets the *_ratio ones to 0. post-fs-data: once /data is up, before the boot's own
+# large writes (an update's dexopt, the first boot's app installs). On a low-RAM device init.rc's
+# "on boot" sets dirty_background_ratio again; the kernel then writes back at half of dirty_bytes,
+# the same 16 MB, until Nano sets it.
+on post-fs-data
+    write /proc/sys/vm/dirty_bytes 33554432
+    write /proc/sys/vm/dirty_background_bytes 16777216
 
 # The CPU Quick Menu (nano-rescue, thimsy-os PLAN.md section 4): it watches the overlay's heartbeat
 # in /dev/nano and, when the overlay's GPU work is stuck (a game holding the GPU), the overlay is dead

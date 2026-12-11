@@ -50,7 +50,7 @@ inline const std::vector<std::string>& emulatorPkgs() {
         "com.retroarch.aarch64", "org.ppsspp.ppsspp", "com.flycast.emulator", "com.dsemu.drastic",
         "org.mupen64plusae.v3.fzurita", "com.armsx2", "org.scummvm.scummvm", "org.vita3k.emulator",
         "org.dolphinemu.dolphinemu", "org.azahar_emu.azahar", "com.rfandango.haku_x", "com.seedlessds.app",
-        "me.magnum.melondualds", "com.gammaos.drasticsf"};
+        "me.magnum.melondualds", "com.gammaos.drasticsf", "com.joeysretro.joey64"};
     return kPkgs;
 }
 

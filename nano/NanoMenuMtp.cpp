@@ -36,6 +36,11 @@
 // because its charger was not in first gets a notice saying so (noticeTick). It stays on the Cube's
 // own screen until it is closed or no longer true (dockNoticeTick). With no gadget, adbd's USB side
 // waits, so init no longer sets the gadget up again every second (adbUsbTick).
+//
+// The process that holds the USB-C lock also sizes the kernel's write buffer for the storage being
+// written (NanoWriteBuffer.h; writeBufferLoop, on a thread of its own): 32 MB while nothing is
+// written, scaled per device while something is, so a computer's copy to a slow card no longer
+// holds every other write to it (a game's save, Nano's gamelists) for a minute.
 
 #define LOG_TAG "GammaOSNano"
 
@@ -46,14 +51,17 @@
 #include "NanoPlatform.h"        // nanoplat: Power's charger reads, Display's dock-notice ask
 #include "NanoTypec.h"
 #include "NanoUsbGuard.h"
+#include "NanoWriteBuffer.h"
 
 #include <binder/IServiceManager.h>
 #include <cutils/properties.h>
 #include <dirent.h>
 #include <fcntl.h>
 #include <linux/input.h>
+#include <poll.h>
 #include <unistd.h>
 #include <sys/file.h>
+#include <sys/sysmacros.h>
 #include <sched.h>
 #include <pthread.h>
 #include <sys/resource.h>
@@ -302,12 +310,112 @@ bool mtpThreads(int pid, std::vector<usbguard::ThreadIo>& out, bool* waiting) {
     return true;
 }
 
-// The MTP host still taking data to storage: an MTP thread waits on it (mtpThreads), or the kernel
-// still has a lot to write back. A slow card looks like that, a stuck transfer does not.
-bool mtpStoragePending(bool threadWaiting) {
-    if (threadWaiting) return true;
+// The MTP host still taking data to storage (usbguard::storagePending): an MTP thread waits on it
+// (mtpThreads), the kernel still has a lot to write back, or the device the copy goes to is busy
+// (NanoMenu::mtpStorageBusy). A slow card looks like that, a stuck transfer does not.
+bool mtpStoragePending(bool threadWaiting, bool storageBusy, bool devsKnown) {
+    if (threadWaiting || storageBusy) return true;
+    if (devsKnown) return false;   // the backlog is the whole system's (usbguard::storagePending)
     char mem[4096];
-    return readProcFile("/proc/meminfo", mem, sizeof mem) && usbguard::meminfoPendingKb(mem) >= usbguard::kPendingKb;
+    const int64_t kb = readProcFile("/proc/meminfo", mem, sizeof mem) ? usbguard::meminfoPendingKb(mem) : -1;
+    return usbguard::storagePending(threadWaiting, kb, storageBusy, devsKnown);
+}
+
+// The write buffer's sysctls. Writing a *_bytes one sets its *_ratio to 0, so Android's 20 % and
+// 10 % of RAM are gone while Thimsy runs (gammaos-nano.rc writes them at boot too).
+constexpr const char* kDirtyBytes = "/proc/sys/vm/dirty_bytes";
+constexpr const char* kDirtyBackgroundBytes = "/proc/sys/vm/dirty_background_bytes";
+
+// A storage device the write buffer is sized for: its number (st_dev), where it is mounted, its
+// kind, its name below /sys/dev/block, its stat file (and its disk's, for a partition) and its
+// inflight file.
+struct WbufDisk {
+    uint64_t dev = 0;
+    writebuf::Kind kind = writebuf::Kind::Removable;
+    std::string where, name, stat, parentStat, inflight;
+};
+
+// The storage devices: the one behind /data (internal storage), and every volume vold mounts below
+// /mnt/media_rw (an SD card, a USB drive: public volumes) or /mnt/expand (a card adopted as internal
+// storage, which is still the card), on any device: nothing names mmcblk1 or sda. Each by the st_dev
+// of its mount's root, so a dm device behind /data (metadata encryption) is measured as itself (its
+// stat has io_ticks) and a card as its partition. A mount with no block device (FUSE, tmpfs: major
+// 0, such as a mount point vold made but has not mounted yet) is left out. Only stat() of mount roots
+// and sysfs reads: nothing here waits on a busy card.
+std::vector<WbufDisk> wbufFindDisks() {
+    std::vector<WbufDisk> out;
+    auto add = [&out](const std::string& where, writebuf::Kind kind) {
+        struct stat st;
+        if (stat(where.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || major(st.st_dev) == 0) return;
+        for (const WbufDisk& d : out)
+            if (d.dev == (uint64_t)st.st_dev) return;
+        char sys[64];
+        snprintf(sys, sizeof sys, "/sys/dev/block/%u:%u", major(st.st_dev), minor(st.st_dev));
+        WbufDisk d;
+        d.dev = st.st_dev;
+        d.kind = kind;
+        d.where = where;
+        d.stat = std::string(sys) + "/stat";
+        if (access(d.stat.c_str(), R_OK) != 0) return;
+        // Reads and writes in flight apart (the stat file's field 9 sums them): only writes keep a
+        // device counted as written (writebuf::Device::written). The partition's own, kept by 5.4.
+        d.inflight = std::string(sys) + "/inflight";
+        char link[256];
+        const ssize_t n = readlink(sys, link, sizeof link - 1);
+        if (n > 0) {
+            link[n] = 0;
+            const char* base = strrchr(link, '/');
+            d.name = base ? base + 1 : link;
+        } else {
+            d.name = sys + strlen("/sys/dev/block/");
+        }
+        // A partition (mmcblk1p1, sda1): its disk is the folder above, read only if the partition's
+        // own io_ticks never move (writebuf::Device::parentWanted).
+        if (access((std::string(sys) + "/partition").c_str(), F_OK) == 0) d.parentStat = std::string(sys) + "/../stat";
+        out.push_back(d);
+    };
+    add("/data", writebuf::Kind::Internal);
+    for (const char* root : {"/mnt/media_rw", "/mnt/expand"}) {
+        DIR* dir = opendir(root);
+        if (!dir) continue;
+        while (dirent* e = readdir(dir)) {
+            if (e->d_name[0] == '.') continue;
+            add(std::string(root) + "/" + e->d_name, writebuf::Kind::Removable);
+        }
+        closedir(dir);
+    }
+    return out;
+}
+
+// "dm-5 (/data), mmcblk1p1 (/mnt/media_rw/1234-ABCD)", for the log.
+std::string wbufNames(const std::vector<WbufDisk>& disks) {
+    std::string s;
+    for (const WbufDisk& d : disks) s += (s.empty() ? "" : ", ") + d.name + " (" + d.where + ")";
+    return s.empty() ? std::string("no storage device") : s;
+}
+
+bool wbufReadStat(const std::string& path, writebuf::DiskStat& out) {
+    char buf[256];
+    return readProcFile(path.c_str(), buf, sizeof buf) && writebuf::parseDiskStat(buf, out);
+}
+
+// Writes in flight (writebuf::parseInflight); left at -1 when the file cannot be read, and then only
+// the write rate counts.
+void wbufReadInflight(const std::string& path, writebuf::DiskStat& out) {
+    char buf[64];
+    if (!path.empty() && readProcFile(path.c_str(), buf, sizeof buf)) writebuf::parseInflight(buf, out);
+}
+
+// The write buffer's cap: vm.dirty_bytes, and half of it before the kernel writes back. The one that
+// must stay the smaller goes first (the background part when the cap goes down, the limit when it
+// goes up), so the background part is never over the limit between the two writes.
+bool wbufSetCap(int64_t cap, int64_t was) {
+    char limit[32], background[32];
+    snprintf(limit, sizeof limit, "%lld", (long long)cap);
+    snprintf(background, sizeof background, "%lld", (long long)(cap / 2));
+    if (was >= 0 && cap < was)
+        return writeSmallFile(kDirtyBackgroundBytes, background) && writeSmallFile(kDirtyBytes, limit);
+    return writeSmallFile(kDirtyBytes, limit) && writeSmallFile(kDirtyBackgroundBytes, background);
 }
 
 // The storage files the MTP host has open for writing (the file a computer sends goes there), looked
@@ -344,6 +452,7 @@ std::vector<usbguard::OpenFile> mtpHostWriteFiles(int pid) {
         if (stat(lower.empty() ? p : lower.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) continue;
         usbguard::OpenFile f;
         f.key = ((uint64_t)st.st_dev << 40) ^ (uint64_t)st.st_ino;
+        f.dev = st.st_dev;
         f.size = st.st_size;
         const int64_t mtimeMs = (int64_t)st.st_mtim.tv_sec * 1000 + st.st_mtim.tv_nsec / 1000000;
         f.ageMs = nowMs > mtimeMs ? nowMs - mtimeMs : 0;
@@ -623,7 +732,10 @@ bool adbOverNetwork() {
 }  // namespace
 
 // On a thread of its own, at normal priority: the render loop parks (a DS session, DRM sleep) and
-// runs at real-time priority, neither of which suits sysfs polling and starting a service.
+// runs at real-time priority, neither of which suits sysfs polling and starting a service. Started early
+// in readyToRun, before the startup's card reads (a computer's copy can hold them for minutes, and a
+// restarted Nano must take the MTP watch and its wakelock over at once); the render loop's call is
+// for a start that skipped it.
 void NanoMenu::typecStart() {
     if (mTypecThreadStarted) return;
     mTypecThreadStarted = true;
@@ -657,6 +769,7 @@ void NanoMenu::typecTick() {
         if (fd < 0) return;
         if (flock(fd, LOCK_EX | LOCK_NB) != 0) { close(fd); return; }
         mTypecLockFd = fd;   // held until the process exits
+        writeBufferStart();  // the lock holder sizes the write buffer, as it owns the MTP watch
     }
     if (mTypecPort.empty() || now - mTypecPortMs > 60000) {   // looked for again now and then (a late driver)
         const std::vector<typec::PortInfo> ports = typecPorts();
@@ -1175,10 +1288,10 @@ void NanoMenu::mtpActivityTick() {
     look.bytes = moved;
     if (look.up && mMtpStall.needsDetail(moved)) {
         look.detail = true;
-        look.pendingIo = mtpStoragePending(threadWaiting);
         look.files = mtpHostWriteFiles(pid);
+        look.pendingIo = mtpStoragePending(threadWaiting, mtpStorageBusy(look.files, now),
+                                           !mMtpStall.copyDevs(look.files).empty());
     }
-    const bool wasWatching = mMtpStall.watching();
     if (mMtpStall.update(look, now)) {
         // Whether Android's app freezer froze the host says why it stopped (only for the log).
         const char* frozen = mtpHostFrozen(pid) ? "frozen by Android" : "not frozen";
@@ -1189,8 +1302,14 @@ void NanoMenu::mtpActivityTick() {
         } else {
             ALOGW("usb: mtp transfer stuck (host pid %d %s), but no computer is seen here; not set up again", pid, frozen);
         }
-    } else if (mMtpStall.watching() && !wasWatching) {
-        ALOGI("usb: mtp transfer stopped with a file half received (host pid %d); watching it", pid);
+    } else if (mMtpStall.takeStopNotice()) {
+        // Not on every watch: a copy the card throttles starts one at each pause (Stall::takeStopNotice).
+        ALOGI("usb: mtp transfer stopped with a file half received (no progress for %lld s, the card idle, host pid %d); watching it",
+              (long long)(usbguard::kStallNoticeMs / 1000), pid);
+    } else if (mMtpStall.takeBusyNotice()) {
+        // Neither told as stopped nor reset while the card is busy, but still kept awake: say why.
+        ALOGI("usb: mtp transfer quiet with a file half received (no progress for %lld s, the card still busy, host pid %d); watching it",
+              (long long)(usbguard::kStallBusyNoticeMs / 1000), pid);
     }
     // Awake while files move and while a stopped transfer is watched, through to its reset
     // (usbguard::mtpInUse).
@@ -1216,6 +1335,130 @@ void NanoMenu::mtpActivityTick() {
     char off[PROPERTY_VALUE_MAX] = {};
     property_get("sys.gammaos.nano.screenoff", off, "0");
     if (off[0] == '1') nanoScreenOffClock();
+}
+
+// The storage a stopped copy goes to is busy (writebuf::storageBusy, from the write buffer's looks):
+// the devices of the files the stall watches, or of those it would watch (usbguard::Stall::copyDevs),
+// else any storage device. The last only with no file known: a create in flight has no file open
+// yet, and then storage busy only keeps the watch armed for the next file; with no watched file
+// nothing is reset either way.
+bool NanoMenu::mtpStorageBusy(const std::vector<usbguard::OpenFile>& files, int64_t nowMs) {
+    const std::vector<uint64_t> devs = mMtpStall.copyDevs(files);
+    std::lock_guard<std::mutex> g(mWbufLock);
+    return writebuf::storageBusy(mWbufBusy, devs, nowMs);
+}
+
+// The kernel's write buffer (NanoWriteBuffer.h): started once by the process that takes the USB-C
+// lock, so one process writes the sysctls, and the other Nano process takes over when that one dies.
+//
+// On a thread of its own rather than the USB-C loop: while something is written it looks every
+// 100 ms, and the USB-C loop's ticks (typecTick's port reads, mtpActivityTick's reads of the MTP
+// host's threads and open files, a role swap's waits) are paced at 500 ms and up to once a second
+// and may take a while; run five times as often they would cost more, and one slow tick would hold
+// a slow card's buffer up meanwhile. It costs nothing on the render thread. While nothing is written
+// it looks once a second: /proc/meminfo and each storage device's stat file (a few small reads).
+void NanoMenu::writeBufferStart() {
+    if (mWbufStarted) return;
+    mWbufStarted = true;
+    std::thread([this] { writeBufferLoop(); }).detach();
+}
+
+void NanoMenu::writeBufferLoop() {
+    pthread_setname_np(pthread_self(), "nano-wbuf");
+    // Normal priority (the USB-C thread it comes from runs at nice 10): a look that comes late lets
+    // a slow card's buffer stay too big under a copy. A look is a few small reads; it sleeps between.
+    setpriority(PRIO_PROCESS, gettid(), 0);
+    writebuf::Controller ctl;
+    std::vector<WbufDisk> disks = wbufFindDisks();
+    // A card inserted, ejected or pulled, a USB drive: /proc/self/mountinfo polls with POLLPRI when
+    // the mount table changes, and the devices are looked for again then (and when one's stat file
+    // cannot be read, at most every 5 s).
+    const int mounts = open("/proc/self/mountinfo", O_RDONLY | O_CLOEXEC);
+    ALOGI("write buffer: %lld MB while nothing is written; scaled for %s", (long long)(writebuf::kIdleCap / writebuf::kMiB),
+          wbufNames(disks).c_str());
+    bool failTold = false;
+    int64_t written = -1, debugMs = 0, scanMs = mtpNowMs();
+    std::vector<writebuf::DeviceLook> looks;
+    for (;;) {
+        const int64_t now = mtpNowMs();
+        bool rescan = false, unread = false;
+        if (mounts >= 0) {
+            pollfd p = {mounts, POLLPRI, 0};
+            rescan = poll(&p, 1, 0) > 0 && (p.revents & (POLLPRI | POLLERR)) != 0;
+        }
+        looks.clear();
+        for (const WbufDisk& d : disks) {
+            writebuf::DeviceLook l;
+            l.dev = d.dev;
+            l.kind = d.kind;
+            if (!wbufReadStat(d.stat, l.stat)) {   // gone (a card pulled): left out of this look
+                unread = true;
+                continue;
+            }
+            wbufReadInflight(d.inflight, l.stat);
+            if (!d.parentStat.empty() && ctl.parentWanted(d.dev)) wbufReadStat(d.parentStat, l.parent);
+            looks.push_back(l);
+        }
+        if (rescan || (unread && now - scanMs >= 5000)) {
+            scanMs = now;
+            std::vector<WbufDisk> found = wbufFindDisks();
+            bool same = found.size() == disks.size();
+            for (size_t i = 0; same && i < found.size(); i++) same = found[i].dev == disks[i].dev;
+            if (!same) ALOGI("write buffer: storage now %s", wbufNames(found).c_str());
+            disks.swap(found);   // looked at from the next look on
+        }
+        char mem[4096];
+        const int64_t kb = readProcFile("/proc/meminfo", mem, sizeof mem) ? usbguard::meminfoPendingKb(mem) : -1;
+        const writebuf::Step step = ctl.look(looks, kb >= 0 ? kb * 1024 : -1, now);
+        for (uint64_t dev : step.started) {
+            const writebuf::Device* d = ctl.device(dev);
+            for (const WbufDisk& w : disks) {
+                if (w.dev != dev || !d) continue;
+                // Once per device and copy (or install, or download): no line per step.
+                ALOGI("write buffer: %s (%s) is being written: scaling it from %lld MB (%s storage)", w.name.c_str(),
+                      w.where.c_str(), (long long)(d->cap() / writebuf::kMiB),
+                      d->kind() == writebuf::Kind::Internal ? "internal" : "removable");
+            }
+        }
+        if (step.cap >= 0) {
+            if (wbufSetCap(step.cap, written)) {
+                written = step.cap;
+            } else {
+                ctl.writeFailed();   // tried again at the next look
+                if (!failTold)
+                    ALOGW("write buffer: cannot write %s or %s (%lld MB); the kernel's buffer stays as it is",
+                          kDirtyBytes, kDirtyBackgroundBytes, (long long)(step.cap / writebuf::kMiB));
+                failTold = true;
+            }
+        } else if (written >= 0) {
+            // Set by someone else since (init's write of the idle cap when the other Nano process
+            // stops, gammaos-nano.rc): written again at the next look. Nothing else writes it.
+            char cur[32];
+            if (readProcFile(kDirtyBytes, cur, sizeof cur) && strtoll(cur, nullptr, 10) != written) {
+                ctl.writeFailed();
+                written = -1;
+            }
+        }
+        if (step.ended)
+            ALOGI("write buffer: all writing ended, back to %lld MB (it used %lld-%lld MB)",
+                  (long long)(writebuf::kIdleCap / writebuf::kMiB), (long long)(step.usedMin / writebuf::kMiB),
+                  (long long)(step.usedMax / writebuf::kMiB));
+        if (ctl.fast() && step.slowest != 0 && now - debugMs >= 10000) {   // at most every 10 s
+            debugMs = now;
+            const writebuf::Device* d = ctl.device(step.slowest);
+            for (const WbufDisk& w : disks)
+                if (w.dev == step.slowest && d)
+                    ALOGD("write buffer: %lld MB, following %s (%lld MB/s, %d%% busy)",
+                          (long long)(ctl.applied() / writebuf::kMiB), w.name.c_str(),
+                          (long long)(d->rate() / writebuf::kMiB), d->utilPct());
+        }
+        {
+            std::lock_guard<std::mutex> g(mWbufLock);
+            mWbufBusy = ctl.busyMarks();
+        }
+        const int64_t wait = now + step.nextMs - mtpNowMs();
+        if (wait > 0) usleep((useconds_t)(wait * 1000));
+    }
 }
 
 // A computer writes to storage over MTP (or did in the last 30 s): Nano's card scans wait.

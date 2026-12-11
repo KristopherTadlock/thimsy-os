@@ -254,9 +254,9 @@ static const SystemDef kXmbSystemDefs[] = {
     {"Game Boy Advance","GBA",  "gba",          "gpsp_libretro_android.so",                  "", "",
      0.36f, 0.25f, 0.63f, ".gba"},
     {"Nintendo 64",     "N64",  "n64",          "",
-     "org.mupen64plusae.v3.fzurita",
-     "-n org.mupen64plusae.v3.fzurita/paulscode.android.mupen64plusae.SplashActivity -a android.intent.action.VIEW -d {file.uri}",
-     0.00f, 0.60f, 0.00f, ".bin,.n64,.ndd,.u1,.v64,.z64"},
+     "com.joeysretro.joey64",
+     "-n com.joeysretro.joey64/com.joeysretro.joey64.MainActivity -a android.intent.action.VIEW -d {file.uri}",
+     0.00f, 0.60f, 0.00f, ".n64,.v64,.z64,.ndd,.d64,.zip,.7z"},
     {"Nintendo DS",     "NDS",  "nds",          "",
      "com.dsemu.drastic",
      "-n com.dsemu.drastic/.DraSticActivity -a android.intent.action.VIEW -d {file.uri} --activity-clear-task --activity-clear-top",
@@ -301,7 +301,9 @@ static void sortRomEntriesByDisplayName(std::vector<std::string>& roms,
 // ---------------------------------------------------------------------------
 
 void NanoMenu::initXmbSystems() {
-    esdeGamelistFlush();   // edits waiting for the gamelists, before they are read again
+    // Edits waiting for the gamelists go to the writer; none is waiting or being written here (at startup
+    // nothing was edited yet, and the reload from the render loop waits for the writer, esdeGamelistBusy).
+    esdeGamelistFlush();
     if (mEsdeSystemsAdopted) mEsdeApplyAfterLoad = true;   // the card's systems: then their emulators
     mEsdeSystemsAdopted = false;
     mXmbSystems.clear();
@@ -1043,6 +1045,7 @@ void NanoMenu::saveSystemsConfig(bool quiet) {
     // process's saves as an external edit.
     mSystemsCfgStamp = systemsConfigStamp();
     hakuxFoldersFollow();
+    romSeedFollow();
     esdeStoreSaveSystems();
 }
 
@@ -2084,6 +2087,9 @@ void NanoMenu::gsAutoAddTick() {
     if (!mBulkAddQuiet && !mPs3Stack.empty() && mPs3Stack.back().screenKind == GS_FOLDERBROWSE) mPs3Stack.pop_back();
     gsRefreshStackLevels();
     buildPs3Cats();
+    // The folders of an import that found nothing new seed the emulators too (systems linked before, another
+    // ROMs folder picked): the follower stops at once when nothing it follows changed.
+    romSeedFollow();
 
     if (mBulkAddQuiet && added == 0 && linked == 0) {
         if (!next.empty()) gsAutoAddFromRoot(next);
@@ -2246,6 +2252,21 @@ static std::string findCaseInsensitive(const std::string& parent, const std::str
     }
     closedir(d);
     return "";
+}
+
+std::vector<std::string> NanoMenu::romSeedCandidates(const XmbSystem& sys, const std::string& romsRoot) {
+    std::vector<std::string> out = buildScanCandidates(sys);
+    if (romsRoot.empty() || !sys.scanSources.empty() || nanoscummvm::listsGames(sys.romDir, sys.launchPkg)) return out;
+    for (const auto& a : getRomFolderAliases(sys.romDir)) {
+        std::string lowered;
+        for (char c : a) lowered += (char)((c >= 'A' && c <= 'Z') ? c + 32 : c);
+        bool off = false;
+        for (const auto& d : sys.disabledDefaultFolders) off = off || d == lowered;
+        if (off) continue;
+        const std::string dir = findCaseInsensitive(romsRoot, a);
+        if (!dir.empty()) out.push_back(dir);
+    }
+    return out;
 }
 
 // Lowercase a string in place (ASCII only) -- the scanners already do this inline
@@ -4129,7 +4150,7 @@ std::string raCoreLibrary(const std::string& coreSo) {
 
 // Whether a RetroArch core opens the playlist itself (its accepted extensions have the playlist's):
 // the system's list while the game uses the system's own core, else the emulator catalog's player
-// for that core (the system's platform first). A core that does not (YabaSanshiro, Opera) is
+// for that core (the system's platform first). A core that does not (Opera) is
 // handed the chosen disc's own file.
 bool NanoMenu::raCoreTakesM3u(const std::string& coreSo, int sysIdx, bool ownEmulator, const std::string& m3u) {
     if (coreSo.empty()) return false;
@@ -4162,6 +4183,18 @@ std::string NanoMenu::discLdciPath(const std::string& m3u, const std::string& co
     nanodiscs::readSaveSettings(discReadText(nanora::raRawPath(retroarchConfigFile()), 4u << 20), &dir);
     if (dir.sortByCore && !dir.inContentDir) dir.library = raCoreLibrary(coreSo);
     return nanodiscs::ldciPath(nanodiscs::saveFolder(dir, content), content);
+}
+
+// The playlist's auto save state (RetroArch's resume point) as apps see it, in the state folder
+// retroarch.cfg gives it; "" when that folder is not known.
+std::string NanoMenu::discStatePath(const std::string& m3u, const std::string& coreSo) {
+    const std::string content = nanolaunch::appVisiblePath(m3u);
+    nanodiscs::SaveDir dir;
+    dir.defaultDir = "/storage/emulated/0/RetroArch/states";   // savestate_directory "default" on the Cube
+    dir.sortByCore = false;                                    // sort_savestates_enable: off unless the cfg says so
+    nanodiscs::readStateSettings(discReadText(nanora::raRawPath(retroarchConfigFile()), 4u << 20), &dir);
+    if (dir.sortByCore && !dir.inContentDir) dir.library = raCoreLibrary(coreSo);
+    return nanodiscs::statePath(nanodiscs::saveFolder(dir, content), content);
 }
 
 // An .m3u of two or more discs asks which disc to start, on every launch (the last disc played
@@ -4246,7 +4279,7 @@ void NanoMenu::discChosen(int sel) {
         mDiscLaunch = answer;
         return;
     }
-    mDiscLaunch = DiscLaunch();   // a launch refused before its check leaves no answer behind
+    mDiscLaunch = DiscLaunch(); mLaunchSearchRom.clear();   // a launch refused before its check leaves no answer behind
 }
 
 // Writes RetroArch's disc index file for w.disc (in the spelling RetroArch's own file from an earlier
@@ -4257,6 +4290,72 @@ int NanoMenu::discWriteIndex(const DiscIndexWrite& w) {
     const std::string image = nanodiscs::ldciImagePath(discReadText(w.path, 1u << 20), w.discs, w.disc);
     return nanora::raReplaceFile(w.path, nanodiscs::ldciText(w.disc, image),
                                  [](bool, const std::string&) { return true; });
+}
+
+// A picker launch of a RetroArch playlist, settled: the disc index file for w.disc, then the playlist's
+// resume point (the auto save state) against that disc, and Nano's record of both. RetroArch loads the
+// auto state after the disc index file, and a state puts back the disc it was made on, so a state of
+// another disc is put aside (nanodiscs::swapState: renamed, kept) and the chosen disc starts fresh;
+// the same disc resumes. afterClose: the game under the overlay is closed, and RetroArch may have
+// written its own disc index file as it closed (a time later than Nano's write): the state then is on
+// that disc. 0, or the errno of the disc index file.
+// The modification time of PATH in nanoseconds; -1 when it cannot be read.
+static long long discMtimeNs(const std::string& path) {
+    struct stat st;
+    if (path.empty() || stat(path.c_str(), &st) != 0) return -1;
+    return (long long)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec;
+}
+
+int NanoMenu::discSettle(const DiscIndexWrite& w, bool afterClose) {
+    int stateDisc = w.stateDisc;
+    if (afterClose) {
+        // RetroArch rewrote the file as it closed when it now names another disc than Nano wrote, or
+        // was written since (to the nanosecond where the card keeps it: the close can land within the
+        // same second as Nano's write).
+        long long t = -1;
+        const int idx = nanodiscs::readLdci(w.path, &t);
+        const bool rewritten = w.writtenNs > 0 ? discMtimeNs(w.path) != w.writtenNs
+                                               : w.writtenTime > 0 && t > w.writtenTime;
+        if (idx >= 0 && (idx != w.disc || rewritten)) stateDisc = idx;
+    }
+    const int err = discWriteIndex(w);
+    if (err) return err;   // the disc is launched on its own: the playlist's state is not involved
+    int after = stateDisc, result = 0;
+    if (!w.statePath.empty()) {
+        errno = 0;
+        // The states are read first (a state's own content names its disc): what they hold wins over
+        // the record's word and the disc index file's, which only guess (nanodiscs::swapState).
+        const nanodiscs::StateSwap s = nanodiscs::swapState(w.statePath, stateDisc, w.disc, &w.discs);
+        const int swapErr = errno;
+        if (s.realDisc >= 0 && s.realDisc != stateDisc)
+            ALOGI("NanoMenu: %s: state says disc %d, record said disc %d", w.m3u.c_str(), s.realDisc + 1, stateDisc + 1);
+        if (s.relabelledTo != -2)
+            ALOGI("NanoMenu: %s: the state put aside for disc %d holds disc %d: kept as %d, not restored", w.m3u.c_str(),
+                  w.disc + 1, s.relabelledTo + 1, s.relabelledTo + 1);
+        stateDisc = s.stateUsed;
+        const bool asideFailed = !s.ok && s.stashedAs == -2 &&
+                                 (s.step == nanodiscs::StateStep::StashThenFresh ||
+                                  s.step == nanodiscs::StateStep::StashThenRestore);
+        if (asideFailed) {
+            // The other disc's state is still the resume point (and stays recorded as that disc's), and
+            // RetroArch would load it over the chosen disc: an error, so a launch from the home starts
+            // the disc on its own instead (discLaunchFile; the overlay's launch is already under way).
+            ALOGW("NanoMenu: cannot set the resume point of %s aside: %s", w.m3u.c_str(), strerror(swapErr));
+            result = swapErr ? swapErr : EIO;
+        } else {
+            // Set aside or restored, or a restore that failed: RetroArch starts on the chosen disc
+            // (fresh when its own state could not be put back) and saves its state there.
+            after = w.disc;
+        }
+        ALOGI("NanoMenu: disc %d of %s: resume point on disc %d, step %d, put aside as %d, restored %d", w.disc + 1,
+              w.m3u.c_str(), stateDisc + 1, (int)s.step, s.stashedAs + 1, s.restored ? 1 : 0);
+    }
+    // The record follows the disc index file just written, so its time is not taken for RetroArch's.
+    long long ldciTime = -1;
+    nanodiscs::readLdci(w.path, &ldciTime);
+    if (!nanodiscs::writeRecord(kDiscRecordFile, w.m3u, w.disc, -1, after, ldciTime > 0 ? ldciTime : 0))
+        ALOGW("NanoMenu: cannot record the resume point of %s", w.m3u.c_str());
+    return result;
 }
 
 // The file the emulator is handed for disc `disc` of a playlist, in the playlist's own form, into
@@ -4282,11 +4381,46 @@ bool NanoMenu::discLaunchFile(const std::string& m3u, int disc, bool raM3u, cons
             w.path = discRawPath(ldci);
             w.discs = asCore;
             w.disc = disc;
-            const int err = discWriteIndex(w);
-            if (err == 0) {
-                if (again) *again = std::move(w);
-                return true;
+            w.m3u = m3u;
+            // The resume point's disc as it is known now, before this launch rewrites the disc index
+            // file (whose index would then be the launch's, not the state's).
+            const std::string state = discStatePath(m3u, coreSo);
+            if (!state.empty()) {
+                w.statePath = discRawPath(state);
+                long long t = -1;
+                const int idx = nanodiscs::readLdci(w.path, &t);
+                w.stateDisc = nanodiscs::stateDiscOf(nanodiscs::readRecordEntry(kDiscRecordFile, m3u), idx, t);
+                if (again) {
+                    // The overlay records this disc now and settles it only after the game closes: what the
+                    // state's own content says goes in the record already (discSettle reads it again then).
+                    const int real = nanodiscs::stateFileDisc(w.statePath, asCore);
+                    if (real >= 0 && real != w.stateDisc) {
+                        ALOGI("NanoMenu: %s: state says disc %d, record said disc %d", m3u.c_str(), real + 1, w.stateDisc + 1);
+                        w.stateDisc = real;
+                    }
+                }
             }
+            int err;
+            if (again) {
+                // A game runs under the overlay and RetroArch saves its state and disc index file as it
+                // closes: the overlay settles it all once it is closed. Written now too, and the time
+                // noted, to tell RetroArch's own write after.
+                err = discWriteIndex(w);
+                if (err == 0) {
+                    nanodiscs::readLdci(w.path, &w.writtenTime);
+                    w.writtenNs = discMtimeNs(w.path);
+                    // The record follows Nano's write: should the settle never run (a launch that waits
+                    // and is dropped, Nano ending first), a later pick must not take this write for
+                    // RetroArch's (stateDiscOf: a disc index file newer than the record's).
+                    if (!nanodiscs::writeRecord(kDiscRecordFile, m3u, disc, -1, w.stateDisc,
+                                                w.writtenTime > 0 ? w.writtenTime : 0))
+                        ALOGW("NanoMenu: cannot record the resume point of %s", m3u.c_str());
+                    *again = std::move(w);
+                }
+            } else {
+                err = discSettle(w, false);
+            }
+            if (err == 0) return true;
             ALOGW("NanoMenu: cannot write %s (%s): disc %d launched on its own", ldci.c_str(), strerror(err), disc + 1);
         }
         // RetroArch's save folder is not known or cannot be written: the disc on its own.
@@ -4417,6 +4551,7 @@ void NanoMenu::launchXmbGame() {
             }
         }
 
+        noteLaunchPlace(-1, re.romPath);   // a search hit: the menu returns to the game's own system list
         esdeGamelistPlayed(re.romPath);
         // Move to front of recent list -- only on disk, not in-memory.
         // Modifying the vector causes a visible shuffle during the
@@ -4700,6 +4835,7 @@ void NanoMenu::launchXmbGame() {
                 // Record in Recently Played, same as the normal launch tail (this
                 // intercept returns before that call), so drastic-nano games show
                 // up in the Recently Played row.
+                noteLaunchPlace(sysIdx, mXmbSystems[sysIdx].roms[gameIdx]);
                 addXmbRecent(sysIdx, gameIdx);
                 mDrasticNanoPending = true;
                 mSearchActive = false;
@@ -4751,20 +4887,18 @@ void NanoMenu::launchXmbGame() {
     }
 
     // Record in recently played
-    if (!mSearchActive) {
-        addXmbRecent(sysIdx, gameIdx);
-    } else {
-        addXmbRecent(sysIdx, gameIdx);
-    }
+    noteLaunchPlace(sysIdx, mXmbSystems[sysIdx].roms[gameIdx]);   // a global-search hit: the menu returns to its game
+    addXmbRecent(sysIdx, gameIdx);
 
     mSearchActive = false;
     mOskActive = false;
 
-    // Save return state
+    // Save return state (the legacy carousel). A search hit used to be written as the system under the
+    // cursor before the search with the hit's game number, a wrong game; it is the launched game now.
     {
         char buf[32];
-        if (!mSearchActive && mXmbSystemIndex >= 0) {
-            snprintf(buf, sizeof(buf), "%d", mXmbSystemIndex);
+        if (sysIdx >= 0) {
+            snprintf(buf, sizeof(buf), "%d", sysIdx);
             property_set("sys.gammaos.nano.xmb_return_sys", buf);
             snprintf(buf, sizeof(buf), "%d", gameIdx);
             property_set("sys.gammaos.nano.xmb_return_game", buf);
