@@ -2171,8 +2171,7 @@ TEST(ButtonMapLinux, PaddsAutoconfigWinsOverRetroarchCfg) {
     nanotest::TempDir t("bmaplinux");
     const std::string r = realDir(t);
     copyTree(nanotest::fixture("buttonmap/linux/retroarch"), r);
-    writeFile(r + kLinuxRaCfg, slurp(r + kLinuxRaCfg) + "joypad_autoconfig_dir = \"~/.config/retroarch/autoconfig\"
-");
+    writeFile(r + kLinuxRaCfg, slurp(r + kLinuxRaCfg) + "joypad_autoconfig_dir = \"~/.config/retroarch/autoconfig\"\n");
     const ReaderEnv e = linuxEnvAt(r);
     const PadModel pad = thimsyPad();
     const Context c = game("retroarch", "snes", "snes9x");

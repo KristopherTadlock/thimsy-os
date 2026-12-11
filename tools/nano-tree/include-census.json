@@ -292,6 +292,7 @@
     "nano:NanoHotkeyCombo.h",
     "nano:NanoJson.h",
     "nano:NanoPackageMatch.h",
+    "nano:NanoPadMerge.h",
     "nano:NanoPadStandard.h",
     "nano:NanoSystemsHeal.h"
    ]

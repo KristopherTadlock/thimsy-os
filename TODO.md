@@ -1173,6 +1173,8 @@ The merge brought nano-144 from 20cd092f to 035bd163 (69 commits: build 49 to 51
 ### linux-next unfinished tasks (W40, 2026-12-11): one pull request each
 The task list `linux-next-unfinished-tasks.md`, done one task at a time, each in its own pull request (DECISIONS.md CU-W40-A1-1 onward).
 - [x] A1, first build window for the host and unit programs (W40-A1, 2026-12-11): every C++ suite of `tests/run.sh cxx` and thimsy-stage's builds with GCC 13 and passes, but the two Linux platform cases A2 lists (CU-W40-A1-1 to 5).
+- [x] A2, the tests that failed (W40-A2, 2026-12-11): tests/unit's HostTests under GCC 13, the GoogleTest stand-in's trace, `test_thimsy_prompt`'s banners, `test_rcs_runs_s_scripts_in_order`, `display_test` and `launcher_test` pass; the whole unit set (`check-unit`) builds and passes, and three real bugs are fixed on the way (CU-W40-A2-1 to 5).
+- [ ] A3: run `check-unit` with `NANO_DATA` in `tests/run.sh cxx`, so the programs check-unit-0 leaves out (the button map among them) are built every time.
 - [ ] A1, still to build: Nano's CMake configure and `thimsy-nano` (needs `libtinyxml2-dev` on the build machine, CU-W40-A1-2), the image decoder's JPEG, WebP, GIF and AVIF cases (their development packages), and the Buildroot image through `linux/build.sh`.
 
 ### Catch-up registries (REG-NANO, wave 1 of linux-catchup-plan-v2, 2026-12-07): written, uncompiled
