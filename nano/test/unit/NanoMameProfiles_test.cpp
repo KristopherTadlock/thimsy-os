@@ -10,6 +10,7 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <vector>
 
 #include "NanoOwnedFiles.h"
 #include "NanoRaConfig.h"
@@ -76,6 +77,39 @@ TEST(MameProfiles, OptFileFromTheConfigFolder) {
               nanora::mameOptFor("rgui_config_directory = \"~/.config/retroarch/config\"\n", "/d", home));
     EXPECT_EQ("/storage/1234-ABCD/RetroArch/config/MAME/MAME.opt",
               nanora::mameOptFor("rgui_config_directory = \"/storage/1234-ABCD/RetroArch/config\"\n", "/d", home));
+}
+
+// W40-D2d: the options file a core reads, as the button map's reader picks it, with the same folder
+// rule as MAME's.
+TEST(CoreOptionsFile, FromTheConfigFolderAndItsGlobalSetting) {
+    const auto home = [](const std::string& p) { return p.compare(0, 2, "~/") == 0 ? "/storage" + p.substr(1) : p; };
+    EXPECT_EQ("/storage/.config/retroarch/config/Beetle PSX HW/Beetle PSX HW.opt",
+              nanora::coreOptFor("rgui_config_directory = \"~/.config/retroarch/config\"\n", "/d", "Beetle PSX HW", home));
+    EXPECT_EQ("/d/Beetle PSX HW/Beetle PSX HW.opt", nanora::coreOptFor("", "/d", "Beetle PSX HW", home));
+    EXPECT_EQ("/d/retroarch-core-options.cfg",
+              nanora::coreOptFor("global_core_options = \"true\"\n", "/d", "Beetle PSX HW", home));
+    EXPECT_EQ("/d/Beetle PSX HW/Beetle PSX HW.opt",
+              nanora::coreOptFor("global_core_options = \"false\"\n", "/d", "Beetle PSX HW", home));
+    // A library name that is no file name is never written.
+    for (const char* bad : {"", ".", "..", "a/b", "../x", "a\nb"})
+        EXPECT_EQ("", nanora::coreOptFor("", "/d", bad, home)) << bad;
+    // mameOptFor keeps its folder rule (it never followed global_core_options).
+    EXPECT_EQ("/d/MAME/MAME.opt", nanora::mameOptFor("global_core_options = \"true\"\n", "/d", home));
+}
+
+TEST(CoreOptionsFile, OncePerFolderFromEachConfig) {
+    nanotest::TempDir t("coreopts");
+    put(t / "a/retroarch.cfg", "rgui_config_directory = \"" + (t / "cfgA") + "\"\n");
+    put(t / "b/retroarch.cfg", "rgui_config_directory = \"" + (t / "cfgA") + "\"\n");
+    const auto same = [](const std::string& p) { return p; };
+    EXPECT_EQ((std::vector<std::string>{t / "cfgA/Core/Core.opt"}),
+              nanora::coreOptFiles({t / "a/retroarch.cfg", t / "b/retroarch.cfg", ""}, t / "d", "Core", same));
+    put(t / "b/retroarch.cfg", "rgui_config_directory = \"default\"\n");
+    EXPECT_EQ((std::vector<std::string>{t / "cfgA/Core/Core.opt", t / "d/Core/Core.opt"}),
+              nanora::coreOptFiles({t / "a/retroarch.cfg", t / "b/retroarch.cfg"}, t / "d", "Core", same));
+    // A config not there yet names the default folder (RetroArch's own default).
+    EXPECT_EQ((std::vector<std::string>{t / "d/Core/Core.opt"}),
+              nanora::coreOptFiles({t / "none/retroarch.cfg"}, t / "d", "Core", same));
 }
 
 TEST(MameProfiles, NoFileWritesNothing) {

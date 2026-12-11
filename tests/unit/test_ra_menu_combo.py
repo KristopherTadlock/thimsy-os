@@ -13,7 +13,9 @@ from tests.unit import test_nano_units as units
 FIXTURE = os.path.join(util.TESTS, "fixtures", "nano_hotkeys")
 TESTS = ("RaMenuCombo.MovesToHoldStartAndBack", "RaMenuCombo.UniversalHotkeysOffPutsItBack",
          "RaMenuCombo.ACopyOfAMovedConfigIsPutBack", "RaMenuCombo.TheUsersValuesStay",
-         "RaMenuCombo.NotWhileRetroArchRuns", "RaMenuCombo.NoStickClicksKeepsItWhereRetroArchShipsIt")
+         "RaMenuCombo.NotWhileRetroArchRuns", "RaMenuCombo.NoStickClicksKeepsItWhereRetroArchShipsIt",
+         "CoreOptions.AMissingFileIsMadeWithTheValue", "CoreOptions.TheUsersValueStays",
+         "CoreOptions.NotWhileRetroArchRunsButWithHotkeysOff")
 
 
 class Sync(util.TestCase):

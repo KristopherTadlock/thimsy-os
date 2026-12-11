@@ -443,3 +443,83 @@ TEST(CoreHidden, NamedByAnyShownDefinition) {
 }
 
 }  // namespace
+
+// W40-D2d: the definitions' core_options (CU-CORES-4), for the hotkey provisioning to write ifUnset.
+const char kBeetlePsxHw[] = R"({"schema": 1, "id": "mednafen-psx-hw", "name": "Beetle PSX HW", "kind": "retroarch",
+  "systems": ["psx"], "extensions": "core_info",
+  "cores": {"dir": "/usr/lib/libretro", "info_dir": "/usr/share/libretro/info"},
+  "devices": {"not_families": ["h700"]},
+  "core_options": [
+    {"devices": {"families": ["rk3588"]}, "options": {"beetle_psx_hw_renderer": "software"}},
+    {"options": {"beetle_psx_hw_renderer": "hardware", "beetle_psx_hw_bios_skip": "enabled"}}
+  ],
+  "launch": {"linux": [{"id": "mednafen-psx-hw", "argv": ["/usr/bin/retroarch", "-L", "{core.path}", "{file.path}"],
+                        "core": "mednafen_psx_hw", "core_file": "{core}_libretro.so", "hook": "linked"}]}})";
+
+TEST_F(DefinitionsTest, CoreOptionsForTheDeviceByTheCoresLibraryName) {
+    define(emudefs::kImageDir, "mednafen-psx-hw", kBeetlePsxHw);
+    mkdirs(root + "/usr/lib/libretro");
+    mkdirs(root + "/usr/share/libretro/info");
+    // Not on the image yet: nothing to set.
+    EXPECT_TRUE(make({"rk3588", 8192})->coreOptions().empty());
+    writeText(root + "/usr/lib/libretro/mednafen_psx_hw_libretro.so", "\x7f" "ELF");
+    // No info file, so no library name to name the options file by: left out.
+    EXPECT_TRUE(make({"rk3588", 8192})->coreOptions().empty());
+    writeText(root + "/usr/share/libretro/info/mednafen_psx_hw_libretro.info",
+              "display_name = \"Sony - PlayStation (Beetle PSX HW)\"\ncorename = \"Beetle PSX HW\"\n");
+
+    // A device the first entry names: its value first, the later entry adds only the key it lacks.
+    auto c = make({"rk3588", 8192})->coreOptions();
+    ASSERT_EQ(c.size(), 1u);
+    EXPECT_EQ(c[0].library, "Beetle PSX HW");
+    EXPECT_EQ(c[0].options, (std::vector<std::pair<std::string, std::string>>{
+                                {"beetle_psx_hw_renderer", "software"}, {"beetle_psx_hw_bios_skip", "enabled"}}));
+    // Another device, and an unknown one (a devices block applies only where its facts are known).
+    for (const emudefs::DeviceFacts& f : {emudefs::DeviceFacts{"sm8250", 8192}, emudefs::DeviceFacts{"", 0}}) {
+        c = make(f)->coreOptions();
+        ASSERT_EQ(c.size(), 1u) << f.family;
+        EXPECT_EQ(c[0].options[0], (std::pair<std::string, std::string>{"beetle_psx_hw_renderer", "hardware"}));
+    }
+    // A device the definition does not show: none.
+    EXPECT_TRUE(make({"h700", 1024})->coreOptions().empty());
+}
+
+TEST_F(DefinitionsTest, AUserDefinitionsCoreOptionsAreNotRead) {
+    define(nanolinux::kUserDefinitionsDir, "mednafen-psx-hw", kBeetlePsxHw);
+    mkdirs(root + "/usr/lib/libretro");
+    mkdirs(root + "/usr/share/libretro/info");
+    writeText(root + "/usr/lib/libretro/mednafen_psx_hw_libretro.so", "\x7f" "ELF");
+    writeText(root + "/usr/share/libretro/info/mednafen_psx_hw_libretro.info", "corename = \"Beetle PSX HW\"\n");
+    EXPECT_TRUE(make({"rk3588", 8192})->coreOptions().empty());
+}
+
+TEST(CoreOptions, TheListsShape) {
+    std::vector<nanolinux::CoreOptionsEntry> out;
+    std::string error;
+    EXPECT_TRUE(nanolinux::parseCoreOptions(R"({"id": "x"})", emudefs::Kind::RetroArch, &out, &error));
+    EXPECT_TRUE(out.empty());
+    ASSERT_TRUE(nanolinux::parseCoreOptions(
+        R"({"core_options": [{"devices": {"families": ["RK3566"]}, "options": {"a_b": "x y", "C1": ""}}]})",
+        emudefs::Kind::RetroArch, &out, &error))
+        << error;
+    ASSERT_EQ(out.size(), 1u);
+    EXPECT_TRUE(out[0].hasDevices);
+    EXPECT_EQ(out[0].devices.families, std::vector<std::string>{"rk3566"});
+    EXPECT_EQ(out[0].options, (std::vector<std::pair<std::string, std::string>>{{"a_b", "x y"}, {"C1", ""}}));
+    for (const char* bad : {
+             R"({"core_options": [{"options": {"x": 1}}]})",              // not a string
+             R"({"core_options": [{"options": {"x": "a\"b"}}]})",         // a quote would end the value
+             R"({"core_options": [{"options": {"x": "a\nb"}}]})",         // a control character
+             R"({"core_options": [{"options": {"x-y": "a"}}]})",          // not an option's name
+             R"({"core_options": [{"options": {"": "a"}}]})",
+             R"({"core_options": [{"devices": {"families": ["rk3566"]}}]})",   // no options
+             R"({"core_options": [{"options": {"x": "a"}, "when": 1}]})", // unknown key
+             R"({"core_options": [{"options": {"x": "a"}, "devices": {"gpu": "mali"}}]})",
+             R"({"core_options": {"options": {"x": "a"}}})",
+             "not json",
+         }) {
+        error.clear();
+        EXPECT_FALSE(nanolinux::parseCoreOptions(bad, emudefs::Kind::RetroArch, &out, &error)) << bad;
+        EXPECT_FALSE(error.empty()) << bad;
+    }
+}

@@ -122,6 +122,37 @@ std::vector<nanoplat::SystemEmulator> imageDefaultsFor(const std::vector<android
                                                        const android::nanoemudefs::DeviceFacts& facts,
                                                        const std::string& root = std::string());
 
+// One entry of a core definition's "core_options" list (CU-CORES-4; the schema's `core_options`, a
+// key NanoEmuDefs does not read): option values for the devices `devices` allows (hasDevices false:
+// every device).
+struct CoreOptionsEntry {
+    android::nanoemudefs::Devices devices;
+    bool hasDevices = false;
+    std::vector<std::pair<std::string, std::string>> options;   // key, value, in the file's order
+};
+// At most this many entries in one definition, and options in one entry (the schema's limits).
+constexpr size_t kMaxCoreOptionEntries = 16;
+constexpr size_t kMaxCoreOptionsPerEntry = 64;
+
+// The "core_options" list of a definition's file text, for a definition of `kind`. False with *error
+// for a wrong shape, an unknown key, a key that is not [A-Za-z0-9_]{1,128}, a value that is not a
+// string or holds a quote or a control character, or an entry with no options; true with none when
+// the file has no list. `kind` is not checked: only a launch entry that names a core uses the list.
+bool parseCoreOptions(const std::string& text, android::nanoemudefs::Kind kind, std::vector<CoreOptionsEntry>* out,
+                      std::string* error);
+
+// The core options this device's image sets (W40-D2d, CU-CORES-4), for the hotkey provisioning to
+// write ifUnset: the image's definitions shown on the device (a user definition's are never read, as
+// with defaults), their files read again under `root`; each entry whose devices block applies (as a
+// default's: only where the facts it names are known and match); for each core the definition's
+// launch entries name whose .so is in the definition's core folder, by its info file's corename (the
+// library_name RetroArch names the options file by; a core without one is left out). Per core the
+// first value for a key wins. Each core once, in the definitions' order. Reads files: called by the
+// provisioning, never per frame.
+std::vector<nanoplat::CoreOptions> coreOptionsFor(const std::vector<android::nanoemudefs::Definition>& defs,
+                                                  const android::nanoemudefs::DeviceFacts& facts,
+                                                  const std::string& root = std::string());
+
 // The core `coreSo` (any name launcher::coreName reads) is hidden on this device (CU-CORES-5): an
 // image definition's launch.linux entry names it (case-blind, since the buildbot's DoubleCherryGB
 // keeps its capitals) and none of the definitions naming it may show the device. A core no

@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "NanoJson.h"
+#include "NanoRaConfig.h"
 
 namespace android {
 namespace nanohotkeys {
@@ -53,6 +54,9 @@ struct Host {
     std::string choicesFile;              // Game Options > Arcade Layout (nanoarcade::kChoicesFile)
     std::string sidecar;                  // the ownership sidecar (nanoowned::kOwnedFile)
     std::vector<std::string> profileDirs; // the hotkey profiles' folders (loadProfilesFrom)
+    // The core options this platform sets for this device (W40-D2d, CU-CORES-4: Linux's from the
+    // emulator definitions' core_options), written ifUnset by provision. Unset: none (Android).
+    std::function<std::vector<nanora::CoreOptions>()> coreOptions;
 };
 // A Host with Nano's own files: the lock, the arcade tables in /data/system/nano_xmb (to try a table
 // on a device) then /system/etc/nano_xmb, the choices file, the sidecar and Android's hotkey profile
@@ -61,8 +65,8 @@ Host nanoHost();
 
 // Applies every profile's provision rules, except for the profiles of skipPkg (the app running now,
 // which may write its settings back when it exits) and of the emulators that run. Only edits files
-// that already exist. Runs raComboSync first, with Universal Hotkeys on or off, and D1's MAME
-// profiles, while RetroArch's settings folder is there. provision() is provisionWith the platform's
+// that already exist. Runs raComboSync first, with Universal Hotkeys on or off, D1's MAME profiles
+// and the platform's core options (Host::coreOptions), while RetroArch's settings folder is there. provision() is provisionWith the platform's
 // Host (NanoHotkeysRun.cpp).
 void provision(const std::string& skipPkg);
 void provisionWith(const Host& host, const std::string& skipPkg);

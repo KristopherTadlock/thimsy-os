@@ -75,6 +75,6 @@
     "A core of RetroArch's (CU-CORES-5): RetroArch (retroarch.json) starts it like any core; this file names its systems and the devices that show it. On a device its devices block leaves out, Linux's Emulators::coreInstalled answers false for the core, so neither a system default nor a pick runs it there.",
     "Android's PlayStation default (the Cube's); on Linux a pick only, PCSX ReARMed is the default (OA-67).",
     "Hidden on the Cortex-A53 and A55 families (H700, RK3326, RK3566): too heavy there (OA-22, CU-CORES-6; plan 6.2's guess).",
-    "On the Mali families (Panfrost's GLES 3.1) it runs its software renderer: core_options sets beetle_psx_hw_renderer to software there, written by PROVISION only where the user has not set it (CU-CORES-4). On the Adreno families its hardware renderer is left on."
+    "On the Mali families (Panfrost's GLES 3.1) it runs its software renderer: core_options sets beetle_psx_hw_renderer to software there, written by Nano's provisioning only where the user has not set it (CU-CORES-4, CU-W40-D2-6). On the Adreno families its hardware renderer is left on."
   ]
 }

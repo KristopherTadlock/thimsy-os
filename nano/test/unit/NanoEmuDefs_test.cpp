@@ -343,6 +343,17 @@ TEST(NanoEmuDefs, NamesCores) {
     EXPECT_EQ("", defs::coreFromPath("../x y_libretro.so"));
 }
 
+// W40-D2d: an info file's corename, the library_name a core's options file is named by.
+TEST(NanoEmuDefs, ReadsAValueFromAnInfoFile) {
+    std::string v;
+    EXPECT_TRUE(defs::coreInfoValue("display_name = \"x\"\r\ncorename_note = \"y\"\n  corename = \"Beetle PSX HW\"  \r\n",
+                                    "corename", &v));
+    EXPECT_EQ("Beetle PSX HW", v);
+    EXPECT_TRUE(defs::coreInfoValue("corename = plain\n", "corename", &v));
+    EXPECT_EQ("plain", v);
+    EXPECT_FALSE(defs::coreInfoValue("corename_x = \"a\"\ndisplay_name = \"b\"\n", "corename", &v));
+}
+
 TEST(NanoEmuDefs, ReadsACoresExtensionsFromItsInfoFile) {
     EXPECT_EQ((std::vector<std::string>{".bin", ".cue", ".m3u", ".pbp"}),
               defs::parseCoreInfoExtensions("display_name = \"Sony - PlayStation (PCSX ReARMed)\"\r\n"

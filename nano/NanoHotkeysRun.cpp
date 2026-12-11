@@ -16,7 +16,7 @@
 
 // provision, arcadeRemap and raComboSync (NanoHotkeys.h) with the platform's part of their Host: the
 // emulators that run and RetroArch's files (nanoplat::Launcher::runningEmulators and retroarchFiles,
-// W37-arcade). NanoHotkeys.cpp is built into the unit tests, which have no platform and may not name
+// W37-arcade), and the core options the image sets (nanoplat::Emulators::coreOptions, W40-D2d). NanoHotkeys.cpp is built into the unit tests, which have no platform and may not name
 // nanoplat (docs/linux/IMPLEMENTATION.md B.6), so it takes them as a parameter; this file is built
 // only into Nano's own binaries, which install the platform before any of these runs. On the
 // firmware the values are the ones NanoHotkeys.cpp read itself before (the /proc scan, Android's
@@ -43,6 +43,12 @@ Host platformHost() {
         f.launchCfg = p.launchConfig;
         f.raw = p.raw;
         return f;
+    };
+    h.coreOptions = [] {
+        std::vector<nanora::CoreOptions> out;
+        for (const nanoplat::CoreOptions& c : nanoplat::get().emulators->coreOptions())
+            out.push_back({c.library, c.options});
+        return out;
     };
     return h;
 }

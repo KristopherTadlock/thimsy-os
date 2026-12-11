@@ -187,6 +187,8 @@ class LinuxEmulators : public nanoplat::Emulators {
 
     bool shippedLabelPicks() override { return false; }   // no Linux build has shipped (OA-55 Q5)
 
+    std::vector<nanoplat::CoreOptions> coreOptions() override { return coreOptionsFor(defs(), facts_, root_); }
+
  private:
     const std::vector<emudefs::Definition>& defs() const {
         return options_.defs ? own_.defs : emulatorDefinitions().defs;
@@ -284,6 +286,101 @@ std::vector<nanoplat::SystemEmulator> imageDefaultsFor(const std::vector<emudefs
     std::vector<nanoplat::SystemEmulator> out;
     out.reserve(order.size());
     for (const std::string& s : order) out.push_back(picks[s].emulator);
+    return out;
+}
+
+bool parseCoreOptions(const std::string& text, emudefs::Kind kind, std::vector<CoreOptionsEntry>* out,
+                      std::string* error) {
+    out->clear();
+    njson::Value root;
+    if (!njson::parse(text, &root) || !root.isObject()) return fail(error, "not a JSON object");
+    const njson::Value* list = root.find("core_options");
+    if (!list) return true;
+    (void)kind;   // any kind may carry the list; only a launch entry that names a core uses it
+    if (!list->isArray() || list->arr.size() > kMaxCoreOptionEntries)
+        return fail(error, "core_options is not a list of at most " + std::to_string(kMaxCoreOptionEntries) + " entries");
+    for (const njson::Value& e : list->arr) {
+        if (!e.isObject()) return fail(error, "a core_options entry is not an object");
+        CoreOptionsEntry c;
+        bool hasOptions = false;
+        for (const auto& kv : e.obj) {
+            if (kv.first == "devices") {
+                std::string why;
+                if (!parseDevices(kv.second, &c.devices, &why)) return fail(error, "core_options: " + why);
+                c.hasDevices = true;
+            } else if (kv.first == "options") {
+                if (!kv.second.isObject() || kv.second.obj.size() > kMaxCoreOptionsPerEntry)
+                    return fail(error, "core_options: options is not an object of at most " +
+                                           std::to_string(kMaxCoreOptionsPerEntry) + " values");
+                for (const auto& o : kv.second.obj) {
+                    bool goodKey = !o.first.empty() && o.first.size() <= 128;
+                    for (char ch : o.first)
+                        goodKey = goodKey && ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+                                              (ch >= '0' && ch <= '9') || ch == '_');
+                    if (!goodKey) return fail(error, "core_options: \"" + o.first + "\" is not an option's name");
+                    if (!o.second.isString()) return fail(error, "core_options: " + o.first + " is not a string");
+                    for (unsigned char ch : o.second.str)
+                        if (ch < 0x20 || ch == '"')
+                            return fail(error, "core_options: " + o.first + "'s value holds a quote or a control character");
+                    c.options.emplace_back(o.first, o.second.str);
+                }
+                hasOptions = true;
+            } else {
+                return fail(error, "core_options: unknown key '" + kv.first + "'");
+            }
+        }
+        if (!hasOptions) return fail(error, "core_options: an entry has no options");
+        out->push_back(std::move(c));
+    }
+    return true;
+}
+
+std::vector<nanoplat::CoreOptions> coreOptionsFor(const std::vector<emudefs::Definition>& defs,
+                                                  const emudefs::DeviceFacts& facts, const std::string& root) {
+    std::vector<nanoplat::CoreOptions> out;
+    std::map<std::string, size_t> byCore;   // a core's name -> its place in out
+    for (const emudefs::Definition& def : defs) {
+        if (def.origin != emudefs::Origin::Image || !emudefs::visibleOn(def, facts)) continue;
+        std::string text, error;
+        if (!readDefinitionFile(root + def.file, &text)) {
+            ALOGW("%s: cannot be read again for its core options", def.file.c_str());
+            continue;
+        }
+        std::vector<CoreOptionsEntry> list;
+        if (!parseCoreOptions(text, def.kind, &list, &error)) {
+            ALOGW("%s: core options refused: %s", def.file.c_str(), error.c_str());
+            continue;
+        }
+        std::vector<std::pair<std::string, std::string>> options;
+        for (const CoreOptionsEntry& e : list) {
+            if (e.hasDevices && !defaultApplies(e.devices, facts)) continue;
+            options.insert(options.end(), e.options.begin(), e.options.end());
+        }
+        if (options.empty()) continue;
+        for (const emudefs::LinuxLaunch& launch : def.launch) {
+            if (!goodCore(launch.core)) continue;
+            struct stat st;
+            const std::string so = root + def.coreDir + "/" + launch.core + "_libretro.so";
+            if (stat(so.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) continue;   // not on this image
+            auto at = byCore.find(launch.core);
+            if (at == byCore.end()) {
+                std::string info, library;
+                if (!readDefinitionFile(root + def.coreInfoDir + "/" + launch.core + "_libretro.info", &info) ||
+                    !emudefs::coreInfoValue(info, "corename", &library) || library.empty()) {
+                    ALOGW("%s: no corename in its info file: its core options are left out", launch.core.c_str());
+                    continue;
+                }
+                at = byCore.emplace(launch.core, out.size()).first;
+                out.push_back(nanoplat::CoreOptions{library, {}});
+            }
+            nanoplat::CoreOptions& c = out[at->second];
+            for (const auto& kv : options) {
+                bool have = false;
+                for (const auto& h : c.options) have = have || h.first == kv.first;
+                if (!have) c.options.push_back(kv);
+            }
+        }
+    }
     return out;
 }
 

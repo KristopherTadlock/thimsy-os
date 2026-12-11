@@ -161,5 +161,29 @@ enum class MameMigrated : uint8_t {
 // touched. The caller holds kRaConfigLock.
 MameMigrated migrateMameProfiles(const MameMigration& m, std::vector<std::string>* changed);
 
+// ---- W40-D2d: the core options a platform sets (CU-CORES-4) ----
+
+// One core's option values, written under the ifUnset rule: a key the file has, whatever its value,
+// is the user's (or RetroArch's own record of the core's default) and stays.
+struct CoreOptions {
+    std::string library;   // the core's library_name: its folder and file under the config folder
+    std::vector<std::pair<std::string, std::string>> options;   // key, value
+};
+// The config folder a retroarch.cfg's text names (rgui_config_directory; defaultDir for "default" or
+// none), as root reaches it: through raw, else raRawPath. mameOptFor and coreOptFor build on it.
+std::string raConfigDirFor(const std::string& cfgText, const std::string& defaultDir,
+                           const std::function<std::string(const std::string&)>& raw);
+// The options file RetroArch reads for the core `library` in that folder, as the button map's
+// reader does (NanoButtonMapReaders.cpp): <dir>/<library>/<library>.opt, or
+// <dir>/retroarch-core-options.cfg when the text turns global_core_options on. A game's own .opt and
+// its folder's are the player's and never written. "" for a library name that is no file name.
+std::string coreOptFor(const std::string& cfgText, const std::string& defaultDir, const std::string& library,
+                       const std::function<std::string(const std::string&)>& raw);
+// coreOptFor for each of the configs (as root reaches them; "" skipped), each read for its folders (a
+// config not there yet names defaultDir), each file once.
+std::vector<std::string> coreOptFiles(const std::vector<std::string>& configs, const std::string& defaultDir,
+                                      const std::string& library,
+                                      const std::function<std::string(const std::string&)>& raw);
+
 }  // namespace nanora
 }  // namespace android

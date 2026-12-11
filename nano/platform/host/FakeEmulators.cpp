@@ -49,6 +49,8 @@ class FakeEmulators : public nanoplat::Emulators {
 
     bool shippedLabelPicks() override { return false; }   // no host build has shipped
 
+    std::vector<nanoplat::CoreOptions> coreOptions() override { return config_.coreOptions; }
+
  private:
     const FakeEmulatorsConfig config_;
 };
