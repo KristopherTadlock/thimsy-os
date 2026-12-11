@@ -176,9 +176,10 @@ class HotkeyRouter {
     // Runs a profile action: save_state, load_state, fast_forward, rewind, quit, disc_next, menu. An
     // action the profile lacks is not available (noted).
     void run(const std::string& action, int64_t nowNs, std::vector<HotkeyOut>* out);
-    // An overlay's key request (tap "key <code>"): a tap of that key; false when Thimsy Keys has no
-    // such key (routerKeys()).
-    bool tapKey(uint16_t code, int64_t nowNs, std::vector<HotkeyOut>* out);
+    // An overlay's key request (tap "key <code>"): a tap of that key; false when it is not among
+    // `allowed` (an overlay's: routerKeys(); a button action's: ButtonActions::tapKeys()).
+    bool tapKey(uint16_t code, int64_t nowNs, std::vector<HotkeyOut>* out,
+                const std::set<uint16_t>& allowed = routerKeys());
     void tick(int64_t nowNs, std::vector<HotkeyOut>* out);
     int64_t nextDeadlineNs() const;
 

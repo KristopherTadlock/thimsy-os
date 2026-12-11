@@ -6,6 +6,7 @@
 // Nano's own model (nano/NanoPadActions.h). tests/traces/button-actions.trace runs the same through
 // the daemon's Router.
 #include "core/ButtonActions.h"
+#include "core/HotkeyRouter.h"
 
 #include <linux/input.h>
 
@@ -190,6 +191,27 @@ TEST(ButtonActionsTest, RulesNameGammapadsCodesOnEveryPad) {
     EXPECT_EQ(b.deviceCode(kPad, KEY_VOLUMEUP), KEY_VOLUMEUP);
 }
 
+TEST(ButtonActionsTest, AKeyActionMayTapEveryKeyTheEditorOffers) {
+    // The editor's Keys & Media list (NanoPadActions.h's kActionKeys) and the router's keys; the
+    // overlay's key requests keep to the router's (CU-W40-D5-7).
+    const std::set<uint16_t>& tap = ButtonActions::tapKeys();
+    for (const android::padactions::ActionKey& k : android::padactions::kActionKeys) {
+        EXPECT_TRUE(ButtonActions::actionKeys().count(static_cast<uint16_t>(k.code))) << k.name;
+        EXPECT_TRUE(tap.count(static_cast<uint16_t>(k.code))) << k.name;
+    }
+    for (uint16_t c : routerKeys()) EXPECT_TRUE(tap.count(c)) << c;
+    EXPECT_FALSE(tap.count(BTN_SOUTH));
+    EXPECT_FALSE(tap.count(BTN_MODE));
+
+    HotkeyRouter r;
+    std::vector<HotkeyOut> out;
+    EXPECT_FALSE(r.tapKey(KEY_VOLUMEUP, 0, &out));  // an overlay's request: not a router key
+    EXPECT_TRUE(out.empty());
+    EXPECT_TRUE(r.tapKey(KEY_VOLUMEUP, 0, &out, ButtonActions::tapKeys()));
+    EXPECT_FALSE(out.empty());
+    EXPECT_FALSE(r.tapKey(BTN_SOUTH, 0, &out, ButtonActions::tapKeys()));
+}
+
 TEST(ButtonActionsTest, TheStepsEachActionTakes) {
     store.clear();
     auto plan = [](const std::string& spec) { return ButtonActions::plan(kPad, spec, getStore); };
@@ -198,6 +220,10 @@ TEST(ButtonActionsTest, TheStepsEachActionTakes) {
     ASSERT_EQ(s.size(), 1u);
     EXPECT_EQ(s[0].kind, ActionStep::Kind::KeyTap);
     EXPECT_EQ(s[0].code, KEY_VOLUMEUP);
+    s = plan("key=582");  // Voice Command: a keyboard key above the buttons
+    ASSERT_EQ(s.size(), 1u);
+    EXPECT_EQ(s[0].kind, ActionStep::Kind::KeyTap);
+    EXPECT_EQ(s[0].code, KEY_VOICECOMMAND);
     s = plan("key=304");
     ASSERT_EQ(s.size(), 1u);
     EXPECT_EQ(s[0].kind, ActionStep::Kind::PadTap);

@@ -21,6 +21,7 @@
 #include <string>
 #include <vector>
 
+#include "NanoPadActions.h"
 #include "gtest/gtest.h"
 #include "io/Control.h"
 #include "io/EvdevSource.h"
@@ -737,7 +738,21 @@ TEST(Io, ThimsyKeysAlwaysHasTheRoutersKeys) {
         EXPECT_TRUE(s.keys.count(c)) << c;
     }
     Layout l;
-    l.keysKeys = {KEY_VOLUMEUP};  // device.json's KEY_* button
-    EXPECT_TRUE(thimsyKeysSetup(l).keys.count(KEY_VOLUMEUP));
-    EXPECT_FALSE(s.keys.count(KEY_VOLUMEUP));
+    l.keysKeys = {KEY_F24};  // device.json's KEY_* button
+    EXPECT_TRUE(thimsyKeysSetup(l).keys.count(KEY_F24));
+    EXPECT_FALSE(s.keys.count(KEY_F24));
+}
+
+TEST(Io, ThimsyKeysCarriesEveryKeyAnActionCanTap) {
+    // Nano's Keys & Media list (CU-W40-D5-7): the system and media keys among the rest, with no
+    // device.json KEY_* button.
+    DeviceSetup s = thimsyKeysSetup(Layout());
+    for (const android::padactions::ActionKey& k : android::padactions::kActionKeys) {
+        EXPECT_TRUE(s.keys.count(static_cast<uint16_t>(k.code))) << k.name;
+    }
+    for (uint16_t c : {KEY_POWER, KEY_SLEEP, KEY_VOLUMEUP, KEY_VOLUMEDOWN, KEY_MUTE, KEY_BRIGHTNESSUP,
+                       KEY_BACK, KEY_HOMEPAGE, KEY_PLAYPAUSE, KEY_NEXTSONG}) {
+        EXPECT_TRUE(s.keys.count(c)) << c;
+    }
+    EXPECT_FALSE(s.keys.count(BTN_SOUTH));
 }

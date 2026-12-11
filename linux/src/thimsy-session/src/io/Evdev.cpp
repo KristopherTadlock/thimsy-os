@@ -72,7 +72,9 @@ bool Evdev::scan() {
         n.devName = name;
         bool pad = capabilityHas(keys, BTN_GAMEPAD);
         bool wanted = capabilityHas(keys, KEY_POWER) || capabilityHas(keys, KEY_VOLUMEUP) ||
-                      capabilityHas(keys, KEY_VOLUMEDOWN) || capabilityHas(sw, SW_LID);
+                      capabilityHas(keys, KEY_VOLUMEDOWN) || capabilityHas(keys, KEY_SLEEP) ||
+                      capabilityHas(keys, KEY_BRIGHTNESSUP) || capabilityHas(keys, KEY_BRIGHTNESSDOWN) ||
+                      capabilityHas(sw, SW_LID);
         if (pad || !wanted) continue;
         int fd = ::open(sysfs_.path("/dev/input/" + node).c_str(),
                         (fake_ ? O_RDWR : O_RDONLY) | O_NONBLOCK | O_CLOEXEC);

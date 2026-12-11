@@ -45,7 +45,7 @@ caps event3 keys BTN_BACK
 900 event2 EV_KEY BTN_TR 0
 900 event2 EV_SYN SYN_REPORT 0
 # Z (the left stick button's place): Set Property refuses a Thimsy key, noted in the log only. L2:
-# Volume Up is not on Thimsy Keys yet, noted too.
+# Volume Up tapped on Thimsy Keys, where the session reads it (CU-W40-D5-7).
 1000 event2 EV_KEY BTN_Z 1
 1000 event2 EV_SYN SYN_REPORT 0
 1010 event2 EV_KEY BTN_Z 0

@@ -341,9 +341,12 @@ deferred services wait for the Nano that follows it.
 
 ### Keys
 
-The session reads every input node whose capabilities include `KEY_POWER`, a volume key or `SW_LID`,
-except gamepads (padd grabs their sources; the `Thimsy Gamepad` is padd's too, since the quit combo
-went with STAGE-2). Nodes appearing later (padd's pad, a USB keyboard) are picked up from their uevents.
+The session reads every input node whose capabilities include `KEY_POWER`, a volume key, `KEY_SLEEP`,
+a brightness key or `SW_LID`, except gamepads (padd grabs their sources; the `Thimsy Gamepad` is padd's
+too, since the quit combo went with STAGE-2). Nodes appearing later (padd's pad, a USB keyboard) are
+picked up from their uevents. padd's `Thimsy Keys` is one of them: a Custom Button Action's Power,
+Sleep, Volume or Brightness key is tapped there and does what the device's own key does
+(`controls.md` 11.11, CU-W40-D5-7).
 
 | Input | Does |
 |---|---|
@@ -355,6 +358,8 @@ went with STAGE-2). Nodes appearing later (padd's pad, a USB keyboard) are picke
 | Power, within 1 s of waking | Ignored for sleep (the press that woke the device). The 7 s hold still counts it. |
 | Volume up or down (and autorepeat) | The level moves by 5 (0 to 100): `amixer -q -c <audio.card_index> sset <control> <level>%`, `sys.thimsy.hud.volume` at each step; the mirror for Nano's bar (`persist.gammaos.nano.volume`, `volmax`) and `persist.thimsy.audio.volume` (with Multi-Volume on, the output's own key) once the keys rest (1 s after the last press or repeat: each persist write is fsynced). The built-in card, also while Nano plays on HDMI: an HDMI card has no volume control, and the TV's own volume applies. On a Bluetooth sink, bluez-alsa's control (Volume per output, above). |
 | Function + Volume (`sys.thimsy.padd.fn` is `1`) | A game in front (or no Nano): Nano's brightness level moves one step (26 of 255, or 255 / `device.json` `power.brightness_steps`; 1 to 255), the backlight follows as the `brightness` request sets it, and the level is kept in `persist.gammaos.nano.brightness` once the keys rest (1 s). Nano's menu in front (no game, or the Quick Menu raised): nothing, since Nano steps it itself. The volume never moves while the function button is held. |
+| Sleep (`KEY_SLEEP`) | Sleep; never a wake (Android's KEYCODE_SLEEP). |
+| Brightness up or down (`KEY_BRIGHTNESSUP`, `DOWN`, and autorepeat) | Nano's brightness level moves one step, as function + Volume does with a game in front, whatever is in front (Nano reads no brightness keys). |
 | Lid closed (`SW_LID` 1) | Sleep. Opened (`SW_LID` 0): after a suspend the kernel has already woken the device; during a doze the session wakes it (below). |
 | Quit combo on the Thimsy Gamepad | *Removed (STAGE-2, W40-D1; OA-69 Q3).* The session no longer reads the Thimsy Gamepad, and `device.json`'s `pad.hotkey.quit_combo` is no longer read. padd's 3 s hold of the function button runs the profile's quit: the stage's `close`, or the session's `quit-game` with no stage (PADD-ROUTER, `controls.md` 11.10). (CU-W40-D1-3) |
 

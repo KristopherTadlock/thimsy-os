@@ -34,7 +34,10 @@ set sys.thimsy.padd.player.1="- 5448:0001 Thimsy Gamepad"
 1000 route button action 317 short: prop=sys.thimsy.padd.intercept=1
 1000 route button action: set property refused (not a gammaos key): sys.thimsy.padd.intercept
 1020 route button action 312 short: key=115
-1020 route button action: key 115 is not on Thimsy Keys yet (CU-W40-D5-1)
+1020 keys EV_KEY KEY_VOLUMEUP 1
+1020 keys EV_SYN SYN_REPORT 0
+1120 keys EV_KEY KEY_VOLUMEUP 0
+1120 keys EV_SYN SYN_REPORT 0
 1200 route button action 311 short: prop=persist.gammaos.gamepad.invert_left=1
 1200 set persist.gammaos.gamepad.invert_left="1"
 1300 intercept on
