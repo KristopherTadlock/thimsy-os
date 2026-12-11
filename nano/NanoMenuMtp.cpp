@@ -974,7 +974,8 @@ bool dockNoticeScreenOff() {
 // property, so the home and the overlay acting as it give the same answer and never undo each other;
 // one left over from a Nano that stopped is cleared here too. The platform keeps and carries out the
 // ask (NanoPlatform.h Display::panelAskedForNotice and askPanelForNotice: the firmware's property;
-// Linux's Nano drives only the panel today, so the notice is already there).
+// Linux's is kept in sys.thimsy.display.panel_notice, and thimsy-session starts Nano again on the panel
+// while it stands, CU-DISP-OUT-8).
 void NanoMenu::dockNoticeTick() {
     char up[PROPERTY_VALUE_MAX] = {}, mode[PROPERTY_VALUE_MAX] = {};
     property_get(typec::kNoticeUpProp, up, "");
@@ -1108,8 +1109,10 @@ void NanoMenu::closeDockNotice() {
 // to a second later, and a game started in between would open on display 0 while it is still the
 // Cube's 720x720 panel, then change size and density as display 0 becomes the monitor (review44
 // round 1). A mode switch is waited for the same way. At most nanodisplay::kArrangeWaitMs each time;
-// nothing to wait for with no monitor (sys.gammaos.display.arranged empty). On Linux nothing writes
-// it: Nano's own KMS display arranges the screens when it acts, so a launch never waits there.
+// nothing to wait for with no monitor (sys.gammaos.display.arranged empty). On Linux, Nano's own
+// display writes it after each splash (docked on the monitor, mirror on the panel while docked and
+// asked), so a launch that gave the panel back waits there too, until Nano is started again on the
+// monitor or the wait runs out (CU-DISP-OUT-8, -11).
 bool NanoMenu::dockArrangeWaiting() const {
     char mode[PROPERTY_VALUE_MAX] = {}, arranged[PROPERTY_VALUE_MAX] = {};
     property_get("persist.gammaos.display.mode", mode, "docked");

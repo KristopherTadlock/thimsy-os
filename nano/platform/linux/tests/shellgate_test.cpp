@@ -552,8 +552,8 @@ TEST_F(ShellGateTest, ExecRefusalsInChildrenAreCountedInTheParent) {
     EXPECT_EQ(refusedShapes(), want);
 }
 
-// A child's stderr is often not Nano's log (runArgv: /dev/null; esdeRunProc: a side file), so the
-// parent logs what its children refused, once per shape, on its next gate call.
+// A child's stderr is often not Nano's log (runArgv sends it to /dev/null), so the parent logs what
+// its children refused, once per shape, on its next gate call.
 TEST_F(ShellGateTest, ExecRefusalsInChildrenAreLoggedByTheParentOncePerShape) {
     LogCapture log;
     const std::vector<const char*> forceStop = {"/system/bin/am", "force-stop", "org.es_de.frontend"};
@@ -701,15 +701,9 @@ const char* const kSharedRoutes[] = {
     "setprop persist.sys.locale de-DE",                                                    // Strings:663
 };
 
+// The theme installer's commands (esdeRunProc's) left this list when it moved onto the Http and
+// FileOps seams (ESDE-THEMES): Nano's shared code no longer sends them.
 const std::vector<std::vector<const char*>> kSharedExecs = {
-    // esdeRunProc (NanoMenuEsdeMenu.cpp:902-991).
-    {"/system/bin/mkdir", "-p", "/data/system/nano_esde_themes"},
-    {"/system/bin/gammaos-net", "download", "https://h/themes.json", "/data/system/nano_esde_themes/.themes.json"},
-    {"/system/bin/rm", "-rf", "/data/system/nano_esde_themes/.dl_stage"},
-    {"/system/bin/unzip", "-o", "-q", "/data/system/nano_esde_themes/.dl_stage/theme.zip", "-d", "/s"},
-    {"/system/bin/mv", "/data/system/nano_esde_themes/.dl_stage/t", "/data/system/nano_esde_themes/t"},
-    {"/system/bin/chown", "-R", "system:system", "/data/system/nano_esde_themes/t"},
-    {"/system/bin/restorecon", "-R", "/data/system/nano_esde_themes/t"},
     // runArgv (NanoSdMove.cpp) and the BIOS RunFn callbacks.
     {"/system/bin/am", "force-stop", "org.es_de.frontend"},
     {"/system/bin/restorecon", "/storage/x"},
@@ -777,15 +771,9 @@ TEST_F(ShellGateTest, TheAuditedSharedCommandsAreDecidedAsReviewed) {
         "/system/bin/am force-stop",
         "/system/bin/am start",
         "/system/bin/am start-foreground-service",
-        "/system/bin/chown",
-        "/system/bin/gammaos-net download",
         "/system/bin/logcat",
-        "/system/bin/mkdir",
-        "/system/bin/mv",
         "/system/bin/pidof",
         "/system/bin/restorecon",
-        "/system/bin/rm",
-        "/system/bin/unzip",
     };
     EXPECT_EQ(refusedExec, wantExec);
 }

@@ -83,7 +83,7 @@ class FakeLauncherTest : public ::testing::Test {
 
 TEST_F(FakeLauncherTest, OneLaunchForTheHandshake) {
     std::unique_ptr<nanoplat::Launcher> l = createFakeLauncher();
-    EXPECT_FALSE(l->nanoExitsOnLaunch());
+    EXPECT_TRUE(l->nanoExitsOnLaunch());   // as both platforms' launchers
     EXPECT_TRUE(launchRecord().requests.empty());
     retroarchLaunch(*l, "/storage/1234-ABCD/ROMs/snes/Test Game.sfc");
     const LaunchRecord r = launchRecord();
@@ -249,8 +249,9 @@ TEST_F(FakeLauncherTest, TheEndClearsTheHandshake) {
 
 TEST_F(FakeLauncherTest, ExitsOnLaunchIsScripted) {
     FakeLauncherOptions o;
-    o.exitsOnLaunch = true;
     EXPECT_TRUE(createFakeLauncher(o)->nanoExitsOnLaunch());
+    o.exitsOnLaunch = false;
+    EXPECT_FALSE(createFakeLauncher(o)->nanoExitsOnLaunch());
 }
 
 }  // namespace

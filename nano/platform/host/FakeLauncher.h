@@ -47,7 +47,7 @@
 namespace nanohost {
 
 struct FakeLauncherOptions {
-    bool exitsOnLaunch = false;   // nanoExitsOnLaunch(): as Linux's
+    bool exitsOnLaunch = true;    // nanoExitsOnLaunch(): as both platforms'
     int childExitAfterMs = 0;     // pollChild reports the child's end this long after the launch
     int childExitStatus = 0;
     std::string retroarchConfig = "/storage/.config/retroarch/retroarch.cfg";  // as Linux's launcher

@@ -300,6 +300,10 @@ void Core::doClose() {
         close(false);
         return;
     }
+    // The overlay's heartbeat before the kill: freeing the app's GPU context can let the overlay
+    // draw again at once, even before terminate() returns, and a frame counted into the snapshot
+    // would never read as its recovery (the overlay restarted 5 s later for nothing).
+    const nanorescue::Snapshot hb = mEnv.heartbeat();
     const CallResult r = mActions.terminate(f, mNativePid);
     if (r == CallResult::Refused) {
         // An explicit no is final: nothing is killed another way. Back to the menu (Resume, Restart).
@@ -320,8 +324,8 @@ void Core::doClose() {
         }
     }
     mSuspended = false;
-    // Watch the overlay come back: killing the app frees its GPU context.
-    const nanorescue::Snapshot hb = mEnv.heartbeat();
+    // Watch the overlay come back, from the heartbeat before the kill: killing the app frees its GPU
+    // context.
     mRecoverFrame = hb.frameSeq;
     mRecoverProgress = hb.progressSeq;
     mRecoverPid = hb.pid;

@@ -15,23 +15,30 @@
  */
 
 // The firmware Http (platform/seams/Http.h; CU-HTTP-SEAM): the fetch commands Nano's shared code ran
-// before the seam, with the same programs and the same arguments in the same order:
+// before the seam, with the same programs and the same arguments in the same order. Today's callers
+// and the command each one ran:
 //
-//   NanoHls.cpp curlText        /system/bin/curl -s -L --max-time 15 -A gammaos-nano-iptv URL
-//   NanoHls.cpp segment pipe    /system/bin/curl -s -L --max-time N [--http0.9 -H Icy-MetaData: 0]
-//                                 -A gammaos-nano-iptv URL
-//   NanoIcyDemux.cpp probe      /system/bin/curl -s -L --max-time 8 --http0.9 -H Icy-MetaData: 0
-//                                 -r 0-8191 -A gammaos-nano-radio URL
-//   NanoMenuIptv/Radio index    /system/bin/curl -s -L --max-time 30 -A gammaos-nano-<x> -o DST URL
-//   NanoMenuSetupWizard lookup  curl -s --max-time 6 URL              (followRedirects false)
-//   NanoMenuPS3Menu clock       curl -sI --max-time 8 URL              (headOnly, followRedirects false)
-//   NanoMenuEsdeMenu themes     /system/bin/gammaos-net download URL DST   (systemNetwork)
+//   NanoHls.cpp fetchText          /system/bin/curl -s -L --max-time 15 -A gammaos-nano-iptv URL
+//   NanoHls.cpp appendBytes        /system/bin/curl -s -L --max-time N [--http0.9 -H Icy-MetaData: 0]
+//                                    -A gammaos-nano-iptv URL
+//   NanoIcyDemux.cpp probe         /system/bin/curl -s -L --max-time 8 --http0.9 -H Icy-MetaData: 0
+//                                    -r 0-8191 -A gammaos-nano-radio URL
+//   NanoMenuIptv/Radio list        /system/bin/curl -s -L --max-time 30 -A gammaos-nano-<x> -o DST URL
+//                                    (NanoMediaFetch.h's fetchList)
+//   NanoMenuEsdeMenu themes        /system/bin/gammaos-net download URL DST   (systemNetwork)
+//
+// The table also keeps the two shapes it was written for whose sites have not moved onto the seam:
+//
+//   NanoMenuSetupWizard lookup     curl -s --max-time 6 URL              (followRedirects false)
+//   NanoMenuPS3Menu clock          curl -sI --max-time 8 URL              (headOnly, followRedirects false)
+//
+// The setup wizard's time-zone lookup still runs curl through popen, and the clock's is the Clock
+// seam's own (platform/firmware/Clock.cpp, platform/seams/Clock.h).
 //
 // The sites ran curl through popen with the words shell-quoted ("... 2>/dev/null"); here the same
 // words go to execv without the shell, stdout to a pipe and stderr to /dev/null (or the diagnostics
 // file). The shell only split the words, so curl sees the same argument vector; the setup and clock
-// sites' bare "curl" was /system/bin/curl on Android's PATH. The callers move onto this file in
-// wave 3 (ESDE-THEMES, MEDIA-APPS, SETUP-PACKINS); until then nothing calls it.
+// sites' bare "curl" was /system/bin/curl on Android's PATH.
 
 #define LOG_TAG "GammaOSNano"
 
