@@ -1,0 +1,10 @@
+{
+  "comment": [
+    "DOCK-WAKE's row (CU-W40-D7-4): it replaces control-keys.json's row with the same match (control-keys.d/README.md).",
+    "Its C++ row is nano/platform/linux/controlkeys.d/dock-wake.inc."
+  ],
+  "rows": [
+    {"match": "sys.gammaos.nano.dowake=1", "disposition": "routed", "route": "session:wake", "reset": "0",
+     "note": "Nano's wake from its home's own sleep loop (Android: KEYCODE_WAKEUP for PowerManager). On Linux it ends the session's doze, which its Doze module holds while docked on outside power, so a controller's button that woke Nano's loop wakes the device; outside a doze the session's wake does nothing (CU-W40-D7-4)."}
+  ]
+}

@@ -1,0 +1,9 @@
+# DOCK-WAKE (CU-W40-D7-4): a controller's button wakes a docked device asleep. The shared rule's test
+# (NanoDockWake.h, gammapad's), and the Dock seam's Linux and host sides; the firmware's twin,
+# platform/firmware/Dock.cpp, is compiled by Android.bp's glob.
+[linux]
+platform/linux/Dock.cpp
+[host]
+platform/host/Dock.cpp
+[test-unit]
+test/unit/NanoDockWake_test.cpp

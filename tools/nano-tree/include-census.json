@@ -872,6 +872,7 @@
     "nano:NanoOverlayRaise.h",
     "nano:NanoPlatform.h",
     "nano:NanoScreenCal.h",
+    "nano:platform/seams/Dock.h",
     "nano:platform/seams/MenuFeed.h",
     "shim:compat/include/android-base/properties.h",
     "shim:compat/include/cutils/properties.h",
@@ -2282,6 +2283,11 @@
     "nano:NanoPlatform.h"
    ]
   },
+  "platform/firmware/Dock.cpp": {
+   "includes": [
+    "nano:platform/seams/Dock.h"
+   ]
+  },
   "platform/firmware/EmulatorPaths.cpp": {
    "includes": [
     "nano:NanoBiosWorker.h",
@@ -2587,6 +2593,11 @@
   "platform/host/DeviceInfo.cpp": {
    "includes": [
     "nano:platform/seams/DeviceInfo.h"
+   ]
+  },
+  "platform/host/Dock.cpp": {
+   "includes": [
+    "nano:platform/seams/Dock.h"
    ]
   },
   "platform/host/DrmHost.cpp": {
@@ -3049,6 +3060,7 @@
     "shim:compat/include/nanocompat/nanocompat.h"
    ],
    "conditional": [
+    "nano:platform/linux/controlkeys.d/dock-wake.inc",
     "nano:platform/linux/controlkeys.d/ota.inc",
     "nano:platform/linux/controlkeys.d/overlay.inc",
     "nano:platform/linux/controlkeys.d/sys.inc",
@@ -3069,6 +3081,13 @@
   "platform/linux/DeviceInfo.h": {
    "includes": [
     "nano:platform/seams/DeviceInfo.h"
+   ]
+  },
+  "platform/linux/Dock.cpp": {
+   "includes": [
+    "libthimsy:thimsy/padd_protocol.h",
+    "nano:platform/seams/Dock.h",
+    "shim:compat/include/cutils/properties.h"
    ]
   },
   "platform/linux/EmulatorPaths.cpp": {
@@ -3897,6 +3916,15 @@
     "missing:compat_test_util.h",
     "missing:display/Display.h",
     "shim:compat/include/android/log.h",
+    "shim:compat/include/cutils/properties.h"
+   ]
+  },
+  "platform/linux/tests/dock_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "libthimsy:thimsy/padd_protocol.h",
+    "missing:compat_test_util.h",
+    "nano:platform/seams/Dock.h",
     "shim:compat/include/cutils/properties.h"
    ]
   },
@@ -5379,6 +5407,13 @@
    "includes": [
     "gtest:gtest/gtest.h",
     "nano:NanoDisplayTarget.h"
+   ]
+  },
+  "test/unit/NanoDockWake_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoDockWake.h",
+    "nano:NanoRumbleRoute.h"
    ]
   },
   "test/unit/NanoEmuDefs_test.cpp": {
@@ -8386,6 +8421,12 @@
     ]
    }
   },
+  "platform/firmware/Dock.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {}
+  },
   "platform/firmware/EmulatorPaths.cpp": {
    "modules": [
     "gammaos-nano"
@@ -9047,6 +9088,12 @@
    ],
    "needs": {}
   },
+  "test/unit/NanoDockWake_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoEmuDefs_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
@@ -9636,6 +9683,7 @@
    "platform/firmware/Clock.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/DeviceInfo.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Display.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/Dock.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/EmulatorPaths.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Emulators.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/ExternalPads.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",

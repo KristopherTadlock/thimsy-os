@@ -187,6 +187,8 @@ platform/firmware/Clock.cpp
 platform/firmware/DeviceInfo.cpp
 # platform/firmware/Display.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/Display.cpp
+# platform/firmware/Dock.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
+platform/firmware/Dock.cpp
 # platform/firmware/EmulatorPaths.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/EmulatorPaths.cpp
 # platform/firmware/Emulators.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
