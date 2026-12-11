@@ -198,7 +198,11 @@ class Capabilities(unittest.TestCase):
                           ("ManualViewer", 'define("NANO_FEATURE_PDF"'),
                           ("Notifications", "never()"),
                           ("AppButtonMappings", "never()"),
-                          ("BatterySaver", "never()")):
+                          ("BatterySaver", "never()"),
+                          ("PadActions", 'marker("pad-actions")'),
+                          ("PadActionActivity", "never()"),
+                          ("PadActionLaunch", "never()"),
+                          ("PerAppPadActions", "never()")):
             self.assertRegex(linux, r"\{Cap::%s, %s" % (cap, re.escape(cond)), cap)
         # The defines the rules read are the ones the feature fragments set.
         for d in re.findall(r'define\("(NANO_FEATURE_\w+)"', linux):
