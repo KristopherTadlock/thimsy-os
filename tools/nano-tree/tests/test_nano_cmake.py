@@ -582,7 +582,8 @@ class Sections(Base):
         # One list per fact (Principle 5): no Nano .cpp is named in the CMake files, except the
         # platform sections' fixed entry points and the feature table.
         allowed = {"platform/linux/main_linux.cpp", "platform/linux/ShellGate.cpp",
-                   "platform/linux/rescue/rescue_main.cpp",
+                   "platform/linux/rescue/rescue_main.cpp", "platform/linux/padshell/PadShell.cpp",
+                   "platform/linux/padshell/pad_shell_main.cpp",
                    "platform/linux/display/DrmBuffersGbm.cpp", "platform/linux/display/EglWraps.cpp",
                    "test/host/headless/main_headless.cpp", "test/host/glstub/glue.c"}
         args = " ".join(a for c in self.cmds for a in c.args)      # code only, comments left out
@@ -627,11 +628,14 @@ class Targets(Base):
 
     def test_installs(self):
         installed = [c.args[1] for c in self.cmds if c.name == "install" and c.args[:1] == ["TARGETS"]]
-        self.assertEqual(sorted(installed), ["thimsy-nano", "thimsy-nano-scrape", "thimsy-rescue"])
-        # thimsy-session starts the first two from /usr/bin (Session.h); the stage starts thimsy-rescue.
+        self.assertEqual(sorted(installed), ["thimsy-nano", "thimsy-nano-scrape", "thimsy-pad-shell", "thimsy-rescue"])
+        # thimsy-session starts the first two from /usr/bin (Session.h) and thimsy-pad-shell from its
+        # PadShell module (W40-D5c); the stage starts thimsy-rescue.
         session_h = _read(os.path.join(ROOT, "linux", "src", "thimsy-session", "src", "Session.h"))
         self.assertIn('"/usr/bin/thimsy-nano"', session_h)
         self.assertIn('"/usr/bin/thimsy-nano-scrape"', session_h)
+        pad_shell_h = _read(os.path.join(ROOT, "linux", "src", "thimsy-session", "src", "modules", "PadShell.h"))
+        self.assertIn('"/usr/bin/thimsy-pad-shell"', pad_shell_h)
         for c in self.cmds:
             if c.name == "install":
                 self.assertIn("${CMAKE_INSTALL_BINDIR}", c.args)
@@ -641,6 +645,7 @@ class Targets(Base):
         for var in ("NANO_LINUX_MAIN", "NANO_LINUX_DRM_BUFFERS", "NANO_LINUX_EGL_WRAPS", "NANO_HOST_MAIN",
                     "NANO_LINUX_RESCUE_MAIN"):
             self.assertRegex(self.text, r"if\(NOT %s IN_LIST NANO_SRC_(linux|host)\)" % var)
+        self.assertIn('foreach(_f IN ITEMS "${NANO_LINUX_PADSHELL}" "${NANO_LINUX_PADSHELL_MAIN}")', self.text)
         self.assertIn('if(NANO_LINUX_SHELLGATE IN_LIST NANO_SRC_linux)', self.text)
         self.assertIn('NOT EXISTS "${NANO_DIR}/${NANO_GLSTUB_GLUE}"', self.text)
 
@@ -684,10 +689,12 @@ class LinuxPlatform(Base):
     def test_platform_library_sources(self):
         # set(_plat ${NANO_SRC_linux} ${NANO_SRC_drm}) minus the mains and the shell gate.
         self.assertIn('list(REMOVE_ITEM _plat "${NANO_LINUX_MAIN}" "${NANO_LINUX_SHELLGATE}" '
-                      '"${NANO_LINUX_RESCUE_MAIN}")', self.text)
+                      '"${NANO_LINUX_RESCUE_MAIN}"\n                           "${NANO_LINUX_PADSHELL}" '
+                      '"${NANO_LINUX_PADSHELL_MAIN}")', self.text)
         plat = [p for p in self.src["linux"] + self.src["drm"]
                 if p not in ("platform/linux/main_linux.cpp", "platform/linux/ShellGate.cpp",
-                             "platform/linux/rescue/rescue_main.cpp")]
+                             "platform/linux/rescue/rescue_main.cpp", "platform/linux/padshell/PadShell.cpp",
+                             "platform/linux/padshell/pad_shell_main.cpp")]
         for p in ("platform/linux/display/DrmBuffersGbm.cpp", "platform/linux/display/EglWraps.cpp",
                   "platform/linux/ControlKeys.cpp", "platform/linux/LinuxPlatform.cpp", "NanoMenuDrm.cpp"):
             self.assertIn(p, plat)
@@ -794,7 +801,8 @@ class Flags(Base):
         wraps = {c.args[0]: c.args[1:] for c in self.cmds if c.name == "nano_wrap"}
         self.assertEqual(wraps, {"thimsy-nano": ["${NANO_LINUX_WRAPS}"],
                                  "nano-headless": ["${NANO_HEADLESS_WRAPS}"],
-                                 "thimsy-nano-scrape": ["${NANO_SHELL_WRAPS}"]})
+                                 "thimsy-nano-scrape": ["${NANO_SHELL_WRAPS}"],
+                                 "thimsy-pad-shell": ["${NANO_SHELL_WRAPS}"]})
         self.assertIn('"LINKER:--wrap=${_s}"', self.text)
 
     def test_linker_wraps_file_holds_the_shell_list(self):

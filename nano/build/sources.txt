@@ -215,6 +215,8 @@ platform/firmware/MenuFeed.cpp
 platform/firmware/Network.cpp
 # platform/firmware/OverlayLayerSf.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/OverlayLayerSf.cpp
+# platform/firmware/PadOpen.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
+platform/firmware/PadOpen.cpp
 # platform/firmware/Pdf.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/Pdf.cpp
 # platform/firmware/PerfMode.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)

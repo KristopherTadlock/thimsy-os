@@ -4892,6 +4892,7 @@ if (sRingPrimedCount >= 2) {
         } else if (!mLaunchPending && mDiscLaunch.chosen >= 0) {
             mDiscLaunch = DiscLaunch(); mLaunchSearchRom.clear();   // the chooser's waiting launch was cancelled (a move, Back, a message)
         }
+        padOpenTick();   // a Custom Button Action's Launch App (Linux; CU-W40-D5-9)
 
         // Adaptive framerate:
         //   60fps for DRM, XMB, or procedural effects (vsync-locked, no usleep)

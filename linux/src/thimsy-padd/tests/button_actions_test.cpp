@@ -7,6 +7,7 @@
 // the daemon's Router.
 #include "core/ButtonActions.h"
 #include "core/HotkeyRouter.h"
+#include "thimsy/padd_protocol.h"
 
 #include <linux/input.h>
 
@@ -248,11 +249,40 @@ TEST(ButtonActionsTest, TheStepsEachActionTakes) {
     EXPECT_EQ(plan("prop=sys.powerctl=reboot")[0].kind, ActionStep::Kind::Note);
     EXPECT_EQ(plan("prop=persist.thimsy.safe_mode_next=1")[0].kind, ActionStep::Kind::Note);
 
-    for (const char* spec : {"app=retroarch", "act=com.a/.B", "sh=echo hi", "teleport=1"}) {
+    // Launch App names an emulator definition (CU-W40-D5-9); anything else is only noted.
+    s = plan("app=retroarch");
+    ASSERT_EQ(s.size(), 1u);
+    EXPECT_EQ(s[0], (ActionStep{ActionStep::Kind::OpenApp, kPad, 0, "", "retroarch"}));
+    for (const char* spec : {"app=", "app=com.retroarch.aarch64/Main", "app=../x", "app=RetroArch"}) {
+        EXPECT_EQ(plan(spec)[0].kind, ActionStep::Kind::Note) << spec;
+    }
+    // Run Shell Command goes to the session as it was typed (CU-W40-D5-10).
+    s = plan("sh=date +%s; ls /storage");
+    ASSERT_EQ(s.size(), 1u);
+    EXPECT_EQ(s[0], (ActionStep{ActionStep::Kind::Shell, kPad, 0, "", "date +%s; ls /storage"}));
+    EXPECT_EQ(plan("sh=")[0].kind, ActionStep::Kind::Note);
+
+    for (const char* spec : {"act=com.a/.B", "teleport=1"}) {
         s = plan(spec);
         ASSERT_EQ(s.size(), 1u) << spec;
         EXPECT_EQ(s[0].kind, ActionStep::Kind::Note) << spec;
     }
+}
+
+TEST(ButtonActionsTest, LaunchAppsValue) {
+    namespace pp = thimsy::padd;
+    EXPECT_EQ(pp::padOpenValue(1234, "ppsspp"), "1234 ppsspp");
+    long long ms = 0;
+    std::string id;
+    ASSERT_TRUE(pp::parsePadOpen("1234 ppsspp", &ms, &id));
+    EXPECT_EQ(ms, 1234);
+    EXPECT_EQ(id, "ppsspp");
+    for (const char* bad : {"", "1234", " ppsspp", "12a4 ppsspp", "1234 PPSSPP", "1234 pp sspp", "1234 .x",
+                            "12345678901234567890 x"}) {
+        EXPECT_FALSE(pp::parsePadOpen(bad, &ms, &id)) << bad;
+    }
+    EXPECT_TRUE(pp::isDefinitionId("mupen64plus-next_1.0"));
+    EXPECT_FALSE(pp::isDefinitionId(std::string(65, 'a')));
 }
 
 TEST(ButtonActionsTest, WhichPropertiesSetPropertyMayWrite) {

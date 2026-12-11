@@ -3905,6 +3905,8 @@ private:
     // Per-App Actions' apps: the platform's (Linux: the emulator definitions, CU-W40-D5-6), else the
     // installed apps (loadInstalledApps), each with its picker label.
     std::vector<nanoplat::PadActionApp> perAppActionApps();
+    void padOpenTick();   // Launch App on Linux: the home starts what padd asked for (CU-W40-D5-9)
+    int64_t mPadOpenPolledMs = 0;
     void actionCaptureOpen(int purpose);          // full-screen live "press a button" capture
     void renderGamepadCapture();                  // draw the capture prompt screen
     void renderGamepadCaptureNds(float rx, float ry, float rw, float rh);  // DSi-themed capture chrome

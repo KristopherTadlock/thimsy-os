@@ -201,7 +201,7 @@ class Capabilities(unittest.TestCase):
                           ("BatterySaver", "never()"),
                           ("PadActions", 'marker("pad-actions")'),
                           ("PadActionActivity", "never()"),
-                          ("PadActionLaunch", "never()"),
+                          ("PadActionLaunch", 'marker("pad-actions")'),
                           ("PerAppPadActions", 'marker("pad-actions")')):
             self.assertRegex(linux, r"\{Cap::%s, %s" % (cap, re.escape(cond)), cap)
         # The defines the rules read are the ones the feature fragments set.

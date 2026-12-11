@@ -185,9 +185,24 @@ std::vector<ActionStep> ButtonActions::plan(int controller, const std::string& s
             s.value = a.value;
             break;
         case pa::Type::App:
-        case pa::Type::Activity:
+            // An emulator definition, by its id (Nano's picker lists them, CU-W40-D5-6).
+            if (!thimsy::padd::isDefinitionId(a.arg)) {
+                s.value = "launch app refused (not an emulator definition): " + a.arg;
+                break;
+            }
+            s.kind = ActionStep::Kind::OpenApp;
+            s.value = a.arg;
+            break;
         case pa::Type::Shell:
-            s.value = "not carried out on Linux yet (CU-W40-D5-3): " + spec;
+            if (a.arg.empty() || a.arg.find('\0') != std::string::npos) {
+                s.value = "shell action without a command";
+                break;
+            }
+            s.kind = ActionStep::Kind::Shell;
+            s.value = a.arg;
+            break;
+        case pa::Type::Activity:
+            s.value = "Android's Launch Activity has no Linux form (CU-W40-D5-3): " + spec;
             break;
         case pa::Type::Unknown:
             s.value = "unknown action: " + spec;

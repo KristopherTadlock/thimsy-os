@@ -797,12 +797,40 @@ void Router::runButtonActions() {
                 case ActionStep::Kind::Set:
                     host_->set(s.key, s.value);
                     break;
+                case ActionStep::Kind::OpenApp:
+                    openApp(s.value);
+                    break;
+                case ActionStep::Kind::Shell:
+                    // The session runs it as an ordinary user under the shell gate (CU-W40-D5-10).
+                    host_->set(pp::kPadShellKey, s.value);
+                    host_->set(pp::kSessionRequestKey, pp::kPadShellVerb);
+                    break;
                 case ActionStep::Kind::Note:
                     host_->route("button action: " + s.value);
                     break;
             }
         }
     }
+}
+
+void Router::openApp(const std::string& definition) {
+    // The home Nano starts it (kPadOpenKey, CU-W40-D5-9): Nano builds every launch. Over a game,
+    // the game closes first, through the stage's ladder so it can save, as Quit Game's hotkey does;
+    // Nano comes back when it has gone and takes the request then.
+    host_->set(pp::kPadOpenKey, pp::padOpenValue(now_ / HotkeyRouter::kMs, definition));
+    const bool stage = !host_->get(pp::kStagePidKey).empty();
+    const bool game = !host_->get(pp::kGamePidKey).empty();
+    if (stage) {
+        HotkeyOut o;
+        o.kind = HotkeyOut::Kind::Stage;
+        o.text = "close";
+        hotOut_.push_back(o);
+    } else if (game) {
+        HotkeyOut o;
+        o.kind = HotkeyOut::Kind::SessionQuit;
+        hotOut_.push_back(o);
+    }
+    host_->route("button action: launch app " + definition + (stage || game ? " after the game closes" : ""));
 }
 
 void Router::publishPlayers(bool clear) {

@@ -1,0 +1,7 @@
+# PADD-ACTIONS (W40-D5c, CU-W40-D5-9): the PadOpen seam (Launch App's request to the home) for Linux
+# and the host; both read padd's key through platform/linux/PadOpenKey.h. The firmware's file is
+# Android.bp's platform/firmware/*.cpp glob; the header is nano/platform/seams/PadOpen.h.
+[linux]
+platform/linux/PadOpen.cpp
+[host]
+platform/host/PadOpen.cpp

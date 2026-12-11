@@ -1,0 +1,7 @@
+# PADD-ACTIONS (W40-D5c, CU-W40-D5-10): thimsy-pad-shell, Run Shell Command's program, which
+# thimsy-session's PadShell module starts as an ordinary user: system() through the shell gate.
+# nano/CMakeLists.txt builds both files into their own executable (NANO_LINUX_PADSHELL, _MAIN) and
+# keeps them out of nano_platform_linux.
+[linux]
+platform/linux/padshell/PadShell.cpp
+platform/linux/padshell/pad_shell_main.cpp

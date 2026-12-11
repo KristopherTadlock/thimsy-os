@@ -1,0 +1,39 @@
+# Launch App and Run Shell Command (core/ButtonActions.h; docs/linux/DECISIONS.md CU-W40-D5-9 and -10)
+# on the RG ARC-D. R2 launches PPSSPP: on the home padd only writes the request the home Nano takes;
+# over a game it also asks the stage to close the game, so it can save, before Nano comes back and
+# starts PPSSPP. L1 runs a shell command: padd hands it to the session, which runs it as an ordinary
+# user under the shell gate. A Launch App naming no emulator definition is only noted (an Android
+# package name passes: Nano finds the definition that names that package).
+device ../../../../board/rk3566/devices/anbernic-rg-arc-d.json
+set persist.gammaos.gamepad.act_count=3
+set persist.gammaos.gamepad.act0_code=313
+set persist.gammaos.gamepad.act0_s=app=ppsspp
+set persist.gammaos.gamepad.act1_code=310
+set persist.gammaos.gamepad.act1_s=sh=uptime
+set persist.gammaos.gamepad.act2_code=312
+set persist.gammaos.gamepad.act2_s=app=RetroArch
+node event2 name="gpio-keys-control" phys="gpio-keys/input0" bus=0x19
+caps event2 keys BTN_SOUTH BTN_EAST BTN_C BTN_NORTH BTN_WEST BTN_Z BTN_TL BTN_TR BTN_TL2 BTN_TR2 BTN_SELECT BTN_START BTN_THUMBL BTN_DPAD_UP BTN_DPAD_DOWN BTN_DPAD_LEFT BTN_DPAD_RIGHT
+node event3 name="adc-keys-home" phys="adc-keys/input0" bus=0x19
+caps event3 keys BTN_BACK
+# On the home: R2 asks the home Nano for PPSSPP; R2 never reaches the pad.
+100 event2 EV_KEY BTN_TR2 1
+100 event2 EV_SYN SYN_REPORT 0
+150 event2 EV_KEY BTN_TR2 0
+150 event2 EV_SYN SYN_REPORT 0
+# L1: the command and the session's request.
+200 event2 EV_KEY BTN_TL 1
+200 event2 EV_SYN SYN_REPORT 0
+250 event2 EV_KEY BTN_TL 0
+250 event2 EV_SYN SYN_REPORT 0
+# L2 names no emulator definition (an id is lower case): noted, nothing written.
+300 event2 EV_KEY BTN_TL2 1
+300 event2 EV_SYN SYN_REPORT 0
+350 event2 EV_KEY BTN_TL2 0
+350 event2 EV_SYN SYN_REPORT 0
+# Over a game: the request, then the stage's close.
+400 game 1
+500 event2 EV_KEY BTN_TR2 1
+500 event2 EV_SYN SYN_REPORT 0
+550 event2 EV_KEY BTN_TR2 0
+550 event2 EV_SYN SYN_REPORT 0

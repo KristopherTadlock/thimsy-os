@@ -315,5 +315,46 @@ inline constexpr const char* kHomeAckKey = "sys.gammaos.nano.home_ack";
 // The session's request; padd asks "quit-game" until the stage's own close exists.
 inline constexpr const char* kSessionRequestKey = "sys.thimsy.session.request";
 
+// ---- Button actions that reach outside the pad (PADD-ACTIONS, CU-W40-D5-9 and -10) ----
+
+// The session's request that runs kPadShellKey's command (its PadShell module).
+inline constexpr const char* kPadShellVerb = "pad-shell";
+// How long the home Nano still takes a Launch App padd wrote: long enough for a running game to
+// save and close (the stage's ladder) and Nano to come back, short enough that a launch that never
+// came back is not started minutes later by surprise.
+inline constexpr long long kPadOpenFreshMs = 60000;
+
+// An emulator definition's id as the session and Nano name it: [a-z0-9][a-z0-9._-]{0,63}.
+inline bool isDefinitionId(std::string_view id) {
+    if (id.empty() || id.size() > 64) return false;
+    for (size_t i = 0; i < id.size(); ++i) {
+        const char c = id[i];
+        const bool alnum = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
+        if (!alnum && (i == 0 || (c != '.' && c != '_' && c != '-'))) return false;
+    }
+    return true;
+}
+
+// kPadOpenKey's value: "<ms> <id>".
+inline std::string padOpenValue(long long nowMs, std::string_view id) {
+    return std::to_string(nowMs) + " " + std::string(id);
+}
+
+// Reads kPadOpenKey's value. False for anything but "<ms> <id>" with a definition id.
+inline bool parsePadOpen(std::string_view value, long long* ms, std::string* id) {
+    const size_t sp = value.find(' ');
+    if (sp == 0 || sp == std::string_view::npos || sp > 19) return false;
+    long long n = 0;
+    for (size_t i = 0; i < sp; ++i) {
+        if (value[i] < '0' || value[i] > '9') return false;
+        n = n * 10 + (value[i] - '0');
+    }
+    const std::string_view rest = value.substr(sp + 1);
+    if (!isDefinitionId(rest)) return false;
+    *ms = n;
+    *id = std::string(rest);
+    return true;
+}
+
 }  // namespace padd
 }  // namespace thimsy
