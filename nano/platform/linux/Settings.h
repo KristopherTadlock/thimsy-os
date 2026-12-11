@@ -72,9 +72,16 @@
 namespace nanolinux {
 namespace settings {
 
+// The home's Screen Orientation row (persist.gammaos.nano.orientation; ORIENT W40-D4b, D-6a) is
+// Nano's own preference: Display.cpp turns the home on the panel by it when Nano starts. A write
+// that changes the turn (canvasturn::homeTurnFor) while Nano shows on the panel calls `restartHome`
+// (LinuxPlatform.cpp: the session's restart-nano), since the home's size is fixed at readyToRun.
+using RestartHome = void (*)();
+
 // `radios`: the platform's system actions, which turn the Wi-Fi and Bluetooth switches (they must
-// outlive the settings); nullptr leaves both radios unsupported.
-std::unique_ptr<nanoplat::Settings> create(nanoplat::SystemActions* radios);
+// outlive the settings); nullptr leaves both radios unsupported. `restartHome`: see above; nullptr:
+// a change of the Screen Orientation takes effect at Nano's next start.
+std::unique_ptr<nanoplat::Settings> create(nanoplat::SystemActions* radios, RestartHome restartHome = nullptr);
 
 // The table, for tests and the menus' audits.
 // Whether the property `key` is one of Nano's own preferences.

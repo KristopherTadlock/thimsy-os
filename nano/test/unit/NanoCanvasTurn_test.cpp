@@ -113,3 +113,68 @@ TEST(CanvasTurn, SwapsAxes) {
     EXPECT_FALSE(ct::swapsAxes(180));
     EXPECT_TRUE(ct::swapsAxes(270));
 }
+
+// ORIENT (W40-D4b): the Screen Orientation row's turn, as WindowManager turns a landscape display.
+TEST(CanvasTurn, HomeTurnForTheScreenOrientation) {
+    EXPECT_EQ(ct::homeTurnFor("landscape"), 0);
+    EXPECT_EQ(ct::homeTurnFor("rev_landscape"), 180);
+    EXPECT_EQ(ct::homeTurnFor("portrait"), 270);
+    EXPECT_EQ(ct::homeTurnFor("rev_portrait"), 90);
+    EXPECT_EQ(ct::homeTurnFor("auto"), 0);   // turned by an accelerometer elsewhere, if at all
+    EXPECT_EQ(ct::homeTurnFor(""), 0);
+    EXPECT_EQ(ct::homeTurnFor("sideways"), 0);
+}
+
+TEST(CanvasTurn, ContentTurnAddsTheHomeTurnToTheInstall) {
+    EXPECT_EQ(ct::contentTurn(0, 0), 0);
+    EXPECT_EQ(ct::contentTurn(90, 0), 90);
+    EXPECT_EQ(ct::contentTurn(0, 270), 270);
+    EXPECT_EQ(ct::contentTurn(90, 270), 0);     // a portrait panel shown portrait: its own way up
+    EXPECT_EQ(ct::contentTurn(270, 180), 90);
+    EXPECT_EQ(ct::contentTurn(-90, 0), 270);
+    EXPECT_EQ(ct::contentTurn(45, 90), 90);     // no turn that is not a quarter
+}
+
+// The rotation matrices are the install cases of initShaders and drmBuildInstallMatrix, less flips.
+TEST(CanvasTurn, RotationMatrixIsTheInstallCases) {
+    for (int deg : {90, 180, 270}) {
+        float r[4], home[4];
+        ct::rotationMatrix(deg, r);
+        install(deg, home);   // a rotated install carries no PRIME flip
+        for (int i = 0; i < 4; i++) EXPECT_FLOAT_EQ(r[i], home[i]) << deg << " " << i;
+    }
+    float id[4];
+    ct::rotationMatrix(0, id);
+    EXPECT_FLOAT_EQ(id[0], 1.0f);
+    EXPECT_FLOAT_EQ(id[1], 0.0f);
+    EXPECT_FLOAT_EQ(id[2], 0.0f);
+    EXPECT_FLOAT_EQ(id[3], 1.0f);
+}
+
+// The home turned by the row: the logical point is turned first, then mapped by the panel's own
+// matrix, whatever that matrix holds (here the 0-degree install's PRIME flip and a rotated one).
+TEST(CanvasTurn, TurnedFirstKeepsThePanelsOwnCorrection) {
+    const Ndc points[] = {{1.0f, 0.0f}, {0.0f, 1.0f}, {0.5f, -0.25f}};
+    for (int inst : {0, 90, 180, 270}) {
+        for (int turn : {90, 180, 270}) {
+            float panel[4], r[4], m[4];
+            install(inst, panel);
+            ct::rotationMatrix(turn, r);
+            ct::turnedFirst(panel, turn, m);
+            for (const Ndc& p : points) {
+                const Ndc want = times(panel, times(r, p));
+                const Ndc got = times(m, p);
+                EXPECT_FLOAT_EQ(got.x, want.x) << inst << "+" << turn;
+                EXPECT_FLOAT_EQ(got.y, want.y) << inst << "+" << turn;
+            }
+        }
+    }
+    // In place, as initShaders calls it.
+    float m[4];
+    install(90, m);
+    ct::turnedFirst(m, 270, m);   // 90 + 270: the portrait panel's own way up, with no flip
+    EXPECT_FLOAT_EQ(m[0], 1.0f);
+    EXPECT_FLOAT_EQ(m[1], 0.0f);
+    EXPECT_FLOAT_EQ(m[2], 0.0f);
+    EXPECT_FLOAT_EQ(m[3], 1.0f);
+}

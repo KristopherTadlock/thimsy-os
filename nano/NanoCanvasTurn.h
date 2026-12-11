@@ -23,6 +23,8 @@
 
 #pragma once
 
+#include <string>
+
 namespace android {
 namespace canvasturn {
 
@@ -57,6 +59,47 @@ inline void canvasMatrix(const float install[4], float out[4]) {
 inline bool swapsAxes(int deg) {
     const int d = normalized(deg);
     return d == 90 || d == 270;
+}
+
+// The home's Screen Orientation row (persist.gammaos.nano.orientation; ORIENT W40-D4b, D-6a) as the
+// turn added to the panel's own: the turns Android's WindowManager gives a display whose natural
+// orientation is landscape (DisplayRotation: landscape 0, seascape 180, portrait 270, upside-down
+// portrait 90; ui::Rotation, the same sense as the install rotation). "auto" and anything else is
+// landscape: a platform that turns the home by its accelerometer does it elsewhere.
+inline int homeTurnFor(const std::string& token) {
+    if (token == "rev_landscape") return 180;
+    if (token == "portrait") return 270;
+    if (token == "rev_portrait") return 90;
+    return 0;
+}
+
+// A turn's rotation matrix (column-major mat2), the install cases' of initShaders and
+// drmBuildInstallMatrix without their flips: 90 maps NDC (x, y) to (y, -x).
+inline void rotationMatrix(int deg, float out[4]) {
+    switch (normalized(deg)) {
+    case 90:  out[0] =  0.0f; out[1] = -1.0f; out[2] =  1.0f; out[3] =  0.0f; break;
+    case 180: out[0] = -1.0f; out[1] =  0.0f; out[2] =  0.0f; out[3] = -1.0f; break;
+    case 270: out[0] =  0.0f; out[1] =  1.0f; out[2] = -1.0f; out[3] =  0.0f; break;
+    default:  out[0] =  1.0f; out[1] =  0.0f; out[2] =  0.0f; out[3] =  1.0f; break;
+    }
+}
+
+// The home's matrix with the Screen Orientation turn (W40-D4b): the logical picture is turned by deg
+// first, then mapped to the panel by `panel`, the home's own matrix (install, PRIME Y-flip and the
+// user flips, as each device has it). out = panel * R(deg); out may be panel.
+inline void turnedFirst(const float panel[4], int deg, float out[4]) {
+    float r[4];
+    rotationMatrix(deg, r);
+    const float m[4] = { panel[0], panel[1], panel[2], panel[3] };
+    out[0] = m[0] * r[0] + m[2] * r[1];
+    out[1] = m[1] * r[0] + m[3] * r[1];
+    out[2] = m[0] * r[2] + m[2] * r[3];
+    out[3] = m[1] * r[2] + m[3] * r[3];
+}
+
+// The turn the home draws with: the panel's install rotation and the user's turn on top.
+inline int contentTurn(int installDeg, int homeTurnDeg) {
+    return normalized(normalized(installDeg) + normalized(homeTurnDeg));
 }
 
 }  // namespace canvasturn

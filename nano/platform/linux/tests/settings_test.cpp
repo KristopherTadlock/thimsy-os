@@ -216,7 +216,8 @@ TEST_F(LinuxSettingsTest, UnknownKeysFailClosed) {
 
 TEST_F(LinuxSettingsTest, KeysAnotherAndroidProcessActsOnAreUnsupported) {
     const char* others[] = {
-        "persist.gammaos.nano.orientation",          // WindowManager (and accelerometer_rotation)
+        "persist.gammaos.nano.orient_mode",          // Force Orientation (WindowManager): games keep
+                                                     // their own rotation settings on Linux (D-6c)
         "persist.gammaos.nano.display.saturation",   // Android's colour matrix (cmd color_display)
         "persist.gammaos.nano.display.reading",      // LiveDisplay, through the framework bridge
         "persist.gammaos.nano.screencal.top.red",    // the RK356x display controller and composer

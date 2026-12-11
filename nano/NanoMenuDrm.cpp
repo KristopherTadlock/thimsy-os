@@ -69,6 +69,8 @@ int sDrmFd = -1;
 std::vector<DrmDisplay> sDrmDisplays;
 bool sDrmActive = false;
 int sDrmRotationDeg = 0;
+int sDrmHomeTurnDeg = 0;   // the Screen Orientation row's turn of the home (NanoMenuDrm.h; ORIENT W40-D4b)
+int drmContentTurnDeg() { return android::canvasturn::contentTurn(sDrmRotationDeg, sDrmHomeTurnDeg); }
 bool sDrmZeroCopy = false;
 bool sDrmGlRotation = false;
 bool sDrmYFlipForPrime = false;
@@ -1325,6 +1327,7 @@ void drmEarlySplash(int existingFd) {
     // the built-in panel, never a monitor, which is shown as it is.
     if (outputLit) {
         sDrmRotationDeg = 0;
+        sDrmHomeTurnDeg = 0;
         sDrmFlipH = sDrmFlipV = false;
     }
 }
@@ -1636,7 +1639,7 @@ void nanoSetCanvasTurn(int deg, int canvasW, int canvasH) {
     sDrmGlRotation = true;
 }
 
-int nanoTargetTurnDeg() { return sDrmActive ? sDrmRotationDeg : sCanvasTurnDeg; }
+int nanoTargetTurnDeg() { return sDrmActive ? drmContentTurnDeg() : sCanvasTurnDeg; }
 
 bool nanoTargetTurned() { return (sDrmActive && sDrmGlRotation) || sCanvasTurnDeg != 0; }
 
@@ -2536,7 +2539,7 @@ void drmFlipRingSlot(int idx, bool skipNonPrimary) {
     const bool primeActive = (prim.drmFbId != 0) &&
                              (!sec.ahb || sec.drmFbId != 0);
     const bool haveSecondary = (sec.ahb != nullptr);
-    const int blitRotation = sDrmGlRotation ? 0 : sDrmRotationDeg;
+    const int blitRotation = sDrmGlRotation ? 0 : drmContentTurnDeg();
 
     // GPU fence wait. Two paths:
     //

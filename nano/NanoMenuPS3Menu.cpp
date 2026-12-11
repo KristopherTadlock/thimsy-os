@@ -103,6 +103,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoButtonMapArcade.h"
 #include "NanoPadMerge.h"
 #include "NanoPadRemap.h"      // Button Remap and Axis Remap: the values' one parser and writer (C-4a, CU-MENU-A-5)
+#include "NanoSettingRows.h"   // listOptionsShown: Screen Orientation's choices (W40-D4b)
 #include "NanoMenuSysRules.h"  // Daylight Saving's zone, Set Manually's instant, Restore Default Settings (CU-MENU-A)
 #include "platform/seams/BtPairing.h"     // the Bluetooth wizard's discoverable window and refusal (CU-MENU-A-4)
 #include "platform/seams/Clock.h"         // Date and Time and the time zone globe (CU-MENU-A-2)
@@ -10486,10 +10487,16 @@ static const Ps3SettingBinding kPs3Bindings[] = {
     {"Videos", SettingSource::kProp, "persist.gammaos.scraper.media.video", "false", "false:Off,true:On"},
 };
 
-// The choices a row's dialog offers: the D-pad hotkeys only where the DS player is in the image, and
-// the L3 + R3 combo only where the built-in controller has stick clicks.
-static const char* ps3BindingOptions(const Ps3SettingBinding* b) {
+// The choices a row's dialog offers: the D-pad hotkeys only where the DS player is in the image, the
+// L3 + R3 combo only where the built-in controller has stick clicks, and Screen Orientation's Auto
+// only with an accelerometer (settingrows::listOptionsShown, as the Settings tree's; W40-D4b).
+static std::string ps3BindingOptions(const Ps3SettingBinding* b) {
     if (b->options == kHotkeyCombos && !devkeys::current().stickClicks) return kHotkeyCombosNoSticks;
+    if (b->key != nullptr && strcmp(b->key, settingrows::kScreenOrientationKey) == 0) {
+        settingrows::ListCaps caps;
+        caps.accelerometer = nanoplat::get().has(nanoplat::Cap::Accelerometer);
+        return settingrows::listOptionsShown(b->key, b->options, caps);
+    }
     return b->options == kHotkeyButtons && !drasticNanoAvailable() ? kHotkeyButtonsNoDpad : b->options;
 }
 
