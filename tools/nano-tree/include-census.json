@@ -1235,6 +1235,7 @@
     "nano:platform/seams/BtPairing.h",
     "nano:platform/seams/Clock.h",
     "nano:platform/seams/FactoryReset.h",
+    "nano:platform/seams/PadOpen.h",
     "nano:platform/seams/Radios.h",
     "nano:platform/seams/ShaderCompile.h",
     "nano:shade/GlobalShaderModel.h",
@@ -2411,6 +2412,11 @@
     "stub:compat/stubs/include/utils/String8.h"
    ]
   },
+  "platform/firmware/PadOpen.cpp": {
+   "includes": [
+    "nano:platform/seams/PadOpen.h"
+   ]
+  },
   "platform/firmware/Pdf.cpp": {
    "includes": [
     "lib:pdfium:fpdfview.h",
@@ -2865,6 +2871,13 @@
     "shim:compat/include/android-base/properties.h"
    ]
   },
+  "platform/host/PadOpen.cpp": {
+   "includes": [
+    "nano:platform/linux/PadOpenKey.h",
+    "nano:platform/seams/PadOpen.h",
+    "shim:compat/include/android-base/properties.h"
+   ]
+  },
   "platform/host/Pdf.cpp": {
    "includes": [
     "nano:platform/seams/Pdf.h"
@@ -3211,6 +3224,18 @@
     "nano:platform/seams/OverlayLayer.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
+   ]
+  },
+  "platform/linux/PadOpen.cpp": {
+   "includes": [
+    "nano:platform/linux/PadOpenKey.h",
+    "nano:platform/seams/PadOpen.h",
+    "shim:compat/include/android-base/properties.h"
+   ]
+  },
+  "platform/linux/PadOpenKey.h": {
+   "includes": [
+    "libthimsy:thimsy/padd_protocol.h"
    ]
   },
   "platform/linux/Pdf.cpp": {
@@ -3692,6 +3717,17 @@
     "nano:platform/linux/media/PrimeFrame.h"
    ]
   },
+  "platform/linux/padshell/PadShell.cpp": {
+   "includes": [
+    "missing:ShellGate.h",
+    "missing:padshell/PadShell.h"
+   ]
+  },
+  "platform/linux/padshell/pad_shell_main.cpp": {
+   "includes": [
+    "missing:padshell/PadShell.h"
+   ]
+  },
   "platform/linux/rescue/RescueLinux.cpp": {
    "includes": [
     "missing:ControlKeys.h",
@@ -3962,6 +3998,23 @@
     "lib:egl:EGL/egl.h",
     "missing:compat_test_util.h",
     "nano:platform/seams/OverlayLayer.h"
+   ]
+  },
+  "platform/linux/tests/padopen_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "libthimsy:thimsy/padd_protocol.h",
+    "missing:compat_test_util.h",
+    "nano:platform/linux/PadOpenKey.h",
+    "nano:platform/seams/PadOpen.h",
+    "shim:compat/include/cutils/properties.h"
+   ]
+  },
+  "platform/linux/tests/padshell_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "missing:ShellGate.h",
+    "missing:padshell/PadShell.h"
    ]
   },
   "platform/linux/tests/pdf_test.cpp": {
@@ -8356,6 +8409,12 @@
     ]
    }
   },
+  "platform/firmware/PadOpen.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {}
+  },
   "platform/firmware/Pdf.cpp": {
    "modules": [
     "gammaos-nano"
@@ -9486,6 +9545,7 @@
    "platform/firmware/MenuFeed.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Network.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/OverlayLayerSf.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/PadOpen.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Pdf.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/PerfMode.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Platform.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",

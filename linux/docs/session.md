@@ -1144,6 +1144,31 @@ time; this covers a Nano restarted mid-compile.
 Nothing per frame: the module's 1 s timer runs only while a compile runs. Fake hardware runs the tool
 directory's `thimsy-shaderc` as the session's user, without joining the cgroup or dropping privileges.
 
+## Button actions' shell commands (`PadShell`, PADD-ACTIONS)
+
+Custom Button Actions' Run Shell Command (W40-D5c; DECISIONS.md CU-W40-D5-10; `controls.md` 11.11).
+padd runs as root, so it never runs the command: it writes it to `sys.thimsy.padd.shell` and sends
+`pad-shell` (no argument). The module reads the key and clears it at the request, so a press whose
+key a quicker press overwrote runs nothing (`error:no command`) rather than the other command twice.
+
+| Verb | Does | Answer |
+|---|---|---|
+| `pad-shell` | Queues the command in `sys.thimsy.padd.shell` and runs it, one at a time in the order the presses came | `ok`; `error:no command` for an empty key; `error:busy` with one running and four waiting |
+
+Each command runs as `/usr/bin/thimsy-pad-shell <command>` (Nano's program, Apache, which calls
+`system()` through Nano's shell gate: a `setprop`, `getprop` or `powerctl` is routed, the gate's
+allow-list passes, and anything else ends with 127, its shape logged once):
+
+- As an ordinary user: the child drops to uid and gid 1000 with no other group and `no_new_privs`
+  before exec, whatever OA-27's switch says for Nano, because the command is the user's own text.
+- Its own process group, nice 10, idle I/O, `oom_score_adj` 500, output appended to
+  `/run/thimsy/log/pad-shell.log`; killed (the group, SIGKILL) after 30 s.
+- How each run ended goes to the session's log (`exit <n>`, `refused by the shell gate or not found
+  (127)`, `signal <n>`, `timed out after 30 s`); the command's text is not logged there.
+
+Nothing per frame: a timer runs only while a command runs. Fake hardware runs the tool directory's
+`thimsy-pad-shell` as the session's user.
+
 ## Files
 
 | Path | What |
@@ -1168,6 +1193,7 @@ directory's `thimsy-shaderc` as the session's user, without joining the cgroup o
 | `/run/thimsy/log/session.log` | its own log (the modules' lines start with the module's name); `nano.log`, `padd.log`, `scrape.log`, `fsck.log`, `deferred.log`, `session-tools.log` for the programs it starts (a module's programs log to `session-tools.log` unless it names a file) |
 | `/dev/kmsg` | markers: `thimsy-session: started`, `nano started`, `nano exited`, `deferred services starting`, `doze`, `sleep`, `awake`, `poweroff requested`; a launch's `Launch: launch <n>: stage <pid> ...`, `Launch: launch <n>: game <pid> ...`, `Launch: launch <n> ended` |
 | `/run/thimsy/launch.json` | read: the launch Nano asked for (Launches) |
+| `/run/thimsy/log/pad-shell.log` | a button action's shell command's output (Button actions' shell commands) |
 | `/run/thimsy/log/stage.log`, `/run/thimsy/log/game.log` | the stage's output; the game's when no stage passed it a pipe |
 | `/sys/fs/cgroup/thimsy/launch-<n>/{stage,game}` | the running launch's cgroups (cgroup v2, mounted by the session when init has not) |
 | `/usr/share/thimsy/features/stage`, `/usr/bin/thimsy-stage` | read: whether launches go through the stage |

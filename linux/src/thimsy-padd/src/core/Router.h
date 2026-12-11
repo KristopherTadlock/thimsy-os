@@ -346,6 +346,8 @@ class Router {
     void flushHotkeys();
     // The button actions that fired (and came due), carried out: taps, store writes, notes.
     void runButtonActions();
+    // A Launch App action (CU-W40-D5-9).
+    void openApp(const std::string& definition);
     void publishPlayers(bool clear = false);
     // Asks the host to light every pad whose player is not the one its LEDs show.
     void showPlayers();
