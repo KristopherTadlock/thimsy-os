@@ -51,4 +51,17 @@ FLYCAST_CONF_OPTS = \
 # /storage/.config/flycast, the BIOS and VMUs in /storage/.local/share/flycast
 # (guess from Flycast's Linux paths, checked at the first run; TODO.md CORES).
 
+# Flycast's keyboard defaults (Flycast 2.7's KeyboardInputMapping, SDL
+# scancodes) with the universal hotkeys' F2, F4 and F6 bound to quick save,
+# load state and fast forward (F6 in Space's place: Flycast keeps one key per
+# action), as mods/hotkeys/flycast.json binds them on Android (W40-D2c, DECISIONS.md CU-W40-D2-5). Flycast reads mappings/ from
+# its user folder first, then /etc/flycast/, so this is the mapping until the
+# user saves one of their own; Nano adds the three binds to that one
+# (mods/hotkeys/linux/flycast.json).
+define FLYCAST_INSTALL_KEYBOARD_MAPPING
+	$(INSTALL) -D -m 0644 $(FLYCAST_PKGDIR)/SDL_Keyboard.cfg \
+		$(TARGET_DIR)/etc/flycast/mappings/SDL_Keyboard.cfg
+endef
+FLYCAST_POST_INSTALL_TARGET_HOOKS += FLYCAST_INSTALL_KEYBOARD_MAPPING
+
 $(eval $(cmake-package))

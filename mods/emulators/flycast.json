@@ -61,6 +61,6 @@
     "It stands for Android's Flycast app (com.flycast.emulator), so the BIOS installer's flycast slot and systems.json's launchPkg find it. Shown on every device: OA-67 puts Dreamcast in the light package.",
     "With HOME=/storage Flycast's XDG folders are /storage/.config/flycast (emu.cfg, mappings/) and /storage/.local/share/flycast (data/ with dc_boot.bin and dc_flash.bin, the VMUs). The data/ folder is Flycast's on Android; on Linux it is a guess, checked at the first run (TODO.md CORES).",
     "No .m3u: Flycast opens a disc image, so the multi-disc rule hands it the chosen disc (C-7d).",
-    "SIGTERM: SDL's handler turns it into SDL_QUIT, on which Flycast stops and writes its VMUs (guess, checked at the first run). emu.cfg's keys, save slots and rotation are PROVISION's (mods/hotkeys/flycast.json gains the Linux targets there)."
+    "SIGTERM: SDL's handler turns it into SDL_QUIT, on which Flycast stops and writes its VMUs (guess, checked at the first run). The universal hotkeys reach it through the image's keyboard mapping, /etc/flycast/mappings/SDL_Keyboard.cfg (linux/package/flycast; Flycast's defaults with F2, F4 and F6 bound), and Nano adds the same binds to a mapping the user saves (mods/hotkeys/linux/flycast.json; CU-W40-D2-5). Its rotation is the SDL patch's (rotation.mode sdl)."
   ]
 }

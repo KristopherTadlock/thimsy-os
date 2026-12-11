@@ -1,11 +1,23 @@
 {
   "id": "flycast",
-  "definitions": ["flycast"],
-  "note": "Save, load and fast forward come once Thimsy writes Flycast's own key settings on Linux.",
+  "definitions": [
+    "flycast"
+  ],
   "actions": {
-    "save_state": {"driver": "none"},
-    "load_state": {"driver": "none"},
-    "fast_forward": {"driver": "none"},
-    "menu": {"driver": "key", "key": "TAB"}
-  }
+    "menu": {
+      "driver": "key",
+      "key": "TAB"
+    }
+  },
+  "provision": [
+    {
+      "file": "/storage/.config/flycast/mappings/SDL_Keyboard.cfg",
+      "format": "flycast_mapping",
+      "binds": [
+        "59:btn_quick_save",
+        "61:btn_jump_state",
+        "63:btn_fforward"
+      ]
+    }
+  ]
 }
