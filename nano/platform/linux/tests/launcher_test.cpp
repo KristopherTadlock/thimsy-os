@@ -1069,6 +1069,62 @@ TEST(LauncherPlan, ScummvmTakesTheGamesId) {
     EXPECT_NE(err.find("no game ID"), std::string::npos) << err;
 }
 
+// W40-D2e: a config rotation. ScummVM turns its own picture from scummvm.ini's rotation_mode (clockwise
+// degrees), so Thimsy's SDL is told not to turn it, and the setting for the launch's rotation is
+// written before the start: every time, whatever it was, and only that key.
+std::string scummvmConfigRotationDef(const std::string& home) {
+    return R"({"schema": 1, "id": "scummvm", "name": "ScummVM", "kind": "standalone",
+  "packages": ["org.scummvm.scummvm"], "systems": ["scummvm"], "extensions": [".scummvm", ".svm"],
+  "config": {"home": ")" + home + R"(", "main": ")" + home + R"(/scummvm.ini"},
+  "launch": {"linux": [{"id": "scummvm",
+    "argv": ["/usr/bin/scummvm", "--fullscreen", "--config={config}"],
+    "env": {"HOME": "/storage"}, "sdl": true,
+    "rotation": {"mode": "config", "values": {
+      "0": {"scummvm": {"rotation_mode": "0"}}, "90": {"scummvm": {"rotation_mode": "270"}},
+      "180": {"scummvm": {"rotation_mode": "180"}}, "270": {"scummvm": {"rotation_mode": "90"}, "x": {"k": "v"}}}}}]}})";
+}
+
+TEST(LauncherPlan, AConfigRotationWritesTheEmulatorsOwnSetting) {
+    compat_test::ScratchDir d;
+    ASSERT_FALSE(d.path().empty());
+    const std::string home = d / "scummvm";   // not made yet: the emulator's first start
+    const std::vector<emudefs::Definition> defs = {parseDef(scummvmConfigRotationDef(home))};
+    LaunchPlan plan;
+    std::string err;
+    ASSERT_TRUE(nanolinux::launcher::planFor(packageRequest("org.scummvm.scummvm", ""), defs, context(), &plan, &err))
+            << err;
+    EXPECT_EQ(plan.rotationMode, "config");
+    EXPECT_EQ(plan.rotationFile, home + "/scummvm.ini");   // "{config}", the default
+    EXPECT_EQ(plan.env, (std::vector<EnvVar>{{"HOME", "/storage"}, {"THIMSY_SDL_ROTATE", "0"}}));
+    // One rule a section, in the definition's order.
+    const std::vector<android::njson::Value> rules = nanolinux::launcher::rotationRules(plan, 270);
+    ASSERT_EQ(rules.size(), 2u);
+    EXPECT_EQ(rules[0].getString("section"), "scummvm");
+    EXPECT_EQ(rules[0].getString("mode"), "set");
+    EXPECT_EQ(rules[1].getString("section"), "x");
+    EXPECT_TRUE(nanolinux::launcher::rotationRules(plan, 45).empty());
+
+    const std::string lock = d / "provision.lock";
+    ASSERT_TRUE(nanolinux::launcher::applyRotationSettings(plan, 270, lock, &err)) << err;
+    EXPECT_EQ(compat_test::readFile(home + "/scummvm.ini"), "[scummvm]\nrotation_mode = 90\n[x]\nk = v\n");
+    // ScummVM rewrites its file; the user's other settings stay, the turn follows the launch (docked: 0).
+    FILE* f = fopen((home + "/scummvm.ini").c_str(), "w");
+    ASSERT_TRUE(f != nullptr);
+    fputs("[scummvm]\ngfx_mode=opengl\nrotation_mode=90\n\n[sky]\nrotation_mode=180\n", f);
+    fclose(f);
+    ASSERT_TRUE(nanolinux::launcher::applyRotationSettings(plan, 0, lock, &err)) << err;
+    EXPECT_EQ(compat_test::readFile(home + "/scummvm.ini"),
+              "[scummvm]\ngfx_mode=opengl\nrotation_mode = 0\n\n[sky]\nrotation_mode=180\n");
+    // Any other mode writes nothing and keeps the SDL contract.
+    LaunchPlan sdl;
+    const std::vector<emudefs::Definition> ppsspp = {parseDef(ppssppDef())};
+    ASSERT_TRUE(nanolinux::launcher::planFor(packageRequest("org.ppsspp.ppsspp", ""), ppsspp, context(), &sdl, &err))
+            << err;
+    EXPECT_TRUE(sdl.rotationFile.empty());
+    EXPECT_EQ(sdl.env, (std::vector<EnvVar>{{"HOME", "/storage"}}));
+    EXPECT_FALSE(nanolinux::launcher::applyRotationSettings(sdl, 270, lock, &err));
+}
+
 // A port: bash on its script, in the script's folder; a close by key goes to the stage as sigterm
 // with the key beside it (STAGE-2).
 TEST(LauncherPlan, PortRunsInItsFolder) {
