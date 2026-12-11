@@ -4524,6 +4524,12 @@
     "nano:shade/ShadeBundle.h"
    ]
   },
+  "shade/ShadeCompile.h": {
+   "includes": [
+    "nano:shade/GlobalShaderModel.h",
+    "nano:shade/ShadeBundle.h"
+   ]
+  },
   "shade/gl/ShadeGlRunner.c": {
    "includes": [
     "lib:gles:GLES2/gl2ext.h",
@@ -5626,6 +5632,12 @@
    "includes": [
     "gtest:gtest/gtest.h",
     "nano:platform/seams/OverlayLayer.h"
+   ]
+  },
+  "test/unit/ShadeCompile_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:shade/ShadeCompile.h"
    ]
   },
   "test/unit/esde_theme_download_test.cpp": {
@@ -9204,6 +9216,12 @@
    "needs": {}
   },
   "test/unit/OverlayLayer_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/ShadeCompile_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],
