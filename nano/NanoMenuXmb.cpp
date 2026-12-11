@@ -4175,7 +4175,7 @@ bool NanoMenu::raCoreTakesM3u(const std::string& coreSo, int sysIdx, bool ownEmu
 std::string NanoMenu::discLdciPath(const std::string& m3u, const std::string& coreSo) {
     const std::string content = nanolaunch::appVisiblePath(m3u);
     nanodiscs::SaveDir dir;
-    dir.defaultDir = "/storage/emulated/0/RetroArch/saves";   // savefile_directory "default" on the Cube
+    dir.defaultDir = nanoseam::retroarchDefaultSaveDir();   // savefile_directory "default" (the Cube's)
     nanodiscs::readSaveSettings(discReadText(nanora::raRawPath(retroarchConfigFile()), 4u << 20), &dir);
     if (dir.sortByCore && !dir.inContentDir) dir.library = raCoreLibrary(coreSo);
     return nanodiscs::ldciPath(nanodiscs::saveFolder(dir, content), content);
@@ -4186,7 +4186,7 @@ std::string NanoMenu::discLdciPath(const std::string& m3u, const std::string& co
 std::string NanoMenu::discStatePath(const std::string& m3u, const std::string& coreSo) {
     const std::string content = nanolaunch::appVisiblePath(m3u);
     nanodiscs::SaveDir dir;
-    dir.defaultDir = "/storage/emulated/0/RetroArch/states";   // savestate_directory "default" on the Cube
+    dir.defaultDir = nanoseam::retroarchDefaultStateDir();   // savestate_directory "default" (the Cube's)
     dir.sortByCore = false;                                    // sort_savestates_enable: off unless the cfg says so
     nanodiscs::readStateSettings(discReadText(nanora::raRawPath(retroarchConfigFile()), 4u << 20), &dir);
     if (dir.sortByCore && !dir.inContentDir) dir.library = raCoreLibrary(coreSo);

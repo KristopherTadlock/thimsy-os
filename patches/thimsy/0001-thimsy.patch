@@ -27302,10 +27302,10 @@ index 00000000000..35546df00b7
 +}  // namespace nanoconfirm
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoControlCenter.cpp b/frameworks/base/cmds/gammaos-nano/NanoControlCenter.cpp
-index 4e5b500403f..1cdc1666061 100644
+index 4e5b500403f..8cbf79fc5ea 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoControlCenter.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoControlCenter.cpp
-@@ -8,14 +8,23 @@
+@@ -8,14 +8,24 @@
  //
  // The enabler lives in NanoMenu.cpp threadLoop (the overlay park branch) + the EGL
  // plumbing in NanoMenuRender.cpp (renderControlCenterFrame). This file owns the data
@@ -27329,11 +27329,12 @@ index 4e5b500403f..1cdc1666061 100644
 +#include "NanoMenuUtils.h"     // setLaunchRomPath
 +#include "NanoLaunchCommit.h"  // commitLaunch: the launch handshake's writes
 +#include "NanoPlatform.h"      // Cap::CpuProfiles gates the Performance tile
++#include "platform/seams/Apps.h"         // the bottom app's stop (CU-W40-C1)
 +#include "platform/seams/DeviceInfo.h"   // the GPU, temperature and battery readouts
  #include <cutils/properties.h>
  #include <sys/system_properties.h>
  #include <GLES2/gl2.h>
-@@ -26,9 +35,11 @@
+@@ -26,9 +36,11 @@
  #include <unistd.h>
  #include <time.h>
  #include <linux/input.h>
@@ -27345,7 +27346,7 @@ index 4e5b500403f..1cdc1666061 100644
  #include <utils/Log.h>
  
  namespace android {
-@@ -69,11 +80,43 @@ struct CcStat {
+@@ -69,11 +81,43 @@ struct CcStat {
      int   sVolTop = 0, sVolBot = 0;
      bool  sMultiVol = false;
      bool  sWifiOn = false;
@@ -27389,7 +27390,7 @@ index 4e5b500403f..1cdc1666061 100644
  int64_t nowMs() {
      struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
      return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
-@@ -88,15 +131,6 @@ int readIntFile(const char* path, int def) {
+@@ -88,15 +132,6 @@ int readIntFile(const char* path, int def) {
      return v;
  }
  
@@ -27405,7 +27406,7 @@ index 4e5b500403f..1cdc1666061 100644
  // Backlight node paths. The CC renders on the BOTTOM panel; on the RG DS that panel is driven by
  // the "backlight" node and the TOP (game) panel by "backlight1" (the sysfs naming does NOT match
  // the SF primary/secondary ordering). Flip via persist.gammaos.nano.cc.bl_bottom / bl_top if wrong.
-@@ -160,46 +194,14 @@ void ccReadCpu() {
+@@ -160,46 +195,14 @@ void ccReadCpu() {
      }
  }
  
@@ -27459,7 +27460,7 @@ index 4e5b500403f..1cdc1666061 100644
  }
  
  void ccReadRam() {
-@@ -216,17 +218,14 @@ void ccReadRam() {
+@@ -216,17 +219,14 @@ void ccReadRam() {
      if (total > 0) { sCc.ramTotalMb = (int)(total / 1024); sCc.ramUsedMb = (int)((total - avail) / 1024); }
  }
  
@@ -27483,7 +27484,7 @@ index 4e5b500403f..1cdc1666061 100644
  }
  
  void ccReadBrightness() {
-@@ -292,15 +291,26 @@ void ccReadClock() {
+@@ -292,15 +292,26 @@ void ccReadClock() {
      if (localtime_r(&t, &lt)) { sCc.hh = lt.tm_hour; sCc.mm = lt.tm_min; }
  }
  
@@ -27516,7 +27517,7 @@ index 4e5b500403f..1cdc1666061 100644
  } // namespace
  
  void NanoMenu::pollControlCenterStats() {
-@@ -311,12 +321,13 @@ void NanoMenu::pollControlCenterStats() {
+@@ -311,12 +322,13 @@ void NanoMenu::pollControlCenterStats() {
      ccReadGpu();          // gpu% + freq (fast-moving) - kept at 500ms
      ccReadClock();        // trivial
      // Slow-moving values shown as integers / one decimal (temps, battery, watts, RAM, brightness):
@@ -27535,7 +27536,7 @@ index 4e5b500403f..1cdc1666061 100644
          ccReadRam();
          ccReadBattery();
          ccReadBrightness();
-@@ -342,15 +353,18 @@ void NanoMenu::pollControlCenterStats() {
+@@ -342,15 +354,18 @@ void NanoMenu::pollControlCenterStats() {
          sCc.lastVolMs = t;
      }
      // Publish staging -> live on the render thread (the sole writer of the live fields). Volume only
@@ -27557,7 +27558,7 @@ index 4e5b500403f..1cdc1666061 100644
      }
      sCc.primed = true;
  }
-@@ -360,6 +374,14 @@ void NanoMenu::pollControlCenterStats() {
+@@ -360,6 +375,14 @@ void NanoMenu::pollControlCenterStats() {
  // BOTH the render and the touch hit-test so a tap always matches what is drawn.
  // ---------------------------------------------------------------------------
  namespace {
@@ -27572,7 +27573,7 @@ index 4e5b500403f..1cdc1666061 100644
  constexpr float CC_TX0 = 180, CC_TY0 = 58, CC_TW = 106, CC_TH = 70, CC_GX = 114, CC_GY = 82;
  inline void ccTileXY(int i, float& x, float& y) { x = CC_TX0 + (i % 4) * CC_GX; y = CC_TY0 + (i / 4) * CC_GY; }
  enum { A_SLEEP, A_PERF, A_SPLITBRI, A_SHADER, A_EQ, A_MOUSE, A_SHOT, A_WIFI };
-@@ -380,13 +402,21 @@ int ccActState(int act, bool sleeping) {
+@@ -380,13 +403,21 @@ int ccActState(int act, bool sleeping) {
                           if (!strcmp(v, "max"))       return 2;
                           return 0;
          case A_SPLITBRI: return property_get_int32("persist.gammaos.multidisplay.split_brightness", 0) ? 1 : 0;
@@ -27595,7 +27596,7 @@ index 4e5b500403f..1cdc1666061 100644
  } // namespace
  
  // ---------------------------------------------------------------------------
-@@ -440,14 +470,7 @@ void NanoMenu::renderCcPass(int pass) {
+@@ -440,14 +471,7 @@ void NanoMenu::renderCcPass(int pass) {
          drawText(s, X(x), Y(topY), TS(px), 0.95f, 0.97f, 1.0f, 1.0f);
      };
      // section header: tiny dim letter-spaced caps
@@ -27611,7 +27612,7 @@ index 4e5b500403f..1cdc1666061 100644
  
      // ---- card: single flat rounded body. The thin top-edge highlight pass was dropped to halve
      // ---- the rounded-rect (SDF) draws per card and keep GPU load minimal. ----
-@@ -609,7 +632,7 @@ void NanoMenu::renderCcPass(int pass) {
+@@ -609,7 +633,7 @@ void NanoMenu::renderCcPass(int pass) {
      if (dy) {
          snprintf(buf, sizeof(buf), "%02d:%02d", sCc.hh, sCc.mm);
          textR(buf, 632, 6, 15.0f, 0.92f, 0.94f, 1.0f, 1.0f);
@@ -27620,7 +27621,7 @@ index 4e5b500403f..1cdc1666061 100644
          textR(buf, 570, 8, 12.0f, 0.6f, 0.66f, 0.8f, 1.0f);
      }
  
-@@ -636,8 +659,8 @@ void NanoMenu::renderCcPass(int pass) {
+@@ -636,8 +660,8 @@ void NanoMenu::renderCcPass(int pass) {
          if (st) {
              icoSun(px[0], 200, 8, 0.7f, 0.75f, 0.85f, 1.0f);
              icoSun(px[1], 200, 6.5f, 0.55f, 0.6f, 0.72f, 1.0f);
@@ -27631,7 +27632,7 @@ index 4e5b500403f..1cdc1666061 100644
          }
      }
  
-@@ -651,6 +674,7 @@ void NanoMenu::renderCcPass(int pass) {
+@@ -651,6 +675,7 @@ void NanoMenu::renderCcPass(int pass) {
          bool closeTile = !mCcBottomApp.empty();
          for (int i = 0; i < 8; i++) {
              const CcTileDef& t = CC_TILE[i];
@@ -27639,7 +27640,7 @@ index 4e5b500403f..1cdc1666061 100644
              int st = ccActState(t.act, mCcSleeping);   // 0 off, 1 on / perf=powersave, 2 perf=max
              bool isClose = (t.act == A_SHOT && closeTile);
              bool on = st > 0 || isClose;
-@@ -676,7 +700,7 @@ void NanoMenu::renderCcPass(int pass) {
+@@ -676,7 +701,7 @@ void NanoMenu::renderCcPass(int pass) {
              const char* lbl = t.label;
              if (t.act == A_PERF)   lbl = (st == 2) ? "Max" : (st == 1) ? "Powersave" : "Stock";
              else if (isClose)      lbl = "Close App";
@@ -27648,7 +27649,7 @@ index 4e5b500403f..1cdc1666061 100644
          }
      }
  
-@@ -709,9 +733,9 @@ void NanoMenu::renderCcPass(int pass) {
+@@ -709,9 +734,9 @@ void NanoMenu::renderCcPass(int pass) {
              icoSpeaker(px[0], 392, 9,   0.7f, 0.75f, 0.85f, 1.0f);
              icoSpeaker(px[1], 392, 7.5f, 0.7f, 0.75f, 0.85f, 1.0f);
              icoSpeaker(px[2], 392, 7.5f, 0.7f, 0.75f, 0.85f, 1.0f);
@@ -27661,7 +27662,7 @@ index 4e5b500403f..1cdc1666061 100644
          }
      }
  
-@@ -763,7 +787,7 @@ void NanoMenu::renderCcPass(int pass) {
+@@ -763,7 +788,7 @@ void NanoMenu::renderCcPass(int pass) {
              // The label sits on the bottom of the ring. In the arc's own colour it vanished once
              // the arc passed the half-way mark (reported), and baked into the static layer it was
              // painted over by the dynamic arc, so it is white and drawn after the arc every frame.
@@ -27670,7 +27671,7 @@ index 4e5b500403f..1cdc1666061 100644
          }
      }
  
-@@ -792,12 +816,30 @@ NanoMenu::CcStaticSig NanoMenu::ccStaticSignature() const {
+@@ -792,12 +817,30 @@ NanoMenu::CcStaticSig NanoMenu::ccStaticSignature() const {
      time_t t = time(nullptr);
      struct tm lt;
      if (localtime_r(&t, &lt)) { s.wday = lt.tm_wday % 7; s.mday = lt.tm_mday; }
@@ -27701,7 +27702,7 @@ index 4e5b500403f..1cdc1666061 100644
  void NanoMenu::ccEnsureStaticCache() {
      CcStaticSig sig = ccStaticSignature();
      if (mCcStaticValid && mCcStaticFbo && mCcStaticTex && mCcStaticSig == sig) return;
-@@ -881,9 +923,7 @@ void NanoMenu::renderCcApps(bool /*st*/, bool /*dy*/) {
+@@ -881,9 +924,7 @@ void NanoMenu::renderCcApps(bool /*st*/, bool /*dy*/) {
      drawQuad(X(0), Y(0), S(DW), S(DH), 0.015f, 0.017f, 0.028f, 1.0f);   // page background (opaque during slide)
  
      // header (tiny dim letter-spaced caps, matching the dashboard)
@@ -27712,7 +27713,7 @@ index 4e5b500403f..1cdc1666061 100644
  
      ccEnsureAppList();
      const int   cols = 5, visRows = 4;
-@@ -963,9 +1003,7 @@ void NanoMenu::renderCcSettings() {
+@@ -963,9 +1004,7 @@ void NanoMenu::renderCcSettings() {
      drawQuad(X(0), Y(0), S(DW), S(DH), 0.015f, 0.017f, 0.028f, 1.0f);   // page background (opaque during slide)
  
      // header (tiny dim letter-spaced caps, matching the dashboard and app grid)
@@ -27723,7 +27724,7 @@ index 4e5b500403f..1cdc1666061 100644
  
      const bool dtw = property_get_bool("persist.gammaos.nano.cc.doubletapwake", false);
      const int  tms = property_get_int32("persist.gammaos.nano.cc.sleeptimeout", 30000);
-@@ -976,14 +1014,14 @@ void NanoMenu::renderCcSettings() {
+@@ -976,14 +1015,14 @@ void NanoMenu::renderCcSettings() {
  
          const char* label; const char* desc; std::string valTxt; bool on;
          if (i == 0) {
@@ -27745,7 +27746,7 @@ index 4e5b500403f..1cdc1666061 100644
              on = (tms > 0);
          }
  
-@@ -1001,7 +1039,7 @@ void NanoMenu::renderCcSettings() {
+@@ -1001,7 +1040,7 @@ void NanoMenu::renderCcSettings() {
      }
  
      // footer hint
@@ -27754,7 +27755,7 @@ index 4e5b500403f..1cdc1666061 100644
        drawText(h, X(320) - measureText(h, sc) * 0.5f, Y(DH - 34.0f), sc, 0.44f, 0.49f, 0.60f, 1.0f); }
  }
  
-@@ -1026,6 +1064,14 @@ void NanoMenu::ccOnSettingsTap(float px, float py) {
+@@ -1026,6 +1065,14 @@ void NanoMenu::ccOnSettingsTap(float px, float py) {
      }
  }
  
@@ -27769,7 +27770,7 @@ index 4e5b500403f..1cdc1666061 100644
  // Launch a chosen app on the BOTTOM panel (its own display), hiding the CC so the app owns the screen.
  // A dual-stack app instead takes the full-screen both-panels path (Stage 3). Launching another bottom app
  // closes the current one first. All the shell work runs off the render thread.
-@@ -1043,8 +1089,9 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
+@@ -1043,8 +1090,9 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
          property_set("sys.gammaos.dualstack.enabled", "true");  // ensure dual-stack is on (default already is)
          char topApp[PROPERTY_VALUE_MAX] = {};
          property_get("sys.gammaos.nano.launch_app", topApp, "");
@@ -27781,7 +27782,7 @@ index 4e5b500403f..1cdc1666061 100644
          property_set("sys.gammaos.nano.app_launched", "1");
          ccSetFocusDisplay(-1);
          mCcPage = 0;
-@@ -1055,8 +1102,8 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
+@@ -1055,8 +1103,8 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
              // the home in the gap before the dual-stack app registers. Cleared once it is foreground.
              property_set("sys.gammaos.nano.killing", "1");
              std::string c;
@@ -27792,7 +27793,7 @@ index 4e5b500403f..1cdc1666061 100644
              (void)system(c.c_str());
              for (int i = 0; i < 60; i++) { usleep(100000); if (self->overlayResolveForegroundPkg() == pkg) break; }
              property_set("sys.gammaos.nano.killing", "0");
-@@ -1086,13 +1133,15 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
+@@ -1086,13 +1134,15 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
      {
          char curTop[PROPERTY_VALUE_MAX] = {};
          property_get("sys.gammaos.nano.launch_app", curTop, "");
@@ -27811,7 +27812,7 @@ index 4e5b500403f..1cdc1666061 100644
              property_set("sys.gammaos.nano.app_launched", "1");
              property_set("sys.gammaos.nano.cc.bottomapp", "");
              property_set("sys.gammaos.nano.drop_input", "0");   // let touch reach the new top app + the CC's bottom digitizer
-@@ -1106,9 +1155,9 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
+@@ -1106,9 +1156,9 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
                  // dual-stack app cannot make the framework raise home in the gap before the new app
                  // registers. Cleared once the new app is the resolved foreground.
                  property_set("sys.gammaos.nano.killing", "1");
@@ -27823,7 +27824,7 @@ index 4e5b500403f..1cdc1666061 100644
                  char amc[160];
                  snprintf(amc, sizeof(amc), "case \"$ACT\" in */*) am start --display %d -n \"$ACT\" 2>/dev/null;; esac", td);
                  c += amc;
-@@ -1137,9 +1186,9 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
+@@ -1137,9 +1187,9 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
      mCcPage = 0;   // when the CC returns it shows the dashboard, not the app grid
  
      std::string c;
@@ -27835,7 +27836,7 @@ index 4e5b500403f..1cdc1666061 100644
      char amc[160];
      snprintf(amc, sizeof(amc), "case \"$ACT\" in */*) am start --display %d -n \"$ACT\" 2>/dev/null;; esac", bd);
      c += amc;
-@@ -1176,8 +1225,9 @@ void NanoMenu::ccPollBottomAppExit() {
+@@ -1176,8 +1226,9 @@ void NanoMenu::ccPollBottomAppExit() {
          // One dumpsys, two greps; exit 0 == still present, non-zero == gone this poll.
          std::string cmd =
              "D=$(dumpsys activity activities 2>/dev/null); "
@@ -27847,16 +27848,16 @@ index 4e5b500403f..1cdc1666061 100644
              "exit 1";
          int rc = system(cmd.c_str());
          // Drop the result if the launch instance changed while we were polling (app was torn down and/or
-@@ -1207,7 +1257,7 @@ void NanoMenu::ccEndBottomApp(bool stopApp) {
+@@ -1207,7 +1258,7 @@ void NanoMenu::ccEndBottomApp(bool stopApp) {
      }
      if (stopApp) {
          std::string bp = mCcBottomApp;
 -        std::thread([bp]{ std::string c = "am force-stop '" + bp + "' 2>/dev/null"; (void)system(c.c_str()); }).detach();
-+        std::thread([bp]{ std::string c = "am force-stop " + nanolaunch::shellQuote(bp) + " 2>/dev/null"; (void)system(c.c_str()); }).detach();
++        std::thread([bp] { nanoseam::apps::forceStop(bp); }).detach();
      }
      mCcBottomApp.clear();
      mCcBottomGen.fetch_add(1, std::memory_order_acq_rel);   // any in-flight poll for this instance is now stale
-@@ -1218,7 +1268,6 @@ void NanoMenu::ccEndBottomApp(bool stopApp) {
+@@ -1218,7 +1269,6 @@ void NanoMenu::ccEndBottomApp(bool stopApp) {
      // A finger may have been down/queued while the app owned the panel; flush any residual evdev events
      // and start the returning CC from a clean touch state so no stale edge fires a tile/slider back.
      ccDrainBottomTouch();
@@ -27864,7 +27865,7 @@ index 4e5b500403f..1cdc1666061 100644
  }
  
  // Read and DISCARD everything pending on the bottom digitizer while a bottom app owns the panel. The
-@@ -1230,16 +1279,37 @@ bool NanoMenu::ccDrainBottomTouch() {
+@@ -1230,16 +1280,37 @@ bool NanoMenu::ccDrainBottomTouch() {
      property_get("persist.gammaos.nano.cc.touchdev", dev, "gt9xx-0");
      int bfd = -1;
      for (const auto& kv : mInputFdNames) if (kv.second == dev) { bfd = kv.first; break; }
@@ -27903,7 +27904,7 @@ index 4e5b500403f..1cdc1666061 100644
  // Drain the TOP digitizer (gt9xx-1 by default; override persist.gammaos.nano.cc.topdev) and report a
  // touch-DOWN. Used only while a bottom app runs, to switch controller focus to the top app when the user
  // taps the top screen. nano and the framework each hold their own fd, so this peek does not steal the
-@@ -1257,6 +1327,7 @@ bool NanoMenu::ccPollTopTapDown() {
+@@ -1257,6 +1328,7 @@ bool NanoMenu::ccPollTopTapDown() {
          if ((ev.type == EV_KEY && ev.code == BTN_TOUCH && ev.value == 1) ||
              (ev.type == EV_ABS && ev.code == ABS_MT_TRACKING_ID && ev.value >= 0)) down = true;
      }
@@ -27911,7 +27912,7 @@ index 4e5b500403f..1cdc1666061 100644
      return down;
  }
  
-@@ -1391,16 +1462,33 @@ void NanoMenu::ccPollTouch() {
+@@ -1391,16 +1463,33 @@ void NanoMenu::ccPollTouch() {
      }
      struct input_event ev;
      while (read(bfd, &ev, sizeof(ev)) == sizeof(ev)) {
@@ -27946,7 +27947,7 @@ index 4e5b500403f..1cdc1666061 100644
          }
      }
  }
-@@ -1449,26 +1537,26 @@ void NanoMenu::ccTouchFrame() {
+@@ -1449,26 +1538,26 @@ void NanoMenu::ccTouchFrame() {
          } else {
              sWokeThisTouch = false;
              // sliders live on the dashboard (page 0) only; on the app page a press starts a swipe/tap.
@@ -27977,7 +27978,7 @@ index 4e5b500403f..1cdc1666061 100644
                  && mCcPageOffset >= 0.999f * (float)mCcPage && mCcPageOffset <= (float)mCcPage + 0.001f) {
              if (mCcPage == 0) ccOnTap(mCcDownX, mCcDownY);
              else if (mCcPage == 1) {
-@@ -1525,6 +1613,7 @@ void NanoMenu::ccOnTap(float px, float py) {
+@@ -1525,6 +1614,7 @@ void NanoMenu::ccOnTap(float px, float py) {
      for (int i = 0; i < 8; i++) {
          float x, y; ccTileXY(i, x, y);
          if (px >= x && px <= x + CC_TW && py >= y && py <= y + CC_TH) {
@@ -27985,7 +27986,7 @@ index 4e5b500403f..1cdc1666061 100644
              switch (CC_TILE[i].act) {
                  case A_SLEEP: {
                      if (!mCcSleeping && mCcSleepDir >= 0) {
-@@ -1550,7 +1639,8 @@ void NanoMenu::ccOnTap(float px, float py) {
+@@ -1550,7 +1640,8 @@ void NanoMenu::ccOnTap(float px, float py) {
                      break;
                  }
                  case A_SHADER: {
@@ -27995,7 +27996,7 @@ index 4e5b500403f..1cdc1666061 100644
                      property_set("persist.gammaos.shader.enable", on ? "0" : "1");
                      break;
                  }
-@@ -1591,10 +1681,28 @@ void NanoMenu::ccOnTap(float px, float py) {
+@@ -1591,10 +1682,28 @@ void NanoMenu::ccOnTap(float px, float py) {
                          shellCmd(cmd.c_str());
                      }
                      break;
@@ -33591,10 +33592,10 @@ index 00000000000..1039fcc3b63
 +    "%EMULATOR_RETROARCH% %EXTRA_CONFIGFILE%=%EXTERNALDATA%/Android/data/%ANDROIDPACKAGE%/files/retroarch.cfg %EXTRA_LIBRETRO%=%INTERNALDATA%/%ANDROIDPACKAGE%/cores/{core}_libretro_android.so %EXTRA_ROM%=%ROM%";
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEsdeStore.cpp b/frameworks/base/cmds/gammaos-nano/NanoEsdeStore.cpp
 new file mode 100644
-index 00000000000..43787c1c6aa
+index 00000000000..2fd88cdc531
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEsdeStore.cpp
-@@ -0,0 +1,2193 @@
+@@ -0,0 +1,2196 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -34839,14 +34840,17 @@ index 00000000000..43787c1c6aa
 +    const ssize_t n = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
 +    if (n > 0) selfExe.assign(exe, (size_t)n);
 +    std::vector<std::string> orphans;
-+    if (DIR* d = opendir("/data/system")) {
++    // The journal's own folder (Nano's state folder; Linux reaches it through the image's /data link).
++    const std::string journal = kEsdePlayedFile;
++    const std::string folder = journal.substr(0, journal.find_last_of('/'));
++    if (DIR* d = opendir(folder.c_str())) {
 +        while (dirent* e = readdir(d)) {
 +            const std::string name = e->d_name;
 +            for (const char* prefix : {"nano_esde_played.txt.", "nano_esde_played.wait."}) {
 +                const size_t pl = strlen(prefix);
 +                if (name.compare(0, pl, prefix) != 0 || name.size() == pl || !isdigit((unsigned char)name[pl])) continue;
 +                const int pid = atoi(name.c_str() + pl);
-+                const std::string path = "/data/system/" + name;
++                const std::string path = folder + "/" + name;
 +                if (pid == getpid() ? !mine.count(path) : !esdeNanoAlive(pid, selfExe)) orphans.push_back(path);
 +            }
 +        }
@@ -41724,10 +41728,10 @@ index fb225e75288..0cc7ed3bbec 100644
  } // namespace njson
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoLaunch.cpp b/frameworks/base/cmds/gammaos-nano/NanoLaunch.cpp
 new file mode 100644
-index 00000000000..f08b0b9bc21
+index 00000000000..10307898a6e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoLaunch.cpp
-@@ -0,0 +1,555 @@
+@@ -0,0 +1,562 @@
 +/*
 + * Copyright (C) 2026 GammaOS
 + *
@@ -41745,6 +41749,7 @@ index 00000000000..f08b0b9bc21
 + */
 +
 +#include "NanoLaunch.h"
++#include "NanoStorageNames.h"
 +
 +#include <cerrno>
 +#include <cstring>
@@ -41810,9 +41815,15 @@ index 00000000000..f08b0b9bc21
 +    return s.compare(0, strlen(p), p) == 0;
 +}
 +
++// `path` with the prefix `from` (which it starts with) changed to `to`.
++static std::string respelled(const std::string& path, const char* from, const char* to) {
++    return to + path.substr(strlen(from));
++}
++
 +std::string appVisiblePath(const std::string& path) {
-+    if (startsWith(path, "/data/media/0/")) return "/sdcard/" + path.substr(14);
-+    if (startsWith(path, "/mnt/media_rw/")) return "/storage/" + path.substr(14);
++    using namespace nanostorage;
++    if (startsWith(path, kInternalRaw)) return respelled(path, kInternalRaw, kInternalApp);
++    if (startsWith(path, kVolumesRaw)) return respelled(path, kVolumesRaw, kVolumes);
 +    return path;
 +}
 +
@@ -41828,16 +41839,15 @@ index 00000000000..f08b0b9bc21
 +    std::string work;
 +    bool external = false;
 +    bool haveDir = false;
-+    if (startsWith(fullRomPath, "/data/media/0/")) {
-+        work = fullRomPath.substr(strlen("/data/media/0/"));
-+    } else if (startsWith(fullRomPath, "/sdcard/")) {
-+        work = fullRomPath.substr(strlen("/sdcard/"));
-+    } else if (startsWith(fullRomPath, "/storage/emulated/0/")) {
-+        work = fullRomPath.substr(strlen("/storage/emulated/0/"));
-+    } else if (startsWith(fullRomPath, "/mnt/media_rw/")) {
-+        work = fullRomPath.substr(strlen("/mnt/media_rw/")); external = true;
-+    } else if (startsWith(fullRomPath, "/storage/")) {
-+        work = fullRomPath.substr(strlen("/storage/")); external = true;
++    const char* internal = nullptr;
++    for (const char* p : nanostorage::kInternalNames)
++        if (!internal && startsWith(fullRomPath, p)) internal = p;
++    if (internal) {
++        work = fullRomPath.substr(strlen(internal));
++    } else if (startsWith(fullRomPath, nanostorage::kVolumesRaw)) {
++        work = fullRomPath.substr(strlen(nanostorage::kVolumesRaw)); external = true;
++    } else if (startsWith(fullRomPath, nanostorage::kVolumes)) {
++        work = fullRomPath.substr(strlen(nanostorage::kVolumes)); external = true;
 +    } else if (!fallbackRomDir.empty()) {
 +        relDirPath = "ROMs/" + fallbackRomDir; haveDir = true;
 +    } else {
@@ -41883,9 +41893,9 @@ index 00000000000..f08b0b9bc21
 +}
 +
 +size_t volumePrefixLength(const std::string& path) {
-+    for (const char* p : {"/data/media/0/", "/sdcard/", "/storage/emulated/0/"})
++    for (const char* p : nanostorage::kInternalNames)
 +        if (startsWith(path, p)) return strlen(p);
-+    for (const char* p : {"/storage/", "/mnt/media_rw/"}) {
++    for (const char* p : {nanostorage::kVolumes, nanostorage::kVolumesRaw}) {
 +        if (!startsWith(path, p)) continue;
 +        const size_t vol = strlen(p), sl = path.find('/', vol);
 +        if (sl == std::string::npos || sl == vol) return 0;
@@ -41989,9 +41999,10 @@ index 00000000000..f08b0b9bc21
 +}
 +
 +std::string storagePath(const std::string& path) {
-+    if (startsWith(path, "/sdcard/")) return "/storage/emulated/0/" + path.substr(8);
-+    if (startsWith(path, "/data/media/0/")) return "/storage/emulated/0/" + path.substr(14);
-+    if (startsWith(path, "/mnt/media_rw/")) return "/storage/" + path.substr(14);
++    using namespace nanostorage;
++    if (startsWith(path, kInternalApp)) return respelled(path, kInternalApp, kInternalStorage);
++    if (startsWith(path, kInternalRaw)) return respelled(path, kInternalRaw, kInternalStorage);
++    if (startsWith(path, kVolumesRaw)) return respelled(path, kVolumesRaw, kVolumes);
 +    return path;
 +}
 +
@@ -58761,10 +58772,10 @@ index 00000000000..3e5127e8966
 +
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuMtp.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuMtp.cpp
-index 8c9eff8851b..59ef25ebe80 100644
+index 8c9eff8851b..1e9f67c66b8 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuMtp.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuMtp.cpp
-@@ -1,30 +1,82 @@
+@@ -1,30 +1,83 @@
 -// GammaOS Nano: the "MTP active" screen.
 +// GammaOS Nano: the USB mode, kept up in the background. Thimsy always uses File Transfer (MTP); the
 +// mode setters stay for the other modes the code supports (usbModeProp picks the mode).
@@ -58833,6 +58844,7 @@ index 8c9eff8851b..59ef25ebe80 100644
 +#include "NanoTypec.h"
 +#include "NanoUsbGuard.h"
 +#include "NanoWriteBuffer.h"
++#include "platform/seams/DeviceInfo.h"   // writeBufferMounts (CU-W40-C1)
  
 +#include <binder/IServiceManager.h>
 +#include <cutils/properties.h>
@@ -58861,7 +58873,7 @@ index 8c9eff8851b..59ef25ebe80 100644
  
  namespace android {
  
-@@ -52,29 +104,37 @@ bool writeSmallFile(const char* path, const char* val) {
+@@ -52,29 +105,37 @@ bool writeSmallFile(const char* path, const char* val) {
      return n == (ssize_t)strlen(val);
  }
  
@@ -58909,7 +58921,7 @@ index 8c9eff8851b..59ef25ebe80 100644
          std::string p = std::string("/config/usb_gadget/g1/configs/b.1/") + e->d_name;
          char tgt[256]; ssize_t n = readlink(p.c_str(), tgt, sizeof(tgt) - 1);
          if (n > 0) { tgt[n] = 0; if (strstr(tgt, "ffs.mtp")) { linked = true; break; } }
-@@ -83,24 +143,334 @@ bool mtpFunctionLinked() {
+@@ -83,24 +144,326 @@ bool mtpFunctionLinked() {
      return linked;
  }
  
@@ -59061,8 +59073,12 @@ index 8c9eff8851b..59ef25ebe80 100644
 +    DIR* d = opendir(p);
 +    if (!d) return false;
 +    char buf[1024];
-+    while (dirent* e = readdir(d)) {
-+        if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
+     while (dirent* e = readdir(d)) {
+         if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
+-        std::string p = std::string("/proc/") + e->d_name + "/cmdline";
+-        int fd = open(p.c_str(), O_RDONLY | O_CLOEXEC); if (fd < 0) continue;
+-        char buf[128] = {}; ssize_t n = read(fd, buf, sizeof(buf) - 1); close(fd);
+-        if (n > 0 && strcmp(buf, "com.android.providers.media.module") == 0) { found = atoi(e->d_name); break; }
 +        snprintf(p, sizeof p, "/proc/%d/task/%s/comm", pid, e->d_name);
 +        if (!readProcFile(p, buf, sizeof buf)) continue;
 +        buf[strcspn(buf, "\n")] = 0;
@@ -59080,8 +59096,9 @@ index 8c9eff8851b..59ef25ebe80 100644
 +        out.push_back(t);
 +        snprintf(p, sizeof p, "/proc/%d/task/%s/stat", pid, e->d_name);
 +        if (readProcFile(p, buf, sizeof buf) && usbguard::statState(buf) == 'D') *waiting = true;
-+    }
-+    closedir(d);
+     }
+     closedir(d);
+-    return found;
 +    return true;
 +}
 +
@@ -59094,8 +59111,11 @@ index 8c9eff8851b..59ef25ebe80 100644
 +    char mem[4096];
 +    const int64_t kb = readProcFile("/proc/meminfo", mem, sizeof mem) ? usbguard::meminfoPendingKb(mem) : -1;
 +    return usbguard::storagePending(threadWaiting, kb, storageBusy, devsKnown);
-+}
-+
+ }
+ 
+-// Pin (or restore) the media module's OOM priority. -1000 is OOM_SCORE_ADJ_MIN: neither the kernel
+-// OOM killer nor lmkd will reap it. -700 is what the framework gives it (a persistent process).
+-void mtpSetMediaModuleAdj(int pid, int adj) {
 +// The write buffer's sysctls. Writing a *_bytes one sets its *_ratio to 0, so Android's 20 % and
 +// 10 % of RAM are gone while Thimsy runs (gammaos-nano.rc writes them at boot too).
 +constexpr const char* kDirtyBytes = "/proc/sys/vm/dirty_bytes";
@@ -59110,9 +59130,9 @@ index 8c9eff8851b..59ef25ebe80 100644
 +    std::string where, name, stat, parentStat, inflight;
 +};
 +
-+// The storage devices: the one behind /data (internal storage), and every volume vold mounts below
-+// /mnt/media_rw (an SD card, a USB drive: public volumes) or /mnt/expand (a card adopted as internal
-+// storage, which is still the card), on any device: nothing names mmcblk1 or sda. Each by the st_dev
++// The storage devices: the device's own storage, then every card or drive, as the platform lists their
++// mounts (DeviceInfo.h writeBufferMounts; Android: /data, then every volume vold mounts below
++// /mnt/media_rw or /mnt/expand), on any device: nothing names mmcblk1 or sda. Each by the st_dev
 +// of its mount's root, so a dm device behind /data (metadata encryption) is measured as itself (its
 +// stat has io_ticks) and a card as its partition. A mount with no block device (FUSE, tmpfs: major
 +// 0, such as a mount point vold made but has not mounted yet) is left out. Only stat() of mount roots
@@ -59149,16 +59169,8 @@ index 8c9eff8851b..59ef25ebe80 100644
 +        if (access((std::string(sys) + "/partition").c_str(), F_OK) == 0) d.parentStat = std::string(sys) + "/../stat";
 +        out.push_back(d);
 +    };
-+    add("/data", writebuf::Kind::Internal);
-+    for (const char* root : {"/mnt/media_rw", "/mnt/expand"}) {
-+        DIR* dir = opendir(root);
-+        if (!dir) continue;
-+        while (dirent* e = readdir(dir)) {
-+            if (e->d_name[0] == '.') continue;
-+            add(std::string(root) + "/" + e->d_name, writebuf::Kind::Removable);
-+        }
-+        closedir(dir);
-+    }
++    for (const nanoseam::deviceinfo::BlockMount& m : nanoseam::deviceinfo::writeBufferMounts())
++        add(m.path, m.removable ? writebuf::Kind::Removable : writebuf::Kind::Internal);
 +    return out;
 +}
 +
@@ -59211,12 +59223,8 @@ index 8c9eff8851b..59ef25ebe80 100644
 +    const int64_t nowMs = (int64_t)wall.tv_sec * 1000 + wall.tv_nsec / 1000000;
 +    char p[96], tgt[512], info[512];
 +    std::string lower;
-     while (dirent* e = readdir(d)) {
-         if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
--        std::string p = std::string("/proc/") + e->d_name + "/cmdline";
--        int fd = open(p.c_str(), O_RDONLY | O_CLOEXEC); if (fd < 0) continue;
--        char buf[128] = {}; ssize_t n = read(fd, buf, sizeof(buf) - 1); close(fd);
--        if (n > 0 && strcmp(buf, "com.android.providers.media.module") == 0) { found = atoi(e->d_name); break; }
++    while (dirent* e = readdir(d)) {
++        if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
 +        snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
 +        const ssize_t n = readlink(p, tgt, sizeof(tgt) - 1);
 +        if (n <= 0 || n >= (ssize_t)sizeof(tgt) - 1) continue;   // none, or cut short
@@ -59236,15 +59244,11 @@ index 8c9eff8851b..59ef25ebe80 100644
 +        const int64_t mtimeMs = (int64_t)st.st_mtim.tv_sec * 1000 + st.st_mtim.tv_nsec / 1000000;
 +        f.ageMs = nowMs > mtimeMs ? nowMs - mtimeMs : 0;
 +        out.push_back(f);
-     }
-     closedir(d);
--    return found;
++    }
++    closedir(d);
 +    return out;
- }
- 
--// Pin (or restore) the media module's OOM priority. -1000 is OOM_SCORE_ADJ_MIN: neither the kernel
--// OOM killer nor lmkd will reap it. -700 is what the framework gives it (a persistent process).
--void mtpSetMediaModuleAdj(int pid, int adj) {
++}
++
 +// Pin (or restore) the MTP host's OOM priority. -1000 is OOM_SCORE_ADJ_MIN: the kernel's OOM killer
 +// will not reap it. lmkd will not either while ActivityManager keeps it bound (adj 100): lmkd uses the
 +// adj ActivityManager registered with it (LMK_PROCPRIO), not this file. ActivityManager writes the
@@ -59256,7 +59260,7 @@ index 8c9eff8851b..59ef25ebe80 100644
      if (pid <= 0) return;
      char p[64], v[16];
      snprintf(p, sizeof p, "/proc/%d/oom_score_adj", pid);
-@@ -108,183 +478,1100 @@ void mtpSetMediaModuleAdj(int pid, int adj) {
+@@ -108,183 +471,1100 @@ void mtpSetMediaModuleAdj(int pid, int adj) {
      writeSmallFile(p, v);
  }
  
@@ -60272,13 +60276,7 @@ index 8c9eff8851b..59ef25ebe80 100644
 +    std::lock_guard<std::mutex> g(mWbufLock);
 +    return writebuf::storageBusy(mWbufBusy, devs, nowMs);
 +}
- 
--    if (mMtpUsbConnected) {
--        centered(trDyn("MTP Active"), py + ph * 0.18f, 1.7f * sf, accR, accG, accB, 1.0f);
--        std::string line = status.empty() ? std::string(trDyn("Starting MTP...")) : status;
--        if (busy) {   // animate the trailing dots (the status text carries its own "...": replace them)
--            while (!line.empty() && line.back() == '.') line.pop_back();
--            line += std::string(1 + (mMtpPollFrames / 2) % 3, '.');
++
 +// The kernel's write buffer (NanoWriteBuffer.h): started once by the process that takes the USB-C
 +// lock, so one process writes the sysctls, and the other Nano process takes over when that one dies.
 +//
@@ -60293,7 +60291,13 @@ index 8c9eff8851b..59ef25ebe80 100644
 +    mWbufStarted = true;
 +    std::thread([this] { writeBufferLoop(); }).detach();
 +}
-+
+ 
+-    if (mMtpUsbConnected) {
+-        centered(trDyn("MTP Active"), py + ph * 0.18f, 1.7f * sf, accR, accG, accB, 1.0f);
+-        std::string line = status.empty() ? std::string(trDyn("Starting MTP...")) : status;
+-        if (busy) {   // animate the trailing dots (the status text carries its own "...": replace them)
+-            while (!line.empty() && line.back() == '.') line.pop_back();
+-            line += std::string(1 + (mMtpPollFrames / 2) % 3, '.');
 +void NanoMenu::writeBufferLoop() {
 +    pthread_setname_np(pthread_self(), "nano-wbuf");
 +    // Normal priority (the USB-C thread it comes from runs at nice 10): a look that comes late lets
@@ -60329,11 +60333,7 @@ index 8c9eff8851b..59ef25ebe80 100644
 +            wbufReadInflight(d.inflight, l.stat);
 +            if (!d.parentStat.empty() && ctl.parentWanted(d.dev)) wbufReadStat(d.parentStat, l.parent);
 +            looks.push_back(l);
-         }
--        centered(line.c_str(), py + ph * 0.46f, 1.2f * sf, t1R, t1G, t1B, 1.0f);
--        centered(failed ? trDyn("Reconnect the cable to try again")
--                        : trDyn("Transfer files from your computer"),
--                 py + ph * 0.62f, 0.95f * sf, t2R, t2G, t2B, 1.0f);
++        }
 +        if (rescan || (unread && now - scanMs >= 5000)) {
 +            scanMs = now;
 +            std::vector<WbufDisk> found = wbufFindDisks();
@@ -60341,7 +60341,11 @@ index 8c9eff8851b..59ef25ebe80 100644
 +            for (size_t i = 0; same && i < found.size(); i++) same = found[i].dev == disks[i].dev;
 +            if (!same) ALOGI("write buffer: storage now %s", wbufNames(found).c_str());
 +            disks.swap(found);   // looked at from the next look on
-+        }
+         }
+-        centered(line.c_str(), py + ph * 0.46f, 1.2f * sf, t1R, t1G, t1B, 1.0f);
+-        centered(failed ? trDyn("Reconnect the cable to try again")
+-                        : trDyn("Transfer files from your computer"),
+-                 py + ph * 0.62f, 0.95f * sf, t2R, t2G, t2B, 1.0f);
 +        char mem[4096];
 +        const int64_t kb = readProcFile("/proc/meminfo", mem, sizeof mem) ? usbguard::meminfoPendingKb(mem) : -1;
 +        const writebuf::Step step = ctl.look(looks, kb >= 0 ? kb * 1024 : -1, now);
@@ -61925,7 +61929,7 @@ index 3f568ae08a5..849c1451c64 100644
            theme, pkg ? pkg : "");
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp
-index afbd4bb49c5..c94b76284d7 100644
+index afbd4bb49c5..890b87ccbff 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp
 @@ -26,7 +26,9 @@
@@ -61939,7 +61943,7 @@ index afbd4bb49c5..c94b76284d7 100644
  //   - overlayInitLayer(): apply the background blur radius once and confirm the
  //     layer starts hidden;
  //   - overlayPoll(): every tick, read sys.gammaos.nano.show_overlay (set by
-@@ -39,11 +41,29 @@
+@@ -39,11 +41,31 @@
  #include <fcntl.h>
  #include <malloc.h>
  #include <sys/mman.h>
@@ -61965,11 +61969,13 @@ index afbd4bb49c5..c94b76284d7 100644
 +#include "NanoCloseLabel.h"   // Close Game / Close App and its confirmation
 +#include "NanoFocus.h"        // who has focus when the overlay is raised
 +#include "NanoRescueShm.h"    // the heartbeat nano-rescue watches
++#include "platform/seams/Apps.h"           // force-stops (CU-W40-C1)
++#include "platform/seams/Keyboards.h"      // the input-method switches (CU-W40-C1)
 +#include "platform/seams/OverlayLayer.h"   // the overlay's layer: ready, show, hide, opacity
  
  #include <stdlib.h>
  #include <stdio.h>
-@@ -53,20 +73,31 @@
+@@ -53,20 +75,31 @@
  #include <signal.h>
  #include <dirent.h>
  #include <unistd.h>
@@ -62001,7 +62007,7 @@ index afbd4bb49c5..c94b76284d7 100644
  #include <gui/SurfaceControl.h>
  #include <gui/LayerState.h>
  
-@@ -81,6 +112,7 @@ void nanoSetOverlayRenderRotation(int rot);
+@@ -81,6 +114,7 @@ void nanoSetOverlayRenderRotation(int rot);
  // Records the PIDs frozen by the overlay so they can always be thawed if the
  // overlay dies (graceful stop, crash, or kill) - prevents a wedged device.
  static const char* kOverlayFrozenMarker = "/data/local/tmp/.nano_overlay_frozen";
@@ -62009,7 +62015,7 @@ index afbd4bb49c5..c94b76284d7 100644
  
  static void overlayThawFromMarker();
  static void overlayTermHandler(int);
-@@ -90,12 +122,21 @@ static std::string overlayShq(const std::string& s);
+@@ -90,12 +124,21 @@ static std::string overlayShq(const std::string& s);
  static int overlaySignalPackage(const char* pkg, int sig);
  static bool overlayHasForegroundService(const std::string& pkg);
  
@@ -62031,7 +62037,7 @@ index afbd4bb49c5..c94b76284d7 100644
      {
          struct sigaction sa = {};
          sa.sa_handler = overlayTermHandler;
-@@ -109,7 +150,7 @@ void NanoMenu::overlayInitLayer() {
+@@ -109,7 +152,7 @@ void NanoMenu::overlayInitLayer() {
      mPs3Xmb = true;
      mXmbMode = false;
  
@@ -62040,7 +62046,7 @@ index afbd4bb49c5..c94b76284d7 100644
          // SurfaceFlinger may not have produced a usable surface control yet (the
          // service can start at boot_completed before SF is fully ready). Do NOT
          // mark the layer initialised so the threadLoop gate retries on the next
-@@ -121,6 +162,9 @@ void NanoMenu::overlayInitLayer() {
+@@ -121,6 +164,9 @@ void NanoMenu::overlayInitLayer() {
                "(mFlingerSurfaceControl=%p)", mOverlayInitTries,
                mFlingerSurfaceControl.get());
          mOverlayInited = true;   // stop retrying; overlay stays inert this run
@@ -62050,7 +62056,7 @@ index afbd4bb49c5..c94b76284d7 100644
          return;
      }
  
-@@ -128,17 +172,20 @@ void NanoMenu::overlayInitLayer() {
+@@ -128,17 +174,20 @@ void NanoMenu::overlayInitLayer() {
      // shows through live and we paint an 80% dark scrim + the XMB chrome over it
      // (render()). No capture/blur/freeze, so the overlay appears instantly. Just
      // make sure we start hidden.
@@ -62074,7 +62080,7 @@ index afbd4bb49c5..c94b76284d7 100644
  
      ALOGI("overlay: layer initialised (translucent live-app + scrim), waiting on "
            "sys.gammaos.nano.show_overlay");
-@@ -153,17 +200,25 @@ void NanoMenu::overlayInitLayer() {
+@@ -153,17 +202,25 @@ void NanoMenu::overlayInitLayer() {
      // still hidden - no render, no eglSwapBuffers, no input grab - so it is invisible
      // and safe. The GL context is current on this render thread. The first real show
      // then finds mPs3MenuBuilt=true and skips the rebuild, so it pops up immediately.
@@ -62107,7 +62113,7 @@ index afbd4bb49c5..c94b76284d7 100644
          mPs3Xmb = true;
          initPs3Menu();
          ps3::layoutComputeNative(mWidth, mHeight);
-@@ -192,9 +247,10 @@ void NanoMenu::overlayInitLayer() {
+@@ -192,9 +249,10 @@ void NanoMenu::overlayInitLayer() {
  // so the LRU "<uid>:<pkg>" lines cannot be mistaken for pids.
  static std::set<int> overlayGetPids(const char* pkg) {
      std::set<int> pids;
@@ -62121,7 +62127,7 @@ index afbd4bb49c5..c94b76284d7 100644
      if (!f) { ALOGW("overlay: popen dumpsys failed"); return pids; }
      std::string out;
      char buf[4096];
-@@ -209,8 +265,11 @@ static std::set<int> overlayGetPids(const char* pkg) {
+@@ -209,8 +267,11 @@ static std::set<int> overlayGetPids(const char* pkg) {
          if (i < out.size() && out[i] == ' ') i++;
          size_t ds = i;
          while (i < out.size() && out[i] >= '0' && out[i] <= '9') i++;
@@ -62134,7 +62140,7 @@ index afbd4bb49c5..c94b76284d7 100644
              pids.insert(atoi(out.substr(ds, i - ds).c_str()));
          }
          rp += rec.size();
-@@ -256,21 +315,34 @@ static int overlaySignalPackage(const char* pkg, int sig) {
+@@ -256,21 +317,34 @@ static int overlaySignalPackage(const char* pkg, int sig) {
      return n;
  }
  
@@ -62174,7 +62180,7 @@ index afbd4bb49c5..c94b76284d7 100644
              if (pid > 1) kill(pid, SIGCONT);
              while (*p && (*p < '0' || *p > '9')) p++;
          }
-@@ -279,30 +351,47 @@ static void overlayThawFromMarker() {
+@@ -279,30 +353,47 @@ static void overlayThawFromMarker() {
  }
  
  static void overlayTermHandler(int) {
@@ -62230,7 +62236,7 @@ index afbd4bb49c5..c94b76284d7 100644
      // real foreground apps that MUST be recognized here (otherwise the launch
      // handoff never sees them come to the front and the overlay only clears via
      // its 12s backstop, leaving the app hidden behind the XMB). quickKillApps
-@@ -316,64 +405,516 @@ std::string NanoMenu::overlayResolveForegroundPkg() {
+@@ -316,64 +407,516 @@ std::string NanoMenu::overlayResolveForegroundPkg() {
      return std::string(pkg);
  }
  
@@ -62793,7 +62799,7 @@ index afbd4bb49c5..c94b76284d7 100644
          ALOGW("overlay: show requested but no SF surface control; clearing request");
          property_set("sys.gammaos.nano.show_overlay", "0");
          return;
-@@ -382,19 +923,11 @@ void NanoMenu::overlayShow() {
+@@ -382,19 +925,11 @@ void NanoMenu::overlayShow() {
      // hand ownership of mFlingerSurfaceControl to the overlay (do NOT let the ring hide it underneath).
      mCcRingDisp = -1;
      mTopRingShown = false;
@@ -62814,7 +62820,7 @@ index afbd4bb49c5..c94b76284d7 100644
      // We deliberately do NOT mlockall() here on raise. The overlay's pages were released
      // by munlockall() while it was parked behind a running app (see threadLoop) so the game
      // could use that ~122MB. Re-locking here called mlockall(MCL_CURRENT), which faulted all
-@@ -420,16 +953,28 @@ void NanoMenu::overlayShow() {
+@@ -420,16 +955,28 @@ void NanoMenu::overlayShow() {
      // The FIXED_PERFORMANCE perf hint is owned by overlayApplyPresentMode (it is
      // mode-dependent: scrim only). See the comment there.
  
@@ -62853,7 +62859,7 @@ index afbd4bb49c5..c94b76284d7 100644
      }
  
      // Decide scrim-over-app vs full-wallpaper. A RWC hint (set when the overlay is
-@@ -450,13 +995,10 @@ void NanoMenu::overlayShow() {
+@@ -450,13 +997,10 @@ void NanoMenu::overlayShow() {
          // overlay_wallpaper hint must NOT force the wave over a running game (that
          // was the "submenus show the wave" bug). The launcher raise sets
          // app_launched=0 before show, so it correctly gets the wallpaper.
@@ -62870,7 +62876,7 @@ index afbd4bb49c5..c94b76284d7 100644
          property_set("sys.gammaos.nano.overlay_wallpaper", "0");   // consume any hint
          ALOGI("overlay: show wallpaper=%d (app_launched=%d wp=%s paused=%s)",
                mOverlayWallpaper ? 1 : 0, appBehind ? 1 : 0, wp, mOverlayPausedPkg.c_str());
-@@ -473,6 +1015,7 @@ void NanoMenu::overlayShow() {
+@@ -473,6 +1017,7 @@ void NanoMenu::overlayShow() {
          mPspClockStandalone = true;
          mPspClockRaisedOverlay = true;
          if (!mPspClockOn) mPspIconSeed += 17;  // fresh per-summon entrance avalanche
@@ -62878,7 +62884,7 @@ index afbd4bb49c5..c94b76284d7 100644
          mPspClockOn = true;
          mPspGlyphBurst = 1.0f;
      }
-@@ -482,37 +1025,68 @@ void NanoMenu::overlayShow() {
+@@ -482,37 +1027,68 @@ void NanoMenu::overlayShow() {
      // must apply the exact same state).
      overlayApplyPresentMode();
  
@@ -62976,7 +62982,7 @@ index afbd4bb49c5..c94b76284d7 100644
  
      // Prioritise this render thread (SCHED_FIFO) so the XMB stays smooth while it
      // GPU-composites over the LIVE app. The service has CAP_SYS_NICE + rtprio 99.
-@@ -526,6 +1100,9 @@ void NanoMenu::overlayShow() {
+@@ -526,6 +1102,9 @@ void NanoMenu::overlayShow() {
          sp.sched_priority = 2;
          if (sched_setscheduler(0, SCHED_FIFO, &sp) != 0)
              ALOGW("overlay: SCHED_FIFO boost failed: %s", strerror(errno));
@@ -62986,7 +62992,7 @@ index afbd4bb49c5..c94b76284d7 100644
      }
  
      // DEFER the SF show: do NOT t.show() here. render() shows the layer only AFTER
-@@ -545,8 +1122,98 @@ void NanoMenu::overlayShow() {
+@@ -545,8 +1124,98 @@ void NanoMenu::overlayShow() {
          for (int fd : mInputFds) {
              if (fd < 0) continue;
              while (read(fd, &ev, sizeof(ev)) == (ssize_t)sizeof(ev)) { /* discard */ }
@@ -63085,7 +63091,7 @@ index afbd4bb49c5..c94b76284d7 100644
  
      // Power-button raise over a running app: land on the Quick Menu (the GammaOS
      // legacy global actions) as the default category, mirroring the PS3 in-game XMB
-@@ -555,6 +1222,8 @@ void NanoMenu::overlayShow() {
+@@ -555,6 +1224,8 @@ void NanoMenu::overlayShow() {
      // rail animation and clear any leftover submenu / modal from a prior raise. The
      // Quick Menu is always the first category buildPs3Cats pushes (index 0).
      overlayGpuUnpark();   // ensure the categories + their GPU assets exist before the snap
@@ -63094,7 +63100,7 @@ index afbd4bb49c5..c94b76284d7 100644
      int quickIdx = (mPs3QuickCatIdx >= 0) ? mPs3QuickCatIdx : 0;
      if (!mOverlayWallpaper && quickIdx < (int)mPs3Cats.size()) {
          mPs3Stack.clear();
-@@ -562,11 +1231,19 @@ void NanoMenu::overlayShow() {
+@@ -562,11 +1233,19 @@ void NanoMenu::overlayShow() {
          mMenuState = MENU_MAIN;   // start each scrim raise at a clean top-level menu state;
                                    // a stale MENU_APPS/RECENT here used to block Back-to-dismiss
          mPs3CatIdx  = quickIdx;
@@ -63117,7 +63123,7 @@ index afbd4bb49c5..c94b76284d7 100644
  
      // DSi theme, app-EXIT return only (wallpaper/launcher raise, app_launched=0): replay the
      // card-drop entrance cascade like a fresh home (user request), and reflect the Recently
-@@ -590,22 +1267,15 @@ void NanoMenu::overlayShow() {
+@@ -590,22 +1269,15 @@ void NanoMenu::overlayShow() {
              mPs3AnimItem = (float)ndsFocusSel(); mPs3ItemAnimStart = -1.0f;
          }
      }
@@ -63148,7 +63154,7 @@ index afbd4bb49c5..c94b76284d7 100644
  }
  
  // Drop the XMB GPU working set while the overlay is parked behind a foreground app.
-@@ -620,6 +1290,19 @@ void NanoMenu::overlayShow() {
+@@ -620,6 +1292,19 @@ void NanoMenu::overlayShow() {
  void NanoMenu::overlayGpuPark() {
      if (mOverlayGpuParked) return;
      mOverlayGpuParked = true;
@@ -63168,7 +63174,7 @@ index afbd4bb49c5..c94b76284d7 100644
      // The open submenu levels (mPs3Stack) are NOT rebuilt on the raise: their items keep the
      // icon and normal-map handles they were built with, by value. Freeing those left every icon
      // of the open level black after returning from an app, and once GL handed the freed ids to
-@@ -627,11 +1310,12 @@ void NanoMenu::overlayGpuPark() {
+@@ -627,11 +1312,12 @@ void NanoMenu::overlayGpuPark() {
      // user left and re-entered the level. Keep every texture an open level references (with its
      // cache entry, so the caches stay coherent); it is only the open level's icons.
      std::set<GLuint> live;
@@ -63186,7 +63192,7 @@ index afbd4bb49c5..c94b76284d7 100644
      auto keep = [&live](GLuint t) { return t == 0 || live.count(t) != 0; };
      ps3bg::freeWaveSeq();
      if (mOverlayBgTex) { glDeleteTextures(1, &mOverlayBgTex); mOverlayBgTex = 0; }
-@@ -672,8 +1356,10 @@ void NanoMenu::overlayGpuPark() {
+@@ -672,8 +1358,10 @@ void NanoMenu::overlayGpuPark() {
          mParkedCatTex[i] = mPs3CatTex[i];   // non-zero only when an open level holds it
          mPs3CatNmap[i] = 0;   // owned by mPs3NmapByIcon, handled above
      }
@@ -63197,7 +63203,7 @@ index afbd4bb49c5..c94b76284d7 100644
      for (auto& kv : mEsdeSvgCache) if (kv.second.tex) glDeleteTextures(1, &kv.second.tex);
      mEsdeSvgCache.clear();
      for (auto& kv : mEsdeAnimCache) for (GLuint t : kv.second.frames) if (t) glDeleteTextures(1, &t);
-@@ -706,16 +1392,30 @@ void NanoMenu::overlayGpuPark() {
+@@ -706,16 +1394,30 @@ void NanoMenu::overlayGpuPark() {
  }
  
  // Rebuild what overlayGpuPark dropped, before the overlay draws again. The XMB
@@ -63232,7 +63238,7 @@ index afbd4bb49c5..c94b76284d7 100644
          // Point the open levels that copied a category icon (Home Categories, the Quick Menu
          // power row) at the reloaded one; their other icons were kept alive by overlayGpuPark.
          for (int i = 0; i < 7; i++) {
-@@ -734,11 +1434,13 @@ void NanoMenu::overlayGpuUnpark() {
+@@ -734,11 +1436,13 @@ void NanoMenu::overlayGpuUnpark() {
          rebuildPs3CatsPreserveSel();
      }
      if (mOverlayMode && !ps3bg::ready()) {
@@ -63247,7 +63253,7 @@ index afbd4bb49c5..c94b76284d7 100644
  }
  
  // App launch hand-off: free the kernel's reclaimable dentry/inode caches. The ROM
-@@ -782,8 +1484,105 @@ void NanoMenu::overlayPageOutSelf() {
+@@ -782,8 +1486,105 @@ void NanoMenu::overlayPageOutSelf() {
      ALOGI("overlay: paged out %zu MB of own anonymous memory", total >> 20);
  }
  
@@ -63353,7 +63359,7 @@ index afbd4bb49c5..c94b76284d7 100644
  
      // Drop any input up to NOW before restoring the app's input - notably the BACK
      // press that dismissed the overlay. The overlay reads BACK via evdev and clears
-@@ -792,16 +1591,32 @@ void NanoMenu::overlayHide() {
+@@ -792,16 +1593,32 @@ void NanoMenu::overlayHide() {
      // (the "BACK bleeds into the app after dismiss" bug). The timestamp fence drops
      // any event with eventTime <= now (checked independently of drop_input); newer
      // events still reach the app. Same mechanism the home launch handoff uses.
@@ -63387,7 +63393,7 @@ index afbd4bb49c5..c94b76284d7 100644
      mOverlayPausedPkg.clear();
  
      // Drop back to normal scheduling so the resident-hidden overlay does not hold
-@@ -810,16 +1625,18 @@ void NanoMenu::overlayHide() {
+@@ -810,16 +1627,18 @@ void NanoMenu::overlayHide() {
          struct sched_param sp = {};
          sp.sched_priority = 0;
          sched_setscheduler(0, SCHED_OTHER, &sp);
@@ -63411,7 +63417,7 @@ index afbd4bb49c5..c94b76284d7 100644
          mNdsSecondaryShown = false;   // re-show on the next summon
          mTopRingShown = false;        // this hide also covers any focus-ring layer state
      }
-@@ -869,6 +1686,18 @@ void NanoMenu::overlayResume() {
+@@ -869,6 +1688,18 @@ void NanoMenu::overlayResume() {
          ALOGI("overlay: resume ignored (launcher mode, nothing to return to)");
          return;
      }
@@ -63430,7 +63436,7 @@ index afbd4bb49c5..c94b76284d7 100644
      // Back / power at the XMB top level: dismiss the overlay and let the running
      // app take input again.
      property_set("sys.gammaos.nano.show_overlay", "0");
-@@ -896,23 +1725,18 @@ void NanoMenu::overlayResume() {
+@@ -896,23 +1727,18 @@ void NanoMenu::overlayResume() {
  // Must run on the render thread: eglSwapInterval applies to the surface current
  // on the calling thread.
  void NanoMenu::overlayApplyPresentMode() {
@@ -63459,7 +63465,7 @@ index afbd4bb49c5..c94b76284d7 100644
  
      // Universal perf hint: request IPower FIXED_PERFORMANCE while the overlay
      // is up, in BOTH modes (init turns the prop into `cmd power
-@@ -925,7 +1749,10 @@ void NanoMenu::overlayApplyPresentMode() {
+@@ -925,7 +1751,10 @@ void NanoMenu::overlayApplyPresentMode() {
          property_set("sys.gammaos.nano.fixedperf", "1");
  }
  
@@ -63471,7 +63477,7 @@ index afbd4bb49c5..c94b76284d7 100644
      // Quit the running app. The app is being killed so we must NOT thaw-then-resume
      // it: clear the paused state + marker first so overlayHide's thaw is a no-op.
      std::string pkg = mOverlayPausedPkg;
-@@ -937,7 +1764,11 @@ void NanoMenu::overlayQuitToHome() {
+@@ -937,7 +1766,11 @@ void NanoMenu::overlayQuitToHome() {
      // Per-app "Keep Running in Background": leave the app alive when exiting to the menu so it can
      // resume warm. We still return to the launcher (raise the overlay wallpaper / hide to the DRM
      // home), we just skip the ESC/force-stop below. Explicit Kill All / Kill Background still stop it.
@@ -63484,7 +63490,7 @@ index afbd4bb49c5..c94b76284d7 100644
  
      if (property_get_bool("persist.gammaos.nano.overlay_home", false)) {
          // Overlay-home: quit == return to the overlay launcher. Keep the overlay
-@@ -953,12 +1784,19 @@ void NanoMenu::overlayQuitToHome() {
+@@ -953,12 +1786,19 @@ void NanoMenu::overlayQuitToHome() {
          // the wave juddered (~34fps presented at a 59fps render loop).
          overlayApplyPresentMode();
          property_set("sys.gammaos.nano.app_launched", "0");
@@ -63505,7 +63511,7 @@ index afbd4bb49c5..c94b76284d7 100644
                      property_set("sys.gammaos.nano.qr_send_esc", "1");
                      for (int i = 0; i < 30 && overlaySignalPackage(p.c_str(), 0) > 0; i++)
                          usleep(100000);
-@@ -970,16 +1808,24 @@ void NanoMenu::overlayQuitToHome() {
+@@ -970,16 +1810,21 @@ void NanoMenu::overlayQuitToHome() {
                  // grace above still gives RetroArch/DraStic their clean
                  // save-state exit when they do honor it.
                  if (!isGame && overlayHasForegroundService(p)) {
@@ -63519,18 +63525,19 @@ index afbd4bb49c5..c94b76284d7 100644
 +                const overlaypause::Release release =
 +                    isGame ? overlaypause::Release::kNone : overlaypause::releaseCall(held, false, false, false);
                  if (overlaySignalPackage(p.c_str(), 0) > 0) {
+-                    char c[320];
+-                    snprintf(c, sizeof(c), "am force-stop %s 2>/dev/null",
+-                             overlayShq(p).c_str());
+-                    system(c);
 +                    overlayPauseStopping(release);
-                     char c[320];
-                     snprintf(c, sizeof(c), "am force-stop %s 2>/dev/null",
-                              overlayShq(p).c_str());
-                     system(c);
++                    nanoseam::apps::forceStop(p);
                      ALOGI("overlay: quit %s ignored ESC, force-stopped", p.c_str());
                  }
 +                overlayPauseRelease(release);
                  ALOGI("overlay: quit %s -> overlay launcher", p.c_str());
              }).detach();
          }
-@@ -992,13 +1838,22 @@ void NanoMenu::overlayQuitToHome() {
+@@ -992,13 +1837,19 @@ void NanoMenu::overlayQuitToHome() {
          keepAlive = true;
          ALOGI("overlay: quit %s with a foreground service running, keeping it alive", pkg.c_str());
      }
@@ -63539,11 +63546,12 @@ index afbd4bb49c5..c94b76284d7 100644
 +    // Linux), cleared once it has gone, off the render thread; kept alive: a plain resume.
 +    const overlaypause::Release release = overlaypause::releaseCall(held, keepAlive, false, false);
      if (!pkg.empty() && !keepAlive) {
+-        char cmd[320];
+-        snprintf(cmd, sizeof(cmd), "am force-stop %s 2>/dev/null",
+-                 overlayShq(pkg).c_str());
+-        system(cmd);
 +        overlayPauseStopping(release);
-         char cmd[320];
-         snprintf(cmd, sizeof(cmd), "am force-stop %s 2>/dev/null",
-                  overlayShq(pkg).c_str());
-         system(cmd);
++        nanoseam::apps::forceStop(pkg);
          ALOGI("overlay: quit -> force-stopped %s, returning to home XMB", pkg.c_str());
      }
 +    if (overlaypause::releaseBlocks(release))
@@ -63553,7 +63561,7 @@ index afbd4bb49c5..c94b76284d7 100644
      property_set("sys.gammaos.nano.show_overlay", "0");
      if (keepAlive) {
          // The app is left alive, so the framework's app-death-triggered home restart never fires.
-@@ -1007,25 +1862,158 @@ void NanoMenu::overlayQuitToHome() {
+@@ -1007,25 +1858,158 @@ void NanoMenu::overlayQuitToHome() {
          // of overlayHide simply revealing it again. app_launched=0 stops the restart from relaunching
          // it via the LAUNCHER fallback.
          property_set("sys.gammaos.nano.app_launched", "0");
@@ -63722,7 +63730,7 @@ index afbd4bb49c5..c94b76284d7 100644
  }
  
  // True while the package runs a foreground service: an FTP or SMB server (MiXplorer), a
-@@ -1072,9 +2060,19 @@ static std::string overlayShellCapture(const char* cmd) {
+@@ -1072,9 +2056,19 @@ static std::string overlayShellCapture(const char* cmd) {
  // Background variant skips the current foreground package so the running game
  // keeps going. Runs on a detached thread because the sweep shells out per
  // package and must not stall the render loop.
@@ -63745,7 +63753,15 @@ index afbd4bb49c5..c94b76284d7 100644
          std::string list = overlayShellCapture("pm list packages -3 2>/dev/null");
          size_t pos = 0;
          int killed = 0;
-@@ -1097,6 +2095,8 @@ void NanoMenu::quickKillApps(bool includeForeground) {
+@@ -1090,13 +2084,13 @@ void NanoMenu::quickKillApps(bool includeForeground) {
+             if (pkg.empty() || pkg.find('.') == std::string::npos) continue;
+             if (pkg.find("gammaos") != std::string::npos) continue;          // never ourselves
+             if (!includeForeground && !fg.empty() && pkg == fg) continue;    // keep the running game
+-            char c[320];
+-            snprintf(c, sizeof(c), "am force-stop %s 2>/dev/null", overlayShq(pkg).c_str());
+-            system(c);
++            nanoseam::apps::forceStop(pkg);
+             killed++;
          }
          ALOGI("nano: quickKillApps(includeForeground=%d) force-stopped %d third-party packages",
                includeForeground, killed);
@@ -63754,7 +63770,7 @@ index afbd4bb49c5..c94b76284d7 100644
      }).detach();
  }
  
-@@ -1111,193 +2111,243 @@ void NanoMenu::overlayKillAll() {
+@@ -1111,193 +2105,238 @@ void NanoMenu::overlayKillAll() {
      mOverlayWallpaper = true;
      overlayApplyPresentMode();   // mode flip without hide+show: opaque + vsync lock
      property_set("sys.gammaos.nano.app_launched", "0");
@@ -63810,26 +63826,6 @@ index afbd4bb49c5..c94b76284d7 100644
 -                case '\'': o += "%27"; break;
 -                default:   o += c;
 -            }
--        }
--        return o;
--    };
--    std::string volumeId = "primary";
--    std::string relPath;                 // dir relative to the volume root
--    std::string work;
--    bool external = false;
--    if (romPath.rfind("/data/media/0/", 0) == 0) {
--        relPath = romPath.substr(strlen("/data/media/0/"));
--    } else if (romPath.rfind("/sdcard/", 0) == 0) {
--        relPath = romPath.substr(strlen("/sdcard/"));
--    } else if (romPath.rfind("/storage/emulated/0/", 0) == 0) {
--        relPath = romPath.substr(strlen("/storage/emulated/0/"));
--    } else if (romPath.rfind("/mnt/media_rw/", 0) == 0) {
--        work = romPath.substr(strlen("/mnt/media_rw/")); external = true;
--    } else if (romPath.rfind("/storage/", 0) == 0) {
--        work = romPath.substr(strlen("/storage/")); external = true;
--    } else {
--        // Unknown prefix: fall back to the ROMs/<romDir> tree so the URI is well-formed.
--        relPath = "ROMs/" + romDir + "/" + filename;
 +    esdeReturnHome();
 +    // Force-stop ALL incl the game; app_launched=0 blocks the relaunch. Its pause is cleared after.
 +    quickKillApps(true, overlaypause::releaseCall(held, false, false, false));
@@ -63853,6 +63849,76 @@ index afbd4bb49c5..c94b76284d7 100644
 +    if (old.empty()) {
 +        overlayPauseRelease(overlaypause::releaseCall(held, false, false, false));
 +        return;
++    }
++    namespace guard = nanolaunchguard;
++    // Its pids first: dumpsys drops the ProcessRecord seconds before the process exits, so the pids are
++    // captured now and kill(pid,0) on them says when it is really gone.
++    std::set<int> oldPids = overlayGetPids(old.c_str());
++    guard::Input in;
++    in.target = next;
++    in.old.pkg = old;
++    in.old.running = !oldPids.empty() || !fromProps;
++    in.old.escApp = guard::isEscApp(old);
++    in.old.onPanel = !mPanelApp.empty() && old == mPanelApp;
++    // RetroArch and DraStic are never kept by a foreground service; the list can keep them.
++    in.old.keepAlive = backgroundHas(old) || (!in.old.escApp && overlayHasForegroundService(old));
++    in.old.drew = guard::drewFrom(old, android::base::GetProperty("sys.gammaos.nano.launch_app", ""),
++                                  android::base::GetProperty("sys.gammaos.nano.win_drawn_pkg", ""),
++                                  atoll(android::base::GetProperty("sys.gammaos.nano.launch_start_ms", "0").c_str()),
++                                  (int64_t)elapsedRealtime());
++    const guard::Decision d = guard::decide(in);
++    switch (d.step) {
++        case guard::Step::Nothing:
++        case guard::Step::Resume:
++            ALOGI("overlay: nothing to close for %s (running=%d)", old.c_str(), in.old.running ? 1 : 0);
++            // Still running (the same package started warm, or the same session): resumed as a kept app
++            // is; gone: the pause's state is cleared.
++            overlayPauseRelease(overlaypause::releaseCall(held, in.old.running, false, true));
++            return;
++        case guard::Step::LeaveRunning:
++            // Do NOT force-stop a "Keep Running in Background" app when switching away from it - it must
++            // stay alive so re-selecting it later resumes warm. Same for an app running a foreground
++            // service (see overlayHasForegroundService). It does not hold the launch up either.
++            ALOGI("overlay: %s is kept running, the launch of %s does not wait for it", old.c_str(), next.c_str());
++            // Resumed as a menu close resumes it, RetroArch's PAUSE_TOGGLE included, so Nano never leaves
++            // it paused in the background, and waited for before the next app starts over it, so the
++            // pause activity never lands on top of that app.
++            overlayPauseRelease(overlaypause::releaseCall(held, true, false, true));
++            return;
++        case guard::Step::ForceStopNow: {
++            const overlaypause::Release release = overlaypause::releaseCall(held, false, false, true);
++            overlayPauseStopping(release);   // let through to its stop (Linux: the gate opens)
++            nanoseam::apps::forceStop(old);
++            // Until the process is really gone (a force-stop of a hung one takes a moment), so the new
++            // start does not race the husk. At most 3 s.
++            for (int i = 0; i < 30 && overlayAnyAlive(oldPids); i++) usleep(100000);
++            usleep(200000);
++            overlayPauseRelease(release);   // cleared once it has gone
++            ALOGW("overlay: %s force-stopped before the launch of %s (%s)", old.c_str(), next.c_str(),
++                  in.old.drew == guard::Drew::No ? "it never drew a window" : "not a game that saves");
++            return;
+         }
+-        return o;
+-    };
+-    std::string volumeId = "primary";
+-    std::string relPath;                 // dir relative to the volume root
+-    std::string work;
+-    bool external = false;
+-    if (romPath.rfind("/data/media/0/", 0) == 0) {
+-        relPath = romPath.substr(strlen("/data/media/0/"));
+-    } else if (romPath.rfind("/sdcard/", 0) == 0) {
+-        relPath = romPath.substr(strlen("/sdcard/"));
+-    } else if (romPath.rfind("/storage/emulated/0/", 0) == 0) {
+-        relPath = romPath.substr(strlen("/storage/emulated/0/"));
+-    } else if (romPath.rfind("/mnt/media_rw/", 0) == 0) {
+-        work = romPath.substr(strlen("/mnt/media_rw/")); external = true;
+-    } else if (romPath.rfind("/storage/", 0) == 0) {
+-        work = romPath.substr(strlen("/storage/")); external = true;
+-    } else {
+-        // Unknown prefix: fall back to the ROMs/<romDir> tree so the URI is well-formed.
+-        relPath = "ROMs/" + romDir + "/" + filename;
++        case guard::Step::EscThenForceStop:
++            break;
      }
 -    if (external) {
 -        size_t sl1 = work.find('/');
@@ -63860,7 +63926,29 @@ index afbd4bb49c5..c94b76284d7 100644
 -            volumeId = work.substr(0, sl1);
 -            size_t lastSl = work.rfind('/');
 -            relPath = (lastSl > sl1) ? work.substr(sl1 + 1, lastSl - sl1 - 1) : "";
--        }
++    // CLEAN SELF-CLOSE (no force-stop): send ESC (RetroArch / DraStic save state then quit themselves),
++    // and WAIT for the captured pids to ACTUALLY die via kill(pid,0). The old game closes itself cleanly
++    // (saving state) and the new ROM launches only once it is truly gone. The death lands under
++    // killing=1 so the AMS overlay hook ignores it.
++    // Restore the game's input, then ask PhoneWindowManager to send ESCAPE (overlay_esc ->
++    // triggerVirtualKeypress, the SAME path the back-long-press uses; a shell-injected ESC is ignored by
++    // RetroArch). The game must be the focused foreground window for this to land, which it is (the
++    // overlay is an SF layer, not a focusable window).
++    // Paused under the overlay (OA-69 Q4): the pause lets the ESC through first and returns once the
++    // game can take it (lifecycle: back in front; Linux: the hook's gate open); the game is not resumed
++    // as a menu close would, the overlay stays up through the hand-off.
++    overlayPauseRelease(overlaypause::releaseCall(held, false, true, true));
++    property_set("sys.gammaos.nano.drop_input", "0");
++    property_set("sys.gammaos.nano.overlay_esc", "1");
++    if (!oldPids.empty()) {
++        bool alive = true;
++        for (int i = 0; i < d.escWaitMs / 100 && alive; i++) {   // up to escWaitMs for save+quit
++            usleep(100000);
++            // Re-send ESC a couple more times early, in case the first was dropped while focus
++            // settled after drop_input cleared.
++            if (i == 15 || i == 35) property_set("sys.gammaos.nano.overlay_esc", "1");
++            alive = overlayAnyAlive(oldPids);
+         }
 -    } else {
 -        size_t lastSl = relPath.rfind('/');
 -        relPath = (lastSl != std::string::npos) ? relPath.substr(0, lastSl) : "";
@@ -63933,88 +64021,10 @@ index afbd4bb49c5..c94b76284d7 100644
 -                ALOGI("overlay: %s self-exited cleanly (saved state) before launch",
 -                      old.c_str());
 -            }
-+    namespace guard = nanolaunchguard;
-+    // Its pids first: dumpsys drops the ProcessRecord seconds before the process exits, so the pids are
-+    // captured now and kill(pid,0) on them says when it is really gone.
-+    std::set<int> oldPids = overlayGetPids(old.c_str());
-+    guard::Input in;
-+    in.target = next;
-+    in.old.pkg = old;
-+    in.old.running = !oldPids.empty() || !fromProps;
-+    in.old.escApp = guard::isEscApp(old);
-+    in.old.onPanel = !mPanelApp.empty() && old == mPanelApp;
-+    // RetroArch and DraStic are never kept by a foreground service; the list can keep them.
-+    in.old.keepAlive = backgroundHas(old) || (!in.old.escApp && overlayHasForegroundService(old));
-+    in.old.drew = guard::drewFrom(old, android::base::GetProperty("sys.gammaos.nano.launch_app", ""),
-+                                  android::base::GetProperty("sys.gammaos.nano.win_drawn_pkg", ""),
-+                                  atoll(android::base::GetProperty("sys.gammaos.nano.launch_start_ms", "0").c_str()),
-+                                  (int64_t)elapsedRealtime());
-+    const guard::Decision d = guard::decide(in);
-+    switch (d.step) {
-+        case guard::Step::Nothing:
-+        case guard::Step::Resume:
-+            ALOGI("overlay: nothing to close for %s (running=%d)", old.c_str(), in.old.running ? 1 : 0);
-+            // Still running (the same package started warm, or the same session): resumed as a kept app
-+            // is; gone: the pause's state is cleared.
-+            overlayPauseRelease(overlaypause::releaseCall(held, in.old.running, false, true));
-+            return;
-+        case guard::Step::LeaveRunning:
-+            // Do NOT force-stop a "Keep Running in Background" app when switching away from it - it must
-+            // stay alive so re-selecting it later resumes warm. Same for an app running a foreground
-+            // service (see overlayHasForegroundService). It does not hold the launch up either.
-+            ALOGI("overlay: %s is kept running, the launch of %s does not wait for it", old.c_str(), next.c_str());
-+            // Resumed as a menu close resumes it, RetroArch's PAUSE_TOGGLE included, so Nano never leaves
-+            // it paused in the background, and waited for before the next app starts over it, so the
-+            // pause activity never lands on top of that app.
-+            overlayPauseRelease(overlaypause::releaseCall(held, true, false, true));
-+            return;
-+        case guard::Step::ForceStopNow: {
-+            const overlaypause::Release release = overlaypause::releaseCall(held, false, false, true);
-+            overlayPauseStopping(release);   // let through to its stop (Linux: the gate opens)
-+            char c[320];
-+            snprintf(c, sizeof(c), "am force-stop %s 2>/dev/null", overlayShq(old).c_str());
-+            system(c);
-+            // Until the process is really gone (a force-stop of a hung one takes a moment), so the new
-+            // start does not race the husk. At most 3 s.
-+            for (int i = 0; i < 30 && overlayAnyAlive(oldPids); i++) usleep(100000);
-+            usleep(200000);
-+            overlayPauseRelease(release);   // cleared once it has gone
-+            ALOGW("overlay: %s force-stopped before the launch of %s (%s)", old.c_str(), next.c_str(),
-+                  in.old.drew == guard::Drew::No ? "it never drew a window" : "not a game that saves");
-+            return;
-+        }
-+        case guard::Step::EscThenForceStop:
-+            break;
-+    }
-+    // CLEAN SELF-CLOSE (no force-stop): send ESC (RetroArch / DraStic save state then quit themselves),
-+    // and WAIT for the captured pids to ACTUALLY die via kill(pid,0). The old game closes itself cleanly
-+    // (saving state) and the new ROM launches only once it is truly gone. The death lands under
-+    // killing=1 so the AMS overlay hook ignores it.
-+    // Restore the game's input, then ask PhoneWindowManager to send ESCAPE (overlay_esc ->
-+    // triggerVirtualKeypress, the SAME path the back-long-press uses; a shell-injected ESC is ignored by
-+    // RetroArch). The game must be the focused foreground window for this to land, which it is (the
-+    // overlay is an SF layer, not a focusable window).
-+    // Paused under the overlay (OA-69 Q4): the pause lets the ESC through first and returns once the
-+    // game can take it (lifecycle: back in front; Linux: the hook's gate open); the game is not resumed
-+    // as a menu close would, the overlay stays up through the hand-off.
-+    overlayPauseRelease(overlaypause::releaseCall(held, false, true, true));
-+    property_set("sys.gammaos.nano.drop_input", "0");
-+    property_set("sys.gammaos.nano.overlay_esc", "1");
-+    if (!oldPids.empty()) {
-+        bool alive = true;
-+        for (int i = 0; i < d.escWaitMs / 100 && alive; i++) {   // up to escWaitMs for save+quit
-+            usleep(100000);
-+            // Re-send ESC a couple more times early, in case the first was dropped while focus
-+            // settled after drop_input cleared.
-+            if (i == 15 || i == 35) property_set("sys.gammaos.nano.overlay_esc", "1");
-+            alive = overlayAnyAlive(oldPids);
-+        }
 +        if (alive) {
 +            // Last resort ONLY (it never exited - a hung save): force-stop so the relaunch does not
 +            // race a stuck instance.
-+            char c[320];
-+            snprintf(c, sizeof(c), "am force-stop %s 2>/dev/null", overlayShq(old).c_str());
-+            system(c);
++            nanoseam::apps::forceStop(old);
 +            usleep(400000);
 +            ALOGW("overlay: %s did not self-exit %d ms after ESC, force-stopped", old.c_str(), d.escWaitMs);
          } else {
@@ -64061,8 +64071,7 @@ index afbd4bb49c5..c94b76284d7 100644
 +    property_set("sys.gammaos.nano.launch_start_ms", "");
 +    property_set("sys.gammaos.nano.win_drawn_pkg", "");
 +    if (nanolaunch::isValidPackageName(pkg)) {
-+        const std::string c = "am force-stop " + overlayShq(pkg) + " 2>/dev/null";
-+        std::thread([c]() { (void)system(c.c_str()); }).detach();
++        std::thread([pkg]() { nanoseam::apps::forceStop(pkg); }).detach();
 +    }
 +    overlayStayAsLauncher("launch failed");
 +    property_set("sys.gammaos.nano.drop_input", "1");   // Nano owns the input
@@ -64154,7 +64163,7 @@ index afbd4bb49c5..c94b76284d7 100644
          // Guard the whole exit+launch transition: RootWindowContainer skips ALL of
          // its startHome handling while killing=1, so force-stopping the old app
          // cannot make it falsely detect the (not-yet-registered) new app as
-@@ -1305,12 +2355,64 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
+@@ -1305,12 +2344,64 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
          // uses. Cleared only once the new app is actually the resumed activity.
          property_set("sys.gammaos.nano.killing", "1");
  
@@ -64221,7 +64230,7 @@ index afbd4bb49c5..c94b76284d7 100644
          property_set("sys.gammaos.nano.app_launched", "1");
          // GammaOS Nano: arm the boot-anim hand-off signal that the DRM-home launch path also sets
          // (NanoMenuInput.cpp launchXmbGame / MENU_RECENT). On minimal_boot, WindowManagerService.
-@@ -1323,7 +2425,7 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
+@@ -1323,7 +2414,7 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
          // the overlay launch that followed did not either). Setting it here makes the overlay launch
          // match the DRM-home launch. Quick-Resume / background preloads use a separate path (not this
          // worker), so they are unaffected and the nano home stays in the preload branch.
@@ -64230,7 +64239,7 @@ index afbd4bb49c5..c94b76284d7 100644
          // Free the kernel's reclaimable caches for the launching app while the launch
          // effect is still playing (this is the worker thread, off the render loop).
          nanoDropReclaimableCaches();
-@@ -1352,15 +2454,24 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
+@@ -1352,15 +2443,24 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
              if (sp != std::string::npos && finalCmd.find("--display") == std::string::npos
                      && !dualstackHas(pkg) && !primaryScreenHas(pkg) && primaryPort > 0)
                  finalCmd.insert(sp + 8, " --display " + std::to_string(td));
@@ -64263,7 +64272,7 @@ index afbd4bb49c5..c94b76284d7 100644
              system(finalCmd.c_str());
          }
          ALOGI("overlay: launched %s", pkg.c_str());
-@@ -1378,6 +2489,8 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
+@@ -1378,6 +2478,8 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
  
  bool NanoMenu::overlayLaunchPackage(const std::string& pkg) {
      if (pkg.empty()) return false;
@@ -64272,7 +64281,7 @@ index afbd4bb49c5..c94b76284d7 100644
      // Selecting the app that is ALREADY running = just resume it (one app per
      // package, unlike emulators). Games never take this path (see overlayLaunchGame).
      if (pkg == mOverlayPausedPkg) {
-@@ -1389,6 +2502,12 @@ bool NanoMenu::overlayLaunchPackage(const std::string& pkg) {
+@@ -1389,6 +2491,12 @@ bool NanoMenu::overlayLaunchPackage(const std::string& pkg) {
          // existing task to the front WARM. Clear mOverlayPausedPkg first so overlayLaunchCommand does
          // NOT force-stop the very process we kept alive (which would cold-restart it).
          mOverlayPausedPkg.clear();
@@ -64285,7 +64294,7 @@ index afbd4bb49c5..c94b76284d7 100644
      }
      // Plain app (Applications submenu): start its LAUNCHER activity. Resolve the
      // component and start it with `am start` rather than `monkey` - monkey cannot take
-@@ -1407,11 +2526,11 @@ bool NanoMenu::overlayLaunchPackage(const std::string& pkg) {
+@@ -1407,11 +2515,11 @@ bool NanoMenu::overlayLaunchPackage(const std::string& pkg) {
  // In-game (overlay) URL launch: start the chosen browser directly ON the URL with an
  // explicit ACTION_VIEW intent, instead of the plain LAUNCHER start overlayLaunchPackage
  // does (which would drop the URL and open the browser on its home page). Works for any
@@ -64299,7 +64308,7 @@ index afbd4bb49c5..c94b76284d7 100644
      std::string cmd = "am start -a android.intent.action.VIEW -d " + overlayShq(url);
      if (!comp.empty()) cmd += " -n " + overlayShq(comp);
      else               cmd += " " + overlayShq(pkg);
-@@ -1420,14 +2539,16 @@ bool NanoMenu::overlayLaunchUrl(const std::string& pkg, const std::string& comp,
+@@ -1420,14 +2528,16 @@ bool NanoMenu::overlayLaunchUrl(const std::string& pkg, const std::string& comp,
      return true;
  }
  
@@ -64317,25 +64326,16 @@ index afbd4bb49c5..c94b76284d7 100644
  //   we   raise the overlay (drop_input=1) in OSK-only mode, prefilled
  //   commit -> write <filesDir>/nano_osk_out.txt, setprop osk_done ok:<id>, dismiss
  //   cancel -> setprop osk_done cancel:<id>, dismiss
-@@ -1455,8 +2576,171 @@ void NanoMenu::oskPublishLive() {
+@@ -1455,8 +2565,151 @@ void NanoMenu::oskPublishLive() {
      property_set("sys.gammaos.nano.osk_gen", v);
  }
  
 +// Runs "ime enable <id>; ime set <id>" off the calling thread and logs the result.
 +// Android can be a while listing a keyboard on the first boot (setup finished before it knew the
 +// Nano keyboard), so one it calls unknown is tried again for half a minute.
-+// One "ime enable; ime set" on the calling thread; true when Android knew the keyboard.
++// One "ime enable; ime set" on the calling thread (Keyboards.h); true when Android knew the keyboard.
 +static bool selectImeNow(const std::string& id) {
-+    const std::string cmd = "ime enable " + overlayShq(id) + " 2>&1; ime set " + overlayShq(id) + " 2>&1";
-+    std::string out;
-+    if (FILE* f = popen(cmd.c_str(), "r")) {
-+        char buf[256];
-+        while (fgets(buf, sizeof(buf), f) && out.size() < 1024) out += buf;
-+        pclose(f);
-+    }
-+    for (char& c : out) if (c == '\n') c = ' ';
-+    ALOGI("keyboard %s: %s", id.c_str(), out.c_str());
-+    return out.find("Unknown input method") == std::string::npos;
++    return nanoseam::keyboards::select(id);
 +}
 +
 +static void selectIme(const std::string& id) {
@@ -64416,23 +64416,12 @@ index afbd4bb49c5..c94b76284d7 100644
 +    const int attempt = mImeFallbackTries;
 +    ALOGI("keyboard: the service could not switch for %s, switching as root (try %d)", need, attempt);
 +    std::thread([hint, attempt] {
-+        std::string cur;
-+        if (FILE* f = popen("dumpsys input_method 2>/dev/null | grep -m1 mCurMethodId", "r")) {
-+            char buf[256];
-+            while (fgets(buf, sizeof(buf), f) && cur.size() < 512) cur += buf;
-+            pclose(f);
-+        }
++        const std::string cur = nanoseam::keyboards::currentLine();
 +        if (cur.find("com.gammaos.shadercontrol") == std::string::npos) {
 +            ALOGI("keyboard: not Nano's keyboard now (%s): nothing to switch", cur.c_str());
 +            return;
 +        }
-+        std::string list;
-+        if (FILE* f = popen("ime list -s 2>/dev/null", "r")) {
-+            char buf[256];
-+            while (fgets(buf, sizeof(buf), f) && list.size() < 4096) list += buf;
-+            pclose(f);
-+        }
-+        const std::string id = pickOtherIme(list, hint);
++        const std::string id = pickOtherIme(nanoseam::keyboards::enabledList(), hint);
 +        if (id.empty()) {
 +            ALOGW("keyboard: no other keyboard in ime list (try %d)", attempt);
 +            return;
@@ -64489,7 +64478,7 @@ index afbd4bb49c5..c94b76284d7 100644
          // A commit clears mOskOverApp inside its callback below; reaching here with
          // it still set once the OSK has fully closed means the user backed out.
          if (!mOskActive && !mOsk.closing) {
-@@ -1466,6 +2750,7 @@ void NanoMenu::overlayOskPoll() {
+@@ -1466,6 +2719,7 @@ void NanoMenu::overlayOskPoll() {
              mOskAppReqId.clear();
              property_set("sys.gammaos.nano.osk_gen", "");
              if (!dir.empty()) unlink((dir + "/nano_osk_live.txt").c_str());
@@ -64497,7 +64486,7 @@ index afbd4bb49c5..c94b76284d7 100644
              property_set("sys.gammaos.nano.osk_done", ("cancel:" + id).c_str());
              property_set("sys.gammaos.nano.show_overlay", "0");
              overlayHide();
-@@ -1475,16 +2760,44 @@ void NanoMenu::overlayOskPoll() {
+@@ -1475,16 +2729,44 @@ void NanoMenu::overlayOskPoll() {
          }
          return;   // one OSK session at a time
      }
@@ -64546,7 +64535,7 @@ index afbd4bb49c5..c94b76284d7 100644
      mOskAppDir = dir;
      mOskAppReqId = req;
  
-@@ -1496,9 +2809,12 @@ void NanoMenu::overlayOskPoll() {
+@@ -1496,9 +2778,12 @@ void NanoMenu::overlayOskPoll() {
              char buf[8192]; size_t n;
              while ((n = fread(buf, 1, sizeof buf, f)) > 0) pre.append(buf, n);
              fclose(f);
@@ -64559,7 +64548,7 @@ index afbd4bb49c5..c94b76284d7 100644
  
      mOskOverApp = true;
      if (!mOverlayShown) {
-@@ -1507,10 +2823,12 @@ void NanoMenu::overlayOskPoll() {
+@@ -1507,10 +2792,12 @@ void NanoMenu::overlayOskPoll() {
      }
      std::string id = mOskAppReqId;
      std::string outDir = mOskAppDir;
@@ -64573,7 +64562,7 @@ index afbd4bb49c5..c94b76284d7 100644
          mOskOverApp = false;
          mOskAppReqId.clear();
          property_set("sys.gammaos.nano.osk_gen", "");
-@@ -1530,7 +2848,40 @@ void NanoMenu::overlayOskPoll() {
+@@ -1530,7 +2817,40 @@ void NanoMenu::overlayOskPoll() {
  }
  
  void NanoMenu::overlayPoll() {
@@ -64614,7 +64603,7 @@ index afbd4bb49c5..c94b76284d7 100644
      // Deferred dismiss after launching another app from the overlay: hold the
      // overlay layer up (it occludes the dying old app / black) until the new app
      // is the resumed activity, or a safety timeout. Throttle the ActivityManager
-@@ -1567,21 +2918,47 @@ void NanoMenu::overlayPoll() {
+@@ -1567,21 +2887,47 @@ void NanoMenu::overlayPoll() {
              // fall through to show/hide reconciliation below (do NOT return)
          } else {
              bool ready = false;
@@ -64667,7 +64656,7 @@ index afbd4bb49c5..c94b76284d7 100644
              }
              return;   // keep the overlay shown during the launch transition
          }
-@@ -1600,9 +2977,12 @@ void NanoMenu::overlayPoll() {
+@@ -1600,9 +2946,12 @@ void NanoMenu::overlayPoll() {
          char kb[PROPERTY_VALUE_MAX] = {};
          property_get("sys.gammaos.nano.killing", kb, "0");
          if (kb[0] == '1' && kb[1] == '\0') {
@@ -64681,7 +64670,7 @@ index afbd4bb49c5..c94b76284d7 100644
      }
  
      char v[PROPERTY_VALUE_MAX] = {};
-@@ -1610,6 +2990,55 @@ void NanoMenu::overlayPoll() {
+@@ -1610,6 +2959,55 @@ void NanoMenu::overlayPoll() {
      bool want = (v[0] == '1' && v[1] == '\0');
      if (want && !mOverlayShown) {
          overlayShow();   // snaps to the Quick Menu by default in scrim-over-app mode
@@ -64737,7 +64726,7 @@ index afbd4bb49c5..c94b76284d7 100644
      } else if (!want && mOverlayShown) {
          // Do NOT lower the overlay while a standalone clock summon is still retracting:
          // let drawPspClock's teardown clear show_overlay once the clock reaches reveal 0,
-@@ -1627,6 +3056,13 @@ void NanoMenu::overlayPoll() {
+@@ -1627,6 +3025,13 @@ void NanoMenu::overlayPoll() {
  }
  
  void NanoMenu::overlayLaunchGame() {
@@ -64751,7 +64740,7 @@ index afbd4bb49c5..c94b76284d7 100644
      // Launch the currently selected XMB game/ROM from the overlay by building the
      // SAME activity intent the home-mode launchXmbGame() hands the framework, but
      // starting it directly with `am start` (no DRM-exit handshake, which must never
-@@ -1634,7 +3070,7 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1634,7 +3039,7 @@ void NanoMenu::overlayLaunchGame() {
      // RetroArch gets the libretro extras (direct FUSE ROM path, no DE-cache shuffle
      // since the system is fully up). overlayLaunchCommand() handles the clean exit
      // of any running game first.
@@ -64760,7 +64749,7 @@ index afbd4bb49c5..c94b76284d7 100644
      bool standalone;
      bool fromRecent = false;
      if (mXmbSystemIndex == -1) {                  // Recently Played
-@@ -1643,16 +3079,31 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1643,16 +3048,31 @@ void NanoMenu::overlayLaunchGame() {
          romPath = re.romPath; romDir = re.romDir; coreSo = re.coreSo;
          launchPkg = re.launchPkg; launchIntent = re.launchIntent; standalone = re.standalone;
          romName = re.displayName; fromRecent = true;
@@ -64793,7 +64782,7 @@ index afbd4bb49c5..c94b76284d7 100644
      // Same check as the home launcher: a game whose file is gone (deleted, or its card is not
      // mounted) must say so instead of replacing the running app with an emulator that then dies.
      if (!romLaunchExists(romPath)) {
-@@ -1663,6 +3114,20 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1663,6 +3083,20 @@ void NanoMenu::overlayLaunchGame() {
          return;
      }
  
@@ -64814,7 +64803,7 @@ index afbd4bb49c5..c94b76284d7 100644
      // Same emulator guard as the home launcher: if the core .so or standalone app is not on the
      // device, warn instead of replacing the running app with an emulator that immediately dies.
      if (standalone) {
-@@ -1671,6 +3136,18 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1671,6 +3105,18 @@ void NanoMenu::overlayLaunchGame() {
          showEmuMissingMsg(romName, false); return;
      }
  
@@ -64833,7 +64822,7 @@ index afbd4bb49c5..c94b76284d7 100644
      // GammaOS: drastic-nano intercept for the resident overlay launcher. The
      // home XMB reroutes a DS ROM to the drastic-nano binary when
      // persist.gammaos.nano.drastic_nano=1; do the same here so launching a DS
-@@ -1683,7 +3160,7 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1683,7 +3129,7 @@ void NanoMenu::overlayLaunchGame() {
      property_get("persist.gammaos.nano.drastic_nano", dnGate, "0");
      char dnBackend[PROPERTY_VALUE_MAX] = {};
      property_get("persist.gammaos.drastic_nano.backend", dnBackend, "auto");
@@ -64842,7 +64831,7 @@ index afbd4bb49c5..c94b76284d7 100644
          setDrasticNanoRomPath(romPath);
          // Keep Quick Resume's boot preview in sync with the game launched here. The
          // preview shows qr_game_name and, when storage is slow to mount, falls back
-@@ -1709,7 +3186,9 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1709,7 +3155,9 @@ void NanoMenu::overlayLaunchGame() {
              property_set("sys.gammaos.nano.cache_ready", "0");
              property_set("sys.gammaos.nano.cache_op", "populate_drastic");
          }
@@ -64853,7 +64842,7 @@ index afbd4bb49c5..c94b76284d7 100644
              // SurfaceFlinger mode: launch the DrasticSf host activity through the
              // SAME overlay launch path as any other app (overlayLaunchCommand).
              // That is what dismisses the XMB onto the new app (overlayPoll), sets
-@@ -1719,39 +3198,33 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1719,39 +3167,33 @@ void NanoMenu::overlayLaunchGame() {
              // the drastic-nano binary itself (start_sf from onResume); we never
              // touch DRM master and never _exit.
              ALOGW("drastic nano: overlay launch -> drastic-nano (SF host)");
@@ -64907,7 +64896,7 @@ index afbd4bb49c5..c94b76284d7 100644
          // The app the overlay is sitting over (a RetroArch game, say) must be gone
          // before drastic-nano takes DRM master: left running it keeps rendering and
          // holding the GPU and CPU under the DS session, and SurfaceFlinger keeps
-@@ -1760,19 +3233,22 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1760,19 +3202,22 @@ void NanoMenu::overlayLaunchGame() {
          // hung one), run off the render thread so the overlay keeps drawing the
          // fade hold; the hand-off fires from that thread once the app is gone.
          {
@@ -64933,7 +64922,7 @@ index afbd4bb49c5..c94b76284d7 100644
                  // No framework app resumes after this hand-off (drastic-nano is not an
                  // activity), so nothing else would clear the guard; left at 1 it makes
                  // RootWindowContainer skip every later home and app launch.
-@@ -1784,6 +3260,9 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1784,6 +3229,9 @@ void NanoMenu::overlayLaunchGame() {
                  ALOGW("drastic nano: overlay launch -> drastic-nano (DRM), %s closed",
                        old.empty() ? "no app" : old.c_str());
                  property_set("sys.gammaos.drastic_nano.start", "1");
@@ -64943,7 +64932,7 @@ index afbd4bb49c5..c94b76284d7 100644
                  _exit(0);
              }).detach();
          }
-@@ -1800,18 +3279,23 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1800,18 +3248,23 @@ void NanoMenu::overlayLaunchGame() {
      std::string pkg, cmd;
      if (standalone) {
          pkg = launchPkg;
@@ -64975,7 +64964,7 @@ index afbd4bb49c5..c94b76284d7 100644
          if (rom.find("/data/media/0/") == 0) rom = "/sdcard/" + rom.substr(14);
          else if (rom.find("/mnt/media_rw/") == 0) rom = "/storage/" + rom.substr(14);
          std::string apk = overlayShellCapture("pm path com.retroarch.aarch64 2>/dev/null");
-@@ -1833,7 +3317,7 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1833,7 +3286,7 @@ void NanoMenu::overlayLaunchGame() {
                " -a android.intent.action.MAIN -c android.intent.category.LAUNCHER"
                " --activity-clear-task --activity-clear-top"
                " --es ROM " + overlayShq(rom) +
@@ -64984,7 +64973,7 @@ index afbd4bb49c5..c94b76284d7 100644
                " --es DATADIR " + overlayShq(dataDir) +
                " --es SDCARD " + overlayShq(std::string("/storage/emulated/0")) +
                " --es EXTERNAL " + overlayShq(ext);
-@@ -1848,6 +3332,7 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1848,6 +3301,7 @@ void NanoMenu::overlayLaunchGame() {
      // list the next time it is opened. mXmbSystemIndex/mXmbGameIndex still hold the
      // selected entry. For a re-launch from Recently Played itself, move it to front.
      if (mXmbSystemIndex == -1) {
@@ -64992,7 +64981,7 @@ index afbd4bb49c5..c94b76284d7 100644
          if (mXmbGameIndex > 0 && mXmbGameIndex < (int)mXmbRecent.size()) {
              XmbRecentEntry moved = mXmbRecent[mXmbGameIndex];
              mXmbRecent.erase(mXmbRecent.begin() + mXmbGameIndex);
-@@ -1857,6 +3342,15 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1857,6 +3311,15 @@ void NanoMenu::overlayLaunchGame() {
      } else {
          addXmbRecent(mXmbSystemIndex, mXmbGameIndex);
      }
@@ -65008,7 +64997,7 @@ index afbd4bb49c5..c94b76284d7 100644
      // Quick Resume prime for the overlay-launched game, mirroring the home XMB
      // launch (launchXmbGame). On the Brick the resident overlay IS the home after
      // the first game, so every launch after that comes through here -- and without
-@@ -1870,10 +3364,10 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1870,10 +3333,10 @@ void NanoMenu::overlayLaunchGame() {
      if (!standalone && mQuickResumeEnabled) {
          std::string corePath =
                  "/data/data/com.retroarch.aarch64/cores/" + coreSo;
@@ -65021,7 +65010,7 @@ index afbd4bb49c5..c94b76284d7 100644
          size_t ls = gameName.rfind('/');
          if (ls != std::string::npos) gameName = gameName.substr(ls + 1);
          size_t dot = gameName.rfind('.');
-@@ -1901,7 +3395,8 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1901,7 +3364,8 @@ void NanoMenu::overlayLaunchGame() {
  
      ALOGI("overlay: launch game pkg=%s standalone=%d rom=%s",
            pkg.c_str(), standalone ? 1 : 0, romPath.c_str());
@@ -65031,7 +65020,7 @@ index afbd4bb49c5..c94b76284d7 100644
  }
  
  // ===================== Orientation control =====================
-@@ -2020,6 +3515,11 @@ void NanoMenu::overlayUpdateSurfaceSize() {
+@@ -2020,6 +3484,11 @@ void NanoMenu::overlayUpdateSurfaceSize() {
          // and the overlay goes blank/upside-down (the "overlay over the app is blank at 90" bug).
          renderSelfRot = (physical - (int)state.orientation) & 3;
      }
@@ -65043,7 +65032,7 @@ index afbd4bb49c5..c94b76284d7 100644
      // Turn nano's own rendering to match, compensating for any SurfaceFlinger display transform.
      nanoSetOverlayRenderRotation(renderSelfRot);
      // Instrumentation for the seamless-rotation work: log only on a change so the sequence during a
-@@ -2040,8 +3540,15 @@ void NanoMenu::overlayUpdateSurfaceSize() {
+@@ -2040,8 +3509,15 @@ void NanoMenu::overlayUpdateSurfaceSize() {
      const int lw = (int)state.layerStackSpaceRect.getWidth();
      const int lh = (int)state.layerStackSpaceRect.getHeight();
      if (lw <= 0 || lh <= 0) return;
@@ -65061,7 +65050,7 @@ index afbd4bb49c5..c94b76284d7 100644
      // We must land a producer buffer of the NEW size so SurfaceFlinger composites
      // us over the whole rotated display. setBuffersDimensions alone is not enough:
      // the GLES driver caches the window geometry at eglCreateWindowSurface time and
-@@ -2090,12 +3597,12 @@ void NanoMenu::overlayUpdateSurfaceSize() {
+@@ -2090,12 +3566,12 @@ void NanoMenu::overlayUpdateSurfaceSize() {
          ns = eglCreateWindowSurface(mDisplay, config, mFlingerSurface.get(), nullptr);
          if (ns == EGL_NO_SURFACE) {
              ALOGE("nano overlay: fallback surface create failed (0x%x)", eglGetError());
@@ -65076,7 +65065,7 @@ index afbd4bb49c5..c94b76284d7 100644
      }
      eglMakeCurrent(mDisplay, ns, ns, mContext);
      // Overlay pacing is swap-interval 0 (the threadLoop top-up sleep drives frames),
-@@ -2111,6 +3618,824 @@ void NanoMenu::overlayUpdateSurfaceSize() {
+@@ -2111,6 +3587,821 @@ void NanoMenu::overlayUpdateSurfaceSize() {
            lw, lh, qw, qh, prevW, prevH);
      mWidth = qw; mHeight = qh;
      mDisplayDirty = true;
@@ -65419,7 +65408,7 @@ index afbd4bb49c5..c94b76284d7 100644
 +            in.old.onPanel = true;
 +            in.old.keepAlive = backgroundHas(oldPanel) || overlayHasForegroundService(oldPanel);
 +            if (nanolaunchguard::decide(in).step == nanolaunchguard::Step::ForceStopNow)
-+                (void)system(("am force-stop " + nanolaunch::shellQuote(oldPanel) + " 2>/dev/null").c_str());
++                nanoseam::apps::forceStop(oldPanel);
 +        }
 +        (void)system(c.c_str());
 +    }).detach();
@@ -65532,7 +65521,7 @@ index afbd4bb49c5..c94b76284d7 100644
 +        overlayLaunchPackage(pkg);
 +        return true;
 +    }
-+    (void)system(("am force-stop " + nanolaunch::shellQuote(pkg) + " 2>/dev/null").c_str());
++    nanoseam::apps::forceStop(pkg);
 +    launchInstalledApp(pkg, true);
 +    return true;
 +}
@@ -65693,8 +65682,7 @@ index afbd4bb49c5..c94b76284d7 100644
 +    const nanomove::HandOver h = nanomove::handOver(mMoveToMain, pkg, r, mPanelApp, stale);
 +    if (!stale && applicationsViewOpen()) closeApplicationsView();
 +    if (!h.closeSecond.empty()) {
-+        const std::string c = "am force-stop " + nanolaunch::shellQuote(h.closeSecond) + " 2>/dev/null";
-+        std::thread([c]() { (void)system(c.c_str()); }).detach();
++        std::thread([p = h.closeSecond]() { nanoseam::apps::forceStop(p); }).detach();
 +    }
 +    if (h.mainHome) overlayQuitToHome(true);   // the app is kept: it moved
 +    if (h.setSecond) {
@@ -65761,8 +65749,7 @@ index afbd4bb49c5..c94b76284d7 100644
 +
 +void NanoMenu::panelAppClose() {
 +    if (mPanelApp.empty()) return;
-+    const std::string c = "am force-stop " + nanolaunch::shellQuote(mPanelApp) + " 2>/dev/null";
-+    std::thread([c]() { (void)system(c.c_str()); }).detach();
++    std::thread([p = mPanelApp]() { nanoseam::apps::forceStop(p); }).detach();
 +    mPanelAppGoneGen.store(mPanelAppGen.load(std::memory_order_acquire), std::memory_order_release);
 +}
 +
@@ -65828,8 +65815,7 @@ index afbd4bb49c5..c94b76284d7 100644
 +        ALOGI("NanoMenu: the panel's app %s has gone", mPanelApp.c_str());
 +        if (leaving) {
 +            // Back to docked or unplugged: it closes with the panel (DESTROY_CONTENT does too).
-+            const std::string c = "am force-stop " + nanolaunch::shellQuote(mPanelApp) + " 2>/dev/null";
-+            std::thread([c]() { (void)system(c.c_str()); }).detach();
++            std::thread([p = mPanelApp]() { nanoseam::apps::forceStop(p); }).detach();
 +        }
 +        mPanelApp.clear();
 +        mPanelAppGen.fetch_add(1, std::memory_order_acq_rel);
@@ -68167,10 +68153,10 @@ index d1b72700c49..3f3e5504b50 100644
 +
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Folder.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Folder.cpp
-index b3221c1d5d6..965b6a036f3 100644
+index b3221c1d5d6..a2735861348 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Folder.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Folder.cpp
-@@ -14,22 +14,44 @@
+@@ -14,22 +14,45 @@
  
  #include "NanoMenu.h"
  #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
@@ -68178,6 +68164,7 @@ index b3221c1d5d6..965b6a036f3 100644
 +#include "NanoAppFiles.h"  // sdCanon, sdUnder
 +#include "NanoLaunch.h"    // shellQuote
 +#include "NanoRaConfig.h"
++#include "platform/seams/Apps.h"            // the RetroArch stop and grant (CU-W40-C1)
 +#include "platform/seams/EmulatorPaths.h"   // ScummVM's list (CU-EMU-DEFS)
 +#include "NanoSdMove.h"       // sdStopIfRunning
 +#include "NanoSystemsHeal.h"   // iconFileUsed (OA-56)
@@ -68215,7 +68202,7 @@ index b3221c1d5d6..965b6a036f3 100644
  // Slugify a display name into a stable lowercase id ([a-z0-9_]).
  static std::string slugify(const std::string& name) {
      std::string s;
-@@ -90,8 +112,8 @@ int nano_makeUniqueSystem(std::vector<NanoMenu::XmbSystem>& systems, const std::
+@@ -90,8 +113,8 @@ int nano_makeUniqueSystem(std::vector<NanoMenu::XmbSystem>& systems, const std::
      s.shortname = shortFromName(s.name);
      std::string id = preferredId.empty() ? slugify(s.name) : slugify(preferredId);
      std::string uid = id; int k = 2;
@@ -68226,7 +68213,7 @@ index b3221c1d5d6..965b6a036f3 100644
      };
      while (exists(uid)) { uid = id + "_" + std::to_string(k++); }
      s.id = uid; s.romDir = uid;
-@@ -103,10 +125,26 @@ int nano_makeUniqueSystem(std::vector<NanoMenu::XmbSystem>& systems, const std::
+@@ -103,10 +126,26 @@ int nano_makeUniqueSystem(std::vector<NanoMenu::XmbSystem>& systems, const std::
      return (int)systems.size() - 1;
  }
  
@@ -68253,7 +68240,7 @@ index b3221c1d5d6..965b6a036f3 100644
      mGsEditIdx = idx;
      mGsAddMode = false;
      saveSystemsConfig();
-@@ -121,10 +159,40 @@ void NanoMenu::gsRemoveSystem(int sysIdx) {
+@@ -121,10 +160,40 @@ void NanoMenu::gsRemoveSystem(int sysIdx) {
      if (s.builtin) return;   // built-ins can only be disabled, never removed
      ALOGI("ps3menu: removing custom system %s", s.id.c_str());
      unlink(xmbCachePath(s).c_str());
@@ -68298,7 +68285,7 @@ index b3221c1d5d6..965b6a036f3 100644
      mGsEditIdx = -1;
      // If we were removing from this system's editor, pop back to the list.
      if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == GS_EDITOR) mPs3Stack.pop_back();
-@@ -138,7 +206,7 @@ void NanoMenu::gsOpenRemoveConfirm(int sysIdx) {
+@@ -138,7 +207,7 @@ void NanoMenu::gsOpenRemoveConfirm(int sysIdx) {
      if (mXmbSystems[sysIdx].builtin) return;   // no remove for built-ins
      mGsEditIdx = sysIdx;   // case 23 reads mGsEditIdx
      mPs3DlgOptions.clear(); mPs3DlgSwatch.clear();
@@ -68307,7 +68294,7 @@ index b3221c1d5d6..965b6a036f3 100644
      mPs3DlgOptions.push_back("Cancel");          mPs3DlgSwatch.push_back(-1);
      mPs3DlgOptions.push_back("Remove System");   mPs3DlgSwatch.push_back(-1);
      mPs3DlgSel = 0;
-@@ -157,7 +225,7 @@ void NanoMenu::gsOpenRemoveScanSourceConfirm(int srcIdx) {
+@@ -157,7 +226,7 @@ void NanoMenu::gsOpenRemoveScanSourceConfirm(int srcIdx) {
      if (srcIdx < 0 || srcIdx >= (int)s.scanSources.size()) return;
      mGsRemoveSrcIdx = srcIdx;   // case 45 reads this
      mPs3DlgOptions.clear(); mPs3DlgSwatch.clear();
@@ -68316,7 +68303,7 @@ index b3221c1d5d6..965b6a036f3 100644
      mPs3DlgBody = s.scanSources[srcIdx].value;
      mPs3DlgOptions.push_back("Cancel");         mPs3DlgSwatch.push_back(-1);
      mPs3DlgOptions.push_back("Remove Folder");  mPs3DlgSwatch.push_back(-1);
-@@ -167,6 +235,54 @@ void NanoMenu::gsOpenRemoveScanSourceConfirm(int srcIdx) {
+@@ -167,6 +236,54 @@ void NanoMenu::gsOpenRemoveScanSourceConfirm(int srcIdx) {
      mPs3DlgActive = true; mPs3DlgAnim = 0.0f; mPs3DlgBlurValid = false;
  }
  
@@ -68371,7 +68358,7 @@ index b3221c1d5d6..965b6a036f3 100644
  // ---- Native folder picker ----
  
  void NanoMenu::buildScanFoldersScreen(Ps3Level& out) {
-@@ -176,11 +292,25 @@ void NanoMenu::buildScanFoldersScreen(Ps3Level& out) {
+@@ -176,11 +293,25 @@ void NanoMenu::buildScanFoldersScreen(Ps3Level& out) {
        it.iconR = it.iconG = it.iconB = 1.0f; out.items.push_back(it); }
      if (mGsEditIdx < 0 || mGsEditIdx >= (int)mXmbSystems.size()) return;
      const XmbSystem& sys = mXmbSystems[mGsEditIdx];
@@ -68397,7 +68384,7 @@ index b3221c1d5d6..965b6a036f3 100644
          it.kind = PS3_GS_SCANSRC; it.a = (int)i;
          it.iconTex = iconTexForIcon(62); it.nmapTex = nmapForIcon(62);   // folder glyph
          it.iconR = it.iconG = it.iconB = 1.0f; out.items.push_back(it);
-@@ -234,8 +364,8 @@ void NanoMenu::buildScanFoldersScreen(Ps3Level& out) {
+@@ -234,8 +365,8 @@ void NanoMenu::buildScanFoldersScreen(Ps3Level& out) {
          // disabledDefaultFolders so removing here drops that alias from every mount it maps to.
          { size_t sl = c.rfind('/'); std::string al = (sl == std::string::npos) ? c : c.substr(sl + 1);
            for (char& ch : al) ch = (char)((ch >= 'A' && ch <= 'Z') ? ch + 32 : ch); it.payloadStr = al; }
@@ -68408,7 +68395,7 @@ index b3221c1d5d6..965b6a036f3 100644
          else         snprintf(v, sizeof(v), "%s", trDyn("Default (empty)"));
          it.value = v;
          it.iconTex = iconTexForIcon(62); it.nmapTex = nmapForIcon(62);
-@@ -260,7 +390,8 @@ void NanoMenu::buildScanFoldersScreen(Ps3Level& out) {
+@@ -260,7 +391,8 @@ void NanoMenu::buildScanFoldersScreen(Ps3Level& out) {
      // Nothing at all to scan (no user folders, and not even a default dir exists yet):
      // point the user at the default location so they know where to create it.
      if (sys.scanSources.empty() && defaultShown == 0) {
@@ -68418,7 +68405,7 @@ index b3221c1d5d6..965b6a036f3 100644
          it.kind = PS3_GS_FIELD; it.a = -1;
          it.iconTex = 0; it.nmapTex = 0; it.iconR = it.iconG = it.iconB = 0.55f;
          out.items.push_back(it);
-@@ -286,9 +417,8 @@ void NanoMenu::gsRemoveScanSource(int srcIdx) {
+@@ -286,9 +418,8 @@ void NanoMenu::gsRemoveScanSource(int srcIdx) {
      XmbSystem& s = mXmbSystems[mGsEditIdx];
      if (srcIdx < 0 || srcIdx >= (int)s.scanSources.size()) return;
      s.scanSources.erase(s.scanSources.begin() + srcIdx);
@@ -68430,7 +68417,7 @@ index b3221c1d5d6..965b6a036f3 100644
      saveSystemsConfig();
      gsRefreshStackLevels();
      if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == GS_FOLDER)
-@@ -299,9 +429,8 @@ void NanoMenu::gsRemoveScanSource(int srcIdx) {
+@@ -299,9 +430,8 @@ void NanoMenu::gsRemoveScanSource(int srcIdx) {
  // Re-derive + persist after a scan-folder change, then rebuild the open screen. Shared by the
  // default-folder remove/restore below (mirrors gsRemoveScanSource's refresh tail).
  void NanoMenu::gsAfterScanFolderChange(XmbSystem& s) {
@@ -68442,7 +68429,7 @@ index b3221c1d5d6..965b6a036f3 100644
      saveSystemsConfig();
      gsRefreshStackLevels();
      if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == GS_FOLDER)
-@@ -391,6 +520,22 @@ static bool isStorageRoot(const std::string& p) {
+@@ -391,6 +521,22 @@ static bool isStorageRoot(const std::string& p) {
      return false;
  }
  
@@ -68465,7 +68452,7 @@ index b3221c1d5d6..965b6a036f3 100644
  void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
      out.items.clear(); out.sel = 0; out.screenKind = GS_FOLDERBROWSE;
      mGsFolderPath = path;
-@@ -406,7 +551,7 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
+@@ -406,7 +552,7 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
          // #90 DraStic data-folder picker (target 5): offer a reset-to-default at the top of the roots,
          // since the roots pseudo-folder has no "Select This Folder". Selecting it clears the override.
          // Same for the Boxart Folder picker (target 7): "Use Default Folder" moves the art back to internal.
@@ -68474,7 +68461,7 @@ index b3221c1d5d6..965b6a036f3 100644
              Ps3Item it; it.label = "Use Default Folder"; it.kind = PS3_GS_SELFOLDER; it.payloadStr = "@default";
              it.iconTex = iconTexForIcon(22); it.nmapTex = nmapForIcon(22); it.iconR = it.iconG = it.iconB = 1.0f;
              out.items.push_back(it);
-@@ -420,29 +565,45 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
+@@ -420,29 +566,45 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
          auto isShare = [&](const char* n) {
              return std::find(shareNames.begin(), shareNames.end(), std::string(n)) != shareNames.end();
          };
@@ -68526,7 +68513,7 @@ index b3221c1d5d6..965b6a036f3 100644
  
      // Subdirectories, from the worker rather than from a blocking opendir+stat here.
      //
-@@ -451,11 +612,6 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
+@@ -451,11 +613,6 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
      // which is what let the watchdog abort nano when a folder on an FTP share was opened. The
      // listing is requested once and cached; until it arrives the screen shows "Loading..." and
      // stays fully responsive, so Back still works if the server never answers.
@@ -68538,7 +68525,7 @@ index b3221c1d5d6..965b6a036f3 100644
      auto isImageName = [](const std::string& n) {
          size_t dot = n.rfind('.');
          if (dot == std::string::npos) return false;
-@@ -482,13 +638,6 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
+@@ -482,13 +639,6 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
          it.iconTex = 0; it.nmapTex = 0; it.iconR = it.iconG = it.iconB = 0.55f;
          out.items.push_back(it);
      }
@@ -68552,7 +68539,7 @@ index b3221c1d5d6..965b6a036f3 100644
  }
  
  // Queue a directory listing for the folder browser. Render thread; never blocks.
-@@ -537,6 +686,7 @@ void NanoMenu::fbRequestListing(const std::string& path) {
+@@ -537,6 +687,7 @@ void NanoMenu::fbRequestListing(const std::string& path) {
                      std::lock_guard<std::mutex> lk(mFbLock);
                      mFbDone.push_back(std::move(r));
                  }
@@ -68560,7 +68547,7 @@ index b3221c1d5d6..965b6a036f3 100644
              }
          });
      }
-@@ -587,19 +737,37 @@ void NanoMenu::fbStopWorker() {
+@@ -587,19 +738,37 @@ void NanoMenu::fbStopWorker() {
      mFbStarted = false;
  }
  
@@ -68604,7 +68591,7 @@ index b3221c1d5d6..965b6a036f3 100644
      saveSystemsConfig();
      // Pop the browser, refresh the scan-folders screen + the Game category.
      if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == GS_FOLDERBROWSE) mPs3Stack.pop_back();
-@@ -626,10 +794,509 @@ void NanoMenu::drasticCheatsFolderSelect(const std::string& path) {
+@@ -626,10 +795,509 @@ void NanoMenu::drasticCheatsFolderSelect(const std::string& path) {
      drasticFolderSelect("persist.gammaos.drastic.cheats_dir", "DraStic cheats folder", path);
  }
  
@@ -68771,7 +68758,7 @@ index b3221c1d5d6..965b6a036f3 100644
 +                held = heldNow;
 +                usleep(100000);
 +            }
-+            if (isRetroArchRunning()) system("am force-stop com.retroarch.aarch64 >/dev/null 2>&1");
++            if (isRetroArchRunning()) nanoseam::apps::forceStop("com.retroarch.aarch64");
 +        }
 +        return !stopPkgs.empty();
 +    };
@@ -69093,7 +69080,7 @@ index b3221c1d5d6..965b6a036f3 100644
 +    property_set("persist.gammaos.retroarch.dir", to.c_str());
 +    retroarchConfigFile();   // published for the next home-screen launch
 +    // Folders outside internal storage need RetroArch's all-files access.
-+    if (!to.empty()) system("appops set --uid com.retroarch.aarch64 MANAGE_EXTERNAL_STORAGE allow >/dev/null 2>&1");
++    if (!to.empty()) nanoseam::apps::allowAllFilesAccess("com.retroarch.aarch64");
 +    // RetroArch's next sessions are checked: one that cannot read its config saves its internal defaults.
 +    if (!to.empty()) {
 +        property_set(nanora::kRaHealMtimeProp, std::to_string(raConfigsMtime(to)).c_str());
@@ -69115,7 +69102,7 @@ index b3221c1d5d6..965b6a036f3 100644
          ALOGI("ps3menu: %s reset to default", what);
      } else {
          std::string p = path;
-@@ -637,11 +1304,11 @@ void NanoMenu::drasticFolderSelect(const char* prop, const char* what, const std
+@@ -637,11 +1305,11 @@ void NanoMenu::drasticFolderSelect(const char* prop, const char* what, const std
          struct stat st = {};
          if (stat(p.c_str(), &st) != 0) ::mkdir(p.c_str(), 0775);
          if (stat(p.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || access(p.c_str(), W_OK) != 0) {
@@ -83215,10 +83202,10 @@ index b0e278f3bc0..d2368e70dd2 100644
      // see nano's per-frame contribution during setup.sh provisioning and confirm the dual-screen
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuRomSeed.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuRomSeed.cpp
 new file mode 100644
-index 00000000000..ac5aa14f3d3
+index 00000000000..b6482e429aa
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuRomSeed.cpp
-@@ -0,0 +1,300 @@
+@@ -0,0 +1,306 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -83273,6 +83260,8 @@ index 00000000000..ac5aa14f3d3
 +#include "NanoSdAdopt.h"
 +#include "NanoSdMove.h"
 +#include "NanoSystemsHeal.h"
++#include "NanoPlatform.h"                     // Volumes::rawRoot: whether a card is in
++#include "platform/seams/EmulatorPaths.h"     // romSeedInstalled, romSeedSettingsFile (CU-W40-C1)
 +
 +namespace android {
 +
@@ -83436,10 +83425,13 @@ index 00000000000..ac5aa14f3d3
 +                }
 +                const std::vector<nanoromseed::Seed> seeds = nanoromseed::plan(
 +                    req.romsRoot, systems,
-+                    [](const std::string& v) { return v == "primary" || dirThere("/mnt/media_rw/" + v); },
++                    [](const std::string& v) {
++                        nanoplat::Volumes* vols = nanoplat::get().volumes.get();
++                        return v == "primary" || (vols != nullptr && dirThere(vols->rawRoot(v)));
++                    },
 +                    [](const std::string& p) { return dirThere(p); });
 +                nanoromseed::Env env;
-+                env.installed = [](const std::string& pkg) { return dirThere("/data/data/" + pkg); };
++                env.installed = [](const std::string& pkg) { return nanoseam::romSeedInstalled(pkg); };
 +                env.running = [](const std::string& pkg) { return nanohakux::packageRunning(pkg); };
 +                env.read = [](const std::string& p, bool shared, std::string* out) {
 +                    return shared ? sdReadFile(p, out) : sdReadPrefs(p, out);
@@ -83485,7 +83477,8 @@ index 00000000000..ac5aa14f3d3
 +                env.grant = [](const std::string& pkg, const nanoromseed::Folder& f) {
 +                    return sdUriGrant(pkg.c_str(), f.volume, f.rel);
 +                };
-+                env.fileOf = [](const std::string&) {
++                env.fileOf = [](const std::string& pkg) {
++                    if (pkg != nanoromseed::kRetroarchPkg) return nanoseam::romSeedSettingsFile(pkg);
 +                    char dir[PROPERTY_VALUE_MAX] = {};
 +                    property_get(nanora::kRaDirProp, dir, "");
 +                    return nanora::raRawPath(nanora::raLaunchConfigNow(dir, nullptr));
@@ -89083,7 +89076,7 @@ index 61c22621c2a..a70146e2ab6 100644
  class SettingsTreeBuilder {
  public:
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuSetupWizard.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuSetupWizard.cpp
-index b44ae98de35..20c8493feab 100644
+index b44ae98de35..4ded0037679 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuSetupWizard.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuSetupWizard.cpp
 @@ -18,6 +18,8 @@
@@ -89103,16 +89096,17 @@ index b44ae98de35..20c8493feab 100644
  #include <unistd.h>
  #include <vector>
  
-@@ -40,6 +43,8 @@
+@@ -40,6 +43,9 @@
  #include "NanoMenuPS3.h"   // ps3:: dialog layout for the PS3-styled language step
  #include "NanoI18n.h"      // trDyn() resource-file translations
  #include "NanoMenuUtils.h" // isQrRomStorageReady() - external-storage readiness gate
 +#include "NanoMenuPS3Globe.h" // ps3globe::setTarget - aim the globe at the found zone
 +#include "NanoPlatform.h"
++#include "platform/seams/Keyboards.h"   // ime reset (CU-W40-C1)
  
  namespace android {
  
-@@ -137,7 +142,8 @@ void NanoMenu::startSetupWizard() {
+@@ -137,7 +143,8 @@ void NanoMenu::startSetupWizard() {
      // Keep the display forced on for the whole wizard. On a framework-owned home (the RG DS
      // never grabs input) PowerManager idles the panel off on the normal timeout, and the
      // "waiting for Android services" step takes no user input, so the device would sleep
@@ -89122,15 +89116,17 @@ index b44ae98de35..20c8493feab 100644
      property_set("sys.gammaos.nano.setup_active", "1");
      // Run the whole first-boot setup at the Max performance mode: the wizard shares the
      // SoC with system_server coming up, setup.sh extracting and installing the app
-@@ -202,6 +208,7 @@ void NanoMenu::finishSetupWizard() {
+@@ -201,7 +208,8 @@ void NanoMenu::finishSetupWizard() {
+         // bypasses it, so normal Android would otherwise boot with no IME enabled).
          // Also show the OSK even when a controller is misdetected as a hardware keyboard.
          system("settings put secure show_ime_with_hard_keyboard 1 2>/dev/null");
-         system("ime reset 2>/dev/null");
+-        system("ime reset 2>/dev/null");
++        nanoseam::keyboards::reset();
 +        selectDefaultIme();   // after the reset, which would undo it
          // Disable lockscreen (no swipe to unlock).
          system("locksettings clear --old \"\" 2>/dev/null");
      }).detach();
-@@ -233,6 +240,8 @@ void NanoMenu::finishSetupWizard() {
+@@ -233,6 +241,8 @@ void NanoMenu::finishSetupWizard() {
      mMenuState = MENU_MAIN;
      mXmbMode = true;
      property_set("persist.gammaos.nano.xmb_mode", "1");
@@ -89139,7 +89135,7 @@ index b44ae98de35..20c8493feab 100644
      mDisplayDirty = true;
  
      // Refresh the Applications + Games lists now that setup is complete: first-boot
-@@ -246,14 +255,6 @@ void NanoMenu::finishSetupWizard() {
+@@ -246,14 +256,6 @@ void NanoMenu::finishSetupWizard() {
      mPs3CatsStale = true;
      forceRescanAllSystems();
  
@@ -89154,7 +89150,7 @@ index b44ae98de35..20c8493feab 100644
      ALOGI("NanoMenu: setup wizard finished, device provisioned");
  }
  
-@@ -268,6 +269,15 @@ void NanoMenu::buildTimezoneList() {
+@@ -268,6 +270,15 @@ void NanoMenu::buildTimezoneList() {
      // Read current timezone to pre-select it
      char curTz[PROPERTY_VALUE_MAX] = {};
      property_get("persist.sys.timezone", curTz, "UTC");
@@ -89170,7 +89166,7 @@ index b44ae98de35..20c8493feab 100644
  
      mTzSelected = -1;
      for (int i = 0; i < kNumTimezones; i++) {
-@@ -282,6 +292,11 @@ void NanoMenu::buildTimezoneList() {
+@@ -282,6 +293,11 @@ void NanoMenu::buildTimezoneList() {
              mTzSelected = i;
          }
      }
@@ -89182,7 +89178,7 @@ index b44ae98de35..20c8493feab 100644
      // Fallback when the saved tz id is not in the list: prefer London (the web
      // default), then index 0, so the globe always opens on a sensible location.
      if (mTzSelected < 0 || mTzSelected >= (int)mTzEntries.size()) {
-@@ -291,6 +306,173 @@ void NanoMenu::buildTimezoneList() {
+@@ -291,6 +307,173 @@ void NanoMenu::buildTimezoneList() {
      }
  }
  
@@ -89356,7 +89352,7 @@ index b44ae98de35..20c8493feab 100644
  // ---------------------------------------------------------------------------
  // Setup script
  // ---------------------------------------------------------------------------
-@@ -428,46 +610,95 @@ void NanoMenu::setupLogTailThreadFunc() {
+@@ -428,46 +611,95 @@ void NanoMenu::setupLogTailThreadFunc() {
  // Transitions
  // ---------------------------------------------------------------------------
  
@@ -89472,7 +89468,7 @@ index b44ae98de35..20c8493feab 100644
      float speed = 0.08f;
  
      mSetupTransitionAlpha -= speed;
-@@ -477,6 +708,7 @@ void NanoMenu::updateSetupTransition() {
+@@ -477,6 +709,7 @@ void NanoMenu::updateSetupTransition() {
      if (mSetupTransitionAlpha <= 0.0f) {
          // Switch step at midpoint, then fade in
          mSetupStep = mSetupTransitionTarget;
@@ -89480,7 +89476,7 @@ index b44ae98de35..20c8493feab 100644
  
          // Trigger step-specific actions
          if (mSetupStep == SETUP_WIFI) {
-@@ -499,6 +731,37 @@ void NanoMenu::updateSetupTransition() {
+@@ -499,6 +732,37 @@ void NanoMenu::updateSetupTransition() {
              mMenuState = MENU_SETUP_WIZARD;
              buildTimezoneList();
              beginTzGlobeFade();
@@ -89518,7 +89514,7 @@ index b44ae98de35..20c8493feab 100644
          } else {
              mMenuState = MENU_SETUP_WIZARD;
          }
-@@ -530,19 +793,30 @@ void NanoMenu::handleSetupSelect() {
+@@ -530,19 +794,30 @@ void NanoMenu::handleSetupSelect() {
          // A in WiFi mode is handled by the WiFi screen
          handleWifiScreenSelect();
          break;
@@ -89557,7 +89553,7 @@ index b44ae98de35..20c8493feab 100644
          break;
      case SETUP_FINISH:
          finishSetupWizard();
-@@ -573,12 +847,16 @@ void NanoMenu::handleSetupBack() {
+@@ -573,12 +848,16 @@ void NanoMenu::handleSetupBack() {
          }
          goBackSetupStep();
          break;
@@ -89574,7 +89570,7 @@ index b44ae98de35..20c8493feab 100644
      case SETUP_FINISH:
          // No going back from finish
          break;
-@@ -595,6 +873,9 @@ void NanoMenu::handleSetupUp() {
+@@ -595,6 +874,9 @@ void NanoMenu::handleSetupUp() {
      case SETUP_WIFI:
          handleWifiScreenUp();
          break;
@@ -89584,7 +89580,7 @@ index b44ae98de35..20c8493feab 100644
      case SETUP_TIMEZONE:
          tzGlobeNav(-1);   // move selection (wraps) + ease the globe to the new city
          break;
-@@ -603,6 +884,12 @@ void NanoMenu::handleSetupUp() {
+@@ -603,6 +885,12 @@ void NanoMenu::handleSetupUp() {
          if (mSetupLogScrollTop > 0) mSetupLogScrollTop--;
          break;
      }
@@ -89597,7 +89593,7 @@ index b44ae98de35..20c8493feab 100644
      default:
          break;
      }
-@@ -616,6 +903,9 @@ void NanoMenu::handleSetupDown() {
+@@ -616,6 +904,9 @@ void NanoMenu::handleSetupDown() {
      case SETUP_WIFI:
          handleWifiScreenDown();
          break;
@@ -89607,7 +89603,7 @@ index b44ae98de35..20c8493feab 100644
      case SETUP_TIMEZONE:
          tzGlobeNav(+1);   // move selection (wraps) + ease the globe to the new city
          break;
-@@ -626,6 +916,12 @@ void NanoMenu::handleSetupDown() {
+@@ -626,6 +917,12 @@ void NanoMenu::handleSetupDown() {
          if (mSetupLogScrollTop < maxScroll) mSetupLogScrollTop++;
          break;
      }
@@ -89620,7 +89616,7 @@ index b44ae98de35..20c8493feab 100644
      default:
          break;
      }
-@@ -658,19 +954,29 @@ void NanoMenu::handleSetupStart() {
+@@ -658,19 +955,29 @@ void NanoMenu::handleSetupStart() {
              advanceSetupStep();
          }
          break;
@@ -89656,7 +89652,7 @@ index b44ae98de35..20c8493feab 100644
      case SETUP_FINISH:
          finishSetupWizard();
          break;
-@@ -756,23 +1062,7 @@ void NanoMenu::renderSetupWizard() {
+@@ -756,23 +1063,7 @@ void NanoMenu::renderSetupWizard() {
      // steps early-return through renderNetWizard() below, so this must run before them.
      if (mNdsTheme) renderSetupNdsBackdrop();
  
@@ -89681,7 +89677,7 @@ index b44ae98de35..20c8493feab 100644
  
      // Anti-alias the wizard text on every step AFTER the Hello/Welcome screen
      // (language, timezone, the Wi-Fi/Bluetooth net wizard, installing, finish).
-@@ -830,13 +1120,13 @@ void NanoMenu::renderSetupWizard() {
+@@ -830,13 +1121,13 @@ void NanoMenu::renderSetupWizard() {
  
      // Auto-advance: once setup.sh has finished, move on to the finish screen by itself after
      // 10 s. The "Continue" footer hint with its Start glyph left people unsure what to press
@@ -89698,7 +89694,7 @@ index b44ae98de35..20c8493feab 100644
              mSetupScriptDoneMs = 0;
              advanceSetupStep();
          }
-@@ -863,8 +1153,12 @@ void NanoMenu::renderSetupWizard() {
+@@ -863,8 +1154,12 @@ void NanoMenu::renderSetupWizard() {
      case SETUP_LANGUAGE:   renderSetupLanguage();      break;
      case SETUP_WELCOME:    renderSetupWelcome();       break;
      case SETUP_WIFI:       renderSetupWifiStep();      break;
@@ -89711,7 +89707,7 @@ index b44ae98de35..20c8493feab 100644
      case SETUP_FINISH:     renderSetupFinish();        break;
      default: break;
      }
-@@ -933,6 +1227,20 @@ void NanoMenu::renderSetupWelcome() {
+@@ -933,6 +1228,20 @@ void NanoMenu::renderSetupWelcome() {
           "T\xC3\xBCrk\xC3\xA7""e"},
          {"Cze\xC5\x9B\xC4\x87",
           "Polski"},
@@ -89732,7 +89728,7 @@ index b44ae98de35..20c8493feab 100644
      };
      static const int kNumGreetings = sizeof(kGreetings) / sizeof(kGreetings[0]);
  
-@@ -1040,7 +1348,8 @@ void NanoMenu::renderSetupWelcome() {
+@@ -1040,7 +1349,8 @@ void NanoMenu::renderSetupWelcome() {
      // Pulsing "Press A to begin" at the bottom
      float promptScale = 1.8f * sf;
      float pulse = 0.5f + 0.5f * sinf((float)elapsedRealtime() * 0.003f);
@@ -89742,7 +89738,7 @@ index b44ae98de35..20c8493feab 100644
      float promptW = measureText(prompt, promptScale);
      float promptX = ((float)mWidth - promptW) / 2.0f;
      float promptY = (float)mHeight - 80.0f * sf;
-@@ -1103,11 +1412,113 @@ void NanoMenu::renderSetupTimezone() {
+@@ -1103,11 +1413,113 @@ void NanoMenu::renderSetupTimezone() {
      renderTimezoneGlobe();
  }
  
@@ -89857,7 +89853,7 @@ index b44ae98de35..20c8493feab 100644
      { ps3::LayoutParams lp; lp.panelW = mWidth; lp.panelH = mHeight;
        lp.uiScale = mPs3UiScale; ps3::layoutCompute(lp); }
      float ui = mPs3UiScale; if (ui < 0.5f) ui = 0.5f; if (ui > 2.0f) ui = 2.0f;
-@@ -1204,13 +1615,12 @@ void NanoMenu::renderSetupInstalling() {
+@@ -1204,13 +1616,12 @@ void NanoMenu::renderSetupInstalling() {
                     lfs, r, g, b, alpha * 0.92f, 0);
      }
  
@@ -92693,7 +92689,7 @@ index 0fa4e98c671..03d6f311940 100644
  
  }  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
-index a0824b29e6e..9ab4af42b12 100644
+index a0824b29e6e..99217c9b7af 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
 @@ -27,6 +27,7 @@
@@ -95982,7 +95978,7 @@ index a0824b29e6e..9ab4af42b12 100644
 +std::string NanoMenu::discLdciPath(const std::string& m3u, const std::string& coreSo) {
 +    const std::string content = nanolaunch::appVisiblePath(m3u);
 +    nanodiscs::SaveDir dir;
-+    dir.defaultDir = "/storage/emulated/0/RetroArch/saves";   // savefile_directory "default" on the Cube
++    dir.defaultDir = nanoseam::retroarchDefaultSaveDir();   // savefile_directory "default" (the Cube's)
 +    nanodiscs::readSaveSettings(discReadText(nanora::raRawPath(retroarchConfigFile()), 4u << 20), &dir);
 +    if (dir.sortByCore && !dir.inContentDir) dir.library = raCoreLibrary(coreSo);
 +    return nanodiscs::ldciPath(nanodiscs::saveFolder(dir, content), content);
@@ -95993,7 +95989,7 @@ index a0824b29e6e..9ab4af42b12 100644
 +std::string NanoMenu::discStatePath(const std::string& m3u, const std::string& coreSo) {
 +    const std::string content = nanolaunch::appVisiblePath(m3u);
 +    nanodiscs::SaveDir dir;
-+    dir.defaultDir = "/storage/emulated/0/RetroArch/states";   // savestate_directory "default" on the Cube
++    dir.defaultDir = nanoseam::retroarchDefaultStateDir();   // savestate_directory "default" (the Cube's)
 +    dir.sortByCore = false;                                    // sort_savestates_enable: off unless the cfg says so
 +    nanodiscs::readStateSettings(discReadText(nanora::raRawPath(retroarchConfigFile()), 4u << 20), &dir);
 +    if (dir.sortByCore && !dir.inContentDir) dir.library = raCoreLibrary(coreSo);
@@ -106434,10 +106430,10 @@ index 00000000000..71035eeedae
 +}  // namespace nanoreturnplace
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRomSeed.cpp b/frameworks/base/cmds/gammaos-nano/NanoRomSeed.cpp
 new file mode 100644
-index 00000000000..ec4200e4604
+index 00000000000..61ccafe9b6e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRomSeed.cpp
-@@ -0,0 +1,790 @@
+@@ -0,0 +1,788 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -106455,6 +106451,7 @@ index 00000000000..ec4200e4604
 + */
 +
 +#include "NanoRomSeed.h"
++#include "NanoStorageNames.h"
 +
 +#include <ctype.h>
 +#include <stdio.h>
@@ -106790,7 +106787,7 @@ index 00000000000..ec4200e4604
 +    while (p.size() > 1 && p.back() == '/') p.pop_back();
 +    if (p.empty() || p[0] != '/' || p.find("//") != std::string::npos) return false;
 +    std::string volume, rest;
-+    for (const char* pre : {"/data/media/0/", "/sdcard/", "/storage/emulated/0/", "/storage/self/primary/"}) {
++    for (const char* pre : nanostorage::kInternalNamesWithSelf) {
 +        if (startsWith(p, pre)) {
 +            volume = "primary";
 +            rest = p.substr(strlen(pre));
@@ -106798,7 +106795,7 @@ index 00000000000..ec4200e4604
 +        }
 +    }
 +    if (volume.empty()) {
-+        for (const char* pre : {"/storage/", "/mnt/media_rw/"}) {
++        for (const char* pre : {nanostorage::kVolumes, nanostorage::kVolumesRaw}) {
 +            if (!startsWith(p, pre)) continue;
 +            const size_t sl = p.find('/', strlen(pre));
 +            if (sl == std::string::npos) return false;
@@ -106815,7 +106812,8 @@ index 00000000000..ec4200e4604
 +}
 +
 +std::string folderPath(const Folder& f) {
-+    return (f.volume == "primary" ? std::string("/storage/emulated/0/") : "/storage/" + f.volume + "/") + f.rel;
++    return (f.volume == "primary" ? std::string(nanostorage::kInternalStorage)
++                                  : nanostorage::kVolumes + f.volume + "/") + f.rel;
 +}
 +
 +std::string folderUri(const Folder& f) { return std::string(kTree) + pctEncode(f.volume + ":" + f.rel); }
@@ -107060,16 +107058,12 @@ index 00000000000..ec4200e4604
 +
 +const std::vector<Writer>& writers() {
 +    static const std::vector<Writer> kWriters = {
-+        {"com.armsx2", "/data/data/com.armsx2/shared_prefs/ARMSX2.xml", true, false, true, mergeArmsx2},
-+        {"org.dolphinemu.dolphinemu",
-+         "/data/media/0/Android/data/org.dolphinemu.dolphinemu/files/Config/Dolphin.ini", true, true, true, mergeDolphin},
-+        {kRetroarchPkg, "", false, true, false, mergeRetroarch},
-+        {"org.azahar_emu.azahar", "/data/data/org.azahar_emu.azahar/shared_prefs/org.azahar_emu.azahar_preferences.xml",
-+         true, false, true, mergeAzahar},
-+        {"me.magnum.melondualds", "/data/data/me.magnum.melondualds/shared_prefs/me.magnum.melondualds_preferences.xml",
-+         true, false, true, mergeWatermelon},
-+        {"com.seedlessds.app", "/data/data/com.seedlessds.app/shared_prefs/rom_library.xml", true, false, true,
-+         mergeSeedless},
++        {"com.armsx2", true, false, true, mergeArmsx2},
++        {"org.dolphinemu.dolphinemu", true, true, true, mergeDolphin},
++        {kRetroarchPkg, false, true, false, mergeRetroarch},
++        {"org.azahar_emu.azahar", true, false, true, mergeAzahar},
++        {"me.magnum.melondualds", true, false, true, mergeWatermelon},
++        {"com.seedlessds.app", true, false, true, mergeSeedless},
 +    };
 +    return kWriters;
 +}
@@ -107156,7 +107150,7 @@ index 00000000000..ec4200e4604
 +            reports.push_back(r);
 +        };
 +        if (!env.installed(seed.pkg)) { done(Outcome::kNotInstalled, ""); continue; }
-+        const std::string file = w->file[0] ? env.root + w->file : env.fileOf(seed.pkg);
++        const std::string file = env.fileOf ? env.fileOf(seed.pkg) : std::string();
 +        if (file.empty()) { done(Outcome::kLater, "no settings file yet"); continue; }
 +        std::string text;
 +        if (!env.read(file, w->shared, &text)) { done(Outcome::kLater, "no settings file yet"); continue; }
@@ -107230,10 +107224,10 @@ index 00000000000..ec4200e4604
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRomSeed.h b/frameworks/base/cmds/gammaos-nano/NanoRomSeed.h
 new file mode 100644
-index 00000000000..f44dbae574c
+index 00000000000..e43239c8179
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRomSeed.h
-@@ -0,0 +1,159 @@
+@@ -0,0 +1,160 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -107339,9 +107333,10 @@ index 00000000000..f44dbae574c
 +Result mergeWatermelon(std::string* text, const std::vector<std::string>& values, std::string* why);
 +Result mergeSeedless(std::string* text, const std::vector<std::string>& values, std::string* why);
 +
++// Where each writer's file is, is the platform's (Env::fileOf): the Android paths are the firmware's
++// EmulatorPaths (romSeedSettingsFile, CU-W40-C1), RetroArch's config the menu's.
 +struct Writer {
 +    const char* pkg;
-+    const char* file;     // as root reaches it; "" = the device finds it (RetroArch's config)
 +    bool needsGrant;      // reads its folders only through a grant (as if picked in the folder picker)
 +    bool shared;          // the file is on shared storage (not in the app's own /data/data folder)
 +    bool uri;             // the folders are tree URIs (else plain paths)
@@ -107353,7 +107348,6 @@ index 00000000000..f44dbae574c
 +// On the device: sdReadPrefs / sdReadFile, sdWriteAppFile / raEditFile, sdUriGrant, packageRunning
 +// (NanoMenuRomSeed.cpp).
 +struct Env {
-+    std::string root;   // prefixed to a writer's file; "" on the device
 +    std::function<bool(const std::string& pkg)> installed;
 +    std::function<bool(const std::string& pkg)> running;
 +    // The file as it is: false when it is not there (or cannot be read).
@@ -107365,7 +107359,8 @@ index 00000000000..f44dbae574c
 +    // A copy of the file before Nano's first edit of it (kept once); false = no copy, no edit.
 +    std::function<bool(const std::string& pkg, const std::string& path, const std::string& text)> backup;
 +    std::function<bool(const std::string& pkg, const Folder&)> grant;   // answered "ok"
-+    // The file of a writer whose file is "" (RetroArch's config): "" when there is none.
++    // The emulator's settings file this writer edits: "" when there is none (not on this platform, or
++    // RetroArch's config not found).
 +    std::function<std::string(const std::string& pkg)> fileOf;
 +    // Nano's own record (outside the emulator's files) of the folders it offered an emulator, as
 +    // sameFolderKey keys. A folder in it is not added again, so one the user removed stays removed.
@@ -110919,10 +110914,10 @@ index 00000000000..a57e0a10a3d
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp b/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp
 new file mode 100644
-index 00000000000..827dfbb4f13
+index 00000000000..42434eb83bb
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp
-@@ -0,0 +1,4359 @@
+@@ -0,0 +1,4360 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -110971,6 +110966,7 @@ index 00000000000..827dfbb4f13
 +#include "NanoSdMove.h"
 +#include "NanoMenuUtils.h"
 +#include "NanoRaConfig.h"
++#include "platform/seams/Apps.h"
 +#include "platform/seams/FileOps.h"
 +
 +#include <cutils/properties.h>
@@ -111214,7 +111210,7 @@ index 00000000000..827dfbb4f13
 +
 +// Stops an app that is running (one that is not needs nothing).
 +void sdStopIfRunning(const std::string& pkg) {
-+    if (sdPkgRunning(pkg)) runArgv({"/system/bin/am", "force-stop", pkg}, nullptr, 15000);
++    if (sdPkgRunning(pkg)) nanoseam::apps::forceStopWithin(pkg, 15000);
 +}
 +
 +// Runs a program without a shell and waits up to timeoutMs (then kills it); its standard output
@@ -111506,7 +111502,7 @@ index 00000000000..827dfbb4f13
 +        sdMoveNotice(trDyn("A file operation is running. Try again when it finishes."));
 +        return;
 +    }
-+    system("am force-stop org.es_de.frontend >/dev/null 2>&1");   // not writing its gamelists while they move
++    nanoseam::apps::forceStop("org.es_de.frontend");   // not writing its gamelists while they move
 +    const std::string card = sd + "/ES-DE";
 +    const std::string backup = std::string(kBackupRoot) + "/ES-DE";
 +    const std::string internal = kEsdeInternal;
@@ -113862,7 +113858,7 @@ index 00000000000..827dfbb4f13
 +            if (intoApp && !stopped.count(it.pkg)) {
 +                if (sdPkgRunning(it.pkg)) {
 +                    if (!(launching && onlyPkg == it.pkg)) { held.insert(appRoot); continue; }   // later, once it has stopped
-+                    runArgv({"/system/bin/am", "force-stop", it.pkg}, nullptr, 15000);   // it rewrites its settings when it closes
++                    nanoseam::apps::forceStopWithin(it.pkg, 15000);   // it rewrites its settings when it closes
 +                }
 +                stopped.insert(it.pkg);
 +            }
@@ -114663,7 +114659,7 @@ index 00000000000..827dfbb4f13
 +            if (!retroarchFolderRewrite()) return false;
 +            property_set("persist.gammaos.retroarch.dir", mFileJobTo.c_str());
 +            retroarchConfigFile();   // published for the next home-screen launch
-+            system("appops set --uid com.retroarch.aarch64 MANAGE_EXTERNAL_STORAGE allow >/dev/null 2>&1");
++            nanoseam::apps::allowAllFilesAccess("com.retroarch.aarch64");
 +            return true;
 +        case kGroupDrasticNano: {
 +            auto it = mSdMoveEmuDirs.find("drastic-nano");
@@ -114687,7 +114683,7 @@ index 00000000000..827dfbb4f13
 +                ALOGW("sdmove: PPSSPP's memory stick setting could not be written");
 +                return false;
 +            }
-+            system("appops set --uid org.ppsspp.ppsspp MANAGE_EXTERNAL_STORAGE allow >/dev/null 2>&1");
++            nanoseam::apps::allowAllFilesAccess("org.ppsspp.ppsspp");
 +            return true;
 +        }
 +        case kGroupFlycast: {
@@ -114698,7 +114694,7 @@ index 00000000000..827dfbb4f13
 +            std::string prefs;
 +            sdReadPrefs(kFlycastPrefs, &prefs);
 +            if (!sdPrefsSet(&prefs, "home_directory", it->second + "/") || !sdWriteAppFile(kFlycastPrefs, prefs)) return false;
-+            system("appops set --uid com.flycast.emulator MANAGE_EXTERNAL_STORAGE allow >/dev/null 2>&1");
++            nanoseam::apps::allowAllFilesAccess("com.flycast.emulator");
 +            sdFlycastCfgFollow(mSdMoveEmuDirs);
 +            return true;
 +        }
@@ -115983,6 +115979,61 @@ index f5ca32a9296..29b530b38ed 100644
  
      // Label, vertically centred.
      const float textX = barX + barW + barGap;
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoStorageNames.h b/frameworks/base/cmds/gammaos-nano/NanoStorageNames.h
+new file mode 100644
+index 00000000000..5f46f8dac34
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoStorageNames.h
+@@ -0,0 +1,49 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// Android's names for user storage, in one place (CU-W40-C1): the folder names the storage provider,
++// vold and the apps use for internal shared storage and for a card or USB drive. NanoLaunch.cpp's
++// respelling (a path as an app sees it, the storage provider's tree URI, a volume's prefix) and
++// NanoRomSeed.cpp's folders (a path as a volume and a folder below it) read these, not literals of
++// their own.
++//
++// On Linux the same names hold for drives: thimsy-session mounts each at /storage/<id>, and
++// /mnt/media_rw/<id> links there (platform/linux/Volumes.h). Linux has no internal shared storage of
++// Android's kind, so the internal names never match a Linux path, and the respelling leaves it as it
++// is. Header-only constants: no platform file is needed, so the unit tests link none.
++#pragma once
++
++namespace nanostorage {
++
++// Internal shared storage as Android names it: vold's raw folder, the apps' link, and the storage
++// provider's folder for user 0.
++inline constexpr char kInternalRaw[] = "/data/media/0/";
++inline constexpr char kInternalApp[] = "/sdcard/";
++inline constexpr char kInternalStorage[] = "/storage/emulated/0/";
++// The same through /storage/self (a link to the current user's folder).
++inline constexpr char kInternalSelf[] = "/storage/self/primary/";
++// Every name of internal shared storage that a path read back from a file can start with, apart from
++// kInternalSelf (which only some readers take).
++inline constexpr const char* kInternalNames[] = {kInternalRaw, kInternalApp, kInternalStorage};
++// All four, for a reader that takes /storage/self's name too (NanoRomSeed's folders).
++inline constexpr const char* kInternalNamesWithSelf[] = {kInternalRaw, kInternalApp, kInternalStorage, kInternalSelf};
++
++// A card or USB drive (a public volume) <id>: as apps see it (/storage/<id>/) and vold's own mount
++// (/mnt/media_rw/<id>/).
++inline constexpr char kVolumes[] = "/storage/";
++inline constexpr char kVolumesRaw[] = "/mnt/media_rw/";
++
++}  // namespace nanostorage
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoStorageUse.h b/frameworks/base/cmds/gammaos-nano/NanoStorageUse.h
 new file mode 100644
 index 00000000000..3f3ed3325a9
@@ -133906,6 +133957,61 @@ index 00000000000..517afa3ed3e
 +    fi
 +    state=$now
 +done
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Apps.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Apps.cpp
+new file mode 100644
+index 00000000000..35779c8219f
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Apps.cpp
+@@ -0,0 +1,49 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The firmware's Apps (platform/seams/Apps.h; CU-W40-C1): the commands the shared code ran before the
++// seam, moved here unchanged. forceStop is the overlay's and the menus' `am force-stop` through the
++// shell (NanoMenuOverlay.cpp, NanoMenuPS3Folder.cpp, NanoControlCenter.cpp, NanoSdMove.cpp's ES-DE
++// stop); forceStopWithin is NanoSdMove's stop without a shell (runArgv, NanoSdMove.cpp);
++// allowAllFilesAccess is the `appops` grant of Move to microSD and the PS3 folder.
++
++#include "platform/seams/Apps.h"
++
++#include <stdlib.h>
++
++#include <string>
++
++#include "NanoLaunch.h"   // shellQuote
++#include "NanoSdMove.h"   // runArgv
++
++namespace nanoseam {
++namespace apps {
++
++void forceStop(const std::string& package) {
++    (void)system(("am force-stop " + nanolaunch::shellQuote(package) + " >/dev/null 2>&1").c_str());
++}
++
++int forceStopWithin(const std::string& package, int timeoutMs) {
++    return android::runArgv({"/system/bin/am", "force-stop", package}, nullptr, timeoutMs);
++}
++
++void allowAllFilesAccess(const std::string& package) {
++    (void)system(("appops set --uid " + nanolaunch::shellQuote(package) +
++                  " MANAGE_EXTERNAL_STORAGE allow >/dev/null 2>&1").c_str());
++}
++
++}  // namespace apps
++}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Audio.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Audio.cpp
 new file mode 100644
 index 00000000000..ef347bf5f20
@@ -134660,10 +134766,10 @@ index 00000000000..8b7920f88b6
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/DeviceInfo.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/DeviceInfo.cpp
 new file mode 100644
-index 00000000000..09542422f0e
+index 00000000000..d5c13b3e884
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/DeviceInfo.cpp
-@@ -0,0 +1,154 @@
+@@ -0,0 +1,171 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -134687,6 +134793,7 @@ index 00000000000..09542422f0e
 +
 +#include "platform/seams/DeviceInfo.h"
 +
++#include <dirent.h>
 +#include <stdio.h>
 +#include <string.h>
 +
@@ -134763,6 +134870,22 @@ index 00000000000..09542422f0e
 +    data.heading = "System Storage";
 +    data.path = "/data";
 +    return {data};
++}
++
++// NanoMenuMtp.cpp's wbufFindDisks before the seam (CU-W40-C1).
++std::vector<BlockMount> writeBufferMounts() {
++    std::vector<BlockMount> out;
++    out.push_back({"/data", false});
++    for (const char* root : {"/mnt/media_rw", "/mnt/expand"}) {
++        DIR* dir = opendir(root);
++        if (!dir) continue;
++        while (dirent* e = readdir(dir)) {
++            if (e->d_name[0] == '.') continue;
++            out.push_back({std::string(root) + "/" + e->d_name, true});
++        }
++        closedir(dir);
++    }
++    return out;
 +}
 +
 +GpuReading readGpu() {
@@ -134968,10 +135091,10 @@ index 00000000000..4b2f2dbe02c
 +}  // namespace nanofirmware
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/EmulatorPaths.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/EmulatorPaths.cpp
 new file mode 100644
-index 00000000000..6e0a1a2cdd8
+index 00000000000..520a778a986
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/EmulatorPaths.cpp
-@@ -0,0 +1,88 @@
+@@ -0,0 +1,117 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -135058,6 +135181,35 @@ index 00000000000..6e0a1a2cdd8
 +void biosLayout(android::nanobios::Layout* /*layout*/) {}   // Android's places: the defaults
 +
 +std::string biosManifestDir() { return android::nanobios::Layout().manifestDir; }
++
++// NanoMenuRomSeed.cpp's install check and NanoRomSeed.cpp's writer files, before the seam (CU-W40-C1).
++bool romSeedInstalled(const std::string& package) {
++    struct stat st;
++    return stat(("/data/data/" + package).c_str(), &st) == 0 && S_ISDIR(st.st_mode);
++}
++
++std::string romSeedSettingsFile(const std::string& package) {
++    static const struct {
++        const char* package;
++        const char* file;
++    } kFiles[] = {
++        {"com.armsx2", "/data/data/com.armsx2/shared_prefs/ARMSX2.xml"},
++        {"org.dolphinemu.dolphinemu",
++         "/data/media/0/Android/data/org.dolphinemu.dolphinemu/files/Config/Dolphin.ini"},
++        {"org.azahar_emu.azahar",
++         "/data/data/org.azahar_emu.azahar/shared_prefs/org.azahar_emu.azahar_preferences.xml"},
++        {"me.magnum.melondualds",
++         "/data/data/me.magnum.melondualds/shared_prefs/me.magnum.melondualds_preferences.xml"},
++        {"com.seedlessds.app", "/data/data/com.seedlessds.app/shared_prefs/rom_library.xml"},
++    };
++    for (const auto& f : kFiles)
++        if (package == f.package) return f.file;
++    return std::string();
++}
++
++// NanoMenuXmb.cpp's discLdciPath and discStatePath, before the seam: the Cube's RetroArch defaults.
++std::string retroarchDefaultSaveDir() { return "/storage/emulated/0/RetroArch/saves"; }
++std::string retroarchDefaultStateDir() { return "/storage/emulated/0/RetroArch/states"; }
 +
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Emulators.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Emulators.cpp
@@ -136684,6 +136836,85 @@ index 00000000000..048fd8fe11a
 +std::unique_ptr<nanoplat::InputPolicy> createInputPolicy();
 +
 +}  // namespace nanofirmware
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Keyboards.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Keyboards.cpp
+new file mode 100644
+index 00000000000..18d8d64d019
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Keyboards.cpp
+@@ -0,0 +1,73 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The firmware's Keyboards (platform/seams/Keyboards.h; CU-W40-C1): the `ime` and `dumpsys
++// input_method` commands NanoMenuOverlay.cpp (selectImeNow, imeFallbackTick) and the setup wizard ran
++// before the seam, moved here unchanged.
++
++#define LOG_TAG "NanoKeyboards"
++
++#include "platform/seams/Keyboards.h"
++
++#include <stdio.h>
++#include <stdlib.h>
++
++#include <string>
++
++#include <log/log.h>
++
++#include "NanoLaunch.h"   // shellQuote
++
++namespace nanoseam {
++namespace keyboards {
++
++namespace {
++
++// The command's standard output, up to `cap` bytes.
++std::string capture(const std::string& cmd, size_t cap) {
++    std::string out;
++    if (FILE* f = popen(cmd.c_str(), "r")) {
++        char buf[256];
++        while (fgets(buf, sizeof(buf), f) && out.size() < cap) out += buf;
++        pclose(f);
++    }
++    return out;
++}
++
++}  // namespace
++
++bool select(const std::string& id) {
++    const std::string q = nanolaunch::shellQuote(id);
++    std::string out = capture("ime enable " + q + " 2>&1; ime set " + q + " 2>&1", 1024);
++    for (char& c : out) if (c == '\n') c = ' ';
++    ALOGI("keyboard %s: %s", id.c_str(), out.c_str());
++    return out.find("Unknown input method") == std::string::npos;
++}
++
++std::string currentLine() {
++    return capture("dumpsys input_method 2>/dev/null | grep -m1 mCurMethodId", 512);
++}
++
++std::string enabledList() {
++    return capture("ime list -s 2>/dev/null", 4096);
++}
++
++void reset() {
++    (void)system("ime reset 2>/dev/null");
++}
++
++}  // namespace keyboards
++}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Launcher.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Launcher.cpp
 new file mode 100644
 index 00000000000..9f2b068e40a
@@ -139673,6 +139904,71 @@ index 00000000000..43578507592
 +
 +}  // namespace wificonfig
 +}  // namespace nanoseam
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/Apps.h b/frameworks/base/cmds/gammaos-nano/platform/seams/Apps.h
+new file mode 100644
+index 00000000000..1157aedd0cd
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/seams/Apps.h
+@@ -0,0 +1,59 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// Apps: stopping an emulator or app and letting it read shared storage, for the shared code that
++// used Android's `am` and `appops` (C1, OA-4 follow-up; CU-W40-C1).
++//
++// Each platform:
++//   Android (platform/firmware/Apps.cpp): the commands the shared code ran before, moved unchanged:
++//     `am force-stop <package>` through the shell (the overlay's and the menus' stops), the same
++//     without a shell and with a time limit (NanoSdMove's stops), and `appops set --uid <package>
++//     MANAGE_EXTERNAL_STORAGE allow` (Move to microSD and the PS3 folder's grants).
++//   Linux (platform/linux/Apps.cpp): no Android packages, so nothing to stop or grant. A launched game
++//     runs only after Nano exits (Launcher::nanoExitsOnLaunch, REV4-1), and the session, not Nano,
++//     owns it then (Close App is GamePause's); every program can read the drives. Each call returns at
++//     once as having worked.
++//   The host (platform/host/Apps.cpp): records each call (FakeSys.h's record), so a scenario can check
++//     which stops and grants the shared code asked for.
++//
++// Threads: any. forceStop and forceStopWithin block until the stop has run (Android: until `am`
++// returns, within timeoutMs for the second); allowAllFilesAccess blocks until `appops` returns. Never
++// call them from the render loop: the callers run them on their own threads or on a user's action.
++#pragma once
++
++#include <string>
++
++namespace nanoseam {
++namespace apps {
++
++// Stops `package` (an Android package name; the caller has checked its shape). Android: `am
++// force-stop '<package>' >/dev/null 2>&1` through system(), as the overlay and the menus ran it
++// (`am force-stop` writes nothing to its output, so the overlay's 2>/dev/null was the same). Linux:
++// nothing. The host: records "forceStop <package>".
++void forceStop(const std::string& package);
++
++// The same without a shell, killed after timeoutMs (> 0): `/system/bin/am force-stop <package>` run
++// as NanoSdMove's runArgv runs a program. The exit status; -1 when it could not run or was killed.
++// Linux: 0. The host: records "forceStopWithin <package>" and returns 0.
++int forceStopWithin(const std::string& package, int timeoutMs);
++
++// Lets `package` read and write all of shared storage, as if the user had allowed All files access.
++// Android: `appops set --uid <package> MANAGE_EXTERNAL_STORAGE allow >/dev/null 2>&1`. Linux:
++// nothing (no permission is needed). The host: records "allowAllFilesAccess <package>".
++void allowAllFilesAccess(const std::string& package);
++
++}  // namespace apps
++}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/BtPairing.h b/frameworks/base/cmds/gammaos-nano/platform/seams/BtPairing.h
 new file mode 100644
 index 00000000000..745a199be6e
@@ -139865,10 +140161,10 @@ index 00000000000..70237da3271
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/DeviceInfo.h b/frameworks/base/cmds/gammaos-nano/platform/seams/DeviceInfo.h
 new file mode 100644
-index 00000000000..b3ee86da1b5
+index 00000000000..b0993fb1864
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/DeviceInfo.h
-@@ -0,0 +1,92 @@
+@@ -0,0 +1,109 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -139936,6 +140232,23 @@ index 00000000000..b3ee86da1b5
 +// {"Games", <the games drive>} while one is mounted apart from the data partition.
 +std::vector<StoragePlace> storagePlaces();
 +
++// A mount the MTP write buffer is sized for (NanoMenuMtp.cpp's wbufFindDisks; wbuf-6, CU-W40-C1): its
++// folder, whose st_dev names the block device, and whether it is removable storage (a card or a USB
++// drive) rather than the device's own. The caller stats each, keeps one per device (the first) and
++// leaves out a folder with no block device.
++struct BlockMount {
++    std::string path;
++    bool removable = false;
++};
++
++// In order, the device's own storage first. Firmware (moved unchanged): /data, then every folder below
++// /mnt/media_rw (public volumes) and /mnt/expand (a card adopted as internal storage), each removable.
++// Linux: the data partition (/storage), then every folder below /storage, each removable (the data
++// partition's own folders share its device, so the caller drops them; the drives are mounts there,
++// platform/linux/Volumes.h). The host: the scenario's working folder. Reads one or two folders' entries;
++// called when the write buffer starts and as it watches, never per frame.
++std::vector<BlockMount> writeBufferMounts();
++
 +// The GPU's clock and load. A field that could not be read is 0 (clocks) or -1 (load): the caller
 +// keeps what it showed.
 +struct GpuReading {
@@ -139963,10 +140276,10 @@ index 00000000000..b3ee86da1b5
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/EmulatorPaths.h b/frameworks/base/cmds/gammaos-nano/platform/seams/EmulatorPaths.h
 new file mode 100644
-index 00000000000..aac3ec0865b
+index 00000000000..8a242c0b1fb
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/EmulatorPaths.h
-@@ -0,0 +1,86 @@
+@@ -0,0 +1,106 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -140051,6 +140364,26 @@ index 00000000000..aac3ec0865b
 +void biosLayout(android::nanobios::Layout* layout);
 +// Where the BIOS installer's manifest (installed.json) and its reinstall marker are.
 +std::string biosManifestDir();
++
++// ---- ROM folder seeding (romseed, NanoRomSeed.h; C1 and C2) ----
++// Whether the emulator `package` is installed for seeding: the firmware's app data folder
++// (/data/data/<package>) is a folder, as NanoMenuRomSeed.cpp read it before the seam. Linux: false,
++// so nothing is seeded until C2 says how a definition counts (TODO.md, C2). The host: false.
++bool romSeedInstalled(const std::string& package);
++// The settings file of `package` that romseed edits (NanoRomSeed.h's writers, as Env::fileOf
++// gives it); "" when this platform names none. The firmware's: the Android files the writer table
++// named before the seam (ARMSX2's, Dolphin's, Azahar's, WatermelonDS's and SeedlessDS's), "" for
++// RetroArch (the menu finds its config) and for any other package. Linux and the host: "" (C2).
++std::string romSeedSettingsFile(const std::string& package);
++
++// ---- RetroArch's default folders (C-7d/m3u: the disc index file and the auto save state) ----
++// The folder RetroArch uses when retroarch.cfg's savefile_directory, or savestate_directory, is
++// "default" (NanoDiscs.h SaveDir::defaultDir). Firmware: the Cube's RetroArch,
++// /storage/emulated/0/RetroArch/saves and /states. Linux and the host: "", RetroArch's own rule
++// without a frontend default: beside the content (NanoDiscs saveFolder). Not verified against a Linux
++// build of RetroArch (TODO.md, C1).
++std::string retroarchDefaultSaveDir();
++std::string retroarchDefaultStateDir();
 +
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/FactoryReset.h b/frameworks/base/cmds/gammaos-nano/platform/seams/FactoryReset.h
@@ -140450,6 +140783,69 @@ index 00000000000..c197397ebce
 +}
 +
 +}  // namespace http
++}  // namespace nanoseam
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/Keyboards.h b/frameworks/base/cmds/gammaos-nano/platform/seams/Keyboards.h
+new file mode 100644
+index 00000000000..24d8aee5a1f
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/seams/Keyboards.h
+@@ -0,0 +1,57 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// Keyboards: which on-screen keyboard the system uses, for the shared code that switched Android's
++// input methods with `ime` and read the current one from `dumpsys input_method` (Nano's own keyboard,
++// the build's default, and the system's keyboard for a field on Dual Screen's second screen; C1, OA-4
++// follow-up; CU-W40-C1).
++//
++// Each platform:
++//   Android (platform/firmware/Keyboards.cpp): the commands the shared code ran before, moved
++//     unchanged: `ime enable <id>; ime set <id>`, `dumpsys input_method | grep -m1 mCurMethodId`,
++//     `ime list -s` and `ime reset`.
++//   Linux (platform/linux/Keyboards.cpp): no input-method service. Nano draws its own keyboard over a
++//     field of its own (NanoOsk), so there is nothing to switch: select answers true at once (no retry),
++//     the current keyboard and the list are empty, and reset does nothing.
++//   The host (platform/host/Keyboards.cpp): records "keyboard select <id>" and "keyboard reset"
++//     (FakeSys.h) and answers as Linux.
++//
++// Threads: any. Every call blocks while its command runs (Android: a few hundred milliseconds, more on
++// the first boot): the callers run them on threads of their own, never on the render thread.
++#pragma once
++
++#include <string>
++
++namespace nanoseam {
++namespace keyboards {
++
++// Makes the input method `id` (Android: "<package>/<service class>") enabled and current, and logs
++// what the system said. False when the system does not know it yet (Android: "Unknown input method",
++// as on the first boot before it has listed Nano's keyboard): the caller tries again later.
++bool select(const std::string& id);
++
++// The system's line naming its current input method (Android: dumpsys input_method's mCurMethodId
++// line, as it is); "" when it cannot be read or there is none.
++std::string currentLine();
++
++// The input methods the system has enabled, one id a line (Android: `ime list -s`); "" when none.
++std::string enabledList();
++
++// Back to the system's default input methods (Android: `ime reset`), as its own setup would.
++void reset();
++
++}  // namespace keyboards
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/OverlayLayer.h b/frameworks/base/cmds/gammaos-nano/platform/seams/OverlayLayer.h
 new file mode 100644
@@ -270264,10 +270660,10 @@ index 00000000000..489b096ccd3
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoRomSeed_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRomSeed_test.cpp
 new file mode 100644
-index 00000000000..78ce049e50f
+index 00000000000..e73b9fb65b3
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRomSeed_test.cpp
-@@ -0,0 +1,576 @@
+@@ -0,0 +1,610 @@
 +// Emulators' ROM folders seeded from Nano's system folders (NanoRomSeed): the folder spellings, which
 +// folders each emulator gets (plan), what each settings file becomes (the merges: user entries kept,
 +// nothing added twice, a file that is not what it should be left alone) and the whole sync on an
@@ -270607,6 +271003,20 @@ index 00000000000..78ce049e50f
 +
 +namespace {
 +
++// The settings files the firmware names (platform/firmware/EmulatorPaths.cpp's romSeedSettingsFile,
++// CU-W40-C1), as the menu's Env::fileOf hands them to sync on the device.
++std::string androidSettingsFile(const std::string& pkg) {
++    if (pkg == "com.armsx2") return "/data/data/com.armsx2/shared_prefs/ARMSX2.xml";
++    if (pkg == "org.dolphinemu.dolphinemu")
++        return "/data/media/0/Android/data/org.dolphinemu.dolphinemu/files/Config/Dolphin.ini";
++    if (pkg == "org.azahar_emu.azahar")
++        return "/data/data/org.azahar_emu.azahar/shared_prefs/org.azahar_emu.azahar_preferences.xml";
++    if (pkg == "me.magnum.melondualds")
++        return "/data/data/me.magnum.melondualds/shared_prefs/me.magnum.melondualds_preferences.xml";
++    if (pkg == "com.seedlessds.app") return "/data/data/com.seedlessds.app/shared_prefs/rom_library.xml";
++    return std::string();
++}
++
 +struct Disk {
 +    std::map<std::string, std::string> files;
 +    std::set<std::string> installed, running;
@@ -270643,7 +271053,7 @@ index 00000000000..78ce049e50f
 +            granted.insert(pkg + "|" + folderUri(f));
 +            return true;
 +        };
-+        e.fileOf = [this](const std::string&) { return raCfg; };
++        e.fileOf = [this](const std::string& pkg) { return pkg == kRetroarchPkg ? raCfg : androidSettingsFile(pkg); };
 +        if (record) {
 +            e.offered = [this](const std::string& p) { return offeredKeys[p]; };
 +            e.noteOffered = [this](const std::string& p, const std::vector<std::string>& k) {
@@ -270827,6 +271237,26 @@ index 00000000000..78ce049e50f
 +    d.files[kDolphinFile] = std::string(kMaxFileSize + 1, '#');
 +    r = sync(d.env(), {twoSeeds()[1]});
 +    EXPECT_EQ((int)Outcome::kSkipped, (int)r[0].outcome);
++}
++
++// A platform that names no settings file for an emulator (Linux, until C2: EmulatorPaths'
++// romSeedSettingsFile is "" there) edits nothing and creates nothing (CU-W40-C1).
++TEST(RomSeedSync, NoFileNamedByThePlatformWritesNothing) {
++    Disk d;
++    d.installed = {"com.armsx2", "org.dolphinemu.dolphinemu"};
++    d.files[kArmsx2File] = prefsWith("");
++    Env e = d.env();
++    e.fileOf = [](const std::string&) { return std::string(); };
++    std::vector<Report> r = sync(e, twoSeeds());
++    ASSERT_EQ(2u, r.size());
++    EXPECT_EQ((int)Outcome::kLater, (int)r[0].outcome);
++    EXPECT_EQ("no settings file yet", r[0].note);
++    EXPECT_EQ(prefsWith(""), d.files[kArmsx2File]);
++    EXPECT_EQ(1u, d.files.size());
++    e.fileOf = nullptr;   // none given at all: the same
++    r = sync(e, twoSeeds());
++    EXPECT_EQ((int)Outcome::kLater, (int)r[1].outcome);
++    EXPECT_TRUE(d.backups.empty());
 +}
 +
 +TEST(RomSeedSync, RetroarchUsesPlainPathsAndItsOwnConfig) {

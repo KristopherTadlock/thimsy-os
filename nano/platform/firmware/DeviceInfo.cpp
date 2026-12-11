@@ -21,6 +21,7 @@
 
 #include "platform/seams/DeviceInfo.h"
 
+#include <dirent.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -97,6 +98,22 @@ std::vector<StoragePlace> storagePlaces() {
     data.heading = "System Storage";
     data.path = "/data";
     return {data};
+}
+
+// NanoMenuMtp.cpp's wbufFindDisks before the seam (CU-W40-C1).
+std::vector<BlockMount> writeBufferMounts() {
+    std::vector<BlockMount> out;
+    out.push_back({"/data", false});
+    for (const char* root : {"/mnt/media_rw", "/mnt/expand"}) {
+        DIR* dir = opendir(root);
+        if (!dir) continue;
+        while (dirent* e = readdir(dir)) {
+            if (e->d_name[0] == '.') continue;
+            out.push_back({std::string(root) + "/" + e->d_name, true});
+        }
+        closedir(dir);
+    }
+    return out;
 }
 
 GpuReading readGpu() {

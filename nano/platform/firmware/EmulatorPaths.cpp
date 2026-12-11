@@ -85,4 +85,33 @@ void biosLayout(android::nanobios::Layout* /*layout*/) {}   // Android's places:
 
 std::string biosManifestDir() { return android::nanobios::Layout().manifestDir; }
 
+// NanoMenuRomSeed.cpp's install check and NanoRomSeed.cpp's writer files, before the seam (CU-W40-C1).
+bool romSeedInstalled(const std::string& package) {
+    struct stat st;
+    return stat(("/data/data/" + package).c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+std::string romSeedSettingsFile(const std::string& package) {
+    static const struct {
+        const char* package;
+        const char* file;
+    } kFiles[] = {
+        {"com.armsx2", "/data/data/com.armsx2/shared_prefs/ARMSX2.xml"},
+        {"org.dolphinemu.dolphinemu",
+         "/data/media/0/Android/data/org.dolphinemu.dolphinemu/files/Config/Dolphin.ini"},
+        {"org.azahar_emu.azahar",
+         "/data/data/org.azahar_emu.azahar/shared_prefs/org.azahar_emu.azahar_preferences.xml"},
+        {"me.magnum.melondualds",
+         "/data/data/me.magnum.melondualds/shared_prefs/me.magnum.melondualds_preferences.xml"},
+        {"com.seedlessds.app", "/data/data/com.seedlessds.app/shared_prefs/rom_library.xml"},
+    };
+    for (const auto& f : kFiles)
+        if (package == f.package) return f.file;
+    return std::string();
+}
+
+// NanoMenuXmb.cpp's discLdciPath and discStatePath, before the seam: the Cube's RetroArch defaults.
+std::string retroarchDefaultSaveDir() { return "/storage/emulated/0/RetroArch/saves"; }
+std::string retroarchDefaultStateDir() { return "/storage/emulated/0/RetroArch/states"; }
+
 }  // namespace nanoseam

@@ -50,6 +50,7 @@ const size_t kSocZoneTypeCount = sizeof(kSocZoneTypes) / sizeof(kSocZoneTypes[0]
 
 namespace {
 
+using nanoseam::deviceinfo::BlockMount;
 using nanoseam::deviceinfo::BatteryReading;
 using nanoseam::deviceinfo::GpuReading;
 using nanoseam::deviceinfo::StoragePlace;
@@ -322,6 +323,20 @@ SystemLines systemLines() {
     return s;
 }
 
+std::vector<BlockMount> writeBufferMounts(const std::string& storageDir) {
+    std::vector<BlockMount> out;
+    out.push_back({storageDir, false});
+    std::vector<std::string> names;
+    if (DIR* dir = opendir(storageDir.c_str())) {
+        while (dirent* e = readdir(dir))
+            if (e->d_name[0] != '.') names.push_back(e->d_name);
+        closedir(dir);
+    }
+    std::sort(names.begin(), names.end());
+    for (const std::string& n : names) out.push_back({storageDir + "/" + n, true});
+    return out;
+}
+
 std::vector<StoragePlace> storagePlaces(const std::string& dataDir, const std::string& gamesRoot) {
     std::vector<StoragePlace> out;
     StoragePlace data;
@@ -353,6 +368,10 @@ SystemLines systemLines() {
 std::vector<StoragePlace> storagePlaces() {
     nanoplat::Volumes* volumes = nanoplat::get().volumes.get();
     return nanolinux::deviceinfo::storagePlaces("/storage", volumes != nullptr ? volumes->cardRoot() : std::string());
+}
+
+std::vector<BlockMount> writeBufferMounts() {
+    return nanolinux::deviceinfo::writeBufferMounts("/storage");
 }
 
 GpuReading readGpu() {

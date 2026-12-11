@@ -364,6 +364,7 @@
     "nano:NanoMenuStrings.h",
     "nano:NanoMenuUtils.h",
     "nano:NanoPlatform.h",
+    "nano:platform/seams/Apps.h",
     "nano:platform/seams/DeviceInfo.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/sys/system_properties.h",
@@ -558,7 +559,8 @@
   },
   "NanoLaunch.cpp": {
    "includes": [
-    "nano:NanoLaunch.h"
+    "nano:NanoLaunch.h",
+    "nano:NanoStorageNames.h"
    ]
   },
   "NanoLaunchCommit.cpp": {
@@ -919,6 +921,7 @@
     "nano:NanoTypec.h",
     "nano:NanoUsbGuard.h",
     "nano:NanoWriteBuffer.h",
+    "nano:platform/seams/DeviceInfo.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/Log.h",
     "stub:compat/stubs/include/binder/IServiceManager.h",
@@ -1027,6 +1030,8 @@
     "nano:NanoRescueShm.h",
     "nano:NanoScreenChoice.h",
     "nano:NanoSdMove.h",
+    "nano:platform/seams/Apps.h",
+    "nano:platform/seams/Keyboards.h",
     "nano:platform/seams/OverlayLayer.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/sys/system_properties.h",
@@ -1131,6 +1136,7 @@
     "nano:NanoRaConfig.h",
     "nano:NanoSdMove.h",
     "nano:NanoSystemsHeal.h",
+    "nano:platform/seams/Apps.h",
     "nano:platform/seams/EmulatorPaths.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/Log.h"
@@ -1346,11 +1352,13 @@
     "nano:NanoHakuxSetup.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuUtils.h",
+    "nano:NanoPlatform.h",
     "nano:NanoRaConfig.h",
     "nano:NanoRomSeed.h",
     "nano:NanoSdAdopt.h",
     "nano:NanoSdMove.h",
     "nano:NanoSystemsHeal.h",
+    "nano:platform/seams/EmulatorPaths.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/Log.h"
    ]
@@ -1433,6 +1441,7 @@
     "nano:NanoMenuStrings.h",
     "nano:NanoMenuUtils.h",
     "nano:NanoPlatform.h",
+    "nano:platform/seams/Keyboards.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h",
     "shim:compat/include/utils/SystemClock.h"
@@ -1713,7 +1722,8 @@
   },
   "NanoRomSeed.cpp": {
    "includes": [
-    "nano:NanoRomSeed.h"
+    "nano:NanoRomSeed.h",
+    "nano:NanoStorageNames.h"
    ]
   },
   "NanoScrapeQueue.cpp": {
@@ -1795,6 +1805,7 @@
     "nano:NanoScraper.h",
     "nano:NanoSdAdopt.h",
     "nano:NanoSdMove.h",
+    "nano:platform/seams/Apps.h",
     "nano:platform/seams/FileOps.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h",
@@ -2127,6 +2138,13 @@
     "nano:nanosvg/nanosvg.h"
    ]
   },
+  "platform/firmware/Apps.cpp": {
+   "includes": [
+    "nano:NanoLaunch.h",
+    "nano:NanoSdMove.h",
+    "nano:platform/seams/Apps.h"
+   ]
+  },
   "platform/firmware/Audio.cpp": {
    "includes": [
     "android:aaudio/AAudio.h",
@@ -2278,6 +2296,13 @@
   "platform/firmware/InputPolicy.h": {
    "includes": [
     "nano:NanoPlatform.h"
+   ]
+  },
+  "platform/firmware/Keyboards.cpp": {
+   "includes": [
+    "nano:NanoLaunch.h",
+    "nano:platform/seams/Keyboards.h",
+    "shim:compat/include/log/log.h"
    ]
   },
   "platform/firmware/Launcher.cpp": {
@@ -2443,6 +2468,12 @@
   "platform/firmware/WifiConfig.cpp": {
    "includes": [
     "nano:platform/seams/WifiConfig.h"
+   ]
+  },
+  "platform/host/Apps.cpp": {
+   "includes": [
+    "nano:platform/host/FakeSys.h",
+    "nano:platform/seams/Apps.h"
    ]
   },
   "platform/host/BtPairing.cpp": {
@@ -2740,6 +2771,12 @@
     "nano:platform/seams/Http.h"
    ]
   },
+  "platform/host/Keyboards.cpp": {
+   "includes": [
+    "nano:platform/host/FakeSys.h",
+    "nano:platform/seams/Keyboards.h"
+   ]
+  },
   "platform/host/Pdf.cpp": {
    "includes": [
     "nano:platform/seams/Pdf.h"
@@ -2780,6 +2817,11 @@
    "includes": [
     "nano:platform/host/HostControl.h",
     "nano:platform/seams/WifiConfig.h"
+   ]
+  },
+  "platform/linux/Apps.cpp": {
+   "includes": [
+    "nano:platform/seams/Apps.h"
    ]
   },
   "platform/linux/ArchiveRar.cpp": {
@@ -2991,6 +3033,11 @@
    "includes": [
     "libthimsy:thimsy/padd_protocol.h",
     "nano:NanoPlatform.h"
+   ]
+  },
+  "platform/linux/Keyboards.cpp": {
+   "includes": [
+    "nano:platform/seams/Keyboards.h"
    ]
   },
   "platform/linux/Launcher.cpp": {
@@ -3516,6 +3563,13 @@
     "missing:actions/WpaCtrl.h",
     "missing:compat_test_util.h",
     "shim:compat/include/cutils/properties.h"
+   ]
+  },
+  "platform/linux/tests/apps_keyboards_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:platform/seams/Apps.h",
+    "nano:platform/seams/Keyboards.h"
    ]
   },
   "platform/linux/tests/archiverar_test.cpp": {
@@ -4563,6 +4617,16 @@
     "shim:compat/include/utils/ThreadDefs.h"
    ]
   },
+  "test/host/headless/tests/fake_appskb_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:platform/host/FakeSys.h",
+    "nano:platform/host/HostControl.h",
+    "nano:platform/seams/Apps.h",
+    "nano:platform/seams/Keyboards.h",
+    "nano:test/host/headless/tests/headless_test_util.h"
+   ]
+  },
   "test/host/headless/tests/fake_audio_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -4708,6 +4772,16 @@
     "gtest:gtest/gtest.h",
     "nano:platform/host/HostControl.h",
     "nano:platform/seams/WifiConfig.h",
+    "nano:test/host/headless/tests/headless_test_util.h"
+   ]
+  },
+  "test/host/headless/tests/firmware_appskb_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:platform/host/HostControl.h",
+    "nano:platform/host/ShellGateHost.h",
+    "nano:platform/seams/Apps.h",
+    "nano:platform/seams/Keyboards.h",
     "nano:test/host/headless/tests/headless_test_util.h"
    ]
   },
@@ -7793,6 +7867,12 @@
    ],
    "needs": {}
   },
+  "platform/firmware/Apps.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {}
+  },
   "platform/firmware/Audio.cpp": {
    "modules": [
     "gammaos-nano"
@@ -7916,6 +7996,12 @@
    "needs": {}
   },
   "platform/firmware/InputPolicy.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {}
+  },
+  "platform/firmware/Keyboards.cpp": {
    "modules": [
     "gammaos-nano"
    ],
@@ -9016,6 +9102,7 @@
   },
   "firmware": {
    "main.cpp": "reaches binder/ProcessState.h (not stubbed: Android's entry point (main.cpp) starts the binder thread pool; Linux has its own main); jni.h (not stubbed: the JNI shim of drastic-nano's runner (the DS player, not on Linux v1) and main.cpp's)",
+   "platform/firmware/Apps.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Audio.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Boot.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/BtPairing.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
@@ -9032,6 +9119,7 @@
    "platform/firmware/GamePause.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Http.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/InputPolicy.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/Keyboards.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Launcher.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Network.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/OverlayLayerSf.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",

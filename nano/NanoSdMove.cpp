@@ -46,6 +46,7 @@
 #include "NanoSdMove.h"
 #include "NanoMenuUtils.h"
 #include "NanoRaConfig.h"
+#include "platform/seams/Apps.h"
 #include "platform/seams/FileOps.h"
 
 #include <cutils/properties.h>
@@ -289,7 +290,7 @@ bool sdPkgRunning(const std::string& pkg) {
 
 // Stops an app that is running (one that is not needs nothing).
 void sdStopIfRunning(const std::string& pkg) {
-    if (sdPkgRunning(pkg)) runArgv({"/system/bin/am", "force-stop", pkg}, nullptr, 15000);
+    if (sdPkgRunning(pkg)) nanoseam::apps::forceStopWithin(pkg, 15000);
 }
 
 // Runs a program without a shell and waits up to timeoutMs (then kills it); its standard output
@@ -581,7 +582,7 @@ void NanoMenu::esdeMoveStart() {
         sdMoveNotice(trDyn("A file operation is running. Try again when it finishes."));
         return;
     }
-    system("am force-stop org.es_de.frontend >/dev/null 2>&1");   // not writing its gamelists while they move
+    nanoseam::apps::forceStop("org.es_de.frontend");   // not writing its gamelists while they move
     const std::string card = sd + "/ES-DE";
     const std::string backup = std::string(kBackupRoot) + "/ES-DE";
     const std::string internal = kEsdeInternal;
@@ -2937,7 +2938,7 @@ int NanoMenu::emuSettingsSync(const std::string& card, const std::string& onlyPk
             if (intoApp && !stopped.count(it.pkg)) {
                 if (sdPkgRunning(it.pkg)) {
                     if (!(launching && onlyPkg == it.pkg)) { held.insert(appRoot); continue; }   // later, once it has stopped
-                    runArgv({"/system/bin/am", "force-stop", it.pkg}, nullptr, 15000);   // it rewrites its settings when it closes
+                    nanoseam::apps::forceStopWithin(it.pkg, 15000);   // it rewrites its settings when it closes
                 }
                 stopped.insert(it.pkg);
             }
@@ -3738,7 +3739,7 @@ bool NanoMenu::fileJobRelocate(int group) {
             if (!retroarchFolderRewrite()) return false;
             property_set("persist.gammaos.retroarch.dir", mFileJobTo.c_str());
             retroarchConfigFile();   // published for the next home-screen launch
-            system("appops set --uid com.retroarch.aarch64 MANAGE_EXTERNAL_STORAGE allow >/dev/null 2>&1");
+            nanoseam::apps::allowAllFilesAccess("com.retroarch.aarch64");
             return true;
         case kGroupDrasticNano: {
             auto it = mSdMoveEmuDirs.find("drastic-nano");
@@ -3762,7 +3763,7 @@ bool NanoMenu::fileJobRelocate(int group) {
                 ALOGW("sdmove: PPSSPP's memory stick setting could not be written");
                 return false;
             }
-            system("appops set --uid org.ppsspp.ppsspp MANAGE_EXTERNAL_STORAGE allow >/dev/null 2>&1");
+            nanoseam::apps::allowAllFilesAccess("org.ppsspp.ppsspp");
             return true;
         }
         case kGroupFlycast: {
@@ -3773,7 +3774,7 @@ bool NanoMenu::fileJobRelocate(int group) {
             std::string prefs;
             sdReadPrefs(kFlycastPrefs, &prefs);
             if (!sdPrefsSet(&prefs, "home_directory", it->second + "/") || !sdWriteAppFile(kFlycastPrefs, prefs)) return false;
-            system("appops set --uid com.flycast.emulator MANAGE_EXTERNAL_STORAGE allow >/dev/null 2>&1");
+            nanoseam::apps::allowAllFilesAccess("com.flycast.emulator");
             sdFlycastCfgFollow(mSdMoveEmuDirs);
             return true;
         }
