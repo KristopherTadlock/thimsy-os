@@ -3989,6 +3989,8 @@ private:
     void monitorModeOpen(int row);                   // a row chosen: 0 Output Resolution, 1 Forget
     bool monitorModeCall(int call, const std::string& args);   // false while another call runs
     void monitorModeTick();                          // per-frame: a call's result, the dialog's countdown
+    void monitorOutputTick();                        // per-frame: the platform's held mode (Linux: its timers, a re-splash)
+    void drmTakeSize();                              // mWidth/mHeight from the lit DRM display (readyToRun, a re-splash)
     void monitorModeResult(int call, bool ok, const std::string& out);
     void monitorModeChooser(const monmode::List& list);   // the side panel (theme key 68)
     void monitorModeChosen(int themeKey, int sel);   // a chooser's pick: Auto, or a mode to try
