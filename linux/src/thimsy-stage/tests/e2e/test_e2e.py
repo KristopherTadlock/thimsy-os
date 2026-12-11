@@ -466,6 +466,26 @@ class StageE2E(unittest.TestCase):
         wait_for(lambda: "hook miss: persist.thimsy.overlay.miss.ppsspp." in read_text(s.stderr.name),
                  what="the miss line")
 
+    def test_the_first_frame_and_the_start_reach_the_launch_guards_keys(self):
+        # C3 (DECISIONS.md CU-W40-C3): the start on CLOCK_BOOTTIME, then the definition once the
+        # hook's first `path` came; Nano's Linux LaunchWatch reads them.
+        s = self.start()
+        s.spawn()
+        start_ms = int(s.key("sys.thimsy.game.start_ms"))
+        boot_ms = int(time.clock_gettime(time.CLOCK_BOOTTIME) * 1000)
+        self.assertGreater(start_ms, 0)
+        self.assertLessEqual(start_ms, boot_ms)
+        self.assertEqual(s.key("sys.thimsy.game.drawn"), "")
+        self.assertEqual(s.verb("path none no-hook"), "ok")   # the overlay's own report: no frame
+        self.assertEqual(s.key("sys.thimsy.game.drawn"), "")
+        self.assertEqual(s.verb("path a"), "ok")
+        wait_for(lambda: s.key("sys.thimsy.game.drawn") == "ppsspp", what="the drawn key")
+        self.assertEqual(s.verb("close now"), "ok")
+        s.kill_game_as_the_kernel()
+        self.assertEqual(s.wait_exit(), 0)
+        self.assertEqual(s.key("sys.thimsy.game.drawn"), "")
+        self.assertEqual(s.key("sys.thimsy.game.start_ms"), "")
+
 
 if __name__ == "__main__":
     if len(sys.argv) >= 5 and sys.argv[1] == "--game":

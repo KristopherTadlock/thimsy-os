@@ -1,0 +1,6 @@
+# CU-W40-C3: the LaunchWatch seam (the launch guard's three facts) for Linux and the host. Its
+# firmware file is Android.bp's platform/firmware/*.cpp glob; the header is nano/platform/seams/.
+[linux]
+platform/linux/LaunchWatch.cpp
+[host]
+platform/host/LaunchWatch.cpp

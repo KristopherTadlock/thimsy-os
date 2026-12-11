@@ -65,6 +65,7 @@
 #include "NanoRescueShm.h"    // the heartbeat nano-rescue watches
 #include "platform/seams/Apps.h"           // force-stops (CU-W40-C1)
 #include "platform/seams/Keyboards.h"      // the input-method switches (CU-W40-C1)
+#include "platform/seams/LaunchWatch.h"    // the launch guard's facts (CU-W40-C3)
 #include "platform/seams/OverlayLayer.h"   // the overlay's layer: ready, show, hide, opacity
 
 #include <stdlib.h>
@@ -2148,10 +2149,8 @@ void NanoMenu::overlayCloseRunningApp(const std::string& old, const std::string&
     in.old.onPanel = !mPanelApp.empty() && old == mPanelApp;
     // RetroArch and DraStic are never kept by a foreground service; the list can keep them.
     in.old.keepAlive = backgroundHas(old) || (!in.old.escApp && overlayHasForegroundService(old));
-    in.old.drew = guard::drewFrom(old, android::base::GetProperty("sys.gammaos.nano.launch_app", ""),
-                                  android::base::GetProperty("sys.gammaos.nano.win_drawn_pkg", ""),
-                                  atoll(android::base::GetProperty("sys.gammaos.nano.launch_start_ms", "0").c_str()),
-                                  (int64_t)elapsedRealtime());
+    const nanoseam::launchwatch::Signals watch = nanoseam::launchwatch::current();
+    in.old.drew = guard::drewFrom(old, watch.app, watch.drawn, watch.startMs, (int64_t)elapsedRealtime());
     const guard::Decision d = guard::decide(in);
     switch (d.step) {
         case guard::Step::Nothing:
@@ -2293,10 +2292,9 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
         // game left saving, or a launch that never drew a window. It must not swallow this launch (the
         // start would land in its activity record), so it is closed like the overlay's own (launchhang).
         const std::string la = android::base::GetProperty("sys.gammaos.nano.launch_app", "");
-        const nanolaunchguard::Drew drew = nanolaunchguard::drewFrom(
-            la, la, android::base::GetProperty("sys.gammaos.nano.win_drawn_pkg", ""),
-            atoll(android::base::GetProperty("sys.gammaos.nano.launch_start_ms", "0").c_str()),
-            (int64_t)elapsedRealtime());
+        const nanoseam::launchwatch::Signals watch = nanoseam::launchwatch::current();
+        const nanolaunchguard::Drew drew =
+            nanolaunchguard::drewFrom(la, watch.app, watch.drawn, watch.startMs, (int64_t)elapsedRealtime());
         if (nanolaunch::isValidPackageName(la) && la != "com.gammaos.drasticsf" &&
             nanolaunchguard::useLaunchedApp(la, property_get_bool("sys.gammaos.nano.app_launched", false), pkg,
                                             mPanelApp, startsApp, drew)) {
@@ -2890,11 +2888,10 @@ void NanoMenu::overlayPoll() {
             // launchhang: a cold start is watched (mOverlayLaunchWatch). The app's activity record is the
             // resumed one from the moment it is created, drawn or not (a hung start sits there for good),
             // so the foreground package alone does not say it is up: it must have drawn its first window
-            // (win_drawn_pkg, written by system_server). One property read, in this 300 ms check only.
+            // (win_drawn_pkg, written by system_server; LaunchWatch.h's drawn). One property read, while watched.
             const bool watching = mOverlayLaunchWatch.load();
             bool drawn = !watching;
-            if (watching)
-                drawn = android::base::GetProperty("sys.gammaos.nano.win_drawn_pkg", "") == mOverlayLaunchTarget;
+            if (watching) drawn = nanoseam::launchwatch::drawn() == mOverlayLaunchTarget;
             if (!switchInProgress && el > 250 && (now - mOverlayLaunchLastCheckMs) > 300) {
                 mOverlayLaunchLastCheckMs = now;
                 ready = nanolaunchguard::launchReady(watching, drawn,

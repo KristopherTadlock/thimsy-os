@@ -51,6 +51,15 @@ constexpr const char* kKeyOverlayPath = "sys.thimsy.overlay.path";
 // Written by thimsy-rescue (NanoRescueCore's setRescueActive) and read by the overlay; the stage only
 // clears it when no rescue can (at start, and when the rescue exits with its menu up).
 constexpr const char* kKeyRescueActive = "sys.gammaos.nano.rescue_active";
+// The launch guard's Linux signal (nano-144 launchhang-7, C3; DECISIONS.md CU-W40-C3): the
+// stage's start on CLOCK_BOOTTIME (the clock Nano's elapsedRealtime reads), and the launch's
+// definition once the game's first frame reached the plane hook ("" until then). Nano's Linux
+// LaunchWatch (nano/platform/linux/LaunchWatch.cpp) reads them with sys.thimsy.game.definition.
+constexpr const char* kKeyGameStartMs = "sys.thimsy.game.start_ms";
+constexpr const char* kKeyGameDrawn = "sys.thimsy.game.drawn";
+// The overlay's own `path none no-hook`: no hook connected by first_frame_timeout_s, so no frame.
+// Any other `path` comes from the hook, which connects at the game's first flip.
+constexpr const char* kNoHookWhy = "no-hook";
 
 constexpr int kExitDone = 0;
 constexpr int kExitSpawnFailed = 1;
@@ -72,6 +81,7 @@ struct StageSetup {
     bool rescue = false;        // start and keep `thimsy-rescue` beside it (only with the overlay)
     bool watchOutput = false;   // the launch's output is an external one (Output.h)
     std::string display = "kms";
+    long long bootMs = 0;       // the stage's start on CLOCK_BOOTTIME (kKeyGameStartMs); 0: not written
 };
 
 class StageCore {
@@ -118,6 +128,8 @@ class StageCore {
     const Respawner& overlay() const { return overlay_; }
     const Respawner& rescue() const { return rescue_; }
     bool rescueActive() const { return rescueActive_; }
+    // The game's first frame reached the plane hook (the first `path` from it).
+    bool drawn() const { return drawn_; }
     const Watchdog& watchdog() const { return watchdog_; }
     const std::string& path() const { return path_; }
 
@@ -154,6 +166,7 @@ class StageCore {
     bool mainExited_ = false;
     bool killPending_ = false;      // the stage killed the overlay to restart it
     bool rescueActive_ = false;     // thimsy-rescue said its menu is up
+    bool drawn_ = false;            // the game's first frame was reported (kKeyGameDrawn)
     bool stopping_ = false;         // finish(): waiting for the overlay and the rescue to exit
     Ms overlayStopAt_ = kNever;     // SIGKILL to a child (overlay, rescue) that ignored SIGTERM
     Ms exitAt_ = kNever;            // exit even if a child's exit never shows

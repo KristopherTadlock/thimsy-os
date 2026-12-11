@@ -496,3 +496,76 @@ TEST(StageCore, StatusNamesTheRescue) {
     Running plain(false);
     EXPECT_EQ(plain.reply(10, "status").find("rescue="), std::string::npos);
 }
+
+// ---- The launch guard's Linux signal (nano-144 launchhang-7, C3; DECISIONS.md CU-W40-C3) ----
+
+TEST(StageCore, TheLaunchGuardKeysAreTheOnesNanoReads) {
+    // nano/platform/linux/LaunchWatch.cpp reads these names; a rename on one side alone breaks the guard.
+    EXPECT_STREQ(kKeyGameDrawn, "sys.thimsy.game.drawn");
+    EXPECT_STREQ(kKeyGameStartMs, "sys.thimsy.game.start_ms");
+    EXPECT_STREQ(kNoHookWhy, "no-hook");
+}
+
+TEST(StageCore, StartClearsTheFirstFrameAndWritesTheStart) {
+    StageSetup s = setupFor(false);
+    s.bootMs = 123456;
+    StageCore c(StageConfig(), s);
+    Acts a = c.start(0);
+    ASSERT_EQ(count(a, ActKind::SetKey, kKeyGameDrawn), 1);
+    EXPECT_EQ(a[indexOf(a, ActKind::SetKey, kKeyGameDrawn)].value, "");
+    ASSERT_EQ(count(a, ActKind::SetKey, kKeyGameStartMs), 1);
+    EXPECT_EQ(a[indexOf(a, ActKind::SetKey, kKeyGameStartMs)].value, "123456");
+    EXPECT_LT(indexOf(a, ActKind::SetKey, kKeyGameStartMs), indexOf(a, ActKind::SpawnGame));
+    EXPECT_FALSE(c.drawn());
+}
+
+TEST(StageCore, NoStartIsWrittenWithoutABootClock) {
+    StageCore c(StageConfig(), setupFor(false));   // bootMs 0
+    Acts a = c.start(0);
+    EXPECT_EQ(count(a, ActKind::SetKey, kKeyGameStartMs), 0);
+    EXPECT_EQ(count(a, ActKind::SetKey, kKeyGameDrawn), 1);
+}
+
+TEST(StageCore, TheHooksFirstPathIsTheGamesFirstFrameOnce) {
+    Running r(false);
+    Acts a = r.verb(100, "path a");
+    ASSERT_EQ(count(a, ActKind::SetKey, kKeyGameDrawn), 1);
+    EXPECT_EQ(a[indexOf(a, ActKind::SetKey, kKeyGameDrawn)].value, "ppsspp");   // the launch's definition
+    EXPECT_TRUE(r.core.drawn());
+    EXPECT_EQ(count(r.verb(200, "path b"), ActKind::SetKey, kKeyGameDrawn), 0);
+    EXPECT_EQ(count(r.verb(300, "path a"), ActKind::SetKey, kKeyGameDrawn), 0);
+}
+
+TEST(StageCore, TheHooksPathNoneStillMeansItDrew) {
+    // The hook connects only after it attached at a flip, so even its `path none` follows a frame.
+    Running r(false);
+    Acts a = r.verb(100, "path none static binary");
+    EXPECT_EQ(count(a, ActKind::SetKey, kKeyGameDrawn), 1);
+    EXPECT_TRUE(r.core.drawn());
+}
+
+TEST(StageCore, TheOverlaysNoHookReportIsNotAFrame) {
+    Running r(false);
+    Acts a = r.verb(10000, "path none no-hook");
+    EXPECT_EQ(count(a, ActKind::SetKey, kKeyGameDrawn), 0);
+    EXPECT_FALSE(r.core.drawn());
+    // A hook that connects late still counts.
+    a = r.verb(12000, "path a");
+    EXPECT_EQ(count(a, ActKind::SetKey, kKeyGameDrawn), 1);
+    EXPECT_TRUE(r.core.drawn());
+}
+
+TEST(StageCore, TheExitClearsTheLaunchGuardKeys) {
+    StageSetup s = setupFor(false);
+    s.bootMs = 5000;
+    Running r(false, s, true);
+    r.verb(100, "path a");
+    r.core.gameExited(1000);
+    r.core.cgroupEmptied(1100);
+    Acts a = r.core.overlayExited(1200);
+    ASSERT_EQ(count(a, ActKind::Exit, kExitDone), 1);
+    ASSERT_EQ(count(a, ActKind::SetKey, kKeyGameDrawn), 1);
+    EXPECT_EQ(a[indexOf(a, ActKind::SetKey, kKeyGameDrawn)].value, "");
+    ASSERT_EQ(count(a, ActKind::SetKey, kKeyGameStartMs), 1);
+    EXPECT_EQ(a[indexOf(a, ActKind::SetKey, kKeyGameStartMs)].value, "");
+}
