@@ -86,6 +86,10 @@ void writeSettingValue(SettingSource src, const std::string& key,
 // Whether the platform supports the setting: the menus hide a row bound to one it does not.
 bool settingSupported(SettingSource src, const std::string& key);
 
+// A list row's choices on this platform ("value:Label,..."): External Display > Mode without Dual
+// Screen and Mirror where the platform does neither (settingrows::listOptionsShown, CU-W40-C8-3).
+std::string settingsListOptions(const SettingNode& n);
+
 // A declarative binding from a PS3-XMB settings leaf (matched by label) to a real
 // backing setting. options uses the parseListOptions "value:Label,..." format; a
 // toggle is just a two-entry list. Defined in NanoMenuPS3Menu.cpp.
