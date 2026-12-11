@@ -46,6 +46,7 @@
 #include <thimsy/atomic_file.h>
 #include <thimsy/json.h>
 
+#include "NanoCanvasTurn.h"     // canvasturn::homeTurnFor (ORIENT W40-D4b)
 #include "NanoDisplayColour.h"  // DISPLAY-2
 #include "NanoDisplayTarget.h"  // nanodisplay::kArrangedProp
 
@@ -354,6 +355,13 @@ class LinuxDisplay : public nanoplat::Display {
         } else if (rotation_ >= 0) {
             kms_->setRotationDeg(rotation_);
         }
+        // The Screen Orientation row's turn of the home (Display.h): the panel's only.
+        const int turn = onOutput_ ? 0 : android::canvasturn::homeTurnFor(prop(kHomeOrientationKey));
+        kms_->setHomeTurnDeg(turn);
+        if (turn != homeTurnLogged_) {
+            homeTurnLogged_ = turn;
+            ALOGI("rotation: the home turned %d degrees more (Screen Orientation)", turn);
+        }
     }
 
     // What Nano shows (Display.h): the session compares it with what it named; arranged is the key
@@ -578,6 +586,7 @@ class LinuxDisplay : public nanoplat::Display {
     bool scannedOut_ = false;  // startScanout found a display (so an inactive one was stopped since)
     bool chosen_ = false;
     int rotation_ = -1;  // degrees, or -1: leave what drmEarlySplash set
+    int homeTurnLogged_ = 0;
     bool panelAsked_ = false;  // the panel asked for a dock notice (askPanelForNotice)
     std::string output_;       // the connector the session named at start; "" for the panels
     bool onOutput_ = false;    // that connector is lit (else the panels are)

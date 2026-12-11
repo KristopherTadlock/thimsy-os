@@ -68,6 +68,8 @@ int sDrmFd = -1;
 std::vector<DrmDisplay> sDrmDisplays;
 bool sDrmActive = false;
 int sDrmRotationDeg = 0;
+int sDrmHomeTurnDeg = 0;   // the Screen Orientation row's turn of the home (NanoMenuDrm.h; ORIENT W40-D4b)
+int drmContentTurnDeg() { return android::canvasturn::contentTurn(sDrmRotationDeg, sDrmHomeTurnDeg); }
 bool sDrmZeroCopy = false;
 bool sDrmGlRotation = false;
 bool sDrmYFlipForPrime = false;
@@ -504,7 +506,7 @@ void nanoSetCanvasTurn(int deg, int canvasW, int canvasH) {
     sDrmGlRotation = true;
 }
 
-int nanoTargetTurnDeg() { return sDrmActive ? sDrmRotationDeg : sCanvasTurnDeg; }
+int nanoTargetTurnDeg() { return sDrmActive ? drmContentTurnDeg() : sCanvasTurnDeg; }
 
 bool nanoTargetTurned() { return (sDrmActive && sDrmGlRotation) || sCanvasTurnDeg != 0; }
 

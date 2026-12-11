@@ -32,6 +32,7 @@
 #include "Boot.h"  // W6-boot
 #include "Capabilities.h"  // W6-caps
 #include "Settings.h"  // W6-caps
+#include "ControlKeys.h"  // the session's restart-nano, for the Screen Orientation (W40-D4b)
 #include "Emulators.h"  // W8-EMU
 #include "GamePause.h"  // W28-android-pause
 #include "ExternalPads.h"  // W31-external-controllers
@@ -51,7 +52,9 @@ std::unique_ptr<nanoplat::Platform> nanoplat::createPlatform(const PlatformArgs&
     platform->caps = nanolinux::caps::create();  // W6-caps: only what Linux implements
     // W6-caps: Nano's preferences; unknown keys fail closed. The Wi-Fi and Bluetooth switches go
     // through the actions above (Platform declares actions before settings, so they outlive it).
-    platform->settings = nanolinux::settings::create(platform->actions.get());
+    // A new Screen Orientation turn starts Nano again, through the session (ORIENT W40-D4b).
+    platform->settings = nanolinux::settings::create(
+            platform->actions.get(), []() { nanolinux::controlkeys::sessionRequest("restart-nano"); });
     platform->emulators = nanolinux::makeEmulators();  // W8-EMU: the image's cores; no apps
     platform->pause = nanolinux::gamepause::create();  // W28-android-pause: the stage's pause and resume
     platform->pads = nanolinux::externalpads::create();  // W31-external-controllers: thimsy-padd's pads

@@ -150,6 +150,13 @@ extern int sDrmFd;
 extern std::vector<DrmDisplay> sDrmDisplays;
 extern bool sDrmActive;
 extern int sDrmRotationDeg;
+// The user's turn of the DRM-direct home on top of the install rotation (the Screen Orientation row,
+// NanoCanvasTurn.h homeTurnFor; ORIENT W40-D4b). A platform sets it before readyToRun (Linux's
+// Display); 0 where the platform turns the home another way (Android: WindowManager) or not at all.
+extern int sDrmHomeTurnDeg;
+// The turn the DRM-direct home draws with: sDrmRotationDeg and sDrmHomeTurnDeg (canvasturn::contentTurn).
+// sDrmRotationDeg alone stays the panel's install, which the PRIME y-flip rule reads.
+int drmContentTurnDeg();
 extern bool sDrmZeroCopy;
 extern bool sDrmGlRotation;
 extern bool sDrmYFlipForPrime;
@@ -362,7 +369,7 @@ void nanoSetOverlayRenderRotation(int rot);
 // turn (0, 90, 180, 270) and its size. A turn sets sDrmRotMat to the home's install matrix for it
 // (less the scanout y-flip) and sDrmGlRotation; 0 leaves the matrix alone. No-op DRM-direct.
 void nanoSetCanvasTurn(int deg, int canvasW, int canvasH);
-// The turn of what Nano draws into: the DRM-direct panel's install rotation, else a turned canvas's
+// The turn of what Nano draws into: the DRM-direct home's (drmContentTurnDeg), else a turned canvas's
 // (0 when neither turns).
 int nanoTargetTurnDeg();
 // Whether what Nano draws into is turned: the DRM-direct home's GL rotation, or a turned canvas.

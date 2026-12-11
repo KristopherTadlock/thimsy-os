@@ -41,6 +41,7 @@ class NoKms : public nanolinux::display::Kms {
     void finishGpu() override {}
     bool active() const override { return false; }
     void setRotationDeg(int) override {}
+    void setHomeTurnDeg(int) override {}
     std::string panelOrientation() override { return ""; }
     void waitForFlips() override {}
     int disableOverlayPlanes() override { return 0; }

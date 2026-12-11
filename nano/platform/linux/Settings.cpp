@@ -34,6 +34,7 @@
 #include <log/log.h>
 
 #include "Capabilities.h"   // globalShadersShipped (W26-shaders)
+#include "NanoCanvasTurn.h"  // canvasturn::homeTurnFor: the Screen Orientation row (ORIENT W40-D4b)
 #include "shade/GlobalShaderModel.h"   // GS_KEY_PREFIX: the global shader settings (W26-shaders)
 #include "thimsy/padd_protocol.h"
 
@@ -44,11 +45,17 @@ namespace {
 
 using nanoplat::SettingSource;
 
+// The Screen Orientation row and where Nano shows (display/Display.h's kHomeOrientationKey and
+// kShownKey; not included here, so the settings build without the display).
+constexpr const char kHomeOrientationKey[] = "persist.gammaos.nano.orientation";
+constexpr const char kShownKey[] = "sys.thimsy.display.shown";
+constexpr const char kShownPanel[] = "panel";
+
 // Nano's own preferences that settings rows or the dispatcher's callers read and write: their only
 // reader is Nano itself (docs/linux/audit-2026-11-26/inv_props.md class 1a, checked against each
 // key's readers). Sorted by strcmp, for the binary search (settings_test checks it). Left out on
-// purpose, though named like Nano's: persist.gammaos.nano.orientation and orient_mode
-// (WindowManager), ctrl_screen (inputflinger), mode_quick_settings (PhoneWindowManager on
+// purpose, though named like Nano's: orient_mode (WindowManager; Screen Orientation, Nano's home
+// turn on Linux, is settings.d/orientation-home.inc's), ctrl_screen (inputflinger), mode_quick_settings (PhoneWindowManager on
 // Android; on Linux thimsy-padd's, so it is in kPaddSettings: PADD-CHORDS S-9),
 // display.reading, display.cal_r/g/b (LiveDisplay, through the framework bridge) and
 // display.saturation (Android's colour matrix), which Linux's display applies where the CRTC has a
@@ -565,8 +572,8 @@ Resolved resolve(SettingSource source, const std::string& key, bool shaders, con
 
 class LinuxSettings : public nanoplat::Settings {
  public:
-    explicit LinuxSettings(nanoplat::SystemActions* radios)
-        : radios_(radios), shaders_(nanolinux::caps::globalShadersShipped()), caps_(nanolinux::caps::create()) {}
+    LinuxSettings(nanoplat::SystemActions* radios, RestartHome restartHome)
+        : radios_(radios), restartHome_(restartHome), shaders_(nanolinux::caps::globalShadersShipped()), caps_(nanolinux::caps::create()) {}
 
     bool supports(SettingSource source, const std::string& key) const override {
         return radio(source, key) != nullptr || !resolve(source, key, shaders_, caps_.get()).store.empty();
@@ -595,6 +602,8 @@ class LinuxSettings : public nanoplat::Settings {
             refusedOnce(source, key, "is not supported on Linux");
             return false;
         }
+        const bool homeOrientation = source == SettingSource::kProp && key == kHomeOrientationKey;
+        const int turnBefore = homeOrientation ? android::canvasturn::homeTurnFor(getProp(r.store.c_str())) : 0;
         std::string stored;
         if (!encode(r.encoding, value, &stored)) {
             ALOGW("settings: %s %s: not a value it takes (%zu bytes); the write does nothing", sourceName(source),
@@ -606,6 +615,7 @@ class LinuxSettings : public nanoplat::Settings {
                   value.size());
             return false;
         }
+        if (homeOrientation) restartForTurn(turnBefore, android::canvasturn::homeTurnFor(stored));
         return true;
     }
 
@@ -648,7 +658,22 @@ class LinuxSettings : public nanoplat::Settings {
         ALOGW("settings: %s %s %s; the write does nothing", sourceName(source), key.c_str(), why);
     }
 
-    nanoplat::SystemActions* const radios_;  // the platform's; may be null (then no radio is supported)
+    // The Screen Orientation row (Settings.h): the home is laid out at Nano's start, so a new turn
+    // needs a new Nano. Only while Nano shows on the panel (Display.cpp's sys.thimsy.display.shown):
+    // a monitor is never turned, and the next start on the panel reads the row anyway.
+    void restartForTurn(int before, int after) {
+        if (before == after) return;
+        if (!propIs(kShownKey, kShownPanel)) {
+            ALOGI("settings: Screen Orientation turns the home %d degrees from Nano's next start on the panel", after);
+            return;
+        }
+        if (restartHome_ == nullptr) return;
+        ALOGI("settings: Screen Orientation turns the home %d degrees; starting Nano again", after);
+        restartHome_();
+    }
+
+    nanoplat::SystemActions* const radios_;
+    const RestartHome restartHome_;  // the platform's; may be null (then no radio is supported)
     const bool shaders_;  // the image ships the global shaders' runner: their keys are supported (W26-shaders)
     // Answers the fragment rows' gates (CU-REG-NANO): Linux's own rules, read when made.
     const std::unique_ptr<nanoplat::Capabilities> caps_;
@@ -713,8 +738,8 @@ std::vector<std::string> fragmentProblems() {
     return fragmentIndex().problems;
 }
 
-std::unique_ptr<nanoplat::Settings> create(nanoplat::SystemActions* radios) {
-    return std::unique_ptr<nanoplat::Settings>(new LinuxSettings(radios));
+std::unique_ptr<nanoplat::Settings> create(nanoplat::SystemActions* radios, RestartHome restartHome) {
+    return std::unique_ptr<nanoplat::Settings>(new LinuxSettings(radios, restartHome));
 }
 
 }  // namespace settings

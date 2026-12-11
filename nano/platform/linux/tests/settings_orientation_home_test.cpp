@@ -1,0 +1,123 @@
+/*
+ * Copyright (C) 2026 The Thimsy OS Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// ORIENT's home rows (settings.d/orientation-home.inc, W40-D4b) on a scratch property store: the
+// Screen Orientation row is Nano's own preference, and a write that changes the home's turn while
+// Nano shows on the panel starts Nano again; Force Orientation stays unsupported.
+
+#include "Settings.h"
+
+#include <memory>
+#include <string>
+#include <vector>
+
+#include <cutils/properties.h>
+#include <gtest/gtest.h>
+#include <nanocompat/nanocompat.h>
+
+#include "compat_test_util.h"
+
+using compat_test::ScratchDir;
+using nanoplat::SettingSource;
+
+namespace {
+
+constexpr const char kOrientation[] = "persist.gammaos.nano.orientation";
+
+int gRestarts = 0;
+void countRestart() { gRestarts++; }
+
+std::string prop(const char* key) {
+    char v[PROPERTY_VALUE_MAX] = {};
+    property_get(key, v, "<unset>");
+    return v;
+}
+
+class OrientationHomeTest : public ::testing::Test {
+ protected:
+    void SetUp() override {
+        std::string err;
+        ASSERT_TRUE(nanocompat::init(compat_test::storeOptions(dir), &err)) << err;
+        gRestarts = 0;
+        settings = nanolinux::settings::create(nullptr, countRestart);
+        ASSERT_TRUE(settings != nullptr);
+    }
+
+    ScratchDir dir;
+    std::unique_ptr<nanoplat::Settings> settings;
+};
+
+TEST(OrientationHomeRows, TheRowIsAFragmentRow) {
+    const std::vector<std::string> rows = nanolinux::settings::fragmentSettings();
+    bool found = false;
+    for (const std::string& r : rows) found = found || r == std::string("prop ") + kOrientation;
+    EXPECT_TRUE(found);
+    EXPECT_FALSE(nanolinux::settings::isNanoPreference(kOrientation));   // in the fragment, not the base table
+    EXPECT_TRUE(nanolinux::settings::fragmentProblems().empty());
+}
+
+TEST_F(OrientationHomeTest, KeptUnderItsOwnName) {
+    EXPECT_TRUE(settings->supports(SettingSource::kProp, kOrientation));
+    EXPECT_EQ(settings->read(SettingSource::kProp, kOrientation, "landscape"), "landscape");
+    EXPECT_TRUE(settings->write(SettingSource::kProp, kOrientation, "portrait"));
+    EXPECT_EQ(prop(kOrientation), "portrait");
+    EXPECT_EQ(settings->read(SettingSource::kProp, kOrientation, "landscape"), "portrait");
+}
+
+TEST_F(OrientationHomeTest, ForceOrientationStaysUnsupported) {
+    EXPECT_FALSE(settings->supports(SettingSource::kProp, "persist.gammaos.nano.orient_mode"));
+    EXPECT_FALSE(settings->write(SettingSource::kProp, "persist.gammaos.nano.orient_mode", "force_portrait"));
+}
+
+TEST_F(OrientationHomeTest, ANewTurnOnThePanelStartsNanoAgain) {
+    property_set("sys.thimsy.display.shown", "panel");
+    EXPECT_TRUE(settings->write(SettingSource::kProp, kOrientation, "portrait"));
+    EXPECT_EQ(gRestarts, 1);
+    // The same turn again, and Auto (Landscape's turn on Linux) after Landscape: no new start.
+    EXPECT_TRUE(settings->write(SettingSource::kProp, kOrientation, "portrait"));
+    EXPECT_EQ(gRestarts, 1);
+    EXPECT_TRUE(settings->write(SettingSource::kProp, kOrientation, "landscape"));
+    EXPECT_EQ(gRestarts, 2);
+    EXPECT_TRUE(settings->write(SettingSource::kProp, kOrientation, "auto"));
+    EXPECT_EQ(gRestarts, 2);
+    EXPECT_TRUE(settings->write(SettingSource::kProp, kOrientation, "rev_portrait"));
+    EXPECT_EQ(gRestarts, 3);
+}
+
+TEST_F(OrientationHomeTest, OnAMonitorTheTurnWaitsForThePanel) {
+    property_set("sys.thimsy.display.shown", "HDMI-A-1");
+    EXPECT_TRUE(settings->write(SettingSource::kProp, kOrientation, "portrait"));
+    EXPECT_EQ(gRestarts, 0);
+    EXPECT_EQ(prop(kOrientation), "portrait");   // kept, for the next start on the panel
+}
+
+TEST_F(OrientationHomeTest, AnotherKeyStartsNothing) {
+    property_set("sys.thimsy.display.shown", "panel");
+    EXPECT_TRUE(settings->write(SettingSource::kProp, "persist.gammaos.nano.battpct", "1"));
+    EXPECT_EQ(gRestarts, 0);
+}
+
+TEST(OrientationHomeNoRestart, WithoutTheHookTheWriteStillKeeps) {
+    ScratchDir dir;
+    std::string err;
+    ASSERT_TRUE(nanocompat::init(compat_test::storeOptions(dir), &err)) << err;
+    property_set("sys.thimsy.display.shown", "panel");
+    std::unique_ptr<nanoplat::Settings> settings = nanolinux::settings::create(nullptr);
+    EXPECT_TRUE(settings->write(SettingSource::kProp, kOrientation, "rev_landscape"));
+    EXPECT_EQ(prop(kOrientation), "rev_landscape");
+}
+
+}  // namespace
