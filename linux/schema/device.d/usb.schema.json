@@ -1,6 +1,37 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$comment": "A block of device.json (device.schema.json's usb). devicejson.load_schema() inlines it: its definitions join device.schema.json's, and a local $ref in it resolves against the assembled schema. CU-REG-BUILD: the package that owns the block edits this file only.",
-  "description": "The USB controller: gadget (UDC) name, role switch, what the port can be. Stub (CU-REG-BUILD): any object is accepted until MTP-A fills this block.",
-  "type": "object"
+  "$comment": "A block of device.json (device.schema.json's usb). devicejson.load_schema() inlines it: its definitions join device.schema.json's, and a local $ref in it resolves against the assembled schema. CU-REG-BUILD: the package that owns the block edits this file only. Filled by MTP-A (mtp_plan.md section 4.2, stage M2; docs/linux/DECISIONS.md CU-W40-D8-1). thimsy-session's USB module (M4) reads it and publishes sys.thimsy.usb.supported=1 when the gadget block is present and its UDC exists; without it the handheld offers no file transfer and Nano hides the switch (Cap::Mtp).",
+  "description": "The USB device port: the gadget the session builds on it for file transfer to a computer (MTP).",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "gadget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["udc"],
+      "description": "The device port's USB device controller. No block, no MTP.",
+      "properties": {
+        "udc": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._:-]+$",
+          "description": "The UDC's name under /sys/class/udc, written to the gadget's UDC file to bind it (fcc00000.usb on RK3566's first DWC3)."
+        },
+        "role": {
+          "enum": ["peripheral"],
+          "default": "peripheral",
+          "description": "The port's role. Only peripheral is implemented: the session never writes a Type-C port_type or a USB role switch (mtp_plan.md section 4.7)."
+        },
+        "cable": {
+          "enum": ["extcon", "udc"],
+          "default": "extcon",
+          "description": "How the session tells a computer from a charger: extcon, the PHY's BC1.2 cables (SDP or CDP is a computer, DCP a charger); udc, only the UDC's state (configured is a computer)."
+        },
+        "max_speed": {
+          "enum": ["full-speed", "high-speed", "super-speed"],
+          "default": "high-speed",
+          "description": "The gadget's max_speed. umtprd is built without SuperSpeed descriptors, so a SuperSpeed-capable port still says high-speed (mtp_plan.md section 3.3)."
+        }
+      }
+    }
+  }
 }

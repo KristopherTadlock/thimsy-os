@@ -25,8 +25,9 @@ DEVICE_D = LINUX / "schema" / "device.d"
 # The blocks the plan names (linux-catchup-plan-v2, REG-BUILD (4)): moved, then stubs.
 MOVED = ("pad", "panel", "audio", "power", "leds")
 STUBS = ("fan", "sensors", "slide", "usb", "outputs", "gpu", "panels")
-# Stubs their packages have filled; test_<package>.py checks each (fan: test_session_sys.py).
-FILLED = ("fan",)
+# Stubs their packages have filled; test_<package>.py checks each (fan: test_session_sys.py;
+# usb: test_mtp.py).
+FILLED = ("fan", "usb")
 
 
 class DeviceSchemaBlocks(unittest.TestCase):

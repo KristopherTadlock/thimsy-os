@@ -1,0 +1,15 @@
+# USB file transfer (MTP, mtp_plan.md section 3.2, stage M1): the configfs gadget
+# on the device port's DWC3 and uMTP-Responder's FunctionFS, built in (nothing
+# loads modules on hotplug). ROCKNIX's RK3566 config already sets each of these;
+# kernel-critical.d/mtp.conf pins them (DECISIONS.md CU-W40-D8-1).
+# SPDX-License-Identifier: MIT
+CONFIG_POSIX_MQUEUE=y
+CONFIG_USB_GADGET=y
+CONFIG_USB_DWC3=y
+CONFIG_USB_DWC3_DUAL_ROLE=y
+CONFIG_PHY_ROCKCHIP_INNO_USB2=y
+CONFIG_EXTCON=y
+CONFIG_CONFIGFS_FS=y
+CONFIG_USB_CONFIGFS=y
+CONFIG_USB_CONFIGFS_F_FS=y
+CONFIG_USB_F_FS=y

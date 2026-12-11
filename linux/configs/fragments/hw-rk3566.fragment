@@ -47,3 +47,10 @@ BR2_PACKAGE_ROCKCHIP_RKBIN_TPL_FILENAME="bin/rk35/rk3568_ddr_1560MHz_v1.26.bin"
 BR2_PACKAGE_ROCKCHIP_RKBIN_BL31_FILENAME="bin/rk35/rk3568_bl31_v1.44.elf"
 BR2_TARGET_UBOOT_FORMAT_CUSTOM=y
 BR2_TARGET_UBOOT_FORMAT_CUSTOM_NAME="u-boot-rockchip.bin"
+
+# USB file transfer (MTP, mtp_plan.md stage M1; DECISIONS.md CU-W40-D8-1):
+# uMTP-Responder from Buildroot's own package (1.8.1, GPL-3.0+, a separate
+# program the session starts; legal-info keeps its source). The RK3566 pack
+# only, the family whose device port is described (device.json usb.gadget);
+# nothing starts it until the session's MTP (M4) lands.
+BR2_PACKAGE_UMTPRD=y
