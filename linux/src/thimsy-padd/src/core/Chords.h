@@ -173,6 +173,9 @@ struct ChordConfig {
     // sys.thimsy.padd.fn_used as last read: a change while the function button is held counts as a
     // chord (the session used Volume as brightness, C-9b).
     std::string fnUsed;
+    // persist.gammaos.nano.two_finger_quickmenu (nano/NanoTwoFingerTap.h; off by default): a two-finger
+    // tap on the touchscreen over a game opens the Quick Menu (Router::twoFingerTap).
+    bool twoFingerTap = false;
 };
 
 // The settings from the store: prop gives a key's value, "" when unset. hotkey: device.json's

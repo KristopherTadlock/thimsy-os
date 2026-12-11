@@ -3,7 +3,12 @@
 #include "core/Chords.h"
 
 #include "NanoBackHold.h"
+#include "NanoTwoFingerTap.h"
 #include "NanoDeviceKeysRules.h"
+
+// One name for the switch: the shared rule's and the padd contract's (the key padd watches).
+static_assert(thimsy::padd::detail::sameKey(android::twofinger::kProp, thimsy::padd::kTwoFingerTapKey),
+              "two_finger_quickmenu: NanoTwoFingerTap.h and padd_settings.d/chords.inc differ");
 
 namespace padd {
 
@@ -47,6 +52,7 @@ ChordConfig chordConfigFrom(const std::function<std::string(const std::string&)>
     c.gameWithoutStage = !prop(pp::kGamePidKey).empty();
     c.overlay = overlayReaches(prop(pp::kOverlayPathKey));
     c.fnUsed = prop(pp::kFnUsedKey);
+    c.twoFingerTap = android::twofinger::enabled(prop(pp::kTwoFingerTapKey));
     return c;
 }
 
