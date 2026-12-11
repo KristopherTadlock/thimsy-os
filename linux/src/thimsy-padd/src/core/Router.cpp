@@ -77,9 +77,19 @@ void Router::attachSource(int source, const SourceCaps& caps) {
     if (merger_) merger_->attachSource(source, caps);
 }
 
+bool Router::dockWakeTakes(int pad, const SourceEvent& e) {
+    const DockWake::Verdict v = dockWake_.event(pad, e.type, e.code, e.value, now_ / HotkeyRouter::kMs);
+    if (v == DockWake::Verdict::Wake) {
+        host_->route("docked and asleep: a controller's button wakes the device");
+        host_->set(pp::kSessionRequestKey, pp::kDockWakeVerb);
+    }
+    return v != DockWake::Verdict::Pass;
+}
+
 void Router::padEvent(const SourceEvent& e, int64_t nowNs) {
     if (!merger_) return;
     now_ = nowNs;
+    if (dockWakeTakes(dockPadBuiltIn(e.source), e)) return;
     if (android::rumbleroute::isPadPress(e.type, e.code, e.value)) lastPressed_ = kBuiltInPress;
     std::vector<OutEvent> out;
     merger_->process(e, &out);
@@ -131,6 +141,7 @@ void Router::externalEvent(int id, const SourceEvent& e, int64_t nowNs) {
     if (it == pads_.end()) return;
     PadRec& p = it->second;
     now_ = nowNs;
+    if (dockWakeTakes(id, e)) return;
     std::vector<OutEvent> out;
     if (p.merged) {
         if (android::rumbleroute::isPadPress(e.type, e.code, e.value)) lastPressed_ = id;
@@ -179,6 +190,7 @@ void Router::padLeft(int id, int64_t nowNs) {
     // Its mirror or its merge ends (what it held let go first); nobody else moves.
     applyChanges(plan_.leave(id));
     forget(id);
+    dockWake_.padGone(id);
     if (lastPressed_ == id) lastPressed_ = -1;
     publishPlayers();
     runActions();
@@ -640,6 +652,13 @@ void Router::followGame() {
     hot_.setStage(!stagePid.empty());
     asleep_ = host_->get(pp::kPowerStateKey) == "sleeping";
     hot_.setHeld(intercept_, asleep_, now_, &hotOut_);
+    // Dock wake: under a game only; at the home Nano's sleep loop reads the buttons itself.
+    const bool armed = DockWake::armedFrom(host_->get(pp::kDockIdleKey), !launch.empty());
+    if (armed != dockWake_.armed()) {
+        host_->route(armed ? "docked and asleep: a controller's button will wake the device"
+                           : "dock wake off");
+        dockWake_.setArmed(armed);
+    }
 }
 
 void Router::flushHotkeys() {
