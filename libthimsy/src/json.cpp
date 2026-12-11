@@ -470,7 +470,7 @@ bool parse(std::string_view text, Value* out, std::string* err) {
 namespace {
 
 void writeEscapedU(std::string* out, uint32_t u) {
-    char buf[8];
+    char buf[16];
     snprintf(buf, sizeof buf, "\\u%04x", static_cast<unsigned>(u));
     out->append(buf);
 }

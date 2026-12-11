@@ -58,6 +58,9 @@ class Value {
     size_t size() const;  // elements or members; 0 for scalars
     const std::vector<Value>& elements() const;  // empty unless an array
     const Value& operator[](size_t i) const;     // a null Value when out of range
+    // An int index, so a literal (v[0]) is not ambiguous with the const char* key; negative is out
+    // of range.
+    const Value& operator[](int i) const { return (*this)[i < 0 ? SIZE_MAX : static_cast<size_t>(i)]; }
     void push(Value v);  // turns a null into an array
 
     // Objects.

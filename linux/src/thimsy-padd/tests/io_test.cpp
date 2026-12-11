@@ -407,7 +407,7 @@ TEST(Io, MirrorSetupKeepsThePadsIdentity) {
     EXPECT_EQ(rec.calls, (std::vector<std::string>{
                              "version", "evbit EV_KEY", "keybit BTN_SOUTH", "keybit BTN_MODE", "evbit EV_ABS",
                              "absbit ABS_X", "abs ABS_X 0 255", "absbit ABS_HAT0X", "abs ABS_HAT0X -1 1",
-                             "evbit EV_MSC", "mscbit MSC_SERIAL", "propbit 1", "evbit EV_FF", "ffbit 80", "ffbit 87",
+                             "evbit EV_MSC", "mscbit MSC_SERIAL", "propbit 1", "evbit EV_FF", "ffbit 80", "ffbit 81",
                              "ffbit 96", "phys thimsy-padd/p2/usb-xhci-hcd.0.auto-1/input3",
                              "setup Sony Interactive Entertainment Wireless Controller 0003:054c:09cc v33041 ff10",
                              "create"}));

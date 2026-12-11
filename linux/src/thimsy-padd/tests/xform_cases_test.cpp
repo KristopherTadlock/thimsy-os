@@ -158,10 +158,18 @@ TEST(XformCases, TheConfigThroughPaddsNames) {
     for (const Value& c : section("config")) {
         const px::Config cfg = xformConfigFrom(store(c.find("settings")));
         EXPECT_EQ(cfg.identity(), c["identity"].asBool());
-        if (c.find("invert_left")) EXPECT_EQ(cfg.invertLeft, c["invert_left"].asBool());
-        if (c.find("analog_to_dpad")) EXPECT_EQ(cfg.analogToDpad, c["analog_to_dpad"].asBool());
-        if (c.find("sensitivity")) EXPECT_EQ(cfg.sensitivity, num(c["sensitivity"]));
-        if (c.find("dpad_threshold")) EXPECT_EQ(cfg.dpadThreshold, num(c["dpad_threshold"]));
+        if (c.find("invert_left")) {
+            EXPECT_EQ(cfg.invertLeft, c["invert_left"].asBool());
+        }
+        if (c.find("analog_to_dpad")) {
+            EXPECT_EQ(cfg.analogToDpad, c["analog_to_dpad"].asBool());
+        }
+        if (c.find("sensitivity")) {
+            EXPECT_EQ(cfg.sensitivity, num(c["sensitivity"]));
+        }
+        if (c.find("dpad_threshold")) {
+            EXPECT_EQ(cfg.dpadThreshold, num(c["dpad_threshold"]));
+        }
         if (c.find("user_cal")) {
             std::set<int> axes;
             for (const auto& kv : cfg.userCal) axes.insert(kv.first);

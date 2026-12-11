@@ -136,8 +136,11 @@ TEST(ShadercPragma, Table) {
             EXPECT_EQ(Fail::Parse, r.fail);
             EXPECT_NE(std::string::npos, r.error.find(c.error)) << r.error;
         }
-        if (c.warning) EXPECT_TRUE(anyContains(r.warnings, c.warning));
-        else if (r.ok) EXPECT_FALSE(anyContains(r.warnings, "thimsy_target"));
+        if (c.warning) {
+            EXPECT_TRUE(anyContains(r.warnings, c.warning));
+        } else if (r.ok) {
+            EXPECT_FALSE(anyContains(r.warnings, "thimsy_target"));
+        }
     }
 }
 

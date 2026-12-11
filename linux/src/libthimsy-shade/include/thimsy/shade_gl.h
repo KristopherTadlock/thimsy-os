@@ -71,7 +71,7 @@ ts_bundle* ts_bundle_load_ex(const char* dir, gs_status* status, char* err, size
 void ts_bundle_free(ts_bundle* b);
 const ts_manifest* ts_bundle_manifest(const ts_bundle* b);
 /* The bundle's folder, as given to ts_bundle_load. */
-const char* ts_bundle_dir(const ts_bundle* b);
+const char* ts_bundle_loaded_dir(const ts_bundle* b);
 
 /* What the context offers, read with ts_gl_caps_query in the context that will run the chain. */
 typedef struct {

@@ -406,7 +406,12 @@ $(HL_O)/glstub/glstub_test_gen.o: $(HL_O)/glstub/glstub_test_gen.c | host-guard 
 hl_extra_glstub_test := $(HL_O)/obj/test/host/glstub/glue.o $(HL_O)/glstub/glstub_test_gen.o
 # commitLaunch's sequences (G7-launch-a) through the firmware's launcher, the moved writes
 # (G7-launch-b): a [firmware] file, built here against the property shims.
-hl_extra_launch_commit_test := $(HL_O)/obj/platform/firmware/Launcher.o
+# The launcher reads RetroArch's launch config through NanoRaConfig.cpp (nano-144's romseed49),
+# which records its migrations in NanoOwnedFiles.cpp (JSON through NanoJson.cpp).
+hl_extra_launch_commit_test := $(HL_O)/obj/platform/firmware/Launcher.o $(HL_O)/obj/NanoRaConfig.o $(HL_O)/obj/NanoOwnedFiles.o $(HL_O)/obj/NanoJson.o
+$(HL_O)/obj/NanoRaConfig.o: HL_WARN := $(UNIT_WARN)
+$(HL_O)/obj/NanoOwnedFiles.o: HL_WARN := $(UNIT_WARN)
+$(HL_O)/obj/NanoJson.o: HL_WARN := $(UNIT_WARN)
 # The firmware's boot answers (W6-boot), the moved code: a [firmware] file, built here against the
 # property shims, the binder stubs (and their log line) and the kernel's DRM uapi header.
 hl_extra_fake_boot_test := $(HL_O)/obj/platform/firmware/Boot.o $(HL_O)/obj/compat/stubs/src/stub_log.o
