@@ -29,7 +29,8 @@ PYTHON ?= python3
 SRC := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 LIBTHIMSY ?= $(abspath $(SRC)/../../../libthimsy)
 # Nano's shared shader-compile contract (nano/shade/ShadeCompile.h and the headers it includes;
-# modules/ShaderCompile.h), included as "shade/ShadeCompile.h".
+# modules/ShaderCompile.h), included as "shade/ShadeCompile.h", and the write buffer's rules
+# (nano/NanoWriteBufferCap.h; modules/WriteBuffer.h).
 NANO ?= $(abspath $(SRC)/../../../nano)
 CXX ?= g++
 
