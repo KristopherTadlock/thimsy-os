@@ -463,6 +463,16 @@ Ms ModuleHost::closeGame(bool now) {
     return 0;
 }
 
+std::string ModuleHost::releaseDrive(const std::string& id) {
+    for (size_t i = 0; i < entries_.size(); ++i) {
+        if (!entries_[i].running) continue;
+        std::string why;
+        call(i, "release drive", [&] { why = entries_[i].module->releaseDrive(*entries_[i].ctx, id); });
+        if (!why.empty()) return why;
+    }
+    return "";
+}
+
 void ModuleHost::launchReady() {
     const size_t i = launchOwner_;
     if (i == kNoOwner || i >= entries_.size()) {

@@ -74,6 +74,8 @@ constexpr const char kFfsDir[] = "/run/thimsy/usb/ffs";
 constexpr const char kFfsName[] = "mtp";              // functions/ffs.mtp; mount -t functionfs mtp
 constexpr const char kConfFile[] = "/run/thimsy/usb/umtprd.conf";
 constexpr const char kPidFile[] = "/run/thimsy/usb/umtprd.pid";
+// What the running responder and the slot binds hold, kept for a session that restarts (renderKept).
+constexpr const char kKeptFile[] = "/run/thimsy/usb/slots";
 constexpr const char kSlotRoot[] = "/run/thimsy/mtp";
 constexpr const char kQueueName[] = "/umtprd";       // umtprd's POSIX message queue
 // Buildroot's umtprd.mk installs it here [guess until the first image; the E2E's tool directory
@@ -95,6 +97,8 @@ constexpr unsigned kProductId = 0x0100;
 constexpr Ms kBindFirstMs = 100;     // the first bind try, after the responder starts
 constexpr Ms kBindRetryMs = 100;
 constexpr Ms kBindWindowMs = 2000;   // then failed:bind [guess; M0]
+constexpr Ms kReleaseWindowMs = 2000;   // an eject's plain umount of the slot, retried this long [guess; M0]
+constexpr Ms kReleaseRetryMs = 100;
 constexpr Ms kPollMs = 1000;         // the UDC's state, while a connection is up or coming up
 constexpr Ms kSteadyMs = 60000;      // a connection this long resets the back-off
 // The back-off before the n-th try again (n from 1).
@@ -170,6 +174,11 @@ class SlotTable {
     // changes in slot order, emptyings before fillings; *unplaced gets the ids that found no slot.
     std::vector<Change> update(const std::vector<Drive>& drives, std::vector<std::string>* unplaced = nullptr);
     const SlotFill& at(size_t slot) const { return fill_[slot]; }
+    // A session that adopts a live connection puts back what the slot held (renderKept): the
+    // filling's new generation.
+    uint64_t seed(size_t slot, const std::string& id, const std::string& path, bool readOnly);
+    // The slot that holds the drive, or kSlotCount.
+    size_t slotOf(const std::string& id) const;
     // Each slot's generation, for SlotSync.
     std::array<uint64_t, kSlotCount> gens() const;
 
@@ -189,6 +198,14 @@ class SlotSync {
     // A new responder starts with the slots as wanted (its config was rendered from them).
     void started(const std::array<uint64_t, kSlotCount>& want) { have_ = want_ = want; }
     void want(const std::array<uint64_t, kSlotCount>& want) { want_ = want; }
+    // An adopted responder: what it has, as kept (kStale for a drive it still shows that is no
+    // longer bound: an unmount first).
+    void adopt(const std::array<uint64_t, kSlotCount>& have, const std::array<uint64_t, kSlotCount>& want) {
+        have_ = have;
+        want_ = want;
+    }
+    const std::array<uint64_t, kSlotCount>& have() const { return have_; }
+    static constexpr uint64_t kStale = ~uint64_t(0);
     // The next message for each slot that differs: an unmount first when the slot had another
     // drive, else a mount. Send them in order; after each one sent, sent(m). Ask again after: a slot
     // that changed drive needs two rounds.
@@ -200,6 +217,24 @@ class SlotSync {
     std::array<uint64_t, kSlotCount> have_{};
     std::array<uint64_t, kSlotCount> want_{};
 };
+
+// ---- What a session that restarts finds ------------------------------------------------------------
+
+// One line per slot that is bound or that the responder still shows:
+//   <slot> TAB <bound 0|1> TAB <responder none|same|stale> TAB <ro 0|1> TAB <id> TAB <path>
+// "same": the responder shows the bound drive; "stale": it shows a drive that is no longer bound.
+struct KeptSlot {
+    size_t slot = 0;
+    bool bound = false;
+    enum class Shown { None, Same, Stale } shown = Shown::None;
+    bool readOnly = false;
+    std::string id;
+    std::string path;
+};
+std::string renderKept(const SlotTable& table, const std::array<uint64_t, kSlotCount>& bound,
+                       const std::array<uint64_t, kSlotCount>& have);
+// Lines that do not parse, or name a path outside /storage, are left out.
+std::vector<KeptSlot> parseKept(const std::string& text);
 
 // ---- umtprd.conf ---------------------------------------------------------------------------------
 
@@ -226,6 +261,8 @@ std::string serialFor(std::string_view unitSerial);
 
 enum class Act { StartResponder, Bind, Unbind, StopResponder, BumpSerial };
 enum class BindResult { Ok, Busy, Error };
+// A slot's plain unmount at an eject: Busy while the responder has a file of the drive open.
+enum class ReleaseResult { Ok, Busy, Error };
 
 class Connection {
  public:
@@ -251,6 +288,10 @@ class Connection {
     void transferOn(Ms now);
     // The session stops: the connection ends.
     void stop(Ms now);
+    // A session that restarts found the UDC bound to the gadget and its umtprd alive: the
+    // connection is up as it was (the UDC's state follows with setUdcState, the cable with
+    // setCable). Nano's first frame is taken as drawn: the connection could not exist otherwise.
+    void adopt(pid_t pid, Ms now);
     // Runs what is due at now (a bind try, a retry).
     void tick(Ms now);
 
