@@ -19296,10 +19296,10 @@ index 410da3d52d9..b99ce1ded39 100644
          char mode[PROPERTY_VALUE_MAX] = {0};
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
 new file mode 100644
-index 00000000000..cb824bee114
+index 00000000000..2e5ef58586b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
-@@ -0,0 +1,1669 @@
+@@ -0,0 +1,1673 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -19332,6 +19332,7 @@ index 00000000000..cb824bee114
 +#include "NanoHotkeyCombo.h"
 +#include "NanoJson.h"
 +#include "NanoPackageMatch.h"
++#include "NanoPadMerge.h"
 +#include "NanoPadStandard.h"
 +#include "NanoSystemsHeal.h"
 +
@@ -20615,6 +20616,9 @@ index 00000000000..cb824bee114
 +    g.pid = num("persist.gammaos.gamepad.device_pid", 0x0b13);
 +    const std::string n = prop("persist.gammaos.gamepad.device_name");
 +    if (!n.empty()) g.name = n;
++    // Merge Controllers is the External Controllers sub-section's one key now (OA-77 F3); the older
++    // persist.gammaos.gamepad.merge stays retired.
++    g.merge = padmerge::mergeOn(prop);
 +    g.hideSource = num("persist.gammaos.gamepad.hide_source", 1) != 0;
 +    return g;
 +}
@@ -20971,7 +20975,7 @@ index 00000000000..cb824bee114
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h
 new file mode 100644
-index 00000000000..cf8f2387be6
+index 00000000000..70a3643a4fc
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h
 @@ -0,0 +1,537 @@
@@ -21088,7 +21092,7 @@ index 00000000000..cf8f2387be6
 +    std::string remap;               // remap_btn: "from:to,..." Linux codes, after the swap
 +    int vid = 0x045e, pid = 0x0b13;  // the virtual device (device_vid / device_pid)
 +    std::string name = "Xbox Wireless Controller";
-+    bool hideSource = true;
++    bool merge = true, hideSource = true;  // merge: Merge Controllers (NanoPadMerge.h's key, OA-77)
 +};
 +
 +// One physical pad as its maker built it, from the device table (the other half of HOTKEYS.md,
@@ -253253,10 +253257,10 @@ index 00000000000..a064121d604
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
 new file mode 100644
-index 00000000000..5ba416e2ef4
+index 00000000000..7ee99ee5362
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
-@@ -0,0 +1,2465 @@
+@@ -0,0 +1,2464 @@
 +// The button map's per-emulator readers on fixture trees laid out like the device (T1, T2), and
 +// build()'s rows through the pad model. Each fixture is an excerpt of a shipped config (RetroArch's
 +// payload) or written from the emulator's format at the shipped version (button_map_overlay_plan.md §3).
@@ -255430,8 +255434,7 @@ index 00000000000..5ba416e2ef4
 +    nanotest::TempDir t("bmaplinux");
 +    const std::string r = realDir(t);
 +    copyTree(nanotest::fixture("buttonmap/linux/retroarch"), r);
-+    writeFile(r + kLinuxRaCfg, slurp(r + kLinuxRaCfg) + "joypad_autoconfig_dir = \"~/.config/retroarch/autoconfig\"
-+");
++    writeFile(r + kLinuxRaCfg, slurp(r + kLinuxRaCfg) + "joypad_autoconfig_dir = \"~/.config/retroarch/autoconfig\"\n");
 +    const ReaderEnv e = linuxEnvAt(r);
 +    const PadModel pad = thimsyPad();
 +    const Context c = game("retroarch", "snes", "snes9x");
@@ -279255,7 +279258,7 @@ index 00000000000..cc39166f500
 +}  // namespace nanotest
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/nano_test_zip.h b/frameworks/base/cmds/gammaos-nano/test/unit/nano_test_zip.h
 new file mode 100644
-index 00000000000..8040178d45b
+index 00000000000..793d91f8c46
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/nano_test_zip.h
 @@ -0,0 +1,79 @@
@@ -279332,7 +279335,7 @@ index 00000000000..8040178d45b
 +inline bool writeFile(const std::string& path, const void* data, size_t n) {
 +    FILE* f = fopen(path.c_str(), "wb");
 +    if (!f) return false;
-+    const bool ok = fwrite(data, 1, n, f) == n;
++    const bool ok = n == 0 || fwrite(data, 1, n, f) == n;  // an empty member: no data pointer
 +    return fclose(f) == 0 && ok;
 +}
 +inline bool writeFile(const std::string& path, const std::vector<uint8_t>& d) { return writeFile(path, d.data(), d.size()); }

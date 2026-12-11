@@ -111,7 +111,7 @@ struct GamepadState {
     std::string remap;               // remap_btn: "from:to,..." Linux codes, after the swap
     int vid = 0x045e, pid = 0x0b13;  // the virtual device (device_vid / device_pid)
     std::string name = "Xbox Wireless Controller";
-    bool hideSource = true;
+    bool merge = true, hideSource = true;  // merge: Merge Controllers (NanoPadMerge.h's key, OA-77)
 };
 
 // One physical pad as its maker built it, from the device table (the other half of HOTKEYS.md,

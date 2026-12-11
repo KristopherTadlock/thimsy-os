@@ -1429,7 +1429,8 @@ class TestPropsAndFamily(WorldCase):
         (self.w.root / "run").mkdir()
         self.w.run(INITD + "/rcS", env={"THIMSY_FAKE_FAMILY": "rk3566"})
         marks = sorted(p.name for p in (self.w.root / "run/thimsy/boot").iterdir())
-        self.assertEqual(marks, ["rcs-done", "s00-done", "s00-mounts", "s01-done", "s03-done"])
+        self.assertEqual(marks, ["rcs-done", "s00-done", "s00-mounts", "s01-done", "s03-done",
+                                 "s04-done"])
         self.assertIn("thimsy: rcS done", self.w.read("dev/kmsg"))
         tools = [c["tool"] for c in self.w.calls()]
         self.assertLess(tools.index("mount"), tools.index("thimsy-prop"))

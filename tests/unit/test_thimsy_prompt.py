@@ -520,7 +520,15 @@ class Patch(util.TestCase):
         parked = parked[:parked.index("mBannerDrawnGen = mBanner.cur.gen;")]
         for forbidden in ("show_overlay", "drop_input", "qs_summon"):
             self.assertNotIn(forbidden, parked)
-        self.assertLess(parked.index("eglSwapBuffers"), parked.index("t.show(mFlingerSurfaceControl)"))
+        # Shown only after its frame is drawn. The fork's linux branch draws and shows through the
+        # overlay layer seam (CU-OVERLAY-SEAM: present, then setCrop with Show), whose firmware file
+        # makes nano-144's calls; nano-144 calls eglSwapBuffers and SurfaceFlinger's transaction itself.
+        seam = "nanoseam::overlaylayer::present(" in parked
+        if seam:
+            self.assertLess(parked.index("nanoseam::overlaylayer::present("),
+                            parked.index("nanoseam::overlaylayer::Visibility::Show"))
+        else:
+            self.assertLess(parked.index("eglSwapBuffers"), parked.index("t.show(mFlingerSurfaceControl)"))
         # Dual Screen: the parked layer is the monitor's, whatever screen the menu was last on.
         self.assertIn("if (show && mUiOnPanel) uiToPanel(false);", parked)
         self.assertNotIn("!mUiOnPanel && mDisplayShown", parked)
@@ -529,11 +537,19 @@ class Patch(util.TestCase):
         self.assertIn("if (mBannerLayerShown) bannerLayerRelease(false);\n        return;", ring)
         rpost = self.post(f"{NANO}/NanoMenuRender.cpp")
         ringdraw = rpost[rpost.index("void NanoMenu::renderTopFocusRing()"):]
-        self.assertLess(ringdraw.index("if (mBannerLayerShown) bannerLayerRelease(false);"), ringdraw.index("eglSwapBuffers"))
+        swap = "nanoseam::overlaylayer::present(" if seam else "eglSwapBuffers"
+        self.assertLess(ringdraw.index("if (mBannerLayerShown) bannerLayerRelease(false);"), ringdraw.index(swap))
         # Cropped to the banner (upright only), and the crop reset when the layer stops being the banner's.
-        self.assertIn("t.setCrop(mFlingerSurfaceControl, r > l && b > tp ? android::Rect(l, tp, r, b) : android::Rect());", parked)
         release = rend[rend.index("void NanoMenu::bannerLayerRelease(bool hide)"):]
-        self.assertIn("t.setCrop(mFlingerSurfaceControl, android::Rect());   // empty: no crop", release)
+        if seam:
+            self.assertIn("nanoseam::overlaylayer::setCrop(l, tp, r, b,", parked)
+            self.assertIn("nanoseam::overlaylayer::setCrop(0, 0, 0, 0,   // empty: no crop", release)
+            sf = self.added(f"{NANO}/platform/firmware/OverlayLayerSf.cpp")
+            self.assertIn("t.setCrop(gLayer, right > left && bottom > top ? android::Rect(left, top, right, bottom) "
+                          ": android::Rect());", sf)
+        else:
+            self.assertIn("t.setCrop(mFlingerSurfaceControl, r > l && b > tp ? android::Rect(l, tp, r, b) : android::Rect());", parked)
+            self.assertIn("t.setCrop(mFlingerSurfaceControl, android::Rect());   // empty: no crop", release)
         self.assertIn("renderBanner();       // an app's toast", rend)
         self.assertIn("bannerParkedTick();", self.added(f"{NANO}/NanoMenu.cpp"))
         ov = self.added(f"{NANO}/NanoMenuOverlay.cpp")
