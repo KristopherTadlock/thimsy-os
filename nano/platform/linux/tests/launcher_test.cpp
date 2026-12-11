@@ -1291,6 +1291,39 @@ TEST(LauncherPads, TheAppendConfig) {
     EXPECT_EQ(nanolinux::launcher::retroarchAppend(plan, facts, "/x").find("system_directory"), std::string::npos);
 }
 
+// W40-D2b (CU-W40-D2-4): the keys the image's RetroArch relies on, and the turned panel's.
+TEST(LauncherPads, TheAppendConfigTurnsThePictureWithThePanel) {
+    nanolinux::launcher::LaunchPlan plan;
+    plan.retroarch = true;
+    GameFacts facts;
+    auto lines = [&] { return split(nanolinux::launcher::retroarchAppend(plan, facts, "/x"), '\n'); };
+    auto has = [&](const std::string& line) {
+        const std::vector<std::string> l = lines();
+        return std::find(l.begin(), l.end(), line) != l.end();
+    };
+    EXPECT_TRUE(has("stdin_cmd_enable = \"true\""));
+    EXPECT_TRUE(has("video_driver = \"gl\""));
+    EXPECT_TRUE(has("video_rotation = \"0\""));
+    EXPECT_FALSE(has("menu_enable_widgets = \"false\""));   // a landscape panel keeps RetroArch's own
+    facts.panelRotation = 270;
+    EXPECT_TRUE(has("video_rotation = \"3\""));
+    EXPECT_TRUE(has("menu_enable_widgets = \"false\""));
+    EXPECT_TRUE(has("video_font_enable = \"false\""));
+    EXPECT_TRUE(has("input_overlay_enable = \"false\""));
+    facts.panelRotation = 90;
+    EXPECT_TRUE(has("video_rotation = \"1\""));
+    facts.panelRotation = 45;   // not a quarter turn: none
+    EXPECT_TRUE(has("video_rotation = \"0\""));
+    facts.panelRotation = 90;
+    facts.docked = true;
+    facts.output = "HDMI-A-1";   // a monitor is never turned
+    EXPECT_TRUE(has("video_rotation = \"0\""));
+    EXPECT_FALSE(has("video_font_enable = \"false\""));
+    EXPECT_EQ(nanolinux::launcher::launchRotation(facts), 0);
+    facts.output.clear();   // docked with no connector named: the panel
+    EXPECT_EQ(nanolinux::launcher::launchRotation(facts), 90);
+}
+
 // P-56: one autoconfig folder with the shipped set and padd's Thimsy Gamepad profile.
 TEST(LauncherPads, TheAutoconfigFolder) {
     compat_test::ScratchDir d;
