@@ -1,0 +1,75 @@
+# Builds and runs the fork's host tests on Ubuntu (docs/linux, W40-A3): tests/run.sh quick, nano,
+# linux and cxx, with the libraries the http, overlay, media, archive, PDF and image tests need
+# (libcurl, EGL and GLES, libdrm, GBM, FFmpeg, libarchive, ALSA, FUSE 3, Poppler, GoogleTest,
+# tinyxml2 and the image libraries), and Nano's Linux program through CMake with the image's
+# feature switches. Nothing here needs the ARC-D.
+name: Host tests
+
+on:
+  push:
+    branches: [linux-next]
+  # Pull requests into linux-next only: a stack of pull requests runs once, at its bottom.
+  pull_request:
+    branches: [linux-next]
+    paths: ["nano/**", "libthimsy/**", "linux/**", "tests/**", "tools/**", "patches/**",
+            ".github/workflows/host-tests.yml"]
+  workflow_dispatch:
+
+# Read-only token: nothing here pushes, comments or releases.
+permissions:
+  contents: read
+
+concurrency:
+  group: host-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  host:
+    name: Host tests (Ubuntu 24.04, GCC 13)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      # Pinned to a full commit SHA, as installer.yml's "Pinned actions" job checks for every workflow.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install the build and test libraries
+        run: |
+          sudo apt-get update -q
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
+            build-essential cmake pkg-config python3 util-linux \
+            libssl-dev zlib1g-dev libpng-dev \
+            libcurl4-openssl-dev libegl-dev libgles-dev libdrm-dev libgbm-dev \
+            libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libswresample-dev \
+            libarchive-dev libasound2-dev libfuse3-dev libpoppler-cpp-dev libgtest-dev \
+            libtinyxml2-dev libjpeg-turbo8-dev libwebp-dev libgif-dev libavif-dev
+
+      # The base Nano's patch is made against (a partial clone of the GammaOS tree), so the patch
+      # checks run and check-unit's programs that read the base's assets get NANO_DATA.
+      - name: Fetch and compose the Nano base
+        run: |
+          python3 tools/nano-tree/nano_tree.py fetch
+          python3 tools/nano-tree/nano_tree.py compose work/nano-composed
+
+      - name: Quick tests
+        run: tests/run.sh quick
+
+      - name: Nano tree tests
+        run: tests/run.sh nano
+
+      - name: Linux tests
+        run: tests/run.sh linux
+
+      # build_guard.sh notes, and does not refuse, the WSL-only checks on a runner (CU-W40-A3-1), so
+      # cxx runs the whole unit set (check-unit) here.
+      - name: C++ suites
+        run: tests/run.sh cxx
+
+      - name: Nano's Linux program (CMake, the image's switches but zip/7z)
+        run: |
+          cmake -S nano -B build/nano -DCMAKE_BUILD_TYPE=RelWithDebInfo -DNANO_PLATFORM=linux \
+            -DNANO_WITH_MEDIA=ON -DNANO_WITH_PDF=ON -DNANO_WITH_AIRPLANE=ON -DNANO_WITH_RESET_RADIOS=ON \
+            -DNANO_REQUIRE_IMAGE_LIBS=ON -DNANO_BUILD_TESTS=ON -DNANO_DATA="$PWD/work/nano-composed"
+          cmake --build build/nano -j"$(nproc)"
+          ctest --test-dir build/nano --output-on-failure -j"$(nproc)"

@@ -4,6 +4,7 @@
 
 #include <GLES2/gl2ext.h>      // GL_TEXTURE_EXTERNAL_OES
 #include <fcntl.h>
+#include <math.h>           // fmaxf, fminf
 #include <time.h>
 #include <unistd.h>
 #include <chrono>

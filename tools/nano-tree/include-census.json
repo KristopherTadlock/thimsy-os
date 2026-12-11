@@ -188,10 +188,10 @@
   },
   "NanoBiosCatalog.cpp": {
    "includes": [
-    "lib:openssl:openssl/md5.h",
     "lib:openssl:openssl/sha.h",
     "lib:zlib:zlib.h",
-    "nano:NanoBiosCatalog.h"
+    "nano:NanoBiosCatalog.h",
+    "nano:NanoDigest.h"
    ]
   },
   "NanoBiosInstall.cpp": {
@@ -330,11 +330,11 @@
   },
   "NanoButtonMapReaders.cpp": {
    "includes": [
-    "lib:openssl:openssl/md5.h",
     "nano:NanoAppFiles.h",
     "nano:NanoBiosUtil.h",
     "nano:NanoButtonMapArcade.h",
     "nano:NanoButtonMapReaders.h",
+    "nano:NanoDigest.h",
     "nano:NanoJson.h"
    ]
   },
@@ -389,6 +389,11 @@
    "includes": [
     "nano:NanoDeviceKeysRules.h",
     "nano:NanoHotkeyCombo.h"
+   ]
+  },
+  "NanoDigest.h": {
+   "includes": [
+    "lib:openssl:openssl/evp.h"
    ]
   },
   "NanoDiscs.cpp": {
@@ -579,6 +584,7 @@
   },
   "NanoMenu.cpp": {
    "includes": [
+    "lib:egl:EGL/egl.h",
     "lib:egl:EGL/eglext.h",
     "lib:gles:GLES2/gl2.h",
     "lib:gles:GLES2/gl2ext.h",
@@ -613,6 +619,7 @@
     "shim:compat/include/sys/system_properties.h",
     "shim:compat/include/utils/Log.h",
     "shim:compat/include/utils/SystemClock.h",
+    "shim:compat/include/utils/Timers.h",
     "stub:compat/stubs/include/aidl/android/hardware/light/HwLight.h",
     "stub:compat/stubs/include/aidl/android/hardware/light/HwLightState.h",
     "stub:compat/stubs/include/aidl/android/hardware/light/ILights.h",
@@ -857,7 +864,8 @@
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/sys/system_properties.h",
     "shim:compat/include/utils/Log.h",
-    "shim:compat/include/utils/SystemClock.h"
+    "shim:compat/include/utils/SystemClock.h",
+    "shim:compat/include/utils/Timers.h"
    ]
   },
   "NanoMenuIptv.cpp": {
@@ -912,6 +920,7 @@
     "nano:NanoUsbGuard.h",
     "nano:NanoWriteBuffer.h",
     "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/utils/Log.h",
     "stub:compat/stubs/include/binder/IServiceManager.h",
     "stub:compat/stubs/include/utils/String16.h"
    ]
@@ -1023,6 +1032,7 @@
     "shim:compat/include/sys/system_properties.h",
     "shim:compat/include/utils/Log.h",
     "shim:compat/include/utils/SystemClock.h",
+    "shim:compat/include/utils/Timers.h",
     "stub:compat/stubs/include/gui/LayerState.h",
     "stub:compat/stubs/include/gui/Surface.h",
     "stub:compat/stubs/include/gui/SurfaceComposerClient.h",
@@ -1211,7 +1221,8 @@
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/sys/system_properties.h",
     "shim:compat/include/utils/Log.h",
-    "shim:compat/include/utils/SystemClock.h"
+    "shim:compat/include/utils/SystemClock.h",
+    "shim:compat/include/utils/Timers.h"
    ]
   },
   "NanoMenuPS3Particles.cpp": {
@@ -1307,6 +1318,7 @@
     "shim:compat/include/system/thread_defs.h",
     "shim:compat/include/utils/Log.h",
     "shim:compat/include/utils/SystemClock.h",
+    "shim:compat/include/utils/Timers.h",
     "stub:compat/stubs/include/gui/DisplayCaptureArgs.h",
     "stub:compat/stubs/include/gui/Surface.h",
     "stub:compat/stubs/include/gui/SurfaceComposerClient.h",
@@ -1526,6 +1538,7 @@
     "nano:shade/GlobalShaderModel.h",
     "shim:compat/include/android/log.h",
     "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/utils/Log.h",
     "shim:compat/include/utils/SystemClock.h",
     "stub:compat/stubs/include/media/NdkMediaExtractor.h",
     "stub:compat/stubs/include/media/NdkMediaFormat.h"
@@ -1534,8 +1547,8 @@
   "NanoMenuXmb.cpp": {
    "includes": [
     "lib:gles:GLES2/gl2.h",
-    "lib:openssl:openssl/md5.h",
     "nano:NanoBiosUtil.h",
+    "nano:NanoDigest.h",
     "nano:NanoDiscs.h",
     "nano:NanoHotkeys.h",
     "nano:NanoI18n.h",
@@ -4850,9 +4863,9 @@
   "test/unit/NanoButtonMapReaders_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
-    "lib:openssl:openssl/md5.h",
     "nano:NanoButtonMap.h",
     "nano:NanoButtonMapReaders.h",
+    "nano:NanoDigest.h",
     "nano:test/unit/nano_test_fs.h"
    ]
   },
@@ -5675,7 +5688,7 @@
    ],
    "needs": {
     "lib:openssl": [
-     "openssl/md5.h",
+     "openssl/evp.h",
      "openssl/sha.h"
     ],
     "lib:zlib": [
@@ -5854,7 +5867,7 @@
    ],
    "needs": {
     "lib:openssl": [
-     "openssl/md5.h"
+     "openssl/evp.h"
     ]
    }
   },
@@ -7366,7 +7379,7 @@
      "drm_mode.h"
     ],
     "lib:openssl": [
-     "openssl/md5.h"
+     "openssl/evp.h"
     ],
     "stub": [
      "android/hardware_buffer.h",
@@ -8407,7 +8420,7 @@
    ],
    "needs": {
     "lib:openssl": [
-     "openssl/md5.h"
+     "openssl/evp.h"
     ]
    }
   },
