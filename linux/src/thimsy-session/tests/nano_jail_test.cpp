@@ -47,8 +47,8 @@ TEST(NanoJail, NoEmmcNoMasks) {
     EXPECT_TRUE(applyJail({}, {}, &err));  // nothing to mask: no namespace needed
 }
 
-TEST(NanoJail, TheTypeCClassIsAlwaysHidden) {
-    std::vector<std::string> want = {"/sys/class/typec"};
+TEST(NanoJail, TheTypeCClassAndConfigfsAreAlwaysHidden) {
+    std::vector<std::string> want = {"/sys/class/typec", "/sys/kernel/config"};
     EXPECT_EQ(jailDirMasks(), want);
 }
 
@@ -117,8 +117,8 @@ TEST(NanoJail, DirectoriesGetAnEmptyReadOnlyTmpfs) {
     resetFake();
     std::string err;
     ASSERT_TRUE(applyJail({}, jailDirMasks(), &err, kFake));
-    // Even with no eMMC: a namespace of its own, / a slave, the tmpfs, CAP_MKNOD dropped.
-    ASSERT_EQ(gCalls.size(), 4u);
+    // Even with no eMMC: a namespace of its own, / a slave, the two tmpfs, CAP_MKNOD dropped.
+    ASSERT_EQ(gCalls.size(), 5u);
     EXPECT_EQ(gCalls[0].what, std::string("unshare"));
     EXPECT_EQ(gCalls[0].arg, CLONE_NEWNS);
     EXPECT_EQ(gCalls[1].target, std::string("/"));
@@ -134,8 +134,10 @@ TEST(NanoJail, DirectoriesGetAnEmptyReadOnlyTmpfs) {
     EXPECT_TRUE((t.flags & MS_NODEV) != 0);
     EXPECT_TRUE((t.flags & MS_BIND) == 0);   // not a /dev/null bind, which would fail with ENOTDIR
     EXPECT_NE(t.data.find("mode=0555"), std::string::npos);
-    EXPECT_EQ(gCalls[3].what, std::string("dropcap"));
-    EXPECT_EQ(gCalls[3].arg, CAP_MKNOD);
+    EXPECT_EQ(gCalls[3].target, std::string("/sys/kernel/config"));   // the USB gadget is the session's
+    EXPECT_TRUE((gCalls[3].flags & MS_RDONLY) != 0);
+    EXPECT_EQ(gCalls[4].what, std::string("dropcap"));
+    EXPECT_EQ(gCalls[4].arg, CAP_MKNOD);
 }
 
 TEST(NanoJail, FilesAreBoundThenDirectories) {

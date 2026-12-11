@@ -1,0 +1,340 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Thimsy OS contributors
+#include "io/UsbIo.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <mqueue.h>
+#include <signal.h>
+#include <string.h>
+#include <sys/mount.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "core/NanoJail.h"
+#include "io/Proc.h"
+#include "io/Sysfs.h"
+#include "thimsy/atomic_file.h"
+
+namespace thimsy {
+namespace session {
+namespace usb {
+
+namespace {
+
+bool makeDirs(const std::string& path) {
+    for (size_t i = 1; i <= path.size(); i++) {
+        if (i < path.size() && path[i] != '/') continue;
+        const std::string part = path.substr(0, i);
+        if (mkdir(part.c_str(), 0755) != 0 && errno != EEXIST) return false;
+    }
+    return true;
+}
+
+bool writeText(const std::string& path, const std::string& value, std::string* err) {
+    const int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (fd < 0) {
+        if (err) *err = path + ": " + strerror(errno);
+        return false;
+    }
+    const ssize_t n = write(fd, value.data(), value.size());
+    const int e = errno;
+    close(fd);
+    if (n != static_cast<ssize_t>(value.size())) {
+        if (err) *err = path + ": " + strerror(n < 0 ? e : EIO);
+        return false;
+    }
+    return true;
+}
+
+bool isMountPoint(const std::string& path) {
+    struct stat a, b;
+    if (stat(path.c_str(), &a) != 0 || stat((path + "/..").c_str(), &b) != 0) return false;
+    return a.st_dev != b.st_dev;
+}
+
+std::string hex4(unsigned v) {
+    char buf[8];
+    snprintf(buf, sizeof buf, "0x%04x", v & 0xffff);
+    return buf;
+}
+
+class SystemUsbIo : public UsbIo {
+ public:
+    explicit SystemUsbIo(Context& ctx) : ctx_(ctx), fake_(ctx.fakeHw()) {}
+
+    bool udcExists(const std::string& udc) override {
+        struct stat st;
+        return stat(ctx_.path("/sys/class/udc/" + udc).c_str(), &st) == 0;
+    }
+
+    bool prepare(const Gadget& g, const std::string& model, const std::string& serial, std::string* err) override {
+        if (!mountConfigfs(err)) return false;
+        const std::string gd = ctx_.path(kGadgetDir);
+        if (!makeDirs(gd)) {
+            *err = gd + ": " + strerror(errno);
+            return false;
+        }
+        bool ok = writeText(gd + "/idVendor", hex4(kVendorId), err) && writeText(gd + "/idProduct", hex4(kProductId), err) &&
+                  writeText(gd + "/bcdUSB", "0x0200", err) && writeText(gd + "/bcdDevice", "0x0100", err) &&
+                  makeDirs(gd + "/strings/0x409") && writeText(gd + "/strings/0x409/manufacturer", kManufacturer, err) &&
+                  writeText(gd + "/strings/0x409/product", model.empty() ? kFallbackName : model, err) &&
+                  makeDirs(gd + "/configs/c.1/strings/0x409") && writeText(gd + "/configs/c.1/MaxPower", "500", err) &&
+                  writeText(gd + "/configs/c.1/bmAttributes", "0xc0", err) &&
+                  writeText(gd + "/configs/c.1/strings/0x409/configuration", "MTP", err);
+        if (!ok) return false;
+        if (!serial.empty()) writeText(gd + "/strings/0x409/serialnumber", serial, nullptr);
+        // Older kernels have no max_speed attribute; the controller's own limit then holds.
+        std::string e;
+        if (!writeText(gd + "/max_speed", g.maxSpeed, &e)) ctx_.log("max_speed not set: " + e);
+        const std::string fn = gd + "/functions/ffs." + kFfsName;
+        if (!makeDirs(fn)) {
+            *err = fn + ": " + strerror(errno);
+            return false;
+        }
+        const std::string link = gd + "/configs/c.1/ffs." + kFfsName;
+        struct stat st;
+        if (lstat(link.c_str(), &st) != 0 && symlink(fn.c_str(), link.c_str()) != 0) {
+            *err = link + ": " + strerror(errno);
+            return false;
+        }
+        return mountFfs(err) && makeSlotRoot(err);
+    }
+
+    std::string udcState(const std::string& udc) override {
+        std::string s;
+        ctx_.sysfs().readLine("/sys/class/udc/" + udc + "/state", &s);
+        return s;
+    }
+
+    std::string extconState() override {
+        const Sysfs& fs = ctx_.sysfs();
+        for (const std::string& n : fs.list("/sys/class/extcon")) {
+            std::string text;
+            Cable c;
+            if (fs.readAll("/sys/class/extcon/" + n + "/state", &text) && extconCable(text, &c)) return text;
+        }
+        return "";
+    }
+
+    std::string unitSerial() override {
+        for (const char* f : kUnitSerialFiles) {
+            std::string s;
+            if (ctx_.sysfs().readAll(f, &s) && !s.empty()) return s;
+        }
+        return "";
+    }
+
+    BindResult bind(const std::string& udc) override {
+        const std::string file = ctx_.path(std::string(kGadgetDir) + "/UDC");
+        const int fd = open(file.c_str(), O_WRONLY | O_CLOEXEC | (fake_ ? O_CREAT | O_TRUNC : 0), 0644);
+        if (fd < 0) {
+            ctx_.log("cannot open the gadget's UDC: " + std::string(strerror(errno)));
+            return BindResult::Error;
+        }
+        const ssize_t n = write(fd, udc.data(), udc.size());
+        const int e = errno;
+        close(fd);
+        if (n == static_cast<ssize_t>(udc.size())) return BindResult::Ok;
+        if (n < 0 && e == EBUSY) return BindResult::Busy;
+        ctx_.log("cannot bind " + udc + ": " + strerror(n < 0 ? e : EIO));
+        return BindResult::Error;
+    }
+
+    void unbind() override {
+        const std::string file = ctx_.path(std::string(kGadgetDir) + "/UDC");
+        std::string cur;
+        if (!ctx_.sysfs().readLine(std::string(kGadgetDir) + "/UDC", &cur) || cur.empty()) return;
+        std::string err;
+        // configfs takes "" (a newline alone) as unbind.
+        if (!writeText(file, fake_ ? "" : "\n", &err)) ctx_.log("cannot unbind: " + err);
+    }
+
+    bool bindSlot(size_t slot, const SlotFill& fill, std::string* err) override {
+        const std::string to = ctx_.path(slotPath(slot));
+        if (fake_) return fakeLog("bind " + fill.path + " " + slotPath(slot) + (fill.readOnly ? " ro" : " rw"), err);
+        const unsigned long safe = MS_NOSUID | MS_NODEV | MS_NOEXEC;
+        if (mount(fill.path.c_str(), to.c_str(), nullptr, MS_BIND, nullptr) != 0) {
+            *err = "bind " + fill.path + " on " + to + ": " + strerror(errno);
+            return false;
+        }
+        // A bind takes its flags only on a remount.
+        const unsigned long ro = fill.readOnly ? MS_RDONLY : 0;
+        if (mount(nullptr, to.c_str(), nullptr, MS_REMOUNT | MS_BIND | safe | ro, nullptr) != 0) {
+            *err = "remount " + to + ": " + strerror(errno);
+            umount2(to.c_str(), MNT_DETACH);
+            return false;
+        }
+        return true;
+    }
+
+    void unbindSlot(size_t slot) override {
+        const std::string to = ctx_.path(slotPath(slot));
+        if (fake_) {
+            fakeLog("unbind " + slotPath(slot), nullptr);
+            return;
+        }
+        if (umount2(to.c_str(), MNT_DETACH) != 0 && errno != EINVAL) {
+            ctx_.log("cannot detach " + to + ": " + strerror(errno));
+        }
+    }
+
+    pid_t startResponder(const std::string& conf, Services::ExitFn onExit) override {
+        const std::string confPath = ctx_.path(kConfFile);
+        AtomicWriteOptions o;
+        o.durable = false;
+        if (!makeDirs(ctx_.path(kRunDir)) || !writeFileAtomic(confPath, conf, o)) {
+            ctx_.log("cannot write " + confPath);
+            return -1;
+        }
+        if (!fake_ && mq_unlink(kQueueName) != 0 && errno != ENOENT) {
+            ctx_.log("cannot remove the old queue: " + std::string(strerror(errno)));
+        }
+        makeDirs(ctx_.path("/run/thimsy/log"));
+        SpawnSpec s;
+        s.argv = {ctx_.tool(kResponderPath), "-conf", confPath};
+        s.logFile = ctx_.path(kLogFile);
+        s.newSession = true;
+        if (!fake_) {
+            std::vector<std::string> mask, dirs;
+            ctx_.launchJail(&mask, &dirs);
+            s.preExec = [mask, dirs](std::string* err) {
+                return (mask.empty() && dirs.empty()) || applyJail(mask, dirs, err);
+            };
+        }
+        const pid_t pid = ctx_.spawn(std::move(s), std::move(onExit));
+        if (pid > 0) {
+            std::string e;
+            if (!writeText(ctx_.path(kPidFile), std::to_string(pid) + "\n", &e)) ctx_.log(e);
+        }
+        return pid;
+    }
+
+    void stopResponder(pid_t pid) override {
+        if (pid <= 0) return;
+        if (!fake_) kill(-pid, SIGTERM);
+        unlink(ctx_.path(kPidFile).c_str());
+    }
+
+    SendResult send(const std::string& text) override {
+        if (fake_) return fakeLog("mq " + text, nullptr) ? SendResult::Ok : SendResult::Error;
+        const mqd_t q = mq_open(kQueueName, O_WRONLY | O_NONBLOCK | O_CLOEXEC);
+        if (q == static_cast<mqd_t>(-1)) {
+            // Not made yet: the responder makes it at its start.
+            if (errno == ENOENT) return SendResult::Again;
+            ctx_.log("cannot open the responder's queue: " + std::string(strerror(errno)));
+            return SendResult::Error;
+        }
+        const int r = mq_send(q, text.c_str(), text.size() + 1, 0);
+        const int e = errno;
+        mq_close(q);
+        if (r == 0) return SendResult::Ok;
+        if (e == EAGAIN) return SendResult::Again;
+        ctx_.log("cannot send " + text + ": " + strerror(e));
+        return SendResult::Error;
+    }
+
+    void clearLeftover() override {
+        unbind();
+        const pid_t pid = readPidFile(ctx_.path(kPidFile));
+        if (pid > 0 && alive(pid) && cmdline(pid).find("umtprd") != std::string::npos) {
+            ctx_.log("stopping the umtprd a session before left (" + std::to_string(pid) + ")");
+            if (!fake_) kill(-pid, SIGTERM);
+        }
+        unlink(ctx_.path(kPidFile).c_str());
+        if (!fake_) {
+            for (size_t s = 0; s < kSlotCount; ++s) unbindSlot(s);
+        }
+    }
+
+ private:
+    bool mountConfigfs(std::string* err) {
+        const std::string root = ctx_.path(std::string(kConfigfs) + "/usb_gadget");
+        struct stat st;
+        if (stat(root.c_str(), &st) == 0) return true;
+        if (fake_) return makeDirs(root) || (*err = root + ": " + strerror(errno), false);
+        if (mount("none", ctx_.path(kConfigfs).c_str(), "configfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, nullptr) != 0 && errno != EBUSY) {
+            *err = std::string("mount configfs: ") + strerror(errno);
+            return false;
+        }
+        if (stat(root.c_str(), &st) != 0) {
+            *err = "configfs has no usb_gadget (CONFIG_USB_CONFIGFS)";
+            return false;
+        }
+        return true;
+    }
+
+    bool mountFfs(std::string* err) {
+        const std::string dir = ctx_.path(kFfsDir);
+        if (!makeDirs(dir)) {
+            *err = dir + ": " + strerror(errno);
+            return false;
+        }
+        if (fake_ || isMountPoint(dir)) return true;
+        if (mount(kFfsName, dir.c_str(), "functionfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, nullptr) != 0) {
+            *err = std::string("mount functionfs: ") + strerror(errno);
+            return false;
+        }
+        return true;
+    }
+
+    bool makeSlotRoot(std::string* err) {
+        const std::string root = ctx_.path(kSlotRoot);
+        if (!makeDirs(root)) {
+            *err = root + ": " + strerror(errno);
+            return false;
+        }
+        if (fake_) {
+            for (size_t s = 0; s < kSlotCount; ++s) makeDirs(ctx_.path(slotPath(s)));
+            return true;
+        }
+        if (isMountPoint(root)) return true;
+        const unsigned long flags = MS_NOSUID | MS_NODEV | MS_NOEXEC;
+        if (mount("tmpfs", root.c_str(), "tmpfs", flags, "size=64k,mode=0755") != 0) {
+            *err = std::string("mount the slots' tmpfs: ") + strerror(errno);
+            return false;
+        }
+        for (size_t s = 0; s < kSlotCount; ++s) {
+            const std::string dir = ctx_.path(slotPath(s));
+            if (mkdir(dir.c_str(), 0755) != 0 && errno != EEXIST) {
+                *err = dir + ": " + strerror(errno);
+                return false;
+            }
+        }
+        if (mount(nullptr, root.c_str(), nullptr, MS_REMOUNT | flags | MS_RDONLY, "size=64k,mode=0755") != 0 ||
+            mount(nullptr, root.c_str(), nullptr, MS_SHARED, nullptr) != 0) {
+            *err = std::string("make the slots' tmpfs read-only and shared: ") + strerror(errno);
+            return false;
+        }
+        return true;
+    }
+
+    bool fakeLog(const std::string& line, std::string* err) {
+        const std::string path = ctx_.path(kFakeLog);
+        makeDirs(path.substr(0, path.rfind('/')));
+        const int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+        if (fd < 0) {
+            if (err) *err = path + ": " + strerror(errno);
+            return false;
+        }
+        const std::string l = line + "\n";
+        const bool ok = write(fd, l.data(), l.size()) == static_cast<ssize_t>(l.size());
+        close(fd);
+        return ok;
+    }
+
+    Context& ctx_;
+    bool fake_;
+};
+
+}  // namespace
+
+std::unique_ptr<UsbIo> makeUsbIo(Context& ctx) { return std::unique_ptr<UsbIo>(new SystemUsbIo(ctx)); }
+
+}  // namespace usb
+}  // namespace session
+}  // namespace thimsy

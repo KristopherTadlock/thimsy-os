@@ -1,0 +1,457 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Thimsy OS contributors
+//
+// USB file transfer's rules (core/UsbGadget.h; mtp_plan.md M4): the cable from extcon and the UDC,
+// device.json's gadget block, the sixteen slots and which drive takes which, the messages a slot
+// change needs, umtprd.conf, the hashed serial, and the connection's life: after Nano's first
+// frame, one responder per connection, the bind window, the back-off, unplug, chargers and sleep.
+#include <string>
+#include <vector>
+
+#include "core/UsbGadget.h"
+#include "gtest/gtest.h"
+#include "thimsy/json.h"
+
+using namespace thimsy;
+using namespace thimsy::session::usb;
+using thimsy::session::Ms;
+
+namespace {
+
+json::Value parsed(const std::string& text) {
+    json::Value v;
+    EXPECT_TRUE(json::parse(text, &v)) << text;
+    return v;
+}
+
+std::string volume(const std::string& id, const std::string& kind, bool boot, const std::string& state = "mounted",
+                   bool ro = false) {
+    return "{\"id\":\"" + id + "\",\"state\":\"" + state + "\",\"path\":\"/storage/" + id + "\",\"kind\":\"" + kind +
+           "\",\"boot_disk\":" + (boot ? "true" : "false") + ",\"read_only\":" + (ro ? "true" : "false") + "}";
+}
+
+std::vector<Drive> drives(const std::vector<std::string>& vols) {
+    std::string text = "{\"version\":1,\"volumes\":[";
+    for (size_t i = 0; i < vols.size(); ++i) text += (i ? "," : "") + vols[i];
+    return mountedDrives(parsed(text + "]}"));
+}
+
+}  // namespace
+
+TEST(UsbCable, ExtconLines) {
+    Cable c = Cable::Dcp;
+    ASSERT_TRUE(extconCable("USB=1\nUSB-HOST=0\nSDP=1\nCDP=0\nDCP=0\n", &c));
+    EXPECT_EQ(c, Cable::Sdp);
+    ASSERT_TRUE(extconCable("USB=1\nCDP=1\n", &c));
+    EXPECT_EQ(c, Cable::Cdp);
+    ASSERT_TRUE(extconCable("USB=0\nDCP=1\n", &c));   // a charger, whatever else is set
+    EXPECT_EQ(c, Cable::Dcp);
+    ASSERT_TRUE(extconCable("USB=1\n", &c));           // a PHY that reports USB alone
+    EXPECT_EQ(c, Cable::Sdp);
+    ASSERT_TRUE(extconCable("USB=0\nUSB-HOST=0\nSDP=0\n", &c));
+    EXPECT_EQ(c, Cable::None);
+    // Not the device port's: a jack, the host port's.
+    EXPECT_FALSE(extconCable("HEADPHONE=1\nMICROPHONE=0\n", &c));
+    EXPECT_FALSE(extconCable("USB-HOST=1\n", &c));
+    EXPECT_FALSE(extconCable("", &c));
+    EXPECT_TRUE(isComputer(Cable::Sdp));
+    EXPECT_TRUE(isComputer(Cable::Cdp));
+    EXPECT_FALSE(isComputer(Cable::Dcp));
+    EXPECT_FALSE(isComputer(Cable::None));
+}
+
+TEST(UsbCable, TheUdcState) {
+    EXPECT_EQ(udcCable("not attached\n"), Cable::None);
+    EXPECT_EQ(udcCable(""), Cable::None);
+    EXPECT_EQ(udcCable("powered"), Cable::Sdp);
+    EXPECT_EQ(udcCable("configured\n"), Cable::Sdp);
+}
+
+TEST(UsbDevice, TheGadgetBlock) {
+    Gadget g;
+    std::string why;
+    ASSERT_TRUE(gadgetFrom(parsed(R"({"usb":{"gadget":{"udc":"fcc00000.usb","role":"peripheral","cable":"extcon",
+                                     "max_speed":"high-speed"}}})"),
+                           &g, &why))
+        << why;
+    EXPECT_EQ(g.udc, "fcc00000.usb");
+    EXPECT_EQ(g.cable, "extcon");
+    EXPECT_EQ(g.maxSpeed, "high-speed");
+    // The schema's defaults.
+    ASSERT_TRUE(gadgetFrom(parsed(R"({"usb":{"gadget":{"udc":"musb-hdrc.2.auto"}}})"), &g, &why));
+    EXPECT_EQ(g.cable, "extcon");
+    EXPECT_EQ(g.maxSpeed, "high-speed");
+
+    EXPECT_FALSE(gadgetFrom(parsed("{}"), &g, &why));
+    EXPECT_NE(why.find("no usb.gadget"), std::string::npos);
+    EXPECT_FALSE(gadgetFrom(parsed(R"({"usb":{"gadget":{"udc":"../../x"}}})"), &g, &why));
+    EXPECT_FALSE(gadgetFrom(parsed(R"({"usb":{"gadget":{}}})"), &g, &why));
+    EXPECT_FALSE(gadgetFrom(parsed(R"({"usb":{"gadget":{"udc":"a.usb","role":"host"}}})"), &g, &why));
+    EXPECT_NE(why.find("only peripheral"), std::string::npos);
+    EXPECT_FALSE(gadgetFrom(parsed(R"({"usb":{"gadget":{"udc":"a.usb","cable":"typec"}}})"), &g, &why));
+    EXPECT_FALSE(gadgetFrom(parsed(R"({"usb":{"gadget":{"udc":"a.usb","max_speed":"warp"}}})"), &g, &why));
+}
+
+TEST(UsbSlots, SixteenFixedSlots) {
+    ASSERT_EQ(slots().size(), 16u);
+    EXPECT_STREQ(slots()[0].name, "Game card");
+    EXPECT_EQ(slotPath(0), "/run/thimsy/mtp/game");
+    EXPECT_STREQ(slots()[1].name, "SD card");
+    EXPECT_STREQ(slots()[4].name, "SD card 4");
+    EXPECT_STREQ(slots()[5].name, "USB drive 1");
+    EXPECT_EQ(slotPath(15), "/run/thimsy/mtp/usb11");
+    int sd = 0, usb = 0;
+    for (const SlotDef& s : slots()) {
+        if (s.kind == SlotKind::Sd) ++sd;
+        if (s.kind == SlotKind::Usb) ++usb;
+    }
+    EXPECT_EQ(sd, 4);
+    EXPECT_EQ(usb, 11);
+}
+
+TEST(UsbSlots, OnlyMountedDrivesAreOffered) {
+    const std::vector<Drive> d = drives({volume("AAAA-0001", "sd", true), volume("BBBB-0002", "sd", false, "checking"),
+                                         volume("CCCC-0003", "usb", false, "ejected"),
+                                         volume("DDDD-0004", "usb", false, "duplicate"), volume("", "usb", false)});
+    ASSERT_EQ(d.size(), 1u);
+    EXPECT_EQ(d[0].id, "AAAA-0001");
+    EXPECT_EQ(slotKindFor(d[0]), SlotKind::Game);
+    // A path outside /storage is never bound.
+    std::vector<Drive> bad = mountedDrives(parsed(R"({"volumes":[{"id":"X","state":"mounted","path":"/etc"}]})"));
+    EXPECT_TRUE(bad.empty());
+}
+
+TEST(UsbSlots, EachKindTakesTheLowestFreeSlotAndKeepsIt) {
+    SlotTable t;
+    std::vector<std::string> unplaced;
+    auto ch = t.update(drives({volume("G", "sd", true), volume("S1", "sd", false), volume("S2", "sd", false),
+                               volume("U1", "usb", false), volume("V1", "virtio", false)}),
+                       &unplaced);
+    EXPECT_TRUE(unplaced.empty());
+    EXPECT_EQ(ch.size(), 5u);
+    EXPECT_EQ(t.at(0).id, "G");
+    EXPECT_EQ(t.at(1).id, "S1");
+    EXPECT_EQ(t.at(2).id, "S2");
+    EXPECT_EQ(t.at(5).id, "U1");
+    EXPECT_EQ(t.at(6).id, "V1");
+    const uint64_t u1 = t.at(5).gen;
+
+    // U1 stays; S1 goes; a new USB drive takes usb3 (usb1 and usb2 are taken).
+    ch = t.update(drives({volume("G", "sd", true), volume("S2", "sd", false), volume("U1", "usb", false),
+                          volume("V1", "virtio", false), volume("U2", "usb", false)}));
+    ASSERT_EQ(ch.size(), 2u);
+    EXPECT_EQ(ch[0].slot, 1u);              // the emptying first
+    EXPECT_EQ(ch[0].before.id, "S1");
+    EXPECT_TRUE(ch[0].after.empty());
+    EXPECT_EQ(ch[1].slot, 7u);
+    EXPECT_EQ(ch[1].after.id, "U2");
+    EXPECT_EQ(t.at(5).gen, u1);
+    EXPECT_TRUE(t.at(1).empty());
+
+    // A new SD partition fills the freed "SD card" slot.
+    ch = t.update(drives({volume("G", "sd", true), volume("S2", "sd", false), volume("S3", "sd", false),
+                          volume("U1", "usb", false), volume("V1", "virtio", false), volume("U2", "usb", false)}));
+    ASSERT_EQ(ch.size(), 1u);
+    EXPECT_EQ(ch[0].slot, 1u);
+    EXPECT_EQ(ch[0].after.id, "S3");
+}
+
+TEST(UsbSlots, AFullKindLeavesTheDriveOut) {
+    SlotTable t;
+    std::vector<std::string> vols;
+    for (int i = 0; i < 12; ++i) vols.push_back(volume("U" + std::to_string(i), "usb", false));
+    std::vector<std::string> unplaced;
+    t.update(drives(vols), &unplaced);
+    ASSERT_EQ(unplaced.size(), 1u);
+    EXPECT_EQ(unplaced[0], "U11");
+    // U3 goes: the waiting drive takes its slot (usb4).
+    vols.erase(vols.begin() + 3);
+    unplaced.clear();
+    auto ch = t.update(drives(vols), &unplaced);
+    EXPECT_TRUE(unplaced.empty());
+    ASSERT_EQ(ch.size(), 1u);   // one change: the slot went from U3 to U11
+    EXPECT_EQ(ch[0].slot, 8u);
+    EXPECT_EQ(ch[0].before.id, "U3");
+    EXPECT_EQ(ch[0].after.id, "U11");
+}
+
+TEST(UsbSlots, ARemountedDriveIsANewFilling) {
+    SlotTable t;
+    t.update(drives({volume("U", "usb", false)}));
+    const uint64_t first = t.at(5).gen;
+    auto ch = t.update(drives({volume("U", "usb", false, "mounted", true)}));   // now read-only
+    ASSERT_EQ(ch.size(), 1u);
+    EXPECT_EQ(ch[0].before.gen, first);
+    EXPECT_NE(ch[0].after.gen, first);
+    EXPECT_TRUE(t.at(5).readOnly);
+}
+
+TEST(UsbSlots, TheMessagesASlotChangeNeeds) {
+    SlotTable t;
+    t.update(drives({volume("G", "sd", true)}));
+    SlotSync s;
+    s.started(t.gens());
+    EXPECT_TRUE(s.pending().empty());
+
+    t.update(drives({volume("G", "sd", true), volume("U", "usb", false)}));
+    s.want(t.gens());
+    auto m = s.pending();
+    ASSERT_EQ(m.size(), 1u);
+    EXPECT_EQ(m[0].text, "mount:USB drive 1");   // unquoted: uMTP compares the name with strcmp
+    s.sent(m[0]);
+    EXPECT_TRUE(s.inStep());
+
+    t.update(drives({volume("G", "sd", true), volume("U2", "usb", false)}));   // another drive in usb1
+    s.want(t.gens());
+    m = s.pending();
+    ASSERT_EQ(m.size(), 1u);
+    EXPECT_EQ(m[0].text, "unmount:USB drive 1");
+    s.sent(m[0]);
+    m = s.pending();
+    ASSERT_EQ(m.size(), 1u);
+    EXPECT_EQ(m[0].text, "mount:USB drive 1");
+    s.sent(m[0]);
+    EXPECT_TRUE(s.inStep());
+
+    t.update(drives({volume("G", "sd", true)}));
+    s.want(t.gens());
+    m = s.pending();
+    ASSERT_EQ(m.size(), 1u);
+    EXPECT_EQ(m[0].text, "unmount:USB drive 1");
+    EXPECT_LE(m[0].text.size() + 1, 128u);   // uMTP's message size
+}
+
+TEST(UsbConf, TheResponderConfig) {
+    std::array<bool, kSlotCount> filled{};
+    filled[0] = true;
+    filled[5] = true;
+    ConfInfo info;
+    info.product = "Kris's \"ARC\" #1";
+    info.serial = "0123456789ABCDEF";
+    info.version = "0.4.0";
+    const std::string c = renderConf(info, filled);
+    EXPECT_NE(c.find("loop_on_disconnect 0\n"), std::string::npos);
+    EXPECT_NE(c.find("storage \"/run/thimsy/mtp/game\" \"Game card\" \"rw,removable\"\n"), std::string::npos);
+    EXPECT_NE(c.find("storage \"/run/thimsy/mtp/sd\" \"SD card\" \"rw,removable,notmounted\"\n"), std::string::npos);
+    EXPECT_NE(c.find("storage \"/run/thimsy/mtp/usb1\" \"USB drive 1\" \"rw,removable\"\n"), std::string::npos);
+    EXPECT_NE(c.find("storage \"/run/thimsy/mtp/usb11\" \"USB drive 11\" \"rw,removable,notmounted\"\n"),
+              std::string::npos);
+    size_t storages = 0;
+    for (size_t p = c.find("\nstorage "); p != std::string::npos; p = c.find("\nstorage ", p + 1)) ++storages;
+    EXPECT_EQ(storages, 16u);
+    EXPECT_NE(c.find("manufacturer \"Thimsy\"\n"), std::string::npos);
+    EXPECT_NE(c.find("product \"Kris's ARC 1\"\n"), std::string::npos);   // no quote or # in a value
+    EXPECT_NE(c.find("serial \"0123456789ABCDEF\"\n"), std::string::npos);
+    EXPECT_NE(c.find("firmware_version \"0.4.0\"\n"), std::string::npos);
+    EXPECT_NE(c.find("usb_functionfs_mode 0x1\n"), std::string::npos);
+    EXPECT_NE(c.find("usb_dev_path \"/run/thimsy/usb/ffs/ep0\"\n"), std::string::npos);
+    EXPECT_NE(c.find("usb_epint_path \"/run/thimsy/usb/ffs/ep3\"\n"), std::string::npos);
+    EXPECT_NE(c.find("usb_vendor_id 0x1D6B\n"), std::string::npos);
+    EXPECT_NE(c.find("usb_product_id 0x0100\n"), std::string::npos);
+    // nano-144 mtpjam-4: no fsync per file.
+    EXPECT_EQ(c.find("sync_when_close"), std::string::npos);
+
+    const std::string bare = renderConf(ConfInfo(), {});
+    EXPECT_NE(bare.find("product \"Thimsy\"\n"), std::string::npos);
+    EXPECT_EQ(bare.find("serial \""), std::string::npos);
+}
+
+TEST(UsbConf, StringsFitUmtpsParser) {
+    EXPECT_EQ(confString("a\"b#c\nd\te"), "abcde");
+    EXPECT_EQ(confString(""), "");
+    std::string longName;
+    for (int i = 0; i < 70; ++i) longName += "\xc3\xa9";   // é, two bytes
+    const std::string cut = confString(longName);
+    EXPECT_LE(cut.size(), 126u);
+    EXPECT_EQ(cut.size() % 2, 0u);   // cut at a whole character
+}
+
+TEST(UsbConf, TheSerialIsAHash) {
+    const std::string a = serialFor("c3d9b8674f4b94f6\n");
+    EXPECT_EQ(a.size(), 16u);
+    EXPECT_EQ(a.find_first_not_of("0123456789ABCDEF"), std::string::npos);
+    EXPECT_EQ(a, serialFor(std::string("c3d9b8674f4b94f6") + '\0'));   // the device tree's NUL
+    EXPECT_NE(a, serialFor("c3d9b8674f4b94f7"));
+    EXPECT_EQ(a.find("c3d9"), std::string::npos);
+    EXPECT_EQ(serialFor(""), "");
+    EXPECT_EQ(serialFor(" \n"), "");
+}
+
+TEST(UsbConnection, TheBackOff) {
+    EXPECT_EQ(retryDelay(1), 1000);
+    EXPECT_EQ(retryDelay(2), 2000);
+    EXPECT_EQ(retryDelay(3), 5000);
+    EXPECT_EQ(retryDelay(4), 10000);
+    EXPECT_EQ(retryDelay(5), 30000);
+    EXPECT_EQ(retryDelay(40), 30000);
+}
+
+namespace {
+
+// A connection driven to "connected" at t.
+struct Conn {
+    Connection c{true};
+    Ms t = 1000;
+
+    std::vector<Act> take() { return c.take(); }
+    void up() {
+        c.setReady(t);
+        c.setCable(Cable::Sdp, t);
+        EXPECT_EQ(take(), (std::vector<Act>{Act::StartResponder}));
+        c.started(500, t);
+        t += kBindFirstMs;
+        c.tick(t);
+        EXPECT_EQ(take(), (std::vector<Act>{Act::Bind}));
+        c.bindDone(BindResult::Ok, t);
+        c.setUdcState("configured\n", t);
+        EXPECT_EQ(c.state(), "connected");
+    }
+};
+
+}  // namespace
+
+TEST(UsbConnection, NothingBeforeNanosFirstFrame) {
+    Connection c(true);
+    c.setCable(Cable::Sdp, 0);
+    EXPECT_TRUE(c.take().empty());
+    EXPECT_EQ(c.state(), "connecting");   // due once Nano has drawn
+    c.setReady(10);
+    EXPECT_EQ(c.take(), (std::vector<Act>{Act::StartResponder}));
+
+    Connection none(false);   // no gadget: never
+    none.setReady(0);
+    none.setCable(Cable::Sdp, 0);
+    EXPECT_TRUE(none.take().empty());
+}
+
+TEST(UsbConnection, OneResponderThenTheBindIsRetriedWhileBusy) {
+    Connection c(true);
+    c.setReady(0);
+    EXPECT_EQ(c.state(), "unplugged");
+    c.setCable(Cable::Cdp, 1000);
+    EXPECT_EQ(c.take(), (std::vector<Act>{Act::StartResponder}));
+    c.started(500, 1000);
+    EXPECT_EQ(c.responder(), 500);
+    EXPECT_EQ(c.nextDeadline(), 1000 + kBindFirstMs);
+    c.tick(1050);
+    EXPECT_TRUE(c.take().empty());
+    c.tick(1100);
+    EXPECT_EQ(c.take(), (std::vector<Act>{Act::Bind}));
+    c.bindDone(BindResult::Busy, 1100);   // umtprd has not written its descriptors yet
+    EXPECT_EQ(c.nextDeadline(), 1200);
+    c.tick(1200);
+    EXPECT_EQ(c.take(), (std::vector<Act>{Act::Bind}));
+    c.bindDone(BindResult::Ok, 1200);
+    EXPECT_EQ(c.state(), "connecting");
+    c.setUdcState("addressed", 1300);
+    EXPECT_EQ(c.state(), "connecting");
+    c.setUdcState("configured", 1400);
+    EXPECT_EQ(c.state(), "connected");
+    EXPECT_TRUE(c.configured());
+    c.setUdcState("suspended", 1500);   // the computer sleeps: no messages until it is back
+    EXPECT_FALSE(c.configured());
+}
+
+TEST(UsbConnection, ABindThatNeverTakesFails) {
+    Connection c(true);
+    c.setReady(0);
+    c.setCable(Cable::Sdp, 0);
+    c.take();
+    c.started(500, 0);
+    Ms t = kBindFirstMs;
+    for (; t < kBindWindowMs; t += kBindRetryMs) {
+        c.tick(t);
+        ASSERT_EQ(c.take(), (std::vector<Act>{Act::Bind}));
+        c.bindDone(BindResult::Busy, t);
+    }
+    c.tick(t);
+    c.take();
+    c.bindDone(BindResult::Busy, t);
+    EXPECT_EQ(c.take(), (std::vector<Act>{Act::StopResponder}));   // never bound: nothing to unbind
+    EXPECT_EQ(c.state(), "failed:bind");
+    EXPECT_EQ(c.responder(), 0);
+    // Tried again after the back-off.
+    c.tick(t + 999);
+    EXPECT_TRUE(c.take().empty());
+    c.tick(t + 1000);
+    EXPECT_EQ(c.take(), (std::vector<Act>{Act::StartResponder}));
+}
+
+TEST(UsbConnection, UnplugAndChargers) {
+    Conn k;
+    k.up();
+    k.c.setCable(Cable::None, k.t);
+    EXPECT_EQ(k.take(), (std::vector<Act>{Act::Unbind, Act::StopResponder, Act::BumpSerial}));
+    EXPECT_EQ(k.c.state(), "unplugged");
+    EXPECT_EQ(k.c.responder(), 0);
+    k.c.setCable(Cable::Dcp, k.t);
+    EXPECT_TRUE(k.take().empty());
+    EXPECT_EQ(k.c.state(), "charger");
+    k.c.setCable(Cable::Sdp, k.t);
+    EXPECT_EQ(k.take(), (std::vector<Act>{Act::StartResponder}));   // a fresh responder per connection
+}
+
+TEST(UsbConnection, AResponderThatEndsIsStartedAgain) {
+    Conn k;
+    k.up();
+    k.c.exited(499, k.t);   // not ours
+    EXPECT_TRUE(k.take().empty());
+    k.c.exited(500, k.t);
+    EXPECT_EQ(k.take(), (std::vector<Act>{Act::Unbind, Act::BumpSerial}));
+    EXPECT_EQ(k.c.state(), "failed:responder");
+    k.c.tick(k.t + retryDelay(1));
+    EXPECT_EQ(k.take(), (std::vector<Act>{Act::StartResponder}));
+    k.c.started(0, k.t + retryDelay(1));   // it could not even start
+    EXPECT_EQ(k.c.state(), "failed:start");
+    EXPECT_EQ(k.c.nextDeadline(), k.t + retryDelay(1) + retryDelay(2));
+}
+
+TEST(UsbConnection, TransferOnRetriesAFailureNowAndKeepsAConnection) {
+    Conn k;
+    k.up();
+    k.c.transferOn(k.t);   // Nano's row, or Nano started again: the computer keeps its session
+    EXPECT_TRUE(k.take().empty());
+    EXPECT_EQ(k.c.state(), "connected");
+    k.c.exited(500, k.t);
+    k.take();
+    k.c.transferOn(k.t + 10);
+    EXPECT_EQ(k.take(), (std::vector<Act>{Act::StartResponder}));
+}
+
+TEST(UsbConnection, SleepEndsTheConnectionAndWakeStartsAnother) {
+    Conn k;
+    k.up();
+    k.c.sleep(k.t);
+    EXPECT_EQ(k.take(), (std::vector<Act>{Act::Unbind, Act::StopResponder, Act::BumpSerial}));
+    EXPECT_FALSE(k.c.active());
+    k.c.setCable(Cable::Sdp, k.t);   // nothing starts while asleep
+    EXPECT_TRUE(k.take().empty());
+    k.c.wake(k.t + 5000);
+    EXPECT_EQ(k.take(), (std::vector<Act>{Act::StartResponder}));
+}
+
+TEST(UsbConnection, TheSessionsStopEndsIt) {
+    Conn k;
+    k.up();
+    k.c.stop(k.t);
+    EXPECT_EQ(k.take(), (std::vector<Act>{Act::Unbind, Act::StopResponder, Act::BumpSerial}));
+    k.c.setCable(Cable::Sdp, k.t);
+    EXPECT_TRUE(k.take().empty());
+}
+
+TEST(UsbConnection, ALongConnectionResetsTheBackOff) {
+    Conn k;
+    k.up();
+    k.c.exited(500, k.t + 10);   // a quick failure: first back-off
+    k.take();
+    Ms t = k.t + 10 + retryDelay(1);
+    k.c.tick(t);
+    k.take();
+    k.c.started(501, t);
+    k.c.tick(t + kBindFirstMs);
+    k.take();
+    k.c.bindDone(BindResult::Ok, t + kBindFirstMs);
+    k.c.exited(501, t + kBindFirstMs + kSteadyMs);   // after a minute: the back-off starts over
+    k.take();
+    EXPECT_EQ(k.c.nextDeadline(), t + kBindFirstMs + kSteadyMs + retryDelay(1));
+}

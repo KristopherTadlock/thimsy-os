@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Thimsy OS contributors
+//
+// USB file transfer's system side (core/UsbGadget.h has the decisions; mtp_plan.md 3.3 and 4.2):
+// the configfs gadget, FunctionFS, the UDC, the slots' bind mounts, umtprd and its message queue.
+//
+//   - prepare: configfs mounted at /sys/kernel/config when it is not, then the gadget
+//     usb_gadget/thimsy (ids 1d6b:0100, bcdUSB 0x0200, max_speed from device.json, strings
+//     manufacturer "Thimsy", product the device's model, serialnumber the hashed unit serial;
+//     configs/c.1 with MaxPower 500, bmAttributes 0xC0 and configuration "MTP"; functions/ffs.mtp
+//     linked into c.1), FunctionFS ("mtp") mounted at /run/thimsy/usb/ffs, and the slots' folder
+//     /run/thimsy/mtp: a 64 KiB tmpfs with the sixteen slot folders, remounted read-only (an empty
+//     slot refuses every write, EROFS) and made shared, so the binds made in it later reach the
+//     responder's namespace (a slave, as Nano's). Nothing is bound to the UDC here.
+//   - bind and unbind write the gadget's UDC file: the UDC's name, or "" (an empty write unbinds).
+//     The kernel answers EBUSY while umtprd has not written its descriptors yet.
+//   - The slots: a slot's drive is bind-mounted from its /storage path onto the slot's folder
+//     (nosuid, nodev, noexec; read-only for a read-only drive) and detached lazily (MNT_DETACH: the
+//     drive may already be gone). Binds exist only while a connection does (CU-W40-D8-3).
+//   - The responder: umtprd.conf written, any old /umtprd queue removed (mq_unlink: a queue left by
+//     a crashed responder would replay its messages, and one made by root before the responder
+//     could refuse it), then umtprd started in its own process group, in the eMMC jail Nano gets
+//     (Context::launchJail: the eMMC masked, /sys/class/typec and /sys/kernel/config hidden), with
+//     its output in /run/thimsy/log/umtprd.log and its pid in /run/thimsy/usb/umtprd.pid. It runs as
+//     root until OA-27 makes Nano nano, as Nano does. stop sends SIGTERM to its group (umtprd sets
+//     no handler: it ends at once).
+//   - send opens the queue write-only and non-blocking, never O_CREAT (a queue made by the session
+//     would be root's), and sends the text and its NUL, as `umtprd -cmd:` does.
+//   - leftover: at the session's start, a UDC still bound to the gadget is unbound and a umtprd a
+//     session before left (its pid file names a live umtprd) gets SIGTERM. Taking such a
+//     connection over instead is mtp_plan.md 4.2's adoption, not built yet (TODO.md M4).
+//
+// On fake hardware (--fake-hw) configfs, FunctionFS and the tmpfs are folders under the root, the
+// binds and the queue's messages are lines in <root>/run/fake-hw/usb.log, mq_unlink is skipped, the
+// responder is the tool directory's umtprd (no jail), and the UDC file is a plain file.
+#pragma once
+
+#include <sys/types.h>
+
+#include <memory>
+#include <string>
+
+#include "core/Module.h"
+#include "core/UsbGadget.h"
+
+namespace thimsy {
+namespace session {
+namespace usb {
+
+constexpr const char kFakeLog[] = "/run/fake-hw/usb.log";
+
+enum class SendResult { Ok, Again, Error };
+
+class UsbIo {
+ public:
+    virtual ~UsbIo() = default;
+
+    // Whether /sys/class/udc/<udc> exists.
+    virtual bool udcExists(const std::string& udc) = 0;
+    // The gadget, FunctionFS and the slots' folder (above). Idempotent. False with *err.
+    virtual bool prepare(const Gadget& g, const std::string& model, const std::string& serial, std::string* err) = 0;
+    // /sys/class/udc/<udc>/state ("" when unreadable).
+    virtual std::string udcState(const std::string& udc) = 0;
+    // The text of the extcon state file that has a USB device-side line (extconCable), "" if none.
+    virtual std::string extconState() = 0;
+    // The unit's serial (kUnitSerialFiles, the first that reads), "" if none.
+    virtual std::string unitSerial() = 0;
+
+    virtual BindResult bind(const std::string& udc) = 0;
+    virtual void unbind() = 0;
+
+    virtual bool bindSlot(size_t slot, const SlotFill& fill, std::string* err) = 0;
+    virtual void unbindSlot(size_t slot) = 0;
+
+    // Writes conf, removes the old queue, starts umtprd; onExit runs on the session's loop when it
+    // is reaped. Its pid, or -1.
+    virtual pid_t startResponder(const std::string& conf, Services::ExitFn onExit) = 0;
+    virtual void stopResponder(pid_t pid) = 0;
+    virtual SendResult send(const std::string& text) = 0;
+
+    // At start: what a session before left (above).
+    virtual void clearLeftover() = 0;
+};
+
+std::unique_ptr<UsbIo> makeUsbIo(Context& ctx);
+
+}  // namespace usb
+}  // namespace session
+}  // namespace thimsy
