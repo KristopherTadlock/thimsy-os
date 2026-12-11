@@ -4,4 +4,6 @@
 # The count may only shrink: a new stub needs a reviewed reason, and layer 4 (P4) lowers it as it
 # moves firmware code out. After removing stubs:
 #   py -3.12 tools/nano-tree/tests/test_nano_stubs.py --update-budget
-404
+# Raised, with its reason: 404 to 405 (W40-A3, 2026-12-11) for gui/BufferItemConsumer.h's
+# abandon(), which nano-144's PS3 clock mirror calls (DECISIONS.md CU-W40-A3-4).
+405

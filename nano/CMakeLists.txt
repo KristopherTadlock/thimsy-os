@@ -550,7 +550,16 @@ if(NANO_BUILD_TESTS)
             -fno-sanitize-recover=undefined)
     endif()
     add_library(nano_unit_flags INTERFACE)
-    target_compile_options(nano_unit_flags INTERFACE -Wall -Werror ${NANO_SUPPRESS} ${NANO_UNIT_SANITIZE_FLAGS})
+    # An optimized build (CMAKE_BUILD_TYPE Release or RelWithDebInfo; test/host/Makefile builds at
+    # -O0) makes GCC 13 warn inside libstdc++ where nothing is wrong: std::regex's std::function
+    # "may be used uninitialized" and a one-element initializer list's memmove "out of the bounds" and
+    # "reading between 33 and ... bytes" (CU-W40-A3-4). -Werror would stop the unit tests on them.
+    set(NANO_UNIT_GCC_OPT_SUPPRESS "")
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        set(NANO_UNIT_GCC_OPT_SUPPRESS -Wno-maybe-uninitialized -Wno-array-bounds -Wno-stringop-overread)
+    endif()
+    target_compile_options(nano_unit_flags INTERFACE -Wall -Werror ${NANO_SUPPRESS} ${NANO_UNIT_GCC_OPT_SUPPRESS}
+        ${NANO_UNIT_SANITIZE_FLAGS})
     target_link_options(nano_unit_flags INTERFACE ${NANO_UNIT_SANITIZE_FLAGS})
     set(_unit_includes "${NANO_DIR}")
     foreach(_d IN LISTS NANO_BP_LOCAL_INCLUDE_DIRS)

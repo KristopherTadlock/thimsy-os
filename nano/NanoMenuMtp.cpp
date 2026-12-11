@@ -76,6 +76,7 @@
 #include <thread>
 #include <vector>
 #include <utils/String16.h>
+#include <utils/Log.h>
 
 namespace android {
 

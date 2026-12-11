@@ -6,7 +6,8 @@
 #   linux   linux/tests (linux/tests/run.sh)
 #   cxx     the small C++ suites with g++ and make, each behind linux/tools/build_guard.sh --light and
 #           the lock /tmp/thimsy-cxx.lock: libthimsy, Nano's compat shims, layer-2 stubs
-#           (check-stubs), check-unit-0 and check-headless-0, the Linux platform's shell gate and
+#           (check-stubs), check-unit (check-unit-0 while the guard holds the heavy target back) and
+#           check-headless-0, the Linux platform's shell gate and
 #           control keys (platform/linux/tests/platform.mk), thimsy-shaderc's check (nano/shaderc:
 #           the bundle manifest and the front end, no glslang), thimsy-padd, libthimsy-audioroute,
 #           thimsy-session, thimsy-update (its unit tests and tools/mkupdate.py's), thimsy-eq,
@@ -98,7 +99,15 @@ case "$mode" in
     host="O=$out/nano-host"
     suite nano-compat check-compat -C nano/test/host check-compat COMPAT_WITH_LIBTHIMSY=0 "$host"
     suite nano-stubs check-unit-0 -C nano/test/host check-stubs "$host"
-    suite nano-unit-0 check-unit-0 -C nano/test/host check-unit-0 "$host" ${nano_data:+NANO_DATA="$nano_data"}
+    # The whole unit set (check-unit: the programs that need curl, EGL, FFmpeg, libarchive and the
+    # image libraries too, each skipped where its headers are missing) when the guard allows the
+    # heavy target; check-unit-0 while it doesn't, as while an Android build runs (CU-W40-A3-3).
+    if sh "$guard" --light --target check-unit >/dev/null 2>&1; then
+      suite nano-unit check-unit -C nano/test/host check-unit "$host" ${nano_data:+NANO_DATA="$nano_data"}
+    else
+      echo "=== nano-unit: the guard holds check-unit back now; running check-unit-0"
+      suite nano-unit-0 check-unit-0 -C nano/test/host check-unit-0 "$host" ${nano_data:+NANO_DATA="$nano_data"}
+    fi
     suite nano-headless-0 check-unit-0 -C nano/test/host check-headless-0 "$host"
     suite nano-platform-linux check-compat -f nano/platform/linux/tests/platform.mk check COMPAT_WITH_LIBTHIMSY=0 \
       PLAT_O="$out/nano-host/platform-linux" COMPAT_O="$out/nano-host/compat"
