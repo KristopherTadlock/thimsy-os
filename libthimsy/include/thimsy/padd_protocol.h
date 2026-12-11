@@ -172,6 +172,8 @@ inline constexpr const char* kHotkeyRewindKey = "persist.gammaos.hotkeys.rewind"
 inline constexpr const char* kHotkeyQuitKey = "persist.gammaos.hotkeys.quit";          // Quit Game Button
 inline constexpr const char* kHotkeyQuitHoldKey = "persist.gammaos.hotkeys.quithold";  // Hold to Quit
 inline constexpr const char* kHotkeyButtonMapKey = "persist.gammaos.hotkeys.buttonmap";
+// The Disc Swap Button: by position like the Button Map Button, but a hotkey (disc_next; W40-D5b).
+inline constexpr const char* kHotkeyDiscKey = "persist.gammaos.hotkeys.disc";
 inline constexpr const char* kHotkeyComboKey = "persist.gammaos.hotkeys.combo";        // NanoHotkeyCombo.h kProp
 inline constexpr const char* kHotkeyStartSelectKey = "persist.gammaos.hotkeys.startselect";  // its kLegacyProp
 inline constexpr const char* kBindingsKey = "sys.gammaos.bindings.enabled";            // Controller Bindings
@@ -206,6 +208,7 @@ inline constexpr const char* kPaddSettings[] = {
     kMergeKey,
     kHotkeyButtonMapKey,
     kHotkeyComboKey,
+    kHotkeyDiscKey,
     kHotkeysEnableKey,
     kHotkeyFastForwardKey,
     kHotkeyLoadKey,

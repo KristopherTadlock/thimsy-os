@@ -237,8 +237,6 @@ TEST_F(LinuxSettingsTest, KeysAnotherAndroidProcessActsOnAreUnsupported) {
         "persist.gammaos.rotate.enabled",            // WindowManager
         "persist.gammaos.rgb.effect",                // the RGB light service
         "persist.gammaos.display.ctrl_focus",        // Controller Focus (LogicalDisplayMapper)
-        "persist.gammaos.hotkeys.disc",              // the Disc Swap Button (PhoneWindowManager): hidden
-                                                     // until padd's disc chord reads it (CU-SYNC144-4)
         "ro.build.version.release",                  // read-only, and Android's version
     };
     for (const char* key : others) {
@@ -338,6 +336,8 @@ TEST_F(LinuxSettingsTest, ControlsSettingsAreThimsyPadds) {
     const char* padd[] = {
         "persist.gammaos.gamepad.abxy_swap", "persist.gammaos.hotkeys.enable", "persist.gammaos.hotkeys.save",
         "persist.gammaos.hotkeys.buttonmap", "persist.gammaos.hotkeys.quithold", "sys.gammaos.bindings.enabled",
+        // The Disc Swap Button: padd's disc chord reads it since W40-D5b, so its row shows (CU-SYNC144-4).
+        "persist.gammaos.hotkeys.disc",
     };
     for (const char* key : padd) {
         EXPECT_TRUE(settings->supports(SettingSource::kProp, key)) << key;
