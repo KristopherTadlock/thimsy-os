@@ -469,9 +469,8 @@ TEST(Io, ForceFeedbackPassThroughNeedsAMappedId) {
     std::unique_ptr<EvdevSource> s = EvdevSource::adopt(sv[0], "test", NodeInfo{}, SourceCaps{});
     EXPECT_EQ(s->ffErase(3), -EINVAL);  // never uploaded
     EXPECT_FALSE(s->ffPlay(3, 1));
-    s->ffStopAll();  // nothing uploaded: nothing written
     char buf[64];
-    EXPECT_LT(read(sv[1], buf, sizeof buf), 0);
+    EXPECT_LT(read(sv[1], buf, sizeof buf), 0);  // nothing uploaded: nothing written
     EXPECT_TRUE(s->ffWrite(FF_GAIN, 0x4000));
     input_event got;
     ASSERT_EQ(read(sv[1], &got, sizeof got), static_cast<ssize_t>(sizeof got));

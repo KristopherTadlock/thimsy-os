@@ -51,8 +51,8 @@
 // The last lease given back turns intercept off in the same call. sys.thimsy.padd.intercept is only a
 // mirror padd writes ("1" or "0"); writing it changes nothing, and padd starts with intercept off
 // whatever it says (the daemon writes "0" at start). A change of intercept is told to the host first
-// (the daemon stops every pad's rumble while the menu is shown, controls.md P-38, and grabs the
-// keyboards, whose events then go to the tap), then every held output is let go and every axis
+// (the daemon grabs the keyboards, whose events then go to the tap; rumble is left playing, as on
+// nano-144, controls.md P-38), then every held output is let go and every axis
 // centred in one batch on each device (Merger and Mirror), then the hotkey layer and the router hear
 // it, then the mirror key is written.
 //
