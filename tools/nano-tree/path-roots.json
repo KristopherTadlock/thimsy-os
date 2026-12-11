@@ -50,6 +50,8 @@
      "note": "NanoEmuDefs: a user emulator definition's program may be under /opt (the image has none; an imported emulator may bring one). Read, never written."},
     {"root": "/proc/*", "disposition": "kernel",
      "note": "procfs: self, meminfo, stat, asound, device-tree, net, sys; /proc/bluetooth is Android-kernel only and fails softly."},
+    {"root": "/run/thimsy", "disposition": "same",
+     "note": "thimsy-session's run directory (a tmpfs). shade/ShadeCompile.h's linuxsession contract names /run/thimsy/shaderc (the job, status and stderr files the session's ShaderCompile module and Nano's Linux spawn share, CU-W40-D6-2); Android's builds never use it."},
     {"root": "/sdcard", "disposition": "link", "linux": "/storage/emulated/0",
      "note": "Android's primary storage alias."},
     {"root": "/storage", "disposition": "same",
