@@ -392,6 +392,34 @@ if [ "$dry" = 0 ]; then
   rm -rf "$assets"
   hashfile thimsy-data "nano-assets-$SHA.tar.gz"
 fi
+# The pack-in games (FEATURE-GAPS E-25, CU-W40-D9b-1), package thimsy-packins:
+# Android's scripts/bundled_roms.py at HEAD on HEAD's mods/bundled-roms.txt and
+# pack-in-media.txt, as mods/30-bundled-roms.sh runs it on the Nano base, but
+# with no GammaOS pack ("-": the "upstream" games, whose only source is that
+# pack, are left out), ROMs/ and ES-DE/ at the top, and Nano's index naming
+# @GAMES@, the games drive's folder, which D60firstboot fills in. Downloads are
+# checked by their sha256 and cached in dl/pack-ins.
+step packins "scripts/bundled_roms.py (HEAD's, no pack, --root= --device-root=@GAMES@/, nano; downloads in dl/pack-ins) -> dl/thimsy-src/pack-ins-$SHA.tar.gz (package thimsy-packins)"
+if [ "$dry" = 0 ]; then
+  packins="$BUILD_DIR/pack-ins-$SHA"
+  rm -rf "$packins"
+  mkdir -p "$packins/src" "$packins/pack-ins-$SHA"
+  git -C "$REPO" archive -o "$packins/src.tar" HEAD scripts/bundled_roms.py mods/bundled-roms.txt \
+    mods/pack-in-media.txt mods/pack-in-art mods/rom-licenses mods/rom-files
+  tar -xf "$packins/src.tar" -C "$packins/src"
+  epoch="$(git -C "$REPO" log -1 --format=%ct HEAD)"
+  SOURCE_DATE_EPOCH="$epoch" "$PY" -I "$packins/src/scripts/bundled_roms.py" --root= --device-root=@GAMES@/ \
+    "$packins/src/mods/bundled-roms.txt" - "$packins/out.tar" "$DL/pack-ins" \
+    "$packins/src/mods/rom-licenses" "$packins/src/mods/rom-files" "$packins/src/mods/pack-in-media.txt" nano ||
+    die 1 "the pack-in games could not be built (scripts/bundled_roms.py)"
+  tar -xf "$packins/out.tar" -C "$packins/pack-ins-$SHA"
+  # The list names every game's license: the package's LICENSE_FILES.
+  cp "$packins/src/mods/bundled-roms.txt" "$packins/pack-ins-$SHA/bundled-roms.txt"
+  tar -C "$packins" --sort=name --mtime="@$epoch" --owner=0 --group=0 --numeric-owner \
+    -cf - "pack-ins-$SHA" | gzip -9n >"$SRC/pack-ins-$SHA.tar.gz"
+  rm -rf "$packins"
+  hashfile thimsy-packins "pack-ins-$SHA.tar.gz"
+fi
 if [ "$publish" = 1 ]; then
   step archive "git archive HEAD -> images/$TARGET/thimsy-os-$TAG-source.tar.gz (the whole repository, I41)"
   run git -C "$REPO" archive --format=tar.gz --prefix="thimsy-os-$TAG/" \

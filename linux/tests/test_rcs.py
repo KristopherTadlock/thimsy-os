@@ -180,6 +180,7 @@ mount)
 	case " ${THIMSY_FAKE_FAIL:-} " in
 	*" mount-ext4 "*) [ "$1 $2" = "-t ext4" ] && exit 32 ;;
 	*" mount-vfat "*) [ "$1 $2" = "-t vfat" ] && exit 32 ;;
+	*" mount-exfat "*) [ "$1 $2" = "-t exfat" ] && exit 32 ;;
 	esac
 	;;
 sha256sum)
@@ -2763,6 +2764,122 @@ class TestD60Readopt(D60Case):
         p6 = self.w.disk("mmcblk1")["parts"]["6"]
         self.assertEqual((p6["start"], p6["size"]), (GAMES_START, 4 * 1024 * MIB))
         self.assert_invariant()
+
+
+@needs_sh
+class TestD60PackIns(D60Case):
+    """CU-W40-D9b-1: the first boot copies /usr/share/thimsy/pack-ins onto the new exFAT while
+    entry 6 is still Linux reserved, and writes Nano's box art index naming the drive's folder.
+    The fake mount mounts nothing, so the copy lands in the mount point itself."""
+
+    SEED = "run/thimsy/firstboot.seed"
+    INDEX = "data/system/nano_scrape/index.json"
+
+    def setUp(self) -> None:
+        super().setUp()
+        img = fake.image_path(self.w.root, "mmcblk1")
+        if not fake.make_sparse(img, self.w.disk("mmcblk1")["size_sectors"] * 512):
+            self.skipTest("this filesystem cannot make sparse files")
+        self.pack_ins()
+
+    def pack_ins(self, w: Optional["World"] = None) -> None:
+        w = w or self.w
+        w.write("usr/share/thimsy/pack-ins/ROMs/nes/New.nes", "NEW")
+        w.write("usr/share/thimsy/pack-ins/ROMs/nes/LICENSE.txt", "MIT")
+        w.write("usr/share/thimsy/pack-ins/ES-DE/gamelists/nes/gamelist.xml", "<gameList/>")
+        w.write("usr/share/thimsy/pack-ins/nano-index.json", json.dumps({"version": 2, "items": [
+            {"rom": "@GAMES@/ROMs/nes/New.nes", "box": "@GAMES@/ES-DE/downloaded_media/nes/covers/New.png"}]}))
+
+    def order(self) -> List[str]:
+        """mount, umount and the GPT and mkfs writes, in order."""
+        out = []
+        for c in self.w.calls():
+            if c.get("note") == "no power":
+                continue
+            if c["tool"] in ("mount", "umount") and any(self.SEED in a for a in c["args"]):
+                out.append(c["tool"])
+            elif c["tool"] in ("sfdisk", "mkfs.exfat") and c["args"][:1] != ["--dump"]:
+                out.append("write")
+        return out
+
+    def test_first_boot_copies_them(self) -> None:
+        self.w.run(self.D60, "start")
+        self.assert_done()
+        self.assertEqual(self.steps(), ["relocate", "create", "mkfs", "retype", "retire"])
+        # Mounted after mkfs and unmounted before the retype: nothing mounts or scans it yet.
+        self.assertEqual(self.order(), ["write", "write", "write", "mount", "umount", "write", "write"])
+        mount = next(c["args"] for c in self.w.calls() if c["tool"] == "mount")
+        self.assertEqual(mount, ["-t", "exfat", "/dev/mmcblk1p6", "/" + self.SEED])
+        self.assertEqual(self.w.read(self.SEED + "/ROMs/nes/New.nes"), "NEW")
+        self.assertEqual(self.w.read(self.SEED + "/ROMs/nes/LICENSE.txt"), "MIT")
+        self.assertEqual(self.w.read(self.SEED + "/ES-DE/gamelists/nes/gamelist.xml"), "<gameList/>")
+        # The fake exFAT's serial is 0x1234ABCD: thimsy-session mounts it at /storage/1234-ABCD.
+        item, = json.loads(self.w.read(self.INDEX))["items"]
+        self.assertEqual(item["rom"], "/storage/1234-ABCD/ROMs/nes/New.nes")
+        self.assertEqual(item["box"], "/storage/1234-ABCD/ES-DE/downloaded_media/nes/covers/New.png")
+        self.assertEqual(os.stat(str(self.w.root / self.INDEX)).st_mode & 0o777, 0o600)
+        self.assertEqual(os.stat(str(self.w.root / "data/system/nano_scrape")).st_mode & 0o777, 0o700)
+        props = [c["args"] for c in self.w.calls() if c["tool"] == "thimsy-prop"]
+        self.assertIn(["set", "sys.gammaos.nano.scrape_reload", "pack-ins-1234-ABCD"], props)
+
+    def test_no_pack_ins_no_mount(self) -> None:
+        shutil.rmtree(str(self.w.root / "usr/share/thimsy/pack-ins"))
+        self.w.run(self.D60, "start")
+        self.assert_done()
+        self.assertNotIn("mount", self.order())
+        self.assertFalse((self.w.root / self.INDEX).exists())
+
+    def test_an_index_with_games_is_kept(self) -> None:
+        mine = json.dumps({"version": 2, "items": [{"rom": "/storage/emulated/0/ROMs/gb/Mine.gb"}]})
+        self.w.write(self.INDEX, mine)
+        self.w.run(self.D60, "start")
+        self.assert_done()
+        self.assertEqual(self.w.read(self.INDEX), mine)
+        self.assertEqual(self.w.read(self.SEED + "/ROMs/nes/New.nes"), "NEW")
+        self.assertNotIn("set", [a for c in self.w.calls() if c["tool"] == "thimsy-prop" for a in c["args"]])
+
+    def test_an_empty_index_is_replaced(self) -> None:
+        self.w.write(self.INDEX, '{\n  "version": 2,\n  "items": []\n}\n')
+        self.w.run(self.D60, "start")
+        self.assertIn("/storage/1234-ABCD/", self.w.read(self.INDEX))
+
+    def test_a_mount_failure_still_makes_the_drive(self) -> None:
+        self.w.run(self.D60, "start", env={"THIMSY_FAKE_FAIL": "mount-exfat"})
+        self.assert_done()
+        self.assertFalse((self.w.root / self.INDEX).exists())
+        self.assertIn("could not mount mmcblk1p6", self.w.read("dev/kmsg"))
+
+    def test_an_adopted_library_gets_nothing(self) -> None:
+        """A re-written card keeps its library as it is (device-safety-2): no copy."""
+        self.w.run(self.D60, "start")
+        TestD60Readopt.rewrite_image(self)
+        shutil.rmtree(str(self.w.root / "data"), ignore_errors=True)
+        self.w.run(self.D60, "start")
+        self.assertNotIn("mount", self.order())
+        self.assertFalse((self.w.root / self.INDEX).exists())
+
+    def test_power_cut_copies_again(self) -> None:
+        """A cut after mkfs, during the copy or before the retype leaves entry 6 reserved: the
+        next boot formats it and copies the games again."""
+        for step, mode in (("mkfs", "after"), ("retype", "before")):
+            with self.subTest(step=step, mode=mode):
+                w = World(Path(tempfile.mkdtemp(prefix="test-rcs-cut-")))
+                self.addCleanup(shutil.rmtree, str(w.tmp), True)
+                self.w = w
+                w.standard()
+                w.cmdline("root=PARTUUID=11111111-0000-4000-8000-000000000003")
+                w.mounted_root("179:19")
+                fake.make_sparse(fake.image_path(w.root, "mmcblk1"), w.disk("mmcblk1")["size_sectors"] * 512)
+                self.others = {n: w.disk_bytes(n) for n in ("mmcblk0", "mmcblk2")}
+                self.pack_ins(w)
+                w.run(self.D60, "start", env={"THIMSY_FAKE_POWERCUT": "%s:%s" % (step, mode)}, check=False)
+                self.assertTrue((w.root / ".powercut").exists(), "the cut did not happen")
+                self.assertEqual(w.disk("mmcblk1")["parts"]["6"]["type"], RESERVED)
+                w.reboot()
+                w.run(self.D60, "start")
+                self.assert_done()
+                self.assertEqual(w.read(self.SEED + "/ROMs/nes/New.nes"), "NEW")
+                self.assertIn("/storage/1234-ABCD/", w.read(self.INDEX))
 
 
 @needs_sh

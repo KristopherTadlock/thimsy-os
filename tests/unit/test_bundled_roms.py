@@ -173,9 +173,9 @@ class Main(util.TestCase):
         self.media = self.write("pack-in-media.txt", "[gb/Up.gb]\ntitle = Up & Away\nreleased = 1999-05-01\n"
                                 "cover = file=gb/cover.png  license=CC0\n")
 
-    def build(self, *extra):
+    def build(self, *extra, options=(), in_tar=None):
         out = self.path("out.tar")
-        proc = util.run_script("bundled_roms", self.list, self.in_tar, out, self.path("cache"),
+        proc = util.run_script("bundled_roms", *options, self.list, in_tar or self.in_tar, out, self.path("cache"),
                                self.path("licenses"), self.path("local"), *extra)
         return proc, out
 
@@ -249,3 +249,54 @@ class Main(util.TestCase):
                 self.assertEqual("sdcard/ROMs/scummvm/Old.scummvm" in data, not nano)
                 # A line without base= ships on both.
                 self.assertEqual(data["sdcard/ROMs/scummvm/G.scummvm"], b"sky")
+
+    def test_without_a_pack(self):
+        """Linux's build (W40-D9b): no pack, ROMs/ and ES-DE/ at the top, the index naming @GAMES@."""
+        proc, out = self.build(self.media, "nano", in_tar="-", options=("--root=", "--device-root=@GAMES@/"))
+        self.assertOk(proc)
+        # Up.gb's only source is GammaOS's pack: left out, with its art.
+        self.assertIn("left out gb/Up.gb", proc.stdout)
+        with tarfile.open(out) as t:
+            members = {m.name: m for m in t}
+            data = {m.name: t.extractfile(m).read() for m in t if m.isfile()}
+        self.assertEqual(data["ROMs/nes/New.nes"], b"NEW")
+        self.assertEqual(data["ROMs/nes/LICENSE.txt"], b"nes license")
+        self.assertEqual(data["ROMs/scummvm/G.scummvm"], b"sky")
+        self.assertNotIn("ROMs/gb/Up.gb", members)
+        self.assertNotIn("ES-DE/gamelists/gb/gamelist.xml", members)
+        self.assertFalse(any(name.startswith("sdcard") for name in members))
+        for d in ("ROMs", "ROMs/nes", "ROMs/scummvm", "ROMs/n64/sub"):
+            self.assertTrue(members[d].isdir(), d)
+            self.assertEqual((members[d].mode, members[d].uid, members[d].uname), (0o755, 0, "root"), d)
+        self.assertEqual((members["ROMs/nes/New.nes"].mode, members["ROMs/nes/New.nes"].uid), (0o644, 0))
+        index = json.loads(data["data/system/nano_scrape/index.json"])
+        self.assertEqual(index["items"], [])
+
+    def test_without_a_pack_art_names_the_games_drive(self):
+        with open(self.media, "a") as f:
+            f.write("[nes/New.nes]\ntitle = New\ncover = file=gb/cover.png  license=CC0\n")
+        proc, out = self.build(self.media, "nano", in_tar="-", options=("--root=", "--device-root=@GAMES@/"))
+        self.assertOk(proc)
+        with tarfile.open(out) as t:
+            members = {m.name: m for m in t}
+            data = {m.name: t.extractfile(m).read() for m in t if m.isfile()}
+        self.assertEqual(data["ES-DE/downloaded_media/nes/covers/New.png"], PNG)
+        self.assertTrue(members["ES-DE"].isdir())
+        self.assertEqual(members["ES-DE"].mode, 0o755)
+        item, = json.loads(data["data/system/nano_scrape/index.json"])["items"]
+        self.assertEqual(item["rom"], "@GAMES@/ROMs/nes/New.nes")
+        self.assertEqual(item["box"], "@GAMES@/ES-DE/downloaded_media/nes/covers/New.png")
+
+    def test_android_layout_without_a_pack(self):
+        """The default root keeps Android's sdcard/ folder, made too."""
+        proc, out = self.build(in_tar="-")
+        self.assertOk(proc)
+        with tarfile.open(out) as t:
+            members = {m.name: m for m in t}
+        self.assertTrue(members["sdcard"].isdir())
+        self.assertIn("sdcard/ROMs/nes/New.nes", members)
+
+    def test_root_options_need_a_slash(self):
+        for option in ("--root=x", "--device-root=/games", "--device-root="):
+            with self.subTest(option=option):
+                self.assertFails(self.build(in_tar="-", options=(option,))[0], "--")
