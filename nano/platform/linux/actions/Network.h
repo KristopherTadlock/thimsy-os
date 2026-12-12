@@ -41,7 +41,7 @@
 // - The Internet Connection wizard's advanced settings (joinWithConfig, the WifiConfig seam's Linux
 //   side; CU-NET-WIFI-1 to 4): saved for the SSID in netConfDir/<hex of the SSID>.conf, the network
 //   joined with its id_str set to that hex, then, when it is connected, the action script run once
-//   (wpa-action IFACE APPLY ID). wpa_cli runs the same script at each connection (D30net). A network
+//   (wpa-action IFACE APPLY ID), by the session as root (wifi:apply:IFACE:ID). wpa_cli runs the same script at each connection (D30net). A network
 //   the plain join adds anew gets no id_str, and a settings file left for its SSID by a forgotten
 //   network is removed, so a new network is automatic, as on Android.
 //
@@ -99,7 +99,7 @@ struct Options {
     std::string resolvConf = "/etc/resolv.conf";
     std::string sysNet = "/sys/class/net";
     int wpaReplyMs = 3000;                         // each control request's deadline
-    // Runs bluetoothctl and the Wi-Fi action script (wpa-action APPLY); empty: actions::runProgram.
+    // Runs bluetoothctl; empty: actions::runProgram.
     std::function<actions::RunResult(const std::vector<std::string>& argv, int timeoutMs)> run;
     // The waits between looks at a connection in progress; empty: usleep.
     std::function<void(int ms)> sleep;
@@ -112,9 +112,12 @@ struct Options {
     // Writes a property (0 when stored); empty: property_set.
     std::function<int(const char* key, const char* value)> setProp;
 
-    // NET-WIFI. The wizard's settings, one file per SSID, and wpa_cli's action script (D30net).
+    // NET-WIFI. The wizard's settings, one file per SSID. wpa_cli's action script (D30net) applies
+    // them; Nano asks the session for that (wifi:apply:<iface>:<id>, run as root: OA-27, W40-D14b).
     std::string netConfDir = "/storage/.config/thimsy/net";
-    std::string actionScript = "/usr/share/thimsy/net/wpa-action";
+    // The session's answer to wifi:apply and to the Bluetooth switch's bt:on|off (actions/Run.h);
+    // the platform gives sysseams::asker(). Empty: nothing is applied or switched (logged).
+    actions::SessionAsk ask;
     // The Internet Connection Test's probe: Android's default (AOSP NetworkMonitor's HTTP probe URL,
     // http://connectivitycheck.gstatic.com/generate_204) and its 10 s socket timeout.
     std::string probeHost = "connectivitycheck.gstatic.com";

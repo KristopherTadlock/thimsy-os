@@ -17,8 +17,8 @@ image, and card assembly (board/common/post-image.d/10-erofs.sh) unpacks
 bluetooth.erofs into the roots of the devices with Bluetooth only.
 
 1. The files: every file and symlink Buildroot's packages-file-list.txt
-   (--file-list) gives to PACKAGES, and EXTRA (D35bluetooth, 25-bluealsa.conf
-   and the bluetooth-audio marker from the overlay, the /var/lib/bluetooth
+   (--file-list) gives to PACKAGES, and EXTRA (D35bluetooth, 25-bluealsa.conf,
+   thimsy-nano.conf and the bluetooth-audio marker from the overlay, the /var/lib/bluetooth
    link from post-build.d/15-state-links.sh, libthimsy-audioroute's
    thimsy-btaudio). A listed file that is no longer in --target (a rebuild
    without per-package directories, where an earlier run moved it) is taken
@@ -70,11 +70,12 @@ from typing import Dict, List, Optional, Set
 PACKAGES = ("dbus", "bluez5_utils", "thimsy-btagent", "bluez-alsa", "sbc", "libopenaptx", "ldacbt")
 # Thimsy's own Bluetooth files in the tier root, outside those packages: the
 # init script, the pairings' link, and Bluetooth audio's (AUDIO-BT) ALSA ends,
-# forwarder (libthimsy-audioroute's thimsy-btaudio) and Cap::BluetoothAudio's
-# marker. A file a tier lacks is skipped.
+# forwarder (libthimsy-audioroute's thimsy-btaudio), Cap::BluetoothAudio's
+# marker and the bus policy that lets Nano's group call BlueZ (W40-D14b). A
+# file a tier lacks is skipped.
 EXTRA = ("etc/init.d/deferred/D35bluetooth", "var/lib/bluetooth",
          "etc/alsa/conf.d/25-bluealsa.conf", "usr/bin/thimsy-btaudio",
-         "usr/share/thimsy/features/bluetooth-audio")
+         "usr/share/thimsy/features/bluetooth-audio", "etc/dbus-1/system.d/thimsy-nano.conf")
 # Programs the pack must hold, by file name (D35bluetooth runs the first
 # three, thimsy-btagent and bluealsa, Nano's system actions bluetoothctl).
 REQUIRED = ("dbus-daemon", "dbus-uuidgen", "bluetoothd", "bluetoothctl", "thimsy-btagent", "bluealsa")

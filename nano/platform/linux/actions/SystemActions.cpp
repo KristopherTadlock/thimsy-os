@@ -55,9 +55,9 @@ namespace {
 const char kWifiEnabledKey[] = "persist.thimsy.wifi.enabled";
 const char kBluetoothEnabledKey[] = "persist.thimsy.bluetooth.enabled";
 const char kTimezoneKey[] = "persist.sys.timezone";
-constexpr int kNetScriptMs = 30000;   // D30net start waits up to 5 s for the interface
+// The session ends a radio script after 30 s (its Radios module); its answer comes just after.
+constexpr int kRadioAnswerMs = 35000;
 constexpr int kBtPowerMs = 10000;
-constexpr int kBtScriptMs = 20000;   // D35bluetooth start waits up to 5 s for the controller
 constexpr int kBtConnectMs = 20000;   // a profile connect (A2DP, HID) takes seconds
 // bluetoothd takes org.bluez, then registers hci0 over mgmt: a `power on` just after D35bluetooth
 // start may find no controller yet and exit at once. Tried this many times, kBtRetryMs apart.
@@ -79,20 +79,26 @@ void defaultFollowZone(const std::string& zone) {
     tzset();
 }
 
-// D35bluetooth start|stop: its exit status (0: it succeeded; start: bluetoothd runs). An image
-// without the script has no Bluetooth either: kBtNoneStatus, the script's own answer for that.
-int btScript(const Options& o, bool on) {
-    const std::string script = o.root + o.btScript;
-    struct stat st;
-    if (stat(script.c_str(), &st) != 0) {
-        ALOGW("Bluetooth %s: no %s on this image", on ? "on" : "off", o.btScript.c_str());
-        return kBtNoneStatus;
+// A radio request to the session, which runs the script as root (OA-27, OA-30; its Radios module).
+SessionReply askRadio(const Options& o, const std::string& verb) {
+    if (!o.ask) {
+        ALOGE("%s: no session to ask", verb.c_str());
+        return SessionReply();
     }
-    RunResult r = o.run({"/bin/sh", script, on ? "start" : "stop"}, kBtScriptMs);
-    if (r.status != 0)
-        ALOGW("Bluetooth %s: %s exited %d%s", on ? "on" : "off", o.btScript.c_str(), r.status,
-              r.timedOut ? " (timed out)" : "");
-    return r.status;
+    SessionReply r = o.ask(verb, kRadioAnswerMs);
+    if (r.state == SessionReply::State::Unanswered) ALOGW("%s: the session did not answer", verb.c_str());
+    return r;
+}
+
+// bt:on|off: 0 when the session ran D35bluetooth and it succeeded (on: bluetoothd runs);
+// kBtNoneStatus when the device has no Bluetooth (the session's error:none: the script's own status
+// 3, or no D35bluetooth on the image); 1 otherwise.
+int btScript(const Options& o, bool on) {
+    const SessionReply r = askRadio(o, on ? "bt:on" : "bt:off");
+    if (r.state == SessionReply::State::Ok) return 0;
+    if (r.state == SessionReply::State::Error && r.error == "none") return kBtNoneStatus;
+    if (r.state == SessionReply::State::Error) ALOGW("Bluetooth %s: %s", on ? "on" : "off", r.error.c_str());
+    return 1;
 }
 
 // `retrying`: a failure is logged at info (another try follows).
@@ -248,12 +254,11 @@ class LinuxSystemActions : public nanoplat::SystemActions {
     }
 
     void wifiScript(bool on) {
-        RunResult r = o_.run({"/bin/sh", o_.root + o_.netScript, on ? "start" : "stop"}, kNetScriptMs);
-        if (r.status != 0)
-            ALOGW("Wi-Fi %s: %s exited %d%s", on ? "on" : "off", o_.netScript.c_str(), r.status,
-                  r.timedOut ? " (timed out)" : "");
-        else
+        const SessionReply r = askRadio(o_, on ? "wifi:on" : "wifi:off");
+        if (r.state == SessionReply::State::Ok)
             ALOGI("Wi-Fi %s", on ? "on" : "off");
+        else if (r.state == SessionReply::State::Error)
+            ALOGW("Wi-Fi %s: %s", on ? "on" : "off", r.error.c_str());
     }
 
     void forget(int savedNetId) {

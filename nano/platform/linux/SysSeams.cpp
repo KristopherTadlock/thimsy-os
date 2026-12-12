@@ -131,7 +131,7 @@ void request(const std::string& verb) {
     controlkeys::sessionRequest(verb);
 }
 
-Answer requestAndWait(const std::string& verb, int timeoutMs) {
+Answer requestAndWait(const std::string& verb, int timeoutMs, std::string* error) {
     Hooks h = hooks();
     if (h.sessionRequest) {
         h.sessionRequest(verb);
@@ -186,6 +186,12 @@ Answer requestAndWait(const std::string& verb, int timeoutMs) {
             if (done.compare(0, prefix.size(), prefix) != 0) continue;
             if (done.compare(prefix.size(), std::string::npos, "ok") == 0) return Answer::Ok;
             ALOGW("session request %s: %s", verb.c_str(), done.c_str());
+            if (error) {
+                const std::string kError = "error:";
+                *error = done.compare(prefix.size(), kError.size(), kError) == 0
+                                 ? done.substr(prefix.size() + kError.size())
+                                 : done.substr(prefix.size());
+            }
             return Answer::Error;
         }
         if (waited >= timeoutMs) {
@@ -194,6 +200,18 @@ Answer requestAndWait(const std::string& verb, int timeoutMs) {
         }
         sleepMs(kPollMs);
     }
+}
+
+actions::SessionAsk asker() {
+    return [](const std::string& verb, int timeoutMs) {
+        actions::SessionReply r;
+        switch (requestAndWait(verb, timeoutMs, &r.error)) {
+            case Answer::Ok: r.state = actions::SessionReply::State::Ok; break;
+            case Answer::Error: r.state = actions::SessionReply::State::Error; break;
+            case Answer::Unanswered: r.state = actions::SessionReply::State::Unanswered; break;
+        }
+        return r;
+    };
 }
 
 }  // namespace sysseams

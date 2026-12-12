@@ -297,8 +297,12 @@ nano_owner() {
 		[ -e "$_p" ] || [ -L "$_p" ] || (umask 077 && : > "$_p") || return 1
 	done
 	set --
+	# The config folders Nano writes (W40-D14b): saved networks (net), the
+	# BIOS manifests, user hotkeys, the display's modes, Syncthing's home.
 	for _p in "$THIMSY_CONFIG/data" "$R/storage/.config/retroarch" \
 		"$THIMSY_CONFIG/persist.props" "$THIMSY_CONFIG/persist.lock" \
+		"$THIMSY_CONFIG/net" "$THIMSY_CONFIG/nano_bios" "$THIMSY_CONFIG/hotkeys" \
+		"$THIMSY_CONFIG/display" "$THIMSY_CONFIG/syncthing" \
 		"$R/storage/emulated/0" "$R/storage/thimsy"; do
 		[ -e "$_p" ] || [ -L "$_p" ] || continue
 		if [ -L "$_p" ]; then
@@ -308,6 +312,11 @@ nano_owner() {
 		set -- "$@" "$_p"
 	done
 	[ $# -eq 0 ] || "$CHOWN" -Rh "$NANO_ID:$NANO_ID" "$@" || return 1
+	# The time zone's link: Nano replaces it by a rename in this sticky
+	# folder, which only the link's owner may do. The link itself, not the
+	# zone file it names.
+	[ ! -L "$THIMSY_CONFIG/localtime" ] ||
+		"$CHOWN" -h "$NANO_ID:$NANO_ID" "$THIMSY_CONFIG/localtime" || return 1
 	printf '%s\n' "$OWNER_VERSION" > "$_stamp"
 }
 
