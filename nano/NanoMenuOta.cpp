@@ -276,6 +276,45 @@ void NanoMenu::otaScreenOffTick() {
     property_set("sys.gammaos.nano.dowake", "1");
 }
 
+// After a restart into an update, one notice of how it went (W40-D15d, CU-W40-D15-4): Linux's
+// thimsy-session writes the result at Nano's first frame, so this looks every 3 s for the first
+// 5 minutes of this process, and shows it as System Update's result dialog once the home has
+// nothing else up. The platform remembers it was shown, so a return from a game does not show it
+// again. Android's seam says None: its flasher's own screens said how it went.
+void NanoMenu::otaResultNoticeTick() {
+    constexpr int kOtaResultPolls = 100;
+    if (mOtaResultDone) return;
+    const int64_t now = android::uptimeMillis();
+    if (mOtaResultPollMs != 0 && now - mOtaResultPollMs < 3000) return;
+    mOtaResultPollMs = now;
+    std::string version;
+    const nanoseam::UpdateResult r = nanoseam::updateResult(&version);
+    if (r == nanoseam::UpdateResult::None) {
+        if (++mOtaResultPolls >= kOtaResultPolls) mOtaResultDone = true;
+        return;
+    }
+    // Wait for the home: not over the boot screen, a dialog, the Quick Menu or a pop-up of its own.
+    if (mBootScreenActive || mOverlayMode || mPromptStandalone || mPs3DlgActive || quickMenuOpen()) return;
+    char body[512];
+    if (r == nanoseam::UpdateResult::Installed) {
+        if (!version.empty())
+            snprintf(body, sizeof(body), trDyn("Thimsy %s is installed."), version.c_str());
+        else
+            snprintf(body, sizeof(body), "%s", trDyn("The system update is installed."));
+    } else if (!version.empty()) {
+        snprintf(body, sizeof(body), trDyn("The update to Thimsy %s could not start. The system was not changed."),
+                 version.c_str());
+    } else {
+        snprintf(body, sizeof(body), "%s", trDyn("The update could not start. The system was not changed."));
+    }
+    ALOGI("NanoMenu: update result after the restart: %s", body);
+    mOtaFlowActive = true;
+    mOtaStage = OTA_UPTODATE;   // a result dialog: OK ends the flow
+    otaSetDialog("System Update", body, std::vector<std::string>{"OK"}, 0, 0);
+    nanoseam::updateResultShown();
+    mOtaResultDone = true;
+}
+
 // End the flow and dismiss the dialog. Bumps mOtaGen so any in-flight worker abandons.
 void NanoMenu::otaEndFlow() {
     {
