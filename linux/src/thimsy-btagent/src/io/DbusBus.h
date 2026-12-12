@@ -13,6 +13,12 @@
 // (NameOwnerChanged) and registers again whenever it appears, finding the first controller
 // (Adapter1) through ObjectManager.GetManagedObjects.
 //
+// It is also the media player BlueZ's AVRCP target talks to (core/MediaBridge.h; CU-BT-MEDIA-1): an
+// org.mpris.MediaPlayer2.Player object at kPlayerPath, registered with the controller's
+// org.bluez.Media1.RegisterPlayer after the agent, again whenever bluetoothd comes back, and tried
+// again every kRetryMs while no controller is there yet. A bluetoothd without Media1 (no A2DP) is
+// told once in the log and not asked again.
+//
 // Single-threaded: every call happens on the main loop's thread. The short calls that wait for
 // BlueZ (Properties.GetAll, GetManagedObjects, the registration) wait at most kCallTimeoutMs; the
 // long ones (Pair, Connect, Powered) are asynchronous, and their answers reach the Agent from
@@ -29,6 +35,7 @@
 #include <vector>
 
 #include "core/Agent.h"
+#include "core/MediaBridge.h"
 
 struct DBusConnection;
 struct DBusMessage;
@@ -39,10 +46,11 @@ struct DBusPendingCall;
 namespace thimsy {
 namespace btagent {
 
-class DbusBus : public Bus {
+class DbusBus : public Bus, public MediaBus {
  public:
     static constexpr const char* kAgentPath = "/org/thimsy/btagent";
     static constexpr const char* kCapability = "KeyboardDisplay";
+    static constexpr const char* kPlayerPath = "/org/thimsy/btagent/player";
     static constexpr int kCallTimeoutMs = 1000;
     static constexpr Ms kRetryMs = 2000;   // a failed registration is tried again after this
 
@@ -56,6 +64,8 @@ class DbusBus : public Bus {
 
     // The agent the method calls and the answers go to. Call before start().
     void setAgent(Agent* agent) { agent_ = agent; }
+    // The media bridge the player's calls go to (none: no player is registered). Call before start().
+    void setMedia(MediaBridge* media) { media_ = media; }
     // Exports the agent object, watches org.bluez's owner and registers if BlueZ is there. False
     // when the object or the match could not be set up.
     bool start();
@@ -87,8 +97,12 @@ class DbusBus : public Bus {
     void connect(const std::string& path, int timeoutMs) override;
     void powerOn(int timeoutMs) override;
 
+    // MediaBus.
+    void playerChanged(const PlayerState& state, const PlayerChange& what) override;
+
     // libdbus's callbacks (public for the C trampolines in DbusBus.cpp).
     int onMessage(DBusMessage* msg);    // DBusHandlerResult
+    int onPlayerMessage(DBusMessage* msg);   // DBusHandlerResult
     int onSignal(DBusMessage* msg);     // DBusHandlerResult
     bool addWatch(DBusWatch* w);
     void removeWatch(DBusWatch* w);
@@ -102,6 +116,7 @@ class DbusBus : public Bus {
     DbusBus(DBusConnection* conn, std::function<Ms()> now, std::function<void(const std::string&)> log);
     void log(const std::string& msg);
     void registerAgent();
+    void registerPlayer();
     bool findAdapter();
     uint64_t hold(DBusMessage* msg);
     DBusMessage* take(uint64_t call);
@@ -115,6 +130,10 @@ class DbusBus : public Bus {
     std::function<Ms()> now_;
     std::function<void(const std::string&)> log_;
     Agent* agent_ = nullptr;
+    MediaBridge* media_ = nullptr;
+    bool playerRegistered_ = false;
+    bool playerUnsupported_ = false;             // bluetoothd has no Media1: not asked again
+    Ms playerRetryAt_ = -1;
     std::string adapter_;                        // "/org/bluez/hci0"; "" until found
     bool registered_ = false;
     Ms retryAt_ = -1;                            // the next registration try after a failed one
