@@ -89,6 +89,27 @@ std::vector<nanoplat::PadActionApp> padActionAppsFor(const std::vector<android::
                                                      const android::nanoemudefs::DeviceFacts& facts,
                                                      const std::string& root = std::string());
 
+// Applications (W40-D10, CU-W40-D10-1): each definition of kind app that can run here (installed
+// under `root`, visibleOn the device), as Nano launches it ("emu:<id>", or its first package when it
+// stands for one) with its name ("" names it by id), sorted by name, case ignored. PortMaster's browser
+// is one; Nano's Applications list shows them in place of Android's packages.
+std::vector<nanoplat::ListedApp> applicationsFor(const std::vector<android::nanoemudefs::Definition>& defs,
+                                                 const android::nanoemudefs::DeviceFacts& facts,
+                                                 const std::string& root = std::string());
+
+// The systems the platform brings (W40-D10, CU-W40-D10-2): for each definition of kind port that can
+// run here, one playlist of its games, the counterpart of Android Games: ES-DE's "ports" folder
+// (/roms/ports, its scripts there and not below), named as the definition names itself, launched by
+// "emu:<id>". Nano adds each once (NanoMenu::platformSystemsAdd).
+std::vector<nanoplat::PlatformSystem> platformSystemsFor(const std::vector<android::nanoemudefs::Definition>& defs,
+                                                         const android::nanoemudefs::DeviceFacts& facts,
+                                                         const std::string& root = std::string());
+
+// The runtime key Cap::Applications reads (Capabilities.cpp), "1" while applicationsFor lists one.
+extern const char kAppsListedKey[];
+// Publish it for this process's definitions (main_linux, at start, home and overlay alike).
+void publishAppsListed(nanoplat::Emulators& emulators);
+
 // The BIOS installer's places on Linux (the EmulatorPaths seam's biosLayout, CU-EMU-DEFS-6): the
 // manifest under /storage/.config/thimsy/nano_bios; each slot's folder from the definitions' bios
 // targets, {card} the card in use (cardRoot; "" for none: the targets' no_card_dir); ScummVM's

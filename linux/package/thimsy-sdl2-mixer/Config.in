@@ -1,0 +1,13 @@
+config BR2_PACKAGE_THIMSY_SDL2_MIXER
+	bool "thimsy-sdl2-mixer"
+	depends on BR2_PACKAGE_THIMSY_SDL2 # Thimsy's SDL2 (SDL-PATCH)
+	help
+	  SDL2_mixer built against Thimsy's SDL2: WAVE, Ogg Vorbis, MP3 and FLAC sound through
+	  their built-in decoders, with no other library, for
+	  PortMaster's GUI
+	  (docs/linux/DECISIONS.md CU-W40-D10-5). Zlib.
+
+	  https://github.com/libsdl-org/SDL_mixer
+
+comment "thimsy-sdl2-mixer needs thimsy-sdl2"
+	depends on !BR2_PACKAGE_THIMSY_SDL2

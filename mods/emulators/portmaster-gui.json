@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "id": "portmaster-gui",
+  "name": "PortMaster",
+  "kind": "app",
+  "launch": {
+    "linux": [
+      {
+        "id": "gui",
+        "argv": ["/usr/share/thimsy/portmaster/start"],
+        "env": {"HOME": "/storage"},
+        "hook": "preload",
+        "display": "kms",
+        "sdl": true,
+        "rotation": {"mode": "sdl"},
+        "first_frame_timeout_s": 60,
+        "close": {"step": "sigterm", "grace_ms": 5000},
+        "exit_key": "hotkey+start"
+      }
+    ]
+  },
+  "notes": [
+    "PortMaster's own browser, where ports are found and installed (W40-D10, CU-W40-D10-1). Nano lists it in Applications.",
+    "The image ships PortMaster at a pinned release with its copyleft tools built from source (package thimsy-portmaster); PortMaster's own offer to update itself stays: it asks first, and start links Thimsy's builds of those tools again each time (CU-W40-D10-3).",
+    "PortMaster needs a network connection to list and install ports; without one it says so itself."
+  ]
+}

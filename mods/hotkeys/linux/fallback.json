@@ -1,4 +1,4 @@
 {
   "id": "fallback",
-  "definitions": ["portmaster"]
+  "definitions": ["portmaster", "portmaster-gui"]
 }

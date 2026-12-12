@@ -1,0 +1,15 @@
+config BR2_PACKAGE_THIMSY_GPTOKEYB
+	bool "thimsy-gptokeyb"
+	depends on BR2_INSTALL_LIBSTDCPP
+	depends on BR2_PACKAGE_THIMSY_SDL2 # Thimsy's SDL2 (SDL-PATCH)
+	select BR2_PACKAGE_LIBEVDEV
+	help
+	  gptokeyb, PortMaster's mapper from pad to keyboard and
+	  mouse through uinput, built from source for
+	  thimsy-portmaster (docs/linux/DECISIONS.md CU-W40-D10-3).
+	  GPL-2.0.
+
+	  https://github.com/PortsMaster/gptokeyb
+
+comment "thimsy-gptokeyb needs a toolchain w/ C++ and thimsy-sdl2"
+	depends on !BR2_INSTALL_LIBSTDCPP || !BR2_PACKAGE_THIMSY_SDL2

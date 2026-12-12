@@ -48,6 +48,10 @@ class FirmwareEmulators : public Emulators {
     std::vector<CoreOptions> coreOptions() override { return {}; }   // the cores keep their defaults
     // Per-App Actions lists the installed Android packages (NanoMenu::loadInstalledApps).
     std::optional<std::vector<PadActionApp>> padActionApps() override { return std::nullopt; }
+    // Applications lists the installed Android packages (NanoMenu::loadInstalledApps), and the build's
+    // own systems list Android Games (nano-systems.txt): nothing from the platform (W40-D10).
+    std::optional<std::vector<ListedApp>> applications() override { return std::nullopt; }
+    std::vector<PlatformSystem> platformSystems() override { return {}; }
 };
 
 // True when the RetroArch libretro core .so for a system is present on disk. RetroArch keeps its

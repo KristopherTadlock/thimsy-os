@@ -498,6 +498,9 @@ private:
     void seedSystemsConfig();
     bool mSystemsSeeded = false;   // seeded at this start: a first run, with no shipped build's picks (OA-55 Q5)
     void seedEmuDefaults();   // OA-38: the image's default emulators into the device's store, once
+    void platformSystemsAdd();     // W40-D10: the platform's own systems (Linux's PortMaster), once each
+    // The platform systems' folders added once, kept in nano_systems.json ("platformAdded").
+    std::set<std::string> mPlatformSystemsAdded;
     void systemsWithoutEmuOff();   // OA-55 Q15: seeded systems with no image default here, disabled here
     void saveSystemsConfig(bool quiet = false);   // quiet: no banner when it cannot be saved now
     // Cross-process config coherence: nanosecond mtime stamp of
