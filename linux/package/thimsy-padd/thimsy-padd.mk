@@ -43,10 +43,13 @@ THIMSY_PADD_POST_RSYNC_HOOKS += THIMSY_PADD_NANO_HEADERS_UNPACK
 # The feature marker Nano's Linux capabilities read (nano/platform/linux/
 # Capabilities.h: /usr/share/thimsy/features/<name>): Cap::PadActions shows
 # Gamepad Settings > Button Mapping > Custom Button Actions, which padd carries
-# out (PADD-ACTIONS; docs/linux/DECISIONS.md CU-W40-D5-1).
+# out (PADD-ACTIONS; docs/linux/DECISIONS.md CU-W40-D5-1); Cap::MouseMode, the
+# Control Center's Mouse tile, which padd's pointer answers (PADD-MOUSE;
+# CU-PADD-MOUSE-1).
 define THIMSY_PADD_INSTALL_MARKER
 	$(INSTALL) -d -m 0755 $(TARGET_DIR)/usr/share/thimsy/features
 	touch $(TARGET_DIR)/usr/share/thimsy/features/pad-actions
+	touch $(TARGET_DIR)/usr/share/thimsy/features/mouse-mode
 endef
 THIMSY_PADD_POST_INSTALL_TARGET_HOOKS += THIMSY_PADD_INSTALL_MARKER
 

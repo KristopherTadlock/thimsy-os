@@ -88,6 +88,19 @@ DeviceSetup thimsyKeysSetup(const Layout& l) {
     return s;
 }
 
+DeviceSetup mouseSetup() {
+    DeviceSetup s;
+    s.name = kMouseName;
+    s.bus = kBusVirtual;
+    s.vendor = kVendor;
+    s.product = kMouseProduct;
+    s.version = kVersion;
+    s.phys = std::string(kPhysPrefix) + "mouse";
+    s.keys = {BTN_LEFT, BTN_RIGHT, BTN_MIDDLE};
+    s.rels = {REL_X, REL_Y, REL_WHEEL, REL_HWHEEL};
+    return s;
+}
+
 DeviceSetup mirrorSetup(const NodeInfo& info, const SourceCaps& caps, int player, int tag, int ffEffectsMax) {
     DeviceSetup s;
     s.name = info.name;
@@ -154,6 +167,12 @@ std::unique_ptr<UinputSink> UinputSink::createOnFd(int fd, const DeviceSetup& se
             as.absinfo.resolution = a.second.resolution;
             as.absinfo.value = a.second.value;
             if (!io(UI_ABS_SETUP, &as, "UI_ABS_SETUP")) return nullptr;
+        }
+    }
+    if (!setup.rels.empty()) {
+        if (!io(UI_SET_EVBIT, intArg(EV_REL), "UI_SET_EVBIT EV_REL")) return nullptr;
+        for (uint16_t r : setup.rels) {
+            if (!io(UI_SET_RELBIT, intArg(r), "UI_SET_RELBIT")) return nullptr;
         }
     }
     if (setup.msc) {

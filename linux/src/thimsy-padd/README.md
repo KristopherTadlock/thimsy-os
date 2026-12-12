@@ -35,6 +35,11 @@ What it does for every pad, the built-in one and each mirror alike:
   direct-touch panel (`core/TouchTap.h`'s `isTouchscreenNode`), never grabbing or hiding it, and a
   two-finger tap over a game opens the Quick Menu as the function button does, with nano-144's rule
   (`nano/NanoTwoFingerTap.h`). With the switch off nothing reads the touchscreen.
+- **Mouse Mode** (PADD-MOUSE, `docs/linux/DECISIONS.md` CU-PADD-MOUSE-1 to 6): while
+  `sys.gammaos.gamepad.mouse_active` is on and a game is in front, `core/MouseMode` takes the sticks,
+  the d-pad, R2, L2 and the bottom and left face buttons from player 1 and drives "Thimsy Virtual
+  Mouse", made on demand, at Nano's Mouse Mode speeds (`persist.gammaos.gamepad.mouse_*`). Select +
+  R1 held 2 s toggles it; Controller Bindings off and padd's start turn it off.
 - **The hotkey router** (`overlay.md` 5.2, PADD-ROUTER): Android's ThimsyHotkeyController ported.
   Save, load, fast forward, rewind, quit and the menu action run the running definition's hotkey
   profile (`sys.thimsy.game.definition`; `mods/hotkeys/*.json`'s format, from
@@ -89,7 +94,7 @@ Source layout:
   `Merger` (remaps, the hat, intercept, swap, tag, withholding), `Calibrate` (axis ranges), `Rumble`
   (force feedback to the vibrator node), `PadClass` (which nodes are external pads, the tags),
   `Mirror` (one external pad), `Xform` (the pad settings' output stage, which Merger and Mirror run),
-  `Chords` (the hotkey layer, on Nano's shared rule headers), `HotkeyRouter` (the profiles and the
+  `Chords` (the hotkey layer, on Nano's shared rule headers), `MouseMode` (the pointer from the pad), `HotkeyRouter` (the profiles and the
   drivers, with a fake clock in its tests), `Router`
   (what the daemon does with each pad, key and setting, and its store writes), `Players`,
   `Mappings`, `Replay` (the trace runner, which drives the Router), `InputCodes` (names, generated
