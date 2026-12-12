@@ -635,6 +635,21 @@ static const CodeName kAbsCodes[] = {
     {"ABS_MT_TOOL_X", 0x03c, true},
     {"ABS_MT_TOOL_Y", 0x03d, true},
 };
+static const CodeName kRelCodes[] = {
+    {"REL_X", 0x000, true},
+    {"REL_Y", 0x001, true},
+    {"REL_Z", 0x002, true},
+    {"REL_RX", 0x003, true},
+    {"REL_RY", 0x004, true},
+    {"REL_RZ", 0x005, true},
+    {"REL_HWHEEL", 0x006, true},
+    {"REL_DIAL", 0x007, true},
+    {"REL_WHEEL", 0x008, true},
+    {"REL_MISC", 0x009, true},
+    {"REL_RESERVED", 0x00a, true},
+    {"REL_WHEEL_HI_RES", 0x00b, true},
+    {"REL_HWHEEL_HI_RES", 0x00c, true},
+};
 static const CodeName kMscCodes[] = {
     {"MSC_SERIAL", 0x000, true},
     {"MSC_PULSELED", 0x001, true},

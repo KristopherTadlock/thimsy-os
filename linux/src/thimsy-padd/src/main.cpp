@@ -278,6 +278,19 @@ class Daemon : public UinputSink::FfHandler, public RouterHost {
     void deadline(int64_t atNs) override {
         if (chordTimer_ >= 0) armTimer(chordTimer_, atNs);
     }
+    // Mouse Mode (core/MouseMode.h): the pointer exists only while it is on, as gammapad makes its
+    // virtual mouse on demand.
+    void mouseDevice(bool on) override {
+        if (!on) {
+            mouse_.reset();
+            say("%s gone", kMouseName);
+            return;
+        }
+        std::string err;
+        mouse_ = UinputSink::create(opt_.uinput, mouseSetup(), &err);
+        if (mouse_) say("%s made", kMouseName);
+        else say("can't create %s: %s", kMouseName, err.c_str());
+    }
     bool stage(const std::string& verb) override {
         std::string answer, err;
         if (!sendStageVerb(opt_.stageSock, verb, &answer, &err)) {
@@ -362,6 +375,7 @@ class Daemon : public UinputSink::FfHandler, public RouterHost {
     std::map<std::string, int> openEvents_;  // eventN -> source
     std::set<std::string> rejected_;         // nodes already reported as not ours
     std::unique_ptr<UinputSink> pad_, keys_;
+    std::unique_ptr<UinputSink> mouse_;  // Thimsy Virtual Mouse, while Mouse Mode is on
     Rumble rumble_;
     std::unique_ptr<Control> control_;
     std::unique_ptr<TapServer> tap_;
@@ -842,6 +856,7 @@ void Daemon::emit(const std::vector<OutEvent>& evs) {
     if (evs.empty()) return;
     if (pad_ && !pad_->write(evs, Dev::Pad)) say("pad write: %s", strerror(errno));
     if (keys_ && !keys_->write(evs, Dev::Keys)) say("keyboard write: %s", strerror(errno));
+    if (mouse_ && !mouse_->write(evs, Dev::Mouse)) say("mouse write: %s", strerror(errno));
     if (tap_) tap_->send(evs, Players::kBuiltIn);
 }
 

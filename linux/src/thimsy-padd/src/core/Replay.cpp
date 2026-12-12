@@ -108,6 +108,7 @@ class Replayer : public RouterHost {
         return !get(thimsy::padd::kStagePidKey).empty();
     }
     void route(const std::string& what) override { out_ << stamp() << "route " << what << "\n"; }
+    void mouseDevice(bool on) override { out_ << stamp() << "mouse device " << (on ? "made" : "gone") << "\n"; }
     bool hotkeyProfiles(bool safeMode, HotkeyProfiles* out) override {
         (void)safeMode;  // one folder in a replay
         if (profilesDir_.empty()) return false;
@@ -549,7 +550,10 @@ int Replayer::sourceOf(const std::string& label, int64_t ms) {
 
 void Replayer::print(int64_t ms, const std::vector<OutEvent>& evs) {
     for (const OutEvent& e : evs) {
-        const char* dev = e.dev == Dev::Pad ? "pad" : e.dev == Dev::Keys ? "keys" : "tap";
+        const char* dev = e.dev == Dev::Pad    ? "pad"
+                          : e.dev == Dev::Keys ? "keys"
+                          : e.dev == Dev::Tap  ? "tap"
+                                               : "mouse";
         out_ << ms << " " << dev << " " << eventTypeName(e.type) << " " << eventCodeName(e.type, e.code)
              << " " << e.value << "\n";
     }
