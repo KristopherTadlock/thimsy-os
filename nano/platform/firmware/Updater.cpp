@@ -96,4 +96,8 @@ bool updateHoldAwake(bool hold) {
     return n >= 0;
 }
 
+UpdateResult updateResult(std::string* /*version*/) { return UpdateResult::None; }   // the flasher says it
+
+void updateResultShown() {}
+
 }  // namespace nanoseam

@@ -132,6 +132,18 @@ bool writeFileAtomic(const std::string& path, const std::string& text) {
     return true;
 }
 
+// A file's first line, without its line end ("" when it cannot be read).
+std::string firstLine(const std::string& path) {
+    std::string out;
+    if (FILE* f = fopen(path.c_str(), "re")) {
+        char buf[4096] = {};
+        if (fgets(buf, sizeof buf, f)) out = buf;
+        fclose(f);
+    }
+    while (!out.empty() && (out.back() == '\n' || out.back() == '\r')) out.pop_back();
+    return out;
+}
+
 void clearDir(const std::string& dir) {
     unlink((dir + "/manifest.json").c_str());
     unlink((dir + "/source").c_str());
@@ -279,16 +291,7 @@ nano::OtaUnpackResult prepare(const std::string& file, const std::string& dir, c
     return nano::OtaUnpackResult::Ok;
 }
 
-std::string preparedSource(const std::string& dir) {
-    std::string out;
-    if (FILE* f = fopen((dir + "/source").c_str(), "re")) {
-        char buf[4096] = {};
-        if (fgets(buf, sizeof buf, f)) out = buf;
-        fclose(f);
-    }
-    while (!out.empty() && (out.back() == '\n' || out.back() == '\r')) out.pop_back();
-    return out;
-}
+std::string preparedSource(const std::string& dir) { return firstLine(dir + "/source"); }
 
 nanoseam::UpdateStageState stageState(const std::string& state, const std::string& progress, long long queuedForMs,
                                       int* percent, std::string* error) {
@@ -324,6 +327,32 @@ std::string reasonText(const std::string& reason) {
     if (reason == "readback") return "The card did not read back what was written. It may be failing.";
     if (reason == "timeout") return "The system did not start the update.";
     return "The updater stopped unexpectedly.";
+}
+
+nanoseam::UpdateResult parseResult(const std::string& value, std::string* version) {
+    nanoseam::UpdateResult r = nanoseam::UpdateResult::None;
+    std::string rest;
+    if (value.compare(0, 10, "installed:") == 0) {
+        r = nanoseam::UpdateResult::Installed;
+        rest = value.substr(10);
+    } else if (value.compare(0, 12, "rolled-back:") == 0) {
+        r = nanoseam::UpdateResult::RolledBack;
+        rest = value.substr(12);
+    }
+    bool printable = !rest.empty() && rest.size() <= 32;
+    for (char c : rest) printable = printable && c > 0x20 && c < 0x7f;
+    if (version) *version = printable ? rest : std::string();
+    return r;
+}
+
+bool resultNoticed(const std::string& dir, const std::string& value) {
+    return !value.empty() && firstLine(dir + "/" + kNoticedFile) == value;
+}
+
+void markResultNoticed(const std::string& dir, const std::string& value) {
+    const std::string path = dir + "/" + kNoticedFile;
+    if (!writeFileAtomic(path, value + "\n"))
+        ALOGW("cannot write %s (errno %d); the update's notice may show again", path.c_str(), errno);
 }
 
 }  // namespace updater
@@ -399,5 +428,16 @@ UpdateStageState updateStageState(int* percent, std::string* error) {
 bool updateFinish() { return false; }
 
 bool updateHoldAwake(bool /*hold*/) { return true; }
+
+UpdateResult updateResult(std::string* version) {
+    const std::string value = getProp(kResultKey);
+    if (value.empty() || resultNoticed(kPackageDir, value)) return UpdateResult::None;
+    return parseResult(value, version);
+}
+
+void updateResultShown() {
+    const std::string value = getProp(kResultKey);
+    if (!value.empty()) markResultNoticed(kPackageDir, value);
+}
 
 }  // namespace nanoseam

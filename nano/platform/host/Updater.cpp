@@ -104,4 +104,8 @@ bool updateFinish() { return false; }
 
 bool updateHoldAwake(bool) { return true; }
 
+UpdateResult updateResult(std::string*) { return UpdateResult::None; }
+
+void updateResultShown() {}
+
 }  // namespace nanoseam

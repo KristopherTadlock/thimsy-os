@@ -96,4 +96,16 @@ bool updateFinish();
 // thread, on change only). False when the hold could not be taken.
 bool updateHoldAwake(bool hold);
 
+// What came of an update after the restart into it, until its notice is shown (render thread,
+// polled every few seconds; reads a key and a file). Linux: sys.thimsy.update.result, which
+// thimsy-session writes at Nano's first frame (installed:<version>, or rolled-back:<version> when
+// the new system did not start and the card went back to the old one); version is "" when the key
+// names none. Android and the host: None, as before (the flasher's own screens say how it went).
+// W40-D15d, CU-W40-D15-4.
+enum class UpdateResult { None, Installed, RolledBack };
+UpdateResult updateResult(std::string* version);
+// Its notice was shown: updateResult says None for the rest of this boot (Nano restarts after
+// every game, so it is shown once, not at each return).
+void updateResultShown();
+
 }  // namespace nanoseam

@@ -45995,7 +45995,7 @@ index dcd7bbaf475..128cdc382f2 100644
 +
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenu.h b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
-index 88e7cae6699..68473786e3f 100644
+index 88e7cae6699..b576632d9ce 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 @@ -20,6 +20,7 @@
@@ -47632,16 +47632,21 @@ index 88e7cae6699..68473786e3f 100644
      // ---- PS3 Settings dialogs + Theme Settings (NanoMenuPS3Menu.cpp) ----
      // action='dialog' DATA leaves open either a side-panel chooser (Theme
      // Settings: Theme/Colour/Background/Font/Day-Night) or a fullscreen message
-@@ -2156,6 +2988,8 @@ private:
+@@ -2156,7 +2988,13 @@ private:
      bool otaInBrowse() const;               // true while the OTA package browser (list) is up (DSi list-style)
      bool otaInProgress() const;             // true on a non-interactive OTA progress screen (checking/downloading/reading/preparing) - suppress confirm buttons + footer hints
      bool otaInBrowseConfirm() const;        // true on the storage-media "Install this package?" confirm
 +    bool otaCopying() const;                // copying a storage-media package to the private folder
 +    void otaCancelCopy();                   // stop that copy (ends the flow); no-op otherwise
      void otaSleepGuardTick();
++    void otaResultNoticeTick();             // per-frame: after a restart into an update, say once how it went
++    int64_t     mOtaResultPollMs = 0;       // render thread only: the last look at the update's result
++    int         mOtaResultPolls = 0;        // looks that found none (it stops looking after kOtaResultPolls)
++    bool        mOtaResultDone = false;     // shown, or stopped looking
      void otaScreenOffTick();                // screen off during an update: wake it again               // per-frame: hold the nano_ota wakelock while otaInProgress()
      bool        mOtaWakeLockHeld = false;   // render thread only
-@@ -2227,7 +3061,8 @@ private:
+     void otaBrowseInit();                   // scan storage + show the themed *.zip chooser dialog
+@@ -2227,7 +3065,8 @@ private:
      void   xmbOptApplySub(const Ps3OptSub& sr);   // apply a chosen submenu row
      void   xmbOptAction(const std::string& act);
      void   renderXmbOpt();
@@ -47651,7 +47656,7 @@ index 88e7cae6699..68473786e3f 100644
      // is audible while adjusting it (the FastMixer EQs the speaker mix). mEqPrevPcm
      // is interleaved int16 at mEqPrevRate/mEqPrevChans; the callback owns mEqPrevPos.
      // mEqPreviewWanted is the user's intent; mEqPreviewOn is the actual play state.
-@@ -2240,7 +3075,7 @@ private:
+@@ -2240,7 +3079,7 @@ private:
      std::atomic<bool> mEqPrevLoadStarted{false}; // a background PCM load is in flight/done
      std::mutex mEqPrevMutex;           // guards mEqPrevStream commit / teardown
      float  mEqPrevRetryT = 0.0f;       // mEffectTime of the last open attempt
@@ -47660,7 +47665,7 @@ index 88e7cae6699..68473786e3f 100644
      std::vector<int16_t> mEqPrevPcm;
      volatile size_t mEqPrevPos = 0;
      int    mEqPrevRate  = 48000;
-@@ -2255,7 +3090,7 @@ private:
+@@ -2255,7 +3094,7 @@ private:
      void   warmEqPreview();        // preload the clip when entering GammaEQ (no playback)
      void   freeEqPcm();            // release the 25MB clip when leaving GammaEQ
  public:
@@ -47669,7 +47674,7 @@ index 88e7cae6699..68473786e3f 100644
  private:
      // Render-thread watchdog: render() bumps mRenderHeartbeat every frame; a
      // background thread aborts (-> debuggerd tombstone with every thread's stack,
-@@ -2268,14 +3103,24 @@ private:
+@@ -2268,14 +3107,24 @@ private:
      // watchdog must skip its stall check or it would abort the whole process (which
      // also kills background music) on every power-button sleep.
      std::atomic<bool> mInDrmSleep{false};
@@ -47698,7 +47703,7 @@ index 88e7cae6699..68473786e3f 100644
      // True while opening a video on the render thread. NanoVideo::open() (and track
      // Async video open (no UI freeze on warmup). The blocking open work (extractor build,
      // codec create/configure/start, NanoHls network) runs on mVidOpenThread OFF the render
-@@ -2296,6 +3141,7 @@ private:
+@@ -2296,6 +3145,7 @@ private:
      struct VidPending { bool isStream = false; std::string file; std::string url; int w = 0, h = 0;
                          int resumeChoice = -1; double resumeSec = 0.0; int vidIdx = 0; };
      VidPending mVidPending;                         // params captured at vidBeginOpen, applied on adopt
@@ -47706,7 +47711,7 @@ index 88e7cae6699..68473786e3f 100644
      void   vidBeginOpen(const VidPending& p);       // render: GL alloc + spawn the open worker
      bool   vidOpenTitleRun();                       // worker: blocking title open (reads mVidPending)
      bool   vidOpenStreamRun();                      // worker: blocking IPTV stream open
-@@ -2427,9 +3273,28 @@ private:
+@@ -2427,9 +3277,28 @@ private:
      std::atomic<bool> mEsdeBgVideoOpenDone{false};
      std::atomic<bool> mEsdeBgVideoOpenOk{false};
      bool   mEsdeBgVideoAdopted = false;
@@ -47737,7 +47742,7 @@ index 88e7cae6699..68473786e3f 100644
      // Live hover preview in the Video Wallpaper picker: decode the currently-focused video and draw it
      // into its grid cell. Only ONE decoder runs at a time (the single HW decoder), so the tick stops the
      // video wallpaper while previewing and lets wpVideoTick re-adopt it on leaving the picker. Mirrors
-@@ -2463,14 +3328,12 @@ private:
+@@ -2463,14 +3332,12 @@ private:
      void   openWallpaperPicker(int target);       // Theme Settings -> the Photos album grid in wallpaper-pick mode
      void   wallpaperApplyPick(const std::string& file);  // write the chosen file to the target prop + reload + live
      void   clearWallpaper();                      // clear the active theme's wallpaper (both screens) + wave back on
@@ -47756,7 +47761,7 @@ index 88e7cae6699..68473786e3f 100644
      void   boxartApplyPick(const std::string& srcFile);  // copy the picked image into the cover cache + refresh
      void   resetBoxart(const std::string& romPath);      // remove a game's custom cover from the cache + manifest
      // Date and Time settings (functional). Date Format / Time Format are nano-
-@@ -2486,9 +3349,9 @@ private:
+@@ -2486,9 +3353,9 @@ private:
      // a minute (or format) boundary, so rebuild the snprintf set only when the key
      // changes. measureText stays live (cheap, keeps the right-anchor correct under
      // resize/orientation with no extra invalidation).
@@ -47768,7 +47773,7 @@ index 88e7cae6699..68473786e3f 100644
      // Last-drawn XMB clock/status bar rect (device px), captured by drawPs3Clock so the confirmation
      // toast (drawPhotoBanner) can render as a matching open-right bar directly below it. mPs3ClockBarT
      // is mEffectTime of the capture (staleness guard; the toast only mirrors a fresh clock bar).
-@@ -2527,15 +3390,16 @@ private:
+@@ -2527,15 +3394,16 @@ private:
                        float r, float g, float b, float a, int align);  // align 0 left,1 centre,2 right
      void   ps3DlgOption(const char* label, float cxDev, float baselineDev,
                          bool sel, bool leftAlign, float ap, float baseScale,
@@ -47790,7 +47795,7 @@ index 88e7cae6699..68473786e3f 100644
      // Draw one themed face-button badge centred on (gcx,yDev): a letter (A/B/X/Y)
      // in the default theme, or a PlayStation glyph (cross/ring/square/triangle)
      // in the PlayStation theme. role: 0 = Confirm, 1 = Cancel, 2 = Square,
-@@ -2580,14 +3444,6 @@ private:
+@@ -2580,14 +3448,6 @@ private:
      // Early-returns when a is tiny, so dark wallpapers (low mPs3ShadowAlpha) skip it.
      void   drawTextStroke(const char* s, float x, float y, float scale, float a);
      void   drawIconStroke(unsigned int tex, float x, float y, float w, float h, float a);
@@ -47805,7 +47810,7 @@ index 88e7cae6699..68473786e3f 100644
      std::vector<Ps3Cat> mPs3Cats;
      std::vector<Ps3Level> mPs3Stack;   // empty = at category top level
      int mPs3CatIdx = -1;
-@@ -2616,7 +3472,7 @@ private:
+@@ -2616,7 +3476,7 @@ private:
      float mPs3AnimItem = 0.0f;
      float mPs3ItemAnimFrom = 0.0f;     // animated position when the step started
      float mPs3ItemAnimStart = -1.0f;   // mEffectTime at the step start (<0 = snap)
@@ -47814,7 +47819,7 @@ index 88e7cae6699..68473786e3f 100644
      float mPs3ActivePad = 118.0f;      // eased active-item pad (virtual px) -> ps3::gActivePad, grows to fit the subtitle's actual line count
      float mPs3SubAnim = 0.0f;        // 0 = top level, 1 = in submenu (collapse factor)
      int   mPs3SubDir = 0;            // +1 entering, -1 exiting
-@@ -2670,8 +3526,9 @@ private:
+@@ -2670,8 +3530,9 @@ private:
      // rotation, so the user can exit the clock but keep the device rotated. Released short, it
      // springs back. Tracks the touch-down point + peak travel, the live drag, and the smoothed
      // spring/fling follower that is added to mPspLensCy so the clock moves as one rigid body.
@@ -47825,7 +47830,7 @@ index 88e7cae6699..68473786e3f 100644
      float mPspSwipeOffset = 0.0f;     // smoothed follower actually added to the clock Y (spring/fling)
      float mPspSwipeVel = 0.0f;        // px/frame velocity for the spring + fling
      bool  mPspSwipeDragging = false;  // finger down and driving the drag
-@@ -2808,19 +3665,113 @@ private:
+@@ -2808,19 +3669,113 @@ private:
      // Quick Menu (nano legacy global actions): the Power submenu builder, the
      // performance-mode side-panel chooser, and the kill-apps backend.
      void buildQuickPowerSubmenu(Ps3Level& out);
@@ -47946,7 +47951,7 @@ index 88e7cae6699..68473786e3f 100644
      void gpAct (Ps3Level& out, const char* label, int qa, int icon, const char* val);
      void buildGpControllers(Ps3Level& out);
      void buildGpSticks(Ps3Level& out);
-@@ -2829,6 +3780,75 @@ private:
+@@ -2829,6 +3784,75 @@ private:
      void buildGpRumble(Ps3Level& out);
      void buildGpMapping(Ps3Level& out);
      void buildGpTouch(Ps3Level& out);
@@ -48022,7 +48027,7 @@ index 88e7cae6699..68473786e3f 100644
      void gamepadTestOpen();                          // enter the live controller test screen
      void gamepadCalibOpen();                         // enter the analog calibration wizard
      void gpCaptureEvent(int fd, int type, int code, int value); // mirror a raw event -> maps
-@@ -2839,7 +3859,7 @@ private:
+@@ -2839,7 +3863,7 @@ private:
      void gpDialogHeader(const char* title, int iconIdx, float ap); // icon + title + top/bottom dividers
      float gpAxisNorm(int absCode);                   // latest axis value normalised to [-1,1]
      // Full-screen HSV colour picker (all themes) - see the mCp* state block above.
@@ -48031,7 +48036,7 @@ index 88e7cae6699..68473786e3f 100644
      void renderColorPicker();                        // draw the Hue/Brightness field + preview + hints
      bool colorPickerHandleKey(int code, int value);  // confirm / cancel / saturation / hold-exit (press edges)
      void colorPickerTick();                          // per-frame cursor move from held d-pad / stick / hat
-@@ -2885,6 +3905,11 @@ private:
+@@ -2885,6 +3909,11 @@ private:
      void buildActionAppList(Ps3Level& out);       // pick an app to launch
      void buildActionActivityList(Ps3Level& out);  // pick an activity to launch
      void buildActionPerAppMenu(Ps3Level& out);    // pick an app for per-app scope
@@ -48043,7 +48048,7 @@ index 88e7cae6699..68473786e3f 100644
      void actionCaptureOpen(int purpose);          // full-screen live "press a button" capture
      void renderGamepadCapture();                  // draw the capture prompt screen
      void renderGamepadCaptureNds(float rx, float ry, float rw, float rh);  // DSi-themed capture chrome
-@@ -2898,7 +3923,7 @@ private:
+@@ -2898,7 +3927,7 @@ private:
      void actRemove(int code);
      std::string actionSummary(const std::string& spec);   // human label for a "type=arg"
      std::string actButtonName(int code);                  // human name for a source/target code
@@ -48052,7 +48057,7 @@ index 88e7cae6699..68473786e3f 100644
      int  mActionScopePa = -1;        // per-app profile index, -1 = global scope
      std::string mActionScopePkg;     // package for per-app scope ("" = global)
      int  mActionEditCode = 0;        // source code being edited
-@@ -2945,17 +3970,87 @@ private:
+@@ -2945,17 +3974,87 @@ private:
      long   mShaderMetaDeadlineMs = 0;         // poll .shader_param_meta until this uptime (after a preset/type change)
      std::string mShaderOptKey;                // discrete-option chooser: the prop key being edited
      std::vector<std::pair<std::string,std::string>> mShaderOptVals;  // (value,label) for the open opt chooser
@@ -48142,7 +48147,7 @@ index 88e7cae6699..68473786e3f 100644
      void openShaderOptChooser(const std::string& spec); // discrete-option chooser (key|opts|title)
      std::string shaderOptCurrentLabel(const std::string& spec); // display label of a shader-opt row's current value
      void openShaderParamSlider(int idx);             // live slider for mShaderParams[idx]
-@@ -2965,11 +4060,11 @@ private:
+@@ -2965,11 +4064,11 @@ private:
      void writeShaderParams();                         // rewrite .shader_params from mShaderParams (custom)
      std::string shaderCurType();                      // active shader type ("" when disabled)
      bool isCustomShaderType(const std::string& t);    // true for custom/custom-vk/custom-gl
@@ -48156,7 +48161,7 @@ index 88e7cae6699..68473786e3f 100644
      void overlayKillAll();   // Quick Menu Kill All Apps (overlay): hard-stop every app incl the game, no relaunch
      void buildRecentSubmenu(Ps3Level& out);
      void buildAppSubmenu(Ps3Level& out);
-@@ -2999,6 +4094,8 @@ private:
+@@ -2999,6 +4098,8 @@ private:
      bool resetSystemToBuiltinDefaults(int sysIdx);  // restore a built-in's config from kXmbSystemDefs
      int mGsEditIdx = -1;   // mXmbSystems index currently open in the editor (for chooser/OSK writeback)
      int mGsRemoveSrcIdx = -1;  // scan-source index awaiting a remove-confirm (dialog theme key 45)
@@ -48165,7 +48170,7 @@ index 88e7cae6699..68473786e3f 100644
      float mGsTintOrigR = 1.0f, mGsTintOrigG = 1.0f, mGsTintOrigB = 1.0f;  // exact tint at chooser open (cancel restore)
      int  ps3TopScreenKind() const { return mPs3Stack.empty() ? 0 : mPs3Stack.back().screenKind; }
  
-@@ -3038,26 +4135,101 @@ private:
+@@ -3038,26 +4139,101 @@ private:
      void loadEmuCatalog();                     // parse the bundled Daijishou JSONs once
      void buildEmulatorPicker(Ps3Level& out);   // build the filtered emulator list screen
      void gsOpenEmulatorPicker();               // open the emulator chooser for mGsEditIdx
@@ -48268,7 +48273,7 @@ index 88e7cae6699..68473786e3f 100644
      void gsRemoveSystem(int sysIdx);           // remove a custom system + its caches
      void gsOpenRemoveConfirm(int sysIdx);      // Cancel / Remove confirm chooser
  
-@@ -3073,6 +4245,93 @@ private:
+@@ -3073,6 +4249,93 @@ private:
      std::vector<std::string> mountedShareNames() const;
      void gsFolderSelect(const std::string& path); // add a folder as a rawpath scan source
      void drasticDataFolderSelect(const std::string& path); // #90: set persist.gammaos.drastic.data_dir (folder-picker target 5)
@@ -48362,7 +48367,7 @@ index 88e7cae6699..68473786e3f 100644
      void drasticCheatsFolderSelect(const std::string& path); // persist.gammaos.drastic.cheats_dir (folder-picker target 8)
      void drasticPerfRestoreCheck();            // put back the global performance mode a per-game one parked
      void mouseModeHomeGuard();                 // gammapad mouse mode off whenever the home is the foreground
-@@ -3081,8 +4340,17 @@ private:
+@@ -3081,8 +4344,17 @@ private:
      void gsRemoveScanSource(int srcIdx);       // drop a scan source from the edited system
      void gsDisableDefaultFolder(const std::string& alias);  // remove a default scan folder (alias) from the edited system
      void gsEnableDefaultFolder(const std::string& alias);   // restore a previously-removed default scan folder
@@ -48380,7 +48385,7 @@ index 88e7cae6699..68473786e3f 100644
  
      // ======================= File Explorer (Settings > File Explorer) =======================
      // A controller-first file manager that reuses the folder-picker navigation (opendir/readdir,
-@@ -3106,8 +4374,32 @@ private:
+@@ -3106,8 +4378,32 @@ private:
      // Async copy/move/delete: the worker holds its OWN shared_ptr to this result block and touches
      // ONLY the block + value-captured paths (never `this`), so a teardown mid-op cannot use-after-free.
      // feTick polls done and reaps. One op at a time (mFeOp non-null = busy).
@@ -48414,7 +48419,7 @@ index 88e7cae6699..68473786e3f 100644
      void feOpen();                              // open the explorer at storage roots (from the Settings leaf)
      void buildFileBrowser(const std::string& path, Ps3Level& out);  // list dirs + files at path
      void feRefresh();                           // rebuild the current top level in place after an op
-@@ -3251,7 +4543,7 @@ private:
+@@ -3251,7 +4547,7 @@ private:
          std::string m3uPath;              // non-empty: derived from this .m3u (regenerated on scan);
                                            // empty: user-created (preserved across scans)
      };
@@ -48423,7 +48428,7 @@ index 88e7cae6699..68473786e3f 100644
      std::vector<std::string> mMusicFolders;
      std::vector<MusicTrack>  mMusicTracks;
      std::vector<MusicPlaylist> mMusicPlaylists;
-@@ -3303,13 +4595,28 @@ private:
+@@ -3303,13 +4599,28 @@ private:
          // altemulator string enables the altemulator badge when non-empty.
          bool favorite = false, completed = false, kidgame = false, broken = false;
          std::string controller, altemulator;
@@ -48453,7 +48458,7 @@ index 88e7cae6699..68473786e3f 100644
      void saveScrapeIndex();
      const ScrapeEntry* scrapeEntryFor(const std::string& romPath);
      const ScrapeEntry* scrapeIndexLookup(const std::string& romPath);   // the manifest entry alone (no cart art)
-@@ -3332,9 +4639,212 @@ private:
+@@ -3332,9 +4643,212 @@ private:
      // scrape store which can differ (e.g. a timezone-shifted release date). Loaded lazily per system
      // and merged with the scrape store's cover paths; absent gamelist.xml -> falls back to the store.
      std::unordered_map<std::string, ScrapeEntry> mEsdeGamelistMeta;  // full romPath -> gamelist metadata
@@ -48668,7 +48673,7 @@ index 88e7cae6699..68473786e3f 100644
      // Per-game title override (Rename / Edit Title). A user-typed name that overrides
      // the basename-minus-extension display name everywhere (columns / recents / search /
      // Info) AND becomes the scraper search query so a corrected title can match. Stored
-@@ -3392,38 +4902,126 @@ private:
+@@ -3392,38 +4906,126 @@ private:
      void openHelpPage();                    // Settings > User Guide: scrollable, themed help page
      void scrapeOneSystem(int sysIdx);      // Game Systems editor action
      // One ROM of work, fully snapshotted so the worker never touches mXmbSystems.
@@ -48823,7 +48828,7 @@ index 88e7cae6699..68473786e3f 100644
      // scrape worker state
      std::mutex mScrapeMutex;
      bool mScrapeRunning = false;           // worker alive
-@@ -3431,10 +5029,28 @@ private:
+@@ -3431,10 +5033,28 @@ private:
      bool mScrapeProgActive = false;        // modal shown
      bool mScrapeDoneFlag = false;          // worker finished -> show summary
      int  mScrapeDone = 0, mScrapeTotal = 0, mScrapeHits = 0, mScrapeFail = 0;
@@ -48853,7 +48858,7 @@ index 88e7cae6699..68473786e3f 100644
      // Where scraped covers/fanart + index.json live. Default is internal storage; the Boxart
      // Folder setting (persist.gammaos.scraper.dir) moves it to any browsable folder, typically the
      // SD card. names.json (title overrides) always stays in the default internal dir.
-@@ -3444,11 +5060,16 @@ private:
+@@ -3444,11 +5064,16 @@ private:
      bool mScrapeDirAvail = true;           // the configured folder is reachable (external storage mounted)
      int64_t mScrapeDirPollMs = 0;          // availability probe throttle (once a second, uptime)
      std::string mScrapeMoveSrc, mScrapeMoveDst;   // relocation in flight: old/new folder ("" = none)
@@ -48870,7 +48875,7 @@ index 88e7cae6699..68473786e3f 100644
      void scrapeMoveThreadFunc(std::vector<std::pair<std::string, ScrapeEntry>> entries,
                                std::string src, std::string dst);
      void gsOpenClearArtConfirm();          // Game Systems editor: Clear Boxart confirm (theme key 49)
-@@ -3457,8 +5078,11 @@ private:
+@@ -3457,8 +5082,11 @@ private:
      // cartridge icon, freed when leaving the Game category and on sleep/occlusion.
      // ar = width/height. pixel = a PICO-8 cart label: 128x128 pixel art uploaded NEAREST, drawn at an
      // integer multiple of its size (cartPixelSize) so every cart pixel stays square.
@@ -48883,7 +48888,7 @@ index 88e7cae6699..68473786e3f 100644
      bool mScrapeBoxartOn = false;        // per-frame cache of scraperBoxartEnabled()
      bool mNdsTileIcon = false;           // per-frame cache of persist.gammaos.nano.nds.tileicon (DS Icons On Tiles)
      // Data-loss guards: a loader sets its flag true when the on-disk file EXISTS but could not be
-@@ -3543,36 +5167,19 @@ private:
+@@ -3543,36 +5171,19 @@ private:
      // entry; open()/play() on first track play.
      NanoAudioPlayer mMusicPlayer;
  
@@ -48926,7 +48931,7 @@ index 88e7cae6699..68473786e3f 100644
      NanoAudioPlayer mAmbiancePlayer;
      std::atomic<bool> mAmbiancePlaying{false};
      void ndsAmbianceTick(bool wantOnHome);   // per-frame: start/loop/stop the carousel ambiance
-@@ -3669,6 +5276,7 @@ private:
+@@ -3669,6 +5280,7 @@ private:
      // machine driving a dedicated headless decoder (never mVideoTest) one video at a time across
      // frames. Gated hard on "no live decoder" - the SoC has ONE HW video decoder (see wpVideoTick).
      void videoThumbTick();                                     // render thread, GL current: advance the auto-thumb machine one step
@@ -48934,7 +48939,7 @@ index 88e7cae6699..68473786e3f 100644
      void videoThumbEnqueueMissing();                           // after a drain: queue every fresh video with no 'v' poster on disk
      void videoThumbAbandon();                                  // cancel + async-free the headless decoder + reset to IDLE (decoder contended)
      enum VidThumbState { VT_IDLE = 0, VT_OPENING, VT_WAIT_FRAME, VT_CLOSE };
-@@ -3908,6 +5516,8 @@ private:
+@@ -3908,6 +5520,8 @@ private:
      void drawAssCue(const VidCue& c, float W, float H, int prX, int prY,
                      float sx, float sy, bool scaledBorder, float et);   // positioned/coloured ASS cue
      std::vector<std::string> wrapTextToWidth(const std::string& s, float fs, float maxW);   // greedy word-wrap (keeps \n)
@@ -48943,7 +48948,7 @@ index 88e7cae6699..68473786e3f 100644
      // ASS header + per-event parse (static: pure logic, no member state; access the private nested
      // VidCue/VidSubTrk/AssStyle types). parseAssHeader runs at track build (render thread);
      // parseAssEvent runs on the lazy-cue worker thread from a value-copied style snapshot.
-@@ -3981,7 +5591,6 @@ private:
+@@ -3981,7 +5595,6 @@ private:
      std::vector<std::string> mVidSubOpts;
      int   mVidSubSel = 0;
      bool  mVidPanelTouch = false;           // panel opened by a screen tap -> enlarge icons
@@ -48951,7 +48956,7 @@ index 88e7cae6699..68473786e3f 100644
      // Debounced touch scrub: NanoAudioPlayer::seek() joins+restarts the decode thread
      // (heavy, blocking on the render thread), so a live drag that seeks every move
      // freezes the render heartbeat and trips the 8s watchdog. Instead the drag only
-@@ -4002,11 +5611,13 @@ private:
+@@ -4002,11 +5615,13 @@ private:
      void drawVideoPanel(float closeT);      // render the panel (closeT>=0 drives close anim)
      // Shared XMB-style media option dialog (video + photo option lists): a solid dark
      // rounded panel centred on screen with a title + touch-capable rows. One look/behaviour
@@ -48968,7 +48973,7 @@ index 88e7cae6699..68473786e3f 100644
      GLuint vidIcon(int n);                  // load+cache a videoplayer icon (NanoMenuPS3Icons.cpp)
      float  vidIconAR(int n);                // cached aspect ratio (w/h)
      std::map<int, GLuint> mVidIconCache;
-@@ -4053,6 +5664,7 @@ private:
+@@ -4053,6 +5668,7 @@ private:
      bool  mVidSceneClosing = false;
      int   mVidSceneSel = 0;
      int   mVidSceneSelPrev = 0;
@@ -48976,7 +48981,7 @@ index 88e7cae6699..68473786e3f 100644
      float mVidSceneAnimStart = -1.0f;       // open fade start
      float mVidSceneCloseStart = -1.0f;
      float mVidSceneFocusStart = -1.0f;      // selection-change ease start
-@@ -4111,6 +5723,7 @@ private:
+@@ -4111,6 +5727,7 @@ private:
      void mpNext();
      void mpPrev();
      void musicTick();                  // per-frame: auto-advance on EOS + fades
@@ -48984,7 +48989,7 @@ index 88e7cae6699..68473786e3f 100644
      bool mpIsOpening() const;          // a track/station is loading (for the open spinner)
      float mMpOpenStartT = 0.0f;        // when the current open began (spinner delay + spin)
      bool mMpOpening = false;           // an OpenPlay was issued and audio has not started/failed yet.
-@@ -4159,10 +5772,6 @@ private:
+@@ -4159,10 +5776,6 @@ private:
      bool   mMpSeekPending = false;
      double mMpSeekTarget = 0.0;        // desired position (seconds) while scrubbing
      float  mMpSeekInputT = 0.0f;       // mEffectTime of the last scrub press
@@ -48995,7 +49000,7 @@ index 88e7cae6699..68473786e3f 100644
      // Async audio-control worker: NanoAudio control ops (play/pause/stop/seek/open)
      // can block on the audio server / codec; running them on the render thread risks
      // a watchdog abort or a hang. The render thread enqueues a command (cheap) and a
-@@ -4418,7 +6027,7 @@ private:
+@@ -4418,7 +6031,7 @@ private:
      // is freed on close so an idle launcher holds no search state. Reuses the OSK for
      // the query and each section's existing open/launch path to activate a result.
      struct GSearchResult {
@@ -49004,7 +49009,7 @@ index 88e7cae6699..68473786e3f 100644
          std::string label;        // primary display text
          std::string sub;          // secondary text (system / artist+album / date / codec)
          int kind = 0;             // dispatch kind (PS3_ROM / PS3_RECENT / PS3_APP / PS3_MUSIC_TRACK / PS3_VIDEO_FILE / PS3_PHOTO)
-@@ -4431,7 +6040,31 @@ private:
+@@ -4431,7 +6044,31 @@ private:
      int mGSearchSel = 0;          // selected result index (into mGSearchResults)
      int mGSearchScrollRow = 0;    // first visible visual row (results + section headers)
      float mGSearchAnim = 0.0f;    // open ease
@@ -49037,7 +49042,7 @@ index 88e7cae6699..68473786e3f 100644
      void gsearchBuild(const std::string& q);  // run the search, populate results
      void gsearchClose();
      void gsearchMove(int dir);    // up/down through results
-@@ -4441,6 +6074,7 @@ private:
+@@ -4441,6 +6078,7 @@ private:
      int  gsearchResultAtVisRow(int visRow) const;  // result index at a visual row, -1 for a header/oob
      void renderGlobalSearch();    // draw the overlay (returns nothing; caller gates on mGSearchActive)
      void gsearchTouch();          // DSi theme: tap a result row to select+activate, tap Back to cancel
@@ -49045,7 +49050,7 @@ index 88e7cae6699..68473786e3f 100644
  
      // VIDEO (R4) - the HW decoder instance for the player. Lazily created in
      // openVideoPlayer, fully torn down in closeVideoPlayer/videoTick so an idle launcher
-@@ -4507,7 +6141,6 @@ private:
+@@ -4507,7 +6145,6 @@ private:
      int  mPhotoGridCursor = 0;
      int  mPhotoGridTop = 0;               // top visible row (scroll, kept in sync with the pixel scroll)
      float mPhotoGridScrollY = 0.0f;       // smooth pixel scroll (finger-driven; source of truth for the render)
@@ -49053,7 +49058,7 @@ index 88e7cae6699..68473786e3f 100644
      std::string mPhotoGridTitle;
      float mPhotoGridAnim = 0.0f;          // open fade-in
      float mPhotoGridFocusStart = -1.0f;   // focus grow tween start
-@@ -4747,6 +6380,7 @@ private:
+@@ -4747,6 +6384,7 @@ private:
      void   ccPollBottomAppExit();          // watch the launched bottom app; clear + return to CC on exit
      void   ccEndBottomApp(bool stopApp);   // tear down bottom-app state (force-stop optional), restore drop_input
      bool   ccDrainBottomTouch();           // drain the BOTTOM digitizer; true if a touch-DOWN occurred this poll
@@ -49061,7 +49066,7 @@ index 88e7cae6699..68473786e3f 100644
      bool   ccPollTopTapDown();             // drain the TOP digitizer (gt9xx-1); true if a touch-DOWN occurred
      // Controller-focus pin: point sys.gammaos.nano.focus.display at the panel that should own the gamepad.
      // The Control Center itself never takes focus (it is touch-only); the pin is the top panel whenever the
-@@ -4790,8 +6424,9 @@ private:
+@@ -4790,8 +6428,9 @@ private:
          int   w = -1, h = -1;         // panel size -> layout scale (resize forces a rebuild)
          uint8_t tile[8] = {0};        // per-tile ccActState() 0/1/2 (bg + icon colour + shape + perf label)
          int   wday = -1, mday = -1;   // clock date "MON 20"
@@ -49072,7 +49077,7 @@ index 88e7cae6699..68473786e3f 100644
              for (int i = 0; i < 8; i++) if (tile[i] != o.tile[i]) return false;
              return true;
          }
-@@ -4804,7 +6439,8 @@ private:
+@@ -4804,7 +6443,8 @@ private:
      void   ccEnsureStaticCache();          // (re)bake the static layers when the signature changes
      void   ccFreeStaticCache();            // delete the FBO + texture (teardown / GPU failure)
      void  pspClockPollInput();
@@ -49082,7 +49087,7 @@ index 88e7cae6699..68473786e3f 100644
      void  pspClockPollTilt(bool active);       // accel -> smoothed mPspTilt* parallax (gyro peek)
      float pspClockTextFade() const;            // smoothed XMB-text alpha multiplier (5.4)
      float pspClockChromeFade() const;          // whole-canvas backstop opacity (5.5, window 0.58..0.72)
-@@ -4915,6 +6551,9 @@ private:
+@@ -4915,6 +6555,9 @@ private:
      // it red) and beveled into a normal map for the XMB glass relight. Lazily built + cached.
      GLuint mHeartIconTex = 0, mHeartNmapTex = 0;
      void   ensureHeartIcon();               // build mHeartIconTex + mHeartNmapTex once
@@ -49092,7 +49097,7 @@ index 88e7cae6699..68473786e3f 100644
      GLuint gpGlassNmap(bool round, float wpx, float hpx);    // cached bevel nmap for a gamepad-tester button shape
      // Resolve a system iconRef (builtin:/retroarch:/core:/file:) to a (colour
      // tex, glass bevel nmap) pair, cached by ref string. See NanoMenuPS3Icons.cpp.
-@@ -4935,11 +6574,14 @@ private:
+@@ -4935,11 +6578,14 @@ private:
          std::vector<std::string> activePaths;
          std::string activePath;
          bool valid;              // true if scan found at least one path
@@ -49107,7 +49112,7 @@ index 88e7cae6699..68473786e3f 100644
      void bgScanThreadFunc();                  // the thread entry point
  
      // Settings column. Pinned as the leftmost XMB column at sentinel index -2.
-@@ -4976,11 +6618,24 @@ private:
+@@ -4976,11 +6622,24 @@ private:
      int  mWifiManageSecurity = 0;        // 0=open,1=wep,2=wpa2,3=wpa3,4=owe
      bool mWifiManageConnected = false;
      std::vector<int> mWifiManageActions; // WifiManageAction values, in display order
@@ -49134,7 +49139,7 @@ index 88e7cae6699..68473786e3f 100644
      // Internet Connection Test (Network Settings dialog): an async thread runs the
      // connectivity checks and publishes progressive result text here; renderPs3Dialog
      // copies it into the dialog body each frame while mPs3NetTestLive is set.
-@@ -4998,7 +6653,6 @@ private:
+@@ -4998,7 +6657,6 @@ private:
      bool   mPs3WizActive = false;
      int    mPs3WizExit = 0;               // on close: +1 completed/forward, -1 cancelled/back (for the setup step)
      bool   mSetupNetWizSeen = false;      // setup-wizard tracking of the network step's wizard
@@ -49142,7 +49147,7 @@ index 88e7cae6699..68473786e3f 100644
      int    mPs3WizId = 0;                 // current screen (WizScreen enum, file-local)
      std::vector<int> mPs3WizStack;        // back stack of screen ids
      int    mPs3WizSel = 0;                // chooser/list selection
-@@ -5008,6 +6662,8 @@ private:
+@@ -5008,6 +6666,8 @@ private:
      int    mPs3WizSlideDir = 1;           // +1 forward (enter from right), -1 back
      float  mPs3WizSlideStart = 0.0f;      // mEffectTime at the start of the slide
      float  mPs3WizScreenStart = 0.0f;     // mEffectTime when the current screen opened
@@ -49151,7 +49156,7 @@ index 88e7cae6699..68473786e3f 100644
      int    mPs3WizTextField = 0;          // which value the open OSK is editing (WizField)
      std::string mPs3WizFieldError;        // inline validation message under the current text field (red)
      // Collected values (mirror web wizState.values):
-@@ -5029,8 +6685,7 @@ private:
+@@ -5029,8 +6689,7 @@ private:
                                          // a new OSK from inside the old OSK's callback)
      // Wizard lifecycle + render (NanoMenuPS3Menu.cpp).
      void startNetWizard();
@@ -49161,7 +49166,7 @@ index 88e7cae6699..68473786e3f 100644
      void openInternetBrowser();
      void openInternetSearch();
      void openGoToUrl();                  // OSK prefilled https:// -> launch the typed URL
-@@ -5039,6 +6694,12 @@ private:
+@@ -5039,6 +6698,12 @@ private:
      void startDateTimeWizard(int mode);   // 0 = Set via Internet, 1 = Set Manually (reuses net-wizard UI)
      void wizEnter(int id, int dir);       // push/go to a screen
      void wizConfirm();                    // X / Enter
@@ -49174,7 +49179,7 @@ index 88e7cae6699..68473786e3f 100644
      void wizBack();                       // O / Back
      void wizNav(int dir, bool horizontal);// Up/Down/Left/Right
      void wizOpenTextField(int field);     // open the OSK for a value field
-@@ -5053,7 +6714,6 @@ private:
+@@ -5053,7 +6718,6 @@ private:
      void renderNdsNetWizardBody(float rx, float ry, float rw, float rh);
      void ndsWizTouch();                   // DSi wizard bottom-panel touch: tap rows / Yes-No / Back-OK-Search bar
      void renderMinimaNetWizardBody(float rx, float ry, float rw, float rh);   // Minima-styled Wi-Fi/BT wizard
@@ -49182,7 +49187,7 @@ index 88e7cae6699..68473786e3f 100644
  
      // Bluetooth sub-screen state
      std::vector<BtDevEntry> mBtEntries;
-@@ -5086,6 +6746,7 @@ private:
+@@ -5086,6 +6750,7 @@ private:
      std::string mBtWizInPasskey;              // inbound passkey to display for confirmation
      std::atomic<bool> mBtWizRadioOn{true};    // cached real radio state (dumpsys enabled:)
      std::atomic<bool> mBtWizToggling{false};  // a radio enable/disable is settling
@@ -49190,7 +49195,7 @@ index 88e7cae6699..68473786e3f 100644
      float mBtWizManageRefreshT = -999.0f;     // last live-refresh time while sitting on Manage
      void btWizToggleRadioAsync(bool on);      // enable/disable the radio + settle + refresh
  
-@@ -5124,6 +6785,8 @@ private:
+@@ -5124,6 +6789,8 @@ private:
      bool mSettingsValuesDirty;
      mutable std::mutex mSettingsValueMutex;
      std::unordered_map<int, std::string> mSettingsValueCache;
@@ -49199,7 +49204,7 @@ index 88e7cae6699..68473786e3f 100644
  
      // Icon rendering
      void initIconTextures();
-@@ -5168,6 +6831,7 @@ private:
+@@ -5168,6 +6835,7 @@ private:
      int   mTouchMinX = 0, mTouchMaxX = 0;   // digitizer X range (max<=min = unread)
      int   mTouchMinY = 0, mTouchMaxY = 0;   // digitizer Y range
      int   mTouchRawX = -1, mTouchRawY = -1; // last raw ABS_MT position (slot 0)
@@ -49207,7 +49212,7 @@ index 88e7cae6699..68473786e3f 100644
      bool  mTouchDown = false, mTouchWasDown = false;
      // Mouse/keyboard support for the nano UI. The cursor is accumulated from EV_REL in
      // logical-pixel space and drawn on top each frame; a left click is routed through the
-@@ -5176,35 +6840,90 @@ private:
+@@ -5176,35 +6844,90 @@ private:
      bool    mCursorVisible = false;             // shown while recently moved/clicked
      int64_t mLastPointerMs = 0;                 // last pointer activity (auto-hide timer)
      bool    mTouchFromPointer = false;          // current touch frame is a mouse click, not a finger
@@ -49314,7 +49319,7 @@ index 88e7cae6699..68473786e3f 100644
      std::vector<SearchResult> mSearchResults;
      int mSearchSelectedIndex;
      bool mSearchActive;        // Search results being displayed
-@@ -5229,7 +6948,11 @@ private:
+@@ -5229,7 +6952,11 @@ private:
      // font off EROFS every frame (a sustained decompress storm -> kernel OOM).
      // render() clears this at the top of each frame.
      bool mGlyphAtlasReset = false;
@@ -49326,7 +49331,7 @@ index 88e7cae6699..68473786e3f 100644
      // Currently-set atlas MIN_FILTER (texture-object state). setGlyphAtlasAA()
      // flips this to GL_LINEAR_MIPMAP_NEAREST only around the home-XMB menu
      // content and back to GL_LINEAR everywhere else, skipping redundant GL sets.
-@@ -5239,7 +6962,9 @@ private:
+@@ -5239,7 +6966,9 @@ private:
      std::unordered_map<uint64_t, GlyphInfo> mGlyphCache;
      // Scale-independent text widths keyed by string (see measureText). Never
      // invalidated: the font size is fixed at init and glyphs only get added.
@@ -49337,7 +49342,7 @@ index 88e7cae6699..68473786e3f 100644
      // Logical UTF-8 -> visual (Arabic-shaped / bidi-reordered) strings for
      // textForDisplay. Only strings whose bytes can carry RTL or zero-width
      // codepoints land here. Cleared wholesale past a size backstop because
-@@ -5400,6 +7125,35 @@ private:
+@@ -5400,6 +7129,35 @@ private:
                                    // globe on black until ready so the one-time texture
                                    // load spike isn't charged against the 360ms fade
      int mTzSelOnOpen = 0;         // mTzSelected when the globe opened (restore on cancel)
@@ -49373,7 +49378,7 @@ index 88e7cae6699..68473786e3f 100644
      GLuint mPs3TzHeaderTex = 0;   // cached xmb_icon_022 colour texture (header glyph)
      // System Language picker (Settings -> System Settings -> System Language).
      bool mPs3LangActive = false;  // gates the XMB fullscreen language picker
-@@ -5425,6 +7179,164 @@ private:
+@@ -5425,6 +7183,164 @@ private:
      std::thread mSetupLogThread;
      std::mutex mSetupLogMutex;
      bool mSetupLogExitRequested;
@@ -62076,7 +62081,7 @@ index 621d1c1c9e8..8a1a784ea9b 100644
          // status + dumpsys bluetooth_manager); forking this large process and the
          // children loading the binder stack off the compressed image is the bulk of
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuOta.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuOta.cpp
-index 3f568ae08a5..849c1451c64 100644
+index 3f568ae08a5..e4e018f7e78 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuOta.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuOta.cpp
 @@ -36,14 +36,23 @@
@@ -62263,7 +62268,53 @@ index 3f568ae08a5..849c1451c64 100644
      if (!otaInProgress()) return;
      static int64_t sLastWakeMs = 0;
      const int64_t now = android::uptimeMillis();
-@@ -197,6 +283,11 @@ void NanoMenu::otaEndFlow() {
+@@ -190,6 +276,45 @@ void NanoMenu::otaScreenOffTick() {
+     property_set("sys.gammaos.nano.dowake", "1");
+ }
+ 
++// After a restart into an update, one notice of how it went (W40-D15d, CU-W40-D15-4): Linux's
++// thimsy-session writes the result at Nano's first frame, so this looks every 3 s for the first
++// 5 minutes of this process, and shows it as System Update's result dialog once the home has
++// nothing else up. The platform remembers it was shown, so a return from a game does not show it
++// again. Android's seam says None: its flasher's own screens said how it went.
++void NanoMenu::otaResultNoticeTick() {
++    constexpr int kOtaResultPolls = 100;
++    if (mOtaResultDone) return;
++    const int64_t now = android::uptimeMillis();
++    if (mOtaResultPollMs != 0 && now - mOtaResultPollMs < 3000) return;
++    mOtaResultPollMs = now;
++    std::string version;
++    const nanoseam::UpdateResult r = nanoseam::updateResult(&version);
++    if (r == nanoseam::UpdateResult::None) {
++        if (++mOtaResultPolls >= kOtaResultPolls) mOtaResultDone = true;
++        return;
++    }
++    // Wait for the home: not over the boot screen, a dialog, the Quick Menu or a pop-up of its own.
++    if (mBootScreenActive || mOverlayMode || mPromptStandalone || mPs3DlgActive || quickMenuOpen()) return;
++    char body[512];
++    if (r == nanoseam::UpdateResult::Installed) {
++        if (!version.empty())
++            snprintf(body, sizeof(body), trDyn("Thimsy %s is installed."), version.c_str());
++        else
++            snprintf(body, sizeof(body), "%s", trDyn("The system update is installed."));
++    } else if (!version.empty()) {
++        snprintf(body, sizeof(body), trDyn("The update to Thimsy %s could not start. The system was not changed."),
++                 version.c_str());
++    } else {
++        snprintf(body, sizeof(body), "%s", trDyn("The update could not start. The system was not changed."));
++    }
++    ALOGI("NanoMenu: update result after the restart: %s", body);
++    mOtaFlowActive = true;
++    mOtaStage = OTA_UPTODATE;   // a result dialog: OK ends the flow
++    otaSetDialog("System Update", body, std::vector<std::string>{"OK"}, 0, 0);
++    nanoseam::updateResultShown();
++    mOtaResultDone = true;
++}
++
+ // End the flow and dismiss the dialog. Bumps mOtaGen so any in-flight worker abandons.
+ void NanoMenu::otaEndFlow() {
+     {
+@@ -197,6 +322,11 @@ void NanoMenu::otaEndFlow() {
          ++mOtaGen;
          mOtaWorkerDone = false;
      }
@@ -62275,7 +62326,7 @@ index 3f568ae08a5..849c1451c64 100644
      mOtaFlowActive = false;
      mPs3DlgActive = false;
      mPs3DlgBlurValid = false;
-@@ -213,15 +304,19 @@ void NanoMenu::scanOtaZips(std::vector<OtaFileEntry>& out) const {
+@@ -213,15 +343,19 @@ void NanoMenu::scanOtaZips(std::vector<OtaFileEntry>& out) const {
      struct Cand { std::string path, label; uint64_t size; long mtime; };
      std::vector<Cand> cands;
      std::set<std::string> seen;
@@ -62300,7 +62351,7 @@ index 3f568ae08a5..849c1451c64 100644
              struct stat st;
              if (stat(full.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) continue;
              std::string key = name + "|" + std::to_string((long long)st.st_size);
-@@ -239,17 +334,12 @@ void NanoMenu::scanOtaZips(std::vector<OtaFileEntry>& out) const {
+@@ -239,17 +373,12 @@ void NanoMenu::scanOtaZips(std::vector<OtaFileEntry>& out) const {
      for (auto& c : cands) out.push_back(OtaFileEntry{ c.path, c.label, c.size });
  }
  
@@ -62322,7 +62373,7 @@ index 3f568ae08a5..849c1451c64 100644
      if (!fp) return false;
      std::string json;
      char buf[4096];
-@@ -258,7 +348,7 @@ bool NanoMenu::peekOtaManifest(const std::string& zip, std::string& ver,
+@@ -258,7 +387,7 @@ bool NanoMenu::peekOtaManifest(const std::string& zip, std::string& ver,
          json.append(buf, n);
          if (json.size() > 65536) break;   // manifests are tiny; cap the read
      }
@@ -62331,7 +62382,7 @@ index 3f568ae08a5..849c1451c64 100644
      njson::Value root;
      if (!njson::parse(json, &root) || !root.isObject()) return false;
      ver = root.getString("version");
-@@ -269,7 +359,8 @@ bool NanoMenu::peekOtaManifest(const std::string& zip, std::string& ver,
+@@ -269,7 +398,8 @@ bool NanoMenu::peekOtaManifest(const std::string& zip, std::string& ver,
              std::string nm = p.getString("name");
              std::string ty = p.getString("type");
              const njson::Value* sz = p.find("size");
@@ -62341,7 +62392,7 @@ index 3f568ae08a5..849c1451c64 100644
              if (nm.empty()) continue;
              if (!parts.empty()) parts += "\n";
              parts += nm;
-@@ -302,11 +393,13 @@ void NanoMenu::otaBrowseInit() {
+@@ -302,11 +432,13 @@ void NanoMenu::otaBrowseInit() {
          mOtaBrowseFiles = std::move(files);
          mOtaWorkerOk = true;
          mOtaWorkerDone = true;
@@ -62355,7 +62406,7 @@ index 3f568ae08a5..849c1451c64 100644
      mOtaStage = OTA_BROWSE;
      std::vector<std::string> opts;
      opts.reserve(mOtaBrowseFiles.size());
-@@ -314,9 +407,13 @@ void NanoMenu::otaBrowseShowList() {
+@@ -314,9 +446,13 @@ void NanoMenu::otaBrowseShowList() {
      otaSetDialog("System Update", "Select an update package.", opts, /*chooser*/1, 0);
  }
  
@@ -62370,7 +62421,7 @@ index 3f568ae08a5..849c1451c64 100644
      std::string zip = mOtaSelectedZip;
      uint32_t myGen;
      {
-@@ -325,18 +422,45 @@ void NanoMenu::otaBrowseSelect() {
+@@ -325,18 +461,45 @@ void NanoMenu::otaBrowseSelect() {
          mOtaWorkerDone = false;
          mOtaPeekVersion.clear();
          mOtaPeekParts.clear();
@@ -62426,7 +62477,7 @@ index 3f568ae08a5..849c1451c64 100644
      }).detach();
  }
  
-@@ -352,20 +476,22 @@ void NanoMenu::otaBrowseConfirm() {
+@@ -352,20 +515,22 @@ void NanoMenu::otaBrowseConfirm() {
      // Keep the confirm body short: the DSi message box only fits ~4 lines before it marquee-scrolls
      // (which crowds the title). The "do not turn off the power" warning lives on the flasher's own
      // FLASHING screen, so it is not repeated here.
@@ -62455,7 +62506,7 @@ index 3f568ae08a5..849c1451c64 100644
          otaBrowseInit();
          return;
      }
-@@ -386,7 +512,7 @@ void NanoMenu::startOtaFlow(bool internet) {
+@@ -386,7 +551,7 @@ void NanoMenu::startOtaFlow(bool internet) {
  
      std::thread([this, myGen]() {
          nano::OtaUpdateInfo info;
@@ -62464,7 +62515,7 @@ index 3f568ae08a5..849c1451c64 100644
          std::lock_guard<std::mutex> lk(mOtaMutex);
          if (myGen != mOtaGen) return;   // superseded or cancelled: publish nothing
          mOtaAvail = info.available;
-@@ -395,9 +521,10 @@ void NanoMenu::startOtaFlow(bool internet) {
+@@ -395,9 +560,10 @@ void NanoMenu::startOtaFlow(bool internet) {
          mOtaFilename = info.filename;
          mOtaSize = info.size;
          mOtaCurrentVer = info.currentVersion;
@@ -62476,7 +62527,7 @@ index 3f568ae08a5..849c1451c64 100644
      }).detach();
  }
  
-@@ -431,20 +558,23 @@ void NanoMenu::otaFlowTick() {
+@@ -431,20 +597,23 @@ void NanoMenu::otaFlowTick() {
          if (!done) return;
          if (!ok) {
              mOtaStage = OTA_ERROR;
@@ -62507,7 +62558,7 @@ index 3f568ae08a5..849c1451c64 100644
              otaSetDialog("System Update", b,
                           std::vector<std::string>{"Cancel", "Install"}, /*confirm*/3, 0);
          }
-@@ -453,10 +583,7 @@ void NanoMenu::otaFlowTick() {
+@@ -453,10 +622,7 @@ void NanoMenu::otaFlowTick() {
  
      if (mOtaStage == OTA_DOWNLOADING) {
          const int pct = mOtaProgress.load();
@@ -62519,7 +62570,7 @@ index 3f568ae08a5..849c1451c64 100644
          mDisplayDirty = true;
          bool done = false, ok = false;
          std::string err;
-@@ -471,10 +598,10 @@ void NanoMenu::otaFlowTick() {
+@@ -471,10 +637,10 @@ void NanoMenu::otaFlowTick() {
          }
          if (!done) return;
          if (ok) {
@@ -62532,7 +62583,7 @@ index 3f568ae08a5..849c1451c64 100644
              if (!err.empty()) b += "\n" + err;
              otaSetDialog("System Update", b, std::vector<std::string>{"OK"}, 0, 0);
          }
-@@ -491,9 +618,7 @@ void NanoMenu::otaFlowTick() {
+@@ -491,9 +657,7 @@ void NanoMenu::otaFlowTick() {
          if (!done) return;
          if (!ok || mOtaBrowseFiles.empty()) {
              mOtaStage = OTA_ERROR;
@@ -62543,7 +62594,7 @@ index 3f568ae08a5..849c1451c64 100644
                           std::vector<std::string>{"OK"}, 0, 0);
          } else {
              otaBrowseShowList();   // publish the discovered *.zip list as the chooser dialog
-@@ -503,21 +628,26 @@ void NanoMenu::otaFlowTick() {
+@@ -503,21 +667,26 @@ void NanoMenu::otaFlowTick() {
  
      if (mOtaStage == OTA_BROWSE_PEEK) {
          bool done = false, ok = false;
@@ -62574,7 +62625,7 @@ index 3f568ae08a5..849c1451c64 100644
                           std::vector<std::string>{"OK"}, 0, 0);
          }
          return;
-@@ -526,25 +656,39 @@ void NanoMenu::otaFlowTick() {
+@@ -526,25 +695,39 @@ void NanoMenu::otaFlowTick() {
      if (mOtaStage == OTA_PREPARING) {
          // The flasher is staging in the background; keep the panel on "Preparing... X%" (real
          // progress) until it signals it is ready to take the panel, then release DRM + exit.
@@ -62624,7 +62675,7 @@ index 3f568ae08a5..849c1451c64 100644
          mDisplayDirty = true;
          return;
      }
-@@ -574,17 +718,17 @@ bool NanoMenu::otaDialogAccept() {
+@@ -574,17 +757,17 @@ bool NanoMenu::otaDialogAccept() {
                      info.filename = mOtaFilename;
                      info.size = mOtaSize;
                  }
@@ -62646,7 +62697,7 @@ index 3f568ae08a5..849c1451c64 100644
                  }).detach();
              } else {   // "Cancel"
                  otaEndFlow();
-@@ -598,15 +742,17 @@ bool NanoMenu::otaDialogAccept() {
+@@ -598,15 +781,17 @@ bool NanoMenu::otaDialogAccept() {
              }
              return true;
          case OTA_BROWSE_CONFIRM:
@@ -62667,7 +62718,7 @@ index 3f568ae08a5..849c1451c64 100644
          default:
              // A worker is running; swallow the accept (there is nothing to confirm).
              return true;
-@@ -618,22 +764,15 @@ bool NanoMenu::otaDialogAccept() {
+@@ -618,22 +803,15 @@ bool NanoMenu::otaDialogAccept() {
  // progress (sys.gammaos.ota.stageprog) so the panel is NEVER black. When the flasher signals it is
  // staged + ready to take the panel (sys.gammaos.ota.staged=1), the OTA_PREPARING tick releases DRM
  // (drmStop, mirroring the app-launch handoff) and exits, and the flasher takes over with its own
@@ -81253,7 +81304,7 @@ index 92188cbb3b8..200a33be0ea 100644
          out.items.push_back(std::move(it));
      }
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuRender.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuRender.cpp
-index b0e278f3bc0..be86a8afdce 100644
+index b0e278f3bc0..957726b6c81 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuRender.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuRender.cpp
 @@ -32,6 +32,8 @@
@@ -83551,7 +83602,7 @@ index b0e278f3bc0..be86a8afdce 100644
      static bool sFirstFrame = true;
      if (sFirstFrame) {
          sFirstFrame = false;
-@@ -5593,12 +6430,29 @@ void NanoMenu::render() {
+@@ -5593,16 +6430,34 @@ void NanoMenu::render() {
      // Perf probe (dual-screen SetupWizard): per-frame render() start time. Logged (throttled) only
      // while the wizard runs, so we can see nano's per-frame CPU cost while setup.sh provisions.
      const int64_t sSetupRenderT0 = systemTime(SYSTEM_TIME_MONOTONIC);
@@ -83581,7 +83632,12 @@ index b0e278f3bc0..be86a8afdce 100644
  
      // GammaOS System Update (OTA): pump the check/download state machine + live download %
      // while the flow owns the shared dialog (NanoMenuOta.cpp). A handoff exits the process.
-@@ -5614,7 +6468,11 @@ void NanoMenu::render() {
+     if (mOtaFlowActive) otaFlowTick();
++    else otaResultNoticeTick();   // after a restart into an update (Linux): how it went, once
+ 
+     // Live boxart reload: an external editor (PC Boxart Tool) can rewrite index.json/
+     // names.json and bump sys.gammaos.nano.scrape_reload; pick that up without a restart.
+@@ -5614,7 +6469,11 @@ void NanoMenu::render() {
  
      // Allow at most one glyph-atlas recycle per frame (see ensureGlyph): the
      // first overflow rewinds the atlas, later overflows in the same frame fall
@@ -83594,7 +83650,7 @@ index b0e278f3bc0..be86a8afdce 100644
      mGlyphAtlasReset = false;
  
      // (The glyph atlas has no mip chain: setGlyphAtlasAA is a no-op and all text
-@@ -5639,9 +6497,8 @@ void NanoMenu::render() {
+@@ -5639,9 +6498,8 @@ void NanoMenu::render() {
      // provisioning script needs the SoC. Skip the animated wallpaper on the primary (plain black
      // behind the setup UI) and skip all wallpaper/backdrop rendering on the secondary panel, while
      // still drawing the interactive touch overlays (net wizard / global search / OSK) so Wi-Fi/BT
@@ -83606,7 +83662,7 @@ index b0e278f3bc0..be86a8afdce 100644
      // The INSTALLING step is where setup.sh provisions (the CPU-critical phase; no user interaction,
      // no OSK). There, additionally skip the secondary panel entirely and throttle the render loop to
      // ~10fps (see the end of render()). nano's render thread runs SCHED_FIFO (RT), so a 60fps loop
-@@ -5658,7 +6515,7 @@ void NanoMenu::render() {
+@@ -5658,7 +6516,7 @@ void NanoMenu::render() {
      // page-flip drain that paces the frame waited on it every frame and the wizard ran at
      // 26 to 30 fps even when the render itself fit a vblank. With the secondary skipped the
      // frame is gated by the top panel alone; the bottom panel simply keeps its last (black)
@@ -83615,7 +83671,7 @@ index b0e278f3bc0..be86a8afdce 100644
      // secondary render pass below: nothing is drawn there during setup anyway.
      static int sSetupSecondaryBlackFrames = 0;
      if (setupBlankDual) { if (sSetupSecondaryBlackFrames < 64) sSetupSecondaryBlackFrames++; }
-@@ -5715,13 +6572,13 @@ void NanoMenu::render() {
+@@ -5715,13 +6573,13 @@ void NanoMenu::render() {
      // Half Resolution (Theme Settings): three INDEPENDENT per-subsystem toggles - wave wallpaper, glass
      // icons, and the PSP clock - each renders ONLY its subsystem at half res and sharp-linear upscales it.
      // Shared scope: the TRUE PS3 XMB home only - not DSi/Minima (mPs3Xmb is shared by all three home
@@ -83632,7 +83688,7 @@ index b0e278f3bc0..be86a8afdce 100644
                             !(mVidActive || mVidEnterT > 0.001f) &&
                             !(mOverlayMode && !mOverlayWallpaper);
      mWaveHalfActive  = mPs3HalfResWave  && halfScope;
-@@ -5771,7 +6628,7 @@ void NanoMenu::render() {
+@@ -5771,7 +6629,7 @@ void NanoMenu::render() {
          float textScale = fminf((float)vpW / 1080.0f, (float)vpH / 720.0f);
          if (textScale < 0.5f) textScale = 0.5f;
          float loadScale = 2.5f * textScale;
@@ -83641,7 +83697,7 @@ index b0e278f3bc0..be86a8afdce 100644
          float msgW = measureText(msg, loadScale);
          float msgX = ((float)vpW - msgW) / 2.0f;
          float msgY = (float)vpH * 0.78f;
-@@ -5815,33 +6672,14 @@ void NanoMenu::render() {
+@@ -5815,33 +6673,14 @@ void NanoMenu::render() {
                    : (mNdsStackMode == 1 || (mNdsStackMode == 0 && ndsTallSingle));
      }
  
@@ -83678,7 +83734,7 @@ index b0e278f3bc0..be86a8afdce 100644
      }
  
      // GammaOS: Secondary display pass — wallpaper only, no menu/icons/text.
-@@ -5861,6 +6699,7 @@ void NanoMenu::render() {
+@@ -5861,6 +6700,7 @@ void NanoMenu::render() {
          glClearColor(0.0f, 0.0f, 0.0f, nanoSecondaryClearAlpha(mOverlayMode, mOverlayWallpaper));
          glClear(GL_COLOR_BUFFER_BIT);
          mRenderingPanel = 1;   // this whole pass targets the BOTTOM panel: pick the bottom wallpaper
@@ -83686,7 +83742,7 @@ index b0e278f3bc0..be86a8afdce 100644
          if (setupBlankDual) {
              // Dual-screen SetupWizard: the bottom panel is fully released - keep it BLACK (the opaque
              // clear above) and draw NOTHING. Every setup dialog (the Wi-Fi/Bluetooth net wizard, the
-@@ -5875,22 +6714,7 @@ void NanoMenu::render() {
+@@ -5875,22 +6715,7 @@ void NanoMenu::render() {
              // on rotated single-display devices (RK3576 1080x1920).
              drawDrasticQrOverlay(mWidth, mHeight,
                                   sDrasticSaturation, sDrasticGradient);
@@ -83710,7 +83766,7 @@ index b0e278f3bc0..be86a8afdce 100644
              // DSi theme dual-panel: the carousel (bottom DS screen) renders onto the
              // secondary panel. A live secondary always shows DSi content (never the PS3 wave),
              // independent of the primary's stacking mode. The NDS draw helpers project via
-@@ -5917,8 +6741,9 @@ void NanoMenu::render() {
+@@ -5917,8 +6742,9 @@ void NanoMenu::render() {
              // DSi theme), so the results never appeared - draw them here on the secondary panel.
              if (mGSearchActive) renderGlobalSearch();
              renderOsk();   // DSi keyboard/OSK on the bottom touch panel (self-gates on mOskActive)
@@ -83721,7 +83777,7 @@ index b0e278f3bc0..be86a8afdce 100644
              // Minima dual-panel: the interactive list is on the PRIMARY (top) panel; the secondary
              // (bottom) panel wears the Minima backdrop + big clock, not the XMB wave. The setup
              // wizard / global search / OSK still draw on this touch panel.
-@@ -5929,7 +6754,7 @@ void NanoMenu::render() {
+@@ -5929,7 +6755,7 @@ void NanoMenu::render() {
              if (mGSearchActive) renderGlobalSearch();
              renderOsk();
              mWidth = sw; mHeight = sh;
@@ -83730,7 +83786,7 @@ index b0e278f3bc0..be86a8afdce 100644
              // ES-DE dual-panel: a plain themed backdrop on the bottom for now (the
              // interactive views stay on the primary). Remap to the secondary AHB dims.
              int sw = mWidth, sh = mHeight;
-@@ -5942,11 +6767,10 @@ void NanoMenu::render() {
+@@ -5942,11 +6768,10 @@ void NanoMenu::render() {
          } else {
              glEnable(GL_BLEND);
              glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -83744,7 +83800,7 @@ index b0e278f3bc0..be86a8afdce 100644
              // ring rotates, so we write the CURRENT slot every frame (fresh or cached) - no stale slot.
              // While the OSK is up on this panel, DISABLE the 30fps cache: the cached-frame blit alternates
              // with fresh frames and re-presents a snapshot taken BEFORE the keyboard, so the OSK backdrop
-@@ -5959,17 +6783,8 @@ void NanoMenu::render() {
+@@ -5959,17 +6784,8 @@ void NanoMenu::render() {
                  bottomClockCacheBlit();   // re-present the cached wave+clock (skips renderEffect + clock)
              } else {
                  renderEffect();
@@ -83764,7 +83820,7 @@ index b0e278f3bc0..be86a8afdce 100644
                  if (bottomClock) {
                      int sw = mWidth, sh = mHeight;
                      mWidth = sAhbTargetSecondary.w; mHeight = sAhbTargetSecondary.h;
-@@ -5991,7 +6806,14 @@ void NanoMenu::render() {
+@@ -5991,7 +6807,14 @@ void NanoMenu::render() {
              }
              glDisable(GL_BLEND);
          }
@@ -83779,7 +83835,7 @@ index b0e278f3bc0..be86a8afdce 100644
          maybeNanoScreenshotSecondary();   // debug capture of the DRM bottom (AHB) panel
      }
  
-@@ -6011,12 +6833,9 @@ void NanoMenu::render() {
+@@ -6011,12 +6834,9 @@ void NanoMenu::render() {
      // sDrmGlRotation alone would collapse the viewport to glViewport(0,0,0,0) - every
      // primitive clipped away while glClear still paints (the "wallpaper blanks to blue /
      // overlay icons vanish but scrim stays" rotation bug). Require sDrmZeroCopy so the
@@ -83795,7 +83851,7 @@ index b0e278f3bc0..be86a8afdce 100644
      uploadRotationMatrices();
      // Overlay: show the FULL PS3 WALLPAPER (opaque) ONLY in launcher/no-app state
      // (mOverlayWallpaper). When there is a LIVE APP behind us (the in-game overlay),
-@@ -6024,7 +6843,8 @@ void NanoMenu::render() {
+@@ -6024,7 +6844,8 @@ void NanoMenu::render() {
      // always sees the dimmed running app, never the wallpaper (user request). The
      // scrim is dark but the live app stays visible (persist.gammaos.nano.overlay.dim
      // default 0.90 = 90% black, 10% app showing through - user request).
@@ -83805,7 +83861,7 @@ index b0e278f3bc0..be86a8afdce 100644
      if (mOverlayMode && !ovWallpaper) {
          // In-game XMB top level: clear to a BLACK scrim baked into the alpha
          // channel (0,0,0, dim). SurfaceFlinger shows the LIVE app at (1-dim)
-@@ -6054,6 +6874,10 @@ void NanoMenu::render() {
+@@ -6054,6 +6875,10 @@ void NanoMenu::render() {
              // and the clock's own backdrop-blur darken (ramps with clockReveal) fades the game
              // gently into the scrim as the disc drops in (user: no black on summon).
              ovScrim = 0.0f;
@@ -83816,7 +83872,7 @@ index b0e278f3bc0..be86a8afdce 100644
          } else if (mPs3Xmb && mPspClockEnabled && mPspClockReveal > 0.0f) {
              float clkReveal = (mPspClockReveal - 0.3f) / 0.7f;
              if (clkReveal < 0.0f) clkReveal = 0.0f;
-@@ -6101,7 +6925,7 @@ void NanoMenu::render() {
+@@ -6101,7 +6926,7 @@ void NanoMenu::render() {
              if (mPs3Xmb && mCurrentEffect != 22) {
                  ps3::layoutComputeNative(mWidth, mHeight);
                  ps3bg::render(mWidth, mHeight, mFrameDt, sDrmRotMat,
@@ -83825,7 +83881,7 @@ index b0e278f3bc0..be86a8afdce 100644
              }
          } else {
              // Scrim over a live app: render the wave OFFSCREEN only (never
-@@ -6115,10 +6939,10 @@ void NanoMenu::render() {
+@@ -6115,10 +6940,10 @@ void NanoMenu::render() {
              static int sOvWave = -1;
              if (sOvWave < 0) sOvWave = property_get_bool("persist.gammaos.nano.overlay.wave", true) ? 1 : 0;
              bool mpWavesVis = (mMpActive && mMpVis == 0);
@@ -83838,7 +83894,7 @@ index b0e278f3bc0..be86a8afdce 100644
              }
          }
          // Standard chrome blend (separate-alpha in overlay so opaque white chrome
-@@ -6130,11 +6954,11 @@ void NanoMenu::render() {
+@@ -6130,11 +6955,11 @@ void NanoMenu::render() {
          // ES-DE has no wave) - and a theme with no background element should show the dark clear, not
          // a wave. Skipping renderEffect() there avoids loading the 85-keyframe wave (~21 MB) and its
          // cold-GPU render-thread stall for a wallpaper that cannot be seen. Keep it on any frame that
@@ -83852,7 +83908,7 @@ index b0e278f3bc0..be86a8afdce 100644
                                    && mPs3Stack.empty()
                                    && (mEsdeMenuActive || mEsdeMenuClosing
                                        || (!ndsInModal() && !mOskActive));
-@@ -6168,7 +6992,7 @@ void NanoMenu::render() {
+@@ -6168,7 +6993,7 @@ void NanoMenu::render() {
          if (mPs3Xmb && mCurrentEffect != 22 && !visCovers && !setupBlankDual) {
              ps3::layoutComputeNative(mWidth, mHeight);
              ps3bg::render(mWidth, mHeight, mFrameDt, sDrmRotMat,
@@ -83861,7 +83917,7 @@ index b0e278f3bc0..be86a8afdce 100644
          }
      }
  
-@@ -6181,31 +7005,39 @@ void NanoMenu::render() {
+@@ -6181,31 +7006,39 @@ void NanoMenu::render() {
      // overlays), so the OSK/IME must render on the PRIMARY instead of the (now blank) bottom panel -
      // otherwise Wi-Fi password / System Name entry would have no visible keyboard. Force it onto the
      // primary for the whole of setup.
@@ -83915,7 +83971,7 @@ index b0e278f3bc0..be86a8afdce 100644
          // a media player, or the in-game scrim overlay); stopped otherwise.
          // Also silence the home BGM the instant a launch begins (the home launch fade, or an
          // overlay launch) so it does not bleed into the game/app (user: stop the bgm when we
-@@ -6214,7 +7046,7 @@ void NanoMenu::render() {
+@@ -6214,7 +7047,7 @@ void NanoMenu::render() {
          // app_launched is the LIVE "a nano app is running" signal; mOverlayWallpaper is only
          // re-evaluated on overlay show, so after a launch FROM the overlay it stays stale-true
          // and the ambiance would keep playing over the game. Gate on app_launched directly.
@@ -83924,7 +83980,7 @@ index b0e278f3bc0..be86a8afdce 100644
                          && !(mOverlayMode && !mOverlayWallpaper)
                          && mLaunchFadeStart == 0 && !mOverlayLaunchPending
                          && !property_get_bool("sys.gammaos.nano.app_launched", false)
-@@ -6224,28 +7056,17 @@ void NanoMenu::render() {
+@@ -6224,28 +7057,17 @@ void NanoMenu::render() {
                          && property_get_bool("persist.gammaos.nano.nds.ambiance", true));
          // PS3 XMB theme: hold card0 open through the pre-boot-complete window so nav SFX are audible
          // in the early menu (self-gates to !mNdsTheme; the DSi hold is ndsAmbianceTick above). Runs
@@ -83957,7 +84013,7 @@ index b0e278f3bc0..be86a8afdce 100644
              // GammaOS: PSP Go slide clock summoned (slide-close) in a non-XMB theme. Render via the
              // XMB path for the summon's duration so drawPspClock (inside renderPs3Xmb, which also
              // fills the wave FBO/workTex + rotation the clock's glass samples) runs; the full-screen
-@@ -6263,12 +7084,12 @@ void NanoMenu::render() {
+@@ -6263,12 +7085,12 @@ void NanoMenu::render() {
              // used) - see drawPspClockThemeBackdrop.
              drawPspClockThemeBackdrop();
              renderPs3Xmb();
@@ -83972,7 +84028,7 @@ index b0e278f3bc0..be86a8afdce 100644
              // On a true dual-panel device (RG DS) the DSi TOP screen fills the primary
              // panel and the carousel renders onto the secondary panel via the secondary
              // passes (DRM AHB above / SF EGL below). Detect a live secondary render target.
-@@ -6279,6 +7100,7 @@ void NanoMenu::render() {
+@@ -6279,6 +7101,7 @@ void NanoMenu::render() {
              appInfoTick();   // App Information submenu: renderPs3Xmb (which normally ticks it) is
                               // skipped in this theme, so drive the async framework fill here too -
                               // otherwise an app's Information hangs forever on "Loading...".
@@ -83980,7 +84036,7 @@ index b0e278f3bc0..be86a8afdce 100644
              fbTick();        // File Explorer / folder browser: adopt a directory listing the worker
                               // finished (same reason as appInfoTick - without this the browser is
                               // stuck on "Loading..." forever in the DSi theme).
-@@ -6302,10 +7124,10 @@ void NanoMenu::render() {
+@@ -6302,10 +7125,10 @@ void NanoMenu::render() {
                  if (mPs3WizActive) renderNetWizard();
                  if (mGSearchActive) renderGlobalSearch();
              }
@@ -83993,7 +84049,7 @@ index b0e278f3bc0..be86a8afdce 100644
              // Minima home + its own modals. The option menu / list+slider choosers render as a Minima
              // side panel; confirm/message dialogs as a Minima dialog. Other modals (tz/lang pickers,
              // net wizard, global search, game info / boxart page, photo grid) still use the XMB chrome
-@@ -6332,12 +7154,13 @@ void NanoMenu::render() {
+@@ -6332,12 +7155,13 @@ void NanoMenu::render() {
              // OSK is on the bottom (oskOnSecondary true) so the top keeps the old behaviour.
              const bool minOtherModal = ndsInModal() && !minSidePanel && !minInfoPage && !minDialog
                                         && !minSearch && (!mOskActive || (mPs3WizActive && !oskOnSecondary))
@@ -84008,7 +84064,7 @@ index b0e278f3bc0..be86a8afdce 100644
                  fbTick();    // File Explorer / folder browser: adopt a finished directory listing
                               // (renderPs3Xmb, which normally ticks this, is skipped for the Minima
                               // home - without it the browser is stuck on "Loading..." forever).
-@@ -6352,10 +7175,10 @@ void NanoMenu::render() {
+@@ -6352,10 +7176,10 @@ void NanoMenu::render() {
                  else if (minDialog)  renderMinimaDialog(0.0f, 0.0f, (float)mWidth, (float)mHeight);
                  else if (minSearch)  renderGlobalSearch();   // Minima-styled results overlay (see renderGlobalSearch)
              }
@@ -84021,7 +84077,7 @@ index b0e278f3bc0..be86a8afdce 100644
              // ES-DE theme engine home (renderEsde). renderPs3Xmb is skipped for the home,
              // so pump the shared per-frame lifecycle ticks here exactly as DSi/Minima do,
              // or App Info / File Explorer / bulk-add would hang on "Loading...". Modals
-@@ -6365,10 +7188,12 @@ void NanoMenu::render() {
+@@ -6365,10 +7189,12 @@ void NanoMenu::render() {
                  esdeDlTick();            // join a finished downloader worker
                  scraperArtTick();
                  appInfoTick();
@@ -84034,7 +84090,7 @@ index b0e278f3bc0..be86a8afdce 100644
                  renderEsde();
                  renderEsdeMenu();
              } else {
-@@ -6377,19 +7202,26 @@ void NanoMenu::render() {
+@@ -6377,19 +7203,26 @@ void NanoMenu::render() {
                  // unskinned modals above - fall back to the shared XMB chrome to draw them. Without
                  // this the quick menu opened but rendered nothing over the ES-DE home.
                  const bool esdeNativeMenu = !mPs3Stack.empty();
@@ -84064,7 +84120,7 @@ index b0e278f3bc0..be86a8afdce 100644
                  }
              }
          } else {
-@@ -6402,41 +7234,19 @@ void NanoMenu::render() {
+@@ -6402,41 +7235,19 @@ void NanoMenu::render() {
          else if (mGpCalibActive) renderGamepadCalib();
          else if (mGpCaptureActive) renderGamepadCapture();
          else if (mCpActive) renderColorPicker();
@@ -84114,7 +84170,7 @@ index b0e278f3bc0..be86a8afdce 100644
      } else if (mXmbMode) {
          renderXmb();
          if (mMenuState == MENU_WIFI) renderWifiScreen();
-@@ -6707,6 +7517,17 @@ void NanoMenu::render() {
+@@ -6707,6 +7518,17 @@ void NanoMenu::render() {
      }
      } // close drasticActive-else wrapper
  
@@ -84132,7 +84188,7 @@ index b0e278f3bc0..be86a8afdce 100644
      // Mouse cursor overlay: drawn last (over the XMB, dialogs, OSK and scrims) while blend is
      // still enabled and before the screenshot capture, so it sits on top of everything and is
      // captured in the sys.gammaos.nano.shot PPM. Self-hides after a few idle seconds.
-@@ -6921,24 +7742,42 @@ if (sRingPrimedCount >= 2) {
+@@ -6921,24 +7743,42 @@ if (sRingPrimedCount >= 2) {
          // Scrim mode (a live app behind us) is deliberately left translucent so the
          // dimmed app keeps showing through. The surface never changes between the two,
          // so the switch is seamless and the overlay stays warm/instant.
@@ -84180,7 +84236,7 @@ index b0e278f3bc0..be86a8afdce 100644
          // Restart path (returning from game): readyToRun() saw boot
          // already complete and skipped DRM splash, so the drmStop()
          // branch above never runs. Set up secondary EGL surfaces here
-@@ -6989,8 +7828,11 @@ if (sRingPrimedCount >= 2) {
+@@ -6989,8 +7829,11 @@ if (sRingPrimedCount >= 2) {
      // instant the overlay is dismissed (show_overlay=0, also forced by overlayHide) so the opaque
      // RGBX surface never covers the running game's bottom screen. Toggle only on change.
      if (mOverlayMode && !mSecondaryWallpaperControls.empty()) {
@@ -84194,7 +84250,7 @@ index b0e278f3bc0..be86a8afdce 100644
              SurfaceComposerClient::Transaction t;
              for (const auto& sc : mSecondaryWallpaperControls) {
                  if (wantShown) t.show(sc); else t.hide(sc);
-@@ -7010,7 +7852,7 @@ if (sRingPrimedCount >= 2) {
+@@ -7010,7 +7853,7 @@ if (sRingPrimedCount >= 2) {
      // it self-adjusts: identity (1x) on a normal 640x480 canvas, 2x under a 640x960 dualstack canvas,
      // and reverts automatically when dualstack ends. Re-issue the transaction only when the logical
      // height changes; poll cheaply (~every 15 frames) since the tall size only toggles on app changes.
@@ -84203,7 +84259,7 @@ index b0e278f3bc0..be86a8afdce 100644
          static int sDsCoverCtr = 0;
          if ((sDsCoverCtr++ % 15) == 0) {
              for (size_t i = 0; i < mSecondaryWallpaperControls.size()
-@@ -7055,12 +7897,32 @@ if (sRingPrimedCount >= 2) {
+@@ -7055,12 +7898,32 @@ if (sRingPrimedCount >= 2) {
      // GammaOS: Render wallpaper (or bottom DS screen when drastic QR
      // is active) to secondary display(s). Switch to each secondary
      // EGL surface, render, swap.
@@ -84239,7 +84295,7 @@ index b0e278f3bc0..be86a8afdce 100644
          if (setupBlankDual) {
              // Dual-screen SetupWizard: the bottom panel is fully released - keep it BLACK (the opaque
              // clear above) and draw NOTHING. Every setup dialog (the Wi-Fi/Bluetooth net wizard, the
-@@ -7072,15 +7934,16 @@ if (sRingPrimedCount >= 2) {
+@@ -7072,15 +7935,16 @@ if (sRingPrimedCount >= 2) {
              drastic->renderBottomScreen(sDrasticSaturation, sDrasticGradient);
              drawDrasticQrOverlay(mWidth, mHeight,
                                   sDrasticSaturation, sDrasticGradient);
@@ -84265,7 +84321,7 @@ index b0e278f3bc0..be86a8afdce 100644
              // DSi theme dual-panel: a live secondary always shows the carousel (never the PS3
              // wave), independent of the primary's stacking mode (same resolution as primary).
              // During first-run setup, show the DSi setup backdrop instead of the home carousel
-@@ -7090,7 +7953,8 @@ if (sRingPrimedCount >= 2) {
+@@ -7090,7 +7954,8 @@ if (sRingPrimedCount >= 2) {
              if (i == 0 && mPs3WizActive) renderNetWizard();       // WiFi/BT setup wizard on the bottom panel
              if (i == 0 && mGSearchActive) renderGlobalSearch();   // global search results on the bottom panel
              if (i == 0) renderOsk();   // DSi keyboard/OSK on the bottom touch panel (self-gates on mOskActive)
@@ -84275,7 +84331,7 @@ index b0e278f3bc0..be86a8afdce 100644
              // Minima live secondary (the RG DS bottom): the category + boxart panel, NOT the PS3 wave.
              // This is the pass that runs in overlay mode and after returning from an app (the DRM
              // secondary above is skipped once HWC owns the display), so it fixes the bottom showing
-@@ -7099,31 +7963,57 @@ if (sRingPrimedCount >= 2) {
+@@ -7099,31 +7964,57 @@ if (sRingPrimedCount >= 2) {
              if (i == 0 && mPs3WizActive) renderNetWizard();
              if (i == 0 && mGSearchActive) renderGlobalSearch();
              if (i == 0) renderOsk();
@@ -144797,10 +144853,10 @@ index 00000000000..0904111ffe9
 +}  // namespace nanofirmware
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Updater.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Updater.cpp
 new file mode 100644
-index 00000000000..91f57846f31
+index 00000000000..7503f8a92af
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Updater.cpp
-@@ -0,0 +1,99 @@
+@@ -0,0 +1,103 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -144898,6 +144954,10 @@ index 00000000000..91f57846f31
 +    if (wl >= 0) close(wl);
 +    return n >= 0;
 +}
++
++UpdateResult updateResult(std::string* /*version*/) { return UpdateResult::None; }   // the flasher says it
++
++void updateResultShown() {}
 +
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/UsbTransfer.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/UsbTransfer.cpp
@@ -147592,10 +147652,10 @@ index 00000000000..9d8a92cdeea
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/Updater.h b/frameworks/base/cmds/gammaos-nano/platform/seams/Updater.h
 new file mode 100644
-index 00000000000..ee5aeb5c96d
+index 00000000000..c5641ae624a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/Updater.h
-@@ -0,0 +1,99 @@
+@@ -0,0 +1,111 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -147693,6 +147753,18 @@ index 00000000000..ee5aeb5c96d
 +// Keeps the device from suspending while an update is checked, downloaded or prepared (render
 +// thread, on change only). False when the hold could not be taken.
 +bool updateHoldAwake(bool hold);
++
++// What came of an update after the restart into it, until its notice is shown (render thread,
++// polled every few seconds; reads a key and a file). Linux: sys.thimsy.update.result, which
++// thimsy-session writes at Nano's first frame (installed:<version>, or rolled-back:<version> when
++// the new system did not start and the card went back to the old one); version is "" when the key
++// names none. Android and the host: None, as before (the flasher's own screens say how it went).
++// W40-D15d, CU-W40-D15-4.
++enum class UpdateResult { None, Installed, RolledBack };
++UpdateResult updateResult(std::string* version);
++// Its notice was shown: updateResult says None for the rest of this boot (Nano restarts after
++// every game, so it is shown once, not at each return).
++void updateResultShown();
 +
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/UsbTransfer.h b/frameworks/base/cmds/gammaos-nano/platform/seams/UsbTransfer.h
@@ -166416,7 +166488,7 @@ index 20b108caa40..48622b684a0 100644
  }
 \ No newline at end of file
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
-index 41460c4134e..c5dd978f81c 100644
+index 41460c4134e..d2795e5fc4f 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 @@ -22,6 +22,7 @@
@@ -166790,7 +166862,7 @@ index 41460c4134e..c5dd978f81c 100644
   "Cleaning": "جارٍ التنظيف",
   "Completion": "الإكمال",
   "Compression": "الضغط",
-@@ -1899,5 +1942,2055 @@
+@@ -1899,5 +1942,2074 @@
   "save states": "حالات حفظ",
   "file": "ملف",
   "files": "ملفات",
@@ -168845,14 +168917,33 @@ index 41460c4134e..c5dd978f81c 100644
 + "The app did not start": "لم يبدأ التطبيق",
 + "It was stopped. You can try again.": "تم إيقافه. يمكنك المحاولة مرة أخرى.",
 + "Incompatible (this device)": "غير متوافق (هذا الجهاز)",
-+ "Native pixels not available on this GPU": "البكسلات الأصلية غير متاحة على وحدة معالجة الرسومات هذه"
++ "Native pixels not available on this GPU": "البكسلات الأصلية غير متاحة على وحدة معالجة الرسومات هذه",
++ "Restarting to finish the update...\nDo not turn off the power.": "جارٍ إعادة التشغيل لإنهاء التحديث...\nلا تُطفئ الجهاز.",
++ "The update could not be installed. The system was not changed.": "تعذّر تثبيت التحديث. لم يتغيّر النظام.",
++ "This update file is for another device.": "ملف التحديث هذا مخصّص لجهاز آخر.",
++ "The update file is damaged or incomplete. Copy it again.": "ملف التحديث تالف أو غير مكتمل. انسخه مرة أخرى.",
++ "The update file could not be read.": "تعذّرت قراءة ملف التحديث.",
++ "This update file needs a newer system to install it.": "يحتاج ملف التحديث هذا إلى نظام أحدث لتثبيته.",
++ "The update does not fit this card's layout. Write the card again with the installer.": "لا يناسب التحديث تقسيم هذه البطاقة. اكتب البطاقة من جديد باستخدام برنامج التثبيت.",
++ "This card's layout cannot take updates. Write the card again with the installer.": "تقسيم هذه البطاقة لا يقبل التحديثات. اكتب البطاقة من جديد باستخدام برنامج التثبيت.",
++ "The system is not running from its card, so it cannot be updated.": "النظام لا يعمل من بطاقته، لذا لا يمكن تحديثه.",
++ "Restart the system before installing an update.": "أعد تشغيل النظام قبل تثبيت تحديث.",
++ "Writing to the card failed.": "فشلت الكتابة على البطاقة.",
++ "The card did not read back what was written. It may be failing.": "لم تُعِد البطاقة عند القراءة ما كُتب عليها. قد تكون معطوبة.",
++ "The system did not start the update.": "لم يبدأ النظام التحديث.",
++ "The updater stopped unexpectedly.": "توقّف برنامج التحديث بشكل غير متوقّع.",
++ "No update files were found.\nCopy a Thimsy update file (.update.tar) to the top of a drive or the card and try again.": "لم يُعثر على ملفات تحديث.\nانسخ ملف تحديث Thimsy (.update.tar) إلى المستوى الأعلى من محرك أقراص أو من البطاقة وحاول مرة أخرى.",
++ "Thimsy %s is installed.": "تم تثبيت Thimsy %s.",
++ "The system update is installed.": "تم تثبيت تحديث النظام.",
++ "The update to Thimsy %s could not start. The system was not changed.": "تعذّر بدء التحديث إلى Thimsy %s. لم يتغيّر النظام.",
++ "The update could not start. The system was not changed.": "تعذّر بدء التحديث. لم يتغيّر النظام."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
 new file mode 100644
-index 00000000000..876b41404fe
+index 00000000000..bcc7a4ae641
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
-@@ -0,0 +1,3996 @@
+@@ -0,0 +1,4015 @@
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (På pause)",
@@ -172847,10 +172938,29 @@ index 00000000000..876b41404fe
 + "The app did not start": "Appen startede ikke",
 + "It was stopped. You can try again.": "Den blev stoppet. Du kan prøve igen.",
 + "Incompatible (this device)": "Inkompatibel (denne enhed)",
-+ "Native pixels not available on this GPU": "Oprindelige pixels er ikke tilgængelige på denne GPU"
++ "Native pixels not available on this GPU": "Oprindelige pixels er ikke tilgængelige på denne GPU",
++ "Restarting to finish the update...\nDo not turn off the power.": "Genstarter for at fuldføre opdateringen...\nSluk ikke for enheden.",
++ "The update could not be installed. The system was not changed.": "Opdateringen kunne ikke installeres. Systemet blev ikke ændret.",
++ "This update file is for another device.": "Denne opdateringsfil er til en anden enhed.",
++ "The update file is damaged or incomplete. Copy it again.": "Opdateringsfilen er beskadiget eller ufuldstændig. Kopiér den igen.",
++ "The update file could not be read.": "Opdateringsfilen kunne ikke læses.",
++ "This update file needs a newer system to install it.": "Denne opdateringsfil kræver et nyere system for at blive installeret.",
++ "The update does not fit this card's layout. Write the card again with the installer.": "Opdateringen passer ikke til dette korts opdeling. Skriv kortet igen med installationsprogrammet.",
++ "This card's layout cannot take updates. Write the card again with the installer.": "Dette korts opdeling kan ikke modtage opdateringer. Skriv kortet igen med installationsprogrammet.",
++ "The system is not running from its card, so it cannot be updated.": "Systemet kører ikke fra sit kort og kan derfor ikke opdateres.",
++ "Restart the system before installing an update.": "Genstart systemet, før du installerer en opdatering.",
++ "Writing to the card failed.": "Skrivning til kortet mislykkedes.",
++ "The card did not read back what was written. It may be failing.": "Kortet læste ikke det skrevne korrekt tilbage. Det er måske ved at gå i stykker.",
++ "The system did not start the update.": "Systemet startede ikke opdateringen.",
++ "The updater stopped unexpectedly.": "Opdateringsprogrammet stoppede uventet.",
++ "No update files were found.\nCopy a Thimsy update file (.update.tar) to the top of a drive or the card and try again.": "Der blev ikke fundet nogen opdateringsfiler.\nKopiér en Thimsy-opdateringsfil (.update.tar) til øverste niveau på et drev eller kortet, og prøv igen.",
++ "Thimsy %s is installed.": "Thimsy %s er installeret.",
++ "The system update is installed.": "Systemopdateringen er installeret.",
++ "The update to Thimsy %s could not start. The system was not changed.": "Opdateringen til Thimsy %s kunne ikke starte. Systemet blev ikke ændret.",
++ "The update could not start. The system was not changed.": "Opdateringen kunne ikke starte. Systemet blev ikke ændret."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
-index 807f860d69d..403355bd3c6 100644
+index 807f860d69d..711211581c6 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 @@ -22,6 +22,7 @@
@@ -173224,7 +173334,7 @@ index 807f860d69d..403355bd3c6 100644
   "Cleaning": "Aufräumen",
   "Completion": "Fortschritt",
   "Compression": "Komprimierung",
-@@ -1897,5 +1940,2057 @@
+@@ -1897,5 +1940,2076 @@
   "save states": "Spielstände",
   "file": "Datei",
   "files": "Dateien",
@@ -175281,14 +175391,33 @@ index 807f860d69d..403355bd3c6 100644
 + "The app did not start": "Die App wurde nicht gestartet",
 + "It was stopped. You can try again.": "Sie wurde beendet. Sie können es erneut versuchen.",
 + "Incompatible (this device)": "Inkompatibel (dieses Gerät)",
-+ "Native pixels not available on this GPU": "Native Pixel auf dieser GPU nicht verfügbar"
++ "Native pixels not available on this GPU": "Native Pixel auf dieser GPU nicht verfügbar",
++ "Restarting to finish the update...\nDo not turn off the power.": "Neustart, um das Update abzuschließen...\nSchalten Sie das Gerät nicht aus.",
++ "The update could not be installed. The system was not changed.": "Das Update konnte nicht installiert werden. Das System wurde nicht verändert.",
++ "This update file is for another device.": "Diese Update-Datei ist für ein anderes Gerät.",
++ "The update file is damaged or incomplete. Copy it again.": "Die Update-Datei ist beschädigt oder unvollständig. Kopieren Sie sie erneut.",
++ "The update file could not be read.": "Die Update-Datei konnte nicht gelesen werden.",
++ "This update file needs a newer system to install it.": "Diese Update-Datei braucht ein neueres System, um installiert zu werden.",
++ "The update does not fit this card's layout. Write the card again with the installer.": "Das Update passt nicht zur Aufteilung dieser Karte. Beschreiben Sie die Karte erneut mit dem Installationsprogramm.",
++ "This card's layout cannot take updates. Write the card again with the installer.": "Die Aufteilung dieser Karte erlaubt keine Updates. Beschreiben Sie die Karte erneut mit dem Installationsprogramm.",
++ "The system is not running from its card, so it cannot be updated.": "Das System läuft nicht von seiner Karte und kann daher nicht aktualisiert werden.",
++ "Restart the system before installing an update.": "Starten Sie das System neu, bevor Sie ein Update installieren.",
++ "Writing to the card failed.": "Das Schreiben auf die Karte ist fehlgeschlagen.",
++ "The card did not read back what was written. It may be failing.": "Die Karte hat nicht zurückgelesen, was geschrieben wurde. Sie ist möglicherweise defekt.",
++ "The system did not start the update.": "Das System hat das Update nicht gestartet.",
++ "The updater stopped unexpectedly.": "Das Update-Programm wurde unerwartet beendet.",
++ "No update files were found.\nCopy a Thimsy update file (.update.tar) to the top of a drive or the card and try again.": "Es wurden keine Update-Dateien gefunden.\nKopieren Sie eine Thimsy-Update-Datei (.update.tar) in die oberste Ebene eines Laufwerks oder der Karte und versuchen Sie es erneut.",
++ "Thimsy %s is installed.": "Thimsy %s ist installiert.",
++ "The system update is installed.": "Das Systemupdate ist installiert.",
++ "The update to Thimsy %s could not start. The system was not changed.": "Das Update auf Thimsy %s konnte nicht starten. Das System wurde nicht verändert.",
++ "The update could not start. The system was not changed.": "Das Update konnte nicht starten. Das System wurde nicht verändert."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
 new file mode 100644
-index 00000000000..a57dbf1023e
+index 00000000000..31150677283
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
-@@ -0,0 +1,3996 @@
+@@ -0,0 +1,4015 @@
 +{
 + "   (Live)": "   (Ζωντανά)",
 + "   (Paused)": "   (Σε παύση)",
@@ -179283,10 +179412,29 @@ index 00000000000..a57dbf1023e
 + "The app did not start": "Η εφαρμογή δεν ξεκίνησε",
 + "It was stopped. You can try again.": "Διακόπηκε. Μπορείτε να δοκιμάσετε ξανά.",
 + "Incompatible (this device)": "Μη συμβατό (αυτή η συσκευή)",
-+ "Native pixels not available on this GPU": "Τα εγγενή pixel δεν είναι διαθέσιμα σε αυτή τη GPU"
++ "Native pixels not available on this GPU": "Τα εγγενή pixel δεν είναι διαθέσιμα σε αυτή τη GPU",
++ "Restarting to finish the update...\nDo not turn off the power.": "Επανεκκίνηση για ολοκλήρωση της ενημέρωσης...\nΜην απενεργοποιείτε τη συσκευή.",
++ "The update could not be installed. The system was not changed.": "Δεν ήταν δυνατή η εγκατάσταση της ενημέρωσης. Το σύστημα δεν άλλαξε.",
++ "This update file is for another device.": "Αυτό το αρχείο ενημέρωσης είναι για άλλη συσκευή.",
++ "The update file is damaged or incomplete. Copy it again.": "Το αρχείο ενημέρωσης είναι κατεστραμμένο ή ελλιπές. Αντιγράψτε το ξανά.",
++ "The update file could not be read.": "Δεν ήταν δυνατή η ανάγνωση του αρχείου ενημέρωσης.",
++ "This update file needs a newer system to install it.": "Αυτό το αρχείο ενημέρωσης χρειάζεται νεότερο σύστημα για να εγκατασταθεί.",
++ "The update does not fit this card's layout. Write the card again with the installer.": "Η ενημέρωση δεν ταιριάζει στη διάταξη αυτής της κάρτας. Γράψτε ξανά την κάρτα με το πρόγραμμα εγκατάστασης.",
++ "This card's layout cannot take updates. Write the card again with the installer.": "Η διάταξη αυτής της κάρτας δεν δέχεται ενημερώσεις. Γράψτε ξανά την κάρτα με το πρόγραμμα εγκατάστασης.",
++ "The system is not running from its card, so it cannot be updated.": "Το σύστημα δεν εκτελείται από την κάρτα του, οπότε δεν μπορεί να ενημερωθεί.",
++ "Restart the system before installing an update.": "Επανεκκινήστε το σύστημα πριν εγκαταστήσετε μια ενημέρωση.",
++ "Writing to the card failed.": "Η εγγραφή στην κάρτα απέτυχε.",
++ "The card did not read back what was written. It may be failing.": "Η κάρτα δεν διάβασε πίσω ό,τι γράφτηκε. Ίσως παρουσιάζει βλάβη.",
++ "The system did not start the update.": "Το σύστημα δεν ξεκίνησε την ενημέρωση.",
++ "The updater stopped unexpectedly.": "Το πρόγραμμα ενημέρωσης σταμάτησε απροσδόκητα.",
++ "No update files were found.\nCopy a Thimsy update file (.update.tar) to the top of a drive or the card and try again.": "Δεν βρέθηκαν αρχεία ενημέρωσης.\nΑντιγράψτε ένα αρχείο ενημέρωσης Thimsy (.update.tar) στο ανώτατο επίπεδο μιας μονάδας ή της κάρτας και δοκιμάστε ξανά.",
++ "Thimsy %s is installed.": "Το Thimsy %s εγκαταστάθηκε.",
++ "The system update is installed.": "Η ενημέρωση συστήματος εγκαταστάθηκε.",
++ "The update to Thimsy %s could not start. The system was not changed.": "Η ενημέρωση στο Thimsy %s δεν μπόρεσε να ξεκινήσει. Το σύστημα δεν άλλαξε.",
++ "The update could not start. The system was not changed.": "Η ενημέρωση δεν μπόρεσε να ξεκινήσει. Το σύστημα δεν άλλαξε."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
-index 8735fdbe40f..3dd01970512 100644
+index 8735fdbe40f..7aef6d7579c 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 @@ -22,6 +22,7 @@
@@ -179660,7 +179808,7 @@ index 8735fdbe40f..3dd01970512 100644
   "Cleaning": "Limpiando",
   "Completion": "Progreso",
   "Compression": "Compresión",
-@@ -1911,5 +1954,2043 @@
+@@ -1911,5 +1954,2062 @@
   "save states": "estados",
   "file": "archivo",
   "files": "archivos",
@@ -181703,14 +181851,33 @@ index 8735fdbe40f..3dd01970512 100644
 + "The app did not start": "La aplicación no se inició",
 + "It was stopped. You can try again.": "Se detuvo. Puedes intentarlo de nuevo.",
 + "Incompatible (this device)": "Incompatible (este dispositivo)",
-+ "Native pixels not available on this GPU": "Píxeles nativos no disponibles en esta GPU"
++ "Native pixels not available on this GPU": "Píxeles nativos no disponibles en esta GPU",
++ "Restarting to finish the update...\nDo not turn off the power.": "Reiniciando para terminar la actualización...\nNo apagues el dispositivo.",
++ "The update could not be installed. The system was not changed.": "No se pudo instalar la actualización. El sistema no se ha modificado.",
++ "This update file is for another device.": "Este archivo de actualización es para otro dispositivo.",
++ "The update file is damaged or incomplete. Copy it again.": "El archivo de actualización está dañado o incompleto. Cópialo de nuevo.",
++ "The update file could not be read.": "No se pudo leer el archivo de actualización.",
++ "This update file needs a newer system to install it.": "Este archivo de actualización necesita un sistema más reciente para instalarse.",
++ "The update does not fit this card's layout. Write the card again with the installer.": "La actualización no cabe en la distribución de esta tarjeta. Vuelve a grabar la tarjeta con el instalador.",
++ "This card's layout cannot take updates. Write the card again with the installer.": "La distribución de esta tarjeta no admite actualizaciones. Vuelve a grabar la tarjeta con el instalador.",
++ "The system is not running from its card, so it cannot be updated.": "El sistema no se está ejecutando desde su tarjeta, así que no se puede actualizar.",
++ "Restart the system before installing an update.": "Reinicia el sistema antes de instalar una actualización.",
++ "Writing to the card failed.": "Falló la escritura en la tarjeta.",
++ "The card did not read back what was written. It may be failing.": "La tarjeta no devolvió lo que se escribió. Puede estar fallando.",
++ "The system did not start the update.": "El sistema no inició la actualización.",
++ "The updater stopped unexpectedly.": "El actualizador se detuvo inesperadamente.",
++ "No update files were found.\nCopy a Thimsy update file (.update.tar) to the top of a drive or the card and try again.": "No se encontraron archivos de actualización.\nCopia un archivo de actualización de Thimsy (.update.tar) a la raíz de una unidad o de la tarjeta e inténtalo de nuevo.",
++ "Thimsy %s is installed.": "Thimsy %s está instalado.",
++ "The system update is installed.": "La actualización del sistema está instalada.",
++ "The update to Thimsy %s could not start. The system was not changed.": "La actualización a Thimsy %s no pudo iniciarse. El sistema no se ha modificado.",
++ "The update could not start. The system was not changed.": "La actualización no pudo iniciarse. El sistema no se ha modificado."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
 new file mode 100644
-index 00000000000..8d88910c081
+index 00000000000..99f6b0c93ec
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
-@@ -0,0 +1,3996 @@
+@@ -0,0 +1,4015 @@
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (Tauolla)",
@@ -185705,10 +185872,29 @@ index 00000000000..8d88910c081
 + "The app did not start": "Sovellus ei käynnistynyt",
 + "It was stopped. You can try again.": "Se pysäytettiin. Voit yrittää uudelleen.",
 + "Incompatible (this device)": "Ei yhteensopiva (tämä laite)",
-+ "Native pixels not available on this GPU": "Alkuperäiset pikselit eivät ole käytettävissä tällä näytönohjaimella"
++ "Native pixels not available on this GPU": "Alkuperäiset pikselit eivät ole käytettävissä tällä näytönohjaimella",
++ "Restarting to finish the update...\nDo not turn off the power.": "Käynnistetään uudelleen päivityksen viimeistelemiseksi...\nÄlä katkaise virtaa.",
++ "The update could not be installed. The system was not changed.": "Päivitystä ei voitu asentaa. Järjestelmää ei muutettu.",
++ "This update file is for another device.": "Tämä päivitystiedosto on toiselle laitteelle.",
++ "The update file is damaged or incomplete. Copy it again.": "Päivitystiedosto on vioittunut tai keskeneräinen. Kopioi se uudelleen.",
++ "The update file could not be read.": "Päivitystiedostoa ei voitu lukea.",
++ "This update file needs a newer system to install it.": "Tämän päivitystiedoston asentaminen vaatii uudemman järjestelmän.",
++ "The update does not fit this card's layout. Write the card again with the installer.": "Päivitys ei sovi tämän kortin osiojakoon. Kirjoita kortti uudelleen asennusohjelmalla.",
++ "This card's layout cannot take updates. Write the card again with the installer.": "Tämän kortin osiojako ei salli päivityksiä. Kirjoita kortti uudelleen asennusohjelmalla.",
++ "The system is not running from its card, so it cannot be updated.": "Järjestelmä ei toimi kortiltaan, joten sitä ei voi päivittää.",
++ "Restart the system before installing an update.": "Käynnistä järjestelmä uudelleen ennen päivityksen asentamista.",
++ "Writing to the card failed.": "Kortille kirjoittaminen epäonnistui.",
++ "The card did not read back what was written. It may be failing.": "Kortti ei lukenut takaisin sitä, mitä kirjoitettiin. Se voi olla vioittumassa.",
++ "The system did not start the update.": "Järjestelmä ei käynnistänyt päivitystä.",
++ "The updater stopped unexpectedly.": "Päivitysohjelma pysähtyi odottamatta.",
++ "No update files were found.\nCopy a Thimsy update file (.update.tar) to the top of a drive or the card and try again.": "Päivitystiedostoja ei löytynyt.\nKopioi Thimsy-päivitystiedosto (.update.tar) aseman tai kortin juureen ja yritä uudelleen.",
++ "Thimsy %s is installed.": "Thimsy %s on asennettu.",
++ "The system update is installed.": "Järjestelmäpäivitys on asennettu.",
++ "The update to Thimsy %s could not start. The system was not changed.": "Päivitys versioon Thimsy %s ei käynnistynyt. Järjestelmää ei muutettu.",
++ "The update could not start. The system was not changed.": "Päivitys ei käynnistynyt. Järjestelmää ei muutettu."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
-index 0ced4d0cba7..ac88836f9d2 100644
+index 0ced4d0cba7..c7c95e8be48 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 @@ -22,6 +22,7 @@
@@ -186084,7 +186270,7 @@ index 0ced4d0cba7..ac88836f9d2 100644
   "Cleaning": "Nettoyage",
   "Completion": "Progression",
   "Compression": "Compression",
-@@ -1897,5 +1940,2057 @@
+@@ -1897,5 +1940,2076 @@
   "save states": "états",
   "file": "fichier",
   "files": "fichiers",
@@ -188141,14 +188327,33 @@ index 0ced4d0cba7..ac88836f9d2 100644
 + "The app did not start": "L'application ne s'est pas lancée",
 + "It was stopped. You can try again.": "Elle a été arrêtée. Vous pouvez réessayer.",
 + "Incompatible (this device)": "Incompatible (cet appareil)",
-+ "Native pixels not available on this GPU": "Pixels natifs non disponibles sur ce GPU"
++ "Native pixels not available on this GPU": "Pixels natifs non disponibles sur ce GPU",
++ "Restarting to finish the update...\nDo not turn off the power.": "Redémarrage pour terminer la mise à jour...\nN'éteignez pas l'appareil.",
++ "The update could not be installed. The system was not changed.": "La mise à jour n'a pas pu être installée. Le système n'a pas été modifié.",
++ "This update file is for another device.": "Ce fichier de mise à jour est destiné à un autre appareil.",
++ "The update file is damaged or incomplete. Copy it again.": "Le fichier de mise à jour est endommagé ou incomplet. Copiez-le à nouveau.",
++ "The update file could not be read.": "Le fichier de mise à jour n'a pas pu être lu.",
++ "This update file needs a newer system to install it.": "Ce fichier de mise à jour nécessite un système plus récent pour être installé.",
++ "The update does not fit this card's layout. Write the card again with the installer.": "La mise à jour ne correspond pas à l'organisation de cette carte. Réécrivez la carte avec le programme d'installation.",
++ "This card's layout cannot take updates. Write the card again with the installer.": "L'organisation de cette carte ne permet pas les mises à jour. Réécrivez la carte avec le programme d'installation.",
++ "The system is not running from its card, so it cannot be updated.": "Le système ne fonctionne pas depuis sa carte, il ne peut donc pas être mis à jour.",
++ "Restart the system before installing an update.": "Redémarrez le système avant d'installer une mise à jour.",
++ "Writing to the card failed.": "L'écriture sur la carte a échoué.",
++ "The card did not read back what was written. It may be failing.": "La carte n'a pas relu ce qui a été écrit. Elle est peut-être défaillante.",
++ "The system did not start the update.": "Le système n'a pas lancé la mise à jour.",
++ "The updater stopped unexpectedly.": "Le programme de mise à jour s'est arrêté de façon inattendue.",
++ "No update files were found.\nCopy a Thimsy update file (.update.tar) to the top of a drive or the card and try again.": "Aucun fichier de mise à jour n'a été trouvé.\nCopiez un fichier de mise à jour Thimsy (.update.tar) à la racine d'un lecteur ou de la carte et réessayez.",
++ "Thimsy %s is installed.": "Thimsy %s est installé.",
++ "The system update is installed.": "La mise à jour du système est installée.",
++ "The update to Thimsy %s could not start. The system was not changed.": "La mise à jour vers Thimsy %s n'a pas pu démarrer. Le système n'a pas été modifié.",
++ "The update could not start. The system was not changed.": "La mise à jour n'a pas pu démarrer. Le système n'a pas été modifié."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
 new file mode 100644
-index 00000000000..7e1b4886b57
+index 00000000000..7436baa9a72
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
-@@ -0,0 +1,3996 @@
+@@ -0,0 +1,4015 @@
 +{
 + "   (Live)": "   (חי)",
 + "   (Paused)": "   (מושהה)",
@@ -192143,10 +192348,29 @@ index 00000000000..7e1b4886b57
 + "The app did not start": "האפליקציה לא הופעלה",
 + "It was stopped. You can try again.": "היא נעצרה. אפשר לנסות שוב.",
 + "Incompatible (this device)": "לא תואם (מכשיר זה)",
-+ "Native pixels not available on this GPU": "פיקסלים מקוריים אינם זמינים במעבד הגרפי הזה"
++ "Native pixels not available on this GPU": "פיקסלים מקוריים אינם זמינים במעבד הגרפי הזה",
++ "Restarting to finish the update...\nDo not turn off the power.": "מפעיל מחדש כדי לסיים את העדכון...\nאל תכבה את המכשיר.",
++ "The update could not be installed. The system was not changed.": "לא ניתן היה להתקין את העדכון. המערכת לא שונתה.",
++ "This update file is for another device.": "קובץ העדכון הזה מיועד למכשיר אחר.",
++ "The update file is damaged or incomplete. Copy it again.": "קובץ העדכון פגום או חלקי. העתק אותו שוב.",
++ "The update file could not be read.": "לא ניתן היה לקרוא את קובץ העדכון.",
++ "This update file needs a newer system to install it.": "קובץ העדכון הזה דורש מערכת חדשה יותר כדי להתקין אותו.",
++ "The update does not fit this card's layout. Write the card again with the installer.": "העדכון לא מתאים לחלוקה של הכרטיס הזה. כתוב את הכרטיס מחדש עם תוכנית ההתקנה.",
++ "This card's layout cannot take updates. Write the card again with the installer.": "החלוקה של הכרטיס הזה לא מאפשרת עדכונים. כתוב את הכרטיס מחדש עם תוכנית ההתקנה.",
++ "The system is not running from its card, so it cannot be updated.": "המערכת לא פועלת מהכרטיס שלה, ולכן לא ניתן לעדכן אותה.",
++ "Restart the system before installing an update.": "הפעל מחדש את המערכת לפני התקנת עדכון.",
++ "Writing to the card failed.": "הכתיבה לכרטיס נכשלה.",
++ "The card did not read back what was written. It may be failing.": "הכרטיס לא החזיר בקריאה את מה שנכתב. ייתכן שהוא תקול.",
++ "The system did not start the update.": "המערכת לא התחילה את העדכון.",
++ "The updater stopped unexpectedly.": "תוכנית העדכון נעצרה באופן בלתי צפוי.",
++ "No update files were found.\nCopy a Thimsy update file (.update.tar) to the top of a drive or the card and try again.": "לא נמצאו קובצי עדכון.\nהעתק קובץ עדכון של Thimsy (.update.tar) לרמה העליונה של כונן או של הכרטיס ונסה שוב.",
++ "Thimsy %s is installed.": "Thimsy %s הותקנה.",
++ "The system update is installed.": "עדכון המערכת הותקן.",
++ "The update to Thimsy %s could not start. The system was not changed.": "העדכון ל-Thimsy %s לא הצליח להתחיל. המערכת לא שונתה.",
++ "The update could not start. The system was not changed.": "העדכון לא הצליח להתחיל. המערכת לא שונתה."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
-index fabc43cd0d8..d1f6178067d 100644
+index fabc43cd0d8..ab54ce9e594 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 @@ -22,6 +22,7 @@
@@ -192520,7 +192744,7 @@ index fabc43cd0d8..d1f6178067d 100644
   "Cleaning": "Pulizia",
   "Completion": "Avanzamento",
   "Compression": "Compressione",
-@@ -1904,5 +1947,2050 @@
+@@ -1904,5 +1947,2069 @@
   "save states": "stati",
   "file": "file",
   "files": "file",
@@ -194570,10 +194794,29 @@ index fabc43cd0d8..d1f6178067d 100644
 + "The app did not start": "L'app non si è avviata",
 + "It was stopped. You can try again.": "È stato interrotto. Puoi riprovare.",
 + "Incompatible (this device)": "Incompatibile (questo dispositivo)",
-+ "Native pixels not available on this GPU": "Pixel nativi non disponibili su questa GPU"
++ "Native pixels not available on this GPU": "Pixel nativi non disponibili su questa GPU",
++ "Restarting to finish the update...\nDo not turn off the power.": "Riavvio per completare l'aggiornamento...\nNon spegnere il dispositivo.",
++ "The update could not be installed. The system was not changed.": "Impossibile installare l'aggiornamento. Il sistema non è stato modificato.",
++ "This update file is for another device.": "Questo file di aggiornamento è per un altro dispositivo.",
++ "The update file is damaged or incomplete. Copy it again.": "Il file di aggiornamento è danneggiato o incompleto. Copialo di nuovo.",
++ "The update file could not be read.": "Impossibile leggere il file di aggiornamento.",
++ "This update file needs a newer system to install it.": "Questo file di aggiornamento richiede un sistema più recente per essere installato.",
++ "The update does not fit this card's layout. Write the card again with the installer.": "L'aggiornamento non è adatto alla struttura di questa scheda. Riscrivi la scheda con il programma di installazione.",
++ "This card's layout cannot take updates. Write the card again with the installer.": "La struttura di questa scheda non accetta aggiornamenti. Riscrivi la scheda con il programma di installazione.",
++ "The system is not running from its card, so it cannot be updated.": "Il sistema non è in esecuzione dalla sua scheda, quindi non può essere aggiornato.",
++ "Restart the system before installing an update.": "Riavvia il sistema prima di installare un aggiornamento.",
++ "Writing to the card failed.": "Scrittura sulla scheda non riuscita.",
++ "The card did not read back what was written. It may be failing.": "La scheda non ha restituito ciò che è stato scritto. Potrebbe essere difettosa.",
++ "The system did not start the update.": "Il sistema non ha avviato l'aggiornamento.",
++ "The updater stopped unexpectedly.": "Il programma di aggiornamento si è interrotto in modo imprevisto.",
++ "No update files were found.\nCopy a Thimsy update file (.update.tar) to the top of a drive or the card and try again.": "Nessun file di aggiornamento trovato.\nCopia un file di aggiornamento Thimsy (.update.tar) nella cartella principale di un'unità o della scheda e riprova.",
++ "Thimsy %s is installed.": "Thimsy %s è installato.",
++ "The system update is installed.": "L'aggiornamento di sistema è installato.",
++ "The update to Thimsy %s could not start. The system was not changed.": "Impossibile avviare l'aggiornamento a Thimsy %s. Il sistema non è stato modificato.",
++ "The update could not start. The system was not changed.": "Impossibile avviare l'aggiornamento. Il sistema non è stato modificato."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
-index 727476b8ab2..6df679135e8 100644
+index 727476b8ab2..2f3b5ee9e20 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 @@ -22,6 +22,7 @@
@@ -194947,7 +195190,7 @@ index 727476b8ab2..6df679135e8 100644
   "Cleaning": "クリーンアップ中",
   "Completion": "完了率",
   "Compression": "圧縮",
-@@ -1897,5 +1940,2057 @@
+@@ -1897,5 +1940,2076 @@
   "save states": "ステート",
   "file": "ファイル",
   "files": "ファイル",
@@ -197004,10 +197247,29 @@ index 727476b8ab2..6df679135e8 100644
 + "The app did not start": "アプリを起動できませんでした",
 + "It was stopped. You can try again.": "停止しました。もう一度お試しください。",
 + "Incompatible (this device)": "互換性なし (このデバイス)",
-+ "Native pixels not available on this GPU": "このGPUではネイティブピクセルを使用できません"
++ "Native pixels not available on this GPU": "このGPUではネイティブピクセルを使用できません",
++ "Restarting to finish the update...\nDo not turn off the power.": "更新を完了するために再起動しています...\n電源を切らないでください。",
++ "The update could not be installed. The system was not changed.": "更新をインストールできませんでした。システムは変更されていません。",
++ "This update file is for another device.": "この更新ファイルは別のデバイス用です。",
++ "The update file is damaged or incomplete. Copy it again.": "更新ファイルが破損しているか不完全です。もう一度コピーしてください。",
++ "The update file could not be read.": "更新ファイルを読み取れませんでした。",
++ "This update file needs a newer system to install it.": "この更新ファイルのインストールには、より新しいシステムが必要です。",
++ "The update does not fit this card's layout. Write the card again with the installer.": "この更新はこのカードの構成に合いません。インストーラーでカードを書き直してください。",
++ "This card's layout cannot take updates. Write the card again with the installer.": "このカードの構成では更新できません。インストーラーでカードを書き直してください。",
++ "The system is not running from its card, so it cannot be updated.": "システムが本来のカードから起動していないため、更新できません。",
++ "Restart the system before installing an update.": "更新をインストールする前にシステムを再起動してください。",
++ "Writing to the card failed.": "カードへの書き込みに失敗しました。",
++ "The card did not read back what was written. It may be failing.": "書き込んだ内容をカードから正しく読み戻せませんでした。カードが故障しかけている可能性があります。",
++ "The system did not start the update.": "システムが更新を開始しませんでした。",
++ "The updater stopped unexpectedly.": "更新プログラムが予期せず停止しました。",
++ "No update files were found.\nCopy a Thimsy update file (.update.tar) to the top of a drive or the card and try again.": "更新ファイルが見つかりませんでした。\nThimsy の更新ファイル (.update.tar) をドライブまたはカードの最上位にコピーして、もう一度お試しください。",
++ "Thimsy %s is installed.": "Thimsy %s がインストールされました。",
++ "The system update is installed.": "システム更新がインストールされました。",
++ "The update to Thimsy %s could not start. The system was not changed.": "Thimsy %s への更新を開始できませんでした。システムは変更されていません。",
++ "The update could not start. The system was not changed.": "更新を開始できませんでした。システムは変更されていません。"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
-index 88e9a1716f1..1bd60f6b900 100644
+index 88e9a1716f1..aa2c0c4b8bb 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 @@ -22,6 +22,7 @@
@@ -197381,7 +197643,7 @@ index 88e9a1716f1..1bd60f6b900 100644
   "Cleaning": "정리 중",
   "Completion": "완료율",
   "Compression": "압축",
-@@ -1897,5 +1940,2057 @@
+@@ -1897,5 +1940,2076 @@
   "save states": "상태 저장",
   "file": "파일",
   "files": "파일",
@@ -199438,14 +199700,33 @@ index 88e9a1716f1..1bd60f6b900 100644
 + "The app did not start": "앱이 시작되지 않았습니다",
 + "It was stopped. You can try again.": "중지되었습니다. 다시 시도할 수 있습니다.",
 + "Incompatible (this device)": "호환되지 않음 (이 기기)",
-+ "Native pixels not available on this GPU": "이 GPU에서는 원본 픽셀을 사용할 수 없습니다"
++ "Native pixels not available on this GPU": "이 GPU에서는 원본 픽셀을 사용할 수 없습니다",
++ "Restarting to finish the update...\nDo not turn off the power.": "업데이트를 마치기 위해 다시 시작하는 중...\n전원을 끄지 마세요.",
++ "The update could not be installed. The system was not changed.": "업데이트를 설치할 수 없습니다. 시스템은 변경되지 않았습니다.",
++ "This update file is for another device.": "이 업데이트 파일은 다른 기기용입니다.",
++ "The update file is damaged or incomplete. Copy it again.": "업데이트 파일이 손상되었거나 불완전합니다. 다시 복사하세요.",
++ "The update file could not be read.": "업데이트 파일을 읽을 수 없습니다.",
++ "This update file needs a newer system to install it.": "이 업데이트 파일을 설치하려면 더 최신 시스템이 필요합니다.",
++ "The update does not fit this card's layout. Write the card again with the installer.": "업데이트가 이 카드의 구성과 맞지 않습니다. 설치 프로그램으로 카드를 다시 기록하세요.",
++ "This card's layout cannot take updates. Write the card again with the installer.": "이 카드의 구성으로는 업데이트할 수 없습니다. 설치 프로그램으로 카드를 다시 기록하세요.",
++ "The system is not running from its card, so it cannot be updated.": "시스템이 자체 카드에서 실행되고 있지 않아 업데이트할 수 없습니다.",
++ "Restart the system before installing an update.": "업데이트를 설치하기 전에 시스템을 다시 시작하세요.",
++ "Writing to the card failed.": "카드에 쓰지 못했습니다.",
++ "The card did not read back what was written. It may be failing.": "카드가 기록된 내용을 제대로 다시 읽지 못했습니다. 카드에 문제가 있을 수 있습니다.",
++ "The system did not start the update.": "시스템이 업데이트를 시작하지 않았습니다.",
++ "The updater stopped unexpectedly.": "업데이트 프로그램이 예기치 않게 중지되었습니다.",
++ "No update files were found.\nCopy a Thimsy update file (.update.tar) to the top of a drive or the card and try again.": "업데이트 파일을 찾을 수 없습니다.\nThimsy 업데이트 파일(.update.tar)을 드라이브나 카드의 최상위에 복사한 후 다시 시도하세요.",
++ "Thimsy %s is installed.": "Thimsy %s이(가) 설치되었습니다.",
++ "The system update is installed.": "시스템 업데이트가 설치되었습니다.",
++ "The update to Thimsy %s could not start. The system was not changed.": "Thimsy %s(으)로의 업데이트를 시작할 수 없습니다. 시스템은 변경되지 않았습니다.",
++ "The update could not start. The system was not changed.": "업데이트를 시작할 수 없습니다. 시스템은 변경되지 않았습니다."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
 new file mode 100644
-index 00000000000..35892a74706
+index 00000000000..61cc498da77
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
-@@ -0,0 +1,3996 @@
+@@ -0,0 +1,4015 @@
 +{
 + "   (Live)": "   (live)",
 + "   (Paused)": "   (pauset)",
@@ -203440,10 +203721,29 @@ index 00000000000..35892a74706
 + "The app did not start": "Appen startet ikke",
 + "It was stopped. You can try again.": "Den ble stoppet. Du kan prøve igjen.",
 + "Incompatible (this device)": "Inkompatibel (denne enheten)",
-+ "Native pixels not available on this GPU": "Opprinnelige piksler er ikke tilgjengelige på denne GPU-en"
++ "Native pixels not available on this GPU": "Opprinnelige piksler er ikke tilgjengelige på denne GPU-en",
++ "Restarting to finish the update...\nDo not turn off the power.": "Starter på nytt for å fullføre oppdateringen...\nIkke slå av enheten.",
++ "The update could not be installed. The system was not changed.": "Oppdateringen kunne ikke installeres. Systemet ble ikke endret.",
++ "This update file is for another device.": "Denne oppdateringsfilen er for en annen enhet.",
++ "The update file is damaged or incomplete. Copy it again.": "Oppdateringsfilen er skadet eller ufullstendig. Kopier den på nytt.",
++ "The update file could not be read.": "Oppdateringsfilen kunne ikke leses.",
++ "This update file needs a newer system to install it.": "Denne oppdateringsfilen trenger et nyere system for å bli installert.",
++ "The update does not fit this card's layout. Write the card again with the installer.": "Oppdateringen passer ikke til oppdelingen av dette kortet. Skriv kortet på nytt med installasjonsprogrammet.",
++ "This card's layout cannot take updates. Write the card again with the installer.": "Oppdelingen av dette kortet kan ikke ta imot oppdateringer. Skriv kortet på nytt med installasjonsprogrammet.",
++ "The system is not running from its card, so it cannot be updated.": "Systemet kjører ikke fra kortet sitt og kan derfor ikke oppdateres.",
++ "Restart the system before installing an update.": "Start systemet på nytt før du installerer en oppdatering.",
++ "Writing to the card failed.": "Skriving til kortet mislyktes.",
++ "The card did not read back what was written. It may be failing.": "Kortet leste ikke tilbake det som ble skrevet. Det kan være i ferd med å svikte.",
++ "The system did not start the update.": "Systemet startet ikke oppdateringen.",
++ "The updater stopped unexpectedly.": "Oppdateringsprogrammet stoppet uventet.",
++ "No update files were found.\nCopy a Thimsy update file (.update.tar) to the top of a drive or the card and try again.": "Fant ingen oppdateringsfiler.\nKopier en Thimsy-oppdateringsfil (.update.tar) til øverste nivå på en stasjon eller kortet, og prøv igjen.",
++ "Thimsy %s is installed.": "Thimsy %s er installert.",
++ "The system update is installed.": "Systemoppdateringen er installert.",
++ "The update to Thimsy %s could not start. The system was not changed.": "Oppdateringen til Thimsy %s kunne ikke starte. Systemet ble ikke endret.",
++ "The update could not start. The system was not changed.": "Oppdateringen kunne ikke starte. Systemet ble ikke endret."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
-index 4b29a41811b..3a28e75baa7 100644
+index 4b29a41811b..db95fec5e2c 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 @@ -22,6 +22,7 @@
@@ -203817,7 +204117,7 @@ index 4b29a41811b..3a28e75baa7 100644
   "Cleaning": "Opruimen",
   "Completion": "Voortgang",
   "Compression": "Compressie",
-@@ -1897,5 +1940,2057 @@
+@@ -1897,5 +1940,2076 @@
   "save states": "savestates",
   "file": "bestand",
   "files": "bestanden",
@@ -205874,10 +206174,29 @@ index 4b29a41811b..3a28e75baa7 100644
 + "The app did not start": "De app is niet gestart",
 + "It was stopped. You can try again.": "Hij is gestopt. Je kunt het opnieuw proberen.",
 + "Incompatible (this device)": "Incompatibel (dit apparaat)",
-+ "Native pixels not available on this GPU": "Native pixels niet beschikbaar op deze GPU"
++ "Native pixels not available on this GPU": "Native pixels niet beschikbaar op deze GPU",
++ "Restarting to finish the update...\nDo not turn off the power.": "Opnieuw opstarten om de update te voltooien...\nZet het apparaat niet uit.",
++ "The update could not be installed. The system was not changed.": "De update kon niet worden geïnstalleerd. Het systeem is niet gewijzigd.",
++ "This update file is for another device.": "Dit updatebestand is voor een ander apparaat.",
++ "The update file is damaged or incomplete. Copy it again.": "Het updatebestand is beschadigd of onvolledig. Kopieer het opnieuw.",
++ "The update file could not be read.": "Het updatebestand kon niet worden gelezen.",
++ "This update file needs a newer system to install it.": "Dit updatebestand heeft een nieuwer systeem nodig om te worden geïnstalleerd.",
++ "The update does not fit this card's layout. Write the card again with the installer.": "De update past niet bij de indeling van deze kaart. Schrijf de kaart opnieuw met het installatieprogramma.",
++ "This card's layout cannot take updates. Write the card again with the installer.": "De indeling van deze kaart ondersteunt geen updates. Schrijf de kaart opnieuw met het installatieprogramma.",
++ "The system is not running from its card, so it cannot be updated.": "Het systeem draait niet vanaf zijn kaart en kan daarom niet worden bijgewerkt.",
++ "Restart the system before installing an update.": "Start het systeem opnieuw voordat je een update installeert.",
++ "Writing to the card failed.": "Schrijven naar de kaart is mislukt.",
++ "The card did not read back what was written. It may be failing.": "De kaart las niet terug wat er geschreven is. Mogelijk is ze defect.",
++ "The system did not start the update.": "Het systeem heeft de update niet gestart.",
++ "The updater stopped unexpectedly.": "Het updateprogramma is onverwacht gestopt.",
++ "No update files were found.\nCopy a Thimsy update file (.update.tar) to the top of a drive or the card and try again.": "Er zijn geen updatebestanden gevonden.\nKopieer een Thimsy-updatebestand (.update.tar) naar het hoogste niveau van een schijf of de kaart en probeer het opnieuw.",
++ "Thimsy %s is installed.": "Thimsy %s is geïnstalleerd.",
++ "The system update is installed.": "De systeemupdate is geïnstalleerd.",
++ "The update to Thimsy %s could not start. The system was not changed.": "De update naar Thimsy %s kon niet starten. Het systeem is niet gewijzigd.",
++ "The update could not start. The system was not changed.": "De update kon niet starten. Het systeem is niet gewijzigd."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
-index 15afaff1086..9bed2b0f7a5 100644
+index 15afaff1086..ecf594c52ad 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 @@ -22,6 +22,7 @@
@@ -206255,7 +206574,7 @@ index 15afaff1086..9bed2b0f7a5 100644
   "Cleaning": "Czyszczenie",
   "Completion": "Postęp",
   "Compression": "Kompresja",
-@@ -1897,5 +1940,2057 @@
+@@ -1897,5 +1940,2076 @@
   "save states": "stanów gry",
   "file": "plik",
   "files": "plików",
@@ -208312,10 +208631,29 @@ index 15afaff1086..9bed2b0f7a5 100644
 + "The app did not start": "Aplikacja się nie uruchomiła",
 + "It was stopped. You can try again.": "Została zatrzymana. Możesz spróbować ponownie.",
 + "Incompatible (this device)": "Niekompatybilny (to urządzenie)",
-+ "Native pixels not available on this GPU": "Natywne piksele niedostępne na tym GPU"
++ "Native pixels not available on this GPU": "Natywne piksele niedostępne na tym GPU",
++ "Restarting to finish the update...\nDo not turn off the power.": "Ponowne uruchamianie w celu dokończenia aktualizacji...\nNie wyłączaj urządzenia.",
++ "The update could not be installed. The system was not changed.": "Nie udało się zainstalować aktualizacji. System nie został zmieniony.",
++ "This update file is for another device.": "Ten plik aktualizacji jest przeznaczony dla innego urządzenia.",
++ "The update file is damaged or incomplete. Copy it again.": "Plik aktualizacji jest uszkodzony lub niekompletny. Skopiuj go ponownie.",
++ "The update file could not be read.": "Nie udało się odczytać pliku aktualizacji.",
++ "This update file needs a newer system to install it.": "Ten plik aktualizacji wymaga nowszego systemu do instalacji.",
++ "The update does not fit this card's layout. Write the card again with the installer.": "Aktualizacja nie pasuje do układu tej karty. Zapisz kartę ponownie za pomocą instalatora.",
++ "This card's layout cannot take updates. Write the card again with the installer.": "Układ tej karty nie obsługuje aktualizacji. Zapisz kartę ponownie za pomocą instalatora.",
++ "The system is not running from its card, so it cannot be updated.": "System nie działa ze swojej karty, więc nie można go zaktualizować.",
++ "Restart the system before installing an update.": "Uruchom system ponownie przed zainstalowaniem aktualizacji.",
++ "Writing to the card failed.": "Zapis na kartę nie powiódł się.",
++ "The card did not read back what was written. It may be failing.": "Karta nie odczytała z powrotem tego, co zapisano. Może być uszkodzona.",
++ "The system did not start the update.": "System nie rozpoczął aktualizacji.",
++ "The updater stopped unexpectedly.": "Program aktualizacji nieoczekiwanie się zatrzymał.",
++ "No update files were found.\nCopy a Thimsy update file (.update.tar) to the top of a drive or the card and try again.": "Nie znaleziono plików aktualizacji.\nSkopiuj plik aktualizacji Thimsy (.update.tar) do katalogu głównego dysku lub karty i spróbuj ponownie.",
++ "Thimsy %s is installed.": "Thimsy %s jest zainstalowany.",
++ "The system update is installed.": "Aktualizacja systemu jest zainstalowana.",
++ "The update to Thimsy %s could not start. The system was not changed.": "Nie udało się uruchomić aktualizacji do Thimsy %s. System nie został zmieniony.",
++ "The update could not start. The system was not changed.": "Nie udało się uruchomić aktualizacji. System nie został zmieniony."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
-index 319c4a507b1..21bbd05e841 100644
+index 319c4a507b1..1e3ae9bdbe1 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 @@ -22,6 +22,7 @@
@@ -208689,7 +209027,7 @@ index 319c4a507b1..21bbd05e841 100644
   "Cleaning": "A limpar",
   "Completion": "Progresso",
   "Compression": "Compressão",
-@@ -1897,5 +1940,2057 @@
+@@ -1897,5 +1940,2076 @@
   "save states": "estados",
   "file": "arquivo",
   "files": "arquivos",
@@ -210746,10 +211084,29 @@ index 319c4a507b1..21bbd05e841 100644
 + "The app did not start": "O app não iniciou",
 + "It was stopped. You can try again.": "Foi interrompido. Você pode tentar de novo.",
 + "Incompatible (this device)": "Incompatível (este dispositivo)",
-+ "Native pixels not available on this GPU": "Píxeis nativos não disponíveis nesta GPU"
++ "Native pixels not available on this GPU": "Píxeis nativos não disponíveis nesta GPU",
++ "Restarting to finish the update...\nDo not turn off the power.": "Reiniciando para concluir a atualização...\nNão desligue o aparelho.",
++ "The update could not be installed. The system was not changed.": "Não foi possível instalar a atualização. O sistema não foi alterado.",
++ "This update file is for another device.": "Este arquivo de atualização é para outro aparelho.",
++ "The update file is damaged or incomplete. Copy it again.": "O arquivo de atualização está danificado ou incompleto. Copie-o novamente.",
++ "The update file could not be read.": "Não foi possível ler o arquivo de atualização.",
++ "This update file needs a newer system to install it.": "Este arquivo de atualização precisa de um sistema mais recente para ser instalado.",
++ "The update does not fit this card's layout. Write the card again with the installer.": "A atualização não cabe na organização deste cartão. Grave o cartão novamente com o instalador.",
++ "This card's layout cannot take updates. Write the card again with the installer.": "A organização deste cartão não aceita atualizações. Grave o cartão novamente com o instalador.",
++ "The system is not running from its card, so it cannot be updated.": "O sistema não está sendo executado a partir do seu cartão, então não pode ser atualizado.",
++ "Restart the system before installing an update.": "Reinicie o sistema antes de instalar uma atualização.",
++ "Writing to the card failed.": "Falha ao gravar no cartão.",
++ "The card did not read back what was written. It may be failing.": "O cartão não leu de volta o que foi gravado. Ele pode estar com defeito.",
++ "The system did not start the update.": "O sistema não iniciou a atualização.",
++ "The updater stopped unexpectedly.": "O atualizador parou inesperadamente.",
++ "No update files were found.\nCopy a Thimsy update file (.update.tar) to the top of a drive or the card and try again.": "Nenhum arquivo de atualização foi encontrado.\nCopie um arquivo de atualização do Thimsy (.update.tar) para a raiz de uma unidade ou do cartão e tente novamente.",
++ "Thimsy %s is installed.": "Thimsy %s está instalado.",
++ "The system update is installed.": "A atualização do sistema está instalada.",
++ "The update to Thimsy %s could not start. The system was not changed.": "Não foi possível iniciar a atualização para o Thimsy %s. O sistema não foi alterado.",
++ "The update could not start. The system was not changed.": "Não foi possível iniciar a atualização. O sistema não foi alterado."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
-index 82805fed7da..a59ad23ada4 100644
+index 82805fed7da..250ab3d99f2 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 @@ -22,6 +22,7 @@
@@ -211123,7 +211480,7 @@ index 82805fed7da..a59ad23ada4 100644
   "Cleaning": "Очистка",
   "Completion": "Готовность",
   "Compression": "Сжатие",
-@@ -1897,5 +1940,2057 @@
+@@ -1897,5 +1940,2076 @@
   "save states": "состояний",
   "file": "файл",
   "files": "файлов",
@@ -213180,14 +213537,33 @@ index 82805fed7da..a59ad23ada4 100644
 + "The app did not start": "Приложение не запустилось",
 + "It was stopped. You can try again.": "Оно остановлено. Можно попробовать снова.",
 + "Incompatible (this device)": "Несовместимо (это устройство)",
-+ "Native pixels not available on this GPU": "Исходные пиксели недоступны на этом GPU"
++ "Native pixels not available on this GPU": "Исходные пиксели недоступны на этом GPU",
++ "Restarting to finish the update...\nDo not turn off the power.": "Перезапуск для завершения обновления...\nНе выключайте устройство.",
++ "The update could not be installed. The system was not changed.": "Не удалось установить обновление. Система не изменена.",
++ "This update file is for another device.": "Этот файл обновления предназначен для другого устройства.",
++ "The update file is damaged or incomplete. Copy it again.": "Файл обновления повреждён или неполон. Скопируйте его снова.",
++ "The update file could not be read.": "Не удалось прочитать файл обновления.",
++ "This update file needs a newer system to install it.": "Для установки этого файла обновления нужна более новая система.",
++ "The update does not fit this card's layout. Write the card again with the installer.": "Обновление не подходит к разметке этой карты. Запишите карту заново с помощью установщика.",
++ "This card's layout cannot take updates. Write the card again with the installer.": "Разметка этой карты не поддерживает обновления. Запишите карту заново с помощью установщика.",
++ "The system is not running from its card, so it cannot be updated.": "Система запущена не со своей карты, поэтому её нельзя обновить.",
++ "Restart the system before installing an update.": "Перезапустите систему перед установкой обновления.",
++ "Writing to the card failed.": "Не удалось выполнить запись на карту.",
++ "The card did not read back what was written. It may be failing.": "Карта не вернула при чтении то, что было записано. Возможно, она неисправна.",
++ "The system did not start the update.": "Система не запустила обновление.",
++ "The updater stopped unexpectedly.": "Программа обновления неожиданно остановилась.",
++ "No update files were found.\nCopy a Thimsy update file (.update.tar) to the top of a drive or the card and try again.": "Файлы обновления не найдены.\nСкопируйте файл обновления Thimsy (.update.tar) в корень накопителя или карты и повторите попытку.",
++ "Thimsy %s is installed.": "Thimsy %s установлена.",
++ "The system update is installed.": "Обновление системы установлено.",
++ "The update to Thimsy %s could not start. The system was not changed.": "Не удалось запустить обновление до Thimsy %s. Система не изменена.",
++ "The update could not start. The system was not changed.": "Не удалось запустить обновление. Система не изменена."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
 new file mode 100644
-index 00000000000..5e041045483
+index 00000000000..82eeb1637df
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
-@@ -0,0 +1,3996 @@
+@@ -0,0 +1,4015 @@
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (Pausad)",
@@ -217182,14 +217558,33 @@ index 00000000000..5e041045483
 + "The app did not start": "Appen startade inte",
 + "It was stopped. You can try again.": "Den stoppades. Du kan försöka igen.",
 + "Incompatible (this device)": "Inkompatibel (den här enheten)",
-+ "Native pixels not available on this GPU": "Ursprungliga pixlar är inte tillgängliga på denna GPU"
++ "Native pixels not available on this GPU": "Ursprungliga pixlar är inte tillgängliga på denna GPU",
++ "Restarting to finish the update...\nDo not turn off the power.": "Startar om för att slutföra uppdateringen...\nStäng inte av enheten.",
++ "The update could not be installed. The system was not changed.": "Uppdateringen kunde inte installeras. Systemet ändrades inte.",
++ "This update file is for another device.": "Den här uppdateringsfilen är för en annan enhet.",
++ "The update file is damaged or incomplete. Copy it again.": "Uppdateringsfilen är skadad eller ofullständig. Kopiera den igen.",
++ "The update file could not be read.": "Uppdateringsfilen kunde inte läsas.",
++ "This update file needs a newer system to install it.": "Den här uppdateringsfilen kräver ett nyare system för att installeras.",
++ "The update does not fit this card's layout. Write the card again with the installer.": "Uppdateringen passar inte det här kortets indelning. Skriv kortet igen med installationsprogrammet.",
++ "This card's layout cannot take updates. Write the card again with the installer.": "Det här kortets indelning kan inte ta emot uppdateringar. Skriv kortet igen med installationsprogrammet.",
++ "The system is not running from its card, so it cannot be updated.": "Systemet körs inte från sitt kort och kan därför inte uppdateras.",
++ "Restart the system before installing an update.": "Starta om systemet innan du installerar en uppdatering.",
++ "Writing to the card failed.": "Det gick inte att skriva till kortet.",
++ "The card did not read back what was written. It may be failing.": "Kortet läste inte tillbaka det som skrevs. Det kan vara på väg att gå sönder.",
++ "The system did not start the update.": "Systemet startade inte uppdateringen.",
++ "The updater stopped unexpectedly.": "Uppdateringsprogrammet stoppades oväntat.",
++ "No update files were found.\nCopy a Thimsy update file (.update.tar) to the top of a drive or the card and try again.": "Inga uppdateringsfiler hittades.\nKopiera en Thimsy-uppdateringsfil (.update.tar) till översta nivån på en enhet eller kortet och försök igen.",
++ "Thimsy %s is installed.": "Thimsy %s är installerat.",
++ "The system update is installed.": "Systemuppdateringen är installerad.",
++ "The update to Thimsy %s could not start. The system was not changed.": "Uppdateringen till Thimsy %s kunde inte starta. Systemet ändrades inte.",
++ "The update could not start. The system was not changed.": "Uppdateringen kunde inte starta. Systemet ändrades inte."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
 new file mode 100644
-index 00000000000..3fb1be309cf
+index 00000000000..d62b27cf6af
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
-@@ -0,0 +1,3996 @@
+@@ -0,0 +1,4015 @@
 +{
 + "   (Live)": "   (สด)",
 + "   (Paused)": "   (หยุดชั่วคราว)",
@@ -221184,10 +221579,29 @@ index 00000000000..3fb1be309cf
 + "The app did not start": "แอปไม่เริ่มทำงาน",
 + "It was stopped. You can try again.": "หยุดการทำงานแล้ว คุณลองใหม่ได้",
 + "Incompatible (this device)": "เข้ากันไม่ได้ (อุปกรณ์นี้)",
-+ "Native pixels not available on this GPU": "ไม่สามารถใช้พิกเซลดั้งเดิมบน GPU นี้"
++ "Native pixels not available on this GPU": "ไม่สามารถใช้พิกเซลดั้งเดิมบน GPU นี้",
++ "Restarting to finish the update...\nDo not turn off the power.": "กำลังรีสตาร์ทเพื่อให้การอัปเดตเสร็จสิ้น...\nอย่าปิดเครื่อง",
++ "The update could not be installed. The system was not changed.": "ติดตั้งการอัปเดตไม่ได้ ระบบไม่มีการเปลี่ยนแปลง",
++ "This update file is for another device.": "ไฟล์อัปเดตนี้สำหรับอุปกรณ์อื่น",
++ "The update file is damaged or incomplete. Copy it again.": "ไฟล์อัปเดตเสียหายหรือไม่สมบูรณ์ โปรดคัดลอกอีกครั้ง",
++ "The update file could not be read.": "อ่านไฟล์อัปเดตไม่ได้",
++ "This update file needs a newer system to install it.": "ไฟล์อัปเดตนี้ต้องใช้ระบบที่ใหม่กว่าในการติดตั้ง",
++ "The update does not fit this card's layout. Write the card again with the installer.": "การอัปเดตไม่เข้ากับการแบ่งพื้นที่ของการ์ดนี้ โปรดเขียนการ์ดใหม่ด้วยโปรแกรมติดตั้ง",
++ "This card's layout cannot take updates. Write the card again with the installer.": "การแบ่งพื้นที่ของการ์ดนี้รับการอัปเดตไม่ได้ โปรดเขียนการ์ดใหม่ด้วยโปรแกรมติดตั้ง",
++ "The system is not running from its card, so it cannot be updated.": "ระบบไม่ได้ทำงานจากการ์ดของตัวเอง จึงอัปเดตไม่ได้",
++ "Restart the system before installing an update.": "โปรดรีสตาร์ทระบบก่อนติดตั้งการอัปเดต",
++ "Writing to the card failed.": "เขียนลงการ์ดไม่สำเร็จ",
++ "The card did not read back what was written. It may be failing.": "การ์ดอ่านกลับได้ไม่ตรงกับที่เขียนไว้ การ์ดอาจกำลังเสีย",
++ "The system did not start the update.": "ระบบไม่ได้เริ่มการอัปเดต",
++ "The updater stopped unexpectedly.": "โปรแกรมอัปเดตหยุดทำงานโดยไม่คาดคิด",
++ "No update files were found.\nCopy a Thimsy update file (.update.tar) to the top of a drive or the card and try again.": "ไม่พบไฟล์อัปเดต\nคัดลอกไฟล์อัปเดต Thimsy (.update.tar) ไปไว้ที่ระดับบนสุดของไดรฟ์หรือการ์ด แล้วลองอีกครั้ง",
++ "Thimsy %s is installed.": "ติดตั้ง Thimsy %s แล้ว",
++ "The system update is installed.": "ติดตั้งการอัปเดตระบบแล้ว",
++ "The update to Thimsy %s could not start. The system was not changed.": "การอัปเดตเป็น Thimsy %s เริ่มต้นไม่ได้ ระบบไม่มีการเปลี่ยนแปลง",
++ "The update could not start. The system was not changed.": "การอัปเดตเริ่มต้นไม่ได้ ระบบไม่มีการเปลี่ยนแปลง"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
-index 858e735ad3e..fd68e05ff93 100644
+index 858e735ad3e..48f4a4dd14a 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 @@ -22,6 +22,7 @@
@@ -221561,7 +221975,7 @@ index 858e735ad3e..fd68e05ff93 100644
   "Cleaning": "Temizleniyor",
   "Completion": "Tamamlanma",
   "Compression": "Sıkıştırma",
-@@ -1897,5 +1940,2057 @@
+@@ -1897,5 +1940,2076 @@
   "save states": "durum kaydı",
   "file": "dosya",
   "files": "dosya",
@@ -223618,10 +224032,29 @@ index 858e735ad3e..fd68e05ff93 100644
 + "The app did not start": "Uygulama başlamadı",
 + "It was stopped. You can try again.": "Durduruldu. Tekrar deneyebilirsiniz.",
 + "Incompatible (this device)": "Uyumsuz (bu cihaz)",
-+ "Native pixels not available on this GPU": "Bu GPU'da yerel pikseller kullanılamıyor"
++ "Native pixels not available on this GPU": "Bu GPU'da yerel pikseller kullanılamıyor",
++ "Restarting to finish the update...\nDo not turn off the power.": "Güncellemeyi bitirmek için yeniden başlatılıyor...\nCihazı kapatmayın.",
++ "The update could not be installed. The system was not changed.": "Güncelleme yüklenemedi. Sistem değiştirilmedi.",
++ "This update file is for another device.": "Bu güncelleme dosyası başka bir cihaz için.",
++ "The update file is damaged or incomplete. Copy it again.": "Güncelleme dosyası hasarlı veya eksik. Yeniden kopyalayın.",
++ "The update file could not be read.": "Güncelleme dosyası okunamadı.",
++ "This update file needs a newer system to install it.": "Bu güncelleme dosyasının yüklenmesi için daha yeni bir sistem gerekiyor.",
++ "The update does not fit this card's layout. Write the card again with the installer.": "Güncelleme bu kartın düzenine uymuyor. Kartı yükleyiciyle yeniden yazın.",
++ "This card's layout cannot take updates. Write the card again with the installer.": "Bu kartın düzeni güncellemeleri desteklemiyor. Kartı yükleyiciyle yeniden yazın.",
++ "The system is not running from its card, so it cannot be updated.": "Sistem kendi kartından çalışmıyor, bu yüzden güncellenemez.",
++ "Restart the system before installing an update.": "Güncelleme yüklemeden önce sistemi yeniden başlatın.",
++ "Writing to the card failed.": "Karta yazma başarısız oldu.",
++ "The card did not read back what was written. It may be failing.": "Kart, yazılanı geri okuyamadı. Arızalanıyor olabilir.",
++ "The system did not start the update.": "Sistem güncellemeyi başlatmadı.",
++ "The updater stopped unexpectedly.": "Güncelleyici beklenmedik şekilde durdu.",
++ "No update files were found.\nCopy a Thimsy update file (.update.tar) to the top of a drive or the card and try again.": "Güncelleme dosyası bulunamadı.\nBir Thimsy güncelleme dosyasını (.update.tar) bir sürücünün ya da kartın en üst düzeyine kopyalayıp yeniden deneyin.",
++ "Thimsy %s is installed.": "Thimsy %s yüklendi.",
++ "The system update is installed.": "Sistem güncellemesi yüklendi.",
++ "The update to Thimsy %s could not start. The system was not changed.": "Thimsy %s güncellemesi başlatılamadı. Sistem değiştirilmedi.",
++ "The update could not start. The system was not changed.": "Güncelleme başlatılamadı. Sistem değiştirilmedi."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
-index cfdda019e0b..b05f26487b7 100644
+index cfdda019e0b..2fbd3a387e2 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 @@ -22,6 +22,7 @@
@@ -223996,7 +224429,7 @@ index cfdda019e0b..b05f26487b7 100644
   "Cleaning": "清理中",
   "Completion": "完成度",
   "Compression": "压缩",
-@@ -1913,5 +1956,2041 @@
+@@ -1913,5 +1956,2060 @@
   "save states": "个即时存档",
   "file": "个文件",
   "files": "个文件",
@@ -226037,10 +226470,29 @@ index cfdda019e0b..b05f26487b7 100644
 + "The app did not start": "应用未能启动",
 + "It was stopped. You can try again.": "已将其停止。你可以再试一次。",
 + "Incompatible (this device)": "不兼容（此设备）",
-+ "Native pixels not available on this GPU": "此 GPU 不支持原生像素"
++ "Native pixels not available on this GPU": "此 GPU 不支持原生像素",
++ "Restarting to finish the update...\nDo not turn off the power.": "正在重新启动以完成更新...\n请勿关闭电源。",
++ "The update could not be installed. The system was not changed.": "无法安装更新。系统未被更改。",
++ "This update file is for another device.": "此更新文件适用于其他设备。",
++ "The update file is damaged or incomplete. Copy it again.": "更新文件已损坏或不完整。请重新复制。",
++ "The update file could not be read.": "无法读取更新文件。",
++ "This update file needs a newer system to install it.": "安装此更新文件需要更新版本的系统。",
++ "The update does not fit this card's layout. Write the card again with the installer.": "此更新不适合该存储卡的分区布局。请用安装程序重新写入存储卡。",
++ "This card's layout cannot take updates. Write the card again with the installer.": "该存储卡的分区布局不支持更新。请用安装程序重新写入存储卡。",
++ "The system is not running from its card, so it cannot be updated.": "系统不是从其存储卡运行的，因此无法更新。",
++ "Restart the system before installing an update.": "安装更新前请先重新启动系统。",
++ "Writing to the card failed.": "写入存储卡失败。",
++ "The card did not read back what was written. It may be failing.": "存储卡读回的内容与写入的不一致。存储卡可能出现故障。",
++ "The system did not start the update.": "系统未开始更新。",
++ "The updater stopped unexpectedly.": "更新程序意外停止。",
++ "No update files were found.\nCopy a Thimsy update file (.update.tar) to the top of a drive or the card and try again.": "未找到更新文件。\n请将 Thimsy 更新文件（.update.tar）复制到驱动器或存储卡的顶层，然后重试。",
++ "Thimsy %s is installed.": "Thimsy %s 已安装。",
++ "The system update is installed.": "系统更新已安装。",
++ "The update to Thimsy %s could not start. The system was not changed.": "无法开始更新到 Thimsy %s。系统未被更改。",
++ "The update could not start. The system was not changed.": "无法开始更新。系统未被更改。"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
-index dfca5685285..1330b84c0e3 100644
+index dfca5685285..ca700251382 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 @@ -22,6 +22,7 @@
@@ -226415,7 +226867,7 @@ index dfca5685285..1330b84c0e3 100644
   "Cleaning": "清理中",
   "Completion": "完成度",
   "Compression": "壓縮",
-@@ -1913,5 +1956,2041 @@
+@@ -1913,5 +1956,2060 @@
   "save states": "個即時存檔",
   "file": "個檔案",
   "files": "個檔案",
@@ -228456,7 +228908,26 @@ index dfca5685285..1330b84c0e3 100644
 + "The app did not start": "應用程式未能啟動",
 + "It was stopped. You can try again.": "已將其停止。你可以再試一次。",
 + "Incompatible (this device)": "不相容（此裝置）",
-+ "Native pixels not available on this GPU": "此 GPU 不支援原生像素"
++ "Native pixels not available on this GPU": "此 GPU 不支援原生像素",
++ "Restarting to finish the update...\nDo not turn off the power.": "正在重新啟動以完成更新...\n請勿關閉電源。",
++ "The update could not be installed. The system was not changed.": "無法安裝更新。系統未被變更。",
++ "This update file is for another device.": "此更新檔案適用於其他裝置。",
++ "The update file is damaged or incomplete. Copy it again.": "更新檔案已損毀或不完整。請重新複製。",
++ "The update file could not be read.": "無法讀取更新檔案。",
++ "This update file needs a newer system to install it.": "安裝此更新檔案需要較新版本的系統。",
++ "The update does not fit this card's layout. Write the card again with the installer.": "此更新不符合這張記憶卡的分割配置。請用安裝程式重新寫入記憶卡。",
++ "This card's layout cannot take updates. Write the card again with the installer.": "這張記憶卡的分割配置不支援更新。請用安裝程式重新寫入記憶卡。",
++ "The system is not running from its card, so it cannot be updated.": "系統並非從其記憶卡執行，因此無法更新。",
++ "Restart the system before installing an update.": "安裝更新前請先重新啟動系統。",
++ "Writing to the card failed.": "寫入記憶卡失敗。",
++ "The card did not read back what was written. It may be failing.": "記憶卡讀回的內容與寫入的不一致。記憶卡可能發生故障。",
++ "The system did not start the update.": "系統未開始更新。",
++ "The updater stopped unexpectedly.": "更新程式意外停止。",
++ "No update files were found.\nCopy a Thimsy update file (.update.tar) to the top of a drive or the card and try again.": "找不到更新檔案。\n請將 Thimsy 更新檔案（.update.tar）複製到磁碟機或記憶卡的最上層，然後重試。",
++ "Thimsy %s is installed.": "Thimsy %s 已安裝。",
++ "The system update is installed.": "系統更新已安裝。",
++ "The update to Thimsy %s could not start. The system was not changed.": "無法開始更新至 Thimsy %s。系統未被變更。",
++ "The update could not start. The system was not changed.": "無法開始更新。系統未被變更。"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/rescue/nano_rescue.cpp b/frameworks/base/cmds/gammaos-nano/rescue/nano_rescue.cpp
 new file mode 100644
