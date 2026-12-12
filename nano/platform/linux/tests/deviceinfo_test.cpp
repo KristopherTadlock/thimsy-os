@@ -303,3 +303,13 @@ TEST_F(DeviceInfoTest, WriteBufferMountsAreTheDataPartitionThenItsFolders) {
     ASSERT_EQ(m.size(), 1u);
     EXPECT_FALSE(m[0].removable);
 }
+
+// The board check's stop (CU-W40-D16-2): S04board's board-stop file names the card's model; none, or
+// an empty one, lets the card run.
+TEST_F(DeviceInfoTest, BoardStopIsTheModelS04boardWrote) {
+    EXPECT_EQ(nanolinux::deviceinfo::boardStopModel(root()), "");
+    put(root() + "/run/thimsy/board-stop", "Anbernic RG ARC-D\n");
+    EXPECT_EQ(nanolinux::deviceinfo::boardStopModel(root()), "Anbernic RG ARC-D");
+    put(root() + "/run/thimsy/board-stop", "");
+    EXPECT_EQ(nanolinux::deviceinfo::boardStopModel(root()), "");
+}

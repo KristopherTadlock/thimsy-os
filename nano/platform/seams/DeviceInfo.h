@@ -105,5 +105,11 @@ struct BatteryReading {
 };
 BatteryReading readBattery();
 
+// The device a boot card was made for, when this device must not run it (Linux's board check,
+// enforced for the card's family: linux/docs/init.md "S04board", CU-W40-D16-2): its model, as
+// "Anbernic RG ARC-D". "" when the card may run here, which is always the case on the firmware and
+// the host. Read once by Nano at start, never per frame: a few bytes of one file.
+std::string boardStopModel();
+
 }  // namespace deviceinfo
 }  // namespace nanoseam

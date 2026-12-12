@@ -108,5 +108,10 @@ std::vector<nanoseam::deviceinfo::StoragePlace> storagePlaces(const std::string&
 // and the caller keeps one mount per device, so only the drives mounted there count.
 std::vector<nanoseam::deviceinfo::BlockMount> writeBufferMounts(const std::string& storageDir);
 
+// The board check's stop (CU-W40-D16-2): S04board writes `root`/run/thimsy/board-stop, the card's
+// model on one line, when its family enforces the check and this device does not match. The model
+// without its newline, at most 127 bytes; "" when the file is missing or empty.
+std::string boardStopModel(const std::string& root);
+
 }  // namespace deviceinfo
 }  // namespace nanolinux

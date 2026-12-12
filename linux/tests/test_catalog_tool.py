@@ -393,6 +393,7 @@ class CommittedCatalogTest(unittest.TestCase):
         self.assertIn("BOARD_ID_ADC_VALUE=183\n", text)
         self.assertIn("BOARD_ID_EMMC=1\n", text)
         self.assertIn("BOARD_ID_ADC_IIO=fe720000.saradc\n", text)
+        self.assertIn("BOARD_ID_ENFORCED=0\n", text)   # RK3566's board check is not enforced yet
         self.assertIn("BOARD_ID_EMMC=0\n", (LINUX / "board/rk3566/devices/anbernic-rg-arc-s.board-id")
                       .read_text(encoding="utf-8"))
 
@@ -724,7 +725,8 @@ class SyntheticTest(unittest.TestCase):
                          ["rtw88/rtw8821c_fw.bin", "brcm/brcmfmac43430-sdio.bin", "brcm/brcmfmac43430-sdio.board.bin",
                           "brcm/brcmfmac43430-sdio.txt", "aw88166_acf.bin"])
         self.assertEqual(one["builtin_firmware"], ["regulatory.db"])
-        self.assertTrue((self.s.linux / "board/tst/devices/tst-one.board-id").is_file())
+        bid = (self.s.linux / "board/tst/devices/tst-one.board-id").read_text(encoding="utf-8")
+        self.assertIn("BOARD_ID_ENFORCED=1\n", bid)   # TST enforces its board check: S04board stops a mismatch
 
     def test_override_moves_a_file_to_a_pack(self):
         p = self.s.linux / "catalog" / "devices" / "tst-two.json"
@@ -752,6 +754,8 @@ class SyntheticTest(unittest.TestCase):
         self.s.build()
         doc = self.cat()
         self.assertIs(doc["families"][0]["board_check_enforced"], False)
+        self.assertIn("BOARD_ID_ENFORCED=0\n", (self.s.linux / "board/tst/devices/tst-one.board-id")
+                      .read_text(encoding="utf-8"))
         for d in doc["devices"]:
             self.assertFalse(d["installable"])
             self.assertIn("the family's board check is not enforced yet: a card must start only on its own "

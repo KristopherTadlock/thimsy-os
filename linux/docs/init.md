@@ -217,11 +217,15 @@ looked. A late eMMC on a card for a device without one is not waited for, so
 that case can pass here; U-Boot's check is the one that catches it.
 
 The perfect-match rule (owner, 2026-11-29: a Linux card boots only on a
-perfect device match), planned: once the board check is enforced (Nano
-acts on `/run/thimsy/wrong-board` and powers off, C++, later), `unchecked`
-on a device whose identity is known (`BOARD_ID_KNOWN=1`) counts as a
-mismatch, the same as `wrong`. Until then `unchecked` is only a warning in
-the log and the kernel log. `tools/catalog.py` keeps every device from being
+perfect device match): where the card's family enforces the board check
+(`BOARD_ID_ENFORCED=1` in `board-id`, from `board_check_enforced`), `wrong`,
+or `unchecked` on a device whose identity is known (`BOARD_ID_KNOWN=1`),
+writes `/run/thimsy/board-stop` with the card's model. Nano reads it at start
+(`DeviceInfo` seam, `boardStopModel`), skips Quick Resume, shows "This card
+is for <model> and can't start on this device" with a 10 s countdown and no
+buttons, and powers off through its own power-off path (W40-D16b,
+CU-W40-D16-2). Not enforced, both are only warnings in the log and the
+kernel log. `tools/catalog.py` keeps every device from being
 installable until its family's board check is enforced
 (`board_check_enforced` in `catalog/families.json`, false for every family
 now).
