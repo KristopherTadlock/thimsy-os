@@ -1710,7 +1710,7 @@ The catch-up plan's wave 3 package LAUNCH-NANO (DECISIONS.md CU-LAUNCH-NANO-1 to
 - [ ] H700 and QEMU families: their `linux.d` get `pads.fragment`'s options when they exist.
 - [ ] `nanoplat::Launcher::nanoExitsOnLaunch()` still says false for Linux (`NanoPlatform.h`'s text, `linuxplatform_test`'s pin) though Nano exits at every launch: change both at the next seam edit (CU-LAUNCH-NANO-2). Nothing reads it.
 - [ ] `NanoLaunch.cpp`'s storage-provider respelling (ffcbd5e1; its `/data`, `/sdcard`, `/storage`, `/mnt` and `/system` paths) behind nanoplat, then lower `linux-ratchets.json`'s SYNC144 raises for it (CU-SYNC144-7). The Linux launcher never calls it, so nothing on Linux waits for this. An android-surface change, flagged for cherry-pick to nano-144 after the AOSP job (CU-LAUNCH-NANO-14).
-- [ ] launch.json's `hook` is always the definition's value, whose schema default is `preload`, so a user's own `retroarch`-kind definition that states no hook gets `preload`, not the session's `linked` (the shipped `retroarch.json` states `linked`). If such definitions matter, let NanoEmuDefs record whether the entry stated a hook and leave the field out when it did not (a shared nano/ change; CU-LAUNCH-NANO-4).
+- [x] A user's own `retroarch`-kind definition that names no hook gets the session's `linked`: launch.json leaves `hook` out then (done in W40-D15c, CU-W40-D15-3).
 
 ### Catch-up SDL-PATCH: Thimsy's SDL2 and SDL3, the hook linked and the rotation contract (2026-12-08): written, uncompiled
 

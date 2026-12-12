@@ -31244,10 +31244,10 @@ index 00000000000..5c205a67a92
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.cpp b/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.cpp
 new file mode 100644
-index 00000000000..9a26dc4943c
+index 00000000000..cd095e2e114
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.cpp
-@@ -0,0 +1,898 @@
+@@ -0,0 +1,899 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -31665,6 +31665,7 @@ index 00000000000..9a26dc4943c
 +    }
 +    std::string s;
 +    if (!readString(e, "hook", &s, why)) return false;
++    out->hookStated = !s.empty();
 +    if (s.empty() || s == "preload") out->hook = Hook::Preload;
 +    else if (s == "linked") out->hook = Hook::Linked;
 +    else if (s == "none") out->hook = Hook::None;
@@ -32148,10 +32149,10 @@ index 00000000000..9a26dc4943c
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.h b/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.h
 new file mode 100644
-index 00000000000..6336edee8b6
+index 00000000000..6bdbcc7c2a7
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.h
-@@ -0,0 +1,220 @@
+@@ -0,0 +1,223 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -32253,6 +32254,9 @@ index 00000000000..6336edee8b6
 +    bool frontendLibretro = false;     // takes systems.json's libretro-core launches (image only)
 +    std::vector<std::string> extensions;   // "" = the definition's
 +    Hook hook = Hook::Preload;
++    // The entry named its hook. Linux's launch.json leaves "hook" out when it did not, so
++    // thimsy-session's default for the kind applies (linked for RetroArch; W40-D15c, CU-W40-D15-3).
++    bool hookStated = false;
 +    Display display = Display::Kms;
 +    bool sdl = false;                  // an SDL program (Thimsy's SDL: mappings, rotation, hook)
 +    Rotation rotation;
@@ -271171,10 +271175,10 @@ index 00000000000..da1f7646664
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuDefs_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuDefs_test.cpp
 new file mode 100644
-index 00000000000..5b56bd731aa
+index 00000000000..817f8ea02bb
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuDefs_test.cpp
-@@ -0,0 +1,447 @@
+@@ -0,0 +1,448 @@
 +// NanoEmuDefs: the emulator definitions' reader and rules (CU-EMU-DEFS; per_device_config_plan.md
 +// phase 0b; user_emulators_plan.md 1a's launch.linux block), the folders they load from, safe mode,
 +// OA-22's per-device visibility, the argv templates and the content extensions the multi-disc rule
@@ -271296,6 +271300,7 @@ index 00000000000..5b56bd731aa
 +    EXPECT_EQ("/usr/bin/ppsspp", e.argv[0]);
 +    ASSERT_EQ(2u, e.env.size());
 +    EXPECT_EQ("HOME", e.env[0].first);   // in the file's order
++    EXPECT_FALSE(e.hookStated);   // W40-D15c: launch.json leaves it out
 +    EXPECT_EQ(defs::Hook::Preload, e.hook);   // the default
 +    EXPECT_EQ(defs::Display::Kms, e.display);
 +    EXPECT_TRUE(e.sdl);

@@ -980,7 +980,8 @@ bool planFor(const nanoplat::LaunchRequest& request, const std::vector<emudefs::
     plan->kind = emudefs::kindName(def->kind);
     plan->package = request.package.empty() ? definitionId(def) : request.package;
     plan->entry = entry->id;
-    plan->hook = hookName(entry->hook);
+    // An entry that names no hook gets the session's default for its kind (W40-D15c, CU-W40-D15-3).
+    plan->hook = entry->hookStated ? hookName(entry->hook) : std::string();
     plan->display = entry->display == emudefs::Display::Wayland ? "wayland" : "kms";
     switch (entry->close.step) {
         case emudefs::CloseStep::RetroarchQuit:
@@ -1169,7 +1170,7 @@ std::string launchJson(const LaunchPlan& plan, const GameFacts& facts, const std
     v.set("env") = env;
     if (facts.docked && !facts.output.empty()) v.set("output") = njson::Value::makeString(facts.output);
     v.set("rotation") = njson::Value::makeNumber(launchRotation(facts));
-    v.set("hook") = njson::Value::makeString(plan.hook);
+    if (!plan.hook.empty()) v.set("hook") = njson::Value::makeString(plan.hook);
     v.set("display") = njson::Value::makeString(plan.display);
     if (!plan.cwd.empty()) v.set("cwd") = njson::Value::makeString(plan.cwd);
     if (!plan.rom.empty()) v.set("rom") = njson::Value::makeString(plan.rom);

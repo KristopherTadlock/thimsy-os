@@ -1086,6 +1086,9 @@ TEST(LauncherPlan, AHookRotationTellsThimsysSdlNotToTurn) {
     EXPECT_EQ(plan.env, (std::vector<EnvVar>{{"HOME", "/storage"}, {"THIMSY_SDL_ROTATE", "0"}}));
     EXPECT_NE(nanolinux::launcher::launchJson(plan, GameFacts{}, {}).find("\"rotation_mode\": \"hook\""),
               std::string::npos);
+    // W40-D15c (CU-W40-D15-3): no hook named, so none in launch.json: the session's default for the kind.
+    EXPECT_EQ(plan.hook, "");
+    EXPECT_EQ(nanolinux::launcher::launchJson(plan, GameFacts{}, {}).find("\"hook\":"), std::string::npos);
     // Not an SDL program: nothing to tell.
     std::string other = def;
     other.replace(other.find("\"sdl\": true"), strlen("\"sdl\": true"), "\"sdl\": false");

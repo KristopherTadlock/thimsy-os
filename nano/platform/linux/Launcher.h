@@ -241,7 +241,7 @@ struct LaunchPlan {
     std::vector<std::string> argv;    // the template filled (planFor)
     std::vector<EnvVar> env;          // the entry's environment, filled
     std::string cwd;                  // filled; "" leaves the session's
-    std::string hook = "preload";     // preload, linked or none
+    std::string hook = "preload";     // preload, linked or none; "" when the entry names none (left out)
     std::string display = "kms";      // kms or wayland
     std::string close = "sigterm";    // the stage's graceful step: sigterm or retroarch
     std::string closeKey;             // close step key: the key (the stage sends SIGTERM until STAGE-2)
