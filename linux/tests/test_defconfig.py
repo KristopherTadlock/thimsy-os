@@ -188,6 +188,24 @@ class CommittedTree(unittest.TestCase):
             with self.subTest(option=k):
                 self.assertEqual(have.get(k), v)
 
+    def test_qemu_kernel_has_the_launch_audio_shares_and_pads_options(self):
+        # W40-D16a (DECISIONS.md CU-W40-D16-1): the test disk states the same options as RK3566
+        # for the launch cgroups, the Bluetooth loopback card, the share clients and the pads,
+        # and the critical ones are every family's.
+        for name in ("cgroup", "bt-audio", "shares", "pads"):
+            with self.subTest(fragment=name):
+                rk = kconfig_values(LINUX / "board" / "rk3566" / "linux.d" / (name + ".fragment"))
+                qemu = kconfig_values(LINUX / "board" / "qemu-aarch64-virt" / "linux.d" / (name + ".fragment"))
+                self.assertTrue(rk)
+                self.assertEqual(qemu, rk)
+        every = critical_options("[all]")
+        for opt, val in (("CONFIG_CGROUPS", "y"), ("CONFIG_SND_ALOOP", "m"), ("CONFIG_CIFS", "y"),
+                         ("CONFIG_NFS_V4_1", "y")):
+            self.assertEqual(every.get(opt), val, opt)
+        rk_only = critical_options("[RK3566]")
+        for opt in ("CONFIG_CGROUPS", "CONFIG_SND_ALOOP", "CONFIG_CIFS"):
+            self.assertNotIn(opt, rk_only)
+
     def test_rk3566_kernel_fragment_meets_kernel_critical(self):
         # board/rk3566/linux.d states every [all] and [RK3566] option of kernel-critical.conf
         # and kernel-critical.d itself, so the conformance check holds whatever ROCKNIX's config
