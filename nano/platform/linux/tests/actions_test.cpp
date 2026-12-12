@@ -352,7 +352,7 @@ TEST_F(ActionsTest, ForgetRemovesAndSaves) {
     auto a = make();
     a->forgetWifiNetwork(4);
     a->forgetWifiNetwork(-1);  // no id: nothing sent
-    EXPECT_EQ(wpa.commands(), (std::vector<std::string>{"REMOVE_NETWORK 4", "SAVE_CONFIG"}));
+    EXPECT_EQ(wpa.commands(), (std::vector<std::string>{"LIST_NETWORKS", "REMOVE_NETWORK 4", "SAVE_CONFIG"}));
     EXPECT_TRUE(runs.empty());
 }
 
@@ -361,7 +361,57 @@ TEST_F(ActionsTest, ForgetStopsAtAFailedRemove) {
     ASSERT_TRUE(wpa.ok());
     wpa.reply("REMOVE_NETWORK", "FAIL\n");
     make()->forgetWifiNetwork(9);
-    EXPECT_EQ(wpa.commands(), (std::vector<std::string>{"REMOVE_NETWORK 9"}));
+    EXPECT_EQ(wpa.commands(), (std::vector<std::string>{"LIST_NETWORKS", "REMOVE_NETWORK 9"}));
+}
+
+// W40-D15b (CU-W40-D15-2): the Internet Connection wizard's settings for the SSID go with the network,
+// as Android drops a network's IP settings with it.
+TEST_F(ActionsTest, ForgetRemovesTheNetworksSettings) {
+    FakeWpa wpa(o.root + "/run/wpa_supplicant/wlan0");
+    ASSERT_TRUE(wpa.ok());
+    wpa.reply("LIST_NETWORKS", "network id / ssid / bssid / flags\n4\tCaf\\xc3\\xa9\tany\t[CURRENT]\n7\tHome\tany\t\n");
+    const std::string dir = o.root + "/storage/.config/thimsy/net/";
+    const std::string cafe = dir + nanolinux::wpa::hexOf("Caf\xc3\xa9") + ".conf";
+    const std::string home = dir + nanolinux::wpa::hexOf("Home") + ".conf";
+    put(cafe, "ip=static\n");
+    put(home, "ip=dhcp\n");
+    make()->forgetWifiNetwork(4);
+    EXPECT_NE(access(cafe.c_str(), F_OK), 0);
+    EXPECT_EQ(access(home.c_str(), F_OK), 0);   // another network's settings stay
+}
+
+// Kept when another saved network has the same SSID, and when the removal was not saved.
+TEST_F(ActionsTest, ForgetKeepsSettingsStillInUse) {
+    FakeWpa wpa(o.root + "/run/wpa_supplicant/wlan0");
+    ASSERT_TRUE(wpa.ok());
+    wpa.reply("LIST_NETWORKS", "network id / ssid / bssid / flags\n4\tHome\tany\t\n6\tHome\tany\t\n8\tCafe\tany\t\n");
+    wpa.reply("SAVE_CONFIG", "OK\n");
+    const std::string dir = o.root + "/storage/.config/thimsy/net/";
+    const std::string home = dir + nanolinux::wpa::hexOf("Home") + ".conf";
+    const std::string cafe = dir + nanolinux::wpa::hexOf("Cafe") + ".conf";
+    put(home, "ip=static\n");
+    put(cafe, "ip=static\n");
+    auto a = make();
+    a->forgetWifiNetwork(4);
+    EXPECT_EQ(access(home.c_str(), F_OK), 0);
+    wpa.reply("SAVE_CONFIG", "FAIL\n");
+    a->forgetWifiNetwork(8);
+    EXPECT_EQ(access(cafe.c_str(), F_OK), 0);
+}
+
+TEST(WpaText, ParseNetworksAndForgottenSsid) {
+    using namespace nanolinux::wpa;
+    const std::vector<Saved> n =
+        parseNetworks("network id / ssid / bssid / flags\n0\tHome\tany\t[CURRENT]\n1\tCaf\\xc3\\xa9\tany\t\n2\tHome\tany\t\n");
+    ASSERT_EQ(n.size(), 3u);
+    EXPECT_EQ(n[1].id, 1);
+    EXPECT_EQ(n[1].ssid, "Caf\xc3\xa9");
+    EXPECT_EQ(n[0].flags, "[CURRENT]");
+    EXPECT_EQ(forgottenSsid(n, 1), "Caf\xc3\xa9");
+    EXPECT_EQ(forgottenSsid(n, 0), "");   // network 2 keeps "Home"
+    EXPECT_EQ(forgottenSsid(n, 9), "");   // not listed
+    EXPECT_EQ(hexOf("Cafe"), "43616665");
+    EXPECT_TRUE(parseNetworks("FAIL\n").empty());
 }
 
 TEST_F(ActionsTest, ForgetWithoutWpaSupplicant) {
