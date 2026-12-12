@@ -1304,6 +1304,48 @@ class TestS04Board(WorldCase):
         self.assertEqual(self.result(), "unchecked: no board identity on this card")
         self.assertIsNone(self.wrong())
 
+    def stopped(self) -> Optional[str]:
+        p = self.w.root / "run/thimsy/board-stop"
+        return p.read_text(encoding="utf-8").strip() if p.exists() else None
+
+    def enforced(self, emmc: int = 1) -> None:
+        self.board(emmc, (BOARD_ID % emmc) + "BOARD_ID_ENFORCED=1\n")
+
+    def test_not_enforced_never_stops(self) -> None:
+        """W40-D16b: a family whose board check is not enforced only warns (every family today)."""
+        self.adc("device0", "fe720000.saradc", 400)
+        self.assertTrue(self.result().startswith("wrong: "))
+        self.assertIsNotNone(self.wrong())
+        self.assertIsNone(self.stopped())
+        self.board(1, (BOARD_ID % 1) + "BOARD_ID_ENFORCED=0\n")
+        self.assertTrue(self.result().startswith("wrong: "))
+        self.assertIsNone(self.stopped())
+
+    def test_enforced_wrong_board_stops(self) -> None:
+        """W40-D16b: enforced, a mismatch writes board-stop with the card's model, which Nano
+        shows before it powers off; a match writes none and removes an old one."""
+        self.enforced()
+        self.adc("device0", "fe720000.saradc", 400)
+        self.assertTrue(self.result().startswith("wrong: the board reads 400"))
+        self.assertEqual(self.stopped(), "Anbernic RG ARC-D")
+        self.assertIn("board check enforced: stopping, this card is for Anbernic RG ARC-D", self.w.boot_log())
+        self.adc("device0", "fe720000.saradc", 183)
+        self.assertEqual(self.result(), "ok")
+        self.assertIsNone(self.stopped())
+        self.assertIsNone(self.wrong())
+
+    def test_enforced_unchecked_known_identity_stops(self) -> None:
+        """W40-D16b: enforced, a known identity that could not be read counts as a mismatch
+        (the perfect-match rule); an identity not known yet does not."""
+        self.enforced()
+        shutil.rmtree(str(self.w.root / "sys/bus/iio/devices"))
+        self.assertEqual(self.result(), "unchecked: no IIO device named fe720000.saradc")
+        self.assertEqual(self.stopped(), "Anbernic RG ARC-D")
+        self.assertIsNone(self.wrong())
+        self.board(0, "BOARD_ID_DEVICE=x\nBOARD_ID_MODEL=X\nBOARD_ID_KNOWN=0\nBOARD_ID_ENFORCED=1\n")
+        self.assertEqual(self.result(), "unchecked: the identity of x is not known yet")
+        self.assertIsNone(self.stopped())
+
     def test_no_reading_is_unchecked_but_emmc_still_checked(self) -> None:
         self.adc("device0", "fe720000.saradc", None)
         os.unlink(str(self.w.root / "sys/bus/iio/devices/device0/in_voltage1_raw"))

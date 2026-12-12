@@ -167,5 +167,10 @@ BatteryReading readBattery() {
     return b;
 }
 
+// Android's own boot loader and system are the device's: nothing to stop (CU-W40-D16-2).
+std::string boardStopModel() {
+    return std::string();
+}
+
 }  // namespace deviceinfo
 }  // namespace nanoseam

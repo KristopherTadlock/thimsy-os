@@ -2995,6 +2995,9 @@ private:
     int64_t     mOtaResultPollMs = 0;       // render thread only: the last look at the update's result
     int         mOtaResultPolls = 0;        // looks that found none (it stops looking after kOtaResultPolls)
     bool        mOtaResultDone = false;     // shown, or stopped looking
+    void boardStopTick();                   // per-frame: a card on the wrong device says so, then powers off
+    std::string mBoardStopModel;            // the device the card is for when this one must not run it ("" runs)
+    int64_t     mBoardStopOffAtMs = 0;      // render thread only: when the power-off starts (0: not shown yet)
     void otaScreenOffTick();                // screen off during an update: wake it again               // per-frame: hold the nano_ota wakelock while otaInProgress()
     bool        mOtaWakeLockHeld = false;   // render thread only
     void otaBrowseInit();                   // scan storage + show the themed *.zip chooser dialog

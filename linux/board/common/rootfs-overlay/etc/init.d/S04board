@@ -12,9 +12,15 @@
 # be a module. Synchronous and cheap: a few sysfs reads with shell builtins.
 #
 # /run/thimsy/board-check is "ok", "wrong: <reason>" or "unchecked: <reason>".
-# On a mismatch /run/thimsy/wrong-board holds the reason; Nano shows "This
-# card is for <model>" and powers off (C++, later). The ADC scale is assumed
-# to be U-Boot's, a raw 10-bit reading (guess, checked in Phase 0).
+# On a mismatch /run/thimsy/wrong-board holds the reason. The ADC scale is
+# assumed to be U-Boot's, a raw 10-bit reading (guess, checked in Phase 0).
+#
+# Enforced (BOARD_ID_ENFORCED=1, the family's board_check_enforced in
+# catalog/families.json): on "wrong", or on "unchecked" when the device's
+# identity is known (BOARD_ID_KNOWN=1), /run/thimsy/board-stop holds the
+# card's model, and Nano shows "This card is for <model>" and powers off
+# without starting a game (CU-W40-D16-2). Not enforced: both are warnings
+# only, and no device of the family is installable (tools/catalog.py).
 #
 # The eMMC host probes asynchronously (RK3566), so a device that has one may
 # not show it yet when rcS runs. When the card's device has an eMMC and none
@@ -24,17 +30,13 @@
 # path; THIMSY_EMMC_WAIT_POLLS ends the loop if that clock does not move.
 #
 # The perfect-match rule (owner, 2026-11-29: a Linux card boots only on a
-# perfect device match) is planned like this: once the board check is
-# enforced (Nano acts on the result), "unchecked" on a device whose identity
-# is known (BOARD_ID_KNOWN=1) counts as a mismatch, the same as "wrong".
-# Until then "unchecked" is only a warning, and tools/catalog.py makes no
-# device installable before its family's board check is enforced.
+# perfect device match): the enforced case above.
 . "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"
 
 TAG=S04board
 
 load_board_id() {
-	BOARD_ID_DEVICE= BOARD_ID_MODEL= BOARD_ID_KNOWN=0 BOARD_ID_ADC_IIO=
+	BOARD_ID_DEVICE= BOARD_ID_MODEL= BOARD_ID_KNOWN=0 BOARD_ID_ENFORCED=0 BOARD_ID_ADC_IIO=
 	BOARD_ID_ADC_CHANNEL= BOARD_ID_ADC_VALUE= BOARD_ID_ADC_TOLERANCE= BOARD_ID_EMMC=
 	[ -r "$R/usr/share/thimsy/board-id" ] || return 1
 	while IFS='=' read -r _k _v; do
@@ -42,6 +44,7 @@ load_board_id() {
 		BOARD_ID_DEVICE) BOARD_ID_DEVICE=$_v ;;
 		BOARD_ID_MODEL) BOARD_ID_MODEL=$_v ;;
 		BOARD_ID_KNOWN) BOARD_ID_KNOWN=$_v ;;
+		BOARD_ID_ENFORCED) BOARD_ID_ENFORCED=$_v ;;
 		BOARD_ID_ADC_IIO) BOARD_ID_ADC_IIO=$_v ;;
 		BOARD_ID_ADC_CHANNEL) BOARD_ID_ADC_CHANNEL=$_v ;;
 		BOARD_ID_ADC_VALUE) BOARD_ID_ADC_VALUE=$_v ;;
@@ -141,10 +144,17 @@ result() {
 	printf '%s\n' "$1" > "$R/run/thimsy/board-check"
 }
 
+# board_stop REASON: an enforced check refuses this device. Nano reads board-stop
+# (the model, one line) at start and powers off.
+board_stop() {
+	printf '%s\n' "${BOARD_ID_MODEL:-$BOARD_ID_DEVICE}" > "$R/run/thimsy/board-stop"
+	thimsy_warn $TAG "board check enforced: stopping, this card is for ${BOARD_ID_MODEL:-$BOARD_ID_DEVICE}: $1"
+}
+
 check_board() {
 	# /run is a fresh tmpfs at boot: rm runs only on a second start
-	if [ -e "$R/run/thimsy/wrong-board" ]; then
-		rm -f "$R/run/thimsy/wrong-board"
+	if [ -e "$R/run/thimsy/wrong-board" ] || [ -e "$R/run/thimsy/board-stop" ]; then
+		rm -f "$R/run/thimsy/wrong-board" "$R/run/thimsy/board-stop"
 	fi
 	if ! load_board_id; then
 		result "unchecked: no board identity on this card"
@@ -190,9 +200,12 @@ check_board() {
 			> "$R/run/thimsy/wrong-board"
 		result "wrong: $wrong"
 		thimsy_warn $TAG "wrong board: this card is for ${BOARD_ID_MODEL:-$BOARD_ID_DEVICE}: $wrong"
+		if [ "$BOARD_ID_ENFORCED" = 1 ]; then board_stop "$wrong"; fi
 	elif [ -n "$unchecked" ]; then
 		result "unchecked: $unchecked"
 		thimsy_warn $TAG "board not checked: $unchecked"
+		# the identity is known here (unknown returned above): enforced, this counts as wrong
+		if [ "$BOARD_ID_ENFORCED" = 1 ]; then board_stop "$unchecked"; fi
 	else
 		result ok
 		thimsy_log $TAG "board ok: ${BOARD_ID_MODEL:-$BOARD_ID_DEVICE}"

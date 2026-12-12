@@ -106,6 +106,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoLaunchCommit.h"   // commitLaunch: threadLoop's launch handshake writes
 #include "platform/seams/OverlayLayer.h"   // the overlay's layer (CU-OVERLAY-SEAM)
 #include "platform/seams/PerfMode.h"   // the performance profiles (CU-MENU-A: nanoApplyPerfClock, the Quick Resume preview)
+#include "platform/seams/DeviceInfo.h"   // the board check's stop at startup (CU-W40-D16-2)
 #include "platform/seams/MenuFeed.h"   // the parked overlay's standby on the menu feed (CU-W40-D3-1)
 #include "NanoMenuSysRules.h"   // the calibrating key's follower (CU-MENU-A)
 #include "NanoPadTransform.h"   // padxform::kCalibratingKey, the key padd watches (C-5a)
@@ -236,6 +237,9 @@ NanoMenu::NanoMenu()
     // Load Quick Resume toggle from persistent property
     mQuickResumeEnabled = android::base::GetBoolProperty(
             "persist.gammaos.nano.quick_resume", true);   // Game Settings > Quick Resume
+    // A boot card on a device it was not made for (Linux's enforced board check, CU-W40-D16-2):
+    // nothing starts, Nano says so and powers off (boardStopTick). "" on Android and the host.
+    mBoardStopModel = nanoseam::deviceinfo::boardStopModel();
 }
 
 void NanoMenu::initSurfaceFlingerPath() {
@@ -3211,7 +3215,8 @@ if (sRingPrimedCount >= 2) {
     // libretro core inside the SF overlay process and fire a spurious
     // handoff over the running game. Mirrors the drastic QR guard in
     // readyToRun.
-    if (mQuickResumeEnabled && !mOverlayMode) {
+    // Not on a device the card was not made for (CU-W40-D16-2): the resume stays armed for its own.
+    if (mQuickResumeEnabled && !mOverlayMode && mBoardStopModel.empty()) {
         std::string qrPrepared = android::base::GetProperty(
                 "persist.gammaos.nano.qr_prepared", "0");
         if (qrPrepared == "1") {

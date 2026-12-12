@@ -538,7 +538,7 @@ No device is installable until its family's board check is enforced
 under the owner's rule that a Linux card boots only on a perfect device
 match, a card must not be offered while nothing stops it on the wrong
 device. A family turns it on once U-Boot's check (section 7) or Nano's
-power-off on `/run/thimsy/wrong-board` acts for it; `check` refuses an
+power-off on `/run/thimsy/board-stop` acts for it; `check` refuses an
 installable device of a family that has it off.
 
 ### 4.6 Overrides
@@ -1070,8 +1070,10 @@ Where the check runs:
   the IIO device's name, never by a fixed number) and compares it with
   `board_id.adc`. It also compares eMMC presence where the card's device tree
   can see it: an ARC-D card in an ARC-S finds no eMMC and fails. On a
-  mismatch it writes `/run/thimsy/wrong-board` with the reason, and Nano
-  shows "This card is for <model>" and powers off (C++, later). One sysfs
+  mismatch it writes `/run/thimsy/wrong-board` with the reason. Where the
+  family enforces the check it also writes `/run/thimsy/board-stop` with the
+  card's model, and Nano skips Quick Resume, shows "This card is for
+  <model>" for 10 s and powers off (W40-D16b, CU-W40-D16-2). One sysfs
   read: no cost to the boot budget worth counting.
 - **What Linux cannot see:** an ARC-S card in an ARC-D, if the ARC-S device
   tree leaves the eMMC controller off. That case is caught only in U-Boot. If
