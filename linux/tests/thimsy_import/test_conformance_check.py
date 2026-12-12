@@ -19,6 +19,12 @@ VFAT = ("CONFIG_FAT_FS=y\nCONFIG_VFAT_FS=y\nCONFIG_NLS=y\nCONFIG_NLS_CODEPAGE_43
 # thimsy-sharefs's WebDAV and FTP shares (kernel-critical.d/fuse.conf, every family), which the
 # fixture's H700 config leaves unset.
 FUSE = "CONFIG_FUSE_FS=y\n"
+# The launch cgroups, the Bluetooth loopback card and the share clients (kernel-critical.d's
+# cgroup.conf, bt-audio.conf and shares.conf, every family since W40-D16a), which the fixture's
+# H700 config may leave unset.
+EVERY_FAMILY = ("CONFIG_CGROUPS=y\nCONFIG_SND_ALOOP=m\nCONFIG_CIFS=y\nCONFIG_NLS_UTF8=y\n"
+                "CONFIG_CRYPTO_CMAC=y\nCONFIG_CRYPTO_GCM=y\nCONFIG_CRYPTO_CCM=y\nCONFIG_NFS_FS=y\n"
+                "CONFIG_NFS_V3=y\nCONFIG_NFS_V4=y\nCONFIG_NFS_V4_1=y\n")
 
 
 class ConformanceTest(unittest.TestCase):
@@ -70,13 +76,21 @@ class ConformanceTest(unittest.TestCase):
         """RK3566 needs Panfrost built in; ROCKNIX has it as a module."""
         with c.TempDir() as tmp:
             frag = tmp / "f.fragment"
-            frag.write_text('CONFIG_INITRAMFS_SOURCE=""\nCONFIG_EROFS_FS=y\n' + USER_NS + VFAT + FUSE,
-                            encoding="utf-8")
+            frag.write_text('CONFIG_INITRAMFS_SOURCE=""\nCONFIG_EROFS_FS=y\n' + USER_NS + VFAT + FUSE
+                            + EVERY_FAMILY, encoding="utf-8")
             code, out, _e = c.run(tmp / "o", "RK3566", None, "--fragment", str(frag))
             self.assertEqual(code, 4)
             self.assertIn("CONFIG_DRM_PANFROST want y, base m (not-covered)", out)
             code, _o, err = c.run(tmp / "o", "H700", None, "--fragment", str(frag))
             self.assertEqual(code, 0, err)
+
+    def test_launch_audio_and_share_options_are_every_familys(self):
+        """W40-D16a: a family whose config lacks the launch cgroups, the loopback card or the
+        share clients fails, H700 included, until its fragment states them."""
+        for fam in c.FAMILIES:
+            crit = c.cli.kconfig.read_critical_set(c.cli.CRITICAL, fam)
+            for opt, val in (("CONFIG_CGROUPS", "y"), ("CONFIG_SND_ALOOP", "m"), ("CONFIG_CIFS", "y")):
+                self.assertEqual(crit[opt][0], val, (fam, opt))
 
 
     def test_vfat_and_firmware_loader_are_critical(self):
