@@ -472,18 +472,22 @@ class Stubs(unittest.TestCase):
                     used |= set(re.findall(r"\bAHARDWAREBUFFER_\w+", code))
         self.assertEqual(sorted(used - declared), [])
 
-    def test_linux_defines_rgb_follow(self):
-        """nanoRgbFollowSample() is declared by NanoMenuDrm.h and called every home frame, but its
-        Android definition (NanoMenuRgbFollow.cpp) is [firmware]: each platform defines an inert one
-        (G5-7) instead of leaving it to the stub generator."""
+    def test_rgb_follow_is_defined_once(self):
+        """nanoRgbFollowSample() is declared by NanoMenuDrm.h and called every home frame. Since
+        W40-D12 Linux compiles its real definition (NanoMenuRgbFollow.cpp, [drm]), so platform/linux
+        defines none; the host, which does not link [drm], keeps its inert one (G5-7) instead of
+        leaving it to the stub generator."""
         rx = re.compile(r"(?m)^void nanoRgbFollowSample\(\)\s*\{\s*\}")
-        for folder in ("linux", "host"):
+        for folder, want in (("linux", 0), ("host", 1)):
             hits = []
             for dirpath, _dirnames, names in os.walk(os.path.join(NANO, "platform", folder)):
                 for n in names:
                     if n.endswith(".cpp") and rx.search(_read(os.path.join(dirpath, n))):
                         hits.append(n)
-            self.assertEqual(len(hits), 1, "platform/%s: %s" % (folder, hits))
+            self.assertEqual(len(hits), want, "platform/%s: %s" % (folder, hits))
+        drm = re.search(r"(?ms)^\[drm\]\n(.*?)^\[", _read(os.path.join(NANO, "build", "sources.txt")))
+        self.assertIsNotNone(drm)
+        self.assertIn("NanoMenuRgbFollow.cpp", drm.group(1).split())
 
     def test_stop_process_returns(self):
         """main_linux.cpp and main_headless.cpp end when NanoMenu::join() returns, after threadLoop's
@@ -546,9 +550,10 @@ class SplitTest(unittest.TestCase):
                          "nano/build/sources.txt's split is stale: py -3.12 tools/nano-tree/include_census.py write")
 
     def test_hand_decisions(self):
-        """The wave-2 hand-offs (G9a) and the design's [drm] rule."""
+        """The wave-2 hand-offs (G9a) and the design's [drm] rule; Follow Screen's sampler reads the
+        presented ring, so it is [drm] too (W40-D12)."""
         s = self.split.sections
-        self.assertEqual(s["drm"], ["NanoMenuDrm.cpp"])
+        self.assertEqual(s["drm"], ["NanoMenuDrm.cpp", "NanoMenuRgbFollow.cpp"])
         self.assertIn("NanoMenuDrmBuffers.cpp", s["firmware"])
         self.assertIn("main.cpp", s["firmware"])
         for media in ("NanoMenuVideo.cpp", "NanoMenuPhotos.cpp", "NanoMenuMusic.cpp", "NanoMenuOverlay.cpp",

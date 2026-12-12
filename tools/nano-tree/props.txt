@@ -4,7 +4,6 @@
 #   python3 tools/nano-tree/tests/test_nano_ratchets.py --update-props
 ctl.restart
 ctl.stop
-debug.tracing.screen_brightness
 init.svc.gammaos-nano
 init.svc.gammaos-nano-overlay
 init.svc.gammaos-nano-scrape
@@ -1059,5 +1058,7 @@ sys.thimsy.safe_mode
 sys.thimsy.shader.bundle
 sys.thimsy.shader.compile
 sys.thimsy.shaderc.result
+sys.thimsy.wbuf.applied
+sys.thimsy.wbuf.cap
 sys.user.0.ce_available
 vendor.audio-hal
