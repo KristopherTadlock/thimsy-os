@@ -7,3 +7,6 @@ platform/linux/Http.cpp
 [host]
 platform/host/FileOps.cpp
 platform/host/Http.cpp
+# The proxy key's rules (NanoProxyKey.h, header-only; thimsy-session compiles them too).
+[test-unit]
+test/unit/NanoProxyKey_test.cpp
