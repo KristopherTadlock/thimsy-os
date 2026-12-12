@@ -99,6 +99,9 @@ struct LinuxLaunch {
     bool frontendLibretro = false;     // takes systems.json's libretro-core launches (image only)
     std::vector<std::string> extensions;   // "" = the definition's
     Hook hook = Hook::Preload;
+    // The entry named its hook. Linux's launch.json leaves "hook" out when it did not, so
+    // thimsy-session's default for the kind applies (linked for RetroArch; W40-D15c, CU-W40-D15-3).
+    bool hookStated = false;
     Display display = Display::Kms;
     bool sdl = false;                  // an SDL program (Thimsy's SDL: mappings, rotation, hook)
     Rotation rotation;
