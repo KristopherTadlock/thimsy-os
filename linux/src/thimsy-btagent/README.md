@@ -14,6 +14,12 @@ wizard already reads on Android:
   (`sys.gammaos.bt.inbound_open=1`): the request goes to `sys.gammaos.bt.inbound`, and the user's
   Yes or No comes back in `sys.thimsy.bt.inbound_reply`. Otherwise it is refused.
 - **A profile** of a device (`AuthorizeService`): allowed for paired devices only.
+- **A headphone's or car's buttons** (FEATURE-GAPS M-5, CU-BT-MEDIA-1): the agent also exports an
+  MPRIS player at `/org/thimsy/btagent/player` and registers it with `org.bluez.Media1`; BlueZ's
+  AVRCP target calls its Play, Pause, Stop, Next and Previous, which go to Nano's player as
+  `sys.gammaos.nano.media`, and Nano's `sys.gammaos.nano.media.*` keys and
+  `/data/system/nano_media_meta.json` become what the remote shows, as NanoMediaBridge does on
+  Android (`linux/docs/bluetooth.md`, Media buttons).
 - **After a wake**, `sys.thimsy.bt.resume` (thimsy-session's BtSleep module): the controller is
   powered on and the paired, trusted input devices are connected again, bounded.
 
@@ -23,8 +29,9 @@ and registers again when bluetoothd restarts. It runs as root, logs to
 implementation, AFL-2.1 or GPL-2.0+, dynamically), so it is in the Bluetooth pack with BlueZ
 (decision OA-15, `linux/tools/bt_pack.py`).
 
-Layout: `src/core/` is pure (the decisions in `Agent`, the key formats in `Protocol`) and tested over
-a fake bus (`tests/agent_test.cpp`, `tests/protocol_test.cpp`); `src/io/DbusBus.cpp` is the libdbus
+Layout: `src/core/` is pure (the decisions in `Agent`, the media player in `MediaBridge`, the key
+formats in `Protocol`) and tested over a fake bus (`tests/agent_test.cpp`, `tests/media_test.cpp`,
+`tests/protocol_test.cpp`); `src/io/DbusBus.cpp` is the libdbus
 side; `src/main.cpp` the poll loop. MIT (I5): nothing of Nano (`nano/`, Apache-2.0) is copied or
 linked; the key formats are written from the wizard's documented behaviour.
 

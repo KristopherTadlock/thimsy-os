@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Thimsy OS contributors
 //
-// thimsy-btagent: the Bluetooth pairing agent (linux/docs/bluetooth.md). D35bluetooth starts it
+// thimsy-btagent: the Bluetooth pairing agent (linux/docs/bluetooth.md), and the media player that
+// takes a headphone's or car's buttons to Nano (core/MediaBridge.h). D35bluetooth starts it
 // after bluetoothd and stops it first; it runs as root, on the system bus.
 //
 //   thimsy-btagent [--foreground]
@@ -20,11 +21,14 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <fstream>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <vector>
 
 #include "core/Agent.h"
+#include "core/MediaBridge.h"
 #include "core/Protocol.h"
 #include "io/DbusBus.h"
 #include "thimsy/config.h"
@@ -57,6 +61,16 @@ class StoreKeys : public Keys {
  private:
     ConfigStore& s_;
 };
+
+// Nano's metadata file, at most 64 KiB ("" when missing).
+std::string readSmallFile(const std::string& path) {
+    std::ifstream f(path, std::ios::binary);
+    if (!f) return "";
+    std::string out(64 * 1024, '\0');
+    f.read(&out[0], (std::streamsize)out.size());
+    out.resize((size_t)f.gcount());
+    return out;
+}
 
 }  // namespace
 
@@ -96,6 +110,7 @@ int main(int argc, char** argv) {
     for (const char* k : {keys::kPairCmd, keys::kPairReply, keys::kInboundOpen, keys::kInboundReply, keys::kResume,
                           keys::kPowerState})
         store->addObserver(k, wake);
+    for (const char* k : mediakeys::kWatched) store->addObserver(k, wake);
     if (!store->startWatching()) {
         logLine("cannot watch the store");
         return 1;
@@ -108,8 +123,11 @@ int main(int argc, char** argv) {
     }
     StoreKeys keysImpl(*store);
     Agent agent(*bus, keysImpl, monotonicMs, logLine);
+    MediaBridge media(keysImpl, *bus, readSmallFile, monotonicMs, logLine);
     bus->setAgent(&agent);
+    bus->setMedia(&media);
     agent.start();
+    media.keysChanged();   // Nano's player as it stands, before BlueZ asks for it
     if (!bus->start()) return 1;
 
     int status = 0;
@@ -143,6 +161,7 @@ int main(int argc, char** argv) {
             ssize_t r = read(keyfd, &count, sizeof count);
             (void)r;
             agent.keysChanged();
+            media.keysChanged();
         }
         bus->afterPoll(fds, first);
         agent.tick();
@@ -155,6 +174,7 @@ int main(int argc, char** argv) {
     agent.released();   // sys.thimsy.btagent.ready goes, so Nano pairs without the agent
     bus->stop();
     bus->setAgent(nullptr);
+    bus->setMedia(nullptr);
     store->stopWatching();
     return status;
 }

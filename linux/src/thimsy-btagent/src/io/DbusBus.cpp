@@ -48,6 +48,47 @@ constexpr const char* kIntrospection =
         " </interface>\n"
         "</node>\n";
 
+constexpr const char* kPlayerIface = "org.mpris.MediaPlayer2.Player";
+constexpr const char* kMediaIface = "org.bluez.Media1";
+constexpr const char* kPlayerIntrospection =
+        "<!DOCTYPE node PUBLIC \"-//freedesktop//DTD D-BUS Object Introspection 1.0//EN\"\n"
+        " \"http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd\">\n"
+        "<node>\n"
+        " <interface name=\"org.mpris.MediaPlayer2.Player\">\n"
+        "  <method name=\"Play\"/>\n"
+        "  <method name=\"Pause\"/>\n"
+        "  <method name=\"PlayPause\"/>\n"
+        "  <method name=\"Stop\"/>\n"
+        "  <method name=\"Next\"/>\n"
+        "  <method name=\"Previous\"/>\n"
+        "  <property name=\"PlaybackStatus\" type=\"s\" access=\"read\"/>\n"
+        "  <property name=\"LoopStatus\" type=\"s\" access=\"read\"/>\n"
+        "  <property name=\"Shuffle\" type=\"b\" access=\"read\"/>\n"
+        "  <property name=\"Rate\" type=\"d\" access=\"read\"/>\n"
+        "  <property name=\"Metadata\" type=\"a{sv}\" access=\"read\"/>\n"
+        "  <property name=\"Position\" type=\"x\" access=\"read\"/>\n"
+        "  <property name=\"CanGoNext\" type=\"b\" access=\"read\"/>\n"
+        "  <property name=\"CanGoPrevious\" type=\"b\" access=\"read\"/>\n"
+        "  <property name=\"CanPlay\" type=\"b\" access=\"read\"/>\n"
+        "  <property name=\"CanPause\" type=\"b\" access=\"read\"/>\n"
+        "  <property name=\"CanSeek\" type=\"b\" access=\"read\"/>\n"
+        "  <property name=\"CanControl\" type=\"b\" access=\"read\"/>\n"
+        " </interface>\n"
+        " <interface name=\"org.freedesktop.DBus.Properties\">\n"
+        "  <method name=\"Get\"><arg type=\"s\" direction=\"in\"/><arg type=\"s\" direction=\"in\"/>"
+        "<arg type=\"v\" direction=\"out\"/></method>\n"
+        "  <method name=\"GetAll\"><arg type=\"s\" direction=\"in\"/><arg type=\"a{sv}\" direction=\"out\"/></method>\n"
+        "  <signal name=\"PropertiesChanged\"><arg type=\"s\"/><arg type=\"a{sv}\"/><arg type=\"as\"/></signal>\n"
+        " </interface>\n"
+        " <interface name=\"org.freedesktop.DBus.Introspectable\">\n"
+        "  <method name=\"Introspect\"><arg type=\"s\" direction=\"out\"/></method>\n"
+        " </interface>\n"
+        "</node>\n";
+// The player's properties, in the order GetAll and RegisterPlayer give them.
+constexpr const char* kPlayerProps[] = {"PlaybackStatus", "LoopStatus", "Shuffle", "Rate", "Metadata", "Position",
+                                        "CanGoNext", "CanGoPrevious", "CanPlay", "CanPause", "CanSeek",
+                                        "CanControl"};
+
 // A property's value: the types BlueZ's Device1 and Adapter1 properties the agent reads have.
 struct Value {
     int type = DBUS_TYPE_INVALID;
@@ -166,6 +207,108 @@ uint32_t number(const Props& p, const char* k) {
     return it == p.end() ? 0 : it->second.u;
 }
 
+// ---- the media player's values ---------------------------------------------------------------
+
+void putString(DBusMessageIter* it, const std::string& v) {
+    const char* c = v.c_str();
+    dbus_message_iter_append_basic(it, DBUS_TYPE_STRING, &c);
+}
+
+// A variant holding a string, a string list or an int64, as a dict entry {s v}.
+void entryOpen(DBusMessageIter* dict, const char* key, const char* sig, DBusMessageIter* entry, DBusMessageIter* var) {
+    dbus_message_iter_open_container(dict, DBUS_TYPE_DICT_ENTRY, nullptr, entry);
+    dbus_message_iter_append_basic(entry, DBUS_TYPE_STRING, &key);
+    dbus_message_iter_open_container(entry, DBUS_TYPE_VARIANT, sig, var);
+}
+
+void entryClose(DBusMessageIter* dict, DBusMessageIter* entry, DBusMessageIter* var) {
+    dbus_message_iter_close_container(entry, var);
+    dbus_message_iter_close_container(dict, entry);
+}
+
+void metaString(DBusMessageIter* dict, const char* key, const std::string& v) {
+    DBusMessageIter entry, var;
+    entryOpen(dict, key, DBUS_TYPE_STRING_AS_STRING, &entry, &var);
+    putString(&var, v);
+    entryClose(dict, &entry, &var);
+}
+
+// MPRIS's Metadata: xesam:title, xesam:artist (a list), xesam:album, mpris:length (us). An empty
+// value is left out.
+void putMetadata(DBusMessageIter* var, const PlayerState& st) {
+    DBusMessageIter dict;
+    dbus_message_iter_open_container(var, DBUS_TYPE_ARRAY, "{sv}", &dict);
+    if (!st.title.empty()) metaString(&dict, "xesam:title", st.title);
+    if (!st.artist.empty()) {
+        DBusMessageIter entry, v, list;
+        entryOpen(&dict, "xesam:artist", "as", &entry, &v);
+        dbus_message_iter_open_container(&v, DBUS_TYPE_ARRAY, DBUS_TYPE_STRING_AS_STRING, &list);
+        putString(&list, st.artist);
+        dbus_message_iter_close_container(&v, &list);
+        entryClose(&dict, &entry, &v);
+    }
+    if (!st.album.empty()) metaString(&dict, "xesam:album", st.album);
+    if (st.lengthUs > 0) {
+        DBusMessageIter entry, v;
+        entryOpen(&dict, "mpris:length", DBUS_TYPE_INT64_AS_STRING, &entry, &v);
+        dbus_int64_t len = st.lengthUs;
+        dbus_message_iter_append_basic(&v, DBUS_TYPE_INT64, &len);
+        entryClose(&dict, &entry, &v);
+    }
+    dbus_message_iter_close_container(var, &dict);
+}
+
+// One property's value as a variant appended to `it`; false for a name the player does not have.
+bool putProp(DBusMessageIter* it, const char* name, const PlayerState& st) {
+    DBusMessageIter var;
+    const std::string n = name;
+    if (n == "PlaybackStatus" || n == "LoopStatus") {
+        dbus_message_iter_open_container(it, DBUS_TYPE_VARIANT, DBUS_TYPE_STRING_AS_STRING, &var);
+        putString(&var, n == "PlaybackStatus" ? st.status : std::string("None"));
+    } else if (n == "Rate") {
+        dbus_message_iter_open_container(it, DBUS_TYPE_VARIANT, DBUS_TYPE_DOUBLE_AS_STRING, &var);
+        double one = 1.0;
+        dbus_message_iter_append_basic(&var, DBUS_TYPE_DOUBLE, &one);
+    } else if (n == "Metadata") {
+        dbus_message_iter_open_container(it, DBUS_TYPE_VARIANT, "a{sv}", &var);
+        putMetadata(&var, st);
+    } else if (n == "Position") {
+        dbus_message_iter_open_container(it, DBUS_TYPE_VARIANT, DBUS_TYPE_INT64_AS_STRING, &var);
+        dbus_int64_t pos = st.positionUs;
+        dbus_message_iter_append_basic(&var, DBUS_TYPE_INT64, &pos);
+    } else if (n == "Shuffle" || n == "CanGoNext" || n == "CanGoPrevious" || n == "CanPlay" || n == "CanPause" ||
+               n == "CanSeek" || n == "CanControl") {
+        // Nano's player takes play, pause, stop, next and previous; Seek has no command.
+        dbus_message_iter_open_container(it, DBUS_TYPE_VARIANT, DBUS_TYPE_BOOLEAN_AS_STRING, &var);
+        dbus_bool_t b = (n == "Shuffle" || n == "CanSeek") ? FALSE : TRUE;
+        dbus_message_iter_append_basic(&var, DBUS_TYPE_BOOLEAN, &b);
+    } else {
+        return false;
+    }
+    dbus_message_iter_close_container(it, &var);
+    return true;
+}
+
+// The properties named (all when `what` is null) as an a{sv} appended to `it`.
+void putProps(DBusMessageIter* it, const PlayerState& st, const PlayerChange* what) {
+    DBusMessageIter dict;
+    dbus_message_iter_open_container(it, DBUS_TYPE_ARRAY, "{sv}", &dict);
+    for (const char* name : kPlayerProps) {
+        if (what) {
+            const std::string n = name;
+            const bool want = (n == "PlaybackStatus" && what->status) || (n == "Metadata" && what->metadata) ||
+                              (n == "Position" && what->position);
+            if (!want) continue;
+        }
+        DBusMessageIter entry;
+        dbus_message_iter_open_container(&dict, DBUS_TYPE_DICT_ENTRY, nullptr, &entry);
+        dbus_message_iter_append_basic(&entry, DBUS_TYPE_STRING, &name);
+        putProp(&entry, name, st);
+        dbus_message_iter_close_container(&dict, &entry);
+    }
+    dbus_message_iter_close_container(it, &dict);
+}
+
 // ---- libdbus's C callbacks --------------------------------------------------------------------
 
 DBusHandlerResult objectMessage(DBusConnection*, DBusMessage* msg, void* data) {
@@ -217,6 +360,12 @@ void freeCallData(void* data) {
 
 const DBusObjectPathVTable kAgentVtable = {nullptr, objectMessage, nullptr, nullptr, nullptr, nullptr};
 
+DBusHandlerResult playerMessage(DBusConnection*, DBusMessage* msg, void* data) {
+    return (DBusHandlerResult) static_cast<DbusBus*>(data)->onPlayerMessage(msg);
+}
+
+const DBusObjectPathVTable kPlayerVtable = {nullptr, playerMessage, nullptr, nullptr, nullptr, nullptr};
+
 }  // namespace
 
 std::unique_ptr<DbusBus> DbusBus::open(std::function<Ms()> now, std::function<void(const std::string&)> log,
@@ -261,6 +410,10 @@ bool DbusBus::start() {
         log("could not export the agent object");
         return false;
     }
+    if (media_ && !dbus_connection_register_object_path(conn_, kPlayerPath, &kPlayerVtable, this)) {
+        log("could not export the media player object");
+        return false;
+    }
     if (!dbus_connection_add_filter(conn_, filterMessage, this, nullptr)) {
         log("could not add the signal filter");
         return false;
@@ -284,6 +437,18 @@ bool DbusBus::start() {
 }
 
 void DbusBus::stop() {
+    if (playerRegistered_ && !adapter_.empty()) {
+        DBusMessage* pm = dbus_message_new_method_call(kBluez, adapter_.c_str(), kMediaIface, "UnregisterPlayer");
+        if (pm) {
+            const char* pp = kPlayerPath;
+            dbus_message_append_args(pm, DBUS_TYPE_OBJECT_PATH, &pp, DBUS_TYPE_INVALID);
+            dbus_message_set_no_reply(pm, TRUE);
+            dbus_connection_send(conn_, pm, nullptr);
+            dbus_connection_flush(conn_);
+            dbus_message_unref(pm);
+        }
+        playerRegistered_ = false;
+    }
     if (!registered_) return;
     DBusMessage* m = dbus_message_new_method_call(kBluez, "/org/bluez", "org.bluez.AgentManager1", "UnregisterAgent");
     if (!m) return;
@@ -342,6 +507,60 @@ void DbusBus::registerAgent() {
     log(std::string("registered as the default agent (") + kCapability + ")" +
         (adapter_.empty() ? "" : " for " + adapter_));
     if (agent_) agent_->setRegistered(true);
+    registerPlayer();
+}
+
+void DbusBus::registerPlayer() {
+    playerRetryAt_ = -1;
+    if (!media_ || playerRegistered_ || playerUnsupported_) return;
+    if (adapter_.empty() && !findAdapter()) {
+        playerRetryAt_ = now_() + kRetryMs;   // no controller yet
+        return;
+    }
+    DBusMessage* m = dbus_message_new_method_call(kBluez, adapter_.c_str(), kMediaIface, "RegisterPlayer");
+    if (!m) return;
+    DBusMessageIter it;
+    dbus_message_iter_init_append(m, &it);
+    const char* path = kPlayerPath;
+    dbus_message_iter_append_basic(&it, DBUS_TYPE_OBJECT_PATH, &path);
+    putProps(&it, media_->state(), nullptr);
+    DBusError e;
+    dbus_error_init(&e);
+    DBusMessage* r = dbus_connection_send_with_reply_and_block(conn_, m, kCallTimeoutMs, &e);
+    dbus_message_unref(m);
+    if (r) {
+        dbus_message_unref(r);
+    } else if (dbus_error_has_name(&e, "org.freedesktop.DBus.Error.UnknownMethod") ||
+               dbus_error_has_name(&e, "org.freedesktop.DBus.Error.UnknownInterface") ||
+               dbus_error_has_name(&e, "org.freedesktop.DBus.Error.UnknownObject")) {
+        log("bluetoothd has no media interface; headphone buttons are not handled");
+        dbus_error_free(&e);
+        playerUnsupported_ = true;
+        return;
+    } else if (!dbus_error_has_name(&e, "org.bluez.Error.AlreadyExists")) {
+        log(std::string("RegisterPlayer failed: ") + (e.message ? e.message : "?") + "; trying again");
+        dbus_error_free(&e);
+        playerRetryAt_ = now_() + kRetryMs;
+        return;
+    }
+    if (dbus_error_is_set(&e)) dbus_error_free(&e);
+    playerRegistered_ = true;
+    log("registered the media player for " + adapter_);
+}
+
+void DbusBus::playerChanged(const PlayerState& state, const PlayerChange& what) {
+    if (!playerRegistered_ || !what.any()) return;   // RegisterPlayer gives the whole state later
+    DBusMessage* sig = dbus_message_new_signal(kPlayerPath, kPropsIface, "PropertiesChanged");
+    if (!sig) return;
+    DBusMessageIter it, none;
+    dbus_message_iter_init_append(sig, &it);
+    const char* iface = kPlayerIface;
+    dbus_message_iter_append_basic(&it, DBUS_TYPE_STRING, &iface);
+    putProps(&it, state, &what);
+    dbus_message_iter_open_container(&it, DBUS_TYPE_ARRAY, DBUS_TYPE_STRING_AS_STRING, &none);
+    dbus_message_iter_close_container(&it, &none);
+    dbus_connection_send(conn_, sig, nullptr);
+    dbus_message_unref(sig);
 }
 
 bool DbusBus::findAdapter() {
@@ -476,6 +695,74 @@ int DbusBus::onMessage(DBusMessage* msg) {
     return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;   // libdbus answers UnknownMethod
 }
 
+// ---- the media player object -------------------------------------------------------------------
+int DbusBus::onPlayerMessage(DBusMessage* msg) {
+    if (dbus_message_get_type(msg) != DBUS_MESSAGE_TYPE_METHOD_CALL || !media_)
+        return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
+    const char* iface = dbus_message_get_interface(msg);
+    const char* member = dbus_message_get_member(msg);
+    if (!member) return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
+    const bool introspect = dbus_message_is_method_call(msg, "org.freedesktop.DBus.Introspectable", "Introspect");
+    if (introspect) {
+        DBusMessage* r = dbus_message_new_method_return(msg);
+        const char* xml = kPlayerIntrospection;
+        if (r) dbus_message_append_args(r, DBUS_TYPE_STRING, &xml, DBUS_TYPE_INVALID);
+        sendReply(r);
+        return DBUS_HANDLER_RESULT_HANDLED;
+    }
+    if (iface && strcmp(iface, kPropsIface) == 0) {
+        DBusError e;
+        dbus_error_init(&e);
+        const char* which = nullptr;
+        const char* name = nullptr;
+        if (strcmp(member, "GetAll") == 0 &&
+            dbus_message_get_args(msg, &e, DBUS_TYPE_STRING, &which, DBUS_TYPE_INVALID)) {
+            DBusMessage* r = dbus_message_new_method_return(msg);
+            if (r) {
+                DBusMessageIter it;
+                dbus_message_iter_init_append(r, &it);
+                if (strcmp(which, kPlayerIface) == 0) {
+                    putProps(&it, media_->state(), nullptr);
+                } else {
+                    DBusMessageIter empty;
+                    dbus_message_iter_open_container(&it, DBUS_TYPE_ARRAY, "{sv}", &empty);
+                    dbus_message_iter_close_container(&it, &empty);
+                }
+            }
+            sendReply(r);
+            return DBUS_HANDLER_RESULT_HANDLED;
+        }
+        if (dbus_error_is_set(&e)) dbus_error_free(&e);
+        if (strcmp(member, "Get") == 0 &&
+            dbus_message_get_args(msg, &e, DBUS_TYPE_STRING, &which, DBUS_TYPE_STRING, &name, DBUS_TYPE_INVALID)) {
+            DBusMessage* r = dbus_message_new_method_return(msg);
+            DBusMessageIter it;
+            if (r) dbus_message_iter_init_append(r, &it);
+            if (r && strcmp(which, kPlayerIface) == 0 && putProp(&it, name, media_->state())) {
+                sendReply(r);
+            } else {
+                if (r) dbus_message_unref(r);
+                sendReply(dbus_message_new_error(msg, "org.freedesktop.DBus.Error.UnknownProperty", "no such property"));
+            }
+            return DBUS_HANDLER_RESULT_HANDLED;
+        }
+        if (dbus_error_is_set(&e)) dbus_error_free(&e);
+        if (strcmp(member, "Set") == 0) {
+            sendReply(dbus_message_new_error(msg, "org.freedesktop.DBus.Error.PropertyReadOnly", "read-only"));
+            return DBUS_HANDLER_RESULT_HANDLED;
+        }
+        sendReply(dbus_message_new_error(msg, "org.freedesktop.DBus.Error.InvalidArgs", "bad arguments"));
+        return DBUS_HANDLER_RESULT_HANDLED;
+    }
+    if (iface && strcmp(iface, kPlayerIface) != 0) return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
+    if (media_->method(member)) {
+        if (!dbus_message_get_no_reply(msg)) sendReply(dbus_message_new_method_return(msg));
+    } else {
+        sendReply(dbus_message_new_error(msg, "org.freedesktop.DBus.Error.NotSupported", "not supported"));
+    }
+    return DBUS_HANDLER_RESULT_HANDLED;
+}
+
 int DbusBus::onSignal(DBusMessage* msg) {
     if (dbus_message_is_signal(msg, "org.freedesktop.DBus", "NameOwnerChanged")) {
         DBusError e;
@@ -487,6 +774,9 @@ int DbusBus::onSignal(DBusMessage* msg) {
                                   &newOwner, DBUS_TYPE_INVALID) &&
             strcmp(name, kBluez) == 0) {
             registered_ = false;
+            playerRegistered_ = false;
+            playerUnsupported_ = false;   // a new bluetoothd may have it
+            playerRetryAt_ = -1;
             adapter_.clear();
             // Requests of the bluetoothd that went away need no answer.
             for (auto& c : calls_) dbus_message_unref(c.second);
@@ -777,8 +1067,9 @@ int DbusBus::pollTimeoutMs() const {
         const Ms d = x.due > now ? x.due - now : 0;
         if (wait < 0 || d < wait) wait = d;
     }
-    if (retryAt_ >= 0) {
-        const Ms d = retryAt_ > now ? retryAt_ - now : 0;
+    for (Ms at : {retryAt_, playerRetryAt_}) {
+        if (at < 0) continue;
+        const Ms d = at > now ? at - now : 0;
         if (wait < 0 || d < wait) wait = d;
     }
     return (int)wait;
@@ -811,6 +1102,7 @@ void DbusBus::afterPoll(const std::vector<struct pollfd>& fds, size_t first) {
     }
 
     if (retryAt_ >= 0 && now >= retryAt_) registerAgent();
+    if (playerRetryAt_ >= 0 && now >= playerRetryAt_) registerPlayer();
 
     while (dbus_connection_dispatch(conn_) == DBUS_DISPATCH_DATA_REMAINS) {
     }
