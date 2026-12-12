@@ -85,5 +85,31 @@ Accounts readAccounts(const std::string& root) {
     return a;
 }
 
+std::vector<std::string> nanoGroupNames(bool withUinput) {
+    std::vector<std::string> g = {"video", "render", "input", "audio"};
+    if (withUinput) g.push_back("uinput");
+    return g;
+}
+
+UserCreds nanoCreds(const Accounts& a, const std::vector<std::string>& groupNames, const UserLimits& limits,
+                    std::vector<std::string>* missing) {
+    UserCreds c;
+    c.uid = kNanoUid;
+    c.gid = kNanoGid;
+    c.limits = limits;
+    for (const std::string& name : groupNames) {
+        auto it = a.groups.find(name);
+        if (it == a.groups.end()) {
+            if (missing) missing->push_back(name);
+            continue;
+        }
+        bool seen = it->second == c.gid;
+        for (gid_t g : c.groups) seen = seen || g == it->second;
+        if (!seen) c.groups.push_back(it->second);
+    }
+    c.groups.push_back(c.gid);   // its own group too, as login(1) would give it
+    return c;
+}
+
 }  // namespace session
 }  // namespace thimsy

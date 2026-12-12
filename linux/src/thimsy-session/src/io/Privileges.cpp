@@ -8,6 +8,7 @@
 #include <linux/securebits.h>
 #include <string.h>
 #include <sys/prctl.h>
+#include <sys/resource.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 
@@ -22,11 +23,57 @@ bool fail(std::string* err, const std::string& what) {
 
 }  // namespace
 
+bool applyLimits(const UserLimits& limits, std::string* err) {
+    // Each is tried; *err names every one that failed.
+    std::string failed;
+    auto set = [&](int resource, long long value, const char* name) {
+        if (value < 0) return;
+        struct rlimit rl;
+        rl.rlim_cur = static_cast<rlim_t>(value);
+        rl.rlim_max = static_cast<rlim_t>(value);
+        if (setrlimit(resource, &rl) != 0) {
+            failed += std::string(failed.empty() ? "" : ", ") + name + ": " + strerror(errno);
+        }
+    };
+    set(RLIMIT_RTPRIO, limits.rtprio, "RLIMIT_RTPRIO");
+    set(RLIMIT_NICE, limits.nice, "RLIMIT_NICE");
+    set(RLIMIT_MEMLOCK, limits.memlockBytes, "RLIMIT_MEMLOCK");
+    if (failed.empty()) return true;
+    if (err) *err = failed;
+    return false;
+}
+
+bool becomeUser(uid_t uid, gid_t gid, const std::vector<gid_t>& groups, std::string* err) {
+    if (setgroups(groups.size(), groups.empty() ? nullptr : groups.data()) != 0) return fail(err, "setgroups");
+    if (setresgid(gid, gid, gid) != 0) return fail(err, "setresgid");
+    if (setresuid(uid, uid, uid) != 0) return fail(err, "setresuid");
+    uid_t r = 0, e = 0, s = 0;
+    gid_t rg = 0, eg = 0, sg = 0;
+    if (getresuid(&r, &e, &s) != 0 || getresgid(&rg, &eg, &sg) != 0 || r != uid || e != uid || s != uid ||
+        rg != gid || eg != gid || sg != gid) {
+        errno = EPERM;
+        return fail(err, "the ids did not change");
+    }
+    return true;
+}
+
+bool dropToUser(const UserCreds& creds, std::string* err) {
+    // A limit that cannot be raised costs speed, not safety: said in the child's log, and the start
+    // goes on. The user change is not optional.
+    std::string limitErr;
+    if (!applyLimits(creds.limits, &limitErr)) {
+        const std::string msg = "thimsy-session: " + limitErr + ": started without it\n";
+        ssize_t n = write(2, msg.data(), msg.size());
+        (void)n;
+    }
+    if (!becomeUser(creds.uid, creds.gid, creds.groups, err)) return false;
+    if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) return fail(err, "no_new_privs");
+    return true;
+}
+
 bool dropPrivileges(bool asNano, uid_t uid, gid_t gid, std::string* err) {
     if (asNano) {
-        if (setgroups(0, nullptr) != 0) return fail(err, "setgroups");
-        if (setresgid(gid, gid, gid) != 0) return fail(err, "setresgid");
-        if (setresuid(uid, uid, uid) != 0) return fail(err, "setresuid");
+        if (!becomeUser(uid, gid, {}, err)) return false;
     } else {
         // Root that execs gains no capability, and cannot get one back.
         const unsigned long bits = SECBIT_NOROOT | SECBIT_NOROOT_LOCKED | SECBIT_NO_SETUID_FIXUP |

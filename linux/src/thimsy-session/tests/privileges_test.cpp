@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Thimsy OS contributors
+//
+// Who Nano and its helpers become (OA-27's switch, W40-D14c): the shared credentials
+// (core/Accounts.h) and, when the test runs as root, the drop itself in a forked child
+// (io/Privileges.h).
+#include <errno.h>
+#include <grp.h>
+#include <sys/prctl.h>
+#include <sys/resource.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <string>
+#include <vector>
+
+#include "core/Accounts.h"
+#include "gtest/gtest.h"
+#include "io/Privileges.h"
+
+using namespace thimsy::session;
+
+namespace {
+
+Accounts accounts() {
+    Accounts a;
+    a.users = parsePasswdFile("root:x:0:0:root:/root:/bin/sh\nnano:x:1000:1000::/:/bin/false\n");
+    a.groups = parseGroupFile("root:x:0:\nvideo:x:44:nano\nrender:x:105:nano\ninput:x:104:nano\n"
+                              "audio:x:29:nano\nuinput:x:990:\nnano:x:1000:\n");
+    return a;
+}
+
+// Runs fn in a forked child; its exit status (0 for every check passed, else the failed check's number).
+int inChild(int (*fn)()) {
+    const pid_t pid = fork();
+    if (pid == 0) _exit(fn());
+    int st = 0;
+    if (pid < 0 || waitpid(pid, &st, 0) != pid || !WIFEXITED(st)) return -1;
+    return WEXITSTATUS(st);
+}
+
+}  // namespace
+
+TEST(NanoCreds, GroupsAndLimits) {
+    EXPECT_EQ(nanoGroupNames(), (std::vector<std::string>{"video", "render", "input", "audio"}));
+    EXPECT_EQ(nanoGroupNames(true), (std::vector<std::string>{"video", "render", "input", "audio", "uinput"}));
+    EXPECT_EQ(kNanoLimits.rtprio, 80);          // SCHED_FIFO 80, the render thread's
+    EXPECT_EQ(kNanoLimits.nice, 40);            // nice -20
+    EXPECT_EQ(kNanoLimits.memlockBytes, 512LL << 20);
+    std::vector<std::string> missing;
+    UserCreds c = nanoCreds(accounts(), nanoGroupNames(), kNanoLimits, &missing);
+    EXPECT_EQ(c.uid, 1000u);
+    EXPECT_EQ(c.gid, 1000u);
+    EXPECT_EQ(c.groups, (std::vector<gid_t>{44, 105, 104, 29, 1000}));
+    EXPECT_EQ(c.limits.rtprio, 80);
+    EXPECT_TRUE(missing.empty());
+}
+
+TEST(NanoCreds, AMissingGroupIsLeftOutAndNamed) {
+    Accounts a = accounts();
+    a.groups.erase("render");
+    std::vector<std::string> missing;
+    UserCreds c = nanoCreds(a, nanoGroupNames(true), UserLimits{}, &missing);
+    EXPECT_EQ(c.groups, (std::vector<gid_t>{44, 104, 29, 990, 1000}));
+    EXPECT_EQ(missing, (std::vector<std::string>{"render"}));
+    EXPECT_EQ(c.limits.rtprio, -1);   // left as inherited
+    // Named twice, or naming its own group: listed once.
+    c = nanoCreds(a, {"video", "video", "nano"}, UserLimits{}, nullptr);
+    EXPECT_EQ(c.groups, (std::vector<gid_t>{44, 1000}));
+}
+
+namespace {
+
+// Whether this root may raise a hard limit (CAP_SYS_RESOURCE; a container's root may lack it).
+bool gLimits = true;
+
+int canRaiseLimits() {
+    struct rlimit rl;
+    rl.rlim_cur = rl.rlim_max = 80;
+    return setrlimit(RLIMIT_RTPRIO, &rl) == 0 ? 0 : 1;
+}
+
+int dropAndCheck() {
+    // Without CAP_SYS_RESOURCE the limits are skipped (written to stderr) and the drop goes on.
+    UserCreds c = nanoCreds(accounts(), nanoGroupNames(), kNanoLimits, nullptr);
+    std::string err;
+    if (!dropToUser(c, &err)) return 1;
+    uid_t r, e, s;
+    gid_t rg, eg, sg;
+    if (getresuid(&r, &e, &s) != 0 || r != 1000 || e != 1000 || s != 1000) return 2;
+    if (getresgid(&rg, &eg, &sg) != 0 || rg != 1000 || eg != 1000 || sg != 1000) return 3;
+    gid_t groups[32];
+    const int n = getgroups(32, groups);
+    std::vector<gid_t> got(groups, groups + std::max(n, 0));
+    std::sort(got.begin(), got.end());
+    if (got != std::vector<gid_t>({29, 44, 104, 105, 1000})) return 4;
+    if (prctl(PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) != 1) return 8;
+    if (setuid(0) == 0 || setgroups(0, nullptr) == 0) return 9;   // no way back
+    if (!gLimits) return 0;
+    struct rlimit rl;
+    if (getrlimit(RLIMIT_RTPRIO, &rl) != 0 || rl.rlim_cur != 80 || rl.rlim_max != 80) return 5;
+    if (getrlimit(RLIMIT_NICE, &rl) != 0 || rl.rlim_cur != 40) return 6;
+    if (getrlimit(RLIMIT_MEMLOCK, &rl) != 0 || rl.rlim_cur != (512u << 20)) return 7;
+    if (setpriority(PRIO_PROCESS, 0, -20) != 0) return 10;        // RLIMIT_NICE allows nice -20
+    return 0;
+}
+
+int becomeWithoutGroups() {
+    std::string err;
+    if (!becomeUser(1000, 1000, {}, &err)) return 1;
+    const int n = getgroups(0, nullptr);
+    return n == 0 ? 0 : 2;
+}
+
+}  // namespace
+
+TEST(Privileges, DropToNanoInAChild) {
+    if (geteuid() != 0) GTEST_SKIP() << "needs root";
+    gLimits = inChild(canRaiseLimits) == 0;
+    if (!gLimits) std::printf("note: this root cannot raise a hard limit; the limits are not checked\n");
+    EXPECT_EQ(inChild(dropAndCheck), 0);
+    EXPECT_EQ(inChild(becomeWithoutGroups), 0);
+}

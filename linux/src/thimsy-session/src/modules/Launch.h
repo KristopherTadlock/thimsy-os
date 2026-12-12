@@ -92,11 +92,10 @@ constexpr const char* kKeySafeMode = "sys.thimsy.safe_mode";
 
 // ---- Users, limits and times -------------------------------------------------------------------
 
-// OA-27's switch: the stage and the game run as the user Nano runs as. Today that is root
-// (Session.cpp's kNanoRunsAsNano is false: there is no nano user in users.table, and FAT drives are
-// mounted root-owned, so a nano game could not write its saves). Turned on together with
-// kNanoRunsAsNano; the groups below then apply, and the launch's game cgroup is delegated to nano.
-constexpr bool kRunAsNano = false;
+// OA-27's switch (W40-D14c): the stage and the game run as the user Nano runs as, nano (1000), with
+// the groups below (groupNamesFor), as Session.cpp's kNanoRunsAsNano; the launch's game cgroup is
+// delegated to nano. Not under fake hardware, where everything is the test's own user.
+constexpr bool kRunAsNano = true;
 using session::kNanoGid;   // core/Accounts.h
 using session::kNanoUid;
 constexpr int kStageRtprio = 2;   // the overlay's SCHED_FIFO 2 (overlay.md 4.1, decision 12)

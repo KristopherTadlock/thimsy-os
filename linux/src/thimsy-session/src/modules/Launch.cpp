@@ -22,6 +22,7 @@
 #include "core/Requests.h"
 #include "core/SleepPlan.h"
 #include "io/Cgroup.h"
+#include "io/Privileges.h"
 #include "io/Proc.h"
 #include "thimsy/atomic_file.h"
 
@@ -186,9 +187,7 @@ GameInfo gameInfoOf(const Spec& spec) {
 }
 
 std::vector<std::string> groupNamesFor(const std::string& kind, bool isGame) {
-    std::vector<std::string> g = {"video", "render", "input", "audio"};
-    if (isGame && kind == "port") g.push_back("uinput");
-    return g;
+    return nanoGroupNames(isGame && kind == "port");   // core/Accounts.h: Nano's own, plus uinput
 }
 
 void overlayEnvironment(const GameInfo& game, bool withStage, const std::function<bool(const std::string&)>& exists,
@@ -373,15 +372,23 @@ std::function<bool(std::string*)> childSetup(ChildSetup cs) {
             *err = "cd " + cs.cwd + ": " + strerror(errno);
             return false;
         }
-        if (cs.asNano) {
-            if (setgroups(cs.groups.size(), cs.groups.data()) != 0 || setgid(cs.gid) != 0 || setuid(cs.uid) != 0 ||
-                getuid() != cs.uid || geteuid() != cs.uid) {
-                *err = std::string("dropping to nano: ") + strerror(errno);
-                return false;
-            }
+        if (cs.asNano && !becomeUser(cs.uid, cs.gid, cs.groups, err)) {   // io/Privileges.h
+            *err = "dropping to nano: " + *err;
+            return false;
         }
         return true;
     };
+}
+
+// Nano's user and the named groups (core/Accounts.h nanoCreds); a group /etc/group lacks is logged
+// and left out. The limits are the launch's own (cs.rtprio), not Nano's.
+void setNanoCreds(Context& ctx, const std::vector<std::string>& names, ChildSetup* cs) {
+    std::vector<std::string> missing;
+    const UserCreds c = nanoCreds(readAccounts(ctx.path("")), names, UserLimits{}, &missing);
+    for (const std::string& g : missing) ctx.log("no group " + g + " in /etc/group: the launch runs without it");
+    cs->uid = c.uid;
+    cs->gid = c.gid;
+    cs->groups = c.groups;
 }
 
 void closeFd(int* fd) {
@@ -740,17 +747,7 @@ bool LaunchModule::startStage(Context& ctx, std::string* err) {
     cs.channelFd = fds[1];
     ctx.launchJail(&cs.jailMask, &cs.jailDirs);   // the overlay's Nano and every helper inherit it
     cs.asNano = kRunAsNano && !ctx.fakeHw();
-    if (cs.asNano) {
-        std::string groupText;
-        readFile(ctx.path(kGroupFile), &groupText);
-        const std::map<std::string, gid_t> groups = parseGroupFile(groupText);
-        for (const std::string& g : groupNamesFor(a_.spec.kind, false)) {
-            auto it = groups.find(g);
-            if (it != groups.end()) cs.groups.push_back(it->second);
-        }
-        cs.uid = kNanoUid;
-        cs.gid = kNanoGid;
-    }
+    if (cs.asNano) setNanoCreds(ctx, groupNamesFor(a_.spec.kind, false), &cs);
     s.preExec = childSetup(cs);
     Context* c = &ctx;
     const pid_t pid = ctx.spawn(s, [this, c](pid_t p, int st) { stageExited(*c, p, st); });
@@ -785,21 +782,7 @@ pid_t LaunchModule::spawnGame(Context& ctx, int inFd, int outFd, int errFd, std:
     cs.cwd = a_.spec.cwd.empty() ? std::string() : ctx.path(a_.spec.cwd);
     ctx.launchJail(&cs.jailMask, &cs.jailDirs);
     cs.asNano = kRunAsNano && !ctx.fakeHw();
-    if (cs.asNano) {
-        std::string groupText;
-        readFile(ctx.path(kGroupFile), &groupText);
-        const std::map<std::string, gid_t> groups = parseGroupFile(groupText);
-        for (const std::string& g : groupNamesFor(a_.spec.kind, true)) {
-            auto it = groups.find(g);
-            if (it != groups.end()) {
-                cs.groups.push_back(it->second);
-            } else {
-                ctx.log("no group " + g + " in /etc/group: the game runs without it");
-            }
-        }
-        cs.uid = kNanoUid;
-        cs.gid = kNanoGid;
-    }
+    if (cs.asNano) setNanoCreds(ctx, groupNamesFor(a_.spec.kind, true), &cs);
     s.preExec = childSetup(cs);
     Context* c = &ctx;
     const pid_t pid = ctx.spawn(s, [this, c](pid_t p, int st) { gameExited(*c, p, st); });
