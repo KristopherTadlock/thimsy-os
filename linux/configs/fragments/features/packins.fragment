@@ -1,0 +1,4 @@
+# The pack-in games (FEATURE-GAPS E-25, CU-W40-D9b-1): mods/bundled-roms.txt's
+# games, art and game lists in /usr/share/thimsy/pack-ins/, which the first boot
+# copies onto the games drive. Every tier.
+BR2_PACKAGE_THIMSY_PACKINS=y
