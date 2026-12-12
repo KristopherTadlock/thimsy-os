@@ -90,6 +90,11 @@ void biosLayoutFor(const std::string& cardRoot, const std::vector<emudefs::Defin
     layout->allowedRoots = {"/storage"};   // the cards (/storage/<id>) and the system card's /storage/.config
 }
 
+bool romSeedInstalledFor(const std::vector<emudefs::Definition>& defs, const emudefs::DeviceFacts& facts,
+                         const std::string& root, const std::string& package) {
+    return runnableDefinition(defs, package, facts, root) != nullptr;
+}
+
 }  // namespace nanolinux
 
 namespace nanoseam {
@@ -188,9 +193,14 @@ void biosLayout(android::nanobios::Layout* layout) {
 
 std::string biosManifestDir() { return nanolinux::kBiosManifestDir; }
 
-// romseed on Linux is C2's (how a definition counts as installed, and which of its files lists ROM
-// folders): until then nothing is seeded. RetroArch's "default" folders: none, so beside the content.
-bool romSeedInstalled(const std::string& /*package*/) { return false; }
+// romseed on Linux (C2): an emulator is installed when its definition can run here, by the rule the
+// BIOS installer uses (romSeedInstalledFor). Of the writers, only RetroArch's has a Linux emulator,
+// and the menu finds its config through the Launcher seam (retroarchFiles); the others are Android
+// apps with no Linux definition, so no settings file is named. RetroArch's "default" folders: none,
+// so beside the content.
+bool romSeedInstalled(const std::string& package) {
+    return nanolinux::romSeedInstalledFor(defs(), nanolinux::deviceFacts(), std::string(), package);
+}
 std::string romSeedSettingsFile(const std::string& /*package*/) { return std::string(); }
 std::string retroarchDefaultSaveDir() { return std::string(); }
 std::string retroarchDefaultStateDir() { return std::string(); }

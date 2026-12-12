@@ -52,7 +52,7 @@
 #include "NanoSdAdopt.h"
 #include "NanoSdMove.h"
 #include "NanoSystemsHeal.h"
-#include "NanoPlatform.h"                     // Volumes::rawRoot: whether a card is in
+#include "NanoPlatform.h"                     // Volumes::rawRoot, Launcher::retroarchFiles
 #include "platform/seams/EmulatorPaths.h"     // romSeedInstalled, romSeedSettingsFile (CU-W40-C1)
 
 namespace android {
@@ -271,9 +271,10 @@ void NanoMenu::romSeedFollow() {
                 };
                 env.fileOf = [](const std::string& pkg) {
                     if (pkg != nanoromseed::kRetroarchPkg) return nanoseam::romSeedSettingsFile(pkg);
-                    char dir[PROPERTY_VALUE_MAX] = {};
-                    property_get(nanora::kRaDirProp, dir, "");
-                    return nanora::raRawPath(nanora::raLaunchConfigNow(dir, nullptr));
+                    // The config the platform's launches pass (C2): the firmware's is raRawPath of
+                    // raLaunchConfigNow for persist.gammaos.retroarch.dir, as read here before.
+                    const nanoplat::RetroArchFiles f = nanoplat::get().launcher->retroarchFiles();
+                    return nanoromseed::retroarchSeedFile(f.ready, f.defaultConfig, f.launchConfig, f.raw);
                 };
                 const std::vector<nanoromseed::Report> reports = nanoromseed::sync(env, seeds);
                 for (const auto& r : reports) {
